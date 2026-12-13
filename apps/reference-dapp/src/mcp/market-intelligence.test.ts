@@ -325,7 +325,7 @@ describe('Multichain market reads through the MCP gateway', () => {
 describe('CG-007 analyze_solana_portfolio: the account\'s own linked Solana wallets only', () => {
   it('credits wallet PnL independently of price coverage', async () => {
     const { provider } = portfolioProvider({ COINGECKO_API_KEY: KEY, COINGECKO_API_PLAN: 'pro' });
-    const read = await createPortfolioIntelligence({ provider, wallet: walletReader(0n, []) }).analyze({ owner: OWNER });
+    const read = await createPortfolioIntelligence({ provider, wallet: walletReader(0n, {}) }).analyze({ owner: OWNER });
     if (!('analysis' in read)) throw new Error(read.code);
     expect(portfolioWalletOutput(read.analysis, read.kind)).toMatchObject({ prices: { source: null }, pnl: { status: 'OK' },
       pnlSource: { provider: 'coingecko', url: 'https://www.coingecko.com/en/api' } });

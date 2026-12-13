@@ -166,6 +166,17 @@ describe('Dashboard wallet portfolio widget', () => {
     expect(expanded).not.toContain('$'); expect(expanded).not.toContain('Portfolio value (priced)');
     expect(expanded).toContain('USD values are unavailable on this deployment.');
   });
+  it('attributes mixed sources and marks a subtotal when a network is unavailable', async () => {
+    const token = { ...USDC, valueUsd: '1233.33', price: { ...ETH.price!, usd: '0.999', source: 'COINGECKO' as const } };
+    const props: Props = { evm: OWNER, solana: null, load: loader({ ok: true, portfolio: snapshot({ holdings: [ETH, token],
+      unpricedCount: 0, priceSource: 'MIXED', pricedTotalUsd: '5734.08' }) }) };
+    view(props); await settle();
+    const html = view(props);
+    expect(html).toContain('Partial balance');
+    expect(html).toContain('href="https://www.coingecko.com/en/api"');
+    expect(html).toContain('Chainlink · CoinGecko');
+    expect(html).not.toContain('Only assets with a verified Chainlink');
+  });
   it('labels test data and fixture prices as MOCKED', async () => {
     const fixture = { ...ETH, provenance: 'MOCKED' as const, price: { ...ETH.price!, source: 'FIXTURE' as const } };
     const props: Props = { evm: OWNER, solana: null, load: loader({ ok: true, portfolio: snapshot({ holdings: [fixture], unpricedCount: 0, priceSource: 'FIXTURE', mocked: true,

@@ -224,6 +224,7 @@ function pnlLines(analysis: PortfolioAnalysis, language: Language, detailed: boo
     if (summaries.some(n => n.pnl.status === 'OK' && n.pnl.morePages)) lines.push(translate(language, 'CoinGecko lists more traded tokens than FloFi read; held ones may be missing above.'));
     lines.push(translate(language, 'FloFi does not recompute these figures. Deposits, withdrawals and transfers are not trades, and price moves of what you hold are not realized profit.'));
   }
+  if (summaries.some(n => n.pnl.status === 'OK')) lines.push('PnL: CoinGecko');
   return lines;
 }
 function moveText(asset: PortfolioAsset, language: Language): string {
@@ -277,7 +278,6 @@ function footer(analysis: PortfolioAnalysis, language: Language): string[] {
   const lines = analysis.networks ? analysis.networks.filter(n => n.status === 'READ').map(n =>
     translate(language, '{0} on-chain balances read at {1}.', n.name, when(n.observedAt, language))) : [analysis.slot !== null ? translate(language, 'Balances: read on chain from Solana mainnet-beta at {0} (slot {1}).', when(analysis.observedAt, language), String(analysis.slot))
     : translate(language, 'Balances: read on chain from Solana mainnet-beta at {0}.', when(analysis.observedAt, language))];
-  if (analysis.pnl.status === 'OK' || analysis.networks?.some(n => n.pnl.status === 'OK')) lines.push('PnL: CoinGecko');
   if (analysis.prices.retrievedAt && analysis.assets.some(a => a.valueSource === 'COINGECKO')) lines.push(analysis.prices.stale
     ? translate(language, 'Prices: CoinGecko onchain reference prices (GeckoTerminal), retrieved {0} and served from FloFi\'s cache after a failed refresh; not executable quotes.', when(analysis.prices.retrievedAt, language))
     : translate(language, 'Prices: CoinGecko onchain reference prices (GeckoTerminal), retrieved {0}; not executable quotes.', when(analysis.prices.retrievedAt, language)));

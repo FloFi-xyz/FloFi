@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 import { useEffect, useId, useMemo, useState } from 'react';
+import { COINGECKO_API_URL } from '../domain/market-overview';
 import { useProductBootstrap } from '../state/product-bootstrap';
 import { useLocale } from '../i18n/locale';
 import type { ShellView } from '../components/app-shell';
@@ -8,7 +9,7 @@ import type { DashboardOverview } from '../components/dashboard/dashboard-view';
 import { PositionResults, read as readPositions } from '../components/dashboard/defi-positions';
 import { openAccount } from './account-dialog';
 import { formatUsd, useSharedPortfolio } from './portfolio-store';
-import { formatObservedAt, formatTokenAmount, holdingKey, portfolioSummary, priceObservedAt, shortAddress, sumUsd, type PortfolioHolding } from '../domain/wallet-portfolio';
+import { formatObservedAt, formatTokenAmount, holdingKey, partialValuation, portfolioSummary, priceObservedAt, shortAddress, sumUsd, type PortfolioHolding } from '../domain/wallet-portfolio';
 import { positionsWalletKey, type DefiPosition, type PositionScan, type PositionWallet } from '../domain/defi-positions';
 import { lendingPositionKey } from '../domain/solana-lending-positions';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
@@ -162,6 +163,8 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
   // Only positions the wallet holds are drawn. A protocol or network that could not be read gets no card of its own: one line says the scan is
   // incomplete (so "nothing found" is never read as "nothing held"), and a protocol that is not scanned for this wallet is not mentioned.
   const scanState = positionScanState(positions.scans ?? []);
+  const coinGecko = holdings.some(h => h.price?.source === 'COINGECKO');
+  const chainlink = holdings.some(h => h.price?.source === 'CHAINLINK');
   const pricesAt = portfolio ? formatObservedAt(priceObservedAt(portfolio), language) : null;
   const updated = portfolio ? formatObservedAt(portfolio.observedAt, language) : null;
 
@@ -183,7 +186,7 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
 
         <div className={styles.stats}>
           <div className={styles.stat} aria-busy={balances.loading}>
-            <span className={styles.statLabel}>{tr('Total balance')}</span>
+            <span className={styles.statLabel}>{tr(portfolio && partialValuation(portfolio) ? 'Partial balance' : 'Total balance')}</span>
             <p className={styles.statValue}>{portfolio?.pricedTotalUsd ? formatUsd(portfolio.pricedTotalUsd, language) : '—'}</p>
             {portfolio && <p className={styles.statNote}>{portfolio.pricedTotalUsd !== null ? tr('Verified prices only')
               : holdings.length ? tr(portfolio.priceSource ? 'No verified USD price for these assets.' : 'USD values are unavailable on this deployment.') : null}</p>}
@@ -221,7 +224,7 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
                   <td>{holding.network}</td>
                   <td title={address ?? undefined}>{address ? shortAddress(address) : '—'}</td>
                   <td className={styles.end} data-code={holding.unavailableCode ?? undefined}>{holding.displayUnits === null ? tr('Unavailable') : formatTokenAmount(holding.displayUnits, holding.decimals, language)}</td>
-                  <td className={styles.end}>{holding.valueUsd !== null ? formatUsd(holding.valueUsd, language) : '—'}</td>
+                  <td className={styles.end} title={holding.price?.source === 'COINGECKO' ? 'CoinGecko' : holding.price?.source === 'CHAINLINK' ? 'Chainlink' : undefined}>{holding.valueUsd !== null ? formatUsd(holding.valueUsd, language) : '—'}</td>
                 </tr>;
               })}</tbody>
             </table></div>}
@@ -229,10 +232,12 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
             {balances.failed && <p className={styles.note} role="alert">{tr('Refresh failed. Showing the last available balances; try refreshing again.')}</p>}
             {summary!.unavailable.length > 0 && <p className={styles.note}>{tr('Some networks could not be read.')}</p>}
             {summary!.partial.length > 0 && <p className={styles.note}>{tr('Some token balances could not be read.')}</p>}
-            {portfolio.unpricedCount > 0 && <p className={styles.note}>{tr(portfolio.priceSource ? 'Only assets with a verified Chainlink USD feed on this deployment are priced. Other assets show no value.' : 'USD values are unavailable on this deployment.')}</p>}
+            {portfolio.unpricedCount > 0 && <p className={styles.note}>{tr(portfolio.unpricedCount === 1 ? '1 holding has no available valuation.' : '{0} holdings have no available valuation.', portfolio.unpricedCount)}</p>}
             {portfolio.unlisted > 0 && <p className={styles.note}>{tr(portfolio.unlisted === 1 ? '1 unlisted token not shown' : '{0} unlisted tokens not shown', portfolio.unlisted)}</p>}
             {summary!.pricedCount > 0 && pricesAt && <p className={styles.note}>{portfolio.holdings.some(holding => holding.price?.source === 'FIXTURE')
-              ? tr('Prices: test fixture (MOCKED), observed {0}. Not market data.', pricesAt) : tr('Prices: Chainlink USD feeds on Base, observed {0}. Values are estimates, not quotes.', pricesAt)}
+              ? tr('Prices: test fixture (MOCKED), observed {0}. Not market data.', pricesAt) : coinGecko
+                ? <>{tr('Prices observed {0}.', pricesAt)} {chainlink && 'Chainlink · '}<a className={styles.link} href={COINGECKO_API_URL} target="_blank" rel="noopener noreferrer">CoinGecko</a></>
+                : tr('Prices: Chainlink USD feeds on Base, observed {0}. Values are estimates, not quotes.', pricesAt)}
               {updated && <> {tr('Updated {0}', updated)}</>}</p>}
           </div>}
         </section>

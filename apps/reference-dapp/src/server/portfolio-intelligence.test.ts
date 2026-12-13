@@ -6,7 +6,7 @@ import { portfolioAnswerText, portfolioList } from '../domain/portfolio-intellig
 import { createCoinGeckoOnchainProvider } from './coingecko-onchain';
 import type { WalletPortfolio } from '../domain/wallet-portfolio';
 import { decimalText, perMilleShares, valueCents } from '../domain/portfolio-intelligence';
-import { BONK, chainlink, HOLDINGS, intelligence, NO_PRICE, OTHER, OTHER_USDC, OWNER, poolOf, provider, USDC, walletReader, WIF, WSOL } from '../test-utils/portfolio-fixtures';
+import { NOW, BONK, chainlink, HOLDINGS, intelligence, NO_PRICE, OTHER, OTHER_USDC, OWNER, poolOf, provider, USDC, walletReader, WIF, WSOL } from '../test-utils/portfolio-fixtures';
 import { createPortfolioIntelligence } from './portfolio-intelligence';
 
 const KEY = 'CG-portfolio-test-key-0123456789', DEMO = { COINGECKO_API_KEY: KEY }, PRO = { COINGECKO_API_KEY: KEY, COINGECKO_API_PLAN: 'pro' };
@@ -83,6 +83,10 @@ describe('Portfolio Intelligence: the wallet read, valued by exact mint', () => 
     expect(outcome.analysis.pnl).toMatchObject({ status: 'OK', realizedUsd: 120.5, unrealizedUsd: -30.25, tokensTraded: 3, heldMatched: 2, morePages: false, stale: false });
     expect(outcome.analysis.assets.filter(asset => asset.pnl).map(asset => [asset.mint, asset.pnl])).toEqual([
       [null, { realizedUsd: 20.5, unrealizedUsd: -43.65, buys: 2, sells: 1 }], [BONK, { realizedUsd: 100, unrealizedUsd: 13.4, buys: 2, sells: 1 }]]);
+    for (const language of ['EN', 'PT'] as const) {
+      expect(portfolioAnswerText('PNL', outcome, language)).toContain('PnL: CoinGecko');
+      expect(portfolioAnswerText('VALUE', outcome, language)).not.toContain('PnL: CoinGecko');
+    }
     // Another network's entry for a held mint (WIF on eth) is not this wallet's Solana PnL.
     expect(outcome.analysis.assets.find(asset => asset.mint === WIF)!.pnl).toBeNull();
 
@@ -152,6 +156,64 @@ describe('connected EVM portfolios', () => {
     const native = { ...contracts[0]!, native: true, symbol: 'ETH', name: 'Ether', address: null };
     return { ...sol, accounts: [{ ecosystem: 'evm', address: owner }], networks, holdings: [...contracts, native], unlisted: 0 };
   }
+  it('fills only missing values by exact network and contract, with distinct decimals and no PnL calls', async () => {
+    const read = await snapshot();
+    const [baseToken, ethToken, , arbToken, ether] = read.holdings;
+    const usdcBase = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', usdcArb = '0xaf88d065e77c8cc2239327c5edb3a432268e5831';
+    const eigen = '0xec53bf9167f50cdeb3ae105f56099aaab9061f83', virtual = '0x0b3e328455c4059eeb9e3f84b5543f74e24e7e1b';
+    const coin = (h: typeof read.holdings[number], address: string) => ({ ...h, address, symbol: 'USDC', units: '100000000', displayUnits: '100000000', decimals: 6 });
+    const holdings = [coin(baseToken!, usdcBase), coin(arbToken!, usdcArb),
+      { ...ethToken!, address: eigen, symbol: 'EIGEN' }, { ...baseToken!, address: virtual, symbol: 'VIRTUAL' },
+      { ...ethToken!, symbol: 'WBTC', address: '0x2260fac5e5542a773aa44fbcfedf7c193bc2c599', units: '10000', displayUnits: '10000', decimals: 8 },
+      { ...ether!, price: { usd: '3000', source: 'CHAINLINK' as const, observedAt: read.observedAt }, valueUsd: '3000.00' },
+      { ...coin(ethToken!, '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48'), decimals: 18 }];
+    const input = { ...read, networks: read.networks.map(n => ({ ...n, status: 'READ' as const })), holdings };
+    const fetcher = vi.fn(async (url: string) => {
+      const network = /networks\/([^/]+)\//.exec(url)?.[1];
+      const prices = network === 'base' ? { [usdcBase]: '0.999', [virtual]: '2' } : network === 'arbitrum'
+        ? { [usdcArb]: '1.001' } : { [eigen]: '5', [holdings[4]!.address!]: '48000', [holdings[6]!.address!]: '1.01' };
+      return Response.json({ data: { attributes: { token_prices: prices } } });
+    });
+    const now = () => NOW, provider = createCoinGeckoOnchainProvider({ env: PRO, fetcher, now });
+    const service = createPortfolioIntelligence({ provider, now });
+    expect(await service.valueMissing(input, async () => false)).toBe(input);
+    expect(await service.valueMissing({ ...input, mocked: true }, async () => true)).toMatchObject({ mocked: true });
+    expect(fetcher).not.toHaveBeenCalled();
+    const result = await service.valueMissing(input, async cost => cost === 3);
+    expect(result.holdings.map(h => h.valueUsd)).toEqual(['99.90', '100.10', '5.00', '2.00', '4.80', '3000.00', null]);
+    expect(result).toMatchObject({ pricedTotalUsd: '3211.80', unpricedCount: 1, priceSource: 'MIXED' });
+    expect(result.holdings[5]).toBe(holdings[5]);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    for (const [url] of fetcher.mock.calls) {
+      expect(url).toContain('/token_price/');
+      expect(url).not.toContain(owner);
+      expect(url).not.toContain(holdings[6]!.address);
+    }
+  });
+  it('isolates failed batches and rejects stale prices and native values with no update time', async () => {
+    const read = await snapshot(), now = () => NOW;
+    const fetcher = async (url: string) => Response.json({ data: { attributes: { token_prices: { [token]: '3' } } } },
+      { headers: { date: new Date(url.includes('/eth/') ? NOW - 3_600_000 : NOW).toUTCString() } });
+    const cg = createCoinGeckoOnchainProvider({ env: PRO, fetcher, now });
+    const service = createPortfolioIntelligence({ now, provider: { ...cg, tokenPrices: async input => {
+      if (input.chain === base) throw Error('failed batch');
+      return cg.tokenPrices(input);
+    } }, native: async () => ({ kind: 'FOUND', asset: { id: 'ethereum', slug: 'ethereum', usd: 3000, change24h: null,
+      volume24hUsd: null, marketCapUsd: null, history: null } }) });
+    const result = await service.valueMissing(read, async () => true);
+    expect(result.holdings.map(h => h.valueUsd)).toEqual([null, null, '3.00', null, null]);
+    expect(result.pricedTotalUsd).toBe('3.00');
+  });
+  it('uses the exact Solana mint, keeps Chainlink SOL and leaves unquoted holdings unavailable', async () => {
+    const read = await walletReader(undefined, HOLDINGS, chainlink({ SOL: '150' }))({ evm: null, solana: OWNER });
+    const { service, fetcher } = intelligence({ env: PRO });
+    const result = await service.valueMissing(read, async cost => cost === 1);
+    expect(result.holdings.filter(h => h.symbol === 'USDC').map(h => h.valueUsd)).toEqual(['499.95', '25.00']);
+    expect(result.holdings.find(h => h.native)?.price?.source).toBe('CHAINLINK');
+    expect(result).toMatchObject({ priceSource: 'MIXED', pricedTotalUsd: '1288.41', unpricedCount: 1 });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher.mock.calls[0]![0]).not.toContain(WSOL);
+  });
   it('keeps prices, historical moves, and PnL scoped by chain, including repeated addresses and a stock multiplier', async () => {
     const now = () => Date.parse('2026-12-10T12:00:00Z');
     const fetcher = vi.fn(async (url: string) => {
