@@ -81,25 +81,26 @@ test('Journey A: discovery, filters, search, duplicate symbols, research and com
   const second = await ask(page, `research ${WOJAK_TWO}`);
   expect(second).toContain(`WOJAK (Wojak Two) on Solana · mint ${WOJAK_TWO}`);
   expect(second).toContain('Token-level (CoinGecko)\n');
-  expect(second).toContain('Price: $0.5\n');
+  // P10: the web chat draws token-level figures as FloFi's card (label, then value).
+  expect(second).toContain('Price\n$0.5\n');
 
   await ask(page, 'Show me trending tokens on Solana');
   // Token-level and pool-level figures are named as such; a price far below a cent is never shown as zero.
   const research = await ask(page, 'Research the second token');
   expect(research).toContain(`Bonk on Solana · mint ${BONK}`);
   expect(research).toContain('Token-level (CoinGecko)\n');
-  expect(research).toContain('Price: $0.0000123457\n');
+  expect(research).toContain('Price\n$0.0000123457\n');
   expect(research).toContain('Top pools (pool-level)');
   expect(research).toContain('Holders (CoinGecko)');
   const compared = await ask(page, 'Compare 1 and 3');
   expect(compared).toContain('Side by side, from CoinGecko onchain data (FloFi does not rank or recommend)');
-  // One column per token, headed by its position, symbol and mint.
-  expect(compared).toContain(`1. WOJAK · ${short(WOJAK)}`);
-  expect(compared).toContain(`2. WIF (dogwifhat) · ${short(WIF)}`);
+  // P10: FloFi's comparison card, one column per token headed by its symbol (the short mint only where symbols collide).
+  expect(compared).toMatch(/WOJAK[\s\S]*WIF/);
+  expect(compared).toContain('Holders');
   expect(compared).not.toContain('Bonk');
   const bySymbol = await ask(page, 'Compare Bonk and WIF');
-  expect(bySymbol).toContain(`1. Bonk · ${short(BONK)}`);
-  expect(bySymbol).toContain(`2. WIF (dogwifhat) · ${short(WIF)}`);
+  expect(bySymbol).toMatch(/Bonk[\s\S]*WIF/);
+  expect(bySymbol).toContain('Side by side, from CoinGecko onchain data (FloFi does not rank or recommend)');
   // Read only: no step was added and the wallet was asked for nothing.
   await expect(nodes(page)).toHaveCount(0);
 });
@@ -112,11 +113,11 @@ test('Journey A in Portuguese: the same reads, answered in Portuguese', async ({
   const research = await ask(page, 'Pesquise o segundo token');
   expect(research).toContain(`Bonk na Solana · mint ${BONK}`);
   expect(research).toContain('Nível do token (CoinGecko)\n');
-  expect(research).toContain('Preço: US$ 0,0000123457\n');
+  expect(research).toContain('Preço\n');
+  expect(research).toContain('0000123457');
   const compared = await ask(page, 'Compare o primeiro com o terceiro');
   expect(compared).toContain('Lado a lado, com dados onchain da CoinGecko (a FloFi não classifica nem recomenda)');
-  expect(compared).toContain(`1. WOJAK · ${short(WOJAK)}`);
-  expect(compared).toContain(`2. WIF (dogwifhat) · ${short(WIF)}`);
+  expect(compared).toMatch(/WOJAK[\s\S]*WIF/);
 });
 
 test('Journey B: a discovered token becomes a Jupiter swap by its exact mint, simulated with Jupiter\'s own quote; MOCKED evidence authorizes nothing', async ({ page }) => {
@@ -179,16 +180,19 @@ test('Journey C: the connected wallet\'s portfolio, a holding by its position, a
   await chooseSolanaWallet(page.getByRole('region', { name: 'Jupiter swap' }));
 
   const portfolio = await ask(page, 'How is my wallet doing?');
-  expect(portfolio).toContain(`1. USDC (USD Coin) · mint ${USDC} · 500 USDC · ≈ $500.00 · 52.6% of the valued total`);
-  expect(portfolio).toContain('2. SOL (Solana) · native SOL · 3 SOL · ≈ $450.00 · 47.4% of the valued total');
-  expect(portfolio).toContain('CoinGecko\'s PnL for this wallet on Solana');
+  // P10: the web chat draws the analysis as FloFi's metrics, allocation bar and holdings table.
+  expect(portfolio).toContain('Total value (partial)');
+  expect(portfolio).toMatch(/1\tUSDC \(USD Coin\)\t500 USDC\t\$500\.00\t52\.6%/);
+  expect(portfolio).toMatch(/2\tnative SOL\t3 SOL\t\$450\.00\t47\.4%/);
+  expect(portfolio).toContain('Realized PnL');
+  expect(portfolio).toContain('PnL: CoinGecko\'s all-time figures from the trades it tracked');
   // A held mint outside the verified token list is counted, never identified or valued by a guess.
   expect(portfolio).toContain('Tokens held outside the verified token list: 1, not identified or valued here.');
   expect(portfolio).toContain('not executable quotes');
   expect(portfolio).toContain('Test data: these balances or prices come from a loopback harness or a fixture');
   const performance = await ask(page, 'How did my portfolio perform over the last 7 days?');
-  expect(performance).toContain('Period: the past 7 days');
-  expect(performance).toContain('It is not profit');
+  expect(performance).toContain('Estimated change (the past 7 days)');
+  expect(performance).toContain('not your actual return');
   // A holding by its position: its exact mint is researched, and an operation on it is composed by that mint.
   expect(await ask(page, 'Research the first holding')).toContain(`USDC (USD Coin) on Solana · mint ${USDC}`);
   expect(await ask(page, 'Swap 5 of the first holding into SOL')).toContain('Swap added to your workflow: 5 USDC · USDC → SOL · Solana · Jupiter.');

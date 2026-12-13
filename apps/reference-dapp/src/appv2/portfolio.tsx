@@ -131,6 +131,8 @@ function PositionCard({ group, now, language, wallet }: { group: Group; now: num
   </li>;
 }
 
+/** P01: the longest the balances wait for the first history answer of a visit before they are drawn anyway. */
+const HISTORY_WAIT_MS = 3_000;
 export function PortfolioPage({ overview, wallet, label }: { overview: DashboardOverview; wallet: Wallets; label: string }) {
   const { t: tr, language: locale } = useLocale();
   const language: Language = locale === 'PT' ? 'PT' : 'EN';
@@ -138,7 +140,18 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
   const connected = Boolean(evm || solana);
   const assetsId = useId(), positionsId = useId(), needsId = useId(), currentId = useId();
   // The same answer the sidebar's wallet card shows; asked again here when it is older than a minute.
-  const balances = useSharedPortfolio(evm, solana, 60_000);
+  const read = useSharedPortfolio(evm, solana, 60_000);
+  // P01 (BUILD-FLOFI-COINGECKO-NOTIFICATIONS-PORTFOLIO-001): until this visit's history read answers, the balances keep their existing reading
+  // state, so "Needs you" (above them) arrives with them instead of pushing balances already drawn down. A revisit draws the remembered
+  // history at once (no wait); a read that has not answered within HISTORY_WAIT_MS stops holding them back (it never delays them further).
+  const [historyWaited, setHistoryWaited] = useState(false);
+  const historyPending = connected && overview.loading && !historyWaited;
+  useEffect(() => {
+    if (!historyPending) return;
+    const timer = setTimeout(() => setHistoryWaited(true), HISTORY_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [historyPending]);
+  const balances = historyPending ? { ...read, portfolio: null, loading: true, failed: false } : read;
   const [chosen, setChosen] = useState<string | null>(null);
   const positions = usePositions(evm, solana, chosen);
   // Valuations expire: the page re-reads the clock when the earliest one does, so an expired value is never shown as current.

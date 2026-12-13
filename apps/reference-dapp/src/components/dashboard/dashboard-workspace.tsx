@@ -16,7 +16,7 @@ import type { DashboardDetailResponse, DashboardRun, DashboardSnapshot } from '.
 import { DashboardView, type DashboardPresentation, type OpenWorkflow } from './dashboard-view';
 import { WALLET_PROOF_CHANGED } from '../../domain/wallet-proof-events';
 import { RunDetailView } from './run-detail-view';
-import { forgetOverview, peekOverview, readOverview } from '../../state/dashboard-overview';
+import { forgetOverview, peekOverview, rememberOverview } from '../../state/dashboard-overview';
 
 const runReturnPath = () => window.location.hash === '#from-workflows' ? '/app/workflows' as const : '/app/dashboard' as const;
 
@@ -100,7 +100,7 @@ export function DashboardWorkspace({ workflowName, progress, recovery, wallet, h
   const currentDisposition = currentVisibility?.key === currentKey ? currentVisibility.disposition : null;
   const visibleCurrent = currentDisposition === 'VISIBLE' && !(removed?.owner === account && removed.ids.includes(ownedCurrent?.run.runId ?? '')) ? ownedCurrent : null;
   const [loaded, setLoaded] = useState<{ key: string; snapshot?: DashboardSnapshot; response?: DashboardDetailResponse } | null>(() =>
-    // P01: the first page this wallet's read (the shell's, started as soon as the wallet was known, or an earlier visit's) already answered.
+    // P01: the first page an earlier visit of this wallet read (drawn at once; this visit reads again).
     !runId && account && peekOverview(account) ? { key: JSON.stringify([account, runId, 0]), snapshot: peekOverview(account)! } : null);
   const [verifying, setVerifying] = useState(false);
   const [pageState, setPageState] = useState<{ key: string; loading: boolean; issue: string | null } | null>(null);
@@ -113,7 +113,7 @@ export function DashboardWorkspace({ workflowName, progress, recovery, wallet, h
     if (!account || isCurrent || runId && !returnTo) return;
     let cancelled = false;
     const abort = new AbortController();
-    const request = runId ? dashboardRunDetail(account, runId, abort.signal).then(response => ({ key, response })) : readOverview(account, { force: version > 0 }).then(snapshot => ({ key, snapshot }));
+    const request = runId ? dashboardRunDetail(account, runId, abort.signal).then(response => ({ key, response })) : dashboardSnapshot(account, null, abort.signal).then(snapshot => ({ key, snapshot }));
     request.then(value => {
       if (cancelled) return;
       // A listing of this wallet replaces the summaries; any other answer (signed out, unavailable, another wallet) drops them. A record the
@@ -121,6 +121,7 @@ export function DashboardWorkspace({ workflowName, progress, recovery, wallet, h
       if ('snapshot' in value) {
         if (value.snapshot.connection === 'CONNECTED' && sameOwner(value.snapshot.account, account)) {
           rememberListed(account, value.snapshot.runs, false);
+          rememberOverview(account, value.snapshot);
         } else forgetListed();
       } else if (!value.response.detail && value.response.connection !== 'UNAVAILABLE') forgetListed(value.response.connection === 'NOT_FOUND' ? runId ?? undefined : undefined);
       setLoaded(value);
@@ -129,7 +130,7 @@ export function DashboardWorkspace({ workflowName, progress, recovery, wallet, h
         : { key, snapshot: { connection: 'UNAVAILABLE', account, runs: [], hasMore: false } });
     });
     return () => { cancelled = true; abort.abort(); };
-  }, [account, evm, isCurrent, key, returnTo, runId, version]);
+  }, [account, evm, isCurrent, key, returnTo, runId]);
   const visible = loaded?.key === key ? loaded : null;
   const loading = Boolean(account && (!isCurrent && !visible || ownedCurrent && currentDisposition === null));
   const snapshot = visible?.snapshot;

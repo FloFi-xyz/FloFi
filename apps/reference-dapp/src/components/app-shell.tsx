@@ -138,7 +138,6 @@ import { RouterPanel } from './router-panel';
 import { useRouter } from '../state/router-store';
 import { UniversalBridgePanel } from './universal-bridge-panel';
 import { useUniversalRouter } from '../state/universal-router-store';
-import { prefetchOverview } from '../state/dashboard-overview';
 import { DashboardWorkspace } from './dashboard/dashboard-workspace';
 import { PortfolioWidget } from './dashboard/portfolio-widget';
 import { BitcoinWallet } from './dashboard/bitcoin-wallet';
@@ -219,7 +218,7 @@ export type ShellView = {
   readonly draft: string; setDraft(value: string): void; readonly walletNetwork: string | null;
   /** The addresses of the wallets connected in this page (the same two the Dashboard's wallet reads; null: none). */
   readonly wallets: { readonly evm: string | null; readonly solana: string | null };
-  readonly savedPlans: { readonly automationRules?: readonly import('../automations/views').RuleView[] | null; readonly items: readonly { readonly workflowId: string; readonly name: string | null }[] | null; readonly loading: boolean; open(workflowId: string): void;
+  readonly savedPlans: { readonly automationRules?: readonly Extract<Awaited<ReturnType<typeof import('../app/automation-action').createAutomation>>, { ok: true }>['value'][] | null; readonly items: readonly { readonly workflowId: string; readonly name: string | null }[] | null; readonly loading: boolean; open(workflowId: string): void;
     /** The same reopen, answering whether the plan was restored (false: its read failed and nothing changed). */
     reopen(workflowId: string): Promise<boolean>;
     /** Whose plans these are (the same owner every saved-plan read is asked for; null: no wallet), and a plan's steps as the Editor's own overview states them. */
@@ -573,10 +572,6 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     : { kind: 'fork-swap', state: modeA };
   const authoredStepChain = runtimeWorkflow.nodes.find(node => !node.actionType.startsWith('mock-'))?.chainId ?? null;
   const reviewBinding = useReviewAuthorization(simulationSource.kind, authoredStepChain);
-  // P01 (BUILD-FLOFI-COINGECKO-NOTIFICATIONS-PORTFOLIO-001): the wallet's first page of history (the Portfolio's "Needs you") is read as soon as
-  // the wallet is known, on any page, so the Portfolio draws it with its balances instead of inserting it above them; the page joins this read.
-  const historyWallet = reviewBinding.wallet.account;
-  useEffect(() => { prefetchOverview(historyWallet); }, [historyWallet]);
   const stepChain = authoredStepChain ?? reviewBinding.authorization.chain;
   // P0 (owner test 2026-11-12): the Flight decision for the signing wallet, read before each simulation (`flightWalletAccess`). A refusal is shown
   // as this simulation's own classified blocker ("Wallet not linked to your FloFi account"), never as a failed simulation; it applies only while
