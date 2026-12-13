@@ -277,7 +277,8 @@ function footer(analysis: PortfolioAnalysis, language: Language): string[] {
   const lines = analysis.networks ? analysis.networks.filter(n => n.status === 'READ').map(n =>
     translate(language, '{0} on-chain balances read at {1}.', n.name, when(n.observedAt, language))) : [analysis.slot !== null ? translate(language, 'Balances: read on chain from Solana mainnet-beta at {0} (slot {1}).', when(analysis.observedAt, language), String(analysis.slot))
     : translate(language, 'Balances: read on chain from Solana mainnet-beta at {0}.', when(analysis.observedAt, language))];
-  if (analysis.prices.retrievedAt) lines.push(analysis.prices.stale
+  if (analysis.pnl.status === 'OK' || analysis.networks?.some(n => n.pnl.status === 'OK')) lines.push('PnL: CoinGecko');
+  if (analysis.prices.retrievedAt && analysis.assets.some(a => a.valueSource === 'COINGECKO')) lines.push(analysis.prices.stale
     ? translate(language, 'Prices: CoinGecko onchain reference prices (GeckoTerminal), retrieved {0} and served from FloFi\'s cache after a failed refresh; not executable quotes.', when(analysis.prices.retrievedAt, language))
     : translate(language, 'Prices: CoinGecko onchain reference prices (GeckoTerminal), retrieved {0}; not executable quotes.', when(analysis.prices.retrievedAt, language)));
   if (analysis.assets.some(asset => asset.valueSource === 'COINGECKO_NATIVE'))

@@ -16,7 +16,7 @@ const block = (value: unknown) => `\`\`\`flofi\n${JSON.stringify(value)}\n\`\`\`
 
 describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: rich AI replies', () => {
   it('links only the fixed provider credit for market and portfolio sources in both languages', () => {
-    for (const source of ['- Source: CoinGecko onchain data', 'Fonte: dados onchain da CoinGecko', 'Preços: preços de referência onchain da CoinGecko']) {
+    for (const source of ['Source: GeckoTerminal via CoinGecko', 'Fonte: API da CoinGecko', 'PnL: CoinGecko', '- Source: CoinGecko onchain data', 'Fonte: dados onchain da CoinGecko', 'Preços: preços de referência onchain da CoinGecko']) {
       const out = html(source + ' [site](https://example.org)');
       expect(out).toContain('href="https://www.coingecko.com/en/api"');
       expect(out).not.toContain('example.org');

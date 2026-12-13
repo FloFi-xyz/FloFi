@@ -27,6 +27,7 @@ import { copilotNetworkRule, copilotSupportsSection } from './copilot-capabiliti
 import { COPILOT_SERVER_LIMITS, CopilotServiceError, PUBLIC_CODES, addUsage, billingRequest, replyLanguageOf, requestContext, retryAfterSeconds,
   type BillingRequest, type CopilotHttpResponse, type CopilotLimiter, type CopilotModelSettings, type CopilotTelemetry, type CopilotTransport,
   type CopilotUsage } from './copilot-service.ts';
+import { COINGECKO_CREDIT } from '../domain/market-overview';
 import { compactSchema } from './schema-compact.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -578,7 +579,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
     let reply = shownReply(text);
     if (!reply.text && !terminal) return fail('COPILOT_RESPONSE_INVALID');
     report('OK', terminal ? terminal.kind === 'INTENT' ? terminal.intent.kind : 'LIFECYCLE' : 'TEXT');
-    const credit = surface === 'WEB' && marketData && reply.text && !/^(?:Source|Fonte): .*CoinGecko/m.test(reply.text)
+    const credit = surface === 'WEB' && marketData && reply.text && !COINGECKO_CREDIT.test(reply.text)
       ? language === 'PT' ? '\n\nFonte: dados de mercado da CoinGecko.' : '\n\nSource: CoinGecko market data.' : '';
     if (credit && reply.text.length + credit.length > replyMax) reply = shownReply(text, credit.length);
     return { ok: true, text: reply.text + credit, intent: terminal?.kind === 'INTENT' ? terminal.intent : null, lifecycle: terminal?.kind === 'LIFECYCLE' ? terminal.step : null,

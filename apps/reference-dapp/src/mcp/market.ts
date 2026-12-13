@@ -236,5 +236,6 @@ export function portfolioWalletOutput(analysis: PortfolioAnalysis, kind: 'OK' | 
     slot: analysis.slot, provenance: analysis.provenance, mocked: analysis.mocked, valuation: analysis.valuation, concentration: analysis.concentration && {
       largestPercent: analysis.concentration.largestPerMille / 10, top3Percent: analysis.concentration.top3PerMille / 10, valued: analysis.concentration.valued },
     assets: analysis.assets.map(assetView), coverage: analysis.coverage, prices: { ...analysis.prices, source }, performance: analysis.performance,
-    pnl: analysis.pnl };
+    pnl: analysis.pnl, ...analysis.pnl.status === 'OK' || analysis.networks?.some(n => n.pnl.status === 'OK')
+      ? { pnlSource: { provider: 'coingecko', url: COINGECKO_API_URL } } : {} };
 }
