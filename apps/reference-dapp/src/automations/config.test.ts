@@ -123,12 +123,15 @@ describe('BUILD-AUTOMATION-001 operator endpoints', () => {
 });
 
 describe('BUILD-AUTOMATION-001 notification copy', () => {
-  const rule = { name: 'ETH dip', definition: { condition: { type: 'PRICE_BELOW', asset: 'ETH', threshold: '3000', checkEveryMinutes: 15 } } } as unknown as RuleRecord;
+  const rule = { name: 'ETH dip', owner: { namespace: 'eip155', address: '0x' + 'a1'.repeat(20) },
+    definition: { condition: { type: 'PRICE_BELOW', asset: 'ETH', threshold: '3000', checkEveryMinutes: 15 } } } as unknown as RuleRecord;
   const occurrence = { kind: 'PRICE', occurrenceId: 'occ_' + 'a'.repeat(26), strategy: { version: 1, action: 'swap', network: 'base-sepolia', inputAsset: 'USDC',
     outputAsset: 'WETH', amount: '100', slippageBps: 50 }, observation: { asset: 'ETH', priceUsd: '2950.12345678', source: 'CHAINLINK', evidence: 'PUBLIC_READ_ONLY' } } as unknown as OccurrenceRecord;
   it('states the observation, the condition and the action, and that nothing is authorized (EN/PT)', () => {
+    // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): one chat may carry several wallets of an account, so each notification names its wallet and network.
     expect(notificationText('EN', rule, occurrence)).toBe(['FloFi automation “ETH dip”: ETH observed at $2,950.12 (Chainlink) — your condition “ETH below $3,000” is met.',
-      'Prepare 100 USDC → WETH on Base Sepolia?', 'Nothing is authorized: open FloFi, run a fresh simulation, review the Strategy Manifest and sign with your own wallet.'].join('\n'));
+      'Wallet: EVM 0xa1a1…a1a1 · Network: Base Sepolia', 'Prepare 100 USDC → WETH on Base Sepolia?', 'Nothing is authorized: open FloFi, run a fresh simulation, review the Strategy Manifest and sign with your own wallet.'].join('\n'));
+    expect(notificationText('PT', rule, occurrence)).toContain('\nCarteira: EVM 0xa1a1…a1a1 · Rede: Base Sepolia\n');
     expect(notificationText('PT', rule, occurrence)).toMatch(/^Automação do FloFi “ETH dip”: ETH observado em \$2,950\.12 \(Chainlink\)[\s\S]*Preparar 100 USDC → WETH na Base Sepolia\?\nNada está autorizado/);
     expect(notificationText('EN', rule, { ...occurrence, strategy: null } as OccurrenceRecord)).toMatch(/This automation only notifies you\.$/);
   });

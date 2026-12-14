@@ -43,7 +43,8 @@ import type { AutomationLogger } from './log.ts';
 import type { PriceSource } from './price-source.ts';
 import { nextSlotAfter, type Schedule } from './schedule.ts';
 import { MAX_RULES_PER_OWNER, OPEN_OCCURRENCE, type AutomationStore, type EvaluationRecord, type OccurrenceRecord, type Owner, type RuleRecord } from './store.ts';
-import { createLinkCode, ownerBucket, targetsOf, unlinkOwner } from './subscriptions.ts';
+import { ACCOUNT_ID, accountBucket, accountLinksAvailable, accountOfWallet, accountTargetOf, createAccountLinkCode, createLinkCode, ownerBucket, targetsOf, unlinkAccount,
+  unlinkOwner } from './subscriptions.ts';
 import { conditionScale, conditionThreshold, OBSERVED_ASSETS, type MarketToken, type ObservedAsset } from './trigger.ts';
 import { onceEachRun, recordedRunFacts } from './run-facts.ts';
 import type { ActionView, CapabilityView, HistoryEntryView, LinkCodeView, ObservationView, OccurrenceView, OpenedView, OverviewView, ReplacedView, RuleHistoryView, RuleView,
@@ -170,6 +171,12 @@ export function createAutomationService(deps: ServiceDeps) {
 
   /** The wallet namespace that must claim a strategy's approval (Solana networks need a Solana wallet). */
   const namespaceOf = (strategy: StrategySpec): Owner['namespace'] => strategy.action === 'swap' && strategy.network.startsWith('solana') ? 'solana' : 'eip155';
+  /** P06: the signed-in account's notification link and whether it holds this wallet (null without an account session or before 0044). */
+  async function accountNotifications(owner: Owner, account: string | null, now: Date): Promise<{ readonly linked: boolean; readonly holdsWallet: boolean } | null> {
+    if (account === null || !ACCOUNT_ID.test(account) || !await accountLinksAvailable(deps.db)) return null;
+    const [target, holder] = await Promise.all([accountTargetOf(deps.db, config.tenantId, account, 'TELEGRAM', now), accountOfWallet(deps.db, config.tenantId, owner)]);
+    return { linked: target !== null, holdsWallet: holder === account };
+  }
   async function capabilities(owner: Owner): Promise<CapabilityView> {
     const routes: RouteCapability[] = [], unavailable: { asset: TradedAsset; code: string }[] = [];
     for (const asset of TRADED_ASSETS) {
@@ -240,7 +247,7 @@ export function createAutomationService(deps: ServiceDeps) {
   }
 
   return {
-    async overview(owner: Owner): Promise<OverviewView> {
+    async overview(owner: Owner, account: string | null = null): Promise<OverviewView> {
       const now = deps.now(), rules = await store.listRules(owner), names = new Map(rules.map(r => [r.ruleId, r.name]));
       // Applied proposals leave the open list before a wallet request exists. Read the still-live
       // handoffs independently of the short history window and share each run lookup across proposals.
@@ -261,7 +268,8 @@ export function createAutomationService(deps: ServiceDeps) {
       const linked = deps.telegramAvailable ? (await targetsOf(deps.db, config.tenantId, owner, now)).find(t => t.channel === 'TELEGRAM') ?? null : null;
       return { rules: rules.map(r => ruleView(r, counts.get(r.ruleId) ?? 0)), pending: pending.filter(o => o.state === 'PENDING_OWNER' || o.state === 'APPROVAL_CREATED'),
         recent: [...pending.filter(o => o.state === 'COMPLETED'), ...recent], capabilities: await capabilities(owner),
-        telegram: { available: deps.telegramAvailable, linked: linked ? { expiresAt: linked.expiresAt.toISOString() } : null } };
+        telegram: { available: deps.telegramAvailable, linked: linked ? { expiresAt: linked.expiresAt.toISOString(), scope: linked.scope } : null,
+          account: deps.telegramAvailable ? await accountNotifications(owner, account, now) : null } };
     },
 
     async create(owner: Owner, input: unknown): Promise<RuleView> {
@@ -449,15 +457,24 @@ export function createAutomationService(deps: ServiceDeps) {
       return { command: composition.command, workflowHash: composition.workflowHash, summary: composition.summary };
     },
 
-    async telegramLinkCode(owner: Owner): Promise<LinkCodeView> {
+    /**
+     * P06: a signed-in FloFi account (verified server-side by the caller, never an argument the browser chose) links ONE chat for every wallet
+     * it verifiably holds; without an account session, or before 0044 is applied, the code links this wallet only, as before.
+     */
+    async telegramLinkCode(owner: Owner, account: string | null = null): Promise<LinkCodeView> {
       if (!deps.telegramAvailable) refuse('AUTOMATION_CHAT_NOTIFICATIONS_UNAVAILABLE');
-      const now = deps.now();
-      if (!await deps.allow(ownerBucket(config.keys, owner), 5, 3_600, now)) refuse('AUTOMATION_LINK_RATE_LIMITED');
-      const { code, expiresAt } = await createLinkCode(deps.db, config.tenantId, config.keys, owner, now);
+      const now = deps.now(), forAccount = account !== null && ACCOUNT_ID.test(account) && await accountLinksAvailable(deps.db);
+      if (!await deps.allow(forAccount ? accountBucket(config.keys, account!) : ownerBucket(config.keys, owner), 5, 3_600, now)) refuse('AUTOMATION_LINK_RATE_LIMITED');
+      const { code, expiresAt } = forAccount ? await createAccountLinkCode(deps.db, config.tenantId, config.keys, account!, now)
+        : await createLinkCode(deps.db, config.tenantId, config.keys, owner, now);
       return { code, expiresAt: expiresAt.toISOString(), command: `automations ${code}` };
     },
-    async telegramUnlink(owner: Owner): Promise<{ readonly unlinked: boolean }> {
-      return { unlinked: await unlinkOwner(deps.db, config.tenantId, owner, 'TELEGRAM') };
+    /** P06: one action ends the account's link (when signed in) and this wallet's own link, if any. */
+    async telegramUnlink(owner: Owner, account: string | null = null): Promise<{ readonly unlinked: boolean }> {
+      const accountUnlinked = account !== null && ACCOUNT_ID.test(account) && await accountLinksAvailable(deps.db)
+        ? await unlinkAccount(deps.db, config.tenantId, account, 'TELEGRAM') : false;
+      const walletUnlinked = await unlinkOwner(deps.db, config.tenantId, owner, 'TELEGRAM');
+      return { unlinked: accountUnlinked || walletUnlinked };
     },
   };
 }

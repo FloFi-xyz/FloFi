@@ -12,6 +12,7 @@ import type { Binding, WorkflowSource } from './binding.ts';
 import type { Definition } from './definition.ts';
 import { formatScaled, parseScaled, AMOUNT_SCALE } from './decimal.ts';
 import type { TriggerState } from './trigger.ts';
+import { accountLinksAvailable } from './subscriptions.ts';
 import { OPEN_OCCURRENCE, type AutomationStore, type EvaluationReads, type EvaluationRecord, type OccurrenceRecord, type Owner, type RuleRecord } from './store.ts';
 
 const date = (value: unknown) => value instanceof Date ? value : new Date(String(value));
@@ -322,11 +323,18 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
         } else if (inserted) {
           occurrence = occurrenceOf(inserted);
           // A chat notification item only for an owner with a live linked chat: the in-app proposal needs none, and an item nobody can
-          // deliver is never left in the queue.
+          // deliver is never left in the queue. BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): with 0044, the chat linked by the FloFi account
+          // that verifiably holds the owner's wallet now counts too (`subscriptions.ts`).
+          const accounts = await accountLinksAvailable(tx);
           await tx.query(`INSERT INTO work_items (tenant_id, kind, dedupe_key, run_id, payload, state, available_at)
             SELECT $1, $2, $3, NULL, $4::jsonb, 'READY', now() WHERE EXISTS (SELECT 1 FROM automation_notification_targets t
               JOIN channel_conversations c ON c.tenant_id = t.tenant_id AND c.conversation_id = t.conversation_id
-              WHERE t.tenant_id = $1 AND t.owner_namespace = $5 AND t.owner_account = $6 AND t.expires_at > $7 AND c.status = 'ACTIVE')
+              WHERE t.tenant_id = $1 AND t.owner_namespace = $5 AND t.owner_account = $6 AND t.expires_at > $7 AND c.status = 'ACTIVE')${accounts ? `
+              OR EXISTS (SELECT 1 FROM flofi_account_wallets w
+                JOIN automation_account_notification_targets a ON a.tenant_id = w.tenant_id AND a.account_id = w.account_id
+                JOIN channel_conversations c ON c.tenant_id = a.tenant_id AND c.conversation_id = a.conversation_id
+                WHERE w.tenant_id = $1 AND w.ecosystem = (CASE $5 WHEN 'eip155' THEN 'EVM' ELSE 'SOLANA' END) AND w.address = $6 AND a.expires_at > $7
+                  AND c.status = 'ACTIVE')` : ''}
             ON CONFLICT (tenant_id, kind, dedupe_key) WHERE state IN ('READY', 'LEASED') DO NOTHING`,
           [tenantId, NOTIFY_KIND, occurrence.occurrenceId, JSON.stringify({ occurrenceId: occurrence.occurrenceId }), rule.owner.namespace, rule.owner.address, now]);
         } else duplicate = true;

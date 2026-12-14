@@ -14,7 +14,7 @@ import type { Page } from '@playwright/test';
 import { test, expect, installPassiveWallet, assertPassiveWallet, readWorkflowIr, sendChatCommand } from './fixtures';
 import { replayProviderLogos } from './asset-logo-replay';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
-import { editorSectionAction, openBuilder } from './build-entry-navigation';
+import { editorSectionAction, openBuilder, reloadBuilder } from './build-entry-navigation';
 import { chooseLanguage } from './app-origin';
 
 const cards = (page: Page) => page.locator('.build-flow-surface .react-flow__node');
@@ -144,7 +144,8 @@ test('the chat\'s batch sentence authors ONE Batch Payment card; Portuguese name
   expect(nodes.map(node => node.actionType)).toEqual(['asset.transfer.batch']);
   await expect(cards(page).first().locator('.batch-payment-summary')).toHaveText('3 recipients · Total: 150 USDC');
   await chooseLanguage(page.context(), 'PT');
-  await page.reload();
+  // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P03): a reload of /app opens its home; the remembered Canvas is reached through the Editor.
+  await reloadBuilder(page);
   await page.getByRole('button', { name: 'Adicionar pagamento em lote', exact: true }).click();
   const card = cards(page).last();
   await expect(card.locator('.composer-action-name')).toHaveText('Pagamento em lote');
@@ -217,7 +218,8 @@ test('KAN-20: Solana in the Batch Payment card: SOL / USDC / USDT, base58 recipi
   await expect(cards(page).first().locator('.batch-payment-summary')).toHaveText('3 recipients · Total: 0.06 SOL');
   // Portuguese names it "Pagamento em lote", and says the Solana problem in Portuguese.
   await chooseLanguage(page.context(), 'PT');
-  await page.reload();
+  // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P03): a reload of /app opens its home; the remembered Canvas is reached through the Editor.
+  await reloadBuilder(page);
   await page.getByRole('button', { name: 'Adicionar pagamento em lote', exact: true }).click();
   const pt = cards(page).last();
   await expect(pt.locator('.composer-action-name')).toHaveText('Pagamento em lote');

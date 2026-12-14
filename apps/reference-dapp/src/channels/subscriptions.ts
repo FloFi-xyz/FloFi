@@ -18,7 +18,8 @@ export function channelSubscriptions(env: Env, host: ChannelHost): ChannelSubscr
     async link({ channel, conversationId, code, now }) {
       if (channel !== 'TELEGRAM') return { ok: false, code: 'AUTOMATION_CHANNEL_NOT_SUPPORTED' };
       const linked = await consumeLinkCode(host.db, host.tenantId, config.keys, { channel, conversationId, code, now });
-      return linked.ok ? { ok: true, label: short(linked.owner.address), days: Math.round(LINK_TTL_MS / 86_400_000) } : linked;
+      const days = Math.round(LINK_TTL_MS / 86_400_000);
+      return !linked.ok ? linked : linked.owner ? { ok: true, label: short(linked.owner.address), days } : { ok: true, label: '', days, account: true };
     },
     unlink: conversationId => unlinkConversation(host.db, host.tenantId, conversationId),
   };

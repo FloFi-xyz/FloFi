@@ -425,8 +425,10 @@ function Notifications({ overview, owner, busy, run, wallet }: { overview: Overv
     <div className="automation-card">
       <p><strong>{t('In FloFi')}:</strong> {t('always on — proposals wait for you in this workspace.')}</p>
       {!overview.telegram.available ? <p><strong>{t('Telegram')}:</strong> {t('not available on this deployment.')}</p>
-        : overview.telegram.linked ? <p><strong>{t('Telegram')}:</strong> {t('linked to your chat until')} <When iso={overview.telegram.linked.expiresAt} zone={browserZone()}/>
+        : overview.telegram.linked ? <p><strong>{t('Telegram')}:</strong> {t(overview.telegram.linked.scope === 'ACCOUNT' ? 'linked to your chat for every wallet of your FloFi account until' : 'linked to your chat until')} <When iso={overview.telegram.linked.expiresAt} zone={browserZone()}/>
           {' '}<button type="button" className="workspace-action" disabled={busy} onClick={() => void run(() => unlinkTelegram(owner), 'Telegram unlinked.')}>{t('Unlink')}</button></p>
+          // P06: the account's chat covers only the wallets the account verifiably holds; this one is not among them (nothing to connect here).
+          : overview.telegram.account?.linked && !overview.telegram.account.holdsWallet ? <p><strong>{t('Telegram')}:</strong> {t('your FloFi account has a linked chat, but this wallet is not linked to your account, so its automations do not notify there. Link this wallet to your FloFi account to include it.')}</p>
           : <><p><strong>{t('Telegram')}:</strong> {t('not linked.')} <button type="button" className="workspace-action" disabled={busy}
             onClick={() => void run(async () => { const r = await createTelegramLinkCode(owner); if (r.ok) setCode(r.value); return r; })}>{t('Connect Telegram')}</button></p>
             {code && <p role="status">{t('Send this message to the FloFi bot within 10 minutes:')} <code>{code.command}</code></p>}</>}
@@ -767,6 +769,9 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
   const otherLabel = otherKind_ ? t('Automations of your {0} wallet {1}', ...otherKind_) : '';
   const ownerLabel = ownerWallet ? t('Automations of your {0} wallet {1}', ...ownerWallet) : '';
   const otherPending = otherOverview?.pending ?? [];
+  // P06: signed in, Telegram is linked once for the FloFi account (every wallet it holds): one Notifications section. Only without an account
+  // (wallet-level links) does the other wallet show its own.
+  const perWalletLinks = Boolean(other && otherOverview && !overview?.telegram.account && !otherOverview.telegram.account);
   // The other wallet's state is never an empty list while it is unknown: loading, a proof to give, or a read to retry.
   const otherNotice = !other || !otherRead || otherRead.status === 'ok' ? null
     : otherRead.status === 'loading' ? <p className="ux-panel-text" role="status">{t('Loading the automations of your {0} wallet {1}…', ...otherKind_!)}</p>
@@ -864,7 +869,7 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
               </section>}
               {!showSignatures && recentPanel}
               <details className="ux-details automation-notification-settings"><summary>{t('Notification settings')}</summary><Notifications overview={overview} owner={owner} busy={busy} run={run}
-                {...other && otherOverview && ownerWallet ? { wallet: t('Notifications for your {0} wallet {1}', ...ownerWallet) } : {}}/>{other && otherOverview && otherKind_ && <Notifications overview={otherOverview} owner={other} busy={busy} run={runOther}
+                {...perWalletLinks && ownerWallet ? { wallet: t('Notifications for your {0} wallet {1}', ...ownerWallet) } : {}}/>{perWalletLinks && otherKind_ && <Notifications overview={otherOverview!} owner={other!} busy={busy} run={runOther}
                   wallet={t('Notifications for your {0} wallet {1}', ...otherKind_)}/>}</details>
             </>}
   </section>;

@@ -105,6 +105,9 @@ export const CERTIFIED_FORWARD_MIGRATIONS: readonly ForwardCompatibilityCertific
     // operator command on exact schema 41; never by default.
     // V2-UX-TRANSFERS-002: 0043 adds one new table (a sender's private message attached to their own FloFi transfer run, sealed by the application)
     // with the two indexes of its own keys; nothing pre-existing changes. Applied by an operator command on exact schema 42; never by default.
+    // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): 0044 adds two new tables (account-level automation notification links and their one-time
+    // codes) with the indexes of their own keys, and moves a wallet-level link to its account only where `flofi_account_wallets` establishes the
+    // owner unambiguously; nothing pre-existing changes shape. Applied by an operator command on exact schema 43; never by default.
     base: { version: 28, name: 'saved_recipients', sha256: 'ee73e909b6747c47c0bca877c8621d55229348177f0e7c6d68e47000a8fca64f' },
     migrations: [{ version: 29, name: 'finops_ledger', sha256: '9c04f837b7409622b6b485a21facafb25ce1d579ea2bd492ae859e71795c8de7' },
       { version: 30, name: 'finops_sync', sha256: '63b3c6ca82f69787fcb1d5527b7e3fe28b93b01cc8f5af0df85cc8efd597508b' },
@@ -120,8 +123,9 @@ export const CERTIFIED_FORWARD_MIGRATIONS: readonly ForwardCompatibilityCertific
       { version: 40, name: 'bitcoin_recipients', sha256: 'eb8d1d7c5c29dc92b89a2bdc644f624c00eb9df55389d4181aaef7f66cddc682' },
       { version: 41, name: 'bitcoin_wallet_links', sha256: '135b284c540fd73a8b6ca4b810ed271350d43d98a58375494797b5fd43616dea' },
       { version: 42, name: 'conversation_history', sha256: '9cfe708908ac11c085f85e115430da01a15ab9cceea987da9f612eccff3f6fa1' },
-      { version: 43, name: 'transfer_messages', sha256: 'f0071c6af8a4ca8c9e3bd77789b5c6d382a3aaa5d5d811544136691bb3e9483f' }],
-    assessment: 'docs/deploy/SCHEMA-COMPATIBILITY.md#35-certificate-0043_transfer_messages',
+      { version: 43, name: 'transfer_messages', sha256: 'f0071c6af8a4ca8c9e3bd77789b5c6d382a3aaa5d5d811544136691bb3e9483f' },
+      { version: 44, name: 'account_notification_links', sha256: '8fdb3cb9e644b4de69ea05ded3562529f84118ffcc5877caeca254096c3544c9' }],
+    assessment: 'docs/deploy/SCHEMA-COMPATIBILITY.md#36-certificate-0044_account_notification_links',
   },
   {
     // BUILD-FLOFI-UNIFIED-COPILOT-001 (Release A): the v27 build keeps working on a database with 0028 — one new table, flofi_account_recipients

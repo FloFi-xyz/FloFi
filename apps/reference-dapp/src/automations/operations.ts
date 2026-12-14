@@ -65,10 +65,14 @@ function schedulePatch(value: unknown): { readonly schedule: SchedulePatchView }
 }
 
 /** Runs one operation for `owner` (the verified principal). Throws a closed code for invalid arguments and every refusal. */
-export async function runAutomationOperation(service: AutomationService, owner: Owner, method: AutomationOperation, args: readonly unknown[]): Promise<unknown> {
+/**
+ * `account`: the FloFi account of this request's verified session (resolved server-side by the BFF, forwarded server-to-server; null without one).
+ * Only the Telegram link operations and the overview's link state read it (P06); every other operation is the verified wallet's alone.
+ */
+export async function runAutomationOperation(service: AutomationService, owner: Owner, method: AutomationOperation, args: readonly unknown[], account: string | null = null): Promise<unknown> {
   const arity = (n: number) => { if (args.length !== n) invalid(); };
   switch (method) {
-    case 'overview': arity(0); return service.overview(owner);
+    case 'overview': arity(0); return service.overview(owner, account);
     case 'create': arity(1); return service.create(owner, args[0]);
     case 'setState': {
       arity(3);
@@ -90,7 +94,7 @@ export async function runAutomationOperation(service: AutomationService, owner: 
         amount: r!.amount as string, slippageBps: r!.slippageBps as number });
       return { command: prepared.command, summary: prepared.summary };
     }
-    case 'telegramLinkCode': arity(0); return service.telegramLinkCode(owner);
-    case 'telegramUnlink': arity(0); return service.telegramUnlink(owner);
+    case 'telegramLinkCode': arity(0); return service.telegramLinkCode(owner, account);
+    case 'telegramUnlink': arity(0); return service.telegramUnlink(owner, account);
   }
 }

@@ -61,7 +61,13 @@ export type CapabilityView = {
   readonly tokenRoute?: { readonly network: string; readonly networkLabel: string; readonly executable: boolean; readonly reason: string | null;
     readonly fundsClass: 'TEST_FUNDS' | 'REAL_FUNDS' } | null;
 };
-export type TelegramView = { readonly available: boolean; readonly linked: { readonly expiresAt: string } | null };
+/**
+ * BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): `linked.scope` says whether this wallet's notifications reach the chat through the FloFi
+ * account's link (every wallet the account verifiably holds) or through this wallet's own link. `account` (the signed-in FloFi account, once
+ * 0044 is applied; null otherwise): whether it has linked a chat, and whether it holds this wallet (a wallet it does not hold is not covered).
+ */
+export type TelegramView = { readonly available: boolean; readonly linked: { readonly expiresAt: string; readonly scope?: 'WALLET' | 'ACCOUNT' } | null;
+  readonly account?: { readonly linked: boolean; readonly holdsWallet: boolean } | null };
 export type OverviewView = { readonly rules: readonly RuleView[]; readonly pending: readonly OccurrenceView[]; readonly recent: readonly OccurrenceView[];
   readonly capabilities: CapabilityView; readonly telegram: TelegramView };
 export type RuleHistoryView = { readonly rule: RuleView; readonly entries: readonly HistoryEntryView[]; readonly occurrences: readonly OccurrenceView[] };

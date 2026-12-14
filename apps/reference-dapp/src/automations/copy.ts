@@ -38,14 +38,23 @@ const conditionText = (rule: RuleRecord, pt: boolean) => {
 const provenance = (o: Observed, pt: boolean) => `${o.source === 'CHAINLINK' ? 'Chainlink' : o.source === 'COINGECKO' ? (pt ? 'preço de referência da CoinGecko' : 'CoinGecko reference price')
   : o.source === 'FIXTURE' ? (pt ? 'fixture' : 'fixture') : o.source ?? ''}${o.evidence === 'MOCKED' ? ', MOCKED' : ''}`;
 
+/**
+ * BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): one chat may carry the automations of several wallets of a FloFi account, so every
+ * notification names the wallet the automation belongs to (shortened) and, when it prepares a trade, its network.
+ */
+const walletLine = (rule: RuleRecord, strategy: StrategySpec | null, pt: boolean) => {
+  const address = rule.owner.address, short = address.startsWith('0x') ? `${address.slice(0, 6)}…${address.slice(-4)}` : `${address.slice(0, 4)}…${address.slice(-4)}`;
+  const network = strategy && 'network' in strategy ? NETWORKS[strategy.network as keyof typeof NETWORKS]?.label : undefined;
+  return `${pt ? 'Carteira' : 'Wallet'}: ${rule.owner.namespace === 'solana' ? 'Solana' : 'EVM'} ${short}${network ? ` · ${pt ? 'Rede' : 'Network'}: ${network}` : ''}`;
+};
 export function notificationText(language: Language, rule: RuleRecord, occurrence: OccurrenceRecord): string {
-  const pt = language === 'PT', name = shorten(rule.name), act = action(singleStrategy(occurrence.strategy), pt);
+  const pt = language === 'PT', name = shorten(rule.name), strategy = singleStrategy(occurrence.strategy), act = action(strategy, pt);
   const footer = pt ? 'Nada está autorizado: abra o FloFi, rode uma nova simulação, revise o Strategy Manifest e assine com a sua própria carteira.'
     : 'Nothing is authorized: open FloFi, run a fresh simulation, review the Strategy Manifest and sign with your own wallet.';
   if (occurrence.kind === 'WATCH') {
     const assets = ((occurrence.observation as { assets?: Observed[] } | null)?.assets ?? []).map(a => a.priceUsd
       ? `${subject(a)} ${usd(a.priceUsd)}${change(a.priceUsd, a.previousPriceUsd)} · ${provenance(a, pt)}` : `${subject(a)}: ${pt ? 'sem observação' : 'not observed'} (${a.code ?? 'UNAVAILABLE'})`);
-    return [pt ? `Ronda diária do FloFi “${name}”:` : `FloFi daily watch “${name}”:`, ...assets,
+    return [pt ? `Ronda diária do FloFi “${name}”:` : `FloFi daily watch “${name}”:`, walletLine(rule, null, pt), ...assets,
       pt ? 'Abra o FloFi para comprar, vender ou ignorar. Nada aqui autoriza qualquer coisa.' : 'Open FloFi to buy, sell or ignore. Nothing here authorizes anything.'].join('\n');
   }
   const lines = [pt ? `Automação do FloFi “${name}”` : `FloFi automation “${name}”`];
@@ -54,6 +63,7 @@ export function notificationText(language: Language, rule: RuleRecord, occurrenc
     lines[0] += pt ? `: ${subject(o)} observado em ${usd(o.priceUsd ?? '0')} (${provenance(o, pt)}) — a sua condição “${conditionText(rule, pt)}” foi atingida.`
       : `: ${subject(o)} observed at ${usd(o.priceUsd ?? '0')} (${provenance(o, pt)}) — your condition “${conditionText(rule, pt)}” is met.`;
   } else lines[0] += pt ? ' chegou ao horário agendado.' : ' is due.';
+  lines.push(walletLine(rule, strategy, pt));
   lines.push(act ? (pt ? `Preparar ${act}?` : `Prepare ${act}?`) : (pt ? 'Esta automação só avisa você.' : 'This automation only notifies you.'));
   if (act) lines.push(footer);
   return lines.join('\n');

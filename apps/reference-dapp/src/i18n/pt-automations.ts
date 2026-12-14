@@ -13,6 +13,10 @@ export const portugueseAutomations: Readonly<Record<string, string>> = {
   'It is listed on the Automations page with your EVM wallet selected.': 'Ela aparece na página Automações com a sua carteira EVM selecionada.',
   // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P04): the automations of the person's other connected wallet.
   'Automations of your {0} wallet {1}': 'Automações da sua carteira {0} {1}',
+  // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): Telegram linked once per FloFi account.
+  'linked to your chat for every wallet of your FloFi account until': 'conectado à sua conversa para todas as carteiras da sua conta FloFi até',
+  'your FloFi account has a linked chat, but this wallet is not linked to your account, so its automations do not notify there. Link this wallet to your FloFi account to include it.':
+    'a sua conta FloFi tem uma conversa vinculada, mas esta carteira não está vinculada à sua conta, então as automações dela não notificam lá. Vincule esta carteira à sua conta FloFi para incluí-la.',
   'Notifications for your {0} wallet {1}': 'Notificações da sua carteira {0} {1}',
   'Loading the automations of your {0} wallet {1}…': 'Carregando as automações da sua carteira {0} {1}…',
   'Verify your {0} wallet {1} to see its automations.': 'Verifique a sua carteira {0} {1} para ver as automações dela.',

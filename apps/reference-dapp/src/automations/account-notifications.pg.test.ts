@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/**
+ * BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): Telegram linked ONCE per FloFi account, through the EXISTING Channel Core and Telegram adapter,
+ * on a disposable loopback PostgreSQL at schema 44 (the certified 0044), with the Bot API double behind a fake `fetch` (nothing leaves the process):
+ *
+ *   the signed-in account's one-time code → `automations <CODE>` in the chat → the chat covers every wallet the account verifiably holds
+ *   (`flofi_account_wallets`), whichever wallet the page shows → a wallet linked to the account later is covered without reconnecting → its
+ *   due occurrence is one Telegram message naming its wallet and network → a wallet removed from the account stops notifying through it →
+ *   one account-level unlink ends it; STOP in the chat ends it too. Without an account session the code is the wallet's own, as before.
+ */
+import { CERTIFIED_FORWARD_MIGRATIONS, createLogger, createPostgresWorkQueue, forwardMigrationSqlUrl, loadMigrations, migrate, type Migration } from '@defi-workflow-engine/cloud-runtime';
+import { readFile } from 'node:fs/promises';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
+import { botApi, textUpdate, telegramEnv, telegramRequest, TELEGRAM_USER } from '../channels/telegram/fixtures.test-harness.ts';
+import { handleTelegramWebhook } from '../channels/telegram/handler.ts';
+import { createPgHandoffStore, fixedWindow } from '../platform/index.ts';
+import { enabledRuntime, OWNER_A, OWNER_B, scriptedPrices, weeklyDca } from './automation.test-harness.ts';
+import { readAutomationConfig, type AutomationConfig } from './config.ts';
+import { dispatchAutomations } from './dispatch.ts';
+import { automationLogger } from './log.ts';
+import { automationRuntime, newAutomationId } from './runtime.ts';
+import { createPgAutomationStore } from './pg-store.ts';
+import { createAutomationService } from './service.ts';
+import { accountLinksAvailable, targetsOf } from './subscriptions.ts';
+
+const ACCOUNT = 'acct_' + '1'.repeat(32);
+const silent = createLogger({ service: 'test', sink: () => undefined });
+let t: TestDatabase;
+beforeAll(async () => {
+  t = await createTestDatabase({ migrated: false });
+  const certificate = CERTIFIED_FORWARD_MIGRATIONS.find(c => c.base.version === 28)!;
+  const forward: Migration[] = await Promise.all(certificate.migrations.map(async m => ({ ...m, sql: await readFile(forwardMigrationSqlUrl(m), 'utf8') })));
+  await migrate(t.db, [...(await loadMigrations()).slice(0, 28), ...forward]);
+  await t.db.query(`INSERT INTO tenants (tenant_id) VALUES ('default') ON CONFLICT DO NOTHING`);
+});
+afterAll(async () => { await t?.drop(); });
+beforeEach(async () => {
+  await t.db.query(`TRUNCATE automation_notifications, automation_evaluations, automation_occurrences, automation_rules, automation_link_codes, automation_notification_targets,
+    automation_account_link_codes, automation_account_notification_targets, work_items, mcp_handoffs, channel_outbox, channel_events, channel_audit, channel_conversations,
+    flofi_accounts CASCADE`);
+  await t.db.query(`INSERT INTO flofi_accounts (tenant_id, account_id) VALUES ('default', $1)`, [ACCOUNT]);
+});
+/** Links a wallet to the account, as the existing verified wallet-linking flow records it. */
+const holdWallet = (address: string) => t.db.query(`INSERT INTO flofi_account_wallets (tenant_id, ecosystem, address, account_id, origin, provider, provider_name, export, label)
+  VALUES ('default', 'EVM', $1, $2, 'EXTERNAL', 'io.metamask', 'MetaMask', 'NONE', 'MetaMask')`, [address, ACCOUNT]);
+
+function deployment() {
+  const f = telegramEnv({ FLOFI_AUTOMATIONS: 'enabled', FLOFI_AUTOMATION_SECRET: 'automation-secret-'.padEnd(48, 'x') }), api = botApi();
+  const config = readAutomationConfig(f.env) as AutomationConfig;
+  if (!config.enabled) throw new Error('AUTOMATION_CONFIG');
+  const host = { db: t.db, tenantId: 'default' };
+  const sink = { info: () => undefined, warn: () => undefined };
+  let clock = new Date();
+  const now = () => new Date(clock.getTime()), prices = scriptedPrices();
+  const rt = () => automationRuntime(f.env, config, host, automationLogger(sink), now, { runtime: enabledRuntime, price: prices.source, channelSeams: { telegramFetch: api.fetch },
+    channelLog: sink });
+  const service = createAutomationService({ config, db: t.db, store: createPgAutomationStore(t.db, 'default'), handoffs: createPgHandoffStore(t.db, 'default'),
+    allow: fixedWindow(t.db, 'default').allow, runtime: enabledRuntime, price: prices.source, log: automationLogger(sink), now, newId: newAutomationId, telegramAvailable: true });
+  const say = (text: string) => handleTelegramWebhook(telegramRequest(textUpdate(text, { user: TELEGRAM_USER }), f.webhookSecret), { env: f.env, host, runtime: enabledRuntime,
+    fetch: api.fetch, interpreter: null, logger: sink, sleep: async () => undefined });
+  const dispatch = () => dispatchAutomations(rt(), createPostgresWorkQueue({ db: t.db, ownerId: 'w', tenantId: 'default' }), silent, 'w');
+  return { api, service, say, dispatch, set(at: string) { clock = new Date(at); } };
+}
+
+describe('P06 account-level Telegram notifications (schema 44)', () => {
+  it('links once for the account; every held wallet is covered, a newly held one without reconnecting, and a removed one no longer notifies', async () => {
+    expect(await accountLinksAvailable(t.db)).toBe(true);
+    const d = deployment();
+    await holdWallet(OWNER_A.address);
+    const { command } = await d.service.telegramLinkCode(OWNER_A, ACCOUNT);
+    expect((await t.db.query('SELECT account_id FROM automation_account_link_codes')).rows).toEqual([{ account_id: ACCOUNT }]);
+    expect((await t.db.query('SELECT 1 FROM automation_link_codes')).rowCount).toBe(0);
+    await d.say('/start');
+    await d.say(command);
+    expect(d.api.texts().at(-1)).toMatch(/^This chat now receives FloFi automation notifications for every wallet of your FloFi account \(for 90 days/);
+    expect((await d.service.overview(OWNER_A, ACCOUNT)).telegram).toMatchObject({ available: true, linked: { scope: 'ACCOUNT' }, account: { linked: true, holdsWallet: true } });
+
+    // A wallet the account does not hold is not covered, and the page says why instead of offering another connection.
+    expect((await d.service.overview(OWNER_B, ACCOUNT)).telegram).toMatchObject({ linked: null, account: { linked: true, holdsWallet: false } });
+    // Linked to the account later: covered at once, nothing to reconnect.
+    await holdWallet(OWNER_B.address);
+    expect((await d.service.overview(OWNER_B, ACCOUNT)).telegram).toMatchObject({ linked: { scope: 'ACCOUNT' }, account: { linked: true, holdsWallet: true } });
+
+    // Its automation's due occurrence reaches the chat once, naming its wallet and network, with the existing link to review in FloFi.
+    d.set('2026-10-08T10:00:00Z');
+    await d.service.create(OWNER_B, weeklyDca());
+    d.set('2026-10-12T08:00:30Z');
+    await d.dispatch();
+    const occurrence = (await d.service.overview(OWNER_B, ACCOUNT)).pending[0]!;
+    const sent = d.api.delivered().filter(call => String(call.params.text).startsWith('FloFi automation'));
+    expect(sent).toHaveLength(1);
+    expect(String(sent[0]!.params.text)).toContain('\nWallet: EVM 0xb2b2…b2b2 · Network: Base Sepolia\n');
+    expect(d.api.linkOf(sent[0]!)).toBe(`http://127.0.0.1:3100/app/automations?occurrence=${occurrence.occurrenceId}`);
+    await d.dispatch();
+    expect(d.api.delivered().filter(call => String(call.params.text).startsWith('FloFi automation'))).toHaveLength(1);
+
+    // Removed from the account: that wallet stops notifying through the account's chat; the other one stays covered.
+    await t.db.query(`DELETE FROM flofi_account_wallets WHERE address = $1`, [OWNER_B.address]);
+    expect(await targetsOf(t.db, 'default', OWNER_B, new Date())).toEqual([]);
+    expect(await targetsOf(t.db, 'default', OWNER_A, new Date())).toMatchObject([{ channel: 'TELEGRAM', scope: 'ACCOUNT' }]);
+
+    // One account-level action ends it for every wallet.
+    expect(await d.service.telegramUnlink(OWNER_A, ACCOUNT)).toEqual({ unlinked: true });
+    expect((await d.service.overview(OWNER_A, ACCOUNT)).telegram).toMatchObject({ linked: null, account: { linked: false, holdsWallet: true } });
+  });
+
+  it('STOP in the chat ends the account link; without an account session the code is the wallet\'s own, as before', async () => {
+    const d = deployment();
+    await holdWallet(OWNER_A.address);
+    await d.say('/start');
+    await d.say((await d.service.telegramLinkCode(OWNER_A, ACCOUNT)).command);
+    expect(await targetsOf(t.db, 'default', OWNER_A, new Date())).toHaveLength(1);
+    await d.say('stop');
+    expect(await targetsOf(t.db, 'default', OWNER_A, new Date())).toEqual([]);
+
+    const guest = await d.service.telegramLinkCode(OWNER_B);
+    expect((await t.db.query('SELECT owner_account FROM automation_link_codes')).rows).toEqual([{ owner_account: OWNER_B.address }]);
+    expect(guest.command).toMatch(/^automations [A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+    expect((await d.service.overview(OWNER_B)).telegram.account).toBeNull();
+  });
+});

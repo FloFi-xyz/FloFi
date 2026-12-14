@@ -214,6 +214,7 @@ const EN = {
   optedOut: 'You will not receive more messages from FloFi here. Reply START to resume.',
   optedIn: 'Messages resumed.',
   subscribed: (owner: string, days: number) => `This chat now receives FloFi automation notifications for ${owner} (for ${days} days; send STOP to end them, or unlink in FloFi). A notification never authorizes anything: it only points you to FloFi, where your own wallet decides.`,
+  subscribedAccount: (days: number) => `This chat now receives FloFi automation notifications for every wallet of your FloFi account (for ${days} days; send STOP to end them, or unlink in FloFi). A notification never authorizes anything: it only points you to FloFi, where your own wallet decides.`,
   subscribeFailed: 'That code is not valid (it may have expired or been used). Create a new one in FloFi → Automations → Notifications.',
   subscribeUnavailable: 'Automation notifications are not available in this chat.',
   /** Closed-beta guidance: never a grant. Linking uses FloFi's one-time automation code; Flight access is checked server-side afterwards. */
@@ -358,6 +359,7 @@ const PT: Copy = {
   optedOut: 'Você não vai receber mais mensagens do FloFi aqui. Responda VOLTAR para retomar.',
   optedIn: 'Mensagens retomadas.',
   subscribed: (owner, days) => `Esta conversa agora recebe as notificações de automações do FloFi para ${owner} (por ${days} dias; envie PARAR para encerrar, ou desvincule no FloFi). Uma notificação nunca autoriza nada: ela só leva você ao FloFi, onde a sua própria carteira decide.`,
+  subscribedAccount: days => `Esta conversa agora recebe as notificações de automações do FloFi de todas as carteiras da sua conta FloFi (por ${days} dias; envie PARAR para encerrar, ou desvincule no FloFi). Uma notificação nunca autoriza nada: ela só leva você ao FloFi, onde a sua própria carteira decide.`,
   subscribeFailed: 'Esse código não é válido (pode ter expirado ou já ter sido usado). Crie um novo no FloFi → Automações → Notificações.',
   subscribeUnavailable: 'As notificações de automações não estão disponíveis nesta conversa.',
   betaAccess: (code: string) => code === 'BETA_CHANNEL_NOT_LINKED'

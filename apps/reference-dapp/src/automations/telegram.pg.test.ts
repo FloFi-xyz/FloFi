@@ -70,7 +70,7 @@ describe('BUILD-AUTOMATION-001 Telegram notifications through Channel Core', () 
     await d.dispatch();
     const occurrence = (await d.service.overview(OWNER_A)).pending[0]!;
     const sent = d.api.delivered().at(-1)!;
-    expect(String(sent.params.text)).toBe(['FloFi automation “Weekly ETH” is due.', 'Prepare 50 USDC → WETH on Base Sepolia?',
+    expect(String(sent.params.text)).toBe(['FloFi automation “Weekly ETH” is due.', 'Wallet: EVM 0xa1a1…a1a1 · Network: Base Sepolia', 'Prepare 50 USDC → WETH on Base Sepolia?',
       'Nothing is authorized: open FloFi, run a fresh simulation, review the Strategy Manifest and sign with your own wallet.'].join('\n'));
     expect(d.api.linkOf(sent)).toBe(`http://127.0.0.1:3100/app/automations?occurrence=${occurrence.occurrenceId}`);
     expect((await d.service.overview(OWNER_A)).pending[0]!.notifications).toEqual([{ channel: 'TELEGRAM', status: 'QUEUED', code: null }]);

@@ -189,12 +189,16 @@ describe('what a person reads', () => {
     expect(usd('2950.5')).toBe('$2,950.50');
   });
   it('a token notification names the token by symbol and mint and the CoinGecko reference price, and authorizes nothing', () => {
-    const rule = { name: 'BONK price alert', definition: { condition: { type: 'PRICE_ABOVE', asset: 'TOKEN', token: BONK_TOKEN, threshold: '0.00002' } } } as unknown as RuleRecord;
+    const rule = { name: 'BONK price alert', owner: { namespace: 'solana', address: 'So1anaWa11et' + '1'.repeat(30) },
+      definition: { condition: { type: 'PRICE_ABOVE', asset: 'TOKEN', token: BONK_TOKEN, threshold: '0.00002' } } } as unknown as RuleRecord;
     const occurrence = { kind: 'PRICE', strategy: null, observation: { asset: 'TOKEN', token: BONK_TOKEN, priceUsd: '0.0000213', source: 'COINGECKO', evidence: 'PUBLIC_READ_ONLY' } } as unknown as OccurrenceRecord;
     const en = notificationText('EN', rule, occurrence), pt = notificationText('PT', rule, occurrence);
     expect(en).toContain('BONK (DezX…B263) observed at $0.0000213 (CoinGecko reference price)');
     expect(en).toContain('“BONK (DezX…B263) above $0.00002”');
     expect(en).toContain('This automation only notifies you.');
+    // P06: the wallet it belongs to (no network: it prepares no trade).
+    expect(en).toContain('\nWallet: Solana So1a…1111\n');
+    expect(pt).toContain('\nCarteira: Solana So1a…1111\n');
     expect(pt).toContain('preço de referência da CoinGecko');
   });
 });
