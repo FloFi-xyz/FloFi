@@ -85,6 +85,19 @@ describe('attention released only by archived evidence after archive stops', () 
     expect((await flag('jupiter-stale-2')).attention_required).toBe(false);
     expect((await t.db.query(`SELECT state FROM work_items WHERE run_id = 'jupiter-stale-2'`)).rows).toEqual([{ state: 'DEAD' }]);
   });
+  it('the archive task that runs the release (still leased) does not block it; another open archive task does', async () => {
+    await seed({ runId: 'jupiter-stale-4', work: [{ kind: 'evidence.archive', state: 'DEAD' }] });
+    const leased = (await t.db.query<{ id: string }>(`INSERT INTO work_items (tenant_id, kind, dedupe_key, run_id, payload, state, deliveries, lease_owner, lease_token, lease_expires_at)
+      VALUES ('default', 'evidence.archive', 'jupiter-swap:jupiter-stale-4', 'jupiter-stale-4', '{}'::jsonb, 'LEASED', 1, 'worker-x', gen_random_uuid(), now() + interval '1 minute')
+      RETURNING id::text`)).rows[0]!.id;
+    expect(await releaseResolvedArchiveAttention(t.db, 'default', 'jupiter-stale-4')).toBe(false);
+    expect(await releaseResolvedArchiveAttention(t.db, 'default', 'jupiter-stale-4', leased)).toBe(true);
+  });
+  it('never releases a run whose status is not settled, even with an archived bundle and only archive stops', async () => {
+    await seed({ runId: 'keep-unknown-status', status: 'SUBMISSION_RESULT_UNKNOWN', needsObservation: false });
+    expect(await releaseResolvedArchiveAttention(t.db, 'default', 'keep-unknown-status')).toBe(false);
+    expect((await flag('keep-unknown-status')).attention_required).toBe(true);
+  });
   it('is tenant-scoped: another tenant\'s identical run is never read or released', async () => {
     await t.db.query(`INSERT INTO tenants (tenant_id) VALUES ('other') ON CONFLICT DO NOTHING`);
     await seed({ runId: 'jupiter-stale-3' });

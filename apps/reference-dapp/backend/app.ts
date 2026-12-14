@@ -894,7 +894,7 @@ export function createBackend(options: BackendOptions) {
     log.info('evidence.archived', { flow: target.flow, run_id: target.runId, evidence_sha256: stored.sha256, byte_length: stored.byteLength });
     // BUILD-FLOFI-EXECUTION-RECONCILIATION-002: a flag that only stopped archive tasks set is released once the bundle is archived (audited, narrow).
     // Advisory: a failed release never fails the archive; the historical repair (`release-attention`) applies the same predicate later.
-    try { if (await releaseResolvedArchiveAttention(db, item.tenantId, target.runId)) log.info('evidence.attention_released', { run_id: target.runId, basis: 'EVIDENCE_ARCHIVED_AFTER_ARCHIVE_STOP' }); }
+    try { if (await releaseResolvedArchiveAttention(db, item.tenantId, target.runId, item.id)) log.info('evidence.attention_released', { run_id: target.runId, basis: 'EVIDENCE_ARCHIVED_AFTER_ARCHIVE_STOP' }); }
     catch { log.warn('evidence.attention_release_failed', { run_id: target.runId }); }
     await settle({ outcome: 'DONE' });
   };

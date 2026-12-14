@@ -175,7 +175,9 @@ export function createRobinhoodTransferService(input: { rpc?: TransferRpc; rpcs?
             prior.ownerInitiated && !record.ownerInitiated || prior.verdict !== 'PENDING' && record.verdict !== prior.verdict ||
             prior.notSubmitted && !record.notSubmitted || prior.evidence && !same(prior.evidence, record.evidence) || prior.relayScanFrom !== record.relayScanFrom ||
             prior.relayCleanScan && (!record.relayCleanScan || record.relayCleanScan.from !== prior.relayCleanScan.from || record.relayCleanScan.through < prior.relayCleanScan.through) ||
-            record.relayCleanScan && (!Number.isSafeInteger(record.relayCleanScan.from) || !Number.isSafeInteger(record.relayCleanScan.through) || record.relayCleanScan.through < record.relayCleanScan.from) ||
+            record.relayCleanScan && (!Number.isSafeInteger(record.relayCleanScan.from) || !Number.isSafeInteger(record.relayCleanScan.through) || record.relayCleanScan.through < record.relayCleanScan.from
+              // Only for a submitted attempt, from the first block its call could execute (its own preparation, or the first refused run's).
+              || !record.attempt?.transactionHash || record.relayCleanScan.from !== Math.min(record.attempt.preparedAtBlock, record.relayScanFrom ?? Number.MAX_SAFE_INTEGER)) ||
             a && (!b || a.nonce !== b.nonce || a.preparedAtBlock !== b.preparedAtBlock || !same(a.transaction, b.transaction) ||
               a.transactionHash && a.transactionHash !== b.transactionHash || a.reconciled && !b.reconciled)) throw new Error('TRANSFER_STORE_CORRUPT');
       }
@@ -313,7 +315,8 @@ export function createRobinhoodTransferService(input: { rpc?: TransferRpc; rpcs?
     async invalidate(id: string): Promise<TransferRecord> { return locked(idCheck(id), async () => {
       const record = await load(id);
       // BUILD-FLOFI-EXECUTION-RECONCILIATION-002: an edit after the run ended concerns the workflow's next Review, never this execution's outcome.
-      return record.authorization && record.verdict === 'PENDING' ? save({ ...record, authorization: null, error: 'TRANSFER_SEMANTIC_EDIT_REQUIRES_REVIEW' }) : record;
+      // The authorization is always withdrawn; the review-required code is recorded only while the run is still pending.
+      return record.authorization ? save({ ...record, authorization: null, ...record.verdict === 'PENDING' ? { error: 'TRANSFER_SEMANTIC_EDIT_REQUIRES_REVIEW' } : {} }) : record;
     }); },
     /** Re-verifies the Review against fresh state, reserves the nonce, then persists PREPARED before any wallet request. */
     async begin(id: string, account: string, workflow: SemanticWorkflow): Promise<TransferBegin> { return locked(idCheck(id), async () => {

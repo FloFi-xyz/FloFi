@@ -95,6 +95,7 @@ export async function observeOwnerStep(runtime: EngineRuntime, input: { readonly
     const listed = await runtime.runs(flow, input.wallet);
     if (!listed.ok) return { verdict: 'UNAVAILABLE', code: listed.code };
     const recent = listed.value.filter(r => r.flow === flow && Date.parse(r.updatedAt) >= since);
+    // Both owner run listings (embedded and remote) return the 25 most recent runs, more than MAX_CANDIDATES, so a cut is always detectable here.
     truncated = recent.length > MAX_CANDIDATES;
     candidates = recent.slice(0, MAX_CANDIDATES);
   }

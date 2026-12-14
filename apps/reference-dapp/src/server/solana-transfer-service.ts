@@ -181,7 +181,8 @@ export function createSolanaTransferService(input: { profile: SolanaTransferProf
     async invalidate(id: string): Promise<SolanaTransferRecord> { return locked(idCheck(id), async () => {
       const record = await load(id);
       // BUILD-FLOFI-EXECUTION-RECONCILIATION-002: an edit after the run ended concerns the workflow's next Review, never this execution's outcome.
-      return record.authorization && record.verdict === 'PENDING' ? save({ ...record, authorization: null, error: `${X}_SEMANTIC_EDIT_REQUIRES_REVIEW` }) : record;
+      // The authorization is always withdrawn; the review-required code is recorded only while the run is still pending.
+      return record.authorization ? save({ ...record, authorization: null, ...record.verdict === 'PENDING' ? { error: `${X}_SEMANTIC_EDIT_REQUIRES_REVIEW` } : {} }) : record;
     }); },
     async begin(id: string, owner: string, workflow: SemanticWorkflow): Promise<SolanaTransferBegin> { return locked(idCheck(id), async () => {
       if (!input.executionEnabled) throw new Error(profile.realFunds ? `${X}_MAINNET_EXECUTION_NOT_ENABLED` : `${X}_EXECUTION_NOT_ENABLED`);

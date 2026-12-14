@@ -89,6 +89,8 @@ export type RunHarness = Awaited<ReturnType<typeof workflowRunHarness>>;
 /** Everything a conversational workflow run touches, on one disposable database. `flows`: the enabled owner-execution flows. */
 export async function workflowRunHarness(db: Database, options: {
   readonly flows?: readonly FlowName[]; readonly sequences?: boolean; readonly delegation?: boolean;
+  /** The simulated clock's start (default: the delegation harness's fixed date). A real worker process reads the real clock instead. */
+  readonly start?: Date;
   /** Handoff policy env (e.g. mainnet networks for Swap→Bridge→Swap). Defaults to test-funds only. */
   readonly policyEnv?: Readonly<Record<string, string | undefined>>;
   /** BUILD-FLOFI-UNIVERSAL-WORKFLOW-002: user-funded execution on the MOCKED chain double for these chains (default: not enabled). */
@@ -111,7 +113,7 @@ export async function workflowRunHarness(db: Database, options: {
    */
   readonly sequencesUserFunded?: boolean;
 } = {}) {
-  const d = await delegationHarness(db);
+  const d = await delegationHarness(db, options.start ? { start: options.start } : {});
   const facts: DelegationFacts = options.delegation === false ? null : { mode: 'MOCKED_HARNESS', unavailable: null };
   const reported = options.sequencesUserFunded && options.userFundedChains ? { userFunded: { enabled: true, code: null, chains: options.userFundedChains, bundlerChains: [],
     solanaNonceAccounts: false } } : {};

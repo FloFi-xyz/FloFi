@@ -7,7 +7,8 @@
  * evidence was archived, so the owner's Portfolio still listed the swap as needing attention.
  *
  * The release is deliberately narrow and evidence-driven:
- *   - the run no longer needs observation (nothing about its transaction outcome is open);
+ *   - the run no longer needs observation and its status is a settled one (RECONCILED, or a composition's COMPLETED / Pix's PAYMENT_SETTLED, which
+ *     carry evidence): nothing about its transaction outcome is open;
  *   - its Evidence Bundle row exists in `evidence_objects` (archived);
  *   - at least one task stopped for it, and every stopped task is an `evidence.archive` (a stopped `reconcile`, or any other kind, keeps the flag:
  *     its own resolution needs its own evidence);
@@ -16,7 +17,7 @@
  * is audited with its approval reference; the worker's automatic release is logged and reconstructable from the same durable rows. It never
  * touches a run that may still have an unknown financial outcome.
  */
-import type { Database, Queryable } from '@defi-workflow-engine/cloud-runtime';
+import type { Database } from '@defi-workflow-engine/cloud-runtime';
 import { recordAudit } from '../store.ts';
 
 export const ATTENTION_RELEASE_AUDIT_KIND = 'SUPPORT_ATTENTION_RELEASE';
@@ -25,12 +26,12 @@ const APPROVAL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{2,127}$/;
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 /** The predicate, over `execution_runs r`: shared by the worker, the dry run and the apply, so they can never disagree. */
-const RESOLVED = `r.attention_required AND NOT r.needs_observation
+const RESOLVED = `r.attention_required AND NOT r.needs_observation AND r.status IN ('RECONCILED', 'COMPLETED', 'PAYMENT_SETTLED')
   AND EXISTS (SELECT 1 FROM evidence_objects e WHERE e.tenant_id = r.tenant_id AND e.run_id = r.run_id)
   AND EXISTS (SELECT 1 FROM work_items d WHERE d.tenant_id = r.tenant_id AND d.run_id = r.run_id AND d.state = 'DEAD')
   AND NOT EXISTS (SELECT 1 FROM work_items d WHERE d.tenant_id = r.tenant_id AND d.run_id = r.run_id AND d.state = 'DEAD' AND d.kind <> 'evidence.archive')
   AND NOT EXISTS (SELECT 1 FROM work_items o WHERE o.tenant_id = r.tenant_id AND o.run_id = r.run_id AND o.state IN ('READY', 'LEASED')
-    AND o.kind = 'evidence.archive')`;
+    AND o.kind = 'evidence.archive' AND o.id::text IS DISTINCT FROM $3::text)`;
 
 export type AttentionReleaseCandidate = { readonly runId: string; readonly flow: string; readonly status: string; readonly provenance: string;
   readonly errorCode: string | null; readonly stoppedArchiveTasks: readonly string[]; readonly evidenceArchivedAt: string };
@@ -51,10 +52,16 @@ const candidateOf = (row: Row): AttentionReleaseCandidate => ({ runId: row.run_i
  * so the automatic release is not written there: its basis stays reconstructable from durable rows (the archived bundle in `evidence_objects`
  * and the stopped `evidence.archive` tasks, which are never pruned), exactly the facts Support's lifecycle reads as "verified resolved".
  */
-export async function releaseResolvedArchiveAttention(db: Queryable, tenantId: string, runId: string): Promise<boolean> {
-  const { rows } = await db.query<{ run_id: string }>(`UPDATE execution_runs r SET attention_required = false
-    WHERE r.tenant_id = $1 AND r.run_id = $2 AND ${RESOLVED} RETURNING r.run_id`, [tenantId, runId]);
-  return rows.length === 1;
+export async function releaseResolvedArchiveAttention(db: Database, tenantId: string, runId: string, currentWorkId: string | null = null): Promise<boolean> {
+  // `currentWorkId`: the archive task running this release (still LEASED until it settles) is not an open archive of the run.
+  // The run row is locked first, then the predicate is read in a new statement: a concurrent dead-letter (which locks the same row) is either
+  // fully visible (its stopped task keeps the flag) or waits for this transaction (it then sets the flag again).
+  return db.transaction(async tx => {
+    if (!(await tx.query('SELECT 1 FROM execution_runs WHERE tenant_id = $1 AND run_id = $2 FOR UPDATE', [tenantId, runId])).rows.length) return false;
+    const { rows } = await tx.query<{ run_id: string }>(`UPDATE execution_runs r SET attention_required = false
+      WHERE r.tenant_id = $1 AND r.run_id = $2 AND ${RESOLVED} RETURNING r.run_id`, [tenantId, runId, currentWorkId]);
+    return rows.length === 1;
+  });
 }
 
 /**
@@ -69,11 +76,13 @@ export async function releaseResolvedAttention(host: { readonly db: Database; re
     throw new Error('ATTENTION_RELEASE_REQUEST_INVALID');
   if (input.apply && !APPROVAL.test(input.apply.approvalRef)) throw new Error('ATTENTION_RELEASE_APPROVAL_REQUIRED');
   const { rows } = await host.db.query<Row>(`${SELECT} WHERE r.tenant_id = $1 AND ($2::text IS NULL OR r.run_id = $2) AND ${RESOLVED}
-    ORDER BY r.run_id LIMIT $3`, [host.tenantId, input.runId ?? null, input.limit]);
+    ORDER BY r.run_id LIMIT $4`, [host.tenantId, input.runId ?? null, null, input.limit]);
   const candidates = rows.map(candidateOf), released: string[] = [], skipped: { runId: string; code: string }[] = [];
   if (input.apply) for (const candidate of candidates) {
     const done = await host.db.transaction(async tx => {
-      const locked = await tx.query<Row>(`${SELECT} WHERE r.tenant_id = $1 AND r.run_id = $2 AND ${RESOLVED} FOR UPDATE OF r`, [host.tenantId, candidate.runId]);
+      // Lock first, then read the predicate in a fresh statement (a concurrent dead-letter is never half-seen).
+      await tx.query('SELECT 1 FROM execution_runs WHERE tenant_id = $1 AND run_id = $2 FOR UPDATE', [host.tenantId, candidate.runId]);
+      const locked = await tx.query<Row>(`${SELECT} WHERE r.tenant_id = $1 AND r.run_id = $2 AND ${RESOLVED}`, [host.tenantId, candidate.runId, null]);
       if (!locked.rows[0]) return false;
       await tx.query(`UPDATE execution_runs SET attention_required = false WHERE tenant_id = $1 AND run_id = $2`, [host.tenantId, candidate.runId]);
       await recordAudit(tx, host.tenantId, { actor: input.apply!.actor, kind: ATTENTION_RELEASE_AUDIT_KIND, outcome: 'OK', target: `run:${candidate.runId}`,

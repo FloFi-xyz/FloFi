@@ -2021,6 +2021,13 @@ function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () 
         // run reached the chain through a relay (a relayed redemption leaves the owner nonce unchanged, so the nonce check above cannot see it).
         // (Checked for every refused attempt, not only while the Review still shows the delegation: it may have been cleared since.)
         for (const refused of run.attempts.filter(a => a.state === 'REJECTED' && a.txHash === null)) {
+          // BUILD-FLOFI-EXECUTION-RECONCILIATION-002 (security review): a swap carries the Review expiry plus SWAP_ONCHAIN_DEADLINE_GRACE_SECONDS. A refused
+          // attempt whose nonce is still unconfirmed while something waits at that nonce in the node's pool may be that very swap (a refusal the wallet
+          // misreported): no second swap is prepared until that nonce is settled.
+          if (refused.step === 'swap' && refused.tx.nonce !== undefined && /^0x[0-9a-f]+$/i.test(refused.tx.nonce)) {
+            const refusedNonce = BigInt(refused.tx.nonce);
+            if (nonce <= refusedNonce && pending > refusedNonce) fail('RELAYED_EXECUTION_PENDING');
+          }
           const scan = await relayedExecutions(rpc, P, refused, refused.preBlock, async txHash => await persistence.claims.holder(P.chainId, txHash) !== null,
             RELAY_DUPLICATE_SCAN_REQUESTS);
           if (scan.verified.length || scan.unclassified.length) { await save({ ...run, divergence: 'REJECTED_ATTEMPT_EXECUTED', reviewedManifestHash: null }); fail('RECONCILIATION_MISMATCH'); }

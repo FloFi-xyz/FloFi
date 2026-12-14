@@ -58,6 +58,17 @@ describe('expired confirm-mode owner steps', () => {
       expect((await h.store.steps(run.runId))[0]!.state).toBe('AWAITING_OWNER');
     } finally { await t.drop(); }
   });
+  it('when more of the owner\'s runs of the flow exist than are read, absence proves nothing: the step stays observed', async () => {
+    const t = await createTestDatabase();
+    try {
+      const h = await workflowRunHarness(t.db, { delegation: false }), { run, approval } = await loaded(h);
+      // Seventeen newer runs of the same flow for other workflows: the step's own run (if any) could be past the candidates read.
+      for (let i = 0; i < 17; i++) h.flows.ownerExecutes('base-sepolia-swap', h.evm.address, approval.composed.steps[1]!.workflow, 'REFUSED_BEFORE_SUBMISSION');
+      const after = new Date(run.expiresAt.getTime() + OWNER_STEP_EXPIRY_GRACE_MS + 3_600_000);
+      expect(await advanceRun(deps(h, after), run.runId)).toMatchObject({ state: 'RUNNING' });
+      expect((await h.store.steps(run.runId))[0]!.state).toBe('AWAITING_OWNER');
+    } finally { await t.drop(); }
+  });
   it('a potentially submitted step is never ended by its expiry: its financial observation continues', async () => {
     const t = await createTestDatabase();
     try {

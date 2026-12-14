@@ -43,7 +43,7 @@ Chain facts were read from two public providers where each served the data (Base
 |---|---|
 | The workflow sweep re-armed any open run without a READY/LEASED item, including runs whose item had just exhausted its budget: 30 fresh items for each of two bridges (15,000 deliveries apiece, every ~3 h before KAN-31 pacing). | A run whose newest advance item is DEAD is re-armed only for a legitimate condition: progress after the stop, its expiry pass once, or something possibly in flight (ATTENTION, AWAITING_OWNER/DELEGATED/UNCERTAIN step, SUBMITTED/UNCERTAIN/AUTHORIZED group) after a 6 h cooldown. Owner actions re-arm directly as before. |
 | Stalled waits: 10 min after 1 h without change. | Unchanged up to 24 h; after a day without change, 30 min. Passes per day for a stalled 60 s wait: 1,440 → 144 → 48 (unit test). Never scheduled past the run's expiry. |
-| Expired confirm-mode owner steps never prepared: observed indefinitely. | Blocked after expiry + 15 min when the flow recorded no run for the step (and the candidate list was not truncated); any recorded flow run keeps it observed. |
+| Expired confirm-mode owner steps never prepared: observed indefinitely. | Blocked after expiry + 24 h when the flow recorded no run for the step (and the candidate list was not truncated); any recorded flow run keeps it observed. |
 | Relay duplicate scan: up to 400 `eth_getLogs` per observation from the prepared block, progress lost on any refusal. | A candidate-free prefix is persisted (`relayCleanScan`), capped at the provider's `finalized` block, monotonic and validated by the store; refused reads keep earlier progress; no `finalized` block keeps nothing. Second observation of a 4,100-block capped window: under 40 log reads instead of 400 (test). |
 | A flag set by stopped archives stayed after the bundle was archived. | The archive handler releases it in one statement when every stopped task of the run was an archive, the bundle exists, and the run is not observed (logged `evidence.attention_released`). |
 
@@ -130,7 +130,39 @@ the store; older binaries ignore it (rollback safe). The worker role already hol
 - D: the Ethereum receipt status relies on FloFi's recorded receipt; the public provider withheld it (the deadline overrun is independent).
 - Public RPC rate limits (`mainnet.base.org` `-32011`) still apply to production observation if that provider is configured.
 
+Accepted residual risks (specialist review, low):
+
+- Swap deadline: on Base and Robinhood (no reviewed nonce), a wallet that reports an explicit refusal (4001) for a swap it actually broadcast
+  leaves that transaction executable for up to 600 s more than before, while the same Review may prepare a retry. Owner-bound networks are
+  covered by the nonce reservation and the relayed-duplicate scan; every execution is still bounded by the reviewed minimum output.
+- Relay scan prefix: a provider that answers an empty `eth_getLogs` for blocks it has not indexed, below the `finalized` block it reports,
+  would be trusted once and not re-read. A complete scan within one observation already trusted each such read once; the prefix is capped at
+  the finalized block, any log ends it, and nothing is kept without a finalized block.
+
+- Expired owner step: a step's flow page has no server gate tied to the workflow run. A page kept open more than a day past a seven-day window
+  could still prepare and sign after the step was blocked; that flow run is reconciled and listed by its own flow, while the workflow run reads
+  "expired". The 24 h margin keeps this to that case.
+- Relayed (not direct) Smart Account transfers: their own redemption log ends the kept prefix just before it, so later scans re-read from there;
+  they stay pending (fail closed) rather than gaining the full read reduction.
+
+### Specialist review dispositions
+
+| Reviewer | Finding | Disposition |
+|---|---|---|
+| flofi-workflow | Archive handler's release never fired (its own LEASED task counted as open) | Fixed: the running task id is excluded; PG test |
+| flofi-workflow | Release did not check status | Fixed: settled statuses only; PG test |
+| flofi-workflow | Expired step could be blocked while its page can still prepare | Margin raised to 24 h; residual documented above |
+| flofi-workflow | `truncated` blind to listing caps | Checked: both listings return 25 (> 16 candidates); comment and PG test added |
+| flofi-security | Release vs concurrent dead-letter race | Fixed: lock the run row, then evaluate the predicate in a fresh statement (worker and CLI) |
+| flofi-security | `invalidate` left authorization on final records | Fixed: authorization always withdrawn; code only while PENDING |
+| flofi-security | Cursor not bound to the attempt | Fixed: `validate` requires a submitted attempt and `from` equal to its first executable block |
+| flofi-security, flofi-swap | Longer deadline after a misreported refusal | Owner-bound networks: a new swap is refused while the refused attempt's nonce is unconfirmed and pending in the pool. Base/Robinhood and the already-mined case: accepted residual (above) |
+| flofi-swap | Prefix trusts one empty read | Accepted residual (above) |
+| flofi-swap | No test of the Base multicall deadline | Added (base-swap.test.ts) |
+
 ## 11. Rollout and rollback
 
 Deploy API and worker together (ordinary deploy). Order does not matter for safety: an older worker keeps the old re-arm behaviour; an older API
-reads the new transfer field as absent. Rollback is an ordinary redeploy of the previous release; nothing written by this build needs reverting.
+reads the new transfer field as absent. A swap Review created by the previous release (deadline equal to its expiry, 60 s TTL) that is executed
+after the deploy is refused once with `OWNER_STATE_CHANGED_REVIEW_REQUIRED` and presents a new Review (fails closed). Rollback is an ordinary
+redeploy of the previous release; nothing written by this build needs reverting.
