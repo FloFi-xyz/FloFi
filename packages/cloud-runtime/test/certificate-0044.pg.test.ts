@@ -100,7 +100,8 @@ describe('BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): certificate for 0044 a
     expect(await insert(ACCOUNT_A, 3)).toBe('23505');
     expect(await insert(ACCOUNT_B, 0)).toBe('23505');
     expect(await insert('acct_' + 'f'.repeat(32), 3)).toBe('23503');
-    expect(await insert('not-an-account', 3)).toBe('23514');
+    // A malformed account id names no account: the foreign key refuses it too.
+    expect(await insert('not-an-account', 3)).toBe('23503');
     await db.query(`DELETE FROM channel_conversations WHERE conversation_id = $1`, [chat(1)]);
     await db.query(`DELETE FROM automation_notification_targets WHERE conversation_id = $1`, [chat(2)]);
     expect(await insert(ACCOUNT_B, 2)).toBe('ok');
