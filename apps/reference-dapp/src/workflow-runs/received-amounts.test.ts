@@ -44,3 +44,14 @@ it('requires the exact reviewed recipient, chain and token in a final EVM delive
   for (const patch of [{ recipient: USDC_BASE }, { token: recipient }, { chainId: SOLANA }, { orderBound: false }])
     expect(amountsFromOwnerRecord(record({ review, destination: { ...destination, ...patch } })).received).toEqual([]);
 });
+
+it('binds only the certified safe fill of the reviewed token and recipient', () => {
+  const recipient = '0x' + 'a'.repeat(40);
+  const destination = { transferAmount: '120', safe: true, recipient, outputToken: USDC_BASE };
+  const run = { format: 'flofi.router-run.v1', verdict: 'RECONCILED', source: { safe: true }, destination,
+    review: { recipient, intent: { destinationChain: BASE, outputToken: USDC_BASE } } };
+  expect(amountsFromOwnerRecord(run)).toMatchObject({ recipient, recipientChain: BASE, received: [{ asset: BASE + '/erc20:' + USDC_BASE, amount: '120' }] });
+  for (const patch of [{ safe: false }, { outputToken: recipient }, { recipient: USDC_BASE }, { transferAmount: null }])
+    expect(amountsFromOwnerRecord({ ...run, destination: { ...destination, ...patch } }).received).toEqual([]);
+  expect(amountsFromOwnerRecord({ ...run, verdict: 'REFUNDED' }).received).toEqual([]);
+});

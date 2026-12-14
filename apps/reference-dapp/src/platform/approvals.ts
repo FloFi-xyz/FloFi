@@ -21,8 +21,8 @@ import { networkScope } from '../server/network-scope.ts';
 import { recomposeWithCatalogs } from './recompose.ts';
 import { strategyTestNetworks } from './strategy.ts';
 import { semanticWorkflowHash, type Composition, type WorkflowComposition } from '../engine/strategy-engine';
-import { ENGINE_VERSION, evaluateWorkflowGates, handoffFindings, workflowPlan, type ExecutionPlan, type Gates, type HandoffPolicy, type PlanStep } from '../mcp/execution.ts';
-import { compositionChain, externalOneStepPlan, oneStepFactsAllow, ONE_STEP_RUN_REQUESTERS } from './external-single-step.ts';
+import { BEST_BRIDGE_ENGINE_VERSION, ENGINE_VERSION, evaluateWorkflowGates, handoffFindings, workflowPlan, type ExecutionPlan, type Gates, type HandoffPolicy, type PlanStep } from '../mcp/execution.ts';
+import { bestBridgeStep, compositionChain, externalOneStepPlan, oneStepFactsAllow, ONE_STEP_RUN_REQUESTERS } from './external-single-step.ts';
 import { assertSafeOutput } from '../mcp/simulation.ts';
 import { newId } from '../mcp/oauth/crypto.ts';
 import type { EvidenceRecord, McpRuntime as EngineRuntime } from '../mcp/runtime.ts';
@@ -179,7 +179,9 @@ export async function prepareApprovalRequest(deps: ApprovalDeps, requester: Appr
   const stored = sequence ? { strategy: workflow.strategy, workflowHash: workflow.workflowHash } : { strategy: composition.strategy, workflowHash: composition.workflowHash };
   const draft = { handoffId, requester: requesterScope(requester), grantId: requester.kind === 'MCP_ACCOUNT' ? requester.grantId : null,
     requesterContext: requester.kind === 'MCP_ACCOUNT' ? {} : requester.context ?? {}, clientId: requester.clientId, clientName: requester.displayName,
-    secretDigest: digest, strategy: stored.strategy, workflowHash: stored.workflowHash, engineVersion: ENGINE_VERSION,
+    secretDigest: digest, strategy: stored.strategy, workflowHash: stored.workflowHash,
+    engineVersion: sequence && workflow.steps.some(s => s.strategy.action === 'bridge' && s.strategy.routing === 'best')
+      ? BEST_BRIDGE_ENGINE_VERSION : ENGINE_VERSION,
     networkEnvironment: gates.plan.networkEnvironment, fundsClass: gates.plan.fundsClass, plan: gates.plan, expiresAt };
   const rules = { maxPending: deps.rules.maxPending, supersedeSameWorkflow: deps.rules.supersedeSameWorkflow };
   return { ok: true as const, draft, rules, value: { approvalId: handoffId, approvalUrl: approvalUrl(deps.origin, secret), workflowHash: stored.workflowHash,
@@ -201,9 +203,10 @@ export async function prepareApprovalRequest(deps: ApprovalDeps, requester: Appr
 async function externalOneStepRun(deps: ApprovalDeps, requester: ApprovalRequester, workflow: WorkflowComposition): Promise<(Gates & { readonly plan: ExecutionPlan }) | null> {
   if (!ONE_STEP_RUN_REQUESTERS.includes(requester.kind) || workflow.steps.length !== 1 || !deps.singleStepRuns) return null;
   const plan = workflowPlan(workflow, { run: true });
-  if (!externalOneStepPlan(requester.kind, plan)) return null;
+  const best = bestBridgeStep(workflow);
+  if (!externalOneStepPlan(requester.kind, plan, best)) return null;
   const facts = await (deps.runtime.sequences?.() ?? Promise.resolve(null)).catch(() => null);
-  if (!oneStepFactsAllow(facts, plan.steps[0]!.flow!, compositionChain(workflow.steps[0]!.workflow))) return null;
+  if (best ? !facts?.enabled : !oneStepFactsAllow(facts, plan.steps[0]!.flow!, compositionChain(workflow.steps[0]!.workflow))) return null;
   if (!await deps.singleStepRuns().catch(() => false)) return null;
   const gates = await evaluateWorkflowGates(workflow, deps.runtime, deps.policy, { run: true }).catch(() => null);
   return gates?.handoff.allowed && gates.plan.kind === 'SEQUENTIAL' ? gates : null;
@@ -455,7 +458,7 @@ export async function approvalProgress(h: HandoffRecord, runtime: EngineRuntime,
     ? { receiptSharingUrl: `${origin}/approve?view=receipt-sharing#${encodeURIComponent(h.handoffId)}` } : {};
   // BUILD-FLOFI-UNIVERSAL-CHANNEL-EXECUTION-PARITY-001 (flofi-workflow/security reviews): an MCP or channel proposal of ONE step keeps its one-step
   // consent contract when FloFi runs it as a run: without the owner's status sharing the requester learns nothing of what ran (as for SINGLE_FLOW).
-  if (externalOneStepPlan(h.requesterKind, h.plan) && !h.shareStatus && h.status !== 'PENDING') return { ...status, ...sharing, runs: [], runsVisible: false,
+  if (externalOneStepPlan(h.requesterKind, h.plan, h.engineVersion === BEST_BRIDGE_ENGINE_VERSION) && !h.shareStatus && h.status !== 'PENDING') return { ...status, ...sharing, runs: [], runsVisible: false,
     workflowRun: null, statusHidden: true as const, note: 'The owner has not shared the status of runs started from this proposal.' };
   const run = h.plan.kind === 'SEQUENTIAL' && workflowRuns ? await workflowRuns.byHandoff(h.handoffId) : null;
   const workflowRun = run && workflowRuns && belongsToApproval(h, run) ? await sharedWorkflowReceiptFees(h, run,

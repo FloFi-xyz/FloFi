@@ -20,7 +20,11 @@ import type { NetworkScope } from '../domain/network-scope';
 import { networkScope } from '../server/network-scope.ts';
 import { operationWalletAddress, resolveOperationWallet } from '../domain/wallet-inventory.ts';
 import type { WalletRef } from './handoff-store.ts';
-import { UNIVERSAL_QUOTE_SUBJECTS } from '@defi-workflow-engine/workflow-contracts';
+import { routerNetworkOf } from '../domain/router-authoring.ts';
+import { bestPreparedBridge, certifiedBridgeCandidates } from '../server/universal-router/requests.ts';
+import type { RouterRecord } from '../server/router-service.ts';
+import type { UniversalRecord } from '../server/universal-router/types.ts';
+import { UNIVERSAL_QUOTE_SUBJECTS, validateUniversalBridgeWorkflow, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 
 /**
  * P0 catalog reliability (P0-E): three simultaneous read-only MCP simulations (an Arbitrum swap, a Base → Arbitrum bridge and a Base Aave supply)
@@ -142,6 +146,60 @@ export async function simulatePreview(runtime: EngineRuntime, request: PreviewRe
   return previewBoundStep(runtime, c, plan, binding, request, options);
 }
 
+// Compare inside the existing admission slot. Keep the authored composition and its hash intact.
+// This helper performs read-only simulations. Only the runner can bind a pending step.
+async function previewBridge(runtime: EngineRuntime, workflow: SemanticWorkflow, owner: string, signal?: AbortSignal) {
+  const candidates = certifiedBridgeCandidates(workflow);
+  const network = candidates[0] && routerNetworkOf(candidates[0].workflow);
+  if (!network || !runtime.info) return null;
+  const universal = 'crosschain-universal';
+  const router = network === 'mainnet' ? 'crosschain-router' : `crosschain-router-${network}` as const;
+  const [sourceMode, routerMode, sourceInfo, routerInfo] = await Promise.all([
+    runtime.mode(universal), runtime.mode(router), runtime.info(universal), runtime.info(router),
+  ]);
+  if (!sourceMode || sourceMode === 'off' || sourceMode !== routerMode || !sourceInfo?.executionEnabled || !routerInfo?.executionEnabled) return null;
+  const fields = validateUniversalBridgeWorkflow(workflow);
+  const routes = [...fields.providers.includes('relay') ? [{ provider: 'relay' as const, workflow }] : [], ...candidates];
+  const prepared: { flow: PreviewPlan['flow']; review: UniversalRecord['review'] | RouterRecord['review']; record: UniversalRecord | RouterRecord }[] = [];
+  if (signal?.aborted) return refuse('SIMULATION_CANCELLED');
+  const results = await Promise.allSettled(routes.map(async candidate => {
+    const flow = candidate.provider === 'relay' ? universal : router;
+    return { candidate, flow, result: await runtime.preview(flow, [candidate.workflow, owner], undefined, signal) } as const;
+  }));
+  let failure: { code: string; refusals?: unknown } | undefined;
+  for (const answer of results) {
+    if (signal?.aborted) return refuse('SIMULATION_CANCELLED');
+    if (answer.status === 'rejected') throw answer.reason;
+    const { candidate, flow, result } = answer.value;
+    if (!result.ok) {
+      if (['SIMULATION_BUSY', 'SIMULATION_RATE_LIMITED', 'SIMULATION_CANCELLED', 'MCP_REQUEST_TIMEOUT', 'MCP_REQUEST_CANCELLED'].includes(result.code)) return refuse(result.code);
+      if (!failure || /TIMEOUT|DEADLINE_EXCEEDED/.test(result.code)) failure = result;
+      continue;
+    }
+    const record = result.value as UniversalRecord | RouterRecord;
+    if (record?.format !== (flow === universal ? 'flofi.universal-bridge-run.v1' : 'flofi.router-run.v1') ||
+        record.provenance !== (sourceMode === 'live' ? 'PUBLIC_MAINNET' : 'MOCKED') ||
+        record.owner !== owner || record.phase !== 'PREPARED' || record.authorization !== null || record.attempts.length ||
+        record.review.selection.selected !== candidate.provider || JSON.stringify(record.workflow) !== JSON.stringify(candidate.workflow))
+      return refuse('UNIVERSAL_REVIEW_CHANGED');
+    prepared.push({ flow, review: record.review, record });
+  }
+  const winner = bestPreparedBridge(workflow, prepared, Date.now());
+  if (!winner) {
+    const code = failure?.code ?? 'UNIVERSAL_NO_EXECUTABLE_ROUTE';
+    const refusals = routeRefusalsFor(code, failure?.refusals);
+    return refuse(code, refusals ? { providerRefusals: refusals, reason: refusalReason(refusals) } : {});
+  }
+  return winner;
+}
+
+export async function selectPendingBridge(runtime: EngineRuntime, composition: Composition, owner: string) {
+  const admission = await admitSimulation(undefined, undefined);
+  if (admission !== 'GRANTED') return refuse(admission);
+  try { return await previewBridge(runtime, composition.workflow as SemanticWorkflow, owner); }
+  finally { releaseSimulationSlot(); }
+}
+
 async function previewBoundStep(runtime: EngineRuntime, c: Composition, plan: PreviewPlan, binding: SubjectBinding,
   request: PreviewRequest, options: PreviewOptions): Promise<SimulationPreview> {
   let destination: string | null = null;
@@ -161,6 +219,15 @@ async function previewBoundStep(runtime: EngineRuntime, c: Composition, plan: Pr
   const quote = binding.source === 'PUBLIC_QUOTE_SUBJECT', subject = binding.address;
   let preview;
   try {
+    if (plan.flow === 'crosschain-universal' && plan.subject === 'EVM' && subject && !destination) {
+      const winner = await previewBridge(runtime, c.workflow as SemanticWorkflow, subject, options.signal);
+      if (winner) {
+        const view = projectSimulation(winner.flow, winner.record);
+        // The adapter's manifest commits to the projected hash, not the authored Universal step.
+        return { composition: c, plan: { ...plan, flow: winner.flow }, simulationSubject: subject,
+          view: winner.flow === plan.flow ? view : { ...view, canonicalArtifacts: null } };
+      }
+    }
     preview = quote ? await runtime.preview(plan.flow, [c.workflow, UNIVERSAL_QUOTE_SUBJECTS.SOLANA], 'QUOTE', options.signal)
       : await runtime.preview(plan.flow, subject ? [c.workflow, subject, ...destination ? [destination] : []] : [c.workflow], undefined, options.signal);
   } finally { releaseSimulationSlot(); }
