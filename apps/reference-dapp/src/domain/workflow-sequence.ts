@@ -234,6 +234,7 @@ export function boundProjection(step: SequenceStep, amount: string | null, conte
       return { ...step.projection, nodes: [{ ...node, inputs: changed.inputs, userConstraints: changed.userConstraints }] } as Workflow;
     } catch { return null; }
   }
+  if (step.fundedBy !== null && amount === null) return null;
   if (amount === null || !step.input || amount === step.input.amount) return step.projection;
   if (amount === '0') return null;
   const decimal = formatAssetAmount(amount, step.input.decimals);
@@ -295,7 +296,10 @@ export function deliveredByRecord(kind: string, record: unknown, output: Sequenc
     const token = record.review.route.outputToken, units = record.received;
     if (output.chainId.startsWith('eip155:') && output.address !== null &&
       (!isObject(record.destination) || record.destination.orderProof !== 'RELAY_EVM_TOKEN_V1' ||
-        record.destination.final !== true || record.destination.amount !== units)) return null;
+        record.destination.orderBound !== true || record.destination.final !== true || record.destination.amount !== units ||
+        !same(record.destination.chainId, record.destination.token) || !isObject(token) || token.decimals !== output.decimals ||
+        typeof record.review.recipient !== 'string' || !/^0x[0-9a-f]{40}$/i.test(record.review.recipient) ||
+        typeof record.destination.recipient !== 'string' || record.destination.recipient.toLowerCase() !== record.review.recipient.toLowerCase())) return null;
     return isObject(token) && same(token.chainId, token.kind === 'NATIVE' ? null : token.address) && typeof units === 'string' && UNITS.test(units) ? units : null;
   }
   if (kind === 'router' && record.verdict === 'RECONCILED' && isObject(record.destination)) {

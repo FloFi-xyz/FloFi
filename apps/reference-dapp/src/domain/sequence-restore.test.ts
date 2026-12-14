@@ -146,7 +146,7 @@ describe('BUILD AAVE-V3-EXPANSION-001 sequence restoration after a refresh', () 
     expect(bridgeStep.output).toMatchObject({ chainId: 'eip155:8453', address: USDC });
     const record = (destination: Record<string, unknown> | undefined, received = '9990000') => ({ format: 'flofi.universal-bridge-run.v1', verdict: 'RECONCILED', owner: OWNER,
       workflow: { workflowId: s.workflow.workflowId, nodes: [{ nodeId: bridgeNode.nodeId }] }, received, ...destination ? { destination } : {},
-      review: { route: { sourceChain: 'eip155:1', destinationChain: 'eip155:8453', outputToken: { chainId: 'eip155:8453', kind: 'TOKEN', address: USDC, decimals: 6 } } } });
+      review: { recipient: OWNER, route: { sourceChain: 'eip155:1', destinationChain: 'eip155:8453', outputToken: { chainId: 'eip155:8453', kind: 'TOKEN', address: USDC, decimals: 6 } } } });
     const pointer = (received: string | null): StoredCompletion[] => [{ nodeId: bridgeNode.nodeId, node: stepNodeKey(bridgeNode), kind: 'universal', runKey: 'xuni-' + 'b'.repeat(32), received }];
     const read = (value: unknown): RecordReader => async () => value;
     // Reconciled, but no RELAY_EVM_TOKEN_V1 proof (or a proof of a different amount): the bridge ran — it is restored as completed, never offered
@@ -157,7 +157,7 @@ describe('BUILD AAVE-V3-EXPANSION-001 sequence restoration after a refresh', () 
       expect(restored).toEqual({ unreadable: false, proven: [expect.objectContaining({ kind: 'universal', received: null })] });
     }
     // With the independent Relay ERC-20 order proof the delivered amount funds the Supply.
-    const proof = { orderProof: 'RELAY_EVM_TOKEN_V1', amount: '9990000', final: true };
+    const proof = { chainId: 'eip155:8453', token: USDC, recipient: OWNER, orderBound: true, orderProof: 'RELAY_EVM_TOKEN_V1', amount: '9990000', final: true };
     expect((await proveCompletions(pointer(null), s.workflow, sequence, read(record(proof)))).proven).toMatchObject([{ kind: 'universal', received: '9990000' }]);
     expect((await proveCompletions(pointer('9990000'), s.workflow, sequence, read(record(proof)))).proven).toMatchObject([{ received: '9990000' }]);
     // A pointer an earlier client stored with an amount the record no longer proves (no RELAY_EVM_TOKEN_V1, which a reconciled legacy record can

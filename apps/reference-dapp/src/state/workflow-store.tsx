@@ -139,7 +139,7 @@ type Store = { restorationEpoch: number;
    * current step alone (a funded step bound to what its producer delivered), or the canonical workflow itself when it is not a sequence.
    * The Canvas and chat always edit the canonical `state.workflow`.
    */
-  runtimeWorkflow: Workflow; sequence: SequenceView | null;
+  runtimeWorkflow: Workflow; selectBridgeRuntime(authored: Workflow, prepared: Workflow): void; sequence: SequenceView | null;
   /** Records that the sequence's current step reconciled (from its own durable record); the next step becomes the runtime workflow. */
   completeSequenceStep(index: number, completion: StepCompletion): void;
   /**
@@ -446,7 +446,12 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
   const bound = runtimeStep?.bound ?? null;
   const producerDelivery = currentStep?.fundedBy !== null && currentStep?.fundedBy !== undefined ? completed[currentStep.fundedBy]?.received ?? null : null;
   const boundWorkflow = runtimeStep?.workflow ?? null;
-  const runtimeWorkflow = sequence && currentStep ? boundWorkflow ?? currentStep.projection : state.workflow;
+  const authoredStep = sequence && currentStep ? boundWorkflow ?? currentStep.projection : state.workflow;
+  // A prepared provider projection belongs to this exact step, revision and funding amount only.
+  // Never write it into the editable workflow or carry it into the next step.
+  const [bridgeRuntime, setBridgeRuntime] = useState<{ authored: Workflow; prepared: Workflow } | null>(null);
+  const runtimeWorkflow = bridgeRuntime && (bridgeRuntime.authored === authoredStep || JSON.stringify(bridgeRuntime.authored) === JSON.stringify(authoredStep)) ? bridgeRuntime.prepared : authoredStep;
+  const selectBridgeRuntime = (authored: Workflow, prepared: Workflow) => setBridgeRuntime({ authored, prepared });
   const sequenceView: SequenceView | null = sequence && currentStep ? { steps: sequence.steps, cursor, current: currentStep, completed, bound, finished,
     fundingIssue: finished || currentStep.fundedBy === null ? null : currentStep.funding.some(f => completed[f.fundedBy]?.received == null) || producerDelivery === null ? 'DELIVERY_NOT_PROVEN'
       : currentStep.funding.some(f => completed[f.fundedBy]?.received === '0') || producerDelivery === '0' ? 'NOTHING_DELIVERED'
@@ -809,7 +814,7 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     batchSetup, batchDrafts, startBatchSetup, editBatchDraft, discardBatchDraft, applyBatchDraft,
     recipientInputs: history.recipientInputs, editCanvasRecipient,
     canRedo: history.future.length > 0, undo, redo, moveCanvasNodes, addCanvasCommand, duplicateCanvasNodes, readCanvasViewport, rememberCanvasViewport, forgetCanvasViewport,
-    pending, propose, applyProposal, dismissProposal: () => setPending(null), commitChatCommand, undoChatCommit, stagedPosition, clearStagedPosition, stageLiquidityPosition, stageLendingPosition, ...reviewState, runtimeWorkflow, sequence: sequenceView, sequenceRestore, completeSequenceStep, recordExecutedAction, executedActions, executedNodeIds,
+    pending, propose, applyProposal, dismissProposal: () => setPending(null), commitChatCommand, undoChatCommit, stagedPosition, clearStagedPosition, stageLiquidityPosition, stageLendingPosition, ...reviewState, runtimeWorkflow, selectBridgeRuntime, sequence: sequenceView, sequenceRestore, completeSequenceStep, recordExecutedAction, executedActions, executedNodeIds,
     chain, eligibility, generateArtifacts, refreshArtifacts, accessCheck }}>
     <BaseObservationProvider>{children}</BaseObservationProvider>
   </Context.Provider>;

@@ -10,7 +10,7 @@
  *    `RelayNativeDeposit` logs observed on Arbitrum One and Robinhood Chain.
  *  - Relay Solana Depository program `99vQwtBwYtrqqD9YSXbdum3KBdxPAVxYTaQ3cfnJSrN2`: executable, owned by the upgradeable BPF loader,
  *    ProgramData `6y7C7Lfh1WRRbKohE2FQmFBD2asw3yMi17kStwEcAWWF`, upgrade authority `6Bz8AWWipCDf7XCSqNuRXrEtKZM5M4Y56uP9ZRjSaMWD`, last
- *    deployed at slot 386,211,280. The program is upgradeable by Relay: FloFi pins the deployment slot and authority and fails closed on
+ *    deployed at slot 476,090,101 (rechecked 2026-12-14, finalized deposit at 481,512,742). The program is upgradeable by Relay: FloFi pins the deployment slot and authority and fails closed on
  *    any redeployment until it is re-verified.
  * A different deployment anywhere fails closed (`UNIVERSAL_UNEXPECTED_CONTRACT`).
  *
@@ -128,7 +128,7 @@ export const UNIVERSAL_ROUTER_DEPLOYMENT: UniversalRouterDeployment = Object.fre
   solana: Object.freeze({ chain: JUPITER_SOLANA_MAINNET.chain, cluster: 'mainnet-beta', walletChain: 'solana:mainnet', genesisHash: JUPITER_SOLANA_MAINNET.genesisHash,
     rpc: JUPITER_SOLANA_MAINNET.rpc, explorer: 'https://solscan.io/',
     relayProgram: '99vQwtBwYtrqqD9YSXbdum3KBdxPAVxYTaQ3cfnJSrN2', relayProgramData: '6y7C7Lfh1WRRbKohE2FQmFBD2asw3yMi17kStwEcAWWF',
-    relayUpgradeAuthority: '6Bz8AWWipCDf7XCSqNuRXrEtKZM5M4Y56uP9ZRjSaMWD', relayDeploymentSlot: 386_211_280,
+    relayUpgradeAuthority: '6Bz8AWWipCDf7XCSqNuRXrEtKZM5M4Y56uP9ZRjSaMWD', relayDeploymentSlot: 476_090_101,
     computeUnitPriceMicroLamports: '50000', maximumComputeUnits: 200_000 }),
   bitcoin: Object.freeze({ chain: BITCOIN_MAINNET, explorer: 'https://mempool.space/', indexers: Object.freeze(['https://mempool.space/api', 'https://blockstream.info/api']),
     finalConfirmations: 6, deliveryAttentionSeconds: 10_800, proofOfWork: 'MAINNET' as const }),

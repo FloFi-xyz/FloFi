@@ -8,7 +8,7 @@ import { useWorkflow } from './workflow-store';
 import { injected, useBuild009Wallet } from './build009-wallet-store';
 import { useJupiter } from './jupiter-store';
 import { signSolanaMessage, signWithSolanaWallet } from '../wallet/solana-wallet';
-import { universalBegin, universalDiscover, universalHandoff, universalInfo, universalInvalidate, universalObserve, universalRefresh, universalReport, universalReview,
+import { prepareEvmBridge, universalBegin, universalDiscover, universalHandoff, universalInfo, universalInvalidate, universalObserve, universalRefresh, universalReport, universalReview,
   universalRouterAvailability, universalRuns, universalSimulate, universalStatus, universalSubmit, universalWalletFailure, type UniversalEcosystem,
   type UniversalRunSummary } from '../app/universal-router-action';
 import { solanaSessionStatus, solanaSignIn, solanaSignInChallenge, walletSessionStatus, walletSignIn, walletSignInChallenge } from '../app/wallet-session-action';
@@ -19,6 +19,7 @@ import { bridgeReviewChanges, REQUOTE_IN_PLACE, requotableInPlace, type BridgeRe
 import { isBitcoinQuotePolicyRefusal } from '../domain/bridge-failure';
 import { observeWalletNonce, walletNonceRefusal } from '../domain/wallet-nonce';
 import { useSettlementSync } from './settlement-sync';
+import type { useRouter } from './router-store';
 import type { DiscoveryResult } from '../server/universal-router/discovery';
 import type { UniversalRecord, UniversalWalletDiagnostic } from '../server/universal-router/types';
 import { bridgeEstimateRequest } from '../domain/bridge-estimate';
@@ -37,7 +38,7 @@ type Pointer = { id: string; attemptId?: string; ecosystem: UniversalEcosystem; 
 type Store = { available: boolean; /** BUILD-FLOFI-CHAT-E2E-FIX-002: false until availability answered. */ availabilityKnown: boolean; executionEnabled: boolean; details: UniversalBridgeDetails | null; ecosystem: UniversalEcosystem | null;
   owner: string | null; destinationWallet: string | null; record: UniversalRecord | null; discovery: DiscoveryResult | null; busy: boolean; signing: boolean;
   error: string | null; correlationId: string | null; retired: boolean; destinationRetired?: boolean; recovered: boolean; runs: readonly UniversalRunSummary[]; signedIn: boolean;
-  connect(): Promise<void>; signIn(): Promise<void>; discover(): Promise<void>; simulate(): Promise<void>; refresh(): Promise<void>; review(): Promise<void>;
+  connect(): Promise<void>; signIn(): Promise<void>; discover(): Promise<void>; simulate(adopt?: ReturnType<typeof useRouter>['adoptBridge']): Promise<void>; refresh(): Promise<void>; review(): Promise<void>;
   execute(): Promise<void>; observe(): Promise<void>; open(runId: string): Promise<void>; loadRuns(): Promise<void>; switchNetwork(): Promise<void>;
   /** BUILD-FLOFI-MAINNET-EXEC-002: the last automatic in-place re-quote (the refusal code and the material values it changed), or null. */
   requoted: { readonly code: string; readonly runId: string; readonly changes: readonly BridgeReviewChange[] } | null;
@@ -243,7 +244,7 @@ export function UniversalRouterProvider({ children, approvalDestination = null }
     const result = unwrap(await universalDiscover(bridgeEstimateRequest(node, owner, destinationWallet)));
     if (latest.current === snapshot && latestDiscoveryScope.current === scope) setDiscovery(result);
   }); }
-  async function simulate() { await operation(async () => {
+  async function simulate(adopt?: ReturnType<typeof useRouter>['adoptBridge']) { await operation(async () => {
     // HOTFIX-WORKFLOW-CONCURRENCY-001: a pending bridge never blocks a new, separate one; earlier runs keep being observed server-side.
     // BUILD-FLOFI-BETA-REGRESSION-FIX-001 (FIX-09): every simulation resolves into a defined outcome. A wallet sign-in the wallet never answers
     // (production 2026-11-18: "Simulando o fluxo…" forever) or a network call that never settles becomes a coded refusal; busy clears and the
@@ -253,6 +254,16 @@ export function UniversalRouterProvider({ children, approvalDestination = null }
     const account = await bounded(establishSession(), SIGNIN_TIMEOUT_MS, 'UNIVERSAL_WALLET_SIGNIN_TIMEOUT');
     const current = () => latest.current === snapshot && universalSimulationWalletsCurrent(wallets, latestSimulationWallets.current, account);
     if (!current()) return;
+    if (adopt && executionEnabled && ecosystem === 'EVM' && destinationEcosystem === 'EVM' &&
+        details?.fields.providers.some(id => id === 'lifi' || id === 'across') &&
+        (!record || retired || record.phase === 'PREPARED' && !record.authorization && !record.attempts.length)) {
+      const prepared = await bounded(prepareEvmBridge(snapshot, account), SIMULATION_TIMEOUT_MS, 'UNIVERSAL_SIMULATION_TIMEOUT');
+      if (!current()) return;
+      const winner = unwrap(prepared);
+      if (winner.record.format === 'flofi.router-run.v1') return adopt(snapshot, winner.record, winner.session);
+      setRecovered(false); accept(winner.record); void refreshRuns();
+      return;
+    }
     const result = await bounded(universalSimulate(snapshot, account, wallets.destination ?? undefined), SIMULATION_TIMEOUT_MS, 'UNIVERSAL_SIMULATION_TIMEOUT');
     if (!current()) return;
     const value = unwrap(result);

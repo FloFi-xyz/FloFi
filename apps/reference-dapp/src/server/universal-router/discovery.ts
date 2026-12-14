@@ -43,7 +43,7 @@ export type DiscoveryResult = { readonly format: 'flofi.universal-discovery.v1';
   readonly timing?: { readonly firstExecutableMs: number | null; readonly totalMs: number; readonly providers: readonly DiscoveryTiming[] } };
 export const QUOTE_SUBJECTS = UNIVERSAL_QUOTE_SUBJECTS;
 const UNITS = /^(0|[1-9][0-9]{0,77})$/;
-const AVAILABILITY = /_(HTTP_\d+|RATE_LIMITED|UNAVAILABLE|RESPONSE_TOO_LARGE|RESPONSE_INVALID|URL_INVALID)$/;
+const AVAILABILITY = /_(HTTP_\d+|RATE_LIMITED|TIMEOUT|UNAVAILABLE|RESPONSE_TOO_LARGE|RESPONSE_INVALID|URL_INVALID)$/;
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const units = (v: unknown) => typeof v === 'string' && UNITS.test(v) ? v : typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? String(v) : null;
 const seconds = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.min(86_400, Math.round(v)) : null;
@@ -263,7 +263,10 @@ export function createUniversalDiscovery(config: { readonly http: UniversalHttp;
       if (pending.length) controller.abort();
       if (options.signal?.aborted) throw new Error('UNIVERSAL_DISCOVERY_CANCELLED');
       // Ordered by the caller's provider order before ranking, so equal ranks keep the deterministic provider order.
-      const candidates = rank(providers.flatMap(p => answers.get(p) ?? [candidate(p, p, 'TEMPORARILY_UNAVAILABLE', { reason: `${PROVIDER_CODE[p]}_DISCOVERY_WINDOW_ELAPSED` })]));
+      const observedAt = now();
+      const candidates = rank(providers.flatMap(p => answers.get(p) ?? [candidate(p, p, 'TEMPORARILY_UNAVAILABLE', { reason: `${PROVIDER_CODE[p]}_DISCOVERY_WINDOW_ELAPSED` })])
+        .map(c => c.status === 'EXECUTABLE' && (!c.expiresAt || !(Date.parse(c.expiresAt) > observedAt.getTime()))
+          ? candidate(c.provider, c.bridge, 'TEMPORARILY_UNAVAILABLE', { reason: 'UNIVERSAL_QUOTE_EXPIRED' }) : c));
       const totalMs = Math.round(clock() - started);
       const log = createLogger({ service: 'flofi-quotes' });
       for (const c of candidates) log.info('quote.provider_result', {
@@ -279,7 +282,7 @@ export function createUniversalDiscovery(config: { readonly http: UniversalHttp;
       const recommended = candidates.findIndex(c => c.executableBy === 'UNIVERSAL_ROUTER');
       const status = candidates.length ? candidates[0]!.status : 'NO_ROUTE';
       return { format: 'flofi.universal-discovery.v1', sourceChain: r.source.chain, destinationChain: r.destination.chain, inputToken: r.inputToken, outputToken: r.outputToken,
-        amount: r.amount, observedAt: now().toISOString(), quoteSubjects: r.owner && r.recipient ? 'OWNER' : 'PUBLIC_QUOTE_SUBJECT', candidates,
+        amount: r.amount, observedAt: observedAt.toISOString(), quoteSubjects: r.owner && r.recipient ? 'OWNER' : 'PUBLIC_QUOTE_SUBJECT', candidates,
         recommended: recommended >= 0 ? recommended : null, status,
         completeness: pending.length ? 'PARTIAL' : 'COMPLETE', pendingProviders: pending,
         timing: { firstExecutableMs, totalMs, providers: providers.map(p => ({ provider: p, durationMs: durations.get(p) ?? null, settled: answers.has(p) })) } };

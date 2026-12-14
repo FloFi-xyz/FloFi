@@ -72,9 +72,9 @@ export function buildEstimateFailureMessage(code: string): string {
   // P0: the quote endpoint shares the Flight gate; its refusal is named, never 'the quote provider or network is unavailable'.
   const refusal = flightRefusalMessage(code) ?? stockTradingRefusal(code);
   if (refusal) return refusal;
-  if (/BELOW_MINIMUM|AMOUNT_TOO_LOW/.test(code)) return 'The amount is below the provider minimum. Choose a larger amount or another provider.';
-  if (/ABOVE_MAXIMUM|AMOUNT_TOO_HIGH/.test(code)) return 'The amount is above the provider maximum. Choose a smaller amount or another provider.';
-  if (/INSUFFICIENT_LIQUIDITY/.test(code)) return 'The provider has insufficient liquidity for these assets and this amount. Try another provider or try again later.';
+  if (/BELOW_MINIMUM|AMOUNT_TOO_LOW/.test(code)) return 'The amount is below the provider minimum. Choose a larger amount.';
+  if (/ABOVE_MAXIMUM|AMOUNT_TOO_HIGH/.test(code)) return 'The amount is above the provider maximum. Choose a smaller amount.';
+  if (/INSUFFICIENT_LIQUIDITY/.test(code)) return 'The provider has insufficient liquidity for these assets and this amount. Try again later.';
   if (/INTERNAL_ERROR/.test(code)) return 'An internal quote error occurred. Try again or use the support reference.';
   if (/QUOTE_EXPIRED/.test(code)) return 'This quote expired. Request a fresh estimate.';
   if (/CONFIGURATION|NOT_CONFIGURED/.test(code)) return 'Quote service is not configured. Contact support.';

@@ -320,6 +320,12 @@ export function simulationError(error: string, kind?: SimulationSource['kind']):
   // refusal (nothing was signed or sent) and the owner can simply try again.
   if (error === 'UNIVERSAL_WALLET_SIGNIN_TIMEOUT') return 'Your wallet did not answer the sign-in request, so this step was not simulated and nothing was signed or sent. Open your wallet and choose Review to try again.';
   if (error === 'UNIVERSAL_SIMULATION_TIMEOUT') return 'The bridge provider did not answer in time, so this step was not simulated and nothing was signed or sent. Try again in a moment.';
+  if (/^ROUTER_(?:UNEXPECTED_CONTRACT|CONTRACT_CODE_MISSING|DEPLOYMENT_MISMATCH|SIMULATION_)/.test(error) ||
+      /^UNIVERSAL_(?:PROVIDER_|INSUFFICIENT_|UNEXPECTED_CONTRACT$|SERVICE_UNAVAILABLE$|OPERATION_FAILED$|SIMULATION_)/.test(error) ||
+      kind === 'universal' && /^(?:RELAY|MAYAN|LIFI|ACROSS)_/.test(error) && error !== 'RELAY_NO_ROUTE') {
+    const explanation = bridgeFailureMessage(error);
+    if (explanation) return explanation;
+  }
   if (error === 'JUPITER_QUOTE_TIMEOUT') return 'Jupiter did not answer in time. Simulate again in a moment.';
   if (error === 'JUPITER_RATE_LIMITED') return 'Jupiter is limiting requests. Wait a moment and simulate again.';
   // CG-005: a token named by its exact mint is read from the chain before any route is used; each refusal says what the chain or Jupiter said.

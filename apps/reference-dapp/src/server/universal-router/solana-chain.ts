@@ -31,16 +31,29 @@ export async function solanaMintFacts(rpc: SolanaRpc, mint: string): Promise<Sol
 }
 /** The Relay program is still the verified deployment: executable, upgradeable-loader program, same ProgramData, authority and deployment slot. */
 export async function assertSolanaRelayProgram(rpc: SolanaRpc, d: UniversalSolanaDeployment): Promise<{ deploymentSlot: number; authority: string | null }> {
-  const { accounts } = await readSolanaAccounts(rpc, [d.relayProgram]), program = accounts[0];
-  if (!program || program.owner !== BPF_UPGRADEABLE_LOADER || program.data.length !== 36 || new DataView(program.data.buffer, program.data.byteOffset).getUint32(0, true) !== 2 ||
-      base58Encode(program.data.slice(4, 36)) !== d.relayProgramData) fail('UNIVERSAL_UNEXPECTED_CONTRACT');
-  const header = solanaRecord(await rpc('getMultipleAccounts', [[d.relayProgramData], { encoding: 'base64', commitment: 'confirmed', dataSlice: { offset: 0, length: 45 } }]),
-    'SOLANA_RPC_INVALID');
-  const value = Array.isArray(header.value) ? header.value[0] : null, raw = value ? solanaRecord(value, 'SOLANA_RPC_INVALID') : fail('UNIVERSAL_UNEXPECTED_CONTRACT');
-  const data = Array.isArray(raw.data) ? fromBase64(raw.data[0], 100) : fail('SOLANA_RPC_INVALID');
-  if (raw.owner !== BPF_UPGRADEABLE_LOADER || data.length !== 45 || new DataView(data.buffer, data.byteOffset).getUint32(0, true) !== 3) fail('UNIVERSAL_UNEXPECTED_CONTRACT');
-  const slot = Number(new DataView(data.buffer, data.byteOffset).getBigUint64(4, true)), authority = data[12] === 1 ? base58Encode(data.slice(13, 45)) : null;
-  if (slot !== d.relayDeploymentSlot || authority !== d.relayUpgradeAuthority) fail('UNIVERSAL_UNEXPECTED_CONTRACT');
+  // Read both loader headers in the same bank. The loader Program account is exactly 36 bytes.
+  const result = solanaRecord(await rpc('getMultipleAccounts', [[d.relayProgram, d.relayProgramData],
+    { encoding: 'base64', commitment: 'confirmed', dataSlice: { offset: 0, length: 45 } }]), 'SOLANA_RPC_INVALID');
+  const accounts = result.value;
+  if (!Array.isArray(accounts) || accounts.length !== 2 || !Number.isSafeInteger(solanaRecord(result.context, 'SOLANA_RPC_INVALID').slot))
+    return fail('SOLANA_RPC_INVALID');
+  const mismatch = (reason: string): never => fail('UNIVERSAL_UNEXPECTED_CONTRACT', new Error(reason));
+  function header(value: unknown, executable: boolean, size: number, tag: number, reason: string) {
+    if (!value) return mismatch(reason);
+    const account = solanaRecord(value, 'SOLANA_RPC_INVALID');
+    if (!Array.isArray(account.data) || account.data[1] !== 'base64') return fail('SOLANA_RPC_INVALID');
+    const data = fromBase64(account.data[0], 100);
+    if (account.owner !== BPF_UPGRADEABLE_LOADER || account.executable !== executable || data.length !== size ||
+        new DataView(data.buffer, data.byteOffset).getUint32(0, true) !== tag) return mismatch(reason);
+    return data;
+  }
+  const program = header(accounts[0], true, 36, 2, 'RELAY_PROGRAM_INVALID');
+  if (base58Encode(program.slice(4)) !== d.relayProgramData) mismatch('RELAY_PROGRAM_DATA_MISMATCH');
+  const data = header(accounts[1], false, 45, 3, 'RELAY_PROGRAM_DATA_INVALID');
+  const slot = Number(new DataView(data.buffer, data.byteOffset).getBigUint64(4, true));
+  const authority = data[12] === 1 ? base58Encode(data.slice(13, 45)) : null;
+  if (authority !== d.relayUpgradeAuthority) mismatch('RELAY_UPGRADE_AUTHORITY_MISMATCH');
+  if (slot !== d.relayDeploymentSlot) mismatch('RELAY_DEPLOYMENT_SLOT_MISMATCH');
   return { deploymentSlot: slot, authority };
 }
 /** A Solana recipient must be a wallet key (on the Ed25519 curve) that is not a token account. */
