@@ -18,6 +18,7 @@ import { UNIVERSAL_NETWORKS, UNIVERSAL_QUOTE_SUBJECTS, UNIVERSAL_ROUTER_MAXIMUM_
 import { UNIVERSAL_ROUTER_DEPLOYMENT } from '@defi-workflow-engine/action-registry';
 import { createLogger } from '@defi-workflow-engine/cloud-runtime';
 import { providerHttpError, providerRefusalCode, type UniversalHttp, type UniversalHttpOptions } from './http.ts';
+import { MAYAN_BASE_USDC, MAYAN_SOURCE_USDC, mayanDirectFloor } from './mayan-cctp.ts';
 import { normalizeRelayQuote, relayCurrency, relayQuoteBody, relayQuoteRefusal, RELAY_API, type UniversalQuoteRequest } from './relay-provider.ts';
 
 export type DiscoveryStatus = 'EXECUTABLE' | 'LIVE_QUOTE' | 'SUPPORTED_BY_PROVIDER' | 'TEMPORARILY_UNAVAILABLE' | 'NO_ROUTE' | 'BELOW_MINIMUM' | 'ABOVE_MAXIMUM' | 'INSUFFICIENT_LIQUIDITY' | 'INTERNAL_ERROR';
@@ -158,10 +159,20 @@ async function discoverMayan(http: UniversalHttp, api: string, r: DiscoveryReque
     const sameOutput = q.fromChain === S.providers.mayan && q.toChain === D.providers.mayan &&
       sameAddress(S, fromToken.contract, token(r.inputToken)) && sameAddress(D, toToken.contract, token(r.outputToken)) &&
       fromToken.decimals === r.inputToken.decimals && toToken.decimals === r.outputToken.decimals && positiveQuote(q.expectedAmountOutBaseUnits, q.minAmountOutBaseUnits);
+    let reason = 'MAYAN_TRANSACTION_BUILDER_NOT_VERIFIED';
+    if (sameOutput && q.type === 'FAST_MCTP' && q.hasAuction === false && q.onlyBridging === true && q.referrerBps === 0 &&
+        S.providers.mayan === 'solana' && D.providers.mayan === 'base' &&
+        token(r.inputToken) === MAYAN_SOURCE_USDC && token(r.outputToken).toLowerCase() === MAYAN_BASE_USDC &&
+        r.inputToken.decimals === 6 && r.outputToken.decimals === 6 && q.effectiveAmountIn64 === r.amount &&
+        typeof q.circleMaxFee64 === 'string' && UNITS.test(q.circleMaxFee64) && typeof q.redeemRelayerFee64 === 'string' && UNITS.test(q.redeemRelayerFee64)) {
+      const amount = BigInt(r.amount), circle = BigInt(q.circleMaxFee64), redeem = BigInt(q.redeemRelayerFee64);
+      if (circle + redeem >= amount || mayanDirectFloor(amount, circle, redeem) < BigInt(units(q.minAmountOutBaseUnits)!))
+        reason = 'MAYAN_MINIMUM_OUTPUT_NOT_VERIFIED';
+    }
     return candidate('mayan', `mayan-${label(q.type, 'route').toLowerCase()}`, sameOutput ? 'LIVE_QUOTE' : 'NO_ROUTE', {
       expectedOutput: sameOutput ? units(q.expectedAmountOutBaseUnits) : null, minimumOutput: sameOutput ? units(q.minAmountOutBaseUnits) : null, estimatedDurationSeconds: seconds(q.etaSeconds),
       // Mayan prices its relayer and protocol fees into the quoted output; FloFi lists no separate amount it cannot verify.
-      reason: sameOutput ? 'MAYAN_TRANSACTION_BUILDER_NOT_VERIFIED' : 'MAYAN_OUTPUT_MISMATCH' });
+      reason: sameOutput ? reason : 'MAYAN_OUTPUT_MISMATCH' });
   });
 }
 

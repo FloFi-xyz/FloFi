@@ -49,6 +49,9 @@ import { UNIVERSAL_ACTIVE, UNIVERSAL_OBSERVABLE, UNIVERSAL_RUN_ID, UNIVERSAL_SET
   type ProviderConsideration, type SolanaReviewSource, type SourceSettlement, type TokenFacts, type UniversalAttempt, type UniversalBegin, type UniversalEvidence,
   type UniversalEvmAttempt, type UniversalProvenance, type UniversalRecord, type UniversalReview, type UniversalSolanaAttempt, type UniversalWalletDiagnostic } from './types.ts';
 
+import type { RouterRecord } from '../router-service.ts';
+import { bestPreparedBridge, certifiedBridgeCandidates, stopsBridgeSelection } from './requests.ts';
+
 export * from './types.ts';
 export { FLOFI_WORKFLOW_FEE_BPS, flofiFeeAmount, flofiFeePolicy, feeObligationFor } from './fee-obligation.ts';
 const fail = (code: string): never => { throw new Error(code); };
@@ -1330,3 +1333,54 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
 }
 export type UniversalRouterService = ReturnType<typeof createUniversalRouterService>;
 export { solanaAddress };
+
+export type StandaloneCandidate = { provider: 'relay' | 'lifi' | 'across'; workflow: SemanticWorkflow };
+type Prepared = UniversalRecord | RouterRecord;
+type PreparationResult = { ok: true; value: Prepared } | { ok: false; code: string; correlationId?: string };
+type Simulation = (candidate: StandaloneCandidate) => Promise<PreparationResult>;
+
+/** New standalone EVM intents only. Adapters keep their own storage, authorization and
+ * reconciliation. Materialize the winner under its native flow, never a Relay-shaped Across run. */
+export async function prepareStandaloneBridge(workflow: SemanticWorkflow, owner: string, input: {
+  provenance: UniversalProvenance; preview: Simulation; simulate: Simulation;
+}): Promise<PreparationResult> {
+  const fields = validateUniversalBridgeWorkflow(workflow);
+  if (isUniversalQuoteSubject(owner) || !/^0x[0-9a-f]{40}$/.test(owner)) return fail('UNIVERSAL_OWNER_INVALID');
+  const certified = certifiedBridgeCandidates(workflow);
+  if (!certified.length) return fail('UNIVERSAL_NO_EXECUTABLE_ROUTE');
+  const routes: StandaloneCandidate[] = [...fields.providers.includes('relay') ? [{ provider: 'relay' as const, workflow }] : [], ...certified];
+  const check = (candidate: StandaloneCandidate, result: PreparationResult) => {
+    if (!result.ok) return result;
+    const run = result.value;
+    if (run.format !== (candidate.provider === 'relay' ? 'flofi.universal-bridge-run.v1' : 'flofi.router-run.v1') ||
+        run.provenance !== input.provenance || run.owner !== owner || run.phase !== 'PREPARED' || run.attempts.length ||
+        run.authorization !== null || run.review.selection.selected !== candidate.provider ||
+        run.review.recipient !== (fields.recipient === 'CONNECTED_OWNER' ? owner : fields.recipient) ||
+        JSON.stringify(run.workflow) !== JSON.stringify(candidate.workflow)) return fail('UNIVERSAL_REVIEW_CHANGED');
+    return result;
+  };
+  const previews = routes.length > 1 ? await Promise.all(routes.map(async candidate => check(candidate, await input.preview(candidate)))) : [];
+  const refusal = previews.find(result => !result.ok && stopsBridgeSelection(result.code));
+  if (refusal) return refusal;
+  const prepared = previews.flatMap(result => result.ok ? [result.value] : []);
+  let failure = previews.find(result => !result.ok);
+  const refreshed: Prepared[] = [];
+  for (let remaining = routes.length; remaining > 0; remaining--) {
+    const winner = bestPreparedBridge(workflow, prepared, Date.now());
+    const candidate = routes.length === 1 ? routes[0] : routes.find(route => route.provider === winner?.review.selection.selected);
+    if (!candidate) break;
+    if (winner) prepared.splice(prepared.indexOf(winner), 1);
+    const result = check(candidate, await input.simulate(candidate));
+    if (!result.ok) {
+      // Only a new, unsigned preparation may fall through. Never retry an identity or authority refusal.
+      if (stopsBridgeSelection(result.code)) return result;
+      failure = result;
+      continue;
+    }
+    refreshed.push(result.value);
+    const best = bestPreparedBridge(workflow, [...refreshed, ...prepared], Date.now());
+    if (best && refreshed.includes(best)) return { ok: true, value: best };
+  }
+  const fallback = bestPreparedBridge(workflow, refreshed, Date.now());
+  return fallback ? { ok: true, value: fallback } : failure ?? { ok: false, code: 'UNIVERSAL_NO_EXECUTABLE_ROUTE' };
+}

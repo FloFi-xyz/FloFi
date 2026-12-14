@@ -64,6 +64,7 @@ const REASONS: Readonly<Record<string, string>> = {
   RELAY_DISCOVERY_WINDOW_ELAPSED: 'Did not answer within the comparison window.', LIFI_DISCOVERY_WINDOW_ELAPSED: 'Did not answer within the comparison window.',
   MAYAN_DISCOVERY_WINDOW_ELAPSED: 'Did not answer within the comparison window.', ACROSS_DISCOVERY_WINDOW_ELAPSED: 'Did not answer within the comparison window.',
   LIFI_BRIDGE_VERIFIER_NOT_IMPLEMENTED: 'FloFi cannot yet verify this bridge\'s transactions independently, so it is shown for comparison only.',
+  MAYAN_MINIMUM_OUTPUT_NOT_VERIFIED: 'Mayan cannot guarantee the requested minimum after fees.',
   MAYAN_TRANSACTION_BUILDER_NOT_VERIFIED: 'Mayan transactions are built by its SDK; FloFi has no verified builder yet, so this quote is for comparison only.',
   ACROSS_EXECUTES_ON_CERTIFIED_ROUTER_PAIRS_ONLY: 'Across executes through the certified Router for its USDC/USDG pairs only.',
   ACROSS_EXECUTES_ON_CERTIFIED_ROUTER: 'Across executes through the certified Router for its USDC/USDG pairs only.',
@@ -431,7 +432,7 @@ function recipientOrigin(kind: string, address: string, inventory: DestinationIn
   return inventory.session.some(same) ? ' (your connected wallet)' : inventory.account.some(same) ? ' (a wallet of your FloFi account)'
     : inventory.saved.some(same) ? ' (saved in Credentials on this device: check it is yours)' : ' (your destination wallet)';
 }
-export function UniversalBridgePanel({ view }: { view: 'simulate' | 'execute' }) {
+export function UniversalBridgePanel({ view, prepare }: { view: 'simulate' | 'execute'; prepare?: () => unknown }) {
   const { t: tr } = useLocale();
   const router = useUniversalRouter(), record = router.record, r = record?.review, route = r?.route, d = router.details;
   // BTC-NATIVE-001: a purchase of native BTC is named as such (Buy Bitcoin, Estimated BTC, Minimum received), from the workflow or the reviewed route.
@@ -476,7 +477,7 @@ export function UniversalBridgePanel({ view }: { view: 'simulate' | 'execute' })
       {router.ecosystem === 'EVM' && <button type="button" className="quiet" disabled={router.busy} onClick={() => void router.switchNetwork()}>{tr('Switch wallet to the source network')}</button>}
     </div>
     {view === 'simulate' && <><RouteDiscovery/>
-      <button type="button" disabled={router.busy || !router.available || !d} onClick={() => void router.simulate()}>{tr('Get route and simulate')}</button>
+      <button type="button" disabled={router.busy || !router.available || !d} onClick={() => void (prepare ?? router.simulate)()}>{tr('Get route and simulate')}</button>
       <PendingExecutionNote pending={pending || settling}/></>}
     {record?.error === 'ROUTE_CHANGED' && record.routeChanges.length > 0 && <p role="alert">{tr('Route changed:')} {record.routeChanges.map(c => tr(CHANGE[c])).join(', ')}.</p>}
     {router.requoted && <p className="bridge-requote-reason" role="status">{tr(requotedMessage(router.requoted.code))}</p>}

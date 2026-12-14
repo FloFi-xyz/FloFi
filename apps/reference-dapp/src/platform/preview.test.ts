@@ -321,17 +321,18 @@ describe('P0-E review fixes: the admission queue never strands a waiter or excee
 describe('Universal Router workflow comparison', () => {
   const best = { action: 'bridge', sourceNetwork: 'base', destinationNetwork: 'arbitrum-one', asset: 'USDC', amount: '5', routing: 'best', slippageBps: 50 };
   const input = { strategy: best, workflowHash: hashOf(best), simulationSubject: SUBJECT };
-  function adapter(invalid = false) {
+  function adapter(invalid = false, refusal?: string) {
     const calls: string[] = [];
     const runtime: McpRuntime = { ...blockingRuntime().runtime, info: async () => ({ executionEnabled: true }),
       preview: async (flow, [workflow, owner]) => {
         const relay = flow === 'crosschain-universal';
         const selected = relay ? 'relay' : (workflow as { nodes: { adapterConstraints: { protocols: string[] } }[] }).nodes[0]!.adapterConstraints.protocols[0]!;
         calls.push(selected);
+        if (relay && refusal) return { ok: false, code: refusal };
         const minimumOutput = selected === 'lifi' ? '520' : relay ? '480' : '490';
         return { ok: true, value: { workflow, owner: invalid && !relay ? '0x' + 'b'.repeat(40) : owner,
           format: relay ? 'flofi.universal-bridge-run.v1' : 'flofi.router-run.v1', provenance: 'PUBLIC_MAINNET', phase: 'PREPARED', authorization: null, attempts: [],
-          review: { selection: { selected }, expiresAt: new Date(Date.now() + (selected === 'lifi' ? -1000 : 60000)).toISOString(),
+          review: { recipient: owner, selection: { selected }, expiresAt: new Date(Date.now() + (selected === 'lifi' ? -1000 : 60000)).toISOString(),
             source: { simulation: {} }, simulation: {}, fees: {}, deadlines: {}, feePolicy: {}, authorizations: {},
             route: { provider: selected, minimumOutput, inputToken: {}, outputToken: {}, quote: {} }, quote: { provider: selected, minimumOutput } } } };
       } };
@@ -352,6 +353,7 @@ describe('Universal Router workflow comparison', () => {
     expect(budgets).toBe(1);
   });
   it('rejects a mismatched simulation owner and never compares a disabled adapter', async () => {
+    expect(await codeOf(simulatePreview(adapter(false, 'UNIVERSAL_WRONG_OWNER').runtime, input))).toBe('UNIVERSAL_WRONG_OWNER');
     expect(await codeOf(simulatePreview(adapter(true).runtime, input))).toBe('UNIVERSAL_REVIEW_CHANGED');
     const { runtime, calls } = adapter();
     await simulatePreview({ ...runtime, info: async flow => ({ executionEnabled: flow === 'crosschain-universal' }) }, input);

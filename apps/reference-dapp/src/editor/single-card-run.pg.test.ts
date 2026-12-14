@@ -500,7 +500,7 @@ it('keeps an unshared single BEST bridge private after selecting its owner-confi
     seen.push(selected);
     return { ok: true, value: { workflow, owner, provenance: 'MOCKED', phase: 'PREPARED', authorization: null, attempts: [],
       format: relay ? 'flofi.universal-bridge-run.v1' : 'flofi.router-run.v1',
-      review: { selection: { selected }, intent: { slippageBps: 50 }, route: { minimumOutput: selected === 'across' ? '4950000' : '4900000' },
+      review: { recipient: owner, selection: { selected }, intent: { slippageBps: 50 }, route: { minimumOutput: selected === 'across' ? '4950000' : '4900000' },
         expiresAt: new Date(Date.now() + 60000).toISOString() } } };
   } });
   const single = composeWorkflow(bridge);

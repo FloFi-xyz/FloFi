@@ -84,3 +84,9 @@ export function matchesCertifiedBridge(authored: SemanticWorkflow, prepared: Sem
     return certifiedBridgeCandidates(authored).some(candidate => JSON.stringify(candidate.workflow) === JSON.stringify(prepared));
   } catch { return false; }
 }
+
+/** Provider choice cannot recover an authority, admission or cancellation failure. */
+export function stopsBridgeSelection(code: string): boolean {
+  return /OWNER|SESSION|AUTHORIZ|HANDOFF|SUBMISSION|REVIEW_CHANGED|CANCELLED/.test(code) ||
+    ['SIMULATION_BUSY', 'SIMULATION_RATE_LIMITED', 'MCP_REQUEST_TIMEOUT'].includes(code);
+}

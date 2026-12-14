@@ -339,7 +339,8 @@ export function createRouterService(input: { readonly storage: ExecutionStorage;
     return calls.map((c, i) => {
       const out = outputs[i];
       if (!isObject(out)) fail('ROUTER_SIMULATION_INVALID');
-      if (quantity(out.status) !== 1n) fail(c.purpose === 'APPROVAL' ? 'ROUTER_SIMULATION_APPROVAL_REVERTED' : 'ROUTER_SIMULATION_DEPOSIT_REVERTED');
+      if (out.status !== '0x1' && out.status !== '0x0') fail('ROUTER_SIMULATION_INVALID');
+      if (out.status === '0x0') fail(c.purpose === 'APPROVAL' ? 'ROUTER_SIMULATION_APPROVAL_REVERTED' : 'ROUTER_SIMULATION_DEPOSIT_REVERTED');
       return { purpose: c.purpose, gasUsed: quantity(out.gasUsed), logs: Array.isArray(out.logs) ? out.logs.filter(isObject) as unknown as RouterLog[] : [] };
     });
   }
@@ -396,12 +397,12 @@ export function createRouterService(input: { readonly storage: ExecutionStorage;
     ({ owner, recipient, amount, slippageBps, nowMs: now().getTime(), depositQuoteTimeBuffer: buffer });
 
   /** Quote (every allowed provider at once, folded in preference order) → simulation → artifact chain → Review commitment. */
-  async function buildReview(workflow: SemanticWorkflow, owner: string): Promise<RouterReview> {
+  async function buildReview(workflow: SemanticWorkflow, owner: string, allowFallback = false): Promise<RouterReview> {
     const f = intentOf(workflow), recipient = f.recipient === 'CONNECTED_OWNER' ? owner : f.recipient;
     // The SpokePool's quote-time buffer bounds the provider quotes' validity; the spender is known only after selection.
     const probe = await readSource(owner, null);
     const considered: ProviderConsideration[] = [];
-    let selected: CanonicalRoute | null = null;
+    const available: CanonicalRoute[] = [];
     // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: the providers' quotes are independent (same request, no shared state), so they are asked at once;
     // the answers are then folded in the reviewed preference order exactly as before. Selection and `considered` are unchanged; latency is the
     // slowest provider instead of the sum. The destination observation (another chain's transport) overlaps them; its failure keeps its order below.
@@ -415,9 +416,9 @@ export function createRouterService(input: { readonly storage: ExecutionStorage;
         if (answer.status === 'rejected') throw answer.reason;
         const route = answer.value;
         if (!routeMatchesPair(route, profile, id)) fail('ROUTER_ROUTE_INTENT_MISMATCH');
-        considered.push({ provider: id, outcome: selected ? 'AVAILABLE' : 'SELECTED', code: null, minimumOutput: route.minimumOutput, feeTotal: route.feeTotal,
+        considered.push({ provider: id, outcome: available.length ? 'AVAILABLE' : 'SELECTED', code: null, minimumOutput: route.minimumOutput, feeTotal: route.feeTotal,
           routeCommitment: routeCommitment(route) });
-        selected ??= route;
+        available.push(route);
       } catch (cause) {
         const code = cause instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(cause.message) ? cause.message : 'ROUTER_PROVIDER_FAILED';
         considered.push({ provider: id, outcome: AVAILABILITY.test(code) ? 'UNAVAILABLE' : 'REFUSED', code, minimumOutput: null, feeTotal: null, routeCommitment: null });
@@ -425,9 +426,29 @@ export function createRouterService(input: { readonly storage: ExecutionStorage;
     }
     // BUILD-FLOFI-POST-257-HOTFIX-001 (P1-5): the unchanged contract code, carrying each provider's own closed refusal (domain/route-refusals.ts) so a
     // caller can say why; an outage is ROUTER_PROVIDER_UNAVAILABLE, never the provider's HTTP status.
-    if (!selected) throw new NoExecutableRouteError('ROUTER_NO_EXECUTABLE_ROUTE', considered.flatMap(c => c.outcome === 'REFUSED' || c.outcome === 'UNAVAILABLE'
+    if (!available.length) throw new NoExecutableRouteError('ROUTER_NO_EXECUTABLE_ROUTE', considered.flatMap(c => c.outcome === 'REFUSED' || c.outcome === 'UNAVAILABLE'
       ? [providerRefusal(c.provider, c.outcome, c.code)] : []));
-    const route = selected!;
+    for (const [index, route] of available.entries()) {
+      try {
+        return await simulateQuote(workflow, owner, f, recipient, route, considered, probe, destinationRead);
+      } catch (cause) {
+        // Only new simulations can fall through on a provider-specific revert. A malformed
+        // simulation, mismatched deposit, deployment failure or existing run stays fail-closed.
+        const next = available[index + 1];
+        if (!allowFallback || !next || !(cause instanceof Error) ||
+            !['ROUTER_SIMULATION_DEPOSIT_REVERTED', 'ROUTER_SIMULATION_APPROVAL_REVERTED', 'ROUTER_QUOTE_EXPIRED'].includes(cause.message)) throw cause;
+        const failed = considered.findIndex(c => c.provider === route.routingProvider);
+        const replacement = considered.findIndex(c => c.provider === next.routingProvider);
+        considered[failed] = { ...considered[failed]!, outcome: 'REFUSED', code: cause.message };
+        considered[replacement] = { ...considered[replacement]!, outcome: 'SELECTED' };
+      }
+    }
+    return fail('ROUTER_NO_EXECUTABLE_ROUTE');
+  }
+
+  async function simulateQuote(workflow: SemanticWorkflow, owner: string, f: ReturnType<typeof intentOf>, recipient: string,
+    route: CanonicalRoute, considered: ProviderConsideration[], probe: SourceState,
+    destinationRead: Promise<{ ok: true; value: DestinationState } | { ok: false; cause: unknown }>): Promise<RouterReview> {
     if (!routeMatchesIntent(route, { owner, recipient, amount: f.amount })) fail('ROUTER_ROUTE_INTENT_MISMATCH');
     const allowance = wordAt(await call(rpc, SRC.token, SEL.allowance + addrWord(owner) + addrWord(route.approval.spender), tag(probe.block.number)), 0);
     const observedDestination = await destinationRead;
@@ -886,7 +907,7 @@ export function createRouterService(input: { readonly storage: ExecutionStorage;
     /** Read-only: a new run with fresh quotes, a fresh simulation and a route-bound Manifest for this owner. */
     async simulate(workflowInput: unknown, ownerInput: string): Promise<RouterRecord> {
       const workflow = workflowInput as SemanticWorkflow, owner = address(ownerInput, 'ROUTER_OWNER_INVALID');
-      const review = await buildReview(workflow, owner);
+      const review = await buildReview(workflow, owner, true);
       return save({ format: 'flofi.router-run.v1', id: 'xroute-' + randomBytes(16).toString('hex'), provenance, workflow, owner, review, authorization: null,
         phase: 'PREPARED', attempts: [], source: null, destination: null, refund: null, scanFrom: review.observation.destination.block.number, lastHint: null,
         routeChanges: [], requote: false, evidence: null, verdict: 'PENDING', error: null });

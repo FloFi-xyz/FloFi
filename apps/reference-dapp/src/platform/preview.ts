@@ -21,7 +21,7 @@ import { networkScope } from '../server/network-scope.ts';
 import { operationWalletAddress, resolveOperationWallet } from '../domain/wallet-inventory.ts';
 import type { WalletRef } from './handoff-store.ts';
 import { routerNetworkOf } from '../domain/router-authoring.ts';
-import { bestPreparedBridge, certifiedBridgeCandidates } from '../server/universal-router/requests.ts';
+import { bestPreparedBridge, certifiedBridgeCandidates, stopsBridgeSelection } from '../server/universal-router/requests.ts';
 import type { RouterRecord } from '../server/router-service.ts';
 import type { UniversalRecord } from '../server/universal-router/types.ts';
 import { UNIVERSAL_QUOTE_SUBJECTS, validateUniversalBridgeWorkflow, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
@@ -172,7 +172,7 @@ async function previewBridge(runtime: EngineRuntime, workflow: SemanticWorkflow,
     if (answer.status === 'rejected') throw answer.reason;
     const { candidate, flow, result } = answer.value;
     if (!result.ok) {
-      if (['SIMULATION_BUSY', 'SIMULATION_RATE_LIMITED', 'SIMULATION_CANCELLED', 'MCP_REQUEST_TIMEOUT', 'MCP_REQUEST_CANCELLED'].includes(result.code)) return refuse(result.code);
+      if (stopsBridgeSelection(result.code)) return refuse(result.code);
       if (!failure || /TIMEOUT|DEADLINE_EXCEEDED/.test(result.code)) failure = result;
       continue;
     }
@@ -180,6 +180,7 @@ async function previewBridge(runtime: EngineRuntime, workflow: SemanticWorkflow,
     if (record?.format !== (flow === universal ? 'flofi.universal-bridge-run.v1' : 'flofi.router-run.v1') ||
         record.provenance !== (sourceMode === 'live' ? 'PUBLIC_MAINNET' : 'MOCKED') ||
         record.owner !== owner || record.phase !== 'PREPARED' || record.authorization !== null || record.attempts.length ||
+        record.review.recipient !== (fields.recipient === 'CONNECTED_OWNER' ? owner : fields.recipient) ||
         record.review.selection.selected !== candidate.provider || JSON.stringify(record.workflow) !== JSON.stringify(candidate.workflow))
       return refuse('UNIVERSAL_REVIEW_CHANGED');
     prepared.push({ flow, review: record.review, record });

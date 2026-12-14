@@ -25,7 +25,7 @@ import { createUniversalBridgeNode, UNIVERSAL_DIRECTED_PAIRS, UNIVERSAL_NETWORKS
 import { createRelayProvider } from './relay-provider.ts';
 import { pacedReadRpc } from '../public-testnet-rpc.ts';
 import { executionGasUsed } from './evm-chain.ts';
-import { createUniversalRouterService, retainSettlementHint, universalNeedsObservation, validateUniversalLog, type UniversalRecord } from './service.ts';
+import { prepareStandaloneBridge, type StandaloneCandidate, createUniversalRouterService, retainSettlementHint, universalNeedsObservation, validateUniversalLog, type UniversalRecord } from './service.ts';
 import type { ProviderStatusHint } from './relay-provider.ts';
 import { createEvmMockChain, createRelayMock, createSolanaMock, mockedUniversalDeployment, solanaTestWallet, type EvmMock } from './universal.test-harness.ts';
 import { refreshBridgeAfterApproval } from '../../domain/bridge-review-recovery';
@@ -1512,6 +1512,32 @@ describe('BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: a Review rea
 describe('interactive provider preparation', () => {
   const fields = { sourceChain: UNIVERSAL_NETWORKS.base.chain, destinationChain: UNIVERSAL_NETWORKS['arbitrum-one'].chain,
     inputAsset: token('base'), outputAsset: token('arbitrum-one'), amount: '10000000', recipient: EVM_RECIPIENT };
+  const prepared = (candidate: StandaloneCandidate, minimumOutput: string) => ({ ok: true as const, value: {
+    format: candidate.provider === 'relay' ? 'flofi.universal-bridge-run.v1' : 'flofi.router-run.v1', owner: EVM_OWNER,
+    provenance: 'MOCKED', phase: 'PREPARED', workflow: candidate.workflow, attempts: [], authorization: null,
+    review: { recipient: EVM_RECIPIENT, selection: { selected: candidate.provider }, route: { minimumOutput },
+      expiresAt: new Date(Date.now() + 60000).toISOString() },
+  } as unknown as UniversalRecord });
+  it('refreshes the challenger if the best unsigned route fails and the next minimum deteriorates', async () => {
+    const w = workflow({ ...fields, providers: ['relay', 'lifi', 'across'] });
+    const attempted: string[] = [];
+    const result = await prepareStandaloneBridge(w, EVM_OWNER, { provenance: 'MOCKED',
+      preview: async c => prepared(c, { relay: '97', lifi: '99', across: '98' }[c.provider]),
+      simulate: async c => {
+        attempted.push(c.provider);
+        return c.provider === 'lifi' ? { ok: false, code: 'ROUTER_QUOTE_EXPIRED' } : prepared(c, c.provider === 'relay' ? '96' : '95');
+      } });
+    expect(attempted).toEqual(['lifi', 'across', 'relay']);
+    expect(result).toMatchObject({ ok: true, value: { review: { selection: { selected: 'relay' }, route: { minimumOutput: '96' } } } });
+  });
+  it.each(['preview', 'simulate'])('stops at an owner refusal during %s', async stage => {
+    const w = workflow({ ...fields, providers: ['relay', 'across'] });
+    const refusal = { ok: false as const, code: 'UNIVERSAL_WRONG_OWNER' };
+    const simulate = vi.fn(async () => refusal);
+    expect(await prepareStandaloneBridge(w, EVM_OWNER, { provenance: 'MOCKED', simulate,
+      preview: async c => stage === 'preview' && c.provider === 'relay' ? refusal : prepared(c, '99') })).toEqual(refusal);
+    expect(simulate).toHaveBeenCalledTimes(stage === 'preview' ? 0 : 1);
+  });
   it('projects only exact registered pairs and restores only the authorized step', async () => {
     const { certifiedBridgeCandidates, matchesCertifiedBridge } = await import('./requests');
     const w = workflow({ ...fields, providers: ['relay', 'lifi', 'across', 'mayan'] });
