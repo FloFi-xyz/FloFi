@@ -76,8 +76,10 @@ batch check. No Admin section, control or action was added.
 ## 6. Portfolio
 
 - A reverted main action after a confirmed approval is canonical `REVERTED` (final), not `PARTIALLY_COMPLETED`. Only an earlier confirmed non-approval
-  action makes a run partially completed; an attempt without a step name counts as an action (fail closed). This also changes the status MCP, the
-  Developer API and channels read for such runs (enum values unchanged).
+  action makes a run partially completed; an attempt without a step name counts as an action (fail closed). Developer API v1 responses are
+  unchanged (old and new values have the same `final` and `completed`); the MCP execution-status `lifecycle.status` changes for such runs (enum
+  values unchanged). Approval status on MCP and channels keeps its previous reading of a settled run with a review-required code (its strict
+  evidence check never passes on that code).
 - A durable, receipt-proven `REVERTED` run with no observation, no flag and no unknown result keeps "Failed", its message and the existing landed
   label "Approval confirmed · main action failed", and leaves the attention section.
 - A settled run's workflow review-required code (`*_SEMANTIC_EDIT_REQUIRES_REVIEW`, `*_WALLET_CHANGED_REVIEW_REQUIRED`) is not that execution's
@@ -159,6 +161,9 @@ Accepted residual risks (specialist review, low):
 | flofi-security, flofi-swap | Longer deadline after a misreported refusal | Owner-bound networks: a new swap is refused while the refused attempt's nonce is unconfirmed and pending in the pool. Base/Robinhood and the already-mined case: accepted residual (above) |
 | flofi-swap | Prefix trusts one empty read | Accepted residual (above) |
 | flofi-swap | No test of the Base multicall deadline | Added (base-swap.test.ts) |
+| flofi-developers | Approval status would read a settled review-code run as "not reconciled yet" forever | Fixed locally in `runState` (previous reading kept); unit test |
+| flofi-developers | Report overstated the reach of the lifecycle change | Reworded (section 6) |
+| flofi-developers | Developer API `reconciled` / webhook for review-code runs (pre-existing) | Not changed; would need a versioned partner change |
 
 ## 11. Rollout and rollback
 
