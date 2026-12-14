@@ -665,7 +665,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // BUILD-P0-MAINNET-EXECUTION-RELIABILITY (review): a run at its 16-attempt limit is never refreshed in place again (begin would refuse it); a fresh run starts.
   const reuseUniversalRun = () => refreshBridgeAfterApproval(universal.record, runtimeWorkflow, universal.retired && !universal.destinationRetired)
     && (universal.record?.attempts.length ?? 0) < 16;
-  const simulateRuntime = simulationSource.kind === 'universal' ? () => reuseUniversalRun() ? universal.refresh() : universal.simulate()
+  const simulateRuntime = simulationSource.kind === 'universal' ? () => reuseUniversalRun() ? universal.refresh() : universal.simulate(autoPrepare || approvalSlot || approvalWallet ? undefined : routerState.adoptBridge)
     : simulationSource.kind === 'router' ? () => refreshBridgeAfterApproval(routerState.record, runtimeWorkflow, routerState.retired) ? routerState.refresh() : routerState.simulate()
     : simulationSource.kind === 'solana-transfer' ? solanaTransfer.simulate
     : simulationSource.kind === 'transfer' ? transfer.simulate
@@ -839,7 +839,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // V2-UX-TRANSFERS-002: a message written in a chat request goes to that request's Send once it is on the Canvas (the only step, without one yet).
   const soleSendKey = soleAction.length === 1 && soleAction[0]!.actionType === 'asset.transfer' ? transferMessageKey(state.workflow.workflowId, soleAction[0]!.nodeId) : null;
   useEffect(() => { if (soleSendKey) claimPendingChatMessage(soleSendKey); }, [soleSendKey, state.workflow.revision]);
-  const singleCardRun = !sequence && soleAction.length === 1 && SINGLE_CARD_RUNTIMES.includes(runtime.kind ?? '') && soleAction[0]!.chainId.startsWith('eip155:')
+  const singleCardRun = !sequence && soleAction.length === 1 && !universalBridgeDetails(soleAction[0]!) && SINGLE_CARD_RUNTIMES.includes(runtime.kind ?? '') && soleAction[0]!.chainId.startsWith('eip155:')
     && !compositionWorkflow(state.workflow) && !sendWithMessage;
   // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (WS02): ONE Batch Payment card has no per-card flow: it always runs as the shared workflow run of its
   // payments (one atomic group), exactly like a multi-step sequence.

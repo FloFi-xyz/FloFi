@@ -18,15 +18,17 @@ export function createUniversalHttp(fetcher: typeof fetch = fetch, timeoutMs = 2
     let target: URL;
     try { target = new URL(url); } catch { return fail('UNIVERSAL_PROVIDER_URL_INVALID'); }
     if (target.protocol !== 'https:' && !['127.0.0.1', 'localhost'].includes(target.hostname)) fail('UNIVERSAL_PROVIDER_URL_INVALID');
+    const deadline = AbortSignal.timeout(timeoutMs);
+    const unavailable = () => fail(deadline.aborted ? 'UNIVERSAL_PROVIDER_TIMEOUT' : 'UNIVERSAL_PROVIDER_UNAVAILABLE');
     let response: Response;
     try {
       response = await fetcher(target, { method: init.method, headers: { Accept: 'application/json', 'User-Agent': 'Flofi/BUILD-CROSSCHAIN-UNIVERSAL-001', ...init.headers },
         ...init.body !== undefined ? { body: init.body } : {}, cache: 'no-store', redirect: 'error',
-        signal: init.signal ? AbortSignal.any([AbortSignal.timeout(timeoutMs), init.signal]) : AbortSignal.timeout(timeoutMs) });
-    } catch { return fail('UNIVERSAL_PROVIDER_UNAVAILABLE'); }
+        signal: init.signal ? AbortSignal.any([deadline, init.signal]) : deadline });
+    } catch { return unavailable(); }
     if (response.status === 429) fail('UNIVERSAL_PROVIDER_RATE_LIMITED');
     if (Number(response.headers.get('content-length') ?? '0') > LIMIT) fail('UNIVERSAL_PROVIDER_RESPONSE_TOO_LARGE');
-    const text = await response.text();
+    const text = await response.text().catch(unavailable);
     if (text.length > LIMIT) fail('UNIVERSAL_PROVIDER_RESPONSE_TOO_LARGE');
     let value: unknown;
     try { value = JSON.parse(text); } catch { return fail(response.ok ? 'UNIVERSAL_PROVIDER_RESPONSE_INVALID' : 'UNIVERSAL_PROVIDER_HTTP_' + response.status); }

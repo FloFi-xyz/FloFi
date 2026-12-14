@@ -80,18 +80,27 @@ export function routerRpcUrl(override: string | undefined, fallback: string): st
 export { pacedReadRpc };
 export type RouterRuntime = { readonly sourceRpc: Rpc; readonly destinationRpc: Rpc; readonly providers: Readonly<Record<RoutingProvider, RouteProvider>>;
   readonly provenance: RouterProvenance; readonly executionEnabled: boolean; readonly mockedCodePins?: RouterCodePins; readonly profile: RouterProfile };
+// LI.FI deployments/{base,arbitrum,mainnet}.json, 2026-12-14. Sourcify exact match on Base,
+// identical runtime on all three chains. The adapter and both source checks use the same pin.
+// Historical replay and testnet deployments retain the contracts their fixtures exercised.
+function liveProfile(route: RouterProfile): RouterProfile {
+  if (route.network !== 'MAINNET' || ![1, 8453, 42161].includes(route.source.chainId)) return route;
+  return { ...route, source: { ...route.source, lifiFeeForwarder: '0xde2b920506ee931a6a2abdf566526220214fbbae' },
+    codeSha256: { ...route.codeSha256, baseLifiFeeForwarder: '1e2a10ff6db7533aec6272bc5173159282f34b862ce977f72292f66900f0cf28' } };
+}
 export function routerRuntime(mode: 'live' | 'harness', env: Env): RouterRuntime {
   const http = createRouterHttp();
   if (mode === 'harness') return { sourceRpc: createBaseSepoliaReadRpc(ROUTER_MOCK_BASE_RPC_URL, ROUTER_BASE_RPC_METHODS),
     destinationRpc: createBaseSepoliaReadRpc(ROUTER_MOCK_ARBITRUM_RPC_URL, ROUTER_ARBITRUM_RPC_METHODS),
     providers: createRouteProviders({ http, lifiApi: ROUTER_MOCK_LIFI_API, acrossApi: ROUTER_MOCK_ACROSS_API }), provenance: 'MOCKED', executionEnabled: true,
     mockedCodePins: ROUTER_MOCK_CODE_PINS, profile };
+  const live = liveProfile(profile);
   return { sourceRpc: bridgeReadRpc(profile.source.chainId, routerRpcUrl(env.GRYLOO_BASE_RPC_URL, profile.source.rpc), ROUTER_BASE_RPC_METHODS, env, Boolean(env.GRYLOO_BASE_RPC_URL)),
     destinationRpc: bridgeReadRpc(profile.destination.chainId, routerRpcUrl(env.GRYLOO_ARBITRUM_RPC_URL, profile.destination.rpc), ROUTER_ARBITRUM_RPC_METHODS, env,
       Boolean(env.GRYLOO_ARBITRUM_RPC_URL)),
-    providers: createRouteProviders({ http, ...env.ACROSS_API_KEY ? { acrossApiKey: env.ACROSS_API_KEY } : {}, ...env.ACROSS_INTEGRATOR_ID ? { acrossIntegratorId: env.ACROSS_INTEGRATOR_ID } : {},
+    providers: createRouteProviders({ http, profile: live, ...env.ACROSS_API_KEY ? { acrossApiKey: env.ACROSS_API_KEY } : {}, ...env.ACROSS_INTEGRATOR_ID ? { acrossIntegratorId: env.ACROSS_INTEGRATOR_ID } : {},
       ...env.LIFI_API_KEY ? { lifiApiKey: env.LIFI_API_KEY } : {} }),
-    provenance: 'PUBLIC_MAINNET', executionEnabled: env.GRYLOO_ROUTER_OWNER_EXECUTION === 'MAINNET_OWNER_APPROVED', profile };
+    provenance: 'PUBLIC_MAINNET', executionEnabled: env.GRYLOO_ROUTER_OWNER_EXECUTION === 'MAINNET_OWNER_APPROVED', profile: live };
 }
 /**
  * BUILD-JOURNEY-001: Base Sepolia → Arbitrum Sepolia with test USDC. Public read-only RPCs (optionally keyed HTTPS overrides; the
@@ -124,6 +133,7 @@ export function baseRouterRuntime(network: BaseRouterNetwork, mode: 'live' | 'ha
 /** One verified route between two chains with chain-bound read clients (Base, Arbitrum One or Robinhood Chain; optional HTTPS overrides). */
 function pairRouterRuntime(route: RouterProfile, mode: 'live' | 'harness', env: Env, executionEnabled: boolean, harnessPort: number): RouterRuntime {
   const http = createRouterHttp();
+  if (mode === 'live') route = liveProfile(route);
   const url = (chainId: number) => mode === 'harness' ? `http://127.0.0.1:${harnessPort}/router/${chainId}` : chainId === 4663 ? robinhoodRpcUrl(env.GRYLOO_ROBINHOOD_RPC_URL)
     : routerRpcUrl(chainId === 1 ? env.GRYLOO_ETHEREUM_RPC_URL : chainId === 8453 ? env.GRYLOO_BASE_RPC_URL : env.GRYLOO_ARBITRUM_RPC_URL,
       (route.source.chainId === chainId ? route.source : route.destination).rpc);

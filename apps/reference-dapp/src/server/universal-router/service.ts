@@ -56,7 +56,7 @@ const isObject = evm.isObject;
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
 const REFUSALS = [4001, 4100, 4200];
 /** Provider failures that say nothing about the route (retry later) rather than "the reviewed route is no longer offered". */
-const AVAILABILITY = /_(HTTP_\d+|RATE_LIMITED|UNAVAILABLE|RESPONSE_TOO_LARGE|RESPONSE_INVALID|URL_INVALID)$/;
+const AVAILABILITY = /_(HTTP_\d+|RATE_LIMITED|TIMEOUT|UNAVAILABLE|RESPONSE_TOO_LARGE|RESPONSE_INVALID|URL_INVALID)$/;
 const SCAN_BLOCKS = 2_000, SCAN_WINDOWS = 5;
 const APPROVAL_TOPIC = '0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925';
 /** Routing providers whose routes the universal router discovers and compares but cannot yet execute, and why (stated, never hidden). */
@@ -312,8 +312,8 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       }
     }
     if (!routes.length) {
-      const reason = considered.find(c => c.outcome === 'REFUSED' || c.outcome === 'UNAVAILABLE')?.code;
-      return fail(reason ?? considered.find(c => c.outcome === 'NOT_EXECUTABLE')?.code ?? 'UNIVERSAL_NO_EXECUTABLE_ROUTE');
+      const reason = considered.find(c => c.outcome === 'REFUSED' || c.outcome === 'UNAVAILABLE') ?? considered[0];
+      throw Object.assign(new Error(reason?.code ?? 'UNIVERSAL_NO_EXECUTABLE_ROUTE'), { provider: reason?.provider });
     }
     // BEST_MINIMUM_OUTPUT: the highest guaranteed minimum; ties keep preference order. PREFERENCE_ORDER: the first executable provider.
     const route = fields.selection === 'BEST_MINIMUM_OUTPUT' ? routes.reduce((best, r) => BigInt(r.minimumOutput) > BigInt(best.minimumOutput) ? r : best) : routes[0]!;

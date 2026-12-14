@@ -675,7 +675,7 @@ describe('BUILD-CHAT-E2E-001 confirm-each-step workflow run (PostgreSQL)', () =>
       const baseChain = composed.bindings[1]!.asset.chainId, solChain = composed.bindings[0]!.asset.chainId;
       bridgeRun.recordExtras = { format: 'flofi.universal-bridge-run.v1', verdict: 'RECONCILED', received: '39000000',
         destination: { chainId: baseChain, transactionHash: '0x' + '39'.repeat(32), final: true, amount: '39000000',
-          ...proof === 'proven' ? { orderProof: 'RELAY_EVM_TOKEN_V1' } : { orderBound: true } },
+          ...proof === 'proven' ? { orderProof: 'RELAY_EVM_TOKEN_V1', orderBound: true, recipient: h.evm.address, token: composed.bindings[1]!.asset.address } : { orderBound: true } },
         review: { workflow: bridgeLoad.workflow, recipient: h.evm.address, route: { sourceChain: solChain, destinationChain: baseChain, inputAmount: '40000000',
           inputToken: { chainId: solChain, kind: 'TOKEN', address: composed.bindings[0]!.asset.address },
           outputToken: { chainId: baseChain, kind: 'TOKEN', address: composed.bindings[1]!.asset.address } } } };

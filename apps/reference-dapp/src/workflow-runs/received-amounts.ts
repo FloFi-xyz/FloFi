@@ -95,7 +95,11 @@ export function amountsFromOwnerRecord(record: unknown): OwnerAmounts {
       const address = tokenAddress(out);
       const orderVerified = !route.destinationChain.startsWith('eip155:') || out.kind === 'NATIVE' ||
         isObject(record.destination) && record.destination.orderProof === 'RELAY_EVM_TOKEN_V1' && record.destination.final === true &&
-          record.destination.amount === record.received;
+          record.destination.orderBound === true && record.destination.amount === record.received &&
+          record.destination.chainId === route.destinationChain && out.chainId === route.destinationChain &&
+          typeof record.destination.token === 'string' && record.destination.token.toLowerCase() === address?.toLowerCase() &&
+          typeof record.review.recipient === 'string' && /^0x[0-9a-f]{40}$/i.test(record.review.recipient) &&
+          typeof record.destination.recipient === 'string' && record.destination.recipient.toLowerCase() === record.review.recipient.toLowerCase();
       if (address && orderVerified) {
         const asset = assetKey({ chain: route.destinationChain, address });
         received.push({ asset, amount: record.received, ...(proofRequired('crosschain-universal', asset) ? { orderProof: 'RELAY_EVM_TOKEN_V1' as const } : {}) });

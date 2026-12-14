@@ -133,7 +133,12 @@ describe('BUILD-RH-002 Robinhood Chain routes on the canonical Router (MOCKED)',
         routerNetworkMode(route.network, { GRYLOO_ROBINHOOD_MAINNET: 'live' }), routerNetworkMode(route.network, { GRYLOO_ROBINHOOD_MAINNET_HARNESS: 'MOCKED_LOOPBACK_ONLY' })])
         .toEqual(['off', 'off', 'live', 'harness']);
       const live = robinhoodRouterRuntime(route.network, 'live', { GRYLOO_ROBINHOOD_MAINNET: 'live' });
-      expect(live).toMatchObject({ provenance: 'PUBLIC_MAINNET', executionEnabled: false, profile: route.profile });
+      const expectedProfile = route.input.source === 'Robinhood Chain' ? route.profile : {
+        ...route.profile,
+        source: { ...route.profile.source, lifiFeeForwarder: '0xde2b920506ee931a6a2abdf566526220214fbbae' },
+        codeSha256: { ...route.profile.codeSha256, baseLifiFeeForwarder: '1e2a10ff6db7533aec6272bc5173159282f34b862ce977f72292f66900f0cf28' },
+      };
+      expect(live).toMatchObject({ provenance: 'PUBLIC_MAINNET', executionEnabled: false, profile: expectedProfile });
       expect(live.mockedCodePins).toBeUndefined();
       expect(robinhoodRouterRuntime(route.network, 'live', { GRYLOO_ROBINHOOD_MAINNET: 'live', GRYLOO_ROBINHOOD_OWNER_EXECUTION: 'MAINNET_OWNER_APPROVED' }).executionEnabled).toBe(true);
       expect(robinhoodRouterRuntime(route.network, 'harness', {})).toMatchObject({ provenance: 'MOCKED', profile: route.profile });

@@ -179,8 +179,8 @@ describe('BUILD-FLOFI-CHAT-E2E-FIX-002 workflow sequence', () => {
     expect(deliveredByRecord('public', { ...swap, outcome: null }, weth)).toBeNull();
     expect(deliveredByRecord('public', { ...swap, quote: { chainId: 8453, outputToken: BASE_USDC } }, weth)).toBeNull();
     const arbWeth = { chainId: 'eip155:42161', address: '0x82af49447d8a07e3bd95bd0d56f35241523fbab1', decimals: 18 };
-    const universal = { verdict: 'RECONCILED', received: '77', destination: { orderProof: 'RELAY_EVM_TOKEN_V1', amount: '77', final: true },
-      review: { route: { outputToken: { chainId: 'eip155:42161', kind: 'TOKEN', address: arbWeth.address } } } };
+    const universal = { verdict: 'RECONCILED', received: '77', destination: { chainId: arbWeth.chainId, token: arbWeth.address, recipient: OWNER, orderBound: true, orderProof: 'RELAY_EVM_TOKEN_V1', amount: '77', final: true },
+      review: { recipient: OWNER, route: { outputToken: { chainId: 'eip155:42161', decimals: 18, kind: 'TOKEN', address: arbWeth.address } } } };
     expect(deliveredByRecord('universal', universal, arbWeth)).toBe('77');
     expect(deliveredByRecord('universal', { ...universal, destination: { ...universal.destination, orderProof: undefined, orderBound: true } }, arbWeth)).toBeNull();
     expect(deliveredByRecord('universal', { ...universal, destination: { ...universal.destination, amount: '78' } }, arbWeth)).toBeNull();
@@ -315,4 +315,22 @@ describe('P0 hotfix (execution continuity): a finished sequence keeps its last s
     const sequence = workflowSequence(author('swap 0.001 ETH to USDC on Base slippage 100 bps', 'bridge 2 USDC from Base to Arbitrum'), lint)!;
     expect(sequenceCursor(sequence, [])).toEqual({ cursor: 0, finished: false, before: [] });
   });
+});
+
+it('binds a Solana bridge to a fresh native ETH swap only for the proven Base USDC delivery', () => {
+  const workflow = author('bridge 0.5 USDC from Solana to Base receive USDC via best slippage 100 bps', 'swap 0.5 USDC to ETH on Base slippage 100 bps');
+  const sequence = workflowSequence(workflow, lint)!;
+  const bridge = sequence.steps[0]!, swap = sequence.steps[1]!;
+  expect(swap.fundedBy).toBe(0);
+  expect(stepRuntimeWorkflow(swap, [], context).workflow).toBeNull();
+  const destination = { orderBound: true, orderProof: 'RELAY_EVM_TOKEN_V1', chainId: 'eip155:8453', token: BASE_USDC, recipient: OWNER, amount: '478942', final: true };
+  const record = { verdict: 'RECONCILED', received: destination.amount, destination,
+    review: { recipient: OWNER, route: { outputToken: { chainId: destination.chainId, address: BASE_USDC, decimals: 6, kind: 'TOKEN' } } } };
+  for (const patch of [{ recipient: BASE_WETH }, { chainId: 'eip155:1' }, { token: BASE_WETH }, { final: false }, { orderBound: false }])
+    expect(deliveredByRecord('universal', { ...record, destination: { ...destination, ...patch } }, bridge.output)).toBeNull();
+  const received = deliveredByRecord('universal', record, bridge.output);
+  const next = stepRuntimeWorkflow(swap, [{ nodeId: bridge.nodeId, node: '', runKey: 'bridge', received }], context);
+  expect(next.bound).toBe('478942');
+  expect(amountOf(next.workflow!)).toBe('478942');
+  expect(swap.output).toEqual({ chainId: 'eip155:8453', address: null, decimals: 18 });
 });
