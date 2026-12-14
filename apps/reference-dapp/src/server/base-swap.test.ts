@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { createCatalogSwapNode, type CatalogAssetRef, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { decodeNativeSwap, fromHex } from '@defi-workflow-engine/reference-compiler';
 import { UNISWAP_V3_BASE as UNI, uniswapV3PoolAddress, type AssetCatalog, type CanonicalAsset } from '@defi-workflow-engine/action-registry';
-import { createPublicTestnetService, NATIVE_ETH, type PublicTestnetService } from './public-testnet-service';
+import { createPublicTestnetService, NATIVE_ETH, onchainSwapDeadline, type PublicTestnetService } from './public-testnet-service';
 import { createRobinhoodMockChain, mockCatalogRuntime, officialCatalog, asset as rhAsset, WITHDRAWAL_TOPIC, type RobinhoodMockChain } from './robinhood-mainnet.test-harness';
 import { baseAsset, baseCatalog } from './base-mainnet.test-harness';
 import { createSwapNode } from '../domain/swap-authoring';
@@ -184,6 +184,9 @@ describe('BUILD-FLOFI-BRIDGE-LIVE-FIX-003 native ETH on Base: swaps in and out, 
     expect(begun.tx).toMatchObject({ to: UNI.router, value: '0x' + (10n ** 15n).toString(16) });
     expect(decodeNativeSwap(fromHex(begun.tx.data), UNI.weth)).toMatchObject({ native: 'INPUT', tokenIn: UNI.weth, tokenOut: usdc.address, recipient: owner, amountIn: 10n ** 15n,
       amountOutMinimum: BigInt(q.minimumOut) });
+    // BUILD-FLOFI-EXECUTION-RECONCILIATION-002: the Base native multicall carries the Review expiry plus the execution margin as its deadline.
+    expect(begun.tx.data.slice(0, 10)).toBe('0x5ae401dc');
+    expect(BigInt('0x' + begun.tx.data.slice(10, 74))).toBe(BigInt(onchainSwapDeadline(q.expiresAt)));
     const nativeBefore = chain.state.native.get(owner)!;
     s.report(id, begun.attempt.attemptId, { kind: 'HASH', txHash: wallet(begun.tx) });
     const done = await s.observe(id);

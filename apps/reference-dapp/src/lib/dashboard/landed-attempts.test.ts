@@ -37,8 +37,9 @@ describe('Issue #149: Dashboard landed-attempt truth', () => {
     // The projector shows the open MINT attempt's state as the run status.
     expect(projectDashboardRun(run('base-liquidity', 'PREPARED', [...approvals(), attempt('MINT', 'PREPARED')])))
       .toMatchObject({ status: 'In progress', landed: 'Approval confirmed · main action awaiting wallet confirmation' });
+    // BUILD-FLOFI-EXECUTION-RECONCILIATION-002: approvals only before a reverted mint is a failed main action, never a partial completion of it.
     expect(projectDashboardRun(run('base-liquidity', 'AUTHORIZED', [...approvals(), attempt('MINT', 'REVERTED')])))
-      .toMatchObject({ status: 'Partially completed', landed: 'Approval confirmed · main action failed' });
+      .toMatchObject({ status: 'Needs attention', landed: 'Approval confirmed · main action failed' });
     expect(projectDashboardRun(run('base-liquidity', 'PENDING', [...approvals(), attempt('MINT', 'PENDING')])))
       .toMatchObject({ status: 'In progress', landed: 'Approval confirmed · main action pending confirmation' });
     expect(projectDashboardRun(run('base-liquidity', 'SUBMISSION_RESULT_UNKNOWN', [...approvals(), attempt('MINT', 'SUBMISSION_RESULT_UNKNOWN')])))

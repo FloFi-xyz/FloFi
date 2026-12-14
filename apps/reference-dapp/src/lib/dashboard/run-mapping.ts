@@ -5,7 +5,7 @@ import type { ExecutionRecovery } from '../../domain/execution-recovery';
 import { projectExecutionResult } from '../../domain/execution-result';
 import { REFUND_CONFIRMED_MESSAGE, REFUND_RECORDED_MESSAGE, refundObservationMessage } from '../../domain/financial-observation';
 import { shellChainLabel } from '../../domain/product-shell';
-import { canonicalRunLifecycle, recordedResultUnknown, settledWithEvidence, type CanonicalLifecycle } from '../../domain/canonical-execution-status';
+import { canonicalRunLifecycle, recordedResultUnknown, settledIssueCode, settledWithEvidence, type CanonicalLifecycle } from '../../domain/canonical-execution-status';
 import { landedAttempts, type LandedEvidence } from '../../domain/landed-attempts';
 import type { DashboardAttempt, DashboardRun, DashboardRunView, DashboardStatus } from './types';
 
@@ -155,7 +155,8 @@ export function projectDashboardRun(run: DashboardRun, progress: ExecutionLifecy
     message = result?.message ?? progress.message;
   // A flow's settled end state (a composition's COMPLETED, Pix's PAYMENT_SETTLED) counts only with recorded evidence, as in the canonical lifecycle.
   } else if (settledWithEvidence(run) && !run.needsObservation) {
-    status = run.attentionRequired || run.errorCode ? 'Completed with attention' : 'Completed';
+    // BUILD-FLOFI-EXECUTION-RECONCILIATION-002: a later workflow edit's review code is not this settled execution's issue (`settledIssueCode`).
+    status = run.attentionRequired || settledIssueCode(run.errorCode) ? 'Completed with attention' : 'Completed';
     message = 'The run records a reconciled outcome.';
   // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: the same groups as the canonical lifecycle (domain/canonical-execution-status.ts) for statuses flows emit.
   } else if (NOT_SUBMITTED_RUN.includes(run.status) && !run.needsObservation) {
@@ -231,9 +232,15 @@ export function projectDashboardRun(run: DashboardRun, progress: ExecutionLifecy
       message = 'Awaiting Bitcoin network confirmations';
     }
   }
+  // BUILD-FLOFI-EXECUTION-RECONCILIATION-002: a durable run whose transaction reverted (proven by its receipt: canonical REVERTED, final) and that
+  // nothing observes or flags has ended: there is nothing left to sign, check or recover, so it keeps its "Failed" status, message and landed
+  // facts (an earlier approval and its cost stay listed) but is not an item that needs the owner. A reverted main action after a confirmed
+  // approval is such a failure (`canonical-execution-status.ts`), never a partial completion of that action.
+  const terminalFailure = !progress && status === 'Failed' && !run.needsObservation && !run.attentionRequired && !unproven
+    && (({ status: s, final }) => final && s === 'REVERTED')(canonicalRunLifecycle(run));
   const attention: string[] = [];
   if (status === 'Unresolved') attention.push('Execution status unresolved');
-  else if (status === 'Partially completed' || status === 'Failed') attention.push('Review the incomplete action');
+  else if (status === 'Partially completed' || status === 'Failed' && !terminalFailure) attention.push('Review the incomplete action');
   // BUILD-FLOFI-LIQUIDITY-EXECUTION-UX-FIX-001 (EXEC-01): a request stopped because its Review expired before the wallet was asked is never
   // presented as declined by the owner; "declined" stays for real wallet declines.
   else if (status === 'Transaction not submitted') attention.push(progress?.steps.some(step => step.operations.some(op => op.state === 'not-submitted' && !op.hash
@@ -245,10 +252,10 @@ export function projectDashboardRun(run: DashboardRun, progress: ExecutionLifecy
   if (status === 'Not started') { if (run.errorCode || run.attentionRequired) message = 'The simulation or Review recorded an issue before any wallet request, so nothing was sent.'; }
   // KAN-31 (FIX-02): a cancelled or expired request's code is why it ended (a stale quote, an expired transaction), not an issue to review: it is
   // never filed under "Needs attention" behind a neutral badge. Both are set above only when nothing needs observation and nothing landed.
-  else if (status === 'Canceled' || status === 'Expired') { /* its own neutral status says it all */ }
+  else if (status === 'Canceled' || status === 'Expired' || terminalFailure) { /* its own status says it all */ }
   else {
     if (run.attentionRequired && !attention.length) attention.push('This execution record needs attention');
-    if (run.errorCode && !attention.length) attention.push('A recorded issue needs review');
+    if (run.errorCode && !attention.length && (status !== 'Completed' || settledIssueCode(run.errorCode))) attention.push('A recorded issue needs review');
   }
   attention.push(...(progress?.evidence?.attention ?? []));
   return { run, title, status, message, attention: [...new Set(attention)],

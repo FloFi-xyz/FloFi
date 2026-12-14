@@ -248,3 +248,11 @@ describe('BUILD-FLOFI-UNIVERSAL-CHANNELS-001 conversational lifecycle', () => {
     }
   });
 });
+
+describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-002: a settled run carrying a workflow review-required code (approval status)', () => {
+  it('is never left "not reconciled yet": it keeps the reconciled-with-attention reading of an approval\'s strict evidence check', () => {
+    const run = { status: 'RECONCILED', reconciled: false, terminal: true, errorCode: 'JUPITER_SEMANTIC_EDIT_REQUIRES_REVIEW', evidenceOutcome: 'RECONCILED' };
+    expect(approvalState({ status: 'APPLIED', runsVisible: true, runs: [run] })).toMatchObject({ state: 'NEEDS_ATTENTION', reason: 'RECONCILED_WITH_ATTENTION' });
+    expect(approvalState({ status: 'APPLIED', runsVisible: true, runs: [{ ...run, errorCode: null, reconciled: true }] })).toMatchObject({ state: 'CONFIRMED' });
+  });
+});

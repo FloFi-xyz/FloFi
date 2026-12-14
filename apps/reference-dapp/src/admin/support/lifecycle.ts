@@ -94,6 +94,7 @@ export type RunAttention = {
 const MINUTE = 60_000;
 export const NOT_SCHEDULED_AFTER_MS = 15 * MINUTE;
 /** `<FLOW>_SEMANTIC_EDIT_REQUIRES_REVIEW`, `<FLOW>_WALLET_CHANGED_REVIEW_REQUIRED`: set by a flow's `invalidate` when the owner edits the workflow. */
+/** The same pattern as the Dashboard's `WORKFLOW_REVIEW_CODE` (`domain/canonical-execution-status.ts`; kept here because admin modules run on plain Node). */
 export const OWNER_REVIEW_CODE = /^[A-Z][A-Z0-9_]*_(SEMANTIC_EDIT_REQUIRES_REVIEW|WALLET_CHANGED_REVIEW_REQUIRED)$/;
 const FINAL_OUTCOMES = new Set<ExecutionOutcome>(['COMPLETED', 'FAILED', 'NOT_EXECUTED', 'NOT_STARTED']);
 const CODE = /^[A-Z][A-Z0-9_]{2,80}/;
@@ -172,7 +173,8 @@ export function runAttention(run: ExecutionSnapshot, facts: RunRecoveryFacts | u
     lifecycle = verified ? 'VERIFIED_RESOLVED' : 'HISTORICAL';
     explanation = verified
       ? `${run.attentionRequired ? 'Flagged earlier' : 'A task stopped earlier'}; resolved with evidence: ${resolution.map(basis => RESOLUTION_LABELS[basis]).join('; ')}.`
-        + (run.attentionRequired ? ' The original flag is kept.' : ' The flag was cleared by a registered recovery, which is audited.')
+        + (run.attentionRequired ? ' The original flag is kept.'
+          : ' The flag was later cleared (by an audited recovery or repair, or automatically once the archived evidence resolved its only stop).')
       : stopped.length === 0
         ? 'Flagged earlier, but no stopped task is recorded for this run, so the cause cannot be reconstructed. No active condition is demonstrated now; this is not a verified resolution.'
         : !FINAL_OUTCOMES.has(c.outcome) || !KNOWN_STATUS_SET.has(run.status)

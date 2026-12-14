@@ -33,7 +33,7 @@ import { observeOwnerStep } from './observe.ts';
 import { amountsAvailable } from './received-amounts.ts';
 import type { BoundResolution, RunRecord, RunStepRecord, StepOutcome, WorkflowRunStore } from './pg-store.ts';
 import { OWNER_EXECUTION_CLAIMED } from './pg-store.ts';
-import { ADVANCE_RETRY_MS, TERMINAL_RUN, type RunState } from './state-machine.ts';
+import { ADVANCE_RETRY_MS, OWNER_STEP_EXPIRY_GRACE_MS, TERMINAL_RUN, type RunState } from './state-machine.ts';
 import { userFundedPass } from './user-funded-pass.ts';
 import type { UserFundedDeps } from '../user-funded/groups.ts';
 
@@ -170,7 +170,14 @@ async function confirmPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
         return afterAttention(deps, run, OWNER_EXECUTION_CLAIMED);
       if (verdict.verdict === 'UNAVAILABLE') return { ...settled(run, ADVANCE_RETRY_MS), code: verdict.code };
       // Nothing submitted yet: the owner may still be reviewing or signing; look again a little later.
-      if (verdict.verdict === 'OPEN') return settled(run, OPEN_RECHECK_MS);
+      if (verdict.verdict === 'OPEN') {
+        // BUILD-FLOFI-EXECUTION-RECONCILIATION-002: production observed an expired confirm-mode step (loaded on /approve, never prepared) every minute
+        // for weeks. Past its run's expiry (plus a margin), a step whose own flow recorded NO run for it was never prepared, so no wallet request for
+        // it exists: it is blocked like an unsigned READY step. Any recorded flow run (prepared, refused, failed before sending) keeps it observed.
+        if (run.mode === 'CONFIRM_EACH_STEP' && step.state === 'AWAITING_OWNER' && verdict.runs === 0 && !verdict.truncated
+            && now.getTime() >= run.expiresAt.getTime() + OWNER_STEP_EXPIRY_GRACE_MS) return expireUnpreparedOwnerStep(deps, run, steps, k);
+        return settled(run, OPEN_RECHECK_MS);
+      }
       if (verdict.verdict === 'UNCERTAIN') {
         if (liveDeveloper) {
           const result = await deps.store.settleOwnerStep(run.runId, k, 'UNCERTAIN', verdict.outcome, verdict.code);
@@ -204,6 +211,16 @@ async function confirmPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
     case 'FAILED': return afterFailed(deps, run, steps, k, step.code ?? 'WORKFLOW_RUN_FAILED');
     default: return settled(run);
   }
+}
+
+/**
+ * BUILD-FLOFI-EXECUTION-RECONCILIATION-002: the expired, never-prepared owner step stops (BLOCKED, WORKFLOW_RUN_EXPIRED); the run then HALTS after an
+ * earlier reconciled step, else FAILS — exactly as for an unsigned step blocked at expiry. Compare-and-set: a concurrent load or observation wins.
+ */
+async function expireUnpreparedOwnerStep(deps: RunnerDeps, run: RunRecord, steps: readonly RunStepRecord[], k: number): Promise<Pass> {
+  if (!await deps.store.stepTransition(run.runId, k, ['AWAITING_OWNER'], 'BLOCKED', { code: 'WORKFLOW_RUN_EXPIRED' })) return { ...settled(run), progressed: true };
+  deps.log('workflow_run.owner_step_expired_unprepared', { run: run.runId, step: k });
+  return afterFailed(deps, run, steps, k, 'WORKFLOW_RUN_EXPIRED');
 }
 
 async function afterAttention(deps: RunnerDeps, run: RunRecord, code: string): Promise<Pass> {

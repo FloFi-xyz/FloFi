@@ -14,7 +14,7 @@
 import { CERTIFIED_FORWARD_MIGRATIONS, SHIPPED_MIGRATIONS, type Database, type Queryable, type Row } from '@defi-workflow-engine/cloud-runtime';
 import type { StrategyInput, StrategySpec } from '../engine/strategy-spec';
 import type { ApprovalRequesterKind, RequesterScope, WalletRef } from '../platform/handoff-store.ts';
-import { WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_REQUEST_REJECTED, WORKFLOW_RUN_ADVANCE_KIND, canEndWorkflow, groupInFlight, walletBatchUnanswered, type RunMode,
+import { ADVANCE_REARM_COOLDOWN_MS, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_REQUEST_REJECTED, WORKFLOW_RUN_ADVANCE_KIND, canEndWorkflow, groupInFlight, walletBatchUnanswered, type RunMode,
   type RunState, type StepState } from './state-machine.ts';
 import type { ExecutionGroup, GroupStrategy, SigningTime } from './execution-groups.ts';
 import { plannedGroupCode } from './owner-step-circle.ts';
@@ -506,16 +506,39 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
       const row = (await db.query('SELECT at FROM workflow_run_events WHERE tenant_id = $1 AND run_id = $2 ORDER BY event_id DESC LIMIT 1', [tenantId, runId])).rows[0];
       return row ? date(row.at) : null;
     },
-    /** Open runs whose advance item is missing (defense in depth; the sweep re-arms them). */
+    /**
+     * Open runs whose advance item is missing (defense in depth; the sweep re-arms them).
+     *
+     * BUILD-FLOFI-EXECUTION-RECONCILIATION-002: a run whose newest advance item is DEAD (its observation budget ran out) is NOT re-armed with a fresh
+     * budget on every sweep. Production re-armed two completed bridges 30 times each (15,000 deliveries apiece) and an expired, never-signed owner
+     * step 11 times. A stopped run is re-armed only for a legitimate recovery condition:
+     *   - progress: the run, a step or a group changed after the item stopped (an owner action or a late wallet answer appended an event);
+     *   - expiry: the run expired after the item stopped, so its expiry pass (which ends what nobody signed) still has to run once;
+     *   - possibly in flight: something of the run may be on a chain (ATTENTION, an owner-signed, delegated or uncertain current step, a submitted,
+     *     uncertain or authorized group) and the item stopped at least ADVANCE_REARM_COOLDOWN_MS ago: late financial evidence is still observed,
+     *     but at a bounded rate instead of a fresh budget every minute.
+     * Owner actions re-arm the run themselves (`advanceLater`), whatever stopped before.
+     */
     async openWithoutWork(limit = 50, now: Date = new Date()): Promise<readonly string[]> {
-      return (await db.query(`SELECT r.run_id FROM workflow_runs r WHERE r.tenant_id = $1 AND r.state IN ('RUNNING', 'ATTENTION')
+      return (await db.query(`SELECT r.run_id FROM workflow_runs r
+          LEFT JOIN LATERAL (SELECT w.state, w.completed_at FROM work_items w WHERE w.tenant_id = r.tenant_id AND w.kind = $2 AND w.dedupe_key = r.run_id
+            ORDER BY w.id DESC LIMIT 1) last ON true
+        WHERE r.tenant_id = $1 AND r.state IN ('RUNNING', 'ATTENTION')
           AND (r.mode IS DISTINCT FROM 'CONFIRM_EACH_STEP' OR r.expires_at <= $4 OR EXISTS (
             SELECT 1 FROM workflow_run_steps s WHERE s.tenant_id = r.tenant_id AND s.run_id = r.run_id
               AND s.step_index = r.current_step AND s.state <> 'PENDING'))
           AND NOT EXISTS (SELECT 1 FROM work_items w WHERE w.tenant_id = r.tenant_id AND w.kind = $2 AND w.dedupe_key = r.run_id AND w.state IN ('READY', 'LEASED'))
+          AND (last.state IS DISTINCT FROM 'DEAD'
+            OR EXISTS (SELECT 1 FROM workflow_run_events e WHERE e.tenant_id = r.tenant_id AND e.run_id = r.run_id AND e.at > last.completed_at)
+            OR (r.expires_at <= $4 AND last.completed_at < r.expires_at)
+            OR (last.completed_at <= $4::timestamptz - make_interval(secs => $5::double precision / 1000) AND (r.state = 'ATTENTION'
+              OR EXISTS (SELECT 1 FROM workflow_run_steps s WHERE s.tenant_id = r.tenant_id AND s.run_id = r.run_id AND s.step_index = r.current_step
+                AND s.state IN ('AWAITING_OWNER', 'DELEGATED', 'UNCERTAIN'))
+              OR EXISTS (SELECT 1 FROM workflow_run_groups g WHERE g.tenant_id = r.tenant_id AND g.run_id = r.run_id
+                AND g.state IN ('SUBMITTED', 'UNCERTAIN', 'AUTHORIZED')))))
         ORDER BY GREATEST(r.updated_at, COALESCE((SELECT max(w.updated_at) FROM work_items w
           WHERE w.tenant_id = r.tenant_id AND w.kind = $2 AND w.dedupe_key = r.run_id), r.updated_at)), r.run_id
-        LIMIT $3`, [tenantId, WORKFLOW_RUN_ADVANCE_KIND, Math.min(Math.max(1, limit), 500), now])).rows.map(r => String(r.run_id));
+        LIMIT $3`, [tenantId, WORKFLOW_RUN_ADVANCE_KIND, Math.min(Math.max(1, limit), 500), now, ADVANCE_REARM_COOLDOWN_MS])).rows.map(r => String(r.run_id));
     },
   };
 }

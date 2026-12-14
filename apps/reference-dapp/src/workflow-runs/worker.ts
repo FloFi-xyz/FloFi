@@ -35,10 +35,17 @@ export const WORKFLOW_RUN_WORK_KINDS = Object.freeze([WORKFLOW_RUN_ADVANCE_KIND]
  * its pass settles, so an action landing in that instant waits at most that delay).
  */
 export const STALLED_AFTER_MS = 60 * 60_000, STALLED_RETRY_MS = 10 * 60_000;
+/**
+ * BUILD-FLOFI-EXECUTION-RECONCILIATION-002: a run unchanged for a day is looked at every 30 minutes (48 passes a day instead of 144). Its expiry
+ * pass still runs on time (never scheduled past the expiry), its first change makes it prompt again, and an owner action advances it at once.
+ */
+export const LONG_STALLED_AFTER_MS = 24 * 3_600_000, LONG_STALLED_RETRY_MS = 30 * 60_000;
 export function stalledRetryMs(retryMs: number, facts: { readonly lastProgressAt: Date | null; readonly expiresAt: Date | null; readonly open: boolean }, now: Date): number {
-  if (retryMs < 15_000 || retryMs >= STALLED_RETRY_MS || !facts.lastProgressAt || now.getTime() - facts.lastProgressAt.getTime() < STALLED_AFTER_MS) return retryMs;
+  if (retryMs < 15_000 || retryMs >= STALLED_RETRY_MS || !facts.lastProgressAt) return retryMs;
+  const quiet = now.getTime() - facts.lastProgressAt.getTime();
+  if (quiet < STALLED_AFTER_MS) return retryMs;
   const untilExpiry = facts.open && facts.expiresAt && facts.expiresAt > now ? facts.expiresAt.getTime() - now.getTime() + 1_000 : Number.POSITIVE_INFINITY;
-  return Math.max(retryMs, Math.min(STALLED_RETRY_MS, untilExpiry));
+  return Math.max(retryMs, Math.min(quiet >= LONG_STALLED_AFTER_MS ? LONG_STALLED_RETRY_MS : STALLED_RETRY_MS, untilExpiry));
 }
 export async function pacedRetryMs(deps: RunnerDeps, runId: string, retryMs: number): Promise<number> {
   try {
@@ -81,6 +88,7 @@ export async function sweepWorkflowRuns(store: WorkflowRunStore, db: Database, t
   const expired = (await db.query(`SELECT run_id, version FROM workflow_runs WHERE tenant_id = $1 AND state = 'PENDING' AND expires_at <= $2 LIMIT 100`, [tenantId, now])).rows;
   let n = 0;
   for (const row of expired) if (await store.transition(String(row.run_id), { version: Number(row.version), from: ['PENDING'] }, 'EXPIRED', { code: 'WORKFLOW_RUN_EXPIRED' })) n++;
+  // BUILD-FLOFI-EXECUTION-RECONCILIATION-002: a stopped (DEAD) run is re-armed only for a legitimate recovery condition (`openWithoutWork`).
   const open = await store.openWithoutWork(100, now);
   for (const runId of open) await store.advanceLater(runId);
   return { expired: n, rearmed: open.length };

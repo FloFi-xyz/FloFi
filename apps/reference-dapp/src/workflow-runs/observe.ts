@@ -25,7 +25,9 @@ import { amountsFromOwnerRecord } from './received-amounts.ts';
 export type StepVerdict = { readonly verdict: 'RECONCILED'; readonly outcomes: readonly OwnerStepOutcome[] }
   | { readonly verdict: 'UNCERTAIN'; readonly outcome: OwnerStepOutcome; readonly code: string }
   | { readonly verdict: 'FAILED'; readonly outcome: OwnerStepOutcome; readonly code: string }
-  | { readonly verdict: 'OPEN'; readonly lastError: string | null; readonly runs: number }
+  | { readonly verdict: 'OPEN'; readonly lastError: string | null; readonly runs: number;
+      /** BUILD-FLOFI-EXECUTION-RECONCILIATION-002: more candidate runs existed than were read (MAX_CANDIDATES): `runs: 0` then proves nothing. */
+      readonly truncated?: boolean }
   | { readonly verdict: 'UNAVAILABLE'; readonly code: string };
 
 type Attempt = { readonly transactionHash?: unknown; readonly state?: unknown };
@@ -87,12 +89,15 @@ export async function observeOwnerStep(runtime: EngineRuntime, input: { readonly
   readonly ownerWallets?: Readonly<Partial<Record<'eip155' | 'solana', string>>> }): Promise<StepVerdict> {
   if (!runtime.runs || !runtime.record) return { verdict: 'UNAVAILABLE', code: 'WORKFLOW_RUN_OBSERVATION_UNAVAILABLE' };
   const flow = input.flow as FlowName, since = input.claimedAt.getTime() - 1_000;
-  let candidates: readonly { runId: string }[];
+  let candidates: readonly { runId: string }[], truncated = false;
   if (input.pinnedExecutionId) candidates = [{ runId: input.pinnedExecutionId }];
   else {
     const listed = await runtime.runs(flow, input.wallet);
     if (!listed.ok) return { verdict: 'UNAVAILABLE', code: listed.code };
-    candidates = listed.value.filter(r => r.flow === flow && Date.parse(r.updatedAt) >= since).slice(0, MAX_CANDIDATES);
+    const recent = listed.value.filter(r => r.flow === flow && Date.parse(r.updatedAt) >= since);
+    // Both owner run listings (embedded and remote) return the 25 most recent runs, more than MAX_CANDIDATES, so a cut is always detectable here.
+    truncated = recent.length > MAX_CANDIDATES;
+    candidates = recent.slice(0, MAX_CANDIDATES);
   }
   type Seen = { refunded: boolean; runId: string; createdAt: number; status: string; provenance: string; errorCode: string | null; needsObservation: boolean; submitted: readonly string[];
     refusedBeforeSend: string | null;
@@ -155,5 +160,5 @@ export async function observeOwnerStep(runtime: EngineRuntime, input: { readonly
   const failed = seen.find(s => s.errorCode !== null && s.submitted.length > 0);
   if (failed) return { verdict: 'FAILED', outcome: outcomeOf(failed), code: failed.errorCode! };
   const last = seen.at(-1);
-  return { verdict: 'OPEN', lastError: last?.errorCode ?? null, runs: seen.length };
+  return { verdict: 'OPEN', lastError: last?.errorCode ?? null, runs: seen.length, ...truncated ? { truncated } : {} };
 }

@@ -9,7 +9,7 @@ import { ARBITRUM_ONE, ARBITRUM_ONE_TRANSFER, ARBITRUM_TOKEN_LIST, catalogAsset,
 import { createCatalogSwapNode, createNativeTransferNode, createTokenTransferNode, type CatalogAssetRef, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { decodeNativeSwap, fromHex } from '@defi-workflow-engine/reference-compiler';
 import { createFileExecutionStorage } from '@defi-workflow-engine/reference-executor';
-import { createDeploymentFactCache, createPublicTestnetService, createDurablePublicTestnetService, NATIVE_ETH, relayedNonceRelease, reviewPublicRun, validatePublicRunLog, type PublicRun } from './public-testnet-service';
+import { createDeploymentFactCache, createPublicTestnetService, onchainSwapDeadline, createDurablePublicTestnetService, NATIVE_ETH, relayedNonceRelease, reviewPublicRun, validatePublicRunLog, type PublicRun } from './public-testnet-service';
 import { createRobinhoodTransferService } from './robinhood-transfer-service';
 import { createRobinhoodMockChain, mockCatalogRuntime } from './robinhood-mainnet.test-harness';
 import { arbitrumMainnetMode, arbitrumOwnerExecutionEnabled, arbitrumMainnetRpc, arbitrumRpcUrl, createArbitrumCatalogLoader } from './arbitrum-mainnet';
@@ -160,7 +160,7 @@ describe('Arbitrum swaps on the shared owner runtime', () => {
     await expect(s.begin(id, owner)).rejects.toThrow('QUOTE_CHANGED_REVIEW_REQUIRED');
     const presented = s.load(id).quote;
     expect(s.load(id)).toMatchObject({ reviewedManifestHash: null, attempts: [] });
-    expect(presented.ownerReview).toMatchObject({ account: owner, step: 'swap', deadline: Math.floor(Date.parse(presented.expiresAt) / 1000) });
+    expect(presented.ownerReview).toMatchObject({ account: owner, step: 'swap', deadline: onchainSwapDeadline(presented.expiresAt) });
     expect(BigInt(presented.minimumOut)).toBe(BigInt(presented.expectedOut) * BigInt(10_000 - presented.slippageBps) / 10_000n);
     s.review(id, presented.manifestHash);
     expect((await s.begin(id, owner)).tx).toEqual(presented.ownerReview!.transaction);
