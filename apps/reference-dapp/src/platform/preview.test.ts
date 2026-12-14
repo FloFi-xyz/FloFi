@@ -317,3 +317,44 @@ describe('P0-E review fixes: the admission queue never strands a waiter or excee
     expect(codes.filter(code => code === 'PREVIEW_DONE')).toHaveLength(9);
   });
 });
+
+describe('Universal Router workflow comparison', () => {
+  const best = { action: 'bridge', sourceNetwork: 'base', destinationNetwork: 'arbitrum-one', asset: 'USDC', amount: '5', routing: 'best', slippageBps: 50 };
+  const input = { strategy: best, workflowHash: hashOf(best), simulationSubject: SUBJECT };
+  function adapter(invalid = false) {
+    const calls: string[] = [];
+    const runtime: McpRuntime = { ...blockingRuntime().runtime, info: async () => ({ executionEnabled: true }),
+      preview: async (flow, [workflow, owner]) => {
+        const relay = flow === 'crosschain-universal';
+        const selected = relay ? 'relay' : (workflow as { nodes: { adapterConstraints: { protocols: string[] } }[] }).nodes[0]!.adapterConstraints.protocols[0]!;
+        calls.push(selected);
+        const minimumOutput = selected === 'lifi' ? '520' : relay ? '480' : '490';
+        return { ok: true, value: { workflow, owner: invalid && !relay ? '0x' + 'b'.repeat(40) : owner,
+          format: relay ? 'flofi.universal-bridge-run.v1' : 'flofi.router-run.v1', provenance: 'PUBLIC_MAINNET', phase: 'PREPARED', authorization: null, attempts: [],
+          review: { selection: { selected }, expiresAt: new Date(Date.now() + (selected === 'lifi' ? -1000 : 60000)).toISOString(),
+            source: { simulation: {} }, simulation: {}, fees: {}, deadlines: {}, feePolicy: {}, authorizations: {},
+            route: { provider: selected, minimumOutput, inputToken: {}, outputToken: {}, quote: {} }, quote: { provider: selected, minimumOutput } } } };
+      } };
+    return { runtime, calls };
+  }
+  it('selects the unexpired guarantee per step, preserving the original hashes, provider limits and shared budget', async () => {
+    const { runtime, calls } = adapter();
+    const strategy = { version: 2, steps: [best, { ...best, routing: 'relay' }] };
+    const composed = composeWorkflow(strategy);
+    if (!composed.ok) throw new Error(composed.code);
+    let budgets = 0;
+    const result = await simulateWorkflowPreview(runtime, { ...input, strategy, workflowHash: composed.workflowHash }, { budget: async () => ++budgets === 1 });
+    expect(result).toMatchObject({ workflowHash: composed.workflowHash, authorizable: false, persisted: false, steps: [
+      { workflowHash: composed.steps[0]!.workflowHash, flow: 'crosschain-router', view: { facts: { quote: { provider: 'across', minimumOutput: '490' } } } },
+      { flow: 'crosschain-universal', view: { facts: { quote: { provider: 'relay' } } } },
+    ] });
+    expect(calls).toEqual(['relay', 'lifi', 'across', 'relay']);
+    expect(budgets).toBe(1);
+  });
+  it('rejects a mismatched simulation owner and never compares a disabled adapter', async () => {
+    expect(await codeOf(simulatePreview(adapter(true).runtime, input))).toBe('UNIVERSAL_REVIEW_CHANGED');
+    const { runtime, calls } = adapter();
+    await simulatePreview({ ...runtime, info: async flow => ({ executionEnabled: flow === 'crosschain-universal' }) }, input);
+    expect(calls).toEqual(['relay']);
+  });
+});
