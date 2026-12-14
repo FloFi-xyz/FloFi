@@ -13,6 +13,7 @@ import { createTestDatabase, type TestDatabase } from '../../../../../packages/c
 import { runAdminCommand } from '../cli-commands.ts';
 import { ATTENTION_RELEASE_AUDIT_KIND, releaseResolvedArchiveAttention, releaseResolvedAttention } from './attention-release.ts';
 import { discoverIncidents } from './incidents.ts';
+import { incidentDetail } from './view.ts';
 import { advanceRun } from '../../workflow-runs/runner.ts';
 import { currentStep, ensureForClaim, startConfirm } from '../../workflow-runs/service.ts';
 import { OWNER_STEP_EXPIRY_GRACE_MS, WALLET_BATCH_OUTCOME_UNKNOWN, WORKFLOW_RUN_ADVANCE_KIND } from '../../workflow-runs/state-machine.ts';
@@ -119,7 +120,7 @@ describe('stopped workflow-run advances and unresolved wallet batches in Support
       await currentStep(h.runs, run, wallets);
       return run;
     };
-    const ended = await make(), open = await make(), halted = await make();
+    const ended = await make(), open = await make(), halted = await make(), cancelled = await make();
     const deps = (at: Date) => ({ store: h.store, runtime: h.flows.runtime, delegation: h.d.store, policyFor: () => null, now: () => at, log: () => undefined });
     await advanceRun(deps(new Date(ended.expiresAt.getTime() + OWNER_STEP_EXPIRY_GRACE_MS)), ended.runId);
     expect((await h.store.byId(ended.runId))!.state).toBe('FAILED');
@@ -127,6 +128,9 @@ describe('stopped workflow-run advances and unresolved wallet batches in Support
       await tx.query(`SET LOCAL session_replication_role = replica`);
       await tx.query(`UPDATE workflow_runs SET state = 'HALTED', code = 'WORKFLOW_RUN_EXPIRED' WHERE run_id = $1`, [halted.runId]);
       await tx.query(`UPDATE workflow_run_steps SET state = 'BLOCKED', code = $2 WHERE run_id = $1 AND step_index = 0`, [halted.runId, WALLET_BATCH_OUTCOME_UNKNOWN]);
+      // A run its owner ended after the batch went unanswered (the ending marks it, and its steps, with the unknown outcome).
+      await tx.query(`UPDATE workflow_runs SET state = 'CANCELLED', code = 'OWNER_CANCELLED' WHERE run_id = $1`, [cancelled.runId]);
+      await tx.query(`UPDATE workflow_run_steps SET state = 'SKIPPED', code = $2 WHERE run_id = $1 AND step_index = 0`, [cancelled.runId, WALLET_BATCH_OUTCOME_UNKNOWN]);
     });
     for (const run of [ended, open, halted]) {
       await t.db.query(`DELETE FROM work_items WHERE kind = $1 AND dedupe_key = $2`, [WORKFLOW_RUN_ADVANCE_KIND, run.runId]);
@@ -142,5 +146,11 @@ describe('stopped workflow-run advances and unresolved wallet batches in Support
     const batch = incidents.find(i => i.id === `wfr:${halted.runId}`);
     expect(batch).toMatchObject({ title: 'Wallet batch outcome unknown', outcome: 'Outcome unknown', outcomeKnown: false, submitted: 'UNKNOWN', funds: 'UNKNOWN', lifecycle: 'ACTIVE' });
     expect(incidents.find(i => i.id === `wfr:${ended.runId}`)).toBeUndefined();
+    // Ending is not settling: an ended run whose batch outcome is unknown stays listed.
+    expect(incidents.find(i => i.id === `wfr:${cancelled.runId}`)).toMatchObject({ title: 'Wallet batch outcome unknown', outcome: 'Outcome unknown' });
+    // The incident page uses the same rule as the list (it does not say "no open condition").
+    expect((await incidentDetail({}, { db: t.db, tenantId: h.d.tenantId }, new Date(), `wfr:${halted.runId}`)))
+      .toMatchObject({ type: 'workflow-run', incident: { title: 'Wallet batch outcome unknown', outcomeKnown: false } });
+    expect((await incidentDetail({}, { db: t.db, tenantId: h.d.tenantId }, new Date(), `wfr:${ended.runId}`))).toMatchObject({ type: 'workflow-run', incident: null });
   });
 });

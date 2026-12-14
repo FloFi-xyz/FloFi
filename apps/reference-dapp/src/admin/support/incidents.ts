@@ -283,14 +283,27 @@ export function taskIncident(task: StoppedTask): Incident {
     actions: [], guided: null, codes: task.lastError ? [task.lastError] : [], resource: { type: 'work', id: task.id } };
 }
 
+/**
+ * BUILD-FLOFI-EXECUTION-RECONCILIATION-002: a stopped run (halted at its expiry, or ended by its owner) whose wallet batch outcome is unknown (step or
+ * group code): nothing observes it any more and its outcome is open, so it stays an incident until a proof settles it. Over `workflow_runs r`,
+ * with the code as $2. Shared by discovery and the incident page so the two never disagree.
+ */
+export const UNKNOWN_WALLET_BATCH_RUN = `(r.state IN ('HALTED', 'CANCELLED')
+  AND (EXISTS (SELECT 1 FROM workflow_run_steps s WHERE s.tenant_id = r.tenant_id AND s.run_id = r.run_id AND s.code = $2)
+    OR EXISTS (SELECT 1 FROM workflow_run_groups g WHERE g.tenant_id = r.tenant_id AND g.run_id = r.run_id AND g.code = $2)))`;
+export async function unknownWalletBatchRun(db: Database, tenantId: string, runId: string): Promise<boolean> {
+  return (await db.query(`SELECT 1 FROM workflow_runs r WHERE r.tenant_id = $1 AND r.run_id = $3 AND ${UNKNOWN_WALLET_BATCH_RUN}`,
+    [tenantId, WALLET_BATCH_OUTCOME_UNKNOWN, runId])).rows.length > 0;
+}
+
 export type WorkflowRunRow = { readonly runId: string; readonly state: string; readonly code: string | null; readonly mode: string | null; readonly requesterKind: string;
   readonly currentStep: number; readonly stepCount: number; readonly updatedAt: Date };
 export function workflowRunIncident(run: WorkflowRunRow): Incident {
   const delegated = run.mode === 'DELEGATED', code = explainCode(run.code);
   // BUILD-FLOFI-EXECUTION-RECONCILIATION-002: a halted run whose wallet batch outcome is unknown: nothing observes it any more, its outcome is open.
-  if (run.state === 'HALTED' && run.code === WALLET_BATCH_OUTCOME_UNKNOWN) return { id: `wfr:${run.runId}`, lifecycle: 'ACTIVE' as const, attention: null,
+  if ((run.state === 'HALTED' || run.state === 'CANCELLED') && run.code === WALLET_BATCH_OUTCOME_UNKNOWN) return { id: `wfr:${run.runId}`, lifecycle: 'ACTIVE' as const, attention: null,
     kind: 'WORKFLOW_RUN_ATTENTION', source: 'WORKFLOW_RUN', category: code?.category ?? 'TRANSACTION_SUBMISSION', severity: 'HIGH', eligibility: 'INVESTIGATION',
-    title: 'Wallet batch outcome unknown', summary: 'The run stopped at its expiry with a wallet batch handed to the owner\'s wallet and no answer recorded.',
+    title: 'Wallet batch outcome unknown', summary: 'The run stopped (at its expiry, or ended) with a wallet batch handed to the owner\'s wallet and no answer recorded.',
     component: 'workflow-run', feature: 'workflow-run', at: run.updatedAt.toISOString(), environment: null, provenance: null, networks: [], outcome: 'Outcome unknown',
     outcomeKnown: false, submitted: 'UNKNOWN', funds: 'UNKNOWN',
     recommended: 'Run the read-only wallet batch check on this run; until a proof or the owner settles it, the outcome stays unknown. Nothing is resent.',
@@ -405,13 +418,9 @@ export async function discoverIncidents(db: Database, tenantId: string, now: Dat
   const workflowRuns = (async () => {
     try {
       const { rows } = await db.query<{ run_id: string; state: string; code: string | null; mode: string | null; requester_kind: string; current_step: number; step_count: number;
-        updated_at: Date }>(`SELECT r.run_id, r.state, CASE WHEN r.state = 'HALTED' THEN $2 ELSE r.code END AS code, r.mode, r.requester_kind, r.current_step,
+        updated_at: Date }>(`SELECT r.run_id, r.state, CASE WHEN r.state = 'ATTENTION' THEN r.code ELSE $2 END AS code, r.mode, r.requester_kind, r.current_step,
             r.step_count, r.updated_at FROM workflow_runs r
-          WHERE r.tenant_id = $1 AND (r.state = 'ATTENTION'
-            -- BUILD-FLOFI-EXECUTION-RECONCILIATION-002: a halted run whose wallet batch outcome is unknown keeps an open financial question (no
-            -- automatic observation remains), so it stays an incident until a proof or the owner settles it.
-            OR r.state = 'HALTED' AND (EXISTS (SELECT 1 FROM workflow_run_steps s WHERE s.tenant_id = r.tenant_id AND s.run_id = r.run_id AND s.code = $2)
-              OR EXISTS (SELECT 1 FROM workflow_run_groups g WHERE g.tenant_id = r.tenant_id AND g.run_id = r.run_id AND g.code = $2)))
+          WHERE r.tenant_id = $1 AND (r.state = 'ATTENTION' OR ${UNKNOWN_WALLET_BATCH_RUN})
           ORDER BY r.updated_at DESC LIMIT ${LIMITS.workflowRuns + 1}`, [tenantId, WALLET_BATCH_OUTCOME_UNKNOWN]);
       for (const row of rows.slice(0, LIMITS.workflowRuns)) incidents.push(workflowRunIncident({ runId: row.run_id, state: row.state, code: row.code, mode: row.mode,
         requesterKind: row.requester_kind, currentStep: row.current_step, stepCount: row.step_count, updatedAt: row.updated_at }));

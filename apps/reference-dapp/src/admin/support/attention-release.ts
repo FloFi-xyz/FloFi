@@ -7,6 +7,7 @@
  * evidence was archived, so the owner's Portfolio still listed the swap as needing attention.
  *
  * The release is deliberately narrow and evidence-driven:
+ *   - no attempt awaits reconciliation (a divergent result stays an active incident in Support);
  *   - the run no longer needs observation and its status is a settled one (RECONCILED, or a composition's COMPLETED / Pix's PAYMENT_SETTLED, which
  *     carry evidence): nothing about its transaction outcome is open;
  *   - its Evidence Bundle row exists in `evidence_objects` (archived);
@@ -28,6 +29,7 @@ const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 /** The predicate, over `execution_runs r`: shared by the worker, the dry run and the apply, so they can never disagree. */
 const RESOLVED = `r.attention_required AND NOT r.needs_observation AND r.status IN ('RECONCILED', 'COMPLETED', 'PAYMENT_SETTLED')
   AND EXISTS (SELECT 1 FROM evidence_objects e WHERE e.tenant_id = r.tenant_id AND e.run_id = r.run_id)
+  AND NOT EXISTS (SELECT 1 FROM execution_attempts a WHERE a.tenant_id = r.tenant_id AND a.run_id = r.run_id AND a.state = 'RECONCILIATION_REQUIRED')
   AND EXISTS (SELECT 1 FROM work_items d WHERE d.tenant_id = r.tenant_id AND d.run_id = r.run_id AND d.state = 'DEAD')
   AND NOT EXISTS (SELECT 1 FROM work_items d WHERE d.tenant_id = r.tenant_id AND d.run_id = r.run_id AND d.state = 'DEAD' AND d.kind <> 'evidence.archive')
   AND NOT EXISTS (SELECT 1 FROM work_items o WHERE o.tenant_id = r.tenant_id AND o.run_id = r.run_id AND o.state IN ('READY', 'LEASED')

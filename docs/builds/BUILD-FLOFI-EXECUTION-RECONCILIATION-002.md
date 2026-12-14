@@ -44,7 +44,7 @@ Chain facts were read from two public providers where each served the data (Base
 | The workflow sweep re-armed any open run without a READY/LEASED item, including runs whose item had just exhausted its budget: 30 fresh items for each of two bridges (15,000 deliveries apiece, every ~3 h before KAN-31 pacing). | A run whose newest advance item is DEAD is re-armed only for a legitimate condition: progress after the stop, its expiry pass once, or something possibly in flight (ATTENTION, AWAITING_OWNER/DELEGATED/UNCERTAIN step, SUBMITTED/UNCERTAIN/AUTHORIZED group) after a 6 h cooldown. Owner actions re-arm directly as before. |
 | Stalled waits: 10 min after 1 h without change. | Unchanged up to 24 h; after a day without change, 30 min. Passes per day for a stalled 60 s wait: 1,440 → 144 → 48 (unit test). Never scheduled past the run's expiry. |
 | Expired confirm-mode owner steps never prepared: observed indefinitely. | Blocked after expiry + 24 h when the flow recorded no run for the step (and the candidate list was not truncated); any recorded flow run keeps it observed. |
-| Relay duplicate scan: up to 400 `eth_getLogs` per observation from the prepared block, progress lost on any refusal. | A candidate-free prefix is persisted (`relayCleanScan`), capped at the provider's `finalized` block, monotonic and validated by the store; refused reads keep earlier progress; no `finalized` block keeps nothing. Second observation of a 4,100-block capped window: under 40 log reads instead of 400 (test). |
+| Relay duplicate scan: up to 400 `eth_getLogs` per observation from the prepared block, progress lost on any refusal. | A candidate-free prefix is kept, capped at the `finalized` block read before the scan, monotonic and validated by the store (bound to the submitted attempt); refused reads keep earlier progress; no `finalized` block keeps nothing. Mid-window progress stays in the worker process and is written to the journal every 20,000 blocks, on completion or on refusal (`relayCleanScan`). Second observation of a 4,100-block capped window: under 40 log reads instead of 400; a 60,000-block window under a 10-block provider reconciles in at most 12 journal lines (tests). |
 | A flag set by stopped archives stayed after the bundle was archived. | The archive handler releases it in one statement when every stopped task of the run was an archive, the bundle exists, and the run is not observed (logged `evidence.attention_released`). |
 
 Evidence and reconcile handlers, leases, dedupe keys, the 500-delivery/7-day budget and retry classification are unchanged. No cost saving is
@@ -144,8 +144,6 @@ Accepted residual risks (specialist review, low):
 - Expired owner step: a step's flow page has no server gate tied to the workflow run. A page kept open more than a day past a seven-day window
   could still prepare and sign after the step was blocked; that flow run is reconciled and listed by its own flow, while the workflow run reads
   "expired". The 24 h margin keeps this to that case.
-- Relayed (not direct) Smart Account transfers: their own redemption log ends the kept prefix just before it, so later scans re-read from there;
-  they stay pending (fail closed) rather than gaining the full read reduction.
 
 ### Specialist review dispositions
 
@@ -164,6 +162,16 @@ Accepted residual risks (specialist review, low):
 | flofi-developers | Approval status would read a settled review-code run as "not reconciled yet" forever | Fixed locally in `runState` (previous reading kept); unit test |
 | flofi-developers | Report overstated the reach of the lifecycle change | Reworded (section 6) |
 | flofi-developers | Developer API `reconciled` / webhook for review-code runs (pre-existing) | Not changed; would need a versioned partner change |
+| flofi-admin-analytics | Incident page said "no open condition" for the new wallet-batch incident | Fixed: list and page share `UNKNOWN_WALLET_BATCH_RUN`; PG test |
+| flofi-admin-analytics | An ended (CANCELLED) run with an unknown batch would vanish | Fixed: HALTED and CANCELLED runs with the code stay incidents; PG test |
+| flofi-admin-analytics | Lifecycle text claimed an audited registered recovery for every cleared flag | Reworded |
+| flofi-admin-analytics | Release ignored attempts awaiting reconciliation | Fixed: excluded |
+| flofi-admin-analytics | Two inaccurate Support texts | Fixed |
+| flofi-admin-analytics | Test-network wallet-batch incidents shown as production (environment null), System Health `dead24h` counts stopped advances of ended runs, release leaves `updated_at` | Accepted (pre-existing patterns or by design: the release changes only the flag; owner reads re-fetch summaries) |
+| flofi-transfer-payments | Relayed transfers kept re-reading from their own relay | Fixed: the run's own verified, claimed transaction does not end the prefix; test |
+| flofi-transfer-payments | A journal line per observation could approach the 16 MiB cap (a line is 25–36 KB) | Fixed: mid-window progress kept in the process; written every 20,000 blocks, on completion or on refusal; bounded-lines test |
+| flofi-transfer-payments | Finalized read after the scan | Fixed: read before the scan and used as the cap |
+| flofi-transfer-payments | Tests for store tampering and invalidate on final records | Added |
 
 ## 11. Rollout and rollback
 

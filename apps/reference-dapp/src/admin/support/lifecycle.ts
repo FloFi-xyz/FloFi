@@ -173,7 +173,8 @@ export function runAttention(run: ExecutionSnapshot, facts: RunRecoveryFacts | u
     lifecycle = verified ? 'VERIFIED_RESOLVED' : 'HISTORICAL';
     explanation = verified
       ? `${run.attentionRequired ? 'Flagged earlier' : 'A task stopped earlier'}; resolved with evidence: ${resolution.map(basis => RESOLUTION_LABELS[basis]).join('; ')}.`
-        + (run.attentionRequired ? ' The original flag is kept.' : ' The flag was cleared by a registered recovery, which is audited.')
+        + (run.attentionRequired ? ' The original flag is kept.'
+          : ' The flag was later cleared (by an audited recovery or repair, or automatically once the archived evidence resolved its only stop).')
       : stopped.length === 0
         ? 'Flagged earlier, but no stopped task is recorded for this run, so the cause cannot be reconstructed. No active condition is demonstrated now; this is not a verified resolution.'
         : !FINAL_OUTCOMES.has(c.outcome) || !KNOWN_STATUS_SET.has(run.status)

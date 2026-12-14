@@ -12,12 +12,13 @@ import { CATEGORIES, type IncidentCategory } from './codes.ts';
 import { buildTimeline, incidentStatus, isIncidentId, listNotes, loadTimelineFacts, runTasks, type AttemptRow, type IncidentStatus, type JournalRow, type Milestone, type Note,
   type TaskRow } from './diagnostics.ts';
 import { copilotIncidents, delegatedIncident, discoverIncidents, executionIncident, FEATURE_LABELS, loadExecutions, platformIncidents, sortIncidents, taskIncident,
-  workflowRunIncident, type DelegatedRow, type ExecutionSnapshot, type Feature, type Incident, type Severity, type SourceStatus, type WorkflowRunRow } from './incidents.ts';
+  unknownWalletBatchRun, workflowRunIncident, type DelegatedRow, type ExecutionSnapshot, type Feature, type Incident, type Severity, type SourceStatus, type WorkflowRunRow } from './incidents.ts';
 import { investigationOf, latestNoteKinds, loadExecutionAttention, runAttention, type ExecutionAttention, type LatestNote } from './lifecycle.ts';
 import { loadRunFacts, loadRunsFacts, recoveryHistory, recoverySummary, type HistoryEntry, type HistorySummary } from './recovery.ts';
 import { closedIncidentEvents, incidentResolutionDetail, resolutionMatches, resolutionReviews, type ResolutionReview } from './resolution.ts';
 import { ELIGIBILITY_ORDER, type EligibilityState, type RunRecoveryFacts } from './registry.ts';
 import { listNonceConflicts, type NonceConflictRow } from '../../server/nonce-conflict-store.ts';
+import { WALLET_BATCH_OUTCOME_UNKNOWN } from '../../workflow-runs/state-machine.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 type Host = { readonly db: Database; readonly tenantId: string };
@@ -224,7 +225,10 @@ export async function incidentDetail(env: Env, host: Host, now: Date, id: string
     if (!r) return { type: 'not-found' };
     const row = { runId: r.run_id, state: r.state, code: r.code, mode: r.mode, requesterKind: r.requester_kind, currentStep: r.current_step, stepCount: r.step_count,
       updatedAt: r.updated_at, createdAt: r.created_at.toISOString() };
-    return { type: 'workflow-run', row, incident: r.state === 'ATTENTION' ? await investigated(workflowRunIncident(row)) : null,
+    // BUILD-FLOFI-EXECUTION-RECONCILIATION-002: the same rule as discovery (`UNKNOWN_WALLET_BATCH_RUN`), so the list and this page agree.
+    const unknownBatch = r.state !== 'ATTENTION' && await unknownWalletBatchRun(db, tenantId, key);
+    return { type: 'workflow-run', row, incident: r.state === 'ATTENTION' ? await investigated(workflowRunIncident(row))
+      : unknownBatch ? await investigated(workflowRunIncident({ ...row, code: WALLET_BATCH_OUTCOME_UNKNOWN })) : null,
       steps: steps.rows.map(s => ({ index: s.step_index, state: s.state, code: s.code, flow: s.flow, chain: null, updatedAt: s.updated_at.toISOString() })) };
   }
   if (prefix === 'dex') {

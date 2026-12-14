@@ -609,7 +609,9 @@ export async function relayedExecutions(rpc: Rpc, P: { readonly chainId: number;
    * call and held no redemption log of this owner at all (`cleanThrough`, capped by the caller at a finalized block, so a reorg cannot add one).
    * The scan reads only later blocks; `fromBlock` still bounds what a candidate must postdate.
    */
-  scan: { readonly resumeFrom?: number } = {}):
+  scan: { readonly resumeFrom?: number;
+    /** The caller's own transaction (its verified, claimed submission): its redemption log does not end the clean prefix (it is no duplicate of itself). */
+    readonly ownTransaction?: string } = {}):
   Promise<{ readonly verified: readonly string[]; readonly unclassified: readonly string[]; readonly waiting: boolean; readonly complete: boolean;
     /** BUILD-V2-002: the provider did not answer a read the scan needs (never a verdict: the scan is incomplete). */ readonly unavailable?: true;
     /**
@@ -651,7 +653,9 @@ export async function relayedExecutions(rpc: Rpc, P: { readonly chainId: number;
           topicAddress(log.topics[1]) !== attempt.account) fail('RPC_RESPONSE_INVALID');
       // Any log (even one a reorg marked removed) ends the clean prefix: only blocks with no log at all are skipped by a later scan.
       const at = typeof log.blockNumber === 'string' ? Number(quantity(log.blockNumber)) : from;
-      firstCandidate = Math.min(firstCandidate, Number.isSafeInteger(at) && at >= from && at <= to ? at : from);
+      const own = scan.ownTransaction !== undefined && typeof log.transactionHash === 'string' && log.transactionHash.toLowerCase() === scan.ownTransaction.toLowerCase()
+        && log.removed !== true;
+      if (!own) firstCandidate = Math.min(firstCandidate, Number.isSafeInteger(at) && at >= from && at <= to ? at : from);
       if (log.removed !== true) candidates.add(hex(log.transactionHash));
     }
     from = to + 1;

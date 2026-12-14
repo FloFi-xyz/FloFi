@@ -50,9 +50,11 @@ const OPEN_RUN_NEXT: Readonly<Record<OpenWorkflowRunClass, string>> = {
   OPEN_UNTIL_EXPIRY: 'In progress, observed by the worker. At expiry a step not yet handed to the wallet is blocked; a step or wallet batch already handed to the '
     + 'owner stays observed (confirm each step) or halts with its outcome unknown (wallet batch). Inspect its steps before concluding.',
   ATTENTION_OBSERVED: 'Something of it may be in flight: the worker keeps observing it and never expires it. Operator: inspect its groups and steps in Support & Recovery.',
-  EXPIRY_DUE: 'Past its expiry while open: a step not yet handed to the wallet is blocked on the next worker pass, and so is a step loaded for the owner '
-    + 'whose flow never prepared a request for it; one with a prepared or sent request stays observed or halts with its outcome unknown. Inspect its steps.',
-  HALTED_OWNER_DECIDES: 'Stopped: its owner resumes or ends it. Nothing is observed automatically.',
+  EXPIRY_DUE: 'Past its expiry while open: a step not yet handed to the wallet is blocked on the next worker pass; a step loaded for the owner whose flow '
+    + 'never prepared a request for it is blocked a day after the expiry; one with a prepared or sent request stays observed or halts with its outcome '
+    + 'unknown. Inspect its steps.',
+  HALTED_OWNER_DECIDES: 'Stopped: its owner resumes or ends it. Nothing is observed automatically. If a wallet batch outcome is unknown, it is listed in '
+    + 'Support as such: run the read-only wallet batch check.',
 };
 export async function openWorkflowRuns(db: Database, tenantId: string, now: Date, limit = 100): Promise<{ readonly runs: OpenWorkflowRun[]; readonly truncated: boolean }> {
   const bounded = Math.min(Math.max(1, limit), 500);
