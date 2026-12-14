@@ -36,7 +36,9 @@ const UNSUPPORTED_KINDS = ['photo', 'video', 'animation', 'audio', 'voice', 'vid
 function messageContent(message: Record<string, unknown>): InboundContent {
   if (typeof message.text === 'string') {
     const command = COMMAND.exec(message.text.trim());
-    // A bot command carries its word only (a /start deep-link payload is never read).
+    // Only this exact Start payload enters Channel Core's existing one-time subscription path.
+    const link = /^\/start(?:@FloFiAppBot)? (auto_[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4})$/i.exec(message.text.trim());
+    if (link) return { kind: 'TEXT', text: `automations ${link[1]!.slice(5)}`, telegramStart: true };
     return { kind: 'TEXT', text: command ? command[1]!.toLowerCase() : message.text.slice(0, 4_096) };
   }
   return { kind: 'UNSUPPORTED', type: UNSUPPORTED_KINDS.find(kind => kind in message) ?? 'unknown' };

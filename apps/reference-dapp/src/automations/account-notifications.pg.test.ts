@@ -68,11 +68,10 @@ describe('P06 account-level Telegram notifications (schema 44)', () => {
     expect(await accountLinksAvailable(t.db)).toBe(true);
     const d = deployment();
     await holdWallet(OWNER_A.address);
-    const { command } = await d.service.telegramLinkCode(OWNER_A, ACCOUNT);
+    const { code } = await d.service.telegramLinkCode(OWNER_A, ACCOUNT);
     expect((await t.db.query('SELECT account_id FROM automation_account_link_codes')).rows).toEqual([{ account_id: ACCOUNT }]);
     expect((await t.db.query('SELECT 1 FROM automation_link_codes')).rowCount).toBe(0);
-    await d.say('/start');
-    await d.say(command);
+    await d.say(`/start auto_${code}`);
     expect(d.api.texts().at(-1)).toMatch(/^This chat now receives FloFi automation notifications for every wallet of your FloFi account \(for 90 days/);
     expect((await d.service.overview(OWNER_A, ACCOUNT)).telegram).toMatchObject({ available: true, linked: { scope: 'ACCOUNT' }, account: { linked: true, holdsWallet: true } });
 
@@ -116,6 +115,9 @@ describe('P06 account-level Telegram notifications (schema 44)', () => {
 
     const guest = await d.service.telegramLinkCode(OWNER_B);
     expect((await t.db.query('SELECT owner_account FROM automation_link_codes')).rows).toEqual([{ owner_account: OWNER_B.address }]);
+    await d.say(`/start auto_${guest.code}`);
+    expect(d.api.texts().at(-1)).toMatch(/^This chat now receives FloFi automation notifications/);
+    expect(await targetsOf(t.db, 'default', OWNER_B, new Date())).toHaveLength(1);
     expect(guest.command).toMatch(/^automations [A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
     expect((await d.service.overview(OWNER_B)).telegram.account).toBeNull();
   });

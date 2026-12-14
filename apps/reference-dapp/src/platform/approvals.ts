@@ -293,6 +293,8 @@ export function approvalView(h: HandoffRecord, verified: Verified | null, viewer
     explanation: verified?.ok ? verified.workflow.steps.length > 1 ? verified.workflow.steps.flatMap((c, i) => c.explanation.map(line => `${i + 1}. ${line}`))
       : verified.composition.explanation : [],
     notes: verified?.ok ? verified.composition.notes : [], gates: verified?.ok ? gateView(verified.gates) : null, refusal: verified && !verified.ok ? verified.code : null,
+    // Bind automation simulation to the server claimant, even if another tab changed the wallet cookie.
+    ...(h.requesterKind === 'AUTOMATION_RULE' && claimedByViewer && h.claimed ? { automationOwner: h.claimed.address } : {}),
     claimedByYou: claimedByViewer, claimedByAnotherWallet: h.claimed !== null && !claimedByViewer, sameAccount: sameRequester,
     statusShared: h.shareStatus, authorized: false, authority: AUTHORITY_NONE, requires: [...APPROVAL_REQUIRES] };
 }

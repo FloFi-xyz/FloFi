@@ -26,7 +26,7 @@ export type ChannelSubject = { readonly business: string; readonly user: string 
 export type ChannelAddress = { readonly kind: string; readonly value: string };
 
 export type InboundContent =
-  | { readonly kind: 'TEXT'; readonly text: string }
+  | { readonly kind: 'TEXT'; readonly text: string; readonly telegramStart?: true }
   /** The user tapped one of FloFi's own choices: its id and visible label. */
   | { readonly kind: 'CHOICE'; readonly id: string; readonly label: string }
   /** Media, voice, location, contacts…: never interpreted. `type` is the provider's closed type name. */

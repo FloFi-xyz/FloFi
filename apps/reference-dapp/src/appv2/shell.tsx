@@ -143,6 +143,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
       if (status.signedIn && status.available) setVisit(stashedVisit()); else if (status.signedIn) dropStashedVisit(); else expireStashedVisit();
       // Once per document (`takeAddressConversation`): this shell is mounted again when the page moves between the conversation and the Editor,
       // and the address may still name a conversation the person has left since.
+      if (view.pathname === '/approve') return;
       const wanted = new URLSearchParams(window.location.search).get('c');
       if (!takeAddressConversation() || !wanted) return;
       if (status.available && CONVERSATION_ID.test(wanted)) await reopen(wanted, null); else stripAddress();
@@ -254,11 +255,12 @@ export function AppV2Shell({ view }: { view: ShellView }) {
    */
   // Re-review F3: a new conversation is the person's later choice too: a reopen still reading (from a pristine conversation, whose identity a new
   // conversation keeps) then shows nothing when its read lands, and the address no longer names the conversation left (a reload starts here).
-  const newConversation = () => { chooseConversation(); stripAddress(); view.newConversation(); };
+  const newConversation = () => { if (view.pathname === '/approve') { router.push('/app'); return; } chooseConversation(); stripAddress(); view.newConversation(); };
   // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P03): the logo is the way home — the start of the conversation (Build 0), never the Editor the
   // workspace last showed. Nothing is reset, deleted or ended: the conversation, its plan and its Canvas stay (Recents, "Build on the canvas").
   const goHome = () => { if (view.tab !== BUILD_ENTRY) view.setTab(BUILD_ENTRY); };
   async function reopen(id: string, item: RecentConversation | null) {
+    if (view.pathname === '/approve') { router.push(`/app?c=${encodeURIComponent(id)}`); return; }
     // Only the latest request is applied: two quick clicks never show the earlier one once the later was chosen.
     const request = chooseConversation();
     cameFrom.current = { ...cameFrom.current, recent: true };

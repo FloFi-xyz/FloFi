@@ -375,7 +375,12 @@ export function createChannelService(ctx: ChannelContext) {
             outcome = linked.ok ? 'SUBSCRIBED' : 'SUBSCRIBE_REFUSED';
           }
         }
-        await commit(outcome, [...decision.replies, text(reply)], state);
+        const resumed = !active && outcome === 'SUBSCRIBED';
+        await commit(outcome, [...decision.replies, text(reply)], state, resumed ? { conversationStatus: 'ACTIVE' } : {});
+        if (resumed) {
+          await store.storeAddress(conversationId, seal(keys.seal, JSON.stringify(payload.sendTo), addressContext(tenant, conversationId)));
+          return { address: payload.sendTo, language: state.language };
+        }
         return { address: null, language: state.language };
       }
       case 'LINK': {
