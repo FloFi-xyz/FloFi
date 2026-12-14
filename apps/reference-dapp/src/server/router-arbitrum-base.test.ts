@@ -96,7 +96,12 @@ describe('BUILD-BASE-001 Arbitrum One → Base on the canonical Router (MOCKED)'
     expect([routerNetworkMode('arbitrum-to-base', {}), routerNetworkMode('arbitrum-to-base', { GRYLOO_ROUTER: 'live' }),
       routerNetworkMode('arbitrum-to-base', { GRYLOO_ROBINHOOD_MAINNET: 'live' }), routerNetworkMode('arbitrum-to-base', { GRYLOO_BASE_MAINNET: 'live' })]).toEqual(['off', 'live', 'off', 'off']);
     const live = baseRouterRuntime('arbitrum-to-base', 'live', { GRYLOO_ROUTER: 'live' });
-    expect(live).toMatchObject({ provenance: 'PUBLIC_MAINNET', executionEnabled: false, profile: ROUTE });
+    const expectedProfile = {
+      ...ROUTE,
+      source: { ...ROUTE.source, lifiFeeForwarder: '0xde2b920506ee931a6a2abdf566526220214fbbae' },
+      codeSha256: { ...ROUTE.codeSha256, baseLifiFeeForwarder: '1e2a10ff6db7533aec6272bc5173159282f34b862ce977f72292f66900f0cf28' },
+    };
+    expect(live).toMatchObject({ provenance: 'PUBLIC_MAINNET', executionEnabled: false, profile: expectedProfile });
     expect(baseRouterRuntime('arbitrum-to-base', 'live', { GRYLOO_ROUTER: 'live', GRYLOO_BASE_OWNER_EXECUTION: 'MAINNET_OWNER_APPROVED' }).executionEnabled).toBe(false);
     expect(baseRouterRuntime('arbitrum-to-base', 'live', { GRYLOO_ROUTER: 'live', GRYLOO_ROUTER_OWNER_EXECUTION: 'MAINNET_OWNER_APPROVED' }).executionEnabled).toBe(true);
     expect(routerNetworkRuntime('arbitrum-to-base', 'harness', {})).toMatchObject({ provenance: 'MOCKED', executionEnabled: true, profile: ROUTE });
