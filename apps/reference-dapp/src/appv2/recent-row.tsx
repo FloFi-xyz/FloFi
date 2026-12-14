@@ -17,7 +17,9 @@ import styles from './shell.module.css';
  */
 const MENU_WIDTH = 208;
 
-export function RecentRow({ item, current, portal, open, remove }: { item: RecentConversation; current: boolean; portal: HTMLElement | null;
+export function RecentRow({ item, current, portal, open, remove, opening = false }: { item: RecentConversation; current: boolean; portal: HTMLElement | null;
+  /** P05: this conversation is being read back after a click (the row says so at once). */
+  opening?: boolean;
   /** Opens the conversation (the row's own action), and deletes it once the person confirmed. */
   open(): void; remove(): void }) {
   const { t: tr } = useLocale();
@@ -106,7 +108,8 @@ export function RecentRow({ item, current, portal, open, remove }: { item: Recen
           else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancelled.current = true; endRename(false); }
         }}/>
       : <>
-        <button type="button" className={styles.recent} aria-current={current ? 'true' : undefined} title={item.title} onClick={open}>
+        <button type="button" className={styles.recent} aria-current={current ? 'true' : undefined} title={item.title} onClick={open}
+          aria-busy={opening || undefined} data-opening={opening || undefined}>
           {item.pinned && <span className={styles.recentPin} role="img" aria-label={tr('Pinned')}><Icon size={13}>{paths.pin}</Icon></span>}
           <span>{item.title}</span>
         </button>

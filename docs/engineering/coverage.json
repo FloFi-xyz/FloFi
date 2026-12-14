@@ -2822,6 +2822,10 @@
       "path": "apps/reference-dapp/src/app/conversation-action.test.ts",
       "stage": "unit"
     },
+    "app.app.api.conversations.read.route": {
+      "path": "apps/reference-dapp/src/app/api/conversations/read/route.test.ts",
+      "stage": "unit"
+    },
     "app.appv2.layout": {
       "path": "apps/reference-dapp/src/app/(product)/layout.test.tsx",
       "stage": "unit"
@@ -2936,6 +2940,18 @@
     },
     "cloud-runtime.certificate-0043.pg": {
       "path": "packages/cloud-runtime/test/certificate-0043.pg.test.ts",
+      "stage": "postgres"
+    },
+    "cloud-runtime.certificate-0044.pg": {
+      "path": "packages/cloud-runtime/test/certificate-0044.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.backend.account-notifications-migrate.pg": {
+      "path": "apps/reference-dapp/backend/account-notifications-migrate.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.automations.account-notifications.pg": {
+      "path": "apps/reference-dapp/src/automations/account-notifications.pg.test.ts",
       "stage": "postgres"
     },
     "app.accounts.transfer-message-store.pg": {
@@ -3593,7 +3609,8 @@
         "apps/reference-dapp/src/accounts/conversation-store.ts",
         "apps/reference-dapp/src/accounts/transfer-message-store.ts",
         "apps/reference-dapp/src/app/conversation-action.ts",
-        "apps/reference-dapp/src/app/transfer-message-action.ts"
+        "apps/reference-dapp/src/app/transfer-message-action.ts",
+        "apps/reference-dapp/src/app/api/conversations/read/route.ts"
       ],
       "suites": [
         "app.accounts.account-csp",
@@ -3661,6 +3678,7 @@
         "app.accounts.conversation-store.pg",
         "app.appv2.conversation-sync",
         "app.app.conversation-action",
+        "app.app.api.conversations.read.route",
         "app.accounts.conversation-seal",
         "app.accounts.conversation-store-page.pg",
         "app.accounts.transfer-message-store.pg",
@@ -4033,7 +4051,8 @@
         "app.backend.bitcoin-recipients-migrate.pg",
         "app.backend.bitcoin-wallet-links-migrate.pg",
         "app.backend.conversation-history-migrate.pg",
-        "app.backend.transfer-messages-migrate.pg"
+        "app.backend.transfer-messages-migrate.pg",
+        "app.backend.account-notifications-migrate.pg"
       ],
       "gaps": [
         "Synthetic events verify projection contracts, not production metrics completeness or telemetry delivery.",
@@ -4814,7 +4833,8 @@
         "app.automations.market-monitoring",
         "app.automations.market-monitoring.pg",
         "app.automations.multichain.pg",
-        "app.automations.price-source"
+        "app.automations.price-source",
+        "app.automations.account-notifications.pg"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
@@ -5183,7 +5203,8 @@
         "docs/deploy/RELEASE-CONVERSATION-HISTORY-0042.reversal.sql",
         "packages/cloud-runtime/optional-migrations/0042_conversation_history.sql",
         "docs/deploy/RELEASE-TRANSFER-MESSAGES-0043.reversal.sql",
-        "packages/cloud-runtime/optional-migrations/0043_transfer_messages.sql"
+        "packages/cloud-runtime/optional-migrations/0043_transfer_messages.sql",
+        "packages/cloud-runtime/optional-migrations/0044_account_notification_links.sql"
       ],
       "suites": [
         "app.learning.automatic",
@@ -5221,7 +5242,9 @@
         "app.backend.conversation-history-migrate.pg",
         "app.accounts.conversation-store.pg",
         "cloud-runtime.certificate-0043.pg",
-        "app.backend.transfer-messages-migrate.pg"
+        "app.backend.transfer-messages-migrate.pg",
+        "cloud-runtime.certificate-0044.pg",
+        "app.backend.account-notifications-migrate.pg"
       ],
       "gaps": [
         "Disposable PostgreSQL does not establish hosted Neon operational compatibility, retention operations or legal LGPD compliance."
@@ -5312,7 +5335,8 @@
         "cloud-runtime.certificate-0040.pg",
         "cloud-runtime.certificate-0041.pg",
         "cloud-runtime.certificate-0042.pg",
-        "cloud-runtime.certificate-0043.pg"
+        "cloud-runtime.certificate-0043.pg",
+        "cloud-runtime.certificate-0044.pg"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -11843,6 +11867,9 @@
     "app.accounts.conversation-store-page.pg",
     "cloud-runtime.certificate-0043.pg",
     "app.backend.transfer-messages-migrate.pg",
-    "app.accounts.transfer-message-store.pg"
+    "app.accounts.transfer-message-store.pg",
+    "cloud-runtime.certificate-0044.pg",
+    "app.backend.account-notifications-migrate.pg",
+    "app.automations.account-notifications.pg"
   ]
 }

@@ -4,7 +4,12 @@ import { SOLANA_MAINNET_TOKENS, contentSha256 } from '@defi-workflow-engine/acti
 
 export const JUPITER_VERIFIED_TOKENS = 'https://api.jup.ag/tokens/v2/tag?query=verified';
 export type SolanaCatalogAsset = { readonly symbol: string; readonly name: string; readonly mint: string; readonly decimals: number;
-  readonly native: boolean; readonly logoUrl: string | null };
+  readonly native: boolean; readonly logoUrl: string | null;
+  /**
+   * BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P01): set only for a Token-2022 mint, as the verified catalog declares it, so a swap selector does not
+   * offer what Jupiter execution refuses (the supported-program policy is unchanged; Simulate still reads the mint's program on chain).
+   */
+  readonly program?: 'TOKEN_2022' };
 export type SolanaAssetCatalog = { readonly assets: readonly SolanaCatalogAsset[]; readonly fetchedAt: string; readonly source: string; readonly contentSha256: string; readonly excludedRecords: number };
 function fail(): never { throw new Error('SOLANA_TOKEN_CATALOG_INVALID'); }
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -32,7 +37,8 @@ export function parseJupiterVerifiedCatalog(text: string, fetchedAt: string): So
     // Metadata images are display-only, never fetched by the server, and only from Jupiter's image proxy.
     let logoUrl: string | null = null;
     try { const url = new URL(String(row.icon)); if (url.protocol === 'https:' && url.hostname === 'img.jup.ag' && !url.username && !url.password && !url.port) logoUrl = url.href; } catch { /* deterministic local mark */ }
-    assets.push({ mint, symbol: row.symbol as string, name: row.name as string, decimals: row.decimals as number, native: false, logoUrl });
+    assets.push({ mint, symbol: row.symbol as string, name: row.name as string, decimals: row.decimals as number, native: false, logoUrl,
+      ...row.tokenProgram === 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb' ? { program: 'TOKEN_2022' as const } : {} });
   }
   if (assets.length < 2) fail();
   return { assets, fetchedAt, source: JUPITER_VERIFIED_TOKENS, contentSha256: contentSha256(text), excludedRecords };

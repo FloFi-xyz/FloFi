@@ -119,6 +119,10 @@
 }
 .recent > span:last-child { flex: 1; min-width: 0; display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .recent:hover { color: var(--v2-blue-ink); }
+/* P05: a conversation being opened from Recents shows it at once (no page-wide loading state). */
+.recent[data-opening] { color: var(--v2-blue-ink); cursor: progress; animation: recent-opening 900ms ease-in-out infinite alternate; }
+@keyframes recent-opening { from { opacity: 1; } to { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .recent[data-opening] { animation: none; opacity: .7; } }
 .recent[aria-current] { color: var(--v2-blue-ink); font-weight: 600; }
 .recentPin { flex: none; display: grid; place-items: center; color: var(--v2-muted); }
 .recentMore {

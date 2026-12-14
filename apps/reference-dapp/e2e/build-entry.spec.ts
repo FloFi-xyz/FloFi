@@ -31,7 +31,9 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/api/build-estimate', route => route.fulfill({ json: { ok: false, code: 'ESTIMATE_UNAVAILABLE' } }));
 });
 
-test('a remembered Canvas reload keeps Chat out of the initial frame', async ({ page, networkGuard }, testInfo) => {
+// BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P03, owner decision): a reload of /app with a remembered Canvas opens the home again; the Canvas is
+// kept exactly (same workflow) and the Editor shows it when the owner opens it. Before hydration nothing of a half-restored page is shown.
+test('a remembered Canvas reload opens the home, keeping the Canvas for the Editor', async ({ page, networkGuard }, testInfo) => {
   await open(page);
   await request(page).fill('Swap 1 USDC to WETH on Base slippage 50 bps');
   await request(page).press('Enter');
@@ -51,9 +53,12 @@ test('a remembered Canvas reload keeps Chat out of the initial frame', async ({ 
     await expect(page.locator('#build-entry-request')).toBeHidden();
     await page.screenshot({ path: testInfo.outputPath('canvas-before-hydration.png') });
   } finally { release(); }
+  await expect(page.locator('html')).not.toHaveAttribute('data-editor-restoring');
+  await expect(page.locator('#build-entry-request')).toBeVisible();
+  await expect(page.getByRole('navigation', { name: /^(Editor steps|Etapas do editor)$/ })).toHaveCount(0);
+  await continueToBuilder(page);
   await expectEditorSection(page, 'Build');
   expect(await readWorkflowIr(page)).toBe(before);
-  await expect(page.locator('html')).not.toHaveAttribute('data-editor-restoring');
   networkGuard.assertClean();
 });
 

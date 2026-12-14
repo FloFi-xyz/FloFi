@@ -5,7 +5,7 @@ import type { ChatMessage } from '../domain/chat-message';
 import { CONVERSATION_ID, CONVERSATION_LIMITS, keptMessage, randomBase32, stateShape, type ConversationExport, type ConversationState,
   type SavedClarification } from '../domain/conversation-history';
 import { appendConversationMessages, conversationHistoryOpening, createConversationRecord, deleteAllConversations, deleteConversationRecord, exportConversations,
-  listConversations, pinConversationRecord, readConversationRecord, renameConversationRecord, saveConversationState, searchConversations,
+  listConversations, pinConversationRecord, renameConversationRecord, saveConversationState, searchConversations,
   setConversationHistory } from '../app/conversation-action';
 import { V2_VISIT_STORAGE_KEY } from '../domain/conversation-persistence';
 import { applyPinned, applyTitle, conversationsState, conversationTitle, hasPlan, markPersisted, offerRestoredThread, receiveServerList, removeConversation,
@@ -227,6 +227,27 @@ async function write(snapshot: ConversationSnapshot, upload: Upload): Promise<vo
  * A kept conversation read back for the chat, page by page: its messages and question are handed over once; this page writes after what it read,
  * and its state only once the plan read is shown.
  */
+/**
+ * BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P05): one page of a kept conversation through the GET route `/api/conversations/read`, outside the
+ * page's Server Action queue (behind which a reopen waited up to a minute). The same request for the same page is shared, never sent twice; a
+ * stalled read ends. Any failure is a closed code, read by the caller exactly as the action's refusals were.
+ */
+type ConversationPage = Awaited<ReturnType<typeof import('../app/conversation-action').readConversationRecord>>;
+const pageReads = new Map<string, Promise<ConversationPage>>();
+export function readConversationPage(id: string, after: number, scope: string | null): Promise<ConversationPage> {
+  const key = `${scope ?? ''}|${id}|${after}`, shared = pageReads.get(key);
+  if (shared) return shared;
+  const read = fetch(`/api/conversations/read?id=${encodeURIComponent(id)}&after=${after}`, { method: 'GET', cache: 'no-store', credentials: 'same-origin',
+    signal: AbortSignal.timeout(30_000), headers: scope ? { 'x-flofi-conversation-scope': scope } : {} })
+    .then(async response => {
+      const body = await response.json().catch(() => null) as ConversationPage | null;
+      return body && typeof body === 'object' && typeof body.ok === 'boolean' ? body : { ok: false as const, code: 'CONVERSATIONS_REQUEST_FAILED' };
+    }, () => ({ ok: false as const, code: 'CONVERSATIONS_REQUEST_FAILED' }))
+    .finally(() => { if (pageReads.get(key) === read) pageReads.delete(key); });
+  pageReads.set(key, read);
+  return read;
+}
+
 export async function readKept(id: string, isCurrent: () => boolean = () => true): Promise<ConversationState | null | 'MISSING'> {
   const scope = pageScope, current = () => isCurrent() && !sessionChanged && pageScope === scope && !erased.has(id);
   if (!current()) return 'MISSING';
@@ -238,7 +259,7 @@ export async function readKept(id: string, isCurrent: () => boolean = () => true
   const messages: ChatMessage[] = [];
   let after = 0, state: ConversationState | null = null, stateVersion = 0;
   for (let pages = 0; pages < 10_000; pages++) {
-    const read = await readConversationRecord(id, after, scope).catch(() => null);
+    const read = await readConversationPage(id, after, scope).catch(() => null);
     if (!current()) return 'MISSING';
     if (!read?.ok) return 'MISSING';
     messages.push(...read.value.messages);

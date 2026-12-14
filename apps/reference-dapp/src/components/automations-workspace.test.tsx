@@ -542,3 +542,77 @@ describe('signature notifications from the verified overview', () => {
     await vi.advanceTimersByTimeAsync(300); focus(); await flush(); expect(count()).toBe(0);
   });
 });
+
+// BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P04, production feedback): a routine made for the person's other connected wallet (a Solana recurring
+// buy while an EVM wallet is shown) belongs to that wallet. It stays listed, managed with that wallet, and a failed read is never an empty list.
+describe('P04: the automations of the other connected wallet', () => {
+  const solana = { namespace: 'solana' as const, address: 'So1anaWa11et' + '1'.repeat(30) };
+  const rule = { ruleId: 'rule-sol', name: 'Weekly SOL', state: 'ACTIVE' } as unknown as OverviewView['rules'][number];
+  const otherWallet = (proven: string | null = solana.address): RouteWallet => ({ kind: 'solana', owner: solana, proof: { proven } as RouteWallet['proof'] });
+  const page = (wallet = otherWallet()) => host.render(() => AutomationsWorkspace({ owner, otherWallet: wallet }));
+  const rulesPanel = (tree: ReactNode) => find(tree, e => e.type === 'section' && e.props['aria-labelledby'] === 'automation-rules');
+
+  it('lists them with the shown wallet\'s, counts them, and manages each with its own wallet', async () => {
+    f.overview.mockImplementation(async (o: { namespace: string }) => ({ ok: true, value: o.namespace === 'solana' ? { ...overview, rules: [rule] } : overview }));
+    page(); await flush(); page(); await flush();
+    const tree = page();
+    expect(f.overview).toHaveBeenCalledWith(owner);
+    expect(f.overview).toHaveBeenCalledWith(solana);
+    const panel = rulesPanel(tree);
+    expect(textOf(panel.children)).toContain('Your automations1');
+    expect(textOf(panel.children)).not.toContain('No automations yet');
+    const card = nodes(panel.children).find(e => (e.props.rule as { ruleId?: string } | undefined)?.ruleId === 'rule-sol');
+    expect(card?.props.owner).toEqual(solana);
+  });
+
+  it('a failed read of the other wallet is offered again, never shown as "No automations yet"', async () => {
+    f.overview.mockImplementation(async (o: { namespace: string }) => o.namespace === 'solana' ? { ok: false, code: 'AUTOMATION_UNAVAILABLE' } : { ok: true, value: overview });
+    page(); await flush(); page(); await flush();
+    const panel = textOf(rulesPanel(page()).children);
+    expect(panel).not.toContain('No automations yet');
+    expect(panel).toContain('could not be loaded. This is not a change to your automations.');
+  });
+
+  it('an unverified other wallet asks for its own proof instead of claiming it has none', async () => {
+    f.overview.mockImplementation(async (o: { namespace: string }) => o.namespace === 'solana' ? { ok: false, code: 'WALLET_SESSION_REQUIRED' } : { ok: true, value: overview });
+    page(otherWallet(null)); await flush(); page(otherWallet(null)); await flush();
+    const tree = page(otherWallet(null)), panel = rulesPanel(tree);
+    expect(textOf(panel.children)).toContain('Verify your Solana wallet');
+    expect(textOf(panel.children)).not.toContain('No automations yet');
+    expect(nodes(panel.children).some(e => e.type === WalletProof && e.props.namespace === 'solana')).toBe(true);
+  });
+});
+
+// BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): signed in, Telegram is linked once for the FloFi account — one Notifications section stating that it
+// covers every wallet of the account; only without an account (wallet-level links) does the other connected wallet show its own.
+describe('P06: account-level Telegram in the Notifications section', () => {
+  const solana = { namespace: 'solana' as const, address: 'So1anaWa11et' + '1'.repeat(30) };
+  const otherWallet: RouteWallet = { kind: 'solana', owner: solana, proof: { proven: solana.address } as RouteWallet['proof'] };
+  const notificationSections = (tree: ReactNode) => nodes(tree).filter(e => typeof e.type === 'function' && (e.type as { name?: string }).name === 'Notifications');
+  const telegram = (account: OverviewView['telegram']['account']) => ({ available: true, linked: { expiresAt: '2027-03-13T23:01:17.219Z', scope: account ? 'ACCOUNT' as const : 'WALLET' as const }, account });
+  const page = () => host.render(() => AutomationsWorkspace({ owner, otherWallet }));
+
+  it('one section for the account, saying it covers every wallet of the account', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: telegram({ linked: true, holdsWallet: true }) } });
+    page(); await flush(); page(); await flush();
+    const sections = notificationSections(page());
+    expect(sections).toHaveLength(1);
+    const rendered = host.render(() => (sections[0]!.type as (props: unknown) => ReactNode)(sections[0]!.props));
+    expect(textOf(rendered)).toContain('linked to your chat for every wallet of your FloFi account until');
+    expect(nodes(rendered).some(e => e.type === 'button' && textOf(e) === 'Connect Telegram')).toBe(false);
+  });
+
+  it('a wallet the account does not hold is told so, with no second connection; a guest keeps one section per wallet', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: { available: true, linked: null, account: { linked: true, holdsWallet: false } } } });
+    page(); await flush(); page(); await flush();
+    const [section] = notificationSections(page());
+    const rendered = host.render(() => (section!.type as (props: unknown) => ReactNode)(section!.props));
+    expect(textOf(rendered)).toContain('this wallet is not linked to your account');
+    expect(nodes(rendered).some(e => e.type === 'button' && textOf(e) === 'Connect Telegram')).toBe(false);
+
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: { available: true, linked: null, account: null } } });
+    host.unmount(); host = new HookHarness();
+    page(); await flush(); page(); await flush();
+    expect(notificationSections(page())).toHaveLength(2);
+  });
+});

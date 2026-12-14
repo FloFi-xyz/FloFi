@@ -24,7 +24,8 @@ import { workflowOwner, WORKFLOW_OWNER_HEADER } from '../domain/saved-workflow.t
 import { applyApproval, assembleApprovalSurface, claimApproval, createPgHandoffStore, embeddedEngineRuntime, resumeApproval, shareApproval, viewApproval,
   type WalletRef } from '../platform/index.ts';
 import { ownerRunReaders } from '../server/flow-runtime.ts';
-import { APPROVAL_PRINCIPALS_HEADER } from './api-headers.ts';
+import { APPROVAL_PRINCIPALS_HEADER, NOTIFICATION_ACCOUNT_HEADER } from './api-headers.ts';
+import { ACCOUNT_ID } from './subscriptions.ts';
 import { automationApprovalContributor } from './approval.ts';
 import { prepareHandoffCatalogs } from './binding.ts';
 import { readAutomationConfig } from './config.ts';
@@ -84,11 +85,15 @@ export function automationApiRoutes(env: Env, deps: AutomationApiDeps): Route[] 
       if (!isAutomationOperation(method)) throw new HttpError(404, 'AUTOMATION_OPERATION_UNKNOWN');
       const owner = workflowOwner(request.headers[WORKFLOW_OWNER_HEADER]);
       if (!owner) throw new HttpError(401, 'WALLET_SESSION_REQUIRED');
+      // P06: the BFF's verified FloFi account session, server-to-server like the owner header (absent: none); a malformed value is refused.
+      const accountHeader = request.headers[NOTIFICATION_ACCOUNT_HEADER];
+      if (accountHeader !== undefined && (typeof accountHeader !== 'string' || !ACCOUNT_ID.test(accountHeader))) throw new HttpError(400, 'AUTOMATION_INPUT_INVALID');
+      const account = typeof accountHeader === 'string' ? accountHeader : null;
       const args = argsOf(request);
       const run = async () => {
         try {
           const { config: enabled, host: resolved } = await host();
-          return { ok: true as const, value: await runAutomationOperation(ownerAutomationService(env, enabled, resolved, log, now, { runtime: engine }), owner, method, args) };
+          return { ok: true as const, value: await runAutomationOperation(ownerAutomationService(env, enabled, resolved, log, now, { runtime: engine }), owner, method, args, account) };
         } catch (error) { return closed(error, 'AUTOMATION_UNAVAILABLE'); }
       };
       if (!IDEMPOTENT_OPERATIONS.has(method)) return { status: 200, body: await run() };

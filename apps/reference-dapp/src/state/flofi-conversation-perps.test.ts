@@ -61,6 +61,13 @@ vi.mock('../app/conversation-action', () => ({
       : { ok: false, code: 'CONVERSATION_NOT_FOUND' };
   },
 }));
+// P05: a kept conversation is read through the GET route (outside the Server Action queue); the double answers it with the same history.
+const conversationActions = await import('../app/conversation-action');
+const routeRead = async (url: string, init?: { headers?: Record<string, string> }) => {
+  const query = new URL(url, 'https://flofi.test').searchParams;
+  const body = await conversationActions.readConversationRecord(query.get('id')!, Number(query.get('after')), init?.headers?.['x-flofi-conversation-scope'] ?? null);
+  return { json: async () => body };
+};
 const { useFlofiConversation } = await import('./flofi-conversation');
 const { bindConversationScope, forgetConversationSync, readKept, syncConversation } = await import('../appv2/conversation-sync');
 const recents = await import('../appv2/recents');
@@ -102,6 +109,7 @@ const last = (chat: FlofiConversation) => chat.messages.at(-1)!;
 const perpsNode = () => editor.workflow.nodes.find(isJupiterPerpsNode);
 
 beforeEach(() => {
+  vi.stubGlobal('fetch', routeRead);
   setActiveNetworkScope('PUBLIC_MAINNET');
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(reviewNow);
   editor = initialEditor(); f.propose = []; f.mayInterpret = false; f.interpreted = []; reads = 0; language = 'EN';

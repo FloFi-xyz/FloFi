@@ -18,7 +18,8 @@ import { cloneElement, createContext, isValidElement, useContext, useEffect, use
 import { PoolPriceRange, usePoolPriceRange, type PoolPricePreset } from './pool-price-range';
 import { TokenAmountInput } from './token-amount-input';
 import { usePoolContributionInputs } from './canvas-card-inputs';
-import type { AssetClass, CanonicalAsset } from '@defi-workflow-engine/action-registry';
+import { SOLANA_MAINNET_CHAIN, type AssetClass, type CanonicalAsset } from '@defi-workflow-engine/action-registry';
+import type { SolanaCatalogAsset } from '../domain/solana-asset-catalog';
 import { featuredStockSymbols, ROBINHOOD_CHAIN, ROBINHOOD_NETWORK } from '../domain/asset-catalogs';
 import { networkIdentity } from '../domain/network-registry';
 import { operationWalletAddress, operationWalletEcosystem } from '../domain/wallet-inventory';
@@ -280,7 +281,9 @@ export type AssetNetworkPickerProps = {
   /** BUILD AAVE-V3-CARD-CATALOG-FIX-001: an editable lending card lists its market's live Aave reserve catalog for its action, in the card itself. */
   lending?: LendingPickerData | undefined;
   /** BUILD-BASE-001: an official-catalog network's search (the whole validated catalog behind the shortcuts). */
-  search?: { readonly chain: string; readonly accept: (asset: CanonicalAsset) => boolean; readonly identity?: boolean; onSelect(symbol: string): void } | undefined;
+  search?: { readonly chain: string; readonly accept: (asset: CanonicalAsset) => boolean; readonly identity?: boolean; onSelect(symbol: string): void;
+    /** BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P01): on Solana, which verified catalog tokens this operation can use (a swap: no Token-2022 mint). */
+    readonly solanaAccept?: ((asset: SolanaCatalogAsset) => boolean) | undefined } | undefined;
 };
 
 /**
@@ -290,7 +293,7 @@ export type AssetNetworkPickerProps = {
  * Absent (every existing page), each panel renders exactly as before. `exitMs`: how long a closed panel stays, marked `closing`, for its animation.
  */
 export type AssetPickerSearch = { readonly source: 'catalog'; readonly chain: string; readonly accept?: ((asset: CanonicalAsset) => boolean) | undefined; readonly assetClass?: AssetClass | undefined }
-  | { readonly source: 'solana' };
+  | { readonly source: 'solana'; readonly accept?: ((asset: SolanaCatalogAsset) => boolean) | undefined };
 export type AssetPickerView = {
   readonly id: string; readonly kind: 'token' | 'bridge' | 'stocks'; readonly side?: 'source' | 'destination' | undefined;
   /** The selected token (symbol) and, for a bridge, its exact reference (`address@decimals`), as the existing panel compares them. */
@@ -320,7 +323,7 @@ export function assetPickerView(props: AssetNetworkPickerProps, closing = false)
   const { tokens, networks, network, search, onTokenChange, onNetworkChange } = props;
   return { id: props.id, kind: props.bridge ? 'bridge' : 'token', side: props.side, symbol: props.symbol, selectedReference: props.selectedReference,
     network, networks, unavailable: props.unavailable ?? [], tokens, lending: props.lending, closing,
-    search: search ? network === 'Solana' ? { source: 'solana' } : { source: 'catalog', chain: search.chain, accept: search.accept } : undefined,
+    search: search ? network === 'Solana' ? { source: 'solana', accept: search.solanaAccept } : { source: 'catalog', chain: search.chain, accept: search.accept } : undefined,
     chooseShortcut: token => { if (tokens.includes(token)) onTokenChange(token); },
     chooseAsset: search ? asset => search.onSelect(search.identity ? asset.address ? `${asset.address}@${asset.decimals}` : asset.symbol : asset.symbol) : undefined,
     chooseReference: search ? reference => search.onSelect(reference) : undefined, chooseMarket: props.onMarketChange,
@@ -369,7 +372,7 @@ function ExistingAssetNetworkPicker({ id, side, symbol, network, tokens, network
           heading: tr("Search assets"), searchLabel: tr("Search {0} tokens", network), placeholder: tr("Search by symbol or name…"),
           loading: tr("Loading {0} tokens…", network), unavailable: tr("{0} tokens are unavailable right now.", network), retry: tr("Try again"),
           empty: tr("No token matches this search."), results: tr("{0} token results", network), total: count => tr("{0} tokens · type to search", count) }}/>}
-        {search && network === 'Solana' && <SolanaVerifiedAssetSearch selected={selectedReference ?? symbol} onSelect={search.onSelect} copy={{
+        {search && network === 'Solana' && <SolanaVerifiedAssetSearch selected={selectedReference ?? symbol} onSelect={search.onSelect} accept={search.solanaAccept} copy={{
           heading: tr('Search assets'), searchLabel: tr('Search Solana tokens'), placeholder: tr('Search by symbol or mint…'),
           loading: tr('Loading {0} tokens…', network), unavailable: tr('{0} tokens are unavailable right now.', network), retry: tr('Try again'),
           empty: tr('No token matches this search.'), results: tr('{0} token results', network), excluded: count => tr('{0} entries excluded because display metadata is incomplete.', count), total: count => tr('{0} tokens · type to search', count) }}/>}
@@ -1083,11 +1086,19 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
   const searchAction = card.actionSelection?.selection.action;
   // BUILD-FLOFI-BETA-REGRESSION-FIX-001 (FIX-05): searching "ETH"/"Ether"/"Ethereum" on a swap finds the native coin — the same rule as
   // `profileHasToken`'s native-swap side (a native swap or a WETH9 wrap/unwrap, never WETH). Pools stay ERC-20 only.
+  // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P01): a Solana mainnet swap searches the verified Solana catalog (Jupiter's exact-mint swap): any
+  // classic SPL token is chosen by its exact `mint@decimals`; Token-2022 mints, which the swap runtime does not execute, are not offered.
+  const solanaSwapSearch = tokenPanel && searchAction === 'swap' && tokenNetwork === 'Solana' && card.actionSelection && card.actionSelection.tokens[tokenPanel].length > 0
+    ? { chain: SOLANA_MAINNET_CHAIN, accept: () => false, solanaAccept: (asset: SolanaCatalogAsset) => asset.program !== 'TOKEN_2022',
+      onSelect: (reference: string) => card.actionSelection!.onToken(tokenPanel, reference) } : undefined;
   const tokenSearch = tokenPanel && catalogNetwork?.catalog && (searchAction === 'swap' || searchAction === 'pool' || (searchAction === 'transfer' && tokenPanel === 'source'))
     ? { chain: catalogNetwork.chain, accept: (asset: CanonicalAsset) => searchAction === 'transfer' || asset.kind === 'ERC20'
       || (searchAction === 'swap' && asset.kind === 'NATIVE' && asset.symbol === 'ETH'),
-      onSelect: (symbol: string) => card.actionSelection!.onToken(tokenPanel, symbol) } : undefined;
+      onSelect: (symbol: string) => card.actionSelection!.onToken(tokenPanel, symbol) } : solanaSwapSearch;
+  // P01: an exact Solana mint chosen through the search is matched by its reference (the card itself shows its verified label).
+  const solanaReferenceSide = solanaSwapSearch ? (tokenPanel === 'source' ? card.actionSelection?.selection.from : card.actionSelection?.selection.to) : undefined;
   const tokens = tokenPanel && tokenSymbol && <AssetNetworkPicker key={tokenPanel + tokenNetwork} id={tokenPanelId} side={tokenPanel} symbol={tokenSymbol} network={tokenNetwork}
+    selectedReference={solanaReferenceSide}
     tokens={tokenOptions} networks={card.actionSelection?.networks ?? []} onCollapse={collapseTokens} search={tokenSearch} lending={tokenPanel === 'source' ? card.actionSelection?.lending : undefined}
     onMarketChange={card.actionSelection?.onMarket ? market => { setAmountError(null); card.actionSelection!.onMarket!(market); } : undefined}
     onTokenChange={symbol => { if (card.actionSelection) card.actionSelection.onToken(tokenPanel, symbol); else card.tokenSelection?.onSelect(tokenPanel, symbol); }}

@@ -371,7 +371,7 @@ export function createChannelService(ctx: ChannelContext) {
           else {
             const linked = await ctx.subscriptions.link({ channel: adapter.channel, conversationId, code: decision.subscribeCode, now })
               .catch(() => ({ ok: false, code: 'SUBSCRIBE_FAILED' }) as const);
-            reply = linked.ok ? lm.subscribed(linked.label, linked.days) : lm.subscribeFailed;
+            reply = linked.ok ? linked.account ? lm.subscribedAccount(linked.days) : lm.subscribed(linked.label, linked.days) : lm.subscribeFailed;
             outcome = linked.ok ? 'SUBSCRIBED' : 'SUBSCRIBE_REFUSED';
           }
         }

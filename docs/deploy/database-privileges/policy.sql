@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- BUILD-FLOFI-DATABASE-LEAST-PRIVILEGE-001. Transaction-local policy for the version 43 schema (BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 adds 0037
+-- BUILD-FLOFI-DATABASE-LEAST-PRIVILEGE-001. Transaction-local policy for the version 44 schema (BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 adds 0037
 -- and, in its completion, 0038: the runtime records authorized fee bases and drives fee collection on the ledger's checked transitions;
 -- BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 adds 0039, which redefines only the non-SECURITY-DEFINER snapshot predicate: no privilege changes;
 -- BTC-NATIVE-001 adds 0040, which widens only two CHECK constraints of flofi_account_recipients: no table, column or privilege changes;
@@ -8,7 +8,10 @@
 -- creates, reads and deletes conversations, appends and reads messages (never updates or deletes one: they leave with their conversation), and
 -- updates only the columns a choice, a rename, a pin and a state or message write change. No other role has access;
 -- V2-UX-TRANSFERS-002 adds 0043, one table flofi_transfer_messages: the runtime attaches and reads a sender's sealed transfer message and updates
--- only its sealed content, its update time and its confirmation (transaction and time); it never deletes or truncates one. No other role has access.)
+-- only its sealed content, its update time and its confirmation (transaction and time); it never deletes or truncates one. No other role has access;
+-- BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06) adds 0044, two tables of account-level automation notification links: the runtime creates,
+-- consumes and deletes an account's one-time link codes, and links, reads and unlinks an account's chat (as it does for a wallet's). No other
+-- role has access.)
 -- Table flags are SELECT (S), INSERT (I), UPDATE (U), DELETE (D). Column grants follow separately.
 SET LOCAL search_path = pg_catalog, pg_temp;
 SELECT pg_catalog.set_config('flofi_acl.policy', (
@@ -31,6 +34,8 @@ SELECT pg_catalog.set_config('flofi_acl.policy', (
       ('admin_support_texts',                           '',     'SI',   'SID',  ''),
       ('api_idempotency',                               'SIUD', '',     '',     ''),
       ('automation_evaluations',                        'SID',  'S',    '',     ''),
+      ('automation_account_link_codes',                 'SIUD', '',     '',     ''),
+      ('automation_account_notification_targets',       'SID',  '',     '',     ''),
       ('automation_link_codes',                         'SIUD', '',     '',     ''),
       ('automation_notification_targets',               'SID',  '',     '',     ''),
       ('automation_notifications',                      'SI',   'S',    '',     ''),
@@ -199,7 +204,7 @@ SELECT pg_catalog.set_config('flofi_acl.policy', (
       ('runtime', 'platform_fee_ledger', 'UPDATE', 'state collection version'),
       ('runtime', 'workflows', 'UPDATE', 'last_seen_at')
     ) AS acl(role_key, table_name, privilege, columns)),
-    'ledger_sha256', '4f3e6d69504473cc8f71e384d8498ace7057a0ff099e9401c2ef466ef404e5fe',
+    'ledger_sha256', '8a88d00ff2d1dba2045c7b0da78758c8f48c6dcbd6d4e555cb1c38afd3c6a6f9',
     'purges', jsonb_build_array('purge_unstarted_execution(text,text,text)', 'purge_unsubmitted_workflow_run(text,text,text)'),
     -- PostgreSQL 18 catalog fingerprints. Role names are normalized to their keys before hashing.
     'history_guard_sha256', 'ad86c7e2322fc22248d4a79acbd52f9c3064fc88e2962552eb313e699a7be552',
