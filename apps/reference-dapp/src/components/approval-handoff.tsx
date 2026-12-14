@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
+import { savedWorkflowHash } from '../domain/saved-workflow';
 import { useLocale } from '../i18n/locale';
 
 /**
@@ -19,7 +20,7 @@ import { useLocale } from '../i18n/locale';
  * hash, disclosures, mobile wallet handoff) in a collapsed details element. The proven wallet that loaded the proposal is reported so the
  * workspace only authorizes with that same signer (a different connected wallet needs its own proof and a fresh simulation).
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { appliedMcpApprovalView, approvalHandoffPreview, approvalHandoffView, claimApprovalHandoff, markApprovalApplied, openBrowserApprovalHandoff, resumeApprovalHandoff, setAppliedDeveloperSharing, setAppliedMcpSharing, setApprovalSharing } from '../app/approve-action';
 import { DEVELOPER_LINK_PREFIX } from '../developer/link-format';
@@ -148,7 +149,7 @@ function takeSecret(presented = typeof window === 'undefined' ? '' : window.loca
  * wallet). `onClaimedWallet`: the proven wallet the loaded proposal belongs to (null until loaded). `onSigningCardChange` (V2-MCP-APPROVAL-UX-003):
  * what the signing card may say about this request (whether "Reject request" is offered, see `declinable`; whether an AI client sent it).
  */
-export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChange, onAvailabilityChange, onGateChange, onSigningCardChange, onClaimedWallet, onClaimedDestination, execution = null }: { slot?: HTMLElement | null;
+export function ApprovalHandoff({ onAutomationChange, slot = null, surface = 'canvas', onSurfaceChange, onAvailabilityChange, onGateChange, onSigningCardChange, onClaimedWallet, onClaimedDestination, execution = null }: { onAutomationChange?: ((automation: boolean) => void) | undefined; slot?: HTMLElement | null;
   /** BUILD-FLOFI-UNIVERSAL-CHANNEL-EXECUTION-PARITY-001: the shown execution's phase (AppShell), so a loaded proposal's notice follows it. */
   execution?: ApprovalNoticeExecution;
   surface?: 'signing' | 'canvas'; embedded?: boolean; onSurfaceChange?: ((surface: 'signing' | 'canvas') => void) | undefined; onAvailabilityChange?: (available: boolean) => void;
@@ -186,6 +187,14 @@ export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChan
   const otherNamespace = view?.walletNamespaces?.find(namespace => namespace !== view.walletNamespace) ?? null;
   const secondProof = useWalletProof(otherNamespace, chain), allProven = proven && (!otherNamespace || secondProof.proven) ? proven : null;
   const internal = view?.requesterKind === 'AUTOMATION_RULE';
+  const automationChat = internal && Boolean(onAutomationChange);
+  const exact = useMemo(() => {
+    if (!automationChat || !claimed) return false;
+    try { return savedWorkflowHash(state.workflow as SemanticWorkflow) === view.workflowHash; }
+    catch { return false; } // An incomplete Canvas edit cannot stand in for the prepared workflow.
+  }, [automationChat, claimed, state.workflow, view?.workflowHash]);
+  const ownerPresent = proof.connected && proven && claimedBy && (view?.walletNamespace === 'solana' ? proven === claimedBy : proven.toLowerCase() === claimedBy.toLowerCase());
+  const ready = Boolean(exact && ownerPresent && view?.status === 'APPLIED');
   const available = resolved && !sharingOnly && view !== null && !TERMINAL.includes(view.status) && !view.refusal;
 
   useEffect(() => {
@@ -249,7 +258,7 @@ export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChan
     // event is handled, Next's router may already have rewritten the address bar to its canonical URL, which drops the fragment.
     const hashChanged = (event: Event) => {
       const presented = event instanceof HashChangeEvent ? new URL(event.newURL).hash : window.location.hash;
-      if (presented !== '#workspace') void load(presented);
+      if (presented !== '#workspace' && presented !== '#appv2-main') void load(presented);
     };
     void load();
     window.addEventListener('hashchange', hashChanged);
@@ -257,9 +266,10 @@ export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChan
     return () => { request++; generation.current++; window.removeEventListener('hashchange', hashChanged); window.removeEventListener('popstate', hashChanged); };
   }, [onAvailabilityChange, reload]);
   useEffect(() => {
-    onAvailabilityChange?.(available);
+    onAutomationChange?.(internal);
+    onAvailabilityChange?.(available && (!automationChat || ready));
     return () => onAvailabilityChange?.(false);
-  }, [available, onAvailabilityChange]);
+  }, [available, automationChat, ready, internal, onAutomationChange, onAvailabilityChange]);
   useEffect(() => {
     if (!secret || !SECRET.test(secret) || claimed || !view || !['PENDING', 'CLAIMED'].includes(view.status)) return;
     let stopped = false;
@@ -305,8 +315,9 @@ export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChan
     const choice = confirmedShare ?? share ?? (defaultShare && view?.requesterKind === 'MCP_ACCOUNT' ? null : defaultShare);
     const result = recovery ?? unwrap(await claimApprovalHandoff(secret!, choice));
     if (current !== generation.current) return;
+    if (automationChat && !result.view.automationOwner) throw new Error('APPROVAL_UNAVAILABLE');
     // BUILD-CHAT-E2E-001: a multi-step workflow's step is signed by the run's wallet of that step's own namespace.
-    setView(result.view); setClaimed(true); setClaimedBy(result.view.workflowRun?.stepWallet ?? claimant);
+    setView(result.view); setClaimed(true); setClaimedBy(result.view.requesterKind === 'AUTOMATION_RULE' ? result.view.automationOwner ?? null : result.view.workflowRun?.stepWallet ?? claimant);
     const address = result.view.workflowRun?.stepDestinationWallet;
     setClaimedDestination(address && result.workflow ? { workflowId: result.workflow.workflowId, address } : null);
     // Reuse the existing validated workflow restoration path, which invalidates prior Review authority even if the hash is unchanged.
@@ -329,7 +340,7 @@ export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChan
   const reloadable = view !== null && (view.status === 'PENDING' || view.status === 'CLAIMED' && view.claimedByYou);
   // An unresolved requester can be a delayed same-account session or a cross-site frame without the requester cookie.
   const needsSharingChoice = view?.requesterKind === 'MCP_ACCOUNT' && view.status === 'PENDING' && !view.sameAccount;
-  const autoLoad = available && !claimed && !needsSharingChoice && !view!.claimedByAnotherWallet && (internal || !recovery && reloadable);
+  const autoLoad = available && (!automationChat || Boolean(proof.connected)) && !claimed && !needsSharingChoice && !view!.claimedByAnotherWallet && (internal || !recovery && reloadable);
   useEffect(() => {
     if (!autoLoad || !allProven || busy) return;
     const key = `${generation.current}:${proven}:${secondProof.proven ?? ''}`;
@@ -342,7 +353,7 @@ export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChan
   const { refresh: refreshProof } = proof, { refresh: refreshSecondProof } = secondProof;
   useEffect(() => {
     if (!error || !/^(EVM|SOLANA)_WALLET_PROOF_REQUIRED$/.test(error)) return;
-    setError(null);
+    if (!automationChat || !claimed) setError(null);
     void refreshProof();
     void refreshSecondProof();
   }, [error, refreshProof, refreshSecondProof]);
@@ -446,8 +457,8 @@ export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChan
   const fromAutomation = view ? view.requesterKind === 'AUTOMATION_RULE' : secret?.startsWith(AUTOMATION_LINK_PREFIX) === true;
   // BUILD-FLOFI-UNIVERSAL-SINGLE-AUTH-MAINNET-001: a workflow the owner started from their own Editor ("Run workflow").
   const fromEditor = view ? view.requesterKind === 'EDITOR_SESSION' : secret?.startsWith(EDITOR_LINK_PREFIX) === true;
-  // An automation's proposal is opened from inside FloFi (Automations) and keeps the Canvas presentation.
-  useEffect(() => { if (fromAutomation && surface === 'signing') onSurfaceChange?.('canvas'); }, [fromAutomation, surface, onSurfaceChange]);
+  // The standalone automation route waits for its applied workflow. Embedded callers retain their own presentation.
+  useEffect(() => { if (!onAutomationChange && fromAutomation && surface === 'signing') onSurfaceChange?.('canvas'); }, [fromAutomation, surface, onSurfaceChange, onAutomationChange]);
   if (closed && declinedFrom !== null) return <McpRouteState label="Approval" title="Request rejected" description={declinedFrom
     ? tr('No transaction was signed. This tab forgot the request; {0} is not told automatically, and an unused request expires by itself.', declinedFrom)
     : 'No transaction was signed. This tab forgot the request, and an unused request expires by itself.'}/>;
@@ -495,7 +506,7 @@ export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChan
     description={fromAutomation ? 'Open the proposal again from FloFi → Automations if it is still waiting for you.'
       : fromEditor ? 'Build the workflow again in the FloFi Editor and choose Run workflow.'
       : fromApp ? 'Ask the app that sent this link to prepare a new FloFi approval link.' : 'Ask your connected assistant to prepare a new FloFi approval link.'}/>;
-  if (!slot) return null;
+  if (!slot && !automationChat) return null;
   const real = view.fundsClass === 'REAL_FUNDS', shown = error;
   // Wallet F: a proof failure is explained in words; a claim refusal keeps its own texts.
   const proofText = proof.error ? walletProofMessage(proof.error, view.walletNamespace) : secondProof.error ? walletProofMessage(secondProof.error, otherNamespace) : null;
@@ -509,6 +520,21 @@ export function ApprovalHandoff({ slot = null, surface = 'canvas', onSurfaceChan
     <div><dt>{tr("Approval status")}</dt><dd>{tr(STATUS_TEXT[view.status] ?? view.status)}</dd></div>
     <div><dt>{tr("Workflow hash")}</dt><dd><code>{view.workflowHash}</code></dd></div>
   </dl>;
+  if (automationChat) {
+    if (ready) return null;
+    const mismatch = !proof.connected && proven || view.claimedByAnotherWallet || error === 'AUTOMATION_OWNER_MISMATCH' || claimed && !ownerPresent;
+    if (!mismatch && !errorText && (busy || claimed && exact || proof.checking))
+      return <McpRouteState label="Approval" title={tr('Opening your approval')} loading description="Getting the proposal your automation prepared…"/>;
+    return <section className="approval-notice" aria-label={tr('Automation workflow')}>
+      {(!proven || proof.connected) && <WalletProof namespace={view.walletNamespace} proof={proof}/>}
+      {errorText && <p role="alert">{tr(errorText, shown ?? '')}</p>}
+      {mismatch && proven && <button type="button" className="secondary" disabled={proof.busy} onClick={prove}>{tr(proof.connected ? 'Use another wallet' : view.walletNamespace === 'solana' ? 'Connect Solana wallet and prove ownership' : 'Connect wallet and prove ownership')}</button>}
+      {!mismatch && (error || claimed && !exact) && <button type="button" disabled={busy || !proven} onClick={() => void (claimed && exact && secret
+        ? run(async () => { const current = generation.current, result = unwrap(await markApprovalApplied(secret, state.workflow)); if (current === generation.current) setView(result); })
+        : claim())}>{tr('Retry loading proposal')}</button>}
+    </section>;
+  }
+  if (!slot) return null;
   if (internal) return createPortal(<section className="approval-notice automation-workflow-entry" aria-label={tr('Automation workflow')} data-approval-state={loaded ? 'loaded' : 'waiting'}>
     <p>{tr('Prepared by your FloFi automation. Simulate and review before executing.')}</p>
     {!claimed && <WalletProof namespace={view.walletNamespace} proof={proof}/>}

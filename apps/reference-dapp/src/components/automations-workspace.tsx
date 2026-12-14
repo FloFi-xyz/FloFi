@@ -414,11 +414,42 @@ export function CreateForm({ capabilities, owner, busy, run, initial, onCreated,
 }
 
 // ── Notifications ────────────────────────────────────────────────────────────────────────────────────────────────────────────
-function Notifications({ overview, owner, busy, run, wallet }: { overview: OverviewView; owner: WorkflowOwner; busy: boolean; run: (work: () => Promise<{ ok: boolean; code?: string }>, done?: string) => Promise<boolean>;
+function Notifications({ overview, owner, busy, run, wallet, reload }: { reload?: () => void; overview: OverviewView; owner: WorkflowOwner; busy: boolean; run: (work: () => Promise<{ ok: boolean; code?: string }>, done?: string) => Promise<boolean>;
   /** BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P04): the heading naming the wallet, when the page shows the Telegram link of more than one of the person's wallets (each has its own). */
   wallet?: string }) {
   const { t } = useLocale();
   const [code, setCode] = useState<LinkCodeView | null>(null);
+  const linked = Boolean(overview.telegram.linked || overview.telegram.account?.linked);
+  useEffect(() => { if (linked) setCode(null); }, [linked]);
+  const active = useRef(false);
+  useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
+  // The primary overview already refreshes on return. A guest's second wallet has its own overview.
+  useEffect(() => {
+    if (!reload || !code || linked) return;
+    const wake = () => { if (document.visibilityState === 'visible' && Date.now() < Date.parse(code.expiresAt)) reload(); };
+    window.addEventListener('focus', wake);
+    document.addEventListener('visibilitychange', wake);
+    return () => { window.removeEventListener('focus', wake); document.removeEventListener('visibilitychange', wake); };
+  }, [code, linked, reload]);
+  const connect = () => {
+    // Reserve the browsing context during the click. A blocked or closed tab leaves the manual command available.
+    let tab: Window | null = null;
+    try {
+      tab = window.open('about:blank', '_blank');
+      if (tab) tab.opener = null;
+    } catch { tab?.close(); tab = null; }
+    void run(async () => {
+      const result = await createTelegramLinkCode(owner);
+      if (result.ok && active.current) {
+        setCode(result.value);
+        try {
+          if (tab && !tab.closed) tab.location.replace(`https://t.me/FloFiAppBot?start=auto_${result.value.code}`);
+          tab = null;
+        } catch { /* Manual fallback below. */ }
+      }
+      return result;
+    }).finally(() => tab?.close());
+  };
   const heading = `automation-notifications${wallet ? `-${owner.namespace}` : ''}`;
   return <section className="workspace-section" aria-labelledby={heading}>
     <div className="workspace-section-heading"><div><h2 id={heading}>{wallet ?? t('Notifications')}</h2></div></div>
@@ -430,7 +461,7 @@ function Notifications({ overview, owner, busy, run, wallet }: { overview: Overv
           // P06: the account's chat covers only the wallets the account verifiably holds; this one is not among them (nothing to connect here).
           : overview.telegram.account?.linked && !overview.telegram.account.holdsWallet ? <p><strong>{t('Telegram')}:</strong> {t('your FloFi account has a linked chat, but this wallet is not linked to your account, so its automations do not notify there. Link this wallet to your FloFi account to include it.')}</p>
           : <><p><strong>{t('Telegram')}:</strong> {t('not linked.')} <button type="button" className="workspace-action" disabled={busy}
-            onClick={() => void run(async () => { const r = await createTelegramLinkCode(owner); if (r.ok) setCode(r.value); return r; })}>{t('Connect Telegram')}</button></p>
+            onClick={connect}>{t('Connect Telegram')}</button></p>
             {code && <p role="status">{t('Send this message to the FloFi bot within 10 minutes:')} <code>{code.command}</code></p>}</>}
       <p className="muted">{t('A notification never authorizes anything. It only brings you back here, where your own wallet decides.')}</p>
     </div>
@@ -868,8 +899,8 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
                 <DelegatedAuthorizations overview={delegation.overview!} owner={owner} busy={busy} run={run} onReview={setReview}/>
               </section>}
               {!showSignatures && recentPanel}
-              <details className="ux-details automation-notification-settings"><summary>{t('Notification settings')}</summary><Notifications overview={overview} owner={owner} busy={busy} run={run}
-                {...perWalletLinks && ownerWallet ? { wallet: t('Notifications for your {0} wallet {1}', ...ownerWallet) } : {}}/>{perWalletLinks && otherKind_ && <Notifications overview={otherOverview!} owner={other!} busy={busy} run={runOther}
+              <details className="ux-details automation-notification-settings"><summary>{t('Notification settings')}</summary><Notifications key={`${ownerKey}:${accountKey}`} overview={overview} owner={owner} busy={busy} run={run}
+                {...perWalletLinks && ownerWallet ? { wallet: t('Notifications for your {0} wallet {1}', ...ownerWallet) } : {}}/>{perWalletLinks && otherKind_ && <Notifications key={`${other!.namespace}:${other!.address}`} reload={reloadOther} overview={otherOverview!} owner={other!} busy={busy} run={runOther}
                   wallet={t('Notifications for your {0} wallet {1}', ...otherKind_)}/>}</details>
             </>}
   </section>;

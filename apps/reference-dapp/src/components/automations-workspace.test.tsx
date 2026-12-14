@@ -4,6 +4,7 @@ import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { HookHarness, deferred } from '../test-utils/hook-harness';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
 import { usePendingSignatures, AutomationInbox, AutomationsWorkspace, CreateForm, bpsToPercent, percentToBps, type RouteWallet } from './automations-workspace';
+import { createTelegramLinkCode } from '../app/automation-action';
 import { WalletProof } from './wallet-proof';
 import type { CapabilityView, OverviewView } from '../automations/views';
 const f = vi.hoisted(() => ({ overview: vi.fn(), create: vi.fn(), history: vi.fn(), enabled: true, availability: null as null | { enabled: boolean; code: string | null } | Error,
@@ -591,6 +592,28 @@ describe('P06: account-level Telegram in the Notifications section', () => {
   const notificationSections = (tree: ReactNode) => nodes(tree).filter(e => typeof e.type === 'function' && (e.type as { name?: string }).name === 'Notifications');
   const telegram = (account: OverviewView['telegram']['account']) => ({ available: true, linked: { expiresAt: '2027-03-13T23:01:17.219Z', scope: account ? 'ACCOUNT' as const : 'WALLET' as const }, account });
   const page = () => host.render(() => AutomationsWorkspace({ owner, otherWallet }));
+
+  it.each([true, false])('opens Telegram during the click, retains the manual fallback and refreshes on return (popup %s)', async allowed => {
+    const replace = vi.fn(), open = vi.fn(() => allowed ? { location: { replace }, close: vi.fn() } : null);
+    Object.assign(browser, { open });
+    const code = 'ABCD-EFGH-JKLM', command = `automations ${code}`;
+    vi.mocked(createTelegramLinkCode).mockResolvedValue({ ok: true, value: { code, command, expiresAt: '2027-01-01T00:00:00Z' } });
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: { available: true, linked: null, account: { linked: false, holdsWallet: true } } } });
+    work(); await flush(); work(); await flush();
+    const section = notificationSections(work())[0]!;
+    const child = new HookHarness();
+    const render = (el = section) => child.render(() => (el.type as (props: unknown) => ReactNode)(el.props));
+    (find(render(), e => e.type === 'button' && textOf(e) === 'Connect Telegram').onClick as () => void)();
+    expect(open).toHaveBeenCalledOnce();
+    expect(replace).not.toHaveBeenCalled();
+    await flush();
+    if (allowed) expect(replace).toHaveBeenCalledWith(`https://t.me/FloFiAppBot?start=auto_${code}`);
+    expect(textOf(render())).toContain(command);
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: telegram({ linked: true, holdsWallet: true }) } });
+    focus(); await flush();
+    expect(textOf(render(notificationSections(work())[0]!))).toContain('Unlink');
+    child.unmount();
+  });
 
   it('one section for the account, saying it covers every wallet of the account', async () => {
     f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: telegram({ linked: true, holdsWallet: true }) } });

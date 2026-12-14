@@ -80,6 +80,7 @@ describe.each(NETWORKS)('BUILD-FLOFI-AUTOMATION-MULTICHAIN-001 $label automation
     // The proposal the owner simulates, reviews and signs in their own flow is exactly the canonical swap on this network.
     const canonical = composeStrategy({ action: 'swap', network, inputAsset: quote, outputAsset: asset, amount: '50', slippageBps: 50 });
     if (!canonical.ok) throw new Error(canonical.code);
+    expect(claimed.view.automationOwner).toBe(OWNER_A.address);
     expect(claimed.workflowHash).toBe(canonical.workflowHash);
     expect(await refusal(applyApproval(surface, secret, [wallet(OWNER_A)], { ...canonical.workflow, revision: 99 }, h.now()))).toBe('HANDOFF_WORKFLOW_MISMATCH');
     // An edited trade (another amount) is not this proposal either.
@@ -150,5 +151,17 @@ describe('BUILD-FLOFI-AUTOMATION-MULTICHAIN-001 existing networks are preserved'
     }
     const solRule = await h.service().create(SOLANA_OWNER, weeklyDca({ name: 'Weekly SOL', action: { kind: 'ROUTE', asset: 'SOL', side: 'BUY', network: 'solana', amount: '50', slippageBps: 50 } }));
     expect(solRule.action).toMatchObject({ network: 'solana', inputAsset: 'USDC', outputAsset: 'SOL' });
+    h.set('2026-10-12T08:00:30Z');
+    await dispatch(h);
+    const [proposal] = (await h.service().overview(SOLANA_OWNER)).pending;
+    const secret = secretOf((await h.service().open(SOLANA_OWNER, proposal!.occurrenceId)).approvalUrl);
+    const surface = h.surface();
+    expect(await refusal(claimApproval(surface, secret, [wallet(OWNER_A)], false, h.now()))).toBe('SOLANA_WALLET_PROOF_REQUIRED');
+    const claimed = await claimApproval(surface, secret, [wallet(OWNER_A), wallet(SOLANA_OWNER)], false, h.now());
+    expect(claimed.view).toMatchObject({ walletNamespace: 'solana', automationOwner: SOLANA_OWNER.address });
+    const exact = composeStrategy({ action: 'swap', network: 'solana', inputAsset: 'USDC', outputAsset: 'SOL', amount: '50', slippageBps: 50 });
+    if (!exact.ok) throw new Error(exact.code);
+    expect(claimed.workflowHash).toBe(exact.workflowHash);
+    expect(claimed.workflow).toEqual(exact.workflow);
   });
 });

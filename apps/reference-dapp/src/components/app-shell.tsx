@@ -364,7 +364,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // connected MetaMask read as "no wallet" there. Their proof follows that wallet (the shell's own proof when it is the same namespace); every
   // ownership check of those pages is unchanged. The Canvas (review, signing, saving the plan) keeps `owner`.
   const chosenWallet = useSyncExternalStore(subscribeSelectedWallet, currentSelectedWallet, () => bootstrapSelectedWallet ?? null);
-  const pageOwner = selectorWalletOwner({ chosen: chosenWallet, login: loginWallet?.ecosystem ?? null, evm: connectedWallet.account,
+  const pageOwner = autoPrepare && presentation ? owner : selectorWalletOwner({ chosen: chosenWallet, login: loginWallet?.ecosystem ?? null, evm: connectedWallet.account,
     solana: solanaSession?.account.address ?? null, fallback: owner });
   const pageRestoring = !pageOwner && (connectedWallet.restoring || jupiterWallet.restoring);
   const ownPageProof = useWalletProof(pageOwner && pageOwner.namespace !== owner?.namespace ? pageOwner.namespace : null,
@@ -735,12 +735,13 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
       connect: { label: destinationEcosystemLabel === 'Solana' ? 'Connect a Solana wallet' : 'Connect an EVM wallet',
         run: async () => { holdPreparation(); return destinationEcosystemLabel === 'Solana' ? Boolean(await jupiter.connect('solana:mainnet')) : Boolean(await connectedWallet.connect()); } },
       retry: universal.destinationIssue === DESTINATION_ISSUE.UNAVAILABLE ? () => { holdPreparation(); retryAccountWallets(); } : null, canvas: destinationSurface === 'approve' } : null;
-  const simulationDisabled = Boolean(destinationBlocked) || authoringIncomplete || approvalGate || testNetworkWorkflow || simulationSource.kind === 'unavailable' ||
+  const signer = reviewBinding.wallet.account;
+  const automationMismatch = autoPrepare && presentation && (!approvalWallet || !signer || !sameAccount(approvalWallet, signer));
+  const simulationDisabled = Boolean(automationMismatch) || Boolean(destinationBlocked) || authoringIncomplete || approvalGate || testNetworkWorkflow || simulationSource.kind === 'unavailable' ||
     ('available' in simulationSource.state && simulationSource.state.available === false) ||
     ('info' in simulationSource.state && simulationSource.state.info?.available === false);
   // BUILD-SOLANA-TRANSFER-UX-001: a proposal loaded for one proven wallet is authorized by that same signer only. A different connected
   // account is never substituted: its simulation and Review would bind another owner, so the action waits for the right wallet.
-  const signer = reviewBinding.wallet.account;
   const simulationRequest = { workflow: state.workflow, runtime: runtimeWorkflow, signer, kind: simulationSource.kind, incomplete: Boolean(authoringIncomplete) };
   const currentSimulationRequest = useRef(simulationRequest);
   currentSimulationRequest.current = simulationRequest;
@@ -752,7 +753,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     : simulationSource.kind === 'router' ? () => refreshBridgeAfterApproval(routerState.record, runtimeWorkflow, routerState.retired) ? routerState.refresh() : routerState.simulate({ interactive: false })
     : simulateRuntime;
   const simulateAgain = async (options?: { readonly quiet?: true }): Promise<void> => {
-    if (preflight.current) return; // a click while Flight is being asked starts nothing more
+    if (automationMismatch || preflight.current) return; // a click while Flight is being asked starts nothing more
     // P0 hotfix (execution continuity): a finished sequence has no step left to simulate; its last step is never simulated (or offered) again.
     if (sequence?.finished) return;
     preflight.current = true; setPreflighting(true);
@@ -1214,7 +1215,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     : workflowRunHere.run && ['ATTENTION', 'HALTED'].includes(workflowRunHere.run.state) ? 'Execution needs attention'
     // Before its first status read answers: loading; once a read could not load it (e.g. the sign-in expired): what the run panel offers.
     : runUnloaded ? workflowRunHere.error ? 'Load workflow progress' : 'Loading…' : 'Execution in progress';
-  const chatSurface = !approvalSlot && !autoPrepare && surface === 'workspace';
+  const chatSurface = presented || !approvalSlot && !autoPrepare && surface === 'workspace';
   // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (KAN-25 §8.1): the Review the chat itself starts runs with the Chat's server-issued initiation
   // reference presented (`state/chat-initiation.ts`), so its run is recorded as Web Chat; the Editor's own controls never present it.
   const chatSimulate = () => chatInitiated(() => simulateAgain());
@@ -1347,7 +1348,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     plan: orderedActions.map(node => { const card = composerSummary(state.workflow, node, context);
       return { nodeId: node.nodeId, action: card.action, provider: card.provider, chain: card.chain, amount: card.amount, pair: card.detail ?? card.bridgePair }; }),
     newConversation: startNewChatWorkflow, saveWorkflow: () => void saveCurrentWorkflow(), navigate: path => navigate?.(path), setTab,
-    topBar: wallet => <TopBar tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering} entry={entry} newWorkflow={startNewChatWorkflow} wallet={wallet}/>,
+    topBar: wallet => <TopBar compact={autoPrepare} tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering} entry={entry} newWorkflow={startNewChatWorkflow} wallet={wallet}/>,
     pendingSignatures: signatures.count,
     notices: <>{betaNotice}{area === 'editor' && flightNoticeView}{(area === 'chat' || area === 'editor') &&
       <AutomationInbox owner={pageOwner} proven={Boolean(pageOwner && pageProof.proven === pageOwner.address)} sharedCount={signatures.proposals} open={() => navigate?.('/app/automations')}/>}</>,
