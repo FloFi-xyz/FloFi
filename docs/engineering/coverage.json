@@ -6289,6 +6289,7 @@
         "apps/reference-dapp/src/domain/bridge-estimate.ts",
         "apps/reference-dapp/src/domain/bridge-failure.ts",
         "apps/reference-dapp/src/domain/bridge-review-recovery.ts",
+        "apps/reference-dapp/src/domain/bridge-selection.ts",
         "apps/reference-dapp/src/domain/bridge-swap-authoring.ts",
         "apps/reference-dapp/src/domain/destination-wallet.ts",
         "apps/reference-dapp/src/domain/router-authoring.ts",

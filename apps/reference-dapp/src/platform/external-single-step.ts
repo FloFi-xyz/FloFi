@@ -21,7 +21,7 @@
  */
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import type { WorkflowComposition } from '../engine/strategy-engine';
-import { certifiedBridgeCandidates } from '../server/universal-router/requests.ts';
+import { certifiedBridgeCandidates } from '../domain/bridge-selection.ts';
 import type { ApprovalRequesterKind } from './handoff-store.ts';
 
 export const ONE_STEP_RUN_REQUESTERS: readonly ApprovalRequesterKind[] = Object.freeze(['MCP_ACCOUNT', 'CHANNEL_CONVERSATION'] as ApprovalRequesterKind[]);

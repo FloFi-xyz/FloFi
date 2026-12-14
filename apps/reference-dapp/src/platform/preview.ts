@@ -21,10 +21,8 @@ import { networkScope } from '../server/network-scope.ts';
 import { operationWalletAddress, resolveOperationWallet } from '../domain/wallet-inventory.ts';
 import type { WalletRef } from './handoff-store.ts';
 import { routerNetworkOf } from '../domain/router-authoring.ts';
-import { bestPreparedBridge, certifiedBridgeCandidates, stopsBridgeSelection } from '../server/universal-router/requests.ts';
-import type { RouterRecord } from '../server/router-service.ts';
-import type { UniversalRecord } from '../server/universal-router/types.ts';
-import { UNIVERSAL_QUOTE_SUBJECTS, validateUniversalBridgeWorkflow, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { bestPreparedBridge, certifiedBridgeCandidates, stopsBridgeSelection } from '../domain/bridge-selection.ts';
+import { UNIVERSAL_QUOTE_SUBJECTS, validateUniversalBridgeWorkflow, type SemanticWorkflow, type UniversalRoutingProvider } from '@defi-workflow-engine/workflow-contracts';
 
 /**
  * P0 catalog reliability (P0-E): three simultaneous read-only MCP simulations (an Arbitrum swap, a Base → Arbitrum bridge and a Base Aave supply)
@@ -146,6 +144,14 @@ export async function simulatePreview(runtime: EngineRuntime, request: PreviewRe
   return previewBoundStep(runtime, c, plan, binding, request, options);
 }
 
+// The runtime owns the full adapter record. Selection reads only these shared preview fields.
+type BridgePreview = {
+  format: string; workflow: SemanticWorkflow; provenance: string; owner: string; phase: string;
+  authorization: unknown; attempts: readonly unknown[];
+  review: { recipient: string; selection: { selected: UniversalRoutingProvider }; intent: { slippageBps: number };
+    expiresAt: string; route: { minimumOutput: string } };
+};
+
 // Compare inside the existing admission slot. Keep the authored composition and its hash intact.
 // This helper performs read-only simulations. Only the runner can bind a pending step.
 async function previewBridge(runtime: EngineRuntime, workflow: SemanticWorkflow, owner: string, signal?: AbortSignal) {
@@ -160,7 +166,7 @@ async function previewBridge(runtime: EngineRuntime, workflow: SemanticWorkflow,
   if (!sourceMode || sourceMode === 'off' || sourceMode !== routerMode || !sourceInfo?.executionEnabled || !routerInfo?.executionEnabled) return null;
   const fields = validateUniversalBridgeWorkflow(workflow);
   const routes = [...fields.providers.includes('relay') ? [{ provider: 'relay' as const, workflow }] : [], ...candidates];
-  const prepared: { flow: PreviewPlan['flow']; review: UniversalRecord['review'] | RouterRecord['review']; record: UniversalRecord | RouterRecord }[] = [];
+  const prepared: { flow: PreviewPlan['flow']; review: BridgePreview['review']; record: BridgePreview }[] = [];
   if (signal?.aborted) return refuse('SIMULATION_CANCELLED');
   const results = await Promise.allSettled(routes.map(async candidate => {
     const flow = candidate.provider === 'relay' ? universal : router;
@@ -176,7 +182,7 @@ async function previewBridge(runtime: EngineRuntime, workflow: SemanticWorkflow,
       if (!failure || /TIMEOUT|DEADLINE_EXCEEDED/.test(result.code)) failure = result;
       continue;
     }
-    const record = result.value as UniversalRecord | RouterRecord;
+    const record = result.value as BridgePreview;
     if (record?.format !== (flow === universal ? 'flofi.universal-bridge-run.v1' : 'flofi.router-run.v1') ||
         record.provenance !== (sourceMode === 'live' ? 'PUBLIC_MAINNET' : 'MOCKED') ||
         record.owner !== owner || record.phase !== 'PREPARED' || record.authorization !== null || record.attempts.length ||
