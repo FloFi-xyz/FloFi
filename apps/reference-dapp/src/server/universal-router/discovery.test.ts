@@ -291,3 +291,13 @@ describe('BUILD-FLOFI-EXECUTION-PERFORMANCE-001 discovery window', () => {
     expect(() => createUniversalDiscovery({ http: http({}), window: { deadlineMs: 1_000, compareMs: 2_000 } })).toThrow('UNIVERSAL_DISCOVERY_WINDOW_INVALID');
   });
 });
+
+it('keeps an optimistic direct Mayan minimum indicative when it exceeds the fee-bounded floor', async () => {
+  const raw = fixture('mayan-quote-sol-base').response as { quotes: Record<string, unknown>[] };
+  const quote = { ...raw.quotes[0], type: 'FAST_MCTP', onlyBridging: true, hasAuction: false, referrerBps: 0,
+    effectiveAmountIn64: '500000', redeemRelayerFee64: '2743', circleMaxFee64: '0', expectedAmountOutBaseUnits: '497108', minAmountOutBaseUnits: '492286' };
+  const d = createUniversalDiscovery({ http: http({ 'price-api.mayan.finance': { quotes: [quote] } }) });
+  const result = await d.discover({ source: UNIVERSAL_NETWORKS.solana, destination: UNIVERSAL_NETWORKS.base, inputToken: SOL_USDC,
+    outputToken: BASE_USDC, amount: '500000', slippageBps: 100 }, ['mayan']);
+  expect(result.candidates).toMatchObject([{ status: 'LIVE_QUOTE', reason: 'MAYAN_MINIMUM_OUTPUT_NOT_VERIFIED' }]);
+});

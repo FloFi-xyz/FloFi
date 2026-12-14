@@ -698,3 +698,24 @@ describe('BUILD-FLOFI-EXECUTION-UX-RELIABILITY-001 destination observed, finalit
     expect(h.counters.sends).toBe(sends);
   });
 });
+
+it('falls back after an unsigned LI.FI simulation revert only when the owner allowed direct Across', async () => {
+  const h = createRouterHarness();
+  let status = '0x2';
+  const baseRpc: typeof h.baseRpc = async (method, params) => {
+    const value = await h.baseRpc(method, params);
+    if (method === 'eth_simulateV1' && JSON.stringify(params).toLowerCase().includes(SRC.lifiDiamond)) {
+      const blocks = value as { calls: { status: string }[] }[];
+      blocks[0]!.calls.at(-1)!.status = status;
+    }
+    return value;
+  };
+  const { service } = await setup({}, { h: { ...h, baseRpc } });
+  await expect(service.simulate(workflow(), ROUTER_OWNER)).rejects.toThrow('ROUTER_SIMULATION_INVALID');
+  status = '0x0';
+  const result = await service.simulate(workflow(), ROUTER_OWNER);
+  expect(result).toMatchObject({ phase: 'PREPARED', authorization: null, attempts: [], review: {
+    selection: { selected: 'across', considered: [{ provider: 'lifi', outcome: 'REFUSED', code: 'ROUTER_SIMULATION_DEPOSIT_REVERTED' },
+      { provider: 'across', outcome: 'SELECTED' }] }, approvals: [{ spender: SRC.spokePool }] } });
+  await expect(service.simulate(workflow({ routing: 'LIFI' }), ROUTER_OWNER)).rejects.toThrow('ROUTER_SIMULATION_DEPOSIT_REVERTED');
+});

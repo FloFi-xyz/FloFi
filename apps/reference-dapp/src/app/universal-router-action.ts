@@ -4,9 +4,9 @@ import { cloudPreview } from '../server/flow-runtime';
 import { previewStorage } from '../../backend/preview';
 import { createRouterService } from '../server/router-service';
 import { routerNetworkMode, routerNetworkRuntime } from '../server/router-runtime';
-import { routerInfo, routerSimulate } from './router-action';
+import { crossChainRouterMode, routerInfo, routerSimulate } from './router-action';
 import { routerNetworkOf } from '../domain/router-authoring';
-import { bestPreparedBridge, certifiedBridgeCandidates } from '../server/universal-router/requests';
+import { certifiedBridgeCandidates } from '../server/universal-router/requests';
 import type { RouterRecord } from '../server/router-service';
 import type { WalletSession } from '../server/wallet-session';
 import { withFlightOwner } from '../server/flight-access';
@@ -14,9 +14,9 @@ import { reportUniversalFailure } from '../server/universal-router/failure';
 import { readdir, stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { createBaseSepoliaReviewContext, validateAuthoringWorkflow } from '@defi-workflow-engine/reference-linter';
-import { isUniversalQuoteSubject, validateUniversalBridgeWorkflow, UNIVERSAL_NETWORKS, type SemanticWorkflow, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
+import { isUniversalQuoteSubject, UNIVERSAL_NETWORKS, type SemanticWorkflow, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { createFileExecutionStorage } from '@defi-workflow-engine/reference-executor';
-import { createUniversalRouterService, UNIVERSAL_RUN_ID, type UniversalRecord, type UniversalRouterService, type UniversalWalletDiagnostic } from '../server/universal-router/service';
+import { prepareStandaloneBridge, type StandaloneCandidate, createUniversalRouterService, UNIVERSAL_RUN_ID, type UniversalRecord, type UniversalRouterService, type UniversalWalletDiagnostic } from '../server/universal-router/service';
 import { readKoraGasConfig } from '../gas-abstraction/config';
 import { createRelayProvider } from '../server/universal-router/relay-provider';
 import type { DiscoveryResult } from '../server/universal-router/discovery';
@@ -138,7 +138,6 @@ export async function prepareEvmBridge(workflow: SemanticWorkflow, owner: string
       const session = await currentWalletSession();
       if (!session || session.account !== owner) throw new Error('UNIVERSAL_WRONG_OWNER');
       validateAuthoringWorkflow(workflow, createBaseSepoliaReviewContext());
-      const fields = validateUniversalBridgeWorkflow(workflow);
       const candidates = certifiedBridgeCandidates(workflow);
       const network = candidates[0] && routerNetworkOf(candidates[0].workflow);
       if (isUniversalQuoteSubject(owner)) throw new Error('UNIVERSAL_OWNER_INVALID');
@@ -148,12 +147,13 @@ export async function prepareEvmBridge(workflow: SemanticWorkflow, owner: string
         const result = await universalSimulate(workflow, owner);
         return result.ok ? { ok: true as const, value: { record: result.value, session } } : result;
       }
-      const enabled = routerInfo(network).then(status => status.ok && status.value.executionEnabled).catch(() => false);
-      const routes = [...fields.providers.includes('relay') ? [{ provider: 'relay' as const, workflow }] : [], ...candidates];
-      const preview = async (candidate: typeof routes[number]): Promise<Result<UniversalRecord | RouterRecord>> => {
+      const [mode, adapterMode, status] = await Promise.all([universalRouterAvailability(), crossChainRouterMode(network), routerInfo(network)]);
+      if (mode === 'off') throw new Error('UNIVERSAL_ROUTER_NOT_ENABLED');
+      const enabled = adapterMode === mode && status.ok && status.value.executionEnabled;
+      const preview = async (candidate: StandaloneCandidate): Promise<Result<UniversalRecord | RouterRecord>> => {
         const { provider, workflow: projection } = candidate;
         try {
-          if (provider !== 'relay' && !await enabled) throw new Error('UNIVERSAL_NO_EXECUTABLE_ROUTE');
+          if (provider !== 'relay' && !enabled) throw new Error('UNIVERSAL_NO_EXECUTABLE_ROUTE');
           const flow = provider === 'relay' ? FLOW : network === 'mainnet' ? 'crosschain-router' as const : `crosschain-router-${network}` as const;
           const result = await cloudPreview<UniversalRecord | RouterRecord>(flow, [projection, owner], { timeoutMs: 25_000, maxAttempts: 1 });
           if (result) {
@@ -170,37 +170,16 @@ export async function prepareEvmBridge(workflow: SemanticWorkflow, owner: string
           return reportUniversalFailure(Object.assign(error, { provider }), 'simulate');
         }
       };
-      // Temporary previews do not create owner runs. Re-simulate the leading route before Review.
-      const results = routes.length > 1 ? await Promise.all(routes.map(preview)) : [];
-      const prepared = results.flatMap(result => result.ok && result.value.owner === owner && result.value.phase === 'PREPARED' &&
-        !result.value.authorization && result.value.attempts.length === 0 ? [result.value] : []);
-      let failure = results.find(result => !result.ok);
-      const refreshed: (RouterRecord | UniversalRecord)[] = [];
-      for (let remaining = routes.length; remaining > 0; remaining--) {
-        const winner = bestPreparedBridge(workflow, prepared, Date.now());
-        const candidate = routes.length === 1 ? routes[0] : routes.find(route => route.provider === winner?.review.selection.selected);
-        if (!candidate) break;
-        if (winner) prepared.splice(prepared.indexOf(winner), 1);
-        if (candidate.provider !== 'relay' && !await enabled) break;
-        const result = candidate.provider === 'relay' ? await universalSimulate(workflow, owner) : await routerSimulate(network, candidate.workflow, owner);
-        if (!result.ok) {
-          failure = 'correlationId' in result && typeof result.correlationId === 'string'
-            ? { ok: false, code: result.code, correlationId: result.correlationId }
-            : reportUniversalFailure(Object.assign(new Error(result.code), { provider: candidate.provider }), 'simulate');
-          continue;
-        }
-        const run = result.value;
-        if (run.owner !== owner || run.phase !== 'PREPARED' || run.attempts.length || run.authorization ||
-            run.review.selection.selected !== candidate.provider || JSON.stringify(run.workflow) !== JSON.stringify(candidate.workflow))
-          throw new Error('UNIVERSAL_REVIEW_CHANGED');
-        refreshed.push(run);
-        // If a fresh minimum has fallen behind another unexpired simulation, refresh that challenger too.
-        const best = bestPreparedBridge(workflow, [...refreshed, ...prepared], Date.now());
-        if (best && refreshed.includes(best)) return { ok: true as const, value: { record: best, session } };
-      }
-      const fallback = bestPreparedBridge(workflow, refreshed, Date.now());
-      if (fallback) return { ok: true as const, value: { record: fallback, session } };
-      return failure ?? reportUniversalFailure(new Error('UNIVERSAL_NO_EXECUTABLE_ROUTE'), 'simulate');
+      const prepared = await prepareStandaloneBridge(workflow, owner, {
+        provenance: mode === 'live' ? 'PUBLIC_MAINNET' : 'MOCKED', preview,
+        simulate: async candidate => {
+          if (candidate.provider === 'relay') return universalSimulate(workflow, owner);
+          if (!enabled) return { ok: false, code: 'UNIVERSAL_NO_EXECUTABLE_ROUTE' };
+          const result = await routerSimulate(network, candidate.workflow, owner);
+          return result.ok ? result : reportUniversalFailure(Object.assign(new Error(result.code), { provider: candidate.provider }), 'simulate');
+        },
+      });
+      return prepared.ok ? { ok: true as const, value: { record: prepared.value, session } } : prepared;
     } catch (cause) { return reportUniversalFailure(cause, 'simulate'); }
   });
 }

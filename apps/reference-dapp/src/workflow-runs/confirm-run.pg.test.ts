@@ -748,3 +748,32 @@ describe('BUILD-CHAT-E2E-001 confirm-each-step workflow run (PostgreSQL)', () =>
     } finally { await t.drop(); }
   });
 });
+
+it('locks the best simulated bridge into a new owner step without rewriting the approved sequence', async () => {
+  const t = await createTestDatabase();
+  try {
+    const h = await workflowRunHarness(t.db, { flows: ['crosschain-universal', 'crosschain-router', 'arbitrum-swap'], delegation: false,
+      policyEnv: { FLOFI_MCP_HANDOFF_MAINNET_NETWORKS: 'base,arbitrum-one' } });
+    const bridge = { action: 'bridge', sourceNetwork: 'base', destinationNetwork: 'arbitrum-one', asset: 'USDC', outputAsset: 'USDC',
+      amount: '5', routing: 'best', slippageBps: 50 };
+    const swap = { ...BASE_SWAP, network: 'arbitrum-one', inputAsset: 'USDC', outputAsset: 'ETH', amount: '5' };
+    const seen: string[] = [];
+    Object.assign(h.flows.runtime, { preview: async (flow: string, [workflow, owner]: [{ nodes: { adapterConstraints: { protocols: string[] } }[] }, string]) => {
+      const relay = flow === 'crosschain-universal';
+      const selected = relay ? 'relay' : workflow.nodes[0]!.adapterConstraints.protocols[0]!;
+      seen.push(selected);
+      return { ok: true, value: { workflow, owner, provenance: 'MOCKED', phase: 'PREPARED', authorization: null, attempts: [],
+        format: relay ? 'flofi.universal-bridge-run.v1' : 'flofi.router-run.v1',
+        review: { recipient: owner, selection: { selected }, intent: { slippageBps: 50 }, route: { minimumOutput: selected === 'across' ? '4950000' : '4900000' },
+          expiresAt: new Date(Date.now() + 60000).toISOString() } } };
+    } });
+    const { approval, claimed } = await started(h, { version: 2, steps: [bridge, swap], bindings: [{ step: 1, amountFrom: 0 }] });
+    const run = await runOf(h, approval.approvalId);
+    expect(run.workflowHash).toBe(approval.composed.workflowHash);
+    if (!claimed.workflow) throw new Error('Missing prepared bridge');
+    expect((await h.store.steps(run.runId))[0]).toMatchObject({ flow: 'crosschain-router', state: 'AWAITING_OWNER',
+      strategy: { routing: 'across', amount: '5', slippageBps: 50 }, workflowHash: semanticWorkflowHash(claimed.workflow) });
+    expect((await continued(h, approval.approvalId)).workflow).toEqual(claimed.workflow);
+    expect(seen).toEqual(['relay', 'lifi', 'across']);
+  } finally { await t.drop(); }
+});

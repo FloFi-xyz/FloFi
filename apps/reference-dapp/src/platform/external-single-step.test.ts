@@ -140,3 +140,18 @@ describe('BUILD-FLOFI-UNIVERSAL-CHANNEL-EXECUTION-PARITY-001: the one-step conse
     }
   });
 });
+
+it('uses a confirmable one-step run only for a compatible BEST bridge with single-step storage', async () => {
+  for (const requester of [MCP, CHANNEL]) {
+    for (const routing of ['best', 'relay']) {
+      const c = composeWorkflow({ action: 'bridge', sourceNetwork: 'base', destinationNetwork: 'arbitrum-one', asset: 'USDC', amount: '5', routing, slippageBps: 50 });
+      if (!c.ok) throw new Error(c.code);
+      for (const supported of [true, false]) {
+        const result = await prepareApprovalRequest(deps(requester, { ...ENABLED, userFunded: null }, async () => supported),
+          requester, c.strategy, c.workflowHash, { externalOneStep: true });
+        if (!result.ok) throw new Error(result.code);
+        expect(result.draft.plan.kind).toBe(routing === 'best' && supported ? 'SEQUENTIAL' : 'SINGLE_FLOW');
+      }
+    }
+  }
+});

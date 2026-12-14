@@ -942,6 +942,10 @@
       "path": "apps/reference-dapp/src/server/universal-router/fee-obligation.test.ts",
       "stage": "unit"
     },
+    "app.server.universal-router.mayan-cctp": {
+      "path": "apps/reference-dapp/src/server/universal-router/mayan-cctp.test.ts",
+      "stage": "unit"
+    },
     "app.server.universal-router.service": {
       "path": "apps/reference-dapp/src/server/universal-router/service.test.ts",
       "stage": "unit"
@@ -6285,6 +6289,7 @@
         "apps/reference-dapp/src/domain/bridge-estimate.ts",
         "apps/reference-dapp/src/domain/bridge-failure.ts",
         "apps/reference-dapp/src/domain/bridge-review-recovery.ts",
+        "apps/reference-dapp/src/domain/bridge-selection.ts",
         "apps/reference-dapp/src/domain/bridge-swap-authoring.ts",
         "apps/reference-dapp/src/domain/destination-wallet.ts",
         "apps/reference-dapp/src/domain/router-authoring.ts",
@@ -9210,6 +9215,7 @@
         "apps/reference-dapp/src/server/testdata/universal/lifi-routes-sol-base.json",
         "apps/reference-dapp/src/server/universal-router/discovery.ts",
         "apps/reference-dapp/src/server/universal-router/evm-chain.ts",
+        "apps/reference-dapp/src/server/universal-router/mayan-cctp.ts",
         "apps/reference-dapp/src/server/universal-router/failure.ts",
         "apps/reference-dapp/src/server/universal-router/http.ts",
         "apps/reference-dapp/src/server/universal-router/mock-deployment.ts",
@@ -9233,6 +9239,7 @@
       ],
       "suites": [
         "app.server.router-service",
+        "app.server.universal-router.mayan-cctp",
         "app.server.universal-router.service",
         "reference-compiler.bridge",
         "reference-executor.bridge",

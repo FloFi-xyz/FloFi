@@ -13,12 +13,12 @@
  */
 import { workflowFeeBasis } from '../platform-fee/principal';
 import { platformFeeActivation } from '../platform-fee/activation';
-import { externalOneStepPlan } from '../platform/external-single-step.ts';
+import { bestBridgeStep, externalOneStepPlan } from '../platform/external-single-step.ts';
 import { originOfRequester, type ExecutionOrigin } from './execution-origins.ts';
 import type { ApprovalRequesterKind, HandoffRecord, WalletRef } from '../platform/handoff-store.ts';
 import { composeWorkflowBound, type WorkflowComposition } from '../engine/strategy-engine';
 import type { StrategySpec } from '../engine/strategy-spec';
-import { ENGINE_VERSION, evaluateGates, evaluateWorkflowGates, handoffFindings, workflowPlan, type HandoffPolicy } from '../mcp/execution.ts';
+import { BEST_BRIDGE_ENGINE_VERSION, evaluateGates, evaluateWorkflowGates, handoffFindings, workflowPlan, type HandoffPolicy } from '../mcp/execution.ts';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { executionRefusal } from '../server/execution-guard.ts';
 import { executionExplorer } from '../domain/execution-lifecycle';
@@ -93,7 +93,10 @@ export async function ensureForClaim(deps: WorkflowRunDeps, h: HandoffRecord, wo
   // request time, `external-single-step.ts`) is re-checked here from its own stored plan; any other one-step plan of theirs is still refused.
   // flofi-security review: both the stored plan and the workflow's plan composed now must be that one grouped step (a flow mapping changed since the
   // request never slips through); the deployment facts were decided at the request and every gate is re-verified at the claim (`verifyHandoff`).
-  const externalOneStep = externalOneStepPlan(h.requesterKind, h.plan) && externalOneStepPlan(h.requesterKind, workflowPlan(workflow, { run: true }));
+  const best = h.engineVersion === BEST_BRIDGE_ENGINE_VERSION && bestBridgeStep(workflow);
+  const currentPlan = workflowPlan(workflow, { run: true });
+  const externalOneStep = externalOneStepPlan(h.requesterKind, h.plan, best) && externalOneStepPlan(h.requesterKind, currentPlan, best) &&
+    h.plan.steps[0]?.flow === currentPlan.steps[0]?.flow;
   const minimumSteps = h.requesterKind === 'EDITOR_SESSION' || externalLive || externalOneStep ? 1 : 2;
   if (h.plan.kind !== 'SEQUENTIAL' || workflow.steps.length < minimumSteps || h.plan.steps.length !== workflow.steps.length
     || workflow.workflowHash !== h.workflowHash) refuse('WORKFLOW_RUN_NOT_SEQUENTIAL');
@@ -106,7 +109,7 @@ export async function ensureForClaim(deps: WorkflowRunDeps, h: HandoffRecord, wo
   if (h.claimed && (h.claimed.namespace !== owner.namespace || h.claimed.address !== owner.address)) refuse('WORKFLOW_RUN_OWNER_MISMATCH');
   const now = deps.now();
   const run = await deps.store.create({ runId: deps.newId('wfr'), handoffId: h.handoffId, requester: { kind: h.requesterKind, ref: h.requesterRef }, owner, wallets: bound,
-    strategy: workflow.strategy, workflowHash: workflow.workflowHash, engineVersion: ENGINE_VERSION, stepCount: workflow.steps.length,
+    strategy: workflow.strategy, workflowHash: workflow.workflowHash, engineVersion: h.engineVersion, stepCount: workflow.steps.length,
     expiresAt: new Date(now.getTime() + CONFIRM_RUN_SECONDS * 1000), ...runOrigin(deps, h),
     // Recorded only while collection is active (the approval Review then showed the fee as charged): nothing authorized otherwise is collected.
     ...platformFeeActivation(process.env).collection.active ? { feeBasis: workflowFeeBasis(workflow) } : {} }, now);

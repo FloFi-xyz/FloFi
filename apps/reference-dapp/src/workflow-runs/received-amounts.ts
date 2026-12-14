@@ -50,6 +50,19 @@ const listAmounts = (v: unknown): FlowAmount[] | null => Array.isArray(v) && v.e
 export type OwnerAmounts = { readonly spent: readonly FlowAmount[]; readonly received: readonly FlowAmount[]; readonly recipient?: string; readonly recipientChain?: string | null };
 export function amountsFromOwnerRecord(record: unknown): OwnerAmounts {
   if (!isObject(record)) return { spent: [], received: [] };
+  // A certified adapter selected for a Universal step must prove its own safe fill.
+  if (record.format === 'flofi.router-run.v1') {
+    const d = record.destination, review = record.review;
+    if (record.verdict !== 'RECONCILED' || !isObject(record.source) || record.source.safe !== true ||
+        !isObject(d) || d.safe !== true || !isObject(review) || !isObject(review.intent) ||
+        typeof review.intent.destinationChain !== 'string' || typeof review.intent.outputToken !== 'string' ||
+        typeof review.recipient !== 'string' || typeof d.recipient !== 'string' || typeof d.outputToken !== 'string' ||
+        d.recipient.toLowerCase() !== review.recipient.toLowerCase() || d.outputToken.toLowerCase() !== review.intent.outputToken.toLowerCase() ||
+        !units(d.transferAmount)) return { spent: [], received: [] };
+    const chain = review.intent.destinationChain;
+    return { spent: [], received: [{ asset: assetKey({ chain, address: d.outputToken }), amount: units(d.transferAmount)! }],
+      recipient: d.recipient, recipientChain: chain };
+  }
   // Explicit binding facts (flow projectors / test harness): preferred when present.
   const explicitReceived = listAmounts(record.receivedAmounts), explicitSpent = listAmounts(record.spentAmounts);
   if (explicitReceived || explicitSpent) return { spent: explicitSpent ?? [], received: explicitReceived ?? [] };

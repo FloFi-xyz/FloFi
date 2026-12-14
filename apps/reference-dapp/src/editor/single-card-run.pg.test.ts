@@ -30,7 +30,7 @@ import type { Workflow } from '../domain/initial-workflow';
 import { ARBITRUM_MAINNET_SWAP } from '../domain/public-testnet-swap.ts';
 import { createEvmDouble } from '../delegation/harness/evm-double.ts';
 import { composeWorkflow, dappReviewContext } from '../engine/strategy-engine';
-import { assembleApprovalSurface, claimApproval, fixedWindow, requestApproval, workflowRunStatus, type HandoffPolicy } from '../platform/index.ts';
+import { approvalProgress, assembleApprovalSurface, claimApproval, fixedWindow, requestApproval, workflowRunStatus, type HandoffPolicy } from '../platform/index.ts';
 import { workflowRunCancel, workflowRunEndVerifiedDecline, workflowRunUserFundedAuthorize, workflowRunUserFundedPrepare, workflowRunUserFundedReport, workflowRunUserFundedStart,
   workflowRunUserFundedWalletRejected } from '../platform/approve.ts';
 import { evmCallsOf, type EvmGroupCalls } from '../user-funded/evm-calls.ts';
@@ -485,4 +485,36 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: one Uniswap V3 card on A
     expect(await requestApproval(h.deps(), h.requester, composed.strategy, composed.workflowHash, { singleStepRun: true }))
       .toEqual({ ok: false, code: 'APPROVAL_REQUESTER_INVALID' });
   });
+});
+
+it('keeps an unshared single BEST bridge private after selecting its owner-confirmed flow', async () => {
+  const t = await schema32();
+  const h = await workflowRunHarness(t.db, { flows: ['crosschain-universal', 'crosschain-router', 'arbitrum-swap'], delegation: false,
+    policyEnv: { FLOFI_MCP_HANDOFF_MAINNET_NETWORKS: 'base,arbitrum-one' } });
+  const bridge = { action: 'bridge', sourceNetwork: 'base', destinationNetwork: 'arbitrum-one', asset: 'USDC', outputAsset: 'USDC',
+    amount: '5', routing: 'best', slippageBps: 50 };
+  const seen: string[] = [];
+  Object.assign(h.flows.runtime, { preview: async (flow: string, [workflow, owner]: [{ nodes: { adapterConstraints: { protocols: string[] } }[] }, string]) => {
+    const relay = flow === 'crosschain-universal';
+    const selected = relay ? 'relay' : workflow.nodes[0]!.adapterConstraints.protocols[0]!;
+    seen.push(selected);
+    return { ok: true, value: { workflow, owner, provenance: 'MOCKED', phase: 'PREPARED', authorization: null, attempts: [],
+      format: relay ? 'flofi.universal-bridge-run.v1' : 'flofi.router-run.v1',
+      review: { recipient: owner, selection: { selected }, intent: { slippageBps: 50 }, route: { minimumOutput: selected === 'across' ? '4950000' : '4900000' },
+        expiresAt: new Date(Date.now() + 60000).toISOString() } } };
+  } });
+  const single = composeWorkflow(bridge);
+  if (!single.ok) throw new Error(single.code);
+  const requested = await requestApproval({ ...h.deps(), singleStepRuns: () => h.store.singleStepRuns() }, h.requester,
+    single.strategy, single.workflowHash, { externalOneStep: true });
+  if (!requested.ok) throw new Error(requested.code);
+  expect(requested.value.executionPlan).toBe('SEQUENTIAL');
+  const secret = decodeURIComponent(new URL(requested.value.approvalUrl).hash.slice(1));
+  await claimApproval(h.surface, secret, [h.evm], false, h.d.now());
+  const run = (await h.store.byHandoff(requested.value.approvalId))!;
+  expect((await h.store.steps(run.runId))[0]).toMatchObject({ flow: 'crosschain-router', strategy: { routing: 'across' } });
+  const handoff = (await h.handoffs.forRequester(requested.value.approvalId, { kind: 'CHANNEL_CONVERSATION', ref: h.requester.ref }, h.d.now()))!;
+  expect(await approvalProgress(handoff, h.flows.runtime, h.handoffs, 'https://flofi.test', h.store))
+    .toMatchObject({ statusHidden: true, runsVisible: false, workflowRun: null });
+  expect(seen).toEqual(['relay', 'lifi', 'across']);
 });

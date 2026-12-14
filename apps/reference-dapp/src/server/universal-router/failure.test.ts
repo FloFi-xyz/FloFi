@@ -48,11 +48,11 @@ it('compares isolated simulations, falls back before Review and never substitute
   const session = { account: owner, expiresAt: new Date(Date.now() + 60000).toISOString() };
   const previews: string[] = [], created: string[] = [];
   const prepared = (workflow: SemanticWorkflow, selected: string, minimumOutput: string) => ({ ok: true, value: {
-    workflow, owner, phase: 'PREPARED', authorization: null, attempts: [],
-    review: { selection: { selected }, route: { minimumOutput }, expiresAt: session.expiresAt } } });
+    workflow, owner, phase: 'PREPARED', authorization: null, attempts: [], provenance: 'PUBLIC_MAINNET', format: 'flofi.router-run.v1',
+    review: { recipient: owner, selection: { selected }, route: { minimumOutput }, expiresAt: session.expiresAt } } });
   const info = { ok: true, value: { executionEnabled: true } };
   vi.doMock('../session-principal', () => ({ currentWalletSession: async () => session }));
-  vi.doMock('../../app/cloud-flow', () => ({ withFlightFlowAccess: (run: () => unknown) => run(),
+  vi.doMock('../../app/cloud-flow', () => ({ cloudFlowMode: async () => 'live', withFlightFlowAccess: (run: () => unknown) => run(),
     cloudFlow: async (_flow: string, method: string) => {
       if (method === 'info') return info;
       throw new Error('UNEXPECTED_RELAY_OPERATION');
@@ -65,7 +65,7 @@ it('compares isolated simulations, falls back before Review and never substitute
       return prepared(workflow, provider, provider === 'lifi' ? '9990000' : '9989000');
     },
   }));
-  vi.doMock('../../app/router-action', () => ({ routerInfo: async () => info, routerSimulate: async (_network: string, workflow: SemanticWorkflow) => {
+  vi.doMock('../../app/router-action', () => ({ crossChainRouterMode: async () => 'live', routerInfo: async () => info, routerSimulate: async (_network: string, workflow: SemanticWorkflow) => {
     const provider = workflow.nodes[0]!.adapterConstraints.protocols[0]!;
     created.push(provider);
     return provider === 'lifi' ? { ok: false, code: 'UNIVERSAL_PROVIDER_TIMEOUT' } : prepared(workflow, provider, '9989000');

@@ -59,6 +59,7 @@ export const portugueseUniversalBridge: Readonly<Record<string, string>> = {
   'No route': 'Sem rota',
   'FloFi cannot yet verify this bridge\'s transactions independently, so it is shown for comparison only.':
     'O FloFi ainda não consegue verificar de forma independente as transações desta bridge, por isso é mostrada só para comparação.',
+  'Mayan cannot guarantee the requested minimum after fees.': 'A Mayan não garante o mínimo solicitado após as taxas.',
   'Mayan transactions are built by its SDK; FloFi has no verified builder yet, so this quote is for comparison only.':
     'As transações da Mayan são construídas pelo seu SDK; o FloFi ainda não tem um construtor verificado, por isso esta cotação serve só para comparação.',
   'Across executes through the certified Router for its USDC/USDG pairs only.': 'A Across executa através do Router certificado apenas para os seus pares USDC/USDG.',
