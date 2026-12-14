@@ -108,7 +108,9 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     const plan = page.locator('[data-canvas="closed"]').getByRole('region', { name: /PLAN · 1 step/i });
     await expect(plan).toBeVisible();
     await expect(page.getByText('Automation provenance')).toHaveCount(0);
-    await expect(page.locator('.editor-stepper')).toHaveCount(0);
+    await expect(page.locator('[data-appv2][data-area="editor"]')).toBeVisible();
+    await expect(page.locator('.editor-stepper')).toBeHidden();
+    await expect(page.locator('.product-areas')).toHaveCount(0);
     await expect(page.getByRole('main', { name: 'Authorize with your wallet', exact: true })).toHaveCount(0);
     expect(page.url()).not.toContain('flofi_auhs_');
     const handoffOf = () => query<{ handoff_id: string; status: string; requester_kind: string; workflow_hash: string }>('SELECT handoff_id, status, requester_kind, workflow_hash FROM mcp_handoffs WHERE handoff_id = (SELECT handoff_id FROM automation_occurrences WHERE occurrence_id = $1)',
