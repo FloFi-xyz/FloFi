@@ -36,7 +36,9 @@ export const ADMIN_COMMANDS = ['grant', 'revoke', 'list', 'end-sessions', 'audit
   // V2-UX-TRANSFERS-002: 0043 (a sender's private message on their own FloFi transfer).
   'transfer-messages-migrate',
   // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): 0044 (automation notifications linked once per FloFi account).
-  'account-notifications-migrate'] as const;
+  'account-notifications-migrate',
+  // BUILD-FLOFI-EXECUTION-RECONCILIATION-002: release attention flags whose only stopped tasks were evidence archives now archived (dry run unless --apply).
+  'release-attention'] as const;
 /** What the privacy commands need from the process, injected so tests never touch stdin or the environment. */
 export type AdminCommandIo = { readonly env: Readonly<Record<string, string | undefined>>; readonly adminKey: () => Buffer; readonly wallet: () => Promise<string>;
   readonly now: () => Date };
@@ -173,6 +175,13 @@ export async function runAdminCommand(command: AdminCommand, values: Readonly<Re
         ...flag('code') ? { codes: flag('code')!.split(',').map(code => code.trim()) } : {}, limit: limitOf(flag('limit'), 100, 500), now: io.now(),
         ...apply ? { apply: { approvalRef: required(flag('approval-ref'), 'approval-ref'), reason: required(flag('reason'), 'reason'), actor: 'cli',
           textRetentionDays: supportPrivacyConfig(io.env).textRetentionDays } } : {} }) };
+    }
+    // BUILD-FLOFI-EXECUTION-RECONCILIATION-002: dry run unless --apply; then one audited, re-checked release per run (src/admin/support/attention-release.ts).
+    case 'release-attention': {
+      const { releaseResolvedAttention } = await import('./support/attention-release.ts');
+      return { release: await releaseResolvedAttention({ db, tenantId }, { limit: limitOf(flag('limit'), 100, 500), now: io.now(),
+        ...flag('run') ? { runId: flag('run')! } : {},
+        ...values.apply === true ? { apply: { approvalRef: required(flag('approval-ref'), 'approval-ref'), actor: 'cli' } } : {} }) };
     }
     // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001: dry run unless --apply; then only missing origins, with an approval reference and an audit event.
     case 'origin-backfill': {

@@ -3156,6 +3156,22 @@
     "app.domain.token-display": {
       "path": "apps/reference-dapp/src/domain/token-display.test.ts",
       "stage": "unit"
+    },
+    "app.admin.support.execution-reconciliation.pg": {
+      "path": "apps/reference-dapp/src/admin/support/execution-reconciliation.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.workflow-runs.expiry-observation.pg": {
+      "path": "apps/reference-dapp/src/workflow-runs/expiry-observation.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.lib.dashboard.terminal-outcomes": {
+      "path": "apps/reference-dapp/src/lib/dashboard/terminal-outcomes.test.ts",
+      "stage": "unit"
+    },
+    "app.server.swap-deadline": {
+      "path": "apps/reference-dapp/src/server/swap-deadline.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -3464,7 +3480,9 @@
     "app.server.copilot-stream",
     "app.server.agentic-performance",
     "app.channels.core.working",
-    "app.api.copilot-agent-route"
+    "app.api.copilot-agent-route",
+    "app.lib.dashboard.terminal-outcomes",
+    "app.server.swap-deadline"
   ],
   "modules": [
     {
@@ -4117,7 +4135,8 @@
         "apps/reference-dapp/src/admin/support/historical-reconciliation.ts",
         "apps/reference-dapp/src/admin/support/resolution.ts",
         "apps/reference-dapp/src/admin/support/wallet-batch-investigation.ts",
-        "apps/reference-dapp/src/components/admin/wallet-batch-check.tsx"
+        "apps/reference-dapp/src/components/admin/wallet-batch-check.tsx",
+        "apps/reference-dapp/src/admin/support/attention-release.ts"
       ],
       "suites": [
         "app.admin.http.pg",
@@ -4130,7 +4149,8 @@
         "app.admin.support.historical-reconciliation.pg",
         "app.user-funded.wallet-batch-investigation",
         "app.workflow-runs.user-funded-expiry.pg",
-        "app.e2e.admin-console"
+        "app.e2e.admin-console",
+        "app.admin.support.execution-reconciliation.pg"
       ],
       "gaps": [
         "Recovery is proven against loopback PostgreSQL, the real worker reconcile handler and a MOCKED chain; no production incident or public network was exercised.",
@@ -6824,7 +6844,8 @@
         "app.domain.solana-lending-cards",
         "app.domain.solana-lending-sequence",
         "app.domain.solana-lending-presentation",
-        "app.server.agentic-performance"
+        "app.server.agentic-performance",
+        "app.lib.dashboard.terminal-outcomes"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -7273,7 +7294,8 @@
         "reference-executor.composition.fork",
         "reference-linter.composition",
         "reference-reconciler.evidence",
-        "workflow-contracts.revision-state"
+        "workflow-contracts.revision-state",
+        "app.lib.dashboard.terminal-outcomes"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -9728,7 +9750,8 @@
         "workflow-contracts.revision-state",
         "app.server.build-estimate-latency",
         "app.platform.state-host.pg",
-        "app.server.readiness"
+        "app.server.readiness",
+        "app.server.swap-deadline"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -10837,7 +10860,8 @@
         "app.workflow-runs.solana-batch-payment-run.pg",
         "app.platform-fee.revenue-origins.pg",
         "app.workflow-runs.execution-origins",
-        "app.backend.execution-origins-cloud.pg"
+        "app.backend.execution-origins-cloud.pg",
+        "app.workflow-runs.expiry-observation.pg"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -11870,6 +11894,8 @@
     "app.accounts.transfer-message-store.pg",
     "cloud-runtime.certificate-0044.pg",
     "app.backend.account-notifications-migrate.pg",
-    "app.automations.account-notifications.pg"
+    "app.automations.account-notifications.pg",
+    "app.admin.support.execution-reconciliation.pg",
+    "app.workflow-runs.expiry-observation.pg"
   ]
 }

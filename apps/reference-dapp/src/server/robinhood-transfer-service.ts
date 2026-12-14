@@ -45,7 +45,13 @@ export type TransferRecord = TransferRun & { observations: TransferObservation[]
    */
   relayScanFrom?: number;
   /** BUILD-FLOFI-7702-TRANSFER-001: the relayed transactions a scan found when it recorded a divergence (for review and audit). */
-  relayedExecutions?: string[] };
+  relayedExecutions?: string[];
+  /**
+   * BUILD-FLOFI-EXECUTION-RECONCILIATION-002: blocks `from` … `through` of this owner's chain were read by a relay scan of this call and held no
+   * Delegation Manager redemption naming the owner; `through` never passes a block the chain reported finalized when it was recorded. Later
+   * scans read only newer blocks. Monotonic: `from` never changes and `through` never decreases (the store refuses anything else).
+   */
+  relayCleanScan?: { from: number; through: number } };
 export type TransferBegin = { record: TransferRecord; transaction: NativeTransferTransaction };
 /** Wallet error codes that prove the request was refused before any broadcast. */
 const REFUSALS = [4001, 4100, 4200];
@@ -168,6 +174,8 @@ export function createRobinhoodTransferService(input: { rpc?: TransferRpc; rpcs?
             !prefix(prior.journal.entries, record.journal.entries) || !prefix(prior.observations, record.observations) ||
             prior.ownerInitiated && !record.ownerInitiated || prior.verdict !== 'PENDING' && record.verdict !== prior.verdict ||
             prior.notSubmitted && !record.notSubmitted || prior.evidence && !same(prior.evidence, record.evidence) || prior.relayScanFrom !== record.relayScanFrom ||
+            prior.relayCleanScan && (!record.relayCleanScan || record.relayCleanScan.from !== prior.relayCleanScan.from || record.relayCleanScan.through < prior.relayCleanScan.through) ||
+            record.relayCleanScan && (!Number.isSafeInteger(record.relayCleanScan.from) || !Number.isSafeInteger(record.relayCleanScan.through) || record.relayCleanScan.through < record.relayCleanScan.from) ||
             a && (!b || a.nonce !== b.nonce || a.preparedAtBlock !== b.preparedAtBlock || !same(a.transaction, b.transaction) ||
               a.transactionHash && a.transactionHash !== b.transactionHash || a.reconciled && !b.reconciled)) throw new Error('TRANSFER_STORE_CORRUPT');
       }
@@ -193,7 +201,26 @@ export function createRobinhoodTransferService(input: { rpc?: TransferRpc; rpcs?
     { account: record.review.account, tx: record.review.transaction }, from, async hash => {
       const holder = await claims.holder(relayChain(record.review).chainId, hash);
       return holder !== null && holder.id !== record.id;
-    }, requests);
+    }, requests,
+    // BUILD-FLOFI-EXECUTION-RECONCILIATION-002: resume after the blocks an earlier scan of this call already proved free of redemptions.
+    record.relayCleanScan && record.relayCleanScan.from <= from && record.relayCleanScan.through >= from ? { resumeFrom: record.relayCleanScan.through + 1 } : {});
+  /**
+   * BUILD-FLOFI-EXECUTION-RECONCILIATION-002: keeps a scan's candidate-free prefix (production re-read 2.1 million Base blocks from the prepared
+   * block on every observation of a confirmed Smart Account transfer, never completing its duplicate check). Only up to the chain's finalized
+   * block (a reorg cannot add a log below it); an unreadable finalized block keeps the record as it is. Read-only; saved only when it advances.
+   */
+  const keepCleanScan = async (record: TransferRecord, from: number, scan: { readonly cleanThrough?: number }): Promise<TransferRecord> => {
+    if (scan.cleanThrough === undefined || record.relayCleanScan && record.relayCleanScan.from !== from) return record;
+    let finalized: number;
+    try {
+      const block = await rpcFor(record.review.chain)('eth_getBlockByNumber', ['finalized', false]) as { number?: unknown } | null;
+      finalized = typeof block?.number === 'string' && /^0x[0-9a-f]{1,16}$/i.test(block.number) ? Number(BigInt(block.number)) : Number.NaN;
+    } catch { return record; }
+    if (!Number.isSafeInteger(finalized)) return record;
+    const through = Math.min(scan.cleanThrough, finalized);
+    if (through < from || record.relayCleanScan && through <= record.relayCleanScan.through) return record;
+    return save({ ...record, relayCleanScan: { from, through } });
+  };
   /**
    * BUILD-FLOFI-7702-TRANSFER-001: the first block from which this run's reviewed call could have executed: its own attempt, or the first attempt
    * of the refused runs it recovers (the same workflow, owner and call; recorded once in the recovery Review), so no relay landing between
@@ -285,7 +312,8 @@ export function createRobinhoodTransferService(input: { rpc?: TransferRpc; rpcs?
     }); },
     async invalidate(id: string): Promise<TransferRecord> { return locked(idCheck(id), async () => {
       const record = await load(id);
-      return record.authorization ? save({ ...record, authorization: null, error: 'TRANSFER_SEMANTIC_EDIT_REQUIRES_REVIEW' }) : record;
+      // BUILD-FLOFI-EXECUTION-RECONCILIATION-002: an edit after the run ended concerns the workflow's next Review, never this execution's outcome.
+      return record.authorization && record.verdict === 'PENDING' ? save({ ...record, authorization: null, error: 'TRANSFER_SEMANTIC_EDIT_REQUIRES_REVIEW' }) : record;
     }); },
     /** Re-verifies the Review against fresh state, reserves the nonce, then persists PREPARED before any wallet request. */
     async begin(id: string, account: string, workflow: SemanticWorkflow): Promise<TransferBegin> { return locked(idCheck(id), async () => {
@@ -425,6 +453,7 @@ export function createRobinhoodTransferService(input: { rpc?: TransferRpc; rpcs?
         // execution since preparation, and (for a relayed receipt) a direct one at the reviewed nonce, are looked for before this receipt
         // becomes evidence; a scan that is not final or cannot cover the whole window keeps the attempt pending.
         const scan = await relayScan(record, sameCallFrom(record), RELAY_DUPLICATE_SCAN_REQUESTS);
+        record = await keepCleanScan(record, sameCallFrom(record), scan);
         // BUILD-V2-002: the network did not answer the duplicate check (the receipt itself is already verified): pending, read again by the
         // page's follow and the durable worker, never an error of the observation and never a verdict without the check.
         if (scan.unavailable) return note(record, 'TRANSFER_RELAY_SCAN_UNAVAILABLE');

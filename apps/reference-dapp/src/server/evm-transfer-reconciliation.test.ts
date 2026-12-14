@@ -35,9 +35,16 @@ const dirs: string[] = [];
 let fault: ((method: string, params: readonly unknown[]) => Error | null) | null = null;
 const reads: { readonly method: string; readonly span?: number }[] = [];
 const spanOf = (params: readonly unknown[]) => { const f = params[0] as { fromBlock: string; toBlock: string }; return Number(BigInt(f.toBlock)) - Number(BigInt(f.fromBlock)) + 1; };
+/** BUILD-FLOFI-EXECUTION-RECONCILIATION-002: how far the provider's `finalized` block trails its head (null: it does not serve the tag). */
+let finalizedDepth: number | null = null;
 const provider: Rpc = async (method, params) => {
   reads.push({ method, ...method === 'eth_getLogs' ? { span: spanOf(params) } : {} });
   const refused = fault?.(method, params); if (refused) throw refused;
+  if (method === 'eth_getBlockByNumber' && params[0] === 'finalized') {
+    if (finalizedDepth === null) throw new Error('PUBLIC_RPC_UNAVAILABLE');
+    const head = Number(BigInt(String(await chain.rpc('eth_blockNumber', []))));
+    return chain.rpc('eth_getBlockByNumber', ['0x' + Math.max(0, head - finalizedDepth).toString(16), false]);
+  }
   return chain.rpc(method, params);
 };
 /** Public Base (mainnet.base.org), measured 2026-12-09: every `eth_getLogs` answered -32011 "request limit reached"; other reads answered. */
@@ -72,7 +79,7 @@ beforeEach(() => {
   usdc = baseAsset(catalog, 'USDC');
   chain.fundNative(owner, 10n ** 16n); chain.fund(usdc.address!, owner, 1_467_792n); chain.fund(usdc.address!, day, 28_303n); chain.fundNative(relayer, 10n ** 18n);
   chain.state.codeOverride.set(owner, DESIGNATOR);
-  fault = null; reads.length = 0;
+  fault = null; reads.length = 0; finalizedDepth = null;
 });
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
@@ -218,5 +225,68 @@ describe('BUILD-V2-002 worker cadence', () => {
     const now = T0, createdAt = new Date(T0 - 5 * 60_000);
     expect(reconcileDelayMs({ outcome: undefined, reason: 'TRANSFER_RELAY_SCAN_UNAVAILABLE', deliveries: 12, createdAt, now, random: () => 0.5 })).toBeLessThanOrEqual(TRANSIENT_RETRY_MS);
     expect(reconcileDelayMs({ outcome: undefined, reason: 'TRANSFER_TRANSACTION_NOT_OBSERVED', deliveries: 12, createdAt, now, random: () => 0.5 })).toBe(600_000);
+  });
+});
+
+describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-002 the duplicate check keeps its progress across observations', () => {
+  const logReads = () => reads.filter(r => r.method === 'eth_getLogs').length;
+  it('a window larger than one observation\'s budget completes over several observations instead of restarting from the prepared block', async () => {
+    fault = rangeCapped(ALCHEMY_FREE_BASE_LOG_RANGE); finalizedDepth = 50;
+    const s = service(), { id, hash } = await sent(s);
+    chain.mine(400 * ALCHEMY_FREE_BASE_LOG_RANGE + 100);
+    const first = await s.observe(id);
+    expect(first).toMatchObject({ verdict: 'PENDING', error: 'TRANSFER_RELAYED_EXECUTION_PENDING' });
+    const prepared = first.attempt!.preparedAtBlock, head = Number(BigInt(String(await chain.rpc('eth_blockNumber', []))));
+    // Kept only up to the finalized block, from the first block the call could execute.
+    // 400 requests, nine of them spent narrowing 5,000 → 10 blocks, then 391 answered 10-block windows.
+    expect(first.relayCleanScan).toEqual({ from: prepared, through: prepared + 391 * ALCHEMY_FREE_BASE_LOG_RANGE - 1 });
+    expect(first.relayCleanScan!.through).toBeLessThanOrEqual(head - 50);
+    reads.length = 0;
+    // The same capped provider: the next observation reads only the rest and reconciles (before this build it re-read the same window forever).
+    const done = await s.observe(id);
+    expect(done).toMatchObject({ verdict: 'RECONCILED', error: null, attempt: { transactionHash: hash, reconciled: true } });
+    expect(logReads()).toBeLessThan(40);
+  });
+  it('progress read before a provider refusal is kept; the refusal still leaves the check pending (never reconciled unread)', async () => {
+    finalizedDepth = 0;
+    let answered = 0;
+    fault = method => method === 'eth_getLogs' && ++answered > 3 ? Object.assign(new Error('PUBLIC_RPC_UNAVAILABLE'), { rpcErrorCode: -32011 }) : null;
+    const s = service(), { id } = await sent(s);
+    chain.mine(30_000);
+    const pending = await s.observe(id);
+    expect(pending).toMatchObject({ verdict: 'PENDING', error: 'TRANSFER_RELAY_SCAN_UNAVAILABLE', evidence: null });
+    expect(pending.relayCleanScan).toEqual({ from: pending.attempt!.preparedAtBlock, through: pending.attempt!.preparedAtBlock + 3 * 5_000 - 1 });
+    fault = null; reads.length = 0;
+    expect((await s.observe(id)).verdict).toBe('RECONCILED');
+    // Only the unread part was read again.
+    expect(reads.filter(r => r.method === 'eth_getLogs').reduce((n, r) => n + r.span!, 0)).toBeLessThanOrEqual(30_000 - 3 * 5_000 + 10);
+  });
+  it('duplicate detection stays effective: a relay landing after the kept prefix is still found and the run diverges', async () => {
+    fault = rangeCapped(ALCHEMY_FREE_BASE_LOG_RANGE); finalizedDepth = 50;
+    const s = service(), { id, transaction } = await sent(s);
+    chain.mine(400 * ALCHEMY_FREE_BASE_LOG_RANGE + 100);
+    expect((await s.observe(id)).verdict).toBe('PENDING');
+    chain.relay(transaction, { relayer }); chain.mine(2);
+    expect(await s.observe(id)).toMatchObject({ verdict: 'DIVERGENT', error: 'TRANSFER_RELAYED_DUPLICATE_EXECUTION', evidence: null });
+  });
+  it('nothing is kept without a finalized block from the provider (fail closed: the next scan reads everything again)', async () => {
+    fault = rangeCapped(ALCHEMY_FREE_BASE_LOG_RANGE); finalizedDepth = null;
+    const s = service(), { id } = await sent(s);
+    chain.mine(400 * ALCHEMY_FREE_BASE_LOG_RANGE + 100);
+    const pending = await s.observe(id);
+    expect(pending.verdict).toBe('PENDING');
+    expect(pending.relayCleanScan).toBeUndefined();
+  });
+  it('the shared scan reports its candidate-free prefix and resumes after it, never past a redemption log', async () => {
+    const P = { chainId: 8453, l1DataFee: true }, none = async () => false;
+    const call = { account: owner, tx: { to: usdc.address!, data: '0xa9059cbb', value: '0x0' } };
+    const start = Number(BigInt(String(await chain.rpc('eth_blockNumber', []))));
+    chain.mine(12_000);
+    const full = await relayedExecutions(provider, P, call, start, none, RELAY_DUPLICATE_SCAN_REQUESTS);
+    expect(full).toMatchObject({ complete: true, cleanThrough: start + 12_000 });
+    reads.length = 0;
+    const resumed = await relayedExecutions(provider, P, call, start, none, RELAY_DUPLICATE_SCAN_REQUESTS, { resumeFrom: start + 10_001 });
+    expect(resumed).toMatchObject({ complete: true, cleanThrough: start + 12_000 });
+    expect(reads.filter(r => r.method === 'eth_getLogs').reduce((n, r) => n + r.span!, 0)).toBe(2_000);
   });
 });

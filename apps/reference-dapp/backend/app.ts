@@ -33,6 +33,7 @@ import { orcaLiquidityResponse } from '../src/server/orca-liquidity-response.ts'
 
 import { createSavedWorkflowStore, EXECUTED_WORKFLOW_RUN, validWorkflowId } from '../src/server/saved-workflow-store.ts';
 import { validateSavedWorkflow, workflowOwner, WORKFLOW_OWNER_HEADER, type WorkflowOwner } from '../src/domain/saved-workflow.ts';
+import { releaseResolvedArchiveAttention } from '../src/admin/support/attention-release.ts';
 import { createOwnerHistory, savedWorkflowDeleted, type HistoryDisposition, type HistoryKind } from '@defi-workflow-engine/cloud-runtime';
 import { investigateNonceConflict, NONCE_CONFLICT_CODE, nonceConflictPacing, nonceConflictSubject, STABLE_ESCALATION_CODE,
   type NonceConflictPacing } from '../src/server/nonce-conflict.ts';
@@ -891,6 +892,10 @@ export function createBackend(options: BackendOptions) {
     await queries(item.tenantId).recordEvidence(target.runId, { ...stored, bundleHash: evidence.bundleHash, storeId: store.id,
       environment: evidence.environment, outcome: evidence.outcome });
     log.info('evidence.archived', { flow: target.flow, run_id: target.runId, evidence_sha256: stored.sha256, byte_length: stored.byteLength });
+    // BUILD-FLOFI-EXECUTION-RECONCILIATION-002: a flag that only stopped archive tasks set is released once the bundle is archived (audited, narrow).
+    // Advisory: a failed release never fails the archive; the historical repair (`release-attention`) applies the same predicate later.
+    try { if (await releaseResolvedArchiveAttention(db, item.tenantId, target.runId)) log.info('evidence.attention_released', { run_id: target.runId, basis: 'EVIDENCE_ARCHIVED_AFTER_ARCHIVE_STOP' }); }
+    catch { log.warn('evidence.attention_release_failed', { run_id: target.runId }); }
     await settle({ outcome: 'DONE' });
   };
 

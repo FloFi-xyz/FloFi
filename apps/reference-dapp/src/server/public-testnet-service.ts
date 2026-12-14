@@ -332,6 +332,17 @@ const allowanceData = (owner: string, p: SwapProfile) => callData('0xdd62ed3e', 
 const approveData = (amount: bigint, p: SwapProfile) => callData('0x095ea7b3', addrWord(p.router), word(amount));
 const swapData = (q: PublicQuote, owner: string) => callData('0x04e45aaf', addrWord(q.inputToken), addrWord(q.outputToken),
   word(BigInt(q.fee)), addrWord(owner), word(BigInt(q.amountIn)), word(BigInt(q.minimumOut)), word(0n));
+/**
+ * BUILD-FLOFI-EXECUTION-RECONCILIATION-002: the on-chain deadline a swap carries is its Review's expiry plus this execution margin. Production
+ * reverted three mainnet swaps (Arbitrum One, Base, Ethereum; two owners) with "Transaction too old": each was prepared inside its 60-second
+ * Review with at least SIGNING_MARGIN_MS left, and each landed 45–58 seconds after the deadline, because the deadline WAS the Review expiry and the
+ * wallet's confirmation and inclusion took longer than what was left. The Review still expires exactly as before (no request is prepared after
+ * it); only the transaction already handed to the wallet keeps a window to land. Price protection is the reviewed minimum output, which the
+ * router enforces whatever the deadline; the deadline stays bounded, so a forgotten signed swap still expires on chain.
+ */
+export const SWAP_ONCHAIN_DEADLINE_GRACE_SECONDS = 600;
+/** The on-chain deadline of a swap whose Review expires at `expiresAt` (ISO). Every swap transaction FloFi builds uses this one rule. */
+export const onchainSwapDeadline = (expiresAt: string) => Math.floor(Date.parse(expiresAt) / 1000) + SWAP_ONCHAIN_DEADLINE_GRACE_SECONDS;
 /** SwapRouter02 multicall(uint256,bytes[]) enforces the reviewed deadline on chain. */
 const deadlineSwapData = (q: PublicQuote, owner: string, deadline: number) => {
   if (![100, 500, 3000, 10000].includes(q.fee)) fail('QUOTE_INVALID');
@@ -592,19 +603,37 @@ function logRangeRefused(cause: unknown): boolean {
 /** Retries of an unanswered relay-scan read before the scan reports itself incomplete (see `relayedExecutions`). */
 export const RELAY_SCAN_READ_RETRIES = 1;
 export async function relayedExecutions(rpc: Rpc, P: { readonly chainId: number; readonly l1DataFee: boolean }, attempt: { readonly account: string; readonly tx: Pick<Tx, 'to' | 'data' | 'value'> }, fromBlock: number,
-  claimedElsewhere: (txHash: string) => Promise<boolean>, maxRequests = RELAY_SCAN_REQUESTS):
+  claimedElsewhere: (txHash: string) => Promise<boolean>, maxRequests = RELAY_SCAN_REQUESTS,
+  /**
+   * BUILD-FLOFI-EXECUTION-RECONCILIATION-002: `resumeFrom` — blocks fromBlock … resumeFrom − 1 were already read by an earlier scan of the same
+   * call and held no redemption log of this owner at all (`cleanThrough`, capped by the caller at a finalized block, so a reorg cannot add one).
+   * The scan reads only later blocks; `fromBlock` still bounds what a candidate must postdate.
+   */
+  scan: { readonly resumeFrom?: number } = {}):
   Promise<{ readonly verified: readonly string[]; readonly unclassified: readonly string[]; readonly waiting: boolean; readonly complete: boolean;
-    /** BUILD-V2-002: the provider did not answer a read the scan needs (never a verdict: the scan is incomplete). */ readonly unavailable?: true }> {
-  const incomplete = { verified: [], unclassified: [], waiting: false, complete: false, unavailable: true } as const;
+    /** BUILD-V2-002: the provider did not answer a read the scan needs (never a verdict: the scan is incomplete). */ readonly unavailable?: true;
+    /**
+     * BUILD-FLOFI-EXECUTION-RECONCILIATION-002: the last block of the contiguous prefix fromBlock … cleanThrough that was fully read and held no
+     * redemption log of this owner (resumed blocks included), also when a later read was refused: progress is kept instead of re-read from
+     * fromBlock on every observation. Absent when nothing new is known. Never a verdict by itself.
+     */
+    readonly cleanThrough?: number }> {
   // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: a refused scan read already leaves the scan incomplete (the attempt stays pending and is observed again),
   // so it gets one quick retry, never the paced transport's full backoff (31.5 s on the shared queue, measured as 35 s observations on Base).
   const scanRead: RpcContext = { retries: RELAY_SCAN_READ_RETRIES };
+  const start = Math.max(fromBlock, scan.resumeFrom !== undefined && Number.isSafeInteger(scan.resumeFrom) ? scan.resumeFrom : fromBlock);
+  let firstCandidate = Number.POSITIVE_INFINITY;
+  const clean = (readThrough: number) => {
+    const through = Math.min(readThrough, firstCandidate - 1);
+    return through >= fromBlock ? { cleanThrough: through } : {};
+  };
+  const incomplete = (readThrough: number) => ({ verified: [], unclassified: [], waiting: false, complete: false, unavailable: true as const, ...clean(readThrough) });
   let headValue: unknown;
-  try { headValue = await rpc('eth_blockNumber', [], scanRead); } catch (cause) { if (scanReadRefused(cause)) return incomplete; throw cause; }
+  try { headValue = await rpc('eth_blockNumber', [], scanRead); } catch (cause) { if (scanReadRefused(cause)) return incomplete(start - 1); throw cause; }
   const head = Number(quantity(headValue));
   if (!Number.isSafeInteger(head) || head < fromBlock) fail('RPC_RESPONSE_INVALID');
   const ownerTopic = '0x' + addrWord(attempt.account), candidates = new Set<string>();
-  let from = fromBlock, span = RELAY_SCAN_BLOCKS;
+  let from = start, span = RELAY_SCAN_BLOCKS;
   for (let request = 0; from <= head && request < maxRequests; request++) {
     const to = Math.min(head, from + span - 1);
     let logs: unknown;
@@ -614,15 +643,18 @@ export async function relayedExecutions(rpc: Rpc, P: { readonly chainId: number;
       if (!scanReadRefused(cause)) throw cause;
       // The same blocks again, narrower; a refusal no narrower window can avoid leaves the scan incomplete (the attempt stays pending).
       if (logRangeRefused(cause) && to > from && span > RELAY_SCAN_MIN_BLOCKS) { span = Math.max(RELAY_SCAN_MIN_BLOCKS, Math.floor(span / 2)); continue; }
-      return incomplete;
+      return incomplete(from - 1);
     }
-    from = to + 1;
     if (!Array.isArray(logs)) fail('RPC_RESPONSE_INVALID');
     for (const log of logs) {
       if (!isObject(log) || address(log.address) !== DELEGATION_MANAGER || !Array.isArray(log.topics) || log.topics[0] !== REDEEMED_TOPIC ||
           topicAddress(log.topics[1]) !== attempt.account) fail('RPC_RESPONSE_INVALID');
+      // Any log (even one a reorg marked removed) ends the clean prefix: only blocks with no log at all are skipped by a later scan.
+      const at = typeof log.blockNumber === 'string' ? Number(quantity(log.blockNumber)) : from;
+      firstCandidate = Math.min(firstCandidate, Number.isSafeInteger(at) && at >= from && at <= to ? at : from);
       if (log.removed !== true) candidates.add(hex(log.transactionHash));
     }
+    from = to + 1;
   }
   const verified: string[] = [], unclassified: string[] = [];
   let waiting = false;
@@ -649,7 +681,7 @@ export async function relayedExecutions(rpc: Rpc, P: { readonly chainId: number;
     }
     verified.push(txHash);
   }
-  return { verified, unclassified, waiting, complete: from > head };
+  return { verified, unclassified, waiting, complete: from > head, ...clean(from - 1) };
 }
 /**
  * BUILD-FLOFI-7702-TRANSFER-001: the executions a Delegation Manager `redeemDelegations(bytes[], bytes32[], bytes[])` input carries, decoded
@@ -1665,7 +1697,7 @@ async function readSwapOwner(q: PublicQuote, rpc: Rpc, ownerValue: string, expir
   if (pending < nonce) fail('OWNER_NONCE_STATE_INVALID');
   // The owner's whole input debit (a fee leg included) must be held and, for an ERC-20, allowed exactly.
   if (input < grossIn(q)) fail('INSUFFICIENT_INPUT');
-  const step: Step = allowed < grossIn(q) ? 'approval' : 'swap', deadline = Math.floor(Date.parse(expiresAt) / 1000);
+  const step: Step = allowed < grossIn(q) ? 'approval' : 'swap', deadline = onchainSwapDeadline(expiresAt);
   const main = mainCall(q, account, deadline, P, true);
   const data = step === 'approval' ? approveData(grossIn(q), P) : main.data;
   const to = step === 'approval' ? q.inputToken : main.to;
@@ -1721,7 +1753,7 @@ function ownerReviewChanged(before: SwapOwnerReview, after: SwapOwnerReview): bo
 async function swapNativeCoverage(q: PublicQuote, owner: string, rpc: Rpc, block: string) {
   const P = profileOf(q.chainId), amountIn = grossIn(q);
   const allowed = needsAllowance(q) ? BigInt(hex(await rpc('eth_call', [{ to: q.inputToken, data: allowanceData(owner, P) }, block]))) : amountIn;
-  const main = mainCall(q, owner, Math.floor(Date.parse(q.expiresAt) / 1000), P, false), approval = allowed < amountIn;
+  const main = mainCall(q, owner, onchainSwapDeadline(q.expiresAt), P, false), approval = allowed < amountIn;
   const coverage = await nativeCoverage(rpc, { owner, block, nativeSpend: BigInt(main.value), calls: approval
     ? [{ to: q.inputToken, data: approveData(amountIn, P), value: '0x0', estimate: true }, { ...main, estimate: false }] : [{ ...main, estimate: true }] });
   return { ...coverage, approval };
@@ -1952,7 +1984,7 @@ function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () 
       if (inputBefore < amountIn) fail('INSUFFICIENT_INPUT');
       const step: Step = allowanceBefore < amountIn ? 'approval' : 'swap';
       if (step === 'approval' && run.attempts.some(a => a.step === 'approval' && a.state === 'CONFIRMED')) fail('APPROVAL_INEFFECTIVE');
-      const main = mainCall(q, owner, Math.floor(Date.parse(q.expiresAt) / 1000), P, false);
+      const main = mainCall(q, owner, onchainSwapDeadline(q.expiresAt), P, false);
       const data = strict ? reviewedOwner!.transaction.data : step === 'approval' ? approveData(amountIn, P) : main.data;
       const to = step === 'approval' ? q.inputToken : main.to, value = step === 'approval' ? '0x0' : main.value;
       const baseTx = { chainId: P.chainHex, from: owner, to, data, value };

@@ -161,7 +161,8 @@ export function createSolanaSwapService(input: { adapter: SolanaSwapAdapter; rpc
     }); },
     async invalidate(id: string): Promise<JupiterRecord> { return locked(idCheck(id), async () => {
       const record = await load(id);
-      return record.authorization ? save({ ...record, authorization: null, error: `${X}_SEMANTIC_EDIT_REQUIRES_REVIEW` }) : record;
+      // BUILD-FLOFI-EXECUTION-RECONCILIATION-002: an edit after the run ended concerns the workflow's next Review, never this execution's outcome.
+      return record.authorization && record.verdict === 'PENDING' ? save({ ...record, authorization: null, error: `${X}_SEMANTIC_EDIT_REQUIRES_REVIEW` }) : record;
     }); },
     async begin(id: string, owner: string, workflow: SemanticWorkflow): Promise<JupiterBegin> { return locked(idCheck(id), async () => {
       if (!input.executionEnabled) throw new Error(runtime.realFunds ? `${X}_MAINNET_EXECUTION_NOT_ENABLED` : `${X}_EXECUTION_NOT_ENABLED`);

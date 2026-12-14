@@ -33,6 +33,9 @@
  *   studio-queue  [--limit 50]                                            reads pending Studio submissions for the selected tenant
  *   reconcile-history [--flow crosschain-universal | --all-flows] [--code A,B] [--limit 100] [--after-run ID | --run ID] [--apply --approval-ref REF --reason TEXT]
  *                                                                         dry run by default; --apply queues read-only re-observation (no transaction)
+ *   release-attention [--run ID] [--limit 100] [--apply --approval-ref REF]
+ *                                                                         dry run by default; --apply releases attention flags set only by stopped
+ *                                                                         evidence archives whose bundle is now archived (audited; nothing else changes)
  *
  * BUILD-FLOFI-RECONCILIATION-PRIVACY-UX-001 — privacy procedures (docs/deploy/ADMIN.md#privacy-and-retention). Nothing is deleted without an
  * approval reference; a wallet is read from standard input (`--wallet-stdin`), never from an argument.
@@ -105,10 +108,11 @@ async function main(): Promise<void> {
       await assertDedicatedPreviewDatabase(db);
     }
     await assertSchemaCompatible(db, SHIPPED_MIGRATIONS);
-    const readOnlyReconciliation = command === 'reconcile-history' && !values.apply;
+    // A dry run of a repair command reads one READ ONLY snapshot: it cannot write even by mistake.
+    const readOnlyReconciliation = (command === 'reconcile-history' || command === 'release-attention') && !values.apply;
     const run = (database: typeof db) => runAdminCommand(command as AdminCommand, values, database, tenantId,
       { env: process.env, adminKey, wallet: readWallet, now: () => new Date() });
-    if (command !== 'reconcile-history') await ensureTenant(db, tenantId);
+    if (command !== 'reconcile-history' && command !== 'release-attention') await ensureTenant(db, tenantId);
     const out = readOnlyReconciliation ? await readOnlySnapshot(db, run) : await run(db);
     process.stdout.write(JSON.stringify({ tenantId, ...out }, null, 2) + '\n');
   } finally { await db.close(); }

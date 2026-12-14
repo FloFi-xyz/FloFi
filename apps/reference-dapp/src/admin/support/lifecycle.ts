@@ -94,6 +94,7 @@ export type RunAttention = {
 const MINUTE = 60_000;
 export const NOT_SCHEDULED_AFTER_MS = 15 * MINUTE;
 /** `<FLOW>_SEMANTIC_EDIT_REQUIRES_REVIEW`, `<FLOW>_WALLET_CHANGED_REVIEW_REQUIRED`: set by a flow's `invalidate` when the owner edits the workflow. */
+/** The same pattern as the Dashboard's `WORKFLOW_REVIEW_CODE` (`domain/canonical-execution-status.ts`; kept here because admin modules run on plain Node). */
 export const OWNER_REVIEW_CODE = /^[A-Z][A-Z0-9_]*_(SEMANTIC_EDIT_REQUIRES_REVIEW|WALLET_CHANGED_REVIEW_REQUIRED)$/;
 const FINAL_OUTCOMES = new Set<ExecutionOutcome>(['COMPLETED', 'FAILED', 'NOT_EXECUTED', 'NOT_STARTED']);
 const CODE = /^[A-Z][A-Z0-9_]{2,80}/;
