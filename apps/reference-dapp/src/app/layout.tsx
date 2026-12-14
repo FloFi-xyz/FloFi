@@ -2,6 +2,7 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import { headers } from 'next/headers';
+import { SpeedInsights } from '@vercel/speed-insights/next';
 import { product } from '../config/product';
 import { FLOFI_PRODUCTION_ORIGIN } from '../platform/navigation';
 import { LocaleProvider } from '../i18n/locale';
@@ -39,5 +40,5 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
     <link rel="preload" href="/fonts/outfit-92684e4acde79ef0.woff2" as="font" type="font/woff2" crossOrigin="anonymous"/>
     <link rel="preload" href="/fonts/ibm-plex-mono-c36f509c0a8f9f85.woff2" as="font" type="font/woff2" crossOrigin="anonymous"/>
     <link rel="preload" href="/fonts/ibm-plex-mono-a76f53ca6612e7b3.woff2" as="font" type="font/woff2" crossOrigin="anonymous"/>
-  </head><body><LocaleProvider initialLanguage={language}>{children}{showCookieNotice && <CookieNotice/>}</LocaleProvider></body></html>;
+  </head><body><LocaleProvider initialLanguage={language}>{children}{showCookieNotice && <CookieNotice/>}</LocaleProvider><SpeedInsights/></body></html>;
 }
