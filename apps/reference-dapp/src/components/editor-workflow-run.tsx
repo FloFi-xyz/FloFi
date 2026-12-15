@@ -312,7 +312,7 @@ export type EditorWorkflowRunState = {
  * execution groups can build, which runs here as a workflow run of that one step only where the deployment's database accepts one-step runs
  * (the availability's `singleStep`); otherwise the card keeps its own flow, exactly as before.
  */
-export function useEditorWorkflowRun(input: { readonly workflow: { readonly workflowId: string; readonly revision: number }; readonly evmAccount: string | null;
+export function useEditorWorkflowRun(input: { readonly conversationId?: string | undefined; readonly workflow: { readonly workflowId: string; readonly revision: number }; readonly evmAccount: string | null;
   /** KAN-20: the connected Solana wallet on Solana mainnet (Phantom or Solflare), exactly as the wallet reports it; null or absent: none. */
   readonly solanaAccount?: string | null;
   readonly enabled: boolean; readonly single?: boolean }): EditorWorkflowRunState {
@@ -380,12 +380,12 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
   useEffect(() => { void editorWorkflowExecutionAvailability().then(r => setAvailability({ enabled: r.enabled, singleStep: r.enabled && r.singleStep === true, known: true, code: r.code ?? null }))
     .catch(() => setAvailability({ enabled: false, singleStep: false, known: true, code: 'EDITOR_EXECUTION_FAILED' })); }, [owner]);
   // A Review describes one workflow revision and one wallet: any edit or wallet change makes it stale (nothing was started).
-  const reviewKey = `${workflow.workflowId}:${workflow.revision}:${owner ?? ''}`;
+  const reviewKey = `${input.conversationId ?? ''}:${workflow.workflowId}:${workflow.revision}:${owner ?? ''}`;
   const reviewedFor = useRef<string | null>(null);
   const currentKey = useRef(reviewKey);
   currentKey.current = reviewKey;
   useEffect(() => {
-    if (reviewedFor.current !== null && reviewedFor.current !== reviewKey && !approvalId) { setReview(null); setPhase('idle'); setError(null); setUpdated([]); reviewedFor.current = null; }
+    if (reviewedFor.current !== null && reviewedFor.current !== reviewKey && !approvalId) { reviewRef.current = null; setReview(null); setPhase('idle'); setError(null); setUpdated([]); reviewedFor.current = null; }
     if (failedFor.current !== null && failedFor.current !== reviewKey && !approvalId) { setError(null); failedFor.current = null; }
   }, [reviewKey, approvalId]);
 
@@ -412,6 +412,7 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
   const authorizedRevision = useRef<number | null>(null);
   /** Clears what this tab shows (the stored runs are kept). */
   const resetView = () => {
+    pendingSend.current = null; reviewedFor.current = null;
     setApprovalId(null); setRun(null); runRef.current = null; setReview(null); reviewRef.current = null; reviewedWorkflow.current = null; setPhase('idle');
     setError(null); setUpdated([]); recovered.current = null; setUnrecorded(false); authorizedRevision.current = null;
     accepted.current = new Map(); acceptedRecipients.current = new Map(); acceptedCaps.current = new Map(); failedFor.current = null; record.current = null; refusedFor(null);
@@ -421,10 +422,12 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
   //   the action in flight, if any, has ended; then
   //   a run of THIS workflow started earlier (this tab, a reload of a saved workflow, another tab) is followed, read from the server. A run of
   //   ANOTHER workflow is not offered here: previous executions are in My Workflows, never mixed into the current workflow.
+  const shownConversation = useRef(input.conversationId);
   const shownWorkflow = useRef(workflow.workflowId);
   useEffect(() => {
-    if (shownWorkflow.current !== workflow.workflowId) {
-      if (actingNow) return; // applied when the action ends (`actingNow` is a dependency)
+    if (shownWorkflow.current !== workflow.workflowId || shownConversation.current !== input.conversationId) {
+      if (actingNow) return;
+      shownConversation.current = input.conversationId;
       shownWorkflow.current = workflow.workflowId;
       resetView();
       if (approvalId) return; // `approvalId` becomes null: the lookup runs on the next pass
@@ -436,14 +439,14 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
     // A refusal never forgets the run: the server answers "not found" also when this browser's wallet sign-in expired or another wallet is
     // signed in, so the pointer stays (and the same workflow is never authorized a second time) until the run loads or the owner forgets it.
     // A status answer for a workflow or run no longer shown is dropped.
-    let current = true;
+    // Setting approvalId rerenders immediately. The stored pointer, not the
+    // effect lifetime, identifies this outstanding read across that rerender.
     void workflowRunStatusHandoff(mine.approvalId).then(result => {
-      if (!current) return;
+      if (record.current !== mine || currentKey.current !== reviewKey || runRef.current) return;
       if (result.ok) adopt(result.value);
       else setError(FORGOTTEN.test(result.code) || result.code === PROOF_REQUIRED ? 'EDITOR_RUN_SIGN_IN_REQUIRED' : result.code);
     }).catch(() => undefined);
-    return () => { current = false; };
-  }, [followable, workflow.workflowId, approvalId, adopt, actingNow]);
+  }, [followable, workflow.workflowId, input.conversationId, approvalId, adopt, actingNow]);
   // Status poll while the run is open (the server observes the chain exactly as its worker does; nothing is resolved or sent by a poll).
   useEffect(() => {
     if (!approvalId || !run || !OPEN_RUN.includes(run.state)) return;
@@ -482,6 +485,7 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
   }
   /** Hands a prepared group to the owner's wallet and relays the answer; a batch is then followed until the wallet reports its transactions. */
   async function sendPrepared(id: string, index: number, p: Record<string, unknown>, feePayer: string) {
+    if (currentKey.current !== reviewKey) return;
     setPhase('wallet');
     if (p.kind === 'EVM_WALLET_BATCH') {
       const request = p.request as eip5792.SendCallsRequest;
@@ -489,12 +493,14 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
       // A batch the wallet already has (a reload, a lost answer) is read back by its id, never sent again.
       let batchId = await heldBatch(id, index, request.id ?? null);
       if (!batchId) {
+        if (currentKey.current !== reviewKey) return;
         // Kept the moment the wallet is asked to send (`onSending`, immediately before `wallet_sendCalls`): if its answer is lost (a timeout, a
         // reload, an unreadable answer) the wallet may hold the batch, so FloFi reads it back and never sends this group again. Never earlier:
         // a failed network switch or account check sent nothing and must not block the group for good. Only an answer that proves nothing was
         // sent clears it, and only the attempt this send wrote.
         const nonce = crypto.randomUUID();
         const handOver = () => {
+          if (currentKey.current !== reviewKey) throw new Error('REVIEW_REQUIRED');
           const before = storedRun(id);
           // Re-read the moment the wallet would be asked: `heldBatch` found no record for this group, so one now was written by another tab
           // (it handed the group to the wallet meanwhile). This tab never sends it too; the batch is read back from the wallet instead.
@@ -641,6 +647,7 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
       keepBatchHandout(id, index, r.value.handout);
       prepared = r.value;
     }
+    if (currentKey.current !== reviewKey) return;
     const kind = (prepared.prepared as { kind?: string } | null)?.kind;
     // KAN-20: a Solana sign-all group is handed to the wallet only as a Solana Batch Payment's ONE transaction whose legs are exactly what the owner
     // accepted (anything else of this kind never was, and still is not: fails closed).
@@ -741,7 +748,7 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
   }
 
   const authorize = () => guard(async () => {
-    if (!review || !owner) throw new Error('REVIEW_REQUIRED');
+    if (!review || !owner || reviewedFor.current !== reviewKey || currentKey.current !== reviewKey) throw new Error('REVIEW_REQUIRED');
     if (review.validUntil && Date.parse(review.validUntil) <= Date.now()) throw new Error('REVIEW_EXPIRED');
     setPhase('authorizing');
     const profile = await profileFor([...new Set(review.groups.map(g => g.chain))]);
@@ -752,7 +759,9 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
         : review.groups[0]?.batches?.length && review.groups[0].fee?.sponsorship === 'REQUIRED' ? 'BATCH_SPONSORSHIP_REQUIRED' : 'NATIVE_WALLET_GAS',
       // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the Review showed the FloFi fee as charged in the first group's batch (only then may it carry it).
       ...review.groups[0]?.platformFee ? { firstGroupPlatformFee: 'CHARGED' as const } : {} };
+    if (currentKey.current !== reviewKey) throw new Error('REVIEW_REQUIRED');
     let result = await authorizeEditorWorkflow(reviewedWorkflow.current, profile, binding);
+    if (!result.ok && currentKey.current !== reviewKey) return;
     if (!result.ok && result.code === PROOF_REQUIRED) {
       // One-time sign-in of this wallet in this browser (EIP-4361 message, or KAN-20 Sign-In With Solana; it authorizes no transaction), then the
       // same Authorize continues.
@@ -762,6 +771,7 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
       // KAN-20: the Solana wallet that signed in must be exactly the reviewed one (base58 is compared exactly); another one runs nothing.
       if (namespace === 'solana' && proven.account !== review.owner) throw new Error('SOLANA_WALLET_SESSION_REQUIRED');
       setPhase('authorizing');
+      if (currentKey.current !== reviewKey) throw new Error('REVIEW_REQUIRED');
       result = await authorizeEditorWorkflow(reviewedWorkflow.current, profile, binding);
     }
     if (!result.ok) throw new Error(result.code);
@@ -772,6 +782,7 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
       at: new Date().toISOString() };
     putStored(record.current);
     adopt(proposal);
+    if (currentKey.current !== reviewKey) { setPhase('running'); return; }
     // The wallet is asked for exactly what the owner reviewed, or the owner sees what changed first (a signed minimum below the reviewed one).
     accepted.current = new Map(review.steps.flatMap(step => step.minimum ? [[step.index, step.minimum] as const] : []));
     acceptedRecipients.current = new Map(review.steps.flatMap(step => step.recipient ? [[step.index, step.recipient] as const] : []));
@@ -804,6 +815,7 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
     // "Not found" is also the answer when this browser's wallet sign-in expired: the connected wallet signs FloFi's sign-in message once (no
     // transaction) and the status is read again. Still not found: another wallet started it (the run is kept; the owner may forget it here).
     if (!r.ok && (FORGOTTEN.test(r.code) || r.code === PROOF_REQUIRED)) {
+      if (currentKey.current !== reviewKey) return;
       setPhase('proving');
       const proven = await proveOwner();
       // A declined (or busy) sign-in says nothing about what the wallet sent: never the "nothing was sent" of a declined wallet request.
@@ -879,17 +891,20 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
   useEffect(() => {
     if (run && !OPEN_RUN.includes(run.state) && authorizedRevision.current !== null && workflow.revision !== authorizedRevision.current) dismiss();
   }, [workflow.revision, run?.state]); // only a Canvas edit after a finished run closes it
-  const grouped = Boolean(review && review.mode !== 'STEP_BY_STEP' && !review.refusal);
-  const ownRun = Boolean(approvalId);
+  const switching = shownWorkflow.current !== workflow.workflowId || shownConversation.current !== input.conversationId;
+  const staleReview = !approvalId && reviewedFor.current !== reviewKey;
+  const grouped = !switching && !staleReview && Boolean(review && review.mode !== 'STEP_BY_STEP' && !review.refusal);
+  const ownRun = !switching && Boolean(approvalId);
   const authorizedFor = ownRun && run && authorizedRevision.current !== null ? { workflowId: shownWorkflow.current, revision: authorizedRevision.current } : null;
-  return { available: Boolean(approvalId) || available && enabled, phase, review, error, run, authorizedFor, updated, started: ownRun, grouped, unrecorded, refusedGroup, resume, signing, endAndReview,
+  return { available: !switching && (ownRun || available && enabled), phase: switching ? 'idle' : phase,
+    review: switching || staleReview ? null : review, error: switching ? null : error, run: switching ? null : run, authorizedFor, updated: switching ? [] : updated, started: ownRun, grouped, unrecorded, refusedGroup, resume, signing, endAndReview,
     availability: { known: availability.known === true, code: availability.enabled ? null : availability.code ?? null }, held: !followable,
     canReview: available && enabled && runnable && !approvalId,
-    visible: Boolean(approvalId) || available && enabled,
+    visible: !switching && (ownRun || available && enabled),
     ...namespace === 'solana' ? { namespace } : {},
     stepByStep: !ownRun && (!runnable || (review ? reviewOffersStepByStep(review)
       : error !== null && !TRANSIENT_REVIEW_FAILURE.has(error))),
-    unloaded: Boolean(approvalId && !run),
+    unloaded: ownRun && !run,
     startReview: runReview, authorize, confirmUpdate, authorizeDue, checkWallet, end, dismiss };
 }
 

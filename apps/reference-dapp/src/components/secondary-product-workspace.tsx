@@ -4,6 +4,8 @@ import { WalletAddress } from './wallet-address';
 import { useLocale } from '../i18n/locale';
 import { BITCOIN_MARK } from '../domain/network-registry';
 
+import { WALLET_RESTORE_TIMEOUT_MS } from '../state/wallet-restore';
+import { useAccountWalletLifecycle } from '../state/account-wallet-provisioner';
 import { useProductBootstrap } from '../state/product-bootstrap';
 import { useCallback, useSyncExternalStore, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { SecondaryWorkspace } from '../domain/secondary-workspaces';
@@ -32,6 +34,7 @@ import { floFiWalletProviderKey, isFloFiWalletChoice } from '../wallet/flofi-wal
 import { StatusTag } from './dashboard/dashboard-status';
 import { assistantConnections, type AssistantConnections } from '../app/connections-action';
 import { ASSISTANT_PROVIDERS, ASSISTANT_SETUP, FLOFI_MCP_ENDPOINT, type AssistantProvider } from '../domain/assistant-connections';
+import { usesFloFiWallet } from '../wallet/flofi-wallet-channel';
 import { useFloFiPrivy } from '../accounts/privy-context';
 import { refreshCredentialsAccount } from '../state/destination-wallets';
 import { ecosystemOfAddress, SAVED_RECIPIENT_ECOSYSTEM_NAME, SAVED_RECIPIENT_LIMITS, type SavedRecipientEcosystem, type SavedRecipientStatus,
@@ -146,12 +149,26 @@ function WalletCredentialCard({ entry, busy, accountView, onConnect, onDisconnec
     if (entry.saved) removeSavedCredential(entry.saved.id);
     onStatus(`${entry.label} removed from FloFi. Your wallet and its funds are unchanged.`);
   }
-  const status = walletStatus(entry);
+  const provider = useFloFiPrivy();
+  const lifecycle = useAccountWalletLifecycle();
+  const unavailable = entry.designation === 'privy' && entry.active && usesFloFiWallet(entry.address) &&
+    !(provider?.authenticated && provider.canSign(entry.ecosystem, entry.address));
+  const pending = entry.designation === 'privy' && lifecycle.status !== 'failed' && provider && (!provider.ready ||
+    provider.authenticated && (unavailable || !entry.active && (lifecycle.status === 'initializing' || !floFiWalletProviderKey(entry.ecosystem, entry.address))));
+  const [expired, setExpired] = useState(false);
+  useEffect(() => {
+    setExpired(false);
+    if (!pending) return;
+    const timer = setTimeout(() => setExpired(true), WALLET_RESTORE_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [pending, entry.address, provider?.userId]);
+  const waiting = pending && !expired;
+  const status = waiting ? 'Restoring wallet…' : unavailable ? 'Not connected' : walletStatus(entry);
   const icon = (entry.network && networkIcons[entry.network]) ?? ecosystemIcons[entry.ecosystem];
   // Board 13: "MetaMask wallet · EVM · in use on Base". The name stays the wallet's own identity (HOTFIX-WALLET-SELECTOR), never its provider.
   const facts = [/wallet$/i.test(entry.providerName) ? entry.providerName : tr('{0} wallet', entry.providerName), entry.ecosystem === 'evm' ? 'EVM' : ECOSYSTEM_LABEL[entry.ecosystem],
     ...account || entry.designation !== 'external' ? [tr(DESIGNATION[entry.designation])] : [],
-    ...entry.active || entry.saved ? [tr(entry.active ? 'in use on {0}' : 'last used on {0}', tr(credentialNetworkLabel(entry.network)))] : []];
+    ...!waiting && !unavailable && (entry.active || entry.saved) ? [tr(entry.active ? 'in use on {0}' : 'last used on {0}', tr(credentialNetworkLabel(entry.network)))] : []];
   const menu: MenuItem[] = [
     { key: 'copy', label: tr('Copy address'), ariaLabel: tr('Copy {0} address', entry.label), onSelect: () => void copyAddress() },
     ...entry.saved || account ? [{ key: 'rename', label: tr('Rename'), ariaLabel: tr('Rename {0}', entry.label), onSelect: () => { setDraft(entry.label); setRenameError(''); setMode('rename'); } }] : [],
@@ -165,7 +182,7 @@ function WalletCredentialCard({ entry, busy, accountView, onConnect, onDisconnec
     ...deviceOnly ? [{ key: 'device', label: tr('Remove from this device'), ariaLabel: tr('Remove {0} from this device', entry.label),
       onSelect: () => { removeSavedCredential(entry.saved!.id); onStatus('Removed from this device. The wallet stays in your FloFi account.'); } }] : [],
   ];
-  return <article className="ux-wallet-row" aria-label={`${entry.label}, ${ECOSYSTEM_LABEL[entry.ecosystem]}`} data-active={entry.active ? 'true' : 'false'}
+  return <article className="ux-wallet-row" aria-label={`${entry.label}, ${ECOSYSTEM_LABEL[entry.ecosystem]}`} data-active={entry.active && !waiting && !unavailable ? 'true' : 'false'}
     {...account ? { 'data-origin': account.origin } : {}} data-designation={entry.designation}>
     <div className="ux-row">
       <span className="ux-row-icon workspace-network-icon"><img src={icon} width="28" height="28" alt=""/></span>
@@ -178,7 +195,7 @@ function WalletCredentialCard({ entry, busy, accountView, onConnect, onDisconnec
         {entry.designation === 'legacy' && <p className="ux-row-meta workspace-wallet-signing" data-managed-signing="legacy">{tr(accountMessage('LEGACY_WALLET_EXPORT_ONLY'))}</p>}
       </div>
       <div className="ux-row-actions">
-        <span data-tone={entry.active ? 'soon' : 'neutral'} className={`ux-tag workspace-wallet-status${entry.active ? ' workspace-wallet-status-active' : ''}`}>{tr(status)}</span>
+        <span data-tone={entry.active && !waiting && !unavailable ? 'soon' : 'neutral'} className={`ux-tag workspace-wallet-status${entry.active && !waiting && !unavailable ? ' workspace-wallet-status-active' : ''}`}>{tr(status)}</span>
         {!entry.saved && !account && entry.active && <button type="button" className="ux-button" aria-label={tr('Save {0}', entry.label)} onClick={() => onSave(entry.active!)}>{tr("Save")}</button>}
         {!entry.active && (entry.saved || account && !isLegacyWallet(account)) && <button type="button" className="ux-button" aria-label={tr('Connect {0}', entry.label)} disabled={busy} onClick={() => onConnect(entry)}>{tr("Connect")}</button>}
         <MoreMenu label={tr('More actions for {0}', entry.label)} items={menu}/>

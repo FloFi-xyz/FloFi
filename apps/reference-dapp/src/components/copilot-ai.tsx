@@ -337,6 +337,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   const clear = useCallback(() => {
     restored.current = null; reopened.current = false;
     generation.current += 1;
+    stopper.current?.abort(); stopper.current = null; setBusy(false); setStreamed(null); setStoppable(false);
     conversation.current = emptyConversation(); committing.current = null; watched.current = null; appliedWorkflow.current = null;
     conversationKey.current = null; fetched.current = { owner: null, price: null, positions: null };
     positionFacts.current = null; positionEpoch.current += 1;
@@ -567,7 +568,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       measure(finished.reply, finished.next, kind || null);
       // The step of the execution journey the user asked for in their own words: the chat starts FloFi's own journey (never the model).
       return show(await settle(finished.lifecycle ? { ...finished.reply, journey: finished.lifecycle } : finished.reply));
-    } finally { setBusy(false); setStreamed(null); setStoppable(false); stopper.current = null; }
+    } finally { if (!ended()) { setBusy(false); setStreamed(null); setStoppable(false); stopper.current = null; } }
   }, [contextNow, recipientsNow, environmentNow, show, settle, loadVerified, loadPositions]);
   /** The Copilot's reply, or null when it is not enabled on this server (the caller shows its exact-grammar guidance). */
   const respond = useCallback(async (written: string, language?: 'EN' | 'PT'): Promise<CopilotReply | null> => {

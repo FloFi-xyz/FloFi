@@ -188,3 +188,25 @@ export function privyExportErrorCode(cause: unknown): string {
   if (code === 'PRIVY_USER_CANCELLED' || code === 'PRIVY_SESSION_REQUIRED' || code === 'FLOFI_WALLET_ACCOUNT_MISMATCH') return code;
   return 'PRIVY_WALLET_EXPORT_FAILED';
 }
+
+/** One SDK invocation, including a dismissal where the SDK's promise stays pending.
+ * An initial closed state or a FloFi wrapper close does not end a provider session. */
+export function createExportSession() {
+  let session: { opened: boolean; dismiss(): void } | null = null;
+  return {
+    active: () => session !== null,
+    observe(open: boolean) {
+      if (!session) return;
+      if (open) session.opened = true;
+      else if (session.opened) session.dismiss();
+    },
+    async run(start: () => Promise<void>) {
+      if (session) throw new Error('PRIVY_EXPORT_IN_PROGRESS');
+      const closed = new Promise<void>((_, reject) => {
+        session = { opened: false, dismiss: () => reject(new Error('User exited the modal')) };
+      });
+      try { await Promise.race([start(), closed]); }
+      finally { session = null; }
+    },
+  };
+}

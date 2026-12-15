@@ -11,7 +11,7 @@ import { dirname, join } from 'node:path';
 import { ARBITRUM_ONE, ETHEREUM_MAINNET, ROBINHOOD_CHAIN_MAINNET } from '@defi-workflow-engine/action-registry';
 import { embeddedWallets, floFiPrivyConfig, PRIVY_EVM_CHAINS, privyErrorCode, privyOwnSolanaWallets, signerDocument } from './privy-client';
 import { signerPolicy } from './signer-pages';
-import { floFiPrivyWalletIssue, privyCanSign, privyExportErrorCode, type FloFiPrivy, type PrivySigningReadiness } from './privy-context';
+import { createExportSession, floFiPrivyWalletIssue, privyCanSign, privyExportErrorCode, type FloFiPrivy, type PrivySigningReadiness } from './privy-context';
 import { PRIVY_CONNECT_SOURCES } from './privy-hosts';
 
 describe('FloFi’s Privy configuration', () => {
@@ -204,4 +204,18 @@ describe('Where Privy may mount', () => {
     expect(signerDocument('/app', null)).toEqual({ mount: false, reload: false });
     expect(signerDocument('/', '/app')).toEqual({ mount: false, reload: false });
   });
+});
+
+it('waits for provider dismissal even if the SDK callback is missing and accepts sequential exports', async () => {
+  const session = createExportSession();
+  const first = session.run(() => new Promise<void>(() => undefined));
+  session.observe(false);
+  await expect(session.run(async () => undefined)).rejects.toThrow('PRIVY_EXPORT_IN_PROGRESS');
+  session.observe(true);
+  expect(session.active()).toBe(true);
+  session.observe(false);
+  await expect(first).rejects.toThrow('User exited the modal');
+  await expect(session.run(async () => { throw new Error('provider failed'); })).rejects.toThrow('provider failed');
+  await session.run(async () => undefined);
+  expect(session.active()).toBe(false);
 });

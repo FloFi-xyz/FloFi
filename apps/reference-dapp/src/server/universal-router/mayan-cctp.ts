@@ -2,12 +2,14 @@
 /** Solana FAST_MCTP direct instructions and Base USDC receipts. These checks do not authorize a
  * route. In particular a quote, a provider status or an unverified message is never a burn proof.
  * Layouts: Mayan swap-sdk fastMctp, Base FastMCTP.sol, Circle MessageTransmitterV2 and BaseTokenMessenger. */
+import { UNIVERSAL_ROUTER_DEPLOYMENT } from '@defi-workflow-engine/action-registry';
 import { createHash } from 'node:crypto';
 import { isStrictSolanaSigner, base58Encode, associatedTokenAddress, findProgramAddress, compileMessageV0, serializeMessageV0, fromBase64, parseMessageV0, parseTransaction, publicKeyBytes,
   serializeSignedTransaction, supplyTopic, toBase64, verifyEd25519, SOLANA_ASSOCIATED_TOKEN_PROGRAM_ID as ATA } from '@defi-workflow-engine/reference-compiler';
 import { solanaCredit, solanaFinalizedTransaction } from './solana-chain.ts';
 import type { Rpc } from '../public-testnet-service.ts';
-import { evmCanonicalReceipt, hex, isObject, quantity } from './evm-chain.ts';
+import type { UniversalHttp } from './http.ts';
+import { evmCanonicalReceipt, evmCodeSha256, sha256Hex, hex, isObject, quantity } from './evm-chain.ts';
 
 const PROGRAM = 'Gx9rivpS3YR8pBFwMuP6omYqVxunpLvLkNn7ubNyuZZ5';
 const CORE = 'CCTPV2Sm4AdWt5296sk4P66VBZ7bEhcARwFaaS9YPbeC';
@@ -121,7 +123,7 @@ const REFUND = supplyTopic('OrderRefunded(uint32,bytes32,uint256)');
 
 /** Require Circle receipt, mint and net USDC credit in the same finalized canonical Base tx.
  * Payload 1 is redeem-only. A refund requires payload 3 and the matching Mayan OrderRefunded. */
-export async function verifyMayanBaseSettlement(rpc: Rpc, burn: Burn, hash: string) {
+export async function verifyMayanBaseSettlement(rpc: Rpc, burn: Burn, hash: string, redemption?: { blockHash: string; blockNumber: string }) {
   requireProof(/^0x[0-9a-f]{64}$/.test(hash) && /^0x[0-9a-f]{64}$/.test(burn.nonce) && BigInt(burn.nonce) !== 0n &&
     /^0x[0-9a-f]{40}$/.test(burn.recipient) && ![MAYAN, USDC, TRANSMITTER, MESSENGER].includes(burn.recipient) &&
     BigInt(burn.recipient) !== 0n && burn.amount > 0n && burn.amount < (1n << 64n) && burn.minimum > 0n && burn.minimum <= burn.amount && burn.maxFee >= 0n && burn.maxFee < burn.amount &&
@@ -131,6 +133,7 @@ export async function verifyMayanBaseSettlement(rpc: Rpc, burn: Burn, hash: stri
   const receipt = await evmCanonicalReceipt(rpc, hash);
   requireProof(isObject(final) && receipt && quantity(receipt.status) === 1n && quantity(receipt.blockNumber) <= quantity(final.number) &&
     hex(receipt.to) === MAYAN && Array.isArray(receipt.logs), 'MAYAN_DESTINATION_NOT_FINAL');
+  if (redemption) requireProof(hex(receipt.blockHash) === redemption.blockHash && hex(receipt.blockNumber) === redemption.blockNumber);
   const logs = receipt.logs.map((log: unknown) => {
     requireProof(isObject(log) && log.removed !== true && hex(log.transactionHash) === hash &&
       hex(log.blockHash) === hex(receipt.blockHash) && quantity(log.blockNumber) === quantity(receipt.blockNumber) && Array.isArray(log.topics));
@@ -174,4 +177,125 @@ export function mayanDirectFloor(input: bigint, circleMaxFee: bigint, redeemFee:
   requireProof(input > 0n && circleMaxFee >= 0n && redeemFee >= 0n && circleMaxFee + redeemFee < input);
   const net = input - circleMaxFee - redeemFee;
   return net - net / 100n;
+}
+
+// Observed finalized loader state at Solana slot 481595581 and Base block 0x433c50c.
+// A matching deployment fingerprint establishes identity only, not verified source semantics.
+const PROGRAMS = [
+  [PROGRAM, 'CvTDZ4Wq6znJKM6Rp3ceXCT9mWjSL9WZsAu5vy5FY2u1', 462537060, 'CdzQ3EsNGEzu5K9w1RG9m1rPW6gbckV823VWDJ9ghkdr', 'd6cc5c1a5252d06c92919661bc6f139a090b9191be3523ffb45ffe48f1dfa7ea'],
+  [CORE, '2w2zCf9f5iyr7qcuWQH4DFNNahBZHgYkL4UVU3p5T1iS', 343321624, '9SxKDZRge2ianVfwP1MxzwREMHCn28gdGbrvhTNRGWRq', 'abbe67181ec4edcad11f4a0773d8bf658b2e599d6f1365ebfee1ab0f85fe9bb4'],
+  [CCTP_MESSENGER_PROGRAM, '9ZEnLvCp3weopBnSaoSSjn7hoVk6zMXMpfH3LjNzBFFF', 343322709, 'HaxwvTGZFT7K8yvQKaUNZxyD593jr4gXCppu4uqQhyXK', 'ccdac46adb68c570556bd15f7caddc52dd16fb96e0bbc8f5a46129555adbeeb2'],
+] as const;
+const ERC1967 = '0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';
+const USDC_SLOT = '0x7050c9e0f4ca769c69bd3a8ef740bc37934f8e2c036e5a723fd8ee048ed3f8c3';
+const CIRCLE_PROXY = '501b4a60e24ea82032b7442d75995dee3bdbfc17b25caffc3c955eadc8c2a418';
+const PROXIES = [
+  [TRANSMITTER, CIRCLE_PROXY, ERC1967, '0x7db629f6acc20be49a0a7565c21cc178e9ac21e3', '5814f08b2cfc739969f545b292e0bac835b38011d5efbd936f921bde393d8fca'],
+  [MESSENGER, CIRCLE_PROXY, ERC1967, '0x555e272506c06e7e559d57418563742afe363ec8', '81ca2a58e76495642226a9ba09391e5c4c6f8edf618f205dff274d1313144ffa'],
+  [USDC, '98d785fcb1bf847f287adc2310759fd94cc13e754b974bc72131382e8266f607', USDC_SLOT, '0x2ce6311ddae708829bc0784c967b7d77d19fd779', 'dcb3b7ca28662970d0a7cdad420e529fb837d7bf8a246b1a680c20e153db79e8'],
+] as const;
+type SourceRpc = Parameters<typeof solanaFinalizedTransaction>[0];
+
+export async function assertMayanDeployments(source: SourceRpc, base: Rpc, at: string, minContextSlot: number) {
+  const code = 'UNIVERSAL_UNEXPECTED_CONTRACT';
+  requireProof(quantity(await base('eth_chainId', [])) === 8453n && /^0x[0-9a-f]+$/.test(at), code);
+  requireProof(await evmCodeSha256(base, MAYAN, at) === '43019214a5354de484670e78f104b37407fdc5c17a055bb526968cab38c1d7dc', code);
+  await Promise.all(PROXIES.map(async ([proxy, hash, slot, implementation, digest]) => {
+    requireProof(await evmCodeSha256(base, proxy, at) === hash &&
+      hex(await base('eth_getStorageAt', [proxy, slot, at])) === address(implementation) &&
+      await evmCodeSha256(base, implementation, at) === digest, code);
+  }));
+  requireProof(Number.isSafeInteger(minContextSlot) && PROGRAMS.every(([, , deployed]) => minContextSlot > deployed) &&
+    await source('getGenesisHash', []) === UNIVERSAL_ROUTER_DEPLOYMENT.solana.genesisHash, code);
+  // Each program and its ProgramData must fit in the bounded Solana RPC response.
+  const accounts = (await Promise.all(PROGRAMS.map(async ([id, data], index) => {
+    const keys = index === PROGRAMS.length - 1 ? [id, data, MINT] : [id, data];
+    const result = await source('getMultipleAccounts', [keys, { encoding: 'base64', commitment: 'finalized', minContextSlot }]);
+    requireProof(isObject(result) && isObject(result.context) && Number.isSafeInteger(result.context.slot) &&
+      Number(result.context.slot) >= minContextSlot && Array.isArray(result.value) && result.value.length === keys.length, code);
+    return result.value;
+  }))).flat();
+  const read = (index: number, executable: boolean, owner = 'BPFLoaderUpgradeab1e11111111111111111111111') => {
+    const a: unknown = accounts[index];
+    requireProof(isObject(a) && a.owner === owner && a.executable === executable && Array.isArray(a.data) && a.data[1] === 'base64', code);
+    return Buffer.from(fromBase64(a.data[0], 16_000_000));
+  };
+  PROGRAMS.forEach(([, account, slot, authority, hash], i) => {
+    const p = read(2 * i, true), d = read(2 * i + 1, false);
+    requireProof(p.length === 36 && p.readUInt32LE() === 2 && base58Encode(p.subarray(4)) === account &&
+      d.length > 45 && d.readUInt32LE() === 3 && d.readBigUInt64LE(4) === BigInt(slot) && d[12] === 1 &&
+      base58Encode(d.subarray(13, 45)) === authority && sha256Hex(d.subarray(45)) === hash, code);
+  });
+  const mint = read(6, false, SPL);
+  requireProof(mint.length === 82 && mint[44] === 6 && mint[45] === 1, code);
+}
+
+/** Match a single Circle V2 response to the finalized source lookup, not to a provider-supplied nonce.
+ * Standard finality only. Circle's executed fee and expiration are zero for this restricted path. */
+export function mayanDirectAttestation(raw: unknown, signature: string, intent: DirectIntent) {
+  requireProof(isObject(raw) && raw.sourceTxHash === signature && Array.isArray(raw.messages) && raw.messages.length === 1);
+  const m: unknown = raw.messages[0];
+  requireProof(isObject(m) && m.cctpVersion === 2);
+  if (m.status === 'pending_confirmations') return null;
+  requireProof(m.status === 'complete' && typeof m.message === 'string' && typeof m.attestation === 'string' &&
+    /^0x(?:[a-f0-9]{130})+$/.test(m.attestation) && typeof m.eventNonce === 'string' && /^0x[0-9a-f]{64}$/.test(m.eventNonce) && BigInt(m.eventNonce) > 0n);
+  const key = Buffer.alloc(2);
+  key.writeUInt16LE(intent.randomKey);
+  const messageSender = findProgramAddress([Buffer.from('LEDGER_BRIDGE'), publicKeyBytes(intent.owner), key], PROGRAM);
+  const hook = '0x01' + address(intent.recipient).slice(2) + '00'.repeat(8) + word(intent.redeemFee).slice(-16) + '00'.repeat(65);
+  const body = '00000001' + bytes(MINT) + address(MAYAN).slice(2) + word(intent.amount) + bytes(messageSender) + word(intent.maxFee) +
+    word(0n) + word(0n) + hook.slice(2);
+  const header = '0x000000010000000500000006' + m.eventNonce.slice(2) + bytes(CCTP_MESSENGER_PROGRAM) +
+    address(MESSENGER).slice(2) + address(MAYAN).slice(2) + '000007d0000007d0';
+  requireProof(m.message === header + body, 'MAYAN_MESSAGE_MISMATCH');
+  const burn = { nonce: m.eventNonce, messageSender, amount: intent.amount, recipient: intent.recipient, minimum: intent.minimum, maxFee: intent.maxFee, hook };
+  return { burn, body, message: m.message, attestation: m.attestation };
+}
+
+/** Read-only reconciliation. Only the pinned Base redemption accepting the exact Iris attestation
+ * proves signature validity. A pending attestation or missing receipt cannot establish a refund. */
+export async function verifyMayanDirectDelivery(source: SourceRpc, base: Rpc, circle: Pick<UniversalHttp, 'get'>,
+  review: SigningReview, partial: string, signed: string, hash: string) {
+  let inner: unknown;
+  const debit = await verifyMayanSourceDebit(async (method, args) => {
+    const tx = await source(method, args);
+    if (isObject(tx) && isObject(tx.meta)) inner = tx.meta.innerInstructions;
+    return tx;
+  }, review, partial, signed);
+  if (!debit) return { kind: 'SOURCE_PENDING' as const };
+  const raw = await circle.get('https://iris-api.circle.com/v2/messages/5?transactionHash=' + debit.signature);
+  const proof = mayanDirectAttestation(raw, debit.signature, review);
+  if (!proof) return { kind: 'ATTESTATION_PENDING' as const };
+  const { burn, body, message, attestation } = proof;
+  const reverse = mayanDirectAttestation(await circle.get('https://iris-api.circle.com/v2/messages/5?nonce=' + burn.nonce), debit.signature, review);
+  requireProof(reverse?.message === message && reverse.attestation === attestation, 'MAYAN_MESSAGE_MISMATCH');
+  const keys = parseMessageV0(fromBase64(review.message)).staticKeys;
+  requireProof(Array.isArray(inner));
+  const groups = inner.filter(g => isObject(g) && g.index === 3);
+  requireProof(groups.length === 1 && Array.isArray(groups[0].instructions));
+  const instructions: unknown[] = groups[0].instructions;
+  const vault = associatedTokenAddress(burn.messageSender, MINT, SPL, ATA);
+  const spl = Buffer.alloc(9);
+  spl[0] = 8; spl.writeBigUInt64LE(review.amount, 1);
+  const send = Buffer.concat([anchor('send_message'), Buffer.from('06000000' + address(MESSENGER).slice(2) +
+    address(MAYAN).slice(2) + 'd007000056010000' + body, 'hex')]);
+  const matches = (id: string, data: Buffer, accounts: Record<number, string>) => instructions.filter(i => {
+    if (!isObject(i) || i.programIdIndex !== keys.indexOf(id) || i.data !== base58Encode(data) || !Array.isArray(i.accounts)) return false;
+    const indexes = i.accounts;
+    return Object.entries(accounts).every(([n, key]) => indexes[Number(n)] === keys.indexOf(key));
+  }).length === 1;
+  requireProof(matches(SPL, spl, { 0: vault, 1: MINT, 2: burn.messageSender }) &&
+    matches(CORE, send, { 3: review.messageAccount, 4: CCTP_MESSENGER_PROGRAM }), 'MAYAN_BURN_MISMATCH');
+  requireProof(/^0x[0-9a-f]{64}$/.test(hash));
+  const tx = await base('eth_getTransactionByHash', [hash]);
+  if (!tx || isObject(tx) && tx.blockNumber === null) return { kind: 'DESTINATION_PENDING' as const };
+  const encode = (data: string) => word(BigInt(data.length / 2 - 1)) + data.slice(2).padEnd(Math.ceil((data.length - 2) / 64) * 64, '0');
+  const first = encode(message);
+  requireProof(isObject(tx) && tx.hash === hash && hex(tx.to) === MAYAN && hex(tx.input) === supplyTopic('redeem(bytes,bytes)').slice(0, 10) +
+    word(64n) + word(64n + BigInt(first.length / 2)) + first + encode(attestation), 'MAYAN_ATTESTATION_MISMATCH');
+  await assertMayanDeployments(source, base, hex(tx.blockNumber), debit.slot);
+  const delivery = await verifyMayanBaseSettlement(base, burn, hash, { blockHash: hex(tx.blockHash), blockNumber: hex(tx.blockNumber) });
+  // The attestation signs the body, but not the Solana signature. Reuse of the
+  // 16-bit ledger seed could reproduce a body. This evidence cannot finalize a run.
+  return { kind: 'SOURCE_NONCE_UNRESOLVED' as const, debit, delivery };
 }

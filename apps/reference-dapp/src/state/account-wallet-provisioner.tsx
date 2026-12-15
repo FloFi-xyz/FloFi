@@ -8,7 +8,8 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { syncPrivyWallets } from '../app/account-action';
 import { currentFloFiPrivy, useFloFiPrivy, type FloFiPrivy } from '../accounts/privy-context';
-import { syncFloFiWallets } from '../wallet/flofi-wallet-sync';
+import { isPrivyWallet } from '../accounts/account-model';
+import { refreshVerifiedInventory } from '../wallet/flofi-wallet-sync';
 import { disconnectToLogin } from '../accounts/disconnect';
 import { activeNetworkScope } from '../domain/network-scope';
 import { cancelWalletLifecycle, markPrivyUnavailable, observePrivySession, PRIVY_READY_TIMEOUT_MS, runWalletLifecycle, subscribeWalletLifecycle, walletLifecycle, type LifecycleDeps,
@@ -16,14 +17,16 @@ import { cancelWalletLifecycle, markPrivyUnavailable, observePrivySession, PRIVY
 
 const framed = () => { try { return typeof window !== 'undefined' && window.top !== window.self; } catch { return true; } };
 function lifecycleDeps(privy: FloFiPrivy): LifecycleDeps {
+  let verified: Parameters<typeof refreshVerifiedInventory>[0] = null;
   return {
     privy: { userId: privy.userId, embedded: privy.embedded, getAccessToken: () => privy.getAccessToken(), createWallet: ecosystem => privy.createWallet(ecosystem) },
     sync: async token => {
       const result = await syncPrivyWallets(token);
+      verified = result.ok ? result.value.wallets.filter(isPrivyWallet) : null;
       return result.ok ? { ok: true, value: { wallets: result.value.wallets.map(wallet => ({ ecosystem: wallet.ecosystem, address: wallet.address, addedAt: wallet.addedAt })), method: result.value.method,
         heldElsewhere: result.value.heldElsewhere } } : result;
     },
-    refresh: () => syncFloFiWallets({ force: true }),
+    refresh: () => refreshVerifiedInventory(verified),
     // The Privy session this run was started for must still be the page's current one before each side effect.
     live: () => currentFloFiPrivy()?.userId === privy.userId,
     exclusive: <T,>(name: string, run: () => Promise<T>): Promise<T> => typeof navigator !== 'undefined' && navigator.locks ? navigator.locks.request(name, run) as Promise<T> : run(),

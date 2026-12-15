@@ -27,6 +27,8 @@ vi.mock('../accounts/privy-context', () => ({ useFloFiPrivy: () => ({ ready: tru
 vi.mock('./workflow-store', () => ({ useWorkflow: () => f.store }));
 vi.mock('./build009-wallet-store', () => ({ useBuild009Wallet: () => ({ account: '0x1111111111111111111111111111111111111111' }) }));
 vi.mock('./asset-catalog-store', () => ({ ensureNetworkCatalog: async () => undefined }));
+const discovery = vi.hoisted(() => vi.fn());
+vi.mock('../app/universal-router-action', () => ({ universalDiscover: discovery }));
 vi.mock('../app/solana-asset-catalog-action', () => ({ loadSolanaAuthoringAssetCatalog: async () => ({ ok: false }) }));
 vi.mock('../components/copilot-ai', () => ({ copilotHelp: () => null,
   useCopilotInterpreter: () => ({ mode: f.respond ? 'replay' : 'off', enabled: Boolean(f.respond), busy: false, mayInterpret: Boolean(f.respond), reset: () => undefined, clear: () => { f.clears += 1; },
@@ -1562,4 +1564,50 @@ describe('BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004 the whole-workflow run outcome, c
     const quiet = withRun(runOf('COMPLETED', 'RECONCILED', 'g'));
     expect(confirmations(quiet)).toHaveLength(0);
   });
+});
+
+it('quotes a native BTC goal against the selected Arbitrum budget without modifying the workflow', async () => {
+  lifecycle({ walletNetwork: 'Arbitrum One' });
+  discovery.mockResolvedValueOnce({ ok: true, value: { sourceChain: 'eip155:42161', destinationChain: (await import('@defi-workflow-engine/workflow-contracts')).UNIVERSAL_NETWORKS.bitcoin.chain,
+    amount: '50000000', inputToken: { kind: 'TOKEN', address: '0xaf88d065e77c8cc2239327c5edb3a432268e5831', decimals: 6 },
+    outputToken: { kind: 'NATIVE', address: null, decimals: 8 }, candidates: [{ provider: 'relay', executableBy: 'UNIVERSAL_ROUTER', status: 'EXECUTABLE',
+      expectedOutput: '50000', minimumOutput: '49000', expiresAt: new Date(Date.now() + 30000).toISOString(), fees: [] }] } });
+  const reply = await say('quero comprar 0,003 btc com meus 50 usdc');
+  expect(discovery).toHaveBeenCalledWith(expect.objectContaining({ source: 'arbitrum-one', destination: 'bitcoin', amount: '50000000' }));
+  expect(last(reply).role).toBe('ai');
+  expect(last(reply).text).toContain('300 USDC');
+  expect(editor.workflow.nodes).toEqual([]);
+  expect(f.propose).toEqual([]);
+});
+
+it('uses a read-only exact-input swap estimate for other purchase targets', async () => {
+  const request = vi.fn(async () => Response.json({ ok: false }));
+  vi.stubGlobal('fetch', request);
+  try {
+    await say('buy 0.1 ETH with 50 USDC on Base');
+    expect(request).toHaveBeenCalledWith('/api/build-estimate', expect.objectContaining({ method: 'POST' }));
+    expect(editor.workflow.nodes).toEqual([]);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it('isolates a new Bitcoin question from an earlier conversation and its delayed quote', async () => {
+  const pending = deferred<unknown>();
+  discovery.mockReturnValueOnce(pending.promise);
+  const show = (id: string) => harness.render(() => useFlofiConversation({ owner: { namespace: 'eip155', address: reviewOwner },
+    epoch: 0, bridge, direct: true, interfaceLanguage: 'PT', conversation: { id } }));
+  lifecycle({ walletNetwork: 'Arbitrum One' });
+  show('a').send('quero comprar 0,003 btc com meus 50 usdc');
+  await flush();
+  expect(show('a').busy).toBe(true);
+  show('b').send('o que posso fazer com bitcoin?');
+  await flush();
+  const messages = show('b').messages;
+  expect(messages.some(m => m.text.includes('o que posso fazer com bitcoin?'))).toBe(true);
+  pending.resolve({ ok: false });
+  await flush();
+  expect(show('b').messages).toEqual(messages);
+  expect(show('b').busy).toBe(false);
+  expect(show('a').messages.some(m => m.text.includes('50 usdc'))).toBe(true);
+  expect(show('b').messages.some(m => m.text.includes('50 usdc'))).toBe(false);
+  expect(simulate).not.toHaveBeenCalled();
 });

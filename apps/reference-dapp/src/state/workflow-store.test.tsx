@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { baseAssetRegistry, referenceRegistry } from '@defi-workflow-engine/action-registry';
 import { createReviewContext } from '@defi-workflow-engine/reference-linter';
+import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { HookHarness } from '../test-utils/hook-harness';
+import { ConversationBindingContext } from './conversation-binding';
 import { WorkflowProvider, useWorkflow } from './workflow-store';
 import { parseLocalCommand } from '../domain/commands';
 import { editorReducer, initialEditor, type EditorState } from '../domain/editor';
@@ -21,6 +23,8 @@ vi.mock('react', async original => ({ ...await original<typeof import('react')>(
 const initialContext = { registryId: referenceRegistry.registryId, capabilityId: referenceRegistry.capabilities[0]!.id, actionId: referenceRegistry.actions[0]!.id,
   assets: baseAssetRegistry };
 const context = createReviewContext(initialContext);
+const fixtureHex = '0123456789abcdef';
+const swapRun = 'arbsw-' + fixtureHex, routerRun = 'xroute-' + fixtureHex.repeat(2), bridgeRun = 'xuni-' + fixtureHex.repeat(2);
 const OWNER = '0x1111111111111111111111111111111111111111';
 function author(workflowId: string, ...sentences: string[]): Workflow {
   let state: EditorState = initialEditor();
@@ -43,6 +47,22 @@ beforeEach(() => {
 afterEach(() => { host.unmount(); vi.unstubAllGlobals(); });
 
 describe('P0 hotfix (execution continuity): WorkflowProvider', () => {
+  it('keeps new chat independent of delayed Canvas recovery and the previous browser draft', () => {
+    const previous = author('workflow-failed', 'swap 0.001 ETH to USDC on Base slippage 100 bps', 'bridge 2 USDC from Base to Arbitrum');
+    persistEditor(window.localStorage, previous);
+    const show = () => host.render(() => renderToStaticMarkup(
+      <ConversationBindingContext.Provider value={{ id: 'cnv-independent', renew: () => undefined }}>
+        <WorkflowProvider initialContext={initialContext} initialWorkflowId="workflow-new" persistCanvas><Probe/></WorkflowProvider>
+      </ConversationBindingContext.Provider>));
+    show();
+    store.restoreLendingCanvas(previous as SemanticWorkflow);
+    store.restoreLiquidityCanvas(previous as SemanticWorkflow);
+    store.restoreSolanaCompositionCanvas(previous as SemanticWorkflow);
+    show();
+    expect(store.state.workflow).toMatchObject({ workflowId: 'workflow-new', nodes: [], resourceEdges: [] });
+    expect(store.newWorkflow).toBe(true);
+    expect(store.pending).toBeNull();
+  });
   it('a reload of the Editor puts the remembered Swap → Bridge back with its identity; /approve (no persistence) never does', () => {
     const workflow = author('workflow-stable-1', 'swap 0.001 ETH to USDC on Base slippage 100 bps', 'bridge 2 USDC from Base to Arbitrum');
     persistEditor({ setItem: (key, value) => storage.set(key, value) }, workflow);
@@ -70,18 +90,18 @@ describe('P0 hotfix (execution continuity): WorkflowProvider', () => {
     persistEditor({ setItem: (key, value) => storage.set(key, value) }, workflow);
     render(true);
     expect(store.runtimeWorkflow.nodes.map(node => node.nodeId)).toEqual([store.sequence!.steps[0]!.nodeId]);
-    store.completeSequenceStep(0, { received: '2500000', runKey: 'arbsw-0123456789abcdef', kind: 'public', owner: OWNER }); render(true);
+    store.completeSequenceStep(0, { received: '2500000', runKey: swapRun, kind: 'public', owner: OWNER }); render(true);
     expect(store.sequence).toMatchObject({ cursor: 1, finished: false, bound: '2000000' });
     const executed = JSON.stringify(store.runtimeWorkflow);
     expect(amountOf(store.runtimeWorkflow)).toBe('2000000');
     // The step pointers are kept under the stable identity, so a reload re-proves them from the runtimes' records.
-    expect(JSON.parse(storage.get(SEQUENCE_RUN_STORAGE_KEY + 'workflow-stable-3')!).completed).toMatchObject([{ kind: 'public', runKey: 'arbsw-0123456789abcdef', received: '2500000' }]);
-    store.completeSequenceStep(1, { received: '1990000', runKey: 'xroute-0123456789abcdef0123456789abcdef', kind: 'router', owner: OWNER }); render(true);
+    expect(JSON.parse(storage.get(SEQUENCE_RUN_STORAGE_KEY + 'workflow-stable-3')!).completed).toMatchObject([{ kind: 'public', runKey: swapRun, received: '2500000' }]);
+    store.completeSequenceStep(1, { received: '1990000', runKey: routerRun, kind: 'router', owner: OWNER }); render(true);
     expect(store.sequence).toMatchObject({ cursor: 1, finished: true, bound: '2000000', fundingIssue: null });
     expect(store.sequence!.completed).toHaveLength(2);
     expect(JSON.stringify(store.runtimeWorkflow)).toBe(executed);
     // Completing it again (a late re-render of the same record) changes nothing.
-    store.completeSequenceStep(1, { received: '1990000', runKey: 'xroute-0123456789abcdef0123456789abcdef', kind: 'router', owner: OWNER }); render(true);
+    store.completeSequenceStep(1, { received: '1990000', runKey: routerRun, kind: 'router', owner: OWNER }); render(true);
     expect(store.sequence!.completed).toHaveLength(2);
     expect(JSON.stringify(store.runtimeWorkflow)).toBe(executed);
   });
@@ -90,7 +110,7 @@ describe('P0 hotfix (execution continuity): WorkflowProvider', () => {
     persistEditor({ setItem: (key, value) => storage.set(key, value) }, workflow);
     render(true);
     // A reconciled universal run without RELAY_EVM_TOKEN_V1 reports no provable amount (deliveredByRecord → null).
-    store.completeSequenceStep(0, { received: null, runKey: 'xuni-0123456789abcdef0123456789abcdef', kind: 'universal', owner: OWNER }); render(true);
+    store.completeSequenceStep(0, { received: null, runKey: bridgeRun, kind: 'universal', owner: OWNER }); render(true);
     expect(store.sequence).toMatchObject({ cursor: 1, finished: false, bound: null, fundingIssue: 'DELIVERY_NOT_PROVEN' });
     // Never "nothing delivered" (which would read as a zero balance) and never silently the authored cap as a bound amount.
     expect(store.sequence!.fundingIssue).not.toBe('NOTHING_DELIVERED');
@@ -99,7 +119,7 @@ describe('P0 hotfix (execution continuity): WorkflowProvider', () => {
     const workflow = author('workflow-stable-zero', 'swap 0.001 ETH to USDC on Base slippage 100 bps', 'bridge 2 USDC from Base to Arbitrum');
     persistEditor({ setItem: (key, value) => storage.set(key, value) }, workflow);
     render(true);
-    store.completeSequenceStep(0, { received: '0', runKey: 'arbsw-0123456789abcdef', kind: 'public', owner: OWNER }); render(true);
+    store.completeSequenceStep(0, { received: '0', runKey: swapRun, kind: 'public', owner: OWNER }); render(true);
     expect(store.sequence).toMatchObject({ cursor: 1, fundingIssue: 'NOTHING_DELIVERED' });
   });
 });

@@ -22,7 +22,7 @@ import { closeAccount, openAccount } from './account-dialog';
 import { AgentsPage } from './agents';
 import { SavedPlans } from './plans';
 import { PortfolioPage } from './portfolio';
-import { canvasState, closeCanvas, openCanvas, useCanvasState } from './canvas-state';
+import { canvasState, closeCanvas, openCanvas, settleRepeat, useCanvasState } from './canvas-state';
 import { EditorArea } from './editor';
 import { ChatStart } from './start';
 import { WalletCard } from './wallet-card';
@@ -113,6 +113,17 @@ export function AppV2Shell({ view }: { view: ShellView }) {
   const pageScope = useProductBootstrap().conversationScope ?? null;
   const threadId = view.conversation.threadId, shown = conversations.current, clarification = view.conversation.clarification;
   const perps = view.conversation.perpsContext;
+  // A chat without its messages must not resume a failed plan on reload.
+  // Keep the tab pointer for Canvas drafts and for observing submitted runs.
+  const hasMessages = view.conversation.messages.some(message => message.role === 'you');
+  useEffect(() => {
+    if (threadId !== shown) return;
+    try {
+      if (hasMessages && !view.observingExecution || new URLSearchParams(location.search).has('c'))
+        sessionStorage.removeItem('flofi:active-conversation');
+      else sessionStorage.setItem('flofi:active-conversation', shown);
+    } catch { /* Tab storage is optional. */ }
+  }, [threadId, shown, hasMessages, view.observingExecution]);
   useEffect(() => {
     // Review CHAT-4: while the chat opens another conversation, the write scheduled for the one it leaves runs now instead of being dropped.
     if (threadId !== shown) { flushConversationSync(); return; }
@@ -255,7 +266,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
    */
   // Re-review F3: a new conversation is the person's later choice too: a reopen still reading (from a pristine conversation, whose identity a new
   // conversation keeps) then shows nothing when its read lands, and the address no longer names the conversation left (a reload starts here).
-  const newConversation = () => { if (view.pathname === '/approve') { router.push('/app'); return; } chooseConversation(); stripAddress(); view.newConversation(); };
+  const newConversation = () => { if (view.pathname === '/approve') { router.push('/app'); return; } flushConversationSync(); chooseConversation(); settleRepeat(); closeCanvas(); stripAddress(); view.newConversation(); };
   // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P03): the logo is the way home — the start of the conversation (Build 0), never the Editor the
   // workspace last showed. Nothing is reset, deleted or ended: the conversation, its plan and its Canvas stay (Recents, "Build on the canvas").
   const goHome = () => { if (view.tab !== BUILD_ENTRY) view.setTab(BUILD_ENTRY); };
@@ -280,6 +291,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
       if (state === 'MISSING') { if (!entry) stripAddress(); return; }
       if (state) { workflow = state.workflow; workflowId = state.workflowId; name = state.name; open = state.canvas.open; }
     }
+    settleRepeat();
     showConversation(id);
     view.openConversation(workflow ?? ({ workflowId: workflowId ?? `workflow-${crypto.randomUUID()}`, revision: 0, nodes: [], resourceEdges: [] } as unknown as SemanticWorkflow), name);
     if (open) openCanvas(); else closeCanvas();
@@ -294,8 +306,9 @@ export function AppV2Shell({ view }: { view: ShellView }) {
    * run keeps being followed where it is.
    */
   async function removeRecent(item: RecentConversation) {
-    const current = item.id === conversationsStateNow().current, forget = view.forgetConversation;
+    const forget = view.forgetConversation;
     if (!await deleteRecent(item)) return;
+    const current = item.id === conversationsStateNow().current;
     if (current) newConversation();
     // After the conversation engine has let go of the thread (it writes it one last time when another conversation opens).
     window.setTimeout(() => forget(item.id), current ? FORGET_AFTER : 0);

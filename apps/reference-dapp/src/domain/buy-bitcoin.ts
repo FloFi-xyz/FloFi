@@ -19,7 +19,8 @@
 import { bitcoinAddressRefusal, parseBitcoinAddress, UNIVERSAL_NETWORKS, UNIVERSAL_SOURCE_NETWORK_KEYS, type UniversalSourceNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { relativeAnswerIn, relativeAmountIn, type RelativeAmount } from './relative-amount';
 import { resolveUniversalAsset, universalAssetReference, universalChatSentence, type UniversalBridgeInput } from './universal-bridge-authoring';
-import { networkIdentity } from './network-registry';
+import { catalogNetworksNamed, networkIdentity } from './network-registry';
+import { formatTokenAmount, parseTokenAmount } from './jupiter-authoring';
 import { DEFAULT_SLIPPAGE } from './slippage-policy';
 
 export type BuyBitcoinLanguage = 'EN' | 'PT';
@@ -348,3 +349,46 @@ export function nextBuyBitcoinStep(draft: BuyBitcoinDraft, saved: readonly Saved
 }
 /** The copilot network id of a source network (what the existing balance shortcuts read). */
 export const buyBitcoinCopilotNetwork = (key: UniversalSourceNetworkKey) => networkIdentity(UNIVERSAL_NETWORKS[key].chain)?.copilot ?? null;
+
+/** Two amounts describe a comparison, never consent to an exact-input order. */
+export function purchaseBudget(raw: string, selected?: string | null) {
+  const text = fold(raw);
+  if (RECURRING.test(text) || INFORMATIONAL.test(text)) return null;
+  const buy = /\b(?:compr\w*|adquir\w*|buy(?:ing)?|purchase)\b/.exec(text);
+  if (!buy) return null;
+  const amounts = [...text.matchAll(/(?<![\w.,+-])(\d+(?:[.,]\d+)?)\s*(?:de\s+)?(?:(?:native|nativo)\s+)?([a-z][a-z0-9.]*[a-z0-9])\b/g)];
+  const target = amounts.find(m => m.index > buy.index);
+  const budget = amounts.find(m => m !== target);
+  if (!target || !budget || amounts.length !== 2 || OTHER_REQUEST.test(text)) return null;
+  const output = /^(?:bitcoin|xbt)$/.test(target[2]!) ? 'BTC' : target[2]!.toUpperCase();
+  const input = assetKey(budget[2]!);
+  const networks = catalogNetworksNamed(text);
+  const named = UNIVERSAL_SOURCE_NETWORK_KEYS.filter(k => NETWORK_PATTERN[k].test(text) || networks.some(n => n.chain === UNIVERSAL_NETWORKS[k].chain));
+  const unsupported = networks.some(n => n.environment !== 'MAINNET' || !named.some(k => UNIVERSAL_NETWORKS[k].chain === n.chain)) ||
+    /\b(?:sepolia|devnet|testnet|polygon|avalanche|optimism|bsc)\b/.test(text);
+  const source = unsupported ? undefined : named.length ? named.length === 1 ? named[0] : undefined :
+    UNIVERSAL_SOURCE_NETWORK_KEYS.find(k => UNIVERSAL_NETWORKS[k].chain === networkIdentity(selected)?.chain);
+  return { source, input, output, desired: decimalOf(target[1]!), budget: decimalOf(budget[1]!),
+    ambiguous: GROUPED.test(target[1]!) || GROUPED.test(budget[1]!) };
+}
+
+export type PurchaseEstimate = { expected: string; minimum: string | null; inputDecimals: number; outputDecimals: number;
+  publicQuote?: boolean; fees: readonly { amount: string; symbol: string; decimals: number; included: boolean }[]; provider: string; expiresAt?: string | undefined };
+
+export function explainPurchase(p: NonNullable<ReturnType<typeof purchaseBudget>>, quote: PurchaseEstimate | null, language: BuyBitcoinLanguage) {
+  const pt = language === 'PT', target = p.desired + ' ' + p.output, budget = p.budget + ' ' + p.input;
+  const network = p.source ? UNIVERSAL_NETWORKS[p.source].name : '';
+  if (p.ambiguous) return pt ? 'Confirme as quantidades sem separadores de milhar.' : 'Confirm the quantities without thousands separators.';
+  if (!network) return pt ? `Em qual rede estão os ${budget} para comprar ${target}?` : `Which network holds the ${budget} for your ${target} purchase?`;
+  if (!quote) return pt ? `Não consegui confirmar uma cotação de ${budget} para ${target} em ${network}. Nada foi preparado.` :
+    `I couldn't verify a quote for ${target} with ${budget} on ${network}. Nothing was prepared.`;
+  const wanted = BigInt(parseTokenAmount(p.desired, quote.outputDecimals)), received = BigInt(parseTokenAmount(quote.expected, quote.outputDecimals));
+  const spend = BigInt(parseTokenAmount(p.budget, quote.inputDecimals));
+  const cost = formatTokenAmount(String((wanted * spend + received - 1n) / received), quote.inputDecimals);
+  const fees = quote.fees.map(f => formatTokenAmount(f.amount, f.decimals) + ' ' + f.symbol +
+    (f.included ? pt ? ' (incluída)' : ' (included)' : pt ? ' (extra)' : ' (extra)')).join(', ');
+  const conditions = [quote.provider, network, quote.publicQuote && (pt ? 'cotação pública' : 'public quote'), quote.minimum && (pt ? 'mínimo ' : 'minimum ') + quote.minimum + ' ' + p.output,
+    fees, quote.expiresAt].filter(Boolean).join(' · ');
+  return pt ? `${received < wanted ? 'O orçamento parece insuficiente. ' : ''}${budget} rendem cerca de ${quote.expected} ${p.output}. Pela mesma taxa, ${target} custariam cerca de ${cost} ${p.input}. ${conditions}. Taxas e preço podem mudar. Só a entrada é fixa. Para continuar, diga “comprar ${p.output} com ${budget} em ${network}” ou escolha outro orçamento.` :
+    `${received < wanted ? 'The budget looks insufficient. ' : ''}${budget} buys about ${quote.expected} ${p.output}. At that rate, ${target} would cost about ${cost} ${p.input}. ${conditions}. Fees and prices can change. Only the input is fixed. To continue, say “buy ${p.output} with ${budget} on ${network}” or choose another budget.`;
+}

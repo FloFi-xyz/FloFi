@@ -51,8 +51,10 @@ test.describe('BUILD-CHANNELS-001 Telegram → /approve (loopback Bot API double
     const owner = createTestWallet();
     await routerControl('MOCK_reset', [{ network: 'testnet', owner: owner.address, wallets: [] }]);
     await fetch(`${TELEGRAM_DOUBLE}/__flofi/reset`, { method: 'POST' });
+    // Each delivery uses its own connection: a pooled keep-alive socket left idle across the browser step can be closed by the
+    // server's keep-alive timeout at the moment it is reused ("socket hang up"), which says nothing about the webhook.
     const deliver = (text: string, secret = process.env.FLOFI_E2E_TELEGRAM_WEBHOOK_SECRET!) =>
-      request.post(ROUTE, { headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': secret }, data: update(text) });
+      request.post(ROUTE, { headers: { 'content-type': 'application/json', connection: 'close', 'x-telegram-bot-api-secret-token': secret }, data: update(text) });
 
     // 1. The real route under Next: the secret token is required; /start greets with the first-contact notice.
     expect((await request.post(ROUTE, { headers: { 'content-type': 'application/json' }, data: update('/start') })).status()).toBe(401);
@@ -159,7 +161,7 @@ test.describe('BUILD-CHANNELS-001 Telegram → /approve (loopback Bot API double
     const mine = async (): Promise<BotCall[]> => ((await (await fetch(`${TELEGRAM_DOUBLE}/__flofi/calls`)).json()) as BotCall[]).filter(c => String(c.params.chat_id) === String(me));
     const linkFor = async (text: string) => {
       const before = (await mine()).filter(c => c.params.reply_markup?.inline_keyboard[0]?.[0]?.url).length;
-      expect((await request.post(ROUTE, { headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': process.env.FLOFI_E2E_TELEGRAM_WEBHOOK_SECRET! },
+      expect((await request.post(ROUTE, { headers: { 'content-type': 'application/json', connection: 'close', 'x-telegram-bot-api-secret-token': process.env.FLOFI_E2E_TELEGRAM_WEBHOOK_SECRET! },
         data: update(text, me) })).status()).toBe(200);
       await expect.poll(async () => (await mine()).filter(c => c.params.reply_markup?.inline_keyboard[0]?.[0]?.url).length, { timeout: 30_000 }).toBe(before + 1);
       return (await mine()).filter(c => c.params.reply_markup?.inline_keyboard[0]?.[0]?.url).at(-1)!.params.reply_markup!.inline_keyboard[0]![0]!.url!;

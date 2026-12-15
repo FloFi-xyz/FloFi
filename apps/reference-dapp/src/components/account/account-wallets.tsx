@@ -16,7 +16,7 @@ import { useLocale } from '../../i18n/locale';
 import { deleteFloFiAccount, type AccountState } from '../../app/account-action';
 import { openFloFiWallet, requestFloFiWallet } from '../../wallet/flofi-wallet-channel';
 import { syncFloFiWallets } from '../../wallet/flofi-wallet-sync';
-import { exportActions, isLegacyWallet, shortAddress, type AccountWallet } from '../../accounts/account-model';
+import { exportActions, isLegacyWallet, type AccountWallet } from '../../accounts/account-model';
 import { useFloFiPrivy } from '../../accounts/privy-client';
 import { invalidateSavedRecipients } from '../../state/saved-recipients-store';
 import { beginPageExit } from '../../accounts/page-exit';
@@ -42,6 +42,7 @@ export function ExportWalletDialog({ wallet, state, onClose }: { wallet: Account
   const legacyChannel = useFloFiWallet();
   const dialog = useRef<HTMLDialogElement>(null), titleId = useId();
   const legacy = isLegacyWallet(wallet);
+  const [copyStatus, setCopyStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
@@ -95,7 +96,7 @@ export function ExportWalletDialog({ wallet, state, onClose }: { wallet: Account
   }
   async function open(kind: 'private-key' | 'recovery-phrase') {
     if (!ready || inProgress.current) return;
-    inProgress.current = true;
+    inProgress.current = true; setCopyStatus('');
     setBusy(true); setError(null); setDone(false);
     try {
       if (!legacy) { await openPrivy(); return; }
@@ -122,7 +123,12 @@ export function ExportWalletDialog({ wallet, state, onClose }: { wallet: Account
       <p>{t(actions.includes('recovery-phrase') ? 'Copy either your private key or recovery phrase to use this wallet in another app.' : 'Copy your private key to use this wallet in another app.')}</p>
       <div className={styles.warning} role="note"><AccountIcon name="warning" size={18}/><span>{t('Never share your private key or recovery phrase with anyone. Whoever has it controls this wallet and its funds. FloFi will never ask for it.')}</span></div>
       <div className={styles.walletBox}><span>{t('Your wallet')}</span>
-        <div className={styles.walletLine}><span><strong>{wallet.label}</strong><br/><code title={wallet.address}>{shortAddress(wallet.address)}</code></span></div></div>
+        <div className={styles.walletLine}><span><strong>{wallet.label}</strong><br/><code title={wallet.address}>{wallet.address}</code></span>
+          <button type="button" className={styles.copyAddress} aria-label={t('Copy {0} address', wallet.label)} onClick={async () => {
+            try { await navigator.clipboard.writeText(wallet.address); setCopyStatus(t('{0} address copied.', wallet.label)); }
+            catch { setCopyStatus(t('Address could not be copied.')); }
+          }}><AccountIcon name="copy" size={15}/></button>
+        </div>{copyStatus && <small role="status">{copyStatus}</small>}</div>
       <p className={styles.small}>{t(legacy
         ? 'This wallet was created in the earlier FloFi Wallet. Export happens there, in a separate secure window: you unlock it again, confirm, and the secret is shown only inside Turnkey’s secure frame. To keep using it in FloFi, import the key afterwards in Add wallets.'
         : 'Export happens in Privy’s own secure screen. The key is shown only there; FloFi never sees it.')}</p>

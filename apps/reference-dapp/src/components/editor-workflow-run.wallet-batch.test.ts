@@ -49,7 +49,7 @@ const review = { owner: OWNER, workflowHash: '0x' + '1'.repeat(64), validUntil: 
   steps: [{ index: 0 }, { index: 1 }], groups: [{ strategy: 'EVM_WALLET_BATCH', steps: [0, 1], chain: 'eip155:8453' }] };
 
 /** One render of the hook (the emulator keeps its state between renders, as React would). */
-const render = () => { hooks.at = 0; return useEditorWorkflowRun({ workflow, evmAccount: OWNER, enabled: true }); };
+const render = (conversationId?: string) => { hooks.at = 0; return useEditorWorkflowRun({ conversationId, workflow, evmAccount: OWNER, enabled: true }); };
 const stored = () => (JSON.parse(storage.get(STORAGE_KEY) ?? '[]') as { approvalId: string; sent?: { group: number; batchId: string; attempt?: boolean } }[])
   .find(s => s.approvalId === APPROVAL) ?? null;
 /** Reviews, then authorizes: the first group is handed to the wallet once (the wallet double decides what happens). */
@@ -582,6 +582,19 @@ describe('execution UX regression fixes: a previous workflow never surfaces in t
     await authorizeOnce();
     expect(server.authorize).toHaveBeenCalledTimes(1);
     expect(walletSent).toBe(1);
+  });
+  it('retains the run pointer without prompting over a different conversation when authorization returns late', async () => {
+    const response = Promise.withResolvers<unknown>();
+    server.authorize.mockReturnValueOnce(response.promise);
+    await render('a').startReview();
+    const authorizing = render('a').authorize();
+    await vi.waitFor(() => expect(server.authorize).toHaveBeenCalledOnce());
+    expect(render('b').review).toBeNull();
+    response.resolve({ ok: true, value: { approvalId: APPROVAL, proposal, prepared } });
+    await authorizing;
+    expect(stored()?.approvalId).toBe(APPROVAL);
+    expect(browser.send).not.toHaveBeenCalled();
+    expect(render('b').run).toBeNull();
   });
   it('a run of the SHOWN workflow (a reload, another tab) is still followed in place, read from FloFi', async () => {
     storage.set(STORAGE_KEY, JSON.stringify([{ ...OTHER, workflowId: workflow.workflowId, approvalId: APPROVAL, revision: workflow.revision }]));

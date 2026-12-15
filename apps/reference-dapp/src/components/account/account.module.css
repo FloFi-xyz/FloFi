@@ -155,6 +155,8 @@
 .walletBox{display:grid;gap:4px}
 .walletBox > span{font-size:13px;color:var(--acc-muted);font-weight:500}
 .walletLine{display:flex;align-items:center;justify-content:space-between;gap:12px;border:1px solid var(--acc-line);border-radius:12px;padding:12px 14px;background:var(--acc-surface)}
+.walletLine>span{min-width:0;overflow-wrap:anywhere}
+.walletLine button{flex:none}
 .walletLine strong{font-size:15px}
 .walletLine code{font:600 14px var(--font-ibm-plex-mono),monospace}
 .confirm{display:flex;gap:10px;align-items:flex-start;font-size:14px;color:var(--acc-ink)}

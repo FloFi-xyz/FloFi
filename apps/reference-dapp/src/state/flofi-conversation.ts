@@ -5,11 +5,18 @@ import { setPendingChatMessage } from './transfer-message-draft';
 import { loadSavedRecipients } from './saved-recipients-store';
 import { displayAmountText } from '../domain/token-amount-display';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ConversationIdentity, RestoredThread } from './conversation-binding';
+export type { ConversationIdentity, RestoredThread } from './conversation-binding';
 import type { AutomationInput } from '../automations/definition';
 import { batchPaymentConfirmation, planBinding, type CopilotReply, type PlanBinding } from '../domain/copilot-conversation';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { parseLocalCommand, summarize, type Command } from '../domain/commands';
-import { editorReducer } from '../domain/editor';
+import { hashArtifactBytes, UNIVERSAL_NETWORKS, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { explainPurchase, purchaseBudget, type PurchaseEstimate } from '../domain/buy-bitcoin';
+import { universalBridgeFields, universalAssetReference, UNIVERSAL_BRIDGE_DEFAULT_SLIPPAGE } from '../domain/universal-bridge-authoring';
+import { parseTokenAmount, formatTokenAmount } from '../domain/jupiter-authoring';
+import { estimateMatchesNode, type BuildEstimateResult } from '../domain/build-estimate';
+import { editorReducer, initialEditor } from '../domain/editor';
 import { activeNetworkScope, introducedTestNetworks, testNetworkTemplate } from '../domain/network-scope';
 import { loadSolanaAuthoringAssetCatalog } from '../app/solana-asset-catalog-action';
 import { registerSolanaDisplayCatalog, clearSolanaDisplayCatalog } from '../domain/solana-asset-catalog';
@@ -200,14 +207,6 @@ function requotedOf(state: unknown): { readonly code: string; readonly runId?: s
   return value && typeof value === 'object' && typeof (value as { code?: unknown }).code === 'string' ? value as { readonly code: string; readonly runId?: string } : null;
 }
 
-/**
- * BUILD-FLOFI-CONVERSATION-HISTORY-001 (FloFi V2): the conversation this thread is, by its own identity instead of the workflow's. Absent (every
- * other surface), a thread is the workflow's, exactly as before. `restore` hands over, once, a conversation read back from the account's
- * history: its messages (read-only history) and at most one open authoring question.
- */
-export type ConversationIdentity = { readonly id: string; readonly restore?: ((id: string, accountScope: string | null) => RestoredThread | null) | undefined };
-export type RestoredThread = { readonly messages: readonly ChatMessage[]; readonly clarification: SavedClarification | null; readonly perps?: SavedPerpsContext };
-
 export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLanguage, persist = false, accountScope = null, conversation = null, selectedWallet }: {
   owner: WorkflowOwner | null; epoch: number; bridge: ConversationBridge; direct: boolean; interfaceLanguage: ConversationLanguage;
   /** HOTFIX-P1-CHAT-RECOVERY: the product Editor (/app) keeps the signed-in account's conversation per workflow in this tab. */
@@ -257,6 +256,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   // UX-001: an exact Send waiting for its destination ("Which wallet should I send it to?").
   const [destination, setDestination] = useState<{ request: string; network: string } | null>(null);
   // BTC-NATIVE-001: a Buy Bitcoin request waiting for exactly one field (asset, source network, amount or Bitcoin address).
+  const pendingBudget = useRef<ReturnType<typeof purchaseBudget>>(null);
   const buyBitcoin = useRef<{ open: BuyBitcoinOpen; awaiting: AwaitingAmount | null } | null>(null);
   // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: the open Jupiter Perps question (a missing field of an open, or which position to close).
   const perpsQuestion = useRef<PerpsQuestion | null>(null);
@@ -431,7 +431,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     perpsQuestionBinding.current = null;
     restoredPerpsQuestion.current = null;
     savedPerps.current = restoredThread?.perps?.after === answered ? perpsContextShape(restoredThread?.perps) : null;
-    if (clearInput) setInput('');
+    if (clearInput || conversation && thread.key !== key) setInput('');
+    pendingBudget.current = null; lock.current = false; setSending(false); setPendingChatMessage(null);
     copilot.clear(); pendingCommit.current = null; lastCommit.current = null; reviewLock.current = null; watch.current = null; restored.current = null;
     resume.current = null; handover.current = null; lastReview.current = null; requote.current = null; declined.current = new Set(); finished.current = null;
     spoken.current = null;
@@ -468,6 +469,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const shown = latest.current.state.workflow;
     if (!direct || !conversation || workflowId === shown.workflowId || !actionable(shown)) return;
     session.current += 1;
+    pendingBudget.current = null; lock.current = false; setSending(false); setPendingChatMessage(null);
     if (!restoredSlots.current) { slotQuestion.current = null; setDestination(null); buyBitcoin.current = null; perpsQuestion.current = null; }
     supersedePerpsFocus(); restoredPerpsQuestion.current = null; perpsQuestionBinding.current = null;
     // Re-review F6: the automation proposal and management cards stay, as the approved V2 shows them (the management card is not the plan's).
@@ -1405,7 +1407,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (message) setPendingChatMessage(message);
     try { await handle(scope, request || text); } finally {
       if (scope === session.current && savedPerps.current) savedPerps.current = { ...savedPerps.current, after: text };
-      lock.current = false; setSending(false);
+      if (scope === session.current) { lock.current = false; setSending(false); }
     }
   }
   async function handle(scope: number, text: string) {
@@ -1540,7 +1542,22 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const perps = await perpsTurn(scope, text, language, now);
     if (perps === true) return;
     if (typeof perps === 'string') text = perps;
+    if (scope !== session.current) return;
+    const requested = pendingBudget.current;
+    pendingBudget.current = null;
+    const sourceAnswer = requested && Object.values(UNIVERSAL_NETWORKS).find(n => n.source &&
+      (n.name.toLowerCase() === text.toLowerCase() || n.key === text.toLowerCase() || n.key === 'arbitrum-one' && /^arbitrum$/i.test(text)));
+    const purchase = requested && sourceAnswer && sourceAnswer.key !== 'bitcoin' ? { ...requested, source: sourceAnswer.key } : !exactCommand && purchaseBudget(text, selectedWallet === 'solana' ? 'solana' : bridge.walletNetwork ?? (wallet.chainId ? 'eip155:' + Number(wallet.chainId) : null));
+    if (purchase) {
+      buyBitcoin.current = null; setDestination(null); copilot.reset();
+      if (!purchase.source && !purchase.ambiguous) pendingBudget.current = purchase;
+      const quote = await comparePurchase(purchase).catch(() => null);
+      if (scope !== session.current) return;
+      say(scope, language, shown => explainPurchase(purchase, quote, shown), 'ai');
+      return;
+    }
     if (await buyBitcoinTurn(scope, text, language, now, exactCommand)) return;
+    if (scope !== session.current) return;
     // UX-001: a one-word answer completes the pending exact Send with that destination; anything else starts a new request.
     let request = text;
     if (destination && slotsHold && /^\S+$/.test(text)) {
@@ -1804,6 +1821,47 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     return true;
   }
   /** BTC-NATIVE-001: one Buy Bitcoin turn (domain/buy-bitcoin.ts); false when the message is neither a Buy Bitcoin request nor an answer to its question. */
+  // Read-only comparison. Never propose or commit this hypothetical exact-input workflow.
+  async function comparePurchase(p: NonNullable<ReturnType<typeof purchaseBudget>>): Promise<PurchaseEstimate | null> {
+    if (!p.source || p.ambiguous) return null;
+    const source = UNIVERSAL_NETWORKS[p.source];
+    await ensureNetworkCatalog(false, source.chain);
+    if (p.output === 'BTC') {
+      parseTokenAmount(p.desired, 8);
+      const fields = universalBridgeFields({ source: p.source, destination: 'bitcoin', inputAsset: universalAssetReference(p.source, p.input),
+        outputAsset: 'BTC', amount: p.budget, recipient: '', routing: 'RELAY', slippage: UNIVERSAL_BRIDGE_DEFAULT_SLIPPAGE });
+      const owner = p.source === 'solana' ? copilot.solanaOwner?.() : wallet.account;
+      const { universalDiscover } = await import('../app/universal-router-action');
+      const result = await universalDiscover({ source: p.source, destination: 'bitcoin', inputToken: { ...fields.inputAsset, symbol: p.input },
+        outputToken: { kind: 'NATIVE' }, providers: ['relay'], amount: fields.amount, slippageBps: fields.slippageBps, ...owner ? { owner } : {} });
+      if (!result.ok || result.value.amount !== fields.amount || result.value.sourceChain !== source.chain ||
+          result.value.inputToken.kind !== fields.inputAsset.kind || result.value.inputToken.address !== (fields.inputAsset.kind === 'NATIVE' ? null : fields.inputAsset.address) ||
+          result.value.inputToken.decimals !== fields.inputAsset.decimals || result.value.destinationChain !== UNIVERSAL_NETWORKS.bitcoin.chain ||
+          result.value.outputToken.kind !== 'NATIVE' || result.value.outputToken.decimals !== 8 || result.value.outputToken.address !== null) return null;
+      const row = result.value.candidates.find(c => c.provider === 'relay' && c.status === 'EXECUTABLE' && c.executableBy === 'UNIVERSAL_ROUTER');
+      if (!row?.expectedOutput || !row.minimumOutput || BigInt(row.expectedOutput) <= 0n || BigInt(row.minimumOutput) <= 0n ||
+          BigInt(row.minimumOutput) > BigInt(row.expectedOutput) || !row.expiresAt || !(Date.parse(row.expiresAt) > Date.now())) return null;
+      return { inputDecimals: fields.inputAsset.decimals, outputDecimals: 8, publicQuote: result.value.quoteSubjects !== 'OWNER', provider: 'Relay', expiresAt: row.expiresAt,
+        expected: formatTokenAmount(row.expectedOutput, 8), minimum: formatTokenAmount(row.minimumOutput, 8), fees: row.fees };
+    }
+    const empty = initialEditor(), context = latest.current.context;
+    const command = parseLocalCommand(`swap ${p.budget} ${p.input} to ${p.output} on ${source.name} slippage ${UNIVERSAL_BRIDGE_DEFAULT_SLIPPAGE} bps`, empty.workflow, context, wallet.account);
+    const draft = editorReducer(empty, command, context);
+    const workflow = draft.workflow as SemanticWorkflow, node = workflow.nodes[0];
+    if (draft.error || !node || workflow.nodes.length !== 1 || node.chainId !== source.chain || node.actionType !== 'asset.swap.exact-input') return null;
+    const input = node.inputs.find(i => i.name === 'amount-in'), output = node.inputs.find(i => i.name === 'asset-out');
+    if (input?.kind !== 'QUANTITY' || output?.kind !== 'ASSET' || input.value.amount !== parseTokenAmount(p.budget, input.value.asset.decimals)) return null;
+    parseTokenAmount(p.desired, output.value.decimals);
+    const response = await fetch('/api/build-estimate', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ workflow, nodeId: node.nodeId }), signal: AbortSignal.timeout(15000) });
+    const result = await response.json() as BuildEstimateResult;
+    if (!response.ok || !result.ok) return null;
+    const q = result.estimate;
+    if (q.nodeId !== node.nodeId || q.chain !== source.chain || q.symbol.toUpperCase() !== p.output || !(Date.parse(q.expiresAt) > Date.now()) ||
+        q.workflowHash !== hashArtifactBytes('semantic-workflow', new TextEncoder().encode(JSON.stringify(workflow))) || !estimateMatchesNode(q, workflow, node.nodeId)) return null;
+    return { ...q, fees: [], inputDecimals: input.value.asset.decimals, outputDecimals: output.value.decimals };
+  }
+
   async function buyBitcoinTurn(scope: number, text: string, language: ConversationLanguage, now: typeof latest.current, exactCommand: boolean): Promise<boolean> {
     // BTC-NATIVE-001 (Bitcoin Address Book): the signed-in account's saved Bitcoin addresses are offered at the address question (picked by their
     // option or name; never assumed). Chat channels pass none (no verified account link there).

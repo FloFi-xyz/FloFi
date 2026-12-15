@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
+import { ConversationBindingContext } from './conversation-binding';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { publicBegin, publicBeginGasless, publicObserve, publicPrepare, publicRefresh, publicReport, publicReportGasless, publicReview,
@@ -134,6 +135,7 @@ async function calldataDigest(data: string): Promise<string> {
   return '0x' + Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
 }
 export function PublicTestnetProvider({ children }: { children: ReactNode }) {
+  const conversationBound = Boolean(useContext(ConversationBindingContext));
   const { state, runtimeWorkflow, restoreWorkflow } = useWorkflow();
   const wallet = useBuild009Wallet();
   const [availability, setAvailability] = useState<{ testnet: boolean; catalogs: Readonly<Record<string, boolean>>; known: boolean }>({ testnet: false, catalogs: {}, known: false });
@@ -196,11 +198,11 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
         if (!publicRunInProgress(recovered) && tabRun() !== id && !sameWorkflow(workflowRef.current, recovered.workflow)) return;
         // The owner's explicit "Create new workflow" after this finished run is remembered (another, empty Editor workflow): the finished run is
         // not put back on that Canvas. A run that still needs the owner (in progress or uncertain) is always brought back.
-        const remembered = readPersistedEditor(editorStorage());
+        const remembered = conversationBound ? null : readPersistedEditor(editorStorage());
         if (!publicRunInProgress(recovered) && remembered && remembered.workflow === null && remembered.workflowId !== recovered.workflow.workflowId) return;
         // Recover the canonical workflow only over the untouched initial template.
         // Recovery remains observation-only until fresh simulation and owner Review.
-        if (workflowRef.current === initialWorkflow.current && initialWorkflow.current.revision === 0 &&
+        if (!conversationBound && workflowRef.current === initialWorkflow.current && initialWorkflow.current.revision === 0 &&
             initialWorkflow.current.nodes.every(node => node.actionType.startsWith('mock-'))) restoreRef.current(recovered.workflow);
         setRun(recovered); setRecoveryOnly(true);
         // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: a run that came back with a submitted transaction keeps being followed (read-only observe; nothing
