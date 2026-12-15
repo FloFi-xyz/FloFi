@@ -59,9 +59,9 @@ export const portugueseUniversalBridge: Readonly<Record<string, string>> = {
   'No route': 'Sem rota',
   'FloFi cannot yet verify this bridge\'s transactions independently, so it is shown for comparison only.':
     'O FloFi ainda não consegue verificar de forma independente as transações desta bridge, por isso é mostrada só para comparação.',
-  'Mayan cannot guarantee the requested minimum after fees.': 'A Mayan não garante o mínimo solicitado após as taxas.',
-  'Mayan transactions are built by its SDK; FloFi has no verified builder yet, so this quote is for comparison only.':
-    'As transações da Mayan são construídas pelo seu SDK; o FloFi ainda não tem um construtor verificado, por isso esta cotação serve só para comparação.',
+  'Mayan\'s guaranteed minimum after its fees is below your slippage bound.': 'O mínimo garantido da Mayan após as suas taxas fica abaixo do seu limite de slippage.',
+  'FloFi executes Mayan only for its direct Solana USDC to Base USDC bridge, so this quote is for comparison only.':
+    'O FloFi executa a Mayan apenas na sua bridge direta de USDC na Solana para USDC na Base, por isso esta cotação serve só para comparação.',
   'Across executes through the certified Router for its USDC/USDG pairs only.': 'A Across executa através do Router certificado apenas para os seus pares USDC/USDG.',
   'Across has no route for this network.': 'A Across não tem rota para esta rede.', 'Mayan does not serve this network.': 'A Mayan não serve esta rede.',
   'The provider has no route or liquidity for this pair right now.': 'O provedor não tem rota nem liquidez para este par neste momento.',
