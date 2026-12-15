@@ -306,7 +306,10 @@ it('BUILD-FLOFI-MAYAN-INTEGRATION-001: the direct FAST_MCTP quote is executable 
   // A tighter slippage bound than the provable floor allows: shown, never executable.
   expect((await ask(raw, 50)).candidates.find(c => c.bridge === 'mayan-fast_mctp')).toMatchObject({ status: 'LIVE_QUOTE', reason: 'MAYAN_MINIMUM_BELOW_SLIPPAGE', executableBy: null });
   // Fast finality with a Circle fee (the older recorded quote) or an auction: not the executable mode.
-  for (const patch of [{ fastMctpMinFinality: 1000, circleMaxFee64: '2200' }, { hasAuction: true }, { relayer: 'x' }, { referrerBps: 5 }, { gasDrop: 0.01 }]) {
+  // BUILD-FLOFI-MULTICHAIN-COVERAGE-001: an auction quote is the order mode, executable at its own on-chain minimum (Mayan's minAmountOut, 8 decimals).
+  expect((await ask({ quotes: [{ ...raw.quotes[1], hasAuction: true }] }, 300)).candidates).toMatchObject([{ bridge: 'mayan-fast_mctp-auction', status: 'EXECUTABLE',
+    executableBy: 'UNIVERSAL_ROUTER', minimumOutput: '19888092' }]);
+  for (const patch of [{ fastMctpMinFinality: 1000, circleMaxFee64: '2200' }, { relayer: 'x' }, { referrerBps: 5 }, { gasDrop: 0.01 }]) {
     const quote = { ...raw.quotes[1], ...patch };
     expect((await ask({ quotes: [quote] })).candidates).toMatchObject([{ status: 'LIVE_QUOTE', reason: 'MAYAN_ROUTE_NOT_EXECUTABLE', executableBy: null }]);
   }

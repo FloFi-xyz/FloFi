@@ -58,8 +58,12 @@ describe('Mayan direct FAST_MCTP destinations (P01)', () => {
   it('never executes a pair it does not support: Robinhood Chain, other assets, the wrong USDC, an EVM source to Solana or to itself', () => {
     const arb = UNIVERSAL_NETWORKS['arbitrum-one'];
     expect(mayanExecutesPair(request('robinhood', usdc(UNIVERSAL_NETWORKS.robinhood.chain, '0x' + '11'.repeat(20))))).toBe(false);
-    expect(mayanExecutesPair(request('arbitrum-one', usdc(arb.chain, DESTINATIONS[0].usdc)))).toBe(false);
-    expect(mayanExecutesPair(request('arbitrum-one', { chainId: arb.chain, kind: 'NATIVE', address: null, decimals: 18, symbol: 'ETH' }))).toBe(false);
+    // Another chain's USDC as the output: the pair may be asked (any output can be an order), but no official quote for it is ever this request's.
+    expect(fixture('arbitrum').quotes.some((q: Record<string, unknown>) => isMayanDirectQuote(q, request('arbitrum-one', usdc(arb.chain, DESTINATIONS[0].usdc))))).toBe(false);
+    // From Solana USDC, any output is an auction order (the quote decides): executable. A non-USDC Solana input is not (yet) a Mayan route here.
+    expect(mayanExecutesPair(request('arbitrum-one', { chainId: arb.chain, kind: 'NATIVE', address: null, decimals: 18, symbol: 'ETH' }))).toBe(true);
+    expect(mayanExecutesPair({ ...request('arbitrum-one', usdc(arb.chain, DESTINATIONS[1].usdc)), inputToken: { chainId: UNIVERSAL_NETWORKS.solana.chain, kind: 'NATIVE',
+      address: null, decimals: 9, symbol: 'SOL' } })).toBe(false);
     // BUILD-FLOFI-MULTICHAIN-COVERAGE-001: EVM → EVM and EVM → Solana execute (mayan-evm.test.ts; the quote decides the mode); EVM → the same chain never does.
     expect(mayanExecutesPair({ ...request('arbitrum-one', usdc(arb.chain, DESTINATIONS[1].usdc)), source: UNIVERSAL_NETWORKS.base,
       inputToken: usdc(UNIVERSAL_NETWORKS.base.chain, DESTINATIONS[0].usdc) })).toBe(true);

@@ -46,6 +46,12 @@ export type MayanDirectIntent = Readonly<{ owner: string; messageAccount: string
   recipient: string; amount: bigint; minimum: bigint; redeemFee: bigint; maxFee: bigint;
   /** BUILD-FLOFI-MULTICHAIN-COVERAGE-001: the EVM destination (CAIP-2 chain): Base (absent, the original route), Arbitrum One or Ethereum. */
   destination?: string;
+  /**
+   * BUILD-FLOFI-MULTICHAIN-COVERAGE-001: FAST_MCTP order mode (auction, payload 3; the SDK's `init_order_ledger` mode 2 and `create_order`): the
+   * output token (32-byte hex, zero for the destination's native coin), its minimum (at most 8 decimals), Mayan's refund fee and the deadline.
+   * `minimum` is then the order's minimum in the output token's base units. Absent: the direct bridge (payload 1).
+   */
+  order?: { readonly tokenOut: string; readonly amountOutMin: bigint; readonly refundFee: bigint; readonly deadline: bigint };
   /** Optional ComputeBudget limit and price (micro-lamports), placed first as the official SDK does with its priority fee. */
   computeUnitLimit?: number; computeUnitPrice?: string }>;
 type DirectIntent = MayanDirectIntent;
@@ -95,23 +101,44 @@ export const mayanDestinationOfMayanChain = (name: string | null | undefined): M
 export const anchor = (instruction: string) => createHash('sha256').update('global:' + instruction).digest().subarray(0, 8);
 
 /** The bridge ledger: the order's identity on Solana and the CCTP message sender (Mayan swap-sdk `LEDGER_BRIDGE` seed). */
-export function mayanLedger(owner: string, randomKey: number): string {
+export function mayanLedger(owner: string, randomKey: number, order = false): string {
   requireProof(isStrictSolanaSigner(owner) && Number.isInteger(randomKey) && randomKey >= 0 && randomKey <= 65535);
   const key = Buffer.alloc(2);
   key.writeUInt16LE(randomKey);
-  return findProgramAddress([Buffer.from('LEDGER_BRIDGE'), publicKeyBytes(owner), key], PROGRAM);
+  return findProgramAddress([Buffer.from(order ? 'LEDGER_ORDER' : 'LEDGER_BRIDGE'), publicKeyBytes(owner), key], PROGRAM);
 }
-type LedgerIntent = Pick<DirectIntent, 'owner' | 'recipient' | 'randomKey' | 'amount' | 'minimum' | 'redeemFee' | 'maxFee' | 'destination'>;
+type LedgerIntent = Pick<DirectIntent, 'owner' | 'recipient' | 'randomKey' | 'amount' | 'minimum' | 'redeemFee' | 'maxFee' | 'destination' | 'order'>;
 /** `init_bridge_ledger` (swap-sdk `createFastMctpBridgeLedgerInstruction`, mode 1): the owner is payer and relayer; no gas drop,
  * Solana relayer fee, referrer or custom payload. Binds recipient, amount, redeem fee, Circle fee, domain and finality. */
 export function mayanInitBridgeLedger(intent: LedgerIntent) {
-  const { owner, recipient, randomKey, amount, minimum, redeemFee, maxFee } = intent, destination = mayanDestination(intent.destination);
+  const { owner, recipient, randomKey, amount, minimum, redeemFee, maxFee, order } = intent, destination = mayanDestination(intent.destination);
   requireProof(isStrictSolanaSigner(owner) && /^0x[0-9a-f]{40}$/.test(recipient) &&
     BigInt(recipient) !== 0n && ![MAYAN, destination.usdc, TRANSMITTER, MESSENGER].includes(recipient) &&
-    amount < (1n << 64n) && minimum > 0n && minimum <= mayanDirectFloor(amount, maxFee, redeemFee));
-  const ledger = mayanLedger(owner, randomKey), key = Buffer.alloc(2);
+    amount < (1n << 64n) && minimum > 0n && (order ? /^[0-9a-f]{64}$/.test(order.tokenOut) && order.amountOutMin > 0n && order.amountOutMin < (1n << 64n) &&
+      order.refundFee >= 0n && order.refundFee < (1n << 64n) && order.deadline > 0n && order.deadline < (1n << 64n) && redeemFee + maxFee < amount
+      : minimum <= mayanDirectFloor(amount, maxFee, redeemFee)));
+  const ledger = mayanLedger(owner, randomKey, order !== undefined), key = Buffer.alloc(2);
   key.writeUInt16LE(randomKey);
   const vault = associatedTokenAddress(ledger, MINT, SPL, ATA);
+  if (order) {
+    // `init_order_ledger` (swap-sdk `createFastMctpOrderLedgerInstruction`, mode 2): owner payer and relayer, no gas drop, Solana fee or referrer.
+    const data = Buffer.alloc(180);
+    anchor('init_order_ledger').copy(data);
+    Buffer.from(recipient.slice(2).padStart(64, '0'), 'hex').copy(data, 8);
+    data.writeBigUInt64LE(amount, 40);
+    data.writeBigUInt64LE(redeemFee, 56);
+    data.writeBigUInt64LE(order.refundFee, 64);
+    data.writeUInt32LE(destination.domain, 80);
+    key.copy(data, 84);
+    data[86] = 2;
+    Buffer.from(order.tokenOut, 'hex').copy(data, 87);
+    data.writeBigUInt64LE(order.amountOutMin, 119);
+    data.writeBigUInt64LE(order.deadline, 127);
+    data.writeBigUInt64LE(maxFee, 168);
+    data.writeUInt32LE(MAYAN_CCTP.minFinalityThreshold, 176);
+    const keys = [owner, ledger, owner, vault, MINT, SYSTEM], writable = [0, 1, 2];
+    return { ledger, vault, programId: PROGRAM, data, accounts: keys.map((pubkey, i) => ({ pubkey, isSigner: pubkey === owner, isWritable: writable.includes(i) })) };
+  }
   const init = Buffer.alloc(124);
   anchor('init_bridge_ledger').copy(init);
   Buffer.from(recipient.slice(2), 'hex').copy(init, 20);
@@ -149,7 +176,8 @@ export function mayanDirectMessage(intent: DirectIntent) {
       pda('denylist_account', publicKeyBytes(ledger)), pda('token_messenger'), pda('remote_token_messenger', Buffer.from(String(mayanDestination(intent.destination).domain))),
       pda('token_minter'), pda('local_token', publicKeyBytes(MINT)), pda('__event_authority'),
       findProgramAddress([Buffer.from('message_transmitter')], CORE), messageAccount, CORE, CCTP_MESSENGER_PROGRAM, SPL, SYSTEM],
-    [0, 1, 2, 4, 11, 13, 14], anchor('bridge')),
+    // `bridge`, or for an order `create_order` (the same CCTP accounts; the ledger read-only, the relayer account writable, as the SDK marks them).
+    intent.order ? [1, 2, 3, 4, 11, 13, 14] : [0, 1, 2, 4, 11, 13, 14], anchor(intent.order ? 'create_order' : 'bridge')),
   ];
   requireProof(instructions.flatMap(i => [i.programId, ...i.accounts.map(a => a.pubkey)]).filter(k => k === messageAccount).length === 1);
   return serializeMessageV0(compileMessageV0(owner, instructions, blockhash, {}));
@@ -365,8 +393,10 @@ export function mayanDirectAttestation(raw: unknown, signature: string, intent: 
     raw.sourceTxHash === signature);
   const messages: unknown[] = raw.messages;
   requireProof(messages.every(m => isObject(m) && m.cctpVersion === 2));
-  const ledger = mayanLedger(intent.owner, intent.randomKey);
-  const hook = '0x01' + address(intent.recipient).slice(2) + '00'.repeat(8) + word(intent.redeemFee).slice(-16) + '00'.repeat(65);
+  const ledger = mayanLedger(intent.owner, intent.randomKey, intent.order !== undefined), o = intent.order;
+  const u64 = (v: bigint) => word(v).slice(-16);
+  const hook = o ? '0x03' + address(intent.recipient).slice(2) + o.tokenOut + u64(o.amountOutMin) + u64(0n) + u64(intent.redeemFee) + u64(o.refundFee) + u64(o.deadline) +
+    '00'.repeat(33) : '0x01' + address(intent.recipient).slice(2) + '00'.repeat(8) + word(intent.redeemFee).slice(-16) + '00'.repeat(65);
   const body = '00000001' + bytes(MINT) + address(MAYAN).slice(2) + word(intent.amount) + bytes(ledger) + word(intent.maxFee) +
     word(0n) + word(0n) + hook.slice(2);
   const tail = bytes(CCTP_MESSENGER_PROGRAM) + address(MESSENGER).slice(2) + address(MAYAN).slice(2) + '000007d0000007d0' + body;
@@ -428,7 +458,7 @@ export async function verifyMayanDirectDelivery(source: SourceRpc, base: Rpc, ci
   const domainLE = Buffer.alloc(4);
   domainLE.writeUInt32LE(mayanDestination(review.destination).domain);
   const send = Buffer.concat([anchor('send_message'), Buffer.from(domainLE.toString('hex') + address(MESSENGER).slice(2) +
-    address(MAYAN).slice(2) + 'd007000056010000' + body, 'hex')]);
+    address(MAYAN).slice(2) + 'd0070000' + Buffer.from(Uint32Array.of(body.length / 2).buffer).toString('hex') + body, 'hex')]);
   const matches = (id: string, data: Buffer, accounts: Record<number, string>) => instructions.filter(i => {
     if (!isObject(i) || i.programIdIndex !== keys.indexOf(id) || i.data !== base58Encode(data) || !Array.isArray(i.accounts)) return false;
     const indexes = i.accounts;
@@ -443,12 +473,20 @@ export async function verifyMayanDirectDelivery(source: SourceRpc, base: Rpc, ci
   if (!tx || isObject(tx) && tx.blockNumber === null) return { kind: 'DESTINATION_PENDING' as const, ...attested };
   const encode = (data: string) => word(BigInt(data.length / 2 - 1)) + data.slice(2).padEnd(Math.ceil((data.length - 2) / 64) * 64, '0');
   const first = encode(message);
-  requireProof(isObject(tx) && tx.hash === hash && hex(tx.to) === MAYAN && hex(tx.input) === supplyTopic('redeem(bytes,bytes)').slice(0, 10) +
-    word(64n) + word(64n + BigInt(first.length / 2)) + first + encode(attestation), 'MAYAN_ATTESTATION_MISMATCH');
+  // A bridge is redeemed (`redeem(message, attestation)`); an order is fulfilled by its auction winner (`fulfillOrder(message, attestation, …)`) or
+  // refunded (`refund(message, attestation)`): in every case the call's two leading byte arguments are exactly this message and attestation.
+  const input = isObject(tx) ? hex(tx.input) : '', selector = input.slice(0, 10), args = input.slice(10);
+  const at = (offset: string) => { const start = Number(BigInt('0x' + offset)) * 2; return '0x' + args.slice(start + 64, start + 64 + Number(BigInt('0x' + args.slice(start, start + 64))) * 2); };
+  const allowed = review.order ? ['fulfillOrder(bytes,bytes,address,bytes)', 'refund(bytes,bytes)'] : ['redeem(bytes,bytes)'];
+  requireProof(isObject(tx) && tx.hash === hash && hex(tx.to) === MAYAN && allowed.some(f => supplyTopic(f).slice(0, 10) === selector) && args.length >= 128 &&
+    at(args.slice(0, 64)) === message && at(args.slice(64, 128)) === attestation &&
+    (review.order !== undefined || input === supplyTopic('redeem(bytes,bytes)').slice(0, 10) + word(64n) + word(64n + BigInt(first.length / 2)) + first + encode(attestation)),
+  'MAYAN_ATTESTATION_MISMATCH');
   await assertMayanDeployments(source, base, hex(tx.blockNumber), debit.slot, burn.destination);
   const delivery = await verifyMayanBaseSettlement(base, burn, hash, { blockHash: hex(tx.blockHash), blockNumber: hex(tx.blockNumber) });
-  requireProof(delivery.kind === 'DELIVERED', 'MAYAN_MINT_MISMATCH');
+  // A bridge is only ever delivered; an order is fulfilled (delivered) or, past its deadline, refunded to its recipient in the destination's USDC.
+  requireProof(delivery.kind === 'DELIVERED' || review.order !== undefined, 'MAYAN_MINT_MISMATCH');
   // Circle's association of this finalized source transaction with the nonce is the accepted trust dependency (CCTP V2 assigns
   // nonces off chain); the nonce and the delivery transaction are claimed by exactly one run, so neither can settle two runs.
-  return { kind: 'DELIVERED' as const, ...attested, delivery: { ...delivery, blockHash: hex(tx.blockHash), blockNumber: Number(quantity(tx.blockNumber)) } };
+  return { kind: delivery.kind, ...attested, delivery: { ...delivery, blockHash: hex(tx.blockHash), blockNumber: Number(quantity(tx.blockNumber)) } };
 }

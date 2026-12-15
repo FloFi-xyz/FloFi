@@ -152,8 +152,12 @@ describe('BUILD-FLOFI-MAYAN-INTEGRATION-001 selection', () => {
     const c = await setup({ relayFeeUnits: 0n });
     const run = await c.service.simulate(bridge({ providers: ['mayan'], selection: 'PREFERENCE_ORDER' }), c.wallet.publicKey);
     expect(run.review.selection.considered.map(x => [x.provider, x.outcome])).toEqual([['mayan', 'SELECTED']]);
+    // An output Mayan delivers only through an auction order: the recorded quote has none for it, so nothing is executable (stated).
+    const eth = bridge({ providers: ['mayan'], outputAsset: { kind: 'NATIVE', decimals: 18 } });
+    await expect(c.service.simulate(eth, c.wallet.publicKey)).rejects.toThrow('MAYAN_NO_ROUTE');
+    // A Solana input Mayan cannot execute here is never quoted for execution.
     c.mayanCalls.length = 0;
-    const sol = bridge({ providers: ['mayan'], outputAsset: { kind: 'NATIVE', decimals: 18 } });
+    const sol = bridge({ providers: ['mayan'], inputAsset: { kind: 'NATIVE', decimals: 9 } });
     await expect(c.service.simulate(sol, c.wallet.publicKey)).rejects.toThrow('MAYAN_ROUTE_NOT_EXECUTABLE');
     expect(c.mayanCalls).toEqual([]);
   });

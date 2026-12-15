@@ -165,7 +165,7 @@ async function discoverMayan(http: UniversalHttp, api: string, r: DiscoveryReque
     if (sameOutput && isMayanDirectQuote(q, r)) {
       try {
         // EVM sources: every FAST_MCTP variant (bridge or auction order, with or without a source swap) on its own provable minimum.
-        const terms = r.source.ecosystem === 'EVM' ? mayanEvmTerms(q, r) : { ...mayanDirectTerms(q, r.amount), order: null };
+        const terms = r.source.ecosystem === 'EVM' || q.hasAuction === true ? mayanEvmTerms(q, r) : { ...mayanDirectTerms(q, r.amount), order: null };
         if (terms.minimum >= mayanSlippageBound(terms.expected, r.slippageBps, terms.order !== null, r.outputToken.decimals))
           return candidate('mayan', terms.order ? 'mayan-fast_mctp-auction' : 'mayan-fast_mctp', 'EXECUTABLE', { executableBy: 'UNIVERSAL_ROUTER', expectedOutput: terms.expected.toString(),
             minimumOutput: terms.minimum.toString(), estimatedDurationSeconds: seconds(q.etaSeconds),
