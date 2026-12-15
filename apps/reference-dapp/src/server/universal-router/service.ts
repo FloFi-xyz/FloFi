@@ -468,7 +468,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     return fail('UNIVERSAL_NO_EXECUTABLE_ROUTE');
     async function reviewMayan(route: UniversalRoute, considered: ProviderConsideration[]): Promise<UniversalReview> {
       const base = bind(evmOf(route.destinationChain).rpc);
-      await assertMayanAdmission(input.solanaRpc, base);
+      await assertMayanAdmission(input.solanaRpc, base, route.destinationChain);
       const built = await buildMayanSolanaSource(input.solanaRpc, route, S.computeUnitPriceMicroLamports).catch((cause: unknown) => {
         const code = cause instanceof Error ? cause.message : '';
         const noSol = code === 'UNIVERSAL_INSUFFICIENT_SOL_FOR_FEES'
@@ -857,7 +857,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     if (height >= src.lastValidBlockHeight) return invalidate('UNIVERSAL_REVIEW_EXPIRED');
     if (isMayan(review.route)) {
       // BUILD-FLOFI-MAYAN-INTEGRATION-001: the official deployments again, and the exact two-signature bytes the wallet will receive.
-      try { await assertMayanAdmission(input.solanaRpc, evmOf(review.route.destinationChain).rpc); }
+      try { await assertMayanAdmission(input.solanaRpc, evmOf(review.route.destinationChain).rpc, review.route.destinationChain); }
       catch (cause) { if (cause instanceof Error && cause.message === 'UNIVERSAL_UNEXPECTED_CONTRACT') return invalidate('UNIVERSAL_STATE_CHANGED_REVIEW_REQUIRED'); throw cause; }
       try { assertMayanHandoff(review); } catch { return invalidate('UNIVERSAL_STATE_CHANGED_REVIEW_REQUIRED'); }
     } else try { await sol.assertSolanaRelayProgram(input.solanaRpc, D.solana); } catch { return invalidate('UNIVERSAL_STATE_CHANGED_REVIEW_REQUIRED'); }

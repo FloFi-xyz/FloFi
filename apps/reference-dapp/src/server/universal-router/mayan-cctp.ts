@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-/** Solana FAST_MCTP direct instructions and Base USDC receipts. These checks do not authorize a
+/** Solana FAST_MCTP direct instructions and EVM (Base, Arbitrum One, Ethereum) USDC receipts. These checks do not authorize a
  * route. In particular a quote, a provider status or an unverified message is never a burn proof.
  * Layouts: Mayan swap-sdk fastMctp, Base FastMCTP.sol, Circle MessageTransmitterV2 and BaseTokenMessenger.
  *
@@ -25,10 +25,10 @@ const CCTP_MESSENGER_PROGRAM = 'CCTPV2vPZJS2u2BBsUoscuikbYjnpFmbFsvVuJdgUMQe';
 export const MAYAN_SOURCE_USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const MINT = MAYAN_SOURCE_USDC;
 const MAYAN = '0xc1062b7c5dc8e4b1df9f200fe360cdc0ed6e7741';
-/** Mayan FastMCTP on Base: the CCTP V2 mint recipient and destination caller that redeems the message. */
+/** Mayan FastMCTP (the same address and bytecode on Base, Arbitrum One and Ethereum): the CCTP V2 mint recipient and destination caller. */
 export const MAYAN_BASE_FAST_MCTP = MAYAN;
+export const MAYAN_EVM_FAST_MCTP = MAYAN;
 export const MAYAN_BASE_USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
-const USDC = MAYAN_BASE_USDC;
 const TRANSMITTER = '0x81d40f21f12a8f0e3252bccb954d722d4c464b64';
 const MESSENGER = '0x28b5a0e9c621a5badaa536219b3a228c8168cf5d';
 function requireProof(ok: unknown, code = 'MAYAN_CCTP_PROOF_INVALID'): asserts ok {
@@ -38,13 +38,53 @@ const SPL = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
 const SYSTEM = '11111111111111111111111111111111';
 export type MayanDirectIntent = Readonly<{ owner: string; messageAccount: string; blockhash: string; randomKey: number;
   recipient: string; amount: bigint; minimum: bigint; redeemFee: bigint; maxFee: bigint;
+  /** BUILD-FLOFI-MULTICHAIN-COVERAGE-001: the EVM destination (CAIP-2 chain): Base (absent, the original route), Arbitrum One or Ethereum. */
+  destination?: string;
   /** Optional ComputeBudget limit and price (micro-lamports), placed first as the official SDK does with its priority fee. */
   computeUnitLimit?: number; computeUnitPrice?: string }>;
 type DirectIntent = MayanDirectIntent;
 export type MayanSigningReview = DirectIntent & { readonly message: string };
 type SigningReview = MayanSigningReview;
-/** Circle CCTP V2 domains: Solana (source) and Base (destination). Standard finality only: no Circle fee and no expiration. */
+/** Circle CCTP V2 domains: Solana (source) and Base (the original destination). Standard finality only: no Circle fee and no expiration. */
 export const MAYAN_CCTP = Object.freeze({ sourceDomain: 5, destinationDomain: 6, minFinalityThreshold: 2000, circleMaxFee: 0n });
+
+/**
+ * BUILD-FLOFI-MULTICHAIN-COVERAGE-001 (P01): the EVM destinations of the direct Solana USDC → USDC FAST_MCTP route, each with its Circle CCTP V2
+ * domain, native USDC and the pinned proxies and implementations of Circle's MessageTransmitterV2, TokenMessengerV2 and USDC (address, proxy code
+ * hash, implementation slot, implementation, implementation code hash). Observed read-only on 2026-12-15 (Base block 0x434eb0f, Arbitrum One block
+ * 0x1fcb63c4, Ethereum block 0x1966355); Mayan FastMCTP's code hash is the same on all three. An unreviewed upgrade fails closed.
+ */
+export type MayanEvmDestination = Readonly<{ chain: string; chainId: bigint; mayanChain: 'base' | 'arbitrum' | 'ethereum'; domain: number; usdc: string;
+  proxies: readonly (readonly [string, string, string, string, string])[] }>;
+const ERC1967 = '0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';
+const USDC_SLOT = '0x7050c9e0f4ca769c69bd3a8ef740bc37934f8e2c036e5a723fd8ee048ed3f8c3';
+const CIRCLE_PROXY = '501b4a60e24ea82032b7442d75995dee3bdbfc17b25caffc3c955eadc8c2a418';
+const MESSENGER_PIN = [MESSENGER, CIRCLE_PROXY, ERC1967, '0x555e272506c06e7e559d57418563742afe363ec8', '81ca2a58e76495642226a9ba09391e5c4c6f8edf618f205dff274d1313144ffa'] as const;
+const DESTINATIONS: Readonly<Record<string, MayanEvmDestination>> = Object.freeze({
+  'eip155:8453': Object.freeze({ chain: 'eip155:8453', chainId: 8453n, mayanChain: 'base' as const, domain: 6, usdc: MAYAN_BASE_USDC, proxies: [
+    [TRANSMITTER, CIRCLE_PROXY, ERC1967, '0x7db629f6acc20be49a0a7565c21cc178e9ac21e3', '5814f08b2cfc739969f545b292e0bac835b38011d5efbd936f921bde393d8fca'], MESSENGER_PIN,
+    [MAYAN_BASE_USDC, '98d785fcb1bf847f287adc2310759fd94cc13e754b974bc72131382e8266f607', USDC_SLOT, '0x2ce6311ddae708829bc0784c967b7d77d19fd779',
+      'dcb3b7ca28662970d0a7cdad420e529fb837d7bf8a246b1a680c20e153db79e8']] as const }),
+  'eip155:42161': Object.freeze({ chain: 'eip155:42161', chainId: 42161n, mayanChain: 'arbitrum' as const, domain: 3, usdc: '0xaf88d065e77c8cc2239327c5edb3a432268e5831', proxies: [
+    [TRANSMITTER, CIRCLE_PROXY, ERC1967, '0x7b93db2bc72faf642cec0adcac4f91718831a1f4', 'bad293319d77ab3eed9877b254f57c176ef942e6f1afc7baf352e5685481a775'], MESSENGER_PIN,
+    ['0xaf88d065e77c8cc2239327c5edb3a432268e5831', 'b46445c0c96a50cd0ae6245d2ceb5058fbbcd24afad9cb878974d8f17b4655c8', USDC_SLOT, '0x86e721b43d4ecfa71119dd38c0f938a75fdb57b3',
+      '797e69ed01b4d30f42e4ec030279528c6fba9cafef2e446e966d10c0e5c23c85']] as const }),
+  'eip155:1': Object.freeze({ chain: 'eip155:1', chainId: 1n, mayanChain: 'ethereum' as const, domain: 0, usdc: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', proxies: [
+    [TRANSMITTER, CIRCLE_PROXY, ERC1967, '0xa30c41865729c248067704d4db9f38385cbe1186', 'b7b2a422acb8daa761be34977acc451fc3754cec19ec8e11d1cb572e3861307d'], MESSENGER_PIN,
+    ['0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', 'c1bcd4dc4f30c4dcf6c9fe462abeaf2efefc065dcb4dec74996e471f1ce219b4', USDC_SLOT, '0x43506849d7c04f9138d1a2050bbf3a0c054402dd',
+      '21a831a7cff1a353b295490f43a66e48e55d1c76c60cd89b24138efd8e8b7c8a']] as const }),
+});
+/** The EVM destination chains of the direct route. */
+export const MAYAN_EVM_DESTINATION_CHAINS: readonly string[] = Object.freeze(Object.keys(DESTINATIONS));
+/** The pinned destination of `chain` (Base when absent), or a proof failure for any other chain. */
+export function mayanDestination(chain: string | undefined = 'eip155:8453'): MayanEvmDestination {
+  const d = DESTINATIONS[chain];
+  requireProof(d);
+  return d;
+}
+/** The destination of a Mayan chain name (`base`, `arbitrum`, `ethereum`), or null. */
+export const mayanDestinationOfMayanChain = (name: string | null | undefined): MayanEvmDestination | null =>
+  Object.values(DESTINATIONS).find(d => d.mayanChain === name) ?? null;
 
 const anchor = (instruction: string) => createHash('sha256').update('global:' + instruction).digest().subarray(0, 8);
 
@@ -55,13 +95,13 @@ export function mayanLedger(owner: string, randomKey: number): string {
   key.writeUInt16LE(randomKey);
   return findProgramAddress([Buffer.from('LEDGER_BRIDGE'), publicKeyBytes(owner), key], PROGRAM);
 }
-type LedgerIntent = Pick<DirectIntent, 'owner' | 'recipient' | 'randomKey' | 'amount' | 'minimum' | 'redeemFee' | 'maxFee'>;
+type LedgerIntent = Pick<DirectIntent, 'owner' | 'recipient' | 'randomKey' | 'amount' | 'minimum' | 'redeemFee' | 'maxFee' | 'destination'>;
 /** `init_bridge_ledger` (swap-sdk `createFastMctpBridgeLedgerInstruction`, mode 1): the owner is payer and relayer; no gas drop,
  * Solana relayer fee, referrer or custom payload. Binds recipient, amount, redeem fee, Circle fee, domain and finality. */
 export function mayanInitBridgeLedger(intent: LedgerIntent) {
-  const { owner, recipient, randomKey, amount, minimum, redeemFee, maxFee } = intent;
+  const { owner, recipient, randomKey, amount, minimum, redeemFee, maxFee } = intent, destination = mayanDestination(intent.destination);
   requireProof(isStrictSolanaSigner(owner) && /^0x[0-9a-f]{40}$/.test(recipient) &&
-    BigInt(recipient) !== 0n && ![MAYAN, USDC, TRANSMITTER, MESSENGER].includes(recipient) &&
+    BigInt(recipient) !== 0n && ![MAYAN, destination.usdc, TRANSMITTER, MESSENGER].includes(recipient) &&
     amount < (1n << 64n) && minimum > 0n && minimum <= mayanDirectFloor(amount, maxFee, redeemFee));
   const ledger = mayanLedger(owner, randomKey), key = Buffer.alloc(2);
   key.writeUInt16LE(randomKey);
@@ -71,7 +111,7 @@ export function mayanInitBridgeLedger(intent: LedgerIntent) {
   Buffer.from(recipient.slice(2), 'hex').copy(init, 20);
   init.writeBigUInt64LE(amount, 40);
   init.writeBigUInt64LE(redeemFee, 56);
-  init.writeUInt32LE(MAYAN_CCTP.destinationDomain, 72); // Circle Base domain
+  init.writeUInt32LE(destination.domain, 72); // Circle destination domain (Base 6, Arbitrum One 3, Ethereum 0)
   key.copy(init, 109);
   init.writeBigUInt64LE(maxFee, 111);
   init.writeUInt32LE(MAYAN_CCTP.minFinalityThreshold, 119);
@@ -81,7 +121,7 @@ export function mayanInitBridgeLedger(intent: LedgerIntent) {
     accounts: keys.map((pubkey, i) => ({ pubkey, isSigner: pubkey === owner, isWritable: writable.includes(i) })) };
 }
 
-/** Reconstruct only the direct, owner-paid Solana USDC → Base USDC mode. No lookup tables,
+/** Reconstruct only the direct, owner-paid Solana USDC → EVM USDC mode (Base, Arbitrum One, Ethereum). No lookup tables,
  * CPI proxy, arbitrary instructions, referral, gas drop, destination call or swap. */
 export function mayanDirectMessage(intent: DirectIntent) {
   const { owner, messageAccount, blockhash, amount } = intent;
@@ -100,7 +140,7 @@ export function mayanDirectMessage(intent: DirectIntent) {
     ix(SPL, [source, vault, owner], [0, 1], transfer),
     ix(PROGRAM, initialize.accounts.map(a => a.pubkey), [0, 1, 2], initialize.data),
     ix(PROGRAM, [ledger, vault, owner, PROGRAM, MINT, pda('denylist_account', publicKeyBytes(owner)), pda('sender_authority'),
-      pda('denylist_account', publicKeyBytes(ledger)), pda('token_messenger'), pda('remote_token_messenger', Buffer.from('6')),
+      pda('denylist_account', publicKeyBytes(ledger)), pda('token_messenger'), pda('remote_token_messenger', Buffer.from(String(mayanDestination(intent.destination).domain))),
       pda('token_minter'), pda('local_token', publicKeyBytes(MINT)), pda('__event_authority'),
       findProgramAddress([Buffer.from('message_transmitter')], CORE), messageAccount, CORE, CCTP_MESSENGER_PROGRAM, SPL, SYSTEM],
     [0, 1, 2, 4, 11, 13, 14], anchor('bridge')),
@@ -153,7 +193,7 @@ export async function verifyMayanSourceDebit(rpc: Parameters<typeof solanaFinali
 
 // The nonce Circle assigned to the finalized Solana burn (CCTP V2 assigns it off chain; Iris associates it with the source transaction).
 type Burn = { readonly nonce: string; readonly messageSender: string; readonly amount: bigint; readonly recipient: string;
-  readonly minimum: bigint; readonly hook: string; readonly maxFee: bigint };
+  readonly minimum: bigint; readonly hook: string; readonly maxFee: bigint; /** The EVM destination chain (Base when absent). */ readonly destination?: string };
 const word = (value: bigint) => value.toString(16).padStart(64, '0');
 const address = (value: string) => '0x' + value.slice(2).padStart(64, '0');
 const bytes = (key: string) => Buffer.from(publicKeyBytes(key)).toString('hex');
@@ -162,14 +202,15 @@ const MINTED = supplyTopic('MintAndWithdraw(address,uint256,address,uint256)');
 const TRANSFER = supplyTopic('Transfer(address,address,uint256)');
 const REFUND = supplyTopic('OrderRefunded(uint32,bytes32,uint256)');
 
-/** Require Circle receipt, mint and net USDC credit in the same finalized canonical Base tx.
+/** Require Circle receipt, mint and net USDC credit in the same finalized canonical destination tx (Base, Arbitrum One or Ethereum).
  * Payload 1 is redeem-only. A refund requires payload 3 and the matching Mayan OrderRefunded. */
 export async function verifyMayanBaseSettlement(rpc: Rpc, burn: Burn, hash: string, redemption?: { blockHash: string; blockNumber: string }) {
+  const destination = mayanDestination(burn.destination), USDC = destination.usdc;
   requireProof(/^0x[0-9a-f]{64}$/.test(hash) && /^0x[0-9a-f]{64}$/.test(burn.nonce) && BigInt(burn.nonce) !== 0n &&
     /^0x[0-9a-f]{40}$/.test(burn.recipient) && ![MAYAN, USDC, TRANSMITTER, MESSENGER].includes(burn.recipient) &&
     BigInt(burn.recipient) !== 0n && burn.amount > 0n && burn.amount < (1n << 64n) && burn.minimum > 0n && burn.minimum <= burn.amount && burn.maxFee >= 0n && burn.maxFee < burn.amount &&
     /^0x(?:01[0-9a-f]{226}|03[0-9a-f]{274})$/.test(burn.hook) && burn.hook.slice(4, 68) === address(burn.recipient).slice(2));
-  requireProof(quantity(await rpc('eth_chainId', [])) === 8453n);
+  requireProof(quantity(await rpc('eth_chainId', [])) === destination.chainId);
   const final = await rpc('eth_getBlockByNumber', ['finalized', false]);
   const receipt = await evmCanonicalReceipt(rpc, hash);
   requireProof(isObject(final) && receipt && quantity(receipt.status) === 1n && quantity(receipt.blockNumber) <= quantity(final.number) &&
@@ -231,21 +272,16 @@ const PROGRAMS = [
 ] as const;
 /** The FAST_MCTP program's pinned identity, shown at Review. */
 export const MAYAN_PROGRAM_PIN = Object.freeze({ id: PROGRAM, programData: PROGRAMS[0][1], deploymentSlot: PROGRAMS[0][2], authority: PROGRAMS[0][3] });
-const ERC1967 = '0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';
-const USDC_SLOT = '0x7050c9e0f4ca769c69bd3a8ef740bc37934f8e2c036e5a723fd8ee048ed3f8c3';
-const CIRCLE_PROXY = '501b4a60e24ea82032b7442d75995dee3bdbfc17b25caffc3c955eadc8c2a418';
-const PROXIES = [
-  [TRANSMITTER, CIRCLE_PROXY, ERC1967, '0x7db629f6acc20be49a0a7565c21cc178e9ac21e3', '5814f08b2cfc739969f545b292e0bac835b38011d5efbd936f921bde393d8fca'],
-  [MESSENGER, CIRCLE_PROXY, ERC1967, '0x555e272506c06e7e559d57418563742afe363ec8', '81ca2a58e76495642226a9ba09391e5c4c6f8edf618f205dff274d1313144ffa'],
-  [USDC, '98d785fcb1bf847f287adc2310759fd94cc13e754b974bc72131382e8266f607', USDC_SLOT, '0x2ce6311ddae708829bc0784c967b7d77d19fd779', 'dcb3b7ca28662970d0a7cdad420e529fb837d7bf8a246b1a680c20e153db79e8'],
-] as const;
 type SourceRpc = Parameters<typeof solanaFinalizedTransaction>[0];
 
-export async function assertMayanDeployments(source: SourceRpc, base: Rpc, at: string, minContextSlot: number) {
+/** `base`: the destination chain's RPC (Base when `destination` is absent; Arbitrum One or Ethereum otherwise). */
+export async function assertMayanDeployments(source: SourceRpc, base: Rpc, at: string, minContextSlot: number, destination?: string) {
   const code = 'UNIVERSAL_UNEXPECTED_CONTRACT';
-  requireProof(quantity(await base('eth_chainId', [])) === 8453n && /^0x[0-9a-f]+$/.test(at), code);
+  let d: MayanEvmDestination;
+  try { d = mayanDestination(destination); } catch { return requireProof(false, code); }
+  requireProof(quantity(await base('eth_chainId', [])) === d.chainId && /^0x[0-9a-f]+$/.test(at), code);
   requireProof(await evmCodeSha256(base, MAYAN, at) === '43019214a5354de484670e78f104b37407fdc5c17a055bb526968cab38c1d7dc', code);
-  await Promise.all(PROXIES.map(async ([proxy, hash, slot, implementation, digest]) => {
+  await Promise.all(d.proxies.map(async ([proxy, hash, slot, implementation, digest]) => {
     requireProof(await evmCodeSha256(base, proxy, at) === hash &&
       hex(await base('eth_getStorageAt', [proxy, slot, at])) === address(implementation) &&
       await evmCodeSha256(base, implementation, at) === digest, code);
@@ -280,6 +316,7 @@ export async function assertMayanDeployments(source: SourceRpc, base: Rpc, at: s
  * Mayan hook). The reviewed transaction contains exactly one burn: a second complete message, or two matching ones, is inconsistent
  * evidence and is refused. Standard finality only: Circle's executed fee and expiration are zero for this restricted path. */
 export function mayanDirectAttestation(raw: unknown, signature: string, intent: DirectIntent) {
+  const destination = mayanDestination(intent.destination);
   requireProof(isObject(raw) && Array.isArray(raw.messages) && raw.messages.length >= 1 && raw.messages.length <= 8 &&
     raw.sourceTxHash === signature);
   const messages: unknown[] = raw.messages;
@@ -290,7 +327,7 @@ export function mayanDirectAttestation(raw: unknown, signature: string, intent: 
     word(0n) + word(0n) + hook.slice(2);
   const tail = bytes(CCTP_MESSENGER_PROGRAM) + address(MESSENGER).slice(2) + address(MAYAN).slice(2) + '000007d0000007d0' + body;
   const ours = (m: Record<string, unknown>) => typeof m.message === 'string' && m.message.length === 2 + 24 + 64 + tail.length &&
-    m.message.startsWith('0x000000010000000500000006') && m.message.slice(90) === tail;
+    m.message.startsWith('0x0000000100000005' + destination.domain.toString(16).padStart(8, '0')) && m.message.slice(90) === tail;
   // A message not yet attested carries no body to compare: wait for it rather than guess which one is ours.
   if (messages.some(m => isObject(m) && m.status !== 'complete')) {
     requireProof(messages.every(m => isObject(m) && (m.status === 'pending_confirmations' || m.status === 'complete')));
@@ -301,7 +338,8 @@ export function mayanDirectAttestation(raw: unknown, signature: string, intent: 
   requireProof(typeof m.message === 'string' && typeof m.attestation === 'string' &&
     /^0x(?:[a-f0-9]{130})+$/.test(m.attestation) && m.attestation.length <= 2 + 130 * 16 && typeof m.eventNonce === 'string' &&
     /^0x[0-9a-f]{64}$/.test(m.eventNonce) && BigInt(m.eventNonce) > 0n && m.message.slice(26, 90) === m.eventNonce.slice(2), 'MAYAN_MESSAGE_MISMATCH');
-  const burn = { nonce: m.eventNonce, messageSender: ledger, amount: intent.amount, recipient: intent.recipient, minimum: intent.minimum, maxFee: intent.maxFee, hook };
+  const burn = { nonce: m.eventNonce, messageSender: ledger, amount: intent.amount, recipient: intent.recipient, minimum: intent.minimum, maxFee: intent.maxFee, hook,
+    destination: destination.chain };
   // Circle's own record of the destination mint, when present: a candidate only, verified like any other.
   const minted = typeof m.destinationMintTxHash === 'string' && /^0x[0-9a-fA-F]{64}$/.test(m.destinationMintTxHash) ? m.destinationMintTxHash.toLowerCase() : null;
   return { burn, body, message: m.message as string, attestation: m.attestation as string, destinationMintTxHash: minted };
@@ -343,7 +381,9 @@ export async function verifyMayanDirectDelivery(source: SourceRpc, base: Rpc, ci
   const vault = associatedTokenAddress(burn.messageSender, MINT, SPL, ATA);
   const spl = Buffer.alloc(9);
   spl[0] = 8; spl.writeBigUInt64LE(review.amount, 1);
-  const send = Buffer.concat([anchor('send_message'), Buffer.from('06000000' + address(MESSENGER).slice(2) +
+  const domainLE = Buffer.alloc(4);
+  domainLE.writeUInt32LE(mayanDestination(review.destination).domain);
+  const send = Buffer.concat([anchor('send_message'), Buffer.from(domainLE.toString('hex') + address(MESSENGER).slice(2) +
     address(MAYAN).slice(2) + 'd007000056010000' + body, 'hex')]);
   const matches = (id: string, data: Buffer, accounts: Record<number, string>) => instructions.filter(i => {
     if (!isObject(i) || i.programIdIndex !== keys.indexOf(id) || i.data !== base58Encode(data) || !Array.isArray(i.accounts)) return false;
@@ -361,7 +401,7 @@ export async function verifyMayanDirectDelivery(source: SourceRpc, base: Rpc, ci
   const first = encode(message);
   requireProof(isObject(tx) && tx.hash === hash && hex(tx.to) === MAYAN && hex(tx.input) === supplyTopic('redeem(bytes,bytes)').slice(0, 10) +
     word(64n) + word(64n + BigInt(first.length / 2)) + first + encode(attestation), 'MAYAN_ATTESTATION_MISMATCH');
-  await assertMayanDeployments(source, base, hex(tx.blockNumber), debit.slot);
+  await assertMayanDeployments(source, base, hex(tx.blockNumber), debit.slot, burn.destination);
   const delivery = await verifyMayanBaseSettlement(base, burn, hash, { blockHash: hex(tx.blockHash), blockNumber: hex(tx.blockNumber) });
   requireProof(delivery.kind === 'DELIVERED', 'MAYAN_MINT_MISMATCH');
   // Circle's association of this finalized source transaction with the nonce is the accepted trust dependency (CCTP V2 assigns

@@ -58,6 +58,10 @@ const T0 = Date.parse('2026-12-15T12:00:00.000Z');
 const SOL_USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', BASE_USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
 const RECIPIENT = '0x2222222222222222222222222222222222222222';
 const DIRECT = JSON.parse(readFileSync(new URL('../testdata/universal/mayan-quote-sol-base-direct.json', import.meta.url), 'utf8')).response as { quotes: Record<string, unknown>[] };
+/** BUILD-FLOFI-MULTICHAIN-COVERAGE-001 (P01): the recorded official direct quotes to Arbitrum One and Ethereum, chosen by the request's `toChain`. */
+const QUOTES: Readonly<Record<string, { quotes: Record<string, unknown>[] }>> = { base: DIRECT, ...Object.fromEntries(['arbitrum', 'ethereum'].map(chain =>
+  [chain, JSON.parse(readFileSync(new URL(`../testdata/universal/mayan-quote-sol-${chain}-direct.json`, import.meta.url), 'utf8')).response])) };
+const ARB_USDC = '0xaf88d065e77c8cc2239327c5edb3a432268e5831', ETH_USDC = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48';
 
 function bridge(fields: Partial<UniversalBridgeFields> = {}): SemanticWorkflow {
   const node = createUniversalBridgeNode('node-bridge', { sourceChain: UNIVERSAL_NETWORKS.solana.chain, destinationChain: UNIVERSAL_NETWORKS.base.chain,
@@ -79,7 +83,8 @@ async function setup(options: { relayFeeUnits?: bigint; mayan?: (url: string) =>
   let clock = T0;
   const D = mockedUniversalDeployment();
   const evm = Object.fromEntries(Object.keys(D.evm).map(chain => [chain, createEvmMockChain(D.evm[chain]!, { now: () => clock,
-    tokens: chain === UNIVERSAL_NETWORKS.base.chain ? { [BASE_USDC]: 6 } : {} })]));
+    tokens: chain === UNIVERSAL_NETWORKS.base.chain ? { [BASE_USDC]: 6 } : chain === UNIVERSAL_NETWORKS['arbitrum-one'].chain ? { [ARB_USDC]: 6 }
+      : chain === UNIVERSAL_NETWORKS.ethereum.chain ? { [ETH_USDC]: 6 } : {} })]));
   const solana = createSolanaMock(D.solana, { mints: { [SOL_USDC]: 6 } });
   proofs.height = solana.state.height;
   const relayMock = createRelayMock({ now: () => clock, decimals: () => 6, symbol: () => 'USDC', ...options.relayFeeUnits !== undefined ? { feeUnits: options.relayFeeUnits } : {} });
@@ -88,7 +93,8 @@ async function setup(options: { relayFeeUnits?: bigint; mayan?: (url: string) =>
   const mayanHttp = { get: async (url: string) => {
     mayanCalls.push(url);
     if (options.mayan) return options.mayan(url);
-    return url.includes('/swap/trx/') ? { clientStatus: 'COMPLETED', redeemTxHash: '0x' + 'ab'.repeat(32) } : structuredClone(DIRECT);
+    return url.includes('/swap/trx/') ? { clientStatus: 'COMPLETED', redeemTxHash: '0x' + 'ab'.repeat(32) }
+      : structuredClone(QUOTES[new URL(url).searchParams.get('toChain') ?? 'base'] ?? { quotes: [] });
   }, post: async () => { throw new Error('UNEXPECTED_POST'); } };
   const dir = await mkdtemp(join(tmpdir(), 'flofi-mayan-'));
   const create = () => createUniversalRouterService({ storage: createFileExecutionStorage(dir, 'UNIVERSAL_BUSY'), evmRpcs: Object.fromEntries(Object.entries(evm).map(([c, m]) => [c, m.rpc])),
@@ -268,4 +274,36 @@ describe('BUILD-FLOFI-MAYAN-INTEGRATION-001 signing, settlement and reconciliati
     proofs.delivery.mockResolvedValue({ divergent: 'UNIVERSAL_MAYAN_EVIDENCE_MISMATCH' });
     expect(await c.service.observe(run.id)).toMatchObject({ phase: 'RECONCILIATION_REQUIRED', verdict: 'DIVERGENT', error: 'UNIVERSAL_MAYAN_EVIDENCE_MISMATCH' });
   });
+});
+
+describe('BUILD-FLOFI-MULTICHAIN-COVERAGE-001 (P01): Solana USDC to Arbitrum One and Ethereum USDC', () => {
+  it.each([['arbitrum-one', ARB_USDC], ['ethereum', ETH_USDC]] as const)('%s: BEST selects among executable routes, the exact handoff is signed once, settlement needs the proven redemption',
+    async (key, usdc) => {
+      const c = await setup();
+      const network = UNIVERSAL_NETWORKS[key];
+      const w = bridge({ destinationChain: network.chain, outputAsset: { kind: 'TOKEN', address: usdc, decimals: 6 } });
+      const run = await c.service.simulate(w, c.wallet.publicKey);
+      // Both providers answered for the same output (USDC on that chain, same recipient); the higher guaranteed minimum is selected, with no preference.
+      const considered = run.review.selection.considered;
+      expect(considered.map(x => x.provider)).toEqual(['relay', 'mayan']);
+      const best = [...considered].filter(x => x.minimumOutput !== null).sort((a, b) => BigInt(b.minimumOutput!) > BigInt(a.minimumOutput!) ? 1 : -1)[0]!;
+      expect(run.review.route.provider).toBe(best.provider);
+      expect(c.mayanCalls.some(url => url.includes(`toChain=${key === 'ethereum' ? 'ethereum' : 'arbitrum'}`))).toBe(true);
+      // Mayan explicitly: its route binds that destination, domain and USDC; the owner signs the reviewed two-signature bytes and nothing else.
+      const wm = bridge({ destinationChain: network.chain, outputAsset: { kind: 'TOKEN', address: usdc, decimals: 6 }, providers: ['mayan'], selection: 'PREFERENCE_ORDER' });
+      const mayan = await c.service.simulate(wm, c.wallet.publicKey);
+      expect(mayan.review.route).toMatchObject({ provider: 'mayan', destinationChain: network.chain, outputToken: { address: usdc },
+        order: { orderData: { destinationDomain: key === 'ethereum' ? 0 : 3 } } });
+      const reviewed = await c.service.review(mayan.id, mayan.review.commitment, wm);
+      const { signature } = await submitted(c, reviewed, wm);
+      expect(c.solana.state.sent.has(signature)).toBe(true);
+      expect(await c.service.observe(reviewed.id)).toMatchObject({ phase: 'IN_FLIGHT', destination: null, error: 'UNIVERSAL_ATTESTATION_PENDING' });
+      const block = await (c.evm[network.chain]!.rpc('eth_getBlockByNumber', ['latest', false]) as Promise<{ number: string; hash: string }>);
+      const proof = { nonce: '0x' + '0'.repeat(63) + '2', delivery: { chainId: network.chain, transactionHash: '0x' + 'ef'.repeat(32), position: { kind: 'BLOCK' as const,
+        height: Number(block.number) }, blockHash: block.hash, timestamp: Math.floor(T0 / 1000), recipient: RECIPIENT, token: usdc, amount: mayan.review.route.minimumOutput,
+        orderBound: true, orderProof: 'MAYAN_CCTP_V2_V1' as const, discoveredBy: 'PROVIDER_HINT' as const, contentHash: '0x' + '13'.repeat(32), final: true } };
+      proofs.delivery.mockImplementation(async (nonce, claim) => (await claim(nonce, proof.delivery.transactionHash)) ? proof : { divergent: 'X' });
+      expect(await c.service.observe(reviewed.id)).toMatchObject({ phase: 'RECONCILED', verdict: 'RECONCILED', received: mayan.review.route.minimumOutput,
+        destination: { chainId: network.chain, token: usdc, orderProof: 'MAYAN_CCTP_V2_V1' } });
+    });
 });

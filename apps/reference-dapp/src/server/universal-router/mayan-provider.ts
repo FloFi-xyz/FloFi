@@ -3,7 +3,8 @@
  * BUILD-FLOFI-MAYAN-INTEGRATION-001: Mayan as an executable routing provider of the universal router, beside Relay.
  *
  * Executable mode: Mayan's direct FAST_MCTP bridge (Circle CCTP V2, standard finality, no auction, no swap, no gas drop, no referrer, no
- * custom payload) from Solana USDC to Base USDC. Its quote is a claim; FloFi accepts only a quote whose terms its own builder reproduces
+ * custom payload) from Solana USDC to native USDC on Base, Arbitrum One or Ethereum (BUILD-FLOFI-MULTICHAIN-COVERAGE-001: the destination is the
+ * request's, each with its own pinned Circle deployments and domain). Its quote is a claim; FloFi accepts only a quote whose terms its own builder reproduces
  * (`mayanInitBridgeLedger`, the layout of the official swap-sdk `createFastMctpBridgeLedgerInstruction`) and whose minimum it can prove:
  *  - the owner pays and relays (no Mayan Solana relayer signer); the Circle fee must be zero and the finality threshold standard (2000);
  *  - the guaranteed minimum is the contract's own floor: input minus the redeem fee, minus FastMCTP's protocol fee at its 100 bps cap
@@ -19,7 +20,7 @@ import { publicKeyBytes } from '@defi-workflow-engine/reference-compiler';
 import { UNIVERSAL_ROUTER_DEPLOYMENT } from '@defi-workflow-engine/action-registry';
 import { providerHttpError, providerRefusalCode, type UniversalHttp, type UniversalHttpOptions } from './http.ts';
 import type { ProviderStatus, ProviderStatusHint, UniversalQuoteRequest } from './relay-provider.ts';
-import { MAYAN_BASE_FAST_MCTP, MAYAN_BASE_USDC, MAYAN_CCTP, MAYAN_FAST_MCTP_PROGRAM, MAYAN_SOURCE_USDC, mayanDirectFloor, mayanInitBridgeLedger } from './mayan-cctp.ts';
+import { MAYAN_CCTP, MAYAN_EVM_FAST_MCTP, MAYAN_FAST_MCTP_PROGRAM, MAYAN_SOURCE_USDC, mayanDestinationOfMayanChain, mayanDirectFloor, mayanInitBridgeLedger } from './mayan-cctp.ts';
 
 export const MAYAN_PROTOCOL = 'mayan-fast-mctp';
 const UNITS = /^(0|[1-9][0-9]{0,77})$/;
@@ -31,7 +32,7 @@ const SOLANA_SIGNATURE = /^[1-9A-HJ-NP-Za-km-z]{64,90}$/;
 
 export type MayanProviderAdapter = {
   readonly id: 'mayan';
-  /** Whether this request is the executable direct pair (Solana USDC → Base USDC). Anything else is never quoted for execution. */
+  /** Whether this request is an executable direct pair (Solana USDC → Base, Arbitrum One or Ethereum USDC). Anything else is never quoted for execution. */
   readonly executes: (request: Pick<UniversalQuoteRequest, 'source' | 'destination' | 'inputToken' | 'outputToken'>) => boolean;
   readonly quote: (request: UniversalQuoteRequest) => Promise<UniversalRoute>;
   /** Mayan's swap status by source signature: a hint naming candidate destination transactions, never settlement proof. */
@@ -51,16 +52,19 @@ export function mayanQuoteParams(r: Pick<UniversalQuoteRequest, 'source' | 'dest
 }
 
 export function mayanExecutesPair(r: Pick<UniversalQuoteRequest, 'source' | 'destination' | 'inputToken' | 'outputToken'>): boolean {
-  return r.source.providers.mayan === 'solana' && r.destination.providers.mayan === 'base' && r.inputToken.kind === 'TOKEN' && r.outputToken.kind === 'TOKEN' &&
-    r.inputToken.address === MAYAN_SOURCE_USDC && r.outputToken.address?.toLowerCase() === MAYAN_BASE_USDC && r.inputToken.decimals === 6 && r.outputToken.decimals === 6;
+  const destination = mayanDestinationOfMayanChain(r.destination.providers.mayan);
+  return r.source.providers.mayan === 'solana' && destination !== null && destination.chain === r.destination.chain && r.inputToken.kind === 'TOKEN' &&
+    r.outputToken.kind === 'TOKEN' && r.inputToken.address === MAYAN_SOURCE_USDC && r.outputToken.address?.toLowerCase() === destination.usdc &&
+    r.inputToken.decimals === 6 && r.outputToken.decimals === 6;
 }
 
 /** Whether one Mayan quote is the executable direct FAST_MCTP bridge for this request (field by field, nothing inferred). */
 export function isMayanDirectQuote(q: Record<string, unknown>, r: Pick<UniversalQuoteRequest, 'source' | 'destination' | 'inputToken' | 'outputToken' | 'amount'>): boolean {
   const from = isObject(q.fromToken) ? q.fromToken : {}, to = isObject(q.toToken) ? q.toToken : {};
-  return mayanExecutesPair(r) && q.type === 'FAST_MCTP' && q.hasAuction === false && q.onlyBridging === true && (q.referrerBps ?? 0) === 0 &&
-    q.fromChain === 'solana' && q.toChain === 'base' && from.contract === MAYAN_SOURCE_USDC && typeof to.contract === 'string' &&
-    to.contract.toLowerCase() === MAYAN_BASE_USDC && from.decimals === 6 && to.decimals === 6 && q.effectiveAmountIn64 === r.amount &&
+  const destination = mayanDestinationOfMayanChain(r.destination.providers.mayan);
+  return mayanExecutesPair(r) && destination !== null && q.type === 'FAST_MCTP' && q.hasAuction === false && q.onlyBridging === true && (q.referrerBps ?? 0) === 0 &&
+    q.fromChain === 'solana' && q.toChain === destination.mayanChain && from.contract === MAYAN_SOURCE_USDC && typeof to.contract === 'string' &&
+    to.contract.toLowerCase() === destination.usdc && from.decimals === 6 && to.decimals === 6 && q.effectiveAmountIn64 === r.amount &&
     (q.fastMctpInputContract === undefined || q.fastMctpInputContract === MAYAN_SOURCE_USDC) && (q.gasDrop ?? 0) === 0 && !q.relayer &&
     q.circleMaxFee64 === MAYAN_CCTP.circleMaxFee.toString() && q.fastMctpMinFinality === MAYAN_CCTP.minFinalityThreshold &&
     typeof q.redeemRelayerFee64 === 'string' && UNITS.test(q.redeemRelayerFee64) && typeof q.expectedAmountOutBaseUnits === 'string' &&
@@ -89,11 +93,11 @@ export function normalizeMayanQuote(raw: unknown, r: UniversalQuoteRequest, rand
   const q = direct[0]!, terms = mayanDirectTerms(q, r.amount);
   // The owner's slippage bound applies to the provable floor exactly as to any provider's guaranteed minimum.
   if (terms.minimum < terms.expected * BigInt(10_000 - r.slippageBps) / 10_000n) fail('MAYAN_MINIMUM_BELOW_SLIPPAGE');
-  const recipient = r.recipient.toLowerCase();
+  const recipient = r.recipient.toLowerCase(), destination = mayanDestinationOfMayanChain(r.destination.providers.mayan)!;
   const init = mayanInitBridgeLedger({ owner: r.owner, recipient, randomKey, amount: BigInt(r.amount), minimum: terms.minimum, redeemFee: terms.redeemFee,
-    maxFee: MAYAN_CCTP.circleMaxFee });
+    maxFee: MAYAN_CCTP.circleMaxFee, destination: destination.chain });
   const expiresMs = r.nowMs + r.reviewTtlSeconds * 1000, eta = typeof q.etaSeconds === 'number' && Number.isFinite(q.etaSeconds) ? Math.max(0, Math.min(86_400, Math.round(q.etaSeconds))) : 0;
-  const hash = rawHash(raw), USDC = MAYAN_BASE_USDC, base = r.destination.chain;
+  const hash = rawHash(raw), USDC = destination.usdc, base = r.destination.chain;
   return canonicalizeUniversalRoute({ format: 'flofi.universal-route.v1', provider: 'mayan', protocol: MAYAN_PROTOCOL, sourceChain: r.source.chain, destinationChain: base,
     inputToken: { ...r.inputToken, symbol: 'USDC' }, outputToken: { ...r.outputToken, address: USDC, symbol: 'USDC' }, inputAmount: r.amount,
     expectedOutput: terms.expected.toString(), minimumOutput: terms.minimum.toString(), slippageBps: r.slippageBps, depositor: r.owner, recipient, refundAddress: r.owner,
@@ -107,9 +111,9 @@ export function normalizeMayanQuote(raw: unknown, r: UniversalQuoteRequest, rand
     source: { ecosystem: 'SOLANA', chainId: r.source.chain, instruction: { programId: init.programId, accounts: init.accounts, data: '0x' + init.data.toString('hex') } },
     order: { kind: 'MAYAN_FAST_MCTP_V1', orderId: '0x' + Buffer.from(publicKeyBytes(init.ledger)).toString('hex'),
       orderData: { mode: 'FAST_MCTP_BRIDGE', ledger: init.ledger, ledgerSeed: randomKey, redeemFee: terms.redeemFee.toString(), circleMaxFee: MAYAN_CCTP.circleMaxFee.toString(),
-        minFinalityThreshold: MAYAN_CCTP.minFinalityThreshold, sourceDomain: MAYAN_CCTP.sourceDomain, destinationDomain: MAYAN_CCTP.destinationDomain,
-        mintRecipient: MAYAN_BASE_FAST_MCTP },
-      solver: MAYAN_BASE_FAST_MCTP, deadline: Math.floor(expiresMs / 1000) + 600, depository: MAYAN_FAST_MCTP_PROGRAM, refunds: [] },
+        minFinalityThreshold: MAYAN_CCTP.minFinalityThreshold, sourceDomain: MAYAN_CCTP.sourceDomain, destinationDomain: destination.domain,
+        mintRecipient: MAYAN_EVM_FAST_MCTP },
+      solver: MAYAN_EVM_FAST_MCTP, deadline: Math.floor(expiresMs / 1000) + 600, depository: MAYAN_FAST_MCTP_PROGRAM, refunds: [] },
     destination: { additionalAuthorization: 'NONE' },
     quote: { id: typeof q.quoteId === 'string' && /^[A-Za-z0-9_:-]{1,160}$/.test(q.quoteId) ? q.quoteId : 'mayan-' + hash.slice(2, 34), rawHash: hash, quotedAt: iso(r.nowMs),
       expiresAt: iso(expiresMs), estimatedDurationSeconds: eta } });
