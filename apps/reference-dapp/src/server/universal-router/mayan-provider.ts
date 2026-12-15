@@ -143,4 +143,3 @@ export function createMayanProvider(config: { readonly http: UniversalHttp; read
       return normalizeMayanStatus(await config.http.get(`${explorer}/swap/trx/${signature}`));
     } });
 }
-
