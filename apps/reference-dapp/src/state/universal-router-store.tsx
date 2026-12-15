@@ -8,6 +8,8 @@ import { useWorkflow } from './workflow-store';
 import { injected, useBuild009Wallet } from './build009-wallet-store';
 import { useJupiter } from './jupiter-store';
 import { signSolanaMessage, signWithSolanaWallet } from '../wallet/solana-wallet';
+import { bindFloFiSigning } from '../wallet/flofi-wallet-channel';
+import { signingContextOf } from '../wallet/flofi-signing';
 import { prepareEvmBridge, universalBegin, universalDiscover, universalHandoff, universalInfo, universalInvalidate, universalObserve, universalRefresh, universalReport, universalReview,
   universalRouterAvailability, universalRuns, universalSimulate, universalStatus, universalSubmit, universalWalletFailure, type UniversalEcosystem,
   type UniversalRunSummary } from '../app/universal-router-action';
@@ -424,6 +426,8 @@ export function UniversalRouterProvider({ children, approvalDestination = null }
     setSigning(true);
     try {
       // The sole owner-signature request, reachable only from the owner's Execute click. Phantom may append verified Lighthouse assertions.
+      // BUILD-FLOFI-MULTICHAIN-COVERAGE-001 (P03): FloFi Wallet (Privy) signs only for this reviewed run (no effect on any other wallet).
+      bindFloFiSigning(session.wallet, signingContextOf(current.id, 'crosschain-universal'));
       signed = await signWithSolanaWallet(session, begun.unsignedTransaction, 'UNIVERSAL', validateSession);
       validateSession();
     } catch (cause) {

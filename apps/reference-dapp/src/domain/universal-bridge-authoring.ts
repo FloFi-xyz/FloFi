@@ -30,7 +30,7 @@ export const UNIVERSAL_BRIDGE_ROUTING: Readonly<Record<UniversalBridgeRouting, {
   LIFI: { providers: ['lifi'], selection: 'PREFERENCE_ORDER' }, MAYAN: { providers: ['mayan'], selection: 'PREFERENCE_ORDER' }, ACROSS: { providers: ['across'], selection: 'PREFERENCE_ORDER' } });
 export const UNIVERSAL_BRIDGE_ROUTING_LABEL: Readonly<Record<UniversalBridgeRouting, string>> = Object.freeze({
   BEST: 'Automatic: the executable route with the highest guaranteed minimum', RELAY: 'Relay only', LIFI: 'LI.FI only (quotes; execution not available yet)',
-  MAYAN: 'Mayan only (quotes; execution not available yet)', ACROSS: 'Across only (certified Router pairs)' });
+  MAYAN: 'Mayan only (direct USDC bridges; other routes are quotes)', ACROSS: 'Across only (certified Router pairs)' });
 /** The shared 1% authoring default. */
 export const UNIVERSAL_BRIDGE_DEFAULT_SLIPPAGE = DEFAULT_SLIPPAGE;
 export const UNIVERSAL_BRIDGE_NETWORKS: readonly { readonly key: UniversalNetworkKey; readonly label: string }[] = Object.freeze(

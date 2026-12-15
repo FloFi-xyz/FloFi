@@ -37,6 +37,12 @@ export const SIGNING_FLOWS = Object.freeze({
    * (`wfr_…`) on that network — its EIP-7702 upgrade authorization (after the owner's consent), its USDC permit and its v0.8 operation, each
    * re-derived by the server from the prepared group, never from the page.
    */
+  /**
+   * BUILD-FLOFI-MULTICHAIN-COVERAGE-001 (P03): the universal router's Solana-source bridge (Relay or Mayan), its PREPARED deposit attempt. The
+   * request carries the exact reviewed wire bytes: a Mayan transaction already holds the one-use CCTP message account's Review signature in its
+   * second slot (it is compared byte for byte, never re-signed); the owner's slot is the only one FloFi Wallet fills.
+   */
+  'universal-solana-bridge': { ecosystem: 'solana', run: /^xuni-[a-f0-9]{32}$/ },
   'base-circle-gas': { ecosystem: 'evm', run: /^wfr_[a-z2-7]{26}$/ },
   'arbitrum-circle-gas': { ecosystem: 'evm', run: /^wfr_[a-z2-7]{26}$/ },
   'ethereum-circle-gas': { ecosystem: 'evm', run: /^wfr_[a-z2-7]{26}$/ },

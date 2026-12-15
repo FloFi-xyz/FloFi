@@ -10,7 +10,9 @@ describe('signing binding', () => {
   it('lists exactly the flows FloFi Wallet can bind, by run namespace', () => {
     // Owner requirement (FloFi Wallet + Circle): the due Circle-paid group of a workflow run on Base, Arbitrum One or Ethereum.
     expect(Object.keys(SIGNING_FLOWS).sort()).toEqual(['arbitrum-circle-gas', 'arbitrum-mainnet-transfer', 'arbitrum-swap', 'base-circle-gas', 'base-mainnet-transfer', 'base-swap',
-      'ethereum-circle-gas', 'ethereum-mainnet-transfer', 'ethereum-swap', 'jupiter-swap', 'robinhood-mainnet-transfer', 'robinhood-swap', 'solana-transfer']);
+      'ethereum-circle-gas', 'ethereum-mainnet-transfer', 'ethereum-swap', 'jupiter-swap', 'robinhood-mainnet-transfer', 'robinhood-swap', 'solana-transfer',
+      // BUILD-FLOFI-MULTICHAIN-COVERAGE-001 (P03): the universal router's Solana-source bridge (Relay and Mayan).
+      'universal-solana-bridge']);
     // A workflow run id is never guessed into a Circle flow (its network is named by `circleSigningContext`).
     expect(signingContextOf('wfr_' + 'a'.repeat(26), 'workflow-run')).toEqual({ flow: 'workflow-run', runId: 'wfr_' + 'a'.repeat(26) });
     // Mainnet only: the Devnet flows are not FloFi Wallet flows (their runs fall back to their own name, which is refused).

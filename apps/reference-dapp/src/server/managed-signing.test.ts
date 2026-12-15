@@ -193,7 +193,8 @@ describe('request decoding', () => {
     expect(parseSigningRequest({ ...op, flow: 'x', signing: { flow: 'base-swap', runId: SWAP_ID } })).toBeNull();
     const wire = b64(Uint8Array.from([1, ...new Array(64).fill(0), ...MESSAGE]));
     expect(parseSigningRequest({ flow: 'jupiter-swap', runId: JUPITER_ID, op: 'solana_sign_transaction', address: SOL_OWNER, chain: 'solana:mainnet', transaction: wire })?.request)
-      .toEqual({ ecosystem: 'solana', chain: 'solana:mainnet', address: SOL_OWNER, message: MESSAGE });
+      .toEqual({ ecosystem: 'solana', chain: 'solana:mainnet', address: SOL_OWNER, message: MESSAGE, wire: Uint8Array.from([1, ...new Array(64).fill(0), ...MESSAGE]),
+        presigned: false });
   });
   it('formats base units without floating point', () => {
     expect(units('1', 18, 'ETH')).toBe('0.000000000000000001 ETH');

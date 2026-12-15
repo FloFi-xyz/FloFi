@@ -18,7 +18,7 @@ import { UNIVERSAL_NETWORKS, UNIVERSAL_QUOTE_SUBJECTS, UNIVERSAL_ROUTER_MAXIMUM_
 import { UNIVERSAL_ROUTER_DEPLOYMENT } from '@defi-workflow-engine/action-registry';
 import { createLogger } from '@defi-workflow-engine/cloud-runtime';
 import { providerHttpError, providerRefusalCode, type UniversalHttp, type UniversalHttpOptions } from './http.ts';
-import { isMayanDirectQuote, mayanDirectTerms } from './mayan-provider.ts';
+import { isMayanDirectQuote, mayanDirectTerms, mayanEvmTerms, mayanSlippageBound } from './mayan-provider.ts';
 import { normalizeRelayQuote, relayCurrency, relayQuoteBody, relayQuoteRefusal, RELAY_API, type UniversalQuoteRequest } from './relay-provider.ts';
 
 export type DiscoveryStatus = 'EXECUTABLE' | 'LIVE_QUOTE' | 'SUPPORTED_BY_PROVIDER' | 'TEMPORARILY_UNAVAILABLE' | 'NO_ROUTE' | 'BELOW_MINIMUM' | 'ABOVE_MAXIMUM' | 'INSUFFICIENT_LIQUIDITY' | 'INTERNAL_ERROR';
@@ -138,7 +138,7 @@ async function discoverLifi(http: UniversalHttp, api: string, r: DiscoveryReques
 }
 
 // --- Mayan -------------------------------------------------------------------------------------------------------------
-async function discoverMayan(http: UniversalHttp, api: string, r: DiscoveryRequest, sdkVersion: string, o: UniversalHttpOptions): Promise<DiscoveryCandidate[]> {
+async function discoverMayan(http: UniversalHttp, api: string, r: UniversalQuoteRequest, sdkVersion: string, o: UniversalHttpOptions): Promise<DiscoveryCandidate[]> {
   const S = r.source, D = r.destination;
   if (!S.providers.mayan || !D.providers.mayan) return [candidate('mayan', 'mayan', 'NO_ROUTE', { reason: 'MAYAN_NETWORK_UNSUPPORTED' })];
   // Mayan encodes every native coin (SOL included) as the zero address.
@@ -159,17 +159,20 @@ async function discoverMayan(http: UniversalHttp, api: string, r: DiscoveryReque
     const sameOutput = q.fromChain === S.providers.mayan && q.toChain === D.providers.mayan &&
       sameAddress(S, fromToken.contract, token(r.inputToken)) && sameAddress(D, toToken.contract, token(r.outputToken)) &&
       fromToken.decimals === r.inputToken.decimals && toToken.decimals === r.outputToken.decimals && positiveQuote(q.expectedAmountOutBaseUnits, q.minAmountOutBaseUnits);
-    // BUILD-FLOFI-MAYAN-INTEGRATION-001: the direct FAST_MCTP bridge (Solana USDC → Base USDC) is executable by the universal router, with
-    // FloFi's provable floor as its minimum (never Mayan's own figure); every other Mayan mode and pair stays a comparison quote.
+    // BUILD-FLOFI-MAYAN-INTEGRATION-001 / MULTICHAIN-COVERAGE-001: Mayan's FAST_MCTP routes the universal router executes (see mayan-provider.ts),
+    // each with FloFi's provable minimum (a bridge's floor, an order's on-chain minimum), never Mayan's own figure; any other quote is a comparison.
     let reason = 'MAYAN_ROUTE_NOT_EXECUTABLE';
     if (sameOutput && isMayanDirectQuote(q, r)) {
       try {
-        const terms = mayanDirectTerms(q, r.amount);
-        if (terms.minimum >= terms.expected * BigInt(10_000 - r.slippageBps) / 10_000n)
-          return candidate('mayan', 'mayan-fast_mctp', 'EXECUTABLE', { executableBy: 'UNIVERSAL_ROUTER', expectedOutput: terms.expected.toString(),
+        // EVM sources: every FAST_MCTP variant (bridge or auction order, with or without a source swap) on its own provable minimum.
+        const terms = r.source.ecosystem === 'EVM' || q.hasAuction === true ? mayanEvmTerms(q, r) : { ...mayanDirectTerms(q, r.amount), order: null };
+        if (terms.minimum >= mayanSlippageBound(terms.expected, r.slippageBps, terms.order !== null, r.outputToken.decimals))
+          return candidate('mayan', terms.order ? 'mayan-fast_mctp-auction' : 'mayan-fast_mctp', 'EXECUTABLE', { executableBy: 'UNIVERSAL_ROUTER', expectedOutput: terms.expected.toString(),
             minimumOutput: terms.minimum.toString(), estimatedDurationSeconds: seconds(q.etaSeconds),
-            expiresAt: new Date(Date.now() + UNIVERSAL_ROUTER_DEPLOYMENT.reviewTtlSeconds * 1000).toISOString(),
+            expiresAt: new Date(Math.min(r.nowMs + r.reviewTtlSeconds * 1000, terms.order ? Number(terms.order.deadline) * 1000 : Infinity)).toISOString(),
             fees: [...terms.redeemFee > 0n ? [{ label: 'Mayan redeem relayer fee', amount: terms.redeemFee.toString(), symbol: 'USDC', decimals: 6, included: true, chainId: D.chain }] : [],
+              ...terms.circleMaxFee > 0n ? [{ label: 'Circle fast transfer fee (at most)', amount: terms.circleMaxFee.toString(), symbol: 'USDC', decimals: 6, included: true,
+                chainId: D.chain }] : [],
               ...terms.protocolFeeEstimate > 0n ? [{ label: 'Mayan protocol fee (estimate, at most 1%)', amount: terms.protocolFeeEstimate.toString(), symbol: 'USDC', decimals: 6,
                 included: true, chainId: D.chain }] : []] });
         reason = 'MAYAN_MINIMUM_BELOW_SLIPPAGE';
@@ -259,7 +262,7 @@ export function createUniversalDiscovery(config: { readonly http: UniversalHttp;
       settleOnAbort = () => settle();
       const deadline = setTimeout(() => settle(), window.deadlineMs);
       const ask = (p: UniversalRoutingProvider): Promise<DiscoveryCandidate[]> => p === 'relay' ? discoverRelay(config.http, apis.relay, relayRequest, relayHeaders, o, r.recommendSlippage === true).then(c => [c])
-        : p === 'lifi' ? discoverLifi(config.http, apis.lifi, r, owner, recipient, lifiHeaders, o) : p === 'mayan' ? discoverMayan(config.http, apis.mayan, r, P.mayan.sdkVersion, o)
+        : p === 'lifi' ? discoverLifi(config.http, apis.lifi, r, owner, recipient, lifiHeaders, o) : p === 'mayan' ? discoverMayan(config.http, apis.mayan, relayRequest, P.mayan.sdkVersion, o)
           : discoverAcross(config.http, apis.across, r, owner, recipient, o).then(c => [c]);
       let open = true;
       const tasks = providers.map(p => ask(p).catch(cause => [failed(p, p, cause)]).then(found => {

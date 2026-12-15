@@ -20,11 +20,12 @@ import { base58Encode, decodeSplTokenAccount, estimateFee, readSolanaAccounts, s
 import type { UniversalRoute } from '@defi-workflow-engine/workflow-contracts';
 import type { Rpc } from '../public-testnet-service.ts';
 import type { UniversalHttp } from './http.ts';
+import { mayanOrderMinimum } from './mayan-evm.ts';
 import * as evm from './evm-chain.ts';
 import { solanaFinalizedTransaction, solanaSimulationFailure } from './solana-chain.ts';
 import type { ProviderStatusHint } from './relay-provider.ts';
-import type { DestinationDelivery, SolanaReviewSource, UniversalReview } from './types.ts';
-import { assertMayanDeployments, MAYAN_BASE_FAST_MCTP, MAYAN_CCTP, MAYAN_FAST_MCTP_PROGRAM, MAYAN_PROGRAM_PIN, MAYAN_SOURCE_USDC, mayanDirectMessage,
+import type { DestinationDelivery, RefundRecord, SolanaReviewSource, UniversalReview } from './types.ts';
+import { assertMayanDeployments, MAYAN_EVM_FAST_MCTP, MAYAN_CCTP, MAYAN_FAST_MCTP_PROGRAM, MAYAN_PROGRAM_PIN, MAYAN_SOURCE_USDC, mayanDestination, mayanDirectMessage,
   mayanInitBridgeLedger, mayanWalletHandoff, verifyMayanDirectDelivery, verifyMayanSourceDebit, verifyMayanWalletReturn, type MayanSigningReview } from './mayan-cctp.ts';
 
 const fail = (code: string, cause?: unknown): never => { throw new Error(code, cause === undefined ? undefined : { cause }); };
@@ -34,16 +35,31 @@ const MEASURE_UNITS = 600_000;
 export const MAYAN_DELIVERY_PROOF = 'MAYAN_CCTP_V2_V1' as const;
 
 export type MayanReviewFields = { readonly messageAccount: string; readonly ledger: string; readonly randomKey: number; readonly redeemFee: string };
-type OrderData = { ledger?: unknown; ledgerSeed?: unknown; redeemFee?: unknown; circleMaxFee?: unknown };
+type OrderData = { ledger?: unknown; ledgerSeed?: unknown; redeemFee?: unknown; circleMaxFee?: unknown; destinationDomain?: unknown; mode?: unknown;
+  order?: { tokenOut?: unknown; amountOutMin?: unknown; refundFee?: unknown; deadline?: unknown } };
+const u64 = (v: unknown) => typeof v === 'string' && /^(0|[1-9][0-9]{0,19})$/.test(v) ? BigInt(v) : null;
 
 /** The route's own Mayan terms, re-derived: the instruction, ledger, order identity and contracts must be exactly FloFi's construction. */
 export function mayanRouteTerms(route: UniversalRoute) {
   const o = route.order.orderData as OrderData;
   if (route.provider !== 'mayan' || route.order.kind !== 'MAYAN_FAST_MCTP_V1' || route.source.ecosystem !== 'SOLANA' || !Number.isInteger(o.ledgerSeed) ||
       typeof o.redeemFee !== 'string' || !/^(0|[1-9][0-9]{0,19})$/.test(o.redeemFee) || o.circleMaxFee !== '0' || route.inputToken.address !== MAYAN_SOURCE_USDC ||
-      route.order.solver !== MAYAN_BASE_FAST_MCTP || route.order.depository !== MAYAN_FAST_MCTP_PROGRAM) return fail('UNIVERSAL_ROUTE_TRANSACTION_INVALID');
+      route.order.solver !== MAYAN_EVM_FAST_MCTP || route.order.depository !== MAYAN_FAST_MCTP_PROGRAM) return fail('UNIVERSAL_ROUTE_TRANSACTION_INVALID');
+  // BUILD-FLOFI-MULTICHAIN-COVERAGE-001: the destination (Base, Arbitrum One or Ethereum), its domain and its native USDC, all from the pinned table.
+  let destination: ReturnType<typeof mayanDestination>;
+  try { destination = mayanDestination(route.destinationChain); } catch { return fail('UNIVERSAL_ROUTE_TRANSACTION_INVALID'); }
+  // An order (auction) delivers its own output token, at least its on-chain minimum (8 decimals at most); a bridge delivers the destination's USDC.
+  const order = o.mode === 'FAST_MCTP_ORDER' && o.order ? { tokenOut: String(o.order.tokenOut), amountOutMin: u64(o.order.amountOutMin) ?? fail('UNIVERSAL_ROUTE_TRANSACTION_INVALID'),
+    refundFee: u64(o.order.refundFee) ?? fail('UNIVERSAL_ROUTE_TRANSACTION_INVALID'), deadline: u64(o.order.deadline) ?? fail('UNIVERSAL_ROUTE_TRANSACTION_INVALID') } : undefined;
+  if (o.mode !== undefined && o.mode !== 'FAST_MCTP_BRIDGE' && !order) fail('UNIVERSAL_ROUTE_TRANSACTION_INVALID');
+  const outOk = order ? route.minimumOutput === mayanOrderMinimum(order.amountOutMin, route.outputToken.decimals).toString() &&
+      (route.outputToken.kind === 'NATIVE' ? BigInt('0x' + order.tokenOut) === 0n : route.outputToken.address!.toLowerCase().slice(2).padStart(64, '0') === order.tokenOut) &&
+      route.order.refunds.length === 1 && route.order.refunds[0]!.chainId === route.destinationChain && route.order.refunds[0]!.recipient === route.recipient &&
+      route.order.refunds[0]!.currency === destination.usdc
+    : route.outputToken.address?.toLowerCase() === destination.usdc && route.order.refunds.length === 0;
+  if (!outOk || (o.destinationDomain !== undefined && o.destinationDomain !== destination.domain)) fail('UNIVERSAL_ROUTE_TRANSACTION_INVALID');
   const terms = { owner: route.depositor, recipient: route.recipient, randomKey: o.ledgerSeed as number, amount: BigInt(route.inputAmount),
-    minimum: BigInt(route.minimumOutput), redeemFee: BigInt(o.redeemFee as string), maxFee: MAYAN_CCTP.circleMaxFee };
+    minimum: BigInt(route.minimumOutput), redeemFee: BigInt(o.redeemFee as string), maxFee: MAYAN_CCTP.circleMaxFee, destination: destination.chain, ...order ? { order } : {} };
   let init: ReturnType<typeof mayanInitBridgeLedger>;
   try { init = mayanInitBridgeLedger(terms); } catch { return fail('UNIVERSAL_ROUTE_TRANSACTION_INVALID'); }
   const ix = route.source.instruction;
@@ -57,16 +73,18 @@ export function mayanIntentOf(review: UniversalReview): MayanSigningReview {
   const terms = mayanRouteTerms(review.route);
   if (m.ledger !== terms.ledger || m.randomKey !== terms.randomKey || m.redeemFee !== terms.redeemFee.toString()) fail('UNIVERSAL_ROUTE_TRANSACTION_INVALID');
   return { owner: terms.owner, messageAccount: m.messageAccount, blockhash: src.blockhash, randomKey: terms.randomKey, recipient: terms.recipient, amount: terms.amount,
-    minimum: terms.minimum, redeemFee: terms.redeemFee, maxFee: terms.maxFee, computeUnitLimit: src.computeUnitLimit,
+    minimum: terms.minimum, redeemFee: terms.redeemFee, maxFee: terms.maxFee, ...terms.destination === 'eip155:8453' ? {} : { destination: terms.destination },
+    ...'order' in terms && terms.order ? { order: terms.order } : {},
+    computeUnitLimit: src.computeUnitLimit,
     ...src.computeUnitPrice !== '0' ? { computeUnitPrice: src.computeUnitPrice } : {}, message: src.message };
 }
 
-/** Official deployments (Solana program and loader state, Base FastMCTP, Circle proxies and implementations, USDC) at current state. */
-export async function assertMayanAdmission(solana: SolanaRpc, base: Rpc): Promise<void> {
+/** Official deployments (Solana program and loader state, the destination's FastMCTP, Circle proxies and implementations, USDC) at current state. */
+export async function assertMayanAdmission(solana: SolanaRpc, base: Rpc, destination = 'eip155:8453'): Promise<void> {
   try {
     const [slot, block] = await Promise.all([solana('getSlot', [{ commitment: 'finalized' }]), base('eth_blockNumber', [])]);
     if (!Number.isSafeInteger(slot) || typeof block !== 'string') fail('UNIVERSAL_RPC_INVALID');
-    await assertMayanDeployments(solana, base, evm.tag(evm.quantity(block)), slot as number);
+    await assertMayanDeployments(solana, base, evm.tag(evm.quantity(block)), slot as number, destination);
   } catch (cause) {
     const code = cause instanceof Error ? cause.message : '';
     // A read that failed is unavailability; anything the pins refused is an unexpected contract.
@@ -152,7 +170,7 @@ export async function mayanSourceLanded(solana: SolanaRpc, review: UniversalRevi
   }
 }
 
-export type MayanDeliveryResult = { delivery: DestinationDelivery; nonce: string } | { divergent: string } | { waiting: string };
+export type MayanDeliveryResult = { delivery: DestinationDelivery; nonce: string } | { refund: RefundRecord; nonce: string } | { divergent: string } | { waiting: string };
 /**
  * The destination redemption of this run's exact CCTP message, proven on Base at finality. Candidates: Circle's `destinationMintTxHash` and
  * Mayan's reported redeem hash. `claim` reserves the nonce and the delivery transaction for this run only (no duplicate settlement).
@@ -169,7 +187,7 @@ export async function findMayanDelivery(deps: { solana: SolanaRpc; base: Rpc; ci
   if (attested.kind === 'ATTESTATION_PENDING') return { waiting: 'UNIVERSAL_ATTESTATION_PENDING' };
   if (attested.debit.signature !== sourceSignature) return { divergent: 'UNIVERSAL_TRANSACTION_MISMATCH' };
   const candidates = [...new Set([...'destinationMintTxHash' in attested && attested.destinationMintTxHash ? [attested.destinationMintTxHash] : [],
-    ...hint?.source === 'mayan.status' ? hint.destinationTxHashes : []])].filter(h => /^0x[0-9a-f]{64}$/.test(h)).slice(0, 8);
+    ...hint?.source === 'mayan.status' ? [...hint.destinationTxHashes, ...hint.refundTxHashes] : []])].filter(h => /^0x[0-9a-f]{64}$/.test(h)).slice(0, 8);
   let waiting = 'UNIVERSAL_DESTINATION_PENDING';
   for (const hash of candidates) {
     let found: Awaited<ReturnType<typeof verify>>;
@@ -180,12 +198,16 @@ export async function findMayanDelivery(deps: { solana: SolanaRpc; base: Rpc; ci
       if (result.waiting !== 'UNIVERSAL_DELIVERY_NOT_THIS_MESSAGE') waiting = result.waiting;
       continue;
     }
-    if (found.kind !== 'DELIVERED') continue;
+    if (found.kind !== 'DELIVERED' && found.kind !== 'REFUNDED') continue;
     if (!await claim(found.nonce, hash)) return { divergent: 'UNIVERSAL_DELIVERY_CLAIMED_BY_ANOTHER_RUN' };
     const block = await deps.base('eth_getBlockByNumber', [evm.tag(BigInt(found.delivery.blockNumber)), false]);
     if (!evm.isObject(block) || evm.hex(block.hash) !== found.delivery.blockHash) return { waiting: 'UNIVERSAL_DESTINATION_PENDING' };
+    // An order its auction did not fulfil is refunded to the recipient in the destination's USDC (minus Mayan's refund fee).
+    if (found.kind === 'REFUNDED') return { nonce: found.nonce, refund: { chainId: review.route.destinationChain, transactionHash: hash, recipient: review.route.recipient,
+      token: mayanDestination(review.route.destinationChain).usdc, amount: found.delivery.amount.toString() } };
     return { nonce: found.nonce, delivery: { chainId: review.route.destinationChain, transactionHash: hash, position: { kind: 'BLOCK', height: found.delivery.blockNumber },
-      blockHash: found.delivery.blockHash, timestamp: Number(evm.quantity(block.timestamp)), recipient: review.route.recipient, token: review.route.outputToken.address!,
+      blockHash: found.delivery.blockHash, timestamp: Number(evm.quantity(block.timestamp)), recipient: review.route.recipient,
+      token: review.route.outputToken.kind === 'NATIVE' ? 'native' : review.route.outputToken.address!,
       amount: found.delivery.amount.toString(), orderBound: true, orderProof: MAYAN_DELIVERY_PROOF, discoveredBy: 'PROVIDER_HINT',
       contentHash: '0x' + evm.sha256Hex(JSON.stringify({ nonce: found.nonce, message: found.message, attestation: found.attestation, hash })), final: true } };
   }

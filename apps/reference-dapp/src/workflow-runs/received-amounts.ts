@@ -109,14 +109,16 @@ export function amountsFromOwnerRecord(record: unknown): OwnerAmounts {
     const spent: FlowAmount[] = [];
     if (out && typeof route.destinationChain === 'string') {
       const address = tokenAddress(out);
-      const orderVerified = !route.destinationChain.startsWith('eip155:') || out.kind === 'NATIVE' ||
+      const mayan = route.provider === 'mayan', evm = route.destinationChain.startsWith('eip155:');
+      const matches = (a: unknown, b: unknown) => typeof a === 'string' && typeof b === 'string' && (evm ? a.toLowerCase() === b.toLowerCase() : a === b);
+      const orderVerified = !mayan && (!evm || out.kind === 'NATIVE') ||
         isObject(record.destination) && isDeliveryOrderProof(record.destination.orderProof) &&
-          (record.destination.orderProof === 'MAYAN_CCTP_V2_V1') === (route.provider === 'mayan') && record.destination.final === true &&
+          (record.destination.orderProof === 'MAYAN_CCTP_V2_V1') === mayan && record.destination.final === true &&
           record.destination.orderBound === true && record.destination.amount === record.received &&
           record.destination.chainId === route.destinationChain && out.chainId === route.destinationChain &&
-          typeof record.destination.token === 'string' && record.destination.token.toLowerCase() === address?.toLowerCase() &&
-          typeof record.review.recipient === 'string' && /^0x[0-9a-f]{40}$/i.test(record.review.recipient) &&
-          typeof record.destination.recipient === 'string' && record.destination.recipient.toLowerCase() === record.review.recipient.toLowerCase();
+          matches(record.destination.token, out.kind === 'NATIVE' ? 'native' : address) &&
+          typeof record.review.recipient === 'string' && (evm ? /^0x[0-9a-f]{40}$/i : /^[1-9A-HJ-NP-Za-km-z]{32,44}$/).test(record.review.recipient) &&
+          matches(record.destination.recipient, record.review.recipient);
       if (address && orderVerified) {
         const asset = assetKey({ chain: route.destinationChain, address });
         received.push({ asset, amount: record.received, ...(proofRequired('crosschain-universal', asset) && isObject(record.destination) && isDeliveryOrderProof(record.destination.orderProof)

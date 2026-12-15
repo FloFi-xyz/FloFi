@@ -166,8 +166,12 @@ export type UniversalRouteSource =
  * BUILD-FLOFI-MAYAN-INTEGRATION-001 `MAYAN_FAST_MCTP_V1`: Mayan's direct FAST_MCTP bridge (Circle CCTP V2). `orderId` is the bridge ledger
  * account (32 bytes, derived from the owner and a 16-bit seed), `solver` the Mayan FastMCTP contract that redeems on the destination,
  * `depository` the Mayan Solana program. This mode has no refund path, so it carries no refund targets.
+ * BUILD-FLOFI-MULTICHAIN-COVERAGE-001 `MAYAN_FAST_MCTP_EVM_V1`: the same direct mode from an EVM source (Base, Arbitrum One, Ethereum) through Mayan's
+ * Forwarder. CCTP V2 assigns the message nonce only at attestation, so `orderId` is a fresh FloFi order identity bound to the quote, the owner and
+ * random entropy (claimed by one run); `solver` is Mayan FastMCTP and `depository` Mayan's Forwarder. A bridge has no refund target; an order
+ * (auction, payload 3) has one: its recipient on the destination chain, in that chain's USDC, if no solver fulfils it before its deadline.
  */
-export type UniversalRouteOrder = { readonly kind: 'RELAY_V2' | 'MAYAN_FAST_MCTP_V1'; readonly orderId: string; readonly orderData: Readonly<Record<string, unknown>>;
+export type UniversalRouteOrder = { readonly kind: 'RELAY_V2' | 'MAYAN_FAST_MCTP_V1' | 'MAYAN_FAST_MCTP_EVM_V1'; readonly orderId: string; readonly orderData: Readonly<Record<string, unknown>>;
   readonly solver: string; readonly deadline: number; readonly depository: string;
   readonly refunds: readonly { readonly chainId: string; readonly recipient: string; readonly currency: string }[] };
 export type UniversalRoute = {
@@ -220,8 +224,12 @@ export function canonicalizeUniversalRoute(route: UniversalRoute): UniversalRout
   if (BigInt(inputAmount) < 1n || BigInt(inputAmount) > universalAmountCeiling(source) || BigInt(minimumOutput) < 1n || BigInt(minimumOutput) > BigInt(expectedOutput) ||
       BigInt(expectedOutput) > universalAmountCeiling(destination)) fail('UNIVERSAL_ROUTE_AMOUNT_INVALID');
   if (!Number.isSafeInteger(route.slippageBps) || route.slippageBps < 1 || route.slippageBps > UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS) fail('UNIVERSAL_ROUTE_SLIPPAGE_INVALID');
-  // The slippage bound is the owner's: the guaranteed minimum may never be further below the expected output than it allows.
-  if (BigInt(minimumOutput) < BigInt(expectedOutput) * BigInt(10_000 - route.slippageBps) / 10_000n) fail('UNIVERSAL_ROUTE_MINIMUM_BELOW_SLIPPAGE');
+  // The slippage bound is the owner's: the guaranteed minimum may never be further below the expected output than it allows. A Mayan order (auction)
+  // carries its on-chain minimum with at most 8 decimals: the bound is cut to that precision (BUILD-FLOFI-MULTICHAIN-COVERAGE-001), never loosened more.
+  const bound = BigInt(expectedOutput) * BigInt(10_000 - route.slippageBps) / 10_000n, orderData = route.order?.orderData as { mode?: unknown } | undefined;
+  const step = (route.order?.kind === 'MAYAN_FAST_MCTP_EVM_V1' || route.order?.kind === 'MAYAN_FAST_MCTP_V1') && orderData?.mode === 'FAST_MCTP_ORDER' && outputToken.decimals > 8
+    ? 10n ** BigInt(outputToken.decimals - 8) : 1n;
+  if (BigInt(minimumOutput) < bound - bound % step) fail('UNIVERSAL_ROUTE_MINIMUM_BELOW_SLIPPAGE');
   const depositor = canonicalUniversalAddress(source, route.depositor, 'UNIVERSAL_ROUTE_ADDRESS_INVALID');
   const refundAddress = canonicalUniversalAddress(source, route.refundAddress, 'UNIVERSAL_ROUTE_ADDRESS_INVALID');
   const recipient = canonicalUniversalAddress(destination, route.recipient, 'UNIVERSAL_ROUTE_ADDRESS_INVALID');
@@ -301,11 +309,11 @@ export function canonicalizeUniversalRoute(route: UniversalRoute): UniversalRout
     sourceTx = { ecosystem: 'SOLANA', chainId: source.chain, instruction: { programId, accounts, data: ix.data } };
   }
   const o = route.order;
-  // A Mayan direct FAST_MCTP order is Solana-sourced, owner-refunded only by not executing, and has no refund targets.
-  const mayan = o?.kind === 'MAYAN_FAST_MCTP_V1';
+  // A Mayan FAST_MCTP order is refunded only by not executing (no refund target), except an auction order: its recipient, on the destination, in USDC.
+  const mayanEvm = o?.kind === 'MAYAN_FAST_MCTP_EVM_V1', mayan = o?.kind === 'MAYAN_FAST_MCTP_V1' || mayanEvm;
   if (!o || (o.kind !== 'RELAY_V2' && !mayan) || !HASH.test(o.orderId) || !o.orderData || typeof o.orderData !== 'object' || Array.isArray(o.orderData) ||
       typeof o.solver !== 'string' || !/^0x[0-9a-f]{40}$/.test(o.solver) || !Number.isSafeInteger(o.deadline) || o.deadline <= 0 || typeof o.depository !== 'string' ||
-      !Array.isArray(o.refunds) || (mayan ? o.refunds.length !== 0 || route.provider !== 'mayan' || sourceTx.ecosystem !== 'SOLANA'
+      !Array.isArray(o.refunds) || (mayan ? o.refunds.length > 1 || route.provider !== 'mayan' || sourceTx.ecosystem !== (mayanEvm ? 'EVM' : 'SOLANA')
         : o.refunds.length < 1 || o.refunds.length > 4)) fail('UNIVERSAL_ROUTE_ORDER_INVALID');
   if (route.provider === 'mayan' && !mayan) fail('UNIVERSAL_ROUTE_ORDER_INVALID');
   const order: UniversalRouteOrder = { kind: o.kind, orderId: o.orderId, orderData: JSON.parse(canonicalJson(o.orderData)) as Record<string, unknown>, solver: o.solver,
