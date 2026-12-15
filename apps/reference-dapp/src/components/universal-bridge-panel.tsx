@@ -65,7 +65,7 @@ const REASONS: Readonly<Record<string, string>> = {
   MAYAN_DISCOVERY_WINDOW_ELAPSED: 'Did not answer within the comparison window.', ACROSS_DISCOVERY_WINDOW_ELAPSED: 'Did not answer within the comparison window.',
   LIFI_BRIDGE_VERIFIER_NOT_IMPLEMENTED: 'FloFi cannot yet verify this bridge\'s transactions independently, so it is shown for comparison only.',
   MAYAN_MINIMUM_BELOW_SLIPPAGE: 'Mayan\'s guaranteed minimum after its fees is below your slippage bound.',
-  MAYAN_ROUTE_NOT_EXECUTABLE: 'FloFi executes Mayan only for its direct Solana USDC to Base USDC bridge, so this quote is for comparison only.',
+  MAYAN_ROUTE_NOT_EXECUTABLE: 'FloFi executes Mayan only for its direct USDC bridges between Solana, Base, Arbitrum One and Ethereum (not from an EVM network to Solana), so this quote is for comparison only.',
   ACROSS_EXECUTES_ON_CERTIFIED_ROUTER_PAIRS_ONLY: 'Across executes through the certified Router for its USDC/USDG pairs only.',
   ACROSS_EXECUTES_ON_CERTIFIED_ROUTER: 'Across executes through the certified Router for its USDC/USDG pairs only.',
   ACROSS_NETWORK_UNSUPPORTED: 'Across has no route for this network.', MAYAN_NETWORK_UNSUPPORTED: 'Mayan does not serve this network.',

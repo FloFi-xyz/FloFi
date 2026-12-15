@@ -894,6 +894,10 @@
       "path": "apps/reference-dapp/src/server/managed-signing.test.ts",
       "stage": "unit"
     },
+    "app.server.managed-signing-universal": {
+      "path": "apps/reference-dapp/src/server/managed-signing-universal.test.ts",
+      "stage": "unit"
+    },
     "app.server.managed-wallet-evm": {
       "path": "apps/reference-dapp/src/server/managed-wallet-evm.test.ts",
       "stage": "unit"
@@ -948,6 +952,18 @@
     },
     "app.server.universal-router.mayan-service": {
       "path": "apps/reference-dapp/src/server/universal-router/mayan-service.test.ts",
+      "stage": "unit"
+    },
+    "app.server.universal-router.mayan-destinations": {
+      "path": "apps/reference-dapp/src/server/universal-router/mayan-destinations.test.ts",
+      "stage": "unit"
+    },
+    "app.server.universal-router.mayan-evm": {
+      "path": "apps/reference-dapp/src/server/universal-router/mayan-evm.test.ts",
+      "stage": "unit"
+    },
+    "app.server.universal-router.mayan-evm-service": {
+      "path": "apps/reference-dapp/src/server/universal-router/mayan-evm-service.test.ts",
       "stage": "unit"
     },
     "app.server.universal-router.service": {
@@ -3666,6 +3682,7 @@
         "app.domain.saved-recipients",
         "app.e2e.auth-wallets",
         "app.server.managed-signing",
+        "app.server.managed-signing-universal",
         "app.server.managed-wallet-evm",
         "app.state.saved-recipients-store",
         "app.wallet-app.arming",
@@ -9223,6 +9240,12 @@
         "apps/reference-dapp/src/server/universal-router/mayan-execution.ts",
         "apps/reference-dapp/src/server/universal-router/mayan-provider.ts",
         "apps/reference-dapp/src/server/testdata/universal/mayan-quote-sol-base-direct.json",
+        "apps/reference-dapp/src/server/universal-router/mayan-evm.ts",
+        "apps/reference-dapp/src/server/testdata/universal/mayan-evm-eth-base-evidence.json",
+        "apps/reference-dapp/src/server/testdata/universal/mayan-quote-arbitrum-ethereum-direct.json",
+        "apps/reference-dapp/src/server/testdata/universal/mayan-quote-base-arbitrum-direct.json",
+        "apps/reference-dapp/src/server/testdata/universal/mayan-quote-sol-arbitrum-direct.json",
+        "apps/reference-dapp/src/server/testdata/universal/mayan-quote-sol-ethereum-direct.json",
         "apps/reference-dapp/src/server/universal-router/failure.ts",
         "apps/reference-dapp/src/server/universal-router/http.ts",
         "apps/reference-dapp/src/server/universal-router/mock-deployment.ts",
@@ -9248,6 +9271,9 @@
         "app.server.router-service",
         "app.server.universal-router.mayan-cctp",
         "app.server.universal-router.mayan-service",
+        "app.server.universal-router.mayan-destinations",
+        "app.server.universal-router.mayan-evm",
+        "app.server.universal-router.mayan-evm-service",
         "app.server.universal-router.service",
         "reference-compiler.bridge",
         "reference-executor.bridge",

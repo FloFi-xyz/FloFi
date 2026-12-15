@@ -135,8 +135,13 @@ describe('BUILD-FLOFI-MULTICHAIN-COVERAGE-001: Mayan EVM-source FAST_MCTP in the
   });
 
   it('before authorization only: a Mayan route refused for its own deployments gives way to Relay; after authorization nothing is substituted', async () => {
-    const c = await setup();
+    const c = await setup({ relayFeeUnits: 200_000n });
     proofs.admission.mockRejectedValue(new Error('UNIVERSAL_UNEXPECTED_CONTRACT'));
+    // BEST with Mayan ranked first: its Review fails for its own deployments, so Relay's executable route is reviewed and the refusal is stated.
+    const ranked = await c.service.simulate(bridge('base', 'arbitrum-one'), OWNER);
+    expect(ranked.review.route.provider).toBe('relay');
+    expect(ranked.review.selection.considered.map(x => [x.provider, x.outcome, x.code])).toEqual([['relay', 'SELECTED', null], ['mayan', 'REFUSED', 'UNIVERSAL_UNEXPECTED_CONTRACT']]);
+    // Mayan alone: nothing to fall back to.
     await expect(c.service.simulate(bridge('base', 'arbitrum-one', { providers: ['mayan'] }), OWNER)).rejects.toThrow('UNIVERSAL_UNEXPECTED_CONTRACT');
     proofs.admission.mockResolvedValue('fd1e4d3166b3aeabd0a40a4d6bf47f94a7a9300d94ca6efb74b1790a76418597');
     const w = bridge('base', 'arbitrum-one', { providers: ['mayan'], selection: 'PREFERENCE_ORDER' });

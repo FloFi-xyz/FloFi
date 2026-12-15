@@ -70,7 +70,8 @@ const ROUTE_OWN_FAILURE = /^(UNIVERSAL_(UNEXPECTED_CONTRACT|ROUTE_TRANSACTION_IN
 const APPROVAL_TOPIC = '0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925';
 /**
  * Routing providers whose routes the universal router discovers and compares but cannot yet execute, and why (stated, never hidden).
- * BUILD-FLOFI-MAYAN-INTEGRATION-001: Mayan executes its direct FAST_MCTP pair (Solana USDC → Base USDC); its code here covers every other pair.
+ * BUILD-FLOFI-MAYAN-INTEGRATION-001 / MULTICHAIN-COVERAGE-001: Mayan executes its direct FAST_MCTP USDC bridges (Solana → Base, Arbitrum One,
+ * Ethereum; and among those three EVM networks); its code here covers every other pair and mode.
  */
 export const UNIVERSAL_NOT_EXECUTABLE: Readonly<Record<Exclude<UniversalRoutingProvider, 'relay'>, string>> = Object.freeze({
   lifi: 'LIFI_BRIDGE_VERIFIER_NOT_IMPLEMENTED', mayan: 'MAYAN_ROUTE_NOT_EXECUTABLE', across: 'ACROSS_EXECUTES_ON_CERTIFIED_ROUTER' });
@@ -421,60 +422,75 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       // Relay's Depository; Relay's routes keep their Depository check exactly as before.
       const mayanEvm = f.providers.includes('mayan') && mayanProvider0()?.executes(quoteRequest(f, inputFacts, outputFacts, owner, recipient)) === true;
       const depositoryCode = mayanEvm ? null : await depositoryRead();
-      const { route, considered } = await routeRead();
-      if (route.source.ecosystem !== 'EVM') return fail('UNIVERSAL_ROUTE_TRANSACTION_INVALID');
-      if (isMayan(route)) mayanEvmRouteIntent(route);
-      else if (route.source.deposit.to !== d.relayDepository) fail('UNIVERSAL_UNEXPECTED_CONTRACT');
-      const spender = isMayan(route) ? MAYAN_FORWARDER : d.relayDepository;
-      const depositoryCodeSha256 = isMayan(route) ? await mayanEvmAdmission(rpc, route, at) : depositoryCode ?? await depositoryRead();
-      const token = inputFacts.address, amount = BigInt(f.amount);
-      // BUILD-FLOFI-MAINNET-EXEC-002: a native-paid order for the owner's WETH is paid by the owner's own unwrap on the pinned contract, then the
-      // exact native deposit: no token allowance; the unwrap and the deposit are simulated together and each is proven from its own events.
-      const unwrap = route.source.unwrap ?? null, pin = unwrap ? wrappedNativeOf(f.source.chain, unwrap.token) ?? fail('UNIVERSAL_UNEXPECTED_CONTRACT') : null;
-      // Review P2: the owner already holds this input as ETH after their own unwrap. A fresh route that no longer takes native ETH for it cannot be
-      // paid from what the owner now holds: refused with a code that says so (the ETH stays in the owner's wallet), never a misleading balance error.
-      if (unwrapped && !pin) fail('UNIVERSAL_UNWRAP_DONE_ROUTE_CHANGED');
-      const pinRead = started(pin ? evm.evmCodeSha256(rpc, pin.address, at) : Promise.resolve(null));
-      const allowanceRead = started(token && !pin ? evm.evmAllowance(rpc, token, owner, spender, at) : Promise.resolve(null));
-      await pinRead();
-      const [[balance, native, nonce], allowance] = await inOrder<[[bigint, bigint, bigint], bigint | null]>([stateRead(), allowanceRead()]);
-      const done = Boolean(pin && unwrapped);
-      if ((done ? native : balance) < amount) fail(done ? 'UNIVERSAL_INSUFFICIENT_NATIVE' : token ? 'UNIVERSAL_INSUFFICIENT_TOKEN' : 'UNIVERSAL_INSUFFICIENT_NATIVE');
-      const approvalRequired = token !== null && !pin && allowance! < amount;
-      const plan: evm.EvmCall[] = [...approvalRequired ? [{ purpose: 'APPROVAL' as const, to: token!, data: encodeErc20ApproveExact(spender, amount), value: '0' }] : [],
-        ...pin && !done ? [unwrapCall(pin, f.amount)] : [],
-        { purpose: 'BRIDGE_DEPOSIT', to: route.source.deposit.to, data: route.source.deposit.data, value: route.source.deposit.value }];
-      // The fee price and each call's L1 data-fee bound do not depend on the simulation: they are asked beside it and judged after it.
-      const feeRead = started(evm.evmFeePrice(rpc, d, head.baseFee)), l1Reads = plan.map(c => started(evm.evmL1FeeUpperBound(rpc, d, (c.data.length - 2) / 2, at)));
-      const simulated = await evm.evmSimulate(rpc, owner, plan, head.number);
-      if (pin && !done) assertUnwrapEffects(pin, simulated[0]!.logs, owner, f.amount);
-      const { ownerDebit } = depositEffects(route, d, simulated.at(-1)!.logs, owner);
-      const { priority, maximum } = await feeRead();
-      const calls = await Promise.all(plan.map(async (c, i) => {
-        const gasUsed = simulated[i]!.gasUsed, gasLimit = await evm.evmGasLimit(rpc, d, owner, c, gasUsed, at);
-        // BUILD-FLOFI-MAINNET-EXEC-002: the reviewed L1 bound carries the same 2× headroom as the execution part's max fee per gas.
-        const l1 = await l1Reads[i]!();
-        return { ...c, gasUsed: gasUsed.toString(), gasLimit: gasLimit.toString(), l1FeeUpperBoundWei: l1 === null ? null : l1FeeReviewBound(l1).toString() };
-      }));
-      const gasLimitTotal = calls.reduce((s, c) => s + BigInt(c.gasLimit), 0n), execution = gasLimitTotal * maximum;
-      const l1 = calls.map(c => c.l1FeeUpperBoundWei === null ? null : BigInt(c.l1FeeUpperBoundWei));
-      const l1Total = l1.every(v => v !== null) ? l1.reduce((s, v) => s + v!, 0n) : null;
-      if (native < execution + (l1Total ?? 0n) + (token && !done ? 0n : amount)) fail('UNIVERSAL_INSUFFICIENT_GAS');
-      const expiresMs = Math.min(observed.getTime() + D.reviewTtlSeconds * 1000, Date.parse(route.quote.expiresAt));
-      if (expiresMs <= judged.getTime()) fail('UNIVERSAL_QUOTE_EXPIRED');
-      const expiresAt = new Date(expiresMs).toISOString(), commitment = universalRouteCommitment(route), networkFee = (execution + (l1Total ?? 0n)).toString();
-      const artifacts = compileUniversalArtifacts({ workflow, nodeId: f.nodeId, route, routeCommitment: commitment, owner,
-        payload: { ecosystem: 'EVM', calls: plan.map(c => ({ purpose: c.purpose, to: c.to, data: c.data, value: c.value })) },
-        simulation: { position: { kind: 'BLOCK', height: head.number }, observedAt: observed.toISOString(), networkFeeUpperBound: networkFee }, expiresAt });
-      const source: EvmReviewSource = { ecosystem: 'EVM', chainId: d.chainId, block: { number: head.number, hash: head.hash, timestamp: head.timestamp },
-        balance: balance.toString(), nativeBalance: native.toString(), allowance: allowance?.toString() ?? null, nonce: nonce.toString(), depositoryCodeSha256,
-        approvals: token && !pin ? [{ token, spender, amount: f.amount, currentAllowance: allowance!.toString(), required: approvalRequired }] : [], calls,
-        fees: { maxFeePerGas: maximum.toString(), maxPriorityFeePerGas: priority.toString(), gasLimitTotal: gasLimitTotal.toString(), executionFeeUpperBoundWei: execution.toString(),
-          l1FeeUpperBoundWei: l1Total?.toString() ?? null, totalUpperBoundWei: l1Total === null ? null : networkFee },
-        simulation: { provenance: 'TRANSACTION_SIMULATION', method: 'eth_simulateV1', block: head.number, calls: simulated.map(s => ({ purpose: s.purpose, gasUsed: s.gasUsed.toString() })),
-          orderId: route.order.orderId, ownerDebit: ownerDebit.toString(), notSimulated: ['DESTINATION_DELIVERY', 'SOLVER_BEHAVIOUR', 'REFUND'] } };
-      return finishReview({ f, workflow, owner, recipient, kind, route, considered, inputFacts, outputFacts, destination, observed, expiresAt, source, artifacts,
-        networkFee, signatures: plan.length });
+      // BUILD-FLOFI-MULTICHAIN-COVERAGE-001 (P04): before authorization only, a route whose Review fails for a reason of its own (its contracts, its
+      // transaction, its simulation, its quote) gives way to the next executable route, as on Solana; the failure is stated in `considered`. A
+      // refusal about the owner, the wallet, the balances or the chain is never retried with another provider.
+      const { considered: asked, ranked } = await routeRead();
+      let notes = asked.map(c => c.outcome === 'SELECTED' ? { ...c, outcome: 'AVAILABLE' as const } : c);
+      for (const [index, candidate] of ranked.entries()) {
+        try { return await reviewEvmRoute(candidate, selectedIn(notes, candidate)); }
+        catch (cause) {
+          const code = cause instanceof Error && CODE.test(cause.message) ? cause.message : '';
+          if (index === ranked.length - 1 || !ROUTE_OWN_FAILURE.test(code)) throw cause;
+          notes = notes.map(c => c.provider === candidate.provider && c.outcome === 'AVAILABLE' ? { ...c, outcome: 'REFUSED' as const, code } : c);
+        }
+      }
+      return fail('UNIVERSAL_NO_EXECUTABLE_ROUTE');
+      async function reviewEvmRoute(route: UniversalRoute, considered: ProviderConsideration[]): Promise<UniversalReview> {
+        if (route.source.ecosystem !== 'EVM') return fail('UNIVERSAL_ROUTE_TRANSACTION_INVALID');
+        if (isMayan(route)) mayanEvmRouteIntent(route);
+        else if (route.source.deposit.to !== d.relayDepository) fail('UNIVERSAL_UNEXPECTED_CONTRACT');
+        const spender = isMayan(route) ? MAYAN_FORWARDER : d.relayDepository;
+        const depositoryCodeSha256 = isMayan(route) ? await mayanEvmAdmission(rpc, route, at) : depositoryCode ?? await depositoryRead();
+        const token = inputFacts.address, amount = BigInt(f.amount);
+        // BUILD-FLOFI-MAINNET-EXEC-002: a native-paid order for the owner's WETH is paid by the owner's own unwrap on the pinned contract, then the
+        // exact native deposit: no token allowance; the unwrap and the deposit are simulated together and each is proven from its own events.
+        const unwrap = route.source.unwrap ?? null, pin = unwrap ? wrappedNativeOf(f.source.chain, unwrap.token) ?? fail('UNIVERSAL_UNEXPECTED_CONTRACT') : null;
+        // Review P2: the owner already holds this input as ETH after their own unwrap. A fresh route that no longer takes native ETH for it cannot be
+        // paid from what the owner now holds: refused with a code that says so (the ETH stays in the owner's wallet), never a misleading balance error.
+        if (unwrapped && !pin) fail('UNIVERSAL_UNWRAP_DONE_ROUTE_CHANGED');
+        const pinRead = started(pin ? evm.evmCodeSha256(rpc, pin.address, at) : Promise.resolve(null));
+        const allowanceRead = started(token && !pin ? evm.evmAllowance(rpc, token, owner, spender, at) : Promise.resolve(null));
+        await pinRead();
+        const [[balance, native, nonce], allowance] = await inOrder<[[bigint, bigint, bigint], bigint | null]>([stateRead(), allowanceRead()]);
+        const done = Boolean(pin && unwrapped);
+        if ((done ? native : balance) < amount) fail(done ? 'UNIVERSAL_INSUFFICIENT_NATIVE' : token ? 'UNIVERSAL_INSUFFICIENT_TOKEN' : 'UNIVERSAL_INSUFFICIENT_NATIVE');
+        const approvalRequired = token !== null && !pin && allowance! < amount;
+        const plan: evm.EvmCall[] = [...approvalRequired ? [{ purpose: 'APPROVAL' as const, to: token!, data: encodeErc20ApproveExact(spender, amount), value: '0' }] : [],
+          ...pin && !done ? [unwrapCall(pin, f.amount)] : [],
+          { purpose: 'BRIDGE_DEPOSIT', to: route.source.deposit.to, data: route.source.deposit.data, value: route.source.deposit.value }];
+        // The fee price and each call's L1 data-fee bound do not depend on the simulation: they are asked beside it and judged after it.
+        const feeRead = started(evm.evmFeePrice(rpc, d, head.baseFee)), l1Reads = plan.map(c => started(evm.evmL1FeeUpperBound(rpc, d, (c.data.length - 2) / 2, at)));
+        const simulated = await evm.evmSimulate(rpc, owner, plan, head.number);
+        if (pin && !done) assertUnwrapEffects(pin, simulated[0]!.logs, owner, f.amount);
+        const { ownerDebit } = depositEffects(route, d, simulated.at(-1)!.logs, owner);
+        const { priority, maximum } = await feeRead();
+        const calls = await Promise.all(plan.map(async (c, i) => {
+          const gasUsed = simulated[i]!.gasUsed, gasLimit = await evm.evmGasLimit(rpc, d, owner, c, gasUsed, at);
+          // BUILD-FLOFI-MAINNET-EXEC-002: the reviewed L1 bound carries the same 2× headroom as the execution part's max fee per gas.
+          const l1 = await l1Reads[i]!();
+          return { ...c, gasUsed: gasUsed.toString(), gasLimit: gasLimit.toString(), l1FeeUpperBoundWei: l1 === null ? null : l1FeeReviewBound(l1).toString() };
+        }));
+        const gasLimitTotal = calls.reduce((s, c) => s + BigInt(c.gasLimit), 0n), execution = gasLimitTotal * maximum;
+        const l1 = calls.map(c => c.l1FeeUpperBoundWei === null ? null : BigInt(c.l1FeeUpperBoundWei));
+        const l1Total = l1.every(v => v !== null) ? l1.reduce((s, v) => s + v!, 0n) : null;
+        if (native < execution + (l1Total ?? 0n) + (token && !done ? 0n : amount)) fail('UNIVERSAL_INSUFFICIENT_GAS');
+        const expiresMs = Math.min(observed.getTime() + D.reviewTtlSeconds * 1000, Date.parse(route.quote.expiresAt));
+        if (expiresMs <= judged.getTime()) fail('UNIVERSAL_QUOTE_EXPIRED');
+        const expiresAt = new Date(expiresMs).toISOString(), commitment = universalRouteCommitment(route), networkFee = (execution + (l1Total ?? 0n)).toString();
+        const artifacts = compileUniversalArtifacts({ workflow, nodeId: f.nodeId, route, routeCommitment: commitment, owner,
+          payload: { ecosystem: 'EVM', calls: plan.map(c => ({ purpose: c.purpose, to: c.to, data: c.data, value: c.value })) },
+          simulation: { position: { kind: 'BLOCK', height: head.number }, observedAt: observed.toISOString(), networkFeeUpperBound: networkFee }, expiresAt });
+        const source: EvmReviewSource = { ecosystem: 'EVM', chainId: d.chainId, block: { number: head.number, hash: head.hash, timestamp: head.timestamp },
+          balance: balance.toString(), nativeBalance: native.toString(), allowance: allowance?.toString() ?? null, nonce: nonce.toString(), depositoryCodeSha256,
+          approvals: token && !pin ? [{ token, spender, amount: f.amount, currentAllowance: allowance!.toString(), required: approvalRequired }] : [], calls,
+          fees: { maxFeePerGas: maximum.toString(), maxPriorityFeePerGas: priority.toString(), gasLimitTotal: gasLimitTotal.toString(), executionFeeUpperBoundWei: execution.toString(),
+            l1FeeUpperBoundWei: l1Total?.toString() ?? null, totalUpperBoundWei: l1Total === null ? null : networkFee },
+          simulation: { provenance: 'TRANSACTION_SIMULATION', method: 'eth_simulateV1', block: head.number, calls: simulated.map(s => ({ purpose: s.purpose, gasUsed: s.gasUsed.toString() })),
+            orderId: route.order.orderId, ownerDebit: ownerDebit.toString(), notSimulated: ['DESTINATION_DELIVERY', 'SOLVER_BEHAVIOUR', 'REFUND'] } };
+        return finishReview({ f, workflow, owner, recipient, kind, route, considered, inputFacts, outputFacts, destination, observed, expiresAt, source, artifacts,
+          networkFee, signatures: plan.length });
+      }
     }
     const S = D.solana;
     const inputFacts = await inputRead(), outputFacts = await outputRead(), destination = await destinationRead();

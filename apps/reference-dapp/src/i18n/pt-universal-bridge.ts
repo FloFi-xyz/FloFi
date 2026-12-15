@@ -43,7 +43,7 @@ export const portugueseUniversalBridge: Readonly<Record<string, string>> = {
     'O mínimo garantido que você recebe fica fixado na ordem do provedor que você revisou. As taxas do provedor aparecem na Revisão. O FloFi registra uma obrigação de taxa de 0,80% em cada fluxo concluído; ela não é cobrada neste momento.',
   'Automatic: the executable route with the highest guaranteed minimum': 'Automático: a rota executável com o maior mínimo garantido',
   'Relay only': 'Só Relay', 'LI.FI only (quotes; execution not available yet)': 'Só LI.FI (cotações; execução ainda indisponível)',
-  'Mayan only (quotes; execution not available yet)': 'Só Mayan (cotações; execução ainda indisponível)', 'Across only (certified Router pairs)': 'Só Across (pares certificados do Router)',
+  'Mayan only (direct USDC bridges; other routes are quotes)': 'Só Mayan (bridges diretas de USDC; as outras rotas são cotações)', 'Across only (certified Router pairs)': 'Só Across (pares certificados do Router)',
   // Route discovery
   'Routes found': 'Rotas encontradas', 'Find routes': 'Procurar rotas',
   'Every provider was asked about this pair. Executable routes are verified by FloFi; others are shown with the reason they cannot be executed.':
@@ -60,8 +60,8 @@ export const portugueseUniversalBridge: Readonly<Record<string, string>> = {
   'FloFi cannot yet verify this bridge\'s transactions independently, so it is shown for comparison only.':
     'O FloFi ainda não consegue verificar de forma independente as transações desta bridge, por isso é mostrada só para comparação.',
   'Mayan\'s guaranteed minimum after its fees is below your slippage bound.': 'O mínimo garantido da Mayan após as suas taxas fica abaixo do seu limite de slippage.',
-  'FloFi executes Mayan only for its direct Solana USDC to Base USDC bridge, so this quote is for comparison only.':
-    'O FloFi executa a Mayan apenas na sua bridge direta de USDC na Solana para USDC na Base, por isso esta cotação serve só para comparação.',
+  'FloFi executes Mayan only for its direct USDC bridges between Solana, Base, Arbitrum One and Ethereum (not from an EVM network to Solana), so this quote is for comparison only.':
+    'O FloFi executa a Mayan apenas nas suas bridges diretas de USDC entre Solana, Base, Arbitrum One e Ethereum (não de uma rede EVM para a Solana), por isso esta cotação serve só para comparação.',
   'Across executes through the certified Router for its USDC/USDG pairs only.': 'A Across executa através do Router certificado apenas para os seus pares USDC/USDG.',
   'Across has no route for this network.': 'A Across não tem rota para esta rede.', 'Mayan does not serve this network.': 'A Mayan não serve esta rede.',
   'The provider has no route or liquidity for this pair right now.': 'O provedor não tem rota nem liquidez para este par neste momento.',
