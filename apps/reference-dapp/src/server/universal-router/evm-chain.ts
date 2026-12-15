@@ -266,6 +266,8 @@ function callTracerMovements(raw: unknown, tx: Record<string, unknown>): NativeM
  * callTracer is consulted only when no Parity trace is served: a Parity trace that contradicts the receipt (another block, position or
  * an incomplete tree) is a reorganization or provider-divergence signal and fails closed instead.
  */
+/** BUILD-FLOFI-MULTICHAIN-AUTOMATION-001: the same complete, block-bound traced value movements, for a Mayan Swift native delivery. */
+export const evmNativeMovements = (rpc: Rpc, hash: string, tx: Record<string, unknown>, receipt: Record<string, unknown>) => tracedMovements(rpc, hash, tx, receipt);
 async function tracedMovements(rpc: Rpc, hash: string, tx: Record<string, unknown>, receipt: Record<string, unknown>): Promise<NativeMovement[]> {
   let parity: unknown;
   try { parity = await rpc('trace_transaction', [hash]); } catch { parity = null; }

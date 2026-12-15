@@ -181,11 +181,11 @@ describe('BUILD-FLOFI-MAYAN-INTEGRATION-001 selection', () => {
     // An output Mayan delivers only through an auction order: the recorded quote has none for it, so nothing is executable (stated).
     const eth = bridge({ providers: ['mayan'], outputAsset: { kind: 'NATIVE', decimals: 18 } });
     await expect(c.service.simulate(eth, c.wallet.publicKey)).rejects.toThrow('MAYAN_NO_ROUTE');
-    // A Solana input Mayan cannot execute here is never quoted for execution.
+    // BUILD-FLOFI-MULTICHAIN-AUTOMATION-001: native SOL is a Swift order now; the recorded response holds no Swift quote for it, so none executes (stated).
     c.mayanCalls.length = 0;
     const sol = bridge({ providers: ['mayan'], inputAsset: { kind: 'NATIVE', decimals: 9 } });
-    await expect(c.service.simulate(sol, c.wallet.publicKey)).rejects.toThrow('MAYAN_ROUTE_NOT_EXECUTABLE');
-    expect(c.mayanCalls).toEqual([]);
+    await expect(c.service.simulate(sol, c.wallet.publicKey)).rejects.toThrow('MAYAN_NO_ROUTE');
+    expect(c.mayanCalls).toHaveLength(1);
   });
   it('a Mayan outage, refusal or invalid quote never blocks Relay, and is stated', async () => {
     for (const [answer, outcome, code] of [[{ __httpStatus: 503, __body: {} }, 'UNAVAILABLE', 'MAYAN_HTTP_503'], [{ quotes: [] }, 'REFUSED', 'MAYAN_NO_ROUTE'],

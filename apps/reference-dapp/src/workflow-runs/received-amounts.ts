@@ -11,8 +11,12 @@ import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import type { BoundResolution, RunStepRecord } from './pg-store.ts';
 
 /** BUILD-FLOFI-MAYAN-INTEGRATION-001: `MAYAN_CCTP_V2_V1` proves a Mayan delivery (the Base redemption of the run's own CCTP message) as Relay's proof does. */
-export type DeliveryOrderProof = 'RELAY_EVM_TOKEN_V1' | 'MAYAN_CCTP_V2_V1';
-export const isDeliveryOrderProof = (value: unknown): value is DeliveryOrderProof => value === 'RELAY_EVM_TOKEN_V1' || value === 'MAYAN_CCTP_V2_V1';
+/** BUILD-FLOFI-MULTICHAIN-AUTOMATION-001: `MAYAN_SWIFT_V2_V1` proves a Mayan Swift delivery (the pinned Swift contract fulfilled the run's own order hash). */
+export type DeliveryOrderProof = 'RELAY_EVM_TOKEN_V1' | 'MAYAN_CCTP_V2_V1' | 'MAYAN_SWIFT_V2_V1';
+export const isDeliveryOrderProof = (value: unknown): value is DeliveryOrderProof => value === 'RELAY_EVM_TOKEN_V1' || value === 'MAYAN_CCTP_V2_V1' || value === 'MAYAN_SWIFT_V2_V1';
+/** The proof a universal route's delivery must carry: Relay's, Mayan FAST_MCTP's CCTP message, or Mayan Swift's order hash. */
+export const deliveryProofOf = (route: { provider?: unknown; order?: unknown }): DeliveryOrderProof => route.provider !== 'mayan' ? 'RELAY_EVM_TOKEN_V1'
+  : isObject(route.order) && route.order.kind === 'MAYAN_SWIFT_V2' ? 'MAYAN_SWIFT_V2_V1' : 'MAYAN_CCTP_V2_V1';
 export type FlowAmount = { readonly asset: string; readonly amount: string; readonly orderProof?: DeliveryOrderProof };
 
 export function proofRequired(flow: string | null, asset: string): boolean {
@@ -113,7 +117,7 @@ export function amountsFromOwnerRecord(record: unknown): OwnerAmounts {
       const matches = (a: unknown, b: unknown) => typeof a === 'string' && typeof b === 'string' && (evm ? a.toLowerCase() === b.toLowerCase() : a === b);
       const orderVerified = !mayan && (!evm || out.kind === 'NATIVE') ||
         isObject(record.destination) && isDeliveryOrderProof(record.destination.orderProof) &&
-          (record.destination.orderProof === 'MAYAN_CCTP_V2_V1') === mayan && record.destination.final === true &&
+          record.destination.orderProof === deliveryProofOf(route) && (record.destination.orderProof !== 'RELAY_EVM_TOKEN_V1') === mayan && record.destination.final === true &&
           record.destination.orderBound === true && record.destination.amount === record.received &&
           record.destination.chainId === route.destinationChain && out.chainId === route.destinationChain &&
           matches(record.destination.token, out.kind === 'NATIVE' ? 'native' : address) &&

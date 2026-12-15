@@ -4,7 +4,9 @@
  *
  * FAST_MCTP bridges and auction orders use the official quote API. The bridge floor includes the Circle cap, redeem fee and maximum
  * protocol fee. An auction enforces the signed output minimum and deadline. EVM inputs may be swapped into USDC by the Forwarder.
- * Solana sources spend native USDC and require standard finality. SWIFT, MCTP and Wormhole Swap stay comparison-only.
+ * Solana sources spend native USDC and require standard finality. BUILD-FLOFI-MULTICHAIN-AUTOMATION-001: Swift V2 orders from Solana execute for any
+ * SPL (classic token program) or native input (`mayan-swift.ts`). Mayan's API offers no MCTP or Wormhole Swap quote for these networks (recorded
+ * sweep, testdata/universal/mayan-mode-matrix-2026-12-15.json): those modes are never advertised as executable.
  * Server-side and read-only: nothing here can sign or send. The message account key is created only while the Review is compiled.
  */
 import { createHash, randomBytes, randomInt } from 'node:crypto';
@@ -15,7 +17,10 @@ import { providerHttpError, providerRefusalCode, type UniversalHttp, type Univer
 import type { ProviderStatus, ProviderStatusHint, UniversalQuoteRequest } from './relay-provider.ts';
 import { MAYAN_CCTP, MAYAN_EVM_FAST_MCTP, MAYAN_FAST_MCTP_PROGRAM, MAYAN_SOURCE_USDC, mayanDestinationOfMayanChain, mayanDirectFloor, mayanInitBridgeLedger } from './mayan-cctp.ts';
 import { MAYAN_FORWARDER, MAYAN_SOLANA_MINT_RECIPIENT, mayanEvmDepositData, mayanEvmDepositValue, mayanEvmOrderId, mayanOrderMinimum, type MayanEvmIntent } from './mayan-evm.ts';
-import { SOLANA_MAINNET } from '@defi-workflow-engine/workflow-contracts';
+import { SOLANA_MAINNET, isSolanaPublicKey } from '@defi-workflow-engine/workflow-contracts';
+import { SOLANA_TOKEN_PROGRAM_ID } from '@defi-workflow-engine/reference-compiler';
+import { createMayanSwiftBuilder, MAYAN_CPI_PROXY, MAYAN_SWIFT_EVM, MAYAN_SWIFT_KIND, MAYAN_SWIFT_PROTOCOL, MAYAN_SWIFT_V2_PROGRAM, MAYAN_ZERO_ADDRESS, mayanSwiftAccounts, mayanSwiftInitInstruction,
+  mayanSwiftWormholeChain, type MayanSwiftBuilder, type MayanSwiftOrder } from './mayan-swift.ts';
 
 export const MAYAN_PROTOCOL = 'mayan-fast-mctp';
 const UNITS = /^(0|[1-9][0-9]{0,77})$/;
@@ -29,13 +34,16 @@ export type MayanProviderAdapter = {
   readonly id: 'mayan';
   /** Reject incompatible requests before querying Mayan. */
   readonly executes: (request: Pick<UniversalQuoteRequest, 'source' | 'destination' | 'inputToken' | 'outputToken'>) => boolean;
-  readonly quote: (request: UniversalQuoteRequest, options?: UniversalHttpOptions, auction?: boolean) => Promise<UniversalRoute>;
+  /** `mode`: the reviewed route's own mode on a re-quote (a boolean is the FAST_MCTP auction flag, as before). */
+  readonly quote: (request: UniversalQuoteRequest, options?: UniversalHttpOptions, mode?: boolean | MayanMode) => Promise<UniversalRoute>;
   readonly candidates: (request: UniversalQuoteRequest) => Promise<UniversalRoute[]>;
   /** Mayan's swap status by source signature: a hint naming candidate destination transactions, never settlement proof. */
   readonly status: (sourceSignature: string) => Promise<ProviderStatusHint>;
   readonly circleIris: string;
   /** Read-only transport for Circle's Iris attestation API (the same bounded client as the quotes). */
   readonly circle: Pick<UniversalHttp, 'get'>;
+  /** BUILD-FLOFI-MULTICHAIN-AUTOMATION-001: builds a Swift order's Solana instructions (a swap from Mayan's API through the same bounded client). */
+  readonly swiftBuilder: MayanSwiftBuilder;
 };
 
 /** The quote request Mayan's official SDK sends (fetchQuote), with the SDK version its API expects. */
@@ -47,15 +55,23 @@ export function mayanQuoteParams(r: Pick<UniversalQuoteRequest, 'source' | 'dest
     gasless: 'false', onlyDirect: 'false', fullList: 'true', sdkVersion });
 }
 
-export function mayanExecutesPair(r: Pick<UniversalQuoteRequest, 'source' | 'destination' | 'inputToken' | 'outputToken'>): boolean {
+export type MayanMode = 'FAST_MCTP_BRIDGE' | 'FAST_MCTP_ORDER' | 'SWIFT';
+export function mayanExecutesPair(r: Pick<UniversalQuoteRequest, 'source' | 'destination' | 'inputToken' | 'outputToken'> & Partial<Pick<UniversalQuoteRequest, 'inputTokenProgram'>>): boolean {
   const destination = mayanDestinationOfMayanChain(r.destination.providers.mayan), source = mayanDestinationOfMayanChain(r.source.providers.mayan);
   // BUILD-FLOFI-MULTICHAIN-COVERAGE-001: from Base, Arbitrum One or Ethereum, any asset Mayan quotes to any asset on another of them or on Solana
   // (FAST_MCTP bridge or auction order, with a source swap into USDC when needed); the quote decides the mode (isMayanEvmQuote).
   if (source !== null && source.chain === r.source.chain)
     return r.destination.chain === SOLANA_MAINNET ? r.destination.providers.mayan === 'solana' : destination !== null && destination.chain === r.destination.chain && destination.chain !== source.chain;
   // From Solana USDC: the direct bridge (USDC out) or an auction order (any output Mayan quotes) to Base, Arbitrum One or Ethereum.
-  return r.source.providers.mayan === 'solana' && r.inputToken.address === MAYAN_SOURCE_USDC && destination !== null && destination.chain === r.destination.chain &&
-    r.inputToken.kind === 'TOKEN' && r.inputToken.decimals === 6;
+  if (r.source.providers.mayan === 'solana' && r.inputToken.address === MAYAN_SOURCE_USDC && destination !== null && destination.chain === r.destination.chain &&
+    r.inputToken.kind === 'TOKEN' && r.inputToken.decimals === 6) return true;
+  return mayanSwiftPair(r);
+}
+/** BUILD-FLOFI-MULTICHAIN-AUTOMATION-001: a Swift V2 order from any native or classic-SPL Solana input (never a Token-2022 mint) to Base, Arbitrum One or Ethereum. */
+export function mayanSwiftPair(r: Pick<UniversalQuoteRequest, 'source' | 'destination' | 'inputToken'> & Partial<Pick<UniversalQuoteRequest, 'inputTokenProgram'>>): boolean {
+  const destination = mayanDestinationOfMayanChain(r.destination.providers.mayan);
+  return r.source.chain === SOLANA_MAINNET && r.source.providers.mayan === 'solana' && destination !== null && destination.chain === r.destination.chain &&
+    (r.inputToken.kind === 'NATIVE' || r.inputToken.kind === 'TOKEN' && r.inputTokenProgram === SOLANA_TOKEN_PROGRAM_ID && isSolanaPublicKey(r.inputToken.address ?? ''));
 }
 
 /** Whether one Mayan quote is the executable direct FAST_MCTP bridge for this request (field by field, nothing inferred). */
@@ -63,6 +79,7 @@ export function isMayanDirectQuote(q: Record<string, unknown>, r: Pick<Universal
   const from = isObject(q.fromToken) ? q.fromToken : {}, to = isObject(q.toToken) ? q.toToken : {};
   const destination = mayanDestinationOfMayanChain(r.destination.providers.mayan);
   if (mayanExecutesPair(r) && r.source.ecosystem === 'EVM') return isMayanEvmQuote(q, r);
+  if (r.source.ecosystem === 'SOLANA' && r.inputToken.address !== MAYAN_SOURCE_USDC) return false;
   if (mayanExecutesPair(r) && destination !== null && q.hasAuction === true) return q.type === 'FAST_MCTP' && (q.referrerBps ?? 0) === 0 && q.fromChain === 'solana' &&
     q.toChain === destination.mayanChain && from.contract === MAYAN_SOURCE_USDC && from.decimals === 6 && lower(to.contract) === mayanToken(r.outputToken, false) &&
     to.decimals === r.outputToken.decimals && q.effectiveAmountIn64 === r.amount && q.fastMctpInputContract === MAYAN_SOURCE_USDC && (q.gasDrop ?? 0) === 0 && !q.relayer &&
@@ -221,6 +238,107 @@ export function normalizeMayanQuote(raw: unknown, r: UniversalQuoteRequest, rand
       expiresAt: iso(expiresMs), estimatedDurationSeconds: eta } });
 }
 
+/**
+ * BUILD-FLOFI-MULTICHAIN-AUTOMATION-001 (P02): a Swift V2 quote from Solana, field by field — the request's own input, output and amount, the classic
+ * SPL program for the locked token, no gas drop, referrer, relayer (the owner is its own relayer) or custom payload, a future deadline, and the
+ * relayer fees the order signs. A different locked token means an SDK swap on Solana, bounded by its minimum middle amount.
+ */
+export function isMayanSwiftQuote(q: Record<string, unknown>, r: Pick<UniversalQuoteRequest, 'source' | 'destination' | 'inputToken' | 'outputToken' | 'amount' | 'nowMs'> &
+  Partial<Pick<UniversalQuoteRequest, 'inputTokenProgram'>>): boolean {
+  const from = isObject(q.fromToken) ? q.fromToken : {}, to = isObject(q.toToken) ? q.toToken : {};
+  const destination = mayanDestinationOfMayanChain(r.destination.providers.mayan);
+  if (!mayanSwiftPair(r) || !destination) return false;
+  const input = r.inputToken.kind === 'NATIVE' ? MAYAN_ZERO_ADDRESS : r.inputToken.address;
+  const locked = q.swiftInputContract;
+  const swap = from.contract !== locked;
+  let wormhole: number;
+  try { wormhole = mayanSwiftWormholeChain(destination.chain); } catch { return false; }
+  return q.type === 'SWIFT' && q.swiftVersion === 'V2' && q.gasless === false && !q.relayer && (q.referrerBps ?? 0) === 0 && (q.gasDrop ?? 0) === 0 && q.fromChain === 'solana' &&
+    q.toChain === destination.mayanChain && from.contract === input && from.decimals === r.inputToken.decimals && lower(to.contract) === mayanToken(r.outputToken, false) &&
+    (r.inputToken.kind === 'NATIVE' || from.standard === undefined || from.standard === 'spl') &&
+    to.decimals === r.outputToken.decimals && to.wChainId === wormhole && q.effectiveAmountIn64 === r.amount && q.swiftInputContractStandard === 'spl' &&
+    typeof locked === 'string' && (locked === MAYAN_ZERO_ADDRESS || isSolanaPublicKey(locked)) && Number.isSafeInteger(q.swiftInputDecimals) &&
+    (q.swiftInputDecimals as number) >= 0 && (q.swiftInputDecimals as number) <= 18 && (!swap || q.minMiddleAmount !== undefined && q.minMiddleAmount !== null) &&
+    typeof q.cancelRelayerFee64 === 'string' && UNITS.test(q.cancelRelayerFee64) && typeof q.refundRelayerFee64 === 'string' && UNITS.test(q.refundRelayerFee64) &&
+    (q.submitRelayerFee64 === '0' || q.submitRelayerFee64 === 0) && typeof q.deadline64 === 'string' && /^[1-9][0-9]{0,19}$/.test(q.deadline64) &&
+    Number(q.deadline64) * 1000 > r.nowMs && Number.isInteger(q.swiftAuctionMode) && (q.swiftAuctionMode as number) >= 0 && (q.swiftAuctionMode as number) <= 255 &&
+    Number.isInteger(q.protocolBps ?? 0) && (q.protocolBps as number ?? 0) >= 0 && (q.protocolBps as number ?? 0) <= 255 && q.minAmountOut !== undefined &&
+    typeof q.expectedAmountOutBaseUnits === 'string' && UNITS.test(q.expectedAmountOutBaseUnits) && typeof q.quoteId === 'string' && /^(0x)?[0-9a-fA-F]{2,32}$/.test(q.quoteId) &&
+    q.quoteId.replace(/^0x/, '').length % 2 === 0 && q.customPayload === undefined;
+}
+/** A Swift quote's provable terms: the order's on-chain minimum (8-decimal precision) and what it locks (BUILD-FLOFI-MULTICHAIN-AUTOMATION-001). */
+export function mayanSwiftTerms(q: Record<string, unknown>, r: Pick<UniversalQuoteRequest, 'amount' | 'outputToken'>) {
+  const decimals = r.outputToken.decimals, fromToken = q.fromToken as Record<string, unknown>;
+  const amountInMin = fromToken.contract === q.swiftInputContract ? BigInt(r.amount) : mayanFractional(q.minMiddleAmount, q.swiftInputDecimals as number);
+  const amountOutMin = mayanFractional(q.minAmountOut, Math.min(8, decimals)), minimum = mayanOrderMinimum(amountOutMin, decimals);
+  const expected = BigInt(q.expectedAmountOutBaseUnits as string), cancelFee = BigInt(q.cancelRelayerFee64 as string), refundFee = BigInt(q.refundRelayerFee64 as string);
+  if (amountOutMin <= 0n || minimum > expected || amountInMin <= cancelFee + refundFee) fail('MAYAN_QUOTE_INCONSISTENT');
+  return { amountInMin, amountOutMin, minimum, expected, cancelFee, refundFee, deadline: BigInt(q.deadline64 as string) };
+}
+/** The quote fields the official SDK reads to build a Swift order from Solana (`createSwiftFromSolanaInstructions`, its swap and its order hash). */
+const SWIFT_QUOTE_FIELDS = ['type', 'swiftVersion', 'fromChain', 'toChain', 'swiftInputContract', 'swiftInputContractStandard', 'swiftInputDecimals', 'effectiveAmountIn64',
+  'minMiddleAmount', 'minAmountOut', 'gasDrop', 'cancelRelayerFee64', 'refundRelayerFee64', 'submitRelayerFee64', 'deadline64', 'referrerBps', 'protocolBps',
+  'swiftAuctionMode', 'quoteId', 'suggestedPriorityFee', 'slippageBps', 'gasless', 'relayer', 'maxSwapAccounts', 'maxSwapDataLength'] as const;
+/**
+ * The executable Swift route of a request. The order is FloFi's: its random key is the quote id and 16 bytes of FloFi entropy (the SDK's memo),
+ * so the order hash, its state account and the committed `init_order` are fixed here and re-derived at every later step.
+ */
+export function normalizeMayanSwiftQuote(raw: unknown, r: UniversalQuoteRequest, entropy: Uint8Array = randomBytes(16)): UniversalRoute {
+  const refused = providerHttpError(raw);
+  if (refused) fail(/SDK_VERSION/i.test(refused.message) ? 'MAYAN_API_VERSION_REJECTED_UNAVAILABLE' : providerRefusalCode('MAYAN', refused));
+  if (!mayanSwiftPair(r)) fail('MAYAN_ROUTE_NOT_EXECUTABLE');
+  if (!isObject(raw) || !Array.isArray(raw.quotes)) fail('MAYAN_RESPONSE_INVALID');
+  if (entropy.length !== 16) fail('MAYAN_ROUTE_NOT_EXECUTABLE');
+  const eligible = (raw as { quotes: unknown[] }).quotes.filter(isObject).filter(q => isMayanSwiftQuote(q, r));
+  if (!eligible.length) fail('MAYAN_NO_ROUTE');
+  let refusal = 'MAYAN_NO_ROUTE';
+  const decimals = r.outputToken.decimals;
+  const judged = eligible.flatMap(q => {
+    try {
+      const locked = q.swiftInputContract as string, lockedDecimals = q.swiftInputDecimals as number;
+      const { amountInMin, amountOutMin, minimum, expected, cancelFee, refundFee } = mayanSwiftTerms(q, r);
+      if (minimum < mayanSlippageBound(expected, r.slippageBps, true, decimals)) { refusal = 'MAYAN_MINIMUM_BELOW_SLIPPAGE'; return []; }
+      return [{ q, locked, lockedDecimals, amountInMin, amountOutMin, minimum, expected, cancelFee, refundFee }];
+    } catch (cause) { refusal = cause instanceof Error ? cause.message : refusal; return []; }
+  }).sort((a, b) => a.minimum === b.minimum ? 0 : b.minimum > a.minimum ? 1 : -1);
+  const best = judged[0] ?? fail(refusal), q = best.q;
+  const destination = mayanDestinationOfMayanChain(r.destination.providers.mayan)!, lockedNative = best.locked === MAYAN_ZERO_ADDRESS;
+  const memoHex = Buffer.from(entropy).toString('hex'), quoteId = (q.quoteId as string).replace(/^0x/, '').toLowerCase().padStart(32, '0');
+  const owner = r.owner, recipient = r.recipient.toLowerCase();
+  const order: MayanSwiftOrder = { owner, recipient, destination: destination.chain, lockedMint: lockedNative ? 'native' : best.locked, lockedNative,
+    lockedDecimals: best.lockedDecimals, amount: BigInt(r.amount), amountInMin: best.amountInMin,
+    tokenOut: r.outputToken.kind === 'NATIVE' ? '0'.repeat(64) : r.outputToken.address!.toLowerCase().slice(2).padStart(64, '0'), amountOutMin: best.amountOutMin,
+    cancelFee: best.cancelFee, refundFee: best.refundFee, deadline: BigInt(q.deadline64 as string), auctionMode: q.swiftAuctionMode as number,
+    protocolBps: (q.protocolBps as number | undefined) ?? 0, randomKey: quoteId + memoHex };
+  const accounts = mayanSwiftAccounts(order), init = mayanSwiftInitInstruction(order);
+  const sdkQuote = { ...Object.fromEntries(SWIFT_QUOTE_FIELDS.filter(k => q[k] !== undefined).map(k => [k, q[k]])), memoHex: '0x' + memoHex,
+    fromToken: pick(q.fromToken, ['contract', 'decimals', 'mint', 'standard', 'wChainId', 'symbol']),
+    toToken: pick(q.toToken, ['contract', 'decimals', 'wChainId', 'standard', 'symbol']) };
+  const expiresMs = Math.min(r.nowMs + r.reviewTtlSeconds * 1000, Number(order.deadline) * 1000);
+  const eta = typeof q.etaSeconds === 'number' && Number.isFinite(q.etaSeconds) ? Math.max(0, Math.min(86_400, Math.round(q.etaSeconds))) : 0;
+  const hash = rawHash(raw), outToken = r.outputToken.kind === 'NATIVE' ? { ...r.outputToken } : { ...r.outputToken, address: r.outputToken.address!.toLowerCase() };
+  return canonicalizeUniversalRoute({ format: 'flofi.universal-route.v1', provider: 'mayan', protocol: MAYAN_SWIFT_PROTOCOL, sourceChain: r.source.chain,
+    destinationChain: r.destination.chain, inputToken: { ...r.inputToken }, outputToken: outToken, inputAmount: r.amount, expectedOutput: best.expected.toString(),
+    minimumOutput: best.minimum.toString(), slippageBps: r.slippageBps, depositor: owner, recipient, refundAddress: owner,
+    steps: [{ kind: 'BRIDGE', protocol: MAYAN_SWIFT_PROTOCOL, fromChain: r.source.chain, toChain: r.destination.chain, fromToken: r.inputToken.address ?? 'native',
+      toToken: outToken.address ?? 'native', amountIn: r.amount, amountOut: best.expected.toString() }],
+    // Swift's cancel and refund fees are charged only if the order is refunded; nothing is deducted from a fulfilled order's output.
+    fees: [],
+    source: { ecosystem: 'SOLANA', chainId: r.source.chain, instruction: { programId: init.programId, data: '0x' + Buffer.from(init.data).toString('hex'),
+      accounts: init.accounts.map(a => ({ ...a })) } },
+    order: { kind: MAYAN_SWIFT_KIND, orderId: accounts.orderHash, orderData: { mode: 'SWIFT', state: accounts.state, lockedMint: order.lockedMint, lockedNative,
+      lockedDecimals: order.lockedDecimals, amountInMin: order.amountInMin.toString(), amountOutMin: order.amountOutMin.toString(), cancelFee: order.cancelFee.toString(),
+      refundFee: order.refundFee.toString(), deadline: order.deadline.toString(), auctionMode: order.auctionMode, protocolBps: order.protocolBps, randomKey: order.randomKey,
+      destinationChain: mayanSwiftWormholeChain(destination.chain), quote: sdkQuote },
+      solver: MAYAN_SWIFT_EVM, deadline: Number(order.deadline), depository: MAYAN_SWIFT_V2_PROGRAM,
+      // An order no solver fulfils before its deadline is refunded on Solana, to the owner, in the token it locked (less Mayan's cancel and refund fees).
+      refunds: [{ chainId: SOLANA_MAINNET, recipient: owner, currency: lockedNative ? 'native' : order.lockedMint }] },
+    destination: { additionalAuthorization: 'NONE' },
+    quote: { id: 'mayan-swift-' + quoteId, rawHash: hash, quotedAt: iso(r.nowMs), expiresAt: iso(expiresMs), estimatedDurationSeconds: eta } });
+}
+const pick = (value: unknown, keys: readonly string[]) => isObject(value) ? Object.fromEntries(keys.filter(k => value[k] !== undefined).map(k => [k, value[k]])) : {};
+void MAYAN_CPI_PROXY;
+
 /** Mayan's official source-swap API (the SDK's `getSwapEvm`): the router and calldata the Forwarder runs to swap the input into USDC. */
 export type MayanEvmSwapReader = (q: Record<string, unknown>, r: UniversalQuoteRequest) => Promise<{ router: string; calldata: string }>;
 /**
@@ -309,12 +427,13 @@ export function normalizeMayanStatus(raw: unknown): ProviderStatusHint {
 }
 
 export function createMayanProvider(config: { readonly http: UniversalHttp; readonly api?: string; readonly explorer?: string; readonly circleIris?: string;
-  readonly sdkVersion?: string; readonly randomKey?: () => number; readonly entropy?: () => Uint8Array }): MayanProviderAdapter {
+  readonly sdkVersion?: string; readonly randomKey?: () => number; readonly entropy?: () => Uint8Array; readonly swiftEntropy?: () => Uint8Array }): MayanProviderAdapter {
   const P = UNIVERSAL_ROUTER_DEPLOYMENT.providers.mayan;
   const api = config.api ?? P.api, explorer = config.explorer ?? P.explorer, sdkVersion = config.sdkVersion ?? P.sdkVersion;
   const seed = config.randomKey ?? (() => randomInt(0, 65_536));
-  async function candidates(request: UniversalQuoteRequest, options?: UniversalHttpOptions, auction?: boolean): Promise<UniversalRoute[]> {
+  async function candidates(request: UniversalQuoteRequest, options?: UniversalHttpOptions, mode?: boolean | MayanMode): Promise<UniversalRoute[]> {
     if (!mayanExecutesPair(request)) fail('MAYAN_ROUTE_NOT_EXECUTABLE');
+    const auction = mode === 'FAST_MCTP_ORDER' ? true : mode === 'FAST_MCTP_BRIDGE' ? false : typeof mode === 'boolean' ? mode : undefined;
     const raw = await config.http.get(`${api}/quote?${mayanQuoteParams(request, sdkVersion)}`, undefined, options);
     // One response per intent. Retain the best of each executable mode until Review succeeds.
     const modes = new Set(isObject(raw) && Array.isArray(raw.quotes) ? raw.quotes.filter(isObject)
@@ -335,14 +454,22 @@ export function createMayanProvider(config: { readonly http: UniversalHttp; read
         return { router: (swap as { swapRouterAddress: string }).swapRouterAddress.toLowerCase(), calldata: (swap as { swapRouterCalldata: string }).swapRouterCalldata.toLowerCase() };
       }, config.entropy?.() ?? randomBytes(32), mode);
     };
-    if (auction !== undefined || modes.size < 2) return [await build(auction)];
-    const results = await Promise.allSettled([build(false), build(true)]);
+    // BUILD-FLOFI-MULTICHAIN-AUTOMATION-001: a Solana source also offers a Swift order (any classic-SPL or native input) from the same response.
+    const swift = request.source.ecosystem === 'SOLANA' && isObject(raw) && Array.isArray(raw.quotes) && raw.quotes.filter(isObject).some(q => isMayanSwiftQuote(q, request));
+    const swiftRoute = async () => normalizeMayanSwiftQuote(raw, request, config.swiftEntropy?.() ?? randomBytes(16));
+    if (mode === 'SWIFT') return [await swiftRoute()];
+    const fast = modes.size === 0 ? [] : auction !== undefined || modes.size < 2 ? [() => build(auction)] : [() => build(false), () => build(true)];
+    if (auction !== undefined) return [await build(auction)];
+    const tasks = [...fast, ...swift ? [swiftRoute] : []];
+    if (!tasks.length) return [await build(auction)];
+    const results = await Promise.allSettled(tasks.map(task => task()));
     const routes = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
-    if (!routes.length && results[0].status === 'rejected') throw results[0].reason;
+    if (!routes.length) throw (results[0] as PromiseRejectedResult).reason;
     return routes.sort((a, b) => BigInt(a.minimumOutput) === BigInt(b.minimumOutput) ? 0 : BigInt(a.minimumOutput) > BigInt(b.minimumOutput) ? -1 : 1);
   }
   return Object.freeze({ id: 'mayan', circleIris: config.circleIris ?? P.circleIris, circle: config.http, executes: mayanExecutesPair, candidates,
-    quote: async (request: UniversalQuoteRequest, options?: UniversalHttpOptions, auction?: boolean) => (await candidates(request, options, auction))[0]!,
+    swiftBuilder: createMayanSwiftBuilder({ http: config.http, api, sdkVersion }),
+    quote: async (request: UniversalQuoteRequest, options?: UniversalHttpOptions, mode?: boolean | MayanMode) => (await candidates(request, options, mode))[0]!,
     status: async (signature: string) => {
       // A Solana signature, or (BUILD-FLOFI-MULTICHAIN-COVERAGE-001) an EVM source transaction hash: Mayan's explorer indexes both.
       if (!SOLANA_SIGNATURE.test(signature) && !/^0x[0-9a-f]{64}$/.test(signature)) fail('MAYAN_STATUS_INVALID');

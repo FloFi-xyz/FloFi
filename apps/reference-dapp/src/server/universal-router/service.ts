@@ -55,6 +55,8 @@ import type { MayanProviderAdapter } from './mayan-provider.ts';
 import { assertMayanEvmAdmission, assertMayanEvmSourceEffects, findMayanEvmDelivery, MAYAN_FORWARDER, mayanEvmRouteIntent } from './mayan-evm.ts';
 import { assertMayanAdmission, assertMayanHandoff, buildMayanSolanaSource, findMayanDelivery, mayanRouteTerms, mayanSignedTransaction,
   mayanSourceLanded } from './mayan-execution.ts';
+import { assertMayanSwiftAdmission, buildMayanSwiftSource, findMayanSwiftDelivery, isMayanSwift, mayanSwiftFees, mayanSwiftSourceLanded,
+  type MayanSwiftBuilder } from './mayan-swift.ts';
 
 export * from './types.ts';
 export { FLOFI_WORKFLOW_FEE_BPS, flofiFeeAmount, flofiFeePolicy, feeObligationFor } from './fee-obligation.ts';
@@ -111,13 +113,17 @@ export function validateUniversalLog(bytes: Uint8Array): void {
         (run.evidence !== null && (run.destination === null || run.source === null)) || (run.destination !== null && run.source === null) ||
         // A Mayan run settles only on its proven CCTP message; only an order (payload 3) can be refunded, to its own recipient on the destination chain.
         (r.route.provider === 'mayan' ? (
-          run.destination !== null && (run.destination.orderProof !== 'MAYAN_CCTP_V2_V1' || !run.destination.orderBound || !run.destination.final ||
+          run.destination !== null && (run.destination.orderProof !== (r.route.order.kind === 'MAYAN_SWIFT_V2' ? 'MAYAN_SWIFT_V2_V1' : 'MAYAN_CCTP_V2_V1') ||
+            !run.destination.orderBound || !run.destination.final ||
             run.destination.chainId !== r.route.destinationChain || run.destination.recipient !== r.route.recipient ||
             run.destination.position.kind !== (universalNetworkOfChain(r.route.destinationChain)?.ecosystem === 'SOLANA' ? 'SLOT' : 'BLOCK') ||
             run.destination.token !== (r.route.outputToken.address ?? 'native') || !/^[1-9][0-9]*$/.test(run.destination.amount) ||
             BigInt(run.destination.amount) < BigInt(r.route.minimumOutput)) ||
-          run.refund !== null && (r.route.order.orderData.mode !== 'FAST_MCTP_ORDER' || run.refund.recipient !== r.route.recipient ||
-            run.refund.chainId !== r.route.destinationChain || run.refund.token !== r.route.order.refunds[0]?.currency ||
+          // BUILD-FLOFI-MULTICHAIN-AUTOMATION-001: a Swift order is refunded on Solana, to the owner, in the token it locked.
+          run.refund !== null && (r.route.order.kind === 'MAYAN_SWIFT_V2'
+            ? run.refund.recipient !== r.route.depositor || run.refund.chainId !== r.route.sourceChain
+            : r.route.order.orderData.mode !== 'FAST_MCTP_ORDER' || run.refund.recipient !== r.route.recipient || run.refund.chainId !== r.route.destinationChain) ||
+            run.refund !== null && (run.refund.token !== r.route.order.refunds[0]?.currency ||
             !/^[1-9][0-9]*$/.test(run.refund.amount) || run.destination !== null))
           : run.destination?.orderProof !== undefined && (run.destination.orderProof !== 'RELAY_EVM_TOKEN_V1' || !run.destination.orderBound ||
             run.destination.position.kind !== 'BLOCK' || run.destination.token === 'native')) ||
@@ -168,6 +174,8 @@ export type UniversalRouterServiceInput = {
   /** Solana mainnet-beta: reads, and `sendTransaction` only on the owner-signed submit path. */ readonly solanaRpc: SolanaRpc;
   /** BUILD-FLOFI-MAYAN-INTEGRATION-001: `mayan` absent: Mayan routes are stated as not executable here (never quoted for execution). */
   readonly providers: { readonly relay: UniversalProviderAdapter; readonly mayan?: MayanProviderAdapter };
+  /** BUILD-FLOFI-MULTICHAIN-AUTOMATION-001: builds a Mayan Swift order's instructions (default: the Mayan provider's own builder). */
+  readonly mayanSwiftBuilder?: MayanSwiftBuilder;
   /**
    * BTC-NATIVE-001: read-only Bitcoin Mainnet indexers for deliveries to Bitcoin. Absent: a Bitcoin destination is refused at Review
    * (`UNIVERSAL_NETWORK_NOT_ENABLED`) and an existing Bitcoin run keeps waiting.
@@ -239,6 +247,8 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
   };
   /** The fees a Mayan owner signs into the route: the redeem fee and Circle's fee cap (zero on the Solana source's standard finality). */
   const mayanFeesOf = (route: UniversalRoute) => {
+    // A Swift order signs its cancel and refund fees: a higher current total may refund less.
+    if (isMayanSwift(route)) { const f = mayanSwiftFees(route); return { redeemFee: 0n, circleMaxFee: 0n, refundFee: f.cancelFee + f.refundFee }; }
     const intent = route.order.kind === 'MAYAN_FAST_MCTP_V1' ? mayanRouteTerms(route) : mayanEvmRouteIntent(route);
     return { redeemFee: intent.redeemFee, circleMaxFee: 'circleMaxFee' in intent ? intent.circleMaxFee : 0n, refundFee: intent.order?.refundFee ?? 0n };
   };
@@ -525,8 +535,10 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     return fail('UNIVERSAL_NO_EXECUTABLE_ROUTE');
     async function reviewMayan(route: UniversalRoute, considered: ProviderConsideration[]): Promise<UniversalReview> {
       const base = bind(evmOf(route.destinationChain).rpc);
-      await assertMayanAdmission(input.solanaRpc, base, route.destinationChain);
-      const built = await buildMayanSolanaSource(input.solanaRpc, route, S.computeUnitPriceMicroLamports).catch((cause: unknown) => {
+      const swift = isMayanSwift(route);
+      await (swift ? assertMayanSwiftAdmission(input.solanaRpc, base, route.destinationChain) : assertMayanAdmission(input.solanaRpc, base, route.destinationChain));
+      const built = await (swift ? buildMayanSwiftSource(input.solanaRpc, route, S.computeUnitPriceMicroLamports, input.mayanSwiftBuilder ?? mayanProvider().swiftBuilder)
+        : buildMayanSolanaSource(input.solanaRpc, route, S.computeUnitPriceMicroLamports)).catch((cause: unknown) => {
         const code = cause instanceof Error ? cause.message : '';
         const noSol = code === 'UNIVERSAL_INSUFFICIENT_SOL_FOR_FEES'
           || code === 'UNIVERSAL_OWNER_NOT_WALLET' && ((cause as Error).cause as { ownerAccount?: unknown } | undefined)?.ownerAccount === 'ABSENT';
@@ -730,7 +742,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     const request = { source: f.source, destination: f.destination, inputToken: { ...route.inputToken }, outputToken: { ...route.outputToken }, amount: route.inputAmount,
       owner: route.depositor, recipient: route.recipient, slippageBps: route.slippageBps, nowMs: now().getTime(), reviewTtlSeconds: D.reviewTtlSeconds,
       inputTokenProgram: programIdOf(review.tokens.input) };
-    return isMayan(route) ? mayanProvider().quote(request, undefined, route.order.orderData.mode === 'FAST_MCTP_ORDER') : relay.quote(request);
+    return isMayan(route) ? mayanProvider().quote(request, undefined, isMayanSwift(route) ? 'SWIFT' : route.order.orderData.mode === 'FAST_MCTP_ORDER') : relay.quote(request);
   };
   /**
    * BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: asks that quote ahead of `revalidateRoute`, which still judges it at its own place.
@@ -928,7 +940,11 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     await revalidateRoute(record, invalidate);
     const height = await blockHeight('confirmed');
     if (height >= src.lastValidBlockHeight) return invalidate('UNIVERSAL_REVIEW_EXPIRED');
-    if (isMayan(review.route)) {
+    if (isMayan(review.route) && isMayanSwift(review.route)) {
+      // BUILD-FLOFI-MULTICHAIN-AUTOMATION-001: the Swift deployments again; the owner is the only signer of the reviewed bytes.
+      try { await assertMayanSwiftAdmission(input.solanaRpc, evmOf(review.route.destinationChain).rpc, review.route.destinationChain); }
+      catch (cause) { if (cause instanceof Error && cause.message === 'UNIVERSAL_UNEXPECTED_CONTRACT') return invalidate('UNIVERSAL_STATE_CHANGED_REVIEW_REQUIRED'); throw cause; }
+    } else if (isMayan(review.route)) {
       // BUILD-FLOFI-MAYAN-INTEGRATION-001: the official deployments again, and the exact two-signature bytes the wallet will receive.
       try { await assertMayanAdmission(input.solanaRpc, evmOf(review.route.destinationChain).rpc, review.route.destinationChain); }
       catch (cause) { if (cause instanceof Error && cause.message === 'UNIVERSAL_UNEXPECTED_CONTRACT') return invalidate('UNIVERSAL_STATE_CHANGED_REVIEW_REQUIRED'); throw cause; }
@@ -957,7 +973,8 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     if (status && status.confirmationStatus !== 'finalized') return save(replaceAttempt({ ...record, error: 'UNIVERSAL_AWAITING_SOURCE_FINALITY' }, pending));
     let landed: Awaited<ReturnType<typeof sol.verifySolanaDeposit>>;
     try {
-      landed = isMayan(record.review.route) ? await mayanSourceLanded(input.solanaRpc, record.review, attempt.transactionHash, attempt.transaction)
+      landed = isMayanSwift(record.review.route) ? await mayanSwiftSourceLanded(input.solanaRpc, record.review.route, attempt.transactionHash, attempt.transaction)
+        : isMayan(record.review.route) ? await mayanSourceLanded(input.solanaRpc, record.review, attempt.transactionHash, attempt.transaction)
         : await sol.verifySolanaDeposit(input.solanaRpc, record.review.route, attempt.transactionHash, attempt.transaction, programIdOf(record.review.tokens.input));
     }
     catch (cause) {
@@ -1252,11 +1269,15 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       try {
         // The CCTP message (its nonce) and the Base redemption each belong to exactly one run: no duplicate settlement, no unrelated reconciliation.
         await solanaTransactionClaim(input.storage, `mayan-nonce-${nonce.replace(/^0x/, '')}.xuni-settlement`, record.id, 'UNIVERSAL_SETTLEMENT_CLAIMED_BY_ANOTHER_RUN');
-        await claimSettlementTx('delivery', hash, record.id);
+        // A Swift refund is a Solana signature: claimed under its own key (never confused with an EVM transaction hash).
+        if (hash.startsWith('0x')) await claimSettlementTx('delivery', hash, record.id);
+        else await solanaTransactionClaim(input.storage, `mayan-swift-refund-${hash}.xuni-settlement`, record.id, 'UNIVERSAL_SETTLEMENT_CLAIMED_BY_ANOTHER_RUN');
         return true;
       } catch (cause) { if (cause instanceof Error && cause.message === 'UNIVERSAL_SETTLEMENT_CLAIMED_BY_ANOTHER_RUN') return false; throw cause; }
     };
-    const found = evmSource
+    const found = isMayanSwift(route)
+      ? await findMayanSwiftDelivery({ solana: input.solanaRpc, destination: evmOf(route.destinationChain).rpc }, route, h, claimDelivery)
+      : evmSource
       ? await findMayanEvmDelivery({ source: evmOf(route.sourceChain).rpc, destination: isEvmChain(route.destinationChain) ? evmOf(route.destinationChain).rpc : null,
         solana: input.solanaRpc, circle: provider.circle, iris: provider.circleIris }, route, record.source!.transactionHash, h, claimDelivery)
       : await findMayanDelivery({ solana: input.solanaRpc, base: evmOf(route.destinationChain).rpc, circle: provider.circle, iris: provider.circleIris },
@@ -1304,7 +1325,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
         limitations: [provenance === 'PUBLIC_MAINNET' ? 'PUBLIC_MAINNET_OWNER_EXECUTED' : 'MOCKED_CHAINS_ONLY',
           destination.orderBound ? 'DELIVERY_REFERENCES_ORDER_ON_CHAIN' : 'DELIVERY_REFERENCED_BY_PROVIDER_STATUS', 'SOURCE_AND_DESTINATION_FINAL',
           // BUILD-FLOFI-MAYAN-INTEGRATION-001: the documented trust model — Circle associates the source transaction with its CCTP message.
-          ...route.provider === 'mayan' ? ['MAYAN_CIRCLE_SOURCE_ASSOCIATION_TRUSTED'] : [],
+          ...route.provider === 'mayan' ? [isMayanSwift(route) ? 'MAYAN_SWIFT_ORDER_HASH_FULFILLED_BY_PINNED_CONTRACT' : 'MAYAN_CIRCLE_SOURCE_ASSOCIATION_TRUSTED'] : [],
           'FLOFI_FEE_OBLIGATION_RECORDED_NOT_COLLECTED',
           ...record.attempts.some(x => x.step === 'UNWRAP' && x.note === 'UNIVERSAL_UNWRAP_NATIVE_CREDIT_NOT_ISOLATED') ? ['UNWRAP_NATIVE_CREDIT_NOT_ISOLATED'] : []] },
       evidence: [{ evidenceId: 'route-commitment', kind: 'EXTERNAL_REFERENCE', contentHash: record.review.routeCommitment },
@@ -1445,8 +1466,8 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       let signed: SignedSolanaTransaction;
       try {
         // BUILD-FLOFI-MAYAN-INTEGRATION-001: a Mayan transaction carries the message account's Review signature beside the owner's; only those exact bytes.
-        signed = isMayan(record.review.route) ? mayanSignedTransaction(record.review, signedTransaction)
-          : verifySignedSolanaSwap({ message: src.message, owner: record.owner }, signedTransaction, 'UNIVERSAL');
+        signed = isMayan(record.review.route) && !isMayanSwift(record.review.route) ? mayanSignedTransaction(record.review, signedTransaction)
+          : verifySignedSolanaSwap({ message: src.message, owner: record.owner, ...src.mayanSwift ? { lookupTables: src.mayanSwift.lookupTables } : {} }, signedTransaction, 'UNIVERSAL');
         if (now().getTime() >= Date.parse(record.review.expiresAt) || await blockHeight('confirmed') >= src.lastValidBlockHeight) fail('UNIVERSAL_QUOTE_STALE');
         await claimSolana('signature', signed.signature, id);
       } catch (cause) {
