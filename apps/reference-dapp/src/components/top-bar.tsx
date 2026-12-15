@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 import { disconnectToLogin } from '../accounts/disconnect';
+import { usesFloFiWallet } from '../wallet/flofi-wallet-channel';
 import { useAccountsOffered, useFloFiPrivy } from '../accounts/privy-context';
 import { useAccountWalletLifecycle } from '../state/account-wallet-provisioner';
 import { neutralWalletEcosystem, walletSlotState } from '../state/account-wallet-lifecycle';
@@ -210,7 +211,9 @@ export function TopBar({ tab, setTab, pathname, engineering = false, compact = f
   const evm = build009.account ? { ecosystem: 'evm' as const, address: build009.account, chainId: build009.chainId, provider: build009.provider } : null;
   const solana = jupiter.session ? { ecosystem: 'solana' as const, address: jupiter.session.account.address, chainId: jupiter.session.chain,
     provider: { name: jupiter.session.wallet.name, icon: jupiter.session.wallet.icon ?? null } } : null;
-  const session = ecosystemPending ? null : displayedKind === 'solana' ? solana : evm;
+  const candidate = displayedKind === 'solana' ? solana : evm;
+  const waitingForSigner = Boolean(candidate && usesFloFiWallet(candidate.address) && !privy?.canSign(candidate.ecosystem, candidate.address));
+  const session = ecosystemPending || waitingForSigner ? null : candidate;
   const loginKey = login?.address ? `${login.ecosystem}:${login.address}` : null;
   const loginRestoreKey = login ? `${login.ecosystem}:${login.address ?? ''}` : null;
   const [timedOut, setTimedOut] = useState<string | null>(null);
@@ -271,7 +274,8 @@ export function TopBar({ tab, setTab, pathname, engineering = false, compact = f
   const walletError = solanaActive ? connection.error : build009.error ?? connection.error;
   // P0 hotfix (locale contract): the notice as a catalog message and its values, in the current language (never English spliced into Portuguese).
   const walletNotice = solanaActive ? connection.notice : build009.notice ?? connection.notice;
-  const restoreKey = !active ? loginRestoreKey : null;
+  const restoreKey = !active && waitingForSigner && candidate && lifecycle.status !== 'failed' && (privy?.authenticated || privy && !privy.ready)
+    ? candidate.ecosystem + ':' + candidate.address : !active ? loginRestoreKey : null;
   useEffect(() => {
     if (!restoreKey) return;
     const timer = window.setTimeout(() => setTimedOut(restoreKey), WALLET_RESTORE_TIMEOUT_MS);

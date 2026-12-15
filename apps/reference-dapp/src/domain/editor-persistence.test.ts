@@ -23,6 +23,14 @@ function memory() {
 }
 
 describe('P0 hotfix (execution continuity): the Editor Canvas survives reloads, /approve and the end of a run', () => {
+  it('never restores a previous conversation or another account into a new conversation', () => {
+    const storage = memory(), workflow = author('swap 0.001 ETH to USDC on Base slippage 100 bps', 'bridge 2 USDC from Base to Arbitrum');
+    persistEditor(storage, workflow, false, undefined, 'account-A|previous');
+    expect(readPersistedEditor(storage, 'account-A|new')).toBeNull();
+    expect(readPersistedEditor(storage, 'account-B|previous')).toBeNull();
+    expect(readPersistedEditor(storage, 'account-A|previous')?.workflow).toEqual(workflow);
+    expect(readPersistedEditor(storage)).toBeNull();
+  });
   it('round-trips the exact canonical workflow (byte-identical JSON, so a recovered run still matches it) with its identity and revision', () => {
     const storage = memory(), workflow = author('swap 0.001 ETH to USDC on Base slippage 100 bps', 'bridge 2 USDC from Base to Arbitrum');
     persistEditor(storage, workflow);

@@ -34,8 +34,8 @@ export type PersistedEditor = { readonly workflowId: string; readonly workflow: 
   readonly dependencyBases?: DependencyBases };
 
 /** The browser's storage, or null where it is blocked (private modes, sandboxed frames). */
-export function editorStorage(): (Pick<Storage, 'getItem' | 'setItem'>) | null {
-  try { return window.localStorage; } catch { return null; }
+export function editorStorage(tabOnly = false): (Pick<Storage, 'getItem' | 'setItem'>) | null {
+  try { return tabOnly ? window.sessionStorage : window.localStorage; } catch { return null; }
 }
 /** Only the product Editor (/app and its sections) keeps its Canvas; /approve, embedded signing and the engineering page never read or write it. */
 export function editorPersistencePath(pathname: string | null | undefined): boolean {
@@ -45,13 +45,13 @@ export function editorPersistencePath(pathname: string | null | undefined): bool
  * The persisted Editor, validated as a saved workflow (the same schema, size and network checks as a reopened saved workflow); null when
  * nothing usable is stored. A stored workflow whose identity disagrees with its record is refused rather than guessed.
  */
-export function readPersistedEditor(storage: ReadStorage): PersistedEditor | null {
+export function readPersistedEditor(storage: ReadStorage, thread?: string): PersistedEditor | null {
   if (!storage) return null;
   let value: unknown;
   try { value = JSON.parse(storage.getItem(EDITOR_WORKFLOW_STORAGE_KEY) ?? 'null'); } catch { return null; }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const record = value as { format?: unknown; workflowId?: unknown; workflow?: unknown; fresh?: unknown; dependencyBases?: unknown };
-  if (record.format !== FORMAT || typeof record.workflowId !== 'string' || !WORKFLOW_ID.test(record.workflowId)) return null;
+  const record = value as { thread?: unknown; format?: unknown; workflowId?: unknown; workflow?: unknown; fresh?: unknown; dependencyBases?: unknown };
+  if (record.thread !== thread || record.format !== FORMAT || typeof record.workflowId !== 'string' || !WORKFLOW_ID.test(record.workflowId)) return null;
   // The empty draft is remembered as "nothing to restore": its identity is the visit's own (a run recovered from this browser may still be
   // brought back onto that untouched Canvas, exactly as before).
   const fresh = record.fresh === true ? { fresh: true as const } : {};
@@ -73,10 +73,10 @@ function storedBases(value: unknown, workflow: Workflow): DependencyBases | unde
   return Object.keys(out).length ? Object.freeze(out) : undefined;
 }
 /** Remembers the Editor's current workflow (its identity alone while it has no action). Storage is optional: a failure changes nothing. */
-export function persistEditor(storage: WriteStorage, workflow: Workflow, fresh = false, dependencyBases?: DependencyBases): void {
+export function persistEditor(storage: WriteStorage, workflow: Workflow, fresh = false, dependencyBases?: DependencyBases, thread?: string): void {
   if (!storage || !WORKFLOW_ID.test(workflow.workflowId)) return;
   const actionable = workflow.nodes.some(node => !node.actionType.startsWith('mock-'));
-  try { storage.setItem(EDITOR_WORKFLOW_STORAGE_KEY, JSON.stringify({ format: FORMAT, workflowId: workflow.workflowId, workflow: actionable ? workflow : null, ...fresh ? { fresh: true } : {},
+  try { storage.setItem(EDITOR_WORKFLOW_STORAGE_KEY, JSON.stringify({ format: FORMAT, thread, workflowId: workflow.workflowId, workflow: actionable ? workflow : null, ...fresh ? { fresh: true } : {},
       ...actionable && dependencyBases && Object.keys(dependencyBases).length ? { dependencyBases: { workflowId: workflow.workflowId, revision: workflow.revision, bases: dependencyBases } } : {} })); }
   catch { /* storage is optional (quota, private mode); the Canvas stays as it is this visit */ }
 }

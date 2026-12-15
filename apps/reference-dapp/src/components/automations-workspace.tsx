@@ -426,13 +426,18 @@ function Notifications({ overview, owner, busy, run, wallet, reload }: { reload?
   // The primary overview already refreshes on return. A guest's second wallet has its own overview.
   useEffect(() => {
     if (!reload || !code || linked) return;
-    const wake = () => { if (document.visibilityState === 'visible' && Date.now() < Date.parse(code.expiresAt)) reload(); };
+    const wake = () => { if (document.visibilityState === 'visible') reload(); };
     window.addEventListener('focus', wake);
+    window.addEventListener('pageshow', wake);
     document.addEventListener('visibilitychange', wake);
-    return () => { window.removeEventListener('focus', wake); document.removeEventListener('visibilitychange', wake); };
+    return () => { window.removeEventListener('pageshow', wake); window.removeEventListener('focus', wake); document.removeEventListener('visibilitychange', wake); };
   }, [code, linked, reload]);
   const connect = () => {
-    // Reserve the browsing context during the click. A blocked or closed tab leaves the manual command available.
+    if (code && Date.now() < Date.parse(code.expiresAt)) {
+      try { window.location.assign('https://t.me/FloFiAppBot?start=auto_' + encodeURIComponent(code.code)); } catch { /* Manual command stays available. */ }
+      return;
+    }
+    // Reserve the browsing context during the click. If the popup is unavailable, navigate this tab after issuing the same single-use code.
     let tab: Window | null = null;
     try {
       tab = window.open('about:blank', '_blank');
@@ -442,10 +447,15 @@ function Notifications({ overview, owner, busy, run, wallet, reload }: { reload?
       const result = await createTelegramLinkCode(owner);
       if (result.ok && active.current) {
         setCode(result.value);
+        const url = `https://t.me/FloFiAppBot?start=auto_${encodeURIComponent(result.value.code)}`;
         try {
-          if (tab && !tab.closed) tab.location.replace(`https://t.me/FloFiAppBot?start=auto_${result.value.code}`);
-          tab = null;
-        } catch { /* Manual fallback below. */ }
+          if (tab && !tab.closed) {
+            tab.location.replace(url);
+            tab = null;
+            return result;
+          }
+        } catch { /* A reserved window can become inaccessible while issuing the code. */ }
+        try { window.location.assign(url); } catch { /* The same command remains available below. */ }
       }
       return result;
     }).finally(() => tab?.close());
@@ -714,7 +724,7 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
       // Browsers can deliver focus and visibilitychange in either order when restoring a tab.
       if (Date.now() - lastWake < 250) return;
       lastWake = Date.now();
-      poll();
+      void read(false, true);
     };
     const show = () => {
       if (visible) return;
@@ -733,10 +743,12 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
     if (visible) timer = setInterval(poll, 30_000);
     document.addEventListener('visibilitychange', visibility);
     window.addEventListener('focus', focused);
+    window.addEventListener('pageshow', focused);
     return () => {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', visibility);
       window.removeEventListener('focus', focused);
+      window.removeEventListener('pageshow', focused);
     };
   }, [enabled, owner, read]);
   const run = useCallback(async (work: () => Promise<{ ok: boolean; code?: string }>, done?: string) => {

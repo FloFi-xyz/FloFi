@@ -38,6 +38,17 @@ describe('FloFi Wallet entries', () => {
     expect(evm.evmWalletEntries()).toEqual([]);
     expect(channel.floFiWalletSnapshot().configured).toBe(false);
   });
+  it('reuses an in-flight read only when both verified ecosystems match', async () => {
+    const { sync } = await load();
+    const wallets = [{ ecosystem: 'evm', address: EVM_A }, { ecosystem: 'solana', address: SOL }] as const;
+    info.value = { wallets };
+    const pending = sync.syncFloFiWallets({ force: true });
+    info.value = { wallets: [wallets[0]] };
+    await Promise.all([pending, sync.refreshVerifiedInventory(wallets)]);
+    expect(sync.floFiWalletProviderKey('solana', SOL)).toBeTruthy();
+    await sync.refreshVerifiedInventory([wallets[0]]);
+    expect(sync.floFiWalletProviderKey('solana', SOL)).toBeNull();
+  });
   it('offers nothing inside a frame', async () => {
     const { sync, evm, channel } = await load(true);
     info.value = { walletOrigin: 'https://wallet.flofi.test', wallets: [{ ecosystem: 'evm', address: EVM_A, label: 'A' }] };

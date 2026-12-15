@@ -193,6 +193,7 @@ type ProductNavigation = { engineering?: boolean; pathname?: string | null; navi
 export type ShellArea = 'secondary' | 'dashboard' | 'chat' | 'incomplete' | 'editor';
 export type ShellView = {
   readonly pendingSignatures?: number;
+  readonly observingExecution?: boolean;
   readonly area: ShellArea; readonly interactive: boolean; readonly pathname: string | null; readonly tab: ProductSection;
   readonly workflowName: string; readonly steps: number;
   /** The workflow's steps in order, each as its Canvas card states it (`composerSummary`): the action, its provider and network, the amount and the pair. */
@@ -404,9 +405,13 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     const saved = await library.save(state.workflow as SemanticWorkflow, workflowName, code => { if (code === 'WALLET_SESSION_REQUIRED') setShowVerification(true); });
     if (saved) setSaveNotice({ owner: ownerKey, message: 'Workflow saved.' });
   }
+  const planRead = useRef(0);
+  const activeThread = useRef(conversationBinding?.id);
+  activeThread.current = conversationBinding?.id;
   async function reopenWorkflow(id: string, from: typeof library = library) {
+    const request = ++planRead.current;
     const document = await from.open(id);
-    if (!document) return false;
+    if (!document || request !== planRead.current || activeThread.current !== conversationBinding?.id) return false;
     // APPV2 (review CHAT-1): a conversation the presentation gave its own identity outlives the plan it is about, so another plan put in the
     // Editor first ends the previous plan's chat follow-ups (on /app the chat's thread changes with the workflow; there this does nothing).
     conversation.endFollowUps(document.workflow.workflowId);
@@ -844,7 +849,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (WS02): ONE Batch Payment card has no per-card flow: it always runs as the shared workflow run of its
   // payments (one atomic group), exactly like a multi-step sequence.
   const batchPaymentRun = !sequence && soleAction.length === 1 && isBatchPaymentNode(soleAction[0]!);
-  const workflowRunHere = useEditorWorkflowRun({ workflow: state.workflow, evmAccount: connectedWallet.account,
+  const workflowRunHere = useEditorWorkflowRun({ conversationId: conversationBinding?.id, workflow: state.workflow, evmAccount: connectedWallet.account,
     // KAN-20: a Solana Batch Payment is reviewed and signed with the Solana wallet connected on Solana mainnet (Phantom or Solflare), as reported.
     solanaAccount: solanaSession?.chain === 'solana:mainnet' ? solanaSession.account.address : null, single: singleCardRun,
     enabled: (Boolean(sequence) || singleCardRun || batchPaymentRun) && !approvalSlot && !autoPrepare && surface === 'workspace' && !sequenceRestore && !localSequenceStarted });
@@ -995,6 +1000,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const [workflowEpoch, setWorkflowEpoch] = useState(0);
   function resetForNewWorkflow() {
     // APPV2 (conversation history): with a conversation identity given by the presentation, a new workflow from scratch is a new conversation.
+    planRead.current++;
     conversationBinding?.renew();
     setFlightBlock(null); createNewWorkflow(); setWorkflowName('Your Workflow'); selectAction(null); setSaveNotice(null); setShowVerification(false); setAutomateCanvas(false);
     setWorkflowEpoch(epoch => epoch + 1);
@@ -1053,7 +1059,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     // Already a clean workspace (untouched Canvas, no run on it, no proposal, nothing the owner said — the conversation always opens with FloFi's
     // own introduction): nothing to reset — repeated clicks never mint
     // identities, and a request the owner is still typing in Chat stays.
-    if (!canvasRestoring && isPristineDraft(state.workflow) && !currentExecution(executionProgress) && !executionProgress.started && !proposal && !conversation.messages.some(message => message.role === 'you')) { setTab(BUILD_ENTRY); return; }
+    if (!conversationBinding && !canvasRestoring && isPristineDraft(state.workflow) && !currentExecution(executionProgress) && !executionProgress.started && !proposal && !conversation.messages.some(message => message.role === 'you')) { setTab(BUILD_ENTRY); return; }
     resetForNewWorkflow(); setTab(BUILD_ENTRY); setEntryDraft('');
   }
   // BUILD-FLOFI-PRODUCT-UX-001: informational Beta Mainnet notice only; it gates nothing. Omitted from the compact signing surface.
@@ -1352,6 +1358,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     pendingSignatures: signatures.count,
     notices: <>{betaNotice}{area === 'editor' && flightNoticeView}{(area === 'chat' || area === 'editor') &&
       <AutomationInbox owner={pageOwner} proven={Boolean(pageOwner && pageProof.proven === pageOwner.address)} sharedCount={signatures.proposals} open={() => navigate?.('/app/automations')}/>}</>,
+    observingExecution: Boolean(executionProgress.started || workflowRunHere.started || sequenceRestore || sequence?.completed.length),
     body, page: secondaryPage, conversation, workflow: state.workflow, proposal, draft: entryDraft, setDraft: setEntryDraft,
     walletNetwork: reviewBinding.wallet.chain ? shellChainLabel(reviewBinding.wallet.chain) : null,
     wallets: { evm: connectedWallet.account, solana: solanaSession?.account.address ?? null },
@@ -1362,11 +1369,13 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     openConversation: (workflow, name) => {
       // Another plan, or the same plan at another revision (kept on another device): the plan the conversation holds is the one shown.
       const planned = workflow.nodes.some(node => !node.actionType.startsWith('mock-'));
-      if (workflow.workflowId !== state.workflow.workflowId || planned && workflow.revision !== state.workflow.revision || !planned && actionable) {
-        if (planned) restoreWorkflow(workflow);
-        else { setFlightBlock(null); createNewWorkflow(); adoptDraftIdentity(workflow.workflowId); selectAction(null); setAutomateCanvas(false); }
-        setSaveNotice(null); setShowVerification(false);
-      }
+      // Even two conversations about the same saved revision have independent
+      // drafts and Review lifetimes. Invalid saved content leaves an empty draft.
+      planRead.current++;
+      setFlightBlock(null); createNewWorkflow(); selectAction(null); setAutomateCanvas(false);
+      if (planned) restoreWorkflow(workflow);
+      else adoptDraftIdentity(workflow.workflowId);
+      setSaveNotice(null); setShowVerification(false); setEntryDraft('');
       setWorkflowName(name); setTab('Build');
     },
     forgetConversation: subject => { if (conversationScope) forgetConversations(conversationStorage(), { scope: conversationScope, workflowId: subject }); },

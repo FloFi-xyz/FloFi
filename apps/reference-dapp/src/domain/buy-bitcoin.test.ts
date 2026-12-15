@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { UNIVERSAL_QUOTE_SUBJECTS } from '@defi-workflow-engine/workflow-contracts';
 import { STRATEGY_EXAMPLES } from '../engine/strategy-examples';
 import { createUniversalBridgeFromInput, parseUniversalChat } from './universal-bridge-authoring';
-import { answerBuyBitcoin, buyBitcoinTurn, BUY_BITCOIN_QUESTION_TTL_MS, nextBuyBitcoinStep, readBuyBitcoin, savedOption, type BuyBitcoinDraft, type BuyBitcoinOpen } from './buy-bitcoin';
+import { purchaseBudget, explainPurchase, answerBuyBitcoin, buyBitcoinTurn, BUY_BITCOIN_QUESTION_TTL_MS, nextBuyBitcoinStep, readBuyBitcoin, savedOption, type BuyBitcoinDraft, type BuyBitcoinOpen } from './buy-bitcoin';
 
 const ADDRESS = 'bc1p2zffkaxp5py4fdutfdsrt6t6tcrc5ks09rkfd428hlhf4n5q8tqqwv7ahk';
 const step = (draft: BuyBitcoinDraft | null) => nextBuyBitcoinStep(draft!);
@@ -168,4 +168,30 @@ describe('BTC-NATIVE-001 Bitcoin Address Book in the web chat (saved Bitcoin add
     for (const reply of [savedOption(saved[0]!), 'ana e joao conta conjunta btc cold storage'])
       expect(buyBitcoinTurn(reply, asked, T + 1_000, { saved }), reply).toMatchObject({ kind: 'READY', input: { recipient: ADDRESS } });
   });
+});
+
+describe('purchase comparison before authoring', () => {
+  it.each(['quero comprar 0,003 btc com meus 50 usdc', 'Buy 0.003 Bitcoin with my 50 USDC'])('retains both quantities in %s', text => {
+    const p = purchaseBudget(text, 'Arbitrum')!;
+    expect(p).toMatchObject({ desired: '0.003', budget: '50', input: 'USDC', output: 'BTC', source: 'arbitrum-one' });
+    const answer = explainPurchase(p, { expected: '0.0005', minimum: '0.00049', inputDecimals: 6, outputDecimals: 8,
+      provider: 'Relay', fees: [{ amount: '100000', symbol: 'USDC', decimals: 6, included: true }] }, 'PT');
+    expect(answer).toContain('insuficiente');
+    expect(answer).toContain('300 USDC');
+    expect(answer).toContain('0.0005 BTC');
+    expect(answer).toContain('0.1 USDC');
+    expect(answer).toContain('Só a entrada é fixa');
+  });
+  it.each(['WBTC', 'cbBTC', 'ETH'])('keeps %s distinct and honors explicit source', asset => {
+    expect(purchaseBudget(`buy 0.1 ${asset} using 50 USDC on Base`, 'Arbitrum')).toMatchObject({ output: asset.toUpperCase(), source: 'base' });
+  });
+});
+
+it('respects explicit unsupported networks and reads a budget preceding the desired amount', () => {
+  for (const network of ['Polygon', 'Arbitrum Sepolia']) expect(purchaseBudget(`buy 0.003 BTC with 50 USDC on ${network}`, 'Arbitrum')?.source).toBeUndefined();
+  expect(purchaseBudget('I have 50 USDC and want to buy 0.003 native BTC', 'Arbitrum')).toMatchObject({ output: 'BTC', budget: '50', desired: '0.003' });
+});
+
+it('uses a named source alias over the selected network and keeps a separately stated budget', () => {
+  expect(purchaseBudget('buy 0.003 BTC, I have 50 USDC on ARB network', 'Base')).toMatchObject({ source: 'arbitrum-one', budget: '50' });
 });

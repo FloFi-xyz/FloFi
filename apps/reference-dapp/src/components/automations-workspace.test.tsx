@@ -593,9 +593,10 @@ describe('P06: account-level Telegram in the Notifications section', () => {
   const telegram = (account: OverviewView['telegram']['account']) => ({ available: true, linked: { expiresAt: '2027-03-13T23:01:17.219Z', scope: account ? 'ACCOUNT' as const : 'WALLET' as const }, account });
   const page = () => host.render(() => AutomationsWorkspace({ owner, otherWallet }));
 
-  it.each([true, false])('opens Telegram during the click, retains the manual fallback and refreshes on return (popup %s)', async allowed => {
-    const replace = vi.fn(), open = vi.fn(() => allowed ? { location: { replace }, close: vi.fn() } : null);
-    Object.assign(browser, { open });
+  it.each(['open', 'blocked', 'closed', 'throws'])('opens Telegram during the click, retains the manual fallback and refreshes on return (popup %s)', async allowed => {
+    const assign = vi.fn(), replace = vi.fn(() => { if (allowed === 'throws') throw new Error(); });
+    const open = vi.fn(() => allowed !== 'blocked' ? { closed: allowed === 'closed', location: { replace }, close: vi.fn() } : null);
+    Object.assign(browser, { open, location: { assign } });
     const code = 'ABCD-EFGH-JKLM', command = `automations ${code}`;
     vi.mocked(createTelegramLinkCode).mockResolvedValue({ ok: true, value: { code, command, expiresAt: '2027-01-01T00:00:00Z' } });
     f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: { available: true, linked: null, account: { linked: false, holdsWallet: true } } } });
@@ -607,7 +608,8 @@ describe('P06: account-level Telegram in the Notifications section', () => {
     expect(open).toHaveBeenCalledOnce();
     expect(replace).not.toHaveBeenCalled();
     await flush();
-    if (allowed) expect(replace).toHaveBeenCalledWith(`https://t.me/FloFiAppBot?start=auto_${code}`);
+    expect(allowed === 'open' ? replace : assign).toHaveBeenCalledWith(`https://t.me/FloFiAppBot?start=auto_${code}`);
+    if (allowed === 'open') expect(assign).not.toHaveBeenCalled();
     expect(textOf(render())).toContain(command);
     f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: telegram({ linked: true, holdsWallet: true }) } });
     focus(); await flush();

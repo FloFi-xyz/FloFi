@@ -306,6 +306,12 @@ test('embedded export hands focus to the provider and recovers after cancel, clo
 
   await menu.click();
   await evm.getByRole('menuitem', { name: /^Export / }).click();
+  const publicAddress = await confirmation.locator('code').innerText();
+  expect(publicAddress).toMatch(/^0x[a-fA-F0-9]{40}$/);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await confirmation.getByRole('button', { name: /^Copy .* address$/ }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(publicAddress);
+  expect(await confirmation.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await confirmation.getByRole('button', { name: 'Export private key', exact: true }).click();
   await expect(confirmation).toBeHidden();
   await expect(provider).toHaveCount(1);
@@ -332,6 +338,22 @@ test('embedded export hands focus to the provider and recovers after cancel, clo
   await confirmation.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(menu).toBeFocused();
   expect(context.pages()).toHaveLength(1);
+
+  await context.unroute('**/__privy-e2e/wallets/export');
+  await solana.getByRole('button', { name: /More actions/ }).click();
+  await solana.getByRole('menuitem', { name: /^Export / }).click();
+  const viewport = page.viewportSize()!;
+  await page.setViewportSize({ width: 360, height: 740 });
+  const solanaAddress = await confirmation.locator('code').innerText();
+  expect(solanaAddress).toMatch(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/);
+  await confirmation.getByRole('button', { name: /^Copy .* address$/ }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(solanaAddress);
+  expect(await confirmation.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await confirmation.getByRole('button', { name: 'Export private key', exact: true }).click();
+  await provider.getByRole('button', { name: 'Approve' }).click();
+  await expect(confirmation.getByRole('status')).toHaveText('Export screen closed.');
+  await confirmation.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.setViewportSize(viewport);
 
   await page.clock.install();
   await page.evaluate(() => {

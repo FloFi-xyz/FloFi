@@ -16,6 +16,7 @@ const sdk = vi.hoisted(() => ({ ready: true, authenticated: true, evmWalletsRead
 const unused = () => { throw new Error('not used by this test'); };
 vi.mock('@privy-io/react-auth', () => ({
   PrivyProvider: ({ children }: { children: unknown }) => children,
+  useUser: () => ({ refreshUser: unused }),
   usePrivy: () => ({ ready: sdk.ready, authenticated: sdk.authenticated, getAccessToken: async () => null, user: { id: 'did:privy:test', linkedAccounts: [
     { type: 'wallet', walletClientType: 'privy', chainType: 'ethereum', address: EVM, imported: false },
     { type: 'wallet', walletClientType: 'privy', chainType: 'solana', address: SOLANA, imported: false }] } }),

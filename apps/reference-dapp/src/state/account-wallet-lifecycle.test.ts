@@ -39,6 +39,14 @@ describe('provisioningPlan', () => {
 });
 
 describe('initializeAccountWallets', () => {
+  it('rechecks delayed verified Solana visibility without recreating either wallet', async () => {
+    const w = world({ method: 'email' });
+    const sync = vi.fn((token: string) => w.deps.sync(token));
+    sync.mockImplementationOnce(token => w.deps.sync(token)).mockResolvedValueOnce({ ok: true, value: { method: 'email', wallets: [{ ecosystem: 'evm', address: EVM }, { ecosystem: 'solana', address: 'another' }] } });
+    expect(await initializeAccountWallets({ ...w.deps, sync })).toMatchObject({ status: 'ready' });
+    expect(sync).toHaveBeenCalledTimes(3);
+    expect(w.createWallet).toHaveBeenCalledTimes(2);
+  });
   it('a new email user receives an EVM and a Solana wallet, saved and registered on the page without Credentials', async () => {
     const w = world();
     expect(await initializeAccountWallets(w.deps)).toEqual({ status: 'ready', code: null, provisioned: ['evm', 'solana'] });
