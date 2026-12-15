@@ -60,12 +60,14 @@ describe('Mayan direct FAST_MCTP destinations (P01)', () => {
     expect(mayanExecutesPair(request('robinhood', usdc(UNIVERSAL_NETWORKS.robinhood.chain, '0x' + '11'.repeat(20))))).toBe(false);
     expect(mayanExecutesPair(request('arbitrum-one', usdc(arb.chain, DESTINATIONS[0].usdc)))).toBe(false);
     expect(mayanExecutesPair(request('arbitrum-one', { chainId: arb.chain, kind: 'NATIVE', address: null, decimals: 18, symbol: 'ETH' }))).toBe(false);
-    // BUILD-FLOFI-MULTICHAIN-COVERAGE-001: EVM → EVM USDC executes (mayan-evm.test.ts); EVM → Solana and EVM → the same chain never do.
+    // BUILD-FLOFI-MULTICHAIN-COVERAGE-001: EVM → EVM and EVM → Solana execute (mayan-evm.test.ts; the quote decides the mode); EVM → the same chain never does.
     expect(mayanExecutesPair({ ...request('arbitrum-one', usdc(arb.chain, DESTINATIONS[1].usdc)), source: UNIVERSAL_NETWORKS.base,
       inputToken: usdc(UNIVERSAL_NETWORKS.base.chain, DESTINATIONS[0].usdc) })).toBe(true);
     expect(mayanExecutesPair({ ...request('arbitrum-one', usdc(arb.chain, DESTINATIONS[1].usdc)), source: UNIVERSAL_NETWORKS['arbitrum-one'],
       inputToken: usdc(arb.chain, DESTINATIONS[1].usdc) })).toBe(false);
     expect(mayanExecutesPair({ ...request('solana', usdc(UNIVERSAL_NETWORKS.solana.chain, SOL_USDC)), source: UNIVERSAL_NETWORKS.base,
+      inputToken: usdc(UNIVERSAL_NETWORKS.base.chain, DESTINATIONS[0].usdc) })).toBe(true);
+    expect(mayanExecutesPair({ ...request('robinhood', usdc(UNIVERSAL_NETWORKS.robinhood.chain, '0x' + '11'.repeat(20))), source: UNIVERSAL_NETWORKS.base,
       inputToken: usdc(UNIVERSAL_NETWORKS.base.chain, DESTINATIONS[0].usdc) })).toBe(false);
     // An official quote for another destination is never accepted for this request.
     const r = request('arbitrum-one', usdc(arb.chain, DESTINATIONS[1].usdc));

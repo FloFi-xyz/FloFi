@@ -110,7 +110,10 @@ export function validateUniversalLog(bytes: Uint8Array): void {
         (run.verdict === 'RECONCILED') !== (run.evidence !== null) || (run.verdict === 'RECONCILED') !== (run.phase === 'RECONCILED') ||
         (run.evidence !== null && (run.evidence.evidenceClass !== universalEvidenceClass(run.provenance) || run.evidence.bundle?.environment !== run.evidence.evidenceClass)) ||
         (run.evidence !== null && (run.destination === null || run.source === null)) || (run.destination !== null && run.source === null) ||
-        (r.route.provider === 'mayan' && (run.destination !== null && run.destination.orderProof !== 'MAYAN_CCTP_V2_V1' || run.refund !== null)) ||
+        // A Mayan run settles only on its proven CCTP message; only an order (payload 3) can be refunded, to its own recipient on the destination chain.
+        (r.route.provider === 'mayan' && (run.destination !== null && run.destination.orderProof !== 'MAYAN_CCTP_V2_V1' ||
+          run.refund !== null && ((r.route.order.orderData as { mode?: unknown }).mode !== 'FAST_MCTP_ORDER' || run.refund.recipient !== r.route.recipient ||
+            run.refund.chainId !== r.route.destinationChain))) ||
         (run.destination?.orderProof !== undefined && (run.destination.orderProof !== (r.route.provider === 'mayan' ? 'MAYAN_CCTP_V2_V1' : 'RELAY_EVM_TOKEN_V1') || !run.destination.orderBound ||
           run.destination.position.kind !== 'BLOCK' || run.destination.token === 'native')) ||
         (run.phase !== 'RECONCILIATION_REQUIRED' && (UNIVERSAL_SETTLING.includes(run.phase) || run.phase === 'RECONCILED' || run.phase === 'REFUNDED') !== (run.source !== null)) ||
@@ -210,6 +213,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
   const mayanProvider = (): MayanProviderAdapter => input.providers.mayan ?? fail('UNIVERSAL_PROVIDER_NOT_CONFIGURED');
   const mayanProvider0 = (): MayanProviderAdapter | null => input.providers.mayan ?? null;
   const isMayan = (route: UniversalRoute) => route.provider === 'mayan';
+  const isEvmChain = (chain: string) => chain.startsWith('eip155:');
   /** BUILD-FLOFI-MULTICHAIN-COVERAGE-001: the token spender of an EVM deposit — Mayan's Forwarder for a Mayan route, Relay's Depository otherwise. */
   const spenderOf = (route: UniversalRoute, d: UniversalEvmDeployment) => isMayan(route) ? MAYAN_FORWARDER : d.relayDepository;
   /** The owner's proven debit of an EVM deposit: Mayan's burn and message rebuilt (mayan-evm.ts), or Relay's Depository event. */
@@ -220,7 +224,8 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
   };
   /** The source and destination pins of a Mayan EVM-source route (both chains), at the source block `at`. Returns the Forwarder's code hash. */
   const mayanEvmAdmission = async (rpc: Rpc, route: UniversalRoute, at: string): Promise<string> => {
-    try { return await assertMayanEvmAdmission(rpc, route.sourceChain, at, evmOf(route.destinationChain).rpc, route.destinationChain); }
+    try { return await assertMayanEvmAdmission(rpc, route.sourceChain, at, isEvmChain(route.destinationChain) ? evmOf(route.destinationChain).rpc : null,
+      route.destinationChain, input.solanaRpc); }
     catch (cause) {
       const code = cause instanceof Error ? cause.message : '';
       if (/^(PUBLIC_RPC_|UNIVERSAL_RPC_|EVM_OBSERVATION_)/.test(code)) throw cause;
@@ -1242,14 +1247,21 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       } catch (cause) { if (cause instanceof Error && cause.message === 'UNIVERSAL_SETTLEMENT_CLAIMED_BY_ANOTHER_RUN') return false; throw cause; }
     };
     const found = evmSource
-      ? await findMayanEvmDelivery({ source: evmOf(route.sourceChain).rpc, destination: evmOf(route.destinationChain).rpc, circle: provider.circle, iris: provider.circleIris },
-        route, record.source!.transactionHash, h, claimDelivery)
+      ? await findMayanEvmDelivery({ source: evmOf(route.sourceChain).rpc, destination: isEvmChain(route.destinationChain) ? evmOf(route.destinationChain).rpc : null,
+        solana: input.solanaRpc, circle: provider.circle, iris: provider.circleIris }, route, record.source!.transactionHash, h, claimDelivery)
       : await findMayanDelivery({ solana: input.solanaRpc, base: evmOf(route.destinationChain).rpc, circle: provider.circle, iris: provider.circleIris },
         record.review, record.source!.transactionHash, (deposit as UniversalSolanaAttempt).transaction!, h, claimDelivery);
     if ('divergent' in found) return save(divergent(record, found.divergent));
     if ('delivery' in found) {
       await save({ ...transition(record, 'DESTINATION_OBSERVED'), destination: found.delivery, received: found.delivery.amount, error: null });
       return null;
+    }
+    // BUILD-FLOFI-MULTICHAIN-COVERAGE-001: an order (payload 3) whose auction did not fulfil it was refunded, by the pinned contract, to the recipient in
+    // USDC on the destination chain; proven like a delivery (exactly this message and attestation), recorded as the run's refund.
+    if ('refund' in found) {
+      if (record.phase !== 'RECOVERY_REQUIRED') record = await save({ ...transition(record, 'RECOVERY_REQUIRED'), error: 'UNIVERSAL_REFUND_NOT_OBSERVED' });
+      return save({ ...transition(record, 'REFUNDED'), verdict: 'REFUNDED', refund: found.refund, error: null,
+        feeObligation: feeObligationFor(record.review.route, 'REFUNDED', reviewedFeeRate(record.review.feePolicy)) });
     }
     const attention = late || h?.status === 'FAILED' || h?.status === 'REFUNDED';
     if (attention && record.phase !== 'RECOVERY_REQUIRED') return save({ ...transition(record, 'RECOVERY_REQUIRED'), error: late ? 'UNIVERSAL_DELIVERY_DELAYED'

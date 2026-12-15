@@ -18,7 +18,7 @@ import { UNIVERSAL_NETWORKS, UNIVERSAL_QUOTE_SUBJECTS, UNIVERSAL_ROUTER_MAXIMUM_
 import { UNIVERSAL_ROUTER_DEPLOYMENT } from '@defi-workflow-engine/action-registry';
 import { createLogger } from '@defi-workflow-engine/cloud-runtime';
 import { providerHttpError, providerRefusalCode, type UniversalHttp, type UniversalHttpOptions } from './http.ts';
-import { isMayanDirectQuote, mayanDirectTerms } from './mayan-provider.ts';
+import { isMayanDirectQuote, mayanDirectTerms, mayanEvmTerms, mayanSlippageBound } from './mayan-provider.ts';
 import { normalizeRelayQuote, relayCurrency, relayQuoteBody, relayQuoteRefusal, RELAY_API, type UniversalQuoteRequest } from './relay-provider.ts';
 
 export type DiscoveryStatus = 'EXECUTABLE' | 'LIVE_QUOTE' | 'SUPPORTED_BY_PROVIDER' | 'TEMPORARILY_UNAVAILABLE' | 'NO_ROUTE' | 'BELOW_MINIMUM' | 'ABOVE_MAXIMUM' | 'INSUFFICIENT_LIQUIDITY' | 'INTERNAL_ERROR';
@@ -159,15 +159,15 @@ async function discoverMayan(http: UniversalHttp, api: string, r: DiscoveryReque
     const sameOutput = q.fromChain === S.providers.mayan && q.toChain === D.providers.mayan &&
       sameAddress(S, fromToken.contract, token(r.inputToken)) && sameAddress(D, toToken.contract, token(r.outputToken)) &&
       fromToken.decimals === r.inputToken.decimals && toToken.decimals === r.outputToken.decimals && positiveQuote(q.expectedAmountOutBaseUnits, q.minAmountOutBaseUnits);
-    // BUILD-FLOFI-MAYAN-INTEGRATION-001 / MULTICHAIN-COVERAGE-001: the direct FAST_MCTP bridge (native USDC between Solana, Base, Arbitrum One and
-    // Ethereum, except EVM → Solana) is executable by the universal router, with FloFi's provable floor as its minimum (never Mayan's own figure);
-    // every other Mayan mode and pair stays a comparison quote.
+    // BUILD-FLOFI-MAYAN-INTEGRATION-001 / MULTICHAIN-COVERAGE-001: Mayan's FAST_MCTP routes the universal router executes (see mayan-provider.ts),
+    // each with FloFi's provable minimum (a bridge's floor, an order's on-chain minimum), never Mayan's own figure; any other quote is a comparison.
     let reason = 'MAYAN_ROUTE_NOT_EXECUTABLE';
     if (sameOutput && isMayanDirectQuote(q, r)) {
       try {
-        const terms = mayanDirectTerms(q, r.amount);
-        if (terms.minimum >= terms.expected * BigInt(10_000 - r.slippageBps) / 10_000n)
-          return candidate('mayan', 'mayan-fast_mctp', 'EXECUTABLE', { executableBy: 'UNIVERSAL_ROUTER', expectedOutput: terms.expected.toString(),
+        // EVM sources: every FAST_MCTP variant (bridge or auction order, with or without a source swap) on its own provable minimum.
+        const terms = r.source.ecosystem === 'EVM' ? mayanEvmTerms(q, r) : { ...mayanDirectTerms(q, r.amount), order: null };
+        if (terms.minimum >= mayanSlippageBound(terms.expected, r.slippageBps, terms.order !== null, r.outputToken.decimals))
+          return candidate('mayan', terms.order ? 'mayan-fast_mctp-auction' : 'mayan-fast_mctp', 'EXECUTABLE', { executableBy: 'UNIVERSAL_ROUTER', expectedOutput: terms.expected.toString(),
             minimumOutput: terms.minimum.toString(), estimatedDurationSeconds: seconds(q.etaSeconds),
             expiresAt: new Date(Date.now() + UNIVERSAL_ROUTER_DEPLOYMENT.reviewTtlSeconds * 1000).toISOString(),
             fees: [...terms.redeemFee > 0n ? [{ label: 'Mayan redeem relayer fee', amount: terms.redeemFee.toString(), symbol: 'USDC', decimals: 6, included: true, chainId: D.chain }] : [],

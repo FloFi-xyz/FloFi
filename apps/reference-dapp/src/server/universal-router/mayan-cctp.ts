@@ -22,6 +22,8 @@ const PROGRAM = 'Gx9rivpS3YR8pBFwMuP6omYqVxunpLvLkNn7ubNyuZZ5';
 export const MAYAN_FAST_MCTP_PROGRAM = PROGRAM;
 const CORE = 'CCTPV2Sm4AdWt5296sk4P66VBZ7bEhcARwFaaS9YPbeC';
 const CCTP_MESSENGER_PROGRAM = 'CCTPV2vPZJS2u2BBsUoscuikbYjnpFmbFsvVuJdgUMQe';
+/** Circle's CCTP V2 programs on Solana: MessageTransmitterV2 and TokenMessengerMinterV2. */
+export const CIRCLE_SOLANA_TRANSMITTER = CORE, CIRCLE_SOLANA_MESSENGER = CCTP_MESSENGER_PROGRAM;
 export const MAYAN_SOURCE_USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const MINT = MAYAN_SOURCE_USDC;
 const MAYAN = '0xc1062b7c5dc8e4b1df9f200fe360cdc0ed6e7741';
@@ -90,7 +92,7 @@ export function mayanDestination(chain: string | undefined = 'eip155:8453'): May
 export const mayanDestinationOfMayanChain = (name: string | null | undefined): MayanEvmDestination | null =>
   Object.values(DESTINATIONS).find(d => d.mayanChain === name) ?? null;
 
-const anchor = (instruction: string) => createHash('sha256').update('global:' + instruction).digest().subarray(0, 8);
+export const anchor = (instruction: string) => createHash('sha256').update('global:' + instruction).digest().subarray(0, 8);
 
 /** The bridge ledger: the order's identity on Solana and the CCTP message sender (Mayan swap-sdk `LEDGER_BRIDGE` seed). */
 export function mayanLedger(owner: string, randomKey: number): string {
@@ -211,6 +213,7 @@ const RECEIVED = supplyTopic('MessageReceived(address,uint32,bytes32,bytes32,uin
 const MINTED = supplyTopic('MintAndWithdraw(address,uint256,address,uint256)');
 const TRANSFER = supplyTopic('Transfer(address,address,uint256)');
 const REFUND = supplyTopic('OrderRefunded(uint32,bytes32,uint256)');
+const FULFILLED = supplyTopic('OrderFulfilled(uint32,bytes32,uint256)');
 
 /** Require Circle receipt, mint and net USDC credit in the same finalized canonical destination tx (Base, Arbitrum One or Ethereum).
  * Payload 1 is redeem-only. A refund requires payload 3 and the matching Mayan OrderRefunded. */
@@ -222,7 +225,9 @@ export async function verifyMayanBaseSettlement(rpc: Rpc, burn: Burn, hash: stri
     origin.domain !== destination.domain && [1000, 2000].includes(origin.finality));
   requireProof(/^0x[0-9a-f]{64}$/.test(hash) && /^0x[0-9a-f]{64}$/.test(burn.nonce) && BigInt(burn.nonce) !== 0n &&
     /^0x[0-9a-f]{40}$/.test(burn.recipient) && ![MAYAN, USDC, TRANSMITTER, MESSENGER].includes(burn.recipient) &&
-    BigInt(burn.recipient) !== 0n && burn.amount > 0n && burn.amount < (1n << 64n) && burn.minimum > 0n && burn.minimum <= burn.amount && burn.maxFee >= 0n && burn.maxFee < burn.amount &&
+    BigInt(burn.recipient) !== 0n && burn.amount > 0n && burn.amount < (1n << 64n) && burn.minimum > 0n &&
+    // An order's minimum is in its output token; a bridge's is USDC, at most what was burned.
+    (burn.hook.startsWith('0x03') || burn.minimum <= burn.amount) && burn.maxFee >= 0n && burn.maxFee < burn.amount &&
     /^0x(?:01[0-9a-f]{226}|03[0-9a-f]{274})$/.test(burn.hook) && burn.hook.slice(4, 68) === address(burn.recipient).slice(2));
   requireProof(quantity(await rpc('eth_chainId', [])) === destination.chainId);
   const final = await rpc('eth_getBlockByNumber', ['finalized', false]);
@@ -248,15 +253,30 @@ export async function verifyMayanBaseSettlement(rpc: Rpc, burn: Burn, hash: stri
   const body = prefix + expiration + burn.hook.slice(2);
   requireProof(expiration.length === 64 && r.data === '0x' + word(BigInt(origin.domain)) + origin.sender + word(96n) + word(BigInt(body.length / 2)) +
     body.padEnd(Math.ceil(body.length / 64) * 64, '0'));
-  const transfers = events(USDC, TRANSFER);
-  const to = address(burn.recipient), credit = transfers.filter(t => t.topics[2] === to);
+  const transfers = events(USDC, TRANSFER), to = address(burn.recipient), fulfilled = events(MAYAN, FULFILLED);
+  // BUILD-FLOFI-MULTICHAIN-COVERAGE-001: an order (payload 3) fulfilled by its auction winner. The pinned FastMCTP minted exactly this message's USDC
+  // to itself and states, in its own OrderFulfilled event for this message's (source domain, nonce), the amount of the order's output token it
+  // delivered to the order's recipient (it enforces the order's amountOutMin itself). An ERC-20 output must also show that credit to the recipient.
+  if (burn.hook.startsWith('0x03') && fulfilled.length) {
+    const event = fulfilled[0]!, delivered = BigInt('0x' + event.data.slice(130, 194)), tokenOut = '0x' + burn.hook.slice(92, 132);
+    requireProof(fulfilled.length === 1 && !refunds.length && event.topics.length === 1 && event.data.length === 194 &&
+      event.data.slice(0, 130) === '0x' + word(BigInt(origin.domain)) + burn.nonce.slice(2) &&
+      transfers.filter(t => t.topics[1] === '0x' + word(0n) && t.topics[2] === address(MAYAN) && BigInt(t.data) === amount).length === 1 &&
+      delivered > 0n && delivered >= burn.minimum, 'MAYAN_FULFILL_MISMATCH');
+    if (BigInt(tokenOut) !== 0n) {
+      const credits = logs.filter(l => l.emitter === tokenOut && l.topics[0] === TRANSFER && l.topics.length === 3 && l.topics[2] === to && l.data.length === 66);
+      requireProof(credits.reduce((sum, t) => sum + BigInt(t.data), 0n) === delivered, 'MAYAN_FULFILL_MISMATCH');
+    }
+    return { kind: 'DELIVERED' as const, amount: delivered, hash };
+  }
+  const credit = transfers.filter(t => t.topics[2] === to);
   requireProof(transfers.every(t => t.topics.length === 3 && t.data.length === 66 && t.topics[1] !== to) &&
     transfers.filter(t => t.topics[1] === '0x' + word(0n) && t.topics[2] === address(MAYAN) && BigInt(t.data) === amount).length === 1 &&
     credit.length === 1 && credit[0]!.topics[1] === address(MAYAN));
   const paid = BigInt(credit[0]!.data);
   if (burn.hook.startsWith('0x03')) {
     const refundFee = BigInt('0x' + burn.hook.slice(180, 196));
-    requireProof(refunds.length === 1 && refunds[0]!.topics.length === 1 && refunds[0]!.data === '0x' + word(5n) + burn.nonce.slice(2) + word(amount) &&
+    requireProof(refunds.length === 1 && refunds[0]!.topics.length === 1 && refunds[0]!.data === '0x' + word(BigInt(origin.domain)) + burn.nonce.slice(2) + word(amount) &&
       transfers.filter(t => t.topics[1] === address(MAYAN) && t.topics[2] !== to && BigInt(t.data) === refundFee).length === 1 &&
       paid > 0n && paid + refundFee === amount, 'MAYAN_REFUND_MISMATCH');
     return { kind: 'REFUNDED' as const, amount: paid, hash };
@@ -305,6 +325,11 @@ export async function assertMayanDeployments(source: SourceRpc, base: Rpc, at: s
   let d: MayanEvmDestination;
   try { d = mayanDestination(destination); } catch { return requireProof(false, code); }
   await assertMayanEvmPins(base, at, d);
+  await assertMayanSolanaPins(source, minContextSlot);
+}
+/** The Mayan FAST_MCTP program, Circle's CCTP V2 programs (loader state, upgrade authority, code hash) and Solana USDC at `minContextSlot`. */
+export async function assertMayanSolanaPins(source: SourceRpc, minContextSlot: number) {
+  const code = 'UNIVERSAL_UNEXPECTED_CONTRACT';
   requireProof(Number.isSafeInteger(minContextSlot) && PROGRAMS.every(([, , deployed]) => minContextSlot > deployed) &&
     await source('getGenesisHash', []) === UNIVERSAL_ROUTER_DEPLOYMENT.solana.genesisHash, code);
   // Each program and its ProgramData must fit in the bounded Solana RPC response.

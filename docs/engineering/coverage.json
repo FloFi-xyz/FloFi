@@ -966,6 +966,10 @@
       "path": "apps/reference-dapp/src/server/universal-router/mayan-evm-service.test.ts",
       "stage": "unit"
     },
+    "app.server.universal-router.mayan-evm-modes": {
+      "path": "apps/reference-dapp/src/server/universal-router/mayan-evm-modes.test.ts",
+      "stage": "unit"
+    },
     "app.server.universal-router.service": {
       "path": "apps/reference-dapp/src/server/universal-router/service.test.ts",
       "stage": "unit"
@@ -9241,6 +9245,10 @@
         "apps/reference-dapp/src/server/universal-router/mayan-provider.ts",
         "apps/reference-dapp/src/server/testdata/universal/mayan-quote-sol-base-direct.json",
         "apps/reference-dapp/src/server/universal-router/mayan-evm.ts",
+        "apps/reference-dapp/src/server/universal-router/mayan-solana-destination.ts",
+        "apps/reference-dapp/src/server/testdata/universal/mayan-evm-base-sol-evidence.json",
+        "apps/reference-dapp/src/server/testdata/universal/mayan-evm-eth-base-order-evidence.json",
+        "apps/reference-dapp/src/server/testdata/universal/mayan-mode-matrix-2026-12-15.json",
         "apps/reference-dapp/src/server/testdata/universal/mayan-evm-eth-base-evidence.json",
         "apps/reference-dapp/src/server/testdata/universal/mayan-quote-arbitrum-ethereum-direct.json",
         "apps/reference-dapp/src/server/testdata/universal/mayan-quote-base-arbitrum-direct.json",
@@ -9274,6 +9282,7 @@
         "app.server.universal-router.mayan-destinations",
         "app.server.universal-router.mayan-evm",
         "app.server.universal-router.mayan-evm-service",
+        "app.server.universal-router.mayan-evm-modes",
         "app.server.universal-router.service",
         "reference-compiler.bridge",
         "reference-executor.bridge",
