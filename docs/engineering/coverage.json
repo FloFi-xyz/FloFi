@@ -7651,6 +7651,7 @@
         ".gcloudignore",
         ".github/workflows/contracts.yml",
         ".github/workflows/governance.yml",
+        ".github/workflows/staging-sync.yml",
         ".gitignore",
         ".node-version",
         ".npmrc",

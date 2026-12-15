@@ -1,6 +1,6 @@
 # CircleCI certification: architecture, lifecycle and maintenance
 
-CircleCI is the certification authority (GitHub Actions stays disabled; Cloud Build runs the same plan on one worker when the owner
+CircleCI is the certification authority (only [staging sync](../deploy/CLOUD.md#staging-synchronization) uses GitHub Actions; Cloud Build runs the same plan on one worker when the owner
 submits a source snapshot). This page describes the topology introduced by
 [BUILD-FLOFI-CI-ARCHITECTURE-002](../builds/BUILD-FLOFI-CI-ARCHITECTURE-002.md), as adjusted by
 [BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002](../builds/BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002.md)
