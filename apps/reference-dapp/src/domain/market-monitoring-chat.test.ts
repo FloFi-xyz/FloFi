@@ -112,7 +112,8 @@ describe('price conditions on a token of this conversation, by its exact mint', 
     const reply = s.say('Avise-me quando o segundo token atingir $0,05.');
     expect(proposal(s, reply).condition).toMatchObject({ type: 'PRICE_ABOVE', token: { mint: BONK }, threshold: '0.05' });
     expect(reply!.text).toContain('Verificado periodicamente, não em tempo real');
-    expect(reply!.text).toContain('Nada é autorizado');
+    expect(reply!.text).toContain('receber notificações');
+    expect(reply!.text).not.toMatch(/execução|assinatura|swap|simulação/i);
   });
   it('keeps a price far below a cent exactly as written, and a stated direction without a read', () => {
     const s = listed();
@@ -128,6 +129,8 @@ describe('price conditions on a token of this conversation, by its exact mint', 
     const input = proposal(s, reply);
     expect(input.condition).toMatchObject({ type: 'PERCENT_DROP', asset: 'TOKEN', token: { mint: BONK }, reference: '0.0000123456789', percent: '10' });
     expect(reply!.text).toContain('when it falls 10% from $0.0000123456789');
+    expect(reply!.text).toContain('receiving notifications');
+    expect(reply!.text).not.toMatch(/execution|signature|manifest|simulation|swap/i);
   });
   it('asks for the reference of a percentage when none is written, and measures from a stated price', () => {
     const s = researched();

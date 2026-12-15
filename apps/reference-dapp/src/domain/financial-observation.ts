@@ -1,13 +1,33 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { universalNetworkOfChain, type UniversalRoute } from '@defi-workflow-engine/workflow-contracts';
 
+const SOLANA_USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+/** BUILD-FLOFI-MULTICHAIN-AUTOMATION-001: what a Mayan Swift order refunds on Solana — the token it locked (the input, or the token a swap made of it). */
+function swiftLockedAsset(route: UniversalRoute, token: string) {
+  if (token === 'native') return universalNetworkOfChain(route.sourceChain)?.native;
+  if (token === route.inputToken.address) return route.inputToken;
+  const d = route.order.orderData as { lockedDecimals?: unknown };
+  return { decimals: typeof d.lockedDecimals === 'number' ? d.lockedDecimals : 6, symbol: token === SOLANA_USDC ? 'USDC' : `${token.slice(0, 4)}…${token.slice(-4)}` };
+}
 export function universalRefundAsset(route: UniversalRoute, refund: { chainId: string; token: string }) {
+  if (route.provider === 'mayan' && route.order?.kind === 'MAYAN_SWIFT_V2') return swiftLockedAsset(route, refund.token);
   if (route.provider === 'mayan') return { decimals: 6, symbol: 'USDC' };
   return refund.token === 'native' ? universalNetworkOfChain(refund.chainId)?.native
     : refund.chainId === route.sourceChain ? route.inputToken : route.outputToken;
 }
 
 export function mayanAuctionLines(route: UniversalRoute) {
+  if (route.provider === 'mayan' && route.order?.kind === 'MAYAN_SWIFT_V2') {
+    const d = route.order.orderData as { deadline: string; cancelFee: string; refundFee: string };
+    const refund = route.order.refunds[0]!, asset = swiftLockedAsset(route, refund.currency), fee = BigInt(d.cancelFee) + BigInt(d.refundFee);
+    const scale = 10n ** BigInt(asset?.decimals ?? 0), fraction = String(fee % scale).padStart(asset?.decimals ?? 0, '0').replace(/0+$/, '');
+    return [
+      { label: 'Order deadline', value: new Date(Number(d.deadline) * 1000).toISOString() },
+      { label: 'If unfilled, refund to', value: refund.recipient },
+      { label: 'Refund network', value: universalNetworkOfChain(refund.chainId)?.name ?? refund.chainId },
+      { label: 'Refund fee', value: String(fee / scale) + (fraction ? '.' + fraction : '') + ' ' + (asset?.symbol ?? '') },
+    ];
+  }
   if (route.provider !== 'mayan' || route.order?.orderData?.mode !== 'FAST_MCTP_ORDER') return [];
   const order = route.order.orderData.order as { refundFee: string; deadline: string };
   const fee = BigInt(order.refundFee);

@@ -21,7 +21,7 @@
  *                 ONE transaction; the old rule's open proposals are withdrawn. A paused rule's replacement stays paused, and its limits
  *                 keep counting the occurrences of the rules it replaced (`pg-store.ts` lineage)
  */
-import type { Database } from '@defi-workflow-engine/cloud-runtime';
+import { requestHash, type Database } from '@defi-workflow-engine/cloud-runtime';
 import { savedWorkflowHash } from '../domain/saved-workflow.ts';
 import { composeWorkflowBound, NETWORKS } from '../engine/strategy-engine';
 import type { StrategySpec } from '../engine/strategy-spec';
@@ -78,7 +78,7 @@ function observations(raw: Readonly<Record<string, unknown>> | null): Observatio
 }
 export function ruleView(rule: RuleRecord, pending = 0): RuleView {
   const d = rule.definition, c = d.condition;
-  return { ruleId: rule.ruleId, name: rule.name, kind: rule.kind, state: rule.state, executionMode: rule.executionMode, authorizationId: rule.authorizationId,
+  return { ...rule.proposal ? { proposalId: rule.proposal.id } : {}, ruleId: rule.ruleId, name: rule.name, kind: rule.kind, state: rule.state, executionMode: rule.executionMode, authorizationId: rule.authorizationId,
     version: rule.version, timezone: rule.timezone,
     schedule: d.schedule ? { frequency: d.schedule.frequency, weekday: d.schedule.weekday, time: d.schedule.time } : null,
     condition: c ? { type: c.type, asset: c.asset, threshold: 'threshold' in c ? c.threshold : null, reference: 'reference' in c ? c.reference : null,
@@ -272,7 +272,8 @@ export function createAutomationService(deps: ServiceDeps) {
           account: deps.telegramAvailable ? await accountNotifications(owner, account, now) : null } };
     },
 
-    async create(owner: Owner, input: unknown): Promise<RuleView> {
+    async create(owner: Owner, input: unknown, proposalId?: string): Promise<RuleView> {
+      if (proposalId !== undefined && !/^[a-zA-Z0-9._:-]{1,256}$/.test(proposalId)) refuse('AUTOMATION_INPUT_INVALID');
       const now = deps.now(), validated = validateAutomationInput(input, now.getTime());
       if (!validated.ok) refuse(validated.code);
       const v = validated.ok ? validated.value : refuse('AUTOMATION_INPUT_INVALID');
@@ -292,6 +293,7 @@ export function createAutomationService(deps: ServiceDeps) {
       // Slots before creation never count as missed; a price rule observes at once (arming on its first fresh observation).
       const nextEvaluationAt = schedule ? new Date(nextSlotAfter(schedule, now.getTime()).at) : now;
       const rule = await store.createRule({ ruleId: deps.newId('aut'), owner, name: v.name, kind: v.kind, definition: v.definition, binding, timezone: v.timezone,
+        ...proposalId ? { proposal: { id: proposalId, digest: requestHash('automation-proposal', canonical(input)) } } : {},
         expiresAt: v.expiresAt, nextEvaluationAt, scheduleCursor: schedule ? now : null }, now, MAX_RULES_PER_OWNER);
       deps.log.info('automation.created', { rule: rule.ruleId, kind: rule.kind });
       return ruleView(rule);

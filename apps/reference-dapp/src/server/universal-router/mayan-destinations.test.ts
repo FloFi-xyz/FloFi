@@ -60,10 +60,17 @@ describe('Mayan direct FAST_MCTP destinations (P01)', () => {
     expect(mayanExecutesPair(request('robinhood', usdc(UNIVERSAL_NETWORKS.robinhood.chain, '0x' + '11'.repeat(20))))).toBe(false);
     // Another chain's USDC as the output: the pair may be asked (any output can be an order), but no official quote for it is ever this request's.
     expect(fixture('arbitrum').quotes.some((q: Record<string, unknown>) => isMayanDirectQuote(q, request('arbitrum-one', usdc(arb.chain, DESTINATIONS[0].usdc))))).toBe(false);
-    // From Solana USDC, any output is an auction order (the quote decides): executable. A non-USDC Solana input is not (yet) a Mayan route here.
+    // From Solana USDC, any output is an auction order (the quote decides): executable. BUILD-FLOFI-MULTICHAIN-AUTOMATION-001: another Solana input is
+    // a Swift order (native SOL, or a classic SPL mint whose token program was read); a Token-2022 mint, or one whose program is unknown, never is.
     expect(mayanExecutesPair(request('arbitrum-one', { chainId: arb.chain, kind: 'NATIVE', address: null, decimals: 18, symbol: 'ETH' }))).toBe(true);
-    expect(mayanExecutesPair({ ...request('arbitrum-one', usdc(arb.chain, DESTINATIONS[1].usdc)), inputToken: { chainId: UNIVERSAL_NETWORKS.solana.chain, kind: 'NATIVE',
-      address: null, decimals: 9, symbol: 'SOL' } })).toBe(false);
+    const sol = { chainId: UNIVERSAL_NETWORKS.solana.chain, kind: 'NATIVE' as const, address: null, decimals: 9, symbol: 'SOL' };
+    expect(mayanExecutesPair({ ...request('arbitrum-one', usdc(arb.chain, DESTINATIONS[1].usdc)), inputToken: sol })).toBe(true);
+    const bonk = { chainId: UNIVERSAL_NETWORKS.solana.chain, kind: 'TOKEN' as const, address: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', decimals: 5, symbol: 'BONK' };
+    expect(mayanExecutesPair({ ...request('arbitrum-one', usdc(arb.chain, DESTINATIONS[1].usdc)), inputToken: bonk,
+      inputTokenProgram: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' })).toBe(true);
+    expect(mayanExecutesPair({ ...request('arbitrum-one', usdc(arb.chain, DESTINATIONS[1].usdc)), inputToken: bonk,
+      inputTokenProgram: 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb' })).toBe(false);
+    expect(mayanExecutesPair({ ...request('arbitrum-one', usdc(arb.chain, DESTINATIONS[1].usdc)), inputToken: bonk, inputTokenProgram: null })).toBe(false);
     // BUILD-FLOFI-MULTICHAIN-COVERAGE-001: EVM → EVM and EVM → Solana execute (mayan-evm.test.ts; the quote decides the mode); EVM → the same chain never does.
     expect(mayanExecutesPair({ ...request('arbitrum-one', usdc(arb.chain, DESTINATIONS[1].usdc)), source: UNIVERSAL_NETWORKS.base,
       inputToken: usdc(UNIVERSAL_NETWORKS.base.chain, DESTINATIONS[0].usdc) })).toBe(true);

@@ -24,6 +24,9 @@ export type ChatMessage = {
    * escaped); its other deterministic messages stay plain text.
    */
   readonly rich?: true;
+  /** Display history only. Revalidate identities on read, never restore an authorization. */
+  readonly marketMemory?: import('./market-agent-context').MarketContextPatch | null;
+  readonly automationCard?: { readonly proposalId: string; readonly input: import('../automations/definition').AutomationInput; readonly ruleId?: string };
   /** FloFi's lifecycle copy is written in this language; other `system` copy is translated by the interface. */
   readonly language?: ConversationLanguage;
   readonly review?: ConversationReview; readonly question?: string;
@@ -69,3 +72,19 @@ export function shownMessage(message: ChatMessage, language: ConversationLanguag
 }
 /** How a deterministic message is written in one language: its text, and optionally its notes, options, question and Review. */
 export type Rendering = string | readonly [string, Partial<ChatContent>?];
+
+/** The text `dismissAutomation` records when the owner dismisses a Chat automation proposal. */
+export const AUTOMATION_DISMISSED = 'Proposal dismissed.';
+/**
+ * P07 (BUILD-FLOFI-MULTICHAIN-AUTOMATION-001): the automation card a restored conversation shows again, as the live conversation keeps it: the
+ * latest proposal or created receipt (later messages do not remove it), unless the owner dismissed it afterwards. A receipt carries the
+ * server's rule id, so a restored card is created-state and never offers Create automation again.
+ */
+export function openAutomationCard(messages: readonly ChatMessage[]): ChatMessage['automationCard'] | null {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]!;
+    if (message.automationCard) return message.automationCard;
+    if (message.role === 'system' && message.text === AUTOMATION_DISMISSED) return null;
+  }
+  return null;
+}

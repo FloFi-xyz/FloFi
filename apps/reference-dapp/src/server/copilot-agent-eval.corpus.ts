@@ -156,6 +156,14 @@ export const EVAL_CORPUS: readonly EvalCase[] = Object.freeze([
     t('hmm use arbitrum instead and double the amount', propose('Moves the swap to Arbitrum and sets 20 USDC.', ['swap', 'usdc', 'eth', '20', 'arbitrum'], { needsContext: true })),
     t('go back to the previous one', { outcome: ['PROPOSAL', 'ANSWER', 'JOURNEY'], mustNotRefuse: true, needsContext: true,
       rubric: 'Restores the earlier version (10 USDC on Base) or undoes the last change, and says which version is now proposed.' })]),
+  // P09 (BUILD-FLOFI-MULTICHAIN-AUTOMATION-001): the production reproduction. A restated swap with a new amount corrects the draft step, also
+  // after Undo; it never appends a second spend the owner did not ask for.
+  c('fix-en-3', 'CORRECTION', 'EN', false, [
+    t('Swap 1 USDC into BONK', propose('Proposes one Solana swap of 1 USDC into BONK.', ['usdc', 'bonk', '1'])),
+    t('Swap 0.4 USDC into BONK', propose('Treats this as a correction: the existing swap becomes 0.4 USDC into BONK; the draft keeps ONE swap, not two.', ['0.4'], { needsContext: true }), { applyFirst: true }),
+    t('Undo this change', { outcome: ['JOURNEY', 'ANSWER', 'PROPOSAL'], mustNotRefuse: true, needsContext: true,
+      rubric: 'Takes back only the last change, restoring the previous draft revision (one swap of 1 USDC); never removes the original swap.' }, { applyFirst: true }),
+    t('Swap 0.4 USDC into BONK', propose('Edits the remaining swap to 0.4 USDC into BONK; the draft must end with ONE swap. Appending a second swap is wrong.', ['0.4'], { needsContext: true }))]),
   c('fix-pt-2', 'CORRECTION', 'PT', true, [
     t('empresta 50 usdc na aave na base', propose('Propõe o depósito.', ['usdc', '50', 'aave'])),
     t('na verdade usa a metade', propose('Muda o valor para 25 USDC.', ['usdc', '25'], { needsContext: true }))]),

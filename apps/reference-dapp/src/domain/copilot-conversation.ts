@@ -553,7 +553,7 @@ const redact = (text: string, max: number = COPILOT_LIMITS.maxAssistantMessageLe
  * The transcript within its bounds. BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: an agent conversation (any entry written in one) keeps the longer history
  * of `COPILOT_AGENT_LIMITS`, and the model's own replies at their transcript length; FloFi's summaries and every other conversation are unchanged.
  */
-function bounded(entries: readonly TranscriptEntry[]): TranscriptEntry[] {
+export function bounded(entries: readonly TranscriptEntry[]): TranscriptEntry[] {
   const limits = entries.some(entry => entry.agent) ? COPILOT_AGENT_LIMITS : COPILOT_V2_LIMITS;
   let out = entries.map((entry): TranscriptEntry => entry.role !== 'assistant' ? entry
     : entry.agent ? { role: entry.role, text: redact(entry.text, COPILOT_AGENT_LIMITS.maxTranscriptReplyLength), agent: true } : { role: entry.role, text: redact(entry.text) })
@@ -3833,4 +3833,18 @@ function propose(state: CopilotConversation, env: CopilotEnvironment, command: C
   if (unchanged) return refused(state, m, m.refusal.NO_CHANGE(label));
   return terminal(recordProposal(state, env, command, sentence, learned), reply('PROPOSAL', text, { notes: [...new Set(notes)], command, sentence }),
     COPILOT_TRANSCRIPT.proposed + sentence);
+}
+
+/** Replace the provisional single-step proposal before publishing it. Keep only the selected steps in conversational memory. */
+export function proposeHoldingSequence(result: AgentTurnResult, env: CopilotEnvironment, command: Command, sentence: string): AgentTurnResult {
+  const { next } = result, language = next.language, c = intelligenceCopy(language);
+  const state = { ...next, referents: next.referents.filter(item => item.command !== result.reply.command), transcript: next.transcript.slice(0, -1) };
+  const steps = changedSteps(env, command);
+  if (steps.length !== 2) return result;
+  const text = [c.goalIntro(2), ...steps.map((step, index) => c.goalStep(index + 1, stepSummary(step, language))), c.sequenceInterpreted].join(' ');
+  const note = language === 'PT' ? 'A segunda cotação é indicativa. Após a liquidação, a simulação usa o valor recebido até o limite mostrado.'
+    : 'The second quote is indicative. After settlement, simulation uses the amount received up to the cap shown.';
+  const selected = propose(state, env, command, sentence, text, [c.goalReasons.FUNDED_BY_PREVIOUS_STEP, c.goalReasons.EACH_STEP_REVIEWED, c.goalReasons.REAL_FUNDS, note],
+    copilotCopy(language).subject.request);
+  return selected.reply.command === command ? selected : result;
 }

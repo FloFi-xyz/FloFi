@@ -112,7 +112,7 @@ export function ruleSummary(rule: RuleView, language: Language): string {
   // CG-008: a token's price is CoinGecko's reference price read at each check, never a stream.
   const market = rule.condition?.asset === 'TOKEN' || rule.watch?.tokens?.length ? translate(language, 'CoinGecko reference price, read at each check (not real-time)') : '';
   // Delegated execution is retired (EXECUTOR_FUNDED_GAS_RETIRED): an existing delegated rule is never presented as an available mode.
-  const mode = translate(language, rule.executionMode === 'DELEGATED_WITH_LIMITS' ? 'Automatic within limits (retired on this deployment)' : 'Ask me before every execution');
+  const mode = !rule.action && rule.executionMode === 'CONFIRM_EACH_TIME' ? '' : translate(language, rule.executionMode === 'DELEGATED_WITH_LIMITS' ? 'Automatic within limits (retired on this deployment)' : 'Ask me before every execution');
   return `${translate(language, KIND_LABEL[rule.kind])} “${rule.name}”: ${[what, when, market, labelOf(language, STATE_LABEL, rule.state), mode].filter(Boolean).join(' · ')}`;
 }
 

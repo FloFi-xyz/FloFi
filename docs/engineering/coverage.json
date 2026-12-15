@@ -970,6 +970,14 @@
       "path": "apps/reference-dapp/src/server/universal-router/mayan-evm-modes.test.ts",
       "stage": "unit"
     },
+    "app.server.universal-router.mayan-swift": {
+      "path": "apps/reference-dapp/src/server/universal-router/mayan-swift.test.ts",
+      "stage": "unit"
+    },
+    "app.server.universal-router.mayan-swift-service": {
+      "path": "apps/reference-dapp/src/server/universal-router/mayan-swift-service.test.ts",
+      "stage": "unit"
+    },
     "app.server.universal-router.service": {
       "path": "apps/reference-dapp/src/server/universal-router/service.test.ts",
       "stage": "unit"
@@ -6397,6 +6405,7 @@
         "apps/reference-dapp/src/domain/intelligence/concepts.ts",
         "apps/reference-dapp/src/domain/intelligence/copy.ts",
         "apps/reference-dapp/src/domain/intelligence/goal-planner.ts",
+        "apps/reference-dapp/src/domain/intelligence/goal-routing.ts",
         "apps/reference-dapp/src/domain/intelligence/goal-strategy.ts",
         "apps/reference-dapp/src/domain/intelligence/goal-vocabulary.ts",
         "apps/reference-dapp/src/domain/intelligence/grounding.ts",
@@ -9243,6 +9252,9 @@
         "apps/reference-dapp/src/server/universal-router/mayan-cctp.ts",
         "apps/reference-dapp/src/server/universal-router/mayan-execution.ts",
         "apps/reference-dapp/src/server/universal-router/mayan-provider.ts",
+        "apps/reference-dapp/src/server/testdata/universal/mayan-swift-sdk-parity-2026-12-15.json",
+        "apps/reference-dapp/src/server/universal-router/mayan-swift.ts",
+        "apps/reference-dapp/src/server/testdata/universal/mayan-swift-2026-12-15.json",
         "apps/reference-dapp/src/server/testdata/universal/mayan-quote-sol-base-direct.json",
         "apps/reference-dapp/src/server/universal-router/mayan-evm.ts",
         "apps/reference-dapp/src/server/universal-router/mayan-solana-destination.ts",
@@ -9284,6 +9296,8 @@
         "app.server.universal-router.mayan-evm",
         "app.server.universal-router.mayan-evm-service",
         "app.server.universal-router.mayan-evm-modes",
+        "app.server.universal-router.mayan-swift",
+        "app.server.universal-router.mayan-swift-service",
         "app.server.universal-router.service",
         "reference-compiler.bridge",
         "reference-executor.bridge",

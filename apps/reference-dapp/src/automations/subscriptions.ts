@@ -50,7 +50,7 @@ export const ACCOUNT_ID = /^acct_[0-9a-f]{32}$/;
 // Never raises (it also runs inside a worker transaction): a missing table reads as NULL (strict functions over `to_regclass`), so the answer is false.
 const ACCOUNT_RELATIONS = ['automation_account_notification_targets:SELECT', 'automation_account_notification_targets:INSERT', 'automation_account_notification_targets:DELETE',
   'automation_account_link_codes:SELECT', 'automation_account_link_codes:INSERT', 'automation_account_link_codes:UPDATE', 'automation_account_link_codes:DELETE',
-  'flofi_account_wallets:SELECT'].map(entry => { const [table, privilege] = entry.split(':'); return `has_table_privilege(to_regclass('public.${table}')::oid, '${privilege}')`; });
+  'flofi_account_wallets:SELECT', 'flofi_account_identities:SELECT'].map(entry => { const [table, privilege] = entry.split(':'); return `has_table_privilege(to_regclass('public.${table}')::oid, '${privilege}')`; });
 const ACCOUNT_LEDGER = `SELECT 1 FROM schema_migrations WHERE version=$1 AND name=$2 AND sha256=$3 AND coalesce(${ACCOUNT_RELATIONS.join(' AND ')}, false)`;
 /** Whether 0044 is applied exactly as certified and this connection holds every grant used here (a closed answer: any failure reads as unavailable). */
 export async function accountLinksAvailable(db: Queryable): Promise<boolean> {
@@ -58,10 +58,26 @@ export async function accountLinksAvailable(db: Queryable): Promise<boolean> {
   if (!migration) return false;
   try { return (await db.query(ACCOUNT_LEDGER, [migration.version, migration.name, migration.sha256])).rowCount === 1; } catch { return false; }
 }
+/**
+ * P06 (BUILD-FLOFI-MULTICHAIN-AUTOMATION-001): the wallets each account verifiably holds, by the account's own ownership rule
+ * (`account-store.ts` `walletAddresses`): its saved wallets AND the wallets it signs in with (verified at sign-in). Reading only the saved
+ * wallets left an account that signs in with its wallet, without also saving it, with no Telegram target for that wallet's automations.
+ * An address another account holds in either table is left out (fail closed), so a notification never reaches a second account.
+ * Columns: account_id, ecosystem ('EVM' | 'SOLANA'), address, created_at. `$1` is the tenant.
+ */
+export const HELD_WALLETS = `held_wallets AS (
+    SELECT h.account_id, h.ecosystem, h.address, min(h.created_at) AS created_at FROM (
+      SELECT account_id, ecosystem, address, created_at FROM flofi_account_wallets WHERE tenant_id = $1
+      UNION ALL SELECT account_id, CASE kind WHEN 'EIP155' THEN 'EVM' ELSE 'SOLANA' END, subject, created_at
+        FROM flofi_account_identities WHERE tenant_id = $1 AND kind IN ('EIP155', 'SOLANA')) h
+    GROUP BY h.account_id, h.ecosystem, h.address
+    HAVING NOT EXISTS (SELECT 1 FROM flofi_account_wallets o WHERE o.tenant_id = $1 AND o.ecosystem = h.ecosystem AND o.address = h.address AND o.account_id <> h.account_id)
+      AND NOT EXISTS (SELECT 1 FROM flofi_account_identities o WHERE o.tenant_id = $1 AND o.kind = CASE h.ecosystem WHEN 'EVM' THEN 'EIP155' ELSE 'SOLANA' END
+        AND o.subject = h.address AND o.account_id <> h.account_id))`;
 const ecosystemOf = (namespace: Owner['namespace']) => namespace === 'eip155' ? 'EVM' : 'SOLANA';
-/** The FloFi account that verifiably holds this wallet (each address belongs to at most one account per tenant), or null. */
+/** The FloFi account that verifiably holds this wallet (saved or signed in with; an address two accounts claim belongs to neither), or null. */
 export async function accountOfWallet(db: Queryable, tenantId: string, owner: Owner): Promise<string | null> {
-  const row = (await db.query<{ account_id: string }>(`SELECT account_id FROM flofi_account_wallets WHERE tenant_id = $1 AND ecosystem = $2 AND address = $3`,
+  const row = (await db.query<{ account_id: string }>(`WITH ${HELD_WALLETS} SELECT account_id FROM held_wallets WHERE ecosystem = $2 AND address = $3`,
     [tenantId, ecosystemOf(owner.namespace), owner.address])).rows[0];
   return row?.account_id ?? null;
 }
@@ -175,11 +191,11 @@ export async function targetsOf(db: Queryable, tenantId: string, owner: Owner, n
     WHERE t.tenant_id = $1 AND t.owner_namespace = $2 AND t.owner_account = $3 AND t.expires_at > $4 AND c.status = 'ACTIVE' ORDER BY t.channel`,
   [tenantId, owner.namespace, owner.address, now])).rows.map((r): Target => ({ channel: r.channel, conversationId: r.conversation_id, expiresAt: new Date(r.expires_at), scope: 'WALLET' }));
   if (!await accountLinksAvailable(db)) return wallet;
-  const account = (await db.query<{ channel: string; conversation_id: string; expires_at: Date }>(`SELECT t.channel, t.conversation_id, t.expires_at
-    FROM flofi_account_wallets w
-    JOIN automation_account_notification_targets t ON t.tenant_id = w.tenant_id AND t.account_id = w.account_id
+  const account = (await db.query<{ channel: string; conversation_id: string; expires_at: Date }>(`WITH ${HELD_WALLETS} SELECT t.channel, t.conversation_id, t.expires_at
+    FROM held_wallets w
+    JOIN automation_account_notification_targets t ON t.tenant_id = $1 AND t.account_id = w.account_id
     JOIN channel_conversations c ON c.tenant_id = t.tenant_id AND c.conversation_id = t.conversation_id
-    WHERE w.tenant_id = $1 AND w.ecosystem = $2 AND w.address = $3 AND t.expires_at > $4 AND c.status = 'ACTIVE' ORDER BY t.channel`,
+    WHERE w.ecosystem = $2 AND w.address = $3 AND t.expires_at > $4 AND c.status = 'ACTIVE' ORDER BY t.channel`,
   [tenantId, ecosystemOf(owner.namespace), owner.address, now])).rows.map((r): Target => ({ channel: r.channel, conversationId: r.conversation_id, expiresAt: new Date(r.expires_at), scope: 'ACCOUNT' }));
   const seen = new Set<string>();
   return [...account, ...wallet].filter(target => !seen.has(target.conversationId) && Boolean(seen.add(target.conversationId)));
@@ -204,9 +220,9 @@ export async function ownersOfConversation(db: Database, tenantId: string, conve
   const owner = await ownerOfConversation(db, tenantId, conversationId, now);
   const owners: Owner[] = owner ? [owner] : [];
   if (!await accountLinksAvailable(db)) return owners;
-  const rows = (await db.query<{ ecosystem: 'EVM' | 'SOLANA'; address: string }>(`SELECT w.ecosystem, w.address FROM automation_account_notification_targets t
+  const rows = (await db.query<{ ecosystem: 'EVM' | 'SOLANA'; address: string }>(`WITH ${HELD_WALLETS} SELECT w.ecosystem, w.address FROM automation_account_notification_targets t
     JOIN channel_conversations c ON c.tenant_id = t.tenant_id AND c.conversation_id = t.conversation_id
-    JOIN flofi_account_wallets w ON w.tenant_id = t.tenant_id AND w.account_id = t.account_id
+    JOIN held_wallets w ON w.account_id = t.account_id
     WHERE t.tenant_id = $1 AND t.conversation_id = $2 AND t.channel = 'TELEGRAM' AND t.expires_at > $3 AND c.status = 'ACTIVE' ORDER BY w.created_at, w.address`,
   [tenantId, conversationId, now])).rows;
   for (const row of rows) {

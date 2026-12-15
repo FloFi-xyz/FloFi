@@ -53,8 +53,8 @@ import { translate } from '../i18n/locale';
 import type { ExecutionControls } from './execution-controls';
 import { conversationStorage, forgetConversations, historical, pruneConversations, readConversation, writeConversation } from '../domain/conversation-persistence';
 import { conversationCopy } from '../domain/conversation-copy';
-import { clarificationShape, perpsContextShape, type PerpsPositionReference, type SavedClarification, type SavedPerpsContext } from '../domain/conversation-history';
-import type { ChatContent, ChatMessage, Rendering } from '../domain/chat-message';
+import { randomBase32, clarificationShape, perpsContextShape, type PerpsPositionReference, type SavedClarification, type SavedPerpsContext } from '../domain/conversation-history';
+import { AUTOMATION_DISMISSED, openAutomationCard, type ChatContent, type ChatMessage, type Rendering } from '../domain/chat-message';
 import { languageRequest, replyLanguage, type ConversationLanguageState } from '../domain/conversation-language';
 import { assistantSimulation } from '../domain/assistant-facts';
 import { answerReadOnly, readOnlyQuestion } from '../domain/assistant-answers';
@@ -250,7 +250,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   if (accountScope !== null) knownScope.current = accountScope;
   const scope = knownScope.current;
   const [input, setInput] = useState('');
-  const [automation, setAutomation] = useState<AutomationInput | null>(null);
+  const [automationCard, setAutomation] = useState<ChatMessage['automationCard'] | null>(null);
+  const automation: AutomationInput | null = automationCard?.input ?? null;
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: an automation-management request the chat shows as the owner's own automations (read, then confirm). */
   const [manage, setManage] = useState<NonNullable<CopilotReply['manage']> | null>(null);
   // UX-001: an exact Send waiting for its destination ("Which wallet should I send it to?").
@@ -427,13 +428,15 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     tail.current = shownLast ? { key, id: shownLast.id, role: shownLast.role, plan: shownLast.plan === true } : null;
     threadKey.current = key;
     setThread({ key, messages: next });
-    setQuestion(null); setAutomation(null); setManage(null); setDestination(null); buyBitcoin.current = null; perpsQuestion.current = null;
+    setQuestion(null); setAutomation(openAutomationCard(next)); setManage(null); setDestination(null); buyBitcoin.current = null; perpsQuestion.current = null;
     perpsQuestionBinding.current = null;
     restoredPerpsQuestion.current = null;
     savedPerps.current = restoredThread?.perps?.after === answered ? perpsContextShape(restoredThread?.perps) : null;
     if (clearInput || conversation && thread.key !== key) setInput('');
     pendingBudget.current = null; lock.current = false; setSending(false); setPendingChatMessage(null);
-    copilot.clear(); pendingCommit.current = null; lastCommit.current = null; reviewLock.current = null; watch.current = null; restored.current = null;
+    copilot.clear();
+    if (history?.length) copilot.recall?.(next);
+    pendingCommit.current = null; lastCommit.current = null; reviewLock.current = null; watch.current = null; restored.current = null;
     resume.current = null; handover.current = null; lastReview.current = null; requote.current = null; declined.current = new Set(); finished.current = null;
     spoken.current = null;
     // Only an authoring question comes back (a missing amount, token, network or destination): never a confirmation, a Review, a run or a continuation.
@@ -1589,6 +1592,12 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (chat review L1): a Batch Payment's confirmation lists every recipient and amount and its
       // all-or-nothing rule before Review.
       // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: an exact Kamino Lend / Jupiter Lend proposal carries the same real-funds notice as the Copilot's.
+      if (direct && command.type === 'ADD_UNIVERSAL_BRIDGE' && command.input.routing === 'BEST' && copilot.routeExact) {
+        const routed = await copilot.routeExact(command, language);
+        if (!routed?.command || scope !== session.current || now.state.workflow !== latest.current.state.workflow) return;
+        commit(scope, routed.command, { exact: true, role: 'flofi', language, notes: routed.notes });
+        return;
+      }
       if (direct) { commit(scope, command, { exact: true, role: 'flofi', language, notes: solanaLendingExactNotes(command, language), ...batchOf(command, 0) }); return; }
       propose(command);
       // A catalog message with its values (never an English sentence with the request spliced in).
@@ -1617,7 +1626,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         const reply = await copilot.respond(text, language);
         // The conversation (or the wallet's Copilot state) this message was written in ended while it was interpreted: nothing is said or done.
         if (scope !== session.current || reply?.code === 'COPILOT_CONVERSATION_ENDED') return;
-        if (reply?.automation) setAutomation(reply.automation);
+        const proposal = reply?.automation ? { proposalId: randomBase32(), input: reply.automation } : null;
+        if (proposal) setAutomation(proposal);
         if (reply?.manage) setManage(reply.manage);
         if (!reply) { system(scope, language, guidance); return; }
         if (direct && reply.command) {
@@ -1646,6 +1656,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         const awaiting = reply.kind === 'CLARIFICATION' ? copilot.awaitingAmount?.()?.request ?? null : null, before = ids.current;
         append(scope, { role: 'ai', text: reply.text, notes: reply.notes, options: reply.options, ...reply.link ? { link: reply.link } : {}, ...reply.verbatimOptions ? { verbatim: true } : {},
           ...reply.agent || reply.markdown ? { rich: true } : {},
+          ...proposal ? { automationCard: proposal } : {},
+          ...reply.markdown || reply.agent ? { marketMemory: copilot.marketMemory?.() ?? null } : {},
           ...awaiting ? { awaitingAmount: awaiting } : {} });
         if (reply.kind === 'CLARIFICATION') markAsked(before);
         if (reply.offer) append(scope, { role: 'ai', text: reply.offer.text, options: reply.offer.options });
@@ -1929,7 +1941,18 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (before && (before.key !== planKey || before.stage !== stage && stage !== 'AUTHOR')) markPlan();
   }, [planKey, stage, markPlan]);
   // BUILD0-UX-001: `submit` is the same `send`, awaitable, for Build 0 (the request and FloFi's answer stay in this conversation).
-  return { messages, input, setInput, send: (text: string) => void send(text), submit: send, busy: copilot.busy || sending, copilot, automation, dismissAutomation: () => setAutomation(null),
+  return { messages, input, setInput, send: (text: string) => void send(text), submit: send, busy: copilot.busy || sending, copilot, automation, automationCard,
+    dismissAutomation: () => {
+      setAutomation(null);
+      if (automationCard) append(session.current, { role: 'system', text: AUTOMATION_DISMISSED });
+    },
+    createdAutomation: (ruleId: string) => {
+      if (!automationCard || automationCard.ruleId || threadKey.current !== conversationKey) return;
+      const receipt = { ...automationCard, ruleId };
+      setAutomation(receipt);
+      copilot.automationCreated?.();
+      append(session.current, { role: 'ai', text: interfaceLanguage === 'PT' ? 'Automação criada.' : 'Automation created.', automationCard: receipt });
+    },
     manage, dismissManage: () => setManage(null), buyBitcoinAwaiting,
     phase, question: question?.open.kind ?? null, direct,
     // BUILD-FLOFI-CONVERSATION-HISTORY-001: which thread these messages are (its identity: the conversation's, or the workflow's), and its open

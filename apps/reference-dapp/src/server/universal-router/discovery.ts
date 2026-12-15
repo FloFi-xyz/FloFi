@@ -18,7 +18,7 @@ import { UNIVERSAL_NETWORKS, UNIVERSAL_QUOTE_SUBJECTS, UNIVERSAL_ROUTER_MAXIMUM_
 import { UNIVERSAL_ROUTER_DEPLOYMENT } from '@defi-workflow-engine/action-registry';
 import { createLogger } from '@defi-workflow-engine/cloud-runtime';
 import { providerHttpError, providerRefusalCode, type UniversalHttp, type UniversalHttpOptions } from './http.ts';
-import { isMayanDirectQuote, mayanDirectTerms, mayanEvmTerms, mayanSlippageBound } from './mayan-provider.ts';
+import { isMayanDirectQuote, isMayanSwiftQuote, mayanDirectTerms, mayanEvmTerms, mayanSlippageBound, mayanSwiftTerms } from './mayan-provider.ts';
 import { normalizeRelayQuote, relayCurrency, relayQuoteBody, relayQuoteRefusal, RELAY_API, type UniversalQuoteRequest } from './relay-provider.ts';
 
 export type DiscoveryStatus = 'EXECUTABLE' | 'LIVE_QUOTE' | 'SUPPORTED_BY_PROVIDER' | 'TEMPORARILY_UNAVAILABLE' | 'NO_ROUTE' | 'BELOW_MINIMUM' | 'ABOVE_MAXIMUM' | 'INSUFFICIENT_LIQUIDITY' | 'INTERNAL_ERROR';
@@ -162,7 +162,17 @@ async function discoverMayan(http: UniversalHttp, api: string, r: UniversalQuote
     // BUILD-FLOFI-MAYAN-INTEGRATION-001 / MULTICHAIN-COVERAGE-001: Mayan's FAST_MCTP routes the universal router executes (see mayan-provider.ts),
     // each with FloFi's provable minimum (a bridge's floor, an order's on-chain minimum), never Mayan's own figure; any other quote is a comparison.
     let reason = 'MAYAN_ROUTE_NOT_EXECUTABLE';
-    if (sameOutput && isMayanDirectQuote(q, r)) {
+    // BUILD-FLOFI-MULTICHAIN-AUTOMATION-001: a Swift V2 order from Solana, on the order's own on-chain minimum (mayan-swift.ts).
+    if (sameOutput && isMayanSwiftQuote(q, r)) {
+      try {
+        const terms = mayanSwiftTerms(q, r);
+        if (terms.minimum >= mayanSlippageBound(terms.expected, r.slippageBps, true, r.outputToken.decimals))
+          return candidate('mayan', 'mayan-swift', 'EXECUTABLE', { executableBy: 'UNIVERSAL_ROUTER', expectedOutput: terms.expected.toString(),
+            minimumOutput: terms.minimum.toString(), estimatedDurationSeconds: seconds(q.etaSeconds),
+            expiresAt: new Date(Math.min(r.nowMs + r.reviewTtlSeconds * 1000, Number(terms.deadline) * 1000)).toISOString(), fees: [] });
+        reason = 'MAYAN_MINIMUM_BELOW_SLIPPAGE';
+      } catch (cause) { reason = codeOf(cause); }
+    } else if (sameOutput && isMayanDirectQuote(q, r)) {
       try {
         // EVM sources: every FAST_MCTP variant (bridge or auction order, with or without a source swap) on its own provable minimum.
         const terms = r.source.ecosystem === 'EVM' || q.hasAuction === true ? mayanEvmTerms(q, r) : { ...mayanDirectTerms(q, r.amount), order: null };

@@ -38,7 +38,7 @@ afterAll(async () => { await t?.drop(); });
 beforeEach(async () => {
   await t.db.query(`TRUNCATE automation_notifications, automation_evaluations, automation_occurrences, automation_rules, automation_link_codes, automation_notification_targets,
     automation_account_link_codes, automation_account_notification_targets, work_items, mcp_handoffs, channel_outbox, channel_events, channel_audit, channel_conversations,
-    flofi_accounts CASCADE`);
+    flofi_account_identities, flofi_accounts CASCADE`);
   await t.db.query(`INSERT INTO flofi_accounts (tenant_id, account_id) VALUES ('default', $1)`, [ACCOUNT]);
 });
 /** Links a wallet to the account, as the existing verified wallet-linking flow records it. */
@@ -102,6 +102,29 @@ describe('P06 account-level Telegram notifications (schema 44)', () => {
     // One account-level action ends it for every wallet.
     expect(await d.service.telegramUnlink(OWNER_A, ACCOUNT)).toEqual({ unlinked: true });
     expect((await d.service.overview(OWNER_A, ACCOUNT)).telegram).toMatchObject({ linked: null, account: { linked: false, holdsWallet: true } });
+  });
+
+  it('covers a wallet the account signs in with but never saved, notifies a price-only alert once, and never a wallet two accounts claim', async () => {
+    const OTHER = 'acct_' + '2'.repeat(32), d = deployment();
+    await t.db.query(`INSERT INTO flofi_account_identities (tenant_id, kind, subject, account_id) VALUES ('default', 'EIP155', $1, $2)`, [OWNER_B.address, ACCOUNT]);
+    const { code } = await d.service.telegramLinkCode(OWNER_B, ACCOUNT);
+    await d.say(`/start auto_${code}`);
+    expect((await d.service.overview(OWNER_B, ACCOUNT)).telegram).toMatchObject({ linked: { scope: 'ACCOUNT' }, account: { linked: true, holdsWallet: true } });
+    expect(await targetsOf(t.db, 'default', OWNER_B, new Date())).toMatchObject([{ channel: 'TELEGRAM', scope: 'ACCOUNT' }]);
+
+    // The production shape: a scheduled occurrence for a signed-in-only wallet reaches the chat exactly once.
+    d.set('2026-10-08T10:00:00Z');
+    await d.service.create(OWNER_B, weeklyDca());
+    d.set('2026-10-12T08:00:30Z');
+    await d.dispatch(); await d.dispatch();
+    expect(d.api.delivered().filter(call => String(call.params.text).startsWith('FloFi automation'))).toHaveLength(1);
+
+    // Another account also claiming the address (either table) makes it neither account's: fail closed.
+    await t.db.query(`INSERT INTO flofi_accounts (tenant_id, account_id) VALUES ('default', $1)`, [OTHER]);
+    await t.db.query(`INSERT INTO flofi_account_wallets (tenant_id, ecosystem, address, account_id, origin, provider, provider_name, export, label)
+      VALUES ('default', 'EVM', $1, $2, 'EXTERNAL', 'io.metamask', 'MetaMask', 'NONE', 'MetaMask')`, [OWNER_B.address, OTHER]);
+    expect(await targetsOf(t.db, 'default', OWNER_B, new Date())).toEqual([]);
+    expect((await d.service.overview(OWNER_B, ACCOUNT)).telegram).toMatchObject({ account: { linked: true, holdsWallet: false } });
   });
 
   it('STOP in the chat ends the account link; without an account session the code is the wallet\'s own, as before', async () => {

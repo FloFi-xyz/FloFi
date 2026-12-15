@@ -19,6 +19,8 @@
  * signature, token, credential, quote, authorization or execution payload is part of a chat message. Nothing is written once the page is
  * leaving through sign-out or account deletion (`pageExitInProgress`), which remove what this tab kept.
  */
+import { validateAutomationInput } from '../automations/definition';
+import { marketPatchOf } from './market-agent-context';
 import { visualPlaceholders, withoutActionBlocks } from './copilot-visuals';
 import type { ChatContent, ChatMessage } from './chat-message';
 import { looksSecret } from './copilot-conversation';
@@ -124,7 +126,16 @@ export function storedMessage(value: unknown): ChatMessage | null {
       if (!variant || typeof variant.text !== 'string' || (variant.notes !== undefined && !strings(variant.notes)) || !explorerLinks(variant.explorer)) return null;
     }
   }
-  const restored = withReadableReview(historical(message as unknown as ChatMessage));
+  const card = message.automationCard;
+  if (card !== undefined && (message.role !== 'ai' || !record(card) || typeof card.proposalId !== 'string' || !/^[a-z2-7]{26}$/.test(card.proposalId)
+    || card.ruleId !== undefined && (typeof card.ruleId !== 'string' || !/^aut_[a-z2-7]{26}$/.test(card.ruleId))
+    || !validateAutomationInput(card.input, Date.now()).ok)) {
+    const { automationCard: _ignored, ...plain } = message;
+    void _ignored;
+    return storedMessage(plain);
+  }
+  const restored = withReadableReview(historical({ ...message as unknown as ChatMessage,
+    ...message.marketMemory !== undefined ? { marketMemory: message.role === 'ai' ? marketPatchOf(message.marketMemory) : null } : {} }));
   return restored.variants ? { ...restored, variants: { EN: withReadableReview(restored.variants.EN), PT: withReadableReview(restored.variants.PT) } } : restored;
 }
 

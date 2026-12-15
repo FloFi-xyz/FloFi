@@ -43,6 +43,8 @@ export const domainPortuguese: Readonly<Record<string, string>> = {
   'Review the attention items before continuing.': 'Revise os pontos que requerem atenção antes de continuar.',
   'Resolve the blocking items before continuing.': 'Resolva os impedimentos antes de continuar.', 'Token {0}': 'Token {0}', '{0} token units': 'unidades do token {0}',
   'Auction deadline': 'Prazo do leilão', 'If unfilled, USDC refund to': 'Se a ordem não for executada, reembolso em USDC para',
+  // BUILD-FLOFI-MULTICHAIN-AUTOMATION-001: a Mayan Swift order (refunded on Solana, in the token it locked).
+  'Order deadline': 'Prazo da ordem', 'If unfilled, refund to': 'Se a ordem não for executada, reembolso para',
   'Refund fee': 'Taxa de reembolso', 'Approve the exact amount for the Mayan Forwarder': 'Aprovar o valor exato para o Mayan Forwarder',
   'Direct Mayan bridges have no refund after the burn.': 'Nas pontes diretas da Mayan não há reembolso após a queima dos tokens.',
   'Unlimited approval': 'Aprovação ilimitada', 'Up to': 'Até', 'Max spend': 'Despesa máxima', 'Max per action': 'Máximo por ação', 'Max total spend': 'Despesa total máxima',

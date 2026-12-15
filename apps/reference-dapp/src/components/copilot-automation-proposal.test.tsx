@@ -122,6 +122,41 @@ describe('CG-008 a market monitoring proposal from the chat', () => {
     await button(tree).props.onClick?.(); await flush();
     expect(f.create).toHaveBeenCalledExactlyOnceWith(solana, alert);
   });
+  it('styles both actions, locks during submission and restores the server identity after a lost response', async () => {
+    const proposalId = 'chat-proposal-1', ruleId = 'persisted-rule', onCreated = vi.fn();
+    const input: AutomationInput = { ...alert, action: null, limits: { ...alert.limits, maxAmountPerExecution: null },
+      condition: { type: 'PERCENT_DROP', asset: 'TOKEN', token: BONK, percent: '10', reference: '0.00002', checkEveryMinutes: 15 } };
+    const show = (createdRuleId?: string) => host.render(() => CopilotAutomationProposal({ input, owner: solana, proposalId, onCreated, createdRuleId, dismiss: vi.fn() }));
+    f.overview.mockResolvedValue({ ok: true, value: { capabilities: tokenCapabilities, rules: [] } });
+    const creation = deferred<{ ok: true; value: { ruleId: string } }>();
+    f.create.mockReturnValueOnce(creation.promise);
+    expect(button(show()).props.disabled).toBe(true);
+    await flush();
+    const tree = show();
+    expect(textOf(tree)).toContain('Price falls 10% from $0.00002');
+    expect(textOf(tree)).toContain('Notify me only');
+    expect(textOf(tree)).not.toMatch(/execution|signature|manifest|simulation/i);
+    const buttons = nodes(tree).filter(node => node.type === 'button');
+    expect(buttons.map(b => b.props)).toMatchObject([
+      { className: 'chat-action', 'data-variant': 'primary' }, { className: 'chat-action', 'data-variant': 'secondary' },
+    ]);
+    button(tree).props.onClick?.(); button(tree).props.onClick?.();
+    expect(f.create).toHaveBeenCalledExactlyOnceWith(solana, input, proposalId);
+    const pending = show();
+    expect(textOf(pending)).toContain('Creating automation…');
+    expect(nodes(pending).filter(n => n.type === 'button').every(n => n.props.disabled)).toBe(true);
+    host.unmount(); host = new HookHarness();
+    creation.resolve({ ok: true, value: { ruleId } }); await flush();
+    expect(onCreated).not.toHaveBeenCalled();
+    f.overview.mockResolvedValue({ ok: true, value: { capabilities: tokenCapabilities, rules: [{ proposalId, ruleId }] } });
+    show(); await flush();
+    expect(onCreated).toHaveBeenCalledWith(ruleId);
+    expect(textOf(show())).toContain('Automation created');
+    expect(textOf(show())).not.toMatch(/Create automation|execution|signature/i);
+    host.unmount(); host = new HookHarness();
+    expect(button(show(ruleId))).toBeUndefined();
+    expect(f.overview).toHaveBeenCalledTimes(2);
+  });
   it('cannot be created where the deployment reads no token prices, or where the Solana swap is not handed off', async () => {
     f.overview.mockResolvedValue({ ok: true, value: { capabilities } });
     render(alert); await flush();

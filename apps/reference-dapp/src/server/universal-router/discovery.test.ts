@@ -300,9 +300,11 @@ it('BUILD-FLOFI-MAYAN-INTEGRATION-001: FAST_MCTP compares executable bridges and
   const result = await ask(raw);
   // Floor: (20000000 - 5999 redeem fee) minus FastMCTP's protocol fee at its 1% cap; Mayan's own (higher) minimum is never used as a guarantee.
   expect(result.candidates.map(c => [c.bridge, c.status, c.executableBy, c.expectedOutput, c.minimumOutput, c.reason])).toEqual([
-    ['mayan-fast_mctp', 'EXECUTABLE', 'UNIVERSAL_ROUTER', '19988002', '19794061', null], ['mayan-swift', 'LIVE_QUOTE', null, '19978664', '19978664', 'MAYAN_ROUTE_NOT_EXECUTABLE']]);
-  expect(result.candidates[0]!.fees.map(f => [f.label, f.amount])).toEqual([['Mayan redeem relayer fee', '5999'], ['Mayan protocol fee (estimate, at most 1%)', '5999']]);
-  expect(result.candidates[result.recommended!]).toMatchObject({ provider: 'mayan', bridge: 'mayan-fast_mctp' });
+    // BUILD-FLOFI-MULTICHAIN-AUTOMATION-001: the Swift order is executable too, on its own on-chain minimum (here the higher guarantee).
+    ['mayan-swift', 'EXECUTABLE', 'UNIVERSAL_ROUTER', '19978664', '19978664', null], ['mayan-fast_mctp', 'EXECUTABLE', 'UNIVERSAL_ROUTER', '19988002', '19794061', null]]);
+  expect(result.candidates[1]!.fees.map(f => [f.label, f.amount])).toEqual([['Mayan redeem relayer fee', '5999'], ['Mayan protocol fee (estimate, at most 1%)', '5999']]);
+  // The automatic choice is the highest guaranteed minimum: here the Swift order's.
+  expect(result.candidates[result.recommended!]).toMatchObject({ provider: 'mayan', bridge: 'mayan-swift' });
   // A tighter slippage bound than the provable floor allows: shown, never executable.
   expect((await ask(raw, 50)).candidates.find(c => c.bridge === 'mayan-fast_mctp')).toMatchObject({ status: 'LIVE_QUOTE', reason: 'MAYAN_MINIMUM_BELOW_SLIPPAGE', executableBy: null });
   for (const patch of [{ deadline64: '1797300300' }, { deadline64: '9007199254740992' }, { refundRelayerFee64: '20000000' }]) {
