@@ -159,8 +159,9 @@ async function discoverMayan(http: UniversalHttp, api: string, r: DiscoveryReque
     const sameOutput = q.fromChain === S.providers.mayan && q.toChain === D.providers.mayan &&
       sameAddress(S, fromToken.contract, token(r.inputToken)) && sameAddress(D, toToken.contract, token(r.outputToken)) &&
       fromToken.decimals === r.inputToken.decimals && toToken.decimals === r.outputToken.decimals && positiveQuote(q.expectedAmountOutBaseUnits, q.minAmountOutBaseUnits);
-    // BUILD-FLOFI-MAYAN-INTEGRATION-001: the direct FAST_MCTP bridge (Solana USDC → Base USDC) is executable by the universal router, with
-    // FloFi's provable floor as its minimum (never Mayan's own figure); every other Mayan mode and pair stays a comparison quote.
+    // BUILD-FLOFI-MAYAN-INTEGRATION-001 / MULTICHAIN-COVERAGE-001: the direct FAST_MCTP bridge (native USDC between Solana, Base, Arbitrum One and
+    // Ethereum, except EVM → Solana) is executable by the universal router, with FloFi's provable floor as its minimum (never Mayan's own figure);
+    // every other Mayan mode and pair stays a comparison quote.
     let reason = 'MAYAN_ROUTE_NOT_EXECUTABLE';
     if (sameOutput && isMayanDirectQuote(q, r)) {
       try {
@@ -170,6 +171,8 @@ async function discoverMayan(http: UniversalHttp, api: string, r: DiscoveryReque
             minimumOutput: terms.minimum.toString(), estimatedDurationSeconds: seconds(q.etaSeconds),
             expiresAt: new Date(Date.now() + UNIVERSAL_ROUTER_DEPLOYMENT.reviewTtlSeconds * 1000).toISOString(),
             fees: [...terms.redeemFee > 0n ? [{ label: 'Mayan redeem relayer fee', amount: terms.redeemFee.toString(), symbol: 'USDC', decimals: 6, included: true, chainId: D.chain }] : [],
+              ...terms.circleMaxFee > 0n ? [{ label: 'Circle fast transfer fee (at most)', amount: terms.circleMaxFee.toString(), symbol: 'USDC', decimals: 6, included: true,
+                chainId: D.chain }] : [],
               ...terms.protocolFeeEstimate > 0n ? [{ label: 'Mayan protocol fee (estimate, at most 1%)', amount: terms.protocolFeeEstimate.toString(), symbol: 'USDC', decimals: 6,
                 included: true, chainId: D.chain }] : []] });
         reason = 'MAYAN_MINIMUM_BELOW_SLIPPAGE';

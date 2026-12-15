@@ -22,6 +22,8 @@ import type { BitcoinIndexer, BitcoinReader } from './bitcoin-chain.ts';
 import type { UniversalHttp } from './http.ts';
 import type { Rpc } from '../public-testnet-service.ts';
 import { MOCK_DEPOSITORY_CODE, MOCK_TOKEN_CODE } from './mock-deployment.ts';
+import { MAYAN_FORWARDER, mayanEvmSentMessage, mayanEvmHook, type MayanEvmIntent } from './mayan-evm.ts';
+import { MAYAN_EVM_DESTINATION_CHAINS, mayanDestination } from './mayan-cctp.ts';
 
 export { mockedUniversalDeployment } from './mock-deployment.ts';
 
@@ -31,6 +33,11 @@ const addrWord = (a: string) => a.toLowerCase().slice(2).padStart(64, '0');
 const tagN = (n: number) => '0x' + n.toString(16);
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const APPROVAL = '0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925';
+const MAYAN_FAST = '0xc1062b7c5dc8e4b1df9f200fe360cdc0ed6e7741', CIRCLE_MESSENGER = '0x28b5a0e9c621a5badaa536219b3a228c8168cf5d';
+const CIRCLE_TRANSMITTER = '0x81d40f21f12a8f0e3252bccb954d722d4c464b64';
+const MAYAN_FORWARD_ERC20 = '0xe4269fc4';
+const MESSAGE_SENT = '0x8c5261668696ce22758910d05bab8f186d6eb247ceac2af2e82c7dc17669b036';
+const DEPOSIT_FOR_BURN = '0x0c8c1cbdc5190613ebd485511d4e2812cfa45eecb79d845893331fedad5130a5';
 // --- EVM -------------------------------------------------------------------------------------------------------------
 type Receipt = Record<string, unknown>;
 export type EvmMock = ReturnType<typeof createEvmMockChain>;
@@ -81,6 +88,31 @@ export function createEvmMockChain(d: UniversalEvmDeployment, options: { now: ()
       s.balances.set(key(token, d.relayDepository), (s.balances.get(key(token, d.relayDepository)) ?? 0n) + amount);
       logs.push({ address: token, topics: [TRANSFER, '0x' + addrWord(from), '0x' + addrWord(d.relayDepository)], data: '0x' + word(amount) });
       logs.push(encodeRelayDepositLog({ kind: 'ERC20', from, token, amount, id }, d.relayDepository) as { address: string; topics: string[]; data: string });
+      return { ok: true, logs };
+    }
+    // BUILD-FLOFI-MULTICHAIN-COVERAGE-001: a Mayan Forwarder double (`forwardERC20(USDC, amount, permit, FastMCTP, bridge(...))`) that moves the
+    // tokens and logs exactly what the mainnet contracts log (the owner's transfer to the Forwarder, the Forwarder's to FastMCTP, Circle's
+    // DepositForBurn and MessageSent), so the service's own effect proofs run against it.
+    if (to === MAYAN_FORWARDER && sel === MAYAN_FORWARD_ERC20 && MAYAN_EVM_DESTINATION_CHAINS.includes(d.chain)) {
+      const token = '0x' + arg(0).slice(24), amount = BigInt('0x' + arg(1)), protocol = '0x' + arg(7).slice(24);
+      // forwardERC20 head: token, amount, permit (5 words), protocol, offset; then the protocol data's length and bytes (no 0x, its own selector first).
+      const inner = data.slice(10 + 10 * 64), b = (i: number) => inner.slice(8 + i * 64, 72 + i * 64);
+      const allowance = s.allowances.get(`${token}:${from}:${MAYAN_FORWARDER}`) ?? 0n, balance = s.balances.get(key(token, from)) ?? 0n;
+      const source = mayanDestination(d.chain), domain = Number(BigInt('0x' + b(6)));
+      const destination = MAYAN_EVM_DESTINATION_CHAINS.map(c => mayanDestination(c)).find(x => x.domain === domain);
+      if (state.depositRevert || token !== source.usdc || protocol !== MAYAN_FAST || !destination || allowance < amount || balance < amount || BigInt('0x' + b(1)) !== amount) return { ok: false, logs };
+      const intent: MayanEvmIntent = { source: d.chain, destination: destination.chain, owner: from, recipient: '0x' + b(5).slice(24), amount,
+        redeemFee: BigInt('0x' + b(2)), circleMaxFee: BigInt('0x' + b(3)), minFinality: Number(BigInt('0x' + b(10))), minimum: 1n };
+      s.allowances.set(`${token}:${from}:${MAYAN_FORWARDER}`, allowance - amount);
+      s.balances.set(key(token, from), balance - amount);
+      const hook = mayanEvmHook(intent).slice(2), message = mayanEvmSentMessage(intent).slice(2), pad = (h: string) => h.padEnd(Math.ceil(h.length / 64) * 64, '0');
+      logs.push({ address: token, topics: [TRANSFER, '0x' + addrWord(from), '0x' + addrWord(MAYAN_FORWARDER)], data: '0x' + word(amount) },
+        { address: token, topics: [TRANSFER, '0x' + addrWord(MAYAN_FORWARDER), '0x' + addrWord(MAYAN_FAST)], data: '0x' + word(amount) },
+        { address: token, topics: [TRANSFER, '0x' + addrWord(MAYAN_FAST), '0x' + '0'.repeat(64)], data: '0x' + word(amount) },
+        { address: CIRCLE_TRANSMITTER, topics: [MESSAGE_SENT], data: '0x' + word(32n) + word(BigInt(message.length / 2)) + pad(message) },
+        { address: CIRCLE_MESSENGER, topics: [DEPOSIT_FOR_BURN, '0x' + addrWord(token), '0x' + addrWord(MAYAN_FAST), '0x' + word(BigInt(intent.minFinality))],
+          data: '0x' + word(amount) + addrWord(MAYAN_FAST) + word(BigInt(domain)) + addrWord(CIRCLE_MESSENGER) + addrWord(MAYAN_FAST) + word(intent.circleMaxFee) + word(224n) +
+            word(BigInt(hook.length / 2)) + pad(hook) });
       return { ok: true, logs };
     }
     if (to === d.relayDepository && sel === '0x49290c1c') {

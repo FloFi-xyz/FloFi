@@ -52,6 +52,7 @@ import { UNIVERSAL_ACTIVE, UNIVERSAL_OBSERVABLE, UNIVERSAL_RUN_ID, UNIVERSAL_SET
 import type { RouterRecord } from '../router-service.ts';
 import { bestPreparedBridge, certifiedBridgeCandidates, stopsBridgeSelection } from './requests.ts';
 import type { MayanProviderAdapter } from './mayan-provider.ts';
+import { assertMayanEvmAdmission, assertMayanEvmSourceEffects, findMayanEvmDelivery, MAYAN_FORWARDER, mayanEvmRouteIntent } from './mayan-evm.ts';
 import { assertMayanAdmission, assertMayanHandoff, buildMayanSolanaSource, findMayanDelivery, mayanRouteTerms, mayanSignedTransaction,
   mayanSourceLanded } from './mayan-execution.ts';
 
@@ -206,7 +207,32 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
   const executionEnabled = input.executionEnabled === true;
   const relay = input.providers.relay;
   const mayanProvider = (): MayanProviderAdapter => input.providers.mayan ?? fail('UNIVERSAL_PROVIDER_NOT_CONFIGURED');
+  const mayanProvider0 = (): MayanProviderAdapter | null => input.providers.mayan ?? null;
   const isMayan = (route: UniversalRoute) => route.provider === 'mayan';
+  /** BUILD-FLOFI-MULTICHAIN-COVERAGE-001: the token spender of an EVM deposit — Mayan's Forwarder for a Mayan route, Relay's Depository otherwise. */
+  const spenderOf = (route: UniversalRoute, d: UniversalEvmDeployment) => isMayan(route) ? MAYAN_FORWARDER : d.relayDepository;
+  /** The owner's proven debit of an EVM deposit: Mayan's burn and message rebuilt (mayan-evm.ts), or Relay's Depository event. */
+  const depositEffects = (route: UniversalRoute, d: UniversalEvmDeployment, logs: readonly evm.EvmLog[], owner: string): { ownerDebit: bigint } => {
+    if (!isMayan(route)) return evm.assertDepositEffects(route, d, logs, owner);
+    try { return assertMayanEvmSourceEffects(mayanEvmRouteIntent(route), logs); }
+    catch (cause) { return fail(cause instanceof Error && cause.message === 'UNIVERSAL_ROUTE_TRANSACTION_INVALID' ? cause.message : 'UNIVERSAL_OWNER_DEBIT_MISMATCH'); }
+  };
+  /** The source and destination pins of a Mayan EVM-source route (both chains), at the source block `at`. Returns the Forwarder's code hash. */
+  const mayanEvmAdmission = async (rpc: Rpc, route: UniversalRoute, at: string): Promise<string> => {
+    try { return await assertMayanEvmAdmission(rpc, route.sourceChain, at, evmOf(route.destinationChain).rpc, route.destinationChain); }
+    catch (cause) {
+      const code = cause instanceof Error ? cause.message : '';
+      if (/^(PUBLIC_RPC_|UNIVERSAL_RPC_|EVM_OBSERVATION_)/.test(code)) throw cause;
+      return fail('UNIVERSAL_UNEXPECTED_CONTRACT');
+    }
+  };
+  /** The fees a Mayan owner signs into the route: the redeem fee and Circle's fee cap (zero on the Solana source's standard finality). */
+  const mayanFeesOf = (route: UniversalRoute) => {
+    const o = route.order.orderData as { redeemFee?: unknown; circleMaxFee?: unknown };
+    if (route.order.kind === 'MAYAN_FAST_MCTP_V1') return { redeemFee: mayanRouteTerms(route).redeemFee, circleMaxFee: 0n };
+    const intent = mayanEvmRouteIntent(route);
+    return typeof o.redeemFee === 'string' ? { redeemFee: intent.redeemFee, circleMaxFee: intent.circleMaxFee } : fail('UNIVERSAL_ROUTE_TRANSACTION_INVALID');
+  };
   // A public run proves Bitcoin blocks' work; synthetic (MOCKED) headers are accepted only on MOCKED runs.
   if (input.bitcoin && (input.bitcoin.proofOfWork !== D.bitcoin.proofOfWork || provenance !== 'MOCKED' && input.bitcoin.proofOfWork !== 'MAINNET')) fail('UNIVERSAL_DEPLOYMENT_PINS_MOCKED_ONLY');
   // Never a shallower finality than the deployment's (six confirmations).
@@ -391,10 +417,16 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       const head = await headRead(), at = evm.tag(head.number);
       const age = observed.getTime() - head.timestamp * 1000;
       if (age > 120_000 || age < -30_000) fail('UNIVERSAL_STALE_SOURCE_HEAD');
-      const depositoryCodeSha256 = await depositoryRead();
+      // BUILD-FLOFI-MULTICHAIN-COVERAGE-001: a Mayan EVM-source route is admitted on its own pins (Forwarder, FastMCTP, Circle, both chains), never
+      // Relay's Depository; Relay's routes keep their Depository check exactly as before.
+      const mayanEvm = f.providers.includes('mayan') && mayanProvider0()?.executes(quoteRequest(f, inputFacts, outputFacts, owner, recipient)) === true;
+      const depositoryCode = mayanEvm ? null : await depositoryRead();
       const { route, considered } = await routeRead();
       if (route.source.ecosystem !== 'EVM') return fail('UNIVERSAL_ROUTE_TRANSACTION_INVALID');
-      if (route.source.deposit.to !== d.relayDepository) fail('UNIVERSAL_UNEXPECTED_CONTRACT');
+      if (isMayan(route)) mayanEvmRouteIntent(route);
+      else if (route.source.deposit.to !== d.relayDepository) fail('UNIVERSAL_UNEXPECTED_CONTRACT');
+      const spender = isMayan(route) ? MAYAN_FORWARDER : d.relayDepository;
+      const depositoryCodeSha256 = isMayan(route) ? await mayanEvmAdmission(rpc, route, at) : depositoryCode ?? await depositoryRead();
       const token = inputFacts.address, amount = BigInt(f.amount);
       // BUILD-FLOFI-MAINNET-EXEC-002: a native-paid order for the owner's WETH is paid by the owner's own unwrap on the pinned contract, then the
       // exact native deposit: no token allowance; the unwrap and the deposit are simulated together and each is proven from its own events.
@@ -403,20 +435,20 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       // paid from what the owner now holds: refused with a code that says so (the ETH stays in the owner's wallet), never a misleading balance error.
       if (unwrapped && !pin) fail('UNIVERSAL_UNWRAP_DONE_ROUTE_CHANGED');
       const pinRead = started(pin ? evm.evmCodeSha256(rpc, pin.address, at) : Promise.resolve(null));
-      const allowanceRead = started(token && !pin ? evm.evmAllowance(rpc, token, owner, d.relayDepository, at) : Promise.resolve(null));
+      const allowanceRead = started(token && !pin ? evm.evmAllowance(rpc, token, owner, spender, at) : Promise.resolve(null));
       await pinRead();
       const [[balance, native, nonce], allowance] = await inOrder<[[bigint, bigint, bigint], bigint | null]>([stateRead(), allowanceRead()]);
       const done = Boolean(pin && unwrapped);
       if ((done ? native : balance) < amount) fail(done ? 'UNIVERSAL_INSUFFICIENT_NATIVE' : token ? 'UNIVERSAL_INSUFFICIENT_TOKEN' : 'UNIVERSAL_INSUFFICIENT_NATIVE');
       const approvalRequired = token !== null && !pin && allowance! < amount;
-      const plan: evm.EvmCall[] = [...approvalRequired ? [{ purpose: 'APPROVAL' as const, to: token!, data: encodeErc20ApproveExact(d.relayDepository, amount), value: '0' }] : [],
+      const plan: evm.EvmCall[] = [...approvalRequired ? [{ purpose: 'APPROVAL' as const, to: token!, data: encodeErc20ApproveExact(spender, amount), value: '0' }] : [],
         ...pin && !done ? [unwrapCall(pin, f.amount)] : [],
         { purpose: 'BRIDGE_DEPOSIT', to: route.source.deposit.to, data: route.source.deposit.data, value: route.source.deposit.value }];
       // The fee price and each call's L1 data-fee bound do not depend on the simulation: they are asked beside it and judged after it.
       const feeRead = started(evm.evmFeePrice(rpc, d, head.baseFee)), l1Reads = plan.map(c => started(evm.evmL1FeeUpperBound(rpc, d, (c.data.length - 2) / 2, at)));
       const simulated = await evm.evmSimulate(rpc, owner, plan, head.number);
       if (pin && !done) assertUnwrapEffects(pin, simulated[0]!.logs, owner, f.amount);
-      const { ownerDebit } = evm.assertDepositEffects(route, d, simulated.at(-1)!.logs, owner);
+      const { ownerDebit } = depositEffects(route, d, simulated.at(-1)!.logs, owner);
       const { priority, maximum } = await feeRead();
       const calls = await Promise.all(plan.map(async (c, i) => {
         const gasUsed = simulated[i]!.gasUsed, gasLimit = await evm.evmGasLimit(rpc, d, owner, c, gasUsed, at);
@@ -436,7 +468,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
         simulation: { position: { kind: 'BLOCK', height: head.number }, observedAt: observed.toISOString(), networkFeeUpperBound: networkFee }, expiresAt });
       const source: EvmReviewSource = { ecosystem: 'EVM', chainId: d.chainId, block: { number: head.number, hash: head.hash, timestamp: head.timestamp },
         balance: balance.toString(), nativeBalance: native.toString(), allowance: allowance?.toString() ?? null, nonce: nonce.toString(), depositoryCodeSha256,
-        approvals: token && !pin ? [{ token, spender: d.relayDepository, amount: f.amount, currentAllowance: allowance!.toString(), required: approvalRequired }] : [], calls,
+        approvals: token && !pin ? [{ token, spender, amount: f.amount, currentAllowance: allowance!.toString(), required: approvalRequired }] : [], calls,
         fees: { maxFeePerGas: maximum.toString(), maxPriorityFeePerGas: priority.toString(), gasLimitTotal: gasLimitTotal.toString(), executionFeeUpperBoundWei: execution.toString(),
           l1FeeUpperBoundWei: l1Total?.toString() ?? null, totalUpperBoundWei: l1Total === null ? null : networkFee },
         simulation: { provenance: 'TRANSACTION_SIMULATION', method: 'eth_simulateV1', block: head.number, calls: simulated.map(s => ({ purpose: s.purpose, gasUsed: s.gasUsed.toString() })),
@@ -619,14 +651,20 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     // The provider is asked for its fresh quote while the source chain is read; it is judged where it always was (after the chain state).
     const requote = askRequote(record);
     const head = await evm.evmHead(rpc, d), at = evm.tag(head.number);
-    try { await evm.assertEvmDepository(rpc, d, at, src.depositoryCodeSha256); } catch { return invalidate('UNIVERSAL_STATE_CHANGED_REVIEW_REQUIRED'); }
-    const token = route.inputToken.address, amount = BigInt(route.inputAmount);
+    try {
+      if (isMayan(route)) { if (await mayanEvmAdmission(rpc, route, at) !== src.depositoryCodeSha256) fail('UNIVERSAL_UNEXPECTED_CONTRACT'); }
+      else await evm.assertEvmDepository(rpc, d, at, src.depositoryCodeSha256);
+    } catch (cause) {
+      if (isMayan(route) && cause instanceof Error && /^(PUBLIC_RPC_|UNIVERSAL_RPC_|EVM_OBSERVATION_)/.test(cause.message)) throw cause;
+      return invalidate('UNIVERSAL_STATE_CHANGED_REVIEW_REQUIRED');
+    }
+    const token = route.inputToken.address, amount = BigInt(route.inputAmount), spender = spenderOf(route, d);
     // BUILD-FLOFI-MAINNET-EXEC-002: an unwrapping route asks for the unwrap first; once it is confirmed and reconciled, only the native deposit.
     const unwrap = route.source.ecosystem === 'EVM' ? route.source.unwrap ?? null : null;
     const pin = unwrap ? wrappedNativeOf(route.sourceChain, unwrap.token) ?? fail('UNIVERSAL_UNEXPECTED_CONTRACT') : null;
     const unwrapped = Boolean(pin && record.attempts.some(a => a.step === 'UNWRAP' && a.state === 'CONFIRMED' && a.reconciled));
     const [balance, native, allowance, pendingNonce, latestNonce] = await Promise.all([evm.evmBalance(rpc, owner, token, at), evm.evmBalance(rpc, owner, null, at),
-      token && !pin ? evm.evmAllowance(rpc, token, owner, d.relayDepository, at) : Promise.resolve(null), rpc('eth_getTransactionCount', [owner, 'pending']).then(evm.quantity),
+      token && !pin ? evm.evmAllowance(rpc, token, owner, spender, at) : Promise.resolve(null), rpc('eth_getTransactionCount', [owner, 'pending']).then(evm.quantity),
       rpc('eth_getTransactionCount', [owner, at]).then(evm.quantity)]);
     if (pendingNonce < latestNonce) fail('UNIVERSAL_RPC_INVALID');
     // The same provider re-quotes the same intent; any material change is ROUTE_CHANGED, never a substitution.
@@ -640,7 +678,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     try {
       simulated = await evm.evmSimulate(rpc, owner, remaining, head.number);
       if (step === 'UNWRAP') assertUnwrapEffects(pin!, simulated[0]!.logs, owner, route.inputAmount);
-      evm.assertDepositEffects(route, d, simulated.at(-1)!.logs, owner);
+      depositEffects(route, d, simulated.at(-1)!.logs, owner);
     }
     catch (cause) { if (cause instanceof Error && cause.message === 'UNIVERSAL_SIMULATION_UNAVAILABLE') throw cause; return invalidate('UNIVERSAL_STATE_CHANGED_REVIEW_REQUIRED'); }
     // After its own unwrap the owner holds the input as native ETH (the deposit's value); before, as the token.
@@ -696,13 +734,17 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     if (now().getTime() >= Date.parse(review.expiresAt)) return invalidate('UNIVERSAL_REVIEW_EXPIRED');
     const changes = [...compareUniversalRoutes(route, fresh, 'REQUOTE')];
     // BUILD-FLOFI-MAYAN-INTEGRATION-001: the redeem fee is signed into the Mayan message; a higher current fee may leave it unredeemed.
-    if (isMayan(route) && !changes.length && (!isMayan(fresh) || mayanRouteTerms(fresh).redeemFee > mayanRouteTerms(route).redeemFee)) changes.push('FEES_OUT_OF_BOUNDS');
+    // An EVM-source route also signs Circle's fee cap: a higher current cap may leave the fast transfer unattested.
+    if (isMayan(route) && !changes.length && (!isMayan(fresh) || mayanFeesOf(fresh).redeemFee > mayanFeesOf(route).redeemFee ||
+      mayanFeesOf(fresh).circleMaxFee > mayanFeesOf(route).circleMaxFee)) changes.push('FEES_OUT_OF_BOUNDS');
     if (changes.length) await invalidate('ROUTE_CHANGED', changes);
   }
   /** The order's own on-chain identity: a Depository deposit event carrying the order id, found even when the hash was lost (a relayed submission). */
   async function discoverDeposit(rpc: Rpc, d: UniversalEvmDeployment, record: UniversalRecord, attempt: UniversalEvmAttempt): Promise<{ hash: string | null; nextBlock: number }> {
-    const safe = await evm.evmSafeHead(rpc);
     let from = attempt.depositScanFrom ?? attempt.preparedAtBlock;
+    // A Mayan deposit is the owner's own direct transaction (no relayed submission, no Depository log): the owner's nonce finds it.
+    if (isMayan(record.review.route)) return { hash: null, nextBlock: from };
+    const safe = await evm.evmSafeHead(rpc);
     for (let i = 0; i < SCAN_WINDOWS && from <= safe; i++) {
       const to = Math.min(from + SCAN_BLOCKS - 1, safe);
       const logs = await rpc('eth_getLogs', [{ address: d.relayDepository, fromBlock: evm.tag(from), toBlock: evm.tag(to), topics: [['0x49fed1d0b752ce30eee63c7a81133f3363b532fec5d4d7dd1ccfd005de4555e1',
@@ -764,11 +806,11 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
         // owner's bridges (ERC-20 approvals overwrite); the deposit's begin re-reads it and asks for a new approval if it is short.
         const token = record.review.route.inputToken.address!, word = (a: string) => '0x' + a.slice(2).padStart(64, '0');
         const approvals = logs.filter(l => String(l.address).toLowerCase() === token && String(l.topics?.[0]).toLowerCase() === APPROVAL_TOPIC);
-        if (approvals.length !== 1 || String(approvals[0]!.topics[1]).toLowerCase() !== word(record.owner) || String(approvals[0]!.topics[2]).toLowerCase() !== word(d.relayDepository) ||
+        if (approvals.length !== 1 || String(approvals[0]!.topics[1]).toLowerCase() !== word(record.owner) || String(approvals[0]!.topics[2]).toLowerCase() !== word(spenderOf(record.review.route, d)) ||
             BigInt(String(approvals[0]!.data)) !== BigInt(record.review.route.inputAmount)) fail('UNIVERSAL_APPROVAL_MISMATCH');
         return save(replaceAttempt({ ...record, error: null }, confirmed));
       }
-      const { ownerDebit } = evm.assertDepositEffects(record.review.route, d, logs, record.owner);
+      const { ownerDebit } = depositEffects(record.review.route, d, logs, record.owner);
       const block = await rpc('eth_getBlockByNumber', [evm.tag(facts.blockNumber), false]);
       if (!isObject(block)) fail('UNIVERSAL_RPC_INVALID');
       const settled: SourceSettlement = { chainId: record.review.route.sourceChain, transactionHash: hash, position: { kind: 'BLOCK', height: facts.blockNumber },
@@ -1169,9 +1211,12 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     const fresh = await hint(record), h = retainSettlementHint(record.lastHint, fresh);
     if (h && !sameHint(h, record.lastHint)) record = await save({ ...record, lastHint: h });
     const late = now().getTime() - Date.parse(record.source!.confirmedAt) > D.deliveryAttentionSeconds * 1000;
-    const deposit = record.attempts.find(a => a.ecosystem === 'SOLANA' && a.step === 'DEPOSIT' && a.state === 'CONFIRMED') as UniversalSolanaAttempt | undefined;
-    if (!deposit?.transaction || deposit.transactionHash !== record.source!.transactionHash) return save(divergent(record, 'UNIVERSAL_TRANSACTION_MISMATCH'));
     const provider = mayanProvider(), route = record.review.route;
+    // BUILD-FLOFI-MULTICHAIN-COVERAGE-001: an EVM-source run's deposit is the owner's confirmed EVM transaction (its receipt is re-proven by the verifier).
+    const evmSource = route.order.kind === 'MAYAN_FAST_MCTP_EVM_V1';
+    const deposit = record.attempts.find(a => a.ecosystem === (evmSource ? 'EVM' : 'SOLANA') && a.step === 'DEPOSIT' && a.state === 'CONFIRMED');
+    if (!deposit?.transactionHash || deposit.transactionHash !== record.source!.transactionHash || (!evmSource && !(deposit as UniversalSolanaAttempt).transaction))
+      return save(divergent(record, 'UNIVERSAL_TRANSACTION_MISMATCH'));
     const claimDelivery = async (nonce: string, hash: string) => {
       try {
         // The CCTP message (its nonce) and the Base redemption each belong to exactly one run: no duplicate settlement, no unrelated reconciliation.
@@ -1180,8 +1225,11 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
         return true;
       } catch (cause) { if (cause instanceof Error && cause.message === 'UNIVERSAL_SETTLEMENT_CLAIMED_BY_ANOTHER_RUN') return false; throw cause; }
     };
-    const found = await findMayanDelivery({ solana: input.solanaRpc, base: evmOf(route.destinationChain).rpc, circle: provider.circle, iris: provider.circleIris },
-      record.review, record.source!.transactionHash, deposit.transaction, h, claimDelivery);
+    const found = evmSource
+      ? await findMayanEvmDelivery({ source: evmOf(route.sourceChain).rpc, destination: evmOf(route.destinationChain).rpc, circle: provider.circle, iris: provider.circleIris },
+        route, record.source!.transactionHash, h, claimDelivery)
+      : await findMayanDelivery({ solana: input.solanaRpc, base: evmOf(route.destinationChain).rpc, circle: provider.circle, iris: provider.circleIris },
+        record.review, record.source!.transactionHash, (deposit as UniversalSolanaAttempt).transaction!, h, claimDelivery);
     if ('divergent' in found) return save(divergent(record, found.divergent));
     if ('delivery' in found) {
       await save({ ...transition(record, 'DESTINATION_OBSERVED'), destination: found.delivery, received: found.delivery.amount, error: null });
@@ -1412,7 +1460,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       if (record.review.source.ecosystem === 'EVM' && route.inputToken.address) {
         const { rpc, d } = evmOf(route.sourceChain);
         record = await save({ ...record, allowanceObservation: await observeEvmAllowance(rpc,
-          { chain: route.sourceChain, owner: record.owner, token: route.inputToken.address, spender: d.relayDepository }, now().toISOString()) });
+          { chain: route.sourceChain, owner: record.owner, token: route.inputToken.address, spender: spenderOf(route, d) }, now().toISOString()) });
       }
       const observe = async () => {
         if (record.verdict !== 'PENDING') return record;

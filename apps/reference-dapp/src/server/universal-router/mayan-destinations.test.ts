@@ -55,12 +55,17 @@ describe('Mayan direct FAST_MCTP destinations (P01)', () => {
       .toThrow('UNIVERSAL_ROUTE_TRANSACTION_INVALID');
   });
 
-  it('never executes a pair it does not support: Robinhood Chain, other assets, the wrong USDC, an EVM source', () => {
+  it('never executes a pair it does not support: Robinhood Chain, other assets, the wrong USDC, an EVM source to Solana or to itself', () => {
     const arb = UNIVERSAL_NETWORKS['arbitrum-one'];
     expect(mayanExecutesPair(request('robinhood', usdc(UNIVERSAL_NETWORKS.robinhood.chain, '0x' + '11'.repeat(20))))).toBe(false);
     expect(mayanExecutesPair(request('arbitrum-one', usdc(arb.chain, DESTINATIONS[0].usdc)))).toBe(false);
     expect(mayanExecutesPair(request('arbitrum-one', { chainId: arb.chain, kind: 'NATIVE', address: null, decimals: 18, symbol: 'ETH' }))).toBe(false);
+    // BUILD-FLOFI-MULTICHAIN-COVERAGE-001: EVM → EVM USDC executes (mayan-evm.test.ts); EVM → Solana and EVM → the same chain never do.
     expect(mayanExecutesPair({ ...request('arbitrum-one', usdc(arb.chain, DESTINATIONS[1].usdc)), source: UNIVERSAL_NETWORKS.base,
+      inputToken: usdc(UNIVERSAL_NETWORKS.base.chain, DESTINATIONS[0].usdc) })).toBe(true);
+    expect(mayanExecutesPair({ ...request('arbitrum-one', usdc(arb.chain, DESTINATIONS[1].usdc)), source: UNIVERSAL_NETWORKS['arbitrum-one'],
+      inputToken: usdc(arb.chain, DESTINATIONS[1].usdc) })).toBe(false);
+    expect(mayanExecutesPair({ ...request('solana', usdc(UNIVERSAL_NETWORKS.solana.chain, SOL_USDC)), source: UNIVERSAL_NETWORKS.base,
       inputToken: usdc(UNIVERSAL_NETWORKS.base.chain, DESTINATIONS[0].usdc) })).toBe(false);
     // An official quote for another destination is never accepted for this request.
     const r = request('arbitrum-one', usdc(arb.chain, DESTINATIONS[1].usdc));
