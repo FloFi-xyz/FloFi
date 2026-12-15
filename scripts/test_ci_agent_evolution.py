@@ -37,7 +37,9 @@ class AgentEvolutionTest(unittest.TestCase):
         self.write(self.source, "registered action\n")
         self.write(self.suite, "registered suite\n")
         self.git("add", ".")
-        self.git("-c", "user.email=ci@example.invalid", "-c", "user.name=CI", "commit", "-qm", "baseline")
+        # A detached post-commit repack can still write .git/objects/pack during TemporaryDirectory cleanup.
+        self.git("-c", "maintenance.autoDetach=false", "-c", "gc.autoDetach=false",
+                 "-c", "user.email=ci@example.invalid", "-c", "user.name=CI", "commit", "-qm", "baseline")
         self.base = self.git("rev-parse", "HEAD").strip()
 
     def git(self, *args):
