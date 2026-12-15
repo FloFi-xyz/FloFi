@@ -73,7 +73,9 @@ export async function runAutomationOperation(service: AutomationService, owner: 
   const arity = (n: number) => { if (args.length !== n) invalid(); };
   switch (method) {
     case 'overview': arity(0); return service.overview(owner, account);
-    case 'create': arity(1); return service.create(owner, args[0]);
+    case 'create':
+      if (args.length === 2 && typeof args[1] === 'string') return service.create(owner, args[0], args[1]);
+      arity(1); return service.create(owner, args[0]);
     case 'setState': {
       arity(3);
       const action = args[2] === 'PAUSE' || args[2] === 'RESUME' || args[2] === 'ARCHIVE' ? args[2] : invalid();

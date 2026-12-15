@@ -13,6 +13,7 @@ import { discoveryView, markdownText, marketAnswer, marketAskKey, requestedCount
   type CopilotMarketRead, type MarketContext, type MarketDiscoveryView, type MarketResearchView } from './market-intelligence-chat';
 import { marketReader } from '../state/copilot-market-reads';
 import { parseVisual, type Visual } from './copilot-visuals';
+import { holdsSecret, keptMessage } from './conversation-history';
 
 const KEY = 'CG-chat-test-key-0123456789';
 const WSOL = 'So11111111111111111111111111111111111111112', USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -467,6 +468,9 @@ describe('P10: the web chat\'s cards for comparisons and research', () => {
       const reply = s.say(ask)!;
       expect(reply.markdown).toBe(true);
       const [card] = blocksOf(reply.text);
+      expect(keptMessage({ id: 2, role: 'ai', rich: true, text: reply.text })?.text).toEqual(reply.text.trim());
+      // FloFi's disclosure prose is not a recovery phrase; a pasted phrase inside the same reply still is.
+      expect(holdsSecret(`${reply.text}\nabandon ability able about above absent absorb abstract absurd abuse access accident`)).toBe(true);
       expect(card).toMatchObject({ type: 'comparison', columns: [{ title: 'WOJAK', asset: { symbol: 'WOJAK', mint: WOJAK } }, { title: 'WIF', asset: { symbol: 'WIF', mint: WIF } }] });
       const rows = (card as Extract<Visual, { type: 'comparison' }>).rows;
       expect(rows.find(row => row.label === 'Holders')).toEqual({ label: 'Holders', format: 'number', values: [19901, 19901] });

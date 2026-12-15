@@ -21,7 +21,12 @@ import { chainStatus } from '../domain/artifact-chain';
 import { buildCopilotFacts, simulationFlowOf, type CopilotFacts, type SimulationFlow } from '../domain/copilot-answers';
 import { assistantSimulation } from '../domain/assistant-facts';
 import type { LifecycleView } from '../domain/conversation-lifecycle';
-import { automationCreated, awaitingAmount as engineAwaitingAmount, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn,
+import { estimateGoalStep, goalPrices } from '../state/build-estimate';
+import { bestHoldingSequence } from '../domain/intelligence/goal-routing';
+import { visualPlaceholders } from '../domain/copilot-visuals';
+import { applyMarketPatch, marketPatchOf } from '../domain/market-agent-context';
+import { openAutomationCard, type ChatMessage } from '../domain/chat-message';
+import { bounded, proposeHoldingSequence, automationCreated, awaitingAmount as engineAwaitingAmount, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn,
   type AgentTurnResult, type CopilotConversation, type CopilotEnvironment, type CopilotReply, type CopilotResultV2, type CopilotVerified, type ReplyLearning } from '../domain/copilot-conversation';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult } from '../domain/copilot-agent';
 import { namesSavedRecipient, rebindCopilot, restorableCopilot, restoredCopilot, snapshotOf, UNBOUND_SNAPSHOT, type ContextSnapshot, type CopilotBinding,
@@ -254,6 +259,14 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     if (epoch !== positionEpoch.current || positionOwnersKey(positionOwners(latest.current)) !== key) return;
     positionFacts.current = { key, at: Date.now(), facts: mergeLiquidityFacts(parts) };
   }, []);
+  const route = useCallback(async (result: AgentTurnResult): Promise<AgentTurnResult | null> => {
+    const command = result.reply.command;
+    if (command?.type !== 'ADD_UNIVERSAL_BRIDGE' || command.input.routing !== 'BEST' || activeNetworkScope() !== 'PUBLIC_MAINNET') return result;
+    const env = environmentNow(), ticket = generation.current;
+    const selected = await bestHoldingSequence(command, env, estimateGoalStep, goalPrices).catch(() => null);
+    if (generation.current !== ticket || contextChange(snapshotOf(env), snapshotOf(environmentNow()))) return null;
+    return selected ? proposeHoldingSequence(result, env, selected.command, selected.sentence) : result;
+  }, [environmentNow]);
   /** Reads the Orca pool price and the connected wallet's FloFi positions when the interpreted request needs them (a percentage range, a position). */
   const loadVerified = useCallback(async (intent: unknown, request = '') => {
     const shape = JSON.stringify(intent) ?? '';
@@ -498,9 +511,11 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
         void copilotTurnReport(turnMetrics(before, reply, next, interpreted, 'WEB')).catch(() => undefined);
       if (start.kind === 'LOCAL') {
         if (ended()) return dropped;
-        conversation.current = start.next;
-        measure(start.reply, start.next, 'LOCAL');
-        return show(await settle(start.reply));
+        const local = await route(start);
+        if (!local || ended()) return dropped;
+        conversation.current = local.next;
+        measure(local.reply, local.next, 'LOCAL');
+        return show(await settle(local.reply));
       }
       // BUILD-CHAT-LEARNING-001: which proven wallet's memory, and this conversation's own aliases (a glossary hint the server re-validates).
       const options = learningView.current?.enabled ? { identity: identity.current, aliases: start.turn.state.aliases ?? [], adapted: start.turn.state.adapted ?? [] } : undefined;
@@ -561,6 +576,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
         answer = again;
         finished = await resolve();
       }
+      if (finished && !ended()) finished = await route(finished);
       if (!finished || ended()) return dropped;
       conversation.current = finished.next;
       const kind = answer ? answer.ok ? answer.intent !== null ? String((answer.intent as { kind?: unknown }).kind ?? '') : answer.lifecycle ? 'LIFECYCLE' : 'TEXT' : null
@@ -569,7 +585,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       // The step of the execution journey the user asked for in their own words: the chat starts FloFi's own journey (never the model).
       return show(await settle(finished.lifecycle ? { ...finished.reply, journey: finished.lifecycle } : finished.reply));
     } finally { if (!ended()) { setBusy(false); setStreamed(null); setStoppable(false); stopper.current = null; } }
-  }, [contextNow, recipientsNow, environmentNow, show, settle, loadVerified, loadPositions]);
+  }, [contextNow, recipientsNow, environmentNow, show, settle, loadVerified, loadPositions, route]);
   /** The Copilot's reply, or null when it is not enabled on this server (the caller shows its exact-grammar guidance). */
   const respond = useCallback(async (written: string, language?: 'EN' | 'PT'): Promise<CopilotReply | null> => {
     // V2-UX-TRANSFERS-002: a quoted private message ("… with the message 'Pagamento do seu caderno'") is taken out of the request before anything
@@ -588,6 +604,26 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   return { mode, enabled: mode === 'live' || mode === 'replay', mayInterpret: mode === 'loading' || mode === 'live' || mode === 'replay', busy, respond, streamed, stop, stoppable,
     reset, proposalSentence, learning, refreshLearning, committed, clear, language, drafting, explaining, automationCreated: automationCreatedNow,
     awaitingAmount: awaitingAmountNow, restorable, restore,
+    routeExact: async (command: Command, language: 'EN' | 'PT') => {
+      const result = await route({ reply: { kind: 'PROPOSAL', command, text: '', notes: [], options: [] },
+        next: { ...emptyConversation(), language } });
+      return result?.reply ?? null;
+    },
+    marketMemory: () => {
+      const market = conversation.current.market;
+      return market?.portfolio ? null : marketPatchOf(market);
+    },
+    recall: (messages: readonly ChatMessage[]) => {
+      const patch = marketPatchOf(messages.findLast(message => message.marketMemory !== undefined)?.marketMemory);
+      const card = openAutomationCard(messages);
+      const transcript = bounded(messages.slice(-24).flatMap((message): import('../domain/copilot-conversation').TranscriptEntry[] => {
+        if (message.role === 'you') return [{ role: 'user', text: message.text, agent: true }];
+        if (message.role !== 'ai') return [];
+        return [{ role: 'assistant', text: visualPlaceholders(message.text), agent: true }];
+      }));
+      conversation.current = { ...conversation.current, transcript, market: patch ? applyMarketPatch(null, patch) : null,
+        automation: card ? { input: card.input, created: Boolean(card.ruleId) } : null };
+    },
     // BTC-NATIVE-001: the Solana owner the balance shortcuts read (the same one the Copilot's own amount question uses).
     solanaOwner: () => activeNetworkScope() === 'ENGINEERING' ? latest.current.orca.owner : positionOwners(latest.current).solana,
     // R09–R12: the account's saved recipients as this page holds them now (display only: the chat names a Batch Payment's recipients by label).

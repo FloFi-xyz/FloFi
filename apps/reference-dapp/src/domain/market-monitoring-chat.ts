@@ -378,8 +378,12 @@ export function marketMonitorAnswer(turn: Extract<MarketMonitorTurn, { kind: 'PR
   }
   const validated = validateAutomationInput(input, now);
   if (!validated.ok) return { text: translate(language, 'FloFi could not prepare this monitoring ({0}).', validated.code) };
-  lines.push(translate(language, 'Checked periodically, not in real time. A missing, stale or rate-limited price changes nothing and never prepares a swap.'),
-    translate(language, 'Nothing is authorized, spent or sent: CoinGecko\'s reference price is never a quote, and any swap needs your review and your wallet\'s signature. Create the automation below to start.'));
+  if ('action' in input && input.action) {
+    lines.push(translate(language, 'Checked periodically, not in real time. A missing, stale or rate-limited price changes nothing and never prepares a swap.'),
+      translate(language, 'Nothing is authorized, spent or sent: CoinGecko\'s reference price is never a quote, and any swap needs your review and your wallet\'s signature. Create the automation below to start.'));
+  } else {
+    lines.push(translate(language, 'Checked periodically, not in real time. CoinGecko\'s reference price is never a quote. Create the automation below to start receiving notifications.'));
+  }
   return { text: lines.join('\n'), automation: input };
 }
 const WEEKDAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'] as const;

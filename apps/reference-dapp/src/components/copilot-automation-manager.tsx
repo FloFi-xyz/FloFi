@@ -114,7 +114,8 @@ export function CopilotAutomationManager({ operation, request, owner, proof, dis
         {target.state === 'PAUSED' && <p>{t('The new automation stays paused until you resume it.')}</p>}
       </>
       : <p>{t('Tell me the new day and time, for example “muda para sexta às 10h”.')}</p>)}
-    {verb && target && !done && <p>{t('Nothing changes until you confirm. This never authorizes spending: each execution still asks for your wallet.')}</p>}
+    {verb && target && !done && <p>{t(target.action || target.executionMode === 'DELEGATED_WITH_LIMITS'
+      ? 'Nothing changes until you confirm. This never authorizes spending: each execution still asks for your wallet.' : 'Nothing changes until you confirm.')}</p>}
     {error && <p role="alert">{t(error)}</p>}
     {done && <p role="status">{done}</p>}
     <div className="automation-row-actions">

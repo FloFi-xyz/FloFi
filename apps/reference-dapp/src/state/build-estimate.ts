@@ -281,3 +281,23 @@ export function useBuildEstimate(workflow: SemanticWorkflow | undefined, nodeId:
   const quote = useLiveQuote(workflow, nodeId, owner);
   return quote.status === 'ready' ? quote.estimate : null;
 }
+
+/** Same wallet-scoped read and reuse window as the draft card. Discovery never creates a run. */
+export async function estimateGoalStep(workflow: SemanticWorkflow, owner: string, destinationWallet: string, signal: AbortSignal) {
+  const node = workflow.nodes[0]!, nodeId = node.nodeId, snapshot = quoteSnapshot(workflow, nodeId)!;
+  const key = hashArtifactBytes('semantic-workflow', new TextEncoder().encode(JSON.stringify(snapshot)));
+  const bridge = node.actionType === 'asset.bridge';
+  const scope = JSON.stringify([key, nodeId, bridge ? owner : null, bridge ? destinationWallet : null]);
+  const ready = recalled(scope);
+  if (ready) return ready;
+  const result = await sharedEstimate(scope, async shared => {
+    const response = await fetch('/api/build-estimate', { method: 'POST', headers: { 'content-type': 'application/json', accept: BUILD_ESTIMATE_STREAM },
+      body: JSON.stringify({ workflow: snapshot, nodeId, ...bridge ? { owner, destinationWallet } : {} }), signal: shared });
+    return response.ok ? readEstimate(response) : { ok: false, code: 'ESTIMATE_REQUEST_FAILED' };
+  }, signal);
+  if (!result.ok || result.estimate.workflowHash !== key || result.estimate.nodeId !== nodeId || result.estimate.chain !== node.chainId ||
+      !estimateMatchesNode(result.estimate, snapshot, nodeId) || !(Date.parse(result.estimate.expiresAt) > Date.now())) return null;
+  remember(scope, result.estimate);
+  return result.estimate;
+}
+export async function goalPrices() { return (await readDisplayPrices()).values; }

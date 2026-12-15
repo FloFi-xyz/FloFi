@@ -30,13 +30,15 @@ export type Attention = 'WORKFLOW_CHANGED' | 'STRATEGY_STALE';
  */
 export type ExecutionMode = 'CONFIRM_EACH_TIME' | 'DELEGATED_WITH_LIMITS';
 export type RuleRecord = {
+  /** Immutable Chat proposal identity and input digest. A schedule replacement is a different creation. */
+  readonly proposal?: { readonly id: string; readonly digest: string };
   readonly ruleId: string; readonly owner: Owner; readonly name: string; readonly kind: AutomationKind; readonly state: RuleState;
   readonly executionMode: ExecutionMode; readonly authorizationId: string | null; readonly definition: Definition; readonly binding: Binding | null; readonly timezone: string;
   readonly nextEvaluationAt: Date | null; readonly scheduleCursor: Date | null; readonly lastEvaluationAt: Date | null; readonly lastOutcome: string | null;
   readonly lastObservation: Readonly<Record<string, unknown>> | null; readonly triggerState: TriggerState; readonly attention: Attention | null;
   readonly expiresAt: Date | null; readonly version: number; readonly createdAt: Date; readonly updatedAt: Date;
 };
-export type NewRule = Pick<RuleRecord, 'ruleId' | 'owner' | 'name' | 'kind' | 'definition' | 'binding' | 'timezone' | 'expiresAt'> & {
+export type NewRule = Pick<RuleRecord, 'proposal' | 'ruleId' | 'owner' | 'name' | 'kind' | 'definition' | 'binding' | 'timezone' | 'expiresAt'> & {
   readonly nextEvaluationAt: Date; readonly scheduleCursor: Date | null;
   /** Delegated rules only: created PAUSED, bound to their authorization lineage; they become ACTIVE when the owner signs it. */
   readonly delegated?: { readonly authorizationId: string };

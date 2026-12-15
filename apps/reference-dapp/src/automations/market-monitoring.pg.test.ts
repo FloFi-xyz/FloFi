@@ -40,6 +40,22 @@ function harness(options: { readonly mainnet?: boolean; readonly tokens?: boolea
 }
 
 describe('CG-008 token price conditions through the existing lifecycle', () => {
+  it('serializes retries by Chat proposal per owner while retaining intentional identical alerts', async () => {
+    const { h } = harness();
+    const proposalId = 'chat-proposal-1';
+    const create = () => h.service().create(OWNER_A, tokenAlert(), proposalId);
+    const [first, concurrent] = await Promise.all([create(), create()]);
+    expect(first.ruleId).toBe(concurrent.ruleId);
+    expect((await create()).ruleId).toBe(first.ruleId);
+    expect(await outcomes(first.ruleId)).toEqual(['AUTOMATION_CREATED']);
+    expect((await h.service().overview(OWNER_A)).rules).toMatchObject([{ ruleId: first.ruleId, proposalId }]);
+    await expect(h.service().create(OWNER_A, tokenAlert({ name: 'Different' }), proposalId)).rejects.toThrow('IDEMPOTENCY_KEY_REUSED');
+    expect((await h.service().create(OWNER_A, tokenAlert(), 'chat-proposal-2')).ruleId).not.toBe(first.ruleId);
+    expect((await h.service().create(OWNER_B, tokenAlert(), proposalId)).ruleId).not.toBe(first.ruleId);
+    expect((await h.service().overview(OWNER_A)).rules).toHaveLength(2);
+    await h.service().setState(OWNER_A, first.ruleId, first.version, 'ARCHIVE');
+    expect(await create()).toMatchObject({ ruleId: first.ruleId, state: 'ARCHIVED' });
+  });
   it('notify-only: arms, one occurrence per crossing, nothing while still met, rearms, and a new crossing is a new occurrence', async () => {
     const { h, tokens } = harness();
     tokens.set(BONK, '0.000015', h.now());

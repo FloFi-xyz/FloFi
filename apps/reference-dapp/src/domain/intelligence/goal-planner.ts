@@ -20,6 +20,7 @@ import { bridgeOffers, lendingOffers, solanaLendingOffers } from '../authoring-c
 import { networkIdentity, type NetworkIdentity } from '../network-registry';
 import { networkAllowed, type NetworkScope } from '../network-scope';
 import { capabilityGap, networkCapabilityProfiles } from './capability-api';
+import { defaultUniversalInputAsset, resolveUniversalAsset, type UniversalBridgeInput } from '../universal-bridge-authoring';
 import { fiatReference } from './asset-resolution';
 import type { CopilotLiquidityAction } from '../copilot-intent';
 
@@ -185,3 +186,21 @@ export function planGoal(goal: Goal, scope: NetworkScope): GoalPlan {
 }
 /** Display names of a plan's networks (for copy). */
 export const stepNetworkNames = (step: GoalStep): readonly string[] => [nameOf(step.network), ...step.destinationNetwork ? [nameOf(step.destinationNetwork)] : []];
+
+/** One liquid intermediate per swap side. Only the local registry can resolve it.
+ * A bridge can convert assets internally, so the two sides need not use the same intermediate. */
+export function conversionPaths(input: UniversalBridgeInput) {
+  const paths: { swapFirst: boolean; intermediate: string }[] = [];
+  if (input.routing !== 'BEST' || input.source === input.destination || !UNIVERSAL_NETWORKS[input.source].source ||
+      input.destination === 'bitcoin' || Number(input.slippage) < 2 || same(input.inputAsset, input.outputAsset)) return paths;
+  for (const swapFirst of [true, false]) {
+    const network = swapFirst ? input.source : input.destination;
+    if (!swapFirst && input.recipient || capabilityGap('PUBLIC_MAINNET', 'swap', network)) continue;
+    const stable = defaultUniversalInputAsset(network);
+    const side = resolveUniversalAsset(network, swapFirst ? input.inputAsset : input.outputAsset).asset;
+    const token = resolveUniversalAsset(network, stable).asset;
+    const intermediate = side.kind === 'TOKEN' && token.kind === 'TOKEN' && side.address === token.address ? UNIVERSAL_NETWORKS[network].native.symbol : stable;
+    paths.push({ swapFirst, intermediate });
+  }
+  return paths;
+}

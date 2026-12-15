@@ -12,7 +12,7 @@ import type { Binding, WorkflowSource } from './binding.ts';
 import type { Definition } from './definition.ts';
 import { formatScaled, parseScaled, AMOUNT_SCALE } from './decimal.ts';
 import type { TriggerState } from './trigger.ts';
-import { accountLinksAvailable } from './subscriptions.ts';
+import { accountLinksAvailable, HELD_WALLETS } from './subscriptions.ts';
 import { OPEN_OCCURRENCE, type AutomationStore, type EvaluationReads, type EvaluationRecord, type OccurrenceRecord, type Owner, type RuleRecord } from './store.ts';
 
 const date = (value: unknown) => value instanceof Date ? value : new Date(String(value));
@@ -26,12 +26,14 @@ const decimalOf = (value: unknown) => {
 };
 
 function ruleOf(row: Row): RuleRecord {
+  // Keep the creation metadata in the immutable JSON, separate from the normalized definition used for evaluation and replacement.
+  const { proposal, ...definition } = row.definition as Definition & Pick<RuleRecord, 'proposal'>;
   const binding: Binding | null = row.action_strategy ? { strategy: row.action_strategy as StrategyInput, workflowHash: String(row.action_workflow_hash),
     engineVersion: String(row.engine_version), source: row.source_workflow_id ? { workflowId: String(row.source_workflow_id), workflowHash: String(row.source_workflow_hash),
       version: Number(row.source_workflow_version) } : null } : null;
   return { ruleId: String(row.rule_id), owner: { namespace: row.owner_namespace as Owner['namespace'], address: String(row.owner_account) }, name: String(row.display_name),
     kind: row.kind as RuleRecord['kind'], state: row.state as RuleRecord['state'], executionMode: row.execution_mode === 'DELEGATED_WITH_LIMITS' ? 'DELEGATED_WITH_LIMITS' : 'CONFIRM_EACH_TIME',
-    authorizationId: row.authorization_id ? String(row.authorization_id) : null, definition: row.definition as Definition, binding,
+    authorizationId: row.authorization_id ? String(row.authorization_id) : null, definition, ...proposal ? { proposal } : {}, binding,
     timezone: String(row.timezone), nextEvaluationAt: maybeDate(row.next_evaluation_at), scheduleCursor: maybeDate(row.schedule_cursor),
     lastEvaluationAt: maybeDate(row.last_evaluation_at), lastOutcome: row.last_outcome === null ? null : String(row.last_outcome),
     lastObservation: (row.last_observation ?? null) as RuleRecord['lastObservation'], triggerState: row.trigger_state as TriggerState,
@@ -133,6 +135,17 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
     createRule: (rule, now, maxRules, within) => db.transaction(async tx => {
       // One owner's creations serialize, so the cap is exact.
       await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`flofi.automation/${tenantId}/${rule.owner.namespace}/${rule.owner.address}`]);
+      // A retry can outlive the API idempotency window or reach another replica after commit but before the first response.
+      // Resolve it inside the same owner lock and before applying the live-rule cap. Never reactivate an archived rule.
+      if (rule.proposal) {
+        const previous = (await tx.query(`SELECT * FROM automation_rules WHERE tenant_id = $1 AND owner_namespace = $2 AND owner_account = $3
+          AND definition->'proposal'->>'id' = $4`, [tenantId, rule.owner.namespace, rule.owner.address, rule.proposal.id])).rows[0];
+        if (previous) {
+          const existing = ruleOf(previous);
+          if (existing.proposal?.digest !== rule.proposal.digest) refuse('IDEMPOTENCY_KEY_REUSED');
+          return existing;
+        }
+      }
       const live = (await tx.query<{ n: number }>(`SELECT count(*)::int AS n FROM automation_rules WHERE tenant_id = $1 AND owner_namespace = $2 AND owner_account = $3
         AND state <> 'ARCHIVED'`, [tenantId, rule.owner.namespace, rule.owner.address])).rows[0]!.n;
       if (live >= maxRules) refuse('AUTOMATION_RULE_LIMIT');
@@ -142,7 +155,7 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
           action_workflow_hash, engine_version, source_workflow_id, source_workflow_hash, source_workflow_version, timezone, next_evaluation_at, schedule_cursor, expires_at,
           created_at, updated_at, execution_mode, authorization_id)
         VALUES ($1, $2, $3, $4, $5, $6, $19, $7::jsonb, $8::jsonb, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $18, $20, $21) RETURNING *`,
-      [tenantId, rule.ruleId, rule.owner.namespace, rule.owner.address, rule.name, rule.kind, JSON.stringify(rule.definition), json(b?.strategy), b?.workflowHash ?? null,
+      [tenantId, rule.ruleId, rule.owner.namespace, rule.owner.address, rule.name, rule.kind, JSON.stringify({ ...rule.definition, proposal: rule.proposal }), json(b?.strategy), b?.workflowHash ?? null,
         b?.engineVersion ?? null, b?.source?.workflowId ?? null, b?.source?.workflowHash ?? null, b?.source?.version ?? null, rule.timezone, rule.nextEvaluationAt,
         rule.scheduleCursor, rule.expiresAt, now, rule.delegated || rule.paused ? 'PAUSED' : 'ACTIVE', rule.delegated ? 'DELEGATED_WITH_LIMITS' : 'CONFIRM_EACH_TIME',
         rule.delegated?.authorizationId ?? null])).rows[0]!;
@@ -324,16 +337,16 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
           occurrence = occurrenceOf(inserted);
           // A chat notification item only for an owner with a live linked chat: the in-app proposal needs none, and an item nobody can
           // deliver is never left in the queue. BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): with 0044, the chat linked by the FloFi account
-          // that verifiably holds the owner's wallet now counts too (`subscriptions.ts`).
+          // that verifiably holds the owner's wallet now counts too (`subscriptions.ts`), saved or signed in with (P06, `HELD_WALLETS`).
           const accounts = await accountLinksAvailable(tx);
           await tx.query(`INSERT INTO work_items (tenant_id, kind, dedupe_key, run_id, payload, state, available_at)
             SELECT $1, $2, $3, NULL, $4::jsonb, 'READY', now() WHERE EXISTS (SELECT 1 FROM automation_notification_targets t
               JOIN channel_conversations c ON c.tenant_id = t.tenant_id AND c.conversation_id = t.conversation_id
               WHERE t.tenant_id = $1 AND t.owner_namespace = $5 AND t.owner_account = $6 AND t.expires_at > $7 AND c.status = 'ACTIVE')${accounts ? `
-              OR EXISTS (SELECT 1 FROM flofi_account_wallets w
-                JOIN automation_account_notification_targets a ON a.tenant_id = w.tenant_id AND a.account_id = w.account_id
+              OR EXISTS (WITH ${HELD_WALLETS} SELECT 1 FROM held_wallets w
+                JOIN automation_account_notification_targets a ON a.tenant_id = $1 AND a.account_id = w.account_id
                 JOIN channel_conversations c ON c.tenant_id = a.tenant_id AND c.conversation_id = a.conversation_id
-                WHERE w.tenant_id = $1 AND w.ecosystem = (CASE $5 WHEN 'eip155' THEN 'EVM' ELSE 'SOLANA' END) AND w.address = $6 AND a.expires_at > $7
+                WHERE w.ecosystem = (CASE $5 WHEN 'eip155' THEN 'EVM' ELSE 'SOLANA' END) AND w.address = $6 AND a.expires_at > $7
                   AND c.status = 'ACTIVE')` : ''}
             ON CONFLICT (tenant_id, kind, dedupe_key) WHERE state IN ('READY', 'LEASED') DO NOTHING`,
           [tenantId, NOTIFY_KIND, occurrence.occurrenceId, JSON.stringify({ occurrenceId: occurrence.occurrenceId }), rule.owner.namespace, rule.owner.address, now]);

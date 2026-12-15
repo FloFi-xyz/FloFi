@@ -4,12 +4,18 @@
  * turn metrics — against FloFi's real registries and the committed token-list fixtures. No network, model, wallet or execution.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { bestHoldingSequence } from './goal-routing';
+import { lintWorkflow } from '@defi-workflow-engine/reference-linter';
+import { initialWorkflow } from '../initial-workflow';
+import { editorReducer } from '../editor';
+import { stepAssets, workflowSequence, boundAmount } from '../workflow-sequence';
+import type { BuildEstimate } from '../build-estimate';
 import { AUTHORING_CAPABILITIES } from '../authoring-capabilities';
 import { lendingReservesFor } from '../supply-authoring';
 import { NETWORKS } from '../network-registry';
 import { setActiveNetworkScope } from '../network-scope';
 import { CopilotSession, act, intent } from '../copilot-session.test-harness';
-import { emptyConversation } from '../copilot-conversation';
+import { emptyConversation, proposeHoldingSequence } from '../copilot-conversation';
 import { codeCapabilities } from '../../engine/capability-catalog';
 import { composeWorkflow } from '../../engine/strategy-engine';
 import { capabilityGap, networkCapabilityProfile, networkCapabilityProfiles, networksWith, universalBridgeNetworks } from './capability-api';
@@ -259,5 +265,50 @@ describe('operational state and the sanitized context card', () => {
     expect(parseTurnMetrics({ ...metrics, code: 'not a code' })).toBeNull();
     expect(parseTurnMetrics({ ...metrics, clarifications: 1e9 })).toBeNull();
     expect(turnMetrics(emptyConversation(), { kind: 'ANSWER', text: 'x', notes: [], options: [] }, emptyConversation(), 'LOCAL', 'CHANNEL').mismatch).toBe(false);
+  });
+});
+
+describe('BEST cross-network holding proposals', () => {
+  const request = () => ({ source: 'CHAT', baseRevision: 0, type: 'ADD_UNIVERSAL_BRIDGE', input: {
+    source: 'solana', destination: 'base', inputAsset: 'USDC', outputAsset: 'ETH', amount: '100', recipient: '', routing: 'BEST', slippage: '100' } } as const);
+  const env = () => ({ ...new CopilotSession().env(), workflow: initialWorkflow(), verified: { solanaOwner: '9xQeWvG816bUx9EPfDdC5qyWgpYuZwhky8QfMf9iKJHp',
+    orcaPrice: null, orcaPositions: null, remaining: [] } });
+  function reader(amounts: Record<string, string>, calls: string[]): Parameters<typeof bestHoldingSequence>[2] {
+    return async (workflow, owner, recipient) => {
+      const node = workflow.nodes[0]!, bridge = node.actionType === 'asset.bridge';
+      const { input, output } = stepAssets(node);
+      const key = bridge ? input?.address ? output?.address ? 'bridgeFirst' : 'direct' : 'bridgeLast'
+        : node.chainId.startsWith('eip155:') ? 'swapLast' : 'swapFirst';
+      calls.push(key);
+      const expected = amounts[key];
+      if (!expected || owner !== env().verified.solanaOwner || recipient !== BENEFICIARY) return null;
+      return { chain: node.chainId, minimum: expected, expected, expiresAt: new Date(Date.now() + 30_000).toISOString(),
+        ...bridge ? { bridge: { discovery: { quoteSubjects: 'OWNER', candidates: [{ status: 'EXECUTABLE', executableBy: 'UNIVERSAL_ROUTER', fees: [] }] },
+          selected: 0, execution: 'SIMULATION_AND_REVIEW_REQUIRED' } } : {} } as unknown as BuildEstimate;
+    };
+  }
+  it.each(['bridgeFirst', 'swapFirst'])('compares all five legs and selects %s using only existing sequence bindings', async winner => {
+    const calls: string[] = [], context = env();
+    const result = await bestHoldingSequence(request(), context, reader({ direct: '0.04', bridgeFirst: '98', swapFirst: '0.4',
+      swapLast: winner === 'bridgeFirst' ? '0.05' : '0.03', bridgeLast: winner === 'swapFirst' ? '0.05' : '0.03' }, calls), async () => ({}));
+    expect(calls.sort()).toEqual(['bridgeFirst', 'bridgeLast', 'direct', 'swapFirst', 'swapLast']);
+    expect(result?.command.type).toBe('ADD_SEQUENCE');
+    const proposed = proposeHoldingSequence({ next: emptyConversation(), reply: { kind: 'PROPOSAL', command: request(), notes: [], text: '', options: [] } },
+      context, result!.command, result!.sentence);
+    expect(proposed.reply.command).toEqual(result!.command);
+    expect(proposed.reply.notes.join(' ')).toContain('indicative');
+    const draft = editorReducer({ workflow: context.workflow, error: null }, result!.command, context.context);
+    const sequence = workflowSequence(draft.workflow, w => lintWorkflow(w, context.context))!;
+    expect(sequence.steps[0]!.projection.nodes[0]!.actionType).toBe(winner === 'bridgeFirst' ? 'asset.bridge' : 'asset.swap.exact-input');
+    expect(sequence.steps[1]!.fundedBy).toBe(0);
+    expect(boundAmount(sequence.steps[1]!, [])).toBeNull();
+    expect(boundAmount(sequence.steps[1]!, [{ nodeId: sequence.steps[0]!.nodeId, node: '', runKey: 'settled', received: '37' }])).toBe('37');
+  });
+  it('keeps the direct route on a tie, ignores failed legs and never searches for a provider pin', async () => {
+    const calls: string[] = [], read = reader({ direct: '0.04', bridgeFirst: '98', swapLast: '0.04' }, calls);
+    expect(await bestHoldingSequence({ ...request(), input: { ...request().input, routing: 'MAYAN' } }, env(), read, async () => ({}))).toBeNull();
+    expect(calls).toEqual([]);
+    expect(await bestHoldingSequence(request(), env(), read, async () => ({}))).toBeNull();
+    expect(calls).not.toContain('bridgeLast');
   });
 });

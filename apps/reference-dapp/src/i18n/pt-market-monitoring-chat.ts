@@ -44,6 +44,8 @@ export const portugueseMarketMonitoringChat: Readonly<Record<string, string>> = 
   'When it is met, FloFi prepares a Jupiter swap of {0} {1} into USDC on Solana, with a fresh quote and simulation, for you to review and sign.':
     'Quando a condição for atendida, a FloFi prepara um swap na Jupiter de {0} {1} para USDC na Solana, com nova cotação e simulação, para você revisar e assinar.',
   'FloFi could not prepare this monitoring ({0}).': 'A FloFi não conseguiu preparar este monitoramento ({0}).',
+  'Checked periodically, not in real time. CoinGecko\'s reference price is never a quote. Create the automation below to start receiving notifications.':
+    'Verificado periodicamente, não em tempo real. O preço de referência da CoinGecko nunca é uma cotação. Crie a automação abaixo para começar a receber notificações.',
   'Checked periodically, not in real time. A missing, stale or rate-limited price changes nothing and never prepares a swap.':
     'Verificado periodicamente, não em tempo real. Um preço ausente, desatualizado ou limitado pela CoinGecko não muda nada e nunca prepara um swap.',
   'Nothing is authorized, spent or sent: CoinGecko\'s reference price is never a quote, and any swap needs your review and your wallet\'s signature. Create the automation below to start.':

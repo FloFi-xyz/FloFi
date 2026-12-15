@@ -165,13 +165,14 @@ function RuleCard({ rule, busy, run, owner, onHistory }: { rule: RuleView; busy:
   const { t } = useLocale(), text = useAutomationText();
   const state = (action: 'PAUSE' | 'RESUME' | 'ARCHIVE', done: string) => void run(() => changeAutomationState(owner, rule.ruleId, rule.version, action), done);
   return <article className="automation-card automation-record" aria-label={t('Automation {0}', rule.name)}>
-    <header className="automation-card-head"><div><h3>{rule.name}</h3><p>{t(KIND_LABEL[rule.kind])} · {t(rule.executionMode === 'DELEGATED_WITH_LIMITS' ? 'Automatic within limits' : 'Ask me before every execution')}</p></div>
+    <header className="automation-card-head"><div><h3>{rule.name}</h3><p>{t(KIND_LABEL[rule.kind])}{(rule.action || rule.executionMode === 'DELEGATED_WITH_LIMITS') && <> · {t(rule.executionMode === 'DELEGATED_WITH_LIMITS' ? 'Automatic within limits' : 'Ask me before every execution')}</>}</p></div>
       <span className="automation-badge" data-state={rule.state}>{t(STATE_LABEL[rule.state] ?? rule.state)}</span></header>
     <div className="automation-record-summary"><p>{rule.action ? text.action(rule.action) : rule.watch ? watched(rule.watch) : t('Notify me only')}</p><span>{t('Next evaluation')}: <When iso={rule.nextEvaluationAt} zone={rule.timezone}/></span>{rule.pending > 0 && <span className="automation-badge">{t('{0} pending proposal(s)', String(rule.pending))}</span>}</div>
     <details className="automation-record-details"><summary>{t('Details and management')}</summary>
     <dl className="automation-facts">
       {rule.schedule && <div><dt>{t('When')}</dt><dd>{text.schedule(rule)}</dd></div>}
       {rule.condition && <div><dt>{t('Condition')}</dt><dd>{text.condition(rule.condition)} · {t('checked every {0} min', String(rule.condition.checkEveryMinutes))}</dd></div>}
+      {(rule.condition?.token || rule.watch?.tokens?.length) && <div><dt>{t('CoinGecko')}</dt><dd>{t('CoinGecko reference price, read at each check (not real-time)')}</dd></div>}
       {rule.watch && <div><dt>{t('Assets')}</dt><dd>{watched(rule.watch)} · {t('Notify me')}</dd></div>}
       {rule.kind !== 'DAILY_WATCH' && <div><dt>{t('Action')}</dt><dd>{rule.executionMode === 'DELEGATED_WITH_LIMITS' && !rule.action ? t('Multi-step workflow (see Automatic within limits)') : text.action(rule.action)}{rule.source && <> · {t('from saved workflow (version {0})', String(rule.source.version))}</>}</dd></div>}
       {rule.kind !== 'DAILY_WATCH' && text.limits(rule.limits).length > 0 && <div><dt>{t('Limits')}</dt><dd>{text.limits(rule.limits).join(' · ')}</dd></div>}
@@ -226,10 +227,10 @@ const initialDraft = (): Draft => ({ kind: 'SCHEDULED_DCA', name: '', source: 'R
   frequency: 'WEEKLY', weekday: '1', time: '09:00', timezone: browserZone(), condition: 'PRICE_BELOW', threshold: '', reference: '', percent: '', every: '15', maxPerExecution: '',
   periodAmount: '', periodAmountPeriod: 'WEEK', periodCount: '', periodCountPeriod: 'DAY', cooldown: '0', maxSlippage: '', expires: '', watch: ['BTC', 'ETH', 'SOL'] });
 function inputOf(d: Draft): AutomationInput {
-  const limits = { maxAmountPerExecution: d.maxPerExecution || (d.source === 'ROUTE' && d.amount ? d.amount : null),
-    maxAmountPerPeriod: d.periodAmount ? { amount: d.periodAmount, period: d.periodAmountPeriod as 'DAY' | 'WEEK' | 'MONTH' } : null,
+  const limits = { maxAmountPerExecution: d.source === 'NONE' ? null : d.maxPerExecution || d.amount || null,
+    maxAmountPerPeriod: d.source === 'ROUTE' && d.periodAmount ? { amount: d.periodAmount, period: d.periodAmountPeriod as 'DAY' | 'WEEK' | 'MONTH' } : null,
     maxOccurrencesPerPeriod: d.periodCount ? { count: Number(d.periodCount), period: d.periodCountPeriod as 'DAY' | 'WEEK' | 'MONTH' } : null, cooldownMinutes: Number(d.cooldown || '0'),
-    maxSlippageBps: d.maxSlippage ? Number(d.maxSlippage) : null };
+    maxSlippageBps: d.source === 'ROUTE' && d.maxSlippage ? Number(d.maxSlippage) : null };
   const action: ActionRequest | null = d.source === 'NONE' ? null
     : { kind: 'ROUTE', asset: d.asset, side: d.side, network: d.network as Extract<ActionRequest, { kind: 'ROUTE' }>['network'], amount: d.amount, slippageBps: Number(d.slippageBps) };
   const schedule = { frequency: d.frequency, weekday: d.frequency === 'WEEKLY' ? Number(d.weekday) : null, time: d.time, timezone: d.timezone };
@@ -298,6 +299,7 @@ export function CreateForm({ capabilities, owner, busy, run, initial, onCreated,
   const otherState = needsOther && other?.key === routeOwnerKey ? other : null;
   const routeCapabilities = needsOther ? otherState?.capabilities ?? null : capabilities;
   const effectiveRoute = needsOther ? routeCapabilities?.routes.find(r => r.asset === d.asset && r.network === d.network) : route;
+  const notifyOnly = d.kind === 'DAILY_WATCH' || d.source === 'NONE';
   const actionIssue = d.kind !== 'DAILY_WATCH' && d.source === 'ROUTE' && (!effectiveRoute || !effectiveRoute.executable);
   const summary = d.kind === 'PRICE_TRIGGER'
     ? `${observedOf(d.asset)} · ${t(d.condition === 'PRICE_BELOW' ? 'Price falls below' : d.condition === 'PRICE_ABOVE' ? 'Price rises above' : d.condition === 'PERCENT_DROP' ? 'Price falls by a percentage' : 'Price rises by a percentage')} ${d.condition.startsWith('PERCENT') ? `${d.percent}% · $${d.reference}` : `$${d.threshold}`} · ${t('checked every {0} min', d.every)} (${d.timezone})`
@@ -327,7 +329,7 @@ export function CreateForm({ capabilities, owner, busy, run, initial, onCreated,
         return { ok: false, code: 'ROUTE_WALLET_SESSION_REQUIRED' };
       }
       return result;
-    }, !elsewhere ? 'Automation created. FloFi will ask you before every execution.' : target.namespace === 'solana'
+    }, notifyOnly ? 'Automation created' : !elsewhere ? 'Automation created. FloFi will ask you before every execution.' : target.namespace === 'solana'
       ? 'Automation created for your Solana wallet. Select that wallet in the wallet selector to see and manage it.'
       : 'Automation created for your EVM wallet. Select that wallet in the wallet selector to see and manage it.');
     if (created) onCreated?.();
@@ -337,7 +339,7 @@ export function CreateForm({ capabilities, owner, busy, run, initial, onCreated,
   const periodSelect = (value: string, onChange: (v: string) => void, label: string) => <select aria-label={t(label)} value={value} onChange={e => onChange(e.currentTarget.value)}>{['DAY', 'WEEK', 'MONTH'].map(p => <option key={p} value={p}>{t(p.toLowerCase())}</option>)}</select>;
   return <form className="automation-form automation-guided" aria-label={t('Create an automation')} onSubmit={event => void submit(event)}>
     <ol className="automation-stepper" aria-label={t('Creation steps')}>{['What', 'When', 'Review'].map((label, i) => <li key={label} aria-current={step === i + 1 ? 'step' : undefined}><span>{i + 1}</span>{t(label)}</li>)}</ol>
-    <h3 ref={heading} tabIndex={-1}>{t(step === 1 ? 'What do you want to do?' : step === 2 ? 'When should it happen?' : 'Review and authorize')}</h3>
+    <h3 ref={heading} tabIndex={-1}>{t(step === 1 ? 'What do you want to do?' : step === 2 ? 'When should it happen?' : notifyOnly ? 'Review' : 'Review and authorize')}</h3>
     {/* BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: the wallet that will own an automation of the other kind is said before it is created. */}
     {step > 1 && needsOther && routeOwner && <p className="automation-route-owner">{t('This automation is created for your {0} wallet {1}.', routeOwner.namespace === 'solana' ? 'Solana' : 'EVM',
       `${routeOwner.address.slice(0, 6)}…${routeOwner.address.slice(-4)}`)}</p>}
@@ -381,11 +383,11 @@ export function CreateForm({ capabilities, owner, busy, run, initial, onCreated,
     <details className="automation-advanced"><summary>{t('Advanced settings')}</summary><div className="automation-grid">
       {d.kind !== 'DAILY_WATCH' && <>
         {d.source === 'ROUTE' && field(t('Max price difference (%)'), <input inputMode="decimal" value={percent.slippageBps} onChange={e => setPercentField('slippageBps', e.currentTarget.value.trim())} required/>)}
-        {field(t('Max per execution'), <input inputMode="decimal" value={d.maxPerExecution} placeholder={d.amount} onChange={e => set('maxPerExecution', e.currentTarget.value.trim())}/>)}
-        {field(t('Max amount per period'), <span className="automation-pair"><input inputMode="decimal" aria-label={t('Max amount per period')} value={d.periodAmount} onChange={e => set('periodAmount', e.currentTarget.value.trim())}/>{periodSelect(d.periodAmountPeriod, v => set('periodAmountPeriod', v), 'Amount period')}</span>)}
+        {!notifyOnly && field(t('Max per execution'), <input inputMode="decimal" value={d.maxPerExecution} placeholder={d.amount} onChange={e => set('maxPerExecution', e.currentTarget.value.trim())}/>)}
+        {!notifyOnly && field(t('Max amount per period'), <span className="automation-pair"><input inputMode="decimal" aria-label={t('Max amount per period')} value={d.periodAmount} onChange={e => set('periodAmount', e.currentTarget.value.trim())}/>{periodSelect(d.periodAmountPeriod, v => set('periodAmountPeriod', v), 'Amount period')}</span>)}
         {field(t('Max proposals per period'), <span className="automation-pair"><input inputMode="numeric" aria-label={t('Max proposals per period')} value={d.periodCount} onChange={e => set('periodCount', e.currentTarget.value.trim())}/>{periodSelect(d.periodCountPeriod, v => set('periodCountPeriod', v), 'Proposal period')}</span>)}
         {field(t('Cooldown (minutes)'), <input inputMode="numeric" value={d.cooldown} onChange={e => set('cooldown', e.currentTarget.value.trim())}/>)}
-        {field(t('Max price difference limit (%)'), <input inputMode="decimal" value={percent.maxSlippage} onChange={e => setPercentField('maxSlippage', e.currentTarget.value.trim())}/>)}
+        {!notifyOnly && field(t('Max price difference limit (%)'), <input inputMode="decimal" value={percent.maxSlippage} onChange={e => setPercentField('maxSlippage', e.currentTarget.value.trim())}/>)}
       </>}
       {field(t('Expires on'), <input type="date" value={d.expires} onChange={e => set('expires', e.currentTarget.value)}/>)}
     </div></details></>}
@@ -393,20 +395,20 @@ export function CreateForm({ capabilities, owner, busy, run, initial, onCreated,
       <p>{d.kind === 'DAILY_WATCH' ? `${t('Assets')}: ${d.watch.join(', ')} · ${t('Notify me only')}` : d.source === 'NONE' ? t('Notify me only') : t('Prepare {0} {1} → {2} on {3}', d.amount, d.side === 'BUY' ? route?.quote ?? '' : route?.base ?? '', d.side === 'BUY' ? route?.base ?? '' : route?.quote ?? '', t(route?.networkLabel ?? d.network))}</p>
     </div>}
     {step === 3 && <>
-      <p className="automation-execution"><strong>{t('Execution')}:</strong> {t('Ask me before every execution')}</p>
-      <p>{t('Limits bound what FloFi proposes. They are not on-chain spending limits: every execution still needs your review and your wallet signature.')}</p>
+      {!notifyOnly && <><p className="automation-execution"><strong>{t('Execution')}:</strong> {t('Ask me before every execution')}</p>
+      <p>{t('Limits bound what FloFi proposes. They are not on-chain spending limits: every execution still needs your review and your wallet signature.')}</p></>}
       <dl className="automation-facts">
         {d.kind !== 'DAILY_WATCH' && <>
-          <div><dt>{t('Max per execution')}</dt><dd>{d.maxPerExecution || (d.source === 'ROUTE' ? d.amount : t('Not set'))}</dd></div>
-          <div><dt>{t('Max amount per period')}</dt><dd>{d.periodAmount ? `${d.periodAmount} / ${t(d.periodAmountPeriod.toLowerCase())}` : t('Not set')}</dd></div>
+          {!notifyOnly && <div><dt>{t('Max per execution')}</dt><dd>{d.maxPerExecution || (d.source === 'ROUTE' ? d.amount : t('Not set'))}</dd></div>}
+          {!notifyOnly && <div><dt>{t('Max amount per period')}</dt><dd>{d.periodAmount ? `${d.periodAmount} / ${t(d.periodAmountPeriod.toLowerCase())}` : t('Not set')}</dd></div>}
           <div><dt>{t('Max proposals per period')}</dt><dd>{d.periodCount ? `${d.periodCount} / ${t(d.periodCountPeriod.toLowerCase())}` : t('Not set')}</dd></div>
           <div><dt>{t('Cooldown (minutes)')}</dt><dd>{d.cooldown || '0'}</dd></div>
           {d.source === 'ROUTE' && <div><dt>{t('Max price difference')}</dt><dd>{percentLabel(d.slippageBps)}</dd></div>}
-          <div><dt>{t('Max price difference limit')}</dt><dd>{d.maxSlippage ? percentLabel(d.maxSlippage) : t('Not set')}</dd></div>
+          {!notifyOnly && <div><dt>{t('Max price difference limit')}</dt><dd>{d.maxSlippage ? percentLabel(d.maxSlippage) : t('Not set')}</dd></div>}
         </>}
         <div><dt>{t('Expires on')}</dt><dd>{d.expires ? `${d.expires} UTC` : t('No expiration')}</dd></div>
       </dl>
-      <p className="muted">{t('Creation saves the automation. Proposals still require a fresh simulation, manifest review and your wallet authorization.')}</p>
+      {!notifyOnly && <p className="muted">{t('Creation saves the automation. Proposals still require a fresh simulation, manifest review and your wallet authorization.')}</p>}
     </>}
     {issue && <p role="alert">{ERROR_TEXT[issue] ? text.error(issue) : t(issue)}</p>}
     <div className="automation-row-actions">{step > 1 && <button type="button" className="workspace-action" disabled={busy} onClick={() => move(step - 1)}>{t('Back')}</button>}<button type="submit" className="workspace-action primary-action" disabled={busy || Boolean(actionIssue) || (d.kind === 'DAILY_WATCH' && !d.watch.length)}>{t(busy ? 'Creating automation…' : step === 3 ? 'Create automation' : 'Continue')}</button></div>
@@ -565,6 +567,10 @@ export function usePendingSignatures(ownerProp: WorkflowOwner | null, proof: Pic
     const changed = (event: Event) => {
       if ((event as CustomEvent<{ namespace?: string }>).detail?.namespace === selected.namespace) { clear(); load(); }
     };
+    const created = (event: Event) => {
+      if (!scope.workspace && scope.plans && (event as CustomEvent<string>).detail === `${selected.namespace}:${selected.address}`) { clear(); load(); }
+    };
+    window.addEventListener('flofi:automation-created', created);
     load();
     const timer = scope.workspace ? undefined : setInterval(load, 30_000);
     window.addEventListener(WALLET_PROOF_CHANGED, changed);
@@ -576,6 +582,7 @@ export function usePendingSignatures(ownerProp: WorkflowOwner | null, proof: Pic
       if (expiry.current) clearTimeout(expiry.current);
       clearInterval(timer);
       window.removeEventListener(WALLET_PROOF_CHANGED, changed);
+      window.removeEventListener('flofi:automation-created', created);
       window.removeEventListener('focus', wake);
       document.removeEventListener('visibilitychange', wake);
     };
@@ -783,6 +790,15 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
     } catch { setError('AUTOMATION_UNAVAILABLE'); return false; }
     finally { operationLock.current = false; setBusy(false); reloadOther(); }
   }, [reloadOther]);
+  useEffect(() => {
+    const created = (event: Event) => {
+      const key = (event as CustomEvent<string>).detail;
+      if (key === ownerKey) void refresh();
+      else if (other && key === `${other.namespace}:${other.address}`) reloadOther();
+    };
+    window.addEventListener('flofi:automation-created', created);
+    return () => window.removeEventListener('flofi:automation-created', created);
+  }, [ownerKey, other, refresh, reloadOther]);
   const refreshAll = () => { reloadOther(); return refresh(); };
   const loadHistory = async (ruleId: string, from: WorkflowOwner | null = owner) => {
     if (!from) return;

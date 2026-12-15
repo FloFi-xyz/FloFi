@@ -6397,6 +6397,7 @@
         "apps/reference-dapp/src/domain/intelligence/concepts.ts",
         "apps/reference-dapp/src/domain/intelligence/copy.ts",
         "apps/reference-dapp/src/domain/intelligence/goal-planner.ts",
+        "apps/reference-dapp/src/domain/intelligence/goal-routing.ts",
         "apps/reference-dapp/src/domain/intelligence/goal-strategy.ts",
         "apps/reference-dapp/src/domain/intelligence/goal-vocabulary.ts",
         "apps/reference-dapp/src/domain/intelligence/grounding.ts",

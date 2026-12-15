@@ -162,6 +162,8 @@ FloFi already had workflow authoring, Jupiter swaps, Automations and wallet auth
 - **December 10** — [#283](https://github.com/FloFi-xyz/FloFi/pull/283) added the onchain reader, discovery and research (CG-001–003), chat and exact-mint swap composition (CG-004–005), portfolio analysis, MCP reads and token monitoring (CG-006–008). CG-009 covered regression tests and fixes.
 - **December 12** — [#287](https://github.com/FloFi-xyz/FloFi/pull/287) gave the web agent market tools and added rich replies.
 - **December 13** — [#294](https://github.com/FloFi-xyz/FloFi/pull/294) extended market intelligence to Base, Ethereum, Arbitrum One and Robinhood Chain. [#295](https://github.com/FloFi-xyz/FloFi/pull/295) shared portfolio reads across the interface.
+- **December 13** — [#299](https://github.com/FloFi-xyz/FloFi/pull/299) unified market context across the chat and the agent: "the 4th token" or "that one" resolves to the exact mint the user saw, the agent can propose a Jupiter swap only for a mint FloFi's own market tools returned, and each mint's token program is read on chain so a Token-2022 token is refused before a swap step is added, with supported next steps.
+- **December 14** — [#300](https://github.com/FloFi-xyz/FloFi/pull/300) Solana swap cards on the Canvas search the verified token catalog by exact mint, without Token-2022 mints.
 
 ### How the CoinGecko API is used
 

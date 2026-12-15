@@ -76,7 +76,9 @@ describe('Guided automation creation', () => {
   it('rejects invalid amounts using the domain validator, preserving entered data', async () => { await submit(form({ name: 'Bad amount', amount: '-1' })); await submit(form()); expect(textOf(form())).toContain('Check the fields and try again.'); expect(f.create).not.toHaveBeenCalled(); });
   it('creates a notify-only price trigger without claiming execution', async () => {
     const initial = { kind: 'PRICE_TRIGGER' as const, name: 'ETH dip', source: 'NONE' as const, threshold: '3000' };
-    await submit(form(initial)); await submit(form(initial)); expect(textOf(form(initial))).toContain('Notify me only'); await submit(form(initial));
+    await submit(form(initial)); await submit(form(initial)); expect(textOf(form(initial))).toContain('Notify me only');
+    expect(textOf(form(initial))).not.toMatch(/execution|manifest review|signature|wallet authorization|simulation/i);
+    await submit(form(initial));
     expect(f.create).toHaveBeenCalledWith(owner, expect.objectContaining({ kind: 'PRICE_TRIGGER', action: null, condition: { asset: 'ETH', type: 'PRICE_BELOW', threshold: '3000', checkEveryMinutes: 15 } }));
   });
   it('creates a supported price watch and blocks a deployment with no feed', async () => {

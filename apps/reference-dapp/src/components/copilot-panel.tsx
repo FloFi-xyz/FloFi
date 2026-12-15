@@ -131,7 +131,8 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
         {!copilot.streamed?.text || streamProgressLabel(copilot.streamed) ? <p>{tr(copilot.streamed ? streamProgressLabel(copilot.streamed) ?? "Interpreting your message…" : "Interpreting your message…")}</p> : null}</div>),
       conversation.automation && <CopilotAutomationProposal key="automation-proposal" input={conversation.automation} owner={automation ? automation.owner : owner}
         {...(automation ? { proof: automation.proof, walletKind: automation.kind } : proof ? { proof } : {})} dismiss={conversation.dismissAutomation}
-        onCreated={() => { conversation.copilot.automationCreated?.(); automation?.onCreated?.(); }}/>,
+        proposalId={conversation.automationCard?.proposalId} createdRuleId={conversation.automationCard?.ruleId}
+        onCreated={ruleId => { conversation.createdAutomation(ruleId); automation?.onCreated?.(); }}/>,
       conversation.manage && <CopilotAutomationManager key="automation-manage" operation={conversation.manage.operation} request={conversation.manage.request}
         owner={automation ? automation.owner : owner} {...(automation ? { proof: automation.proof } : proof ? { proof } : {})}
         dismiss={conversation.dismissManage}/>,

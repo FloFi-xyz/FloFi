@@ -50,8 +50,8 @@ export async function automationOverview(owner: WorkflowOwner): Promise<Result<O
   return withFlightAccess(async () => { return automationOperation('overview', [], owner);
   });
 }
-export async function createAutomation(owner: WorkflowOwner, input: unknown): Promise<Result<RuleView>> {
-  return withFlightAccess(async () => { return automationOperation('create', [input], owner);
+export async function createAutomation(owner: WorkflowOwner, input: unknown, proposalId?: string): Promise<Result<RuleView>> {
+  return withFlightAccess(async () => { return automationOperation('create', proposalId === undefined ? [input] : [input, proposalId], owner);
   });
 }
 export async function changeAutomationState(owner: WorkflowOwner, ruleId: string, version: number, action: 'PAUSE' | 'RESUME' | 'ARCHIVE'): Promise<Result<RuleView>> {
