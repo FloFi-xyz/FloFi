@@ -51,6 +51,7 @@ import { PAYMENT_OWNERSHIP, ROUTER_OWNERSHIP, UNIVERSAL_OWNERSHIP, type Ownershi
 import { createUniversalRouterService, universalNeedsObservation, UNIVERSAL_RUN_ID, type UniversalRecord, type UniversalWalletDiagnostic } from '../src/server/universal-router/service.ts';
 import { CONVERSATIONAL_DISCOVERY_WINDOW, createUniversalDiscovery } from '../src/server/universal-router/discovery.ts';
 import { createRelayProvider } from '../src/server/universal-router/relay-provider.ts';
+import { createMayanProvider } from '../src/server/universal-router/mayan-provider.ts';
 import { universalRouterMode, universalRouterRuntime, universalRouterTransport, type UniversalRouterTransport } from '../src/server/universal-router/runtime.ts';
 import { parseDiscoveryRequest } from '../src/server/universal-router/requests.ts';
 import type { RouteProvider } from '../src/server/router-providers.ts';
@@ -1016,7 +1017,9 @@ const crosschainUniversal: FlowDefinition = {
     // The runtime's gates (provenance, owner-execution opt-in, MOCKED pins) apply; the transports may be test substitutes.
     const runtime = universalRouterRuntime(mode, env, universal);
     const s = createUniversalRouterService({ storage, evmRpcs: runtime.evmRpcs, solanaRpc: runtime.solanaRpc, ...runtime.bitcoin ? { bitcoin: runtime.bitcoin } : {},
-      providers: { relay: createRelayProvider({ http: runtime.http, ...runtime.apis.relay ? { api: runtime.apis.relay } : {}, ...runtime.keys.relay ? { apiKey: runtime.keys.relay } : {} }) },
+      providers: { relay: createRelayProvider({ http: runtime.http, ...runtime.apis.relay ? { api: runtime.apis.relay } : {}, ...runtime.keys.relay ? { apiKey: runtime.keys.relay } : {} }),
+        // BUILD-FLOFI-MAYAN-INTEGRATION-001: Mayan's direct FAST_MCTP executes against its official mainnet deployments only (never the loopback harness).
+        ...runtime.provenance === 'PUBLIC_MAINNET' ? { mayan: createMayanProvider({ http: runtime.http }) } : {} },
       provenance: runtime.provenance, executionEnabled: runtime.executionEnabled, ...runtime.mockedDeployment ? { mockedDeployment: runtime.mockedDeployment } : {},
       koraEnabled: readKoraGasConfig(env).enabled });
     const discovery = createUniversalDiscovery({ http: runtime.http, apis: runtime.apis, keys: runtime.keys });

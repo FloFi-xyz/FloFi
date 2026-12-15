@@ -416,7 +416,7 @@ export function simulationError(error: string, kind?: SimulationSource['kind']):
   // BUILD-FLOFI-UNIFIED-WALLET-RESOLUTION-P0-001: a provider FloFi can quote but not execute is a route limitation, never a wallet problem.
   if (/^ACROSS_EXECUTES_ON_CERTIFIED_ROUTER(?:_PAIRS_ONLY)?$/.test(error))
     return 'Across runs through FloFi\'s certified Router bridge for its own supported pairs, not through this bridge. Choose Automatic routing, then simulate again. Nothing was signed or sent.';
-  if (/^(?:LIFI_BRIDGE_VERIFIER_NOT_IMPLEMENTED|MAYAN_TRANSACTION_BUILDER_NOT_VERIFIED)$/.test(error))
+  if (/^(?:LIFI_BRIDGE_VERIFIER_NOT_IMPLEMENTED|MAYAN_ROUTE_NOT_EXECUTABLE)$/.test(error))
     return 'The selected bridge provider is shown for comparison only: FloFi cannot verify and execute its route yet. Choose Automatic routing, then simulate again. Nothing was signed or sent.';
   // BTC-NATIVE-001: the route provider's own live answer (e.g. native SOL → BTC while Relay disables it): availability is read live, never hard-coded.
   if (/^RELAY_NO_ROUTE$/.test(error)) return 'The route provider does not offer this route for these networks and assets right now. Nothing was simulated or sent. Choose another asset or network, or try again later.';

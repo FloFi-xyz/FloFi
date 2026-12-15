@@ -64,8 +64,8 @@ const REASONS: Readonly<Record<string, string>> = {
   RELAY_DISCOVERY_WINDOW_ELAPSED: 'Did not answer within the comparison window.', LIFI_DISCOVERY_WINDOW_ELAPSED: 'Did not answer within the comparison window.',
   MAYAN_DISCOVERY_WINDOW_ELAPSED: 'Did not answer within the comparison window.', ACROSS_DISCOVERY_WINDOW_ELAPSED: 'Did not answer within the comparison window.',
   LIFI_BRIDGE_VERIFIER_NOT_IMPLEMENTED: 'FloFi cannot yet verify this bridge\'s transactions independently, so it is shown for comparison only.',
-  MAYAN_MINIMUM_OUTPUT_NOT_VERIFIED: 'Mayan cannot guarantee the requested minimum after fees.',
-  MAYAN_TRANSACTION_BUILDER_NOT_VERIFIED: 'Mayan transactions are built by its SDK; FloFi has no verified builder yet, so this quote is for comparison only.',
+  MAYAN_MINIMUM_BELOW_SLIPPAGE: 'Mayan\'s guaranteed minimum after its fees is below your slippage bound.',
+  MAYAN_ROUTE_NOT_EXECUTABLE: 'FloFi executes Mayan only for its direct Solana USDC to Base USDC bridge, so this quote is for comparison only.',
   ACROSS_EXECUTES_ON_CERTIFIED_ROUTER_PAIRS_ONLY: 'Across executes through the certified Router for its USDC/USDG pairs only.',
   ACROSS_EXECUTES_ON_CERTIFIED_ROUTER: 'Across executes through the certified Router for its USDC/USDG pairs only.',
   ACROSS_NETWORK_UNSUPPORTED: 'Across has no route for this network.', MAYAN_NETWORK_UNSUPPORTED: 'Mayan does not serve this network.',
@@ -415,8 +415,8 @@ function RouteDiscovery() {
           <td>{c.estimatedDurationSeconds === null ? '--' : `${c.estimatedDurationSeconds}s`}</td>
           <td>{c.fees.length ? c.fees.map((f, i) => <span key={i}>{i > 0 ? '; ' : ''}{f.label}: {amountOf(f.amount, f.decimals, f.symbol, 'up')}{f.included ? '' : ' (separate)'}</span>) : '--'}</td>
           <td>{c.reason ? tr(REASONS[c.reason] ?? bridgeFailureMessage(c.reason) ?? c.reason) : c.executableBy === 'CERTIFIED_ROUTER' ? tr('Executes on the certified Router bridge for this pair.') : ''}</td>
-          <td>{c.executableBy === 'UNIVERSAL_ROUTER' && c.provider === 'relay' && d.routing !== 'RELAY' &&
-            <button type="button" className="quiet" disabled={router.busy} onClick={() => choose('RELAY')}>{tr('Use this route')}</button>}</td></tr>)}</tbody></table>
+          <td>{c.executableBy === 'UNIVERSAL_ROUTER' && (c.provider === 'relay' || c.provider === 'mayan') && d.routing !== (c.provider === 'relay' ? 'RELAY' : 'MAYAN') &&
+            <button type="button" className="quiet" disabled={router.busy} onClick={() => choose(c.provider === 'relay' ? 'RELAY' : 'MAYAN')}>{tr('Use this route')}</button>}</td></tr>)}</tbody></table>
     </>}
   </section>;
 }

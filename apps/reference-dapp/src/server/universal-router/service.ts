@@ -51,6 +51,9 @@ import { UNIVERSAL_ACTIVE, UNIVERSAL_OBSERVABLE, UNIVERSAL_RUN_ID, UNIVERSAL_SET
 
 import type { RouterRecord } from '../router-service.ts';
 import { bestPreparedBridge, certifiedBridgeCandidates, stopsBridgeSelection } from './requests.ts';
+import type { MayanProviderAdapter } from './mayan-provider.ts';
+import { assertMayanAdmission, assertMayanHandoff, buildMayanSolanaSource, findMayanDelivery, mayanRouteTerms, mayanSignedTransaction,
+  mayanSourceLanded } from './mayan-execution.ts';
 
 export * from './types.ts';
 export { FLOFI_WORKFLOW_FEE_BPS, flofiFeeAmount, flofiFeePolicy, feeObligationFor } from './fee-obligation.ts';
@@ -61,10 +64,15 @@ const REFUSALS = [4001, 4100, 4200];
 /** Provider failures that say nothing about the route (retry later) rather than "the reviewed route is no longer offered". */
 const AVAILABILITY = /_(HTTP_\d+|RATE_LIMITED|TIMEOUT|UNAVAILABLE|RESPONSE_TOO_LARGE|RESPONSE_INVALID|URL_INVALID)$/;
 const SCAN_BLOCKS = 2_000, SCAN_WINDOWS = 5;
+/** BUILD-FLOFI-MAYAN-INTEGRATION-001: Review failures that belong to one route (not to the owner or the chain): the next executable route may be reviewed. */
+const ROUTE_OWN_FAILURE = /^(UNIVERSAL_(UNEXPECTED_CONTRACT|ROUTE_TRANSACTION_INVALID|SIMULATION_(?!UNAVAILABLE)[A-Z_]+|SIMULATED_[A-Z_]+|QUOTE_EXPIRED|PROVIDER_[A-Z_]+)|RELAY_[A-Z_]+|MAYAN_[A-Z_]+)$/;
 const APPROVAL_TOPIC = '0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925';
-/** Routing providers whose routes the universal router discovers and compares but cannot yet execute, and why (stated, never hidden). */
+/**
+ * Routing providers whose routes the universal router discovers and compares but cannot yet execute, and why (stated, never hidden).
+ * BUILD-FLOFI-MAYAN-INTEGRATION-001: Mayan executes its direct FAST_MCTP pair (Solana USDC → Base USDC); its code here covers every other pair.
+ */
 export const UNIVERSAL_NOT_EXECUTABLE: Readonly<Record<Exclude<UniversalRoutingProvider, 'relay'>, string>> = Object.freeze({
-  lifi: 'LIFI_BRIDGE_VERIFIER_NOT_IMPLEMENTED', mayan: 'MAYAN_TRANSACTION_BUILDER_NOT_VERIFIED', across: 'ACROSS_EXECUTES_ON_CERTIFIED_ROUTER' });
+  lifi: 'LIFI_BRIDGE_VERIFIER_NOT_IMPLEMENTED', mayan: 'MAYAN_ROUTE_NOT_EXECUTABLE', across: 'ACROSS_EXECUTES_ON_CERTIFIED_ROUTER' });
 export function canonical(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
@@ -100,7 +108,8 @@ export function validateUniversalLog(bytes: Uint8Array): void {
         (run.verdict === 'RECONCILED') !== (run.evidence !== null) || (run.verdict === 'RECONCILED') !== (run.phase === 'RECONCILED') ||
         (run.evidence !== null && (run.evidence.evidenceClass !== universalEvidenceClass(run.provenance) || run.evidence.bundle?.environment !== run.evidence.evidenceClass)) ||
         (run.evidence !== null && (run.destination === null || run.source === null)) || (run.destination !== null && run.source === null) ||
-        (run.destination?.orderProof !== undefined && (run.destination.orderProof !== 'RELAY_EVM_TOKEN_V1' || !run.destination.orderBound ||
+        (r.route.provider === 'mayan' && (run.destination !== null && run.destination.orderProof !== 'MAYAN_CCTP_V2_V1' || run.refund !== null)) ||
+        (run.destination?.orderProof !== undefined && (run.destination.orderProof !== (r.route.provider === 'mayan' ? 'MAYAN_CCTP_V2_V1' : 'RELAY_EVM_TOKEN_V1') || !run.destination.orderBound ||
           run.destination.position.kind !== 'BLOCK' || run.destination.token === 'native')) ||
         (run.phase !== 'RECONCILIATION_REQUIRED' && (UNIVERSAL_SETTLING.includes(run.phase) || run.phase === 'RECONCILED' || run.phase === 'REFUNDED') !== (run.source !== null)) ||
         (run.phase === 'REFUNDED') !== (run.refund !== null) || (run.phase === 'REFUNDED') !== (run.verdict === 'REFUNDED') ||
@@ -147,7 +156,8 @@ export type UniversalRouterServiceInput = {
   readonly storage: ExecutionStorage;
   /** Chain-bound read clients of the four EVM mainnets, keyed by CAIP-2 chain. */ readonly evmRpcs: Readonly<Record<string, Rpc>>;
   /** Solana mainnet-beta: reads, and `sendTransaction` only on the owner-signed submit path. */ readonly solanaRpc: SolanaRpc;
-  readonly providers: { readonly relay: UniversalProviderAdapter };
+  /** BUILD-FLOFI-MAYAN-INTEGRATION-001: `mayan` absent: Mayan routes are stated as not executable here (never quoted for execution). */
+  readonly providers: { readonly relay: UniversalProviderAdapter; readonly mayan?: MayanProviderAdapter };
   /**
    * BTC-NATIVE-001: read-only Bitcoin Mainnet indexers for deliveries to Bitcoin. Absent: a Bitcoin destination is refused at Review
    * (`UNIVERSAL_NETWORK_NOT_ENABLED`) and an existing Bitcoin run keeps waiting.
@@ -195,6 +205,8 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
   const now = input.now ?? (() => new Date());
   const executionEnabled = input.executionEnabled === true;
   const relay = input.providers.relay;
+  const mayanProvider = (): MayanProviderAdapter => input.providers.mayan ?? fail('UNIVERSAL_PROVIDER_NOT_CONFIGURED');
+  const isMayan = (route: UniversalRoute) => route.provider === 'mayan';
   // A public run proves Bitcoin blocks' work; synthetic (MOCKED) headers are accepted only on MOCKED runs.
   if (input.bitcoin && (input.bitcoin.proofOfWork !== D.bitcoin.proofOfWork || provenance !== 'MOCKED' && input.bitcoin.proofOfWork !== 'MAINNET')) fail('UNIVERSAL_DEPLOYMENT_PINS_MOCKED_ONLY');
   // Never a shallower finality than the deployment's (six confirmations).
@@ -301,12 +313,20 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
   }
 
   // --- quotes and selection -------------------------------------------------------------------------------------------
-  async function selectRoute(fields: UniversalBridgeFields, request: UniversalQuoteRequest): Promise<{ route: UniversalRoute; considered: ProviderConsideration[] }> {
+  /**
+   * BUILD-FLOFI-MAYAN-INTEGRATION-001: executable providers are asked together (one provider's outage or timeout never blocks another's answer)
+   * and judged in the owner's preference order. `ranked`: every executable route, the selected one first, then the rest in selection order —
+   * the only candidates a Review may fall back to before anything is authorized (never after).
+   */
+  async function selectRoute(fields: UniversalBridgeFields, request: UniversalQuoteRequest): Promise<{ route: UniversalRoute; considered: ProviderConsideration[]; ranked: UniversalRoute[] }> {
     const considered: ProviderConsideration[] = [], routes: UniversalRoute[] = [];
-    for (const id of fields.providers) {
-      if (id !== 'relay') { considered.push({ provider: id, outcome: 'NOT_EXECUTABLE', code: UNIVERSAL_NOT_EXECUTABLE[id], expectedOutput: null, minimumOutput: null, routeCommitment: null }); continue; }
+    const mayan = input.providers.mayan;
+    const asked = fields.providers.map(id => id === 'relay' ? started(relay.quote(request)) : id === 'mayan' && mayan?.executes(request) ? started(mayan.quote(request)) : null);
+    for (const [index, id] of fields.providers.entries()) {
+      const quote = asked[index];
+      if (id !== 'relay' && !quote) { considered.push({ provider: id, outcome: 'NOT_EXECUTABLE', code: UNIVERSAL_NOT_EXECUTABLE[id], expectedOutput: null, minimumOutput: null, routeCommitment: null }); continue; }
       try {
-        const route = await relay.quote(request);
+        const route = await quote!();
         routes.push(route);
         considered.push({ provider: id, outcome: 'AVAILABLE', code: null, expectedOutput: route.expectedOutput, minimumOutput: route.minimumOutput, routeCommitment: universalRouteCommitment(route) });
       } catch (cause) {
@@ -319,10 +339,12 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       throw Object.assign(new Error(reason?.code ?? 'UNIVERSAL_NO_EXECUTABLE_ROUTE'), { provider: reason?.provider });
     }
     // BEST_MINIMUM_OUTPUT: the highest guaranteed minimum; ties keep preference order. PREFERENCE_ORDER: the first executable provider.
-    const route = fields.selection === 'BEST_MINIMUM_OUTPUT' ? routes.reduce((best, r) => BigInt(r.minimumOutput) > BigInt(best.minimumOutput) ? r : best) : routes[0]!;
-    const selected = considered.map(c => c.provider === route.provider && c.outcome === 'AVAILABLE' ? { ...c, outcome: 'SELECTED' as const } : c);
-    return { route, considered: selected };
+    const ranked = fields.selection === 'BEST_MINIMUM_OUTPUT' ? [...routes].sort((a, b) => BigInt(b.minimumOutput) > BigInt(a.minimumOutput) ? 1 : BigInt(b.minimumOutput) < BigInt(a.minimumOutput) ? -1 : 0) : routes;
+    const route = ranked[0]!;
+    return { route, considered: selectedIn(considered, route), ranked };
   }
+  const selectedIn = (considered: readonly ProviderConsideration[], route: UniversalRoute) =>
+    considered.map(c => c.provider === route.provider && c.outcome === 'AVAILABLE' ? { ...c, outcome: 'SELECTED' as const } : c);
   const quoteRequest = (f: ReturnType<typeof intentOf>, input: TokenFacts, output: TokenFacts, owner: string, recipient: string): UniversalQuoteRequest =>
     ({ source: f.source, destination: f.destination, inputToken: asToken(input), outputToken: asToken(output), amount: f.amount, owner, recipient, slippageBps: f.slippageBps,
       nowMs: now().getTime(), reviewTtlSeconds: D.reviewTtlSeconds, inputTokenProgram: programIdOf(input) });
@@ -426,8 +448,47 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     const inputFacts = await inputRead(), outputFacts = await outputRead(), destination = await destinationRead();
     judged = now();
     await verifySolanaCluster(input.solanaRpc, S.genesisHash).catch((cause: unknown) => fail(cause instanceof Error && cause.message === 'SOLANA_WRONG_CLUSTER' ? 'UNIVERSAL_WRONG_CHAIN' : 'UNIVERSAL_RPC_UNAVAILABLE'));
-    const program = await sol.assertSolanaRelayProgram(input.solanaRpc, S);
-    const { route, considered } = await routeRead();
+    // BUILD-FLOFI-MAYAN-INTEGRATION-001: Relay's program is admitted for Relay routes only (a Relay-only intent judges it before the route, as before).
+    const relayOnly = !f.providers.includes('mayan');
+    const relayProgram = started(sol.assertSolanaRelayProgram(input.solanaRpc, S));
+    if (relayOnly) await relayProgram();
+    const { considered, ranked } = await routeRead();
+    // Before authorization only: a route whose Review fails for a reason of its own (its contracts, its transaction, its simulation, its quote)
+    // gives way to the next executable route, and the failure is stated in `considered`. A refusal about the owner, the wallet, the balances or
+    // the chain is never retried with another provider; nothing is ever substituted after the owner authorized a Review.
+    let notes = considered.map(c => c.outcome === 'SELECTED' ? { ...c, outcome: 'AVAILABLE' as const } : c);
+    for (const [index, route] of ranked.entries()) {
+      try { return await (isMayan(route) ? reviewMayan(route, selectedIn(notes, route)) : reviewRelaySolana(route, selectedIn(notes, route))); }
+      catch (cause) {
+        const code = cause instanceof Error && CODE.test(cause.message) ? cause.message : '';
+        if (index === ranked.length - 1 || !ROUTE_OWN_FAILURE.test(code)) throw cause;
+        notes = notes.map(c => c.provider === route.provider && c.outcome === 'AVAILABLE' ? { ...c, outcome: 'REFUSED' as const, code } : c);
+      }
+    }
+    return fail('UNIVERSAL_NO_EXECUTABLE_ROUTE');
+    async function reviewMayan(route: UniversalRoute, considered: ProviderConsideration[]): Promise<UniversalReview> {
+      const base = bind(evmOf(route.destinationChain).rpc);
+      await assertMayanAdmission(input.solanaRpc, base);
+      const built = await buildMayanSolanaSource(input.solanaRpc, route, S.computeUnitPriceMicroLamports).catch((cause: unknown) => {
+        const code = cause instanceof Error ? cause.message : '';
+        const noSol = code === 'UNIVERSAL_INSUFFICIENT_SOL_FOR_FEES'
+          || code === 'UNIVERSAL_OWNER_NOT_WALLET' && ((cause as Error).cause as { ownerAccount?: unknown } | undefined)?.ownerAccount === 'ABSENT';
+        if (input.koraEnabled && noSol) fail('KORA_OPERATION_UNSUPPORTED');
+        throw cause;
+      });
+      const source = built.source;
+      const expiresMs = Math.min(observed.getTime() + D.reviewTtlSeconds * 1000, Date.parse(route.quote.expiresAt));
+      if (expiresMs <= judged.getTime()) fail('UNIVERSAL_QUOTE_EXPIRED');
+      const expiresAt = new Date(expiresMs).toISOString(), commitment = universalRouteCommitment(route);
+      const artifacts = compileUniversalArtifacts({ workflow, nodeId: f.nodeId, route, routeCommitment: commitment, owner,
+        payload: { ecosystem: 'SOLANA', messageHash: source.messageHash, programId: source.program.id },
+        simulation: { position: { kind: 'SLOT', height: source.slot }, observedAt: observed.toISOString(), networkFeeUpperBound: built.networkFee }, expiresAt });
+      // Two signatures, one wallet prompt: the message account signed at Review; the owner signs once in the wallet.
+      return finishReview({ f, workflow, owner, recipient, kind, route, considered, inputFacts, outputFacts, destination, observed, expiresAt, source, artifacts,
+        networkFee: built.networkFee, signatures: 1 });
+    }
+    async function reviewRelaySolana(route: UniversalRoute, considered: ProviderConsideration[]): Promise<UniversalReview> {
+    const program = await relayProgram();
     if (route.source.ecosystem !== 'SOLANA' || route.source.instruction.programId !== S.relayProgram) fail('UNIVERSAL_UNEXPECTED_CONTRACT');
     const deposit = await sol.simulateSolanaDeposit(input.solanaRpc, S, route, programIdOf(inputFacts)).catch((cause: unknown) => {
       // ADR-0010 §4: the owner's SOL cannot pay the deposit's fee (too little SOL, or no account at all: a wallet that never held SOL); where Kora
@@ -454,6 +515,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
         ownerDebit: deposit.ownerDebit, notSimulated: ['DESTINATION_DELIVERY', 'SOLVER_BEHAVIOUR', 'REFUND'] } };
     return finishReview({ f, workflow, owner, recipient, kind, route, considered, inputFacts, outputFacts, destination, observed, expiresAt, source, artifacts,
       networkFee, signatures: 1 });
+    }
   }
   function finishReview(x: { f: ReturnType<typeof intentOf>; workflow: SemanticWorkflow; owner: string; recipient: string; kind: UniversalReview['recipientKind'];
     route: UniversalRoute; considered: ProviderConsideration[]; inputFacts: TokenFacts; outputFacts: TokenFacts; destination: Awaited<ReturnType<typeof destinationObservation>>;
@@ -602,7 +664,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
   /** The same provider's fresh quote of the saved intent: a read, asked once per revalidation. */
   const requoteOf = (record: UniversalRecord, f: ReturnType<typeof intentOf>): Promise<UniversalRoute> => {
     const review = record.review, route = review.route;
-    return relay.quote({ source: f.source, destination: f.destination, inputToken: { ...route.inputToken }, outputToken: { ...route.outputToken }, amount: route.inputAmount,
+    return (isMayan(route) ? mayanProvider() : relay).quote({ source: f.source, destination: f.destination, inputToken: { ...route.inputToken }, outputToken: { ...route.outputToken }, amount: route.inputAmount,
       owner: route.depositor, recipient: route.recipient, slippageBps: route.slippageBps, nowMs: now().getTime(), reviewTtlSeconds: D.reviewTtlSeconds,
       inputTokenProgram: programIdOf(review.tokens.input) });
   };
@@ -632,7 +694,9 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       return invalidate('ROUTE_CHANGED', ['PROTOCOL_CHANGED']);
     }
     if (now().getTime() >= Date.parse(review.expiresAt)) return invalidate('UNIVERSAL_REVIEW_EXPIRED');
-    const changes = compareUniversalRoutes(route, fresh, 'REQUOTE');
+    const changes = [...compareUniversalRoutes(route, fresh, 'REQUOTE')];
+    // BUILD-FLOFI-MAYAN-INTEGRATION-001: the redeem fee is signed into the Mayan message; a higher current fee may leave it unredeemed.
+    if (isMayan(route) && !changes.length && (!isMayan(fresh) || mayanRouteTerms(fresh).redeemFee > mayanRouteTerms(route).redeemFee)) changes.push('FEES_OUT_OF_BOUNDS');
     if (changes.length) await invalidate('ROUTE_CHANGED', changes);
   }
   /** The order's own on-chain identity: a Depository deposit event carrying the order id, found even when the hash was lost (a relayed submission). */
@@ -791,7 +855,12 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     await revalidateRoute(record, invalidate);
     const height = await blockHeight('confirmed');
     if (height >= src.lastValidBlockHeight) return invalidate('UNIVERSAL_REVIEW_EXPIRED');
-    try { await sol.assertSolanaRelayProgram(input.solanaRpc, D.solana); } catch { return invalidate('UNIVERSAL_STATE_CHANGED_REVIEW_REQUIRED'); }
+    if (isMayan(review.route)) {
+      // BUILD-FLOFI-MAYAN-INTEGRATION-001: the official deployments again, and the exact two-signature bytes the wallet will receive.
+      try { await assertMayanAdmission(input.solanaRpc, evmOf(review.route.destinationChain).rpc); }
+      catch (cause) { if (cause instanceof Error && cause.message === 'UNIVERSAL_UNEXPECTED_CONTRACT') return invalidate('UNIVERSAL_STATE_CHANGED_REVIEW_REQUIRED'); throw cause; }
+      try { assertMayanHandoff(review); } catch { return invalidate('UNIVERSAL_STATE_CHANGED_REVIEW_REQUIRED'); }
+    } else try { await sol.assertSolanaRelayProgram(input.solanaRpc, D.solana); } catch { return invalidate('UNIVERSAL_STATE_CHANGED_REVIEW_REQUIRED'); }
     if (now().getTime() >= Date.parse(review.expiresAt)) return invalidate('UNIVERSAL_REVIEW_EXPIRED');
     await claimSolana('message', src.messageHash, record.id);
     const attempt: UniversalSolanaAttempt = { ecosystem: 'SOLANA', attemptId: `${record.id}.deposit.${record.attempts.length + 1}`, step: 'DEPOSIT', state: 'PREPARED',
@@ -814,7 +883,10 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     const pending = attempt.state === 'PENDING' ? attempt : { ...attempt, state: 'PENDING' as const };
     if (status && status.confirmationStatus !== 'finalized') return save(replaceAttempt({ ...record, error: 'UNIVERSAL_AWAITING_SOURCE_FINALITY' }, pending));
     let landed: Awaited<ReturnType<typeof sol.verifySolanaDeposit>>;
-    try { landed = await sol.verifySolanaDeposit(input.solanaRpc, record.review.route, attempt.transactionHash, attempt.transaction, programIdOf(record.review.tokens.input)); }
+    try {
+      landed = isMayan(record.review.route) ? await mayanSourceLanded(input.solanaRpc, record.review, attempt.transactionHash, attempt.transaction)
+        : await sol.verifySolanaDeposit(input.solanaRpc, record.review.route, attempt.transactionHash, attempt.transaction, programIdOf(record.review.tokens.input));
+    }
     catch (cause) {
       const code = cause instanceof Error && /^UNIVERSAL_[A-Z0-9_]+$/.test(cause.message) ? cause.message : null;
       if (!code) throw cause;
@@ -840,7 +912,8 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
 
   // --- settlement -------------------------------------------------------------------------------------------------------
   async function hint(record: UniversalRecord): Promise<ProviderStatusHint | null> {
-    try { return await relay.status(record.review.route); } catch { return null; } // a provider outage never blocks chain observation
+    try { return isMayan(record.review.route) ? await mayanProvider().status(record.source!.transactionHash) : await relay.status(record.review.route); }
+    catch { return null; } // a provider outage never blocks chain observation
   }
   const sameHint = (a: ProviderStatusHint | null, b: ProviderStatusHint | null) => canonical(a && { ...a, rawHash: null }) === canonical(b && { ...b, rawHash: null });
   type Credit = { ok: true; delivery: Omit<DestinationDelivery, 'discoveredBy' | 'final'>; final: boolean } | { ok: false; reason: string };
@@ -997,6 +1070,11 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     if (finality === 'REORGANIZED') return save(divergent(record, 'UNIVERSAL_SOURCE_REORGANIZED'));
     if (finality && !record.source!.final) record = { ...record, source: { ...record.source!, final: true } };
     if (record.phase === 'SOURCE_CONFIRMED' && record.source!.final) record = transition(record, 'IN_FLIGHT');
+    if (!record.destination && isMayan(record.review.route)) {
+      const waiting = await observeMayanDelivery(record);
+      if (waiting) return waiting;
+      record = await load(record.id);
+    }
     if (!record.destination) {
       const fresh = await hint(record);
       const h = retainSettlementHint(record.lastHint, fresh);
@@ -1080,6 +1158,40 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     }
     return save({ ...record, error: record.destination ? 'UNIVERSAL_AWAITING_FINALITY' : record.error });
   }
+  /**
+   * BUILD-FLOFI-MAYAN-INTEGRATION-001: a Mayan run settles only on the proven Base redemption of its own CCTP message (`findMayanDelivery`).
+   * Mayan's status is a hint and nothing else: a reported completion is not a delivery, and a reported failure or refund is not a refund (the
+   * direct mode has none) — past the attention window the run needs attention and keeps verifying a late redemption; it is never resubmitted.
+   * Returns the saved record while waiting or diverged; null once the delivery is saved.
+   */
+  async function observeMayanDelivery(record0: UniversalRecord): Promise<UniversalRecord | null> {
+    let record = record0;
+    const fresh = await hint(record), h = retainSettlementHint(record.lastHint, fresh);
+    if (h && !sameHint(h, record.lastHint)) record = await save({ ...record, lastHint: h });
+    const late = now().getTime() - Date.parse(record.source!.confirmedAt) > D.deliveryAttentionSeconds * 1000;
+    const deposit = record.attempts.find(a => a.ecosystem === 'SOLANA' && a.step === 'DEPOSIT' && a.state === 'CONFIRMED') as UniversalSolanaAttempt | undefined;
+    if (!deposit?.transaction || deposit.transactionHash !== record.source!.transactionHash) return save(divergent(record, 'UNIVERSAL_TRANSACTION_MISMATCH'));
+    const provider = mayanProvider(), route = record.review.route;
+    const claimDelivery = async (nonce: string, hash: string) => {
+      try {
+        // The CCTP message (its nonce) and the Base redemption each belong to exactly one run: no duplicate settlement, no unrelated reconciliation.
+        await solanaTransactionClaim(input.storage, `mayan-nonce-${nonce.replace(/^0x/, '')}.xuni-settlement`, record.id, 'UNIVERSAL_SETTLEMENT_CLAIMED_BY_ANOTHER_RUN');
+        await claimSettlementTx('delivery', hash, record.id);
+        return true;
+      } catch (cause) { if (cause instanceof Error && cause.message === 'UNIVERSAL_SETTLEMENT_CLAIMED_BY_ANOTHER_RUN') return false; throw cause; }
+    };
+    const found = await findMayanDelivery({ solana: input.solanaRpc, base: evmOf(route.destinationChain).rpc, circle: provider.circle, iris: provider.circleIris },
+      record.review, record.source!.transactionHash, deposit.transaction, h, claimDelivery);
+    if ('divergent' in found) return save(divergent(record, found.divergent));
+    if ('delivery' in found) {
+      await save({ ...transition(record, 'DESTINATION_OBSERVED'), destination: found.delivery, received: found.delivery.amount, error: null });
+      return null;
+    }
+    const attention = late || h?.status === 'FAILED' || h?.status === 'REFUNDED';
+    if (attention && record.phase !== 'RECOVERY_REQUIRED') return save({ ...transition(record, 'RECOVERY_REQUIRED'), error: late ? 'UNIVERSAL_DELIVERY_DELAYED'
+      : 'UNIVERSAL_PROVIDER_REPORTED_FAILURE_NO_AUTOMATIC_REFUND' });
+    return save({ ...record, error: record.phase === 'RECOVERY_REQUIRED' ? record.error : found.waiting });
+  }
   function buildEvidence(record: UniversalRecord, feeObligation: NonNullable<UniversalRecord['feeObligation']>): UniversalEvidence {
     const source = record.source!, destination = record.destination!, route = record.review.route, a = record.review.artifacts;
     const evidenceClass = universalEvidenceClass(provenance), network = universalNetworkOfChain(route.sourceChain)!;
@@ -1104,6 +1216,8 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
         residualAssets: [], ownership: [{ chainId: route.sourceChain, address: record.owner }, { chainId: route.destinationChain, address: route.recipient }],
         limitations: [provenance === 'PUBLIC_MAINNET' ? 'PUBLIC_MAINNET_OWNER_EXECUTED' : 'MOCKED_CHAINS_ONLY',
           destination.orderBound ? 'DELIVERY_REFERENCES_ORDER_ON_CHAIN' : 'DELIVERY_REFERENCED_BY_PROVIDER_STATUS', 'SOURCE_AND_DESTINATION_FINAL',
+          // BUILD-FLOFI-MAYAN-INTEGRATION-001: the documented trust model — Circle associates the source transaction with its CCTP message.
+          ...route.provider === 'mayan' ? ['MAYAN_CIRCLE_SOURCE_ASSOCIATION_TRUSTED'] : [],
           'FLOFI_FEE_OBLIGATION_RECORDED_NOT_COLLECTED',
           ...record.attempts.some(x => x.step === 'UNWRAP' && x.note === 'UNIVERSAL_UNWRAP_NATIVE_CREDIT_NOT_ISOLATED') ? ['UNWRAP_NATIVE_CREDIT_NOT_ISOLATED'] : []] },
       evidence: [{ evidenceId: 'route-commitment', kind: 'EXTERNAL_REFERENCE', contentHash: record.review.routeCommitment },
@@ -1243,7 +1357,9 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       // blockhash bounds the time since. A signed deposit is never discarded for a re-quote: it stays valid until its last valid block height.
       let signed: SignedSolanaTransaction;
       try {
-        signed = verifySignedSolanaSwap({ message: src.message, owner: record.owner }, signedTransaction, 'UNIVERSAL');
+        // BUILD-FLOFI-MAYAN-INTEGRATION-001: a Mayan transaction carries the message account's Review signature beside the owner's; only those exact bytes.
+        signed = isMayan(record.review.route) ? mayanSignedTransaction(record.review, signedTransaction)
+          : verifySignedSolanaSwap({ message: src.message, owner: record.owner }, signedTransaction, 'UNIVERSAL');
         if (now().getTime() >= Date.parse(record.review.expiresAt) || await blockHeight('confirmed') >= src.lastValidBlockHeight) fail('UNIVERSAL_QUOTE_STALE');
         await claimSolana('signature', signed.signature, id);
       } catch (cause) {

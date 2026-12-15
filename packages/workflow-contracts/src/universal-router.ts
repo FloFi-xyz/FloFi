@@ -161,8 +161,13 @@ export type UniversalRouteSource =
       readonly unwrap?: { readonly token: string; readonly amount: string } }
   | { readonly ecosystem: 'SOLANA'; readonly chainId: string;
       readonly instruction: { readonly programId: string; readonly accounts: readonly UniversalSolanaAccount[]; readonly data: string } };
-/** The provider order the source deposit commits to (Relay protocol v2: `orderId` = EIP-712 hashStruct of `orderData`). */
-export type UniversalRouteOrder = { readonly kind: 'RELAY_V2'; readonly orderId: string; readonly orderData: Readonly<Record<string, unknown>>;
+/**
+ * The provider order the source deposit commits to. Relay protocol v2: `orderId` = EIP-712 hashStruct of `orderData`.
+ * BUILD-FLOFI-MAYAN-INTEGRATION-001 `MAYAN_FAST_MCTP_V1`: Mayan's direct FAST_MCTP bridge (Circle CCTP V2). `orderId` is the bridge ledger
+ * account (32 bytes, derived from the owner and a 16-bit seed), `solver` the Mayan FastMCTP contract that redeems on the destination,
+ * `depository` the Mayan Solana program. This mode has no refund path, so it carries no refund targets.
+ */
+export type UniversalRouteOrder = { readonly kind: 'RELAY_V2' | 'MAYAN_FAST_MCTP_V1'; readonly orderId: string; readonly orderData: Readonly<Record<string, unknown>>;
   readonly solver: string; readonly deadline: number; readonly depository: string;
   readonly refunds: readonly { readonly chainId: string; readonly recipient: string; readonly currency: string }[] };
 export type UniversalRoute = {
@@ -296,10 +301,14 @@ export function canonicalizeUniversalRoute(route: UniversalRoute): UniversalRout
     sourceTx = { ecosystem: 'SOLANA', chainId: source.chain, instruction: { programId, accounts, data: ix.data } };
   }
   const o = route.order;
-  if (!o || o.kind !== 'RELAY_V2' || !HASH.test(o.orderId) || !o.orderData || typeof o.orderData !== 'object' || Array.isArray(o.orderData) ||
+  // A Mayan direct FAST_MCTP order is Solana-sourced, owner-refunded only by not executing, and has no refund targets.
+  const mayan = o?.kind === 'MAYAN_FAST_MCTP_V1';
+  if (!o || (o.kind !== 'RELAY_V2' && !mayan) || !HASH.test(o.orderId) || !o.orderData || typeof o.orderData !== 'object' || Array.isArray(o.orderData) ||
       typeof o.solver !== 'string' || !/^0x[0-9a-f]{40}$/.test(o.solver) || !Number.isSafeInteger(o.deadline) || o.deadline <= 0 || typeof o.depository !== 'string' ||
-      !Array.isArray(o.refunds) || o.refunds.length < 1 || o.refunds.length > 4) fail('UNIVERSAL_ROUTE_ORDER_INVALID');
-  const order: UniversalRouteOrder = { kind: 'RELAY_V2', orderId: o.orderId, orderData: JSON.parse(canonicalJson(o.orderData)) as Record<string, unknown>, solver: o.solver,
+      !Array.isArray(o.refunds) || (mayan ? o.refunds.length !== 0 || route.provider !== 'mayan' || sourceTx.ecosystem !== 'SOLANA'
+        : o.refunds.length < 1 || o.refunds.length > 4)) fail('UNIVERSAL_ROUTE_ORDER_INVALID');
+  if (route.provider === 'mayan' && !mayan) fail('UNIVERSAL_ROUTE_ORDER_INVALID');
+  const order: UniversalRouteOrder = { kind: o.kind, orderId: o.orderId, orderData: JSON.parse(canonicalJson(o.orderData)) as Record<string, unknown>, solver: o.solver,
     deadline: o.deadline, depository: o.depository, refunds: o.refunds.map(r => {
       if (!r || typeof r.chainId !== 'string' || typeof r.recipient !== 'string' || typeof r.currency !== 'string') fail('UNIVERSAL_ROUTE_ORDER_INVALID');
       return { chainId: r.chainId, recipient: r.recipient, currency: r.currency };

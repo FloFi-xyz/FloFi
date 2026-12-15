@@ -47,7 +47,9 @@ export type UniversalRouterDeployment = {
   /** BTC-NATIVE-001: the destination-only Bitcoin Mainnet profile. */ readonly bitcoin: UniversalBitcoinDeployment;
   readonly providers: { readonly relay: { readonly api: string; readonly docs: string }; readonly lifi: { readonly api: string; readonly integrator: string };
     /** Mayan's quote API refuses requests without the SDK version it serves (`SDK_VERSION_TOO_OLD`); the value its official SDK sends. */
-    readonly mayan: { readonly api: string; readonly sdkVersion: string }; readonly across: { readonly api: string } };
+    readonly mayan: { readonly api: string; readonly sdkVersion: string;
+      /** BUILD-FLOFI-MAYAN-INTEGRATION-001: Mayan's official swap status API and Circle's CCTP V2 message and attestation API (Iris). */
+      readonly explorer: string; readonly circleIris: string }; readonly across: { readonly api: string } };
   /** A Review authorizes wallet requests for at most this long (provider quotes move with prices and gas). */ readonly reviewTtlSeconds: number;
   readonly defaultSlippageBps: number; readonly maximumSlippageBps: number;
   /** No delivery after this long past the source confirmation: the run needs attention (it keeps observing; refunds are verified). */
@@ -135,7 +137,9 @@ export const UNIVERSAL_ROUTER_DEPLOYMENT: UniversalRouterDeployment = Object.fre
   providers: Object.freeze({
     relay: Object.freeze({ api: 'https://api.relay.link', docs: 'https://docs.relay.link/references/api/api_core_concepts/input-validation' }),
     lifi: Object.freeze({ api: 'https://li.quest/v1', integrator: 'flofi' }),
-    mayan: Object.freeze({ api: 'https://price-api.mayan.finance/v3', sdkVersion: '15_3_0' }), // @mayanfinance/swap-sdk 15.3.0, read 2026-10-25
+    // @mayanfinance/swap-sdk 16.2.0 (mayan-finance/swap-sdk `getSdkVersion`), read 2026-12-15; Circle Iris V2 per developers.circle.com/cctp.
+    mayan: Object.freeze({ api: 'https://price-api.mayan.finance/v3', sdkVersion: '16_2_0', explorer: 'https://explorer-api.mayan.finance/v3',
+      circleIris: 'https://iris-api.circle.com' }),
     across: Object.freeze({ api: 'https://app.across.to/api' }),
   }),
   reviewTtlSeconds: 120, defaultSlippageBps: 50, maximumSlippageBps: UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS, deliveryAttentionSeconds: 3_600,
