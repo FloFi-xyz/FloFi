@@ -138,7 +138,7 @@ async function discoverLifi(http: UniversalHttp, api: string, r: DiscoveryReques
 }
 
 // --- Mayan -------------------------------------------------------------------------------------------------------------
-async function discoverMayan(http: UniversalHttp, api: string, r: DiscoveryRequest, sdkVersion: string, o: UniversalHttpOptions): Promise<DiscoveryCandidate[]> {
+async function discoverMayan(http: UniversalHttp, api: string, r: UniversalQuoteRequest, sdkVersion: string, o: UniversalHttpOptions): Promise<DiscoveryCandidate[]> {
   const S = r.source, D = r.destination;
   if (!S.providers.mayan || !D.providers.mayan) return [candidate('mayan', 'mayan', 'NO_ROUTE', { reason: 'MAYAN_NETWORK_UNSUPPORTED' })];
   // Mayan encodes every native coin (SOL included) as the zero address.
@@ -169,7 +169,7 @@ async function discoverMayan(http: UniversalHttp, api: string, r: DiscoveryReque
         if (terms.minimum >= mayanSlippageBound(terms.expected, r.slippageBps, terms.order !== null, r.outputToken.decimals))
           return candidate('mayan', terms.order ? 'mayan-fast_mctp-auction' : 'mayan-fast_mctp', 'EXECUTABLE', { executableBy: 'UNIVERSAL_ROUTER', expectedOutput: terms.expected.toString(),
             minimumOutput: terms.minimum.toString(), estimatedDurationSeconds: seconds(q.etaSeconds),
-            expiresAt: new Date(Date.now() + UNIVERSAL_ROUTER_DEPLOYMENT.reviewTtlSeconds * 1000).toISOString(),
+            expiresAt: new Date(Math.min(r.nowMs + r.reviewTtlSeconds * 1000, terms.order ? Number(terms.order.deadline) * 1000 : Infinity)).toISOString(),
             fees: [...terms.redeemFee > 0n ? [{ label: 'Mayan redeem relayer fee', amount: terms.redeemFee.toString(), symbol: 'USDC', decimals: 6, included: true, chainId: D.chain }] : [],
               ...terms.circleMaxFee > 0n ? [{ label: 'Circle fast transfer fee (at most)', amount: terms.circleMaxFee.toString(), symbol: 'USDC', decimals: 6, included: true,
                 chainId: D.chain }] : [],
@@ -262,7 +262,7 @@ export function createUniversalDiscovery(config: { readonly http: UniversalHttp;
       settleOnAbort = () => settle();
       const deadline = setTimeout(() => settle(), window.deadlineMs);
       const ask = (p: UniversalRoutingProvider): Promise<DiscoveryCandidate[]> => p === 'relay' ? discoverRelay(config.http, apis.relay, relayRequest, relayHeaders, o, r.recommendSlippage === true).then(c => [c])
-        : p === 'lifi' ? discoverLifi(config.http, apis.lifi, r, owner, recipient, lifiHeaders, o) : p === 'mayan' ? discoverMayan(config.http, apis.mayan, r, P.mayan.sdkVersion, o)
+        : p === 'lifi' ? discoverLifi(config.http, apis.lifi, r, owner, recipient, lifiHeaders, o) : p === 'mayan' ? discoverMayan(config.http, apis.mayan, relayRequest, P.mayan.sdkVersion, o)
           : discoverAcross(config.http, apis.across, r, owner, recipient, o).then(c => [c]);
       let open = true;
       const tasks = providers.map(p => ask(p).catch(cause => [failed(p, p, cause)]).then(found => {

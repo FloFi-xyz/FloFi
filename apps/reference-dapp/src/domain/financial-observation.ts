@@ -1,4 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { universalNetworkOfChain, type UniversalRoute } from '@defi-workflow-engine/workflow-contracts';
+
+export function universalRefundAsset(route: UniversalRoute, refund: { chainId: string; token: string }) {
+  if (route.provider === 'mayan') return { decimals: 6, symbol: 'USDC' };
+  return refund.token === 'native' ? universalNetworkOfChain(refund.chainId)?.native
+    : refund.chainId === route.sourceChain ? route.inputToken : route.outputToken;
+}
+
+export function mayanAuctionLines(route: UniversalRoute) {
+  if (route.provider !== 'mayan' || route.order?.orderData?.mode !== 'FAST_MCTP_ORDER') return [];
+  const order = route.order.orderData.order as { refundFee: string; deadline: string };
+  const fee = BigInt(order.refundFee);
+  const fraction = String(fee % 1000000n).padStart(6, '0').replace(/0+$/, '');
+  return [
+    { label: 'Auction deadline', value: new Date(Number(order.deadline) * 1000).toISOString() },
+    { label: 'If unfilled, USDC refund to', value: route.order.refunds[0]!.recipient },
+    { label: 'Refund network', value: universalNetworkOfChain(route.destinationChain)?.name ?? route.destinationChain },
+    { label: 'Refund fee', value: String(fee / 1000000n) + (fraction ? '.' + fraction : '') + ' USDC' },
+  ];
+}
+
 /** Durable observation facts, separate from authorization and from a final evidence bundle. */
 export type FinancialObservation = {
   checkedAt: string;

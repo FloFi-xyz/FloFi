@@ -9247,6 +9247,7 @@
         "apps/reference-dapp/src/server/universal-router/mayan-evm.ts",
         "apps/reference-dapp/src/server/universal-router/mayan-solana-destination.ts",
         "apps/reference-dapp/src/server/testdata/universal/mayan-evm-base-sol-evidence.json",
+        "apps/reference-dapp/src/server/testdata/universal/mayan-solana-orders.json",
         "apps/reference-dapp/src/server/testdata/universal/mayan-evm-eth-base-order-evidence.json",
         "apps/reference-dapp/src/server/testdata/universal/mayan-mode-matrix-2026-12-15.json",
         "apps/reference-dapp/src/server/testdata/universal/mayan-evm-eth-base-evidence.json",

@@ -55,3 +55,15 @@ it('binds only the certified safe fill of the reviewed token and recipient', () 
     expect(amountsFromOwnerRecord({ ...run, destination: { ...destination, ...patch } }).received).toEqual([]);
   expect(amountsFromOwnerRecord({ ...run, verdict: 'REFUNDED' }).received).toEqual([]);
 });
+
+it('requires a final Mayan proof for SPL and native delivery before funding another step', () => {
+  for (const [chainId, recipient, token] of [[SOLANA, record().review.recipient, USDC_SOL], [SOLANA, record().review.recipient, 'native'],
+    [BASE, '0x1111111111111111111111111111111111111111', 'native']] as const) {
+    const review = { recipient, route: { provider: 'mayan', destinationChain: chainId, outputToken: { chainId, kind: token === 'native' ? 'NATIVE' : 'TOKEN',
+      address: token === 'native' ? null : token } } };
+    const destination = { orderProof: 'MAYAN_CCTP_V2_V1', final: true, orderBound: true, amount: '24848243', recipient, chainId, token };
+    expect(amountsFromOwnerRecord(record({ review, destination })).received).toHaveLength(1);
+    for (const patch of [{ orderProof: undefined }, { final: false }, { amount: '1' }, { token: 'wrong' }, { recipient: 'wrong' }])
+      expect(amountsFromOwnerRecord(record({ review, destination: { ...destination, ...patch } })).received).toEqual([]);
+  }
+});

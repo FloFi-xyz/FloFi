@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFileExecutionStorage } from '@defi-workflow-engine/reference-executor';
 import { createUniversalBridgeNode, UNIVERSAL_NETWORKS, type SemanticWorkflow, type UniversalBridgeFields } from '@defi-workflow-engine/workflow-contracts';
+import { MAYAN_SOURCE_USDC } from './mayan-cctp.ts';
 import { createRelayProvider } from './relay-provider.ts';
 import { createMayanProvider } from './mayan-provider.ts';
 import type * as MayanEvm from './mayan-evm.ts';
@@ -45,7 +46,7 @@ async function setup(options: { relayFeeUnits?: bigint; mayan?: (url: string) =>
   const D = mockedUniversalDeployment();
   const evm: Record<string, EvmMock> = Object.fromEntries(Object.keys(D.evm).map(chain => [chain, createEvmMockChain(D.evm[chain]!, { now: () => clock,
     tokens: Object.fromEntries(Object.entries(USDC).filter(([k]) => UNIVERSAL_NETWORKS[k as keyof typeof USDC].chain === chain).map(([, a]) => [a, 6])) })]));
-  const solana = createSolanaMock(D.solana, { mints: {} });
+  const solana = createSolanaMock(D.solana, { mints: { [MAYAN_SOURCE_USDC]: 6 } });
   const relayMock = createRelayMock({ now: () => clock, decimals: () => 6, symbol: () => 'USDC', ...options.relayFeeUnits !== undefined ? { feeUnits: options.relayFeeUnits } : {} });
   const mayanCalls: string[] = [];
   const mayanHttp = { get: async (url: string) => {
@@ -107,6 +108,26 @@ describe('BUILD-FLOFI-MULTICHAIN-COVERAGE-001: Mayan EVM-source FAST_MCTP in the
       expect(src.depositoryCodeSha256).toBe('fd1e4d3166b3aeabd0a40a4d6bf47f94a7a9300d94ca6efb74b1790a76418597');
       expect(won.mayanCalls.some(u => u.includes('fromChain=' + (source === 'base' ? 'base' : 'arbitrum')))).toBe(true);
     });
+
+  it.each(['base', 'arbitrum-one', 'ethereum'] as const)('%s → Solana persists and reloads a finalized Mayan slot proof', async source => {
+    const recipient = 'D8cJRpXaCWVK8c3doDq7Ymoz2XE4WyhFhbgNytWwqptA';
+    const signature = '3'.repeat(88);
+    const q = quote('base-arbitrum').quotes[0];
+    const c = await setup({ mayan: url => url.includes('/swap/trx/') ? { clientStatus: 'COMPLETED', redeemTxHash: signature } : {
+      quotes: [{ ...q, fromChain: UNIVERSAL_NETWORKS[source].providers.mayan, toChain: 'solana', fastMctpInputContract: USDC[source],
+        fromToken: { ...q.fromToken, contract: USDC[source] }, toToken: { ...q.toToken, contract: MAYAN_SOURCE_USDC } }] } });
+    const w = bridge('base', 'arbitrum-one', { sourceChain: UNIVERSAL_NETWORKS[source].chain, destinationChain: UNIVERSAL_NETWORKS.solana.chain,
+      inputAsset: { kind: 'TOKEN', address: USDC[source], decimals: 6 }, outputAsset: { kind: 'TOKEN', address: MAYAN_SOURCE_USDC, decimals: 6 },
+      recipient, providers: ['mayan'] });
+    const sim = await c.service.simulate(w, OWNER), run = await c.service.review(sim.id, sim.review.commitment, w);
+    await execute(c, c.chain(source), run.id, w);
+    for (let i = 0; i < 3; i++) c.chain(source).mine();
+    proofs.delivery.mockResolvedValue({ nonce: '0x' + 'ab'.repeat(32), delivery: { chainId: UNIVERSAL_NETWORKS.solana.chain, transactionHash: signature,
+      position: { kind: 'SLOT', height: 123 }, blockHash: null, timestamp: Math.floor(T0 / 1000), recipient, token: MAYAN_SOURCE_USDC,
+      amount: run.review.route.minimumOutput, orderBound: true, orderProof: 'MAYAN_CCTP_V2_V1', discoveredBy: 'PROVIDER_HINT', contentHash: '0x' + '12'.repeat(32), final: true } });
+    await c.service.observe(run.id);
+    expect(await c.service.load(run.id)).toMatchObject({ phase: 'RECONCILED', received: run.review.route.minimumOutput, destination: { position: { kind: 'SLOT' } } });
+  });
 
   it('the owner approves the Forwarder and deposits exactly the reviewed bytes once; settlement needs the proven redemption, never Mayan\'s status', async () => {
     const c = await setup(), w = bridge('base', 'arbitrum-one', { providers: ['mayan'], selection: 'PREFERENCE_ORDER' });

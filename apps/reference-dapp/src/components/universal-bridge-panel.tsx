@@ -14,7 +14,7 @@ import type { DestinationInventory } from '../domain/destination-wallet';
 import { useOptionalBuild009Wallet } from '../state/build009-wallet-store';
 import { ROUTER_PHASES, UNIVERSAL_NETWORKS, UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS, type RouteChange, type RouterPhase, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { bridgeFailureMessage } from '../domain/bridge-failure';
-import { refundObservationMessage, relayRejectionMessage } from '../domain/financial-observation';
+import { mayanAuctionLines, universalRefundAsset, refundObservationMessage, relayRejectionMessage } from '../domain/financial-observation';
 import { bridgeEstimateRequest } from '../domain/bridge-estimate';
 import { universalDiscover } from '../app/universal-router-action';
 import { slippageRangeMessage } from '../domain/slippage-policy';
@@ -454,8 +454,7 @@ export function UniversalBridgePanel({ view, prepare }: { view: 'simulate' | 'ex
   const inp = route ? (u: string | null | undefined) => amountOf(u, route.inputToken.decimals, route.inputToken.symbol) : () => '--';
   const outp = route ? (u: string | null | undefined, rounding: DisplayRounding = 'nearest') => amountOf(u, route.outputToken.decimals, route.outputToken.symbol, rounding) : () => '--';
   const net = (chain: string | undefined) => Object.values(UNIVERSAL_NETWORKS).find(n => n.chain === chain)?.name ?? chain ?? '';
-  const refundAsset = record?.refund?.token === 'native' ? Object.values(UNIVERSAL_NETWORKS).find(n => n.chain === record.refund?.chainId)?.native
-    : record?.refund?.chainId === route?.sourceChain ? route?.inputToken : route?.outputToken;
+  const refundAsset = record?.refund && route ? universalRefundAsset(route, record.refund) : null;
   const src = r?.source, nativeFee = r ? amountOf(r.feePolicy.networkFeeUpperBound, r.feePolicy.networkFeeDecimals, r.feePolicy.networkFeeSymbol, 'up') : '--';
   const bitcoinRoute = route?.destinationChain === UNIVERSAL_NETWORKS.bitcoin.chain;
   const explorer = (chain: string, hash: string) => (Object.values(UNIVERSAL_NETWORKS).find(n => n.chain === chain)?.explorer ?? '') + 'tx/' + hash;
@@ -498,12 +497,15 @@ export function UniversalBridgePanel({ view, prepare }: { view: 'simulate' | 'ex
       <dt>{tr('Estimated duration')}</dt><dd>{tr('about')} {route.quote.estimatedDurationSeconds}s {tr('after the deposit confirms (provider estimate)')}
         {bitcoinRoute && <>{tr('; completion then waits for 6 Bitcoin network confirmations (usually about an hour).')}</>}</dd>
       <dt>{tr('Signatures')}</dt><dd>{r.authorizations.sourceSignatures} {tr(r.authorizations.sourceSignatures === 1 ? 'wallet signature on the source network' : 'wallet signatures on the source network (an exact approval, then the deposit)')}{tr('; nothing to sign on the destination network.')}</dd>
-      {src.ecosystem === 'EVM' && src.approvals.map((a, i) => <dd key={i}>{tr(a.required ? 'Approval: exactly the amount, never unlimited, to the Relay Depository' : 'Existing allowance is sufficient; no approval')}</dd>)}
+      {src.ecosystem === 'EVM' && src.approvals.map((a, i) => <dd key={i}>{tr(a.required ? route.provider === 'mayan' ? 'Approve the exact amount for the Mayan Forwarder' : 'Approval: exactly the amount, never unlimited, to the Relay Depository' : 'Existing allowance is sufficient; no approval')}</dd>)}
       <dt>{tr('Recipient')}</dt><dd><code>{r.recipient}</code> {tr('on')} {net(route.destinationChain)}{tr(recipientOrigin(r.recipientKind, r.recipient, recipientInventory))}{tr(r.recipientHasCode ? ' · this address is a contract' : '')}</dd>
       {route.destinationChain === UNIVERSAL_NETWORKS.bitcoin.chain && <><dt>{tr('Bitcoin delivery')}</dt>
         <dd>{tr('Native BTC on the Bitcoin network (never a token such as WBTC or cbBTC). Complete only after 6 Bitcoin confirmations of the payment to this address. A Bitcoin payment cannot be reversed: check the address.')}
           {' '}{tr('Relay checks whether it can fill the order after deposit and does not publish a separate fill minimum.')}</dd></>}
-      <dt>{tr('Refunds')}</dt><dd>{tr('If the order is not filled, the provider refunds to')} <code>{short(route.refundAddress)}</code> {tr('on')} {net(route.sourceChain)}.</dd>
+      {route.provider === 'mayan' ? route.order.refunds.length
+        ? mayanAuctionLines(route).map(line => <div key={line.label}><dt>{tr(line.label)}</dt><dd>{line.value}</dd></div>)
+        : <><dt>{tr('Refunds')}</dt><dd>{tr('Direct Mayan bridges have no refund after the burn.')}</dd></>
+        : <><dt>{tr('Refunds')}</dt><dd>{tr('If the order is not filled, the provider refunds to')} <code>{short(route.refundAddress)}</code> {tr('on')} {net(route.sourceChain)}.</dd></>}
       <dt>{tr('Simulation')}</dt><dd>{src.ecosystem === 'EVM' ? `eth_simulateV1 · block ${src.simulation.block}` : `simulateTransaction · slot ${src.simulation.slot}`} · {tr('debit')} {inp(src.simulation.ownerDebit)}{tr('. Not simulated: the destination delivery and refunds.')}</dd>
       <dt>{tr('Review valid')}</dt><dd>{fresh > 0 ? `${fresh}s` : tr('no longer — get a fresh route')}</dd>
       <dt>{tr('Strategy Manifest')}</dt><dd><code>{r.artifacts.hashes.manifest}</code></dd>

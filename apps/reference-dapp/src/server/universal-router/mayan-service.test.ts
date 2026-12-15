@@ -137,6 +137,32 @@ beforeEach(() => {
 });
 
 describe('BUILD-FLOFI-MAYAN-INTEGRATION-001 selection', () => {
+  it('preserves both modes from one quote and falls back by commitment before authorization', async () => {
+    const auction = { ...DIRECT.quotes[1], hasAuction: true, deadline64: String(T0 / 1000 + 300) };
+    const c = await setup({ mayan: () => ({ quotes: [auction, DIRECT.quotes[1]] }) });
+    const w = bridge({ providers: ['mayan'] });
+    const best = await c.service.simulate(w, c.wallet.publicKey);
+    expect(best.review.route.order.orderData.mode).toBe('FAST_MCTP_ORDER');
+    expect(best.review.route.order.deadline).toBe(Number(auction.deadline64));
+    expect(best.review.selection.considered.map(x => x.outcome)).toEqual(['SELECTED', 'AVAILABLE']);
+    proofs.admission.mockRejectedValueOnce(new Error('MAYAN_SIMULATION_FAILED'));
+    const fallback = await c.service.simulate(w, c.wallet.publicKey);
+    expect(fallback.review.route.order.orderData.mode).toBe('FAST_MCTP_BRIDGE');
+    expect(fallback.review.selection.considered.map(x => x.outcome)).toEqual(['REFUSED', 'SELECTED']);
+    expect(c.mayanCalls).toHaveLength(2);
+    const run = await c.service.review(fallback.id, fallback.review.commitment, w);
+    const begun = await c.service.begin(run.id, c.wallet.publicKey, w);
+    expect(begun.record.review.routeCommitment).toBe(fallback.review.routeCommitment);
+  });
+  it('requires fresh review when the signed auction refund fee would increase', async () => {
+    let refundRelayerFee64 = '6000';
+    const c = await setup({ mayan: () => ({ quotes: [{ ...DIRECT.quotes[1], hasAuction: true, deadline64: String(T0 / 1000 + 300), refundRelayerFee64 }] }) });
+    const w = bridge({ providers: ['mayan'] });
+    const sim = await c.service.simulate(w, c.wallet.publicKey), run = await c.service.review(sim.id, sim.review.commitment, w);
+    refundRelayerFee64 = '6001';
+    await expect(c.service.begin(run.id, c.wallet.publicKey, w)).rejects.toThrow('ROUTE_CHANGED');
+    expect((await c.service.load(run.id)).routeChanges).toContain('FEES_OUT_OF_BOUNDS');
+  });
   it('BEST compares minimum outputs: Mayan\'s provable floor wins over a lower Relay minimum and loses to a higher one; never a preference', async () => {
     const won = await setup();
     const a = await won.service.simulate(bridge(), won.wallet.publicKey);

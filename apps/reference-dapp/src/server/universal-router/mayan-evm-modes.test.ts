@@ -102,3 +102,27 @@ describe('order mode (P02): Ethereum ETH → Base ETH, native source swap and au
     expect(mayanSlippageBound(20_000_000n, 100, false, 6)).toBe(19_800_000n);
   });
 });
+
+describe('Solana FAST_MCTP orders with separate registration and settlement', () => {
+  const recorded = load('mayan-solana-orders.json');
+  for (const kind of ['delivery', 'refund'] as const) {
+    it('binds the ' + kind + ' to the attested registration, order account, vault and recipient', async () => {
+      const { registration, payment, message, attestation } = recorded[kind];
+      const signature = payment.transaction.signatures[0], registered = registration.transaction.signatures[0];
+      const rpc = async (method: string, params: readonly unknown[]) => method !== 'getTransaction' ? null :
+        params[0] === signature ? payment : params[0] === registered ? registration : null;
+      const terms = { message, attestation, minimum: 12_000_000n, order: { registration: registered, refundAmount: 197_918_956n },
+        recipient: kind === 'delivery' ? '4qSehdAdn7BB8wvKQEbw1HeKrMv1rxf2hnEE7h97mZRe' : 'H6c7TqAUbBKDAmf2EwBsxXYXZSQyqvrBfxy2Q41dd4vo',
+        mint: kind === 'delivery' ? null : '9PjVeywZNMR8prDYZy29eDxeQdEcsP52dwXyKi6LEZMc' };
+      expect(await verifyMayanSolanaRedemption(rpc, signature, terms)).toMatchObject(kind === 'delivery'
+        ? { kind: 'DELIVERED', amount: 12_781_162n } : { kind: 'REFUNDED', amount: 197_918_956n });
+      await expect(verifyMayanSolanaRedemption(rpc, signature, { ...terms, message: message + '00' })).rejects.toThrow('MAYAN_ATTESTATION_MISMATCH');
+      await expect(verifyMayanSolanaRedemption(rpc, signature, { ...terms, recipient: 'wrong' })).rejects.toThrow();
+      if (kind === 'refund') await expect(verifyMayanSolanaRedemption(rpc, signature, { ...terms, order: { ...terms.order, refundAmount: 1n } }))
+        .rejects.toThrow('MAYAN_REFUND_MISMATCH');
+      const changed = structuredClone(payment);
+      changed.transaction.message.instructions.at(-1).accounts[0] = terms.recipient;
+      await expect(verifyMayanSolanaRedemption(async (method, params) => params[0] === signature ? changed : rpc(method, params), signature, terms)).rejects.toThrow();
+    });
+  }
+});

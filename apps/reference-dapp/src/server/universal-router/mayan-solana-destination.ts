@@ -2,11 +2,11 @@
 /**
  * BUILD-FLOFI-MULTICHAIN-COVERAGE-001 (P01/P02): the Solana-side proof that a Mayan FAST_MCTP CCTP V2 message was redeemed to the run's recipient.
  *
- * Mayan's relayers redeem on Solana with version-1 transactions (`getTransaction` refuses them without `maxSupportedTransactionVersion: 1`).
+ * Mayan relayers use both v0 and v1 transactions (`getTransaction` refuses them without `maxSupportedTransactionVersion: 1`).
  * FloFi reads the finalized transaction in the RPC's parsed form — instructions, inner instructions, account balances — and never needs its wire
  * layout. A redemption is proven only when ALL hold:
  *  - finalized, without error, invoking the pinned Mayan FAST_MCTP program at top level;
- *  - Circle's MessageTransmitterV2 (pinned) ran exactly one `receive_message` inside it whose arguments are exactly this run's attested message and
+ *  - Circle's MessageTransmitterV2 (pinned) ran exactly one `receive_message` inside the redemption or order registration whose arguments are exactly this run's attested message and
  *    attestation (so Circle's used-nonce account for this message was consumed here, once);
  *  - the recipient's own balance of the expected asset (an SPL mint across every token account it owns, or native SOL lamports) rose by at least
  *    the reviewed minimum in this transaction.
@@ -42,13 +42,12 @@ export function circleReceiveMessageData(message: string, attestation: string): 
 
 export type MayanSolanaExpectation = { readonly message: string; readonly attestation: string; readonly recipient: string;
   /** The delivered asset: an SPL mint, or null for native SOL. */ readonly mint: string | null; readonly minimum: bigint;
-  /** An order may instead be refunded to the recipient in Solana USDC (FAST_MCTP payload 3): its USDC credit is then a refund. */ readonly refundable?: boolean };
+  readonly order?: { readonly registration: string; readonly refundAmount: bigint } };
 export type MayanSolanaRedemption = { readonly kind: 'DELIVERED' | 'REFUNDED'; readonly amount: bigint; readonly slot: number; readonly blockTime: number | null;
   readonly mint: string | null };
 
-/** `null`: not finalized (or not found) yet. Throws `MAYAN_SOLANA_REDEMPTION_INVALID` for a transaction that is not this message's redemption. */
-export async function verifyMayanSolanaRedemption(rpc: SolanaRpc, signature: string, expect: MayanSolanaExpectation): Promise<MayanSolanaRedemption | null> {
-  requireProof(SIGNATURE.test(signature) && expect.minimum > 0n);
+async function finalized(rpc: SolanaRpc, signature: string) {
+  requireProof(SIGNATURE.test(signature));
   const raw = await rpc('getTransaction', [signature, { encoding: 'jsonParsed', commitment: 'finalized', maxSupportedTransactionVersion: 1 }]);
   if (raw === null) return null;
   requireProof(isObject(raw) && isObject(raw.meta) && isObject(raw.transaction) && Number.isSafeInteger(raw.slot));
@@ -57,33 +56,55 @@ export async function verifyMayanSolanaRedemption(rpc: SolanaRpc, signature: str
   const keys = Array.isArray(message.accountKeys) ? message.accountKeys.map(k => isObject(k) ? k.pubkey : k) : [];
   const instructions = Array.isArray(message.instructions) ? message.instructions.filter(isObject) : [];
   const program = (ix: Record<string, unknown>) => typeof ix.programId === 'string' ? ix.programId : typeof ix.programIdIndex === 'number' ? keys[ix.programIdIndex] : null;
-  const mayanIndexes = instructions.flatMap((ix, i) => program(ix) === MAYAN_FAST_MCTP_PROGRAM ? [i] : []);
-  requireProof(mayanIndexes.length >= 1);
-  // Exactly one receive_message of this message and attestation, inside a Mayan instruction.
-  const expected = circleReceiveMessageData(expect.message, expect.attestation);
   const groups = Array.isArray(meta.innerInstructions) ? meta.innerInstructions.filter(isObject) : [];
-  const receives = groups.flatMap(g => !Array.isArray(g.instructions) ? [] : g.instructions.filter(isObject).map(ix => ({ group: g.index, ix })))
-    .filter(({ ix }) => program(ix) === CIRCLE_SOLANA_TRANSMITTER && typeof ix.data === 'string')
-    .filter(({ ix }) => base58Bytes(ix.data as string)?.subarray(0, 8).equals(anchor('receive_message')) === true);
-  requireProof(receives.length === 1 && mayanIndexes.includes(receives[0]!.group as number) &&
-    base58Bytes(receives[0]!.ix.data as string)!.equals(expected), 'MAYAN_ATTESTATION_MISMATCH');
+  const mayan = instructions.flatMap((ix, index) => program(ix) === MAYAN_FAST_MCTP_PROGRAM ? [{ index, ix }] : []);
+  requireProof(mayan.length === 1);
+  const { index, ix } = mayan[0]!;
+  requireProof(Array.isArray(ix.accounts) && typeof ix.data === 'string');
+  const discriminator = base58Bytes(ix.data)?.subarray(0, 8);
+  const receives = groups.flatMap(g => !Array.isArray(g.instructions) ? [] : g.instructions.filter(isObject).map(inner => ({ group: g.index, inner })))
+    .filter(({ inner }) => program(inner) === CIRCLE_SOLANA_TRANSMITTER && typeof inner.data === 'string')
+    .filter(({ inner }) => base58Bytes(inner.data as string)?.subarray(0, 8).equals(anchor('receive_message')) === true);
+  return { meta, keys, accounts: ix.accounts, discriminator, receives, index, slot: raw.slot as number, blockTime: typeof raw.blockTime === 'number' ? raw.blockTime : null };
+}
+
+/** A direct redemption pays in one transaction. An auction consumes the attestation in RegisterOrder, then closes the same order and vault in SettleOrder or RefundOrder. */
+export async function verifyMayanSolanaRedemption(rpc: SolanaRpc, signature: string, expect: MayanSolanaExpectation): Promise<MayanSolanaRedemption | null> {
+  requireProof(expect.minimum > 0n);
+  const payment = await finalized(rpc, signature);
+  if (!payment) return null;
+  const registration = expect.order ? await finalized(rpc, expect.order.registration) : payment;
+  if (!registration) return null;
+  const { receives, index } = registration;
+  requireProof(receives.length === 1 && receives[0]!.group === index &&
+    base58Bytes(receives[0]!.inner.data as string)!.equals(circleReceiveMessageData(expect.message, expect.attestation)), 'MAYAN_ATTESTATION_MISMATCH');
+  const { keys, meta, slot, blockTime, accounts, discriminator } = payment;
+  const refund = discriminator?.equals(anchor('refund_order')) === true;
+  if (expect.order) {
+    requireProof(registration.discriminator?.equals(anchor('register_order')) && registration.slot <= slot &&
+      accounts.slice(0, 2).length === 2 && [0, 1].every(i => typeof accounts[i] === 'string' && accounts[i] === registration.accounts[i]) &&
+      (refund || discriminator?.equals(anchor('settle_order'))) && accounts[refund ? 2 : 6] === expect.recipient);
+  } else {
+    requireProof(discriminator?.equals(anchor('redeem')) && accounts[0] === expect.recipient, 'MAYAN_MINT_MISMATCH');
+  }
   // The recipient's own credit of the asset, in this transaction.
   const credit = (mint: string | null): bigint => {
     if (mint === null) {
       const index = keys.indexOf(expect.recipient), pre = meta.preBalances, post = meta.postBalances;
       if (index < 0 || !Array.isArray(pre) || !Array.isArray(post)) return 0n;
+      requireProof(Number.isSafeInteger(pre[index]) && Number.isSafeInteger(post[index]));
       return BigInt(post[index] as number) - BigInt(pre[index] as number);
     }
     const sum = (list: unknown) => (Array.isArray(list) ? list.filter(isObject) : []).filter(b => b.owner === expect.recipient && b.mint === mint)
       .reduce((total, b) => total + BigInt(isObject(b.uiTokenAmount) && typeof b.uiTokenAmount.amount === 'string' ? b.uiTokenAmount.amount : '0'), 0n);
     return sum(meta.postTokenBalances) - sum(meta.preTokenBalances);
   };
-  const slot = raw.slot as number, blockTime = typeof raw.blockTime === 'number' ? raw.blockTime : null;
-  const delivered = credit(expect.mint);
-  if (delivered >= expect.minimum) return { kind: 'DELIVERED', amount: delivered, slot, blockTime, mint: expect.mint };
-  if (expect.refundable && expect.mint !== MAYAN_SOURCE_USDC) {
-    const refunded = credit(MAYAN_SOURCE_USDC);
-    if (refunded > 0n) return { kind: 'REFUNDED', amount: refunded, slot, blockTime, mint: MAYAN_SOURCE_USDC };
+  if (refund && expect.order) {
+    const amount = credit(MAYAN_SOURCE_USDC);
+    requireProof(amount > 0n && amount === expect.order.refundAmount, 'MAYAN_REFUND_MISMATCH');
+    return { kind: 'REFUNDED', amount, slot, blockTime, mint: MAYAN_SOURCE_USDC };
   }
-  return requireProof(false, 'MAYAN_MINT_MISMATCH') as never;
+  const amount = credit(expect.mint);
+  requireProof(amount >= expect.minimum, 'MAYAN_MINT_MISMATCH');
+  return { kind: 'DELIVERED', amount, slot, blockTime, mint: expect.mint };
 }

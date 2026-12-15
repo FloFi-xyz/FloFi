@@ -2,19 +2,9 @@
 /**
  * BUILD-FLOFI-MAYAN-INTEGRATION-001: Mayan as an executable routing provider of the universal router, beside Relay.
  *
- * Executable mode: Mayan's direct FAST_MCTP bridge (Circle CCTP V2, standard finality, no auction, no swap, no gas drop, no referrer, no
- * custom payload) from Solana USDC to native USDC on Base, Arbitrum One or Ethereum (BUILD-FLOFI-MULTICHAIN-COVERAGE-001: the destination is the
- * request's, each with its own pinned Circle deployments and domain). Its quote is a claim; FloFi accepts only a quote whose terms its own builder reproduces
- * (`mayanInitBridgeLedger`, the layout of the official swap-sdk `createFastMctpBridgeLedgerInstruction`) and whose minimum it can prove:
- *  - the owner pays and relays (no Mayan Solana relayer signer); the Circle fee must be zero and the finality threshold standard (2000);
- *  - the guaranteed minimum is the contract's own floor: input minus the redeem fee, minus FastMCTP's protocol fee at its 100 bps cap
- *    (`mayanDirectFloor`). The direct hook carries no amountOutMin, so Mayan's own quoted minimum is never used as a guarantee;
- *  - that floor must satisfy the owner's slippage bound like any other provider's minimum (no preference, no exception).
- * BUILD-FLOFI-MULTICHAIN-COVERAGE-001: also from an EVM source (native USDC on Base, Arbitrum One or Ethereum to native USDC on another of them)
- * through Mayan's Forwarder, as the official SDK builds it (mayan-evm.ts). There Mayan quotes Circle's fast finality with a Circle fee cap
- * (`circleMaxFee64`): the floor then subtracts that cap too.
- * Every other Mayan mode (auction/swap FAST_MCTP, Swift, Wormhole MCTP, EVM → Solana, other assets) is discovered and shown, never executed: its
- * lifecycle (auction refunds, solver fulfilment, swaps, a Solana-side redemption proof) is not verified end to end here.
+ * FAST_MCTP bridges and auction orders use the official quote API. The bridge floor includes the Circle cap, redeem fee and maximum
+ * protocol fee. An auction enforces the signed output minimum and deadline. EVM inputs may be swapped into USDC by the Forwarder.
+ * Solana sources spend native USDC and require standard finality. SWIFT, MCTP and Wormhole Swap stay comparison-only.
  * Server-side and read-only: nothing here can sign or send. The message account key is created only while the Review is compiled.
  */
 import { createHash, randomBytes, randomInt } from 'node:crypto';
@@ -24,7 +14,7 @@ import { UNIVERSAL_ROUTER_DEPLOYMENT } from '@defi-workflow-engine/action-regist
 import { providerHttpError, providerRefusalCode, type UniversalHttp, type UniversalHttpOptions } from './http.ts';
 import type { ProviderStatus, ProviderStatusHint, UniversalQuoteRequest } from './relay-provider.ts';
 import { MAYAN_CCTP, MAYAN_EVM_FAST_MCTP, MAYAN_FAST_MCTP_PROGRAM, MAYAN_SOURCE_USDC, mayanDestinationOfMayanChain, mayanDirectFloor, mayanInitBridgeLedger } from './mayan-cctp.ts';
-import { MAYAN_FORWARDER, mayanEvmDepositData, mayanEvmDepositValue, mayanEvmOrderId, mayanOrderMinimum, type MayanEvmIntent } from './mayan-evm.ts';
+import { MAYAN_FORWARDER, MAYAN_SOLANA_MINT_RECIPIENT, mayanEvmDepositData, mayanEvmDepositValue, mayanEvmOrderId, mayanOrderMinimum, type MayanEvmIntent } from './mayan-evm.ts';
 import { SOLANA_MAINNET } from '@defi-workflow-engine/workflow-contracts';
 
 export const MAYAN_PROTOCOL = 'mayan-fast-mctp';
@@ -37,9 +27,10 @@ const SOLANA_SIGNATURE = /^[1-9A-HJ-NP-Za-km-z]{64,90}$/;
 
 export type MayanProviderAdapter = {
   readonly id: 'mayan';
-  /** Whether this request is an executable direct pair (Solana USDC → Base, Arbitrum One or Ethereum USDC). Anything else is never quoted for execution. */
+  /** Reject incompatible requests before querying Mayan. */
   readonly executes: (request: Pick<UniversalQuoteRequest, 'source' | 'destination' | 'inputToken' | 'outputToken'>) => boolean;
-  readonly quote: (request: UniversalQuoteRequest) => Promise<UniversalRoute>;
+  readonly quote: (request: UniversalQuoteRequest, options?: UniversalHttpOptions, auction?: boolean) => Promise<UniversalRoute>;
+  readonly candidates: (request: UniversalQuoteRequest) => Promise<UniversalRoute[]>;
   /** Mayan's swap status by source signature: a hint naming candidate destination transactions, never settlement proof. */
   readonly status: (sourceSignature: string) => Promise<ProviderStatusHint>;
   readonly circleIris: string;
@@ -133,7 +124,7 @@ export function mayanSlippageBound(expected: bigint, slippageBps: number, order:
 export type MayanEvmTerms = { readonly redeemFee: bigint; readonly circleMaxFee: bigint; readonly minFinality: number; readonly expected: bigint; readonly minimum: bigint;
   readonly protocolFeeEstimate: bigint; readonly middleMin: bigint | null; readonly order: MayanEvmIntent['order'] | null };
 /** The provable terms of an EVM-source quote: the order's on-chain minimum (auction) or FastMCTP's own floor on what is burned (bridge). */
-export function mayanEvmTerms(q: Record<string, unknown>, r: Pick<UniversalQuoteRequest, 'amount' | 'destination' | 'outputToken'>): MayanEvmTerms {
+export function mayanEvmTerms(q: Record<string, unknown>, r: Pick<UniversalQuoteRequest, 'amount' | 'destination' | 'outputToken' | 'nowMs'>): MayanEvmTerms {
   const input = BigInt(r.amount), redeem = BigInt(q.redeemRelayerFee64 as string), circle = BigInt(q.circleMaxFee64 as string);
   // Mayan names a middle amount on every quote; only an input that is not the source USDC is swapped (the SDK's `fromToken !== fastMctpInputContract`).
   const swapped = lower((q.fromToken as Record<string, unknown> | undefined)?.contract) !== lower(q.fastMctpInputContract);
@@ -142,12 +133,15 @@ export function mayanEvmTerms(q: Record<string, unknown>, r: Pick<UniversalQuote
   if (redeem + circle >= bridged) fail('MAYAN_AMOUNT_TOO_LOW');
   const base = { redeemFee: redeem, circleMaxFee: circle, minFinality: q.fastMctpMinFinality as number, expected, middleMin };
   if (q.hasAuction) {
+    const deadline = BigInt(q.deadline64 as string), refundFee = BigInt(q.refundRelayerFee64 as string);
+    if (!Number.isFinite(new Date(Number(deadline) * 1000).getTime()) || Number(deadline) * 1000 <= r.nowMs) fail('MAYAN_ORDER_DEADLINE_INVALID');
+    if (refundFee + circle >= bridged) fail('MAYAN_AMOUNT_TOO_LOW');
     const decimals = r.outputToken.decimals, amountOutMin = mayanFractional(q.minAmountOut, Math.min(8, decimals));
     const tokenOut = r.outputToken.kind === 'NATIVE' ? '0'.repeat(64) : r.destination.chain === SOLANA_MAINNET
       ? Buffer.from(publicKeyBytes(r.outputToken.address!)).toString('hex') : r.outputToken.address!.toLowerCase().slice(2).padStart(64, '0');
     const minimum = mayanOrderMinimum(amountOutMin, decimals);
     if (amountOutMin <= 0n || minimum > expected) fail('MAYAN_QUOTE_INCONSISTENT');
-    return { ...base, minimum, protocolFeeEstimate: 0n, order: { tokenOut, amountOutMin, refundFee: BigInt(q.refundRelayerFee64 as string), deadline: BigInt(q.deadline64 as string) } };
+    return { ...base, minimum, protocolFeeEstimate: 0n, order: { tokenOut, amountOutMin, refundFee, deadline } };
   }
   const floor = mayanDirectFloor(bridged, circle, redeem);
   if (expected < floor || (middleMin === null && expected > input - redeem)) fail('MAYAN_QUOTE_INCONSISTENT');
@@ -175,13 +169,13 @@ export function mayanDirectTerms(q: Record<string, unknown>, amount: string) {
  * A verified Solana-source FAST_MCTP quote (the direct bridge or an auction order) as a canonical universal route; `randomKey` is the ledger seed
  * (fresh for every quote).
  */
-export function normalizeMayanQuote(raw: unknown, r: UniversalQuoteRequest, randomKey: number): UniversalRoute {
+export function normalizeMayanQuote(raw: unknown, r: UniversalQuoteRequest, randomKey: number, auction?: boolean): UniversalRoute {
   const refused = providerHttpError(raw);
   if (refused) fail(/SDK_VERSION/i.test(refused.message) ? 'MAYAN_API_VERSION_REJECTED_UNAVAILABLE' : providerRefusalCode('MAYAN', refused));
   if (!mayanExecutesPair(r)) fail('MAYAN_ROUTE_NOT_EXECUTABLE');
   if (!isObject(raw) || !Array.isArray(raw.quotes)) fail('MAYAN_RESPONSE_INVALID');
   if (r.source.ecosystem === 'EVM') fail('MAYAN_ROUTE_NOT_EXECUTABLE'); // EVM sources: normalizeMayanEvmQuote
-  const eligible = (raw as { quotes: unknown[] }).quotes.filter(isObject).filter(q => isMayanDirectQuote(q, r));
+  const eligible = (raw as { quotes: unknown[] }).quotes.filter(isObject).filter(q => (auction === undefined || q.hasAuction === auction) && isMayanDirectQuote(q, r));
   const bridges = eligible.filter(q => q.hasAuction === false);
   if (bridges.length > 1) fail('MAYAN_QUOTE_AMBIGUOUS');
   if (!eligible.length) fail('MAYAN_NO_ROUTE');
@@ -200,7 +194,8 @@ export function normalizeMayanQuote(raw: unknown, r: UniversalQuoteRequest, rand
   const init = mayanInitBridgeLedger({ owner: r.owner, recipient, randomKey, amount: BigInt(r.amount), minimum: terms.minimum, redeemFee: terms.redeemFee,
     maxFee: MAYAN_CCTP.circleMaxFee, destination: destination.chain, ...order ? { order } : {} });
   const outToken = r.outputToken.kind === 'NATIVE' ? { ...r.outputToken } : { ...r.outputToken, address: r.outputToken.address!.toLowerCase() };
-  const expiresMs = r.nowMs + r.reviewTtlSeconds * 1000, eta = typeof q.etaSeconds === 'number' && Number.isFinite(q.etaSeconds) ? Math.max(0, Math.min(86_400, Math.round(q.etaSeconds))) : 0;
+  const expiresMs = Math.min(r.nowMs + r.reviewTtlSeconds * 1000, order ? Number(order.deadline) * 1000 : Infinity);
+  const eta = typeof q.etaSeconds === 'number' && Number.isFinite(q.etaSeconds) ? Math.max(0, Math.min(86_400, Math.round(q.etaSeconds))) : 0;
   const hash = rawHash(raw), USDC = destination.usdc, base = r.destination.chain;
   return canonicalizeUniversalRoute({ format: 'flofi.universal-route.v1', provider: 'mayan', protocol: MAYAN_PROTOCOL, sourceChain: r.source.chain, destinationChain: base,
     inputToken: { ...r.inputToken, symbol: 'USDC' }, outputToken: order ? outToken : { ...r.outputToken, address: USDC, symbol: 'USDC' }, inputAmount: r.amount,
@@ -218,7 +213,7 @@ export function normalizeMayanQuote(raw: unknown, r: UniversalQuoteRequest, rand
         circleMaxFee: MAYAN_CCTP.circleMaxFee.toString(), minFinalityThreshold: MAYAN_CCTP.minFinalityThreshold, sourceDomain: MAYAN_CCTP.sourceDomain,
         destinationDomain: destination.domain, mintRecipient: MAYAN_EVM_FAST_MCTP,
         ...order ? { order: { tokenOut: order.tokenOut, amountOutMin: order.amountOutMin.toString(), refundFee: order.refundFee.toString(), deadline: order.deadline.toString() } } : {} },
-      solver: MAYAN_EVM_FAST_MCTP, deadline: Math.floor(expiresMs / 1000) + 600, depository: MAYAN_FAST_MCTP_PROGRAM,
+      solver: MAYAN_EVM_FAST_MCTP, deadline: order ? Number(order.deadline) : Math.floor(expiresMs / 1000) + 600, depository: MAYAN_FAST_MCTP_PROGRAM,
       // An order its auction does not fulfil before its deadline is refunded to the recipient in the destination's USDC (minus Mayan's refund fee).
       refunds: order ? [{ chainId: base, recipient, currency: USDC }] : [] },
     destination: { additionalAuthorization: 'NONE' },
@@ -234,12 +229,12 @@ export type MayanEvmSwapReader = (q: Record<string, unknown>, r: UniversalQuoteR
  * slippage bound, the highest minimum wins (ties: the quote without a swap or auction, then Mayan's order). Only the winner's swap calldata is
  * read from Mayan's API. Mayan's own mode names never reach the owner as a choice to make.
  */
-export async function normalizeMayanEvmQuote(raw: unknown, r: UniversalQuoteRequest, swapReader: MayanEvmSwapReader, entropy: Uint8Array = randomBytes(32)): Promise<UniversalRoute> {
+export async function normalizeMayanEvmQuote(raw: unknown, r: UniversalQuoteRequest, swapReader: MayanEvmSwapReader, entropy: Uint8Array = randomBytes(32), auction?: boolean): Promise<UniversalRoute> {
   const refused = providerHttpError(raw);
   if (refused) fail(/SDK_VERSION/i.test(refused.message) ? 'MAYAN_API_VERSION_REJECTED_UNAVAILABLE' : providerRefusalCode('MAYAN', refused));
   if (!mayanExecutesPair(r) || r.source.ecosystem !== 'EVM') fail('MAYAN_ROUTE_NOT_EXECUTABLE');
   if (!isObject(raw) || !Array.isArray(raw.quotes)) fail('MAYAN_RESPONSE_INVALID');
-  const eligible = (raw as { quotes: unknown[] }).quotes.filter(isObject).filter(q => isMayanEvmQuote(q, r));
+  const eligible = (raw as { quotes: unknown[] }).quotes.filter(isObject).filter(q => (auction === undefined || q.hasAuction === auction) && isMayanEvmQuote(q, r));
   if (!eligible.length) fail('MAYAN_NO_ROUTE');
   let refusal = 'MAYAN_NO_ROUTE';
   const judged = eligible.flatMap(q => {
@@ -268,7 +263,8 @@ function evmRoute(raw: unknown, q: Record<string, unknown>, r: UniversalQuoteReq
   const intent: MayanEvmIntent = { source: source.chain, destination: dest, owner, recipient, amount: BigInt(r.amount), redeemFee: terms.redeemFee,
     circleMaxFee: terms.circleMaxFee, minFinality: terms.minFinality, minimum: terms.minimum, ...swap ? { swap } : {}, ...order ? { order } : {} };
   const data = mayanEvmDepositData(intent), value = mayanEvmDepositValue(intent);
-  const expiresMs = r.nowMs + r.reviewTtlSeconds * 1000, eta = typeof q.etaSeconds === 'number' && Number.isFinite(q.etaSeconds) ? Math.max(0, Math.min(86_400, Math.round(q.etaSeconds))) : 0;
+  const expiresMs = Math.min(r.nowMs + r.reviewTtlSeconds * 1000, order ? Number(order.deadline) * 1000 : Infinity);
+  const eta = typeof q.etaSeconds === 'number' && Number.isFinite(q.etaSeconds) ? Math.max(0, Math.min(86_400, Math.round(q.etaSeconds))) : 0;
   const hash = rawHash(raw), inToken = swap ? swap.token : source.usdc;
   const line = (kind: 'RELAYER_DESTINATION_GAS' | 'BRIDGE_OTHER', label: string, amount: bigint) => amount > 0n
     ? [{ kind, label, chainId: dest, token: usdcOut, decimals: 6, symbol: 'USDC', amount: amount.toString(), included: true, recipient: null }] : [];
@@ -284,11 +280,12 @@ function evmRoute(raw: unknown, q: Record<string, unknown>, r: UniversalQuoteReq
       deposit: { to: MAYAN_FORWARDER, data, value: value.toString() } },
     order: { kind: 'MAYAN_FAST_MCTP_EVM_V1', orderId: mayanEvmOrderId(hash, owner, entropy),
       orderData: { mode: order ? 'FAST_MCTP_ORDER' : 'FAST_MCTP_BRIDGE', redeemFee: terms.redeemFee.toString(), circleMaxFee: terms.circleMaxFee.toString(),
-        minFinalityThreshold: terms.minFinality, sourceDomain: source.domain, destinationDomain: solanaOut ? 5 : destination!.domain, mintRecipient: MAYAN_EVM_FAST_MCTP,
+        minFinalityThreshold: terms.minFinality, sourceDomain: source.domain, destinationDomain: solanaOut ? 5 : destination!.domain,
+        mintRecipient: solanaOut ? MAYAN_SOLANA_MINT_RECIPIENT : MAYAN_EVM_FAST_MCTP,
         forwarder: MAYAN_FORWARDER,
         ...swap ? { swap: { token: swap.token, router: swap.router, calldata: swap.calldata, middleMin: swap.middleMin.toString() } } : {},
         ...order ? { order: { tokenOut: order.tokenOut, amountOutMin: order.amountOutMin.toString(), refundFee: order.refundFee.toString(), deadline: order.deadline.toString() } } : {} },
-      solver: MAYAN_EVM_FAST_MCTP, deadline: Math.floor(expiresMs / 1000) + 600, depository: MAYAN_FORWARDER,
+      solver: MAYAN_EVM_FAST_MCTP, deadline: order ? Number(order.deadline) : Math.floor(expiresMs / 1000) + 600, depository: MAYAN_FORWARDER,
       // An order its auction does not fulfil before its deadline is refunded to the recipient in the destination's USDC (minus Mayan's refund fee).
       refunds: order ? [{ chainId: dest, recipient, currency: usdcOut }] : [] },
     destination: { additionalAuthorization: 'NONE' },
@@ -316,22 +313,36 @@ export function createMayanProvider(config: { readonly http: UniversalHttp; read
   const P = UNIVERSAL_ROUTER_DEPLOYMENT.providers.mayan;
   const api = config.api ?? P.api, explorer = config.explorer ?? P.explorer, sdkVersion = config.sdkVersion ?? P.sdkVersion;
   const seed = config.randomKey ?? (() => randomInt(0, 65_536));
-  return Object.freeze({ id: 'mayan', circleIris: config.circleIris ?? P.circleIris, circle: config.http, executes: mayanExecutesPair,
-    quote: async (request: UniversalQuoteRequest, options?: UniversalHttpOptions) => {
-      if (!mayanExecutesPair(request)) fail('MAYAN_ROUTE_NOT_EXECUTABLE');
-      const raw = await config.http.get(`${api}/quote?${mayanQuoteParams(request, sdkVersion)}`, undefined, options);
-      if (request.source.ecosystem === 'EVM') return normalizeMayanEvmQuote(raw, request, async (q, r) => {
+  async function candidates(request: UniversalQuoteRequest, options?: UniversalHttpOptions, auction?: boolean): Promise<UniversalRoute[]> {
+    if (!mayanExecutesPair(request)) fail('MAYAN_ROUTE_NOT_EXECUTABLE');
+    const raw = await config.http.get(`${api}/quote?${mayanQuoteParams(request, sdkVersion)}`, undefined, options);
+    // One response per intent. Retain the best of each executable mode until Review succeeds.
+    const modes = new Set(isObject(raw) && Array.isArray(raw.quotes) ? raw.quotes.filter(isObject)
+      .filter(q => isMayanDirectQuote(q, request)).map(q => q.hasAuction) : []);
+    const swaps = new Map<string, Promise<unknown>>();
+    const build = async (mode?: boolean) => {
+      if (request.source.ecosystem === 'SOLANA') return normalizeMayanQuote(raw, request, seed(), mode);
+      return normalizeMayanEvmQuote(raw, request, async (q, r) => {
         // The SDK's getSwapEvm: Mayan's router and calldata for swapping exactly this input into the source USDC, sent by the Forwarder.
         const params = new URLSearchParams({ forwarderAddress: MAYAN_FORWARDER, fromToken: String((q.fromToken as Record<string, unknown>).contract),
           middleToken: String(q.fastMctpInputContract), slippageBps: String(q.slippageBps ?? r.slippageBps), amountIn64: String(q.effectiveAmountIn64),
           chainName: String(q.fromChain), userWallet: r.owner, destinationWallet: r.recipient, sdkVersion });
-        const swap = await config.http.get(`${api}/get-swap/evm?${params}`, undefined, options);
+        const url = `${api}/get-swap/evm?${params}`;
+        if (!swaps.has(url)) swaps.set(url, config.http.get(url, undefined, options));
+        const swap = await swaps.get(url);
         if (providerHttpError(swap) || !isObject(swap) || typeof swap.swapRouterAddress !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(swap.swapRouterAddress) ||
             typeof swap.swapRouterCalldata !== 'string' || !/^0x(?:[0-9a-fA-F]{2})+$/.test(swap.swapRouterCalldata)) fail('MAYAN_SWAP_UNAVAILABLE');
         return { router: (swap as { swapRouterAddress: string }).swapRouterAddress.toLowerCase(), calldata: (swap as { swapRouterCalldata: string }).swapRouterCalldata.toLowerCase() };
-      }, config.entropy?.() ?? randomBytes(32));
-      return normalizeMayanQuote(raw, request, seed());
-    },
+      }, config.entropy?.() ?? randomBytes(32), mode);
+    };
+    if (auction !== undefined || modes.size < 2) return [await build(auction)];
+    const results = await Promise.allSettled([build(false), build(true)]);
+    const routes = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
+    if (!routes.length && results[0].status === 'rejected') throw results[0].reason;
+    return routes.sort((a, b) => BigInt(a.minimumOutput) === BigInt(b.minimumOutput) ? 0 : BigInt(a.minimumOutput) > BigInt(b.minimumOutput) ? -1 : 1);
+  }
+  return Object.freeze({ id: 'mayan', circleIris: config.circleIris ?? P.circleIris, circle: config.http, executes: mayanExecutesPair, candidates,
+    quote: async (request: UniversalQuoteRequest, options?: UniversalHttpOptions, auction?: boolean) => (await candidates(request, options, auction))[0]!,
     status: async (signature: string) => {
       // A Solana signature, or (BUILD-FLOFI-MULTICHAIN-COVERAGE-001) an EVM source transaction hash: Mayan's explorer indexes both.
       if (!SOLANA_SIGNATURE.test(signature) && !/^0x[0-9a-f]{64}$/.test(signature)) fail('MAYAN_STATUS_INVALID');

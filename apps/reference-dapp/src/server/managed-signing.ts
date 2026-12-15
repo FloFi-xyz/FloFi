@@ -20,6 +20,7 @@ import { JUPITER_SOLANA_MAINNET, SOLANA_MAINNET_TRANSFER } from '@defi-workflow-
 import { circlePaymaster, eip712, erc4337, erc7710, parseRlpInteger, rlpBytes, rlpDecode, rlpList } from '@defi-workflow-engine/reference-compiler';
 import { circleFactsOf, circleGasPayment, circleOperationOf, circleOperationTypedData, circlePermitOf, circleUpgradeAuthorization, circleUserOpHash,
   type CircleFacts } from '../user-funded/circle-facts.ts';
+import { mayanAuctionLines } from '../domain/financial-observation.ts';
 import { isSigningFlow, SIGNING_FLOWS, type SigningContext, type SigningFlow, type SigningSummary } from '../wallet/flofi-signing.ts';
 import type { WalletEcosystem } from '../wallet/wallet-registry.ts';
 import type { JupiterRecord } from './jupiter-service.ts';
@@ -207,6 +208,7 @@ async function universalSolanaBridge(flow: 'universal-solana-bridge', runId: str
     ['Minimum received', units(route.minimumOutput, output.decimals, output.symbol)],
     ['Max slippage', percent(review.intent.slippageBps)],
     ['Max network cost', units(review.feePolicy.networkFeeUpperBound, review.feePolicy.networkFeeDecimals, review.feePolicy.networkFeeSymbol)],
+    ...mayanAuctionLines(route).map(line => [line.label, line.value] as const),
     ['Provider', route.provider === 'mayan' ? 'Mayan' : route.provider === 'relay' ? 'Relay' : null]);
   if (!summaryLines) return refuse(NO_MATCH);
   return { ok: true, value: { attempt: `${flow}:${runId}:${attempt.attemptId}:${src.messageHash}`, owner: run.owner, expiresAtMs: expires,

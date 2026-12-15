@@ -22,7 +22,7 @@ import type { BitcoinIndexer, BitcoinReader } from './bitcoin-chain.ts';
 import type { UniversalHttp } from './http.ts';
 import type { Rpc } from '../public-testnet-service.ts';
 import { MOCK_DEPOSITORY_CODE, MOCK_TOKEN_CODE } from './mock-deployment.ts';
-import { MAYAN_FORWARDER, mayanEvmSentMessage, mayanEvmHook, type MayanEvmIntent } from './mayan-evm.ts';
+import { MAYAN_FORWARDER, mayanEvmTarget, mayanEvmSentMessage, mayanEvmHook, type MayanEvmIntent } from './mayan-evm.ts';
 import { MAYAN_EVM_DESTINATION_CHAINS, mayanDestination } from './mayan-cctp.ts';
 
 export { mockedUniversalDeployment } from './mock-deployment.ts';
@@ -99,9 +99,9 @@ export function createEvmMockChain(d: UniversalEvmDeployment, options: { now: ()
       const inner = data.slice(10 + 10 * 64), b = (i: number) => inner.slice(8 + i * 64, 72 + i * 64);
       const allowance = s.allowances.get(`${token}:${from}:${MAYAN_FORWARDER}`) ?? 0n, balance = s.balances.get(key(token, from)) ?? 0n;
       const source = mayanDestination(d.chain), domain = Number(BigInt('0x' + b(6)));
-      const destination = MAYAN_EVM_DESTINATION_CHAINS.map(c => mayanDestination(c)).find(x => x.domain === domain);
+      const destination = [...MAYAN_EVM_DESTINATION_CHAINS, UNIVERSAL_NETWORKS.solana.chain].map(mayanEvmTarget).find(x => x.domain === domain);
       if (state.depositRevert || token !== source.usdc || protocol !== MAYAN_FAST || !destination || allowance < amount || balance < amount || BigInt('0x' + b(1)) !== amount) return { ok: false, logs };
-      const intent: MayanEvmIntent = { source: d.chain, destination: destination.chain, owner: from, recipient: '0x' + b(5).slice(24), amount,
+      const intent: MayanEvmIntent = { source: d.chain, destination: destination.chain, owner: from, recipient: destination.solana ? base58Encode(Buffer.from(b(5), 'hex')) : '0x' + b(5).slice(24), amount,
         redeemFee: BigInt('0x' + b(2)), circleMaxFee: BigInt('0x' + b(3)), minFinality: Number(BigInt('0x' + b(10))), minimum: 1n };
       s.allowances.set(`${token}:${from}:${MAYAN_FORWARDER}`, allowance - amount);
       s.balances.set(key(token, from), balance - amount);
@@ -111,7 +111,7 @@ export function createEvmMockChain(d: UniversalEvmDeployment, options: { now: ()
         { address: token, topics: [TRANSFER, '0x' + addrWord(MAYAN_FAST), '0x' + '0'.repeat(64)], data: '0x' + word(amount) },
         { address: CIRCLE_TRANSMITTER, topics: [MESSAGE_SENT], data: '0x' + word(32n) + word(BigInt(message.length / 2)) + pad(message) },
         { address: CIRCLE_MESSENGER, topics: [DEPOSIT_FOR_BURN, '0x' + addrWord(token), '0x' + addrWord(MAYAN_FAST), '0x' + word(BigInt(intent.minFinality))],
-          data: '0x' + word(amount) + addrWord(MAYAN_FAST) + word(BigInt(domain)) + addrWord(CIRCLE_MESSENGER) + addrWord(MAYAN_FAST) + word(intent.circleMaxFee) + word(224n) +
+          data: '0x' + word(amount) + destination.mint + word(BigInt(domain)) + destination.messenger + destination.caller + word(intent.circleMaxFee) + word(224n) +
             word(BigInt(hook.length / 2)) + pad(hook) });
       return { ok: true, logs };
     }

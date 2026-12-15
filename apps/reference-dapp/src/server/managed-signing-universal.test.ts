@@ -58,6 +58,14 @@ describe('FloFi Wallet signs universal Solana bridges (P03)', () => {
     expect(await resolve(record('mayan'), wire(0, 0))).toEqual({ ok: false, code: 'FLOFI_WALLET_NO_MATCHING_REVIEW' });
     expect(await resolve(record('mayan'), wire(0, 6))).toEqual({ ok: false, code: 'FLOFI_WALLET_NO_MATCHING_REVIEW' });
   });
+  it('shows the signed auction deadline and destination USDC refund terms', async () => {
+    const { review } = record('mayan');
+    const order = { orderData: { mode: 'FAST_MCTP_ORDER', order: { refundFee: '261922', deadline: String(NOW / 1000 + 300) } }, refunds: [{ recipient: review.recipient }] };
+    const result = await resolve(record('mayan', {}, {}, { route: { ...review.route, destinationChain: 'eip155:8453', order } }), MAYAN_WIRE);
+    expect(result.ok && result.value.summary.lines).toEqual(expect.arrayContaining([
+      { label: 'Auction deadline', value: '2026-12-15T12:05:00.000Z' }, { label: 'If unfilled, USDC refund to', value: review.recipient },
+      { label: 'Refund network', value: 'Base' }, { label: 'Refund fee', value: '0.261922 USDC' }]));
+  });
   it('refuses altered transactions: another message, or an owner slot already filled', async () => {
     const altered = Uint8Array.from(MAYAN_WIRE); altered[altered.length - 1] = 1;
     expect(await resolve(record('mayan'), altered)).toEqual({ ok: false, code: 'FLOFI_WALLET_NO_MATCHING_REVIEW' });

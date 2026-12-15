@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * BUILD-FLOFI-MULTICHAIN-COVERAGE-001 (P01/P02): Mayan's direct FAST_MCTP bridge from an EVM source — native USDC on Base, Arbitrum One or
- * Ethereum to native USDC on another of them (Circle CCTP V2, no auction, no swap, no gas drop, no referrer, no custom payload).
- *
- * Construction is the official swap-sdk's (`getFastMctpFromEvmTxPayload`, `fromToken === fastMctpInputContract`, no auction): the owner approves
- * Mayan's Forwarder for exactly the input, then calls `Forwarder.forwardERC20(USDC, amount, zero permit, FastMCTP, bridge(...))`. FastMCTP burns the
- * USDC through Circle's TokenMessengerV2 with Mayan's direct hook (payload 1: recipient, redeem fee; no refund path, as on Solana).
+ * FAST_MCTP from Base, Arbitrum One or Ethereum. The Forwarder can swap into USDC before the burn.
+ * Payload 1 is a direct bridge. Payload 3 carries the auction minimum, recipient and refund terms.
  *
  * Trust model (owner decision for Mayan, BUILD-FLOFI-MAYAN-INTEGRATION-001): the pinned official deployments (Mayan Forwarder and FastMCTP, Circle's
  * proxies and implementations, USDC), Mayan's quote and status APIs and Circle's Iris message/attestation association are accepted dependencies.
@@ -245,7 +241,14 @@ function leadingBytes(input: string, selectors: readonly string[]): [string, str
  */
 export async function verifyMayanEvmDelivery(deps: MayanEvmDeliveryDeps, intent: MayanEvmIntent, sourceHash: string, hash: string | null, referral: Referral = NO_REFERRAL,
   outputMint: string | null = MAYAN_SOURCE_USDC) {
-  const { source, destination } = mayanEvmChains(intent), iris = deps.iris ?? MAYAN_CIRCLE_IRIS;
+  const result = await observeMayanBurn(deps, intent, sourceHash, referral);
+  if (result.kind !== 'ATTESTED' || hash === null) return result;
+  return verifyCandidate(deps, intent, result, hash, referral, outputMint);
+}
+
+// Bind the source and both Iris lookups once for all candidate hashes in this observation.
+async function observeMayanBurn(deps: MayanEvmDeliveryDeps, intent: MayanEvmIntent, sourceHash: string, referral: Referral) {
+  const { source } = mayanEvmChains(intent), iris = deps.iris ?? MAYAN_CIRCLE_IRIS;
   requireProof(HASH.test(sourceHash));
   const receipt = await evmCanonicalReceipt(deps.source, sourceHash);
   if (!receipt) return { kind: 'SOURCE_PENDING' as const };
@@ -264,13 +267,21 @@ export async function verifyMayanEvmDelivery(deps: MayanEvmDeliveryDeps, intent:
   const reverse = reverseRaw === null ? null : mayanEvmAttestation(reverseRaw, sourceHash, intent, referral, burned);
   requireProof(isObject(reverseRaw) && String(reverseRaw.sourceTxHash ?? '').toLowerCase() === sourceHash && reverse?.message === proof.message &&
     reverse.attestation === proof.attestation, 'MAYAN_MESSAGE_MISMATCH');
-  const attested = { nonce: proof.nonce, message: proof.message, attestation: proof.attestation, destinationMintTxHash: proof.destinationMintTxHash, burned };
-  if (hash === null) return { kind: 'ATTESTED' as const, ...attested };
+  return { kind: 'ATTESTED' as const, ...proof, burned };
+}
+
+type AttestedBurn = Extract<Awaited<ReturnType<typeof observeMayanBurn>>, { kind: 'ATTESTED' }>;
+async function verifyCandidate(deps: MayanEvmDeliveryDeps, intent: MayanEvmIntent, proof: AttestedBurn, hash: string, referral: Referral, outputMint: string | null) {
+  const { source, destination } = mayanEvmChains(intent);
+  const { burned, nonce, message, attestation, destinationMintTxHash } = proof;
+  const attested = { burned, nonce, message, attestation, destinationMintTxHash };
   if (destination.solana) {
     requireProof(deps.solana && /^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(hash), 'MAYAN_ATTESTATION_MISMATCH');
     const solana = deps.solana!;
+    if (intent.order && (!proof.destinationMintTxHash || hash === proof.destinationMintTxHash)) return { kind: 'DESTINATION_PENDING' as const, ...attested };
     const found = await verifyMayanSolanaRedemption(solana, hash, { message: proof.message, attestation: proof.attestation, recipient: intent.recipient,
-      mint: outputMint, minimum: intent.minimum, refundable: intent.order !== undefined });
+      mint: outputMint, minimum: intent.minimum, ...intent.order ? { order: { registration: proof.destinationMintTxHash!,
+        refundAmount: burned - proof.fee - intent.order.refundFee } } : {} });
     if (!found) return { kind: 'DESTINATION_PENDING' as const, ...attested };
     await assertMayanSolanaPins(solana, found.slot);
     return { kind: found.kind, ...attested, delivery: { kind: found.kind, amount: found.amount, hash, blockHash: null, blockNumber: found.slot,
@@ -369,18 +380,17 @@ export async function findMayanEvmDelivery(deps: MayanEvmDeliveryDeps, route: Un
   claim: (nonce: string, hash: string) => Promise<boolean>): Promise<MayanEvmDeliveryResult> {
   const intent = mayanEvmRouteIntent(route), out = route.outputToken;
   const mint = intent.destination === SOLANA_MAINNET ? out.kind === 'NATIVE' ? null : out.address : MAYAN_SOURCE_USDC;
-  const verify = (hash: string | null) => verifyMayanEvmDelivery(deps, intent, sourceHash, hash, NO_REFERRAL, mint);
-  let attested: Awaited<ReturnType<typeof verify>>;
-  try { attested = await verify(null); } catch (cause) { return classifyEvm(cause, true); }
+  let attested: Awaited<ReturnType<typeof observeMayanBurn>>;
+  try { attested = await observeMayanBurn(deps, intent, sourceHash, NO_REFERRAL); } catch (cause) { return classifyEvm(cause, true); }
   if (attested.kind === 'SOURCE_PENDING') return { waiting: 'UNIVERSAL_AWAITING_SOURCE_FINALITY' };
   if (attested.kind === 'ATTESTATION_PENDING') return { waiting: 'UNIVERSAL_ATTESTATION_PENDING' };
-  const candidates = [...new Set([...'destinationMintTxHash' in attested && attested.destinationMintTxHash ? [attested.destinationMintTxHash] : [],
+  const candidates = [...new Set([...'destinationMintTxHash' in attested && attested.destinationMintTxHash && !(intent.order && intent.destination === SOLANA_MAINNET) ? [attested.destinationMintTxHash] : [],
     ...hint?.source === 'mayan.status' ? [...hint.destinationTxHashes, ...hint.refundTxHashes] : []])]
     .filter(h => intent.destination === SOLANA_MAINNET ? /^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(h) : HASH.test(h)).slice(0, 8);
   let waiting = 'UNIVERSAL_DESTINATION_PENDING';
   for (const hash of candidates) {
-    let found: Awaited<ReturnType<typeof verify>>;
-    try { found = await verify(hash); }
+    let found: Awaited<ReturnType<typeof verifyCandidate>>;
+    try { found = await verifyCandidate(deps, intent, attested, hash, NO_REFERRAL, mint); }
     catch (cause) {
       const result = classifyEvm(cause, false);
       if ('divergent' in result) return result;

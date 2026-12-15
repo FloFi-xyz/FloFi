@@ -109,8 +109,10 @@ describe('goal planner: registry-driven steps, reasons and honest refusals', () 
       .toMatchObject({ kind: 'PLAN', steps: [{ action: 'swap', network: 'base', inputAsset: 'USDC', outputAsset: 'ETH', amount: '5', fundedBy: null }], reasons: ['SAME_NETWORK_SWAP', 'REAL_FUNDS'] });
     expect(planGoal(goal({ network: 'base', asset: 'USDC', amount: '5' }, { network: 'base', asset: 'usdc' }), scope)).toEqual({ kind: 'NOTHING_TO_DO', network: 'Base', asset: 'USDC' });
   });
-  it('another network: a certified route for its asset, else the universal router (which converts inside the route)', () => {
+  it('another network defaults to BEST and respects an explicit certified route', () => {
     expect(planGoal(goal({ network: 'base', asset: 'USDC', amount: '5' }, { network: 'arbitrum-one' }), scope))
+      .toMatchObject({ kind: 'PLAN', steps: [{ action: 'bridge', routing: 'BEST' }], reasons: ['UNIVERSAL_ROUTE', 'REAL_FUNDS'], alternatives: [{ code: 'CERTIFIED_ROUTE' }] });
+    expect(planGoal(goal({ network: 'base', asset: 'USDC', amount: '5' }, { network: 'arbitrum-one' }, { preference: 'CERTIFIED_ROUTE' }), scope))
       .toMatchObject({ kind: 'PLAN', steps: [{ action: 'bridge', routing: null }], reasons: ['CERTIFIED_ROUTE', 'REAL_FUNDS'], alternatives: [{ code: 'UNIVERSAL_BEST' }] });
     expect(planGoal(goal({ network: 'base', asset: 'USDC', amount: '5' }, { network: 'arbitrum-one' }, { preference: 'LOWEST_COST' }), scope))
       .toMatchObject({ kind: 'PLAN', steps: [{ routing: 'BEST' }], reasons: ['UNIVERSAL_ROUTE', 'LOWEST_COST_AT_REVIEW', 'REAL_FUNDS'], alternatives: [{ code: 'CERTIFIED_ROUTE' }] });

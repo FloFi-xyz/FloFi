@@ -187,7 +187,7 @@ export async function findMayanDelivery(deps: { solana: SolanaRpc; base: Rpc; ci
   if (attested.kind === 'ATTESTATION_PENDING') return { waiting: 'UNIVERSAL_ATTESTATION_PENDING' };
   if (attested.debit.signature !== sourceSignature) return { divergent: 'UNIVERSAL_TRANSACTION_MISMATCH' };
   const candidates = [...new Set([...'destinationMintTxHash' in attested && attested.destinationMintTxHash ? [attested.destinationMintTxHash] : [],
-    ...hint?.source === 'mayan.status' ? hint.destinationTxHashes : []])].filter(h => /^0x[0-9a-f]{64}$/.test(h)).slice(0, 8);
+    ...hint?.source === 'mayan.status' ? [...hint.destinationTxHashes, ...hint.refundTxHashes] : []])].filter(h => /^0x[0-9a-f]{64}$/.test(h)).slice(0, 8);
   let waiting = 'UNIVERSAL_DESTINATION_PENDING';
   for (const hash of candidates) {
     let found: Awaited<ReturnType<typeof verify>>;
