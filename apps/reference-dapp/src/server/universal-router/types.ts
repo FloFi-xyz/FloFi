@@ -54,7 +54,12 @@ export type SolanaReviewSource = { readonly ecosystem: 'SOLANA'; readonly slot: 
   readonly message: string; readonly messageHash: string; readonly unsignedTransaction: string; readonly blockhash: string; readonly lastValidBlockHeight: number;
   readonly computeUnitLimit: number; readonly computeUnitPrice: string; readonly estimatedFeeLamports: string; readonly vaultTokenCreationLamports: string;
   readonly simulation: { readonly provenance: 'TRANSACTION_SIMULATION'; readonly method: 'simulateTransaction'; readonly slot: number; readonly unitsConsumed: number;
-    readonly orderId: string; readonly ownerDebit: string; readonly notSimulated: readonly ['DESTINATION_DELIVERY', 'SOLVER_BEHAVIOUR', 'REFUND'] } };
+    readonly orderId: string; readonly ownerDebit: string; readonly notSimulated: readonly ['DESTINATION_DELIVERY', 'SOLVER_BEHAVIOUR', 'REFUND'] };
+  /**
+   * BUILD-FLOFI-MAYAN-INTEGRATION-001: a Mayan FAST_MCTP Review — the one-use CCTP message account that already signed `unsignedTransaction`
+   * (the owner's signature slot is empty), the bridge ledger and its seed, and the redeem fee bound in the message. Absent for Relay.
+   */
+  readonly mayan?: { readonly messageAccount: string; readonly ledger: string; readonly randomKey: number; readonly redeemFee: string } };
 export type UniversalReview = {
   readonly format: 'flofi.universal-bridge-review.v1'; readonly commitment: string;
   readonly owner: string; readonly recipient: string; readonly recipientKind: 'CONNECTED_OWNER' | 'CONNECTED_DESTINATION_WALLET' | 'EXPLICIT'; readonly recipientHasCode: boolean;
@@ -92,7 +97,8 @@ export type SourceSettlement = { readonly chainId: string; readonly transactionH
   readonly confirmedAt: string };
 export type DestinationDelivery = { readonly chainId: string; readonly transactionHash: string; readonly position: { readonly kind: 'BLOCK' | 'SLOT'; readonly height: number };
   readonly blockHash: string | null; readonly timestamp: number | null; readonly recipient: string; readonly token: string; readonly amount: string;
-  readonly orderBound: boolean; readonly orderProof?: 'RELAY_EVM_TOKEN_V1'; readonly discoveredBy: 'PROVIDER_HINT'; readonly contentHash: string; readonly final: boolean };
+  /** `MAYAN_CCTP_V2_V1`: the redemption of the run's exact Circle CCTP V2 message and attestation by the pinned Mayan FastMCTP (Mayan runs only). */
+  readonly orderBound: boolean; readonly orderProof?: 'RELAY_EVM_TOKEN_V1' | 'MAYAN_CCTP_V2_V1'; readonly discoveredBy: 'PROVIDER_HINT'; readonly contentHash: string; readonly final: boolean };
 export type RefundRecord = { readonly chainId: string; readonly transactionHash: string; readonly recipient: string; readonly token: string; readonly amount: string };
 export type UniversalFeeObligation = {
   readonly rateBps: 10 | 80; readonly basis: 'COMPLETED_WORKFLOW_INPUT';

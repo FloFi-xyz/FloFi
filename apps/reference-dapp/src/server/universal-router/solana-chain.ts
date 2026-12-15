@@ -95,6 +95,8 @@ function simulationFailure(cause: unknown): string {
   const rent = err && typeof err === 'object' ? (err as { InsufficientFundsForRent?: { account_index?: unknown } }).InsufficientFundsForRent : undefined;
   return err === 'InsufficientFundsForFee' || err === 'AccountNotFound' || rent?.account_index === 0 ? 'UNIVERSAL_INSUFFICIENT_SOL_FOR_FEES' : 'UNIVERSAL_SIMULATION_DEPOSIT_REVERTED';
 }
+/** BUILD-FLOFI-MAYAN-INTEGRATION-001: the same classification for another provider's simulated source transaction. */
+export const solanaSimulationFailure = simulationFailure;
 export type SolanaDepositReview = { message: string; messageHash: string; unsignedTransaction: string; blockhash: string; lastValidBlockHeight: number; slot: number;
   computeUnitLimit: number; computeUnitPrice: string; estimatedFeeLamports: string; vaultTokenCreationLamports: string; unitsConsumed: number;
   ownerBalanceBefore: string; ownerLamportsBefore: string; ownerDebit: string; logs: string[] };

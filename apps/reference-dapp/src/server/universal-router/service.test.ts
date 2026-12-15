@@ -904,10 +904,10 @@ describe('selection and honest unavailability', () => {
       outputAsset: token('base'), amount: '10000000', recipient: EVM_RECIPIENT, providers: ['lifi', 'relay', 'mayan'] });
     const run = await c.service.simulate(w, c.wallet.publicKey);
     expect(run.review.selection.considered.map(x => [x.provider, x.outcome, x.code])).toEqual([['lifi', 'NOT_EXECUTABLE', 'LIFI_BRIDGE_VERIFIER_NOT_IMPLEMENTED'],
-      ['relay', 'SELECTED', null], ['mayan', 'NOT_EXECUTABLE', 'MAYAN_TRANSACTION_BUILDER_NOT_VERIFIED']]);
+      ['relay', 'SELECTED', null], ['mayan', 'NOT_EXECUTABLE', 'MAYAN_ROUTE_NOT_EXECUTABLE']]);
     const only = workflow({ sourceChain: UNIVERSAL_NETWORKS.solana.chain, destinationChain: UNIVERSAL_NETWORKS.base.chain, inputAsset: token('solana'),
       outputAsset: token('base'), amount: '10000000', recipient: EVM_RECIPIENT, providers: ['mayan'] });
-    await expect(c.service.simulate(only, c.wallet.publicKey)).rejects.toThrow('MAYAN_TRANSACTION_BUILDER_NOT_VERIFIED');
+    await expect(c.service.simulate(only, c.wallet.publicKey)).rejects.toThrow('MAYAN_ROUTE_NOT_EXECUTABLE');
     c.relayMock.setRefusal('Insufficient liquidity');
     await expect(c.service.simulate(w, c.wallet.publicKey)).rejects.toThrow('RELAY_INSUFFICIENT_LIQUIDITY');
   });

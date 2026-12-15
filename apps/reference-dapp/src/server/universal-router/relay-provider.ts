@@ -33,7 +33,7 @@ export type UniversalQuoteRequest = {
 };
 export type ProviderStatus = 'WAITING' | 'PENDING' | 'FILLED' | 'REFUNDED' | 'FAILED' | 'DELAYED' | 'NOT_FOUND' | 'UNKNOWN';
 /** A provider's settlement claim. Never settlement proof: FloFi verifies every referenced transaction on chain. */
-export type ProviderStatusHint = { readonly source: 'relay.status'; readonly status: ProviderStatus; readonly sourceTxHashes: readonly string[];
+export type ProviderStatusHint = { readonly source: 'relay.status' | 'mayan.status'; readonly status: ProviderStatus; readonly sourceTxHashes: readonly string[];
   readonly destinationTxHashes: readonly string[]; readonly refundTxHashes: readonly string[]; readonly failReason: string | null;
   readonly refundFailReason?: string; readonly rawHash: string };
 export type UniversalProviderAdapter = { readonly id: 'relay'; readonly quote: (request: UniversalQuoteRequest) => Promise<UniversalRoute>;

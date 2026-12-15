@@ -18,7 +18,7 @@ import { UNIVERSAL_NETWORKS, UNIVERSAL_QUOTE_SUBJECTS, UNIVERSAL_ROUTER_MAXIMUM_
 import { UNIVERSAL_ROUTER_DEPLOYMENT } from '@defi-workflow-engine/action-registry';
 import { createLogger } from '@defi-workflow-engine/cloud-runtime';
 import { providerHttpError, providerRefusalCode, type UniversalHttp, type UniversalHttpOptions } from './http.ts';
-import { MAYAN_BASE_USDC, MAYAN_SOURCE_USDC, mayanDirectFloor } from './mayan-cctp.ts';
+import { isMayanDirectQuote, mayanDirectTerms } from './mayan-provider.ts';
 import { normalizeRelayQuote, relayCurrency, relayQuoteBody, relayQuoteRefusal, RELAY_API, type UniversalQuoteRequest } from './relay-provider.ts';
 
 export type DiscoveryStatus = 'EXECUTABLE' | 'LIVE_QUOTE' | 'SUPPORTED_BY_PROVIDER' | 'TEMPORARILY_UNAVAILABLE' | 'NO_ROUTE' | 'BELOW_MINIMUM' | 'ABOVE_MAXIMUM' | 'INSUFFICIENT_LIQUIDITY' | 'INTERNAL_ERROR';
@@ -159,15 +159,21 @@ async function discoverMayan(http: UniversalHttp, api: string, r: DiscoveryReque
     const sameOutput = q.fromChain === S.providers.mayan && q.toChain === D.providers.mayan &&
       sameAddress(S, fromToken.contract, token(r.inputToken)) && sameAddress(D, toToken.contract, token(r.outputToken)) &&
       fromToken.decimals === r.inputToken.decimals && toToken.decimals === r.outputToken.decimals && positiveQuote(q.expectedAmountOutBaseUnits, q.minAmountOutBaseUnits);
-    let reason = 'MAYAN_TRANSACTION_BUILDER_NOT_VERIFIED';
-    if (sameOutput && q.type === 'FAST_MCTP' && q.hasAuction === false && q.onlyBridging === true && q.referrerBps === 0 &&
-        S.providers.mayan === 'solana' && D.providers.mayan === 'base' &&
-        token(r.inputToken) === MAYAN_SOURCE_USDC && token(r.outputToken).toLowerCase() === MAYAN_BASE_USDC &&
-        r.inputToken.decimals === 6 && r.outputToken.decimals === 6 && q.effectiveAmountIn64 === r.amount &&
-        typeof q.circleMaxFee64 === 'string' && UNITS.test(q.circleMaxFee64) && typeof q.redeemRelayerFee64 === 'string' && UNITS.test(q.redeemRelayerFee64)) {
-      const amount = BigInt(r.amount), circle = BigInt(q.circleMaxFee64), redeem = BigInt(q.redeemRelayerFee64);
-      if (circle + redeem >= amount || mayanDirectFloor(amount, circle, redeem) < BigInt(units(q.minAmountOutBaseUnits)!))
-        reason = 'MAYAN_MINIMUM_OUTPUT_NOT_VERIFIED';
+    // BUILD-FLOFI-MAYAN-INTEGRATION-001: the direct FAST_MCTP bridge (Solana USDC → Base USDC) is executable by the universal router, with
+    // FloFi's provable floor as its minimum (never Mayan's own figure); every other Mayan mode and pair stays a comparison quote.
+    let reason = 'MAYAN_ROUTE_NOT_EXECUTABLE';
+    if (sameOutput && isMayanDirectQuote(q, r)) {
+      try {
+        const terms = mayanDirectTerms(q, r.amount);
+        if (terms.minimum >= terms.expected * BigInt(10_000 - r.slippageBps) / 10_000n)
+          return candidate('mayan', 'mayan-fast_mctp', 'EXECUTABLE', { executableBy: 'UNIVERSAL_ROUTER', expectedOutput: terms.expected.toString(),
+            minimumOutput: terms.minimum.toString(), estimatedDurationSeconds: seconds(q.etaSeconds),
+            expiresAt: new Date(Date.now() + UNIVERSAL_ROUTER_DEPLOYMENT.reviewTtlSeconds * 1000).toISOString(),
+            fees: [...terms.redeemFee > 0n ? [{ label: 'Mayan redeem relayer fee', amount: terms.redeemFee.toString(), symbol: 'USDC', decimals: 6, included: true, chainId: D.chain }] : [],
+              ...terms.protocolFeeEstimate > 0n ? [{ label: 'Mayan protocol fee (estimate, at most 1%)', amount: terms.protocolFeeEstimate.toString(), symbol: 'USDC', decimals: 6,
+                included: true, chainId: D.chain }] : []] });
+        reason = 'MAYAN_MINIMUM_BELOW_SLIPPAGE';
+      } catch (cause) { reason = codeOf(cause); }
     }
     return candidate('mayan', `mayan-${label(q.type, 'route').toLowerCase()}`, sameOutput ? 'LIVE_QUOTE' : 'NO_ROUTE', {
       expectedOutput: sameOutput ? units(q.expectedAmountOutBaseUnits) : null, minimumOutput: sameOutput ? units(q.minAmountOutBaseUnits) : null, estimatedDurationSeconds: seconds(q.etaSeconds),

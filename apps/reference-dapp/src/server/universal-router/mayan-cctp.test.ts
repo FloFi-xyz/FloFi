@@ -28,8 +28,8 @@ it('binds both signatures to the same reviewed bytes and only the message accoun
     return { sourceTxHash: base58Encode(a), messages: [{ status: 'pending_confirmations', cctpVersion: 2 }] };
   } };
   const never = async () => { throw new Error('UNEXPECTED_DESTINATION_READ'); };
-  expect(await verifyMayanDirectDelivery(async () => null, never, pending, review, partial, signed, '')).toEqual({ kind: 'SOURCE_PENDING' });
-  expect(await verifyMayanDirectDelivery(rpc, never, pending, review, partial, signed, '')).toEqual({ kind: 'ATTESTATION_PENDING' });
+  expect(await verifyMayanDirectDelivery(async () => null, never, pending, review, partial, signed, null)).toEqual({ kind: 'SOURCE_PENDING' });
+  expect(await verifyMayanDirectDelivery(rpc, never, pending, review, partial, signed, null)).toMatchObject({ kind: 'ATTESTATION_PENDING', debit: { amount: 500000n, slot: 123 } });
   meta.postTokenBalances = balances('1');
   await expect(verifyMayanSourceDebit(rpc, review, partial, signed)).rejects.toThrow('MAYAN_SOURCE_DEBIT_INVALID');
   for (const invalid of [transaction(null, null), transaction(null, a), transaction(a, b)])
@@ -106,4 +106,10 @@ it('checks the exact V2 message header, ledger, USDC, domain, nonce and direct h
   for (const patch of [{ cctpVersion: 1 }, { eventNonce: '0x' + '99'.repeat(32) }, { message: message.replace('00000006', '00000007') },
     { message: message.replace(intent.recipient.slice(2), 'cd'.repeat(20)) }, { message: message.replace(key(ledger), key(owner)) }])
     expect(() => read(patch)).toThrow();
+  // BUILD-FLOFI-MAYAN-INTEGRATION-001: the reviewed transaction burns once, so Circle must name exactly one message for it, equal to FloFi's
+  // rebuild. Several messages are never disambiguated by guessing: an unattested one is waited for; any extra or duplicate one is refused.
+  const other = { ...row, eventNonce: '0x' + '43'.repeat(32), message: message.replace(nonce, '43'.repeat(32)).replace(key(ledger), key(owner)) };
+  const many = (rows: object[]) => mayanDirectAttestation({ sourceTxHash: 'source', messages: rows }, 'source', intent);
+  expect(many([row, { ...other, status: 'pending_confirmations' }])).toBeNull();
+  for (const rows of [[other, row], [row, row], [other], []]) expect(() => many(rows)).toThrow();
 });

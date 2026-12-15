@@ -10,7 +10,10 @@ import { assetKey } from '../delegation/steps.ts';
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import type { BoundResolution, RunStepRecord } from './pg-store.ts';
 
-export type FlowAmount = { readonly asset: string; readonly amount: string; readonly orderProof?: 'RELAY_EVM_TOKEN_V1' };
+/** BUILD-FLOFI-MAYAN-INTEGRATION-001: `MAYAN_CCTP_V2_V1` proves a Mayan delivery (the Base redemption of the run's own CCTP message) as Relay's proof does. */
+export type DeliveryOrderProof = 'RELAY_EVM_TOKEN_V1' | 'MAYAN_CCTP_V2_V1';
+export const isDeliveryOrderProof = (value: unknown): value is DeliveryOrderProof => value === 'RELAY_EVM_TOKEN_V1' || value === 'MAYAN_CCTP_V2_V1';
+export type FlowAmount = { readonly asset: string; readonly amount: string; readonly orderProof?: DeliveryOrderProof };
 
 export function proofRequired(flow: string | null, asset: string): boolean {
   return flow === 'crosschain-universal' && /^eip155:[0-9]+\/erc20:/.test(asset);
@@ -18,14 +21,14 @@ export function proofRequired(flow: string | null, asset: string): boolean {
 export function amountsAvailable(outcome: { readonly flow: string | null; readonly received: readonly FlowAmount[] } | null | undefined, asset: string): readonly FlowAmount[] {
   if (!outcome) return [];
   const required = proofRequired(outcome.flow, asset);
-  return outcome.received.filter(fact => fact.asset === asset && (!required || fact.orderProof === 'RELAY_EVM_TOKEN_V1'));
+  return outcome.received.filter(fact => fact.asset === asset && (!required || isDeliveryOrderProof(fact.orderProof)));
 }
 
 export function missingDeliveryProof(binding: Pick<BoundResolution, 'amountFrom' | 'asset'>, steps: readonly RunStepRecord[]): boolean {
   const producer = steps[binding.amountFrom];
   const asset = assetKey({ chain: binding.asset.chainId, address: binding.asset.address });
   return proofRequired(producer?.outcome?.flow ?? producer?.flow ?? null, asset) &&
-    !producer?.outcome?.received.some(fact => fact.asset === asset && fact.orderProof === 'RELAY_EVM_TOKEN_V1');
+    !producer?.outcome?.received.some(fact => fact.asset === asset && isDeliveryOrderProof(fact.orderProof));
 }
 
 export function boundDeliveryRefusal(bound: BoundResolution | null, steps: readonly RunStepRecord[]): string | null {
@@ -107,7 +110,8 @@ export function amountsFromOwnerRecord(record: unknown): OwnerAmounts {
     if (out && typeof route.destinationChain === 'string') {
       const address = tokenAddress(out);
       const orderVerified = !route.destinationChain.startsWith('eip155:') || out.kind === 'NATIVE' ||
-        isObject(record.destination) && record.destination.orderProof === 'RELAY_EVM_TOKEN_V1' && record.destination.final === true &&
+        isObject(record.destination) && isDeliveryOrderProof(record.destination.orderProof) &&
+          (record.destination.orderProof === 'MAYAN_CCTP_V2_V1') === (route.provider === 'mayan') && record.destination.final === true &&
           record.destination.orderBound === true && record.destination.amount === record.received &&
           record.destination.chainId === route.destinationChain && out.chainId === route.destinationChain &&
           typeof record.destination.token === 'string' && record.destination.token.toLowerCase() === address?.toLowerCase() &&
@@ -115,7 +119,8 @@ export function amountsFromOwnerRecord(record: unknown): OwnerAmounts {
           typeof record.destination.recipient === 'string' && record.destination.recipient.toLowerCase() === record.review.recipient.toLowerCase();
       if (address && orderVerified) {
         const asset = assetKey({ chain: route.destinationChain, address });
-        received.push({ asset, amount: record.received, ...(proofRequired('crosschain-universal', asset) ? { orderProof: 'RELAY_EVM_TOKEN_V1' as const } : {}) });
+        received.push({ asset, amount: record.received, ...(proofRequired('crosschain-universal', asset) && isObject(record.destination) && isDeliveryOrderProof(record.destination.orderProof)
+          ? { orderProof: record.destination.orderProof } : {}) });
       }
     }
     if (inn && typeof route.sourceChain === 'string' && typeof route.inputAmount === 'string' && units(route.inputAmount)) {

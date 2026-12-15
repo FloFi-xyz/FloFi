@@ -109,7 +109,7 @@ describe('BUILD-CROSSCHAIN-UNIVERSAL-001 route discovery', () => {
     const result = await refused.discover({ source: UNIVERSAL_NETWORKS.solana, destination: UNIVERSAL_NETWORKS.base, inputToken: SOL_USDC, outputToken: BASE_USDC, amount: '20000000',
       slippageBps: 50 }, ['mayan']);
     expect(result.candidates.map(c => [c.provider, c.status, c.reason])).toEqual([['mayan', 'TEMPORARILY_UNAVAILABLE', 'MAYAN_API_VERSION_REJECTED']]);
-    expect(new URL(urls[0]!).searchParams.get('sdkVersion')).toBe('15_3_0');
+    expect(new URL(urls[0]!).searchParams.get('sdkVersion')).toBe('16_2_0');
   });
 });
 
@@ -292,12 +292,24 @@ describe('BUILD-FLOFI-EXECUTION-PERFORMANCE-001 discovery window', () => {
   });
 });
 
-it('keeps an optimistic direct Mayan minimum indicative when it exceeds the fee-bounded floor', async () => {
-  const raw = fixture('mayan-quote-sol-base').response as { quotes: Record<string, unknown>[] };
-  const quote = { ...raw.quotes[0], type: 'FAST_MCTP', onlyBridging: true, hasAuction: false, referrerBps: 0,
-    effectiveAmountIn64: '500000', redeemRelayerFee64: '2743', circleMaxFee64: '0', expectedAmountOutBaseUnits: '497108', minAmountOutBaseUnits: '492286' };
-  const d = createUniversalDiscovery({ http: http({ 'price-api.mayan.finance': { quotes: [quote] } }) });
-  const result = await d.discover({ source: UNIVERSAL_NETWORKS.solana, destination: UNIVERSAL_NETWORKS.base, inputToken: SOL_USDC,
-    outputToken: BASE_USDC, amount: '500000', slippageBps: 100 }, ['mayan']);
-  expect(result.candidates).toMatchObject([{ status: 'LIVE_QUOTE', reason: 'MAYAN_MINIMUM_OUTPUT_NOT_VERIFIED' }]);
+it('BUILD-FLOFI-MAYAN-INTEGRATION-001: the direct FAST_MCTP quote is executable at FloFi\'s provable floor; every other Mayan mode stays a comparison quote', async () => {
+  // Recorded live (read-only): Swift, then FAST_MCTP with standard finality, no Circle fee, no auction, no relayer.
+  const raw = fixture('mayan-quote-sol-base-direct').response as { quotes: Record<string, unknown>[] };
+  const ask = (response: unknown, slippageBps = 100) => createUniversalDiscovery({ http: http({ 'price-api.mayan.finance': response }) })
+    .discover({ source: UNIVERSAL_NETWORKS.solana, destination: UNIVERSAL_NETWORKS.base, inputToken: SOL_USDC, outputToken: BASE_USDC, amount: '20000000', slippageBps }, ['mayan']);
+  const result = await ask(raw);
+  // Floor: (20000000 - 5999 redeem fee) minus FastMCTP's protocol fee at its 1% cap; Mayan's own (higher) minimum is never used as a guarantee.
+  expect(result.candidates.map(c => [c.bridge, c.status, c.executableBy, c.expectedOutput, c.minimumOutput, c.reason])).toEqual([
+    ['mayan-fast_mctp', 'EXECUTABLE', 'UNIVERSAL_ROUTER', '19988002', '19794061', null], ['mayan-swift', 'LIVE_QUOTE', null, '19978664', '19978664', 'MAYAN_ROUTE_NOT_EXECUTABLE']]);
+  expect(result.candidates[0]!.fees.map(f => [f.label, f.amount])).toEqual([['Mayan redeem relayer fee', '5999'], ['Mayan protocol fee (estimate, at most 1%)', '5999']]);
+  expect(result.candidates[result.recommended!]).toMatchObject({ provider: 'mayan', bridge: 'mayan-fast_mctp' });
+  // A tighter slippage bound than the provable floor allows: shown, never executable.
+  expect((await ask(raw, 50)).candidates.find(c => c.bridge === 'mayan-fast_mctp')).toMatchObject({ status: 'LIVE_QUOTE', reason: 'MAYAN_MINIMUM_BELOW_SLIPPAGE', executableBy: null });
+  // Fast finality with a Circle fee (the older recorded quote) or an auction: not the executable mode.
+  for (const patch of [{ fastMctpMinFinality: 1000, circleMaxFee64: '2200' }, { hasAuction: true }, { relayer: 'x' }, { referrerBps: 5 }, { gasDrop: 0.01 }]) {
+    const quote = { ...raw.quotes[1], ...patch };
+    expect((await ask({ quotes: [quote] })).candidates).toMatchObject([{ status: 'LIVE_QUOTE', reason: 'MAYAN_ROUTE_NOT_EXECUTABLE', executableBy: null }]);
+  }
+  // An expectation above the net input (or below the floor) cannot be the direct mode.
+  expect((await ask({ quotes: [{ ...raw.quotes[1], expectedAmountOutBaseUnits: '19994002' }] })).candidates).toMatchObject([{ status: 'LIVE_QUOTE', reason: 'MAYAN_QUOTE_INCONSISTENT' }]);
 });
