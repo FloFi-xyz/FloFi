@@ -194,8 +194,9 @@ export function indexedDbVaultBackend(db: IDBDatabase): VaultBackend {
 }
 
 export async function openPrivateVault(): Promise<VaultBackend> {
+  // No persistent-storage request: that grant covers the whole origin. Everything kept here is disposable
+  // and rebuilt from the wallet-derived account and a fresh note-index scan (BUILD-PRIVACY-003 A01).
   if (typeof indexedDB === 'undefined') throw new Error('CLOAK_STORAGE_UNAVAILABLE');
-  if (!navigator.storage || !await navigator.storage.persisted()) throw new Error('CLOAK_STORAGE_UNAVAILABLE');
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open('flofi-cloak-v2', 1);
     request.onupgradeneeded = () => request.result.createObjectStore('checkpoints');

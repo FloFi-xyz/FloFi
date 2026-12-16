@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { cloakSourceRevision, positionScanState } from './portfolio';
-import { cloakReadsAllowed, PrivateHoldings } from './private-balance';
+import { cloakReadsAllowed, PrivateHoldings, privateTotalUsd, privateValueUsd } from './private-balance';
 import { cloakBuildRevision } from '../privacy/build-gate';
 
 vi.mock('../state/jupiter-store', () => ({ useJupiter: vi.fn() }));
@@ -51,17 +51,28 @@ describe('Cloak portfolio disclosure', () => {
   it('separates unreserved, reserved and pending and preserves atomic precision in both languages', () => {
     const balance = { amounts: { SOL: 1n, USDC: 1_234_567n, USDT: 0n }, reserved: { SOL: 0n, USDC: 123_456n, USDT: 0n }, pendingCount: 2 };
     const en = renderToStaticMarkup(createElement(PrivateHoldings, { language: 'EN', balance }));
-    expect(en).toContain('Not reserved');
-    expect(en).toContain('Reserved');
+    expect(en).toContain('Spendable');
+    expect(en).toContain('In flight');
     expect(en).toContain('0.000000001');
     expect(en).toContain('1.234567');
     expect(en).toContain('0.123456');
     expect(en).toContain('Records awaiting confirmation · 2');
     const pt = renderToStaticMarkup(createElement(PrivateHoldings, { language: 'PT', balance }));
-    expect(pt).toContain('Não reservado');
-    expect(pt).toContain('Reservado');
+    expect(pt).toContain('Disponível');
+    expect(pt).toContain('Em operação');
     expect(pt).toContain('0,000000001');
     expect(pt).toContain('1,234567');
     expect(pt).toContain('Registros pendentes de confirmação · 2');
+  });
+
+  it('values private holdings with verified prices only and never shows an unknown value as zero', () => {
+    const balance = { amounts: { SOL: 1_500_000_000n, USDC: 2_000_000n, USDT: 0n }, reserved: { SOL: 0n, USDC: 500_000n, USDT: 0n }, pendingCount: 0 };
+    const prices = { SOL: { usd: '150.25', observedAt: 'now' }, USDC: { usd: '1', observedAt: 'now' } };
+    expect(privateValueUsd(1_500_000_000n, 'SOL', prices)).toBe(22537n);
+    expect(privateTotalUsd(balance, prices)).toBe(22537n + 250n);
+    expect(privateTotalUsd(balance, { SOL: prices.SOL })).toBeNull();
+    const en = renderToStaticMarkup(createElement(PrivateHoldings, { language: 'EN', balance, prices: { SOL: prices.SOL } }));
+    expect(en).toContain('Unpriced');
+    expect(en).not.toContain('Private total');
   });
 });

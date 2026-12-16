@@ -1,151 +1,342 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
-// BUILD-PRIVACY-002: the staging-only Cloak balance panel. portfolio.tsx loads this module only in builds whose
+// BUILD-PRIVACY-002…006: the staging-only Cloak panel. portfolio.tsx loads this module only in builds whose
 // FLOFI_CLOAK_REVISION is set (next.config.ts), so every other build carries none of it or the Cloak SDK.
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import { useProductBootstrap } from '../state/product-bootstrap';
 import { useJupiter } from '../state/jupiter-store';
 import { useAccountPresence } from '../state/account-presence';
 import { compatiblePrivacySession } from '../privacy/vault';
-import { subscribeSolanaSession, type SolanaSession } from '../wallet/solana-wallet';
+import { executeCloak, forgetCloakRecords, lockCloak, prepareCloak, refreshCloak, unlockCloak, useCloak } from '../privacy/holder';
+import type { OperationIntent, OperationPlan, PrivacyAsset, SwapOutput } from '../privacy/operations';
+import type { OperationRecord, OperationState } from '../privacy/journal';
+import { parseTokenAmount } from '../domain/jupiter-authoring';
 import { exactTokenAmount, shortAddress } from '../domain/wallet-portfolio';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
 import styles from './page.module.css';
 
 type Language = 'EN' | 'PT';
+export type PrivatePrices = Partial<Record<PrivacyAsset, { readonly usd: string; readonly observedAt: string }>>;
+const ASSETS = ['SOL', 'USDC', 'USDT'] as const;
+const decimalsOf = (asset: PrivacyAsset) => SOLANA_MAINNET_TOKENS[asset].decimals;
+const show = (units: bigint | string, asset: PrivacyAsset, language: Language) => exactTokenAmount(String(units), decimalsOf(asset), language);
+const cents = (value: bigint) => `$${value / 100n}.${String(value % 100n).padStart(2, '0')}`;
 
-type PrivateBalance = Awaited<ReturnType<typeof import('../privacy/recovery').readPrivateBalance>>;
+/** USD value of base units at a verified price, in cents; null when the price is missing. Never a zero for "unknown". */
+export function privateValueUsd(units: bigint, asset: PrivacyAsset, prices: PrivatePrices): bigint | null {
+  if (units === 0n) return 0n;
+  const price = prices[asset]?.usd;
+  if (!price || !/^(0|[1-9][0-9]*)(\.[0-9]{1,18})?$/.test(price)) return null;
+  const [whole, fraction = ''] = price.split('.'), scale = 10n ** 18n;
+  const exact = BigInt(whole!) * scale + BigInt(fraction.padEnd(18, '0'));
+  return units * exact * 100n / (10n ** BigInt(decimalsOf(asset)) * scale);
+}
 
-/** Only the local, explicitly authorized scan can populate this table. It never feeds shared portfolio state or totals. */
-export function PrivateHoldings({ balance, language }: { balance: PrivateBalance; language: Language }) {
-  const pt = language === 'PT';
+type Balance = { amounts: Record<PrivacyAsset, bigint>; reserved: Record<PrivacyAsset, bigint>; pendingCount: number };
+/** Each private unit counted once: spendable plus in flight. Null unless every held asset has a verified price. */
+export function privateTotalUsd(balance: Balance, prices: PrivatePrices): bigint | null {
+  let total = 0n;
+  for (const asset of ASSETS) {
+    const value = privateValueUsd(balance.amounts[asset] + balance.reserved[asset], asset, prices);
+    if (value === null) return null;
+    total += value;
+  }
+  return total;
+}
+
+/** Only the local, explicitly authorized scan populates this table. It never feeds shared portfolio state. */
+export function PrivateHoldings({ balance, language, prices = {} }: { balance: Balance; language: Language; prices?: PrivatePrices }) {
+  const pt = language === 'PT', total = privateTotalUsd(balance, prices);
   return <>
     <div className={styles.tableWrap} role="region" aria-label={pt ? 'Saldo privado' : 'Private balance'} tabIndex={0}>
       <table className={styles.table}>
-        <thead><tr><th scope="col">{pt ? 'Ativo' : 'Asset'}</th><th scope="col" className={styles.end}>{pt ? 'Não reservado' : 'Not reserved'}</th>
-          <th scope="col" className={styles.end}>{pt ? 'Reservado' : 'Reserved'}</th></tr></thead>
-        <tbody>{(['SOL', 'USDC', 'USDT'] as const).map(symbol => {
-          const { decimals } = SOLANA_MAINNET_TOKENS[symbol];
-          const show = (value: bigint) => typeof value === 'bigint' && value >= 0n ? exactTokenAmount(value.toString(), decimals, language) : pt ? 'Indisponível' : 'Unavailable';
-          return <tr key={symbol}><th scope="row">{symbol}</th><td className={styles.end}>{show(balance.amounts[symbol])}</td>
-            <td className={styles.end}>{show(balance.reserved[symbol])}</td></tr>;
+        <thead><tr><th scope="col">{pt ? 'Ativo' : 'Asset'}</th><th scope="col" className={styles.end}>{pt ? 'Disponível' : 'Spendable'}</th>
+          <th scope="col" className={styles.end}>{pt ? 'Em operação' : 'In flight'}</th><th scope="col" className={styles.end}>{pt ? 'Valor' : 'Value'}</th></tr></thead>
+        <tbody>{ASSETS.map(asset => {
+          const value = privateValueUsd(balance.amounts[asset] + balance.reserved[asset], asset, prices);
+          return <tr key={asset}><th scope="row">{asset}</th>
+            <td className={styles.end}>{show(balance.amounts[asset], asset, language)}</td>
+            <td className={styles.end}>{show(balance.reserved[asset], asset, language)}</td>
+            <td className={styles.end}>{value === null ? pt ? 'Sem preço' : 'Unpriced' : cents(value)}</td></tr>;
         })}</tbody>
       </table>
     </div>
+    {total !== null && <p className={styles.monoLine}>{pt ? 'Total privado' : 'Private total'} · {cents(total)}</p>}
     <p className={styles.note}>{pt
-      ? 'Notas verificadas no índice do Cloak. O índice pode estar atrasado. A disponibilidade para gastos exige nova verificação.'
-      : 'Verified notes from the Cloak index. The index may lag. Spending requires a fresh check.'}</p>
+      ? 'Notas verificadas no índice do Cloak, descontadas as já gastas. O índice pode estar atrasado. Preços CoinGecko dos ativos públicos da carteira.'
+      : 'Verified notes from the Cloak index, net of spent notes. The index may lag. CoinGecko prices of the wallet’s public assets.'}</p>
     {balance.pendingCount > 0 && <p className={styles.panelBody}>{pt ? 'Registros pendentes de confirmação' : 'Records awaiting confirmation'} · {balance.pendingCount}</p>}
   </>;
-}
-
-export function PrivateBalancePanel({ address, language, revision }: { address: string; language: Language; revision: string }) {
-  const { session } = useJupiter();
-  const { conversationScope, accountPresence } = useProductBootstrap();
-  const { presence } = useAccountPresence(!!conversationScope && accountPresence?.signedIn === true, accountPresence);
-  if (!presence?.signedIn || !conversationScope || !session || session.account.address !== address || !compatiblePrivacySession(session)) return null;
-  return <PrivateRead key={conversationScope + address} session={session} scope={conversationScope} revision={revision} language={language}/>;
 }
 
 /** The widened connect-src applies only to documents first loaded at these paths (proxy.ts). A client-side move keeps the first policy. */
 export function cloakReadsAllowed(documentUrl: string | undefined): boolean {
   try { return documentUrl !== undefined && ['/app', '/app/dashboard'].includes(new URL(documentUrl).pathname); } catch { return false; }
 }
+const documentReady = () => typeof performance !== 'undefined' &&
+  cloakReadsAllowed((performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.name);
 
-type Read = 'loading' | 'failed' | 'storage' | 'hidden' | PrivateBalance;
-const VISIBLE_MS = 60_000;
-
-function PrivateRead({ session, scope, revision, language }: { session: SolanaSession; scope: string; revision: string; language: Language }) {
-  const pt = language === 'PT', title = useId();
-  const [read, setRead] = useState<{ session: SolanaSession; value: Read } | null>(null);
-  const [documentReady] = useState(() => cloakReadsAllowed((performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.name));
-  const active = useRef<AbortController | null>(null);
-  const button = useRef<HTMLButtonElement | null>(null);
-  const value = read?.session === session ? read.value : null;
-  const hide = () => {
-    active.current?.abort(); active.current = null;
-    setRead(current => current && typeof current.value === 'object' ? { session: current.session, value: 'hidden' } : null);
-  };
+/** The signed-in FloFi profile and the connected, Cloak-compatible wallet; null hides every Cloak surface. */
+export function useCloakEligibility(address: string | null) {
+  const { session } = useJupiter();
+  const { conversationScope, accountPresence } = useProductBootstrap();
+  const { presence } = useAccountPresence(!!conversationScope && accountPresence?.signedIn === true, accountPresence);
+  const ready = !!address && !!presence?.signedIn && !!conversationScope && !!session && session.account.address === address && compatiblePrivacySession(session);
+  // Sign-out, another FloFi profile or another wallet: the keys are dropped (A01 session invalidation).
+  useEffect(() => { if (!ready) lockCloak(); }, [ready, conversationScope, address]);
   useEffect(() => {
-    const stop = subscribeSolanaSession(session, hide);
-    const events = session.wallet.features['standard:events'] as { on(event: 'change', callback: () => void): (() => void) | undefined };
-    const stopChanges = events.on('change', hide);
-    document.addEventListener('visibilitychange', hide);
-    window.addEventListener('pagehide', hide);
-    window.addEventListener(WALLET_PROOF_CHANGED, hide);
-    return () => {
-      active.current?.abort(); active.current = null;
-      stop(); if (typeof stopChanges === 'function') stopChanges();
-      document.removeEventListener('visibilitychange', hide);
-      window.removeEventListener('pagehide', hide);
-      window.removeEventListener(WALLET_PROOF_CHANGED, hide);
-    };
-  }, [session]);
-  async function reveal() {
-    if (active.current || document.hidden) return;
-    if (!compatiblePrivacySession(session)) { setRead({ session, value: 'failed' }); return; }
-    const controller = new AbortController();
-    active.current = controller;
-    setRead({ session, value: 'loading' });
-    try {
-      if (!window.isSecureContext || !window.indexedDB || typeof navigator.storage?.persisted !== 'function') throw new Error('CLOAK_STORAGE_UNAVAILABLE');
-      // Checked here as well so a refused persistence request gets its own message. No wallet prompt has happened yet.
-      if (!await navigator.storage.persisted() && !await navigator.storage.persist()) {
-        if (!controller.signal.aborted) { active.current = null; setRead({ session, value: 'storage' }); }
-        return;
-      }
-      if (controller.signal.aborted) return;
-      const { readPrivateBalance } = await import('../privacy/recovery');
-      if (controller.signal.aborted) return;
-      // readPrivateBalance bounds the whole read itself. The visibility timer starts only once values are shown.
-      const balance = await readPrivateBalance(session, scope, controller.signal);
-      if (controller.signal.aborted) return;
-      if (document.hidden || !compatiblePrivacySession(session)) { hide(); return; }
-      const timer = window.setTimeout(() => {
-        if (button.current && document.activeElement && button.current.closest('section')?.contains(document.activeElement)) button.current.focus();
-        hide();
-      }, VISIBLE_MS);
-      controller.signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true });
-      setRead({ session, value: balance });
-    } catch {
-      if (controller.signal.aborted) return;
-      controller.abort(); active.current = null;
-      setRead({ session, value: 'failed' });
-    }
+    window.addEventListener('pagehide', lockCloak);
+    window.addEventListener(WALLET_PROOF_CHANGED, lockCloak);
+    return () => { window.removeEventListener('pagehide', lockCloak); window.removeEventListener(WALLET_PROOF_CHANGED, lockCloak); };
+  }, []);
+  return ready ? { unlock: (signal: AbortSignal) => unlockCloak(session!, conversationScope!, signal), scope: conversationScope! } : null;
+}
+
+export function PrivateBalancePanel({ address, language, revision, prices = {}, publicTotalUsd = null }:
+  { address: string; language: Language; revision: string; prices?: PrivatePrices; publicTotalUsd?: string | null }) {
+  const eligible = useCloakEligibility(address);
+  if (!eligible) return null;
+  return <CloakPanel key={eligible.scope + address} language={language} revision={revision} prices={prices} publicTotalUsd={publicTotalUsd} unlock={eligible.unlock}/>;
+}
+
+export function UnlockButton({ language, unlock }: { language: Language; unlock: (signal: AbortSignal) => Promise<void> }) {
+  const pt = language === 'PT', cloak = useCloak(), [allowed] = useState(documentReady);
+  if (!allowed) return <button type="button" className={styles.outline} onClick={() => window.location.reload()}>{pt ? 'Recarregar página' : 'Reload page'}</button>;
+  return <button type="button" className={styles.outline} disabled={cloak.status === 'unlocking'} onClick={() => void unlock(new AbortController().signal)}>
+    {cloak.status === 'unlocking' ? pt ? 'Desbloqueando…' : 'Unlocking…' : pt ? 'Desbloquear conta privada' : 'Unlock private account'}</button>;
+}
+
+function CloakPanel({ language, revision, prices, publicTotalUsd, unlock }:
+  { language: Language; revision: string; prices: PrivatePrices; publicTotalUsd: string | null; unlock: (signal: AbortSignal) => Promise<void> }) {
+  const pt = language === 'PT', title = useId(), cloak = useCloak(), [allowed] = useState(documentReady);
+  const [confirmForget, setConfirmForget] = useState<null | 'closed' | 'open'>(null), [copied, setCopied] = useState(false);
+  const busy = cloak.status === 'unlocking' || cloak.status === 'refreshing', unlocked = cloak.status === 'ready' || cloak.status === 'refreshing';
+  const privateTotal = cloak.scan ? privateTotalUsd(cloak.scan, prices) : null;
+  // Combined only when both sides are fully priced; in-flight amounts are counted once, on the private side only.
+  const combined = privateTotal !== null && publicTotalUsd !== null && /^\d+\.\d{2}$/.test(publicTotalUsd) ? privateTotal + BigInt(publicTotalUsd.replace('.', '')) : null;
+  async function forget(includeOpen: boolean) {
+    setConfirmForget(null);
+    try { await forgetCloakRecords(includeOpen); } catch (cause) { if (cause instanceof Error && cause.message === 'CLOAK_OPERATION_OPEN') setConfirmForget('open'); }
   }
-  const visible = value !== null && typeof value === 'object';
-  const status = value === 'loading' ? pt ? 'Consultando saldo privado…' : 'Reading private balance…'
-    : visible ? pt ? 'Saldo privado exibido.' : 'Private balance shown.'
-    : value === 'hidden' ? pt ? 'Saldo privado ocultado.' : 'Private balance hidden.' : '';
   return <section className={styles.panel} aria-labelledby={title}>
     <div className={styles.panelHead}>
       <h2 className={styles.panelTitle} id={title}>{pt ? 'Saldo privado' : 'Private balance'} · Cloak</h2>
-      <span className={styles.monoLine}>Solana · {shortAddress(session.account.address)}</span>
+      <span className={styles.monoLine}>Solana{cloak.address ? ` · ${shortAddress(cloak.address)}` : ''}</span>
     </div>
     <div className={styles.panelBody}>
       <p className={styles.note}>{pt ? 'O saldo privado não entra no total público da carteira.' : 'The public wallet total excludes private balances.'}</p>
-      {!visible && <p className={styles.note}>{!documentReady ? pt
-        ? 'Recarregue esta página para consultar o saldo privado.'
-        : 'Reload this page to read your private balance.' : pt
-        ? 'Assine a mesma mensagem duas vezes para desbloquear a chave de gastos do Cloak neste dispositivo e consultar o saldo. Nenhum fundo será movimentado. Nunca compartilhe essas assinaturas.'
-        : 'Sign the same message twice to unlock your Cloak spending key on this device and read your balance. No funds will move. Never share these signatures.'}</p>}
+      {!unlocked && <p className={styles.note}>{!allowed ? pt ? 'Recarregue esta página para usar o saldo privado.' : 'Reload this page to use your private balance.' : pt
+        ? 'Assine a mesma mensagem duas vezes para desbloquear sua conta Cloak neste dispositivo. Nenhum fundo será movimentado. Nunca compartilhe essas assinaturas.'
+        : 'Sign the same message twice to unlock your Cloak account on this device. No funds will move. Never share these signatures.'}</p>}
       <div className={styles.headActions}>
-        {!documentReady
-          ? <button type="button" className={styles.outline} onClick={() => window.location.reload()}>{pt ? 'Recarregar página' : 'Reload page'}</button>
-          : visible || value === 'loading'
-          // The second click of a double-click on "View" must not cancel the read it just started.
-          ? <button type="button" ref={button} className={styles.outline} onClick={event => { if (event.detail <= 1) hide(); }}>{visible ? pt ? 'Ocultar saldo' : 'Hide balance' : pt ? 'Cancelar' : 'Cancel'}</button>
-          : <button type="button" ref={button} className={styles.outline} onClick={reveal}>{pt ? 'Consultar saldo privado' : 'View private balance'}</button>}
+        {!unlocked ? <UnlockButton language={language} unlock={unlock}/> : <>
+          <button type="button" className={styles.outline} disabled={busy} onClick={() => void refreshCloak()}>{pt ? 'Atualizar' : 'Refresh'}</button>
+          <button type="button" className={styles.outline} onClick={lockCloak}>{pt ? 'Bloquear' : 'Lock'}</button>
+        </>}
         <a className={styles.link} href={`https://github.com/FloFi-xyz/FloFi/tree/${revision}`} target="_blank" rel="noopener noreferrer">{pt ? 'Código-fonte' : 'Source code'}</a>
         <a className={styles.link} href={`https://github.com/FloFi-xyz/FloFi/blob/${revision}/THIRD_PARTY_NOTICES.md`} target="_blank" rel="noopener noreferrer">{pt ? 'Licenças' : 'Licenses'}</a>
       </div>
-      <p role="status" className={styles.note}>{status}</p>
-      {value === 'failed' && <p role="alert">{pt ? 'Saldo privado indisponível.' : 'Private balance unavailable.'}</p>}
-      {value === 'storage' && <p role="alert">{pt
-        ? 'Este navegador não permitiu armazenamento persistente para o FloFi, necessário para o saldo privado. Nenhuma assinatura foi solicitada.'
-        : 'This browser did not allow persistent storage for FloFi, which the private balance needs. No signature was requested.'}</p>}
+      <p role="status" className={styles.note}>{busy ? pt ? 'Lendo o índice do Cloak…' : 'Reading the Cloak index…' : cloak.status === 'ready' ? pt ? 'Conta privada desbloqueada.' : 'Private account unlocked.' : ''}</p>
+      {cloak.status === 'failed' && <p role="alert">{failure(cloak.code, pt)}</p>}
+      {cloak.receiveAddress && <p className={styles.monoLine}>{pt ? 'Seu endereço privado' : 'Your private address'} · <span title={cloak.receiveAddress}>{cloak.receiveAddress.slice(0, 14)}…{cloak.receiveAddress.slice(-6)}</span>{' '}
+        <button type="button" className={styles.link} onClick={() => { void navigator.clipboard?.writeText(cloak.receiveAddress!); setCopied(true); }}>{copied ? pt ? 'Copiado' : 'Copied' : pt ? 'Copiar' : 'Copy'}</button></p>}
     </div>
-    {visible && <PrivateHoldings balance={value} language={language}/>}
+    {cloak.scan && <PrivateHoldings balance={cloak.scan} language={language} prices={prices}/>}
+    {combined !== null && <p className={styles.monoLine}>{pt ? 'Público + privado' : 'Public + private'} · {cents(combined)}</p>}
+    {cloak.status === 'ready' && cloak.address && <OperationComposer language={language} wallet={cloak.address}/>}
+    {cloak.records.length > 0 && <OperationHistory records={cloak.records} language={language}/>}
+    {cloak.address && <div className={styles.panelBody}>
+      {confirmForget === null && <button type="button" className={styles.link} onClick={() => setConfirmForget('closed')}>{pt ? 'Apagar registros Cloak deste dispositivo' : 'Delete Cloak records on this device'}</button>}
+      {confirmForget !== null && <div role="alertdialog" aria-label={pt ? 'Apagar registros' : 'Delete records'}>
+        <p className={styles.note}>{confirmForget === 'open' ? pt
+          ? 'Há uma operação cujo resultado ainda não foi confirmado. Apagar agora impede que este dispositivo detecte uma duplicação dela.'
+          : 'An operation’s outcome is not confirmed yet. Deleting now stops this device from detecting a duplicate of it.' : pt
+          ? 'Apaga o histórico, as reservas e o cache de notas deste dispositivo. Seus fundos não são afetados: a conta é recuperada da assinatura da carteira e do índice do Cloak.'
+          : 'Deletes this device’s history, reservations and note cache. Your funds are unaffected: the account is recovered from your wallet signature and the Cloak index.'}</p>
+        <div className={styles.headActions}>
+          <button type="button" className={styles.outline} onClick={() => void forget(confirmForget === 'open')}>{pt ? 'Apagar' : 'Delete'}</button>
+          <button type="button" className={styles.link} onClick={() => setConfirmForget(null)}>{pt ? 'Cancelar' : 'Cancel'}</button>
+        </div>
+      </div>}
+    </div>}
   </section>;
+}
+
+const MESSAGES: Record<string, [string, string]> = {
+  CLOAK_ACCOUNT_LOCKED: ['The private account is locked. Unlock it and try again.', 'A conta privada está bloqueada. Desbloqueie e tente de novo.'],
+  CLOAK_BALANCE_UNAVAILABLE: ['The private balance is unavailable right now.', 'O saldo privado está indisponível agora.'],
+  CLOAK_STORAGE_UNAVAILABLE: ['This browser does not allow the local storage the private account needs.', 'Este navegador não permite o armazenamento local de que a conta privada precisa.'],
+  CLOAK_PUBLIC_BALANCE_INSUFFICIENT: ['The wallet’s public balance is lower than this amount.', 'O saldo público da carteira é menor que este valor.'],
+  CLOAK_PUBLIC_BALANCE_UNAVAILABLE: ['The wallet’s public balance could not be read.', 'Não foi possível ler o saldo público da carteira.'],
+  CLOAK_NETWORK_FEE_UNAVAILABLE: ['The wallet does not hold enough SOL for the network fee.', 'A carteira não tem SOL suficiente para a taxa da rede.'],
+  CLOAK_DEPOSIT_BELOW_MINIMUM: ['Cloak’s minimum deposit is 0.01 SOL or 1 USDC/USDT.', 'O depósito mínimo do Cloak é 0,01 SOL ou 1 USDC/USDT.'],
+  CLOAK_PRIVATE_BALANCE_INSUFFICIENT: ['The spendable private balance is lower than this amount.', 'O saldo privado disponível é menor que este valor.'],
+  CLOAK_CONSOLIDATION_REQUIRED: ['One operation can spend two private notes. Send part of the balance to your own private address first to combine notes.',
+    'Uma operação gasta até duas notas privadas. Envie parte do saldo ao seu próprio endereço privado para combinar as notas.'],
+  CLOAK_RECIPIENT_INVALID: ['That recipient is not valid for this operation.', 'Esse destinatário não é válido para esta operação.'],
+  CLOAK_RECIPIENT_SELF: ['That is your own private address.', 'Esse é seu próprio endereço privado.'],
+  CLOAK_AMOUNT_BELOW_FEE: ['The amount does not cover Cloak’s fee.', 'O valor não cobre a taxa do Cloak.'],
+  CLOAK_AMOUNT_INVALID: ['Enter a valid amount.', 'Informe um valor válido.'],
+  CLOAK_REVIEW_EXPIRED: ['This Review expired. Prepare it again for current fees and balances.', 'Esta revisão expirou. Prepare de novo para taxas e saldos atuais.'],
+  CLOAK_REVIEW_CHANGED: ['This Review no longer matches what was prepared.', 'Esta revisão não corresponde mais ao que foi preparado.'],
+  CLOAK_WALLET_CHANGED: ['The wallet changed after this Review.', 'A carteira mudou depois desta revisão.'],
+  CLOAK_OPERATION_DUPLICATE: ['This exact operation was already started on this device.', 'Esta mesma operação já foi iniciada neste dispositivo.'],
+  CLOAK_INPUT_RESERVED: ['Another operation is still using these private notes.', 'Outra operação ainda está usando estas notas privadas.'],
+  CLOAK_SWAP_QUOTE_UNAVAILABLE: ['No swap quote is available right now. Nothing was swapped.', 'Nenhuma cotação de swap disponível agora. Nada foi trocado.'],
+  CLOAK_SWAP_QUOTE_INVALID: ['The swap quote was not usable. Nothing was swapped.', 'A cotação do swap não pôde ser usada. Nada foi trocado.'],
+};
+export function failure(code: string | null, pt: boolean) {
+  const known = code ? MESSAGES[code] : undefined;
+  return known ? known[pt ? 1 : 0] : pt ? 'Operação privada indisponível.' : 'Private operation unavailable.';
+}
+
+export const KIND_LABEL: Record<OperationIntent['kind'], [string, string]> = {
+  deposit: ['Deposit into private balance', 'Depositar no saldo privado'], transfer: ['Send privately', 'Enviar de forma privada'],
+  withdraw: ['Withdraw to a public address', 'Sacar para um endereço público'], swap: ['Swap private SOL', 'Trocar SOL privado'],
+};
+export type ComposerSeed = Partial<{ kind: OperationIntent['kind']; asset: PrivacyAsset; amount: string; recipient: string; output: SwapOutput }>;
+
+/** Composer for one operation. Chat passes a parsed intent as `initial`; nothing is prepared until the person asks for Review. */
+export function OperationComposer({ language, wallet, initial, onSettled }:
+  { language: Language; wallet: string; initial?: ComposerSeed; onSettled?: (record: OperationRecord) => void }) {
+  const pt = language === 'PT', id = useId();
+  const [kind, setKind] = useState<OperationIntent['kind']>(initial?.kind ?? 'deposit');
+  const [asset, setAsset] = useState<PrivacyAsset>(initial?.asset ?? 'USDC');
+  const [amount, setAmount] = useState(initial?.amount ?? ''), [recipient, setRecipient] = useState(initial?.recipient ?? (initial?.kind === 'withdraw' ? wallet : ''));
+  const [output, setOutput] = useState<SwapOutput>(initial?.output ?? 'USDC'), [slippage, setSlippage] = useState('100');
+  const [plan, setPlan] = useState<OperationPlan | null>(null), [error, setError] = useState<string | null>(null), [preparing, setPreparing] = useState(false);
+  const effectiveAsset: PrivacyAsset = kind === 'swap' ? 'SOL' : asset;
+  async function prepare() {
+    setError(null); setPlan(null); setPreparing(true);
+    try {
+      const all = kind === 'withdraw' && /^(max|all|tudo)$/i.test(amount.trim());
+      const units = all ? 'max' : BigInt(parseTokenAmount(amount.trim().replace(',', '.'), decimalsOf(effectiveAsset)));
+      const intent: OperationIntent = kind === 'deposit' ? { kind, asset, amount: units as bigint }
+        : kind === 'transfer' ? { kind, asset, amount: units as bigint, recipient }
+        : kind === 'withdraw' ? { kind, asset, amount: units, recipient }
+        : { kind, amount: units as bigint, output, slippageBps: Number(slippage) };
+      setPlan(await prepareCloak(intent));
+    } catch (cause) { setError(cause instanceof Error && /^[A-Z_]+$/.test(cause.message) ? cause.message : 'CLOAK_AMOUNT_INVALID'); }
+    finally { setPreparing(false); }
+  }
+  return <div className={styles.panelBody}>
+    <form aria-labelledby={id} onSubmit={event => { event.preventDefault(); void prepare(); }}>
+      <h3 id={id} className={styles.panelTitle}>{pt ? 'Operação privada' : 'Private operation'}</h3>
+      <div className={styles.headActions}>
+        <label><span className={styles.srOnly}>{pt ? 'Operação' : 'Operation'}</span>
+          <select className={styles.select} value={kind} onChange={event => { setKind(event.target.value as OperationIntent['kind']); setPlan(null); }}>
+            {(Object.keys(KIND_LABEL) as OperationIntent['kind'][]).map(value => <option key={value} value={value}>{KIND_LABEL[value][pt ? 1 : 0]}</option>)}
+          </select></label>
+        {kind !== 'swap' ? <label><span className={styles.srOnly}>{pt ? 'Ativo' : 'Asset'}</span>
+          <select className={styles.select} value={asset} onChange={event => { setAsset(event.target.value as PrivacyAsset); setPlan(null); }}>
+            {ASSETS.map(value => <option key={value}>{value}</option>)}</select></label>
+          : <label>{pt ? 'Recebe' : 'Receive'} <select className={styles.select} value={output} onChange={event => { setOutput(event.target.value as SwapOutput); setPlan(null); }}>
+            <option>USDC</option><option>USDT</option></select></label>}
+        <label><span className={styles.srOnly}>{pt ? 'Valor' : 'Amount'}</span>
+          <input className={styles.select} inputMode="decimal" autoComplete="off" value={amount} placeholder={kind === 'withdraw' ? pt ? 'Valor ou tudo' : 'Amount or max' : pt ? 'Valor' : 'Amount'}
+            onChange={event => { setAmount(event.target.value); setPlan(null); }}/> {effectiveAsset}</label>
+      </div>
+      {(kind === 'transfer' || kind === 'withdraw') && <label className={styles.headActions}>
+        <span>{kind === 'transfer' ? pt ? 'Endereço privado (cloak_…)' : 'Private address (cloak_…)' : pt ? 'Endereço público Solana' : 'Public Solana address'}</span>
+        <input className={styles.select} autoComplete="off" spellCheck={false} value={recipient} onChange={event => { setRecipient(event.target.value); setPlan(null); }}/></label>}
+      {kind === 'swap' && <label className={styles.headActions}><span>{pt ? 'Tolerância de preço (bps)' : 'Price tolerance (bps)'}</span>
+        <input className={styles.select} inputMode="numeric" value={slippage} onChange={event => { setSlippage(event.target.value); setPlan(null); }}/></label>}
+      <p className={styles.note}>{disclosure(kind, pt)}</p>
+      <button type="submit" className={styles.primary} disabled={preparing || !amount.trim()}>{preparing ? pt ? 'Preparando…' : 'Preparing…' : pt ? 'Revisar' : 'Review'}</button>
+      {error && <p role="alert">{failure(error, pt)}</p>}
+    </form>
+    {plan && <OperationReview plan={plan} language={language} onDone={record => { setPlan(null); onSettled?.(record); }} onCancel={() => setPlan(null)}/>}
+  </div>;
+}
+
+/** Material privacy facts per operation. They stay visible at composition and at Review. */
+export function disclosure(kind: OperationIntent['kind'], pt: boolean) {
+  switch (kind) {
+    case 'deposit': return pt ? 'Depósito público: o endereço da carteira, o ativo e o valor ficam visíveis on-chain. O saldo resultante fica privado.'
+      : 'A public deposit: the wallet address, asset and amount are visible on chain. The resulting balance is private.';
+    case 'transfer': return pt ? 'Envio privado entre contas Cloak: valor e destinatário não aparecem on-chain. O destinatário precisa de um endereço cloak_. Um endereço Solana comum não serve.'
+      : 'A private send between Cloak accounts: the amount and recipient are not shown on chain. The recipient needs a cloak_ address; an ordinary Solana address cannot receive privately.';
+    case 'withdraw': return pt ? 'Saque público: o endereço de destino e o valor recebido ficam visíveis on-chain. A taxa do Cloak sai do valor sacado.'
+      : 'A public withdrawal: the destination address and amount received are visible on chain. Cloak’s fee comes out of the amount withdrawn.';
+    case 'swap': return pt ? 'SOL privado é vendido via Jupiter pelo relay do Cloak. O USDC/USDT recebido vai para a sua conta pública e fica visível. O troco em SOL continua privado. Se o swap expirar, o valor volta ao saldo privado menos a taxa.'
+      : 'Private SOL is sold through Jupiter by Cloak’s relay. The USDC/USDT received goes to your public account and is visible. SOL change stays private. If the swap times out, the amount returns to your private balance net of the fee.';
+  }
+}
+
+export function OperationReview({ plan, language, onDone, onCancel }: { plan: OperationPlan; language: Language; onDone: (record: OperationRecord) => void; onCancel: () => void }) {
+  const pt = language === 'PT', title = useId();
+  const [stage, setStage] = useState<'review' | 'running' | 'done'>('review'), [step, setStep] = useState(''), [record, setRecord] = useState<OperationRecord | null>(null);
+  const [now, setNow] = useState(() => Date.now()), [error, setError] = useState<string | null>(null);
+  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1_000); return () => clearInterval(timer); }, []);
+  const expired = now > plan.expiresAt && stage === 'review';
+  async function authorize() {
+    setStage('running'); setError(null);
+    try {
+      const settled = await executeCloak(plan, (value, detail) => setStep(value + (detail ? ` · ${detail.slice(0, 8)}…` : '')));
+      setRecord(settled); setStage('done'); onDone(settled);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'CLOAK_UNAVAILABLE'); setStage('review'); }
+  }
+  return <section className={styles.panelBody} aria-labelledby={title}>
+    <h3 id={title} className={styles.panelTitle}>{pt ? 'Revisão' : 'Review'}</h3>
+    <table className={styles.table}><tbody>{reviewRows(plan, language).map(([label, value]) => <tr key={label}><th scope="row">{label}</th><td className={styles.end}>{value}</td></tr>)}</tbody></table>
+    <p className={styles.note}>{disclosure(plan.kind, pt)}</p>
+    <p className={styles.note}>{plan.kind === 'deposit' ? pt ? 'A carteira assina a transação de depósito e uma mensagem de registro da chave de visualização.'
+      : 'The wallet signs the deposit transaction and a viewing-key registration message.' : pt
+      ? 'A carteira assina uma mensagem que autentica este pedido no relay do Cloak. Nenhuma transação pública é assinada.'
+      : 'The wallet signs one message that authenticates this request to Cloak’s relay. No public transaction is signed.'}</p>
+    {stage === 'review' && <div className={styles.headActions}>
+      <button type="button" className={styles.primary} disabled={expired} onClick={() => void authorize()}>{pt ? 'Autorizar na carteira' : 'Authorize in wallet'}</button>
+      <button type="button" className={styles.outline} onClick={onCancel}>{pt ? 'Cancelar' : 'Cancel'}</button>
+      <span className={styles.monoLine}>{expired ? pt ? 'Revisão expirada' : 'Review expired' : `${Math.max(0, Math.ceil((plan.expiresAt - now) / 1000))} s`}</span>
+    </div>}
+    {stage === 'running' && <p role="status">{pt ? 'Executando' : 'Running'} · {step}</p>}
+    {record && <p role="status"><span className={styles.pill} data-tone={tone(record.state)}>{stateLabel(record.state, pt)}</span>
+      {record.signature && <> · <a className={styles.link} href={`https://solscan.io/tx/${record.signature}`} target="_blank" rel="noopener noreferrer">{record.signature.slice(0, 8)}…</a></>}</p>}
+    {error && <p role="alert">{failure(error, pt)}</p>}
+  </section>;
+}
+
+/** Every verified figure the Review shows. Exported so Chat's card shows exactly the same rows. */
+export function reviewRows(plan: OperationPlan, language: Language): [string, string][] {
+  const pt = language === 'PT';
+  return [
+    [pt ? 'Ação' : 'Action', KIND_LABEL[plan.kind][pt ? 1 : 0]],
+    [pt ? 'Rede' : 'Network', 'Solana Mainnet · Cloak'],
+    [pt ? 'Valor' : 'Amount', `${show(plan.kind === 'withdraw' ? plan.gross : plan.amount, plan.asset, language)} ${plan.asset}`],
+    ...plan.kind === 'withdraw' ? [[pt ? 'Recebido no destino' : 'Received at destination', `${show(plan.amount, plan.asset, language)} ${plan.asset}`] as [string, string]] : [],
+    ...plan.kind === 'swap' && plan.quote ? [[pt ? 'Recebido (cotação)' : 'Received (quote)', `${show(plan.quote.outAmount, plan.outputAsset!, language)} ${plan.outputAsset}`] as [string, string],
+      [pt ? 'Mínimo garantido' : 'Guaranteed minimum', `${show(plan.quote.minOutAmount, plan.outputAsset!, language)} ${plan.outputAsset}`] as [string, string],
+      [pt ? 'Rota' : 'Route', `Jupiter${plan.quote.route.length ? ` · ${plan.quote.route.join(' → ')}` : ''} · ${pt ? 'impacto' : 'impact'} ${plan.quote.priceImpactPct}%`] as [string, string]] : [],
+    [pt ? 'Taxa do Cloak' : 'Cloak fee', `${show(plan.protocolFee, plan.asset, language)} ${plan.asset}`],
+    [pt ? 'Taxa da rede (carteira, máx.)' : 'Network fee (wallet, max.)', plan.networkFee === 0n ? pt ? 'Paga pelo relay do Cloak' : 'Paid by Cloak’s relay' : `${show(plan.networkFee, 'SOL', language)} SOL`],
+    ...plan.recipient ? [[pt ? 'Destino' : 'Destination', plan.recipient.startsWith('cloak_') ? `${plan.recipient.slice(0, 14)}…${plan.recipient.slice(-6)}` : plan.recipient] as [string, string]] : [],
+    ...plan.change > 0n ? [[pt ? 'Troco privado' : 'Private change', `${show(plan.change, plan.asset, language)} ${plan.asset}`] as [string, string]] : [],
+    ...plan.publicBalance !== undefined ? [[pt ? 'Saldo público' : 'Public balance', `${show(plan.publicBalance, plan.asset, language)} ${plan.asset}`] as [string, string]] : [],
+    [pt ? 'Carteira' : 'Wallet', shortAddress(plan.wallet)],
+  ];
+}
+
+export const tone = (state: OperationState) => state === 'FINALIZED' ? 'success' : state === 'FAILED' || state === 'CANCELLED' ? 'info' : 'attention';
+export function stateLabel(state: OperationState, pt: boolean) {
+  const labels: Record<OperationState, [string, string]> = {
+    PREPARED: ['Prepared', 'Preparada'], AUTHORIZED: ['Authorized', 'Autorizada'], SUBMITTED: ['Submitted', 'Enviada'], FINALIZED: ['Finalized', 'Finalizada'],
+    FAILED: ['Not executed', 'Não executada'], UNCERTAIN: ['Outcome being confirmed', 'Resultado em confirmação'], CANCELLED: ['Cancelled', 'Cancelada'],
+    REFUNDED: ['Refunded to private balance', 'Devolvida ao saldo privado'],
+  };
+  return labels[state][pt ? 1 : 0];
+}
+
+export function OperationHistory({ records, language }: { records: readonly OperationRecord[]; language: Language }) {
+  const pt = language === 'PT';
+  return <div className={styles.panelBody}>
+    <h3 className={styles.panelTitle}>{pt ? 'Histórico privado neste dispositivo' : 'Private history on this device'}</h3>
+    <ul className={styles.positions}>{records.slice(0, 20).map(record => <li key={record.id} className={styles.monoLine}>
+      <span className={styles.pill} data-tone={tone(record.state)}>{stateLabel(record.state, pt)}</span>{' '}
+      {KIND_LABEL[record.kind][pt ? 1 : 0]} · {show(record.amount, record.asset, language)} {record.asset}{record.outputAsset ? ` → ${record.outputAsset}` : ''}
+      {record.counterparty ? ` · ${record.counterparty.length > 24 ? shortAddress(record.counterparty) : record.counterparty}` : ''}
+      {' · '}{new Date(record.createdAt).toLocaleString(pt ? 'pt-BR' : 'en-US')}
+      {record.signature && <> · <a className={styles.link} href={`https://solscan.io/tx/${record.signature}`} target="_blank" rel="noopener noreferrer">{record.signature.slice(0, 8)}…</a></>}
+    </li>)}</ul>
+  </div>;
 }
