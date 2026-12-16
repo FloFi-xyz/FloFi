@@ -22,6 +22,8 @@ import { useLocale } from '../i18n/locale';
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { BitcoinChatCard } from './dashboard/bitcoin-chat-card';
+import { bitcoinTransferDetails } from '../domain/bitcoin-transfer-authoring';
 import { appliedMcpApprovalView, approvalHandoffPreview, approvalHandoffView, claimApprovalHandoff, markApprovalApplied, openBrowserApprovalHandoff, resumeApprovalHandoff, setAppliedDeveloperSharing, setAppliedMcpSharing, setApprovalSharing } from '../app/approve-action';
 import { DEVELOPER_LINK_PREFIX } from '../developer/link-format';
 import { AUTOMATION_LINK_PREFIX } from '../automations/link-format';
@@ -546,6 +548,9 @@ export function ApprovalHandoff({ onAutomationChange, slot = null, surface = 'ca
   const fullLink = secret && SECRET.test(secret) ? `${window.location.origin}/approve#${secret}` : null;
   const links = fullLink ? walletDeepLinks(fullLink, window.location.origin) : null;
   const wrongWallet = Boolean(proven && error && CLAIM_TEXT[error] && !claimed);
+  const bitcoin = loaded && ownerPresent && view.steps.length === 1 && view.steps[0]?.network === 'bitcoin' &&
+    savedWorkflowHash(state.workflow as SemanticWorkflow) === view.workflowHash
+    ? (state.workflow as SemanticWorkflow).nodes.map(bitcoinTransferDetails).find(Boolean) : null;
   const networks = [...new Set(view.steps.flatMap(s => [s.network, s.destinationNetwork].filter(Boolean)))].join(' → ');
   let message: ReactNode;
   const notice = APPROVAL_NOTICE[approvalNoticePhase(execution, view.workflowRun?.run)];
@@ -580,6 +585,8 @@ export function ApprovalHandoff({ onAutomationChange, slot = null, surface = 'ca
     </div>
     {errorText && <p className="error-banner" role="alert">{tr(errorText, shown ?? '')}</p>}
     {otherNamespace && !claimed && <p className="muted">{tr('This workflow uses an EVM wallet and a Solana wallet: both must be proven before it starts.')}</p>}
+    {bitcoin && <BitcoinChatCard key={view.approvalId} locked handoffId={view.approvalId}
+      request={{ intent: 'SEND', recipient: bitcoin.recipient, amount: { kind: 'SATS', sats: bitcoin.amountSats } }}/>}
     {view.workflowRun && <WorkflowRunPanel claim={view.workflowRun} approvalId={view.approvalId} secret={secret && SECRET.test(secret) ? secret : null} statusShared={view.statusShared}
       onProposal={onRunProposal} onError={setError}/>}
     {!fromAutomation && !fromEditor && <label className="approval-share"><input type="checkbox" disabled={busy || mcpSharingUnavailable || Boolean(recovery && !appliedDeveloper && !appliedMcp)} checked={sharing}

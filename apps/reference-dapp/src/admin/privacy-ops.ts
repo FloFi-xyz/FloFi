@@ -249,7 +249,8 @@ const PURGED_WORKFLOW_RUNS = `
  */
 const BITCOIN_RUNS = `SELECT regexp_replace(l.name, '[.]jsonl$', '') FROM execution_logs l JOIN execution_log_segments s USING (tenant_id, namespace, name)
       WHERE l.tenant_id = $1 AND l.namespace = 'bitcoin-transfer' AND l.kind = 'RUN' AND s.seq = 0
-        AND (split_part(convert_from(s.bytes, 'UTF8'), E'\\n', 1)::jsonb #>> '{review,owner}') = $2`;
+        AND CASE WHEN s.namespace = 'bitcoin-transfer' AND s.name LIKE 'btctx-%.jsonl' AND s.seq = 0
+          THEN split_part(convert_from(s.bytes, 'UTF8'), E'\\n', 1)::jsonb #>> '{review,owner}' END = $2`;
 const subjectText = (purged: boolean) => `t.tenant_id = $1 AND (($2::text IS NOT NULL AND (
       t.run_id IN (SELECT run_id FROM execution_runs WHERE tenant_id = $1 AND owner_account = $2)
       OR t.run_id IN (${BITCOIN_RUNS})
@@ -281,7 +282,7 @@ export async function privacyAccess(db: Database, tenantId: string, requestId: s
     const purges = await workflowPurges(tx);
     const bitcoinRuns = s.account ? (await tx.query<{ run_id: string; status: string; created_at: Date; updated_at: Date }>(`SELECT r.run_id, r.status,
         r.created_at, r.updated_at FROM execution_runs r WHERE r.tenant_id = $1 AND r.flow = 'bitcoin-transfer' AND r.run_id IN (${BITCOIN_RUNS})
-        ORDER BY r.created_at LIMIT 1000`, [tenantId, s.account])).rows : [];
+        ORDER BY r.created_at, r.run_id`, [tenantId, s.account])).rows : [];
     const [runs, texts, workflowRuns, deletedAttempts] = await Promise.all([
       s.account ? tx.query<{ flow: string; n: number }>(`SELECT flow, count(*)::int AS n FROM execution_runs WHERE tenant_id = $1 AND owner_account = $2 GROUP BY flow ORDER BY flow`,
         [tenantId, s.account]) : Promise.resolve({ rows: [] as { flow: string; n: number }[] }),

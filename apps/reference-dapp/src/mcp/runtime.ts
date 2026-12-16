@@ -85,9 +85,9 @@ async function evidenceOf(flow: FlowName, record: Result<unknown> | null): Promi
     content: JSON.parse(new TextDecoder().decode(evidence.bytes)) as unknown } };
 }
 
-const infoOf = (result: { ok: boolean; value?: unknown } | null) => {
-  const value = result?.ok ? result.value as { executionEnabled?: unknown; networks?: unknown } | null : null;
-  return value && typeof value.executionEnabled === 'boolean' ? { executionEnabled: value.executionEnabled,
+const infoOf = (flow: FlowName, result: { ok: boolean; value?: unknown } | null) => {
+  const value = result?.ok ? result.value as { executionEnabled?: unknown; classifierConfigured?: unknown; networks?: unknown } | null : null;
+  return value && typeof value.executionEnabled === 'boolean' ? { executionEnabled: value.executionEnabled && (flow !== 'bitcoin-transfer' || value.classifierConfigured === true),
     ...(Array.isArray(value.networks) && value.networks.every(n => typeof n === 'string') ? { networks: value.networks as string[] } : {}) } : null;
 };
 
@@ -101,7 +101,7 @@ export function deploymentRuntime(env: Env = process.env, budget?: RequestBudget
   return {
     kind: flowRuntimeKind(env),
     mode: flow => cloudFlowMode(flow, env),
-    info: async flow => infoOf(await cloudFlow<unknown>(flow, 'info', [], { env })),
+    info: async flow => infoOf(flow, await cloudFlow<unknown>(flow, 'info', [], { env })),
     preview: async (flow, args, purpose, signal) => await cloudPreview(flow, args, { env, ...(purpose ? { purpose } : {}),
       ...(signal ? { signal } : {}) }) ?? REQUIRED,
     run: async (runId, owner) => await cloudRun(runId, owner, { env }) ?? REQUIRED,
@@ -135,7 +135,7 @@ function budgetedDeploymentRuntime(env: Env, budget: RequestBudget): McpRuntime 
       const result = fact(await cloudFlow<unknown>(flow, 'mode', [], read()));
       return result === null ? null : result.ok && (result.value === 'live' || result.value === 'harness') ? result.value : 'off';
     },
-    info: async flow => infoOf(fact(await cloudFlow<unknown>(flow, 'info', [], read()))),
+    info: async flow => infoOf(flow, fact(await cloudFlow<unknown>(flow, 'info', [], read()))),
     preview: async (flow, args, purpose, signal) => checked<unknown>(await cloudPreview(flow, args, { env, transport,
       ...(purpose ? { purpose } : {}), ...(signal ? { signal } : {}), timeoutMs: cap(MCP_UPSTREAM_TIMEOUTS.preview), maxAttempts: 1 }) ?? REQUIRED),
     // The same per-read cap as every other upstream read (never the client's 30 s default, which outlived the tool's own cap).
@@ -245,7 +245,7 @@ export function embeddedMcpRuntime(runtime: Pick<EmbeddedRuntime, 'backend' | 'r
   return {
     kind: 'embedded',
     mode: async flow => { const r = await runtime.backend.callFlow(flow, 'mode', [], undefined, null, currentBetaIdentity()); return r.ok && (r.value === 'live' || r.value === 'harness') ? r.value : 'off'; },
-    info: async flow => infoOf(await runtime.backend.callFlow(flow, 'info', [], undefined, null, currentBetaIdentity()).catch(() => null)),
+    info: async flow => infoOf(flow, await runtime.backend.callFlow(flow, 'info', [], undefined, null, currentBetaIdentity()).catch(() => null)),
     preview: async (flow, args, purpose, signal) => { const r = await guard(() => runtime.backend.previewFlow(flow, args, purpose,
       { betaIdentity: currentBetaIdentity(), ...(signal ? { signal } : {}) })); return r.ok ? r.value : r; },
     run: (runId, owner) => guard(() => runtime.run(runId, owner)),

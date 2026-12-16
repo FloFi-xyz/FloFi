@@ -180,13 +180,14 @@ const LendingComposition = Type.Object({
 /** BUILD-RH-002: a transfer on Robinhood Chain (real funds): native ETH or an official catalog asset, to the signing wallet or a recipient. BUILD-BASE-001: and Base. */
 const Transfer = Type.Object({
   version: Type.Optional(Version), action: Type.Literal('transfer'),
-  network: enumOf(['robinhood', 'base', 'arbitrum-one', 'ethereum', 'solana', 'solana-devnet', 'ethereum-sepolia', 'robinhood-testnet'] as const, 'The network of this same-chain transfer. ' +
-    'robinhood, base, arbitrum-one, ethereum and solana move real funds; solana-devnet moves valueless test tokens. ethereum-sepolia and robinhood-testnet support native test-ETH self-transfers only.'),
-  asset: Type.Union([Type.Literal('ETH'), Type.Literal('SOL'), CatalogSymbol], { description: 'EVM: native ETH, or a symbol or whole name of the selected network\'s ' +
-    'validated official catalog. Solana: SOL, USDC or USDT (solana-devnet: SOL or devUSDC), or an SPL token mint address together with decimals and tokenProgram.' }),
+  network: enumOf(['robinhood', 'base', 'arbitrum-one', 'ethereum', 'solana', 'solana-devnet', 'ethereum-sepolia', 'robinhood-testnet', 'bitcoin'] as const, 'The network of this same-chain transfer. ' +
+    'robinhood, base, arbitrum-one, ethereum, solana and bitcoin move real funds; solana-devnet moves valueless test tokens. ethereum-sepolia and robinhood-testnet support native test-ETH self-transfers only. ' +
+    'bitcoin: native BTC on Bitcoin Mainnet only (never WBTC or another token), to an explicit Bitcoin address, signed in the owner\'s own Bitcoin wallet; Bitcoin is never a bridge source.'),
+  asset: Type.Union([Type.Literal('ETH'), Type.Literal('SOL'), Type.Literal('BTC'), CatalogSymbol], { description: 'EVM: native ETH, or a symbol or whole name of the selected network\'s ' +
+    'validated official catalog. Solana: SOL, USDC or USDT (solana-devnet: SOL or devUSDC), or an SPL token mint address together with decimals and tokenProgram. Bitcoin: BTC only.' }),
   amount: Decimal('Amount as a decimal string.'),
-  recipient: Type.Optional(Type.Union([EvmAddress('EVM recipient.'), SolanaAddress('Solana recipient wallet address.')], { description: 'Recipient. EVM: omit to transfer ' +
-    'to the wallet that signs in the FloFi app (bound at Review). Solana: required — the destination wallet; FloFi never substitutes the signing wallet.' })),
+  recipient: Type.Optional(Type.Union([EvmAddress('EVM recipient.'), SolanaAddress('Solana recipient wallet address.'), BitcoinAddress], { description: 'Recipient. EVM: omit to transfer ' +
+    'to the wallet that signs in the FloFi app (bound at Review). Solana and Bitcoin: required — the destination address; FloFi never substitutes the signing wallet.' })),
   decimals: Type.Optional(Type.Integer({ minimum: 0, maximum: 18, description: 'Solana SPL mint transfers only: the token\'s decimals (verified on chain).' })),
   tokenProgram: Type.Optional(enumOf(['spl-token', 'token-2022'] as const, 'Solana SPL mint transfers only: the token program (verified on chain).')),
 }, strict);
@@ -330,12 +331,13 @@ const PublicLiquidity = Type.Object({
 }, strict);
 const PublicTransfer = Type.Object({
   version: Type.Optional(Version), action: Type.Literal('transfer'),
-  network: enumOf(['robinhood', 'base', 'arbitrum-one', 'ethereum', 'solana'] as const, 'The network of this same-chain transfer (real funds).'),
-  asset: Type.Union([Type.Literal('ETH'), Type.Literal('SOL'), CatalogSymbol], { description: 'EVM: native ETH, or a symbol or whole name of the selected network\'s ' +
-    'validated official catalog. Solana: SOL, USDC or USDT, or an SPL token mint address together with decimals and tokenProgram.' }),
+  network: enumOf(['robinhood', 'base', 'arbitrum-one', 'ethereum', 'solana', 'bitcoin'] as const, 'The network of this same-chain transfer (real funds). bitcoin: native BTC on ' +
+    'Bitcoin Mainnet only (never WBTC or another token), to an explicit Bitcoin address, signed in the owner\'s own Bitcoin wallet; Bitcoin is never a bridge source.'),
+  asset: Type.Union([Type.Literal('ETH'), Type.Literal('SOL'), Type.Literal('BTC'), CatalogSymbol], { description: 'EVM: native ETH, or a symbol or whole name of the selected network\'s ' +
+    'validated official catalog. Solana: SOL, USDC or USDT, or an SPL token mint address together with decimals and tokenProgram. Bitcoin: BTC only.' }),
   amount: Decimal('Amount as a decimal string.'),
-  recipient: Type.Optional(Type.Union([EvmAddress('EVM recipient.'), SolanaAddress('Solana recipient wallet address.')], { description: 'Recipient. EVM: omit to transfer ' +
-    'to the wallet that signs in the FloFi app (bound at Review). Solana: required — the destination wallet; FloFi never substitutes the signing wallet.' })),
+  recipient: Type.Optional(Type.Union([EvmAddress('EVM recipient.'), SolanaAddress('Solana recipient wallet address.'), BitcoinAddress], { description: 'Recipient. EVM: omit to transfer ' +
+    'to the wallet that signs in the FloFi app (bound at Review). Solana and Bitcoin: required — the destination address; FloFi never substitutes the signing wallet.' })),
   decimals: Type.Optional(Type.Integer({ minimum: 0, maximum: 18, description: 'Solana SPL mint transfers only: the token\'s decimals (verified on chain).' })),
   tokenProgram: Type.Optional(enumOf(['spl-token', 'token-2022'] as const, 'Solana SPL mint transfers only: the token program (verified on chain).')),
 }, strict);

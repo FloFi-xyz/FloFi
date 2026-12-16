@@ -236,4 +236,19 @@ describe('native Bitcoin transfer coordinator', () => {
     await expect(disabled.service.begin(readOnly.id, ACCOUNT, disabled.signer.owner)).rejects.toThrow('BITCOIN_TRANSFER_EXECUTION_NOT_ENABLED');
     expect((await disabled.service.status(readOnly.id, ACCOUNT) as BitcoinTransferRecord).attempt).toBeNull();
   });
+
+  // Public execution is authorized by the user's own account, proven wallet and signature. The operator's deployment switch enables the
+  // capability for everyone; no operator, FloFi-owner or acceptance-test identity exists in the service's inputs or checks.
+  it('lets any account execute its own transfer once the deployment switch is on, with no operator identity involved', async () => {
+    const { signer, service } = setup();
+    for (const account of [OTHER, 'acct_' + 'c'.repeat(32)]) {
+      const run = await service.simulate(account, request(signer.owner, { kind: 'SATS', sats: '25000' }));
+      await service.review(run.id, account, run.review.commitment);
+      const begun = await service.begin(run.id, account, signer.owner);
+      expect(begun.record.attempt).toMatchObject({ state: 'PREPARED', rawHex: null });
+      const submitted = await service.submit(run.id, account, signer.signPlan(run.review.plan).finalizedPsbt);
+      expect(submitted.attempt).toMatchObject({ state: 'PENDING', broadcasts: 1 });
+      expect((await service.list(account)).map(r => r.id)).toEqual([run.id]);
+    }
+  });
 });

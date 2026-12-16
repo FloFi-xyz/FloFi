@@ -834,7 +834,16 @@ export function createBackend(options: BackendOptions) {
   }
 
   /** Read-only observation of an attempt that may have reached the network. Never submits; never touches PREPARED. */
-  const reconcile: WorkHandler = async (item, settle, log) => {
+  const reconcile: WorkHandler = async (item, complete, log) => {
+    // All retry paths, including a disabled flow and transient failures, must leave unresolved BTC runs sweepable.
+    const settle: typeof complete = decision => {
+      if (item.payload.namespace === 'bitcoin-transfer' && decision.outcome === 'RETRY' &&
+          (item.deliveries >= MAX_DELIVERIES - 1 || Date.now() + decision.delayMs - item.createdAt.getTime() >= MAX_AGE_MS)) {
+        log.info('reconcile.renewed', { flow: 'bitcoin-transfer', run_id: item.runId, delivery: item.deliveries });
+        return complete({ outcome: 'DONE' });
+      }
+      return complete(decision);
+    };
     const target = payload(item);
     if (!target) { await settle({ outcome: 'DEAD', reason: 'WORK_PAYLOAD_INVALID' }); return; }
     const { flow, runId, definition } = target;
@@ -865,9 +874,7 @@ export function createBackend(options: BackendOptions) {
         // BUILD-BITCOIN-WALLET-003: an unresolved Bitcoin transfer outlives any one work item's budget (a dropped transaction stays unresolved until a
         // conflicting spend is final). Before the item would be dead-lettered, it ends DONE and the sweeper re-creates a fresh reconcile item from the
         // run's durable `needs_observation`: observation continues with the browser closed. Nothing is rebroadcast; only the owner can resend.
-        const renew = flow === 'bitcoin-transfer' && pending && (item.deliveries >= MAX_DELIVERIES - 1 || Date.now() + delayMs - item.createdAt.getTime() > MAX_AGE_MS);
-        if (renew) log.info('reconcile.renewed', { flow, run_id: runId, delivery: item.deliveries });
-        await settle(pending && !renew ? { outcome: 'RETRY', delayMs, reason } : { outcome: 'DONE' });
+        await settle(pending ? { outcome: 'RETRY', delayMs, reason } : { outcome: 'DONE' });
       });
       if (conflict) {
         const { record, reason } = conflict as { record: unknown; reason: string };
@@ -892,6 +899,7 @@ export function createBackend(options: BackendOptions) {
       if (code === definition.busyCode || code === 'EXECUTION_LEASE_LOST') { await settle({ outcome: 'RETRY', delayMs: 2_000, reason: code }); return; }
       // Stored state that fails validation is never acted on; it needs an operator.
       if (/CORRUPT/.test(code)) { log.error('reconcile.state_corrupt', { flow, run_id: runId, error_code: code }); await settle({ outcome: 'DEAD', reason: code }); return; }
+      if (flow === 'bitcoin-transfer') { await settle({ outcome: 'RETRY', delayMs: backoffMs(item.deliveries), reason: code }); return; }
       throw error;
     }
   };

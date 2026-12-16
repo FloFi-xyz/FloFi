@@ -21,6 +21,8 @@
  * exactly as in the DApp. A decision only DESCRIBES what to do (propose, cancel, status…); the service performs it through the shared
  * platform. Nothing here can approve, sign or execute, and no message is ever treated as authorization.
  */
+import { bitcoinSendChatTurn } from '../../domain/bitcoin-send-chat';
+import { formatBtc } from '../../domain/bitcoin-amount';
 import { BUY_BITCOIN_RELATIVE_UNAVAILABLE, buyBitcoinTurn, type BuyBitcoinDraft, type BuyBitcoinOpen } from '../../domain/buy-bitcoin';
 import { parseLocalCommand, type Command } from '../../domain/commands';
 import { MAX_WORKFLOW_STEPS } from '../../engine/strategy-spec';
@@ -362,6 +364,20 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   // BTC-NATIVE-001: Buy Bitcoin, read deterministically and asked one field at a time (the web chat's same journey, domain/buy-bitcoin.ts), then the
   // exact universal bridge command to Bitcoin. "My wallet" never becomes a Bitcoin address; nothing reaches a model.
   const bitcoinLanguage = PORTUGUESE.test(raw) ? 'PT' : state.language;
+  // A channel link must bind one exact amount and recipient. Never infer them from an unanchored chat-card prefill.
+  const send = bitcoinSendChatTurn(raw);
+  if (send?.kind === 'REFUSED') return decision('REPLY', send.code, greet([text(send.text[bitcoinLanguage])]), greeted);
+  if (send?.kind === 'CARD' && send.card.intent === 'SEND') {
+    const { amount, recipient } = send.card;
+    const exact = /^(?:send|transfer|pay|envie|enviar|mande|transfira|pague)\s+(?:\d+(?:[.,]\d{1,8})?\s*(?:btc|bitcoins?)|\d+(?:[.,]\d{3})*\s*(?:sats?|satoshis?))(?: (?:on|na) Bitcoin)? (?:to|para) [a-z0-9]+(?: (?:on|na) Bitcoin)?[.]?$/i;
+    if (!exact.test(raw.trim()) || amount?.kind !== 'SATS' || !recipient)
+      return decision('REPLY', 'BITCOIN_TRANSFER_EXACT_REQUIRED', greet([text(bitcoinLanguage === 'PT'
+        ? 'Informe um valor exato e um endereço Bitcoin Mainnet. Exemplo: envie 0,001 BTC para <endereço>.'
+        : 'Enter an exact amount and one Bitcoin Mainnet address. Example: send 0.001 BTC to <address>.')]), greeted);
+    const command = parseLocalCommand(`send ${formatBtc(amount.sats)} BTC on Bitcoin to ${recipient}`, BASE, CONTEXT, null);
+    const next = withCopilot(greeted, recordProposal(closeSegment(conversation), environment(command, learning), command), environment(command, learning), { pending: command });
+    return decision('PROPOSE', 'PROPOSED_EXACT', greet([]), { ...next, language: bitcoinLanguage }, { command });
+  }
   const exactCommand = (() => { try { parseLocalCommand(raw, BASE, CONTEXT, null); return true; } catch { return false; } })();
   const stored = state.buyBitcoin && isBuyBitcoinDraft(state.buyBitcoin.draft) && ['asset', 'source', 'amount', 'recipient'].includes(state.buyBitcoin.field)
     && Number.isSafeInteger(state.buyBitcoin.openedAt) ? state.buyBitcoin : null;

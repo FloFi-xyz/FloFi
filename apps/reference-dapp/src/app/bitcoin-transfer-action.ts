@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use server';
+import { cookies } from 'next/headers';
+import { approvalSurface } from '../server/approval-surface';
+import { currentWalletPrincipals } from '../server/session-principal';
+import { flightProposalWallets } from '../server/flight-access';
+import { resumeApproval } from '../platform/approve';
+import { validateBitcoinTransferWorkflow } from '@defi-workflow-engine/reference-linter';
+import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 /**
  * BUILD-BITCOIN-WALLET-003: native BTC transfers from a proven Bitcoin wallet (`bitcoin-transfer`). Every action derives the FloFi account from the
  * verified HttpOnly session and proves the source address belongs to it (the UniSat proof cookie, or a Privy wallet of this account) before any
@@ -70,11 +77,22 @@ export async function bitcoinTransferSpendable(accessToken: string | null, owner
 }
 /** Prepare + Validate: a new run with the exact unsigned transaction and its Review. Nothing is reserved or signed. */
 export async function bitcoinTransferSimulate(accessToken: string | null, request: { readonly owner: string; readonly recipient: string;
-  readonly amount: BitcoinTransferAmount }): Promise<Result<BitcoinTransferRecord>> {
+  readonly amount: BitcoinTransferAmount }, handoffId?: string): Promise<Result<BitcoinTransferRecord>> {
   return withFlightAccess(() => guarded(async () => {
     const proven = await provenBitcoinWallet(accessToken, request?.owner);
-    const body = { owner: proven.address, recipient: request.recipient, amount: request.amount, wallet: proven.wallet };
-    return run('simulate', [proven.accountId, body], service => service.simulate(proven.accountId, body));
+    const body = { ...handoffId ? { handoffId } : {}, owner: proven.address, recipient: request.recipient, amount: request.amount, wallet: proven.wallet };
+    const simulate = () => run('simulate', [proven.accountId, body], service => service.simulate(proven.accountId, body));
+    if (handoffId === undefined) return simulate();
+    // The existing proposal claimant identifies the browser session. Only the independently proven Bitcoin wallet can sign.
+    const jar = await cookies(), surface = await approvalSurface(process.env, name => jar.get(name)?.value);
+    const proposal = await resumeApproval(surface, handoffId, await flightProposalWallets(await currentWalletPrincipals()));
+    if (!proposal.workflow || proposal.view.workflowRun) throw new Error('HANDOFF_WORKFLOW_MISMATCH');
+    const exact = validateBitcoinTransferWorkflow(proposal.workflow as SemanticWorkflow);
+    if (body.amount.kind !== 'SATS' || body.amount.sats !== exact.amountSats || body.recipient !== exact.recipient)
+      throw new Error('HANDOFF_WORKFLOW_MISMATCH');
+    const result = await simulate();
+    if (result.ok) await surface.handoffs.bindRuns(handoffId, [result.value.id]);
+    return result;
   }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
 }
 export async function bitcoinTransferReview(id: string, commitment: string): Promise<Result<BitcoinTransferRecord>> {
@@ -89,6 +107,18 @@ export async function bitcoinTransferInvalidate(id: string): Promise<Result<Bitc
 export async function bitcoinTransferBegin(accessToken: string | null, id: string, owner: string): Promise<Result<BitcoinTransferBegin>> {
   return withFlightAccess(() => guarded(async () => {
     const proven = await provenBitcoinWallet(accessToken, owner);
+    const current = await run('status', [id, proven.accountId], service => service.status(id, proven.accountId));
+    if (!current.ok) return current;
+    const review = current.value.review;
+    if (review.handoffId) {
+      const jar = await cookies(), surface = await approvalSurface(process.env, name => jar.get(name)?.value);
+      const wallets = await flightProposalWallets(await currentWalletPrincipals());
+      const proposal = await resumeApproval(surface, review.handoffId, wallets);
+      const exact = proposal.workflow && validateBitcoinTransferWorkflow(proposal.workflow as SemanticWorkflow);
+      if (!exact || exact.amountSats !== review.amountSats || exact.recipient !== review.recipient ||
+          !(await Promise.all(wallets.map(w => surface.handoffs.forClaimant(review.handoffId!, w)))).some(h => h?.runIds.includes(id)))
+        throw new Error('HANDOFF_WORKFLOW_MISMATCH');
+    }
     return run('begin', [id, proven.accountId, proven.address], service => service.begin(id, proven.accountId, proven.address));
   }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
 }

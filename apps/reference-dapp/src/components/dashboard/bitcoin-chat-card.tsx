@@ -17,7 +17,7 @@ import styles from './portfolio-widget.module.css';
 type State = { readonly kind: 'LOADING' } | { readonly kind: 'READY'; readonly owner: string }
   | { readonly kind: 'CONNECT'; readonly embeddedOnly: boolean } | { readonly kind: 'UNAVAILABLE'; readonly message: string };
 
-export function BitcoinChatCard({ request }: { request: BitcoinChatCardRequest }) {
+export function BitcoinChatCard({ request, locked = false, onContinue, handoffId }: { request: BitcoinChatCardRequest; locked?: boolean; onContinue?: (() => void) | undefined; handoffId?: string | undefined }) {
   const { t } = useLocale();
   const privy = useFloFiPrivy();
   const privyRef = useRef(privy);
@@ -55,7 +55,7 @@ export function BitcoinChatCard({ request }: { request: BitcoinChatCardRequest }
     }}>{t('Connect UniSat')}</button></div>
   </div>;
   return <div className="bitcoin-chat-card">
-    <BitcoinSend owner={state.owner} currentPrivyToken={token} showForm={request.intent !== 'STATUS'} trackLatest={request.intent === 'STATUS'}
+    <BitcoinSend onContinue={onContinue} locked={locked || handoffId !== undefined} handoffId={handoffId} key={JSON.stringify([state.owner, handoffId, request])} owner={state.owner} currentPrivyToken={token} showForm={request.intent !== 'STATUS'} trackLatest={request.intent === 'STATUS'}
       prefill={request.intent === 'SEND' ? { recipient: request.recipient, amount: request.amount } : undefined}/>
   </div>;
 }

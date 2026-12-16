@@ -90,8 +90,8 @@ const message = (cause: unknown) => {
     ? 'Bitcoin network data is temporarily unavailable. Try again shortly.' : 'The Bitcoin transfer could not continue. Nothing new was signed.');
 };
 
-export function BitcoinSend({ owner, currentPrivyToken, prefill, showForm = true, trackLatest = false }: { owner: string;
-  currentPrivyToken(): Promise<string | null>; prefill?: BitcoinSendPrefill | undefined;
+export function BitcoinSend({ locked = false, onContinue, handoffId, owner, currentPrivyToken, prefill, showForm = true, trackLatest = false }: { owner: string;
+  locked?: boolean; onContinue?: (() => void) | undefined; handoffId?: string | undefined; currentPrivyToken(): Promise<string | null>; prefill?: BitcoinSendPrefill | undefined;
   /** The chat's confirmations answer shows the transfers only; the form stays one click away. */
   showForm?: boolean;
   /** Follow the newest transfer that is still being observed (the chat's "show my transfer's confirmations"). */
@@ -127,6 +127,7 @@ export function BitcoinSend({ owner, currentPrivyToken, prefill, showForm = true
     setRecord(current => current?.id === observed.value.id ? observed.value : current);
   }, []);
   const loadHistory = useCallback(async () => {
+    if (locked) return;
     const result = await bitcoinTransferList().catch(() => null);
     if (!result?.ok) return;
     const mine = result.value.filter(item => item.review.owner === owner);
@@ -134,7 +135,7 @@ export function BitcoinSend({ owner, currentPrivyToken, prefill, showForm = true
     // Unresolved transfers are observed again whenever the owner opens their wallet, however old (the worker also keeps observing them).
     for (const item of mine.filter(entry => bitcoinTransferView(entry, 6).observing).slice(0, 3)) void refreshOne(item.id);
     if (trackLatest) setRecord(current => current ?? mine.find(item => bitcoinTransferView(item, 6).observing) ?? null);
-  }, [owner, trackLatest, refreshOne]);
+  }, [owner, trackLatest, refreshOne, locked]);
   useEffect(() => {
     void loadSpendable();
     void loadHistory();
@@ -171,7 +172,7 @@ export function BitcoinSend({ owner, currentPrivyToken, prefill, showForm = true
   }
   const estimate = () => act(async () => {
     setRecord(null);
-    const next = valueOf(await bitcoinTransferSimulate(await token.current(), { owner, recipient: recipient.trim(), amount: requested() }));
+    const next = valueOf(await bitcoinTransferSimulate(await token.current(), { owner, recipient: recipient.trim(), amount: requested() }, handoffId));
     setRecord(next);
   });
   /** Review accepted → outpoints reserved and PREPARED durable → UniSat signs the exact PSBT → the server verifies and broadcasts once. */
@@ -229,26 +230,26 @@ export function BitcoinSend({ owner, currentPrivyToken, prefill, showForm = true
       {t('Send Bitcoin')}</button></div>
     : !record || view?.phase === 'REVIEW' || view?.phase === 'CANCELLED' ? <form className={styles.bitcoinSend} onSubmit={event => { event.preventDefault(); void estimate(); }}>
       <label htmlFor={`${form}-recipient`}>{t('Recipient Bitcoin address')}</label>
-      <input id={`${form}-recipient`} value={recipient} spellCheck={false} autoComplete="off" placeholder={t('Bitcoin address (bc1…, 1… or 3…)')}
+      <input id={`${form}-recipient`} readOnly={locked} value={recipient} spellCheck={false} autoComplete="off" placeholder={t('Bitcoin address (bc1…, 1… or 3…)')}
         onChange={event => { setRecipient(event.currentTarget.value); setRecord(null); }}/>
-      {saved.length > 0 && <label>{t('Saved Bitcoin recipients')} <select value="" onChange={event => {
+      {!locked && saved.length > 0 && <label>{t('Saved Bitcoin recipients')} <select value="" onChange={event => {
         const chosen = saved.find(item => item.id === event.currentTarget.value);
         if (chosen) { setRecipient(chosen.address); setRecord(null); }
       }}><option value="">{t('Choose a saved recipient')}</option>
         {saved.map(item => <option key={item.id} value={item.id}>{item.label} · {short(item.address)}</option>)}</select></label>}
       <label htmlFor={`${form}-amount`}>{t('Amount')}</label>
       <div className={styles.controls}>
-        <input id={`${form}-amount`} inputMode="decimal" value={share !== null ? '' : typed} autoComplete="off"
+        <input id={`${form}-amount`} inputMode="decimal" readOnly={locked} value={share !== null ? '' : typed} autoComplete="off"
           placeholder={share !== null ? t('{0}% of your spendable balance', share) : unit === 'BTC' ? '0.001' : '10,000'}
           onChange={event => { setTyped(event.currentTarget.value); setShare(null); setRecord(null); }}/>
-        <select aria-label={t('Amount unit')} value={unit} onChange={event => { setUnit(event.currentTarget.value as 'BTC' | 'SATS'); setRecord(null); }}>
+        <select disabled={locked} aria-label={t('Amount unit')} value={unit} onChange={event => { setUnit(event.currentTarget.value as 'BTC' | 'SATS'); setRecord(null); }}>
           <option value="BTC">BTC</option><option value="SATS">{t('satoshis')}</option></select>
       </div>
-      <div className={styles.controls} role="group" aria-label={t('Amount shortcuts')}>
+      {!locked && <div className={styles.controls} role="group" aria-label={t('Amount shortcuts')}>
         {([25, 50, 100] as const).map(percent => <button key={percent} type="button" aria-pressed={share === percent}
           className="ux-button ux-button-small" disabled={busy} onClick={() => { setShare(percent); setTyped(''); setRecord(null); }}>
           {percent === 25 ? '25%' : percent === 50 ? t('Half') : t('Max')}</button>)}
-      </div>
+      </div>}
       <div className={styles.controls}><button type="submit" className="ux-button ux-button-small" disabled={busy || !recipient.trim() || (share === null && !typed.trim())}>
         {t('Estimate transfer')}</button></div>
     </form> : null}
@@ -267,16 +268,17 @@ export function BitcoinSend({ owner, currentPrivyToken, prefill, showForm = true
       <p className={styles.note}>{t('A Bitcoin payment cannot be reversed: check the address. Complete after {0} Bitcoin confirmations.', finalDepth)}</p>
       {expired ? <p className={styles.note} role="alert">{t('This Review expired. Estimate again for a current fee.')}</p> : null}
       <div className={styles.controls}>
-        <button type="button" className="ux-button" disabled={busy || expired} onClick={() => void sign(record!)}>{t('Sign in UniSat and send')}</button>
-        <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={() => setRecord(null)}>{t('Change recipient or amount')}</button>
+        {onContinue ? <button type="button" className="ux-button" disabled={busy || expired} onClick={onContinue}>{t('Continue to authorization')}</button>
+          : <button type="button" className="ux-button" disabled={busy || expired} onClick={() => void sign(record!)}>{t('Sign in UniSat and send')}</button>}
+        <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={() => setRecord(null)}>{t(locked ? 'Cancel' : 'Change recipient or amount')}</button>
       </div>
     </div>}
     {record && view && view.phase !== 'REVIEW' && <BitcoinTransferProgressView record={record} finalDepth={finalDepth} busy={busy}
       onRebroadcast={() => void act(async () => setRecord(valueOf(await bitcoinTransferRebroadcast(record.id))))}
-      onDone={() => { setRecord(null); setTyped(''); setShare(null); void loadSpendable(); }}/>}
+      onDone={() => { setRecord(null); if (!locked) { setTyped(''); setShare(null); } void loadSpendable(); }}/>}
     {notice && <p className={styles.note} role="alert">{t(notice)}</p>}
     {busy && <p className={styles.note} role="status">{t('Waiting for your Bitcoin wallet…')}</p>}
-    {history.length > 0 && <section>
+    {!locked && history.length > 0 && <section>
       <h3>{t('Bitcoin transfers')}</h3>
       <ul className={`ux-list ${styles.holdings}`}>
         {history.map(item => {

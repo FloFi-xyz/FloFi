@@ -99,6 +99,12 @@ export const planNamespace = (plan: Pick<ExecutionPlan, 'networks'> & Partial<Pi
     : plan.networks.every(n => n.startsWith('solana')) ? 'solana' : 'eip155';
 export const planNamespaces = (plan: Pick<ExecutionPlan, 'networks'>): readonly WalletRef['namespace'][] =>
   [...new Set(plan.networks.map(n => n.startsWith('solana') ? 'solana' as const : 'eip155' as const))].sort();
+/** BUILD-BITCOIN-WALLET-003: a native Bitcoin transfer plan uses the dedicated wallet service, never a sequence or a delegated authorization. */
+export function isBitcoinApproval(plan: ExecutionPlan): boolean {
+  const step = plan.steps[0];
+  return plan.kind === 'SINGLE_FLOW' && plan.flow === 'bitcoin-transfer' && plan.fundsClass === 'REAL_FUNDS' &&
+    plan.steps.length === 1 && step?.network === 'bitcoin' && step.action === 'transfer' && step.flow === plan.flow;
+}
 const stepView = (s: PlanStep) => ({ index: s.index, action: s.action, network: s.network, destinationNetwork: s.destinationNetwork, kind: s.kind, protocol: s.protocol,
   fundsClass: s.fundsClass, environment: s.environment, flow: s.flow, stepWorkflowHash: s.workflowHash });
 const gateView = (g: Gates) => ({ supportedByCode: g.supportedByCode, enabledByDeployment: g.enabledByDeployment, enabledByPolicy: g.enabledByPolicy,
@@ -347,7 +353,20 @@ export type SharedRunsRead = {
 /** Unbound candidates examined per read: the oldest after the claim (an approval's own run usually starts right after it is applied) and the newest. */
 const CANDIDATES_OLDEST = 4, CANDIDATES_NEWEST = 4, BOUND_READS = 16, LISTING_PAGE = 25;
 export async function sharedRunsRead(h: HandoffRecord, runtime: EngineRuntime, handoffs: HandoffStore): Promise<SharedRunsRead | null> {
-  if (h.status !== 'APPLIED' || !h.shareStatus || !h.claimed || !h.claimedAt || !h.plan.flow || !runtime.runs || !runtime.record) return null;
+  if (h.status !== 'APPLIED' || !h.shareStatus || !h.claimed || !h.claimedAt || !h.plan.flow) return null;
+  if (h.plan.flow === 'bitcoin-transfer') {
+    const rows = await mapBounded(h.runIds, READ_FAN_OUT, async id => handoffs.sharedBitcoinRun?.(h.handoffId, id).catch(() => null));
+    const runs = rows.flatMap(row => {
+      if (!row) return [];
+      const { run, evidence } = row;
+      return [{ executionId: run.runId, flow: run.flow, status: run.status, reconciled: !!evidence && run.status === 'RECONCILED',
+        terminal: ['RECONCILED', 'NOT_EXECUTED', 'CANCELLED'].includes(run.status), errorCode: run.errorCode, updatedAt: run.updatedAt,
+        ...run.needsObservation ? { observing: true as const } : {}, evidenceEnvironment: evidence?.bundle.environment ?? null,
+        evidenceOutcome: evidence?.bundle.outcome ?? null, evidenceBundleHash: evidence?.bundleHash ?? null }];
+    });
+    return { runs, complete: runs.length === h.runIds.length, truncated: false };
+  }
+  if (!runtime.runs || !runtime.record) return null;
   const flow = h.plan.flow, owner = h.claimed.address, claimedAt = h.claimedAt, readRecord = runtime.record, listed = await runtime.runs(flow, owner);
   if (!listed.ok) return { runs: [], complete: false, truncated: false };
   // Runs already bound to this approval are its own: they are always read again (whatever newer runs the wallet made since), so a run that
@@ -414,7 +433,7 @@ export async function sharedRunsRead(h: HandoffRecord, runtime: EngineRuntime, h
  */
 export async function approvalRunIds(h: HandoffRecord, runtime: EngineRuntime): Promise<{ readonly runIds: readonly string[]; readonly complete: boolean }> {
   const ids = new Set(h.runIds);
-  if (!h.claimed || !h.claimedAt || !h.plan.flow) return { runIds: [...ids], complete: true };
+  if (h.plan.flow === 'bitcoin-transfer' || !h.claimed || !h.claimedAt || !h.plan.flow) return { runIds: [...ids], complete: true };
   if (!runtime.runs || !runtime.record) return { runIds: [...ids], complete: false };
   const flow = h.plan.flow, owner = h.claimed.address, listed = await runtime.runs(flow, owner);
   if (!listed.ok) return { runIds: [...ids], complete: false };
@@ -467,7 +486,7 @@ export async function approvalProgress(h: HandoffRecord, runtime: EngineRuntime,
     note: run ? null : h.status === 'PENDING' ? 'Waiting for the owner to open the approval and prove their wallets.' : null };
   const shared = await sharedRunsRead(h, runtime, handoffs);
   // A receipt link grants no read access: the existing Dashboard still requires the execution owner's authenticated wallet.
-  const runs = shared?.runs.map(run => origin ? { ...run, receiptUrl: run.reconciled || run.refundVerified ? `${origin}/app/dashboard/runs/${encodeURIComponent(run.executionId)}` : null } : run);
+  const runs = shared?.runs.map(run => origin && run.flow !== 'bitcoin-transfer' ? { ...run, receiptUrl: run.reconciled || run.refundVerified ? `${origin}/app/dashboard/runs/${encodeURIComponent(run.executionId)}` : null } : run);
   return { ...status, ...sharing, runs: runs ?? [], runsVisible: shared !== null, workflowRun: null,
     ...shared && !shared.complete ? { runsComplete: false as const, runsReadError: 'RUNS_READ_FAILED' } : {},
     ...shared?.truncated && !shared.runs.length ? { runsTruncated: true as const } : {},

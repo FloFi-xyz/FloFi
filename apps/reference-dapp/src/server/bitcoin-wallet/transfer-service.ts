@@ -47,6 +47,7 @@ export type BitcoinTransferVerdict = 'PENDING' | 'RECONCILED' | 'NOT_EXECUTED';
 
 export type BitcoinTransferReview = {
   readonly format: 'flofi.bitcoin-transfer-review.v1';
+  readonly handoffId?: string;
   readonly network: string;
   readonly wallet: BitcoinTransferWallet;
   readonly owner: string;
@@ -354,9 +355,10 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
         feeRateSatPerVbyte: feeRate, maxSendableSats, maxFeeSats, finalConfirmations: reader.finalConfirmations };
     },
     /** Prepare + Validate (read-only on the chain): a new run holding the exact unsigned transaction and its Review. Nothing is reserved yet. */
-    async simulate(account: string, request: { readonly owner: unknown; readonly recipient: unknown; readonly amount: unknown; readonly wallet: unknown }):
+    async simulate(account: string, request: { readonly owner: unknown; readonly recipient: unknown; readonly amount: unknown; readonly wallet: unknown; readonly handoffId?: string }):
       Promise<BitcoinTransferRecord> {
       accountCheck(account);
+      if (request.handoffId !== undefined && !/^apr_[a-z2-7]{26}$/.test(request.handoffId)) fail('HANDOFF_NOT_FOUND');
       if (request.wallet !== 'UNISAT' && request.wallet !== 'FLOFI_EMBEDDED') fail(`${X}_WALLET_UNSUPPORTED`);
       // The FloFi (Privy) embedded Bitcoin wallet exposes only blind raw-hash signing in the pinned SDK: no transaction-level wallet confirmation and
       // no documented signature encoding. Its spending path stays unavailable rather than being simulated as if it could execute.
@@ -375,7 +377,7 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
       const debit = BigInt(transfer.amountSats) + BigInt(transfer.feeSats), at = now();
       const id = 'btctx-' + randomBytes(16).toString('hex');
       const body: Omit<BitcoinTransferReview, 'commitment'> = {
-        format: 'flofi.bitcoin-transfer-review.v1', network: BITCOIN_MAINNET, wallet: 'UNISAT', owner, recipient: recipient.address, recipientType: recipient.type,
+        format: 'flofi.bitcoin-transfer-review.v1', ...request.handoffId ? { handoffId: request.handoffId } : {}, network: BITCOIN_MAINNET, wallet: 'UNISAT', owner, recipient: recipient.address, recipientType: recipient.type,
         requested: amount, tip: set.tip, spendableSats: set.spendableSats.toString(), reservedSats: set.reservedSats.toString(), feeRateSatPerVbyte: feeRate,
         amountSats: transfer.amountSats, feeSats: transfer.feeSats, changeSats: transfer.changeSats, debitSats: debit.toString(),
         remainingSpendableSats: (set.spendableSats - debit).toString(),
@@ -546,8 +548,8 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
       next = { ...next, error: attempt.state === 'SUBMISSION_RESULT_UNKNOWN' ? record.error ?? `${X}_NOT_OBSERVED` : `${X}_NOT_OBSERVED` };
     }
     // Only a changed fact is written, so a long wait never grows the run log with identical observations.
-    const same = JSON.stringify({ ...next, progress: next.progress && { ...next.progress, at: '' } }) ===
-      JSON.stringify({ ...record, progress: record.progress && { ...record.progress, at: '' } });
+    const same = JSON.stringify({ ...next, progress: next.progress && { ...next.progress, at: '', tipHeight: 0 } }) ===
+      JSON.stringify({ ...record, progress: record.progress && { ...record.progress, at: '', tipHeight: 0 } });
     return same ? record : save(next);
   }
 }

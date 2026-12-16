@@ -83,6 +83,8 @@ export function strategyOfCommand(command: Command): StrategySpec | null {
     }
     case 'ADD_RH_TRANSFER': {
       const i = c.input as { network: string; asset: string; amount: string; recipient: string; decimals?: string; program?: 'spl-token' | 'token-2022' };
+      if (i.network === 'Bitcoin') return i.asset === 'BTC' && i.recipient !== 'CONNECTED_OWNER' && i.decimals === undefined && i.program === undefined
+        ? { version: 1, action: 'transfer', network: 'bitcoin', asset: 'BTC', amount: i.amount, recipient: i.recipient } : null;
       // BUILD-SOLANA-TRANSFER-UX-001: a Solana transfer always carries its explicit recipient wallet (and, for a mint, its decimals and program).
       if (i.network === 'Solana' || i.network === 'Solana Devnet') return i.recipient === 'CONNECTED_OWNER' ? null : { version: 1, action: 'transfer',
         network: i.network === 'Solana' ? 'solana' : 'solana-devnet', asset: i.asset, amount: i.amount, recipient: i.recipient,

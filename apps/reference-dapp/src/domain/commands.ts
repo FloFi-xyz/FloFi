@@ -249,6 +249,14 @@ export function parseLocalCommand(text: string, workflow: Workflow, context: Rev
     createCryptoActionNode('node-preview', fields);
     return { type: 'ADD_CRYPTO_ACTION', input: fields, source: 'CHAT', baseRevision: workflow.revision };
   }
+  // BUILD-BITCOIN-WALLET-003: "send 0.001 BTC on Bitcoin to <Bitcoin address>" (or "send 0.001 BTC to <address> on Bitcoin"): native BTC on Bitcoin
+  // Mainnet, an exact amount in BTC and an explicit Bitcoin address; never wrapped bitcoin, never another network.
+  const bitcoinTransfer = /^(?:transfer|send) ([0-9]+(?:\.[0-9]{1,8})?) BTC (?:on Bitcoin to (\S+)|to (\S+) on Bitcoin)$/i.exec(input);
+  if (bitcoinTransfer) {
+    const fields: RobinhoodTransferInput = { network: 'Bitcoin', asset: 'BTC', amount: bitcoinTransfer[1]!, recipient: bitcoinTransfer[2] ?? bitcoinTransfer[3]! };
+    createAuthoredTransfer('node-preview', fields);
+    return { type: 'ADD_RH_TRANSFER', input: fields, source: 'CHAT', baseRevision: workflow.revision };
+  }
   // BUILD-SOLANA-TRANSFER-UX-001: "send 0.5 SOL to <Solana address> on Solana [Devnet]" — always an explicit recipient, never a self-send.
   const testTransfer = /^(?:transfer|send) ([0-9]+(?:\.[0-9]+)?) ETH on (Ethereum Sepolia|Robinhood(?: Chain)? Testnet)$/i.exec(input);
   if (testTransfer) {
@@ -662,6 +670,8 @@ export function summarize(workflow: Workflow, context?: ReviewContext): string {
     if (solana) return `${node.nodeId}: Swap ${solana.amount} ${solana.from} to ${solana.to} on ${solana.network} via ${solanaSwapLabels(solana.network).provider}, ${solana.slippage} bps, quote required.`;
     const transfer=transferDetails(node as Parameters<typeof transferDetails>[0]);
     // BUILD-SOLANA-TRANSFER-UX-001: a Solana transfer always names its recipient; mainnet-beta moves real funds, Devnet test tokens.
+    // BUILD-BITCOIN-WALLET-003: native BTC to an explicit Bitcoin address, signed in the owner's own Bitcoin wallet.
+    if(transfer&&transfer.network==='Bitcoin')return `${node.nodeId}: Send ${transfer.amount} BTC on Bitcoin to ${transfer.recipient}; native BTC, real funds, simulation, review and your Bitcoin wallet signature required.`;
     if(transfer&&isSolanaTransferNetwork(transfer.network))return `${node.nodeId}: Send ${transfer.amount} ${transfer.decimals===undefined?transfer.asset:`SPL token ${transfer.asset}`} on ${transfer.network} to ${transfer.recipient}; ${transfer.network==='Solana'?'real funds':'test tokens'}, simulation and review required.`;
     if(transfer&&networkIdentity(transfer.network)?.environment==='MAINNET')return `${node.nodeId}: Transfer ${transfer.amount} ${transfer.asset} on ${transfer.network} to ${transfer.recipient==='CONNECTED_OWNER'?'the connected owner':transfer.recipient}; real funds, simulation and review required.`;
     if(transfer)return `${node.nodeId}: Self-transfer ${transfer.amount} test ETH on ${transfer.network} to the connected owner; chain execution proof, not DeFi.`;

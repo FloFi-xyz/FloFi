@@ -720,7 +720,8 @@ const JUPITER_PERPS_ID = /^jperp-[a-f0-9]{32}$/;
 const BITCOIN_HARNESS = 'http://127.0.0.1:8552';
 const bitcoinAccount = (value: unknown) => typeof value === 'string' && /^acct_[0-9a-f]{32}$/.test(value);
 const bitcoinAddress = (value: unknown) => typeof value === 'string' && value.length <= 90 && parseBitcoinAddress(value) !== null;
-const bitcoinRequest = (value: unknown) => isObject(value) && Object.keys(value).every(k => ['owner', 'recipient', 'amount', 'wallet'].includes(k)) &&
+const bitcoinRequest = (value: unknown) => isObject(value) && Object.keys(value).every(k => ['owner', 'recipient', 'amount', 'wallet', 'handoffId'].includes(k)) &&
+  (value.handoffId === undefined || typeof value.handoffId === 'string' && /^apr_[a-z2-7]{26}$/.test(value.handoffId)) &&
   bitcoinAddress(value.owner) && bitcoinAddress(value.recipient) && isBitcoinTransferAmount(value.amount) && (value.wallet === 'UNISAT' || value.wallet === 'FLOFI_EMBEDDED');
 const bitcoinCode = (value: unknown) => typeof value === 'string' && /^BITCOIN_[A-Z0-9_]{2,70}$/.test(value);
 const bitcoinSigned = (value: unknown) => typeof value === 'string' && value.length > 0 && value.length <= 800_000;

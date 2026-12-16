@@ -8,8 +8,8 @@
  *                 DEVELOPER_PROJECT handoffs only
  *   rules         a 15-minute window, the plan's open-request cap and hourly rate, and NO supersession (many end users may share one
  *                 workflow hash)
- *   /approve      the sandbox policy (test funds only, every mainnet off); a claim also needs the project to be ACTIVE and the
- *                 environment to be sandbox. No viewer requester: an integration is never the owner's browser, so status sharing
+ *   /approve      an active project and a sandbox test-funds claim or enabled production owner steps. Only native BTC uses the
+ *                 production single-flow path. An integration is never the owner's browser, so status sharing
  *                 starts OFF and only the owner turns it on.
  *
  * The developer never signs, submits, reviews or approves anything; the owner does all of that in FloFi with their own wallet.
@@ -21,6 +21,7 @@ import { DEVELOPER_LINK_PREFIX } from './link-format.ts';
 import { developerOwnershipInstalled } from './console-store.ts';
 import { createPgDeveloperStore } from './pg-store.ts';
 import type { CreateApprovalRequestBody } from './schemas.ts';
+import { isBitcoinApproval } from '../platform/approvals.ts';
 import { developerRequesterRef, scopeOfRequesterRef, type DeveloperPrincipal } from './store.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -45,7 +46,7 @@ export function developerApprovalContributor(env: Env): ApprovalContributor | nu
     return { scheme: developerApprovalLinkScheme(config), profiles: { DEVELOPER_PROJECT: { policy, claimPolicy: async h => {
       const scope = scopeOfRequesterRef(h.requesterRef);
       if (!scope || scope.environment === 'production'
-        && (!config.live || h.fundsClass !== 'REAL_FUNDS' || h.plan.kind !== 'SEQUENTIAL' || !await developerOwnershipInstalled(host.db)))
+        && (!config.live || h.fundsClass !== 'REAL_FUNDS' || (h.plan.kind !== 'SEQUENTIAL' && !isBitcoinApproval(h.plan)) || !await developerOwnershipInstalled(host.db)))
         return { ok: false, code: 'LIVE_MODE_DISABLED' };
       if (scope.environment === 'sandbox' && h.fundsClass !== 'TEST_FUNDS') return { ok: false, code: 'SANDBOX_TEST_FUNDS_ONLY' };
       return await store.projectActive(scope.projectId) ? { ok: true } : { ok: false, code: 'DEVELOPER_PROJECT_DISABLED' };

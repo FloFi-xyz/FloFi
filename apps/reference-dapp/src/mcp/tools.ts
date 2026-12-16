@@ -144,7 +144,7 @@ export const MCP_INSTRUCTIONS = `FloFi's official production website is ${FLOFI_
   // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (WS02)
   'Several payments of one asset on one mainnet (base, arbitrum-one, ethereum, robinhood; or solana for SOL, USDC or USDT) are ONE batch_payment step: 2 to 8 recipients, each ' +
   'with the exact amount the person stated, in their order (the same amount for each only when they asked for equal amounts). Never split it into ' +
-  'transfers, never invent, drop, merge, reorder or shorten a recipient, and ask when a recipient or an amount is missing. On Solana a recipient is a ' +
+  'transfers, never invent, drop, merge, reorder or shorten a recipient, and ask when a recipient or an amount is missing. On Bitcoin use a standalone transfer of BTC to an explicit Mainnet address. Never request signing material. On Solana a recipient is a ' +
   'base58 wallet address kept exactly as written (letter case matters: never change or lower-case it), never the paying wallet, a program or a token mint. More than ' +
   `${BATCH_PAYMENT_MAX_RECIPIENTS} recipients is refused (BATCH_PAYMENT_TOO_MANY_RECIPIENTS): tell the person and ask which to remove, never send fewer. ` +
   'Each recipient counts as one step of the 8-step budget: a result\'s stepCount counts these payments (its legs), and `batchPayments` names each ' +
@@ -340,10 +340,11 @@ function schemasFor(scope: NetworkScope) {
   const networks = scope === 'ENGINEERING' ? NETWORK_IDS : PUBLIC_NETWORK_IDS, actions = scope === 'ENGINEERING' ? STRATEGY_ACTIONS : PUBLIC_STRATEGY_ACTIONS;
   const StrategyInput = scope === 'ENGINEERING' ? StrategyInputSchema : PublicStrategyInputSchema;
   const NetworkFilter = Type.Union(networks.map(n => Type.Literal(n)), { description: 'Network identifier.' });
+  const DiscoveryNetworkFilter = Type.Union([...networks, ...DESTINATION_ONLY_NETWORK_IDS].map(n => Type.Literal(n)), { description: 'Network identifier.' });
   return {
   none: Type.Object({}, strict),
-  assets: Type.Object({ network: Type.Optional(NetworkFilter) }, strict),
-  capabilities: Type.Object({ network: Type.Optional(NetworkFilter), action: Type.Optional(Type.Union(actions.map(a => Type.Literal(a)))) }, strict),
+  assets: Type.Object({ network: Type.Optional(DiscoveryNetworkFilter) }, strict),
+  capabilities: Type.Object({ network: Type.Optional(DiscoveryNetworkFilter), action: Type.Optional(Type.Union(actions.map(a => Type.Literal(a)))) }, strict),
   compose: Type.Object({ strategy: StrategyInput, expectedStepCount: ExpectedStepCount }, strict),
   bound: Type.Object({ strategy: StrategyInput, workflowHash: Type.Optional(Hash), expectedStepCount: ExpectedStepCount }, strict),
   request: Type.Object({ strategy: StrategyInput, workflowHash: Hash, expectedStepCount: ExpectedStepCount }, strict),

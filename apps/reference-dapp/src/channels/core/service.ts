@@ -27,6 +27,8 @@ import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
  */
 export function readyLine(step: WorkflowStep, language: ChannelLanguage): string {
   const line = stepSummary(step, language), d = step.detail;
+  if (d.type === 'TRANSFER' && d.input.network === 'Bitcoin')
+    return `${line} · ${language === 'PT' ? 'endereço Bitcoin' : 'Bitcoin address'} ${d.input.recipient}`;
   return d.type === 'UNIVERSAL_BRIDGE' && UNIVERSAL_NETWORKS[d.input.destination].ecosystem === 'BITCOIN' && d.input.recipient
     ? `${line} · ${language === 'PT' ? 'endereço Bitcoin' : 'Bitcoin address'} ${d.input.recipient}` : line;
 }
