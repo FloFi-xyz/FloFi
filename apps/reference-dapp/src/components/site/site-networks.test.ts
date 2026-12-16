@@ -41,4 +41,15 @@ describe('Bitcoin on the site', () => {
         : /^Somente destino: .*assinado pelo dono na UniSat.*sem swap em Bitcoin e sem rota com origem em BTC\.$/);
     }
   });
+  it('BUILD-BITCOIN-WALLET-003: names native BTC sending only when the deployment offers it, and never a BTC-origin route', async () => {
+    const { bitcoinSendingPublic } = await import('../../server/bitcoin-wallet/availability');
+    const { capabilityRows } = await import('./site-copy');
+    expect(bitcoinSendingPublic({})).toBe(false);
+    expect(bitcoinSendingPublic({ GRYLOO_BITCOIN_TRANSFER: 'live' })).toBe(false);
+    expect(bitcoinSendingPublic({ GRYLOO_BITCOIN_TRANSFER: 'live', GRYLOO_BITCOIN_TRANSFER_OWNER_EXECUTION: 'MAINNET_OWNER_APPROVED' })).toBe(true);
+    expect(capabilityRows('EN', false).find(([name]) => name === 'Bitcoin')).toEqual(['Bitcoin', '—', 'Receive native BTC only', '—', '—', '—']);
+    expect(capabilityRows('EN', true).find(([name]) => name === 'Bitcoin')).toEqual(['Bitcoin', '—', 'Receive native BTC only', 'Native BTC', '—', '—']);
+    expect(capabilityRows('PT', true).find(([name]) => name === 'Bitcoin')).toEqual(['Bitcoin', '—', 'Só receber BTC nativo', 'BTC nativo', '—', '—']);
+    expect(capabilityRows('EN', true).filter(([name]) => name !== 'Bitcoin')).toEqual(capabilityRows('EN', false).filter(([name]) => name !== 'Bitcoin'));
+  });
 });

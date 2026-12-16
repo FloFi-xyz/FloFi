@@ -5,12 +5,13 @@
  * gone. MOCKED loopback harness only: in-memory Esplora and UniSat stand-ins behind a stubbed fetch, synthetic keys and outpoints, no network.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { createLogger } from '@defi-workflow-engine/cloud-runtime';
+import { createLogger, sweep, type WorkHandler } from '@defi-workflow-engine/cloud-runtime';
 import { createTestDatabase, type TestDatabase } from '../../../packages/cloud-runtime/test/pg-harness.ts';
 import { fixtureBitcoinSigner, fixtureBlock, fixtureEsplora, fixtureFunding, FIXTURE_PRIMARY, FIXTURE_SECONDARY, FIXTURE_TIP_HASH,
   FIXTURE_TIP_HEIGHT } from '../src/test-utils/bitcoin-chain-fixture.ts';
 import type { BitcoinSpendable, BitcoinTransferBegin, BitcoinTransferRecord } from '../src/server/bitcoin-wallet/transfer-service.ts';
 import { createBackend, observeOnly, type FlowResult } from './app.ts';
+import { decidePrivacyRequest, openPrivacyRequest, privacyAccess, privacyErase, walletSubject } from '../src/admin/privacy-ops.ts';
 import { flowMode } from './flows.ts';
 
 const quiet = createLogger({ service: 'test', sink: () => undefined });
@@ -105,6 +106,19 @@ describe('bitcoin-transfer flow on durable cloud state (MOCKED loopback harness)
 
     // The browser is gone: the worker observes on its observer transport (which can never broadcast) until the sixth confirmation.
     const worker = backend('worker');
+    // Not yet in a block: retried at the unconfirmed cadence; just before a work item's budget ends, it is handed back to the sweeper (DONE),
+    // which re-creates a fresh reconcile item from the run's durable state. Nothing is rebroadcast.
+    const item = (deliveries: number) => ({ tenantId: 'default', runId: first.id, payload: { namespace: 'bitcoin-transfer', runId: first.id }, deliveries,
+      createdAt: new Date() }) as unknown as Parameters<WorkHandler>[0];
+    const settled = vi.fn(async () => true);
+    await worker.handlers.reconcile!(item(1), settled, quiet);
+    expect(settled).toHaveBeenLastCalledWith(expect.objectContaining({ outcome: 'RETRY', reason: expect.any(String) }));
+    await worker.handlers.reconcile!(item(499), settled, quiet);
+    expect(settled).toHaveBeenLastCalledWith({ outcome: 'DONE' });
+    await t.open(1).query("UPDATE work_items SET state = 'DONE', completed_at = now() WHERE run_id = $1 AND kind = 'reconcile' AND state IN ('READY', 'LEASED')", [first.id]);
+    await sweep(t.open(1), { tenantId: 'default' });
+    expect((await t.open(1).query("SELECT 1 FROM work_items WHERE run_id = $1 AND kind = 'reconcile' AND state = 'READY'", [first.id])).rows).toHaveLength(1);
+    expect(chain.posted).toHaveLength(2);
     await expect(observeOnly(async () => 'sent')('bitcoin_sendRawTransaction', [raw, first.review.plan.txid])).rejects.toThrow('WORKER_SUBMISSION_FORBIDDEN');
     const block = fixtureBlock(raw, FIXTURE_TIP_HEIGHT + 1);
     chain.set(block.routes); moveTip(FIXTURE_TIP_HEIGHT + 2, 'cd'.repeat(32));
@@ -116,6 +130,18 @@ describe('bitcoin-transfer flow on durable cloud state (MOCKED loopback harness)
     expect(chain.posted).toHaveLength(2);
     expect(ok<BitcoinTransferRecord[]>(await call(web, 'list', ACCOUNT)).map(record => record.id)).toEqual([first.id]);
     expect(ok<BitcoinTransferRecord[]>(await call(web, 'list', OTHER))).toEqual([]);
+
+    // Privacy requests about the source Bitcoin address find the account's transfers (identities and states); erasure keeps the financial records.
+    const adminKey = Buffer.alloc(32, 7), db = t.open(2), subject = walletSubject(adminKey, signer.owner);
+    const access = await openPrivacyRequest(db, 'default', 'ACCESS', { kind: 'WALLET', ref: subject.ref }) as { requestId: string };
+    await decidePrivacyRequest(db, 'default', access.requestId, 'APPROVED', 'SUBJECT_VERIFIED', 'ticket/btc-1');
+    const report = await privacyAccess(db, 'default', access.requestId, adminKey, signer.owner, false) as { bitcoinTransfers: { runId: string; status: string }[] };
+    expect(report.bitcoinTransfers.map(entry => entry.runId).sort()).toEqual([first.id, second.id].sort());
+    expect(report.bitcoinTransfers.find(entry => entry.runId === first.id)).toMatchObject({ status: 'RECONCILED' });
+    const erase = await openPrivacyRequest(db, 'default', 'ERASURE', { kind: 'WALLET', ref: subject.ref }) as { requestId: string };
+    await decidePrivacyRequest(db, 'default', erase.requestId, 'APPROVED', 'SUBJECT_VERIFIED', 'ticket/btc-2');
+    expect(await privacyErase(db, 'default', erase.requestId, adminKey, signer.owner)).toMatchObject({ executionRecordsNotInScope: true });
+    expect(((await worker.service('bitcoin-transfer', 'default', true).load(first.id)) as BitcoinTransferRecord).verdict).toBe('RECONCILED');
   });
 
   it('is off until the deployment enables it, and owner execution needs its own opt-in', async () => {

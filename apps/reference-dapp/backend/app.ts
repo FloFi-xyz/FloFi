@@ -34,7 +34,7 @@ import { orcaLiquidityResponse } from '../src/server/orca-liquidity-response.ts'
 import { createSavedWorkflowStore, EXECUTED_WORKFLOW_RUN, validWorkflowId } from '../src/server/saved-workflow-store.ts';
 import { validateSavedWorkflow, workflowOwner, WORKFLOW_OWNER_HEADER, type WorkflowOwner } from '../src/domain/saved-workflow.ts';
 import { releaseResolvedArchiveAttention } from '../src/admin/support/attention-release.ts';
-import { createOwnerHistory, savedWorkflowDeleted, type HistoryDisposition, type HistoryKind } from '@defi-workflow-engine/cloud-runtime';
+import { createOwnerHistory, MAX_AGE_MS, MAX_DELIVERIES, savedWorkflowDeleted, type HistoryDisposition, type HistoryKind } from '@defi-workflow-engine/cloud-runtime';
 import { investigateNonceConflict, NONCE_CONFLICT_CODE, nonceConflictPacing, nonceConflictSubject, STABLE_ESCALATION_CODE,
   type NonceConflictPacing } from '../src/server/nonce-conflict.ts';
 import { loadNonceConflict, markNonceConflictEscalated, peerAttempts, peersByTransaction, previousScan, recordNonceConflict } from '../src/server/nonce-conflict-store.ts';
@@ -858,10 +858,16 @@ export function createBackend(options: BackendOptions) {
         // settlement cadence, so it reconciles within seconds of its evidence becoming final instead of after a backoff of up to ten minutes.
         const delayMs = reconcileDelayMs({ outcome: next.observation?.outcome, phase: next.phase, settlingSince: next.source?.confirmedAt,
           deliveries: item.deliveries, createdAt: item.createdAt, now: Date.now(),
-          // BUILD-BITCOIN-WALLET-003: a Bitcoin transfer already in a block is observed at the Bitcoin confirmation cadence until final; one still
-          // waiting in the mempool (possibly for days at a low fee rate) keeps the ordinary backoff, so the observation budget is not spent in hours.
-          reason: next.error ?? (flow === 'bitcoin-transfer' && pending && next.progress?.status === 'CONFIRMED' ? 'BITCOIN_TRANSFER_AWAITING_CONFIRMATIONS' : null) });
-        await settle(pending ? { outcome: 'RETRY', delayMs, reason } : { outcome: 'DONE' });
+          // BUILD-BITCOIN-WALLET-003: a Bitcoin transfer already in a block is observed at the Bitcoin confirmation cadence until final; one not yet
+          // in a block (mempool, not visible, unknown outcome; possibly for days at a low fee rate) the first day at the backoff, then hourly.
+          reason: flow === 'bitcoin-transfer' && pending ? next.progress?.status === 'CONFIRMED' ? 'BITCOIN_TRANSFER_AWAITING_CONFIRMATIONS' : 'BITCOIN_TRANSFER_UNCONFIRMED'
+            : next.error });
+        // BUILD-BITCOIN-WALLET-003: an unresolved Bitcoin transfer outlives any one work item's budget (a dropped transaction stays unresolved until a
+        // conflicting spend is final). Before the item would be dead-lettered, it ends DONE and the sweeper re-creates a fresh reconcile item from the
+        // run's durable `needs_observation`: observation continues with the browser closed. Nothing is rebroadcast; only the owner can resend.
+        const renew = flow === 'bitcoin-transfer' && pending && (item.deliveries >= MAX_DELIVERIES - 1 || Date.now() + delayMs - item.createdAt.getTime() > MAX_AGE_MS);
+        if (renew) log.info('reconcile.renewed', { flow, run_id: runId, delivery: item.deliveries });
+        await settle(pending && !renew ? { outcome: 'RETRY', delayMs, reason } : { outcome: 'DONE' });
       });
       if (conflict) {
         const { record, reason } = conflict as { record: unknown; reason: string };

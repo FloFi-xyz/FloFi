@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import Image from 'next/image';
-import { SITE_COPY } from './site-copy';
+import { capabilityRows, SITE_COPY } from './site-copy';
 import type { SiteLanguage } from './site-language';
 import { SIGN_IN, SiteShell } from './site-shell';
 import styles from './site.module.css';
 
 /** BUILD-FLOFI-SITE-001: Como funciona / How it works of the approved site (five steps, today's capabilities, who decides). */
-export function HowItWorksPage({ language }: { language: SiteLanguage }) {
+export function HowItWorksPage({ language, bitcoinSending = false }: { language: SiteLanguage; bitcoinSending?: boolean }) {
   const t = SITE_COPY[language].how, open = SITE_COPY[language].header.open;
   return <SiteShell language={language} page="how">
     <main>
@@ -27,7 +27,7 @@ export function HowItWorksPage({ language }: { language: SiteLanguage }) {
           <div className={styles.tableBox} role="region" aria-labelledby="today-title" tabIndex={0}>
             <table className={styles.capTable}>
               <thead><tr>{t.tableHead.map(head => <th key={head} scope="col">{head}</th>)}</tr></thead>
-              <tbody>{t.tableRows.map(([network, ...cells]) => <tr key={network}><th scope="row">{network}</th>
+              <tbody>{capabilityRows(language, bitcoinSending).map(([network, ...cells]) => <tr key={network}><th scope="row">{network}</th>
                 {cells.map((cell, index) => <td key={index} data-empty={cell === '—' || undefined}>{cell}</td>)}</tr>)}</tbody>
             </table>
           </div>

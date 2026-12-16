@@ -20,6 +20,7 @@ import { createEsploraBroadcaster } from '../server/bitcoin-wallet/network';
 import { bitcoinIndexerUrls, createBitcoinReader } from '../server/universal-router/bitcoin-chain';
 import type { BitcoinTransferAmount } from '../domain/bitcoin-amount';
 import { cloudFlow } from './cloud-flow';
+import { readMarketOverview } from '../server/market-overview';
 
 type Result<T> = { ok: true; value: T } | { ok: false; code: string };
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
@@ -115,4 +116,18 @@ export async function bitcoinTransferStatus(id: string): Promise<Result<BitcoinT
 export async function bitcoinTransferList(): Promise<Result<readonly BitcoinTransferRecord[]>> {
   return withFlightOwner(() => guarded(async () => { const a = await account(); return run('list', [a], service => service.list(a)); },
     'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+}
+
+/**
+ * Native BTC valuation for display: CoinGecko's canonical `bitcoin` asset from the existing market read (`server/market-overview.ts`, the same
+ * cached `/simple/price` request as the market cards; never a wrapped-BTC price). Informational only: no estimate, Review, signature or execution
+ * reads it.
+ */
+export type BitcoinUsdPrice = { readonly usd: number; readonly assetId: 'bitcoin'; readonly source: 'COINGECKO' };
+export async function bitcoinUsdPrice(): Promise<Result<BitcoinUsdPrice>> {
+  try {
+    const price = (await readMarketOverview())?.prices?.find(entry => entry.symbol === 'BTC');
+    return price && Number.isFinite(price.usd) && price.usd > 0 ? { ok: true, value: { usd: price.usd, assetId: 'bitcoin', source: 'COINGECKO' } }
+      : { ok: false, code: 'BITCOIN_PRICE_UNAVAILABLE' };
+  } catch { return { ok: false, code: 'BITCOIN_PRICE_UNAVAILABLE' }; }
 }

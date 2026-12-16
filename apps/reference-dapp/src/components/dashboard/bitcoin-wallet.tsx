@@ -8,7 +8,8 @@ import { beginBitcoinWalletConnection, bitcoinReceivingAddress, bitcoinReceiving
 import { useLocale } from '../../i18n/locale';
 import type { BitcoinWalletSnapshot } from '../../server/bitcoin-wallet/read';
 import { NetworkBrandIcon } from '../brand-icon';
-import { BitcoinSend } from './bitcoin-send';
+import { BitcoinSend, usdOf } from './bitcoin-send';
+import { bitcoinUsdPrice } from '../../app/bitcoin-transfer-action';
 import styles from './portfolio-widget.module.css';
 
 type Wallets = { embedded: readonly string[]; external: string | null; externalLinked: boolean };
@@ -206,8 +207,10 @@ function BitcoinWalletAddress({ address, currentPrivyToken, exportWallet, checkC
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
+  const [price, setPrice] = useState<number | null>(null);
   const pending = useRef(false);
   const request = useRef(currentPrivyToken);
+  useEffect(() => { void bitcoinUsdPrice().then(result => { if (result.ok) setPrice(result.value.usd); }).catch(() => undefined); }, []);
   useEffect(() => { request.current = currentPrivyToken; }, [currentPrivyToken]);
   useEffect(() => {
     let active = true;
@@ -282,7 +285,7 @@ function BitcoinWalletAddress({ address, currentPrivyToken, exportWallet, checkC
       <div className={styles.head}><h3>{t('Bitcoin balance and history')}</h3>
         <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={() => void action(() => read())}>{t('Refresh balances')}</button></div>
       {snapshot ? <>
-        <dl className={styles.identity}><div><dt>{t('Confirmed balance')}</dt><dd>{bitcoinAmount(snapshot.confirmedSats)}</dd></div>
+        <dl className={styles.identity}><div><dt>{t('Confirmed balance')}</dt><dd>{bitcoinAmount(snapshot.confirmedSats)}{usdOf(snapshot.confirmedSats, price)}</dd></div>
           <div><dt>{t('Pending change')}</dt><dd>{bitcoinAmount(snapshot.pendingDeltaSats)}</dd></div></dl>
         {snapshot.transactions.length ? <ul className={`ux-list ${styles.holdings}`}>
           {snapshot.transactions.map(tx => <li key={tx.txid} className={styles.bitcoinTx}>

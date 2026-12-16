@@ -17,6 +17,7 @@
  */
 import { createHmac, hkdfSync } from 'node:crypto';
 import type { Database, Queryable } from '@defi-workflow-engine/cloud-runtime';
+import { parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
 import { typedId } from '../platform/ids.ts';
 import { recordAudit } from './store.ts';
 import { candidateFingerprints, periodEnd, supportPrivacyConfig } from './support/privacy.ts';
@@ -172,8 +173,10 @@ export type RequestKind = 'ACCESS' | 'CORRECTION' | 'ERASURE' | 'OBJECTION' | 'R
 export const REQUEST_KINDS: readonly RequestKind[] = ['ACCESS', 'CORRECTION', 'ERASURE', 'OBJECTION', 'RESTRICTION'];
 /** A wallet subject is never stored: only this keyed fingerprint (its own subkey of the admin secret). */
 export function walletSubject(adminKey: Buffer, wallet: string): { ref: string; account: string } {
-  const account = wallet.trim(), normalized = /^0x/i.test(account) ? account.toLowerCase() : account;
-  need(EVM.test(normalized) || SOLANA.test(normalized), 'WALLET_ADDRESS_INVALID');
+  const account = wallet.trim(), bitcoin = parseBitcoinAddress(account);
+  // BUILD-BITCOIN-WALLET-003: a Bitcoin Mainnet address is a wallet subject too (its canonical form: Bech32 in lower case, Base58Check as written).
+  const normalized = bitcoin ? bitcoin.address : /^0x/i.test(account) ? account.toLowerCase() : account;
+  need(Boolean(bitcoin) || EVM.test(normalized) || SOLANA.test(normalized), 'WALLET_ADDRESS_INVALID');
   const key = Buffer.from(hkdfSync('sha256', adminKey, 'flofi', 'flofi/privacy-request-subject/v1', 32));
   return { ref: createHmac('sha256', key).update(normalized).digest('hex').slice(0, 32), account: normalized };
 }
@@ -239,8 +242,17 @@ const PURGED_WORKFLOW_RUNS = `
  * multi-step workflow runs (including single-card attempts they deleted, through 0033's tombstone) and delegated executions, or written by them
  * as an administrator. Platform and AI notes are about no one.
  */
+/**
+ * BUILD-BITCOIN-WALLET-003: the native BTC transfer runs whose source address is the subject ($2). A Bitcoin run is bound to a FloFi account and its
+ * projection has no `owner_account` (the column admits no Bitcoin address), so it is found from its own durable log: the first record of every
+ * run log (`seq = 0`, written at Prepare) names the reviewed source address. Read-only.
+ */
+const BITCOIN_RUNS = `SELECT regexp_replace(l.name, '[.]jsonl$', '') FROM execution_logs l JOIN execution_log_segments s USING (tenant_id, namespace, name)
+      WHERE l.tenant_id = $1 AND l.namespace = 'bitcoin-transfer' AND l.kind = 'RUN' AND s.seq = 0
+        AND (split_part(convert_from(s.bytes, 'UTF8'), E'\\n', 1)::jsonb #>> '{review,owner}') = $2`;
 const subjectText = (purged: boolean) => `t.tenant_id = $1 AND (($2::text IS NOT NULL AND (
       t.run_id IN (SELECT run_id FROM execution_runs WHERE tenant_id = $1 AND owner_account = $2)
+      OR t.run_id IN (${BITCOIN_RUNS})
       OR t.run_id IN (SELECT run_id FROM execution_purge_audit WHERE tenant_id = $1 AND owner_account = $2)
       OR t.incident_id IN (SELECT 'wfr:' || run_id FROM workflow_runs WHERE tenant_id = $1 AND owner_account = $2)
       OR t.run_id IN (SELECT run_id FROM workflow_runs WHERE tenant_id = $1 AND owner_account = $2)
@@ -267,6 +279,9 @@ export async function privacyAccess(db: Database, tenantId: string, requestId: s
     // BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001 (data-privacy review): single cards (0032) write workflow runs, not execution runs, and an attempt
     // the owner deleted (0033) leaves its identity tombstone: both are reported, counts and identities only (no strategy, amount or recipient).
     const purges = await workflowPurges(tx);
+    const bitcoinRuns = s.account ? (await tx.query<{ run_id: string; status: string; created_at: Date; updated_at: Date }>(`SELECT r.run_id, r.status,
+        r.created_at, r.updated_at FROM execution_runs r WHERE r.tenant_id = $1 AND r.flow = 'bitcoin-transfer' AND r.run_id IN (${BITCOIN_RUNS})
+        ORDER BY r.created_at LIMIT 1000`, [tenantId, s.account])).rows : [];
     const [runs, texts, workflowRuns, deletedAttempts] = await Promise.all([
       s.account ? tx.query<{ flow: string; n: number }>(`SELECT flow, count(*)::int AS n FROM execution_runs WHERE tenant_id = $1 AND owner_account = $2 GROUP BY flow ORDER BY flow`,
         [tenantId, s.account]) : Promise.resolve({ rows: [] as { flow: string; n: number }[] }),
@@ -289,11 +304,13 @@ export async function privacyAccess(db: Database, tenantId: string, requestId: s
     const principalEvents = s.principal ? (await tx.query<{ kind: string; n: number }>(`SELECT kind, count(*)::int AS n FROM admin_audit_events WHERE tenant_id = $1 AND actor = $2
       GROUP BY kind ORDER BY kind`, [tenantId, s.principal])).rows : [];
     const truncated = texts.rows.length > TEXT_LIMIT;
-    await complete(tx, tenantId, requestId, { runs: runs.rows.reduce((n, r) => n + r.n, 0), supportTexts: Math.min(texts.rows.length, TEXT_LIMIT), textsTruncated: truncated,
+    await complete(tx, tenantId, requestId, { runs: runs.rows.reduce((n, r) => n + r.n, 0) + bitcoinRuns.length, supportTexts: Math.min(texts.rows.length, TEXT_LIMIT), textsTruncated: truncated,
       lookups: lookups.length, unlinkablePeriods: unlinkablePeriods.length, workflowRuns: workflowRuns.rows.reduce((n, r) => n + r.n, 0),
       deletedWorkflowRunAttempts: deletedAttempts.rows.length });
     return { requestId, subjectKind: request.subject_kind, textsTruncated: truncated,
-      executionRuns: runs.rows,
+      executionRuns: bitcoinRuns.length ? [...runs.rows, { flow: 'bitcoin-transfer', n: bitcoinRuns.length }] : runs.rows,
+      // BUILD-BITCOIN-WALLET-003: identities and states only (no amount or recipient); the full record stays in the run log under financial retention.
+      bitcoinTransfers: bitcoinRuns.map(r => ({ runId: r.run_id, status: r.status, createdAt: r.created_at.toISOString(), updatedAt: r.updated_at.toISOString() })),
       workflowRuns: workflowRuns.rows.map(r => ({ state: r.state, stepCount: r.step_count, count: r.n })),
       deletedWorkflowRunAttempts: deletedAttempts.rows.map(r => ({ runId: r.run_id, shape: r.shape, finalState: r.final_state, createdAt: r.run_created_at.toISOString(),
         deletedAt: r.purged_at.toISOString() })),
@@ -320,6 +337,7 @@ export async function privacyErase(db: Database, tenantId: string, requestId: st
     // One statement over every matching text (no row cap), never one a hold covers.
     const deleted = (await tx.query(`DELETE FROM admin_support_texts t WHERE ${subject} AND NOT ${HELD_TEXT}`, params)).rowCount;
     const held = (await tx.query<{ n: number }>(`SELECT count(*)::int AS n FROM admin_support_texts t WHERE ${subject}`, params)).rows[0]!.n;
+    // Execution records — Bitcoin transfer runs included — are financial records and stay under retention; only Support texts about them are erased.
     const result = { supportTextsErased: deleted, keptByLegalHold: held, auditSkeletonRetained: true, executionRecordsNotInScope: true,
       workflowRunRecordsNotInScope: true, deletedAttemptTombstonesRetained: true, lookupFingerprintsRetainedUntilQuarterKeyDestroyed: true };
     await recordAudit(tx, tenantId, { actor: 'cli', kind: 'PRIVACY_ERASURE_APPLIED', outcome: 'OK', target: requestId, detail: { erased: deleted, keptByLegalHold: result.keptByLegalHold } });

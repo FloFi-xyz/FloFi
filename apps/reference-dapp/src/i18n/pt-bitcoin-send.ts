@@ -33,6 +33,7 @@ export const portugueseBitcoinSend: Readonly<Record<string, string>> = {
   'Change recipient or amount': 'Alterar destinatário ou valor',
   'Bitcoin transfers': 'Transferências de Bitcoin',
   'Track': 'Acompanhar',
+  'Check now': 'Verificar agora',
   'Bitcoin transfer': 'Transferência de Bitcoin',
   'Bitcoin transfer complete': 'Transferência de Bitcoin concluída',
   'Bitcoin confirmations': 'Confirmações da rede Bitcoin',
@@ -44,6 +45,7 @@ export const portugueseBitcoinSend: Readonly<Record<string, string>> = {
   'Send the same signed transaction again': 'Enviar de novo a mesma transação assinada',
   'New transfer': 'Nova transferência',
   'Hide': 'Ocultar',
+  'US dollar values use CoinGecko’s native Bitcoin price and are for reference only.': 'Os valores em dólar usam o preço do Bitcoin nativo da CoinGecko e servem só como referência.',
   // The chat's Bitcoin transfer card (components/dashboard/bitcoin-chat-card.tsx).
   'Reading your Bitcoin wallet…': 'Lendo a sua carteira Bitcoin…',
   'Connect your UniSat wallet (a Native SegWit bc1q address on Bitcoin Mainnet) to send bitcoin.':

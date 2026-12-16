@@ -10,9 +10,9 @@
  */
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { bitcoinTransferBegin, bitcoinTransferList, bitcoinTransferObserve, bitcoinTransferRebroadcast, bitcoinTransferReview, bitcoinTransferSimulate,
-  bitcoinTransferSpendable, bitcoinTransferStatus, bitcoinTransferSubmit, bitcoinTransferWalletFailure } from '../../app/bitcoin-transfer-action';
+  bitcoinTransferSpendable, bitcoinTransferStatus, bitcoinTransferSubmit, bitcoinTransferWalletFailure, bitcoinUsdPrice } from '../../app/bitcoin-transfer-action';
 import { listSavedRecipients } from '../../app/recipient-action';
-import { formatBtc, formatSats, parseBitcoinAmount, type BitcoinTransferAmount } from '../../domain/bitcoin-amount';
+import { btcUsdValue, formatBtc, formatSats, parseBitcoinAmount, type BitcoinTransferAmount } from '../../domain/bitcoin-amount';
 import { BITCOIN_EXPLORER_TX, bitcoinTransferPhaseLabel, bitcoinTransferView } from '../../domain/bitcoin-transfer-status';
 import { useLocale } from '../../i18n/locale';
 import type { BitcoinSpendable, BitcoinTransferRecord } from '../../server/bitcoin-wallet/transfer-service';
@@ -33,6 +33,12 @@ const valueOf = <T,>(result: Result<T>): T => result.ok ? result.value : fail(re
 const uniSat = () => (window as Window & { unisat?: Partial<UniSatSigner> }).unisat;
 const btc = (sats: string) => `${formatBtc(sats)} BTC`;
 const short = (text: string) => `${text.slice(0, 10)}…${text.slice(-8)}`;
+const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 });
+/** "≈ $12.34" at CoinGecko's native `bitcoin` price (display only), or nothing when no price is available. */
+export function usdOf(sats: string, priceUsd: number | null): string {
+  const value = btcUsdValue(sats, priceUsd);
+  return value === null ? '' : ` ≈ ${dollars.format(value)}`;
+}
 
 /** UniSat must still be on Bitcoin Mainnet with the reviewed address selected (account and network switches are refused, never followed). */
 async function signer(owner: string): Promise<UniSatSigner> {
@@ -103,6 +109,8 @@ export function BitcoinSend({ owner, currentPrivyToken, prefill, showForm = true
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(showForm);
+  const [price, setPrice] = useState<number | null>(null);
+  useEffect(() => { void bitcoinUsdPrice().then(result => { if (result.ok) setPrice(result.value.usd); }).catch(() => undefined); }, []);
   const pending = useRef(false);
   const token = useRef(currentPrivyToken);
   useEffect(() => { token.current = currentPrivyToken; }, [currentPrivyToken]);
@@ -111,13 +119,22 @@ export function BitcoinSend({ owner, currentPrivyToken, prefill, showForm = true
     try { setSpendable(valueOf(await bitcoinTransferSpendable(await token.current(), owner))); }
     catch (cause) { setSpendable(null); setNotice(message(cause)); }
   }, [owner]);
+  /** Read-only observation of one of the owner's transfers (never a resend). */
+  const refreshOne = useCallback(async (id: string) => {
+    const observed = await bitcoinTransferObserve(id).catch(() => null);
+    if (!observed?.ok) return;
+    setHistory(current => current.map(entry => entry.id === observed.value.id ? observed.value : entry));
+    setRecord(current => current?.id === observed.value.id ? observed.value : current);
+  }, []);
   const loadHistory = useCallback(async () => {
     const result = await bitcoinTransferList().catch(() => null);
     if (!result?.ok) return;
     const mine = result.value.filter(item => item.review.owner === owner);
     setHistory(mine);
+    // Unresolved transfers are observed again whenever the owner opens their wallet, however old (the worker also keeps observing them).
+    for (const item of mine.filter(entry => bitcoinTransferView(entry, 6).observing).slice(0, 3)) void refreshOne(item.id);
     if (trackLatest) setRecord(current => current ?? mine.find(item => bitcoinTransferView(item, 6).observing) ?? null);
-  }, [owner, trackLatest]);
+  }, [owner, trackLatest, refreshOne]);
   useEffect(() => {
     void loadSpendable();
     void loadHistory();
@@ -201,12 +218,13 @@ export function BitcoinSend({ owner, currentPrivyToken, prefill, showForm = true
   return <section aria-busy={busy} aria-labelledby={`${form}-title`}>
     <h3 id={`${form}-title`}>{t('Send Bitcoin')}</h3>
     {spendable ? <dl className={styles.identity}>
-      <div><dt>{t('Spendable balance')}</dt><dd>{btc(spendable.spendableSats)}</dd></div>
+      <div><dt>{t('Spendable balance')}</dt><dd>{btc(spendable.spendableSats)}{usdOf(spendable.spendableSats, price)}</dd></div>
       {spendable.reservedSats !== '0' && <div><dt>{t('Reserved by transfers in progress')}</dt><dd>{btc(spendable.reservedSats)}</dd></div>}
       <div><dt>{t('Maximum you can send now')}</dt><dd>{spendable.maxSendableSats ? btc(spendable.maxSendableSats) : '—'}</dd></div>
       <div><dt>{t('Network fee rate')}</dt><dd>{t('{0} sat/vB', spendable.feeRateSatPerVbyte)}</dd></div>
     </dl> : !notice && <p className={styles.note} role="status">{t('Reading spendable bitcoin…')}</p>}
     <p className={styles.note}>{t('Only plain bitcoin is spendable: coins carrying inscriptions, Runes or other assets are never selected.')}</p>
+    {price !== null && <p className={styles.note}>{t('US dollar values use CoinGecko’s native Bitcoin price and are for reference only.')}</p>}
     {!formOpen ? <div className={styles.controls}><button type="button" className="ux-button ux-button-small" onClick={() => setFormOpen(true)}>
       {t('Send Bitcoin')}</button></div>
     : !record || view?.phase === 'REVIEW' || view?.phase === 'CANCELLED' ? <form className={styles.bitcoinSend} onSubmit={event => { event.preventDefault(); void estimate(); }}>
@@ -240,11 +258,11 @@ export function BitcoinSend({ owner, currentPrivyToken, prefill, showForm = true
         <div><dt>{t('Network')}</dt><dd>{t('Bitcoin Mainnet')}</dd></div>
         <div><dt>{t('From')}</dt><dd><code>{short(review.owner)}</code> · UniSat</dd></div>
         <div><dt>{t('To')}</dt><dd><code className={styles.bitcoinAddress}>{review.recipient}</code></dd></div>
-        <div><dt>{t('Amount')}</dt><dd>{btc(review.amountSats)} ({t('{0} sats', formatSats(review.amountSats))})</dd></div>
-        <div><dt>{t('Network fee')}</dt><dd>{btc(review.feeSats)} · {t('{0} sat/vB', review.feeRateSatPerVbyte)}</dd></div>
+        <div><dt>{t('Amount')}</dt><dd>{btc(review.amountSats)} ({t('{0} sats', formatSats(review.amountSats))}){usdOf(review.amountSats, price)}</dd></div>
+        <div><dt>{t('Network fee')}</dt><dd>{btc(review.feeSats)}{usdOf(review.feeSats, price)} · {t('{0} sat/vB', review.feeRateSatPerVbyte)}</dd></div>
         <div><dt>{t('FloFi fee')}</dt><dd>{t('None on Bitcoin transfers')}</dd></div>
-        <div><dt>{t('Total leaving your wallet')}</dt><dd><strong>{btc(review.debitSats)}</strong></dd></div>
-        <div><dt>{t('Estimated spendable balance after')}</dt><dd>{btc(review.remainingSpendableSats)}</dd></div>
+        <div><dt>{t('Total leaving your wallet')}</dt><dd><strong>{btc(review.debitSats)}</strong>{usdOf(review.debitSats, price)}</dd></div>
+        <div><dt>{t('Estimated spendable balance after')}</dt><dd>{btc(review.remainingSpendableSats)}{usdOf(review.remainingSpendableSats, price)}</dd></div>
       </dl>
       <p className={styles.note}>{t('A Bitcoin payment cannot be reversed: check the address. Complete after {0} Bitcoin confirmations.', finalDepth)}</p>
       {expired ? <p className={styles.note} role="alert">{t('This Review expired. Estimate again for a current fee.')}</p> : null}
@@ -269,6 +287,7 @@ export function BitcoinSend({ owner, currentPrivyToken, prefill, showForm = true
             <span>{t(itemLabel.text, ...itemLabel.values)}</span>
             <strong>−{btc(item.review.debitSats)}</strong>
             {itemView.observing && <button type="button" className="ux-button ux-button-small" onClick={() => setRecord(item)}>{t('Track')}</button>}
+            {itemView.observing && <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={() => void refreshOne(item.id)}>{t('Check now')}</button>}
           </li>;
         })}
       </ul>

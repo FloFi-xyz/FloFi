@@ -54,8 +54,10 @@ function TryBox({ language, dark = false }: { language: SiteLanguage; dark?: boo
  * serves today and the plan's "Sign in your wallet" to the closing "Try it" (as the approved board does), "API and SDK" to For developers and
  * "See all" to the FAQ. Nothing here signs, simulates or moves funds; the mock plan and wallet prompt only illustrate the steps.
  */
-export function HomePage({ language }: { language: SiteLanguage }) {
+export function HomePage({ language, bitcoinSending = false }: { language: SiteLanguage; bitcoinSending?: boolean }) {
   const t = SITE_COPY[language].home;
+  // BUILD-BITCOIN-WALLET-003: Bitcoin says what this deployment offers (receive only, or send and receive native BTC).
+  const networkLabel = (network: SiteNetwork) => network.receiveOnly ? `${network.name} (${bitcoinSending ? t.bitcoinSends : t.receiveOnly})` : network.name;
   return <SiteShell language={language} page="home">
     <main>
       <section id="top" className={styles.typingHero} aria-labelledby="home-title">
@@ -122,8 +124,7 @@ export function HomePage({ language }: { language: SiteLanguage }) {
           <div className={styles.todayGrid}>
             <div><span id="today-networks" className={styles.mono}>{t.networksLabel}</span>
               <ul className={styles.networkLogos} aria-labelledby="today-networks">{SITE_NETWORKS.map(network => <li key={network.name}>
-                <a href={network.href} target="_blank" rel="noopener noreferrer" aria-label={network.receiveOnly ? `${network.name} (${t.receiveOnly})` : network.name}
-                  title={network.receiveOnly ? `${network.name} (${t.receiveOnly})` : network.name} className={styles.networkLink}>
+                <a href={network.href} target="_blank" rel="noopener noreferrer" aria-label={networkLabel(network)} title={networkLabel(network)} className={styles.networkLink}>
                   <NetworkMark network={network}/></a>
               </li>)}</ul>
             </div>
