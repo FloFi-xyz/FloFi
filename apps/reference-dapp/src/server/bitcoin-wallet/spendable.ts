@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { bitcoinHeaderProofOfWork, BITCOIN_TXID, parseBitcoinHeader, parseBitcoinTransaction, verifyBitcoinMerkleBranch } from '@defi-workflow-engine/reference-compiler';
 import { BITCOIN_MAXIMUM_SATOSHIS, parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
-import { bitcoinTip, type BitcoinReader } from '../universal-router/bitcoin-chain';
-import type { BitcoinTransferUtxo } from './transfer-plan';
+import { bitcoinTip, type BitcoinReader } from '../universal-router/bitcoin-chain.ts';
+import type { BitcoinTransferUtxo } from './transfer-plan.ts';
 
 const MAX_LISTED_OUTPUTS = 500;
 const CONCURRENT_TRANSACTIONS = 6;

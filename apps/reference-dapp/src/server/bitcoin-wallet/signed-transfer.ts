@@ -2,7 +2,7 @@
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { parseBitcoinTransaction } from '@defi-workflow-engine/reference-compiler';
 import { BITCOIN_SIGHASH_ALL, PSBT_MAGIC, bitcoinCompactSize, bitcoinOutpoint, bitcoinTransferBytes, bitcoinTxOutput, bitcoinUint32, bitcoinUint64,
-  bitcoinVarBytes, planBitcoinTransfer, type BitcoinTransferPlan } from './transfer-plan';
+  bitcoinVarBytes, planBitcoinTransfer, type BitcoinTransferPlan } from './transfer-plan.ts';
 
 const MAX_PSBT_BYTES = 400_000;
 const SEGWIT_MARKER = Buffer.of(0, 1);

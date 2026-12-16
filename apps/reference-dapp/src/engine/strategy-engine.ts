@@ -155,7 +155,8 @@ function normalizeSolanaLending(spec: SolanaLendingSpec, notes: string[]): Solan
     ...spec.action === 'repay' || spec.action === 'withdraw' ? { mode } : {}, position } as SolanaLendingSpec;
 }
 /** Primary network of a spec (the bridge's source). */
-export const strategyNetwork = (spec: StrategySpec): NetworkId => spec.action === 'bridge' ? spec.sourceNetwork : spec.network;
+// BUILD-BITCOIN-WALLET-003: a native BTC transfer's network is Bitcoin Mainnet (a real-funds mainnet that is never an account network nor a bridge source).
+export const strategyNetwork = (spec: StrategySpec): DestinationNetworkId => spec.action === 'bridge' ? spec.sourceNetwork : spec.network;
 
 /** The spec with every default made explicit and addresses lower-cased: its canonical form. */
 export function normalizeStrategy(spec: StrategySpec): { readonly strategy: StrategySpec; readonly notes: readonly string[] } {
@@ -259,6 +260,16 @@ export function normalizeStrategy(spec: StrategySpec): { readonly strategy: Stra
         if (known) return { notes, strategy: { version: 1, action: 'transfer', network: spec.network, asset, amount: spec.amount, recipient: spec.recipient } };
         return { notes, strategy: { version: 1, action: 'transfer', network: spec.network, asset, amount: spec.amount, recipient: spec.recipient,
           ...spec.decimals === undefined ? {} : { decimals: spec.decimals }, ...spec.tokenProgram === undefined ? {} : { tokenProgram: spec.tokenProgram } } };
+      }
+      // BUILD-BITCOIN-WALLET-003: native BTC only, to an explicit Bitcoin Mainnet address (its canonical form; checksum and type verified here).
+      if (spec.network === 'bitcoin') {
+        if (spec.asset !== 'BTC') throw new Error('BITCOIN_TRANSFER_ASSET_UNSUPPORTED');
+        if (spec.decimals !== undefined || spec.tokenProgram !== undefined) throw new Error('TRANSFER_PROFILE_UNSUPPORTED');
+        if (spec.recipient === undefined) throw new Error('BITCOIN_TRANSFER_RECIPIENT_REQUIRED');
+        const recipient = parseBitcoinAddress(spec.recipient);
+        if (!recipient) throw new Error('BITCOIN_ADDRESS_INVALID');
+        notes.push('Native BTC on Bitcoin Mainnet: the owner signs in their own Bitcoin wallet; the network fee is estimated live at Simulate.');
+        return { notes, strategy: { version: 1, action: 'transfer', network: 'bitcoin', asset: 'BTC', amount: spec.amount, recipient: recipient.address } };
       }
       if (spec.decimals !== undefined || spec.tokenProgram !== undefined) throw new Error('TRANSFER_PROFILE_UNSUPPORTED');
       if (spec.recipient !== undefined && !/^0x[0-9a-fA-F]{40}$/.test(spec.recipient)) throw new Error('TRANSFER_RECIPIENT_INVALID');
@@ -402,6 +413,11 @@ function build(spec: StrategySpec, context: ReviewContext): Built {
       return { command: { ...base, type: 'ADD_BATCH_PAYMENT', input }, check: () => createAuthoredBatchPayment('node-preview', input) };
     }
     case 'transfer': {
+      // BUILD-BITCOIN-WALLET-003: the shared Send card on Bitcoin Mainnet (native BTC, an explicit Bitcoin address).
+      if (spec.network === 'bitcoin') {
+        const input: RobinhoodTransferInput = { network: 'Bitcoin', asset: 'BTC', amount: spec.amount, recipient: spec.recipient ?? refuse('BITCOIN_TRANSFER_RECIPIENT_REQUIRED') };
+        return { command: { ...base, type: 'ADD_RH_TRANSFER', input }, check: () => createAuthoredTransfer('node-preview', input) };
+      }
       const solana = spec.network === 'solana' || spec.network === 'solana-devnet';
       const input: RobinhoodTransferInput = solana ? { network: NETWORKS[spec.network].label as 'Solana' | 'Solana Devnet', asset: spec.asset, amount: spec.amount,
         recipient: spec.recipient ?? refuse('SOLANA_TRANSFER_RECIPIENT_REQUIRED'), ...spec.decimals === undefined ? {} : { decimals: String(spec.decimals) },
@@ -510,6 +526,8 @@ export function composeWorkflow(input: unknown): WorkflowComposition | ComposeFa
   // A bound workflow is a general sequence: its step indexes are what its bindings name, so it is never collapsed.
   const specs = isStrategyWorkflow(input) ? rawBindings.length ? input.steps.map(step => ({ ...step, version: 1 }) as StrategySpec)
     : collapseLending(input.steps.map(step => ({ ...step, version: 1 }) as StrategySpec)) : [input];
+  if (specs.length > 1 && specs.some(s => s.action === 'transfer' && s.network === 'bitcoin'))
+    return { ok: false, code: 'BITCOIN_TRANSFER_ISOLATED_ONLY', issues: [] };
   const steps: Composition[] = [], semantic: Composition[] = [], legStart: number[] = [], batches: BatchOperation[] = [];
   const located = (index: number, issues: readonly SchemaIssue[]) => issues.map(issue => ({ path: specs.length > 1 || isStrategyWorkflow(input)
     ? `/steps/${index}${issue.path === '/' ? '' : issue.path}` : issue.path, rule: issue.rule }));
@@ -599,7 +617,7 @@ const OWNER_STEPS = new Set(['WALLET_NOT_CONNECTED', 'WRONG_WALLET_CHAIN', 'ARTI
  * public environment, and strategy-level warnings. It never approves anything; the owner's Review in the FloFi app does.
  */
 export function reviewComposition(composed: Composition): StrategyReview {
-  const environment = NETWORKS[strategyNetwork(composed.strategy)].environment, findings: StrategyFinding[] = [];
+  const environment = destinationNetworkFacts(strategyNetwork(composed.strategy)).environment, findings: StrategyFinding[] = [];
   for (const f of lintWorkflow(composed.workflow, composed.context).findings)
     findings.push({ level: f.severity === 'BLOCK' ? 'BLOCK' : 'WARNING', code: f.code, source: 'LINTER', nodeId: f.nodeId, message: f.message });
   const capability = resolveWorkflowCapability(composed.workflow, { environment, runtime: {} });

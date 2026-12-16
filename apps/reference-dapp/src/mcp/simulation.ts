@@ -86,6 +86,8 @@ export function previewPlan(spec: StrategySpec): PreviewPlan | { readonly code: 
 export function strategyFlow(spec: StrategySpec): FlowName | null {
   const plan = previewPlan(spec);
   if ('flow' in plan) return plan.flow;
+  // UTXOs, change and fees are simulated only in the proven user's Bitcoin wallet flow.
+  if (spec.action === 'transfer' && spec.network === 'bitcoin') return 'bitcoin-transfer';
   return spec.action === 'add_liquidity' ? spec.network === 'solana' ? 'orca-liquidity-mainnet' : 'orca-liquidity' : spec.action === 'transfer'
     ? spec.network === 'ethereum-sepolia' || spec.network === 'robinhood-testnet' ? 'robinhood-transfer'
       : catalogNetworkOfChain(networkIdentity(spec.network)?.chain)?.flows.transfer ?? null : null;

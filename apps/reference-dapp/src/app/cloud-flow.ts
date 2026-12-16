@@ -44,7 +44,8 @@ export async function cloudFlow<T>(...args: Parameters<typeof runtimeFlow<T>>) {
   let principal = options?.principal ?? null;
   const config = issuesWalletRequest(method) ? readDeveloperConfig(options?.env ?? process.env) : null;
   const developerLive = config?.enabled === true && config.live;
-  if (developerLive && !principal) {
+  // BUILD-BITCOIN-WALLET-003: a Bitcoin transfer is bound to the FloFi account (its argument), never to a browser wallet session.
+  if (developerLive && !principal && flow !== 'bitcoin-transfer') {
     const solana = method === 'handoff' ? false : typeof values[1] === 'string' && !values[1].startsWith('0x');
     // An unreadable session leaves the principal unset: an external step is then refused, an ordinary flow is unaffected.
     const { currentSolanaSession, currentWalletSession } = await import('../server/session-principal.ts');

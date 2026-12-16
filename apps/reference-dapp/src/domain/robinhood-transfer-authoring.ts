@@ -5,6 +5,7 @@ import { NATIVE_TRANSFER_PROFILES, ROBINHOOD_TESTNET_TRANSFER, formatAssetAmount
   transferAllowsTokens, type NativeTransferProfile } from '@defi-workflow-engine/action-registry';
 import { authoringAssetSymbol, resolveNetworkAsset } from './asset-catalogs';
 import { createSolanaTransferNodeFrom, solanaTransferDetails } from './solana-transfer-authoring';
+import { BITCOIN_TRANSFER_NETWORK, bitcoinTransferDetails, createBitcoinTransferNodeFrom } from './bitcoin-transfer-authoring';
 /**
  * The transfer networks: the native test-ETH self-transfers of RH-DEMO-001 Robinhood Testnet and BUILD-ETHEREUM-001 Ethereum
  * Sepolia, and (BUILD-RH-002) Robinhood Chain mainnet — native ETH or a catalog asset (USDG, WETH, Stock Tokens), to the
@@ -17,7 +18,9 @@ export type EvmTransferNetwork = NativeTransferProfile['network'];
  * Devnet, whose transfers are their own canonical declaration (System Program / SPL TransferChecked) with an always-explicit recipient.
  */
 export const SOLANA_TRANSFER_NETWORKS = ['Solana', 'Solana Devnet'] as const;
-export type TransferNetwork = EvmTransferNetwork | typeof SOLANA_TRANSFER_NETWORKS[number];
+/** BUILD-BITCOIN-WALLET-003: and Bitcoin Mainnet (native BTC only, an explicit Bitcoin address; `bitcoin-transfer-authoring.ts`). */
+export type TransferNetwork = EvmTransferNetwork | typeof SOLANA_TRANSFER_NETWORKS[number] | typeof BITCOIN_TRANSFER_NETWORK;
+export const isBitcoinTransferNetwork = (network: string): network is typeof BITCOIN_TRANSFER_NETWORK => network === BITCOIN_TRANSFER_NETWORK;
 export const isSolanaTransferNetwork = (network: string): network is typeof SOLANA_TRANSFER_NETWORKS[number] => (SOLANA_TRANSFER_NETWORKS as readonly string[]).includes(network);
 /**
  * `asset`: 'ETH' or a catalog symbol (Solana: SOL, USDC, USDT, devUSDC or an SPL mint address); `recipient`: the connected owner or an explicit
@@ -47,6 +50,10 @@ export function transferProfileFor(network: string): NativeTransferProfile {
 }
 const RECIPIENT = /^0x[0-9a-fA-F]{40}$/;
 export function createAuthoredTransfer(nodeId: string, input: RobinhoodTransferInput): SemanticWorkflow['nodes'][number] {
+  if (isBitcoinTransferNetwork(input.network)) {
+    if (input.decimals !== undefined || input.program !== undefined) throw new Error('TRANSFER_PROFILE_UNSUPPORTED');
+    return createBitcoinTransferNodeFrom(nodeId, { asset: input.asset, amount: input.amount, recipient: input.recipient });
+  }
   if (isSolanaTransferNetwork(input.network)) {
     // A Solana transfer never defaults to the signing wallet: the destination is always explicit.
     if (input.recipient === 'CONNECTED_OWNER' || !input.recipient) throw new Error('SOLANA_TRANSFER_RECIPIENT_REQUIRED');
@@ -71,6 +78,8 @@ export function createAuthoredTransfer(nodeId: string, input: RobinhoodTransferI
 export function transferDetails(node: SemanticWorkflow['nodes'][number]): RobinhoodTransferInput | null {
   node = ownDeclaration(node);
   if (node.actionType !== TRANSFER_ACTION) return null;
+  const bitcoin = bitcoinTransferDetails(node);
+  if (bitcoin) return { network: bitcoin.network, asset: bitcoin.asset, amount: bitcoin.amount, recipient: bitcoin.recipient };
   if (isSolanaTransferNode(node)) {
     const solana = solanaTransferDetails(node);
     return solana ? { network: solana.network, asset: solana.asset, amount: solana.amount, recipient: solana.recipient,

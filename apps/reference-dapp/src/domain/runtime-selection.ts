@@ -10,7 +10,7 @@
  * Base Sepolia workflow; a recovered Aave run claimed every workflow below it in the order (Solana included).
  */
 import { isBoundComposition, uniswapCatalogDeployment, uniswapLiquidityProfile } from '@defi-workflow-engine/action-registry';
-import { isJupiterPerpsNode, isLendingComposition, isSolanaTransferNode, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { isBitcoinTransferNode, isJupiterPerpsNode, isLendingComposition, isSolanaTransferNode, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { isPristineDraft, type Workflow } from './initial-workflow';
 import { ownerWalletSwapServes } from './public-testnet-swap';
 import { routerDetails } from './router-authoring';
@@ -68,7 +68,7 @@ export function selectOwnerRuntime(workflow: Workflow, signals: OwnerRuntimeSign
   const nodes = workflow.nodes, recovers = (run: HeldRun) => signals.recoveryShell && recoveredRunAttaches(workflow, run);
   // BUILD-SOLANA-TRANSFER-UX-001: a Solana transfer has its own runtime; the EVM transfer runtime never receives it.
   const solanaTransferPath = nodes.some(isSolanaTransferNode) || recovers(signals.solanaTransfer);
-  const transferPath = !solanaTransferPath && (nodes.some(n => n.actionType === 'asset.transfer') || recovers(signals.transfer));
+  const transferPath = !nodes.some(isBitcoinTransferNode) && !solanaTransferPath && (nodes.some(n => n.actionType === 'asset.transfer') || recovers(signals.transfer));
   const lendingPath = isLendingComposition(workflow) || recovers(signals.lending);
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Supply / Borrow / Repay / Withdraw on Solana (Kamino Lend, Jupiter Lend) have their own runtime; the
   // Aave paths below take only Aave V3 nodes (Ethereum, Base, Arbitrum One), exactly as before for those, and never a Solana lending node.

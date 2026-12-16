@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 import { UNIVERSAL_QUOTE_SUBJECTS, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import type { ExecutionStorage } from '@defi-workflow-engine/reference-executor';
 import type { JupiterHttp } from '@defi-workflow-engine/reference-compiler';
-import { disabledCode, flowMode, FLOWS, isFlowName, type FlowDeps, type FlowName, type FlowService, type Rpc } from './flows.ts';
+import { BITCOIN_TRANSFER_ACCOUNT_ARGUMENT, disabledCode, flowMode, FLOWS, isFlowName, type FlowDeps, type FlowName, type FlowService, type Rpc } from './flows.ts';
 import { jupiterQuotePreview, jupiterSlippagePreview, PREVIEW_METHODS, previewStorage, type PreviewPurpose } from './preview.ts';
 import { measureQuoteRpc } from '../src/server/public-testnet-rpc.ts';
 import { assertRunOwnership, normalizePrincipal, WALLET_PRINCIPAL_HEADER } from '../src/server/run-ownership.ts';
@@ -34,7 +34,7 @@ import { orcaLiquidityResponse } from '../src/server/orca-liquidity-response.ts'
 import { createSavedWorkflowStore, EXECUTED_WORKFLOW_RUN, validWorkflowId } from '../src/server/saved-workflow-store.ts';
 import { validateSavedWorkflow, workflowOwner, WORKFLOW_OWNER_HEADER, type WorkflowOwner } from '../src/domain/saved-workflow.ts';
 import { releaseResolvedArchiveAttention } from '../src/admin/support/attention-release.ts';
-import { createOwnerHistory, savedWorkflowDeleted, type HistoryDisposition, type HistoryKind } from '@defi-workflow-engine/cloud-runtime';
+import { createOwnerHistory, MAX_AGE_MS, MAX_DELIVERIES, savedWorkflowDeleted, type HistoryDisposition, type HistoryKind } from '@defi-workflow-engine/cloud-runtime';
 import { investigateNonceConflict, NONCE_CONFLICT_CODE, nonceConflictPacing, nonceConflictSubject, STABLE_ESCALATION_CODE,
   type NonceConflictPacing } from '../src/server/nonce-conflict.ts';
 import { loadNonceConflict, markNonceConflictEscalated, peerAttempts, peersByTransaction, previousScan, recordNonceConflict } from '../src/server/nonce-conflict-store.ts';
@@ -42,7 +42,9 @@ import { reconcileDelayMs } from './reconcile-pacing.ts';
 import { createPlatformFeeApi, executionRefOf } from './platform-fee-api.ts';
 
 /** Methods that could put a transaction on any network. Observer (worker) transports reject them unconditionally. */
-const SUBMISSION_METHODS = new Set(['sendTransaction', 'eth_sendRawTransaction', 'eth_sendTransaction']);
+const SUBMISSION_METHODS = new Set(['sendTransaction', 'eth_sendRawTransaction', 'eth_sendTransaction',
+  // BUILD-BITCOIN-WALLET-003: the broadcast of an owner-signed Bitcoin transaction (the `bitcoin-transfer` flow's only write).
+  'bitcoin_sendRawTransaction']);
 export function observeOnly(rpc: Rpc): Rpc {
   return (method, params, context) => SUBMISSION_METHODS.has(method) ? Promise.reject(new Error('WORKER_SUBMISSION_FORBIDDEN')) : rpc(method, params, context);
 }
@@ -355,6 +357,10 @@ export function createBackend(options: BackendOptions) {
     const runId = typeof args[0] === 'string' && definition.runId.test(args[0]) ? args[0] : undefined;
     const ownerRefusal = await betaFlowOwnerRefusal(flow, method, args, tenantId, principal, betaIdentity);
     if (ownerRefusal) return { ok: false, code: ownerRefusal };
+    // BUILD-BITCOIN-WALLET-003: a Bitcoin transfer run belongs to a FloFi account, never to a wallet principal. When the BFF forwards the verified
+    // Flight identity, the account the call names must be that identity's account (the service then refuses any other account's run).
+    const accountIndex = flow === 'bitcoin-transfer' ? BITCOIN_TRANSFER_ACCOUNT_ARGUMENT[method] : undefined;
+    if (accountIndex !== undefined && betaIdentity && args[accountIndex] !== betaIdentity.accountId) return { ok: false, code: 'ACCOUNT_SESSION_MISMATCH' };
     // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (completion): a fee settlement transfer moves only inside the attempt the ledger opened.
     if (/-mainnet-transfer$|^solana-transfer$/.test(flow)) {
       const settlementCode = await platformFees.settlementRefusal(method, args, feeCollector);
@@ -828,7 +834,16 @@ export function createBackend(options: BackendOptions) {
   }
 
   /** Read-only observation of an attempt that may have reached the network. Never submits; never touches PREPARED. */
-  const reconcile: WorkHandler = async (item, settle, log) => {
+  const reconcile: WorkHandler = async (item, complete, log) => {
+    // All retry paths, including a disabled flow and transient failures, must leave unresolved BTC runs sweepable.
+    const settle: typeof complete = decision => {
+      if (item.payload.namespace === 'bitcoin-transfer' && decision.outcome === 'RETRY' &&
+          (item.deliveries >= MAX_DELIVERIES - 1 || Date.now() + decision.delayMs - item.createdAt.getTime() >= MAX_AGE_MS)) {
+        log.info('reconcile.renewed', { flow: 'bitcoin-transfer', run_id: item.runId, delivery: item.deliveries });
+        return complete({ outcome: 'DONE' });
+      }
+      return complete(decision);
+    };
     const target = payload(item);
     if (!target) { await settle({ outcome: 'DEAD', reason: 'WORK_PAYLOAD_INVALID' }); return; }
     const { flow, runId, definition } = target;
@@ -841,7 +856,7 @@ export function createBackend(options: BackendOptions) {
         const record = await svc.load(runId);
         if (!definition.needsObservation(record)) { await settle({ outcome: 'DONE' }); return; }
         const next = await svc.observe(runId) as { error?: string | null; verdict?: string; phase?: string; source?: { confirmedAt?: string } | null;
-          observation?: { outcome: string; reason: string } };
+          observation?: { outcome: string; reason: string }; progress?: { status?: string } | null };
         const pending = definition.needsObservation(next);
         log.info('reconcile.observed', { flow, run_id: runId, reconciliation_state: next.verdict ?? null, error_code: next.error ?? null,
           observation_outcome: next.observation?.outcome ?? null, observation_reason: next.observation?.reason ?? null, still_pending: pending });
@@ -851,7 +866,14 @@ export function createBackend(options: BackendOptions) {
         // A run that only waits for the chains (a confirming transaction, a bridge in flight, a delivery awaiting finality) is observed at the
         // settlement cadence, so it reconciles within seconds of its evidence becoming final instead of after a backoff of up to ten minutes.
         const delayMs = reconcileDelayMs({ outcome: next.observation?.outcome, phase: next.phase, settlingSince: next.source?.confirmedAt,
-          deliveries: item.deliveries, createdAt: item.createdAt, now: Date.now(), reason: next.error });
+          deliveries: item.deliveries, createdAt: item.createdAt, now: Date.now(),
+          // BUILD-BITCOIN-WALLET-003: a Bitcoin transfer already in a block is observed at the Bitcoin confirmation cadence until final; one not yet
+          // in a block (mempool, not visible, unknown outcome; possibly for days at a low fee rate) the first day at the backoff, then hourly.
+          reason: flow === 'bitcoin-transfer' && pending ? next.progress?.status === 'CONFIRMED' ? 'BITCOIN_TRANSFER_AWAITING_CONFIRMATIONS' : 'BITCOIN_TRANSFER_UNCONFIRMED'
+            : next.error });
+        // BUILD-BITCOIN-WALLET-003: an unresolved Bitcoin transfer outlives any one work item's budget (a dropped transaction stays unresolved until a
+        // conflicting spend is final). Before the item would be dead-lettered, it ends DONE and the sweeper re-creates a fresh reconcile item from the
+        // run's durable `needs_observation`: observation continues with the browser closed. Nothing is rebroadcast; only the owner can resend.
         await settle(pending ? { outcome: 'RETRY', delayMs, reason } : { outcome: 'DONE' });
       });
       if (conflict) {
@@ -877,6 +899,7 @@ export function createBackend(options: BackendOptions) {
       if (code === definition.busyCode || code === 'EXECUTION_LEASE_LOST') { await settle({ outcome: 'RETRY', delayMs: 2_000, reason: code }); return; }
       // Stored state that fails validation is never acted on; it needs an operator.
       if (/CORRUPT/.test(code)) { log.error('reconcile.state_corrupt', { flow, run_id: runId, error_code: code }); await settle({ outcome: 'DEAD', reason: code }); return; }
+      if (flow === 'bitcoin-transfer') { await settle({ outcome: 'RETRY', delayMs: backoffMs(item.deliveries), reason: code }); return; }
       throw error;
     }
   };

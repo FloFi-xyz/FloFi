@@ -21,6 +21,8 @@ const NEW_EXECUTION_METHODS: ReadonlySet<string> = new Set([
   'begin', 'beginSwap', 'beginLiquidity', 'handoff', 'submit', 'submitSwap', 'submitLiquidity', 'broadcast',
   // BUILD-FLOFI-GAS-ABSTRACTION-MULTICHAIN-003: 0x Gasless — the typed-data request to the owner's wallet, and the one relay of its signatures.
   'beginGasless', 'submitGasless',
+  // BUILD-BITCOIN-WALLET-003: re-sending an owner-signed Bitcoin transaction's exact bytes still puts them on the network.
+  'rebroadcast',
 ]);
 export const isNewExecutionMethod = (method: string): boolean => NEW_EXECUTION_METHODS.has(method);
 export function guardFlowExecution(method: string, env: Env = process.env): void {

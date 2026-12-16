@@ -19,7 +19,7 @@
  *
  * Nothing here signs, chooses a wallet or retries a submission with different bytes. Bound amounts are resolved only from reconciled facts.
  */
-import type { NetworkId, StrategySpec } from '../engine/strategy-spec';
+import { isDestinationOnlyNetwork, type NetworkId, type StrategySpec } from '../engine/strategy-spec';
 import { composeWorkflowBound, type WorkflowComposition } from '../engine/strategy-engine';
 import { recomposeWithCatalogs } from '../platform/recompose.ts';
 import { NETWORK_CHAINS } from '../engine/capability-catalog';
@@ -60,7 +60,13 @@ const READY_RECHECK_MS = 5 * 60_000;
 const OPEN_RECHECK_MS = 60_000;
 
 const namespaceOf = (network: string): 'eip155' | 'solana' => network.startsWith('solana') ? 'solana' : 'eip155';
-const networkOf = (s: StrategySpec): NetworkId => s.action === 'bridge' ? s.sourceNetwork : s.network;
+// BUILD-BITCOIN-WALLET-003: a native BTC transfer is a single-step approval only (its own `bitcoin-transfer` flow and the owner's Bitcoin wallet), never a
+// step of a server-advanced multi-step run: its network is never an account namespace here.
+const networkOf = (s: StrategySpec): NetworkId => {
+  const network = s.action === 'bridge' ? s.sourceNetwork : s.network;
+  if (isDestinationOnlyNetwork(network)) throw new Error('WORKFLOW_RUN_NETWORK_UNSUPPORTED');
+  return network;
+};
 
 /** Advances one run. Returns when nothing more can happen now; `retryMs` says when to look again (null: only an owner action can). */
 export async function advanceRun(deps: RunnerDeps, runId: string): Promise<AdvanceOutcome> {
@@ -152,6 +158,7 @@ async function confirmPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
       if (isLiveDeveloperRun(run) && gates.enabledByDeployment.mockedHarness) return stopBefore(deps, run, steps, k, 'MAINNET_RUNTIME_REQUIRED');
       if (!gates.handoff.allowed) return stopBefore(deps, run, steps, k, gates.handoff.reason ?? 'WORKFLOW_STEP_NOT_EXECUTABLE');
       if (handoffFindings(alone.steps[0]!).blockers.length) return stopBefore(deps, run, steps, k, 'REVIEW_BLOCKED');
+      if (strategy.action === 'transfer' && isDestinationOnlyNetwork(strategy.network)) return stopBefore(deps, run, steps, k, 'BITCOIN_TRANSFER_SEQUENCE_UNSUPPORTED');
       const namespace = namespaceOf(networkOf(strategy));
       if (!run.wallets[namespace]) return stopBefore(deps, run, steps, k, namespace === 'solana' ? 'SOLANA_WALLET_PROOF_REQUIRED' : 'EVM_WALLET_PROOF_REQUIRED');
       // Freeze the selected provider at the same transition as the resolved amount. The parent

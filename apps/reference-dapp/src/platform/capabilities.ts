@@ -9,7 +9,7 @@
 import type { FlowName } from '../../backend/flows.ts';
 import { codeCapabilities, type CodeCapability } from '../engine/capability-catalog';
 import type { WorkflowComposition } from '../engine/strategy-engine';
-import type { NetworkId, StrategyAction } from '../engine/strategy-spec';
+import type { DestinationNetworkId, StrategyAction } from '../engine/strategy-spec';
 import { evaluateWorkflowGates, type ExecutionPlan, type Gates, type HandoffPolicy } from '../mcp/execution.ts';
 import type { McpRuntime as EngineRuntime } from '../mcp/runtime.ts';
 import { previewPlan, strategyFlow } from '../mcp/simulation.ts';
@@ -33,7 +33,7 @@ export type CapabilityFact = {
   readonly previewable: boolean; readonly previewUnavailableReason: string | null;
   readonly gates: Gates & { readonly plan: ExecutionPlan };
 };
-export type CapabilityFilter = { readonly network?: NetworkId | undefined; readonly action?: StrategyAction | undefined };
+export type CapabilityFilter = { readonly network?: DestinationNetworkId | undefined; readonly action?: StrategyAction | undefined };
 
 /** Why a workflow with a Batch Payment is not handed off here. */
 export const BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE = 'BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE';
@@ -68,7 +68,7 @@ export async function capabilityFacts(runtime: EngineRuntime, policy: HandoffPol
     const governing = workflow.batches?.length ? workflow.steps[0]!.strategy : row.example;
     const plan = previewPlan(row.example), flow = strategyFlow(governing), mode = flow ? await memo.mode(flow) : null;
     const previewable = 'flow' in plan && cloud && (mode === 'live' || mode === 'harness');
-    const gates = await batchPaymentGates(workflow, await evaluateWorkflowGates(workflow, gatedRuntime, policy, { run: singleStepRun }), gatedRuntime, { ownerStepsOnly });
+    const gates = await batchPaymentGates(workflow, await evaluateWorkflowGates(workflow, gatedRuntime, policy, { run: singleStepRun && row.network !== 'bitcoin' }), gatedRuntime, { ownerStepsOnly });
     const previewUnavailableReason = previewable ? null : 'code' in plan ? plan.code
       : !cloud ? (runtime.kind === 'local' ? 'MCP_CLOUD_RUNTIME_REQUIRED' : 'CLOUD_RUNTIME_NOT_CONFIGURED') : 'FLOW_NOT_ENABLED_IN_DEPLOYMENT';
     return { row, flow, mode, previewable, previewUnavailableReason, gates };

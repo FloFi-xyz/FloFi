@@ -14,6 +14,7 @@
  * Payloads carry ids, states and evidence facts only: never a wallet, a secret, calldata or a transaction.
  */
 import { approvalWorkflowResults, sharedRunsRead, TERMINAL, type ApprovalRunReader, type EngineRuntime, type HandoffRecord, type HandoffStore, type RunProgress } from '../platform/index.ts';
+import { isBitcoinApproval } from '../platform/approvals.ts';
 import { developerRequesterRef, type ApprovalBinding, type DeveloperEventType, type DeveloperStore, type NewEvent } from './store.ts';
 
 /** An APPLIED approval keeps being watched for runs this long; after that (or once it ended) it is settled. */
@@ -68,7 +69,7 @@ export async function syncDeveloperApprovals(deps: SyncDeps, filter: SyncFilter,
     if (!h) { await deps.store.markSynced(binding.handoffId, true, deps.now); continue; }
     // A runtime failure leaves the runs for the next sweep; the approval's own events are still derived. BUILD-FLOFI-E2E-RELIABILITY-001: a run
     // read that failed (or was incomplete) never lets the approval settle, so its run events are synced later instead of being lost.
-    const live = binding.environment === 'production';
+    const live = binding.environment === 'production' && !isBitcoinApproval(h.plan);
     const read = live
       ? await (deps.workflowRuns ? exactRunProgress(h, deps.workflowRuns) : Promise.reject(new Error('WORKFLOW_READ_UNAVAILABLE'))).catch(() => undefined)
       : await sharedRunsRead(h, deps.runtime, deps.handoffs).catch(() => undefined);

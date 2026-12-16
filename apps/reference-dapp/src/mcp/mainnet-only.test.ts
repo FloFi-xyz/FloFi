@@ -18,7 +18,7 @@ describe('BUILD-FLOFI-MAINNET-PRODUCT-001: MCP offers and composes mainnet strat
     const initialized = await client.request('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'flofi-test', version: '1' } });
     expect(JSON.stringify(initialized.result)).toContain(MCP_MAINNET_INSTRUCTIONS.trim().slice(0, 60));
     const networks = (await client.callTool('get_supported_networks', {})).output.networks as { id: string; class: string }[];
-    expect(networks.map(n => n.id).sort()).toEqual([...PUBLIC_NETWORK_IDS].sort());
+    expect(networks.map(n => n.id).sort()).toEqual([...PUBLIC_NETWORK_IDS, 'bitcoin'].sort());
     expect(networks.every(n => n.class === 'MAINNET')).toBe(true);
   });
   it('refuses a test-network strategy (never moving it to a mainnet) and composes a mainnet one', async () => {

@@ -16,7 +16,7 @@ Report severity, path, reproduction, actual result, limits and affected domains 
 
 ## Specialty
 
-Derive action/adapter/chain flags from the execution registry and read runtime gates separately. Verify CAIP, RPC genesis/chain, native and wrapped identity, catalog membership and provider deadlines. Bitcoin (bip122) is a destination-only network profile for native BTC with no registry capability row. Keep discovery, conditional execution, experimental or retired paths and evidence ceilings distinct. Check CoinGecko freshness and exact mint resolution, Chainlink feed identity and opt-in Jupiter Perpetuals open and full close separately from swaps.
+Derive action/adapter/chain flags from the execution registry and read runtime gates separately. Verify CAIP, RPC genesis/chain, native and wrapped identity, catalog membership and provider deadlines. Bitcoin (bip122) is a destination-only network for every route; its one registry row is the same-chain native BTC `asset.transfer` (`bitcoin.p2wpkh-transfer`), spendable only through a configured asset-bearing outpoint classifier. Keep discovery, conditional execution, experimental or retired paths and evidence ceilings distinct. Check CoinGecko freshness and exact mint resolution, Chainlink feed identity and opt-in Jupiter Perpetuals open and full close separately from swaps.
 
 Use the focused `agent_guard.py domain flofi-protocol-integrations --base <ref>` report from main. Check changed ownership, dependencies, suites
 and gaps against `docs/engineering/coverage.json`. Check required unit and PostgreSQL cases stay unconditional.

@@ -3208,6 +3208,42 @@
     "app.server.swap-deadline": {
       "path": "apps/reference-dapp/src/server/swap-deadline.test.ts",
       "stage": "unit"
+    },
+    "app.server.bitcoin-wallet.classifier": {
+      "path": "apps/reference-dapp/src/server/bitcoin-wallet/classifier.test.ts",
+      "stage": "unit"
+    },
+    "app.server.bitcoin-wallet.network": {
+      "path": "apps/reference-dapp/src/server/bitcoin-wallet/network.test.ts",
+      "stage": "unit"
+    },
+    "app.server.bitcoin-wallet.transfer-service": {
+      "path": "apps/reference-dapp/src/server/bitcoin-wallet/transfer-service.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.bitcoin-amount": {
+      "path": "apps/reference-dapp/src/domain/bitcoin-amount.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.bitcoin-transfer-status": {
+      "path": "apps/reference-dapp/src/domain/bitcoin-transfer-status.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.bitcoin-send-chat": {
+      "path": "apps/reference-dapp/src/domain/bitcoin-send-chat.test.ts",
+      "stage": "unit"
+    },
+    "app.backend.bitcoin-transfer-cloud.pg": {
+      "path": "apps/reference-dapp/backend/bitcoin-transfer-cloud.pg.test.ts",
+      "stage": "postgres"
+    },
+    "workflow-contracts.bitcoin-transfer": {
+      "path": "packages/workflow-contracts/test/bitcoin-transfer.test.ts",
+      "stage": "unit"
+    },
+    "reference-linter.bitcoin-transfer": {
+      "path": "packages/reference-linter/test/bitcoin-transfer.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -3518,7 +3554,15 @@
     "app.channels.core.working",
     "app.api.copilot-agent-route",
     "app.lib.dashboard.terminal-outcomes",
-    "app.server.swap-deadline"
+    "app.server.swap-deadline",
+    "app.server.bitcoin-wallet.classifier",
+    "app.server.bitcoin-wallet.network",
+    "app.server.bitcoin-wallet.transfer-service",
+    "app.domain.bitcoin-amount",
+    "app.domain.bitcoin-transfer-status",
+    "app.domain.bitcoin-send-chat",
+    "workflow-contracts.bitcoin-transfer",
+    "reference-linter.bitcoin-transfer"
   ],
   "modules": [
     {
@@ -3558,7 +3602,9 @@
         "flofi-data-privacy",
         "flofi-frontend-ux",
         "flofi-infrastructure-ci",
-        "flofi-wallet-execution"
+        "flofi-transfer-payments",
+        "flofi-wallet-execution",
+        "flofi-workflow"
       ],
       "sharedFinancialCore": false,
       "sources": [
@@ -3610,6 +3656,12 @@
         "apps/reference-dapp/src/server/bitcoin-wallet/signed-transfer.ts",
         "apps/reference-dapp/src/server/bitcoin-wallet/spendable.ts",
         "apps/reference-dapp/src/server/bitcoin-wallet/transfer-plan.ts",
+        "apps/reference-dapp/src/app/bitcoin-transfer-action.ts",
+        "apps/reference-dapp/src/domain/bitcoin-amount.ts",
+        "apps/reference-dapp/src/server/bitcoin-wallet/classifier.ts",
+        "apps/reference-dapp/src/server/bitcoin-wallet/network.ts",
+        "apps/reference-dapp/src/server/bitcoin-wallet/ownership.ts",
+        "apps/reference-dapp/src/server/bitcoin-wallet/transfer-service.ts",
         "apps/reference-dapp/src/components/dashboard/bitcoin-wallet.tsx",
         "apps/reference-dapp/src/components/account/account-icons.tsx",
         "apps/reference-dapp/src/components/account/account-messages.ts",
@@ -3664,7 +3716,11 @@
         "apps/reference-dapp/src/accounts/transfer-message-store.ts",
         "apps/reference-dapp/src/app/conversation-action.ts",
         "apps/reference-dapp/src/app/transfer-message-action.ts",
-        "apps/reference-dapp/src/app/api/conversations/read/route.ts"
+        "apps/reference-dapp/src/app/api/conversations/read/route.ts",
+        "apps/reference-dapp/src/components/dashboard/bitcoin-send.tsx",
+        "apps/reference-dapp/src/components/dashboard/bitcoin-chat-card.tsx",
+        "apps/reference-dapp/src/domain/bitcoin-transfer-status.ts",
+        "apps/reference-dapp/src/server/bitcoin-wallet/availability.ts"
       ],
       "suites": [
         "app.accounts.account-csp",
@@ -3737,11 +3793,16 @@
         "app.accounts.conversation-seal",
         "app.accounts.conversation-store-page.pg",
         "app.accounts.transfer-message-store.pg",
-        "app.app.transfer-message-action"
+        "app.app.transfer-message-action",
+        "app.server.bitcoin-wallet.classifier",
+        "app.server.bitcoin-wallet.network",
+        "app.server.bitcoin-wallet.transfer-service",
+        "app.domain.bitcoin-amount",
+        "app.domain.bitcoin-transfer-status"
       ],
       "gaps": [
         "Live Privy is unverified: the suites verify real ES256 access tokens with the official @privy-io/node SDK against a local key, and the browser suite uses the MOCKED loopback Privy stand-in (e2e/privy-emulator.ts). They certify FloFi's verification, linking, isolation and signing-gate rules, not Privy itself; docs/deploy/LIVE-VERIFICATION-PRIVY.md is the owner's live check.",
-        "Native Bitcoin wallet balance and proof contracts are offline. Live Privy Bitcoin provisioning, user export, and the UniSat extension are unverified.",
+        "Native Bitcoin transfers (BUILD-BITCOIN-WALLET-003) are proven offline: synthetic signed PSBTs, in-memory Esplora and UniSat stand-ins, and the file execution store. The UniSat classifier response schema is taken from its published documentation and was not probed with a key; live UniSat extension signing, Privy Bitcoin provisioning/export and any Mainnet broadcast are unverified. The FloFi (Privy) embedded Bitcoin wallet has no spending path: its wallets are TEE (unified-stack) wallets, react-auth exposes only raw-hash signing for them and the js-sdk-core PSBT provider refuses TEE wallets. Bitcoin transfer runs are bound to the FloFi account inside their run logs (projection owner_account stays null); privacy ACCESS/ERASURE find them by Bitcoin address from those logs and retain the records. Canvas, MCP, the Developer API and Telegram author the canonical node and hand execution to the same coordinator card; the PostgreSQL suites for these paths run in CI only. The chat card is not kept in conversation history (the run and its receipt are).",
         "Privy's embedded wallet trusts the whole product origin. All product-origin HTML, including public, admin and error pages, carries a nonce script policy; the signer additionally mounts only in a document loaded with its route's policy class. This mitigates injected script but is not a cryptographic restriction on trusted page code or browser extensions. Live Privy and owner device acceptance remain separate.",
         "Legacy FloFi Wallet (Turnkey) is export-only; its unlock and export remain covered by the wallet-app and wallet-relay suites with the in-process provider stand-in. Current hosted reliance is unverified."
       ]
@@ -5074,7 +5135,8 @@
         "reference-reconciler.evidence",
         "workflow-contracts.revision-state",
         "app.backend.uniswap-position-flow",
-        "app.server.solana-lending-flow"
+        "app.server.solana-lending-flow",
+        "app.backend.bitcoin-transfer-cloud.pg"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -6702,7 +6764,8 @@
         "apps/reference-dapp/src/domain/robinhood-transfer-authoring.ts",
         "apps/reference-dapp/src/domain/send-destination.ts",
         "apps/reference-dapp/src/domain/transfer-message.ts",
-        "apps/reference-dapp/src/domain/solana-transfer-authoring.ts"
+        "apps/reference-dapp/src/domain/solana-transfer-authoring.ts",
+        "apps/reference-dapp/src/domain/bitcoin-transfer-authoring.ts"
       ],
       "suites": [
         "app.backend.pix-payment-flow",
@@ -6715,7 +6778,8 @@
         "workflow-contracts.native-transfer",
         "app.workflow-runs.solana-batch-payment-run.pg",
         "app.domain.copilot-batch-payment-solana",
-        "app.domain.transfer-message"
+        "app.domain.transfer-message",
+        "workflow-contracts.bitcoin-transfer"
       ],
       "gaps": [
         "Real recipient settlement and provider availability require separate acceptance; draft contracts do not establish executable destinations."
@@ -7212,7 +7276,8 @@
         "apps/reference-dapp/src/i18n/pt-solana-lending-surfaces.ts",
         "apps/reference-dapp/src/i18n/pt-buy-bitcoin.ts",
         "apps/reference-dapp/src/i18n/pt-appv2.ts",
-        "apps/reference-dapp/src/i18n/pt-jupiter-perps.ts"
+        "apps/reference-dapp/src/i18n/pt-jupiter-perps.ts",
+        "apps/reference-dapp/src/i18n/pt-bitcoin-send.ts"
       ],
       "suites": [
         "app.e2e.canvas-keyboard",
@@ -8844,14 +8909,17 @@
       "sharedFinancialCore": true,
       "sources": [
         "packages/reference-linter/src/native-transfer.ts",
-        "packages/reference-linter/src/solana-transfer.ts"
+        "packages/reference-linter/src/solana-transfer.ts",
+        "packages/reference-linter/src/bitcoin-transfer.ts"
       ],
       "suites": [
         "app.backend.pix-payment-flow",
         "app.server.solana-transfer-service",
         "reference-compiler.solana-transfer",
         "workflow-contracts.native-transfer",
-        "reference-linter.batch-payment-solana"
+        "reference-linter.batch-payment-solana",
+        "reference-linter.bitcoin-transfer",
+        "app.server.bitcoin-wallet.transfer-service"
       ],
       "gaps": [
         "Real recipient settlement and provider availability require separate acceptance; draft contracts do not establish executable destinations."
@@ -10114,7 +10182,8 @@
         "apps/reference-dapp/src/state/flofi-conversation.ts",
         "apps/reference-dapp/src/state/chat-initiation.ts",
         "apps/reference-dapp/src/state/conversation-binding.ts",
-        "apps/reference-dapp/src/state/copilot-agent-stream.ts"
+        "apps/reference-dapp/src/state/copilot-agent-stream.ts",
+        "apps/reference-dapp/src/domain/bitcoin-send-chat.ts"
       ],
       "suites": [
         "app.domain.copilot-context",
@@ -10128,7 +10197,8 @@
         "app.state.flofi-conversation-perps",
         "app.domain.copilot-restore",
         "app.appv2.conversation-sync",
-        "app.server.copilot-stream"
+        "app.server.copilot-stream",
+        "app.domain.bitcoin-send-chat"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity."
@@ -10766,7 +10836,8 @@
       "sources": [
         "packages/workflow-contracts/src/batch-payment.ts",
         "packages/workflow-contracts/src/native-transfer.ts",
-        "packages/workflow-contracts/src/solana-transfer.ts"
+        "packages/workflow-contracts/src/solana-transfer.ts",
+        "packages/workflow-contracts/src/bitcoin-transfer.ts"
       ],
       "suites": [
         "app.backend.pix-payment-flow",
@@ -10775,7 +10846,9 @@
         "workflow-contracts.batch-payment",
         "workflow-contracts.native-transfer",
         "reference-compiler.solana-batch-payment",
-        "reference-reconciler.solana-batch-payment"
+        "reference-reconciler.solana-batch-payment",
+        "workflow-contracts.bitcoin-transfer",
+        "app.server.bitcoin-wallet.transfer-service"
       ],
       "gaps": [
         "Real recipient settlement and provider availability require separate acceptance; draft contracts do not establish executable destinations."
@@ -11962,6 +12035,7 @@
     "app.backend.account-notifications-migrate.pg",
     "app.automations.account-notifications.pg",
     "app.admin.support.execution-reconciliation.pg",
-    "app.workflow-runs.expiry-observation.pg"
+    "app.workflow-runs.expiry-observation.pg",
+    "app.backend.bitcoin-transfer-cloud.pg"
   ]
 }

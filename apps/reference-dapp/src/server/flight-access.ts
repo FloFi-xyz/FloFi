@@ -18,6 +18,8 @@ const FLIGHT_RECOVERY_METHODS: ReadonlySet<string> = new Set([
   'cancelPrepared', 'cancel', 'end',
   // BUILD-FLOFI-GAS-ABSTRACTION-MULTICHAIN-003: the owner declined a 0x Gasless typed-data prompt (nothing was signed or submitted).
   'reportGasless',
+  // BUILD-BITCOIN-WALLET-003: an account's own Bitcoin transfer history (read-only).
+  'list',
 ]);
 export const isFlightRecoveryMethod = (method: string): boolean => FLIGHT_RECOVERY_METHODS.has(method);
 

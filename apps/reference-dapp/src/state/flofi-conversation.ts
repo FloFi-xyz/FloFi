@@ -32,6 +32,7 @@ import { jupiterPerpsInfoAnswer, jupiterPerpsPositionsAnswer, jupiterPerpsRefusa
 import { isJupiterPerpsNode } from '@defi-workflow-engine/workflow-contracts';
 import type { JupiterPerpsStore } from './jupiter-perps-context';
 import { BUY_BITCOIN_QUESTION_TTL_MS, buyBitcoinCopilotNetwork, buyBitcoinTurn as decideBuyBitcoin, type BuyBitcoinOpen } from '../domain/buy-bitcoin';
+import { bitcoinSendChatTurn } from '../domain/bitcoin-send-chat';
 import type { AwaitingAmount } from '../domain/amount-shortcuts';
 import { usesFloFiWallet } from '../wallet/flofi-wallet-channel';
 import { floFiWalletMessage } from '../wallet/flofi-signing';
@@ -244,6 +245,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
    */
   const [thread, setThread] = useState<{ readonly key: string | null; readonly messages: ChatMessage[] }>(() => ({ key: null, messages: [intro()] }));
   const messages = thread.messages;
+  /** BUILD-BITCOIN-WALLET-003: the messages as last rendered, for a turn that asks whether this conversation just showed a Bitcoin transfer card. */
+  const shownMessages = useRef(messages); shownMessages.current = messages;
   // The account scope the server verified for this page. Once known it is kept for the page (a re-render that could not verify the session
   // never switches the conversation away); another account's scope opens that account's conversations. Sign-out leaves the page.
   const knownScope = useRef(accountScope);
@@ -390,7 +393,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
    * (model notes the message carries).
    */
   const say = (scope: number, language: ConversationLanguage, build: (language: ConversationLanguage, c: Copy) => Rendering,
-    role: ChatMessage['role'] = 'flofi', fixed: Partial<ChatContent> & Pick<ChatMessage, 'focus' | 'awaitingAmount'> = {}) => {
+    role: ChatMessage['role'] = 'flofi', fixed: Partial<ChatContent> & Pick<ChatMessage, 'focus' | 'awaitingAmount' | 'bitcoinSend'> = {}) => {
     const render = (l: ConversationLanguage): ChatContent => { const out = build(l, conversationCopy(l)); return typeof out === 'string' ? { text: out } : { text: out[0], ...out[1] ?? {} }; };
     const variants = { EN: render('EN'), PT: render('PT') };
     // A09: written in the person's conversational language rather than the interface's: it stays in that language after a switch.
@@ -1559,6 +1562,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       say(scope, language, shown => explainPurchase(purchase, quote, shown), 'ai');
       return;
     }
+    // An open Copilot draft keeps its own clarification (its answer may name Bitcoin); a new Bitcoin request is read once nothing is being drafted.
+    if (!exactCommand && !copilot.drafting() && bitcoinSendTurn(scope, text, language)) return;
     if (await buyBitcoinTurn(scope, text, language, now, exactCommand)) return;
     if (scope !== session.current) return;
     // UX-001: a one-word answer completes the pending exact Send with that destination; anything else starts a new request.
@@ -1874,6 +1879,21 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     return { ...q, fees: [], inputDecimals: input.value.asset.decimals, outputDecimals: output.value.decimals };
   }
 
+  /**
+   * BUILD-BITCOIN-WALLET-003: a native BTC transfer request (send, fee, spendable, confirmations) read deterministically from the owner's words; the
+   * answer is a live card whose every value comes from the server. Never a model's reading, never a Canvas step, nothing sent before the owner's
+   * Review and signature in UniSat. BTC-origin routes, swaps and Lightning are refused here; buying BTC stays with Buy Bitcoin.
+   */
+  function bitcoinSendTurn(scope: number, text: string, language: ConversationLanguage): boolean {
+    const saved = (copilot.savedRecipients?.() ?? []).filter(recipient => recipient.ecosystem === 'BITCOIN').map(({ label, address }) => ({ label, address }));
+    const recentBitcoin = shownMessages.current.slice(-12).some(message => message.bitcoinSend !== undefined);
+    const turn = bitcoinSendChatTurn(text, { saved, recentBitcoin });
+    if (!turn) return false;
+    buyBitcoin.current = null; setDestination(null); copilot.reset();
+    if (turn.kind === 'REFUSED') { say(scope, language, shown => turn.text[shown], 'system'); return true; }
+    say(scope, language, shown => [turn.text[shown], turn.notes[shown].length ? { notes: [...turn.notes[shown]] } : {}], 'flofi', { bitcoinSend: turn.card });
+    return true;
+  }
   async function buyBitcoinTurn(scope: number, text: string, language: ConversationLanguage, now: typeof latest.current, exactCommand: boolean): Promise<boolean> {
     // BTC-NATIVE-001 (Bitcoin Address Book): the signed-in account's saved Bitcoin addresses are offered at the address question (picked by their
     // option or name; never assumed). Chat channels pass none (no verified account link there).

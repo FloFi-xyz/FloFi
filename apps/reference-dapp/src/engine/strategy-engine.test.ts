@@ -69,6 +69,7 @@ describe('BUILD-MCP-001 deterministic engine facade', () => {
       // BUILD-BASE-001: Base mainnet (real funds) as a catalog network, and the Router's Arbitrum One → Base route.
       'bridge-arbitrum-base': 'bridge 5 USDC from Arbitrum to Base via auto slippage 100 bps',
       'add-liquidity-base': 'add liquidity 10 USDC and 0.003 WETH on Base fee 0.05% full range slippage 100 bps',
+      'transfer-bitcoin': 'send 0.001 BTC on Bitcoin to bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq',
       'transfer-base': 'transfer 1 USDC on Base',
       'supply-base': `supply 1 USDC to Aave on Base beneficiary 0x0000000000000000000000000000000000000001`,
       'borrow-base': `borrow 1 USDC from Aave on Base beneficiary 0x0000000000000000000000000000000000000001`,

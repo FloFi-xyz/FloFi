@@ -6,7 +6,7 @@
  * like the SDK.
  */
 import type { TSchema } from '@sinclair/typebox';
-import { PUBLIC_NETWORK_IDS, PUBLIC_STRATEGY_ACTIONS } from '../engine/strategy-spec';
+import { DESTINATION_ONLY_NETWORK_IDS, PUBLIC_NETWORK_IDS, PUBLIC_STRATEGY_ACTIONS } from '../engine/strategy-spec';
 import { ApprovalView, CapabilityList, CreateApprovalRequest, PublicCreateStrategyRequest, CreateWebhookEndpointRequest, DeletedView, ErrorView, EvidenceView, ExecutionView,
   SimulateStrategyRequest, SimulationView, StrategyValidationView, StrategyView, ValidateStrategyRequest, WebhookEndpointView, WebhookEventView, WorkflowSimulationView } from './schemas.ts';
 
@@ -47,7 +47,7 @@ export function developerOpenApi(): Record<string, unknown> {
     tags: [{ name: 'Discovery' }, { name: 'Strategies' }, { name: 'Approvals' }, { name: 'Executions' }, { name: 'Webhooks' }],
     paths: {
       '/capabilities': { get: { operationId: 'listCapabilities', tags: ['Discovery'], summary: 'What FloFi can do per action and network on this deployment (any valid key).',
-        parameters: [{ name: 'network', in: 'query', required: false, schema: { type: 'string', enum: [...PUBLIC_NETWORK_IDS] } },
+        parameters: [{ name: 'network', in: 'query', required: false, schema: { type: 'string', enum: [...PUBLIC_NETWORK_IDS, ...DESTINATION_ONLY_NETWORK_IDS] } },
           { name: 'action', in: 'query', required: false, schema: { type: 'string', enum: [...PUBLIC_STRATEGY_ACTIONS] } }],
         responses: { ...ok('200', 'CapabilityList', 'Capability rows with the four facts and the operations available.'), ...errors(400, ...COMMON) } } },
       '/strategies': { post: { operationId: 'createStrategy', tags: ['Strategies'], summary: 'Store an immutable strategy (scope `strategies`).',

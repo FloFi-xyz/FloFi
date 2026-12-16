@@ -148,3 +148,17 @@ describe('market overview reader', () => {
       .toEqual([MARKET_LIMITED_MS, MARKET_LIMITED_MS, MARKET_LIMITED_MS, MARKET_LIMITED_MS, 30 * 60_000, 60 * 60_000, MARKET_LIMITED_MS, MARKET_RETRY_MS, MARKET_RETRY_MS]);
   });
 });
+
+// BUILD-BITCOIN-WALLET-003: native BTC is valued only with CoinGecko's canonical `bitcoin` asset, never a wrapped-BTC price.
+describe('native BTC valuation', () => {
+  it('requests the canonical `bitcoin` asset and never substitutes a wrapped-BTC price', async () => {
+    const { fetcher, calls } = source();
+    await reader(fetcher)();
+    const prices = calls.find(call => kind(call.url) === 'prices')!.url;
+    expect(new URL(prices).searchParams.get('ids')!.split(',')).toContain('bitcoin');
+    expect(prices).not.toMatch(/wrapped-bitcoin|wbtc/i);
+    expect(pricesFromSimplePrice(PRICES)?.find(p => p.symbol === 'BTC')?.usd).toBe(47243);
+    // Only a wrapped-BTC quote answered: BTC has no price (the wallet shows no USD value rather than a substitute).
+    expect(pricesFromSimplePrice({ 'wrapped-bitcoin': { usd: 47000 }, ethereum: PRICES.ethereum })?.some(p => p.symbol === 'BTC')).toBe(false);
+  });
+});

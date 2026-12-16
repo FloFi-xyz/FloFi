@@ -66,7 +66,12 @@ describe('UX-001 network-aware destination validation', () => {
     expect(checkRecipient('Solana Devnet', ' ')).toEqual({ ok: false, code: 'TRANSFER_RECIPIENT_REQUIRED' });
   });
   it('selects the address family from the CAIP-2 namespace of the transfer network, so a new family is one format entry', () => {
-    expect(Object.keys(RECIPIENT_FORMATS)).toEqual(['eip155', 'solana']);
+    expect(Object.keys(RECIPIENT_FORMATS)).toEqual(['bip122', 'eip155', 'solana']);
+    // BUILD-BITCOIN-WALLET-003: a Bitcoin Mainnet address (canonical form) on Bitcoin; never an EVM or Solana address, and never on an EVM network.
+    expect(recipientPolicy('Bitcoin')).toMatchObject({ kind: 'ADDRESS', format: RECIPIENT_FORMATS.bip122 });
+    expect(RECIPIENT_FORMATS.bip122!.normalize('bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq')).toBe('bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq');
+    expect(RECIPIENT_FORMATS.bip122!.normalize('0x' + '1'.repeat(40))).toBeNull();
+    expect(checkRecipient('Base', 'bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq')).toEqual({ ok: false, code: 'TRANSFER_RECIPIENT_INVALID' });
     for (const network of ['Base', 'Arbitrum One', 'Robinhood Chain']) expect(recipientPolicy(network)).toMatchObject({ kind: 'ADDRESS', format: RECIPIENT_FORMATS.eip155 });
     for (const network of ['Solana', 'Solana Devnet']) expect(recipientPolicy(network)).toMatchObject({ kind: 'ADDRESS', format: RECIPIENT_FORMATS.solana });
     // A Solana wallet key is kept exactly as typed on Solana and refused on an EVM network.

@@ -9,7 +9,7 @@
  * run reads (as the wallet that claimed and shared the approval).
  */
 import { composeWorkflowBound, type WorkflowComposition } from '../engine/strategy-engine';
-import { strategyTestNetworks, approvalWorkflowResults, batchPaymentGates, capabilityFacts, composeWorkflowOrRefuse, developerReturnTarget, ENGINE_VERSION, evaluateWorkflowGates, evidenceView as ownerEvidence, findOwnedRun, openApprovalSession, PlatformRefusal,
+import { strategyTestNetworks, approvalWorkflowResults, batchPaymentGates, capabilityFacts, composeWorkflowOrRefuse, developerReturnTarget, ENGINE_VERSION, evaluateWorkflowGates, evidenceView as ownerEvidence, findOwnedRun, isBitcoinApproval, openApprovalSession, PlatformRefusal,
   prepareApprovalRequest, sharedRuns, simulatePreview, simulateWorkflowPreview, TERMINAL, typedId, type ApprovalDeps, type EngineRuntime, type HandoffPolicy, type HandoffStore,
   type ApprovalRunReader, type HandoffRecord, type RequesterScope, type WindowLimit } from '../platform/index.ts';
 import { developerApprovalLinkScheme, developerHandoffRules, developerRequester } from './approval-profile.ts';
@@ -42,7 +42,9 @@ export const limitBucket = (scope: ProjectScope, metric: string) => `dev:${scope
  */
 async function strategyGates(ctx: DeveloperContext, workflow: WorkflowComposition) {
   const live = ctx.scope.environment === 'production';
-  const gates = await evaluateWorkflowGates(workflow, ctx.runtime, policyOf(ctx), { run: live });
+  const only = workflow.steps.length === 1 ? workflow.steps[0]?.strategy : undefined;
+  const bitcoin = only?.action === 'transfer' && only.network === 'bitcoin';
+  const gates = await evaluateWorkflowGates(workflow, ctx.runtime, policyOf(ctx), { run: live && !bitcoin });
   const reason = !live ? null : gates.enabledByDeployment.mockedHarness ? 'MAINNET_RUNTIME_REQUIRED' : gates.supportedByCode.modes?.confirmEachStep;
   return reason ? { ...gates, handoff: { allowed: false, reason } } : batchPaymentGates(workflow, gates, ctx.runtime, { ownerStepsOnly: live });
 }
@@ -139,7 +141,7 @@ export async function createApproval(ctx: DeveloperContext, body: CreateApproval
   if (body.returnTarget && !developerReturnTarget(body.returnTarget.url, body.returnTarget.state)) return fail('INVALID_REQUEST', 'RETURN_TARGET_INVALID');
   const live = ctx.scope.environment === 'production';
   const prepared = await prepareApprovalRequest(approvalDeps(ctx), developerRequester(ctx.principal, record.strategyId, body.returnTarget), record.strategy, record.workflowHash,
-    live ? { singleStepRun: record.plan.steps.length === 1, ownerStepsOnly: true } : {});
+    live ? { singleStepRun: record.plan.steps.length === 1 && !isBitcoinApproval(record.plan), ownerStepsOnly: true } : {});
   if (!prepared.ok) throw classify(new PlatformRefusal(prepared.code, prepared.extra ?? {}));
   return write(ctx, async ({ handoffs }) => {
     const created = await handoffs.create(prepared.draft, ctx.now, prepared.rules);
@@ -169,7 +171,7 @@ export async function getApproval(ctx: DeveloperContext, approvalId: string): Pr
 }
 
 async function approvalResult(ctx: DeveloperContext, h: HandoffRecord, link: { url: string; expiresAt: string } | null): Promise<ApprovalBody> {
-  if (ctx.scope.environment === 'sandbox') return approvalView(h, ctx.scope.environment, await sharedRuns(h, ctx.runtime, ctx.handoffs), link);
+  if (ctx.scope.environment === 'sandbox' || isBitcoinApproval(h.plan)) return approvalView(h, ctx.scope.environment, await sharedRuns(h, ctx.runtime, ctx.handoffs), link);
   const { found, runs } = ctx.workflowRuns ? await exactRunProgress(h, ctx.workflowRuns) : { found: null, runs: null };
   return { ...approvalView(h, ctx.scope.environment, runs, link),
     workflowRun: found ? { id: found.run.runId, state: found.run.state, mode: found.run.mode, errorCode: found.run.code, updatedAt: found.run.updatedAt.toISOString(),
@@ -185,14 +187,19 @@ async function sharedRun(ctx: DeveloperContext, executionId: string) {
   const h = await ctx.handoffs.forRequester(approvalId, requesterOf(ctx), ctx.now);
   if (!h || !h.shareStatus || !h.claimed) return fail('NOT_FOUND', 'EXECUTION_NOT_FOUND');
   let owner = h.claimed.address;
-  if (ctx.scope.environment === 'production') {
+  if (ctx.scope.environment === 'production' && !isBitcoinApproval(h.plan)) {
     const shared = ctx.workflowRuns ? await approvalWorkflowResults(h, ctx.workflowRuns) : null;
     const step = shared?.steps.find(step => step.outcome?.kind === 'OWNER_RUN' && step.outcome.executionId === executionId);
     if (!shared || !step) return fail('NOT_FOUND', 'EXECUTION_NOT_FOUND');
     const namespace = h.plan.steps[step.stepIndex]?.network.startsWith('solana') ? 'solana' : 'eip155';
     owner = shared.run.wallets[namespace] ?? fail('NOT_FOUND', 'EXECUTION_NOT_FOUND');
   } else if (h.status !== 'APPLIED' || !h.runIds.includes(executionId)) return fail('NOT_FOUND', 'EXECUTION_NOT_FOUND');
-  try { return { found: await findOwnedRun(ctx.runtime, [owner], executionId), approvalId }; }
+  if (isBitcoinApproval(h.plan)) {
+    const found = await ctx.handoffs.sharedBitcoinRun?.(approvalId, executionId);
+    if (!found) return fail('NOT_FOUND', 'EXECUTION_NOT_FOUND');
+    return { found: { run: found.run, owner: found.owner }, approvalId, bitcoin: { evidence: found.evidence } };
+  }
+  try { return { found: await findOwnedRun(ctx.runtime, [owner], executionId), approvalId, bitcoin: null }; }
   // An absent run, another wallet's run and a run the owner stopped sharing are indistinguishable.
   catch (error) { const e = classify(error); throw e.code === 'NOT_FOUND' ? new DeveloperError('NOT_FOUND', 'EXECUTION_NOT_FOUND') : e; }
 }
@@ -201,7 +208,12 @@ export async function getExecution(ctx: DeveloperContext, executionId: string): 
   return executionView(found, approvalId);
 }
 export async function getEvidence(ctx: DeveloperContext, executionId: string): Promise<EvidenceBody> {
-  const { found, approvalId } = await sharedRun(ctx, executionId);
+  const { found, approvalId, bitcoin } = await sharedRun(ctx, executionId);
+  if (bitcoin) {
+    const e = bitcoin.evidence;
+    return evidenceView({ executionId, status: found.run.status, provenance: found.run.provenance,
+      evidence: e && { bundleHash: e.bundleHash, environment: e.bundle.environment, outcome: e.bundle.outcome, canonicalBundle: e.bundle, canonical: true } }, approvalId);
+  }
   try { return evidenceView(await ownerEvidence(ctx.runtime, found, executionId, 'OWNER_SHARED_WITH_PROJECT'), approvalId); } catch (error) { throw classify(error); }
 }
 
