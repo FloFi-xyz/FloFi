@@ -102,7 +102,9 @@ export function PrivateBalancePanel({ address, language, revision, prices = {}, 
 
 export function UnlockButton({ language, unlock }: { language: Language; unlock: (signal: AbortSignal) => Promise<void> }) {
   const pt = language === 'PT', cloak = useCloak(), [allowed] = useState(documentReady);
-  if (!allowed) return <button type="button" className={styles.outline} onClick={() => window.location.reload()}>{pt ? 'Recarregar página' : 'Reload page'}</button>;
+  // Only /app and /app/dashboard documents carry the staging Cloak connect-src: reload one of them, never widen another page's policy.
+  if (!allowed) return <button type="button" className={styles.outline}
+    onClick={() => ['/app', '/app/dashboard'].includes(location.pathname) ? location.reload() : location.assign('/app')}>{pt ? 'Abrir conta privada' : 'Open private account'}</button>;
   return <button type="button" className={styles.outline} disabled={cloak.status === 'unlocking'} onClick={() => void unlock(new AbortController().signal)}>
     {cloak.status === 'unlocking' ? pt ? 'Desbloqueando…' : 'Unlocking…' : pt ? 'Desbloquear conta privada' : 'Unlock private account'}</button>;
 }

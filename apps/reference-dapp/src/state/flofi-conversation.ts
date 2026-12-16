@@ -9,6 +9,7 @@ import type { ConversationIdentity, RestoredThread } from './conversation-bindin
 export type { ConversationIdentity, RestoredThread } from './conversation-binding';
 import type { AutomationInput } from '../automations/definition';
 import { copilotCopy } from '../domain/copilot-messages';
+import { parseCloakIntent } from '../domain/cloak-intent';
 import { looksSecret, mentionsPrivacyKey, privacyUnavailable, requestsPrivacy, batchPaymentConfirmation, planBinding, type CopilotReply, type PlanBinding } from '../domain/copilot-conversation';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { parseLocalCommand, summarize, type Command } from '../domain/commands';
@@ -1406,7 +1407,17 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (secret || (!looksSecret(text) && requestsPrivacy(request || text))) {
       // Keep confidential requests out of transcript persistence, exact grammar and agent context. Earlier proposals,
       // questions and drafts stay as they were: this reply creates nothing and discards nothing.
-      say(session.current, replyLanguage(request, interfaceLanguage, spoken.current, false).language, language => secret ? copilotCopy(language).secret : privacyUnavailable(language), 'ai');
+      const language = replyLanguage(request, interfaceLanguage, spoken.current, false).language;
+      // BUILD-PRIVACY-004: where Cloak is compiled in (staging), a supported request gets a Cloak card read locally, never by a model.
+      // The card reviews and executes through the Cloak engine only; it can never become a public action.
+      const cloak = !secret && process.env.FLOFI_CLOAK_REVISION ? parseCloakIntent(request || text) : null;
+      if (cloak) {
+        append(session.current, { role: 'ai', language, cloakCard: cloak,
+          text: language === 'PT' ? 'Operação privada com Cloak. Revise os detalhes no cartão abaixo; nada acontece sem a sua autorização na carteira.'
+            : 'A private operation with Cloak. Review the details in the card below; nothing happens until you authorize it in your wallet.' });
+        return;
+      }
+      say(session.current, language, language => secret ? copilotCopy(language).secret : privacyUnavailable(language), 'ai');
       return;
     }
     lock.current = true; setSending(true);
