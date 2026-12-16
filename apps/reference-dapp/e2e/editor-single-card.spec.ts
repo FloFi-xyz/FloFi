@@ -16,7 +16,7 @@
  * level by src/editor/single-card-run.pg.test.ts.) Nothing reaches a public network, nothing is signed with a real key, and none of this is
  * evidence of a mainnet execution.
  */
-import type { Page } from '@playwright/test';
+import { errors, type Page } from '@playwright/test';
 import { createDatabase } from '@defi-workflow-engine/cloud-runtime';
 import { createTestWallet, type TestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
 import { BASE_MAINNET_SWAP } from '../src/domain/public-testnet-swap';
@@ -293,7 +293,14 @@ test('an atomicity refusal stays on the same run after a reload and requires a c
   await openEditorSection(page, 'Execute');
   const load = panel(page).getByRole('button', { name: 'Load workflow progress', exact: true });
   await expect(refusal().or(load)).toBeVisible({ timeout: 30_000 });
-  if (await load.isVisible()) await load.click();
+  if (await load.isVisible()) {
+    // Automatic restoration can replace the button between the visibility check and the click.
+    try {
+      await load.click({ timeout: 5_000 });
+    } catch (error) {
+      if (!(error instanceof errors.TimeoutError) || !await refusal().isVisible()) throw error;
+    }
+  }
   await expect(refusal()).toBeVisible();
   await expect(page.getByRole('button', { name: 'Confirm the batch steps separately' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Execute workflow', exact: true })).toHaveCount(0);

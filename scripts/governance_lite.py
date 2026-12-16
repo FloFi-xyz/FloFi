@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Local safety checks. The human owner authorizes repository changes by PR review."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -40,6 +41,9 @@ AUTO_MERGE = re.compile(
 )
 GOVERNANCE = ".github/workflows/governance.yml"
 CONTRACTS = ".github/workflows/contracts.yml"
+STAGING_SYNC = ".github/workflows/staging-sync.yml"
+# Only the reviewed, checkout-free staging job may request repository write access.
+STAGING_SYNC_SHA256 = "5cc7f74f9a7c6b61c307a08c37c3367c8e9023e4065024c87c74debf65ea4457"
 CIRCLECI = ".circleci/config.yml"
 SECRET_SCAN_FILES = ("scripts/secret_scan.py", "scripts/gitleaks.toml", "scripts/bootstrap-gitleaks.py",
                      "scripts/test_secret_scan.py", "scripts/public_evidence.py", "scripts/test_ci_public_evidence.py")
@@ -197,11 +201,14 @@ def control_errors(files):
                     errors.append(f"{path}: safety step must be unconditional and fail fast")
         if not re.search(r"(?m)^  push:\s*$", body) or not re.search(r"(?m)^  pull_request:\s*$", body):
             errors.append(f"{path}: push/PR trigger missing")
+    if hashlib.sha256(files.get(STAGING_SYNC, "").encode()).hexdigest() != STAGING_SYNC_SHA256:
+        errors.append(f"{STAGING_SYNC}: missing or changed pinned staging workflow")
     for path, body in files.items():
         if path.startswith(".github/workflows/"):
             if "\npermissions:\n  contents: read\n" not in body:
                 errors.append(f"{path}: read-only permissions required")
-            if re.search(r"(?m)^\s*[\w-]+:\s*write\b", body) or "pull_request" + "_target" in body:
+            if ((path != STAGING_SYNC and re.search(r"(?m)^\s*[\w-]+:\s*write\b", body))
+                    or "pull_request" + "_target" in body):
                 errors.append(f"{path}: privileged workflow")
             if re.search(r"\$\{\{\s*secrets\.", body):
                 errors.append(f"{path}: repository secret access in CI")

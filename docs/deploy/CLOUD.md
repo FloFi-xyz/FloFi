@@ -104,6 +104,31 @@ local-only rehearsals (the BUILD-010 Across demo, CoW loopback, the BUILD-008 br
 unavailable. The Supply → Borrow → Swap composition runs on the cloud runtime as flow `lending-composition` (enabled with
 `GRYLOO_SUPPLY_TESTNET=live`, on the Aave family's shared storage) and needs the keyed `GRYLOO_ALCHEMY_API_KEY`.
 
+## Staging synchronization
+
+After a merged PR reaches `main`, the **Sync certified main to staging** workflow
+waits for CircleCI's successful certification status. It verifies both required
+CircleCI statuses and the merged PR for the current main SHA, then merges that
+SHA into `staging` with GitHub's repository token. Superseded or already included
+commits need no update. CircleCI remains the certification authority. Keep
+the legacy Contracts and Governance Actions workflows manually disabled.
+
+Test experiments on branches based on `staging` with PRs targeting `staging`.
+To promote one, branch from current `main`, port only the approved change and
+open a PR to `main` for owner review and mandatory certification. Never promote
+the staging branch wholesale.
+
+A conflict leaves staging intact and fails the Actions run. Branch from current
+`staging`, merge the reported certified SHA, resolve and test both changes, then
+open a PR targeting `staging`. For a transient API failure, rerun the failed sync job.
+
+Check the resulting staging SHA in Vercel's `flofi` Preview and Railway's
+`flofi-staging` API and worker deployment records. Keep their branch-specific
+origins, tenant, Neon project, auth secrets, callbacks and webhooks separate
+from production. Sync only updates Git. It runs no migration or deployment
+commands and needs no provider credentials. Keep existing migration guards and
+production services tracking `main` only.
+
 ## Vercel Preview on the embedded runtime (BUILD-CLOUD-PARITY-001)
 
 The production Railway project deploys `main` only (a separate Railway Staging project deploys `staging`, with `FLOFI_DEPLOYMENT_ENVIRONMENT=staging`), so a Preview that forwards to the production Railway API runs `main`'s backend and shares Production's
