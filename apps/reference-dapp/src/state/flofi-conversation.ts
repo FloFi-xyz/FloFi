@@ -9,7 +9,7 @@ import type { ConversationIdentity, RestoredThread } from './conversation-bindin
 export type { ConversationIdentity, RestoredThread } from './conversation-binding';
 import type { AutomationInput } from '../automations/definition';
 import { copilotCopy } from '../domain/copilot-messages';
-import { looksSecret, privacyUnavailable, requestsPrivacy, batchPaymentConfirmation, planBinding, type CopilotReply, type PlanBinding } from '../domain/copilot-conversation';
+import { mentionsPrivacyKey, privacyUnavailable, requestsPrivacy, batchPaymentConfirmation, planBinding, type CopilotReply, type PlanBinding } from '../domain/copilot-conversation';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { parseLocalCommand, summarize, type Command } from '../domain/commands';
 import { hashArtifactBytes, UNIVERSAL_NETWORKS, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
@@ -1401,7 +1401,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const text = raw.trim();
     if (!text || copilot.busy || lock.current) return;
     const { request, message } = chatTransferMessage(text);
-    const secret = looksSecret(text);
+    const secret = mentionsPrivacyKey(text);
     if (secret || requestsPrivacy(request || text)) {
       // Keep confidential requests out of transcript persistence, exact grammar and agent context.
       setPendingChatMessage(null); setQuestion(null); setDestination(null); buyBitcoin.current = null;

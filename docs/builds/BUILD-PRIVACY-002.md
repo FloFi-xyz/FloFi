@@ -1,4 +1,4 @@
-# BUILD-PRIVACY-002/003/004 — Consolidated staging checkpoint
+# BUILD-PRIVACY-002/003/004/005/006/007 — Consolidated staging checkpoint
 
 **Blocked for admission and release.** Staging base `79c2f43f5aa34a16a4a30fd0f568115c13ff542f`.
 No public action, endpoint, wallet prompt, transaction preparation or submission is enabled.
@@ -8,6 +8,9 @@ No public action, endpoint, wallet prompt, transaction preparation or submission
 | A · 002 | Partial internal foundation | Dependency admission, canonical registration, wallet unlock, verified recovery and durable reconciliation |
 | B · 003 | Blocked by A | All financial operations, private balance and Mainnet acceptance |
 | C · 004 | Protective refusals only | Chat authoring and cards, Canvas, Portfolio, MCP, Telegram preparation and history |
+| 005 | Blocked | Batch and payroll. SDK 0.2.26 TransactBatchResult reports independent outcomes and potentially multiple approvals. No atomicity guarantee. |
+| 006 | Blocked | Automated preparation, worker reconciliation and notifications. No delegated spending authority established. |
+| 007 | Blocked | Engineering certification, staging admission and owner financial acceptance |
 
 Recovered nine staged files, no unstaged changes and no branch commits. Staging
 remained at the original base. The candidate SDK and lockfile stay in the
@@ -112,6 +115,24 @@ No hosted deployment, relay availability, proof or settlement is established.
 | SOL | XJ63J8R5Bgb7eEg6UehcF96yLXUV5Sgs2fnhTHKuTH8 | 66Nrg51LFWD1p932GUvK6iACkbUHQ7bGfXvbQCCznoNz |
 | USDC | CtnHAR6cqWpeRKbtBrfj2AFPcSu6NwhDWVw5p26FHpSC | tFbxRVCREcaLfTUS5os5Lhyxue7xJgo3ZdJxEvqqjY7 |
 | USDT | BDGJ96eazxQuCjyWVqmmWZomJzVU6D5nY3JHD1Gzo8Kv | EY4DML9VzZKrMgqJnYXqiW62UUsbATm9tssMBWanf2Bh |
+
+## P00 · Upstream requirement
+
+All 63 [published releases](https://registry.npmjs.org/@cloak.dev%2fsdk)
+examined on 2026-12-16 directly require snarkjs, circomlibjs and ffjavascript.
+59 specify 0.7.6, 0.1.7 and ^0.3.0 respectively. Four specify ^0.7.4,
+^0.1.7 and ^0.3.0. Even the latest individual releases (0.8.0, 0.1.7,
+0.4.0) declare GPL-3.0. Only the package root is exported. Selecting fewer
+functions cannot change the mandatory install graph. The [integration index](https://docs.cloak.ag/llms.txt)
+directs browser and server integrations to this same SDK. Registry searches
+found no separate Mainnet module. The devnet package is outside scope.
+
+Resume when Cloak publishes an officially supported Mainnet package with a
+policy-compatible proving and note stack, no advisory-bearing paths below,
+and license evidence for every locked release. Replacing the jsonpath path
+could resolve both underscore and esprima. Evidence for esprima alone cannot
+resolve prohibited licenses or advisories. Re-run admission before enabling
+execution. No workaround or policy change was applied.
 
 ## Admission decision
 

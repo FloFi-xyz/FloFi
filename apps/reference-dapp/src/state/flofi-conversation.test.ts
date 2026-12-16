@@ -1088,6 +1088,16 @@ describe('HOTFIX-P1 conversation identity and recovery', () => {
     expect(f.propose).toEqual([]);
   });
 
+  it('refuses private operations and viewing credentials before web chat history or public proposals', async () => {
+    const page = new HookHarness();
+    for (const request of ['Swap SOL using Cloak', 'my viewing key is confidential']) {
+      await view(page).send(request); await flush();
+      expect(texts(view(page))).not.toContain(request);
+      expect([...storage.values()].join('')).not.toContain(request);
+    }
+    expect(texts(view(page)).join(' ')).toContain('Private operations are unavailable');
+  });
+
   it('never keeps a typed private key or seed phrase, and keeps nothing for a conversation the owner has not joined', async () => {
     const page = new HookHarness(); view(page); await flush();
     expect(storage.size).toBe(0);
