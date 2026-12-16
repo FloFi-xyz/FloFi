@@ -158,8 +158,8 @@ describe('stale context and safety', () => {
     'envie 10 USDC para minha carteira privada', 'Is my wallet address private?', 'Are Solana transactions private?',
     'Swap 1 ETH using a private RPC', 'Send 10 USDC to shield.eth', 'pay Previdência Privada 5 USDC', 'Send 5 USDC to Cloak Labs',
     'Pay 100 USDC to Private Funds Ltd on Base', 'Send 20 USDC to Ana for private notes', 'Pague 50 USDC para Fundos Privados XP',
-    'Envie 5 USDC para a conta da Cloak Labs', 'Pague 10 USDC para o pessoal do Cloak', 'Send 10 USDC to 0xabc with a private note'])
-  ('treats %s as an ordinary request, not a privacy constraint', text => expect(requestsPrivacy(text)).toBe(false));
+    'Envie 5 USDC para a conta da Cloak Labs', 'Pague 10 USDC para o pessoal do Cloak', 'Send 10 USDC to 0xabc with a private note'])('treats %s as an ordinary request, not a privacy constraint',
+    text => expect(requestsPrivacy(text)).toBe(false));
   it('never sends a private key or seed phrase anywhere', () => {
     const session = new CopilotSession();
     const reply = session.say('My private key is 0x' + 'ab'.repeat(32))!;
