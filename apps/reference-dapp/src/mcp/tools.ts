@@ -62,7 +62,7 @@ import { observeRuntime, type McpRuntime } from './runtime.ts';
 import { isPixApproval, pixApprovalProgress } from './pix-approval-status.ts';
 import { assertSafeOutput, strategyFlow } from './simulation.ts';
 import { cloakHandoffUrl, type CloakSeed } from '../domain/cloak-intent.ts';
-import { cloakHandoffOrigin } from '../server/cloak-deployment.ts';
+import { cloakHandoffOrigin } from '../server/deployment.ts';
 import type { PublishedStudioIntegration } from '../platform/studio-catalog.ts';
 import { workflowVisualModel, type WorkflowVisualModel } from '../platform/workflow-visual.ts';
 import { workflowVisualLayout, workflowVisualText } from '../platform/workflow-visual-layout.ts';

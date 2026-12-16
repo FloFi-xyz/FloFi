@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { cloakHandoffOrigin } from './cloak-deployment';
+import { cloakHandoffOrigin } from './deployment';
 
 describe('BUILD-PRIVACY-004 Cloak handoff origin', () => {
   it('exists only on the staging Preview or a declared Railway Staging', () => {

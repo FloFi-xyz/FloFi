@@ -85,3 +85,12 @@ export function publicOrigin(env: Env): string | null {
   if (url.protocol === 'https:') return url.origin;
   return url.protocol === 'http:' && LOOPBACK.has(url.hostname) && !isHostedDeployment(env) ? url.origin : null;
 }
+
+/**
+ * BUILD-PRIVACY-004: the FloFi origin a chat channel or MCP host may link to for a Cloak card, or null where Cloak is not offered.
+ * Only the staging Vercel Preview or a declared Railway Staging qualifies, with the same exact public origin approval links use.
+ */
+export function cloakHandoffOrigin(env: Env = process.env): string | null {
+  const staging = env.VERCEL_ENV === 'preview' && env.VERCEL_GIT_COMMIT_REF === 'staging' || declaredStage(env) === 'staging';
+  return staging ? publicOrigin(env) : null;
+}

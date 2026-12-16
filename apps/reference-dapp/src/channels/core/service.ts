@@ -17,7 +17,7 @@
  * the interpreter request, performs a memory action only after the sender's own statement or click, answers MEMORY commands, records
  * content-free feedback, and erases the sender's learning data on STOP. Learning problems never fail a turn.
  */
-import { cloakHandoffOrigin } from '../../server/cloak-deployment';
+import { cloakHandoffOrigin } from '../../server/deployment.ts';
 import { failureText, looksSecret } from '../../domain/copilot-conversation';
 import { stepSummary } from '../../domain/copilot-answers';
 import type { WorkflowStep } from '../../domain/workflow-steps';
