@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 import { UNIVERSAL_QUOTE_SUBJECTS, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import type { ExecutionStorage } from '@defi-workflow-engine/reference-executor';
 import type { JupiterHttp } from '@defi-workflow-engine/reference-compiler';
-import { disabledCode, flowMode, FLOWS, isFlowName, type FlowDeps, type FlowName, type FlowService, type Rpc } from './flows.ts';
+import { BITCOIN_TRANSFER_ACCOUNT_ARGUMENT, disabledCode, flowMode, FLOWS, isFlowName, type FlowDeps, type FlowName, type FlowService, type Rpc } from './flows.ts';
 import { jupiterQuotePreview, jupiterSlippagePreview, PREVIEW_METHODS, previewStorage, type PreviewPurpose } from './preview.ts';
 import { measureQuoteRpc } from '../src/server/public-testnet-rpc.ts';
 import { assertRunOwnership, normalizePrincipal, WALLET_PRINCIPAL_HEADER } from '../src/server/run-ownership.ts';
@@ -42,7 +42,9 @@ import { reconcileDelayMs } from './reconcile-pacing.ts';
 import { createPlatformFeeApi, executionRefOf } from './platform-fee-api.ts';
 
 /** Methods that could put a transaction on any network. Observer (worker) transports reject them unconditionally. */
-const SUBMISSION_METHODS = new Set(['sendTransaction', 'eth_sendRawTransaction', 'eth_sendTransaction']);
+const SUBMISSION_METHODS = new Set(['sendTransaction', 'eth_sendRawTransaction', 'eth_sendTransaction',
+  // BUILD-BITCOIN-WALLET-003: the broadcast of an owner-signed Bitcoin transaction (the `bitcoin-transfer` flow's only write).
+  'bitcoin_sendRawTransaction']);
 export function observeOnly(rpc: Rpc): Rpc {
   return (method, params, context) => SUBMISSION_METHODS.has(method) ? Promise.reject(new Error('WORKER_SUBMISSION_FORBIDDEN')) : rpc(method, params, context);
 }
@@ -355,6 +357,10 @@ export function createBackend(options: BackendOptions) {
     const runId = typeof args[0] === 'string' && definition.runId.test(args[0]) ? args[0] : undefined;
     const ownerRefusal = await betaFlowOwnerRefusal(flow, method, args, tenantId, principal, betaIdentity);
     if (ownerRefusal) return { ok: false, code: ownerRefusal };
+    // BUILD-BITCOIN-WALLET-003: a Bitcoin transfer run belongs to a FloFi account, never to a wallet principal. When the BFF forwards the verified
+    // Flight identity, the account the call names must be that identity's account (the service then refuses any other account's run).
+    const accountIndex = flow === 'bitcoin-transfer' ? BITCOIN_TRANSFER_ACCOUNT_ARGUMENT[method] : undefined;
+    if (accountIndex !== undefined && betaIdentity && args[accountIndex] !== betaIdentity.accountId) return { ok: false, code: 'ACCOUNT_SESSION_MISMATCH' };
     // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (completion): a fee settlement transfer moves only inside the attempt the ledger opened.
     if (/-mainnet-transfer$|^solana-transfer$/.test(flow)) {
       const settlementCode = await platformFees.settlementRefusal(method, args, feeCollector);
@@ -851,7 +857,9 @@ export function createBackend(options: BackendOptions) {
         // A run that only waits for the chains (a confirming transaction, a bridge in flight, a delivery awaiting finality) is observed at the
         // settlement cadence, so it reconciles within seconds of its evidence becoming final instead of after a backoff of up to ten minutes.
         const delayMs = reconcileDelayMs({ outcome: next.observation?.outcome, phase: next.phase, settlingSince: next.source?.confirmedAt,
-          deliveries: item.deliveries, createdAt: item.createdAt, now: Date.now(), reason: next.error });
+          deliveries: item.deliveries, createdAt: item.createdAt, now: Date.now(),
+          // BUILD-BITCOIN-WALLET-003: a broadcast Bitcoin transfer that only waits for blocks is observed at the Bitcoin confirmation cadence.
+          reason: next.error ?? (flow === 'bitcoin-transfer' && pending ? 'BITCOIN_TRANSFER_AWAITING_CONFIRMATIONS' : null) });
         await settle(pending ? { outcome: 'RETRY', delayMs, reason } : { outcome: 'DONE' });
       });
       if (conflict) {

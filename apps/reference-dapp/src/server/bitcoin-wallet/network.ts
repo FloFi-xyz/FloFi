@@ -11,7 +11,7 @@
  */
 import { createHash } from 'node:crypto';
 import { bitcoinHeaderProofOfWork, BITCOIN_TXID, parseBitcoinHeader, parseBitcoinTransaction, verifyBitcoinMerkleBranch } from '@defi-workflow-engine/reference-compiler';
-import { bitcoinTip, createEsploraIndexer, type BitcoinReader } from '../universal-router/bitcoin-chain';
+import { bitcoinTip, createEsploraIndexer, type BitcoinReader } from '../universal-router/bitcoin-chain.ts';
 
 const fail = (code: string): never => { throw new Error(code); };
 /** Bitcoin Core's own `-maxfeerate` default is 0.1 BTC/kvB (10,000 sat/vB): a rate above it is a broken estimate, never a price. */

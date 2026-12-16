@@ -21,12 +21,13 @@ import { createHash, randomBytes } from 'node:crypto';
 import { parseBitcoinAddress, BITCOIN_MAINNET, hashJournalBytes, type ExecutionJournal } from '@defi-workflow-engine/workflow-contracts';
 import { appendJournalState, createJournal, logMissing, utf8, type ExecutionStorage } from '@defi-workflow-engine/reference-executor';
 import { BITCOIN_TXID } from '@defi-workflow-engine/reference-compiler';
-import { isBitcoinTransferAmount, MAX_BITCOIN_SATS, percentOfSats, type BitcoinTransferAmount } from '../../domain/bitcoin-amount';
-import type { BitcoinReader } from '../universal-router/bitcoin-chain';
-import { readSpendableBitcoinOutputs, type ClassifyBitcoinUtxos } from './spendable';
-import { planBitcoinTransfer, type BitcoinTransferPlan, type BitcoinTransferUtxo } from './transfer-plan';
-import { verifySignedBitcoinTransfer } from './signed-transfer';
-import { bitcoinFeeRate, observeBitcoinTransfer, type BitcoinBroadcaster, type BitcoinTransferObservation } from './network';
+import { isBitcoinTransferAmount, MAX_BITCOIN_SATS, percentOfSats, type BitcoinTransferAmount } from '../../domain/bitcoin-amount.ts';
+import type { BitcoinReader } from '../universal-router/bitcoin-chain.ts';
+import { readSpendableBitcoinOutputs, type ClassifyBitcoinUtxos } from './spendable.ts';
+import { planBitcoinTransfer, type BitcoinTransferPlan, type BitcoinTransferUtxo } from './transfer-plan.ts';
+import { verifySignedBitcoinTransfer } from './signed-transfer.ts';
+import { bitcoinFeeRate, observeBitcoinTransfer, type BitcoinBroadcaster, type BitcoinTransferObservation } from './network.ts';
+import { assertExecutionEnabled } from '../execution-guard.ts';
 
 const X = 'BITCOIN_TRANSFER';
 export const BITCOIN_TRANSFER_FLOW = 'bitcoin-transfer';
@@ -439,6 +440,8 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
      */
     async submit(id: string, account: string, signed: unknown): Promise<BitcoinTransferRecord> { return locked(idCheck(id), async () => {
       if (!input.executionEnabled) fail(`${X}_MAINNET_EXECUTION_NOT_ENABLED`);
+      // The deployment's execution pause stops a broadcast even for an attempt already handed to the wallet.
+      assertExecutionEnabled();
       const record = await owned(id, account);
       if (record.attempt?.state !== 'PREPARED' || record.authorization !== record.review.commitment) fail(`${X}_WALLET_HANDOFF_NOT_AUTHORIZED`);
       const cancel = (code: string) => save({ ...transition(record, 'CANCELLED', {}, iso(now())), authorization: null, error: code });
@@ -460,6 +463,7 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
      */
     async rebroadcast(id: string, account: string): Promise<BitcoinTransferRecord> { return locked(idCheck(id), async () => {
       if (!input.executionEnabled) fail(`${X}_MAINNET_EXECUTION_NOT_ENABLED`);
+      assertExecutionEnabled();
       const record = await observeRecord(await owned(id, account));
       const attempt = record.attempt;
       if (record.verdict !== 'PENDING' || !attempt?.rawHex || !['SUBMITTING', 'SUBMISSION_RESULT_UNKNOWN', 'PENDING'].includes(attempt.state) ||

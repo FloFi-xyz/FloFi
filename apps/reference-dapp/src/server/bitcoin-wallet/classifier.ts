@@ -21,7 +21,7 @@
  */
 import { BITCOIN_TXID } from '@defi-workflow-engine/reference-compiler';
 import { BITCOIN_MAXIMUM_SATOSHIS, parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
-import type { BitcoinUtxoAssetState, BitcoinUtxoChainPoint, ClassifyBitcoinUtxos } from './spendable';
+import type { BitcoinUtxoAssetState, BitcoinUtxoChainPoint, ClassifyBitcoinUtxos } from './spendable.ts';
 
 export const UNISAT_MAINNET_API = 'https://open-api.unisat.io';
 const PAGE_SIZE = 100;
