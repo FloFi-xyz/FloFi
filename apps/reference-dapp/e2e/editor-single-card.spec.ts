@@ -16,7 +16,7 @@
  * level by src/editor/single-card-run.pg.test.ts.) Nothing reaches a public network, nothing is signed with a real key, and none of this is
  * evidence of a mainnet execution.
  */
-import { errors, type Page } from '@playwright/test';
+import { errors as playwrightErrors, type Page } from '@playwright/test';
 import { createDatabase } from '@defi-workflow-engine/cloud-runtime';
 import { createTestWallet, type TestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
 import { BASE_MAINNET_SWAP } from '../src/domain/public-testnet-swap';
@@ -207,7 +207,16 @@ test('insufficient allowance: one Authorize asks the wallet for ONE wallet_sendC
   const load = panel(page).getByRole('button', { name: 'Load workflow progress', exact: true });
   // UX-004: the visible status of a completed run is "Workflow completed"; "Every step reconciled." is under its Details (asserted below).
   await expect(panel(page).locator('[role=status]', { hasText: 'Workflow completed' }).or(load)).toBeVisible({ timeout: 30_000 });
-  if (await load.isVisible()) await load.click();
+  if (await load.isVisible()) {
+    // The automatic reload can reconcile while Playwright waits for the optional button to stabilize.
+    // Accept its disappearance only when the very same panel already proves completion.
+    try {
+      await load.click({ timeout: 5_000 });
+    } catch (error) {
+      if (!(error instanceof playwrightErrors.TimeoutError) || await load.isVisible() ||
+          await panel(page).getAttribute('data-run-state') !== 'COMPLETED') throw error;
+    }
+  }
   await expect(panel(page)).toHaveAttribute('data-run-state', 'COMPLETED', { timeout: 60_000 });
   await expect(panel(page)).toContainText('Every step reconciled.');
   await expect(panel(page).getByRole('button', { name: 'Execute workflow', exact: true })).toHaveCount(0);
@@ -298,7 +307,7 @@ test('an atomicity refusal stays on the same run after a reload and requires a c
     try {
       await load.click({ timeout: 5_000 });
     } catch (error) {
-      if (!(error instanceof errors.TimeoutError) || !await refusal().isVisible()) throw error;
+      if (!(error instanceof playwrightErrors.TimeoutError) || !await refusal().isVisible()) throw error;
     }
   }
   await expect(refusal()).toBeVisible();
