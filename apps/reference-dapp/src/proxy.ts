@@ -77,7 +77,8 @@ export function proxy(request: NextRequest) {
     if (pathname === '/mcp/approve') return withNonce(request, nonce => productPagePolicy(nonce, { frameAncestors: approvalFrameAncestors(process.env) }),
       { 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex, nofollow', 'Cache-Control': 'no-store' });
     // The workspace may be framed only by FloFi itself: never by another site, nor by the same-site card origin (which runs Mercado Pago).
-    return withNonce(request, nonce => productPagePolicy(nonce, { frameAncestors: neverFramed(pathname, legacyAppSurface(process.env)) ? "'none'" : "'self'" }));
+    return withNonce(request, nonce => productPagePolicy(nonce, { privacyReads: pathname === '/app' || pathname === '/app/dashboard',
+      frameAncestors: neverFramed(pathname, legacyAppSurface(process.env)) ? "'none'" : "'self'" }));
   }
   // OAuth loopback landing used only as a same-origin redirect_uri (e2e MCP host). It must not carry a nonce script policy:
   // Playwright's embedded host then replaces the document with setContent, and Chromium inherits the prior navigation's CSP into

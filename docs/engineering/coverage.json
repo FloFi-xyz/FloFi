@@ -2,6 +2,10 @@
   "version": 1,
   "basis": "Explicit maintained source inventory. Suite references are representative. Runtime support remains in action-registry execution-capabilities.",
   "suites": {
+    "app.privacy.foundation": {
+      "path": "apps/reference-dapp/src/privacy/foundation.test.ts",
+      "stage": "unit"
+    },
     "action-registry.asset-registry": {
       "path": "packages/action-registry/test/asset-registry.test.ts",
       "stage": "unit"
@@ -3521,6 +3525,31 @@
     "app.server.swap-deadline"
   ],
   "modules": [
+    {
+      "id": "privacy--cloak",
+      "primary": "flofi-data-privacy",
+      "dependencies": [
+        "flofi-protocol-integrations",
+        "flofi-security",
+        "flofi-wallet-execution",
+        "flofi-workflow"
+      ],
+      "sharedFinancialCore": false,
+      "sources": [
+        "apps/reference-dapp/src/appv2/private-balance.tsx",
+        "apps/reference-dapp/src/privacy/build-gate.ts",
+        "apps/reference-dapp/src/privacy/provider.ts",
+        "apps/reference-dapp/src/privacy/recovery.ts",
+        "apps/reference-dapp/src/privacy/session.ts",
+        "apps/reference-dapp/src/privacy/vault.ts"
+      ],
+      "suites": [
+        "app.privacy.foundation"
+      ],
+      "gaps": [
+        "No signing, live scans, cross-device recovery or financial execution certification."
+      ]
+    },
     {
       "id": "acceptance-utilities",
       "primary": "flofi-protocol-integrations",
@@ -7680,6 +7709,7 @@
         "package.json",
         "patches/@streamparser__json@0.0.26.patch",
         "patches/@xyflow__system@0.0.82.patch",
+        "patches/circomlibjs@0.1.7.patch",
         "pnpm-lock.yaml",
         "pnpm-workspace.yaml",
         "scripts/agent_evolution.py",

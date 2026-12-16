@@ -678,6 +678,27 @@ class ReviewHardening(Harness):
         self.install(identity, {"LICENSE": MIT_TEXT, "COPYING": "Proprietary. All rights reserved.\n"})
         self.assertIn((identity, "license-missing", ds.REVIEW), self.findings(self.run_gate()))
 
+    def test_esprima_requires_exact_license_bytes_and_archive(self):
+        reviewed = self.policy["licenses"]["esprima_bsd"]
+        identity = self.add("esprima@1.2.5", parent="tool-kit@2.0.0", license=None, integrity=reviewed["integrity"])
+        path = Path("third_party/licenses/esprima-1.2.5-LICENSE.BSD")
+        notice = (ROOT / path).read_text()
+        (self.root / path).parent.mkdir(parents=True)
+        (self.root / path).write_text(notice)
+        self.install(identity, {"LICENSE.BSD": notice})
+        evidence = self.run_gate()
+        self.assert_pass(evidence)
+        record = next(r for r in evidence["packages"] if r["identity"] == identity)
+        self.assertEqual((record["license"]["declared"], record["license"]["archive"]), (None, "BSD-2-Clause"))
+        for label in ("changed notice", "changed archive license", "different release bytes", "conflicting terms"):
+            with self.subTest(label=label):
+                (self.root / path).write_text(notice + ("!" if label == "changed notice" else ""))
+                self.install(identity, {"LICENSE.BSD": notice + ("!" if label == "changed archive license" else "")})
+                self.package(identity)["integrity"] = integrity_of("changed") if label == "different release bytes" else reviewed["integrity"]
+                if label == "conflicting terms":
+                    self.install(identity, {"COPYING": "Noncommercial"})
+                self.assertIn((identity, "license-missing", ds.REVIEW), self.findings(self.run_gate()))
+
     def test_first_stable_release_compares_with_its_prereleases(self):
         hook = {"install": "node-gyp rebuild"}
         self.add("native-thing@1.0.0", parent="tool-kit@2.0.0", history=0, scripts=hook, prior={"version": "1.0.0-rc.1", "scripts": hook})
@@ -1146,6 +1167,39 @@ class SbomGate(Harness):
 
 
 class GraphParsing(unittest.TestCase):
+    def test_section_13_is_confined_to_reviewed_archives_under_cloak(self):
+        graph = ds.Graph((ROOT / "pnpm-lock.yaml").read_text())
+        workspace = ds.parse_yaml((ROOT / "pnpm-workspace.yaml").read_text())
+        manifests = ds.workspace_manifests(ROOT, workspace)
+        licenses = ds.load_policy(ROOT)[0]["licenses"]
+        scope = licenses["cloak_section_13"]
+        def accepted():
+            return ds.cloak_section_13(ROOT, scope, graph, manifests, workspace, ds.dependent_edges(graph))
+        self.assertEqual(accepted(), ds._CLOAK_GPL)
+        self.assertEqual(len(accepted()), 11)
+        self.assertEqual(ds.evaluate_license("GPL-3.0", licenses)[0], "prohibited")
+        release = "snarkjs@0.7.6"
+        with patch.dict(graph.packages[release]["resolution"], integrity=integrity_of("changed")):
+            self.assertNotIn(release, accepted())
+        with patch.dict(manifests["apps/reference-dapp"], license="Apache-2.0"):
+            self.assertFalse(accepted())
+        with patch.dict(graph.patched, {"circomlibjs@0.1.7": "0" * 64}):
+            self.assertFalse(accepted())
+        with patch.dict(graph.patched, {"snarkjs@0.7.6": "0" * 64}):
+            self.assertFalse(accepted())
+        with patch.dict(graph.children, {"circomlibjs@0.1.7": {"ethers@5.8.0"}}):
+            self.assertFalse(accepted())
+        for name, reference in [("@cloak.dev/sdk", "0.2.26"), ("snarkjs", "0.7.6"),
+                                ("alias", "snarkjs@0.7.6"), ("app", "link:../../apps/reference-dapp")]:
+            with self.subTest(name=name), patch.dict(graph.direct, {"packages/developer-sdk": {
+                    name: {"group": "devDependencies", "version": reference}}}):
+                self.assertNotIn("wasmcurves@0.2.2", accepted())
+        for change in ({"importer": "packages/action-registry"}, {"sdk": "@cloak.dev/sdk@latest"},
+                       {"circomlibjs_patch_sha256": "0" * 64}, {"sdk_integrity": integrity_of("other-sdk")},
+                       {"archives": {**scope["archives"], "other@0.1.0": integrity_of("other")}}):
+            with patch.dict(scope, change):
+                self.assertTrue(ds.license_scope_errors(licenses))
+
     def test_yaml_subset_matches_pnpm_shapes(self):
         text = ("# comment\npackages:\n  - packages/*\n  - 'apps/x'\nminimumReleaseAge: 0\noverrides:\n  '@a/b@1.0.0>c': 1.2.3  # trailing\n"
                 "  d: '-'\nnested:\n  key: {integrity: sha512-abc==, tarball: 'https://x/y#z'}\n  list: [linux, darwin]\n  empty: {}\n"

@@ -100,11 +100,21 @@ export async function connectSolanaWallet(name: string, chain: SolanaWalletChain
   const account = accounts.find(a => (!options.account || a.address === options.account) && a.chains.includes(chain) && a.features.includes('solana:signTransaction'));
   if (options.account && !account) throw new Error(`${prefix}_WALLET_CHANGED`);
   if (!account || typeof account.address !== 'string') throw new Error(`${prefix}_SOLANA_WALLET_REQUIRED`);
-  return { wallet, account, chain };
+  const session = { wallet, account, chain };
+  connections.set(session, { wallet, account, chain, address: account.address });
+  return session;
 }
 /** Provider identity is the actual Wallet Standard object. Equal display names never confer equal signing authority. */
 const identities = new WeakMap<StandardWallet, number>();
 const invalidatedSessions = new WeakSet<SolanaSession>();
+const connections = new WeakMap<SolanaSession, SolanaSession & { address: string }>();
+/** Observe existing disconnect and provider revocation without requesting a signature. */
+export function isSolanaSessionActive(session: SolanaSession): boolean {
+  const issued = connections.get(session);
+  return issued !== undefined && issued.wallet === session.wallet && issued.account === session.account &&
+    issued.chain === session.chain && issued.address === session.account.address && !invalidatedSessions.has(session) && registeredWallets().includes(session.wallet) &&
+    session.wallet.accounts.some(account => account.address === session.account.address && account.chains.includes(session.chain));
+}
 let nextIdentity = 1;
 export function solanaProviderIdentity(wallet: StandardWallet): number {
   const existing = identities.get(wallet); if (existing) return existing;

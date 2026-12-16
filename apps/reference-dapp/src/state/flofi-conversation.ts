@@ -8,7 +8,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ConversationIdentity, RestoredThread } from './conversation-binding';
 export type { ConversationIdentity, RestoredThread } from './conversation-binding';
 import type { AutomationInput } from '../automations/definition';
-import { batchPaymentConfirmation, planBinding, type CopilotReply, type PlanBinding } from '../domain/copilot-conversation';
+import { copilotCopy } from '../domain/copilot-messages';
+import { looksSecret, mentionsPrivacyKey, privacyUnavailable, requestsPrivacy, batchPaymentConfirmation, planBinding, type CopilotReply, type PlanBinding } from '../domain/copilot-conversation';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { parseLocalCommand, summarize, type Command } from '../domain/commands';
 import { hashArtifactBytes, UNIVERSAL_NETWORKS, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
@@ -1399,6 +1400,15 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   async function send(raw: string) {
     const text = raw.trim();
     if (!text || copilot.busy || lock.current) return;
+    const { request, message } = chatTransferMessage(text);
+    const secret = mentionsPrivacyKey(text);
+    // Any other secret keeps its existing handling and warning below.
+    if (secret || (!looksSecret(text) && requestsPrivacy(request || text))) {
+      // Keep confidential requests out of transcript persistence, exact grammar and agent context. Earlier proposals,
+      // questions and drafts stay as they were: this reply creates nothing and discards nothing.
+      say(session.current, replyLanguage(request, interfaceLanguage, spoken.current, false).language, language => secret ? copilotCopy(language).secret : privacyUnavailable(language), 'ai');
+      return;
+    }
     lock.current = true; setSending(true);
     const scope = session.current;
     latestUserText.current = text;
@@ -1406,7 +1416,6 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     append(scope, { role: 'you', text });
     // V2-UX-TRANSFERS-002: a quoted private message ("… with the message 'Pagamento do seu caderno'") is taken out of the request before the
     // grammar or the assistant reads it, and waits for this request's Send step (the person's own transcript keeps what they wrote).
-    const { request, message } = chatTransferMessage(text);
     if (message) setPendingChatMessage(message);
     try { await handle(scope, request || text); } finally {
       if (scope === session.current && savedPerps.current) savedPerps.current = { ...savedPerps.current, after: text };

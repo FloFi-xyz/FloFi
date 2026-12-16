@@ -513,11 +513,26 @@ export function contextChange(a: ContextSnapshot, b: ContextSnapshot): 'WORKFLOW
   return a.wallet !== b.wallet || a.walletChainId !== b.walletChainId || (a.solanaOwner ?? null) !== (b.solanaOwner ?? null) ? 'WALLET' : null;
 }
 
-// A private key, seed phrase or other 64-hex secret is refused locally: it is never sent to the model and never stored.
+export const mentionsPrivacyKey = (text: string) => /\b(?:(?:viewing|spending)[\s_-]*keys?|chaves?\s+de\s+(?:visualiza[çc][ãa]o|gasto))\b/i.test(text);
+// No privacy provider is admitted for chat authoring. Intercept only wording that asks for a privacy-constrained action, before
+// public authoring. Names, own-wallet wording, private messages and general questions ("Escola Privada", "my private wallet",
+// "with a private message", "are transactions private?") stay ordinary requests.
+const PRIVACY_ASSET = String.raw`(?:swaps?|transfers?|deposits?|withdrawals?|balances?|sol|usdc|usdt)`;
+const PRIVACY_EN = new RegExp(String.raw`\bprivately\b|\bprivate\s+${PRIVACY_ASSET}\b|\bprivacy\s+${PRIVACY_ASSET}\b|\b(?:un)?shield(?:ed|ing)?\s+(?:\d|${PRIVACY_ASSET}\b)` +
+  String.raw`|\b(?:via|using|with|through|on|in|into|from)\s+cloak\b|\bcloak\s+${PRIVACY_ASSET}\b`, 'i');
+export const PRIVACY_PT = /\bprivadamente\b|\bde\s+forma\s+privada\b|\bcom\s+privacidade\b|\b(?:saldos?|swaps?|dep[óo]sitos?|saques?|envios?|sol|usdc|usdt)\s+privad[oa]s?\b|\b(?:transfer[êe]ncias?|trocas?)\s+privadas?\b|\b(?:usando|pelo|pela|com)\s+(?:o\s+)?cloak\b/i;
+export function requestsPrivacy(text: string): boolean {
+  const normalized = text.normalize('NFKC');
+  return PRIVACY_EN.test(normalized) || PRIVACY_PT.test(normalized);
+}
+export const privacyUnavailable = (language: 'EN' | 'PT') => language === 'PT'
+  ? 'As operações privadas estão indisponíveis. Nenhuma operação pública foi criada para este pedido.'
+  : 'Private operations are unavailable. No public action was created for this request.';
+
 const SECRET_WORDS = /\b(?:private[\s_-]*keys?|secret[\s_-]*keys?|seed[\s_-]*phrases?|recovery[\s_-]*phrases?|mnemonics?|chaves?[\s_-]*privadas?|frases?[\s_-]*(?:semente|secretas?|de\s+recupera[cç][aã]o)|palavras[\s_-]*secretas)\b/i;
 const HEX_SECRET = /(?<![0-9a-fA-F])(?:0x)?[0-9a-fA-F]{64}(?![0-9a-fA-F])/;
 const MNEMONIC = /^\s*(?:[a-z]{3,8}\s+){11,23}[a-z]{3,8}\s*$/;
-export const looksSecret = (text: string): boolean => SECRET_WORDS.test(text) || HEX_SECRET.test(text) || MNEMONIC.test(text);
+export const looksSecret = (text: string): boolean => mentionsPrivacyKey(text) || SECRET_WORDS.test(text) || HEX_SECRET.test(text) || MNEMONIC.test(text);
 // Carrying a value from an earlier step needs the user's own reuse wording; repeating a whole proposal needs a repeat cue.
 const REUSE_CUE = /\b(?:same|again|also|too|as before|like before|mesm[oa]s?|igual|iguais|de novo|novamente|tamb[ée]m|outra vez|como antes)\b/i;
 const REPEAT_CUE = /\b(?:same|again|repeat|once more|as before|like before|mesm[oa]s?|igual|de novo|novamente|repet\w*|outra vez|como antes)\b/i;
@@ -1741,6 +1756,8 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
   // No model runs for a secret, so its language comes from the conversation or from the Portuguese wording that matched.
   if (looksSecret(text)) return { kind: 'LOCAL', reply: reply('UNSUPPORTED', /chaves?\s+privad|frases?\s+(?:semente|secreta|de\s+recupera)|palavras\s+secretas/i.test(text)
     ? copilotCopy('PT').secret : m.secret), next: state };
+  // Like the secret refusal above, this reply creates nothing and discards nothing: open questions and drafts stay as they were.
+  if (requestsPrivacy(text)) return { kind: 'LOCAL', reply: reply('UNSUPPORTED', privacyUnavailable(messageLanguage(text) ?? language)), next: state };
   // BUILD-CHAT-LEARNING-001: FloFi's memory offer, then statements about the user's own vocabulary — deterministic, local, never sent to the model.
   if (env.learning) {
     // BUILD-CHAT-LEARNING-002: FloFi no longer offers to remember; only its confirmation before erasing everything is still answered.
