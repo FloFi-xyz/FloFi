@@ -18,8 +18,9 @@ export type CloakView = {
   readonly scan: AccountScan | null;
   readonly records: readonly OperationRecord[];
   readonly code: string | null;
+  readonly journalMode: 'account' | 'device' | null;
 };
-const LOCKED: CloakView = Object.freeze({ status: 'locked', address: null, receiveAddress: null, scan: null, records: [], code: null });
+const LOCKED: CloakView = Object.freeze({ status: 'locked', address: null, receiveAddress: null, scan: null, records: [], code: null, journalMode: null });
 let view: CloakView = LOCKED, account: CloakAccount | null = null;
 const listeners = new Set<() => void>();
 const set = (next: Partial<CloakView>) => { view = Object.freeze({ ...view, ...next }); for (const listener of listeners) listener(); };
@@ -54,7 +55,7 @@ export async function unlockCloak(session: SolanaSession, scope: string, signal:
     const next = await unlockCloakAccount(session, scope, signal);
     next.expired.addEventListener('abort', () => { if (account === next) { account = null; set(LOCKED); } }, { once: true });
     account = next;
-    set({ status: 'refreshing', address: next.address, receiveAddress: next.receiveAddress });
+    set({ status: 'refreshing', address: next.address, receiveAddress: next.receiveAddress, journalMode: next.journalMode });
     set({ ...await load(next), status: 'ready' });
   } catch (cause) {
     account?.lock(); account = null;

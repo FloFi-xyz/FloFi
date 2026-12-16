@@ -98,7 +98,7 @@ describe('BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: certificate for 0039 lending_
     expect(CERTIFICATE.migrations.map(m => [m.version, m.name])).toEqual([[29, 'finops_ledger'], [30, 'finops_sync'], [31, 'position_history_purge'],
       [32, 'single_step_runs'], [33, 'workflow_run_purge'], [34, 'developer_project_ownership'], [35, 'studio_integrations'], [36, 'studio_certification'],
       [37, 'execution_origins_platform_fees'], [38, 'platform_fee_authorizations'], [39, 'lending_history_purge'], [40, 'bitcoin_recipients'], [41, 'bitcoin_wallet_links'], [42, 'conversation_history'], [43, 'transfer_messages'], [44, 'account_notification_links']]);
-    expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#36-certificate-0044_account_notification_links');
+    expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#37-certificate-0045_privacy_journal');
     expect(forwardMigrationSqlUrl(CERTIFICATE.migrations[10]!).pathname).toMatch(/\/packages\/cloud-runtime\/optional-migrations\/0039_lending_history_purge\.sql$/);
     const m39 = await forward(39);
     expect(m39.sha256).toBe(SHA_0039);

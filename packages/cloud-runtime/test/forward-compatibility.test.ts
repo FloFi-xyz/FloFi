@@ -152,12 +152,14 @@ describe('BUILD-DB-COMPAT-001 schema decision rule', () => {
       // V2-UX-TRANSFERS-002: a sender's private message on their own FloFi transfer, sealed by the application (certificate-0043.pg.test.ts).
       { version: 43, name: 'transfer_messages', sha256: 'f0071c6af8a4ca8c9e3bd77789b5c6d382a3aaa5d5d811544136691bb3e9483f' },
       // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): automation notifications linked once per FloFi account (certificate-0044.pg.test.ts).
-      { version: 44, name: 'account_notification_links', sha256: '8fdb3cb9e644b4de69ea05ded3562529f84118ffcc5877caeca254096c3544c9' }]);
+      { version: 44, name: 'account_notification_links', sha256: '8fdb3cb9e644b4de69ea05ded3562529f84118ffcc5877caeca254096c3544c9' },
+      // BUILD-PRIVACY-008 (P03/P07): an account's Cloak operation journal, sealed in the browser (certificate-0045.pg.test.ts).
+      { version: 45, name: 'privacy_journal', sha256: 'ccec822711026537cfd021720c9b7c75577e8e45467c9e5f42d7333456e015f6' }]);
   });
   it('classifies each FinOps-era certificate prefix and keeps the legacy refusal messages', async () => {
     const shipped = SHIPPED_MIGRATIONS.slice(0, 28);
     const certificate = CERTIFIED_FORWARD_MIGRATIONS.find(c => c.base.version === 28)!;
-    expect(certificate.migrations.map(m => m.version)).toEqual([29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44]);
+    expect(certificate.migrations.map(m => m.version)).toEqual([29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45]);
     expect(schemaCompatibilityState(shipped, shipped)).toBe('exact');
     for (const [index, migration] of certificate.migrations.entries()) {
       const ahead = [...shipped, ...certificate.migrations.slice(0, index + 1)];

@@ -157,6 +157,10 @@ function CloakPanel({ language, revision, prices, publicTotalUsd, unlock }:
     {cloak.status === 'ready' && cloak.address && <OperationComposer language={language} wallet={cloak.address}
       {...handoff && handoff.kind !== 'balance' ? { initial: { ...handoff, kind: handoff.kind } as ComposerSeed } : {}}/>}
     {cloak.status === 'ready' && <BatchComposer language={language}/>}
+    {cloak.journalMode && <p className={styles.note}>{cloak.journalMode === 'account' ? language === 'PT'
+      ? 'Histórico privado criptografado na sua conta FloFi: visível em qualquer dispositivo desta carteira, ilegível para o FloFi.'
+      : 'Private history is encrypted on your FloFi account: visible on any device with this wallet, unreadable by FloFi.' : language === 'PT'
+      ? 'Histórico privado apenas neste dispositivo.' : 'Private history on this device only.'}</p>}
     {cloak.records.length > 0 && <OperationHistory records={cloak.records} language={language}/>}
     {cloak.address && <div className={styles.panelBody}>
       {confirmForget === null && <button type="button" className={styles.link} onClick={() => setConfirmForget('closed')}>{pt ? 'Apagar registros Cloak deste dispositivo' : 'Delete Cloak records on this device'}</button>}
@@ -197,6 +201,8 @@ const MESSAGES: Record<string, [string, string]> = {
   CLOAK_INPUT_RESERVED: ['Another operation is still using these private notes.', 'Outra operação ainda está usando estas notas privadas.'],
   CLOAK_SWAP_QUOTE_UNAVAILABLE: ['No swap quote is available right now. Nothing was swapped.', 'Nenhuma cotação de swap disponível agora. Nada foi trocado.'],
   CLOAK_SWAP_QUOTE_INVALID: ['The swap quote was not usable. Nothing was swapped.', 'A cotação do swap não pôde ser usada. Nada foi trocado.'],
+  CLOAK_SIMILAR_OPERATION_OPEN: ['The same payment is still being confirmed, on this or another device. Wait for its outcome before repeating it.',
+    'O mesmo pagamento ainda está em confirmação, neste ou em outro dispositivo. Aguarde o resultado antes de repetir.'],
   CLOAK_WALLET_DEPOSIT_UNSUPPORTED: ['FloFi Wallet cannot sign Cloak deposits yet. Deposit from an external wallet; FloFi Wallet can send, withdraw and swap privately.',
     'A FloFi Wallet ainda não assina depósitos do Cloak. Deposite a partir de uma carteira externa; a FloFi Wallet pode enviar, sacar e trocar de forma privada.'],
   CLOAK_BATCH_LINE_INVALID: ['Each line needs one address and one amount (or set the same amount for everyone).', 'Cada linha precisa de um endereço e um valor (ou defina o mesmo valor para todos).'],
@@ -347,7 +353,7 @@ export function stateLabel(state: OperationState, pt: boolean) {
 export function OperationHistory({ records, language }: { records: readonly OperationRecord[]; language: Language }) {
   const pt = language === 'PT';
   return <div className={styles.panelBody}>
-    <h3 className={styles.panelTitle}>{pt ? 'Histórico privado neste dispositivo' : 'Private history on this device'}</h3>
+    <h3 className={styles.panelTitle}>{pt ? 'Histórico privado' : 'Private history'}</h3>
     <ul className={styles.positions}>{records.slice(0, 20).map(record => <li key={record.id} className={styles.monoLine}>
       <span className={styles.pill} data-tone={tone(record.state)}>{stateLabel(record.state, pt)}</span>{' '}
       {KIND_LABEL[record.kind][pt ? 1 : 0]} · {show(record.amount, record.asset, language)} {record.asset}{record.outputAsset ? ` → ${record.outputAsset}` : ''}

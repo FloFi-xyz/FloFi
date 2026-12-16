@@ -49,7 +49,7 @@ it('applies only the certified 0044 on exact schema 43; refuses below 43; reruns
   expect(applied, applied.stderr).toMatchObject({ code: 0, stderr: '' });
   expect(JSON.parse(applied.stdout)).toEqual({ tenantId: 'default', applied: [44] });
   expect(await installed()).toBe(true);
-  expect((await db.query('SELECT version, name, sha256 FROM schema_migrations WHERE version >= 29 ORDER BY version')).rows).toEqual(CERTIFICATE.migrations.map(m => ({ ...m })));
+  expect((await db.query('SELECT version, name, sha256 FROM schema_migrations WHERE version >= 29 ORDER BY version')).rows).toEqual(CERTIFICATE.migrations.slice(0, 16).map(m => ({ ...m })));
   expect(CERTIFICATE.migrations[15]).toEqual({ version: 44, name: 'account_notification_links', sha256: '8fdb3cb9e644b4de69ea05ded3562529f84118ffcc5877caeca254096c3544c9' });
 
   // A rerun, and every earlier operator command on schema 44, verifies the ledger and applies nothing; so does the ordinary deployment migration.

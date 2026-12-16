@@ -240,7 +240,12 @@ export async function executeOperation(account: CloakAccount, plan: OperationPla
   if (plan.wallet !== account.address) refuse('CLOAK_WALLET_CHANGED');
   const { digest, ...fields } = plan;
   if (await planDigest(fields) !== digest) refuse('CLOAK_REVIEW_CHANGED');
-  for (const open of await account.journal.open()) if (open.inputs.some(input => plan.inputs.some(note => note.commitment!.toString() === input))) refuse('CLOAK_INPUT_RESERVED');
+  const open = await account.journal.open(), same = recordOf(plan);
+  for (const record of open) if (record.inputs.some(input => plan.inputs.some(note => note.commitment!.toString() === input))) refuse('CLOAK_INPUT_RESERVED');
+  // BUILD-PRIVACY-008 P07: the same payment still unsettled, from this or another device of this wallet (the journal is shared when the account
+  // journal exists). Two Reviews of one deposit carry different digests, so this compares what the payment is, and waits for reconciliation.
+  if (open.some(record => record.kind === same.kind && record.asset === same.asset && record.amount === same.amount && record.counterparty === same.counterparty))
+    refuse('CLOAK_SIMILAR_OPERATION_OPEN');
   const { owner, nk } = account.keys();
   const connection = sdk.createCloakRpc(JUPITER_SOLANA_MAINNET.rpc);
   const { signer, signMessage } = walletSigner(account);

@@ -98,7 +98,7 @@ describe('BUILD-FLOFI-CONVERSATION-HISTORY-001: certificate for 0042 conversatio
     expect(CERTIFICATE.base).toEqual(V28[27]);
     expect(CERTIFICATE.migrations.slice(0, 14).map(m => m.version)).toEqual([29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42]);
     expect(CERTIFICATE.migrations[13]).toEqual({ version: 42, name: 'conversation_history', sha256: SHA_0042 });
-    expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#36-certificate-0044_account_notification_links');
+    expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#37-certificate-0045_privacy_journal');
     expect(forwardMigrationSqlUrl(CERTIFICATE.migrations[13]!).pathname).toMatch(/\/packages\/cloud-runtime\/optional-migrations\/0042_conversation_history\.sql$/);
     const { sql } = await forward(42);
     expect(sha(sql)).toBe(SHA_0042);
