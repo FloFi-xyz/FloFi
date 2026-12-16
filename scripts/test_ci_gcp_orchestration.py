@@ -74,7 +74,7 @@ class CloudOrchestration(unittest.TestCase):
     def test_green_requires_every_stage_and_all_66_profiles(self):
         result = self.run_cloud()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('Certification ledger: PASS (18 required stages', result.stdout)
+        self.assertIn('Certification ledger: PASS (19 required stages', result.stdout)
         # BUILD-FLOFI-AUTH-WALLETS-001 adds the auth-wallets profile (49 → 50); BUILD-FLOFI-FLIGHT-001 adds the flight profile (50 → 51).
         # BUILD-FLOFI-FLIGHT-TEAM-EARLY-ACCESS-001 adds the Flight team and closed-beta profiles (51 → 53);
         # P0 universal execution adds the editor-wallet-batch profile (53 → 54);
