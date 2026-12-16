@@ -44,6 +44,13 @@ describe('BUILD-CHANNELS-001 channel conversation', () => {
     expect(c.requests).toEqual([]);
   });
 
+  it('answers an English privacy request in English and keeps the conversation language', async () => {
+    const c = chat({ state: freshState('EN') });
+    const result = await c.say('Swap 1 SOL via Cloak');
+    expect(result).toMatchObject({ outcome: 'PRIVACY_UNAVAILABLE', state: { language: 'EN' } });
+    expect(JSON.stringify(result.replies)).toContain('Private operations are unavailable');
+  });
+
   it('keeps existing approvals reachable for cancellation after a privacy refusal', async () => {
     const c = chat({ state: { ...freshState('EN'), approvalId: 'live', lastApprovalId: 'live', requests: 2 } });
     expect((await c.say('Retire meu saldo privado')).state).toMatchObject({

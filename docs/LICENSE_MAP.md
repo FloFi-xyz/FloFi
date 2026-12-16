@@ -27,6 +27,8 @@ ownership of Gryloo intellectual property.
 | Classification | Exact tracked paths or path patterns | Treatment |
 |---|---|---|
 | Apache-2.0 | `.gitignore`, `.node-version`, `.npmrc`, `package.json`, `pnpm-workspace.yaml`, `pnpm-lock.yaml`, `turbo.json`, `tsconfig.base.json`, `eslint.config.mjs`, `.github/workflows/governance.yml`, `.github/workflows/contracts.yml`, `scripts/bootstrap-ci.py`, `scripts/export-schemas.mjs`, `README.md`, `CLAUDE.md`, `TRADEMARKS.md`, `NOTICE`, `THIRD_PARTY_NOTICES.md`, `docs/*.md`, `docs/adr/*.md`, `docs/builds/*.md`, `docs/specs/*.md`, `docs/contracts/*.md`, `docs/developer/**`, `prompts/*.md`, `packages/workflow-contracts/**`, `packages/action-registry/**` and `packages/developer-sdk/**` except each package LICENSE, `tests/compatibility/v1/**` | Eligible original governance, contracts, registry, fixtures, generated schemas, tooling, and policy material; [Apache License 2.0](../LICENSES/Apache-2.0.txt). Only exact paths in an explicitly approved tracked build plan or an explicitly approved tracked governance or licensing amendment are authorized: including the approved BUILD-006 plan under DEC-0036; earlier build plans and amendments retain their recorded authority. |
+| Third-party GPLv3 patch | `patches/circomlibjs@0.1.7.patch` | GPLv3. FloFi limits the entry points to the upstream Poseidon builder. See the [modification notice](../THIRD_PARTY_NOTICES.md#cloak-proving-dependencies). |
+| Cloak dependency legal texts | `third_party/licenses/GPL-3.0.txt`, `third_party/licenses/LGPL-3.0.txt`, `third_party/licenses/esprima-1.2.5-LICENSE.BSD` | Preserved third-party terms and disclaimers. The [notice register](../THIRD_PARTY_NOTICES.md#cloak-proving-dependencies) gives provenance and hashes. |
 | THIRD_PARTY_PATCH | `patches/@streamparser__json@0.0.26.patch`, `patches/@xyflow__system@0.0.82.patch` | Modified `@streamparser/json@0.0.26` declarations under upstream MIT; patch SHA-256 `3232498480ccaaab0643460d8c365f143109561324575b05feff987eb45278e6`. No Gryloo Apache grant. The XYFlow two-declaration patch has SHA-256 `4420c4eab49ef56325c7cb81898894b1c9f08fe39621216e8cf77532ce98f6d5`. |
 | Official third-party legal text | `third_party/licenses/streamparser-json-MIT.txt`, `third_party/licenses/xyflow-system-MIT.txt` and the 19 exact preserved files listed in `THIRD_PARTY_NOTICES.md` | Byte-identical upstream legal and licensing materials, retaining their own licenses. The parser MIT copy has SHA-256 `b0022ea53a62be6b1f54f89f80d9271e395df2d12a63b4f8f0bf1a916a4e8094`; the XYFlow MIT copy has SHA-256 `023119ac20fb1c8c9930abe0bcd196989a1960388529a96fc43cebf96f07c9ff`. The exact BUILD-002 package/file/digest mappings are in the third-party notice register. |
 | AGPL-3.0-only implementation | `apps/reference-dapp/**` except `apps/reference-dapp/LICENSE`, `apps/reference-dapp/public/ecosystem/solana-mark.png` and the third-party crypto additions `public/brand/crypto/{bitcoin.svg,wbtc.png,bitcoin-brand.LICENSE}`, `packages/reference-linter/**` except `packages/reference-linter/LICENSE`, and the BUILD-003D packages `packages/reference-compiler/**`, `packages/reference-executor/**` and `packages/reference-reconciler/**`, each except its `LICENSE` | Gryloo-authored private reference application, tests, baseline images and deterministic linter under [AGPL-3.0-only](../LICENSES/AGPL-3.0-only.txt). Local fork and loopback financial operations have only their recorded evidence ceilings; public financial execution is not authorized. |
@@ -145,3 +147,18 @@ The Developer API (`apps/reference-dapp/src/developer/**`, its route, the operat
 The supplied Solana mark at `apps/reference-dapp/public/ecosystem/solana-mark.png` is excluded third-party trademark material, not AGPL code. The supplied original horizon and adapted landing source follow the app path rules; attribution and archive provenance are recorded in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). FloFi symbols and wordmarks retain the existing trademark restrictions. This adds no trademark grant and changes no official license text.
 
 The marketing additions `apps/reference-dapp/public/brand/crypto/bitcoin.svg` and `wbtc.png` are third-party assets, excluded from the application AGPL grant. Bitcoin carries the source's CC0/public-domain dedication; `bitcoin-brand.LICENSE` is its unmodified official legal text, not FloFi-authored implementation. The WBTC mark remains third-party brand material. Source URLs and digests are recorded in `public/brand/crypto/sources.md`.
+
+## BUILD-PRIVACY-002 through 007
+
+Only the AGPL-3.0-only reference application may use the reviewed GPLv3
+identities through `@cloak.dev/sdk@0.2.26`. [GPLv3 §13](../third_party/licenses/GPL-3.0.txt)
+and [AGPLv3 §13](../LICENSES/AGPL-3.0-only.txt) permit this combination.
+The GPL-covered components retain their GPL terms. The AGPL network source
+offer covers the combination. See [distribution obligations](../THIRD_PARTY_NOTICES.md#cloak-source-distribution)
+before serving or distributing it, including in staging.
+
+Workflow contracts, the action registry and the Developer SDK retain their
+Apache-2.0 grants and must remain independent of this dependency graph.
+The license review covers the listed package versions and the specified
+patch. It grants no redistribution rights for separate proving keys, circuit
+artifacts or other downloads.

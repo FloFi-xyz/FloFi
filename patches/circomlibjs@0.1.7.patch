@@ -1,0 +1,63 @@
+diff --git a/main.js b/main.js
+--- a/main.js
++++ b/main.js
+@@ -1,25 +1,2 @@
+-export {default as buildBabyjub} from "./src/babyjub.js";
+-export {default as buildEddsa} from "./src/eddsa.js";
+-export {default as evmasm} from "./src/evmasm.js";
+-
+-export {default as buildMimc7} from "./src/mimc7.js";
+-import * as _mimc7Contract  from "./src/mimc7_gencontract.js";
+-export const mimc7Contract=_mimc7Contract;
+-
+-export {default as buildMimcSponge} from "./src/mimcsponge.js";
+-import * as _mimcSpongeContract  from "./src/mimcsponge_gencontract.js";
+-export const mimcSpongecontract=_mimcSpongeContract;
+-
+-export {default as buildPedersenHash} from "./src/pedersen_hash.js";
+-
+-export { buildPoseidon, buildPoseidonWasm } from "./src/poseidon_wasm.js";
+-import * as _poseidonContract  from "./src/poseidon_gencontract.js";
+-export const poseidonContract=_poseidonContract;
+-
+-export {default as buildPoseidonReference} from "./src/poseidon_reference.js";
+-export {default as buildPoseidonOpt} from "./src/poseidon_opt.js";
+-
+-export {SMT, buildSMT, newMemEmptyTrie} from "./src/smt.js";
+-
+-export { default as SMTMemDb } from "./src/smt_memdb.js";
+-
++// FloFi 2026-12-16: expose only the upstream Poseidon builder used by Cloak.
++export { buildPoseidon } from "./src/poseidon_wasm.js";
+diff --git a/build/main.cjs b/build/main.cjs
+--- a/build/main.cjs
++++ b/build/main.cjs
+@@ -6,5 +6,5 @@
+ var blake2b = require('blake2b');
+ var createBlakeHash = require('blake-hash');
+-var ethers = require('ethers');
++// FloFi 2026-12-16: expose only the upstream Poseidon builder used by Cloak.
+ var assert = require('assert');
+-
++
+@@ -27372,19 +27372,3 @@
+ const poseidonContract=_poseidonContract;
+-
++
+-exports.SMT = SMT;
+-exports.SMTMemDb = SMTMemDb;
+-exports.buildBabyjub = buildBabyJub;
+-exports.buildEddsa = buildEddsa;
+-exports.buildMimc7 = buildMimc7;
+-exports.buildMimcSponge = buildMimcSponge;
+-exports.buildPedersenHash = buildPedersenHash;
+ exports.buildPoseidon = buildPoseidon$2;
+-exports.buildPoseidonOpt = buildPoseidon;
+-exports.buildPoseidonReference = buildPoseidon$1;
+-exports.buildPoseidonWasm = buildPoseidonWasm;
+-exports.buildSMT = buildSMT;
+-exports.evmasm = Contract;
+-exports.mimc7Contract = mimc7Contract;
+-exports.mimcSpongecontract = mimcSpongecontract;
+-exports.newMemEmptyTrie = newMemEmptyTrie;
+-exports.poseidonContract = poseidonContract;

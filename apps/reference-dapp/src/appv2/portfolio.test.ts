@@ -2,8 +2,13 @@
 // APPV2: the Portfolio draws only positions the wallet holds. What could not be read is one line, never a card per protocol or network,
 // and never a confirmed "nothing held".
 import { describe, expect, it, vi } from 'vitest';
-import { positionScanState } from './portfolio';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { cloakSourceRevision, positionScanState } from './portfolio';
+import { cloakReadsAllowed, PrivateHoldings } from './private-balance';
+import { cloakBuildRevision } from '../privacy/build-gate';
 
+vi.mock('../state/jupiter-store', () => ({ useJupiter: vi.fn() }));
 vi.mock('../app/portfolio-action', () => ({ walletPortfolio: vi.fn() }));
 
 const scans = (...status: Parameters<typeof positionScanState>[0][number]['status'][]) => status.map(value => ({ status: value }));
@@ -19,5 +24,44 @@ describe('APPV2 portfolio position scans', () => {
   });
   it('is unread when no protocol could be read at all', () => {
     expect(positionScanState(scans('UNAVAILABLE', 'NETWORK_UNAVAILABLE', 'UNSUPPORTED'))).toBe('unread');
+  });
+});
+
+describe('Cloak portfolio disclosure', () => {
+  it('compiles in only for the staging preview build with a pinned source revision', () => {
+    const sha = 'a'.repeat(40);
+    const staging = { VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_REF: 'staging', VERCEL_GIT_COMMIT_SHA: sha };
+    expect(cloakBuildRevision(staging)).toBe(sha);
+    for (const env of [{ ...staging, VERCEL_ENV: 'production' }, { ...staging, VERCEL_GIT_COMMIT_REF: 'main' },
+      { ...staging, VERCEL_GIT_COMMIT_SHA: 'HEAD' }, { ...staging, VERCEL_ENV: undefined }, {}]) expect(cloakBuildRevision(env)).toBe('');
+    try {
+      vi.stubEnv('FLOFI_CLOAK_REVISION', sha);
+      expect(cloakSourceRevision()).toBe(sha);
+      vi.stubEnv('FLOFI_CLOAK_REVISION', '');
+      expect(cloakSourceRevision()).toBeNull();
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it('offers the read only in documents loaded with the widened connect-src', () => {
+    for (const path of ['/app', '/app/dashboard']) expect(cloakReadsAllowed('https://staging.example' + path + '?x=1')).toBe(true);
+    for (const url of ['https://staging.example/app/workflows', 'https://staging.example/app/credentials', 'not a url', undefined])
+      expect(cloakReadsAllowed(url)).toBe(false);
+  });
+
+  it('separates unreserved, reserved and pending and preserves atomic precision in both languages', () => {
+    const balance = { amounts: { SOL: 1n, USDC: 1_234_567n, USDT: 0n }, reserved: { SOL: 0n, USDC: 123_456n, USDT: 0n }, pendingCount: 2 };
+    const en = renderToStaticMarkup(createElement(PrivateHoldings, { language: 'EN', balance }));
+    expect(en).toContain('Not reserved');
+    expect(en).toContain('Reserved');
+    expect(en).toContain('0.000000001');
+    expect(en).toContain('1.234567');
+    expect(en).toContain('0.123456');
+    expect(en).toContain('Records awaiting confirmation · 2');
+    const pt = renderToStaticMarkup(createElement(PrivateHoldings, { language: 'PT', balance }));
+    expect(pt).toContain('Não reservado');
+    expect(pt).toContain('Reservado');
+    expect(pt).toContain('0,000000001');
+    expect(pt).toContain('1,234567');
+    expect(pt).toContain('Registros pendentes de confirmação · 2');
   });
 });

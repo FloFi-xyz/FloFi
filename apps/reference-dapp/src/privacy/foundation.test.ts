@@ -152,4 +152,29 @@ it.each(['expiry', 'change', 'remove', 'replace', 'features', 'versions'])('inva
   if (reason === 'versions') versions.pop();
   await expect(vault.reserve(operation, [])).rejects.toThrow('CLOAK_STATE_UNAVAILABLE');
   expect(compatiblePrivacySession({ ...scope.session, chain: 'solana:devnet' })).toBe(false);
+  expect(compatiblePrivacySession({ ...scope.session, wallet: { ...scope.session.wallet, isFloFiWallet: true } as typeof scope.session.wallet })).toBe(false);
+});
+
+it('pins the first SDK owner to the account and wallet across unlocks', async () => {
+  const { open, scope } = await fixture();
+  await open().checkContinuity();
+  await open().checkContinuity();
+  await expect(open(scope, 2n).checkContinuity()).rejects.toThrow();
+  await open({ ...scope, accountId: 'other' }, 2n).checkContinuity();
+});
+
+it('keeps indexed, reserved and pending notes separate and rejects incomplete scans', async () => {
+  const { totalRecovered } = await import('./recovery');
+  const trees = Object.fromEntries(provider.assets.map(asset => [privacyMint(asset), { mismatch: false, verified: 3, frontier: { nextIndex: 3 } }]));
+  const scan = { cursor: { trees }, stats: { items: 5 }, atRisk: [], warnings: [], pending: 1,
+    notes: [1n, 2n].map(n => ({ legacyExposed: false, utxo: { mintAddress: sol, amount: 10n * n, index: Number(n), commitment: n } })) } as unknown as sdk.RecoverNotesFromIndexResult;
+  const reserved = async (input: bigint) => input === 1n;
+  expect(await totalRecovered(scan, reserved)).toEqual({ amounts: { SOL: 20n, USDC: 0n, USDT: 0n },
+    reserved: { SOL: 10n, USDC: 0n, USDT: 0n }, pendingCount: 1 });
+  for (const bad of [{ notes: [...scan.notes, ...scan.notes] }, { warnings: ['incomplete'] }, { atRisk: scan.notes },
+    { stats: { ...scan.stats, skipped: 1 } }, { cursor: { ...scan.cursor, trees: {} } },
+    { notes: [{ ...scan.notes[0]!, utxo: { ...scan.notes[0]!.utxo, index: 3, commitment: 3n } }] }])
+    await expect(totalRecovered({ ...scan, ...bad }, reserved)).rejects.toThrow('CLOAK_BALANCE_UNAVAILABLE');
+  trees[sol]!.mismatch = true;
+  await expect(totalRecovered({ ...scan, notes: [] }, reserved)).rejects.toThrow('CLOAK_BALANCE_UNAVAILABLE');
 });

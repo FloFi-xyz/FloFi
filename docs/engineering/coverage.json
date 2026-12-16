@@ -3536,7 +3536,11 @@
       ],
       "sharedFinancialCore": false,
       "sources": [
+        "apps/reference-dapp/src/appv2/private-balance.tsx",
+        "apps/reference-dapp/src/privacy/build-gate.ts",
         "apps/reference-dapp/src/privacy/provider.ts",
+        "apps/reference-dapp/src/privacy/recovery.ts",
+        "apps/reference-dapp/src/privacy/session.ts",
         "apps/reference-dapp/src/privacy/vault.ts"
       ],
       "suites": [
@@ -7705,6 +7709,7 @@
         "package.json",
         "patches/@streamparser__json@0.0.26.patch",
         "patches/@xyflow__system@0.0.82.patch",
+        "patches/circomlibjs@0.1.7.patch",
         "pnpm-lock.yaml",
         "pnpm-workspace.yaml",
         "scripts/agent_evolution.py",

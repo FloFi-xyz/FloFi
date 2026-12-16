@@ -1,9 +1,9 @@
 {
   "policy": "flofi-dependency-security",
-  "version": "1.1.0",
-  "effective": "2026-11-17",
+  "version": "1.2.0",
+  "effective": "2026-12-16",
   "decision_record": "docs/builds/BUILD-FLOFI-CI-ARCHITECTURE-001.md",
-  "amended_by": "docs/DECISIONS.md DEC-0058 (BUILD-FLOFI-CI-ARCHITECTURE-002)",
+  "amended_by": "docs/DECISIONS.md DEC-0058 (BUILD-FLOFI-CI-ARCHITECTURE-002) and docs/builds/BUILD-PRIVACY-002.md (owner-authorized Section 13 scope)",
   "summary": "pnpm-lock.yaml is the resolved graph. scripts/dependency_security.py verify evaluates every locked registry package and every lockfile edge against this policy and decides PASS, CONTAINED, REVIEW_REQUIRED or BLOCK. Routine dependency changes that pass need no edit here. Only a real license or supply-chain exception is recorded below, once. Mandatory controls (integrity, invalid registry signatures, advisories, prohibited licenses, sources, lockfile edges, malicious indicators, policy bypass) cannot be excepted; a missing signature is REVIEW_REQUIRED. DEC-0058: an advisory is never excepted; one that is development/CI-only, not critical and has no compatible official fix is CONTAINED by one contained_advisories record (advisory + release + integrity), re-proved on every run (lockfile tier, dependents, registry fixes) and by every production build (scripts/function_traces.py: traces, server source maps), with no expiry; any change it cannot re-prove BLOCKs again.",
   "registry": {
     "url": "https://registry.npmjs.org/",
@@ -81,7 +81,33 @@
       "GPL-",
       "SSPL-"
     ],
-    "note": "An identifier in none of these lists, a non-SPDX value, a custom LICENSE reference and a missing license are REVIEW_REQUIRED. OR takes the most permissive branch, AND the most restrictive. A package whose registry metadata declares no license passes when its installed archive ships exactly one standard Apache-2.0, MIT or ISC text."
+    "note": "An identifier in none of these lists, a non-SPDX value, a custom LICENSE reference and a missing license are REVIEW_REQUIRED. OR takes the most permissive branch, AND the most restrictive. A package whose registry metadata declares no license passes when its installed archive ships exactly one standard Apache-2.0, MIT or ISC text. BSD-2-Clause evidence for esprima requires the exact reviewed archive and license bytes. Section 13 permits the following GPLv3 combination only within the AGPL-3.0-only application. Preserve notices, license texts and modifications, and prominently offer corresponding source for the combined work to network users at no charge.",
+    "cloak_section_13": {
+      "importer": "apps/reference-dapp",
+      "sdk": "@cloak.dev/sdk@0.2.26",
+      "sdk_integrity": "sha512-YUfGb47sQoVKlIzvzuq316Al8LwBazG6iGqIQ0b4jnZO5eTl9Ju+XGLc8QHQkNIyZqjvyHW7YXptdmwZXXVGBA==",
+      "license": "GPL-3.0",
+      "license_sha256": "589ed823e9a84c56feb95ac58e7cf384626b9cbf4fda2a907bc36e103de1bad2",
+      "circomlibjs_patch_sha256": "90729a605cb7533feb3079387d4f786e171f46f6fb8604755ba47fa34aac4556",
+      "archives": {
+        "@iden3/bigarray@0.0.2": "sha512-Xzdyxqm1bOFF6pdIsiHLLl3HkSLjbhqJHVyqaTxXt3RqXBEnmsUmEW47H7VOi/ak7TdkRpNkxjyK5Zbkm+y52g==",
+        "@iden3/binfileutils@0.0.12": "sha512-naAmzuDufRIcoNfQ1d99d7hGHufLA3wZSibtr4dMe6ZeiOPV1KwOZWTJ1YVz4HbaWlpDuzVU72dS4ATQS4PXBQ==",
+        "circomlibjs@0.1.7": "sha512-GRAUoAlKAsiiTa+PA725G9RmEmJJRc8tRFxw/zKktUxlQISGznT4hH4ESvW8FNTsrGg/nNd06sGP/Wlx0LUHVg==",
+        "fastfile@0.0.20": "sha512-r5ZDbgImvVWCP0lA/cGNgQcZqR+aYdFx3u+CtJqUE510pBUVGMn4ulL/iRTI4tACTYsNJ736uzFxEBXesPAktA==",
+        "ffjavascript@0.2.63": "sha512-dBgdsfGks58b66JnUZeZpGxdMIDQ4QsD3VYlRJyFVrKQHb2kJy4R2gufx5oetrTxXPT+aEjg0dOvOLg1N0on4A==",
+        "ffjavascript@0.3.0": "sha512-l7sR5kmU3gRwDy8g0Z2tYBXy5ttmafRPFOqY7S6af5cq51JqJWt5eQ/lSR/rs2wQNbDYaYlQr5O+OSUf/oMLoQ==",
+        "ffjavascript@0.3.1": "sha512-4PbK1WYodQtuF47D4pRI5KUg3Q392vuP5WjE1THSnceHdXwU3ijaoS0OqxTzLknCtz4Z2TtABzkBdBdMn3B/Aw==",
+        "r1csfile@0.0.48": "sha512-kHRkKUJNaor31l05f2+RFzvcH5XSa7OfEfd/l4hzjte6NL6fjRkSMfZ4BjySW9wmfdwPOtq3mXurzPvPGEf5Tw==",
+        "snarkjs@0.7.6": "sha512-4uH1xA5JzVU5jaaWS2fXej3+RC6L5Erhr6INTJtUA27du4Elbh4VXCeeRjB4QiwL6N6y7SNKePw5prTxyEf4Zg==",
+        "wasmbuilder@0.0.16": "sha512-Qx3lEFqaVvp1cEYW7Bfi+ebRJrOiwz2Ieu7ZG2l7YyeSJIok/reEQCQCuicj/Y32ITIJuGIM9xZQppGx5LrQdA==",
+        "wasmcurves@0.2.2": "sha512-JRY908NkmKjFl4ytnTu5ED6AwPD+8VJ9oc94kdq7h5bIwbj0L4TDJ69mG+2aLs2SoCmGfqIesMWTEJjtYsoQXQ=="
+      }
+    },
+    "esprima_bsd": {
+      "identity": "esprima@1.2.5",
+      "integrity": "sha512-S9VbPDU0adFErpDai3qDkjq8+G05ONtKzcyNrPKg/ZKa+tf879nX2KexNU95b31UoTJjRLInNBHHHjFPoCd7lQ==",
+      "license_sha256": "0e74697a68cebdcd61502c30fe80ab7f9e341d995dcd452023654d57133534b1"
+    }
   },
   "supply_chain": {
     "install_script_hooks": [

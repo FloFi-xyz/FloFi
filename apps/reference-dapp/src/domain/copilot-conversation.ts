@@ -514,9 +514,16 @@ export function contextChange(a: ContextSnapshot, b: ContextSnapshot): 'WORKFLOW
 }
 
 export const mentionsPrivacyKey = (text: string) => /\b(?:(?:viewing|spending)[\s_-]*keys?|chaves?\s+de\s+(?:visualiza[çc][ãa]o|gasto))\b/i.test(text);
-// No privacy provider is admitted. Intercept explicit privacy constraints before public authoring.
+// No privacy provider is admitted for chat authoring. Intercept only wording that asks for a privacy-constrained action, before
+// public authoring. Names, own-wallet wording, private messages and general questions ("Escola Privada", "my private wallet",
+// "with a private message", "are transactions private?") stay ordinary requests.
+const PRIVACY_ASSET = String.raw`(?:swaps?|transfers?|deposits?|withdrawals?|balances?|sol|usdc|usdt)`;
+const PRIVACY_EN = new RegExp(String.raw`\bprivately\b|\bprivate\s+${PRIVACY_ASSET}\b|\bprivacy\s+${PRIVACY_ASSET}\b|\b(?:un)?shield(?:ed|ing)?\s+(?:\d|${PRIVACY_ASSET}\b)` +
+  String.raw`|\b(?:via|using|with|through|on|in|into|from)\s+cloak\b|\bcloak\s+${PRIVACY_ASSET}\b`, 'i');
+export const PRIVACY_PT = /\bprivadamente\b|\bde\s+forma\s+privada\b|\bcom\s+privacidade\b|\b(?:saldos?|swaps?|dep[óo]sitos?|saques?|envios?|sol|usdc|usdt)\s+privad[oa]s?\b|\b(?:transfer[êe]ncias?|trocas?)\s+privadas?\b|\b(?:usando|pelo|pela|com)\s+(?:o\s+)?cloak\b/i;
 export function requestsPrivacy(text: string): boolean {
-  return /\b(?:cloak|shield(?:ed|ing)?|unshield(?:ed|ing)?|privately|private(?![\s_-]*keys?\b)|privad[oa]s?|privadamente|sigilos[oa]s?|com\s+privacidade|privacy\s+(?:swap|transfer|deposit|withdrawal|balance))\b/i.test(text.normalize('NFKC'));
+  const normalized = text.normalize('NFKC');
+  return PRIVACY_EN.test(normalized) || PRIVACY_PT.test(normalized);
 }
 export const privacyUnavailable = (language: 'EN' | 'PT') => language === 'PT'
   ? 'As operações privadas estão indisponíveis. Nenhuma operação pública foi criada para este pedido.'
@@ -1749,8 +1756,8 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
   // No model runs for a secret, so its language comes from the conversation or from the Portuguese wording that matched.
   if (looksSecret(text)) return { kind: 'LOCAL', reply: reply('UNSUPPORTED', /chaves?\s+privad|frases?\s+(?:semente|secreta|de\s+recupera)|palavras\s+secretas/i.test(text)
     ? copilotCopy('PT').secret : m.secret), next: state };
-  if (requestsPrivacy(text)) return { kind: 'LOCAL', reply: reply('UNSUPPORTED', privacyUnavailable(messageLanguage(text) ?? language)),
-    next: { ...closeSegment(state), offer: null, recipientOffer: null, batchHold: null } };
+  // Like the secret refusal above, this reply creates nothing and discards nothing: open questions and drafts stay as they were.
+  if (requestsPrivacy(text)) return { kind: 'LOCAL', reply: reply('UNSUPPORTED', privacyUnavailable(messageLanguage(text) ?? language)), next: state };
   // BUILD-CHAT-LEARNING-001: FloFi's memory offer, then statements about the user's own vocabulary — deterministic, local, never sent to the model.
   if (env.learning) {
     // BUILD-CHAT-LEARNING-002: FloFi no longer offers to remember; only its confirmation before erasing everything is still answered.

@@ -1098,6 +1098,15 @@ describe('HOTFIX-P1 conversation identity and recovery', () => {
     expect(texts(view(page)).join(' ')).toContain('Private operations are unavailable');
   });
 
+  it('keeps the existing secret handling for Portuguese private-key wording', async () => {
+    const page = new HookHarness(); view(page); await flush();
+    view(page).send(`minha chave privada é 0x${'ab'.repeat(32)}`); await flush(); view(page);
+    const shown = texts(view(page)).join(' ');
+    expect(shown).not.toContain('operações privadas');
+    expect(shown).not.toContain('Private operations');
+    expect([...storage.values()].join('')).not.toContain('ab'.repeat(32));
+  });
+
   it('never keeps a typed private key or seed phrase, and keeps nothing for a conversation the owner has not joined', async () => {
     const page = new HookHarness(); view(page); await flush();
     expect(storage.size).toBe(0);

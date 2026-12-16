@@ -183,3 +183,93 @@ Owner-reviewed exact overrides in `pnpm-workspace.yaml` remove four dependencies
 `@privy-io/react-auth@3.51.0` that FloFi does not use, so none of their code is installed:
 `@walletconnect/ethereum-provider` and `@walletconnect/universal-provider` (WalletConnect Community
 License), `x402` (which brings wagmi connectors and the MetaMask SDK) and `@stripe/crypto`.
+
+## Cloak proving dependencies
+
+The reference application uses [Cloak’s TypeScript SDK 0.2.26](https://registry.npmjs.org/@cloak.dev%2fsdk/0.2.26)
+by Cloak under [Apache-2.0](LICENSES/Apache-2.0.txt). The eleven packages
+below declare `GPL-3.0` in their published manifests. Each npm archive was
+verified against the SHA-512 integrity value in `pnpm-lock.yaml` on 2026-12-16.
+Use the [GPLv3 text](third_party/licenses/GPL-3.0.txt) for these packages and
+retain any additional permissions and original source notices.
+
+| Package | Manifest author | Archive license evidence |
+|---|---|---|
+| `@iden3/bigarray@0.0.2` | Jordi Baylina | Manifest |
+| `@iden3/binfileutils@0.0.12` | Jordi Baylina | Manifest |
+| `circomlibjs@0.1.7` | Jordi Baylina | Manifest and individual source notices |
+| `fastfile@0.0.20` | 0kims | COPYING with 0Kims attribution |
+| `ffjavascript@0.2.63` | Jordi Baylina | COPYING with 0Kims attribution |
+| `ffjavascript@0.3.0` | Jordi Baylina | COPYING with 0Kims attribution |
+| `ffjavascript@0.3.1` | Jordi Baylina | COPYING with 0Kims attribution |
+| `r1csfile@0.0.48` | Jordi Baylina | COPYING with FSF attribution |
+| `snarkjs@0.7.6` | Jordi Baylina | COPYING with 0Kims attribution |
+| `wasmbuilder@0.0.16` | Jordi Baylina | COPYING with FSF attribution |
+| `wasmcurves@0.2.2` | Jordi Baylina | COPYING with 0Kims attribution |
+
+The preserved GPLv3 file is byte-identical to `package/COPYING` in r1csfile
+and wasmbuilder, SHA-256 `589ed823e9a84c56feb95ac58e7cf384626b9cbf4fda2a907bc36e103de1bad2`.
+The other six COPYING files, SHA-256
+`d95c74a62d14f13ebfbc8c1783c315e2ed2389e80048b264bdeddb8114dee945`,
+differ only in the license document's copyright line. Retain the supplied
+attribution “Copyright (C) 2020 0Kims Association <https://0kims.org>”
+separately and supply the FSF license text. Preserve source notices including
+0KIMS association (2018, 2019, 2021) and iden3 association (2022).
+
+**Modification notice.** On 2026-12-16 FloFi modified the ESM and CommonJS
+entry points of circomlibjs 0.1.7 to expose only upstream `buildPoseidon`
+and remove the ethers import. The [GPLv3 patch](patches/circomlibjs@0.1.7.patch)
+has SHA-256 `90729a605cb7533feb3079387d4f786e171f46f6fb8604755ba47fa34aac4556`.
+The upstream files `src/evmasm.js`, `src/mimc7_gencontract.js`,
+`src/mimcsponge_gencontract.js` and `src/poseidon_gencontract.js` carry
+Copyright (c) 2018 Jordi Baylina and LGPL-3.0+ headers. Preserve those
+notices and the [LGPLv3 text](third_party/licenses/LGPL-3.0.txt) from
+[GNU](https://www.gnu.org/licenses/lgpl-3.0.txt), SHA-256
+`e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118`.
+
+### Esprima 1.2.5
+
+The [npm archive](https://registry.npmjs.org/esprima/-/esprima-1.2.5.tgz)
+omits a manifest license declaration. Its [package/LICENSE.BSD](third_party/licenses/esprima-1.2.5-LICENSE.BSD)
+contains BSD two-clause terms and the warranty disclaimer, SHA-256
+`0e74697a68cebdcd61502c30fe80ab7f9e341d995dcd452023654d57133534b1`.
+Retain the following notices from `package/esprima.js` together with those
+terms and disclaimer in source redistributions and in the documentation
+or accompanying materials for binary redistributions.
+
+```text
+  Copyright (C) 2013 Ariya Hidayat <ariya.hidayat@gmail.com>
+  Copyright (C) 2013 Thaddee Tyl <thaddee.tyl@gmail.com>
+  Copyright (C) 2013 Mathias Bynens <mathias@qiwi.be>
+  Copyright (C) 2012 Ariya Hidayat <ariya.hidayat@gmail.com>
+  Copyright (C) 2012 Mathias Bynens <mathias@qiwi.be>
+  Copyright (C) 2012 Joost-Wim Boekesteijn <joost-wim@boekesteijn.nl>
+  Copyright (C) 2012 Kris Kowal <kris.kowal@cixar.com>
+  Copyright (C) 2012 Yusuke Suzuki <utatane.tea@gmail.com>
+  Copyright (C) 2012 Arpad Borsos <arpad.borsos@googlemail.com>
+  Copyright (C) 2011 Ariya Hidayat <ariya.hidayat@gmail.com>
+```
+
+### Cloak source distribution
+
+Under [GPLv3 §§1, 4–6 and 13](third_party/licenses/GPL-3.0.txt) and
+[AGPLv3 §§1, 4–6 and 13](LICENSES/AGPL-3.0-only.txt), before making the
+combined application available, including staging, the distributor must
+complete the following steps.
+
+1. Prominently offer all remote users free access to the Corresponding
+   Source of the exact modified application, including incorporated GPLv3
+   parts. For downloadable object code, including browser bundles, provide
+   equivalent source access alongside the download or clear directions
+   there to a source server. Verify access as a user without repository privileges.
+2. Provide the preferred form for modification, including dependencies,
+   interface definitions, applied changes, lockfile, and scripts needed to
+   generate, install, run and modify that version. Include applicable
+   installation information. Keep private user data and credentials out.
+3. Preserve copyright, licensing, warranty and additional permission notices,
+   dated change notices and required interactive legal notices. Include the
+   applicable license texts and these attributions with distributions. Keep
+   the source available for as long as required by the distribution method.
+
+The register records license evidence. It does not itself deliver the
+Corresponding Source or verify access to a deployment.

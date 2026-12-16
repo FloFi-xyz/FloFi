@@ -10,6 +10,7 @@ type Unlock = { encryption: CryptoKey; lookup: CryptoKey; ownerPublicKey: bigint
 type Scope = { tenant: string; accountId: string; owner: StrategyManifest['owner']; session: SolanaSession; expired: AbortSignal };
 type Operation = Pick<ExecutionJournal, 'manifestHash' | 'executionPlanHash'>;
 export type VaultBackend = {
+  close?(): void;
   putManyNew(entries: { key: string; value: string }[]): Promise<void>;
   get(key: string): Promise<string | null>;
 };
@@ -23,6 +24,8 @@ const scalar = (value: bigint) => typeof value === 'bigint' && value >= 0n && va
 // Capability preflight only. FloFi Wallet currently restricts messages to SIWS and transactions to v0.
 export function compatiblePrivacySession(session: SolanaSession) {
   const { wallet, account, chain } = session;
+  // FloFi Wallet signs through FloFi's relay. The Cloak account signature is a spending credential and stays in a user-held wallet.
+  if ((wallet as { isFloFiWallet?: unknown }).isFloFiWallet !== undefined) return false;
   const transaction = wallet.features['solana:signTransaction'] as { supportedTransactionVersions?: readonly unknown[]; signTransaction?: unknown } | undefined;
   const versions = transaction?.supportedTransactionVersions;
   return chain === SOLANA_WALLET_CHAIN && wallet.chains.includes(chain) && wallet.accounts.length === 1 &&
@@ -48,13 +51,13 @@ export function bindPrivacyVault(scope: Scope, unlock: Unlock, backend: VaultBac
       (key.algorithm as AesKeyAlgorithm).length !== 256 || !key.usages.includes('decrypt') || !key.usages.includes('encrypt')) fail();
   let active: Unlock | undefined = { encryption: key, lookup, ownerPublicKey };
   const stop = subscribeSolanaSession(session, () => { active = undefined; });
-  const events = wallet.features['standard:events'] as { on(event: 'change', callback: () => void): () => void };
+  const events = wallet.features['standard:events'] as { on(event: 'change', callback: () => void): (() => void) | undefined };
   const unsubscribe = events.on('change', () => { active = undefined; });
   function close() {
     active = undefined;
     expired.removeEventListener('abort', close);
     stop();
-    unsubscribe();
+    if (typeof unsubscribe === 'function') unsubscribe();
   }
   expired.addEventListener('abort', close, { once: true });
   function current(): Unlock {
@@ -104,6 +107,20 @@ export function bindPrivacyVault(scope: Scope, unlock: Unlock, backend: VaultBac
         const entries = await Promise.all(names.map(async name => seal(await name, JSON.stringify([manifestHash, executionPlanHash]))));
         await save(entries);
       } catch { fail(); }
+    },
+    // Address and account identify this profile even when an extension changes its signature scheme.
+    // The value authenticates continuity with the original non-exportable encryption key.
+    async checkContinuity() {
+      const digest = await crypto.subtle.digest('SHA-256', encode(JSON.stringify(namespace.slice(0, -1))));
+      const name = 'profile:' + bytesToBase64(new Uint8Array(digest));
+      const prior = await read(name);
+      if (prior === null) await save([await seal(name, ownerPublicKey.toString())]);
+      else if (prior !== ownerPublicKey.toString()) return fail();
+      current();
+    },
+    async isReserved(commitment: bigint) {
+      if (!scalar(commitment) || commitment <= 0n) return fail();
+      return await read(await id('input', commitment.toString())) !== null;
     },
     async reconciliation(operation: Operation) {
       try {
@@ -156,6 +173,7 @@ export function bindPrivacyVault(scope: Scope, unlock: Unlock, backend: VaultBac
 /** Immutable checkpoints; IDB add fails on duplicates. Resolve only on transaction completion. */
 export function indexedDbVaultBackend(db: IDBDatabase): VaultBackend {
   return {
+    close: () => db.close(),
     putManyNew: entries => new Promise<void>((resolve, reject) => {
       const tx = db.transaction('checkpoints', 'readwrite', { durability: 'strict' });
       tx.oncomplete = () => resolve();

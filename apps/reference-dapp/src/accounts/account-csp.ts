@@ -68,10 +68,12 @@ export function accountPagePolicy(nonce: string, env: Env = process.env, options
  * who may frame the page (`'none'` for the sensitive pages, the MCP hosts for `/mcp/approve`, FloFi itself for the workspace; `null`
  * leaves it unrestricted). Frames, images and fonts keep the product's existing freedom; none of them runs script in this origin.
  */
-export function productPagePolicy(nonce: string, options: { readonly frameAncestors: string | null; readonly evaluation?: boolean }, env: Env = process.env): string {
+export function productPagePolicy(nonce: string, options: { readonly frameAncestors: string | null; readonly privacyReads?: boolean; readonly evaluation?: boolean }, env: Env = process.env): string {
+  const privacy = options.privacyReads && env.VERCEL_ENV === 'preview' && env.VERCEL_GIT_COMMIT_REF === 'staging'
+    ? ' https://api.cloak.ag/note-index/v1/ https://api.mainnet-beta.solana.com' : '';
   return [
     ...signerScripts(nonce, env, false, options.evaluation ?? true),
-    `connect-src 'self' ${PRIVY_CONNECT_SOURCES.join(' ')}`,
+    `connect-src 'self' ${PRIVY_CONNECT_SOURCES.join(' ')}${privacy}`,
     "form-action 'self'",
     ...options.frameAncestors ? [`frame-ancestors ${options.frameAncestors}`] : [],
   ].join('; ');

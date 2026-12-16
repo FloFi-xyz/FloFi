@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
-import { useEffect, useId, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useId, useMemo, useState } from 'react';
 import { COINGECKO_API_URL } from '../domain/market-overview';
 import { useProductBootstrap } from '../state/product-bootstrap';
 import { useLocale } from '../i18n/locale';
@@ -131,12 +131,22 @@ function PositionCard({ group, now, language, wallet }: { group: Group; now: num
   </li>;
 }
 
+export function cloakSourceRevision(): string | null {
+  const sha = process.env.FLOFI_CLOAK_REVISION;
+  return sha && /^[a-f0-9]{40}$/.test(sha) ? sha : null;
+}
+// BUILD-PRIVACY-002: next.config.ts inlines FLOFI_CLOAK_REVISION as a literal, empty outside the staging Preview build, so this
+// branch and the Cloak module it imports are compiled out of every other build.
+const PrivateBalancePanel = process.env.FLOFI_CLOAK_REVISION
+  ? lazy(() => import('./private-balance').then(module => ({ default: module.PrivateBalancePanel }))) : null;
+
 /** P01: the longest the balances wait for the first history answer of a visit before they are drawn anyway. */
 const HISTORY_WAIT_MS = 3_000;
 export function PortfolioPage({ overview, wallet, label }: { overview: DashboardOverview; wallet: Wallets; label: string }) {
   const { t: tr, language: locale } = useLocale();
   const language: Language = locale === 'PT' ? 'PT' : 'EN';
   const { evm, solana } = wallet;
+  const revision = cloakSourceRevision();
   const connected = Boolean(evm || solana);
   const assetsId = useId(), positionsId = useId(), needsId = useId(), currentId = useId();
   // The same answer the sidebar's wallet card shows; asked again here when it is older than a minute.
@@ -281,6 +291,11 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
           {/* V2 UX cleanup 001: the coverage is named, not explained (the scan itself is unchanged). */}
           <p className={styles.note}>{tr('Position coverage')}</p>
         </section>
+
+        {/* BUILD-PRIVACY-002: after the existing sections, so a late wallet restore never moves them. */}
+        {PrivateBalancePanel && revision && solana && <Suspense fallback={null}>
+          <PrivateBalancePanel address={solana} revision={revision} language={language}/>
+        </Suspense>}
 
         {wallet.bitcoin && <div className={styles.legacy}>{wallet.bitcoin}</div>}
 

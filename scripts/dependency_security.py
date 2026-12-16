@@ -560,6 +560,38 @@ _MANDATORY_PROHIBITED = ("AGPL-3.0-only", "GPL-3.0-only", "GPL-2.0-only", "SSPL-
 _COPYLEFT = re.compile(r"^(?:A?GPL|LGPL|MPL|EPL|EUPL|CDDL|SSPL|OSL|CC-BY|BUSL|Elastic)", re.I)
 
 
+_CLOAK_GPL = frozenset({
+    "@iden3/bigarray@0.0.2", "@iden3/binfileutils@0.0.12", "circomlibjs@0.1.7", "fastfile@0.0.20",
+    "ffjavascript@0.2.63", "ffjavascript@0.3.0", "ffjavascript@0.3.1", "r1csfile@0.0.48",
+    "snarkjs@0.7.6", "wasmbuilder@0.0.16", "wasmcurves@0.2.2",
+})
+
+# The reviewed SDK archive and the reviewed entry-point patch. Changing either needs a new review, not only a policy edit.
+_CLOAK_SDK_INTEGRITY = "sha512-YUfGb47sQoVKlIzvzuq316Al8LwBazG6iGqIQ0b4jnZO5eTl9Ju+XGLc8QHQkNIyZqjvyHW7YXptdmwZXXVGBA=="
+_CLOAK_PATCH_SHA256 = "90729a605cb7533feb3079387d4f786e171f46f6fb8604755ba47fa34aac4556"
+
+
+def license_scope_errors(licenses):
+    """The owner decision covers one combination, never a new globally allowed license or exception class."""
+    errors = []
+    scope = licenses.get("cloak_section_13")
+    if scope is not None:
+        if (not isinstance(scope, dict) or scope.get("importer") != "apps/reference-dapp"
+                or scope.get("sdk") != "@cloak.dev/sdk@0.2.26" or scope.get("license") != "GPL-3.0"
+                or not isinstance(scope.get("archives"), dict) or set(scope["archives"]) != _CLOAK_GPL
+                or not all(_SRI.fullmatch(str(v)) for v in [scope.get("sdk_integrity"), *scope["archives"].values()])
+                or scope.get("sdk_integrity") != _CLOAK_SDK_INTEGRITY
+                or scope.get("circomlibjs_patch_sha256") != _CLOAK_PATCH_SHA256
+                or scope.get("license_sha256") != "589ed823e9a84c56feb95ac58e7cf384626b9cbf4fda2a907bc36e103de1bad2"):
+            errors.append("Cloak Section 13 must name only reviewed GPLv3 archives, patch and AGPL application")
+    bsd = licenses.get("esprima_bsd")
+    if bsd is not None and (not isinstance(bsd, dict) or bsd.get("identity") != "esprima@1.2.5"
+                            or not _SRI.fullmatch(str(bsd.get("integrity")))
+                            or bsd.get("license_sha256") != "0e74697a68cebdcd61502c30fe80ab7f9e341d995dcd452023654d57133534b1"):
+        errors.append("Esprima BSD evidence must identify the reviewed release and exact license text")
+    return errors
+
+
 def policy_errors(policy):
     """Invariants that keep the policy from weakening itself. Checked by governance_lite and before every run."""
     errors = []
@@ -582,6 +614,7 @@ def policy_errors(policy):
     if (policy.get("vulnerabilities") or {}).get("block_at_or_above") != "low":
         errors.append("Dependency policy must block advisories at or above low severity (the engine and pnpm audit --prod --audit-level low)")
     licenses = policy.get("licenses") or {}
+    errors.extend(license_scope_errors(licenses))
     allowed = licenses.get("allowed")
     if not isinstance(allowed, list) or not allowed or any(not isinstance(i, str) or _COPYLEFT.match(i) for i in allowed):
         errors.append("Dependency policy allowed licenses must be permissive identifiers only")
@@ -1012,13 +1045,20 @@ _LICENSE_TEXTS = {
 }
 
 
-def archive_license(directory):
+def _matches_digest(path, sha256):
+    return path.is_file() and not path.is_symlink() and hashlib.sha256(path.read_bytes()).hexdigest() == sha256
+
+
+def archive_license(directory, *, bsd_sha256=None):
     """The single standard license text shipped in an installed package's top-level LICENSE/LICENCE/COPYING file, or None
     when there is none, several, or an unrecognized one (then a person reads it)."""
     candidates = [path for path in sorted(directory.iterdir()) if path.is_file() and not path.is_symlink()
                   and re.match(r"^(?:LICEN[CS]E|COPYING)(?:[.-][\w.-]+)?$", path.name, re.I)]
     found = set()
     for path in candidates:
+        if bsd_sha256 and path.name == "LICENSE.BSD" and _matches_digest(path, bsd_sha256):
+            found.add("BSD-2-Clause")
+            continue
         text = " ".join(path.read_text(errors="replace")[:65536].split())
         matches = [spdx for spdx, markers in _LICENSE_TEXTS.items() if all(" ".join(m.split()) in text for m in markers)]
         if len(matches) != 1:
@@ -1289,6 +1329,53 @@ def dependent_edges(graph):
             if child:
                 edges.setdefault(child, set()).add(f"<importer:{path}>")
     return edges
+
+
+def cloak_section_13(root, scope, graph, manifests, workspace, edges):
+    """Return the reviewed GPL releases for which every path leads through the pinned application SDK.
+
+    Check all dependents including development, optional, and resolved peer edges. A second consumer,
+    a cycle with no verified root, or an unreviewed archive does not inherit the Section 13 decision.
+    """
+    if not scope:
+        return set()
+    app, sdk = scope["importer"], scope["sdk"]
+    manifest = manifests.get(app, {})
+    direct = graph.direct.get(app, {}).get("@cloak.dev/sdk", {})
+    if (manifest.get("license") != "AGPL-3.0-only" or manifest.get("private") is not True
+            or manifest.get("dependencies", {}).get("@cloak.dev/sdk") != "0.2.26"
+            or direct.get("group") != "dependencies" or direct.get("specifier") != "0.2.26"
+            or dependency_identity("@cloak.dev/sdk", direct.get("version")) != sdk
+            or graph.integrity(sdk) != scope["sdk_integrity"] or edges.get(sdk) != {f"<importer:{app}>"}
+            or not _matches_digest(Path(root) / "third_party/licenses/GPL-3.0.txt", scope["license_sha256"])):
+        return set()
+    # Registry edges exclude workspace links. Do not let an Apache package link the app itself.
+    for path, dependencies in graph.direct.items():
+        for entry in dependencies.values():
+            resolved = str(entry["version"])
+            if resolved.startswith("link:") and os.path.normpath(os.path.join(path, resolved[5:])) == app:
+                return set()
+
+    patch = "patches/circomlibjs@0.1.7.patch"
+    expected = scope["circomlibjs_patch_sha256"]
+    reviewed_names = {split_identity(identity)[0] for identity in _CLOAK_GPL | {sdk}}
+    for selector in set(graph.patched) | set(workspace.get("patchedDependencies") or {}):
+        if selector != "circomlibjs@0.1.7" and any(selector == name or selector.startswith(name + "@") for name in reviewed_names):
+            return set()
+    if (graph.patched.get("circomlibjs@0.1.7") != expected
+            or (workspace.get("patchedDependencies") or {}).get("circomlibjs@0.1.7") != patch
+            or not _matches_digest(Path(root) / patch, expected)
+            or any(split_identity(dep)[0] == "ethers" for dep in _closure(graph, "circomlibjs@0.1.7", {}))):
+        return set()
+    # Grow outwards only after *all* parents have been proven in scope. Importers other than the app
+    # cannot enter the set. In particular a shared transitive parent is never treated as app-only.
+    proven = {sdk}
+    while True:
+        added = {identity for identity, parents in edges.items() if identity not in proven and parents and parents <= proven}
+        if not added:
+            break
+        proven.update(added)
+    return {identity for identity, sri in scope["archives"].items() if identity in proven and graph.integrity(identity) == sri}
 
 
 def _ranges_for(document, name):
@@ -1666,6 +1753,7 @@ def evaluate(root, *, policy, policy_sha256, graph, metadata, audit, signature_v
     used_exceptions = set()
     contained_entries = policy.get("contained_advisories") or []
     previous, edges = production_paths(graph), dependent_edges(graph)
+    cloak_gpl = cloak_section_13(root, licenses.get("cloak_section_13"), graph, manifests, workspace, edges)
     contained, used_containments = [], set()
     walk, closures = {}, {}
 
@@ -1748,14 +1836,22 @@ def evaluate(root, *, policy, policy_sha256, graph, metadata, audit, signature_v
         if isinstance(declared, dict):
             declared = declared.get("type")
         category, license_detail = evaluate_license(declared, licenses) if document else ("missing", "no metadata")
-        if document and category == "prohibited":
+        if document and identity in cloak_gpl and declared == "GPL-3.0":
+            category = "agpl-section-13"
+            signals.append("cloak-agpl-section-13")
+        elif document and category == "prohibited":
             findings.append(_finding("license-prohibited", license_detail))
         elif document and category == "review":
             findings.append(_finding("license-review", license_detail))
         elif document and category == "missing":
             # The registry declares nothing: read the archive's own license file before asking a person.
             directory = installed_directory(root, name, version)
-            shipped = archive_license(directory) if directory is not None else None
+            bsd = licenses.get("esprima_bsd") or {}
+            bsd_digest = None
+            if (identity == bsd.get("identity") and integrity == bsd["integrity"]
+                    and _matches_digest(Path(root) / "third_party/licenses/esprima-1.2.5-LICENSE.BSD", bsd["license_sha256"])):
+                bsd_digest = bsd["license_sha256"]
+            shipped = archive_license(directory, bsd_sha256=bsd_digest) if directory is not None else None
             if shipped and license_category(shipped, licenses) == "allowed":
                 archive_detected = shipped
                 signals.append("license-from-archive")

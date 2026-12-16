@@ -11,6 +11,11 @@ autoInstallPeers: false
 ignoreScripts: true
 # Exact security patches for the existing transitive consumers only.
 overrides:
+  # Cloak's sole circomlibjs consumer needs only buildPoseidon. The paired entry-point patch
+  # drops the Ethereum signing graph (elliptic) and its vulnerable ws dependency entirely.
+  'circomlibjs@0.1.7>ethers': '-'
+  # GHSA-qpx9-hpmf-5gmw on the SDK's snarkjs -> bfj -> jsonpath path.
+  'jsonpath@1.3.0>underscore': 1.13.8
   'postcss@8.5.23>source-map-js': 1.2.2
   'postcss@8.5.28>source-map-js': 1.2.2
   'next@16.4.6>sharp': 0.35.5
@@ -42,6 +47,7 @@ overrides:
   # It builds one error schema with z.object / z.string().optional() / z.nativeEnum, unchanged in zod 4.6.6 (apps/reference-dapp/src/accounts/privy-zod.test.ts parses it).
   '@privy-io/api-base@1.12.0>zod': 4.6.6
 patchedDependencies:
+  'circomlibjs@0.1.7': patches/circomlibjs@0.1.7.patch
   '@streamparser/json@0.0.26': patches/@streamparser__json@0.0.26.patch
   '@xyflow/system@0.0.82': patches/@xyflow__system@0.0.82.patch
 peerDependencyRules:

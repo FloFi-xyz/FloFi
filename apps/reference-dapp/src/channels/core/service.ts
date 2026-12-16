@@ -131,7 +131,7 @@ function approvalActions(language: ChannelLanguage, multiStep: boolean): Channel
   return [{ id: 'act:status', label: a.status }, { id: 'act:add', label: a.add }, ...multiStep ? [{ id: 'act:steps', label: a.steps }] : [],
     { id: 'act:cancel', label: a.cancel }];
 }
-const PORTUGUESE_SECRET = /chaves?\s+privad|frases?\s+(?:semente|secreta|de\s+recupera)|palavras\s+secretas/i;
+const PORTUGUESE_SECRET = /chaves?\s+privad|chaves?\s+de\s+(?:visualiza[çc][ãa]o|gasto)|frases?\s+(?:semente|secreta|de\s+recupera)|palavras\s+secretas/i;
 
 /**
  * BUILD-CHAT-E2E-001: the authorizations the "Strategy ready" reply states, from the approval's own plan. Confirm-each-step: one wallet
