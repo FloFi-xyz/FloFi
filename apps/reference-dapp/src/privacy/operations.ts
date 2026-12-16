@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import * as sdk from '@cloak.dev/sdk';
 import { getAddressEncoder, getProgramDerivedAddress, address as kitAddress } from '@solana/kit';
-import { JUPITER_SOLANA_MAINNET, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
+import { JUPITER_SOLANA_MAINNET } from '@defi-workflow-engine/action-registry';
 import type { CloakAccount } from './account';
 import type { AccountScan } from './recovery';
 import type { OperationKind, OperationRecord } from './journal';
