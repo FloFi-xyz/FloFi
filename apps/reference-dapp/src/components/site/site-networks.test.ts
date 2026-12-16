@@ -36,7 +36,9 @@ describe('Bitcoin on the site', () => {
       const table = docPage(language, 'supported-networks')!.sections.find(section => section.id === 'network-overview')!.blocks.find(block => block.kind === 'table');
       if (table?.kind !== 'table') throw new Error('network overview table missing');
       const row = table.rows.find(([name]) => name![0] === 'Bitcoin')!;
-      expect(String(row[1]![0]), language).toMatch(language === 'EN' ? /^Destination only: .*no Bitcoin swap, transfer or send\.$/ : /^Somente destino: .*sem swap, transferência ou envio em Bitcoin\.$/);
+      // BUILD-BITCOIN-WALLET-003: Bitcoin stays destination-only for routes; native BTC sends between Bitcoin addresses are owner-signed in UniSat.
+      expect(String(row[1]![0]), language).toMatch(language === 'EN' ? /^Destination only: .*signed by the owner in UniSat.*no Bitcoin swap and no BTC-origin route\.$/
+        : /^Somente destino: .*assinado pelo dono na UniSat.*sem swap em Bitcoin e sem rota com origem em BTC\.$/);
     }
   });
 });

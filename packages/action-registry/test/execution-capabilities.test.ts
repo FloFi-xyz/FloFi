@@ -160,3 +160,17 @@ describe('execution capability registry', () => {
       .blockers.map(b => b.code)).toContain('WRONG_WALLET_CHAIN');
   });
 });
+
+describe('BUILD-BITCOIN-WALLET-003 native BTC transfer capability', () => {
+  it('registers only a same-chain native BTC transfer on Bitcoin Mainnet and keeps Bitcoin destination-only for every route', async () => {
+    const { BITCOIN_MAINNET, UNIVERSAL_NETWORKS, UNIVERSAL_SOURCE_NETWORK_KEYS, UNIVERSAL_DIRECTED_PAIRS } = await import('@defi-workflow-engine/workflow-contracts');
+    const rows = executionCapabilityRegistry.filter(row => row.chainId === BITCOIN_MAINNET);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ actionType: 'asset.transfer', adapterId: 'bitcoin.p2wpkh-transfer', environment: 'MAINNET', evidenceMaturity: null,
+      authorizationModes: ['A'] });
+    expect(UNIVERSAL_NETWORKS.bitcoin.source).toBe(false);
+    expect(UNIVERSAL_SOURCE_NETWORK_KEYS).not.toContain('bitcoin');
+    expect(UNIVERSAL_DIRECTED_PAIRS.some(pair => (pair.source as string) === 'bitcoin')).toBe(false);
+    expect(resolveNodeCapability(node('asset.swap.exact-input', BITCOIN_MAINNET), { environment: 'MAINNET' }).profile).toBeNull();
+  });
+});
