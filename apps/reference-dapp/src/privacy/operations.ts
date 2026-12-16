@@ -6,6 +6,7 @@ import type { CloakAccount } from './account';
 import type { AccountScan } from './recovery';
 import type { OperationKind, OperationRecord } from './journal';
 import { privacyMint } from './provider';
+import { privacyWalletMode } from './vault';
 import { cloakSwapQuote } from '../app/cloak-quote-action';
 
 /**
@@ -119,6 +120,7 @@ export async function prepareOperation(account: CloakAccount, scan: AccountScan,
   let plan: Omit<OperationPlan, 'digest'>;
   switch (intent.kind) {
     case 'deposit': {
+      if (privacyWalletMode(account.session) !== 'full') refuse('CLOAK_WALLET_DEPOSIT_UNSUPPORTED');
       if (intent.amount < MINIMUM_DEPOSIT[intent.asset]) refuse('CLOAK_DEPOSIT_BELOW_MINIMUM');
       const balance = await publicBalance(rpc, account.address, intent.asset, signal);
       const networkFee = intent.asset === 'SOL' ? SIGNATURE_LAMPORTS : 2n * SIGNATURE_LAMPORTS + SPL_TABLE_RENT_LAMPORTS;

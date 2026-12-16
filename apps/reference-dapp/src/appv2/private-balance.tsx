@@ -197,6 +197,8 @@ const MESSAGES: Record<string, [string, string]> = {
   CLOAK_INPUT_RESERVED: ['Another operation is still using these private notes.', 'Outra operação ainda está usando estas notas privadas.'],
   CLOAK_SWAP_QUOTE_UNAVAILABLE: ['No swap quote is available right now. Nothing was swapped.', 'Nenhuma cotação de swap disponível agora. Nada foi trocado.'],
   CLOAK_SWAP_QUOTE_INVALID: ['The swap quote was not usable. Nothing was swapped.', 'A cotação do swap não pôde ser usada. Nada foi trocado.'],
+  CLOAK_WALLET_DEPOSIT_UNSUPPORTED: ['FloFi Wallet cannot sign Cloak deposits yet. Deposit from an external wallet; FloFi Wallet can send, withdraw and swap privately.',
+    'A FloFi Wallet ainda não assina depósitos do Cloak. Deposite a partir de uma carteira externa; a FloFi Wallet pode enviar, sacar e trocar de forma privada.'],
   CLOAK_BATCH_LINE_INVALID: ['Each line needs one address and one amount (or set the same amount for everyone).', 'Cada linha precisa de um endereço e um valor (ou defina o mesmo valor para todos).'],
   CLOAK_BATCH_DUPLICATE_RECIPIENT: ['A payee appears twice in this batch.', 'Um destinatário aparece duas vezes neste lote.'],
   CLOAK_BATCH_SIZE_INVALID: ['A batch has between 1 and 50 payees.', 'Um lote tem de 1 a 50 destinatários.'],

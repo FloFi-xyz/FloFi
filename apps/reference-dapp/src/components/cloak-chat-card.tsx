@@ -11,8 +11,8 @@ export function CloakChatCard({ seed, language }: { seed: CloakSeed; language: '
   const pt = language === 'PT', { session } = useJupiter(), address = session?.account.address ?? null;
   const eligible = useCloakEligibility(address), cloak = useCloak();
   if (!eligible) return <p className="copilot-notes">{pt
-    ? 'Conecte uma carteira Solana compatível (que assine mensagens e transações) e entre no FloFi para usar o Cloak. A FloFi Wallet ainda não é compatível.'
-    : 'Connect a compatible Solana wallet (one that signs messages and transactions) and sign in to FloFi to use Cloak. FloFi Wallet is not compatible yet.'}</p>;
+    ? 'Conecte uma carteira Solana compatível (que assine mensagens e transações) e entre no FloFi para usar o Cloak.'
+    : 'Connect a compatible Solana wallet (one that signs messages and transactions) and sign in to FloFi to use Cloak.'}</p>;
   const unlocked = cloak.status === 'ready' || cloak.status === 'refreshing';
   return <div className="conversation-review" aria-label={pt ? 'Operação privada' : 'Private operation'}>
     {seed.kind !== 'balance' && seed.kind !== 'batch' && <p className="copilot-notes">{disclosure(seed.kind, pt)}</p>}

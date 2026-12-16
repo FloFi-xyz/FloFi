@@ -4,7 +4,7 @@ import * as sdk from '@cloak.dev/sdk';
 import { SOLANA_DEVNET_CHAIN, SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
 import { connectSolanaWallet, disconnectSolanaWallet, registerSolanaWallet, SOLANA_WALLET_CHAIN, type SolanaSession } from '../wallet/solana-wallet';
 import { privacyMint, privacyProviders, type PrivacyOperation } from './provider';
-import { bindPrivacyVault, compatiblePrivacySession, type VaultBackend } from './vault';
+import { bindPrivacyVault, compatiblePrivacySession, privacyWalletMode, type VaultBackend } from './vault';
 
 const provider = privacyProviders.cloak;
 const sol = privacyMint('SOL');
@@ -152,7 +152,9 @@ it.each(['expiry', 'change', 'remove', 'replace', 'features', 'versions'])('inva
   if (reason === 'versions') versions.pop();
   await expect(vault.reserve(operation, [])).rejects.toThrow('CLOAK_STATE_UNAVAILABLE');
   expect(compatiblePrivacySession({ ...scope.session, chain: 'solana:devnet' })).toBe(false);
+  // BUILD-PRIVACY-008 P06: FloFi Wallet is message-only (no Cloak deposits); a copied, unregistered wallet object is never trusted.
   expect(compatiblePrivacySession({ ...scope.session, wallet: { ...scope.session.wallet, isFloFiWallet: true } as typeof scope.session.wallet })).toBe(false);
+
 });
 
 it('pins the first SDK owner to the account and wallet across unlocks', async () => {
@@ -177,4 +179,12 @@ it('keeps indexed, reserved and pending notes separate and rejects incomplete sc
     await expect(totalRecovered({ ...scan, ...bad }, reserved)).rejects.toThrow('CLOAK_BALANCE_UNAVAILABLE');
   trees[sol]!.mismatch = true;
   await expect(totalRecovered({ ...scan, notes: [] }, reserved)).rejects.toThrow('CLOAK_BALANCE_UNAVAILABLE');
+});
+
+it('runs FloFi Wallet in message-only mode and every other compatible wallet in full mode', async () => {
+  const { scope } = await fixture();
+  const registered = scope.session.wallet as { isFloFiWallet?: boolean };
+  expect(privacyWalletMode(scope.session)).toBe('full');
+  registered.isFloFiWallet = true;
+  try { expect(privacyWalletMode(scope.session)).toBe('messages'); } finally { delete registered.isFloFiWallet; }
 });
