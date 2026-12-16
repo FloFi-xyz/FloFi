@@ -2,6 +2,10 @@
   "version": 1,
   "basis": "Explicit maintained source inventory. Suite references are representative. Runtime support remains in action-registry execution-capabilities.",
   "suites": {
+    "app.privacy.foundation": {
+      "path": "apps/reference-dapp/src/privacy/foundation.test.ts",
+      "stage": "unit"
+    },
     "action-registry.asset-registry": {
       "path": "packages/action-registry/test/asset-registry.test.ts",
       "stage": "unit"
@@ -3521,6 +3525,27 @@
     "app.server.swap-deadline"
   ],
   "modules": [
+    {
+      "id": "privacy--cloak",
+      "primary": "flofi-data-privacy",
+      "dependencies": [
+        "flofi-protocol-integrations",
+        "flofi-security",
+        "flofi-wallet-execution",
+        "flofi-workflow"
+      ],
+      "sharedFinancialCore": false,
+      "sources": [
+        "apps/reference-dapp/src/privacy/provider.ts",
+        "apps/reference-dapp/src/privacy/vault.ts"
+      ],
+      "suites": [
+        "app.privacy.foundation"
+      ],
+      "gaps": [
+        "No signing, live scans, cross-device recovery or financial execution certification."
+      ]
+    },
     {
       "id": "acceptance-utilities",
       "primary": "flofi-protocol-integrations",

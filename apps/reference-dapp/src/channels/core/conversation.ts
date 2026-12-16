@@ -27,7 +27,7 @@ import { MAX_WORKFLOW_STEPS } from '../../engine/strategy-spec';
 import { buildCopilotFacts } from '../../domain/copilot-answers';
 import { COPILOT_AUTHORING_COMMANDS, copilotRejection } from '../../domain/copilot-authoring';
 import { turnMetrics, type TurnMetrics } from '../../domain/intelligence/turn-metrics';
-import { closeSegment, emptyConversation, failureText, finishAgentTurn, finishTurn, phraseAgentOutcome, recordProposal, startTurn, type AgentTurnResult, type CopilotConversation, type CopilotEnvironment,
+import { privacyUnavailable, requestsPrivacy, closeSegment, emptyConversation, failureText, finishAgentTurn, finishTurn, phraseAgentOutcome, recordProposal, startTurn, type AgentTurnResult, type CopilotConversation, type CopilotEnvironment,
   type CopilotLearning, type CopilotReply, type CopilotRequestV2, type CopilotResultV2, type MemoryAction } from '../../domain/copilot-conversation';
 import { parseLexicon, type LexiconEntry } from '../../domain/copilot-lexicon';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult } from '../../domain/copilot-agent';
@@ -311,6 +311,10 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     : decision('IGNORE', 'IGNORED_OPTED_OUT', []);
   // BTC-NATIVE-001 (security review): an open Buy Bitcoin question lives for exactly one turn; any other turn (CANCEL, a new request…) drops it.
   const greeted = { ...state, greeted: true, choices: [], buyBitcoin: null };
+  if (!local && requestsPrivacy(raw)) {
+    const language = PORTUGUESE.test(raw) || /\bprivad[oa]s?\b/i.test(raw) ? 'PT' : state.language;
+    return decision('REPLY', 'PRIVACY_UNAVAILABLE', greet([text(privacyUnavailable(language))]), { ...greeted, language, copilot: null });
+  }
   const keptChoices = state.choices.filter(choice => !choice.id.startsWith('btc-'));
   if (local) {
     const [kind] = local;

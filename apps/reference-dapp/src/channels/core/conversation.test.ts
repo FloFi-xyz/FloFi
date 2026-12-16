@@ -36,6 +36,22 @@ function chat(options: { script?: Script; interpreter?: boolean; state?: Channel
 const input = (command: Command | null) => (command as unknown as { input?: Record<string, string> })?.input;
 
 describe('BUILD-CHANNELS-001 channel conversation', () => {
+  it.each(['Send 100 USDC privately', 'Envie 50 USDC de forma privada', 'Swap SOL using Cloak'])('refuses %s before public authoring', async raw => {
+    const c = chat();
+    const result = await c.say(raw);
+    expect(result).toMatchObject({ action: 'REPLY', command: null, outcome: 'PRIVACY_UNAVAILABLE' });
+    expect(JSON.stringify(result)).not.toContain(raw);
+    expect(c.requests).toEqual([]);
+  });
+
+  it('keeps existing approvals reachable for cancellation after a privacy refusal', async () => {
+    const c = chat({ state: { ...freshState('EN'), approvalId: 'live', lastApprovalId: 'live', requests: 2 } });
+    expect((await c.say('Retire meu saldo privado')).state).toMatchObject({
+      language: 'PT', approvalId: 'live', lastApprovalId: 'live', requests: 2,
+    });
+    expect((await c.say('cancel')).action).toBe('CANCEL');
+  });
+
   it('persists an outputAsset question without options and resolves a bare reply after JSON rehydration', async () => {
     const c = chat({ script: [intent.action(act.bridge({ sourceNetwork: 'SOLANA', destinationNetwork: 'ROBINHOOD', asset: 'USDT', amount: '1' }), 'PT')] });
     expect(await c.say('quero bridge de 1 USDT da Solana para Robinhood Chain')).toMatchObject({ action: 'REPLY', outcome: 'COPILOT_CLARIFICATION' });

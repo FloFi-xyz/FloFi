@@ -143,6 +143,16 @@ describe('stale context and safety', () => {
     expect(reply.text).toContain('changed after Flofi asked');
     expect(session.pending).toBeNull();
   });
+  it.each(['Deposit SOL into my private balance', 'Send 100 USDC privately', 'Show my private balance',
+    'Withdraw my private USDC', 'Swap SOL using Cloak', 'Coloque 200 USDC no meu saldo privado',
+    'Quanto tenho de saldo privado?', 'Envie 50 USDC de forma privada', 'Retire meu saldo privado',
+    'my viewing key is confidential', 'chave de visualização'])('keeps %s out of public authoring', text => {
+    const session = new CopilotSession();
+    expect(session.say(text)?.kind).toBe('UNSUPPORTED');
+    expect(session.turns.at(-1)?.request).toBeNull();
+    expect(session.pending).toBeNull();
+    expect(session.state.transcript).toEqual([]);
+  });
   it('never sends a private key or seed phrase anywhere', () => {
     const session = new CopilotSession();
     const reply = session.say('My private key is 0x' + 'ab'.repeat(32))!;

@@ -514,7 +514,15 @@ export function contextChange(a: ContextSnapshot, b: ContextSnapshot): 'WORKFLOW
 }
 
 // A private key, seed phrase or other 64-hex secret is refused locally: it is never sent to the model and never stored.
-const SECRET_WORDS = /\b(?:private[\s_-]*keys?|secret[\s_-]*keys?|seed[\s_-]*phrases?|recovery[\s_-]*phrases?|mnemonics?|chaves?[\s_-]*privadas?|frases?[\s_-]*(?:semente|secretas?|de\s+recupera[cç][aã]o)|palavras[\s_-]*secretas)\b/i;
+// No privacy provider is admitted. Intercept explicit privacy constraints before public authoring.
+export function requestsPrivacy(text: string): boolean {
+  return /\b(?:cloak|shield(?:ed|ing)?|unshield(?:ed|ing)?|privately|private|privad[oa]s?|privadamente|sigilos[oa]s?|com\s+privacidade|privacy\s+(?:swap|transfer|deposit|withdrawal|balance))\b/i.test(text.normalize('NFKC'));
+}
+export const privacyUnavailable = (language: 'EN' | 'PT') => language === 'PT'
+  ? 'As operações privadas estão indisponíveis. Nenhuma operação pública foi criada para este pedido.'
+  : 'Private operations are unavailable. No public action was created for this request.';
+
+const SECRET_WORDS = /\b(?:(?:viewing|spending)[\s_-]*keys?|chaves?\s+de\s+(?:visualiza[çc][ãa]o|gasto)|private[\s_-]*keys?|secret[\s_-]*keys?|seed[\s_-]*phrases?|recovery[\s_-]*phrases?|mnemonics?|chaves?[\s_-]*privadas?|frases?[\s_-]*(?:semente|secretas?|de\s+recupera[cç][aã]o)|palavras[\s_-]*secretas)\b/i;
 const HEX_SECRET = /(?<![0-9a-fA-F])(?:0x)?[0-9a-fA-F]{64}(?![0-9a-fA-F])/;
 const MNEMONIC = /^\s*(?:[a-z]{3,8}\s+){11,23}[a-z]{3,8}\s*$/;
 export const looksSecret = (text: string): boolean => SECRET_WORDS.test(text) || HEX_SECRET.test(text) || MNEMONIC.test(text);
@@ -1741,6 +1749,8 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
   // No model runs for a secret, so its language comes from the conversation or from the Portuguese wording that matched.
   if (looksSecret(text)) return { kind: 'LOCAL', reply: reply('UNSUPPORTED', /chaves?\s+privad|frases?\s+(?:semente|secreta|de\s+recupera)|palavras\s+secretas/i.test(text)
     ? copilotCopy('PT').secret : m.secret), next: state };
+  if (requestsPrivacy(text)) return { kind: 'LOCAL', reply: reply('UNSUPPORTED', privacyUnavailable(messageLanguage(text) ?? language)),
+    next: { ...closeSegment(state), offer: null, recipientOffer: null, batchHold: null } };
   // BUILD-CHAT-LEARNING-001: FloFi's memory offer, then statements about the user's own vocabulary — deterministic, local, never sent to the model.
   if (env.learning) {
     // BUILD-CHAT-LEARNING-002: FloFi no longer offers to remember; only its confirmation before erasing everything is still answered.
