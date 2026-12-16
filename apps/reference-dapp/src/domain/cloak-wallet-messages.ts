@@ -24,3 +24,11 @@ export function isCloakRelayAuthMessage(message: string, nowSeconds: number): bo
 export function isCloakWalletMessage(message: string, nowSeconds = Math.floor(Date.now() / 1000)): boolean {
   return message === CLOAK_ACCOUNT_MESSAGE_TEXT || isCloakRelayAuthMessage(message, nowSeconds);
 }
+
+// A cold SDK can register the viewing key on any spend. Only Privy's local prompt receives the complete challenge.
+export const VIEWING_REGISTRATION_GATE = 'CLOAK_VIEWING_KEY_REGISTER';
+export function registrationChallenge(message: string, address: string) {
+  const fields = message.split('\n');
+  return fields.length === 4 && fields[0] === VIEWING_REGISTRATION_GATE && fields[1] === address
+    && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(fields[2]!) && /^[a-f0-9]{64}$/.test(fields[3]!);
+}

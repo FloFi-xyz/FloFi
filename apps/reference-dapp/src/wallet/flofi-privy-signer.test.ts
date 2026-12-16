@@ -191,3 +191,21 @@ describe('EIP-7702 authorization (owner requirement: FloFi Wallet + Circle, the 
     expect(await code(requestThroughPrivy(request))).toBe('FLOFI_WALLET_REJECTED');
   });
 });
+
+it('keeps the Cloak viewing challenge out of the server gate and rejects malformed or cross-wallet variants', async () => {
+  const message = ['CLOAK_VIEWING_KEY_REGISTER',solana.address,'12345678-1234-4234-8234-123456789012','a'.repeat(64)].join('\n');
+  const sign = (value: string) => requestThroughPrivy({ op: 'solana_sign_message', address: solana.address, message: value });
+  try {
+    vi.stubEnv('FLOFI_CLOAK_REVISION','');
+    await expect(sign(message)).rejects.toThrow('FLOFI_WALLET_MESSAGE_UNSUPPORTED');
+    vi.stubEnv('FLOFI_CLOAK_REVISION','a'.repeat(40));
+    for (const bad of [message.replace(solana.address,'other'), message + '\nextra', message.slice(0,-1), 'CLOAK_VIEWING_KEY_REGISTER'])
+      await expect(sign(bad)).rejects.toThrow('FLOFI_WALLET_MESSAGE_UNSUPPORTED');
+    expect(messageGate).not.toHaveBeenCalled();
+    messageGate.mockResolvedValueOnce({ ok: true, value: null });
+    privy.signSolanaMessage.mockResolvedValueOnce(new Uint8Array(64).fill(1));
+    await sign(message);
+    expect(messageGate).toHaveBeenCalledWith('solana',solana.address,'CLOAK_VIEWING_KEY_REGISTER');
+    expect(privy.signSolanaMessage).toHaveBeenCalledWith(solana.address,new TextEncoder().encode(message));
+  } finally { vi.unstubAllEnvs(); }
+});

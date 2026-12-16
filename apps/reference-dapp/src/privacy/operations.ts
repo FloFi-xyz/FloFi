@@ -200,12 +200,16 @@ type WalletFeatures = {
  * Cloak's own bridge to the connected Wallet Standard wallet: the wire bytes go to `solana:signTransaction` and a relay
  * preimage to `solana:signMessage`. FloFi's ordinary signing helpers are untouched. Each prompt first re-checks the session.
  */
-function walletSigner(account: CloakAccount) {
+function walletSigner(account: CloakAccount, expiresAt: number) {
+  const checkPrompt = () => {
+    account.check();
+    if (Date.now() > expiresAt) refuse('CLOAK_REVIEW_EXPIRED');
+  };
   const { session } = account, features = session.wallet.features as unknown as WalletFeatures;
   async function signMessage(message: Uint8Array): Promise<Uint8Array> {
-    account.check();
+    checkPrompt();
     const [result] = await features['solana:signMessage'].signMessage({ account: session.account, message });
-    account.check();
+    checkPrompt();
     const signature = result?.signature;
     if (!(signature instanceof Uint8Array) || signature.byteLength !== 64) return refuse('CLOAK_WALLET_RESPONSE_INVALID');
     if (result!.signedMessage instanceof Uint8Array &&
@@ -215,9 +219,9 @@ function walletSigner(account: CloakAccount) {
   const signer = sdk.signerFromTransactionBytes({
     address: sdk.toAddress(account.address),
     async signTransaction(transaction) {
-      account.check();
+      checkPrompt();
       const [result] = await features['solana:signTransaction'].signTransaction({ account: session.account, transaction, chain: session.chain });
-      account.check();
+      checkPrompt();
       if (!result || !(result.signedTransaction instanceof Uint8Array)) return refuse('CLOAK_WALLET_RESPONSE_INVALID');
       return result.signedTransaction;
     },
@@ -248,7 +252,7 @@ export async function executeOperation(account: CloakAccount, plan: OperationPla
     refuse('CLOAK_SIMILAR_OPERATION_OPEN');
   const { owner, nk } = account.keys();
   const connection = sdk.createCloakRpc(JUPITER_SOLANA_MAINNET.rpc);
-  const { signer, signMessage } = walletSigner(account);
+  const { signer, signMessage } = walletSigner(account, plan.expiresAt);
   const common = { connection, programId: sdk.CLOAK_PROGRAM_ID, relayUrl: sdk.CLOAK_PRODUCTION_RELAY_URL, walletPublicKey: sdk.toAddress(account.address), signMessage,
     chainNoteViewingKeyNk: nk, ownerUtxoKeypair: owner, onProgress: () => progress('proving') };
 
@@ -293,9 +297,8 @@ export async function executeOperation(account: CloakAccount, plan: OperationPla
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : '';
     // Refused before anything was sent (rejected prompt, preflight, validation): safe to release. Anything else may have moved funds.
-    const before = /reject|denied|cancel|declin|User rejected|already spent|UtxoAlreadySpent|InvalidCloakAddress|DepositTooSmall|insufficient/i.test(message) ||
-      cause instanceof CloakOperationError;
-    const swapRefunded = plan.kind === 'swap' && /refund/i.test(message);
+    const before = /^(?:User rejected|User denied|FLOFI_WALLET_REJECTED|InvalidCloakAddress|DepositTooSmall)\b/i.test(message);
+    const swapRefunded = plan.kind === 'swap' && /^Swap refunded:/i.test(message);
     return account.journal.transition(record.id, swapRefunded ? 'REFUNDED' : before ? 'FAILED' : 'UNCERTAIN',
       { code: cause instanceof CloakOperationError ? cause.message : swapRefunded ? 'CLOAK_SWAP_REFUNDED' : before ? 'CLOAK_OPERATION_REFUSED' : 'CLOAK_OUTCOME_UNKNOWN' });
   }
@@ -308,7 +311,7 @@ export async function executeOperation(account: CloakAccount, plan: OperationPla
 /**
  * Finalized reconciliation, from public chain state only: the transaction's finalized status, else whether the inputs'
  * nullifiers exist on chain (spends) or the expected note appears in the index (deposits). Without either, an
- * operation stays UNCERTAIN until the relay's approval window and the blockhash have expired, then it is FAILED.
+ * operation stays UNCERTAIN without matching settlement evidence.
  */
 export async function reconcileOperation(account: CloakAccount, record: OperationRecord, scan?: AccountScan): Promise<OperationRecord> {
   account.check();
@@ -317,26 +320,20 @@ export async function reconcileOperation(account: CloakAccount, record: Operatio
   if (record.signature) {
     for (let attempt = 0; attempt < 30; attempt++) {
       const { value: [status] } = await rpc.getSignatureStatuses([record.signature as never], { searchTransactionHistory: true }).send({ abortSignal: signal });
-      if (status?.err) return account.journal.transition(record.id, 'FAILED', { code: 'CLOAK_TRANSACTION_FAILED' });
+      if (status?.confirmationStatus === 'finalized' && status.err) return account.journal.transition(record.id, 'FAILED', { code: 'CLOAK_TRANSACTION_FAILED' });
       if (status?.confirmationStatus === 'finalized') return account.journal.transition(record.id, 'FINALIZED');
       await new Promise(resolve => setTimeout(resolve, 2_000));
       account.check();
     }
     return record.state === 'UNCERTAIN' ? record : account.journal.transition(record.id, 'UNCERTAIN', { code: 'CLOAK_FINALITY_PENDING' });
   }
+  // A concurrent device may still be waiting for its wallet. Never overwrite its in-flight authorization.
+  if (record.state === 'AUTHORIZED' && !(record.expectedCommitment && scan?.unspent.has(record.expectedCommitment))) return record;
   // Without a signature, compare with a fresh index scan: no per-user lookup ever reaches the public RPC.
   if (!scan) return record.state === 'UNCERTAIN' ? record : account.journal.transition(record.id, 'UNCERTAIN', { code: 'CLOAK_OUTCOME_UNKNOWN' });
-  const age = Date.now() - record.updatedAt;
-  if (record.kind === 'deposit') {
-    if (record.expectedCommitment && scan.unspent.has(record.expectedCommitment)) return account.journal.transition(record.id, 'FINALIZED');
-    // The index can lag. A deposit is declared not landed only well after its blockhash expired.
-    if (age > 60 * 60 * 1000) return account.journal.transition(record.id, 'FAILED', { code: 'CLOAK_NOT_SETTLED' });
-  } else if (record.inputs.length) {
-    // An input the index no longer lists as unspent was consumed on chain.
-    if (record.inputs.some(input => !scan.unspent.has(input))) return account.journal.transition(record.id, 'FINALIZED');
-    // Every input still unspent after the relay's 300 s approval window: that request can no longer be accepted.
-    if (age > 10 * 60 * 1000) return account.journal.transition(record.id, 'FAILED', { code: 'CLOAK_NOT_SETTLED' });
-  }
+  // An absent input could have been consumed by a different spend. Index lag and elapsed time prove neither failure nor settlement.
+  if (record.kind === 'deposit' && record.expectedCommitment && scan.unspent.has(record.expectedCommitment))
+    return account.journal.transition(record.id, 'FINALIZED');
   return record.state === 'UNCERTAIN' ? record : account.journal.transition(record.id, 'UNCERTAIN', { code: 'CLOAK_OUTCOME_UNKNOWN' });
 }
 
@@ -387,6 +384,10 @@ export async function prepareBatch(account: CloakAccount, scan: AccountScan, ass
  * reconciled before anything else spends, and the rest stay "not started" for the person to run again. Never retried blindly.
  */
 export async function executeBatch(account: CloakAccount, batch: BatchPlan, progress: (index: number, record: OperationRecord | null) => void = () => {}) {
+  account.check();
+  if (Date.now() > batch.expiresAt) refuse('CLOAK_REVIEW_EXPIRED');
+  await account.journal.saveBatch({ batchId: batch.batchId, asset: batch.asset, expiresAt: batch.expiresAt,
+    items: batch.plans.map(plan => ({ id: plan.id, recipient: plan.recipient!, amount: plan.amount.toString() })) });
   const outcomes: (OperationRecord | null)[] = batch.plans.map(() => null);
   for (const [index, plan] of batch.plans.entries()) {
     const record = await executeOperation(account, plan, () => progress(index, null), batch.batchId);

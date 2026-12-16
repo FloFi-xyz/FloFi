@@ -154,7 +154,7 @@ describe('BUILD-DB-COMPAT-001 schema decision rule', () => {
       // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): automation notifications linked once per FloFi account (certificate-0044.pg.test.ts).
       { version: 44, name: 'account_notification_links', sha256: '8fdb3cb9e644b4de69ea05ded3562529f84118ffcc5877caeca254096c3544c9' },
       // BUILD-PRIVACY-008 (P03/P07): an account's Cloak operation journal, sealed in the browser (certificate-0045.pg.test.ts).
-      { version: 45, name: 'privacy_journal', sha256: 'ccec822711026537cfd021720c9b7c75577e8e45467c9e5f42d7333456e015f6' }]);
+      { version: 45, name: 'privacy_journal', sha256: 'af881d90a1b57c34c9087eddb9fe220916323b1d8fc9e5f0b79899e871f7821a' }]);
   });
   it('classifies each FinOps-era certificate prefix and keeps the legacy refusal messages', async () => {
     const shipped = SHIPPED_MIGRATIONS.slice(0, 28);

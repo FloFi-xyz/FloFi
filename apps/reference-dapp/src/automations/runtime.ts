@@ -62,7 +62,8 @@ export function channelNotifier(env: Env, host: AutomationHost, now: () => Date,
  * What the work handlers and the sweep use: the store, the shared handoff store (approval sync), the price source, the notifier and
  * the origin of notification links. No engine runtime (nothing here runs a flow) and no key material (nothing here mints approvals).
  */
-export type AutomationWorkRuntime = { readonly origin: string; readonly host: AutomationHost; readonly store: AutomationStore; readonly handoffs: HandoffStore;
+import { cloakHandoffOrigin } from '../server/deployment.ts';
+export type AutomationWorkRuntime = { readonly privateSchedules?: boolean; readonly origin: string; readonly host: AutomationHost; readonly store: AutomationStore; readonly handoffs: HandoffStore;
   readonly authorizeBeta?: (owner: Owner) => Promise<string | null>;
   readonly price: PriceSource; readonly notifier: ChannelNotifier | null; readonly log: AutomationLogger; readonly now: () => Date;
   /** CG-008: CoinGecko observations of Solana tokens by exact mint, or null where this process has no CoinGecko configuration. */
@@ -71,7 +72,7 @@ export type AutomationWorkRuntime = { readonly origin: string; readonly host: Au
 export type AutomationRuntime = AutomationWorkRuntime & { readonly config: AutomationConfig; readonly allow: WindowLimit; readonly engine: EngineRuntime };
 export function automationWorkRuntime(env: Env, settings: Pick<AutomationConfig, 'origin' | 'price'>, host: AutomationHost, log: AutomationLogger, now: () => Date,
   seams: AutomationSeams = {}): AutomationWorkRuntime {
-  return { origin: settings.origin, host, store: createPgAutomationStore(host.db, host.tenantId), handoffs: createPgHandoffStore(host.db, host.tenantId),
+  return { privateSchedules: cloakHandoffOrigin(env) === settings.origin, origin: settings.origin, host, store: createPgAutomationStore(host.db, host.tenantId), handoffs: createPgHandoffStore(host.db, host.tenantId),
     authorizeBeta: async owner => {
       const mode = betaAccessMode(env);
       if (mode === 'open') return null;

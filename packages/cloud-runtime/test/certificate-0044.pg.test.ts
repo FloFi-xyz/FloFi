@@ -85,7 +85,7 @@ describe('BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): certificate for 0044 a
       { owner_account: EVM_X, conversation_id: chat(3) }]);
     expect(await ruleCount()).toBe(rules);
 
-    expect(await assertSchemaCompatible(db, V28)).toMatchObject({ version: 44, application: 28, forward: CERTIFICATE.migrations.map(m => ({ version: m.version })) });
+    expect(await assertSchemaCompatible(db, V28)).toMatchObject({ version: 44, application: 28, forward: CERTIFICATE.migrations.slice(0,16).map(m => ({ version: m.version })) });
     await expect(assertSchemaCompatible(db, V28, [PREVIOUS])).rejects.toThrow('MIGRATION_HISTORY_MISMATCH');
     await expect(assertSchemaCompatible(db, V28, [])).rejects.toThrow('MIGRATION_HISTORY_MISMATCH');
     // Rerun: nothing.

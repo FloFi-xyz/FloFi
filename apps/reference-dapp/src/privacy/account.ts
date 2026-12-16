@@ -4,7 +4,7 @@ import { base64ToBytes, bytesToBase64, signSolanaMessage, subscribeSolanaSession
 import { privacyProviders } from './provider';
 import { bindPrivacyVault, compatiblePrivacySession, openPrivateVault } from './vault';
 import { bindJournal, openJournalStore, type Journal, type JournalCrypto } from './journal';
-import { syncedJournalStore, uploadDeviceJournal, type JournalMode } from './journal-sync';
+import { journalRemote, syncedJournalStore, uploadDeviceJournal, type JournalMode } from './journal-sync';
 import { currentPrivacyScope } from './session';
 
 const provider = privacyProviders.cloak;
@@ -74,6 +74,7 @@ export type CloakAccount = {
   /** This account's own `cloak_` receive address: its UTXO public key and X25519 delivery key. */
   readonly receiveAddress: string;
   readonly journal: Journal;
+  readonly sealing: JournalCrypto;
   /** `account`: the sealed journal is on the FloFi account (every device of this wallet sees it). `device`: this browser only. */
   readonly journalMode: JournalMode;
   readonly vault: ReturnType<typeof bindPrivacyVault>;
@@ -124,14 +125,17 @@ export async function unlockCloakAccount(session: SolanaSession, accountId: stri
       { ...cache, ownerPublicKey: owner.publicKey }, checkpoints);
     await vault.checkContinuity();
     const sealing = journalCrypto(cache, [provider.chain, provider.program, location.origin, accountId, address, owner.publicKey.toString()]);
-    const synced = await syncedJournalStore(records);
-    if (synced.mode === 'account') await uploadDeviceJournal(records, (await sealing.name('journal')) + ':');
+    const remote = journalRemote(accountId);
+    const synced = await syncedJournalStore(records, remote);
+    if (synced.mode === 'account') {
+      for (const namespace of ['journal','workflows']) await uploadDeviceJournal(records, (await sealing.name(namespace)) + ':', remote);
+    }
     const journal = bindJournal(synced.store, sealing);
     await journal.prune();
     const receiveAddress = sdk.encodeCloakAddress({ version: 2, utxoPubkey: owner.publicKey, viewingPubkey: sdk.deriveViewingKeyFromNk(nk).publicKey });
     const touch = () => { clearTimeout(idle); idle = setTimeout(() => controller.abort(), UNLOCK_IDLE_MS); };
     touch();
-    return Object.freeze({ address, accountId, session, receiveAddress, journal, journalMode: synced.mode, vault, expired, check, touch,
+    return Object.freeze({ address, accountId, session, receiveAddress, journal, sealing, journalMode: synced.mode, vault, expired, check, touch,
       keys() { check(); if (!keys) return locked(); touch(); return keys; },
       lock: () => controller.abort() });
   } catch (cause) {

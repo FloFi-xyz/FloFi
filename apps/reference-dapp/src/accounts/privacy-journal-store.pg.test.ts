@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CERTIFIED_FORWARD_MIGRATIONS, forwardMigrationSqlUrl, loadMigrations, migrate } from '@defi-workflow-engine/cloud-runtime';
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
+import { privateCommand, sweepPrivateSchedules } from '../automations/private-schedules';
 import { createPrivacyJournalStore } from './privacy-journal-store';
 
 const ACCOUNT = 'acct_' + 'a'.repeat(32), OTHER = 'acct_' + 'b'.repeat(32);
@@ -28,6 +29,30 @@ async function database(version: 44 | 45) {
 }
 
 describe('BUILD-PRIVACY-008 privacy journal store (PostgreSQL)', { timeout: 120_000 }, () => {
+  it('prepares once across sweeps, isolates accounts, expires and revokes pending reviews', async () => {
+    await database(45);
+    const db = t!.db, now = new Date('2026-03-01T10:00:00Z'), id = 'pvs_' + 'a'.repeat(26);
+    const run = (cmd: Parameters<typeof privateCommand>[3], at = now, account = ACCOUNT) => privateCommand(db, 'default', account, cmd, at);
+    const tick = (at: Date) => sweepPrivateSchedules({ host: { db, tenantId: 'default' }, notifier: null } as Parameters<typeof sweepPrivateSchedules>[0], at, 10);
+    await run({ op: 'create', id, sealed: SEALED, cadence: { frequency: 'MONTHLY', timezone: 'UTC', local_time: '11:00', monthday: 1, weekday: null } });
+    const first = new Date('2026-03-01T11:00:00Z'), authorize = { op: 'authorize', id, due: first.toISOString() } as const;
+    await Promise.all([tick(first), tick(first)]);
+    expect(await run({ op: 'list' }, first)).toMatchObject([{ occurrence: 'PENDING', next_due_at: new Date('2026-04-01T11:00:00Z') }]);
+    expect(await run(authorize, first, OTHER)).toBe(false);
+    expect((await Promise.all([run(authorize, first), run(authorize, first)])).sort()).toEqual([false,true]);
+    const second = new Date('2026-04-01T11:00:00Z');
+    await tick(second);
+    expect(await run({ ...authorize, due: second.toISOString() }, new Date(second.getTime()+21600000))).toBe(false);
+    await run({ op: 'pause', id }, second);
+    expect(await run({ ...authorize, due: second.toISOString() }, second)).toBe(false);
+    await run({ op: 'resume', id }, second);
+    await run({ op: 'cancel', id }, second);
+    expect(await run({ op: 'resume', id }, second)).toBe(false);
+    expect(await run({ op: 'list' },second)).toMatchObject([{ history: [{ state: 'DISMISSED' }, { state: 'AUTHORIZED' }] }]);
+    expect(await run({ op: 'delete', id },second)).toBe(true);
+    expect(await run({ op: 'list' },second)).toEqual([]);
+  });
+
   it('reports unavailable on schema 44', async () => {
     expect(await (await database(44)).available()).toBe(false);
   });
@@ -38,7 +63,12 @@ describe('BUILD-PRIVACY-008 privacy journal store (PostgreSQL)', { timeout: 120_
     expect(await store.add(ACCOUNT, key('claim'), SEALED)).toBe(true);
     expect(await store.add(ACCOUNT, key('claim'), SEALED)).toBe(false);
     expect(await store.add(OTHER, key('claim'), SEALED)).toBe(true);
+    await expect(store.reserve(ACCOUNT, [[key('op'),SEALED],[key('claim'),SEALED]])).rejects.toThrow('CLOAK_JOURNAL_EXISTS');
+    expect(await store.get(ACCOUNT,key('op'))).toBeNull();
     await store.put(ACCOUNT, key('op'), SEALED);
+    const changed = 'AAAA'.repeat(20);
+    expect(await store.replace(ACCOUNT,key('op'),SEALED,changed)).toBe(true);
+    expect(await store.replace(ACCOUNT,key('op'),SEALED,SEALED)).toBe(false);
     await store.put(ACCOUNT, key('op'), 'WFla'.repeat(20));
     expect(await store.get(ACCOUNT, key('op'))).toBe('WFla'.repeat(20));
     expect(await store.get(OTHER, key('op'))).toBeNull();

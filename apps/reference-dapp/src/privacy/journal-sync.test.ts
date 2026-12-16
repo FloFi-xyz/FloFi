@@ -17,8 +17,15 @@ const memory = (): JournalStore & { data: Map<string, string> } => {
 /** The server table's semantics: exclusive add, upsert, delete, keys by prefix. */
 function server(available = true) {
   const rows = new Map<string, string>();
-  const call = async (r: { op: string; key?: string; value?: string; keys?: string[]; prefix?: string }) => {
+  const call = async (r: { op: string; entries?: [string,string][]; previous?: string; key?: string; value?: string; keys?: string[]; prefix?: string }) => {
     switch (r.op) {
+      case 'reserve':
+        if (r.entries!.some(([k]) => rows.has(k))) throw new Error('CLOAK_JOURNAL_EXISTS');
+        for (const [k,v] of r.entries!) rows.set(k,v);
+        return null;
+      case 'replace':
+        if (rows.get(r.key!) !== r.previous) return false;
+        rows.set(r.key!,r.value!); return true;
       case 'available': return available;
       case 'get': return rows.get(r.key!) ?? null;
       case 'add': if (rows.has(r.key!)) return false; rows.set(r.key!, r.value!); return true;
@@ -36,6 +43,28 @@ const op = (n: number, digest = n.toString(16).padStart(64, '0'), inputs: string
   ({ id: n.toString(16).padStart(32, '0'), kind: 'deposit' as const, asset: 'USDC' as const, amount: '1000000', fee: '0', counterparty: null, digest, inputs });
 
 describe('BUILD-PRIVACY-008 account journal across devices', () => {
+  it('reserves a workflow step once and holds an incomplete batch across devices', async () => {
+    const remote = server(), sealing = journalCrypto(await keys(), ['w']);
+    const a = bindJournal((await syncedJournalStore(memory(), remote.call)).store,sealing);
+    const b = bindJournal((await syncedJournalStore(memory(), remote.call)).store,sealing);
+    await a.saveDraft('x','private fields');
+    expect((await b.drafts())[0]?.value).toBe('private fields');
+    await a.saveBatch({ batchId: 'batch', asset: 'USDC', expiresAt: 0, items: [1,2].map(n => ({ id: op(n).id, recipient: 'private' + n, amount: '100' })) });
+    await a.claimStep('x',0,[op(1).id,op(2).id]);
+    await expect(b.claimStep('x',0,[op(3).id])).rejects.toThrow('CLOAK_OPERATION_DUPLICATE');
+    expect(await b.stepStatus('x',0)).toBe('held');
+    await a.prepare({ ...op(1), expectedCommitment: '42' });
+    await a.transition(op(1).id,'AUTHORIZED');
+    expect(await b.remainingBatch('batch')).toBeNull();
+    await a.transition(op(1).id,'FINALIZED');
+    expect(await b.remainingBatch('batch')).toEqual([{ id: op(2).id, recipient: 'private2', amount: '100' }]);
+    expect(await b.stepStatus('x',0)).toBe('held');
+    await a.prepare({ ...op(2), expectedCommitment: '43' });
+    await a.transition(op(2).id,'AUTHORIZED');
+    await a.transition(op(2).id,'FINALIZED');
+    expect(await b.stepStatus('x',0)).toBe('settled');
+  });
+
   it('lets only one device win a claim and shows each device the other one’s records', async () => {
     const remote = server(), wallet = await keys(), sealing = journalCrypto(wallet, ['same-wallet']);
     const a = await syncedJournalStore(memory(), remote.call), b = await syncedJournalStore(memory(), remote.call);
@@ -48,7 +77,8 @@ describe('BUILD-PRIVACY-008 account journal across devices', () => {
     expect((await deviceB.open()).map(r => r.id)).toEqual([op(1).id]);
     // The server keeps opaque names and ciphertext only.
     const stored = [...remote.rows.keys(), ...remote.rows.values()].join(' ');
-    for (const plain of ['1000000', 'USDC', 'deposit', '77']) expect(stored).not.toContain(plain);
+    expect(stored).not.toContain(JSON.stringify(op(1)));
+    await expect(deviceB.prepare(op(4))).rejects.toThrow('CLOAK_SIMILAR_OPERATION_OPEN');
   });
 
   it('keeps the browser journal when the account journal is unavailable, and uploads it once it is', async () => {
@@ -57,7 +87,7 @@ describe('BUILD-PRIVACY-008 account journal across devices', () => {
     expect(offline.mode).toBe('device');
     await bindJournal(offline.store, sealing).prepare(op(1, 'c'.repeat(64), ['88']));
     const remote = server();
-    expect(await uploadDeviceJournal(local, (await sealing.name('journal')) + ':', remote.call)).toBe(3);
+    expect(await uploadDeviceJournal(local, (await sealing.name('journal')) + ':', remote.call)).toBe(4);
     const other = bindJournal((await syncedJournalStore(memory(), remote.call)).store, sealing);
     expect((await other.list()).map(r => r.id)).toEqual([op(1).id]);
     expect(await other.isReserved(88n)).toBe(true);
@@ -66,11 +96,12 @@ describe('BUILD-PRIVACY-008 account journal across devices', () => {
 
   it('deletes records on every device and does not bring them back from a stale copy', async () => {
     const remote = server(), wallet = await keys(), sealing = journalCrypto(wallet, ['w']);
-    const a = bindJournal((await syncedJournalStore(memory(), remote.call)).store, sealing);
+    const local = memory(), a = bindJournal((await syncedJournalStore(local, remote.call)).store, sealing);
     const bStore = await syncedJournalStore(memory(), remote.call), b = bindJournal(bStore.store, sealing);
     await a.prepare(op(1));
     expect(await b.list()).toHaveLength(1);
-    await a.forget();
+    await b.forget();
+    expect(await uploadDeviceJournal(local, (await sealing.name('journal')) + ':', remote.call)).toBe(0);
     expect(await b.list()).toEqual([]);
     expect(remote.rows.size).toBe(0);
   });

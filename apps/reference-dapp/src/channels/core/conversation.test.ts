@@ -49,7 +49,11 @@ describe('BUILD-CHANNELS-001 channel conversation', () => {
       optedOut: false, interpret: null, support: SUPPORT, privacy: PRIVACY, cloakHandoff: 'https://staging.example' });
     expect(result).toMatchObject({ action: 'REPLY', command: null, outcome: 'PRIVACY_HANDOFF' });
     const link = result.replies.at(-1)!.link!;
-    expect(link.url.startsWith('https://staging.example/app/dashboard#cloak=')).toBe(true);
+    expect(link.url.startsWith('/app/dashboard#cloak=')).toBe(true);
+    const { workspaceLink, pageLink } = await import('./delivery');
+    expect(pageLink(link.url)).toBe(true);
+    expect(workspaceLink('https://staging.example' + link.url, 'https://staging.example')).toBe(true);
+    expect(pageLink(link.url + 'extra')).toBe(false);
     const refused = await decideTurn({ content: { kind: 'TEXT', text: 'Deposit 100 USDC into my private balance' }, state: { ...freshState('EN'), greeted: true },
       optedOut: false, interpret: null, support: SUPPORT, privacy: PRIVACY });
     expect(refused).toMatchObject({ outcome: 'PRIVACY_UNAVAILABLE' });

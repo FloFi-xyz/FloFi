@@ -312,7 +312,7 @@ export function createChannelService(ctx: ChannelContext) {
     // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: lending reads only for a private turn the deployment admits (as the model and the catalogs).
     const lendingPort = privateAccess.ok ? ctx.lending ?? null : null;
     const lending = lendingPort ? { read: lendingPort.read } : null;
-    let decision = await decideTurn({ content: payload.content, state, optedOut: !active, interpret: interpretForTurn, agent: privateAccess.ok ? agent : null, ...ctx.agentTurnMs !== undefined ? { agentTurnMs: ctx.agentTurnMs } : {}, support: core.supportContact, privacy: core.privacyUrl, cloakHandoff: cloakHandoffOrigin(),
+    let decision = await decideTurn({ content: payload.content, state, optedOut: !active, interpret: interpretForTurn, agent: privateAccess.ok ? agent : null, ...ctx.agentTurnMs !== undefined ? { agentTurnMs: ctx.agentTurnMs } : {}, support: core.supportContact, privacy: core.privacyUrl, cloakHandoff: adapter.channel === 'TELEGRAM' ? cloakHandoffOrigin() : null,
       catalogs: privateAccess.ok ? ctx.catalogs ?? null : null, surface: ctx.adapter.channel === 'WHATSAPP' ? 'WHATSAPP' : 'TELEGRAM', ...lending ? { lending } : {},
       market: interpretForTurn && adapter.channel === 'TELEGRAM' ? ctx.market?.(conversationId) ?? null : null,
       ...session && privateAccess.ok && session.learning.memory !== 'UNAVAILABLE' ? { learning: session.learning } : {} });

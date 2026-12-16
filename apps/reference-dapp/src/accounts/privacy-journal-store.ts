@@ -31,6 +31,24 @@ export function createPrivacyJournalStore(db: Database, tenantId: string) {
         [tenantId, accountId, key(name)]);
       return rows[0]?.sealed ?? null;
     },
+    // Compare ciphertext, so a concurrent reconciliation cannot overwrite a newer signature or terminal state.
+    async replace(accountId: string, name: string, previous: string, value: string) {
+      const result = await db.query(`UPDATE flofi_account_privacy_records SET sealed=$5, updated_at=now()
+        WHERE tenant_id=$1 AND account_id=$2 AND record_key=$3 AND sealed=$4 RETURNING 1`,
+        [tenantId, accountId, key(name), sealed(previous), sealed(value)]);
+      return result.rows.length === 1;
+    },
+    async reserve(accountId: string, entries: [string, string][]) {
+      if (!Array.isArray(entries) || entries.length < 2 || entries.length > 5) fail('CLOAK_JOURNAL_RECORD_INVALID');
+      await room(accountId);
+      await db.transaction(async tx => {
+        for (const [name,value] of entries) {
+          const result = await tx.query(`INSERT INTO flofi_account_privacy_records (tenant_id, account_id, record_key, sealed, created_at, updated_at)
+            VALUES ($1,$2,$3,$4,now(),now()) ON CONFLICT DO NOTHING RETURNING 1`,[tenantId,accountId,key(name),sealed(value)]);
+          if (!result.rows.length) fail('CLOAK_JOURNAL_EXISTS');
+        }
+      });
+    },
     /** Exclusive: false when the name exists, on any device of this account. */
     async add(accountId: string, name: unknown, value: unknown): Promise<boolean> {
       const k = key(name), v = sealed(value);

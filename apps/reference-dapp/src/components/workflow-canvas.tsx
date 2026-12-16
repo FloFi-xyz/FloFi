@@ -14,7 +14,7 @@ import { transferCardLabel, transferDetails } from '../domain/robinhood-transfer
 import { checkRecipient, recipientPolicy } from '../domain/recipient-address';
 import { lendingAmountLabel, lendingNodeAsset, lendingReservesFor } from '../domain/supply-authoring';
 import { lendingCardFunding } from '../domain/lending-card-catalog';
-import { Fragment, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, Fragment, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ReactFlow, getNodesBounds, Background, Handle, NodeToolbar, Position, useNodesInitialized, useNodesState, useReactFlow, useStore, useStoreApi, useUpdateNodeInternals, type Node, type NodeChange, type NodeProps, type ReactFlowState, type FinalConnectionState, type Viewport, MarkerType } from '@xyflow/react';
 import { MOCKED_CHAIN_PROFILE, type Symbol } from '@defi-workflow-engine/reference-linter';
 import { amountOf } from '../domain/commands';
@@ -120,6 +120,7 @@ function WorkflowCard({ data }: NodeProps) {
     <Handle type="source" position={Position.Right} isConnectable={!card.composition && !card.supply} />
   </div>;
 }
+const PrivateCanvasPanel = process.env.FLOFI_CLOAK_REVISION ? lazy(() => import('./cloak-workflow')) : null;
 const nodeTypes = { workflow: WorkflowCard };
 export { CANVAS_EDGE_LABEL } from './canvas-edge-style';
 /** BUILD-FLOFI-UX-REFINEMENT-HISTORY-001: room above the fitted cards for a selected card's Duplicate / Delete toolbar (never clipped by the header). */
@@ -1413,6 +1414,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
         onPaneClick={() => { if (ignorePaneClick.current) return; selectNodes([], null); }} onConnect={({ source, target, sourceHandle, targetHandle }) => runActive ? undefined : connect(source, target, sourceHandle, targetHandle)}>
         <InsertionViewport workflowId={workflow.workflowId} ids={composerActions(workflow).map(node => node.nodeId)} padding={fitPadding}/><HandleHitArea/><CanvasFocus onFocus={id => selectNodes([id], id)}/><CanvasChatHighlight/>
         <Background {...CANVAS_BACKGROUND}/><DarkSpotlight/><CanvasNavigator fitViewOptions={{ padding: fitPadding }} position="bottom-right" onViewportChange={rememberView} onFit={forgetCanvasViewport}/><PanelRevealer/>
+        {PrivateCanvasPanel && <Suspense fallback={null}><PrivateCanvasPanel key={workflow.workflowId + workflow.revision} source={workflow} execution={execution}/></Suspense>}
         {/* BUILD UX POLISH 004 (UXA-02): mouse wheel zooms at the cursor; lists in cards scroll; the page and chat keep their own scrolling. */}
         <CanvasWheelNavigation onViewportChange={rememberView}/>
         <SelectionToolbar ids={toolsInCard ? NO_TOOLBAR : toolbarIds}>{selectionTools}</SelectionToolbar>

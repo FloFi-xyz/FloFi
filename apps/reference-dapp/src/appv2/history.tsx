@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 import { useCallback, useRef, useState } from 'react';
+import { cloakHandoffUrl } from '../domain/cloak-intent';
 import { useLocale } from '../i18n/locale';
 import { LibraryRow, type WorkflowNavigation } from '../components/saved-workflows';
 import { HistoryActions } from '../components/history-actions';
@@ -33,7 +34,7 @@ type View = (typeof VIEWS)[number][0];
 const RECORDS: Readonly<Record<View, WorkflowCategory | null>> = { ALL: 'ALL', WORKFLOWS: 'ALL', ATTENTION: 'ATTENTION', EXECUTED: 'EXECUTED', IN: null, OUT: null };
 const COUNTED: ReadonlySet<View> = new Set(['WORKFLOWS', 'ATTENTION', 'EXECUTED']);
 export function ExecutionHistory({ nav }: { nav: Partial<WorkflowNavigation> }) {
-  const { t: tr } = useLocale();
+  const { t: tr, language } = useLocale();
   const { list = null, busy = false, loading = false, error = null, connected = true, restoring = false, verification, records, open, refresh, changeHistory,
     activityAccount = null } = nav;
   const refreshRecords = useRef<(() => void) | null>(null);
@@ -67,6 +68,8 @@ export function ExecutionHistory({ nav }: { nav: Partial<WorkflowNavigation> }) 
       <p className={page.note}>{tr('Every execution of this wallet: its status, details, evidence and what needs you.')}</p>
       <button type="button" className={page.outline} disabled={busy || loading} onClick={() => { refresh?.(); refreshRecords.current?.(); refreshActivity.current?.(); }}>{tr(loading ? 'Refreshing…' : 'Refresh')}</button>
     </div>
+    {process.env.FLOFI_CLOAK_REVISION && <a className="ux-link" href={cloakHandoffUrl('', { kind: 'status' })}>
+      {language === 'PT' ? 'Desbloquear histórico privado' : 'Unlock private history'}</a>}
     {activityAccount && <div className={`ux-chips ${page.historyViews}`} role="group" aria-label={tr('History view')}>{VIEWS.map(([id, label]) => {
       const n = COUNTED.has(id) ? counts?.[RECORDS[id]!] ?? null : null;
       return <button key={id} type="button" className="ux-chip" aria-pressed={view === id} data-tone={id === 'ATTENTION' && n && !/^0\+?$/.test(n) ? 'attention' : undefined}

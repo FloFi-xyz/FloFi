@@ -100,7 +100,7 @@ it('reports the old ACL and preserves the protected ledger and runtime during ad
   const before = await ledger();
   const pre = await audit('audit');
   expect(pre).toMatchObject({ existing_protections_intact: true, migration_ledger: { version: 45, entries: 45 } });
-  expect(pre.tables).toHaveLength(126 * roles.filter(r => r !== 'owner').length);
+  expect(pre.tables).toHaveLength(129 * roles.filter(r => r !== 'owner').length);
   await audit('stage', { apply: true });
   await audit('stage');
   expect(await ledger()).toEqual(before);

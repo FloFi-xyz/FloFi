@@ -94,7 +94,14 @@ export async function requestThroughPrivy(request: FloFiWalletRequest): Promise<
       return { signature: signature.toLowerCase() };
     }
     case 'evm_sign_message': case 'solana_sign_message': {
-      const gate = await floFiMessageGate(ecosystem, request.address, request.message).catch(() => ({ ok: false as const, code: 'FLOFI_WALLET_MESSAGE_UNSUPPORTED' }));
+      let gateMessage = request.message;
+      if (ecosystem === 'solana' && request.message.startsWith('CLOAK_VIEWING_KEY_REGISTER')) {
+        if (!process.env.FLOFI_CLOAK_REVISION) throw new Error('FLOFI_WALLET_MESSAGE_UNSUPPORTED');
+        const { registrationChallenge, VIEWING_REGISTRATION_GATE } = await import('../domain/cloak-wallet-messages');
+        if (!registrationChallenge(request.message, request.address)) throw new Error('FLOFI_WALLET_MESSAGE_UNSUPPORTED');
+        gateMessage = VIEWING_REGISTRATION_GATE;
+      }
+      const gate = await floFiMessageGate(ecosystem, request.address, gateMessage).catch(() => ({ ok: false as const, code: 'FLOFI_WALLET_MESSAGE_UNSUPPORTED' }));
       if (!gate.ok) throw new Error(gate.code);
       try {
         return { signature: ecosystem === 'evm' ? await privy.signEvmMessage(request.address, request.message)

@@ -127,7 +127,7 @@ export const CERTIFIED_FORWARD_MIGRATIONS: readonly ForwardCompatibilityCertific
       { version: 42, name: 'conversation_history', sha256: '9cfe708908ac11c085f85e115430da01a15ab9cceea987da9f612eccff3f6fa1' },
       { version: 43, name: 'transfer_messages', sha256: 'f0071c6af8a4ca8c9e3bd77789b5c6d382a3aaa5d5d811544136691bb3e9483f' },
       { version: 44, name: 'account_notification_links', sha256: '8fdb3cb9e644b4de69ea05ded3562529f84118ffcc5877caeca254096c3544c9' },
-      { version: 45, name: 'privacy_journal', sha256: 'ccec822711026537cfd021720c9b7c75577e8e45467c9e5f42d7333456e015f6' }],
+      { version: 45, name: 'privacy_journal', sha256: 'af881d90a1b57c34c9087eddb9fe220916323b1d8fc9e5f0b79899e871f7821a' }],
     assessment: 'docs/deploy/SCHEMA-COMPATIBILITY.md#37-certificate-0045_privacy_journal',
   },
   {

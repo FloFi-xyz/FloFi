@@ -65,9 +65,9 @@ describe('Cloak operation journal', () => {
 
   it('stores no plaintext amounts or counterparties and rejects records it cannot authenticate', async () => {
     const { journal, store } = await fixture();
-    await journal.prepare({ ...op(1, ['41']), counterparty: 'Recipient9xQeWvG816bUx9EPfEZyrT4uY5AM4Km' });
+    await journal.prepare({ ...op(1, ['41234567890123456789']), counterparty: 'Recipient9xQeWvG816bUx9EPfEZyrT4uY5AM4Km' });
     const raw = [...store.data.keys(), ...store.data.values()].join(' ');
-    for (const secret of ['1000000', 'Recipient9xQe', '41']) expect(raw).not.toContain(secret);
+    for (const secret of ['1000000', 'Recipient9xQe', '41234567890123456789']) expect(raw).not.toContain(secret);
     const [key] = [...store.data.keys()].filter(k => k.includes(':op:'));
     store.data.set(key!, store.data.get(key!)!.slice(0, -4) + 'AAAA');
     await expect(journal.list()).rejects.toThrow();

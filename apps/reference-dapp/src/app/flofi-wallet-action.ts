@@ -25,7 +25,6 @@ import { sealWalletHandoff } from '../accounts/wallet-session';
 import { managedWalletsAvailable, walletOrigin } from '../accounts/wallet-origin';
 import { canonicalAddress } from '../accounts/account-model';
 import { floFiSignInMessage } from '../accounts/wallet-relay';
-import { isCloakWalletMessage } from '../domain/cloak-wallet-messages';
 import { cloakHandoffOrigin } from '../server/deployment';
 import { decodeSignedEip1559, parseSigningRequest, resolveManagedSigning } from '../server/managed-signing';
 import { expectedBroadcast, managedEvmNetwork, type ManagedEvmBroadcast, type ManagedEvmFees } from '../server/managed-wallet-evm';
@@ -103,7 +102,8 @@ export async function floFiMessageGate(ecosystem: unknown, address: unknown, mes
     const origin = await requestOrigin();
     // BUILD-PRIVACY-008 P06: where Cloak is offered (staging only), a Solana FloFi Wallet may also sign Cloak's pinned account message and
     // its relay authentication preimages. Privy confirms each signature with the person; the signature never reaches this server.
-    const cloak = eco === 'solana' && cloakHandoffOrigin(process.env) !== null && isCloakWalletMessage(message as string);
+    const cloak = eco === 'solana' && process.env.FLOFI_CLOAK_REVISION && cloakHandoffOrigin(process.env) === origin.uri
+      && (message === 'CLOAK_VIEWING_KEY_REGISTER' || (await import('../domain/cloak-wallet-messages')).isCloakWalletMessage(message as string));
     if (!cloak && !floFiSignInMessage(message as string, eco, owner!, { host: origin.domain, origin: origin.uri })) fail('FLOFI_WALLET_MESSAGE_UNSUPPORTED');
     return { ok: true, value: null };
   } catch (cause) { return failure(cause, 'FLOFI_WALLET_MESSAGE_UNSUPPORTED'); }

@@ -55,7 +55,8 @@ async function catalog(db: Database) {
     triggers: await q(`SELECT tgrelid::regclass::text || ':' || tgname AS item FROM pg_trigger WHERE NOT tgisinternal`),
   };
 }
-const own = (item: string) => item === TABLE || item.startsWith(`${TABLE}.`) || item.startsWith(`${TABLE}:`);
+const NEW_TABLES = [TABLE, 'flofi_account_private_occurrences', 'flofi_account_private_schedules'];
+const own = (item: string) => NEW_TABLES.some(table => item === table || item.startsWith(`${table}.`) || item.startsWith(`${table}:`));
 const without = (c: Awaited<ReturnType<typeof catalog>>) => Object.fromEntries(Object.entries(c).map(([k, v]) => [k, v.filter(item => !own(item))]));
 const attempt = (db: Database, sql: string, values: unknown[]) => db.query(sql, values).then(() => 'ok', (error: { code?: string }) => error.code ?? 'error');
 const record = (db: Database, row: { account?: string; key?: string; sealed?: string } = {}) => attempt(db,
@@ -70,8 +71,12 @@ describe('BUILD-PRIVACY-008: certificate for 0045 privacy_journal (v28 build, Po
     expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#37-certificate-0045_privacy_journal');
     expect(CERTIFICATE.migrations[15]).toEqual({ version: 44, name: 'account_notification_links', sha256: '8fdb3cb9e644b4de69ea05ded3562529f84118ffcc5877caeca254096c3544c9' });
     const { sql } = await forward(45);
-    expect(sql.split('\n').filter(line => /^[A-Z]/.test(line))).toEqual(["SET LOCAL lock_timeout = '5s';", `CREATE TABLE ${TABLE} (`]);
-    expect(sql).not.toMatch(/IF (NOT )?EXISTS|INSERT|UPDATE |DELETE FROM|ALTER|DROP|GRANT|REVOKE|FUNCTION|TRIGGER|CREATE INDEX/);
+    expect(sql.split('\n').filter(line => /^[A-Z]/.test(line))).toEqual(["SET LOCAL lock_timeout = '5s';", `CREATE TABLE ${TABLE} (`,
+      'CREATE TABLE flofi_account_private_schedules (',
+      "CREATE INDEX flofi_account_private_schedules_due ON flofi_account_private_schedules (tenant_id, next_due_at) WHERE state = 'ACTIVE';",
+      'CREATE TABLE flofi_account_private_occurrences (',
+      "CREATE INDEX flofi_account_private_occurrences_open ON flofi_account_private_occurrences (tenant_id, expires_at) WHERE state = 'PENDING';"]);
+    expect(sql).not.toMatch(/IF (NOT )?EXISTS|INSERT|UPDATE |DELETE FROM|ALTER|DROP|GRANT|REVOKE|FUNCTION|TRIGGER/);
   });
 
   it('serves schema 45 only through this certificate; the catalog diff is exactly the new table; existing rows survive', async () => {
@@ -82,10 +87,12 @@ describe('BUILD-PRIVACY-008: certificate for 0045 privacy_journal (v28 build, Po
     expect(await migrate(t.db, [...chain, m45])).toEqual([]);
     const after = await catalog(t.db);
     expect(without(after)).toEqual(without(before));
-    expect(after.tables.filter(item => !before.tables.includes(item))).toEqual([TABLE]);
-    expect(after.columns.filter(own)).toEqual([`${TABLE}.account_id:text:NO`, `${TABLE}.created_at:timestamp with time zone:NO`,
+    expect(after.tables.filter(item => !before.tables.includes(item))).toEqual([...NEW_TABLES].sort());
+    expect(after.columns.filter(item => item.startsWith(`${TABLE}.`))).toEqual([`${TABLE}.account_id:text:NO`, `${TABLE}.created_at:timestamp with time zone:NO`,
       `${TABLE}.record_key:text:NO`, `${TABLE}.sealed:text:NO`, `${TABLE}.tenant_id:text:NO`, `${TABLE}.updated_at:timestamp with time zone:NO`]);
-    expect(after.indexes.filter(own)).toEqual([`${TABLE}:${TABLE}_pkey`]);
+    expect(after.indexes.filter(own)).toEqual(['flofi_account_private_occurrences:flofi_account_private_occurrences_open',
+      'flofi_account_private_occurrences:flofi_account_private_occurrences_pkey', 'flofi_account_private_schedules:flofi_account_private_schedules_due',
+      'flofi_account_private_schedules:flofi_account_private_schedules_pkey', `${TABLE}:${TABLE}_pkey`].sort());
     expect((await t.db.query('SELECT * FROM flofi_account_recipients')).rows).toEqual(recipients);
     expect(await assertSchemaCompatible(t.db, V28)).toMatchObject({ version: 45, application: 28 });
     await expect(assertSchemaCompatible(t.db, V28, [PREVIOUS])).rejects.toThrow('MIGRATION_HISTORY_MISMATCH');
@@ -103,7 +110,22 @@ describe('BUILD-PRIVACY-008: certificate for 0045 privacy_journal (v28 build, Po
     for (const sealed of ['plain text amount 100 USDC to cloak_abc', 'QUJD', 'QUJD'.repeat(2100), 'QUJD'.repeat(20) + '=='.repeat(2)])
       expect(await record(t.db, { key: KEY('input', 'C'), sealed }), sealed.slice(0, 20)).toBe('23514');
     expect(await record(t.db, { account: 'acct_' + 'c'.repeat(32), key: KEY('op', 'D') })).toBe('23503');
+    // Private schedules: cadence shapes, one occurrence per due time, removal with the schedule and the account.
+    const schedule = (row: { id?: string; frequency?: string; weekday?: number | null; monthday?: number | null; state?: string; due?: Date | null } = {}) => attempt(t.db,
+      `INSERT INTO flofi_account_private_schedules (tenant_id, account_id, schedule_id, frequency, weekday, monthday, local_time, timezone, state, sealed, next_due_at,
+        created_at, updated_at) VALUES ('default', $1, $2, $3, $4, $5, '09:00', 'America/Sao_Paulo', $6, $7, $8, now(), now())`,
+      [ACCOUNT, row.id ?? 'pvs_' + 'a'.repeat(26), row.frequency ?? 'MONTHLY', row.weekday ?? null, row.monthday === undefined ? 5 : row.monthday,
+        row.state ?? 'ACTIVE', SEALED, row.due === undefined ? new Date('2027-01-05T12:00:00Z') : row.due]);
+    expect(await schedule()).toBe('ok');
+    for (const bad of [{ id: 'pvs_' + 'b'.repeat(26), monthday: null }, { id: 'pvs_' + 'c'.repeat(26), frequency: 'WEEKLY' }, { id: 'pvs_' + 'd'.repeat(26), monthday: 29 },
+      { id: 'pvs_' + 'e'.repeat(26), due: null }, { id: 'schedule-1' }])
+      expect(await schedule(bad), JSON.stringify(bad)).toBe('23514');
+    const occurrence = () => attempt(t.db, `INSERT INTO flofi_account_private_occurrences (tenant_id, account_id, schedule_id, due_at, state, expires_at, created_at, updated_at)
+      VALUES ('default', $1, $2, '2027-01-05T12:00:00Z', 'PENDING', '2027-01-06T12:00:00Z', now(), now())`, [ACCOUNT, 'pvs_' + 'a'.repeat(26)]);
+    expect(await occurrence()).toBe('ok');
+    expect(await occurrence()).toBe('23505');
     await t.db.query(`DELETE FROM flofi_accounts WHERE account_id = $1`, [ACCOUNT]);
     expect((await t.db.query(`SELECT account_id FROM ${TABLE} ORDER BY account_id`)).rows).toEqual([{ account_id: OTHER }]);
+    expect((await t.db.query(`SELECT count(*)::int AS n FROM flofi_account_private_occurrences`)).rows[0]).toEqual({ n: 0 });
   });
 });

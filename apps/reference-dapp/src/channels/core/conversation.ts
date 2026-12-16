@@ -91,6 +91,7 @@ export type ChannelState = {
   /** BUILD-CHAT-LEARNING-002: how many Copilot requests this conversation made (an observation counts once per request). */
   readonly requests?: number;
   /** BTC-NATIVE-001: a Buy Bitcoin request waiting for one field (re-validated on every use; never an authorization). */
+  readonly privateContext?: boolean;
   readonly buyBitcoin?: BuyBitcoinOpen | null;
 };
 export const freshState = (language: ChannelLanguage): ChannelState =>
@@ -314,16 +315,22 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     : decision('IGNORE', 'IGNORED_OPTED_OUT', []);
   // BTC-NATIVE-001 (security review): an open Buy Bitcoin question lives for exactly one turn; any other turn (CANCEL, a new request…) drops it.
   const greeted = { ...state, greeted: true, choices: [], buyBitcoin: null };
-  if (!local && requestsPrivacy(raw)) {
+  if (state.privateContext && /^(exit|sair|cancel|cancelar)$/i.test(raw.trim())) return decision('REPLY','PRIVACY_EXIT',
+    [text(state.language === 'PT' ? 'Contexto privado encerrado.' : 'Private context closed.')], { ...greeted, privateContext: false });
+  if (!local && (requestsPrivacy(raw) || state.privateContext)) {
     // Only clearly Portuguese wording changes the language. The Copilot conversation is kept, as on the other refusal paths.
     const language = detectLanguage(raw) ?? (PRIVACY_PT.test(raw) ? 'PT' : state.language);
     // A chat channel never holds keys or authority: a supported request gets a link to its Cloak card in FloFi, where the owner unlocks,
-    // reviews and authorizes in their own wallet. The request travels in the link's fragment, never to FloFi's servers.
-    const seed = input.cloakHandoff ? parseCloakIntent(raw) : null;
+    // reviews and authorizes in their own wallet. Only the operation kind travels in the fragment.
+    const seed = input.cloakHandoff ? /\bworkflow\b/i.test(raw) ? { kind: 'workflow' as const }
+      : /\b(?:cancel|cancelar)\b/i.test(raw) ? { kind: 'cancel' as const }
+      : /\b(?:schedule|agendar|automation|automação)\b/i.test(raw) ? { kind: 'schedule' as const }
+      : /\b(?:status|pending|pendente)\b/i.test(raw) ? { kind: 'status' as const }
+      : parseCloakIntent(raw) ?? (state.privateContext ? { kind: 'balance' as const } : null) : null;
     if (seed) return decision('REPLY', 'PRIVACY_HANDOFF', greet([{ text: language === 'PT'
-      ? 'Operações privadas com Cloak são revisadas e autorizadas no FloFi, com a sua carteira. Nada foi executado aqui.'
-      : 'Private operations with Cloak are reviewed and authorized in FloFi, with your wallet. Nothing was executed here.',
-    choices: [], link: { label: language === 'PT' ? 'Abrir no FloFi' : 'Open in FloFi', url: cloakHandoffUrl(input.cloakHandoff!, seed) } }]), { ...greeted, language });
+      ? 'Operações privadas com Cloak são revisadas e autorizadas no FloFi, com a sua carteira. Nada foi executado aqui. Digite “sair” para encerrar o contexto privado.'
+      : 'Private operations with Cloak are reviewed and authorized in FloFi, with your wallet. Nothing was executed here. Type “exit” to leave private context.',
+    choices: [], link: { label: language === 'PT' ? 'Abrir no FloFi' : 'Open in FloFi', url: cloakHandoffUrl('', seed) } }]), { ...greeted, language, privateContext: true });
     return decision('REPLY', 'PRIVACY_UNAVAILABLE', greet([text(privacyUnavailable(language))]), { ...greeted, language });
   }
   const keptChoices = state.choices.filter(choice => !choice.id.startsWith('btc-'));

@@ -31,7 +31,9 @@ export function useCloak(): CloakView {
 }
 export function cloakAccountFor(address: string) { return account && account.address === address ? account : null; }
 
+let unlockEpoch = 0;
 export function lockCloak() {
+  unlockEpoch++;
   account?.lock();
   account = null;
   set(LOCKED);
@@ -47,17 +49,21 @@ async function load(target: CloakAccount) {
 }
 
 export async function unlockCloak(session: SolanaSession, scope: string, signal: AbortSignal) {
-  if (account && account.address === session.account.address && !account.expired.aborted) return;
+  if (account && account.accountId === scope && account.address === session.account.address && !account.expired.aborted) return;
   lockCloak();
+  const epoch = unlockEpoch;
   set({ status: 'unlocking', code: null });
   try {
     const { unlockCloakAccount } = await import('./account');
     const next = await unlockCloakAccount(session, scope, signal);
+    if (epoch !== unlockEpoch) { next.lock(); return; }
     next.expired.addEventListener('abort', () => { if (account === next) { account = null; set(LOCKED); } }, { once: true });
     account = next;
     set({ status: 'refreshing', address: next.address, receiveAddress: next.receiveAddress, journalMode: next.journalMode });
-    set({ ...await load(next), status: 'ready' });
+    const loaded = await load(next);
+    if (epoch === unlockEpoch && account === next) set({ ...loaded, status: 'ready' });
   } catch (cause) {
+    if (epoch !== unlockEpoch) return;
     account?.lock(); account = null;
     set({ ...LOCKED, status: 'failed', code: codeOf(cause) });
   }
@@ -67,7 +73,7 @@ export async function refreshCloak() {
   const current = account;
   if (!current) return;
   set({ status: 'refreshing', code: null });
-  try { set({ ...await load(current), status: 'ready' }); }
+  try { const loaded = await load(current); if (current === account) set({ ...loaded, status: 'ready' }); }
   catch (cause) { if (account === current) set({ status: 'ready', code: codeOf(cause) }); }
 }
 
