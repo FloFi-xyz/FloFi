@@ -125,3 +125,16 @@ describe('Bitcoin spendable output reads', () => {
     })).rejects.toThrow('BITCOIN_WALLET_UTXO_INDEXERS_DISAGREE');
   });
 });
+
+// BUILD-BITCOIN-WALLET-003: the MOCKED loopback harness serves both Esplora stand-ins from one host (`/bitcoin`, `/bitcoin-secondary` on
+// 127.0.0.1:8552). They are two indexers, so the reader accepts them; public indexers stay named by host (distinct operators).
+describe('indexer identity', () => {
+  it('tells the loopback harness indexers apart by port and path, and names public indexers by host', async () => {
+    const harness = createBitcoinReader(['http://127.0.0.1:8552/bitcoin', 'http://127.0.0.1:8552/bitcoin-secondary'], { finalConfirmations: 6, proofOfWork: 'MOCKED',
+      fetcher: vi.fn(async () => new Response('', { status: 503 })) as unknown as typeof fetch });
+    expect(harness.indexers.map(indexer => indexer.name)).toEqual(['127.0.0.1:8552/bitcoin', '127.0.0.1:8552/bitcoin-secondary']);
+    await expect(readSpendableBitcoinOutputs(harness, ADDRESS, async ({ tip }) => ({ tip, results: [] }))).rejects.not.toThrow('BITCOIN_WALLET_UTXO_READER_INVALID');
+    const reader = createBitcoinReader([PRIMARY, SECONDARY], { finalConfirmations: 6 });
+    expect(reader.indexers.map(indexer => indexer.name)).toEqual(['primary.example', 'secondary.example']);
+  });
+});
