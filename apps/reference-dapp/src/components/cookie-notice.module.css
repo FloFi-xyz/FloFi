@@ -1,0 +1,34 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/*
+ * BUILD-FLOFI-COPILOT-PRESENTATION-001: the compact cookie notice, a small card fixed at the bottom right of every page until the visitor chooses.
+ * No backdrop, no modal, no full-width banner: the page stays usable behind it. It sits under the product's own dialogs (z-index 45 and up). Its own light and dark colors follow the document's theme
+ * (`html[data-theme]`), with FloFi's Design System values, so it reads the same on the site, the app and the account pages.
+ */
+.notice {
+  --cn-paper: #FFFFFF; --cn-ink: #041B3D; --cn-muted: #4B5B73; --cn-line: #D9E2EC; --cn-soft: #F5F8FB; --cn-blue: #2343D9; --cn-on-blue: #FFFFFF; --cn-link: #2343D9;
+  position: fixed; right: 16px; bottom: 16px; z-index: 40; box-sizing: border-box; width: min(360px, calc(100vw - 32px));
+  display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border: 1px solid var(--cn-line); border-radius: 14px;
+  background: var(--cn-paper); color: var(--cn-ink); box-shadow: 0 8px 28px rgba(4, 27, 61, 0.14);
+  font: 400 13px/1.5 var(--font-outfit, "Outfit"), system-ui, sans-serif;
+}
+:global(html[data-theme="dark"]) .notice {
+  --cn-paper: #15181F; --cn-ink: #F4F5F7; --cn-muted: #A4ABB8; --cn-line: #2A2F3A; --cn-soft: #1C2029; --cn-blue: #2343D9; --cn-on-blue: #FFFFFF; --cn-link: #93A6FF;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+.text { margin: 0; color: var(--cn-muted); }
+.links { display: inline; }
+.link { color: var(--cn-link); text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
+.link:focus-visible, .button:focus-visible { outline: 2px solid var(--cn-link); outline-offset: 2px; border-radius: 6px; }
+.actions { display: flex; justify-content: flex-end; gap: 8px; }
+.button {
+  box-sizing: border-box; min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--cn-line); background: var(--cn-soft);
+  color: var(--cn-ink); font: inherit; font-size: 13px; font-weight: 600; line-height: 1; cursor: pointer;
+}
+.button:hover { border-color: var(--cn-muted); }
+/* Both answers look the same: refusing is as easy and as visible as accepting. */
+@media (max-width: 520px) {
+  .notice { left: 12px; right: 12px; bottom: 12px; width: auto; }
+  .actions { justify-content: stretch; }
+  .button { flex: 1; min-height: 44px; }
+}
+@media print { .notice { display: none; } }

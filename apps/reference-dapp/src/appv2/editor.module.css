@@ -138,10 +138,27 @@
   font: inherit;
 }
 .editor .conversation :global(.chat-row-flofi .message) { flex: 1; }
-.editor .conversation :global(.chat-row .message) > p { margin: 0; font: inherit; color: inherit; overflow-wrap: anywhere; }
+/* BUILD-FLOFI-UX-AUTOMATION-001: FloFi's own multi-line answers keep their line breaks (one fact per line), instead of running into one paragraph. */
+.editor .conversation :global(.chat-row .message) > p { margin: 0; font: inherit; color: inherit; overflow-wrap: anywhere; white-space: pre-line; }
 .editor .conversation :global(.chat-row-you .message) { max-width: 80%; padding: 12px 16px; background: var(--v2-blue-soft); border-radius: 20px 20px 6px 20px; }
 .editor[data-canvas="open"] .conversation :global(.chat-row-you .message) { max-width: 90%; padding: 10px 14px; border-radius: 18px 18px 6px 18px; }
 .editor[data-canvas="open"] .conversation > :global(.copilot) { font-size: 14px; }
+/*
+ * BUILD-FLOFI-UX-AUTOMATION-001: one type scale for every reply in the conversation. A rich reply (an agent's answer, FloFi's market tables), while it
+ * streams and once kept in history, reads at the conversation's own size like the person's words and FloFi's plain answers — the older chat's
+ * `.copilot .message p { font-size: 14px }` no longer shrinks its paragraphs. Tables are one step smaller (14px), their headers a caption (13px).
+ */
+.editor .conversation :global(.chat-row .message [data-rich]) > p,
+.editor .conversation :global(.chat-row .message [data-rich]) :is(li, blockquote, blockquote p) { font-size: inherit; line-height: inherit; }
+.editor .conversation :global(.chat-row .message [data-rich] table) { font-size: 0.9333em; line-height: 1.45; }
+.editor .conversation :global(.chat-row .message [data-rich] thead th) { font-size: 0.9286em; }
+/* The chat's automation proposal reads like the conversation's other cards: its title as a Review step's, its rows as the compact Review's. */
+.editor .conversation :global(.copilot-automation-proposal) { font: var(--v2-text-body); border-color: var(--v2-line); border-radius: var(--v2-radius-xl); background: var(--v2-paper); }
+.editor .conversation :global(.copilot-automation-proposal) > h3 { margin: 0; font: 600 16px/1.3 var(--v2-font-sans); }
+.editor .conversation :global(.copilot-automation-proposal .simulation-summary-values) > div { font: 400 13px/1.5 var(--v2-font-mono); }
+.editor .conversation :global(.copilot-automation-proposal .simulation-summary-values) dt { font: 500 12px/1.4 var(--v2-font-sans); color: var(--v2-muted); }
+.editor .conversation :global(.copilot-automation-proposal .simulation-summary-values) dd { font: 400 13px/1.5 var(--v2-font-mono); color: var(--v2-ink); }
+.editor .conversation :global(.copilot-automation-proposal) > p { font: inherit; }
 .editor .conversation :global(.copilot-notes) { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font: 400 13px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
 .editor .conversation :global(.copilot-link) a, .editor .conversation :global(.chat-view-in-plan) {
   all: unset; box-sizing: border-box; align-self: flex-start; color: var(--v2-link); font: 400 14px/1.5 var(--v2-font-sans); text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
@@ -167,6 +184,8 @@
 .editor .conversation :global(.chat-action[data-variant="danger"]) { color: var(--v2-red); }
 .editor .conversation :global(.chat-action[data-variant="danger"]):hover:not(:disabled) { border-color: var(--v2-red); color: var(--v2-red); }
 .editor .conversation :global(.chat-action):disabled { opacity: .55; cursor: not-allowed; }
+/* An amount shortcut names its share and the exact amount side by side: a small fixed gap keeps "25%" and "0,36 USDC" apart. */
+.editor .conversation :global(.chat-action.amount-shortcut) { gap: 6px; }
 
 /* "Which network?": the existing list of network answers, as outlined rows. */
 .editor .conversation :global(.conversation-network-choices) { display: flex; flex-direction: column; gap: 8px; margin: 0; max-width: 420px; }

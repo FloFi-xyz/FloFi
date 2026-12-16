@@ -61,7 +61,7 @@ function planDetail(owner: WorkflowOwner, item: OwnerWorkflow, overview: Plans['
   return pending;
 }
 
-function usePlanFacts(owner: WorkflowOwner | null, plans: readonly OwnerWorkflow[], overview: Plans['overview']) {
+function usePlanFacts(owner: WorkflowOwner | null, plans: readonly OwnerWorkflow[], overview: Plans['overview'], shared?: Plans['automationRules']) {
   const key = owner ? ownerKey(owner) : null;
   const [details, setDetails] = useState<{ readonly owner: string; readonly byId: Readonly<Record<string, Detail>> } | null>(null);
   const [rules, setRules] = useState<{ readonly owner: string; readonly byPlan: ReadonlyMap<string, RuleView> } | null>(null);
@@ -89,19 +89,22 @@ function usePlanFacts(owner: WorkflowOwner | null, plans: readonly OwnerWorkflow
     // Final review (AUT-3): read over the existing GET route, as the Automations page reads it: outside the page's Server Action queue (Next.js
     // runs those one at a time), so Repeat and Edit never wait behind it; abandoned when the page or its owner changes.
     const abort = new AbortController();
-    void automationSnapshot(owner, 'overview', abort.signal).then(snapshot => {
-      const result = snapshot.overview;
-      if (!active || !result?.ok) return;
+    const receive = (rules: readonly RuleView[]) => {
+      if (!active) return;
       const byPlan = new Map<string, RuleView>();
       // The automation that runs the plan now; a paused one only when no active one names it.
-      for (const rule of result.value.rules) {
+      for (const rule of rules) {
         if (!rule.source || (rule.state !== 'ACTIVE' && rule.state !== 'PAUSED')) continue;
         if (rule.state === 'ACTIVE' || !byPlan.has(rule.source.workflowId)) byPlan.set(rule.source.workflowId, rule);
       }
       setRules({ owner: key, byPlan });
+    };
+    if (shared !== undefined) receive(shared ?? []);
+    else void automationSnapshot(owner, 'overview', abort.signal).then(snapshot => {
+      if (snapshot.overview?.ok) receive(snapshot.overview.value.rules);
     }, () => undefined);
     return () => { active = false; abort.abort(); };
-  }, [key, signature]);
+  }, [key, signature, shared]);
   const ran = plans.some(item => item.lastRunId);
   useEffect(() => {
     if (!owner || !key || !ran) return;
@@ -131,7 +134,7 @@ export function SavedPlans({ nav, plans: source, label }: { nav: Navigation; pla
   const titleId = useId();
   const known = !loading && !error && list !== null;
   const plans = useMemo(() => list?.items.filter(item => item.saved) ?? [], [list]);
-  const facts = usePlanFacts(source.owner, plans, source.overview);
+  const facts = usePlanFacts(source.owner, plans, source.overview, source.automationRules);
   const needle = fold(query.trim());
   const shown = needle ? plans.filter(item => fold(item.name ?? '').includes(needle)) : plans;
   const locale = language === 'PT' ? 'pt-BR' : 'en';

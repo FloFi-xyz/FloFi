@@ -25,7 +25,7 @@ import { createUniversalBridgeNode, UNIVERSAL_DIRECTED_PAIRS, UNIVERSAL_NETWORKS
 import { createRelayProvider } from './relay-provider.ts';
 import { pacedReadRpc } from '../public-testnet-rpc.ts';
 import { executionGasUsed } from './evm-chain.ts';
-import { createUniversalRouterService, retainSettlementHint, universalNeedsObservation, validateUniversalLog, type UniversalRecord } from './service.ts';
+import { prepareStandaloneBridge, type StandaloneCandidate, createUniversalRouterService, retainSettlementHint, universalNeedsObservation, validateUniversalLog, type UniversalRecord } from './service.ts';
 import type { ProviderStatusHint } from './relay-provider.ts';
 import { createEvmMockChain, createRelayMock, createSolanaMock, mockedUniversalDeployment, solanaTestWallet, type EvmMock } from './universal.test-harness.ts';
 import { refreshBridgeAfterApproval } from '../../domain/bridge-review-recovery';
@@ -904,10 +904,10 @@ describe('selection and honest unavailability', () => {
       outputAsset: token('base'), amount: '10000000', recipient: EVM_RECIPIENT, providers: ['lifi', 'relay', 'mayan'] });
     const run = await c.service.simulate(w, c.wallet.publicKey);
     expect(run.review.selection.considered.map(x => [x.provider, x.outcome, x.code])).toEqual([['lifi', 'NOT_EXECUTABLE', 'LIFI_BRIDGE_VERIFIER_NOT_IMPLEMENTED'],
-      ['relay', 'SELECTED', null], ['mayan', 'NOT_EXECUTABLE', 'MAYAN_TRANSACTION_BUILDER_NOT_VERIFIED']]);
+      ['relay', 'SELECTED', null], ['mayan', 'NOT_EXECUTABLE', 'MAYAN_ROUTE_NOT_EXECUTABLE']]);
     const only = workflow({ sourceChain: UNIVERSAL_NETWORKS.solana.chain, destinationChain: UNIVERSAL_NETWORKS.base.chain, inputAsset: token('solana'),
       outputAsset: token('base'), amount: '10000000', recipient: EVM_RECIPIENT, providers: ['mayan'] });
-    await expect(c.service.simulate(only, c.wallet.publicKey)).rejects.toThrow('MAYAN_TRANSACTION_BUILDER_NOT_VERIFIED');
+    await expect(c.service.simulate(only, c.wallet.publicKey)).rejects.toThrow('MAYAN_ROUTE_NOT_EXECUTABLE');
     c.relayMock.setRefusal('Insufficient liquidity');
     await expect(c.service.simulate(w, c.wallet.publicKey)).rejects.toThrow('RELAY_INSUFFICIENT_LIQUIDITY');
   });
@@ -1506,5 +1506,74 @@ describe('BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: a Review rea
     // The provider is asked only after the destination (the recipient included) passed its checks, as the sequential code did; asking it
     // beside the token reads instead would model 420 ms, and would send the owner and recipient to a provider for a Review FloFi refuses.
     expect(elapsed).toBe(515);
+  });
+});
+
+describe('interactive provider preparation', () => {
+  const fields = { sourceChain: UNIVERSAL_NETWORKS.base.chain, destinationChain: UNIVERSAL_NETWORKS['arbitrum-one'].chain,
+    inputAsset: token('base'), outputAsset: token('arbitrum-one'), amount: '10000000', recipient: EVM_RECIPIENT };
+  const prepared = (candidate: StandaloneCandidate, minimumOutput: string) => ({ ok: true as const, value: {
+    format: candidate.provider === 'relay' ? 'flofi.universal-bridge-run.v1' : 'flofi.router-run.v1', owner: EVM_OWNER,
+    provenance: 'MOCKED', phase: 'PREPARED', workflow: candidate.workflow, attempts: [], authorization: null,
+    review: { recipient: EVM_RECIPIENT, selection: { selected: candidate.provider }, route: { minimumOutput },
+      expiresAt: new Date(Date.now() + 60000).toISOString() },
+  } as unknown as UniversalRecord });
+  it('refreshes the challenger if the best unsigned route fails and the next minimum deteriorates', async () => {
+    const w = workflow({ ...fields, providers: ['relay', 'lifi', 'across'] });
+    const attempted: string[] = [];
+    const result = await prepareStandaloneBridge(w, EVM_OWNER, { provenance: 'MOCKED',
+      preview: async c => prepared(c, { relay: '97', lifi: '99', across: '98' }[c.provider]),
+      simulate: async c => {
+        attempted.push(c.provider);
+        return c.provider === 'lifi' ? { ok: false, code: 'ROUTER_QUOTE_EXPIRED' } : prepared(c, c.provider === 'relay' ? '96' : '95');
+      } });
+    expect(attempted).toEqual(['lifi', 'across', 'relay']);
+    expect(result).toMatchObject({ ok: true, value: { review: { selection: { selected: 'relay' }, route: { minimumOutput: '96' } } } });
+  });
+  it.each(['preview', 'simulate'])('stops at an owner refusal during %s', async stage => {
+    const w = workflow({ ...fields, providers: ['relay', 'across'] });
+    const refusal = { ok: false as const, code: 'UNIVERSAL_WRONG_OWNER' };
+    const simulate = vi.fn(async () => refusal);
+    expect(await prepareStandaloneBridge(w, EVM_OWNER, { provenance: 'MOCKED', simulate,
+      preview: async c => stage === 'preview' && c.provider === 'relay' ? refusal : prepared(c, '99') })).toEqual(refusal);
+    expect(simulate).toHaveBeenCalledTimes(stage === 'preview' ? 0 : 1);
+  });
+  it('projects only exact registered pairs and restores only the authorized step', async () => {
+    const { certifiedBridgeCandidates, matchesCertifiedBridge } = await import('./requests');
+    const w = workflow({ ...fields, providers: ['relay', 'lifi', 'across', 'mayan'] });
+    const options = certifiedBridgeCandidates(w);
+    expect(options.map(c => c.provider)).toEqual(['lifi', 'across']);
+    for (const candidate of options) {
+      expect(candidate.workflow.nodes[0]!.adapterConstraints.protocols).toEqual([candidate.provider]);
+      expect(matchesCertifiedBridge(w, candidate.workflow)).toBe(true);
+      expect(matchesCertifiedBridge({ ...w, revision: 2 }, candidate.workflow)).toBe(false);
+      for (const patch of [{ recipient: EVM_OWNER }, { amount: '9999999' }, { slippageBps: 1 }])
+        expect(matchesCertifiedBridge(workflow({ ...fields, providers: [candidate.provider], ...patch }), candidate.workflow)).toBe(false);
+    }
+    expect(certifiedBridgeCandidates(workflow({ ...fields, providers: ['across'], sourceChain: UNIVERSAL_NETWORKS.solana.chain, inputAsset: token('solana') }))).toEqual([]);
+    expect(() => certifiedBridgeCandidates(workflow({ ...fields, recipient: UNIVERSAL_QUOTE_SUBJECTS.EVM, providers: ['lifi'] }))).toThrow('UNIVERSAL_RECIPIENT_INVALID');
+  });
+  it('ranks only allowed, unexpired preparations by guaranteed units with stable ties', async () => {
+    const { bestPreparedBridge } = await import('./requests');
+    const w = workflow({ ...fields, providers: ['relay', 'lifi', 'across'] });
+    const candidate = (selected: 'relay' | 'lifi' | 'across', minimumOutput: string, ttl = 100) => ({
+      review: { selection: { selected }, route: { minimumOutput }, expiresAt: new Date(T0 + ttl).toISOString() } });
+    const relay = candidate('relay', '98'), lifi = candidate('lifi', '99'), across = candidate('across', '99');
+    expect(bestPreparedBridge(w, [across, relay, lifi], T0)).toBe(lifi);
+    expect(bestPreparedBridge(w, [relay, candidate('lifi', '120', 0), across], T0)).toBe(across);
+    expect(bestPreparedBridge(w, [across], T0)).toBe(across);
+    expect(bestPreparedBridge(w, [], T0)).toBeNull();
+    expect(bestPreparedBridge(workflow({ ...fields, providers: ['relay'] }), [across], T0)).toBeNull();
+  });
+  it('re-quote timeout does not invalidate Review as a protocol change', async () => {
+    let timeout = false;
+    const c = await setup({ relayHttp: http => ({ ...http, post: async (...args) => {
+      if (timeout) throw new Error('UNIVERSAL_PROVIDER_TIMEOUT');
+      return http.post(...args);
+    } }) });
+    const w = workflow(fields), run = await reviewed(c, w, EVM_OWNER);
+    timeout = true;
+    await expect(c.service.begin(run.id, EVM_OWNER, w)).rejects.toThrow('UNIVERSAL_ROUTE_REVALIDATION_UNAVAILABLE');
+    expect(await c.service.load(run.id)).toMatchObject({ phase: 'AUTHORIZED', attempts: [], routeChanges: [] });
   });
 });

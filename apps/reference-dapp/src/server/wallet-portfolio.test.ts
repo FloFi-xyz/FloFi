@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { describe, expect, it } from 'vitest';
-import { AAVE_V3_MARKETS, toChecksumAddress, type AssetCatalog, type CanonicalAsset } from '@defi-workflow-engine/action-registry';
+import { describe, expect, it, vi } from 'vitest';
+import { AAVE_V3_MARKETS, UNISWAP_V3_BASE, toChecksumAddress, type AssetCatalog, type CanonicalAsset } from '@defi-workflow-engine/action-registry';
 import { base58Decode, base58Encode, type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
 import type { PriceFeedAsset, PriceSource } from '../automations/price-source.ts';
 import { clockAccount, interestBearing, metadataPointer, scaledUiAmount, token2022Mint } from '../test-utils/token-2022-fixtures.ts';
@@ -18,7 +18,7 @@ const WSOL_MINT = 'So11111111111111111111111111111111111111112', UNLISTED_MINT =
 const TOKEN_PROGRAM = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', TOKEN_2022 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
 const MAINNET_GENESIS = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
 const address = (n: number) => '0x' + n.toString(16).padStart(40, '0');
-const WETH = address(0xe1), USDC = address(0xc1), DAI = address(0xd1), FAKE_WETH = address(0xf1);
+const WETH = UNISWAP_V3_BASE.weth.toLowerCase(), USDC = address(0xc1), DAI = address(0xd1), FAKE_WETH = address(0xf1);
 
 function asset(network: CatalogNetworkId, symbol: string, token: string | null, decimals: number, assetClass: CanonicalAsset['assetClass'] = 'TOKEN'): CanonicalAsset {
   const { chain, chainId, name } = CATALOG_NETWORKS[network];
@@ -132,6 +132,14 @@ describe('wallet portfolio: EVM reads through one Multicall3 aggregate', () => {
     // The raw token balance stays canonical; the shown balance is the underlying shares.
     expect(portfolio.holdings.map(h => [h.symbol, h.units, h.displayUnits, h.displayBasis, h.price])).toEqual([['AAPL', '3000000000000000000', '6000000000000000000', 'STOCK_MULTIPLIER', null]]);
   });
+  it('counts each listed contract once and verifies the wrapped native contract even if the asset class is wrong', async () => {
+    const tokens = [asset('base', 'WETH', FAKE_WETH, 18, 'WRAPPED_NATIVE'), ...Array.from({ length: 2 }, () => asset('base', 'WETH', WETH, 18, 'WRAPPED_NATIVE'))];
+    const read = await readWalletPortfolio({ evm: OWNER, solana: null }, {}, seams({ modes: { base: 'live' }, catalogs: { base: catalog('base', tokens) },
+      chains: { base: base({ [WETH]: 10n ** 18n, [FAKE_WETH]: 10n ** 18n }) }, prices: prices({ ETH: '3000' }) }));
+    expect(read.holdings).toHaveLength(2);
+    expect(read.pricedTotalUsd).toBe('3000.00');
+    expect(read.holdings.find(h => h.address === FAKE_WETH)?.valueUsd).toBeNull();
+  });
   it('never prices a non-canonical stablecoin, or a token that only shares the WETH symbol, and shows no total without a price source', async () => {
     const tokens = [asset('base', 'USDC', USDC, 6, 'STABLECOIN'), asset('base', 'WETH', FAKE_WETH, 18, 'TOKEN')];
     const priced = await readWalletPortfolio({ evm: OWNER, solana: null }, {}, seams({ modes: { base: 'live' }, catalogs: { base: catalog('base', tokens) },
@@ -141,6 +149,16 @@ describe('wallet portfolio: EVM reads through one Multicall3 aggregate', () => {
     const none = await readWalletPortfolio({ evm: OWNER, solana: null }, {}, seams({ modes: { base: 'live' }, chains: { base: base({ [WETH]: 10n ** 18n }, 10n ** 18n) } }));
     expect(none).toMatchObject({ pricedTotalUsd: null, priceSource: null, unpricedCount: 2, mocked: false });
     expect(none.holdings.every(h => h.price === null && h.valueUsd === null)).toBe(true);
+  });
+  it('keeps verified values when a different price feed times out', async () => {
+    const coin = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
+    const source = prices({ USDC: '1' });
+    const read = await readWalletPortfolio({ evm: OWNER, solana: null }, {}, seams({ modes: { base: 'live' }, budgetMs: 40,
+      catalogs: { base: catalog('base', [asset('base', 'USDC', coin, 6, 'STABLECOIN')]) },
+      chains: { base: base({ [coin]: 4_000_000n }, 10n ** 18n) },
+      prices: { ...source, observe: (asset, now) => asset === 'ETH' ? new Promise<never>(() => {}) : source.observe(asset, now) } }));
+    expect(read).toMatchObject({ pricedTotalUsd: '4.00', unpricedCount: 1 });
+    expect(source.observed).toEqual(['USDC']);
   });
   it('values canonical USDC and USDT only from their own verified feeds, observed only when such a holding exists', async () => {
     const BASE_USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', ETH_USDC = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', BRIDGED_USDT = address(0xb7);
@@ -433,4 +451,47 @@ describe('wallet portfolio: input, enablement and cache', () => {
     expect(log.filter(entry => entry.method === 'eth_chainId')).toHaveLength(1);
     expect([...cache.values()][0]!.ttlMs).toBe(30_000);
   });
+});
+
+it('shares the guarded Portfolio reader on same-origin requests without caching addresses in URLs or responses', async () => {
+  const walletPortfolio = vi.fn().mockResolvedValue({ ok: false, code: 'PORTFOLIO_BUSY' });
+  vi.doMock('../app/portfolio-action', () => ({ walletPortfolio }));
+  try {
+    const { GET } = await import('../app/api/dashboard/portfolio/route');
+    const url = 'http://localhost/api/dashboard/portfolio';
+    expect((await GET(new Request(url, { headers: { 'sec-fetch-site': 'cross-site' } }))).status).toBe(403);
+    expect((await GET(new Request(url + '?evm=example'))).status).toBe(400);
+    expect(walletPortfolio).not.toHaveBeenCalled();
+    const response = await GET(new Request(url, { headers: { 'sec-fetch-site': 'same-origin', 'x-flofi-evm': OWNER, 'x-flofi-solana': SOL_OWNER } }));
+    expect(walletPortfolio).toHaveBeenCalledWith({ evm: OWNER, solana: SOL_OWNER });
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(await response.json()).toEqual({ ok: false, code: 'PORTFOLIO_BUSY' });
+  } finally { vi.doUnmock('../app/portfolio-action'); }
+});
+
+it('retries unavailable prices and shares successful market enrichment only for the same cached snapshot', async () => {
+  const request = { evm: OWNER, solana: null };
+  const raw = await readWalletPortfolio(request, {}, seams({ modes: { base: 'live' }, chains: { base: base({ [USDC]: 10n ** 6n }) } }));
+  const enriched = { ...raw, pricedTotalUsd: '0.99' };
+  const cached = vi.fn().mockReturnValue(Promise.resolve(raw));
+  const valueMissing = vi.fn().mockResolvedValueOnce(raw).mockResolvedValueOnce(enriched).mockResolvedValueOnce(raw);
+  vi.doMock('./wallet-portfolio', () => ({ cachedWalletPortfolio: cached }));
+  vi.doMock('./portfolio-intelligence', () => ({ portfolioIntelligence: { valueMissing } }));
+  vi.doMock('./flight-access', () => ({ withFlightAccess: (work: () => unknown) => work() }));
+  try {
+    const { walletPortfolio } = await import('../app/portfolio-action');
+    expect(await walletPortfolio(request)).toEqual({ ok: true, portfolio: raw });
+    const [a, b] = await Promise.all([walletPortfolio(request), walletPortfolio(request)]);
+    expect(a).toEqual({ ok: true, portfolio: enriched });
+    expect(b).toEqual(a);
+    expect(await walletPortfolio(request)).toEqual(a);
+    expect(valueMissing).toHaveBeenCalledTimes(2);
+    cached.mockReturnValueOnce(Promise.resolve({ ...raw }));
+    expect(await walletPortfolio(request)).toEqual({ ok: true, portfolio: raw });
+    expect(valueMissing).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.doUnmock('./wallet-portfolio');
+    vi.doUnmock('./portfolio-intelligence');
+    vi.doUnmock('./flight-access');
+  }
 });

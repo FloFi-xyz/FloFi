@@ -62,11 +62,35 @@ describe('agent requests and replies', () => {
   });
 });
 
+describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: an AI reply\'s blocks in the conversation history', () => {
+  const block = (value: unknown) => `\`\`\`flofi\n${JSON.stringify(value)}\n\`\`\``;
+  it('shows the blocks to the person and keeps a short line per block for the model, so the reply\'s question stays in its bound', () => {
+    const s = session();
+    const big = block({ type: 'comparison', title: 'Tokens', columns: [{ title: 'A' }, { title: 'B' }, { title: 'C' }, { title: 'D' }],
+      rows: Array.from({ length: 10 }, (_, index) => ({ label: `Figure number ${index}`, format: 'usd', values: [1.5, 2.5, 3.5, 4.5] })) });
+    const first = agentSay(s, 'compare them', said(`${big}\n\n${big}\n\nWhich one should I research first?`));
+    expect(first.reply.text).toContain('"type":"comparison"');
+    const second = agentSay(s, 'the second', said('Researching B.'));
+    const history = second.request.messages[1]!.text;
+    expect(history).toBe('[FloFi showed a comparison: Tokens]\n\n[FloFi showed a comparison: Tokens]\n\nWhich one should I research first?');
+  });
+  it('bounds a reply again after a saved name is masked, so the next request is still valid', () => {
+    const s = session();
+    s.recipients = [{ id: 'r1', label: 'Max', address: OTHER_ADDRESS, ecosystem: 'EVM', createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' }];
+    agentSay(s, 'tell me a long story', said(`${'max '.repeat(600)}end`));
+    const next = agentSay(s, 'thanks', said('You are welcome.'));
+    expect(() => agentMessagesOf(next.request)).not.toThrow();
+    expect(next.request.messages[1]!.text.length).toBeLessThanOrEqual(COPILOT_AGENT_LIMITS.maxTranscriptReplyLength);
+  });
+});
+
 describe('the engine in agent mode', () => {
   it('sends ordinary conversation to the model with the whole history, and shows its words without proposing anything', () => {
     const s = session();
     const first = agentSay(s, 'hey, what even is impermanent loss?', said('Impermanent loss is what you give up versus simply holding when pool prices move.'));
     expect(first.reply).toMatchObject({ kind: 'ANSWER', text: 'Impermanent loss is what you give up versus simply holding when pool prices move.', options: [] });
+    // BUILD-FLOFI-COPILOT-PRESENTATION-001: the model's own reply is marked for rich rendering (FloFi's deterministic replies never are).
+    expect(first.reply.agent).toBe(true);
     expect(first.reply.command).toBeUndefined();
     expect(s.pending).toBeNull();
     const second = agentSay(s, 'why?', said('Because the pool rebalances against the price move.'));
@@ -373,5 +397,80 @@ describe('the engine in agent mode', () => {
     expect(start.agentRequest).toBeUndefined();
     expect(Object.keys(start.request.messages[0]!).sort()).toEqual(['role', 'text']);
     expect(finishTurn(start.turn, { ok: true, intent: intent.action(swap10) }, s.env()).reply.kind).toBe('PROPOSAL');
+  });
+});
+
+describe('a market list the model showed with its own tools', () => {
+  it('replaces the list FloFi stored, so "the second token" never means a token of an older list', () => {
+    const s = session();
+    s.state = { ...s.state, market: { list: [{ address: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', symbol: 'BONK', name: null, decimals: 5 }], focus: [], ask: null } };
+    s.state = { ...s.state, market: { ...s.state.market!, focus: [s.state.market!.list[0]!] } };
+    agentSay(s, 'which tokenized stocks are moving on Robinhood Chain today?', said('Here are some tokens.', { tools: ['discover_tokens'] }));
+    // Neither the list nor the token researched earlier answers "the second token" or "the token we just analyzed" now.
+    expect(s.state.market).toMatchObject({ list: [], focus: [] });
+    // Any other read-only tool leaves the stored list as it was.
+    const t = session();
+    t.state = { ...t.state, market: { list: [{ address: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', symbol: 'BONK', name: null, decimals: 5 }], focus: [], ask: null } };
+    agentSay(t, 'what does impermanent loss mean?', said('It is the loss versus holding.', { tools: ['flofi_reference'] }));
+    expect(t.state.market?.list).toHaveLength(1);
+  });
+});
+
+describe('BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001: one market memory for agent and deterministic answers', () => {
+  const MINT_A = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU', MINT_B = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', MINT_C = 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm';
+  const OTHER_MINT = '9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin';
+  const tokenA = { address: MINT_A, symbol: 'AAA', name: 'Alpha', decimals: 6, program: 'SPL_TOKEN' as const };
+  const tokenB = { address: MINT_B, symbol: 'BONK', name: 'Bonk', decimals: 5, program: 'SPL_TOKEN' as const };
+  const tokenC = { address: MINT_C, symbol: 'PUNCH', name: 'Punch', decimals: 6, program: 'TOKEN_2022' as const };
+  const shown = { list: [tokenA, tokenB, tokenC], ask: { mode: 'trending' as const }, focus: [] };
+  const remembered = () => { const s = session(); agentSay(s, 'show me treding tokens on solana', said('1. AAA\n2. BONK\n3. PUNCH', { tools: ['discover_tokens'], market: shown })); return s; };
+  const swapInto = (asset: string) => called(intent.action(act.swap({ network: 'SOLANA', inputAsset: 'USDC', outputAsset: asset, amount: '1' })));
+
+  it('keeps the list the agent\'s market tools returned, exactly, and hands it to the next agent turn', () => {
+    const s = remembered();
+    expect(s.state.market?.list.map(token => token.address)).toEqual([MINT_A, MINT_B, MINT_C]);
+    expect(s.state.market?.list[2]?.program).toBe('TOKEN_2022');
+    const next = startTurn(s.state, 'Research the 4 token', { ...s.env(), agent: true });
+    if (next.kind !== 'REMOTE' || !next.agentRequest) throw new Error('expected an agent turn');
+    expect(next.agentRequest.market?.list.map(token => [token.position, token.symbol, token.asset])).toEqual([[1, 'AAA', `${MINT_A}@6`], [2, 'BONK', `${MINT_B}@5`],
+      [3, 'PUNCH', `${MINT_C}@6`]]);
+    expect(next.agentRequest.market?.list[2]).toMatchObject({ tokenProgram: 'Token-2022', jupiterSwap: 'UNSUPPORTED_TOKEN_PROGRAM' });
+    // A malformed memory from a result is never stored.
+    const t = session();
+    agentSay(t, 'show me trending tokens', said('Here they are.', { tools: ['discover_tokens'], market: { list: [{ address: 'not-a-mint', symbol: 'X', name: null, decimals: 6 }] } }));
+    expect(t.state.market?.list ?? []).toEqual([]);
+  });
+  it('accepts a swap into a remembered token by its exact asset only, never another mint or other decimals', () => {
+    const ok = agentSay(remembered(), 'swap 1 usdc into the one with the highest liquidity', swapInto(`${MINT_B}@5`));
+    expect(ok.reply.text).not.toContain('you wrote yourself');
+    expect(['PROPOSAL', 'CLARIFICATION']).toContain(ok.reply.kind);
+    const other = agentSay(remembered(), 'swap 1 usdc into the one with the highest liquidity', swapInto(`${OTHER_MINT}@6`));
+    expect(other.reply).toMatchObject({ kind: 'UNSUPPORTED', text: expect.stringContaining('you wrote yourself') });
+    const decimals = agentSay(remembered(), 'swap 1 usdc into the one with the highest liquidity', swapInto(`${MINT_B}@6`));
+    expect(decimals.reply).toMatchObject({ kind: 'UNSUPPORTED', text: expect.stringContaining('you wrote yourself') });
+  });
+  it('lets the same turn act on the token its research just read', () => {
+    const s = session();
+    const out = agentSay(s, 'research AAA and buy 1 usdc of it', { ...swapInto(`${MINT_A}@6`), market: { focus: [tokenA] } } as CopilotAgentResult);
+    expect(out.reply.text).not.toContain('you wrote yourself');
+    expect(s.state.market?.focus.map(token => token.address)).toEqual([MINT_A]);
+  });
+  it('does not add a swap step for a Token-2022 token: says why and what FloFi can do instead', () => {
+    const s = remembered();
+    const out = agentSay(s, 'compra 1 USDC daquele que acabamos de ver', swapInto(`${MINT_C}@6`));
+    expect(out.reply.kind).toBe('UNSUPPORTED');
+    expect(out.reply.command).toBeUndefined();
+    expect(out.reply.text).toContain('Token-2022');
+    expect(out.reply.text).toContain('AAA, BONK');
+    expect(out.reply.text).toContain('research another token from the list');
+    // The memory survives the refusal, so the conversation goes on from the same list.
+    expect(s.state.market?.list).toHaveLength(3);
+  });
+  it('lets FloFi\'s deterministic follow-ups read a list the agent produced', () => {
+    const s = remembered();
+    s.marketReader = () => ({});
+    const reply = s.say('Swap 1 USDC into the second token');
+    expect(JSON.stringify(reply)).not.toContain('There is no token list');
+    expect(JSON.stringify(s.state.draft?.intent ?? reply?.command ?? null)).toContain(MINT_B);
   });
 });

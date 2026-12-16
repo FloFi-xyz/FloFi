@@ -14,7 +14,8 @@ import { parseStateLanguage } from './state-language.ts';
 import type { ChannelLanguage } from './config.ts';
 import type { ChannelAdapter, ChannelId, ChannelReply } from './types.ts';
 
-export type SubscriptionLink = { readonly ok: true; readonly label: string; readonly days: number } | { readonly ok: false; readonly code: string };
+/** `account` (P06): the chat was linked to a FloFi account (every wallet it verifiably holds); `label` is then empty. */
+export type SubscriptionLink = { readonly ok: true; readonly label: string; readonly days: number; readonly account?: boolean } | { readonly ok: false; readonly code: string };
 export type ChannelSubscriptions = {
   readonly link: (input: { readonly channel: ChannelId; readonly conversationId: string; readonly code: string; readonly now: Date }) => Promise<SubscriptionLink>;
   readonly unlink: (conversationId: string) => Promise<boolean>;

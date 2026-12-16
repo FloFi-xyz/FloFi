@@ -8,7 +8,7 @@
  * the buttons stay visible but disabled, with the reason; nothing is estimated.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { walletPortfolio } from '../app/portfolio-action';
+import { samePortfolioWallet, shortcutPortfolio } from '../appv2/portfolio-store';
 import { amountBalance, amountShortcuts, amountSource, NATIVE_FEE_RESERVE, relativeShortcut, shortcutFigure, workflowTouches, type AmountShortcut, type AmountShortcutKey,
   type AwaitingAmount } from '../domain/amount-shortcuts';
 import { networkCatalogsVersion, subscribeNetworkCatalogs } from '../domain/asset-catalogs';
@@ -44,17 +44,21 @@ export function AmountShortcuts({ request, evm, solana, workflow, disabled, stil
   const [changed, setChanged] = useState(false), [working, setWorking] = useState(false);
   const readAt = useRef(0), alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  const load = useCallback(async (): Promise<Read> => {
+  const load = useCallback(async (fresh: number): Promise<Read> => {
     if (!source || !owner) return { status: 'unavailable', reason: 'wallet' };
-    const result = await walletPortfolio({ evm: source.ecosystem === 'evm' ? owner : null, solana: source.ecosystem === 'solana' ? owner : null }).catch(() => null);
-    const balance = result?.ok ? amountBalance(result.portfolio, source) : null;
+    const portfolio = await shortcutPortfolio(evm, solana, source.ecosystem, fresh).catch(() => null);
+    if (!portfolio || !samePortfolioWallet(portfolio, source.ecosystem, owner)) return { status: 'unavailable', reason: 'balance' };
+    const balance = amountBalance(portfolio, source);
     readAt.current = Date.now();
-    return balance?.kind === 'READY' ? { status: 'ready', units: balance.units, observedAt: balance.observedAt } : { status: 'unavailable', reason: 'balance' };
-  }, [source, owner]);
+    return balance.kind === 'READY' ? { status: 'ready', units: balance.units, observedAt: balance.observedAt }
+      : { status: 'unavailable', reason: 'balance' };
+  }, [source, owner, evm, solana]);
   useEffect(() => {
     if (follows) return;
+    let live = true;
     setRead({ status: 'loading' }); setChanged(false);
-    void load().then(next => { if (alive.current) setRead(next); });
+    void load(FRESH_MS).then(next => { if (live) setRead(next); });
+    return () => { live = false; };
   }, [load, follows]);
   // BUILD-FLOFI-BETA-CRITICAL-RECOVERY-001: "todo o USDC que tenho", "half my ETH": the share the person already named is offered first, with the exact
   // figure this read gives; one click sends it through the same fresh-read checks as any shortcut (specialist review: never sent by itself, so the
@@ -77,7 +81,7 @@ export function AmountShortcuts({ request, evm, solana, workflow, disabled, stil
       let current: Read = read;
       const observed = read.observedAt ? Date.parse(read.observedAt) : NaN;
       if (Date.now() - (Number.isFinite(observed) ? Math.min(observed, readAt.current) : readAt.current) > FRESH_MS) {
-        current = await load();
+        current = await load(0);
         if (!alive.current) return;
         setRead(current);
       }

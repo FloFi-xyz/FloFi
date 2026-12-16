@@ -27,6 +27,8 @@ vi.mock('../accounts/privy-context', () => ({ useFloFiPrivy: () => ({ ready: tru
 vi.mock('./workflow-store', () => ({ useWorkflow: () => f.store }));
 vi.mock('./build009-wallet-store', () => ({ useBuild009Wallet: () => ({ account: '0x1111111111111111111111111111111111111111' }) }));
 vi.mock('./asset-catalog-store', () => ({ ensureNetworkCatalog: async () => undefined }));
+const discovery = vi.hoisted(() => vi.fn());
+vi.mock('../app/universal-router-action', () => ({ universalDiscover: discovery }));
 vi.mock('../app/solana-asset-catalog-action', () => ({ loadSolanaAuthoringAssetCatalog: async () => ({ ok: false }) }));
 vi.mock('../components/copilot-ai', () => ({ copilotHelp: () => null,
   useCopilotInterpreter: () => ({ mode: f.respond ? 'replay' : 'off', enabled: Boolean(f.respond), busy: false, mayInterpret: Boolean(f.respond), reset: () => undefined, clear: () => { f.clears += 1; },
@@ -87,6 +89,56 @@ beforeEach(() => {
   harness.slots = []; store(); lifecycle(); simulate.mockClear();
 });
 afterEach(() => { harness.unmount(); vi.useRealTimers(); setActiveNetworkScope(null); });
+
+describe('BUILD-FLOFI-UX-AUTOMATION-001: the plan card stays with the turn that changed the plan', () => {
+  it('marks the confirmation of a chat change, not a later answer about something else, and marks a review the person starts', async () => {
+    await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps');
+    let chat = render();
+    const confirmation = chat.messages.find(message => /^Swap added to your workflow/.test(message.text))!;
+    expect(confirmation.plan).toBe(true);
+    expect(chat.messages.filter(message => message.plan)).toEqual([confirmation]);
+    // A side answer (the plan unchanged) is not marked: the card does not follow it.
+    f.respond = async () => ({ kind: 'ANSWER', text: 'Slippage is the most the price may move against you.', notes: [], options: [], sentence: null, command: null });
+    await say('what is slippage?');
+    chat = render();
+    expect(last(chat).text).toBe('Slippage is the most the price may move against you.');
+    expect(last(chat).plan).toBeUndefined();
+    expect(chat.messages.filter(message => message.plan).map(message => message.id)).toEqual([confirmation.id]);
+    f.respond = null;
+    // The person starts the Review: a step forward in the plan's lifecycle, so its turn holds the card now.
+    await say('Review workflow');
+    chat = render();
+    expect(chat.phase).toBe('SIMULATING');
+    const marked = chat.messages.filter(message => message.plan);
+    expect(marked.at(-1)!.id).toBeGreaterThan(confirmation.id);
+    expect(marked.at(-1)!.role).not.toBe('you');
+  });
+  it('the person\'s next message ends a turn\'s pending mark: a later answer about something else is never marked', async () => {
+    await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps');
+    f.respond = async () => ({ kind: 'ANSWER', text: 'An answer.', notes: [], options: [], sentence: null, command: null });
+    await say('what is slippage?');
+    // A plan change with no message of FloFi's of its own (a stage opened from the card): the latest message holds it.
+    render().markPlan();
+    let chat = render();
+    const holder = chat.messages.at(-1)!;
+    expect(holder.plan).toBe(true);
+    await say('and what is a pool?');
+    chat = render();
+    expect(last(chat).text).toBe('An answer.');
+    expect(last(chat).plan).toBeUndefined();
+    expect(chat.messages.filter(message => message.plan).at(-1)!.id).toBe(holder.id);
+    f.respond = null;
+  });
+  it('marks nothing in a conversation read back as history (a reload hydrating its plan)', async () => {
+    const chat = render();
+    expect(chat.messages.some(message => message.plan)).toBe(false);
+    // The workflow changes with no message of this page yet (a restored plan): the welcome (history) is never marked.
+    editor = editorReducer(editor, { type: 'ADD_SWAP', source: 'CANVAS', baseRevision: editor.workflow.revision, direction: 'USDC_TO_WETH', amount: '1', slippage: '100' } as Command, context);
+    expect(editor.error ?? null).toBeNull(); expect(editor.workflow.revision).toBe(1);
+    store(); lifecycle(); render(); await flush();
+    expect(render().messages.some(message => message.plan)).toBe(false);
+  });
+});
 
 describe('BUILD-FLOFI-CONVERSATIONAL-001 conversational workflow', () => {
   it('BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: starts the Review for a journey step the agent named, but never reverts or opens a wallet request on its reading alone', async () => {
@@ -1512,4 +1564,50 @@ describe('BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004 the whole-workflow run outcome, c
     const quiet = withRun(runOf('COMPLETED', 'RECONCILED', 'g'));
     expect(confirmations(quiet)).toHaveLength(0);
   });
+});
+
+it('quotes a native BTC goal against the selected Arbitrum budget without modifying the workflow', async () => {
+  lifecycle({ walletNetwork: 'Arbitrum One' });
+  discovery.mockResolvedValueOnce({ ok: true, value: { sourceChain: 'eip155:42161', destinationChain: (await import('@defi-workflow-engine/workflow-contracts')).UNIVERSAL_NETWORKS.bitcoin.chain,
+    amount: '50000000', inputToken: { kind: 'TOKEN', address: '0xaf88d065e77c8cc2239327c5edb3a432268e5831', decimals: 6 },
+    outputToken: { kind: 'NATIVE', address: null, decimals: 8 }, candidates: [{ provider: 'relay', executableBy: 'UNIVERSAL_ROUTER', status: 'EXECUTABLE',
+      expectedOutput: '50000', minimumOutput: '49000', expiresAt: new Date(Date.now() + 30000).toISOString(), fees: [] }] } });
+  const reply = await say('quero comprar 0,003 btc com meus 50 usdc');
+  expect(discovery).toHaveBeenCalledWith(expect.objectContaining({ source: 'arbitrum-one', destination: 'bitcoin', amount: '50000000' }));
+  expect(last(reply).role).toBe('ai');
+  expect(last(reply).text).toContain('300 USDC');
+  expect(editor.workflow.nodes).toEqual([]);
+  expect(f.propose).toEqual([]);
+});
+
+it('uses a read-only exact-input swap estimate for other purchase targets', async () => {
+  const request = vi.fn(async () => Response.json({ ok: false }));
+  vi.stubGlobal('fetch', request);
+  try {
+    await say('buy 0.1 ETH with 50 USDC on Base');
+    expect(request).toHaveBeenCalledWith('/api/build-estimate', expect.objectContaining({ method: 'POST' }));
+    expect(editor.workflow.nodes).toEqual([]);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it('isolates a new Bitcoin question from an earlier conversation and its delayed quote', async () => {
+  const pending = deferred<unknown>();
+  discovery.mockReturnValueOnce(pending.promise);
+  const show = (id: string) => harness.render(() => useFlofiConversation({ owner: { namespace: 'eip155', address: reviewOwner },
+    epoch: 0, bridge, direct: true, interfaceLanguage: 'PT', conversation: { id } }));
+  lifecycle({ walletNetwork: 'Arbitrum One' });
+  show('a').send('quero comprar 0,003 btc com meus 50 usdc');
+  await flush();
+  expect(show('a').busy).toBe(true);
+  show('b').send('o que posso fazer com bitcoin?');
+  await flush();
+  const messages = show('b').messages;
+  expect(messages.some(m => m.text.includes('o que posso fazer com bitcoin?'))).toBe(true);
+  pending.resolve({ ok: false });
+  await flush();
+  expect(show('b').messages).toEqual(messages);
+  expect(show('b').busy).toBe(false);
+  expect(show('a').messages.some(m => m.text.includes('50 usdc'))).toBe(true);
+  expect(show('b').messages.some(m => m.text.includes('50 usdc'))).toBe(false);
+  expect(simulate).not.toHaveBeenCalled();
 });

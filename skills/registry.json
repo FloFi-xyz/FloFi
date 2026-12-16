@@ -1,6 +1,6 @@
 {
   "format": "flofi.engineering-skill-registry.v1",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "publishers": {
     "Jupiter": {
       "urlPrefixes": [
@@ -189,6 +189,16 @@
       "urlPrefixes": [
         "https://raw.githubusercontent.com/bitcoin/bitcoin/"
       ]
+    },
+    "CoinGecko": {
+      "urlPrefixes": [
+        "https://docs.coingecko.com/"
+      ]
+    },
+    "Chainlink": {
+      "urlPrefixes": [
+        "https://raw.githubusercontent.com/smartcontractkit/chainlink-evm/"
+      ]
     }
   },
   "skills": [
@@ -221,6 +231,8 @@
     "engineering/finops",
     "engineering/web3-security",
     "engineering/neon-postgresql",
-    "engineering/infrastructure-cicd"
+    "engineering/infrastructure-cicd",
+    "engineering/automations",
+    "engineering/market-intelligence"
   ]
 }

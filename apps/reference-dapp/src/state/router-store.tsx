@@ -4,6 +4,7 @@ import { useLocale } from '../i18n/locale';
 import { watchWalletResponse, walletResultStorage, rememberWalletReport, forgetWalletReport, readWalletReports, walletReportRecorded } from './wallet-request-lifecycle';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { matchesCertifiedBridge } from '../server/universal-router/requests';
 import { useWorkflow } from './workflow-store';
 import { injected, useBuild009Wallet, type SimulateOptions } from './build009-wallet-store';
 import { crossChainRouterMode, routerBegin, routerHandoff, routerInfo, routerInvalidate, routerObserve, routerRefresh, routerReport, routerReview, routerRuns,
@@ -47,6 +48,7 @@ type Store = { network: RouterNetwork; available: boolean; availability: Readonl
   runs: readonly RouterRunSummary[]; notice: string | null;
   /** BUILD-FLOFI-MAINNET-EXEC-002: the last automatic in-place re-quote (the refusal code and the material values it changed), or null. */
   requoted: { readonly code: string; readonly runId: string; readonly changes: readonly BridgeReviewChange[] } | null;
+  adoptBridge(snapshot: SemanticWorkflow, prepared: RouterRecord, session: WalletSession): void;
   simulate(options?: SimulateOptions): Promise<void>; refresh(): Promise<void>; review(): Promise<void>; execute(): Promise<void>; observe(): Promise<void>; switchNetwork(): Promise<void>;
   signIn(): Promise<void>; signOut(): Promise<void>; open(runId: string): Promise<void>; loadRuns(): Promise<void> };
 const Context = createContext<Store | null>(null);
@@ -72,7 +74,7 @@ function readPointer(network: RouterNetwork): Pointer | null {
 export const REQUOTED_IN_PLACE = /_REQUOTED_REVIEW_REQUIRED$/;
 export function RouterProvider({ children }: { children: ReactNode }) {
   const { t: tr } = useLocale();
-  const { runtimeWorkflow } = useWorkflow(), wallet = useBuild009Wallet();
+  const { runtimeWorkflow, selectBridgeRuntime } = useWorkflow(), wallet = useBuild009Wallet();
   const [record, setRecord] = useState<RouterRecord | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
   const [signing, setSigning] = useState(false), [executionEnabled, setExecutionEnabled] = useState(false);
   const [availability, setAvailability] = useState<Record<RouterNetwork, boolean>>(() => Object.fromEntries(NETWORKS.map(n => [n, false])) as Record<RouterNetwork, boolean>);
@@ -232,6 +234,25 @@ export function RouterProvider({ children }: { children: ReactNode }) {
     setRecovered(true);
   }); }
   async function loadRuns() { await operation(async () => { await refreshRuns(); }); }
+  useEffect(() => {
+    if (!recovered || !record || !retired || record.owner !== session?.account || record.owner !== wallet.account ||
+        !matchesCertifiedBridge(workflow, record.workflow)) return;
+    selectBridgeRuntime(workflow, record.workflow);
+  }, [recovered, record, retired, session?.account, wallet.account, workflow, selectBridgeRuntime]);
+  function adoptBridge(snapshot: SemanticWorkflow, prepared: RouterRecord, signedIn: WalletSession) {
+    const route = routerNetworkOf(prepared.workflow);
+    if (record && record.owner === signedIn.account && (record.authorization || record.attempts.length) &&
+        matchesCertifiedBridge(snapshot, record.workflow)) throw new Error('UNIVERSAL_SUBMISSION_UNKNOWN_OBSERVE_EXISTING');
+    if (!route || !matchesCertifiedBridge(snapshot, prepared.workflow) || busyRef.current || latest.current !== snapshot || prepared.phase !== 'PREPARED' || prepared.attempts.length ||
+        prepared.authorization || prepared.owner !== signedIn.account || latestWallet.current.account !== signedIn.account ||
+        networkOfRecord(prepared) !== route) throw new Error('UNIVERSAL_WALLET_CHANGED_REVIEW_REQUIRED');
+    latestSession.current = signedIn;
+    setSession(signedIn);
+    setError(null);
+    setRecovered(false);
+    accept(prepared, route);
+    selectBridgeRuntime(snapshot, prepared.workflow);
+  }
   async function simulate(options: SimulateOptions = {}) { await operation(async () => {
     // HOTFIX-WORKFLOW-CONCURRENCY-001: a pending transaction never blocks a new, separate simulation; the earlier run keeps being observed
     // server-side and stays listed in Dashboard.
@@ -382,7 +403,7 @@ export function RouterProvider({ children }: { children: ReactNode }) {
     }, accept });
   return <Context.Provider value={{ network, available, availability, availabilityKnown, executionEnabled, record, busy, signing, error, retired, recovered, session, sessionReady, runs, notice,
     requoted: requoted && requoted.runId === record?.id ? requoted : null,
-    simulate, refresh, review, execute, observe, switchNetwork, signIn, signOut, open, loadRuns }}>
+    adoptBridge, simulate, refresh, review, execute, observe, switchNetwork, signIn, signOut, open, loadRuns }}>
     {signing && <p role="status">{tr('Open your wallet to approve or reject. You can navigate and check status while waiting.')}</p>}
     <div data-router-wallet-pending={signing ? 'true' : undefined}>{children}</div></Context.Provider>;
 }

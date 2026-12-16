@@ -16,12 +16,13 @@ import { bindConversationScope, chooseHistory, deleteRecent, dropStashedVisit, e
   refreshHistory, scheduleConversationSync, searchKept, stashedVisit, stashVisitForSignIn, syncConversation, type VisitConversation } from './conversation-sync';
 import { useProductBootstrap } from '../state/product-bootstrap';
 import { CONVERSATION_ID } from '../domain/conversation-history';
+import { BUILD_ENTRY } from '../domain/build-entry';
 import { SIDEBAR, dragSidebarTo, drawerLeavesEscape, setSidebarCollapsed, setSidebarWidth, useSidebarState } from './sidebar-state';
 import { closeAccount, openAccount } from './account-dialog';
 import { AgentsPage } from './agents';
 import { SavedPlans } from './plans';
 import { PortfolioPage } from './portfolio';
-import { canvasState, closeCanvas, openCanvas, useCanvasState } from './canvas-state';
+import { canvasState, closeCanvas, openCanvas, settleRepeat, useCanvasState } from './canvas-state';
 import { EditorArea } from './editor';
 import { ChatStart } from './start';
 import { WalletCard } from './wallet-card';
@@ -101,6 +102,8 @@ export function AppV2Shell({ view }: { view: ShellView }) {
     : conversations.entries.filter(item => localMatches(query).includes(item) || (item.persisted && found !== null && found.includes(item.id)));
   // A guest who just signed in: this visit's conversations, carried through sign-in in this tab, until they choose.
   const [visit, setVisit] = useState<readonly VisitConversation[]>([]);
+  // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P05): the kept conversation being read back after a click in Recents (immediate feedback).
+  const [opening, setOpening] = useState<string | null>(null);
 
   /**
    * Recentes and the account's history (`recents.ts`, `conversation-sync.ts`): the conversation shown is recorded from the first message the person
@@ -110,6 +113,17 @@ export function AppV2Shell({ view }: { view: ShellView }) {
   const pageScope = useProductBootstrap().conversationScope ?? null;
   const threadId = view.conversation.threadId, shown = conversations.current, clarification = view.conversation.clarification;
   const perps = view.conversation.perpsContext;
+  // A chat without its messages must not resume a failed plan on reload.
+  // Keep the tab pointer for Canvas drafts and for observing submitted runs.
+  const hasMessages = view.conversation.messages.some(message => message.role === 'you');
+  useEffect(() => {
+    if (threadId !== shown) return;
+    try {
+      if (hasMessages && !view.observingExecution || new URLSearchParams(location.search).has('c'))
+        sessionStorage.removeItem('flofi:active-conversation');
+      else sessionStorage.setItem('flofi:active-conversation', shown);
+    } catch { /* Tab storage is optional. */ }
+  }, [threadId, shown, hasMessages, view.observingExecution]);
   useEffect(() => {
     // Review CHAT-4: while the chat opens another conversation, the write scheduled for the one it leaves runs now instead of being dropped.
     if (threadId !== shown) { flushConversationSync(); return; }
@@ -140,6 +154,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
       if (status.signedIn && status.available) setVisit(stashedVisit()); else if (status.signedIn) dropStashedVisit(); else expireStashedVisit();
       // Once per document (`takeAddressConversation`): this shell is mounted again when the page moves between the conversation and the Editor,
       // and the address may still name a conversation the person has left since.
+      if (view.pathname === '/approve') return;
       const wanted = new URLSearchParams(window.location.search).get('c');
       if (!takeAddressConversation() || !wanted) return;
       if (status.available && CONVERSATION_ID.test(wanted)) await reopen(wanted, null); else stripAddress();
@@ -251,8 +266,12 @@ export function AppV2Shell({ view }: { view: ShellView }) {
    */
   // Re-review F3: a new conversation is the person's later choice too: a reopen still reading (from a pristine conversation, whose identity a new
   // conversation keeps) then shows nothing when its read lands, and the address no longer names the conversation left (a reload starts here).
-  const newConversation = () => { chooseConversation(); stripAddress(); view.newConversation(); };
+  const newConversation = () => { if (view.pathname === '/approve') { router.push('/app'); return; } flushConversationSync(); chooseConversation(); settleRepeat(); closeCanvas(); stripAddress(); view.newConversation(); };
+  // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P03): the logo is the way home — the start of the conversation (Build 0), never the Editor the
+  // workspace last showed. Nothing is reset, deleted or ended: the conversation, its plan and its Canvas stay (Recents, "Build on the canvas").
+  const goHome = () => { if (view.tab !== BUILD_ENTRY) view.setTab(BUILD_ENTRY); };
   async function reopen(id: string, item: RecentConversation | null) {
+    if (view.pathname === '/approve') { router.push(`/app?c=${encodeURIComponent(id)}`); return; }
     // Only the latest request is applied: two quick clicks never show the earlier one once the later was chosen.
     const request = chooseConversation();
     cameFrom.current = { ...cameFrom.current, recent: true };
@@ -265,11 +284,14 @@ export function AppV2Shell({ view }: { view: ShellView }) {
     let workflow = entry?.workflow ?? null, workflowId = entry?.workflowId ?? null, name = entry?.name ?? 'Your Workflow', open = entry?.canvasOpen ?? false;
     flushConversationSync();
     if (!entry || entry.persisted) {
-      const state = await readKept(id, current);
+      // P05: the row shows at once that it is opening, until its read lands (the latest choice only; nothing else waits on it).
+      setOpening(id);
+      const state = await readKept(id, current).finally(() => { if (latestConversationChoice(request)) setOpening(null); });
       if (!current()) return;
       if (state === 'MISSING') { if (!entry) stripAddress(); return; }
       if (state) { workflow = state.workflow; workflowId = state.workflowId; name = state.name; open = state.canvas.open; }
     }
+    settleRepeat();
     showConversation(id);
     view.openConversation(workflow ?? ({ workflowId: workflowId ?? `workflow-${crypto.randomUUID()}`, revision: 0, nodes: [], resourceEdges: [] } as unknown as SemanticWorkflow), name);
     if (open) openCanvas(); else closeCanvas();
@@ -284,8 +306,9 @@ export function AppV2Shell({ view }: { view: ShellView }) {
    * run keeps being followed where it is.
    */
   async function removeRecent(item: RecentConversation) {
-    const current = item.id === conversationsStateNow().current, forget = view.forgetConversation;
+    const forget = view.forgetConversation;
     if (!await deleteRecent(item)) return;
+    const current = item.id === conversationsStateNow().current;
     if (current) newConversation();
     // After the conversation engine has let go of the thread (it writes it one last time when another conversation opens).
     window.setTimeout(() => forget(item.id), current ? FORGET_AFTER : 0);
@@ -310,7 +333,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
     <aside ref={sidebar} id={sidebarId} className={styles.sidebar} aria-label={tr('FloFi navigation')} inert={compact && !drawer}
       {...overlay ? { role: 'dialog', 'aria-modal': true } : {}}>
       <div className={styles.brand}>
-        <Link href={routePath('/app')} className={styles.logo} aria-label={tr('FloFi — go to the conversation')} tabIndex={rail ? -1 : undefined} onClick={() => closeDrawer()}><FloFiLogo/></Link>
+        <Link href={routePath('/app')} className={styles.logo} aria-label={tr('FloFi — go to the conversation')} tabIndex={rail ? -1 : undefined} onClick={() => { closeDrawer(); goHome(); }}><FloFiLogo/></Link>
         {compact
           ? <button type="button" className={styles.iconButton} aria-label={tr('Close sidebar')} onClick={() => closeDrawer(true)}><Icon>{paths.close}</Icon></button>
           : <button type="button" className={styles.iconButton} aria-label={tr(rail ? 'Expand sidebar' : 'Collapse sidebar')} aria-expanded={!rail} aria-controls={sidebarId}
@@ -321,8 +344,9 @@ export function AppV2Shell({ view }: { view: ShellView }) {
         {/* The existing "New workflow": a clean conversation on a new workflow, opening on the chat (it navigates there itself). */}
         <button type="button" className={styles.newConversation} data-active={view.area === 'chat' || undefined} title={rail ? tr('New conversation') : undefined}
           onClick={() => { newConversation(); closeDrawer(); }}><Icon stroke={1.9}>{paths.plus}</Icon>{label(tr('New conversation'))}</button>
-        {NAV.map(item => <Link key={item.id} href={routePath(item.href)} className={styles.navItem} aria-current={active === item.id ? 'page' : undefined}
-          title={rail ? tr(item.label) : undefined} onClick={() => closeDrawer()}><Icon>{item.icon}</Icon>{label(tr(item.label))}</Link>)}
+        {NAV.map(item => <Link key={item.id} href={routePath(item.id === 'automations' && view.pendingSignatures ? '/app/automations?pending=signatures' : item.href)} className={styles.navItem} aria-current={active === item.id ? 'page' : undefined}
+          title={rail ? tr(item.label) : undefined} onClick={() => closeDrawer()}><Icon>{item.icon}</Icon>{label(tr(item.label))}
+          {item.id === 'automations' && !!view.pendingSignatures && <span className={styles.signatureCount} aria-label={tr(view.pendingSignatures === 1 ? '1 pending signature' : '{0} pending signatures', String(view.pendingSignatures))}>{view.pendingSignatures}</span>}</Link>)}
       </nav>
 
       {/* Recentes: the person's conversations, newest activity first (see `recents.ts` for what that is and is not). The list scrolls on its own. */}
@@ -336,7 +360,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
             <input type="search" value={query} placeholder={tr('Search conversations')} autoComplete="off" maxLength={80} onChange={event => setQuery(event.target.value)}
               onKeyDown={event => { if (event.key === 'Escape' && query) { event.preventDefault(); setQuery(''); } }}/></label>
           <ul className={styles.recentsList} aria-labelledby={`${sidebarId}-recents`}>
-            {recents.map(item => <RecentRow key={item.id} item={item} current={conversing && item.id === shown} portal={frame}
+            {recents.map(item => <RecentRow key={item.id} item={item} current={conversing && item.id === shown} portal={frame} opening={item.id === opening}
               open={() => openRecent(item)} remove={() => removeRecent(item)}/>)}
           </ul>
           {searching && recents.length === 0 && <p className={styles.recentsEmpty} role="status">{tr('No conversation matches.')}</p>}
@@ -370,7 +394,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
       <div className={styles.bar}>
         <button ref={opener} type="button" className={styles.iconButton} aria-label={tr('Open sidebar')} aria-expanded={drawer} aria-controls={sidebarId}
           onClick={() => setDrawer(true)}><Icon>{paths.menu}</Icon></button>
-        <Link href={routePath('/app')} className={styles.logo} aria-label={tr('FloFi — go to the conversation')}><FloFiLogo/></Link>
+        <Link href={routePath('/app')} className={styles.logo} aria-label={tr('FloFi — go to the conversation')} onClick={goHome}><FloFiLogo/></Link>
         <button type="button" className={styles.iconButton} aria-label={tr('New conversation')} onClick={newConversation}><Icon stroke={1.9}>{paths.plus}</Icon></button>
       </div>
       <div ref={setAttention} className={styles.attention}/>

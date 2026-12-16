@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** BUILD-SOLANA-TRANSFER-UX-001: the shared chat-to-wallet execution experience, its readable errors and Solana transfers. */
 export const portugueseExecutionUx: Readonly<Record<string, string>> = {
+  'The bridge provider could not be verified. Nothing was sent. Try again later.': 'Não foi possível verificar o fornecedor da ponte. Nada foi enviado. Tente novamente mais tarde.',
+  'The bridge provider did not respond in time. Try again in a moment.': 'O fornecedor da ponte não respondeu a tempo. Volte a tentar dentro de momentos.',
+  'The bridge provider returned an invalid response. Try again later.': 'O fornecedor da ponte devolveu uma resposta inválida. Tente novamente mais tarde.',
+  'The network rejected the bridge transaction during simulation. Nothing was sent.': 'A rede rejeitou a transação da ponte durante a simulação. Nada foi enviado.',
+  'Your source wallet needs more native currency for the network fee.': 'A carteira de origem precisa de mais moeda nativa para pagar a taxa da rede.',
+  'Your source wallet does not hold enough of the asset to bridge this amount.': 'A carteira de origem não tem saldo suficiente do ativo para transferir este montante.',
+  'Across cannot execute this bridge through the Universal Router.': 'A Across não pode executar esta ponte através do Universal Router.',
+  'FloFi could not complete the bridge request. Try again later.': 'A FloFi não conseguiu concluir o pedido de ponte. Tente novamente mais tarde.',
   'Could not switch your wallet to the workflow network. Check your wallet and try again.': 'Não foi possível mudar a carteira para a rede do fluxo. Verifique a carteira e tente novamente.',
   'Maximum token account deposit': 'Depósito máximo da conta de token',
   'Only paid if the recipient token account must be recreated before this transfer lands.': 'Só é pago se for necessário recriar a conta de token do destinatário antes da confirmação da transferência.',

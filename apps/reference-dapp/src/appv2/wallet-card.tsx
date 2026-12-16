@@ -6,7 +6,8 @@ import { useLocale } from '../i18n/locale';
 import type { TopBarWalletView } from '../components/top-bar';
 import { HeaderSettings, type HeaderSettingsView } from '../components/header-settings';
 import { Icon, paths } from './icons';
-import { ecosystemValue, formatUsd, useSharedPortfolio } from './portfolio-store';
+import { ecosystemValue, formatUsd, samePortfolioWallet, useDisplayedPortfolio } from './portfolio-store';
+import { partialValuation } from '../domain/wallet-portfolio';
 import { SettingsDialog } from './settings';
 import { closeAccount, openAccount, returnFromAccount, useAccountSection } from './account-dialog';
 import type { ShellView } from '../components/app-shell';
@@ -52,10 +53,12 @@ function Card({ wallet, wallets, settings, rail, attention, page, closeDrawer }:
   const active = wallet.active;
   // The wallet's verified value: the Portfolio page's own read, shared (one request for both; see portfolio-store.ts). Shown only for the
   // wallet that read is about; while it is being read there is no figure, and when it has none the card says so. Never a zero by default.
-  const balances = useSharedPortfolio(wallets.evm, wallets.solana);
-  const read = active && (active.ecosystem === 'evm' ? wallets.evm?.toLowerCase() === active.address.toLowerCase() : wallets.solana === active.address);
-  const value = read && balances.portfolio ? ecosystemValue(balances.portfolio, active.ecosystem) : null;
-  const worth = !active ? null : value ? formatUsd(value, language === 'PT' ? 'PT' : 'EN') : !read || balances.loading ? null : '—';
+  const balances = useDisplayedPortfolio(wallets.evm, wallets.solana, active);
+  const value = active && balances.portfolio && samePortfolioWallet(balances.portfolio, active.ecosystem, active.address)
+    ? ecosystemValue(balances.portfolio, active.ecosystem) : null;
+  const partial = active && balances.portfolio && partialValuation(balances.portfolio, active.ecosystem);
+  const amount = value ? formatUsd(value, language === 'PT' ? 'PT' : 'EN') : null;
+  const worth = !active ? null : amount ? partial ? tr('Partial {0}', amount) : amount : balances.loading ? null : '—';
   useEffect(() => () => { if (copyTimer.current) clearTimeout(copyTimer.current); }, []);
   useEffect(() => { setCopy('idle'); }, [active?.address]);
 

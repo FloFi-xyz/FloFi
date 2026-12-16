@@ -9,8 +9,7 @@
  *               sequence runtime executes one after another (swap, bridge, supply, transfer: liquidity is not a sequence step)
  *   funding     a later step spends what the step before it actually delivers, capped by an amount: the user's own amount when it is the same
  *               asset (a bridge delivers at most what it sends), otherwise a cap the user states — FloFi never invents one
- *   choice      fewer steps first (the universal router converts and moves in one route); a certified route when one exists unless the user
- *               asked for the lowest cost, in which case the universal router compares every provider's guaranteed amount at Review
+ *   choice      BEST for a cross-network holding unless the user requests the certified route. Preserve the certified funding path for supply.
  *
  * Every value comes from the goal (the caller grounds each one in the user's words); unknown or missing fields are asked one at a time, with
  * options from the registries. The plan grants nothing: each step is still authored through the exact grammar, simulated fresh, reviewed by
@@ -21,6 +20,7 @@ import { bridgeOffers, lendingOffers, solanaLendingOffers } from '../authoring-c
 import { networkIdentity, type NetworkIdentity } from '../network-registry';
 import { networkAllowed, type NetworkScope } from '../network-scope';
 import { capabilityGap, networkCapabilityProfiles } from './capability-api';
+import { defaultUniversalInputAsset, resolveUniversalAsset, type UniversalBridgeInput } from '../universal-bridge-authoring';
 import { fiatReference } from './asset-resolution';
 import type { CopilotLiquidityAction } from '../copilot-intent';
 
@@ -158,7 +158,7 @@ export function planGoal(goal: Goal, scope: NetworkScope): GoalPlan {
     const both = universal(from.network.key) && universal(target.key);
     if (!certified && !both) return { kind: 'UNSUPPORTED', code: 'NO_ROUTE_BETWEEN_NETWORKS', network: target.name,
       options: networkCapabilityProfiles(scope).filter(profile => profile.universalBridge && profile.key !== from.network.key).map(profile => profile.name), alternatives: [] };
-    const best = goal.preference === 'LOWEST_COST' || goal.preference === 'FASTEST' || !certified;
+    const best = (goal.target.use === 'HOLD' && !goal.liquidity && goal.preference === null) || goal.preference === 'LOWEST_COST' || goal.preference === 'FASTEST' || !certified;
     if (goal.preference === 'CERTIFIED_ROUTE' && !certified) return { kind: 'UNSUPPORTED', code: 'NO_ROUTE_BETWEEN_NETWORKS', network: target.name, options: [],
       alternatives: both ? [{ code: 'UNIVERSAL_BEST', network: target.key }] : [] };
     steps.push({ action: 'bridge', network: from.network.key, destinationNetwork: target.key, inputAsset: goal.source.asset, outputAsset: arrive, amount, fundedBy: null,
@@ -186,3 +186,21 @@ export function planGoal(goal: Goal, scope: NetworkScope): GoalPlan {
 }
 /** Display names of a plan's networks (for copy). */
 export const stepNetworkNames = (step: GoalStep): readonly string[] => [nameOf(step.network), ...step.destinationNetwork ? [nameOf(step.destinationNetwork)] : []];
+
+/** One liquid intermediate per swap side. Only the local registry can resolve it.
+ * A bridge can convert assets internally, so the two sides need not use the same intermediate. */
+export function conversionPaths(input: UniversalBridgeInput) {
+  const paths: { swapFirst: boolean; intermediate: string }[] = [];
+  if (input.routing !== 'BEST' || input.source === input.destination || !UNIVERSAL_NETWORKS[input.source].source ||
+      input.destination === 'bitcoin' || Number(input.slippage) < 2 || same(input.inputAsset, input.outputAsset)) return paths;
+  for (const swapFirst of [true, false]) {
+    const network = swapFirst ? input.source : input.destination;
+    if (!swapFirst && input.recipient || capabilityGap('PUBLIC_MAINNET', 'swap', network)) continue;
+    const stable = defaultUniversalInputAsset(network);
+    const side = resolveUniversalAsset(network, swapFirst ? input.inputAsset : input.outputAsset).asset;
+    const token = resolveUniversalAsset(network, stable).asset;
+    const intermediate = side.kind === 'TOKEN' && token.kind === 'TOKEN' && side.address === token.address ? UNIVERSAL_NETWORKS[network].native.symbol : stable;
+    paths.push({ swapFirst, intermediate });
+  }
+  return paths;
+}

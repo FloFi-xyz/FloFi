@@ -24,6 +24,7 @@ import { authoringAssetSymbol } from './asset-catalogs';
 import { amountReadings, canonicalDecimal, mentionedNetworks, SELF_RECIPIENT } from './copilot-authoring';
 import { ecosystemOfAddress, matchSavedRecipients, recipientLabelKey, reservedRecipientLabel, savedRecipientAddress, type SavedRecipient,
   type SavedRecipientEcosystem } from './saved-recipients';
+import { networkOfCopilot } from './network-registry';
 import type { Workflow } from './initial-workflow';
 
 type Language = 'EN' | 'PT';
@@ -60,7 +61,7 @@ export function writtenRecipient(phrase: string, recipients: readonly SavedRecip
 const AMOUNT = String.raw`(\d(?:[\d.,]*\d)?)`;
 const ASSET = String.raw`([A-Za-z][A-Za-z0-9.-]{0,23})`;
 /** "<amount> [<asset>] para|to " — the start of one payment clause (digits inside an address or a word never start one). */
-const clauseStart = () => new RegExp(String.raw`(?<![\p{L}\p{N}_.,])${AMOUNT}\s*(?:${ASSET}\s+)?(?:to|for|para|pra|pro)\s+`, 'giu');
+const clauseStart = () => new RegExp(String.raw`(?<![\p{L}\p{N}_.,])${AMOUNT}\s*(?:${ASSET}\s+)?(?:(?:no total|in total|total|equally|igualmente)\s+)?(?:(?:on|in|via|through|pela|pelo|na|no|em)\s+([\p{L}\d-]+(?:\s+[\p{L}\d-]+){0,2}?)\s+)?(?:to|for|para|pra|pro|entre|between|among)\s+`, 'giu');
 const SEPARATOR = /(\s*[,;]\s*|\s+(?:e|and|&)\s+)/i;
 const NETWORK_TAIL = /\s+(?:on|in|via|through|pela|pelo|na|no|em)\s+/gi;
 const STOP = /[.!?](?:\s|$)|\s+(?:then|and then|depois|e depois|e então|e entao)\s+/i;
@@ -94,8 +95,16 @@ function phrasesOf(section: string, recipients: readonly SavedRecipient[]): stri
 export type NamedClause = { readonly written: string; readonly readings: readonly string[]; readonly asset: string | null; readonly phrases: readonly string[] };
 /** One payment: a clause's amount and asset for one of its recipients. */
 export type NamedPayment = { readonly clause: number; readonly written: string; readonly readings: readonly string[]; readonly asset: string | null; readonly phrase: string };
+/** Only a complete registered network name or alias can separate an asset from its recipient list. */
+export function exactBatchNetwork(text: string) {
+  const name = text.trim().replace(/[.!?]+$/, '').toLowerCase();
+  return mentionedNetworks(name).find(id => {
+    const network = networkOfCopilot(id);
+    return [network.name, ...network.aliases].some(alias => alias.toLowerCase() === name);
+  });
+}
 export function namedClauses(text: string, recipients: readonly SavedRecipient[]): NamedClause[] {
-  const starts = [...text.matchAll(clauseStart())];
+  const starts = [...text.matchAll(clauseStart())].filter(match => !match[3] || exactBatchNetwork(match[3]));
   const clauses = starts.map((match, index) => {
     const end = match.index + match[0].length, next = starts[index + 1]?.index ?? text.length;
     return { written: match[1]!, readings: amountReadings(match[1]!), asset: match[2] ?? null, phrases: phrasesOf(sectionOf(text.slice(end, next)), recipients) };
@@ -176,8 +185,29 @@ export function amountReading(key: string, written: string, readings: readonly s
 export const bareAddress = (text: string): string | null => { const value = text.trim().replace(/[.!]+$/, ''); return EVM_ADDRESS.test(value) || SOLANA_ADDRESS.test(value) ? value : null; };
 
 // ── Edits of an existing Batch Payment ───────────────────────────────────────────────────────────────────────────────────────────────────
+/** A quantity applied to every member of an already identified list. This only binds fields of a transfer the agent called. */
+export function eachPayment(text: string, recipients: readonly SavedRecipient[]) {
+  const clauses = namedClauses(text, recipients), clause = clauses[0];
+  return clauses.length === 1 && clause?.phrases.length === 1 && /^(?:cada (?:um|uma|destinatario)|each(?: one| recipient)?)$/.test(phraseKey(clause.phrases[0]!))
+    && matchSavedRecipients(text, recipients).kind === 'NONE' ? clause : null;
+}
+
+/** Never multiply a stated total. Only an explicit equal split and an exact decimal identity can ground a derived share. */
+export function batchDistribution(words: string): 'EACH' | 'SPLIT' | 'ASK' {
+  const explicit = /\b(?:equally|evenly|igualmente|por igual|em partes iguais)\b/i.test(words);
+  const total = /\b(?:total|split|divide|divid[aeir]|dividir|distribu[ai]|distribuir|entre|between|among)\b/i.test(words);
+  return explicit && total ? 'SPLIT' : total ? 'ASK' : 'EACH';
+}
+export function exactShare(total: string, share: string, count: number): boolean {
+  const decimals = Math.max(total.split('.')[1]?.length ?? 0, share.split('.')[1]?.length ?? 0);
+  const units = (amount: string) => {
+    const [whole, fraction = ''] = amount.split('.');
+    return BigInt(whole + fraction.padEnd(decimals, '0'));
+  };
+  return units(total) === units(share) * BigInt(count);
+}
 export type BatchEdit = { readonly op: 'ADD'; readonly clauses: readonly NamedClause[] }
-  | { readonly op: 'AMOUNT'; readonly phrase: string; readonly written: string; readonly readings: readonly string[]; readonly asset: string | null }
+  | { readonly op: 'AMOUNT' | 'EACH'; readonly phrase: string; readonly written: string; readonly readings: readonly string[]; readonly asset: string | null }
   | { readonly op: 'REMOVE'; readonly phrases: readonly string[] } | { readonly op: 'REPLACE'; readonly from: string; readonly to: string };
 const ADD_CUE = /^(?:(?:por favor|please),?\s+)?(?:(?:adicion[ae](?:r)?|inclu[ai](?:r)?|acrescent[ae](?:r)?|coloqu[e]|colocar|coloca|bot[ae](?:r)?|ponha|p[oõ]e|add|include|plus)\s+)?(?:(?:mais|tamb[ée]m|another|also|outro|outra)\s+)?/i;
 const ADD_VERB = /^(?:(?:por favor|please),?\s+)?(?:adicion[ae](?:r)?|inclu[ai](?:r)?|acrescent[ae](?:r)?|coloqu[e]|colocar|coloca|bot[ae](?:r)?|ponha|p[oõ]e|add|include|plus)\b/i;
@@ -237,6 +267,14 @@ function existingPayment(phrase: string, input: BatchPaymentInput, recipients: r
   if (written.kind !== 'NAME') return null;
   const picked = answers.picks?.[key] ? recipients.find(recipient => recipient.id === answers.picks![key]) : undefined;
   if (picked) return indexOf(picked.address);
+  // Resolve only whole recipient references. A step ordinal ("second step") belongs to the workflow.
+  if (matchSavedRecipients(phrase, recipients).kind === 'NONE') {
+    const ordinal = key.replace(/ (?:destinatario|destinataria|recipient)$/, '');
+    const at = ['primeir[oa]|first', 'segund[oa]|second', 'terceir[oa]|third', 'quart[oa]|fourth', 'quint[oa]|fifth',
+      'sext[oa]|sixth', 'setim[oa]|seventh', 'oitav[oa]|eighth'].findIndex(pattern => new RegExp(`^(${pattern})$`).test(ordinal));
+    if (at >= 0 && at < input.payments.length) return at;
+    if (/^(?:ultim[oa]|last)$/.test(ordinal)) return input.payments.length - 1;
+  }
   const inPayment = recipients.filter(recipient => input.payments.some(payment => sameRecipient(input.network, payment.recipient, recipient.address)));
   const mention = matchSavedRecipients(phrase, inPayment);
   if (mention.kind === 'ONE') return indexOf(mention.recipient.address);
@@ -271,15 +309,15 @@ export function applyBatchEdit(edit: BatchEdit, input: BatchPaymentInput, recipi
       }
       break;
     }
-    case 'AMOUNT': {
-      const found = existingPayment(edit.phrase, input, recipients, answers);
+    case 'EACH': case 'AMOUNT': {
+      const found = edit.op === 'EACH' ? -1 : existingPayment(edit.phrase, input, recipients, answers);
       if (found === null) return null;
       if (typeof found !== 'number') return ask(found.ask);
       if (edit.asset && !sameAsset(input.network, edit.asset, input.asset)) return refuse({ code: 'ASSET', asset: input.asset });
       const reading = amountReading('amount:0', edit.written, edit.readings, answers);
       if (!reading) return refuse({ code: 'AUTHORING', error: 'BATCH_PAYMENT_AMOUNT_INVALID' });
       if ('ask' in reading) return ask(reading.ask);
-      payments = payments.map((payment, at) => at === found ? { ...payment, amount: reading.amount } : payment);
+      payments = payments.map((payment, at) => edit.op === 'EACH' || at === found ? { ...payment, amount: reading.amount } : payment);
       break;
     }
     case 'REMOVE': {
@@ -318,6 +356,7 @@ export const shortAddress = (address: string): string => address.startsWith('0x'
 const join = (items: readonly string[], language: Language) => items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} ${language === 'PT' ? 'e' : 'and'} ${items.at(-1)}`;
 export const BATCH_CHAT_COPY = {
   EN: {
+    distribution: 'How much should each recipient get? For an equal split, specify the same amount per recipient.',
     created: (total: string, asset: string, to: string) => `I prepared a batch payment of ${total} ${asset} to ${to}.`,
     recipients: (count: number) => `${count} recipients`,
     createdQuestion: 'Would you like to add another recipient and amount, or review the payment?',
@@ -340,6 +379,7 @@ export const BATCH_CHAT_COPY = {
     several: 'This workflow has more than one batch payment. Edit the one you mean on its card. Nothing changed.',
   },
   PT: {
+    distribution: 'Quanto cada destinatário deve receber? Para dividir igualmente, informe o valor por pessoa.',
     created: (total: string, asset: string, to: string) => `Preparei um pagamento em lote de ${total} ${asset} para ${to}.`,
     recipients: (count: number) => `${count} destinatários`,
     createdQuestion: 'Deseja adicionar outro destinatário e valor ou revisar o pagamento?',

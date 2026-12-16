@@ -10,7 +10,7 @@
  *    `RelayNativeDeposit` logs observed on Arbitrum One and Robinhood Chain.
  *  - Relay Solana Depository program `99vQwtBwYtrqqD9YSXbdum3KBdxPAVxYTaQ3cfnJSrN2`: executable, owned by the upgradeable BPF loader,
  *    ProgramData `6y7C7Lfh1WRRbKohE2FQmFBD2asw3yMi17kStwEcAWWF`, upgrade authority `6Bz8AWWipCDf7XCSqNuRXrEtKZM5M4Y56uP9ZRjSaMWD`, last
- *    deployed at slot 386,211,280. The program is upgradeable by Relay: FloFi pins the deployment slot and authority and fails closed on
+ *    deployed at slot 476,090,101 (rechecked 2026-12-14, finalized deposit at 481,512,742). The program is upgradeable by Relay: FloFi pins the deployment slot and authority and fails closed on
  *    any redeployment until it is re-verified.
  * A different deployment anywhere fails closed (`UNIVERSAL_UNEXPECTED_CONTRACT`).
  *
@@ -47,7 +47,9 @@ export type UniversalRouterDeployment = {
   /** BTC-NATIVE-001: the destination-only Bitcoin Mainnet profile. */ readonly bitcoin: UniversalBitcoinDeployment;
   readonly providers: { readonly relay: { readonly api: string; readonly docs: string }; readonly lifi: { readonly api: string; readonly integrator: string };
     /** Mayan's quote API refuses requests without the SDK version it serves (`SDK_VERSION_TOO_OLD`); the value its official SDK sends. */
-    readonly mayan: { readonly api: string; readonly sdkVersion: string }; readonly across: { readonly api: string } };
+    readonly mayan: { readonly api: string; readonly sdkVersion: string;
+      /** BUILD-FLOFI-MAYAN-INTEGRATION-001: Mayan's official swap status API and Circle's CCTP V2 message and attestation API (Iris). */
+      readonly explorer: string; readonly circleIris: string }; readonly across: { readonly api: string } };
   /** A Review authorizes wallet requests for at most this long (provider quotes move with prices and gas). */ readonly reviewTtlSeconds: number;
   readonly defaultSlippageBps: number; readonly maximumSlippageBps: number;
   /** No delivery after this long past the source confirmation: the run needs attention (it keeps observing; refunds are verified). */
@@ -128,14 +130,16 @@ export const UNIVERSAL_ROUTER_DEPLOYMENT: UniversalRouterDeployment = Object.fre
   solana: Object.freeze({ chain: JUPITER_SOLANA_MAINNET.chain, cluster: 'mainnet-beta', walletChain: 'solana:mainnet', genesisHash: JUPITER_SOLANA_MAINNET.genesisHash,
     rpc: JUPITER_SOLANA_MAINNET.rpc, explorer: 'https://solscan.io/',
     relayProgram: '99vQwtBwYtrqqD9YSXbdum3KBdxPAVxYTaQ3cfnJSrN2', relayProgramData: '6y7C7Lfh1WRRbKohE2FQmFBD2asw3yMi17kStwEcAWWF',
-    relayUpgradeAuthority: '6Bz8AWWipCDf7XCSqNuRXrEtKZM5M4Y56uP9ZRjSaMWD', relayDeploymentSlot: 386_211_280,
+    relayUpgradeAuthority: '6Bz8AWWipCDf7XCSqNuRXrEtKZM5M4Y56uP9ZRjSaMWD', relayDeploymentSlot: 476_090_101,
     computeUnitPriceMicroLamports: '50000', maximumComputeUnits: 200_000 }),
   bitcoin: Object.freeze({ chain: BITCOIN_MAINNET, explorer: 'https://mempool.space/', indexers: Object.freeze(['https://mempool.space/api', 'https://blockstream.info/api']),
     finalConfirmations: 6, deliveryAttentionSeconds: 10_800, proofOfWork: 'MAINNET' as const }),
   providers: Object.freeze({
     relay: Object.freeze({ api: 'https://api.relay.link', docs: 'https://docs.relay.link/references/api/api_core_concepts/input-validation' }),
     lifi: Object.freeze({ api: 'https://li.quest/v1', integrator: 'flofi' }),
-    mayan: Object.freeze({ api: 'https://price-api.mayan.finance/v3', sdkVersion: '15_3_0' }), // @mayanfinance/swap-sdk 15.3.0, read 2026-10-25
+    // @mayanfinance/swap-sdk 16.2.0 (mayan-finance/swap-sdk `getSdkVersion`), read 2026-12-15; Circle Iris V2 per developers.circle.com/cctp.
+    mayan: Object.freeze({ api: 'https://price-api.mayan.finance/v3', sdkVersion: '16_2_0', explorer: 'https://explorer-api.mayan.finance/v3',
+      circleIris: 'https://iris-api.circle.com' }),
     across: Object.freeze({ api: 'https://app.across.to/api' }),
   }),
   reviewTtlSeconds: 120, defaultSlippageBps: 50, maximumSlippageBps: UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS, deliveryAttentionSeconds: 3_600,

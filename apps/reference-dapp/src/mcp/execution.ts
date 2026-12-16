@@ -29,6 +29,8 @@ import { scopeOfEnv } from '../domain/network-scope';
 type Env = Readonly<Record<string, string | undefined>>;
 /** Composition semantics of handoffs. A handoff created under another version is re-verified and goes STALE if it no longer reproduces. */
 export const ENGINE_VERSION = 'flofi-engine-2';
+// Only newly proposed sequences may resolve a BEST bridge to a provider-specific step.
+export const BEST_BRIDGE_ENGINE_VERSION = 'flofi-engine-2+best-bridge.1';
 /** Flows that expose `info.executionEnabled` (a separate owner-execution switch). Kept equal to `backend/flows.ts` by a test. */
 export const FLOWS_WITH_EXECUTION_SWITCH: readonly FlowName[] = Object.freeze(['solana-devnet-swap', 'jupiter-swap', 'orca-liquidity', 'uniswap-liquidity',
   'robinhood-transfer',

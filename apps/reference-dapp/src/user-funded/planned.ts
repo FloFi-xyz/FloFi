@@ -5,7 +5,7 @@
  * the prepared artifact the run stores (never from a label), with the step's own asset identities (decimals, symbol) for display.
  */
 import { formatAssetAmount } from '@defi-workflow-engine/action-registry';
-import { assetKey, type AssetRef, type StepRequirement } from '../delegation/steps.ts';
+import { assetKey, type AssetRef, type StepRequirement, type WorkflowRequirement } from '../delegation/steps.ts';
 import type { EvmGroupCalls } from './evm-calls.ts';
 
 /** An amount the owner reads: its asset identity (the run's asset key), raw units, decimals, symbol and the formatted value. */
@@ -37,4 +37,18 @@ export function plannedSteps(requirement: { readonly steps: readonly StepRequire
       recipient: step.action === 'bridge' ? null : s.recipient });
   }
   return out;
+}
+
+/** Owner-only intent, independent of receipt status. Atomic ranges exclude approvals, fee calls and other workflow steps. */
+export function paymentSummaries(requirement: WorkflowRequirement, from: number, to: number) {
+  const batches = (requirement.atomic ?? []).filter(batch => batch.from >= from && batch.to <= to).map(batch => {
+    const legs = requirement.steps.slice(batch.from, batch.to + 1);
+    const payments = legs.map(step => {
+      const input = step.inputs[0]!, recipient = (step.strategy as { recipient: string }).recipient;
+      return { index: step.index, recipient, spend: amountOf(input.amount, input) };
+    });
+    const total = payments.reduce((sum, payment) => sum + BigInt(payment.spend.units), 0n);
+    return { payments, principal: amountOf(total, legs[0]!.inputs[0]!) };
+  });
+  return batches.length ? { batches } : {};
 }

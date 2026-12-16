@@ -13,8 +13,7 @@
  * approval link on the shared approval model.
  */
 import { readChannelDeployment } from '../channels/registry.ts';
-import type { ObservedAsset } from './trigger.ts';
-import type { Side } from './assets.ts';
+import type { Side, TradedAsset } from './assets.ts';
 import type { AutomationConfig } from './config.ts';
 import type { AutomationLogger } from './log.ts';
 import { automationRuntime, newAutomationId, type AutomationHost, type AutomationSeams } from './runtime.ts';
@@ -66,11 +65,17 @@ function schedulePatch(value: unknown): { readonly schedule: SchedulePatchView }
 }
 
 /** Runs one operation for `owner` (the verified principal). Throws a closed code for invalid arguments and every refusal. */
-export async function runAutomationOperation(service: AutomationService, owner: Owner, method: AutomationOperation, args: readonly unknown[]): Promise<unknown> {
+/**
+ * `account`: the FloFi account of this request's verified session (resolved server-side by the BFF, forwarded server-to-server; null without one).
+ * Only the Telegram link operations and the overview's link state read it (P06); every other operation is the verified wallet's alone.
+ */
+export async function runAutomationOperation(service: AutomationService, owner: Owner, method: AutomationOperation, args: readonly unknown[], account: string | null = null): Promise<unknown> {
   const arity = (n: number) => { if (args.length !== n) invalid(); };
   switch (method) {
-    case 'overview': arity(0); return service.overview(owner);
-    case 'create': arity(1); return service.create(owner, args[0]);
+    case 'overview': arity(0); return service.overview(owner, account);
+    case 'create':
+      if (args.length === 2 && typeof args[1] === 'string') return service.create(owner, args[0], args[1]);
+      arity(1); return service.create(owner, args[0]);
     case 'setState': {
       arity(3);
       const action = args[2] === 'PAUSE' || args[2] === 'RESUME' || args[2] === 'ARCHIVE' ? args[2] : invalid();
@@ -87,11 +92,11 @@ export async function runAutomationOperation(service: AutomationService, owner: 
       if (!r || typeof r !== 'object' || Object.keys(r).some(k => !['asset', 'side', 'network', 'amount', 'slippageBps'].includes(k))) invalid();
       if (typeof r!.asset !== 'string' || (r!.side !== 'BUY' && r!.side !== 'SELL') || typeof r!.network !== 'string' || r!.network.length > 40
         || typeof r!.amount !== 'string' || !AMOUNT.test(r!.amount) || !Number.isInteger(r!.slippageBps)) invalid();
-      const prepared = await service.prepareWatchAction(owner, id(args[0]), { asset: r!.asset as ObservedAsset, side: r!.side as Side, network: r!.network as string,
+      const prepared = await service.prepareWatchAction(owner, id(args[0]), { asset: r!.asset as TradedAsset, side: r!.side as Side, network: r!.network as string,
         amount: r!.amount as string, slippageBps: r!.slippageBps as number });
       return { command: prepared.command, summary: prepared.summary };
     }
-    case 'telegramLinkCode': arity(0); return service.telegramLinkCode(owner);
-    case 'telegramUnlink': arity(0); return service.telegramUnlink(owner);
+    case 'telegramLinkCode': arity(0); return service.telegramLinkCode(owner, account);
+    case 'telegramUnlink': arity(0); return service.telegramUnlink(owner, account);
   }
 }

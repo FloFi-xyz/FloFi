@@ -9,6 +9,9 @@ export function reportUniversalFailure(cause: unknown, operation: string,
   const code = cause instanceof Error && CODE.test(cause.message) ? cause.message : 'UNIVERSAL_SERVICE_UNAVAILABLE';
   const correlationId = randomUUID();
   const inner = cause instanceof Error && cause.cause instanceof Error && CODE.test(cause.cause.message) ? cause.cause.message : 'UNCLASSIFIED';
-  log({ event: 'bridge.operation_failed', operation: /^[a-zA-Z]{1,40}$/.test(operation) ? operation : 'unknown', code, causeCode: inner, correlationId });
+  const tagged = cause instanceof Error && 'provider' in cause && typeof cause.provider === 'string' &&
+    ['relay', 'lifi', 'mayan', 'across'].includes(cause.provider) ? cause.provider : undefined;
+  const provider = tagged ?? /^(RELAY|MAYAN|LIFI|ACROSS)_/.exec(inner)?.[1] ?? /^(RELAY|MAYAN|LIFI|ACROSS)_/.exec(code)?.[1];
+  log({ ...provider ? { provider: provider.toLowerCase() } : {}, event: 'bridge.operation_failed', operation: /^[a-zA-Z]{1,40}$/.test(operation) ? operation : 'unknown', code, causeCode: inner, correlationId });
   return { ok: false, code, correlationId };
 }

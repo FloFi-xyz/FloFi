@@ -1,6 +1,6 @@
-# Jupiter Swap API (FloFi engineering skill)
+# Jupiter Swap and Perpetuals
 
-## What FloFi uses
+## Swap path
 - `GET https://api.jup.ag/swap/v2/build` (Metis routing, raw instructions). FloFi assembles, simulates and compiles
   the v0 transaction itself. It does not use `/order`, `/execute` or Jupiter's `/submit` landing service.
 - Query: `inputMint`, `outputMint`, `amount`, `taker`, `slippageBps`, `wrapAndUnwrapSol=true`, `maxAccounts=64`.
@@ -17,3 +17,7 @@
 
 ## Never
 - Never add platform fees, tips (`tipAmount`) or a payer without an explicit, reviewed product decision.
+
+## Perpetuals
+
+The [execution registry](../../../packages/action-registry/src/execution-capabilities.ts) separates gated Solana mainnet Perpetuals from Swap Build. Review market open and full close against the [Perps profile](../../../packages/action-registry/src/jupiter-perps.ts). Bind wallet, market, side and existing position across resume. Check the provider signature, reviewed bytes and owner authorization independently. The provider execution response alone cannot establish settlement. Use compiler replay, signing and reconciler tests. Replay gives no public execution evidence.

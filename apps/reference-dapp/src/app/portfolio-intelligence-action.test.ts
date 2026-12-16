@@ -33,3 +33,16 @@ describe('analyzePortfolioAction', () => {
     expect(analyze).toHaveBeenCalledTimes(3);
   });
 });
+
+it('validates the chain set and wallet family before admitting a multichain read', async () => {
+  const owner = '0x1111111111111111111111111111111111111111', days = 1;
+  for (const scope of [null, {}, { chains: [] }, { chains: ['eip155:1', 'eip155:1'] }, { chains: ['eip155:84532'] },
+    { chains: ['eip155:1'], solana: OWNER }, { chains: ['eip155:8453'], owner }])
+    expect(await analyzePortfolioAction({ owner, days, scope })).toEqual({ ok: false, code: 'PORTFOLIO_REQUEST_INVALID' });
+  expect(acquire).not.toHaveBeenCalled();
+  const scope = { chains: ['eip155:1', 'eip155:42161'] };
+  analyze.mockResolvedValueOnce({ kind: 'UNAVAILABLE', code: 'PORTFOLIO_WALLET_MISMATCH' });
+  expect(await analyzePortfolioAction({ owner, days, scope })).toEqual({ ok: false, code: 'PORTFOLIO_WALLET_MISMATCH' });
+  // A multichain analysis is metered on the public market budgets (the Solana-only call above is not).
+  expect(analyze).toHaveBeenCalledWith({ owner, days, scope }, { admit: expect.any(Function) });
+});

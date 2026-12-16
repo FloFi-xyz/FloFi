@@ -22,7 +22,8 @@ const input: AutomationInput = { version: 1, kind: 'SCHEDULED_DCA', name: 'Weekl
   limits: { maxAmountPerExecution: '10', maxAmountPerPeriod: { amount: '40', period: 'MONTH' },
     maxOccurrencesPerPeriod: { count: 4, period: 'MONTH' }, cooldownMinutes: 60, maxSlippageBps: 50 }, expiresAt: '2027-01-01T00:00:00Z' };
 const capabilities: CapabilityView = { priceSource: 'chainlink', priceEvidence: 'PUBLIC_READ_ONLY', observable: ['ETH'], unavailable: [],
-  routes: [{ asset: 'ETH', network: 'base', networkLabel: 'Base', quote: 'USDC', base: 'WETH', executable: true, reason: null, fundsClass: 'REAL_FUNDS' }] };
+  routes: [{ asset: 'ETH', network: 'base', networkLabel: 'Base', quote: 'USDC', base: 'ETH', executable: true, reason: null, fundsClass: 'REAL_FUNDS' },
+    { asset: 'WETH', network: 'base', networkLabel: 'Base', quote: 'USDC', base: 'WETH', executable: true, reason: null, fundsClass: 'REAL_FUNDS' }] };
 type Element = ReactElement<{ children?: ReactNode; disabled?: boolean; onClick?: () => Promise<void> | void }>;
 function nodes(value: ReactNode): Element[] {
   if (Array.isArray(value)) return value.flatMap(nodes);
@@ -44,6 +45,20 @@ afterEach(() => host.unmount());
 const read = (owner: WorkflowOwner = wallet, proof?: Parameters<typeof CopilotAutomationProposal>[0]['proof']) =>
   host.render(() => CopilotAutomationProposal({ input, owner, ...(proof ? { proof } : {}), dismiss: vi.fn() }));
 
+describe('BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: the card names the asset traded', () => {
+  it('an ETH sale reads native ETH and never WETH; a WETH sale reads WETH', async () => {
+    const sale = (asset: 'ETH' | 'WETH') => ({ ...input, action: { kind: 'ROUTE', asset, side: 'SELL', network: 'base', amount: '0.1', slippageBps: 50 } }) as AutomationInput;
+    for (const asset of ['ETH', 'WETH'] as const) {
+      host.unmount(); host = new HookHarness();
+      const render = () => host.render(() => CopilotAutomationProposal({ input: sale(asset), owner: wallet, dismiss: vi.fn() }));
+      render(); await flush();
+      const text = textOf(render());
+      expect(text).toContain(`Sell · 0.1 ${asset}`);
+      if (asset === 'ETH') expect(text).not.toContain('WETH');
+    }
+  });
+});
+
 describe('Chat automation uses the real owner-scoped management boundary', () => {
   it('checks the server session without prompting or signing and submits the unchanged reviewed manifest', async () => {
     expect(button(read()).props.disabled).toBe(true); await flush();
@@ -51,6 +66,8 @@ describe('Chat automation uses the real owner-scoped management boundary', () =>
     // Account management permission is not promoted to the independent delegated signing proof.
     expect(f.delegation).toHaveBeenLastCalledWith(null, false);
     expect(textOf(tree)).toContain('Every Monday at 09:00 (Europe/Lisbon)');
+    // BUILD-FLOFI-UX-AUTOMATION-001: the owning wallet is named before Create.
+    expect(textOf(tree)).toContain('This automation is created for your EVM wallet 0xaaaa…aaaa.');
     for (const constraint of ['40 / month', '4 / month', 'Cooldown (minutes)60', 'Max price difference limit0.5%', 'Max price difference0.5%', '2027-01-01T00:00:00Z']) expect(textOf(tree)).toContain(constraint);
     await button(tree).props.onClick?.(); await flush();
     expect(f.create).toHaveBeenCalledExactlyOnceWith(wallet, input); expect(textOf(read())).toContain('Automation created. FloFi will ask you before every execution.');
@@ -105,6 +122,41 @@ describe('CG-008 a market monitoring proposal from the chat', () => {
     await button(tree).props.onClick?.(); await flush();
     expect(f.create).toHaveBeenCalledExactlyOnceWith(solana, alert);
   });
+  it('styles both actions, locks during submission and restores the server identity after a lost response', async () => {
+    const proposalId = 'chat-proposal-1', ruleId = 'persisted-rule', onCreated = vi.fn();
+    const input: AutomationInput = { ...alert, action: null, limits: { ...alert.limits, maxAmountPerExecution: null },
+      condition: { type: 'PERCENT_DROP', asset: 'TOKEN', token: BONK, percent: '10', reference: '0.00002', checkEveryMinutes: 15 } };
+    const show = (createdRuleId?: string) => host.render(() => CopilotAutomationProposal({ input, owner: solana, proposalId, onCreated, createdRuleId, dismiss: vi.fn() }));
+    f.overview.mockResolvedValue({ ok: true, value: { capabilities: tokenCapabilities, rules: [] } });
+    const creation = deferred<{ ok: true; value: { ruleId: string } }>();
+    f.create.mockReturnValueOnce(creation.promise);
+    expect(button(show()).props.disabled).toBe(true);
+    await flush();
+    const tree = show();
+    expect(textOf(tree)).toContain('Price falls 10% from $0.00002');
+    expect(textOf(tree)).toContain('Notify me only');
+    expect(textOf(tree)).not.toMatch(/execution|signature|manifest|simulation/i);
+    const buttons = nodes(tree).filter(node => node.type === 'button');
+    expect(buttons.map(b => b.props)).toMatchObject([
+      { className: 'chat-action', 'data-variant': 'primary' }, { className: 'chat-action', 'data-variant': 'secondary' },
+    ]);
+    button(tree).props.onClick?.(); button(tree).props.onClick?.();
+    expect(f.create).toHaveBeenCalledExactlyOnceWith(solana, input, proposalId);
+    const pending = show();
+    expect(textOf(pending)).toContain('Creating automation…');
+    expect(nodes(pending).filter(n => n.type === 'button').every(n => n.props.disabled)).toBe(true);
+    host.unmount(); host = new HookHarness();
+    creation.resolve({ ok: true, value: { ruleId } }); await flush();
+    expect(onCreated).not.toHaveBeenCalled();
+    f.overview.mockResolvedValue({ ok: true, value: { capabilities: tokenCapabilities, rules: [{ proposalId, ruleId }] } });
+    show(); await flush();
+    expect(onCreated).toHaveBeenCalledWith(ruleId);
+    expect(textOf(show())).toContain('Automation created');
+    expect(textOf(show())).not.toMatch(/Create automation|execution|signature/i);
+    host.unmount(); host = new HookHarness();
+    expect(button(show(ruleId))).toBeUndefined();
+    expect(f.overview).toHaveBeenCalledTimes(2);
+  });
   it('cannot be created where the deployment reads no token prices, or where the Solana swap is not handed off', async () => {
     f.overview.mockResolvedValue({ ok: true, value: { capabilities } });
     render(alert); await flush();
@@ -114,7 +166,8 @@ describe('CG-008 a market monitoring proposal from the chat', () => {
     render(alert); await flush();
     const tree = render(alert);
     expect(button(tree).props.disabled).toBe(true);
-    expect(textOf(tree)).toContain('This action is not enabled on this deployment.');
+    // BUILD-FLOFI-UX-AUTOMATION-001 (intentional change): the server's own reason is said, not one sentence for every cause.
+    expect(textOf(tree)).toContain('Real-funds automations are disabled on this deployment.');
     expect(f.create).not.toHaveBeenCalled();
   });
 });

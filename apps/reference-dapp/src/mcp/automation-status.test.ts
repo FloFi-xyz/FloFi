@@ -241,7 +241,7 @@ describe('CG-008 market monitoring rules in the MCP status (read only, unchanged
     expect(assets).not.toHaveProperty('market');
     expect(market).toMatchObject({ ruleId: id('t'), kind: 'PRICE_TRIGGER', summary: ruleSummary(token, 'EN'), market: {
       tokens: [{ network: 'solana', mint: BONK.mint, decimals: 5, symbol: 'BONK', strategyAsset: `${BONK.mint}@5` }],
-      priceSource: { provider: 'coingecko', api: 'onchain', referencePrice: true, realTime: false, maxAgeSeconds: 300 }, checkEveryMinutes: 15,
+      priceSource: { provider: 'coingecko', api: 'onchain', url: 'https://www.coingecko.com/en/api', referencePrice: true, realTime: false, maxAgeSeconds: 300 }, checkEveryMinutes: 15,
       lastObservation: { asset: 'TOKEN', priceUsd: '0.0000123456789', source: 'COINGECKO' } } });
     expect(market!.summary).toContain('CoinGecko reference price, read at each check (not real-time)');
     expect(result.output).toMatchObject({ readOnly: true, authority: expect.stringMatching(/^NONE/), management: expect.stringMatching(/only by its owner in the FloFi app/) });

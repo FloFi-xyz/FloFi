@@ -5,6 +5,7 @@ import { useLocale } from '../i18n/locale';
 import { learningAgree, learningNotice } from '../app/learning-action';
 import { privacyNoticeCookie, privacyNoticeFromCookies, type PrivacyNoticeChoice } from '../domain/privacy-notice';
 import { LEARNING_CHANGED } from '../domain/wallet-proof-events';
+import { useProductBootstrap } from '../state/product-bootstrap';
 import styles from './privacy-notice.module.css';
 
 type Notice = Awaited<ReturnType<typeof learningNotice>>;
@@ -22,11 +23,15 @@ export function PrivacyNotice({ initial }: { initial: PrivacyNoticeChoice | 'UNA
   // The server's reading on the first render (no hydration flip); a later remount (client navigation) reads the answer given since.
   const [answer, setAnswer] = useState<PrivacyNoticeChoice | null>(() => initial !== 'UNANSWERED' ? initial
     : typeof document === 'undefined' ? null : privacyNoticeFromCookies(document.cookie));
-  const [agreed, setAgreed] = useState(false), [notice, setNotice] = useState<Notice | null>(null), [ready, setReady] = useState(false);
+  // P01: the deployment's learning tier is known with the page (`bootstrap.learningTier`); OFF and SESSION need nothing more, so the dialog opens
+  // at its final size instead of growing and re-centring when the read below answers. ENABLED still waits for its basis (automatic learning).
+  const tier = useProductBootstrap().learningTier;
+  const known: Notice | null = tier === 'OFF' || tier === 'SESSION' ? { tier, automatic: 'OFF' } : null;
+  const [agreed, setAgreed] = useState(false), [notice, setNotice] = useState<Notice | null>(known), [ready, setReady] = useState(known !== null);
   const dialog = useRef<HTMLDialogElement>(null), title = useId(), checkbox = useId(), description = useId();
   const open = answer === null;
   // Continue waits for the deployment's basis, so an agreement is never recorded without its effect (a failed read still lets the person answer).
-  useEffect(() => { if (open) void learningNotice().then(setNotice, () => setNotice(null)).finally(() => setReady(true)); }, [open]);
+  useEffect(() => { if (open) void learningNotice().then(setNotice, () => setNotice(previous => previous)).finally(() => setReady(true)); }, [open]);
   useEffect(() => {
     const element = dialog.current;
     if (open && element && !element.open && typeof element.showModal === 'function') element.showModal();

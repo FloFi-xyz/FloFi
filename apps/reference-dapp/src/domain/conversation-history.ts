@@ -14,6 +14,7 @@
  * message, title, plan name or question that may hold a private key, secret key or recovery phrase (`holdsSecret`). A restored conversation can therefore
  * not sign, replay or execute anything: every Review is asked again against a fresh simulation.
  */
+import { withoutActionBlocks } from './copilot-visuals';
 import { JUPITER_PERPS_MARKETS, JUPITER_PERPS_SIDES, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import type { ChatMessage } from './chat-message';
 import type { AwaitingAmount } from './amount-shortcuts';
@@ -64,6 +65,14 @@ export const newConversationId = () => `cnv_${randomBase32()}`;
 const WORDLIKE = /^[a-z]{3,8}$/;
 /** A Bitcoin private key in wallet-import format, standing alone: base58, 51 characters from `5`/`9` (uncompressed) or 52 from `K`/`L`/`c` (compressed). */
 const WIF = /(?:^|[^1-9A-HJ-NP-Za-km-z])(?:[59][1-9A-HJ-NP-Za-km-z]{50}|[KLc][1-9A-HJ-NP-Za-km-z]{51})(?![1-9A-HJ-NP-Za-km-z])/;
+/**
+ * Function words that are not in the BIP-39 English word list: a window containing one is prose (FloFi's own card copy, a sentence),
+ * never a recovery phrase (none of these words is in the BIP-39 English list, checked against @scure/bip39 when written).
+ */
+const PROSE = new Set(['the', 'and', 'for', 'with', 'from', 'your', 'are', 'was', 'were', 'has', 'not', 'but', 'its', 'than', 'which', 'each', 'per',
+  'our', 'their', 'these', 'those', 'does', 'how', 'why', 'who', 'whose', 'been', 'being', 'would', 'should', 'could', 'most', 'both', 'some',
+  'para', 'com', 'que', 'uma', 'por', 'dos', 'das', 'nos', 'seu', 'sua', 'pela', 'pelo', 'mais', 'como', 'sem', 'entre', 'quando', 'sobre',
+  'isso', 'este', 'esta', 'esse', 'essa', 'ele', 'ela', 'eles', 'seus', 'suas', 'pelos', 'pelas', 'cada']);
 export function holdsSecret(text: string): boolean {
   if (mayHoldSecret(text) || WIF.test(text)) return true;
   const words = text.toLowerCase().replace(/\b\d{1,2}\s*[.):-]/g, ' ').replace(/[,.;:!?"'“”()[\]-]/g, ' ').split(/\s+/)
@@ -71,7 +80,7 @@ export function holdsSecret(text: string): boolean {
   // Twelve consecutive word-list-shaped words, nearly all distinct (as a phrase's are; a repeated sentence is not one).
   for (let start = 0; start + 12 <= words.length; start++) {
     const window = words.slice(start, start + 12);
-    if (window.every(word => WORDLIKE.test(word)) && new Set(window).size >= 11) return true;
+    if (window.every(word => WORDLIKE.test(word) && !PROSE.has(word)) && new Set(window).size >= 11) return true;
   }
   return false;
 }
@@ -248,6 +257,8 @@ function questionMessage(value: unknown): ChatMessage | null {
     ({ text: part.text, ...part.options ? { options: part.options } : {}, ...part.question ? { question: part.question } : {}, ...part.notes ? { notes: part.notes } : {} });
   return JSON.parse(JSON.stringify({ id: message.id, role: message.role, ...content(message), ...message.language ? { language: message.language } : {},
     ...message.fixedLanguage ? { fixedLanguage: true } : {}, ...message.verbatim ? { verbatim: true } : {}, ...message.awaitingAmount ? { awaitingAmount: message.awaitingAmount } : {},
+    // BUILD-FLOFI-COPILOT-PRESENTATION-001: an AI-phrased question stays rich text; its quick actions are never restored.
+    ...message.rich ? { rich: true, text: withoutActionBlocks(message.text) } : {},
     ...message.variants ? { variants: { EN: content(message.variants.EN), PT: content(message.variants.PT) } } : {} })) as ChatMessage;
 }
 function bindingOf(value: unknown): PlanBinding | null {

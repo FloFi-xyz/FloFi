@@ -92,7 +92,9 @@ describe('HOTFIX the real worker process loads and runs the workflow-run subsyst
   it('reports worker_enabled, advances an owner-started run, sweeps an unstarted one, and resumes idempotently after a restart', async () => {
     const t = await createTestDatabase(), evidence = await mkdtemp(join(tmpdir(), 'flofi-workflow-run-worker-'));
     try {
-      const h = await workflowRunHarness(t.db, { delegation: false });
+      // The real worker process reads the real clock: the owner-started run is created inside its window on that clock (a run past its window
+      // with nothing prepared for its loaded step is now blocked, BUILD-FLOFI-EXECUTION-RECONCILIATION-002).
+      const h = await workflowRunHarness(t.db, { delegation: false, start: new Date() });
       const run = await startedRun(h);
       const before = await snapshot(h, run.runId, t.db);
       expect(before).toMatchObject({ run: { state: 'RUNNING', currentStep: 0 }, steps: [{ step: 0, state: 'AWAITING_OWNER' }, { step: 1, state: 'PENDING' }],

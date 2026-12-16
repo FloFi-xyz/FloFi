@@ -18,6 +18,15 @@ export type ChatMessage = {
   readonly explorer?: readonly { readonly url: string; readonly label: string }[];
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: the options are the user's own saved names (rendered and sent untranslated). */
   readonly verbatim?: boolean;
+  /**
+   * BUILD-FLOFI-COPILOT-PRESENTATION-001: `text` is an AI reply written as Markdown, with FloFi's checked visual blocks (`domain/copilot-visuals.ts`):
+   * the chat renders it as rich text. BUILD-FLOFI-UX-AUTOMATION-001: FloFi's own market answers are Markdown too (tables and lists, provider text
+   * escaped); its other deterministic messages stay plain text.
+   */
+  readonly rich?: true;
+  /** Display history only. Revalidate identities on read, never restore an authorization. */
+  readonly marketMemory?: import('./market-agent-context').MarketContextPatch | null;
+  readonly automationCard?: { readonly proposalId: string; readonly input: import('../automations/definition').AutomationInput; readonly ruleId?: string };
   /** FloFi's lifecycle copy is written in this language; other `system` copy is translated by the interface. */
   readonly language?: ConversationLanguage;
   readonly review?: ConversationReview; readonly question?: string;
@@ -44,6 +53,12 @@ export type ChatMessage = {
    * that card into view and focuses it (presentation only: nothing is edited). Not kept in history (the step may no longer exist).
    */
   readonly focus?: string;
+  /**
+   * BUILD-FLOFI-UX-AUTOMATION-001: the plan changed in this message's turn (its content, stage or lifecycle). The plan card is shown at the end of
+   * the turn of the latest message so marked (before the person's next message), never under a later, unrelated reply. Kept in history, so a reload or a reopened conversation
+   * shows the card where it was. Presentation only: never authority for any workflow, Review, wallet or execution fact.
+   */
+  readonly plan?: true;
 };
 /** One rendering of a FloFi message. */
 export type ChatContent = Pick<ChatMessage, 'text' | 'notes' | 'options' | 'question' | 'review' | 'explorer'>;
@@ -57,3 +72,19 @@ export function shownMessage(message: ChatMessage, language: ConversationLanguag
 }
 /** How a deterministic message is written in one language: its text, and optionally its notes, options, question and Review. */
 export type Rendering = string | readonly [string, Partial<ChatContent>?];
+
+/** The text `dismissAutomation` records when the owner dismisses a Chat automation proposal. */
+export const AUTOMATION_DISMISSED = 'Proposal dismissed.';
+/**
+ * P07 (BUILD-FLOFI-MULTICHAIN-AUTOMATION-001): the automation card a restored conversation shows again, as the live conversation keeps it: the
+ * latest proposal or created receipt (later messages do not remove it), unless the owner dismissed it afterwards. A receipt carries the
+ * server's rule id, so a restored card is created-state and never offers Create automation again.
+ */
+export function openAutomationCard(messages: readonly ChatMessage[]): ChatMessage['automationCard'] | null {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]!;
+    if (message.automationCard) return message.automationCard;
+    if (message.role === 'system' && message.text === AUTOMATION_DISMISSED) return null;
+  }
+  return null;
+}

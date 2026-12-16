@@ -19,8 +19,9 @@ describe('the exact Canvas workflow → automation steps', () => {
   it('reproduces a multi-step Base Sepolia workflow node for node, in Canvas order', () => {
     const r = automationSteps(buildWorkflow([BASE_50, BASE_40]));
     expect(r.ok).toBe(true);
-    expect(r.steps.map(s => s.route)).toEqual([{ asset: 'ETH', side: 'BUY', network: 'base-sepolia', amount: '50', slippageBps: 50 },
-      { asset: 'ETH', side: 'BUY', network: 'base-sepolia', amount: '40', slippageBps: 50 }]);
+    // BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: a step names the asset its node trades (these swaps buy WETH).
+    expect(r.steps.map(s => s.route)).toEqual([{ asset: 'WETH', side: 'BUY', network: 'base-sepolia', amount: '50', slippageBps: 50 },
+      { asset: 'WETH', side: 'BUY', network: 'base-sepolia', amount: '40', slippageBps: 50 }]);
   });
   it('binds the same canonical hash as AUTOMATION-001\'s saved-workflow binding of the same Canvas workflow', () => {
     const workflow = buildWorkflow([BASE_50]);
@@ -31,9 +32,13 @@ describe('the exact Canvas workflow → automation steps', () => {
     if (r.ok && bound?.ok) expect(hashOf(r.steps.map(s => s.route))).toBe(bound.binding.workflowHash);
   });
   it.each([
-    ['swap 20 USDC to WETH on Ethereum Sepolia slippage 50 bps', { asset: 'ETH', side: 'BUY', network: 'ethereum-sepolia', amount: '20', slippageBps: 50 }],
-    ['swap 0.01 WETH to USDC on Base Sepolia slippage 75 bps', { asset: 'ETH', side: 'SELL', network: 'base-sepolia', amount: '0.01', slippageBps: 75 }],
+    ['swap 20 USDC to WETH on Ethereum Sepolia slippage 50 bps', { asset: 'WETH', side: 'BUY', network: 'ethereum-sepolia', amount: '20', slippageBps: 50 }],
+    ['swap 0.01 WETH to USDC on Base Sepolia slippage 75 bps', { asset: 'WETH', side: 'SELL', network: 'base-sepolia', amount: '0.01', slippageBps: 75 }],
     ['swap 5 devUSDC to SOL on Solana Devnet slippage 50 bps', { asset: 'SOL', side: 'BUY', network: 'solana-devnet', amount: '5', slippageBps: 50 }],
+    // BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: a native ETH node is an ETH step, a WETH node a WETH step (never one for the other).
+    ['swap 2 USDC to ETH on Base slippage 50 bps', { asset: 'ETH', side: 'BUY', network: 'base', amount: '2', slippageBps: 50 }],
+    ['swap 2 USDC to WETH on Base slippage 50 bps', { asset: 'WETH', side: 'BUY', network: 'base', amount: '2', slippageBps: 50 }],
+    ['swap 0.001 ETH to USDC on Arbitrum slippage 50 bps', { asset: 'ETH', side: 'SELL', network: 'arbitrum-one', amount: '0.001', slippageBps: 50 }],
   ] as const)('reproduces %s', (sentence, route) => {
     expect(automationSteps(buildWorkflow([sentence]))).toMatchObject({ ok: true, steps: [{ route }] });
   });

@@ -206,10 +206,11 @@ export function createPgChannelStore(db: Database, tenantId: string): ChannelSto
       return true;
     }),
     enqueue: (conversationId, outbox, now) => db.transaction(tx => insertOutbox(tx, conversationId, outbox, now)),
-    async allow(bucket, limit, windowSeconds, now) {
+    async allow(bucket, limit, windowSeconds, now, cost = 1) {
+      if (!Number.isSafeInteger(cost) || cost < 1) return false;
       const windowStart = new Date(Math.floor(now.getTime() / (windowSeconds * 1000)) * windowSeconds * 1000);
-      const row = (await db.query<{ count: number }>(`INSERT INTO mcp_rate_limits (tenant_id, bucket, window_start, count) VALUES ($1, $2, $3, 1)
-        ON CONFLICT (tenant_id, bucket, window_start) DO UPDATE SET count = mcp_rate_limits.count + 1 RETURNING count`, [tenantId, bucket, windowStart])).rows[0];
+      const row = (await db.query<{ count: number }>(`INSERT INTO mcp_rate_limits (tenant_id, bucket, window_start, count) VALUES ($1, $2, $3, $4)
+        ON CONFLICT (tenant_id, bucket, window_start) DO UPDATE SET count = mcp_rate_limits.count + excluded.count RETURNING count`, [tenantId, bucket, windowStart, cost])).rows[0];
       return (row?.count ?? Infinity) <= limit;
     },
     async purge(now) {

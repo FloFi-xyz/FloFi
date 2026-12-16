@@ -112,7 +112,7 @@ function CatalogList({ view, chain, query, choose, tr }: { view: AssetPickerView
 }
 /** The verified Solana catalog, through the existing search (`useSolanaVerifiedSearch`). */
 function SolanaList({ view, query, choose, tr }: { view: AssetPickerView; query: string; choose(reference: string): void; tr: Translate }) {
-  const { status, catalog, results, retry } = useSolanaVerifiedSearch(query);
+  const { status, catalog, results, retry } = useSolanaVerifiedSearch(query, view.search?.source === 'solana' ? view.search.accept : undefined);
   const selected = view.selectedReference ?? view.symbol;
   if (status === 'loading') return <Status>{tr('Loading {0} tokens…', view.network)}</Status>;
   // Re-review (protocol-integrations 1): "Try again" leaves the page as the catalog is read again; focus goes to the selector's search field.

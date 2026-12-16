@@ -35,9 +35,16 @@ const dirs: string[] = [];
 let fault: ((method: string, params: readonly unknown[]) => Error | null) | null = null;
 const reads: { readonly method: string; readonly span?: number }[] = [];
 const spanOf = (params: readonly unknown[]) => { const f = params[0] as { fromBlock: string; toBlock: string }; return Number(BigInt(f.toBlock)) - Number(BigInt(f.fromBlock)) + 1; };
+/** BUILD-FLOFI-EXECUTION-RECONCILIATION-002: how far the provider's `finalized` block trails its head (null: it does not serve the tag). */
+let finalizedDepth: number | null = null;
 const provider: Rpc = async (method, params) => {
   reads.push({ method, ...method === 'eth_getLogs' ? { span: spanOf(params) } : {} });
   const refused = fault?.(method, params); if (refused) throw refused;
+  if (method === 'eth_getBlockByNumber' && params[0] === 'finalized') {
+    if (finalizedDepth === null) throw new Error('PUBLIC_RPC_UNAVAILABLE');
+    const head = Number(BigInt(String(await chain.rpc('eth_blockNumber', []))));
+    return chain.rpc('eth_getBlockByNumber', ['0x' + Math.max(0, head - finalizedDepth).toString(16), false]);
+  }
   return chain.rpc(method, params);
 };
 /** Public Base (mainnet.base.org), measured 2026-12-09: every `eth_getLogs` answered -32011 "request limit reached"; other reads answered. */
@@ -72,7 +79,7 @@ beforeEach(() => {
   usdc = baseAsset(catalog, 'USDC');
   chain.fundNative(owner, 10n ** 16n); chain.fund(usdc.address!, owner, 1_467_792n); chain.fund(usdc.address!, day, 28_303n); chain.fundNative(relayer, 10n ** 18n);
   chain.state.codeOverride.set(owner, DESIGNATOR);
-  fault = null; reads.length = 0;
+  fault = null; reads.length = 0; finalizedDepth = null;
 });
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
@@ -218,5 +225,126 @@ describe('BUILD-V2-002 worker cadence', () => {
     const now = T0, createdAt = new Date(T0 - 5 * 60_000);
     expect(reconcileDelayMs({ outcome: undefined, reason: 'TRANSFER_RELAY_SCAN_UNAVAILABLE', deliveries: 12, createdAt, now, random: () => 0.5 })).toBeLessThanOrEqual(TRANSIENT_RETRY_MS);
     expect(reconcileDelayMs({ outcome: undefined, reason: 'TRANSFER_TRANSACTION_NOT_OBSERVED', deliveries: 12, createdAt, now, random: () => 0.5 })).toBe(600_000);
+  });
+});
+
+describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-002 the duplicate check keeps its progress across observations', () => {
+  const logReads = () => reads.filter(r => r.method === 'eth_getLogs').length;
+  it('a window larger than one observation\'s budget completes over several observations instead of restarting from the prepared block', async () => {
+    fault = rangeCapped(ALCHEMY_FREE_BASE_LOG_RANGE); finalizedDepth = 50;
+    const s = service(), { id, hash } = await sent(s);
+    chain.mine(400 * ALCHEMY_FREE_BASE_LOG_RANGE + 100);
+    const first = await s.observe(id);
+    expect(first).toMatchObject({ verdict: 'PENDING', error: 'TRANSFER_RELAYED_EXECUTION_PENDING' });
+    // 400 requests (nine narrowing 5,000 → 10 blocks, then 391 answered 10-block windows): 3,910 blocks, kept in this process and not yet written
+    // to the journal (a write is a full record line; mid-window advances are written every 20,000 blocks).
+    expect(first.relayCleanScan).toBeUndefined();
+    reads.length = 0;
+    // The same capped provider: the next observation reads only the rest and reconciles (before this build it re-read the same window forever).
+    const done = await s.observe(id);
+    expect(done).toMatchObject({ verdict: 'RECONCILED', error: null, attempt: { transactionHash: hash, reconciled: true } });
+    expect(logReads()).toBeLessThan(40);
+  });
+  it('progress read before a provider refusal is kept; the refusal still leaves the check pending (never reconciled unread)', async () => {
+    finalizedDepth = 0;
+    let answered = 0;
+    fault = method => method === 'eth_getLogs' && ++answered > 3 ? Object.assign(new Error('PUBLIC_RPC_UNAVAILABLE'), { rpcErrorCode: -32011 }) : null;
+    const s = service(), { id } = await sent(s);
+    chain.mine(30_000);
+    const pending = await s.observe(id);
+    expect(pending).toMatchObject({ verdict: 'PENDING', error: 'TRANSFER_RELAY_SCAN_UNAVAILABLE', evidence: null });
+    expect(pending.relayCleanScan).toEqual({ from: pending.attempt!.preparedAtBlock, through: pending.attempt!.preparedAtBlock + 3 * 5_000 - 1 });
+    fault = null; reads.length = 0;
+    expect((await s.observe(id)).verdict).toBe('RECONCILED');
+    // Only the unread part was read again.
+    expect(reads.filter(r => r.method === 'eth_getLogs').reduce((n, r) => n + r.span!, 0)).toBeLessThanOrEqual(30_000 - 3 * 5_000 + 10);
+  });
+  it('a relayed transfer: its own redemption does not end the kept prefix, so it also completes across observations', async () => {
+    fault = rangeCapped(ALCHEMY_FREE_BASE_LOG_RANGE); finalizedDepth = 50;
+    const s = service(), { id, hash } = await sent(s, 'relayed');
+    chain.mine(400 * ALCHEMY_FREE_BASE_LOG_RANGE + 100);
+    expect((await s.observe(id)).verdict).toBe('PENDING');
+    reads.length = 0;
+    const done = await s.observe(id);
+    expect(done).toMatchObject({ verdict: 'RECONCILED', attempt: { transactionHash: hash } });
+    expect(reads.filter(r => r.method === 'eth_getLogs').length).toBeLessThan(40);
+  });
+  it('a long window under a 10-block provider completes with a bounded number of journal lines (no line per observation)', async () => {
+    fault = rangeCapped(ALCHEMY_FREE_BASE_LOG_RANGE); finalizedDepth = 0;
+    const path = mkdtempSync(join(tmpdir(), 'flofi-v2-002-')); dirs.push(path);
+    const s = service(path), { id } = await sent(s);
+    chain.mine(60_000);
+    let observed = await s.observe(id), passes = 1;
+    while (observed.verdict === 'PENDING' && passes < 40) { observed = await s.observe(id); passes++; }
+    expect(observed.verdict).toBe('RECONCILED');
+    expect(passes).toBeGreaterThan(10);
+    const { readFileSync } = await import('node:fs');
+    const lines = readFileSync(join(path, `${id}.jsonl`), 'utf8').trimEnd().split('\n').length;
+    // About one write per 20,000 blocks plus the run's own transitions, never one per observation.
+    expect(lines).toBeLessThan(passes);
+    expect(lines).toBeLessThanOrEqual(12);
+  });
+  it('the store refuses a kept prefix that moves back, changes its start, or appears before a submission', async () => {
+    finalizedDepth = 0;
+    let answered = 0;
+    fault = method => method === 'eth_getLogs' && ++answered > 2 ? Object.assign(new Error('PUBLIC_RPC_UNAVAILABLE'), { rpcErrorCode: -32011 }) : null;
+    const path = mkdtempSync(join(tmpdir(), 'flofi-v2-002-')); dirs.push(path);
+    const s = service(path), { id } = await sent(s);
+    chain.mine(20_000);
+    const kept = await s.observe(id);
+    expect(kept.relayCleanScan).toBeDefined();
+    const { readFileSync, writeFileSync } = await import('node:fs'), file = join(path, `${id}.jsonl`), original = readFileSync(file, 'utf8');
+    const tampered = (patch: (r: TransferRecord) => TransferRecord) => {
+      const last = JSON.parse(original.trimEnd().split('\n').at(-1)!) as TransferRecord;
+      writeFileSync(file, original + JSON.stringify(patch(last)) + '\n');
+    };
+    for (const patch of [(r: TransferRecord) => ({ ...r, relayCleanScan: { ...r.relayCleanScan!, through: r.relayCleanScan!.through - 1 } }),
+      (r: TransferRecord) => ({ ...r, relayCleanScan: { from: r.relayCleanScan!.from + 1, through: r.relayCleanScan!.through + 1 } }),
+      (r: TransferRecord) => ({ ...r, relayCleanScan: undefined }) as unknown as TransferRecord]) {
+      tampered(patch);
+      await expect(service(path).observe(id)).rejects.toThrow('TRANSFER_STORE_CORRUPT');
+      writeFileSync(file, original);
+    }
+  });
+  it('duplicate detection stays effective: a relay landing after the kept prefix is still found and the run diverges', async () => {
+    fault = rangeCapped(ALCHEMY_FREE_BASE_LOG_RANGE); finalizedDepth = 50;
+    const s = service(), { id, transaction } = await sent(s);
+    chain.mine(400 * ALCHEMY_FREE_BASE_LOG_RANGE + 100);
+    expect((await s.observe(id)).verdict).toBe('PENDING');
+    chain.relay(transaction, { relayer }); chain.mine(2);
+    expect(await s.observe(id)).toMatchObject({ verdict: 'DIVERGENT', error: 'TRANSFER_RELAYED_DUPLICATE_EXECUTION', evidence: null });
+  });
+  it('nothing is kept without a finalized block from the provider (fail closed: the next scan reads everything again)', async () => {
+    fault = rangeCapped(ALCHEMY_FREE_BASE_LOG_RANGE); finalizedDepth = null;
+    const s = service(), { id } = await sent(s);
+    chain.mine(400 * ALCHEMY_FREE_BASE_LOG_RANGE + 100);
+    const pending = await s.observe(id);
+    expect(pending.verdict).toBe('PENDING');
+    expect(pending.relayCleanScan).toBeUndefined();
+  });
+  it('the shared scan reports its candidate-free prefix and resumes after it, never past a redemption log', async () => {
+    const P = { chainId: 8453, l1DataFee: true }, none = async () => false;
+    const call = { account: owner, tx: { to: usdc.address!, data: '0xa9059cbb', value: '0x0' } };
+    const start = Number(BigInt(String(await chain.rpc('eth_blockNumber', []))));
+    chain.mine(12_000);
+    const full = await relayedExecutions(provider, P, call, start, none, RELAY_DUPLICATE_SCAN_REQUESTS);
+    expect(full).toMatchObject({ complete: true, cleanThrough: start + 12_000 });
+    reads.length = 0;
+    const resumed = await relayedExecutions(provider, P, call, start, none, RELAY_DUPLICATE_SCAN_REQUESTS, { resumeFrom: start + 10_001 });
+    expect(resumed).toMatchObject({ complete: true, cleanThrough: start + 12_000 });
+    expect(reads.filter(r => r.method === 'eth_getLogs').reduce((n, r) => n + r.span!, 0)).toBe(2_000);
+  });
+});
+
+describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-002 a workflow edit after the transfer ended', () => {
+  it('withdraws any authorization but never writes the review-required code over a final outcome (reconciled or divergent)', async () => {
+    const s = service(), { id } = await sent(s);
+    chain.mine(2);
+    expect((await s.observe(id)).verdict).toBe('RECONCILED');
+    expect(await s.invalidate(id)).toMatchObject({ verdict: 'RECONCILED', error: null, authorization: null });
+    const s2 = service(), sent2 = await sent(s2);
+    chain.relay(sent2.transaction, { relayer }); chain.mine(2);
+    expect(await s2.observe(sent2.id)).toMatchObject({ verdict: 'DIVERGENT', error: 'TRANSFER_RELAYED_DUPLICATE_EXECUTION' });
+    expect(await s2.invalidate(sent2.id)).toMatchObject({ verdict: 'DIVERGENT', error: 'TRANSFER_RELAYED_DUPLICATE_EXECUTION', authorization: null });
   });
 });

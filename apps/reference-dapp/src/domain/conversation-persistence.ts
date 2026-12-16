@@ -19,6 +19,9 @@
  * signature, token, credential, quote, authorization or execution payload is part of a chat message. Nothing is written once the page is
  * leaving through sign-out or account deletion (`pageExitInProgress`), which remove what this tab kept.
  */
+import { validateAutomationInput } from '../automations/definition';
+import { marketPatchOf } from './market-agent-context';
+import { visualPlaceholders, withoutActionBlocks } from './copilot-visuals';
 import type { ChatContent, ChatMessage } from './chat-message';
 import { looksSecret } from './copilot-conversation';
 import { pageExitInProgress } from '../accounts/page-exit';
@@ -60,8 +63,11 @@ export function mayHoldSecret(text: string): boolean {
 
 /** A message as history: its answer buttons and open question are not restored (the question it asked is no longer open). */
 export function historical(message: ChatMessage): ChatMessage {
-  const { options: _options, question: _question, awaitingAmount: _awaiting, focus: _focus, variants, ...rest } = message;
+  const { options: _options, question: _question, awaitingAmount: _awaiting, focus: _focus, variants, ...kept } = message;
   void _options; void _question; void _awaiting; void _focus;
+  // BUILD-FLOFI-COPILOT-PRESENTATION-001: an AI reply's quick actions are answer buttons too: never restored.
+  // A reply that was only quick actions keeps a line naming them, never an empty bubble.
+  const rest = kept.rich ? { ...kept, text: withoutActionBlocks(kept.text) || visualPlaceholders(kept.text) } : kept;
   if (!variants) return rest;
   const content = (value: ChatContent): ChatContent => { const { options: _o, question: _q, ...kept } = value; void _o; void _q; return kept; };
   return { ...rest, variants: { EN: content(variants.EN), PT: content(variants.PT) } };
@@ -108,6 +114,8 @@ export function storedMessage(value: unknown): ChatMessage | null {
   if (message.language !== undefined && message.language !== 'EN' && message.language !== 'PT') return null;
   if (message.verbatim !== undefined && typeof message.verbatim !== 'boolean') return null;
   if (message.fixedLanguage !== undefined && message.fixedLanguage !== true) return null;
+  if (message.rich !== undefined && (message.rich !== true || message.role !== 'ai')) return null;
+  if (message.plan !== undefined && message.plan !== true) return null;
   if (!explorerLinks(message.explorer)) return null;
   if (message.link !== undefined && (!message.link || typeof (message.link as { path?: unknown }).path !== 'string' || typeof (message.link as { label?: unknown }).label !== 'string')) return null;
   if (message.variants !== undefined) {
@@ -118,7 +126,16 @@ export function storedMessage(value: unknown): ChatMessage | null {
       if (!variant || typeof variant.text !== 'string' || (variant.notes !== undefined && !strings(variant.notes)) || !explorerLinks(variant.explorer)) return null;
     }
   }
-  const restored = withReadableReview(historical(message as unknown as ChatMessage));
+  const card = message.automationCard;
+  if (card !== undefined && (message.role !== 'ai' || !record(card) || typeof card.proposalId !== 'string' || !/^[a-z2-7]{26}$/.test(card.proposalId)
+    || card.ruleId !== undefined && (typeof card.ruleId !== 'string' || !/^aut_[a-z2-7]{26}$/.test(card.ruleId))
+    || !validateAutomationInput(card.input, Date.now()).ok)) {
+    const { automationCard: _ignored, ...plain } = message;
+    void _ignored;
+    return storedMessage(plain);
+  }
+  const restored = withReadableReview(historical({ ...message as unknown as ChatMessage,
+    ...message.marketMemory !== undefined ? { marketMemory: message.role === 'ai' ? marketPatchOf(message.marketMemory) : null } : {} }));
   return restored.variants ? { ...restored, variants: { EN: withReadableReview(restored.variants.EN), PT: withReadableReview(restored.variants.PT) } } : restored;
 }
 
@@ -185,7 +202,12 @@ export function writeConversation(storage: WriteStorage, scope: string | null | 
     for (const entry of others.slice(CONVERSATION_LIMITS.conversations - 1)) storage.removeItem(entry.key);
     // Reopening a conversation unchanged (a reload) keeps its original time: the retention period counts from its last new message.
     const stored = storage.getItem(key), header = headerOf(stored);
-    if (header.scope === scope && now - header.savedAt <= CONVERSATION_LIMITS.retentionMs && stored === bodyOf(header.savedAt)) return;
+    const current = header.scope === scope && now - header.savedAt <= CONVERSATION_LIMITS.retentionMs;
+    if (current && stored === bodyOf(header.savedAt)) return;
+    // BUILD-FLOFI-UX-AUTOMATION-001: a plan mark added to messages already kept (no new message) keeps the record's time too. In the JSON a
+    // `,"plan":true` can only be the mark: inside a message's text its quotes would be escaped.
+    const unmarked = (value: string) => value.split(',"plan":true').join('');
+    if (current && stored !== null && unmarked(stored) === unmarked(bodyOf(header.savedAt))) { storage.setItem(key, bodyOf(header.savedAt)); return; }
     storage.setItem(key, body);
   } catch { /* storage is optional (quota, private mode): the conversation stays in memory this visit */ }
 }

@@ -9,9 +9,11 @@ import { createTokenIntelligence } from '../server/token-intelligence';
 import { COPILOT_EVAL_CASES } from './copilot-eval.corpus';
 import { CopilotSession } from './copilot-session.test-harness';
 import { TEST_WALLET } from './copilot-test-fixtures';
-import { discoveryView, marketAnswer, marketAskKey, marketCriteriaWritten, marketLocalTurn, marketSortWritten, researchView, shownText, type CopilotMarketFacts,
+import { discoveryView, markdownText, marketAnswer, marketAskKey, requestedCount, marketCriteriaWritten, marketLocalTurn, marketSortWritten, researchView, shownText, tokenLabel, marketNetworksMentioned, type CopilotMarketFacts,
   type CopilotMarketRead, type MarketContext, type MarketDiscoveryView, type MarketResearchView } from './market-intelligence-chat';
 import { marketReader } from '../state/copilot-market-reads';
+import { parseVisual, type Visual } from './copilot-visuals';
+import { holdsSecret, keptMessage } from './conversation-history';
 
 const KEY = 'CG-chat-test-key-0123456789';
 const WSOL = 'So11111111111111111111111111111111111111112', USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -20,6 +22,8 @@ const BONK = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', WIF = 'EKpQGSJtjMFq
 const P = ['FDrY5i5kuadZ1ik8gPS26qjj9Rw9mpufXMegGC2HNSP7', '8sLbNZoA1cfnvMJLPfp98ZLAnFSYCFApfJKMbiXNLwxj', 'Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE',
   '58oQChx4yWmvKdwLLZzBi4ChoCc2fqCUWBkwMihLYQo2'];
 const NOW = Date.now();
+/** A mint as FloFi's market tables show it (BUILD-FLOFI-UX-AUTOMATION-001). */
+const short = (mint: string) => `${mint.slice(0, 4)}…${mint.slice(-4)}`;
 const hoursAgo = (hours: number) => new Date(NOW - hours * 3_600_000).toISOString();
 
 // Shaped as CoinGecko's documented answers (docs.coingecko.com); values shortened. The second WOJAK is another mint with the same symbol, and
@@ -98,18 +102,23 @@ describe('natural-language discovery and filtering (EN/PT)', () => {
     expect(marketSortWritten('pools with the lowest fdv')).toEqual({ by: 'fdvUsd', direction: 'asc' });
   });
 
-  it('lists trending Solana tokens with pool-level figures, full mints, source, freshness and coverage, then keeps them for follow-ups', () => {
+  it('lists trending Solana tokens with pool-level figures, mints that tell them apart, source, freshness and coverage, then keeps them for follow-ups', () => {
     const s = session();
     const reply = s.say('Show me trending tokens on Solana')!;
     expect(lastRead(s)).toEqual({ kind: 'DISCOVER', ask: { mode: 'trending' } });
     expect(reply).toMatchObject({ kind: 'ANSWER', topic: 'MARKET_DATA' });
-    expect(reply.text).toMatch(/^Trending on Solana, by CoinGecko's ranking:/);
-    expect(reply.text).toContain(`1. WOJAK · mint ${WOJAK}`);
+    // BUILD-FLOFI-UX-AUTOMATION-001: FloFi's own Markdown (a heading, then one table row per token, its mint shortened; the full mints stay in the list).
+    expect(reply.markdown).toBe(true);
+    expect(reply.text).toMatch(/^### Trending on Solana, by CoinGecko's ranking\n/);
+    expect(reply.text).toContain('| # | Token | 24h volume | 24h change | Liquidity | Pool created | Pool |');
+    // Two listed tokens are called WOJAK: every mint is shown in full so they can be told apart.
+    expect(reply.text).toContain(`| 1 | WOJAK · \`${WOJAK}\` |`);
+    expect(reply.text).not.toContain('Mint addresses are shortened here');
     // BONK is the quote of a USDC pool: the row is about BONK, never about USDC.
-    expect(reply.text).toContain(`2. BONK · mint ${BONK}`);
+    expect(reply.text).toContain(`| 2 | BONK · \`${BONK}\` |`);
     // A figure CoinGecko did not state is said, never shown as zero; a stated zero is shown as zero.
-    expect(reply.text).toMatch(/WIF \(dogwifhat\)[^\n]*liquidity not stated[^\n]*24h change not stated/);
-    expect(reply.text).toMatch(/BONK[^\n]*liquidity \$9M · 24h volume \$0 ·/);
+    expect(reply.text).toMatch(/\| 3 \| WIF \\\(dogwifhat\\\)[^\n]*\| not stated \| not stated \|/);
+    expect(reply.text).toMatch(/\| 2 \| BONK[^\n]*\| \$0 \| \+3% \| \$9M \|/);
     expect(reply.text).toContain('(pool-level)');
     expect(reply.text).toMatch(/Source: CoinGecko onchain data \(GeckoTerminal\), retrieved \d{4}-\d\d-\d\d \d\d:\d\d UTC\./);
     expect(reply.text).toContain('not every Solana pool');
@@ -135,7 +144,7 @@ describe('natural-language discovery and filtering (EN/PT)', () => {
     const s = session();
     const reply = s.say('find solana pools with liquidity above $100k')!;
     expect(lastRead(s)).toEqual({ kind: 'DISCOVER', ask: { mode: 'screen', criteria: { liquidityUsd: { min: 100_000 } } } });
-    expect(reply.text).toContain('Solana pools that meet your filters:');
+    expect(reply.text).toContain('### Solana pools that meet your filters');
     expect(reply.text).toContain('a sample, not the whole Solana market');
     expect(reply.text).toContain('needs a paid CoinGecko plan (Analyst or above)');
   });
@@ -153,9 +162,11 @@ describe('individual token research', () => {
     const s = session();
     const reply = s.say(`research ${WOJAK}`)!;
     expect(lastRead(s)).toEqual({ kind: 'RESEARCH', addresses: [WOJAK] });
-    expect(reply.text).toMatch(new RegExp(`^WOJAK on Solana · mint ${WOJAK}`));
+    // BUILD-FLOFI-UX-AUTOMATION-001: research shows the full mint in its heading, the token-level figures as a list.
+    expect(reply.markdown).toBe(true);
+    expect(reply.text).toMatch(new RegExp(`^### WOJAK on Solana · mint \`${WOJAK}\``));
     expect(reply.text).toContain('Partial research');
-    expect(reply.text).toContain('market cap not verified by CoinGecko');
+    expect(reply.text).toContain('- Market cap: not verified by CoinGecko');
     expect(reply.text).toContain('Freeze authority: present (CoinGecko).');
     expect(reply.text).toContain('GT Score: 72.75 of 100 (CoinGecko).');
     expect(reply.text).toContain('top holders: needs a paid CoinGecko plan (Analyst or above).');
@@ -170,7 +181,7 @@ describe('individual token research', () => {
     s.say('tokens em alta na solana');
     const reply = s.say('pesquise o segundo')!;
     expect(lastRead(s)).toEqual({ kind: 'RESEARCH', addresses: [BONK] });
-    expect(reply.text).toMatch(new RegExp(`^BONK na Solana · mint ${BONK}`));
+    expect(reply.text).toMatch(new RegExp(`^### BONK na Solana · mint \`${BONK}\``));
     expect(reply.text).toContain('informações do token: indisponível no momento');
   });
 
@@ -214,10 +225,11 @@ describe('comparisons and contextual follow-ups', () => {
     s.say('trending solana tokens');
     const reply = s.say('compare 1 and 3')!;
     expect(lastRead(s)).toEqual({ kind: 'RESEARCH', addresses: [WOJAK, WIF] });
-    expect(reply.text).toMatch(/^Side by side, from CoinGecko onchain data \(FloFi does not rank or recommend\):/);
-    expect(reply.text).toContain(`1. WOJAK · mint ${WOJAK}`);
-    expect(reply.text).toContain(`2. WIF · mint ${WIF}`);
-    expect(reply.text).toMatch(/holders 19,901 · top 10 hold 38\.2%/);
+    // BUILD-FLOFI-UX-AUTOMATION-001: one column per token (position and shortened mint), one row per figure.
+    expect(reply.text).toMatch(/^### Side by side, from CoinGecko onchain data \(FloFi does not rank or recommend\)\n/);
+    expect(reply.text).toContain(`|  | 1. WOJAK · \`${short(WOJAK)}\` | 2. WIF · \`${short(WIF)}\` |`);
+    expect(reply.text).toContain('| Holders | 19,901 | 19,901 |');
+    expect(reply.text).toContain('| Top 10 hold | 38.2% | 38.2% |');
     expect(s.state.market?.focus.map(token => token.address)).toEqual([WOJAK, WIF]);
     // The list stays: "compare them" is its first four, in order.
     s.say('compare them');
@@ -231,7 +243,9 @@ describe('comparisons and contextual follow-ups', () => {
     const s = session();
     const reply = s.say(`compare ${WOJAK} vs ${BONK}`)!;
     expect(lastRead(s)).toEqual({ kind: 'RESEARCH', addresses: [WOJAK, BONK] });
-    expect(reply.text).toMatch(/BONK · mint [^\n]*GT Score not stated · mint authority not stated · freeze authority not stated/);
+    expect(reply.text).toContain('| GT Score | 72.75 | not stated |');
+    expect(reply.text).toContain('| Mint authority | none | not stated |');
+    expect(reply.text).toContain('| Freeze authority | present | not stated |');
     expect(reply.text).toContain('Not available for this token: token info: not available right now');
   });
 
@@ -274,9 +288,9 @@ describe('partial or unavailable CoinGecko data', () => {
     expect(await other({ kind: 'DISCOVER', ask: { mode: 'new' } })).toMatchObject({ discoveries: [{ unavailable: 'MARKET_DATA_INVALID_RESPONSE' }] });
   });
 
-  it('other networks are refused plainly (Solana only)', () => {
+  it('unsupported networks are refused before reading', () => {
     const s = session();
-    expect(s.say('trending tokens on ethereum')!).toMatchObject({ kind: 'UNSUPPORTED', text: expect.stringContaining('covers Solana only') });
+    expect(s.say('trending tokens on Polygon')!).toMatchObject({ kind: 'UNSUPPORTED', text: expect.stringContaining('matching mainnet') });
     expect(s.marketRequests).toHaveLength(0);
   });
 
@@ -326,7 +340,7 @@ describe('existing financial intent routing is unchanged', () => {
     expect(draft?.question).toBeTruthy();
     const reply = s.say('trending solana tokens')!;
     expect(reply.kind).toBe('ANSWER');
-    expect(reply.text).toContain(`1. WOJAK · mint ${WOJAK}`);
+    expect(reply.text).toContain(`| 1 | WOJAK · \`${WOJAK}\` |`);
     expect(s.state.draft).toBe(draft);
     expect(reply.notes.join(' ')).toContain(draft!.question);
     // The open request continues exactly as it would have without the market question.
@@ -348,5 +362,177 @@ describe('CG-009: a carried list stays the list of the wallet it was read for', 
     // A list that never was a portfolio answer carries no owner.
     const plain = marketAnswer({ kind: 'RESEARCH', token: holdings.list[0]! }, { research: [{ address: WOJAK, view: view.view }] }, { ...holdings, portfolio: null }, 'EN');
     expect(plain.context?.portfolio ?? null).toBeNull();
+  });
+});
+
+describe('BUILD-FLOFI-UX-AUTOMATION-001: the number of results the person asked for', () => {
+  it('reads a count next to what is listed, in English and Portuguese, never a filter\'s number or a time window', () => {
+    for (const [text, count] of [['mostra os 5 tokens com maior volume da solana', 5], ['top 3 trending tokens on solana', 3], ['show me 8 new pools on solana', 8],
+      ['quais as cinco moedas em alta na solana?', 5], ['the 2 newest pools on solana', 2], ['me mostre os 20 primeiros tokens', 20], ['top 100 trending tokens', 100]] as const)
+      expect(requestedCount(text)).toBe(count);
+    for (const text of ['trending solana tokens', 'pools with liquidity above 100k on solana', 'tokens das últimas 24h na solana', 'tokens com volume acima de 5 milhões',
+      'pesquise um token chamado BONK', 'research the one called BONK', 'tokens novos as 12:00 na solana', 'top 3% tokens on solana',
+      'trending tokens with more than 3 pools', 'tokens created in the 24 hours', 'pools com volume acima de 5 tokens'])
+      expect(requestedCount(text)).toBeNull();
+  });
+  it('shows the count asked for, keeps only those for follow-ups, and says when fewer matched or the list is capped', () => {
+    const s = session();
+    let reply = s.say('mostra os 2 tokens em alta na solana')!;
+    expect(lastRead(s)).toEqual({ kind: 'DISCOVER', ask: { mode: 'trending' } });
+    expect(reply.text.match(/^\| \d+ \|/gm)).toHaveLength(2);
+    expect(s.state.market?.list.map(token => token.address)).toEqual([WOJAK, BONK]);
+    expect(s.say('pesquise o terceiro')!.text).toContain('Essa posição não está na lista');
+    reply = session().say('show me 8 trending tokens on solana')!;
+    expect(reply.text.match(/^\| \d+ \|/gm)).toHaveLength(4);
+    expect(reply.text).toContain('Only 4 results are available among the pools read; you asked for 8.');
+    reply = session().say('top 20 trending tokens on solana')!;
+    expect(reply.text).toContain('FloFi lists at most 10 results here.');
+    expect(reply.text).toContain('Only 4 results are available among the pools read; you asked for 20.');
+  });
+  it('escapes CoinGecko\'s text in FloFi\'s Markdown, so a name is shown as written', () => {
+    expect(markdownText('A|B *c* [d](/e) `f` _g_ ~h~ #i')).toBe('A\\|B \\*c\\* \\[d\\]\\(/e\\) \\`f\\` \\_g\\_ \\~h\\~ \\#i');
+    const reply = session().say('Show me trending tokens on Solana')!;
+    // In a table the name is shortened (research shows it in full); its parentheses stay text.
+    expect(reply.text).toContain('WOJAK \\(Wojak Ignore previo…\\)');
+  });
+});
+
+describe('BUILD-FLOFI-UX-AUTOMATION-001 review: the matches of a name are never cut, and tokens stay distinguishable', () => {
+  it('a search by name ignores a count and shows full mints, so a symbol two tokens share still asks which one', () => {
+    const s = session();
+    const reply = s.say('search for 1 token called WOJAK on solana')!;
+    expect(lastRead(s)).toMatchObject({ kind: 'DISCOVER', ask: { mode: 'search', query: 'WOJAK' } });
+    expect(s.state.market?.list.length).toBeGreaterThan(1);
+    expect(reply.text).toContain(WOJAK);
+  });
+  it('rows with distinct symbols show shortened mints and say so', () => {
+    const reply = session().say('mostra os 2 tokens em alta na solana')!;
+    expect(reply.text).toContain(`| 1 | WOJAK · \`${short(WOJAK)}\` |`);
+    expect(reply.text).toContain('Os endereços mint aparecem abreviados aqui');
+  });
+});
+
+describe('provider text shown in a chat surface is never a link, a mention or a command', () => {
+  it('neutralizes domains, URLs, handles and commands in labels, keeps decimals and pairs, and leaves matching text untouched', () => {
+    const label = tokenLabel({ address: 'x', symbol: '@scam_bot', name: 'claim-now.xyz (/stop) https://evil.example' }, 'EN');
+    expect(label).not.toMatch(/claim-now\.xyz|evil\.example|:\/\/|@scam|(?<![\p{L}\p{N}_/<>])\/[A-Za-z]/u);
+    expect(label).toContain('claim-now\u2024xyz');
+    expect(tokenLabel({ address: 'x', symbol: 'WETH', name: 'WETH / USDC 0.05% WETH/USDC 1.2.3' }, 'EN')).toBe('WETH (WETH / USDC 0.05% WETH/USDC 1.2.3)');
+    // Control characters are removed before anything is shown; matching reads the same text without look-alikes.
+    expect(shownText('USDC.e\u0007', 20)).toBe('USDC.e');
+  });
+});
+
+describe('networks read in market messages', () => {
+  it('never reads Base in Portuguese idioms, keeps a pasted mint on Solana, and binds each contract to its own clause', () => {
+    expect(marketNetworksMentioned('Quais tokens estão em alta com base no volume?')).toEqual([]);
+    expect(marketNetworksMentioned('Monitore esse token em base diária às 9h')).toEqual([]);
+    expect(marketNetworksMentioned('Compre 5 USDC na Base de cada um')).toEqual(['BASE']);
+    // Quoted text searched for must look like a token name: never a phone number or an e-mail sent to the provider.
+    expect(marketLocalTurn('find tokens "Maria Silva 11 98765-4321"', null)).not.toMatchObject({ ask: { query: expect.stringContaining('98765') } });
+    expect(marketLocalTurn('search for "Dog Wif Hat" tokens', null)).toMatchObject({ kind: 'DISCOVER', ask: { mode: 'search', query: 'Dog Wif Hat' } });
+    const turn = marketLocalTurn('compare EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm with 0x' + 'ab'.repeat(20) + ' on Base', null);
+    expect(turn).toMatchObject({ kind: 'COMPARE', tokens: [{ address: 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm' }, { chain: 'eip155:8453' }] });
+    expect(marketLocalTurn('compare 0x' + 'aa'.repeat(20) + ' on Base to 0x' + 'bb'.repeat(20) + ' on Ethereum', null))
+      .toMatchObject({ kind: 'COMPARE', tokens: [{ chain: 'eip155:8453' }, { chain: 'eip155:1' }] });
+  });
+  it('lists the token paired against an EVM network\'s quote asset, and says where native ETH figures come from', () => {
+    const weth = '0x4200000000000000000000000000000000000006', other = '0x' + 'cd'.repeat(20), chain = 'eip155:8453';
+    const token = (address: string, symbol: string) => ({ chain, network: 'base', address, symbol, name: symbol, decimals: 18, coinGeckoCoinId: null });
+    const pool = { chain, network: 'base', address: '0x' + 'ef'.repeat(20), name: 'WETH / NEW', baseToken: token(weth, 'WETH'), quoteToken: token(other, 'NEW'), dex: null,
+      liquidityUsd: 1, volumeUsd: { h24: 1 }, priceChangePercentage: { h24: 1 }, fdvUsd: null, marketCapUsd: null, ageHours: 1 };
+    const view = discoveryView({ chain, mode: 'trending', pools: [pool], coverage: { kind: 'UNFILTERED_LIST' }, counts: {}, retrievedAt: 'x', stale: false, degraded: false } as never, 'OK');
+    expect(view.rows.map(row => row.token.address)).toEqual([other]);
+    const native = { id: 'ethereum', slug: 'ethereum', usd: 3000, change24h: 1, volume24hUsd: null, marketCapUsd: null, history: null, updatedAt: '2026-12-01T12:00:00.000Z' };
+    const tokenRef = { chain, address: 'native', symbol: 'ETH', name: 'Ether', decimals: 18 };
+    const answer = marketAnswer({ kind: 'RESEARCH', token: tokenRef }, { research: [{ chain, address: 'native', native }] }, null, 'EN');
+    expect(answer.text).toContain('Source: CoinGecko coin price (Ether), updated 2026-12-01 12:00 UTC.');
+    expect(answer.text).toContain('Information only');
+  });
+});
+
+// BUILD-FLOFI-COINGECKO-NOTIFICATIONS-PORTFOLIO-001 (P10): the web chat draws the same facts in FloFi's existing blocks (comparison card, research
+// card and price line); a chat channel keeps the Markdown above. Every number in a block is the read's own.
+const blocksOf = (text: string): Visual[] => [...text.matchAll(/```flofi\n([\s\S]*?)\n```/g)].map(match => parseVisual(match[1]!)!).filter(Boolean);
+const outsideBlocks = (text: string) => text.replace(/```flofi\n[\s\S]*?\n```/g, '');
+describe('P10: the web chat\'s cards for comparisons and research', () => {
+  it('compares listed tokens in FloFi\'s comparison card, however they are named, with indicators and gaps kept and no full mints in the words', () => {
+    const named = session();
+    named.surface = 'WEB';
+    named.say('trending solana tokens');
+    expect(blocksOf(named.say('compare BONK and WIF')!.text)[0]).toMatchObject({ type: 'comparison', columns: [{ title: 'BONK', asset: { mint: BONK } }, { title: 'WIF', asset: { mint: WIF } }] });
+    for (const ask of ['compare 1 and 3', 'compare the first and the third']) {
+      const s = session();
+      s.surface = 'WEB';
+      s.say('trending solana tokens');
+      const reply = s.say(ask)!;
+      expect(reply.markdown).toBe(true);
+      const [card] = blocksOf(reply.text);
+      expect(keptMessage({ id: 2, role: 'ai', rich: true, text: reply.text })?.text).toEqual(reply.text.trim());
+      // FloFi's disclosure prose is not a recovery phrase; a pasted phrase inside the same reply still is.
+      expect(holdsSecret(`${reply.text}\nabandon ability able about above absent absorb abstract absurd abuse access accident`)).toBe(true);
+      expect(card).toMatchObject({ type: 'comparison', columns: [{ title: 'WOJAK', asset: { symbol: 'WOJAK', mint: WOJAK } }, { title: 'WIF', asset: { symbol: 'WIF', mint: WIF } }] });
+      const rows = (card as Extract<Visual, { type: 'comparison' }>).rows;
+      expect(rows.find(row => row.label === 'Holders')).toEqual({ label: 'Holders', format: 'number', values: [19901, 19901] });
+      expect(rows.find(row => row.label === 'Top 10 hold')).toEqual({ label: 'Top 10 hold', format: 'percent', values: [38.2, 38.2] });
+      expect(rows.find(row => row.label === 'Price')?.values).toEqual([0.0021, 0.0021]);
+      expect(reply.text).toContain('| Mint authority | none | none |');
+      expect(reply.text).toContain('Market cap not verified by CoinGecko for: WOJAK, WIF.');
+      expect(outsideBlocks(reply.text)).not.toContain(WOJAK);
+      expect(reply.text).toContain('Source: CoinGecko onchain data (GeckoTerminal), retrieved');
+      expect(s.state.market?.focus.map(token => token.address)).toEqual([WOJAK, WIF]);
+    }
+  });
+
+  it('says what a token lacks next to the card (never filled in), in Portuguese too', () => {
+    const s = session();
+    s.surface = 'WEB';
+    const reply = s.say(`compare ${WOJAK} vs ${BONK}`)!;
+    const card = blocksOf(reply.text)[0] as Extract<Visual, { type: 'comparison' }>;
+    expect(card.rows.find(row => row.label === 'GT Score')?.values).toEqual([72.75, null]);
+    expect(reply.text).toContain('| Freeze authority | present | not stated |');
+    expect(reply.text).toContain('BONK: Not available for this token: token info: not available right now');
+    const pt = session();
+    pt.surface = 'WEB';
+    pt.interfaceLanguage = 'PT';
+    const answer = pt.say(`compare ${WOJAK} com ${BONK}`)!;
+    expect(blocksOf(answer.text)[0]).toMatchObject({ type: 'comparison', rows: expect.arrayContaining([expect.objectContaining({ label: 'Preço' })]) });
+    expect(answer.text).toContain('Autoridade de congelamento');
+  });
+
+  it('researches a token as FloFi\'s card, and a channel keeps its Markdown list', () => {
+    const s = session();
+    s.surface = 'WEB';
+    const reply = s.say(`research ${WOJAK}`)!;
+    expect(blocksOf(reply.text)[0]).toMatchObject({ type: 'card', asset: { symbol: 'WOJAK', mint: WOJAK }, note: 'Market cap: not verified by CoinGecko',
+      items: expect.arrayContaining([{ label: 'Price', value: 0.0021, format: 'usd' }, { label: 'Holders', value: 19901, format: 'number' }]) });
+    expect(reply.text).not.toContain('- Market cap: not verified by CoinGecko');
+    expect(reply.text).toContain('Freeze authority: present (CoinGecko).');
+    const channel = session();
+    channel.surface = 'TELEGRAM';
+    const plain = channel.say(`research ${WOJAK}`)!;
+    expect(plain.text).not.toContain('```flofi');
+    expect(plain.text).toContain('- Market cap: not verified by CoinGecko');
+  });
+  it('gives two pasted mints that CoinGecko calls the same symbol their short mints, so a copycat never looks like the token it copies', () => {
+    const s = session();
+    s.surface = 'WEB';
+    const card = blocksOf(s.say(`compare ${WOJAK} vs ${WOJAK2}`)!.text)[0] as Extract<Visual, { type: 'comparison' }>;
+    expect(card.columns.map(column => column.title)).toEqual([`WOJAK · ${short(WOJAK)}`, `WOJAK · ${short(WOJAK2)}`]);
+  });
+});
+
+describe('BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001 (P05): the token program FloFi read on chain', () => {
+  it('says it in research and comparison, keeps it in the memory, and states nothing when it was not read', () => {
+    const s = new CopilotSession([], null);
+    const programmed = (address: string) => { const read = RESEARCH[address]!; return 'view' in read ? { ...read, view: { ...read.view, program: address === WIF ? 'TOKEN_2022' as const : 'SPL_TOKEN' as const } } : read; };
+    s.marketReader = (read: CopilotMarketRead): CopilotMarketFacts => read.kind === 'RESEARCH' ? { research: read.addresses.map(address => ({ address, ...programmed(address) })) } : {};
+    const researched = s.say(`research ${WIF}`)!;
+    expect(researched.text).toContain('Token program (read on chain): Token-2022. FloFi\'s Jupiter swap executes classic SPL tokens only');
+    expect(s.state.market?.focus[0]?.program).toBe('TOKEN_2022');
+    const compared = s.say(`compare ${WOJAK} and ${WIF}`)!;
+    expect(compared.text).toMatch(/Token program \(read on chain\): WOJAK SPL Token; \S+ Token-2022/);
+    const unread = session().say(`research ${WOJAK}`)!;
+    expect(unread.text).not.toContain('Token program');
   });
 });

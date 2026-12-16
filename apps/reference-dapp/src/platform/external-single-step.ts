@@ -19,6 +19,9 @@
  * Anything else keeps the SINGLE_FLOW plan exactly as before. A run never promises one confirmation by itself: its whole-workflow Review plans
  * the groups for the owner's own wallet and says STEP_BY_STEP (the card's own flow) where the wallet cannot batch.
  */
+import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import type { WorkflowComposition } from '../engine/strategy-engine';
+import { certifiedBridgeCandidates } from '../domain/bridge-selection.ts';
 import type { ApprovalRequesterKind } from './handoff-store.ts';
 
 export const ONE_STEP_RUN_REQUESTERS: readonly ApprovalRequesterKind[] = Object.freeze(['MCP_ACCOUNT', 'CHANNEL_CONVERSATION'] as ApprovalRequesterKind[]);
@@ -32,9 +35,18 @@ export const groupedSingleStepFlow = (flow: unknown): flow is string => typeof f
 
 /** The stored plan shape this rule reads (a handoff's plan, or `workflowPlan(…, { run: true })`). */
 export type OneStepPlan = { readonly kind: string; readonly steps: readonly { readonly flow?: string | null }[] };
+// A BEST bridge needs owner confirmation in its selected flow. It is not a wallet batch.
+export function bestBridgeStep(workflow: WorkflowComposition): boolean {
+  const step = workflow.steps[0];
+  if (workflow.steps.length !== 1 || step?.strategy.action !== 'bridge' || step.strategy.routing !== 'best') return false;
+  try { return certifiedBridgeCandidates(step.workflow as SemanticWorkflow).length > 0; }
+  catch { return false; }
+}
+
 /** Whether a requester's stored plan is an external run of one grouped step (the claim's own re-check; pure). */
-export function externalOneStepPlan(kind: string, plan: OneStepPlan): boolean {
-  return (ONE_STEP_RUN_REQUESTERS as readonly string[]).includes(kind) && plan.kind === 'SEQUENTIAL' && plan.steps.length === 1 && groupedSingleStepFlow(plan.steps[0]!.flow);
+export function externalOneStepPlan(kind: string, plan: OneStepPlan, bestBridge = false): boolean {
+  return (ONE_STEP_RUN_REQUESTERS as readonly string[]).includes(kind) && plan.kind === 'SEQUENTIAL' && plan.steps.length === 1 &&
+    (bestBridge && plan.steps[0]!.flow === 'crosschain-universal' || groupedSingleStepFlow(plan.steps[0]!.flow));
 }
 
 /** What the deployment says about user-funded groups (`SequenceFacts.userFunded`), as far as this rule reads it. */

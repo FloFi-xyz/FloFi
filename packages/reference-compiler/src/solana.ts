@@ -62,6 +62,12 @@ export function findProgramAddress(seeds: readonly Uint8Array[], programId: stri
 export function associatedTokenAddress(owner: string, mint: string, tokenProgram: string, associatedProgram: string): string {
   return findProgramAddress([publicKeyBytes(owner), publicKeyBytes(tokenProgram), publicKeyBytes(mint)], associatedProgram);
 }
+export function isStrictSolanaSigner(key: string): boolean {
+  try {
+    const point = ed25519.Point.fromBytes(publicKeyBytes(key), false);
+    return !point.isSmallOrder() && point.isTorsionFree();
+  } catch { return false; }
+}
 export function verifyEd25519(signature: Uint8Array, message: Uint8Array, owner: string): boolean {
   try { return signature.length === 64 && ed25519.verify(signature, message, publicKeyBytes(owner)); } catch { return false; }
 }

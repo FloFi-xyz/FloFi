@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Product projections of existing records. No quoting, fee aggregation or execution decisions. */
+import { displaySymbolFor } from './token-display';
 import { BITCOIN_MAINNET, hashArtifactBytes, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { bridgeFailureMessage } from './bridge-failure';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
@@ -319,6 +320,12 @@ export function simulationError(error: string, kind?: SimulationSource['kind']):
   // refusal (nothing was signed or sent) and the owner can simply try again.
   if (error === 'UNIVERSAL_WALLET_SIGNIN_TIMEOUT') return 'Your wallet did not answer the sign-in request, so this step was not simulated and nothing was signed or sent. Open your wallet and choose Review to try again.';
   if (error === 'UNIVERSAL_SIMULATION_TIMEOUT') return 'The bridge provider did not answer in time, so this step was not simulated and nothing was signed or sent. Try again in a moment.';
+  if (/^ROUTER_(?:UNEXPECTED_CONTRACT|CONTRACT_CODE_MISSING|DEPLOYMENT_MISMATCH|SIMULATION_)/.test(error) ||
+      /^UNIVERSAL_(?:PROVIDER_|INSUFFICIENT_|UNEXPECTED_CONTRACT$|SERVICE_UNAVAILABLE$|OPERATION_FAILED$|SIMULATION_)/.test(error) ||
+      kind === 'universal' && /^(?:RELAY|MAYAN|LIFI|ACROSS)_/.test(error) && error !== 'RELAY_NO_ROUTE') {
+    const explanation = bridgeFailureMessage(error);
+    if (explanation) return explanation;
+  }
   if (error === 'JUPITER_QUOTE_TIMEOUT') return 'Jupiter did not answer in time. Simulate again in a moment.';
   if (error === 'JUPITER_RATE_LIMITED') return 'Jupiter is limiting requests. Wait a moment and simulate again.';
   // CG-005: a token named by its exact mint is read from the chain before any route is used; each refusal says what the chain or Jupiter said.
@@ -409,7 +416,7 @@ export function simulationError(error: string, kind?: SimulationSource['kind']):
   // BUILD-FLOFI-UNIFIED-WALLET-RESOLUTION-P0-001: a provider FloFi can quote but not execute is a route limitation, never a wallet problem.
   if (/^ACROSS_EXECUTES_ON_CERTIFIED_ROUTER(?:_PAIRS_ONLY)?$/.test(error))
     return 'Across runs through FloFi\'s certified Router bridge for its own supported pairs, not through this bridge. Choose Automatic routing, then simulate again. Nothing was signed or sent.';
-  if (/^(?:LIFI_BRIDGE_VERIFIER_NOT_IMPLEMENTED|MAYAN_TRANSACTION_BUILDER_NOT_VERIFIED)$/.test(error))
+  if (/^(?:LIFI_BRIDGE_VERIFIER_NOT_IMPLEMENTED|MAYAN_ROUTE_NOT_EXECUTABLE)$/.test(error))
     return 'The selected bridge provider is shown for comparison only: FloFi cannot verify and execute its route yet. Choose Automatic routing, then simulate again. Nothing was signed or sent.';
   // BTC-NATIVE-001: the route provider's own live answer (e.g. native SOL → BTC while Relay disables it): availability is read live, never hard-coded.
   if (/^RELAY_NO_ROUTE$/.test(error)) return 'The route provider does not offer this route for these networks and assets right now. Nothing was simulated or sent. Choose another asset or network, or try again later.';
@@ -786,7 +793,8 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
     case 'solana-swap': {
       const r = source.state.record; if (!r) break; const q = r.review;
       if (!guard(same(q.workflow), r.provenance, iso(q.expiresAt), r.error)) break;
-      const s = step(), tokenIn = solanaSymbol(q.input.symbol, q.cluster), tokenOut = solanaSymbol(q.output.symbol, q.cluster);
+      // P07: an unlisted mint's verified symbol instead of its short mint (display only; the review keeps the exact mint).
+      const s = step(), tokenIn = displaySymbolFor(q.input.mint, solanaSymbol(q.input.symbol, q.cluster)), tokenOut = displaySymbolFor(q.output.mint, solanaSymbol(q.output.symbol, q.cluster));
       result(s, simulationAmount(q.simulationResult.inputSpent, q.input.decimals, tokenIn), simulationAmount(q.simulationResult.outputReceived, q.output.decimals, tokenOut), q.format === 'gryloo.jupiter-review.v1' ? 'Jupiter' : 'Orca Whirlpools', simulationAmount(q.quote.otherAmountThreshold, q.output.decimals, tokenOut), q.slippageBps);
       if (s) {
         s.resultLabel = 'Simulated output'; s.priceImpact = simulationPriceImpact(q.quote.priceImpactPct, q.format === 'gryloo.jupiter-review.v1');

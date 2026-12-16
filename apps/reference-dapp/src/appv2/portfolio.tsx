@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
+import { COINGECKO_API_URL } from '../domain/market-overview';
+import { useProductBootstrap } from '../state/product-bootstrap';
 import { useLocale } from '../i18n/locale';
 import type { ShellView } from '../components/app-shell';
 import type { DashboardOverview } from '../components/dashboard/dashboard-view';
 import { PositionResults, read as readPositions } from '../components/dashboard/defi-positions';
 import { openAccount } from './account-dialog';
 import { formatUsd, useSharedPortfolio } from './portfolio-store';
-import { formatObservedAt, formatTokenAmount, holdingKey, portfolioSummary, priceObservedAt, shortAddress, sumUsd, type PortfolioHolding } from '../domain/wallet-portfolio';
+import { formatObservedAt, formatTokenAmount, holdingKey, partialValuation, portfolioSummary, priceObservedAt, shortAddress, sumUsd, type PortfolioHolding } from '../domain/wallet-portfolio';
 import { positionsWalletKey, type DefiPosition, type PositionScan, type PositionWallet } from '../domain/defi-positions';
 import { lendingPositionKey } from '../domain/solana-lending-positions';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
@@ -43,9 +45,12 @@ function usePositions(evm: string | null, solana: string | null, chosen: string 
     window.addEventListener(WALLET_PROOF_CHANGED, changed);
     return () => window.removeEventListener(WALLET_PROOF_CHANGED, changed);
   }, []);
-  const key = JSON.stringify([evm, solana, version]);
+  // Wait for connector restoration before starting a scan. Discard both reads on wallet or session changes.
+  const { conversationScope } = useProductBootstrap();
+  const key = evm || solana ? JSON.stringify([conversationScope, evm?.toLowerCase(), solana, version]) : null;
   const [directory, setDirectory] = useState<{ readonly key: string; readonly wallets: readonly PositionWallet[] | null } | null>(null);
   useEffect(() => {
+    if (!key) return;
     const controller = new AbortController();
     void readPositions<readonly PositionWallet[]>(controller.signal).then(
       wallets => { if (!controller.signal.aborted) setDirectory({ key, wallets }); },
@@ -126,6 +131,8 @@ function PositionCard({ group, now, language, wallet }: { group: Group; now: num
   </li>;
 }
 
+/** P01: the longest the balances wait for the first history answer of a visit before they are drawn anyway. */
+const HISTORY_WAIT_MS = 3_000;
 export function PortfolioPage({ overview, wallet, label }: { overview: DashboardOverview; wallet: Wallets; label: string }) {
   const { t: tr, language: locale } = useLocale();
   const language: Language = locale === 'PT' ? 'PT' : 'EN';
@@ -133,7 +140,18 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
   const connected = Boolean(evm || solana);
   const assetsId = useId(), positionsId = useId(), needsId = useId(), currentId = useId();
   // The same answer the sidebar's wallet card shows; asked again here when it is older than a minute.
-  const balances = useSharedPortfolio(evm, solana, 60_000);
+  const read = useSharedPortfolio(evm, solana, 60_000);
+  // P01 (BUILD-FLOFI-COINGECKO-NOTIFICATIONS-PORTFOLIO-001): until this visit's history read answers, the balances keep their existing reading
+  // state, so "Needs you" (above them) arrives with them instead of pushing balances already drawn down. A revisit draws the remembered
+  // history at once (no wait); a read that has not answered within HISTORY_WAIT_MS stops holding them back (it never delays them further).
+  const [historyWaited, setHistoryWaited] = useState(false);
+  const historyPending = connected && overview.loading && !historyWaited;
+  useEffect(() => {
+    if (!historyPending) return;
+    const timer = setTimeout(() => setHistoryWaited(true), HISTORY_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [historyPending]);
+  const balances = historyPending ? { ...read, portfolio: null, loading: true, failed: false } : read;
   const [chosen, setChosen] = useState<string | null>(null);
   const positions = usePositions(evm, solana, chosen);
   // Valuations expire: the page re-reads the clock when the earliest one does, so an expired value is never shown as current.
@@ -146,18 +164,20 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
   }, [positions.scans, now]);
 
   const { portfolio } = balances;
-  const summary = portfolio ? portfolioSummary(portfolio) : null;
+  const summary = useMemo(() => portfolio ? portfolioSummary(portfolio) : null, [portfolio]);
   const holdings = summary?.holdings ?? [];
   const addressOf = (holding: PortfolioHolding) => {
     const ecosystem = portfolio?.networks.find(network => network.id === holding.networkId)?.ecosystem;
     return portfolio?.accounts.find(account => account.ecosystem === ecosystem)?.address ?? null;
   };
-  const groups = positions.scans ? groupsOf(positions.scans) : [];
+  const groups = useMemo(() => positions.scans ? groupsOf(positions.scans) : [], [positions.scans]);
   const held = groups.flatMap(group => heldValues(group.rows, now)), heldPriced = held.filter(value => value !== null).length;
   const inPositions = heldPriced ? sumUsd(held) : null;
   // Only positions the wallet holds are drawn. A protocol or network that could not be read gets no card of its own: one line says the scan is
   // incomplete (so "nothing found" is never read as "nothing held"), and a protocol that is not scanned for this wallet is not mentioned.
   const scanState = positionScanState(positions.scans ?? []);
+  const coinGecko = holdings.some(h => h.price?.source === 'COINGECKO');
+  const chainlink = holdings.some(h => h.price?.source === 'CHAINLINK');
   const pricesAt = portfolio ? formatObservedAt(priceObservedAt(portfolio), language) : null;
   const updated = portfolio ? formatObservedAt(portfolio.observedAt, language) : null;
 
@@ -179,7 +199,7 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
 
         <div className={styles.stats}>
           <div className={styles.stat} aria-busy={balances.loading}>
-            <span className={styles.statLabel}>{tr('Total balance')}</span>
+            <span className={styles.statLabel}>{tr(portfolio && partialValuation(portfolio) ? 'Partial balance' : 'Total balance')}</span>
             <p className={styles.statValue}>{portfolio?.pricedTotalUsd ? formatUsd(portfolio.pricedTotalUsd, language) : '—'}</p>
             {portfolio && <p className={styles.statNote}>{portfolio.pricedTotalUsd !== null ? tr('Verified prices only')
               : holdings.length ? tr(portfolio.priceSource ? 'No verified USD price for these assets.' : 'USD values are unavailable on this deployment.') : null}</p>}
@@ -217,7 +237,7 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
                   <td>{holding.network}</td>
                   <td title={address ?? undefined}>{address ? shortAddress(address) : '—'}</td>
                   <td className={styles.end} data-code={holding.unavailableCode ?? undefined}>{holding.displayUnits === null ? tr('Unavailable') : formatTokenAmount(holding.displayUnits, holding.decimals, language)}</td>
-                  <td className={styles.end}>{holding.valueUsd !== null ? formatUsd(holding.valueUsd, language) : '—'}</td>
+                  <td className={styles.end} title={holding.price?.source === 'COINGECKO' ? 'CoinGecko' : holding.price?.source === 'CHAINLINK' ? 'Chainlink' : undefined}>{holding.valueUsd !== null ? formatUsd(holding.valueUsd, language) : '—'}</td>
                 </tr>;
               })}</tbody>
             </table></div>}
@@ -225,10 +245,12 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
             {balances.failed && <p className={styles.note} role="alert">{tr('Refresh failed. Showing the last available balances; try refreshing again.')}</p>}
             {summary!.unavailable.length > 0 && <p className={styles.note}>{tr('Some networks could not be read.')}</p>}
             {summary!.partial.length > 0 && <p className={styles.note}>{tr('Some token balances could not be read.')}</p>}
-            {portfolio.unpricedCount > 0 && <p className={styles.note}>{tr(portfolio.priceSource ? 'Only assets with a verified Chainlink USD feed on this deployment are priced. Other assets show no value.' : 'USD values are unavailable on this deployment.')}</p>}
+            {portfolio.unpricedCount > 0 && <p className={styles.note}>{tr(portfolio.unpricedCount === 1 ? '1 holding has no available valuation.' : '{0} holdings have no available valuation.', portfolio.unpricedCount)}</p>}
             {portfolio.unlisted > 0 && <p className={styles.note}>{tr(portfolio.unlisted === 1 ? '1 unlisted token not shown' : '{0} unlisted tokens not shown', portfolio.unlisted)}</p>}
             {summary!.pricedCount > 0 && pricesAt && <p className={styles.note}>{portfolio.holdings.some(holding => holding.price?.source === 'FIXTURE')
-              ? tr('Prices: test fixture (MOCKED), observed {0}. Not market data.', pricesAt) : tr('Prices: Chainlink USD feeds on Base, observed {0}. Values are estimates, not quotes.', pricesAt)}
+              ? tr('Prices: test fixture (MOCKED), observed {0}. Not market data.', pricesAt) : coinGecko
+                ? <>{tr('Prices observed {0}.', pricesAt)} {chainlink && 'Chainlink · '}<a className={styles.link} href={COINGECKO_API_URL} target="_blank" rel="noopener noreferrer">CoinGecko</a></>
+                : tr('Prices: Chainlink USD feeds on Base, observed {0}. Values are estimates, not quotes.', pricesAt)}
               {updated && <> {tr('Updated {0}', updated)}</>}</p>}
           </div>}
         </section>

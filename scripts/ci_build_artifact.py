@@ -165,10 +165,16 @@ def unpack(root, workspace):
         if digest.hexdigest() != manifest.get('sha256'):
             print('Build artifact: REFUSED\n  artifact digest does not match its manifest', file=sys.stderr, flush=True)
             return 1
+        if type(manifest.get('bytes')) is not int or stream.tell() != manifest['bytes']:
+            print('Build artifact: REFUSED\n  byte count differs from the manifest', file=sys.stderr, flush=True)
+            return 1
         stream.seek(0)
         with tarfile.open(fileobj=stream, mode='r:') as tar:
             members = tar.getmembers()
             bad = refusals(members, roots)
+            directories = {member.name for member in members if member.isdir()}
+            if len(set(roots)) != len(roots) or not set(roots) <= directories:
+                bad.append('missing or duplicate output root in the manifest')
             if bad or len(members) != manifest.get('members'):
                 print('Build artifact: REFUSED', *('  ' + error for error in bad or ['member count differs from the manifest']), sep='\n',
                       file=sys.stderr, flush=True)

@@ -7,7 +7,7 @@ import { officialCatalog } from '../server/robinhood-mainnet.test-harness';
 import { composeStrategy } from '../engine/strategy-engine';
 import { canonicalStrategy } from '../channels/core/strategy';
 import { CopilotSession, act, intent } from './copilot-session.test-harness';
-import { universalBridgeDetails, universalCanvasPair, universalCanvasInput, UNIVERSAL_CANVAS_LABEL } from './universal-bridge-authoring';
+import { defaultUniversalOutput, universalBridgeDetails, universalCanvasPair, universalCanvasInput, UNIVERSAL_CANVAS_LABEL } from './universal-bridge-authoring';
 import { parseCopilotIntentV2, COPILOT_OUTPUT_SCHEMA_V2 } from './copilot-intent-v2';
 import { parseCopilotIntent } from './copilot-intent';
 import { editorReducer } from './editor';
@@ -127,4 +127,11 @@ it('canonical token references from an existing IR retain parity with catalog sy
     expect(symbolic).toMatchObject({ ok: true }); expect(explicit).toMatchObject({ ok: true });
     if (symbolic.ok && explicit.ok) expect(explicit.workflowHash).toBe(symbolic.workflowHash);
   }
+});
+
+describe('the default destination asset of a bridge', () => {
+  it('never looks up the placeholder of an unknown explicit reference as a symbol on the destination network', () => {
+    expect(() => defaultUniversalOutput('base', 'TOKEN', 'ethereum')).toThrow('UNIVERSAL_OUTPUT_ASSET_REQUIRED');
+    expect(defaultUniversalOutput('base', 'USDC', 'robinhood')).toBe('USDG');
+  });
 });

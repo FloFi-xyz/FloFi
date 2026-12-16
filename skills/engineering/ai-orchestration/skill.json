@@ -2,7 +2,7 @@
   "format": "flofi.engineering-skill.v1",
   "id": "engineering/ai-orchestration",
   "title": "AI orchestration and Copilot provider boundaries",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "networks": [],
   "protocols": [],
   "operations": [],
@@ -11,7 +11,9 @@
     "flofi-admin-analytics",
     "flofi-workflow",
     "flofi-security",
-    "flofi-infrastructure-ci"
+    "flofi-infrastructure-ci",
+    "flofi-channels",
+    "flofi-frontend-ux"
   ],
   "dependsOn": [],
   "appliesTo": {
@@ -23,7 +25,14 @@
       "apps/reference-dapp/src/components/admin/copilot-settings-*",
       "apps/reference-dapp/src/platform/copilot-tools.ts",
       "apps/reference-dapp/src/channels/core/interpreter.ts",
-      "apps/reference-dapp/src/components/copilot-ai.tsx"
+      "apps/reference-dapp/src/components/copilot-ai.tsx",
+      "apps/reference-dapp/src/domain/copilot-agent*",
+      "apps/reference-dapp/src/channels/core/conversation-agent*",
+      "apps/reference-dapp/src/app/api/copilot/*",
+      "apps/reference-dapp/src/state/copilot-agent-stream*",
+      "apps/reference-dapp/src/channels/core/conversation.*",
+      "apps/reference-dapp/src/channels/core/working.*",
+      "apps/reference-dapp/src/components/copilot-rich-text*"
     ],
     "keywords": [
       "ai orchestration",
@@ -42,7 +51,13 @@
       "openai model provider fallback",
       "anthropic provider fallback",
       "anthropic model provider fallback",
-      "copilot provider fallback"
+      "copilot provider fallback",
+      "agentic chat",
+      "streaming",
+      "rich responses",
+      "lean start",
+      "anthropic",
+      "openai"
     ]
   },
   "capabilities": [],
@@ -97,7 +112,7 @@
     }
   ],
   "guidance": "SKILL.md",
-  "guidanceDigest": "sha256:e32ed9912671dc0b90ccf1b65c69508ef96eea686a3ad7cb8af236b0f6c75f92",
+  "guidanceDigest": "sha256:e7f32b3f34a1c4edd3ad4f9f66679deb218208a54c86489e087394e2a14a9f97",
   "reviewIntervalDays": 90,
   "authority": "ENGINEERING_REFERENCE_ONLY",
   "performance": []

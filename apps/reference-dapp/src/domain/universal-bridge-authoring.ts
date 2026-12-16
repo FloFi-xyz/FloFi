@@ -30,7 +30,7 @@ export const UNIVERSAL_BRIDGE_ROUTING: Readonly<Record<UniversalBridgeRouting, {
   LIFI: { providers: ['lifi'], selection: 'PREFERENCE_ORDER' }, MAYAN: { providers: ['mayan'], selection: 'PREFERENCE_ORDER' }, ACROSS: { providers: ['across'], selection: 'PREFERENCE_ORDER' } });
 export const UNIVERSAL_BRIDGE_ROUTING_LABEL: Readonly<Record<UniversalBridgeRouting, string>> = Object.freeze({
   BEST: 'Automatic: the executable route with the highest guaranteed minimum', RELAY: 'Relay only', LIFI: 'LI.FI only (quotes; execution not available yet)',
-  MAYAN: 'Mayan only (quotes; execution not available yet)', ACROSS: 'Across only (certified Router pairs)' });
+  MAYAN: 'Mayan only (direct USDC bridges; other routes are quotes)', ACROSS: 'Across only (certified Router pairs)' });
 /** The shared 1% authoring default. */
 export const UNIVERSAL_BRIDGE_DEFAULT_SLIPPAGE = DEFAULT_SLIPPAGE;
 export const UNIVERSAL_BRIDGE_NETWORKS: readonly { readonly key: UniversalNetworkKey; readonly label: string }[] = Object.freeze(
@@ -107,6 +107,8 @@ export function defaultUniversalOutput(source: UniversalNetworkKey, inputSymbol:
   if (dst.ecosystem === 'BITCOIN') return 'BTC';
   if (STABLE_USD.includes(symbol)) return destination === 'robinhood' ? 'USDG' : 'USDC';
   if (symbol === UNIVERSAL_NETWORKS[source].native.symbol) return dst.native.symbol;
+  // 'TOKEN' is the placeholder of an explicit reference FloFi does not know: never a symbol to look up on the destination network.
+  if (symbol === 'TOKEN') return fail('UNIVERSAL_OUTPUT_ASSET_REQUIRED');
   try { resolveUniversalAsset(destination, symbol); return symbol; } catch { return fail('UNIVERSAL_OUTPUT_ASSET_REQUIRED'); }
 }
 /** The canonical fields of a universal bridge input (amount parsed with the input asset's decimals). */

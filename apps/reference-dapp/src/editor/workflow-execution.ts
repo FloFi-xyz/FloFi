@@ -22,7 +22,7 @@ import { planExecutionGroups, summarize, type ExecutionGroup, type GroupStrategy
 import { prepareGroup, solanaBatchView, type NativeFeeShortfall, type SolanaBatchGroupView, type UserFundedDeps } from '../user-funded/groups.ts';
 import type { BatchSimulation } from '../user-funded/batch-simulation.ts';
 import type { EvmGroupCalls, UserCall } from '../user-funded/evm-calls.ts';
-import { amountOf, plannedSteps, type ReviewAmount } from '../user-funded/planned.ts';
+import { amountOf, paymentSummaries, plannedSteps, type ReviewAmount } from '../user-funded/planned.ts';
 import { circleFactsOf, circleGasPayment } from '../user-funded/circle-gas.ts';
 import type { GasPayment } from '../gas-abstraction/mechanism.ts';
 import { nativeLaterWarnings, type NativeLaterWarning } from '../gas-abstraction/native-later.ts';
@@ -45,7 +45,7 @@ export type ReviewStep = {
    */
   readonly destination?: string | null;
 };
-export type ReviewGroup = {
+export type ReviewGroup = ReturnType<typeof paymentSummaries> & {
   readonly index: number; readonly chain: string; readonly network: string; readonly strategy: GroupStrategy; readonly steps: readonly [number, number];
   readonly signing: 'UPFRONT' | 'WHEN_DUE'; readonly interactions: number; readonly setup: readonly string[]; readonly downgrades: readonly string[];
   /** Prepared now (the first group): the exact calls the wallet will show, the simulation and the fee estimate. */
@@ -267,7 +267,7 @@ export async function reviewEditorExecution(input: { readonly workflow: unknown;
       }
     }
     // A Circle-paid group asks the wallet twice (permit, then operation): never counted as one interaction.
-    groups.push({ index: g.index, chain: g.chain, network: NETWORKS[req.value.steps[g.stepFrom]!.network].label, strategy: g.strategy, steps: [g.stepFrom, g.stepTo],
+    groups.push({ ...paymentSummaries(req.value, g.stepFrom, g.stepTo), index: g.index, chain: g.chain, network: NETWORKS[req.value.steps[g.stepFrom]!.network].label, strategy: g.strategy, steps: [g.stepFrom, g.stepTo],
       signing: g.signing, interactions: tokenGas.has(g.index) ? Math.max(2, g.interactions) : g.interactions, setup: g.setup, downgrades: g.downgrades, calls, approvals, fee,
       healthFactorAfter, ...gasPayment ? { gasPayment } : {}, ...solanaBatch ? { solanaBatch } : {}, ...platformFee ? { platformFee } : {} });
   }

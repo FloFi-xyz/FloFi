@@ -96,6 +96,8 @@ describe('BUILD-CHANNELS-001 Telegram webhook', () => {
       content: { kind: 'TEXT', text: 'bridge 1 USDC from Base Sepolia to Arbitrum Sepolia' }, allowed: true }] });
     const content = (update: unknown) => parseUpdate(update, c, NOW)!.messages[0]?.content;
     expect(content(textUpdate('/start'))).toEqual({ kind: 'TEXT', text: 'start' });
+    expect(content(textUpdate('/start auto_ABCD-EFGH-JKLM'))).toEqual({ kind: 'TEXT', text: 'automations ABCD-EFGH-JKLM', telegramStart: true });
+    expect(content(textUpdate('/start auto_ABCD-EFGH-JKLM extra'))).toEqual({ kind: 'TEXT', text: 'start' });
     expect(content(textUpdate('/start deep-link-payload-never-read'))).toEqual({ kind: 'TEXT', text: 'start' });
     expect(content(textUpdate('/STOP@FloFiBot'))).toEqual({ kind: 'TEXT', text: 'stop' });
     expect(content(textUpdate('/help'))).toEqual({ kind: 'TEXT', text: 'help' });

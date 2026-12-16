@@ -10,7 +10,7 @@ import { CopilotSession, act, intent } from './copilot-session.test-harness';
 import { setActiveNetworkScope } from './network-scope';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from './intelligence/intelligence.test-harness';
 import type { SavedRecipient } from './saved-recipients';
-import type { CopilotRequestV2, CopilotResultV2 } from './copilot-conversation';
+import { startTurn, finishAgentTurn, type CopilotRequestV2, type CopilotResultV2 } from './copilot-conversation';
 
 beforeAll(registerFixtureCatalogs);
 afterAll(() => { resetNetworkCatalogs(); setActiveNetworkScope(null); });
@@ -209,5 +209,104 @@ describe('R09–R12: editing the same Batch Payment card in the chat (no model c
     s.say('o que esse fluxo faz?', model(intent.question('WORKFLOW_OVERVIEW', null, 'PT'), sent));
     expect(sent).toHaveLength(1);
     expect(sent[0]).not.toMatch(/Caio|Dayane|Pedro|0x5290|0x3333|0x4444/i);
+  });
+});
+
+describe('web agent batch grounding', () => {
+  const book = [BOOK[1]!, saved('Alrimar', CAIO, 'EVM', 'b'), BOOK[2]!];
+  const request = 'envia 0.1 usdc para Alrimar e Dayane';
+  const actions = (amount = '0.1', network: string | null = 'ARBITRUM') => intent.composition([base(amount, null, network), base(amount, null, network)], 'PT');
+  function turn(s: CopilotSession, text: string, answer: string | Record<string, unknown>) {
+    const env = { ...s.env(), agent: true }, start = startTurn(s.state, text, env);
+    if (start.kind === 'LOCAL') { s.state = start.next; return { reply: start.reply, messages: [] }; }
+    const result = finishAgentTurn(start.turn, { ok: true, lifecycle: null, text: typeof answer === 'string' ? answer : '',
+      intent: typeof answer === 'string' ? null : answer }, env);
+    s.state = result.next;
+    return { reply: result.reply, messages: start.agentRequest!.messages };
+  }
+  const expected = (amount = '0.1') => [{ recipient: CAIO, amount }, { recipient: DAYANE, amount }];
+  it('distinguishes protected contacts in agent history without exposing labels, ids or addresses', () => {
+    const s = session('PT', book);
+    const first = turn(s, request, 'Em qual rede?').messages[0]!.text;
+    const history = turn(s, 'Arbitrum', actions()).messages;
+    expect(history[0]?.text).toBe(first);
+    expect(JSON.stringify(history)).not.toMatch(/Alrimar|Dayane|rcp_|0x/i);
+    expect(new Set(first.match(/\[[^\]]+\]/g)).size).toBe(2);
+  });
+  it.each(['Arbitrum.', 'os dois na Arbitrum', 'both on Arbitrum'])('keeps the original words through a free-text question and %s', answer => {
+    const s = session('PT', book);
+    turn(s, request, 'Em qual rede?');
+    const { reply } = turn(s, answer, actions());
+    expect(reply).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_BATCH_PAYMENT', input: { network: 'Arbitrum One', asset: 'USDC', payments: expected() } } });
+    expect(reply.text).toContain('Alrimar'); expect(reply.text).toContain('Dayane');
+  });
+  it('keeps the original recipients across successive free-text clarifications', () => {
+    const s = session('PT', book);
+    turn(s, request, 'Em qual rede?');
+    turn(s, 'Arbitrum', 'Qual dos dois?');
+    expect(payments(turn(s, 'os dois', actions()).reply)).toEqual(expected());
+  });
+  it('does not silently fall back to a shorter contact after a deletion', () => {
+    const s = session('PT', [...book, saved('Alrimar Silva', TYPED, 'EVM', 'f')]);
+    turn(s, request.replace('Alrimar', 'Alrimar Silva'), 'Em qual rede?');
+    s.recipients = book;
+    expect(turn(s, 'Arbitrum', actions()).reply.command).toBeUndefined();
+  });
+  it('does not multiply a total when adding recipients or replace a conflicting per-person answer', () => {
+    const { s } = withBatch('PT', [...BOOK, saved('Maria', TYPED, 'EVM', 'f')]);
+    expect(s.say('Adiciona 10 USDC no total para Pedro e Maria')?.kind).toBe('CLARIFICATION');
+    const total = session('PT', book);
+    turn(total, 'Envia 10 USDC no total para Alrimar e Dayane na Arbitrum', actions('10'));
+    expect(turn(total, 'Envia 6 USDC para cada um.', actions('5')).reply.command).toBeUndefined();
+  });
+  it('fills one missing network across the whole engine draft', () => {
+    const s = session('PT', book);
+    expect(turn(s, request, actions('0.1', null)).reply.kind).toBe('CLARIFICATION');
+    expect(payments(turn(s, 'arbitrum', 'unexpected model call').reply)).toEqual(expected());
+  });
+  it('preserves both contacts with a network before the list or after it', () => {
+    for (const text of ['envia 0.1 USDC na arbitrum para Alrimar e Dayane', request + ' na Arbitrum.'])
+      expect(payments(turn(session('PT', book), text, actions()).reply), text).toEqual(expected());
+  });
+  it.each(['Os dois.', 'Both.'])('confirms both named recipients with %s', answer => {
+    const s = session('PT', book);
+    turn(s, request + ' na Arbitrum', 'Qual dos dois?');
+    expect(payments(turn(s, answer, actions()).reply)).toEqual(expected());
+  });
+  it('handles a stated per-person amount, an exact equal split and an ambiguous total separately', () => {
+    const s = session('PT', book);
+    turn(s, request + ' na Arbitrum', 'Quanto por pessoa?');
+    expect(payments(turn(s, 'Envia 5 USDC para cada um.', actions('5')).reply)).toEqual(expected('5'));
+    const split = 'Divida 10 USDC igualmente entre Alrimar e Dayane na Arbitrum.';
+    expect(payments(turn(session('PT', book), split, actions('5')).reply)).toEqual(expected('5'));
+    expect(turn(session('PT', book), split, actions('10')).reply.kind).toBe('CLARIFICATION');
+    const total = session('PT', book);
+    expect(turn(total, 'Envia 10 USDC no total para Alrimar e Dayane na Arbitrum', actions('10')).reply.kind).toBe('CLARIFICATION');
+    expect(payments(turn(total, 'Envia 5 USDC para cada um.', actions('5')).reply)).toEqual(expected('5'));
+  });
+  it('applies each to the current card and preserves an unrelated single transfer', () => {
+    const { s, card } = withBatch();
+    const update = turn(s, 'Envia 5 USDC para cada um.', actions('5', 'BASE')).reply;
+    expect(update.command).toMatchObject({ type: 'SET_BATCH_PAYMENT', nodeId: card, input: { payments: expected('5') } });
+    const another = session('PT', book);
+    turn(another, request, 'Em qual rede?');
+    expect(turn(another, 'Envie 1 USDC na Base para Pedro', intent.action(base('1'), 'PT')).reply.command)
+      .toMatchObject({ type: 'ADD_RH_TRANSFER', input: { recipient: PEDRO } });
+  });
+  it('does not silently retarget a saved name between turns or leak it after rename', () => {
+    const s = session('PT', book);
+    turn(s, request, 'Em qual rede?');
+    s.recipients = [book[0]!, { ...book[1]!, label: 'New name' }, saved('Alrimar', TYPED, 'EVM', 'f')];
+    const changed = turn(s, 'Arbitrum', actions());
+    expect(changed.reply.command).toBeUndefined();
+    expect(JSON.stringify(changed.messages)).not.toMatch(/Alrimar|Dayane|New name/i);
+    s.recipients = [book[0]!, { ...book[1]!, label: 'New name' }];
+    expect(JSON.stringify(turn(s, 'ok', 'ok').messages)).not.toMatch(/Alrimar|Dayane|New name/i);
+  });
+  it('edits positions on the same batch proposal', () => {
+    const { s } = withBatch();
+    s.say('Adiciona 5 USDC para Pedro'); s.apply();
+    expect(payments(s.say('Muda o valor do segundo para 10 USDC.'))).toEqual([{ recipient: CAIO, amount: '20' }, { recipient: DAYANE, amount: '10' }, { recipient: PEDRO, amount: '5' }]);
+    expect(payments(s.say('Remove o primeiro destinatário.'))).toEqual([{ recipient: DAYANE, amount: '10' }, { recipient: PEDRO, amount: '5' }]);
   });
 });

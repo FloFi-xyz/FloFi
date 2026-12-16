@@ -42,6 +42,19 @@ describe('BUILD0-UX-001 Build 0 landing', () => {
     expect(buildEntryFresh({ ...freshInput, proposal: true })).toBe(false);
     expect(buildEntryFresh({ ...freshInput, authoringIncomplete: true })).toBe(false);
   });
+
+  it('P03: a Canvas this browser put back by itself (a finished workflow of an earlier visit) keeps /app on its home', () => {
+    const authored = editorReducer(fresh.editor, parseLocalCommand('Swap 50 USDC to SOL on Solana', fresh.editor.workflow, context), context);
+    const browser = { ...freshInput, workflow: authored.workflow, executionSurface: true, browserCanvas: true };
+    expect(buildEntryFresh(browser)).toBe(true);
+    // A live run, a run to recover, a proposal or an unfinished card still opens the Editor; an explicit reopen is never held behind the home.
+    expect(buildEntryFresh({ ...browser, execution: true })).toBe(false);
+    expect(buildEntryFresh({ ...browser, recovery: true })).toBe(false);
+    expect(buildEntryFresh({ ...browser, proposal: true })).toBe(false);
+    expect(buildEntryFresh({ ...browser, authoringIncomplete: true })).toBe(false);
+    expect(buildEntryFresh({ ...browser, restorationEpoch: 1 })).toBe(false);
+    expect(buildEntryFresh({ ...browser, browserCanvas: false })).toBe(false);
+  });
 });
 
 describe('BUILD0-UX-001 Build 0 outcome (read from the stored workflow and FloFi’s reply)', () => {

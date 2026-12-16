@@ -59,7 +59,7 @@ class CloudOrchestration(unittest.TestCase):
         for index, name in enumerate(required):
             if name not in remaining:
                 (self.metrics / f'{index:032x}.json').write_text(json.dumps(
-                    {'name': name, 'job': 'setup', 'revision': 'c' * 40, 'start': index, 'outcome': 'success', 'duration': 1.0}))
+                    {'name': name, 'job': 'setup', 'revision': 'c' * 40, 'start': index, 'outcome': 'success', 'exit_code': 0, 'duration': 1.0}))
 
     def run_cloud(self, **env):
         return subprocess.run(['bash', 'scripts/gcp-ci-certify.sh'], cwd=self.root,
@@ -71,7 +71,7 @@ class CloudOrchestration(unittest.TestCase):
     def reports(self):
         return [json.loads(path.read_text()) for path in (self.metrics / 'browser').glob('*.json')]
 
-    def test_green_requires_every_stage_and_all_58_profiles(self):
+    def test_green_requires_every_stage_and_all_66_profiles(self):
         result = self.run_cloud()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('Certification ledger: PASS (18 required stages', result.stdout)

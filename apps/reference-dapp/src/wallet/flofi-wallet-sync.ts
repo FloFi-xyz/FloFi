@@ -28,6 +28,19 @@ const evmDeps: FloFiEvmDeps = { request: requestThroughPrivy, pendingNonce: floF
   connected: markFloFiAccount };
 const framed = () => { try { return window.top !== window.self; } catch { return true; } };
 
+/** A completed server sync can reuse discovery only when the entire managed inventory matches. */
+type ManagedInventory = readonly { ecosystem: 'evm' | 'solana'; address: string }[];
+export async function refreshVerifiedInventory(wallets: ManagedInventory | null) {
+  // Discovery starts independently of account recovery. Reuse its result only
+  // if it contains exactly what the authenticated server just verified.
+  if (inflight) await inflight;
+  if (!wallets || !registeredInventoryMatches(wallets)) await syncFloFiWallets({ force: true });
+}
+function registeredInventoryMatches(wallets: ManagedInventory) {
+  return !inflight && wallets.length === evm.size + solana.size &&
+    wallets.every(w => w.ecosystem === 'evm' ? evm.has(w.address.toLowerCase()) : solana.has(w.address));
+}
+
 function apply(info: FloFiWalletInfo): void {
   // The legacy FloFi Wallet window exists only for exporting pre-Privy wallets; it never signs.
   configureFloFiWallet(info?.walletOrigin ? { walletOrigin: info.walletOrigin, handoff: floFiWalletHandoff } : null);

@@ -17,7 +17,7 @@ vi.mock('../wallet/evm-discovery', () => {
   } };
   return { chosenEvmProvider: () => provider, injected: () => provider, evmWalletIdentity: () => null, isFloFiWalletKey: () => false };
 });
-const { batchOutcome, batchSponsorshipOf, reportedPaymasterService, revokeUserOperation, sendWalletBatch } = await import('./user-funded-browser');
+const { batchOutcome, batchSponsorshipOf, reportedPaymasterService, revokeUserOperation, sendWalletBatch, walletBatchHashes } = await import('./user-funded-browser');
 const { walletBatchRefusalCode } = await import('../workflow-runs/state-machine');
 
 const HASH = '0x' + 'ab'.repeat(32);
@@ -25,6 +25,15 @@ const status = (code: number, receipts: unknown[] = []) => eip5792.callsStatus({
 const receipt = { transactionHash: HASH, status: '0x0', blockNumber: '0x10', gasUsed: '0x5208', logs: [] };
 
 describe('wallet batch status → run report', () => {
+  it('binds even a receipt-free Batch Payment failure to the queried id and Arbitrum', async () => {
+    const answer = { id: '0x11', chainId: '0xa4b1', status: 400, receipts: [] };
+    for (const patch of [{ id: '0x22' }, { chainId: '0x1' }, { chainId: null }, { id: undefined }, { receipts: receipt }, { receipts: [null] }]) {
+      wallet.answers.wallet_getCallsStatus = () => ({ ...answer, ...patch });
+      await expect(walletBatchHashes(answer.id, 'eip155:42161')).rejects.toThrow('WALLET_BATCH_STATUS_MISMATCH');
+    }
+    wallet.answers.wallet_getCallsStatus = () => answer;
+    await expect(walletBatchHashes(answer.id, 'eip155:42161')).resolves.toEqual({ hashes: [], failed: true });
+  });
   it('pending stays pending; confirmed reports its transactions', () => {
     expect(batchOutcome(status(100))).toBeNull();
     expect(batchOutcome(status(200, [{ ...receipt, status: '0x1' }]))).toEqual({ hashes: [HASH], failed: false });
@@ -57,6 +66,16 @@ describe('sendWalletBatch', () => {
     onSending = vi.fn<() => void>(() => { wallet.log.push('onSending'); });
   });
   const sent = () => wallet.log.filter(m => m === 'wallet_sendCalls').length;
+  it('a concurrent Batch Payment request cannot enter the wallet while the first tab holds the lock', async () => {
+    const lock = vi.fn(async (_key, _options, enter) => enter(null));
+    vi.stubGlobal('navigator', { locks: { request: lock } });
+    try {
+      await expect(sendWalletBatch(request, onSending, null, true)).rejects.toThrow('WALLET_BATCH_SEND_UNCONFIRMED');
+      expect(lock).toHaveBeenCalledWith(`flofi.payment.${ID}`, { ifAvailable: true }, expect.any(Function));
+      expect(onSending).not.toHaveBeenCalled();
+      expect(sent()).toBe(0);
+    } finally { vi.unstubAllGlobals(); }
+  });
 
   it('asks the wallet once and calls onSending exactly once, immediately before wallet_sendCalls', async () => {
     await expect(sendWalletBatch(request, onSending)).resolves.toBe(BATCH);
@@ -132,7 +151,25 @@ describe('sendWalletBatch', () => {
 
   // BUILD-FLOFI-MAINNET-EXEC-002 (ADR-0009): FloFi's sponsorship offer reaches only a wallet that reports `paymasterService` on the batch's chain.
   describe('network-fee sponsorship (EIP-5792 paymasterService)', () => {
+    const credentialed = new URL('https://flofi.example/x');
+    credentialed.username = 'user';
+    credentialed.password = 'pass';
     const offer = { url: 'https://flofi.example/api/gas/paymaster/8453', context: { flofiGrant: 'ab'.repeat(16) }, required: false };
+    it.each(['account', 'chain', 'unchanged'])('rechecks the Arbitrum Batch Payment before optional fallback (%s)', async change => {
+      const arb = { ...request, chainId: '0xa4b1' };
+      wallet.answers.eth_chainId = () => arb.chainId;
+      wallet.answers.wallet_getCapabilities = () => ({ [arb.chainId]: { paymasterService: { supported: true } } });
+      wallet.answers.wallet_sendCalls = vi.fn().mockImplementationOnce(() => {
+        if (change === 'chain') wallet.answers.eth_chainId = () => '0x1';
+        if (change === 'account') wallet.answers.eth_accounts = () => [OTHER];
+        throw Object.assign(new Error('unsupported'), { code: 5700 });
+      }).mockResolvedValue({ id: BATCH });
+      const result = sendWalletBatch(arb, onSending, { ...offer, url: 'https://flofi.example/api/gas/paymaster/42161' }, true);
+      if (change === 'unchanged') await expect(result).resolves.toBe(BATCH);
+      else await expect(result).rejects.toThrow(change === 'account' ? 'WALLET_ACCOUNT_MISMATCH' : 'WALLET_WRONG_NETWORK');
+      expect(sent()).toBe(change === 'unchanged' ? 2 : 1);
+      expect(onSending).toHaveBeenCalledTimes(1);
+    });
     const sentWith = () => (wallet.answers.wallet_sendCalls as Mock).mock.calls.map(c => ((c[0] as unknown[])[0] as { capabilities?: unknown }).capabilities ?? null);
     beforeEach(() => { wallet.answers.wallet_sendCalls = vi.fn(() => ({ id: BATCH })); });
     it('a wallet reporting paymasterService on this chain gets the capability (FloFi\'s proxy URL and grant, optional); the calls are unchanged', async () => {
@@ -170,14 +207,14 @@ describe('sendWalletBatch', () => {
       expect(reportedPaymasterService({ '0x2105': { paymasterService: { supported: true } } }, 8453n)).toBe(true);
       expect(reportedPaymasterService({ '0xa4b1': { paymasterService: { supported: true } } }, 8453n)).toBe(false);
       expect(batchSponsorshipOf({ sponsorship: { url: offer.url, context: offer.context, required: true } })).toEqual({ ...offer, required: true });
-      expect(batchSponsorshipOf({ sponsorship: { url: 'https://user:pass@flofi.example/x', context: null } })).toBeNull();
+      expect(batchSponsorshipOf({ sponsorship: { url: credentialed.href, context: null } })).toBeNull();
       expect(batchSponsorshipOf({ sponsorship: { url: 'http://flofi.example/x', context: null } })).toBeNull();
       expect(batchSponsorshipOf({})).toBeNull();
     });
     it('review round 2: a batch that REQUIRES sponsorship but carries no usable offer fails closed before the wallet is asked anything', async () => {
       const unusable = { url: null, context: null, required: true };
       for (const prepared of [{ fee: { sponsorship: 'REQUIRED' } }, { sponsorship: { url: 'http://flofi.example/x', context: offer.context, required: true } },
-        { sponsorship: { url: 'https://user:pass@flofi.example/x', context: offer.context }, fee: { sponsorship: 'REQUIRED' } }, { sponsorship: { url: 'not a url', required: true } },
+        { sponsorship: { url: credentialed.href, context: offer.context }, fee: { sponsorship: 'REQUIRED' } }, { sponsorship: { url: 'not a url', required: true } },
         { sponsorship: { context: offer.context, required: true } }])
         expect(batchSponsorshipOf(prepared)).toEqual(unusable);
       wallet.answers.wallet_getCapabilities = () => ({ '0x2105': { paymasterService: { supported: true } } });

@@ -109,7 +109,7 @@ describe('BUILD-CROSSCHAIN-UNIVERSAL-001 route discovery', () => {
     const result = await refused.discover({ source: UNIVERSAL_NETWORKS.solana, destination: UNIVERSAL_NETWORKS.base, inputToken: SOL_USDC, outputToken: BASE_USDC, amount: '20000000',
       slippageBps: 50 }, ['mayan']);
     expect(result.candidates.map(c => [c.provider, c.status, c.reason])).toEqual([['mayan', 'TEMPORARILY_UNAVAILABLE', 'MAYAN_API_VERSION_REJECTED']]);
-    expect(new URL(urls[0]!).searchParams.get('sdkVersion')).toBe('15_3_0');
+    expect(new URL(urls[0]!).searchParams.get('sdkVersion')).toBe('16_2_0');
   });
 });
 
@@ -290,4 +290,33 @@ describe('BUILD-FLOFI-EXECUTION-PERFORMANCE-001 discovery window', () => {
   it('refuses an incoherent window', () => {
     expect(() => createUniversalDiscovery({ http: http({}), window: { deadlineMs: 1_000, compareMs: 2_000 } })).toThrow('UNIVERSAL_DISCOVERY_WINDOW_INVALID');
   });
+});
+
+it('BUILD-FLOFI-MAYAN-INTEGRATION-001: FAST_MCTP compares executable bridges and unexpired orders at their provable floors', async () => {
+  // Recorded live (read-only): Swift, then FAST_MCTP with standard finality, no Circle fee, no auction, no relayer.
+  const raw = fixture('mayan-quote-sol-base-direct').response as { quotes: Record<string, unknown>[] };
+  const ask = (response: unknown, slippageBps = 100) => createUniversalDiscovery({ now: () => new Date(1797300300000), http: http({ 'price-api.mayan.finance': response }) })
+    .discover({ source: UNIVERSAL_NETWORKS.solana, destination: UNIVERSAL_NETWORKS.base, inputToken: SOL_USDC, outputToken: BASE_USDC, amount: '20000000', slippageBps }, ['mayan']);
+  const result = await ask(raw);
+  // Floor: (20000000 - 5999 redeem fee) minus FastMCTP's protocol fee at its 1% cap; Mayan's own (higher) minimum is never used as a guarantee.
+  expect(result.candidates.map(c => [c.bridge, c.status, c.executableBy, c.expectedOutput, c.minimumOutput, c.reason])).toEqual([
+    // BUILD-FLOFI-MULTICHAIN-AUTOMATION-001: the Swift order is executable too, on its own on-chain minimum (here the higher guarantee).
+    ['mayan-swift', 'EXECUTABLE', 'UNIVERSAL_ROUTER', '19978664', '19978664', null], ['mayan-fast_mctp', 'EXECUTABLE', 'UNIVERSAL_ROUTER', '19988002', '19794061', null]]);
+  expect(result.candidates[1]!.fees.map(f => [f.label, f.amount])).toEqual([['Mayan redeem relayer fee', '5999'], ['Mayan protocol fee (estimate, at most 1%)', '5999']]);
+  // The automatic choice is the highest guaranteed minimum: here the Swift order's.
+  expect(result.candidates[result.recommended!]).toMatchObject({ provider: 'mayan', bridge: 'mayan-swift' });
+  // A tighter slippage bound than the provable floor allows: shown, never executable.
+  expect((await ask(raw, 50)).candidates.find(c => c.bridge === 'mayan-fast_mctp')).toMatchObject({ status: 'LIVE_QUOTE', reason: 'MAYAN_MINIMUM_BELOW_SLIPPAGE', executableBy: null });
+  for (const patch of [{ deadline64: '1797300300' }, { deadline64: '9007199254740992' }, { refundRelayerFee64: '20000000' }]) {
+    expect((await ask({ quotes: [{ ...raw.quotes[1], hasAuction: true, ...patch }] }, 300)).candidates).toMatchObject([{ status: 'LIVE_QUOTE', executableBy: null }]);
+  }
+  // BUILD-FLOFI-MULTICHAIN-COVERAGE-001: an auction quote is the order mode, executable at its own on-chain minimum (Mayan's minAmountOut, 8 decimals).
+  expect((await ask({ quotes: [{ ...raw.quotes[1], hasAuction: true }] }, 300)).candidates).toMatchObject([{ bridge: 'mayan-fast_mctp-auction', status: 'EXECUTABLE',
+    executableBy: 'UNIVERSAL_ROUTER', minimumOutput: '19888092', expiresAt: new Date(1797300315000).toISOString() }]);
+  for (const patch of [{ fastMctpMinFinality: 1000, circleMaxFee64: '2200' }, { relayer: 'x' }, { referrerBps: 5 }, { gasDrop: 0.01 }]) {
+    const quote = { ...raw.quotes[1], ...patch };
+    expect((await ask({ quotes: [quote] })).candidates).toMatchObject([{ status: 'LIVE_QUOTE', reason: 'MAYAN_ROUTE_NOT_EXECUTABLE', executableBy: null }]);
+  }
+  // An expectation above the net input (or below the floor) cannot be the direct mode.
+  expect((await ask({ quotes: [{ ...raw.quotes[1], expectedAmountOutBaseUnits: '19994002' }] })).candidates).toMatchObject([{ status: 'LIVE_QUOTE', reason: 'MAYAN_QUOTE_INCONSISTENT' }]);
 });

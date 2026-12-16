@@ -21,18 +21,21 @@
  */
 import type { NetworkId, StrategySpec } from '../engine/strategy-spec';
 import { composeWorkflowBound, type WorkflowComposition } from '../engine/strategy-engine';
+import { recomposeWithCatalogs } from '../platform/recompose.ts';
 import { NETWORK_CHAINS } from '../engine/capability-catalog';
 import { boundStrategy, consumption } from '../engine/workflow-bindings';
 import { assetKey } from '../delegation/steps.ts';
 import type { DelegationStore, ExecutionRecord, StepRecord as DelegatedStepRecord } from '../delegation/pg-store.ts';
-import { evaluateGates, handoffFindings, type HandoffPolicy } from '../mcp/execution.ts';
+import { selectPendingBridge } from '../platform/preview.ts';
+import { PlatformRefusal } from '../platform/refusal.ts';
+import { BEST_BRIDGE_ENGINE_VERSION, evaluateGates, handoffFindings, type HandoffPolicy } from '../mcp/execution.ts';
 import type { McpRuntime as EngineRuntime } from '../mcp/runtime.ts';
 import { executionStep, isLiveDeveloperRun } from './external-step.ts';
 import { observeOwnerStep } from './observe.ts';
 import { amountsAvailable } from './received-amounts.ts';
 import type { BoundResolution, RunRecord, RunStepRecord, StepOutcome, WorkflowRunStore } from './pg-store.ts';
 import { OWNER_EXECUTION_CLAIMED } from './pg-store.ts';
-import { ADVANCE_RETRY_MS, TERMINAL_RUN, type RunState } from './state-machine.ts';
+import { ADVANCE_RETRY_MS, OWNER_STEP_EXPIRY_GRACE_MS, TERMINAL_RUN, type RunState } from './state-machine.ts';
 import { userFundedPass } from './user-funded-pass.ts';
 import type { UserFundedDeps } from '../user-funded/groups.ts';
 
@@ -81,7 +84,9 @@ const settled = (run: RunRecord, retryMs: number | null = null, progressed = fal
 /** The run stops before step `k` (nothing of step k was submitted): HALTED after an earlier reconciled step, else FAILED. */
 async function stopBefore(deps: RunnerDeps, run: RunRecord, steps: readonly RunStepRecord[], k: number, code: string): Promise<Pass> {
   // A concurrent owner load may already have handed this step to the wallet. Stop only after the unsigned step was blocked.
-  if (!await deps.store.stepTransition(run.runId, k, ['PENDING', 'READY'], 'BLOCKED', { code })) return { ...settled(run), progressed: true };
+  // A losing simulation must never block the READY winner of a concurrent advance.
+  const expected = steps[k]!.state === 'READY' ? 'READY' : 'PENDING';
+  if (!await deps.store.stepTransition(run.runId, k, [expected], 'BLOCKED', { code })) return { ...settled(run), progressed: true };
   deps.log('workflow_run.stopped', { run: run.runId, step: k, code, partial: steps.some(s => s.stepIndex < k && s.state === 'RECONCILED') });
   return afterFailed(deps, run, steps, k, code);
 }
@@ -99,7 +104,11 @@ async function confirmPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
   switch (step.state) {
     case 'PENDING': {
       // Only a step that has not started is re-composed: an in-flight step is always observed from its own stored facts.
-      const composed = composeWorkflowBound(run.strategy, run.workflowHash);
+      // A catalog token's step recomposes with its network's official catalog (loaded on demand); a catalog that cannot be read now never
+      // blocks the run: the step stays PENDING and is retried.
+      const { composed, catalogUnavailable } = await recomposeWithCatalogs(run.strategy, run.workflowHash, deps.runtime.prepareCatalogs);
+      if (catalogUnavailable) return run.expiresAt <= now ? stopBefore(deps, run, steps, k, 'WORKFLOW_RUN_EXPIRED')
+        : { ...settled(run, ADVANCE_RETRY_MS), code: 'ASSET_CATALOG_UNAVAILABLE' };
       if (!composed.ok) return stopBefore(deps, run, steps, k, 'WORKFLOW_RUN_STALE');
       if (k > 0 && steps[k - 1]!.state !== 'RECONCILED') return stopBefore(deps, run, steps, k, 'WORKFLOW_RUN_ORDER_INVALID');
       if (run.expiresAt <= now) return stopBefore(deps, run, steps, k, 'WORKFLOW_RUN_EXPIRED');
@@ -145,8 +154,42 @@ async function confirmPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
       if (handoffFindings(alone.steps[0]!).blockers.length) return stopBefore(deps, run, steps, k, 'REVIEW_BLOCKED');
       const namespace = namespaceOf(networkOf(strategy));
       if (!run.wallets[namespace]) return stopBefore(deps, run, steps, k, namespace === 'solana' ? 'SOLANA_WALLET_PROOF_REQUIRED' : 'EVM_WALLET_PROOF_REQUIRED');
+      // Freeze the selected provider at the same transition as the resolved amount. The parent
+      // hash stays unchanged. A reload, existing approval or submitted step cannot select again.
+      let selected = alone.steps[0]!, flow = gates.plan.flow!;
+      // userFundedPass calls confirmPass only for an unbatched owner step.
+      if (run.engineVersion === BEST_BRIDGE_ENGINE_VERSION && (run.mode === 'CONFIRM_EACH_STEP' || run.mode === 'USER_FUNDED') &&
+          flow === 'crosschain-universal' &&
+          strategy.action === 'bridge' && strategy.routing === 'best' && namespace === 'eip155') {
+        let winner;
+        try { winner = await selectPendingBridge(deps.runtime, selected, run.wallets[namespace]!); }
+        catch (cause) {
+          if (!(cause instanceof PlatformRefusal)) throw cause;
+          if (/TIMEOUT|DEADLINE_EXCEEDED|SIMULATION_BUSY|SIMULATION_RATE_LIMITED|UNAVAILABLE/.test(cause.message))
+            return { ...settled(run, ADVANCE_RETRY_MS), code: cause.message };
+          return stopBefore(deps, run, steps, k, cause.message);
+        }
+        if (winner && winner.flow !== flow) {
+          const provider = winner.review.selection.selected;
+          if (provider !== 'across' && provider !== 'lifi') return stopBefore(deps, run, steps, k, 'UNIVERSAL_REVIEW_CHANGED');
+          const restricted = { ...strategy, routing: provider, slippageBps: winner.review.intent.slippageBps };
+          delete restricted.outputAsset;
+          const projection = composeWorkflowBound(restricted, undefined);
+          if (!projection.ok || projection.steps.length !== 1 || JSON.stringify(projection.steps[0]!.workflow) !== JSON.stringify(winner.record.workflow))
+            return stopBefore(deps, run, steps, k, 'UNIVERSAL_REVIEW_CHANGED');
+          selected = projection.steps[0]!;
+          const checked = await evaluateGates(selected, deps.runtime, policy);
+          if (!checked.handoff.allowed || checked.plan.flow !== winner.flow || checked.enabledByDeployment.mode !== gates.enabledByDeployment.mode ||
+              handoffFindings(selected).blockers.length)
+            return stopBefore(deps, run, steps, k, checked.handoff.reason ?? 'WORKFLOW_STEP_NOT_EXECUTABLE');
+          if (Date.parse(winner.review.expiresAt) <= Date.now()) return settled(run, ADVANCE_RETRY_MS);
+          strategy = selected.strategy;
+          flow = winner.flow;
+        }
+      }
+      if (run.expiresAt <= deps.now()) return stopBefore(deps, run, steps, k, 'WORKFLOW_RUN_EXPIRED');
       const ready = await deps.store.stepTransition(run.runId, k, ['PENDING'], 'READY', {
-        flow: gates.plan.flow!, strategy, workflowHash: executionStep(run, k, alone.steps[0]!).workflowHash, ...(bound ? { bound } : {}) });
+        flow, strategy, workflowHash: executionStep(run, k, selected).workflowHash, ...(bound ? { bound } : {}) });
       deps.log('workflow_run.step_ready', { run: run.runId, step: k, ...(bound ? { boundUsed: bound.used } : {}) });
       return { ...settled(run), progressed: ready !== null };
     }
@@ -165,7 +208,14 @@ async function confirmPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
         return afterAttention(deps, run, OWNER_EXECUTION_CLAIMED);
       if (verdict.verdict === 'UNAVAILABLE') return { ...settled(run, ADVANCE_RETRY_MS), code: verdict.code };
       // Nothing submitted yet: the owner may still be reviewing or signing; look again a little later.
-      if (verdict.verdict === 'OPEN') return settled(run, OPEN_RECHECK_MS);
+      if (verdict.verdict === 'OPEN') {
+        // BUILD-FLOFI-EXECUTION-RECONCILIATION-002: production observed an expired confirm-mode step (loaded on /approve, never prepared) every minute
+        // for weeks. Past its run's expiry (plus a margin), a step whose own flow recorded NO run for it was never prepared, so no wallet request for
+        // it exists: it is blocked like an unsigned READY step. Any recorded flow run (prepared, refused, failed before sending) keeps it observed.
+        if (run.mode === 'CONFIRM_EACH_STEP' && step.state === 'AWAITING_OWNER' && verdict.runs === 0 && !verdict.truncated
+            && now.getTime() >= run.expiresAt.getTime() + OWNER_STEP_EXPIRY_GRACE_MS) return expireUnpreparedOwnerStep(deps, run, steps, k);
+        return settled(run, OPEN_RECHECK_MS);
+      }
       if (verdict.verdict === 'UNCERTAIN') {
         if (liveDeveloper) {
           const result = await deps.store.settleOwnerStep(run.runId, k, 'UNCERTAIN', verdict.outcome, verdict.code);
@@ -199,6 +249,16 @@ async function confirmPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
     case 'FAILED': return afterFailed(deps, run, steps, k, step.code ?? 'WORKFLOW_RUN_FAILED');
     default: return settled(run);
   }
+}
+
+/**
+ * BUILD-FLOFI-EXECUTION-RECONCILIATION-002: the expired, never-prepared owner step stops (BLOCKED, WORKFLOW_RUN_EXPIRED); the run then HALTS after an
+ * earlier reconciled step, else FAILS — exactly as for an unsigned step blocked at expiry. Compare-and-set: a concurrent load or observation wins.
+ */
+async function expireUnpreparedOwnerStep(deps: RunnerDeps, run: RunRecord, steps: readonly RunStepRecord[], k: number): Promise<Pass> {
+  if (!await deps.store.stepTransition(run.runId, k, ['AWAITING_OWNER'], 'BLOCKED', { code: 'WORKFLOW_RUN_EXPIRED' })) return { ...settled(run), progressed: true };
+  deps.log('workflow_run.owner_step_expired_unprepared', { run: run.runId, step: k });
+  return afterFailed(deps, run, steps, k, 'WORKFLOW_RUN_EXPIRED');
 }
 
 async function afterAttention(deps: RunnerDeps, run: RunRecord, code: string): Promise<Pass> {

@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // CG-006: Portfolio Intelligence in the V2 chat. The analyses are built by the real service from FloFi's own wallet read (closed in-process RPC fake)
 // and CoinGecko fixtures (mocked HTTP, real CG-001 provider); the chat engine, its reading and its answers are the real ones. Read only throughout.
+import { SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { marketReader } from '../state/copilot-market-reads';
 import { BONK, intelligence, NO_PRICE, OTHER, OTHER_USDC, OWNER, USDC, walletReader, WSOL } from '../test-utils/portfolio-fixtures';
 import type { CopilotReply, CopilotVerified } from './copilot-conversation';
 import { CopilotSession } from './copilot-session.test-harness';
 import type { CopilotMarketFacts, CopilotMarketRead } from './market-intelligence-chat';
-import { periodWritten, portfolioKey, portfolioLocalTurn, type PortfolioFact, type PortfolioView } from './portfolio-intelligence-chat';
+import { periodWritten, portfolioKey, portfolioLocalTurn, portfolioOwnerMatches, type PortfolioFact, type PortfolioView } from './portfolio-intelligence-chat';
 import { shortAddress } from './wallet-portfolio';
+import { parseVisual, type Visual } from './copilot-visuals';
 
 const views = new Map<string, PortfolioView>();
 beforeAll(async () => {
@@ -189,7 +191,8 @@ describe('wallet identity and isolation', () => {
 describe('what portfolio intelligence does not read, and what keeps its routing', () => {
   it('says what it cannot answer: another network, a period past 30 days', () => {
     const s = session();
-    expect(s.say('Analyze my Ethereum portfolio')!.text).toBe('Portfolio Intelligence covers Solana for now. Your balances on other networks stay on the FloFi Dashboard.');
+    expect(s.say('Analyze my Ethereum portfolio')!.text).toBe('Connect the wallet for each selected network to analyze your portfolio.');
+    expect(s.say('Analyze my Polygon portfolio')!.text).toContain('Portfolio Intelligence covers Solana, Base');
     expect(s.say('How did my portfolio perform this year?')!.text).toContain('FloFi measures price moves over up to 30 days');
     expect(s.marketRequests).toEqual([]);
   });
@@ -204,11 +207,103 @@ describe('what portfolio intelligence does not read, and what keeps its routing'
     const after = { list: [], ask: null, focus: [], portfolio: { owner: OWNER, ask: 'OVERVIEW' as const, days: 1 } };
     for (const text of ['What is the price of SOL today?', 'What is the total supply of BONK?', 'trending tokens today'])
       expect(portfolioLocalTurn(text, after), text).toBeNull();
-    expect(portfolioLocalTurn('and which of them went up this week?', after)).toEqual({ kind: 'ANALYZE', ask: 'MOVERS', days: 7 });
+    expect(portfolioLocalTurn('and which of them went up this week?', after)).toEqual({ kind: 'ANALYZE', ask: 'MOVERS', days: 7, chains: [SOLANA_MAINNET_CHAIN] });
     // Without a market-reading surface (a chat channel), FloFi never answers from here: the message keeps its routing (the model, unscripted here).
     const channel = new CopilotSession([], null);
     channel.verified = verified(OWNER);
     expect(() => channel.say('Analyze my Solana portfolio.')).toThrow('unexpected model call');
     expect(channel.marketRequests).toEqual([]);
+  });
+});
+
+describe('mainnet portfolio scope and owner continuity', () => {
+  const evm = '0x1111111111111111111111111111111111111111';
+  it('drops pending orders and watches before resolving follow-ups for another EVM wallet', () => {
+    for (const [first, next] of [['Swap 5 USDC into the first token', 'Use 25 USDC instead'], ['Monitor the first token daily', 'at 9 am']] as const) {
+      const s = session(), chain = 'eip155:8453';
+      s.wallet = evm;
+      s.state = { ...s.state, market: { portfolio: { owner: evm, scope: { chains: [chain] }, ask: 'OVERVIEW', days: 1 }, ask: null, focus: [],
+        list: [{ chain, address: '0x4200000000000000000000000000000000000006', decimals: 18, symbol: 'WETH', name: null }] } };
+      s.say(first);
+      expect(s.state.marketOrder ?? s.state.marketMonitor).toBeTruthy();
+      s.wallet = '0x2222222222222222222222222222222222222222';
+      expect(['PROPOSAL', 'AUTOMATION_PROPOSAL']).not.toContain(s.say(next, { failure: 'COPILOT_UNAVAILABLE' })?.kind);
+      expect(s.state.market).toBeNull();
+    }
+  });
+  it('selects only the requested networks and never substitutes another connected owner', () => {
+    const s = session();
+    s.wallet = evm;
+    for (const [name, chain] of [['Ethereum', 'eip155:1'], ['Base', 'eip155:8453'], ['Arbitrum One', 'eip155:42161'], ['Robinhood Chain', 'eip155:4663']]) {
+      s.say(`Analyze my ${name} portfolio`);
+      expect(s.marketRequests.at(-1)).toEqual({ kind: 'PORTFOLIO', owner: evm, days: 1, scope: { chains: [chain] } });
+    }
+    s.say('Analyze my multichain portfolio');
+    expect(s.marketRequests.at(-1)).toEqual({ kind: 'PORTFOLIO', owner: evm, days: 1, scope: { solana: OWNER,
+      chains: expect.arrayContaining(['eip155:8453', 'eip155:1', 'eip155:42161', 'eip155:4663', SOLANA_MAINNET_CHAIN]) } });
+    s.say('Analise minha carteira na Base e Solana');
+    const scope = { chains: ['eip155:8453', SOLANA_MAINNET_CHAIN], solana: OWNER };
+    expect(s.marketRequests.at(-1)).toEqual({ kind: 'PORTFOLIO', owner: evm, days: 1, scope });
+    const portfolio = { owner: evm, scope, ask: 'OVERVIEW' as const, days: 1 };
+    expect(portfolioOwnerMatches(portfolio, OWNER, evm)).toBe(true);
+    expect(portfolioOwnerMatches(portfolio, OWNER, null)).toBe(false);
+    expect(portfolioOwnerMatches(portfolio, OTHER, evm)).toBe(false);
+    expect(portfolioKey(evm, 7, scope)).not.toBe(portfolioKey(evm, 7, { ...scope, solana: OTHER }));
+    expect(portfolioLocalTurn('and over the last 7 days?', { portfolio, list: [], ask: null, focus: [] }))
+      .toEqual({ kind: 'ANALYZE', ask: 'PERFORMANCE', days: 7, chains: scope.chains });
+  });
+});
+
+// BUILD-FLOFI-COINGECKO-NOTIFICATIONS-PORTFOLIO-001 (P10): on the web the same analysis is FloFi's metrics, allocation chart and holdings table, with
+// coverage and sources kept; balances' slot and per-holding full mints are left to the list and research. A chat channel keeps the lines above.
+const blocks = (text: string): Visual[] => [...text.matchAll(/```flofi\n([\s\S]*?)\n```/g)].map(match => parseVisual(match[1]!)!).filter(Boolean);
+describe('P10: the web chat\'s portfolio cards', () => {
+  const web = () => { const s = session(); s.surface = 'WEB'; return s; };
+  it('"Analyze my Solana portfolio" and "How is my wallet doing?": metrics, allocation by actual weights, holdings, coverage and one sources line', () => {
+    for (const ask of ['Analyze my Solana portfolio.', 'How is my wallet doing?']) {
+      const s = web(), reply = s.say(ask)!;
+      expect(s.marketRequests).toEqual([{ kind: 'PORTFOLIO', owner: OWNER, days: 1 }]);
+      expect(reply.markdown).toBe(true);
+      const [metrics, allocation] = blocks(reply.text);
+      expect(metrics).toMatchObject({ type: 'metrics', items: expect.arrayContaining([{ label: 'Total value (partial)', value: 1289.41, format: 'usd' },
+        { label: 'Valued holdings', value: 5, format: 'number' }, { label: 'Largest holding', value: 38.8, format: 'percent' }]) });
+      expect(allocation).toMatchObject({ type: 'bar', format: 'percent', items: expect.arrayContaining([{ label: 'USDC (USD Coin)', value: 38.8, asset: { symbol: 'USDC', mint: USDC } }]) });
+      expect(reply.text).toContain('| # | Token | Balance | Value | Weight | 24h price |');
+      expect(reply.text).toContain('| 1 | USDC \\(USD Coin\\) | 500 USDC | ≈ $499.95 | 38.8% | \\+0.01% |'.replace('≈ ', ''));
+      expect(reply.text).toContain('NOPE \\(No Price\\): not valued: CoinGecko states no price for this mint');
+      // Native SOL says so (wrapped SOL is a token row of its own); no Network column on a single network.
+      expect(reply.text).toContain('| 2 | native SOL | 2 SOL |');
+      expect(reply.text).toContain('Holdings without a value here: 1');
+      expect(reply.text).toContain('Wallet balances only: DeFi positions');
+      expect(reply.text).toContain('Balances read on chain');
+      expect(reply.text).not.toContain('slot');
+      expect(reply.text.replace(/```flofi\n[\s\S]*?\n```/g, '')).not.toContain(USDC);
+      expect(s.state.market?.list.map(token => token.address)).toEqual([USDC, WSOL, 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm', BONK, OTHER_USDC, NO_PRICE]);
+      expect(s.state.transcript.at(-1)!.text).not.toMatch(/USDC|Bonk|NOPE|\$|\d/);
+    }
+  });
+
+  it('movers as a chart of the measured price changes, performance as an estimate with what it is not, and Portuguese', () => {
+    const movers = web().say('Which of my holdings increased in price today?')!;
+    expect(blocks(movers.text)[0]).toMatchObject({ type: 'bar', format: 'percent', items: expect.arrayContaining([{ label: 'SOL', value: 5, asset: { symbol: 'SOL', mint: WSOL } },
+      { label: 'Bonk', value: -10, asset: expect.anything() }]) });
+    expect(movers.text).toContain('Not measured: USDC \\(Wormhole USDC\\) \\(CoinGecko states no 24h change\\)');
+    const week = web().say('What was my portfolio performance over the last seven days?')!;
+    expect(blocks(week.text)[0]).toMatchObject({ type: 'metrics', items: expect.arrayContaining([{ label: 'Estimated change (the past 7 days)', value: 34.41, format: 'usd' }]) });
+    expect(week.text).toContain('| SOL | \\+7.5% | \\+$21.00 |');
+    expect(week.text).toContain('not your actual return');
+    const pt = web(), overview = pt.say('Analise minha carteira Solana.')!;
+    expect(blocks(overview.text)[0]).toMatchObject({ type: 'metrics', items: expect.arrayContaining([{ label: 'Valor total (parcial)', value: 1289.41, format: 'usd' }]) });
+    expect(overview.text).toContain('| # | Token | Saldo | Valor | Peso | Preço 24h |');
+    expect(overview.text).toContain('Somente leitura: nada foi proposto, assinado ou enviado.');
+  });
+
+  it('a chat channel keeps the plain lines (no blocks, no Markdown flag)', () => {
+    const s = session();
+    s.surface = 'TELEGRAM';
+    const reply = s.say('Analyze my Solana portfolio.')!;
+    expect(reply.markdown).toBeUndefined();
+    expect(reply.text).not.toContain('```flofi');
+    expect(reply.text).toContain(`1. USDC (USD Coin) · mint ${USDC} · 500 USDC`);
   });
 });

@@ -11,8 +11,7 @@ import { withFlightAccess } from '../server/flight-access';
  * None of these actions signs, submits, claims or applies anything. "Review in FloFi" returns an approval link of the shared approval
  * model; the owner then follows /approve (wallet proof, fresh simulation, Strategy Manifest Review, own signature).
  */
-import type { Side } from '../automations/assets';
-import type { ObservedAsset } from '../automations/trigger';
+import type { Side, TradedAsset } from '../automations/assets';
 import type { LinkCodeView, OccurrenceView, OpenedView, OverviewView, ReplacedView, RuleHistoryView, RuleView, SchedulePatchView } from '../automations/views';
 import type { Command } from '../domain/commands';
 import type { WorkflowOwner } from '../domain/saved-workflow';
@@ -51,8 +50,8 @@ export async function automationOverview(owner: WorkflowOwner): Promise<Result<O
   return withFlightAccess(async () => { return automationOperation('overview', [], owner);
   });
 }
-export async function createAutomation(owner: WorkflowOwner, input: unknown): Promise<Result<RuleView>> {
-  return withFlightAccess(async () => { return automationOperation('create', [input], owner);
+export async function createAutomation(owner: WorkflowOwner, input: unknown, proposalId?: string): Promise<Result<RuleView>> {
+  return withFlightAccess(async () => { return automationOperation('create', proposalId === undefined ? [input] : [input, proposalId], owner);
   });
 }
 export async function changeAutomationState(owner: WorkflowOwner, ruleId: string, version: number, action: 'PAUSE' | 'RESUME' | 'ARCHIVE'): Promise<Result<RuleView>> {
@@ -105,7 +104,7 @@ export async function dismissAutomationOccurrence(owner: WorkflowOwner, occurren
   });
 }
 /** Buy / Sell on a watch report: FloFi's ordinary authoring command for the owner's own Build draft (Apply → Simulate → Review → sign). */
-export async function prepareWatchProposal(owner: WorkflowOwner, occurrenceId: string, request: { asset: ObservedAsset; side: Side; network: string; amount: string; slippageBps: number }):
+export async function prepareWatchProposal(owner: WorkflowOwner, occurrenceId: string, request: { asset: TradedAsset; side: Side; network: string; amount: string; slippageBps: number }):
   Promise<Result<{ readonly command: Command; readonly summary: string }>> {
   return withFlightAccess(async () => {
   if (typeof occurrenceId !== 'string' || !request || typeof request !== 'object' || typeof request.amount !== 'string' || !/^(0|[1-9][0-9]{0,29})(\.[0-9]{1,18})?$/.test(request.amount)

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
+import { mayanAuctionLines } from '../domain/financial-observation';
 import { useWorkflow } from './workflow-store';
 import { useState } from 'react';
 import { LIQUIDITY_USDC, LIQUIDITY_WETH } from '@defi-workflow-engine/reference-compiler';
@@ -108,7 +109,8 @@ export function useReviewAuthorization(kind: SimulationSource['kind'], operation
       authorization.limits.push({ label: 'Max spend', value: simulationAmount(q.route.inputAmount, q.route.inputToken.decimals, q.route.inputToken.symbol)! },
         { label: 'Minimum received', value: simulationAmount(q.route.minimumOutput, q.route.outputToken.decimals, q.route.outputToken.symbol)! },
         { label: 'Recipient', value: q.recipient }, { label: 'Provider', value: `${q.route.provider} · order ${q.route.order.orderId.slice(0, 10)}…` });
-      if (q.source.ecosystem === 'EVM') calls(q.source.calls, q.route.sourceChain, 'Relay Depository');
+      authorization.limits.push(...mayanAuctionLines(q.route));
+      if (q.source.ecosystem === 'EVM') calls(q.source.calls, q.route.sourceChain, q.route.provider === 'mayan' ? 'Mayan Forwarder' : 'Relay Depository');
       break;
     }
     case 'solana-swap': {

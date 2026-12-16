@@ -8,6 +8,7 @@ export const portuguesePortfolio: Readonly<Record<string, string>> = {
   'Portfolio value (priced)': 'Valor do portfólio (com preço)', 'Portfolio value': 'Valor do portfólio',
   '1 holding has no available valuation.': '1 ativo está sem avaliação disponível.',
   '{0} holdings have no available valuation.': '{0} ativos estão sem avaliação disponível.',
+  'Partial balance': 'Saldo parcial', 'Partial {0}': 'Parcial {0}',
   'Verified prices only': 'Somente preços verificados',
   'Network allocation of priced holdings': 'Distribuição dos ativos com preço por rede',
   'No priced allocation available.': 'Não há distribuição com preços disponíveis.',

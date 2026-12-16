@@ -78,6 +78,19 @@ export const ADVANCE_RETRY_MS = 20_000;
 export const ADVANCE_TRANSIENT_RETRY_MS = 60_000;
 export const ADVANCE_TRANSIENT_WINDOW_MS = 60 * 60_000;
 export const WORKFLOW_RUN_ADVANCE_KIND = 'workflow-run.advance';
+/**
+ * BUILD-FLOFI-EXECUTION-RECONCILIATION-002: how long after its advance item stopped (DEAD) a run that may still have something in flight is re-armed
+ * by the sweep without new progress (`openWithoutWork`). Bounds automatic re-observation of a long-unresolved run to one fresh item per stopped
+ * item plus this pause, instead of a fresh 500-delivery budget on the next one-minute sweep.
+ */
+export const ADVANCE_REARM_COOLDOWN_MS = 6 * 3_600_000;
+/**
+ * BUILD-FLOFI-EXECUTION-RECONCILIATION-002: an AWAITING_OWNER step of a confirm-each-step run past its expiry whose own flow never recorded a run
+ * for it (nothing was prepared, so no wallet request exists) is blocked after this margin past the expiry. A step with any flow run stays observed.
+ * A day (review): the step's flow page has no server gate tied to the workflow run, so a page left open past the expiry could still prepare; the
+ * margin keeps that possible only a day after a seven-day window (such a late flow run is still reconciled by its own flow and listed on its own).
+ */
+export const OWNER_STEP_EXPIRY_GRACE_MS = 24 * 3_600_000;
 
 /** Ending only skips unsubmitted work; reconciled steps and their evidence remain final. */
 /**

@@ -10,7 +10,14 @@ import { assetKey } from '../delegation/steps.ts';
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import type { BoundResolution, RunStepRecord } from './pg-store.ts';
 
-export type FlowAmount = { readonly asset: string; readonly amount: string; readonly orderProof?: 'RELAY_EVM_TOKEN_V1' };
+/** BUILD-FLOFI-MAYAN-INTEGRATION-001: `MAYAN_CCTP_V2_V1` proves a Mayan delivery (the Base redemption of the run's own CCTP message) as Relay's proof does. */
+/** BUILD-FLOFI-MULTICHAIN-AUTOMATION-001: `MAYAN_SWIFT_V2_V1` proves a Mayan Swift delivery (the pinned Swift contract fulfilled the run's own order hash). */
+export type DeliveryOrderProof = 'RELAY_EVM_TOKEN_V1' | 'MAYAN_CCTP_V2_V1' | 'MAYAN_SWIFT_V2_V1';
+export const isDeliveryOrderProof = (value: unknown): value is DeliveryOrderProof => value === 'RELAY_EVM_TOKEN_V1' || value === 'MAYAN_CCTP_V2_V1' || value === 'MAYAN_SWIFT_V2_V1';
+/** The proof a universal route's delivery must carry: Relay's, Mayan FAST_MCTP's CCTP message, or Mayan Swift's order hash. */
+export const deliveryProofOf = (route: { provider?: unknown; order?: unknown }): DeliveryOrderProof => route.provider !== 'mayan' ? 'RELAY_EVM_TOKEN_V1'
+  : isObject(route.order) && route.order.kind === 'MAYAN_SWIFT_V2' ? 'MAYAN_SWIFT_V2_V1' : 'MAYAN_CCTP_V2_V1';
+export type FlowAmount = { readonly asset: string; readonly amount: string; readonly orderProof?: DeliveryOrderProof };
 
 export function proofRequired(flow: string | null, asset: string): boolean {
   return flow === 'crosschain-universal' && /^eip155:[0-9]+\/erc20:/.test(asset);
@@ -18,14 +25,14 @@ export function proofRequired(flow: string | null, asset: string): boolean {
 export function amountsAvailable(outcome: { readonly flow: string | null; readonly received: readonly FlowAmount[] } | null | undefined, asset: string): readonly FlowAmount[] {
   if (!outcome) return [];
   const required = proofRequired(outcome.flow, asset);
-  return outcome.received.filter(fact => fact.asset === asset && (!required || fact.orderProof === 'RELAY_EVM_TOKEN_V1'));
+  return outcome.received.filter(fact => fact.asset === asset && (!required || isDeliveryOrderProof(fact.orderProof)));
 }
 
 export function missingDeliveryProof(binding: Pick<BoundResolution, 'amountFrom' | 'asset'>, steps: readonly RunStepRecord[]): boolean {
   const producer = steps[binding.amountFrom];
   const asset = assetKey({ chain: binding.asset.chainId, address: binding.asset.address });
   return proofRequired(producer?.outcome?.flow ?? producer?.flow ?? null, asset) &&
-    !producer?.outcome?.received.some(fact => fact.asset === asset && fact.orderProof === 'RELAY_EVM_TOKEN_V1');
+    !producer?.outcome?.received.some(fact => fact.asset === asset && isDeliveryOrderProof(fact.orderProof));
 }
 
 export function boundDeliveryRefusal(bound: BoundResolution | null, steps: readonly RunStepRecord[]): string | null {
@@ -50,6 +57,19 @@ const listAmounts = (v: unknown): FlowAmount[] | null => Array.isArray(v) && v.e
 export type OwnerAmounts = { readonly spent: readonly FlowAmount[]; readonly received: readonly FlowAmount[]; readonly recipient?: string; readonly recipientChain?: string | null };
 export function amountsFromOwnerRecord(record: unknown): OwnerAmounts {
   if (!isObject(record)) return { spent: [], received: [] };
+  // A certified adapter selected for a Universal step must prove its own safe fill.
+  if (record.format === 'flofi.router-run.v1') {
+    const d = record.destination, review = record.review;
+    if (record.verdict !== 'RECONCILED' || !isObject(record.source) || record.source.safe !== true ||
+        !isObject(d) || d.safe !== true || !isObject(review) || !isObject(review.intent) ||
+        typeof review.intent.destinationChain !== 'string' || typeof review.intent.outputToken !== 'string' ||
+        typeof review.recipient !== 'string' || typeof d.recipient !== 'string' || typeof d.outputToken !== 'string' ||
+        d.recipient.toLowerCase() !== review.recipient.toLowerCase() || d.outputToken.toLowerCase() !== review.intent.outputToken.toLowerCase() ||
+        !units(d.transferAmount)) return { spent: [], received: [] };
+    const chain = review.intent.destinationChain;
+    return { spent: [], received: [{ asset: assetKey({ chain, address: d.outputToken }), amount: units(d.transferAmount)! }],
+      recipient: d.recipient, recipientChain: chain };
+  }
   // Explicit binding facts (flow projectors / test harness): preferred when present.
   const explicitReceived = listAmounts(record.receivedAmounts), explicitSpent = listAmounts(record.spentAmounts);
   if (explicitReceived || explicitSpent) return { spent: explicitSpent ?? [], received: explicitReceived ?? [] };
@@ -93,12 +113,20 @@ export function amountsFromOwnerRecord(record: unknown): OwnerAmounts {
     const spent: FlowAmount[] = [];
     if (out && typeof route.destinationChain === 'string') {
       const address = tokenAddress(out);
-      const orderVerified = !route.destinationChain.startsWith('eip155:') || out.kind === 'NATIVE' ||
-        isObject(record.destination) && record.destination.orderProof === 'RELAY_EVM_TOKEN_V1' && record.destination.final === true &&
-          record.destination.amount === record.received;
+      const mayan = route.provider === 'mayan', evm = route.destinationChain.startsWith('eip155:');
+      const matches = (a: unknown, b: unknown) => typeof a === 'string' && typeof b === 'string' && (evm ? a.toLowerCase() === b.toLowerCase() : a === b);
+      const orderVerified = !mayan && (!evm || out.kind === 'NATIVE') ||
+        isObject(record.destination) && isDeliveryOrderProof(record.destination.orderProof) &&
+          record.destination.orderProof === deliveryProofOf(route) && (record.destination.orderProof !== 'RELAY_EVM_TOKEN_V1') === mayan && record.destination.final === true &&
+          record.destination.orderBound === true && record.destination.amount === record.received &&
+          record.destination.chainId === route.destinationChain && out.chainId === route.destinationChain &&
+          matches(record.destination.token, out.kind === 'NATIVE' ? 'native' : address) &&
+          typeof record.review.recipient === 'string' && (evm ? /^0x[0-9a-f]{40}$/i : /^[1-9A-HJ-NP-Za-km-z]{32,44}$/).test(record.review.recipient) &&
+          matches(record.destination.recipient, record.review.recipient);
       if (address && orderVerified) {
         const asset = assetKey({ chain: route.destinationChain, address });
-        received.push({ asset, amount: record.received, ...(proofRequired('crosschain-universal', asset) ? { orderProof: 'RELAY_EVM_TOKEN_V1' as const } : {}) });
+        received.push({ asset, amount: record.received, ...(proofRequired('crosschain-universal', asset) && isObject(record.destination) && isDeliveryOrderProof(record.destination.orderProof)
+          ? { orderProof: record.destination.orderProof } : {}) });
       }
     }
     if (inn && typeof route.sourceChain === 'string' && typeof route.inputAmount === 'string' && units(route.inputAmount)) {

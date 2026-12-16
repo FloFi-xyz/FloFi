@@ -71,6 +71,14 @@ class ArchiveCache(unittest.TestCase):
         self.read()
         self.assertEqual(self.calls, 2)
 
+    def test_warm_multiblock_copy_verifies_without_rereading_the_private_file(self):
+        self.data = b'x' * (1024 * 1024 + 17)
+        self.digest = hashlib.sha256(self.data).hexdigest()
+        self.read()
+        with patch('hashlib.file_digest', side_effect=AssertionError('second pass')):
+            self.read(size=len(self.data))
+        self.assertEqual(self.calls, 1)
+
     def test_same_size_corruption_is_reverified(self):
         self.read()
         (self.cache / 'test.tgz').write_bytes(b'x' * len(self.data))
@@ -451,7 +459,8 @@ MAIN_PROFILES = {
     # BUILD-FLOFI-MAINNET-EXEC-002 (intentional change): editor-header-new-workflow.spec.ts adds the whole default name and the New workflow button.
     # BUILD UX POLISH 004 (intentional change): ux-polish-004.spec.ts adds the navigation rail, logo link, manual Editor link and Canvas wheel/pan regressions.
     # BUILD-FLOFI-EXECUTION-UX-RELIABILITY-001 (intentional change): chat-message-wrapping.spec.ts adds the chat bubble line-layout regressions (UX-01).
-    "default-product": (["brand-ux-001.spec.ts","base-observation.spec.ts","build-roundtrip.spec.ts","build009.spec.ts","across.spec.ts","canvas-keyboard.spec.ts","canvas-ux.spec.ts","contextual-proposals.spec.ts","cross-chain-liquidity-recovery.spec.ts","cross-chain-liquidity.spec.ts","execution-capabilities.spec.ts","interface-honesty.spec.ts","mock-artifact-chain.spec.ts","network-isolation.spec.ts","public-testnet.spec.ts","robinhood-network.spec.ts","swap-authoring.spec.ts","visual-shell.spec.ts","credentials.spec.ts","build-fix-ux.spec.ts","beta-ui.spec.ts","site.spec.ts","build-entry.spec.ts","privacy-notice.spec.ts","editor-redesign.spec.ts","portfolio-ux004.spec.ts","dashboard-productization.spec.ts","dashboard-theme-states.spec.ts","dashboard-run-details.spec.ts","simulate-canvas-controls.spec.ts","editor-layout-hotfix.spec.ts","editor-header-new-workflow.spec.ts","ux-polish-004.spec.ts","chat-message-wrapping.spec.ts","amount-shortcuts.spec.ts"], {}),
+    # BUILD-FLOFI-COPILOT-PRESENTATION-001 (intentional change): cookie-notice.spec.ts adds the compact cookie notice (position, links, answers kept).
+    "default-product": (["brand-ux-001.spec.ts","base-observation.spec.ts","build-roundtrip.spec.ts","build009.spec.ts","across.spec.ts","canvas-keyboard.spec.ts","canvas-ux.spec.ts","contextual-proposals.spec.ts","cross-chain-liquidity-recovery.spec.ts","cross-chain-liquidity.spec.ts","execution-capabilities.spec.ts","interface-honesty.spec.ts","mock-artifact-chain.spec.ts","network-isolation.spec.ts","public-testnet.spec.ts","robinhood-network.spec.ts","swap-authoring.spec.ts","visual-shell.spec.ts","credentials.spec.ts","build-fix-ux.spec.ts","beta-ui.spec.ts","site.spec.ts","build-entry.spec.ts","privacy-notice.spec.ts","editor-redesign.spec.ts","portfolio-ux004.spec.ts","dashboard-productization.spec.ts","dashboard-theme-states.spec.ts","dashboard-run-details.spec.ts","simulate-canvas-controls.spec.ts","editor-layout-hotfix.spec.ts","editor-header-new-workflow.spec.ts","ux-polish-004.spec.ts","chat-message-wrapping.spec.ts","amount-shortcuts.spec.ts","cookie-notice.spec.ts"], {}),
     # BUILD-FLOFI-UX-REFINEMENT-HISTORY-001 (intentional change): simulate-panel-disclosure.spec.ts adds the regression of the main 0ea35d5 post-merge red.
     "review-execute-recovery-components": (["simulate-review-acceptance.spec.ts","execute-product-workspace.spec.ts","execute-workflow.spec.ts","chat-review-overflow.spec.ts","simulate-panel-disclosure.spec.ts"], {}),
     "solana-transfer-ux": (["--config", "playwright.transfer-ux.config.ts"], {}),
@@ -855,9 +864,13 @@ printf '%s\t%s\n' "$*" "${PLAYWRIGHT_JUNIT_OUTPUT_FILE:-}" >> "$FAKE_LOG"
 if [ -n "${FLOFI_CANDIDATE_BASELINES:-}" ]; then printf '%s\t%s\n' "$FLOFI_CANDIDATE_BASELINES" "$*" >> "$FAKE_LOG.candidates"; fi
 out=""; prev=""
 for arg in "$@"; do [ "$prev" = "--output" ] && out="$arg"; prev="$arg"; done
-rm -rf "$out"; mkdir -p "$out"  # Playwright empties its output directory first
+# Cloud orchestration also calls this double for non-browser commands without an output directory.
+if [ -n "$out" ]; then
+  if [ -e "$out" ]; then rm -rf -- "$out"; fi
+  mkdir -p "$out"
+fi
 if [ -n "${FAKE_JUNIT:-}" ] && [ -n "${PLAYWRIGHT_JUNIT_OUTPUT_FILE:-}" ]; then
-  mkdir -p "$(dirname "$PLAYWRIGHT_JUNIT_OUTPUT_FILE")"; printf '%s' "$FAKE_JUNIT" > "$PLAYWRIGHT_JUNIT_OUTPUT_FILE"
+  mkdir -p "${PLAYWRIGHT_JUNIT_OUTPUT_FILE%/*}"; printf '%s' "$FAKE_JUNIT" > "$PLAYWRIGHT_JUNIT_OUTPUT_FILE"
 fi
 case " $* " in *" --last-failed "*) exit "${FAKE_RERUN_STATUS:-1}";; esac
 for spec in "${FAKE_FAIL:-}" "${FAKE_FAIL_2:-}" "${FAKE_FAIL_3:-}" "${FAKE_FAIL_4:-}"; do
@@ -1042,8 +1055,9 @@ class CertificationLedger(unittest.TestCase):
         self.addCleanup(self.env.stop)
         for index, name in enumerate(self.observe.REQUIRED_STAGES):
             self.write(f'{index:032x}.json', {'name': name, 'job': 'certification-checks', 'revision': REVISION, 'start': index,
-                                              'outcome': 'success', 'duration': 1.0})
+                                              'outcome': 'success', 'exit_code': 0, 'duration': 1.0})
         plan = browser_plan()
+        self.profiles = plan['profiles']
         shards = [('critical', None, plan['critical']), *[('extended', f'{i}/{len(plan["shards"])}', names) for i, names in enumerate(plan['shards'], 1)],
                   ('composition', None, plan['composition'])]
         for phase, shard, names in shards:
@@ -1053,7 +1067,7 @@ class CertificationLedger(unittest.TestCase):
         (self.metrics / name).write_text(json.dumps(record))
 
     def write_report(self, label, phase, shard, names, status='PASS', revision=None):
-        rows = [{'name': name, 'specs': [], 'status': status, 'seconds': 1.0, 'exitCode': 0} for name in names]
+        rows = [{'name': name, 'specs': self.profiles.get(name, {}).get('specs', []), 'status': status, 'seconds': 1.0, 'exitCode': 0} for name in names]
         (self.metrics / 'browser' / (label + '.json')).write_text(json.dumps({'kind': 'guarded-browser', 'phase': phase, 'shard': shard, 'label': label,
                                                                                'revision': revision or REVISION, 'status': status, 'profiles': rows}))
 
@@ -1065,6 +1079,19 @@ class CertificationLedger(unittest.TestCase):
         status, output = self.verify()
         self.assertEqual(status, 0, output)
         self.assertIn('Certification ledger: PASS', output)
+
+    def test_success_labels_cannot_hide_nonzero_exits_invalid_timing_or_different_specs(self):
+        for browser, changes in [(False, [{'exit_code': 1}, {'exit_code': False}, {'duration': None}, {'duration': -1}]),
+                                (True, [{'exitCode': 1}, {'exitCode': None}, {'seconds': float('nan')}, {'specs': []}])]:
+            path = next((self.metrics / 'browser' if browser else self.metrics).glob('*.json'))
+            saved = path.read_text()
+            for mutation in changes:
+                with self.subTest(mutation=mutation):
+                    record = json.loads(saved)
+                    (record['profiles'][0] if browser else record).update(mutation)
+                    path.write_text(json.dumps(record))
+                    self.assertEqual(self.verify()[0], 1)
+            path.write_text(saved)
 
     def test_missing_failed_or_incomplete_stage_fails(self):
         for mutation in ['missing', 'failure', 'incomplete', 'superseded', 'cancelled/interrupted']:
@@ -1174,8 +1201,19 @@ class BuildArtifact(unittest.TestCase):
             add(tar)
         with tarfile.open(archive) as tar:
             members = len(tar.getmembers())
-        self.manifest.update(sha256=hashlib.sha256(archive.read_bytes()).hexdigest(), members=members)
+        self.manifest.update(sha256=hashlib.sha256(archive.read_bytes()).hexdigest(), members=members, bytes=archive.stat().st_size)
         (self.out / 'manifest.json').write_text(json.dumps(self.manifest))
+
+    def test_inconsistent_output_manifest_is_refused_before_writing(self):
+        for update, reason in [({'bytes': self.manifest['bytes'] + 1}, 'byte count'),
+                               ({'roots': self.manifest['roots'] + ['packages/absent/dist']}, 'output root'),
+                               ({'roots': self.manifest['roots'] * 2}, 'output root')]:
+            with self.subTest(update=update):
+                (self.out / 'manifest.json').write_text(json.dumps({**self.manifest, **update}))
+                status, errors = self.unpack()
+                self.assertEqual(status, 1)
+                self.assertIn(reason, errors)
+                self.assertFalse((self.consumer / 'packages').exists())
 
     def test_round_trip_extracts_only_runtime_outputs(self):
         self.assertEqual(self.manifest['revision'], REVISION)

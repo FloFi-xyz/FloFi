@@ -39,7 +39,7 @@ function LineValue({ line, rounding }: { line: SimulationLine; rounding: 'down' 
 const short = (value: string) => value.length > 14 ? `${value.slice(0, 6)}…${value.slice(-4)}` : value;
 /** The page's "Reject request": approval-handoff.tsx closes the request in this tab (nothing is signed; the link is forgotten here). */
 export const APPROVAL_DECLINE_EVENT = 'flofi:approval-decline';
-const SIGNING_LIMITS = ['Max spend', 'Max per action', 'Max total spend', 'Max slippage', 'Minimum received', 'Max network cost', 'Max provider fees', 'Price range', 'Minimum health factor', 'Max loan-to-value'];
+const SIGNING_LIMITS = ['Auction deadline', 'If unfilled, USDC refund to', 'Refund network', 'Refund fee', 'Max spend', 'Max per action', 'Max total spend', 'Max slippage', 'Minimum received', 'Max network cost', 'Max provider fees', 'Price range', 'Minimum health factor', 'Max loan-to-value'];
 
 export type SigningSurfaceProps = ExecutionControlsState & {
   controls: ExecutionControls; workflowName: string;

@@ -114,25 +114,40 @@ export async function initializeAccountWallets(deps: LifecycleDeps): Promise<Pic
   let primary = accountPrimaryEcosystem(first.value.wallets);
   const plan = provisioningPlan(first.value.method, deps.privy.embedded, first.value.wallets);
   const provisioned: WalletEcosystem[] = [];
+  const expected: { ecosystem: WalletEcosystem; address?: string }[] = [...deps.privy.embedded];
   // A wallet of this Privy user is held by another FloFi account: creating would only hit Privy's limit again on every page; say so instead.
   let failure: string | null = plan.length && (first.value.heldElsewhere ?? 0) > 0 ? 'ACCOUNT_WALLET_LINKED_ELSEWHERE' : null;
   for (const ecosystem of failure ? [] : plan) {
     if (!live()) return STALE;
-    try { await bounded(deps.privy.createWallet(ecosystem), LIFECYCLE_CREATE_TIMEOUT_MS, 'WALLET_OPERATION_TIMEOUT'); provisioned.push(ecosystem); }
+    try {
+      const { address } = await bounded(deps.privy.createWallet(ecosystem), LIFECYCLE_CREATE_TIMEOUT_MS, 'WALLET_OPERATION_TIMEOUT');
+      expected.push({ ecosystem, address }); provisioned.push(ecosystem);
+    }
     catch (cause) {
       const code = cause instanceof Error ? cause.message : 'PRIVY_WALLET_CREATE_FAILED';
       // Privy already holds this person's wallet (an earlier attempt, another tab): the next sync saves it. Never a second wallet.
-      if (code !== 'PRIVY_WALLET_LIMIT') failure ??= code;
+      if (code === 'PRIVY_WALLET_LIMIT') expected.push({ ecosystem });
+      else failure ??= code;
     }
   }
   if (!live()) return STALE;
-  if (plan.length && !failure?.startsWith('ACCOUNT_WALLET_LINKED')) {
+  const missing = (wallets: readonly SavedWallet[]) => expected.some(item => !wallets.some(w =>
+    w.ecosystem === item.ecosystem && (!('address' in item) || item.address === w.address)));
+  if ((plan.length || missing(first.value.wallets)) && !failure?.startsWith('ACCOUNT_WALLET_LINKED')) {
     const again = await bounded(deps.privy.getAccessToken(), LIFECYCLE_STEP_TIMEOUT_MS, 'PRIVY_UNAVAILABLE').catch(() => null);
-    const second = again ? await bounded(deps.sync(again), LIFECYCLE_STEP_TIMEOUT_MS, 'WALLET_OPERATION_TIMEOUT').catch(() => ({ ok: false as const, code: 'ACCOUNT_WALLET_SAVE_FAILED' }))
+    let second = again ? await bounded(deps.sync(again), LIFECYCLE_STEP_TIMEOUT_MS, 'WALLET_OPERATION_TIMEOUT').catch(() => ({ ok: false as const, code: 'ACCOUNT_WALLET_SAVE_FAILED' }))
       : { ok: false as const, code: 'PRIVY_SESSION_REQUIRED' };
+    for (const delay of [300, 900, 1800]) {
+      if (!again || !second.ok || second.value.heldElsewhere || !missing(second.value.wallets)) break;
+      await new Promise(resolve => setTimeout(resolve, delay));
+      if (!live()) return STALE;
+      second = await bounded(deps.sync(again), LIFECYCLE_STEP_TIMEOUT_MS, 'WALLET_OPERATION_TIMEOUT')
+        .catch(() => ({ ok: false as const, code: 'ACCOUNT_WALLET_SAVE_FAILED' }));
+    }
     if (!second.ok) failure ??= second.code;
     else {
       primary = accountPrimaryEcosystem(second.value.wallets);
+      if (missing(second.value.wallets)) failure ??= second.value.heldElsewhere ? 'ACCOUNT_WALLET_LINKED_ELSEWHERE' : 'ACCOUNT_WALLET_SAVE_FAILED';
       for (const ecosystem of plan) if (!second.value.wallets.some(wallet => wallet.ecosystem === ecosystem)) failure ??= 'ACCOUNT_WALLET_SAVE_FAILED';
     }
   }

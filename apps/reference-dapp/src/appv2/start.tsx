@@ -129,6 +129,9 @@ export function ChatStart({ view }: { view: ShellView }) {
           {plans.slice(0, 3).map(item => <button key={item.workflowId} type="button" className={styles.chip} disabled={busy} onClick={() => openPlan(item.workflowId)}>{item.name}</button>)}
           {/* The existing way into the Editor (no workflow, proposal or transaction is created by it; no wallet is asked). */}
           <button type="button" className={styles.chipDashed} disabled={busy} onClick={() => { openCanvas(); view.setTab('Build'); }}>{tr('Build on the canvas')}</button>
+          {!!view.pendingSignatures && <Link className={styles.chipDashed} href={routePath('/app/automations?pending=signatures')}>
+            {tr(view.pendingSignatures === 1 ? '1 pending signature' : '{0} pending signatures', String(view.pendingSignatures))}
+          </Link>}
         </div>
       </div>
       {/* Build 10: information only (market cap, BTC/ETH/SOL, Fear & Greed); it starts nothing and the page does not wait for it. */}

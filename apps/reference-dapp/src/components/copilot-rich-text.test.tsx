@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/**
+ * BUILD-FLOFI-COPILOT-PRESENTATION-001: an AI reply rendered as rich text. Markdown becomes React elements (never an HTML string), only FloFi pages
+ * are links, and FloFi's checked visual blocks are drawn; FloFi's own messages stay plain text.
+ */
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { formatFigure, internalPath, markdownBlocks, RichReply } from './copilot-rich-text';
+import { CopilotMessage } from './copilot-ai';
+import { markdownText } from '../domain/market-intelligence-chat';
+
+const html = (text: string, busy = false, actions = true) => renderToStaticMarkup(createElement(RichReply, { text, busy, ...actions ? { onAction: () => undefined } : {} }));
+const SOL_MINT = 'So11111111111111111111111111111111111111112', OTHER = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
+const block = (value: unknown) => `\`\`\`flofi\n${JSON.stringify(value)}\n\`\`\``;
+
+describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: rich AI replies', () => {
+  it('links only the fixed provider credit for market and portfolio sources in both languages', () => {
+    for (const source of ['Source: GeckoTerminal via CoinGecko', 'Fonte: API da CoinGecko', 'PnL: CoinGecko', '- Source: CoinGecko onchain data', 'Fonte: dados onchain da CoinGecko', 'Preços: preços de referência onchain da CoinGecko']) {
+      const out = html(source + ' [site](https://example.org)');
+      expect(out).toContain('href="https://www.coingecko.com/en/api"');
+      expect(out).not.toContain('example.org');
+    }
+    const plain = renderToStaticMarkup(createElement(CopilotMessage, { text: '**token**\nPrices: CoinGecko onchain reference prices',
+      disabled: false, onPick: () => undefined }));
+    expect(plain).toContain('**token**');
+    expect(plain).toContain('href="https://www.coingecko.com/en/api"');
+    expect(html('Source: Chainlink')).not.toContain('href=');
+  });
+  it('renders Markdown without showing its syntax: headings, emphasis, lists, tables, separators, code and quotes', () => {
+    const out = html([
+      '## Market today', '', 'The **highest** pool volume is *in a sample*, ~~not~~ the whole market. Use `screen`.', '',
+      '1. First', '2. Second', '   - nested', '', '- one', '- two', '', '| Token | Volume |', '|:--|--:|', '| BONK | $4.5M |', '', '---', '', '> CoinGecko data', '',
+      '```ts', 'const a = 1;', '```',
+    ].join('\n'));
+    expect(out).toMatch(/<h4[^>]*>Market today<\/h4>/);
+    expect(out).toContain('<strong>highest</strong>');
+    expect(out).toContain('<em>in a sample</em>');
+    expect(out).toContain('<s>not</s>');
+    expect(out).toMatch(/<code[^>]*>screen<\/code>/);
+    expect(out).toMatch(/<ol[^>]*start="1"[^>]*><li>First<\/li><li>Second<ul[^>]*><li>nested<\/li><\/ul><\/li><\/ol>/);
+    expect(out).toMatch(/<ul[^>]*><li>one<\/li><li>two<\/li><\/ul>/);
+    expect(out).toMatch(/<th scope="col" style="text-align:left">Token<\/th><th scope="col" style="text-align:right">Volume<\/th>/);
+    expect(out).toContain('<td style="text-align:left">BONK</td>');
+    expect(out).toMatch(/<hr/);
+    expect(out).toMatch(/<blockquote[^>]*>CoinGecko data<\/blockquote>/);
+    expect(out).toMatch(/<pre[^>]*><code>const a = 1;<\/code><\/pre>/);
+    expect(out).not.toMatch(/\*\*|##|\|:--|```/);
+  });
+
+  it('links only FloFi pages; any other link is its words; markup the model writes is text, never HTML', () => {
+    const out = html('See [Privacy Policy](/privacy), [the app](/app?x=1#y), [an API](/api/copilot/agent), [elsewhere](//evil.example/x) and [js](javascript:alert(1)).\n\n<script>alert(1)</script> <img src=x onerror=alert(1)>');
+    expect(out).toMatch(/<a[^>]*href="\/privacy"[^>]*>Privacy Policy<\/a>/);
+    // A query string or an API route is never a link: only FloFi's product pages are.
+    expect(out).not.toContain('href="/app?x=1#y"');
+    expect(out).not.toContain('href="/api');
+    expect(out).not.toContain('evil.example');
+    expect(out).not.toMatch(/href="javascript|href="\/\//);
+    expect(out).not.toContain('<script>');
+    expect(out).not.toContain('<img');
+    expect(out).toContain('&lt;script&gt;');
+    expect(internalPath('/privacy#privacy-10')).toBe(true);
+    expect(internalPath('/app')).toBe(true);
+    expect(internalPath('/api/copilot/agent')).toBe(false);
+    expect(internalPath('//host')).toBe(false);
+    expect(internalPath('https://flofi.xyz')).toBe(false);
+  });
+
+  it('draws FloFi\'s visual blocks in the chat\'s theme, with unavailable figures said, and drops a block that does not parse', () => {
+    const out = html([
+      block({ type: 'card', title: 'BONK', subtitle: 'Solana token', asset: { symbol: 'BONK' }, items: [{ label: 'Price', value: 0.00001234, format: 'usd', change: -2.5 },
+        { label: 'Market cap', value: null, format: 'usd' }] }),
+      block({ type: 'comparison', columns: [{ title: 'Kamino', protocol: 'Kamino Lend' }, { title: 'Jupiter', protocol: 'Jupiter Lend' }],
+        rows: [{ label: 'Supply APR', format: 'percent', values: [5.25, null] }] }),
+      block({ type: 'bar', title: 'Liquidity', format: 'usd', items: [{ label: 'A', value: 9_000_000 }, { label: 'B', value: 300_000 }] }),
+      block({ type: 'line', title: 'Price', format: 'usd', points: [{ label: 'Mon', value: 1.1 }, { label: 'Tue', value: 1.21 }] }),
+      block({ type: 'progress', label: 'Top 10 holders', value: 38.2, format: 'percent' }),
+      block({ type: 'notice', tone: 'risk', title: 'Freeze authority', text: 'The issuer can **freeze** balances.' }),
+      '```flofi\n{"type":"html","html":"<b>x</b>"}\n```',
+    ].join('\n\n'));
+    expect(out).toContain('data-visual="card"');
+    expect(out).toContain('$0.00001234');
+    expect(out).toContain('−2.5%');
+    expect(out.match(/not available/g)).toHaveLength(2);
+    expect(out).toContain('data-visual="comparison"');
+    expect(out).toContain('5.25%');
+    expect(out).toContain('src="/brand/site/protocol-jupiter.svg"');
+    expect(out).toContain('data-visual="bar"');
+    expect(out).toContain('$9M');
+    expect(out).toMatch(/<svg[^>]*role="img"[^>]*aria-label="Price: Mon \$1\.10 → Tue \$1\.21; Low \$1\.10 · High \$1\.21"/);
+    expect(out).toMatch(/role="progressbar"[^>]*aria-valuenow="38.2"/);
+    expect(out).toMatch(/data-tone="risk" role="note"/);
+    expect(out).toContain('<strong>freeze</strong>');
+    expect(out).not.toContain('"type"');
+    expect(out).not.toContain('&lt;b&gt;');
+  });
+
+  it('shows quick actions as the chat\'s answer buttons that send their own words, disabled while FloFi answers', () => {
+    const actions = block({ type: 'actions', items: [{ label: 'Research BONK', kind: 'research' }, { label: 'Compare the top 3 by liquidity', kind: 'compare' }] });
+    const idle = html(actions), busy = html(actions, true), older = html(actions, false, false);
+    // An older message (or a streamed snapshot) offers none: an older button never answers a newer question.
+    expect(older).not.toContain('data-visual="actions"');
+    expect(idle).toMatch(/<div class="copilot-options" data-visual="actions" role="group" aria-label="Suggested actions">/);
+    expect(idle).toMatch(/<button type="button" class="chat-action" data-variant="secondary" data-kind="research">Research BONK<\/button>/);
+    expect(busy.match(/disabled=""/g)).toHaveLength(2);
+  });
+
+  it('formats figures compactly without changing them, in the interface language', () => {
+    expect(formatFigure(4_512_345.67, 'usd', undefined, 'EN')).toBe('$4.51M');
+    expect(formatFigure(1.2345, 'usd', undefined, 'EN')).toBe('$1.2345');
+    expect(formatFigure(0.000012345, 'usd', undefined, 'EN')).toBe('$0.000012345');
+    expect(formatFigure(0.0000123456789, 'usd', undefined, 'EN')).toBe('$0.0000123457');
+    expect(formatFigure(12.3456, 'percent', undefined, 'PT')).toBe('12,35%');
+    expect(formatFigure(1.5, 'token', 'SOL', 'EN')).toBe('1.5 SOL');
+    expect(formatFigure(19901, 'number', undefined, 'EN')).toBe('19,901');
+  });
+
+  it('parses a streamed snapshot as it grows (an unfinished list or table is still text)', () => {
+    expect(markdownBlocks('- one\n- tw')).toEqual([{ kind: 'list', ordered: false, start: 1, items: [{ text: 'one', children: [] }, { text: 'tw', children: [] }] }]);
+    expect(markdownBlocks('| a | b |')).toEqual([{ kind: 'paragraph', lines: ['| a | b |'] }]);
+  });
+
+  it('renders the agent\'s reply as rich text and FloFi\'s own deterministic message as plain text, as before', () => {
+    const agent = renderToStaticMarkup(createElement(CopilotMessage, { text: '**Bold** reply', rich: true, disabled: false, onPick: () => undefined }));
+    const flofi = renderToStaticMarkup(createElement(CopilotMessage, { text: 'Pool **name** as written', disabled: false, onPick: () => undefined }));
+    expect(agent).toContain('<strong>Bold</strong>');
+    expect(flofi).toBe('<p>Pool **name** as written</p>');
+  });
+
+  it('never offers a label the chat\'s own answer reading would take as an answer, an Execute or an Undo (the server checks the plainest ones)', () => {
+    const offered = html(block({ type: 'actions', items: [{ label: 'Review it' }, { label: 'Research BONK' }] }));
+    expect(offered).toContain('>Research BONK</button>');
+    // "Review it" starts a review (no authorization) and stays; a label the lifecycle reads as Execute is not drawn.
+    expect(offered).toContain('>Review it</button>');
+    const parsed = html('```flofi\n{"type":"actions","items":[{"label":"Execute my workflow"}]}\n```');
+    expect(parsed).not.toContain('Execute my workflow');
+  });
+
+  it('shows a reviewed logo only for FloFi\'s own token by its exact mint; a symbol alone or another mint gets a monogram', () => {
+    const out = html(block({ type: 'comparison', columns: [{ title: 'SOL', asset: { symbol: 'SOL', mint: SOL_MINT } }, { title: 'Fake SOL', asset: { symbol: 'SOL', mint: OTHER } },
+      { title: 'USDC', asset: { symbol: 'USDC' } }], rows: [{ label: 'Price', format: 'usd', values: [1, 2, 3] }] }));
+    expect(out.match(/data-mark="image"/g) ?? []).toHaveLength(1);
+    expect(out.match(/data-mark="monogram"/g) ?? []).toHaveLength(2);
+  });
+
+  it('draws only the server\'s own fence spelling as a block; any other spelling is plain code', () => {
+    const out = html('```FLOFI\n{"type":"notice","tone":"info","text":"x"}\n```');
+    expect(out).not.toContain('data-visual');
+    expect(out).toMatch(/<pre[^>]*><code>\{&quot;type&quot;/);
+  });
+});
+
+describe('BUILD-FLOFI-UX-AUTOMATION-001: escaped text stays text', () => {
+  it('writes a backslash-escaped Markdown character as itself, and an escaped bar inside a table cell is the cell\'s text', () => {
+    const out = html(['A \\*not emphasis\\* and \\[not a link\\](/privacy) and \\`not code\\`', '', '| Token | Pool |', '|:--|:--|', '| A\\|B | x · y |'].join('\n'));
+    expect(out).toContain('A *not emphasis* and [not a link](/privacy) and `not code`');
+    expect(out).not.toMatch(/<em>|<a |<code/);
+    expect(out).toMatch(/<td[^>]*>A\|B<\/td><td[^>]*>x · y<\/td>/);
+  });
+  it('a provider\'s name escaped by FloFi (markdownText) renders exactly as written, never as formatting, a link, a column or a visual block', () => {
+    const name = 'Evil | **Bold** [click](/privacy) `x` _y_ ~~z~~ ```flofi';
+    const out = html(`| Token |\n|:--|\n| ${markdownText(name)} |\n\n${markdownText(name)}`);
+    expect(out).not.toMatch(/<strong>|<em>|<s>|<a |<code|data-visual/);
+    expect(out.split(name.replace(/&/g, '&amp;')).length).toBe(3);
+  });
+});
+
+describe('BUILD-FLOFI-UX-AUTOMATION-001: tables are navigable', () => {
+  it('a table with an empty first header labels its rows (row headers), and a wide table scrolls in a focusable region', () => {
+    const out = html(['|  | 1. A | 2. B |', '|:--|--:|--:|', '| Price | $1 | $2 |', '| FDV | $3 | $4 |'].join('\n'));
+    expect(out).toMatch(/<div[^>]*role="region"[^>]*aria-label="Table"[^>]*tabindex="0"|<div[^>]*tabindex="0"[^>]*role="region"/);
+    expect(out).toMatch(/<th scope="col"[^>]*><span class="sr-only">Figure<\/span><\/th>/);
+    expect(out).toMatch(/<th scope="row"[^>]*>Price<\/th><td[^>]*>\$1<\/td>/);
+    // A table whose first header names a column keeps data cells.
+    expect(html('| Token | Volume |\n|:--|--:|\n| BONK | $1 |')).toMatch(/<td[^>]*>BONK<\/td>/);
+  });
+});

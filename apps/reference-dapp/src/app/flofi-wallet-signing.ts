@@ -38,6 +38,12 @@ export async function loadSigningRun(flow: SigningFlow, runId: string): Promise<
     case 'robinhood-mainnet-transfer': case 'base-mainnet-transfer': case 'arbitrum-mainnet-transfer': case 'ethereum-mainnet-transfer':
       return unwrap(await transferStatus(runId));
     case 'robinhood-swap': case 'base-swap': case 'arbitrum-swap': case 'ethereum-swap': return unwrap(await publicStatus(runId));
+    // BUILD-FLOFI-MULTICHAIN-COVERAGE-001 (P03): the universal router's Solana-source run, through its own status (Solana session = its owner).
+    // Loaded on use: its session check reads the request headers (next/headers), which only a Next.js request provides.
+    case 'universal-solana-bridge': {
+      const { universalStatus } = await import('./universal-router-action');
+      return unwrap(await universalStatus('SOLANA', runId));
+    }
     // Owner requirement (FloFi Wallet + Circle): the user-funded workflow run and its groups, exactly as the run store holds them.
     case 'base-circle-gas': case 'arbitrum-circle-gas': case 'ethereum-circle-gas': return loadCircleSigningRun(runId);
   }

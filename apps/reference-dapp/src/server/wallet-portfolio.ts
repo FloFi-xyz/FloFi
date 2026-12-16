@@ -32,8 +32,8 @@ import { deploymentPriceSource } from '../automations/config.ts';
 import type { PriceObservation, PriceSource } from '../automations/price-source.ts';
 import { clockUnixTimestamp, SOLANA_CLOCK_SYSVAR, SOLANA_TOKEN_2022_PROGRAM, token2022AccountIssue, token2022Display, token2022Rule,
   type Token2022Rule } from './solana-token-amount.ts';
-import { priceAssetOf, usdAmount, type PriceAsset } from '../domain/usd-estimate.ts';
-import { canonicalStablecoin } from '../domain/price-assets.ts';
+import { usdAmount, type PriceAsset } from '../domain/usd-estimate.ts';
+import { canonicalStablecoin, displayPriceAsset } from '../domain/price-assets.ts';
 export { CANONICAL_STABLECOINS, ETHEREUM_USDT } from '../domain/price-assets.ts';
 import type { SolanaAssetCatalog, SolanaCatalogAsset } from '../domain/solana-asset-catalog.ts';
 import { normalizeEvmAddress, sumUsd, type PortfolioAccount, type PortfolioHolding, type PortfolioNetwork, type PortfolioNetworkId,
@@ -190,18 +190,24 @@ const SOLANA_POSITION_TOKENS: ReadonlySet<string> = new Set(JUPITER_LEND_MAINNET
 /** The listed ERC-20s, featured and base assets first (so a capped catalog still checks the common ones). */
 function listedTokens(catalog: AssetCatalog): CanonicalAsset[] {
   const featured = new Map(catalog.featured.map((id, i) => [id, i] as const));
+  const seen = new Set<string>();
   return catalog.assets.map((asset, index) => ({ asset, index })).filter(({ asset }) => asset.kind === 'ERC20' && asset.address !== null &&
     !POSITION_TOKENS.has(`${catalog.chain}:${asset.address}`))
     .sort((a, b) => (featured.get(a.asset.id) ?? 1e6) - (featured.get(b.asset.id) ?? 1e6) ||
-      ASSET_ORDER[a.asset.assetClass] - ASSET_ORDER[b.asset.assetClass] || a.index - b.index).map(({ asset }) => asset);
+      ASSET_ORDER[a.asset.assetClass] - ASSET_ORDER[b.asset.assetClass] || a.index - b.index).map(({ asset }) => asset).filter(asset => {
+      const address = asset.address!.toLowerCase();
+      if (seen.has(address)) return false;
+      seen.add(address);
+      return true;
+    });
 }
 /**
  * The feed an EVM asset follows: the native asset and the canonical wrapped native follow ETH, a canonical USDC/USDT contract its own feed;
  * a token that merely shares a symbol follows none.
  */
-const evmPriceAsset = (chain: string, asset: Pick<CanonicalAsset, 'kind' | 'assetClass' | 'symbol' | 'address' | 'decimals'>): PortfolioPriceAsset | null =>
-  asset.kind === 'NATIVE' || asset.assetClass === 'WRAPPED_NATIVE' ? priceAssetOf(asset.symbol)
-    : asset.address ? canonicalStablecoin(chain, asset.address, asset.decimals) : null;
+const evmPriceAsset = (chainId: string, asset: Pick<CanonicalAsset, 'kind' | 'address' | 'decimals'>): PortfolioPriceAsset | null =>
+  asset.kind === 'NATIVE' ? displayPriceAsset({ chainId, nativeId: 'ETH', decimals: asset.decimals })
+    : asset.address ? displayPriceAsset({ chainId, address: asset.address, decimals: asset.decimals }) : null;
 
 async function readEvmNetwork(id: CatalogNetworkId, mode: ReadMode, owner: string, env: Env, seams: WalletPortfolioSeams, now: () => Date): Promise<NetworkRead> {
   const runtime = CATALOG_NETWORKS[id], provenance: PortfolioProvenance = mode === 'harness' ? 'MOCKED' : 'PUBLIC_MAINNET';
@@ -425,15 +431,22 @@ async function readSnapshot(accounts: readonly PortfolioAccount[], env: Env, sea
     const mode = modes[i]!;
     if (mode === 'off') return { network: unreadNetwork(id, 'NOT_ENABLED', 'NETWORK_NOT_ENABLED', null), holdings: [], unlisted: 0 };
     const work = id === 'solana' ? readSolanaNetwork(mode, solana!, env, seams, now) : readEvmNetwork(id, mode, evm!, env, seams, now);
-    try { return await withDeadline(work, remaining(), 'PORTFOLIO_READ_TIMEOUT'); }
-    catch (error) {
+    try {
+      const read = await withDeadline(work, remaining(), 'PORTFOLIO_READ_TIMEOUT');
+      // Don't wait for a slower chain before requesting a verified price for this holding.
+      for (const holding of read.holdings) if (holding.priceAsset && holding.displayUnits !== null) observe(holding.priceAsset);
+      return read;
+    } catch (error) {
       return { network: unreadNetwork(id, 'UNAVAILABLE', codeOf(error, 'PORTFOLIO_NETWORK_UNAVAILABLE'), mode === 'harness' ? 'MOCKED' : 'PUBLIC_MAINNET'), holdings: [], unlisted: 0 };
     }
   }));
-  const needed = [...new Set(reads.flatMap(read => read.holdings).flatMap(holding => holding.priceAsset && holding.displayUnits !== null ? [holding.priceAsset] : []))];
-  const observing = Promise.all(needed.map(async asset => [asset, await observe(asset)] as const));
-  const observed = new Map<PortfolioPriceAsset, PriceObservation>((await withDeadline(observing, remaining(), 'PRICE_TIMEOUT').catch(() => []))
-    .flatMap(([asset, observation]) => observation ? [[asset, observation] as const] : []));
+  // Each feed has the remaining snapshot budget. A timeout must not erase the other networks' prices.
+  const observed = new Map<PortfolioPriceAsset, PriceObservation>();
+  await Promise.all([...observations].map(async ([asset, work]) => {
+    if (!reads.some(read => read.holdings.some(holding => holding.priceAsset === asset && holding.displayUnits !== null))) return;
+    const observation = await withDeadline(work, remaining(), 'PRICE_TIMEOUT').catch(() => null);
+    if (observation) observed.set(asset, observation);
+  }));
   const holdings: PortfolioHolding[] = reads.flatMap(read => read.holdings).map(({ priceAsset, ...holding }) => {
     // The value follows the shown balance (underlying shares, scaled or accrued amount); a balance that cannot be shown has no value.
     const observation = priceAsset && holding.displayUnits !== null ? observed.get(priceAsset) : undefined;

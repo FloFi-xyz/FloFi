@@ -112,6 +112,20 @@ def handback_reason(tool_input):
     return None
 
 
+def review_scope(root=ROOT):
+    """Opaque branch/build/base identity. No branch names or environment values in the ledger."""
+    try:
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=root, stderr=subprocess.DEVNULL,
+                                           timeout=2, text=True).strip()
+        branch = git("symbolic-ref", "--short", "HEAD")
+        build = os.environ.get("FLOFI_REVIEW_BUILD") or branch
+        base = git("merge-base", "HEAD", os.environ.get("FLOFI_REVIEW_BASE") or "origin/main")
+        return hashlib.sha256(f"{branch}\0{build}\0{base}".encode()).hexdigest()
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def append(session, record, root=ROOT):
     """Owner-only append; refuses symlinks, hard links and foreign-owned ledgers."""
     if os.environ.get("FLOFI_AGENT_TELEMETRY") == "off" or not isinstance(session, str) or not SAFE_ID.fullmatch(session):
@@ -123,7 +137,7 @@ def append(session, record, root=ROOT):
         os.mkdir(runs, 0o700)
     except FileExistsError:
         pass
-    record = {"v": 2, "t": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **record}
+    record = {"v": 3, "scope": review_scope(root), "t": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **record}
     directory = os.open(runs, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         if os.fstat(directory).st_uid != os.geteuid():
@@ -348,7 +362,7 @@ def worktree_state(root=ROOT):
         except (OSError, subprocess.SubprocessError):
             return None
         return result.stdout if result.returncode == 0 else None
-    head, status = git("rev-parse", "HEAD"), git("status", "--porcelain")
+    head, status = git("rev-parse", "HEAD"), git("status", "--porcelain", "--untracked-files=all")
     head = head.strip() if head else ""
     return {"head": head if re.fullmatch(r"[0-9a-f]{40}", head) else None,
             "dirty": None if status is None else bool(status.strip())}

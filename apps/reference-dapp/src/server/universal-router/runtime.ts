@@ -32,7 +32,7 @@ export function universalRouterMode(env: Env): UniversalRouterMode {
   return env.GRYLOO_UNIVERSAL_ROUTER === 'live' ? 'live' : 'off';
 }
 export const universalOwnerExecutionEnabled = (mode: 'live' | 'harness', env: Env) => mode === 'harness' || env.GRYLOO_UNIVERSAL_ROUTER_OWNER_EXECUTION === 'MAINNET_OWNER_APPROVED';
-export const UNIVERSAL_EVM_RPC_METHODS = Object.freeze(['eth_chainId', 'eth_blockNumber', 'eth_getBlockByNumber', 'eth_getCode', 'eth_call', 'eth_getBalance',
+export const UNIVERSAL_EVM_RPC_METHODS = Object.freeze(['eth_chainId', 'eth_blockNumber', 'eth_getBlockByNumber', 'eth_getCode', 'eth_getStorageAt', 'eth_call', 'eth_getBalance',
   'eth_getTransactionCount', 'eth_maxPriorityFeePerGas', 'eth_gasPrice', 'eth_estimateGas', 'eth_simulateV1', 'eth_getTransactionReceipt', 'eth_getTransactionByHash', 'eth_getLogs', 'trace_transaction', 'debug_traceTransaction']);
 export type UniversalRouterTransport = { readonly evmRpcs: Readonly<Record<string, Rpc>>; readonly solanaRpc: SolanaRpc; readonly http: UniversalHttp;
   /** Absent when the Bitcoin indexer configuration is invalid: Bitcoin destinations are then refused, every other route keeps working. */

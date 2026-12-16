@@ -210,6 +210,8 @@ class LifecycleLedger(Repository):
         self.assertEqual(self.ledger(), [])
 
     def test_test_gates_are_classified_without_storing_commands(self):
+        marker = "synthetic-redaction-probe"
+        database = "postgres://" + f"owner:{marker}@db.invalid/flofi"
         cases = [
             ("pnpm check", ["pnpm-check"], False, True),
             ("cd /repo && pnpm check 2>&1", ["pnpm-check"], False, True),
@@ -219,7 +221,7 @@ class LifecycleLedger(Repository):
             ("pnpm test; echo done", ["pnpm-test"], False, None),
             ("pnpm test & wait", ["pnpm-test"], False, None),
             ("pnpm test 2>&1 && echo done", ["pnpm-test"], False, True),
-            ("DATABASE_URL=postgres://owner:hunter2@db.invalid/flofi pnpm test:postgres", ["pnpm-test-postgres"], False, True),
+            (f"DATABASE_URL={database} pnpm test:postgres", ["pnpm-test-postgres"], False, True),
             ("pnpm test --reporter=default --reporter=json --outputFile=/tmp/u.json", ["pnpm-test"], False, True),
             ("pnpm exec vitest run packages/a/test/x.test.ts apps/b/src/y.test.tsx", ["vitest-focused"], False, True),
             ("python3 scripts/agent_guard.py check && python3 scripts/governance_lite.py", ["agent-guard-check", "governance-lite"], False, True),
@@ -233,7 +235,7 @@ class LifecycleLedger(Repository):
                 self.assertEqual((entry["gates"], entry["piped"], entry["ok"], entry["exit"]),
                                  (gates, piped, ok, 0 if ok else None))
                 self.assertNotIn("command", entry)
-                self.assertNotIn("hunter2", json.dumps(entry))
+                self.assertNotIn(marker, json.dumps(entry))
         vitest = "pnpm exec vitest run packages/a/test/x.test.ts apps/b/src/y.test.tsx"
         entry = hooks.gate_record({"hook_event_name": "PostToolUse", "tool_input": {"command": vitest}, "tool_response": {}})
         self.assertEqual(entry["suites"], ["apps/b/src/y.test.tsx", "packages/a/test/x.test.ts"])
@@ -354,6 +356,19 @@ class LifecycleLedger(Repository):
         start, stop = self.ledger()
         self.assertEqual((start["head"], stop["head"], stop["dirty"]), (head, head, True))  # fixture has untracked files
 
+    def test_hook_scope_matches_guard_and_never_records_build_label(self):
+        import agent_guard
+        subprocess.run(["git", "add", "CLAUDE.md"], cwd=self.root, check=True)
+        subprocess.run(["git", "-c", "user.email=f@example.invalid", "-c", "user.name=f", "commit", "-qm", "base"],
+                       cwd=self.root, check=True)
+        head = hooks.worktree_state(self.root)["head"]
+        with unittest.mock.patch.dict(os.environ, {"FLOFI_REVIEW_BASE": "HEAD", "FLOFI_REVIEW_BUILD": "private-label"}):
+            self.record(hook_event_name="SubagentStart", agent_type="flofi-swap", agent_id="a1")
+            row = self.ledger()[0]
+            self.assertEqual(row["scope"], agent_guard.review_identity(head, root=self.root)["scope"])
+            self.assertNotIn("private-label", str(row))
+            self.assertNotEqual(row["scope"], agent_guard.review_identity(head, "other", self.root)["scope"])
+
     def test_worktree_state_is_unknown_not_clean_when_git_fails(self):
         self.assertEqual(hooks.worktree_state(self.outside), {"head": None, "dirty": None})
         original = hooks.subprocess.run
@@ -386,7 +401,7 @@ class LifecycleLedger(Repository):
         hooks.guard({"session_id": SESSION, "agent_type": "flofi-security", "agent_id": "a1", "tool_name": "Bash",
                      "tool_input": {"command": "echo SECRET"}}, self.root)
         rows = self.ledger()
-        self.assertEqual(set(rows[0]), {"v", "t", "event", "agent", "agentId", "tool"})
+        self.assertEqual(set(rows[0]), {"v", "t", "scope", "event", "agent", "agentId", "tool"})
         self.assertEqual([(r["event"], r["agent"], r["tool"]) for r in rows],
                          [("guard_deny", "flofi-security", "Read"), ("guard_deny", "flofi-security", "other")])
         self.assertNotIn("SECRET", (self.root / hooks.RUNS / f"{SESSION}.jsonl").read_text())
@@ -401,7 +416,7 @@ class LifecycleLedger(Repository):
         self.assertIsNone(hooks.guard(event, self.root))
         rows = self.ledger()
         self.assertEqual(rows[0]["event"], "handback")
-        self.assertEqual(set(rows[0]), {"v", "t", "event", "agent", "agentId", "review"})
+        self.assertEqual(set(rows[0]), {"v", "t", "scope", "event", "agent", "agentId", "review"})
         self.assertEqual(rows[0]["review"], {"result": "findings", "findings": 1, "highest": "medium"})
         raw = (self.root / hooks.RUNS / f"{SESSION}.jsonl").read_text()
         for leaked in [secret, "src/a.ts", "Finding quotes"]:

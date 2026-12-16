@@ -26,7 +26,7 @@ contract (every owned module and suite) plus the same changed paths. Without `--
 the command prints the whole inventory, as before.
 
 `impact` reports `tiers`: `must-review` domains own a changed path, a changed mapped
-suite, a changed manifest record or an agent definition; `dependency-only` domains
+suite, an explicit suite boundary, a changed manifest record or an agent definition; `dependency-only` domains
 are selected only through a module dependency or shared financial core. Both tiers
 are expected by `review`; the tier orders batches and never excuses a review.
 
@@ -36,7 +36,10 @@ membership changed are selected, through their previous and current owner and
 dependencies, plus flofi-infrastructure-ci. When the base manifest is unreadable or
 malformed, or another top-level field changed, every module is selected and each
 reason starts with `manifest fallback:`. AGENTS.md, CLAUDE.md and
-docs/SCOPE_GUARD.md always select every module (`governance change`).
+docs/SCOPE_GUARD.md always select every module (`governance change`). Editing an existing
+textual `basis` description alone reaches infrastructure. Changing only suite reviewers selects
+the previous and new reviewers plus infrastructure. Nested instruction changes remain conservative.
+See [selection and handoffs](README.md#ownership-and-review).
 
 ## Codex and Claude differences
 
@@ -108,10 +111,14 @@ reason), a recorded gate whose latest run failed, more than three reviewers at o
 invalid ledger rows, an unmapped maintained file, a failing required-suite report or
 uncommitted changes in the worktree when `review` runs, or a HEAD or worktree state
 it cannot determine.
-A specialist also counts as a problem when none of its valid reviews started and
-finished on the current HEAD with a known-clean worktree, unless accepted with
-`--accept-stale DOMAIN=REASON`. Agent definitions changed since a session, earlier
-gate failures that later passed and accepted stale reviews are listed as warnings.
+Only a matching start and stop for the same specialist, session, review scope and clean commit
+can bind a structured result. `exact` means that commit is HEAD. For `unchanged inputs` it must
+be an ancestor since the same merge base, with no change to the review boundary, relevant module,
+direct dependencies, suite contracts, referenced guidance or shared governance inputs. Git or scope
+uncertainty requires fresh evidence. Older unscoped events and other builds are counted separately
+and ignored. A historical result cannot be forced current with `--accept-stale`. Findings still need
+explicit disposition. A later exact review can resolve a dated earlier blocked attempt. The review
+command remains advisory and a dirty tree remains a problem even with an exact commit binding.
 A ledger that reached its 1 MiB size limit is a problem.
 
 A repeatable headless variant (uses your Claude account; never in CI). The stream
@@ -184,8 +191,9 @@ and refuses a symlinked ledger directory:
 | `test` | gate IDs from a fixed list, run identity per gate (`run-` plus a 12-hex HMAC of the gate, working directory, `cd` target and filtering arguments, keyed by an owner-only `.scope-key` beside the ledger; `legacy` for rows written before identities, `unknown` without a key), pass/fail/unknown, exit code, pipeline flag, agent, repository-relative test file paths |
 | `session_end` | reason |
 
-Every row also carries `v` (format version: 2 since run identities and per-review
-commits; older rows are read as legacy) and `t` (UTC time, seconds). Prompts,
+Version 3 rows carry an opaque SHA-256 `scope` over the branch, build identifier and merge-base
+commit, as well as `v` and UTC timestamp `t`. Start Claude with the same environment described in the
+[handoff guide](README.md#resume-a-build-across-assistants). An unavailable scope never establishes review. Prompts,
 commands, tool output, transcripts, findings text, environment values, file names
 from `git status`, wallet data and conversations are never stored. Files stay until
 you delete them (one per session; writing stops once a file reaches 1 MiB, so it can

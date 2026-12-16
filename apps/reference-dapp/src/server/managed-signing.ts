@@ -20,18 +20,26 @@ import { JUPITER_SOLANA_MAINNET, SOLANA_MAINNET_TRANSFER } from '@defi-workflow-
 import { circlePaymaster, eip712, erc4337, erc7710, parseRlpInteger, rlpBytes, rlpDecode, rlpList } from '@defi-workflow-engine/reference-compiler';
 import { circleFactsOf, circleGasPayment, circleOperationOf, circleOperationTypedData, circlePermitOf, circleUpgradeAuthorization, circleUserOpHash,
   type CircleFacts } from '../user-funded/circle-facts.ts';
+import { mayanAuctionLines } from '../domain/financial-observation.ts';
 import { isSigningFlow, SIGNING_FLOWS, type SigningContext, type SigningFlow, type SigningSummary } from '../wallet/flofi-signing.ts';
 import type { WalletEcosystem } from '../wallet/wallet-registry.ts';
 import type { JupiterRecord } from './jupiter-service.ts';
 import type { SolanaTransferRecord } from './solana-transfer-service.ts';
 import type { TransferRecord } from './robinhood-transfer-service.ts';
 import type { PublicAttempt, PublicRun } from './public-testnet-service.ts';
+import type { UniversalRecord, SolanaReviewSource } from './universal-router/types.ts';
+import { universalNetworkOfChain, SOLANA_MAINNET } from '@defi-workflow-engine/workflow-contracts';
 
 /** A fully populated EIP-1559 transaction as FloFi Wallet would sign it. */
 export type ManagedEvmTransaction = { readonly from: string; readonly to: string; readonly value: bigint; readonly data: string; readonly chainId: bigint;
   readonly nonce: bigint; readonly gas: bigint; readonly maxFeePerGas: bigint; readonly maxPriorityFeePerGas: bigint };
 export type ManagedSigningRequest = { readonly ecosystem: 'evm'; readonly tx: ManagedEvmTransaction }
-  | { readonly ecosystem: 'solana'; readonly message: Uint8Array; readonly chain?: 'solana:mainnet'; readonly address?: string }
+  /**
+   * `wire`: the exact wire transaction the wallet was asked to sign (absent on requests built without it). `presigned`: a signature slot other
+   * than empty already carries a signature (a Mayan message account's Review signature); only the universal bridge flow binds such bytes.
+   */
+  | { readonly ecosystem: 'solana'; readonly message: Uint8Array; readonly chain?: 'solana:mainnet'; readonly address?: string; readonly wire?: Uint8Array;
+    readonly presigned?: boolean }
   /** BUILD-FLOFI-GAS-ABSTRACTION-MULTICHAIN-003: `eth_signTypedData_v4` of a reviewed 0x Gasless attempt (its trade or its gasless approval). */
   | { readonly ecosystem: 'evm-typed-data'; readonly address: string; readonly typedData: eip712.TypedData }
   /** Owner requirement (FloFi Wallet + Circle): an EIP-7702 authorization tuple of a reviewed Circle-paid group's upgrade. */
@@ -103,6 +111,15 @@ export function unsignedSolanaMessage(wire: Uint8Array): Uint8Array | null {
   if (wire.subarray(1, 1 + 64 * count).some(byte => byte !== 0)) return null;
   return wire.subarray(1 + 64 * count);
 }
+/**
+ * The message of a Solana wire transaction whose signature slots may already hold co-signer signatures (a Mayan message account), and
+ * whether any does. Null for a malformed wire. Which slots may be filled is the binding flow's decision (only the universal bridge allows it).
+ */
+export function solanaWireMessage(wire: Uint8Array): { readonly message: Uint8Array; readonly presigned: boolean } | null {
+  const count = wire[0];
+  if (count === undefined || count < 1 || count > 0x7f || wire.length <= 1 + 64 * count || wire.length > 1_232) return null;
+  return { message: wire.subarray(1 + 64 * count), presigned: wire.subarray(1, 1 + 64 * count).some(byte => byte !== 0) };
+}
 /** Decodes an unsigned EIP-1559 (type 2) transaction; non-canonical encodings, access lists and any other type are refused. */
 export function decodeUnsignedEip1559(hex: string): Omit<ManagedEvmTransaction, 'from'> | null {
   const value = hex.toLowerCase().startsWith('0x') ? hex.toLowerCase() : `0x${hex.toLowerCase()}`;
@@ -160,6 +177,44 @@ async function solanaTransfer(flow: 'solana-transfer', runId: string, run: Solan
     ['Token mint', review.asset.mint ?? undefined],
     ...review.gas ? [koraFeeLine(review.gas)] : [['Max network cost', units(review.maximumNetworkCostLamports, 9, 'SOL')] as const]), 'Transfer');
 }
+/**
+ * BUILD-FLOFI-MULTICHAIN-COVERAGE-001 (P03): a universal router Solana-source bridge (Relay or Mayan). The run must be pending and authorized for
+ * its current Review, its last attempt the PREPARED deposit of that Review (no signature, no transaction, the reviewed message hash), and the
+ * request's wire bytes exactly the Review's `unsignedTransaction`: the reviewed message, the owner's slot (the fee payer, slot 0) empty and any
+ * co-signer slot (Mayan's one-use message account) byte for byte the Review's. The summary comes from the Review only.
+ */
+async function universalSolanaBridge(flow: 'universal-solana-bridge', runId: string, run: UniversalRecord, request: ManagedSigningRequest, deps: ManagedSigningDeps,
+  now: number): Promise<ManagedSigningResult> {
+  const review = run.review, src = review?.source as SolanaReviewSource | undefined, attempt = run.attempts?.at(-1);
+  if (run.id !== runId || review?.format !== 'flofi.universal-bridge-review.v1' || src?.ecosystem !== 'SOLANA' || review.intent.sourceChain !== SOLANA_MAINNET
+    || review.route.sourceChain !== SOLANA_MAINNET || review.owner !== run.owner || review.route.depositor !== run.owner) return refuse(NO_MATCH);
+  if (run.verdict !== 'PENDING' || run.phase !== 'AUTHORIZED' || run.authorization !== review.commitment || attempt?.ecosystem !== 'SOLANA' || attempt.state !== 'PREPARED'
+    || attempt.transactionHash || attempt.transaction || attempt.messageHash !== src.messageHash || attempt.reviewCommitment !== review.commitment) return refuse(NO_MATCH);
+  if (request.ecosystem !== 'solana' || request.chain && request.chain !== 'solana:mainnet' || request.address !== undefined && request.address !== run.owner) return refuse(NO_MATCH);
+  const reviewedWire = fromBase64(src.unsignedTransaction), reviewed = reviewedWire && solanaWireMessage(reviewedWire), message = fromBase64(src.message);
+  // The owner pays the fee: its slot is the first and must be the empty one; the request is the reviewed wire, every byte.
+  if (!reviewedWire || !reviewed || !message || !same(reviewed.message, message) || reviewedWire.subarray(1, 65).some(byte => byte !== 0)
+    || !request.wire || !same(request.wire, reviewedWire) || !same(request.message, message)) return refuse(NO_MATCH);
+  if (!await deps.managed('solana', run.owner)) return refuse(NO_MATCH);
+  const expires = Math.min(Date.parse(review.expiresAt), Date.parse(review.deadlines.quoteExpiresAt));
+  if (!Number.isFinite(expires) || expires <= now) return refuse('FLOFI_WALLET_REVIEW_EXPIRED');
+  const { input, output } = review.tokens, route = review.route;
+  const destination = universalNetworkOfChain(review.intent.destinationChain)?.name ?? null;
+  const summaryLines = lines(
+    ['You send', units(route.inputAmount, input.decimals, input.symbol)],
+    ['Destination network', destination],
+    ['Recipient', review.recipient],
+    ['Expected to receive', units(route.expectedOutput, output.decimals, output.symbol)],
+    ['Minimum received', units(route.minimumOutput, output.decimals, output.symbol)],
+    ['Max slippage', percent(review.intent.slippageBps)],
+    ['Max network cost', units(review.feePolicy.networkFeeUpperBound, review.feePolicy.networkFeeDecimals, review.feePolicy.networkFeeSymbol)],
+    ...mayanAuctionLines(route).map(line => [line.label, line.value] as const),
+    ['Provider', route.provider === 'mayan' ? 'Mayan' : route.provider === 'relay' ? 'Relay' : null]);
+  if (!summaryLines) return refuse(NO_MATCH);
+  return { ok: true, value: { attempt: `${flow}:${runId}:${attempt.attemptId}:${src.messageHash}`, owner: run.owner, expiresAtMs: expires,
+    summary: { flow, runId, network: 'Solana', chain: 'solana:mainnet', realFunds: true, action: 'Cross-chain bridge', owner: run.owner, lines: summaryLines,
+      expiresAt: new Date(expires).toISOString() } } };
+}
 /** "Network fee: 0.0031 USDC (paid to Pimlico)": the token amount the owner repays to Pimlico's Kora fee payer (ADR-0010 §4); never "free". */
 function koraFeeLine(gas: { readonly amount: string; readonly token: { readonly decimals: number; readonly symbol: string } }): readonly [string, string | null] {
   const amount = units(gas.amount, gas.token.decimals, gas.token.symbol);
@@ -167,7 +222,8 @@ function koraFeeLine(gas: { readonly amount: string; readonly token: { readonly 
 }
 async function solanaMatch(flow: SigningFlow, runId: string, owner: string, message: string, expiresAt: string, attempt: string, request: ManagedSigningRequest,
   deps: ManagedSigningDeps, now: number, build: () => Line[] | null, action: string): Promise<ManagedSigningResult> {
-  if (request.ecosystem !== 'solana' || request.chain && request.chain !== 'solana:mainnet'
+  // Every flow but the universal bridge signs an unsigned transaction: a pre-filled slot never matches its Review.
+  if (request.ecosystem !== 'solana' || request.chain && request.chain !== 'solana:mainnet' || request.presigned
     || request.address !== undefined && request.address !== owner) return refuse(NO_MATCH);
   const reviewed = fromBase64(message);
   if (!reviewed || !same(reviewed, request.message)) return refuse(NO_MATCH);
@@ -420,6 +476,7 @@ export async function resolveManagedSigning(context: SigningContext, request: Ma
     if (request.ecosystem === 'evm-authorization') return refuse(NO_MATCH);
     if (flow === 'jupiter-swap') return await solanaSwap(flow, runId, run as unknown as JupiterRecord, request, deps, now);
     if (flow === 'solana-transfer') return await solanaTransfer(flow, runId, run as unknown as SolanaTransferRecord, request, deps, now);
+    if (flow === 'universal-solana-bridge') return await universalSolanaBridge(flow, runId, run as unknown as UniversalRecord, request, deps, now);
     if (flow.endsWith('-mainnet-transfer')) return await evmTransfer(flow, runId, run as unknown as TransferRecord, request, deps, now);
     if (request.ecosystem === 'evm-typed-data') return await gaslessTypedData(flow, runId, run as unknown as PublicRun, request, deps, now);
     return await evmSwap(flow, runId, run as unknown as PublicRun, request, deps, now);
@@ -470,8 +527,9 @@ export function parseSigningRequest(value: unknown): { readonly context: Signing
   }
   if (r.op === 'solana_sign_transaction' && Object.keys(r).length === 6 && r.chain === 'solana:mainnet'
     && typeof r.address === 'string' && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(r.address)) {
-    const wire = fromBase64(r.transaction), message = wire && unsignedSolanaMessage(wire);
-    return message ? { context, request: { ecosystem: 'solana', chain: r.chain, address: r.address, message } } : null;
+    // A pre-filled co-signer slot is parsed (and flagged): only a flow that reviewed exactly those bytes can match it.
+    const wire = fromBase64(r.transaction), parsed = wire && solanaWireMessage(wire);
+    return parsed ? { context, request: { ecosystem: 'solana', chain: r.chain, address: r.address, message: parsed.message, wire: wire!, presigned: parsed.presigned } } : null;
   }
   return null;
 }

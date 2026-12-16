@@ -7,7 +7,7 @@
  *   that neither sends nor receives the token is refused or left out (counted), never attributed to it.
  * - A malformed candle, trade or holder is left out and counted; nothing is filled in. A stated zero stays 0.
  */
-import { onchainAddress, onchainNetwork, onchainValues, type OnchainTokenIdentity } from './onchain-market';
+import { onchainPoolAddress, onchainAddress, onchainNetwork, onchainValues, type OnchainTokenIdentity } from './onchain-market';
 
 const { record, decimal, usd, text, isoDate, resourceAddress } = onchainValues;
 
@@ -94,7 +94,7 @@ export function tradesFrom(body: unknown, identity: OnchainTokenIdentity, pool: 
     const timestamp = isoDate(attributes.block_timestamp);
     if (!from || !to || from === to || (from !== identity.address && to !== identity.address) || !timestamp) return null;
     const side = to === identity.address ? 'buy' : 'sell', block = decimal(attributes.block_number);
-    const stated = attributes.pool_address === undefined ? pool : onchainAddress(network, attributes.pool_address);
+    const stated = attributes.pool_address === undefined ? pool : onchainPoolAddress(network, attributes.pool_address);
     if (attributes.pool_address !== undefined && !stated) return null;
     seen.add(id);
     return { id, poolAddress: stated, dexId: typeof attributes.pool_dex === 'string' && SLUG.test(attributes.pool_dex) ? attributes.pool_dex : null,

@@ -1,14 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use server';
+import { cloudPreview } from '../server/flow-runtime';
+import { previewStorage } from '../../backend/preview';
+import { createRouterService } from '../server/router-service';
+import { routerNetworkMode, routerNetworkRuntime } from '../server/router-runtime';
+import { crossChainRouterMode, routerInfo, routerSimulate } from './router-action';
+import { routerNetworkOf } from '../domain/router-authoring';
+import { certifiedBridgeCandidates } from '../server/universal-router/requests';
+import type { RouterRecord } from '../server/router-service';
+import type { WalletSession } from '../server/wallet-session';
 import { withFlightOwner } from '../server/flight-access';
 import { reportUniversalFailure } from '../server/universal-router/failure';
 import { readdir, stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
-import { UNIVERSAL_NETWORKS, type SemanticWorkflow, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
+import { createBaseSepoliaReviewContext, validateAuthoringWorkflow } from '@defi-workflow-engine/reference-linter';
+import { isUniversalQuoteSubject, UNIVERSAL_NETWORKS, type SemanticWorkflow, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { createFileExecutionStorage } from '@defi-workflow-engine/reference-executor';
-import { createUniversalRouterService, UNIVERSAL_RUN_ID, type UniversalRecord, type UniversalRouterService, type UniversalWalletDiagnostic } from '../server/universal-router/service';
+import { prepareStandaloneBridge, type StandaloneCandidate, createUniversalRouterService, UNIVERSAL_RUN_ID, type UniversalRecord, type UniversalRouterService, type UniversalWalletDiagnostic } from '../server/universal-router/service';
 import { readKoraGasConfig } from '../gas-abstraction/config';
 import { createRelayProvider } from '../server/universal-router/relay-provider';
+import { createMayanProvider } from '../server/universal-router/mayan-provider';
 import type { DiscoveryResult } from '../server/universal-router/discovery';
 import { readBridgeDiscovery } from '../server/bridge-discovery';
 import { universalRouterMode, universalRouterRuntime, type UniversalRouterMode } from '../server/universal-router/runtime';
@@ -35,16 +46,20 @@ function journalDir(): string {
   if (!dir || !isAbsolute(dir)) throw new Error('UNIVERSAL_STORAGE_NOT_CONFIGURED');
   return dir;
 }
-function current(): UniversalRouterService {
+function current(preview = false): UniversalRouterService {
   const mode = universalRouterMode(process.env);
   if (mode === 'off') throw new Error('UNIVERSAL_ROUTER_NOT_ENABLED');
-  if (!service) {
+  if (!service || preview) {
     const runtime = universalRouterRuntime(mode, process.env);
-    service = createUniversalRouterService({ storage: createFileExecutionStorage(journalDir(), 'UNIVERSAL_BUSY'), evmRpcs: runtime.evmRpcs, solanaRpc: runtime.solanaRpc, ...runtime.bitcoin ? { bitcoin: runtime.bitcoin } : {},
-      providers: { relay: createRelayProvider({ http: runtime.http, ...runtime.apis.relay ? { api: runtime.apis.relay } : {}, ...runtime.keys.relay ? { apiKey: runtime.keys.relay } : {} }) },
+    const instance = createUniversalRouterService({ storage: preview ? previewStorage() : createFileExecutionStorage(journalDir(), 'UNIVERSAL_BUSY'), evmRpcs: runtime.evmRpcs, solanaRpc: runtime.solanaRpc, ...runtime.bitcoin ? { bitcoin: runtime.bitcoin } : {},
+      providers: { relay: createRelayProvider({ http: runtime.http, ...runtime.apis.relay ? { api: runtime.apis.relay } : {}, ...runtime.keys.relay ? { apiKey: runtime.keys.relay } : {} }),
+        // BUILD-FLOFI-MAYAN-INTEGRATION-001: Mayan's direct FAST_MCTP executes against its official mainnet deployments only (never the loopback harness).
+        ...runtime.provenance === 'PUBLIC_MAINNET' ? { mayan: createMayanProvider({ http: runtime.http }) } : {} },
       provenance: runtime.provenance, executionEnabled: runtime.executionEnabled, ...runtime.mockedDeployment ? { mockedDeployment: runtime.mockedDeployment } : {},
       // ADR-0010 §4: a Relay Solana deposit is refused explicitly (KORA_OPERATION_UNSUPPORTED) when Kora is offered and the owner's SOL cannot pay.
       koraEnabled: readKoraGasConfig(process.env).enabled });
+    if (preview) return instance;
+    service = instance;
   }
   return service;
 }
@@ -55,7 +70,7 @@ async function principalFor(ecosystem: UniversalEcosystem): Promise<string | nul
 async function run<T>(ecosystem: UniversalEcosystem, method: string, args: readonly unknown[], action: (s: UniversalRouterService) => Promise<T>): Promise<Result<T>> {
   if (ecosystem !== 'EVM' && ecosystem !== 'SOLANA') return { ok: false, code: 'UNIVERSAL_ECOSYSTEM_INVALID' };
   let principal: string | null;
-  try { principal = UNIVERSAL_OWNERSHIP.open.includes(method) ? null : await principalFor(ecosystem); } catch (cause) { return reportUniversalFailure(cause, 'request'); }
+  try { principal = UNIVERSAL_OWNERSHIP.open.includes(method) ? null : await principalFor(ecosystem); } catch (cause) { return reportUniversalFailure(cause, method); }
   // Cloud deployment (remote API or embedded PostgreSQL runtime): the same backend enforces ownership against the durable run.
   try {
     const cloud = await cloudFlow<T>(FLOW, method, args, { principal });
@@ -63,7 +78,7 @@ async function run<T>(ecosystem: UniversalEcosystem, method: string, args: reado
     const s = current();
     await assertRunOwnership(UNIVERSAL_OWNERSHIP, method, args, principal, async id => (await s.load(id)).owner);
     return { ok: true, value: await action(s) };
-  } catch (cause) { return reportUniversalFailure(cause, 'request'); }
+  } catch (cause) { return reportUniversalFailure(cause, method); }
 }
 export async function universalRouterAvailability(): Promise<UniversalRouterMode> {
   return withFlightFlowAccess(async () => {
@@ -114,6 +129,61 @@ export async function universalSimulate(workflow: SemanticWorkflow, owner: strin
   const args = destinationWallet === undefined ? [workflow, owner] : [workflow, owner, destinationWallet];
   return run(ecosystemOfAddress(owner), 'simulate', args, s => s.simulate(workflow, owner, destinationWallet));
 
+  });
+}
+// Interactive preparation only. Approval links, refreshes, handoffs and observation always stay
+// on their original flow. Each service retains its own ownership, deployment and execution gates.
+export async function prepareEvmBridge(workflow: SemanticWorkflow, owner: string): Promise<Result<{
+  record: UniversalRecord | RouterRecord; session: WalletSession;
+}>> {
+  return withFlightFlowAccess(async () => {
+    try {
+      const session = await currentWalletSession();
+      if (!session || session.account !== owner) throw new Error('UNIVERSAL_WRONG_OWNER');
+      validateAuthoringWorkflow(workflow, createBaseSepoliaReviewContext());
+      const candidates = certifiedBridgeCandidates(workflow);
+      const network = candidates[0] && routerNetworkOf(candidates[0].workflow);
+      if (isUniversalQuoteSubject(owner)) throw new Error('UNIVERSAL_OWNER_INVALID');
+      const info = await universalInfo();
+      if (!info.ok) return info;
+      if (!info.value.executionEnabled || !network) {
+        const result = await universalSimulate(workflow, owner);
+        return result.ok ? { ok: true as const, value: { record: result.value, session } } : result;
+      }
+      const [mode, adapterMode, status] = await Promise.all([universalRouterAvailability(), crossChainRouterMode(network), routerInfo(network)]);
+      if (mode === 'off') throw new Error('UNIVERSAL_ROUTER_NOT_ENABLED');
+      const enabled = adapterMode === mode && status.ok && status.value.executionEnabled;
+      const preview = async (candidate: StandaloneCandidate): Promise<Result<UniversalRecord | RouterRecord>> => {
+        const { provider, workflow: projection } = candidate;
+        try {
+          if (provider !== 'relay' && !enabled) throw new Error('UNIVERSAL_NO_EXECUTABLE_ROUTE');
+          const flow = provider === 'relay' ? FLOW : network === 'mainnet' ? 'crosschain-router' as const : `crosschain-router-${network}` as const;
+          const result = await cloudPreview<UniversalRecord | RouterRecord>(flow, [projection, owner], { timeoutMs: 25_000, maxAttempts: 1 });
+          if (result) {
+            if (!result.ok) throw new Error(result.code === 'CLOUD_PREVIEW_TIMEOUT' ? 'UNIVERSAL_PROVIDER_TIMEOUT' : result.code);
+            return result;
+          }
+          if (provider === 'relay') return { ok: true, value: await current(true).simulate(projection, owner) };
+          const mode = routerNetworkMode(network, process.env);
+          if (mode === 'off') throw new Error('UNIVERSAL_NO_EXECUTABLE_ROUTE');
+          const adapter = createRouterService({ storage: previewStorage(), ...routerNetworkRuntime(network, mode, process.env) });
+          return { ok: true, value: await adapter.simulate(projection, owner) };
+        } catch (cause) {
+          const error = cause instanceof Error ? cause : new Error('UNIVERSAL_SERVICE_UNAVAILABLE');
+          return reportUniversalFailure(Object.assign(error, { provider }), 'simulate');
+        }
+      };
+      const prepared = await prepareStandaloneBridge(workflow, owner, {
+        provenance: mode === 'live' ? 'PUBLIC_MAINNET' : 'MOCKED', preview,
+        simulate: async candidate => {
+          if (candidate.provider === 'relay') return universalSimulate(workflow, owner);
+          if (!enabled) return { ok: false, code: 'UNIVERSAL_NO_EXECUTABLE_ROUTE' };
+          const result = await routerSimulate(network, candidate.workflow, owner);
+          return result.ok ? result : reportUniversalFailure(Object.assign(new Error(result.code), { provider: candidate.provider }), 'simulate');
+        },
+      });
+      return prepared.ok ? { ok: true as const, value: { record: prepared.value, session } } : prepared;
+    } catch (cause) { return reportUniversalFailure(cause, 'simulate'); }
   });
 }
 export async function universalRefresh(ecosystem: UniversalEcosystem, id: string, destinationWallet?: string) {

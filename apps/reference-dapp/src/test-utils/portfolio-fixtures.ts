@@ -57,8 +57,8 @@ export const chainlink = (values: Partial<Record<PriceFeedAsset, string>>): Pric
 export const HOLDINGS: Readonly<Record<string, bigint>> = { [USDC]: 500_000_000n, [BONK]: 1_000_000_000_000n, [WIF]: 100_000_000n, [OTHER_USDC]: 50_000_000n,
   [NO_PRICE]: 1_000_000_000n, [UNLISTED]: 5n };
 export function walletReader(lamports = 2_000_000_000n, tokens = HOLDINGS, prices: PriceSource | null = null) {
-  return (input: { readonly evm: null; readonly solana: string }) => readWalletPortfolio(input, {}, { mode: async id => id === 'solana' ? 'live' : 'off',
-    now: () => new Date(NOW), prices, cache: null, budgetMs: 5_000, solanaRpc: () => solanaRpc(input.solana, lamports, tokens), solanaCatalog: async () => CATALOG });
+  return (input: { readonly evm: string | null; readonly solana: string | null }) => readWalletPortfolio(input, {}, { mode: async id => id === 'solana' ? 'live' : 'off',
+    now: () => new Date(NOW), prices, cache: null, budgetMs: 5_000, solanaRpc: () => solanaRpc(input.solana!, lamports, tokens), solanaCatalog: async () => CATALOG });
 }
 
 // ── CoinGecko (mocked HTTP, documented shapes) ─────────────────────────────────────────────────────────────────────────────────
@@ -84,7 +84,7 @@ function ohlcv(mint: string) {
     return [time, close, close, close, close, 1000];
   }) } }, meta: { base: { address: mint }, quote: { address: USDC } } };
 }
-const stat = (address: string, realized: string, unrealized: string | null) => ({ network: 'solana', address, name: 'x', symbol: 'x', decimals: 6, realized_pnl_usd: realized,
+const stat = (address: string, realized: string, unrealized: string | null) => ({ network: 'solana', address, name: 'x', symbol: 'x', decimals: address === WSOL ? 9 : address === BONK ? 5 : 6, realized_pnl_usd: realized,
   unrealized_pnl_usd: unrealized, average_buy_price_usd: '1', average_sell_price_usd: '1', total_buy_count: 2, total_sell_count: 1, total_buy_token_amount: '1',
   total_sell_token_amount: '1', total_buy_usd: '10', total_sell_usd: '5' });
 const pnl = (wallet: string) => ({ data: { id: wallet, type: 'wallet_pnl', attributes: { wallet_address: wallet, total_realized_pnl_usd: '120.5', total_unrealized_pnl_usd: '-30.25',

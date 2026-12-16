@@ -1579,3 +1579,39 @@ The migration creates one empty table, its constraints and two indexes. It refer
 - `apps/reference-dapp/backend/database-privileges.pg.test.ts` proves the store's lifecycle under the runtime role's 0043 grants, and that the role can change no other column, delete or truncate.
 
 Emergency reversal (0043 as head only, and only while no message exists, confirmed or not; it never deletes one): `RELEASE-TRANSFER-MESSAGES-0043.reversal.sql` drops only the 0043 table and removes only its ledger row.
+
+## 36. Certificate 0044_account_notification_links
+
+| Base history | Certified forward migration | SHA-256 |
+| --- | --- | --- |
+| 0028 `saved_recipients` plus certified 0029–0043 | 0044 `account_notification_links` | `8fdb3cb9e644b4de69ea05ded3562529f84118ffcc5877caeca254096c3544c9` |
+
+BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06). Release A carries the exact SQL and keeps serving schema 43 unchanged. Wallet-level Telegram
+links work exactly as before. When schema 44 is present and the runtime role holds the new tables' grants, a signed-in FloFi account links one
+chat for automation notifications. That chat receives the notifications of every wallet `flofi_account_wallets` says the account holds at
+delivery time.
+
+The migration creates two empty tables with their constraints and indexes: `automation_account_link_codes` and
+`automation_account_notification_targets`. Both reference `flofi_accounts` (`ON DELETE CASCADE`), and the targets table also references
+`channel_conversations` (`ON DELETE CASCADE`). It then moves an existing wallet-level link to its account only when ownership is unambiguous: the
+linked wallet must be one of that account's verified wallets, and it must be that account's only wallet-level link on the channel. The moved
+wallet row is deleted, so a chat is never notified twice. Every other link is left untouched. No pre-existing column, CHECK, index, function or
+trigger changes, and no automation, occurrence, schedule, condition or notification record is read or changed. The foreign keys briefly take
+SHARE ROW EXCLUSIVE locks on `flofi_accounts` and `channel_conversations`. The five-second lock timeout rolls the whole migration back rather than
+queueing writers behind it.
+
+- 0044 is applied only by `account-notifications-migrate` on exact schema 43 (`ACCOUNT_NOTIFICATIONS_REQUIRES_SCHEMA_43` below it; a rerun on 44
+  applies nothing). Release B is that owner-run command, after every database consumer (Vercel Production, Railway API and worker) runs the
+  certificate-bearing build.
+- The least-privilege policy is pinned to the schema-44 ledger. The runtime role reads, inserts, updates and deletes account link codes, and
+  reads, inserts and deletes account links, exactly as it does for their wallet-level counterparts. No other role has access.
+- The application checks the exact 0044 ledger row and its grants without raising (`accountLinksAvailable`). Until then every account path
+  reports unavailable and the wallet-level behavior is unchanged.
+- A build carrying this certificate cold-starts on schema 43 and on schema 44. A build whose certificate stops at 0043 refuses schema 44
+  (`MIGRATION_HISTORY_MISMATCH`).
+- `packages/cloud-runtime/test/certificate-0044.pg.test.ts` proves the exact bytes, the catalog diff, the unambiguous-only move of existing
+  links, account-level delivery, removal of a wallet from the account and the STOP and unlink paths.
+- `apps/reference-dapp/backend/account-notifications-migrate.pg.test.ts` proves the operator command.
+
+Emergency reversal (0044 as head only): move every account link back to a wallet only by relinking in FloFi; dropping the two tables removes the
+account links and must be an owner decision. No wallet-level link, automation or occurrence depends on them.

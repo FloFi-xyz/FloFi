@@ -62,6 +62,9 @@ describe('BUILD-AUTOMATION-001 Telegram notifications through Channel Core', () 
     await d.say(command);
     expect(d.api.texts().at(-1)).toMatch(/^That code is not valid/);
 
+    await d.say(`/start auto_${code}`);
+    expect(d.api.texts().at(-1)).toMatch(/^That code is not valid/);
+
     // Run the scheduled scenario from a fixed pre-slot clock. Link tokens above are created
     // at real time; keeping rule creation independent of the CI run date prevents drift.
     d.set('2026-10-08T10:00:00Z');
@@ -70,7 +73,7 @@ describe('BUILD-AUTOMATION-001 Telegram notifications through Channel Core', () 
     await d.dispatch();
     const occurrence = (await d.service.overview(OWNER_A)).pending[0]!;
     const sent = d.api.delivered().at(-1)!;
-    expect(String(sent.params.text)).toBe(['FloFi automation “Weekly ETH” is due.', 'Prepare 50 USDC → WETH on Base Sepolia?',
+    expect(String(sent.params.text)).toBe(['FloFi automation “Weekly ETH” is due.', 'Wallet: EVM 0xa1a1…a1a1 · Network: Base Sepolia', 'Prepare 50 USDC → WETH on Base Sepolia?',
       'Nothing is authorized: open FloFi, run a fresh simulation, review the Strategy Manifest and sign with your own wallet.'].join('\n'));
     expect(d.api.linkOf(sent)).toBe(`http://127.0.0.1:3100/app/automations?occurrence=${occurrence.occurrenceId}`);
     expect((await d.service.overview(OWNER_A)).pending[0]!.notifications).toEqual([{ channel: 'TELEGRAM', status: 'QUEUED', code: null }]);
@@ -121,9 +124,11 @@ describe('BUILD-AUTOMATION-001 Telegram notifications through Channel Core', () 
   });
 
   it('refuses an expired or unknown code without linking anything, and never on WhatsApp', async () => {
-    const d = deployment(), { command } = await d.service.telegramLinkCode(OWNER_A);
+    const d = deployment(), { code, command } = await d.service.telegramLinkCode(OWNER_A);
     await t.db.query(`UPDATE automation_link_codes SET expires_at = now() - interval '1 second', created_at = now() - interval '11 minutes'`);
     await d.say(command);
+    expect(d.api.texts().at(-1)).toMatch(/^That code is not valid/);
+    await d.say(`/start auto_${code}`);
     expect(d.api.texts().at(-1)).toMatch(/^That code is not valid/);
     await d.say('automations ABCD-EFGH-JKMN');
     expect(d.api.texts().at(-1)).toMatch(/^That code is not valid/);

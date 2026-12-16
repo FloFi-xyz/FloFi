@@ -95,8 +95,11 @@ export function createAccountService(input: { readonly store: AccountStore; read
   }
   /** Saves every embedded wallet of the Privy user that is not saved yet (recovers a creation or import whose save never finished). */
   async function syncEmbedded(session: AccountSessionToken, user: PrivyUser): Promise<PrivyWalletSync> {
+    const linked = await store.wallets(session.accountId);
+    const missing = user.wallets.filter(wallet => !linked.some(entry => entry.ecosystem === wallet.ecosystem && entry.address === wallet.address));
+    if (!missing.length) return { wallets: linked, heldElsewhere: 0, method: session.method };
     let heldElsewhere = 0;
-    for (const wallet of user.wallets) {
+    for (const wallet of missing) {
       try { await saveEmbedded(session, wallet, null); }
       catch (error) { if (error instanceof Error && error.message === 'ACCOUNT_WALLET_LINKED_ELSEWHERE') heldElsewhere++; else throw error; }
     }

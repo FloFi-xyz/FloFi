@@ -635,7 +635,7 @@
   },
   {
    "user": [
-    "Buy 10 USDC of ETH every day at 9:00 on Base Sepolia."
+    "Buy 10 USDC of WETH every day at 9:00 on Base Sepolia."
    ],
    "answer": {
     "output": {
@@ -645,7 +645,7 @@
       "kind": "AUTOMATION",
       "draft": {
        "kind": "SCHEDULED_DCA",
-       "asset": "ETH",
+       "asset": "WETH",
        "side": "BUY",
        "network": "BASE_SEPOLIA",
        "amount": "10",
@@ -661,7 +661,7 @@
   },
   {
    "user": [
-    "Todo dia às 9:00 compre 10 USDC de ETH na Base Sepolia."
+    "Todo dia às 9:00 compre 10 USDC de WETH na Base Sepolia."
    ],
    "answer": {
     "output": {
@@ -671,7 +671,7 @@
       "kind": "AUTOMATION",
       "draft": {
        "kind": "SCHEDULED_DCA",
-       "asset": "ETH",
+       "asset": "WETH",
        "side": "BUY",
        "network": "BASE_SEPOLIA",
        "amount": "10",
@@ -687,7 +687,7 @@
   },
   {
    "user": [
-    "If ETH falls below $3000, prepare a buy of 50 USDC on Base Sepolia."
+    "If ETH falls below $3000, prepare a buy of 50 USDC of WETH on Base Sepolia."
    ],
    "answer": {
     "output": {
@@ -697,7 +697,7 @@
       "kind": "AUTOMATION",
       "draft": {
        "kind": "PRICE_TRIGGER",
-       "asset": "ETH",
+       "asset": "WETH",
        "side": "BUY",
        "network": "BASE_SEPOLIA",
        "amount": "50",
@@ -713,7 +713,7 @@
   },
   {
    "user": [
-    "If ETH rises above $5000, prepare a sell of 0.1 ETH on Base Sepolia."
+    "If ETH rises above $5000, prepare a sell of 0.1 WETH on Base Sepolia."
    ],
    "answer": {
     "output": {
@@ -723,11 +723,11 @@
       "kind": "AUTOMATION",
       "draft": {
        "kind": "PRICE_TRIGGER",
-       "asset": "ETH",
+       "asset": "WETH",
        "side": "SELL",
        "network": "BASE_SEPOLIA",
        "amount": "0.1",
-       "spendAsset": "ETH",
+       "spendAsset": "WETH",
        "time": null,
        "condition": "PRICE_ABOVE",
        "threshold": "5000",
@@ -843,7 +843,7 @@
   },
   {
    "user": [
-    "If ETH drops 5% from $3000, buy 50 USDC of ETH on Base Sepolia automatically, max 200 USDC/week."
+    "If ETH drops 5% from $3000, buy 50 USDC of WETH on Base Sepolia automatically, max 200 USDC/week."
    ],
    "answer": {
     "output": {
@@ -853,7 +853,7 @@
       "kind": "AUTOMATION",
       "draft": {
        "kind": "PRICE_TRIGGER",
-       "asset": "ETH",
+       "asset": "WETH",
        "side": "BUY",
        "network": "BASE_SEPOLIA",
        "amount": "50",

@@ -40,6 +40,22 @@ function harness(options: { readonly mainnet?: boolean; readonly tokens?: boolea
 }
 
 describe('CG-008 token price conditions through the existing lifecycle', () => {
+  it('serializes retries by Chat proposal per owner while retaining intentional identical alerts', async () => {
+    const { h } = harness();
+    const proposalId = 'chat-proposal-1';
+    const create = () => h.service().create(OWNER_A, tokenAlert(), proposalId);
+    const [first, concurrent] = await Promise.all([create(), create()]);
+    expect(first.ruleId).toBe(concurrent.ruleId);
+    expect((await create()).ruleId).toBe(first.ruleId);
+    expect(await outcomes(first.ruleId)).toEqual(['AUTOMATION_CREATED']);
+    expect((await h.service().overview(OWNER_A)).rules).toMatchObject([{ ruleId: first.ruleId, proposalId }]);
+    await expect(h.service().create(OWNER_A, tokenAlert({ name: 'Different' }), proposalId)).rejects.toThrow('IDEMPOTENCY_KEY_REUSED');
+    expect((await h.service().create(OWNER_A, tokenAlert(), 'chat-proposal-2')).ruleId).not.toBe(first.ruleId);
+    expect((await h.service().create(OWNER_B, tokenAlert(), proposalId)).ruleId).not.toBe(first.ruleId);
+    expect((await h.service().overview(OWNER_A)).rules).toHaveLength(2);
+    await h.service().setState(OWNER_A, first.ruleId, first.version, 'ARCHIVE');
+    expect(await create()).toMatchObject({ ruleId: first.ruleId, state: 'ARCHIVED' });
+  });
   it('notify-only: arms, one occurrence per crossing, nothing while still met, rearms, and a new crossing is a new occurrence', async () => {
     const { h, tokens } = harness();
     tokens.set(BONK, '0.000015', h.now());
@@ -134,5 +150,33 @@ describe('CG-008 token watches, capabilities and isolation', () => {
     await expect(h.service().setState(OWNER_B, rule.ruleId, rule.version, 'PAUSE')).rejects.toThrow('AUTOMATION_NOT_FOUND');
     const paused = await h.service().setState(OWNER_A, rule.ruleId, rule.version, 'PAUSE');
     expect(paused.state).toBe('PAUSED');
+  });
+});
+
+describe('multichain token rules', () => {
+  const base: MarketToken = { network: 'base', mint: '0x4200000000000000000000000000000000000006', decimals: 18, symbol: 'WETH' };
+  const other: MarketToken = { ...base, network: 'ethereum' };
+  it('retains the exact condition and distinct network observations across a price crossing', async () => {
+    const tokens = scriptedTokens(), h = automationHarness(t.db, { mainnetNetworks: ['base'], tokens: tokens.source });
+    const input = tokenAlert({ condition: { type: 'PRICE_ABOVE', asset: 'TOKEN', token: base, threshold: '2000', checkEveryMinutes: 15 },
+      action: { ...buyBonk, network: 'base', token: base }, limits: { ...NO_LIMITS, maxAmountPerExecution: '10' } });
+    await expect(h.service().create(SOLANA_OWNER, input)).rejects.toThrow('AUTOMATION_WALLET_NAMESPACE_MISMATCH');
+    const rule = await h.service().create(OWNER_A, input);
+    expect(rule).toMatchObject({ executionMode: 'CONFIRM_EACH_TIME', condition: { token: base }, action: { network: 'base', inputAsset: 'USDC', outputAsset: 'WETH' } });
+    tokens.set(base, '1900', h.now()); tokens.set(other, '2200', h.now()); await dispatch(h);
+    expect((await h.store.ruleById(rule.ruleId))?.triggerState).toMatchObject({ armed: true });
+    h.advance(15 * 60_000); tokens.set(base, '2100', h.now()); tokens.set(other, '1700', h.now()); await dispatch(h);
+    expect(await occurrences(rule.ruleId)).toMatchObject([{ state: 'PENDING_OWNER', observation: { token: base, priceUsd: '2100' } }]);
+    expect((await h.service().overview(OWNER_B)).pending).toEqual([]);
+  });
+  it('keeps scheduled watch baselines separate for the same address on two networks', async () => {
+    const { h, tokens } = harness();
+    const rule = await h.service().create(OWNER_A, { version: 1, kind: 'DAILY_WATCH', name: 'Two networks',
+      schedule: { frequency: 'DAILY', weekday: null, time: '09:00', timezone: 'UTC' }, watch: { assets: [], tokens: [base, other] }, expiresAt: null });
+    for (const day of ['09', '10']) {
+      h.set(`2026-10-${day}T09:00:30Z`);
+      tokens.set(base, '1', h.now()); tokens.set(other, '2', h.now()); await dispatch(h);
+    }
+    expect((await occurrences(rule.ruleId))[1]?.observation).toMatchObject({ assets: [{ token: base, previousPriceUsd: '1' }, { token: other, previousPriceUsd: '2' }] });
   });
 });

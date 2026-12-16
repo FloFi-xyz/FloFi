@@ -4,12 +4,19 @@ import { chatTransferMessage } from '../domain/transfer-message';
 import { setPendingChatMessage } from './transfer-message-draft';
 import { loadSavedRecipients } from './saved-recipients-store';
 import { displayAmountText } from '../domain/token-amount-display';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ConversationIdentity, RestoredThread } from './conversation-binding';
+export type { ConversationIdentity, RestoredThread } from './conversation-binding';
 import type { AutomationInput } from '../automations/definition';
 import { batchPaymentConfirmation, planBinding, type CopilotReply, type PlanBinding } from '../domain/copilot-conversation';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { parseLocalCommand, summarize, type Command } from '../domain/commands';
-import { editorReducer } from '../domain/editor';
+import { hashArtifactBytes, UNIVERSAL_NETWORKS, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { explainPurchase, purchaseBudget, type PurchaseEstimate } from '../domain/buy-bitcoin';
+import { universalBridgeFields, universalAssetReference, UNIVERSAL_BRIDGE_DEFAULT_SLIPPAGE } from '../domain/universal-bridge-authoring';
+import { parseTokenAmount, formatTokenAmount } from '../domain/jupiter-authoring';
+import { estimateMatchesNode, type BuildEstimateResult } from '../domain/build-estimate';
+import { editorReducer, initialEditor } from '../domain/editor';
 import { activeNetworkScope, introducedTestNetworks, testNetworkTemplate } from '../domain/network-scope';
 import { loadSolanaAuthoringAssetCatalog } from '../app/solana-asset-catalog-action';
 import { registerSolanaDisplayCatalog, clearSolanaDisplayCatalog } from '../domain/solana-asset-catalog';
@@ -46,8 +53,8 @@ import { translate } from '../i18n/locale';
 import type { ExecutionControls } from './execution-controls';
 import { conversationStorage, forgetConversations, historical, pruneConversations, readConversation, writeConversation } from '../domain/conversation-persistence';
 import { conversationCopy } from '../domain/conversation-copy';
-import { clarificationShape, perpsContextShape, type PerpsPositionReference, type SavedClarification, type SavedPerpsContext } from '../domain/conversation-history';
-import type { ChatContent, ChatMessage, Rendering } from '../domain/chat-message';
+import { randomBase32, clarificationShape, perpsContextShape, type PerpsPositionReference, type SavedClarification, type SavedPerpsContext } from '../domain/conversation-history';
+import { AUTOMATION_DISMISSED, openAutomationCard, type ChatContent, type ChatMessage, type Rendering } from '../domain/chat-message';
 import { languageRequest, replyLanguage, type ConversationLanguageState } from '../domain/conversation-language';
 import { assistantSimulation } from '../domain/assistant-facts';
 import { answerReadOnly, readOnlyQuestion } from '../domain/assistant-answers';
@@ -200,14 +207,6 @@ function requotedOf(state: unknown): { readonly code: string; readonly runId?: s
   return value && typeof value === 'object' && typeof (value as { code?: unknown }).code === 'string' ? value as { readonly code: string; readonly runId?: string } : null;
 }
 
-/**
- * BUILD-FLOFI-CONVERSATION-HISTORY-001 (FloFi V2): the conversation this thread is, by its own identity instead of the workflow's. Absent (every
- * other surface), a thread is the workflow's, exactly as before. `restore` hands over, once, a conversation read back from the account's
- * history: its messages (read-only history) and at most one open authoring question.
- */
-export type ConversationIdentity = { readonly id: string; readonly restore?: ((id: string, accountScope: string | null) => RestoredThread | null) | undefined };
-export type RestoredThread = { readonly messages: readonly ChatMessage[]; readonly clarification: SavedClarification | null; readonly perps?: SavedPerpsContext };
-
 export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLanguage, persist = false, accountScope = null, conversation = null, selectedWallet }: {
   owner: WorkflowOwner | null; epoch: number; bridge: ConversationBridge; direct: boolean; interfaceLanguage: ConversationLanguage;
   /** HOTFIX-P1-CHAT-RECOVERY: the product Editor (/app) keeps the signed-in account's conversation per workflow in this tab. */
@@ -251,12 +250,14 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   if (accountScope !== null) knownScope.current = accountScope;
   const scope = knownScope.current;
   const [input, setInput] = useState('');
-  const [automation, setAutomation] = useState<AutomationInput | null>(null);
+  const [automationCard, setAutomation] = useState<ChatMessage['automationCard'] | null>(null);
+  const automation: AutomationInput | null = automationCard?.input ?? null;
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: an automation-management request the chat shows as the owner's own automations (read, then confirm). */
   const [manage, setManage] = useState<NonNullable<CopilotReply['manage']> | null>(null);
   // UX-001: an exact Send waiting for its destination ("Which wallet should I send it to?").
   const [destination, setDestination] = useState<{ request: string; network: string } | null>(null);
   // BTC-NATIVE-001: a Buy Bitcoin request waiting for exactly one field (asset, source network, amount or Bitcoin address).
+  const pendingBudget = useRef<ReturnType<typeof purchaseBudget>>(null);
   const buyBitcoin = useRef<{ open: BuyBitcoinOpen; awaiting: AwaitingAmount | null } | null>(null);
   // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: the open Jupiter Perps question (a missing field of an open, or which position to close).
   const perpsQuestion = useRef<PerpsQuestion | null>(null);
@@ -348,11 +349,41 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const run = perpsRunThread.current;
     if (run && run.key === threadKey.current) perpsRunThread.current = { ...run, superseded: true };
   };
+  /**
+   * BUILD-FLOFI-UX-AUTOMATION-001: the first message number written in this page for the thread shown (older ones are read-only history), the last
+   * message appended to it (known at once, before the render that shows it), and a plan change seen while the person's own message was the last
+   * one: FloFi's next message of that turn carries the mark (`markPlan`).
+   */
+  const liveFrom = useRef(1), planDeferred = useRef<string | null>(null);
+  const tail = useRef<{ readonly key: string | null; readonly id: number; readonly role: ChatMessage['role']; readonly plan: boolean } | null>(null);
   const append = (scope: number, ...list: Omit<ChatMessage, 'id'>[]) => {
     if (scope !== session.current) return;
     const key = threadKey.current, added = list.map(message => ({ ...message, id: ids.current++ }) as ChatMessage);
+    // A plan change still waiting for FloFi's next message of its turn: that message is written with the mark; the person's next message ends the turn.
+    const pending = planDeferred.current !== null && planDeferred.current === key;
+    const marked = pending ? added.findIndex(message => message.role !== 'you') : -1, ended = pending ? added.findIndex(message => message.role === 'you') : -1;
+    if (pending && (marked >= 0 || ended >= 0)) planDeferred.current = null;
+    if (marked >= 0 && (ended < 0 || marked < ended)) added[marked] = { ...added[marked]!, plan: true };
+    const final = added.at(-1);
+    if (final) tail.current = { key, id: final.id, role: final.role, plan: final.plan === true };
     setThread(old => old.key === key ? { key, messages: [...old.messages, ...added] } : old);
   };
+  /**
+   * BUILD-FLOFI-UX-AUTOMATION-001: the plan changed (its content, its stage or its lifecycle). The turn written in this page that holds the change
+   * is marked, so the plan card stays with it (`components/copilot-panel.tsx`): its latest message now (the person's own, when FloFi has not
+   * answered yet) and FloFi's next message of that turn. A change seen while the last message is restored history (a reload, a reopened
+   * conversation hydrating its plan) marks nothing. Presentation only: no workflow, Review, wallet or execution state changes.
+   */
+  const markPlan = useCallback(() => {
+    const key = threadKey.current, last = tail.current;
+    if (key === null || !last || last.key !== key || last.id < liveFrom.current) return;
+    // FloFi's next message of this turn is written with the mark too: a message already kept in the account's history (appended once, never
+    // rewritten) then still carries the card's place, which is the same (the card goes before the person's next message either way).
+    planDeferred.current = key;
+    if (last.plan) return;
+    tail.current = { ...last, plan: true };
+    setThread(old => old.key === key ? { key, messages: old.messages.map(message => message.id === last.id ? { ...message, plan: true } : message) } : old);
+  }, []);
   /**
    * A deterministic FloFi message, rendered from its copy key and values in both languages (`build` is called once per language with that
    * language's copy), shown in `language` now and in whichever language the interface has later. `fixed` holds what is the same in both
@@ -392,14 +423,20 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const last = next.at(-1), reopens = Boolean(saved && history?.length && last && last.role !== 'you'
       && last.role === saved.message.role && last.text === saved.message.text && answered === saved.after);
     ids.current = Math.max(0, ...next.map(message => message.id)) + 1;
+    liveFrom.current = ids.current; planDeferred.current = null;
+    const shownLast = next.at(-1);
+    tail.current = shownLast ? { key, id: shownLast.id, role: shownLast.role, plan: shownLast.plan === true } : null;
     threadKey.current = key;
     setThread({ key, messages: next });
-    setQuestion(null); setAutomation(null); setManage(null); setDestination(null); buyBitcoin.current = null; perpsQuestion.current = null;
+    setQuestion(null); setAutomation(openAutomationCard(next)); setManage(null); setDestination(null); buyBitcoin.current = null; perpsQuestion.current = null;
     perpsQuestionBinding.current = null;
     restoredPerpsQuestion.current = null;
     savedPerps.current = restoredThread?.perps?.after === answered ? perpsContextShape(restoredThread?.perps) : null;
-    if (clearInput) setInput('');
-    copilot.clear(); pendingCommit.current = null; lastCommit.current = null; reviewLock.current = null; watch.current = null; restored.current = null;
+    if (clearInput || conversation && thread.key !== key) setInput('');
+    pendingBudget.current = null; lock.current = false; setSending(false); setPendingChatMessage(null);
+    copilot.clear();
+    if (history?.length) copilot.recall?.(next);
+    pendingCommit.current = null; lastCommit.current = null; reviewLock.current = null; watch.current = null; restored.current = null;
     resume.current = null; handover.current = null; lastReview.current = null; requote.current = null; declined.current = new Set(); finished.current = null;
     spoken.current = null;
     // Only an authoring question comes back (a missing amount, token, network or destination): never a confirmation, a Review, a run or a continuation.
@@ -416,7 +453,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       if (destinationReopened || buyReopened) restoredSlots.current = saved.bound ?? null;
       if (copilotReopened || destinationReopened || buyReopened) {
         slotQuestion.current = last!.id;
-        setThread(current => current.key === key ? { key, messages: [...current.messages.slice(0, -1), { ...saved.message, id: current.messages.at(-1)!.id }] } : current);
+        setThread(current => current.key === key ? { key, messages: [...current.messages.slice(0, -1), { ...saved.message, id: current.messages.at(-1)!.id,
+          ...current.messages.at(-1)!.plan ? { plan: true as const } : {} }] } : current);
       }
     }
   }
@@ -434,6 +472,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const shown = latest.current.state.workflow;
     if (!direct || !conversation || workflowId === shown.workflowId || !actionable(shown)) return;
     session.current += 1;
+    pendingBudget.current = null; lock.current = false; setSending(false); setPendingChatMessage(null);
     if (!restoredSlots.current) { slotQuestion.current = null; setDestination(null); buyBitcoin.current = null; perpsQuestion.current = null; }
     supersedePerpsFocus(); restoredPerpsQuestion.current = null; perpsQuestionBinding.current = null;
     // Re-review F6: the automation proposal and management cards stay, as the approved V2 shows them (the management card is not the plan's).
@@ -503,7 +542,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const carried = direct && !conversation && !fresh && previous !== null && thread.key === previous && !history?.length
       && (beforeWorkflow === subject && before === '-' && after !== '-'
         || before === after && beforeWorkflow !== workflowId && shown.current?.key === previous && shown.current.untouched);
-    if (carried) { threadKey.current = conversationKey; setThread(old => old.key === previous ? { key: conversationKey, messages: old.messages } : old); return; }
+    if (carried) { if (planDeferred.current === previous) planDeferred.current = conversationKey; if (tail.current?.key === previous) tail.current = { ...tail.current, key: conversationKey };
+      threadKey.current = conversationKey; setThread(old => old.key === previous ? { key: conversationKey, messages: old.messages } : old); return; }
     // What the previous conversation said last (even in the same update as this switch, e.g. its own "Create new workflow") stays with it.
     if (previous !== null && thread.key === previous && previous !== conversationKey) remember(previous, thread.messages);
     open(conversationKey, history, fresh, restoredThread);
@@ -521,7 +561,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     perpsQuestion.current = open;
     perpsQuestionBinding.current = bound;
     slotQuestion.current = saved.message.id;
-    setThread(previous => previous.key === conversationKey ? { key: conversationKey, messages: [...previous.messages.slice(0, -1), saved.message] } : previous);
+    setThread(previous => previous.key === conversationKey ? { key: conversationKey, messages: [...previous.messages.slice(0, -1),
+      { ...saved.message, ...previous.messages.at(-1)?.plan ? { plan: true as const } : {} }] } : previous);
   }, [conversationKey, thread, selectedWallet, bridge.perps?.owner, state.workflow]);
   useEffect(() => {
     const bound = perpsQuestionBinding.current;
@@ -1369,7 +1410,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (message) setPendingChatMessage(message);
     try { await handle(scope, request || text); } finally {
       if (scope === session.current && savedPerps.current) savedPerps.current = { ...savedPerps.current, after: text };
-      lock.current = false; setSending(false);
+      if (scope === session.current) { lock.current = false; setSending(false); }
     }
   }
   async function handle(scope: number, text: string) {
@@ -1504,7 +1545,22 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const perps = await perpsTurn(scope, text, language, now);
     if (perps === true) return;
     if (typeof perps === 'string') text = perps;
+    if (scope !== session.current) return;
+    const requested = pendingBudget.current;
+    pendingBudget.current = null;
+    const sourceAnswer = requested && Object.values(UNIVERSAL_NETWORKS).find(n => n.source &&
+      (n.name.toLowerCase() === text.toLowerCase() || n.key === text.toLowerCase() || n.key === 'arbitrum-one' && /^arbitrum$/i.test(text)));
+    const purchase = requested && sourceAnswer && sourceAnswer.key !== 'bitcoin' ? { ...requested, source: sourceAnswer.key } : !exactCommand && purchaseBudget(text, selectedWallet === 'solana' ? 'solana' : bridge.walletNetwork ?? (wallet.chainId ? 'eip155:' + Number(wallet.chainId) : null));
+    if (purchase) {
+      buyBitcoin.current = null; setDestination(null); copilot.reset();
+      if (!purchase.source && !purchase.ambiguous) pendingBudget.current = purchase;
+      const quote = await comparePurchase(purchase).catch(() => null);
+      if (scope !== session.current) return;
+      say(scope, language, shown => explainPurchase(purchase, quote, shown), 'ai');
+      return;
+    }
     if (await buyBitcoinTurn(scope, text, language, now, exactCommand)) return;
+    if (scope !== session.current) return;
     // UX-001: a one-word answer completes the pending exact Send with that destination; anything else starts a new request.
     let request = text;
     if (destination && slotsHold && /^\S+$/.test(text)) {
@@ -1536,6 +1592,12 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (chat review L1): a Batch Payment's confirmation lists every recipient and amount and its
       // all-or-nothing rule before Review.
       // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: an exact Kamino Lend / Jupiter Lend proposal carries the same real-funds notice as the Copilot's.
+      if (direct && command.type === 'ADD_UNIVERSAL_BRIDGE' && command.input.routing === 'BEST' && copilot.routeExact) {
+        const routed = await copilot.routeExact(command, language);
+        if (!routed?.command || scope !== session.current || now.state.workflow !== latest.current.state.workflow) return;
+        commit(scope, routed.command, { exact: true, role: 'flofi', language, notes: routed.notes });
+        return;
+      }
       if (direct) { commit(scope, command, { exact: true, role: 'flofi', language, notes: solanaLendingExactNotes(command, language), ...batchOf(command, 0) }); return; }
       propose(command);
       // A catalog message with its values (never an English sentence with the request spliced in).
@@ -1553,7 +1615,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         && matchSavedRecipients(request, copilot.savedRecipients?.() ?? []).kind !== 'NONE';
       // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend sentence the grammar read and refused says why (EN/PT); "name the market" is
       // left to the Copilot, which asks with each market's button.
-      if (cause instanceof Error && !savedNames && (['SWAP_NATIVE_ASSET_UNSUPPORTED', 'WRAP_NETWORK_REQUIRED', 'SWAP_AMOUNT_REQUIRED'].includes(cause.message) || /^BATCH_PAYMENT_[A-Z_]+$/.test(cause.message)
+      if (cause instanceof Error && !savedNames && (['SWAP_NATIVE_ASSET_UNSUPPORTED', 'WRAP_NETWORK_REQUIRED'].includes(cause.message)
+        || cause.message === 'SWAP_AMOUNT_REQUIRED' && !copilot.mayInterpret || /^BATCH_PAYMENT_[A-Z_]+$/.test(cause.message)
         || /^SOLANA_LENDING_[A-Z_]+$/.test(cause.message) && cause.message !== 'SOLANA_LENDING_MARKET_REQUIRED')) {
         const code = cause.message;
         dismissProposal(); say(scope, language, language => copilotRejection(code, language).message, 'system'); return;
@@ -1563,7 +1626,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         const reply = await copilot.respond(text, language);
         // The conversation (or the wallet's Copilot state) this message was written in ended while it was interpreted: nothing is said or done.
         if (scope !== session.current || reply?.code === 'COPILOT_CONVERSATION_ENDED') return;
-        if (reply?.automation) setAutomation(reply.automation);
+        const proposal = reply?.automation ? { proposalId: randomBase32(), input: reply.automation } : null;
+        if (proposal) setAutomation(proposal);
         if (reply?.manage) setManage(reply.manage);
         if (!reply) { system(scope, language, guidance); return; }
         if (direct && reply.command) {
@@ -1583,7 +1647,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         // phrases it already recognizes. Executing is never one of these steps: it still takes the user's explicit answers after a current Review.
         // Only where the typed phrases reach the journey too: the direct surface, with no question of FloFi's still open.
         if (reply.journey) {
-          if (reply.text.trim()) append(scope, { role: 'ai', text: reply.text, notes: reply.notes, options: reply.options });
+          if (reply.text.trim()) append(scope, { role: 'ai', text: reply.text, notes: reply.notes, options: reply.options, ...reply.agent || reply.markdown ? { rich: true } : {} });
           if (direct && !copilot.drafting()) journey(scope, reply.journey, language);
           else if (!reply.text.trim()) say(scope, language, (_, c) => c.journeyNotHere);
           return;
@@ -1591,6 +1655,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         // UX-02: FloFi's structured question for an amount is marked on its message (the panel may offer balance shortcuts under it).
         const awaiting = reply.kind === 'CLARIFICATION' ? copilot.awaitingAmount?.()?.request ?? null : null, before = ids.current;
         append(scope, { role: 'ai', text: reply.text, notes: reply.notes, options: reply.options, ...reply.link ? { link: reply.link } : {}, ...reply.verbatimOptions ? { verbatim: true } : {},
+          ...reply.agent || reply.markdown ? { rich: true } : {},
+          ...proposal ? { automationCard: proposal } : {},
+          ...reply.markdown || reply.agent ? { marketMemory: copilot.marketMemory?.() ?? null } : {},
           ...awaiting ? { awaitingAmount: awaiting } : {} });
         if (reply.kind === 'CLARIFICATION') markAsked(before);
         if (reply.offer) append(scope, { role: 'ai', text: reply.offer.text, options: reply.offer.options });
@@ -1766,6 +1833,47 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     return true;
   }
   /** BTC-NATIVE-001: one Buy Bitcoin turn (domain/buy-bitcoin.ts); false when the message is neither a Buy Bitcoin request nor an answer to its question. */
+  // Read-only comparison. Never propose or commit this hypothetical exact-input workflow.
+  async function comparePurchase(p: NonNullable<ReturnType<typeof purchaseBudget>>): Promise<PurchaseEstimate | null> {
+    if (!p.source || p.ambiguous) return null;
+    const source = UNIVERSAL_NETWORKS[p.source];
+    await ensureNetworkCatalog(false, source.chain);
+    if (p.output === 'BTC') {
+      parseTokenAmount(p.desired, 8);
+      const fields = universalBridgeFields({ source: p.source, destination: 'bitcoin', inputAsset: universalAssetReference(p.source, p.input),
+        outputAsset: 'BTC', amount: p.budget, recipient: '', routing: 'RELAY', slippage: UNIVERSAL_BRIDGE_DEFAULT_SLIPPAGE });
+      const owner = p.source === 'solana' ? copilot.solanaOwner?.() : wallet.account;
+      const { universalDiscover } = await import('../app/universal-router-action');
+      const result = await universalDiscover({ source: p.source, destination: 'bitcoin', inputToken: { ...fields.inputAsset, symbol: p.input },
+        outputToken: { kind: 'NATIVE' }, providers: ['relay'], amount: fields.amount, slippageBps: fields.slippageBps, ...owner ? { owner } : {} });
+      if (!result.ok || result.value.amount !== fields.amount || result.value.sourceChain !== source.chain ||
+          result.value.inputToken.kind !== fields.inputAsset.kind || result.value.inputToken.address !== (fields.inputAsset.kind === 'NATIVE' ? null : fields.inputAsset.address) ||
+          result.value.inputToken.decimals !== fields.inputAsset.decimals || result.value.destinationChain !== UNIVERSAL_NETWORKS.bitcoin.chain ||
+          result.value.outputToken.kind !== 'NATIVE' || result.value.outputToken.decimals !== 8 || result.value.outputToken.address !== null) return null;
+      const row = result.value.candidates.find(c => c.provider === 'relay' && c.status === 'EXECUTABLE' && c.executableBy === 'UNIVERSAL_ROUTER');
+      if (!row?.expectedOutput || !row.minimumOutput || BigInt(row.expectedOutput) <= 0n || BigInt(row.minimumOutput) <= 0n ||
+          BigInt(row.minimumOutput) > BigInt(row.expectedOutput) || !row.expiresAt || !(Date.parse(row.expiresAt) > Date.now())) return null;
+      return { inputDecimals: fields.inputAsset.decimals, outputDecimals: 8, publicQuote: result.value.quoteSubjects !== 'OWNER', provider: 'Relay', expiresAt: row.expiresAt,
+        expected: formatTokenAmount(row.expectedOutput, 8), minimum: formatTokenAmount(row.minimumOutput, 8), fees: row.fees };
+    }
+    const empty = initialEditor(), context = latest.current.context;
+    const command = parseLocalCommand(`swap ${p.budget} ${p.input} to ${p.output} on ${source.name} slippage ${UNIVERSAL_BRIDGE_DEFAULT_SLIPPAGE} bps`, empty.workflow, context, wallet.account);
+    const draft = editorReducer(empty, command, context);
+    const workflow = draft.workflow as SemanticWorkflow, node = workflow.nodes[0];
+    if (draft.error || !node || workflow.nodes.length !== 1 || node.chainId !== source.chain || node.actionType !== 'asset.swap.exact-input') return null;
+    const input = node.inputs.find(i => i.name === 'amount-in'), output = node.inputs.find(i => i.name === 'asset-out');
+    if (input?.kind !== 'QUANTITY' || output?.kind !== 'ASSET' || input.value.amount !== parseTokenAmount(p.budget, input.value.asset.decimals)) return null;
+    parseTokenAmount(p.desired, output.value.decimals);
+    const response = await fetch('/api/build-estimate', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ workflow, nodeId: node.nodeId }), signal: AbortSignal.timeout(15000) });
+    const result = await response.json() as BuildEstimateResult;
+    if (!response.ok || !result.ok) return null;
+    const q = result.estimate;
+    if (q.nodeId !== node.nodeId || q.chain !== source.chain || q.symbol.toUpperCase() !== p.output || !(Date.parse(q.expiresAt) > Date.now()) ||
+        q.workflowHash !== hashArtifactBytes('semantic-workflow', new TextEncoder().encode(JSON.stringify(workflow))) || !estimateMatchesNode(q, workflow, node.nodeId)) return null;
+    return { ...q, fees: [], inputDecimals: input.value.asset.decimals, outputDecimals: output.value.decimals };
+  }
+
   async function buyBitcoinTurn(scope: number, text: string, language: ConversationLanguage, now: typeof latest.current, exactCommand: boolean): Promise<boolean> {
     // BTC-NATIVE-001 (Bitcoin Address Book): the signed-in account's saved Bitcoin addresses are offered at the address question (picked by their
     // option or name; never assumed). Chat channels pass none (no verified account link there).
@@ -1819,14 +1927,46 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     return { request: open.awaiting, evm: wallet.account, solana: copilot.solanaOwner?.() ?? null, workflow: latest.current.state.workflow };
   };
   const phase = direct ? conversationPhase(bridge, question?.open ?? null, Boolean(destination) || Boolean(buyBitcoin.current) || Boolean(perpsQuestion.current) || copilot.drafting() || question?.open.kind === 'RESOLVE_EDIT' || question?.open.kind === 'RESOLVE_PROPOSAL') : null;
+  /**
+   * BUILD-FLOFI-UX-AUTOMATION-001: a change of the plan's content (workflow, revision), or a step forward in its lifecycle (simulated and reviewed,
+   * executing, finished), marks the turn that holds it (`markPlan`), wherever it came from (the chat's first request on the start screen included).
+   * A question FloFi closes because the person asked about something else, or a Review that lapses, is no step forward and marks nothing; nor
+   * does the first observation.
+   */
+  // The lifecycle without FloFi's own open questions and drafts: one closing because the person asked about something else is no step.
+  const stage = planStage(direct ? conversationPhase(bridge, question?.open ?? null, false) : null), planKey = `${workflowId}:${state.workflow.revision}`, seenPlan = useRef<{ readonly key: string; readonly stage: string } | null>(null);
+  useEffect(() => {
+    const before = seenPlan.current;
+    seenPlan.current = { key: planKey, stage };
+    if (before && (before.key !== planKey || before.stage !== stage && stage !== 'AUTHOR')) markPlan();
+  }, [planKey, stage, markPlan]);
   // BUILD0-UX-001: `submit` is the same `send`, awaitable, for Build 0 (the request and FloFi's answer stay in this conversation).
-  return { messages, input, setInput, send: (text: string) => void send(text), submit: send, busy: copilot.busy || sending, copilot, automation, dismissAutomation: () => setAutomation(null),
+  return { messages, input, setInput, send: (text: string) => void send(text), submit: send, busy: copilot.busy || sending, copilot, automation, automationCard,
+    dismissAutomation: () => {
+      setAutomation(null);
+      if (automationCard) append(session.current, { role: 'system', text: AUTOMATION_DISMISSED });
+    },
+    createdAutomation: (ruleId: string) => {
+      if (!automationCard || automationCard.ruleId || threadKey.current !== conversationKey) return;
+      const receipt = { ...automationCard, ruleId };
+      setAutomation(receipt);
+      copilot.automationCreated?.();
+      append(session.current, { role: 'ai', text: interfaceLanguage === 'PT' ? 'Automação criada.' : 'Automation created.', automationCard: receipt });
+    },
     manage, dismissManage: () => setManage(null), buyBitcoinAwaiting,
     phase, question: question?.open.kind ?? null, direct,
     // BUILD-FLOFI-CONVERSATION-HISTORY-001: which thread these messages are (its identity: the conversation's, or the workflow's), and its open
     // authoring question as it may be kept; `endFollowUps` (review CHAT-1) for a plan switch inside a conversation with its own identity.
     threadId: thread.key !== conversationKey ? null : conversationKey.slice(conversationKey.indexOf('|') + 1), clarification: clarificationNow,
     perpsContext: thread.key === conversationKey && savedPerps.current?.workflowId === workflowId && savedPerps.current.revision === perpsRevision(state.workflow)
-      ? savedPerps.current : null, endFollowUps };
+      ? savedPerps.current : null, endFollowUps, markPlan };
 }
 export type FlofiConversation = ReturnType<typeof useFlofiConversation>;
+/** BUILD-FLOFI-UX-AUTOMATION-001: the part of the plan's lifecycle a conversation phase is in (authoring, review, execution, a final result). */
+function planStage(phase: string | null): 'AUTHOR' | 'REVIEW' | 'EXECUTE' | 'FINAL' {
+  if (phase === 'SIMULATING' || phase === 'REVIEW_AVAILABLE' || phase === 'AWAITING_WORKFLOW_CONFIRMATION' || phase === 'AWAITING_EXECUTION_CONFIRMATION'
+    || phase === 'WORKFLOW_CONFIRMED') return 'REVIEW';
+  if (phase === 'AWAITING_WALLET' || phase === 'EXECUTING' || phase === 'RECONCILING' || phase === 'UNCERTAIN') return 'EXECUTE';
+  if (phase === 'COMPLETED' || phase === 'REFUNDED' || phase === 'PARTIAL' || phase === 'FAILED') return 'FINAL';
+  return 'AUTHOR';
+}

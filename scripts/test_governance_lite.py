@@ -8,14 +8,14 @@ import sys
 import tempfile
 import unittest
 
-from governance_lite import (CIRCLECI, CONTRACTS, DEPENDENCY_POLICY, GOVERNANCE, SBOM_SCRIPT, SECRET_SCAN_FILES, control_errors,
+from governance_lite import (STAGING_SYNC, CIRCLECI, CONTRACTS, DEPENDENCY_POLICY, GOVERNANCE, SBOM_SCRIPT, SECRET_SCAN_FILES, control_errors,
                              release_age_errors, secret_errors, secret_scan_control_errors, validate)
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def safety_files():
-    paths = [GOVERNANCE, CONTRACTS, "scripts/guarded-release-browser.mjs", "scripts/governance_lite.py", "scripts/test_governance_lite.py",
+    paths = [STAGING_SYNC, GOVERNANCE, CONTRACTS, "scripts/guarded-release-browser.mjs", "scripts/governance_lite.py", "scripts/test_governance_lite.py",
              "scripts/bootstrap-ci.py", "CLAUDE.md", "docs/SCOPE_GUARD.md", "package.json",
              "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc", DEPENDENCY_POLICY, SBOM_SCRIPT,
              "scripts/dependency_security.py", "scripts/sbom_verify.py", "scripts/function_traces.py",
@@ -201,6 +201,13 @@ class GovernanceLite(unittest.TestCase):
                        "cow-recovery.spec.ts", "simulate-review-acceptance.spec.ts",
                        "execute-product-workspace.spec.ts", "if (result.status !== 0) process.exit"):
             self.assertIn(marker, browser)
+
+    def test_staging_write_permission_is_bound_to_exact_file_and_path(self):
+        workflow = self.files[STAGING_SYNC]
+        self.assertIn("contents: write", workflow)
+        self.assertIn("base=staging", workflow)
+        self.assertTrue(control_errors(self.files | {STAGING_SYNC: workflow.replace("base=staging", "base=main")}))
+        self.assertTrue(control_errors(self.files | {".github/workflows/copy.yml": workflow}))
 
     def test_privileged_workflows_fail(self):
         for before, after in (("contents: read", "contents: write"),

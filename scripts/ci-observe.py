@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -140,6 +141,10 @@ def browser_lines():
     return lines
 
 
+def valid_duration(value):
+    return type(value) in (float, int) and math.isfinite(value) and value >= 0
+
+
 def verify(base):
     """Fail closed unless every required stage and every planned browser profile passed (each profile exactly once), all
     recorded for the revision being certified."""
@@ -149,8 +154,13 @@ def verify(base):
         errors.append('the certified revision is unknown')
     stages = [json.loads(path.read_text()) for path in sorted(base.glob('*.json'))]
     for row in stages:
-        if row.get('outcome') != 'success' or 'duration' not in row:
-            errors.append(f"stage {row.get('name')!r} in job {row.get('job')!r} did not succeed: {row.get('outcome')}")
+        label = f"stage {row.get('name')!r} in job {row.get('job')!r}"
+        if row.get('outcome') != 'success':
+            errors.append(f"{label} did not succeed: {row.get('outcome')}")
+        if not valid_duration(row.get('duration')):
+            errors.append(f"{label} missing or invalid duration")
+        if type(row.get('exit_code')) is not int or row['exit_code'] != 0:
+            errors.append(f"{label} missing or unsuccessful exit code")
         if row.get('revision') != current:
             errors.append(f"stage {row.get('name')!r} in job {row.get('job')!r} belongs to revision {row.get('revision')!r}, not {current}")
     passed = {row['name'] for row in stages if row.get('outcome') == 'success' and row.get('revision') == current}
@@ -169,8 +179,15 @@ def verify(base):
             errors.append(f"browser run {report.get('label')} belongs to revision {report.get('revision')!r}, not {current}")
             continue
         for row in report['profiles']:
+            label = f"browser profile {row['name']} ({report['label']})"
             if row['status'] != 'PASS':
-                errors.append(f"browser profile {row['name']} ({report['label']}): {row['status']}")
+                errors.append(f"{label}: {row['status']}")
+            if not valid_duration(row.get('seconds')):
+                errors.append(f"{label}: missing or invalid seconds")
+            if type(row.get('exitCode')) is not int or row['exitCode'] != 0:
+                errors.append(f"{label}: missing or unsuccessful exit code")
+            if row.get('specs') != plan['profiles'].get(row['name'], {}).get('specs'):
+                errors.append(f"{label}: specs differ from the current plan")
             seen[report['phase']].append(row['name'])
     for phase, names in expected.items():
         missing = [name for name in names if name not in seen[phase]]

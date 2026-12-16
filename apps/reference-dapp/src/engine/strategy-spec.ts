@@ -63,6 +63,9 @@ const SolanaTokenReference = Type.String({ pattern: '^[1-9A-HJ-NP-Za-km-z]{32,44
   description: 'Network "solana" only: an exact SPL token mint with its decimals (`mint@decimals`), as FloFi\'s market data returns it (`strategyAsset`). ' +
     'Never resolved by symbol; Simulate verifies the mint, its token program and its decimals on chain.' });
 
+const CatalogTokenReference = Type.String({ pattern: '^0x[0-9a-fA-F]{40}@(0|[1-9][0-9]?)$', maxLength: 45,
+  description: 'Exact contract@decimals of an ERC-20 in the selected mainnet swap catalog. The catalog must confirm the entire reference.' });
+
 const bridgeAsset = (description: string) => Type.Union([CatalogSymbol, Type.String({
   pattern: '^(?:0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})@[0-9]{1,2}$', maxLength: 48,
   description: 'Explicit bridge token contract or mint with decimals, verified on chain at Simulate; never an execution target.' })], { description });
@@ -93,8 +96,8 @@ const Swap = Type.Object({
   version: Type.Optional(Version), action: Type.Literal('swap'),
   network: enumOf(['base', 'base-sepolia', 'ethereum-sepolia', 'solana', 'solana-devnet', 'robinhood', 'arbitrum-one', 'ethereum'] as const,
     'Swap network. Assets, protocols and runtime support are validated against the shared registries; mainnet uses real funds.'),
-  inputAsset: Type.Union([enumOf(ASSET_SYMBOLS, 'Asset spent.'), CatalogSymbol, SolanaTokenReference]),
-  outputAsset: Type.Union([enumOf(ASSET_SYMBOLS, 'Asset received.'), CatalogSymbol, SolanaTokenReference]),
+  inputAsset: Type.Union([enumOf(ASSET_SYMBOLS, 'Asset spent.'), CatalogSymbol, SolanaTokenReference, CatalogTokenReference]),
+  outputAsset: Type.Union([enumOf(ASSET_SYMBOLS, 'Asset received.'), CatalogSymbol, SolanaTokenReference, CatalogTokenReference]),
   amount: Decimal('Exact input amount as a decimal string.'), slippageBps: Type.Optional(Slippage),
 }, strict);
 const Lending = (action: 'supply' | 'borrow' | 'repay', who: string) => Type.Object({
@@ -294,8 +297,8 @@ const PublicSwap = Type.Object({
   version: Type.Optional(Version), action: Type.Literal('swap'),
   network: enumOf(['base', 'solana', 'robinhood', 'arbitrum-one', 'ethereum'] as const,
     'Swap network (real funds). Assets, protocols and runtime support are validated against the shared registries.'),
-  inputAsset: Type.Union([enumOf(PUBLIC_ASSET_SYMBOLS, 'Asset spent.'), CatalogSymbol, SolanaTokenReference]),
-  outputAsset: Type.Union([enumOf(PUBLIC_ASSET_SYMBOLS, 'Asset received.'), CatalogSymbol, SolanaTokenReference]),
+  inputAsset: Type.Union([enumOf(PUBLIC_ASSET_SYMBOLS, 'Asset spent.'), CatalogSymbol, SolanaTokenReference, CatalogTokenReference]),
+  outputAsset: Type.Union([enumOf(PUBLIC_ASSET_SYMBOLS, 'Asset received.'), CatalogSymbol, SolanaTokenReference, CatalogTokenReference]),
   amount: Decimal('Exact input amount as a decimal string.'), slippageBps: Type.Optional(Slippage),
 }, strict);
 const PublicLending = (action: 'supply' | 'borrow' | 'repay', who: string) => Type.Object({

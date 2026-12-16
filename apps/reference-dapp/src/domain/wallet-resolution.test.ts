@@ -16,6 +16,8 @@ import { destinationWalletMessage, simulationError } from './simulation-presenta
 import { simulationUnavailableReason } from './simulation-unavailable';
 import { translate } from '../i18n/locale';
 import { UNIVERSAL_NOT_EXECUTABLE } from '../server/universal-router/service';
+import { mayanExecutesPair } from '../server/universal-router/mayan-provider';
+import { mayanDestination, MAYAN_SOURCE_USDC } from '../server/universal-router/mayan-cctp';
 import { UNIVERSAL_ROUTER_DEPLOYMENT } from '@defi-workflow-engine/action-registry';
 
 const EVM_A = '0x90f5aa2a1b2c3d4e5f60718293a4b5c6d7e8d303', EVM_B = '0x1111111111111111111111111111111111111111';
@@ -27,7 +29,7 @@ const ecosystemOf = (key: UniversalNetworkKey) => UNIVERSAL_NETWORKS[key].ecosys
 
 /**
  * The route classes the runtime itself declares (no live quote): Relay is executable where the universal router pins its Relay deployment (the
- * EVM depository per chain, the Solana program) on both sides; LI.FI and Mayan are discovered and compared only (Mayan has no Robinhood Chain);
+ * EVM depository per chain, the Solana program) on both sides; LI.FI is comparison only and Mayan executes native USDC pairs outside Robinhood Chain;
  * Across serves EVM only and, in the universal router, is comparison only (it executes through the certified Router bridge for that bridge's
  * own pairs). A pair is EXECUTABLE when one of its providers is; a live quote may still find no liquidity for it.
  */
@@ -37,7 +39,10 @@ type RouteClass = 'EXECUTABLE' | 'QUOTE_ONLY' | 'UNSUPPORTED';
 function providerClass(provider: 'relay' | 'lifi' | 'mayan' | 'across', source: UniversalNetworkKey, destination: UniversalNetworkKey): RouteClass {
   const s = UNIVERSAL_NETWORKS[source].providers, d = UNIVERSAL_NETWORKS[destination].providers;
   if (provider === 'relay') return relayPinned(source) && relayPinned(destination) ? 'EXECUTABLE' : 'UNSUPPORTED';
-  if (provider === 'mayan') return s.mayan && d.mayan ? 'QUOTE_ONLY' : 'UNSUPPORTED';
+  const usdc = (key: UniversalNetworkKey) => key === 'solana' ? MAYAN_SOURCE_USDC : mayanDestination(UNIVERSAL_NETWORKS[key].chain).usdc;
+  if (provider === 'mayan') return !s.mayan || !d.mayan ? 'UNSUPPORTED' : mayanExecutesPair({ source: UNIVERSAL_NETWORKS[source], destination: UNIVERSAL_NETWORKS[destination],
+    inputToken: { chainId: UNIVERSAL_NETWORKS[source].chain, kind: 'TOKEN', address: usdc(source), decimals: 6, symbol: 'USDC' },
+    outputToken: { chainId: UNIVERSAL_NETWORKS[destination].chain, kind: 'TOKEN', address: usdc(destination), decimals: 6, symbol: 'USDC' } }) ? 'EXECUTABLE' : 'QUOTE_ONLY';
   if (provider === 'across') return s.across !== null && d.across !== null ? 'QUOTE_ONLY' : 'UNSUPPORTED';
   return 'QUOTE_ONLY';
 }
@@ -53,11 +58,12 @@ describe('BUILD-FLOFI-UNIFIED-WALLET-RESOLUTION-P0-001 route matrix of the publi
     expect(Object.values(UNIVERSAL_NETWORKS).some(n => /bnb|bsc|binance/i.test(n.name + n.chain))).toBe(false);
   });
   it('classifies every provider of every pair as the runtime declares it, and quote-only providers keep their non-wallet reasons', () => {
-    expect(UNIVERSAL_NOT_EXECUTABLE).toEqual({ lifi: 'LIFI_BRIDGE_VERIFIER_NOT_IMPLEMENTED', mayan: 'MAYAN_TRANSACTION_BUILDER_NOT_VERIFIED', across: 'ACROSS_EXECUTES_ON_CERTIFIED_ROUTER' });
+    expect(UNIVERSAL_NOT_EXECUTABLE).toEqual({ lifi: 'LIFI_BRIDGE_VERIFIER_NOT_IMPLEMENTED', mayan: 'MAYAN_ROUTE_NOT_EXECUTABLE', across: 'ACROSS_EXECUTES_ON_CERTIFIED_ROUTER' });
     for (const row of ROUTE_MATRIX) {
       expect(row.providers.relay).toBe('EXECUTABLE');
       expect(row.providers.lifi).toBe('QUOTE_ONLY');
-      expect(row.providers.mayan).toBe(row.source === 'robinhood' || row.destination === 'robinhood' ? 'UNSUPPORTED' : 'QUOTE_ONLY');
+      expect(row.providers.mayan).toBe(row.source === 'robinhood' || row.destination === 'robinhood' ? 'UNSUPPORTED'
+        : 'EXECUTABLE');
       expect(row.providers.across).toBe(row.source === 'solana' || row.destination === 'solana' ? 'UNSUPPORTED' : 'QUOTE_ONLY');
     }
     // A route limitation is never worded as a wallet problem.

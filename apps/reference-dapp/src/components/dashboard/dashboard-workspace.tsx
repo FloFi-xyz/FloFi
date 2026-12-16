@@ -16,6 +16,7 @@ import type { DashboardDetailResponse, DashboardRun, DashboardSnapshot } from '.
 import { DashboardView, type DashboardPresentation, type OpenWorkflow } from './dashboard-view';
 import { WALLET_PROOF_CHANGED } from '../../domain/wallet-proof-events';
 import { RunDetailView } from './run-detail-view';
+import { forgetOverview, peekOverview, rememberOverview } from '../../state/dashboard-overview';
 
 const runReturnPath = () => window.location.hash === '#from-workflows' ? '/app/workflows' as const : '/app/dashboard' as const;
 
@@ -31,6 +32,7 @@ function rememberListed(account: string, runs: readonly DashboardRun[], extend: 
   listedSummaries = { account, runs: new Map([...kept, ...runs.filter(run => sameOwner(run.ownerAccount, account)).map(run => [run.runId, run] as const)]) };
 }
 function forgetListed(runId?: string) {
+  forgetOverview();
   if (!runId || !listedSummaries) { listedSummaries = null; return; }
   const runs = new Map(listedSummaries.runs); runs.delete(runId); listedSummaries = { account: listedSummaries.account, runs };
 }
@@ -97,7 +99,9 @@ export function DashboardWorkspace({ workflowName, progress, recovery, wallet, h
   }, [account, ownedCurrent?.run.runId, currentKey]);
   const currentDisposition = currentVisibility?.key === currentKey ? currentVisibility.disposition : null;
   const visibleCurrent = currentDisposition === 'VISIBLE' && !(removed?.owner === account && removed.ids.includes(ownedCurrent?.run.runId ?? '')) ? ownedCurrent : null;
-  const [loaded, setLoaded] = useState<{ key: string; snapshot?: DashboardSnapshot; response?: DashboardDetailResponse } | null>(null);
+  const [loaded, setLoaded] = useState<{ key: string; snapshot?: DashboardSnapshot; response?: DashboardDetailResponse } | null>(() =>
+    // P01: the first page an earlier visit of this wallet read (drawn at once; this visit reads again).
+    !runId && account && peekOverview(account) ? { key: JSON.stringify([account, runId, 0]), snapshot: peekOverview(account)! } : null);
   const [verifying, setVerifying] = useState(false);
   const [pageState, setPageState] = useState<{ key: string; loading: boolean; issue: string | null } | null>(null);
   const [verificationIssue, setVerificationIssue] = useState<{ account: string; message: string } | null>(null);
@@ -115,7 +119,10 @@ export function DashboardWorkspace({ workflowName, progress, recovery, wallet, h
       // A listing of this wallet replaces the summaries; any other answer (signed out, unavailable, another wallet) drops them. A record the
       // server no longer returns to this wallet drops its listed summary.
       if ('snapshot' in value) {
-        if (value.snapshot.connection === 'CONNECTED' && sameOwner(value.snapshot.account, account)) rememberListed(account, value.snapshot.runs, false); else forgetListed();
+        if (value.snapshot.connection === 'CONNECTED' && sameOwner(value.snapshot.account, account)) {
+          rememberListed(account, value.snapshot.runs, false);
+          rememberOverview(account, value.snapshot);
+        } else forgetListed();
       } else if (!value.response.detail && value.response.connection !== 'UNAVAILABLE') forgetListed(value.response.connection === 'NOT_FOUND' ? runId ?? undefined : undefined);
       setLoaded(value);
     }).catch(() => {

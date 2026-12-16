@@ -18,10 +18,11 @@ import type { Command } from '../domain/commands';
 import type { Workflow } from '../domain/initial-workflow';
 import { TEST_NETWORK_NOT_AVAILABLE } from '../domain/network-scope';
 import { networkScope } from '../server/network-scope.ts';
+import { recomposeWithCatalogs } from './recompose.ts';
 import { strategyTestNetworks } from './strategy.ts';
-import { composeWorkflow, composeWorkflowBound, semanticWorkflowHash, type Composition, type WorkflowComposition } from '../engine/strategy-engine';
-import { ENGINE_VERSION, evaluateWorkflowGates, handoffFindings, workflowPlan, type ExecutionPlan, type Gates, type HandoffPolicy, type PlanStep } from '../mcp/execution.ts';
-import { compositionChain, externalOneStepPlan, oneStepFactsAllow, ONE_STEP_RUN_REQUESTERS } from './external-single-step.ts';
+import { semanticWorkflowHash, type Composition, type WorkflowComposition } from '../engine/strategy-engine';
+import { BEST_BRIDGE_ENGINE_VERSION, ENGINE_VERSION, evaluateWorkflowGates, handoffFindings, workflowPlan, type ExecutionPlan, type Gates, type HandoffPolicy, type PlanStep } from '../mcp/execution.ts';
+import { bestBridgeStep, compositionChain, externalOneStepPlan, oneStepFactsAllow, ONE_STEP_RUN_REQUESTERS } from './external-single-step.ts';
 import { assertSafeOutput } from '../mcp/simulation.ts';
 import { newId } from '../mcp/oauth/crypto.ts';
 import type { EvidenceRecord, McpRuntime as EngineRuntime } from '../mcp/runtime.ts';
@@ -135,7 +136,7 @@ export async function prepareApprovalRequest(deps: ApprovalDeps, requester: Appr
   if (!deps.scheme.kinds.includes(requester.kind) || !requesterValid(requester)) return { ok: false, code: 'APPROVAL_REQUESTER_INVALID' } satisfies Failure;
   const externalLive = requester.kind === 'DEVELOPER_PROJECT' && requester.ref.endsWith('.production') && options.ownerStepsOnly;
   if (options.singleStepRun && requester.kind !== 'EDITOR_SESSION' && !externalLive) return { ok: false, code: 'APPROVAL_REQUESTER_INVALID' } satisfies Failure;
-  const workflow = composeWorkflowBound(strategy, workflowHash);
+  const workflow = (await recomposeWithCatalogs(strategy, workflowHash, deps.runtime.prepareCatalogs)).composed;
   if (!workflow.ok) return { ok: false, code: workflow.code, extra: { issues: workflow.issues } } satisfies Failure;
   // A one-step run is only ever a run of exactly one step (a longer workflow is a sequence anyway).
   if (options.singleStepRun && workflow.steps.length !== 1) return { ok: false, code: 'EDITOR_WORKFLOW_NOT_SEQUENCE' } satisfies Failure;
@@ -178,7 +179,9 @@ export async function prepareApprovalRequest(deps: ApprovalDeps, requester: Appr
   const stored = sequence ? { strategy: workflow.strategy, workflowHash: workflow.workflowHash } : { strategy: composition.strategy, workflowHash: composition.workflowHash };
   const draft = { handoffId, requester: requesterScope(requester), grantId: requester.kind === 'MCP_ACCOUNT' ? requester.grantId : null,
     requesterContext: requester.kind === 'MCP_ACCOUNT' ? {} : requester.context ?? {}, clientId: requester.clientId, clientName: requester.displayName,
-    secretDigest: digest, strategy: stored.strategy, workflowHash: stored.workflowHash, engineVersion: ENGINE_VERSION,
+    secretDigest: digest, strategy: stored.strategy, workflowHash: stored.workflowHash,
+    engineVersion: sequence && workflow.steps.some(s => s.strategy.action === 'bridge' && s.strategy.routing === 'best')
+      ? BEST_BRIDGE_ENGINE_VERSION : ENGINE_VERSION,
     networkEnvironment: gates.plan.networkEnvironment, fundsClass: gates.plan.fundsClass, plan: gates.plan, expiresAt };
   const rules = { maxPending: deps.rules.maxPending, supersedeSameWorkflow: deps.rules.supersedeSameWorkflow };
   return { ok: true as const, draft, rules, value: { approvalId: handoffId, approvalUrl: approvalUrl(deps.origin, secret), workflowHash: stored.workflowHash,
@@ -200,9 +203,10 @@ export async function prepareApprovalRequest(deps: ApprovalDeps, requester: Appr
 async function externalOneStepRun(deps: ApprovalDeps, requester: ApprovalRequester, workflow: WorkflowComposition): Promise<(Gates & { readonly plan: ExecutionPlan }) | null> {
   if (!ONE_STEP_RUN_REQUESTERS.includes(requester.kind) || workflow.steps.length !== 1 || !deps.singleStepRuns) return null;
   const plan = workflowPlan(workflow, { run: true });
-  if (!externalOneStepPlan(requester.kind, plan)) return null;
+  const best = bestBridgeStep(workflow);
+  if (!externalOneStepPlan(requester.kind, plan, best)) return null;
   const facts = await (deps.runtime.sequences?.() ?? Promise.resolve(null)).catch(() => null);
-  if (!oneStepFactsAllow(facts, plan.steps[0]!.flow!, compositionChain(workflow.steps[0]!.workflow))) return null;
+  if (best ? !facts?.enabled : !oneStepFactsAllow(facts, plan.steps[0]!.flow!, compositionChain(workflow.steps[0]!.workflow))) return null;
   if (!await deps.singleStepRuns().catch(() => false)) return null;
   const gates = await evaluateWorkflowGates(workflow, deps.runtime, deps.policy, { run: true }).catch(() => null);
   return gates?.handoff.allowed && gates.plan.kind === 'SEQUENTIAL' ? gates : null;
@@ -251,8 +255,11 @@ export type Verified = { readonly ok: true; readonly composition: Composition; r
  * STALE), and the deployment and policy must still allow handing it to its owner.
  */
 export async function verifyHandoff(h: HandoffRecord, runtime: EngineRuntime, policy: HandoffPolicy): Promise<Verified> {
-  const workflow = composeWorkflow(h.strategy);
-  if (!workflow.ok || workflow.workflowHash !== h.workflowHash) return { ok: false, code: 'HANDOFF_STALE', stale: true };
+  // A catalog token's proposal recomposes with its network's official catalog, loaded only when this process cannot recompose it as it stands
+  // (another instance made it). A catalog that cannot be read now is temporary: refused (the proposal stays as it is), never stale (terminal).
+  const { composed: workflow, catalogUnavailable } = await recomposeWithCatalogs(h.strategy, h.workflowHash, runtime.prepareCatalogs);
+  if (catalogUnavailable) return { ok: false, code: 'ASSET_CATALOG_UNAVAILABLE' };
+  if (!workflow.ok) return { ok: false, code: 'HANDOFF_STALE', stale: true };
   // BUILD-FLOFI-MAINNET-PRODUCT-001: a proposal made for a test network before FloFi became Mainnet-only stays readable but is never loaded,
   // claimed, simulated or signed in the public product (and never re-networked): the owner asks for a new mainnet proposal.
   if (networkScope() !== 'ENGINEERING' && strategyTestNetworks(workflow).length) return { ok: false, code: TEST_NETWORK_NOT_AVAILABLE };
@@ -289,6 +296,8 @@ export function approvalView(h: HandoffRecord, verified: Verified | null, viewer
     explanation: verified?.ok ? verified.workflow.steps.length > 1 ? verified.workflow.steps.flatMap((c, i) => c.explanation.map(line => `${i + 1}. ${line}`))
       : verified.composition.explanation : [],
     notes: verified?.ok ? verified.composition.notes : [], gates: verified?.ok ? gateView(verified.gates) : null, refusal: verified && !verified.ok ? verified.code : null,
+    // Bind automation simulation to the server claimant, even if another tab changed the wallet cookie.
+    ...(h.requesterKind === 'AUTOMATION_RULE' && claimedByViewer && h.claimed ? { automationOwner: h.claimed.address } : {}),
     claimedByYou: claimedByViewer, claimedByAnotherWallet: h.claimed !== null && !claimedByViewer, sameAccount: sameRequester,
     statusShared: h.shareStatus, authorized: false, authority: AUTHORITY_NONE, requires: [...APPROVAL_REQUIRES] };
 }
@@ -449,7 +458,7 @@ export async function approvalProgress(h: HandoffRecord, runtime: EngineRuntime,
     ? { receiptSharingUrl: `${origin}/approve?view=receipt-sharing#${encodeURIComponent(h.handoffId)}` } : {};
   // BUILD-FLOFI-UNIVERSAL-CHANNEL-EXECUTION-PARITY-001 (flofi-workflow/security reviews): an MCP or channel proposal of ONE step keeps its one-step
   // consent contract when FloFi runs it as a run: without the owner's status sharing the requester learns nothing of what ran (as for SINGLE_FLOW).
-  if (externalOneStepPlan(h.requesterKind, h.plan) && !h.shareStatus && h.status !== 'PENDING') return { ...status, ...sharing, runs: [], runsVisible: false,
+  if (externalOneStepPlan(h.requesterKind, h.plan, h.engineVersion === BEST_BRIDGE_ENGINE_VERSION) && !h.shareStatus && h.status !== 'PENDING') return { ...status, ...sharing, runs: [], runsVisible: false,
     workflowRun: null, statusHidden: true as const, note: 'The owner has not shared the status of runs started from this proposal.' };
   const run = h.plan.kind === 'SEQUENTIAL' && workflowRuns ? await workflowRuns.byHandoff(h.handoffId) : null;
   const workflowRun = run && workflowRuns && belongsToApproval(h, run) ? await sharedWorkflowReceiptFees(h, run,

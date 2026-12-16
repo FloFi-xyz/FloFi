@@ -54,10 +54,17 @@ export function AddWallets({ state }: { state: AccountState }) {
   useEffect(() => { const timer = setTimeout(() => setSlow(true), 20_000); return () => clearTimeout(timer); }, []);
 
   /** Saves any Privy wallet this account does not list yet (a creation or import whose save did not finish). */
-  const recover = useCallback(async (quiet: boolean) => {
+  const recover = useCallback(async (quiet: boolean, expected?: WalletEcosystem) => {
     const token = await privy?.getAccessToken();
     if (!token) { if (!quiet) setError('PRIVY_SESSION_REQUIRED'); return; }
-    const result = await syncPrivyWallets(token).catch(() => ({ ok: false as const, code: 'ACCOUNT_WALLET_SAVE_FAILED' }));
+    let result = await syncPrivyWallets(token).catch(() => ({ ok: false as const, code: 'ACCOUNT_WALLET_SAVE_FAILED' }));
+    for (const delay of [300, 900, 1800]) {
+      if (!expected || !result.ok || result.value.heldElsewhere || result.value.wallets.some(w => w.ecosystem === expected && isPrivyWallet(w))) break;
+      await new Promise(resolve => setTimeout(resolve, delay));
+      result = await syncPrivyWallets(token).catch(() => ({ ok: false as const, code: 'ACCOUNT_WALLET_SAVE_FAILED' }));
+    }
+    if (expected && result.ok && !result.value.heldElsewhere && !result.value.wallets.some(w => w.ecosystem === expected && isPrivyWallet(w)))
+      throw new Error('ACCOUNT_WALLET_SAVE_FAILED');
     if (result.ok) { setWallets(current => merge(current, result.value.wallets)); if (result.value.heldElsewhere && !quiet) setError('ACCOUNT_WALLET_LINKED_ELSEWHERE'); }
     else if (!quiet) setError(result.code);
   }, [privy]);
@@ -76,13 +83,21 @@ export function AddWallets({ state }: { state: AccountState }) {
         let address = privy.embedded.find(wallet => wallet.ecosystem === ecosystem && !wallet.imported)?.address ?? null;
         if (!address) {
           try { address = (await privy.createWallet(ecosystem)).address; }
-          catch (cause) { if (cause instanceof Error && cause.message === 'PRIVY_WALLET_LIMIT') { await recover(false); return; } throw cause; }
+          catch (cause) { if (cause instanceof Error && cause.message === 'PRIVY_WALLET_LIMIT') { await recover(false, ecosystem); setStatus(''); return; } throw cause; }
         }
         const token = await privy.getAccessToken();
         if (!token) throw new Error('PRIVY_SESSION_REQUIRED');
-        const saved = await savePrivyWallet(token, ecosystem, address);
+        let saved = await savePrivyWallet(token, ecosystem, address);
+        // Retry only the read-after-create visibility gap, with the original identity
+        // and exact address. Each attempt rechecks session, ownership and conflicts.
+        for (const delay of [300, 900, 1800]) {
+          if (saved.ok || saved.code !== 'ACCOUNT_WALLET_NOT_OWNED') break;
+          await new Promise(resolve => setTimeout(resolve, delay));
+          saved = await savePrivyWallet(token, ecosystem, address);
+        }
         if (!saved.ok) throw new Error(saved.code);
-        setWallets(current => merge(current, [saved.value]));
+        const confirmed = saved.value;
+        setWallets(current => merge(current, [confirmed]));
         // The address is shown once, in its card (BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001 P1-01); the announcement does not repeat it.
         setStatus(t('{0} wallet created.', NAME[ecosystem]));
       })());

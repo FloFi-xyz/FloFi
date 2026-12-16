@@ -7,7 +7,7 @@
  * WhatsApp keeps provider controls and has no automation wallet link in this release: private authoring stays closed under beta/closed
  * while HELP/STOP/privacy and delivery/status/reconciliation remain available through Channel Core.
  */
-import { ownerOfConversation } from '../automations/subscriptions.ts';
+import { ownersOfConversation } from '../automations/subscriptions.ts';
 import { betaAccessMode, createBetaAccessStore } from '../flight/beta-access.ts';
 import { flightCalendarFrom } from '../flight/campaign.ts';
 import type { ChannelPrivateAuthorizer } from './core/service.ts';
@@ -28,9 +28,16 @@ export function channelPrivateAuthorizer(env: Env, host: ChannelHost, channel: C
     if (channel !== 'TELEGRAM') return { ok: false, code: 'BETA_CHANNEL_ACCESS_CLOSED' };
     const { calendar } = flightCalendarFrom(env);
     if (!calendar) return { ok: false, code: 'BETA_CONFIGURATION_INVALID' };
-    const owner = await ownerOfConversation(host.db, host.tenantId, conversationId, now);
-    if (!owner) return { ok: false, code: 'BETA_CHANNEL_NOT_LINKED' };
-    const result = await createBetaAccessStore(host, calendar, env).requireWallet(owner, now.getTime());
-    return result.ok ? { ok: true } : { ok: false, code: result.code };
+    // P06: a chat linked to a FloFi account stands for every wallet the account verifiably holds; one wallet with Flight access admits it.
+    const owners = await ownersOfConversation(host.db, host.tenantId, conversationId, now);
+    if (!owners.length) return { ok: false, code: 'BETA_CHANNEL_NOT_LINKED' };
+    const access = createBetaAccessStore(host, calendar, env);
+    let refused = 'BETA_CHANNEL_NOT_LINKED';
+    for (const owner of owners) {
+      const result = await access.requireWallet(owner, now.getTime());
+      if (result.ok) return { ok: true };
+      refused = result.code;
+    }
+    return { ok: false, code: refused };
   };
 }

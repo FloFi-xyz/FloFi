@@ -20,7 +20,7 @@ import { assertAutomationHarness, dispatch, occurrencesOf, query, ruleOf, setPri
 import { test, expect, proveConnectedEvmWallet, readWorkflowIr } from './fixtures';
 import { installJourneyWallet, walletRequests } from './journey-fixtures';
 import type { Page } from '@playwright/test';
-import { editorSteps, expectChatSection, expectEditorSection } from './build-entry-navigation';
+import { expectChatSection } from './build-entry-navigation';
 
 const SIGNING = ['eth_sendTransaction', 'eth_sendRawTransaction', 'eth_signTypedData_v4', 'eth_signTransaction'];
 /** BUILD-SOLANA-TRANSFER-UX-001: the proof reuses the wallet already connected in this browser (no selector); it signs the sign-in message. */
@@ -104,24 +104,22 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     // 6–7. Review in FloFi enters the shared approval flow.
     await pending.getByRole('button', { name: 'Review in FloFi', exact: true }).click();
     await expect(page.getByRole('region', { name: /^Proposal from / })).toHaveCount(0);
-    // BUILD-SOLANA-TRANSFER-UX-001: an automation's proposal keeps the Canvas presentation (never the minimal signing surface); once it is
-    // loaded for the proven owner, FloFi prepares its fresh read-only simulation on the Canvas's Simulate stage.
     await expect(page).toHaveURL(/\/approve$/);
-    await expect(page.getByRole('region', { name: 'Automation workflow', exact: true })).toBeVisible();
-    await expect(editorSteps(page)).toBeVisible();
+    const plan = page.locator('[data-canvas="closed"]').getByRole('region', { name: /PLAN · 1 step/i });
+    await expect(plan).toBeVisible();
+    await expect(page.getByText('Automation provenance')).toHaveCount(0);
+    await expect(page.locator('[data-appv2][data-area="editor"]')).toBeVisible();
+    await expect(page.locator('.editor-stepper')).toBeHidden();
+    await expect(page.locator('.product-areas')).toHaveCount(0);
     await expect(page.getByRole('main', { name: 'Authorize with your wallet', exact: true })).toHaveCount(0);
     expect(page.url()).not.toContain('flofi_auhs_');
-    const handoffOf = () => query<{ handoff_id: string; status: string; requester_kind: string }>('SELECT handoff_id, status, requester_kind FROM mcp_handoffs WHERE handoff_id = (SELECT handoff_id FROM automation_occurrences WHERE occurrence_id = $1)',
+    const handoffOf = () => query<{ handoff_id: string; status: string; requester_kind: string; workflow_hash: string }>('SELECT handoff_id, status, requester_kind, workflow_hash FROM mcp_handoffs WHERE handoff_id = (SELECT handoff_id FROM automation_occurrences WHERE occurrence_id = $1)',
       [occurrence!.occurrence_id]);
-    // BUILD-FLOFI-UX-UI-002: the workspace now shows before the proposal is applied, so the row is read once it is.
     await expect.poll(async () => (await handoffOf())[0]?.status).toBe('APPLIED');
     const applied = (await handoffOf())[0]!;
-    await expect(page.getByRole('region', { name: 'Automation workflow', exact: true })).toHaveAttribute('data-approval-state', 'loaded');
     const exactWorkflow = await readWorkflowIr(page);
     const workflowHash = hashArtifactBytes('semantic-workflow', new TextEncoder().encode(exactWorkflow));
-    const provenance = page.getByRole('region', { name: 'Automation workflow', exact: true });
-    await provenance.locator('summary').click();
-    await expect(provenance).toContainText(workflowHash);
+    expect(workflowHash).toBe(applied.workflow_hash);
     expect(applied).toMatchObject({ status: 'APPLIED', requester_kind: 'AUTOMATION_RULE' });
 
     // A reload keeps the approval link (only MCP's short-lived session link is consumed on apply): the same proven wallet re-opens its
@@ -133,26 +131,21 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
       expect((await occurrencesOf(rule.rule_id)).map(o => o.occurrence_id)).toEqual([occurrence!.occurrence_id]);
     };
     await page.reload();
-    await expect(editorSteps(page)).toBeVisible();
-    // BUILD-FLOFI-UX-UI-002: the workspace shows at once; the owner's own automation proposal is re-loaded into it automatically.
-    await expect(page.getByRole('region', { name: 'Automation workflow', exact: true })).toHaveAttribute('data-approval-state', 'loaded');
+    await expect(plan).toBeVisible();
     expect(hashArtifactBytes('semantic-workflow', new TextEncoder().encode(await readWorkflowIr(page)))).toBe(workflowHash);
     await unchanged();
     await page.goto(new URL(`/approve#${applied.handoff_id}`, page.url()).href);
-    await expect(editorSteps(page)).toBeVisible();
-    await expect(page.getByRole('region', { name: 'Automation workflow', exact: true })).toHaveAttribute('data-approval-state', 'loaded');
+    await expect(plan).toBeVisible();
     await expect(page.getByRole('region', { name: /^Proposal from / })).toHaveCount(0);
     await unchanged();
     // FloFi's own fresh simulation of the re-opened proposal (no owner click is needed for this read-only step).
-    await expectEditorSection(page, 'Simulate');
-    const summary = page.getByRole('complementary', { name: 'Simulation Summary', exact: true });
-    await expect(summary.getByRole('region', { name: 'Expected result' })).toContainText('0.025 WETH', { timeout: 30_000 });
-    // BUILD-SOLANA-TRANSFER-UX-001: the one owner action ("Authorize in wallet": Review acceptance, then the wallet request) is offered once and
-    // waits for the owner; this acceptance does not click it.
-    const authorize = page.locator('.canvas-primary-action').getByRole('button', { name: 'Authorize in wallet', exact: true });
+    await expect(plan).toContainText('0.025 WETH', { timeout: 30_000 });
+    // The existing navigation opens Review without accepting it. Stop before the wallet action.
+    await plan.locator('[data-lifecycle-action="review-operation"]').click();
+    const authorize = plan.locator('[data-v2-foot] [data-lifecycle-action="approve"]');
     await expect(authorize).toBeEnabled();
     await expect(authorize).toHaveAttribute('data-lifecycle-action', 'approve');
-    await expect(page.getByRole('button', { name: 'Authorize in wallet', exact: true })).toHaveCount(1);
+    await expect(page.locator('[data-lifecycle-action="approve"]')).toHaveCount(1);
 
     // 8. No automatic signature: on /approve, through Simulate and the offered Review nothing was signed or sent (the session was already proven).
     const requests = await walletRequests(page);
@@ -179,7 +172,8 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     await workspace.getByRole('button', { name: 'Close', exact: true }).click();
     await workspace.getByRole('button', { name: /Price trigger/ }).click();
     await f.getByRole('textbox', { name: 'Name', exact: true }).fill('ETH dip');
-    await f.getByLabel('Watched asset', { exact: true }).selectOption('ETH');
+    // BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: the asset is what the rule trades; Base Sepolia trades WETH, whose price is ETH's.
+    await f.getByLabel('Watched asset', { exact: true }).selectOption('WETH');
     await f.getByRole('textbox', { name: 'Amount (USDC)', exact: true }).fill('100');
     await f.getByRole('button', { name: 'Continue', exact: true }).click();
     await f.getByLabel('Condition', { exact: true }).selectOption('PRICE_BELOW');

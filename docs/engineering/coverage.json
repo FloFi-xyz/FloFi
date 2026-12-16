@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "basis": "Current maintained source at 9e95b5c; ownership is explicit, suite references are representative and not evidence of passing execution. Runtime support remains in action-registry execution-capabilities.",
+  "basis": "Explicit maintained source inventory. Suite references are representative. Runtime support remains in action-registry execution-capabilities.",
   "suites": {
     "action-registry.asset-registry": {
       "path": "packages/action-registry/test/asset-registry.test.ts",
@@ -8,7 +8,15 @@
     },
     "action-registry.engineering-regression": {
       "path": "packages/action-registry/test/engineering-regression.test.ts",
-      "stage": "unit"
+      "stage": "unit",
+      "reviewers": [
+        "flofi-lending",
+        "flofi-liquidity",
+        "flofi-bridge",
+        "flofi-swap",
+        "flofi-transfer-payments",
+        "flofi-protocol-integrations"
+      ]
     },
     "action-registry.execution-capabilities": {
       "path": "packages/action-registry/test/execution-capabilities.test.ts",
@@ -428,7 +436,10 @@
     },
     "app.domain.copilot-mainnet-bridge": {
       "path": "apps/reference-dapp/src/domain/copilot-mainnet-bridge.test.ts",
-      "stage": "unit"
+      "stage": "unit",
+      "reviewers": [
+        "flofi-bridge"
+      ]
     },
     "app.domain.destination-wallet": {
       "path": "apps/reference-dapp/src/domain/destination-wallet.test.ts",
@@ -504,7 +515,11 @@
     },
     "app.domain.p0-swap-bridge-connections": {
       "path": "apps/reference-dapp/src/domain/p0-swap-bridge-connections.test.ts",
-      "stage": "unit"
+      "stage": "unit",
+      "reviewers": [
+        "flofi-bridge",
+        "flofi-swap"
+      ]
     },
     "app.domain.privacy-notice": {
       "path": "apps/reference-dapp/src/domain/privacy-notice.test.ts",
@@ -512,7 +527,11 @@
     },
     "app.domain.saved-recipients": {
       "path": "apps/reference-dapp/src/domain/saved-recipients.test.ts",
-      "stage": "unit"
+      "stage": "unit",
+      "reviewers": [
+        "flofi-transfer-payments",
+        "flofi-chat"
+      ]
     },
     "app.domain.wallet-inventory": {
       "path": "apps/reference-dapp/src/domain/wallet-inventory.test.ts",
@@ -768,7 +787,12 @@
     },
     "app.platform.engineering-continuity": {
       "path": "apps/reference-dapp/src/platform/engineering-continuity.test.ts",
-      "stage": "unit"
+      "stage": "unit",
+      "reviewers": [
+        "flofi-channels",
+        "flofi-frontend-ux",
+        "flofi-mcp"
+      ]
     },
     "app.platform.engineering-skills": {
       "path": "apps/reference-dapp/src/platform/engineering-skills.test.ts",
@@ -870,6 +894,10 @@
       "path": "apps/reference-dapp/src/server/managed-signing.test.ts",
       "stage": "unit"
     },
+    "app.server.managed-signing-universal": {
+      "path": "apps/reference-dapp/src/server/managed-signing-universal.test.ts",
+      "stage": "unit"
+    },
     "app.server.managed-wallet-evm": {
       "path": "apps/reference-dapp/src/server/managed-wallet-evm.test.ts",
       "stage": "unit"
@@ -916,6 +944,38 @@
     },
     "app.server.universal-router.fee-obligation": {
       "path": "apps/reference-dapp/src/server/universal-router/fee-obligation.test.ts",
+      "stage": "unit"
+    },
+    "app.server.universal-router.mayan-cctp": {
+      "path": "apps/reference-dapp/src/server/universal-router/mayan-cctp.test.ts",
+      "stage": "unit"
+    },
+    "app.server.universal-router.mayan-service": {
+      "path": "apps/reference-dapp/src/server/universal-router/mayan-service.test.ts",
+      "stage": "unit"
+    },
+    "app.server.universal-router.mayan-destinations": {
+      "path": "apps/reference-dapp/src/server/universal-router/mayan-destinations.test.ts",
+      "stage": "unit"
+    },
+    "app.server.universal-router.mayan-evm": {
+      "path": "apps/reference-dapp/src/server/universal-router/mayan-evm.test.ts",
+      "stage": "unit"
+    },
+    "app.server.universal-router.mayan-evm-service": {
+      "path": "apps/reference-dapp/src/server/universal-router/mayan-evm-service.test.ts",
+      "stage": "unit"
+    },
+    "app.server.universal-router.mayan-evm-modes": {
+      "path": "apps/reference-dapp/src/server/universal-router/mayan-evm-modes.test.ts",
+      "stage": "unit"
+    },
+    "app.server.universal-router.mayan-swift": {
+      "path": "apps/reference-dapp/src/server/universal-router/mayan-swift.test.ts",
+      "stage": "unit"
+    },
+    "app.server.universal-router.mayan-swift-service": {
+      "path": "apps/reference-dapp/src/server/universal-router/mayan-swift-service.test.ts",
       "stage": "unit"
     },
     "app.server.universal-router.service": {
@@ -1520,7 +1580,11 @@
     },
     "app.user-funded.circle-bridge": {
       "path": "apps/reference-dapp/src/user-funded/circle-bridge.test.ts",
-      "stage": "unit"
+      "stage": "unit",
+      "reviewers": [
+        "flofi-bridge",
+        "flofi-swap"
+      ]
     },
     "app.user-funded.circle-flofi-wallet": {
       "path": "apps/reference-dapp/src/user-funded/circle-flofi-wallet.test.ts",
@@ -2180,7 +2244,10 @@
     },
     "app.mcp.batch-payment": {
       "path": "apps/reference-dapp/src/mcp/batch-payment.test.ts",
-      "stage": "unit"
+      "stage": "unit",
+      "reviewers": [
+        "flofi-transfer-payments"
+      ]
     },
     "app.editor.batch-payment-canvas": {
       "path": "apps/reference-dapp/src/editor/batch-payment-canvas.test.tsx",
@@ -2188,7 +2255,10 @@
     },
     "app.workflow-runs.batch-payment-run.pg": {
       "path": "apps/reference-dapp/src/workflow-runs/batch-payment-run.pg.test.ts",
-      "stage": "postgres"
+      "stage": "postgres",
+      "reviewers": [
+        "flofi-transfer-payments"
+      ]
     },
     "app.mcp.step-limit": {
       "path": "apps/reference-dapp/src/mcp/step-limit.test.ts",
@@ -2208,7 +2278,11 @@
     },
     "app.channels.core.conversation-batch-payment": {
       "path": "apps/reference-dapp/src/channels/core/conversation-batch-payment.test.ts",
-      "stage": "unit"
+      "stage": "unit",
+      "reviewers": [
+        "flofi-transfer-payments",
+        "flofi-chat"
+      ]
     },
     "app.channels.core.copy": {
       "path": "apps/reference-dapp/src/channels/core/copy.test.ts",
@@ -2240,7 +2314,10 @@
     },
     "app.developer.batch-payment": {
       "path": "apps/reference-dapp/src/developer/batch-payment.test.ts",
-      "stage": "unit"
+      "stage": "unit",
+      "reviewers": [
+        "flofi-transfer-payments"
+      ]
     },
     "app.domain.canvas-execution-batch": {
       "path": "apps/reference-dapp/src/domain/canvas-execution-batch.test.ts",
@@ -2248,11 +2325,19 @@
     },
     "app.mcp.batch-payment-approval.pg": {
       "path": "apps/reference-dapp/src/mcp/batch-payment-approval.pg.test.ts",
-      "stage": "postgres"
+      "stage": "postgres",
+      "reviewers": [
+        "flofi-transfer-payments"
+      ]
     },
     "app.platform.batch-payment-capabilities": {
       "path": "apps/reference-dapp/src/platform/batch-payment-capabilities.test.ts",
-      "stage": "unit"
+      "stage": "unit",
+      "reviewers": [
+        "flofi-transfer-payments",
+        "flofi-developers",
+        "flofi-mcp"
+      ]
     },
     "app.state.workflow-store-batch-payment": {
       "path": "apps/reference-dapp/src/state/workflow-store-batch-payment.test.tsx",
@@ -2260,7 +2345,10 @@
     },
     "app.user-funded.evm-reconcile": {
       "path": "apps/reference-dapp/src/user-funded/evm-reconcile.test.ts",
-      "stage": "unit"
+      "stage": "unit",
+      "reviewers": [
+        "flofi-transfer-payments"
+      ]
     },
     "action-registry.solana-batch-payment": {
       "path": "packages/action-registry/test/solana-batch-payment.test.ts",
@@ -2280,27 +2368,48 @@
     },
     "app.user-funded.groups-solana-batch": {
       "path": "apps/reference-dapp/src/user-funded/groups-solana-batch.test.ts",
-      "stage": "unit"
+      "stage": "unit",
+      "reviewers": [
+        "flofi-transfer-payments"
+      ]
     },
     "app.workflow-runs.solana-batch-payment-run.pg": {
       "path": "apps/reference-dapp/src/workflow-runs/solana-batch-payment-run.pg.test.ts",
-      "stage": "postgres"
+      "stage": "postgres",
+      "reviewers": [
+        "flofi-transfer-payments"
+      ]
     },
     "app.editor.editor-solana-batch-run.pg": {
       "path": "apps/reference-dapp/src/editor/editor-solana-batch-run.pg.test.ts",
-      "stage": "postgres"
+      "stage": "postgres",
+      "reviewers": [
+        "flofi-transfer-payments"
+      ]
     },
     "app.editor.workflow-execution-solana-batch": {
       "path": "apps/reference-dapp/src/editor/workflow-execution-solana-batch.test.ts",
-      "stage": "unit"
+      "stage": "unit",
+      "reviewers": [
+        "flofi-transfer-payments",
+        "flofi-frontend-ux"
+      ]
     },
     "app.components.editor-workflow-run-solana-batch": {
       "path": "apps/reference-dapp/src/components/editor-workflow-run.solana-batch.test.ts",
-      "stage": "unit"
+      "stage": "unit",
+      "reviewers": [
+        "flofi-transfer-payments",
+        "flofi-frontend-ux"
+      ]
     },
     "app.components.editor-workflow-run-solana-batch-panel": {
       "path": "apps/reference-dapp/src/components/editor-workflow-run.solana-batch-panel.test.tsx",
-      "stage": "unit"
+      "stage": "unit",
+      "reviewers": [
+        "flofi-transfer-payments",
+        "flofi-frontend-ux"
+      ]
     },
     "app.components.editor-workflow-run-mixed-namespace": {
       "path": "apps/reference-dapp/src/components/editor-workflow-run.mixed-namespace.test.ts",
@@ -2312,7 +2421,11 @@
     },
     "app.domain.copilot-batch-payment-solana": {
       "path": "apps/reference-dapp/src/domain/copilot-batch-payment-solana.test.ts",
-      "stage": "unit"
+      "stage": "unit",
+      "reviewers": [
+        "flofi-transfer-payments",
+        "flofi-frontend-ux"
+      ]
     },
     "app.channels.core.batch-payment-status-solana": {
       "path": "apps/reference-dapp/src/channels/core/batch-payment-status-solana.test.ts",
@@ -2320,7 +2433,13 @@
     },
     "app.platform-fee.principal": {
       "path": "apps/reference-dapp/src/platform-fee/principal.test.ts",
-      "stage": "unit"
+      "stage": "unit",
+      "reviewers": [
+        "flofi-transfer-payments",
+        "flofi-swap",
+        "flofi-bridge",
+        "flofi-lending"
+      ]
     },
     "app.platform-fee.revenue-origins.pg": {
       "path": "apps/reference-dapp/src/platform-fee/revenue-origins.pg.test.ts",
@@ -2352,11 +2471,24 @@
     },
     "app.platform-fee.settlement": {
       "path": "apps/reference-dapp/src/platform-fee/settlement.test.ts",
-      "stage": "unit"
+      "stage": "unit",
+      "reviewers": [
+        "flofi-transfer-payments",
+        "flofi-swap",
+        "flofi-bridge",
+        "flofi-lending",
+        "flofi-liquidity"
+      ]
     },
     "app.platform-fee.settlement.pg": {
       "path": "apps/reference-dapp/src/platform-fee/settlement.pg.test.ts",
-      "stage": "postgres"
+      "stage": "postgres",
+      "reviewers": [
+        "flofi-transfer-payments",
+        "flofi-swap",
+        "flofi-bridge",
+        "flofi-admin-analytics"
+      ]
     },
     "cloud-runtime.certificate-0038.pg": {
       "path": "packages/cloud-runtime/test/certificate-0038.pg.test.ts",
@@ -2726,6 +2858,10 @@
       "path": "apps/reference-dapp/src/app/conversation-action.test.ts",
       "stage": "unit"
     },
+    "app.app.api.conversations.read.route": {
+      "path": "apps/reference-dapp/src/app/api/conversations/read/route.test.ts",
+      "stage": "unit"
+    },
     "app.appv2.layout": {
       "path": "apps/reference-dapp/src/app/(product)/layout.test.tsx",
       "stage": "unit"
@@ -2788,7 +2924,11 @@
     },
     "app.domain.market-execution": {
       "path": "apps/reference-dapp/src/domain/market-execution.test.ts",
-      "stage": "unit"
+      "stage": "unit",
+      "reviewers": [
+        "flofi-bridge",
+        "flofi-swap"
+      ]
     },
     "app.app.market-intelligence-action": {
       "path": "apps/reference-dapp/src/app/market-intelligence-action.test.ts",
@@ -2836,6 +2976,18 @@
     },
     "cloud-runtime.certificate-0043.pg": {
       "path": "packages/cloud-runtime/test/certificate-0043.pg.test.ts",
+      "stage": "postgres"
+    },
+    "cloud-runtime.certificate-0044.pg": {
+      "path": "packages/cloud-runtime/test/certificate-0044.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.backend.account-notifications-migrate.pg": {
+      "path": "apps/reference-dapp/backend/account-notifications-migrate.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.automations.account-notifications.pg": {
+      "path": "apps/reference-dapp/src/automations/account-notifications.pg.test.ts",
       "stage": "postgres"
     },
     "app.accounts.transfer-message-store.pg": {
@@ -2908,11 +3060,27 @@
     },
     "app.automations.market-monitoring": {
       "path": "apps/reference-dapp/src/automations/market-monitoring.test.ts",
-      "stage": "unit"
+      "stage": "unit",
+      "reviewers": [
+        "flofi-protocol-integrations",
+        "flofi-swap"
+      ]
     },
     "app.automations.market-monitoring.pg": {
       "path": "apps/reference-dapp/src/automations/market-monitoring.pg.test.ts",
-      "stage": "postgres"
+      "stage": "postgres",
+      "reviewers": [
+        "flofi-protocol-integrations",
+        "flofi-swap"
+      ]
+    },
+    "app.automations.multichain.pg": {
+      "path": "apps/reference-dapp/src/automations/multichain.pg.test.ts",
+      "stage": "postgres",
+      "reviewers": [
+        "flofi-protocol-integrations",
+        "flofi-swap"
+      ]
     },
     "app.domain.market-monitoring-chat": {
       "path": "apps/reference-dapp/src/domain/market-monitoring-chat.test.ts",
@@ -2924,7 +3092,11 @@
     },
     "app.mcp.market-approval.pg": {
       "path": "apps/reference-dapp/src/mcp/market-approval.pg.test.ts",
-      "stage": "postgres"
+      "stage": "postgres",
+      "reviewers": [
+        "flofi-mcp",
+        "flofi-swap"
+      ]
     },
     "app.domain.copilot-agent": {
       "path": "apps/reference-dapp/src/domain/copilot-agent.test.ts",
@@ -2960,6 +3132,81 @@
     },
     "app.api.copilot-agent-route": {
       "path": "apps/reference-dapp/src/app/api/copilot/agent/route.test.ts",
+      "stage": "unit"
+    },
+    "app.server.copilot-market-tools": {
+      "path": "apps/reference-dapp/src/server/copilot-market-tools.test.ts",
+      "stage": "unit"
+    },
+    "app.server.copilot-presentation": {
+      "path": "apps/reference-dapp/src/server/copilot-presentation.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.copilot-visuals": {
+      "path": "apps/reference-dapp/src/domain/copilot-visuals.test.ts",
+      "stage": "unit"
+    },
+    "app.components.copilot-rich-text": {
+      "path": "apps/reference-dapp/src/components/copilot-rich-text.test.tsx",
+      "stage": "unit"
+    },
+    "app.domain.cookie-choice": {
+      "path": "apps/reference-dapp/src/domain/cookie-choice.test.ts",
+      "stage": "unit"
+    },
+    "app.e2e.cookie-notice": {
+      "path": "apps/reference-dapp/e2e/cookie-notice.spec.ts",
+      "stage": "browser"
+    },
+    "app.automations.price-source": {
+      "path": "apps/reference-dapp/src/automations/price-source.test.ts",
+      "stage": "unit",
+      "reviewers": [
+        "flofi-protocol-integrations"
+      ]
+    },
+    "app.domain.copilot-batch-payment-recipients": {
+      "path": "apps/reference-dapp/src/domain/copilot-batch-payment-recipients.test.ts",
+      "stage": "unit",
+      "reviewers": [
+        "flofi-transfer-payments",
+        "flofi-frontend-ux"
+      ]
+    },
+    "app.mcp.request-facts": {
+      "path": "apps/reference-dapp/src/mcp/request-facts.test.ts",
+      "stage": "unit"
+    },
+    "app.components.privacy-notice": {
+      "path": "apps/reference-dapp/src/components/privacy-notice.test.tsx",
+      "stage": "unit"
+    },
+    "app.domain.market-agent-context": {
+      "path": "apps/reference-dapp/src/domain/market-agent-context.test.ts",
+      "stage": "unit"
+    },
+    "app.server.market-mint-programs": {
+      "path": "apps/reference-dapp/src/server/market-mint-programs.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.token-display": {
+      "path": "apps/reference-dapp/src/domain/token-display.test.ts",
+      "stage": "unit"
+    },
+    "app.admin.support.execution-reconciliation.pg": {
+      "path": "apps/reference-dapp/src/admin/support/execution-reconciliation.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.workflow-runs.expiry-observation.pg": {
+      "path": "apps/reference-dapp/src/workflow-runs/expiry-observation.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.lib.dashboard.terminal-outcomes": {
+      "path": "apps/reference-dapp/src/lib/dashboard/terminal-outcomes.test.ts",
+      "stage": "unit"
+    },
+    "app.server.swap-deadline": {
+      "path": "apps/reference-dapp/src/server/swap-deadline.test.ts",
       "stage": "unit"
     }
   },
@@ -3269,7 +3516,9 @@
     "app.server.copilot-stream",
     "app.server.agentic-performance",
     "app.channels.core.working",
-    "app.api.copilot-agent-route"
+    "app.api.copilot-agent-route",
+    "app.lib.dashboard.terminal-outcomes",
+    "app.server.swap-deadline"
   ],
   "modules": [
     {
@@ -3414,7 +3663,8 @@
         "apps/reference-dapp/src/accounts/conversation-store.ts",
         "apps/reference-dapp/src/accounts/transfer-message-store.ts",
         "apps/reference-dapp/src/app/conversation-action.ts",
-        "apps/reference-dapp/src/app/transfer-message-action.ts"
+        "apps/reference-dapp/src/app/transfer-message-action.ts",
+        "apps/reference-dapp/src/app/api/conversations/read/route.ts"
       ],
       "suites": [
         "app.accounts.account-csp",
@@ -3444,6 +3694,7 @@
         "app.domain.saved-recipients",
         "app.e2e.auth-wallets",
         "app.server.managed-signing",
+        "app.server.managed-signing-universal",
         "app.server.managed-wallet-evm",
         "app.state.saved-recipients-store",
         "app.wallet-app.arming",
@@ -3482,6 +3733,7 @@
         "app.accounts.conversation-store.pg",
         "app.appv2.conversation-sync",
         "app.app.conversation-action",
+        "app.app.api.conversations.read.route",
         "app.accounts.conversation-seal",
         "app.accounts.conversation-store-page.pg",
         "app.accounts.transfer-message-store.pg",
@@ -3854,7 +4106,8 @@
         "app.backend.bitcoin-recipients-migrate.pg",
         "app.backend.bitcoin-wallet-links-migrate.pg",
         "app.backend.conversation-history-migrate.pg",
-        "app.backend.transfer-messages-migrate.pg"
+        "app.backend.transfer-messages-migrate.pg",
+        "app.backend.account-notifications-migrate.pg"
       ],
       "gaps": [
         "Synthetic events verify projection contracts, not production metrics completeness or telemetry delivery.",
@@ -3919,7 +4172,8 @@
         "apps/reference-dapp/src/admin/support/historical-reconciliation.ts",
         "apps/reference-dapp/src/admin/support/resolution.ts",
         "apps/reference-dapp/src/admin/support/wallet-batch-investigation.ts",
-        "apps/reference-dapp/src/components/admin/wallet-batch-check.tsx"
+        "apps/reference-dapp/src/components/admin/wallet-batch-check.tsx",
+        "apps/reference-dapp/src/admin/support/attention-release.ts"
       ],
       "suites": [
         "app.admin.http.pg",
@@ -3932,7 +4186,8 @@
         "app.admin.support.historical-reconciliation.pg",
         "app.user-funded.wallet-batch-investigation",
         "app.workflow-runs.user-funded-expiry.pg",
-        "app.e2e.admin-console"
+        "app.e2e.admin-console",
+        "app.admin.support.execution-reconciliation.pg"
       ],
       "gaps": [
         "Recovery is proven against loopback PostgreSQL, the real worker reconcile handler and a MOCKED chain; no production incident or public network was exercised.",
@@ -4391,12 +4646,14 @@
         "apps/reference-dapp/src/app/asset-catalog-action.ts",
         "apps/reference-dapp/src/app/solana-asset-catalog-action.ts",
         "apps/reference-dapp/src/app/solana-devnet-action.ts",
-        "apps/reference-dapp/src/app/portfolio-action.ts"
+        "apps/reference-dapp/src/app/portfolio-action.ts",
+        "apps/reference-dapp/src/app/api/dashboard/portfolio/route.ts"
       ],
       "suites": [
         "action-registry.asset-registry",
         "action-registry.engineering-regression",
         "action-registry.execution-capabilities",
+        "app.server.wallet-portfolio",
         "app.server.provider-boundary",
         "app.server.router-providers"
       ],
@@ -4579,7 +4836,9 @@
         "flofi-data-privacy",
         "flofi-security",
         "flofi-wallet-execution",
-        "flofi-workflow"
+        "flofi-workflow",
+        "flofi-protocol-integrations",
+        "flofi-swap"
       ],
       "sharedFinancialCore": false,
       "sources": [
@@ -4629,7 +4888,10 @@
         "app.components.copilot-automation-manager",
         "app.mcp.automation-status",
         "app.automations.market-monitoring",
-        "app.automations.market-monitoring.pg"
+        "app.automations.market-monitoring.pg",
+        "app.automations.multichain.pg",
+        "app.automations.price-source",
+        "app.automations.account-notifications.pg"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
@@ -4998,7 +5260,8 @@
         "docs/deploy/RELEASE-CONVERSATION-HISTORY-0042.reversal.sql",
         "packages/cloud-runtime/optional-migrations/0042_conversation_history.sql",
         "docs/deploy/RELEASE-TRANSFER-MESSAGES-0043.reversal.sql",
-        "packages/cloud-runtime/optional-migrations/0043_transfer_messages.sql"
+        "packages/cloud-runtime/optional-migrations/0043_transfer_messages.sql",
+        "packages/cloud-runtime/optional-migrations/0044_account_notification_links.sql"
       ],
       "suites": [
         "app.learning.automatic",
@@ -5036,7 +5299,9 @@
         "app.backend.conversation-history-migrate.pg",
         "app.accounts.conversation-store.pg",
         "cloud-runtime.certificate-0043.pg",
-        "app.backend.transfer-messages-migrate.pg"
+        "app.backend.transfer-messages-migrate.pg",
+        "cloud-runtime.certificate-0044.pg",
+        "app.backend.account-notifications-migrate.pg"
       ],
       "gaps": [
         "Disposable PostgreSQL does not establish hosted Neon operational compatibility, retention operations or legal LGPD compliance."
@@ -5127,7 +5392,8 @@
         "cloud-runtime.certificate-0040.pg",
         "cloud-runtime.certificate-0041.pg",
         "cloud-runtime.certificate-0042.pg",
-        "cloud-runtime.certificate-0043.pg"
+        "cloud-runtime.certificate-0043.pg",
+        "cloud-runtime.certificate-0044.pg"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -5289,7 +5555,10 @@
         "apps/reference-dapp/src/components/copilot-panel.tsx",
         "apps/reference-dapp/src/components/flofi-avatar.tsx",
         "apps/reference-dapp/src/components/proposal-review-position.ts",
-        "apps/reference-dapp/src/components/proposal-review.tsx"
+        "apps/reference-dapp/src/components/proposal-review.tsx",
+        "apps/reference-dapp/src/components/copilot-rich-text.tsx",
+        "apps/reference-dapp/src/components/copilot-rich-text.module.css",
+        "apps/reference-dapp/src/domain/copilot-actions.ts"
       ],
       "suites": [
         "app.components.conversation-cards",
@@ -5304,7 +5573,8 @@
         "app.e2e.chat-liquidity-positions",
         "app.domain.copilot-restore",
         "app.state.flofi-conversation-history",
-        "app.components.copilot-ai-restore"
+        "app.components.copilot-ai-restore",
+        "app.components.copilot-rich-text"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity."
@@ -5325,7 +5595,10 @@
       "sources": [
         "apps/reference-dapp/src/components/privacy-controls.tsx",
         "apps/reference-dapp/src/components/privacy-notice.tsx",
-        "apps/reference-dapp/src/components/privacy-notice.module.css"
+        "apps/reference-dapp/src/components/privacy-notice.module.css",
+        "apps/reference-dapp/src/components/cookie-notice.tsx",
+        "apps/reference-dapp/src/components/cookie-notice.module.css",
+        "apps/reference-dapp/src/domain/cookie-choice.ts"
       ],
       "suites": [
         "app.learning.automatic",
@@ -5334,7 +5607,10 @@
         "cloud-runtime.forward-compatibility.pg",
         "cloud-runtime.migration-manifest",
         "cloud-runtime.tenancy.pg",
-        "app.e2e.privacy-notice"
+        "app.e2e.privacy-notice",
+        "app.domain.cookie-choice",
+        "app.e2e.cookie-notice",
+        "app.components.privacy-notice"
       ],
       "gaps": [
         "Disposable PostgreSQL does not establish hosted Neon operational compatibility, retention operations or legal LGPD compliance."
@@ -5452,7 +5728,8 @@
         "apps/reference-dapp/src/components/technical-body.tsx",
         "apps/reference-dapp/src/components/token-amount-text.tsx",
         "apps/reference-dapp/src/components/wallet-address.tsx",
-        "apps/reference-dapp/src/components/batch-payment-fields.tsx"
+        "apps/reference-dapp/src/components/batch-payment-fields.tsx",
+        "apps/reference-dapp/src/state/dashboard-overview.ts"
       ],
       "suites": [
         "app.components.canvas-panel-reveal",
@@ -6045,6 +6322,7 @@
         "apps/reference-dapp/src/domain/bridge-estimate.ts",
         "apps/reference-dapp/src/domain/bridge-failure.ts",
         "apps/reference-dapp/src/domain/bridge-review-recovery.ts",
+        "apps/reference-dapp/src/domain/bridge-selection.ts",
         "apps/reference-dapp/src/domain/bridge-swap-authoring.ts",
         "apps/reference-dapp/src/domain/destination-wallet.ts",
         "apps/reference-dapp/src/domain/router-authoring.ts",
@@ -6092,7 +6370,6 @@
         "apps/reference-dapp/src/domain/assistant-answers.ts",
         "apps/reference-dapp/src/domain/assistant-facts.ts",
         "apps/reference-dapp/src/domain/assistant-welcome.ts",
-        "apps/reference-dapp/src/domain/batch-payment-chat.ts",
         "apps/reference-dapp/src/domain/build-entry-fields.ts",
         "apps/reference-dapp/src/domain/build-entry.ts",
         "apps/reference-dapp/src/domain/chat-action-variant.ts",
@@ -6128,6 +6405,7 @@
         "apps/reference-dapp/src/domain/intelligence/concepts.ts",
         "apps/reference-dapp/src/domain/intelligence/copy.ts",
         "apps/reference-dapp/src/domain/intelligence/goal-planner.ts",
+        "apps/reference-dapp/src/domain/intelligence/goal-routing.ts",
         "apps/reference-dapp/src/domain/intelligence/goal-strategy.ts",
         "apps/reference-dapp/src/domain/intelligence/goal-vocabulary.ts",
         "apps/reference-dapp/src/domain/intelligence/grounding.ts",
@@ -6145,7 +6423,8 @@
         "apps/reference-dapp/src/domain/step-reference.ts",
         "apps/reference-dapp/src/domain/token-amount-display.ts",
         "apps/reference-dapp/src/domain/token-fee.ts",
-        "apps/reference-dapp/src/domain/written-number.ts"
+        "apps/reference-dapp/src/domain/written-number.ts",
+        "apps/reference-dapp/src/domain/copilot-visuals.ts"
       ],
       "suites": [
         "app.domain.copilot-assist",
@@ -6202,7 +6481,8 @@
         "app.domain.jupiter-perps-chat",
         "app.domain.run-confirmation",
         "app.domain.copilot-agent",
-        "app.channels.core.conversation-agent"
+        "app.channels.core.conversation-agent",
+        "app.domain.copilot-visuals"
       ],
       "gaps": [
         "Goal plans compose certified sequence steps including funded liquidity after a conversion when the position and range are stated; Channel Core uses the public-quote discovery adapter.",
@@ -6327,7 +6607,8 @@
         "apps/reference-dapp/src/domain/asset-identity.ts",
         "apps/reference-dapp/src/domain/network-registry.ts",
         "apps/reference-dapp/src/domain/network-scope.ts",
-        "apps/reference-dapp/src/domain/solana-asset-catalog.ts"
+        "apps/reference-dapp/src/domain/solana-asset-catalog.ts",
+        "apps/reference-dapp/src/domain/token-display.ts"
       ],
       "suites": [
         "action-registry.asset-registry",
@@ -6335,7 +6616,8 @@
         "action-registry.execution-capabilities",
         "app.server.provider-boundary",
         "app.server.router-providers",
-        "app.domain.network-scope"
+        "app.domain.network-scope",
+        "app.domain.token-display"
       ],
       "gaps": [
         "Catalog/discovery and offline provider responses do not certify provider uptime or real execution."
@@ -6601,7 +6883,8 @@
         "app.domain.solana-lending-cards",
         "app.domain.solana-lending-sequence",
         "app.domain.solana-lending-presentation",
-        "app.server.agentic-performance"
+        "app.server.agentic-performance",
+        "app.lib.dashboard.terminal-outcomes"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -7050,7 +7333,8 @@
         "reference-executor.composition.fork",
         "reference-linter.composition",
         "reference-reconciler.evidence",
-        "workflow-contracts.revision-state"
+        "workflow-contracts.revision-state",
+        "app.lib.dashboard.terminal-outcomes"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -7134,7 +7418,8 @@
         "app.mcp.batch-payment-approval.pg",
         "app.server.solana-lending-flow",
         "app.platform.solana-lending-surfaces",
-        "app.mcp.market-intelligence"
+        "app.mcp.market-intelligence",
+        "app.mcp.request-facts"
       ],
       "gaps": [
         "External ChatGPT/Claude OAuth and approval acceptance remains manual; local gateway tests do not certify hosted clients."
@@ -7272,6 +7557,7 @@
         "apps/reference-dapp/src/platform/approve.ts",
         "apps/reference-dapp/src/platform/capabilities.ts",
         "apps/reference-dapp/src/platform/catalogs.ts",
+        "apps/reference-dapp/src/platform/recompose.ts",
         "apps/reference-dapp/src/platform/conversation-state.ts",
         "apps/reference-dapp/src/platform/executions.ts",
         "apps/reference-dapp/src/platform/explain.ts",
@@ -7365,6 +7651,7 @@
         ".gcloudignore",
         ".github/workflows/contracts.yml",
         ".github/workflows/governance.yml",
+        ".github/workflows/staging-sync.yml",
         ".gitignore",
         ".node-version",
         ".npmrc",
@@ -7431,7 +7718,8 @@
         "scripts/bootstrap-gitleaks.py",
         "scripts/gitleaks.toml",
         "scripts/secret_scan.py",
-        "scripts/public_evidence.py"
+        "scripts/public_evidence.py",
+        ".env.example"
       ],
       "suites": [
         "scripts.test_ci_agent_evolution",
@@ -8962,6 +9250,24 @@
         "apps/reference-dapp/src/server/testdata/universal/lifi-routes-sol-base.json",
         "apps/reference-dapp/src/server/universal-router/discovery.ts",
         "apps/reference-dapp/src/server/universal-router/evm-chain.ts",
+        "apps/reference-dapp/src/server/universal-router/mayan-cctp.ts",
+        "apps/reference-dapp/src/server/universal-router/mayan-execution.ts",
+        "apps/reference-dapp/src/server/universal-router/mayan-provider.ts",
+        "apps/reference-dapp/src/server/testdata/universal/mayan-swift-sdk-parity-2026-12-15.json",
+        "apps/reference-dapp/src/server/universal-router/mayan-swift.ts",
+        "apps/reference-dapp/src/server/testdata/universal/mayan-swift-2026-12-15.json",
+        "apps/reference-dapp/src/server/testdata/universal/mayan-quote-sol-base-direct.json",
+        "apps/reference-dapp/src/server/universal-router/mayan-evm.ts",
+        "apps/reference-dapp/src/server/universal-router/mayan-solana-destination.ts",
+        "apps/reference-dapp/src/server/testdata/universal/mayan-evm-base-sol-evidence.json",
+        "apps/reference-dapp/src/server/testdata/universal/mayan-solana-orders.json",
+        "apps/reference-dapp/src/server/testdata/universal/mayan-evm-eth-base-order-evidence.json",
+        "apps/reference-dapp/src/server/testdata/universal/mayan-mode-matrix-2026-12-15.json",
+        "apps/reference-dapp/src/server/testdata/universal/mayan-evm-eth-base-evidence.json",
+        "apps/reference-dapp/src/server/testdata/universal/mayan-quote-arbitrum-ethereum-direct.json",
+        "apps/reference-dapp/src/server/testdata/universal/mayan-quote-base-arbitrum-direct.json",
+        "apps/reference-dapp/src/server/testdata/universal/mayan-quote-sol-arbitrum-direct.json",
+        "apps/reference-dapp/src/server/testdata/universal/mayan-quote-sol-ethereum-direct.json",
         "apps/reference-dapp/src/server/universal-router/failure.ts",
         "apps/reference-dapp/src/server/universal-router/http.ts",
         "apps/reference-dapp/src/server/universal-router/mock-deployment.ts",
@@ -8985,6 +9291,14 @@
       ],
       "suites": [
         "app.server.router-service",
+        "app.server.universal-router.mayan-cctp",
+        "app.server.universal-router.mayan-service",
+        "app.server.universal-router.mayan-destinations",
+        "app.server.universal-router.mayan-evm",
+        "app.server.universal-router.mayan-evm-service",
+        "app.server.universal-router.mayan-evm-modes",
+        "app.server.universal-router.mayan-swift",
+        "app.server.universal-router.mayan-swift-service",
         "app.server.universal-router.service",
         "reference-compiler.bridge",
         "reference-executor.bridge",
@@ -9047,7 +9361,8 @@
         "apps/reference-dapp/src/server/copilot-toolkit.ts",
         "apps/reference-dapp/src/server/schema-compact.ts",
         "apps/reference-dapp/src/server/copilot-stream.ts",
-        "apps/reference-dapp/src/server/copilot-web.ts"
+        "apps/reference-dapp/src/server/copilot-web.ts",
+        "apps/reference-dapp/src/server/copilot-market-tools.ts"
       ],
       "suites": [
         "app.domain.copilot-context",
@@ -9063,7 +9378,10 @@
         "app.server.copilot-agent-providers",
         "app.server.copilot-agent-eval",
         "app.domain.copilot-agent",
-        "app.server.copilot-stream"
+        "app.server.copilot-stream",
+        "app.server.copilot-market-tools",
+        "app.server.copilot-presentation",
+        "app.domain.market-agent-context"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity.",
@@ -9498,7 +9816,8 @@
         "workflow-contracts.revision-state",
         "app.server.build-estimate-latency",
         "app.platform.state-host.pg",
-        "app.server.readiness"
+        "app.server.readiness",
+        "app.server.swap-deadline"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -9531,7 +9850,9 @@
         "flofi-admin-analytics",
         "flofi-infrastructure-ci",
         "flofi-security",
-        "flofi-workflow"
+        "flofi-workflow",
+        "flofi-channels",
+        "flofi-frontend-ux"
       ],
       "sources": [
         "skills/engineering/ai-orchestration/skill.json"
@@ -9649,13 +9970,11 @@
         "skills/networks/evm-core/skill.json",
         "skills/networks/solana/skill.json",
         "skills/operations/bridge/skill.json",
-        "skills/operations/execution/skill.json",
         "skills/operations/lending/skill.json",
         "skills/operations/liquidity/skill.json",
         "skills/operations/swap/skill.json",
         "skills/protocols/aave/skill.json",
         "skills/protocols/across/skill.json",
-        "skills/protocols/jupiter/skill.json",
         "skills/protocols/lifi/skill.json",
         "skills/protocols/orca/skill.json",
         "skills/protocols/relay/skill.json",
@@ -9668,7 +9987,7 @@
         "app.platform.engineering-skills"
       ],
       "gaps": [
-        "Eleven official documentation sites (and the third-party Arbitrum guide) were unreachable from the build session: they stay PENDING_VERIFICATION until fetched, reviewed, licensed and pinned. Jupiter and Arbitrum documentation repositories state no licence, so their pinned files are PENDING_VERIFICATION (change detection active).",
+        "Availability and licensing differ by reference. Consult skill.json and the latest explicit upstream report before relying on a site snapshot.",
         "Upstream checks run on demand (`skill_registry.py check-upstream --fetch`); no scheduled job runs them."
       ]
     },
@@ -9700,7 +10019,11 @@
         "flofi-protocol-integrations",
         "flofi-security",
         "flofi-wallet-execution",
-        "flofi-workflow"
+        "flofi-workflow",
+        "flofi-chat",
+        "flofi-data-privacy",
+        "flofi-channels",
+        "flofi-frontend-ux"
       ],
       "sources": [
         "skills/operations/token-transfers/skill.json"
@@ -10603,7 +10926,8 @@
         "app.workflow-runs.solana-batch-payment-run.pg",
         "app.platform-fee.revenue-origins.pg",
         "app.workflow-runs.execution-origins",
-        "app.backend.execution-origins-cloud.pg"
+        "app.backend.execution-origins-cloud.pg",
+        "app.workflow-runs.expiry-observation.pg"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -11050,7 +11374,10 @@
       "dependencies": [
         "flofi-chat",
         "flofi-frontend-ux",
-        "flofi-security"
+        "flofi-security",
+        "flofi-mcp",
+        "flofi-automations",
+        "flofi-channels"
       ],
       "sharedFinancialCore": false,
       "sources": [
@@ -11067,9 +11394,9 @@
         "apps/reference-dapp/src/server/token-intelligence.ts",
         "apps/reference-dapp/src/domain/market-intelligence-chat.ts",
         "apps/reference-dapp/src/app/market-intelligence-action.ts",
+        "apps/reference-dapp/src/server/market-intelligence-reads.ts",
         "apps/reference-dapp/src/state/copilot-market-reads.ts",
         "apps/reference-dapp/src/i18n/pt-market-intelligence-chat.ts",
-        "apps/reference-dapp/src/domain/market-execution.ts",
         "apps/reference-dapp/src/i18n/pt-market-execution.ts",
         "apps/reference-dapp/src/app/api/market/overview/route.ts",
         "apps/reference-dapp/src/app/api/market/asset/route.ts",
@@ -11080,7 +11407,10 @@
         "apps/reference-dapp/src/app/portfolio-intelligence-action.ts",
         "apps/reference-dapp/src/i18n/pt-portfolio-intelligence-chat.ts",
         "apps/reference-dapp/src/domain/market-monitoring-chat.ts",
-        "apps/reference-dapp/src/i18n/pt-market-monitoring-chat.ts"
+        "apps/reference-dapp/src/i18n/pt-market-monitoring-chat.ts",
+        "apps/reference-dapp/src/domain/market-agent-context.ts",
+        "apps/reference-dapp/src/domain/market-token-program.ts",
+        "apps/reference-dapp/src/server/market-mint-programs.ts"
       ],
       "suites": [
         "app.server.market-overview",
@@ -11100,17 +11430,21 @@
         "app.mcp.market-intelligence",
         "app.domain.market-monitoring-chat",
         "app.domain.market-language-variations",
-        "app.mcp.market-approval.pg"
+        "app.mcp.market-approval.pg",
+        "app.channels.route-discovery",
+        "app.domain.market-agent-context",
+        "app.server.market-mint-programs"
       ],
       "gaps": [
         "Informational CoinGecko market data (V2 home cards and the token selector preview): unit suites use recorded response shapes; live reads with the configured Pro key were verified only on loopback (2026-12-07), no CI job calls the provider, and Staging needs COINGECKO_API_PLAN=pro. Nothing in quotes, simulation or execution reads it.",
         "CG-001 CoinGecko onchain provider (Solana trending pools, token market data, token metadata): unit suite with documented response shapes only; no route or product surface reads it yet, and no live read has been verified from this build.",
         "CG-002 Market Discovery (trending, new pools, search, screen): unit suite through the onchain provider with documented response shapes only; the megafilter path (Analyst plan and above) and every live read are unverified, and no route or MCP tool calls it yet (the V2 chat reads it from CG-004).",
         "CG-003 Token Intelligence (market, metadata, top pools, holders, OHLCV, trades): unit suite through the onchain provider with documented response shapes only; the Analyst-plan endpoints (token OHLCV, token trades, top holders) and every live read are unverified, and no route or MCP tool calls it yet (the V2 chat reads it from CG-004).",
-        "CG-004 Market Intelligence in the V2 web chat (discovery with filters, research by exact mint, comparisons, follow-ups; EN/PT): unit suites with mocked CoinGecko HTTP through the real CG-001/002/003 services and the real conversation engine, plus the eval corpus replayed with market reads on; no browser test and no live read is verified, and the Telegram/WhatsApp channels do not offer it (marketReads is web only).",
+        "CG-004 Market Intelligence in the V2 web chat (discovery with filters, research by exact mint, comparisons, follow-ups; EN/PT): unit suites with mocked CoinGecko HTTP through the real CG-001/002/003 services and the real conversation engine, plus the eval corpus replayed with market reads on; no browser test and no live read is verified, and WhatsApp does not offer it (Telegram reads public market data since BUILD-FLOFI-MARKET-INTELLIGENCE-MULTICHAIN-001).",
         "CG-005 Intelligence to Execution (swap, buy, sell or bridge a token named from the chat's market context by position, research, comparison, symbol within the context or pasted mint; EN/PT): unit suite with mocked CoinGecko HTTP and the real conversation engine, authoring, commands and editor; proposals use the existing universal bridge (any other network to or from a Solana mint as mint@decimals) and the existing Jupiter swap (SOL/USDC/USDT only, so a same-network Solana swap into a discovered token is refused as unsupported). No route, quote, Simulate, Review or signing was exercised against a live provider, and no browser test covers it.",
         "CG-008 Market Monitoring (CoinGecko token prices in automation conditions and watches, chat authoring): unit and loopback PostgreSQL suites use recorded CoinGecko response shapes and a scripted token source only; no live CoinGecko read from the web deployment or the Railway worker has been verified from this build, and the worker reads token prices only where COINGECKO_API_KEY (and COINGECKO_API_PLAN) are set on it.",
-        "CG-009 certification: the browser profiles market-intelligence and market-monitoring run on MOCKED loopback harnesses (CoinGecko fixtures, mocked Solana chain) under the suite's presentation; the V2 presentation has no browser profile. Live CoinGecko answers were not verified from this build (the provider refuses onchain endpoints without a key); live Jupiter /build and Solana RPC reads were verified read-only for tokens named by exact mint; an owner-signed mainnet swap, the staged product and the real ChatGPT and Claude MCP clients remain owner validation (docs/deploy/RELEASE-COINGECKO-MARKET-INTELLIGENCE.md)."
+        "CG-009 certification: the browser profiles market-intelligence and market-monitoring run on MOCKED loopback harnesses (CoinGecko fixtures, mocked Solana chain) under the suite's presentation; the V2 presentation has no browser profile. Live CoinGecko answers were not verified from this build (the provider refuses onchain endpoints without a key); live Jupiter /build and Solana RPC reads were verified read-only for tokens named by exact mint; an owner-signed mainnet swap, the staged product and the real ChatGPT and Claude MCP clients remain owner validation (docs/deploy/RELEASE-COINGECKO-MARKET-INTELLIGENCE.md).",
+        "BUILD-FLOFI-MARKET-INTELLIGENCE-MULTICHAIN-001 (Base, Ethereum, Arbitrum One and Robinhood Chain across CG-002 to CG-008; MCP discover_tokens, research_token, compare_tokens and analyze_portfolio; Telegram public market reads): unit and loopback PostgreSQL suites with recorded CoinGecko response shapes, mocked wallet reads and the real conversation, MCP, channel and automation engines. No live CoinGecko read with a key, no browser profile, no EVM route, quote, Simulate or signing against a live provider and no real Telegram delivery were exercised. EVM direct swaps from market data are limited to each network's official swap catalog (a bridge leg may carry an exact contract, checked at Simulate); native ETH has no onchain pool data and no portfolio history beyond 24 hours (docs/builds/BUILD-FLOFI-MARKET-INTELLIGENCE-MULTICHAIN-001.md)."
       ]
     },
     {
@@ -11119,9 +11453,11 @@
       "dependencies": [
         "flofi-security",
         "flofi-wallet-execution",
-        "flofi-workflow"
+        "flofi-workflow",
+        "flofi-chat",
+        "flofi-frontend-ux"
       ],
-      "sharedFinancialCore": true,
+      "sharedFinancialCore": false,
       "sources": [
         "packages/workflow-contracts/src/jupiter-perps.ts"
       ],
@@ -11145,9 +11481,11 @@
       "dependencies": [
         "flofi-security",
         "flofi-wallet-execution",
-        "flofi-workflow"
+        "flofi-workflow",
+        "flofi-chat",
+        "flofi-frontend-ux"
       ],
-      "sharedFinancialCore": true,
+      "sharedFinancialCore": false,
       "sources": [
         "packages/action-registry/src/jupiter-perps.ts"
       ],
@@ -11171,9 +11509,11 @@
       "dependencies": [
         "flofi-security",
         "flofi-wallet-execution",
-        "flofi-workflow"
+        "flofi-workflow",
+        "flofi-chat",
+        "flofi-frontend-ux"
       ],
-      "sharedFinancialCore": true,
+      "sharedFinancialCore": false,
       "sources": [
         "packages/reference-compiler/src/jupiter-perps.ts"
       ],
@@ -11197,9 +11537,11 @@
       "dependencies": [
         "flofi-security",
         "flofi-wallet-execution",
-        "flofi-workflow"
+        "flofi-workflow",
+        "flofi-chat",
+        "flofi-frontend-ux"
       ],
-      "sharedFinancialCore": true,
+      "sharedFinancialCore": false,
       "sources": [
         "packages/reference-executor/src/jupiter-perps.ts"
       ],
@@ -11223,9 +11565,11 @@
       "dependencies": [
         "flofi-security",
         "flofi-wallet-execution",
-        "flofi-workflow"
+        "flofi-workflow",
+        "flofi-chat",
+        "flofi-frontend-ux"
       ],
-      "sharedFinancialCore": true,
+      "sharedFinancialCore": false,
       "sources": [
         "packages/reference-linter/src/jupiter-perps.ts"
       ],
@@ -11249,9 +11593,11 @@
       "dependencies": [
         "flofi-security",
         "flofi-wallet-execution",
-        "flofi-workflow"
+        "flofi-workflow",
+        "flofi-chat",
+        "flofi-frontend-ux"
       ],
-      "sharedFinancialCore": true,
+      "sharedFinancialCore": false,
       "sources": [
         "packages/reference-reconciler/src/jupiter-perps.ts"
       ],
@@ -11375,6 +11721,134 @@
       "gaps": [
         "Offline replays of read-only mainnet transcripts and an in-process chain double: these suites do not certify an owner-signed mainnet open or close, Jupiter Perps API uptime or keeper execution."
       ]
+    },
+    {
+      "id": "skills--automations",
+      "primary": "flofi-automations",
+      "dependencies": [
+        "flofi-protocol-integrations",
+        "flofi-security",
+        "flofi-wallet-execution",
+        "flofi-workflow",
+        "flofi-mcp"
+      ],
+      "sources": [
+        "skills/engineering/automations/skill.json"
+      ],
+      "suites": [
+        "scripts.test_ci_skill_registry",
+        "app.platform.engineering-skills"
+      ],
+      "gaps": [
+        "Upstream sources with unresolved licensing or availability remain advisory and are tracked in the manifests."
+      ]
+    },
+    {
+      "id": "skills--market-intelligence",
+      "primary": "flofi-protocol-integrations",
+      "dependencies": [
+        "flofi-automations",
+        "flofi-chat",
+        "flofi-mcp",
+        "flofi-security",
+        "flofi-swap",
+        "flofi-frontend-ux",
+        "flofi-workflow",
+        "flofi-wallet-execution",
+        "flofi-bridge"
+      ],
+      "sources": [
+        "skills/engineering/market-intelligence/skill.json"
+      ],
+      "suites": [
+        "scripts.test_ci_skill_registry",
+        "app.platform.engineering-skills"
+      ],
+      "gaps": [
+        "Upstream sources with unresolved licensing or availability remain advisory and are tracked in the manifests."
+      ]
+    },
+    {
+      "id": "skills--jupiter",
+      "primary": "flofi-protocol-integrations",
+      "dependencies": [
+        "flofi-security",
+        "flofi-swap",
+        "flofi-wallet-execution",
+        "flofi-workflow"
+      ],
+      "sources": [
+        "skills/protocols/jupiter/skill.json"
+      ],
+      "suites": [
+        "scripts.test_ci_skill_registry",
+        "app.platform.engineering-skills"
+      ],
+      "gaps": [
+        "Upstream sources with unresolved licensing or availability remain advisory and are tracked in the manifests."
+      ]
+    },
+    {
+      "id": "skills--execution",
+      "primary": "flofi-wallet-execution",
+      "dependencies": [
+        "flofi-automations",
+        "flofi-security",
+        "flofi-transfer-payments",
+        "flofi-workflow"
+      ],
+      "sources": [
+        "skills/operations/execution/skill.json"
+      ],
+      "suites": [
+        "scripts.test_ci_skill_registry",
+        "app.platform.engineering-skills"
+      ],
+      "gaps": [
+        "Upstream sources with unresolved licensing or availability remain advisory and are tracked in the manifests."
+      ]
+    },
+    {
+      "id": "domain--batch-recipient-resolution",
+      "primary": "flofi-chat",
+      "dependencies": [
+        "flofi-data-privacy",
+        "flofi-security",
+        "flofi-transfer-payments",
+        "flofi-wallet-execution",
+        "flofi-workflow",
+        "flofi-frontend-ux"
+      ],
+      "sources": [
+        "apps/reference-dapp/src/domain/batch-payment-chat.ts"
+      ],
+      "suites": [
+        "app.domain.copilot-batch-payment-recipients",
+        "app.domain.copilot-batch-payment-solana",
+        "app.domain.saved-recipients"
+      ],
+      "gaps": []
+    },
+    {
+      "id": "domain--market-order",
+      "primary": "flofi-protocol-integrations",
+      "dependencies": [
+        "flofi-chat",
+        "flofi-swap",
+        "flofi-bridge",
+        "flofi-security",
+        "flofi-wallet-execution",
+        "flofi-workflow"
+      ],
+      "sources": [
+        "apps/reference-dapp/src/domain/market-execution.ts"
+      ],
+      "suites": [
+        "app.domain.market-execution",
+        "app.domain.market-intelligence-chat",
+        "app.mcp.market-approval.pg"
+      ],
+      "gaps": []
     }
   ],
   "requiredPostgresSuites": [
@@ -11387,6 +11861,7 @@
     "app.admin.settings.pg",
     "app.admin.support-http.pg",
     "app.automations.beta-access.pg",
+    "app.automations.multichain.pg",
     "app.automations.remote.pg",
     "app.automations.replace.pg",
     "app.automations.scheduler.pg",
@@ -11482,6 +11957,11 @@
     "app.accounts.conversation-store-page.pg",
     "cloud-runtime.certificate-0043.pg",
     "app.backend.transfer-messages-migrate.pg",
-    "app.accounts.transfer-message-store.pg"
+    "app.accounts.transfer-message-store.pg",
+    "cloud-runtime.certificate-0044.pg",
+    "app.backend.account-notifications-migrate.pg",
+    "app.automations.account-notifications.pg",
+    "app.admin.support.execution-reconciliation.pg",
+    "app.workflow-runs.expiry-observation.pg"
   ]
 }

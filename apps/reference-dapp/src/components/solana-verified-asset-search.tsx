@@ -4,7 +4,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
 import { loadSolanaAssetCatalog } from '../app/solana-asset-catalog-action';
-import { searchSolanaCatalog, registerSolanaDisplayCatalog, type SolanaAssetCatalog } from '../domain/solana-asset-catalog';
+import { searchSolanaCatalog, registerSolanaDisplayCatalog, type SolanaAssetCatalog, type SolanaCatalogAsset } from '../domain/solana-asset-catalog';
 import { ProviderLogo, TokenBrandIcon } from './brand-icon';
 import type { AssetSearchCopy } from './asset-search';
 
@@ -12,7 +12,7 @@ import type { AssetSearchCopy } from './asset-search';
  * The search itself, for this component and for any other presentation of it (APPV2's token selector): the verified catalog, read when the
  * search opens and again on `retry`, narrowed by `query` to at most 12 results. A result's reference is `SOL` or `mint@decimals`.
  */
-export function useSolanaVerifiedSearch(query: string) {
+export function useSolanaVerifiedSearch(query: string, accept?: (asset: SolanaCatalogAsset) => boolean) {
   const [catalog, setCatalog] = useState<SolanaAssetCatalog | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading');
   const [attempt, setAttempt] = useState(0);
@@ -23,15 +23,16 @@ export function useSolanaVerifiedSearch(query: string) {
       .catch(() => { if (active) setStatus('unavailable'); });
     return () => { active = false; };
   }, [attempt]);
-  const results = status === 'ready' ? searchSolanaCatalog(catalog!.assets, query).slice(0, 12) : [];
+  // P01: an operation offers only what it can run (a swap selector leaves out Token-2022 mints); the catalog itself is unchanged.
+  const results = status === 'ready' ? searchSolanaCatalog(accept ? catalog!.assets.filter(accept) : catalog!.assets, query).slice(0, 12) : [];
   return { status, catalog, results, retry: () => setAttempt(n => n + 1) };
 }
 export const solanaReference = (token: { readonly native: boolean; readonly mint: string; readonly decimals: number }) => token.native ? 'SOL' : `${token.mint}@${token.decimals}`;
-export function SolanaVerifiedAssetSearch({ selected, onSelect, copy }: {
-  selected: string | undefined; onSelect(symbol: string): void; copy: AssetSearchCopy;
+export function SolanaVerifiedAssetSearch({ selected, onSelect, copy, accept }: {
+  selected: string | undefined; onSelect(symbol: string): void; copy: AssetSearchCopy; accept?: ((asset: SolanaCatalogAsset) => boolean) | undefined;
 }): ReactNode {
   const [query, setQuery] = useState('');
-  const { status, catalog, results, retry } = useSolanaVerifiedSearch(query);
+  const { status, catalog, results, retry } = useSolanaVerifiedSearch(query, accept);
   return <>
     <label className="composer-stock-search"><span className="composer-bridge-picker-heading">{copy.heading}</span>
       <input type="search" aria-label={copy.searchLabel} placeholder={copy.placeholder} autoComplete="off" spellCheck={false} maxLength={64}

@@ -33,6 +33,7 @@
  */
 import { BORROW_MINIMUM_HEALTH_FACTOR, type erc7710 } from '@defi-workflow-engine/reference-compiler';
 import type { RouterLog } from '@defi-workflow-engine/reference-compiler';
+import { ETHEREUM_USDT } from '../domain/price-assets.ts';
 import type { ChainTransport } from '../delegation/chains.ts';
 import { READ_ABANDONED, RPC_METHOD_UNAVAILABLE } from '../server/public-testnet-rpc.ts';
 import { depositMatches } from '../server/across-route.ts';
@@ -43,6 +44,10 @@ import type { EvmGroupCalls, UserCall } from './evm-calls.ts';
 const GET_USER_ACCOUNT_DATA = '0xbf92857c';
 /** `balanceOf(address)` of an ERC-20. */
 const BALANCE_OF = '0x70a08231';
+const TRANSFER_TRUE = '0x' + '1'.padStart(64, '0');
+// Ethereum USDT's existing transfer contract returns no value. Absent or malformed RPC data is never success.
+const transferSucceeded = (chain: string, token: string, result: unknown) =>
+  result === TRANSFER_TRUE || (result === '0x' && chain === 'eip155:1' && token.toLowerCase() === ETHEREUM_USDT);
 const word = (address: string) => address.toLowerCase().replace(/^0x/, '').padStart(64, '0');
 const hex = (v: bigint) => '0x' + v.toString(16);
 const uint = (v: unknown) => { if (typeof v !== 'string' || !/^0x[0-9a-fA-F]*$/.test(v)) throw new Error('USER_FUNDED_SIMULATION_INVALID'); return v === '0x' ? 0n : BigInt(v); };
@@ -82,7 +87,41 @@ function multicallFirstWord(returned: string): bigint {
 /** Exposed for tests: the classification of a failed `eth_simulateV1` answer. */
 export const simulationFailureKind = (message: string) => unsupported(message) ? 'UNSUPPORTED' : lagging(message) ? 'LAGGING' : 'OTHER';
 
-export async function simulateWalletBatch(t: ChainTransport, group: EvmGroupCalls, calls: readonly erc7710.Call[]): Promise<BatchSimulationResult> {
+/** Without eth_simulateV1, independent eth_calls all see the same funds. Track what earlier calls spend at that block.
+ * This is only a precheck. The prepared artifact still records no whole-batch simulation. */
+export async function checkBatchPaymentTokens(t: ChainTransport, group: EvmGroupCalls, calls: readonly erc7710.Call[]) {
+  const tokens = new Set(group.calls.flatMap(c => c.kind === 'ERC20_TRANSFER' ? [c.token.toLowerCase()] : []));
+  if (!tokens.size) return null;
+  const check = async (rpc: ChainTransport['rpc']) => {
+    const block = await rpc('eth_blockNumber', []);
+    if (typeof block !== 'string' || !/^0x[0-9a-fA-F]+$/.test(block)) return { code: 'USER_FUNDED_RPC_UNAVAILABLE', callIndex: null };
+    const remaining = new Map<string, bigint>();
+    for (const [i, c] of group.calls.entries()) {
+      if (c.kind !== 'ERC20_TRANSFER' && c.kind !== 'UNISWAP_V3_EXACT_INPUT_SINGLE') continue;
+      const token = (c.kind === 'ERC20_TRANSFER' ? c.token : c.tokenIn).toLowerCase();
+      if (!tokens.has(token)) continue;
+      let balance = remaining.get(token);
+      if (balance === undefined) {
+        const raw = await rpc('eth_call', [{ to: token, data: BALANCE_OF + word(group.owner) }, block]);
+        if (typeof raw !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(raw)) return { code: 'USER_FUNDED_SIMULATION_INVALID', callIndex: i };
+        balance = BigInt(raw);
+      }
+      const amount = BigInt(c.kind === 'ERC20_TRANSFER' ? c.amount : c.amountIn);
+      if (amount > balance) return { code: 'TRANSFER_INSUFFICIENT_TOKEN_BALANCE', callIndex: i };
+      if (c.kind === 'ERC20_TRANSFER') {
+        const call = calls[i]!;
+        const result = await rpc('eth_call', [{ from: group.owner, to: call.target, data: call.data, value: '0x0' }, block]);
+        if (!transferSucceeded(group.chain, token, result)) return { code: 'SIMULATION_REVERTED', callIndex: i };
+      }
+      remaining.set(token, c.kind === 'ERC20_TRANSFER' && c.to === group.owner ? balance : balance - amount);
+    }
+    return null;
+  };
+  try { return await (t.withReadProvider ? t.withReadProvider('batch-payment-tokens', check) : check(t.rpc)); }
+  catch { return { code: 'USER_FUNDED_RPC_UNAVAILABLE', callIndex: null }; }
+}
+
+export async function simulateWalletBatch(t: ChainTransport, group: EvmGroupCalls, calls: readonly erc7710.Call[], batchPayment = false): Promise<BatchSimulationResult> {
   if (calls.length !== group.calls.length || !calls.length) return { ok: false, code: 'USER_FUNDED_SIMULATION_INVALID', callIndex: null };
   const pools = aavePoolsOf(group.calls);
   // The simulated sequence: every call of the batch in order, each swap between two read-only balanceOf(owner) reads of its output token, then
@@ -128,6 +167,7 @@ export async function simulateWalletBatch(t: ChainTransport, group: EvmGroupCall
     const r = results[at[i]!] as { status?: unknown; returnData?: unknown; gasUsed?: unknown } | null;
     if (!r || r.status !== '0x1') return { ok: false, code: 'SIMULATION_REVERTED', callIndex: i };
     const returned = typeof r.returnData === 'string' ? r.returnData : '0x';
+    if (batchPayment && call.kind === 'ERC20_TRANSFER' && !transferSucceeded(group.chain, call.token, r.returnData)) return { ok: false, code: 'SIMULATION_REVERTED', callIndex: i };
     if (call.kind === 'ERC20_APPROVE' && returned !== '0x' && uint(returned) !== 1n) return { ok: false, code: 'SIMULATION_REVERTED', callIndex: i };
     let output: string | null = null;
     if (call.kind === 'UNISWAP_V3_EXACT_INPUT_SINGLE') {

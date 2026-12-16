@@ -55,6 +55,8 @@ describe('BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 Batch Payment run (Pos
         userFunded: { available: true, groups: [{ strategy: 'EVM_WALLET_BATCH', stepFrom: 0, stepTo: 2 }] }, recommended: 'USER_FUNDED' });
       const started = await workflowRunUserFundedStart(h.surface, approval.approvalId, wallets, ATOMIC);
       expect(started.view.workflowRun!.run).toMatchObject({ state: 'RUNNING', mode: 'USER_FUNDED', groups: [{ strategy: 'EVM_WALLET_BATCH', steps: [0, 2] }] });
+      await expect(workflowRunUserFundedPrepare(h.surface, approval.approvalId, wallets, 0, undefined, 'INJECTED', 'BATCH_SPONSORSHIP_REQUIRED'))
+        .rejects.toThrow('GAS_MECHANISM_CHANGED_REVIEW_REQUIRED');
       const prepared = await workflowRunUserFundedPrepare(h.surface, approval.approvalId, wallets, 0);
       const p = prepared.prepared as unknown as Batch;
       // Exactly: the deadline guard, then one transfer per recipient, in the person's order, each with its exact amount. Nothing hidden, nothing extra.
@@ -75,10 +77,38 @@ describe('BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 Batch Payment run (Pos
       expect(run).toMatchObject({ state: 'COMPLETED', mode: 'USER_FUNDED' });
       const steps = await h.store.steps(run.runId);
       expect(steps.map(s => s.state)).toEqual(['RECONCILED', 'RECONCILED', 'RECONCILED']);
+      expect(steps.map(s => s.outcome?.evidence?.environment)).toEqual(['MOCKED', 'MOCKED', 'MOCKED']);
+      const view = await runView(h.runs, run, { owner: true, outcomes: true });
+      expect(view.groups[0]).toHaveProperty('batches.0.principal.text', '150 USDC');
+      const requester = await runView(h.runs, run, { owner: false, outcomes: true });
+      expect(requester.groups[0]).not.toHaveProperty('batches');
+      expect(view.groups[0]!.submissions).toEqual([{ chain: BASE, hash, explorerUrl: null }]);
+      for (const step of view.steps) expect(step.outcome?.submissions).toEqual([{ chain: BASE, hash, explorerUrl: null }]);
       expect(steps.map(s => s.outcome?.spent)).toEqual([[{ asset: `${BASE}/erc20:${USDC}`, amount: '25000000' }], [{ asset: `${BASE}/erc20:${USDC}`, amount: '50000000' }],
         [{ asset: `${BASE}/erc20:${USDC}`, amount: '75000000' }]]);
       expect([A, B, C].map(r => base.control.tokenBalance(USDC, r))).toEqual([25_000_000n, 50_000_000n, 75_000_000n]);
       expect(base.control.tokenBalance(USDC, owner)).toBe(50_000_000n);
+      expect(base.control.sends()).toBe(0);
+    } finally { await t.drop(); }
+  });
+
+  it('recovery cannot complete a submitted batch when a previous pass recorded a conflicting terminal leg', async () => {
+    const t = await createTestDatabase();
+    try {
+      const { h, base, wallets, approval } = await start(t.db);
+      await workflowRunUserFundedStart(h.surface, approval.approvalId, wallets, ATOMIC);
+      const p = (await workflowRunUserFundedPrepare(h.surface, approval.approvalId, wallets, 0)).prepared as unknown as Batch;
+      const hash = base.control.walletBatch(h.d.evmOwner.address, evmCallsOf(p.group));
+      await workflowRunUserFundedAuthorize(h.surface, approval.approvalId, wallets, 0, { kind: 'EVM_WALLET_BATCH', batchId: p.request.id });
+      const { runId } = await ownedRun(h.runs, approval.approvalId, wallets);
+      // Simulate interruption after one leg was marked failed under the old incomplete-receipt handling.
+      expect(await h.store.groupTransition(runId, 0, ['AUTHORIZED'], 'SUBMITTED', { submission: { kind: 'EVM_WALLET_BATCH',
+        batchId: p.request.id, hashes: [hash], submittedAt: h.d.now().toISOString() } })).not.toBeNull();
+      expect(await h.store.stepTransition(runId, 0, ['DELEGATED'], 'FAILED', { code: 'SUBMISSION_REVERTED' })).not.toBeNull();
+      await h.drain(runId);
+      expect(await h.store.byId(runId)).toMatchObject({ state: 'ATTENTION', code: 'BATCH_PAYMENT_STEP_MISMATCH' });
+      expect((await h.store.groups(runId))[0]).toMatchObject({ state: 'UNCERTAIN', submission: { hashes: [hash] } });
+      expect((await h.store.steps(runId)).map(s => s.state)).toEqual(['FAILED', 'UNCERTAIN', 'UNCERTAIN']);
       expect(base.control.sends()).toBe(0);
     } finally { await t.drop(); }
   });

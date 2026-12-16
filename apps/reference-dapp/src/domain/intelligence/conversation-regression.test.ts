@@ -325,6 +325,11 @@ describe('goal-to-workflow acceptance: one message, a complete reviewable propos
     const sequence = workflowSequence(s.workflow, workflow => lintWorkflow(workflow, s.context))!;
     expect(sequence.steps.map(step => step.fundedBy)).toEqual([null, 0]);
   });
+  it('uses BEST for a cross-network holding without a routing preference', () => {
+    const s = mainnet();
+    const planned = s.say('I have 3 USDC on Base and want them on Arbitrum', intent.goal({ network: 'BASE', asset: 'USDC', amount: '3' }, { network: 'ARBITRUM' }));
+    expect(planned).toMatchObject({ kind: 'PROPOSAL', sentence: 'bridge 3 USDC from Base to Arbitrum One receive USDC via best slippage 100 bps' });
+  });
   it('"move my funds to Arbitrum with minimal total cost" asks each missing field once, then plans the cheapest-at-Review route', () => {
     const s = mainnet();
     const goal = (extra: Record<string, unknown>) => intent.goal({ ...extra }, { network: 'ARBITRUM' }, { preference: 'LOWEST_COST' });

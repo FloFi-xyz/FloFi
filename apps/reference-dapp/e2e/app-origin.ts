@@ -9,6 +9,7 @@
  */
 import type { Locator, Page } from '@playwright/test';
 import { PRIVACY_NOTICE_COOKIE, PRIVACY_NOTICE_VERSION } from '../src/domain/privacy-notice.ts';
+import { COOKIE_CHOICE_COOKIE, COOKIE_CHOICE_VERSION } from '../src/domain/cookie-choice.ts';
 import { LANGUAGE_COOKIE, type Language } from '../src/i18n/language.ts';
 
 export const E2E_DEFAULT_APP_PORT = 3000;
@@ -60,7 +61,16 @@ export function e2eNetworkScopeEnv(value = process.env.FLOFI_E2E_NETWORK_SCOPE):
 export function answeredPrivacyNotice(origin: string = E2E_APP_ORIGIN) {
   const url = new URL(origin);
   return { cookies: [{ name: PRIVACY_NOTICE_COOKIE, value: `${PRIVACY_NOTICE_VERSION}.NOT_NOW`, domain: url.hostname, path: '/', expires: -1, httpOnly: false,
-    secure: url.protocol === 'https:', sameSite: 'Lax' as const }], origins: [] };
+    secure: url.protocol === 'https:', sameSite: 'Lax' as const }, answeredCookieNotice(origin)], origins: [] };
+}
+/**
+ * BUILD-FLOFI-COPILOT-PRESENTATION-001: the same returning visitor already answered the compact cookie notice ("Reject all": nothing optional runs),
+ * so no suite's page carries the bottom-right card over its controls. The notice's own suite starts without it.
+ */
+export function answeredCookieNotice(origin: string = E2E_APP_ORIGIN) {
+  const url = new URL(origin);
+  return { name: COOKIE_CHOICE_COOKIE, value: `${COOKIE_CHOICE_VERSION}.REJECTED`, domain: url.hostname, path: '/', expires: -1, httpOnly: false,
+    secure: url.protocol === 'https:', sameSite: 'Lax' as const };
 }
 
 /**

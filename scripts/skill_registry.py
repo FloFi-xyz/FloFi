@@ -27,6 +27,7 @@ import argparse
 import datetime as dt
 import fnmatch
 import hashlib
+import http.client
 import importlib.util
 import json
 from pathlib import Path, PurePosixPath
@@ -414,7 +415,8 @@ def select(root=ROOT, paths=(), task="", networks=(), protocols=(), operations=(
     chosen = sorted(reasons, key=lambda s: (KIND_ORDER[s.split("/")[0]], s))
     if domains_filter is not None:
         chosen = [s for s in chosen if set(valid[s]["domains"]) & set(domains_filter)]
-    reviewers = sorted({d for s in chosen if s in direct for d in valid[s]["domains"]})
+    reviewers = sorted({d for s in chosen if s in direct for d in valid[s]["domains"]
+                        if domains_filter is None or d in domains_filter})
     rows = []
     for skill_id in chosen:
         skill = valid[skill_id]
@@ -428,7 +430,7 @@ def select(root=ROOT, paths=(), task="", networks=(), protocols=(), operations=(
     return {"skills": rows, "reviewers": reviewers,
             "reviewBatches": [reviewers[i:i + MAX_CONCURRENT_REVIEWS] for i in range(0, len(reviewers), MAX_CONCURRENT_REVIEWS)],
             "maxConcurrentSubagents": MAX_CONCURRENT_REVIEWS,
-            "note": "Reference knowledge for read-only review. Unverified sources are leads to check, never authority; "
+            "note": "Suggested readers only. Use agent_guard.py impact for review assignments. Unverified sources are leads to check, never authority; "
                     "deterministic tests, the capability registry and the runtime remain the evidence."}
 
 
@@ -478,7 +480,7 @@ def check_upstream(root=ROOT, snapshot=None, fetch=None, today=None):
                     observed = normalized_digest(path.read_bytes()) if path.is_file() else None
                 elif fetch is not None:
                     observed = fetch(url)
-            except (OSError, ValueError, urllib.error.URLError) as exc:
+            except (OSError, ValueError, http.client.HTTPException) as exc:
                 state = "UNREACHABLE: " + type(exc).__name__
             if observed is not None:
                 state = "UNPINNED" if not pinned else "UNCHANGED" if observed == pinned else "CHANGED"
@@ -499,12 +501,13 @@ def proposal(rows, today=None):
             "instructions": "Read each upstream change yourself, update SKILL.md only with verified facts, then record "
                             "reviewedDigest/reviewedAt/reviewedRevision in skill.json and open a pull request. "
                             "Never copy executable instructions or apply this file automatically.",
+            "unavailable": [row for row in rows if row["state"].startswith("UNREACHABLE")],
             "changes": [row for row in rows if row["state"] in {"CHANGED", "UNPINNED", "STALE"} and row["observed"]]}
 
 
 def changed_paths(base, root=ROOT):
     merge_base = subprocess.check_output(["git", "merge-base", "HEAD", base], cwd=root, text=True).strip()
-    changed = subprocess.check_output(["git", "diff", "--name-only", "-z", merge_base], cwd=root).decode().split("\0")
+    changed = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z", merge_base], cwd=root).decode().split("\0")
     changed += subprocess.check_output(["git", "ls-files", "--others", "--exclude-standard", "-z"], cwd=root).decode().split("\0")
     return sorted(set(filter(None, changed)))
 

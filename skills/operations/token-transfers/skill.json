@@ -2,7 +2,7 @@
   "format": "flofi.engineering-skill.v1",
   "id": "operations/token-transfers",
   "title": "Token standards and transfer review",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "networks": [],
   "protocols": [],
   "operations": [
@@ -13,7 +13,11 @@
     "flofi-wallet-execution",
     "flofi-protocol-integrations",
     "flofi-workflow",
-    "flofi-security"
+    "flofi-security",
+    "flofi-chat",
+    "flofi-data-privacy",
+    "flofi-channels",
+    "flofi-frontend-ux"
   ],
   "dependsOn": [
     "operations/execution"
@@ -31,7 +35,10 @@
       "packages/reference-executor/src/solana-transfer.ts",
       "packages/*batch-payment*",
       "apps/reference-dapp/src/*batch-payment*",
-      "apps/reference-dapp/src/user-funded/groups-solana-batch.test.ts"
+      "apps/reference-dapp/src/*/saved-recipients*",
+      "apps/reference-dapp/src/app/recipient-action*",
+      "apps/reference-dapp/src/user-funded/evm-reconcile*",
+      "apps/reference-dapp/src/*solana-batch*"
     ],
     "keywords": [
       "token transfer",
@@ -48,7 +55,10 @@
       "wallet-relayed transfer",
       "transfer reconciliation",
       "batch payment",
-      "asset.transfer.batch"
+      "asset.transfer.batch",
+      "saved recipient",
+      "saved recipients",
+      "recipient masking"
     ]
   },
   "capabilities": [
@@ -122,7 +132,7 @@
     }
   ],
   "guidance": "SKILL.md",
-  "guidanceDigest": "sha256:c3efcbcb65cdffb5148ecb30708167b01a68872ea04674254bdc14e281ab6fab",
+  "guidanceDigest": "sha256:44b859ccbfe9d4982927dca0529b83b535a1f8624580f524d08299c02d380aff",
   "reviewIntervalDays": 90,
   "authority": "ENGINEERING_REFERENCE_ONLY",
   "performance": []

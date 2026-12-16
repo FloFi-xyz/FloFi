@@ -2,7 +2,7 @@
   "format": "flofi.engineering-skill.v1",
   "id": "networks/evm-core",
   "title": "EVM transactions, fees, pinned reads and RPC pacing",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "networks": [
     "evm"
   ],
@@ -106,7 +106,7 @@
       "reviewedDigest": null,
       "reviewedAt": null,
       "crossCheckedAgainst": [],
-      "notes": "Official Ethereum developer skills index named by the owner; not reachable from the build session. Verify and pin before relying on it."
+      "notes": "Official documentation. Retrieved 2026-12-12. Unpinned pending review of content, revision stability and licensing."
     }
   ],
   "guidance": "SKILL.md",

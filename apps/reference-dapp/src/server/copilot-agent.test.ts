@@ -6,7 +6,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { COPILOT_AGENT_BUDGET, agentBudget, agentToolDefinitions, buildAgentRequest, copilotAgentEnabled, copilotAgentInstructions, readAgentRound, referenceLookup,
-  runCopilotAgent, schemaIssue, workflowCall, workflowInProgress } from './copilot-agent';
+  runCopilotAgent, schemaIssue, workflowCall, workflowInProgress, agentLeanStart } from './copilot-agent';
 import type { CopilotHttpResponse, CopilotTelemetry, CopilotTransport } from './copilot-service';
 import { COPILOT_TOOL_DEFINITIONS, copilotToolkitOf, type RouteDiscovery } from '../platform/copilot-tools';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from '../domain/intelligence/intelligence.test-harness';
@@ -38,6 +38,19 @@ const opens = calls({ name: 'open_workflow_capabilities', args: {}, id: 'call_op
 const WORKFLOW_NAMES = ['propose_workflow_steps', 'change_workflow_step', 'remove_workflow_step', 'plan_workflow_for_goal', 'manage_liquidity_position', 'propose_automation', 'manage_automation'];
 
 describe('the agent request', () => {
+  it('reserves space for a credit only for successful market data reads', async () => {
+    const name = 'discover_tokens';
+    for (const outcome of ['OK', 'MARKET_DATA_UNAVAILABLE']) {
+      const { transport } = scripted([calls({ name, args: {} }), say('market '.repeat(1000))]);
+      const result = await runCopilotAgent(request('trending'), { transport, settings, toolkit: {
+        definitions: [{ name, type: 'function' }], run: async () => ({ name, category: 'MARKET_DATA', outcome, output: { ok: outcome === 'OK' } }) } });
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.text.length).toBeLessThanOrEqual(COPILOT_AGENT_LIMITS.maxReplyLength);
+        expect(result.text.includes('Source: CoinGecko')).toBe(outcome === 'OK');
+      }
+    }
+  });
   it('asks for natural language: no output schema, agent instructions, the conversation before the volatile notes', () => {
     const body = buildAgentRequest(settings, [{ role: 'user', text: 'oi' }, { role: 'assistant', text: 'Olá!' }, { role: 'user', text: 'o que é slippage?' }],
       { surface: 'WEB', tools: agentToolDefinitions({ surface: 'WEB', workflow: true }), replyLanguage: 'PT', card: { workflow: [] }, glossary: 'Glossary:\nx' });
@@ -122,8 +135,9 @@ describe('one agent turn', () => {
     const result = await runCopilotAgent(request('how much SOL for 25 USDC from Base?'), { transport, settings, toolkit: copilotToolkitOf('PUBLIC_MAINNET', { discover }),
       telemetry: record => records.push(record) });
     expect(discover).toHaveBeenCalledTimes(1);
-    // No workflow work in progress: the workflow capabilities' schemas wait until the model opens them (BUILD-FLOFI-AGENTIC-PERFORMANCE-001).
-    expect(names(bodies[0]!)).toEqual([...COPILOT_TOOL_DEFINITIONS.map(tool => tool.name), 'flofi_reference', 'open_workflow_capabilities', 'workflow_lifecycle']);
+    // Default (Anthropic, channels): every capability from the first round, one tool list for the whole turn.
+    expect(names(bodies[0]!)).toEqual([...COPILOT_TOOL_DEFINITIONS.map(tool => tool.name), 'flofi_reference', ...WORKFLOW_NAMES, 'workflow_lifecycle']);
+    expect(names(bodies[1]!)).toEqual(names(bodies[0]!));
     const continued = bodies[1]!.input as { type?: string; call_id?: string; output?: string }[];
     expect(continued.filter(item => item.type === 'function_call')).toHaveLength(2);
     const outputs = continued.filter(item => item.type === 'function_call_output');
@@ -152,14 +166,14 @@ describe('one agent turn', () => {
     expect(JSON.parse(refused.output!)).toMatchObject({ ok: false, code: 'ARGUMENTS_INVALID' });
     expect(result).toMatchObject({ ok: true, intent: { kind: 'ACTION', action: { amount: '10' } } });
   });
-  it('starts lean without workflow work in progress, adds the capabilities when the model opens them, and never runs one it was not offered', async () => {
+  it('with the lean start, begins without the capabilities, adds them when the model opens them, and never runs one it was not offered', async () => {
     // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: the model decides; nothing is inferred from the user's words.
     const lean = scripted([say('Hi! How can I help?')]);
-    await runCopilotAgent(request('hi'), { ...lean, settings });
+    await runCopilotAgent(request('hi'), { ...lean, settings, leanStart: true });
     expect(names(lean.bodies[0]!)).toEqual(['flofi_reference', 'open_workflow_capabilities', 'workflow_lifecycle']);
     expect(JSON.stringify(lean.bodies[0]!.tools).length).toBeLessThan(JSON.stringify(agentToolDefinitions({ surface: 'WEB', workflow: true })).length / 5);
     const direct = scripted([calls({ name: 'propose_workflow_steps', args: { language: 'EN', actions: [swap] } }), say('Let me set that up.')]);
-    const refused = await runCopilotAgent(request('swap 10 usdc to eth on base'), { ...direct, settings });
+    const refused = await runCopilotAgent(request('swap 10 usdc to eth on base'), { ...direct, settings, leanStart: true });
     expect(refused).toMatchObject({ ok: true, intent: null });
     expect(JSON.parse((direct.bodies[1]!.input as { type?: string; output?: string }[]).find(item => item.type === 'function_call_output')!.output!))
       .toEqual({ ok: false, code: 'CAPABILITY_NOT_OPEN' });
@@ -168,6 +182,12 @@ describe('one agent turn', () => {
     expect(workflowInProgress({ steps: [], pending: null, request: { open: false } })).toBe(false);
     expect(workflowInProgress({ steps: [], pending: { summary: 'Swap 10 USDC' }, request: { open: false } })).toBe(true);
     expect(workflowInProgress(null)).toBe(false);
+    // Only a provider that accepts a tool list changing within the turn starts lean (Anthropic refused it in the real-model evaluation).
+    expect(agentLeanStart('OPENAI')).toBe(true);
+    expect(agentLeanStart('ANTHROPIC')).toBe(false);
+    const fixed = scripted([say('Hi! How can I help?')]);
+    await runCopilotAgent(request('hi'), { ...fixed, settings });
+    expect(names(fixed.bodies[0]!)).toEqual(expect.arrayContaining(WORKFLOW_NAMES));
   });
   it('returns the journey step on the web and never offers it to a chat channel', async () => {
     const web = await runCopilotAgent(request('ok, run it'), { ...scripted([calls({ name: 'workflow_lifecycle', args: { step: 'REVIEW' } })]), settings });
@@ -246,5 +266,26 @@ describe('one agent turn', () => {
     const many = Array.from({ length: COPILOT_AGENT_LIMITS.maxTranscriptMessages + 2 }, (_, index) => ({ role: index % 2 ? 'assistant' as const : 'user' as const, text: 'x' }));
     expect(await runCopilotAgent({ version: COPILOT_AGENT_VERSION, messages: many }, { ...scripted([say('x')]), settings })).toEqual({ ok: false, code: 'COPILOT_INPUT_INVALID' });
     expect(await runCopilotAgent(request('x'.repeat(COPILOT_AGENT_LIMITS.maxRequestCharacters + 1)), { ...scripted([say('x')]), settings })).toEqual({ ok: false, code: 'COPILOT_INPUT_INVALID' });
+  });
+});
+
+describe('BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001 (P02/P03): the market memory in an agent turn', () => {
+  const SOLANA = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', A = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU', USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const token = (mint: string, symbol: string) => ({ network: 'solana', chain: SOLANA, mint, symbol, name: symbol, decimals: 6 });
+  const memory = { list: [{ position: 1, network: 'solana', symbol: 'AAA', name: 'Alpha', address: A, decimals: 6, asset: `${A}@6`, tokenProgram: 'SPL Token', jupiterSwap: 'SUPPORTED' }], focus: [] };
+  it('hands the checked memory to the model and returns what this turn\'s market tools listed', async () => {
+    const name = 'discover_tokens';
+    const { transport, bodies } = scripted([calls({ name, args: { network: 'solana', mode: 'trending' } }), say('1. AAA\n2. none')]);
+    const result = await runCopilotAgent(request('Research the 4 token', { market: memory as never }), { transport, settings, toolkit: { definitions: [{ name, type: 'function' }],
+      run: async () => ({ name, category: 'MARKET_DATA', outcome: 'OK', output: { ok: true, chain: SOLANA, pools: [{ address: 'p', baseToken: token(A, 'AAA'), quoteToken: token(USDC, 'USDC') }], tokens: [] } }) } });
+    const notes = (bodies[0]!.input as { role: string; content: string }[]).filter(item => item.role === 'developer').map(item => item.content).join('\n');
+    expect(notes).toContain('market memory');
+    expect(notes).toContain(`${A}@6`);
+    expect(result).toMatchObject({ ok: true, market: { list: [{ address: A, symbol: 'AAA', decimals: 6 }], focus: [] } });
+  });
+  it('refuses a malformed memory like any malformed field', async () => {
+    const { transport } = scripted([say('hi')]);
+    const result = await runCopilotAgent(request('hi', { market: { list: [{ position: 3, address: 'x' }], focus: [] } as never }), { transport, settings });
+    expect(result).toMatchObject({ ok: false, code: 'COPILOT_INPUT_INVALID' });
   });
 });

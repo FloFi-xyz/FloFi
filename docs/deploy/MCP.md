@@ -17,8 +17,8 @@ revision and, statelessly, the 2025-era revisions current clients use (2025-11-2
 a fresh server instance; nothing is kept in memory between requests. Design and evidence: [MCP-001 plan](../builds/BUILD-MCP-001-PLAN.md)
 and [report](../builds/BUILD-MCP-001-REPORT.md); [MCP-002 plan](../builds/BUILD-MCP-002-PLAN.md) and [report](../builds/BUILD-MCP-002-REPORT.md).
 
-> The connected model is an untrusted interpreter. No tool signs, submits, approves a Review, or accepts calldata, contract
-> addresses, keys or seed phrases. OAuth authentication is not wallet ownership, an MCP account is not financial authority, and
+> The connected model is an untrusted interpreter. No tool signs, submits, approves a Review, or accepts calldata, keys or seed
+> phrases; a contract address is accepted only as an exact market token identity or a catalog-confirmed `contract@decimals` asset. OAuth authentication is not wallet ownership, an MCP account is not financial authority, and
 > an approval link is not financial authority. Execution always happens in FloFi: the owner proves their wallet, runs a fresh
 > simulation, reviews the Strategy Manifest, approves explicitly and signs with their own wallet.
 
@@ -84,9 +84,9 @@ clients in BUILD-MCP-002 (see the report's consumer acceptance section).
 
 | Scope | Tools |
 | --- | --- |
-| `flofi.strategy` | `get_supported_networks`, `get_supported_assets`, `get_capabilities`, `plan_strategy`, `compose_strategy`, `validate_strategy`, `review_strategy`, `simulate_strategy`; education and product guide (general knowledge, never live data): `explain_concept`, `explain_strategy`, `get_platform_help`; the static `list_automation_types` |
+| `flofi.strategy` | `get_supported_networks`, `get_supported_assets`, `get_capabilities`, `plan_strategy`, `compose_strategy`, `validate_strategy`, `review_strategy`, `simulate_strategy`; education and product guide (general knowledge, never live data): `explain_concept`, `explain_strategy`, `get_platform_help`; the static `list_automation_types`; CoinGecko market reads (reference data, read only): `discover_tokens`, `research_token`, `compare_tokens` and the Solana-only `discover_solana_tokens`, `research_solana_token`, `compare_solana_tokens` |
 | `flofi.approval` | `request_user_approval`, `get_approval_status`, `list_approvals`, `cancel_approval`; app-only (MCP Apps visibility `["app"]`, hidden from the model): `open_approval_session`, `get_execution_progress` |
-| `flofi.runs` | `get_account`, `get_portfolio`, `list_executions`, `get_execution_status`, `get_evidence`, `get_automation_status` (read-only) — only wallets the account **linked on FloFi** (`/connections`); `get_portfolio` only for links made under the current consent text (`FLOFI_MCP_PORTFOLIO_LINKS_FROM`) |
+| `flofi.runs` | `get_account`, `get_portfolio`, `list_executions`, `get_execution_status`, `get_evidence`, `get_automation_status` (read-only) — only wallets the account **linked on FloFi** (`/connections`); `get_portfolio`, `analyze_portfolio` and `analyze_solana_portfolio` only for links made under the current consent text (`FLOFI_MCP_PORTFOLIO_LINKS_FROM`) |
 
 BUILD-FLOFI-UNIVERSAL-CHANNELS-001: results that describe a workflow or execution add `conversationState` (`state`, `final`, `completed`,
 `nextStep`, `reason`) derived only from durable state — `DRAFT_CREATED`, `MISSING_INFORMATION`, `VALIDATION_REQUIRED`, `SIMULATION_COMPLETED`,
@@ -117,6 +117,8 @@ No account tool takes a wallet or address input.
 | `get_platform_help` | `{ topic? \| question?, language? }` | FloFi's platform guide on the MCP surface (`platformGuide(…, 'MCP')`: never an `APPLY_CHANGE` / `PREPARE_CHANGE` mode; web-only topics such as saved recipients are not offered); the whole guide without input; links are relative FloFi paths on `websiteUrl`. `PLATFORM_TOPIC_UNKNOWN`, `PLATFORM_HELP_INPUT_INVALID` |
 | `list_automation_types` | `{ language? }` | static: `SCHEDULED_DCA`, `PRICE_TRIGGER`, `DAILY_WATCH` with FloFi's EN/PT descriptions; `executionMode: CONFIRM_EACH_TIME` (the owner confirms every execution in their wallet); delegated execution retired (`EXECUTOR_FUNDED_GAS_RETIRED`); the automation FAQ; managing an automation is the owner's, in the FloFi app |
 | `get_automation_status` | `{ ruleId?, language? }` (`ruleId`: `aut_` + 26 base32) | read-only, owner-scoped AS each linked wallet (namespace kept: EVM and Solana; a developer credential: its granted EVM wallets), through the Automations read path (`server/automation-operation.ts`: embedded, or `POST /v1/automations/overview\|history` on the API with the owner header). Per rule: `summary`, `state`, `nextEvaluationAt`, `lastOutcome`, `explanation` (why it ran or not, from recorded facts) — never balances or approval links. `AUTOMATION_NOT_FOUND` (absent and not owned are identical), `MCP_WALLET_LINK_REQUIRED`, `AUTOMATIONS_NOT_ENABLED`; a failed wallet read makes the answer `status: INCOMPLETE` (never an empty list); a timeout is `STATUS_UNKNOWN`. No tool creates, pauses, resumes, archives, changes or approves an automation |
+| `discover_tokens`, `research_token`, `compare_tokens` | `{ network, mode, … }`, `{ network, address, historyDays? }`, `{ tokens: [{ network, address }] (2–4) }` | CoinGecko onchain reference data on Solana, Base, Ethereum, Arbitrum One and Robinhood Chain by exact contract or mint (the `*_solana_*` tools are the same reads for Solana); each token's `strategyAsset` (catalog-confirmed swap asset), EVM `bridgeAsset` and `strategyNote`; never a quote, a recommendation or authority; the account's hourly market budget ([build report](../builds/BUILD-FLOFI-MARKET-INTELLIGENCE-MULTICHAIN-001.md)) |
+| `analyze_portfolio` | `{ network \| 'all', days? }` | Portfolio Intelligence of the account's own consented linked wallets (EVM on the market mainnets, Solana), never an address from the conversation; price moves are not profit; PnL only from CoinGecko's `pnl`; the portfolio hourly budget, and the market budget when an EVM wallet is read |
 
 A `strategy` is a version 1 single action — `bridge`, `swap`, `supply`, `borrow`, `repay`, `withdraw`, `add_liquidity`,
 `lending_composition` (fields as in the `get_capabilities` examples) — or a version 2 workflow `{ "version": 2, "steps": [ … ] }`

@@ -13,16 +13,17 @@ import { requirementOf } from './steps.ts';
 const NOW = Date.parse('2026-10-10T12:00:00Z');
 const terms: DelegationTerms = { limits: { assets: [], maxExecutionsPerPeriod: { count: 2, period: 'WEEK' }, cooldownMinutes: 0, maxSlippageBps: 100 },
   expiresAt: '2027-01-10T00:00:00Z' };
-// What the Automations form and PR #77's grounded chat draft both produce (`groundAutomationDraft` → AutomationInput).
+// What the Automations form and PR #77's grounded chat draft both produce (`groundAutomationDraft` → AutomationInput). BUILD-FLOFI-PRODUCTION-CORRECTIONS-001:
+// Base Sepolia trades WETH (it has no native ETH swap), and a route names the asset it trades, so these fixtures name WETH.
 const dca: AutomationInput = { version: 1, kind: 'SCHEDULED_DCA', name: 'ETH DCA', schedule: { frequency: 'WEEKLY', weekday: 1, time: '09:00', timezone: 'Europe/Lisbon' },
-  action: { kind: 'ROUTE', asset: 'ETH', side: 'BUY', network: 'base-sepolia', amount: '50', slippageBps: 50 },
+  action: { kind: 'ROUTE', asset: 'WETH', side: 'BUY', network: 'base-sepolia', amount: '50', slippageBps: 50 },
   limits: { maxAmountPerExecution: '50', maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null }, expiresAt: null };
 const trigger: AutomationInput = { version: 1, kind: 'PRICE_TRIGGER', name: 'Buy the dip', timezone: 'UTC',
   condition: { type: 'PERCENT_DROP', asset: 'ETH', reference: '2500', percent: '5', checkEveryMinutes: 15 },
-  action: { kind: 'ROUTE', asset: 'ETH', side: 'BUY', network: 'base-sepolia', amount: '50', slippageBps: 50 },
+  action: { kind: 'ROUTE', asset: 'WETH', side: 'BUY', network: 'base-sepolia', amount: '50', slippageBps: 50 },
   limits: { maxAmountPerExecution: '50', maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 60, maxSlippageBps: null }, expiresAt: null };
 const workspaceForm: DelegatedAutomationInput = { version: 1, name: 'ETH DCA', trigger: { kind: 'SCHEDULE', schedule: { frequency: 'WEEKLY', weekday: 1, time: '09:00', timezone: 'Europe/Lisbon' } },
-  steps: [{ asset: 'ETH', side: 'BUY', network: 'base-sepolia', amount: '50', slippageBps: 50 }], limits: terms.limits, expiresAt: terms.expiresAt };
+  steps: [{ asset: 'WETH', side: 'BUY', network: 'base-sepolia', amount: '50', slippageBps: 50 }], limits: terms.limits, expiresAt: terms.expiresAt };
 
 describe('one authoring model: the canonical AutomationInput compiles to the delegated input', () => {
   it('yields exactly the delegated input the Automations steps form produces', () => {
@@ -48,11 +49,17 @@ describe('one authoring model: the canonical AutomationInput compiles to the del
       expect(requirement.value.workflowHash).toBe(confirm.binding.workflowHash);
     }
   });
+  it('never delegates an owner-confirmed route on Arbitrum One or Robinhood Chain (BUILD-FLOFI-AUTOMATION-MULTICHAIN-001)', () => {
+    for (const network of ['arbitrum-one', 'robinhood'] as const) {
+      const route: AutomationInput = { ...dca, action: { kind: 'ROUTE', asset: 'ETH', side: 'BUY', network, amount: '10', slippageBps: 50 } };
+      expect(delegatedSourceFromAutomation(route, terms, NOW), network).toEqual({ ok: false, code: 'DELEGATION_NOT_APPLICABLE' });
+    }
+  });
   it('represents Ethereum confirmation-mode actions without enabling mainnet delegation', () => {
     const ethereum: AutomationInput = { ...dca, action: { kind: 'ROUTE', asset: 'ETH', side: 'BUY', network: 'ethereum', amount: '10', slippageBps: 50 } };
     const source = delegatedSourceFromAutomation(ethereum, terms, NOW);
     expect(source).toMatchObject({ ok: true, value: { steps: [{ network: 'ethereum' }] } });
-    const composed = composeWorkflowBound({ action: 'swap', network: 'ethereum', inputAsset: 'USDC', outputAsset: 'WETH', amount: '10' }, undefined);
+    const composed = composeWorkflowBound({ action: 'swap', network: 'ethereum', inputAsset: 'USDC', outputAsset: 'ETH', amount: '10' }, undefined);
     if (!composed.ok) throw Error(composed.code);
     const requirement = requirementOf(composed);
     if (!requirement.ok) throw Error(requirement.code);

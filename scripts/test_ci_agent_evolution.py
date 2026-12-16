@@ -37,7 +37,9 @@ class AgentEvolutionTest(unittest.TestCase):
         self.write(self.source, "registered action\n")
         self.write(self.suite, "registered suite\n")
         self.git("add", ".")
-        self.git("-c", "user.email=ci@example.invalid", "-c", "user.name=CI", "commit", "-qm", "baseline")
+        # A detached post-commit repack can still write .git/objects/pack during TemporaryDirectory cleanup.
+        self.git("-c", "maintenance.autoDetach=false", "-c", "gc.autoDetach=false",
+                 "-c", "user.email=ci@example.invalid", "-c", "user.name=CI", "commit", "-qm", "baseline")
         self.base = self.git("rev-parse", "HEAD").strip()
 
     def git(self, *args):
@@ -83,7 +85,7 @@ class AgentEvolutionTest(unittest.TestCase):
         self.write(guard.MANIFEST, json.dumps(self.data))
         report = self.assess()
         self.assertEqual(["core"], report["inventoryChanges"])
-        self.assertEqual(["flofi-security", "flofi-wallet-execution", "flofi-workflow"], report["affectedDomains"])
+        self.assertEqual(["flofi-infrastructure-ci", "flofi-security", "flofi-wallet-execution", "flofi-workflow"], report["affectedDomains"])
 
     def test_required_suite_change_identifies_affected_domain(self):
         self.data["requiredUnitSuites"] = ["core.test"]
@@ -91,7 +93,7 @@ class AgentEvolutionTest(unittest.TestCase):
         report = self.assess()
         self.assertEqual({"requiredUnitSuites": {"added": ["core.test"], "removed": []}},
                          report["requiredSuiteChanges"])
-        self.assertEqual(["flofi-security", "flofi-workflow"], report["affectedDomains"])
+        self.assertEqual(["flofi-infrastructure-ci", "flofi-security", "flofi-workflow"], report["affectedDomains"])
 
     def test_engineering_instruction_changes_prompt_review(self):
         self.write("CLAUDE.md", "updated project instructions\n")

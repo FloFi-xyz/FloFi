@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { CopilotPanel } from './copilot-panel';
+import { CopilotPanel, CopilotPresentationContext, planCardPlace } from './copilot-panel';
 import { EditorOverviewPanel } from './editor-overview-panel';
 import { NetworkChoices, networkChoiceOptions, orderNetworkChoices } from './conversation-cards';
 import type { EditorOverview, EditorStep } from '../domain/editor-overview';
@@ -247,5 +247,26 @@ describe('P1-03: "View in plan" on a chat change', () => {
     expect(page('PT', [change])).toContain('>Ver no plano</button>');
     const { focus: _focus, ...plain } = change; void _focus;
     expect(page('EN', [plain])).not.toContain('View in plan');
+  });
+});
+
+describe('BUILD-FLOFI-UX-AUTOMATION-001: the plan card stays with the turn that changed the plan', () => {
+  const messages: ChatMessage[] = [{ id: 1, role: 'you', text: 'swap 2 USDC to WETH on Base' }, { id: 2, role: 'flofi', text: 'Swap added to your workflow.', plan: true },
+    { id: 3, role: 'you', text: 'what is slippage?' }, { id: 4, role: 'ai', text: 'Slippage is the most the price may move against you.' }];
+  it('places it before the person\'s next message after the marked turn, at the end when that turn is the latest, and at the end with no mark', () => {
+    expect(planCardPlace(messages)).toBe(2);
+    expect(planCardPlace(messages.slice(0, 2))).toBeNull();
+    expect(planCardPlace(messages.map(({ plan: _plan, ...message }) => { void _plan; return message; }))).toBeNull();
+    // The latest marked turn wins (a later change of the plan moves the card to it).
+    expect(planCardPlace([...messages, { id: 5, role: 'you', text: 'make it 3' }, { id: 6, role: 'flofi', text: 'Changed.', plan: true }])).toBeNull();
+  });
+  it('renders the card after the turn that changed the plan, with the unrelated question and its answer below it', () => {
+    const html = renderToStaticMarkup(createElement(CopilotPresentationContext.Provider, { value: { after: createElement('div', { id: 'plan-card-probe' }) } },
+      createElement(CopilotPanel, { conversation: conversation(true, messages) })));
+    const at = (text: string) => html.indexOf(text);
+    expect(at('Swap added to your workflow.')).toBeLessThan(at('plan-card-probe'));
+    expect(at('plan-card-probe')).toBeLessThan(at('what is slippage?'));
+    expect(at('what is slippage?')).toBeLessThan(at('Slippage is the most'));
+    expect(html.match(/plan-card-probe/g)).toHaveLength(1);
   });
 });

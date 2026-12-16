@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** CG-004: Portuguese for Market Intelligence in the chat (domain/market-intelligence-chat.ts), new keys only. */
 export const portugueseMarketIntelligenceChat: Readonly<Record<string, string>> = Object.freeze({
+  'Robinhood Chain\'s official Stock Token registry cannot be read right now, so FloFi cannot tell stock tokens apart; nothing is shown in their place.':
+    'O registro oficial de Stock Tokens da Robinhood Chain não pode ser lido agora, então a FloFi não consegue distinguir os tokens de ações; nada é mostrado no lugar.',
+  'Source: CoinGecko coin price (Ether), updated {0}.': 'Fonte: preço da moeda na CoinGecko (Ether), atualizado {0}.',
+  'Source: CoinGecko coin price (Ether); CoinGecko stated no update time.': 'Fonte: preço da moeda na CoinGecko (Ether); a CoinGecko não informou a hora da atualização.',
   'not stated': 'não informado',
   '{0} h ago': 'há {0} h',
   '{0} days ago': 'há {0} dias',
@@ -98,6 +102,8 @@ export const portugueseMarketIntelligenceChat: Readonly<Record<string, string>> 
   'CoinGecko is limiting requests right now; try again in a few minutes.': 'A CoinGecko está limitando as requisições agora; tente de novo em alguns minutos.',
   'This needs a paid CoinGecko plan (Analyst or above).': 'Isso exige um plano pago da CoinGecko (Analyst ou superior).',
   'CoinGecko did not answer in time.': 'A CoinGecko não respondeu a tempo.',
+  'Specify the matching mainnet for each token (Solana, Base, Ethereum, Arbitrum One or Robinhood Chain).': 'Especifique a rede principal de cada token (Solana, Base, Ethereum, Arbitrum One ou Robinhood Chain).',
+  'CoinGecko has no data for this asset on the selected network.': 'A CoinGecko não tem dados deste ativo na rede selecionada.',
   'CoinGecko has no data for this mint on Solana.': 'A CoinGecko não tem dados deste mint na Solana.',
   'CoinGecko\'s answer could not be read.': 'A resposta da CoinGecko não pôde ser lida.',
   'CoinGecko market data is not available right now ({0}); FloFi shows nothing in its place.': 'Os dados de mercado da CoinGecko não estão disponíveis agora ({0}); a FloFi não mostra nada no lugar.',
@@ -111,4 +117,31 @@ export const portugueseMarketIntelligenceChat: Readonly<Record<string, string>> 
   'FloFi could not read that request.': 'A FloFi não conseguiu ler esse pedido.',
   'Too many market data requests from this connection right now. Try again in a minute.':
     'Muitos pedidos de dados de mercado desta conexão agora. Tente de novo em um minuto.',
+  // BUILD-FLOFI-UX-AUTOMATION-001: the market answers' tables and lists.
+  '24h volume': 'Volume em 24h',
+  '24h change': 'Variação em 24h',
+  'Market cap': 'Capitalização de mercado',
+  'Pool created': 'Pool criado',
+  'Holders': 'Holders',
+  'Reserve across its pools': 'Reserva nos pools do token',
+  'Top 10 hold': 'Top 10 detêm',
+  'Price change over history': 'Variação no histórico',
+  'Token-level (CoinGecko)': 'Nível do token (CoinGecko)',
+  'Mint addresses are shortened here; research a token to see its full mint.': 'Os endereços mint aparecem abreviados aqui; pesquise um token para ver o mint completo.',
+  'FloFi lists at most {0} results here.': 'A FloFi lista no máximo {0} resultados aqui.',
+  'Only {0} results are available among the pools read; you asked for {1}.': 'Só há {0} resultados entre os pools lidos; você pediu {1}.',
+  // BUILD-FLOFI-COINGECKO-NOTIFICATIONS-PORTFOLIO-001 (P10): the web chat's cards.
+  'Mint authority': 'Autoridade de mint',
+  'Freeze authority': 'Autoridade de congelamento',
+  'Market cap not verified by CoinGecko for: {0}.': 'Capitalização de mercado não verificada pela CoinGecko para: {0}.',
+  'Not available for any token: {0}.': 'Indisponível para todos os tokens: {0}.',
+  'Token-level figures are CoinGecko\'s; history is each token\'s own chart window, holder shares are in beta.': 'Os números por token são da CoinGecko; o histórico é a janela do gráfico de cada token, e a distribuição de holders está em beta.',
+  'Market cap: not verified by CoinGecko': 'Capitalização de mercado: não verificada pela CoinGecko',
+  // BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001 (P05)
+  'Token program (read on chain): Token-2022. FloFi\'s Jupiter swap executes classic SPL tokens only, so FloFi cannot swap into or out of this token.':
+    'Programa do token (lido na rede): Token-2022. O swap da FloFi pela Jupiter executa apenas tokens SPL clássicos, então a FloFi não consegue trocar para este token nem a partir dele.',
+  'Token program (read on chain): SPL Token. FloFi\'s Jupiter swap supports it, subject to a route, Simulate and your Review.':
+    'Programa do token (lido na rede): SPL Token. O swap da FloFi pela Jupiter aceita este token, sujeito a uma rota, à Simulação e à sua Revisão.',
+  'Token program (read on chain): {0}. FloFi\'s Jupiter swap executes classic SPL tokens only; a Token-2022 token cannot be swapped in FloFi.':
+    'Programa do token (lido na rede): {0}. O swap da FloFi pela Jupiter executa apenas tokens SPL clássicos; um token Token-2022 não pode ser trocado na FloFi.',
 });

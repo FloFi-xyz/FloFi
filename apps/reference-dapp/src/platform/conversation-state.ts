@@ -25,7 +25,7 @@
  *
  * `final` means nothing changes without a new action by the person. Only CONFIRMED is ever reported as completion.
  */
-import { canonicalRunLifecycle, type CanonicalExecutionStatus, type CanonicalLifecycle } from '../domain/canonical-execution-status.ts';
+import { canonicalRunLifecycle, WORKFLOW_REVIEW_CODE, type CanonicalExecutionStatus, type CanonicalLifecycle } from '../domain/canonical-execution-status.ts';
 import { bridgeObservationPhase } from '../domain/execution-phase.ts';
 import { BATCH_PAYMENT_MAX_RECIPIENTS, BATCH_PAYMENT_MIN_RECIPIENTS } from '@defi-workflow-engine/workflow-contracts';
 import { MAX_WORKFLOW_STEPS } from '../engine/strategy-spec';
@@ -205,7 +205,12 @@ function runState(run: ApprovalRunFacts): ConversationState {
   if (run.observing && lifecycle.status === 'SETTLEMENT_PENDING' && bridgeObservationPhase(run.errorCode))
     return conversationState('PENDING_CONFIRMATION', run.errorCode);
   if (!run.lifecycle && (lifecycle.status === 'NOT_STARTED' || lifecycle.status === 'AUTHORIZATION_PENDING')) return conversationState('STATUS_UNKNOWN', 'READ_EXECUTION_STATUS');
-  const state = executionState(lifecycle, { reconciled: run.reconciled });
+  // BUILD-FLOFI-EXECUTION-RECONCILIATION-002 (developers review): the canonical lifecycle no longer counts a workflow review-required code as an
+  // issue of a settled run, but this approval read's strict evidence check (no error code) still fails on it and never will pass: keep the
+  // reconciled-with-attention reading here so such a run is never left "not reconciled yet" forever (partner-visible reads are unchanged).
+  const strictReviewCode = !run.lifecycle && lifecycle.status === 'RECONCILED' && run.reconciled === false && typeof run.errorCode === 'string'
+    && WORKFLOW_REVIEW_CODE.test(run.errorCode);
+  const state = executionState(strictReviewCode ? { ...lifecycle, status: 'RECONCILED_WITH_ATTENTION' } : lifecycle, { reconciled: run.reconciled });
   if (run.landed && (state.state === 'CANCELLED' || state.state === 'FAILED')) return conversationState('NEEDS_ATTENTION', 'EARLIER_ACTION_CONFIRMED');
   // Still observed (the generic reader's flag), or a reader-computed lifecycle that is not final while its run reads final: not final yet.
   if (run.observing === true && state.final && !state.completed) return conversationState('STATUS_UNKNOWN', 'OBSERVATION_PENDING');
@@ -364,7 +369,7 @@ const FAMILIES: readonly (readonly [RegExp, Plain])[] = [
   // CG-007: CoinGecko market data (discover_solana_tokens, research_solana_token, compare_solana_tokens, analyze_solana_portfolio), before the generic families.
   [/^MARKET_DATA_PLAN_REQUIRED$/, { EN: 'This market data needs a paid CoinGecko plan (Analyst or above) on this FloFi deployment. Nothing was estimated in its place.',
     PT: 'Estes dados de mercado exigem um plano pago da CoinGecko (Analyst ou superior) nesta implantação do FloFi. Nada foi estimado no lugar.' }],
-  [/^MARKET_TOKEN_NOT_FOUND$/, { EN: 'CoinGecko has no market data for this Solana mint.', PT: 'A CoinGecko não tem dados de mercado para este mint da Solana.' }],
+  [/^MARKET_TOKEN_NOT_FOUND$/, { EN: 'CoinGecko has no market data for this token on the selected network.', PT: 'A CoinGecko não tem dados de mercado para este token na rede selecionada.' }],
   [/^MARKET_DATA_/, { EN: 'CoinGecko market data is not available right now. Nothing was estimated in its place; try again in a few minutes.',
     PT: 'Os dados de mercado da CoinGecko não estão disponíveis agora. Nada foi estimado no lugar; tente de novo em alguns minutos.' }],
   // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (P0): balance reads that this FloFi deployment has not turned on (an operator setting), before the

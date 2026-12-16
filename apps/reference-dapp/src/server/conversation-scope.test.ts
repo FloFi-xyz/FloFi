@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({ session: null as { accountId: string; method?: string; loginWallet?: string } | null,
   host: {} as object | null, fail: false, catalog: [] as { accountId?: string }[] }));
 vi.mock('../accounts/account-host.ts', () => ({ accountHost: async () => { if (h.fail) throw new Error('db down'); return h.host; },
-  currentAccountSession: async (host: object | null) => host ? h.session : null }));
+  accountAvailability: () => ({ accounts: true }), currentAccountSession: async (host: object | null) => host ? h.session : null }));
 vi.mock('./platform-state-host.ts', () => ({ platformStateHost: async () => ({ tenantId: 'default', db: {} }) }));
 vi.mock('../platform/studio-catalog.ts', () => ({ listPublishedStudioIntegrations: async (_db: unknown, tenantId: string, requester: { accountId?: string }) => {
   h.catalog.push(requester); return [{ slug: 'public-network', tenantId, ...requester }];
@@ -47,6 +47,17 @@ describe('conversation scope of this request', () => {
     expect(await currentAccountBootstrap(env, true)).toMatchObject({ accountPresence: { accounts: true, signedIn: true },
       publishedIntegrations: [{ slug: 'public-network', accountId: 'acct_0123456789abcdef0123456789abcdef' }] });
     expect(h.catalog).toEqual([{}, {}, { accountId: 'acct_0123456789abcdef0123456789abcdef' }]);
+  });
+  it('seeds only the Credentials document from the verified account, without rereading the session', async () => {
+    const view = vi.fn().mockResolvedValue({ name: 'Owner' });
+    h.host = { service: { view }, privy: null };
+    expect(await currentAccountBootstrap(env, true, true)).not.toHaveProperty('credentialsAccount');
+    h.session = { accountId: 'acct_0123456789abcdef0123456789abcdef' };
+    expect(await currentAccountBootstrap(env, true)).not.toHaveProperty('credentialsAccount');
+    expect(await currentAccountBootstrap(env, true, true)).toMatchObject({ credentialsAccount: { account: { name: 'Owner' } } });
+    expect(view).toHaveBeenCalledExactlyOnceWith(h.session);
+    view.mockRejectedValueOnce(new Error('unavailable'));
+    expect(await currentAccountBootstrap(env, true, true)).not.toHaveProperty('credentialsAccount');
   });
   it('provides the exact public login wallet from the current verified session', async () => {
     const accountId = 'acct_0123456789abcdef0123456789abcdef';

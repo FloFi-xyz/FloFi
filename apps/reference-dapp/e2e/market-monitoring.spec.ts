@@ -49,7 +49,8 @@ test.describe('CG-009 Market Monitoring (MOCKED CoinGecko prices, loopback; no t
     const beforeAuthoring = (await walletRequests(page)).length;
 
     // Discover, then ask for a notification in other words than the build's own examples.
-    expect(await ask(page, 'What is trending on Solana right now?')).toContain(`mint ${BONK}`);
+    // The trending table shows full mints here: two of its rows share the symbol WOJAK (BUILD-FLOFI-UX-AUTOMATION-001).
+    expect(await ask(page, 'What is trending on Solana right now?')).toContain(`Bonk · ${BONK}`);
     const proposed = await ask(page, 'Let me know when Bonk goes above $0.00002');
     expect(proposed).toContain(`mint ${BONK} (Solana)`);
     expect(proposed).toContain('every 15 minutes');
@@ -68,12 +69,13 @@ test.describe('CG-009 Market Monitoring (MOCKED CoinGecko prices, loopback; no t
     expect(rule).toMatchObject({ execution_mode: 'CONFIRM_EACH_TIME', state: 'ACTIVE', binding: null,
       definition: { condition: { type: 'PRICE_ABOVE', asset: 'TOKEN', threshold: '0.00002', checkEveryMinutes: 15, token: { network: 'solana', mint: BONK, decimals: 5, symbol: 'Bonk' } } } });
 
-    // A conditional swap is proposed with its exact token and terms; this deployment hands no Solana mainnet swap to this (EVM) owner, and says so
-    // instead of creating it (the swap rule's own lifecycle runs on PostgreSQL with a Solana owner: automations/market-monitoring.pg.test.ts).
+    // A conditional swap is proposed with its exact token and terms. Each execution is a Solana swap that a Solana wallet signs, and this owner
+    // connected only an EVM wallet: the card asks for the Solana wallet instead of creating the rule for the EVM one (BUILD-FLOFI-UX-AUTOMATION-001;
+    // the swap rule's own lifecycle runs on PostgreSQL with a Solana owner: automations/market-monitoring.pg.test.ts).
     const swap = await ask(page, 'When the second token reaches $0.05, prepare a swap of 10 USDC into it');
     expect(swap).toContain('FloFi prepares a Jupiter swap of 10 USDC into Bonk on Solana');
     expect(swap).toContain('Nothing is authorized, spent or sent');
-    await expect(card.last()).toContainText('This action is not enabled on this deployment.');
+    await expect(card.last()).toContainText('Connect your Solana wallet to create this automation: each execution is a Solana swap that your Solana wallet signs.');
     await expect(card.last().getByRole('button', { name: 'Create automation', exact: true })).toBeDisabled();
     expect(await rows()).toHaveLength(1);
 

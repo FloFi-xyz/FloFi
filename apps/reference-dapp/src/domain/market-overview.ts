@@ -5,6 +5,8 @@
  * Greed index — the one its linked chart page shows) and prices. Informational only: no quote, simulation, review, signature or execution reads them. This module holds no key and no
  * endpoint, so the browser may import it.
  */
+export const COINGECKO_API_URL = 'https://www.coingecko.com/en/api';
+export const COINGECKO_CREDIT = /^(?:Source: (?:GeckoTerminal via )?|Fonte: (?:API da |dados (?:onchain|de mercado) da |preço da moeda na )?|Prices: |Preços: preços de referência onchain da |Native ETH uses the |PnL: |O ETH nativo usa o preço de referência do Ether da )CoinGecko\b/m;
 export const MARKET_ASSETS = [
   { id: 'bitcoin', symbol: 'BTC', name: 'Bitcoin' },
   { id: 'ethereum', symbol: 'ETH', name: 'Ethereum' },

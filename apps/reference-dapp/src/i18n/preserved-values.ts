@@ -3,6 +3,8 @@
  * This audit inventory is not a translation catalog and never changes product values. */
 export const preservedValues = new Set<string>([
   "Telegram",
+  // BUILD-FLOFI-MULTICHAIN-AUTOMATION-001: the price source named on an automation's details (a provider name, the same in every language).
+  "CoinGecko",
   // BUILD-FLOFI-IDENTITY-RECOVERY-UX-001: sign-in provider and campaign names.
   "Google",
   "Apple",

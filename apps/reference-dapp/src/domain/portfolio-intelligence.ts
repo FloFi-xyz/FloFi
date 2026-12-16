@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * CG-006 — Portfolio Intelligence: the serializable analysis of a Solana wallet (`server/portfolio-intelligence.ts` builds it) and its exact arithmetic.
+ * CG-006 — Portfolio Intelligence: the serializable analysis of connected wallets (`server/portfolio-intelligence.ts` builds it) and its exact arithmetic.
  *
- * - Balances and identity come only from FloFi's own wallet read (`server/wallet-portfolio.ts`, the Dashboard's read): native SOL, and the SPL /
+ * - Balances and identity come only from FloFi's own wallet read (`server/wallet-portfolio.ts`, the Dashboard's read): native ETH, ERC-20s, native SOL, and the SPL /
  *   Token-2022 mints of the verified token list, each by its exact mint. CoinGecko never states a balance here.
  * - Values: a holding's shown balance at CoinGecko's onchain reference price for that exact mint (native SOL at the wrapped SOL mint's price);
  *   where CoinGecko states none, the deployment's verified feed the Dashboard already used, if any. A holding with neither is listed unvalued, with
@@ -14,15 +14,29 @@
  *
  * Client-safe: no I/O.
  */
-import { usdCents } from './wallet-portfolio';
+import { SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
+import { onchainNetwork } from './onchain-market';
+import { isSolanaAddressText, normalizeEvmAddress, usdCents, type PortfolioNetwork } from './wallet-portfolio';
 import type { PortfolioDisplayBasis, PortfolioProvenance, PortfolioTokenCoverage } from './wallet-portfolio';
+
+// With EVM networks, owner is the connected EVM address. A mixed request binds the Solana wallet separately.
+// An omitted scope retains the original Solana contract.
+export type PortfolioScope = { readonly chains: readonly string[]; readonly solana?: string };
+export function validPortfolioScope(owner: string, value: unknown): value is PortfolioScope {
+  if (!value || typeof value !== 'object' || Object.keys(value).some(key => key !== 'chains' && key !== 'solana')) return false;
+  const { chains, solana } = value as PortfolioScope;
+  if (!Array.isArray(chains) || !chains.length || chains.length > 5 || new Set(chains).size !== chains.length
+    || !chains.every(chain => onchainNetwork(chain))) return false;
+  if (chains.length === 1 && chains[0] === SOLANA_MAINNET_CHAIN) return isSolanaAddressText(owner) && solana === undefined;
+  return !!normalizeEvmAddress(owner) && (chains.includes(SOLANA_MAINNET_CHAIN) ? isSolanaAddressText(solana) : solana === undefined);
+}
 
 /** The longest period whose price movement is read (daily candles); 1 day is CoinGecko's 24h change. */
 export const PORTFOLIO_MAX_DAYS = 30;
 /** Holdings (largest value first) whose price history is read for a period longer than a day: each costs one or two CoinGecko requests. */
 export const PORTFOLIO_HISTORY_ASSETS = 5;
 
-export type PortfolioValueSource = 'COINGECKO' | 'CHAINLINK' | 'FIXTURE';
+export type PortfolioValueSource = 'COINGECKO' | 'COINGECKO_NATIVE' | 'CHAINLINK' | 'FIXTURE';
 /** Why a holding has no value: no shown balance, a balance basis a reference price does not describe, no price, or prices that could not be read. */
 export type PortfolioUnvaluedReason = 'BALANCE_UNAVAILABLE' | 'DISPLAY_BASIS_UNSUPPORTED' | 'NO_PRICE' | 'PRICES_UNAVAILABLE';
 export type PortfolioPeriodMove = {
@@ -32,7 +46,7 @@ export type PortfolioPeriodMove = {
   /** The current balance's value change over the period from the price move only (signed "-12.34"); an estimate, never profit. */
   readonly estimatedChangeUsd: string | null;
   /** Where the start price came from: CoinGecko's 24h change, the token's daily chart, or its most liquid pool's daily chart. */
-  readonly source: 'token_price' | 'token_ohlcv' | 'pool_ohlcv' | null; readonly pool: string | null;
+  readonly source: 'coin' | 'token_price' | 'token_ohlcv' | 'pool_ohlcv' | null; readonly pool: string | null;
   /** Why there is no move (a closed code). */
   readonly unavailable: string | null;
 };
@@ -40,8 +54,11 @@ export type PortfolioAssetPnl = { readonly realizedUsd: number | null; readonly 
 export type PortfolioAsset = {
   /** The asset's number in the answer (1-based), the one "the 2nd token" refers to; null for wrapped SOL, which is SOL's token form (not numbered). */
   readonly position: number | null;
+  readonly chain: string;
+  /** Raw token units when the displayed balance uses the stock token's shares multiplier. */
+  readonly tokenUnits?: string;
   readonly symbol: string; readonly name: string;
-  /** The exact mint; null for native SOL. `priceMint`: the mint CoinGecko priced (native SOL: wrapped SOL's). */
+  /** The exact contract or mint, null for native currency. `priceMint`: the mint CoinGecko priced (native SOL: wrapped SOL's). */
   readonly mint: string | null; readonly priceMint: string; readonly decimals: number; readonly native: boolean;
   /** The shown balance in base units (the wallet read's `displayUnits`), or null when it cannot be shown. */
   readonly amount: string | null; readonly displayBasis: PortfolioDisplayBasis;
@@ -62,6 +79,8 @@ export type PortfolioPnl =
 export type PortfolioAnalysis = {
   readonly format: 'flofi.portfolio-intelligence.v1';
   readonly owner: string; readonly chain: string;
+  readonly scope?: PortfolioScope;
+  readonly networks?: readonly (PortfolioNetwork & { readonly pnl: PortfolioPnl })[];
   /** The wallet read: when, at which slot, from where, and whether any figure is test data. */
   readonly observedAt: string; readonly slot: number | null; readonly provenance: PortfolioProvenance; readonly mocked: boolean;
   readonly assets: readonly PortfolioAsset[];

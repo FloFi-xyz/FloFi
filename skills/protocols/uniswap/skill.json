@@ -2,7 +2,7 @@
   "format": "flofi.engineering-skill.v1",
   "id": "protocols/uniswap",
   "title": "Uniswap V3 on-chain quoting and the Trading API distinction",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "networks": [
     "evm",
     "ethereum",
@@ -104,7 +104,7 @@
       "reviewedDigest": null,
       "reviewedAt": null,
       "crossCheckedAgainst": [],
-      "notes": "Published page of the pinned source above. Pending verification — blocked: developers.uniswap.org is outside this session's allowed network (egress proxy 403 on CONNECT; WebFetch DNS ENOTFOUND), 2026-11-02."
+      "notes": "Official documentation. Retrieved 2026-12-12. Unpinned pending review of content, revision stability and licensing."
     }
   ],
   "guidance": "SKILL.md",

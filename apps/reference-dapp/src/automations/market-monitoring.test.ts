@@ -189,12 +189,43 @@ describe('what a person reads', () => {
     expect(usd('2950.5')).toBe('$2,950.50');
   });
   it('a token notification names the token by symbol and mint and the CoinGecko reference price, and authorizes nothing', () => {
-    const rule = { name: 'BONK price alert', definition: { condition: { type: 'PRICE_ABOVE', asset: 'TOKEN', token: BONK_TOKEN, threshold: '0.00002' } } } as unknown as RuleRecord;
+    const rule = { name: 'BONK price alert', owner: { namespace: 'solana', address: 'So1anaWa11et' + '1'.repeat(30) },
+      definition: { condition: { type: 'PRICE_ABOVE', asset: 'TOKEN', token: BONK_TOKEN, threshold: '0.00002' } } } as unknown as RuleRecord;
     const occurrence = { kind: 'PRICE', strategy: null, observation: { asset: 'TOKEN', token: BONK_TOKEN, priceUsd: '0.0000213', source: 'COINGECKO', evidence: 'PUBLIC_READ_ONLY' } } as unknown as OccurrenceRecord;
     const en = notificationText('EN', rule, occurrence), pt = notificationText('PT', rule, occurrence);
     expect(en).toContain('BONK (DezX…B263) observed at $0.0000213 (CoinGecko reference price)');
     expect(en).toContain('“BONK (DezX…B263) above $0.00002”');
     expect(en).toContain('This automation only notifies you.');
+    // P06: the wallet it belongs to (no network: it prepares no trade).
+    expect(en).toContain('\nWallet: Solana So1a…1111\n');
+    expect(pt).toContain('\nCarteira: Solana So1a…1111\n');
     expect(pt).toContain('preço de referência da CoinGecko');
+  });
+});
+
+describe('mainnet token monitoring', () => {
+  const mint = '0x4200000000000000000000000000000000000006';
+  const base: MarketToken = { network: 'base', mint, symbol: 'ETH', decimals: 18 };
+  const eth: MarketToken = { ...base, network: 'ethereum' };
+  const condition = { type: 'PRICE_ABOVE', asset: 'TOKEN', token: base, threshold: '2000', checkEveryMinutes: 15 };
+  it('batches by chain and deduplicates within it, preserving identical addresses on two networks', async () => {
+    const other = { ...base, mint: '0x' + 'a'.repeat(40) };
+    const cg = coinGecko([{ body: priceBody({ [mint]: '1', [other.mint]: '2' }) }, { body: priceBody({ [mint]: '3' }) }]);
+    const data = await cg.source.observe([base, other, eth, base], cg.at());
+    expect(data.get(`base:${mint}`)).toMatchObject({ observation: { token: base, priceUsd: '1' } });
+    expect(data.get(`ethereum:${mint}`)).toMatchObject({ observation: { token: eth, priceUsd: '3', provenance: { network: 'ethereum' } } });
+    expect(priceUrls(cg.fetcher)).toEqual([expect.stringContaining(`/networks/base/token_price/${mint},${other.mint}`),
+      expect.stringContaining(`/networks/eth/token_price/${mint}`)]);
+    expect(validateAutomationInput(watch({ assets: [], tokens: [base, eth] }), START).ok).toBe(true);
+    expect(validateAutomationInput(watch({ assets: [], tokens: [other, { ...other, mint: '0x' + 'A'.repeat(40) }] }), START).ok).toBe(false);
+  });
+  it('rejects mismatched networks and decimals, and binds by catalog address despite a misleading symbol', () => {
+    for (const patch of [{ network: 'ethereum', token: base }, { network: 'base', token: eth }])
+      expect(validateAutomationInput(tokenAlert({ condition, action: tokenSwap(patch) }), START)).toEqual({ ok: false, code: 'AUTOMATION_ACTION_ASSET_MISMATCH' });
+    const buy = { network: 'base', asset: 'TOKEN', side: 'BUY', token: base, amount: '10', slippageBps: 50 } as const;
+    expect(routeStrategy(buy)).toMatchObject({ strategy: { network: 'base', inputAsset: 'USDC', outputAsset: 'WETH' } });
+    expect(routeStrategy({ ...buy, side: 'SELL' })).toMatchObject({ strategy: { network: 'base', inputAsset: 'WETH', outputAsset: 'USDC' } });
+    expect(routeStrategy({ ...buy, token: { ...base, decimals: 6 } })).toEqual({ ok: false, code: 'AUTOMATION_TOKEN_ROUTE_UNAVAILABLE' });
+    expect(routeStrategy({ ...buy, network: 'ethereum', token: eth })).toEqual({ ok: false, code: 'AUTOMATION_TOKEN_ROUTE_UNAVAILABLE' });
   });
 });

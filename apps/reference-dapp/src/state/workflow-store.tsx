@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 import { forgetAaveReserves } from './aave-reserve-reads';
+import { ConversationBindingContext } from './conversation-binding';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useReducer, useRef, useState, useMemo, type Dispatch, type ReactNode } from 'react';
 import { BaseObservationError, createReviewContext, lintWorkflow, reviewContextForChain, type ReviewContext, type ReviewResult } from '@defi-workflow-engine/reference-linter';
 import { editorReducer, type EditorState } from '../domain/editor';
@@ -47,7 +48,12 @@ import { batchDraftWithSavedAsset, checkBatchPaymentDraft, defaultBatchPaymentDr
 import type { WalletEnvironment } from '../wallet/environment';
 
 type Pending = { valid: boolean; command: Command; diff: readonly string[]; review: ReviewResult | null; authoringId?: string; authoringAmount?: string };
-type Store = { restorationEpoch: number; state: EditorState; dispatch: Dispatch<Command>; context: ReviewContext;
+type Store = { restorationEpoch: number;
+  /**
+   * BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P03): the identity of the Canvas this browser put back on its own at the start of the visit (the
+   * P0 execution-continuity restore), or null. It is not an owner's choice to open that workflow: the public /app entry stays on its home for it.
+   */
+  browserCanvasId: string | null; state: EditorState; dispatch: Dispatch<Command>; context: ReviewContext;
   cryptoSelections: CryptoSelections; editCryptoSelection(id: string, selection: CryptoSelection, beneficiary?: string, automatic?: boolean): void;
   reviewCryptoPool(id: string, input: CryptoActionInput): string | null;
   actionSetup: CanvasActionSetup | null; amountInputs: CanvasAmountInputs; authoringIncomplete: boolean;
@@ -134,7 +140,7 @@ type Store = { restorationEpoch: number; state: EditorState; dispatch: Dispatch<
    * current step alone (a funded step bound to what its producer delivered), or the canonical workflow itself when it is not a sequence.
    * The Canvas and chat always edit the canonical `state.workflow`.
    */
-  runtimeWorkflow: Workflow; sequence: SequenceView | null;
+  runtimeWorkflow: Workflow; selectBridgeRuntime(authored: Workflow, prepared: Workflow): void; sequence: SequenceView | null;
   /** Records that the sequence's current step reconciled (from its own durable record); the next step becomes the runtime workflow. */
   completeSequenceStep(index: number, completion: StepCompletion): void;
   /**
@@ -262,7 +268,9 @@ async function readSequenceRecord(kind: string, runKey: string, sourceChain?: st
  * `persistCanvas` (P0 hotfix, execution continuity): the product Editor (/app) remembers its Canvas in this browser and puts it back on the next
  * load (`domain/editor-persistence.ts`); /approve, embedded signing and the engineering page never read or write it.
  */
-export function WorkflowProvider({ children, initialContext, initialWorkflowId = 'workflow-local', persistCanvas = false }: { children: ReactNode; initialContext: unknown; initialWorkflowId?: string; persistCanvas?: boolean }) {
+export function WorkflowProvider({ children, initialContext, initialWorkflowId = 'workflow-local', persistCanvas = false, accountScope }: { children: ReactNode; initialContext: unknown; initialWorkflowId?: string; persistCanvas?: boolean; accountScope?: string | null | undefined }) {
+  const binding = useContext(ConversationBindingContext);
+  const thread = binding && accountScope ? `${accountScope}|${binding.id}` : undefined;
   const [history, dispatchHistory] = useReducer(editorHistoryReducer, undefined, () => {
     const history = initialEditorHistory();
     return { ...history, editor: { ...history.editor, workflow: { ...history.editor.workflow, workflowId: initialWorkflowId } } };
@@ -271,6 +279,7 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
   const editorRef = useRef(state); editorRef.current = state;
   const historyRef = useRef(history); historyRef.current = history;
   const [restorationEpoch, setRestorationEpoch] = useState(0);
+  const [browserCanvasId, setBrowserCanvasId] = useState<string | null>(null);
   const [newWorkflow, setNewWorkflow] = useState(false);
   const [pendingRestorations, setPendingRestorations] = useState(0);
   const trackCanvasRestoration = useCallback(<T,>(read: Promise<T>): Promise<T> => {
@@ -305,9 +314,12 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     dispatchHistory({ type: 'COMMAND', command, context });
   }, [context]);
   // A recovered run's own workflow replaces the Canvas: no Batch Payment draft of the Canvas it replaced survives it (WS02, FE-BATCH-01).
-  const restoreLendingCanvas=useCallback((workflow:SemanticWorkflow)=>{ clearBatchDrafts(); dispatchHistory({type:'RESTORE_LENDING_CANVAS',workflow}); },[clearBatchDrafts]);
-  const restoreSolanaCompositionCanvas = useCallback((workflow: SemanticWorkflow) => { clearBatchDrafts(); dispatchHistory({ type: 'RESTORE_SOLANA_COMPOSITION_CANVAS', workflow }); }, [clearBatchDrafts]);
-  const restoreLiquidityCanvas = useCallback((workflow: SemanticWorkflow) => { clearBatchDrafts(); dispatchHistory({ type: 'RESTORE_LIQUIDITY_CANVAS', workflow }); }, [clearBatchDrafts]);
+  // The account's runtimes keep observing recovered runs. A conversation gets
+  // its Canvas exclusively from its own draft or explicit history restoration.
+  const conversationBound = Boolean(binding);
+  const restoreLendingCanvas=useCallback((workflow:SemanticWorkflow)=>{ if (conversationBound) return; clearBatchDrafts(); dispatchHistory({type:'RESTORE_LENDING_CANVAS',workflow}); },[conversationBound, clearBatchDrafts]);
+  const restoreSolanaCompositionCanvas = useCallback((workflow: SemanticWorkflow) => { if (conversationBound) return; clearBatchDrafts(); dispatchHistory({ type: 'RESTORE_SOLANA_COMPOSITION_CANVAS', workflow }); }, [conversationBound, clearBatchDrafts]);
+  const restoreLiquidityCanvas = useCallback((workflow: SemanticWorkflow) => { if (conversationBound) return; clearBatchDrafts(); dispatchHistory({ type: 'RESTORE_LIQUIDITY_CANVAS', workflow }); }, [conversationBound, clearBatchDrafts]);
   const addCanvasCommand = useCallback((command: Command, position: { x: number; y: number }) => {
     const preview = editorReducer(editorRef.current, command, context);
     if (!preview.error && testNetworksIntroduced(editorRef.current.workflow, preview.workflow).length) return;
@@ -323,21 +335,22 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
   const persistenceRead = useRef(false);
   const [persistenceReady, setPersistenceReady] = useState(false);
   useEffect(() => {
-    if (!persistCanvas || persistenceRead.current) return;
+    if (!persistCanvas || persistenceRead.current || binding?.id === 'cnv-hydrating') return;
     persistenceRead.current = true;
-    const stored = readPersistedEditor(editorStorage());
-    if (stored?.workflow) dispatchHistory({ type: 'RESTORE_PERSISTED_CANVAS', workflowId: stored.workflowId, workflow: stored.workflow,
+    const stored = conversationBound && !thread ? null : readPersistedEditor(editorStorage(conversationBound), thread);
+    if (stored?.workflow) { dispatchHistory({ type: 'RESTORE_PERSISTED_CANVAS', workflowId: stored.workflowId, workflow: stored.workflow,
       layout: readCanvasLayout(stored.workflow as unknown as Workflow), ...stored.dependencyBases ? { dependencyBases: stored.dependencyBases } : {} });
+      setBrowserCanvasId(stored.workflowId); }
     // BUILD-P0-MAINNET-EXECUTION-RELIABILITY (Incident F): a reload of a workflow the owner explicitly created — empty or already authored — stays
     // that new workflow (same identity; no recovered run of another workflow is brought onto it).
     else if (stored?.fresh) dispatchHistory({ type: 'ADOPT_DRAFT_IDENTITY', workflowId: stored.workflowId });
-    if (stored?.fresh) setNewWorkflow(true);
+    if (stored?.fresh || binding && !stored) setNewWorkflow(true);
     setPersistenceReady(true);
-  }, [persistCanvas]);
+  }, [persistCanvas, thread]);
   useLayoutEffect(() => {
     if (persistenceReady) delete document.documentElement.dataset.editorRestoring;
   }, [persistenceReady]);
-  useEffect(() => { if (persistCanvas && persistenceReady) persistEditor(editorStorage(), state.workflow, newWorkflow, state.dependencyBases); }, [persistCanvas, persistenceReady, state.workflow, state.dependencyBases, newWorkflow]);
+  useEffect(() => { if (persistCanvas && persistenceReady && (!conversationBound || thread)) persistEditor(editorStorage(conversationBound), state.workflow, newWorkflow, state.dependencyBases, thread); }, [thread, persistCanvas, persistenceReady, state.workflow, state.dependencyBases, newWorkflow]);
   const moveCanvasNodes = useCallback((positions: Readonly<Record<string, { x: number; y: number }>>) => {
     // WS02: the Batch Payment card being set up is no step yet: where it is dragged is kept with it (the history moves steps only).
     setBatchSetupRaw(current => {
@@ -439,7 +452,12 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
   const bound = runtimeStep?.bound ?? null;
   const producerDelivery = currentStep?.fundedBy !== null && currentStep?.fundedBy !== undefined ? completed[currentStep.fundedBy]?.received ?? null : null;
   const boundWorkflow = runtimeStep?.workflow ?? null;
-  const runtimeWorkflow = sequence && currentStep ? boundWorkflow ?? currentStep.projection : state.workflow;
+  const authoredStep = sequence && currentStep ? boundWorkflow ?? currentStep.projection : state.workflow;
+  // A prepared provider projection belongs to this exact step, revision and funding amount only.
+  // Never write it into the editable workflow or carry it into the next step.
+  const [bridgeRuntime, setBridgeRuntime] = useState<{ thread: string | undefined; authored: Workflow; prepared: Workflow } | null>(null);
+  const runtimeWorkflow = bridgeRuntime && bridgeRuntime.thread === thread && (bridgeRuntime.authored === authoredStep || JSON.stringify(bridgeRuntime.authored) === JSON.stringify(authoredStep)) ? bridgeRuntime.prepared : authoredStep;
+  const selectBridgeRuntime = (authored: Workflow, prepared: Workflow) => setBridgeRuntime({ thread, authored, prepared });
   const sequenceView: SequenceView | null = sequence && currentStep ? { steps: sequence.steps, cursor, current: currentStep, completed, bound, finished,
     fundingIssue: finished || currentStep.fundedBy === null ? null : currentStep.funding.some(f => completed[f.fundedBy]?.received == null) || producerDelivery === null ? 'DELIVERY_NOT_PROVEN'
       : currentStep.funding.some(f => completed[f.fundedBy]?.received === '0') || producerDelivery === '0' ? 'NOTHING_DELIVERED'
@@ -793,7 +811,7 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     const saved = viewportMemory.current;
     if (saved?.id === canvasId) delete saved[stacked ? 'stacked' : 'standard'];
   }, [canvasId]);
-  return <Context.Provider value={{ restorationEpoch, state, dispatch, context, restoreLendingCanvas, restoreSolanaCompositionCanvas, restoreLiquidityCanvas, adoptDraftIdentity: workflowId => dispatchHistory({ type: 'ADOPT_DRAFT_IDENTITY', workflowId }), restoreWorkflow: workflow => { setRestorationEpoch(n => n + 1); setPending(null); setStagedPosition(null); clearBatchDrafts(); dispatchHistory({ type: 'RESTORE_WORKFLOW', workflow }); },
+  return <Context.Provider value={{ restorationEpoch, browserCanvasId, state, dispatch, context, restoreLendingCanvas, restoreSolanaCompositionCanvas, restoreLiquidityCanvas, adoptDraftIdentity: workflowId => dispatchHistory({ type: 'ADOPT_DRAFT_IDENTITY', workflowId }), restoreWorkflow: workflow => { setRestorationEpoch(n => n + 1); setPending(null); setStagedPosition(null); clearBatchDrafts(); dispatchHistory({ type: 'RESTORE_WORKFLOW', workflow }); },
     canvasRestoring: pendingRestorations > 0, trackCanvasRestoration,
     createNewWorkflow: () => { setRestorationEpoch(n => n + 1); setNewWorkflow(true); setPending(null); setStagedPosition(null); clearBatchDrafts(); dispatchHistory({ type: 'NEW_WORKFLOW', workflowId: `workflow-${crypto.randomUUID()}` }); }, newWorkflow, canvasLayout: history.layout, canUndo: history.past.length > 0,
     actionSetup: history.actionSetup, amountInputs: history.amountInputs, authoringIncomplete,
@@ -802,7 +820,7 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     batchSetup, batchDrafts, startBatchSetup, editBatchDraft, discardBatchDraft, applyBatchDraft,
     recipientInputs: history.recipientInputs, editCanvasRecipient,
     canRedo: history.future.length > 0, undo, redo, moveCanvasNodes, addCanvasCommand, duplicateCanvasNodes, readCanvasViewport, rememberCanvasViewport, forgetCanvasViewport,
-    pending, propose, applyProposal, dismissProposal: () => setPending(null), commitChatCommand, undoChatCommit, stagedPosition, clearStagedPosition, stageLiquidityPosition, stageLendingPosition, ...reviewState, runtimeWorkflow, sequence: sequenceView, sequenceRestore, completeSequenceStep, recordExecutedAction, executedActions, executedNodeIds,
+    pending, propose, applyProposal, dismissProposal: () => setPending(null), commitChatCommand, undoChatCommit, stagedPosition, clearStagedPosition, stageLiquidityPosition, stageLendingPosition, ...reviewState, runtimeWorkflow, selectBridgeRuntime, sequence: sequenceView, sequenceRestore, completeSequenceStep, recordExecutedAction, executedActions, executedNodeIds,
     chain, eligibility, generateArtifacts, refreshArtifacts, accessCheck }}>
     <BaseObservationProvider>{children}</BaseObservationProvider>
   </Context.Provider>;

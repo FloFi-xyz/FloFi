@@ -32,6 +32,8 @@ import { closeSegment, emptyConversation, failureText, finishAgentTurn, finishTu
 import { parseLexicon, type LexiconEntry } from '../../domain/copilot-lexicon';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult } from '../../domain/copilot-agent';
 import { detectLanguage } from '../../domain/conversation-language';
+import { inertText, type CopilotMarketFacts, type CopilotMarketRead } from '../../domain/market-intelligence-chat';
+import { networkIdentity } from '../../domain/network-registry';
 import { solanaLendingExactNotes, type CopilotLendingFacts, type CopilotLendingRead } from '../../domain/solana-lending-copilot';
 import { CONCEPT_IDS, CONCEPT_LEVELS, CONCEPT_PROTOCOLS } from '../../domain/intelligence/concepts';
 import { editorReducer, initialEditor } from '../../domain/editor';
@@ -129,7 +131,10 @@ export type TurnInput = { readonly content: TurnContent; readonly state: Channel
    * wired by the entry point), which FloFi answers deterministically. A chat channel knows no owner wallet: it never reads positions (FloFi says
    * they are on the FloFi Dashboard and in its web chat with the wallet connected). Absent: FloFi says it cannot read lending data here.
    */
-  readonly lending?: ChannelLendingReads | null };
+  readonly lending?: ChannelLendingReads | null;
+  /** Telegram can request public market facts. A conversation identity never supplies a wallet. */
+  readonly market?: ChannelMarketRead | null };
+export type ChannelMarketRead = (request: Exclude<CopilotMarketRead, { kind: 'PORTFOLIO' }>) => Promise<CopilotMarketFacts>;
 /** `read`: one public market read FloFi asked for, merged into the facts already read this turn. No owner, no positions; read-only. */
 export type ChannelLendingReads = { readonly read: (request: CopilotLendingRead, previous?: CopilotLendingFacts) => Promise<CopilotLendingFacts> };
 /** Reads one message may make before it is answered, counted once across the local answer and the interpreted one (the web chat's bound). */
@@ -203,6 +208,9 @@ function decodeCopilot(raw: unknown, env: CopilotEnvironment): CopilotConversati
   if (concept !== undefined && concept !== null && !((CONCEPT_IDS as readonly unknown[]).includes(concept.id) && (CONCEPT_LEVELS as readonly unknown[]).includes(concept.level)
     && (concept.protocol === null || (CONCEPT_PROTOCOLS as readonly unknown[]).includes(concept.protocol)))) (conversation as { concept?: unknown }).concept = null;
   if (conversation.recipientOffer !== undefined) (conversation as { recipientOffer?: unknown }).recipientOffer = null;
+  // A chat channel knows no owner wallet: a market context never carries a portfolio (its holdings belong to a web wallet session).
+  const market = conversation.market as { portfolio?: unknown } | null | undefined;
+  if (market && typeof market === 'object' && 'portfolio' in market) (conversation as { market?: unknown }).market = { ...market, portfolio: undefined };
   const automation = conversation.automation as { input?: unknown; created?: unknown } | null | undefined;
   // The stored input is FloFi's own sealed proposal; the engine validates it again before re-proposing it.
   const input = automation?.input as { version?: unknown; kind?: unknown } | null | undefined;
@@ -253,6 +261,26 @@ function withCopilot(state: ChannelState, conversation: CopilotConversation, env
 }
 const choicesOf = (options: readonly string[]): ReplyChoice[] => options.slice(0, 4).map((label, i) => ({ id: `c${i + 1}`, label }));
 
+/**
+ * Telegram renders plain text and turns domains, URLs, @handles and /commands into entities by itself: a CoinGecko name or label must never
+ * become a link or a mention inside FloFi's own message. The web chat's Markdown escapes are not Telegram's, so they are removed.
+ */
+const telegramPlain = (line: string) => inertText(line.replace(/\\([\\`*_[\]~|()#>!+.-])/g, '$1'));
+/** Telegram is plain text. Keep rows and their ordinals intact across messages, including each network's coverage and source. */
+function marketMessages(body: string, choices: ReplyChoice[], link: ChannelReply['link']): ChannelReply[] {
+  const messages: ChannelReply[] = [];
+  let part = '';
+  for (const line of body.replace(/^### /gm, '').replace(/^\|[:|-]+\|\n/gm, '').replace(/(?<!\\)[*`]/g, '').split('\n').map(telegramPlain)) {
+    // Market labels are already bounded. Leave space under the 4096-character and sealed outbox byte bounds.
+    if (part.trim() && part.length + line.length + 1 > 3900) { messages.push(text(part.trim())); part = ''; }
+    part += line + '\n';
+  }
+  if (part.trim()) messages.push(text(part.trim()));
+  // The reply's choices and link stay on its last part, where the person answers (the state keeps the same choices).
+  const last = messages.pop();
+  return last ? [...messages, { ...last, choices, link }] : messages;
+}
+
 /** One turn. `interpret` is called at most once, only when the engine asks for the model, and never for a local or exact command. */
 export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   const { content, optedOut } = input;
@@ -278,7 +306,8 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   if (stepCommand) state = { ...state, language: stepCommand[2] };
   if (memoryCommand) state = { ...state, language: memoryCommand[2] };
   const m = channelCopy(state.language), greet = (replies: ChannelReply[]) => state.greeted ? replies : [text(m.firstContact(input.support, input.privacy)), ...replies];
-  if (optedOut) return local?.[0] === 'OPT_IN' ? decision('OPT_IN', 'OPTED_IN', [text(m.optedIn), text(m.help(input.support, input.privacy))], { ...freshState(state.language), greeted: true })
+  const startingSubscription = content.kind === 'TEXT' && content.telegramStart && local?.[0] === 'SUBSCRIBE';
+  if (optedOut && !startingSubscription) return local?.[0] === 'OPT_IN' ? decision('OPT_IN', 'OPTED_IN', [text(m.optedIn), text(m.help(input.support, input.privacy))], { ...freshState(state.language), greeted: true })
     : decision('IGNORE', 'IGNORED_OPTED_OUT', []);
   // BTC-NATIVE-001 (security review): an open Buy Bitcoin question lives for exactly one turn; any other turn (CANCEL, a new request…) drops it.
   const greeted = { ...state, greeted: true, choices: [], buyBitcoin: null };
@@ -319,12 +348,17 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   let lending: TurnLending | null = input.lending ? {} : null;
   const pending = state.pending;
   const agentic = Boolean(input.agent && input.interpret);
-  let env = environment(pending, learning, surface, lending, agentic);
+  const market = surface === 'TELEGRAM' ? input.market : null;
+  const turnEnvironment = (): CopilotEnvironment => ({ ...environment(pending, learning, surface, lending, agentic), ...market ? { marketReads: true } : {} });
+  let env = turnEnvironment();
   const conversation = decodeCopilot(state.copilot, env);
   const openQuestion = conversation.draft !== null || state.choices.length > 0;
   if (!openQuestion && AUTHORIZATION.test(normalized)) return decision('REPLY', 'AUTHORIZATION_REFUSED', greet([text(m.authority)]), greeted);
   // Catalog-network symbols resolve only in validated catalogs, registered for the networks this request names (where the deployment enables them).
-  await input.catalogs?.([...conversation.segment, raw].join('\n'));
+  // A follow-up may omit the network, and another instance may receive it. Load only registry names, never provider labels.
+  const previous = market && conversation.market;
+  const networks = previous ? new Set([...previous.list, ...previous.focus].map(token => token.chain && networkIdentity(token.chain)?.name).filter(Boolean)) : [];
+  await input.catalogs?.([...conversation.segment, raw, ...networks].join('\n'));
   // BTC-NATIVE-001: Buy Bitcoin, read deterministically and asked one field at a time (the web chat's same journey, domain/buy-bitcoin.ts), then the
   // exact universal bridge command to Bitcoin. "My wallet" never becomes a Bitcoin address; nothing reaches a model.
   const bitcoinLanguage = PORTUGUESE.test(raw) ? 'PT' : state.language;
@@ -389,11 +423,18 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     if (!request || !lending || !input.lending || lendingReads >= LENDING_READS_PER_TURN) return false;
     lendingReads += 1;
     lending = { facts: await input.lending.read(request, lending.facts) };
-    env = environment(pending, learning, surface, lending, agentic);
+    env = turnEnvironment();
     return true;
   };
   let start = startTurn(before, raw, env);
   while (start.kind === 'LOCAL' && await readLending(start.reply.lendingRead)) start = startTurn(before, raw, env);
+  if (start.kind === 'LOCAL' && start.reply.marketRead && market) {
+    const read = start.reply.marketRead;
+    // The same single bounded read as the web chat. Even a failed read is final for this message.
+    const marketFacts = read.kind === 'PORTFOLIO' ? {} : await market(read).catch(() => ({}));
+    env = { ...env, marketFacts };
+    start = startTurn(before, raw, env);
+  }
   let reply, next: CopilotConversation, interpreted: string | null = 'LOCAL';
   if (start.kind === 'LOCAL') ({ reply, next } = start);
   else if (input.agent && start.agentRequest) {
@@ -446,7 +487,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     : reply.link && CHANNEL_PAGES.has(reply.link.path) ? { label: reply.link.label, url: reply.link.path } : null;
   const body = [shown, ...reply.notes].filter(Boolean).join('\n') || failureText('COPILOT_UNAVAILABLE', next.language);
   const after = withCopilot({ ...greeted, language: next.language, choices, requests }, next, env);
-  const replies = [{ text: body, choices, link: page }];
+  const replies = market && reply.markdown && reply.topic === 'MARKET_DATA' ? marketMessages(body, choices, page) : [{ text: body, choices, link: page }];
   return decision('REPLY', `COPILOT_${reply.kind}`, state.greeted ? replies : [text(lm.firstContact(input.support, input.privacy)), ...replies], after,
     { ...reply.memory ? { memory: reply.memory } : {}, ...learned, metrics });
 }

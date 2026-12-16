@@ -119,6 +119,10 @@
 }
 .recent > span:last-child { flex: 1; min-width: 0; display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .recent:hover { color: var(--v2-blue-ink); }
+/* P05: a conversation being opened from Recents shows it at once (no page-wide loading state). */
+.recent[data-opening] { color: var(--v2-blue-ink); cursor: progress; animation: recent-opening 900ms ease-in-out infinite alternate; }
+@keyframes recent-opening { from { opacity: 1; } to { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .recent[data-opening] { animation: none; opacity: .7; } }
 .recent[aria-current] { color: var(--v2-blue-ink); font-weight: 600; }
 .recentPin { flex: none; display: grid; place-items: center; color: var(--v2-muted); }
 .recentMore {
@@ -260,3 +264,11 @@
 /* Privacy & memory reached by its address: Conversation history aligned with the existing page's own content below it. */
 .privacyHistory { max-width: 960px; padding: 40px 28px 0; }
 @media (max-width: 760px) { .privacyHistory { padding: 24px 16px 0; } }
+
+.navItem { position: relative; }
+.signatureCount {
+  margin-inline-start: auto; flex: none; min-width: 20px; padding: 0 5px;
+  border-radius: var(--v2-radius-pill); background: var(--v2-blue-soft); color: var(--v2-blue-ink);
+  text-align: center; font: 600 12px/20px var(--v2-font-sans);
+}
+.root[data-rail] .signatureCount { position: absolute; inset: 0 0 auto auto; font-size: 10px; line-height: 16px; min-width: 16px; }

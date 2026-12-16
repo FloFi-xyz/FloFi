@@ -51,7 +51,8 @@ describe('the agent turn on Anthropic', () => {
     const fetchImpl = (async (_url: unknown, init?: { body?: unknown }) => { sent.push(JSON.parse(String(init?.body)) as Record<string, unknown>); return ok(replies[sent.length - 1]); }) as typeof fetch;
     const result = await runCopilotAgent({ version: COPILOT_AGENT_VERSION, messages: [{ role: 'user', text: 'what is slippage?' }] },
       { transport: createAnthropicTransport('sk-ant-test', fetchImpl), settings });
-    expect(result).toEqual({ ok: true, text: 'Slippage is how far the price you get can move from the quote.', intent: null, lifecycle: null });
+    // The read-only tools the turn ran are named (no arguments or outputs): a market list the model shows replaces nothing FloFi stored.
+    expect(result).toEqual({ ok: true, text: 'Slippage is how far the price you get can move from the quote.', intent: null, lifecycle: null, tools: ['flofi_reference'] });
     expect(sent).toHaveLength(2);
     // The second round carries the tool call and its result back as Anthropic expects them.
     const second = sent[1]!.messages as { role: string; content: { type: string; tool_use_id?: string }[] }[];

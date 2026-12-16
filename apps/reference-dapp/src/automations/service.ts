@@ -21,7 +21,7 @@
  *                 ONE transaction; the old rule's open proposals are withdrawn. A paused rule's replacement stays paused, and its limits
  *                 keep counting the occurrences of the rules it replaced (`pg-store.ts` lineage)
  */
-import type { Database } from '@defi-workflow-engine/cloud-runtime';
+import { requestHash, type Database } from '@defi-workflow-engine/cloud-runtime';
 import { savedWorkflowHash } from '../domain/saved-workflow.ts';
 import { composeWorkflowBound, NETWORKS } from '../engine/strategy-engine';
 import type { StrategySpec } from '../engine/strategy-spec';
@@ -29,10 +29,11 @@ import { evaluateWorkflowGates, requestApproval, sharedRunsRead, type EngineRunt
 import { createSavedWorkflowStore } from '../server/saved-workflow-store.ts';
 import { networkScope } from '../server/network-scope.ts';
 import { automationApprovalScheme, automationRequester, AUTOMATION_HANDOFF_RULES, ruleScope, sameOwner } from './approval.ts';
-import { EXECUTION_ROUTES, observedAssetOf, routeStrategy, sideOf, tradedMintOf, type Side, type SwapNetwork } from './assets.ts';
+import { EXECUTION_ROUTES, isTradedAsset, marketSwapAsset, observedAssetOf, quoteOfNetwork, observedOf, routeStrategy, sideOf, tradedAssetOf, tradedMintOf, TRADED_ASSETS, type Side, type SwapNetwork,
+  type TradedAsset } from './assets.ts';
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import type { TokenPriceSource } from './market-source.ts';
-import { bindStrategy, singleStrategy, sourceDrift, strategyOfSavedWorkflow, verifyBinding, type Binding } from './binding.ts';
+import { bindStrategy, prepareTokenCatalog, singleStrategy, sourceDrift, strategyOfSavedWorkflow, verifyBinding, type Binding } from './binding.ts';
 import type { AutomationConfig } from './config.ts';
 import { validateAutomationInput, type ActionRequest } from './definition.ts';
 import { formatScaled } from './decimal.ts';
@@ -42,7 +43,8 @@ import type { AutomationLogger } from './log.ts';
 import type { PriceSource } from './price-source.ts';
 import { nextSlotAfter, type Schedule } from './schedule.ts';
 import { MAX_RULES_PER_OWNER, OPEN_OCCURRENCE, type AutomationStore, type EvaluationRecord, type OccurrenceRecord, type Owner, type RuleRecord } from './store.ts';
-import { createLinkCode, ownerBucket, targetsOf, unlinkOwner } from './subscriptions.ts';
+import { ACCOUNT_ID, accountBucket, accountLinksAvailable, accountOfWallet, accountTargetOf, createAccountLinkCode, createLinkCode, ownerBucket, targetsOf, unlinkAccount,
+  unlinkOwner } from './subscriptions.ts';
 import { conditionScale, conditionThreshold, OBSERVED_ASSETS, type MarketToken, type ObservedAsset } from './trigger.ts';
 import { onceEachRun, recordedRunFacts } from './run-facts.ts';
 import type { ActionView, CapabilityView, HistoryEntryView, LinkCodeView, ObservationView, OccurrenceView, OpenedView, OverviewView, ReplacedView, RuleHistoryView, RuleView,
@@ -76,7 +78,7 @@ function observations(raw: Readonly<Record<string, unknown>> | null): Observatio
 }
 export function ruleView(rule: RuleRecord, pending = 0): RuleView {
   const d = rule.definition, c = d.condition;
-  return { ruleId: rule.ruleId, name: rule.name, kind: rule.kind, state: rule.state, executionMode: rule.executionMode, authorizationId: rule.authorizationId,
+  return { ...rule.proposal ? { proposalId: rule.proposal.id } : {}, ruleId: rule.ruleId, name: rule.name, kind: rule.kind, state: rule.state, executionMode: rule.executionMode, authorizationId: rule.authorizationId,
     version: rule.version, timezone: rule.timezone,
     schedule: d.schedule ? { frequency: d.schedule.frequency, weekday: d.schedule.weekday, time: d.schedule.time } : null,
     condition: c ? { type: c.type, asset: c.asset, threshold: 'threshold' in c ? c.threshold : null, reference: 'reference' in c ? c.reference : null,
@@ -95,17 +97,26 @@ const historyView = (e: EvaluationRecord): HistoryEntryView => ({ at: e.at.toISO
 /** Key-order-independent JSON, to compare a stored definition (jsonb) with a freshly validated one. */
 const canonical = (value: unknown): string => JSON.stringify(value, (_key, v: unknown) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v as object).sort().map(k => [k, (v as Record<string, unknown>)[k]])) : v);
-/** CG-008: whether a swap trades exactly this token: its `mint@decimals`, or the listed symbol of that mint at its decimals (SOL, USDC, USDT). */
+/** CG-008: whether a swap trades the observed token on its network at the specified decimals. */
 function tradesToken(strategy: StrategySpec, token: MarketToken): boolean {
   if (strategy.action !== 'swap') return false;
+  if (strategy.network !== token.network) return false;
+  if (token.network !== 'solana') {
+    // The token against the network's own quote asset only (BUY spends USDC/USDG, SELL spends the token), as a route action would.
+    const asset = marketSwapAsset(token), quote = quoteOfNetwork(token.network);
+    return asset !== null && quote !== null && ((strategy.inputAsset === quote && strategy.outputAsset === asset) || (strategy.inputAsset === asset && strategy.outputAsset === quote));
+  }
   if (tradedMintOf(strategy) === token.mint) return [strategy.inputAsset, strategy.outputAsset].includes(`${token.mint}@${token.decimals}`);
   const listed = Object.values(SOLANA_MAINNET_TOKENS).find(item => item.mint === token.mint && item.decimals === token.decimals);
   return strategy.network === 'solana' && !!listed && [strategy.inputAsset, strategy.outputAsset].includes(listed.symbol);
 }
-/** The bound action of a rule as the owner's input names it: its saved workflow, or the route its single swap is. */
+/**
+ * The bound action of a rule as the owner's input names it: its saved workflow, or the route its single swap is — by the exact asset it trades
+ * (BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: a rule bound to WETH stays WETH, one bound to native ETH stays ETH).
+ */
 function actionRequestOf(binding: Binding): ActionRequest {
   if (binding.source) return { kind: 'SAVED_WORKFLOW', workflowId: binding.source.workflowId };
-  const strategy = singleStrategy(binding.strategy), asset = strategy && observedAssetOf(strategy), side = strategy && sideOf(strategy);
+  const strategy = singleStrategy(binding.strategy), asset = strategy && tradedAssetOf(strategy), side = strategy && sideOf(strategy);
   if (!strategy || strategy.action !== 'swap' || !asset || !side || typeof strategy.slippageBps !== 'number') return refuse('AUTOMATION_ACTION_UNSUPPORTED');
   return { kind: 'ROUTE', asset, side, network: strategy.network as SwapNetwork as Extract<ActionRequest, { kind: 'ROUTE' }>['network'], amount: strategy.amount,
     slippageBps: strategy.slippageBps };
@@ -149,6 +160,8 @@ export function createAutomationService(deps: ServiceDeps) {
   }
   async function bindingAllowed(rule: Pick<RuleRecord, 'definition'>, binding: Binding) {
     const strategy = singleStrategy(binding.strategy) ?? refuse('AUTOMATION_ACTION_UNSUPPORTED');
+    const condition = rule.definition.condition;
+    if (condition?.asset === 'TOKEN' && !tradesToken(strategy, condition.token)) refuse('AUTOMATION_ACTION_ASSET_MISMATCH');
     const limit = bindingViolation(rule.definition.limits, strategy.action === 'swap' ? { asset: strategy.inputAsset, amount: strategy.amount } : null,
       strategy.action === 'swap' ? strategy.slippageBps ?? null : null);
     if (limit) refuse(limit);
@@ -158,9 +171,15 @@ export function createAutomationService(deps: ServiceDeps) {
 
   /** The wallet namespace that must claim a strategy's approval (Solana networks need a Solana wallet). */
   const namespaceOf = (strategy: StrategySpec): Owner['namespace'] => strategy.action === 'swap' && strategy.network.startsWith('solana') ? 'solana' : 'eip155';
+  /** P06: the signed-in account's notification link and whether it holds this wallet (null without an account session or before 0044). */
+  async function accountNotifications(owner: Owner, account: string | null, now: Date): Promise<{ readonly linked: boolean; readonly holdsWallet: boolean } | null> {
+    if (account === null || !ACCOUNT_ID.test(account) || !await accountLinksAvailable(deps.db)) return null;
+    const [target, holder] = await Promise.all([accountTargetOf(deps.db, config.tenantId, account, 'TELEGRAM', now), accountOfWallet(deps.db, config.tenantId, owner)]);
+    return { linked: target !== null, holdsWallet: holder === account };
+  }
   async function capabilities(owner: Owner): Promise<CapabilityView> {
-    const routes: RouteCapability[] = [], unavailable: { asset: ObservedAsset; code: string }[] = [];
-    for (const asset of OBSERVED_ASSETS) {
+    const routes: RouteCapability[] = [], unavailable: { asset: TradedAsset; code: string }[] = [];
+    for (const asset of TRADED_ASSETS) {
       if (!EXECUTION_ROUTES[asset].length) { unavailable.push({ asset, code: `${asset}_EXECUTION_ROUTE_UNAVAILABLE` }); continue; }
       // BUILD-FLOFI-MAINNET-PRODUCT-001: the public product offers mainnet routes only.
       for (const route of EXECUTION_ROUTES[asset].filter(r => networkScope() === 'ENGINEERING' || NETWORKS[r.network].class === 'MAINNET')) {
@@ -182,7 +201,7 @@ export function createAutomationService(deps: ServiceDeps) {
   }
 
   /** The owner's view of one occurrence: its approval state and, once applied, the runs of the owner's own wallet that reviewed exactly it. */
-  async function occurrenceView(o: OccurrenceRecord, names: ReadonlyMap<string, string>, withProgress: boolean, notified: ReadonlyMap<string, OccurrenceView['notifications']>): Promise<OccurrenceView> {
+  async function occurrenceView(o: OccurrenceRecord, names: ReadonlyMap<string, string>, withProgress: boolean, notified: ReadonlyMap<string, OccurrenceView['notifications']>, reads = onceEachRun(deps.runtime)): Promise<OccurrenceView> {
     let approval: OccurrenceView['approval'] = null;
     if (o.handoffId && withProgress) {
       const h = await deps.handoffs.forRequester(o.handoffId, ruleScope(o.ruleId), deps.now());
@@ -190,7 +209,7 @@ export function createAutomationService(deps: ServiceDeps) {
         if (h.status === 'APPLIED' && o.state === 'APPROVAL_CREATED') await store.completeApproval(o.occurrenceId, h.handoffId, deps.now()).catch(() => false);
         // The viewer IS the owner (a verified session) and the claim policy only lets the owner's wallet claim: reading the owner's own runs
         // needs no sharing choice. Runs of any other wallet are never read.
-        const claimant = h.claimed && sameOwner(o.owner, h.claimed) ? h.claimed.address : null, reads = onceEachRun(deps.runtime);
+        const claimant = h.claimed && sameOwner(o.owner, h.claimed) ? h.claimed.address : null;
         // BUILD-FLOFI-E2E-RELIABILITY-001 (workflow review): a failed run read is INCOMPLETE — never turned back into "no runs" (it read as
         // "Intention only — not simulated or sent yet" for a proposal whose swap may have executed).
         const read = claimant ? await sharedRunsRead({ ...h, shareStatus: true } as HandoffRecord, reads, deps.handoffs).catch(() => ({ runs: [], complete: false, truncated: false })) : null;
@@ -228,36 +247,44 @@ export function createAutomationService(deps: ServiceDeps) {
   }
 
   return {
-    async overview(owner: Owner): Promise<OverviewView> {
+    async overview(owner: Owner, account: string | null = null): Promise<OverviewView> {
       const now = deps.now(), rules = await store.listRules(owner), names = new Map(rules.map(r => [r.ruleId, r.name]));
-      const occurrences = await store.listOccurrences(owner, { limit: 60 }, now);
+      // Applied proposals leave the open list before a wallet request exists. Read the still-live
+      // handoffs independently of the short history window and share each run lookup across proposals.
+      const [occurrences, applied] = await Promise.all([store.listOccurrences(owner, { limit: 60 }, now),
+        store.listOccurrences(owner, { applied: true, limit: 200 }, now)]);
+      const reads = onceEachRun(deps.runtime);
       const open = occurrences.filter(o => o.state === 'PENDING_OWNER' || o.state === 'APPROVAL_CREATED');
       const notified = await notificationsOf(owner, occurrences.slice(0, 30));
-      const pending = await Promise.all(open.map(o => occurrenceView(o, names, true, notified)));
-      const recent = await Promise.all(occurrences.filter(o => !open.includes(o)).slice(0, 20).map((o, i) => occurrenceView(o, names, i < 5 && o.handoffId !== null, notified)));
+      const pending = await Promise.all(open.map(o => occurrenceView(o, names, true, notified, reads)));
+      const history = occurrences.filter(o => !open.includes(o)).slice(0, 20);
+      const live = new Set(applied.map(o => o.occurrenceId));
+      const shown = new Set([...history, ...open].map(o => o.occurrenceId));
+      const candidates = [...history, ...applied.filter(o => !shown.has(o.occurrenceId))];
+      const progress = await Promise.all(candidates.map((o, i) => occurrenceView(o, names, o.handoffId !== null && (i < 5 || live.has(o.occurrenceId)), notified, reads)));
+      const recent = progress.filter((o, i) => i < history.length || o.approval?.runs.some(run => run.reviewExpiresAt));
       const counts = new Map<string, number>();
       for (const o of pending) if (o.state === 'PENDING_OWNER' || o.state === 'APPROVAL_CREATED') counts.set(o.ruleId, (counts.get(o.ruleId) ?? 0) + 1);
       const linked = deps.telegramAvailable ? (await targetsOf(deps.db, config.tenantId, owner, now)).find(t => t.channel === 'TELEGRAM') ?? null : null;
       return { rules: rules.map(r => ruleView(r, counts.get(r.ruleId) ?? 0)), pending: pending.filter(o => o.state === 'PENDING_OWNER' || o.state === 'APPROVAL_CREATED'),
         recent: [...pending.filter(o => o.state === 'COMPLETED'), ...recent], capabilities: await capabilities(owner),
-        telegram: { available: deps.telegramAvailable, linked: linked ? { expiresAt: linked.expiresAt.toISOString() } : null } };
+        telegram: { available: deps.telegramAvailable, linked: linked ? { expiresAt: linked.expiresAt.toISOString(), scope: linked.scope } : null,
+          account: deps.telegramAvailable ? await accountNotifications(owner, account, now) : null } };
     },
 
-    async create(owner: Owner, input: unknown): Promise<RuleView> {
+    async create(owner: Owner, input: unknown, proposalId?: string): Promise<RuleView> {
+      if (proposalId !== undefined && !/^[a-zA-Z0-9._:-]{1,256}$/.test(proposalId)) refuse('AUTOMATION_INPUT_INVALID');
       const now = deps.now(), validated = validateAutomationInput(input, now.getTime());
       if (!validated.ok) refuse(validated.code);
       const v = validated.ok ? validated.value : refuse('AUTOMATION_INPUT_INVALID');
+      if (v.action && v.definition.condition?.asset === 'TOKEN' && !await prepareTokenCatalog(v.definition.condition.token)) refuse('AUTOMATION_TOKEN_ROUTE_UNAVAILABLE');
       const binding = v.action ? await bind(owner, v.action) : null;
       // Only the owner's own wallet can claim a proposal: its namespace must be the action's.
       const single = binding ? singleStrategy(binding.strategy) ?? refuse('AUTOMATION_ACTION_UNSUPPORTED') : null;
       if (single && namespaceOf(single) !== owner.namespace) refuse('AUTOMATION_WALLET_NAMESPACE_MISMATCH');
       if (binding) await bindingAllowed({ definition: v.definition }, binding);
       const condition = v.definition.condition;
-      if (condition && binding) {
-        // An action must trade the observed asset (an ETH condition never proposes a SOL swap, whatever the saved workflow holds); CG-008: a token
-        // condition only a swap of that exact mint.
-        if (condition.asset === 'TOKEN' ? !tradesToken(single!, condition.token) : observedAssetOf(single!) !== condition.asset) refuse('AUTOMATION_ACTION_ASSET_MISMATCH');
-      }
+      if (condition && binding && condition.asset !== 'TOKEN' && observedAssetOf(single!) !== condition.asset) refuse('AUTOMATION_ACTION_ASSET_MISMATCH');
       for (const asset of condition ? condition.asset === 'TOKEN' ? [] : [condition.asset] : v.definition.watch?.assets ?? [])
         if (!deps.price.assets.includes(asset)) refuse('PRICE_ASSET_NOT_OBSERVABLE');
       // CG-008: a token is observable only where this deployment reads CoinGecko.
@@ -266,6 +293,7 @@ export function createAutomationService(deps: ServiceDeps) {
       // Slots before creation never count as missed; a price rule observes at once (arming on its first fresh observation).
       const nextEvaluationAt = schedule ? new Date(nextSlotAfter(schedule, now.getTime()).at) : now;
       const rule = await store.createRule({ ruleId: deps.newId('aut'), owner, name: v.name, kind: v.kind, definition: v.definition, binding, timezone: v.timezone,
+        ...proposalId ? { proposal: { id: proposalId, digest: requestHash('automation-proposal', canonical(input)) } } : {},
         expiresAt: v.expiresAt, nextEvaluationAt, scheduleCursor: schedule ? now : null }, now, MAX_RULES_PER_OWNER);
       deps.log.info('automation.created', { rule: rule.ruleId, kind: rule.kind });
       return ruleView(rule);
@@ -290,6 +318,7 @@ export function createAutomationService(deps: ServiceDeps) {
       // A delegated rule's action changes only through a new authorization revision the owner signs (Automations → Re-authorize).
       if (rule.executionMode === 'DELEGATED_WITH_LIMITS') refuse('DELEGATED_REAUTHORIZATION_REQUIRED');
       if (!rule.binding) refuse('AUTOMATION_ACTION_UNSUPPORTED');
+      if (rule.definition.condition?.asset === 'TOKEN' && !await prepareTokenCatalog(rule.definition.condition.token)) refuse('AUTOMATION_TOKEN_ROUTE_UNAVAILABLE');
       const binding = rule.binding!.source ? await bind(owner, { kind: 'SAVED_WORKFLOW', workflowId: rule.binding!.source.workflowId })
         : (() => { const b = bindStrategy(rule.binding!.strategy); return b.ok ? b.binding : refuse(b.code); })();
       await bindingAllowed(rule, binding);
@@ -368,6 +397,7 @@ export function createAutomationService(deps: ServiceDeps) {
       const rule = await store.getRule(owner, o.ruleId) ?? refuse('AUTOMATION_NOT_FOUND');
       if (rule.state !== 'ACTIVE') refuse(rule.state === 'PAUSED' ? 'AUTOMATION_PAUSED' : `AUTOMATION_${rule.state}`);
       if (rule.attention) refuse(`AUTOMATION_${rule.attention}`);
+      if (rule.definition.condition?.asset === 'TOKEN' && !await prepareTokenCatalog(rule.definition.condition.token)) refuse('AUTOMATION_TOKEN_ROUTE_UNAVAILABLE');
       // The proposal is exactly the rule's current binding, which still reproduces, from an unchanged source workflow.
       if (!rule.binding || rule.binding.workflowHash !== o.workflowHash || !verifyBinding({ strategy: o.strategy!, workflowHash: o.workflowHash! }).ok) refuse('STRATEGY_STALE');
       if (rule.binding!.source) {
@@ -410,12 +440,13 @@ export function createAutomationService(deps: ServiceDeps) {
      * Buy or Sell on a watch report: FloFi's ordinary authoring command for the owner's own Build draft (then Apply, Simulate, Review,
      * sign), for an executable route of the observed asset. The report becomes COMPLETED; nothing is proposed on the owner's behalf.
      */
-    async prepareWatchAction(owner: Owner, occurrenceId: string, request: { readonly asset: ObservedAsset; readonly side: Side; readonly network: string; readonly amount: string;
+    async prepareWatchAction(owner: Owner, occurrenceId: string, request: { readonly asset: TradedAsset; readonly side: Side; readonly network: string; readonly amount: string;
       readonly slippageBps: number }) {
       const now = deps.now(), o = await store.getOccurrence(owner, occurrenceId, now) ?? refuse('AUTOMATION_OCCURRENCE_NOT_FOUND');
       if (o.kind !== 'WATCH' || o.state !== 'PENDING_OWNER') refuse('AUTOMATION_OCCURRENCE_NOT_OPEN');
       const watched = observations(o.observation).map(a => a.asset);
-      if (!OBSERVED_ASSETS.includes(request.asset) || !watched.includes(request.asset)) refuse('AUTOMATION_ASSET_NOT_WATCHED');
+      // The asset traded is the one asked (native ETH, WETH, SOL); its price must be one the report watched (WETH follows ETH's).
+      if (!isTradedAsset(request.asset) || !watched.includes(observedOf(request.asset))) refuse('AUTOMATION_ASSET_NOT_WATCHED');
       const route = routeStrategy({ ...request, network: request.network as never });
       if (!route.ok) refuse(route.code);
       if (route.ok && namespaceOf(route.strategy) !== owner.namespace) refuse('AUTOMATION_WALLET_NAMESPACE_MISMATCH');
@@ -428,15 +459,24 @@ export function createAutomationService(deps: ServiceDeps) {
       return { command: composition.command, workflowHash: composition.workflowHash, summary: composition.summary };
     },
 
-    async telegramLinkCode(owner: Owner): Promise<LinkCodeView> {
+    /**
+     * P06: a signed-in FloFi account (verified server-side by the caller, never an argument the browser chose) links ONE chat for every wallet
+     * it verifiably holds; without an account session, or before 0044 is applied, the code links this wallet only, as before.
+     */
+    async telegramLinkCode(owner: Owner, account: string | null = null): Promise<LinkCodeView> {
       if (!deps.telegramAvailable) refuse('AUTOMATION_CHAT_NOTIFICATIONS_UNAVAILABLE');
-      const now = deps.now();
-      if (!await deps.allow(ownerBucket(config.keys, owner), 5, 3_600, now)) refuse('AUTOMATION_LINK_RATE_LIMITED');
-      const { code, expiresAt } = await createLinkCode(deps.db, config.tenantId, config.keys, owner, now);
+      const now = deps.now(), forAccount = account !== null && ACCOUNT_ID.test(account) && await accountLinksAvailable(deps.db);
+      if (!await deps.allow(forAccount ? accountBucket(config.keys, account!) : ownerBucket(config.keys, owner), 5, 3_600, now)) refuse('AUTOMATION_LINK_RATE_LIMITED');
+      const { code, expiresAt } = forAccount ? await createAccountLinkCode(deps.db, config.tenantId, config.keys, account!, now)
+        : await createLinkCode(deps.db, config.tenantId, config.keys, owner, now);
       return { code, expiresAt: expiresAt.toISOString(), command: `automations ${code}` };
     },
-    async telegramUnlink(owner: Owner): Promise<{ readonly unlinked: boolean }> {
-      return { unlinked: await unlinkOwner(deps.db, config.tenantId, owner, 'TELEGRAM') };
+    /** P06: one action ends the account's link (when signed in) and this wallet's own link, if any. */
+    async telegramUnlink(owner: Owner, account: string | null = null): Promise<{ readonly unlinked: boolean }> {
+      const accountUnlinked = account !== null && ACCOUNT_ID.test(account) && await accountLinksAvailable(deps.db)
+        ? await unlinkAccount(deps.db, config.tenantId, account, 'TELEGRAM') : false;
+      const walletUnlinked = await unlinkOwner(deps.db, config.tenantId, owner, 'TELEGRAM');
+      return { unlinked: accountUnlinked || walletUnlinked };
     },
   };
 }

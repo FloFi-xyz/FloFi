@@ -8,6 +8,7 @@ import { acrossQuoteUrl, createRouteProviders, lifiQuoteUrl, normalizeAcrossRout
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const fixture = (name: string): any => JSON.parse(readFileSync(new URL(`./testdata/router/${name}`, import.meta.url), 'utf8'));
+const USDC_BASE = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
 const OWNER = '0x1111111111111111111111111111111111111111';
 const request: RouteRequest = { owner: OWNER, recipient: OWNER, amount: '10000000', slippageBps: 50, nowMs: 1_791_129_300_000, depositQuoteTimeBuffer: 3600 };
 
@@ -17,7 +18,7 @@ describe('BUILD-ROUTER-001 LI.FI adapter (recorded real response)', () => {
     expect(route).toMatchObject({ routingProvider: 'lifi', underlyingProtocol: 'across', inputAmount: '10000000', expectedOutput: '9966227', minimumOutput: '9966227',
       feeTotal: '33773', recipient: OWNER, refundAddress: OWNER, approval: { spender: '0x1231deb6f5749ef6ce6943a275a1d3e7486f4eae', amount: '10000000' } });
     expect(route.steps.map(s => `${s.kind}:${s.protocol}:${s.amountIn}->${s.amountOut}`)).toEqual(['FEE_COLLECTION:lifi-fee:10000000->9975000', 'BRIDGE:across:9975000->9966227']);
-    expect(route.fees.find(f => f.kind === 'INTEGRATOR')).toEqual({ kind: 'INTEGRATOR', label: 'LI.FI fee', chainId: 'eip155:8453', token: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',
+    expect(route.fees.find(f => f.kind === 'INTEGRATOR')).toEqual({ kind: 'INTEGRATOR', label: 'LI.FI fee', chainId: 'eip155:8453', token: USDC_BASE,
       amount: '25000', recipient: '0xc06ebbefd94032b85424d51906e2a335efae264b' });
     expect(route.bridge).toMatchObject({ inputAmount: '9975000', outputAmount: '9966227', depositor: OWNER, destinationChainId: 42161 });
     // Expiry is derived from the deposit, five minutes before the SpokePool quote-time limit.
@@ -88,4 +89,17 @@ describe('BUILD-ROUTER-001 Across adapter (recorded real response)', () => {
     expect(new URL(seen[0]!.url).searchParams.get('integratorId')).toBe('0x0abc');
     expect(() => createRouteProviders({ http: async () => ({}), acrossIntegratorId: 'abc' })).toThrow('ROUTER_CONFIGURATION_INVALID');
   });
+});
+
+it('accepts the verified live FeeForwarder only for the matching deployment', async () => {
+  const { routerRuntime } = await import('./router-runtime');
+  const profile = routerRuntime('live', {}).profile;
+  const raw = fixture('lifi-quote-across-2026-10-04.json');
+  const old = 'ce40449b773a3e6e5e769adb4e567179d4828cbd', current = 'de2b920506ee931a6a2abdf566526220214fbbae';
+  expect(profile.codeSha256.baseLifiFeeForwarder).toBe('1e2a10ff6db7533aec6272bc5173159282f34b862ce977f72292f66900f0cf28');
+  expect(() => normalizeLifiRoute(raw, request, profile)).toThrow('LIFI_CALLDATA_MISMATCH');
+  raw.transactionRequest.data = raw.transactionRequest.data.toLowerCase().replaceAll(old, current);
+  expect(normalizeLifiRoute(raw, request, profile).minimumOutput).toBe('9966227');
+  raw.transactionRequest.data = raw.transactionRequest.data.replace(current, old);
+  expect(() => normalizeLifiRoute(raw, request, profile)).toThrow('LIFI_CALLDATA_MISMATCH');
 });

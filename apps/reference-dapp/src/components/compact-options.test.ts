@@ -15,6 +15,6 @@ describe('APPV2 compact option names', () => {
   });
   it('works on the Portuguese text as translated', () => {
     expect(compactOption(translate('PT', ROUTER_ROUTING_LABEL.AUTO)).label).toBe('Automático');
-    expect(compactOption(translate('PT', UNIVERSAL_BRIDGE_ROUTING_LABEL.MAYAN))).toEqual({ label: 'Só Mayan', detail: 'Cotações; execução ainda indisponível', kind: 'caveat' });
+    expect(compactOption(translate('PT', UNIVERSAL_BRIDGE_ROUTING_LABEL.MAYAN))).toEqual({ label: 'Só Mayan', detail: 'Bridges diretas de USDC; as outras rotas são cotações', kind: 'caveat' });
   });
 });

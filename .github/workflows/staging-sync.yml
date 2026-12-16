@@ -1,0 +1,59 @@
+name: Sync certified main to staging
+
+on: status
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    # GitHub truncates at ten branches. Always verify the live main tip below.
+    if: >-
+      github.repository == 'FloFi-xyz/FloFi' &&
+      github.event.context == 'ci/circleci: certification' &&
+      github.event.state == 'success' &&
+      github.event.sender.id == 127350680 &&
+      (contains(github.event.branches.*.name, 'main') || github.event.branches[9].name != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: certified-main-to-staging
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      statuses: read
+      pull-requests: read
+    steps:
+      - name: Merge the certified revision without checking out repository code
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=repos/FloFi-xyz/FloFi
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
+          main=$(gh api "$repo/git/ref/heads/main" --jq .object.sha)
+          if [[ "$SHA" != "$main" ]]; then
+            echo "Ignoring superseded certification for $SHA"
+            exit 0
+          fi
+
+          gh api "$repo/commits/$SHA/pulls" | jq -e --arg sha "$SHA" '
+            any(.[]; .merged_at and .base.ref == "main" and .merge_commit_sha == $sha)'
+          gh api "$repo/commits/$SHA/statuses?per_page=100" | jq -e '
+            def passed($name):
+              first(.[] | select(.context == ("ci/circleci: " + $name))) |
+              .creator.id == 127350680 and .state == "success";
+            passed("governance") and passed("certification")'
+
+          ahead=$(gh api "$repo/compare/staging...$SHA" --jq .ahead_by)
+          if [[ "$ahead" == 0 ]]; then
+            echo "Staging already contains $SHA"
+            exit 0
+          fi
+          [[ "$ahead" =~ ^[1-9][0-9]*$ ]]
+          if ! gh api "$repo/merges" -f base=staging -f head="$SHA" --silent; then
+            echo "::error::Failed to merge $SHA into staging. For HTTP 409, resolve on a branch from staging and open a PR targeting staging."
+            exit 1
+          fi

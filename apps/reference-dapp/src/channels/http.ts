@@ -29,7 +29,7 @@ import { channelHost, channelRuntime, type ChannelHost } from './runtime.ts';
 import { channelLearning } from './learning-runtime.ts';
 import { channelVisualRenderer } from './visuals.ts';
 import { authoringCatalogPreparer } from '../server/authoring-catalogs.ts';
-import { channelRouteToolkit } from './route-discovery.ts';
+import { channelMarketReads, channelRouteToolkit } from './route-discovery.ts';
 import { copilotMetricsEnabled, persistCopilotBilling, persistCopilotInterpretation, persistCopilotTurn, recordCopilotMetrics } from '../server/copilot-metrics-store.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -123,6 +123,7 @@ export async function handleChannelWebhook(route: ChannelRoute, request: Request
           await Promise.all([recordCopilotMetrics(() => persistCopilotInterpretation(host, record, at)),
             recordCopilotMetrics(() => persistCopilotBilling(host, record, at))]);
         } }), subscriptions: channelSubscriptions(env, host), authorizePrivate, lending: channelLendingReads(env, provider.adapter.channel),
+    market: route === 'telegram' ? channelMarketReads(env, host, store, now) : null,
     metrics: async record => {
       const mode = env.FLOFI_COPILOT === 'live' ? 'live' : 'replay';
       if (copilotMetricsEnabled(env, mode)) await recordCopilotMetrics(() => persistCopilotTurn(host, mode, record, 'SERVER', now()));

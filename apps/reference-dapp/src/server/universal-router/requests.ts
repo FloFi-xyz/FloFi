@@ -42,3 +42,5 @@ export function parseDiscoveryRequest(value: unknown): DiscoveryRequest & { read
     ...value.owner !== undefined ? { owner: canonicalUniversalAddress(source, value.owner, 'UNIVERSAL_REQUEST_OWNER_INVALID') } : {},
     ...value.recipient !== undefined ? { recipient: canonicalUniversalAddress(destination, value.recipient, 'UNIVERSAL_REQUEST_RECIPIENT_INVALID') } : {} };
 }
+
+export { bestPreparedBridge, certifiedBridgeCandidates, matchesCertifiedBridge, stopsBridgeSelection } from '../../domain/bridge-selection.ts';

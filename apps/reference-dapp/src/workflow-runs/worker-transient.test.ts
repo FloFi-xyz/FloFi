@@ -6,7 +6,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { backoffMs, type WorkItem } from '@defi-workflow-engine/cloud-runtime';
-import { pacedRetryMs, STALLED_AFTER_MS, STALLED_RETRY_MS, stalledRetryMs, workflowRunHandlers } from './worker.ts';
+import { LONG_STALLED_AFTER_MS, LONG_STALLED_RETRY_MS, pacedRetryMs, STALLED_AFTER_MS, STALLED_RETRY_MS, stalledRetryMs, workflowRunHandlers } from './worker.ts';
 import { ADVANCE_TRANSIENT_RETRY_MS, ADVANCE_TRANSIENT_WINDOW_MS, WORKFLOW_RUN_ADVANCE_KIND } from './state-machine.ts';
 import type { RunnerDeps } from './runner.ts';
 
@@ -52,7 +52,7 @@ describe('workflow-run advance: transient failures inside the settlement window'
  * step waiting for its signature (code null, 60 s) and a group waiting for the owner (OWNER_SIGNS_GROUP, 5 min). They stay observed, less often.
  */
 describe('KAN-31: waits of a run that stopped changing are paced, never dropped', () => {
-  const now = new Date('2026-06-15T12:00:00Z'), quiet = new Date('2026-06-13T08:00:00Z'), expires = new Date('2026-06-19T08:00:00Z');
+  const now = new Date('2026-06-15T12:00:00Z'), quiet = new Date('2026-06-15T08:00:00Z'), expires = new Date('2026-06-19T08:00:00Z');
   const facts = (lastProgressAt: Date | null, open = true, expiresAt: Date | null = expires) => ({ lastProgressAt, expiresAt, open });
   it('backs the four production waits off to ten minutes once nothing changed for an hour', () => {
     for (const retryMs of [20_000, 15_000, 60_000, 5 * 60_000]) expect(stalledRetryMs(retryMs, facts(quiet), now)).toBe(STALLED_RETRY_MS);
@@ -68,6 +68,15 @@ describe('KAN-31: waits of a run that stopped changing are paced, never dropped'
     expect(stalledRetryMs(20_000, facts(quiet, true, new Date(now.getTime() + 120_000)), now)).toBe(121_000);
     expect(stalledRetryMs(60_000, facts(quiet, true, new Date(now.getTime() + 5_000)), now)).toBe(60_000);
     expect(stalledRetryMs(20_000, facts(quiet, false, new Date(now.getTime() + 5_000)), now)).toBe(STALLED_RETRY_MS);
+  });
+  it('BUILD-FLOFI-EXECUTION-RECONCILIATION-002: a run unchanged for a day is paced to thirty minutes, still never past its expiry', () => {
+    const dayQuiet = new Date(now.getTime() - LONG_STALLED_AFTER_MS);
+    for (const retryMs of [15_000, 20_000, 60_000, 5 * 60_000]) expect(stalledRetryMs(retryMs, facts(dayQuiet), now)).toBe(LONG_STALLED_RETRY_MS);
+    expect(stalledRetryMs(60_000, facts(new Date(now.getTime() - LONG_STALLED_AFTER_MS + 1_000)), now)).toBe(STALLED_RETRY_MS);
+    expect(stalledRetryMs(20_000, facts(dayQuiet, true, new Date(now.getTime() + 120_000)), now)).toBe(121_000);
+    // Measured effect on one stalled wait: passes per day drop from 1440 (60 s) to 144 after an hour quiet and to 48 after a day quiet.
+    const perDay = (ms: number) => Math.round(86_400_000 / ms);
+    expect([perDay(60_000), perDay(stalledRetryMs(60_000, facts(quiet), now)), perDay(stalledRetryMs(60_000, facts(dayQuiet), now))]).toEqual([1440, 144, 48]);
   });
   it('reads the latest run, step or group change; a failed read keeps the pass\'s own cadence', async () => {
     const run = { state: 'ATTENTION', updatedAt: quiet, expiresAt: expires };

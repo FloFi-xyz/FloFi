@@ -103,10 +103,13 @@ export async function delegationHarness(db: Database, options: { readonly start?
     return service.credentialComplete(owner, g.grantId, { signedTransaction: await solOwner.signTransaction(g.enrollment!.message) });
   }
   const USDC_KEY = `${BASE_SEPOLIA}/erc20:${evm.control.profile.usdc}`, DEV_KEY = `${DEVNET_GENESIS}/token:${DEV_USDC}`;
-  /** Weekly Monday 09:00 Europe/Lisbon, buy 50 USDC of WETH on Base Sepolia (+ optionally 5 devUSDC → SOL on Solana Devnet). */
+  /**
+   * Weekly Monday 09:00 Europe/Lisbon, buy 50 USDC of WETH on Base Sepolia (+ optionally 5 devUSDC → SOL on Solana Devnet). BUILD-FLOFI-PRODUCTION-CORRECTIONS-001:
+   * the step names the WETH it trades.
+   */
   const multichainInput = (patch: Record<string, unknown> = {}, solana = true) => ({ version: 1, name: 'Weekly cross-chain', trigger: { kind: 'SCHEDULE',
     schedule: { frequency: 'WEEKLY', weekday: 1, time: '09:00', timezone: 'Europe/Lisbon' } },
-    steps: [{ asset: 'ETH', side: 'BUY', network: 'base-sepolia', amount: '50', slippageBps: 50 }, ...solana ? [{ asset: 'SOL', side: 'BUY', network: 'solana-devnet', amount: '5', slippageBps: 50 }] : []],
+    steps: [{ asset: 'WETH', side: 'BUY', network: 'base-sepolia', amount: '50', slippageBps: 50 }, ...solana ? [{ asset: 'SOL', side: 'BUY', network: 'solana-devnet', amount: '5', slippageBps: 50 }] : []],
     limits: { assets: [{ asset: USDC_KEY, maxPerExecution: '50', budgets: [{ period: 'WEEK', amount: '200' }] },
       ...solana ? [{ asset: DEV_KEY, maxPerExecution: '5', budgets: [{ period: 'WEEK', amount: '20' }] }] : []],
     maxExecutionsPerPeriod: { count: 4, period: 'WEEK' }, cooldownMinutes: 0, maxSlippageBps: 50 }, expiresAt: '2026-12-31T00:00:00Z', ...patch });

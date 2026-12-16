@@ -133,7 +133,14 @@ describe('BUILD-CHANNELS-001 channel boundaries', () => {
     // model boundary as `copilot-service.ts`, with the same read-only tools. It never simulates, signs or sends either.
     const servers = [...channelFiles].flatMap(file => importsOf(join(app, file)).map(([, s]) => s.startsWith('.') ? target(join(app, file), s) : s)).filter(t => t.startsWith('src/server/'));
     expect([...new Set(servers)].sort()).toEqual(['src/server/authoring-catalogs.ts', 'src/server/channel-copilot-toolkit.ts', 'src/server/copilot-agent.ts', 'src/server/copilot-metrics-store.ts', 'src/server/copilot-providers.ts', 'src/server/copilot-runtime.ts', 'src/server/copilot-service.ts',
-      'src/server/deployment.ts', 'src/server/platform-state-host.ts', 'src/server/solana-lending-reads.ts', 'src/server/workflow-visual-image.ts']);
+      'src/server/deployment.ts', 'src/server/market-intelligence-reads.ts', 'src/server/platform-state-host.ts', 'src/server/public-request-limit.ts',
+      'src/server/solana-lending-reads.ts', 'src/server/workflow-visual-image.ts']);
+    // Telegram can use the web's public market reads, without any account, wallet, portfolio, workflow or execution endpoint.
+    for (const entry of ['src/server/market-intelligence-reads.ts', 'src/server/public-request-limit.ts', 'src/state/copilot-market-reads.ts']) {
+      expect([...channelFiles].filter(file => importsOf(join(app, file)).some(([, s]) => s.startsWith('.') && target(join(app, file), s) === entry)))
+        .toEqual(['src/channels/route-discovery.ts']);
+      expect(runtimeClosure(join(app, entry)).filter(f => /^backend\/|^src\/(?:app|mcp|accounts|workflow-runs)\/|flow-runtime|wallet-session|session-principal|server\/portfolio-intelligence|handoff|approval|native-signing|cloud-api|reference-(?:executor|reconciler)/.test(f))).toEqual([]);
+    }
     // That read module is imported by the Telegram wiring only, and asks its flows for nothing but the read-only `markets` and `positions` methods.
     expect([...channelFiles].filter(file => importsOf(join(app, file)).some(([, s]) => s.startsWith('.') && target(join(app, file), s) === 'src/server/solana-lending-reads.ts')))
       .toEqual(['src/channels/lending.ts']);

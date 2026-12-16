@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Presentation of recorded evidence only. No runtime calls or state changes. */
 import { supersededUnsent } from './execution-lifecycle';
-import { financialObservationMessage, relayRejectionMessage, type AllowanceObservation } from './financial-observation';
-import { universalNetworkOfChain, type EvidenceBundle } from '@defi-workflow-engine/workflow-contracts';
+import { universalRefundAsset, financialObservationMessage, relayRejectionMessage, type AllowanceObservation } from './financial-observation';
+import { type EvidenceBundle } from '@defi-workflow-engine/workflow-contracts';
 import { baseAssetRegistry } from '@defi-workflow-engine/action-registry';
 import { executionExplorer, type ExecutionLifecycle, type ExecutionLifecycleSource } from './execution-lifecycle';
 import type { EvidenceComparison } from './execution-step-evidence';
@@ -224,8 +224,7 @@ export function projectExecutionEvidence(source: ExecutionLifecycleSource, progr
         amount('destination', 'Destination amount observed · awaiting reconciliation', record.bitcoinDelivery.amount, route.outputToken.decimals, route.outputToken.symbol);
       if (record.refund && record.verdict === 'REFUNDED') {
         const refund = record.refund;
-        const asset = refund.token === 'native' ? universalNetworkOfChain(refund.chainId)?.native
-          : refund.chainId === route.sourceChain ? route.inputToken : route.outputToken;
+        const asset = universalRefundAsset(route, refund);
         if (asset) amount('destination', 'Verified refund', refund.amount, asset.decimals, asset.symbol);
         const returnedInInput = refund.chainId === route.sourceChain && refund.token === (route.inputToken.address ?? 'native');
         if (returnedInInput && validUnits(record.source?.ownerDebit) && validUnits(refund.amount)) {

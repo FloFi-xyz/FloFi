@@ -187,20 +187,23 @@ function partialNames(label: string): readonly string[] {
 }
 /** What leaves for a model provider: every saved label (and a saved address written in full) replaced by a neutral marker. */
 export const SAVED_RECIPIENT_MARKER = '[saved recipient]';
-export function maskSavedRecipients(text: string, recipients: readonly SavedRecipient[]): string {
+export function maskSavedRecipients(text: string, recipients: readonly SavedRecipient[], references?: ReadonlyMap<string, string>): string {
   if (!recipients.length) return text;
   // Matched on the decomposed text so any accent or mark folds as the label key does ("Łódź", "Šimon", "São"); recomposed afterwards.
   let out = text.normalize('NFD');
-  const phrases = recipients.flatMap(recipient => [recipientLabelKey(recipient.label), ...partialNames(recipient.label)]).filter(Boolean)
-    .sort((a, b) => b.length - a.length);
-  for (const phrase of phrases) {
+  // Conversation-local aliases are display hints only. Partial matches never identify a contact.
+  const marker = (recipient: SavedRecipient) => references?.get(recipient.id) ?? SAVED_RECIPIENT_MARKER;
+  const phrases = recipients.flatMap(recipient => [{ phrase: recipientLabelKey(recipient.label), replacement: marker(recipient) },
+    ...partialNames(recipient.label).map(phrase => ({ phrase, replacement: SAVED_RECIPIENT_MARKER }))]).filter(item => item.phrase)
+    .sort((a, b) => b.phrase.length - a.phrase.length || Number(a.replacement === SAVED_RECIPIENT_MARKER) - Number(b.replacement === SAVED_RECIPIENT_MARKER));
+  for (const { phrase, replacement } of phrases) {
     const letters = (word: string) => [...word].map(char => `${char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\p{M}*`).join('');
     // Each letter takes its own marks; a separator starts with a non-mark, so no input can be split two ways (no backtracking blow-up).
     const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${phrase.split(' ').map(letters).join('(?:[^\\p{L}\\p{N}\\p{M}]\\p{M}*)+')}(?![\\p{L}\\p{N}])`, 'giu');
-    out = out.replace(pattern, SAVED_RECIPIENT_MARKER);
+    out = out.replace(pattern, replacement);
   }
   for (const recipient of recipients)
-    out = caseSensitiveAddress(recipient) ? out.split(recipient.address).join(SAVED_RECIPIENT_MARKER) : out.replace(new RegExp(recipient.address, 'gi'), SAVED_RECIPIENT_MARKER);
+    out = caseSensitiveAddress(recipient) ? out.split(recipient.address).join(marker(recipient)) : out.replace(new RegExp(recipient.address, 'gi'), marker(recipient));
   return out.normalize('NFC');
 }
 /** A short, display-only form of a saved recipient for lists and chips: label, ecosystem and the first/last characters of the address. */

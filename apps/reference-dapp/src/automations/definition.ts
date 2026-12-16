@@ -8,8 +8,8 @@
  *   PRICE_TRIGGER   a deterministic price condition checked every N minutes, and a bound action — or none ("notify me only")
  *   DAILY_WATCH     a schedule and 1–3 observed assets; FloFi reports what it observed and the owner decides (Buy / Sell / Ignore)
  *
- * CG-008 (additive; every stored definition stays valid): a PRICE_TRIGGER condition or a DAILY_WATCH may observe a Solana token by its exact mint
- * (`asset: 'TOKEN'`, `token`) through CoinGecko, with prices and thresholds at 18 decimals; a price trigger on a token may prepare a Jupiter swap of
+ * CG-008 (additive; every stored definition stays valid): a PRICE_TRIGGER condition or a DAILY_WATCH may observe a mainnet token by network and address
+ * (`asset: 'TOKEN'`, `token`) through CoinGecko, with prices and thresholds at 18 decimals; a price trigger on a token may prepare a supported swap of
  * that exact token (`ROUTE` with `asset: 'TOKEN'`), quoted, simulated and verified on chain again before its owner signs.
  */
 import { Type, type Static } from '@sinclair/typebox';
@@ -18,7 +18,10 @@ import { AMOUNT_SCALE, parseScaled } from './decimal.ts';
 import { assertLimits, NO_LIMITS, type Limits } from './limits.ts';
 import { assertSchedule, validTimeZone, type Schedule } from './schedule.ts';
 import { isSolanaPublicKey } from '@defi-workflow-engine/workflow-contracts';
-import { conditionThreshold, OBSERVED_ASSETS, type MarketToken, type PriceCondition } from './trigger.ts';
+import { conditionThreshold, MARKET_NETWORKS, marketTokenKey, OBSERVED_ASSETS, type MarketToken, type PriceCondition } from './trigger.ts';
+import { networkIdentity } from '../domain/network-registry.ts';
+import { onchainTokenIdentity } from '../domain/onchain-market.ts';
+import { observedOf, TRADED_ASSETS } from './assets.ts';
 
 export const AUTOMATION_KINDS = ['SCHEDULED_DCA', 'PRICE_TRIGGER', 'DAILY_WATCH'] as const;
 export type AutomationKind = (typeof AUTOMATION_KINDS)[number];
@@ -40,17 +43,21 @@ const LimitsInput = Type.Object({
   cooldownMinutes: Type.Integer({ minimum: 0, maximum: 44_640 }),
   maxSlippageBps: Type.Union([Type.Integer({ minimum: 0, maximum: 10_000 }), Type.Null()]),
 }, strict);
-const RouteAction = Type.Object({ kind: Type.Literal('ROUTE'), asset: Asset, side: literalUnion(['BUY', 'SELL'] as const),
-  network: literalUnion(['base', 'base-sepolia', 'ethereum-sepolia', 'solana', 'solana-devnet', 'ethereum'] as const), amount: Decimal,
+/**
+ * BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: a route names the asset it trades (native ETH, WETH, SOL; BTC has no route), never a substitute; its price
+ * is observed through `observedOf` (WETH → ETH).
+ */
+const RouteAction = Type.Object({ kind: Type.Literal('ROUTE'), asset: literalUnion(TRADED_ASSETS), side: literalUnion(['BUY', 'SELL'] as const),
+  network: literalUnion(['base', 'base-sepolia', 'ethereum-sepolia', 'solana', 'solana-devnet', 'ethereum', 'arbitrum-one', 'robinhood'] as const), amount: Decimal,
   slippageBps: Type.Integer({ minimum: 0, maximum: 10_000 }) }, strict);
-/** CG-008: a Solana token by exact mint (Market Intelligence). The symbol is display only; control, bidirectional and invisible characters are refused. */
-const TokenRef = Type.Object({ network: Type.Literal('solana'), mint: Type.String({ pattern: '^[1-9A-HJ-NP-Za-km-z]{32,44}$' }), decimals: Type.Integer({ minimum: 0, maximum: 255 }),
+/** CG-008: a mainnet token by network and address (Market Intelligence). The symbol is display only; control, bidirectional and invisible characters are refused. */
+const TokenRef = Type.Object({ network: literalUnion(MARKET_NETWORKS), mint: Type.String({ pattern: '^([1-9A-HJ-NP-Za-km-z]{32,44}|0x[0-9a-fA-F]{40})$' }), decimals: Type.Integer({ minimum: 0, maximum: 255 }),
   symbol: Type.Union([Type.String({ minLength: 1, maxLength: 20, pattern: '^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u2069\\ufeff]+$' }), Type.Null()]) }, strict);
 /** CG-008: a token's USD price, at up to 18 decimals (a low-priced token is never rounded to zero). */
 const TokenPrice = Type.String({ pattern: '^(0|[1-9][0-9]{0,11})(\\.[0-9]{1,18})?$', maxLength: 32 });
-/** CG-008: a Jupiter swap of exactly the observed token on Solana mainnet: BUY spends USDC, SELL spends the token. */
+/** CG-008: a supported swap of exactly the observed token on its network: BUY spends USDC or USDG, SELL spends the token. */
 const TokenRouteAction = Type.Object({ kind: Type.Literal('ROUTE'), asset: Type.Literal('TOKEN'), token: TokenRef, side: literalUnion(['BUY', 'SELL'] as const),
-  network: Type.Literal('solana'), amount: Decimal, slippageBps: Type.Integer({ minimum: 0, maximum: 10_000 }) }, strict);
+  network: literalUnion(MARKET_NETWORKS), amount: Decimal, slippageBps: Type.Integer({ minimum: 0, maximum: 10_000 }) }, strict);
 const SavedAction = Type.Object({ kind: Type.Literal('SAVED_WORKFLOW'), workflowId: Type.String({ pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$' }) }, strict);
 const ActionInput = Type.Union([RouteAction, TokenRouteAction, SavedAction]);
 const CheckEvery = Type.Integer({ minimum: 5, maximum: 1440 });
@@ -93,11 +100,12 @@ const nameOf = (raw: string) => {
   return name;
 };
 export const validName = (raw: unknown): raw is string => { try { return typeof raw === 'string' && Boolean(nameOf(raw)); } catch { return false; } };
-/** CG-008: a token reference as stored: a real Solana public key, its display symbol trimmed (or null). */
+/** CG-008: a token reference as stored: a real Solana public key or normalized ERC-20 address, its display symbol trimmed (or null). */
 function tokenOf(token: MarketToken): MarketToken {
-  if (!isSolanaPublicKey(token.mint)) throw new Error('AUTOMATION_TOKEN_INVALID');
+  const identity = onchainTokenIdentity(networkIdentity(token.network)?.chain ?? '', token.mint);
+  if (!identity || (token.network === 'solana' && !isSolanaPublicKey(token.mint))) throw new Error('AUTOMATION_TOKEN_INVALID');
   const symbol = token.symbol === null ? null : token.symbol.trim() || null;
-  return { network: 'solana', mint: token.mint, decimals: token.decimals, symbol };
+  return { network: token.network, mint: identity.address, decimals: token.decimals, symbol };
 }
 
 /** The validated, normalized input, or a closed code (`AUTOMATION_INPUT_INVALID` for the schema, a specific code otherwise). */
@@ -115,7 +123,7 @@ export function validateAutomationInput(input: unknown, now: number): { readonly
       const schedule = { ...input.schedule };
       assertSchedule(schedule);
       const tokens = 'tokens' in input.watch ? input.watch.tokens.map(tokenOf) : null;
-      if (tokens && (input.watch.assets.length + tokens.length > 3 || new Set(tokens.map(token => token.mint)).size !== tokens.length))
+      if (tokens && (input.watch.assets.length + tokens.length > 3 || new Set(tokens.map(marketTokenKey)).size !== tokens.length))
         return { ok: false, code: 'AUTOMATION_WATCH_INVALID' };
       // A stored watch of assets only keeps exactly its former shape.
       return { ok: true, value: { kind: input.kind, name, timezone: schedule.timezone, action: null, expiresAt,
@@ -138,11 +146,14 @@ export function validateAutomationInput(input: unknown, now: number): { readonly
     if (!validTimeZone(input.timezone)) return { ok: false, code: 'AUTOMATION_SCHEDULE_INVALID' };
     const condition = (input.condition.asset === 'TOKEN' ? { ...input.condition, token: tokenOf(input.condition.token) } : { ...input.condition }) as PriceCondition & { checkEveryMinutes: number };
     conditionThreshold(condition);
-    // An action must trade the observed asset: an ETH condition cannot propose a SOL swap, and a token condition only a swap of that exact mint.
-    if (input.action?.kind === 'ROUTE' && (input.action.asset !== condition.asset
-      || (condition.asset === 'TOKEN' && input.action.asset === 'TOKEN' && (input.action.token.mint !== condition.token.mint || input.action.token.decimals !== condition.token.decimals))))
+    // An action must trade the observed asset: an ETH condition cannot propose a SOL swap (it may propose native ETH or WETH, both ETH's price), and a
+    // token condition only a swap of that exact mint.
+    if (input.action?.kind === 'ROUTE' && ((input.action.asset === 'TOKEN' ? 'TOKEN' : observedOf(input.action.asset)) !== condition.asset
+      || (condition.asset === 'TOKEN' && input.action.asset === 'TOKEN' && (input.action.network !== condition.token.network
+        || marketTokenKey(input.action.token) !== marketTokenKey(condition.token) || input.action.token.decimals !== condition.token.decimals))))
       return { ok: false, code: 'AUTOMATION_ACTION_ASSET_MISMATCH' };
-    return { ok: true, value: { kind: input.kind, name, timezone: input.timezone, action: input.action, expiresAt,
+    return { ok: true, value: { kind: input.kind, name, timezone: input.timezone, action: input.action?.kind === 'ROUTE' && input.action.asset === 'TOKEN'
+      ? { ...input.action, token: tokenOf(input.action.token) } : input.action, expiresAt,
       definition: { schedule: null, condition, watch: null, limits } } };
   } catch (cause) {
     return { ok: false, code: cause instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(cause.message) ? cause.message : 'AUTOMATION_INPUT_INVALID' };

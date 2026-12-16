@@ -24,7 +24,7 @@ automation state itself.
 | `/approve` for automation links: `POST /v1/approvals/:method` | Vercel `/approve` → Railway API | view / claim / apply / share on the SHARED approval model (same platform functions, same handoff store), with the wallets the browser proved in `x-flofi-wallet-principals`; other link kinds are unchanged. PR #72's recovery of an APPLIED proposal by its id (`resume`) is tried on Vercel's own surface first and, on the remote runtime, then on the API — for its proven claimant only, reissuing nothing |
 | Scheduler | Railway worker (`main.ts worker`) | its sweep (every 60 s) discovers due rules, expires, syncs approvals and applies retention; its claim loop runs `automation.evaluate` (the same handlers, work items and leases as the dispatch) |
 | State | Neon/PostgreSQL, migration `0010_automations` | rules, occurrences, history, Telegram links; approvals in the shared `mcp_handoffs` |
-| Telegram notifications | Channel Core | not in this topology today. Since PR #71 Channel Core also runs on Vercel, but automation Telegram uses it where automations run — the API decides availability and mints link codes, the worker delivers — and the standard Railway API/worker carry no Telegram configuration (nor Vercel any automation configuration). The API therefore reports Telegram unavailable, no chat can be linked and no notification item is queued; owners see proposals in the app (§5) |
+| Telegram notifications | Channel Core | enabled in production (§5): the API decides availability and mints link codes, the worker delivers, the bot's webhook on Vercel consumes `automations <CODE>`; one bot (`@FloFiAppBot`), one Channel Core |
 
 Authority does not move: the API does CRUD/state and mints no-authority approval links on the shared model; the worker only
 evaluates; neither can sign, submit, run a flow or skip the owner's fresh simulation, Strategy Manifest Review or wallet signature
@@ -85,7 +85,7 @@ closed).
 
 | Kind | Example | Action |
 | --- | --- | --- |
-| Scheduled DCA | Every Monday 09:00 Europe/Lisbon | a bound swap (USDC → WETH on Base, …) proposed each time, or from a saved single-swap workflow |
+| Scheduled DCA | Every Monday 09:00 Europe/Lisbon | a bound swap (USDC → ETH on Base, …) proposed each time, or from a saved single-swap workflow |
 | Price trigger | If ETH falls below $3,000 / BTC falls 5 % from $100,000 | a bound swap of the observed asset, or "notify me only" |
 | Daily watch | Every day 09:00, check BTC / ETH / SOL | a report only; Ignore, or Buy / Sell (below) |
 
@@ -97,12 +97,16 @@ workflow. Likewise, after the owner adds an automation proposal to their workflo
 automation limits bound what FloFi proposes, not what the owner later chooses to sign.
 
 **Assets, honestly.** Observation: ETH, BTC, SOL (when the price source serves them). Execution: FloFi is a Mainnet-only product
-(BUILD-FLOFI-MAINNET-PRODUCT-001), so the workspace offers mainnet routes only — USDC ⇄ WETH on Base and Ethereum, USDC ⇄ SOL on Solana
-(a Solana route needs a Solana wallet session). A route is executable only when this deployment's flow gates allow it and its network is
+(BUILD-FLOFI-MAINNET-PRODUCT-001), so the workspace offers mainnet routes only — USDC ⇄ ETH and USDC ⇄ WETH on Base, Ethereum and
+Arbitrum One, USDG ⇄ ETH and USDG ⇄ WETH on Robinhood Chain (BUILD-FLOFI-AUTOMATION-MULTICHAIN-001; each through its network's existing
+catalog swap flow), USDC ⇄ SOL on Solana (a Solana route needs a Solana wallet session). A route trades exactly the asset the owner named:
+native ETH and WETH are distinct choices, never substituted for each other (BUILD-FLOFI-PRODUCTION-CORRECTIONS-001); an automation bound
+before that keeps the swap it was bound to. ETH and WETH triggers and watches read the same ETH/USD price whichever network trades them. A route is executable only when this deployment's flow gates allow it and its network is
 listed in `FLOFI_AUTOMATION_HANDOFF_MAINNET_NETWORKS`; by default none is (`MAINNET_HANDOFF_DISABLED_BY_POLICY`), so trade proposals are
 unavailable and daily watches and notify-only price triggers still work. The test-network routes (Base Sepolia, Ethereum Sepolia, Solana
 Devnet) are offered only to a local engineering server (`FLOFI_NETWORK_SCOPE=ENGINEERING_TESTNETS`, ignored on every hosted deployment);
-in the public product an older test-network proposal is never opened for review (`TEST_NETWORK_NOT_AVAILABLE`). **BTC has no swap route**
+the test networks trade WETH only (no native ETH swap there: an ETH route is refused, `AUTOMATION_ROUTE_NETWORK_UNSUPPORTED`). In the public
+product an older test-network proposal is never opened for review (`TEST_NETWORK_NOT_AVAILABLE`). **BTC has no swap route**
 (`BTC_EXECUTION_ROUTE_UNAVAILABLE`): BTC can be watched and alerted on, never bought through a substitute.
 
 ## 4. Semantics the owner can rely on
@@ -157,11 +161,12 @@ in the public product an older test-network proposal is never opened for review 
 - **Who delivers, by topology.** Telegram runs only through the existing Channel Core (webhook, link codes, outbox, retries) — there is
   no second bot stack. Automations use it in the processes that serve them: availability and link codes where the owner operations run,
   delivery where evaluation runs, link-code consumption in the bot's webhook only where automations are enabled. Since PR #71 Channel
-  Core runs on Vercel in the remote topology as well, but in **standard production** the Railway API and worker hold no Telegram
-  configuration and Vercel holds no automation configuration, so Telegram is not available for automations: the API reports it
-  unavailable, no chat can be linked, no notification item is ever queued, and owners see every proposal in the app. Wiring it there
-  would mean placing the Channels Telegram configuration on Railway and the automation configuration on Vercel; this build does neither
-  and has not tested that combination (an owner decision). Where Channel Core and automations share a process (an embedded web runtime with Telegram), the occurrence's
+  Core runs on Vercel in the remote topology as well. Since BUILD-FLOFI-COINGECKO-NOTIFICATIONS-PORTFOLIO-001 (owner-authorized) **production**
+  carries both halves: the Railway API and worker hold the Channels Telegram configuration of the Vercel deployment (`FLOFI_TELEGRAM`,
+  `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `FLOFI_TELEGRAM_ACCESS_MODE`, `FLOFI_CHANNEL_*`, same tenant and origin), so the API reports
+  Telegram available and mints link codes and the worker delivers; Vercel holds `FLOFI_AUTOMATIONS=enabled` and the API's
+  `FLOFI_AUTOMATION_SECRET`, so the bot's webhook consumes `automations <CODE>`. Owner operations still run on the API (remote runtime); the
+  webhook stays on Vercel (set only through the channels admin CLI); the same `@FloFiAppBot` and Channel Core outbox serve both. Where Channel Core and automations share a process (an embedded web runtime with Telegram), the occurrence's
   notification item is queued only for an owner with a live linked chat and is delivered by a process that has the Channels Telegram
   configuration: the web deployment's optional dispatch, or the worker if that configuration is also set on it. In every topology the
   occurrence is created first, in its own transaction; delivery can never block or change it.

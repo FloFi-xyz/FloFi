@@ -44,7 +44,17 @@ type State = {
   readonly next: string | null;
 };
 const OFF: HistoryStatus = { available: false, erasable: false, signedIn: false, enabled: false, kept: null };
-let state: State = { entries: [], current: newConversationId(), status: OFF, next: null };
+// A reload can resume this tab's draft. A new visit and a named history
+// reopen start independently, even when localStorage holds another tab's Canvas.
+function initialConversation() {
+  try {
+    const id = sessionStorage.getItem('flofi:active-conversation');
+    if (id && CONVERSATION_ID.test(id) && !new URLSearchParams(location.search).has('c') &&
+        performance.getEntriesByType('navigation').some(entry => (entry as PerformanceNavigationTiming).type === 'reload')) return id;
+  } catch { /* storage optional */ }
+  return newConversationId();
+}
+let state: State = { entries: [], current: initialConversation(), status: OFF, next: null };
 const SERVER: State = { entries: [], current: 'cnv_aaaaaaaaaaaaaaaaaaaaaaaaaa', status: OFF, next: null };
 /** Conversations read back from the account's history, handed once to the chat when it opens them (`takeRestoredThread`). */
 const restoring = new Map<string, { readonly scope: string | null; readonly thread: RestoredThread }>();

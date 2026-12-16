@@ -158,6 +158,12 @@ describe('CoinGecko onchain provider', () => {
       expect(call.init).toMatchObject({ cache: 'force-cache', redirect: 'error' });
     }
     expect(market).toMatchObject({ source: { provider: 'coingecko', api: 'onchain', endpoint: 'token', network: 'solana' }, stale: false, staleReason: null });
+    // A person's search text and a wallet's PnL are never kept in the platform's shared Data Cache (outside FloFi's retention).
+    const personal = upstream(() => json({ data: [] }));
+    await provider(personal.fetcher).onchain.searchPools({ chain: SOLANA_MAINNET_CHAIN, query: 'wojak' });
+    await provider(personal.fetcher).onchain.walletPnl({ chain: SOLANA_MAINNET_CHAIN, address: WOJAK });
+    expect(personal.calls.length).toBeGreaterThan(0);
+    for (const call of personal.calls) { expect(call.init).toMatchObject({ cache: 'no-store' }); expect(call.init.next).toBeUndefined(); }
     const demo = upstream();
     await provider(demo.fetcher, { env: { COINGECKO_API_KEY: KEY } }).onchain.tokenMetadata(token);
     expect(demo.calls[0]).toMatchObject({ url: `https://api.coingecko.com/api/v3/onchain/networks/solana/tokens/${WOJAK}/info`,
@@ -173,9 +179,10 @@ describe('CoinGecko onchain provider', () => {
   });
   it('requests nothing for an unsupported network, a malformed address or parameters outside the Demo/paid range', async () => {
     const { fetcher } = upstream(), { onchain } = provider(fetcher);
-    expect(await onchain.tokenMarket({ chain: 'eip155:1', address: WOJAK })).toEqual({ kind: 'UNSUPPORTED', reason: 'UNSUPPORTED_NETWORK' });
+    expect(await onchain.tokenMarket({ chain: 'eip155:11155111', address: WOJAK })).toEqual({ kind: 'UNSUPPORTED', reason: 'UNSUPPORTED_NETWORK' });
     expect(await onchain.tokenMetadata({ chain: SOLANA_MAINNET_CHAIN, address: 'USDC' })).toEqual({ kind: 'UNSUPPORTED', reason: 'INVALID_ADDRESS' });
-    expect(await onchain.trendingPools({ chain: 'eip155:8453' })).toEqual({ kind: 'UNSUPPORTED', reason: 'UNSUPPORTED_NETWORK' });
+    expect(await onchain.tokenMarket({ chain: 'eip155:8453', address: '0x' + '0'.repeat(40) })).toEqual({ kind: 'UNSUPPORTED', reason: 'INVALID_ADDRESS' });
+    expect(await onchain.trendingPools({ chain: 'eip155:84532' })).toEqual({ kind: 'UNSUPPORTED', reason: 'UNSUPPORTED_NETWORK' });
     for (const request of [{ page: 11 }, { page: 0 }, { page: 1.5 }, { duration: '7d' }])
       expect(await onchain.trendingPools({ chain: SOLANA_MAINNET_CHAIN, ...request } as never)).toEqual({ kind: 'UNSUPPORTED', reason: 'INVALID_PARAMETER' });
     expect(fetcher).not.toHaveBeenCalled();

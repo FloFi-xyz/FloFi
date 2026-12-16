@@ -7,8 +7,6 @@ export const portugueseSavedRecipients: Readonly<Record<string, string>> = {
   'Sign in to save the addresses you send to in your FloFi account. Nothing is saved on this device.':
     'Entre para salvar na sua conta FloFi os endereços para os quais você envia. Nada é salvo neste dispositivo.',
   'Loading saved recipients…': 'Carregando destinatários salvos…',
-  'A saved name is only a label for a public address. It is not proof of who owns the address and it authorizes nothing: every payment is still reviewed in full and signed in your own wallet.':
-    'Um nome salvo é apenas um rótulo para um endereço público. Ele não prova quem é o dono do endereço e não autoriza nada: cada pagamento continua sendo revisado por completo e assinado na sua própria carteira.',
   'Save the addresses you send to under a name you recognize. Review still shows the full address.':
     'Salve os endereços para os quais você envia com um nome que você reconheça. A revisão continua mostrando o endereço completo.',
   'Add recipient': 'Adicionar destinatário',

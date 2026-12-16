@@ -4,7 +4,10 @@ import { WalletAddress } from './wallet-address';
 import { useLocale } from '../i18n/locale';
 import { BITCOIN_MARK } from '../domain/network-registry';
 
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { WALLET_RESTORE_TIMEOUT_MS } from '../state/wallet-restore';
+import { useAccountWalletLifecycle } from '../state/account-wallet-provisioner';
+import { useProductBootstrap } from '../state/product-bootstrap';
+import { useCallback, useSyncExternalStore, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { SecondaryWorkspace } from '../domain/secondary-workspaces';
 import { useBuild009Wallet } from '../state/build009-wallet-store';
 import { YourWorkflows, type WorkflowNavigation } from './saved-workflows';
@@ -24,17 +27,19 @@ import { parseCardFrameMessage, type CardParentMessage } from './card-frame-prot
 import { DeleteAccount, ExportWalletDialog, isPrivyExportPending } from './account/account-wallets';
 import { BitcoinWallet } from './dashboard/bitcoin-wallet';
 import { accountMessage } from './account/account-messages';
-import { accountState, removeAccountWallet, renameAccountWallet, type AccountState } from '../app/account-action';
+import { removeAccountWallet, renameAccountWallet, type AccountState } from '../app/account-action';
 import { exportActions, isLegacyWallet, WALLET_LABEL_MAX } from '../accounts/account-model';
 import { walletInventory, walletStatus, type WalletInventoryEntry } from '../domain/wallet-inventory';
 import { floFiWalletProviderKey, isFloFiWalletChoice } from '../wallet/flofi-wallet-sync';
 import { StatusTag } from './dashboard/dashboard-status';
 import { assistantConnections, type AssistantConnections } from '../app/connections-action';
 import { ASSISTANT_PROVIDERS, ASSISTANT_SETUP, FLOFI_MCP_ENDPOINT, type AssistantProvider } from '../domain/assistant-connections';
-import { invalidateAccountWallets } from '../state/destination-wallets';
+import { usesFloFiWallet } from '../wallet/flofi-wallet-channel';
+import { useFloFiPrivy } from '../accounts/privy-context';
+import { refreshCredentialsAccount } from '../state/destination-wallets';
 import { ecosystemOfAddress, SAVED_RECIPIENT_ECOSYSTEM_NAME, SAVED_RECIPIENT_LIMITS, type SavedRecipientEcosystem, type SavedRecipientStatus,
   type SavedRecipientView } from '../domain/saved-recipients';
-import { invalidateSavedRecipients, loadSavedRecipients, removeRecipientReference, renameRecipientReference, saveRecipientReference,
+import { invalidateSavedRecipients, loadSavedRecipients, removeRecipientReference, renameRecipientReference, revalidateSavedRecipients, saveRecipientReference,
   useSavedRecipients } from '../state/saved-recipients-store';
 
 type IconName = 'wallet' | 'agent' | 'key' | 'plus' | 'copy' | 'card' | 'secret';
@@ -144,12 +149,26 @@ function WalletCredentialCard({ entry, busy, accountView, onConnect, onDisconnec
     if (entry.saved) removeSavedCredential(entry.saved.id);
     onStatus(`${entry.label} removed from FloFi. Your wallet and its funds are unchanged.`);
   }
-  const status = walletStatus(entry);
+  const provider = useFloFiPrivy();
+  const lifecycle = useAccountWalletLifecycle();
+  const unavailable = entry.designation === 'privy' && entry.active && usesFloFiWallet(entry.address) &&
+    !(provider?.authenticated && provider.canSign(entry.ecosystem, entry.address));
+  const pending = entry.designation === 'privy' && lifecycle.status !== 'failed' && provider && (!provider.ready ||
+    provider.authenticated && (unavailable || !entry.active && (lifecycle.status === 'initializing' || !floFiWalletProviderKey(entry.ecosystem, entry.address))));
+  const [expired, setExpired] = useState(false);
+  useEffect(() => {
+    setExpired(false);
+    if (!pending) return;
+    const timer = setTimeout(() => setExpired(true), WALLET_RESTORE_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [pending, entry.address, provider?.userId]);
+  const waiting = pending && !expired;
+  const status = waiting ? 'Restoring wallet…' : unavailable ? 'Not connected' : walletStatus(entry);
   const icon = (entry.network && networkIcons[entry.network]) ?? ecosystemIcons[entry.ecosystem];
   // Board 13: "MetaMask wallet · EVM · in use on Base". The name stays the wallet's own identity (HOTFIX-WALLET-SELECTOR), never its provider.
   const facts = [/wallet$/i.test(entry.providerName) ? entry.providerName : tr('{0} wallet', entry.providerName), entry.ecosystem === 'evm' ? 'EVM' : ECOSYSTEM_LABEL[entry.ecosystem],
     ...account || entry.designation !== 'external' ? [tr(DESIGNATION[entry.designation])] : [],
-    ...entry.active || entry.saved ? [tr(entry.active ? 'in use on {0}' : 'last used on {0}', tr(credentialNetworkLabel(entry.network)))] : []];
+    ...!waiting && !unavailable && (entry.active || entry.saved) ? [tr(entry.active ? 'in use on {0}' : 'last used on {0}', tr(credentialNetworkLabel(entry.network)))] : []];
   const menu: MenuItem[] = [
     { key: 'copy', label: tr('Copy address'), ariaLabel: tr('Copy {0} address', entry.label), onSelect: () => void copyAddress() },
     ...entry.saved || account ? [{ key: 'rename', label: tr('Rename'), ariaLabel: tr('Rename {0}', entry.label), onSelect: () => { setDraft(entry.label); setRenameError(''); setMode('rename'); } }] : [],
@@ -163,7 +182,7 @@ function WalletCredentialCard({ entry, busy, accountView, onConnect, onDisconnec
     ...deviceOnly ? [{ key: 'device', label: tr('Remove from this device'), ariaLabel: tr('Remove {0} from this device', entry.label),
       onSelect: () => { removeSavedCredential(entry.saved!.id); onStatus('Removed from this device. The wallet stays in your FloFi account.'); } }] : [],
   ];
-  return <article className="ux-wallet-row" aria-label={`${entry.label}, ${ECOSYSTEM_LABEL[entry.ecosystem]}`} data-active={entry.active ? 'true' : 'false'}
+  return <article className="ux-wallet-row" aria-label={`${entry.label}, ${ECOSYSTEM_LABEL[entry.ecosystem]}`} data-active={entry.active && !waiting && !unavailable ? 'true' : 'false'}
     {...account ? { 'data-origin': account.origin } : {}} data-designation={entry.designation}>
     <div className="ux-row">
       <span className="ux-row-icon workspace-network-icon"><img src={icon} width="28" height="28" alt=""/></span>
@@ -176,7 +195,7 @@ function WalletCredentialCard({ entry, busy, accountView, onConnect, onDisconnec
         {entry.designation === 'legacy' && <p className="ux-row-meta workspace-wallet-signing" data-managed-signing="legacy">{tr(accountMessage('LEGACY_WALLET_EXPORT_ONLY'))}</p>}
       </div>
       <div className="ux-row-actions">
-        <span data-tone={entry.active ? 'soon' : 'neutral'} className={`ux-tag workspace-wallet-status${entry.active ? ' workspace-wallet-status-active' : ''}`}>{tr(status)}</span>
+        <span data-tone={entry.active && !waiting && !unavailable ? 'soon' : 'neutral'} className={`ux-tag workspace-wallet-status${entry.active && !waiting && !unavailable ? ' workspace-wallet-status-active' : ''}`}>{tr(status)}</span>
         {!entry.saved && !account && entry.active && <button type="button" className="ux-button" aria-label={tr('Save {0}', entry.label)} onClick={() => onSave(entry.active!)}>{tr("Save")}</button>}
         {!entry.active && (entry.saved || account && !isLegacyWallet(account)) && <button type="button" className="ux-button" aria-label={tr('Connect {0}', entry.label)} disabled={busy} onClick={() => onConnect(entry)}>{tr("Connect")}</button>}
         <MoreMenu label={tr('More actions for {0}', entry.label)} items={menu}/>
@@ -361,7 +380,6 @@ export function SavedRecipientsSection({ account }: { account: AccountState | nu
             <button type="button" className="ux-button ux-button-small" onClick={() => void loadSavedRecipients()}>{tr('Try again')}</button></p>
             : !listed ? <p className="ux-panel-text">{tr('Loading saved recipients…')}</p>
               : <>
-                <p className="ux-panel-text">{tr('A saved name is only a label for a public address. It is not proof of who owns the address and it authorizes nothing: every payment is still reviewed in full and signed in your own wallet.')}</p>
                 <p className="workspace-notice" role="status">{notice}</p>
                 {adding && <AddRecipientForm onCancel={() => setAdding(false)} onSaved={message => { setAdding(false); setNotice(message); }}/>}
                 {saved.recipients.length ? <ul className="ux-list">{saved.recipients.map(recipient => <li key={recipient.id}>
@@ -469,6 +487,17 @@ function SavedRecipientRow({ recipient, onStatus }: { recipient: SavedRecipientV
   </article>;
 }
 
+function ScopedCredentials({ access }: { access?: DelegationAccess | undefined }) {
+  const { conversationScope } = useProductBootstrap();
+  return <CredentialsWorkspace key={conversationScope} access={access}/>;
+}
+const noChanges = () => () => undefined;
+/**
+ * P01 (BUILD-FLOFI-COINGECKO-NOTIFICATIONS-PORTFOLIO-001): the account this tab last read or drew in Credentials, for the session it belongs to
+ * (Privy user, or signed out). A later visit in the same session draws it at once while it is read again, instead of starting from nothing and
+ * inserting the signed-in sections when the read answers. Memory only; another session never sees it.
+ */
+let accountMemory: { readonly key: string; readonly value: AccountState } | null = null;
 function CredentialsWorkspace({ access }: { access?: DelegationAccess | undefined }) {
   const { t: tr } = useLocale();
   const evm = useBuild009Wallet();
@@ -477,16 +506,39 @@ function CredentialsWorkspace({ access }: { access?: DelegationAccess | undefine
   const connection = useWalletConnection();
   const [status, setStatus] = useState('');
   const [cardEntry, setCardEntry] = useState(false);
-  // BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001 (P1-03): the signed-in account's wallets join this one section (read after load, public data only).
-  const [account, setAccount] = useState<AccountState | null>(null);
-  const [accountLoaded, setAccountLoaded] = useState(false);
-  // BUILD-FLOFI-MAINNET-EXEC-002 (review round 2): a wallet linked, removed or renamed here also refreshes the bridge destination resolution.
-  // BUILD-FLOFI-UNIFIED-COPILOT-001: saved recipients are re-read with the account too (statuses follow the account's wallets; never another session's list).
-  const loadAccount = useCallback(() => {
-    invalidateAccountWallets(); invalidateSavedRecipients();
-    void accountState().then(setAccount, () => setAccount(null)).finally(() => setAccountLoaded(true));
-  }, []);
-  useEffect(() => { loadAccount(); }, [loadAccount]);
+  // The shared layout persists across navigation. Only hydrate from its initial account once, never on a later visit.
+  const hydrating = useSyncExternalStore(noChanges, () => false, () => true);
+  const bootstrap = useProductBootstrap();
+  const privy = useFloFiPrivy();
+  const sessionKey = privy && !privy.ready ? null : privy?.userId ?? 'signed-out';
+  // The page's own account (a hard load of Credentials) once; a later visit of the same session draws the account it last read while reading again.
+  const [initial] = useState(() => hydrating ? bootstrap.credentialsAccount : sessionKey !== null && accountMemory?.key === sessionKey ? accountMemory.value : undefined);
+  const [hydrated] = useState(() => hydrating && Boolean(bootstrap.credentialsAccount));
+  const [account, setAccount] = useState<AccountState | null>(initial ?? null);
+  const [accountLoaded, setAccountLoaded] = useState(Boolean(initial));
+  // Security review: a remembered account only shapes the page; deleting the account and its wallets' actions wait for this visit's own read
+  // (the server's read of this request at hydration, or the re-read below), since they act on whatever account the session cookie holds now.
+  const [confirmed, setConfirmed] = useState(hydrated);
+  const [revision, setRevision] = useState(0);
+  const loadAccount = useCallback(() => setRevision(previous => previous + 1), []);
+  useEffect(() => {
+    if (hydrated && !revision) return;
+    let live = true;
+    const before = accountMemory?.key === sessionKey ? accountMemory.value.account?.accountId ?? null : undefined;
+    // A client navigation can follow a session change in another tab: the list already read stays shown while it is read again, and is dropped
+    // at once when the account read answers for another account (never shown for it).
+    if (before === undefined) invalidateSavedRecipients(); else void revalidateSavedRecipients();
+    // P01: a session the server verified as signed in reads its list now, beside the account read (not after it).
+    if (before === undefined && bootstrap.accountPresence?.signedIn === true && sessionKey !== 'signed-out') void loadSavedRecipients({ ifStale: true });
+    void refreshCredentialsAccount(sessionKey).catch(() => null).then(value => {
+      if (!live) return;
+      if (before !== undefined && (value?.account?.accountId ?? null) !== before) invalidateSavedRecipients();
+      setAccount(value); setAccountLoaded(true); setConfirmed(true);
+    });
+    return () => { live = false; };
+  }, [hydrated, revision, sessionKey, bootstrap.accountPresence?.signedIn]);
+  // What this session last drew, for its next visit (never kept for an unknown session while Privy restores).
+  useEffect(() => { if (sessionKey !== null && account) accountMemory = { key: sessionKey, value: account }; }, [sessionKey, account]);
   // A Google/Apple/email link that failed returns here with a classified code.
   useEffect(() => {
     const code = new URLSearchParams(window.location.search).get('account_error');
@@ -496,6 +548,11 @@ function CredentialsWorkspace({ access }: { access?: DelegationAccess | undefine
   if (evm.account) active.push({ ecosystem: 'evm', address: evm.account, providerKey: evm.provider?.key ?? 'injected', providerName: evm.provider?.name ?? 'Browser wallet', network: evmNetworkRef(evm.chainId) });
   if (solana.session) active.push({ ecosystem: 'solana', address: solana.session.account.address, providerKey: solana.session.wallet.name, providerName: solana.session.wallet.name, network: solana.session.chain });
   const signedIn = Boolean(account?.availability.accounts && account.account);
+  // P01: the server verified this page's signed-in session (`bootstrap.accountPresence`). While the account itself is read, the signed-in
+  // sections (Bitcoin wallet, sign-in methods) are drawn already, so they are not inserted above Cards when the read answers. A browser whose
+  // Privy session is known to be signed out never uses it, and an answer without an account removes them.
+  const signedInPending = !accountLoaded && bootstrap.accountPresence?.signedIn === true && sessionKey !== 'signed-out';
+  const signedInLayout = signedIn || signedInPending;
   const entries = walletInventory({ account: signedIn ? account!.account!.wallets : [], saved: credentials.wallets, active,
     isFloFiProvider: wallet => isFloFiWalletChoice({ ecosystem: wallet.ecosystem, key: wallet.providerKey }) });
   const busy = evm.busy || solana.busy;
@@ -545,15 +602,15 @@ function CredentialsWorkspace({ access }: { access?: DelegationAccess | undefine
       {account?.availability.accounts && !account.account && <p className="ux-panel-text">{tr('Sign in to create or import FloFi wallets that stay with your account. Wallets added here are saved on this device only.')}{' '}
         <a href="/login?returnTo=%2Fapp%2Fcredentials">{tr('Sign in')}</a></p>}
       {entries.length ? <ul className="ux-list">{entries.map(entry => <li key={entry.key}><WalletCredentialCard
-        entry={entry} busy={busy} accountView={signedIn ? account : null} onConnect={target => void activate(target)} onDisconnect={() => disconnect(entry)} onSave={save}
+        entry={entry} busy={busy} accountView={signedIn && confirmed ? account : null} onConnect={target => void activate(target)} onDisconnect={() => disconnect(entry)} onSave={save}
         onStatus={setStatus} onAccountChanged={loadAccount}/></li>)}</ul>
         : walletsLoading ? <p className="ux-panel-text" role="status">{tr('Loading wallets…')}</p>
           : <p className="ux-panel-text">{tr("Add a wallet to save its public address here. FloFi never holds your keys.")}</p>}
     </section>
-    {signedIn && <BitcoinWallet key={account?.account?.accountId}/>}
+    {signedInLayout && <BitcoinWallet key={account?.account?.accountId ?? 'session'}/>}
     <SavedRecipientsSection account={account}/>
     {/* BUILD-FLOFI-IDENTITY-RECOVERY-UX-001: the account's sign-in methods (Google, email, wallet) live on their own page, outside the product. */}
-    {signedIn && <section className="ux-panel ux-panel-row" aria-labelledby="credentials-sign-in">
+    {signedInLayout && <section className="ux-panel ux-panel-row" aria-labelledby="credentials-sign-in">
       <div className="ux-row"><span className="ux-row-icon"><WorkspaceIcon name="key" size={22}/></span>
         <div className="ux-row-main"><h2 id="credentials-sign-in" className="ux-row-name">{tr("Sign-in methods")}</h2>
           <p className="ux-row-meta">{tr("Add Google or an email so they open this same account.")}</p></div>
@@ -574,7 +631,7 @@ function CredentialsWorkspace({ access }: { access?: DelegationAccess | undefine
     {/* BUILD-AUTOMATION-002: execution Credentials (only where delegated execution is enabled; otherwise nothing renders). */}
     <ExecutionCredentials access={access}/>
     {/* Board 13: deleting the account sits last, collapsed; its own confirmation and protections are unchanged. */}
-    {signedIn && <DangerZone state={account!}/>}
+    {signedIn && confirmed && <DangerZone state={account!}/>}
     {cardEntry && <CardEntryDialog onClose={() => setCardEntry(false)} onAdded={label => { setCardEntry(false); setStatus(`${label} added to Credentials.`); }}/>}
   </div>;
 }
@@ -669,7 +726,7 @@ export function SecondaryProductWorkspace({ workspace, workflows, automations, p
   if (workspace === 'workflows' && presentation?.workflows) return <>{presentation.workflows({ ...workflows, create: workflows?.create ?? automations?.openChat })}</>;
   // Board 11: Your workflows' "Create workflow" opens the Chat entry (the shell's own open-chat callback, also used by Automations).
   return workspace === 'workflows' ? <YourWorkflows {...workflows} create={workflows?.create ?? automations?.openChat}/> : workspace === 'automations' ? <AutomationsWorkspace {...automations}/>
-    : workspace === 'credentials' ? <CredentialsWorkspace access={access}/> : workspace === 'agents' ? <AgentsWorkspace/>
+    : workspace === 'credentials' ? <ScopedCredentials access={access}/> : workspace === 'agents' ? <AgentsWorkspace/>
       // BUILD-CHAT-LEARNING-002: the Copilot's privacy controls, reached from Settings.
       : workspace === 'privacy' ? <PrivacyControls proof={automations?.proof}/> : <PasskeysWorkspace access={access}/>;
 }

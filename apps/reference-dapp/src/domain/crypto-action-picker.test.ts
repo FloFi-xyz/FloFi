@@ -206,3 +206,35 @@ describe('KAN-39 token selection by the operation network', () => {
     expect(validCryptoSelection(moved)).toBe(true);
   });
 });
+
+// BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P01): a Solana mainnet swap card is no longer limited to SOL, USDC and USDT. A token picked from the
+// verified Solana catalog search is its exact `mint@decimals`; authoring keeps that mint and decimals, and Devnet (no unlisted mints) refuses it.
+describe('P01 Solana swap card: exact mints from the verified catalog search', () => {
+  const BONK = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263@5';
+  const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  it('selects an unlisted SPL mint on either side, keeps it exactly and authors the Jupiter node with that mint and decimals', () => {
+    const start = selectCryptoNetwork('swap', 'Solana');
+    const to = selectCryptoToken(start, 'destination', BONK);
+    expect(to.to).toBe(BONK);
+    expect(validCryptoSelection(to)).toBe(true);
+    const node = createCryptoActionNode('node-bonk', { selection: to, amount: '0.5', slippage: '50' });
+    expect(JSON.stringify(node)).toContain('DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263');
+    expect(cryptoInputOf(node)?.selection).toMatchObject({ action: 'swap', network: 'Solana', to: BONK });
+    const from = selectCryptoToken(start, 'source', BONK);
+    expect(from.from).toBe(BONK);
+    expect(validCryptoSelection(from)).toBe(true);
+  });
+  it('a listed token named by its mint stays its listed symbol; wrong decimals, a malformed mint or Devnet are refused', () => {
+    const start = selectCryptoNetwork('swap', 'Solana');
+    expect(selectCryptoToken(start, 'destination', `${USDC_MINT}@6`).to).toBe('USDC');
+    expect(() => selectCryptoToken(start, 'destination', `${USDC_MINT}@9`)).toThrow('ACTION_TOKEN_UNSUPPORTED');
+    expect(() => selectCryptoToken(start, 'destination', 'not-a-mint@6')).toThrow('ACTION_TOKEN_UNSUPPORTED');
+    expect(() => selectCryptoToken(start, 'destination', 'BONK')).toThrow('ACTION_TOKEN_UNSUPPORTED');
+    expect(() => selectCryptoToken(selectCryptoNetwork('swap', 'Solana Devnet'), 'destination', BONK)).toThrow('ACTION_TOKEN_UNSUPPORTED');
+    // The shortcuts stay the quick-access tokens; the chosen mint is not added to them as a raw reference.
+    expect(cryptoTokenOptions(selectCryptoToken(start, 'destination', BONK), 'destination')).toEqual(cryptoTokenOptions(start, 'destination'));
+  });
+  it('other operations on Solana keep their own supported assets (a transfer never takes an unverified mint from this search)', () => {
+    expect(() => selectCryptoToken(selectCryptoNetwork('transfer', 'Solana'), 'source', BONK)).toThrow('ACTION_TOKEN_UNSUPPORTED');
+  });
+});

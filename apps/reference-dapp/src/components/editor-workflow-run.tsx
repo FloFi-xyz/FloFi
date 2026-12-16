@@ -17,6 +17,7 @@
  *
  * Nothing here signs or sends: the wallet does, after the owner confirms it there. Every artifact is verified on the server.
  */
+import { displaySymbolFor } from '../domain/token-display';
 import { platformFeeDisclosure } from '../platform-fee/disclosure';
 import { TokenAmountText } from './token-amount-text';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -62,10 +63,10 @@ import { awaitedDelivery, networkLabel, runProgress, runStepPhase } from '../wor
  */
 const STORAGE_KEY = 'flofi.editor-workflow-runs.v2';
 type Stored = { readonly workflowId: string; readonly approvalId: string; readonly workflowHash: string; readonly owner: string; readonly revision: number;
-  readonly at: string;
+  readonly at: string; readonly hidden?: boolean;
   /** `attempt`: wallet_sendCalls was called and has not answered (yet) — the wallet may hold the batch under the group's own id. `nonce`:
    *  which send wrote it, so a send clears only its own attempt, never one another tab of this browser wrote for the same group. */
-  readonly sent?: { readonly group: number; readonly batchId: string; readonly attempt?: boolean; readonly nonce?: string } };
+  readonly sent?: { readonly group: number; readonly batchId: string; readonly attempt?: boolean; readonly nonce?: string; readonly payment?: boolean } };
 const STORED_LIMIT = 16;
 const readAll = (): Stored[] => {
   try {
@@ -74,7 +75,13 @@ const readAll = (): Stored[] => {
       && typeof (x as Stored).owner === 'string') : [];
   } catch { return []; }
 };
-const writeAll = (all: readonly Stored[]) => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(all.slice(0, STORED_LIMIT))); } catch { /* tab only */ } };
+// Forgetting or evicting a workflow hides its pointer. A live payment attempt must still stop another tab (and /approve) from sending again.
+const writeAll = (all: readonly Stored[]) => {
+  const visible = all.filter(s => !s.hidden);
+  const hidden = [...all.filter(s => s.hidden), ...visible.slice(STORED_LIMIT)].filter(s => s.sent?.payment).map(({ approvalId, sent }) =>
+    ({ approvalId, sent, hidden: true, workflowId: '', workflowHash: '', owner: '', revision: 0, at: '' }));
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify([...visible.slice(0, STORED_LIMIT), ...hidden])); } catch { /* tab only */ }
+};
 const storedRun = (approvalId: string): Stored | null => readAll().find(s => s.approvalId === approvalId) ?? null;
 const putStored = (value: Stored) => writeAll([value, ...readAll().filter(s => s.approvalId !== value.approvalId)]);
 const dropStored = (approvalId: string | null) => { if (approvalId) writeAll(readAll().filter(s => s.approvalId !== approvalId)); };
@@ -196,14 +203,16 @@ const refusalSettled = (g: { readonly state: string; readonly signed: boolean; r
  * An unanswered read rejects after OBSERVATION_TIMEOUT_MS and each caller treats it exactly as it treats a failed read (still pending, read back
  * later): it never sends anything, so the panel's actions are never held for good by a wallet that does not answer.
  */
-function batchStatus(batchId: string): ReturnType<typeof walletBatchHashes> {
+function batchStatus(batchId: string, chain?: string) {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  return Promise.race([walletBatchHashes(batchId),
+  return Promise.race([chain ? walletBatchHashes(batchId, chain) : walletBatchHashes(batchId),
     new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('WALLET_STATUS_TIMEOUT')), OBSERVATION_TIMEOUT_MS); })])
-    .finally(() => clearTimeout(timer));
+    .catch(cause => {
+      // Unknown id (undefined) is distinct from pending (null). A conflicting payment answer must never enable a send.
+      if (chain && cause instanceof Error && cause.message === 'WALLET_BATCH_STATUS_MISMATCH') throw cause;
+      return undefined;
+    }).finally(() => clearTimeout(timer));
 }
-/** Whether the wallet knows a batch id (`wallet_getCallsStatus` answers; EIP-5792 5730 or no answer: it does not) and its status if final. */
-const probe = (batchId: string) => batchStatus(batchId).then(result => ({ known: true as const, result }), () => ({ known: false as const, result: null }));
 const CODE = /^[A-Z][A-Z0-9_:]{2,100}$/;
 const codeOf = (cause: unknown) => cause instanceof Error && CODE.test(cause.message) ? cause.message
   : (cause as { code?: unknown } | null)?.code === 4001 ? 'WALLET_REQUEST_REJECTED' : 'EDITOR_EXECUTION_FAILED';
@@ -303,7 +312,7 @@ export type EditorWorkflowRunState = {
  * execution groups can build, which runs here as a workflow run of that one step only where the deployment's database accepts one-step runs
  * (the availability's `singleStep`); otherwise the card keeps its own flow, exactly as before.
  */
-export function useEditorWorkflowRun(input: { readonly workflow: { readonly workflowId: string; readonly revision: number }; readonly evmAccount: string | null;
+export function useEditorWorkflowRun(input: { readonly conversationId?: string | undefined; readonly workflow: { readonly workflowId: string; readonly revision: number }; readonly evmAccount: string | null;
   /** KAN-20: the connected Solana wallet on Solana mainnet (Phantom or Solflare), exactly as the wallet reports it; null or absent: none. */
   readonly solanaAccount?: string | null;
   readonly enabled: boolean; readonly single?: boolean }): EditorWorkflowRunState {
@@ -342,6 +351,7 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
   /** Review UX4: which of a Circle-paid request's two signatures the wallet is asked for now. */
   const [signing, setSigning] = useState<{ readonly stage: 1 | 2; readonly cap: string } | null>(null);
   const runRef = useRef<RunView | null>(null);
+  const paymentRun = useRef<string | null>(null);
   const reviewRef = useRef<EditorExecutionReview | null>(null);
   /** The exact Canvas workflow the Review describes: Authorize starts THIS one (the server refuses any other hash). */
   const reviewedWorkflow = useRef<unknown>(null);
@@ -370,12 +380,12 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
   useEffect(() => { void editorWorkflowExecutionAvailability().then(r => setAvailability({ enabled: r.enabled, singleStep: r.enabled && r.singleStep === true, known: true, code: r.code ?? null }))
     .catch(() => setAvailability({ enabled: false, singleStep: false, known: true, code: 'EDITOR_EXECUTION_FAILED' })); }, [owner]);
   // A Review describes one workflow revision and one wallet: any edit or wallet change makes it stale (nothing was started).
-  const reviewKey = `${workflow.workflowId}:${workflow.revision}:${owner ?? ''}`;
+  const reviewKey = `${input.conversationId ?? ''}:${workflow.workflowId}:${workflow.revision}:${owner ?? ''}`;
   const reviewedFor = useRef<string | null>(null);
   const currentKey = useRef(reviewKey);
   currentKey.current = reviewKey;
   useEffect(() => {
-    if (reviewedFor.current !== null && reviewedFor.current !== reviewKey && !approvalId) { setReview(null); setPhase('idle'); setError(null); setUpdated([]); reviewedFor.current = null; }
+    if (reviewedFor.current !== null && reviewedFor.current !== reviewKey && !approvalId) { reviewRef.current = null; setReview(null); setPhase('idle'); setError(null); setUpdated([]); reviewedFor.current = null; }
     if (failedFor.current !== null && failedFor.current !== reviewKey && !approvalId) { setError(null); failedFor.current = null; }
   }, [reviewKey, approvalId]);
 
@@ -383,6 +393,7 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
     const r = proposal.view.workflowRun?.run ?? null;
     if (!r) return;
     setRun(r); runRef.current = r;
+    paymentRun.current = proposal.view.workflowRun?.plan?.confirmEachStep?.reason === 'BATCH_PAYMENT_REQUIRES_ATOMIC_EXECUTION' ? r.approvalId : null;
     // A finished run stays shown (after a reload too) until the owner closes it: the same workflow is never offered again by accident.
     if (!OPEN_RUN.includes(r.state)) { setPhase('done'); setUnrecorded(false); }
     // A status poll never hides what the owner is being asked (the wallet prompt, or an updated minimum to confirm).
@@ -401,6 +412,7 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
   const authorizedRevision = useRef<number | null>(null);
   /** Clears what this tab shows (the stored runs are kept). */
   const resetView = () => {
+    pendingSend.current = null; reviewedFor.current = null;
     setApprovalId(null); setRun(null); runRef.current = null; setReview(null); reviewRef.current = null; reviewedWorkflow.current = null; setPhase('idle');
     setError(null); setUpdated([]); recovered.current = null; setUnrecorded(false); authorizedRevision.current = null;
     accepted.current = new Map(); acceptedRecipients.current = new Map(); acceptedCaps.current = new Map(); failedFor.current = null; record.current = null; refusedFor(null);
@@ -410,29 +422,31 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
   //   the action in flight, if any, has ended; then
   //   a run of THIS workflow started earlier (this tab, a reload of a saved workflow, another tab) is followed, read from the server. A run of
   //   ANOTHER workflow is not offered here: previous executions are in My Workflows, never mixed into the current workflow.
+  const shownConversation = useRef(input.conversationId);
   const shownWorkflow = useRef(workflow.workflowId);
   useEffect(() => {
-    if (shownWorkflow.current !== workflow.workflowId) {
-      if (actingNow) return; // applied when the action ends (`actingNow` is a dependency)
+    if (shownWorkflow.current !== workflow.workflowId || shownConversation.current !== input.conversationId) {
+      if (actingNow) return;
+      shownConversation.current = input.conversationId;
       shownWorkflow.current = workflow.workflowId;
       resetView();
       if (approvalId) return; // `approvalId` becomes null: the lookup runs on the next pass
     }
     if (approvalId) return;
-    const mine = readAll().find(s => s.workflowId === workflow.workflowId) ?? null;
+    const mine = readAll().find(s => !s.hidden && s.workflowId === workflow.workflowId) ?? null;
     if (!mine || !followable) return;
     setApprovalId(mine.approvalId); authorizedRevision.current = mine.revision; record.current = mine;
     // A refusal never forgets the run: the server answers "not found" also when this browser's wallet sign-in expired or another wallet is
     // signed in, so the pointer stays (and the same workflow is never authorized a second time) until the run loads or the owner forgets it.
     // A status answer for a workflow or run no longer shown is dropped.
-    let current = true;
+    // Setting approvalId rerenders immediately. The stored pointer, not the
+    // effect lifetime, identifies this outstanding read across that rerender.
     void workflowRunStatusHandoff(mine.approvalId).then(result => {
-      if (!current) return;
+      if (record.current !== mine || currentKey.current !== reviewKey || runRef.current) return;
       if (result.ok) adopt(result.value);
       else setError(FORGOTTEN.test(result.code) || result.code === PROOF_REQUIRED ? 'EDITOR_RUN_SIGN_IN_REQUIRED' : result.code);
     }).catch(() => undefined);
-    return () => { current = false; };
-  }, [followable, workflow.workflowId, approvalId, adopt, actingNow]);
+  }, [followable, workflow.workflowId, input.conversationId, approvalId, adopt, actingNow]);
   // Status poll while the run is open (the server observes the chain exactly as its worker does; nothing is resolved or sent by a poll).
   useEffect(() => {
     if (!approvalId || !run || !OPEN_RUN.includes(run.state)) return;
@@ -471,22 +485,26 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
   }
   /** Hands a prepared group to the owner's wallet and relays the answer; a batch is then followed until the wallet reports its transactions. */
   async function sendPrepared(id: string, index: number, p: Record<string, unknown>, feePayer: string) {
+    if (currentKey.current !== reviewKey) return;
     setPhase('wallet');
     if (p.kind === 'EVM_WALLET_BATCH') {
       const request = p.request as eip5792.SendCallsRequest;
+      const payment = paymentRun.current === id;
       // A batch the wallet already has (a reload, a lost answer) is read back by its id, never sent again.
       let batchId = await heldBatch(id, index, request.id ?? null);
       if (!batchId) {
+        if (currentKey.current !== reviewKey) return;
         // Kept the moment the wallet is asked to send (`onSending`, immediately before `wallet_sendCalls`): if its answer is lost (a timeout, a
         // reload, an unreadable answer) the wallet may hold the batch, so FloFi reads it back and never sends this group again. Never earlier:
         // a failed network switch or account check sent nothing and must not block the group for good. Only an answer that proves nothing was
         // sent clears it, and only the attempt this send wrote.
         const nonce = crypto.randomUUID();
         const handOver = () => {
+          if (currentKey.current !== reviewKey) throw new Error('REVIEW_REQUIRED');
           const before = storedRun(id);
           // Re-read the moment the wallet would be asked: `heldBatch` found no record for this group, so one now was written by another tab
           // (it handed the group to the wallet meanwhile). This tab never sends it too; the batch is read back from the wallet instead.
-          if (before?.sent?.group === index) {
+          if (before?.sent && (before.sent.group === index || payment && before.sent.group > index)) {
             setUnrecorded(true);
             throw new Error(before.sent.attempt ? 'WALLET_BATCH_SEND_UNCONFIRMED' : 'WALLET_BATCH_SENT_UNRECORDED');
           }
@@ -497,7 +515,7 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
           // is asked: a browser that cannot keep it (storage blocked, full or failing) is never asked to send (WALLET_ATTEMPT_UNRECORDABLE,
           // nothing sent). A run whose own record is gone (e.g. evicted by newer runs) gets it back from this tab's copy, never a send without one.
           const base = before ?? (record.current?.approvalId === id ? record.current : null);
-          if (base) putStored({ ...base, sent: { group: index, batchId: request.id ?? '', attempt: true, nonce } });
+          if (base) putStored({ ...base, sent: { group: index, batchId: request.id ?? '', attempt: true, nonce, ...payment ? { payment } : {} } });
           const back = storedRun(id)?.sent;
           if (back?.nonce !== nonce) {
             // Another tab's record for this group landed in between: the group is in its hands (never sent from here too).
@@ -506,14 +524,14 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
           }
           setUnrecorded(true);
         };
-        try { batchId = await sendWalletBatch(request, handOver, batchSponsorshipOf(p)); }
+        try { batchId = await sendWalletBatch(request, handOver, batchSponsorshipOf(p), payment); }
         catch (cause) {
           const refusal = walletBatchRefusalCode(cause), handout = batchHandout(id, index);
           const ownsAttempt = storedRun(id)?.sent?.nonce === nonce;
           // BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001 (History deletion): the wallet's explicit rejection (EIP-1193 4001) of exactly this request
           // is reported to FloFi as a fact; FloFi proves it against the chain before an ended attempt may be deleted from History. It never blocks
           // or changes this answer (a failed report only leaves the attempt archive-only).
-          if (codeOf(cause) === 'WALLET_REQUEST_REJECTED' && typeof request.id === 'string')
+          if ((!payment || ownsAttempt) && codeOf(cause) === 'WALLET_REQUEST_REJECTED' && typeof request.id === 'string')
             void Promise.resolve().then(() => reportUserFundedRejection(id, index, request.id!)).catch(() => undefined);
           if (NOTHING_SENT.has(codeOf(cause))) {
             // Only this send's own attempt (none exists when the wallet was never asked to send; another tab's record stays, and so does what
@@ -530,7 +548,7 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
           throw cause;
         }
         const stored = storedRun(id);
-        if (stored) putStored({ ...stored, sent: { group: index, batchId, nonce } });
+        if (stored) putStored({ ...stored, sent: { group: index, batchId, nonce, ...payment ? { payment } : {} } });
       }
       await recordBatch(id, index, batchId);
       return;
@@ -573,7 +591,8 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
   async function heldBatch(id: string, index: number, groupId: string | null): Promise<string | null> {
     const stored = storedRun(id), there = approveAttempt(id, index);
     const mine = stored?.sent?.group === index ? stored.sent.batchId || groupId : null, theirs = there ? there.batchId ?? groupId : null;
-    for (const candidate of [...new Set([mine, theirs, groupId].filter((v): v is string => Boolean(v)))]) if ((await probe(candidate)).known) return candidate;
+    const chain = paymentRun.current === id ? runRef.current?.groups[index]?.chain : undefined;
+    for (const candidate of [...new Set([mine, theirs, groupId].filter((v): v is string => Boolean(v)))]) if (await batchStatus(candidate, chain) !== undefined) return candidate;
     // The wallet was asked and its answer never arrived: FloFi cannot tell whether it sent the batch, so it never asks again for this group.
     if (mine) throw new Error(stored?.sent?.attempt ? 'WALLET_BATCH_SEND_UNCONFIRMED' : 'WALLET_BATCH_SENT_UNRECORDED');
     if (there) throw new Error(there.batchId ? 'WALLET_BATCH_SENT_UNRECORDED' : 'WALLET_BATCH_SEND_UNCONFIRMED');
@@ -600,8 +619,9 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
     else if (ANSWER_REFUSALS.includes(r.code)) throw new Error(r.code);
   }
   async function followBatch(id: string, index: number, batchId: string) {
+    const chain = paymentRun.current === id ? runRef.current?.groups[index]?.chain : undefined;
     for (let i = 0; i < 60; i++) {
-      const done = await batchStatus(batchId).catch(() => null);
+      const done = await batchStatus(batchId, chain);
       if (done?.hashes.length) { await report(id, index, done.hashes); setPhase('running'); return; }
       if (done?.failed) { await report(id, index, [], true); setPhase('running'); return; }
       await new Promise(resolve => setTimeout(resolve, 2_000));
@@ -627,6 +647,7 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
       keepBatchHandout(id, index, r.value.handout);
       prepared = r.value;
     }
+    if (currentKey.current !== reviewKey) return;
     const kind = (prepared.prepared as { kind?: string } | null)?.kind;
     // KAN-20: a Solana sign-all group is handed to the wallet only as a Solana Batch Payment's ONE transaction whose legs are exactly what the owner
     // accepted (anything else of this kind never was, and still is not: fails closed).
@@ -640,7 +661,8 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
     // covers it, or no longer does) is never applied silently: GAS_MECHANISM_CHANGED_REVIEW_REQUIRED (the panel offers to end this run and review
     // again). Review UX1: a higher USDC cap than the accepted one is NOT a mechanism change — it is shown and confirmed below.
     const reviewed = index === 0 && reviewRef.current?.workflowHash === runRef.current?.workflowHash ? reviewRef.current?.groups[0] : undefined;
-    if (reviewed && Boolean(reviewed.gasPayment) !== Boolean(circle)) throw new Error('GAS_MECHANISM_CHANGED_REVIEW_REQUIRED');
+    if (reviewed && (Boolean(reviewed.gasPayment) !== Boolean(circle) || reviewed.batches?.length && reviewed.fee?.sponsorship === 'REQUIRED'
+      && !batchSponsorshipOf(prepared.prepared as Record<string, unknown>)?.required)) throw new Error('GAS_MECHANISM_CHANGED_REVIEW_REQUIRED');
     {
       const fresh = await workflowRunStatusHandoff(id);
       if (!fresh.ok) throw new Error(fresh.code);
@@ -726,17 +748,20 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
   }
 
   const authorize = () => guard(async () => {
-    if (!review || !owner) throw new Error('REVIEW_REQUIRED');
+    if (!review || !owner || reviewedFor.current !== reviewKey || currentKey.current !== reviewKey) throw new Error('REVIEW_REQUIRED');
     if (review.validUntil && Date.parse(review.validUntil) <= Date.now()) throw new Error('REVIEW_EXPIRED');
     setPhase('authorizing');
     const profile = await profileFor([...new Set(review.groups.map(g => g.chain))]);
     // Authorize is bound to this Review: the reviewed wallet, workflow and plan of groups (the server refuses anything else).
     // Final review (P3): with the first group's fee mechanism as reviewed, so a changed one is refused before anything of it is stored.
     const binding = { owner: review.owner, workflowHash: review.workflowHash, groups: review.groups.map(g => ({ strategy: g.strategy, steps: g.steps })),
-      firstGroupGas: review.groups[0]?.gasPayment ? 'CIRCLE_USDC_PAYMASTER' : 'NATIVE_WALLET_GAS',
+      firstGroupGas: review.groups[0]?.gasPayment ? 'CIRCLE_USDC_PAYMASTER'
+        : review.groups[0]?.batches?.length && review.groups[0].fee?.sponsorship === 'REQUIRED' ? 'BATCH_SPONSORSHIP_REQUIRED' : 'NATIVE_WALLET_GAS',
       // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the Review showed the FloFi fee as charged in the first group's batch (only then may it carry it).
       ...review.groups[0]?.platformFee ? { firstGroupPlatformFee: 'CHARGED' as const } : {} };
+    if (currentKey.current !== reviewKey) throw new Error('REVIEW_REQUIRED');
     let result = await authorizeEditorWorkflow(reviewedWorkflow.current, profile, binding);
+    if (!result.ok && currentKey.current !== reviewKey) return;
     if (!result.ok && result.code === PROOF_REQUIRED) {
       // One-time sign-in of this wallet in this browser (EIP-4361 message, or KAN-20 Sign-In With Solana; it authorizes no transaction), then the
       // same Authorize continues.
@@ -746,6 +771,7 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
       // KAN-20: the Solana wallet that signed in must be exactly the reviewed one (base58 is compared exactly); another one runs nothing.
       if (namespace === 'solana' && proven.account !== review.owner) throw new Error('SOLANA_WALLET_SESSION_REQUIRED');
       setPhase('authorizing');
+      if (currentKey.current !== reviewKey) throw new Error('REVIEW_REQUIRED');
       result = await authorizeEditorWorkflow(reviewedWorkflow.current, profile, binding);
     }
     if (!result.ok) throw new Error(result.code);
@@ -756,6 +782,7 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
       at: new Date().toISOString() };
     putStored(record.current);
     adopt(proposal);
+    if (currentKey.current !== reviewKey) { setPhase('running'); return; }
     // The wallet is asked for exactly what the owner reviewed, or the owner sees what changed first (a signed minimum below the reviewed one).
     accepted.current = new Map(review.steps.flatMap(step => step.minimum ? [[step.index, step.minimum] as const] : []));
     acceptedRecipients.current = new Map(review.steps.flatMap(step => step.recipient ? [[step.index, step.recipient] as const] : []));
@@ -788,6 +815,7 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
     // "Not found" is also the answer when this browser's wallet sign-in expired: the connected wallet signs FloFi's sign-in message once (no
     // transaction) and the status is read again. Still not found: another wallet started it (the run is kept; the owner may forget it here).
     if (!r.ok && (FORGOTTEN.test(r.code) || r.code === PROOF_REQUIRED)) {
+      if (currentKey.current !== reviewKey) return;
       setPhase('proving');
       const proven = await proveOwner();
       // A declined (or busy) sign-in says nothing about what the wallet sent: never the "nothing was sent" of a declined wallet request.
@@ -807,7 +835,7 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
     const held = group ? await heldBatch(approvalId, group.index, group.batchId) : null;
     if (!group || !held) { await loadStatus(approvalId, interactive); return; }
     if (group.state === 'PREPARED') { await recordBatch(approvalId, group.index, held); return; }
-    const done = await batchStatus(held).catch(() => null);
+    const done = await batchStatus(held, paymentRun.current === approvalId ? group.chain : undefined);
     if (done?.hashes.length) await report(approvalId, group.index, done.hashes);
     else if (done?.failed) await report(approvalId, group.index, [], true);
     else await loadStatus(approvalId, interactive);
@@ -852,24 +880,31 @@ export function useEditorWorkflowRun(input: { readonly workflow: { readonly work
     if (!r.ok) throw new Error(r.code);
     adopt(r.value); setPhase('running');
   });
-  const dismiss = () => { dropStored(approvalId); setApprovalId(null); setRun(null); runRef.current = null; setReview(null); reviewRef.current = null; setPhase('idle');
+  const dismiss = () => {
+    const saved = approvalId ? storedRun(approvalId) : null;
+    if (saved?.sent?.payment) putStored({ ...saved, hidden: true });
+    else dropStored(approvalId);
+    setApprovalId(null); setRun(null); runRef.current = null; setReview(null); reviewRef.current = null; setPhase('idle');
     setError(null); setUpdated([]); recovered.current = null; setUnrecorded(false); authorizedRevision.current = null; accepted.current = new Map();
     acceptedRecipients.current = new Map(); acceptedCaps.current = new Map(); record.current = null; refusedFor(null); };
   // A finished run of this visit's workflow is closed once the owner edits the Canvas into another workflow (the result was shown).
   useEffect(() => {
     if (run && !OPEN_RUN.includes(run.state) && authorizedRevision.current !== null && workflow.revision !== authorizedRevision.current) dismiss();
   }, [workflow.revision, run?.state]); // only a Canvas edit after a finished run closes it
-  const grouped = Boolean(review && review.mode !== 'STEP_BY_STEP' && !review.refusal);
-  const ownRun = Boolean(approvalId);
+  const switching = shownWorkflow.current !== workflow.workflowId || shownConversation.current !== input.conversationId;
+  const staleReview = !approvalId && reviewedFor.current !== reviewKey;
+  const grouped = !switching && !staleReview && Boolean(review && review.mode !== 'STEP_BY_STEP' && !review.refusal);
+  const ownRun = !switching && Boolean(approvalId);
   const authorizedFor = ownRun && run && authorizedRevision.current !== null ? { workflowId: shownWorkflow.current, revision: authorizedRevision.current } : null;
-  return { available: Boolean(approvalId) || available && enabled, phase, review, error, run, authorizedFor, updated, started: ownRun, grouped, unrecorded, refusedGroup, resume, signing, endAndReview,
+  return { available: !switching && (ownRun || available && enabled), phase: switching ? 'idle' : phase,
+    review: switching || staleReview ? null : review, error: switching ? null : error, run: switching ? null : run, authorizedFor, updated: switching ? [] : updated, started: ownRun, grouped, unrecorded, refusedGroup, resume, signing, endAndReview,
     availability: { known: availability.known === true, code: availability.enabled ? null : availability.code ?? null }, held: !followable,
     canReview: available && enabled && runnable && !approvalId,
-    visible: Boolean(approvalId) || available && enabled,
+    visible: !switching && (ownRun || available && enabled),
     ...namespace === 'solana' ? { namespace } : {},
     stepByStep: !ownRun && (!runnable || (review ? reviewOffersStepByStep(review)
       : error !== null && !TRANSIENT_REVIEW_FAILURE.has(error))),
-    unloaded: Boolean(approvalId && !run),
+    unloaded: ownRun && !run,
     startReview: runReview, authorize, confirmUpdate, authorizeDue, checkWallet, end, dismiss };
 }
 
@@ -1025,6 +1060,7 @@ export const EXECUTION_REFUSAL: Readonly<Record<string, string>> = {
   USER_FUNDED_PREPARED_STILL_VALID: PREPARED_STILL_VALID,
   // Final review: a wallet batch goes to ONE browser (workflow-runs/service.ts `handedTo`); another one is refused before any wallet request.
   WALLET_BATCH_HANDED_OUT_ELSEWHERE: 'This step\'s wallet request was already handed to another browser or wallet, and FloFi gives it only to that one: if it was confirmed there, it may already have executed. Continue in that browser; once the request has expired you can end the workflow here and check your wallet\'s activity.',
+  WALLET_BATCH_STATUS_MISMATCH: 'The wallet returned an invalid status for this batch or network. Check your wallet activity before continuing.',
   WALLET_BATCH_ANSWER_MISMATCH: 'Your wallet reported a different batch for this step than the one FloFi recorded: it may have run twice. Check your wallet\'s activity; FloFi recorded only the first.',
   GAS_SPONSORSHIP_WALLET_UNSUPPORTED: 'Your wallet does not support sponsored network fees on this network, and your balance there cannot pay them, so FloFi did not ask your wallet. Add native gas to this wallet, or use a wallet that supports sponsored fees, then try again.',
   WALLET_ATTEMPT_UNRECORDABLE: 'This browser could not keep a record of the request, so FloFi did not ask your wallet (that record is what stops a request from ever being sent twice). Allow site storage or use another browser, then try again.',
@@ -1071,7 +1107,12 @@ const fmtTime = (iso: string, language: string) => new Date(iso).toLocaleTimeStr
 const eth = (wei: string) => feeAmountText(wei, 'wei');
 /** An Aave health factor (1e18) truncated to 2 decimals: a value below 2 never reads as 2.00. */
 const healthFactor = (wad: string) => { const v = BigInt(wad); return v >= 10n ** 30n ? '∞' : (Number(v / 10n ** 16n) / 100).toFixed(2); };
-const amountText = (a: ReviewAmount | null | undefined) => a?.text ?? null;
+/** P07: the amount as recorded, its unit shown as the verified symbol when it is an unlisted Solana mint's short-mint stand-in (display only). */
+const amountText = (a: ReviewAmount | null | undefined) => {
+  if (!a?.text) return null;
+  const unit = a.text.split(' ').at(-1) ?? '', shown = displaySymbolFor(a.asset, unit);
+  return shown === unit ? a.text : `${a.text.slice(0, -unit.length)}${shown}`;
+};
 /**
  * A step the run asks the owner to sign through its own flow (a bridge, liquidity, a step resumed step by step): the Editor does not host that
  * flow, so it links the shared signing page, which resumes this run by its approval reference (wallet proof required there; no new authority).
@@ -1512,22 +1553,25 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
       address: l.token ?? '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', decimals: l.decimals, principal: '0', fee: l.amount })) }, language === 'PT' ? 'PT' : 'EN', true);
     return disclosure ? { label: disclosure.label, value: `${disclosure.value}${g.platformFee.collected ? ` · ${tr('Collected')}` : ''}`, collected: g.platformFee.collected } : null;
   };
+  const principalRows = (group: Pick<EditorExecutionReview['groups'][number], 'batches'>) => group.batches?.map(batch =>
+    <div key={`principal-${batch.payments[0]!.index}`}><dt>{tr('Planned total')}</dt><dd className="numeric"><TokenAmountText value={batch.principal.text}/></dd></div>) ?? [];
   const runSummary = run && runStatus && <div className="editor-run-summary" data-run-status={runStatus[1]}>
     <p className="review-panel-validity editor-run-status" data-tone={runStatus[1]} role="status"><span className="simulation-status-dot" aria-hidden="true"/>{tr(runStatus[0])}</p>
     <ol className="editor-run-summary-steps" aria-label={tr('Steps')}>
       {run.steps.map(step => {
         const reviewed = review?.steps.find(s => s.index === step.index) ?? null, planned = plannedOf(step.index), group = groupOfStep(step.index);
-        const refs = [planned?.spend, reviewed?.spend];
+        const payment = group?.batches?.flatMap(batch => batch.payments).find(p => p.index === step.index);
+        const refs = [planned?.spend, reviewed?.spend, payment?.spend];
         const spentFact = step.outcome?.spent.find(f => refs.some(r => r && r.asset.toLowerCase() === f.asset.toLowerCase()));
-        const spent = spentFact ? receivedText(spentFact, refs) : amountText(planned?.spend) ?? amountText(reviewed?.spend);
-        const recipient = planned?.recipient ?? reviewed?.recipient ?? null, owner = review?.owner ?? group?.feePayer ?? null, explorer = explorerOf(step);
+        const spent = spentFact ? receivedText(spentFact, refs) : amountText(planned?.spend) ?? amountText(reviewed?.spend) ?? amountText(payment?.spend);
+        const recipient = planned?.recipient ?? reviewed?.recipient ?? payment?.recipient ?? null, owner = review?.owner ?? group?.feePayer ?? null, explorer = explorerOf(step);
         const network = reviewed?.network ?? (group ? networkLabel(group.chain) : null);
         return <li key={step.index} data-step-state={step.state}>
           <p className="editor-run-summary-head"><strong>{run.stepCount > 1 ? `${tr('Step {0}', String(step.index + 1))} · ` : ''}{tr(ACTION[step.action] ?? step.action)}</strong>
             {network && <span className="muted"> · {tr(network)}</span>}
             {run.stepCount > 1 && <span className="editor-run-summary-state">{step.state === 'RECONCILED' ? tr('Completed') : stepWords(run, step)}</span>}</p>
           {(spent || recipient || (step.outcome?.received.length ?? 0) > 0) && <dl className="editor-run-summary-rows">
-            {spent && <div><dt>{tr(step.action === 'transfer' ? 'You sent' : 'Spends')}</dt><dd className="numeric"><TokenAmountText value={spent}/></dd></div>}
+            {spent && <div><dt>{tr(payment && (step.state !== 'RECONCILED' || !spentFact) ? 'Planned amount' : step.action === 'transfer' ? 'You sent' : 'Spends')}</dt><dd className="numeric"><TokenAmountText value={spent}/></dd></div>}
             {step.outcome?.received.map(r => <div key={r.asset}><dt>{tr('You received')}</dt>
               <dd className="numeric"><TokenAmountText value={receivedText(r, [planned?.expected, reviewed?.expected, planned?.spend, reviewed?.spend])}/></dd></div>)}
             {recipient && <div><dt>{tr('To')}</dt><dd><CopyValue value={recipient} label="Recipient" step={step.index + 1}
@@ -1540,7 +1584,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
     {(() => {
       const rows = run.groups.flatMap(g => {
         const fee = runFee(g), flofi = runFlofiFee(g), where = run.groups.length > 1 ? ` · ${tr(networkLabel(g.chain))}` : '';
-        return [...fee ? [<div key={`fee-${g.index}`}><dt>{tr('Network fee')}{where}</dt><dd>{fee}</dd></div>] : [],
+        return [...principalRows(g), ...fee ? [<div key={`fee-${g.index}`}><dt>{tr('Network fee')}{where}</dt><dd>{fee}</dd></div>] : [],
           ...flofi ? [<div key={`flofi-${g.index}`} data-platform-fee={flofi.collected ? 'collected' : 'charged'}><dt>{flofi.label}{where}</dt><dd>{flofi.value}</dd></div>] : []];
       });
       return rows.length ? <dl className="editor-run-summary-rows editor-run-summary-fees">{rows}</dl> : null;
@@ -1569,6 +1613,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
       {/* UX-01: the result in the same card language as before the simulation (icons, amounts on their own line, network pill). */}
       <ReviewStepsCard review={review} variant="icons"/>
       <dl className="review-panel-rows review-block-rows review-decision-rows">
+        {review.groups.flatMap(principalRows)}
         {block.minimum && <div><dt>{tr('Minimum you receive')}</dt><dd title={block.minimum.full ?? undefined}><span>{rich(tr, block.minimum)}</span></dd></div>}
         {block.fee && <MaximumFeeRow value={feeValue(block)} walletPays={walletPays} priced={priced} valueTitle={block.fee.full ?? undefined}/>}
         {/* V2 UX cleanup 001: the FloFi fee each batch carries and the Aave health factor after it, when they apply. */}
@@ -1597,6 +1642,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
         {/* UX-03: the steps in one card with numbered circles, icons, assets and a shortened recipient (full address one click away). */}
         <ReviewStepsCard review={review!} variant="numbered"/>
         <dl className="review-panel-rows review-block-rows review-decision-rows">
+          {review!.groups.flatMap(principalRows)}
           {block.minimum && <div><dt>{tr('Minimum you receive')}</dt><dd title={block.minimum.full ?? undefined}><span>{rich(tr, block.minimum)}</span></dd></div>}
           {block.fee && <MaximumFeeRow value={feeValue(block)} walletPays={walletPays} priced={priced} valueTitle={block.fee.full ?? undefined}/>}
           {/* V2 UX cleanup 001: the FloFi fee each batch carries and the Aave health factor after it, when they apply. */}
@@ -1744,5 +1790,6 @@ function receivedText(fact: { readonly asset: string; readonly amount: string },
   const ref = refs.find(r => r && r.asset.toLowerCase() === fact.asset.toLowerCase()) ?? null;
   if (!ref) return `${fact.amount} (${fact.asset.split(':').at(-1)?.slice(0, 10)}…)`;
   const d = ref.decimals, padded = fact.amount.padStart(d + 1, '0'), frac = padded.slice(-d).replace(/0+$/, '');
-  return `${d ? padded.slice(0, -d) + (frac ? '.' + frac : '') : fact.amount} ${ref.symbol}`;
+  // P07: an unlisted Solana mint's verified symbol instead of its short mint (display only; the record keeps the exact asset and amount).
+  return `${d ? padded.slice(0, -d) + (frac ? '.' + frac : '') : fact.amount} ${displaySymbolFor(fact.asset, ref.symbol)}`;
 }

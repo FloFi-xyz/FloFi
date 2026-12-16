@@ -3,11 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { HookHarness, deferred } from '../test-utils/hook-harness';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
-import { AutomationInbox, AutomationsWorkspace, CreateForm, bpsToPercent, percentToBps } from './automations-workspace';
+import { usePendingSignatures, AutomationInbox, AutomationsWorkspace, CreateForm, bpsToPercent, percentToBps, type RouteWallet } from './automations-workspace';
+import { createTelegramLinkCode } from '../app/automation-action';
 import { WalletProof } from './wallet-proof';
 import type { CapabilityView, OverviewView } from '../automations/views';
 const f = vi.hoisted(() => ({ overview: vi.fn(), create: vi.fn(), history: vi.fn(), enabled: true, availability: null as null | { enabled: boolean; code: string | null } | Error,
   reads: [] as string[], signals: [] as (AbortSignal | undefined)[] }));
+vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(window.location.search) }));
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 // BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: the reads go through ONE GET (`app/automation-reads.ts`): availability (first read only) and the
 // owner's overview together. This stand-in answers them from the same fixtures the Server Actions used to.
@@ -19,7 +21,7 @@ vi.mock('../app/automation-reads', () => ({ AUTOMATIONS_OFF: new Set(['AUTOMATIO
     const availability = scope !== 'overview' ? f.availability ?? { enabled: f.enabled, code: f.enabled ? null : 'AUTOMATIONS_NOT_ENABLED' } : null;
     return { availability, overview: o && scope !== 'availability' ? await f.overview(o) : null };
   } }));
-vi.mock('../app/automation-action', () => ({ createAutomation: f.create, automationHistory: f.history,
+vi.mock('../app/automation-action', () => ({ createAutomation: f.create, automationHistory: f.history, automationOverview: (o: unknown) => f.overview(o),
   changeAutomationState: vi.fn(), createTelegramLinkCode: vi.fn(), dismissAutomationOccurrence: vi.fn(), openAutomationOccurrence: vi.fn(), prepareWatchProposal: vi.fn(), rebindAutomation: vi.fn(), unlinkTelegram: vi.fn() }));
 vi.mock('../app/workflow-action', () => ({ listWorkflows: async () => ({ ok: true, value: { items: [] } }) }));
 vi.mock('./wallet-proof', () => ({ WalletProof: () => null }));
@@ -27,7 +29,8 @@ vi.mock('./canvas-automation', () => ({ CanvasAutomation: () => null }));
 vi.mock('./delegated-automations', () => ({ useDelegation: () => ({ refresh: vi.fn(), overview: null }), AuthorizationReview: () => null, DelegatedAuthorizations: () => null, DelegatedCreate: () => null, DELEGATION_ERROR_TEXT: { EXECUTOR_FUNDED_GAS_RETIRED: 'Automatic execution is retired.' } }));
 vi.mock('../i18n/locale', () => ({ useLocale: () => ({ language: 'EN', t: (value: string, ...args: unknown[]) => value.replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)])) }) }));
 const owner = { namespace: 'eip155' as const, address: '0x' + 'a'.repeat(40) }, other = { ...owner, address: '0x' + 'b'.repeat(40) };
-const capabilities: CapabilityView = { priceSource: 'chainlink', priceEvidence: 'PUBLIC_READ_ONLY', observable: ['ETH'], unavailable: [], routes: [{ asset: 'ETH', network: 'base', networkLabel: 'Base', base: 'WETH', quote: 'USDC', executable: true, reason: null, fundsClass: 'REAL_FUNDS' }] };
+const capabilities: CapabilityView = { priceSource: 'chainlink', priceEvidence: 'PUBLIC_READ_ONLY', observable: ['ETH'], unavailable: [], routes: [{ asset: 'ETH', network: 'base', networkLabel: 'Base', base: 'ETH', quote: 'USDC', executable: true, reason: null, fundsClass: 'REAL_FUNDS' },
+  { asset: 'WETH', network: 'base', networkLabel: 'Base', base: 'WETH', quote: 'USDC', executable: true, reason: null, fundsClass: 'REAL_FUNDS' }] };
 const overview: OverviewView = { capabilities, rules: [], pending: [], recent: [], telegram: { available: false, linked: null } };
 type Props = Record<string, unknown> & { children?: ReactNode };
 type Element = ReactElement<Props>;
@@ -73,7 +76,9 @@ describe('Guided automation creation', () => {
   it('rejects invalid amounts using the domain validator, preserving entered data', async () => { await submit(form({ name: 'Bad amount', amount: '-1' })); await submit(form()); expect(textOf(form())).toContain('Check the fields and try again.'); expect(f.create).not.toHaveBeenCalled(); });
   it('creates a notify-only price trigger without claiming execution', async () => {
     const initial = { kind: 'PRICE_TRIGGER' as const, name: 'ETH dip', source: 'NONE' as const, threshold: '3000' };
-    await submit(form(initial)); await submit(form(initial)); expect(textOf(form(initial))).toContain('Notify me only'); await submit(form(initial));
+    await submit(form(initial)); await submit(form(initial)); expect(textOf(form(initial))).toContain('Notify me only');
+    expect(textOf(form(initial))).not.toMatch(/execution|manifest review|signature|wallet authorization|simulation/i);
+    await submit(form(initial));
     expect(f.create).toHaveBeenCalledWith(owner, expect.objectContaining({ kind: 'PRICE_TRIGGER', action: null, condition: { asset: 'ETH', type: 'PRICE_BELOW', threshold: '3000', checkEveryMinutes: 15 } }));
   });
   it('creates a supported price watch and blocks a deployment with no feed', async () => {
@@ -105,6 +110,33 @@ describe('Guided automation creation', () => {
   it('refuses a percent that has no whole basis-point value instead of rounding it', async () => {
     await submit(form()); change(form(), 'Max price difference (%)', '0.125'); await submit(form());
     expect(textOf(form())).toContain('Check the fields and try again.'); expect(f.create).not.toHaveBeenCalled();
+  });
+  // BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: the asset chosen is the asset traded; native ETH and WETH are distinct choices.
+  it.each(['ETH', 'WETH'] as const)('a recurring buy of %s trades exactly that asset', async asset => {
+    const initial = { name: `Weekly ${asset}`, amount: '10', asset };
+    let tree = form(initial);
+    expect(nodes(tree).filter(e => e.type === 'option').map(e => e.props.value)).toEqual(expect.arrayContaining(['ETH', 'WETH']));
+    await submit(tree); tree = form(initial); change(tree, 'Time zone', 'Europe/Lisbon'); await submit(form(initial)); await submit(form(initial));
+    expect(f.create).toHaveBeenCalledExactlyOnceWith(owner, expect.objectContaining({ name: `Weekly ${asset}`, action: { kind: 'ROUTE', asset, side: 'BUY', network: 'base', amount: '10', slippageBps: 100 } }));
+  });
+  it('changing the asset moves the network to a route that can run, never keeping one the deployment gates off', async () => {
+    // Native ETH runs only on mainnets (gated off here); WETH also runs on Base Sepolia.
+    const gated = { executable: false, reason: 'MAINNET_HANDOFF_DISABLED_BY_POLICY' };
+    const caps: CapabilityView = { ...capabilities, routes: [{ asset: 'ETH', network: 'base', networkLabel: 'Base', base: 'ETH', quote: 'USDC', fundsClass: 'REAL_FUNDS', ...gated },
+      { asset: 'WETH', network: 'base', networkLabel: 'Base', base: 'WETH', quote: 'USDC', fundsClass: 'REAL_FUNDS', ...gated },
+      { asset: 'WETH', network: 'base-sepolia', networkLabel: 'Base Sepolia', base: 'WETH', quote: 'USDC', executable: true, reason: null, fundsClass: 'TEST_FUNDS' }] };
+    const initial = { kind: 'PRICE_TRIGGER' as const, name: 'ETH dip', asset: 'ETH' as const, amount: '100', threshold: '3000' };
+    form(initial, caps); let tree = form(initial, caps);
+    expect(find(tree, e => e.props['aria-label'] === 'Network').value).toBe('base');
+    change(tree, 'Watched asset', 'WETH'); form(initial, caps); tree = form(initial, caps);
+    expect(find(tree, e => e.props['aria-label'] === 'Network').value).toBe('base-sepolia');
+    expect(find(tree, e => e.type === 'button' && textOf(e) === 'Continue').disabled).toBe(false);
+  });
+  it('a WETH price trigger watches ETH\'s price and trades WETH', async () => {
+    const initial = { kind: 'PRICE_TRIGGER' as const, name: 'WETH dip', asset: 'WETH' as const, amount: '10', threshold: '3000' };
+    await submit(form(initial)); await submit(form(initial)); await submit(form(initial));
+    expect(f.create).toHaveBeenCalledExactlyOnceWith(owner, expect.objectContaining({ kind: 'PRICE_TRIGGER', condition: { asset: 'ETH', type: 'PRICE_BELOW', threshold: '3000', checkEveryMinutes: 15 },
+      action: { kind: 'ROUTE', asset: 'WETH', side: 'BUY', network: 'base', amount: '10', slippageBps: 100 } }));
   });
   it('blocks a disabled route before persistence', () => { const tree = form(undefined, { ...capabilities, routes: capabilities.routes.map(r => ({ ...r, executable: false, reason: 'MAINNET_HANDOFF_DISABLED_BY_POLICY' })) }); expect(find(tree, e => e.type === 'button' && textOf(e) === 'Continue').disabled).toBe(true); expect(textOf(tree)).toContain('Real-funds automations are disabled on this deployment.'); expect(f.create).not.toHaveBeenCalled(); });
 });
@@ -324,5 +356,290 @@ describe('Automation proposals notice', () => {
     host.render(() => AutomationInbox({ owner, proven: true, open: vi.fn() })); await flush();
     expect(f.reads).toEqual(['availability', 'overview']); expect(f.overview).toHaveBeenCalledOnce();
     expect(textOf(host.render(() => AutomationInbox({ owner, proven: true, open: vi.fn() })))).toContain('1 automation proposal is waiting for you.');
+  });
+});
+
+describe('BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: a route of the other wallet kind in the manual form', () => {
+  const sol = { namespace: 'solana' as const, address: '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM' };
+  const solRoute = { asset: 'SOL' as const, network: 'solana', networkLabel: 'Solana', base: 'SOL', quote: 'USDC', fundsClass: 'REAL_FUNDS' as const };
+  const mismatch = { executable: false, reason: 'AUTOMATION_WALLET_NAMESPACE_MISMATCH' };
+  // What the server answers for each wallet: a route of the other kind is not executable for the shown wallet, and is for its own.
+  const evmView: CapabilityView = { ...capabilities, observable: ['ETH', 'SOL'], routes: [...capabilities.routes, { ...solRoute, ...mismatch }] };
+  const solView: CapabilityView = { ...evmView, routes: [...capabilities.routes.map(r => ({ ...r, ...mismatch })), { ...solRoute, executable: true, reason: null }] };
+  const proofOf = (proven: string | null) => ({ proven, accountKey: '' }) as unknown as NonNullable<RouteWallet['proof']>;
+  const answer = (o: { namespace: string }) => ({ ok: true, value: { ...overview, capabilities: o.namespace === 'solana' ? solView : evmView } });
+  const draft = (patch: Record<string, string> = {}) => ({ name: 'Weekly SOL', amount: '1', asset: 'SOL' as const, network: 'solana', ...patch });
+  const render = (shown: typeof owner | typeof sol, caps: CapabilityView, other: RouteWallet | null, initial = draft()) =>
+    host.render(() => CreateForm({ owner: shown, capabilities: caps, busy: false, run: async task => (await task()).ok, initial, otherWallet: other }));
+  const proofShown = (tree: ReactNode) => nodes(tree).filter(e => e.type === WalletProof).map(e => e.props.namespace);
+  const continueDisabled = (tree: ReactNode) => find(tree, e => e.type === 'button' && textOf(e) === 'Continue').disabled;
+
+  it('EVM and Solana wallets: the Solana route resolves the Solana wallet, enables Continue and is created for that wallet', async () => {
+    f.overview.mockImplementation(async (o: { namespace: string }) => answer(o));
+    const other: RouteWallet = { kind: 'solana', owner: sol, proof: proofOf(sol.address) };
+    const form = () => render(owner, evmView, other);
+    form(); await flush(); let tree = form();
+    expect(f.overview).toHaveBeenCalledWith(sol);
+    expect(continueDisabled(tree)).toBe(false); expect(proofShown(tree)).toEqual([]);
+    await submit(tree); tree = form(); change(tree, 'Time zone', 'UTC'); await submit(form()); tree = form();
+    expect(textOf(tree)).toContain('Review and authorize');
+    await submit(tree);
+    expect(f.create).toHaveBeenCalledExactlyOnceWith(sol, expect.objectContaining({ kind: 'SCHEDULED_DCA', action: { kind: 'ROUTE', asset: 'SOL', side: 'BUY', network: 'solana', amount: '1', slippageBps: 100 } }));
+  });
+  it('only an EVM wallet: the Solana route asks to connect a Solana wallet in place, keeps the draft and creates nothing', async () => {
+    const other: RouteWallet = { kind: 'solana', owner: null, proof: proofOf(null) };
+    const form = () => render(owner, evmView, other);
+    form(); await flush(); const tree = form();
+    expect(proofShown(tree)).toEqual(['solana']);
+    expect(textOf(tree)).toContain('This network uses your Solana wallet. Connect or verify it to continue; your draft is kept.');
+    expect(continueDisabled(tree)).toBe(true);
+    expect(find(tree, e => e.props['aria-label'] === 'Name').value).toBe('Weekly SOL');
+    // The Solana network is a choice, never "not available here", and the EVM wallet is not asked about it.
+    expect(nodes(tree).filter(e => e.type === 'option' && e.props.value === 'solana').map(e => [e.props.disabled, textOf(e)])).toEqual([[false, 'Solana']]);
+    expect(f.overview).not.toHaveBeenCalledWith(sol); expect(f.create).not.toHaveBeenCalled();
+  });
+  it('a connected Solana wallet without a session is verified in place, then read again and enabled', async () => {
+    f.overview.mockResolvedValueOnce({ ok: false, code: 'WALLET_SESSION_REQUIRED' });
+    let other: RouteWallet = { kind: 'solana', owner: sol, proof: proofOf(null) };
+    const form = () => render(owner, evmView, other);
+    form(); await flush(); let tree = form();
+    expect(proofShown(tree)).toEqual(['solana']); expect(continueDisabled(tree)).toBe(true);
+    f.overview.mockImplementation(async (o: { namespace: string }) => answer(o));
+    other = { kind: 'solana', owner: sol, proof: proofOf(sol.address) };
+    form(); await flush(); tree = form();
+    expect(f.overview).toHaveBeenCalledTimes(2); expect(proofShown(tree)).toEqual([]); expect(continueDisabled(tree)).toBe(false);
+  });
+  it('only a Solana wallet: its Solana route works directly, and an EVM route asks for the EVM wallet', async () => {
+    f.overview.mockImplementation(async (o: { namespace: string }) => answer(o));
+    const other: RouteWallet = { kind: 'eip155', owner: null, proof: proofOf(null) };
+    render(sol, solView, other); await flush(); let tree = render(sol, solView, other);
+    expect(continueDisabled(tree)).toBe(false); expect(proofShown(tree)).toEqual([]); expect(f.overview).not.toHaveBeenCalled();
+    const evmDraft = draft({ name: 'Weekly ETH', amount: '10', asset: 'ETH', network: 'base' });
+    host.unmount(); host = new HookHarness();
+    render(sol, solView, other, evmDraft); await flush(); tree = render(sol, solView, other, evmDraft);
+    expect(proofShown(tree)).toEqual(['eip155']); expect(continueDisabled(tree)).toBe(true);
+    expect(textOf(tree)).toContain('This network uses your EVM wallet. Connect or verify it to continue; your draft is kept.');
+  });
+  it('a lapsed session of the route wallet at Create asks for that wallet again in place, without marking the shown wallet', async () => {
+    f.overview.mockImplementation(async (o: { namespace: string }) => answer(o));
+    f.create.mockResolvedValueOnce({ ok: false, code: 'WALLET_SESSION_REQUIRED' });
+    const other: RouteWallet = { kind: 'solana', owner: sol, proof: proofOf(sol.address) };
+    const form = () => render(owner, evmView, other);
+    form(); await flush(); let tree = form();
+    await submit(tree); tree = form();
+    // The owning wallet is said before the automation is created.
+    expect(textOf(tree)).toContain('This automation is created for your Solana wallet 9WzDXw…AWWM.');
+    change(tree, 'Time zone', 'UTC'); await submit(form()); tree = form();
+    expect(textOf(tree)).toContain('Review and authorize');
+    await submit(tree); await flush(); tree = form();
+    expect(f.create).toHaveBeenCalledExactlyOnceWith(sol, expect.anything());
+    expect(proofShown(tree)).toEqual(['solana']);
+    expect(find(tree, e => e.type === 'button' && textOf(e) === 'Create automation').disabled).toBe(true);
+  });
+  it('offers a recurring buy when only a route of the other wallet kind may run', async () => {
+    const solOnly: CapabilityView = { ...evmView, routes: evmView.routes.map(r => r.network === 'solana' ? r : { ...r, executable: false, reason: 'MAINNET_HANDOFF_DISABLED_BY_POLICY' }) };
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, capabilities: solOnly } });
+    const page = (other: RouteWallet | null) => host.render(() => AutomationsWorkspace({ owner, otherWallet: other }));
+    const recurring = (tree: ReactNode) => find(tree, e => e.props.className === 'automation-choice' && textOf(e).includes('Recurring buy')).disabled;
+    page(null); await flush(); page(null); await flush();
+    expect(recurring(page(null))).toBe(true);
+    expect(recurring(page({ kind: 'solana', owner: null, proof: proofOf(null) }))).toBe(false);
+  });
+  it('an ETH watch report offers its native ETH and WETH routes, each named', async () => {
+    const report = { occurrenceId: 'occ-w', ruleId: 'rule-w', ruleName: 'ETH watch', kind: 'WATCH', state: 'PENDING_OWNER', dueAt: '2026-11-12T09:00:00.000Z', expiresAt: '2026-11-13T09:00:00.000Z',
+      action: null, notifications: [], handoffId: null, approval: null,
+      observations: [{ asset: 'ETH', priceUsd: '3000', previousPriceUsd: null, observedAt: '2026-11-12T09:00:00.000Z', source: 'chainlink', evidence: 'PUBLIC_READ_ONLY' }] };
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, pending: [report] } });
+    const page = () => host.render(() => AutomationsWorkspace({ owner }));
+    page(); await flush(); page(); await flush();
+    // The card is its own component: render it with the props the workspace gives it.
+    const element = nodes(page()).find(e => (e.props as { o?: { occurrenceId?: string } }).o?.occurrenceId === 'occ-w')!;
+    const cardHost = new HookHarness(), card = () => cardHost.render(() => (element.type as (props: unknown) => ReactNode)(element.props));
+    (find(card(), e => e.type === 'button' && textOf(e) === 'Buy').onClick as () => void)();
+    const options = nodes(card()).filter(e => e.type === 'option' && typeof e.props.value === 'string' && e.props.value.includes('|'));
+    cardHost.unmount();
+    expect(options.map(e => [e.props.value, textOf(e)])).toEqual([['ETH|base', 'ETH · Base'], ['WETH|base', 'WETH · Base']]);
+  });
+  it('keeps the draft through a change of wallet, and drops it when the FloFi account changes', async () => {
+    const account = (key: string) => ({ proven: null, accountKey: key }) as unknown as NonNullable<Parameters<typeof AutomationsWorkspace>[0]['proof']>;
+    const page = (shown: typeof owner | typeof sol, key: string) => host.render(() => AutomationsWorkspace({ owner: shown, proof: account(key) }));
+    f.overview.mockImplementation(async (o: { namespace: string }) => answer(o));
+    page(owner, 'account-1'); await flush(); page(owner, 'account-1'); await flush();
+    (find(page(owner, 'account-1'), e => e.props.className === 'automation-choice' && textOf(e).includes('Recurring buy')).onClick as () => void)();
+    (find(page(owner, 'account-1'), e => e.type === CreateForm).onDraftChange as (draft: unknown) => void)({ kind: 'SCHEDULED_DCA', name: 'Kept routine', amount: '1', asset: 'SOL', network: 'solana' });
+    // Connecting the Solana wallet selects it in the header: the page now shows that wallet, and the draft is still there.
+    page(sol, 'account-1'); await flush(); page(sol, 'account-1'); await flush();
+    expect(find(page(sol, 'account-1'), e => e.type === CreateForm).initial).toMatchObject({ name: 'Kept routine', amount: '1', asset: 'SOL', network: 'solana' });
+    // Another FloFi account signs in: nothing typed in the earlier session is kept.
+    page(sol, 'account-2'); await flush();
+    expect(nodes(page(sol, 'account-2')).some(e => e.type === CreateForm)).toBe(false);
+  });
+  it('drops the draft on sign-out and when no wallet is shown, and keeps it while the account is first being read', async () => {
+    const account = (key: string | null) => ({ proven: null, accountKey: key }) as unknown as NonNullable<Parameters<typeof AutomationsWorkspace>[0]['proof']>;
+    const page = (shown: typeof owner | null, key: string | null) => host.render(() => AutomationsWorkspace({ owner: shown, proof: account(key) }));
+    const open = (key: string | null) => {
+      (find(page(owner, key), e => e.props.className === 'automation-choice' && textOf(e).includes('Recurring buy')).onClick as () => void)();
+      (find(page(owner, key), e => e.type === CreateForm).onDraftChange as (draft: unknown) => void)({ kind: 'SCHEDULED_DCA', name: 'Typed', amount: '1' });
+    };
+    const drafted = (key: string | null) => nodes(page(owner, key)).some(e => e.type === CreateForm);
+    // Unknown first (null), then known: nothing to drop.
+    page(owner, null); await flush(); page(owner, null); await flush(); open(null);
+    page(owner, 'account-1'); await flush(); expect(drafted('account-1')).toBe(true);
+    // Sign-out ('' after an account) drops it.
+    page(owner, ''); await flush(); expect(drafted('')).toBe(false);
+    // A disconnect (no wallet shown) drops it too.
+    open(''); expect(drafted('')).toBe(true);
+    page(null, ''); await flush(); page(owner, ''); await flush(); expect(drafted('')).toBe(false);
+  });
+});
+
+describe('signature notifications from the verified overview', () => {
+  const request = (id: string, state = 'PREPARED') => ({ occurrenceId: id, ruleId: 'rule', kind: 'SCHEDULE', state: 'COMPLETED', action: {},
+    expiresAt: new Date(Date.now() + 120_000).toISOString(), approval: { status: 'APPLIED', runsComplete: true, runs: [{ executionId: id,
+      status: 'AUTHORIZED', needsObservation: false, reviewExpiresAt: new Date(Date.now() + 10_000).toISOString(),
+      attempts: [{ step: 'SWAP', state, transactionHash: null, reconciled: false }] }] } });
+  const reply = (recent: unknown[]) => ({ ok: true, value: { ...overview, recent, rules: [{ ruleId: 'rule', executionMode: 'CONFIRM_EACH_TIME' }] } });
+  const refresh = async () => undefined;
+  const count = (wallet = owner, accountKey = 'alice') => host.render(() => usePendingSignatures(wallet, { accountKey, proven: wallet.address, refresh }, false, false)).count;
+  it('keeps waiting proposals separate without a second overview read', async () => {
+    const tree = host.render(() => AutomationInbox({ owner, proven: true, sharedCount: 1, open: vi.fn() }));
+    await flush();
+    expect(textOf(tree)).toContain('1 automation proposal is waiting for you.');
+    expect(f.reads).toEqual([]);
+  });
+  it('opens the actual unsigned runs when overlapping applied proposals share the newest match', async () => {
+    const newer = request('newer'), older = request('older');
+    older.approval.runs.unshift(...newer.approval.runs);
+    f.overview.mockResolvedValueOnce(reply([newer, older]));
+    work(); await flush(); work(); await flush();
+    expect(textOf(work())).toContain('Recent proposals');
+    window.location.search = '?pending=signatures';
+    const tree = work();
+    expect(textOf(tree)).toContain('Pending signatures');
+    expect(nodes(tree).filter(e => e.type === 'a' && textOf(e) === 'Open run').map(e => e.props.href))
+      .toEqual(['/app/dashboard/runs/newer', '/app/dashboard/runs/older']);
+  });
+  it('deduplicates requests, clears on a wallet/account change, and expires without waiting for another read', async () => {
+    vi.useFakeTimers();
+    f.overview.mockResolvedValueOnce(reply([request('a'), request('a'), request('b')])).mockResolvedValueOnce(reply([request('c')]));
+    expect(count()).toBe(0);
+    await flush(); expect(count()).toBe(2);
+    expect(count(other)).toBe(0);
+    await flush(); expect(count(other)).toBe(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(count(other)).toBe(0);
+    f.overview.mockResolvedValueOnce(reply([request('d')]));
+    focus(); await flush(); expect(count(other)).toBe(1);
+    expect(count(other, 'bob')).toBe(0);
+  });
+  it('refreshes on visibility, hides failed reads and excludes submitted, uncertain or declined requests', async () => {
+    vi.useFakeTimers();
+    f.overview.mockResolvedValueOnce(reply([])).mockImplementationOnce(async () => reply([request('a')])).mockResolvedValueOnce(reply(
+      ['CANCELLED', 'EXPIRED', 'REFUSED', 'SUBMITTED', 'PENDING', 'SIGNED', 'CONFIRMED', 'UNKNOWN'].map(state => request(state, state))));
+    count(); await flush(); expect(count()).toBe(0);
+    await vi.advanceTimersByTimeAsync(30_000); expect(count()).toBe(1);
+    visibility('hidden'); expect(count()).toBe(0);
+    visibility('visible'); await flush(); expect(count()).toBe(0);
+    f.overview.mockResolvedValueOnce(reply([request('x')])).mockRejectedValueOnce(Error('offline'));
+    await vi.advanceTimersByTimeAsync(300); focus(); await flush(); expect(count()).toBe(1);
+    await vi.advanceTimersByTimeAsync(300); focus(); await flush(); expect(count()).toBe(0);
+  });
+});
+
+// BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P04, production feedback): a routine made for the person's other connected wallet (a Solana recurring
+// buy while an EVM wallet is shown) belongs to that wallet. It stays listed, managed with that wallet, and a failed read is never an empty list.
+describe('P04: the automations of the other connected wallet', () => {
+  const solana = { namespace: 'solana' as const, address: 'So1anaWa11et' + '1'.repeat(30) };
+  const rule = { ruleId: 'rule-sol', name: 'Weekly SOL', state: 'ACTIVE' } as unknown as OverviewView['rules'][number];
+  const otherWallet = (proven: string | null = solana.address): RouteWallet => ({ kind: 'solana', owner: solana, proof: { proven } as RouteWallet['proof'] });
+  const page = (wallet = otherWallet()) => host.render(() => AutomationsWorkspace({ owner, otherWallet: wallet }));
+  const rulesPanel = (tree: ReactNode) => find(tree, e => e.type === 'section' && e.props['aria-labelledby'] === 'automation-rules');
+
+  it('lists them with the shown wallet\'s, counts them, and manages each with its own wallet', async () => {
+    f.overview.mockImplementation(async (o: { namespace: string }) => ({ ok: true, value: o.namespace === 'solana' ? { ...overview, rules: [rule] } : overview }));
+    page(); await flush(); page(); await flush();
+    const tree = page();
+    expect(f.overview).toHaveBeenCalledWith(owner);
+    expect(f.overview).toHaveBeenCalledWith(solana);
+    const panel = rulesPanel(tree);
+    expect(textOf(panel.children)).toContain('Your automations1');
+    expect(textOf(panel.children)).not.toContain('No automations yet');
+    const card = nodes(panel.children).find(e => (e.props.rule as { ruleId?: string } | undefined)?.ruleId === 'rule-sol');
+    expect(card?.props.owner).toEqual(solana);
+  });
+
+  it('a failed read of the other wallet is offered again, never shown as "No automations yet"', async () => {
+    f.overview.mockImplementation(async (o: { namespace: string }) => o.namespace === 'solana' ? { ok: false, code: 'AUTOMATION_UNAVAILABLE' } : { ok: true, value: overview });
+    page(); await flush(); page(); await flush();
+    const panel = textOf(rulesPanel(page()).children);
+    expect(panel).not.toContain('No automations yet');
+    expect(panel).toContain('could not be loaded. This is not a change to your automations.');
+  });
+
+  it('an unverified other wallet asks for its own proof instead of claiming it has none', async () => {
+    f.overview.mockImplementation(async (o: { namespace: string }) => o.namespace === 'solana' ? { ok: false, code: 'WALLET_SESSION_REQUIRED' } : { ok: true, value: overview });
+    page(otherWallet(null)); await flush(); page(otherWallet(null)); await flush();
+    const tree = page(otherWallet(null)), panel = rulesPanel(tree);
+    expect(textOf(panel.children)).toContain('Verify your Solana wallet');
+    expect(textOf(panel.children)).not.toContain('No automations yet');
+    expect(nodes(panel.children).some(e => e.type === WalletProof && e.props.namespace === 'solana')).toBe(true);
+  });
+});
+
+// BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): signed in, Telegram is linked once for the FloFi account — one Notifications section stating that it
+// covers every wallet of the account; only without an account (wallet-level links) does the other connected wallet show its own.
+describe('P06: account-level Telegram in the Notifications section', () => {
+  const solana = { namespace: 'solana' as const, address: 'So1anaWa11et' + '1'.repeat(30) };
+  const otherWallet: RouteWallet = { kind: 'solana', owner: solana, proof: { proven: solana.address } as RouteWallet['proof'] };
+  const notificationSections = (tree: ReactNode) => nodes(tree).filter(e => typeof e.type === 'function' && (e.type as { name?: string }).name === 'Notifications');
+  const telegram = (account: OverviewView['telegram']['account']) => ({ available: true, linked: { expiresAt: '2027-03-13T23:01:17.219Z', scope: account ? 'ACCOUNT' as const : 'WALLET' as const }, account });
+  const page = () => host.render(() => AutomationsWorkspace({ owner, otherWallet }));
+
+  it.each(['open', 'blocked', 'closed', 'throws'])('opens Telegram during the click, retains the manual fallback and refreshes on return (popup %s)', async allowed => {
+    const assign = vi.fn(), replace = vi.fn(() => { if (allowed === 'throws') throw new Error(); });
+    const open = vi.fn(() => allowed !== 'blocked' ? { closed: allowed === 'closed', location: { replace }, close: vi.fn() } : null);
+    Object.assign(browser, { open, location: { assign } });
+    const code = 'ABCD-EFGH-JKLM', command = `automations ${code}`;
+    vi.mocked(createTelegramLinkCode).mockResolvedValue({ ok: true, value: { code, command, expiresAt: '2027-01-01T00:00:00Z' } });
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: { available: true, linked: null, account: { linked: false, holdsWallet: true } } } });
+    work(); await flush(); work(); await flush();
+    const section = notificationSections(work())[0]!;
+    const child = new HookHarness();
+    const render = (el = section) => child.render(() => (el.type as (props: unknown) => ReactNode)(el.props));
+    (find(render(), e => e.type === 'button' && textOf(e) === 'Connect Telegram').onClick as () => void)();
+    expect(open).toHaveBeenCalledOnce();
+    expect(replace).not.toHaveBeenCalled();
+    await flush();
+    expect(allowed === 'open' ? replace : assign).toHaveBeenCalledWith(`https://t.me/FloFiAppBot?start=auto_${code}`);
+    if (allowed === 'open') expect(assign).not.toHaveBeenCalled();
+    expect(textOf(render())).toContain(command);
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: telegram({ linked: true, holdsWallet: true }) } });
+    focus(); await flush();
+    expect(textOf(render(notificationSections(work())[0]!))).toContain('Unlink');
+    child.unmount();
+  });
+
+  it('one section for the account, saying it covers every wallet of the account', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: telegram({ linked: true, holdsWallet: true }) } });
+    page(); await flush(); page(); await flush();
+    const sections = notificationSections(page());
+    expect(sections).toHaveLength(1);
+    const rendered = host.render(() => (sections[0]!.type as (props: unknown) => ReactNode)(sections[0]!.props));
+    expect(textOf(rendered)).toContain('linked to your chat for every wallet of your FloFi account until');
+    expect(nodes(rendered).some(e => e.type === 'button' && textOf(e) === 'Connect Telegram')).toBe(false);
+  });
+
+  it('a wallet the account does not hold is told so, with no second connection; a guest keeps one section per wallet', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: { available: true, linked: null, account: { linked: true, holdsWallet: false } } } });
+    page(); await flush(); page(); await flush();
+    const [section] = notificationSections(page());
+    const rendered = host.render(() => (section!.type as (props: unknown) => ReactNode)(section!.props));
+    expect(textOf(rendered)).toContain('this wallet is not linked to your account');
+    expect(nodes(rendered).some(e => e.type === 'button' && textOf(e) === 'Connect Telegram')).toBe(false);
+
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: { available: true, linked: null, account: null } } });
+    host.unmount(); host = new HookHarness();
+    page(); await flush(); page(); await flush();
+    expect(notificationSections(page())).toHaveLength(2);
   });
 });

@@ -61,6 +61,10 @@ export class CopilotSession {
   readonly marketRequests: CopilotMarketRead[] = [];
   /** The time pool reads are judged fresh against (absent: now). */
   now: number | undefined = undefined;
+  /** BUILD-FLOFI-UX-AUTOMATION-001: the device time zone the web chat sends (absent: UTC). */
+  timezone: string | undefined = undefined;
+  /** P10: the surface the turns come from (absent: none stated, as before). The web chat (`'WEB'`) draws FloFi's market and portfolio cards. */
+  surface: 'WEB' | 'TELEGRAM' | 'WHATSAPP' | undefined = undefined;
   readonly turns: TurnRecord[] = [];
   constructor(setup: readonly string[] | Workflow = [], wallet: string | null = TEST_WALLET) {
     this.wallet = wallet;
@@ -74,6 +78,7 @@ export class CopilotSession {
       ...this.recipients ? { recipients: this.recipients } : {}, ...this.recipientWrites ? { recipientWrites: true } : {},
       ...this.poolReader ? { poolReads: true } : {}, ...this.lendingReader ? { lendingReads: true } : {},
       ...this.marketReader ? { marketReads: true } : {}, ...this.market ? { marketFacts: this.market } : {}, ...this.now !== undefined ? { now: this.now } : {},
+      ...this.timezone ? { timezone: this.timezone } : {}, ...this.surface ? { surface: this.surface } : {},
       ...this.pools.length || this.lending ? { verified: { orcaPrice: null, solanaOwner: null, orcaPositions: null, remaining: [], ...this.verified,
         ...this.pools.length ? { pools: [...this.pools] } : {}, ...this.lending ? { lending: this.lending } : {} } } : {} };
   }

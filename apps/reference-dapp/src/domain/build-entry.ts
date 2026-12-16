@@ -26,8 +26,17 @@ export function buildEntryLanding(input: { pathname: string | null | undefined; 
 export function buildEntryFresh(input: {
   workflow: { readonly revision: number; readonly nodes: readonly { readonly actionType: string }[] };
   restorationEpoch: number; authoringIncomplete: boolean; executionSurface: boolean; execution: boolean; proposal: boolean;
+  /**
+   * BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P03): the Canvas is the one this browser put back by itself when the visit began (nobody opened
+   * it), and `recovery`: one of its runs needs recovery. Such a Canvas — a finished workflow of an earlier visit included — no longer replaces
+   * the home: it stays available (Recents, "Build on the canvas", History), and only a live run, a recovery, a proposal or an unfinished card
+   * still opens the Editor.
+   */
+  browserCanvas?: boolean; recovery?: boolean;
 }): boolean {
-  return isPristineDraft(input.workflow) && input.restorationEpoch === 0 && !input.authoringIncomplete && !input.executionSurface && !input.execution && !input.proposal;
+  if (input.authoringIncomplete || input.execution || input.proposal || input.recovery) return false;
+  if (input.browserCanvas && input.restorationEpoch === 0) return true;
+  return isPristineDraft(input.workflow) && input.restorationEpoch === 0 && !input.executionSurface;
 }
 
 type EntryMessage = { readonly role: 'you' | 'system' | 'ai' | 'flofi'; readonly text: string; readonly language?: 'EN' | 'PT' | undefined;

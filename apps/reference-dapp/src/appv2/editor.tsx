@@ -315,13 +315,27 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
     return () => { window.clearInterval(timer); window.removeEventListener('pointerdown', cancel, true); window.removeEventListener('keydown', cancel, true); };
   }, [repeat, view.workflow.workflowId, view.tab, view.manualSimulation, view.workflowStarted]);
 
-  // Without the Canvas, a stage that opens (the simulation, the Review, the execution) is the end of the conversation: it is brought into view.
+  // Without the Canvas, a stage that opens (the simulation, the Review, the execution) is brought into view: the plan card that holds it, where the
+  // conversation shows it (the end, unless the person has since asked about something else).
   const staging = !open && view.tab !== 'Build';
   useEffect(() => {
     if (!staging) return;
-    const log = root.current?.querySelector('.chat-messages');
-    if (log) log.scrollTop = log.scrollHeight;
+    const log = root.current?.querySelector<HTMLElement>('.chat-messages'), card = log?.querySelector<HTMLElement>(':scope > .copilot-after');
+    if (!log) return;
+    log.scrollTop = card ? Math.max(0, card.offsetTop - log.offsetTop + card.offsetHeight - log.clientHeight) : log.scrollHeight;
   }, [staging, view.tab]);
+  /**
+   * BUILD-FLOFI-UX-AUTOMATION-001: the plan card belongs to the turn that changed the plan. The conversation marks changes of its content and phase
+   * itself (`state/flofi-conversation.ts`); a change of the stage shown (Create, Simulate, Execute) marks that turn here (`markPlan`). The first
+   * render marks nothing (a remount, a reload or a reopened conversation keeps the card where its history put it). Presentation only.
+   */
+  const planKey = `${view.workflow.workflowId}:${view.tab}`;
+  const seenPlan = useRef<string | null>(null), markPlan = view.conversation.markPlan;
+  useEffect(() => {
+    const before = seenPlan.current;
+    seenPlan.current = planKey;
+    if (before !== null && before !== planKey) markPlan();
+  }, [planKey, markPlan]);
 
   const close = () => { closeCanvas(); requestAnimationFrame(() => opener.current?.focus({ preventScroll: true })); };
   const show = () => { openCanvas(); requestAnimationFrame(() => closer.current?.focus({ preventScroll: true })); };
@@ -331,7 +345,8 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
    * Canvas keeps its place (mounted, hidden) while its stage is the one shown, so opening it finds the same cards, selection and view.
    */
   const stagedInChat = !open && (view.tab !== 'Build' || view.area === 'incomplete');
-  const planned = !open && (view.steps > 0 || stagedInChat);
+  // BUILD-FLOFI-UX-AUTOMATION-001: an empty plan has nothing to simulate: no card, unless an execution of it is followed (Execute keeps its records).
+  const planned = !open && (view.steps > 0 || stagedInChat && view.tab === 'Execute');
   const conversation = useMemo<CopilotPresentation>(() => ({ after: planned ? <PlanCard view={view} staged={stagedInChat} closer={closer}/> : undefined, reviews: !open }), [planned, stagedInChat, open, view]);
   const canvasSection = useRef<HTMLElement>(null);
   // Simulate and Execute fit the workflow once on entry, animating from the view just left (`StageViewportContext`): another stage's last view,

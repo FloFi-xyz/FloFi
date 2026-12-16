@@ -64,7 +64,15 @@ export type CopilotToolPorts = {
    */
   readonly lendingMarkets?: (query: { readonly operation: 'supply' | 'borrow'; readonly mint: string; readonly collateralMint?: string }) =>
     Promise<{ readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly code: string }>;
+  /**
+   * BUILD-FLOFI-COPILOT-PRESENTATION-001: the web agent's CoinGecko Market Intelligence tools (`server/copilot-market-tools.ts`), offered after FloFi's
+   * own. Absent (a chat channel, the interpreter): they are not offered at all, and their names are unknown tools.
+   */
+  readonly market?: CopilotExtraTools;
 };
+/** Read-only tools a deployment adds to the toolkit: their definitions and their runner (bounded, never throwing, closed codes). */
+export type CopilotExtraTools = { readonly definitions: readonly Record<string, unknown>[];
+  readonly run: (name: string, rawArguments: string, context: { readonly language: 'EN' | 'PT' }) => Promise<CopilotToolResult> };
 type DiscoveryAnswer = Awaited<ReturnType<NonNullable<CopilotToolPorts['discover']>>>;
 /**
  * BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: the route discoveries of ONE model turn, by their exact request. `find_routes` and
@@ -392,7 +400,9 @@ export const turnToolkit = <T extends CopilotToolkit | null | undefined>(toolkit
 export const copilotToolsEnabled = (env: Readonly<Record<string, string | undefined>>) => env.FLOFI_COPILOT_TOOLS?.trim() !== 'off';
 /** The toolkit over `ports` in `scope`. A port that is absent makes its tools answer with a closed `*_UNAVAILABLE` code. */
 export function copilotToolkitOf(scope: NetworkScope, ports: CopilotToolPorts): CopilotToolkit {
-  const run = (turn?: CopilotTurn): CopilotToolkit['run'] => (name, args, context) =>
-    runCopilotTool(name, args, { scope, card: context.card, ports, language: context.language, ...turn ? { turn } : {} });
-  return { definitions: COPILOT_TOOL_DEFINITIONS, run: run(), forTurn: () => ({ definitions: COPILOT_TOOL_DEFINITIONS, run: run(new Map()) }) };
+  const market = ports.market, marketNames = new Set(market?.definitions.map(tool => String(tool.name)) ?? []);
+  const definitions = market ? Object.freeze([...COPILOT_TOOL_DEFINITIONS, ...market.definitions]) : COPILOT_TOOL_DEFINITIONS;
+  const run = (turn?: CopilotTurn): CopilotToolkit['run'] => (name, args, context) => market && marketNames.has(name) ? market.run(name, args, { language: context.language })
+    : runCopilotTool(name, args, { scope, card: context.card, ports, language: context.language, ...turn ? { turn } : {} });
+  return { definitions, run: run(), forTurn: () => ({ definitions, run: run(new Map()) }) };
 }

@@ -2,15 +2,20 @@
 // CG-005: Intelligence to Execution. CoinGecko answers are mocked HTTP fixtures (tests only), read through the real CG-001 provider, CG-002 Market
 // Discovery and CG-003 Token Intelligence; the chat engine, FloFi's workflow authoring, its commands and the editor are the real ones. No
 // transaction is simulated, signed or sent here: a proposal is a command the person applies, then Simulate, Review and the wallet decide.
-import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { amountShortcuts, amountSource } from './amount-shortcuts';
+import { awaitingAmount } from './copilot-conversation';
+import { parseEthereumTokenList, SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
 import { createCoinGeckoOnchainProvider } from '../server/coingecko-onchain';
 import { createMarketDiscovery, type DiscoveryRead } from '../server/market-discovery';
 import { createTokenIntelligence } from '../server/token-intelligence';
 import { CopilotSession, act, intent } from './copilot-session.test-harness';
 import { discoveryView, marketAskKey, researchView, type CopilotMarketFacts, type CopilotMarketRead, type MarketContext, type MarketDiscoveryView,
   type MarketResearchView } from './market-intelligence-chat';
-import { marketExecutionRead } from './market-execution';
+import { registerNetworkCatalog, resetNetworkCatalogs, resolveNetworkAsset } from './asset-catalogs';
+import { officialCatalog } from '../server/robinhood-mainnet.test-harness';
+import { marketExecutionRead, marketStrategyAsset } from './market-execution';
 import type { CopilotReply } from './copilot-conversation';
 
 const KEY = 'CG-exec-example-key-0123456789';
@@ -244,6 +249,32 @@ describe('native Solana swaps (Jupiter) of discovered tokens, by exact mint', ()
     expect(jupiter(pair.say('Make it the first token instead'))).toMatchObject({ from: `${BONK}@5`, to: `${WOJAK}@6`, amount: '1000' });
   });
 
+  it('reads pasted mints and slippage as what they are, never as an output amount, and never keeps a sale amount for another token', () => {
+    // "into <mint>" names the token received (a mint can start with a digit), not an amount.
+    expect(jupiter(listed().say(`Swap 1000 ${BONK} into ${WOJAK}`))).toMatchObject({ from: `${BONK}@5`, to: `${WOJAK}@6`, amount: '1000' });
+    // A slippage tolerance beside a sale leaves its token amount as written (as before multichain); an output amount is still refused.
+    const market = listed().state.market!;
+    expect(marketExecutionRead('Sell 1000 of the second token for USDC with 1% slippage', market)).toMatchObject({ kind: 'ORDER', order: { direction: 'SELL', amount: '1000', asset: 'USDC' } });
+    expect(marketExecutionRead('Troque 1000 do segundo token por SOL com 1% de slippage', market)).toMatchObject({ kind: 'ORDER', order: { direction: 'SELL', amount: '1000' } });
+    expect(marketExecutionRead('Sell 1000 of the second token for 10 USDC', market)).toMatchObject({ kind: 'UNSUPPORTED', reason: 'UNITS' });
+    // A sale amount is in the spent token's units: "the third token instead" asks for a new amount; the same token keeps it.
+    const previous = { direction: 'SELL', crossChain: false, amount: '1000', asset: 'USDC', network: null, tokens: [market.list[1]!] } as const;
+    expect(marketExecutionRead('The third token instead', market, previous)).toMatchObject({ kind: 'ORDER', order: { direction: 'SELL', amount: null, asset: 'USDC' },
+      tokens: [{ address: WIF }] });
+    expect(marketExecutionRead('Use USDT instead', market, previous)).toMatchObject({ kind: 'ORDER', order: { amount: '1000', asset: 'USDT' }, kept: ['amount'] });
+  });
+
+  it('reads a pasted mint after "token" as the token, and "token da Base" as the token\'s own network, never a funding network', () => {
+    const market = listed().state.market!;
+    expect(marketExecutionRead(`Compre 10 USDC do token ${WOJAK}`, market)).toMatchObject({ kind: 'ORDER', order: { direction: 'BUY' }, tokens: [{ address: WOJAK }] });
+    expect(marketExecutionRead('Compre 10 USDC do segundo token da Base', market)).toMatchObject({ kind: 'UNSUPPORTED', reason: 'NETWORK_CONFLICT' });
+    expect(marketExecutionRead('Compre o segundo token com 10 USDC da Base', market)).toMatchObject({ kind: 'ORDER', order: { network: 'BASE', crossChain: true } });
+    // A sale to another network names the asset that arrives there: never defaulted by a symbol on the destination.
+    const s = listed(), sold = s.say('Sell 1000 of the second token to Base')!;
+    noProposal(s, sold);
+    expect(sold.text).toContain('Say which asset should arrive on the other network');
+  });
+
   it('applies as an ordinary Jupiter swap step: the exact mints and decimals in the canonical swap, its route and quote only at Simulate', () => {
     const s = listed(), before = s.workflow;
     s.say('Swap 1000 of the second token into the third token');
@@ -329,5 +360,159 @@ describe('market data stays separate from execution, and informational requests 
       expect(reply.kind).toBe('ANSWER');
       noProposal(s, reply);
     }
+  });
+});
+
+describe('Market Intelligence handoff to existing EVM authoring', () => {
+  beforeAll(() => registerNetworkCatalog(officialCatalog()));
+  afterAll(resetNetworkCatalogs);
+  const known = (chain: string, symbol: string) => {
+    const asset = resolveNetworkAsset(chain, { symbol })!;
+    return { chain, address: asset.address ?? 'native', decimals: asset.decimals, symbol, name: null };
+  };
+  const selected = (token: MarketContext['list'][number]) => {
+    const s = session();
+    s.state = { ...s.state, market: { list: [{ address: BONK, symbol: 'BONK', name: null, decimals: 5 }, token], focus: [token], ask: null } };
+    return s;
+  };
+  const base = known('eip155:8453', 'WETH');
+  it('keeps the selected PEPE contract and asks for the actual USDC balance on the chosen funding chain', () => {
+    const list = JSON.parse(readFileSync(new URL('../../../../packages/action-registry/test/fixtures/ethereum-token-list-fixture.json', import.meta.url), 'utf8'));
+    const address = '0x' + '7'.repeat(40);
+    list.tokens.push({ chainId: 1, symbol: 'PEPE', name: 'Pepe', decimals: 18, address });
+    registerNetworkCatalog(parseEthereumTokenList(JSON.stringify(list), '2026-10-11T21:36:16.041Z'));
+    for (const [key, amount] of [['25', '0.625'], ['50', '1.25'], ['75', '1.8750'], ['MAX', '2.5']] as const) {
+      const literal = session();
+      expect(literal.say('Swap USDC to PEPE on Ethereum')?.kind).toBe('CLARIFICATION');
+      expect(awaitingAmount(literal.state)).toMatchObject({ network: 'ETHEREUM', asset: 'USDC', canBridge: true });
+      const source = amountSource(awaitingAmount(literal.state)!)!;
+      const answer = amountShortcuts(2_500_000n, source).find(item => item.key === key)!.amount!;
+      expect(answer).toBe(amount);
+      expect(literal.say(answer)?.command).toMatchObject({ type: 'ADD_CRYPTO_ACTION', input: {
+        selection: { network: 'Ethereum', from: 'USDC', to: 'PEPE' }, amount: String(Number(amount)) } });
+    }
+    const s = selected(known('eip155:1', 'PEPE'));
+    expect(s.say('Swap USDC into the second token')?.kind).toBe('CLARIFICATION');
+    expect(awaitingAmount(s.state)).toMatchObject({ action: 'SWAP', network: 'ETHEREUM', asset: 'USDC' });
+    expect(s.say('tudo')?.kind).toBe('CLARIFICATION');
+    expect(awaitingAmount(s.state)?.relative).toEqual({ kind: 'ALL' });
+    expect(s.say('Use USDC from Base')?.kind).toBe('CLARIFICATION');
+    expect(awaitingAmount(s.state)).toMatchObject({ action: 'BRIDGE', network: 'BASE', asset: 'USDC' });
+    const edited = selected(known('eip155:1', 'PEPE'));
+    edited.state = s.state;
+    expect(edited.say('Use 5 USDC instead')?.command).toMatchObject({ type: 'ADD_UNIVERSAL_BRIDGE',
+      input: { source: 'base', destination: 'ethereum', outputAsset: address + '@18', amount: '5' } });
+    expect(s.say('50%')?.kind).toBe('CLARIFICATION');
+    expect(awaitingAmount(s.state)?.relative).toEqual({ kind: 'PERCENT', percent: '50' });
+    expect(s.say('1.234567')?.command).toMatchObject({ type: 'ADD_UNIVERSAL_BRIDGE',
+      input: { source: 'base', destination: 'ethereum', inputAsset: 'USDC', outputAsset: address + '@18', amount: '1.234567' } });
+  });
+  it('uses the exact Base contract despite a spoofed label and preserves native ETH separately', () => {
+    const s = selected({ ...base, symbol: 'ETH' });
+    const answer = s.say('Swap 10 USDC into the second token on Base')!;
+    expect(answer.command).toMatchObject({ type: 'ADD_SWAP', direction: 'USDC_TO_WETH', amount: '10' });
+    expect(answer.notes.join(' ')).toContain(base.address);
+    expect(s.turns.at(-1)?.request).toBeNull();
+    s.apply();
+    expect(JSON.stringify(s.workflow.nodes.at(-1))).toContain(base.address);
+    expect(selected(known(base.chain, 'ETH')).say('Swap 10 USDC into the second token on Base')!.command)
+      .toMatchObject({ type: 'ADD_CRYPTO_ACTION', input: { selection: { network: 'Base', from: 'USDC', to: 'ETH' } } });
+  });
+  it('cannot turn output amounts, percentages or untrusted labels into exact input orders', () => {
+    for (const text of ['Sell the second token for 10 USDC on Base', 'Sell 2 of the second token for 10 USDC on Base',
+      'Sell 50 percent of the second token for USDC on Base'])
+      expect(marketExecutionRead(text, selected(base).state.market!)).toMatchObject({ kind: 'UNSUPPORTED', reason: 'UNITS' });
+    // A slippage tolerance is never the amount: the order has none, so FloFi asks how much to sell.
+    expect(marketExecutionRead('Sell the second token with 50 bps slippage', selected(base).state.market!)).toMatchObject({ kind: 'ORDER', order: { amount: null } });
+    for (const symbol of ['INTO', '10', 'trade', 'please', 'TSLA']) {
+      const text = symbol === 'TSLA' ? 'Swap 5 USDC into TSLA on Base' : 'Please trade 10 USDC into ETH on Base with my balance';
+      expect(marketExecutionRead(text, selected({ ...base, symbol }).state.market!)?.kind).not.toBe('ORDER');
+    }
+  });
+  it('keeps known assets and unverified labels out of exact orders, and never treats a pair as a bridge leg', () => {
+    // cbBTC and DAI are known assets: a request naming them keeps its own routing, even with such a token in the market context.
+    for (const symbol of ['cbBTC', 'DAI']) {
+      const token = { chain: base.chain, address: '0x' + '5'.repeat(40), decimals: 8, symbol, name: null };
+      expect(marketExecutionRead(`Swap 0.01 ${symbol} to USDC on Base`, selected(token).state.market!)).toBeNull();
+    }
+    // An uncatalogued token's CoinGecko label beside an amount is asked about, never read as an asset of another network.
+    const unlisted = { chain: base.chain, address: '0x' + '7'.repeat(40), decimals: 18, symbol: 'PEPE', name: null };
+    expect(marketExecutionRead('Swap 1000 PEPE, the second token, to USDC on Ethereum', selected(unlisted).state.market!))
+      .toMatchObject({ kind: 'UNSUPPORTED', reason: 'LABEL' });
+    // "Cross-chain" written on an "instead" after a swap between two tokens keeps it a same-network swap: an uncatalogued contract never enters it.
+    const market = { list: [base, unlisted], focus: [], ask: null }, previous = { direction: 'PAIR', crossChain: false, amount: '1', asset: null, network: null,
+      tokens: [base, known(base.chain, 'USDC')] } as const;
+    expect(marketExecutionRead('The second token cross-chain instead', market, previous)).toMatchObject({ kind: 'ORDER', order: { direction: 'PAIR', crossChain: true } });
+    const s = session();
+    s.state = { ...s.state, market, marketOrder: previous };
+    const pair = s.say('The second token cross-chain instead')!;
+    noProposal(s, pair);
+    expect(pair.text).toContain('swap catalog');
+  });
+  it('asks about uncatalogued labels, drops a kept network that is the token\'s own, caps decimals and marks uncatalogued bridge assets', () => {
+    const unlisted = { chain: base.chain, address: '0x' + '7'.repeat(40), decimals: 18, symbol: 'PEPE', name: null };
+    expect(marketExecutionRead('Buy 10 USDC of PEPE on Base', selected(unlisted).state.market!)).toMatchObject({ kind: 'UNSUPPORTED', reason: 'LABEL' });
+    // A clone labelled with a well-known symbol is no exception: "100 USDT" is never read as real USDT for it.
+    const clone = { ...unlisted, address: '0x' + '6'.repeat(40), symbol: 'USDT' };
+    expect(marketExecutionRead('Swap 100 USDT, the second token, to USDC on Ethereum', selected(clone).state.market!)).toMatchObject({ kind: 'UNSUPPORTED', reason: 'LABEL' });
+    // An amount and asset kept by "instead" never cross to a token of another network (the same symbol may be another asset there).
+    const solanaBuy = { direction: 'BUY', crossChain: false, amount: '2', asset: 'SOL', network: null, tokens: [selected(base).state.market!.list[0]!] } as const;
+    expect(marketExecutionRead('The second token instead', selected(base).state.market!, solanaBuy)).toMatchObject({ kind: 'ORDER', order: { amount: null, asset: null } });
+    const market = selected(base).state.market!, previous = { direction: 'BUY', crossChain: true, amount: '10', asset: 'USDC', network: 'BASE',
+      tokens: [market.list[0]!] } as const;
+    const moved = marketExecutionRead('The second token instead', market, previous);
+    expect(moved).toMatchObject({ kind: 'ORDER', order: { network: null, crossChain: false, amount: '10', asset: 'USDC' } });
+    expect(moved && 'kept' in moved ? moved.kept : []).not.toContain('network');
+    expect(marketStrategyAsset({ ...unlisted, decimals: 37 }, true)).toBeNull();
+    expect(marketStrategyAsset(unlisted, true)).toBe(`${unlisted.address}@18`);
+    const s = selected(unlisted), bridged = s.say('Swap 10 USDC from Ethereum into the second token')!;
+    expect(bridged.command?.type).toBe('ADD_UNIVERSAL_BRIDGE');
+    expect(bridged.notes.join(' ')).toContain('outside FloFi\'s official swap catalog');
+  });
+  it('preserves Ethereum native funding and Arbitrum sale direction in token units', () => {
+    const s = selected(known('eip155:1', 'USDC'));
+    expect(s.say('Buy this token using ETH on Ethereum')!.kind).toBe('CLARIFICATION');
+    expect(s.say('0.2')!.command).toMatchObject({ type: 'ADD_CRYPTO_ACTION', input: { selection: { network: 'Ethereum', from: 'ETH', to: 'USDC' }, amount: '0.2' } });
+    const a = selected(known('eip155:42161', 'WETH'));
+    const dollars = a.say('Sell 20 dollars of this token on Arbitrum')!;
+    noProposal(a, dollars);
+    expect(dollars.text).toContain('token units');
+    expect(a.say('Sell 1 of this token for USDC on Arbitrum')!.command)
+      .toMatchObject({ type: 'ADD_CRYPTO_ACTION', input: { selection: { network: 'Arbitrum One', from: 'WETH', to: 'USDC' }, amount: '1' } });
+  });
+  it('resolves a stock token through the official Robinhood catalog with its USDG denomination', () => {
+    const stock = known('eip155:4663', 'TSLA'), s = selected(stock);
+    expect(s.say('Buy the tokenized stock we just researched on Robinhood Chain')!.kind).toBe('CLARIFICATION');
+    expect(s.say('10 USDG')!.command)
+      .toMatchObject({ type: 'ADD_CRYPTO_ACTION', input: { selection: { network: 'Robinhood Chain', from: 'USDG', to: 'TSLA' }, amount: '10' } });
+    s.apply();
+    expect(JSON.stringify(s.workflow.nodes.at(-1))).toContain(stock.address);
+  });
+  it('refuses substituted networks, conflicting decimals and unlisted contracts even when the symbol matches', () => {
+    for (const token of [{ ...base, chain: 'eip155:42161' }, { ...base, decimals: 6 }, { ...base, address: '0x' + '1'.repeat(40) }]) {
+      const s = selected(token);
+      const reply = s.say('Swap 10 USDC into the second token on Base')!;
+      expect(reply.kind).toBe('UNSUPPORTED');
+      noProposal(s, reply);
+    }
+    const a = { ...base, symbol: 'FOO' }, b = { ...a, chain: 'eip155:1' };
+    const market = { list: [a, b], ask: null, focus: [b, a] };
+    for (const text of ['Buy 10 USDC of FOO', 'Swap 10 USDC into the second token', 'Swap 10 USDC into ' + a.address])
+      expect(marketExecutionRead(text, market)).toMatchObject({ kind: 'AMBIGUOUS' });
+    expect(marketExecutionRead('Swap 10 USDC into FOO on Base', market)).toMatchObject({ kind: 'UNSUPPORTED' });
+    for (const reference of [a.address]) {
+      expect(marketExecutionRead('Swap 10 USDC into ' + reference + ' on Base', market))
+        .toMatchObject({ kind: 'ORDER', tokens: [a], order: { crossChain: false } });
+    }
+    expect(marketExecutionRead('Buy 10 USDC of the first token on Polygon', { ...market, focus: [] })).toMatchObject({ kind: 'UNSUPPORTED' });
+    expect(marketExecutionRead('Buy 10 USDC of the second token ' + BONK, selected(base).state.market!)).toMatchObject({ kind: 'UNSUPPORTED' });
+  });
+  it('preserves exact contract and decimals in a universal bridge, subject to route availability at Simulate', () => {
+    const token = { ...base, address: '0x' + '1'.repeat(40), symbol: 'ALT' };
+    expect(marketStrategyAsset(token)).toBeNull();
+    const s = selected(token);
+    const answer = s.say('Bridge 10 USDC from Ethereum to Base and swap it into the second token')!;
+    expect(answer.command).toMatchObject({ type: 'ADD_UNIVERSAL_BRIDGE',
+      input: { source: 'ethereum', destination: 'base', inputAsset: 'USDC', outputAsset: token.address + '@18', amount: '10', recipient: '' } });
   });
 });

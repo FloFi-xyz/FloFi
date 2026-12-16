@@ -4,16 +4,19 @@
  * bundle. No view carries an approval secret, a key, a signature, calldata or another owner's data.
  */
 export type ObservedAssetView = 'ETH' | 'BTC' | 'SOL';
+/** BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: the asset a route trades; native ETH and WETH are distinct (WETH follows ETH's price). */
+export type TradedAssetView = 'ETH' | 'WETH' | 'BTC' | 'SOL';
 export type ActionView = { readonly network: string; readonly networkLabel: string; readonly inputAsset: string; readonly outputAsset: string; readonly amount: string;
   readonly slippageBps: number | null; readonly side: 'BUY' | 'SELL' | null; readonly fundsClass: 'TEST_FUNDS' | 'REAL_FUNDS' } | null;
 /** CG-008: a Solana token by exact mint (display symbol only). */
-export type MarketTokenView = { readonly network: 'solana'; readonly mint: string; readonly decimals: number; readonly symbol: string | null };
+export type MarketTokenView = import('./trigger').MarketToken;
 export type ObservationView = { readonly asset: string; readonly priceUsd: string; readonly observedAt: string; readonly source: string; readonly evidence: string;
   readonly previousPriceUsd?: string | null; readonly previousObservedAt?: string | null;
   /** CG-008: the token observed by mint, and CoinGecko's attribution (provider, its answer time is `observedAt`, the token's last trade). */
   readonly token?: MarketTokenView; readonly provider?: string; readonly lastTradeAt?: string | null }
   | { readonly asset: string; readonly code: string; readonly token?: MarketTokenView };
 export type RuleView = {
+  readonly proposalId?: string;
   readonly ruleId: string; readonly name: string; readonly kind: 'SCHEDULED_DCA' | 'PRICE_TRIGGER' | 'DAILY_WATCH'; readonly state: 'ACTIVE' | 'PAUSED' | 'EXPIRED' | 'ARCHIVED';
   readonly executionMode: 'CONFIRM_EACH_TIME' | 'DELEGATED_WITH_LIMITS'; readonly authorizationId: string | null; readonly version: number; readonly timezone: string;
   readonly schedule: { readonly frequency: 'DAILY' | 'WEEKLY'; readonly weekday: number | null; readonly time: string } | null;
@@ -29,7 +32,7 @@ export type RuleView = {
 };
 /** Issue #149: one recorded wallet request of a run (public facts only: no calldata, nonce or signature). */
 export type RunAttemptView = { readonly step: string; readonly state: string; readonly transactionHash: string | null; readonly reconciled: boolean };
-export type RunView = { readonly executionId: string; readonly status: string; readonly reconciled: boolean; readonly terminal: boolean; readonly errorCode: string | null;
+export type RunView = { readonly reviewExpiresAt?: string; readonly executionId: string; readonly status: string; readonly reconciled: boolean; readonly terminal: boolean; readonly errorCode: string | null;
   readonly evidenceEnvironment: string | null; readonly evidenceOutcome: string | null; readonly evidenceBundleHash: string | null;
   /**
    * Issue #149: the run's recorded attempts and observation flag, so the History distinguishes a simulation, a refusal, a submission, an
@@ -48,18 +51,24 @@ export type OccurrenceView = {
 };
 export type HistoryEntryView = { readonly at: string; readonly outcome: string; readonly occurrenceId: string | null; readonly observation: ObservationView | null;
   readonly detail: Readonly<Record<string, unknown>> | null };
-export type RouteCapability = { readonly asset: ObservedAssetView; readonly network: string; readonly networkLabel: string; readonly quote: string; readonly base: string;
+export type RouteCapability = { readonly asset: TradedAssetView; readonly network: string; readonly networkLabel: string; readonly quote: string; readonly base: string;
   readonly executable: boolean; readonly reason: string | null; readonly fundsClass: 'TEST_FUNDS' | 'REAL_FUNDS' };
 export type CapabilityView = {
   readonly priceSource: 'off' | 'chainlink' | 'fixture'; readonly priceEvidence: 'PUBLIC_READ_ONLY' | 'MOCKED' | null; readonly observable: readonly ObservedAssetView[];
-  readonly routes: readonly RouteCapability[]; readonly unavailable: readonly { readonly asset: ObservedAssetView; readonly code: string }[];
+  readonly routes: readonly RouteCapability[]; readonly unavailable: readonly { readonly asset: TradedAssetView; readonly code: string }[];
   /** CG-008: whether Solana tokens by exact mint can be observed here (CoinGecko), how stale a price may be, and how often a rule may check. */
   readonly tokenPrices?: { readonly source: 'coingecko' | 'fixture'; readonly maxAgeSeconds: number; readonly minCheckEveryMinutes: number } | null;
   /** CG-008: the route a token swap uses (the Solana mainnet Jupiter swap) and whether this deployment hands it to its owner. */
   readonly tokenRoute?: { readonly network: string; readonly networkLabel: string; readonly executable: boolean; readonly reason: string | null;
     readonly fundsClass: 'TEST_FUNDS' | 'REAL_FUNDS' } | null;
 };
-export type TelegramView = { readonly available: boolean; readonly linked: { readonly expiresAt: string } | null };
+/**
+ * BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): `linked.scope` says whether this wallet's notifications reach the chat through the FloFi
+ * account's link (every wallet the account verifiably holds) or through this wallet's own link. `account` (the signed-in FloFi account, once
+ * 0044 is applied; null otherwise): whether it has linked a chat, and whether it holds this wallet (a wallet it does not hold is not covered).
+ */
+export type TelegramView = { readonly available: boolean; readonly linked: { readonly expiresAt: string; readonly scope?: 'WALLET' | 'ACCOUNT' } | null;
+  readonly account?: { readonly linked: boolean; readonly holdsWallet: boolean } | null };
 export type OverviewView = { readonly rules: readonly RuleView[]; readonly pending: readonly OccurrenceView[]; readonly recent: readonly OccurrenceView[];
   readonly capabilities: CapabilityView; readonly telegram: TelegramView };
 export type RuleHistoryView = { readonly rule: RuleView; readonly entries: readonly HistoryEntryView[]; readonly occurrences: readonly OccurrenceView[] };
