@@ -8,6 +8,7 @@ import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 
 vi.mock('../app/cloak-quote-action', () => ({ cloakSwapQuote: vi.fn() }));
 vi.mock('./session', () => ({ currentPrivacyScope: vi.fn() }));
+vi.mock('../state/jupiter-store', () => ({ useJupiter: vi.fn() }));
 
 function memoryStore(): JournalStore & { data: Map<string, string> } {
   const data = new Map<string, string>();
@@ -123,5 +124,35 @@ describe('Cloak operation planning', () => {
     for (const change of [{ amount: 1_000_001n }, { recipient: 'EZcZ7mFpYvAo2dN3cZ5x8Kq1R4u9T6wB2hJ5sL8yP3m' }, { protocolFee: 1n }, { expiresAt: 6 },
       { wallet: 'X'.repeat(43) }, { inputs: [note(1_456_001n)] }])
       expect(await planDigest({ ...plan, ...change })).not.toBe(digest);
+  });
+});
+
+describe('BUILD-PRIVACY-005 private batch payments', () => {
+  const usdc = SOLANA_MAINNET_TOKENS.USDC.mint;
+  const note = (amount: bigint, index: number) => ({ amount, mintAddress: usdc, index, commitment: BigInt(5000 + index), keypair: {}, blinding: 1n }) as never;
+  const account = { address: 'W'.repeat(43), expired: new AbortController().signal, check() {}, touch() {}, keys: () => ({ owner: { publicKey: 1n }, nk: new Uint8Array(32) }) } as never;
+  const cloakAddress = async (n: number) => (await import('@cloak.dev/sdk')).encodeCloakAddress({ version: 2, utxoPubkey: BigInt(1000 + n), viewingPubkey: new Uint8Array(32).fill(n) });
+
+  it('gives every payment its own notes and never pays a payee twice', async () => {
+    const { prepareBatch } = await import('./operations');
+    const scan = { amounts: { SOL: 0n, USDC: 60n, USDT: 0n }, reserved: { SOL: 0n, USDC: 0n, USDT: 0n }, pendingCount: 0, unspent: new Set<string>(),
+      notes: [note(10n, 1), note(20n, 2), note(30n, 3)] } as never;
+    const [a, b] = [await cloakAddress(1), await cloakAddress(2)];
+    const batch = await prepareBatch(account, scan, 'USDC', [{ recipient: a, amount: 25n }, { recipient: b, amount: 15n }]);
+    const inputs = batch.plans.flatMap(plan => plan.inputs.map(input => input.index));
+    expect(new Set(inputs).size).toBe(inputs.length);
+    expect(batch.principal).toBe(40n);
+    expect(batch.plans.every(plan => plan.kind === 'transfer' && plan.protocolFee === 0n)).toBe(true);
+    expect(new Set(batch.plans.map(plan => plan.digest)).size).toBe(2);
+    await expect(prepareBatch(account, scan, 'USDC', [{ recipient: a, amount: 1n }, { recipient: a, amount: 2n }])).rejects.toThrow('CLOAK_BATCH_DUPLICATE_RECIPIENT');
+    await expect(prepareBatch(account, scan, 'USDC', [{ recipient: a, amount: 31n }, { recipient: b, amount: 25n }])).rejects.toThrow();
+  });
+
+  it('reads payee lines with their own amounts or one amount for everyone', async () => {
+    const { parseBatchLines } = await import('../appv2/private-balance');
+    const a = await cloakAddress(3), wallet = 'EZcZ7mFpYvAo2dN3cZ5x8Kq1R4u9T6wB2hJ5sL8yP3n';
+    expect(parseBatchLines(`${a} 12.5\n${wallet}, 3`, '', 6)).toEqual([{ recipient: a, amount: 12_500_000n }, { recipient: wallet, amount: 3_000_000n }]);
+    expect(parseBatchLines(`${a}\n${wallet}`, '2', 6).map(item => item.amount)).toEqual([2_000_000n, 2_000_000n]);
+    expect(() => parseBatchLines('not an address 5', '', 6)).toThrow('CLOAK_BATCH_LINE_INVALID');
   });
 });

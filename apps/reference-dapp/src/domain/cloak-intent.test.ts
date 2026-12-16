@@ -50,3 +50,10 @@ describe('BUILD-PRIVACY-004 handoff links', () => {
     expect(readCloakHandoff('#other=1')).toBeNull();
   });
 });
+
+describe('BUILD-PRIVACY-005 chat batch', () => {
+  it('turns several private payees into one batch card', () => {
+    const a = 'cloak_' + '4'.repeat(60), b = 'cloak_' + '5'.repeat(60);
+    expect(parseCloakIntent(`Send 20 USDC to ${a} and 30 USDC to ${b} privately`)).toEqual({ kind: 'batch', asset: 'USDC', lines: `${a} 20\n${b} 30` });
+  });
+});

@@ -8,8 +8,8 @@ import { useProductBootstrap } from '../state/product-bootstrap';
 import { useJupiter } from '../state/jupiter-store';
 import { useAccountPresence } from '../state/account-presence';
 import { compatiblePrivacySession } from '../privacy/vault';
-import { executeCloak, forgetCloakRecords, lockCloak, prepareCloak, refreshCloak, unlockCloak, useCloak } from '../privacy/holder';
-import type { OperationIntent, OperationPlan, PrivacyAsset, SwapOutput } from '../privacy/operations';
+import { executeCloak, executeCloakBatch, forgetCloakRecords, lockCloak, prepareCloak, prepareCloakBatch, refreshCloak, unlockCloak, useCloak } from '../privacy/holder';
+import type { BatchItem, BatchPlan, OperationIntent, OperationPlan, PrivacyAsset, SwapOutput } from '../privacy/operations';
 import type { OperationRecord, OperationState } from '../privacy/journal';
 import { parseTokenAmount } from '../domain/jupiter-authoring';
 import { readCloakHandoff } from '../domain/cloak-intent';
@@ -156,6 +156,7 @@ function CloakPanel({ language, revision, prices, publicTotalUsd, unlock }:
     {combined !== null && <p className={styles.monoLine}>{pt ? 'Público + privado' : 'Public + private'} · {cents(combined)}</p>}
     {cloak.status === 'ready' && cloak.address && <OperationComposer language={language} wallet={cloak.address}
       {...handoff && handoff.kind !== 'balance' ? { initial: { ...handoff, kind: handoff.kind } as ComposerSeed } : {}}/>}
+    {cloak.status === 'ready' && <BatchComposer language={language}/>}
     {cloak.records.length > 0 && <OperationHistory records={cloak.records} language={language}/>}
     {cloak.address && <div className={styles.panelBody}>
       {confirmForget === null && <button type="button" className={styles.link} onClick={() => setConfirmForget('closed')}>{pt ? 'Apagar registros Cloak deste dispositivo' : 'Delete Cloak records on this device'}</button>}
@@ -196,6 +197,9 @@ const MESSAGES: Record<string, [string, string]> = {
   CLOAK_INPUT_RESERVED: ['Another operation is still using these private notes.', 'Outra operação ainda está usando estas notas privadas.'],
   CLOAK_SWAP_QUOTE_UNAVAILABLE: ['No swap quote is available right now. Nothing was swapped.', 'Nenhuma cotação de swap disponível agora. Nada foi trocado.'],
   CLOAK_SWAP_QUOTE_INVALID: ['The swap quote was not usable. Nothing was swapped.', 'A cotação do swap não pôde ser usada. Nada foi trocado.'],
+  CLOAK_BATCH_LINE_INVALID: ['Each line needs one address and one amount (or set the same amount for everyone).', 'Cada linha precisa de um endereço e um valor (ou defina o mesmo valor para todos).'],
+  CLOAK_BATCH_DUPLICATE_RECIPIENT: ['A payee appears twice in this batch.', 'Um destinatário aparece duas vezes neste lote.'],
+  CLOAK_BATCH_SIZE_INVALID: ['A batch has between 1 and 50 payees.', 'Um lote tem de 1 a 50 destinatários.'],
 };
 export function failure(code: string | null, pt: boolean) {
   const known = code ? MESSAGES[code] : undefined;
@@ -349,5 +353,77 @@ export function OperationHistory({ records, language }: { records: readonly Oper
       {' · '}{new Date(record.createdAt).toLocaleString(pt ? 'pt-BR' : 'en-US')}
       {record.signature && <> · <a className={styles.link} href={`https://solscan.io/tx/${record.signature}`} target="_blank" rel="noopener noreferrer">{record.signature.slice(0, 8)}…</a></>}
     </li>)}</ul>
+  </div>;
+}
+
+/**
+ * BUILD-PRIVACY-005: private batch payments and confidential payroll. One line per payee: a cloak_ address (paid privately) or a public
+ * Solana address (paid out from the private balance), and an amount; or one amount for everyone. Each payment is its own Cloak operation.
+ */
+export function parseBatchLines(text: string, equal: string, decimals: number): BatchItem[] {
+  const items: BatchItem[] = [];
+  for (const raw of text.split(/\n|;/).map(line => line.trim()).filter(Boolean)) {
+    const parts = raw.split(/[\s,]+/).filter(Boolean);
+    const recipient = parts.find(part => /^(cloak_)?[1-9A-HJ-NP-Za-km-z]{32,120}$/.test(part));
+    const amountText = equal.trim() || parts.find(part => /^[0-9]+([.][0-9]+)?$/.test(part));
+    if (!recipient || !amountText) throw new Error('CLOAK_BATCH_LINE_INVALID');
+    items.push({ recipient, amount: BigInt(parseTokenAmount(amountText.replace(',', '.'), decimals)) });
+  }
+  return items;
+}
+
+export function BatchComposer({ language, initialLines = '' }: { language: Language; initialLines?: string }) {
+  const pt = language === 'PT', id = useId();
+  const [open, setOpen] = useState(Boolean(initialLines)), [asset, setAsset] = useState<PrivacyAsset>('USDC');
+  const [lines, setLines] = useState(initialLines), [equal, setEqual] = useState(''), [batch, setBatch] = useState<BatchPlan | null>(null);
+  const [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false), [outcomes, setOutcomes] = useState<(OperationRecord | null)[]>([]);
+  if (!open) return <div className={styles.panelBody}><button type="button" className={styles.link} onClick={() => setOpen(true)}>{pt ? 'Pagamentos privados em lote' : 'Private batch payments'}</button></div>;
+  async function prepare() {
+    setError(null); setBatch(null); setOutcomes([]); setBusy(true);
+    try { setBatch(await prepareCloakBatch(asset, parseBatchLines(lines, equal, decimalsOf(asset)))); }
+    catch (cause) { setError(cause instanceof Error && /^[A-Z_]+$/.test(cause.message) ? cause.message : 'CLOAK_BATCH_LINE_INVALID'); }
+    finally { setBusy(false); }
+  }
+  async function run() {
+    if (!batch) return;
+    setBusy(true); setError(null);
+    try { setOutcomes(await executeCloakBatch(batch, (index, record) => setOutcomes(current => { const next = [...current]; next[index] = record; return next; }))); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'CLOAK_UNAVAILABLE'); }
+    finally { setBusy(false); }
+  }
+  const expired = batch !== null && Date.now() > batch.expiresAt;
+  return <div className={styles.panelBody}>
+    <form aria-labelledby={id} onSubmit={event => { event.preventDefault(); void prepare(); }}>
+      <h3 id={id} className={styles.panelTitle}>{pt ? 'Pagamentos privados em lote' : 'Private batch payments'}</h3>
+      <div className={styles.headActions}>
+        <label><span className={styles.srOnly}>{pt ? 'Ativo' : 'Asset'}</span>
+          <select className={styles.select} value={asset} onChange={event => { setAsset(event.target.value as PrivacyAsset); setBatch(null); }}>{ASSETS.map(value => <option key={value}>{value}</option>)}</select></label>
+        <label>{pt ? 'Mesmo valor para todos (opcional)' : 'Same amount for everyone (optional)'} <input className={styles.select} inputMode="decimal" value={equal}
+          onChange={event => { setEqual(event.target.value); setBatch(null); }}/></label>
+      </div>
+      <label className={styles.headActions}><span>{pt ? 'Um destinatário por linha: endereço cloak_ (privado) ou Solana (público) e valor' : 'One payee per line: a cloak_ (private) or Solana (public) address and an amount'}</span>
+        <textarea className={styles.select} rows={4} spellCheck={false} value={lines} onChange={event => { setLines(event.target.value); setBatch(null); }}/></label>
+      <p className={styles.note}>{pt
+        ? 'Cada pagamento é uma operação Cloak separada, com sua própria aprovação na carteira e seu próprio resultado. O lote não é atômico: se um pagamento não for finalizado, os seguintes não começam.'
+        : 'Each payment is a separate Cloak operation with its own wallet approval and outcome. The batch is not atomic: if a payment is not finalized, the next ones do not start.'}</p>
+      <button type="submit" className={styles.primary} disabled={busy || !lines.trim()}>{pt ? 'Revisar lote' : 'Review batch'}</button>
+      {error && <p role="alert">{failure(error, pt)}</p>}
+    </form>
+    {batch && <section aria-label={pt ? 'Revisão do lote' : 'Batch review'}>
+      <table className={styles.table}><thead><tr><th scope="col">{pt ? 'Destinatário' : 'Payee'}</th><th scope="col">{pt ? 'Tipo' : 'Type'}</th>
+        <th scope="col" className={styles.end}>{pt ? 'Recebe' : 'Receives'}</th><th scope="col" className={styles.end}>{pt ? 'Taxa' : 'Fee'}</th><th scope="col">{pt ? 'Estado' : 'Status'}</th></tr></thead>
+        <tbody>{batch.plans.map((plan, i) => <tr key={plan.id}>
+          <td>{plan.recipient!.startsWith('cloak_') ? `${plan.recipient!.slice(0, 12)}…` : shortAddress(plan.recipient!)}</td>
+          <td>{plan.kind === 'transfer' ? pt ? 'Privado' : 'Private' : pt ? 'Público' : 'Public'}</td>
+          <td className={styles.end}>{show(plan.amount, batch.asset, language)}</td><td className={styles.end}>{show(plan.protocolFee, batch.asset, language)}</td>
+          <td>{outcomes[i] ? <span className={styles.pill} data-tone={tone(outcomes[i]!.state)}>{stateLabel(outcomes[i]!.state, pt)}</span> : busy && outcomes.length === i ? pt ? 'Em execução' : 'Running' : pt ? 'Não iniciado' : 'Not started'}</td>
+        </tr>)}</tbody></table>
+      <p className={styles.monoLine}>{pt ? 'Principal' : 'Principal'} · {show(batch.principal, batch.asset, language)} {batch.asset} · {pt ? 'Taxas do Cloak' : 'Cloak fees'} · {show(batch.fees, batch.asset, language)} {batch.asset}</p>
+      <div className={styles.headActions}>
+        <button type="button" className={styles.primary} disabled={busy || expired || outcomes.length > 0} onClick={() => void run()}>{pt ? 'Autorizar pagamentos' : 'Authorize payments'}</button>
+        <button type="button" className={styles.outline} disabled={busy} onClick={() => { setBatch(null); setOutcomes([]); }}>{pt ? 'Cancelar' : 'Cancel'}</button>
+        {expired && <span className={styles.monoLine}>{pt ? 'Revisão expirada' : 'Review expired'}</span>}
+      </div>
+    </section>}
   </div>;
 }

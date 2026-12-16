@@ -4,7 +4,7 @@ import { useSyncExternalStore } from 'react';
 import type { SolanaSession } from '../wallet/solana-wallet';
 import type { CloakAccount } from './account';
 import type { AccountScan } from './recovery';
-import type { OperationIntent, OperationPlan, ExecutionProgress } from './operations';
+import type { BatchItem, BatchPlan, OperationIntent, OperationPlan, ExecutionProgress } from './operations';
 import type { OperationRecord } from './journal';
 
 /**
@@ -101,4 +101,20 @@ export async function forgetCloakRecords(includeOpen: boolean) {
     request.onsuccess = request.onerror = request.onblocked = () => resolve();
   });
   return removed;
+}
+
+export async function prepareCloakBatch(asset: 'SOL' | 'USDC' | 'USDT', items: readonly BatchItem[]): Promise<BatchPlan> {
+  const current = account, scan = view.scan;
+  if (!current || !scan) throw new Error('CLOAK_ACCOUNT_LOCKED');
+  current.touch();
+  const { prepareBatch } = await import('./operations');
+  return prepareBatch(current, scan, asset, items);
+}
+
+export async function executeCloakBatch(batch: BatchPlan, progress?: (index: number, record: OperationRecord | null) => void) {
+  const current = account;
+  if (!current) throw new Error('CLOAK_ACCOUNT_LOCKED');
+  const { executeBatch } = await import('./operations');
+  try { return await executeBatch(current, batch, progress); }
+  finally { if (account === current) void refreshCloak(); }
 }

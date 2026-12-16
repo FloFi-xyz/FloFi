@@ -343,3 +343,49 @@ export async function reconcileOpen(account: CloakAccount, scan: AccountScan) {
   }
   return results;
 }
+
+/** BUILD-PRIVACY-005: one payee of a private batch: a cloak_ address (private payment) or a public Solana address (payout from the private balance). */
+export type BatchItem = { readonly recipient: string; readonly amount: bigint };
+export type BatchPlan = { readonly batchId: string; readonly asset: PrivacyAsset; readonly plans: readonly OperationPlan[];
+  readonly principal: bigint; readonly fees: bigint; readonly expiresAt: number };
+
+/**
+ * Plans every payment of a batch up front, each with its own inputs: no note funds two payments, so the batch never depends on change that
+ * has not settled yet. Each payment is its own Cloak operation with its own Review digest and its own outcome; nothing is atomic.
+ */
+export async function prepareBatch(account: CloakAccount, scan: AccountScan, asset: PrivacyAsset, items: readonly BatchItem[]): Promise<BatchPlan> {
+  if (!items.length || items.length > 50) refuse('CLOAK_BATCH_SIZE_INVALID');
+  const seen = new Set<string>();
+  for (const item of items) {
+    const key = item.recipient.trim();
+    if (seen.has(key)) refuse('CLOAK_BATCH_DUPLICATE_RECIPIENT');
+    seen.add(key);
+  }
+  let remaining = [...scan.notes];
+  const plans: OperationPlan[] = [];
+  for (const item of items) {
+    const recipient = item.recipient.trim(), intent: OperationIntent = recipient.startsWith('cloak_')
+      ? { kind: 'transfer', asset, amount: item.amount, recipient } : { kind: 'withdraw', asset, amount: item.amount, recipient };
+    const plan = await prepareOperation(account, { ...scan, notes: remaining }, intent);
+    const used = new Set(plan.inputs.map(note => note.commitment!.toString()));
+    remaining = remaining.filter(note => !used.has(note.commitment!.toString()));
+    plans.push(plan);
+  }
+  return { batchId: randomId(), asset, plans, principal: plans.reduce((sum, plan) => sum + plan.amount, 0n),
+    fees: plans.reduce((sum, plan) => sum + plan.protocolFee, 0n), expiresAt: Math.min(...plans.map(plan => plan.expiresAt)) };
+}
+
+/**
+ * Runs the payments in order, each once. It stops at the first payment that is not finalized: an uncertain or failed payment is
+ * reconciled before anything else spends, and the rest stay "not started" for the person to run again. Never retried blindly.
+ */
+export async function executeBatch(account: CloakAccount, batch: BatchPlan, progress: (index: number, record: OperationRecord | null) => void = () => {}) {
+  const outcomes: (OperationRecord | null)[] = batch.plans.map(() => null);
+  for (const [index, plan] of batch.plans.entries()) {
+    const record = await executeOperation(account, plan, () => progress(index, null), batch.batchId);
+    outcomes[index] = record;
+    progress(index, record);
+    if (record.state !== 'FINALIZED') break;
+  }
+  return outcomes;
+}

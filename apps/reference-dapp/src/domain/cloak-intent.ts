@@ -4,8 +4,10 @@
  * never sent to a model: a private request's amounts and counterparties stay in the browser. The card's Review and the
  * operations engine decide what is executable; this only pre-fills what the person wrote. No SDK import (safe in every build).
  */
-export type CloakSeed = { readonly kind: 'deposit' | 'transfer' | 'withdraw' | 'swap' | 'balance'; readonly asset?: 'SOL' | 'USDC' | 'USDT';
-  readonly amount?: string; readonly recipient?: string; readonly output?: 'USDC' | 'USDT' };
+export type CloakSeed = { readonly kind: 'deposit' | 'transfer' | 'withdraw' | 'swap' | 'balance' | 'batch'; readonly asset?: 'SOL' | 'USDC' | 'USDT';
+  readonly amount?: string; readonly recipient?: string; readonly output?: 'USDC' | 'USDT';
+  /** BUILD-PRIVACY-005: a private batch, one "<cloak_ address> <amount>" per line. */
+  readonly lines?: string };
 
 const AMOUNT = String.raw`([0-9]+(?:[.,][0-9]+)?|max|all|tudo)`, ASSET = String.raw`(SOL|USDC|USDT)`;
 const CLOAK_ADDRESS = /\bcloak_[1-9A-HJ-NP-Za-km-z]{40,120}\b/, SOLANA_ADDRESS = /(?:^|\s)([1-9A-HJ-NP-Za-km-z]{32,44})(?=\s|[.!?]?$)/;
@@ -34,6 +36,10 @@ export function parseCloakIntent(text: string): CloakSeed | null {
     return { kind: 'withdraw', ...asset ? { asset } : {}, ...amount ? { amount } : {}, ...recipient ? { recipient } : {} };
   }
   if (SEND.test(t)) {
+    // Several private payees: "send 20 USDC to cloak_a and 30 USDC to cloak_b privately" becomes a batch, one line per payee.
+    const payees = [...t.matchAll(new RegExp(String.raw`\b${AMOUNT}\s*${ASSET}\s+(?:to|para)\s+(cloak_[1-9A-HJ-NP-Za-km-z]{40,120})`, 'gi'))];
+    if (payees.length > 1) return { kind: 'batch', asset: payees[0]![2]!.toUpperCase() as NonNullable<CloakSeed['asset']>,
+      lines: payees.map(match => `${match[3]} ${match[1]!.replace(',', '.')}`).join('\n') };
     const recipient = t.match(CLOAK_ADDRESS)?.[0];
     return { kind: 'transfer', ...asset ? { asset } : {}, ...amount && !/^(max|all|tudo)$/.test(amount) ? { amount } : {}, ...recipient ? { recipient } : {} };
   }
