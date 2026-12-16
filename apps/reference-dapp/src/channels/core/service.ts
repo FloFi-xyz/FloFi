@@ -17,6 +17,7 @@
  * the interpreter request, performs a memory action only after the sender's own statement or click, answers MEMORY commands, records
  * content-free feedback, and erases the sender's learning data on STOP. Learning problems never fail a turn.
  */
+import { cloakHandoffOrigin } from '../../server/cloak-deployment';
 import { failureText, looksSecret } from '../../domain/copilot-conversation';
 import { stepSummary } from '../../domain/copilot-answers';
 import type { WorkflowStep } from '../../domain/workflow-steps';
@@ -311,7 +312,7 @@ export function createChannelService(ctx: ChannelContext) {
     // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: lending reads only for a private turn the deployment admits (as the model and the catalogs).
     const lendingPort = privateAccess.ok ? ctx.lending ?? null : null;
     const lending = lendingPort ? { read: lendingPort.read } : null;
-    let decision = await decideTurn({ content: payload.content, state, optedOut: !active, interpret: interpretForTurn, agent: privateAccess.ok ? agent : null, ...ctx.agentTurnMs !== undefined ? { agentTurnMs: ctx.agentTurnMs } : {}, support: core.supportContact, privacy: core.privacyUrl,
+    let decision = await decideTurn({ content: payload.content, state, optedOut: !active, interpret: interpretForTurn, agent: privateAccess.ok ? agent : null, ...ctx.agentTurnMs !== undefined ? { agentTurnMs: ctx.agentTurnMs } : {}, support: core.supportContact, privacy: core.privacyUrl, cloakHandoff: cloakHandoffOrigin(),
       catalogs: privateAccess.ok ? ctx.catalogs ?? null : null, surface: ctx.adapter.channel === 'WHATSAPP' ? 'WHATSAPP' : 'TELEGRAM', ...lending ? { lending } : {},
       market: interpretForTurn && adapter.channel === 'TELEGRAM' ? ctx.market?.(conversationId) ?? null : null,
       ...session && privateAccess.ok && session.learning.memory !== 'UNAVAILABLE' ? { learning: session.learning } : {} });

@@ -61,6 +61,8 @@ import type { McpState } from './oauth/state.ts';
 import { observeRuntime, type McpRuntime } from './runtime.ts';
 import { isPixApproval, pixApprovalProgress } from './pix-approval-status.ts';
 import { assertSafeOutput, strategyFlow } from './simulation.ts';
+import { cloakHandoffUrl, type CloakSeed } from '../domain/cloak-intent.ts';
+import { cloakHandoffOrigin } from '../server/cloak-deployment.ts';
 import type { PublishedStudioIntegration } from '../platform/studio-catalog.ts';
 import { workflowVisualModel, type WorkflowVisualModel } from '../platform/workflow-visual.ts';
 import { workflowVisualLayout, workflowVisualText } from '../platform/workflow-visual-layout.ts';
@@ -412,7 +414,9 @@ export const APPROVAL_TOOL_NAMES = Object.freeze(['request_user_approval', 'get_
  */
 export const APP_ONLY_TOOLS: readonly ToolName[] = Object.freeze(['open_approval_session', 'get_execution_progress', 'start_wallet_session', 'confirm_wallet_review',
   'reopen_wallet_request', 'report_panel_diagnostic']);
-export type ToolName = (typeof MCP_TOOL_NAMES)[number] | (typeof APPROVAL_TOOL_NAMES)[number];
+/** BUILD-PRIVACY-004 C05: listed only where Cloak is offered (the staging deployment); elsewhere the tool does not exist. */
+export const PRIVACY_TOOL_NAMES = Object.freeze(['prepare_private_operation'] as const);
+export type ToolName = (typeof MCP_TOOL_NAMES)[number] | (typeof APPROVAL_TOOL_NAMES)[number] | (typeof PRIVACY_TOOL_NAMES)[number];
 export const TOOL_SCOPES: Readonly<Record<ToolName, McpScope>> = Object.freeze({
   get_supported_networks: 'flofi.strategy', get_supported_assets: 'flofi.strategy', get_capabilities: 'flofi.strategy', compose_strategy: 'flofi.strategy', plan_strategy: 'flofi.strategy',
   validate_strategy: 'flofi.strategy', simulate_strategy: 'flofi.strategy', review_strategy: 'flofi.strategy', get_execution_status: 'flofi.runs', get_evidence: 'flofi.runs',
@@ -422,7 +426,7 @@ export const TOOL_SCOPES: Readonly<Record<ToolName, McpScope>> = Object.freeze({
   discover_solana_tokens: 'flofi.strategy', research_solana_token: 'flofi.strategy', compare_solana_tokens: 'flofi.strategy', analyze_solana_portfolio: 'flofi.runs',
   request_user_approval: 'flofi.approval', get_approval_status: 'flofi.approval', open_approval_session: 'flofi.approval', get_execution_progress: 'flofi.approval',
   list_approvals: 'flofi.approval', cancel_approval: 'flofi.approval', start_wallet_session: 'flofi.approval', confirm_wallet_review: 'flofi.approval',
-  reopen_wallet_request: 'flofi.approval', report_panel_diagnostic: 'flofi.approval' });
+  reopen_wallet_request: 'flofi.approval', report_panel_diagnostic: 'flofi.approval', prepare_private_operation: 'flofi.strategy' });
 
 export type ToolEvent = { readonly tool: string; readonly outcome: string; readonly durationMs: number };
 export type ToolContext = { readonly principal: McpPrincipal; readonly runtime: McpRuntime; readonly onTool?: (event: ToolEvent) => void; readonly now?: () => number;
@@ -955,6 +959,31 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
   });
 
   // ── Education: FloFi's own general knowledge and product guide (no state, no network, never live data) ────────────────────────────────
+  // BUILD-PRIVACY-004 C05: a private request becomes a link to its Cloak card in FloFi. The host never receives notes, keys, private balances or
+  // authority; the owner unlocks, reviews and authorizes in FloFi with their own wallet. The request rides in the link's fragment.
+  const cloakOrigin = cloakHandoffOrigin();
+  if (cloakOrigin) register('prepare_private_operation', 'Prepare a private operation (Cloak)', 'Staging only. Prepare a Cloak private operation on Solana ' +
+    'Mainnet (SOL, USDC, USDT): deposit into the private balance, send privately to a cloak_ address, withdraw to a public address, swap private SOL ' +
+    'for public USDC/USDT, or view the private balance. Returns a FloFi link where the owner unlocks their private account, reviews live fees and ' +
+    'authorizes in their own wallet. It never returns private balances, notes or keys, and it executes nothing.', Type.Object({
+      action: Type.Union(['deposit', 'send', 'withdraw', 'swap', 'balance'].map(value => Type.Literal(value)), { description: 'The private operation.' }),
+      asset: Type.Optional(Type.Union(['SOL', 'USDC', 'USDT'].map(value => Type.Literal(value)), { description: 'Asset (swap input is always SOL).' })),
+      amount: Type.Optional(Type.String({ pattern: '^([0-9]{1,20}(\\.[0-9]{1,9})?|max)$', description: 'Decimal amount, or max for a full withdrawal.' })),
+      recipient: Type.Optional(Type.String({ pattern: '^(cloak_)?[1-9A-HJ-NP-Za-km-z]{32,120}$', description: 'A cloak_ address (send) or a public Solana address (withdraw).' })),
+      receive: Type.Optional(Type.Union([Type.Literal('USDC'), Type.Literal('USDT')], { description: 'Swap output, delivered publicly.' })),
+      language: Language,
+    }, strict), pure, args => {
+      const kind = (args.action === 'send' ? 'transfer' : args.action) as CloakSeed['kind'];
+      const seed: { -readonly [K in keyof CloakSeed]: CloakSeed[K] } = { kind };
+      if (args.asset && kind !== 'swap') seed.asset = args.asset as NonNullable<CloakSeed['asset']>;
+      if (args.amount) seed.amount = args.amount;
+      if (args.recipient && (kind === 'transfer' || kind === 'withdraw')) seed.recipient = args.recipient;
+      if (kind === 'swap') seed.output = args.receive ?? 'USDC';
+      return { ok: true, provider: 'Cloak', network: 'Solana Mainnet', handoffUrl: cloakHandoffUrl(cloakOrigin, seed),
+        privacy: kind === 'transfer' ? 'Private between Cloak accounts; the recipient needs a cloak_ address.' : kind === 'deposit' || kind === 'withdraw'
+          ? 'The public side (wallet or destination, asset, amount) is visible on chain.' : kind === 'swap' ? 'Private SOL in; USDC/USDT out to the owner\'s public account.' : 'Shown only in FloFi.',
+        authority: AUTHORITY };
+    });
   register('explain_concept', 'Explain a DeFi concept', 'FloFi\'s own explanation of a DeFi concept (liquidity pools, collateral, health factor, liquidation, LTV, ' +
     'slippage, impermanent loss, bridges, token approvals, gas, automations…), named by its catalog id (`concept`) or in the user\'s words (`term`), at a ' +
     'level (STANDARD, SIMPLE, EXAMPLE, ADVANCED) and optionally for one protocol. General knowledge, not live data: it never states a price, rate, ' +

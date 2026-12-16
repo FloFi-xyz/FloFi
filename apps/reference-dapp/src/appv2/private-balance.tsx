@@ -12,6 +12,7 @@ import { executeCloak, forgetCloakRecords, lockCloak, prepareCloak, refreshCloak
 import type { OperationIntent, OperationPlan, PrivacyAsset, SwapOutput } from '../privacy/operations';
 import type { OperationRecord, OperationState } from '../privacy/journal';
 import { parseTokenAmount } from '../domain/jupiter-authoring';
+import { readCloakHandoff } from '../domain/cloak-intent';
 import { exactTokenAmount, shortAddress } from '../domain/wallet-portfolio';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
 import styles from './page.module.css';
@@ -113,6 +114,13 @@ function CloakPanel({ language, revision, prices, publicTotalUsd, unlock }:
   { language: Language; revision: string; prices: PrivatePrices; publicTotalUsd: string | null; unlock: (signal: AbortSignal) => Promise<void> }) {
   const pt = language === 'PT', title = useId(), cloak = useCloak(), [allowed] = useState(documentReady);
   const [confirmForget, setConfirmForget] = useState<null | 'closed' | 'open'>(null), [copied, setCopied] = useState(false);
+  // BUILD-PRIVACY-004: a Telegram or MCP handoff opens here with its request in the fragment; read once, then removed from the address bar.
+  const [handoff] = useState(() => {
+    if (typeof location === 'undefined') return null;
+    const seed = readCloakHandoff(location.hash);
+    if (seed) history.replaceState(history.state, '', location.pathname + location.search);
+    return seed;
+  });
   const busy = cloak.status === 'unlocking' || cloak.status === 'refreshing', unlocked = cloak.status === 'ready' || cloak.status === 'refreshing';
   const privateTotal = cloak.scan ? privateTotalUsd(cloak.scan, prices) : null;
   // Combined only when both sides are fully priced; in-flight amounts are counted once, on the private side only.
@@ -146,7 +154,8 @@ function CloakPanel({ language, revision, prices, publicTotalUsd, unlock }:
     </div>
     {cloak.scan && <PrivateHoldings balance={cloak.scan} language={language} prices={prices}/>}
     {combined !== null && <p className={styles.monoLine}>{pt ? 'Público + privado' : 'Public + private'} · {cents(combined)}</p>}
-    {cloak.status === 'ready' && cloak.address && <OperationComposer language={language} wallet={cloak.address}/>}
+    {cloak.status === 'ready' && cloak.address && <OperationComposer language={language} wallet={cloak.address}
+      {...handoff && handoff.kind !== 'balance' ? { initial: { ...handoff, kind: handoff.kind } as ComposerSeed } : {}}/>}
     {cloak.records.length > 0 && <OperationHistory records={cloak.records} language={language}/>}
     {cloak.address && <div className={styles.panelBody}>
       {confirmForget === null && <button type="button" className={styles.link} onClick={() => setConfirmForget('closed')}>{pt ? 'Apagar registros Cloak deste dispositivo' : 'Delete Cloak records on this device'}</button>}

@@ -40,3 +40,35 @@ export function parseCloakIntent(text: string): CloakSeed | null {
   if (DEPOSIT.test(t)) return { kind: 'deposit', ...asset ? { asset } : {}, ...amount && !/^(max|all|tudo)$/.test(amount) ? { amount } : {} };
   return null;
 }
+
+const SEED_KINDS: readonly CloakSeed['kind'][] = ['deposit', 'transfer', 'withdraw', 'swap', 'balance'];
+const toBase64Url = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+/**
+ * BUILD-PRIVACY-004 C05/C06: the FloFi page that opens this request's Cloak card. The request rides in the URL fragment, which browsers
+ * never send to a server, so FloFi's logs hold no amount or counterparty. Telegram and MCP hosts get a link, never authority.
+ */
+export function cloakHandoffUrl(origin: string, seed: CloakSeed): string {
+  const { kind, asset, amount, recipient, output } = seed;
+  return `${origin}/app/dashboard#cloak=${toBase64Url(JSON.stringify({ kind, asset, amount, recipient, output }))}`;
+}
+/** The card a handoff fragment asks for, accepted only in its exact closed shape. */
+export function readCloakHandoff(fragment: string): CloakSeed | null {
+  const match = /^#cloak=([A-Za-z0-9_-]{1,600})$/.exec(fragment);
+  if (!match) return null;
+  try {
+    const json = new TextDecoder().decode(Uint8Array.from(atob(match[1]!.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)));
+    const value = JSON.parse(json) as Record<string, unknown>;
+    if (!value || typeof value !== 'object' || Object.keys(value).some(key => !['kind', 'asset', 'amount', 'recipient', 'output'].includes(key))) return null;
+    const { kind, asset, amount, recipient, output } = value;
+    if (!SEED_KINDS.includes(kind as CloakSeed['kind']) || (asset !== undefined && !['SOL', 'USDC', 'USDT'].includes(asset as string)) ||
+        (amount !== undefined && (typeof amount !== 'string' || !/^([0-9]{1,20}(\.[0-9]{1,9})?|max|all|tudo)$/.test(amount))) ||
+        (recipient !== undefined && (typeof recipient !== 'string' || !/^(cloak_)?[1-9A-HJ-NP-Za-km-z]{32,120}$/.test(recipient))) ||
+        (output !== undefined && !['USDC', 'USDT'].includes(output as string))) return null;
+    const seed: { -readonly [K in keyof CloakSeed]: CloakSeed[K] } = { kind: kind as CloakSeed['kind'] };
+    if (asset) seed.asset = asset as NonNullable<CloakSeed['asset']>;
+    if (amount) seed.amount = amount as string;
+    if (recipient) seed.recipient = recipient as string;
+    if (output) seed.output = output as NonNullable<CloakSeed['output']>;
+    return seed;
+  } catch { return null; }
+}

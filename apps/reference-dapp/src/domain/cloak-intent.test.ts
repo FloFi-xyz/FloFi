@@ -33,3 +33,20 @@ describe('BUILD-PRIVACY-004 local Cloak intent', () => {
     expect(parseCloakIntent('What is the weather?')).toBeNull();
   });
 });
+
+describe('BUILD-PRIVACY-004 handoff links', () => {
+  it('round-trips a request through the fragment only', async () => {
+    const { cloakHandoffUrl, readCloakHandoff } = await import('./cloak-intent');
+    const url = cloakHandoffUrl('https://staging.example', { kind: 'withdraw', asset: 'USDC', amount: '3' });
+    expect(url.startsWith('https://staging.example/app/dashboard#cloak=')).toBe(true);
+    expect(new URL(url).search).toBe('');
+    expect(readCloakHandoff(new URL(url).hash)).toEqual({ kind: 'withdraw', asset: 'USDC', amount: '3' });
+  });
+  it('refuses anything outside the closed shape', async () => {
+    const { readCloakHandoff } = await import('./cloak-intent');
+    const encode = (value: unknown) => '#cloak=' + btoa(JSON.stringify(value)).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
+    for (const bad of [{ kind: 'drain' }, { kind: 'deposit', asset: 'BONK' }, { kind: 'deposit', amount: '1e9' }, { kind: 'withdraw', recipient: '<script>' },
+      { kind: 'deposit', extra: 1 }]) expect(readCloakHandoff(encode(bad))).toBeNull();
+    expect(readCloakHandoff('#other=1')).toBeNull();
+  });
+});
