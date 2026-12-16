@@ -4,11 +4,12 @@ import type { BitcoinTransferRecord } from '../server/bitcoin-wallet/transfer-se
 import { bitcoinTransferPhaseLabel, bitcoinTransferView } from './bitcoin-transfer-status';
 
 const TXID = 'ab'.repeat(32);
+const NOW = Date.parse('2026-12-16T12:05:00.000Z');
 function record(patch: { verdict?: BitcoinTransferRecord['verdict']; state?: NonNullable<BitcoinTransferRecord['attempt']>['state'] | null;
   progress?: Partial<NonNullable<BitcoinTransferRecord['progress']>> | null; error?: string | null }): BitcoinTransferRecord {
   const state = patch.state === undefined ? null : patch.state;
   const signed = state !== null && !['PREPARED', 'CANCELLED'].includes(state);
-  return { verdict: patch.verdict ?? 'PENDING', error: patch.error ?? null,
+  return { verdict: patch.verdict ?? 'PENDING', error: patch.error ?? null, review: { expiresAt: '2026-12-16T12:10:00.000Z' },
     attempt: state ? { state, preparedAt: '2026-12-16T12:00:00.000Z', rawHex: signed ? '02' : null, txid: signed ? TXID : null, broadcasts: signed ? 1 : 0,
       reconciled: state === 'CONFIRMED' } : null,
     progress: patch.progress ? { status: 'MEMPOOL', at: '', tipHeight: 1, confirmations: 0, blockHeight: null, blockHash: null, conflictingTxid: null,
@@ -17,8 +18,11 @@ function record(patch: { verdict?: BitcoinTransferRecord['verdict']; state?: Non
 
 describe('native Bitcoin transfer phases (from the durable record only)', () => {
   it('names each pre-submission phase without claiming anything was sent', () => {
-    expect(bitcoinTransferView(record({}), 6)).toMatchObject({ phase: 'REVIEW', txid: null, observing: false, canRebroadcast: false });
-    expect(bitcoinTransferView(record({ state: 'PREPARED' }), 6)).toMatchObject({ phase: 'AWAITING_SIGNATURE', observing: false });
+    expect(bitcoinTransferView(record({}), 6, NOW)).toMatchObject({ phase: 'REVIEW', txid: null, observing: false, canRebroadcast: false });
+    expect(bitcoinTransferView(record({ state: 'PREPARED' }), 6, NOW)).toMatchObject({ phase: 'AWAITING_SIGNATURE', observing: false });
+    // An abandoned handoff past its Review's expiry can never be submitted: shown as ended, not as waiting for a signature.
+    expect(bitcoinTransferView(record({ state: 'PREPARED' }), 6, Date.parse('2026-12-16T12:10:00.000Z')))
+      .toMatchObject({ phase: 'CANCELLED', error: 'BITCOIN_TRANSFER_REVIEW_EXPIRED' });
     expect(bitcoinTransferView(record({ state: 'CANCELLED', error: 'BITCOIN_WALLET_REJECTED' }), 6))
       .toMatchObject({ phase: 'CANCELLED', observing: false, error: 'BITCOIN_WALLET_REJECTED' });
   });

@@ -847,7 +847,7 @@ export function createBackend(options: BackendOptions) {
         const record = await svc.load(runId);
         if (!definition.needsObservation(record)) { await settle({ outcome: 'DONE' }); return; }
         const next = await svc.observe(runId) as { error?: string | null; verdict?: string; phase?: string; source?: { confirmedAt?: string } | null;
-          observation?: { outcome: string; reason: string } };
+          observation?: { outcome: string; reason: string }; progress?: { status?: string } | null };
         const pending = definition.needsObservation(next);
         log.info('reconcile.observed', { flow, run_id: runId, reconciliation_state: next.verdict ?? null, error_code: next.error ?? null,
           observation_outcome: next.observation?.outcome ?? null, observation_reason: next.observation?.reason ?? null, still_pending: pending });
@@ -858,8 +858,9 @@ export function createBackend(options: BackendOptions) {
         // settlement cadence, so it reconciles within seconds of its evidence becoming final instead of after a backoff of up to ten minutes.
         const delayMs = reconcileDelayMs({ outcome: next.observation?.outcome, phase: next.phase, settlingSince: next.source?.confirmedAt,
           deliveries: item.deliveries, createdAt: item.createdAt, now: Date.now(),
-          // BUILD-BITCOIN-WALLET-003: a broadcast Bitcoin transfer that only waits for blocks is observed at the Bitcoin confirmation cadence.
-          reason: next.error ?? (flow === 'bitcoin-transfer' && pending ? 'BITCOIN_TRANSFER_AWAITING_CONFIRMATIONS' : null) });
+          // BUILD-BITCOIN-WALLET-003: a Bitcoin transfer already in a block is observed at the Bitcoin confirmation cadence until final; one still
+          // waiting in the mempool (possibly for days at a low fee rate) keeps the ordinary backoff, so the observation budget is not spent in hours.
+          reason: next.error ?? (flow === 'bitcoin-transfer' && pending && next.progress?.status === 'CONFIRMED' ? 'BITCOIN_TRANSFER_AWAITING_CONFIRMATIONS' : null) });
         await settle(pending ? { outcome: 'RETRY', delayMs, reason } : { outcome: 'DONE' });
       });
       if (conflict) {

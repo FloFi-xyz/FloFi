@@ -1562,7 +1562,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       say(scope, language, shown => explainPurchase(purchase, quote, shown), 'ai');
       return;
     }
-    if (!exactCommand && bitcoinSendTurn(scope, text, language)) return;
+    // An open Copilot draft keeps its own clarification (its answer may name Bitcoin); a new Bitcoin request is read once nothing is being drafted.
+    if (!exactCommand && !copilot.drafting() && bitcoinSendTurn(scope, text, language)) return;
     if (await buyBitcoinTurn(scope, text, language, now, exactCommand)) return;
     if (scope !== session.current) return;
     // UX-001: a one-word answer completes the pending exact Send with that destination; anything else starts a new request.

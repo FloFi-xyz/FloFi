@@ -32,7 +32,9 @@ const words = (folded: string, pattern: string) => new RegExp(`(?:^|[^\\p{L}\\p{
 const NATIVE = 'btc|bitcoin|bitcoins|satoshi|satoshis|sat|sats';
 const WRAPPED = 'wbtc|cbbtc|tbtc|renbtc|btcb|lbtc|solvbtc';
 const BUY = 'buy|purchase|comprar|compre|compra|compro|adquirir';
-const SEND = 'send|transfer|pay|withdraw|envie|enviar|envia|envio|mande|mandar|manda|transfira|transferir|transfere|pague|pagar|paga|saque|sacar';
+const SEND = 'send|transfer|pay|envie|enviar|envia|envio|mande|mandar|manda|transfira|transferir|transfere|pague|pagar|paga';
+/** Another asset or a DeFi protocol named in the message: a request for another flow (a WBTC withdrawal, a USDC purchase), never a native BTC send. */
+const OTHER_CONTEXT = 'usdc|usdt|dai|weth|usdg|pyusd|eurc|aave|kamino|jupiter|uniswap|orca|relay|lend|lending|borrow|supply|deposit|withdraw|saque|sacar|emprestimo|deposito|liquidity|liquidez|perp|perps|long|short';
 const OTHER_NETWORKS = 'ethereum|eth|base|arbitrum|solana|sol|robinhood|polygon|optimism|bsc|avalanche|tron|lightning|ln|liquid|stacks|rootstock';
 const SWAP = 'swap|trade|exchange|convert|sell|bridge|trocar|troque|troca|converter|converta|vender|venda|ponte';
 const STATUS = 'confirmations?|confirmacoes|confirmacao|status|progress|progresso|andamento|acompanhar|track';
@@ -90,7 +92,7 @@ export function bitcoinSendChatTurn(text: string, options: { readonly saved?: re
   BitcoinChatTurn | null {
   const folded = fold(text);
   const native = words(folded, NATIVE);
-  if (words(folded, WRAPPED) || words(folded, BUY) || OTHER_ASSET_AMOUNT.test(folded)) return null;
+  if (words(folded, WRAPPED) || words(folded, BUY) || words(folded, OTHER_CONTEXT) || OTHER_ASSET_AMOUNT.test(folded)) return null;
   const sending = words(folded, SEND);
   if (words(folded, STATUS) && (native || options.recentBitcoin) && (sending || /transfer|transac|envio|pagamento|payment|my|minha|meu/.test(folded)) &&
       !/\d/.test(folded.replace(ADDRESS_LIKE, ''))) return card('STATUS');

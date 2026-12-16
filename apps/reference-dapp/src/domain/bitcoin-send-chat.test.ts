@@ -48,13 +48,14 @@ describe('native Bitcoin transfer requests in the chat (deterministic, EN/PT)', 
     expect(bitcoinSendChatTurn('Send 0.001 BTC to tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx')).toMatchObject({ kind: 'REFUSED', code: 'BITCOIN_ADDRESS_NOT_MAINNET' });
     expect(bitcoinSendChatTurn('Send 0.001 BTC to bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyx')).toMatchObject({ kind: 'REFUSED', code: 'BITCOIN_ADDRESS_INVALID' });
     expect(bitcoinSendChatTurn(`Send 0.001 BTC to ${ADDRESS} and bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4`)).toMatchObject({ kind: 'REFUSED', code: 'BITCOIN_RECIPIENT_AMBIGUOUS' });
-    for (const text of ['Send 0.01 BTC to Base', 'Envie meu bitcoin para a Solana', 'Transfer my BTC and convert it to USDC', 'Send 1000 sats over lightning to Ethereum'])
+    for (const text of ['Send 0.01 BTC to Base', 'Envie meu bitcoin para a Solana', 'Transfer my BTC and convert it to ETH', 'Send 1000 sats over lightning to Ethereum'])
       expect(bitcoinSendChatTurn(text), text).toMatchObject({ kind: 'REFUSED', code: 'BITCOIN_ORIGIN_ROUTE_UNAVAILABLE' });
   });
 
   it('leaves buying BTC, wrapped bitcoin and other assets to their own flows', () => {
     for (const text of ['Buy Bitcoin with 50 USDC on Base', 'Compre Bitcoin com 100 USDC', 'Send 0.1 WBTC to 0x1111111111111111111111111111111111111111',
-      'Send cbBTC on Base', 'Swap my BTC for USDC', 'Send 50 USDC to Bitcoin address ' + ADDRESS, 'Send 0.1 ETH to Maria', 'What is the price of Bitcoin?', 'Bridge USDC to Bitcoin'])
+      'Send cbBTC on Base', 'Swap my BTC for USDC', 'Withdraw 0.01 BTC from Aave on Ethereum', 'withdraw my bitcoin from Kamino',
+      'send USDC from Base to my bitcoin address ' + ADDRESS, 'Supply BTC on Aave', 'Send 50 USDC to Bitcoin address ' + ADDRESS, 'Send 0.1 ETH to Maria', 'What is the price of Bitcoin?', 'Bridge USDC to Bitcoin'])
       expect(bitcoinSendChatTurn(text), text).toBeNull();
   });
 });

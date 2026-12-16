@@ -93,6 +93,17 @@ export function fixtureBlock(rawHex: string, height: number) {
 }
 
 /**
+ * Another transaction spending `input` (a double spend of a reviewed input), mined at `height`: its bytes, block header and Merkle proof, and the
+ * `outspend` answer naming it, for conflict-observation tests.
+ */
+export function fixtureConflict(input: BitcoinTransferPlan['inputs'][number], height: number) {
+  const raw = bitcoinTransferBytes([input], [{ scriptPubKey: input.scriptPubKey, valueSats: String(BigInt(input.valueSats) - 500n) }]).unsigned.toString('hex');
+  const block = fixtureBlock(raw, height);
+  return { txid: block.txid, blockHash: block.blockHash, routes: { ...block.routes,
+    [`/tx/${input.txid}/outspend/${input.vout}`]: { spent: true, txid: block.txid, status: { confirmed: true, block_height: height, block_hash: block.blockHash } } } };
+}
+
+/**
  * Two in-memory Esplora indexers. Routes are plain objects (mutable by a test); a missing route is HTTP 404. POST /tx is recorded and answered by
  * `broadcastReply` (default: the txid of the posted bytes).
  */

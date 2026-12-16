@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseBitcoinTransaction } from '@defi-workflow-engine/reference-compiler';
 import { createFileExecutionStorage } from '@defi-workflow-engine/reference-executor';
-import { fixtureBitcoinSigner, fixtureBlock, fixtureEsplora, fixtureFunding, FIXTURE_TIP_HEIGHT } from '../../test-utils/bitcoin-chain-fixture';
+import { fixtureBitcoinSigner, fixtureBlock, fixtureConflict, fixtureEsplora, fixtureFunding, FIXTURE_TIP_HEIGHT } from '../../test-utils/bitcoin-chain-fixture';
 import { createEsploraBroadcaster } from './network';
 import type { ClassifyBitcoinUtxos } from './spendable';
 import { bitcoinTransferNeedsObservation, BITCOIN_REVIEW_TTL_MS, createBitcoinTransferService, type BitcoinTransferRecord } from './transfer-service';
@@ -168,6 +168,22 @@ describe('native Bitcoin transfer coordinator', () => {
     expect(new Set(chain.posted)).toEqual(new Set([raw]));
   });
 
+  it('ends an ambiguous submission as not executed only when a verified conflicting spend is final, never on one indexer\'s word', async () => {
+    const { signer, service, chain } = setup(['40000']);
+    chain.replyToBroadcast(() => new Response('upstream timeout', { status: 503 }));
+    const run = await service.simulate(ACCOUNT, request(signer.owner, { kind: 'SATS', sats: '30000' }));
+    await service.review(run.id, ACCOUNT, run.review.commitment);
+    await service.begin(run.id, ACCOUNT, signer.owner);
+    await service.submit(run.id, ACCOUNT, signer.signPlan(run.review.plan).raw);
+    const input = run.review.plan.inputs[0]!, conflict = fixtureConflict(input, FIXTURE_TIP_HEIGHT - 6);
+    // Only the primary indexer claims a buried double spend: a pending conflict, never a verdict.
+    Object.assign(chain.primary, conflict.routes);
+    expect(await service.observe(run.id)).toMatchObject({ verdict: 'PENDING', attempt: { state: 'SUBMISSION_RESULT_UNKNOWN' }, error: 'BITCOIN_TRANSFER_CONFLICT_PENDING' });
+    chain.set(conflict.routes);
+    expect(await service.observe(run.id)).toMatchObject({ verdict: 'NOT_EXECUTED', attempt: { state: 'NOT_FOUND' }, error: 'BITCOIN_TRANSFER_CONFLICTED_NOT_EXECUTED' });
+    expect(bitcoinTransferNeedsObservation(await service.load(run.id))).toBe(false);
+  });
+
   it('refuses a signed artifact that differs from the review and broadcasts nothing', async () => {
     const { signer, service, chain } = setup();
     const run = await service.simulate(ACCOUNT, request(signer.owner, { kind: 'SATS', sats: '25000' }));
@@ -195,10 +211,9 @@ describe('native Bitcoin transfer coordinator', () => {
     expect(await service.observe(run.id)).toMatchObject({ verdict: 'PENDING', progress: { status: 'MEMPOOL', reorganized: true } });
 
     // Then dropped, and a different transaction spends the same input; final only at depth.
-    const input = run.review.plan.inputs[0]!, conflict = '77'.repeat(32);
+    const input = run.review.plan.inputs[0]!;
     delete chain.primary[`/tx/${txid}/status`]; delete chain.secondary[`/tx/${txid}/status`];
-    chain.set({ [`/tx/${input.txid}/outspend/${input.vout}`]: { spent: true, txid: conflict, status: { confirmed: true, block_height: FIXTURE_TIP_HEIGHT - 4,
-      block_hash: '99'.repeat(32) } }, [`/block-height/${FIXTURE_TIP_HEIGHT - 4}`]: '99'.repeat(32) });
+    chain.set(fixtureConflict(input, FIXTURE_TIP_HEIGHT - 4).routes);
     expect(await service.observe(run.id)).toMatchObject({ verdict: 'PENDING', error: 'BITCOIN_TRANSFER_CONFLICT_PENDING', progress: { status: 'CONFLICTED', confirmations: 5 } });
     chain.tip(FIXTURE_TIP_HEIGHT + 1, 'ef'.repeat(32));
     expect(await service.observe(run.id)).toMatchObject({ verdict: 'NOT_EXECUTED', attempt: { state: 'EXPIRED' }, error: 'BITCOIN_TRANSFER_CONFLICTED_NOT_EXECUTED' });

@@ -25,7 +25,7 @@ export type BitcoinTransferPhase =
   | 'COMPLETE'
   /** A conflicting spend of a reviewed input became final: this transfer can never land. */
   | 'NOT_EXECUTED'
-  /** Cancelled before anything was signed (declined in the wallet, Review expired, inputs changed). */
+  /** Ended without FloFi sending anything (declined in the wallet, Review expired, inputs changed, a signature that did not match the Review). */
   | 'CANCELLED';
 
 export type BitcoinTransferView = {
@@ -44,7 +44,7 @@ export type BitcoinTransferView = {
 
 export const BITCOIN_EXPLORER_TX = 'https://mempool.space/tx/';
 
-export function bitcoinTransferView(record: BitcoinTransferRecord, finalConfirmations: number): BitcoinTransferView {
+export function bitcoinTransferView(record: BitcoinTransferRecord, finalConfirmations: number, now = Date.now()): BitcoinTransferView {
   const attempt = record.attempt, progress = record.progress;
   const txid = attempt?.txid ?? null, confirmations = progress?.confirmations ?? 0;
   const base = { txid, confirmations, finalConfirmations, reorganized: Boolean(progress?.reorganized), error: record.error,
@@ -55,7 +55,9 @@ export function bitcoinTransferView(record: BitcoinTransferRecord, finalConfirma
   if (record.verdict === 'NOT_EXECUTED') return view('NOT_EXECUTED', false);
   if (!attempt) return view('REVIEW', false);
   switch (attempt.state) {
-    case 'PREPARED': return view('AWAITING_SIGNATURE', false);
+    // A handoff whose Review expired can no longer be submitted (the server refuses it): it is over, even before the server records the cancellation.
+    case 'PREPARED': return now >= Date.parse(record.review.expiresAt) ? { ...view('CANCELLED', false), error: record.error ?? 'BITCOIN_TRANSFER_REVIEW_EXPIRED' }
+      : view('AWAITING_SIGNATURE', false);
     case 'CANCELLED': case 'NOT_FOUND': case 'EXPIRED': return view(attempt.state === 'CANCELLED' ? 'CANCELLED' : 'NOT_EXECUTED', false);
     case 'SUBMITTING': return view('BROADCASTING', true, !base.conflictPending);
     case 'SUBMISSION_RESULT_UNKNOWN': return view('SUBMISSION_UNKNOWN', true, !base.conflictPending);
@@ -78,6 +80,6 @@ export function bitcoinTransferPhaseLabel(view: BitcoinTransferView): { readonly
     case 'CONFIRMING': return { text: '{0} of {1} Bitcoin confirmations', values: [view.confirmations, view.finalConfirmations] };
     case 'COMPLETE': return { text: 'Complete: {0} Bitcoin confirmations', values: [view.finalConfirmations] };
     case 'NOT_EXECUTED': return { text: 'Not sent: another transaction spent the same bitcoin. No BTC left your wallet in this transfer.', values: [] };
-    case 'CANCELLED': return { text: 'Cancelled before signing. Nothing was sent.', values: [] };
+    case 'CANCELLED': return { text: 'Cancelled: FloFi did not send this transaction.', values: [] };
   }
 }

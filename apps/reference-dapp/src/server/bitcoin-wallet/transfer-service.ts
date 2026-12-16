@@ -13,8 +13,9 @@
  * corroborated tip, protected outputs excluded, standardness, dust and fee arithmetic). It never claims more.
  *
  * Durable state lives only in the execution storage port (append-only run logs and fenced leases; PostgreSQL in the cloud, the file store
- * locally). An outpoint belongs to at most one run at a time through an exclusive claim log; a claim is released only when its holder
- * provably never produced a signed transaction (cancelled, or its Review expired before submission). A submitted transaction keeps its
+ * locally). An outpoint belongs to at most one run at a time through an exclusive claim log; a claim is released only when FloFi provably never
+ * accepted signed bytes for its holder (cancelled, declined, a signature that did not match the Review, or its Review expired before submission).
+ * Bytes FloFi refused are never broadcast by FloFi; should the owner publish them elsewhere, the next run's observation sees the conflicting spend. A submitted transaction keeps its
  * outpoints for good: once broadcast is attempted, only the chain can decide, and a lost broadcast response never frees an input.
  */
 import { createHash, randomBytes } from 'node:crypto';
@@ -92,7 +93,8 @@ export type BitcoinTransferProgress = {
   readonly reorganized: boolean;
 };
 export type BitcoinTransferEvidence = { readonly bundleHash: string; readonly bundle: {
-  readonly environment: BitcoinTransferProvenance; readonly outcome: 'RECONCILED'; readonly network: string; readonly txid: string;
+  /** The evidence class (the `evidence_objects` domain): never stronger than the run's provenance. */
+  readonly environment: 'MAINNET_EXECUTED' | 'MOCKED'; readonly outcome: 'RECONCILED'; readonly network: string; readonly txid: string;
   readonly recipient: string; readonly amountSats: string; readonly feeSats: string; readonly blockHeight: number; readonly blockHash: string;
   readonly confirmations: number; readonly contentHash: string; readonly observedAt: string } };
 export type BitcoinTransferRecord = {
@@ -217,26 +219,38 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
   };
   const locked = <T,>(key: string, action: () => Promise<T>) => leases.hold(key, action);
 
-  /** The account's transfer runs (newest last), an append-only index in the same storage. */
+  /**
+   * The account's transfer runs (newest last): append-only index segments in the same storage, each holding at most MAX_ACCOUNT_INDEX_ENTRIES ids
+   * (`<account>.btc-transfers`, then `.1`, `.2`…), so a long history never stops new transfers. Reads cover the last two segments (the list is bounded).
+   */
+  const segmentName = (account: string, n: number) => n === 0 ? indexName(account) : `${indexName(account)}.${n}`;
+  async function lastSegment(account: string): Promise<number> {
+    let n = 0;
+    while (await log.read(segmentName(account, n + 1))) n++;
+    return n;
+  }
+  const segmentIds = (bytes: Uint8Array | null) => bytes ? utf8(bytes).trimEnd().split('\n').filter(Boolean) : [];
   async function indexRuns(account: string): Promise<readonly string[]> {
-    const bytes = await log.read(indexName(account));
-    return bytes ? utf8(bytes).trimEnd().split('\n').filter(Boolean) : [];
+    const last = await lastSegment(account);
+    const segments = await Promise.all((last > 0 ? [last - 1, last] : [0]).map(n => log.read(segmentName(account, n))));
+    return segments.flatMap(segmentIds);
   }
   async function addToIndex(account: string, id: string): Promise<void> {
     const line = new TextEncoder().encode(id + '\n');
-    if (await log.create(indexName(account), line)) return;
     await locked(`index-${account}`, async () => {
-      const text = utf8(await log.read(indexName(account)));
-      const ids = text.trimEnd().split('\n');
+      const n = await lastSegment(account), name = segmentName(account, n), bytes = await log.read(name), ids = segmentIds(bytes);
       if (ids.includes(id)) return;
-      if (ids.length >= MAX_ACCOUNT_INDEX_ENTRIES) fail(`${X}_HISTORY_LIMIT`);
-      await log.extend(indexName(account), new TextEncoder().encode(text + id + '\n'), bytes => {
-        if (!utf8(bytes).split('\n').filter(Boolean).every(entry => BITCOIN_TRANSFER_ID.test(entry))) fail(`${X}_STORE_CORRUPT`);
+      if (!bytes || ids.length >= MAX_ACCOUNT_INDEX_ENTRIES) {
+        if (!await log.create(bytes ? segmentName(account, n + 1) : name, line)) fail(`${X}_BUSY`);
+        return;
+      }
+      await log.extend(name, new TextEncoder().encode(utf8(bytes) + id + '\n'), next => {
+        if (!utf8(next).split('\n').filter(Boolean).every(entry => BITCOIN_TRANSFER_ID.test(entry))) fail(`${X}_STORE_CORRUPT`);
       });
     });
   }
 
-  /** A holder no longer needs its outpoints when it provably never produced a signed transaction. Read-only. */
+  /** A holder no longer needs its outpoints when FloFi never accepted (and so never broadcast) signed bytes for it. Read-only. */
   const holderReleased = (holder: BitcoinTransferRecord, at: number) =>
     !holder.attempt?.rawHex && (!holder.attempt || holder.attempt.state === 'CANCELLED' || (holder.attempt.state === 'PREPARED' && at > Date.parse(holder.review.expiresAt)));
   async function currentHolder(utxo: BitcoinTransferUtxo): Promise<string | null> {
@@ -417,12 +431,13 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
         await save({ ...transition({ ...prepared, journal }, 'CANCELLED', {}, at), authorization: null, error: code });
         return fail(code);
       }
+      // Indexed before PREPARED: if indexing fails, the run has no attempt and its claims release themselves (`holderReleased`).
+      await addToIndex(account, id);
       const at = iso(now()), names = journalStep(id);
       const journal = appendJournalState(record.journal, { level: 'attempt', entityId: names.attempt, segmentId: names.segment, stepId: names.step,
         executionAttemptId: names.attempt, toState: 'PREPARED', recordedAt: at }).journal;
       const prepared = await save({ ...record, journal, error: null,
         attempt: { state: 'PREPARED', preparedAt: at, rawHex: null, txid: null, broadcasts: 0, reconciled: false } });
-      await addToIndex(account, id);
       return { record: prepared, psbtHex: Buffer.from(record.review.plan.psbt, 'base64').toString('hex'),
         toSignInputs: record.review.plan.inputs.map((_, index) => ({ index, address: record.review.owner })) };
     }); },
@@ -511,7 +526,7 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
     if (observation.status === 'CONFIRMED') {
       if (attempt.state !== 'PENDING') next = transition(next, 'PENDING', {}, at);
       if (observation.final) {
-        const bundle = { environment: record.provenance, outcome: 'RECONCILED' as const, network: BITCOIN_MAINNET, txid: attempt.txid!,
+        const bundle = { environment: record.provenance === 'PUBLIC_MAINNET' ? 'MAINNET_EXECUTED' as const : 'MOCKED' as const, outcome: 'RECONCILED' as const, network: BITCOIN_MAINNET, txid: attempt.txid!,
           recipient: record.review.recipient, amountSats: record.review.amountSats, feeSats: record.review.feeSats, blockHeight: observation.blockHeight,
           blockHash: observation.blockHash, confirmations: observation.confirmations, contentHash: observation.contentHash, observedAt: at };
         next = { ...transition(next, 'CONFIRMED', { reconciled: true }, at), verdict: 'RECONCILED',

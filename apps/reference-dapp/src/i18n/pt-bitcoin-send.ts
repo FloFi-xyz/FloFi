@@ -59,7 +59,7 @@ export const portugueseBitcoinSend: Readonly<Record<string, string>> = {
   'Complete: {0} Bitcoin confirmations': 'Concluída: {0} confirmações da rede Bitcoin',
   'Not sent: another transaction spent the same bitcoin. No BTC left your wallet in this transfer.':
     'Não enviada: outra transação gastou o mesmo bitcoin. Nenhum BTC saiu da sua carteira nesta transferência.',
-  'Cancelled before signing. Nothing was sent.': 'Cancelada antes da assinatura. Nada foi enviado.',
+  'Cancelled: FloFi did not send this transaction.': 'Cancelada: a FloFi não enviou esta transação.',
   // Closed refusals (components/dashboard/bitcoin-send.tsx).
   'UniSat has a different account selected. Select the reviewed address and estimate again.':
     'A UniSat está com outra conta selecionada. Selecione o endereço revisado e estime de novo.',

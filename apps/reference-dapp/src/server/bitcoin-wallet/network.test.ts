@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { fixtureBitcoinSigner, fixtureBlock, fixtureEsplora, fixtureFunding, FIXTURE_TIP_HEIGHT } from '../../test-utils/bitcoin-chain-fixture';
+import { fixtureBitcoinSigner, fixtureBlock, fixtureConflict, fixtureEsplora, fixtureFunding, FIXTURE_TIP_HEIGHT } from '../../test-utils/bitcoin-chain-fixture';
 import { bitcoinFeeRate, createEsploraBroadcaster, observeBitcoinTransfer } from './network';
 import { planBitcoinTransfer } from './transfer-plan';
 
@@ -64,14 +64,20 @@ describe('Bitcoin network operations of a native transfer', () => {
     await expect(observeBitcoinTransfer(chain.reader, plan.txid, plan.inputs)).rejects.toThrow('UNIVERSAL_RPC_BITCOIN_INVALID');
   });
 
-  it('reports a conflicting spend of an input, final only at depth in an agreed block', async () => {
+  it('reports a conflicting spend of an input, final only at depth in an agreed, verified block', async () => {
     const { chain, plan } = signedTransfer();
     const input = plan.inputs[0]!, other = '55'.repeat(32);
     chain.set({ [`/tx/${input.txid}/outspend/${input.vout}`]: { spent: true, txid: other, status: { confirmed: false } } });
     expect(await observeBitcoinTransfer(chain.reader, plan.txid, plan.inputs)).toMatchObject({ status: 'CONFLICTED', conflictingTxid: other, confirmations: 0, final: false });
-    chain.set({ [`/tx/${input.txid}/outspend/${input.vout}`]: { spent: true, txid: other, status: { confirmed: true, block_height: FIXTURE_TIP_HEIGHT - 5, block_hash: '66'.repeat(32) } },
-      [`/block-height/${FIXTURE_TIP_HEIGHT - 5}`]: '66'.repeat(32) });
-    expect(await observeBitcoinTransfer(chain.reader, plan.txid, plan.inputs)).toMatchObject({ status: 'CONFLICTED', confirmations: 6, final: true });
+    const conflict = fixtureConflict(input, FIXTURE_TIP_HEIGHT - 5);
+    chain.set(conflict.routes);
+    expect(await observeBitcoinTransfer(chain.reader, plan.txid, plan.inputs)).toMatchObject({ status: 'CONFLICTED', conflictingTxid: conflict.txid, confirmations: 6, final: true });
+    // One indexer alone (the other still sees the input unspent) never makes a conflict final.
+    chain.secondary[`/tx/${input.txid}/outspend/${input.vout}`] = { spent: false };
+    expect(await observeBitcoinTransfer(chain.reader, plan.txid, plan.inputs)).toMatchObject({ status: 'CONFLICTED', final: false, confirmations: 0 });
+    // A claimed spender whose bytes do not spend this input, or without a verified inclusion, is refused (observation retries).
+    chain.set({ [`/tx/${input.txid}/outspend/${input.vout}`]: { spent: true, txid: other, status: { confirmed: true, block_height: FIXTURE_TIP_HEIGHT - 5, block_hash: conflict.blockHash } } });
+    await expect(observeBitcoinTransfer(chain.reader, plan.txid, plan.inputs)).rejects.toThrow('UNIVERSAL_RPC_BITCOIN_INVALID');
     chain.set({ [`/tx/${input.txid}/outspend/${input.vout}`]: { spent: true, txid: plan.txid } });
     expect((await observeBitcoinTransfer(chain.reader, plan.txid, plan.inputs)).status).toBe('MEMPOOL');
   });

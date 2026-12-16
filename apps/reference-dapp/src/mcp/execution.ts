@@ -52,7 +52,9 @@ export const FLOWS_WITH_EXECUTION_SWITCH: readonly FlowName[] = Object.freeze(['
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Solana lending, each protocol with its own real-funds owner-execution approval.
   'kamino-lending', 'jupiter-lend',
   // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: Jupiter Perps exposes the same switch; no MCP strategy plans it (Perps is not exposed through MCP).
-  'jupiter-perps']);
+  'jupiter-perps',
+  // BUILD-BITCOIN-WALLET-003: native BTC transfers expose the same switch; no MCP strategy plans them (Bitcoin stays destination-only for MCP).
+  'bitcoin-transfer']);
 
 /**
  * Review findings that are not defects but the owner's own pre-execution steps in FloFi: every executable flow quotes, simulates

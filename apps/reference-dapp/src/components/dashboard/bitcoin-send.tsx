@@ -10,7 +10,7 @@
  */
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { bitcoinTransferBegin, bitcoinTransferList, bitcoinTransferObserve, bitcoinTransferRebroadcast, bitcoinTransferReview, bitcoinTransferSimulate,
-  bitcoinTransferSpendable, bitcoinTransferSubmit, bitcoinTransferWalletFailure } from '../../app/bitcoin-transfer-action';
+  bitcoinTransferSpendable, bitcoinTransferStatus, bitcoinTransferSubmit, bitcoinTransferWalletFailure } from '../../app/bitcoin-transfer-action';
 import { listSavedRecipients } from '../../app/recipient-action';
 import { formatBtc, formatSats, parseBitcoinAmount, type BitcoinTransferAmount } from '../../domain/bitcoin-amount';
 import { BITCOIN_EXPLORER_TX, bitcoinTransferPhaseLabel, bitcoinTransferView } from '../../domain/bitcoin-transfer-status';
@@ -116,7 +116,7 @@ export function BitcoinSend({ owner, currentPrivyToken, prefill, showForm = true
     if (!result?.ok) return;
     const mine = result.value.filter(item => item.review.owner === owner);
     setHistory(mine);
-    if (trackLatest) setRecord(current => current ?? mine.find(item => item.attempt !== null && item.verdict === 'PENDING') ?? null);
+    if (trackLatest) setRecord(current => current ?? mine.find(item => bitcoinTransferView(item, 6).observing) ?? null);
   }, [owner, trackLatest]);
   useEffect(() => {
     void loadSpendable();
@@ -162,7 +162,14 @@ export function BitcoinSend({ owner, currentPrivyToken, prefill, showForm = true
     if (Date.now() >= Date.parse(reviewed.review.expiresAt)) fail('BITCOIN_TRANSFER_REVIEW_EXPIRED');
     await signer(owner);
     setRecord(valueOf(await bitcoinTransferReview(reviewed.id, reviewed.review.commitment)));
-    const begun = valueOf(await bitcoinTransferBegin(await token.current(), reviewed.id, owner));
+    const started = await bitcoinTransferBegin(await token.current(), reviewed.id, owner);
+    if (!started.ok) {
+      // A refused Authorize may have cancelled the run on the server (inputs changed or reserved elsewhere): show the server's record, not the old Review.
+      const current = await bitcoinTransferStatus(reviewed.id).catch(() => null);
+      if (current?.ok) setRecord(current.value);
+      return fail(started.code);
+    }
+    const begun = started.value;
     setRecord(begun.record);
     let signed: string;
     try {
@@ -176,7 +183,15 @@ export function BitcoinSend({ owner, currentPrivyToken, prefill, showForm = true
       if (released.ok) setRecord(released.value);
       return fail(code);
     }
-    setRecord(valueOf(await bitcoinTransferSubmit(reviewed.id, signed)));
+    const submitted = await bitcoinTransferSubmit(reviewed.id, signed);
+    if (!submitted.ok) {
+      // The signed bytes may already be durable and broadcast (a lost response): show the server's record, which keeps being observed.
+      const current = await bitcoinTransferStatus(reviewed.id).catch(() => null);
+      if (current?.ok) setRecord(current.value);
+      void loadHistory();
+      return fail(submitted.code);
+    }
+    setRecord(submitted.value);
     void loadHistory();
     void loadSpendable();
   });

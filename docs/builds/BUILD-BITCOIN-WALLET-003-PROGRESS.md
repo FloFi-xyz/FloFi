@@ -58,3 +58,21 @@ broadcast; live UniSat extension signing and the classifier with a real key are 
 Canvas, MCP, Developer API and Telegram Bitcoin transfers; embedded (Privy) Bitcoin spending; USD valuation; owner-scoped privacy
 export/deletion of Bitcoin runs (projection `owner_account` is `NULL`); the chat card is not restored from conversation history; RBF/CPFP,
 Lightning and BTC-origin routes are out of scope.
+
+## Specialist review (read-only, on the committed head)
+
+Selected by `agent_guard.py impact` (must-review: chat, frontend-ux, infrastructure-ci, protocol-integrations, security, wallet-execution,
+workflow). One batch of three ran on the financial core; the other four were not run (their surfaces are covered by the focused suites and the
+normal gates; the owner may request them).
+
+- flofi-security: no high/medium finding. Fixed: the account index is written before PREPARED and is segmented (no permanent history cap);
+  developer-live no longer attaches a browser Solana session to a Bitcoin begin. Confirmed no other BFF caller passes `list` to the recovery set.
+- flofi-wallet-execution: fixed M1 — a conflicting spend becomes final only when every indexer names the same spender and its own bytes spend the
+  input with a verified inclusion (one indexer can no longer end a run as not executed); fixed M2 — a failed submit re-reads the server record
+  instead of showing a stale handoff; fixed L1/L2/L4 (status tracking of the in-flight run, expired handoffs shown as ended, honest cancellation
+  copy). L3 was the same index-ordering issue. Added a test for an ambiguous submission ending NOT_FOUND only on a verified final conflict.
+- flofi-workflow: fixed M1 — the evidence bundle now carries the `evidence_objects` class (`MAINNET_EXECUTED` / `MOCKED`), not the provenance;
+  fixed the cadence (240 s only once a block confirmation is seen, the ordinary backoff while in the mempool); the chat card is stripped from
+  saved history; the chat reader no longer takes withdraw/protocol/other-asset requests or interrupts an open Copilot draft. Noted, unchanged:
+  `pix-payment` (pre-existing) writes its provenance as an evidence environment; a transaction left in the mempool longer than the observation
+  budget (~3 days of backoff) needs the owner to reopen it.

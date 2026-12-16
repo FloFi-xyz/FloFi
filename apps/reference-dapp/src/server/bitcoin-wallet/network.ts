@@ -115,6 +115,54 @@ async function canonicalBlock(reader: BitcoinReader, height: number, blockHash: 
  * the txid, the block must be named by every indexer at its height, its header must carry mainnet proof of work (unless the loopback harness), and
  * the Merkle branch must reach that header. A malformed or disagreeing answer throws (observation then simply retries).
  */
+/** The outpoints a serialized transaction spends (its structure and txid are verified by `parseBitcoinTransaction` first). */
+function spentOutpoints(rawHex: string): readonly string[] {
+  const bytes = Buffer.from(rawHex, 'hex');
+  let at = 4;
+  if (bytes[at] === 0 && bytes[at + 1] === 1) at += 2;
+  const varint = (): number => {
+    const first = bytes[at++]!;
+    if (first < 0xfd) return first;
+    const size = first === 0xfd ? 2 : first === 0xfe ? 4 : 8, value = Number(bytes.readUIntLE(at, Math.min(size, 6)));
+    at += size;
+    return value;
+  };
+  const count = varint(), out: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const prev = Buffer.from(bytes.subarray(at, at + 32)).reverse().toString('hex'), vout = bytes.readUInt32LE(at + 32);
+    at += 36;
+    at += varint() + 4;
+    out.push(`${prev}:${vout}`);
+  }
+  return out;
+}
+
+/**
+ * The exact transaction `txid` in the block every indexer names at `height`: raw bytes hashing to the txid, the header hashing to the block hash with
+ * mainnet proof of work (unless the loopback harness) and a Merkle branch reaching its root. Throws on anything else (observation then retries).
+ */
+async function verifiedInclusion(reader: BitcoinReader, txid: string, height: unknown, hash: unknown) {
+  if (typeof height !== 'number' || !Number.isSafeInteger(height) || height < 1 || typeof hash !== 'string' || !BITCOIN_TXID.test(hash)) fail('UNIVERSAL_RPC_BITCOIN_INVALID');
+  const blockHeight = height as number, blockHash = hash as string;
+  // A block not named by every indexer is a reorganization in progress or a lying indexer: never progress, keep observing.
+  if (!await canonicalBlock(reader, blockHeight, blockHash)) fail('BITCOIN_TRANSFER_BLOCK_NOT_CANONICAL');
+  const primary = reader.indexers[0]!;
+  const [raw, headerHex, proofText] = await Promise.all([primary.get(`/tx/${txid}/hex`), primary.get(`/block/${blockHash}/header`), primary.get(`/tx/${txid}/merkle-proof`)]);
+  if (raw === null || headerHex === null) fail('UNIVERSAL_RPC_BITCOIN_INVALID');
+  const rawHex = raw!.trim().toLowerCase();
+  if (parseBitcoinTransaction(rawHex).txid !== txid) fail('UNIVERSAL_RPC_BITCOIN_INVALID');
+  const header = parseBitcoinHeader(headerHex!.trim()), proof = record(json(proofText, 'UNIVERSAL_RPC_BITCOIN_INVALID'), 'UNIVERSAL_RPC_BITCOIN_INVALID');
+  if (header.hash !== blockHash || (reader.proofOfWork === 'MAINNET' && !bitcoinHeaderProofOfWork(header)) || proof.block_height !== blockHeight ||
+      typeof proof.pos !== 'number' || !Array.isArray(proof.merkle) || !verifyBitcoinMerkleBranch(txid, proof.merkle as string[], proof.pos, header.merkleRoot))
+    fail('UNIVERSAL_RPC_BITCOIN_INVALID');
+  return { blockHeight, blockHash, header, rawHex };
+}
+
+/**
+ * Observes the exact transaction `txid` (whose reviewed inputs are `inputs`). Indexers only ever supply data FloFi checks: the raw bytes must hash to
+ * the txid, the block must be named by every indexer at its height, its header must carry mainnet proof of work (unless the loopback harness), and
+ * the Merkle branch must reach that header. A malformed or disagreeing answer throws (observation then simply retries).
+ */
 export async function observeBitcoinTransfer(reader: BitcoinReader, txid: string, inputs: readonly Input[]): Promise<BitcoinTransferObservation> {
   if (!BITCOIN_TXID.test(txid) || !inputs.length) fail('BITCOIN_TRANSFER_OBSERVATION_INVALID');
   const tipHeight = await bitcoinTip(reader);
@@ -124,22 +172,10 @@ export async function observeBitcoinTransfer(reader: BitcoinReader, txid: string
   }));
   const confirmed = statuses.find(status => status?.confirmed === true);
   if (confirmed) {
-    const height = confirmed.block_height, hash = confirmed.block_hash;
-    if (typeof height !== 'number' || !Number.isSafeInteger(height) || height < 1 || typeof hash !== 'string' || !BITCOIN_TXID.test(hash)) fail('UNIVERSAL_RPC_BITCOIN_INVALID');
-    const blockHeight = height as number, blockHash = hash as string;
-    // A block not named by every indexer is a reorganization in progress or a lying indexer: never progress, keep observing.
-    if (!await canonicalBlock(reader, blockHeight, blockHash)) fail('BITCOIN_TRANSFER_BLOCK_NOT_CANONICAL');
-    const primary = reader.indexers[0]!;
-    const [raw, headerHex, proofText] = await Promise.all([primary.get(`/tx/${txid}/hex`), primary.get(`/block/${blockHash}/header`), primary.get(`/tx/${txid}/merkle-proof`)]);
-    if (raw === null || headerHex === null) fail('UNIVERSAL_RPC_BITCOIN_INVALID');
-    if (parseBitcoinTransaction(raw!.trim().toLowerCase()).txid !== txid) fail('UNIVERSAL_RPC_BITCOIN_INVALID');
-    const header = parseBitcoinHeader(headerHex!.trim()), proof = record(json(proofText, 'UNIVERSAL_RPC_BITCOIN_INVALID'), 'UNIVERSAL_RPC_BITCOIN_INVALID');
-    if (header.hash !== blockHash || (reader.proofOfWork === 'MAINNET' && !bitcoinHeaderProofOfWork(header)) || proof.block_height !== blockHeight ||
-        typeof proof.pos !== 'number' || !Array.isArray(proof.merkle) || !verifyBitcoinMerkleBranch(txid, proof.merkle as string[], proof.pos, header.merkleRoot))
-      fail('UNIVERSAL_RPC_BITCOIN_INVALID');
+    const { blockHeight, blockHash, header, rawHex } = await verifiedInclusion(reader, txid, confirmed.block_height, confirmed.block_hash);
     const confirmations = tipHeight - blockHeight + 1;
     if (confirmations < 1) fail('BITCOIN_TRANSFER_BLOCK_NOT_CANONICAL');
-    const contentHash = '0x' + createHash('sha256').update(JSON.stringify({ txid, raw: raw!.trim().toLowerCase(), header: header.hash, merkleRoot: header.merkleRoot,
+    const contentHash = '0x' + createHash('sha256').update(JSON.stringify({ txid, raw: rawHex, header: header.hash, merkleRoot: header.merkleRoot,
       at: blockHeight })).digest('hex');
     return { status: 'CONFIRMED', tipHeight, blockHeight, blockHash, blockTime: header.time, confirmations, final: confirmations >= reader.finalConfirmations, contentHash };
   }
@@ -148,18 +184,20 @@ export async function observeBitcoinTransfer(reader: BitcoinReader, txid: string
   for (const input of inputs) {
     const spends = await Promise.all(reader.indexers.map(async indexer =>
       record(json(await indexer.get(`/tx/${input.txid}/outspend/${input.vout}`), 'UNIVERSAL_RPC_BITCOIN_INVALID'), 'UNIVERSAL_RPC_BITCOIN_INVALID')));
-    for (const spend of spends) {
-      if (spend.spent !== true) continue;
-      if (typeof spend.txid !== 'string' || !BITCOIN_TXID.test(spend.txid)) fail('UNIVERSAL_RPC_BITCOIN_INVALID');
-      if (spend.txid === txid) return { status: 'MEMPOOL', tipHeight };
-      const status = spend.status && typeof spend.status === 'object' ? spend.status as Record<string, unknown> : {};
-      const spendHeight = status.confirmed === true && typeof status.block_height === 'number' && Number.isSafeInteger(status.block_height) ? status.block_height : null;
-      const spendHash = typeof status.block_hash === 'string' && BITCOIN_TXID.test(status.block_hash) ? status.block_hash : null;
-      // A conflicting spend counts toward finality only in a block every indexer agrees on.
-      const placed = spendHeight !== null && spendHash !== null && await canonicalBlock(reader, spendHeight, spendHash);
-      const confirmations = placed ? tipHeight - spendHeight! + 1 : 0;
-      return { status: 'CONFLICTED', tipHeight, conflictingTxid: spend.txid as string, confirmations, final: confirmations >= reader.finalConfirmations };
-    }
+    const spent = spends.filter(spend => spend.spent === true);
+    if (!spent.length) continue;
+    for (const spend of spent) if (typeof spend.txid !== 'string' || !BITCOIN_TXID.test(spend.txid)) fail('UNIVERSAL_RPC_BITCOIN_INVALID');
+    if (spent.some(spend => spend.txid === txid)) return { status: 'MEMPOOL', tipHeight };
+    const conflictingTxid = spent[0]!.txid as string;
+    // A conflict becomes final only when EVERY indexer names the same spender, its own bytes spend this outpoint, and it is included (verified header
+    // and Merkle branch) in a block every indexer agrees on, buried at the deployment's depth. Anything less is a pending conflict: keep observing.
+    const agreed = spent.length === spends.length && spent.every(spend => spend.txid === conflictingTxid);
+    const status = spent[0]!.status && typeof spent[0]!.status === 'object' ? spent[0]!.status as Record<string, unknown> : {};
+    if (!agreed || status.confirmed !== true) return { status: 'CONFLICTED', tipHeight, conflictingTxid, confirmations: 0, final: false };
+    const inclusion = await verifiedInclusion(reader, conflictingTxid, status.block_height, status.block_hash);
+    if (!spentOutpoints(inclusion.rawHex).includes(`${input.txid}:${input.vout}`)) fail('UNIVERSAL_RPC_BITCOIN_INVALID');
+    const confirmations = Math.max(0, tipHeight - inclusion.blockHeight + 1);
+    return { status: 'CONFLICTED', tipHeight, conflictingTxid, confirmations, final: confirmations >= reader.finalConfirmations };
   }
   return { status: 'NOT_FOUND', tipHeight };
 }
