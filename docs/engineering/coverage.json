@@ -3217,6 +3217,14 @@
       "path": "apps/reference-dapp/src/privacy/operations.test.ts",
       "stage": "unit"
     },
+    "app.privacy.journal-sync": {
+      "path": "apps/reference-dapp/src/privacy/journal-sync.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.cloak-wallet-messages": {
+      "path": "apps/reference-dapp/src/domain/cloak-wallet-messages.test.ts",
+      "stage": "unit"
+    },
     "app.domain.cloak-intent": {
       "path": "apps/reference-dapp/src/domain/cloak-intent.test.ts",
       "stage": "unit"
@@ -3557,10 +3565,17 @@
       ],
       "sharedFinancialCore": false,
       "sources": [
+        "apps/reference-dapp/src/accounts/privacy-journal-store.ts",
+        "apps/reference-dapp/src/app/cloak-journal-action.ts",
+        "apps/reference-dapp/src/domain/cloak-wallet-messages.ts",
+        "apps/reference-dapp/src/privacy/journal-sync.ts",
         "apps/reference-dapp/src/app/cloak-quote-action.ts",
         "apps/reference-dapp/src/appv2/private-balance.tsx",
+        "apps/reference-dapp/src/appv2/private-schedules.tsx",
         "apps/reference-dapp/src/components/cloak-chat-card.tsx",
         "apps/reference-dapp/src/domain/cloak-intent.ts",
+        "apps/reference-dapp/src/domain/cloak-workflow.ts",
+        "apps/reference-dapp/src/components/cloak-workflow.tsx",
         "apps/reference-dapp/src/privacy/account.ts",
         "apps/reference-dapp/src/privacy/build-gate.ts",
         "apps/reference-dapp/src/privacy/holder.ts",
@@ -3572,6 +3587,8 @@
         "apps/reference-dapp/src/privacy/vault.ts"
       ],
       "suites": [
+        "app.privacy.journal-sync",
+        "app.domain.cloak-wallet-messages",
         "app.domain.cloak-intent",
         "app.privacy.foundation",
         "app.privacy.operations",
@@ -3579,8 +3596,8 @@
       ],
       "gaps": [
         "Unit suites use isolated doubles: no wallet prompt, proof, relay submission or Mainnet settlement is exercised; owner financial acceptance is separate.",
-        "Journal duplicate prevention and reservations hold per browser profile; spends are protected across devices only by on-chain nullifiers.",
-        "Canvas nodes, server-side workflow history and private automations are not implemented."
+        "Account journal requires migration 0045 and identical wallet, origin and account key continuity.",
+        "Mixed workflows, live wallet acceptance and interrupted batch recovery require additional validation."
       ]
     },
     {
@@ -4915,6 +4932,7 @@
         "apps/reference-dapp/src/automations/decimal.ts",
         "apps/reference-dapp/src/automations/definition.ts",
         "apps/reference-dapp/src/automations/dispatch.ts",
+        "apps/reference-dapp/src/automations/private-schedules.ts",
         "apps/reference-dapp/src/automations/evaluator.ts",
         "apps/reference-dapp/src/automations/explain.ts",
         "apps/reference-dapp/src/automations/http.ts",
@@ -5323,7 +5341,8 @@
         "packages/cloud-runtime/optional-migrations/0042_conversation_history.sql",
         "docs/deploy/RELEASE-TRANSFER-MESSAGES-0043.reversal.sql",
         "packages/cloud-runtime/optional-migrations/0043_transfer_messages.sql",
-        "packages/cloud-runtime/optional-migrations/0044_account_notification_links.sql"
+        "packages/cloud-runtime/optional-migrations/0044_account_notification_links.sql",
+        "packages/cloud-runtime/optional-migrations/0045_privacy_journal.sql"
       ],
       "suites": [
         "app.learning.automatic",

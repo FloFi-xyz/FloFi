@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { parseCloakIntent } from './cloak-intent';
+import { parseCloakIntent, privateAgentQuestion, privateFollowUp } from './cloak-intent';
 import { requestsPrivacy } from './copilot-conversation';
 
 describe('BUILD-PRIVACY-004 local Cloak intent', () => {
@@ -35,12 +35,13 @@ describe('BUILD-PRIVACY-004 local Cloak intent', () => {
 });
 
 describe('BUILD-PRIVACY-004 handoff links', () => {
-  it('round-trips a request through the fragment only', async () => {
+  it('carries only the operation kind in a fragment', async () => {
     const { cloakHandoffUrl, readCloakHandoff } = await import('./cloak-intent');
     const url = cloakHandoffUrl('https://staging.example', { kind: 'withdraw', asset: 'USDC', amount: '3' });
     expect(url.startsWith('https://staging.example/app/dashboard#cloak=')).toBe(true);
     expect(new URL(url).search).toBe('');
-    expect(readCloakHandoff(new URL(url).hash)).toEqual({ kind: 'withdraw', asset: 'USDC', amount: '3' });
+    expect(readCloakHandoff(new URL(url).hash)).toEqual({ kind: 'withdraw' });
+    expect(url).toBe(cloakHandoffUrl('https://staging.example', { kind: 'withdraw' }));
   });
   it('refuses anything outside the closed shape', async () => {
     const { readCloakHandoff } = await import('./cloak-intent');
@@ -56,4 +57,51 @@ describe('BUILD-PRIVACY-005 chat batch', () => {
     const a = 'cloak_' + '4'.repeat(60), b = 'cloak_' + '5'.repeat(60);
     expect(parseCloakIntent(`Send 20 USDC to ${a} and 30 USDC to ${b} privately`)).toEqual({ kind: 'batch', asset: 'USDC', lines: `${a} 20\n${b} 30` });
   });
+});
+
+it('keeps composition, corrections and schedule requests in the local privacy boundary', () => {
+  expect(parseCloakIntent('Deposit some SOL into my private balance and swap part of it to USDC')).toEqual({
+    kind: 'deposit', asset: 'SOL', next: { kind: 'swap', output: 'USDC' } });
+  expect(parseCloakIntent('Pay my three suppliers privately')).toEqual({ kind: 'batch' });
+  expect(parseCloakIntent('Quero pagar minha equipe de forma privada')).toEqual({ kind: 'batch' });
+  expect(parseCloakIntent('Withdraw half of my private balance')).toEqual({ kind: 'withdraw', amount: 'half' });
+  expect(privateFollowUp("Change the second recipient's amount to 50 USDC", { kind: 'batch', asset: 'USDC', lines: 'a 1\nb 2' })?.lines).toBe('a 1\nb 50');
+  const prior = privateFollowUp('Altere o valor para 100 USDC.', { kind: 'transfer' });
+  expect(prior).toEqual({ kind: 'transfer', amount: '100', asset: 'USDC' });
+  expect(privateFollowUp('Schedule this private payment every month.', prior!)?.scheduled).toBe(true);
+  expect(privateFollowUp('Faça o mesmo pagamento privado da última vez.', prior!)).toEqual(prior);
+  expect(parseCloakIntent('Swap private USDC to SOL using Cloak')).toBeNull();
+});
+
+it('serializes dependencies without confidential operation fields', async () => {
+  const { privateSteps, privateWorkflow } = await import('./cloak-workflow');
+  const steps = privateSteps({ kind: 'deposit', amount: '913.005', next: { kind: 'transfer', recipient: 'cloak_secret', amount: '87.001' } });
+  const ir = privateWorkflow('flow', 1, steps);
+  expect(ir.nodes[1]!.dependencies).toEqual([ir.nodes[0]!.nodeId]);
+  expect(JSON.stringify(ir)).not.toMatch(/913|87[.]001|cloak_secret/);
+  expect(ir.nodes.every(node => node.requiredAuthorizationClass === 'MODE_A' && node.failurePolicy === 'ABORT')).toBe(true);
+});
+
+it('refuses ambiguous party or network changes', () => {
+  const prior = { kind: 'withdraw' as const, recipient: 'previous' };
+  expect(privateFollowUp('Change the recipient to B and amount to 100 USDC', prior)).toBeNull();
+  expect(privateFollowUp('Change to 23 USDC on Ethereum', prior)).toBeNull();
+});
+
+it('only sends an abstract clarification vocabulary to the agent', () => {
+  const question = privateAgentQuestion({ kind: 'transfer', recipient: 'cloak_private', amount: '812.1042', lines: 'hidden' }, 'PT');
+  expect(question?.missing).toEqual(['ASSET']);
+  expect(JSON.stringify(question)).not.toMatch(/cloak_private|812|hidden/);
+});
+
+it('requires reconciliation for the same public Solana prefix and revision', async () => {
+  const { publicPrefix, prefixSettled } = await import('./cloak-workflow');
+  const { SOLANA_MAINNET_CHAIN } = await import('@defi-workflow-engine/action-registry');
+  const prefix = publicPrefix({ workflowId: 'original', revision: 1, nodes: [{ nodeId: 'swap', chainId: SOLANA_MAINNET_CHAIN }] })!;
+  const record = { key: 'run', workflowId: 'original', revision: 1, settled: true, started: true, runKeys: [],
+    nodes: { swap: { phase: 'RECONCILED', visual: 'done', text: { key: 'Done', args: [] } } } } as const;
+  expect(prefixSettled(prefix,prefix,record)).toBe(true);
+  expect(prefixSettled(prefix,prefix,{ ...record, revision: 2 })).toBe(false);
+  expect(prefixSettled(prefix,prefix,{ ...record, settled: false })).toBe(false);
+  expect(prefixSettled(prefix,prefix,null)).toBe(false);
 });

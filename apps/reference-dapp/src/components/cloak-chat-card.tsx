@@ -2,26 +2,50 @@
 'use client';
 // BUILD-PRIVACY-004 C01/C02: a Cloak operation inside the chat, end to end without Canvas. It is the Portfolio's own composer, Review
 // and holdings, on the same unlocked account. copilot-panel.tsx loads this module only where FLOFI_CLOAK_REVISION is compiled in.
+import { PrivateSteps } from './cloak-workflow';
 import { useJupiter } from '../state/jupiter-store';
 import { useCloak } from '../privacy/holder';
-import type { CloakSeed } from '../domain/cloak-intent';
+import { useState } from 'react';
+import { copilotAgent } from '../app/copilot-action';
+import { privateAgentQuestion, type CloakSeed } from '../domain/cloak-intent';
 import { BatchComposer, OperationComposer, PrivateHoldings, UnlockButton, disclosure, useCloakEligibility } from '../appv2/private-balance';
 
 export function CloakChatCard({ seed, language }: { seed: CloakSeed; language: 'EN' | 'PT' }) {
   const pt = language === 'PT', { session } = useJupiter(), address = session?.account.address ?? null;
+  const prompt = privateAgentQuestion(seed, language);
+  const [question,setQuestion] = useState('');
+  async function clarify() {
+    if (!prompt) return;
+    const questions: Record<string,string> = {
+      AMOUNT: pt ? 'Qual é o valor?' : 'What amount?',
+      ASSET: pt ? 'Qual ativo, SOL, USDC ou USDT?' : 'Which asset, SOL, USDC or USDT?',
+      PAYEES: pt ? 'Insira os destinatários e valores no cartão.' : 'Enter recipients and amounts in the card.',
+      RECIPIENT: pt ? 'Qual é o endereço Cloak do destinatário?' : 'What is the recipient’s Cloak address?',
+      SCHEDULE: pt ? 'Escolha a frequência e a hora no cartão.' : 'Choose the frequency and time in the card.',
+      NEXT_STEP: pt ? 'Qual valor será usado na etapa seguinte?' : 'How much should the next step use?',
+    };
+    const result = await copilotAgent(prompt.request).catch(() => null);
+    const code = result?.ok && !result.intent && !result.lifecycle ? result.text.trim() : '';
+    setQuestion(questions[prompt.missing.includes(code) ? code : prompt.missing[0]!]!);
+  }
   const eligible = useCloakEligibility(address), cloak = useCloak();
   if (!eligible) return <p className="copilot-notes">{pt
-    ? 'Conecte uma carteira Solana compatível (que assine mensagens e transações) e entre no FloFi para usar o Cloak. A FloFi Wallet ainda não é compatível.'
-    : 'Connect a compatible Solana wallet (one that signs messages and transactions) and sign in to FloFi to use Cloak. FloFi Wallet is not compatible yet.'}</p>;
+    ? 'Conecte uma carteira Solana compatível (que assine mensagens e transações) e entre no FloFi para usar o Cloak.'
+    : 'Connect a compatible Solana wallet (one that signs messages and transactions) and sign in to FloFi to use Cloak.'}</p>;
   const unlocked = cloak.status === 'ready' || cloak.status === 'refreshing';
   return <div className="conversation-review" aria-label={pt ? 'Operação privada' : 'Private operation'}>
+    {prompt && <details><summary>{pt ? 'Ajuda do assistente' : 'Assistant help'}</summary>
+      <p>{pt ? 'Compartilhar só o tipo de operação e os nomes dos campos em falta com o modelo?' : 'Share only the operation type and missing field names with the model?'}</p>
+      <button type="button" className="ux-link" onClick={() => void clarify()}>{pt ? 'Permitir uma vez' : 'Allow once'}</button>
+      <span role="status">{question}</span></details>}
     {seed.kind !== 'balance' && seed.kind !== 'batch' && <p className="copilot-notes">{disclosure(seed.kind, pt)}</p>}
     {!unlocked ? <><p className="copilot-notes">{pt ? 'Desbloqueie a conta privada: a carteira assina a mesma mensagem duas vezes. Nenhum fundo é movimentado.'
       : 'Unlock the private account: the wallet signs the same message twice. No funds move.'}</p><UnlockButton language={language} unlock={eligible.unlock}/></>
       : seed.kind === 'balance' ? cloak.scan && <PrivateHoldings balance={cloak.scan} language={language}/>
-      : seed.kind === 'batch' ? <BatchComposer language={language} initialLines={seed.lines ?? ''}/>
+      : seed.next && cloak.address ? <PrivateSteps seed={seed} wallet={cloak.address} language={language}/>
+      : seed.kind === 'batch' ? <BatchComposer language={language} expanded initialAsset={seed.asset ?? 'USDC'} initialLines={seed.lines ?? ''}/>
       : cloak.address && <OperationComposer language={language} wallet={cloak.address}
-        initial={{ kind: seed.kind, ...seed.asset ? { asset: seed.asset } : {}, ...seed.amount ? { amount: seed.amount } : {},
+        initial={{ kind: seed.kind, scheduled: !!seed.scheduled, ...seed.asset ? { asset: seed.asset } : {}, ...seed.amount ? { amount: seed.amount } : {},
           ...seed.recipient ? { recipient: seed.recipient } : seed.kind === 'withdraw' ? { recipient: cloak.address } : {}, ...seed.output ? { output: seed.output } : {} }}/>}
   </div>;
 }

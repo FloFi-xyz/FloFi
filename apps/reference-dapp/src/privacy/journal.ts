@@ -10,6 +10,8 @@
  * signature, and record names are HMACs, so the store reveals neither amounts nor counterparties.
  */
 export type JournalStore = {
+  reserve?(entries: [string,string][]): Promise<void>;
+  replace?(key: string, previous: string, value: string): Promise<boolean>;
   get(key: string): Promise<string | null>;
   /** Fails when the key exists: an exclusive claim across tabs. */
   add(key: string, value: string): Promise<void>;
@@ -35,6 +37,8 @@ const NEXT: Readonly<Record<OperationState, readonly OperationState[]>> = {
   FINALIZED: [], FAILED: [], CANCELLED: [], REFUNDED: [],
 };
 
+export type BatchRecovery = { batchId: string; expiresAt: number; asset: 'SOL' | 'USDC' | 'USDT';
+  items: { id: string; recipient: string; amount: string }[] };
 export type OperationRecord = {
   readonly id: string;
   readonly kind: OperationKind;
@@ -77,12 +81,16 @@ function valid(record: OperationRecord): boolean {
 
 export function bindJournal(store: JournalStore, crypto: JournalCrypto, now: () => number = Date.now) {
   const prefix = async () => (await crypto.name('journal')) + ':';
+  const draftPrefix = async () => (await crypto.name('workflows')) + ':op:';
+  const batchKey = async (id: string, index: number) => (await crypto.name('workflows')) + ':input:' + await crypto.name('batch',id,String(index));
+  const stepKey = async (id: string, index: number) => (await crypto.name('workflows')) + ':claim:' + await crypto.name('step',id,String(index));
   const recordKey = async (id: string) => (await prefix()) + 'op:' + await crypto.name('op', id);
   const claimKey = async (digest: string) => (await prefix()) + 'claim:' + await crypto.name('claim', digest);
+  const depositKey = (record: OperationRecord) => claimKey('deposit:' + record.asset + ':' + record.amount);
   const reservationKey = async (commitment: string) => (await prefix()) + 'input:' + await crypto.name('input', commitment);
 
-  async function read(key: string): Promise<OperationRecord | null> {
-    const sealed = await store.get(key);
+  async function read(key: string, previous?: string): Promise<OperationRecord | null> {
+    const sealed = previous ?? await store.get(key);
     if (sealed === null) return null;
     const record = JSON.parse(await crypto.open(key, sealed)) as OperationRecord;
     if (!valid(record) || await recordKey(record.id) !== key) return fail();
@@ -95,7 +103,7 @@ export function bindJournal(store: JournalStore, crypto: JournalCrypto, now: () 
   }
   async function list(): Promise<OperationRecord[]> {
     const keys = (await store.keys((await prefix()) + 'op:'));
-    const records = await Promise.all(keys.map(read));
+    const records = await Promise.all(keys.map(key => read(key)));
     return records.filter((record): record is OperationRecord => record !== null).sort((a, b) => b.createdAt - a.createdAt);
   }
   async function reservedBy(commitment: string): Promise<string | null> {
@@ -105,6 +113,53 @@ export function bindJournal(store: JournalStore, crypto: JournalCrypto, now: () 
 
   return Object.freeze({
     list,
+    async saveBatch(batch: BatchRecovery) {
+      // Write the first chunk last. Incomplete writes cannot offer a truncated batch for recovery.
+      const count = Math.ceil(batch.items.length / 20);
+      for (let i = count - 1; i >= 0; i--) {
+        const key = await batchKey(batch.batchId,i);
+        await store.add(key, await crypto.seal(key, JSON.stringify({ ...batch, count, items: batch.items.slice(i*20,i*20+20) })));
+      }
+    },
+    async remainingBatch(batchId: string) {
+      const items: BatchRecovery['items'] = [];
+      let count = 1;
+      for (let i = 0; i < count; i++) {
+        const key = await batchKey(batchId,i), sealed = await store.get(key);
+        if (!sealed) return null;
+        const batch = JSON.parse(await crypto.open(key,sealed)) as BatchRecovery & { count: number };
+        if (batch.batchId !== batchId || batch.count > 3 || batch.expiresAt >= now()) return null;
+        count = batch.count;
+        for (const item of batch.items) {
+          const record = await read(await recordKey(item.id));
+          if (record && !TERMINAL.includes(record.state)) return null;
+          if (!record || record.state === 'FAILED' || record.state === 'CANCELLED') items.push(item);
+        }
+      }
+      return items;
+    },
+    async claimStep(id: string, index: number, operations: readonly string[]) {
+      const key = await stepKey(id,index);
+      if (!operations.length || !operations.every(op => ID.test(op))) return fail();
+      try { await store.add(key, await crypto.seal(key, JSON.stringify(operations))); }
+      catch { return fail('CLOAK_OPERATION_DUPLICATE'); }
+    },
+    async stepStatus(id: string, index: number) {
+      const key = await stepKey(id,index), sealed = await store.get(key);
+      if (!sealed) return 'ready';
+      const ids: string[] = JSON.parse(await crypto.open(key,sealed));
+      const records = await Promise.all(ids.map(async op => read(await recordKey(op))));
+      // Only a prefix with a matching settlement record may unlock its successor. An absent, partial or interrupted run stays blocked.
+      return records.length && records.every(record => record?.state === 'FINALIZED' && !!(record.signature || record.expectedCommitment)) ? 'settled' : 'held';
+    },
+    async saveDraft(id: string, value: string) {
+      const key = await draftPrefix() + await crypto.name('draft',id);
+      await store.put(key, await crypto.seal(key,value));
+    },
+    async drafts() {
+      const keys = await store.keys(await draftPrefix());
+      return Promise.all(keys.map(async key => ({ key, value: await crypto.open(key,(await store.get(key))!) })));
+    },
     get: async (id: string) => ID.test(id) ? read(await recordKey(id)) : null,
     async isReserved(commitment: bigint) { return await reservedBy(commitment.toString()) !== null; },
     /**
@@ -116,8 +171,30 @@ export function bindJournal(store: JournalStore, crypto: JournalCrypto, now: () 
       if (!valid(full)) fail('CLOAK_JOURNAL_RECORD_INVALID');
       for (const input of full.inputs) if (await reservedBy(input) !== null) fail('CLOAK_INPUT_RESERVED');
       const claim = await claimKey(full.digest);
+      if (store.reserve) {
+        const key = await recordKey(full.id);
+        const entries: [string,string][] = [[key, await crypto.seal(key, JSON.stringify(full))]];
+        const names = [claim, ...await Promise.all(full.inputs.map(reservationKey))];
+        if (full.kind === 'deposit') names.push(await depositKey(full));
+        for (const name of names) entries.push([name, await crypto.seal(name,full.id)]);
+        try { await store.reserve(entries); }
+        catch (cause) {
+          if (cause instanceof Error && cause.message === 'CLOAK_JOURNAL_EXISTS') {
+            if (await store.get(claim)) return fail('CLOAK_OPERATION_DUPLICATE');
+            return fail(full.kind === 'deposit' ? 'CLOAK_SIMILAR_OPERATION_OPEN' : 'CLOAK_INPUT_RESERVED');
+          }
+          throw cause;
+        }
+        return full;
+      }
       try { await store.add(claim, await crypto.seal(claim, full.id)); } catch { fail('CLOAK_OPERATION_DUPLICATE'); }
       const reserved: string[] = [];
+      if (full.kind === 'deposit') {
+        const key = await depositKey(full);
+        try { await store.add(key, await crypto.seal(key, full.id)); }
+        catch { await store.delete([claim]); return fail('CLOAK_SIMILAR_OPERATION_OPEN'); }
+        reserved.push(key);
+      }
       try {
         for (const input of full.inputs) {
           const key = await reservationKey(input);
@@ -132,13 +209,20 @@ export function bindJournal(store: JournalStore, crypto: JournalCrypto, now: () 
       return full;
     },
     async transition(id: string, state: OperationState, patch: Pick<Partial<OperationRecord>, 'signature' | 'code'> = {}): Promise<OperationRecord> {
-      const current = ID.test(id) ? await read(await recordKey(id)) : null;
+      const key = await recordKey(id), previous = ID.test(id) ? await store.get(key) : null;
+      const current = previous ? await read(key,previous) : null;
       if (!current) return fail('CLOAK_OPERATION_UNKNOWN');
       if (!NEXT[current.state].includes(state)) return fail('CLOAK_OPERATION_STATE_INVALID');
       if (patch.signature !== undefined && !/^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(patch.signature)) fail('CLOAK_JOURNAL_RECORD_INVALID');
       if (patch.code !== undefined && !/^[A-Z][A-Z0-9_]{2,80}$/.test(patch.code)) fail('CLOAK_JOURNAL_RECORD_INVALID');
       const next: OperationRecord = { ...current, ...patch, state, updatedAt: Math.max(now(), current.updatedAt) };
-      await write(next);
+      if (store.replace) {
+        if (!await store.replace(key,previous!,await crypto.seal(key,JSON.stringify(next)))) return fail('CLOAK_OPERATION_STATE_INVALID');
+      } else await write(next);
+      if (current.kind === 'deposit' && TERMINAL.includes(state)) {
+        const key = await depositKey(current), value = await store.get(key);
+        if (value && await crypto.open(key, value) === id) await store.delete([key]);
+      }
       // Settled or abandoned: the inputs are spent or free again, and the same review may be prepared anew.
       if (state === 'FAILED' || state === 'CANCELLED') {
         const keys = await Promise.all(current.inputs.map(reservationKey));
@@ -153,7 +237,13 @@ export function bindJournal(store: JournalStore, crypto: JournalCrypto, now: () 
     /** Removes finished records past retention. Open operations, their reservations and claims stay. */
     async prune() {
       const cutoff = now() - JOURNAL_RETENTION_MS, stale = (await list()).filter(r => TERMINAL.includes(r.state) && r.updatedAt < cutoff);
-      if (stale.length) await store.delete(await Promise.all(stale.map(r => recordKey(r.id))));
+      if (stale.length) {
+        const keys = await Promise.all(stale.map(r => recordKey(r.id)));
+        // Never reconstruct a batch after even one of its outcomes has been pruned.
+        for (const id of new Set(stale.flatMap(r => r.batchId ? [r.batchId] : [])))
+          for (let i = 0; i < 3; i++) keys.push(await batchKey(id,i));
+        await store.delete(keys);
+      }
       return stale.length;
     },
     /**
@@ -162,7 +252,7 @@ export function bindJournal(store: JournalStore, crypto: JournalCrypto, now: () 
      */
     async forget(options: { readonly includeOpen?: boolean } = {}) {
       if (!options.includeOpen && (await list()).some(record => OPEN.includes(record.state))) fail('CLOAK_OPERATION_OPEN');
-      const keys = await store.keys(await prefix());
+      const keys = [...await store.keys(await prefix()), ...await store.keys((await crypto.name('workflows')) + ':')];
       await store.delete(keys);
       return keys.length;
     },

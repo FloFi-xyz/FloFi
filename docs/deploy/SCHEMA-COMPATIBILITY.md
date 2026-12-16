@@ -1615,3 +1615,38 @@ queueing writers behind it.
 
 Emergency reversal (0044 as head only): move every account link back to a wallet only by relinking in FloFi; dropping the two tables removes the
 account links and must be an owner decision. No wallet-level link, automation or occurrence depends on them.
+
+## 37. Certificate 0045_privacy_journal
+
+| Base history | Certified forward migration | SHA-256 |
+| --- | --- | --- |
+| 0028 `saved_recipients` plus certified 0029–0044 | 0045 `privacy_journal` | `af881d90a1b57c34c9087eddb9fe220916323b1d8fc9e5f0b79899e871f7821a` |
+
+BUILD-PRIVACY-008 (P03/P07), staging only. Release A carries the exact SQL and keeps serving schema 44 unchanged. Until schema 45 is present,
+the browser journal remains local. Apply runtime grants with the migration. Once the relation is present, missing privileges or connectivity
+block synchronized access to prevent competing device-only claims.
+
+The migration creates three empty tables, each removed with its account (`ON DELETE CASCADE` to `flofi_accounts`):
+`flofi_account_privacy_records`, opaque record names and ciphertext that the person's browser derived and sealed under keys from their own wallet
+signature; `flofi_account_private_schedules`, a private automation's readable cadence (frequency, local time, zone, state, next due time) and its
+browser-sealed operation; and `flofi_account_private_occurrences`, one due authorization per schedule and due time. The server holds no key and
+reads no amount, asset, counterparty, note, signature or operation; a due occurrence only asks the owner to authorize a fresh operation in FloFi. No pre-existing column, CHECK, index, function or trigger changes, and no
+existing row is read. The foreign key briefly takes a SHARE ROW EXCLUSIVE lock on `flofi_accounts`; the five-second lock timeout rolls the
+whole migration back rather than queueing writers behind it.
+
+- 0045 is applied only by `privacy-journal-migrate` on exact schema 44 (`PRIVACY_JOURNAL_REQUIRES_SCHEMA_44` below it; a rerun on 45
+  applies nothing). Release B is that owner-run command, on the staging database only, after every staging consumer runs the
+  certificate-bearing build.
+- The least-privilege policy is pinned to the schema-45 ledger. The runtime role reads, inserts and deletes rows of the three tables, and
+  updates only a record's ciphertext, a schedule's state, next due time and expiry, and an occurrence's state and notification time. No other
+  role has access.
+- The application checks for the table without raising; until it exists, the server reports the journal unavailable and the browser keeps
+  its local journal, and no private schedule can be created.
+- A build carrying this certificate cold-starts on schema 44 and on schema 45. A build whose certificate stops at 0044 refuses schema 45
+  (`MIGRATION_HISTORY_MISMATCH`).
+- `packages/cloud-runtime/test/certificate-0045.pg.test.ts` proves the exact bytes, the catalog diff, the constraints, one occurrence per
+  due time and removal with the account. `apps/reference-dapp/backend/privacy-journal-migrate.pg.test.ts` proves the operator command.
+
+Emergency reversal requires owner approval while 0045 is the latest migration. Stop writes and the worker, back up all three tables,
+and reconcile open operations before reversal. After import the server holds the authoritative encrypted journal. Dropping these tables loses
+history, reservations, drafts and schedules. The wallet signature and Cloak index recover notes only.

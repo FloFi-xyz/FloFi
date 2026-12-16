@@ -21,20 +21,27 @@ const provider = privacyProviders.cloak;
 const scalarLimit = 21888242871839275222246405745257275088548364400416034343698204186575808495617n;
 const scalar = (value: bigint) => typeof value === 'bigint' && value >= 0n && value < scalarLimit;
 
-// Capability preflight only. FloFi Wallet currently restricts messages to SIWS and transactions to v0.
-export function compatiblePrivacySession(session: SolanaSession) {
+// Capability preflight only.
+// `full`: a Wallet Standard wallet that signs messages and legacy/v0 transactions: every Cloak operation.
+// `messages`: FloFi Wallet (BUILD-PRIVACY-008 P06). It signs messages in the browser through Privy, with Privy's confirmation for each
+// signature, so it can unlock, send privately, withdraw and swap. Deposits need a transaction signature, which FloFi Wallet gives only
+// to a server-reviewed FloFi run: they stay unavailable rather than widening its signing rules.
+export function privacyWalletMode(session: SolanaSession): 'full' | 'messages' | null {
   const { wallet, account, chain } = session;
-  // FloFi Wallet signs through FloFi's relay. The Cloak account signature is a spending credential and stays in a user-held wallet.
-  if ((wallet as { isFloFiWallet?: unknown }).isFloFiWallet !== undefined) return false;
+  const base = chain === SOLANA_WALLET_CHAIN && wallet.chains.includes(chain) && wallet.accounts.length === 1 &&
+    wallet.accounts[0]?.features.includes('solana:signMessage') === true && account.chains.includes(chain) && account.features.includes('solana:signMessage') &&
+    typeof (wallet.features['standard:events'] as { on?: unknown })?.on === 'function' &&
+    typeof (wallet.features['solana:signMessage'] as { signMessage?: unknown })?.signMessage === 'function' && isSolanaSessionActive(session);
+  if (!base) return null;
+  if ((wallet as { isFloFiWallet?: unknown }).isFloFiWallet === true) return 'messages';
+  if ((wallet as { isFloFiWallet?: unknown }).isFloFiWallet !== undefined) return null;
   const transaction = wallet.features['solana:signTransaction'] as { supportedTransactionVersions?: readonly unknown[]; signTransaction?: unknown } | undefined;
   const versions = transaction?.supportedTransactionVersions;
-  return chain === SOLANA_WALLET_CHAIN && wallet.chains.includes(chain) && wallet.accounts.length === 1 &&
-    wallet.accounts[0]?.features.includes('solana:signTransaction') === true && wallet.accounts[0].features.includes('solana:signMessage') &&
-    account.chains.includes(chain) && account.features.includes('solana:signMessage') && account.features.includes('solana:signTransaction') &&
-    typeof (wallet.features['standard:events'] as { on?: unknown })?.on === 'function' &&
-    typeof (wallet.features['solana:signMessage'] as { signMessage?: unknown })?.signMessage === 'function' &&
-    typeof transaction?.signTransaction === 'function' && Array.isArray(versions) && versions.includes(0) && versions.includes('legacy') &&
-    isSolanaSessionActive(session);
+  return wallet.accounts[0]!.features.includes('solana:signTransaction') && account.features.includes('solana:signTransaction') &&
+    typeof transaction?.signTransaction === 'function' && Array.isArray(versions) && versions.includes(0) && versions.includes('legacy') ? 'full' : null;
+}
+export function compatiblePrivacySession(session: SolanaSession) {
+  return privacyWalletMode(session) !== null;
 }
 
 // The caller must supply a wallet-unlocked, non-exportable key. No key derivation from public identity.

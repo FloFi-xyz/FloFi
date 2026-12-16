@@ -6,6 +6,7 @@
  * (/approve → fresh simulation → Strategy Manifest Review → own wallet signature). Nothing here signs, submits or approves: every
  * server action re-verifies the owner's wallet session, and the only way forward from a proposal is the shared approval flow.
  */
+import { cloakHandoffUrl } from '../domain/cloak-intent';
 import { useSearchParams } from 'next/navigation';
 import { COINGECKO_API_URL } from '../domain/market-overview';
 import { cloneElement, isValidElement, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
@@ -592,7 +593,7 @@ export function usePendingSignatures(ownerProp: WorkflowOwner | null, proof: Pic
 }
 
 export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPropose, openChat, canvas = null, restoring = false, otherWallet = null }: Partial<AutomationNavigation>) {
-  const { t } = useLocale(), text = useAutomationText();
+  const { t, language } = useLocale(), text = useAutomationText();
   const owner = useStableOwner(ownerProp);
   const ownerKey = owner ? `${owner.namespace}:${owner.address}` : null;
   const proven = Boolean(owner && proof?.proven === owner.address);
@@ -850,6 +851,10 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
     <header className="ux-page-head"><div><h1>{t('Automations')}</h1>
       <p>{t('Routines that prepare proposals. You review and sign each one.')}</p></div>
       {overview && owner && <span className="automation-session">{t('Wallet session verified')} · <code>{owner.address.slice(0, 6)}…{owner.address.slice(-4)}</code></span>}</header>
+    {process.env.FLOFI_CLOAK_REVISION && enabled && <div className="automation-chat-entry">
+      <a className="ux-link" href={cloakHandoffUrl('', { kind: 'schedule' })}>{language === 'PT' ? 'Agendar operação privada' : 'Schedule a private operation'}</a>
+      <a className="ux-link" href={cloakHandoffUrl('', { kind: 'status' })}>{language === 'PT' ? 'Revisões privadas pendentes' : 'Pending private reviews'}</a>
+    </div>}
     <p className="workspace-notice" role="status">{t(notice)}</p>
     {error && <div className="ux-panel ux-notice automation-read-error" role="alert"><p>{text.error(error)}</p><button type="button" className="ux-button ux-button-small" onClick={() => void refresh()}>{t('Retry')}</button></div>}
     {enabled === null && availabilityIssue ? <div className="ux-panel ux-notice automation-availability-issue" role="status">

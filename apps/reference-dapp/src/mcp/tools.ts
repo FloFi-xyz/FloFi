@@ -61,7 +61,7 @@ import type { McpState } from './oauth/state.ts';
 import { observeRuntime, type McpRuntime } from './runtime.ts';
 import { isPixApproval, pixApprovalProgress } from './pix-approval-status.ts';
 import { assertSafeOutput, strategyFlow } from './simulation.ts';
-import { cloakHandoffUrl, type CloakSeed } from '../domain/cloak-intent.ts';
+import { cloakHandoffUrl, type CloakHandoff } from '../domain/cloak-intent.ts';
 import { cloakHandoffOrigin } from '../server/deployment.ts';
 import type { PublishedStudioIntegration } from '../platform/studio-catalog.ts';
 import { workflowVisualModel, type WorkflowVisualModel } from '../platform/workflow-visual.ts';
@@ -960,25 +960,17 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
 
   // ── Education: FloFi's own general knowledge and product guide (no state, no network, never live data) ────────────────────────────────
   // BUILD-PRIVACY-004 C05: a private request becomes a link to its Cloak card in FloFi. The host never receives notes, keys, private balances or
-  // authority; the owner unlocks, reviews and authorizes in FloFi with their own wallet. The request rides in the link's fragment.
+  // authority; the owner unlocks, reviews and authorizes in FloFi with their own wallet. Only a closed destination name travels in the fragment.
   const cloakOrigin = cloakHandoffOrigin();
   if (cloakOrigin) register('prepare_private_operation', 'Prepare a private operation (Cloak)', 'Staging only. Prepare a Cloak private operation on Solana ' +
     'Mainnet (SOL, USDC, USDT): deposit into the private balance, send privately to a cloak_ address, withdraw to a public address, swap private SOL ' +
     'for public USDC/USDT, or view the private balance. Returns a FloFi link where the owner unlocks their private account, reviews live fees and ' +
     'authorizes in their own wallet. It never returns private balances, notes or keys, and it executes nothing.', Type.Object({
-      action: Type.Union(['deposit', 'send', 'withdraw', 'swap', 'balance'].map(value => Type.Literal(value)), { description: 'The private operation.' }),
-      asset: Type.Optional(Type.Union(['SOL', 'USDC', 'USDT'].map(value => Type.Literal(value)), { description: 'Asset (swap input is always SOL).' })),
-      amount: Type.Optional(Type.String({ pattern: '^([0-9]{1,20}(\\.[0-9]{1,9})?|max)$', description: 'Decimal amount, or max for a full withdrawal.' })),
-      recipient: Type.Optional(Type.String({ pattern: '^(cloak_)?[1-9A-HJ-NP-Za-km-z]{32,120}$', description: 'A cloak_ address (send) or a public Solana address (withdraw).' })),
-      receive: Type.Optional(Type.Union([Type.Literal('USDC'), Type.Literal('USDT')], { description: 'Swap output, delivered publicly.' })),
+      action: Type.Union(['deposit', 'send', 'withdraw', 'swap', 'balance', 'batch', 'payroll', 'schedule', 'status', 'cancel', 'workflow'].map(value => Type.Literal(value)), { description: 'The requested surface. Enter confidential fields only in FloFi.' }),
       language: Language,
     }, strict), pure, args => {
-      const kind = (args.action === 'send' ? 'transfer' : args.action) as CloakSeed['kind'];
-      const seed: { -readonly [K in keyof CloakSeed]: CloakSeed[K] } = { kind };
-      if (args.asset && kind !== 'swap') seed.asset = args.asset as NonNullable<CloakSeed['asset']>;
-      if (args.amount) seed.amount = args.amount;
-      if (args.recipient && (kind === 'transfer' || kind === 'withdraw')) seed.recipient = args.recipient;
-      if (kind === 'swap') seed.output = args.receive ?? 'USDC';
+      const kind = (args.action === 'send' ? 'transfer' : args.action === 'payroll' ? 'batch' : args.action) as CloakHandoff['kind'];
+      const seed: CloakHandoff = { kind };
       return { ok: true, provider: 'Cloak', network: 'Solana Mainnet', handoffUrl: cloakHandoffUrl(cloakOrigin, seed),
         privacy: kind === 'transfer' ? 'Private between Cloak accounts; the recipient needs a cloak_ address.' : kind === 'deposit' || kind === 'withdraw'
           ? 'The public side (wallet or destination, asset, amount) is visible on chain.' : kind === 'swap' ? 'Private SOL in; USDC/USDT out to the owner\'s public account.' : 'Shown only in FloFi.',

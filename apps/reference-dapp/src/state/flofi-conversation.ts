@@ -9,7 +9,7 @@ import type { ConversationIdentity, RestoredThread } from './conversation-bindin
 export type { ConversationIdentity, RestoredThread } from './conversation-binding';
 import type { AutomationInput } from '../automations/definition';
 import { copilotCopy } from '../domain/copilot-messages';
-import { parseCloakIntent } from '../domain/cloak-intent';
+import { parseCloakIntent, privateFollowUp } from '../domain/cloak-intent';
 import { looksSecret, mentionsPrivacyKey, privacyUnavailable, requestsPrivacy, batchPaymentConfirmation, planBinding, type CopilotReply, type PlanBinding } from '../domain/copilot-conversation';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { parseLocalCommand, summarize, type Command } from '../domain/commands';
@@ -1398,23 +1398,41 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
 
   // ── Messages ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   const guidance = copilotHelp(copilot.mode) ?? 'This request could not be understood. Check the action, amount, asset and chain, then try again.';
+  const privateContext = useRef<{ session: number; wallet: string | null; seed: import('../domain/cloak-intent').CloakSeed } | null>(null);
   async function send(raw: string) {
     const text = raw.trim();
     if (!text || copilot.busy || lock.current) return;
     const { request, message } = chatTransferMessage(text);
     const secret = mentionsPrivacyKey(text);
     // Any other secret keeps its existing handling and warning below.
-    if (secret || (!looksSecret(text) && requestsPrivacy(request || text))) {
+    const wallet = latest.current.bridge.wallet.account ?? null;
+    const context = privateContext.current;
+    if (context && (context.session !== session.current || context.wallet !== wallet)) privateContext.current = null;
+    if (privateContext.current && /^(?:cancel|cancelar|exit|sair|new request|novo pedido)$/i.test(text)) {
+      privateContext.current = null;
+      append(session.current, { role: 'ai', text: interfaceLanguage === 'PT' ? 'Contexto privado encerrado.' : 'Private context closed.' });
+      return;
+    }
+    const follow = privateContext.current && !requestsPrivacy(text) ? privateFollowUp(text, privateContext.current.seed) ?? null
+      : privateContext.current && /^(?:schedule|agend|repeat|faça o mesmo)/i.test(text) ? privateFollowUp(text, privateContext.current.seed) : undefined;
+    if (secret || follow !== undefined || (!looksSecret(text) && requestsPrivacy(request || text))) {
       // Keep confidential requests out of transcript persistence, exact grammar and agent context. Earlier proposals,
       // questions and drafts stay as they were: this reply creates nothing and discards nothing.
       const language = replyLanguage(request, interfaceLanguage, spoken.current, false).language;
       // BUILD-PRIVACY-004: where Cloak is compiled in (staging), a supported request gets a Cloak card read locally, never by a model.
       // The card reviews and executes through the Cloak engine only; it can never become a public action.
-      const cloak = !secret && process.env.FLOFI_CLOAK_REVISION ? parseCloakIntent(request || text) : null;
+      let cloak = !secret && !looksSecret(text) && process.env.FLOFI_CLOAK_REVISION
+        ? follow === undefined ? parseCloakIntent(request || text) : follow : null;
+      if (cloak?.kind === 'withdraw' && !cloak.recipient) {
+        const match = matchSavedRecipients(text, copilot.savedRecipients?.() ?? []);
+        if (match.kind === 'ONE' && match.recipient.ecosystem === 'SOLANA') cloak = { ...cloak, recipient: match.recipient.address };
+        else if (match.kind !== 'NONE') cloak = null;
+      }
       if (cloak) {
+        privateContext.current = { session: session.current, wallet, seed: cloak };
         append(session.current, { role: 'ai', language, cloakCard: cloak,
-          text: language === 'PT' ? 'Operação privada com Cloak. Revise os detalhes no cartão abaixo; nada acontece sem a sua autorização na carteira.'
-            : 'A private operation with Cloak. Review the details in the card below; nothing happens until you authorize it in your wallet.' });
+          text: language === 'PT' ? 'Operação privada com Cloak. Digite “sair” para encerrar o contexto privado. Revise os detalhes no cartão abaixo; nada acontece sem a sua autorização na carteira.'
+            : 'A private operation with Cloak. Type “exit” to leave private context. Review the details in the card below; nothing happens until you authorize it in your wallet.' });
         return;
       }
       say(session.current, language, language => secret ? copilotCopy(language).secret : privacyUnavailable(language), 'ai');
