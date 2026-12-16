@@ -70,7 +70,9 @@ export function accountPagePolicy(nonce: string, env: Env = process.env, options
  */
 export function productPagePolicy(nonce: string, options: { readonly frameAncestors: string | null; readonly privacyReads?: boolean; readonly evaluation?: boolean }, env: Env = process.env): string {
   const privacy = options.privacyReads && env.VERCEL_ENV === 'preview' && env.VERCEL_GIT_COMMIT_REF === 'staging'
-    ? ' https://api.cloak.ag/note-index/v1/ https://api.mainnet-beta.solana.com' : '';
+    // BUILD-PRIVACY-003: Cloak's relay (note index, transact, swap, status, viewing-key registration) and the SDK's pinned,
+    // digest-checked circuit bundle. Same staging-only documents as before.
+    ? ' https://api.cloak.ag https://storage.googleapis.com/cloak-circuits/circuits/0.2.0/ https://api.mainnet-beta.solana.com' : '';
   return [
     ...signerScripts(nonce, env, false, options.evaluation ?? true),
     `connect-src 'self' ${PRIVY_CONNECT_SOURCES.join(' ')}${privacy}`,

@@ -2,6 +2,7 @@
 'use client';
 import { lazy, Suspense, useEffect, useId, useMemo, useState } from 'react';
 import { COINGECKO_API_URL } from '../domain/market-overview';
+import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import { useProductBootstrap } from '../state/product-bootstrap';
 import { useLocale } from '../i18n/locale';
 import type { ShellView } from '../components/app-shell';
@@ -134,6 +135,16 @@ function PositionCard({ group, now, language, wallet }: { group: Group; now: num
 export function cloakSourceRevision(): string | null {
   const sha = process.env.FLOFI_CLOAK_REVISION;
   return sha && /^[a-f0-9]{40}$/.test(sha) ? sha : null;
+}
+/** BUILD-PRIVACY-003 B05: the verified CoinGecko prices Portfolio already read for SOL, USDC and USDT on Solana Mainnet. */
+function privatePrices(holdings: readonly PortfolioHolding[]) {
+  const prices: Partial<Record<'SOL' | 'USDC' | 'USDT', { usd: string; observedAt: string }>> = {};
+  for (const holding of holdings) {
+    if (holding.networkId !== 'solana' || holding.provenance !== 'PUBLIC_MAINNET' || !holding.price) continue;
+    const symbol = holding.native && holding.symbol === 'SOL' ? 'SOL' : (['USDC', 'USDT'] as const).find(s => SOLANA_MAINNET_TOKENS[s].mint === holding.address);
+    if (symbol) prices[symbol] = { usd: holding.price.usd, observedAt: holding.price.observedAt };
+  }
+  return prices;
 }
 // BUILD-PRIVACY-002: next.config.ts inlines FLOFI_CLOAK_REVISION as a literal, empty outside the staging Preview build, so this
 // branch and the Cloak module it imports are compiled out of every other build.
@@ -294,7 +305,8 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
 
         {/* BUILD-PRIVACY-002: after the existing sections, so a late wallet restore never moves them. */}
         {PrivateBalancePanel && revision && solana && <Suspense fallback={null}>
-          <PrivateBalancePanel address={solana} revision={revision} language={language}/>
+          <PrivateBalancePanel address={solana} revision={revision} language={language} prices={privatePrices(holdings)}
+            publicTotalUsd={portfolio && portfolio.unpricedCount === 0 ? portfolio.pricedTotalUsd : null}/>
         </Suspense>}
 
         {wallet.bitcoin && <div className={styles.legacy}>{wallet.bitcoin}</div>}

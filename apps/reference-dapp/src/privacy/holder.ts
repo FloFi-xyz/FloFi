@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+'use client';
+import { useSyncExternalStore } from 'react';
+import type { SolanaSession } from '../wallet/solana-wallet';
+import type { CloakAccount } from './account';
+import type { AccountScan } from './recovery';
+import type { BatchItem, BatchPlan, OperationIntent, OperationPlan, ExecutionProgress } from './operations';
+import type { OperationRecord } from './journal';
+
+/**
+ * BUILD-PRIVACY-003/004: one unlocked Cloak account per tab, shared by Portfolio and Chat so both review and execute
+ * through the same operations. Load this module only behind the FLOFI_CLOAK_REVISION build gate: it pulls in the SDK.
+ */
+export type CloakView = {
+  readonly status: 'locked' | 'unlocking' | 'ready' | 'refreshing' | 'failed';
+  readonly address: string | null;
+  readonly receiveAddress: string | null;
+  readonly scan: AccountScan | null;
+  readonly records: readonly OperationRecord[];
+  readonly code: string | null;
+};
+const LOCKED: CloakView = Object.freeze({ status: 'locked', address: null, receiveAddress: null, scan: null, records: [], code: null });
+let view: CloakView = LOCKED, account: CloakAccount | null = null;
+const listeners = new Set<() => void>();
+const set = (next: Partial<CloakView>) => { view = Object.freeze({ ...view, ...next }); for (const listener of listeners) listener(); };
+const codeOf = (cause: unknown) => cause instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(cause.message) ? cause.message : 'CLOAK_UNAVAILABLE';
+
+export function useCloak(): CloakView {
+  return useSyncExternalStore(listener => { listeners.add(listener); return () => listeners.delete(listener); }, () => view, () => LOCKED);
+}
+export function cloakAccountFor(address: string) { return account && account.address === address ? account : null; }
+
+export function lockCloak() {
+  account?.lock();
+  account = null;
+  set(LOCKED);
+}
+
+async function load(target: CloakAccount) {
+  const [{ scanAccount }, { reconcileOpen }] = await Promise.all([import('./recovery'), import('./operations')]);
+  const scan = await scanAccount(target);
+  const settled = await reconcileOpen(target, scan);
+  // A released reservation frees notes the first scan held back: scan once more so they are spendable again.
+  const fresh = settled.some(record => ['FAILED', 'CANCELLED', 'REFUNDED'].includes(record.state)) ? await scanAccount(target) : scan;
+  return { scan: fresh, records: await target.journal.list() };
+}
+
+export async function unlockCloak(session: SolanaSession, scope: string, signal: AbortSignal) {
+  if (account && account.address === session.account.address && !account.expired.aborted) return;
+  lockCloak();
+  set({ status: 'unlocking', code: null });
+  try {
+    const { unlockCloakAccount } = await import('./account');
+    const next = await unlockCloakAccount(session, scope, signal);
+    next.expired.addEventListener('abort', () => { if (account === next) { account = null; set(LOCKED); } }, { once: true });
+    account = next;
+    set({ status: 'refreshing', address: next.address, receiveAddress: next.receiveAddress });
+    set({ ...await load(next), status: 'ready' });
+  } catch (cause) {
+    account?.lock(); account = null;
+    set({ ...LOCKED, status: 'failed', code: codeOf(cause) });
+  }
+}
+
+export async function refreshCloak() {
+  const current = account;
+  if (!current) return;
+  set({ status: 'refreshing', code: null });
+  try { set({ ...await load(current), status: 'ready' }); }
+  catch (cause) { if (account === current) set({ status: 'ready', code: codeOf(cause) }); }
+}
+
+export async function prepareCloak(intent: OperationIntent): Promise<OperationPlan> {
+  const current = account, scan = view.scan;
+  if (!current || !scan) throw new Error('CLOAK_ACCOUNT_LOCKED');
+  current.touch();
+  const { prepareOperation } = await import('./operations');
+  return prepareOperation(current, scan, intent);
+}
+
+export async function executeCloak(plan: OperationPlan, progress?: ExecutionProgress, batchId?: string): Promise<OperationRecord> {
+  const current = account;
+  if (!current) throw new Error('CLOAK_ACCOUNT_LOCKED');
+  const { executeOperation } = await import('./operations');
+  try { return await executeOperation(current, plan, progress, batchId); }
+  finally { if (account === current) void refreshCloak(); }
+}
+
+/**
+ * Deletes this account's Cloak records on this device. Funds are unaffected: the account is derived again from the
+ * wallet signature and the note index. While an operation may still have moved funds this is refused unless confirmed.
+ */
+export async function forgetCloakRecords(includeOpen: boolean) {
+  const current = account;
+  if (!current) throw new Error('CLOAK_ACCOUNT_LOCKED');
+  const removed = await current.journal.forget({ includeOpen });
+  // The note cache and continuity pin are disposable for every account on this device; the next unlock rebuilds them.
+  lockCloak();
+  await new Promise<void>(resolve => {
+    const request = indexedDB.deleteDatabase('flofi-cloak-v2');
+    request.onsuccess = request.onerror = request.onblocked = () => resolve();
+  });
+  return removed;
+}
+
+export async function prepareCloakBatch(asset: 'SOL' | 'USDC' | 'USDT', items: readonly BatchItem[]): Promise<BatchPlan> {
+  const current = account, scan = view.scan;
+  if (!current || !scan) throw new Error('CLOAK_ACCOUNT_LOCKED');
+  current.touch();
+  const { prepareBatch } = await import('./operations');
+  return prepareBatch(current, scan, asset, items);
+}
+
+export async function executeCloakBatch(batch: BatchPlan, progress?: (index: number, record: OperationRecord | null) => void) {
+  const current = account;
+  if (!current) throw new Error('CLOAK_ACCOUNT_LOCKED');
+  const { executeBatch } = await import('./operations');
+  try { return await executeBatch(current, batch, progress); }
+  finally { if (account === current) void refreshCloak(); }
+}

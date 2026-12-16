@@ -150,6 +150,7 @@ commands:
             pnpm build
             python3 scripts/function_traces.py apps/reference-dapp
             python3 scripts/client_artifact_scan.py apps/reference-dapp
+            python3 scripts/cloak_bundle_check.py absent apps/reference-dapp
   bootstrap-anvil:
     description: "The exact approved anvil"
     steps:
@@ -311,6 +312,13 @@ jobs:
             set -euo pipefail
             source scripts/ci-observe.sh 'Schema drift'
             pnpm schemas:check
+      - run:
+          name: "Cloak staging bundle (the staging Preview variant: Cloak compiled in, traces and client artifact gates)"
+          no_output_timeout: 30m
+          command: |
+            set -euo pipefail
+            source scripts/ci-observe.sh 'Cloak staging bundle'
+            bash scripts/ci-cloak-bundle.sh
       - record-certification
   certification-checks:
     executor: certification

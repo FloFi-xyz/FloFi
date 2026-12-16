@@ -5,7 +5,7 @@ import { useLocale } from '../i18n/locale';
 import { CopilotAutomationProposal } from './copilot-automation-proposal';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import type { useWalletProof } from './wallet-proof';
-import { createContext, useContext, type FormEvent, type ReactNode } from 'react';
+import { createContext, lazy, Suspense, useContext, type FormEvent, type ReactNode } from 'react';
 import type { FlofiConversation } from '../state/flofi-conversation';
 import { shownMessage, type ChatMessage } from '../domain/chat-message';
 import { ConversationReviewCard, NetworkChoices, networkChoiceOptions } from './conversation-cards';
@@ -17,6 +17,9 @@ import { AmountShortcuts } from './amount-shortcuts';
 import type { AwaitingAmount } from '../domain/amount-shortcuts';
 import { FloFiAvatar, UserAvatar } from './flofi-avatar';
 import { focusCanvasStep } from './editor-overview-panel';
+// BUILD-PRIVACY-004: compiled in only where next.config.ts inlines a Cloak revision (the staging Preview); elsewhere this is null and the
+// card module, with the Cloak SDK behind it, is never referenced.
+const CloakChatCard = process.env.FLOFI_CLOAK_REVISION ? lazy(() => import('./cloak-chat-card').then(module => ({ default: module.CloakChatCard }))) : null;
 
 /**
  * APPV2 (owner decision 1, Option A): an optional presentation of the conversation panel, given by context around it. Absent (every existing
@@ -112,6 +115,7 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
           <CopilotMessage text={message.text} notes={message.role === 'ai' || !message.review ? message.notes : undefined} options={message.review || message.question ? undefined : options} link={message.link} explorer={message.explorer} verbatim={message.verbatim} rich={message.role === 'ai' && message.rich === true} actions={written === last} disabled={busy} onPick={send}/>
           {/* P1-03: the card this change is about, brought into view and focused (presentation only). */}
           {message.focus && <button type="button" className="quiet chat-view-in-plan" onClick={() => (showStep ?? focusCanvasStep)(message.focus!)}>{tr('View in plan')}</button>}
+          {message.cloakCard && CloakChatCard && <Suspense fallback={null}><CloakChatCard seed={message.cloakCard} language={language === 'PT' ? 'PT' : 'EN'}/></Suspense>}
           {message.review && (!reviewInPanel || presentation?.reviews) && <ConversationReviewCard review={message.review} language={message.language ?? language}/>}
           {message.review && message.notes && message.notes.length > 0 && <ul className="copilot-notes">{message.notes.map((note, at) => <li key={at}>{tr(note)}</li>)}</ul>}
           {message.question && <p className="conversation-question"><strong>{tr(message.question)}</strong></p>}

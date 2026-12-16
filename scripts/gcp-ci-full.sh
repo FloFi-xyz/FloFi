@@ -111,6 +111,11 @@ bash scripts/ci-sbom.sh
   pnpm build
   python3 scripts/function_traces.py apps/reference-dapp
   python3 scripts/client_artifact_scan.py apps/reference-dapp
+  python3 scripts/cloak_bundle_check.py absent apps/reference-dapp
+)
+(
+  source scripts/ci-observe.sh 'Cloak staging bundle'
+  bash scripts/ci-cloak-bundle.sh
 )
 (
   source scripts/ci-observe.sh 'Anvil bootstrap'

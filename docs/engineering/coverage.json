@@ -3212,6 +3212,22 @@
     "app.server.swap-deadline": {
       "path": "apps/reference-dapp/src/server/swap-deadline.test.ts",
       "stage": "unit"
+    },
+    "app.privacy.operations": {
+      "path": "apps/reference-dapp/src/privacy/operations.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.cloak-intent": {
+      "path": "apps/reference-dapp/src/domain/cloak-intent.test.ts",
+      "stage": "unit"
+    },
+    "app.server.cloak-deployment": {
+      "path": "apps/reference-dapp/src/server/cloak-deployment.test.ts",
+      "stage": "unit"
+    },
+    "scripts.test_ci_cloak_bundle": {
+      "stage": "governance",
+      "path": "scripts/test_ci_cloak_bundle.py"
     }
   },
   "requiredUnitSuites": [
@@ -3529,25 +3545,42 @@
       "id": "privacy--cloak",
       "primary": "flofi-data-privacy",
       "dependencies": [
+        "flofi-channels",
+        "flofi-chat",
+        "flofi-frontend-ux",
+        "flofi-mcp",
         "flofi-protocol-integrations",
         "flofi-security",
+        "flofi-transfer-payments",
         "flofi-wallet-execution",
         "flofi-workflow"
       ],
       "sharedFinancialCore": false,
       "sources": [
+        "apps/reference-dapp/src/app/cloak-quote-action.ts",
         "apps/reference-dapp/src/appv2/private-balance.tsx",
+        "apps/reference-dapp/src/components/cloak-chat-card.tsx",
+        "apps/reference-dapp/src/domain/cloak-intent.ts",
+        "apps/reference-dapp/src/privacy/account.ts",
         "apps/reference-dapp/src/privacy/build-gate.ts",
+        "apps/reference-dapp/src/privacy/holder.ts",
+        "apps/reference-dapp/src/privacy/journal.ts",
+        "apps/reference-dapp/src/privacy/operations.ts",
         "apps/reference-dapp/src/privacy/provider.ts",
         "apps/reference-dapp/src/privacy/recovery.ts",
         "apps/reference-dapp/src/privacy/session.ts",
         "apps/reference-dapp/src/privacy/vault.ts"
       ],
       "suites": [
-        "app.privacy.foundation"
+        "app.domain.cloak-intent",
+        "app.privacy.foundation",
+        "app.privacy.operations",
+        "app.server.cloak-deployment"
       ],
       "gaps": [
-        "No signing, live scans, cross-device recovery or financial execution certification."
+        "Unit suites use isolated doubles: no wallet prompt, proof, relay submission or Mainnet settlement is exercised; owner financial acceptance is separate.",
+        "Journal duplicate prevention and reservations hold per browser profile; spends are protected across devices only by on-chain nullifiers.",
+        "Canvas nodes, server-side workflow history and private automations are not implemented."
       ]
     },
     {
@@ -7749,7 +7782,9 @@
         "scripts/gitleaks.toml",
         "scripts/secret_scan.py",
         "scripts/public_evidence.py",
-        ".env.example"
+        ".env.example",
+        "scripts/ci-cloak-bundle.sh",
+        "scripts/cloak_bundle_check.py"
       ],
       "suites": [
         "scripts.test_ci_agent_evolution",
@@ -7764,7 +7799,8 @@
         "scripts.test_ci_vercel_deployment_cleanup",
         "scripts.test_governance_lite",
         "scripts.test_secret_scan",
-        "scripts.test_ci_public_evidence"
+        "scripts.test_ci_public_evidence",
+        "scripts.test_ci_cloak_bundle"
       ],
       "gaps": [
         "Static/config contracts do not deploy or prove hosted Vercel/Railway/Cloud Build operations; CI branch protection remains owner-managed.",

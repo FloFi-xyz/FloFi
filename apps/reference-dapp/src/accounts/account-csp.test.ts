@@ -187,7 +187,9 @@ it('allows Cloak index and public RPC reads only on staging portfolio documents'
     vi.stubEnv('VERCEL_ENV', 'preview');
     vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'staging');
     for (const page of ['/app', '/app/dashboard']) {
-      expect(sources(page)).toContain('https://api.cloak.ag/note-index/v1/');
+      expect(sources(page)).toContain('https://api.cloak.ag');
+      expect(sources(page)).toContain('https://storage.googleapis.com/cloak-circuits/circuits/0.2.0/');
+      expect(sources(page)).not.toMatch(/https:\/\/storage\.googleapis\.com(?:\/)?(?:\s|$)/);
       expect(sources(page)).toContain('https://api.mainnet-beta.solana.com');
     }
     for (const page of ['/app/credentials', '/login', '/mcp/approve']) expect(sources(page)).not.toContain('cloak.ag');

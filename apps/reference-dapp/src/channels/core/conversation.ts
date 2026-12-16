@@ -32,6 +32,7 @@ import { PRIVACY_PT, privacyUnavailable, requestsPrivacy, closeSegment, emptyCon
 import { parseLexicon, type LexiconEntry } from '../../domain/copilot-lexicon';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult } from '../../domain/copilot-agent';
 import { detectLanguage } from '../../domain/conversation-language';
+import { cloakHandoffUrl, parseCloakIntent } from '../../domain/cloak-intent';
 import { inertText, type CopilotMarketFacts, type CopilotMarketRead } from '../../domain/market-intelligence-chat';
 import { networkIdentity } from '../../domain/network-registry';
 import { solanaLendingExactNotes, type CopilotLendingFacts, type CopilotLendingRead } from '../../domain/solana-lending-copilot';
@@ -120,6 +121,8 @@ export type TurnInput = { readonly content: TurnContent; readonly state: Channel
   /** The model time this turn may take in all; default `CHANNEL_AGENT_TURN_MS`. */ readonly agentTurnMs?: number;
   /** BTC-NATIVE-001: the clock an open Buy Bitcoin question lapses by (tests); default the system clock. */ readonly now?: () => number;
   readonly support: string; readonly privacy: string;
+  /** BUILD-PRIVACY-004 C06: the FloFi origin a supported private request links to (staging only); absent or null keeps the refusal. */
+  readonly cloakHandoff?: string | null;
   /** BUILD-BASE-001: registers the validated catalogs of the catalog networks a text (and an untrusted intent) names; none = pinned assets only. */
   readonly catalogs?: ((text: string, intent?: unknown) => Promise<void>) | null;
   /** BUILD-CHAT-LEARNING-001: the sender's learning context; absent = learning off (the turn behaves exactly as before). */
@@ -314,6 +317,13 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   if (!local && requestsPrivacy(raw)) {
     // Only clearly Portuguese wording changes the language. The Copilot conversation is kept, as on the other refusal paths.
     const language = detectLanguage(raw) ?? (PRIVACY_PT.test(raw) ? 'PT' : state.language);
+    // A chat channel never holds keys or authority: a supported request gets a link to its Cloak card in FloFi, where the owner unlocks,
+    // reviews and authorizes in their own wallet. The request travels in the link's fragment, never to FloFi's servers.
+    const seed = input.cloakHandoff ? parseCloakIntent(raw) : null;
+    if (seed) return decision('REPLY', 'PRIVACY_HANDOFF', greet([{ text: language === 'PT'
+      ? 'Operações privadas com Cloak são revisadas e autorizadas no FloFi, com a sua carteira. Nada foi executado aqui.'
+      : 'Private operations with Cloak are reviewed and authorized in FloFi, with your wallet. Nothing was executed here.',
+    choices: [], link: { label: language === 'PT' ? 'Abrir no FloFi' : 'Open in FloFi', url: cloakHandoffUrl(input.cloakHandoff!, seed) } }]), { ...greeted, language });
     return decision('REPLY', 'PRIVACY_UNAVAILABLE', greet([text(privacyUnavailable(language))]), { ...greeted, language });
   }
   const keptChoices = state.choices.filter(choice => !choice.id.startsWith('btc-'));
