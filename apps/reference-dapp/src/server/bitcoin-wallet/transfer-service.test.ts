@@ -304,4 +304,3 @@ describe('native Bitcoin transfer coordinator', () => {
     });
   });
 });
-
