@@ -440,7 +440,7 @@ function Notifications({ overview, owner, busy, run, wallet, reload }: { reload?
   // another FloFi account than the one signed in here) is reported, never presented as disconnected; the overview refreshes either way.
   const unlink = async () => {
     const result = await unlinkTelegram(owner);
-    if (result.ok && result.value.linked) { reload?.(); return { ok: false, code: 'AUTOMATION_TELEGRAM_STILL_LINKED' }; }
+    if (result.ok && result.value.linked) { reload?.(); return { ok: false, code: 'AUTOMATION_CHAT_LINK_HELD_ELSEWHERE' }; }
     return result;
   };
   const connect = () => {
