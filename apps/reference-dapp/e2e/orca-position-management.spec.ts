@@ -205,8 +205,10 @@ test('Dashboard → 50% withdrawal, then Close position: verified Orca facts, a 
     await expect(scan).toContainText(`Liquidity position · ${short(managed)}`);
     // The position's facts, read at one slot: what a collect pays now is unavailable (fees accrued since the last checkpoint are credited only on
     // chain), never a zero.
-    await expect(fact(page, managed, W.range)).toHaveText(`20.036403–24.747889 ${W.unit} · ${W.inRange}`);
-    await expect(fact(page, managed, W.price)).toHaveText(`22.358560 ${W.unit}`);
+    // BUILD-FLOFI-PRODUCT-FIX-002 (P03): prices at six significant figures; the exact values stay in the title.
+    await expect(fact(page, managed, W.range)).toHaveText(`20.0364 – 24.7479 ${W.unit} · ${W.inRange}`);
+    await expect(fact(page, managed, W.range)).toHaveAttribute('title', '20.036403 – 24.747889');
+    await expect(fact(page, managed, W.price)).toHaveText(`22.3586 ${W.unit}`);
     await expect(fact(page, managed, W.liquidity)).toHaveText(W.open);
     await expect(fact(page, managed, W.principal)).toHaveText('3.31031 SOL + 79.7778 USDC');
     await expect(fact(page, managed, W.owed)).toHaveText('0.001234 SOL + 0.56 USDC');

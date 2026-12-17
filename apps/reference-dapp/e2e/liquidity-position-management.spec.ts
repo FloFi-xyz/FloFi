@@ -174,8 +174,11 @@ test('Dashboard → 50% withdrawal: discovered facts and capability-driven actio
     await expect(scan).toContainText(W.mocked);
     await expect(scan).toContainText('Liquidity position · 9001');
     // The position's facts, read at one block: never "yield", never a zero for what could not be read.
-    await expect(fact(page, '9001', W.range)).toHaveText(`0.00030905276–0.00035906538 ${W.unit} · ${W.inRange}`);
-    await expect(fact(page, '9001', W.price)).toHaveText(`0.00033312182 ${W.unit}`);
+    // BUILD-FLOFI-PRODUCT-FIX-002 (P03): prices at six significant figures in the reader's separators; the exact values stay in the title.
+    await expect(fact(page, '9001', W.range)).toHaveText(`0.000309053 – 0.000359065 ${W.unit} · ${W.inRange}`);
+    await expect(fact(page, '9001', W.range)).toHaveAttribute('title', '0.00030905276 – 0.00035906538');
+    await expect(fact(page, '9001', W.price)).toHaveText(`0.000333122 ${W.unit}`);
+    await expect(fact(page, '9001', W.price)).toHaveAttribute('title', '0.00033312182');
     await expect(fact(page, '9001', W.liquidity)).toHaveText(W.open);
     await expect(fact(page, '9001', W.principal)).toHaveText('0.671728 WETH + 2,016.46 USDC');
     await expect(fact(page, '9001', W.owed)).toHaveText('0.001 WETH + 3 USDC');
@@ -295,8 +298,8 @@ test('PT-BR: a declined wallet request is recorded as not sent; an expired Revie
     const { owner } = await setup(page, 'PT');
     await openPositions(page, 'PT');
     // Read in Portuguese: the price unit says "por" (never "per") and the status is the adjective "Aberta" (never the verb "Abrir").
-    await expect(fact(page, '9001', W.range)).toHaveText(`0.00030905276–0.00035906538 WETH por USDC · ${W.inRange}`);
-    await expect(fact(page, '9001', W.price)).toHaveText('0.00033312182 WETH por USDC');
+    await expect(fact(page, '9001', W.range)).toHaveText(`0,000309053 – 0,000359065 WETH por USDC · ${W.inRange}`);
+    await expect(fact(page, '9001', W.price)).toHaveText('0,000333122 WETH por USDC');
     await expect(fact(page, '9001', W.liquidity)).toHaveText(W.open);
     await expect(fact(page, '9001', W.principal)).toHaveText('0,671728 WETH + 2.016,46 USDC');
     await expect(fact(page, '9001', W.owed)).toHaveText('0,001 WETH + 3 USDC');
