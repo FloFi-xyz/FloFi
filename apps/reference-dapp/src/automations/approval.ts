@@ -29,6 +29,8 @@ export function tracksSettlement(strategy: OccurrenceRecord['strategy']) {
   return !!strategy && 'action' in strategy && (strategy.action === 'bridge' && (strategy.sourceNetwork === 'bitcoin' || strategy.destinationNetwork === 'bitcoin')
     || strategy.action === 'swap' && strategy.network === 'solana' && (strategy.inputAsset === 'SOL' || strategy.outputAsset === 'SOL'));
 }
+/** Whether this handoff was created with settlement tracking. Handoffs created before the flag existed keep the legacy semantics. */
+export const handoffTracksSettlement = (h: { readonly requesterContext: Readonly<Record<string, unknown>> } | null | undefined) => h?.requesterContext.tracksSettlement === true;
 export const AUTOMATION_APPROVAL_PREFIX = AUTOMATION_LINK_PREFIX;
 export const AUTOMATION_CLIENT_ID = 'flofi-automations';
 export const AUTOMATION_DISPLAY_NAME = 'FloFi Automations';

@@ -18,7 +18,7 @@ import { notificationLinkLabel } from './copy.ts';
 import { occurrenceLink } from './notify.ts';
 import { targetsOf } from './subscriptions.ts';
 import type { OccurrenceRecord } from './store.ts';
-import { ruleScope, tracksSettlement } from './approval.ts';
+import { handoffTracksSettlement, ruleScope } from './approval.ts';
 import { AUTOMATION_WORK_KINDS, automationHandlers, type AutomationRuntime, type AutomationWorkRuntime } from './runtime.ts';
 
 export type DispatchLimits = { readonly enqueue: number; readonly expire: number; readonly approvals: number; readonly budgetMs: number; readonly batch: number };
@@ -90,7 +90,7 @@ export async function sweepAutomations(rt: AutomationWorkRuntime, limits: Dispat
     if (Date.now() >= deadline) { truncated = true; break; }
     const h = await rt.handoffs.forRequester(o.handoffId!, ruleScope(o.ruleId), rt.now()).catch(() => null);
     if (h?.status !== 'APPLIED') continue;
-    if (tracksSettlement(o.strategy)) {
+    if (handoffTracksSettlement(h)) {
       if (await syncExecution(rt, o).catch(() => false)) synced++;
     } else if (await rt.store.completeApproval(o.occurrenceId, h.handoffId, rt.now())) synced++;
   }

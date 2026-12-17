@@ -28,7 +28,7 @@ import type { StrategySpec } from '../engine/strategy-spec';
 import { deploymentGate, evaluateWorkflowGates, requestApproval, sharedRunsRead, type EngineRuntime, type HandoffRecord, type HandoffStore, type WindowLimit } from '../platform/index.ts';
 import { createSavedWorkflowStore } from '../server/saved-workflow-store.ts';
 import { networkScope } from '../server/network-scope.ts';
-import { automationApprovalScheme, automationRequester, AUTOMATION_HANDOFF_RULES, ruleScope, sameOwner, tracksSettlement } from './approval.ts';
+import { automationApprovalScheme, automationRequester, AUTOMATION_HANDOFF_RULES, ruleScope, sameOwner, handoffTracksSettlement } from './approval.ts';
 import { createAccountStore } from '../accounts/account-store.ts';
 import { bitcoinRoute, spendOf, EXECUTION_ROUTES, isTradedAsset, marketSwapAsset, observedAssetOf, quoteOfNetwork, observedOf, routeStrategy, sideOf, tradedAssetOf, tradedMintOf, TRADED_ASSETS, type Side, type SwapNetwork,
   type TradedAsset } from './assets.ts';
@@ -241,11 +241,12 @@ export function createAutomationService(deps: ServiceDeps) {
 
   /** The owner's view of one occurrence: its approval state and, once applied, the runs of the owner's own wallet that reviewed exactly it. */
   async function occurrenceView(o: OccurrenceRecord, names: ReadonlyMap<string, string>, withProgress: boolean, notified: ReadonlyMap<string, OccurrenceView['notifications']>, reads = onceEachRun(deps.runtime)): Promise<OccurrenceView> {
-    let approval: OccurrenceView['approval'] = null;
+    let approval: OccurrenceView['approval'] = null, settles = false;
     if (o.handoffId && withProgress) {
       const h = await deps.handoffs.forRequester(o.handoffId, ruleScope(o.ruleId), deps.now());
       if (h) {
-        if (!tracksSettlement(o.strategy) && h.status === 'APPLIED' && o.state === 'APPROVAL_CREATED') await store.completeApproval(o.occurrenceId, h.handoffId, deps.now()).catch(() => false);
+        settles = handoffTracksSettlement(h);
+        if (!settles && h.status === 'APPLIED' && o.state === 'APPROVAL_CREATED') await store.completeApproval(o.occurrenceId, h.handoffId, deps.now()).catch(() => false);
         // The viewer IS the owner (a verified session) and the claim policy only lets the owner's wallet claim: reading the owner's own runs
         // needs no sharing choice. Runs of any other wallet are never read.
         const claimant = h.claimed && sameOwner(o.owner, h.claimed) ? h.claimed.address : null;
@@ -261,7 +262,7 @@ export function createAutomationService(deps: ServiceDeps) {
           ...await recordedRunFacts(reads, r.executionId, claimant!) }))) };
       }
     }
-    const state = !tracksSettlement(o.strategy) && approval?.status === 'APPLIED' && o.state === 'APPROVAL_CREATED' ? 'COMPLETED' : o.state;
+    const state = !settles && approval?.status === 'APPLIED' && o.state === 'APPROVAL_CREATED' ? 'COMPLETED' : o.state;
     return { occurrenceId: o.occurrenceId, ruleId: o.ruleId, ruleName: names.get(o.ruleId) ?? '', kind: o.kind, state, dueAt: o.dueAt.toISOString(), expiresAt: o.expiresAt.toISOString(),
       action: actionView(singleStrategy(o.strategy)), observations: observations(o.observation), outcome: o.outcome, decidedAt: o.decidedAt?.toISOString() ?? null, approval,
       notifications: notified.get(o.occurrenceId) ?? [] };
@@ -275,7 +276,7 @@ export function createAutomationService(deps: ServiceDeps) {
     if (!o.handoffId) return;
     const h = await deps.handoffs.revokeForRequester(o.handoffId, ruleScope(o.ruleId), now);
     if (h?.status !== 'APPLIED') return;
-    if (tracksSettlement(o.strategy)) refuse('AUTOMATION_APPROVAL_APPLIED');
+    if (handoffTracksSettlement(h)) refuse('AUTOMATION_APPROVAL_APPLIED');
     await store.completeApproval(o.occurrenceId, h.handoffId, now);
     refuse('AUTOMATION_OCCURRENCE_COMPLETED');
   }
