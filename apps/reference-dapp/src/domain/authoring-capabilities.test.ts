@@ -125,14 +125,16 @@ describe('BUILD-BASE-001 one capability truth for Canvas, Chat, Copilot and MCP'
     expect(names(capabilityNetworks('add_liquidity'))).toEqual(canvasNetworks('pool'));
     for (const action of ['supply', 'borrow', 'repay', 'withdraw'] as const) expect(names(capabilityNetworks(action))).toEqual(canvasNetworks(action));
     // BUILD-SOLANA-TRANSFER-UX-001: the Ethereum Sepolia and Robinhood Chain Testnet native self-transfers are implemented for chat and handoff too.
-    expect(names(capabilityNetworks('transfer'))).toEqual(canvasNetworks('transfer'));
+    // BUILD-BITCOIN-WALLET-003: the Canvas Send card also offers native BTC on Bitcoin, read deterministically (never by the Copilot model).
+    expect(names(capabilityNetworks('transfer'))).toEqual(canvasNetworks('transfer').filter(name => name !== 'Bitcoin'));
     // The owner approved the existing public mainnet Orca journey; testnet-native transfers retain their engineering rollout policy.
     expect(names(copilotCapabilityNetworks('add_liquidity'))).toEqual(canvasNetworks('pool'));
-    expect(names(copilotCapabilityNetworks('transfer'))).toEqual(canvasNetworks('transfer').filter(name => !['Ethereum Sepolia', 'Robinhood Chain Testnet'].includes(name)));
-    expect(names(copilotCapabilityNetworks('transfer', PENDING_AGENT_CAPABILITIES))).toEqual(canvasNetworks('transfer'));
+    expect(names(copilotCapabilityNetworks('transfer'))).toEqual(canvasNetworks('transfer').filter(name => !['Ethereum Sepolia', 'Robinhood Chain Testnet', 'Bitcoin'].includes(name)));
+    expect(names(copilotCapabilityNetworks('transfer', PENDING_AGENT_CAPABILITIES))).toEqual(canvasNetworks('transfer').filter(name => name !== 'Bitcoin'));
   }));
   // BTC-NATIVE-001: Buy Bitcoin examples are authored by the deterministic Buy Bitcoin journey (buy-bitcoin.test.ts, conversation-bitcoin.test.ts), never the Copilot.
-  it.each(STRATEGY_EXAMPLES.filter(example => !example.id.startsWith('buy-bitcoin-')).map(example => [example.id, example.strategy] as const))('%s: said in normal language, the Copilot authors the MCP workflow (same platform hash)',
+  // BUILD-BITCOIN-WALLET-003: so is the native BTC Send (deterministic chat grammar and channel reader: commands.ts, conversation-bitcoin.test.ts).
+  it.each(STRATEGY_EXAMPLES.filter(example => !example.id.startsWith('buy-bitcoin-') && example.id !== 'transfer-bitcoin').map(example => [example.id, example.strategy] as const))('%s: said in normal language, the Copilot authors the MCP workflow (same platform hash)',
     (_, strategy) => withEngineeringScope(() => {
       const { text, model } = naturalTurn(strategy);
       const session = new CopilotSession([], EXAMPLE_ACCOUNT);

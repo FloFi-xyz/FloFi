@@ -30,10 +30,12 @@ describe('BUILD-FLOFI-UNIVERSAL-E2E-001 certification matrix', () => {
     // Every recorded execution supports at least one row: no evidence is left unattributed.
     for (const entry of ledger.entries) expect([entry.id, rows.some(row => row.liveEvidence.includes(entry.id))]).toEqual([entry.id, true]);
   });
-  it('keeps agent surfaces inside the rollout policy and the Developer API on test funds', () => {
+  it('keeps the rollout policy and distinguishes the live native BTC handoff from sandbox-only rows', () => {
     for (const row of rows) {
       if (row.agentRollout) expect([row.id, row.channels.mcp, row.channels.copilot, row.channels.telegram]).toEqual([row.id, false, false, false]);
-      if (row.funds === 'REAL_FUNDS') expect([row.id, row.channels.developerApi]).toEqual([row.id, false]);
+      if (row.funds === 'REAL_FUNDS') expect([row.id, row.channels.developerApi]).toEqual([row.id, row.id === 'transfer-bitcoin']);
+      if (row.id === 'transfer-bitcoin') expect(row).toMatchObject({ network: 'bitcoin', flow: 'bitcoin-transfer', status: 'IMPLEMENTED_UNCERTIFIED',
+        liveEvidence: [], channels: { canvas: true, approve: true, mcp: true, telegram: true, developerApi: true } });
     }
   });
   it('matches the committed matrix (regenerate with FLOFI_WRITE_CERTIFICATION_MATRIX=1)', () => {

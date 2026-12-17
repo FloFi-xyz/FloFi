@@ -7,11 +7,15 @@
  */
 import { isChecksumAddress, transferAllowsRecipients } from '@defi-workflow-engine/action-registry';
 import { solanaAddress, solanaKeyOnCurve } from '@defi-workflow-engine/reference-compiler';
-import { isSolanaTransferNetwork, transferProfileFor } from './robinhood-transfer-authoring';
+import { parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
+import { isBitcoinTransferNetwork, isSolanaTransferNetwork, transferProfileFor } from './robinhood-transfer-authoring';
 
 export type RecipientFormat = { readonly label: string; readonly placeholder: string; normalize(value: string): string | null };
 const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 export const RECIPIENT_FORMATS: Readonly<Record<string, RecipientFormat>> = Object.freeze({
+  bip122: Object.freeze({ label: 'Bitcoin', placeholder: 'Bitcoin address (bc1…, 1… or 3…)', normalize(value: string) {
+    return parseBitcoinAddress(value)?.address ?? null;
+  } }),
   // EIP-55: a single-case body carries no checksum; a mixed-case address must be its exact checksum encoding (a mistyped letter fails).
   eip155: Object.freeze({ label: 'EVM', placeholder: '0x…', normalize(value: string) {
     if (!EVM_ADDRESS.test(value)) return null;
@@ -29,6 +33,7 @@ export const RECIPIENT_FORMATS: Readonly<Record<string, RecipientFormat>> = Obje
 /** `OWNER_ONLY`: the network's transfer profile sends only to the connected owner (test-ETH self-transfers). */
 export type RecipientPolicy = { readonly kind: 'OWNER_ONLY' } | { readonly kind: 'ADDRESS'; readonly format: RecipientFormat } | { readonly kind: 'UNSUPPORTED' };
 export function recipientPolicy(network: string): RecipientPolicy {
+  if (isBitcoinTransferNetwork(network)) return { kind: 'ADDRESS', format: RECIPIENT_FORMATS.bip122! };
   if (isSolanaTransferNetwork(network)) return { kind: 'ADDRESS', format: RECIPIENT_FORMATS.solana! };
   let profile;
   try { profile = transferProfileFor(network); } catch { return { kind: 'UNSUPPORTED' }; }

@@ -32,6 +32,7 @@ const SENTENCES: Readonly<Record<string, string>> = {
   'swap-ethereum-sepolia': 'swap 1 USDC to WETH on Ethereum Sepolia slippage 50 bps',
   'swap-solana': 'swap 1 USDC to SOL on Solana slippage 50 bps',
   'swap-solana-devnet': 'swap 1 devUSDC to SOL on Solana Devnet slippage 50 bps',
+  'transfer-bitcoin': 'send 0.001 BTC on Bitcoin to bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq',
   'transfer-solana': 'send 1 USDC to CtV2foUoy5uJaK5Wybz8Nf1xmC6TgDv93itdja7n9yvH on Solana',
   'transfer-solana-devnet': 'send 0.01 SOL to CtV2foUoy5uJaK5Wybz8Nf1xmC6TgDv93itdja7n9yvH on Solana Devnet',
   'transfer-ethereum-sepolia': 'transfer 0.000001 ETH on Ethereum Sepolia',

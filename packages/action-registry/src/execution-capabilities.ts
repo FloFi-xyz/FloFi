@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import {isLendingComposition,readLendingComposition} from '@defi-workflow-engine/workflow-contracts';
+import {BITCOIN_MAINNET,isLendingComposition,readLendingComposition} from '@defi-workflow-engine/workflow-contracts';
 import {AAVE_V3_BASE_SEPOLIA as lendingAave} from './aave-v3-testnet.js';
 import {LENDING_BASE_SEPOLIA as lendingUni} from './lending-base-sepolia.js';
 /** BUILD-011D-1: execution support is distinct from declarative action compatibility. */
@@ -48,7 +48,7 @@ const adapterVersions: Readonly<Record<string, string>> = Object.freeze({
   'gryloo.calculated-split': '1.0.0', 'gryloo.template': '1.0.0', 'jupiter.swap-v2': '1.0.0',
   'orca.whirlpools-devnet': '1.0.0', 'orca.whirlpools-devnet-liquidity': '1.0.0', 'orca.whirlpools-mainnet-liquidity': '1.0.0', 'evm.native-transfer': '1.0.0',
   'flofi.router': '1.0.0', 'flofi.router.universal': '1.0.0', 'evm.token-transfer': '1.0.0', 'solana.system-transfer': '1.0.0', 'solana.spl-transfer': '1.0.0',
-  'evm.batch-payment': '1.0.0', 'solana.batch-payment': '1.0.0', 'jupiter.perps': '1.0.0',
+  'evm.batch-payment': '1.0.0', 'solana.batch-payment': '1.0.0', 'jupiter.perps': '1.0.0', 'bitcoin.p2wpkh-transfer': '1.0.0',
 });
 const rows: ExecutionCapabilityProfile[] = [];
 function add(actionType: string, adapterId: string, chainId: string, environment: ExecutionEnvironment,
@@ -97,6 +97,11 @@ for (const adapter of ['kamino.klend', 'jupiter.lend'])
 // Gated by an explicit deployment opt-in. Owner execution is implemented; none is demonstrated yet, so no evidence ceiling is claimed.
 for (const action of ['perp.position.open', 'perp.position.close'])
   add(action, 'jupiter.perps', 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', 'MAINNET', fork, null, 'DIRECT_TRANSACTION', ['INJECTED_WALLET', 'QUOTE_PROVIDER', 'REVIEWED_ARTIFACTS'], ['A']);
+// BUILD-BITCOIN-WALLET-003: native BTC transfers on Bitcoin Mainnet from a proven Native SegWit (P2WPKH) address: verified plain-BTC outpoints
+// only (an asset-bearing outpoint classifier is required), a PSBT signed only by the owner's UniSat wallet, the exact verified bytes broadcast once and
+// reconciled at six confirmations (the `bitcoin-transfer` flow). A same-chain transfer only: Bitcoin stays destination-only for every bridge and
+// route (`universal-router-networks.ts`). Gated by an explicit deployment opt-in; none is demonstrated yet, so no evidence ceiling is claimed.
+add('asset.transfer', 'bitcoin.p2wpkh-transfer', BITCOIN_MAINNET, 'MAINNET', fork, null, 'DIRECT_TRANSACTION', ['INJECTED_WALLET', 'QUOTE_PROVIDER', 'REVIEWED_ARTIFACTS'], ['A']);
 // Orca Whirlpools on Solana Devnet with valueless test tokens. Owner execution is implemented; none is demonstrated yet.
 add('asset.swap.exact-input', 'orca.whirlpools-devnet', 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1', 'PUBLIC_TESTNET', fork, null, 'DIRECT_TRANSACTION', ['INJECTED_WALLET', 'QUOTE_PROVIDER', 'REVIEWED_ARTIFACTS'], ['A']);
 // The canonical concentrated-liquidity action on Solana Devnet via Orca Whirlpools (valueless test tokens). Owner execution is implemented; none is demonstrated yet.

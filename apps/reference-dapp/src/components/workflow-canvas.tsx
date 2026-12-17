@@ -1013,7 +1013,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
       } } : {}),
       ...(node.actionType === 'asset.transfer' && nodeRecipient(node) ? { recipient: nodeRecipient(node)! } : {}),
       // V2-UX-TRANSFERS-002: offered on a Send that is the workflow's only step (its own transfer flow keeps the message with its run).
-      ...(node.actionType === 'asset.transfer' && composerActions(workflow).length === 1 && nodeRecipient(node) && !nodeRecipient(node)!.ownerOnly ? { message: {
+      ...(node.actionType === 'asset.transfer' && transferDetails(node as Parameters<typeof transferDetails>[0])?.network !== 'Bitcoin' && composerActions(workflow).length === 1 && nodeRecipient(node) && !nodeRecipient(node)!.ownerOnly ? { message: {
         value: messageDrafts.get(transferMessageKey(workflow.workflowId, node.nodeId)) ?? '', available: messagesAvailable,
         onChange: (next: string) => setTransferMessage(transferMessageKey(workflow.workflowId, node.nodeId), next) } } : {}),
       ...(lendingAction(node.actionType as CryptoAction) && fundingOf(node.nodeId, cryptoSelections[node.nodeId]) ? { funding: fundingOf(node.nodeId, cryptoSelections[node.nodeId])! }

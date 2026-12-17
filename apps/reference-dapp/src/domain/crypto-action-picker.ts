@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { AAVE_V3_LENDING_PROFILES, ASSET_SYMBOL, transferAllowsTokens, UNISWAP_LIQUIDITY_PROFILES, baseAssetRegistry, SOLANA_SWAP_RUNTIMES, ORCA_LIQUIDITY_PROFILES, SOLANA_TRANSFER_PROFILES } from '@defi-workflow-engine/action-registry';
 import { createBaseSepoliaReviewContext, createEthereumSepoliaReviewContext, createReviewContext } from '@defi-workflow-engine/reference-linter';
-import type { Asset, SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { BITCOIN_MAINNET, type Asset, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { createAuthoredTransfer, transferDetails, TRANSFER_NETWORKS, type TransferNetwork } from './robinhood-transfer-authoring';
 import { classifyWalletEnvironment, type WalletEnvironment } from '../wallet/environment';
 import type { Workflow } from './initial-workflow';
@@ -98,7 +98,8 @@ const transfers: readonly CryptoPickerProfile[] = Object.entries(TRANSFER_NETWOR
   : transferAllowsTokens(profile) ? { network, chain: profile.chain, provider: 'Send', get tokens() { return ['ETH', ...featuredNetworkSymbols(profile.chain)]; }, catalog: true }
   : { network, chain: profile.chain, provider: 'Native transfer', tokens: ['ETH'] })
   // BUILD-SOLANA-TRANSFER-UX-001: Solana mainnet-beta (SOL, USDC, USDT, real funds) and Devnet (SOL, devUSDC) on the same Send card.
-  .concat(SOLANA_TRANSFER_PROFILES.map(profile => ({ network: profile.network, chain: profile.chain, provider: 'Send', tokens: profile.assets.map(asset => asset.symbol) })));
+  .concat(SOLANA_TRANSFER_PROFILES.map(profile => ({ network: profile.network, chain: profile.chain, provider: 'Send', tokens: profile.assets.map(asset => asset.symbol) })))
+  .concat({ network: 'Bitcoin', chain: BITCOIN_MAINNET, provider: 'Send', tokens: ['BTC'] });
 // BUILD AAVE-V3-EXPANSION-001: one entry per Aave market, listing every registered reserve (its original verified asset first). Live reserve
 // state (frozen, paused, caps, liquidity, the owner's positions) is read by the card picker through `supplyReserves` and only orders and
 // explains the options (`lending-card-catalog.ts`); Simulate re-reads it and refuses fail-closed.
@@ -118,7 +119,7 @@ const lendingProfiles: Readonly<Record<SolanaLendingAction, readonly CryptoPicke
   repay: [...lending, ...solanaLending('repay')], withdraw: [...lending, ...solanaLending('withdraw')] };
 export function cryptoProfiles(action: CryptoAction): readonly CryptoPickerProfile[] { return action === 'swap' ? swaps : action === 'pool' ? pools : action === 'transfer' ? transfers : lendingProfiles[action]; }
 export function cryptoNetworks(action: CryptoAction, environment: WalletEnvironment) {
-  return cryptoProfiles(action).filter(profile => environment !== 'unknown' && classifyWalletEnvironment(profile.chain) === environment);
+  return cryptoProfiles(action).filter(profile => profile.chain === BITCOIN_MAINNET ? environment === 'mainnet' : environment !== 'unknown' && classifyWalletEnvironment(profile.chain) === environment);
 }
 /**
  * The network a new card starts on (an authoring default only; the owner can change it): the network the connected EVM wallet is on when it serves

@@ -14,6 +14,7 @@ import { RichReply } from './copilot-rich-text';
 import { streamProgressLabel } from '../state/copilot-agent-stream';
 import { CopilotAutomationManager } from './copilot-automation-manager';
 import { AmountShortcuts } from './amount-shortcuts';
+import { BitcoinChatCard } from './dashboard/bitcoin-chat-card';
 import type { AwaitingAmount } from '../domain/amount-shortcuts';
 import { FloFiAvatar, UserAvatar } from './flofi-avatar';
 import { focusCanvasStep } from './editor-overview-panel';
@@ -114,6 +115,8 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
         {message.role === 'ai' || message.role === 'flofi' ? <>
           <CopilotMessage text={message.text} notes={message.role === 'ai' || !message.review ? message.notes : undefined} options={message.review || message.question ? undefined : options} link={message.link} explorer={message.explorer} verbatim={message.verbatim} rich={message.role === 'ai' && message.rich === true} actions={written === last} disabled={busy} onPick={send}/>
           {/* P1-03: the card this change is about, brought into view and focused (presentation only). */}
+          {/* BUILD-BITCOIN-WALLET-003: a live native BTC transfer card (every value from the server; nothing sent before Review and signature). */}
+          {written.bitcoinSend && <BitcoinChatCard request={written.bitcoinSend}/>}
           {message.focus && <button type="button" className="quiet chat-view-in-plan" onClick={() => (showStep ?? focusCanvasStep)(message.focus!)}>{tr('View in plan')}</button>}
           {message.cloakCard && CloakChatCard && <Suspense fallback={null}><CloakChatCard seed={message.cloakCard} language={language === 'PT' ? 'PT' : 'EN'}/></Suspense>}
           {message.review && (!reviewInPanel || presentation?.reviews) && <ConversationReviewCard review={message.review} language={message.language ?? language}/>}

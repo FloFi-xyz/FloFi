@@ -44,7 +44,8 @@ describe('BUILD-FLOFI-UNIVERSAL-E2E-001 owner-wallet runtime selection', () => {
     const kinds = Object.fromEntries(composed.map(({ id, workflow }) => [id, selectOwnerRuntime(workflow, quiet(true)).kind]));
     for (const [id, kind] of Object.entries(kinds)) {
       const action = STRATEGY_EXAMPLES.find(example => example.id === id)!.strategy.action;
-      const expected = ({ swap: id.includes('solana') ? 'solana-swap' : 'public', transfer: id.includes('solana') ? 'solana-transfer' : 'transfer',
+      // BUILD-BITCOIN-WALLET-003: no browser transfer runtime takes a native BTC Send: the Bitcoin coordinator card (`bitcoin-transfer` flow) runs it.
+      const expected = ({ swap: id.includes('solana') ? 'solana-swap' : 'public', transfer: id.includes('solana') ? 'solana-transfer' : id.includes('bitcoin') ? null : 'transfer',
         // P0 catalog reliability: the Solana ⇄ EVM directions are Universal Router rows, and (BUILD-FLOFI-POST-257-HOTFIX-001) so are the EVM bridges
         // with their own destination asset; every other bridge example is a certified Router route.
         // BTC-NATIVE-001: Buy Bitcoin examples are Universal Router rows (Bitcoin is a universal destination only).

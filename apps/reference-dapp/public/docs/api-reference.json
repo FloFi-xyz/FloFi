@@ -63,7 +63,8 @@
                 "arbitrum-one",
                 "ethereum",
                 "solana",
-                "robinhood"
+                "robinhood",
+                "bitcoin"
               ]
             }
           },
@@ -3683,7 +3684,7 @@
                     "type": "string"
                   },
                   "network": {
-                    "description": "The network of this same-chain transfer (real funds).",
+                    "description": "The network of this same-chain transfer (real funds). bitcoin: native BTC on Bitcoin Mainnet only (never WBTC or another token), to an explicit Bitcoin address, signed in the owner's own Bitcoin wallet; Bitcoin is never a bridge source.",
                     "anyOf": [
                       {
                         "const": "robinhood",
@@ -3704,11 +3705,15 @@
                       {
                         "const": "solana",
                         "type": "string"
+                      },
+                      {
+                        "const": "bitcoin",
+                        "type": "string"
                       }
                     ]
                   },
                   "asset": {
-                    "description": "EVM: native ETH, or a symbol or whole name of the selected network's validated official catalog. Solana: SOL, USDC or USDT, or an SPL token mint address together with decimals and tokenProgram.",
+                    "description": "EVM: native ETH, or a symbol or whole name of the selected network's validated official catalog. Solana: SOL, USDC or USDT, or an SPL token mint address together with decimals and tokenProgram. Bitcoin: BTC only.",
                     "anyOf": [
                       {
                         "const": "ETH",
@@ -3716,6 +3721,10 @@
                       },
                       {
                         "const": "SOL",
+                        "type": "string"
+                      },
+                      {
+                        "const": "BTC",
                         "type": "string"
                       },
                       {
@@ -3733,7 +3742,7 @@
                     "type": "string"
                   },
                   "recipient": {
-                    "description": "Recipient. EVM: omit to transfer to the wallet that signs in the FloFi app (bound at Review). Solana: required — the destination wallet; FloFi never substitutes the signing wallet.",
+                    "description": "Recipient. EVM: omit to transfer to the wallet that signs in the FloFi app (bound at Review). Solana and Bitcoin: required — the destination address; FloFi never substitutes the signing wallet.",
                     "anyOf": [
                       {
                         "pattern": "^0x[0-9a-fA-F]{40}$",
@@ -3747,6 +3756,13 @@
                         "minLength": 32,
                         "maxLength": 44,
                         "description": "Solana recipient wallet address.",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^(?:bc1[02-9ac-hj-np-z]{11,71}|BC1[02-9AC-HJ-NP-Z]{11,71}|[13][1-9A-HJ-NP-Za-km-z]{24,34})$",
+                        "minLength": 26,
+                        "maxLength": 74,
+                        "description": "Bitcoin Mainnet recipient address, exactly as the user wrote it.",
                         "type": "string"
                       }
                     ]
@@ -5182,7 +5198,7 @@
                               "type": "string"
                             },
                             "network": {
-                              "description": "The network of this same-chain transfer (real funds).",
+                              "description": "The network of this same-chain transfer (real funds). bitcoin: native BTC on Bitcoin Mainnet only (never WBTC or another token), to an explicit Bitcoin address, signed in the owner's own Bitcoin wallet; Bitcoin is never a bridge source.",
                               "anyOf": [
                                 {
                                   "const": "robinhood",
@@ -5203,11 +5219,15 @@
                                 {
                                   "const": "solana",
                                   "type": "string"
+                                },
+                                {
+                                  "const": "bitcoin",
+                                  "type": "string"
                                 }
                               ]
                             },
                             "asset": {
-                              "description": "EVM: native ETH, or a symbol or whole name of the selected network's validated official catalog. Solana: SOL, USDC or USDT, or an SPL token mint address together with decimals and tokenProgram.",
+                              "description": "EVM: native ETH, or a symbol or whole name of the selected network's validated official catalog. Solana: SOL, USDC or USDT, or an SPL token mint address together with decimals and tokenProgram. Bitcoin: BTC only.",
                               "anyOf": [
                                 {
                                   "const": "ETH",
@@ -5215,6 +5235,10 @@
                                 },
                                 {
                                   "const": "SOL",
+                                  "type": "string"
+                                },
+                                {
+                                  "const": "BTC",
                                   "type": "string"
                                 },
                                 {
@@ -5232,7 +5256,7 @@
                               "type": "string"
                             },
                             "recipient": {
-                              "description": "Recipient. EVM: omit to transfer to the wallet that signs in the FloFi app (bound at Review). Solana: required — the destination wallet; FloFi never substitutes the signing wallet.",
+                              "description": "Recipient. EVM: omit to transfer to the wallet that signs in the FloFi app (bound at Review). Solana and Bitcoin: required — the destination address; FloFi never substitutes the signing wallet.",
                               "anyOf": [
                                 {
                                   "pattern": "^0x[0-9a-fA-F]{40}$",
@@ -5246,6 +5270,13 @@
                                   "minLength": 32,
                                   "maxLength": 44,
                                   "description": "Solana recipient wallet address.",
+                                  "type": "string"
+                                },
+                                {
+                                  "pattern": "^(?:bc1[02-9ac-hj-np-z]{11,71}|BC1[02-9AC-HJ-NP-Z]{11,71}|[13][1-9A-HJ-NP-Za-km-z]{24,34})$",
+                                  "minLength": 26,
+                                  "maxLength": 74,
+                                  "description": "Bitcoin Mainnet recipient address, exactly as the user wrote it.",
                                   "type": "string"
                                 }
                               ]

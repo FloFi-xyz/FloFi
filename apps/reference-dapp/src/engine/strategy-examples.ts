@@ -29,6 +29,7 @@ export const STRATEGY_EXAMPLES: readonly { readonly id: string; readonly strateg
   { id: 'swap-ethereum-sepolia', strategy: { action: 'swap', network: 'ethereum-sepolia', inputAsset: 'USDC', outputAsset: 'WETH', amount: '1', slippageBps: 50 } },
   { id: 'swap-solana', strategy: { action: 'swap', network: 'solana', inputAsset: 'USDC', outputAsset: 'SOL', amount: '1', slippageBps: 50 } },
   { id: 'swap-solana-devnet', strategy: { action: 'swap', network: 'solana-devnet', inputAsset: 'devUSDC', outputAsset: 'SOL', amount: '1', slippageBps: 50 } },
+  { id: 'transfer-bitcoin', strategy: { action: 'transfer', network: 'bitcoin', asset: 'BTC', amount: '0.001', recipient: 'bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq' } },
   { id: 'transfer-solana', strategy: { action: 'transfer', network: 'solana', asset: 'USDC', amount: '1', recipient: EXAMPLE_SOLANA_RECIPIENT } },
   { id: 'batch-payment-solana', strategy: { action: 'batch_payment', network: 'solana', asset: 'USDC',
     recipients: [{ recipient: EXAMPLE_SOLANA_PAYEES[0], amount: '1' }, { recipient: EXAMPLE_SOLANA_PAYEES[1], amount: '2' }] } },

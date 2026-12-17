@@ -19,7 +19,7 @@ const A = '0x' + 'a1'.repeat(20), B = '0x' + 'b2'.repeat(20), C = '0x' + 'c3'.re
 const BATCH = { action: 'batch_payment', network: 'base', asset: 'USDC', recipients: [{ recipient: A, amount: '25' }, { recipient: B, amount: '50' }, { recipient: C, amount: '75' }] };
 const TRANSFER = { action: 'transfer', network: 'base', asset: 'USDC', amount: '5', recipient: A };
 const SOLANA = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
-const FLOWS = ['base-mainnet-transfer', 'arbitrum-mainnet-transfer', 'ethereum-mainnet-transfer', 'robinhood-mainnet-transfer', 'solana-transfer'] as const;
+const FLOWS = ['base-mainnet-transfer', 'arbitrum-mainnet-transfer', 'ethereum-mainnet-transfer', 'robinhood-mainnet-transfer', 'solana-transfer', 'bitcoin-transfer'] as const;
 /**
  * A live mainnet deployment WITH workflow runs and user-funded groups on Base (KAN-20: and on Solana mainnet, so a Solana batch is refused by the
  * production rule itself, never by a missing chain): a production key still never approves a batch.
@@ -125,5 +125,28 @@ describe('BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 review DEV-BP-4: a Bat
     const strategy = await createStrategy(ctx, { strategy: BATCH });
     const refused = await refusalOf(() => simulateStoredStrategy(ctx, strategy.id, {}));
     expect([refused.code, refused.status, refused.reason]).toEqual(['CAPABILITY_NOT_SUPPORTED', 422, 'SIMULATION_REQUIRES_OWNER_BROWSER']);
+  });
+});
+
+describe('Native Bitcoin Developer API handoff', () => {
+  it('binds a standalone BTC transfer to the wallet flow and refuses sandbox funds', async () => {
+    const strategy = { action: 'transfer', network: 'bitcoin', asset: 'BTC', amount: '0.001',
+      recipient: 'bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq' };
+    const ctx = context(), created = await createStrategy(ctx, { strategy });
+    expect(created).toMatchObject({ authority: 'NONE', fundsClass: 'REAL_FUNDS', availability: { approvable: true },
+      executionPlan: { kind: 'SINGLE_FLOW', steps: [{ network: 'bitcoin', action: 'transfer' }] } });
+    expect((await validateStoredStrategy(ctx, created.id)).availability).toEqual(created.availability);
+    expect((await refusalOf(() => createStrategy(context('sandbox'), { strategy }))).reason).toBe('SANDBOX_TEST_FUNDS_ONLY');
+    const capabilities = await listCapabilities(ctx, { network: 'bitcoin', action: 'transfer' });
+    expect(capabilities.data).toMatchObject([{ executionPlan: { kind: 'SINGLE_FLOW' },
+      operations: { approve: { available: true }, execute: { available: false }, simulate: { available: false, reason: 'SIMULATION_REQUIRES_OWNER_BROWSER' } } }]);
+    // Capture the immutable draft at the persistence boundary without creating an approval or issuing a link.
+    let draft: Parameters<HandoffStore['create']>[0] | undefined;
+    const handoffs = { purge: async () => undefined, create: async (value: Parameters<HandoffStore['create']>[0]) => {
+      draft = value;
+      return { ok: false, code: 'HANDOFF_PENDING_LIMIT' } as const;
+    } } as unknown as HandoffStore;
+    await refusalOf(() => createApproval({ ...ctx, handoffs }, { strategyId: created.id, workflowHash: created.workflowHash }));
+    expect(draft).toMatchObject({ workflowHash: created.workflowHash, strategy, plan: { kind: 'SINGLE_FLOW', flow: 'bitcoin-transfer' } });
   });
 });

@@ -41,6 +41,7 @@ import { portugueseMainnetProduct } from './pt-mainnet-product';
 import { portugueseConcurrency } from './pt-concurrency';
 import { portugueseUniversalBridge } from './pt-universal-bridge';
 import { portugueseBuyBitcoin } from './pt-buy-bitcoin';
+import { portugueseBitcoinSend } from './pt-bitcoin-send';
 import { portugueseCatalogReliability } from './pt-catalog-reliability';
 import { portugueseWorkflowExecution } from './pt-workflow-execution';
 import { portugueseConversation } from './pt-conversation';
@@ -412,6 +413,8 @@ export const portuguese: Readonly<Record<string, string>> = {
   ...portugueseChannelExecutionParity,
   // V2-MCP-APPROVAL-UX-003: the external approval card in the V2 Design System (new keys).
   ...portugueseSigningCardV2,
+  // BUILD-BITCOIN-WALLET-003: Send Bitcoin (owner-signed native BTC transfers).
+  ...portugueseBitcoinSend,
   // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: position Review row values; last, so their templates never shadow another message.
   ...portugueseLiquidityPositionValues,
 };

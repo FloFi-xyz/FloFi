@@ -47,7 +47,7 @@ const PT = {
     asks: ['Trocar', 'Mudar de rede', 'Depositar na Aave', 'Adicionar liquidez', 'Transferir'],
     askLabel: (ask: string) => `Experimentar: ${ask}`,
     soonAsk: 'Comprar toda sexta', soon: 'Em breve',
-    networksLabel: 'Em 6 redes', receiveOnly: 'só recebe BTC nativo', channelsLabel: 'No app, no chat e na sua IA',
+    networksLabel: 'Em 6 redes', receiveOnly: 'só recebe BTC nativo', bitcoinSends: 'envia e recebe BTC nativo', channelsLabel: 'No app, no chat e na sua IA',
     channels: [['App FloFi', 'Beta'], ['Claude e ChatGPT', 'Beta'], ['Telegram', 'Conforme acesso'], ['API e SDK', 'Acesso limitado']],
     safetyTitle: ['A decisão é', 'sempre', 'sua.'],
     safety: ['Suas chaves ficam com você.', 'Rede, saldo e permissões conferidos antes.', 'Cada passo acompanhado até o fim.'],
@@ -212,7 +212,7 @@ const EN: Copy = {
     asks: ['Swap', 'Change networks', 'Deposit on Aave', 'Add liquidity', 'Transfer'],
     askLabel: (ask: string) => `Try it: ${ask}`,
     soonAsk: 'Buy every Friday', soon: 'Coming soon',
-    networksLabel: 'On 6 networks', receiveOnly: 'receives native BTC only', channelsLabel: 'In the app, in chat and in your AI',
+    networksLabel: 'On 6 networks', receiveOnly: 'receives native BTC only', bitcoinSends: 'sends and receives native BTC', channelsLabel: 'In the app, in chat and in your AI',
     channels: [['FloFi app', 'Beta'], ['Claude and ChatGPT', 'Beta'], ['Telegram', 'Subject to access'], ['API and SDK', 'Limited access']],
     safetyTitle: ['The decision is', 'always', 'yours.'],
     safety: ['Your keys stay with you.', 'Network, balance and permissions checked first.', 'Every step tracked to the end.'],
@@ -344,6 +344,14 @@ const EN: Copy = {
 };
 
 export const SITE_COPY: Readonly<Record<SiteLanguage, Copy>> = { PT, EN };
+/**
+ * BUILD-BITCOIN-WALLET-003: the capability table once the deployment offers native BTC sending (`server/bitcoin-wallet/availability.ts`): Bitcoin's
+ * Transfer cell says native BTC; moving BTC to another network stays receive-only (BTC-origin routes are a separate build).
+ */
+export function capabilityRows(language: SiteLanguage, bitcoinSending: boolean): readonly (readonly string[])[] {
+  const rows = SITE_COPY[language].how.tableRows;
+  return bitcoinSending ? rows.map(row => row[0] === 'Bitcoin' ? [row[0]!, row[1]!, row[2]!, language === 'PT' ? 'BTC nativo' : 'Native BTC', ...row.slice(4)] : row) : rows;
+}
 /**
  * BUILD-FLOFI-UX-005: the networks the site names, shown as their logos. Each mark is a reviewed local file (sources in
  * public/brand/crypto/sources.md and public/brand/robinhood-avatar.source.md, never recoloured or cropped beyond a round frame); each

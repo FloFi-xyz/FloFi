@@ -18,6 +18,11 @@
 import { recordBoundOrigins } from '../workflow-runs/execution-origins.ts';
 import type { Database, Queryable, Row } from '@defi-workflow-engine/cloud-runtime';
 import type { ExecutionPlan } from '../mcp/execution.ts';
+import type { CloudRun } from '../server/flow-runtime.ts';
+
+/** BUILD-BITCOIN-WALLET-003: a reconciled native BTC transfer's evidence bundle, as its run record stores it (`transfer-service.ts`). */
+export type SharedBitcoinEvidence = { readonly bundleHash: string;
+  readonly bundle: { readonly environment: string; readonly outcome: string } & Readonly<Record<string, unknown>> };
 
 // BUILD-AUTOMATION-001: AUTOMATION_RULE (migration 0010) — an owner's automation, proposing to that same owner.
 // BUILD-FLOFI-UNIVERSAL-SINGLE-AUTH-MAINNET-001: EDITOR_SESSION (migration 0022) — the signed-in FloFi account handing its own Canvas workflow to
@@ -88,6 +93,8 @@ export interface HandoffStore {
   readonly revokeForRequester: (handoffId: string, requester: RequesterScope, now: Date) => Promise<HandoffRecord | null>;
   /** A fresh approval-session secret digest for an open handoff of this requester (replaces the previous one). */
   readonly openSession: (handoffId: string, requester: RequesterScope, digest: Buffer, expiresAt: Date, now: Date) => Promise<HandoffRecord | null>;
+  /** A shared native Bitcoin transfer run bound to this applied handoff (its Review names the handoff), with its evidence. */
+  readonly sharedBitcoinRun?: (handoffId: string, runId: string) => Promise<{ run: CloudRun; owner: string; evidence: SharedBitcoinEvidence | null } | null>;
   /** Records runs started from this handoff by its claimant (bounded list). */
   readonly bindRuns: (handoffId: string, runIds: readonly string[]) => Promise<void>;
   /** The claimant's choice to share run status with the requester. */
@@ -230,6 +237,25 @@ export function createPgHandoffStore(db: Database, tenantId: string): HandoffSto
       await tx.query('UPDATE mcp_handoffs SET signing_digest = $3, signing_expires_at = $4 WHERE tenant_id = $1 AND handoff_id = $2', [tenantId, handoffId, digest, expiresAt]);
       return { ...h, signingExpiresAt: expiresAt };
     }),
+    // No wallet projection exists for BTC. Require both the server-bound run id and the immutable approval id in its Review.
+    async sharedBitcoinRun(handoffId, runId) {
+      const row = (await db.query<{ status: string; provenance: string; error_code: string | null; needs_observation: boolean;
+        attention_required: boolean; has_evidence: boolean; created_at: Date; updated_at: Date; owner: string;
+        evidence: SharedBitcoinEvidence | null }>(`
+        SELECT r.status, r.provenance, r.error_code, r.needs_observation, r.attention_required, r.has_evidence, r.created_at, r.updated_at,
+          data.record #>> '{review,owner}' AS owner, data.record->'evidence' AS evidence
+        FROM mcp_handoffs h JOIN execution_runs r ON r.tenant_id=h.tenant_id AND r.run_id=ANY(h.run_ids)
+        JOIN LATERAL (SELECT split_part(convert_from(bytes,'UTF8'), E'\\n', 1)::jsonb AS record FROM execution_log_segments
+          WHERE tenant_id=r.tenant_id AND namespace=r.namespace AND name=r.log_name ORDER BY seq DESC LIMIT 1) data ON true
+        WHERE h.tenant_id=$1 AND h.handoff_id=$2 AND h.status='APPLIED' AND h.share_status AND h.plan->>'flow'='bitcoin-transfer'
+          AND r.flow='bitcoin-transfer' AND r.run_id=$3 AND data.record #>> '{review,handoffId}'=h.handoff_id
+          AND data.record->>'id'=r.run_id`, [tenantId, handoffId, runId])).rows[0];
+      if (!row) return null;
+      return { owner: row.owner, evidence: row.evidence, run: { runId, workflowId: runId, flow: 'bitcoin-transfer', status: row.status,
+        provenance: row.provenance, ownerAccount: null, errorCode: row.error_code, needsObservation: row.needs_observation,
+        attentionRequired: row.attention_required, hasEvidence: row.has_evidence, createdAt: row.created_at.toISOString(),
+        updatedAt: row.updated_at.toISOString(), attempts: [] } };
+    },
     async bindRuns(handoffId, runIds) {
       const bound = await db.query<{ requester_kind: string; client_id: string; run_ids: string[] }>(`UPDATE mcp_handoffs
         SET run_ids = (SELECT array_agg(DISTINCT r ORDER BY r) FROM unnest(run_ids || $3::text[]) AS r)
