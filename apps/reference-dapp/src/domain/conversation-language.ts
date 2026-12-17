@@ -82,3 +82,14 @@ export function replyLanguage(text: string, interfaceLanguage: ReplyLanguage, st
   if (detected) return { language: detected, state: { language: detected, chosen: false } };
   return { language: state?.language ?? interfaceLanguage, state };
 }
+
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-002 (P08): the language a reopened conversation was being held in, from its own messages (newest first): an explicit choice
+ * the person made holds; otherwise the newest message of theirs that tells a language. Null when nothing does (the interface language then applies).
+ * Reopening used to start from nothing, so a short answer like "arbitrum" after a Portuguese exchange was answered in the interface's English.
+ */
+export function restoredConversationLanguage(texts: readonly string[]): ConversationLanguageState {
+  for (let at = texts.length - 1; at >= 0; at--) { const requested = languageRequest(texts[at]!); if (requested) return { language: requested, chosen: true }; }
+  for (let at = texts.length - 1; at >= 0; at--) { const detected = detectLanguage(texts[at]!); if (detected) return { language: detected, chosen: false }; }
+  return null;
+}

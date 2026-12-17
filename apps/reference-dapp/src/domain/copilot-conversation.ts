@@ -407,7 +407,12 @@ export const emptyConversation = (): CopilotConversation => ({ transcript: [], s
 export type CopilotBinding = { readonly workflowId: string; readonly revision: number; readonly digest: string; readonly wallet: string | null;
   readonly walletChainId: string | null; readonly solanaOwner: string | null };
 /** The open request as it may be kept with a conversation: the engine's own state for it (never a referent, an offer, a saved name or learning), and its binding. */
-export type RestorableCopilot = { readonly format: 'flofi.copilot-question.v1'; readonly state: CopilotConversation; readonly bound: CopilotBinding };
+export type RestorableCopilot = { readonly format: 'flofi.copilot-question.v1'; readonly state: CopilotConversation; readonly bound: CopilotBinding;
+  /**
+   * BUILD-FLOFI-PRODUCT-FIX-002 (P08): the saved recipients the request's words named, by id only (never a label or an address). A restored
+   * question comes back only where every one of them is still in the account's list, which then masks those names again before any model turn.
+   */
+  readonly recipientIds?: readonly string[] };
 /** A digest of a plan's canonical content (keys sorted): equality only, never security. */
 function contentDigest(value: unknown): string {
   const canonical = (item: unknown): string => Array.isArray(item) ? `[${item.map(canonical).join(',')}]`
@@ -447,17 +452,25 @@ export function namesSavedRecipient(state: Pick<CopilotConversation, 'transcript
     .some(text => maskSavedRecipients(text, recipients) !== text.normalize('NFC'));
 }
 export function restorableCopilot(state: CopilotConversation, recipients: readonly SavedRecipient[] = []): RestorableCopilot | null {
-  const draft = state.draft;
-  if (!draft || state.batchHold || state.offer || state.recipientOffer || state.recipientMasks?.length) return null;
-  // Final review (TRANSFER-PAYMENTS-1): nor one that names a saved recipient of the account (`recipients`, the page's list) where no turn masked
-  // it (a local edit, an answer here): the page that reopens it might no longer know that name, and the next model turn would send it unmasked.
-  if (namesSavedRecipient(state, recipients)) return null;
-  const bound = copilotBinding(draft.snapshot);
+  // BUILD-FLOFI-PRODUCT-FIX-002 (P08): an engine question (a draft), or the payment request the agent holds while its own free-text question is open
+  // ("Which network?" after "enviar 0.1 usdc para alrimar e dayane"): that request has no draft and was never kept, so reopening the conversation
+  // lost it and "arbitrum" was read as a new, unrelated message.
+  const draft = state.draft, held = draft ? null : state.batchQuestion ?? null;
+  if ((!draft && !held) || state.batchHold || state.offer || state.recipientOffer) return null;
+  // Saved recipients the request named and a turn masked are kept by id only (re-resolved and masked again on restore). Final review
+  // (TRANSFER-PAYMENTS-1): one naming a saved recipient no turn masked (a local edit, an answer here) is still not kept: the page that reopens it
+  // might no longer know that name, and the next model turn would send it unmasked.
+  const masked = state.recipientMasks ?? [], recipientIds = [...new Set(masked.map(recipient => recipient.id))];
+  if (namesSavedRecipient(state, recipients.filter(recipient => !recipientIds.includes(recipient.id)))) return null;
+  if (masked.some(recipient => !recipients.some(live => live.id === recipient.id && live.label === recipient.label))) return null;
+  const bound = copilotBinding(draft ? draft.snapshot : held!.snapshot);
   if (!bound) return null;
-  const { snapshot: _snapshot, ...question } = draft; void _snapshot;
-  const kept: Record<string, unknown> = { referents: [], draft: question };
+  const kept: Record<string, unknown> = { referents: [] };
+  if (draft) { const { snapshot: _snapshot, ...question } = draft; void _snapshot; kept.draft = question; }
+  else { kept.draft = null; kept.batchQuestion = { words: held!.words }; }
   for (const key of KEPT_STATE) if (state[key] !== undefined) kept[key] = state[key];
-  try { return { format: 'flofi.copilot-question.v1', state: JSON.parse(JSON.stringify(kept)) as CopilotConversation, bound }; } catch { return null; }
+  try { return { format: 'flofi.copilot-question.v1', state: JSON.parse(JSON.stringify(kept)) as CopilotConversation, bound, ...recipientIds.length ? { recipientIds } : {} }; }
+  catch { return null; }
 }
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 /** Review CHAT-7: a step a kept question points at is one of the plan's own steps (bound by the plan's content), never a pending or earlier proposal. */
@@ -471,14 +484,25 @@ const keptExtras = (extras: unknown) => isRecord(extras) && (extras.target === u
  * proposal, otherwise the question does not come back (a record of another version is dropped, never half-read). Review CHAT-6: a record that
  * still carries saved-recipient masks (never kept now) does not come back at all: without its masks, a name it masked could reach a model.
  */
-export function restoredCopilot(value: unknown): { readonly state: CopilotConversation; readonly bound: CopilotBinding; readonly saved: RestorableCopilot } | null {
+export function restoredCopilot(value: unknown): { readonly state: CopilotConversation; readonly bound: CopilotBinding; readonly saved: RestorableCopilot;
+  readonly recipientIds: readonly string[] } | null {
   if (!isRecord(value) || value.format !== 'flofi.copilot-question.v1' || !isRecord(value.state) || !isRecord(value.bound)) return null;
   const stored = value.state, bound = value.bound, draft = stored.draft;
-  if (!isRecord(draft) || !isRecord(draft.intent) || !Array.isArray(draft.options) || !draft.options.every(option => isRecord(option) && typeof option.label === 'string'
-    && isRecord(option.fill) && (option.fill.kind === 'ACTION' && isRecord(option.fill.patch) || option.fill.kind === 'EXTRAS' && keptExtras(option.fill.extras)
-      || option.fill.kind === 'TARGET' && nodeTarget(option.fill.target)))) return null;
-  if (draft.extras !== undefined && !keptExtras(draft.extras)) return null;
-  try { parseCopilotIntentV2(draft.intent); } catch { return null; }
+  // P08: a held payment request (no draft): only its bounded words, as the user wrote them in this conversation.
+  const heldWords = !isRecord(draft) && isRecord(stored.batchQuestion) && Array.isArray(stored.batchQuestion.words)
+    && stored.batchQuestion.words.length > 0 && stored.batchQuestion.words.length <= COPILOT_V2_LIMITS.maxSegmentUserTurns
+    && stored.batchQuestion.words.every(word => typeof word === 'string' && word.length > 0 && word.length <= COPILOT_LIMITS.maxUserMessageLength)
+    ? stored.batchQuestion.words as readonly string[] : null;
+  const recipientIds = value.recipientIds === undefined ? [] : Array.isArray(value.recipientIds) && value.recipientIds.length <= SAVED_RECIPIENT_LIMITS.maxPerAccount
+    && value.recipientIds.every(id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(id)) ? value.recipientIds as readonly string[] : null;
+  if (!recipientIds) return null;
+  if (!heldWords) {
+    if (!isRecord(draft) || !isRecord(draft.intent) || !Array.isArray(draft.options) || !draft.options.every(option => isRecord(option) && typeof option.label === 'string'
+      && isRecord(option.fill) && (option.fill.kind === 'ACTION' && isRecord(option.fill.patch) || option.fill.kind === 'EXTRAS' && keptExtras(option.fill.extras)
+        || option.fill.kind === 'TARGET' && nodeTarget(option.fill.target)))) return null;
+    if (draft.extras !== undefined && !keptExtras(draft.extras)) return null;
+    try { parseCopilotIntentV2(draft.intent); } catch { return null; }
+  }
   if (stored.recipientMasks !== undefined && !(Array.isArray(stored.recipientMasks) && stored.recipientMasks.length === 0)) return null;
   const state: Record<string, unknown> = {};
   for (const key of KEPT_STATE) if (stored[key] !== undefined) state[key] = stored[key];
@@ -487,22 +511,37 @@ export function restoredCopilot(value: unknown): { readonly state: CopilotConver
   if (typeof bound.workflowId !== 'string' || typeof bound.revision !== 'number' || typeof bound.digest !== 'string') return null;
   const binding: CopilotBinding = { workflowId: bound.workflowId, revision: bound.revision, digest: bound.digest, wallet: typeof bound.wallet === 'string' ? bound.wallet : null,
     walletChainId: typeof bound.walletChainId === 'string' ? bound.walletChainId : null, solanaOwner: typeof bound.solanaOwner === 'string' ? bound.solanaOwner : null };
-  const { snapshot: _snapshot, ...question } = draft; void _snapshot;
+  const ids = recipientIds.length ? { recipientIds: [...recipientIds] } : {};
+  if (heldWords) {
+    let saved: RestorableCopilot;
+    try { saved = JSON.parse(JSON.stringify({ format: 'flofi.copilot-question.v1', state: { ...state, referents: [], draft: null, batchQuestion: { words: heldWords } },
+      bound: binding, ...ids })) as RestorableCopilot; } catch { return null; }
+    return { state: { ...emptyConversation(), ...state as Partial<CopilotConversation>, referents: [], draft: null,
+      batchQuestion: { words: [...heldWords], snapshot: UNBOUND_SNAPSHOT } }, bound: binding, saved, recipientIds };
+  }
+  const { snapshot: _snapshot, ...question } = draft as Record<string, unknown>; void _snapshot;
   let saved: RestorableCopilot;
-  try { saved = JSON.parse(JSON.stringify({ format: 'flofi.copilot-question.v1', state: { ...state, referents: [], draft: question }, bound: binding })) as RestorableCopilot; }
+  try { saved = JSON.parse(JSON.stringify({ format: 'flofi.copilot-question.v1', state: { ...state, referents: [], draft: question }, bound: binding, ...ids })) as RestorableCopilot; }
   catch { return null; }
   return { state: { ...emptyConversation(), ...state as Partial<CopilotConversation>, referents: [], draft: { ...question as unknown as Draft, snapshot: UNBOUND_SNAPSHOT } },
-    bound: binding, saved };
+    bound: binding, saved, recipientIds };
 }
 /**
  * The restored question bound to `now` — only when `now` is exactly the context it was asked in (the same plan, revision and content, no pending
  * proposal, the same wallets); null otherwise (it stays unbound, and an answer is refused as stale, as for any question whose context changed).
  */
-export function rebindCopilot(state: CopilotConversation, bound: CopilotBinding, now: ContextSnapshot): CopilotConversation | null {
-  if (!state.draft || state.draft.snapshot !== UNBOUND_SNAPSHOT) return null;
+export function rebindCopilot(state: CopilotConversation, bound: CopilotBinding, now: ContextSnapshot,
+  /** P08: the saved recipients the kept request named (ids) and the account's list now; every one must still be there, or nothing is rebound. */
+  named: { readonly ids: readonly string[]; readonly recipients: readonly SavedRecipient[] } = { ids: [], recipients: [] }): CopilotConversation | null {
+  const unboundDraft = state.draft?.snapshot === UNBOUND_SNAPSHOT, unboundHeld = !state.draft && state.batchQuestion?.snapshot === UNBOUND_SNAPSHOT;
+  if (!unboundDraft && !unboundHeld) return null;
   const current = copilotBinding(now);
   if (!current || JSON.stringify(current) !== JSON.stringify(bound)) return null;
-  return { ...state, draft: { ...state.draft, snapshot: now } };
+  const masks = named.ids.map(id => named.recipients.find(recipient => recipient.id === id));
+  if (masks.some(recipient => !recipient)) return null;
+  const restoredMasks = masks.length ? { recipientMasks: masks as SavedRecipient[] } : {};
+  return unboundDraft ? { ...state, ...restoredMasks, draft: { ...state.draft!, snapshot: now } }
+    : { ...state, ...restoredMasks, batchQuestion: { words: state.batchQuestion!.words, snapshot: now } };
 }
 export const snapshotOf = (env: CopilotEnvironment): ContextSnapshot =>
   ({ workflow: env.workflow, pending: env.pending, wallet: env.wallet, walletChainId: env.walletChainId, solanaOwner: env.verified?.solanaOwner ?? null });

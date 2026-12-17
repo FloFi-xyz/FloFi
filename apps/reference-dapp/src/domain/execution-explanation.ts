@@ -18,7 +18,7 @@ import type { LifecycleOperation } from './execution-lifecycle';
 export type ExecutionOutcome = 'NOT_SUBMITTED' | 'DECLINED' | 'EXPIRED' | 'REVERTED' | 'UNRESOLVED' | 'PARTIAL' | 'INCOMPLETE';
 export const EXECUTION_EXPLANATIONS: Readonly<Record<ExecutionOutcome, string>> = Object.freeze({
   NOT_SUBMITTED: 'No transaction from this run was sent, so no funds moved. Review the workflow again and sign when you are ready.',
-  DECLINED: 'You declined the request in your wallet, so nothing was sent and no funds moved. Review the workflow again and sign when you are ready.',
+  DECLINED: 'You declined the request in your wallet, so nothing was sent and no funds moved. Nothing is retried automatically. Review the workflow again and sign when you are ready.',
   EXPIRED: 'The request expired before the network included it and can no longer execute, so no funds moved and no network fee was charged. Refresh the quote and sign again if you still want it.',
   REVERTED: 'The transaction reached the network but was reverted, so the amount did not move. The network fee for the attempt was still charged. Review the workflow before you try again.',
   UNRESOLVED: 'FloFi cannot yet confirm whether the transaction executed, so the outcome is still unverified. Do not sign it again: FloFi keeps checking the network. Check the transaction status for the latest.',

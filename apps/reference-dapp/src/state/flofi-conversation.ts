@@ -56,7 +56,7 @@ import { conversationStorage, forgetConversations, historical, pruneConversation
 import { conversationCopy } from '../domain/conversation-copy';
 import { randomBase32, clarificationShape, perpsContextShape, type PerpsPositionReference, type SavedClarification, type SavedPerpsContext } from '../domain/conversation-history';
 import { AUTOMATION_DISMISSED, openAutomationCard, type ChatContent, type ChatMessage, type Rendering } from '../domain/chat-message';
-import { languageRequest, replyLanguage, type ConversationLanguageState } from '../domain/conversation-language';
+import { languageRequest, replyLanguage, restoredConversationLanguage, type ConversationLanguageState } from '../domain/conversation-language';
 import { assistantSimulation } from '../domain/assistant-facts';
 import { answerReadOnly, readOnlyQuestion } from '../domain/assistant-answers';
 import { termAnswer, termQuestion } from '../domain/operation-terms';
@@ -441,7 +441,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (history?.length) copilot.recall?.(next);
     pendingCommit.current = null; lastCommit.current = null; reviewLock.current = null; watch.current = null; restored.current = null;
     resume.current = null; handover.current = null; lastReview.current = null; requote.current = null; declined.current = new Set(); finished.current = null;
-    spoken.current = null;
+    // P08 (BUILD-FLOFI-PRODUCT-FIX-002): a reopened conversation keeps the language its person was writing in (or chose), never the interface's by default.
+    spoken.current = history?.length ? restoredConversationLanguage(next.filter(message => message.role === 'you').map(message => message.text)) : null;
     // Only an authoring question comes back (a missing amount, token, network or destination): never a confirmation, a Review, a run or a continuation.
     if (reopens && saved) {
       if (saved.perps) restoredPerpsQuestion.current = { ...saved, message: { ...saved.message, id: last!.id } };
@@ -1664,7 +1665,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
           ...proposal ? { automationCard: proposal } : {},
           ...reply.markdown || reply.agent ? { marketMemory: copilot.marketMemory?.() ?? null } : {},
           ...awaiting ? { awaitingAmount: awaiting } : {} });
-        if (reply.kind === 'CLARIFICATION') markAsked(before);
+        // P08: the agent's own free-text question about a payment it holds (a network, which recipients) is FloFi's open question too, so it is kept
+        // with the conversation and reopened with it.
+        if (reply.kind === 'CLARIFICATION' || copilot.holdsRequest?.()) markAsked(before);
         if (reply.offer) append(scope, { role: 'ai', text: reply.offer.text, options: reply.offer.options });
         return;
       }

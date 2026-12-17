@@ -22,8 +22,8 @@ export const portugueseProductFix002: Readonly<Record<string, string>> = {
   // P06: what happened, whether funds moved and what to do now.
   'No transaction from this run was sent, so no funds moved. Review the workflow again and sign when you are ready.':
     'Nenhuma transação desta execução foi enviada, então nenhum fundo foi movimentado. Revise o fluxo de novo e assine quando estiver pronto.',
-  'You declined the request in your wallet, so nothing was sent and no funds moved. Review the workflow again and sign when you are ready.':
-    'Você recusou o pedido na sua carteira, então nada foi enviado e nenhum fundo foi movimentado. Revise o fluxo de novo e assine quando estiver pronto.',
+  'You declined the request in your wallet, so nothing was sent and no funds moved. Nothing is retried automatically. Review the workflow again and sign when you are ready.':
+    'Você recusou o pedido na sua carteira, então nada foi enviado e nenhum fundo foi movimentado. Nada é repetido automaticamente. Revise o fluxo de novo e assine quando estiver pronto.',
   'The request expired before the network included it and can no longer execute, so no funds moved and no network fee was charged. Refresh the quote and sign again if you still want it.':
     'O pedido expirou antes de a rede incluí-lo e não pode mais ser executado, então nenhum fundo foi movimentado e nenhuma taxa de rede foi cobrada. Atualize a cotação e assine de novo se ainda quiser.',
   'The transaction reached the network but was reverted, so the amount did not move. The network fee for the attempt was still charged. Review the workflow before you try again.':

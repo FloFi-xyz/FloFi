@@ -345,7 +345,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
    * BUILD-FLOFI-CONVERSATION-HISTORY-001: an open question restored with its conversation, until it is bound again to the exact context it was
    * asked in (`rebind`). While unbound it is kept as it was saved, and an answer to it is refused as stale, like any question whose context changed.
    */
-  const restored = useRef<{ readonly saved: RestorableCopilot; readonly bound: CopilotBinding } | null>(null);
+  const restored = useRef<{ readonly saved: RestorableCopilot; readonly bound: CopilotBinding; readonly recipientIds: readonly string[] } | null>(null);
   /** BUILD-FLOFI-CONVERSATIONAL-001: a new owner or workflow starts a new conversation; nothing of the previous one carries over. */
   const clear = useCallback(() => {
     restored.current = null; reopened.current = false;
@@ -359,8 +359,10 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   /** BUILD-FLOFI-CONVERSATION-HISTORY-001: binds a restored question to `now` when `now` is exactly the context it was asked in. */
   const rebind = useCallback((now: ContextSnapshot) => {
     const held = restored.current;
-    if (!held || conversation.current.draft?.snapshot !== UNBOUND_SNAPSHOT) return;
-    const next = rebindCopilot(conversation.current, held.bound, now);
+    const unbound = conversation.current.draft ? conversation.current.draft.snapshot === UNBOUND_SNAPSHOT : conversation.current.batchQuestion?.snapshot === UNBOUND_SNAPSHOT;
+    if (!held || !unbound) return;
+    const list = savedRecipientsSnapshot();
+    const next = rebindCopilot(conversation.current, held.bound, now, { ids: held.recipientIds, recipients: list.status === 'READY' ? list.recipients : [] });
     if (next) { conversation.current = next; restored.current = null; }
   }, []);
   /** BUILD-FLOFI-CONVERSATION-HISTORY-001: the open request as it may be kept with its conversation (a restored one still unbound: as it was saved). */
@@ -369,8 +371,13 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     // restored one saved again: one naming a saved recipient could not be recognized (`restorableCopilot`).
     const list = savedRecipientsSnapshot();
     if (list.status === 'IDLE' || list.status === 'LOADING') return null;
-    if (restored.current && conversation.current.draft?.snapshot === UNBOUND_SNAPSHOT)
-      return namesSavedRecipient(restored.current.saved.state, list.recipients) ? null : restored.current.saved;
+    const unbound = conversation.current.draft ? conversation.current.draft.snapshot === UNBOUND_SNAPSHOT : conversation.current.batchQuestion?.snapshot === UNBOUND_SNAPSHOT;
+    if (restored.current && unbound) {
+      // P08: the recipients it named by id stay acceptable only while they are still the account's; any other saved name in its words is not kept.
+      const ids = restored.current.recipientIds;
+      if (!ids.every(id => list.recipients.some(recipient => recipient.id === id))) return null;
+      return namesSavedRecipient(restored.current.saved.state, list.recipients.filter(recipient => !ids.includes(recipient.id))) ? null : restored.current.saved;
+    }
     return restorableCopilot(conversation.current, list.recipients);
   }, []);
   /**
@@ -381,11 +388,13 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     if (known.current !== 'loading' && known.current !== 'live' && known.current !== 'replay') return false;
     const read = restoredCopilot(value);
     if (!read) return false;
-    conversation.current = read.state; restored.current = { saved: read.saved, bound: read.bound }; reopened.current = true;
+    conversation.current = read.state; restored.current = { saved: read.saved, bound: read.bound, recipientIds: read.recipientIds }; reopened.current = true;
     return true;
   }, []);
   /** Whether FloFi's own clarification question is open (the request still misses a required field). */
   const drafting = useCallback(() => Boolean(conversation.current.draft), []);
+  /** P08 (BUILD-FLOFI-PRODUCT-FIX-002): whether the agent holds a payment request while its own free-text question is open (no engine draft). */
+  const holdsRequest = useCallback(() => !conversation.current.draft && Boolean(conversation.current.batchQuestion), []);
   /**
    * BUILD-FLOFI-IDENTITY-RECOVERY-UX-001 (UX-02): FloFi's open question for an amount (the engine's structured draft), with the wallets that
    * would sign and the workflow it was asked against — null as soon as the workflow, the pending proposal or a wallet changed (the engine
@@ -458,12 +467,13 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       // The workflow, proposal and wallet this message is written against, taken before FloFi reads the saved names: a change while it reads them
       // (or while the model interprets) discards the late answer, exactly as without the read.
       const sent = contextNow();
-      // BUILD-FLOFI-CONVERSATION-HISTORY-001: a restored question answered in the exact context it was asked in is bound to it (otherwise stale).
-      rebind(snapshotOf(sent));
       // The account's saved names, read again when stale (signed out or not available: none, and nothing is offered).
       // Never more than a moment: a slow read leaves the turn with the list already known.
       await Promise.race([loadSavedRecipients({ ifStale: true }).catch(() => undefined), new Promise(resolve => setTimeout(resolve, 2500))]);
       if (ended()) return dropped;
+      // BUILD-FLOFI-CONVERSATION-HISTORY-001: a restored question answered in the exact context it was asked in is bound to it (otherwise stale).
+      // P08: after the saved names are known, so the recipients a kept payment request named are found again (by id) and masked again.
+      rebind(snapshotOf(sent));
       const before = conversation.current;
       // Engineering certification only: a local percentage answer about the Devnet pool reads the Devnet price first (mainnet pools are read on request).
       // The Devnet pool is named or implied (Orca with no network, a devUSDC deposit); the answer is a written percentage or the number FloFi asked for.
@@ -603,7 +613,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   const proposalSentence = useCallback((command: Command | undefined) => command ? proposals.current.get(command) ?? null : null, []);
   return { mode, enabled: mode === 'live' || mode === 'replay', mayInterpret: mode === 'loading' || mode === 'live' || mode === 'replay', busy, respond, streamed, stop, stoppable,
     reset, proposalSentence, learning, refreshLearning, committed, clear, language, drafting, explaining, automationCreated: automationCreatedNow,
-    awaitingAmount: awaitingAmountNow, restorable, restore,
+    awaitingAmount: awaitingAmountNow, restorable, restore, holdsRequest,
     routeExact: async (command: Command, language: 'EN' | 'PT') => {
       const result = await route({ reply: { kind: 'PROPOSAL', command, text: '', notes: [], options: [] },
         next: { ...emptyConversation(), language } });
