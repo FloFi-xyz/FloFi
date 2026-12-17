@@ -57,6 +57,13 @@ type Store = { restorationEpoch: number;
   cryptoSelections: CryptoSelections; editCryptoSelection(id: string, selection: CryptoSelection, beneficiary?: string, automatic?: boolean): void;
   reviewCryptoPool(id: string, input: CryptoActionInput): string | null;
   actionSetup: CanvasActionSetup | null; amountInputs: CanvasAmountInputs; authoringIncomplete: boolean;
+  /**
+   * BUILD-FLOFI-RELIABILITY-FIX-001 (P03): the only thing holding Simulate back is the one Canvas card being edited, and its draft is a complete,
+   * valid direct edit (the same edit Enter would apply). Simulate is then available at once; it applies that draft first (`applyReadyDraft`).
+   */
+  draftReady?: boolean;
+  /** Applies the ready draft (exactly what Enter on that card applies); true once applied. Nothing is simulated, signed or sent by it. */
+  applyReadyDraft?(): boolean;
   bridgeNetworkInputs: CanvasBridgeNetworkInputs; editBridgeNetworks(id: string, patch: Partial<CanvasBridgeNetworks>): void;
   startActionSetup(action: CanvasActionSetup['action'], position: { x: number; y: number }, beneficiary?: string, environment?: WalletEnvironment, inheritedAmount?: string, inheritedFrom?: string,
     /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (UX-M3): a Solana-only owner's lending card starts on this Solana lending selection. */ selection?: CryptoSelection): string;
@@ -440,6 +447,25 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     return () => clearTimeout(timer);
   }, [dependency.expiry]);
   const authoringIncomplete = draftsIncomplete || dependencyIssue !== null;
+  // BUILD-FLOFI-RELIABILITY-FIX-001 (P03): the one card being edited whose draft is already a valid direct edit (what Enter applies). Its amount is
+  // recognized as it is typed: Simulate does not wait for Enter, Tab or leaving the field, and applies this draft first. An empty, zero or invalid
+  // amount, a second draft, a Batch Payment draft, a dependency issue or an edit that needs its own Review keeps Simulate held, as before.
+  const readyDraftId = useMemo(() => {
+    if (!draftsIncomplete || dependencyIssue !== null || batchSetup !== null || Object.keys(batchDrafts).length > 0) return null;
+    const setup = history.actionSetup, drafted = Object.keys(history.amountInputs);
+    if (setup ? setup.action === 'pool' || setup.followOnIssue || drafted.some(id => id !== setup.id) : drafted.length !== 1) return null;
+    const id = setup ? setup.id : drafted[0]!;
+    const authored = state.workflow.nodes.find(node => node.nodeId === id);
+    if (authored && DIRECT_EDIT_ACTIONS.includes(authored.actionType) && amountEditNeedsReview(authored.actionType, {
+      proposalPending: Boolean(pending && !pending.authoringId && singleAmountProposalTarget(state.workflow, pending.command) === id) })) return null;
+    try {
+      if (actionReviewValue(setup, id, history.amountInputs[id], history.bridgeNetworkInputs[id], history.cryptoSelections[id], history.recipientInputs[id]) === undefined) return null;
+      const command = canvasAmountCommand(state, setup, history.amountInputs, id, context, history.bridgeNetworkInputs, history.cryptoSelections, history.recipientInputs);
+      const preview = editorReducer(state, command, context);
+      return preview.error || preview.workflow === state.workflow || testNetworksIntroduced(state.workflow, preview.workflow).length ? null : id;
+    } catch { return null; }
+  }, [draftsIncomplete, dependencyIssue, batchSetup, batchDrafts, history.actionSetup, history.amountInputs, history.bridgeNetworkInputs, history.cryptoSelections,
+    history.recipientInputs, state, context, pending]);
   const incompleteRef = useRef(authoringIncomplete);
   incompleteRef.current = authoringIncomplete;
   // P0 hotfix (execution continuity): the cursor step is bound by the completions BEFORE it only, so a finished sequence keeps its last step exactly
@@ -815,6 +841,7 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     canvasRestoring: pendingRestorations > 0, trackCanvasRestoration,
     createNewWorkflow: () => { setRestorationEpoch(n => n + 1); setNewWorkflow(true); setPending(null); setStagedPosition(null); clearBatchDrafts(); dispatchHistory({ type: 'NEW_WORKFLOW', workflowId: `workflow-${crypto.randomUUID()}` }); }, newWorkflow, canvasLayout: history.layout, canUndo: history.past.length > 0,
     actionSetup: history.actionSetup, amountInputs: history.amountInputs, authoringIncomplete,
+    draftReady: readyDraftId !== null, applyReadyDraft: () => readyDraftId !== null && commitCanvasAmount(readyDraftId) === null,
     bridgeNetworkInputs: history.bridgeNetworkInputs, editBridgeNetworks, cryptoSelections: history.cryptoSelections, editCryptoSelection, reviewCryptoPool,
     startActionSetup, startStocksSetup, editCanvasAmount, editPoolSetup, editSwapSetupDirection, cancelCanvasAmount, reviewCanvasAmount, commitCanvasAmount, removeActionSetup,
     batchSetup, batchDrafts, startBatchSetup, editBatchDraft, discardBatchDraft, applyBatchDraft,
