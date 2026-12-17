@@ -127,6 +127,23 @@ export function readUniversalBridgeNode(node: Node): UniversalBridgeFields {
   return fields;
 }
 /** The one isolated universal bridge node of a workflow, or throws. */
+/**
+ * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a universal bridge node funded in native BTC (Relay only) is a Bitcoin-origin bridge. It runs on the native
+ * BTC transfer flow (`bitcoin-transfer`, `btcx-` runs: the owner's proven UniSat wallet signs FloFi's deposit PSBT), never on the account-wallet
+ * universal router. `recipient` is an explicit destination address or `CONNECTED_DESTINATION_WALLET` (bound to the owner's connected EVM or Solana
+ * wallet by the surface that runs it).
+ */
+export type BitcoinOriginBridgeFields = { readonly nodeId: string; readonly destinationChain: string;
+  readonly outputAsset: { readonly kind: 'NATIVE' } | { readonly kind: 'TOKEN'; readonly address: string }; readonly outputDecimals: number;
+  readonly amountSats: string; readonly recipient: UniversalRecipient; readonly slippageBps: number };
+export const isBitcoinOriginBridgeNode = (node: Node): boolean => isUniversalBridgeNode(node) && node.chainId === BITCOIN_MAINNET;
+export function readBitcoinOriginBridge(node: Node): BitcoinOriginBridgeFields {
+  if (!isBitcoinOriginBridgeNode(node)) fail('BITCOIN_BRIDGE_NODE_INVALID');
+  const f = readUniversalBridgeNode(node);
+  if (f.inputAsset.kind !== 'NATIVE' || f.providers.length !== 1 || f.providers[0] !== 'relay') fail('BITCOIN_BRIDGE_NODE_INVALID');
+  return { nodeId: node.nodeId, destinationChain: f.destinationChain, outputAsset: f.outputAsset.kind === 'NATIVE' ? { kind: 'NATIVE' } : { kind: 'TOKEN', address: f.outputAsset.address },
+    outputDecimals: f.outputAsset.decimals, amountSats: f.amount, recipient: f.recipient, slippageBps: f.slippageBps };
+}
 export function validateUniversalBridgeWorkflow(workflow: SemanticWorkflow): UniversalBridgeFields & { readonly nodeId: string } {
   const node = workflow.nodes[0];
   if (workflow.nodes.length !== 1 || workflow.resourceEdges.length !== 0 || !node || node.dependencies.length !== 0) fail('UNIVERSAL_ISOLATED_ONLY');

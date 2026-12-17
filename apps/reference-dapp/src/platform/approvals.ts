@@ -42,6 +42,8 @@ import { trustedFlofiUrl } from './navigation.ts';
 import { landedAttempts, type AttemptFacts } from '../domain/landed-attempts.ts';
 import { reviewedWorkflows } from '../workflow-runs/approval-page-origin.ts';
 import { belongsToApproval, sharedWorkflowReceiptFees } from './approval-workflow-results.ts';
+import { bitcoinBridgeDepositRun, bitcoinBridgeLifecycle, bitcoinBridgeReceipt, type BitcoinBridgeReceipt } from './bitcoin-bridge-receipt.ts';
+import type { CanonicalLifecycle } from '../domain/canonical-execution-status';
 
 export const HANDOFF_SECONDS = 900;
 export const CLAIM_SECONDS = 600;
@@ -99,11 +101,17 @@ export const planNamespace = (plan: Pick<ExecutionPlan, 'networks'> & Partial<Pi
     : plan.networks.every(n => n.startsWith('solana')) ? 'solana' : 'eip155';
 export const planNamespaces = (plan: Pick<ExecutionPlan, 'networks'>): readonly WalletRef['namespace'][] =>
   [...new Set(plan.networks.map(n => n.startsWith('solana') ? 'solana' as const : 'eip155' as const))].sort();
-/** BUILD-BITCOIN-WALLET-003: a native Bitcoin transfer plan uses the dedicated wallet service, never a sequence or a delegated authorization. */
+/**
+ * BUILD-BITCOIN-WALLET-003: a native Bitcoin transfer plan uses the dedicated wallet service, never a sequence or a delegated authorization.
+ * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: so does a single Bitcoin-origin conversion (a bridge from Bitcoin to an account network, its `btcx-` run on
+ * the same flow, signed only by the owner's own proven UniSat wallet in FloFi).
+ */
 export function isBitcoinApproval(plan: ExecutionPlan): boolean {
   const step = plan.steps[0];
   return plan.kind === 'SINGLE_FLOW' && plan.flow === 'bitcoin-transfer' && plan.fundsClass === 'REAL_FUNDS' &&
-    plan.steps.length === 1 && step?.network === 'bitcoin' && step.action === 'transfer' && step.flow === plan.flow;
+    plan.steps.length === 1 && step?.network === 'bitcoin' && step.flow === plan.flow
+    && (step.action === 'transfer' && (step.destinationNetwork ?? null) === null
+      || step.action === 'bridge' && typeof step.destinationNetwork === 'string' && step.destinationNetwork !== 'bitcoin');
 }
 const stepView = (s: PlanStep) => ({ index: s.index, action: s.action, network: s.network, destinationNetwork: s.destinationNetwork, kind: s.kind, protocol: s.protocol,
   fundsClass: s.fundsClass, environment: s.environment, flow: s.flow, stepWorkflowHash: s.workflowHash });
@@ -322,6 +330,13 @@ export type RunProgress = { readonly executionId: string; readonly flow: string;
   readonly errorCode: string | null; readonly evidenceEnvironment: string | null; readonly evidenceOutcome: string | null; readonly evidenceBundleHash: string | null;
   readonly updatedAt: string; readonly receiptUrl?: string | null;
   /**
+   * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: present on a Bitcoin-origin conversion (`btcx-`) only: its receipt (source and destination transactions, actual
+   * amounts, fees, confirmations, Relay's order id, the verified refund and explorer links), from its durable record (`bitcoin-bridge-receipt.ts`).
+   */
+  readonly bitcoinBridge?: BitcoinBridgeReceipt;
+  /** The run's canonical lifecycle when its reader computed it from the full facts (a Bitcoin-origin conversion's own status vocabulary). */
+  readonly lifecycle?: CanonicalLifecycle;
+  /**
    * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: present on a Solana lending run only, from its reconciled evidence (`lendingRepayFacts`): "repaid in full"
    * only for FULLY_REPAID; RESIDUAL_DEBT names the debt still owed; NOT_CONFIRMED / null never mean fully repaid.
    */
@@ -356,15 +371,23 @@ export async function sharedRunsRead(h: HandoffRecord, runtime: EngineRuntime, h
   if (h.status !== 'APPLIED' || !h.shareStatus || !h.claimed || !h.claimedAt || !h.plan.flow) return null;
   if (h.plan.flow === 'bitcoin-transfer') {
     const rows = await mapBounded(h.runIds, READ_FAN_OUT, async id => handoffs.sharedBitcoinRun?.(h.handoffId, id).catch(() => null));
-    const runs = rows.flatMap(row => {
-      if (!row) return [];
-      const { run, evidence } = row;
+    // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a bound Bitcoin-origin conversion's own deposit run is part of it (its receipt says the deposit), never a
+    // run that is missing from this list.
+    const deposits = new Set(rows.flatMap(row => row?.bridge ? [bitcoinBridgeDepositRun(row.bridge)].filter((id): id is string => id !== null) : []));
+    const expected = h.runIds.filter(id => !deposits.has(id)).length;
+    const runs = rows.flatMap((row, index): RunProgress[] => {
+      if (!row || deposits.has(h.runIds[index]!)) return [];
+      const { run, evidence } = row, bridge = row.bridge ? bitcoinBridgeReceipt(row.bridge) : null;
+      // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin conversion ends refunded only with its verified refund (evidence REFUNDED, the refund recorded).
+      const refundVerified = bridge !== null && !run.needsObservation && run.status === 'REFUNDED' && evidence?.bundle.outcome === 'REFUNDED' && bridge.refund !== null;
       return [{ executionId: run.runId, flow: run.flow, status: run.status, reconciled: !!evidence && run.status === 'RECONCILED',
-        terminal: ['RECONCILED', 'NOT_EXECUTED', 'CANCELLED'].includes(run.status), errorCode: run.errorCode, updatedAt: run.updatedAt,
+        terminal: ['RECONCILED', 'NOT_EXECUTED', 'CANCELLED'].includes(run.status) || refundVerified, errorCode: run.errorCode, updatedAt: run.updatedAt,
+        ...refundVerified ? { refundVerified: true as const } : {},
         ...run.needsObservation ? { observing: true as const } : {}, evidenceEnvironment: evidence?.bundle.environment ?? null,
-        evidenceOutcome: evidence?.bundle.outcome ?? null, evidenceBundleHash: evidence?.bundleHash ?? null }];
+        evidenceOutcome: evidence?.bundle.outcome ?? null, evidenceBundleHash: evidence?.bundleHash ?? null,
+        ...bridge ? { bitcoinBridge: bridge, lifecycle: bitcoinBridgeLifecycle(bridge, { hasEvidence: !!evidence, refundVerified }) } : {} }];
     });
-    return { runs, complete: runs.length === h.runIds.length, truncated: false };
+    return { runs, complete: runs.length === expected, truncated: false };
   }
   if (!runtime.runs || !runtime.record) return null;
   const flow = h.plan.flow, owner = h.claimed.address, claimedAt = h.claimedAt, readRecord = runtime.record, listed = await runtime.runs(flow, owner);

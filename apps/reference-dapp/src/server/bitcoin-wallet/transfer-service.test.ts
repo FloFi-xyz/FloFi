@@ -265,7 +265,9 @@ describe('native Bitcoin transfer coordinator', () => {
       const run = await service.simulate(ACCOUNT, deposit(signer.owner, '25000', binding('2026-12-16T12:02:00Z')));
       expect(run.review).toMatchObject({ recipient: RELAY_BITCOIN_DEPOSITORY, amountSats: '25000', expiresAt: '2026-12-16T12:02:00.000Z',
         bridge: { provider: 'relay', orderId: ORDER, routeCommitment: ROUTE, bridgeRunId: RUN }, plan: { memo: relayBitcoinOrderMemo(ORDER) } });
-      expect(run.review.plan.outputs.map(o => o.scriptPubKey.slice(0, 4))).toEqual(['0014', '6a42', run.review.plan.outputs[2]!.scriptPubKey.slice(0, 4)]);
+      // Relay's own deposit order: depository, change, order marker (P08).
+      expect(run.review.plan.outputs.map(o => o.scriptPubKey)).toEqual([parseBitcoinAddress(RELAY_BITCOIN_DEPOSITORY)!.scriptPubKey, signer.scriptPubKey,
+        '6a42' + relayBitcoinOrderMemo(ORDER)]);
       const tx = parseBitcoinTransaction(psbtUnsignedTransactionHex(Buffer.from(run.review.plan.psbt, 'base64').toString('hex')));
       expect(relayBitcoinDepositRefusal(tx, { depositoryScript: parseBitcoinAddress(RELAY_BITCOIN_DEPOSITORY)!.scriptPubKey, amount: 25000n, orderId: ORDER,
         ownerScript: signer.scriptPubKey })).toBeNull();
@@ -301,6 +303,7 @@ describe('native Bitcoin transfer coordinator', () => {
       expect(BigInt(marked.maxSendableSats!)).toBeLessThan(BigInt(plain.maxSendableSats!));
       const run = await service.simulate(ACCOUNT, deposit(signer.owner, marked.maxSendableSats!, binding('2026-12-16T12:05:00Z')));
       expect(run.review).toMatchObject({ amountSats: marked.maxSendableSats, changeSats: '0', remainingSpendableSats: '0' });
+      expect(run.review.plan.outputs.map(o => o.scriptPubKey.slice(0, 4))).toEqual(['0014', '6a42']);
     });
   });
 });

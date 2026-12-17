@@ -310,6 +310,8 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
   function intentOf(workflow: SemanticWorkflow): UniversalBridgeFields & { nodeId: string; source: UniversalNetwork; destination: UniversalNetwork } {
     const checked = validateAuthoringWorkflow(workflow, createBaseSepoliaReviewContext()) as SemanticWorkflow;
     const fields = validateUniversalBridgeWorkflow(checked);
+    // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a native BTC source is a Bitcoin-origin bridge, run on the native BTC transfer flow (`btcx-` runs).
+    if (fields.sourceChain === D.bitcoin.chain) fail('UNIVERSAL_BITCOIN_SOURCE_USES_BITCOIN_FLOW');
     const capability = resolveWorkflowCapability(checked, { environment: 'MAINNET' });
     if (!capability.executionSupported || capability.nodes[0]?.adapterId !== D.adapterId) fail('UNIVERSAL_CAPABILITY_UNAVAILABLE');
     return { ...fields, source: universalNetworkOfChain(fields.sourceChain)!, destination: universalNetworkOfChain(fields.destinationChain)! };

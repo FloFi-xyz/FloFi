@@ -9,6 +9,7 @@ import { userFacingError } from '../../platform/conversation-state.ts';
 import type { ChannelLanguage } from './config.ts';
 import { LANDED_LABELS_PT, landedKind, type LandedKind } from '../../domain/landed-attempts.ts';
 import { formatDisplayTokenAmount } from '../../domain/token-amount-display.ts';
+import type { BitcoinBridgeReceipt } from '../../platform/bitcoin-bridge-receipt.ts';
 
 /** `0x1234…abcd` for every address or hash in a channel text. */
 export const shorten = (text: string) => text.replace(/0x([0-9a-fA-F]{4})[0-9a-fA-F]{32,60}([0-9a-fA-F]{4})(?![0-9a-fA-F])/g, '0x$1…$2');
@@ -54,7 +55,9 @@ export type RunLine = { readonly status: string; readonly reconciled: boolean; r
    * evidence) and the asset it repays (from the approval's strategy). "Repaid in full" only for FULLY_REPAID; any other outcome never says it.
    */
   readonly repayOutcome?: 'FULLY_REPAID' | 'RESIDUAL_DEBT' | 'PARTIAL' | 'NOT_CONFIRMED' | null; readonly residualDebt?: string | null;
-  readonly repaid?: { readonly symbol: string; readonly decimals: number } | null };
+  readonly repaid?: { readonly symbol: string; readonly decimals: number } | null;
+  /** BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin conversion's receipt (`platform/bitcoin-bridge-receipt.ts`), shared by its owner. */
+  readonly bitcoinBridge?: BitcoinBridgeReceipt };
 
 const RUN_OBSERVATION = {
   UNIVERSAL_PROVIDER_PROCESSING: {
@@ -93,6 +96,52 @@ function observationLine(run: RunLine, language: ChannelLanguage): string | null
   }
   const code = runObservationCode(run);
   return code ? RUN_OBSERVATION[code][language] : null;
+}
+/**
+ * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin conversion said in its own words: its phase (the deposit's confirmations, Relay's order, the
+ * delivery or refund being verified), then what FloFi recorded: the deposit, the verified delivery and its actual amount, the verified refund, Relay's
+ * order. "Completed" only reconciled; "refunded" only with the refund verified on the Bitcoin network.
+ */
+const BITCOIN_BRIDGE_PHASE: Readonly<Record<string, Readonly<Record<ChannelLanguage, string>>>> = {
+  REVIEW_READY: { EN: 'Quote ready in FloFi: review it and sign the Bitcoin deposit in your UniSat wallet. Nothing was sent yet.',
+    PT: 'Cotação pronta na FloFi: revise e assine o depósito de Bitcoin na sua carteira UniSat. Nada foi enviado ainda.' },
+  AUTHORIZED: { EN: 'Review accepted in FloFi; waiting for your signature in UniSat. Nothing was sent yet.', PT: 'Revisão aceita na FloFi; aguardando sua assinatura na UniSat. Nada foi enviado ainda.' },
+  AWAITING_SIGNATURE: { EN: 'Waiting for your signature in UniSat. Nothing was sent yet.', PT: 'Aguardando sua assinatura na UniSat. Nada foi enviado ainda.' },
+  SUBMITTED: { EN: 'Bitcoin deposit sent; waiting for the Bitcoin network to see it.', PT: 'Depósito de Bitcoin enviado; aguardando a rede Bitcoin vê-lo.' },
+  SOURCE_OBSERVED: { EN: 'Bitcoin deposit seen on the network, waiting for a block.', PT: 'Depósito de Bitcoin visto na rede, aguardando um bloco.' },
+  CONFIRMATIONS_PENDING: { EN: 'Bitcoin deposit confirming (final after 6 confirmations).', PT: 'Depósito de Bitcoin em confirmação (definitivo após 6 confirmações).' },
+  SOURCE_VERIFIED: { EN: 'Bitcoin deposit final; Relay is filling the order.', PT: 'Depósito de Bitcoin definitivo; a Relay está executando a ordem.' },
+  PROVIDER_PROCESSING: { EN: 'Relay is processing the order; FloFi verifies the delivery on the destination network.',
+    PT: 'A Relay está processando a ordem; a FloFi verifica a entrega na rede de destino.' },
+  DESTINATION_OBSERVED: { EN: 'Delivery found on the destination network; FloFi is verifying it.', PT: 'Entrega encontrada na rede de destino; a FloFi está verificando.' },
+  DESTINATION_VERIFIED: { EN: 'Delivery verified on the destination network; waiting for the deposit\'s Bitcoin finality to reconcile.',
+    PT: 'Entrega verificada na rede de destino; aguardando a confirmação definitiva do depósito no Bitcoin para reconciliar.' },
+  REFUND_EXPECTED: { EN: 'Relay reported a failure; a refund to your Bitcoin address is expected, and FloFi verifies it on the Bitcoin network.',
+    PT: 'A Relay informou uma falha; um reembolso para o seu endereço Bitcoin é esperado, e a FloFi o verifica na rede Bitcoin.' },
+  REFUND_REPORTED: { EN: 'Relay reported a refund that FloFi has not verified on the Bitcoin network yet.', PT: 'A Relay informou um reembolso que a FloFi ainda não verificou na rede Bitcoin.' },
+  REFUND_AWAITING_VERIFICATION: { EN: 'Refund seen on the Bitcoin network; FloFi is verifying it.', PT: 'Reembolso visto na rede Bitcoin; a FloFi está verificando.' },
+  UNKNOWN: { EN: 'The deposit\'s broadcast result is unknown; FloFi is checking the Bitcoin network. Do not send it again.',
+    PT: 'O resultado do envio do depósito é desconhecido; a FloFi está verificando a rede Bitcoin. Não envie de novo.' },
+  RECONCILED: { EN: 'Conversion completed and reconciled ✅', PT: 'Conversão concluída e reconciliada ✅' },
+  REFUNDED: { EN: 'Refunded: FloFi verified the refund on the Bitcoin network.', PT: 'Reembolsado: a FloFi verificou o reembolso na rede Bitcoin.' },
+  NOT_EXECUTED: { EN: 'Not executed: no bitcoin moved.', PT: 'Não executada: nenhum bitcoin saiu da carteira.' },
+  FAILED: { EN: 'Not executed: no bitcoin moved.', PT: 'Não executada: nenhum bitcoin saiu da carteira.' },
+  DIVERGENT: { EN: 'Needs attention: the result does not match the Review. Check it in FloFi.', PT: 'Requer atenção: o resultado não corresponde à Revisão. Confira na FloFi.' },
+};
+const shortHash = (hash: string) => hash.length > 18 && !hash.startsWith('0x') ? `${hash.slice(0, 8)}…${hash.slice(-6)}` : shorten(hash);
+/** An explorer link only where the channel's own address shortening keeps it intact (a Bitcoin txid, a Solana signature). */
+const link = (url: string | null) => url && shorten(url) === url ? ` ${url}` : '';
+function bitcoinRunLine(r: RunLine, language: ChannelLanguage): string {
+  const b = r.bitcoinBridge!, pt = language === 'PT';
+  const key = r.status === 'REFUNDED' && !r.refundVerified ? 'REFUND_REPORTED' : r.status === 'RECONCILED' && !r.reconciled ? 'DESTINATION_VERIFIED' : r.status;
+  const lines = [BITCOIN_BRIDGE_PHASE[key]?.[language] ?? (pt ? `Status: ${r.status}.` : `Status: ${r.status}.`)];
+  if (b.source) lines.push(`${pt ? 'Depósito Bitcoin' : 'Bitcoin deposit'} ${shortHash(b.source.txid)}` +
+    `${b.source.confirmations !== null ? ` · ${b.source.confirmations} ${pt ? 'confirmações' : 'confirmations'}` : ''}${link(b.source.explorerUrl)}`);
+  if (b.delivery) lines.push(`${pt ? 'Entrega verificada' : 'Verified delivery'}: ${b.delivery.amount !== null && b.output.decimals !== null
+    ? `${exactUnits(b.delivery.amount, b.output.decimals)} ${b.output.symbol ?? ''}`.trim() : ''} ${pt ? 'na' : 'on'} ${b.destination.name ?? ''} · ${shortHash(b.delivery.transactionHash)}${link(b.delivery.explorerUrl)}`);
+  if (b.refund) lines.push(`${pt ? 'Reembolso' : 'Refund'} ${shortHash(b.refund.txid)}${b.refund.amountSats !== null ? ` · ${exactUnits(b.refund.amountSats, 8)} BTC` : ''}${link(b.refund.explorerUrl)}`);
+  if (b.orderId) lines.push(`${pt ? 'Ordem Relay' : 'Relay order'} ${shorten(b.orderId)}`);
+  return lines.join('\n');
 }
 /** Raw units as an exact decimal (never rounded: a debt still owed is never understated). */
 function exactUnits(raw: string, decimals: number): string {
@@ -200,7 +249,7 @@ const EN = {
   noRuns: 'No simulation or execution record is available from this proposal yet.',
   runsOlder: 'No run of this proposal is among the wallet\'s most recent runs; older runs were not checked here. Open FloFi to see all your runs.',
   runsUnknown: 'Some run records of this proposal could not be read right now, so their status is unknown — this is not evidence that nothing was sent. Send STATUS again in a moment.',
-  run: (r: RunLine) => observationLine(r, 'EN') ?? (r.reconciled ? `Execution reconciled ✅ · evidence: ${r.evidenceEnvironment ?? 'unknown'} · outcome: ${r.evidenceOutcome ?? 'unknown'}${r.evidenceBundleHash ? ` · bundle ${shorten(r.evidenceBundleHash)}` : ''}${repayLine(r, 'EN')}${r.receiptUrl ? `\nReceipt: ${r.receiptUrl}` : ''}`
+  run: (r: RunLine) => r.bitcoinBridge ? bitcoinRunLine(r, 'EN') : observationLine(r, 'EN') ?? (r.reconciled ? `Execution reconciled ✅ · evidence: ${r.evidenceEnvironment ?? 'unknown'} · outcome: ${r.evidenceOutcome ?? 'unknown'}${r.evidenceBundleHash ? ` · bundle ${shorten(r.evidenceBundleHash)}` : ''}${repayLine(r, 'EN')}${r.receiptUrl ? `\nReceipt: ${r.receiptUrl}` : ''}`
     // A terminal run keeps its terminal sentence (never "continue"); the landed label only says what is confirmed onchain.
     : r.terminal ? `${r.landed ? `${r.landed}. ` : ''}Workflow ended without verified execution (${r.errorCode ?? r.status}). See FloFi for details.`
     // §9.2: the finality wait is said as such, before what landed at the source (the delivery is already found on the destination).
@@ -347,7 +396,7 @@ const PT: Copy = {
   noRuns: 'Ainda não há registro de simulação ou execução disponível para esta proposta.',
   runsOlder: 'Nenhuma execução desta proposta está entre as execuções mais recentes da carteira; as mais antigas não foram verificadas aqui. Abra o FloFi para ver todas as suas execuções.',
   runsUnknown: 'Alguns registros de execução desta proposta não puderam ser lidos agora, então o status deles é desconhecido — isso não é prova de que nada foi enviado. Envie ESTADO de novo em instantes.',
-  run: r => observationLine(r, 'PT') ?? (r.reconciled ? `Execução reconciliada ✅ · evidência: ${r.evidenceEnvironment ?? 'desconhecida'} · resultado: ${r.evidenceOutcome ?? 'desconhecido'}${r.evidenceBundleHash ? ` · bundle ${shorten(r.evidenceBundleHash)}` : ''}${repayLine(r, 'PT')}${r.receiptUrl ? `\nRecibo: ${r.receiptUrl}` : ''}`
+  run: r => r.bitcoinBridge ? bitcoinRunLine(r, 'PT') : observationLine(r, 'PT') ?? (r.reconciled ? `Execução reconciliada ✅ · evidência: ${r.evidenceEnvironment ?? 'desconhecida'} · resultado: ${r.evidenceOutcome ?? 'desconhecido'}${r.evidenceBundleHash ? ` · bundle ${shorten(r.evidenceBundleHash)}` : ''}${repayLine(r, 'PT')}${r.receiptUrl ? `\nRecibo: ${r.receiptUrl}` : ''}`
     : r.terminal ? `${r.landed ? `${LANDED_LABELS_PT[r.landed] ?? r.landed}. ` : ''}Workflow terminou sem execução verificada (${r.errorCode ?? r.status}). Veja os detalhes no FloFi.`
     : r.status === 'DESTINATION_OBSERVED' ? RUN_PT.DESTINATION_OBSERVED!
     : r.landed ? `${LANDED_LABELS_PT[r.landed] ?? r.landed}. ${LANDED_PT[runLandedKind(r)!]}`

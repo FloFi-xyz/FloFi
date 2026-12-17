@@ -53,6 +53,8 @@ describe('BUILD-BITCOIN-CROSSCHAIN-004 Relay quote with a native BTC source (rec
     const depositIndex = tx.outputs.findIndex(o => o.value === 100000n), markerIndex = tx.outputs.findIndex(o => o.script.startsWith('6a'));
     const changeIndex = tx.outputs.findIndex((_, i) => i !== depositIndex && i !== markerIndex);
     expect([depositIndex, markerIndex, changeIndex].every(i => i >= 0)).toBe(true);
+    // Relay's own order (BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION P08): depository, change, marker. FloFi's deposit plan keeps it.
+    expect([depositIndex, changeIndex, markerIndex]).toEqual([0, 1, 2]);
     expect(() => normalizeRelayQuote(tamperOutput(recorded.response, depositIndex, { value: 99999n }), request())).toThrow('RELAY_TRANSACTION_MISMATCH');
     expect(() => normalizeRelayQuote(tamperOutput(recorded.response, changeIndex, { script: '0014' + '11'.repeat(20) }), request())).toThrow('RELAY_TRANSACTION_MISMATCH');
     expect(() => normalizeRelayQuote(tamperOutput(recorded.response, markerIndex, { script: '6a42' + Buffer.from('0x' + 'ab'.repeat(32)).toString('hex') }), request()))

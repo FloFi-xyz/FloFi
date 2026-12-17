@@ -19,7 +19,7 @@ import type { EvidenceMaturity, ExecutionEnvironment } from '@defi-workflow-engi
 import { ETHEREUM_ROUTER_NETWORKS } from '@defi-workflow-engine/action-registry';
 import type { FlowName } from '../../backend/flows.ts';
 import { destinationNetworkFacts, NETWORKS, reviewComposition, type Composition, type WorkflowComposition } from '../engine/strategy-engine';
-import { DESTINATION_ONLY_NETWORK_IDS, isDestinationOnlyNetwork, NETWORK_IDS, type DestinationNetworkId, type NetworkId, type StrategyAction, type StrategySpec } from '../engine/strategy-spec';
+import { DESTINATION_ONLY_NETWORK_IDS, isBitcoinOriginBridge, isDestinationOnlyNetwork, NETWORK_IDS, type DestinationNetworkId, type NetworkId, type StrategyAction, type StrategySpec } from '../engine/strategy-spec';
 import { agentRolloutAllows, type PendingAgentCapability } from '../domain/agent-rollout';
 import { delegableByCode } from '../workflow-runs/authorization-plan.ts';
 import type { McpRuntime } from './runtime.ts';
@@ -114,6 +114,7 @@ export type ExecutionPlan = { readonly kind: 'SINGLE_FLOW' | 'COMPOSITE_FLOW' | 
 
 // BTC-NATIVE-001: a destination-only network (Bitcoin) is a mainnet but no account network; the plan's networks are the account networks it uses.
 // BUILD-BITCOIN-WALLET-003: a native BTC transfer's own network is Bitcoin Mainnet, a real-funds mainnet (`destinationNetworkFacts`).
+// BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: so is a Bitcoin-origin conversion's source: [bitcoin, its destination]; the policy needs both (`policyGate`).
 const networksOf = (spec: StrategySpec): DestinationNetworkId[] => spec.action === 'bridge'
   ? [spec.sourceNetwork, ...isDestinationOnlyNetwork(spec.destinationNetwork) ? [] : [spec.destinationNetwork]] : [spec.network];
 const fundsOf = (networks: readonly DestinationNetworkId[]) => networks.some(n => destinationNetworkFacts(n).class === 'MAINNET') ? 'REAL_FUNDS' as const : 'TEST_FUNDS' as const;
@@ -209,7 +210,9 @@ export async function evaluateGates(composition: Composition, runtime: McpRuntim
     const executionSwitch = info?.executionEnabled ?? null;
     // The shared transfer flow is live if either testnet is enabled. Ask the runtime for the requested network too.
     const networkReason = on && plan.flow === 'robinhood-transfer' ? !info?.networks ? 'EXECUTION_NETWORK_UNKNOWN'
-      : !plan.networks.every(n => info.networks!.includes(n)) ? 'NETWORK_NOT_ENABLED_IN_DEPLOYMENT' : null : null;
+      : !plan.networks.every(n => info.networks!.includes(n)) ? 'NETWORK_NOT_ENABLED_IN_DEPLOYMENT' : null
+      // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin conversion also needs the deployment's Bitcoin-origin activation switch (operator-held).
+      : on && isBitcoinOriginBridge(composition.strategy) && info?.bitcoinOriginBridge !== true ? 'BITCOIN_ORIGIN_BRIDGE_NOT_ENABLED' : null;
     const reason = !on ? 'FLOW_NOT_ENABLED_IN_DEPLOYMENT' : switchable && executionSwitch === null ? 'EXECUTION_SWITCH_UNKNOWN'
       : switchable && !executionSwitch ? 'OWNER_EXECUTION_NOT_ENABLED_IN_DEPLOYMENT' : networkReason;
     enabledByDeployment = { enabled: reason === null, flow: plan.flow, mode, executionSwitch, mockedHarness: mode === 'harness', reason };

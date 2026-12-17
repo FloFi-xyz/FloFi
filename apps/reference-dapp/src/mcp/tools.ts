@@ -32,7 +32,7 @@ import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { BATCH_PAYMENT_MAX_RECIPIENTS } from '@defi-workflow-engine/workflow-contracts';
 import { McpServer, type CallToolResult, type StandardSchemaWithJSON, type ToolAnnotations } from '@modelcontextprotocol/server';
 import { supportedAssets, supportedNetworks } from '../engine/capability-catalog';
-import { compileSchema, DESTINATION_ONLY_NETWORK_IDS, MAX_WORKFLOW_STEPS, NETWORK_IDS, PUBLIC_NETWORK_IDS, PUBLIC_STRATEGY_ACTIONS, PublicStrategyInputSchema, STRATEGY_ACTIONS, strategyInputIssues,
+import { compileSchema, DESTINATION_ONLY_NETWORK_IDS, isBitcoinOriginBridge, MAX_WORKFLOW_STEPS, NETWORK_IDS, PUBLIC_NETWORK_IDS, PUBLIC_STRATEGY_ACTIONS, PublicStrategyInputSchema, STRATEGY_ACTIONS, strategyInputIssues,
   StrategyInputSchema } from '../engine/strategy-spec';
 import type { NetworkScope } from '../domain/network-scope';
 import { networkScope } from '../server/network-scope.ts';
@@ -52,7 +52,7 @@ import { goalStrategy } from '../domain/intelligence/goal-strategy';
 import { networkIdentity } from '../domain/network-registry';
 import { canonicalNetworkFields } from './network-aliases.ts';
 import type { CopilotLiquidityAction } from '../domain/copilot-intent';
-import { simulateWorkflowPreview } from '../platform/preview.ts';
+import { simulateBitcoinOriginPreview, simulateWorkflowPreview, type BitcoinOriginWallet } from '../platform/preview.ts';
 import { LEGACY_PANEL_URI, NATIVE_SIGNING_PANEL_URI, OLDER_PANEL_URI, PANEL_MIME, PANEL_URI, PREVIOUS_PANEL_URI, panelHtml, panelResourceMeta } from './app/panel.ts';
 import { MCP_HANDOFF_RULES, mcpApprovalLinkScheme } from './approval-profile.ts';
 import { OWNER_PRE_EXECUTION_FINDINGS, readHandoffPolicy, workflowPlan, type HandoffPolicy } from './execution.ts';
@@ -144,7 +144,7 @@ export const MCP_INSTRUCTIONS = `FloFi's official production website is ${FLOFI_
   // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (WS02)
   'Several payments of one asset on one mainnet (base, arbitrum-one, ethereum, robinhood; or solana for SOL, USDC or USDT) are ONE batch_payment step: 2 to 8 recipients, each ' +
   'with the exact amount the person stated, in their order (the same amount for each only when they asked for equal amounts). Never split it into ' +
-  'transfers, never invent, drop, merge, reorder or shorten a recipient, and ask when a recipient or an amount is missing. On Bitcoin use a standalone transfer of BTC to an explicit Mainnet address. Never request signing material. On Solana a recipient is a ' +
+  'transfers, never invent, drop, merge, reorder or shorten a recipient, and ask when a recipient or an amount is missing. On Bitcoin use a standalone transfer of BTC to an explicit Mainnet address. Converting BTC to an asset of another network is ONE bridge step with sourceNetwork bitcoin (Relay only, signed only in the owner\'s own UniSat wallet in FloFi; a percentage or MAX is chosen there, never in a strategy). Never request signing material. On Solana a recipient is a ' +
   'base58 wallet address kept exactly as written (letter case matters: never change or lower-case it), never the paying wallet, a program or a token mint. More than ' +
   `${BATCH_PAYMENT_MAX_RECIPIENTS} recipients is refused (BATCH_PAYMENT_TOO_MANY_RECIPIENTS): tell the person and ask which to remove, never send fewer. ` +
   'Each recipient counts as one step of the 8-step budget: a result\'s stepCount counts these payments (its legs), and `batchPayments` names each ' +
@@ -287,8 +287,8 @@ function standard<T>(schema: TSchema, networks: readonly string[] = PUBLIC_NETWO
     // The field's own action (a bridge strategy's source/destination are bridge networks; a planning goal has no action and takes every network).
     const action = parent && typeof parent === 'object' ? (parent as { action?: unknown }).action : undefined;
     const accepted = action === undefined ? networks : networksFor(action);
-    // BTC-NATIVE-001: a bridge destination may also be a destination-only network (bitcoin).
-    const extra = action === 'bridge' && segments.length >= 0 && /destinationNetwork$/.test(path) ? DESTINATION_ONLY_NETWORK_IDS : [];
+    // BTC-NATIVE-001: a bridge destination may also be a destination-only network (bitcoin). BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: and so may its source.
+    const extra = action === 'bridge' && segments.length >= 0 && /(?:destinationNetwork|sourceNetwork)$/.test(path) ? DESTINATION_ONLY_NETWORK_IDS : [];
     return ` (one of: ${[...accepted.length ? accepted : networks, ...extra].join(', ')})`;
   };
   const issuesOf = (value: unknown) => {
@@ -433,6 +433,12 @@ export type ToolContext = { readonly principal: McpPrincipal; readonly runtime: 
    * `flofi.runs`. Used to fill an Aave beneficiary the person left out instead of asking them for an address; never to read balances.
    */
   readonly accountWallets?: () => Promise<readonly { readonly namespace: string; readonly address: string }[]>;
+  /**
+   * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P03): the FloFi account bound to this OAuth account (verified for this request) and the external UniSat address
+   * that account durably linked on FloFi, or null when it has none. The gateway reads it server-side; it is the only source of a Bitcoin-origin quote's
+   * subject (never an address a tool argument names). Absent: no FloFi account is bound here.
+   */
+  readonly bitcoinOriginWallet?: () => Promise<BitcoinOriginWallet | null>;
   /** BUILD-MCP-002: present for OAuth deployments. */
   readonly oauth?: OAuthConfig; readonly state?: McpState;
   /** BUILD-FLOFI-STUDIO-UNIVERSAL-002: PUBLIC Studio metadata only. MCP account ids are not FloFi accounts, so PRIVATE audiences never apply. */
@@ -577,6 +583,26 @@ export function timeoutResult(tool: ToolName, code: string, requestId: string | 
   return { ok: false, code, ...id, outcome: 'NOT_COMPLETED', retryable: true, authority: AUTHORITY,
     message: 'FloFi did not finish this read-only request in time. This tool never signs, submits or approves anything; call it again for its result.' };
 }
+/**
+ * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: why simulate_strategy did not preview a Bitcoin-origin conversion, said in the answer itself: Relay's live quote,
+ * the deposit's exact transaction, its network fee and the total debit exist only for the owner's own proven UniSat address. Here (P03) that quote is
+ * available only to a FloFi account connection whose account linked its UniSat wallet on FloFi; without one, it is computed at Review in FloFi.
+ */
+const BITCOIN_ORIGIN_SIMULATION = Object.freeze({ simulatedIn: 'OWNER_BITCOIN_WALLET_IN_FLOFI', previewable: false,
+  notes: Object.freeze(['A conversion from Bitcoin is quoted and simulated only for the owner\'s own Bitcoin wallet (UniSat), in FloFi: Relay\'s live quote, the ' +
+    'deposit\'s exact transaction, its Bitcoin network fee and the total debit are computed there for that address, then the owner reviews and signs.',
+  'Nothing was simulated, signed or sent here. Request the owner\'s approval (request_user_approval); get_approval_status reports the run and its receipt ' +
+    'once the owner shares it.',
+  'For a read-only quote here, this connection must be a FloFi account connection and that FloFi account must have linked its UniSat wallet: in FloFi, ' +
+    'Dashboard, Bitcoin wallet, Connect UniSat, then confirm its sign-in message (it moves no funds). simulate_strategy then quotes for that linked wallet only; ' +
+    'a Bitcoin address is never taken from a request.']) });
+/** BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P03): what a Bitcoin-origin quote is, said in the answer itself. */
+const BITCOIN_ORIGIN_QUOTE_NOTES = Object.freeze(['Read-only: Relay\'s live quote and FloFi\'s Bitcoin deposit plan for the account\'s own linked UniSat wallet ' +
+  '(the simulation subject). Nothing was stored, reserved, signed or sent, and this quote cannot be authorized.',
+'Only the owner\'s UniSat wallet signs, in FloFi: FloFi quotes and simulates again at Review, before anything is signed. To execute, request the owner\'s ' +
+  'approval (request_user_approval); nothing executes from MCP.',
+'Exact amounts only here (sats): a percentage, half or MAX is chosen in FloFi against the wallet\'s verified spendable balance.',
+'The quote expires at deadlines.quoteExpiresAt; Relay\'s fees are inside the quote, and the Bitcoin network fee is paid on top of the amount (fees.totalDebitSats).']);
 /**
  * BUILD-FLOFI-UNIVERSAL-CHANNELS-001: what a person can read about a failed tool call, as a second text block (EN and PT). The structured
  * error (`ok`, `code`, extras) stays exactly as clients already parse it; the code is for clients, the message is for the person.
@@ -895,21 +921,48 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
     const account = ctx.principal.kind === 'mcp-oauth' ? ctx.principal.accountId : null, state = ctx.state;
     const simulationWallets = ctx.simulationWallets ?? (ctx.principal.kind === 'mcp-oauth' ? ctx.principal.portfolioOwners ?? [] : []);
     const workflow = composeWorkflowOrRefuse(args.strategy, args.workflowHash, scope);
+    // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin conversion is quoted and simulated only for the owner's own proven Bitcoin wallet. P03: a FloFi
+    // account connection gets that genuine quote for its account's linked UniSat wallet (read server-side); any other connection keeps the honest refusal.
+    const linked = account ? ctx.bitcoinOriginWallet : undefined;
+    // The linked address in full only for a grant that reads the account's linked wallets (flofi.runs, as get_account); otherwise shortened.
+    const bitcoinSubject = (address: string) => principalScopes(ctx.principal).includes('flofi.runs') ? address : `${address.slice(0, 8)}…${address.slice(-4)}`;
+    if (workflow.steps.length === 1 && isBitcoinOriginBridge(workflow.steps[0]!.strategy)) {
+      if (!account || !linked) return refuse('SIMULATION_REQUIRES_OWNER_BROWSER', BITCOIN_ORIGIN_SIMULATION);
+      const quoted = await simulateBitcoinOriginPreview(ctx.runtime, args, linked, { scope, simulationWallets, unlinked: BITCOIN_ORIGIN_SIMULATION,
+        ...ctx.budget ? { signal: ctx.budget.signal } : {}, ...state ? { budget: () => state.oauth.allow(`simulate:account:${account}`, SIMULATIONS_PER_ACCOUNT_HOUR, 3_600, new Date()) } : {} });
+      const { composition: c, view } = quoted, display = previewDisplay(view.kind, view.facts, view.provenance);
+      return { ok: true, workflowHash: c.workflowHash, flow: quoted.flow, kind: view.kind, provenance: view.provenance, observedAt: view.observedAt, expiresAt: view.expiresAt,
+        simulationSubject: bitcoinSubject(quoted.simulationSubject), subjectSource: 'ACCOUNT_LINKED_BITCOIN_WALLET', subjectRole: 'SIMULATION_SUBJECT_ONLY_NOT_AN_OWNER_OR_AUTHORIZATION',
+        simulatedIn: 'FLOFI_READ_ONLY_PREVIEW', preview: true, persisted: false, authorizable: false,
+        evidenceLevel: view.provenance === 'MOCKED' ? 'MOCKED_SIMULATION_PREVIEW' : 'SIMULATION_PREVIEW_NOT_EXECUTION',
+        facts: view.facts, canonicalArtifacts: view.canonicalArtifacts, authority: AUTHORITY, display,
+        conversationState: simulationState(), readiness: readiness({ simulation: view.provenance === 'MOCKED' ? 'MOCKED_PREVIEW' : 'PREVIEW_COMPLETED' }),
+        notes: [...display ? ['Show `display.EN` or `display.PT` (the person\'s language) verbatim for these amounts: FloFi\'s own rounding (six significant digits, ' +
+          '≈ marks an estimate, a minimum is rounded down, a fee is rounded up). `facts` stay exact integer native units (sats for BTC), for machine use.'] : [],
+        ...BITCOIN_ORIGIN_QUOTE_NOTES] };
+    }
     if (workflow.steps.length > 1) {
-      const preview = await simulateWorkflowPreview(ctx.runtime, args, { scope, simulationWallets, ...ctx.budget ? { signal: ctx.budget.signal } : {}, ...account && state
-        ? { budget: () => state.oauth.allow(`simulate:account:${account}`, SIMULATIONS_PER_ACCOUNT_HOUR, 3_600, new Date()) } : {} });
+      // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P03): a workflow that starts with a Bitcoin-origin conversion gets that step's quote the same way.
+      const previewed = await simulateWorkflowPreview(ctx.runtime, args, { scope, simulationWallets, ...ctx.budget ? { signal: ctx.budget.signal } : {}, ...account && state
+        ? { budget: () => state.oauth.allow(`simulate:account:${account}`, SIMULATIONS_PER_ACCOUNT_HOUR, 3_600, new Date()) } : {},
+        ...linked ? { bitcoinOrigin: { wallet: linked, unlinked: BITCOIN_ORIGIN_SIMULATION } } : {} });
+      const preview = { ...previewed, steps: previewed.steps.map(step => step.flow === 'bitcoin-transfer' && step.subjectSource === 'ACCOUNT_WALLET' && step.simulationSubject
+        ? { ...step, simulationSubject: bitcoinSubject(step.simulationSubject) } : step) };
       return { ok: true, kind: 'WORKFLOW_PREVIEW', ...preview, preview: true,
         conversationState: preview.status === 'INCOMPLETE' ? conversationState('DRAFT_CREATED') : simulationState(),
         readiness: readiness({ simulation: preview.status === 'INCOMPLETE' ? 'PREVIEW_INCOMPLETE' : 'PREVIEW_COMPLETED' }),
         subjectRole: 'SIMULATION_SUBJECT_ONLY_NOT_AN_OWNER_OR_AUTHORIZATION', authority: AUTHORITY,
-        notes: 'batchPayments' in preview ? ['A Batch Payment is never previewed one payment at a time: its payments are NOT_COMPLETED here ' +
+        notes: [...'batchPayments' in preview ? ['A Batch Payment is never previewed one payment at a time: its payments are NOT_COMPLETED here ' +
           '(SIMULATION_REQUIRES_OWNER_BROWSER). FloFi simulates the whole batch, every payment and its fees together, with the owner\'s own wallet at its ' +
           'signing surface before the wallet is asked to authorize it.', ...batchExecutionNotes(batchPaymentViews(workflow)),
           'Any other step uses its provider preview; dependent balances arrive only after earlier steps reconcile, and an awaiting step is explicitly incomplete.']
           : ['Each step uses the corresponding provider preview. A market quote leaves wallet simulation incomplete.',
           'Dependent balances arrive only after earlier steps reconcile; an awaiting step is explicitly incomplete.',
           'Confirm each step: FloFi re-simulates each actual received amount and presents its Strategy Manifest before the wallet signs that step.',
-          'User-funded groups: a dependent step in the same group spends the earlier step\'s signed guaranteed minimum; in a later group, the reconciled delivery.'] };
+          'User-funded groups: a dependent step in the same group spends the earlier step\'s signed guaranteed minimum; in a later group, the reconciled delivery.'],
+        ...preview.steps.some(step => step.flow === 'bitcoin-transfer' && step.state === 'SIMULATED') ? ['The Bitcoin-origin step is a read-only quote for the account\'s ' +
+          'own linked UniSat wallet (nothing stored, reserved, signed or sent). The next step never spends its estimate: it waits for the delivery FloFi verified ' +
+          'on the destination network. Only the owner\'s UniSat wallet signs the deposit, in FloFi.'] : []] };
     }
     const { composition: c, plan, view, simulationSubject } = await simulatePreview(ctx.runtime, args, { scope, simulationWallets, ...ctx.budget ? { signal: ctx.budget.signal } : {}, ...account && state
       ? { budget: () => state.oauth.allow(`simulate:account:${account}`, SIMULATIONS_PER_ACCOUNT_HOUR, 3_600, new Date()) } : {} });

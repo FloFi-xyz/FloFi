@@ -1108,7 +1108,8 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
   const bridge = bridgePanel && <AssetNetworkPicker bridge key={bridgePanel + bridgeNetwork} id={bridgePanelId} side={bridgePanel} symbol={bridgeSymbol ?? ''} network={bridgeNetwork}
     tokens={card.tokenSelection?.[bridgePanel] ?? (bridgeSymbol ? [bridgeSymbol] : [])} networks={card.networkSelection?.[bridgePanel] ?? [bridgeNetwork]} unavailable={card.networkSelection?.unavailable}
     selectedReference={card.tokenSelection?.references?.[bridgePanel]}
-    search={bridgeKey && UNIVERSAL_NETWORKS[bridgeKey].ecosystem !== 'BITCOIN' && card.tokenSelection ? { chain: UNIVERSAL_NETWORKS[bridgeKey].chain, accept: () => true, identity: true, onSelect: reference => card.tokenSelection!.onSelect(bridgePanel, reference) } : undefined}
+    // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P02): from Bitcoin, the received asset is one of the verified shortcuts only (no catalog search).
+    search={bridgeKey && UNIVERSAL_NETWORKS[bridgeKey].ecosystem !== 'BITCOIN' && !(bridgePanel === 'destination' && sourceNetwork === 'Bitcoin') && card.tokenSelection ? { chain: UNIVERSAL_NETWORKS[bridgeKey].chain, accept: () => true, identity: true, onSelect: reference => card.tokenSelection!.onSelect(bridgePanel, reference) } : undefined}
     onTokenChange={symbol => card.tokenSelection?.onSelect(bridgePanel, symbol)}
     onNetworkChange={network => { card.networkSelection?.onSelect(bridgePanel, network); setAmountError(null); }} onCollapse={collapseBridge}/>;
   const stocks = stocksPanelOpen && card.stocks?.onEquityChange && <StocksPanel id={stocksPanelId} equity={card.stocks.equity} onChange={equity => {

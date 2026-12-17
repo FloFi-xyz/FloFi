@@ -165,9 +165,11 @@ describe('BUILD-BITCOIN-WALLET-003 native BTC transfer capability', () => {
   it('registers only a same-chain native BTC transfer on Bitcoin Mainnet and keeps Bitcoin out of the account-wallet routes', async () => {
     const { BITCOIN_MAINNET, UNIVERSAL_NETWORKS, UNIVERSAL_SOURCE_NETWORK_KEYS, UNIVERSAL_DIRECTED_PAIRS } = await import('@defi-workflow-engine/workflow-contracts');
     const rows = executionCapabilityRegistry.filter(row => row.chainId === BITCOIN_MAINNET);
-    expect(rows).toHaveLength(1);
+    // The native BTC transfer, and (BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION) the Relay-only Bitcoin-origin universal bridge.
+    expect(rows.map(row => [row.actionType, row.adapterId])).toEqual([['asset.transfer', 'bitcoin.p2wpkh-transfer'], ['asset.bridge', 'flofi.router.universal']]);
     expect(rows[0]).toMatchObject({ actionType: 'asset.transfer', adapterId: 'bitcoin.p2wpkh-transfer', environment: 'MAINNET', evidenceMaturity: null,
       authorizationModes: ['A'] });
+    expect(rows[1]).toMatchObject({ environment: 'MAINNET', evidenceMaturity: null, authorizationModes: ['A'] });
     // BUILD-BITCOIN-CROSSCHAIN-004: Bitcoin funds Relay-only bridges coordinated with the native BTC transfer engine, never an account-wallet route.
     expect(UNIVERSAL_NETWORKS.bitcoin.source).toBe(true);
     expect(UNIVERSAL_SOURCE_NETWORK_KEYS).not.toContain('bitcoin');

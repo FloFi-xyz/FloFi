@@ -14,6 +14,7 @@ import { bitcoinBridgeBegin, bitcoinBridgeInfo, bitcoinBridgeList, bitcoinBridge
   bitcoinBridgeSubmit, bitcoinBridgeWalletFailure } from '../../app/bitcoin-transfer-action';
 import { formatBtc, parseBitcoinAmount, type BitcoinTransferAmount } from '../../domain/bitcoin-amount';
 import { BITCOIN_BRIDGE_STATUS_LABELS, bitcoinBridgeLinks, bitcoinBridgeObserving } from '../../domain/bitcoin-bridge-status';
+import type { BitcoinOriginLockedRequest } from '../../domain/bitcoin-bridge-authoring';
 import { useLocale } from '../../i18n/locale';
 import type { BitcoinBridgeRecord } from '../../server/bitcoin-wallet/bridge-service';
 import { signer, walletCode } from './bitcoin-send';
@@ -48,21 +49,42 @@ const message = (cause: unknown) => {
   return MESSAGES[code] ?? 'The bridge could not continue. Nothing new was signed.';
 };
 
-export function BitcoinBridge({ owner, currentPrivyToken, defaultRecipients = {} }: { owner: string; currentPrivyToken: () => Promise<string | null>;
-  /** The connected EVM and Solana addresses, offered as the recipient (never assumed). */ defaultRecipients?: Partial<Record<'EVM' | 'SOLANA', string>> }) {
+/**
+ * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a request fixed by a reviewed workflow (chat, Canvas, an approval handoff from MCP, Telegram or the Developer
+ * API). The panel then offers no other destination, asset, amount or recipient; a handoff's run is bound to it on the server.
+ */
+export type BitcoinBridgeLockedRequest = BitcoinOriginLockedRequest;
+export function BitcoinBridge({ owner, currentPrivyToken, defaultRecipients = {}, request: locked, handoffId, onDone, trackLatest = false, onContinue }: { owner: string;
+  currentPrivyToken: () => Promise<string | null>;
+  /** The connected EVM and Solana addresses, offered as the recipient (never assumed). */ defaultRecipients?: Partial<Record<'EVM' | 'SOLANA', string>>;
+  /** A request fixed by a reviewed workflow (see `BitcoinBridgeLockedRequest`). */ request?: BitcoinBridgeLockedRequest;
+  /** The approval handoff this run belongs to (server-checked at Simulate and Authorize). */ handoffId?: string;
+  /** Called once the run is settled (completed, refunded or not executed). */ onDone?: (record: BitcoinBridgeRecord) => void;
+  /** Show the account's latest Bitcoin-origin run (status questions in chat) instead of a new quote. */ trackLatest?: boolean;
+  /**
+   * The Canvas Simulate stage: the Review offers "Continue to authorization" (the Execute stage, which shows this same Review and its signature)
+   * instead of the signature itself.
+   */ onContinue?: (() => void) | undefined }) {
   const { t } = useLocale(), form = useId();
   const [enabled, setEnabled] = useState<boolean | null>(null);
-  const [destination, setDestination] = useState<UniversalSourceNetworkKey>('base');
+  const lockedKey = locked ? UNIVERSAL_SOURCE_NETWORK_KEYS.find(key => UNIVERSAL_NETWORKS[key].chain === locked.destinationChain) : undefined;
+  const [destination, setDestination] = useState<UniversalSourceNetworkKey>(lockedKey ?? 'base');
   const [asset, setAsset] = useState(0);
   const [typed, setTyped] = useState(''), [unit, setUnit] = useState<'BTC' | 'SATS'>('BTC'), [share, setShare] = useState<number | null>(null);
   const network = UNIVERSAL_NETWORKS[destination], outputs = BITCOIN_ORIGIN_RELAY_OUTPUTS[destination];
-  const [recipient, setRecipient] = useState(defaultRecipients.EVM ?? '');
+  const [recipient, setRecipient] = useState(locked?.recipient ?? defaultRecipients.EVM ?? '');
   const [record, setRecord] = useState<BitcoinBridgeRecord | null>(null), [history, setHistory] = useState<readonly BitcoinBridgeRecord[]>([]);
   const [busy, setBusy] = useState(false), [notice, setNotice] = useState<string | null>(null);
   const pending = useRef(false), token = useRef(currentPrivyToken); token.current = currentPrivyToken;
 
-  const loadHistory = useCallback(async () => { const listed = await bitcoinBridgeList().catch(() => null); if (listed?.ok) setHistory(listed.value); }, []);
+  const [listed, setListed] = useState(false);
+  const loadHistory = useCallback(async () => { const result = await bitcoinBridgeList().catch(() => null); if (result?.ok) setHistory(result.value); setListed(true); }, []);
   useEffect(() => { void bitcoinBridgeInfo().then(info => { setEnabled(info.ok && info.value.enabled); if (info.ok && info.value.enabled) void loadHistory(); }).catch(() => setEnabled(false)); }, [loadHistory]);
+  useEffect(() => { if (trackLatest) setRecord(current => current ?? history[0] ?? null); }, [trackLatest, history]);
+  const settled = useRef<string | null>(null);
+  useEffect(() => {
+    if (record && record.verdict !== 'PENDING' && settled.current !== record.id) { settled.current = record.id; onDone?.(record); }
+  }, [record, onDone]);
   useEffect(() => {
     if (!record || !bitcoinBridgeObserving(record)) return;
     const id = record.id, timer = setInterval(() => { void bitcoinBridgeObserve(id).then(result => { if (result.ok) setRecord(result.value); }); }, POLL_MS);
@@ -75,6 +97,7 @@ export function BitcoinBridge({ owner, currentPrivyToken, defaultRecipients = {}
     finally { pending.current = false; setBusy(false); }
   }
   function requested(): BitcoinTransferAmount {
+    if (locked) return locked.amount;
     if (share !== null) return { kind: 'PERCENT', percent: share };
     const sats = parseBitcoinAmount(typed, unit);
     return sats ? { kind: 'SATS', sats } : fail('BITCOIN_TRANSFER_AMOUNT_INVALID');
@@ -82,8 +105,10 @@ export function BitcoinBridge({ owner, currentPrivyToken, defaultRecipients = {}
   const quote = () => act(async () => {
     setRecord(null);
     const output = outputs[asset] ?? outputs[0]!;
-    setRecord(valueOf(await bitcoinBridgeSimulate(await token.current(), { owner, destinationChain: network.chain,
-      outputAsset: output.kind === 'NATIVE' ? { kind: 'NATIVE' } : { kind: 'TOKEN', address: output.address }, amount: requested(), recipient: recipient.trim() })));
+    const outputAsset: BitcoinBridgeLockedRequest['outputAsset'] = locked ? locked.outputAsset
+      : output.kind === 'NATIVE' ? { kind: 'NATIVE' } : { kind: 'TOKEN', address: output.address! };
+    setRecord(valueOf(await bitcoinBridgeSimulate(await token.current(), { owner, destinationChain: locked?.destinationChain ?? network.chain, outputAsset, amount: requested(),
+      recipient: (locked?.recipient ?? recipient).trim(), ...locked?.slippageBps !== undefined ? { slippageBps: locked.slippageBps } : {} }, handoffId)));
   });
   /** Review accepted → the deposit's outpoints reserved → UniSat signs the exact PSBT → the server verifies and broadcasts once. */
   const sign = (reviewed: BitcoinBridgeRecord) => act(async () => {
@@ -111,21 +136,28 @@ export function BitcoinBridge({ owner, currentPrivyToken, defaultRecipients = {}
   });
 
   if (enabled !== true) return null;
+  const lockedAssetIndex = locked ? Math.max(0, outputs.findIndex(o => locked.outputAsset.kind === 'NATIVE' ? o.kind === 'NATIVE'
+    : o.address !== null && o.address.toLowerCase() === locked.outputAsset.address.toLowerCase())) : 0;
   const review = record?.review, output = review?.output;
   const expired = review ? Date.now() >= Date.parse(review.expiresAt) : false;
   const relayFees = review ? review.providerFees.filter(f => f.included && f.decimals === 8).reduce((sum, f) => sum + BigInt(f.amount), 0n) : 0n;
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a status question shows the latest run alone (no new quote form); a locked request shows its own run only.
+  const statusOnly = trackLatest && !locked;
   return <section aria-busy={busy} aria-labelledby={`${form}-title`}>
     <h3 id={`${form}-title`}>{t('Bridge from Bitcoin')}</h3>
     <p className={styles.note}>{t('Native BTC only, through Relay. You sign one Bitcoin transaction in UniSat; delivery is verified on the destination network.')}</p>
+    {statusOnly ? record || !listed ? null : <p className={styles.note} role="status">{t('No bridge from Bitcoin yet.')}</p> : <>
     <div className={styles.controls}>
-      <label>{t('Destination network')}<select value={destination} disabled={busy} onChange={event => {
+      <label>{t('Destination network')}<select value={destination} disabled={busy || Boolean(locked)} onChange={event => {
         const key = event.target.value as UniversalSourceNetworkKey;
         setDestination(key); setAsset(0); setRecord(null);
         setRecipient((UNIVERSAL_NETWORKS[key].ecosystem === 'SOLANA' ? defaultRecipients.SOLANA : defaultRecipients.EVM) ?? '');
       }}>{UNIVERSAL_SOURCE_NETWORK_KEYS.map(key => <option key={key} value={key}>{UNIVERSAL_NETWORKS[key].name}</option>)}</select></label>
-      <label>{t('Receive')}<select value={asset} disabled={busy} onChange={event => { setAsset(Number(event.target.value)); setRecord(null); }}>
+      <label>{t('Receive')}<select value={locked ? lockedAssetIndex : asset} disabled={busy || Boolean(locked)} onChange={event => { setAsset(Number(event.target.value)); setRecord(null); }}>
         {outputs.map((o, index) => <option key={o.symbol} value={index}>{o.symbol}</option>)}</select></label>
     </div>
+    {locked ? <p className={styles.note}>{t('Amount')}: {locked.amount.kind === 'SATS' ? btc(locked.amount.sats) : t('{0}% of spendable', locked.amount.percent)}
+      · {t('Recipient on {0}', network.name)}: {locked.recipient}</p> : <>
     <div className={styles.controls}>
       <label>{t('Amount')}<input inputMode="decimal" value={share !== null ? '' : typed} disabled={busy} placeholder={share !== null ? t('{0}% of spendable', share) : ''}
         onChange={event => { setShare(null); setTyped(event.target.value); setRecord(null); }}/></label>
@@ -134,9 +166,9 @@ export function BitcoinBridge({ owner, currentPrivyToken, defaultRecipients = {}
       <button type="button" className="ux-button ux-button-small" disabled={busy} aria-pressed={share === 50} onClick={() => { setShare(50); setRecord(null); }}>{t('Half')}</button>
       <button type="button" className="ux-button ux-button-small" disabled={busy} aria-pressed={share === 100} onClick={() => { setShare(100); setRecord(null); }}>{t('Max')}</button>
     </div>
-    <label>{t('Recipient on {0}', network.name)}<input value={recipient} disabled={busy} spellCheck={false} onChange={event => { setRecipient(event.target.value); setRecord(null); }}/></label>
-    <div className={styles.controls}><button type="button" className="ux-button ux-button-small" disabled={busy || !recipient.trim() || (share === null && !typed.trim())}
-      onClick={() => void quote()}>{t('Get quote')}</button></div>
+    <label>{t('Recipient on {0}', network.name)}<input value={recipient} disabled={busy} spellCheck={false} onChange={event => { setRecipient(event.target.value); setRecord(null); }}/></label></>}
+    <div className={styles.controls}><button type="button" className="ux-button ux-button-small" disabled={busy || (!locked && (!recipient.trim() || (share === null && !typed.trim())))}
+      onClick={() => void quote()}>{t('Get quote')}</button></div></>}
     {review && output && <dl className={styles.identity} aria-label={t('Bridge review')}>
       <div><dt>{t('You send')}</dt><dd>{btc(review.amountSats)}</dd></div>
       <div><dt>{t('Bitcoin network fee')}</dt><dd>{btc(review.deposit.networkFeeSats)}</dd></div>
@@ -150,13 +182,14 @@ export function BitcoinBridge({ owner, currentPrivyToken, defaultRecipients = {}
       <div><dt>{t('Status')}</dt><dd>{t(BITCOIN_BRIDGE_STATUS_LABELS[record!.status])}</dd></div>
     </dl>}
     {record?.status === 'REVIEW_READY' && <div className={styles.controls}>
-      <button type="button" className="ux-button ux-button-small" disabled={busy || expired} onClick={() => void sign(record)}>{t('Approve and sign in UniSat')}</button>
+      {onContinue ? <button type="button" className="ux-button ux-button-small" disabled={busy || expired} onClick={onContinue}>{t('Continue to authorization')}</button>
+        : <button type="button" className="ux-button ux-button-small" disabled={busy || expired} onClick={() => void sign(record)}>{t('Approve and sign in UniSat')}</button>}
       {expired && <span className={styles.note}>{t('The quote expired. Get a new quote.')}</span>}</div>}
     {record && bitcoinBridgeLinks(record).map(link => <p key={link.href} className={styles.note}>
       <a href={link.href} target="_blank" rel="noopener noreferrer">{t(link.label)}</a></p>)}
     {record?.attention && <p className={styles.note} role="status">{t('Delivery is taking longer than expected. FloFi keeps checking; nothing is retried automatically.')}</p>}
     {notice && <p className={styles.note} role="status">{t(notice)}</p>}
-    {history.length > 0 && <ul className={`ux-list ${styles.holdings}`} aria-label={t('Bitcoin bridges')}>
+    {!locked && history.length > 0 && <ul className={`ux-list ${styles.holdings}`} aria-label={t('Bitcoin bridges')}>
       {history.slice(0, 5).map(item => <li key={item.id}><span>{btc(item.review.amountSats)} → {item.review.output.symbol} · {item.review.destination.name}</span>
         <strong>{t(BITCOIN_BRIDGE_STATUS_LABELS[item.status])}</strong></li>)}
     </ul>}

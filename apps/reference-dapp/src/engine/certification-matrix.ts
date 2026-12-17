@@ -14,7 +14,7 @@
  *
  * Documentation, unit tests, mocked browser tests and deployments never raise a row above IMPLEMENTED_UNCERTIFIED.
  */
-import type { StrategySpec } from './strategy-spec';
+import { isBitcoinOriginBridge, type StrategySpec } from './strategy-spec';
 import { codeCapabilities } from './capability-catalog';
 import { composeStrategy } from './strategy-engine';
 import { STRATEGY_EXAMPLES } from './strategy-examples';
@@ -120,7 +120,8 @@ export function certificationMatrix(ledger: Ledger, verification: LiveVerificati
     // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: a Batch Payment has no per-card browser runtime; it runs only as one atomic user-funded group of the
     // shared workflow run (the Editor's whole-workflow Review and /approve).
     // BitcoinSend handles this one-card flow directly after a fresh wallet proof and review.
-    const nativeBitcoin = strategy.action === 'transfer' && network === 'bitcoin';
+    // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: so does a Bitcoin-origin conversion (the Bridge from Bitcoin panel, its `btcx-` run on the same flow).
+    const nativeBitcoin = strategy.action === 'transfer' && network === 'bitcoin' || isBitcoinOriginBridge(strategy);
     const webRuntime = nativeBitcoin ? 'bitcoin-transfer' : strategy.action === 'batch_payment' ? 'per group' : selectOwnerRuntime(composed.workflow as Workflow, PRODUCTION_ROUTING).kind;
     // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana lending row is gated by its own protocol's rollout.
     const protocol = 'protocol' in strategy && typeof strategy.protocol === 'string' ? strategy.protocol : undefined;

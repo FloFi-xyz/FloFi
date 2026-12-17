@@ -7,7 +7,9 @@ import { REFUND_CONFIRMED_MESSAGE, REFUND_RECORDED_MESSAGE, refundObservationMes
 import { shellChainLabel } from '../../domain/product-shell';
 import { canonicalRunLifecycle, recordedResultUnknown, settledIssueCode, settledWithEvidence, type CanonicalLifecycle } from '../../domain/canonical-execution-status';
 import { landedAttempts, type LandedEvidence } from '../../domain/landed-attempts';
-import type { DashboardAttempt, DashboardRun, DashboardRunView, DashboardStatus } from './types';
+import { BITCOIN_BRIDGE_STATUS_LABELS } from '../../domain/bitcoin-bridge-status';
+import type { BitcoinBridgeStatus } from '../../server/bitcoin-wallet/bridge-service';
+import type { BitcoinBridgeRunFacts, DashboardAttempt, DashboardRun, DashboardRunView, DashboardStatus } from './types';
 
 export const dashboardRunId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value);
 export const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -20,6 +22,8 @@ export const sameOwner = (left: string | null | undefined, right: string | null 
  * prefix History's Archive/Delete routes to WORKFLOW_RUN in `app/dashboard-action.ts`). It has its own owner-scoped run summary.
  */
 export const workflowRunId = (runId: string) => runId.startsWith('wfr_');
+/** BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin bridge run (`btcx-`), the signed-in FloFi account's own (never a wallet's). */
+export const bitcoinBridgeRunId = (runId: string) => /^btcx-[a-f0-9]{32}$/.test(runId);
 
 /** The recorded attempts of a run read model (`v1/runs/:id`), reduced to public facts. */
 export function toDashboardAttempts(value: unknown): DashboardAttempt[] {
@@ -100,7 +104,9 @@ const NOT_SUBMITTED_RUN = ['CANCELLED', 'REJECTED', 'NOT_SUBMITTED', 'NOT_EXECUT
  * COLLECT / DECREASE / EXIT, Orca COLLECT / DECREASE_PARTIAL / EXIT); an OPEN, a mint or a run with no recorded attempt keeps the flow's title.
  */
 const POSITION_TITLES: Readonly<Record<string, string>> = { COLLECT: 'Collect fees', DECREASE: 'Remove liquidity', DECREASE_PARTIAL: 'Remove liquidity', EXIT: 'Exit liquidity position' };
-export function dashboardRunTitle(run: Pick<DashboardRun, 'flow' | 'attempts'>): string {
+export function dashboardRunTitle(run: Pick<DashboardRun, 'flow' | 'attempts'> & { readonly runId?: string }): string {
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin bridge shares the `bitcoin-transfer` flow with native BTC sends; its run id names it.
+  if (typeof run.runId === 'string' && bitcoinBridgeRunId(run.runId)) return BITCOIN_BRIDGE_TITLE;
   const base = titles[run.flow] ?? (run.flow.startsWith('crosschain-router-') ? 'Bridge' : 'Financial operation');
   if (run.flow === 'jupiter-perps') { const step = run.attempts?.map(attempt => attempt.step).find(step => step === 'OPEN' || step === 'CLOSE'); return step === 'OPEN' ? 'Open perp position' : step === 'CLOSE' ? 'Close perp position' : base; }
   if (base !== 'Liquidity workflow') return base;
@@ -143,8 +149,37 @@ function projectWorkflowRunAttempt(run: DashboardRun, title: string, current: bo
     reconciled: run.status === 'COMPLETED', current, progress: null };
 }
 
+export const BITCOIN_BRIDGE_TITLE = 'Bitcoin bridge';
+export const BITCOIN_BRIDGE_REFUND_MESSAGE = 'Relay refunded the Bitcoin deposit. FloFi verified the refund on the Bitcoin network; nothing was delivered.';
+const BITCOIN_BRIDGE_SLOW = 'Delivery is taking longer than expected. FloFi keeps checking; nothing is retried automatically.';
+/**
+ * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P07): a Bitcoin-origin run's Dashboard status, from its coordinator's own verdict and status (derived on the
+ * server from the deposit's depth and the verified delivery or refund). Completed only when reconciled; a refund, a deposit that did not execute and a
+ * divergent result keep their own words; anything still settling is in progress, and an unknown broadcast result is unresolved.
+ */
+function projectBitcoinBridgeRun(run: DashboardRun, facts: BitcoinBridgeRunFacts, title: string, current: boolean): DashboardRunView {
+  const label = BITCOIN_BRIDGE_STATUS_LABELS[facts.status as BitcoinBridgeStatus] ?? 'FloFi has not established the final workflow outcome.';
+  const attention: string[] = [];
+  let status: DashboardStatus, message = label;
+  if (facts.verdict === 'RECONCILED') { status = facts.evidence ? 'Completed' : 'Completed with attention'; message = 'The run records a reconciled outcome.'; }
+  else if (facts.verdict === 'REFUNDED') { status = 'Refunded'; message = BITCOIN_BRIDGE_REFUND_MESSAGE; }
+  else if (facts.verdict === 'NOT_EXECUTED') {
+    status = facts.submitted ? 'Failed' : 'Transaction not submitted';
+    message = facts.submitted ? 'The Bitcoin deposit did not execute, so nothing was delivered. Nothing is retried automatically.' : label;
+    if (facts.submitted) attention.push('Review the incomplete action');
+  } else if (facts.verdict === 'DIVERGENT') { status = 'Needs attention'; attention.push(label); }
+  else if (facts.status === 'UNKNOWN') { status = 'Unresolved'; attention.push('Execution status unresolved'); }
+  else if (!facts.submitted && facts.status !== 'AWAITING_SIGNATURE') { status = 'Not started'; message = 'Simulated or reviewed only: no wallet request was made, so nothing was sent.'; }
+  else status = 'In progress';
+  if (facts.verdict === 'PENDING' && facts.attention) attention.push(BITCOIN_BRIDGE_SLOW);
+  if (run.needsObservation) attention.push('Awaiting an execution status check');
+  return { run, title, status, message, attention: [...new Set(attention)], landed: null, networks: ['Bitcoin', facts.destination.name], completed: null, total: null,
+    recovered: false, reconciled: facts.verdict === 'RECONCILED', current, progress: null };
+}
+
 export function projectDashboardRun(run: DashboardRun, progress: ExecutionLifecycle | null = null, title = dashboardRunTitle(run), current = false): DashboardRunView {
   if (!progress && workflowRunId(run.runId)) return projectWorkflowRunAttempt(run, title, current);
+  if (!progress && run.bitcoinBridge && bitcoinBridgeRunId(run.runId)) return projectBitcoinBridgeRun(run, run.bitcoinBridge, title, current);
   const result = projectExecutionResult(progress);
   // A recorded unknown wallet or submission result: something may have been sent (the canonical lifecycle's INCONCLUSIVE).
   const unproven = recordedResultUnknown(run.errorCode);
