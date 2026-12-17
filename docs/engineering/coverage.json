@@ -3372,6 +3372,10 @@
     "app.appv2.processing-shimmer": {
       "path": "apps/reference-dapp/src/appv2/processing-shimmer.test.ts",
       "stage": "unit"
+    },
+    "app.appv2.picker-balances": {
+      "path": "apps/reference-dapp/src/appv2/picker-balances.test.tsx",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -11595,7 +11599,8 @@
         "apps/reference-dapp/src/appv2/market-cards.tsx",
         "apps/reference-dapp/src/appv2/market-cards.module.css",
         "apps/reference-dapp/src/appv2/market-preview.tsx",
-        "apps/reference-dapp/src/appv2/market-preview.module.css"
+        "apps/reference-dapp/src/appv2/market-preview.module.css",
+        "apps/reference-dapp/src/appv2/picker-balances.ts"
       ],
       "suites": [
         "app.appv2.agents",
@@ -11621,7 +11626,8 @@
         "app.appv2.accessibility",
         "app.appv2.market-cards",
         "app.appv2.market-preview",
-        "app.appv2.processing-shimmer"
+        "app.appv2.processing-shimmer",
+        "app.appv2.picker-balances"
       ],
       "gaps": [
         "FloFi V2 is the application at /app (official release); it is a presentation over the existing engine and controls, and no browser profile certifies that presentation yet. The browser profiles serve the previous presentation of the same workspace (FLOFI_APP_SURFACE=legacy, kept for rollback), so they certify the shared engine and the rollback surface; V2 itself is covered by its unit and component suites and by Staging acceptance.",

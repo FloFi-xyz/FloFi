@@ -20,12 +20,20 @@ import { assetSelected, useAssetSearch } from '../components/asset-search';
 import { solanaReference, useSolanaVerifiedSearch } from '../components/solana-verified-asset-search';
 import { LendingReservePicker, retrySearchField } from '../components/lending-card-picker';
 import { PANEL_SAFE_BOTTOM, PANEL_SAFE_TOP, useRevealPanel } from '../components/canvas-panel-reveal';
-import { resolveNetworkAsset } from '../domain/asset-catalogs';
+import { networkCatalog, resolveNetworkAsset } from '../domain/asset-catalogs';
 import { networkIdentity } from '../domain/network-registry';
 import { marketAssetIdentity, type MarketAssetIdentity } from '../domain/market-asset';
 import { Icon, paths } from './icons';
 import { PreviewProvider, useMarketPreview, usePreviewBind } from './market-preview';
 import styles from './asset-picker.module.css';
+import { useKeptPortfolio } from './portfolio-store';
+import { balanceText, holdingRef, holdingsOn, orderByBalance, type PickerHoldings } from './picker-balances';
+
+/** BUILD-FLOFI-PRODUCT-FIX-004 (P03): a kept balance answer older than this is read again (in the background) when the selector opens. */
+const BALANCE_FRESH_MS = 60_000;
+type Balances = { readonly holdings: PickerHoldings; readonly chain: string | null; readonly language: 'EN' | 'PT' };
+const heldOf = (b: Balances, address: string | null, native: boolean) =>
+  b.holdings.state === 'ready' && b.chain ? b.holdings.held.get(holdingRef(b.chain, address, native)) : undefined;
 
 /** How long a closing selector (and its network list) animates before it goes; matches the CSS. */
 export const PICKER_EXIT_MS = 140;
@@ -66,7 +74,9 @@ function Mark({ network, children }: { network: string; children: ReactNode }) {
 }
 
 type Row = { readonly key: string; readonly symbol: string; readonly name: string | null; readonly address: string | null; readonly selected: boolean;
-  readonly mark: ReactNode; readonly identity: MarketAssetIdentity | null; choose(): void };
+  readonly mark: ReactNode; readonly identity: MarketAssetIdentity | null; choose(): void;
+  /** P03: the wallet's balance of this token on this network and its USD value, when the shared read holds a positive one. */
+  readonly balance?: { readonly amount: string; readonly usd: string | null } | undefined };
 /** The list's rows: mark and badge, name, symbol, contract (when there is one) and the selection's check. */
 function Rows({ rows, label, network }: { rows: readonly Row[]; label: string; network: string }) {
   const preview = usePreviewBind();
@@ -85,6 +95,9 @@ function Rows({ rows, label, network }: { rows: readonly Row[]; label: string; n
             {row.address && <span className={styles.rowAddress}>{shortAddress(row.address)}</span>}
           </span>}
         </span>
+        {row.balance && <span className={styles.rowBalance} data-picker-balance="">
+          <span className={styles.rowAmount}>{row.balance.amount}</span>{row.balance.usd && <span className={styles.rowUsd}>{row.balance.usd}</span>}
+        </span>}
         {row.selected && <span className={styles.check}><Icon size={18} stroke={2}>{paths.check}</Icon></span>}
       </button>
     </li>)}
@@ -93,9 +106,17 @@ function Rows({ rows, label, network }: { rows: readonly Row[]; label: string; n
 function Status({ children }: { children: ReactNode }) { return <p className={styles.status} role="status">{children}</p>; }
 
 /** A network's validated catalog, through the existing search (`useAssetSearch`): its results, states and total. */
-function CatalogList({ view, chain, query, choose, tr }: { view: AssetPickerView; chain: string; query: string; choose(asset: CanonicalAsset): void; tr: Translate }) {
+function CatalogList({ view, chain, query, choose, tr, balances }: { view: AssetPickerView; chain: string; query: string; choose(asset: CanonicalAsset): void; tr: Translate;
+  balances: Balances }) {
   const search = view.search?.source === 'catalog' ? view.search : null;
-  const { status, results, total, retry } = useAssetSearch(chain, query, search?.assetClass, search?.accept);
+  const { status, results: found, total, retry } = useAssetSearch(chain, query, search?.assetClass, search?.accept);
+  const held = (asset: CanonicalAsset) => heldOf(balances, asset.address, asset.kind === 'NATIVE');
+  // P03: with nothing typed, the tokens the wallet holds lead the one list even when the catalog's first page does not include them (the action's own
+  // filters still apply); a search lists its own matches, held ones first.
+  const extra = !query.trim() && balances.holdings.state === 'ready' && status === 'ready' ? (networkCatalog(chain)?.assets ?? [])
+    .filter(asset => (!search?.assetClass || asset.assetClass === search.assetClass) && (!search?.accept || search.accept(asset)) && held(asset)
+      && !found.some(result => result.id === asset.id)) : [];
+  const results = orderByBalance([...extra, ...found], held);
   const plain = plainNetwork(view.network), stocks = view.kind === 'stocks';
   const selected = view.selectedReference ?? view.symbol;
   if (status === 'loading' || status === 'idle') return <Status>{stocks ? tr('Loading Robinhood Stock Tokens…') : tr('Loading {0} tokens…', plain)}</Status>;
@@ -105,14 +126,19 @@ function CatalogList({ view, chain, query, choose, tr }: { view: AssetPickerView
   return <>
     <Rows network={view.network} label={stocks ? tr('Stock Token results') : tr('{0} token results', plain)} rows={results.map(asset => ({ key: asset.id, symbol: asset.symbol,
       name: assetDisplayName(asset), address: asset.address, selected: assetSelected(asset, selected), choose: () => choose(asset),
-      identity: previewIdentity(view.network, asset.address, asset.decimals, asset.kind === 'NATIVE'),
+      identity: previewIdentity(view.network, asset.address, asset.decimals, asset.kind === 'NATIVE'), balance: rowBalance(held(asset), balances),
       mark: <TokenBrandIcon symbol={asset.symbol} network={chain} address={asset.address ?? undefined}/> }))}/>
     {!query.trim() && total > results.length && <p className={styles.note}>{stocks ? tr('{0} Stock Tokens · type to search', total) : tr('{0} tokens · type to search', total)}</p>}
   </>;
 }
 /** The verified Solana catalog, through the existing search (`useSolanaVerifiedSearch`). */
-function SolanaList({ view, query, choose, tr }: { view: AssetPickerView; query: string; choose(reference: string): void; tr: Translate }) {
-  const { status, catalog, results, retry } = useSolanaVerifiedSearch(query, view.search?.source === 'solana' ? view.search.accept : undefined);
+function SolanaList({ view, query, choose, tr, balances }: { view: AssetPickerView; query: string; choose(reference: string): void; tr: Translate; balances: Balances }) {
+  const accept = view.search?.source === 'solana' ? view.search.accept : undefined;
+  const { status, catalog, results: found, retry } = useSolanaVerifiedSearch(query, accept);
+  const held = (token: { readonly native: boolean; readonly mint: string }) => heldOf(balances, token.native ? null : token.mint, token.native);
+  const extra = !query.trim() && catalog && balances.holdings.state === 'ready' ? catalog.assets
+    .filter(token => (!accept || accept(token)) && held(token) && !found.some(result => result.native === token.native && result.mint === token.mint)) : [];
+  const results = orderByBalance([...extra, ...found], held);
   const selected = view.selectedReference ?? view.symbol;
   if (status === 'loading') return <Status>{tr('Loading {0} tokens…', view.network)}</Status>;
   // Re-review (protocol-integrations 1): "Try again" leaves the page as the catalog is read again; focus goes to the selector's search field.
@@ -121,6 +147,7 @@ function SolanaList({ view, query, choose, tr }: { view: AssetPickerView; query:
   return <>
     {results.length ? <Rows network={view.network} label={tr('{0} token results', view.network)} rows={results.map(token => ({ key: token.native ? 'native' : token.mint,
       symbol: token.symbol, name: token.name, address: token.native ? null : token.mint, selected: selected === solanaReference(token), choose: () => choose(solanaReference(token)),
+      balance: rowBalance(held(token), balances),
       identity: previewIdentity(view.network, token.native ? null : token.mint, token.decimals, token.native),
       mark: token.logoUrl ? <ProviderLogo mark={{ kind: 'logo', src: token.logoUrl, fallback: { kind: 'monogram', text: token.symbol.slice(0, 2), hue: 160 } }}/>
         : <TokenBrandIcon symbol={token.symbol} network={SOLANA_MAINNET_CHAIN} address={token.native ? undefined : token.mint}/> }))}/>
@@ -130,16 +157,18 @@ function SolanaList({ view, query, choose, tr }: { view: AssetPickerView; query:
   </>;
 }
 /** Where the network has no catalog search: the shortcuts themselves, narrowed by symbol or catalog name. */
-function ShortcutList({ view, query, tr }: { view: AssetPickerView; query: string; tr: Translate }) {
+function ShortcutList({ view, query, tr, balances }: { view: AssetPickerView; query: string; tr: Translate; balances: Balances }) {
   const wanted = fold(query.trim());
-  const rows = view.tokens.map(symbol => ({ symbol, asset: shortcutAsset(view.network, symbol) }))
-    .filter(({ symbol, asset }) => !wanted || fold(symbol).includes(wanted) || (asset ? fold(assetDisplayName(asset)).includes(wanted) : false));
+  const held = ({ asset }: { asset: CanonicalAsset | null }) => asset ? heldOf(balances, asset.address, asset.kind === 'NATIVE') : undefined;
+  const rows = orderByBalance(view.tokens.map(symbol => ({ symbol, asset: shortcutAsset(view.network, symbol) }))
+    .filter(({ symbol, asset }) => !wanted || fold(symbol).includes(wanted) || (asset ? fold(assetDisplayName(asset)).includes(wanted) : false)), held);
   if (!rows.length) return <Status>{tr('No token matches this search.')}</Status>;
   return <Rows network={view.network} label={tr('Tokens')} rows={rows.map(({ symbol, asset }) => ({ key: symbol, symbol, name: asset ? assetDisplayName(asset) : null,
     address: asset?.address ?? null, selected: symbol === view.symbol, choose: () => { view.chooseShortcut(symbol); view.collapse(); },
-    identity: previewIdentity(view.network, asset?.address ?? null, asset?.decimals ?? null, asset?.kind === 'NATIVE'),
+    identity: previewIdentity(view.network, asset?.address ?? null, asset?.decimals ?? null, asset?.kind === 'NATIVE'), balance: rowBalance(held({ asset }), balances),
     mark: <TokenBrandIcon symbol={symbol} network={view.network} address={asset?.address ?? undefined}/> }))}/>;
 }
+const rowBalance = (balance: ReturnType<typeof heldOf>, balances: Balances) => balance ? balanceText(balance, balances.language) : undefined;
 
 /** The selector's height: 480px, or what a shorter Canvas holds between its top margin and its bottom controls (at least 280px). */
 export function selectorHeight(paneHeight: number, zoom: number): number {
@@ -176,7 +205,15 @@ function usePresence(open: boolean, ms: number) {
 }
 
 export function AssetPicker(view: AssetPickerView) {
-  const { t: tr } = useLocale();
+  const { t: tr, language } = useLocale();
+  // P03: the shared balance answer of the connected wallets (no request of its own); read again in the background when it is older than a minute.
+  const kept = useKeptPortfolio(), refreshKept = useRef(kept.refresh); refreshKept.current = kept.refresh;
+  const keptStale = (kept.evm || kept.solana) && !kept.loading && (!kept.portfolio || Date.now() - kept.at > BALANCE_FRESH_MS);
+  // Once per opening (the selector is mounted when it opens).
+  const staleAtOpen = useRef(keptStale);
+  useEffect(() => { if (staleAtOpen.current) refreshKept.current(); }, []);
+  const balanceChain = view.search?.source === 'catalog' ? view.search.chain : (networkIdentity(view.network) ?? networkIdentity(plainNetwork(view.network)))?.chain ?? null;
+  const balances: Balances = { holdings: holdingsOn(kept.portfolio, balanceChain), chain: balanceChain, language: language === 'PT' ? 'PT' : 'EN' };
   const titleId = useId(), menuId = useId();
   const panel = useRef<HTMLElement>(null), search = useRef<HTMLInputElement>(null);
   const networkButton = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null), networkSearch = useRef<HTMLInputElement>(null);
@@ -231,7 +268,10 @@ export function AssetPicker(view: AssetPickerView) {
   const done = () => { if (!lending) collapse(); };
   const chooseAsset = view.chooseAsset ? (asset: CanonicalAsset) => { view.chooseAsset!(asset); done(); } : undefined;
   const chooseReference = view.chooseReference ? (reference: string) => { view.chooseReference!(reference); done(); } : undefined;
-  const chips = !lending && !query.trim() ? view.tokens : [];
+  // P03: once the wallet's balances on this network are known, the shortcut tiles are the tokens it holds (none: no tiles); until then, as before.
+  const chips = lending || query.trim() ? [] : balances.holdings.state === 'ready'
+    ? view.tokens.filter(symbol => { const asset = shortcutAsset(view.network, symbol); return asset ? heldOf(balances, asset.address, asset.kind === 'NATIVE') : false; })
+    : view.tokens;
 
   const searchCopy = lending ? lending.protocol ? { label: tr('Search tokens'), placeholder: tr('Search tokens') }
     : { label: tr('Search {0} Aave reserves', lending.network), placeholder: tr('Search by symbol or address…') }
@@ -352,9 +392,9 @@ export function AssetPicker(view: AssetPickerView) {
       <div className={styles.list} data-picker-list="">
         {view.kind !== 'stocks' && <p className={styles.listTitle} aria-hidden="true">{tr('Tokens')}</p>}
         {lending ? <div className={styles.lending}><LendingReservePicker selected={view.symbol} data={lending} onSelect={view.chooseShortcut} onSelectMarket={view.chooseMarket} query={query}/></div>
-          : view.search?.source === 'catalog' && chooseAsset ? <CatalogList view={view} chain={view.search.chain} query={query} choose={chooseAsset} tr={tr}/>
-          : view.search?.source === 'solana' && chooseReference ? <SolanaList view={view} query={query} choose={chooseReference} tr={tr}/>
-          : <ShortcutList view={view} query={query} tr={tr}/>}
+          : view.search?.source === 'catalog' && chooseAsset ? <CatalogList view={view} chain={view.search.chain} query={query} choose={chooseAsset} tr={tr} balances={balances}/>
+          : view.search?.source === 'solana' && chooseReference ? <SolanaList view={view} query={query} choose={chooseReference} tr={tr} balances={balances}/>
+          : <ShortcutList view={view} query={query} tr={tr} balances={balances}/>}
       </div>
     </div></PreviewProvider>
     {preview.element}
