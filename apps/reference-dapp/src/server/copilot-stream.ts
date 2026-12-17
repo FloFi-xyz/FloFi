@@ -15,8 +15,12 @@ const record = (value: unknown): value is Record<string, unknown> => typeof valu
 /** Raw event bytes may exceed the rebuilt body (framing, repeated fields); the rebuilt body keeps the transport's own cap. */
 export const STREAM_BYTES_FACTOR = 4;
 
-/** Calls `onEvent` for each complete event (`data` lines joined). Bounded by `maxBytes` of raw stream. */
-export async function readServerSentEvents(response: Response, maxBytes: number, onEvent: (data: string, event: string | null) => void): Promise<void> {
+/**
+ * Calls `onEvent` for each complete event (`data` lines joined). Bounded by `maxBytes` of raw stream. `onChunk` is told of every chunk received
+ * (P05: the transport's progress timer).
+ */
+export async function readServerSentEvents(response: Response, maxBytes: number, onEvent: (data: string, event: string | null) => void,
+  onChunk?: () => void): Promise<void> {
   if (!response.body) return fail('COPILOT_RESPONSE_INVALID');
   const reader = response.body.getReader(), decoder = new TextDecoder('utf-8', { fatal: true });
   let size = 0, buffered = '';
@@ -33,6 +37,7 @@ export async function readServerSentEvents(response: Response, maxBytes: number,
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
+      onChunk?.();
       size += value.byteLength;
       if (size > maxBytes) { await reader.cancel().catch(() => undefined); fail('COPILOT_RESPONSE_TOO_LARGE'); }
       buffered += decoder.decode(value, { stream: true }).replace(/\r\n?/g, '\n');

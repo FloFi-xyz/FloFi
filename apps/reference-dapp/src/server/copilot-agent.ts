@@ -52,6 +52,12 @@ export type CopilotAgentBudget = { readonly [K in keyof typeof COPILOT_AGENT_BUD
 export const COPILOT_AGENT_ROUNDS_PER_ALLOWANCE = 3;
 /** The deadline is a hard stop: once it has passed, the final answer (no tools) has this long, and nothing in the turn is awaited beyond it. */
 export const COPILOT_AGENT_FINAL_GRACE_MS = 15_000;
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-003 (P05): the provider failures one round may be asked again for (once per turn), and the least time the turn must still
+ * have for that to be worth it. Rate limits, refusals, billing and invalid answers are never retried.
+ */
+const RETRYABLE_ROUND: ReadonlySet<string> = new Set(['COPILOT_TIMEOUT', 'COPILOT_UPSTREAM_UNAVAILABLE']);
+export const COPILOT_AGENT_RETRY_MIN_MS = 20_000;
 /** `work`, or COPILOT_TIMEOUT once `ms` have passed. The abandoned call is still bounded by its own transport or tool timeout. */
 async function within<T>(work: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -551,12 +557,13 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
     }
   }
   let messages: CopilotThreadMessage[] = [];
-  const trace = { calls: 0, failures: 0, rounds: 0, categories: new Set<string>(), bytes: 0 };
+  const trace = { calls: 0, failures: 0, rounds: 0, retries: 0, categories: new Set<string>(), bytes: 0 };
+  let retried = false;
   let usage: CopilotUsage = { inputTokens: null, outputTokens: null, reasoningTokens: null }, responseModel: string | null = null;
   const report = (outcome: string, intentKind: string | null = null) => deps.telemetry?.({ event: 'flofi.copilot.interpret', protocol: 'v2', engine: 'AGENT', mode: 'live',
     model: deps.settings.model, outcome, intentKind, topic: null, durationMs: Math.max(0, Math.round(now() - started)), messages: messages.length,
     userTurns: messages.filter(message => message.role === 'user').length, ...usage, responseModel, toolCalls: trace.calls, toolCategories: [...trace.categories].sort(),
-    toolFailures: trace.failures, toolRounds: trace.rounds, surface: surface === 'WEB' ? 'WEB' : 'CHANNEL', ...glossary ? { glossaryLines: glossary.split('\n').length - 1 } : {},
+    toolFailures: trace.failures, toolRounds: trace.rounds, ...trace.retries ? { providerRetries: trace.retries } : {}, surface: surface === 'WEB' ? 'WEB' : 'CHANNEL', ...glossary ? { glossaryLines: glossary.split('\n').length - 1 } : {},
     modelMs: timing.modelMs, toolMs: timing.toolMs, ...timing.firstTextMs === null ? {} : { firstTextMs: timing.firstTextMs },
     // Cache use across the turn's provider requests (counts only), so the log shows what the prefix cache saved.
     ...billingRequests.some(request => request.cachedInputTokens !== null) ? { cachedInputTokens: billingRequests.reduce((sum, request) => sum + (request.cachedInputTokens ?? 0), 0) } : {},
@@ -623,7 +630,18 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
       const body = { ...base, input: exhausted ? [...items, { role: 'developer', content: EXHAUSTED_NOTE }] : items,
         ...tools.length ? { tools: [...tools], tool_choice: exhausted ? 'none' : 'auto' } : {} };
       const shown = deps.onEvent ? streamedText(deps.onEvent, raw => shownReply(raw).text, now) : null;
-      response = await within(callProvider(JSON.stringify(body), shown ? delta => shown.delta(delta) : undefined), left());
+      let streamed = false;
+      const attempt = () => within(callProvider(JSON.stringify(body), shown ? delta => { streamed = true; shown.delta(delta); } : undefined), left());
+      try { response = await attempt(); }
+      catch (cause) {
+        // P05: a provider round that failed before producing anything (no response in time, or the provider unreachable or overloaded) is asked
+        // once more while the turn still has time. A provider round only reads: FloFi's tools already answered are not run again and nothing is
+        // executed, so the retry repeats no effect. Never after visible text, a cancellation or a refusal, and at most once per turn.
+        const code = cause instanceof CopilotServiceError ? cause.message : '';
+        if (retried || streamed || deps.signal?.aborted || !RETRYABLE_ROUND.has(code) || left() < COPILOT_AGENT_RETRY_MIN_MS) throw cause;
+        retried = true; trace.retries += 1;
+        response = await attempt();
+      }
       shown?.end();
       const read = readAgentRound(response);
       usage = addUsage(usage, read.usage); responseModel = read.responseModel ?? responseModel;

@@ -157,8 +157,25 @@ export async function readCapped(response: Response, maxBytes: number): Promise<
   try { return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)); } catch { return fail('COPILOT_RESPONSE_INVALID'); }
 }
 /** The hard timeout, and the caller's cancellation when there is one. */
-export function requestSignal(timeoutMs: number, signal?: AbortSignal): AbortSignal {
-  return signal ? AbortSignal.any([AbortSignal.timeout(timeoutMs), signal]) : AbortSignal.timeout(timeoutMs);
+/**
+ * The longest a streamed provider response may run while it keeps making progress (under the agent route's `maxDuration`; the turn's own deadline
+ * is usually shorter and ends the turn first).
+ */
+export const COPILOT_STREAM_TOTAL_MS = 110_000;
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-003 (P05): a provider request bound by progress rather than by total duration. `timeoutMs` bounds the wait for the
+ * response and then, once a stream is flowing, the silence between two chunks (`progress()` re-arms it); `totalMs` stays a hard cap. Production
+ * recorded COPILOT_TIMEOUT for an agent round whose single `AbortSignal.timeout(timeoutMs)` (20 s by default) also covered the streamed body, so a
+ * healthy round that was still answering was aborted. A request that is never read as a stream (`progress` never called) is bounded exactly as
+ * before. Call `stop()` when the request is finished.
+ */
+export function progressSignal(timeoutMs: number, signal?: AbortSignal, totalMs = COPILOT_STREAM_TOTAL_MS) {
+  const idle = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = () => { clearTimeout(timer); timer = setTimeout(() => idle.abort(new DOMException('The provider stopped making progress.', 'TimeoutError')), timeoutMs); };
+  arm();
+  const signals = [idle.signal, AbortSignal.timeout(Math.max(timeoutMs, totalMs)), ...signal ? [signal] : []];
+  return { signal: AbortSignal.any(signals), progress: arm, stop: () => clearTimeout(timer) };
 }
 /** A failed request as a closed code: cancelled by the caller, timed out, or unreachable. */
 export function transportFailure(cause: unknown, signal?: AbortSignal): string {
@@ -170,21 +187,23 @@ export function transportFailure(cause: unknown, signal?: AbortSignal): string {
 export function createOpenAITransport(apiKey: string, fetchImpl: typeof fetch = fetch,
   limits: { readonly timeoutMs: number; readonly maxResponseBytes: number } = COPILOT_SERVER_LIMITS): CopilotTransport {
   return async ({ body, onText, signal }) => {
+    const bound = progressSignal(limits.timeoutMs, signal);
     try {
       const streamed = onText ? JSON.stringify({ ...JSON.parse(body) as Record<string, unknown>, stream: true }) : body;
-      const response = await fetchImpl(OPENAI_RESPONSES_URL, { method: 'POST', body: streamed, cache: 'no-store', redirect: 'error', signal: requestSignal(limits.timeoutMs, signal),
+      const response = await fetchImpl(OPENAI_RESPONSES_URL, { method: 'POST', body: streamed, cache: 'no-store', redirect: 'error', signal: bound.signal,
         headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' } });
       const retryAfter = response.headers.get('retry-after');
       if (!onText || response.status < 200 || response.status >= 300) return { status: response.status, body: await readCapped(response, limits.maxResponseBytes), retryAfter };
       const collector = openAiStreamCollector(onText);
-      await readServerSentEvents(response, limits.maxResponseBytes * STREAM_BYTES_FACTOR, data => collector.event(data));
+      bound.progress();
+      await readServerSentEvents(response, limits.maxResponseBytes * STREAM_BYTES_FACTOR, data => collector.event(data), bound.progress);
       const final = collector.body();
       if (Buffer.byteLength(final, 'utf8') > limits.maxResponseBytes) return fail('COPILOT_RESPONSE_TOO_LARGE');
       return { status: response.status, body: final, retryAfter };
     } catch (cause) {
       if (cause instanceof CopilotServiceError) throw cause;
       return fail(transportFailure(cause, signal));
-    }
+    } finally { bound.stop(); }
   };
 }
 
@@ -509,6 +528,8 @@ export type CopilotTelemetry = { readonly event: 'flofi.copilot.interpret'; read
   readonly engine?: 'AGENT';
   /** BUILD-FLOFI-AGENTIC-PERFORMANCE-001 (agent turns): ms until the first visible text, and the provider's and FloFi's tools' total time. */
   readonly firstTextMs?: number; readonly modelMs?: number; readonly toolMs?: number;
+  /** BUILD-FLOFI-PRODUCT-FIX-003 (P05): provider rounds asked again after a failure before any output (agent turns; present when > 0). */
+  readonly providerRetries?: number;
   /** Input tokens read from, and written to, the provider's prompt cache across the turn's requests (present when the provider reports them). */
   readonly cachedInputTokens?: number; readonly cacheWriteTokens?: number };
 /** Provider-specific outcomes and the existing public code each is shown as. */
