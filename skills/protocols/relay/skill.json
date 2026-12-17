@@ -2,7 +2,7 @@
   "format": "flofi.engineering-skill.v1",
   "id": "protocols/relay",
   "title": "Relay Depository (universal router)",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "networks": [
     "evm",
     "solana",
@@ -82,7 +82,7 @@
     }
   ],
   "guidance": "SKILL.md",
-  "guidanceDigest": "sha256:a9b0ae7f07ef1814fe30b648a82707831a700b5c55eda4e29dc623a173dc6777",
+  "guidanceDigest": "sha256:4f8c88457bffa23ef5469f6ba040ab0968bc511882cc68c5f61179b092aba65e",
   "reviewIntervalDays": 90,
   "authority": "ENGINEERING_REFERENCE_ONLY",
   "performance": [
