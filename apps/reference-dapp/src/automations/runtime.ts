@@ -47,6 +47,17 @@ export type AutomationSeams = { readonly runtime?: EngineRuntime; readonly price
   readonly fetch?: typeof fetch;
   /** CG-008: the tests' token source (default: CoinGecko where its server-side key is configured on this process, else none). */
   readonly tokens?: TokenPriceSource | null };
+/**
+ * BUILD-FLOFI-RELIABILITY-FIX-001 (P04-B): why this process has no Telegram notifier (the channel configuration's own refusal code), or null when it
+ * has one. In the standard topology the Railway worker is the only automation processor (no cron calls the web dispatch), so a worker without the
+ * Channels configuration leaves every `automation.notify` item unclaimed: it must say so loudly instead of looking healthy.
+ */
+export function channelNotifierUnavailable(env: Env, host: Pick<AutomationHost, 'tenantId'>): { readonly code: string; readonly reason: string | null } | null {
+  const result = readChannelDeployment(env);
+  if (!result.ok) return { code: result.code, reason: result.reason ?? null };
+  if (!result.deployment.telegram) return { code: 'TELEGRAM_NOT_ENABLED', reason: null };
+  return result.deployment.core.tenantId !== host.tenantId ? { code: 'CHANNEL_TENANT_MISMATCH', reason: null } : null;
+}
 /** The Telegram notifier of this deployment (same tenant), or null when Telegram does not run here. */
 export function channelNotifier(env: Env, host: AutomationHost, now: () => Date, seams: AutomationSeams = {}): ChannelNotifier | null {
   const result = readChannelDeployment(env);
@@ -90,6 +101,8 @@ export function automationRuntime(env: Env, config: AutomationConfig, host: Auto
 }
 
 export const newAutomationId = (prefix: 'aut' | 'occ') => typedId(prefix);
+/** How long a notification item waits before it retries a Telegram send the provider did not take yet. */
+export const NOTIFY_RETRY_MS = 60_000;
 /** The work handlers of automations (the same in the scheduler endpoint's drain and in the Railway worker). */
 export function automationHandlers(rt: AutomationWorkRuntime): Record<(typeof AUTOMATION_WORK_KINDS)[number], WorkHandler> {
   const evaluator: EvaluatorDeps = { store: rt.store, price: rt.price, log: rt.log, now: rt.now, newId: newAutomationId, tokens: rt.tokens };
@@ -106,8 +119,11 @@ export function automationHandlers(rt: AutomationWorkRuntime): Record<(typeof AU
     'automation.notify': async (item, settle) => {
       const occurrenceId = item.payload.occurrenceId;
       if (typeof occurrenceId !== 'string' || !/^occ_[a-z2-7]{26}$/.test(occurrenceId)) { await settle({ outcome: 'DEAD', reason: 'WORK_PAYLOAD_INVALID' }); return; }
-      await notifyOccurrence({ store: rt.store, db: rt.host.db, tenantId: rt.host.tenantId, origin: rt.origin, log: rt.log, now: rt.now, notifier: rt.notifier }, occurrenceId);
-      await settle({ outcome: 'DONE' });
+      const notified = await notifyOccurrence({ store: rt.store, db: rt.host.db, tenantId: rt.host.tenantId, origin: rt.origin, log: rt.log, now: rt.now, notifier: rt.notifier }, occurrenceId);
+      // BUILD-FLOFI-RELIABILITY-FIX-001 (P04-B): a send Telegram did not take yet is retried by this item (the worker's own backoff), so delivery
+      // never depends on someone calling the channel dispatch endpoint. The outbox expiry ends the retries (the next pass finds nothing to retry).
+      if (notified.retrying > 0) await settle({ outcome: 'RETRY', delayMs: NOTIFY_RETRY_MS, reason: 'NOTIFICATION_DELIVERY_RETRYING' });
+      else await settle({ outcome: 'DONE' });
     },
   };
 }

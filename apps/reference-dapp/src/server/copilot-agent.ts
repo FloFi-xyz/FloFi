@@ -30,6 +30,7 @@ import { COPILOT_SERVER_LIMITS, CopilotServiceError, PUBLIC_CODES, addUsage, bil
 import { agentMarketNote, agentMarketOf, marketContextFromTools, type AgentMarketView, type MarketToolCall } from '../domain/market-agent-context';
 import { COINGECKO_CREDIT } from '../domain/market-overview';
 import { compactSchema } from './schema-compact.ts';
+import { telegramCapabilityNote } from './copilot-notification-tool.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 type Schema = Record<string, unknown>;
@@ -154,6 +155,7 @@ export const copilotAgentInstructions = (surface: CopilotAgentSurface = 'WEB'): 
 - Never say that something was simulated, approved, signed, sent or completed unless a FloFi tool or FloFi's own earlier message in this conversation says so.
 
 # ${copilotSupportsSection().replace(/ \(generated from Flofi's capability registry; anything else is UNSUPPORTED\)/, ' as executable workflow steps (generated from FloFi\'s capability registry). Anything else you can still discuss, but must say FloFi cannot execute it')}
+- TELEGRAM NOTIFICATIONS: ${telegramCapabilityNote()}
 - PERPS and BUY BITCOIN: FloFi's web app has guided flows for Jupiter Perps on Solana (open or close a long or short, list positions) and for buying native Bitcoin with a stablecoin. They are started by the user's own request in the web app; describe them and invite the user to ask for one there, but do not author them through a workflow capability.
 - Not executable in FloFi today (discuss freely, never pretend): staking and restaking, leverage loops, limit and stop orders, yield vaults and farms outside the listed lending markets, NFT trading, governance, airdrop claims, fiat on-ramps and off-ramps, and any protocol or network not listed above.`;
 

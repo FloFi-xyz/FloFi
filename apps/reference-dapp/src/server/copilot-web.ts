@@ -26,6 +26,9 @@ import { actionLanguage } from './request-language';
 import { marketDiscoveryCost, marketResearchCost, publicRequestAllowed, WEB_COPILOT_LIMIT, WEB_MARKET_LIMIT, webMarketDeploymentLimit } from './public-request-limit';
 import { copilotMarketTools } from './copilot-market-tools';
 import { combineExtraTools, copilotPriceTool } from './copilot-price-tool';
+import { copilotNotificationTool } from './copilot-notification-tool';
+import { automationOperation } from './automation-operation';
+import { historyPrincipals } from './history-principals';
 import { readMarketOverview } from './market-overview';
 import { deploymentPriceSource } from '../automations/config';
 import type { PriceSource } from '../automations/price-source';
@@ -41,7 +44,9 @@ export function webMarketTools() {
   const deps = { host: () => platformStateHost(process.env) };
   // BUILD-FLOFI-RELIABILITY-FIX-001 (P07): the native-coin price and conversion tool, over the price-trigger automations' verified source and
   // CoinGecko's simple price (the home market cards' cached read). Read only.
-  return combineExtraTools(copilotMarketToolsOf(deps), copilotPriceTool({ priceSource: webPriceSource, overview: readMarketOverview }));
+  // BUILD-FLOFI-RELIABILITY-FIX-001 (P04-A): the signed-in person's real Telegram link state (the Automations overview, owner-scoped). Read only.
+  return combineExtraTools(copilotMarketToolsOf(deps), copilotPriceTool({ priceSource: webPriceSource, overview: readMarketOverview }),
+    copilotNotificationTool({ principals: historyPrincipals, overview: owner => automationOperation('overview', [], owner) }));
 }
 /** One verified price source per process (its Chainlink feed checks are cached by the instance); null when off or not configured. */
 let priceSource: PriceSource | null | undefined;

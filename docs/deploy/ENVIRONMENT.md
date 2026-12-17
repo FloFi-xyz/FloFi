@@ -335,6 +335,15 @@ notify-only token rules still work). Startup logs: `automation.api_enabled` (rou
 the closed code) / `automation.api_disabled` (load failure) on the API, `automation.worker_enabled` / `automation.worker_disabled` (worker);
 a disabled or failed load leaves every other route and the reconciliation running.
 
+**Telegram automation notifications (BUILD-FLOFI-RELIABILITY-FIX-001, P04-B).** In the standard topology the Railway worker is the only
+automation processor: no scheduler calls `/api/automations/dispatch` or `/api/channels/dispatch`. The worker delivers `automation.notify` items
+only when its own environment carries the Telegram channel configuration of §5e (`FLOFI_TELEGRAM=enabled`, `TELEGRAM_BOT_TOKEN`,
+`TELEGRAM_WEBHOOK_SECRET`, `FLOFI_CHANNEL_SECRET`, the support contact, privacy URL and handoff policy, the same values and tenant as the web
+deployment); without it the items stay unclaimed and no notification reaches Telegram. Such a worker now logs
+`automation.telegram_notifications_undeliverable` (`error_code`, `reason` = the missing or invalid variable) at startup, and
+`automation.worker_enabled` reports `telegram: true` once it can deliver. A send Telegram did not take yet is retried by the worker's own
+work item every minute until the outbox message ends; nothing is sent twice.
+
 ## 5g. Delegated execution (BUILD-AUTOMATION-002, Passkeys, Credentials → Automatic execution, `/v1/delegation/*`, `/api/delegation/dispatch`)
 
 Off by default and fully opt-in on top of §5f. **Standard production sets none of these**, and if it did, nothing would execute:
