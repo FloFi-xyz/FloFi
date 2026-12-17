@@ -68,6 +68,11 @@ export const universalNetworkOfChain = (chain: string): UniversalNetwork | null 
 /** The five account networks (EVM and Solana). Bitcoin is a source of its own kind (`UNIVERSAL_BITCOIN_ORIGIN_DESTINATIONS`). */
 export const UNIVERSAL_SOURCE_NETWORK_KEYS = Object.freeze(UNIVERSAL_NETWORK_KEYS.filter(key => UNIVERSAL_NETWORKS[key].ecosystem !== 'BITCOIN') as UniversalSourceNetworkKey[]);
 /**
+ * Whether a network funds a Universal Router run from an account wallet (EVM or Solana). Bitcoin is a source of its own kind: a Bitcoin-origin bridge
+ * is coordinated with the native BTC transfer engine (BUILD-BITCOIN-CROSSCHAIN-004), never authored as an account-wallet universal bridge.
+ */
+export const isUniversalAccountSource = (key: string): key is UniversalSourceNetworkKey => (UNIVERSAL_SOURCE_NETWORK_KEYS as readonly string[]).includes(key);
+/**
  * BUILD-BITCOIN-CROSSCHAIN-004: the destinations of a native BTC source, every account network. Relay quoted all of them read-only on 2026-12-17
  * (ETH and USDC on Ethereum and Base; ETH, USDC and USDT on Arbitrum One; SOL, USDC and USDT on Solana; ETH and USDG on Robinhood Chain).
  */

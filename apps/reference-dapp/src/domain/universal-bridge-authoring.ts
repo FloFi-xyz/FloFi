@@ -12,7 +12,7 @@
 import { ownDeclaration } from './node-declaration';
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import { createUniversalBridgeNode, isSolanaPublicKey, parseBitcoinAddress, isUniversalBridgeNode, readUniversalBridgeNode, UNIVERSAL_NETWORKS, universalNetworkOfChain, type UniversalAssetRef,
-  type UniversalBridgeFields, type UniversalNetworkKey, type UniversalRouteSelection, type UniversalRoutingProvider, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+  isUniversalAccountSource, type UniversalBridgeFields, type UniversalNetworkKey, type UniversalRouteSelection, type UniversalRoutingProvider, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { authoringAssetSymbol, featuredNetworkSymbols, resolveNetworkAsset } from './asset-catalogs';
 import { solanaDisplayAsset, resolveSolanaCatalogAsset } from './solana-asset-catalog';
 import { routerTokensOf } from './router-authoring';
@@ -181,7 +181,7 @@ export const universalKeyOfCanvasLabel = (label: string): UniversalNetworkKey | 
 export function universalCanvasPair(networks: { readonly source: string; readonly destination: string; readonly inputAsset?: string; readonly outputAsset?: string }): { source: UniversalNetworkKey; destination: UniversalNetworkKey } | null {
   const source = universalKeyOfCanvasLabel(networks.source), destination = universalKeyOfCanvasLabel(networks.destination);
   // BTC-NATIVE-001: Bitcoin is a destination only (so a Buy Bitcoin card is never inverted into a Bitcoin source).
-  if (!source || !destination || source === destination || !UNIVERSAL_NETWORKS[source].source) return null;
+  if (!source || !destination || source === destination || !isUniversalAccountSource(source)) return null;
   const legacy = routerTokensOf(networks);
   const same = (key: UniversalNetworkKey, reference: string | undefined, symbol: string) => {
     if (reference === undefined) return true;
@@ -223,7 +223,7 @@ export function parseUniversalChat(text: string): UniversalBridgeInput | null {
   const inputAsset = universalAssetReference(source, m[2]!);
   const outputAsset = m[5] ? universalAssetReference(destination, m[5]) : defaultUniversalOutput(source, resolveUniversalAsset(source, inputAsset).symbol, destination);
   const ecosystem = UNIVERSAL_NETWORKS[destination].ecosystem, evmDestination = ecosystem === 'EVM', written = m[6] ?? '';
-  if (!UNIVERSAL_NETWORKS[source].source) fail('UNIVERSAL_SOURCE_NETWORK_UNSUPPORTED');
+  if (!isUniversalAccountSource(source)) fail('UNIVERSAL_SOURCE_NETWORK_UNSUPPORTED');
   if (written && (evmDestination ? !/^0x[0-9a-fA-F]{40}$/.test(written) : ecosystem === 'BITCOIN' ? !parseBitcoinAddress(written) : !isSolanaPublicKey(written)))
     fail('UNIVERSAL_RECIPIENT_INVALID');
   return { source, destination, inputAsset, outputAsset, amount: m[1]!,

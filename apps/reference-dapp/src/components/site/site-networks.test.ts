@@ -3,7 +3,7 @@
 // nothing signed, swapped, transferred or sent on Bitcoin), with its existing reviewed mark.
 import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
+import { isUniversalAccountSource, UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
 import { BITCOIN_MARK } from '../../domain/network-registry';
 import { docPage } from './docs-content';
 import { SITE_COPY, SITE_NETWORKS } from './site-copy';
@@ -17,8 +17,9 @@ describe('Bitcoin on the site', () => {
     expect(bitcoin).toMatchObject({ mark: BITCOIN_MARK, href: 'https://bitcoin.org/', glyph: false, receiveOnly: true });
     expect(existsSync(new URL(`../../../public${bitcoin.mark}`, import.meta.url))).toBe(true);
     expect(SITE_NETWORKS.filter(network => network.receiveOnly).map(network => network.name)).toEqual(['Bitcoin']);
-    // The code agrees: Bitcoin is the router's one network that is never a source.
-    expect(Object.values(UNIVERSAL_NETWORKS).filter(network => !network.source).map(network => network.key)).toEqual(['bitcoin']);
+    // The code agrees: Bitcoin is the router's one network that never funds an account-wallet route. Its Relay-only bridges (BUILD-BITCOIN-CROSSCHAIN-004)
+    // are off unless the deployment enables them, so the public copy still claims receiving only.
+    expect(Object.values(UNIVERSAL_NETWORKS).filter(network => !isUniversalAccountSource(network.key)).map(network => network.key)).toEqual(['bitcoin']);
     expect(SITE_COPY.EN.home.networksLabel).toBe(`On ${SITE_NETWORKS.length} networks`);
     expect(SITE_COPY.PT.home.networksLabel).toBe(`Em ${SITE_NETWORKS.length} redes`);
   });
