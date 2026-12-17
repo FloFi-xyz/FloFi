@@ -3244,6 +3244,30 @@
     "reference-linter.bitcoin-transfer": {
       "path": "packages/reference-linter/test/bitcoin-transfer.test.ts",
       "stage": "unit"
+    },
+    "app.server.copilot-price-tool": {
+      "path": "apps/reference-dapp/src/server/copilot-price-tool.test.ts",
+      "stage": "unit"
+    },
+    "app.server.copilot-notification-tool": {
+      "path": "apps/reference-dapp/src/server/copilot-notification-tool.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.copilot-multi-step": {
+      "path": "apps/reference-dapp/src/domain/copilot-multi-step.test.ts",
+      "stage": "unit"
+    },
+    "app.automations.notify-retry": {
+      "path": "apps/reference-dapp/src/automations/notify-retry.test.ts",
+      "stage": "unit"
+    },
+    "app.state.workflow-store-amount-ready": {
+      "path": "apps/reference-dapp/src/state/workflow-store-amount-ready.test.tsx",
+      "stage": "unit"
+    },
+    "app.server.jupiter-service": {
+      "path": "apps/reference-dapp/src/server/jupiter-service.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -4952,7 +4976,8 @@
         "app.automations.market-monitoring.pg",
         "app.automations.multichain.pg",
         "app.automations.price-source",
-        "app.automations.account-notifications.pg"
+        "app.automations.account-notifications.pg",
+        "app.automations.notify-retry"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
@@ -9430,7 +9455,9 @@
         "apps/reference-dapp/src/server/schema-compact.ts",
         "apps/reference-dapp/src/server/copilot-stream.ts",
         "apps/reference-dapp/src/server/copilot-web.ts",
-        "apps/reference-dapp/src/server/copilot-market-tools.ts"
+        "apps/reference-dapp/src/server/copilot-market-tools.ts",
+        "apps/reference-dapp/src/server/copilot-price-tool.ts",
+        "apps/reference-dapp/src/server/copilot-notification-tool.ts"
       ],
       "suites": [
         "app.domain.copilot-context",
@@ -9449,7 +9476,10 @@
         "app.server.copilot-stream",
         "app.server.copilot-market-tools",
         "app.server.copilot-presentation",
-        "app.domain.market-agent-context"
+        "app.domain.market-agent-context",
+        "app.server.copilot-price-tool",
+        "app.server.copilot-notification-tool",
+        "app.domain.copilot-multi-step"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity.",
@@ -9797,7 +9827,8 @@
         "apps/reference-dapp/src/server/mode-b-service.ts",
         "apps/reference-dapp/src/server/solana-submit-checks.ts",
         "apps/reference-dapp/src/server/solana-transaction-claim.ts",
-        "apps/reference-dapp/src/server/wallet-session.ts"
+        "apps/reference-dapp/src/server/wallet-session.ts",
+        "apps/reference-dapp/src/server/solana-landing.ts"
       ],
       "suites": [
         "app.server.solana-submit-checks",
@@ -9808,7 +9839,10 @@
         "reference-executor.recovery",
         "reference-executor.restart.fork",
         "reference-reconciler.evidence",
-        "app.server.evm-submission-discovery"
+        "app.server.evm-submission-discovery",
+        "app.server.solana-rpc",
+        "app.server.universal-router.service",
+        "app.server.jupiter-service"
       ],
       "gaps": [
         "Injected test wallets do not certify browser extension hardware/user ceremonies or real signatures; production delegated signing is unavailable.",
@@ -10447,7 +10481,8 @@
         "reference-reconciler.evidence",
         "workflow-contracts.revision-state",
         "app.state.build-estimate",
-        "app.state.workflow-store-batch-payment"
+        "app.state.workflow-store-batch-payment",
+        "app.state.workflow-store-amount-ready"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
