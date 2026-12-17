@@ -340,7 +340,7 @@ export const portuguese: Readonly<Record<string, string>> = {
   'Connect your wallet': 'Conecte a carteira', 'Verify wallet': 'Verificar carteira', 'Verify ownership': 'Verificar titularidade', 'Verifying…': 'Verificando…',
   'Verification required': 'Verificação necessária', 'Wallet verification': 'Verificação da carteira', 'Verified': 'Verificado', 'Not verified': 'Não verificado',
   'Loading…': 'Carregando…', 'Loading workflows…': 'Carregando os fluxos…', 'Loading execution history…': 'Carregando o histórico de execuções…',
-  'Unavailable': 'Indisponível', 'Try again': 'Tentar novamente', 'This action is unavailable.': 'Esta ação está indisponível.',
+  'Unavailable': 'Indisponível', 'Try again': 'Tentar novamente', 'Send again': 'Enviar de novo', 'This action is unavailable.': 'Esta ação está indisponível.',
   'Configure the action amount on the Canvas first': 'Configure primeiro o valor da ação no Canvas',
   'Configure the action amount on the Canvas first.': 'Configure primeiro o valor da ação no Canvas.',
   'Configure the action amount first': 'Configure primeiro o valor da ação', 'Edit not applied': 'Alteração não aplicada',
