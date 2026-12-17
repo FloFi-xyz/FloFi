@@ -26,6 +26,8 @@ describe('P07: native SOL price and conversion from FloFi\'s own sources', () =>
     expect(Number('0.036463082') * 54.85).toBeGreaterThanOrEqual(2);
     expect(Number('0.036463081') * 54.85).toBeLessThan(2);
     expect(String(output.note)).toMatch(/not an executable quote/);
+    // Its own category: the agent's CoinGecko credit line is for the CoinGecko market tools, never added to a Chainlink-sourced price.
+    expect((await copilotPriceTool(deps()).run('get_market_price', '{"asset":"SOL","usdAmount":"2","assetAmount":null}', { language: 'PT' })).category).toBe('PRICE');
   });
   it('converts both directions exactly (coin → USD rounded down to the cent)', () => {
     expect(convertAtPrice({ asset: 'SOL', priceUsd: '54.85' }, { usdAmount: null, assetAmount: '0.5' })).toEqual({ assetAmount: '0.5', usdValue: '27.42' });

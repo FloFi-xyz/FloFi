@@ -6,6 +6,9 @@
  * verified price source (the Chainlink USD feeds the price-trigger automations compare against) and CoinGecko's simple price (the home market
  * cards, `server/market-overview.ts`, live in production). This tool reads those same sources, nothing new.
  *
+ * Its results are category PRICE, not MARKET_DATA: the agent's CoinGecko credit line and market memory are for the CoinGecko market tools only, and
+ * this tool states its own source (Chainlink or CoinGecko) in every result.
+ *
  * Read only and informational: an indicative reference price, never an executable quote, a balance or a workflow. The conversion is computed here
  * with exact decimal integers (the model never computes a number): USD → coin is rounded UP to the coin's smallest shown unit (what the user needs
  * to hold at least), coin → USD is rounded DOWN to the cent. When every source is unavailable the tool says which and why; it never fills in a price.
@@ -118,20 +121,20 @@ export function copilotPriceTool(deps: CopilotPriceDeps): CopilotExtraTools {
         input = { asset: asset as CopilotPriceAsset, usdAmount, assetAmount };
       } catch {
         const output = { ok: false, code: 'TOOL_ARGUMENTS_INVALID', detail: `asset must be one of ${COPILOT_PRICE_ASSETS.join(', ')}; amounts are positive digits with "." or null` };
-        return { name: COPILOT_PRICE_TOOL_NAME, category: 'MARKET_DATA', outcome: 'TOOL_ARGUMENTS_INVALID', output };
+        return { name: COPILOT_PRICE_TOOL_NAME, category: 'PRICE', outcome: 'TOOL_ARGUMENTS_INVALID', output };
       }
       const read = await readCopilotPrice(deps, input.asset);
       if (!read.ok) {
         const output = { ok: false, code: 'PRICE_UNAVAILABLE', readOnly: true, asset: input.asset, failures: read.failures,
           note: 'Every FloFi price source for this coin is unavailable right now. Say so plainly with the reason; never estimate or give a price from memory.' };
-        return { name: COPILOT_PRICE_TOOL_NAME, category: 'MARKET_DATA', outcome: 'PRICE_UNAVAILABLE', output };
+        return { name: COPILOT_PRICE_TOOL_NAME, category: 'PRICE', outcome: 'PRICE_UNAVAILABLE', output };
       }
       const { reading } = read;
       const output = { ok: true, readOnly: true, asset: reading.asset, priceUsd: reading.priceUsd, observedAt: reading.observedAt, source: SOURCE_LABEL[reading.source],
         evidence: reading.evidence, ...convertAtPrice(reading, input),
         note: 'Indicative market price, not an executable quote: a swap is quoted at Review and also pays network fees and slippage. Give the result in one or two ' +
           'sentences with the source and the observed time; copy the numbers exactly.' };
-      return { name: COPILOT_PRICE_TOOL_NAME, category: 'MARKET_DATA', outcome: 'OK', output };
+      return { name: COPILOT_PRICE_TOOL_NAME, category: 'PRICE', outcome: 'OK', output };
     },
   };
 }

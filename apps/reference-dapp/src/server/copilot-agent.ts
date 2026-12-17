@@ -376,7 +376,7 @@ export function workflowCall(name: string, raw: string, forced: 'EN' | 'PT' | nu
   try { return { ok: true, terminal: { kind: 'INTENT', intent: parseCopilotIntentV2(intent) } }; }
   catch (cause) {
     const code = cause instanceof CopilotIntentError ? cause.message : 'COPILOT_INTENT_INVALID';
-    return invalid(code === 'COPILOT_TOO_MANY_ACTIONS' ? 'arguments.actions: one request holds at most three steps (eight for payments to several recipients); propose the first steps now and the rest after'
+    return invalid(code === 'COPILOT_TOO_MANY_ACTIONS' ? 'arguments.actions: one request holds at most eight steps, the most a workflow holds; tell the user plainly which requested steps do not fit, never drop one silently'
       : 'a value has a format FloFi does not accept: amounts and bounds are plain digits like "1.5" (no symbols, units or commas), slippage is whole basis points, an address is ' +
         'an exact EVM 0x address or Solana base58 key, token symbols are short plain text');
   }

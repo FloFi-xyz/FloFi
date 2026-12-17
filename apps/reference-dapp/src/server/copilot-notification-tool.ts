@@ -39,7 +39,9 @@ export function telegramCapabilityNote(): string {
     'a scheduled purchase that is due, a price condition that was met, a request that waits for the person\'s signature; they arrive while FloFi is closed. ' +
     'When someone asks to be told something on Telegram, check get_notification_status when it is among your tools: linked, prepare the automation they described ' +
     'with propose_automation (its notifications reach that chat; nothing is scheduled until they confirm); not linked, say how to link it and offer to prepare ' +
-    'the automation meanwhile; if the status cannot be read right now, say exactly that. Never say FloFi has no Telegram integration.';
+    'the automation meanwhile; if the status cannot be read right now, say exactly that. Without that tool you cannot see their link state: never claim it, ' +
+    'and say they can check or link Telegram on the Automations page (Notification settings). Delivery depends on Telegram running on this FloFi deployment. ' +
+    'Never say FloFi has no Telegram integration.';
 }
 
 export function copilotNotificationTool(deps: CopilotNotificationDeps): CopilotExtraTools {

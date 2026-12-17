@@ -69,5 +69,11 @@ describe('P05: every requested step is in the plan, in order', () => {
     const nine = new CopilotSession([]);
     expect(nine.say(words(9), intent.composition(swaps(9)))).toMatchObject({ kind: 'FAILED', code: 'COPILOT_TOO_MANY_ACTIONS' });
     expect(nine.pending).toBeNull();
+    // The agent is told the real limit and never to drop a step (it was told "three steps; propose the rest after").
+    const refusedCall = workflowCall('propose_workflow_steps', JSON.stringify({ language: 'EN', actions: swaps(9), reuse: null, insert: null }), 'EN');
+    expect(refusedCall).toMatchObject({ ok: false });
+    expect(JSON.stringify(refusedCall)).toContain('at most eight steps');
+    expect(JSON.stringify(refusedCall)).toContain('never drop one silently');
+    expect(JSON.stringify(refusedCall)).not.toMatch(/three steps|the rest after/);
   });
 });

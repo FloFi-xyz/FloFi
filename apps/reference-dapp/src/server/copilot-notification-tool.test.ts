@@ -23,6 +23,8 @@ describe('P04-A: the agent knows FloFi\'s Telegram integration and the person\'s
       expect(instructions).toContain('get_notification_status');
     }
     expect(telegramCapabilityNote()).toMatch(/propose_automation .*nothing is scheduled until they confirm/);
+    // Surfaces without the status tool (the Telegram and WhatsApp agents) never claim a link state.
+    expect(telegramCapabilityNote()).toContain('Without that tool you cannot see their link state: never claim it');
   });
   it('linked (wallet or account): CONNECTED, so the automation can be prepared for confirmation', async () => {
     expect(await run({ overview: async () => view({ linked: { expiresAt: '2027-06-01T00:00:00.000Z', scope: 'ACCOUNT' } }) }))
