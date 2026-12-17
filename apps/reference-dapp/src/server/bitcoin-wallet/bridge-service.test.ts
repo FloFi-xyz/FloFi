@@ -135,6 +135,21 @@ describe('BUILD-BITCOIN-CROSSCHAIN-004 Bitcoin-origin coordinator', () => {
     expect(s.chain.posted).toHaveLength(2);
   });
 
+  it('recovers a submission whose own save was lost from the deposit run (the transfer engine is authoritative)', async () => {
+    const s = setup();
+    const run = await s.service.simulate(ACCOUNT, s.request());
+    await s.service.review(run.id, ACCOUNT, run.review.commitment);
+    await s.service.begin(run.id, ACCOUNT, s.signer.owner);
+    const plan = (await s.transfers.load(run.review.deposit.transferId)).review.plan;
+    // The signed deposit reaches the transfer engine directly: the bridge run never recorded the submission.
+    await s.transfers.submit(run.review.deposit.transferId, ACCOUNT, s.signer.signPlan(plan).finalizedPsbt);
+    expect((await s.service.status(run.id, ACCOUNT)).submittedAt).toBeNull();
+    const recovered = await s.service.observe(run.id);
+    expect(recovered.submittedAt).not.toBeNull();
+    expect(recovered).toMatchObject({ verdict: 'PENDING', status: 'SUBMITTED' });
+    expect(bitcoinBridgeNeedsObservation(recovered)).toBe(true);
+  });
+
   it('refuses a short or misdirected delivery as divergent and never as settlement', async () => {
     const s = setup();
     const { run, raw } = await submitted(s);
@@ -173,6 +188,8 @@ describe('BUILD-BITCOIN-CROSSCHAIN-004 Bitcoin-origin coordinator', () => {
     await s.service.review(run.id, ACCOUNT, run.review.commitment);
     await s.service.begin(run.id, ACCOUNT, s.signer.owner);
     expect((await s.service.status(run.id, ACCOUNT)).status).toBe('AWAITING_SIGNATURE');
+    // A handoff in the wallet is observed in the background, so an unsigned one ends at expiry and a lost submit response is recovered.
+    expect(bitcoinBridgeNeedsObservation(await s.service.status(run.id, ACCOUNT))).toBe(true);
     await s.service.walletFailure(run.id, ACCOUNT, 'BITCOIN_WALLET_REJECTED');
     expect(await s.service.observe(run.id)).toMatchObject({ status: 'NOT_EXECUTED', verdict: 'NOT_EXECUTED', error: 'BITCOIN_WALLET_REJECTED' });
     expect(await s.transfers.spendable(s.signer.owner)).toMatchObject({ reservedSats: '0' });

@@ -279,6 +279,8 @@ export function createBitcoinBridgeService(input: BitcoinBridgeServiceInput) {
     try { deposit = await transfers.observe(record.review.deposit.transferId); }
     catch (cause) { return save({ ...record, error: errorCode(cause, 'UNIVERSAL_RPC_BITCOIN_UNAVAILABLE') }); }
     const attempt = deposit.attempt;
+    // The transfer engine accepted signed bytes but this run's own save was lost (a crash between the two writes): the deposit is authoritative.
+    if (!record.submittedAt && attempt?.rawHex) record = { ...record, submittedAt: iso(now()) };
     // Nothing reached the network: the order was never funded.
     if (!record.submittedAt) {
       const ended = attempt?.state === 'CANCELLED' || (!attempt && now() >= Date.parse(record.review.expiresAt));
@@ -414,8 +416,11 @@ export type BitcoinBridgeService = ReturnType<typeof createBitcoinBridgeService>
 function reviewCommitment(review: Omit<BitcoinBridgeReview, 'commitment'>): string {
   return createHash('sha256').update('flofi/bitcoin-bridge-review/v1\n' + JSON.stringify(review)).digest('hex');
 }
-/** Whether a durable Bitcoin-origin run still needs background observation: its deposit reached the network and nothing is final yet. */
+/**
+ * Whether a durable Bitcoin-origin run still needs background observation: its deposit reached the network and nothing is final yet, or its deposit
+ * was handed to the wallet (observation then records a submission whose response was lost, or ends the run when the handoff expires unsigned).
+ */
 export function bitcoinBridgeNeedsObservation(value: unknown): boolean {
   const record = value as BitcoinBridgeRecord;
-  return record?.format === 'flofi.bitcoin-bridge-run.v1' && record.verdict === 'PENDING' && record.submittedAt !== null;
+  return record?.format === 'flofi.bitcoin-bridge-run.v1' && record.verdict === 'PENDING' && (record.submittedAt !== null || record.status === 'AWAITING_SIGNATURE');
 }
