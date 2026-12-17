@@ -3356,6 +3356,22 @@
     "app.backend.bitcoin-origin-preview": {
       "path": "apps/reference-dapp/backend/bitcoin-origin-preview.test.ts",
       "stage": "unit"
+    },
+    "app.state.capability-probe": {
+      "path": "apps/reference-dapp/src/state/capability-probe.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.copilot-natural-language": {
+      "path": "apps/reference-dapp/src/domain/copilot-natural-language.test.ts",
+      "stage": "unit"
+    },
+    "app.server.copilot-timeout": {
+      "path": "apps/reference-dapp/src/server/copilot-timeout.test.ts",
+      "stage": "unit"
+    },
+    "app.appv2.processing-shimmer": {
+      "path": "apps/reference-dapp/src/appv2/processing-shimmer.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -6673,7 +6689,8 @@
         "app.domain.copilot-agent",
         "app.channels.core.conversation-agent",
         "app.domain.copilot-visuals",
-        "app.domain.step-ordinals-eight"
+        "app.domain.step-ordinals-eight",
+        "app.domain.copilot-natural-language"
       ],
       "gaps": [
         "Goal plans compose certified sequence steps including funded liquidity after a conversion when the position and range are stated; Channel Core uses the public-quote discovery adapter.",
@@ -9605,7 +9622,8 @@
         "app.domain.market-agent-context",
         "app.server.copilot-price-tool",
         "app.server.copilot-notification-tool",
-        "app.domain.copilot-multi-step"
+        "app.domain.copilot-multi-step",
+        "app.server.copilot-timeout"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity.",
@@ -10309,7 +10327,8 @@
         "apps/reference-dapp/src/state/destination-wallets.ts",
         "apps/reference-dapp/src/state/router-store.tsx",
         "apps/reference-dapp/src/state/universal-router-store.tsx",
-        "apps/reference-dapp/src/state/settlement-sync.ts"
+        "apps/reference-dapp/src/state/settlement-sync.ts",
+        "apps/reference-dapp/src/state/capability-probe.ts"
       ],
       "suites": [
         "app.server.router-service",
@@ -10320,7 +10339,8 @@
         "app.state.settlement-sync",
         "app.domain.execution-ux-reliability",
         "app.state.router-store",
-        "app.state.destination-wallets"
+        "app.state.destination-wallets",
+        "app.state.capability-probe"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."
@@ -11600,7 +11620,8 @@
         "app.appv2.concise-text",
         "app.appv2.accessibility",
         "app.appv2.market-cards",
-        "app.appv2.market-preview"
+        "app.appv2.market-preview",
+        "app.appv2.processing-shimmer"
       ],
       "gaps": [
         "FloFi V2 is the application at /app (official release); it is a presentation over the existing engine and controls, and no browser profile certifies that presentation yet. The browser profiles serve the previous presentation of the same workspace (FLOFI_APP_SURFACE=legacy, kept for rollback), so they certify the shared engine and the rollback surface; V2 itself is covered by its unit and component suites and by Staging acceptance.",

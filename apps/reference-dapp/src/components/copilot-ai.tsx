@@ -3,7 +3,7 @@
 import { chatTransferMessage } from '../domain/transfer-message';
 import { setPendingChatMessage } from '../state/transfer-message-draft';
 import { FLOFI_WELCOME, FLOFI_WELCOME_COMMANDS, FLOFI_WELCOME_REPLAY } from '../domain/assistant-welcome';
-import { useLocale } from '../i18n/locale';
+import { translate, useLocale } from '../i18n/locale';
 import { providerCredit, RichReply } from './copilot-rich-text';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -103,6 +103,10 @@ const authorized = (value: unknown) => {
   const record = value as { authorization?: unknown; reviewedManifestHash?: unknown } | null;
   return Boolean(record && (record.authorization || record.reviewedManifestHash));
 };
+
+/** BUILD-FLOFI-PRODUCT-FIX-003 (P05): provider failures after which the same message may simply be sent again (never a refusal or a validation). */
+const TRANSIENT_FAILURES: ReadonlySet<string> = new Set(['COPILOT_TIMEOUT', 'COPILOT_UPSTREAM_UNAVAILABLE', 'COPILOT_BUSY']);
+const SEND_AGAIN: ReadonlySet<string> = new Set([translate('EN', 'Send again'), translate('PT', 'Send again')]);
 
 export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifecycle }: { direct?: boolean;
   /** P0 approved UX: the interface language (the fallback when a turn names no reply language; absent: the language of the message, as before). */
@@ -205,6 +209,8 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   lifecycleRef.current = lifecycle;
   /** A09: the language the chat answers the current turn in (the person's conversational language), set by `respond`. */
   const replyLanguageRef = useRef<'EN' | 'PT' | null>(null);
+  /** P05: the person's message the assistant did not answer (timeout, unreachable, busy), offered once as "Send again". */
+  const unanswered = useRef<string | null>(null);
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: the account's saved recipients as the store holds them right now (not the last render): any known list resolves
    * and masks names, even while a refresh failed; only a READY list may be written to (the save offer). */
   const recipientsNow = useCallback((): Pick<CopilotEnvironment, 'recipients' | 'recipientWrites'> => {
@@ -597,7 +603,12 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     } finally { if (!ended()) { setBusy(false); setStreamed(null); setStoppable(false); stopper.current = null; } }
   }, [contextNow, recipientsNow, environmentNow, show, settle, loadVerified, loadPositions, route]);
   /** The Copilot's reply, or null when it is not enabled on this server (the caller shows its exact-grammar guidance). */
-  const respond = useCallback(async (written: string, language?: 'EN' | 'PT'): Promise<CopilotReply | null> => {
+  const respond = useCallback(async (said: string, language?: 'EN' | 'PT'): Promise<CopilotReply | null> => {
+    // BUILD-FLOFI-PRODUCT-FIX-003 (P05): after the assistant did not answer in time (or could not be reached), "Send again" resends the person's own
+    // message unchanged: nothing to retype. Only that one message, only right after that failure; the engine's state was already kept (rollback).
+    const again = unanswered.current && SEND_AGAIN.has(said.trim()) ? unanswered.current : null;
+    unanswered.current = null;
+    const written = again ?? said;
     // V2-UX-TRANSFERS-002: a quoted private message ("… with the message 'Pagamento do seu caderno'") is taken out of the request before anything
     // reads it — the assistant, its learning and its reports receive the request without it — and waits for this request's Send step.
     const { request: text, message } = chatTransferMessage(written);
@@ -605,7 +616,14 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     // A09: this turn is answered in the person's conversational language (absent: the interface language, as before).
     replyLanguageRef.current = language ?? null;
     const resolved = await (status.current ?? Promise.resolve<CopilotMode>('off'));
-    if (resolved === 'live' || resolved === 'replay') return interpret(text);
+    if (resolved === 'live' || resolved === 'replay') {
+      const answer = await interpret(text);
+      if (answer?.kind === 'FAILED' && answer.code && TRANSIENT_FAILURES.has(answer.code)) {
+        unanswered.current = written;
+        return { ...answer, options: [...answer.options, translate(language ?? conversation.current.language, 'Send again')] };
+      }
+      return answer;
+    }
     // Off mode keeps the exact-grammar behaviour: unrecognized text discards the pending proposal.
     latest.current.workflow.dismissProposal();
     return null;

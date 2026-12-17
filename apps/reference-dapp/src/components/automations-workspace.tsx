@@ -104,7 +104,7 @@ function useAutomationText() {
 
 // ── Pending decisions ────────────────────────────────────────────────────────────────────────────────────────────────────────
 function PendingCard({ o, rule, highlighted, capabilities, busy, run, onPropose, owner }: { o: OccurrenceView; rule: RuleView | undefined; highlighted: boolean;
-  capabilities: CapabilityView; busy: boolean; run: (work: () => Promise<{ ok: boolean; code?: string }>, done?: string) => Promise<boolean>; onPropose: (command: Command) => void;
+  capabilities: CapabilityView; busy: boolean; run: (work: () => Promise<{ ok: boolean; code?: string }>, done?: Done) => Promise<boolean>; onPropose: (command: Command) => void;
   owner: WorkflowOwner }) {
   const { t } = useLocale(), text = useAutomationText();
   const [trade, setTrade] = useState<{ asset: Traded; side: 'BUY' | 'SELL'; network: string; amount: string } | null>(null);
@@ -160,7 +160,7 @@ function PendingCard({ o, rule, highlighted, capabilities, busy, run, onPropose,
 }
 
 // ── Rules ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-function RuleCard({ rule, busy, run, owner, onHistory }: { rule: RuleView; busy: boolean; run: (work: () => Promise<{ ok: boolean; code?: string }>, done?: string) => Promise<boolean>;
+function RuleCard({ rule, busy, run, owner, onHistory }: { rule: RuleView; busy: boolean; run: (work: () => Promise<{ ok: boolean; code?: string }>, done?: Done) => Promise<boolean>;
   owner: WorkflowOwner; onHistory: () => void }) {
   const { t } = useLocale(), text = useAutomationText();
   const state = (action: 'PAUSE' | 'RESUME' | 'ARCHIVE', done: string) => void run(() => changeAutomationState(owner, rule.ruleId, rule.version, action), done);
@@ -248,7 +248,7 @@ function inputOf(d: Draft): AutomationInput {
 }
 
 export function CreateForm({ capabilities, owner, busy, run, initial, onCreated, initialStep = 1, onDraftChange, onStepChange, otherWallet = null }: { capabilities: CapabilityView; owner: WorkflowOwner; busy: boolean;
-  run: (work: () => Promise<{ ok: boolean; code?: string }>, done?: string) => Promise<boolean>; initial?: Partial<Draft>; onCreated?: () => void; initialStep?: number; onDraftChange?: (draft: Draft) => void; onStepChange?: (step: number) => void;
+  run: (work: () => Promise<{ ok: boolean; code?: string }>, done?: Done) => Promise<boolean>; initial?: Partial<Draft>; onCreated?: () => void; initialStep?: number; onDraftChange?: (draft: Draft) => void; onStepChange?: (step: number) => void;
   otherWallet?: RouteWallet | null }) {
   const { t } = useLocale(), text = useAutomationText();
   const [d, setD] = useState<Draft>(() => {
@@ -415,8 +415,10 @@ export function CreateForm({ capabilities, owner, busy, run, initial, onCreated,
   </form>;
 }
 
+/** The notice after a successful operation: fixed, or read from the operation's own result (BUILD-FLOFI-PRODUCT-FIX-003 P01). */
+type Done = string | ((result: { ok: boolean; code?: string; value?: unknown }) => string | undefined);
 // ── Notifications ────────────────────────────────────────────────────────────────────────────────────────────────────────────
-function Notifications({ overview, owner, busy, run, wallet, reload }: { reload?: () => void; overview: OverviewView; owner: WorkflowOwner; busy: boolean; run: (work: () => Promise<{ ok: boolean; code?: string }>, done?: string) => Promise<boolean>;
+function Notifications({ overview, owner, busy, run, wallet, reload }: { reload?: () => void; overview: OverviewView; owner: WorkflowOwner; busy: boolean; run: (work: () => Promise<{ ok: boolean; code?: string }>, done?: Done) => Promise<boolean>;
   /** BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P04): the heading naming the wallet, when the page shows the Telegram link of more than one of the person's wallets (each has its own). */
   wallet?: string }) {
   const { t } = useLocale();
@@ -434,6 +436,13 @@ function Notifications({ overview, owner, busy, run, wallet, reload }: { reload?
     document.addEventListener('visibilitychange', wake);
     return () => { window.removeEventListener('pageshow', wake); window.removeEventListener('focus', wake); document.removeEventListener('visibilitychange', wake); };
   }, [code, linked, reload]);
+  // BUILD-FLOFI-PRODUCT-FIX-003 (P01): success is what the server confirms. A link that is still in place after the call (one held through
+  // another FloFi account than the one signed in here) is reported, never presented as disconnected; the overview refreshes either way.
+  const unlink = async () => {
+    const result = await unlinkTelegram(owner);
+    if (result.ok && result.value.linked) { reload?.(); return { ok: false, code: 'AUTOMATION_CHAT_LINK_HELD_ELSEWHERE' }; }
+    return result;
+  };
   const connect = () => {
     if (code && Date.now() < Date.parse(code.expiresAt)) {
       try { window.location.assign('https://t.me/FloFiAppBot?start=auto_' + encodeURIComponent(code.code)); } catch { /* Manual command stays available. */ }
@@ -469,7 +478,7 @@ function Notifications({ overview, owner, busy, run, wallet, reload }: { reload?
       <p><strong>{t('In FloFi')}:</strong> {t('always on — proposals wait for you in this workspace.')}</p>
       {!overview.telegram.available ? <p><strong>{t('Telegram')}:</strong> {t('not available on this deployment.')}</p>
         : overview.telegram.linked ? <p><strong>{t('Telegram')}:</strong> {t(overview.telegram.linked.scope === 'ACCOUNT' ? 'linked to your chat for every wallet of your FloFi account until' : 'linked to your chat until')} <When iso={overview.telegram.linked.expiresAt} zone={browserZone()}/>
-          {' '}<button type="button" className="workspace-action" disabled={busy} onClick={() => void run(() => unlinkTelegram(owner), 'Telegram unlinked.')}>{t('Unlink')}</button></p>
+          {' '}<button type="button" className="workspace-action" disabled={busy} onClick={() => void run(unlink, result => (result.value as { unlinked?: boolean } | undefined)?.unlinked ? t('Telegram unlinked.') : t('Telegram was not linked.'))}>{t('Unlink')}</button></p>
           // P06: the account's chat covers only the wallets the account verifiably holds; this one is not among them (nothing to connect here).
           : overview.telegram.account?.linked && !overview.telegram.account.holdsWallet ? <p><strong>{t('Telegram')}:</strong> {t('your FloFi account has a linked chat, but this wallet is not linked to your account, so its automations do not notify there. Link this wallet to your FloFi account to include it.')}</p>
           : <><p><strong>{t('Telegram')}:</strong> {t('not linked.')} <button type="button" className="workspace-action" disabled={busy}
@@ -758,7 +767,7 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
       window.removeEventListener('pageshow', focused);
     };
   }, [enabled, owner, read]);
-  const run = useCallback(async (work: () => Promise<{ ok: boolean; code?: string }>, done?: string) => {
+  const run = useCallback(async (work: () => Promise<{ ok: boolean; code?: string }>, done?: Done) => {
     if (operationLock.current) return false;
     operationLock.current = true;
     setBusy(true); setNotice(''); setError(null);
@@ -767,7 +776,8 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
       const result = await work();
       if (session !== reader.current || currentScope.current !== scope) return false;
       if (!result.ok) { setError(result.code ?? 'AUTOMATION_UNAVAILABLE'); if (result.code === 'WALLET_SESSION_REQUIRED' && ownerKey) { setSnapshot(null); setAccess({ scope, required: true }); } return false; }
-      if (done) setNotice(done);
+      const message = typeof done === 'function' ? done(result) : done;
+      if (message) setNotice(message);
       await refresh();
       if (session !== reader.current || currentScope.current !== scope) return false;
       await refreshDelegation();
@@ -778,14 +788,15 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
     } finally { operationLock.current = false; setBusy(false); }
   }, [ownerKey, scope, refresh, refreshDelegation]);
   // The other wallet's automations are managed with that wallet (its own owner-verified operations); afterwards its overview is read again.
-  const runOther = useCallback(async (work: () => Promise<{ ok: boolean; code?: string }>, done?: string) => {
+  const runOther = useCallback(async (work: () => Promise<{ ok: boolean; code?: string }>, done?: Done) => {
     if (operationLock.current) return false;
     operationLock.current = true;
     setBusy(true); setNotice(''); setError(null);
     try {
       const result = await work();
       if (!result.ok) { setError(result.code ?? 'AUTOMATION_UNAVAILABLE'); return false; }
-      if (done) setNotice(done);
+      const message = typeof done === 'function' ? done(result) : done;
+      if (message) setNotice(message);
       return true;
     } catch { setError('AUTOMATION_UNAVAILABLE'); return false; }
     finally { operationLock.current = false; setBusy(false); reloadOther(); }

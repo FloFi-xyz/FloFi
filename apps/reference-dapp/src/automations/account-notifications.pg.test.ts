@@ -100,7 +100,7 @@ describe('P06 account-level Telegram notifications (schema 44)', () => {
     expect(await targetsOf(t.db, 'default', OWNER_A, new Date())).toMatchObject([{ channel: 'TELEGRAM', scope: 'ACCOUNT' }]);
 
     // One account-level action ends it for every wallet.
-    expect(await d.service.telegramUnlink(OWNER_A, ACCOUNT)).toEqual({ unlinked: true });
+    expect(await d.service.telegramUnlink(OWNER_A, ACCOUNT)).toEqual({ unlinked: true, linked: false });
     expect((await d.service.overview(OWNER_A, ACCOUNT)).telegram).toMatchObject({ linked: null, account: { linked: false, holdsWallet: true } });
   });
 
@@ -143,5 +143,62 @@ describe('P06 account-level Telegram notifications (schema 44)', () => {
     expect(await targetsOf(t.db, 'default', OWNER_B, new Date())).toHaveLength(1);
     expect(guest.command).toMatch(/^automations [A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
     expect((await d.service.overview(OWNER_B)).telegram.account).toBeNull();
+  });
+});
+
+describe('BUILD-FLOFI-PRODUCT-FIX-003 (P01): Disconnect ends the link the page shows, and reconnecting after a channel-secret rotation delivers', () => {
+  // Each test issues codes for the same synthetic account: start every test with a fresh code budget.
+  beforeEach(async () => { await t.db.query('TRUNCATE mcp_rate_limits'); });
+  const linkedRows = async () => (await t.db.query('SELECT account_id FROM automation_account_notification_targets ORDER BY account_id')).rows.map(r => r.account_id);
+  const notifications = (d: ReturnType<typeof deployment>) => d.api.delivered().filter(call => String(call.params.text).startsWith('FloFi automation'));
+
+  it('without the account session (lapsed), Disconnect still ends the held account\'s link, reports it, and a new code links a fresh chat that receives the scheduled notification', async () => {
+    const before = deployment();
+    await holdWallet(OWNER_A.address);
+    await before.say(`/start auto_${(await before.service.telegramLinkCode(OWNER_A, ACCOUNT)).code}`);
+    expect(await linkedRows()).toEqual([ACCOUNT]);
+
+    // FLOFI_CHANNEL_SECRET rotated (a new deployment secret): the old chat's sealed address cannot be opened here any more.
+    const d = deployment();
+    d.set('2026-10-08T10:00:00Z');
+    await d.service.create(OWNER_A, weeklyDca());
+    // The production shape: the page shows the account link to this verified wallet although the account session is gone.
+    expect((await d.service.overview(OWNER_A)).telegram).toMatchObject({ linked: { scope: 'ACCOUNT' }, account: null });
+    // Before the fix this returned { unlinked: false } and the page said "Telegram unlinked." with the persisted link intact.
+    expect(await d.service.telegramUnlink(OWNER_A, null)).toEqual({ unlinked: true, linked: false });
+    expect(await linkedRows()).toEqual([]);
+    expect((await d.service.overview(OWNER_A)).telegram).toMatchObject({ linked: null });
+    // A second Disconnect removes nothing and says so (never a false success).
+    expect(await d.service.telegramUnlink(OWNER_A, null)).toEqual({ unlinked: false, linked: false });
+    // The rule survives; the account signs in again, issues a code, and the chat's fresh message seals its address under the current secret.
+    expect((await d.service.overview(OWNER_A)).rules).toHaveLength(1);
+    d.set(new Date().toISOString()); // the chat answers in real time: the code is issued now
+    await d.say(`/start auto_${(await d.service.telegramLinkCode(OWNER_A, ACCOUNT)).code}`);
+    expect(await linkedRows()).toEqual([ACCOUNT]);
+    expect((await d.service.overview(OWNER_A, ACCOUNT)).telegram).toMatchObject({ linked: { scope: 'ACCOUNT' }, account: { linked: true, holdsWallet: true } });
+    d.set('2026-10-12T08:00:30Z');
+    await d.dispatch(); await d.dispatch();
+    expect(notifications(d)).toHaveLength(1);
+    expect(notifications(before)).toHaveLength(0);
+  });
+
+  it('never ends another account\'s link: signed in as an account that does not hold the wallet, the holder\'s link stays and is reported as still linked', async () => {
+    const OTHER = 'acct_' + '3'.repeat(32), d = deployment();
+    await t.db.query(`INSERT INTO flofi_accounts (tenant_id, account_id) VALUES ('default', $1)`, [OTHER]);
+    await holdWallet(OWNER_A.address);
+    await d.say(`/start auto_${(await d.service.telegramLinkCode(OWNER_A, ACCOUNT)).code}`);
+    expect(await d.service.telegramUnlink(OWNER_A, OTHER)).toEqual({ unlinked: false, linked: true });
+    expect(await linkedRows()).toEqual([ACCOUNT]);
+    // A wallet the account does not hold never ends that account's link either.
+    expect(await d.service.telegramUnlink(OWNER_B, null)).toEqual({ unlinked: false, linked: false });
+    expect(await linkedRows()).toEqual([ACCOUNT]);
+    // An address two accounts claim is neither's: without a session nothing account-level is ended through it.
+    await t.db.query(`INSERT INTO flofi_account_identities (tenant_id, kind, subject, account_id) VALUES ('default', 'EIP155', $1, $2)`, [OWNER_A.address, OTHER]);
+    expect(await d.service.telegramUnlink(OWNER_A, null)).toEqual({ unlinked: false, linked: false });
+    expect(await linkedRows()).toEqual([ACCOUNT]);
+    // Signed in as the holder: exactly its own link ends.
+    await t.db.query(`DELETE FROM flofi_account_identities WHERE account_id = $1`, [OTHER]);
+    expect(await d.service.telegramUnlink(OWNER_A, ACCOUNT)).toEqual({ unlinked: true, linked: false });
+    expect(await linkedRows()).toEqual([]);
   });
 });

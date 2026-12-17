@@ -43,7 +43,7 @@ import type { AutomationLogger } from './log.ts';
 import type { PriceSource } from './price-source.ts';
 import { nextSlotAfter, type Schedule } from './schedule.ts';
 import { MAX_RULES_PER_OWNER, OPEN_OCCURRENCE, type AutomationStore, type EvaluationRecord, type OccurrenceRecord, type Owner, type RuleRecord } from './store.ts';
-import { ACCOUNT_ID, accountBucket, accountLinksAvailable, accountOfWallet, accountTargetOf, createAccountLinkCode, createLinkCode, ownerBucket, targetsOf, unlinkAccount,
+import { ACCOUNT_ID, accountBucket, accountLinksAvailable, accountOfWallet, accountTargetOf, createAccountLinkCode, createLinkCode, ownerBucket, targetsOf, unlinkAccount, unlinkHolderAccount,
   unlinkOwner } from './subscriptions.ts';
 import { conditionScale, conditionThreshold, OBSERVED_ASSETS, type MarketToken, type ObservedAsset } from './trigger.ts';
 import { onceEachRun, recordedRunFacts } from './run-facts.ts';
@@ -471,12 +471,25 @@ export function createAutomationService(deps: ServiceDeps) {
         : await createLinkCode(deps.db, config.tenantId, config.keys, owner, now);
       return { code, expiresAt: expiresAt.toISOString(), command: `automations ${code}` };
     },
-    /** P06: one action ends the account's link (when signed in) and this wallet's own link, if any. */
-    async telegramUnlink(owner: Owner, account: string | null = null): Promise<{ readonly unlinked: boolean }> {
-      const accountUnlinked = account !== null && ACCOUNT_ID.test(account) && await accountLinksAvailable(deps.db)
-        ? await unlinkAccount(deps.db, config.tenantId, account, 'TELEGRAM') : false;
-      const walletUnlinked = await unlinkOwner(deps.db, config.tenantId, owner, 'TELEGRAM');
-      return { unlinked: accountUnlinked || walletUnlinked };
+    /**
+     * P06: one action ends the account's link (when signed in) and this wallet's own link, if any.
+     *
+     * BUILD-FLOFI-PRODUCT-FIX-003 (P01): the overview shows this wallet the link of the account that verifiably HOLDS the wallet (`targetsOf`),
+     * whether or not the browser still has that account's session. Unlink only ended the session's account, so a person whose account session
+     * had lapsed (or was absent) saw "Telegram unlinked" while the persisted account link stayed, kept Disconnect and could never issue a new
+     * code. Unlink now also ends the holder's link, but only when no other account is signed in here (the verified wallet is that account's:
+     * `HELD_WALLETS` leaves out any address two accounts claim) — never another account's link. `linked` is the canonical state afterwards.
+     */
+    async telegramUnlink(owner: Owner, account: string | null = null): Promise<{ readonly unlinked: boolean; readonly linked: boolean }> {
+      const session = account !== null && ACCOUNT_ID.test(account) ? account : null;
+      const accounts = await accountLinksAvailable(deps.db);
+      // Signed in: that account's link (its holder's link too when it is the holder). Not signed in: the holder's link, resolved atomically.
+      let unlinked = accounts && (session !== null ? await unlinkAccount(deps.db, config.tenantId, session, 'TELEGRAM')
+        : await unlinkHolderAccount(deps.db, config.tenantId, owner, 'TELEGRAM'));
+      if (await unlinkOwner(deps.db, config.tenantId, owner, 'TELEGRAM')) unlinked = true;
+      const linked = (await targetsOf(deps.db, config.tenantId, owner, deps.now())).some(t => t.channel === 'TELEGRAM')
+        || (session !== null && accounts && await accountTargetOf(deps.db, config.tenantId, session, 'TELEGRAM', deps.now()) !== null);
+      return { unlinked, linked };
     },
   };
 }

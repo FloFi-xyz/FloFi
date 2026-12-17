@@ -272,3 +272,26 @@ describe('useCopilotInterpreter: a kept question reopened (review CHAT-12)', () 
     }
   });
 });
+
+// BUILD-FLOFI-PRODUCT-FIX-003 (P05): a turn the assistant did not answer in time keeps the person's message; "Send again" sends that same message
+// (nothing to retype), once, and only after a transient provider failure.
+describe('useCopilotInterpreter: Send again after a timeout', () => {
+  it('offers Send again on COPILOT_TIMEOUT and resends the exact message; a refusal offers nothing to resend', async () => {
+    page(new CopilotSession(['swap 1 USDC to WETH on Arbitrum One']));
+    const copilot = await opened();
+    f.interpret.mockResolvedValueOnce({ ok: false, code: 'COPILOT_TIMEOUT' });
+    const timedOut = await copilot.respond('swap 2 USDC to WETH on Arbitrum One');
+    expect(timedOut).toMatchObject({ kind: 'FAILED', code: 'COPILOT_TIMEOUT' });
+    expect(timedOut?.options).toContain('Send again');
+    f.interpret.mockResolvedValueOnce({ ok: false, code: 'COPILOT_UPSTREAM_REJECTED' });
+    const refused = await copilot.respond('Send again');
+    // The resend carried the original words, not the button's label.
+    const sent = (call: unknown[]) => JSON.stringify(call[0]);
+    expect(sent(f.interpret.mock.calls.at(-1)!)).toContain('swap 2 USDC to WETH on Arbitrum One');
+    expect(sent(f.interpret.mock.calls.at(-1)!)).not.toContain('Send again');
+    expect(refused?.options ?? []).not.toContain('Send again');
+    // Nothing is held after that: the label alone is just a message.
+    await copilot.respond('Send again');
+    expect(sent(f.interpret.mock.calls.at(-1)!)).toContain('Send again');
+  });
+});

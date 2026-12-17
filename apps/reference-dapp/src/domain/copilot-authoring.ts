@@ -360,6 +360,15 @@ function writtenAmounts(text: string): string[] {
   }
   return [...out];
 }
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-003 (P03): names a number can be glued to that make it part of an identifier, never an amount: the asset symbols,
+ * protocols and networks FloFi speaks about ("usdc2", "aave3", "arbitrum1"). Version and layer markers are excluded by shape (`GLUED_IDENTIFIER`).
+ */
+const GLUED_NAMES = new Set(['usdc', 'usdt', 'eth', 'weth', 'sol', 'wsol', 'btc', 'wbtc', 'cbbtc', 'aave', 'link', 'uni', 'jup', 'arb', 'op', 'pol', 'dai', 'hood',
+  'uniswap', 'aerodrome', 'kamino', 'jupiter', 'orca', 'raydium', 'meteora', 'relay', 'mayan', 'cctp', 'across', 'base', 'ethereum', 'arbitrum', 'solana',
+  'robinhood', 'mainnet', 'sepolia', 'devnet', 'testnet', 'layer', 'chain', 'version', 'pool', 'tier', 'step', 'passo', 'etapa', 'token', 'wallet', 'carteira']);
+/** A name followed by a version marker ("uniswapv3", "aavev3"); a lone letter before a number ("v3", "L2", "x2") never reaches the glued reader. */
+const gluedIdentifier = (word: string) => { const lower = word.toLowerCase(); return GLUED_NAMES.has(lower) || (lower.endsWith('v') && GLUED_NAMES.has(lower.slice(0, -1))); };
 function numbersIn(text: string): Reading[] {
   // Digits inside addresses and other hex strings are not amounts.
   const clean = text.replace(/0x[0-9a-f]*/gi, ' ');
@@ -367,6 +376,14 @@ function numbersIn(text: string): Reading[] {
   for (const match of clean.matchAll(/(?<![A-Za-z0-9_.,])\d(?:[\d.,]*\d)?/g)) {
     const before = clean[match.index - 1], after = clean.slice(match.index + match[0].length);
     for (const value of amountReadings(match[0])) out.push({ value, negative: before === '-' || before === '−', percent: /^\s*%/.test(after) });
+  }
+  // P03: a number written without a space after an ordinary word ("de1 usdc", "troca0.1 SOL", "por2usdc") is still the number the person wrote.
+  // Only a lowercase or capitalised word of two or more letters counts, never an all-caps ticker ("ETH2"), a version or layer marker ("v3", "L2"),
+  // or a name FloFi uses for an asset, protocol or network ("usdc2", "aave3", "uniswapv3"). Hex identifiers ("0x…") were removed above.
+  for (const match of clean.matchAll(/(?<![\p{L}\d_])(\p{L}{2,})(\d(?:[\d.,]*\d)?)(?![\d_])/gu)) {
+    const word = match[1]!, digits = match[2]!, after = clean.slice(match.index + match[0].length);
+    if (word === word.toUpperCase() || gluedIdentifier(word)) continue;
+    for (const value of amountReadings(digits)) out.push({ value, negative: false, percent: /^\s*%/.test(after) });
   }
   return out;
 }

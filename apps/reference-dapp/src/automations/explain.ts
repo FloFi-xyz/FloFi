@@ -64,6 +64,7 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   AUTOMATION_OCCURRENCE_COMPLETED: 'You already added this proposal to your workflow.', AUTOMATION_OCCURRENCE_CHANGED: 'This proposal changed. Refresh and try again.',
   AUTOMATION_ACTION_ASSET_MISMATCH: 'The action must trade the asset the condition watches.', HANDOFF_RATE_LIMITED: 'Too many reviews opened recently. Try again later.',
   HANDOFF_PENDING_LIMIT: 'Too many open reviews for this automation. Finish or dismiss one first.', AUTOMATION_LINK_RATE_LIMITED: 'Too many codes requested. Try again later.',
+  AUTOMATION_CHAT_LINK_HELD_ELSEWHERE: 'Telegram is still linked through another FloFi account. Sign in with that account to disconnect it.',
   AUTOMATION_CHAT_NOTIFICATIONS_UNAVAILABLE: 'Telegram notifications are not available on this deployment.',
   AUTOMATION_WALLET_NAMESPACE_MISMATCH: 'This network needs a wallet of another kind than the one you proved. Only your own wallet can approve its proposals.',
   ROUTE_WALLET_SESSION_REQUIRED: 'Verify the wallet this network uses to create this automation.',
