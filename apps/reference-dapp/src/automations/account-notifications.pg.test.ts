@@ -202,3 +202,55 @@ describe('BUILD-FLOFI-PRODUCT-FIX-003 (P01): Disconnect ends the link the page s
     expect(await linkedRows()).toEqual([]);
   });
 });
+
+describe('BUILD-FLOFI-PRODUCT-FIX-004 (P01): reconnecting a chat that sent STOP, with any form of the code the person sends', () => {
+  beforeEach(async () => { await t.db.query('TRUNCATE mcp_rate_limits'); });
+  const linkedRows = async () => (await t.db.query('SELECT account_id FROM automation_account_notification_targets ORDER BY account_id')).rows.map(r => r.account_id);
+  const status = async () => (await t.db.query(`SELECT status FROM channel_conversations`)).rows.map(r => r.status);
+  const notifications = (d: ReturnType<typeof deployment>) => d.api.delivered().filter(call => String(call.params.text).startsWith('FloFi automation'));
+
+  it.each([
+    ['the typed command', (code: string) => `automations ${code}`],
+    ['the code alone', (code: string) => code],
+    ['the Start payload', (code: string) => `/start auto_${code}`],
+  ])('after STOP, %s links again, reactivates the chat and the scheduled notification arrives; the code works once', async (_, form) => {
+    const d = deployment();
+    await holdWallet(OWNER_A.address);
+    await d.say('/start');
+    await d.say('stop');
+    expect(await status()).toEqual(['OPTED_OUT']);
+    // Anything else from the opted-out chat is still ignored (nothing sent back, nothing linked).
+    const before = d.api.texts().length;
+    await d.say('hello');
+    expect(d.api.texts()).toHaveLength(before);
+    const { code, scope } = await d.service.telegramLinkCode(OWNER_A, ACCOUNT);
+    expect(scope).toBe('ACCOUNT');
+    await d.say(form(code));
+    expect(await linkedRows()).toEqual([ACCOUNT]);
+    expect(await status()).toEqual(['ACTIVE']);
+    expect(d.api.texts().at(-1)).toMatch(/^This chat now receives FloFi automation notifications for every wallet of your FloFi account/);
+    // One-time: the same code again links nothing new and is refused.
+    await d.say(form(code));
+    expect(d.api.texts().at(-1)).not.toMatch(/^This chat now receives/);
+    d.set('2026-10-08T10:00:00Z');
+    await d.service.create(OWNER_A, weeklyDca());
+    d.set('2026-10-12T08:00:30Z');
+    await d.dispatch(); await d.dispatch();
+    expect(notifications(d)).toHaveLength(1);
+  });
+
+  it('an expired code is refused; without an account session the code says it links this wallet only, and the overview says the wallet has an account', async () => {
+    const d = deployment();
+    await holdWallet(OWNER_A.address);
+    d.set('2026-10-08T10:00:00Z');
+    const { code } = await d.service.telegramLinkCode(OWNER_A, ACCOUNT);
+    await d.say(`automations ${code}`);
+    expect(await linkedRows()).toEqual([]);
+    d.set(new Date().toISOString());
+    const wallet = await d.service.telegramLinkCode(OWNER_A, null);
+    expect(wallet.scope).toBe('WALLET');
+    expect((await d.service.overview(OWNER_A)).telegram).toMatchObject({ account: null, heldByAccount: true });
+    expect((await d.service.overview(OWNER_B)).telegram).toMatchObject({ heldByAccount: false });
+    expect((await d.service.overview(OWNER_A, ACCOUNT)).telegram).not.toHaveProperty('heldByAccount');
+  });
+});

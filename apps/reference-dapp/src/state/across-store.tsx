@@ -3,11 +3,12 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AcrossExecution } from '@defi-workflow-engine/reference-executor';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
-import { acrossInfo, acrossQuote, acrossLoad, acrossAuthorize, acrossApprove, acrossPrepare, acrossSubmit,
+import { acrossQuote, acrossLoad, acrossAuthorize, acrossApprove, acrossPrepare, acrossSubmit,
   acrossRecheck, acrossConfirmSource, acrossProgress, acrossDelay, acrossFill, acrossReconcile,
   acrossExpire, acrossRefundPending, acrossRefundConfirm } from '../app/across-action';
 import { useWorkflow } from './workflow-store';
 import { useBuild009Wallet, BASE_HEX } from './build009-wallet-store';
+import { deploymentCapability } from './capability-snapshot';
 type Result = { readonly ok: true; readonly value: AcrossExecution } | { readonly ok: false; readonly code: string };
 type Store = { readonly run: AcrossExecution | null; readonly recovered: boolean; readonly retired: boolean;
   readonly busy: boolean; readonly error: string | null; readonly liveQuoteAvailable: boolean;
@@ -30,7 +31,7 @@ export function AcrossProvider({ children }: { children: ReactNode }) {
   const retired = Boolean(run && ((sourceRevision.current !== null && sourceRevision.current !== state.workflow.revision)
     || (walletRevision.current !== null && walletRevision.current !== wallet.revision)));
   useEffect(() => { let stopped = false;
-    acrossInfo().then(async info => {
+    deploymentCapability('acrossInfo').then(async info => {
       if (!info.ok || stopped) return;
       setLiveQuoteAvailable(info.value.liveQuoteAvailable);
       const executionId = localStorage.getItem(STORAGE_KEY);

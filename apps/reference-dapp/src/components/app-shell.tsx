@@ -151,7 +151,6 @@ import { dashboardRoute as resolveDashboardRoute } from '../lib/dashboard/routes
 import { secondaryWorkspaceRoute, type SecondaryWorkspace } from '../domain/secondary-workspaces';
 import { SecondaryProductWorkspace, type SecondaryPresentation } from './secondary-product-workspace';
 import { AutomationInbox, usePendingSignatures } from './automations-workspace';
-import { automationsAvailability } from '../app/automation-action';
 
 import { useSavedWorkflows } from '../state/saved-workflows';
 import { useExecutionEnvironment } from '../state/capability-store';
@@ -172,6 +171,7 @@ import { chatInitiated, ensureChatInitiation, forgetChatInitiation } from '../st
 import { ConversationBindingContext } from '../state/conversation-binding';
 import { automationWalletKind } from '../domain/copilot-automation';
 import type { WorkflowOwner } from '../domain/saved-workflow';
+import { deploymentCapability } from '../state/capability-snapshot';
 
 /** `approvalSlot`/`approvalGate` (BUILD-FLOFI-UX-UI-002, `/approve` only): where the proposal's notice renders, and whether Simulate and
  * Execute stay closed until the proposal is loaded for the proven wallet.
@@ -202,6 +202,11 @@ export type ShellView = {
   readonly workflowName: string; readonly steps: number;
   /** The workflow's steps in order, each as its Canvas card states it (`composerSummary`): the action, its provider and network, the amount and the pair. */
   readonly plan: readonly { readonly nodeId: string; readonly action: string; readonly provider: string; readonly chain: string; readonly amount: string; readonly pair: string | undefined }[];
+  /**
+   * BUILD-FLOFI-PRODUCT-FIX-004 (P04): the steps the chat drafted that are not steps yet (their amount is still to be set), in order after `plan`, each
+   * as its Canvas card states it. `amount` is null until the owner types one. Absent or empty: none.
+   */
+  readonly drafts?: readonly { readonly id: string; readonly action: string; readonly provider: string; readonly chain: string; readonly amount: string | null; readonly pair: string | undefined }[];
   /** The existing actions, unchanged: the sidebar's and Dashboard's "New workflow", the Canvas's "Save", and the sections of the workspace. */
   newConversation(): void; saveWorkflow(): void; navigate(path: string): void; setTab(section: ProductSection): void;
   /** The existing header (wallet identity, network attention, Settings) with a wallet presentation, the notices above the page, and the page's own content. */
@@ -318,7 +323,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const [interactive, setInteractive] = useState(false);
   useEffect(() => { setInteractive(true); }, []);
   const { state, context, reviewError, authoringIncomplete, restoreWorkflow, restorationEpoch, browserCanvasId, propose, createNewWorkflow, adoptDraftIdentity, newWorkflow, runtimeWorkflow, sequence, sequenceRestore, completeSequenceStep,
-    recordExecutedAction, executedActions, amountInputs, actionSetup, commitCanvasAmount, cancelCanvasAmount, removeActionSetup, pending: proposal, canvasRestoring,
+    recordExecutedAction, executedActions, amountInputs, actionSetup, queuedSetups = [], commitCanvasAmount, cancelCanvasAmount, removeActionSetup, pending: proposal, canvasRestoring,
     review: workflowReview, cryptoSelections = {}, bridgeNetworkInputs = {}, recipientInputs = {}, stagedPosition = null, clearStagedPosition, stageLiquidityPosition, stageLendingPosition,
     batchSetup = null, batchDrafts = {}, applyBatchDraft, discardBatchDraft, draftReady = false, applyReadyDraft } = useWorkflow();
   // BUILD-FLOFI-RELIABILITY-FIX-001 (P03): Simulate is held only while a draft is incomplete or invalid. A valid amount typed on the one card being
@@ -389,7 +394,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const otherProof = otherKind === owner?.namespace ? proof : ownOtherProof;
   // BUILD-AUTOMATION-002: "Automate this workflow" is offered only where automations run; it carries the exact Canvas workflow (shared state).
   const [automationsReady, setAutomationsReady] = useState(false), [automateCanvas, setAutomateCanvas] = useState(false);
-  useEffect(() => { void automationsAvailability().then(r => setAutomationsReady(r.enabled)).catch(() => setAutomationsReady(false)); }, []);
+  useEffect(() => { void deploymentCapability('automationsAvailability').then(r => setAutomationsReady(r.enabled)).catch(() => setAutomationsReady(false)); }, []);
   const signatures = usePendingSignatures(presentation && surface === 'workspace' && automationsReady && (pageProof.accountKey || pageProof.proven)
     ? pageOwner : null, pageProof, secondaryRoute?.id === 'automations', secondaryRoute?.id === 'workflows');
   const library = useSavedWorkflows(owner);
@@ -1385,6 +1390,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     workflowName, steps: orderedActions.length,
     plan: orderedActions.map(node => { const card = composerSummary(state.workflow, node, context);
       return { nodeId: node.nodeId, action: card.action, provider: card.provider, chain: card.chain, amount: card.amount, pair: card.detail ?? card.bridgePair }; }),
+    drafts: [...actionSetup?.chat ? [actionSetup] : [], ...queuedSetups].map(setup => { const card = setupSummary(setup, context);
+      return { id: setup.id, action: card.action, provider: card.provider, chain: card.chain, amount: setup.amount === '0' || setup.amount === '' ? null : card.amount, pair: card.detail ?? card.bridgePair }; }),
     newConversation: startNewChatWorkflow, saveWorkflow: () => void saveCurrentWorkflow(), navigate: path => navigate?.(path), setTab,
     topBar: wallet => <TopBar compact={autoPrepare} tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering} entry={entry} newWorkflow={startNewChatWorkflow} wallet={wallet}/>,
     pendingSignatures: signatures.count,

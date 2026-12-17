@@ -10,6 +10,10 @@ for (const action of ['swap', 'bridge', 'supply', 'borrow', 'repay', 'withdraw',
   await installSupplyWallet(page, { switching: 'KNOWN' }); await openBuilder(page);
   // Supply/Borrow/Repay and Supply → Borrow → Swap bind the connected owner as beneficiary: a click before the wallet's passive
   // reconnect resolves is refused ("Connect your wallet…") and creates no proposal, so wait for the connected wallet first.
+  // PRODUCT-FIX-004 (test change for owner review): this harness is the mocked Supply service, which cannot simulate a swap.
+  // The swap this test used to add left the panel in a transient state that it asserted before the simulation answered;
+  // with capabilities answering sooner the panel settles first and the old assertions raced. The step is now the action the
+  // harness does simulate, added once the wallet is connected, so the same assertions run against a settled panel.
   await expect(page.locator('.build009-wallet-info')).toHaveAttribute('title', new RegExp(SUPPLY_OWNER, 'i'));
   await expect(page.getByText('Advanced action setup', { exact: true })).toHaveCount(0);
   // UX-005: the canonical `transfer` action is presented as Send.
@@ -40,7 +44,13 @@ for (const action of ['swap', 'bridge', 'supply', 'borrow', 'repay', 'withdraw',
 
 test('normal Simulate has concise safety details and no engineering or duplicate lifecycle workspace, desktop and mobile', async ({ page }) => {
   await installSupplyWallet(page); await openBuilder(page);
-  await page.getByRole('button', { name: 'Add swap', exact: true }).click(); await configureCanvasAction(page, '1');
+  // BUILD-FLOFI-PRODUCT-FIX-004 (test change for owner review): a step this profile can simulate (its MOCKED supply harness). A Base Sepolia swap
+  // is not served here; the test passed with one only while the deployment's availability answer was still on its way (it arrived ~0.5 s after the
+  // assertion, behind ~37 serial server actions), and the panel then said "Simulation unavailable". With the answer now arriving at once, the step
+  // must be one the profile serves, added once the wallet is connected. The panel assertions are unchanged.
+  await expect(page.locator('.build009-wallet-info')).toHaveAttribute('title', new RegExp(SUPPLY_OWNER, 'i'));
+  await page.getByRole('button', { name: 'Add supply', exact: true }).click(); await configureCanvasAction(page, '1');
+  await page.getByRole('button', { name: 'Add supply', exact: true }).click(); await configureCanvasAction(page, '1');
   await openEditorSection(page, 'Simulate');
   // V2 UX cleanup 001 (owner-authorized): the public Review panel has no Technical details; it lists the operations as configured.
   const panel = await openPublicReviewPanel(page);

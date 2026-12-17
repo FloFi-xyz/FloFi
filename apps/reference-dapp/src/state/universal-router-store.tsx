@@ -10,8 +10,8 @@ import { useJupiter } from './jupiter-store';
 import { signSolanaMessage, signWithSolanaWallet } from '../wallet/solana-wallet';
 import { bindFloFiSigning } from '../wallet/flofi-wallet-channel';
 import { signingContextOf } from '../wallet/flofi-signing';
-import { prepareEvmBridge, universalBegin, universalDiscover, universalHandoff, universalInfo, universalInvalidate, universalObserve, universalRefresh, universalReport, universalReview,
-  universalRouterAvailability, universalRuns, universalSimulate, universalStatus, universalSubmit, universalWalletFailure, type UniversalEcosystem,
+import { prepareEvmBridge, universalBegin, universalDiscover, universalHandoff, universalInvalidate, universalObserve, universalRefresh, universalReport, universalReview,
+  universalRuns, universalSimulate, universalStatus, universalSubmit, universalWalletFailure, type UniversalEcosystem,
   type UniversalRunSummary } from '../app/universal-router-action';
 import { solanaSessionStatus, solanaSignIn, solanaSignInChallenge, walletSessionStatus, walletSignIn, walletSignInChallenge } from '../app/wallet-session-action';
 import { universalBridgeOfWorkflow, type UniversalBridgeDetails } from '../domain/universal-bridge-authoring';
@@ -25,6 +25,8 @@ import type { useRouter } from './router-store';
 import type { DiscoveryResult } from '../server/universal-router/discovery';
 import type { UniversalRecord, UniversalWalletDiagnostic } from '../server/universal-router/types';
 import { bridgeEstimateRequest } from '../domain/bridge-estimate';
+import { deploymentCapability } from './capability-snapshot';
+import { sharedSolanaSession, sharedWalletSession } from './session-status';
 
 /**
  * BUILD-CROSSCHAIN-UNIVERSAL-001 browser state for the universal Cross-chain Router. The server-held run is authoritative; this store keeps a
@@ -167,9 +169,9 @@ export function UniversalRouterProvider({ children, approvalDestination = null }
   }
   useEffect(() => {
     let mounted = true;
-    universalRouterAvailability().then(mode => { if (mounted) setAvailable(mode !== 'off'); }).catch(() => undefined).finally(() => { if (mounted) setAvailabilityKnown(true); });
-    universalInfo().then(info => { if (mounted && info.ok) setExecutionEnabled(info.value.executionEnabled); }).catch(() => undefined);
-    Promise.all([walletSessionStatus().catch(() => null), solanaSessionStatus().catch(() => null)]).then(async ([evm, sol]) => {
+    deploymentCapability('universalAvailability').then(mode => { if (mounted) setAvailable(mode !== 'off'); }).catch(() => undefined).finally(() => { if (mounted) setAvailabilityKnown(true); });
+    deploymentCapability('universalInfo').then(info => { if (mounted && info.ok) setExecutionEnabled(info.value.executionEnabled); }).catch(() => undefined);
+    Promise.all([sharedWalletSession().catch(() => null), sharedSolanaSession().catch(() => null)]).then(async ([evm, sol]) => {
       if (!mounted) return;
       setSessions({ EVM: evm?.account ?? null, SOLANA: sol?.account ?? null });
       // Resume the stored pointer of a signed-in wallet: a hash saved before the browser closed reaches the server first (never a wallet).

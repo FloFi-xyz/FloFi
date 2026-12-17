@@ -13,6 +13,7 @@ import { validateSavedWorkflow } from './saved-workflow';
 import type { Workflow } from './initial-workflow';
 import { validBasis, type DependencyBases } from './dependency-consistency';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { CANVAS_SETUP_DRAFT_LIMIT, validSetupDraft, type CanvasSetupDraft } from './canvas-action-setup';
 
 export const EDITOR_WORKFLOW_STORAGE_KEY = 'flofi:editor-workflow:v1';
 const FORMAT = 'flofi.editor-workflow.v1';
@@ -31,7 +32,12 @@ type WriteStorage = Pick<Storage, 'setItem'> | null;
  */
 export type PersistedEditor = { readonly workflowId: string; readonly workflow: SemanticWorkflow | null; readonly fresh?: true;
   /** The Editor's dependency record (which earlier step each dependent amount was set against), only for exactly this workflow identity and revision. */
-  readonly dependencyBases?: DependencyBases };
+  readonly dependencyBases?: DependencyBases;
+  /**
+   * BUILD-FLOFI-PRODUCT-FIX-004 (P04): the draft cards the chat left on the Canvas (steps whose amount the owner has not set yet), in order. Card
+   * fields only, each validated on read; they are authoring like the Canvas itself and carry no Review, quote or authority.
+   */
+  readonly drafts?: readonly CanvasSetupDraft[] };
 
 /** The browser's storage, or null where it is blocked (private modes, sandboxed frames). */
 export function editorStorage(tabOnly = false): (Pick<Storage, 'getItem' | 'setItem'>) | null {
@@ -50,11 +56,11 @@ export function readPersistedEditor(storage: ReadStorage, thread?: string): Pers
   let value: unknown;
   try { value = JSON.parse(storage.getItem(EDITOR_WORKFLOW_STORAGE_KEY) ?? 'null'); } catch { return null; }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const record = value as { thread?: unknown; format?: unknown; workflowId?: unknown; workflow?: unknown; fresh?: unknown; dependencyBases?: unknown };
+  const record = value as { thread?: unknown; format?: unknown; workflowId?: unknown; workflow?: unknown; fresh?: unknown; dependencyBases?: unknown; drafts?: unknown };
   if (record.thread !== thread || record.format !== FORMAT || typeof record.workflowId !== 'string' || !WORKFLOW_ID.test(record.workflowId)) return null;
   // The empty draft is remembered as "nothing to restore": its identity is the visit's own (a run recovered from this browser may still be
   // brought back onto that untouched Canvas, exactly as before).
-  const fresh = record.fresh === true ? { fresh: true as const } : {};
+  const stored = storedDrafts(record.drafts), fresh = { ...record.fresh === true ? { fresh: true as const } : {}, ...stored ? { drafts: stored } : {} };
   if (record.workflow === null || record.workflow === undefined) return { workflowId: record.workflowId, workflow: null, ...fresh };
   try {
     const workflow = validateSavedWorkflow(record.workflow);
@@ -62,6 +68,12 @@ export function readPersistedEditor(storage: ReadStorage, thread?: string): Pers
     const bases = storedBases(record.dependencyBases, workflow);
     return { workflowId: record.workflowId, workflow, ...fresh, ...bases ? { dependencyBases: bases } : {} };
   } catch { return null; }
+}
+/** The stored draft cards, only when every one of them is a card the Canvas can hold today (one unreadable card drops them all: never a partial plan). */
+function storedDrafts(value: unknown): readonly CanvasSetupDraft[] | undefined {
+  if (!Array.isArray(value) || !value.length || value.length > CANVAS_SETUP_DRAFT_LIMIT) return undefined;
+  const drafts = value.map(validSetupDraft);
+  return drafts.every((draft): draft is CanvasSetupDraft => draft !== null) ? Object.freeze(drafts) : undefined;
 }
 /** The stored dependency record, only when it names exactly this workflow's identity and revision and each entry is one of this workflow's steps. */
 function storedBases(value: unknown, workflow: Workflow): DependencyBases | undefined {
@@ -73,10 +85,10 @@ function storedBases(value: unknown, workflow: Workflow): DependencyBases | unde
   return Object.keys(out).length ? Object.freeze(out) : undefined;
 }
 /** Remembers the Editor's current workflow (its identity alone while it has no action). Storage is optional: a failure changes nothing. */
-export function persistEditor(storage: WriteStorage, workflow: Workflow, fresh = false, dependencyBases?: DependencyBases, thread?: string): void {
+export function persistEditor(storage: WriteStorage, workflow: Workflow, fresh = false, dependencyBases?: DependencyBases, thread?: string, drafts: readonly CanvasSetupDraft[] = []): void {
   if (!storage || !WORKFLOW_ID.test(workflow.workflowId)) return;
   const actionable = workflow.nodes.some(node => !node.actionType.startsWith('mock-'));
-  try { storage.setItem(EDITOR_WORKFLOW_STORAGE_KEY, JSON.stringify({ format: FORMAT, thread, workflowId: workflow.workflowId, workflow: actionable ? workflow : null, ...fresh ? { fresh: true } : {},
+  try { storage.setItem(EDITOR_WORKFLOW_STORAGE_KEY, JSON.stringify({ format: FORMAT, thread, workflowId: workflow.workflowId, workflow: actionable ? workflow : null, ...fresh ? { fresh: true } : {}, ...drafts.length ? { drafts } : {},
       ...actionable && dependencyBases && Object.keys(dependencyBases).length ? { dependencyBases: { workflowId: workflow.workflowId, revision: workflow.revision, bases: dependencyBases } } : {} })); }
   catch { /* storage is optional (quota, private mode); the Canvas stays as it is this visit */ }
 }

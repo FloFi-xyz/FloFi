@@ -7,13 +7,14 @@ import { automationFaq, groundAutomationDraft, matchAutomationFaq, newAutomation
 import type { AutomationInput } from './copilot-automation';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import { commandIsValid, SEQUENCE_STEP_COMMANDS, type Command } from './commands';
+import { bridgePairLabel, setupDraftOfCommand, type CanvasSetupDraft } from './canvas-action-setup';
 import { editorReducer } from './editor';
 import type { Workflow } from './initial-workflow';
 import { lendingDetails } from './lending-authoring';
 import { workflowSteps, type WorkflowStep } from './workflow-steps';
 import { editCommandFor, removeCommandFor } from './workflow-edits';
 import { COPILOT_AUTHORING_COMMANDS, COPILOT_NETWORK_LABEL, COPILOT_POOLS, amountReadings, canonicalDecimal, copilotRejection, groundedAddress, groundedAmount, groundedSigned, liquidityUnits, mentionedNetworks,
-  planCopilotActions, proposalFromPlan, SELF_RECIPIENT, writtenPayments, type CarriedField, type CopilotOutcome, type Grounding, type SwapSource, type WrittenPayment,
+  nativeAssetNetwork, planCopilotActions, proposalFromPlan, SELF_RECIPIENT, writtenPayments, type CarriedField, type CopilotOutcome, type Grounding, type SwapSource, type WrittenPayment,
   lendingWordsKeep, type LendingChoice } from './copilot-authoring';
 import { SOLANA_LIQUIDITY_DEFAULT_SLIPPAGE, solanaLiquidityDetails, type SolanaLiquidityInput } from './solana-liquidity-authoring';
 import { formatTokenAmount, parseTokenAmount } from './jupiter-authoring';
@@ -296,6 +297,11 @@ export type CopilotEnvironment = {
    * outcome is still only a proposal the user applies, reviews and signs. Absent or false: the interpreter's rules, exactly as before.
    */
   readonly agent?: boolean;
+  /**
+   * BUILD-FLOFI-PRODUCT-FIX-004 (P04): the surface has a Canvas that takes the chat's draft cards (the product chat beside the Editor). Absent: a step
+   * whose amount is not known is asked about, as before (the approval surfaces and the channels show no Canvas).
+   */
+  readonly canvasDrafts?: boolean;
 };
 /** Engineering scope only: one FloFi-registered Orca position of the connected Solana Devnet wallet, as the position registry and the chain report it. */
 export type CopilotPosition = { readonly positionMint: string; readonly status: string; readonly tickLower: number | null; readonly tickUpper: number | null;
@@ -326,6 +332,11 @@ export type CopilotVerified = {
   readonly lendingOwner?: string | null;
 };
 export type CopilotReply = {
+  /**
+   * BUILD-FLOFI-PRODUCT-FIX-004 (P04): the steps of the request whose amount is not known yet, in order, as Canvas draft cards (after `command`'s steps
+   * when there is one). The surface puts them on the Canvas; they are authoring only and nothing can be simulated while one is left.
+   */
+  readonly drafts?: readonly CanvasSetupDraft[];
   readonly code?: string; readonly kind: 'PROPOSAL' | 'AUTOMATION_PROPOSAL' | 'AUTOMATION_MANAGE' | 'ANSWER' | 'CLARIFICATION' | 'UNSUPPORTED' | 'FAILED' | 'MEMORY';
   readonly text: string; readonly notes: readonly string[];
   /** BUILD-FLOFI-COPILOT-PRESENTATION-001: `text` is the agent's own reply (Markdown with FloFi's checked visual blocks), rendered as rich text. */
@@ -2347,6 +2358,10 @@ function resolveIntentCore(intent: CopilotIntentV2, state: CopilotConversation, 
         const written = newestWrittenPayments(state);
         if (written.length > 1) return unpairedPayments(state, m, language, written, [intent.action]);
       }
+      // BUILD-FLOFI-PRODUCT-FIX-004 (P04): "just build it, I will set the values": a step with no amount yet becomes a Canvas draft card, never a question.
+      if (env.agent && env.canvasDrafts && (intent.kind === 'ACTION' || intent.kind === 'COMPOSITION') && intent.draft && activeNetworkScope() === 'PUBLIC_MAINNET' && !extras.target
+        && actions.every(draftableAction) && actions.some(action => 'amount' in action && action.amount === null))
+        return authorSequence(intent, null, actions, state, env, [], extras);
       // Mainnet combinations share the canonical sequence runtime. Historical engineering compositions keep their atomic runtime.
       // BUILD-FLOFI-BETA-CRITICAL-RECOVERY-001: in the public (mainnet-only) product a request that names no network yet ("troque 1 USDC por ETH e
       // depois troque o ETH recebido por USDC") is a sequence too: its steps ask for the network instead of falling into the legacy test-network
@@ -2670,11 +2685,17 @@ function solanaLendingDelivery(command: Command | undefined): StepDelivery | nul
   if (selection.action !== 'borrow' || (selection.protocol !== 'kamino-lend' && selection.protocol !== 'jupiter-lend') || amountMode === 'FULL') return null;
   return { asset: selection.from, network: 'SOLANA', same: true, amount };
 }
-function bindDependentStep(action: CopilotAction, producer: CopilotAction | undefined, previous: Command | undefined, answeredCap: boolean) {
-  if (!producer || action.type === 'LIQUIDITY' || action.amount !== null && !answeredCap) return null;
+/** What the earlier step of the same request delivers, when this step spends that asset: the asset, and the network it arrives on. */
+function deliveryFor(action: CopilotAction, producer: CopilotAction | undefined, previous: Command | undefined) {
+  if (!producer || action.type === 'LIQUIDITY') return null;
   const delivered = producer.type === 'SWAP' ? { asset: producer.outputAsset, network: producer.network, same: false, amount: producer.amount }
     : solanaLendingDelivery(previous) ?? bridgeDelivery(previous);
-  if (!delivered || !sameWrittenAsset(inputAssetOf(action), delivered.asset)) return null;
+  return delivered && sameWrittenAsset(inputAssetOf(action), delivered.asset) ? delivered : null;
+}
+function bindDependentStep(action: CopilotAction, producer: CopilotAction | undefined, previous: Command | undefined, answeredCap: boolean) {
+  if (!producer || action.type === 'LIQUIDITY' || action.amount !== null && !answeredCap) return null;
+  const delivered = deliveryFor(action, producer, previous);
+  if (!delivered) return null;
   const network = inputNetworkOf(action);
   if (network !== null && delivered.network !== null && network !== delivered.network) return null;
   // A Kamino Lend / Jupiter Lend borrow delivers on Solana (the only network of the protocol the person named): the step spending it is on Solana by
@@ -2841,8 +2862,41 @@ function batchShaped(actions: readonly CopilotAction[], named: ReturnType<typeof
   if (network !== null && (network === 'OTHER' || !(BATCH_PAYMENT_NETWORKS as readonly string[]).includes(networkOfCopilot(network).name))) return false;
   return sends.every(send => send.network === network && (send.asset === asset || sameWrittenAsset(send.asset, asset)));
 }
+/** The amount the planner is given while it resolves a drafted step's asset, network and protocol. It is discarded with the plan: never shown, stored or proposed. */
+const DRAFT_PROBE_AMOUNT = '1';
+/** A step a Canvas card holds exactly: one amount, and no choice (slippage, provider, another recipient) the card would not keep. */
+const draftableAction = (action: CopilotAction): boolean => action.type !== 'LIQUIDITY' && !('slippageBps' in action && action.slippageBps !== null)
+  && !(action.type === 'BRIDGE' && (action.routing !== null || action.recipient !== null)) && !(action.type === 'TRANSFER' && action.recipient === null);
+/** The actions as the product names them in each language (the Canvas's own labels). */
+const DRAFT_ACTION = { EN: { bridge: 'Bridge', swap: 'Swap', supply: 'Supply', borrow: 'Borrow', repay: 'Repay', withdraw: 'Withdraw', transfer: 'Send' },
+  PT: { bridge: 'Transferir entre redes', swap: 'Trocar', supply: 'Depositar', borrow: 'Pedir emprestado', repay: 'Reembolsar', withdraw: 'Sacar', transfer: 'Enviar' } } as const;
+const draftCard = (card: CanvasSetupDraft, language: 'EN' | 'PT'): string => {
+  const names: Readonly<Record<string, string>> = DRAFT_ACTION[language];
+  if (card.action === 'bridge') { const networks = card.networks!; return `${names.bridge} ${bridgePairLabel(networks)} · ${networks.source} → ${networks.destination}`; }
+  const selection = card.cryptoSelection!;
+  return `${names[selection.action] ?? selection.action} ${selection.to ? `${selection.from} → ${selection.to}` : selection.from} · ${selection.network}`;
+};
+const DRAFT_COPY = {
+  EN: { intro: (n: number) => `Draft on the Canvas, ${n} ${n === 1 ? 'step' : 'steps'}:`,
+    line: (step: number, card: CanvasSetupDraft, amount: string | null, earlier: number | null) => `${step}. ${draftCard(card, 'EN')}: ${amount !== null ? `${amount}, to confirm on its card`
+      : earlier !== null ? `amount to set (it spends what step ${earlier} delivers)` : 'amount to set'}.`,
+    fill: (open: number) => `Set the ${open === 1 ? 'missing amount' : `${open} missing amounts`} on the Canvas, in order, or tell me here. FloFi cannot calculate a share of an earlier step's result (half, the rest) before that step settles, so those amounts are yours to set.`,
+    blocked: 'Simulation stays unavailable until every step has its amount.',
+    offer: 'Or ask me to build the draft and set the amounts yourself on the Canvas.',
+    notACard: (step: number) => `FloFi cannot lay out step ${step} as a draft card yet. Tell me its amount and FloFi adds it as a step.`,
+    coinNetwork: (step: number, coin: string, network: string) => `Step ${step} is on ${network}: ${coin} is that network's own coin.` },
+  PT: { intro: (n: number) => `Rascunho no Canvas, ${n} ${n === 1 ? 'passo' : 'passos'}:`,
+    line: (step: number, card: CanvasSetupDraft, amount: string | null, earlier: number | null) => `${step}. ${draftCard(card, 'PT')}: ${amount !== null ? `${amount}, a confirmar no card`
+      : earlier !== null ? `valor a definir (usa o que o passo ${earlier} entrega)` : 'valor a definir'}.`,
+    fill: (open: number) => `Defina ${open === 1 ? 'o valor que falta' : `os ${open} valores que faltam`} no Canvas, em ordem, ou me diga aqui. O FloFi não calcula uma parte do resultado de um passo anterior (metade, o restante) antes de ele ser concluído, então esses valores ficam para você definir.`,
+    blocked: 'A simulação fica indisponível até que todos os passos tenham valor.',
+    offer: 'Ou peça para eu montar o rascunho e defina os valores você mesmo no Canvas.',
+    notACard: (step: number) => `O FloFi ainda não consegue montar o passo ${step} como card de rascunho. Diga o valor dele e o FloFi adiciona como passo.`,
+    coinNetwork: (step: number, coin: string, network: string) => `O passo ${step} é na ${network}: ${coin} é a moeda nativa dessa rede.` },
+} as const;
 function authorSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kind: 'PLAN' }> | null, sequenceActions: readonly CopilotAction[], state: CopilotConversation,
-  env: CopilotEnvironment, notesIn: readonly string[], extras: Extras = {}, named: readonly string[] | null = null, exactSplit = false): Result {
+  env: CopilotEnvironment, notesIn: readonly string[], extras: Extras = {}, named: readonly string[] | null = null, exactSplit = false,
+  wholeRequest: readonly (CopilotNetwork | null)[] | null = null): Result {
   const language = intent.language, m = copilotCopy(language), c = intelligenceCopy(language);
   // BUILD-FLOFI-UNIFIED-COPILOT-001: a saved recipient named for a plan fills its send or bridge destination exactly as for a single step (or asks,
   // or refuses a wrong ecosystem); it never silently falls back to the owner's wallet. Saved names never ground a network or token.
@@ -2861,13 +2915,21 @@ function authorSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kind:
     // BUILD-P1: a liquidity step of a sequence reads its pool exactly as a single position does.
     ...env.verified?.pools?.length ? { pools: env.verified.pools } : {}, ...env.poolReads ? { poolReads: true } : {}, now: env.now ?? Date.now(),
     ...lendingGrounding(env, actions, undefined) };
+  // BUILD-FLOFI-PRODUCT-FIX-004 (P04): on an agent turn a network named for one step ("bridge it to Base") does not contradict the network a step's
+  // own native coin establishes (SOL: Solana). `wholeRequest`: the networks of the request these steps are the complete part of (a draft's head).
+  const requestNetworks = wholeRequest ?? (env.agent ? actions.flatMap(action => action.type === 'BRIDGE' ? [action.sourceNetwork, action.destinationNetwork] : 'network' in action ? [action.network] : []) : null);
+  // P04: the person asked for the steps to be laid out now, amounts to be set by them. Only steps a Canvas card holds exactly; anything else is asked.
+  const drafting = !plan && !named && !exactSplit && env.agent === true && env.canvasDrafts === true && activeNetworkScope() === 'PUBLIC_MAINNET' && (intent.kind === 'ACTION' || intent.kind === 'COMPOSITION')
+    && intent.draft === true && actions.every(draftableAction);
+  const drafts: CanvasSetupDraft[] = [], draftLines: string[] = [];
+  let previous: Command | undefined, probed = false;
   let workflow = env.workflow;
   const steps: Command[] = [], sentences: string[] = [], stepNotes: string[] = [];
   // BUILD-FLOFI-BETA-CRITICAL-RECOVERY-001: a step the user described as spending what the earlier step of the same request delivers.
   const bound = new Map<number, boolean>(), borrowFunded = new Set<number>();
   for (const [index, requested] of actions.entries()) {
     const answeredCap = !plan && (extras.capFunded?.includes(index) ?? false);
-    const binding = plan ? null : bindDependentStep(requested, actions[index - 1], steps.at(-1), answeredCap);
+    const binding = plan ? null : bindDependentStep(requested, actions[index - 1], previous, answeredCap);
     if (answeredCap && !binding) return refused(state, m, c.dependentUnfunded(index + 1, index));
     const action = binding?.action ?? requested;
     if (binding) bound.set(index, binding.copiedCap);
@@ -2885,24 +2947,69 @@ function authorSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kind:
     const choice = lendingChoiceOf(extras, index, grounding.latest ?? '');
     const lendingSteps = steps.flatMap(step => step.type === 'ADD_CRYPTO_ACTION' && (step.input.selection.protocol === 'kamino-lend' || step.input.selection.protocol === 'jupiter-lend')
       && step.input.selection.market ? [{ action: step.input.selection.action as SolanaLendingAction, marketId: step.input.selection.market, position: step.input.position ?? null }] : []);
-    const planned = planCopilotActions([action], false, { ...grounding, carried: new Set(carried), ...choice ? { lendingChoice: choice } : {}, ...lendingSteps.length ? { lendingSteps } : {} },
-      env.wallet);
+    // P04: the network this step's own identity establishes without the person naming it for this step: the one network where its coin is native,
+    // or the network where the earlier step of the same request delivers the asset this step spends.
+    const coin = !requestNetworks || plan ? null : [inputAssetOf(action), action.type === 'SWAP' ? action.outputAsset : null].find(asset => nativeAssetNetwork(asset) !== null) ?? null;
+    const home = !requestNetworks || plan ? null : nativeAssetNetwork(coin) ?? deliveryFor(action, actions[index - 1], previous)?.network ?? null;
+    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the lending choices the person already made stay with the request; a new lending question names its step.
+    const kept = (outcome: { readonly kind: string; readonly lendingChoices?: unknown }): Extras => ({ ...extras.lending ? { lending: extras.lending } : {},
+      ...outcome.kind === 'CLARIFICATION' && outcome.lendingChoices ? { lendingStep: index } : {}, ...extras.market ? { market: extras.market } : {} });
+    const stepGrounding: Grounding = { ...grounding, carried: new Set(carried), ...requestNetworks ? { requestNetworks } : {}, ...home ? { assetNetwork: home } : {}, ...choice ? { lendingChoice: choice } : {}, ...lendingSteps.length ? { lendingSteps } : {} };
+    // P04: a cap copied from a step whose own amount is not known is not an amount.
+    const own: string | null = requested.type === 'LIQUIDITY' ? null : binding?.copiedCap && !probed ? (action as { amount: string | null }).amount : requested.amount;
+    if (drafting && (drafts.length > 0 || own === null)) {
+      // The step's asset, network and protocol are resolved by the same planner as any step. An amount stays on the card only when it passes the
+      // planner's own grounding (the person wrote it); a number the model typed without their words is dropped and the card's amount is left to set.
+      // `DRAFT_PROBE_AMOUNT` only lets the planner resolve the rest and never leaves this block: the card's amount is theirs or "none yet".
+      // A card's network stays the owner's to change (P04-B): the agent's reading of it is kept on the card unless the person's words contradict the request.
+      const cardGrounding: Grounding = { ...stepGrounding, draftCard: true };
+      const probe = () => planCopilotActions([{ ...action, amount: DRAFT_PROBE_AMOUNT } as CopilotAction], false, { ...cardGrounding, carried: new Set<CarriedField>([...carried, 'amount']) }, env.wallet);
+      const stated: ReturnType<typeof planCopilotActions> | null = own === null ? null : planCopilotActions([{ ...action, amount: own } as CopilotAction], false, cardGrounding, env.wallet);
+      const amount: string | null = stated?.kind === 'PLAN' ? own : null;
+      const shaped = stated?.kind === 'PLAN' ? stated : stated && !(stated.kind === 'CLARIFICATION' && stated.missing.includes('amount')) ? stated : probe();
+      if (shaped.kind !== 'PLAN') return stopped(shaped, intent, state, env, m, kept(shaped));
+      const outcome = proposalFromPlan(shaped.plan, { workflow, context: env.context, wallet: env.wallet }, language);
+      if (outcome.kind !== 'PROPOSAL') return stopped(outcome, intent, state, env, m, kept(outcome));
+      const card = setupDraftOfCommand(outcome.command, amount ?? '0');
+      if (!card) return refused(state, m, DRAFT_COPY[language].notACard(index + 1));
+      drafts.push(card); draftLines.push(DRAFT_COPY[language].line(steps.length + drafts.length, card, amount, binding ? steps.length + drafts.length - 1 : null));
+      previous = outcome.command; probed = amount === null;
+      continue;
+    }
+    const planned = planCopilotActions([action], false, stepGrounding, env.wallet);
     if (planned.kind === 'CLARIFICATION' && binding && !binding.copiedCap && planned.missing.includes('amount')) {
       // The delivered amount is only known after the earlier step settles: the user states the most this step may spend (never guessed).
       const asset = inputAssetOf(action) ?? '';
-      return question(state, m, c.dependentCap(index + 1, index, displayAsset(asset)), [], { intent, expected: ['amount'], validated: validatedDraftFields(intent, segmentText(state)),
+      // P04: on an agent turn the person may also have the steps laid out now and set this amount on the Canvas.
+      const offer = env.agent && env.canvasDrafts && activeNetworkScope() === 'PUBLIC_MAINNET' && actions.every(draftableAction) ? ` ${DRAFT_COPY[language].offer}` : '';
+      return question(state, m, `${c.dependentCap(index + 1, index, displayAsset(asset))}${offer}`, [], { intent, expected: ['amount'], validated: validatedDraftFields(intent, segmentText(state)),
         options: [], amountFill: true, snapshot: snapshotOf(env), extras: { ...extras, capStep: index } });
     }
-    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the lending choices the person already made stay with the request; a new lending question names its step.
-    const lendingKept: Extras = { ...extras.lending ? { lending: extras.lending } : {}, ...planned.kind === 'CLARIFICATION' && planned.lendingChoices ? { lendingStep: index } : {},
-      ...extras.market ? { market: extras.market } : {} };
+    const lendingKept = kept(planned);
     if (planned.kind !== 'PLAN') return stopped(planned, intent, state, env, m, lendingKept);
     const outcome = proposalFromPlan(planned.plan, { workflow, context: env.context, wallet: env.wallet }, language);
     if (outcome.kind !== 'PROPOSAL') return stopped(outcome, intent, state, env, m, lendingKept);
     if (!SEQUENCE_STEP_COMMANDS.includes(outcome.command.type)) return refused(state, m, m.compositionUnsupported);
     const next = editorReducer({ workflow, error: null }, outcome.command, env.context);
     if (next.error) return failed(state, m, copilotRejection(next.error.split(':')[0]!.trim(), language).message);
-    steps.push(outcome.command); sentences.push(outcome.sentence); stepNotes.push(...outcome.notes); workflow = next.workflow;
+    // P04: a network FloFi took from the coin itself, not from the person's words, is said (never a silent choice).
+    const coinHome = nativeAssetNetwork(coin);
+    if (coin && coinHome && inputNetworkOf(action) === coinHome && !mentionedNetworks(grounding.text).includes(coinHome as (ReturnType<typeof mentionedNetworks>)[number]))
+      stepNotes.push(DRAFT_COPY[language].coinNetwork(index + 1, coin.trim().toUpperCase(), COPILOT_NETWORK_LABEL[coinHome as keyof typeof COPILOT_NETWORK_LABEL]));
+    steps.push(outcome.command); sentences.push(outcome.sentence); stepNotes.push(...outcome.notes); workflow = next.workflow; previous = outcome.command;
+  }
+  if (drafts.length) {
+    // The steps that are complete go through the ordinary proposal (every check of a sequence applies to them); the rest are the Canvas cards.
+    const head = steps.length === 1 ? propose(state, env, steps[0]!, sentences[0]!, '', [...notes, ...stepNotes], m.subject.request)
+      : steps.length > 1 ? authorSequence({ version: intent.version, language, kind: 'COMPOSITION', actions: sequenceActions.slice(0, steps.length) }, null, sequenceActions.slice(0, steps.length),
+        state, env, notesIn, extras, null, false, requestNetworks) : null;
+    if (head && head.reply.kind !== 'PROPOSAL') return head.reply.kind === 'CLARIFICATION' ? refused(state, m, head.reply.text) : head;
+    const copy = DRAFT_COPY[language], open = drafts.filter(card => card.amount === '0').length;
+    const text = [copy.intro(steps.length + drafts.length), ...sentences.map((sentence, index) => c.goalStep(index + 1, sentence)), ...draftLines, copy.fill(open), copy.blocked].join(' ');
+    // The conversation's own record names the drafted steps too, so a later turn knows the cards exist.
+    if (head) return { next: { ...head.next, transcript: bounded([...head.next.transcript, { role: 'assistant', text: COPILOT_TRANSCRIPT.proposed + draftLines.join(' ') }]) },
+      reply: { ...head.reply, text, drafts } };
+    return terminal(state, reply('ANSWER', text, { drafts }), COPILOT_TRANSCRIPT.proposed + draftLines.join(' '));
   }
   // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: several sends of one asset on one mainnet (KAN-20: EVM or Solana), each to its own explicit recipient, are ONE Batch
   // Payment (every recipient and amount exactly as planned and grounded above, in the person's order), never separate transfer cards.

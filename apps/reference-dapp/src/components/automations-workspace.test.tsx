@@ -619,6 +619,55 @@ describe('P06: account-level Telegram in the Notifications section', () => {
     child.unmount();
   });
 
+  // BUILD-FLOFI-PRODUCT-FIX-004 (P01): while a code is open the persisted state is re-read every few seconds (the link happens in Telegram), the
+  // fallbacks stay on screen, a wallet-only code says so when the wallet has an account, and an expired code asks for a new one.
+  it('polls the persisted link while a code is open, then stops once linked; fallbacks, scope and expiry are shown', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'Date'] });
+    vi.setSystemTime(new Date('2026-12-17T16:27:15Z'));
+    Object.assign(browser, { open: vi.fn(() => null), location: { assign: vi.fn() } });
+    const code = 'ABCD-EFGH-JKLM', command = `automations ${code}`;
+    vi.mocked(createTelegramLinkCode).mockResolvedValue({ ok: true, value: { code, command, expiresAt: '2026-12-17T16:37:15Z', scope: 'WALLET' } });
+    const unlinked = { ...overview, telegram: { available: true, linked: null, account: null, heldByAccount: true } };
+    f.overview.mockResolvedValue({ ok: true, value: unlinked });
+    work(); await flush(); work(); await flush();
+    const child = new HookHarness(), render = () => { const el = notificationSections(work())[0]!; return child.render(() => (el.type as (props: unknown) => ReactNode)(el.props)); };
+    (find(render(), e => e.type === 'button' && textOf(e) === 'Connect Telegram').onClick as () => void)();
+    await flush(); work(); await flush();
+    const shown = textOf(render());
+    expect(shown).toContain(command);
+    expect(shown).toContain('Open Telegram Web');
+    expect(shown).toContain('This code connects this wallet only.');
+    const reads = f.overview.mock.calls.length;
+    vi.advanceTimersByTime(4_000); await flush();
+    expect(f.overview.mock.calls.length).toBeGreaterThan(reads);
+    // Linked in Telegram: the next read shows it and polling stops.
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: telegram({ linked: true, holdsWallet: true }) } });
+    vi.advanceTimersByTime(4_000); await flush(); work(); await flush(); render();
+    expect(textOf(render())).toContain('Unlink');
+    const settled = f.overview.mock.calls.length;
+    vi.advanceTimersByTime(20_000); await flush();
+    expect(f.overview.mock.calls.length).toBe(settled);
+    child.unmount();
+  });
+
+  it('an expired code asks for a new one instead of offering the old command', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'Date'] });
+    vi.setSystemTime(new Date('2026-12-17T16:27:15Z'));
+    Object.assign(browser, { open: vi.fn(() => null), location: { assign: vi.fn() } });
+    vi.mocked(createTelegramLinkCode).mockResolvedValue({ ok: true, value: { code: 'ABCD-EFGH-JKLM', command: 'automations ABCD-EFGH-JKLM', expiresAt: '2026-12-17T16:37:15Z', scope: 'ACCOUNT' } });
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: { available: true, linked: null, account: { linked: false, holdsWallet: true } } } });
+    work(); await flush(); work(); await flush();
+    const child = new HookHarness(), render = () => { const el = notificationSections(work())[0]!; return child.render(() => (el.type as (props: unknown) => ReactNode)(el.props)); };
+    (find(render(), e => e.type === 'button' && textOf(e) === 'Connect Telegram').onClick as () => void)();
+    await flush(); work(); await flush(); render();
+    expect(textOf(render())).not.toContain('This code connects this wallet only.');
+    vi.advanceTimersByTime(10 * 60_000 + 1); await flush(); render();
+    const shown = textOf(render());
+    expect(shown).toContain('This code expired. Choose Connect Telegram for a new one.');
+    expect(shown).not.toContain('automations ABCD-EFGH-JKLM');
+    child.unmount();
+  });
+
   // BUILD-FLOFI-PRODUCT-FIX-003 (P01): the page reported "Telegram unlinked." whatever the server removed; the result now decides what is said,
   // and the refreshed overview replaces Unlink with Connect Telegram.
   it.each([

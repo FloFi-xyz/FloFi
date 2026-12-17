@@ -6,8 +6,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const calls = vi.hoisted(() => ({ capabilities: 0 }));
-vi.mock('../app/uniswap-liquidity-action', () => ({ catalogLiquidityCapabilities: async (chains: readonly string[]) => {
-  calls.capabilities += 1; return Object.fromEntries(chains.map(chain => [chain, { mode: 'live', executionEnabled: true }]));
+// FIX-004: the catalog networks' liquidity capabilities come with the page's one deployment capability answer.
+vi.mock('./capability-snapshot', () => ({ deploymentCapability: async (key: string) => {
+  if (key !== 'catalogLiquidity') throw new Error('CAPABILITY_UNAVAILABLE');
+  calls.capabilities += 1; return { 'eip155:8453': { mode: 'live', executionEnabled: true }, 'eip155:42161': { mode: 'live', executionEnabled: true } };
 } }));
 const { catalogLiquidity, enabledMode, okResult, probeOnce, resetCapabilityProbes } = await import('./capability-probe');
 
@@ -34,11 +36,9 @@ describe('P06 capability probes', () => {
     expect(info).toHaveBeenCalledTimes(2);
   });
 
-  it('the liquidity and position stores read every catalog network in one shared action', async () => {
+  it('the liquidity and position stores read every catalog network from the page\'s capability answer', async () => {
     const [a, b] = await Promise.all([catalogLiquidity(), catalogLiquidity()]);
-    expect(a).toBe(b);
+    expect(a).toEqual(b);
     expect(Object.keys(a).length).toBeGreaterThan(1);
-    await catalogLiquidity();
-    expect(calls.capabilities).toBe(1);
   });
 });

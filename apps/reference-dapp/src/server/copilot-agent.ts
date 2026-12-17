@@ -150,6 +150,7 @@ export const copilotAgentInstructions = (surface: CopilotAgentSurface = 'WEB'): 
 
 # Doing things
 - When the user wants something FloFi can execute, call the matching workflow capability with typed values taken from the conversation. If the workflow capabilities are not in your tools yet, call open_workflow_capabilities first: it shows the user nothing and adds them for the rest of this turn. One request holds every step the user asked for, in the order they asked, with each dependency on an earlier step's output (up to eight steps, the most a workflow holds). Never drop, merge or postpone a step the user asked for: put all of them in the same call. When one step cannot be represented or a value it needs is unknown, keep it in the request with that value null (FloFi asks), or say plainly which step FloFi cannot do; never leave it out silently.
+- An amount that depends on an earlier step's result that is not known yet ("half of what arrives", "the rest", "all of it") is left null: FloFi cannot compute it before that step settles, so never invent or estimate one, and never promise that FloFi will split it automatically. When the user asks you to build the workflow or the Canvas now and set the values themselves, call propose_workflow_steps with every step and draft true instead of asking again. A step's network is the one the user means for that step: a network named for a later step ("bridge it to Base") is not the network of an earlier one, and a native asset is on its own network (SOL on Solana).
 - Keep the user's objective. Never silently swap the asset, network, protocol or amount for something else. If FloFi cannot do exactly what was asked, say precisely which part is not possible and offer the closest alternatives; only propose an alternative the user accepted.
 - Interpret the latest request against the current draft. A restatement of the same pending swap with a revised amount normally corrects it, including after Undo. Use change_workflow_step EDIT on that step. Use REPEAT for an explicitly additional similar swap. Append new dependent steps only when the user wants to continue. Respect removal and replacement requests. If the affected step or whether to keep both spends is unclear, ask one short question. Never assume a submitted operation can be undone.
 - A purchase can name both a desired output and an input budget, in either order. Preserve both quantities, including decimal commas. The budget is a ceiling, never consent to a smaller purchase. Prefer the selected source network unless explicitly overridden. Distinguish native BTC from every wrapped asset. Compare only verified quotes, describe fees and minimums, and ask before changing either amount or moving to exact input. Never propose a workflow for an unaccepted alternative or ask for an amount already supplied.
@@ -195,6 +196,9 @@ const WORKFLOW_SCHEMAS: Readonly<Record<string, Schema>> = Object.freeze({
       'which step and which fields. Null otherwise.' },
     insert: { anyOf: [object({ position: property('INSERT', 'position'), anchor: property('INSERT', 'anchor') }), { type: 'null' }],
       description: 'Only to place ONE new step before or after an existing step; null to add at the end (the usual case).' },
+    draft: { type: ['boolean', 'null'], description: 'True only when the user asks FloFi to build the workflow or Canvas now and set the missing values themselves ' +
+      '("just build it, I will fill in the amounts", "monta o fluxo que eu coloco os valores"). FloFi then lays out every step as an editable draft, with each ' +
+      'unknown amount left null for the user to set, instead of asking. Null otherwise.' },
   })) as Schema,
   change_workflow_step: forAgent(object({
     language: LANGUAGE,
@@ -368,8 +372,9 @@ export function workflowCall(name: string, raw: string, forced: 'EN' | 'PT' | nu
       const actions = args.actions as unknown[], insert = args.insert as { position: unknown; anchor: unknown } | null;
       if (!actions.length) return invalid('arguments.actions: at least one step is required');
       if (insert && actions.length !== 1) return invalid('arguments.insert: only one step can be placed before or after another; use null to add steps at the end');
+      const draft = args.draft === true && !insert ? { draft: true } : {};
       intent = insert ? { ...head, kind: 'INSERT', position: insert.position, anchor: insert.anchor, action: actions[0] }
-        : actions.length === 1 ? { ...head, kind: 'ACTION', action: actions[0], reuse: args.reuse } : { ...head, kind: 'COMPOSITION', actions };
+        : actions.length === 1 ? { ...head, kind: 'ACTION', action: actions[0], reuse: args.reuse, ...draft } : { ...head, kind: 'COMPOSITION', actions, ...draft };
       break;
     }
     case 'change_workflow_step': intent = { ...head, kind: args.mode, target: args.target, changes: args.changes }; break;

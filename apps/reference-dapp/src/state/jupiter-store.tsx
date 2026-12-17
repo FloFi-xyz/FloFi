@@ -11,8 +11,8 @@ import { activeNetworkScope } from '../domain/network-scope';
 import { updateWalletPreference, walletPreference } from '../wallet/wallet-registry';
 import { forgetAccountWalletReconnect } from '../wallet/sign-in-wallet';
 import { useWalletSelector } from '../components/wallet-selector';
-import { jupiterBegin, jupiterInfo, jupiterInvalidate, jupiterObserve, jupiterReview, jupiterSimulate, jupiterStatus, jupiterSubmit, jupiterWalletFailure } from '../app/jupiter-action';
-import { solanaDevnetBegin, solanaDevnetInfo, solanaDevnetInvalidate, solanaDevnetObserve, solanaDevnetReview, solanaDevnetSimulate, solanaDevnetStatus,
+import { jupiterBegin, jupiterInvalidate, jupiterObserve, jupiterReview, jupiterSimulate, jupiterStatus, jupiterSubmit, jupiterWalletFailure } from '../app/jupiter-action';
+import { solanaDevnetBegin, solanaDevnetInvalidate, solanaDevnetObserve, solanaDevnetReview, solanaDevnetSimulate, solanaDevnetStatus,
   solanaDevnetSubmit, solanaDevnetWalletFailure } from '../app/solana-devnet-action';
 import { solanaSwapDetails, type SolanaNetwork } from '../domain/jupiter-authoring';
 import { solanaLiquidityDetails } from '../domain/solana-liquidity-authoring';
@@ -26,6 +26,7 @@ import { bindFloFiSigning, usesFloFiWallet } from '../wallet/flofi-wallet-channe
 import { signingContextOf } from '../wallet/flofi-signing';
 import { observeUntilSettled } from '../domain/observation-schedule';
 import { createJourney, reportJourney, type Journey } from '../domain/journey-metrics';
+import { deploymentCapability } from './capability-snapshot';
 
 /**
  * One Solana swap store for both runtimes of the canonical swap. The workflow's cluster selects the runtime:
@@ -33,9 +34,9 @@ import { createJourney, reportJourney, type Journey } from '../domain/journey-me
  */
 const key = 'gryloo:build014:jupiter';
 const runtimes = {
-  Solana: { prefix: 'JUPITER', idPrefix: 'jupiter', walletChain: 'solana:mainnet' as SolanaWalletChain, info: jupiterInfo, simulate: jupiterSimulate, review: jupiterReview,
+  Solana: { prefix: 'JUPITER', idPrefix: 'jupiter', walletChain: 'solana:mainnet' as SolanaWalletChain, info: () => deploymentCapability('jupiterInfo'), simulate: jupiterSimulate, review: jupiterReview,
     invalidate: jupiterInvalidate, begin: jupiterBegin, walletFailure: jupiterWalletFailure, submit: jupiterSubmit, observe: jupiterObserve, status: jupiterStatus },
-  'Solana Devnet': { prefix: 'DEVNET_SWAP', idPrefix: 'orca', walletChain: 'solana:devnet' as SolanaWalletChain, info: solanaDevnetInfo, simulate: solanaDevnetSimulate,
+  'Solana Devnet': { prefix: 'DEVNET_SWAP', idPrefix: 'orca', walletChain: 'solana:devnet' as SolanaWalletChain, info: () => deploymentCapability('solanaDevnetInfo'), simulate: solanaDevnetSimulate,
     review: solanaDevnetReview, invalidate: solanaDevnetInvalidate, begin: solanaDevnetBegin, walletFailure: solanaDevnetWalletFailure, submit: solanaDevnetSubmit,
     observe: solanaDevnetObserve, status: solanaDevnetStatus },
 } as const;

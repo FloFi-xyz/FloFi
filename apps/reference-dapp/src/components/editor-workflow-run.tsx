@@ -43,6 +43,7 @@ import { CopyValue } from './copy-value';
 import { TechnicalBody, TechnicalGroup } from './technical-body';
 import { WALLET_BATCH_OUTCOME_UNKNOWN, canEndWorkflow, haltedAs, walletBatchRefusalCode } from '../workflow-runs/state-machine';
 import { useLocale } from '../i18n/locale';
+import { revalidatePortfolio } from '../appv2/portfolio-store';
 import { batchHandout, batchSponsorshipOf, evmWalletKind, isCirclePaid, keepBatchHandout, sendWalletBatch, signCirclePaidGroup, signSolanaGroup, signUserOperation,
   walletBatchHashes, walletProfile } from './user-funded-browser';
 import { useWalletProof } from './wallet-proof';
@@ -334,6 +335,14 @@ export function useEditorWorkflowRun(input: { readonly conversationId?: string |
   const [updated, setUpdated] = useState<EditorWorkflowRunState['updated']>([]);
   // A HALTED run no longer asks the updated minimums (Resume or End takes over): their notice goes with the question.
   useEffect(() => { if (run?.state === 'HALTED' && phase !== 'confirm-update' && updated.length) setUpdated([]); }, [run?.state, phase, updated.length]);
+  // P02/P03 (BUILD-FLOFI-PRODUCT-FIX-004): a run that settles after this page followed it (it may have moved funds) has the shared balance answer read
+  // again once, so the sidebar, Portfolio, the token selector and the amount shortcuts stop showing the balances from before it.
+  const seenState = useRef<string | null>(null);
+  useEffect(() => {
+    const previous = seenState.current, now = run?.state ?? null;
+    seenState.current = now;
+    if (previous && previous !== now && (now === 'COMPLETED' || now === 'HALTED' || now === 'FAILED' || now === 'ATTENTION')) revalidatePortfolio();
+  }, [run?.state]);
   const pendingSend = useRef<{ approvalId: string; index: number } | null>(null);
   /** `refusedGroup`, also as a ref: a status update retires the refusal once that group was answered or stopped (`refusalSettled`). */
   const [refusedGroup, setRefusedGroup] = useState<number | null>(null);
