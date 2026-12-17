@@ -5,6 +5,7 @@ import { assertSimulationReviewBlocked } from './release-safety-fixtures';
 import { signRequests } from './jupiter-fixtures';
 import { devnetControl, installDevnetWallet, resetDevnetHarness } from './solana-devnet-fixtures';
 import { openBuilder } from './build-entry-navigation';
+import { replayProviderLogos } from './asset-logo-replay';
 
 /**
  * BUILD-FLOFI-MAINNET-PRODUCT-001 on MOCKED loopback harnesses only, with the app exactly as deployed (no engineering opt-in): FloFi is Mainnet-only.
@@ -58,6 +59,9 @@ test('FloFi is Mainnet-only: no environment selector, a Solana wallet connects o
 
 test('Orca liquidity on Solana Mainnet: authored on the Canvas against the verified mainnet pool and mints, with real-funds wording; MOCKED cannot authorize', async ({ page }) => {
   await closedEstimates(page);
+  // BUILD-FLOFI-PRODUCT-FIX-004: the token picker opens on the default network before Solana is chosen; once its catalog is loaded (now in time, no
+  // longer behind ~37 serial server actions) its rows show provider logos, answered by the closed loopback replay as in the other catalog specs.
+  await replayProviderLogos(page);
   const wallet = await resetDevnetHarness();
   await mainnetControl({ action: 'reset', owner: wallet.owner });
   await installDevnetWallet(page, wallet);

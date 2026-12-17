@@ -30,6 +30,19 @@ observation; which message the person sent was not established.
 
 Not measured: authenticated routes, chat reopening, Neon/RPC latency, field LCP/INP/CLS percentiles.
 
+## Browser certification: tests that relied on the slow page-load waterfall
+
+Two browser profiles passed on `main` only because a deployment answer arrived after their assertion, queued behind ~37 serial server
+actions (verified from the `main` trace: the assertion passed at 6.9 s, the `publicSwapAvailability` answer arrived at 7.4 s). With the
+answers now arriving at once:
+
+- `canvas-automation-ux` "normal Simulate…" authored a Base Sepolia swap, which that profile does not serve; once the real answer arrives
+  the panel correctly says "Simulation unavailable". The test now authors a step the profile serves (its MOCKED supply harness); every
+  assertion is unchanged.
+- `solana-mainnet-network` (Orca): the token picker opens on the default network before Solana is chosen; its catalog now loads in time and
+  the rows request provider logos, which this spec now answers with the existing closed loopback replay (`replayProviderLogos`), as the
+  other catalog specs do. The network guard is unchanged.
+
 ## Residual findings (not implemented)
 
 - Engineering harness probes (`compositionInfo`, `modeBInfo`, `liquidityStatus`, `modeAStatus`, `bridgeInfo`) and `cowInfo` (takes the
