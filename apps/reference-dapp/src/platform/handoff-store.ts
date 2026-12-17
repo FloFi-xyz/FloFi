@@ -261,7 +261,10 @@ export function createPgHandoffStore(db: Database, tenantId: string): HandoffSto
         FROM mcp_handoffs h JOIN execution_runs r ON r.tenant_id=h.tenant_id AND r.run_id=ANY(h.run_ids)
         JOIN LATERAL (SELECT split_part(convert_from(bytes,'UTF8'), E'\\n', 1)::jsonb AS record FROM execution_log_segments
           WHERE tenant_id=r.tenant_id AND namespace=r.namespace AND name=r.log_name ORDER BY seq DESC LIMIT 1) data ON true
-        WHERE h.tenant_id=$1 AND h.handoff_id=$2 AND h.status='APPLIED' AND h.share_status AND h.plan->>'flow'='bitcoin-transfer'
+        WHERE h.tenant_id=$1 AND h.handoff_id=$2 AND h.status='APPLIED' AND (h.share_status OR (h.requester_kind='AUTOMATION_RULE'
+            AND h.claimed_address=h.requester_context #>> '{owner,address}' AND h.claimed_namespace=h.requester_context #>> '{owner,namespace}'
+            AND data.record->>'account'=h.requester_context->>'bitcoinAccount' AND data.record #>> '{review,owner}'=h.requester_context->>'bitcoinSource'))
+          AND h.plan->>'flow'='bitcoin-transfer'
           AND r.flow='bitcoin-transfer' AND r.run_id=$3 AND data.record #>> '{review,handoffId}'=h.handoff_id
           AND data.record->>'id'=r.run_id`, [tenantId, handoffId, runId])).rows[0];
       if (!row) return null;
@@ -274,6 +277,7 @@ export function createPgHandoffStore(db: Database, tenantId: string): HandoffSto
       const bound = await db.query<{ requester_kind: string; client_id: string; run_ids: string[] }>(`UPDATE mcp_handoffs
         SET run_ids = (SELECT array_agg(DISTINCT r ORDER BY r) FROM unnest(run_ids || $3::text[]) AS r)
         WHERE tenant_id = $1 AND handoff_id = $2 AND status = 'APPLIED' AND cardinality(run_ids || $3::text[]) <= 16
+          AND (requester_kind <> 'AUTOMATION_RULE' OR requester_context->>'tracksSettlement' IS DISTINCT FROM 'true' OR cardinality(run_ids)=0 OR $3::text[] <@ run_ids)
         RETURNING requester_kind, client_id, run_ids`, [tenantId, handoffId, [...runIds]]);
       // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001: a run signed through this approval starts from the approval's channel (0037; first record
       // wins, so a run the web app created keeps its own origin). Best effort: the binding above never depends on it.

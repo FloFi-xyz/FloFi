@@ -183,7 +183,7 @@ type ProductNavigation = { engineering?: boolean; pathname?: string | null; navi
   approvalSlot?: ((element: HTMLDivElement | null) => void) | undefined; approvalGate?: boolean;
   /** V2-MCP-APPROVAL-UX-003 (`/approve` only): what the approval handoff says about the request on the signing card. */
   approvalCard?: SigningCardRequest | undefined;
-  surface?: 'workspace' | 'signing'; approvalWallet?: string | null; autoPrepare?: boolean; onViewInFloFi?: (() => void) | undefined;
+  surface?: 'workspace' | 'signing'; automationId?: string | null; approvalWallet?: string | null; autoPrepare?: boolean; onViewInFloFi?: (() => void) | undefined;
   /**
    * BUILD-FLOFI-UNIVERSAL-CHANNEL-EXECUTION-PARITY-001 (incident 9): `/approve` only. The shown execution's phase, so the proposal notice above
    * the signing surface stops saying "Ready for your review." once anything was requested from the wallet (presentation only; null: nothing yet).
@@ -314,7 +314,7 @@ function PublishedStudioMetadata() {
     </li>)}</ul>
   </details>;
 }
-function AppShellContent({ engineering = false, pathname, navigate, approvalSlot, approvalGate = false, approvalCard, surface = 'workspace', approvalWallet = null, autoPrepare = false, onViewInFloFi,
+function AppShellContent({ engineering = false, pathname, navigate, approvalSlot, approvalGate = false, approvalCard, surface = 'workspace', automationId, approvalWallet = null, autoPrepare = false, onViewInFloFi,
   onExecutionPhase, presentation }: ProductNavigation) {
   const { t: tr, language } = useLocale();
   const { conversationScope = null, accountPresence, loginWallet, selectedWallet: bootstrapSelectedWallet } = useProductBootstrap();
@@ -1387,7 +1387,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
         wallet={{ ...reviewBinding.wallet, account: pageOwner.address }} context={context} runId={null} build={() => setTab('Build')} execute={() => setTab('Execute')} navigate={navigate ?? (() => undefined)}
         openWorkflow={{ names: new Map(pageLibrary.list?.items.map(item => [item.workflowId, item.name] as const) ?? []), open: id => { void reopenWorkflow(id, pageLibrary); } }} signInPrompt={pageLibrary.error === 'WALLET_SESSION_REQUIRED'}/> : undefined }}
       automations={{ onOverview: signatures.publish, owner: pageOwner, restoring: pageRestoring, proof: pageProof, otherWallet: { kind: otherKind, owner: otherOwner, proof: otherProof },
-        openChat: () => setTab(BUILD_ENTRY), onPropose: command => { propose(command); setTab('Build'); },
+        openChat: () => setTab(BUILD_ENTRY), onPropose: command => { propose({ ...command, baseRevision: state.workflow.revision }); setTab('Build'); },
         canvas: automateCanvas ? { workflow: state.workflow, name: workflowName, dismiss: () => setAutomateCanvas(false) } : null }}/>;
   // APPV2: what an optional presentation receives (see `ShellView`). Built only when one is given; nothing below changes without it.
   const shellView = (area: ShellArea, body: ReactNode, parts: Pick<ShellView, 'footer' | 'mobilePane' | 'portfolio' | 'chat' | 'saveStatus'> = {}): ShellView => ({ area, interactive, pathname: pathname ?? null, tab,
@@ -1594,7 +1594,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
       {tab === 'Build' && surface === 'workspace' && !approvalSlot && !approvalGate && <PublishedStudioMetadata/>}
       {bitcoinOrigin && tab !== 'Build' ? <section className="panel">
         <button type="button" className="simulation-back" onClick={() => setTab('Build')}>{tr('Back to the Canvas')}</button>
-        {bitcoinBridgeRequest ? <BitcoinBridgeChatCard key={JSON.stringify([state.workflow.workflowId, state.workflow.revision, bitcoinBridgeRequest])} request={bitcoinBridgeRequest}
+        {bitcoinBridgeRequest ? <BitcoinBridgeChatCard handoffId={automationId ?? undefined} key={JSON.stringify([state.workflow.workflowId, state.workflow.revision, bitcoinBridgeRequest])} request={bitcoinBridgeRequest}
           onContinue={tab === 'Simulate' ? () => setTab('Execute') : undefined}/>
           // The receiving wallet of the destination ecosystem is not known yet: said as the universal bridge says it, with Connect (nothing is assumed).
           : <div role="status"><p>{tr(destinationIssueMessage(universal.destinationIssue ?? DESTINATION_ISSUE.REQUIRED), bitcoinBridge!.destinationLabel, bitcoinBridge!.ecosystem === 'SOLANA' ? 'Solana' : 'EVM')}</p>

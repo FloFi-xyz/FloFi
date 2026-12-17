@@ -8,13 +8,17 @@
  *   1. expire     open occurrences past their expiry, rules past their `expires_at` (SKIP LOCKED batches)
  *   2. discover   one `automation.evaluate` work item per due ACTIVE rule (deduplicated by rule and due time)
  *   3. drain      claim ONLY automation work items (fenced leases) and run their handlers until the budget ends
- *   4. approvals  APPROVAL_CREATED occurrences whose handoff the owner applied become COMPLETED
+ *   4. approvals  sync applied proposals and independently reconciled Bitcoin and SOL runs
  *   5. retention  history, ended occurrences, link codes and the automation abuse-limit buckets
  *
  * Nothing here signs, submits, claims or approves: the handlers write proposals and notifications for the owner, nothing else.
  */
 import { createWorker, type Logger, type WorkQueue } from '@defi-workflow-engine/cloud-runtime';
-import { ruleScope } from './approval.ts';
+import { notificationLinkLabel } from './copy.ts';
+import { occurrenceLink } from './notify.ts';
+import { targetsOf } from './subscriptions.ts';
+import type { OccurrenceRecord } from './store.ts';
+import { ruleScope, tracksSettlement } from './approval.ts';
 import { AUTOMATION_WORK_KINDS, automationHandlers, type AutomationRuntime, type AutomationWorkRuntime } from './runtime.ts';
 
 export type DispatchLimits = { readonly enqueue: number; readonly expire: number; readonly approvals: number; readonly budgetMs: number; readonly batch: number };
@@ -25,6 +29,57 @@ export type DispatchSummary = { readonly expiredOccurrences: number; readonly ex
 /** The work queue limited to automation work: a scheduler pass never runs another service's items. */
 export const automationQueue = (queue: WorkQueue): WorkQueue => ({ ...queue, claim: limit => queue.claim(limit, AUTOMATION_WORK_KINDS) });
 
+const eventCopy = {
+  SIGNATURE: ['Waiting for your wallet signature.', 'Aguardando a assinatura da sua carteira.'],
+  OBSERVING: ['Settlement is still being verified. Do not send again.', 'A liquidação está em verificação. Não envie novamente.'],
+  REFUNDED: ['The refund was verified.', 'O reembolso foi verificado.'],
+  FAILED: ['Execution failed. Review the receipt in FloFi.', 'A execução falhou. Consulte o recibo na FloFi.'],
+  RECONCILED: ['Execution reconciled.', 'Execução conciliada.'],
+} as const;
+
+/** The worker reads only a server-bound run. The BTC deposit alone is never settlement.
+ * Keep using the channel outbox so racing workers and retries share the same event key. */
+async function syncExecution(rt: AutomationWorkRuntime, o: OccurrenceRecord) {
+  const { db, tenantId } = rt.host;
+  const row = (await db.query<{ status: string; observing: boolean; reconciled: boolean; refunded: boolean }>(`
+    SELECT r.status, r.needs_observation AS observing,
+      (r.has_evidence AND NOT r.needs_observation AND r.error_code IS NULL AND r.status IN ('RECONCILED','COMPLETED')
+       AND d.rec->>'verdict'='RECONCILED' AND d.rec #>> '{evidence,bundle,outcome}'='RECONCILED'
+       AND length(d.rec #>> '{evidence,bundleHash}')>0 AND length(d.rec #>> '{evidence,bundle,environment}')>0) AS reconciled,
+      (NOT r.needs_observation AND r.status='REFUNDED' AND d.rec->>'verdict'='REFUNDED'
+       AND CASE WHEN r.flow='bitcoin-transfer' THEN d.rec #>> '{source,final}'='true' AND d.rec #>> '{refund,final}'='true'
+         AND d.rec #>> '{refund,orderBound}'='true' AND d.rec #>> '{refund,txid}' IS NOT NULL AND d.rec #>> '{evidence,bundle,outcome}'='REFUNDED'
+         ELSE d.rec #>> '{source,final}'='true' AND d.rec #>> '{refund,transactionHash}' IS NOT NULL END) AS refunded
+    FROM mcp_handoffs h JOIN execution_runs r ON r.tenant_id=h.tenant_id AND r.run_id=ANY(h.run_ids) AND r.flow=h.plan->>'flow'
+    JOIN LATERAL (SELECT split_part(convert_from(bytes,'UTF8'), E'\\n', 1)::jsonb AS rec FROM execution_log_segments
+      WHERE tenant_id=r.tenant_id AND namespace=r.namespace AND name=r.log_name ORDER BY seq DESC LIMIT 1) d ON true
+    WHERE h.tenant_id=$1 AND h.handoff_id=$2 AND h.requester_kind='AUTOMATION_RULE' AND h.requester_id=$3 AND h.status='APPLIED'
+      AND h.requester_context->>'occurrenceId'=$4 AND h.workflow_hash=$5 AND h.claimed_namespace=$6 AND h.claimed_address=$7
+      AND d.rec->>'id'=r.run_id AND ((r.flow IN ('jupiter-swap','crosschain-universal') AND r.owner_account=$7)
+        OR (r.flow='bitcoin-transfer' AND r.run_id LIKE 'btcx-%' AND d.rec #>> '{review,handoffId}'=h.handoff_id
+          AND d.rec->>'account'=h.requester_context->>'bitcoinAccount' AND d.rec #>> '{review,owner}'=h.requester_context->>'bitcoinSource'))`,
+  [tenantId, o.handoffId, o.ruleId, o.occurrenceId, o.workflowHash, o.owner.namespace, o.owner.address])).rows[0];
+  if (!row) return false;
+  const event = row.reconciled ? 'RECONCILED' : row.refunded ? 'REFUNDED'
+    : ['PREPARED', 'SIGNING', 'AWAITING_SIGNATURE'].includes(row.status) ? 'SIGNATURE'
+    : row.observing || ['DIVERGENT', 'UNKNOWN', 'SUBMISSION_RESULT_UNKNOWN'].includes(row.status) ? 'OBSERVING'
+    : ['FAILED', 'NOT_EXECUTED', 'REJECTED', 'CANCELLED'].includes(row.status) ? 'FAILED' : null;
+  if (!event) return false;
+  if (rt.notifier) for (const target of await targetsOf(db, tenantId, o.owner, rt.now())) {
+    if (target.channel !== 'TELEGRAM') continue;
+    const sent = await rt.notifier.send(target.conversationId, `automation:${o.occurrenceId}:${event}`, language => ({
+      text: eventCopy[event][language === 'PT' ? 1 : 0], choices: [],
+      link: { label: notificationLinkLabel(language), url: occurrenceLink(rt.origin, o.occurrenceId) } }));
+    if (sent.report?.retrying || sent.code === 'SUBSCRIBER_ADDRESS_UNREADABLE') return false;
+  }
+  if (event === 'RECONCILED') return rt.store.completeApproval(o.occurrenceId, o.handoffId!, rt.now(), 'EXECUTION_RECONCILED');
+  if (event === 'FAILED' || event === 'REFUNDED') {
+    await rt.store.decide(o.owner, o.occurrenceId, 'DISMISSED', `EXECUTION_${event}`, rt.now(), o.handoffId);
+    return true;
+  }
+  return false;
+}
+
 /** Steps 1, 2, 4 and 5 (no draining): also the Railway worker's sweep (`worker.ts`), whose own loop then processes the work items. */
 export async function sweepAutomations(rt: AutomationWorkRuntime, limits: DispatchLimits = DISPATCH_LIMITS, deadline = Date.now() + limits.budgetMs) {
   const now = rt.now();
@@ -34,7 +89,10 @@ export async function sweepAutomations(rt: AutomationWorkRuntime, limits: Dispat
   for (const o of await rt.store.awaitingApproval(limits.approvals)) {
     if (Date.now() >= deadline) { truncated = true; break; }
     const h = await rt.handoffs.forRequester(o.handoffId!, ruleScope(o.ruleId), rt.now()).catch(() => null);
-    if (h?.status === 'APPLIED' && await rt.store.completeApproval(o.occurrenceId, h.handoffId, rt.now())) synced++;
+    if (h?.status !== 'APPLIED') continue;
+    if (tracksSettlement(o.strategy)) {
+      if (await syncExecution(rt, o).catch(() => false)) synced++;
+    } else if (await rt.store.completeApproval(o.occurrenceId, h.handoffId, rt.now())) synced++;
   }
   await rt.store.purge(rt.now()).catch(() => undefined);
   await rt.host.db.query(`DELETE FROM mcp_rate_limits WHERE tenant_id = $1 AND (bucket LIKE 'automation:%' OR bucket LIKE 'handoff:automation:%') AND window_start < $2`,

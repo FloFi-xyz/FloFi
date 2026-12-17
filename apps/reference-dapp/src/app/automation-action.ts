@@ -104,13 +104,14 @@ export async function dismissAutomationOccurrence(owner: WorkflowOwner, occurren
   });
 }
 /** Buy / Sell on a watch report: FloFi's ordinary authoring command for the owner's own Build draft (Apply → Simulate → Review → sign). */
-export async function prepareWatchProposal(owner: WorkflowOwner, occurrenceId: string, request: { asset: TradedAsset; side: Side; network: string; amount: string; slippageBps: number }):
+export async function prepareWatchProposal(owner: WorkflowOwner, occurrenceId: string, request: { wallet?: string; quote?: string; recipient?: string; asset: TradedAsset; side: Side; network: string; amount: string; slippageBps: number }):
   Promise<Result<{ readonly command: Command; readonly summary: string }>> {
   return withFlightAccess(async () => {
   if (typeof occurrenceId !== 'string' || !request || typeof request !== 'object' || typeof request.amount !== 'string' || !/^(0|[1-9][0-9]{0,29})(\.[0-9]{1,18})?$/.test(request.amount)
     || !Number.isInteger(request.slippageBps)) return { ok: false, code: 'AUTOMATION_INPUT_INVALID' };
   return automationOperation('prepareWatch', [occurrenceId, { asset: request.asset, side: request.side, network: request.network, amount: request.amount,
-    slippageBps: request.slippageBps }], owner);
+    slippageBps: request.slippageBps, ...request.wallet ? { wallet: request.wallet } : {}, ...request.quote ? { quote: request.quote } : {},
+    ...request.recipient ? { recipient: request.recipient } : {} }], owner);
 
   });
 }

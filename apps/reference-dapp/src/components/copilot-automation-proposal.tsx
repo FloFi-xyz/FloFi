@@ -68,7 +68,9 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
     lock.current = true; setBusy(true); setError(null);
     const current = generation.current;
     try {
-      const result = await (proposalId ? createAutomation(owner, input, proposalId) : createAutomation(owner, input));
+      const confirmed = action?.kind === 'ROUTE' && action.asset === 'BTC' && action.side === 'SELL'
+        ? { ...input, action: { ...action, bitcoinSource: route?.bitcoinSource } } : input;
+      const result = await (proposalId ? createAutomation(owner, confirmed, proposalId) : createAutomation(owner, confirmed));
       if (result.ok && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('flofi:automation-created', { detail: ownerKey }));
       if (current !== generation.current) return;
       if (result.ok) { setReceipt({ owner: ownerKey, input, proposalId, ruleId: result.value.ruleId }); onCreated?.(result.value.ruleId); }
@@ -79,10 +81,10 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
   }
   const action = 'action' in input ? input.action : null;
   const notifyOnly = !action;
-  const route = action?.kind === 'ROUTE' ? capabilities?.routes.find(r => r.network === action.network && r.asset === action.asset) : null;
+  const route = action?.kind === 'ROUTE' ? capabilities?.routes.find(r => r.network === action.network && r.asset === action.asset && (action.asset !== 'BTC' || r.quote === action.quote && r.side === action.side)) : null;
   const kind = input.kind === 'SCHEDULED_DCA' ? 'Scheduled DCA' : input.kind === 'PRICE_TRIGGER' ? 'Price trigger' : 'Daily watch';
   // Only a draft that executes a route can run automatically; a watch or a notify-only trigger has nothing to delegate.
-  const canDelegate = delegationReady && action?.kind === 'ROUTE' && action.asset !== 'TOKEN';
+  const canDelegate = delegationReady && action?.kind === 'ROUTE' && action.asset !== 'TOKEN' && action.asset !== 'BTC';
   const condition = input.kind === 'PRICE_TRIGGER' ? input.condition : null;
   // CG-008: a Solana token by exact mint reads as its display symbol and its full mint (never by symbol alone).
   const tokenText = (token: { readonly network: string; readonly mint: string; readonly symbol: string | null }) => `${token.symbol ?? t('Token')} · ${token.mint} · ${networkIdentity(token.network)?.name ?? token.network}`;
@@ -100,8 +102,9 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
         ? t(condition.type === 'PERCENT_DROP' ? 'Price falls {0}% from ${1}' : 'Price rises {0}% from ${1}', condition.percent, condition.reference)
         : <>{t(input.condition.type === 'PRICE_BELOW' ? 'Price falls below' : 'Price rises above')} ${'threshold' in input.condition ? input.condition.threshold : ''}</>}</dd></div>
         <div><dt>{t('Check every')}</dt><dd>{t('{0} minutes', input.condition.checkEveryMinutes)} · {input.timezone}</dd></div></>}
+      {action?.kind === 'ROUTE' && action.asset === 'BTC' && <div><dt>Relay</dt><dd>{action.side === 'BUY' ? `${action.quote} → Bitcoin` : `UniSat ${route?.bitcoinSource ?? ''} → ${action.quote}`} · {action.recipient}</dd></div>}
       {action?.kind === 'ROUTE' && <><div><dt>{t('Action')}</dt><dd>{t(action.side === 'BUY' ? 'Buy' : 'Sell')} · {action.amount} {action.side === 'BUY' ? route?.quote ?? (action.asset === 'TOKEN' ? quoteOfNetwork(action.network)
-        : EXECUTION_ROUTES[action.asset].find(r => r.network === action.network)?.quote ?? 'USDC') : action.asset === 'TOKEN' ? action.token.symbol ?? t('Token') : action.asset}</dd></div>
+        : action.quote ?? EXECUTION_ROUTES[action.asset].find(r => r.network === action.network)?.quote ?? 'USDC') : action.asset === 'TOKEN' ? action.token.symbol ?? t('Token') : action.asset}</dd></div>
         <div><dt>{t('Network')}</dt><dd>{t(route?.networkLabel ?? (action.asset === 'TOKEN' ? networkIdentity(action.network)?.name : null) ?? action.network)}</dd></div>
         <div><dt>{t('Max price difference')}</dt><dd>{priceDifferenceLabel(action.slippageBps)}</dd></div>
         <div><dt>{t('Max per execution')}</dt><dd>{input.kind !== 'DAILY_WATCH' ? input.limits.maxAmountPerExecution ?? '—' : ''}</dd></div></>}
@@ -129,6 +132,7 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
     {!created && owner && <p className="muted">{t('This automation is created for your {0} wallet {1}.', owner.namespace === 'solana' ? 'Solana' : 'EVM',
       `${owner.address.slice(0, owner.namespace === 'solana' ? 4 : 6)}…${owner.address.slice(-4)}`)}</p>}
     {created ? null : !owner ? <p>{t(notifyOnly ? 'Connect a wallet in the wallet selector to use automations.'
+      : action?.kind === 'ROUTE' && action.asset === 'BTC' ? 'Connect the wallet for the stablecoin network. BTC sales also require your verified UniSat wallet.'
       : walletKind === 'solana' ? 'Connect your Solana wallet to create this automation: each execution is a Solana swap that your Solana wallet signs.'
       : walletKind === 'eip155' ? 'Connect your EVM wallet to create this automation: each execution is a swap that your EVM wallet signs.'
       : 'Connect a wallet in the wallet selector to use automations.')}</p> : verification === ownerKey && proof

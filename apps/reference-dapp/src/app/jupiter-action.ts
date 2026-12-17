@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use server';
+import { bindAutomationRun } from '../server/automation-operation';
 import { withFlightOwner, withFlightProductAccess } from '../server/flight-access';
 import { JUPITER_SOLANA_MAINNET as profile } from '@defi-workflow-engine/action-registry';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
@@ -73,8 +74,11 @@ export async function jupiterInvalidate(id: string) {
   return withFlightOwner(async () => { return run('invalidate', [id], service => service.invalidate(id));
   });
 }
-export async function jupiterBegin(id: string, owner: string, workflow: SemanticWorkflow) {
-  return withFlightFlowAccess(async () => { return run('begin', [id, owner, workflow], service => service.begin(id, owner, workflow));
+export async function jupiterBegin(id: string, owner: string, workflow: SemanticWorkflow, automationId?: string | null) {
+  return withFlightFlowAccess(async () => {
+    const result = await run('begin', [id, owner, workflow], service => service.begin(id, owner, workflow));
+    if (result.ok && automationId) await bindAutomationRun(automationId, id, owner, 'jupiter-swap');
+    return result;
   });
 }
 export async function jupiterWalletFailure(id: string, diagnostic: JupiterWalletDiagnostic) {

@@ -64,24 +64,25 @@ export type Harness = ReturnType<typeof automationHarness>;
  * allows (default none).
  */
 export function automationHarness(db: Database, options: { readonly tenantId?: string; readonly start?: Date; readonly logLines?: string[];
-  readonly tokens?: TokenPriceSource | null; readonly mainnetNetworks?: readonly string[] } = {}) {
+  readonly bitcoin?: boolean; readonly tokens?: TokenPriceSource | null; readonly mainnetNetworks?: readonly string[] } = {}) {
   const tenantId = options.tenantId ?? 'default';
   let clock = options.start ?? new Date('2026-10-08T10:00:00Z');
   const now = () => new Date(clock.getTime());
   const config: AutomationConfig = Object.freeze<AutomationConfig>({ enabled: true, tenantId, origin: ORIGIN, keys: automationKeys(randomBytes(32).toString('hex')),
-    policy: { ok: true as const, testFunds: true, mainnetNetworks: [...options.mainnetNetworks ?? []] as AutomationConfig['policy'] extends { mainnetNetworks: infer N } ? N : never }, dispatchTokenDigest: null, price: { kind: 'fixture', path: '/tmp/none', maxAgeMs: 3_600_000 },
+    policy: { ok: true as const, testFunds: true, ...options.bitcoin ? { destinationOnly: ['bitcoin' as const] } : {}, mainnetNetworks: [...options.mainnetNetworks ?? []] as AutomationConfig['policy'] extends { mainnetNetworks: infer N } ? N : never }, dispatchTokenDigest: null, price: { kind: 'fixture', path: '/tmp/none', maxAgeMs: 3_600_000 },
     testClock: true, hosted: false });
   const prices = scriptedPrices();
   const lines = options.logLines ?? [];
   const sink = { info: (event: string, fields?: object) => lines.push(JSON.stringify({ event, ...fields })), warn: (event: string, fields?: object) => lines.push(JSON.stringify({ event, ...fields })) };
   const log = automationLogger(sink);
-  const rt = (database: Database = db): AutomationRuntime => automationRuntime({}, config, { db: database, tenantId }, log, now, { runtime: enabledRuntime, price: prices.source, tokens: options.tokens ?? null });
+  const engine = options.bitcoin ? { ...enabledRuntime, info: async () => ({ executionEnabled: true, bitcoinOriginBridge: true }) } : enabledRuntime;
+  const rt = (database: Database = db): AutomationRuntime => automationRuntime({}, config, { db: database, tenantId }, log, now, { runtime: engine, price: prices.source, tokens: options.tokens ?? null });
   const store = createPgAutomationStore(db, tenantId), handoffs = createPgHandoffStore(db, tenantId);
   const service = (database: Database = db) => createAutomationService({ config, db: database, store: createPgAutomationStore(database, tenantId),
-    handoffs: createPgHandoffStore(database, tenantId), allow: fixedWindow(database, tenantId).allow, runtime: enabledRuntime, price: prices.source, tokens: options.tokens ?? null, log, now,
+    handoffs: createPgHandoffStore(database, tenantId), allow: fixedWindow(database, tenantId).allow, runtime: engine, price: prices.source, tokens: options.tokens ?? null, log, now,
     newId: newAutomationId, telegramAvailable: false });
   const surface = () => assembleApprovalSurface([{ scheme: automationApprovalScheme(config.keys), profiles: { AUTOMATION_RULE: { policy: config.policy,
-    claimPolicy: automationClaimPolicy(store, now) } } }], handoffs, enabledRuntime);
+    claimPolicy: automationClaimPolicy(store, now) } } }], handoffs, engine);
   return { tenantId, config, prices, log, lines, rt, store, handoffs, service, surface, now,
     set(at: Date | string) { clock = new Date(at); }, advance(ms: number) { clock = new Date(clock.getTime() + ms); } };
 }

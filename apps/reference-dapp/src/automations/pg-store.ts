@@ -378,12 +378,12 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
       return (await db.query(`SELECT * FROM automation_occurrences WHERE tenant_id = $1 AND state = 'APPROVAL_CREATED' ORDER BY updated_at, occurrence_id LIMIT $2`,
         [tenantId, limit])).rows.map(occurrenceOf);
     },
-    completeApproval: (occurrenceId, handoffId, now) => db.transaction(async tx => {
-      const row = (await tx.query(`UPDATE automation_occurrences SET state = 'COMPLETED', decided_at = $4, outcome = 'APPROVAL_APPLIED'
-        WHERE tenant_id = $1 AND occurrence_id = $2 AND handoff_id = $3 AND state = 'APPROVAL_CREATED' RETURNING rule_id, trigger_key`, [tenantId, occurrenceId, handoffId, now])).rows[0];
+    completeApproval: (occurrenceId, handoffId, now, outcome) => db.transaction(async tx => {
+      const row = (await tx.query(`UPDATE automation_occurrences SET state = 'COMPLETED', decided_at = $4, outcome = $5
+        WHERE tenant_id = $1 AND occurrence_id = $2 AND handoff_id = $3 AND state = 'APPROVAL_CREATED' RETURNING rule_id, trigger_key`, [tenantId, occurrenceId, handoffId, now, outcome ?? 'APPROVAL_APPLIED'])).rows[0];
       if (!row) return false;
-      await tx.query(`INSERT INTO automation_evaluations (tenant_id, rule_id, at, outcome, trigger_key, occurrence_id) VALUES ($1, $2, $3, 'APPROVAL_APPLIED', $4, $5)`,
-        [tenantId, row.rule_id, now, row.trigger_key, occurrenceId]);
+      await tx.query(`INSERT INTO automation_evaluations (tenant_id, rule_id, at, outcome, trigger_key, occurrence_id) VALUES ($1, $2, $3, $6, $4, $5)`,
+        [tenantId, row.rule_id, now, row.trigger_key, occurrenceId, outcome ?? 'APPROVAL_APPLIED']);
       return true;
     }),
     async recordNotification(occurrenceId, channel, status, code, now) {

@@ -445,3 +445,9 @@ describe('BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: the chat keeps native ETH and 
       .toMatchObject({ kind: 'CLARIFICATION', missing: ['asset'] });
   });
 });
+
+it.each(['Buy 10 USDC of Bitcoin every day at 9:00 on Base', 'Comprar 10 USDC de Bitcoin todos os dias às 9h na Base'])('grounds a native purchase with a stated address: %s', text => {
+  const recipient = 'bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq', raw = draft({ asset: 'BTC', network: 'BASE' });
+  expect(groundAutomationDraft(raw, text, 'UTC')).toMatchObject({ kind: 'CLARIFICATION', missing: ['recipient'] });
+  expect(groundAutomationDraft(raw, text + ' → ' + recipient, 'UTC')).toMatchObject({ kind: 'PROPOSAL', input: { action: { quote: 'USDC', recipient } } });
+});

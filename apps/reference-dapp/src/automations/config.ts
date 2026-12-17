@@ -88,7 +88,7 @@ export function readAutomationConfig(env: Env): AutomationConfigResult {
   if (testFunds === null) return invalid('FLOFI_AUTOMATION_HANDOFF_TEST_FUNDS');
   const listed = (env.FLOFI_AUTOMATION_HANDOFF_MAINNET_NETWORKS ?? '').split(',').map(s => s.trim()).filter(Boolean);
   // Only mainnet networks may be listed; a test network here is a configuration mistake, not a permission.
-  if (!listed.every(n => (NETWORK_IDS as readonly string[]).includes(n) && NETWORKS[n as NetworkId].class === 'MAINNET')) return invalid('FLOFI_AUTOMATION_HANDOFF_MAINNET_NETWORKS');
+  if (!listed.every(n => n === 'bitcoin' || (NETWORK_IDS as readonly string[]).includes(n) && NETWORKS[n as NetworkId].class === 'MAINNET')) return invalid('FLOFI_AUTOMATION_HANDOFF_MAINNET_NETWORKS');
   const dispatch = (env.FLOFI_AUTOMATION_DISPATCH_TOKEN_SHA256 ?? '').trim().toLowerCase();
   if (dispatch !== '' && !/^[0-9a-f]{64}$/.test(dispatch)) return invalid('FLOFI_AUTOMATION_DISPATCH_TOKEN_SHA256');
   const hosted = isHostedDeployment(env);
@@ -96,7 +96,8 @@ export function readAutomationConfig(env: Env): AutomationConfigResult {
   if (testClock === null || (testClock && hosted)) return invalid('FLOFI_AUTOMATION_TEST_CLOCK');
   const price = readPriceSourceConfig(env, hosted);
   if ('reason' in price) return invalid(price.reason);
-  return Object.freeze({ enabled: true, tenantId, origin, keys: automationKeys(secret), policy: { ok: true as const, testFunds, mainnetNetworks: Object.freeze([...new Set(listed as NetworkId[])]) },
+  return Object.freeze({ enabled: true, tenantId, origin, keys: automationKeys(secret), policy: { ok: true as const, testFunds, mainnetNetworks: Object.freeze([...new Set(listed.filter(n => n !== 'bitcoin') as NetworkId[])]),
+    ...listed.includes('bitcoin') && (env.FLOFI_HANDOFF_BITCOIN ?? 'enabled') === 'enabled' ? { destinationOnly: ['bitcoin' as const] } : {} },
     dispatchTokenDigest: dispatch === '' ? null : Buffer.from(dispatch, 'hex'), price, testClock, hosted });
 }
 

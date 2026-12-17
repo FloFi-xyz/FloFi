@@ -13,6 +13,7 @@
  * one workflow hash. Pure: no IO, no authority.
  */
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { universalBridgeDetails } from '../domain/universal-bridge-authoring.ts';
 import { composeWorkflowBound } from '../engine/strategy-engine.ts';
 import { EXECUTION_ROUTES, routeStrategy, type AssetRouteAction as RouteAction, type Side } from './assets.ts';
 import { nodeSemantics } from './binding.ts';
@@ -45,7 +46,21 @@ function decimal(units: string, decimals: number): string {
 
 /** The canonical route step whose engine composition reproduces this Canvas node exactly, or null. */
 export function routeOfNode(node: Node): RouteAction | null {
-  if (node.actionType !== 'asset.swap.exact-input') return null;
+  if (node.actionType !== 'asset.swap.exact-input') {
+    const bridge = universalBridgeDetails(node);
+    if (!bridge?.recipient || bridge.routing !== 'RELAY' || (bridge.source !== 'bitcoin' && bridge.destination !== 'bitcoin')) return null;
+    const buy = bridge.destination === 'bitcoin';
+    for (const route of EXECUTION_ROUTES.BTC) {
+      if (route.network !== (buy ? bridge.source : bridge.destination)) continue;
+      const action: RouteAction = { asset: 'BTC', side: buy ? 'BUY' : 'SELL', network: route.network, quote: route.quote,
+        amount: bridge.amount, recipient: bridge.recipient, slippageBps: Number(bridge.slippage) };
+      const spec = routeStrategy(action);
+      if (!spec.ok) continue;
+      const composed = composeWorkflowBound(spec.strategy, undefined);
+      if (composed.ok && composed.steps[0]!.workflow.nodes.length === 1 && nodeSemantics(composed.steps[0]!.workflow.nodes[0]!) === nodeSemantics(node)) return action;
+    }
+    return null;
+  }
   const quantity = quantityIn(node), slippageBps = slippageOf(node);
   if (!quantity || slippageBps === null) return null;
   const amount = decimal(quantity.amount, quantity.decimals), target = nodeSemantics(node);

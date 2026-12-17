@@ -14,8 +14,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
 import { botApi, textUpdate, telegramEnv, telegramRequest, TELEGRAM_USER } from '../channels/telegram/fixtures.test-harness.ts';
 import { handleTelegramWebhook } from '../channels/telegram/handler.ts';
-import { createPgHandoffStore, fixedWindow } from '../platform/index.ts';
-import { enabledRuntime, OWNER_A, OWNER_B, scriptedPrices, weeklyDca } from './automation.test-harness.ts';
+import { applyApproval, claimApproval, resumeApproval, createPgHandoffStore, fixedWindow } from '../platform/index.ts';
+import { automationHarness, enabledRuntime, OWNER_A, OWNER_B, scriptedPrices, weeklyDca } from './automation.test-harness.ts';
 import { readAutomationConfig, type AutomationConfig } from './config.ts';
 import { dispatchAutomations } from './dispatch.ts';
 import { automationLogger } from './log.ts';
@@ -252,5 +252,59 @@ describe('BUILD-FLOFI-PRODUCT-FIX-004 (P01): reconnecting a chat that sent STOP,
     expect((await d.service.overview(OWNER_A)).telegram).toMatchObject({ account: null, heldByAccount: true });
     expect((await d.service.overview(OWNER_B)).telegram).toMatchObject({ heldByAccount: false });
     expect((await d.service.overview(OWNER_A, ACCOUNT)).telegram).not.toHaveProperty('heldByAccount');
+  });
+});
+
+describe('Account-bound mainnet watch and Relay proposals', () => {
+  const solana = { namespace: 'solana' as const, address: '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM' };
+  const bitcoin = 'bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq';
+  const harness = () => automationHarness(t.db, { bitcoin: true, mainnetNetworks: ['solana', 'base'] });
+  const sweep = (h: ReturnType<typeof harness>) => dispatchAutomations(h.rt(), createPostgresWorkQueue({ db: t.db, ownerId: 'w', tenantId: 'default' }), silent, 'w');
+  beforeEach(async () => {
+    await holdWallet(OWNER_A.address);
+    await t.db.query(`INSERT INTO flofi_account_wallets (tenant_id, ecosystem, address, account_id, origin, provider, provider_name, export, label)
+      VALUES ('default', 'SOLANA', $1, $2, 'EXTERNAL', 'phantom', 'Phantom', 'NONE', 'Phantom')`, [solana.address, ACCOUNT]);
+  });
+  it.each(['BUY', 'SELL'] as const)('prepares SOL %s for the watch owner only with the verified Solana wallet of this account', async side => {
+    const h = harness();
+    await h.service().create(OWNER_A, { version: 1, kind: 'DAILY_WATCH', name: 'Market', schedule: { frequency: 'DAILY', weekday: null, time: '09:00',
+      timezone: 'Europe/Lisbon' }, watch: { assets: ['ETH', 'SOL'] }, expiresAt: null });
+    h.set('2026-10-09T08:00:30Z'); h.prices.set('ETH', '3010', h.now()); h.prices.set('SOL', '150', h.now());
+    await sweep(h);
+    const overview = await h.service().overview(OWNER_A, ACCOUNT), id = overview.pending[0]!.occurrenceId;
+    expect(overview.capabilities.routes.find(r => r.network === 'solana' && r.asset === 'SOL')).toMatchObject({ executable: false, reason: 'AUTOMATION_WALLET_NAMESPACE_MISMATCH' });
+    expect((await h.service().overview(solana, ACCOUNT)).capabilities.routes.find(r => r.network === 'solana' && r.asset === 'SOL')).toMatchObject({ executable: true });
+    const request = { asset: 'SOL' as const, side, wallet: solana.address, network: 'solana', amount: '1', slippageBps: 50 };
+    await expect(h.service().prepareWatchAction(OWNER_A, id, request)).rejects.toThrow('AUTOMATION_WALLET_NAMESPACE_MISMATCH');
+    await expect(h.service().prepareWatchAction(OWNER_A, id, { ...request, wallet: 'unlinked' }, ACCOUNT)).rejects.toThrow('AUTOMATION_WALLET_NAMESPACE_MISMATCH');
+    expect((await h.service().prepareWatchAction(OWNER_A, id, request, ACCOUNT)).command).toBeTruthy();
+    expect((await t.db.query('SELECT 1 FROM mcp_handoffs')).rowCount).toBe(0);
+  });
+  it.each(['BUY', 'SELL'] as const)('keeps a native Bitcoin %s applied but unsettled and prevents reopening', async side => {
+    const h = harness(), owner = side === 'BUY' ? OWNER_A : solana;
+    const action = { kind: 'ROUTE', asset: 'BTC', side, amount: side === 'BUY' ? '20' : '0.001', network: side === 'BUY' ? 'base' : 'solana',
+      quote: side === 'BUY' ? 'USDC' : 'USDT', recipient: side === 'BUY' ? bitcoin : solana.address, slippageBps: 50, ...side === 'SELL' ? { bitcoinSource: bitcoin } : {} };
+    if (side === 'SELL') {
+      await expect(h.service().create(owner, weeklyDca({ action }), undefined, ACCOUNT)).rejects.toThrow('BITCOIN_WALLET_PROOF_REQUIRED');
+      await t.db.query("INSERT INTO flofi_bitcoin_wallet_links VALUES ('default',$1,$2,now())", [ACCOUNT, bitcoin]);
+    }
+    const route = (await h.service().overview(owner, ACCOUNT)).capabilities.routes.find(r => r.asset === 'BTC' && r.side === side && r.network === action.network && r.quote === action.quote);
+    expect(route).toMatchObject({ executable: true });
+    const rule = await h.service().create(owner, weeklyDca({ action }), undefined, ACCOUNT);
+    h.set('2026-10-12T08:00:30Z'); await sweep(h); await sweep(h);
+    const pending = (await h.service().overview(owner, ACCOUNT)).pending;
+    expect(pending).toHaveLength(1);
+    const id = pending[0]!.occurrenceId;
+    if (side === 'SELL') await expect(h.service().open(owner, id)).rejects.toThrow('BITCOIN_WALLET_PROOF_REQUIRED');
+    const opened = await h.service().open(owner, id, ACCOUNT), secret = new URL(opened.approvalUrl).hash.slice(1);
+    const proposal = await claimApproval(h.surface(), secret, [owner], false, h.now());
+    expect(proposal.view.walletNamespace).toBe(owner.namespace);
+    expect(proposal.view.walletNamespaces).toEqual([owner.namespace]);
+    await applyApproval(h.surface(), secret, [owner], proposal.workflow, h.now());
+    await sweep(h);
+    expect((await h.service().overview(owner, ACCOUNT)).pending).toHaveLength(0);
+    expect((await h.service().history(owner, rule.ruleId)).occurrences[0]).toMatchObject({ state: 'APPROVAL_CREATED', approval: { status: 'APPLIED' } });
+    expect((await resumeApproval(h.surface(), proposal.view.approvalId, [owner])).workflowHash).toBe(proposal.workflowHash);
+    await expect(h.service().open(owner, id, ACCOUNT)).rejects.toThrow('AUTOMATION_APPROVAL_APPLIED');
   });
 });

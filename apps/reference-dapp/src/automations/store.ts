@@ -130,7 +130,7 @@ export interface AutomationStore {
   /** APPROVAL_CREATED occurrences (oldest update first) whose handoff state the scheduler should look at. */
   readonly awaitingApproval: (limit: number) => Promise<readonly OccurrenceRecord[]>;
   /** APPROVAL_CREATED → COMPLETED once its handoff was applied in the owner's workflow. */
-  readonly completeApproval: (occurrenceId: string, handoffId: string, now: Date) => Promise<boolean>;
+  readonly completeApproval: (occurrenceId: string, handoffId: string, now: Date, outcome?: 'EXECUTION_RECONCILED') => Promise<boolean>;
   readonly recordNotification: (occurrenceId: string, channel: string, status: NotificationRecord['status'], code: string | null, now: Date) => Promise<void>;
   /** Retention: history older than 90 days, ended occurrences older than 400 days, used or expired link codes. */
   readonly purge: (now: Date) => Promise<void>;

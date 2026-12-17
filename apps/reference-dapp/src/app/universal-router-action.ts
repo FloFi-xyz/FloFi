@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use server';
+import { bindAutomationRun } from '../server/automation-operation';
 import { cloudPreview } from '../server/flow-runtime';
 import { previewStorage } from '../../backend/preview';
 import { createRouterService } from '../server/router-service';
@@ -206,9 +207,11 @@ export async function universalInvalidate(ecosystem: UniversalEcosystem, id: str
 
   });
 }
-export async function universalBegin(ecosystem: UniversalEcosystem, id: string, owner: string, workflow: SemanticWorkflow, commitment: string) {
+export async function universalBegin(ecosystem: UniversalEcosystem, id: string, owner: string, workflow: SemanticWorkflow, commitment: string, automationId?: string | null) {
   return withFlightFlowAccess(async () => {
-  return run(ecosystem, 'begin', [id, owner, workflow, commitment], s => s.begin(id, owner, workflow, commitment));
+    const result = await run(ecosystem, 'begin', [id, owner, workflow, commitment], s => s.begin(id, owner, workflow, commitment));
+    if (result.ok && automationId) await bindAutomationRun(automationId, id, owner, 'crosschain-universal');
+    return result;
 
   });
 }
