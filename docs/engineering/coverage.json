@@ -3268,6 +3268,26 @@
     "app.server.jupiter-service": {
       "path": "apps/reference-dapp/src/server/jupiter-service.test.ts",
       "stage": "unit"
+    },
+    "app.automations.notify-address": {
+      "path": "apps/reference-dapp/src/automations/notify-address.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.step-ordinals-eight": {
+      "path": "apps/reference-dapp/src/domain/step-ordinals-eight.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.liquidity-position-display": {
+      "path": "apps/reference-dapp/src/domain/liquidity-position-display.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.execution-explanation": {
+      "path": "apps/reference-dapp/src/domain/execution-explanation.test.ts",
+      "stage": "unit"
+    },
+    "app.channels.ready-caption": {
+      "path": "apps/reference-dapp/src/channels/core/ready-caption.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -4977,7 +4997,8 @@
         "app.automations.multichain.pg",
         "app.automations.price-source",
         "app.automations.account-notifications.pg",
-        "app.automations.notify-retry"
+        "app.automations.notify-retry",
+        "app.automations.notify-address"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
@@ -5261,7 +5282,9 @@
         "app.accounts.conversation-store.pg",
         "app.accounts.conversation-seal",
         "app.accounts.conversation-store-page.pg",
-        "app.channels.core.working"
+        "app.channels.core.working",
+        "app.automations.notify-address",
+        "app.channels.ready-caption"
       ],
       "gaps": [
         "WhatsApp is fixture-only; Telegram provider delivery needs configured acceptance; no cross-provider live guarantee."
@@ -6569,7 +6592,8 @@
         "app.domain.run-confirmation",
         "app.domain.copilot-agent",
         "app.channels.core.conversation-agent",
-        "app.domain.copilot-visuals"
+        "app.domain.copilot-visuals",
+        "app.domain.step-ordinals-eight"
       ],
       "gaps": [
         "Goal plans compose certified sequence steps including funded liquidity after a conversion when the position and range are stated; Channel Core uses the public-quote discovery adapter.",
@@ -6643,7 +6667,9 @@
         "apps/reference-dapp/src/domain/uniswap-liquidity-authoring.ts",
         "apps/reference-dapp/src/domain/uniswap-liquidity-continuation.ts",
         "apps/reference-dapp/src/domain/liquidity-positions.ts",
-        "apps/reference-dapp/src/domain/liquidity-position-summary.ts"
+        "apps/reference-dapp/src/domain/liquidity-position-summary.ts",
+        "apps/reference-dapp/src/domain/liquidity-position-display.ts",
+        "apps/reference-dapp/src/domain/protocol-links.ts"
       ],
       "suites": [
         "reference-compiler.liquidity",
@@ -6670,7 +6696,8 @@
         "app.domain.liquidity-position-summary",
         "app.domain.liquidity-position-execute",
         "app.components.review-summary-panel-position",
-        "app.e2e.chat-liquidity-positions"
+        "app.e2e.chat-liquidity-positions",
+        "app.domain.liquidity-position-display"
       ],
       "gaps": [
         "Liquidity conversion sequences now have canonical token-specific bindings and owner-wallet runtime support; current-state per-step previews do not establish a full post-prefix mainnet simulation.",
@@ -6932,7 +6959,8 @@
         "apps/reference-dapp/src/domain/batch-run-record.ts",
         "apps/reference-dapp/src/domain/dependency-consistency.ts",
         "apps/reference-dapp/src/i18n/pt-dependency-modes.ts",
-        "apps/reference-dapp/src/domain/step-content.ts"
+        "apps/reference-dapp/src/domain/step-content.ts",
+        "apps/reference-dapp/src/domain/execution-explanation.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
@@ -6973,7 +7001,8 @@
         "app.domain.solana-lending-sequence",
         "app.domain.solana-lending-presentation",
         "app.server.agentic-performance",
-        "app.lib.dashboard.terminal-outcomes"
+        "app.lib.dashboard.terminal-outcomes",
+        "app.domain.execution-explanation"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -7302,7 +7331,8 @@
         "apps/reference-dapp/src/i18n/pt-buy-bitcoin.ts",
         "apps/reference-dapp/src/i18n/pt-appv2.ts",
         "apps/reference-dapp/src/i18n/pt-jupiter-perps.ts",
-        "apps/reference-dapp/src/i18n/pt-bitcoin-send.ts"
+        "apps/reference-dapp/src/i18n/pt-bitcoin-send.ts",
+        "apps/reference-dapp/src/i18n/pt-product-fix-002.ts"
       ],
       "suites": [
         "app.e2e.canvas-keyboard",
