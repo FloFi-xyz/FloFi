@@ -6,11 +6,12 @@
  * mount. Here they run in parallel on the server, each through its own existing action (and so its own access check), and the page waits for one
  * round trip. Deployment facts only — a flow's mode, whether its execution is enabled — never a person's data, wallet, run or balance.
  * A probe that fails is reported as failed (its store keeps its existing fallback), never as off or as a default. The chat's model status stays its
- * own action: approval-side code imports this snapshot and must stay model-free (channels boundary).
+ * own action: approval-side code imports this snapshot and must stay model-free (channels boundary). The Editor's whole-workflow availability stays
+ * its own action too: its answer depends on the visitor's FloFi account session (it is read again when the wallet changes), so it is not a
+ * deployment fact and Simulate/Review never wait for an unrelated probe.
  */
 import { acrossInfo } from './across-action';
 import { automationsAvailability } from './automation-action';
-import { editorWorkflowExecutionAvailability } from './editor-workflow-execution-action';
 import { jupiterInfo } from './jupiter-action';
 import { jupiterPerpsCall } from './jupiter-perps-action';
 import { crossChainRouterModes } from './router-action';
@@ -27,7 +28,7 @@ import { ROUTER_NETWORKS } from '../server/router-runtime';
 import { universalInfo, universalRouterAvailability } from './universal-router-action';
 
 const probes = () => ({
-  acrossInfo, automationsAvailability, editorWorkflowExecutionAvailability, jupiterInfo, publicSwapAvailability, solanaCompositionInfo,
+  acrossInfo, automationsAvailability, jupiterInfo, publicSwapAvailability, solanaCompositionInfo,
   solanaDevnetInfo, solanaLiquidityInfo, solanaMainnetLiquidityInfo, solanaTransferMainnet: () => solanaTransferInfo('mainnet'),
   solanaTransferDevnet: () => solanaTransferInfo('devnet'), uniswapTestnetMode: uniswapLiquidityMode, uniswapTestnetInfo: uniswapLiquidityInfo,
   universalAvailability: universalRouterAvailability, universalInfo,

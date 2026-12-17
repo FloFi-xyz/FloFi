@@ -8,7 +8,6 @@ import { describe, expect, it, vi } from 'vitest';
 const ok = (value: unknown) => async () => value;
 vi.mock('./across-action', () => ({ acrossInfo: () => new Promise(() => undefined) }));
 vi.mock('./automation-action', () => ({ automationsAvailability: ok({ enabled: true, code: null }) }));
-vi.mock('./editor-workflow-execution-action', () => ({ editorWorkflowExecutionAvailability: ok({ enabled: true, code: null, singleStep: true }) }));
 vi.mock('./jupiter-action', () => ({ jupiterInfo: ok({ ok: true, value: { executionEnabled: false } }) }));
 vi.mock('./jupiter-perps-action', () => ({ jupiterPerpsCall: async () => { throw new Error('BETA_SIGN_IN_REQUIRED'); } }));
 vi.mock('./public-testnet-action', () => ({ publicSwapAvailability: ok({ testnet: false, catalogs: {} }) }));
@@ -32,7 +31,8 @@ describe('P02 deploymentCapabilities', () => {
     vi.useRealTimers();
     expect(all.acrossInfo).toEqual({ ok: false });
     expect(all.jupiterPerpsInfo).toEqual({ ok: false });
-    expect(all.editorWorkflowExecutionAvailability).toEqual({ ok: true, value: { enabled: true, code: null, singleStep: true } });
+    // The Editor's whole-workflow availability depends on the visitor's account session: it is never part of the deployment's shared answer.
+    expect('editorWorkflowExecutionAvailability' in all).toBe(false);
     expect(all.routerModes).toEqual({ ok: true, value: { mainnet: 'off' } });
   });
 });
