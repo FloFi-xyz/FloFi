@@ -25,6 +25,10 @@ import { platformStateHost } from './platform-state-host';
 import { actionLanguage } from './request-language';
 import { marketDiscoveryCost, marketResearchCost, publicRequestAllowed, WEB_COPILOT_LIMIT, WEB_MARKET_LIMIT, webMarketDeploymentLimit } from './public-request-limit';
 import { copilotMarketTools } from './copilot-market-tools';
+import { combineExtraTools, copilotPriceTool } from './copilot-price-tool';
+import { readMarketOverview } from './market-overview';
+import { deploymentPriceSource } from '../automations/config';
+import type { PriceSource } from '../automations/price-source';
 import { deploymentMarketPort } from '../mcp/market';
 
 export const allowLiveRequest = () => publicRequestAllowed(headers, WEB_COPILOT_LIMIT, process.env, { host: () => platformStateHost(process.env) });
@@ -35,6 +39,14 @@ export const allowLiveRequest = () => publicRequestAllowed(headers, WEB_COPILOT_
  */
 export function webMarketTools() {
   const deps = { host: () => platformStateHost(process.env) };
+  // BUILD-FLOFI-RELIABILITY-FIX-001 (P07): the native-coin price and conversion tool, over the price-trigger automations' verified source and
+  // CoinGecko's simple price (the home market cards' cached read). Read only.
+  return combineExtraTools(copilotMarketToolsOf(deps), copilotPriceTool({ priceSource: webPriceSource, overview: readMarketOverview }));
+}
+/** One verified price source per process (its Chainlink feed checks are cached by the instance); null when off or not configured. */
+let priceSource: PriceSource | null | undefined;
+const webPriceSource = () => priceSource === undefined ? priceSource = deploymentPriceSource(process.env) : priceSource;
+function copilotMarketToolsOf(deps: { host: () => ReturnType<typeof platformStateHost> }) {
   return copilotMarketTools({ port: deploymentMarketPort(),
     cost: { discover: (mode, pages) => marketDiscoveryCost(process.env, mode, pages), research: () => marketResearchCost(process.env) },
     admit: async cost => await publicRequestAllowed(headers, WEB_MARKET_LIMIT, process.env, deps, cost)

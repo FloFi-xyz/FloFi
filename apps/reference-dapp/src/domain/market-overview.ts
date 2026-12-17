@@ -20,7 +20,8 @@ export type FearGreedSentiment = (typeof FEAR_GREED_SENTIMENTS)[number];
 /** At most this many points of market-cap history are kept (CoinGecko's one-day chart has about 25 hourly points). */
 const HISTORY_POINTS = 400;
 
-export type MarketPrice = { readonly symbol: MarketAssetSymbol; readonly usd: number; readonly change24h: number | null };
+/** `updatedAt`: CoinGecko's own `last_updated_at` for the price (ISO time), when it sent one (BUILD-FLOFI-RELIABILITY-FIX-001, P07: the chat states the price's freshness). */
+export type MarketPrice = { readonly symbol: MarketAssetSymbol; readonly usd: number; readonly change24h: number | null; readonly updatedAt?: string };
 export type MarketCap = { readonly usd: number; readonly change24h: number | null; readonly volume24hUsd: number | null; readonly btcDominance: number | null };
 /** Each part is null when its source failed or answered something malformed: its card then says so, never an estimate. */
 export type MarketOverview = {
@@ -66,12 +67,13 @@ export function marketCapHistoryFrom(body: unknown): readonly number[] | null {
   return sorted.some((point, index) => index > 0 && point[0] === sorted[index - 1]![0]) ? null : history(sorted.map(point => point[1]));
 }
 
-/** CoinGecko `GET /simple/price?ids=bitcoin,ethereum,solana&vs_currencies=usd&include_24hr_change=true`; an asset without a price is left out. */
+/** CoinGecko `GET /simple/price?ids=bitcoin,ethereum,solana&vs_currencies=usd&include_24hr_change=true&include_last_updated_at=true`; an asset without a price is left out. */
 export function pricesFromSimplePrice(body: unknown): MarketOverview['prices'] {
   const root = record(body);
   const prices = MARKET_ASSETS.flatMap(asset => {
-    const entry = record(root?.[asset.id]), usd = entry?.usd;
-    return positive(usd) ? [{ symbol: asset.symbol, usd, change24h: finite(entry?.usd_24h_change) }] : [];
+    const entry = record(root?.[asset.id]), usd = entry?.usd, updated = entry?.last_updated_at;
+    const updatedAt = typeof updated === 'number' && Number.isSafeInteger(updated) && updated > 0 ? new Date(updated * 1000).toISOString() : null;
+    return positive(usd) ? [{ symbol: asset.symbol, usd, change24h: finite(entry?.usd_24h_change), ...updatedAt ? { updatedAt } : {} }] : [];
   });
   return prices.length ? prices : null;
 }

@@ -92,7 +92,7 @@ describe('market overview reader', () => {
     expect(await reader(fetcher)()).toEqual({ marketCap: marketFromGlobal(GLOBAL), marketCapHistory: marketCapHistoryFrom(CHART),
       prices: pricesFromSimplePrice(PRICES), fearGreed: { value: 15, sentiment: 'extreme_fear' } });
     expect(calls.map(call => call.url)).toEqual(['https://pro-api.coingecko.com/api/v3/global', 'https://pro-api.coingecko.com/api/v3/global/market_cap_chart?days=1',
-      'https://pro-api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana&vs_currencies=usd&include_24hr_change=true']);
+      'https://pro-api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana&vs_currencies=usd&include_24hr_change=true&include_last_updated_at=true']);
     for (const call of calls) {
       expect(call.url).not.toContain(KEY);
       expect(call.init.headers).toEqual({ accept: 'application/json', 'x-cg-pro-api-key': KEY });
