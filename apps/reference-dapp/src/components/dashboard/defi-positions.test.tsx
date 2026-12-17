@@ -75,7 +75,9 @@ describe('Dashboard liquidity position actions', () => {
 
   it('shows range and state, current price, liquidity status, principal, recorded owed tokens and fees, collectable now and last verified (EN and PT)', () => {
     const html = renderToStaticMarkup(<PositionResults scans={scans(uniswap())} prepare={prepare}/>);
-    for (const text of ['Range', '81000–121000 USDC per cbBTC', 'In range', 'Current price', '100000 USDC per cbBTC', 'Liquidity', 'Open (has liquidity)', 'Principal', '12 USDC',
+    // P03 (BUILD-FLOFI-PRODUCT-FIX-002): prices are shown short in the reader's separators (exact bounds in the title); a protocol link is added.
+    for (const text of ['Range', '81,000 – 121,000 USDC per cbBTC', 'In range', 'Current price', '100,000 USDC per cbBTC', 'View on Uniswap',
+      'href="https://app.uniswap.org/positions/v3/base/42"', 'rel="noopener noreferrer"', 'Liquidity', 'Open (has liquidity)', 'Principal', '12 USDC',
       'Owed tokens and fees (recorded)', 'Collectable now', 'Last verified']) expect(html, text).toContain(text);
     expect(html).not.toMatch(/\byield\b/i);
     const empty = renderToStaticMarkup(<PositionResults scans={scans(uniswap({ status: 'EMPTY', rangeState: 'BELOW_RANGE', collectable: null, currentPrice: null, operations: ['EXIT'] }))} prepare={prepare}/>);
@@ -85,7 +87,7 @@ describe('Dashboard liquidity position actions', () => {
       expect(pt, text).toContain(text);
     expect(pt).not.toMatch(/rendimento/i);
     // The status is the adjective ("Aberta"), never the buttons' verb "Abrir"; the price unit reads "por", never an English "per".
-    for (const text of ['Aberta (com liquidez)', '81000–121000 USDC por cbBTC', '100000 USDC por cbBTC']) expect(pt, text).toContain(text);
+    for (const text of ['Aberta (com liquidez)', '81.000 – 121.000 USDC por cbBTC', '100.000 USDC por cbBTC', 'Ver em Uniswap']) expect(pt, text).toContain(text);
     expect(pt).not.toMatch(/Abrir|\bper\b/);
     expect(prepare).not.toHaveBeenCalled();
   });
@@ -132,7 +134,10 @@ describe('Dashboard liquidity position actions', () => {
     const executing = renderToStaticMarkup(<PreparationRefusal code="POSITION_WORKFLOW_EXECUTING" startNew={startNew}/>);
     expect(executing).toContain('Your current workflow is still being executed or checked. Follow it in Operate;');
     expect(executing).not.toMatch(/<button/);
-    expect(renderToStaticMarkup(<PreparationRefusal code="LIQUIDITY_POSITION_CHOICE_INVALID" startNew={startNew}/>)).toContain('This position could not be prepared.');
+    expect(renderToStaticMarkup(<PreparationRefusal code="SOMETHING_UNEXPECTED" startNew={startNew}/>)).toContain('This position could not be prepared.');
+    // P04 (BUILD-FLOFI-PRODUCT-FIX-002): a known refusal says what happened and what to do, never only the generic failure.
+    expect(renderToStaticMarkup(<PreparationRefusal code="LIQUIDITY_POSITION_CHOICE_INVALID" startNew={startNew}/>)).toContain('Refresh the positions and try again; nothing was sent.');
+    expect(renderToStaticMarkup(<PreparationRefusal code="LIQUIDITY_POSITION_UNAVAILABLE" startNew={startNew}/>)).toContain('Position actions are not available on this page right now.');
     const pt = renderToStaticMarkup(<LocaleProvider initialLanguage="PT"><PreparationRefusal code="POSITION_WORKFLOW_EXECUTING" startNew={startNew}/>
       <PreparationRefusal code="POSITION_WORKFLOW_HAS_OTHER_STEPS" startNew={startNew}/></LocaleProvider>);
     expect(pt).toContain('Acompanhe-o em Operar');

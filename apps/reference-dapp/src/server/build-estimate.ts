@@ -20,7 +20,7 @@ import { baseSepoliaSwapRpc, ethereumSepoliaSwapRpc } from './public-testnet-rpc
 import { createSolanaRpc, solanaRpcOverride } from './solana-rpc.ts';
 import { createJupiterHttp } from './jupiter-http.ts';
 import { deploymentPriceSource } from '../automations/config.ts';
-import { observationFresh, type PriceSource } from '../automations/price-source.ts';
+import { feedMaxAgeMs, observationFresh, type PriceSource } from '../automations/price-source.ts';
 import { usdAmount, type DisplayPrices, type UsdEstimate } from '../domain/usd-estimate.ts';
 import { DISPLAY_PRICE_ASSETS, displayPriceAsset, type DisplayPriceAsset } from '../domain/price-assets.ts';
 
@@ -48,7 +48,7 @@ export async function readDisplayPrices(prices = priceSource(process.env), now =
   const values: DisplayPrices = {};
   const observations = DISPLAY_PRICE_ASSETS.filter(asset => prices.assets.includes(asset)).map(async asset => {
     const result = await prices.observe(asset, now).catch(() => null);
-    if (!result?.ok || result.observation.asset !== asset || !observationFresh(result.observation, now, prices.maxAgeMs)) return;
+    if (!result?.ok || result.observation.asset !== asset || !observationFresh(result.observation, now, feedMaxAgeMs(result.observation.asset, prices.maxAgeMs))) return;
     const { priceUsd, observedAt, evidence } = result.observation;
     const validUntil = Math.min(Date.parse(observedAt) + prices.maxAgeMs, now.getTime() + 30_000);
     if (validUntil > now.getTime()) values[asset] = { priceUsd, observedAt, evidence, validUntil };
@@ -95,7 +95,7 @@ async function usdOf(prices: PriceSource | null, now: Date, sides: readonly [Quo
   const observed = await Promise.race([Promise.all(assets.map(async asset => [asset, await observe(asset)] as const)),
     new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), wait); })]).finally(() => clearTimeout(timer));
   const fresh = new Map((observed ?? []).flatMap(([asset, result]) => result?.ok && result.observation.asset === asset &&
-    observationFresh(result.observation, now, prices.maxAgeMs) ? [[asset, result.observation] as const] : []));
+    observationFresh(result.observation, now, feedMaxAgeMs(result.observation.asset, prices.maxAgeMs)) ? [[asset, result.observation] as const] : []));
   const value = (side: QuoteSide) => { const o = side.asset ? fresh.get(side.asset) : undefined; return o ? usdAmount(side.units, side.decimals, o.priceUsd) : null; };
   const input = value(sides[0]), output = value(sides[1]), first = [...fresh.values()].sort((a, b) => a.observedAt.localeCompare(b.observedAt))[0];
   return first && (input || output) ? { input, output, source: first.source, evidence: first.evidence, observedAt: first.observedAt } : null;

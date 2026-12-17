@@ -96,7 +96,7 @@ export const addressContext = (tenantId: string, conversationId: string) => seal
 export function conversationAddress(ctx: Pick<DeliveryContext, 'tenantId' | 'keys'>, conversationId: string, addressSealed: Buffer | null | undefined):
   { readonly address: ChannelAddress; readonly code: null } | { readonly address: null; readonly code: 'NO_ADDRESS' | 'ADDRESS_UNREADABLE' } {
   if (!addressSealed) return { address: null, code: 'NO_ADDRESS' };
-  let address: ChannelAddress | null = null;
+  let address: ChannelAddress | null;
   try { address = JSON.parse(open(ctx.keys.seal, addressSealed, addressContext(ctx.tenantId, conversationId)) ?? 'null') as ChannelAddress | null; } catch { address = null; }
   return address ? { address, code: null } : { address: null, code: 'ADDRESS_UNREADABLE' };
 }

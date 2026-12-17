@@ -14,7 +14,7 @@
  * to hold at least), coin → USD is rounded DOWN to the cent. When every source is unavailable the tool says which and why; it never fills in a price.
  */
 import { divCeil, formatScaled, parseScaled, PRICE_SCALE } from '../automations/decimal.ts';
-import { observationFresh, type PriceSource } from '../automations/price-source.ts';
+import { feedMaxAgeMs, observationFresh, type PriceSource } from '../automations/price-source.ts';
 import type { MarketOverview } from '../domain/market-overview.ts';
 import type { CopilotExtraTools, CopilotToolResult } from '../platform/copilot-tools.ts';
 
@@ -58,7 +58,7 @@ export async function readCopilotPrice(deps: CopilotPriceDeps, asset: CopilotPri
   else {
     try {
       const result = await source.observe(asset, now);
-      if (result.ok && observationFresh(result.observation, now, source.maxAgeMs) && parseScaled(result.observation.priceUsd, PRICE_SCALE)! > 0n) return { ok: true, reading: {
+      if (result.ok && observationFresh(result.observation, now, feedMaxAgeMs(result.observation.asset, source.maxAgeMs)) && parseScaled(result.observation.priceUsd, PRICE_SCALE)! > 0n) return { ok: true, reading: {
         asset, priceUsd: result.observation.priceUsd, observedAt: result.observation.observedAt, source: result.observation.source, evidence: result.observation.evidence } };
       failures.push({ source: 'CHAINLINK', code: result.ok ? 'PRICE_STALE' : result.code });
     } catch (cause) { failures.push({ source: 'CHAINLINK', code: cause instanceof Error && /^[A-Z][A-Z0-9_]{2,60}$/.test(cause.message) ? cause.message : 'PRICE_SOURCE_ERROR' }); }
