@@ -512,7 +512,9 @@ export function createChannelService(ctx: ChannelContext) {
       intendedWallet: strategy.intendedWallet ? shorten(strategy.intendedWallet.address) : null, aiInterpreted,
       expiresMinutes: Math.round((approval.expiresAt.getTime() - now.getTime()) / 60_000) } as const;
     // P07 (BUILD-FLOFI-PRODUCT-FIX-002): beside the picture, a short caption: no step list, networks or long preview; the material notes stay.
-    const reply: ChannelReply = { text: readyText(state.language, facts), caption: readyCaption(state.language, { ...facts, earlierMayHaveRun: inSigningFlow(ended) }),
+    const reply: ChannelReply = { text: readyText(state.language, facts), caption: readyCaption(state.language, { ...facts,
+      // Any earlier proposal of this conversation may have run (an applied one clears the current approval): then only this proposal is said unmoved.
+      earlierMayHaveRun: inSigningFlow(ended) || Boolean(state.lastApprovalId) }),
     choices: adapter.linkWithChoices ? approvalActions(state.language, specs.length > 1) : [], link: { label: m.linkLabel, url: approval.approvalUrl },
     visual: { model: strategy.visual, language: state.language } };
     return { outcome: 'APPROVAL_CREATED', replies: [reply], handoffId: approval.approvalId, approvalReply: { reply, handoffId: approval.approvalId },

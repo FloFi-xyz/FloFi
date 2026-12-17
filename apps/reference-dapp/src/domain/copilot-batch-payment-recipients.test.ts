@@ -371,6 +371,9 @@ describe('P08: a reopened conversation resumes its pending Batch Payment', () =>
     expect(reply).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_BATCH_PAYMENT', input: { network: 'Arbitrum One' } } });
     expect(restoredConversationLanguage(['responda em português', 'send 1 usdc', 'ok'])).toEqual({ language: 'PT', chosen: true });
     expect(restoredConversationLanguage(['arbitrum', '0,2'])).toBeNull();
+    // An exact command (English grammar by design) is no evidence of the person's language, as in the live chat.
+    const exact = (text: string) => text.startsWith('swap ');
+    expect(restoredConversationLanguage(['quero trocar usdc', 'swap 10 USDC to WETH on Base'], exact)).toEqual({ language: 'PT', chosen: false });
   });
   it('without the kept request (the previous behavior) the same answer prepares nothing', () => {
     const s = session('EN', book);
@@ -382,6 +385,10 @@ describe('P08: a reopened conversation resumes its pending Batch Payment', () =>
     const s = session('EN', book);
     turn(s, request, 'Em qual rede você quer enviar?');
     expect(reopen(s, [book[0]!]).rebound).toBeNull();
+    // A renamed recipient is not the name the words used (the old name would go unmasked): not resumed either.
+    const renamed = session('EN', book);
+    turn(renamed, request, 'Em qual rede você quer enviar?');
+    expect(reopen(renamed, [book[0]!, { ...book[1]!, label: 'Mom' }]).rebound).toBeNull();
     const other = session('EN', book);
     turn(other, request, 'Em qual rede você quer enviar?');
     const kept = restorableCopilot(other.state, book)!, read = restoredCopilot(JSON.parse(JSON.stringify(kept)))!;

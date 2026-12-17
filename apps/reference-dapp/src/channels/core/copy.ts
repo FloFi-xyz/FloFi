@@ -443,6 +443,7 @@ const APPROVAL_PT: Readonly<Record<string, (expires: string) => string>> = {
 
 export const channelCopy = (language: ChannelLanguage): Copy => language === 'PT' ? PT : EN;
 
+const BITCOIN_ADDRESS = /(?<![A-Za-z0-9])(?:bc1[02-9ac-hj-np-z]{11,71}|[13][1-9A-HJ-NP-Za-km-z]{25,34})(?![A-Za-z0-9])/;
 /**
  * BUILD-FLOFI-PRODUCT-FIX-002 (P07): the caption under the workflow picture. The picture already shows every step, amount, network and the funds class,
  * so the caption keeps only readiness, the next action, whether funds moved (said only of this proposal when an earlier one may have run), the link's
@@ -457,12 +458,14 @@ export function readyCaption(language: ChannelLanguage, facts: ReadyFacts & { re
       : (pt ? 'Nenhum fundo foi movimentado; nada está autorizado.' : 'No funds have moved; nothing is authorized.'),
     pt ? `Link válido por ${facts.expiresMinutes} minutos, uma única vez.` : `Link valid for ${facts.expiresMinutes} minutes, once.`,
     ...facts.fundsClass === 'REAL_FUNDS' ? [pt ? 'Usa fundos reais (mainnet).' : 'Uses real funds (mainnet).'] : [],
+    // An irreversible Bitcoin destination is never left to the picture (which shortens it): its whole step line stays, address included.
+    ...facts.lines.filter(line => BITCOIN_ADDRESS.test(line)),
     ...facts.notes.slice(0, 3),
     // A failed preview and a market quote (the estimate the picture does not show) are said as before; a passed preview in one line.
     ...facts.preview.kind === 'FAILED' || facts.preview.kind === 'MARKET_QUOTE' ? [m.preview(facts.preview)] : facts.preview.kind === 'PASSED'
       ? [pt ? 'Prévia da simulação aprovada; a FloFi simula de novo antes da sua assinatura.' : 'Simulation preview passed; FloFi simulates again before you sign.']
-      : facts.preview.kind === 'WORKFLOW' ? [pt ? `Prévia: ${facts.preview.simulated}/${facts.preview.total} etapas simuladas; a FloFi simula cada etapa de novo antes da sua assinatura.`
-        : `Preview: ${facts.preview.simulated}/${facts.preview.total} steps simulated; FloFi simulates every step again before you sign.`] : [],
+      // A workflow preview keeps its estimates, waiting steps and the reasons a step could not be simulated (with what to do).
+      : facts.preview.kind === 'WORKFLOW' ? [m.preview(facts.preview)] : [],
     // Native signing shares this operation's status with the conversation: its consent note is kept whole.
     ...facts.native ? [m.nativeNote] : [],
     ...facts.aiInterpreted ? [pt ? 'Interpretado por IA; não é recomendação financeira.' : 'Interpreted by AI; not financial advice.'] : []];

@@ -43,10 +43,15 @@ export async function notifyOccurrence(deps: NotifyDeps, occurrenceId: string): 
   if (!rule) return none;
   const targets = (await targetsOf(deps.db, deps.tenantId, o.owner, now)).filter(t => t.channel === 'TELEGRAM');
   let attempted = 0, queued = 0, retrying = 0, blocked = 0;
+  // P01 review: the record is one row per (occurrence, channel), so with several linked chats it states the most severe outcome (an undeliverable chat
+  // is never hidden behind another chat's QUEUED), written once.
+  const rank = { SKIPPED: 0, QUEUED: 1, FAILED: 2 } as const;
+  let recorded: { readonly status: keyof typeof rank; readonly code: string | null } | null = null;
+  const keep = (status: keyof typeof rank, code: string | null) => { if (!recorded || rank[status] > rank[recorded.status]) recorded = { status, code }; };
   for (const target of targets) {
     attempted++;
     if (!deps.notifier) {
-      await deps.store.recordNotification(o.occurrenceId, target.channel, 'SKIPPED', 'CHANNEL_NOT_ENABLED', now);
+      keep('SKIPPED', 'CHANNEL_NOT_ENABLED');
       deps.log.info('automation.notification_attempted', { occurrence: o.occurrenceId, channel: 'telegram', status: 'SKIPPED', code: 'CHANNEL_NOT_ENABLED' });
       continue;
     }
@@ -57,9 +62,11 @@ export async function notifyOccurrence(deps: NotifyDeps, occurrenceId: string): 
     if (result.queued) queued++;
     if (unreadable) blocked++;
     retrying += result.report?.retrying ?? 0;
-    await deps.store.recordNotification(o.occurrenceId, target.channel, status, result.code === 'SUBSCRIBER_DUPLICATE' ? null : unreadable ? 'CHANNEL_ADDRESS_UNREADABLE' : result.code, now);
+    keep(status, result.code === 'SUBSCRIBER_DUPLICATE' ? null : unreadable ? 'CHANNEL_ADDRESS_UNREADABLE' : result.code);
     deps.log.info('automation.notification_attempted', { occurrence: o.occurrenceId, channel: 'telegram', status, ...result.code ? { code: result.code } : {},
       ...result.report ? { delivery: result.report.sent ? 'sent' : result.report.retrying ? 'retrying' : result.report.failed ? 'failed' : 'pending' } : {} });
   }
+  const outcome = recorded as { readonly status: keyof typeof rank; readonly code: string | null } | null;
+  if (outcome) await deps.store.recordNotification(o.occurrenceId, 'TELEGRAM', outcome.status, outcome.code, now);
   return { attempted, queued, retrying, blocked };
 }

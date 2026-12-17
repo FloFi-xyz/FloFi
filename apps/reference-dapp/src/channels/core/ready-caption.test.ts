@@ -27,6 +27,13 @@ describe('P07: concise workflow caption', () => {
     expect(caption).toContain('may have run');
     expect(caption).toContain("shares this operation's status and receipt with this conversation");
   });
+  it('keeps an irreversible Bitcoin destination whole, and a workflow preview with its reasons', () => {
+    const line = 'Buy Bitcoin 100 USDC on Base → BTC to bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh';
+    const caption = readyCaption('EN', { ...facts, lines: [line], earlierMayHaveRun: false });
+    expect(caption).toContain('bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh');
+    const preview = { kind: 'WORKFLOW', simulated: 1, total: 2, pending: 0, quotes: [], codes: ['UNIVERSAL_DESTINATION_WALLET_REQUIRED'] } as unknown as ReadyFacts['preview'];
+    expect(readyCaption('EN', { ...facts, preview, earlierMayHaveRun: false })).toContain('Workflow preview: 1/2 steps simulated');
+  });
   it('the Telegram adapter sends the caption with the picture, and the complete text when the picture is refused', async () => {
     const calls: { method: string; params: Record<string, unknown> }[] = [];
     let refusePhoto = false;

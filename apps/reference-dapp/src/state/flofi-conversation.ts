@@ -442,7 +442,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     pendingCommit.current = null; lastCommit.current = null; reviewLock.current = null; watch.current = null; restored.current = null;
     resume.current = null; handover.current = null; lastReview.current = null; requote.current = null; declined.current = new Set(); finished.current = null;
     // P08 (BUILD-FLOFI-PRODUCT-FIX-002): a reopened conversation keeps the language its person was writing in (or chose), never the interface's by default.
-    spoken.current = history?.length ? restoredConversationLanguage(next.filter(message => message.role === 'you').map(message => message.text)) : null;
+    const exact = (text: string) => { const now = latest.current; try { parseLocalCommand(text, now.state.workflow, now.context, wallet.account); return true; } catch { return false; } };
+    spoken.current = history?.length ? restoredConversationLanguage(next.filter(message => message.role === 'you').map(message => message.text), exact) : null;
     // Only an authoring question comes back (a missing amount, token, network or destination): never a confirmation, a Review, a run or a continuation.
     if (reopens && saved) {
       if (saved.perps) restoredPerpsQuestion.current = { ...saved, message: { ...saved.message, id: last!.id } };

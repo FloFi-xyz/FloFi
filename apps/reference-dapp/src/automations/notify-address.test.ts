@@ -105,6 +105,18 @@ describe('P01: the automation.notify item records the real state and retries an 
     expect(recorded.map(r => [r[2], r[3]])).toEqual([['FAILED', 'CHANNEL_ADDRESS_UNREADABLE']]);
   });
 
+  it('with several linked chats, the one record states the most severe outcome (an undeliverable chat is never hidden)', async () => {
+    const recorded: unknown[][] = [];
+    const twoChats = { query: async (sql: string) => sql.includes('schema_migrations') ? { rowCount: 0, rows: [] }
+      : { rowCount: 2, rows: [{ channel: 'TELEGRAM', conversation_id: CONVERSATION, expires_at: new Date(NOW.getTime() + 86_400_000) },
+        { channel: 'TELEGRAM', conversation_id: 'chc_' + 'd'.repeat(26), expires_at: new Date(NOW.getTime() + 86_400_000) }] } };
+    const mixed: ChannelNotifier = { channel: 'TELEGRAM', send: async conversationId => conversationId === CONVERSATION
+      ? { queued: false, code: 'SUBSCRIBER_ADDRESS_UNREADABLE', report: null } : { queued: true, code: null, report: { sent: 1, failed: 0, skipped: 0, retrying: 0, uncertain: 0 } } };
+    const rt = runtime(mixed, new Date(NOW.getTime() + 3_600_000), recorded);
+    await notify({ ...rt, host: { db: twoChats, tenantId: TENANT } as never });
+    expect(recorded.map(r => [r[2], r[3]])).toEqual([['FAILED', 'CHANNEL_ADDRESS_UNREADABLE']]);
+  });
+
   it('stops once the occurrence has expired: nothing is attempted and the item completes', async () => {
     const recorded: unknown[][] = [];
     expect(await notify(runtime(unreadable, new Date(NOW.getTime() - 1), recorded))).toEqual([{ outcome: 'DONE' }]);

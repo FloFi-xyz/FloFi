@@ -538,7 +538,8 @@ export function rebindCopilot(state: CopilotConversation, bound: CopilotBinding,
   const current = copilotBinding(now);
   if (!current || JSON.stringify(current) !== JSON.stringify(bound)) return null;
   const masks = named.ids.map(id => named.recipients.find(recipient => recipient.id === id));
-  if (masks.some(recipient => !recipient)) return null;
+  // A renamed recipient is not the name the request's words used: its old name would no longer be masked, so the request does not come back.
+  if (masks.some(recipient => !recipient || !namesSavedRecipient(state, [recipient]))) return null;
   const restoredMasks = masks.length ? { recipientMasks: masks as SavedRecipient[] } : {};
   return unboundDraft ? { ...state, ...restoredMasks, draft: { ...state.draft!, snapshot: now } }
     : { ...state, ...restoredMasks, batchQuestion: { words: state.batchQuestion!.words, snapshot: now } };

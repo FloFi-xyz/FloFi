@@ -375,7 +375,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     if (restored.current && unbound) {
       // P08: the recipients it named by id stay acceptable only while they are still the account's; any other saved name in its words is not kept.
       const ids = restored.current.recipientIds;
-      if (!ids.every(id => list.recipients.some(recipient => recipient.id === id))) return null;
+      if (!ids.every(id => list.recipients.some(recipient => recipient.id === id && namesSavedRecipient(restored.current!.saved.state, [recipient])))) return null;
       return namesSavedRecipient(restored.current.saved.state, list.recipients.filter(recipient => !ids.includes(recipient.id))) ? null : restored.current.saved;
     }
     return restorableCopilot(conversation.current, list.recipients);

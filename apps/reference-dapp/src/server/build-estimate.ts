@@ -50,7 +50,7 @@ export async function readDisplayPrices(prices = priceSource(process.env), now =
     const result = await prices.observe(asset, now).catch(() => null);
     if (!result?.ok || result.observation.asset !== asset || !observationFresh(result.observation, now, feedMaxAgeMs(result.observation.asset, prices.maxAgeMs))) return;
     const { priceUsd, observedAt, evidence } = result.observation;
-    const validUntil = Math.min(Date.parse(observedAt) + prices.maxAgeMs, now.getTime() + 30_000);
+    const validUntil = Math.min(Date.parse(observedAt) + feedMaxAgeMs(asset, prices.maxAgeMs), now.getTime() + 30_000);
     if (validUntil > now.getTime()) values[asset] = { priceUsd, observedAt, evidence, validUntil };
   });
   await Promise.race([Promise.all(observations), new Promise<void>(resolve => { timer = setTimeout(resolve, USD_WAIT_MS); })]).finally(() => clearTimeout(timer));
