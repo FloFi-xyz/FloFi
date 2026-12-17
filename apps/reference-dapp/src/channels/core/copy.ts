@@ -443,6 +443,31 @@ const APPROVAL_PT: Readonly<Record<string, (expires: string) => string>> = {
 
 export const channelCopy = (language: ChannelLanguage): Copy => language === 'PT' ? PT : EN;
 
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-002 (P07): the caption under the workflow picture. The picture already shows every step, amount, network and the funds class,
+ * so the caption keeps only readiness, the next action, whether funds moved (said only of this proposal when an earlier one may have run), the link's
+ * validity and what is material: real funds, a replaced or separate proposal, a failed preview, an AI interpretation and the native signing option.
+ */
+export function readyCaption(language: ChannelLanguage, facts: ReadyFacts & { readonly earlierMayHaveRun: boolean }): string {
+  const pt = language === 'PT', m = channelCopy(language);
+  const lines = [
+    pt ? `Fluxo pronto. Revise e assine na FloFi${facts.intendedWallet ? ` com a carteira ${facts.intendedWallet}` : ''}.`
+      : `Workflow ready. Review and sign in FloFi${facts.intendedWallet ? ` with the wallet ${facts.intendedWallet}` : ''}.`,
+    facts.earlierMayHaveRun ? (pt ? 'Esta proposta ainda não moveu fundos; nada está autorizado.' : 'This proposal has not moved any funds; nothing is authorized.')
+      : (pt ? 'Nenhum fundo foi movimentado; nada está autorizado.' : 'No funds have moved; nothing is authorized.'),
+    pt ? `Link válido por ${facts.expiresMinutes} minutos, uma única vez.` : `Link valid for ${facts.expiresMinutes} minutes, once.`,
+    ...facts.fundsClass === 'REAL_FUNDS' ? [pt ? 'Usa fundos reais (mainnet).' : 'Uses real funds (mainnet).'] : [],
+    ...facts.notes.slice(0, 3),
+    // A failed preview and a market quote (the estimate the picture does not show) are said as before; a passed preview in one line.
+    ...facts.preview.kind === 'FAILED' || facts.preview.kind === 'MARKET_QUOTE' ? [m.preview(facts.preview)] : facts.preview.kind === 'PASSED'
+      ? [pt ? 'Prévia da simulação aprovada; a FloFi simula de novo antes da sua assinatura.' : 'Simulation preview passed; FloFi simulates again before you sign.']
+      : facts.preview.kind === 'WORKFLOW' ? [pt ? `Prévia: ${facts.preview.simulated}/${facts.preview.total} etapas simuladas; a FloFi simula cada etapa de novo antes da sua assinatura.`
+        : `Preview: ${facts.preview.simulated}/${facts.preview.total} steps simulated; FloFi simulates every step again before you sign.`] : [],
+    // Native signing shares this operation's status with the conversation: its consent note is kept whole.
+    ...facts.native ? [m.nativeNote] : [],
+    ...facts.aiInterpreted ? [pt ? 'Interpretado por IA; não é recomendação financeira.' : 'Interpreted by AI; not financial advice.'] : []];
+  return shorten(lines.join('\n'));
+}
 /** The "Strategy ready" text (the approval link travels separately, as the reply's one link). */
 export function readyText(language: ChannelLanguage, facts: ReadyFacts): string {
   const m = channelCopy(language);
