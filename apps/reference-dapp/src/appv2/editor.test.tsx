@@ -239,7 +239,7 @@ describe('V2-UX-TRANSFERS-002 Workflow progress card', () => {
 describe('BUILD-FLOFI-RELIABILITY-FIX-001 (P06): Execute\'s result panel stays inside its column', () => {
   const css = readCss(new URL('./editor.module.css', import.meta.url), 'utf8');
   it('the run timeline keeps its height, the panel follows it, the stage scrolls inside itself and long values wrap', () => {
-    expect(css).toContain('.editor .stage :global(.workflow-workspace) > :global(.execute-workspace):has(> :global(.execution-status-panel)) { overflow: hidden auto; overscroll-behavior: contain; }');
+    expect(css).toContain('.editor .stage :global(.workflow-workspace) > :global(.execute-workspace):has(> :global(.execution-status-panel)) { overflow: hidden auto; overscroll-behavior: contain; scrollbar-gutter: stable; }');
     expect(css).toContain('.editor .stage :global(.workflow-workspace .execute-workspace):has(> :global(.execution-status-panel)) > :global(.execute-workspace-grid) { flex: none; min-height: auto; }');
     expect(css).toContain(':is(:global(.execution-plan), :global(.execution-status-panel)) { box-sizing: border-box; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }');
     // The rules come after the grid's shrinking rule they correct (same specificity: order decides).

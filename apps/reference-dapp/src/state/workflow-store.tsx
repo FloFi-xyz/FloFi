@@ -468,6 +468,9 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     history.recipientInputs, state, context, pending]);
   const incompleteRef = useRef(authoringIncomplete);
   incompleteRef.current = authoringIncomplete;
+  // One stable function (consumers keep it in their callbacks' dependencies): it applies whatever draft is ready at the moment it is called.
+  const readyDraftRef = useRef<{ id: string | null; commit: (id: string) => string | null }>({ id: null, commit: () => null });
+  const applyReadyDraft = useCallback(() => { const { id, commit } = readyDraftRef.current; return id !== null && commit(id) === null; }, []);
   // P0 hotfix (execution continuity): the cursor step is bound by the completions BEFORE it only, so a finished sequence keeps its last step exactly
   // as it executed (its reconciled record stays this workflow's final result instead of being retired as "Workflow changed").
   const position = useMemo(() => sequence ? sequenceCursor(sequence, completed) : null, [sequence, completed]);
@@ -837,11 +840,12 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     const saved = viewportMemory.current;
     if (saved?.id === canvasId) delete saved[stacked ? 'stacked' : 'standard'];
   }, [canvasId]);
+  readyDraftRef.current = { id: readyDraftId, commit: commitCanvasAmount };
   return <Context.Provider value={{ restorationEpoch, browserCanvasId, state, dispatch, context, restoreLendingCanvas, restoreSolanaCompositionCanvas, restoreLiquidityCanvas, adoptDraftIdentity: workflowId => dispatchHistory({ type: 'ADOPT_DRAFT_IDENTITY', workflowId }), restoreWorkflow: workflow => { setRestorationEpoch(n => n + 1); setPending(null); setStagedPosition(null); clearBatchDrafts(); dispatchHistory({ type: 'RESTORE_WORKFLOW', workflow }); },
     canvasRestoring: pendingRestorations > 0, trackCanvasRestoration,
     createNewWorkflow: () => { setRestorationEpoch(n => n + 1); setNewWorkflow(true); setPending(null); setStagedPosition(null); clearBatchDrafts(); dispatchHistory({ type: 'NEW_WORKFLOW', workflowId: `workflow-${crypto.randomUUID()}` }); }, newWorkflow, canvasLayout: history.layout, canUndo: history.past.length > 0,
     actionSetup: history.actionSetup, amountInputs: history.amountInputs, authoringIncomplete,
-    draftReady: readyDraftId !== null, applyReadyDraft: () => readyDraftId !== null && commitCanvasAmount(readyDraftId) === null,
+    draftReady: readyDraftId !== null, applyReadyDraft,
     bridgeNetworkInputs: history.bridgeNetworkInputs, editBridgeNetworks, cryptoSelections: history.cryptoSelections, editCryptoSelection, reviewCryptoPool,
     startActionSetup, startStocksSetup, editCanvasAmount, editPoolSetup, editSwapSetupDirection, cancelCanvasAmount, reviewCanvasAmount, commitCanvasAmount, removeActionSetup,
     batchSetup, batchDrafts, startBatchSetup, editBatchDraft, discardBatchDraft, applyBatchDraft,
