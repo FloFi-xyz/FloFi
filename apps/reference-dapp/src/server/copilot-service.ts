@@ -156,7 +156,6 @@ export async function readCapped(response: Response, maxBytes: number): Promise<
   }
   try { return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)); } catch { return fail('COPILOT_RESPONSE_INVALID'); }
 }
-/** The hard timeout, and the caller's cancellation when there is one. */
 /**
  * The longest a streamed provider response may run while it keeps making progress (under the agent route's `maxDuration`; the turn's own deadline
  * is usually shorter and ends the turn first).

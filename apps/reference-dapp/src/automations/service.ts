@@ -43,7 +43,7 @@ import type { AutomationLogger } from './log.ts';
 import type { PriceSource } from './price-source.ts';
 import { nextSlotAfter, type Schedule } from './schedule.ts';
 import { MAX_RULES_PER_OWNER, OPEN_OCCURRENCE, type AutomationStore, type EvaluationRecord, type OccurrenceRecord, type Owner, type RuleRecord } from './store.ts';
-import { ACCOUNT_ID, accountBucket, accountLinksAvailable, accountOfWallet, accountTargetOf, createAccountLinkCode, createLinkCode, ownerBucket, targetsOf, unlinkAccount,
+import { ACCOUNT_ID, accountBucket, accountLinksAvailable, accountOfWallet, accountTargetOf, createAccountLinkCode, createLinkCode, ownerBucket, targetsOf, unlinkAccount, unlinkHolderAccount,
   unlinkOwner } from './subscriptions.ts';
 import { conditionScale, conditionThreshold, OBSERVED_ASSETS, type MarketToken, type ObservedAsset } from './trigger.ts';
 import { onceEachRun, recordedRunFacts } from './run-facts.ts';
@@ -483,10 +483,9 @@ export function createAutomationService(deps: ServiceDeps) {
     async telegramUnlink(owner: Owner, account: string | null = null): Promise<{ readonly unlinked: boolean; readonly linked: boolean }> {
       const session = account !== null && ACCOUNT_ID.test(account) ? account : null;
       const accounts = await accountLinksAvailable(deps.db);
-      const holder = accounts ? await accountOfWallet(deps.db, config.tenantId, owner) : null;
-      const ending = accounts ? [...new Set([session, session === null || session === holder ? holder : null].filter((a): a is string => a !== null))] : [];
-      let unlinked = false;
-      for (const id of ending) if (await unlinkAccount(deps.db, config.tenantId, id, 'TELEGRAM')) unlinked = true;
+      // Signed in: that account's link (its holder's link too when it is the holder). Not signed in: the holder's link, resolved atomically.
+      let unlinked = accounts && (session !== null ? await unlinkAccount(deps.db, config.tenantId, session, 'TELEGRAM')
+        : await unlinkHolderAccount(deps.db, config.tenantId, owner, 'TELEGRAM'));
       if (await unlinkOwner(deps.db, config.tenantId, owner, 'TELEGRAM')) unlinked = true;
       const linked = (await targetsOf(deps.db, config.tenantId, owner, deps.now())).some(t => t.channel === 'TELEGRAM')
         || (session !== null && accounts && await accountTargetOf(deps.db, config.tenantId, session, 'TELEGRAM', deps.now()) !== null);

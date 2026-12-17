@@ -36,6 +36,15 @@ Not measured (no credentials or access from this environment, by design): authen
 statistics, Vercel/Railway telemetry, real provider time to first token, field LCP/INP percentiles. No field
 percentile is claimed.
 
+## Review notes (flofi-security, low findings addressed or recorded)
+
+- P01 authority: without an account session, a proven wallet ends the link of the account that verifiably holds it, which stops
+  notifications for every wallet that account holds (never funds; undone by linking again). The holder is now resolved and deleted in
+  one statement (`unlinkHolderAccount`), so a wallet moving between accounts meanwhile cannot end the previous holder's link. An address
+  two accounts claim ends nothing account-level (PG test).
+- P05 budget: the single retry is one extra provider request per turn that is not charged to `allowRequest`; it happens only after a
+  provider timeout or outage and its billing record is kept.
+
 ## Residual findings (not implemented, outside this build)
 
 - About 25 single deployment probes (`*Info`, availability, status) remain serial on page load; one

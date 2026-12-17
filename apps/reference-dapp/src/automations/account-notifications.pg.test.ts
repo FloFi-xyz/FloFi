@@ -192,5 +192,13 @@ describe('BUILD-FLOFI-PRODUCT-FIX-003 (P01): Disconnect ends the link the page s
     // A wallet the account does not hold never ends that account's link either.
     expect(await d.service.telegramUnlink(OWNER_B, null)).toEqual({ unlinked: false, linked: false });
     expect(await linkedRows()).toEqual([ACCOUNT]);
+    // An address two accounts claim is neither's: without a session nothing account-level is ended through it.
+    await t.db.query(`INSERT INTO flofi_account_identities (tenant_id, kind, subject, account_id) VALUES ('default', 'EIP155', $1, $2)`, [OWNER_A.address, OTHER]);
+    expect(await d.service.telegramUnlink(OWNER_A, null)).toEqual({ unlinked: false, linked: false });
+    expect(await linkedRows()).toEqual([ACCOUNT]);
+    // Signed in as the holder: exactly its own link ends.
+    await t.db.query(`DELETE FROM flofi_account_identities WHERE account_id = $1`, [OTHER]);
+    expect(await d.service.telegramUnlink(OWNER_A, ACCOUNT)).toEqual({ unlinked: true, linked: false });
+    expect(await linkedRows()).toEqual([]);
   });
 });
