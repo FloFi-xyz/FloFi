@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const f = vi.hoisted(() => ({ calls: 0, failing: false, sessions: 0 }));
 vi.mock('../app/capability-action', () => ({ deploymentCapabilities: async () => {
   f.calls += 1;
-  return { acrossInfo: { ok: true, value: { ok: true, value: { liveQuoteAvailable: false } } }, copilotStatus: f.failing ? { ok: false } : { ok: true, value: { mode: 'live', agent: true } } };
+  return { acrossInfo: { ok: true, value: { ok: true, value: { liveQuoteAvailable: false } } }, automationsAvailability: f.failing ? { ok: false } : { ok: true, value: { enabled: true, code: null } } };
 } }));
 vi.mock('../app/wallet-session-action', () => ({ walletSessionStatus: async () => { f.sessions += 1; await new Promise(resolve => setTimeout(resolve, 1)); return { account: '0xabc' }; },
   solanaSessionStatus: async () => null }));
@@ -19,18 +19,18 @@ beforeEach(() => { resetCapabilitySnapshot(); f.calls = 0; f.failing = false; f.
 
 describe('P02 deployment capability snapshot', () => {
   it('every store reads its probe from one server action for the page', async () => {
-    const [status, across] = await Promise.all([deploymentCapability('copilotStatus'), deploymentCapability('acrossInfo')]);
-    expect(status).toEqual({ mode: 'live', agent: true });
+    const [status, across] = await Promise.all([deploymentCapability('automationsAvailability'), deploymentCapability('acrossInfo')]);
+    expect(status).toEqual({ enabled: true, code: null });
     expect(across).toEqual({ ok: true, value: { liveQuoteAvailable: false } });
-    await deploymentCapability('copilotStatus');
+    await deploymentCapability('automationsAvailability');
     expect(f.calls).toBe(1);
   });
   it('a failed probe rejects for its store, and the next caller asks again', async () => {
     f.failing = true;
-    await expect(deploymentCapability('copilotStatus')).rejects.toThrow('CAPABILITY_UNAVAILABLE');
+    await expect(deploymentCapability('automationsAvailability')).rejects.toThrow('CAPABILITY_UNAVAILABLE');
     expect(await deploymentCapability('acrossInfo')).toMatchObject({ ok: true });
     f.failing = false;
-    expect(await deploymentCapability('copilotStatus')).toEqual({ mode: 'live', agent: true });
+    expect(await deploymentCapability('automationsAvailability')).toEqual({ enabled: true, code: null });
     // Each answer with a failed probe was dropped: three reads, the last one complete (and kept).
     expect(f.calls).toBe(3);
     await deploymentCapability('acrossInfo');

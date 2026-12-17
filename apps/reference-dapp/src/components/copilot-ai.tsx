@@ -7,7 +7,7 @@ import { translate, useLocale } from '../i18n/locale';
 import { providerCredit, RichReply } from './copilot-rich-text';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { copilotAgent, copilotInterpret, copilotTurnReport } from '../app/copilot-action';
+import { copilotAgent, copilotInterpret, copilotTurnReport, copilotStatus } from '../app/copilot-action';
 import { nextStreamView, streamCopilotAgent, type CopilotStreamView } from '../state/copilot-agent-stream';
 import { turnMetrics } from '../domain/intelligence/turn-metrics';
 import { learningApply, learningFeedback, learningObserve, learningStatus } from '../app/learning-action';
@@ -67,7 +67,6 @@ import { useUniswapLiquidity } from '../state/uniswap-liquidity-store';
 import { useWorkflow } from '../state/workflow-store';
 import { useProductBootstrap } from '../state/product-bootstrap';
 import { chatActionVariant } from '../domain/chat-action-variant';
-import { deploymentCapability } from '../state/capability-snapshot';
 
 /**
  * BUILD-COPILOT-001: AI interpretation for the Copilot panel, kept apart from the panel itself. Text the exact grammar
@@ -187,7 +186,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   useEffect(() => {
     let stopped = false;
     // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: whether this server answers with the conversational agent (live providers only; replay keeps the interpreter).
-    const pending = deploymentCapability('copilotStatus').then(result => { agentic.current = result.agent === true; return result.mode; }, () => 'off' as const);
+    const pending = copilotStatus().then(result => { agentic.current = result.agent === true; return result.mode; }, () => 'off' as const);
     status.current = pending;
     void pending.then(next => {
       if (stopped) return;
