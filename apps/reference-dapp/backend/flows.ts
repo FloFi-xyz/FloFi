@@ -791,7 +791,9 @@ const bitcoinTransfer: FlowDefinition = {
       broadcaster: (rawHex, txid) => rpc('bitcoin_sendRawTransaction', [rawHex, txid]) as Promise<BitcoinBroadcastOutcome>,
       executionEnabled: harness || env.GRYLOO_BITCOIN_TRANSFER_OWNER_EXECUTION === 'MAINNET_OWNER_APPROVED' });
     const table: Record<string, (args: Args) => Promise<unknown>> = {
-      info: async () => s.info(),
+      // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: whether this deployment runs Bitcoin-origin conversions (GRYLOO_BITCOIN_ORIGIN_BRIDGE), so a handoff
+      // that cannot run here is refused when it is requested, not after the owner opened it.
+      info: async () => ({ ...await s.info(), bitcoinOriginBridge: bridge !== null }),
       spendable: ([, o, r]) => s.spendable(o as string, r as string | undefined),
       list: ([a]) => s.list(a as string),
       simulate: ([a, r]) => s.simulate(a as string, r as Parameters<typeof s.simulate>[1]),

@@ -6,7 +6,7 @@ import { currentWalletPrincipals } from '../server/session-principal';
 import { flightProposalWallets } from '../server/flight-access';
 import { resumeApproval } from '../platform/approve';
 import { validateBitcoinTransferWorkflow } from '@defi-workflow-engine/reference-linter';
-import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { isBitcoinOriginBridgeNode, readBitcoinOriginBridge, type BitcoinOriginBridgeFields, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 /**
  * BUILD-BITCOIN-WALLET-003: native BTC transfers from a proven Bitcoin wallet (`bitcoin-transfer`). Every action derives the FloFi account from the
  * verified HttpOnly session and proves the source address belongs to it (the UniSat proof cookie, or a Privy wallet of this account) before any
@@ -197,13 +197,57 @@ export async function bitcoinBridgeInfo(): Promise<Result<BitcoinBridgeInfo>> {
     executionEnabled: process.env.GRYLOO_BITCOIN_TRANSFER_OWNER_EXECUTION === 'MAINNET_OWNER_APPROVED' })), 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
 }
 /** Quote + Prepare + Validate from the proven wallet: Relay's route and the deposit's exact unsigned transaction. Nothing is reserved or signed. */
-export async function bitcoinBridgeSimulate(accessToken: string | null, request: Omit<BitcoinBridgeRequest, 'handoffId'>): Promise<Result<BitcoinBridgeRecord>> {
+/**
+ * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: the reviewed workflow of an approval handoff (chat, Canvas, MCP, Telegram or the Developer API), when it is
+ * one Bitcoin-origin bridge node. The run must match it exactly (destination, asset, amount, slippage; an explicit recipient, or the connected
+ * destination wallet the owner chose), and is then bound to the handoff (shared status and receipts).
+ */
+async function handoffBridge(handoffId: string) {
+  const jar = await cookies(), surface = await approvalSurface(process.env, name => jar.get(name)?.value);
+  const wallets = await flightProposalWallets(await currentWalletPrincipals());
+  const proposal = await resumeApproval(surface, handoffId, wallets);
+  const workflow = proposal.workflow as SemanticWorkflow | undefined;
+  if (!workflow || workflow.nodes.length !== 1 || !isBitcoinOriginBridgeNode(workflow.nodes[0]!)) throw new Error('HANDOFF_WORKFLOW_MISMATCH');
+  const exact = readBitcoinOriginBridge(workflow.nodes[0]!);
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P06): a sequential workflow run's CURRENT step (`resumeApproval` returns the step the run loaded for its
+  // owner, and only while it waits for them). A Bitcoin-origin step is only ever the first step, and its delivery funds the next one: it must reach
+  // the run's own wallet of the destination network (the connected wallet that signs the next step), never another address.
+  // A connected destination wallet is the owner's own: the wallet of that network signed in to this session (Sign-In With Ethereum / Solana), or a
+  // sequential run's own wallet below. Never an arbitrary address the browser sends.
+  const namespace = exact.destinationChain.startsWith('solana:') ? 'solana' : 'eip155';
+  let connected: string | null = wallets.find(w => w.namespace === namespace)?.address ?? null;
+  if (proposal.view.workflowRun) {
+    if (proposal.view.workflowRun.step?.index !== 0) throw new Error('HANDOFF_WORKFLOW_MISMATCH');
+    const run = await surface.workflowRuns?.store.byHandoff(handoffId);
+    if (!run) throw new Error('HANDOFF_WORKFLOW_MISMATCH');
+    connected = run.wallets[namespace] ?? null;
+    if (!connected) throw new Error(namespace === 'solana' ? 'SOLANA_WALLET_PROOF_REQUIRED' : 'EVM_WALLET_PROOF_REQUIRED');
+  }
+  return { surface, wallets, exact, connected };
+}
+function matchesHandoff(exact: BitcoinOriginBridgeFields, body: { destinationChain: string; outputAsset: BitcoinBridgeRequest['outputAsset']; amount: unknown;
+  recipient: string; slippageBps?: number | undefined }, connected: string | null = null): boolean {
+  const asset = body.outputAsset, sameAsset = exact.outputAsset.kind === 'NATIVE' ? asset?.kind === 'NATIVE'
+    : asset?.kind === 'TOKEN' && typeof asset.address === 'string' && asset.address.toLowerCase() === exact.outputAsset.address.toLowerCase();
+  const amount = body.amount as BitcoinTransferAmount;
+  const sameAddress = (a: string, b: string) => exact.destinationChain.startsWith('eip155:') ? a.toLowerCase() === b.toLowerCase() : a === b;
+  const toConnected = exact.recipient === 'CONNECTED_DESTINATION_WALLET' || exact.recipient === 'CONNECTED_OWNER';
+  return body.destinationChain === exact.destinationChain && sameAsset && amount?.kind === 'SATS' && amount.sats === exact.amountSats
+    && (body.slippageBps ?? exact.slippageBps) === exact.slippageBps
+    && (toConnected ? connected !== null && sameAddress(body.recipient, connected) : sameAddress(exact.recipient, body.recipient));
+}
+export async function bitcoinBridgeSimulate(accessToken: string | null, request: Omit<BitcoinBridgeRequest, 'handoffId'>, handoffId?: string): Promise<Result<BitcoinBridgeRecord>> {
   return withFlightAccess(() => guarded(async () => {
     const proven = await provenBitcoinWallet(accessToken, request?.owner);
     if (proven.wallet !== 'UNISAT') throw new Error('BITCOIN_WALLET_SIGNING_UNAVAILABLE');
+    const bound = handoffId === undefined ? null : await handoffBridge(handoffId);
     const body: BitcoinBridgeRequest = { owner: proven.address, destinationChain: request.destinationChain, outputAsset: request.outputAsset, amount: request.amount,
-      recipient: request.recipient, ...request.slippageBps !== undefined ? { slippageBps: request.slippageBps } : {} };
-    return runBridge('bridgeSimulate', [proven.accountId, body], service => service.simulate(proven.accountId, body));
+      recipient: request.recipient, ...request.slippageBps !== undefined ? { slippageBps: request.slippageBps } : bound ? { slippageBps: bound.exact.slippageBps } : {},
+      ...handoffId !== undefined ? { handoffId } : {} };
+    if (bound && !matchesHandoff(bound.exact, body, bound.connected)) throw new Error('HANDOFF_WORKFLOW_MISMATCH');
+    const result = await runBridge('bridgeSimulate', [proven.accountId, body], service => service.simulate(proven.accountId, body));
+    if (result.ok && bound && handoffId) await bound.surface.handoffs.bindRuns(handoffId, [result.value.id, result.value.review.deposit.transferId]);
+    return result;
   }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
 }
 export async function bitcoinBridgeReview(id: string, commitment: string): Promise<Result<BitcoinBridgeRecord>> {
@@ -214,6 +258,17 @@ export async function bitcoinBridgeReview(id: string, commitment: string): Promi
 export async function bitcoinBridgeBegin(accessToken: string | null, id: string, owner: string): Promise<Result<BitcoinBridgeBegin>> {
   return withFlightAccess(() => guarded(async () => {
     const proven = await provenBitcoinWallet(accessToken, owner);
+    const current = await runBridge('bridgeStatus', [id, proven.accountId], service => service.status(id, proven.accountId));
+    if (!current.ok) return current;
+    const review = current.value.review;
+    if (review.handoffId) {
+      // The handoff must still be this owner's and still name exactly this run (as a native BTC transfer's Authorize re-checks it).
+      const { surface, wallets, exact, connected } = await handoffBridge(review.handoffId);
+      const bound = (await Promise.all(wallets.map(w => surface.handoffs.forClaimant(review.handoffId!, w)))).some(h => h?.runIds.includes(id));
+      if (!bound || !matchesHandoff(exact, { destinationChain: review.destination.chainId, outputAsset: review.output.kind === 'NATIVE' ? { kind: 'NATIVE' }
+        : { kind: 'TOKEN', address: review.output.address! }, amount: { kind: 'SATS', sats: review.amountSats }, recipient: review.recipient, slippageBps: review.slippageBps }, connected))
+        throw new Error('HANDOFF_WORKFLOW_MISMATCH');
+    }
     return runBridge('bridgeBegin', [id, proven.accountId, proven.address], service => service.begin(id, proven.accountId, proven.address));
   }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
 }

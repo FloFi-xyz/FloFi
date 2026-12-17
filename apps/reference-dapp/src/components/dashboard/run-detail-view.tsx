@@ -6,6 +6,7 @@ import type { DashboardDetailResponse, DashboardRunDetail, DashboardRunView } fr
 import { DashboardIcon } from './dashboard-view';
 import { ExecutionReceipt } from './execution-receipt';
 import { HistoryActions, type HistoryChange } from '../history-actions';
+import { bitcoinBridgeRunId } from '../../lib/dashboard/run-mapping';
 
 export function RunDetailView({ view, detail, connection, loading, restoring = false, back, execute, refresh, history, backLabel = ' Back to Dashboard' }: {
   view: DashboardRunView | null; detail: DashboardRunDetail | null; connection: DashboardDetailResponse['connection'] | 'DISCONNECTED' | null;
@@ -25,9 +26,10 @@ export function RunDetailView({ view, detail, connection, loading, restoring = f
           transaction. V2 UX cleanup 001: the public receipt has no Technical details; the record itself (timeline, evidence, archive integrity,
           identifiers, limitations) is unchanged on the server and for internal use. */}
       <ExecutionReceipt view={view} execute={execute}/>
-      {history && <div className="execution-receipt-history"><HistoryActions key={`${view.run.ownerAccount}:${view.run.runId}`} kind="execution" change={history.change} changed={history.changed}/></div>}
+      {/* BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin run is the account's own durable record; it has no wallet history disposition. */}
+      {history && !bitcoinBridgeRunId(view.run.runId) && <div className="execution-receipt-history"><HistoryActions key={`${view.run.ownerAccount}:${view.run.runId}`} kind="execution" change={history.change} changed={history.changed}/></div>}
       {/* V2-UX-TRANSFERS-002: a transfer's private message, for its sender only (owner-checked on the server). */}
-      {/transfer/i.test(view.run.flow) && <SentTransferMessage runId={view.run.runId} owner={view.run.ownerAccount}/>}
+      {/transfer/i.test(view.run.flow) && !bitcoinBridgeRunId(view.run.runId) && <SentTransferMessage runId={view.run.runId} owner={view.run.ownerAccount}/>}
     </>}
   </div>;
 }

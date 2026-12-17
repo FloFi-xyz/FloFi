@@ -16,7 +16,7 @@ import { historyStatusLabel } from './dashboard-status';
 import { NetworkBrandIcon } from '../brand-icon';
 
 const ICON: Readonly<Record<string, Parameters<typeof ActionIcon>[0]['action']>> = {
-  Swap: 'swap', Bridge: 'bridge', 'Buy Bitcoin': 'bridge', 'Pool / Liquidity': 'pool', 'Prepare liquidity': 'pool', Send: 'transfer', Supply: 'supply', Borrow: 'borrow',
+  Swap: 'swap', Bridge: 'bridge', 'Buy Bitcoin': 'bridge', 'Bitcoin bridge': 'bridge', 'Pool / Liquidity': 'pool', 'Prepare liquidity': 'pool', Send: 'transfer', Supply: 'supply', Borrow: 'borrow',
   Repay: 'repay', Withdraw: 'withdraw', Stocks: 'stocks',
 };
 
@@ -82,6 +82,10 @@ export function ExecutionReceipt({ view, execute }: { view: DashboardRunView; ex
       {receipt.recipient && <div><dt>{t('Recipient')}</dt><dd><CopyValue value={receipt.recipient} shown={shortAddress(receipt.recipient)} label="Recipient"/></dd></div>}
       {receipt.fees.length ? receipt.fees.map(fee => <div key={`${fee.label}:${fee.args?.join() ?? ''}`}><dt>{t(fee.label, ...fee.args ?? [])}</dt><dd><Amount row={fee}/></dd></div>)
         : receipt.submitted && <div><dt>{t('Network fee')}</dt><dd className="execution-receipt-unrecorded">{t('Not recorded in this history')}</dd></div>}
+      {/* BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: further recorded facts (a Bitcoin-origin run's order, confirmations, refund and evidence status). */}
+      {receipt.details?.map(row => <div key={`${row.label}:${row.value}`}><dt>{t(row.label)}</dt><dd>{row.copy
+        ? <CopyValue value={row.value} shown={shortAddress(row.value)} label={row.label}/>
+        : row.amount ? <TokenAmountText className="execution-receipt-amount" value={row.value}/> : t(row.value, ...row.valueArgs ?? [])}</dd></div>)}
       {receipt.wallet && <div><dt>{t('Wallet')}</dt><dd><CopyValue value={receipt.wallet} shown={shortAddress(receipt.wallet)} label="Wallet"/></dd></div>}
       {receipt.total !== null && <div><dt>{t('Steps completed')}</dt><dd>{t('{0} of {1}', String(receipt.completed ?? 0), String(receipt.total))}</dd></div>}
     </dl>

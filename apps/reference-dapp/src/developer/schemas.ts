@@ -138,10 +138,27 @@ export const ApprovalView = Type.Object({ id: ApprovalId, object: Type.Literal('
   workflowRun: Type.Optional(Nullable(ApprovalWorkflowRunView)), executions: Type.Array(ApprovalExecutionView), executionsVisible: Type.Boolean(), note: Nullable(Type.String()), createdAt: Timestamp, authority: Authority }, strict);
 const Attempt = Type.Object({ attemptId: Nullable(Type.String()), step: Nullable(Type.String()), state: Nullable(Type.String()), transactionHash: Nullable(Type.String()),
   reconciled: Nullable(Type.Boolean()), updatedAt: Nullable(Type.String()) }, strict);
+const NullableString = Nullable(Type.String()), NullableInteger = Nullable(Type.Integer());
+/**
+ * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: the receipt of a Bitcoin-origin conversion (native BTC through Relay to an account network), copied from FloFi's
+ * durable record: a delivery or a refund appears only once verified on its own chain.
+ */
+const BitcoinBridgeReceiptView = Type.Object({ provider: Type.Literal('relay'), orderId: NullableString, status: NullableString, verdict: NullableString,
+  destination: Type.Object({ network: NullableString, name: NullableString, chainId: NullableString }, strict), recipient: NullableString,
+  amountSats: NullableString, output: Type.Object({ symbol: NullableString, decimals: NullableInteger, address: NullableString }, strict),
+  expectedOutput: NullableString, minimumOutput: NullableString,
+  fees: Type.Object({ bitcoinNetworkFeeSats: NullableString, totalDebitSats: NullableString, provider: Type.Array(Type.Object({ kind: NullableString, label: NullableString,
+    symbol: NullableString, decimals: NullableInteger, amount: NullableString, included: Nullable(Type.Boolean()) }, strict)) }, strict),
+  source: Nullable(Type.Object({ txid: Type.String(), confirmations: NullableInteger, final: Type.Boolean(), blockHeight: NullableInteger, explorerUrl: Type.String() }, strict)),
+  delivery: Nullable(Type.Object({ transactionHash: Type.String(), amount: NullableString, recipient: NullableString, final: Type.Boolean(), orderBound: Type.Boolean(),
+    blockHeight: NullableInteger, explorerUrl: NullableString }, strict)),
+  refund: Nullable(Type.Object({ txid: Type.String(), amountSats: NullableString, confirmations: NullableInteger, final: Type.Boolean(), orderBound: Type.Boolean(),
+    explorerUrl: Type.String() }, strict)) }, { ...strict, description: 'A Bitcoin-origin conversion only: its source and destination transactions, actual amounts, fees, ' +
+    'confirmations, Relay order id and verified refund, as FloFi recorded them.' });
 export const ExecutionView = Type.Object({ id: ExecutionId, object: Type.Literal('execution'), approvalId: ApprovalId, status: Type.String(), provenance: Type.String(),
   reconciled: Type.Boolean(), terminal: Type.Boolean(), errorCode: Nullable(Type.String()), attentionRequired: Nullable(Type.Boolean()),
   owner: Type.String({ description: 'The wallet that claimed the approval and signed (shared by its owner).' }), attempts: Type.Array(Attempt), createdAt: Nullable(Type.String()),
-  updatedAt: Nullable(Type.String()), accessBasis: Type.Literal('OWNER_SHARED_WITH_PROJECT') }, strict);
+  updatedAt: Nullable(Type.String()), accessBasis: Type.Literal('OWNER_SHARED_WITH_PROJECT'), bitcoinBridge: Type.Optional(BitcoinBridgeReceiptView) }, strict);
 export const EvidenceView = Type.Object({ object: Type.Literal('evidence'), executionId: ExecutionId, approvalId: ApprovalId, status: Type.String(), provenance: Type.String(),
   evidence: Nullable(Type.Object({ bundleHash: Type.String(), environment: Type.String({ description: 'Copied from the Evidence Bundle (MOCKED, TESTNET_EXECUTED, …); never upgraded.' }),
     outcome: Type.String(), canonical: Type.Boolean(), bundle: Nullable(Type.Record(Type.String(), Type.Unknown())) }, strict)),

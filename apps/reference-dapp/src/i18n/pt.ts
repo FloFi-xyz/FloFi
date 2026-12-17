@@ -43,6 +43,9 @@ import { portugueseUniversalBridge } from './pt-universal-bridge';
 import { portugueseBuyBitcoin } from './pt-buy-bitcoin';
 import { portugueseBitcoinSend } from './pt-bitcoin-send';
 import { portugueseBitcoinCrosschain } from './pt-bitcoin-crosschain';
+import { portugueseBitcoinOriginSurfaces } from './pt-bitcoin-origin-surfaces';
+import { portugueseBitcoinOriginRuns } from './pt-bitcoin-origin-runs';
+import { portugueseBitcoinOriginAgents } from './pt-bitcoin-origin-agents';
 import { portugueseCatalogReliability } from './pt-catalog-reliability';
 import { portugueseWorkflowExecution } from './pt-workflow-execution';
 import { portugueseConversation } from './pt-conversation';
@@ -421,6 +424,11 @@ export const portuguese: Readonly<Record<string, string>> = {
   ...portugueseProductFix002,
   // BUILD-BITCOIN-CROSSCHAIN-004: Bridge from Bitcoin (native BTC through Relay).
   ...portugueseBitcoinCrosschain,
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: Bitcoin-origin conversions in the chat and on the Canvas (new keys).
+  ...portugueseBitcoinOriginSurfaces,
+  ...portugueseBitcoinOriginRuns,
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin conversion from MCP, a channel or the Developer API on /approve (new keys).
+  ...portugueseBitcoinOriginAgents,
   // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: position Review row values; last, so their templates never shadow another message.
   ...portugueseLiquidityPositionValues,
 };

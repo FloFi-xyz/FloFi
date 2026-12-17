@@ -425,7 +425,7 @@ export function createBackend(options: BackendOptions) {
     return computePreview(flow, args, purpose, callOptions);
   }
   async function computePreview(flow: FlowName, args: readonly unknown[], purpose: PreviewPurpose = 'SIMULATION',
-    callOptions: { readonly signal?: AbortSignal; readonly deadlineMs?: number } = {}): Promise<FlowResult> {
+    callOptions: { readonly signal?: AbortSignal; readonly deadlineMs?: number; readonly betaIdentity?: BetaRequestIdentity | null } = {}): Promise<FlowResult> {
     if (purpose !== 'SIMULATION' && purpose !== 'QUOTE' && purpose !== 'SLIPPAGE') return { ok: false, code: 'ARGUMENTS_INVALID' };
     if (purpose === 'SLIPPAGE' && flow !== 'jupiter-swap') return { ok: false, code: 'PREVIEW_SLIPPAGE_NOT_AVAILABLE' };
     const definition = FLOWS[flow], method = PREVIEW_METHODS[flow];
@@ -437,6 +437,10 @@ export function createBackend(options: BackendOptions) {
       ? (args.length === 1 || purpose === 'QUOTE' && args.length === 2 && normalizePrincipal(args[1]) !== null) && validate([args[0], UNIVERSAL_QUOTE_SUBJECTS.SOLANA])
       : validate(args) && (purpose !== 'QUOTE' || !definition.quote || args.length === 1);
     if (!valid) throw new HttpError(400, 'ARGUMENTS_INVALID');
+    // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P03): a Bitcoin-origin preview is computed for a FloFi account (argument 0, as `callFlow` reads it): with a
+    // verified Flight identity it must be that identity's account.
+    if (flow === 'bitcoin-transfer' && callOptions.betaIdentity && args[BITCOIN_TRANSFER_ACCOUNT_ARGUMENT[method]!] !== callOptions.betaIdentity.accountId)
+      return { ok: false, code: 'ACCOUNT_SESSION_MISMATCH' };
     const mode = flowMode(flow, env);
     if (mode === 'off') return { ok: false, code: disabledCode(flow) };
     const refusal = mode === 'live' ? testNetworkPreviewRefusal(flow, scopeEnv) : null;
@@ -742,8 +746,9 @@ export function createBackend(options: BackendOptions) {
       const availability = { ...(request.signal ? { signal: request.signal } : {}), ...(deadlineMs === undefined ? {} : { deadlineMs }) };
       // The HTTP wrapper already checked a principal-free request. A principal-bound request keeps both existing checks.
       const purpose = body.purpose as PreviewPurpose | undefined;
+      // The identity also binds a Bitcoin-origin preview to its account (`computePreview`).
       const result = indexPrincipal(request) ? await previewFlow(flow, body.args, purpose, { ...availability, betaIdentity: requestIdentity(request) })
-        : await computePreview(flow, body.args, purpose, availability);
+        : await computePreview(flow, body.args, purpose, { ...availability, betaIdentity: requestIdentity(request) });
       return { status: 200, body: result };
     }) },
     { method: 'GET', name: 'runs', pattern: /^\/v1\/runs$/, handler: wrap(async request => {

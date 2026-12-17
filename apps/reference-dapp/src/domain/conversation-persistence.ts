@@ -64,8 +64,9 @@ export function mayHoldSecret(text: string): boolean {
 /** A message as history: its answer buttons and open question are not restored (the question it asked is no longer open). */
 export function historical(message: ChatMessage): ChatMessage {
   // BUILD-BITCOIN-WALLET-003: a live Bitcoin transfer card is not restored either (its run, status and receipt stay in the Bitcoin wallet history).
-  const { options: _options, question: _question, awaitingAmount: _awaiting, focus: _focus, bitcoinSend: _bitcoin, variants, ...kept } = message;
-  void _options; void _question; void _awaiting; void _focus; void _bitcoin;
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: nor a Bitcoin-origin conversion card (its run, status and receipts stay in the Bitcoin bridge history).
+  const { options: _options, question: _question, awaitingAmount: _awaiting, focus: _focus, bitcoinSend: _bitcoin, bitcoinBridge: _bridge, variants, ...kept } = message;
+  void _options; void _question; void _awaiting; void _focus; void _bitcoin; void _bridge;
   // BUILD-FLOFI-COPILOT-PRESENTATION-001: an AI reply's quick actions are answer buttons too: never restored.
   // A reply that was only quick actions keeps a line naming them, never an empty bubble.
   const rest = kept.rich ? { ...kept, text: withoutActionBlocks(kept.text) || visualPlaceholders(kept.text) } : kept;

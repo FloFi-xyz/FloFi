@@ -18,6 +18,8 @@ import { advanceRun, type RunnerDeps } from './runner.ts';
 import { ADVANCE_TRANSIENT_RETRY_MS, ADVANCE_TRANSIENT_WINDOW_MS, WORKFLOW_RUN_ADVANCE_KIND } from './state-machine.ts';
 import { backoffMs } from '@defi-workflow-engine/cloud-runtime';
 import { userFundedRuntime } from '../user-funded/runtime.ts';
+import { createPgHandoffStore } from '../platform/handoff-store.ts';
+import { bitcoinOriginReader, type BitcoinOriginReader } from './bitcoin-origin-step.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 const RUN_ID = /^wfr_[a-z2-7]{26}$/;
@@ -97,14 +99,20 @@ export async function sweepWorkflowRuns(store: WorkflowRunStore, db: Database, t
 /** `capabilities`: what this runner can do beyond observing owner steps, for its startup log (`enabled`, or the closed code that disabled it). */
 export type WorkflowRunWorkerParts = { readonly handlers: Readonly<Record<string, WorkHandler>>; readonly sweep: () => Promise<{ readonly expired: number; readonly rearmed: number }>;
   readonly capabilities: { readonly userFunded: string; readonly delegation: boolean } };
-export function workflowRunWorkerParts(env: Env, db: Database, tenantId: string, logger: Logger, runtime: EngineRuntime):
-  WorkflowRunWorkerParts | { readonly disabled: string; readonly reason: string | null } {
+/**
+ * `bitcoinBridgeRecord` (BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION): this worker's own read-only load of a Bitcoin-origin (`btcx-`) run. A Bitcoin run
+ * belongs to a FloFi account, never to a wallet principal, so the worker reads only a run id the step's approval handoff bound (its claimant's
+ * account-scoped Simulate did), and only one whose Review names that handoff and matches the step (`bitcoin-origin-step.ts`). Absent: Bitcoin-origin
+ * steps are not observed here (they wait; the owner's own status poll observes them).
+ */
+export function workflowRunWorkerParts(env: Env, db: Database, tenantId: string, logger: Logger, runtime: EngineRuntime,
+  bitcoinBridgeRecord?: BitcoinOriginReader['record']): WorkflowRunWorkerParts | { readonly disabled: string; readonly reason: string | null } {
   if (env.FLOFI_WORKFLOW_RUNS !== 'enabled') return { disabled: 'WORKFLOW_RUNS_NOT_ENABLED', reason: null };
   const store = createPgWorkflowRunStore(db, tenantId);
   const delegation = env.FLOFI_DELEGATION === 'enabled' ? createPgDelegationStore(db, tenantId) : null;
   const userFunded = userFundedRuntime(env, fetch, { db, tenantId });
   const deps: RunnerDeps = { store, runtime, delegation, policyFor: () => null, now: () => new Date(), log: (event, fields) => logger.info(event, fields),
-    userFunded: userFunded.deps };
+    userFunded: userFunded.deps, ...bitcoinBridgeRecord ? { bitcoinOrigin: bitcoinOriginReader(createPgHandoffStore(db, tenantId), bitcoinBridgeRecord) } : {} };
   return { handlers: workflowRunHandlers(deps), sweep: () => sweepWorkflowRuns(store, db, tenantId, new Date()),
     capabilities: { userFunded: userFunded.deps ? 'enabled' : userFunded.facts.code ?? 'USER_FUNDED_NOT_ENABLED', delegation: delegation !== null } };
 }

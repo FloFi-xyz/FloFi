@@ -2478,7 +2478,7 @@
                     "type": "string"
                   },
                   "sourceNetwork": {
-                    "description": "Source mainnet. All 20 directed pairs are representable; provider eligibility is discovered separately.",
+                    "description": "Source mainnet. All 20 directed pairs are representable; provider eligibility is discovered separately. bitcoin = Bitcoin Mainnet as the source: native BTC (asset \"BTC\") from the owner's own UniSat wallet, signed in FloFi, through Relay only, to ETH or USDC on ethereum and base, ETH, USDC or USDT on arbitrum-one, SOL, USDC or USDT on solana, ETH or USDG on robinhood. Omit recipient to deliver to the owner's connected wallet of the destination network.",
                     "anyOf": [
                       {
                         "const": "base",
@@ -2498,6 +2498,10 @@
                       },
                       {
                         "const": "robinhood",
+                        "type": "string"
+                      },
+                      {
+                        "const": "bitcoin",
                         "type": "string"
                       }
                     ]
@@ -3684,7 +3688,7 @@
                     "type": "string"
                   },
                   "network": {
-                    "description": "The network of this same-chain transfer (real funds). bitcoin: native BTC on Bitcoin Mainnet only (never WBTC or another token), to an explicit Bitcoin address, signed in the owner's own Bitcoin wallet; Bitcoin is never a bridge source.",
+                    "description": "The network of this same-chain transfer (real funds). bitcoin: native BTC on Bitcoin Mainnet only (never WBTC or another token), to an explicit Bitcoin address, signed in the owner's own Bitcoin wallet. Converting BTC to an asset of another network is a bridge with sourceNetwork bitcoin, never a transfer.",
                     "anyOf": [
                       {
                         "const": "robinhood",
@@ -3992,7 +3996,7 @@
                               "type": "string"
                             },
                             "sourceNetwork": {
-                              "description": "Source mainnet. All 20 directed pairs are representable; provider eligibility is discovered separately.",
+                              "description": "Source mainnet. All 20 directed pairs are representable; provider eligibility is discovered separately. bitcoin = Bitcoin Mainnet as the source: native BTC (asset \"BTC\") from the owner's own UniSat wallet, signed in FloFi, through Relay only, to ETH or USDC on ethereum and base, ETH, USDC or USDT on arbitrum-one, SOL, USDC or USDT on solana, ETH or USDG on robinhood. Omit recipient to deliver to the owner's connected wallet of the destination network.",
                               "anyOf": [
                                 {
                                   "const": "base",
@@ -4012,6 +4016,10 @@
                                 },
                                 {
                                   "const": "robinhood",
+                                  "type": "string"
+                                },
+                                {
+                                  "const": "bitcoin",
                                   "type": "string"
                                 }
                               ]
@@ -5198,7 +5206,7 @@
                               "type": "string"
                             },
                             "network": {
-                              "description": "The network of this same-chain transfer (real funds). bitcoin: native BTC on Bitcoin Mainnet only (never WBTC or another token), to an explicit Bitcoin address, signed in the owner's own Bitcoin wallet; Bitcoin is never a bridge source.",
+                              "description": "The network of this same-chain transfer (real funds). bitcoin: native BTC on Bitcoin Mainnet only (never WBTC or another token), to an explicit Bitcoin address, signed in the owner's own Bitcoin wallet. Converting BTC to an asset of another network is a bridge with sourceNetwork bitcoin, never a transfer.",
                               "anyOf": [
                                 {
                                   "const": "robinhood",
@@ -7661,6 +7669,466 @@
           "accessBasis": {
             "const": "OWNER_SHARED_WITH_PROJECT",
             "type": "string"
+          },
+          "bitcoinBridge": {
+            "additionalProperties": false,
+            "description": "A Bitcoin-origin conversion only: its source and destination transactions, actual amounts, fees, confirmations, Relay order id and verified refund, as FloFi recorded them.",
+            "type": "object",
+            "required": [
+              "provider",
+              "orderId",
+              "status",
+              "verdict",
+              "destination",
+              "recipient",
+              "amountSats",
+              "output",
+              "expectedOutput",
+              "minimumOutput",
+              "fees",
+              "source",
+              "delivery",
+              "refund"
+            ],
+            "properties": {
+              "provider": {
+                "const": "relay",
+                "type": "string"
+              },
+              "orderId": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "verdict": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "destination": {
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "network",
+                  "name",
+                  "chainId"
+                ],
+                "properties": {
+                  "network": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "name": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "chainId": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              },
+              "recipient": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "amountSats": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "output": {
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "symbol",
+                  "decimals",
+                  "address"
+                ],
+                "properties": {
+                  "symbol": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "decimals": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "address": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              },
+              "expectedOutput": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "minimumOutput": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "fees": {
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "bitcoinNetworkFeeSats",
+                  "totalDebitSats",
+                  "provider"
+                ],
+                "properties": {
+                  "bitcoinNetworkFeeSats": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "totalDebitSats": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "provider": {
+                    "type": "array",
+                    "items": {
+                      "additionalProperties": false,
+                      "type": "object",
+                      "required": [
+                        "kind",
+                        "label",
+                        "symbol",
+                        "decimals",
+                        "amount",
+                        "included"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "label": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "symbol": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "decimals": {
+                          "anyOf": [
+                            {
+                              "type": "integer"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "amount": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "included": {
+                          "anyOf": [
+                            {
+                              "type": "boolean"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "source": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "txid",
+                      "confirmations",
+                      "final",
+                      "blockHeight",
+                      "explorerUrl"
+                    ],
+                    "properties": {
+                      "txid": {
+                        "type": "string"
+                      },
+                      "confirmations": {
+                        "anyOf": [
+                          {
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "final": {
+                        "type": "boolean"
+                      },
+                      "blockHeight": {
+                        "anyOf": [
+                          {
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "explorerUrl": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "delivery": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "transactionHash",
+                      "amount",
+                      "recipient",
+                      "final",
+                      "orderBound",
+                      "blockHeight",
+                      "explorerUrl"
+                    ],
+                    "properties": {
+                      "transactionHash": {
+                        "type": "string"
+                      },
+                      "amount": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "recipient": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "final": {
+                        "type": "boolean"
+                      },
+                      "orderBound": {
+                        "type": "boolean"
+                      },
+                      "blockHeight": {
+                        "anyOf": [
+                          {
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "explorerUrl": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "refund": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "txid",
+                      "amountSats",
+                      "confirmations",
+                      "final",
+                      "orderBound",
+                      "explorerUrl"
+                    ],
+                    "properties": {
+                      "txid": {
+                        "type": "string"
+                      },
+                      "amountSats": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "confirmations": {
+                        "anyOf": [
+                          {
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "final": {
+                        "type": "boolean"
+                      },
+                      "orderBound": {
+                        "type": "boolean"
+                      },
+                      "explorerUrl": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
           }
         }
       },

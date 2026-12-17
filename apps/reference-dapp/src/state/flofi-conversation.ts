@@ -33,6 +33,7 @@ import { isJupiterPerpsNode } from '@defi-workflow-engine/workflow-contracts';
 import type { JupiterPerpsStore } from './jupiter-perps-context';
 import { BUY_BITCOIN_QUESTION_TTL_MS, buyBitcoinCopilotNetwork, buyBitcoinTurn as decideBuyBitcoin, type BuyBitcoinOpen } from '../domain/buy-bitcoin';
 import { bitcoinSendChatTurn } from '../domain/bitcoin-send-chat';
+import { bitcoinBridgeChatTurn, type BitcoinBridgeOpen } from '../domain/bitcoin-bridge-chat';
 import type { AwaitingAmount } from '../domain/amount-shortcuts';
 import { usesFloFiWallet } from '../wallet/flofi-wallet-channel';
 import { floFiWalletMessage } from '../wallet/flofi-signing';
@@ -262,6 +263,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   // BTC-NATIVE-001: a Buy Bitcoin request waiting for exactly one field (asset, source network, amount or Bitcoin address).
   const pendingBudget = useRef<ReturnType<typeof purchaseBudget>>(null);
   const buyBitcoin = useRef<{ open: BuyBitcoinOpen; awaiting: AwaitingAmount | null } | null>(null);
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P01): a Bitcoin-origin conversion waiting for one field (network, amount or receiving wallet), and the
+  // message that asked it (answered only while that message is still FloFi's latest).
+  const bitcoinBridgeAsk = useRef<{ readonly open: BitcoinBridgeOpen; readonly message: number } | null>(null);
   // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: the open Jupiter Perps question (a missing field of an open, or which position to close).
   const perpsQuestion = useRef<PerpsQuestion | null>(null);
   // The position references this thread discussed, bound to its Solana wallet and workflow revision.
@@ -393,7 +397,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
    * (model notes the message carries).
    */
   const say = (scope: number, language: ConversationLanguage, build: (language: ConversationLanguage, c: Copy) => Rendering,
-    role: ChatMessage['role'] = 'flofi', fixed: Partial<ChatContent> & Pick<ChatMessage, 'focus' | 'awaitingAmount' | 'bitcoinSend'> = {}) => {
+    role: ChatMessage['role'] = 'flofi', fixed: Partial<ChatContent> & Pick<ChatMessage, 'focus' | 'awaitingAmount' | 'bitcoinSend' | 'bitcoinBridge'> = {}) => {
     const render = (l: ConversationLanguage): ChatContent => { const out = build(l, conversationCopy(l)); return typeof out === 'string' ? { text: out } : { text: out[0], ...out[1] ?? {} }; };
     const variants = { EN: render('EN'), PT: render('PT') };
     // A09: written in the person's conversational language rather than the interface's: it stays in that language after a switch.
@@ -432,6 +436,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     threadKey.current = key;
     setThread({ key, messages: next });
     setQuestion(null); setAutomation(openAutomationCard(next)); setManage(null); setDestination(null); buyBitcoin.current = null; perpsQuestion.current = null;
+    bitcoinBridgeAsk.current = null;
     perpsQuestionBinding.current = null;
     restoredPerpsQuestion.current = null;
     savedPerps.current = restoredThread?.perps?.after === answered ? perpsContextShape(restoredThread?.perps) : null;
@@ -1565,6 +1570,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       return;
     }
     // An open Copilot draft keeps its own clarification (its answer may name Bitcoin); a new Bitcoin request is read once nothing is being drafted.
+    // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P01): a Bitcoin-origin conversion (BTC → another network or asset) is read before a native send.
+    if (!exactCommand && !copilot.drafting() && bitcoinBridgeTurn(scope, text, language)) return;
     if (!exactCommand && !copilot.drafting() && bitcoinSendTurn(scope, text, language)) return;
     if (await buyBitcoinTurn(scope, text, language, now, exactCommand)) return;
     if (scope !== session.current) return;
@@ -1896,6 +1903,30 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     buyBitcoin.current = null; setDestination(null); copilot.reset();
     if (turn.kind === 'REFUSED') { say(scope, language, shown => turn.text[shown], 'system'); return true; }
     say(scope, language, shown => [turn.text[shown], turn.notes[shown].length ? { notes: [...turn.notes[shown]] } : {}], 'flofi', { bitcoinSend: turn.card });
+    return true;
+  }
+  /**
+   * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P01): a Bitcoin-origin conversion (or its status) read deterministically from the owner's words; the answer
+   * is a live card that runs the existing Bridge from Bitcoin lifecycle with the request locked (Relay's quote, the Review, the owner's approval and
+   * UniSat signature, the status and receipts), completed in the chat without the Canvas. Nothing is quoted, reserved or signed by this turn.
+   */
+  function bitcoinBridgeTurn(scope: number, text: string, language: ConversationLanguage): boolean {
+    const asked = bitcoinBridgeAsk.current;
+    bitcoinBridgeAsk.current = null;
+    const latestFloFi = shownMessages.current.filter(message => message.role !== 'you').at(-1);
+    const open = asked && latestFloFi?.id === asked.message ? asked.open : null;
+    const recentBridge = shownMessages.current.slice(-12).some(message => message.bitcoinBridge !== undefined);
+    const turn = bitcoinBridgeChatTurn(text, { open, recentBridge, connected: { EVM: wallet.account ?? null, SOLANA: copilot.solanaOwner?.() ?? null } });
+    if (!turn) return false;
+    buyBitcoin.current = null; setDestination(null); copilot.reset();
+    if (turn.kind === 'REFUSED') { say(scope, language, shown => turn.text[shown], 'system'); return true; }
+    if (turn.kind === 'ASK') {
+      const before = ids.current;
+      say(scope, language, shown => [turn.text[shown], turn.options.length ? { options: [...turn.options] } : {}], 'flofi');
+      if (ids.current > before) bitcoinBridgeAsk.current = { open: turn.open, message: ids.current - 1 };
+      return true;
+    }
+    say(scope, language, shown => [turn.text[shown], turn.notes[shown].length ? { notes: [...turn.notes[shown]] } : {}], 'flofi', { bitcoinBridge: turn.card });
     return true;
   }
   async function buyBitcoinTurn(scope: number, text: string, language: ConversationLanguage, now: typeof latest.current, exactCommand: boolean): Promise<boolean> {

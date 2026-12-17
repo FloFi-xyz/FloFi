@@ -36,8 +36,10 @@ export type McpRuntime = {
   /**
    * BUILD-MCP-002: the flow's own owner-execution switch (`info.executionEnabled`, e.g. a mainnet flow whose Simulate/Review are on
    * but whose owner execution needs a separate opt-in). Only called for flows that expose `info`; `null` when unknown.
+   * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: `bitcoinOriginBridge` (the `bitcoin-transfer` flow only) is the deployment's Bitcoin-origin activation
+   * switch (`GRYLOO_BITCOIN_ORIGIN_BRIDGE`), read, never set, here.
    */
-  readonly info?: (flow: FlowName) => Promise<{ readonly executionEnabled: boolean; readonly networks?: readonly string[] } | null>;
+  readonly info?: (flow: FlowName) => Promise<{ readonly executionEnabled: boolean; readonly networks?: readonly string[]; readonly bitcoinOriginBridge?: boolean } | null>;
   readonly preview: (flow: FlowName, args: readonly unknown[], purpose?: PreviewPurpose, signal?: AbortSignal) => Promise<Result<unknown>>;
   readonly run: (runId: string, owner: string) => Promise<Result<CloudRun | null>>;
   readonly journal: (runId: string, owner: string, after: number | null, limit: number) => Promise<Result<CloudJournalPage | null>>;
@@ -86,9 +88,10 @@ async function evidenceOf(flow: FlowName, record: Result<unknown> | null): Promi
 }
 
 const infoOf = (flow: FlowName, result: { ok: boolean; value?: unknown } | null) => {
-  const value = result?.ok ? result.value as { executionEnabled?: unknown; classifierConfigured?: unknown; networks?: unknown } | null : null;
+  const value = result?.ok ? result.value as { executionEnabled?: unknown; classifierConfigured?: unknown; networks?: unknown; bitcoinOriginBridge?: unknown } | null : null;
   return value && typeof value.executionEnabled === 'boolean' ? { executionEnabled: value.executionEnabled && (flow !== 'bitcoin-transfer' || value.classifierConfigured === true),
-    ...(Array.isArray(value.networks) && value.networks.every(n => typeof n === 'string') ? { networks: value.networks as string[] } : {}) } : null;
+    ...(Array.isArray(value.networks) && value.networks.every(n => typeof n === 'string') ? { networks: value.networks as string[] } : {}),
+    ...flow === 'bitcoin-transfer' ? { bitcoinOriginBridge: value.bitcoinOriginBridge === true } : {} } : null;
 };
 
 /**

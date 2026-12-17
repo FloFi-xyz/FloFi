@@ -3296,6 +3296,66 @@
     "app.server.universal-router.relay-bitcoin-origin": {
       "path": "apps/reference-dapp/src/server/universal-router/relay-bitcoin-origin.test.ts",
       "stage": "unit"
+    },
+    "app.channels.core.conversation-bitcoin-origin": {
+      "path": "apps/reference-dapp/src/channels/core/conversation-bitcoin-origin.test.ts",
+      "stage": "unit"
+    },
+    "app.components.dashboard.bitcoin-bridge-chat-card": {
+      "path": "apps/reference-dapp/src/components/dashboard/bitcoin-bridge-chat-card.test.tsx",
+      "stage": "unit"
+    },
+    "app.domain.bitcoin-origin-canvas": {
+      "path": "apps/reference-dapp/src/domain/bitcoin-origin-canvas.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.bitcoin-bridge-chat": {
+      "path": "apps/reference-dapp/src/domain/bitcoin-bridge-chat.test.ts",
+      "stage": "unit"
+    },
+    "app.lib.dashboard.data-service-bitcoin": {
+      "path": "apps/reference-dapp/src/lib/dashboard/data-service-bitcoin.test.ts",
+      "stage": "unit"
+    },
+    "app.components.dashboard.bitcoin-bridge-receipt": {
+      "path": "apps/reference-dapp/src/components/dashboard/bitcoin-bridge-receipt.test.tsx",
+      "stage": "unit"
+    },
+    "app.mcp.bitcoin-origin": {
+      "path": "apps/reference-dapp/src/mcp/bitcoin-origin.test.ts",
+      "stage": "unit"
+    },
+    "app.mcp.bitcoin-origin-approval.pg": {
+      "path": "apps/reference-dapp/src/mcp/bitcoin-origin-approval.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.developer.bitcoin-origin": {
+      "path": "apps/reference-dapp/src/developer/bitcoin-origin.test.ts",
+      "stage": "unit"
+    },
+    "app.engine.bitcoin-origin-strategy": {
+      "path": "apps/reference-dapp/src/engine/bitcoin-origin-strategy.test.ts",
+      "stage": "unit"
+    },
+    "app.workflow-runs.bitcoin-origin-runs": {
+      "path": "apps/reference-dapp/src/workflow-runs/bitcoin-origin-runs.test.ts",
+      "stage": "unit"
+    },
+    "app.workflow-runs.bitcoin-origin-run.pg": {
+      "path": "apps/reference-dapp/src/workflow-runs/bitcoin-origin-run.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.mcp.bitcoin-origin-quote": {
+      "path": "apps/reference-dapp/src/mcp/bitcoin-origin-quote.test.ts",
+      "stage": "unit"
+    },
+    "app.mcp.bitcoin-origin-quote.pg": {
+      "path": "apps/reference-dapp/src/mcp/bitcoin-origin-quote.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.backend.bitcoin-origin-preview": {
+      "path": "apps/reference-dapp/backend/bitcoin-origin-preview.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -3775,7 +3835,8 @@
         "apps/reference-dapp/src/server/bitcoin-wallet/availability.ts",
         "apps/reference-dapp/src/server/bitcoin-wallet/bridge-service.ts",
         "apps/reference-dapp/src/components/dashboard/bitcoin-bridge.tsx",
-        "apps/reference-dapp/src/domain/bitcoin-bridge-status.ts"
+        "apps/reference-dapp/src/domain/bitcoin-bridge-status.ts",
+        "apps/reference-dapp/src/components/dashboard/bitcoin-bridge-chat-card.tsx"
       ],
       "suites": [
         "app.accounts.account-csp",
@@ -3854,7 +3915,8 @@
         "app.server.bitcoin-wallet.transfer-service",
         "app.domain.bitcoin-amount",
         "app.domain.bitcoin-transfer-status",
-        "app.server.bitcoin-wallet.bridge-service"
+        "app.server.bitcoin-wallet.bridge-service",
+        "app.components.dashboard.bitcoin-bridge-chat-card"
       ],
       "gaps": [
         "Live Privy is unverified: the suites verify real ES256 access tokens with the official @privy-io/node SDK against a local key, and the browser suite uses the MOCKED loopback Privy stand-in (e2e/privy-emulator.ts). They certify FloFi's verification, linking, isolation and signing-gate rules, not Privy itself; docs/deploy/LIVE-VERIFICATION-PRIVY.md is the owner's live check.",
@@ -5194,7 +5256,8 @@
         "workflow-contracts.revision-state",
         "app.backend.uniswap-position-flow",
         "app.server.solana-lending-flow",
-        "app.backend.bitcoin-transfer-cloud.pg"
+        "app.backend.bitcoin-transfer-cloud.pg",
+        "app.backend.bitcoin-origin-preview"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -5262,7 +5325,8 @@
         "apps/reference-dapp/src/channels/whatsapp/handler.ts",
         "apps/reference-dapp/src/channels/whatsapp/render.ts",
         "apps/reference-dapp/src/channels/whatsapp/transport.ts",
-        "apps/reference-dapp/src/channels/whatsapp/webhook.ts"
+        "apps/reference-dapp/src/channels/whatsapp/webhook.ts",
+        "apps/reference-dapp/src/channels/core/bitcoin-origin.ts"
       ],
       "suites": [
         "app.channels.core.conversation-mainnet",
@@ -5296,7 +5360,8 @@
         "app.accounts.conversation-store-page.pg",
         "app.channels.core.working",
         "app.automations.notify-address",
-        "app.channels.ready-caption"
+        "app.channels.ready-caption",
+        "app.channels.core.conversation-bitcoin-origin"
       ],
       "gaps": [
         "WhatsApp is fixture-only; Telegram provider delivery needs configured acceptance; no cross-provider live guarantee."
@@ -5851,7 +5916,8 @@
         "apps/reference-dapp/src/components/token-amount-text.tsx",
         "apps/reference-dapp/src/components/wallet-address.tsx",
         "apps/reference-dapp/src/components/batch-payment-fields.tsx",
-        "apps/reference-dapp/src/state/dashboard-overview.ts"
+        "apps/reference-dapp/src/state/dashboard-overview.ts",
+        "apps/reference-dapp/src/components/approval-bitcoin-bridge.tsx"
       ],
       "suites": [
         "app.components.canvas-panel-reveal",
@@ -6450,7 +6516,8 @@
         "apps/reference-dapp/src/domain/router-authoring.ts",
         "apps/reference-dapp/src/domain/universal-bridge-authoring.ts",
         "apps/reference-dapp/src/domain/bridge-costs.ts",
-        "apps/reference-dapp/src/domain/buy-bitcoin.ts"
+        "apps/reference-dapp/src/domain/buy-bitcoin.ts",
+        "apps/reference-dapp/src/domain/bitcoin-bridge-authoring.ts"
       ],
       "suites": [
         "app.domain.bridge-requote",
@@ -6462,7 +6529,8 @@
         "reference-reconciler.bridge",
         "app.domain.bridge-costs",
         "app.domain.buy-bitcoin",
-        "app.channels.core.conversation-bitcoin"
+        "app.channels.core.conversation-bitcoin",
+        "app.domain.bitcoin-origin-canvas"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."
@@ -7345,7 +7413,10 @@
         "apps/reference-dapp/src/i18n/pt-jupiter-perps.ts",
         "apps/reference-dapp/src/i18n/pt-bitcoin-send.ts",
         "apps/reference-dapp/src/i18n/pt-product-fix-002.ts",
-        "apps/reference-dapp/src/i18n/pt-bitcoin-crosschain.ts"
+        "apps/reference-dapp/src/i18n/pt-bitcoin-crosschain.ts",
+        "apps/reference-dapp/src/i18n/pt-bitcoin-origin-agents.ts",
+        "apps/reference-dapp/src/i18n/pt-bitcoin-origin-runs.ts",
+        "apps/reference-dapp/src/i18n/pt-bitcoin-origin-surfaces.ts"
       ],
       "suites": [
         "app.e2e.canvas-keyboard",
@@ -7451,7 +7522,8 @@
         "apps/reference-dapp/src/lib/dashboard/record-projection.ts",
         "apps/reference-dapp/src/lib/dashboard/routes.ts",
         "apps/reference-dapp/src/lib/dashboard/run-mapping.ts",
-        "apps/reference-dapp/src/lib/dashboard/types.ts"
+        "apps/reference-dapp/src/lib/dashboard/types.ts",
+        "apps/reference-dapp/src/lib/dashboard/bitcoin-bridge-runs.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
@@ -7467,7 +7539,9 @@
         "reference-linter.composition",
         "reference-reconciler.evidence",
         "workflow-contracts.revision-state",
-        "app.lib.dashboard.terminal-outcomes"
+        "app.lib.dashboard.terminal-outcomes",
+        "app.lib.dashboard.data-service-bitcoin",
+        "app.components.dashboard.bitcoin-bridge-receipt"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -7708,7 +7782,8 @@
         "apps/reference-dapp/src/platform/workflow-visual.ts",
         "apps/reference-dapp/src/platform/external-single-step.ts",
         "apps/reference-dapp/src/platform/native-signing.ts",
-        "apps/reference-dapp/src/platform/bounded-reads.ts"
+        "apps/reference-dapp/src/platform/bounded-reads.ts",
+        "apps/reference-dapp/src/platform/bitcoin-bridge-receipt.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
@@ -7731,7 +7806,13 @@
         "app.platform.native-signing",
         "app.platform.bounded-reads",
         "app.platform.shared-runs-read",
-        "app.platform.execution-reads"
+        "app.platform.execution-reads",
+        "app.mcp.bitcoin-origin",
+        "app.mcp.bitcoin-origin-approval.pg",
+        "app.developer.bitcoin-origin",
+        "app.engine.bitcoin-origin-strategy",
+        "app.mcp.bitcoin-origin-quote",
+        "app.mcp.bitcoin-origin-quote.pg"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -10262,7 +10343,8 @@
         "apps/reference-dapp/src/state/chat-initiation.ts",
         "apps/reference-dapp/src/state/conversation-binding.ts",
         "apps/reference-dapp/src/state/copilot-agent-stream.ts",
-        "apps/reference-dapp/src/domain/bitcoin-send-chat.ts"
+        "apps/reference-dapp/src/domain/bitcoin-send-chat.ts",
+        "apps/reference-dapp/src/domain/bitcoin-bridge-chat.ts"
       ],
       "suites": [
         "app.domain.copilot-context",
@@ -10277,7 +10359,8 @@
         "app.domain.copilot-restore",
         "app.appv2.conversation-sync",
         "app.server.copilot-stream",
-        "app.domain.bitcoin-send-chat"
+        "app.domain.bitcoin-send-chat",
+        "app.domain.bitcoin-bridge-chat"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity."
@@ -11053,7 +11136,8 @@
         "apps/reference-dapp/src/workflow-runs/testdata/evm-batch-plans.fed320e.json",
         "apps/reference-dapp/src/workflow-runs/execution-origins.ts",
         "apps/reference-dapp/src/workflow-runs/approval-page-origin.ts",
-        "apps/reference-dapp/src/workflow-runs/action-page.ts"
+        "apps/reference-dapp/src/workflow-runs/action-page.ts",
+        "apps/reference-dapp/src/workflow-runs/bitcoin-origin-step.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
@@ -11080,7 +11164,9 @@
         "app.platform-fee.revenue-origins.pg",
         "app.workflow-runs.execution-origins",
         "app.backend.execution-origins-cloud.pg",
-        "app.workflow-runs.expiry-observation.pg"
+        "app.workflow-runs.expiry-observation.pg",
+        "app.workflow-runs.bitcoin-origin-runs",
+        "app.workflow-runs.bitcoin-origin-run.pg"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",

@@ -6,7 +6,8 @@ import { WALLET_PRINCIPAL_HEADER, normalizePrincipal } from '../../server/run-ow
 import { embeddedRuntime, flowRuntimeKind } from '../../server/flow-runtime';
 import { workflowOwner, WORKFLOW_OWNER_HEADER } from '../../domain/saved-workflow';
 import { betaIdentityHeaders, currentBetaIdentity } from '../../flight/beta-context';
-import { dashboardRunId, object, optionalText, textValue, toDashboardAttempts, toDashboardRun, workflowRunId } from './run-mapping';
+import { bitcoinBridgeRunId, dashboardRunId, object, optionalText, textValue, toDashboardAttempts, toDashboardRun, workflowRunId } from './run-mapping';
+import { accountBitcoinBridgeReads, bitcoinBridgeEvidence, bitcoinBridgeHistory, toBitcoinBridgeRun, type BitcoinBridgeReads } from './bitcoin-bridge-runs';
 import { attemptDependentStatus } from '../../domain/landed-attempts';
 import { settledWithEvidence } from '../../domain/canonical-execution-status';
 import { orcaLiquidityResponse } from '../../server/orca-liquidity-response';
@@ -74,27 +75,65 @@ async function withAttempts(base: URL, account: string, runs: readonly Dashboard
   }));
   return out;
 }
-export async function loadDashboardSnapshot(expectedAccount: string, cursor: string | null = null, options: { readonly attemptBudgetMs?: number } = {}): Promise<DashboardSnapshot> {
+/** The most recent update first (a run without a time keeps its place after the dated ones). */
+const recency = (run: DashboardRun) => Date.parse(run.updatedAt ?? run.createdAt ?? '') || 0;
+/**
+ * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P07): the signed-in account's Bitcoin-origin runs, read through its own account-scoped Bitcoin flow. A
+ * deployment without the Bitcoin-origin switch, or a request without an account session, has none to show (never another account's).
+ */
+async function accountBitcoinRuns(reads: (() => Promise<BitcoinBridgeReads>) | undefined, account: string, budgetMs = 10_000): Promise<DashboardRun[]> {
+  const read = (async () => {
+    try {
+      const listed = await (await (reads ?? accountBitcoinBridgeReads)()).list();
+      return listed.ok ? bitcoinBridgeHistory(listed.value, account) : [];
+    } catch { return []; }
+  })();
+  // Bounded: a slow Bitcoin read never holds the wallet's history page.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<DashboardRun[]>(resolve => { timer = setTimeout(() => resolve([]), budgetMs); });
+  try { return await Promise.race([read, late]); } finally { clearTimeout(timer); }
+}
+export async function loadDashboardSnapshot(expectedAccount: string, cursor: string | null = null, options: { readonly attemptBudgetMs?: number;
+  /** BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: the account-scoped Bitcoin-origin reads (default: the signed-in account's own Bitcoin flow). */
+  readonly bitcoinBridges?: () => Promise<BitcoinBridgeReads> } = {}): Promise<DashboardSnapshot> {
   const scope = await connection(expectedAccount);
   const empty: DashboardSnapshot = { connection: scope.connection, account: scope.account, runs: [], hasMore: false };
   if (!scope.base || !scope.account) return empty;
   try {
     if (cursor !== null && !/^[A-Za-z0-9_-]{1,400}$/.test(cursor)) throw Error('CURSOR_INVALID');
+    // The first page also lists the signed-in account's Bitcoin-origin runs (an account's runs, never in the wallet-owned `/v1/runs` read); read
+    // alongside it, and never failing the page (it settles to none).
+    const bitcoinRead = cursor === null ? accountBitcoinRuns(options.bitcoinBridges, scope.account) : Promise.resolve([]);
     // V2-QA-016: the history lists execution activity only (submitted, pending, failed, reconciled…), never a simulation or a pre-submission cancellation.
     const query = new URLSearchParams({ limit: '25', history: 'submitted', ...cursor ? { cursor } : {} });
     const value = await cloudGet(scope.base, `v1/runs?${query}`, scope.account);
     if (!object(value) || !Array.isArray(value.items)) throw new Error('CLOUD_API_UNAVAILABLE');
     const runs = value.items.flatMap(item => { const run = toDashboardRun(item, scope.account!); return run ? [run] : []; });
-    return { ...empty, runs: await withAttempts(scope.base, scope.account, runs, options.attemptBudgetMs), hasMore: Boolean(optionalText(value.next)), next: optionalText(value.next) };
+    const [read, bitcoin] = await Promise.all([withAttempts(scope.base, scope.account, runs, options.attemptBudgetMs), bitcoinRead]);
+    const listed = [...read, ...bitcoin.filter(run => !runs.some(other => other.runId === run.runId))];
+    return { ...empty, runs: bitcoin.length ? listed.sort((a, b) => recency(b) - recency(a)) : listed, hasMore: Boolean(optionalText(value.next)), next: optionalText(value.next) };
   } catch { return { ...empty, connection: 'UNAVAILABLE' }; }
 }
 
 /** Details are resolved only after the owned index record is checked. Unknown IDs never become example runs. */
-export async function loadDashboardRunDetail(expectedAccount: string, runId: string): Promise<DashboardDetailResponse> {
+export async function loadDashboardRunDetail(expectedAccount: string, runId: string, options: {
+  /** BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: the account-scoped Bitcoin-origin reads (default: the signed-in account's own Bitcoin flow). */
+  readonly bitcoinBridges?: () => Promise<BitcoinBridgeReads> } = {}): Promise<DashboardDetailResponse> {
   const scope = await connection(expectedAccount);
   const empty: DashboardDetailResponse = { connection: scope.connection, account: scope.account, detail: null };
   if (!scope.base || !scope.account) return empty;
   if (!dashboardRunId(runId)) return { ...empty, connection: 'NOT_FOUND' };
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P07): a Bitcoin-origin run is the signed-in account's own (another account's is not found). Its receipt
+  // is built from the public facts of its durable record; the record itself (route, provider payloads) never leaves the server.
+  if (bitcoinBridgeRunId(runId)) {
+    try {
+      const read = await (await (options.bitcoinBridges ?? accountBitcoinBridgeReads)()).status(runId);
+      if (!read.ok) return { ...empty, connection: /NOT_FOUND|ACCOUNT_SESSION|NOT_ENABLED|ID_INVALID/.test(read.code) ? 'NOT_FOUND' : 'UNAVAILABLE' };
+      const run = toBitcoinBridgeRun(read.value, scope.account);
+      if (!run || run.runId !== runId) return { ...empty, connection: 'NOT_FOUND' };
+      return { ...empty, detail: { run, record: null, attempts: [], evidence: bitcoinBridgeEvidence(run), recordUnavailable: false, evidenceUnavailable: false } };
+    } catch { return { ...empty, connection: 'UNAVAILABLE' }; }
+  }
   try {
     // KAN-31: a single-card run's summary is answered for the History view only (`view=history`).
     const raw = await cloudGet(scope.base, `v1/runs/${encodeURIComponent(runId)}${workflowRunId(runId) ? '?view=history' : ''}`, scope.account);

@@ -2,6 +2,8 @@
 'use client';
 import { BitcoinChatCard } from './dashboard/bitcoin-chat-card';
 import { bitcoinTransferDetails } from '../domain/bitcoin-transfer-authoring';
+import { BitcoinBridgeChatCard } from './dashboard/bitcoin-bridge-chat-card';
+import { bitcoinOriginBridgeDetails, bitcoinOriginLockedRequest } from '../domain/bitcoin-bridge-authoring';
 import { currentSelectedWallet, selectorWalletOwner, subscribeSelectedWallet } from '../wallet/wallet-hint';
 import { claimPendingChatMessage, useTransferMessages } from '../state/transfer-message-draft';
 import { transferMessageKey, transferMessageOf } from '../domain/transfer-message';
@@ -558,6 +560,9 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // Select the same runtime as the existing Simulate surface; presentation never changes its gates.
   const restoredLocalKind = restoredLocalExecutionKind(runtimeWorkflow, recoveryShell ? { composition: composition.recoveryOnly, liquidity: liquidity.recoveryOnly, cow: cow.recoveryOnly } : { composition: false, liquidity: false, cow: false });
   let simulationSource: SimulationSource = sequenceIssue ? { kind: 'unavailable', state: { error: null, busy: false } }
+    // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P02): a Bitcoin-origin bridge is never sent to the account-wallet universal engine (nor any other owner-wallet
+    // runtime): the Bridge from Bitcoin panel below runs it on the native BTC transfer flow.
+    : runtime.kind === 'bitcoin-bridge' ? { kind: 'unavailable', state: { error: null, busy: false } }
     : runtime.kind === 'universal' ? { kind: 'universal', state: universal } : runtime.kind === 'router' ? { kind: 'router', state: routerState }
     : runtime.kind === 'solana-transfer' ? { kind: 'solana-transfer', state: solanaTransfer }
     : runtime.kind === 'transfer' ? { kind: 'transfer', state: transfer }
@@ -645,6 +650,12 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const soleAction = !sequence ? sequenceOrder(state.workflow) : [];
   const bitcoinTransfer = soleAction.length === 1 && !state.workflow.resourceEdges.length
     ? bitcoinTransferDetails(soleAction[0] as Parameters<typeof bitcoinTransferDetails>[0]) : null;
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P02): a lone Bitcoin-origin bridge (a universal bridge node funded in native BTC through Relay) runs on the
+  // Bridge from Bitcoin panel with its request locked, as a lone native BTC Send runs on its card. Its connected destination wallet is the same one
+  // the universal bridge resolves (session, then account, then Credentials; a typed address on the card is explicit).
+  const bitcoinBridge = soleAction.length === 1 && !state.workflow.resourceEdges.length
+    ? bitcoinOriginBridgeDetails(soleAction[0] as Parameters<typeof bitcoinOriginBridgeDetails>[0]) : null;
+  const bitcoinBridgeRequest = bitcoinBridge ? bitcoinOriginLockedRequest(bitcoinBridge, universal.destinationWallet) : null;
   const actionDone = Boolean(!sequence && soleAction.length === 1 && SEQUENCE_RUNTIMES.includes(simulationSource.kind) && liveStep && liveStep.matchesWorkflow !== false &&
     runReconciled(liveStep));
   const actionDelivered = actionDone ? deliveredByRecord(simulationSource.kind, stepRecord, stepAssets(soleAction[0]!).output) : null;
@@ -991,7 +1002,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
       && !connectedWallet.restoring && !jupiter.restoring });
   destinationHeld.current = destinationHold.held;
   const preparedAfterDestination = destinationHold.holds;
-  const prepareKey = !bitcoinTransfer && autoPrepare && approvalWallet && !approvalGate && !walletIssue && signer && actionable && !authoringIncomplete && !simulationDisabled && !currentExecution(executionProgress)
+  const prepareKey = !bitcoinTransfer && !bitcoinBridge && autoPrepare && approvalWallet && !approvalGate && !walletIssue && signer && actionable && !authoringIncomplete && !simulationDisabled && !currentExecution(executionProgress)
     && !preparedAfterDestination
     ? `${state.workflow.workflowId}:${state.workflow.revision}:${restorationEpoch}:${signer}:${reviewBinding.wallet.chain}:${connectedWallet.revision}:${jupiter.revision}` : null;
   const preparedFor = useRef<string | null>(null);
@@ -1405,7 +1416,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   if (surface === 'signing') return <div className="app-shell signing-shell" inert={!interactive}><a className="skip-link" href="#workspace">{tr("Skip to workspace")}</a>
     <TopBar compact tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering}/>
     {flightNoticeView}
-    {bitcoinTransfer ? <main id="workspace" className="main"><div className="approval-notice-slot" ref={approvalSlot}/></main>
+    {bitcoinTransfer || bitcoinBridge ? <main id="workspace" className="main"><div className="approval-notice-slot" ref={approvalSlot}/></main>
       : <SigningSurface {...lifecycleState} controls={lifecycleControls} workflowName={workflowName} simulate={simulateAgain} simulationDisabled={simulationDisabled || !actionable}
       simulationReason={simulationReason} destinationIssue={destinationBlocked} destinationLoading={Boolean(destinationLoading)} destinationActions={destinationActions}
       gated={approvalGate} walletIssue={walletIssue} networkAction={networkAction} walletRequestError={walletConnection.notice ? tr(...walletConnection.notice) : null} connectWallet={() => void walletConnection.connect()} approvalSlot={approvalSlot} request={approvalCard} onViewInFloFi={onViewInFloFi}
@@ -1457,7 +1468,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     attention: Boolean(sourceState.recoveryOnly) || recordNeedsAttention(sourceState.record) };
   // The Bitcoin coordinator owns estimation, review, authorization and progress for one isolated send.
   const bitcoin = !approvalSlot && !approvalGate && !autoPrepare ? bitcoinTransfer : null;
-  const stageReasons = chatFirst && !bitcoin ? editorStageReasons({ actionable, reviewed: stageSignals.reviewed || stageSignals.run, lifecycleBeyondSimulation: stageSignals.beyond,
+  const bitcoinOrigin = !approvalSlot && !approvalGate && !autoPrepare ? bitcoinBridge : null;
+  const stageReasons = chatFirst && !bitcoin && !bitcoinOrigin ? editorStageReasons({ actionable, reviewed: stageSignals.reviewed || stageSignals.run, lifecycleBeyondSimulation: stageSignals.beyond,
     executionEvidence: stageSignals.started || stageSignals.sequence || stageSignals.recovery || stageSignals.cow || stageSignals.live || stageSignals.recoveryRecord
       || stageSignals.attention }) : undefined;
   const editorStepper = <EditorStepper tab={tab} setTab={setTab} disabled={Boolean(simulateHeld || approvalGate || networkQuestion && !actionable)} incomplete={simulateHeld}
@@ -1568,7 +1580,15 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // APPV2: the stage and its footer are named so an optional presentation receives the same two elements the Editor shows below.
   const stage = wrapStage(<main id="workspace" className={`main workflow-workspace${tab === 'Build' ? ' build-workspace' : ''}`} data-workspace-toolbox={tab === 'Build' ? workspaceToolboxMode : undefined} tabIndex={-1} aria-label={tr(tab === 'Build' ? 'Workflow workspace' : tab === 'Simulate' ? 'Simulation workspace' : 'Execution workspace')}>
       {tab === 'Build' && surface === 'workspace' && !approvalSlot && !approvalGate && <PublishedStudioMetadata/>}
-      {bitcoin && tab !== 'Build' ? <section className="panel">
+      {bitcoinOrigin && tab !== 'Build' ? <section className="panel">
+        <button type="button" className="simulation-back" onClick={() => setTab('Build')}>{tr('Back to the Canvas')}</button>
+        {bitcoinBridgeRequest ? <BitcoinBridgeChatCard key={JSON.stringify([state.workflow.workflowId, state.workflow.revision, bitcoinBridgeRequest])} request={bitcoinBridgeRequest}
+          onContinue={tab === 'Simulate' ? () => setTab('Execute') : undefined}/>
+          // The receiving wallet of the destination ecosystem is not known yet: said as the universal bridge says it, with Connect (nothing is assumed).
+          : <div role="status"><p>{tr(destinationIssueMessage(universal.destinationIssue ?? DESTINATION_ISSUE.REQUIRED), bitcoinBridge!.destinationLabel, bitcoinBridge!.ecosystem === 'SOLANA' ? 'Solana' : 'EVM')}</p>
+            {universal.destinationIssue !== DESTINATION_ISSUE.LOADING && <button type="button" onClick={() => void (bitcoinBridge!.ecosystem === 'SOLANA' ? jupiter.connect('solana:mainnet') : connectedWallet.connect())}>
+              {tr(bitcoinBridge!.ecosystem === 'SOLANA' ? 'Connect a Solana wallet' : 'Connect an EVM wallet')}</button>}</div>}
+      </section> : bitcoin && tab !== 'Build' ? <section className="panel">
         <button type="button" className="simulation-back" onClick={() => setTab('Build')}>{tr('Back to the Canvas')}</button>
         <BitcoinChatCard key={JSON.stringify([state.workflow.workflowId, state.workflow.revision])} locked
           onContinue={tab === 'Simulate' ? () => setTab('Execute') : undefined}
@@ -1593,7 +1613,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
       <MobileBuildNavigation stage={tab === 'Build' ? 'Build' : tab === 'Simulate' ? 'Simulate' : 'Execute'} pane={mobile.pane} onPane={mobile.show} unread={mobile.unread}/>
       {state.error && <div className="error-banner" role="alert"><strong>{tr("Edit not applied")}</strong><span>{tr(tab !== 'Build' ? 'Review the workflow configuration on the Canvas before simulating again.' : state.error)}</span></div>}
     </main>);
-  const stageFooter = bitcoin ? tab === 'Build' && <div className="canvas-lifecycle-control">
+  const stageFooter = bitcoin || bitcoinOrigin ? tab === 'Build' && <div className="canvas-lifecycle-control">
     <button type="button" className="primary" disabled={simulateHeld} onClick={() => setTab('Simulate')}>{tr('Simulate workflow')}</button>
   </div> : (chatFirst || tab !== 'Execute' || reviewBlock) && <SummaryBar tab={tab} setTab={setTab} canvasOwnsAction primaryAction={footerAction ?? undefined} overview={footerOverview} showStep={showStep}
       simulationBlocked={Boolean(walletIssue || simulationDisabled || !actionable || lifecycleState.invalidWorkflow)} simulation={footerStatusSource} networkQuestion={networkQuestion}

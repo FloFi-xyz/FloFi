@@ -252,8 +252,10 @@ export function planBitcoinTransfer(input: BitcoinTransferPlanInput): BitcoinTra
   const { count, explicitInputs, sent, fee, change, virtualSize } = choice;
   const selected = explicitInputs ?? eligible.slice(0, count);
   if (sent < recipientDust) return fail('BITCOIN_TRANSFER_OUTPUT_DUST');
-  const outputs = [{ scriptPubKey: recipient.scriptPubKey, valueSats: sent.toString() }, ...memoScript ? [{ scriptPubKey: memoScript, valueSats: '0' }] : [],
-    ...change > 0n ? [{ scriptPubKey: owner.scriptPubKey, valueSats: change.toString() }] : []];
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P08): recipient, change, then the order marker — the output order of Relay's own deposit PSBT. Relay's
+  // documentation does not state whether its indexer depends on it, so a bridge deposit keeps the provider's order (an ordinary transfer has no marker).
+  const outputs = [{ scriptPubKey: recipient.scriptPubKey, valueSats: sent.toString() },
+    ...change > 0n ? [{ scriptPubKey: owner.scriptPubKey, valueSats: change.toString() }] : [], ...memoScript ? [{ scriptPubKey: memoScript, valueSats: '0' }] : []];
   const unsigned = bitcoinTransferBytes(selected, outputs).unsigned;
   const psbt = buildPsbt(unsigned, selected, outputs), { txid } = parseBitcoinTransaction(unsigned.toString('hex'));
   const commitment = createHash('sha256').update('flofi/bitcoin-transfer/v1\n').update(JSON.stringify([psbt, input.feeRateSatPerVbyte, maximumFee.toString()])).digest('hex');

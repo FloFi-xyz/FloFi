@@ -11,7 +11,8 @@
  */
 import { refusalReason, routeRefusalsFor } from '../domain/route-refusals.ts';
 import type { PreviewPlan, SimulationView } from '../mcp/simulation.ts';
-import { previewPlan, projectJupiterMarketQuote, projectSimulation } from '../mcp/simulation.ts';
+import { previewPlan, projectBitcoinOriginQuote, projectJupiterMarketQuote, projectSimulation } from '../mcp/simulation.ts';
+import { isBitcoinOriginBridge } from '../engine/strategy-spec';
 import type { McpRuntime as EngineRuntime } from '../mcp/runtime.ts';
 import type { Composition } from '../engine/strategy-engine';
 import { PlatformRefusal, refuse } from './refusal.ts';
@@ -22,7 +23,8 @@ import { operationWalletAddress, resolveOperationWallet } from '../domain/wallet
 import type { WalletRef } from './handoff-store.ts';
 import { routerNetworkOf } from '../domain/router-authoring.ts';
 import { bestPreparedBridge, certifiedBridgeCandidates, stopsBridgeSelection } from '../domain/bridge-selection.ts';
-import { UNIVERSAL_QUOTE_SUBJECTS, validateUniversalBridgeWorkflow, type SemanticWorkflow, type UniversalRoutingProvider } from '@defi-workflow-engine/workflow-contracts';
+import { isBitcoinOriginBridgeNode, parseBitcoinAddress, readBitcoinOriginBridge, UNIVERSAL_QUOTE_SUBJECTS, universalNetworkOfChain, validateUniversalBridgeWorkflow,
+  type SemanticWorkflow, type UniversalRoutingProvider } from '@defi-workflow-engine/workflow-contracts';
 
 /**
  * P0 catalog reliability (P0-E): three simultaneous read-only MCP simulations (an Arbitrum swap, a Base → Arbitrum bridge and a Base Aave supply)
@@ -144,6 +146,68 @@ export async function simulatePreview(runtime: EngineRuntime, request: PreviewRe
   return previewBoundStep(runtime, c, plan, binding, request, options);
 }
 
+/** BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P03): a FloFi account and the external UniSat address it durably linked on FloFi (read server-side, never a request value). */
+export type BitcoinOriginWallet = { readonly account: string; readonly address: string };
+export type BitcoinOriginPreview = { readonly composition: Composition; readonly flow: 'bitcoin-transfer'; readonly view: SimulationView;
+  /** The account's own linked UniSat address the quote was computed for (its public UTXOs). Never an owner proof or an authorization. */
+  readonly simulationSubject: string };
+/**
+ * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P03): a genuine read-only quote of ONE Bitcoin-origin conversion for the account's own linked UniSat wallet: the
+ * `bitcoin-transfer` flow's Bitcoin-origin Simulate (`bridgeSimulate`, the existing `btcx-` coordinator: Relay's live quote for that address, then FloFi's
+ * deposit plan and its Bitcoin network fee) through the runtime's preview, on per-call storage: nothing is stored, reserved, signed or sent, and the result
+ * cannot be authorized. The source address comes only from `wallet` (the surface's server-side read of the account's link); a request's
+ * `simulationSubject` is refused. Exact amounts only (the composed strategy's sats): a percentage, half or MAX is chosen in FloFi.
+ *
+ * Refusals: the composition's own code; `SIMULATION_SUBJECT_INVALID`; `BITCOIN_ORIGIN_BRIDGE_NOT_ENABLED` (the deployment's switch, read before anything
+ * else); `SIMULATION_REQUIRES_OWNER_BROWSER` with `unlinked` when the account has no linked UniSat wallet; `UNIVERSAL_DESTINATION_WALLET_REQUIRED`;
+ * `SIMULATION_BUSY` / `SIMULATION_RATE_LIMITED`; or the flow's own classified code.
+ */
+export async function simulateBitcoinOriginPreview(runtime: EngineRuntime, request: PreviewRequest, wallet: BitcoinOriginSubject['wallet'],
+  options: PreviewOptions & { readonly unlinked?: Readonly<Record<string, unknown>> } = {}): Promise<BitcoinOriginPreview> {
+  const c = composeSingleStep(request.strategy, request.workflowHash, 'SIMULATE_ONE_STEP_AT_A_TIME', options.scope ?? networkScope(), 'SIMULATION_REQUIRES_OWNER_BROWSER');
+  // The source is never a request value: only the account's own linked wallet.
+  if (request.simulationSubject !== undefined) return refuse('SIMULATION_SUBJECT_INVALID');
+  return previewBitcoinOriginStep(runtime, c, request, { wallet, unlinked: options.unlinked ?? {} }, options);
+}
+/** How a surface previews a Bitcoin-origin step: the server-side read of the account's linked wallet, and the extras of its refusal when there is none. */
+export type BitcoinOriginSubject = { readonly wallet: () => Promise<BitcoinOriginWallet | null>; readonly unlinked: Readonly<Record<string, unknown>> };
+/** One composed Bitcoin-origin step's quote (single step, or the first step of a workflow preview); the source address only from `subject.wallet`. */
+async function previewBitcoinOriginStep(runtime: EngineRuntime, c: Composition, request: PreviewRequest, subject: BitcoinOriginSubject,
+  options: PreviewOptions): Promise<BitcoinOriginPreview> {
+  const nodes = (c.workflow as SemanticWorkflow).nodes.filter(isBitcoinOriginBridgeNode);
+  if (!isBitcoinOriginBridge(c.strategy) || nodes.length !== 1) return refuse('SIMULATION_REQUIRES_OWNER_BROWSER', subject.unlinked);
+  // The deployment's activation switch (operator-held); unknown here (a flow that is off answers no `info`) leaves the decision to the flow, which refuses too.
+  const info = runtime.info ? await runtime.info('bitcoin-transfer') : null;
+  if (info && info.bitcoinOriginBridge !== true) return refuse('BITCOIN_ORIGIN_BRIDGE_NOT_ENABLED');
+  const owner = await subject.wallet();
+  if (!owner || !/^acct_[0-9a-f]{32}$/.test(owner.account) || parseBitcoinAddress(owner.address)?.type !== 'P2WPKH')
+    return refuse('SIMULATION_REQUIRES_OWNER_BROWSER', subject.unlinked);
+  const fields = readBitcoinOriginBridge(nodes[0]!);
+  let recipient: string;
+  if (fields.recipient === 'CONNECTED_DESTINATION_WALLET' || fields.recipient === 'CONNECTED_OWNER') {
+    // The quote's recipient only (Relay quotes to an address): an explicit read-only subject of the destination ecosystem, or the account's linked wallet.
+    const destination: WalletSubject = universalNetworkOfChain(fields.destinationChain)?.ecosystem === 'SOLANA' ? 'SOLANA' : 'EVM';
+    const explicit = request.simulationSubjects?.[subjectEcosystem(destination)];
+    if (explicit !== undefined) recipient = operationWalletAddress(subjectEcosystem(destination), explicit) ?? refuse('SIMULATION_SUBJECT_INVALID');
+    else {
+      const linked = await linkedSubject(destination, options.simulationWallets);
+      if (linked.kind !== 'RESOLVED') return refuse('UNIVERSAL_DESTINATION_WALLET_REQUIRED');
+      recipient = linked.address;
+    }
+  } else recipient = fields.recipient;
+  const admission = await admitSimulation(options.budget, options.signal);
+  if (admission !== 'GRANTED') return refuse(admission);
+  let preview;
+  try {
+    preview = await runtime.preview('bitcoin-transfer', [owner.account, { owner: owner.address, destinationChain: fields.destinationChain, outputAsset: fields.outputAsset,
+      amount: { kind: 'SATS', sats: fields.amountSats }, recipient, slippageBps: fields.slippageBps }], undefined, options.signal);
+  } finally { releaseSimulationSlot(); }
+  if (!preview.ok) return refuse(preview.code);
+  const view = projectBitcoinOriginQuote(preview.value, { account: owner.account, owner: owner.address, destinationChain: fields.destinationChain,
+    amountSats: fields.amountSats, recipient });
+  return { composition: c, flow: 'bitcoin-transfer', view, simulationSubject: owner.address };
+}
+
 // The runtime owns the full adapter record. Selection reads only these shared preview fields.
 type BridgePreview = {
   format: string; workflow: SemanticWorkflow; provenance: string; owner: string; phase: string;
@@ -256,7 +320,14 @@ export type WorkflowStepPreview = { readonly index: number; readonly workflowHas
  * preceding transaction will deliver. That is reported as pending settlement, never fabricated as a successful simulation. The
  * durable workflow runner re-simulates the exact received amount after reconciliation and before the next Manifest/signature.
  */
-export async function simulateWorkflowPreview(runtime: EngineRuntime, request: PreviewRequest, options: PreviewOptions = {}) {
+export async function simulateWorkflowPreview(runtime: EngineRuntime, request: PreviewRequest,
+  options: PreviewOptions & {
+    /**
+     * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P03): a surface that holds the account's linked UniSat wallet quotes a Bitcoin-origin step with it
+     * (`simulateBitcoinOriginPreview`'s rules; a request's `simulationSubject` belongs to the other steps and is never its source). Absent: such a step
+     * is NOT_COMPLETED (SIMULATION_REQUIRES_OWNER_BROWSER), as before.
+     */
+    readonly bitcoinOrigin?: BitcoinOriginSubject } = {}) {
   const workflow = composeWorkflowOrRefuse(request.strategy, request.workflowHash, options.scope ?? networkScope());
   const steps: WorkflowStepPreview[] = [];
   let budget: Promise<boolean> | undefined;
@@ -277,6 +348,13 @@ export async function simulateWorkflowPreview(runtime: EngineRuntime, request: P
     const plan = previewPlan(composition.strategy);
     let binding: SubjectBinding = { address: null, source: 'NONE' };
     try {
+      if (options.bitcoinOrigin && isBitcoinOriginBridge(composition.strategy)) {
+        const quoted = await previewBitcoinOriginStep(runtime, composition, request, options.bitcoinOrigin, stepOptions);
+        binding = { address: quoted.simulationSubject, source: 'ACCOUNT_WALLET' };
+        steps.push({ index, workflowHash: composition.workflowHash, flow: quoted.flow, state: 'SIMULATED', code: null, amountFrom: dependencies,
+          simulationSubject: binding.address, subjectSource: binding.source, view: quoted.view });
+        continue;
+      }
       if ('code' in plan) throw new PlatformRefusal(plan.code);
       binding = await previewSubject(plan, request, stepOptions, true);
       const preview = await previewBoundStep(runtime, composition, plan, binding, request, stepOptions);

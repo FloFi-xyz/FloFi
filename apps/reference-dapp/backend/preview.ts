@@ -48,7 +48,11 @@ export async function jupiterSlippagePreview(input: unknown, http: FlowDeps['htt
 
 
 /** The one preview method per flow. A flow missing here has no preview (e.g. Orca liquidity needs a browser-generated key). */
-export const PREVIEW_METHODS: Readonly<Partial<Record<FlowName, 'simulate' | 'prepare'>>> = Object.freeze({
+export const PREVIEW_METHODS: Readonly<Partial<Record<FlowName, 'simulate' | 'prepare' | 'bridgeSimulate'>>> = Object.freeze({
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P03): a Bitcoin-origin conversion previews on its `btcx-` coordinator's unchanged Simulate (Relay's live quote
+  // for the account's own UniSat address, then FloFi's deposit plan and fee) on this per-call storage: nothing is persisted, reserved or signed (the
+  // reservations are taken at Authorize, which needs a durable run), and the switch GRYLOO_BITCOIN_ORIGIN_BRIDGE still decides (off: refused).
+  'bitcoin-transfer': 'bridgeSimulate',
   'crosschain-router': 'simulate', 'crosschain-router-testnet': 'simulate', 'aave-supply': 'simulate', 'base-sepolia-swap': 'prepare',
   'uniswap-liquidity': 'simulate', 'jupiter-swap': 'simulate', 'solana-devnet-swap': 'simulate', 'lending-composition': 'simulate',
   // BUILD-RH-002: Robinhood Chain (real funds) previews are the same read-only simulations; nothing is authorized, signed or sent.

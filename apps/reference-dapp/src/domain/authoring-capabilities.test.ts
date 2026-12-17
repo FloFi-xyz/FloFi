@@ -134,7 +134,9 @@ describe('BUILD-BASE-001 one capability truth for Canvas, Chat, Copilot and MCP'
   }));
   // BTC-NATIVE-001: Buy Bitcoin examples are authored by the deterministic Buy Bitcoin journey (buy-bitcoin.test.ts, conversation-bitcoin.test.ts), never the Copilot.
   // BUILD-BITCOIN-WALLET-003: so is the native BTC Send (deterministic chat grammar and channel reader: commands.ts, conversation-bitcoin.test.ts).
-  it.each(STRATEGY_EXAMPLES.filter(example => !example.id.startsWith('buy-bitcoin-') && example.id !== 'transfer-bitcoin').map(example => [example.id, example.strategy] as const))('%s: said in normal language, the Copilot authors the MCP workflow (same platform hash)',
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: so is a Bitcoin-origin conversion (exact chat grammar, the channels' reader: conversation-bitcoin-origin.test.ts).
+  it.each(STRATEGY_EXAMPLES.filter(example => !example.id.startsWith('buy-bitcoin-') && example.id !== 'transfer-bitcoin' && !example.id.startsWith('bitcoin-origin-'))
+    .map(example => [example.id, example.strategy] as const))('%s: said in normal language, the Copilot authors the MCP workflow (same platform hash)',
     (_, strategy) => withEngineeringScope(() => {
       const { text, model } = naturalTurn(strategy);
       const session = new CopilotSession([], EXAMPLE_ACCOUNT);

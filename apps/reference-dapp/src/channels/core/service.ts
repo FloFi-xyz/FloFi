@@ -20,13 +20,23 @@
 import { failureText, looksSecret } from '../../domain/copilot-conversation';
 import { stepSummary } from '../../domain/copilot-answers';
 import type { WorkflowStep } from '../../domain/workflow-steps';
-import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
+import { BITCOIN_ORIGIN_RELAY_OUTPUTS, UNIVERSAL_NETWORKS, type BitcoinOriginOutput } from '@defi-workflow-engine/workflow-contracts';
 /**
  * BTC-NATIVE-001 (channels review): a step that delivers to Bitcoin names its Bitcoin address in its own line, whatever authored it (Buy Bitcoin,
  * the exact grammar or the Copilot) and however the notes are shortened: the irreversible destination is never left out of "Strategy ready".
  */
 export function readyLine(step: WorkflowStep, language: ChannelLanguage): string {
   const line = stepSummary(step, language), d = step.detail;
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin conversion names its source (BTC on Bitcoin), the destination network and asset, an explicit
+  // recipient, and where it is signed (the owner's own UniSat wallet, in FloFi), in its own line.
+  if (d.type === 'UNIVERSAL_BRIDGE' && d.input.source === 'bitcoin') {
+    const pt = language === 'PT', network = UNIVERSAL_NETWORKS[d.input.destination], [written] = d.input.outputAsset.split('@');
+    const symbol = ((BITCOIN_ORIGIN_RELAY_OUTPUTS as Readonly<Record<string, readonly BitcoinOriginOutput[]>>)[d.input.destination] ?? [])
+      .find(o => o.address === null ? o.symbol === written : o.address.toLowerCase() === written!.toLowerCase())?.symbol ?? d.input.outputAsset;
+    const to = d.input.recipient ? ` · ${pt ? 'destinatário' : 'recipient'} ${d.input.recipient}` : '';
+    return pt ? `Converter ${d.input.amount} BTC (Bitcoin) → ${symbol} na ${network.name}${to} · assinatura na sua carteira UniSat, na FloFi`
+      : `Convert ${d.input.amount} BTC (Bitcoin) → ${symbol} on ${network.name}${to} · signed in your own UniSat wallet, in FloFi`;
+  }
   if (d.type === 'TRANSFER' && d.input.network === 'Bitcoin')
     return `${line} · ${language === 'PT' ? 'endereço Bitcoin' : 'Bitcoin address'} ${d.input.recipient}`;
   return d.type === 'UNIVERSAL_BRIDGE' && UNIVERSAL_NETWORKS[d.input.destination].ecosystem === 'BITCOIN' && d.input.recipient

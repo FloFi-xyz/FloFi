@@ -23,6 +23,7 @@ import { useLocale } from '../i18n/locale';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { BitcoinChatCard } from './dashboard/bitcoin-chat-card';
+import { ApprovalBitcoinBridge } from './approval-bitcoin-bridge';
 import { bitcoinTransferDetails } from '../domain/bitcoin-transfer-authoring';
 import { appliedMcpApprovalView, approvalHandoffPreview, approvalHandoffView, claimApprovalHandoff, markApprovalApplied, openBrowserApprovalHandoff, resumeApprovalHandoff, setAppliedDeveloperSharing, setAppliedMcpSharing, setApprovalSharing } from '../app/approve-action';
 import { DEVELOPER_LINK_PREFIX } from '../developer/link-format';
@@ -35,7 +36,7 @@ import { CIRCLE_REFUSAL } from '../domain/token-fee';
 import { SOLANA_BATCH_FALLBACK, SOLANA_BATCH_REFUSAL } from '../domain/approved-ux';
 import { floFiWalletMessage } from '../wallet/flofi-signing';
 import type { ClaimedProposal } from '../platform/approvals';
-import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { isBitcoinOriginBridgeNode, readBitcoinOriginBridge, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { useWorkflow } from '../state/workflow-store';
 import type { SolanaWalletChain } from '../wallet/solana-wallet';
 import { useWalletProof, WalletProof, walletProofMessage } from './wallet-proof';
@@ -551,6 +552,21 @@ export function ApprovalHandoff({ onAutomationChange, slot = null, surface = 'ca
   const bitcoin = loaded && ownerPresent && view.steps.length === 1 && view.steps[0]?.network === 'bitcoin' &&
     savedWorkflowHash(state.workflow as SemanticWorkflow) === view.workflowHash
     ? (state.workflow as SemanticWorkflow).nodes.map(bitcoinTransferDetails).find(Boolean) : null;
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: one Bitcoin-origin conversion runs in the Bridge from Bitcoin panel, locked to the reviewed node and bound to
+  // this approval; its connected destination wallet is the wallet of that network proven on this page.
+  const bitcoinBridge = loaded && ownerPresent && view.steps.length === 1 && view.steps[0]?.network === 'bitcoin' && view.steps[0]?.action === 'bridge' &&
+    savedWorkflowHash(state.workflow as SemanticWorkflow) === view.workflowHash
+    ? (() => { const nodes = (state.workflow as SemanticWorkflow).nodes.filter(isBitcoinOriginBridgeNode);
+      try { return nodes.length === 1 ? readBitcoinOriginBridge(nodes[0]!) : null; } catch { return null; } })() : null;
+  const provenWallets = { eip155: view.walletNamespace === 'eip155' ? proven : otherNamespace === 'eip155' ? secondProof.proven : null,
+    solana: view.walletNamespace === 'solana' ? proven : otherNamespace === 'solana' ? secondProof.proven : null };
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P06): a sequence's first step is a Bitcoin-origin conversion. Its delivery funds the next step, so it goes to
+  // the run's own wallet of the destination network (the server re-checks the step and that wallet before binding the run).
+  const runStepBridge = !bitcoinBridge && loaded && view.workflowRun?.step?.index === 0 && (state.workflow as SemanticWorkflow).nodes.length === 1
+    ? (() => { const node = (state.workflow as SemanticWorkflow).nodes[0]!;
+      try { return isBitcoinOriginBridgeNode(node) ? readBitcoinOriginBridge(node) : null; } catch { return null; } })() : null;
+  const runWallet = view.workflowRun?.stepDestinationWallet ?? view.workflowRun?.stepWallet ?? null;
+  const runWallets = runStepBridge ? runStepBridge.destinationChain.startsWith('solana:') ? { eip155: null, solana: runWallet } : { eip155: runWallet, solana: null } : null;
   const networks = [...new Set(view.steps.flatMap(s => [s.network, s.destinationNetwork].filter(Boolean)))].join(' → ');
   let message: ReactNode;
   const notice = APPROVAL_NOTICE[approvalNoticePhase(execution, view.workflowRun?.run)];
@@ -587,6 +603,8 @@ export function ApprovalHandoff({ onAutomationChange, slot = null, surface = 'ca
     {otherNamespace && !claimed && <p className="muted">{tr('This workflow uses an EVM wallet and a Solana wallet: both must be proven before it starts.')}</p>}
     {bitcoin && <BitcoinChatCard key={view.approvalId} locked handoffId={view.approvalId}
       request={{ intent: 'SEND', recipient: bitcoin.recipient, amount: { kind: 'SATS', sats: bitcoin.amountSats } }}/>}
+    {bitcoinBridge && <ApprovalBitcoinBridge key={view.approvalId} approvalId={view.approvalId} bridge={bitcoinBridge} wallets={provenWallets}/>}
+    {runStepBridge && runWallets && <ApprovalBitcoinBridge key={`${view.approvalId}:step0`} approvalId={view.approvalId} bridge={runStepBridge} wallets={runWallets}/>}
     {view.workflowRun && <WorkflowRunPanel claim={view.workflowRun} approvalId={view.approvalId} secret={secret && SECRET.test(secret) ? secret : null} statusShared={view.statusShared}
       onProposal={onRunProposal} onError={setError}/>}
     {!fromAutomation && !fromEditor && <label className="approval-share"><input type="checkbox" disabled={busy || mcpSharingUnavailable || Boolean(recovery && !appliedDeveloper && !appliedMcp)} checked={sharing}

@@ -64,6 +64,8 @@ function amountIn(text: string, folded: string): { amount?: BitcoinTransferAmoun
   if (words(folded, ALL)) return { amount: { kind: 'PERCENT', percent: 100 } };
   return {};
 }
+/** BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: the same amount reading (BTC, sats, a percentage, half, all/max) for the chat's Bitcoin-origin conversions. */
+export const bitcoinChatAmount = (text: string): { amount?: BitcoinTransferAmount; invalid?: true } => amountIn(text, fold(text));
 
 const TEXT: Readonly<Record<BitcoinChatIntent, Readonly<Record<BitcoinChatLanguage, string>>>> = {
   SEND: {
