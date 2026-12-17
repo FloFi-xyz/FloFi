@@ -106,7 +106,7 @@ export const portugueseBuyBitcoin: Readonly<Record<string, string>> = {
   'Your Bitcoin wallet was requested. Refresh to check when it is ready.': 'A criação da sua carteira Bitcoin foi solicitada. Atualize para ver quando estiver pronta.',
   'Bitcoin balances and history are temporarily unavailable.': 'Os saldos e o histórico de Bitcoin estão temporariamente indisponíveis.',
   'Receive Bitcoin': 'Receber Bitcoin',
-  'Use this address for native BTC on Bitcoin Mainnet.': 'Use este endereço para receber BTC nativo na rede principal do Bitcoin.',
+  'Use this address for native BTC on Bitcoin.': 'Use este endereço para receber BTC nativo na rede Bitcoin.',
   'Bitcoin address copied.': 'Endereço Bitcoin copiado.',
   'Show QR code': 'Mostrar código QR',
   'Hide QR code': 'Ocultar código QR',

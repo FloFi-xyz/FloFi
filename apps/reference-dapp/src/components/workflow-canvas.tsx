@@ -439,6 +439,8 @@ type BuildCanvasProps = { environment?: WalletEnvironment; selectedId: string | 
    * which describes a workflow that is not executing. Absent: the authoring state is shown.
    */
   runStatus?: string | null;
+  /** BUILD-FLOFI-PRODUCT-FIX-005 (P01): `runStatus` describes processing that is genuinely ongoing (its dot pulses; reduced motion keeps it still). */
+  runProcessing?: boolean;
   /** BUILD-FLOFI-MAINNET-EXEC-002: the header's New workflow button (the shell's `startNewWorkflow`); absent: no button. */
   onNewWorkflow?: (() => void) | undefined;
   /**
@@ -466,7 +468,7 @@ export function WorkflowCanvas(props: BuildCanvasProps | { mode: 'simulate'; wor
 }
 
 const NO_QUEUED: readonly CanvasActionSetup[] = Object.freeze([]);
-function BuildCanvas({ environment, selectedId, select, openSettings, settingsId = null, workflowName = 'Your Workflow', renameWorkflow = () => {}, onSave, estimateOwner, onToolboxModeChange, onAutomate, overview, runActive = false, runStatus = null, onNewWorkflow, execution: executionInput = null }: BuildCanvasProps) {
+function BuildCanvas({ environment, selectedId, select, openSettings, settingsId = null, workflowName = 'Your Workflow', renameWorkflow = () => {}, onSave, estimateOwner, onToolboxModeChange, onAutomate, overview, runActive = false, runStatus = null, runProcessing = false, onNewWorkflow, execution: executionInput = null }: BuildCanvasProps) {
   const { t: tr } = useLocale();
   const { state, dispatch, context, canvasLayout, rememberCanvasViewport, forgetCanvasViewport, canUndo, canRedo, undo, redo, moveCanvasNodes, addCanvasCommand, duplicateCanvasNodes, propose, review,
     sequence = null, actionSetup = null, queuedSetups = NO_QUEUED, amountInputs = {}, bridgeNetworkInputs = {}, cryptoSelections = {}, recipientInputs = {}, editCanvasRecipient, editCryptoSelection, startActionSetup, startStocksSetup, editCanvasAmount, editSwapSetupDirection, editBridgeNetworks, cancelCanvasAmount, reviewCanvasAmount, commitCanvasAmount, removeActionSetup, pending, applyProposal, dismissProposal,
@@ -1409,7 +1411,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
         {overview && overview.networks.length > 0 && <EditorNetworkChips networks={overview.networks}/>}
         {networkPending && <span className="editor-network-chips editor-network-pending"><span className="editor-network-pending-dot" aria-hidden="true"/>{tr('Network?')}</span>}
         <span className="revision">{stepCount}</span>
-        {overview && (runActive && runStatus ? <span className="editor-state-pill" data-editor-state={/needs attention|uncertain/i.test(runStatus) ? 'attention' : 'executing'} title={tr(runStatus)}><span className="sr-only">{tr('Workflow state: ')}</span><span className="editor-state-label">{tr(runStatus)}</span></span>
+        {overview && (runActive && runStatus ? <span className="editor-state-pill" data-editor-state={/needs attention|uncertain/i.test(runStatus) ? 'attention' : 'executing'} data-processing={runProcessing ? 'true' : undefined} title={tr(runStatus)}><span className="sr-only">{tr('Workflow state: ')}</span><span className="editor-state-label">{tr(runStatus)}</span></span>
           : <span className="editor-state-pill" data-editor-state={overview.state} title={tr(editorStateDetail(overview))}><span className="sr-only">{tr('Workflow state: ')}</span><span className="editor-state-label">{tr(EDITOR_STATE_LABEL[overview.state])}</span></span>)}
       </div></div>
       {/* BUILD-FLOFI-UX-EDITOR-FINOPS-001 (A2): the discreet Create → Simulate → Execute indicator inside the Editor header (the shell's own control). */}

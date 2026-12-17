@@ -258,7 +258,7 @@ function BitcoinWalletAddress({ address, currentPrivyToken, exportWallet, checkC
   return <div className={styles.detailsBody}>
     <section>
       <h3>{t('Receive Bitcoin')}</h3>
-      <p className={styles.note}>{t('Use this address for native BTC on Bitcoin Mainnet.')}</p>
+      <p className={styles.note}>{t('Use this address for native BTC on Bitcoin.')}</p>
       <code className={styles.bitcoinAddress}>{address}</code>
       <div className={styles.controls}>
         <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={() => void action(async () => {

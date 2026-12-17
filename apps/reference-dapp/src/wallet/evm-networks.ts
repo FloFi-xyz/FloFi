@@ -31,8 +31,9 @@ export const EVM_WALLET_NETWORKS: readonly EvmWalletNetwork[] = Object.freeze(([
   // BUILD-RH-002: a first-class mainnet. A switch target; added only from the official network record after the wallet reports 4902.
   { hex: ROBINHOOD_CHAIN_MAINNET.chainHex, chain: ROBINHOOD_CHAIN_MAINNET.chain, label: 'Robinhood Chain (4663)',
     environment: 'mainnet', switchable: true, add: robinhoodAddChainParameters(ROBINHOOD_CHAIN_MAINNET) },
-  // Mainnet and Sepolia remain separate explicit switch targets. Switching never signs or submits.
-  { hex: ETHEREUM_MAINNET.chainHex, chain: ETHEREUM_MAINNET.chain, label: 'Ethereum Mainnet (1)', environment: 'mainnet', switchable: true, add: ethereumAddChainParameters() },
+  // Mainnet and Sepolia remain separate explicit switch targets. Switching never signs or submits. BUILD-FLOFI-PRODUCT-FIX-005 (P05): the public
+  // product is mainnet-only, so the mainnet's label is its canonical name ("Ethereum"), as Base's and Arbitrum's are; the chain stays eip155:1.
+  { hex: ETHEREUM_MAINNET.chainHex, chain: ETHEREUM_MAINNET.chain, label: 'Ethereum (1)', environment: 'mainnet', switchable: true, add: ethereumAddChainParameters() },
 ] satisfies EvmWalletNetwork[]).map(network => Object.freeze(network)));
 
 export function walletNetwork(hex: string | null | undefined): EvmWalletNetwork | null {

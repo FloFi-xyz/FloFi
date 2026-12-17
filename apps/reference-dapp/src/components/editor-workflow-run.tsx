@@ -1548,6 +1548,8 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
   const explorerOf = (step: RunView['steps'][number]) => step.outcome?.submissions.find(tx => tx.explorerUrl)?.explorerUrl
     ?? groupOfStep(step.index)?.submissions.find(tx => tx.explorerUrl)?.explorerUrl ?? null;
   const authorizingHere = due || state.updated.length > 0 || ['authorizing', 'proving', 'wallet', 'confirming', 'confirm-update'].includes(phase);
+  // BUILD-FLOFI-PRODUCT-FIX-005 (P01): the status dot pulses only while the run waits for its reconciliation and nothing is asked of the owner here.
+  const runProcessing = run?.state === 'RUNNING' && run.nextAction === 'WAITING_FOR_RECONCILIATION' && !authorizingHere;
   const runFee = (g: RunView['groups'][number]): string | null => {
     const reviewed = review?.groups.find(x => x.index === g.index);
     if (g.gasPaid) return paidWords(g.gasPaid, g.chain);
@@ -1565,7 +1567,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
   const principalRows = (group: Pick<EditorExecutionReview['groups'][number], 'batches'>) => group.batches?.map(batch =>
     <div key={`principal-${batch.payments[0]!.index}`}><dt>{tr('Planned total')}</dt><dd className="numeric"><TokenAmountText value={batch.principal.text}/></dd></div>) ?? [];
   const runSummary = run && runStatus && <div className="editor-run-summary" data-run-status={runStatus[1]}>
-    <p className="review-panel-validity editor-run-status" data-tone={runStatus[1]} role="status"><span className="simulation-status-dot" aria-hidden="true"/>{tr(runStatus[0])}</p>
+    <p className="review-panel-validity editor-run-status" data-tone={runStatus[1]} role="status"><span className="simulation-status-dot" data-processing={runProcessing ? 'true' : undefined} aria-hidden="true"/>{tr(runStatus[0])}</p>
     <ol className="editor-run-summary-steps" aria-label={tr('Steps')}>
       {run.steps.map(step => {
         const reviewed = review?.steps.find(s => s.index === step.index) ?? null, planned = plannedOf(step.index), group = groupOfStep(step.index);

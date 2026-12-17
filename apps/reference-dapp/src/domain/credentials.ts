@@ -67,7 +67,8 @@ export const cardCredentialId = (provider: string, providerCardId: string) => `c
 export function shortAddress(address: string): string { return `${address.slice(0, 4)}…${address.slice(-4)}`; }
 export function networkLabel(chain: string | null): string {
   if (chain === 'solana:devnet') return 'Solana Devnet';
-  if (chain === 'solana:mainnet') return 'Solana mainnet-beta';
+  // BUILD-FLOFI-PRODUCT-FIX-005 (P05): the public name; the wallet chain (`solana:mainnet`, cluster mainnet-beta) is unchanged.
+  if (chain === 'solana:mainnet') return 'Solana';
   return chain ?? 'Network unknown';
 }
 

@@ -158,7 +158,7 @@ describe('product shell rendering', () => {
     expect(switched).toContain(`data-wallet-address="${wallet.account}" data-ecosystem="evm"`);
     expect(switched).toContain(' · Base</span>');
   });
-  it.each([['0x1', 'Ethereum Mainnet'], ['0x2105', 'Base'], ['0xa4b1', 'Arbitrum'], ['0x1237', 'Robinhood Chain']])(
+  it.each([['0x1', 'Ethereum'], ['0x2105', 'Base'], ['0xa4b1', 'Arbitrum'], ['0x1237', 'Robinhood Chain']])(
     'renders the current EVM connection %s as %s', (chainId, label) => {
       const address = '0x1111111111111111111111111111111111111111';
       const bootstrap = { copilotMode: null, walletHint: [], loginWallet: { ecosystem: 'evm', address } as const };
@@ -186,7 +186,7 @@ describe('product shell rendering', () => {
     expect(render({ ...snapshot, authenticated: false })).toContain(' · Base</span>');
     const markup = render(snapshot);
     expect(markup).toContain('title="Rabby Wallet"');
-    expect(markup).toContain(' · Ethereum Mainnet</span>');
+    expect(markup).toContain(' · Ethereum</span>');
     expect(markup).not.toContain(' · Base</span>');
   });
   it('keeps older Solana logins neutral even if the verified session has no address', () => {
@@ -437,7 +437,7 @@ describe('KAN-40 sidebar wallet menu view', () => {
     wallet.account = EVM; wallet.chainId = '0x2105';
     const shown = view();
     expect(shown.active).toMatchObject({ ecosystem: 'evm', network: 'Base' });
-    expect(shown.networks?.options.map(option => [option.label, option.current])).toEqual([['Base', true], ['Arbitrum', false], ['Robinhood Chain', false], ['Ethereum Mainnet', false]]);
+    expect(shown.networks?.options.map(option => [option.label, option.current])).toEqual([['Base', true], ['Arbitrum', false], ['Robinhood Chain', false], ['Ethereum', false]]);
     expect(shown.networks?.options.map(option => option.chain)).not.toEqual(expect.arrayContaining(['eip155:84532', 'eip155:11155111']));
     expect(wallet.switchNetwork).not.toHaveBeenCalled();
     shown.networks!.switchNetwork('eip155:42161');

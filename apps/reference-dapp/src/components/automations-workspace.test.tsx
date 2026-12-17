@@ -615,7 +615,7 @@ describe('P06: account-level Telegram in the Notifications section', () => {
     expect(textOf(render())).toContain(command);
     f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: telegram({ linked: true, holdsWallet: true }) } });
     focus(); await flush();
-    expect(textOf(render(notificationSections(work())[0]!))).toContain('Unlink');
+    expect(textOf(render(notificationSections(work())[0]!))).toContain('Disconnect Telegram');
     child.unmount();
   });
 
@@ -643,7 +643,7 @@ describe('P06: account-level Telegram in the Notifications section', () => {
     // Linked in Telegram: the next read shows it and polling stops.
     f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: telegram({ linked: true, holdsWallet: true }) } });
     vi.advanceTimersByTime(4_000); await flush(); work(); await flush(); render();
-    expect(textOf(render())).toContain('Unlink');
+    expect(textOf(render())).toContain('Disconnect Telegram');
     const settled = f.overview.mock.calls.length;
     vi.advanceTimersByTime(20_000); await flush();
     expect(f.overview.mock.calls.length).toBe(settled);
@@ -683,31 +683,33 @@ describe('P06: account-level Telegram in the Notifications section', () => {
     });
     work(); await flush(); work(); await flush();
     const section = notificationSections(work())[0]!, child = new HookHarness();
-    (find(child.render(() => (section.type as (props: unknown) => ReactNode)(section.props)), e => e.type === 'button' && textOf(e) === 'Unlink').onClick as () => void)();
+    (find(child.render(() => (section.type as (props: unknown) => ReactNode)(section.props)), e => e.type === 'button' && textOf(e) === 'Disconnect Telegram').onClick as () => void)();
     await flush(); work(); await flush(); work(); await flush();
     const tree = work(), after = notificationSections(tree)[0]!;
     expect(textOf(tree)).toContain(said);
     if (cleared) expect(textOf(tree)).not.toContain('Telegram is still linked');
     const buttons = nodes(child.render(() => (after.type as (props: unknown) => ReactNode)(after.props))).filter(e => e.type === 'button').map(textOf);
-    expect(buttons).toContain(cleared ? 'Connect Telegram' : 'Unlink');
+    expect(buttons).toContain(cleared ? 'Connect Telegram' : 'Disconnect Telegram');
     child.unmount();
   });
 
-  it('one section for the account, saying it covers every wallet of the account', async () => {
+  // BUILD-FLOFI-PRODUCT-FIX-005 (P06): the Disconnect Telegram button states the link; no status sentence or notice paragraph repeats it.
+  it('one section for the account, its link stated by Disconnect Telegram alone', async () => {
     f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: telegram({ linked: true, holdsWallet: true }) } });
     page(); await flush(); page(); await flush();
     const sections = notificationSections(page());
     expect(sections).toHaveLength(1);
-    const rendered = host.render(() => (sections[0]!.type as (props: unknown) => ReactNode)(sections[0]!.props));
-    expect(textOf(rendered)).toContain('linked to your chat for every wallet of your FloFi account until');
+    const rendered = new HookHarness().render(() => (sections[0]!.type as (props: unknown) => ReactNode)(sections[0]!.props));
+    expect(nodes(rendered).some(e => e.type === 'button' && textOf(e) === 'Disconnect Telegram')).toBe(true);
     expect(nodes(rendered).some(e => e.type === 'button' && textOf(e) === 'Connect Telegram')).toBe(false);
+    expect(textOf(rendered)).not.toMatch(/linked to your chat|not linked\.|A notification never authorizes anything/);
   });
 
   it('a wallet the account does not hold is told so, with no second connection; a guest keeps one section per wallet', async () => {
     f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: { available: true, linked: null, account: { linked: true, holdsWallet: false } } } });
     page(); await flush(); page(); await flush();
     const [section] = notificationSections(page());
-    const rendered = host.render(() => (section!.type as (props: unknown) => ReactNode)(section!.props));
+    const rendered = new HookHarness().render(() => (section!.type as (props: unknown) => ReactNode)(section!.props));
     expect(textOf(rendered)).toContain('this wallet is not linked to your account');
     expect(nodes(rendered).some(e => e.type === 'button' && textOf(e) === 'Connect Telegram')).toBe(false);
 

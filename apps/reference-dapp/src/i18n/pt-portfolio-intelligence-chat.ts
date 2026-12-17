@@ -62,8 +62,8 @@ export const portuguesePortfolioIntelligenceChat: Readonly<Record<string, string
   'Unchanged: {0}': 'Sem variação: {0}',
   'Not measured: {0}': 'Não medidos: {0}',
   'These are price moves of the tokens (CoinGecko), not your profit or loss.': 'São movimentos de preço dos tokens (CoinGecko), não o seu lucro ou prejuízo.',
-  'Balances: read on chain from Solana mainnet-beta at {0} (slot {1}).': 'Saldos: lidos onchain da Solana mainnet-beta em {0} (slot {1}).',
-  'Balances: read on chain from Solana mainnet-beta at {0}.': 'Saldos: lidos onchain da Solana mainnet-beta em {0}.',
+  'Balances: read on chain from Solana at {0} (slot {1}).': 'Saldos: lidos onchain da Solana em {0} (slot {1}).',
+  'Balances: read on chain from Solana at {0}.': 'Saldos: lidos onchain da Solana em {0}.',
   'Prices: CoinGecko onchain reference prices (GeckoTerminal), retrieved {0} and served from FloFi\'s cache after a failed refresh; not executable quotes.':
     'Preços: preços de referência onchain da CoinGecko (GeckoTerminal), lidos em {0} e servidos do cache da FloFi após uma atualização que falhou; não são cotações executáveis.',
   'Prices: CoinGecko onchain reference prices (GeckoTerminal), retrieved {0}; not executable quotes.': 'Preços: preços de referência onchain da CoinGecko (GeckoTerminal), lidos em {0}; não são cotações executáveis.',
