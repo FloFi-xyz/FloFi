@@ -91,6 +91,59 @@ export function relayBitcoinFill(tx: BitcoinTransaction, expected: { readonly tx
   return { ok: true, amount, orderBound: true };
 }
 
+// --- BUILD-BITCOIN-CROSSCHAIN-004: native BTC deposits for a Relay order -----------------------------------------------------
+/** The unsigned transaction of a PSBT (BIP-174, hex): the value of the global map's only key type 0x00. Anything malformed is refused. */
+export function psbtUnsignedTransactionHex(psbtHex: string): string {
+  const bytes = fromHex(psbtHex, 'BITCOIN_PSBT_INVALID');
+  if (bytes.length < 16 || bytes.length > 400_000 || hex(bytes.subarray(0, 5)) !== '70736274ff') fail('BITCOIN_PSBT_INVALID');
+  let at = 5;
+  const varint = (): number => {
+    const first = bytes[at++];
+    if (first === undefined) return fail('BITCOIN_PSBT_INVALID');
+    if (first < 0xfd) return first;
+    const width = first === 0xfd ? 2 : first === 0xfe ? 4 : 8;
+    let value = 0;
+    for (let i = width - 1; i >= 0; i--) value = value * 256 + (bytes[at + i] ?? fail('BITCOIN_PSBT_INVALID'));
+    at += width;
+    return value <= 400_000 ? value : fail('BITCOIN_PSBT_INVALID');
+  };
+  let unsigned: string | null = null;
+  for (;;) {
+    const keyLength = varint();
+    if (keyLength === 0) break;
+    const key = bytes.subarray(at, at + keyLength); at += keyLength;
+    const valueLength = varint(), value = bytes.subarray(at, at + valueLength); at += valueLength;
+    if (at > bytes.length) fail('BITCOIN_PSBT_INVALID');
+    if (key.length === 1 && key[0] === 0x00) { if (unsigned !== null) fail('BITCOIN_PSBT_INVALID'); unsigned = hex(value); }
+  }
+  return unsigned ?? fail('BITCOIN_PSBT_INVALID');
+}
+export type RelayBitcoinDepositExpectation = { readonly depositoryScript: string; readonly amount: bigint; readonly orderId: string; readonly ownerScript: string };
+/**
+ * Whether a transaction is exactly a deposit for a Relay order: one output paying exactly `amount` to the depository script, exactly one OP_RETURN
+ * whose single push is the ASCII text `0x<orderId>` (value 0), and every other output paying the owner's own script (change). Anything else — a
+ * second depository payment, another recipient, a value on the marker, a different or second marker — is not this order's deposit.
+ */
+export function relayBitcoinDepositRefusal(tx: BitcoinTransaction, x: RelayBitcoinDepositExpectation): string | null {
+  if (!/^0x[0-9a-f]{64}$/.test(x.orderId)) fail('BITCOIN_ORDER_INVALID');
+  const depository = x.depositoryScript.toLowerCase(), owner = x.ownerScript.toLowerCase();
+  if (depository === owner) return 'BITCOIN_DEPOSIT_OUTPUT_UNEXPECTED';
+  const text = (d: Uint8Array) => { try { return new TextDecoder('ascii', { fatal: true }).decode(d); } catch { return ''; } };
+  let payments = 0, markers = 0;
+  for (const output of tx.outputs) {
+    const data = opReturnData(output.script);
+    if (output.script.startsWith('6a')) {
+      if (data === null || output.value !== 0n || text(data) !== x.orderId) return 'BITCOIN_DEPOSIT_MARKER_INVALID';
+      markers++;
+    } else if (output.script === depository) {
+      if (output.value !== x.amount) return 'BITCOIN_DEPOSIT_AMOUNT_MISMATCH';
+      payments++;
+    } else if (output.script !== owner) return 'BITCOIN_DEPOSIT_OUTPUT_UNEXPECTED';
+  }
+  if (markers !== 1) return 'BITCOIN_DEPOSIT_MARKER_INVALID';
+  return payments === 1 ? null : 'BITCOIN_DEPOSIT_AMOUNT_MISMATCH';
+}
+
 // --- block inclusion -----------------------------------------------------------------------------------------------------
 export type BitcoinHeader = { readonly hash: string; readonly previous: string; readonly merkleRoot: string; readonly time: number; readonly bits: number };
 export function parseBitcoinHeader(rawHex: string): BitcoinHeader {
