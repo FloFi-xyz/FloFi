@@ -64,6 +64,11 @@ export type ChatMessage = {
    * shows the card where it was. Presentation only: never authority for any workflow, Review, wallet or execution fact.
    */
   readonly plan?: true;
+  /**
+   * BUILD-BITCOIN-WALLET-003: a live native BTC transfer card under this message (send, fee, spendable or confirmations), pre-filled only with what
+   * the owner wrote (`domain/bitcoin-send-chat.ts`). Every balance, fee, Review and status in it is read from the server; not kept in history.
+   */
+  readonly bitcoinSend?: import('./bitcoin-send-chat').BitcoinChatCard;
 };
 /** One rendering of a FloFi message. */
 export type ChatContent = Pick<ChatMessage, 'text' | 'notes' | 'options' | 'question' | 'review' | 'explorer'>;

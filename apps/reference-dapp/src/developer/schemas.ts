@@ -6,7 +6,7 @@
  * transaction, a signature or a wallet secret.
  */
 import { Type, type Static, type TLiteral, type TSchema, type TUnion } from '@sinclair/typebox';
-import { NETWORK_IDS, PublicStrategyInputSchema, STRATEGY_ACTIONS, StrategyInputSchema } from '../engine/strategy-spec';
+import { DESTINATION_ONLY_NETWORK_IDS, NETWORK_IDS, PublicStrategyInputSchema, STRATEGY_ACTIONS, StrategyInputSchema } from '../engine/strategy-spec';
 import { DEVELOPER_EVENT_TYPES } from './store.ts';
 
 const strict = { additionalProperties: false } as const;
@@ -30,7 +30,7 @@ const Authority = Type.Literal('NONE', { description: 'What this object authoriz
 const Codes = Type.Array(Type.String({ pattern: '^[A-Z][A-Z0-9_]{2,80}$' }));
 
 // ── Requests ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-export const CapabilitiesQuery = Type.Object({ network: Type.Optional(literals(NETWORK_IDS)), action: Type.Optional(literals(STRATEGY_ACTIONS)) }, strict);
+export const CapabilitiesQuery = Type.Object({ network: Type.Optional(literals([...NETWORK_IDS, ...DESTINATION_ONLY_NETWORK_IDS] as const)), action: Type.Optional(literals(STRATEGY_ACTIONS)) }, strict);
 export const CreateStrategyRequest = Type.Object({ strategy: StrategyInputSchema }, { ...strict, description: 'A FloFi StrategySpec: a version 1 strategy or a version 2 step list.' });
 /**
  * BUILD-FLOFI-MAINNET-PRODUCT-001: the request as the public product documents it (mainnet networks only). The server validates the full

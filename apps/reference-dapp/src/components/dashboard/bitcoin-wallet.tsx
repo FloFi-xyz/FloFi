@@ -8,6 +8,8 @@ import { beginBitcoinWalletConnection, bitcoinReceivingAddress, bitcoinReceiving
 import { useLocale } from '../../i18n/locale';
 import type { BitcoinWalletSnapshot } from '../../server/bitcoin-wallet/read';
 import { NetworkBrandIcon } from '../brand-icon';
+import { BitcoinSend, usdOf } from './bitcoin-send';
+import { bitcoinUsdPrice } from '../../app/bitcoin-transfer-action';
 import styles from './portfolio-widget.module.css';
 
 type Wallets = { embedded: readonly string[]; external: string | null; externalLinked: boolean };
@@ -22,19 +24,19 @@ type UniSat = {
 };
 
 const code = (value: string): never => { throw new Error(value); };
-const uniSat = () => (window as Window & { unisat?: UniSat }).unisat;
+export const uniSat = () => (window as Window & { unisat?: UniSat }).unisat;
 const ownershipLost = (code: string) => ['BITCOIN_WALLET_PROOF_REQUIRED', 'ACCOUNT_SESSION_REQUIRED', 'PRIVY_ACCOUNT_MISMATCH', 'PRIVY_ACCOUNT_NOT_LINKED'].includes(code);
 function valueOf<T>(result: { ok: true; value: T } | { ok: false; code: string }): T {
   return result.ok ? result.value : code(result.code);
 }
 
-async function matchesUniSat(wallet: UniSat | undefined, address: string): Promise<boolean> {
+export async function matchesUniSat(wallet: UniSat | undefined, address: string): Promise<boolean> {
   if (!wallet || typeof wallet.getChain !== 'function' || typeof wallet.getAccounts !== 'function') return false;
   const [accounts, chain] = await Promise.all([wallet.getAccounts(), wallet.getChain()]);
   return accounts[0] === address && chain.enum === 'BITCOIN_MAINNET';
 }
 
-async function connectExternal(): Promise<string> {
+export async function connectExternal(): Promise<string> {
   const wallet = uniSat();
   if (!wallet || typeof wallet.getChain !== 'function') return code('BITCOIN_CONNECTOR_MISSING');
   const [address] = await wallet.requestAccounts();
@@ -46,7 +48,7 @@ async function connectExternal(): Promise<string> {
   return valueOf(await finishBitcoinWalletConnection(challenge, publicKey, signature));
 }
 
-const walletError = (error: unknown) => {
+export const walletError = (error: unknown) => {
   switch (error instanceof Error ? error.message : '') {
     case 'BITCOIN_CONNECTOR_MISSING': return 'Open FloFi in a browser with the UniSat extension.';
     case 'BITCOIN_CONNECTOR_NETWORK': return 'Switch UniSat to Bitcoin Mainnet and try again.';
@@ -183,6 +185,7 @@ function BitcoinWalletControls({ privy, open }: { privy: FloFiPrivy | null; open
         {addresses.map(item => <option key={item} value={item}>{item.slice(0, 9)}…{item.slice(-6)}</option>)}
       </select></label>}
       {address && <BitcoinWalletAddress key={`${address}:${refresh}`} address={address} currentPrivyToken={currentPrivyToken}
+        canSend={!wallets?.embedded.includes(address) && connected === address}
         checkConnection={!wallets?.embedded.includes(address) ? async () => {
           if (!await matchesUniSat(uniSat(), address)) return code('BITCOIN_CONNECTOR_CHANGED');
         } : undefined}
@@ -194,16 +197,20 @@ function BitcoinWalletControls({ privy, open }: { privy: FloFiPrivy | null; open
   </>;
 }
 
-function BitcoinWalletAddress({ address, currentPrivyToken, exportWallet, checkConnection }: { address: string;
-  currentPrivyToken(): Promise<string | null>; exportWallet?: (() => Promise<void>) | undefined; checkConnection?: (() => Promise<void>) | undefined }) {
+function BitcoinWalletAddress({ address, currentPrivyToken, exportWallet, checkConnection, canSend }: { address: string;
+  currentPrivyToken(): Promise<string | null>; exportWallet?: (() => Promise<void>) | undefined; checkConnection?: (() => Promise<void>) | undefined;
+  /** BUILD-BITCOIN-WALLET-003: only a connected, proven UniSat address can sign a transfer (the embedded wallet has no safe signing path). */
+  canSend: boolean }) {
   const { t } = useLocale();
   const [snapshot, setSnapshot] = useState<BitcoinWalletSnapshot | null>(null);
   const [qr, setQr] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
+  const [price, setPrice] = useState<number | null>(null);
   const pending = useRef(false);
   const request = useRef(currentPrivyToken);
+  useEffect(() => { void bitcoinUsdPrice().then(result => { if (result.ok) setPrice(result.value.usd); }).catch(() => undefined); }, []);
   useEffect(() => { request.current = currentPrivyToken; }, [currentPrivyToken]);
   useEffect(() => {
     let active = true;
@@ -272,11 +279,13 @@ function BitcoinWalletAddress({ address, currentPrivyToken, exportWallet, checkC
       </div>
       {qr && <img className={styles.bitcoinQr} src={qr} width={176} height={176} alt={t('QR code for the Bitcoin receiving address')}/>}
     </section>
+    {canSend ? <BitcoinSend owner={address} currentPrivyToken={currentPrivyToken}/>
+      : <p className={styles.note}>{t('Sending from the FloFi embedded Bitcoin wallet is not available yet. Export it or use UniSat to send.')}</p>}
     <section aria-busy={busy}>
       <div className={styles.head}><h3>{t('Bitcoin balance and history')}</h3>
         <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={() => void action(() => read())}>{t('Refresh balances')}</button></div>
       {snapshot ? <>
-        <dl className={styles.identity}><div><dt>{t('Confirmed balance')}</dt><dd>{bitcoinAmount(snapshot.confirmedSats)}</dd></div>
+        <dl className={styles.identity}><div><dt>{t('Confirmed balance')}</dt><dd>{bitcoinAmount(snapshot.confirmedSats)}{usdOf(snapshot.confirmedSats, price)}</dd></div>
           <div><dt>{t('Pending change')}</dt><dd>{bitcoinAmount(snapshot.pendingDeltaSats)}</dd></div></dl>
         {snapshot.transactions.length ? <ul className={`ux-list ${styles.holdings}`}>
           {snapshot.transactions.map(tx => <li key={tx.txid} className={styles.bitcoinTx}>

@@ -115,7 +115,9 @@ describe('the MCP gateway reads each deployment fact once per request', () => {
     expect(result.isError).toBe(false);
     expect(c.count('sequences')).toBe(1);
     expect(new Set(c.calls).size).toBe(c.calls.length);
-    expect(c.calls).toHaveLength(71);
+    expect(c.count('mode:bitcoin-transfer')).toBe(1);
+    expect(c.count('info:bitcoin-transfer')).toBe(1);
+    expect(c.calls).toHaveLength(73);
   });
 
   it('each request reads again, for the same principal and for another one', async () => {

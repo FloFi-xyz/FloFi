@@ -39,8 +39,12 @@ function capabilityOf(strategy: StrategySpec): AuthoringCapability {
 }
 /** Every supported action × network (× destination), in the canonical examples' order. */
 // BTC-NATIVE-001: Buy Bitcoin examples (a destination-only network) are authored by their own deterministic journey (domain/buy-bitcoin.ts), not here.
+// BUILD-BITCOIN-WALLET-003: likewise a native BTC Send on Bitcoin Mainnet is read deterministically (chat grammar, Canvas card, channels, MCP and the
+// Developer API strategy), never authored by the Copilot model.
+export const isBitcoinTransferExample = (strategy: StrategySpec) => strategy.action === 'transfer' && strategy.network === 'bitcoin';
 export const AUTHORING_CAPABILITIES: readonly AuthoringCapability[] = Object.freeze(STRATEGY_EXAMPLES
-  .filter(example => !(example.strategy.action === 'bridge' && isDestinationOnlyNetwork(example.strategy.destinationNetwork))).map(example => capabilityOf(example.strategy)));
+  .filter(example => !(example.strategy.action === 'bridge' && isDestinationOnlyNetwork(example.strategy.destinationNetwork)) && !isBitcoinTransferExample(example.strategy))
+  .map(example => capabilityOf(example.strategy)));
 
 const unique = <T>(values: readonly T[]): T[] => [...new Set(values)];
 /**

@@ -78,7 +78,9 @@ const titles: Record<string, string> = { 'aave-supply': 'Aave workflow', 'base-s
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: each Solana lending run is titled by its protocol (the operation is its attempt step).
   'kamino-lending': 'Kamino Lend workflow', 'jupiter-lend': 'Jupiter Lend workflow',
   // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: a perps run is titled by its operation (its attempt step: OPEN or CLOSE).
-  'jupiter-perps': 'Jupiter Perps position' };
+  'jupiter-perps': 'Jupiter Perps position',
+  // BUILD-BITCOIN-WALLET-003: an owner-signed native BTC transfer on Bitcoin Mainnet.
+  'bitcoin-transfer': 'Send Bitcoin' };
 
 /**
  * Only a wallet decline is "declined": a cancellation, a request FloFi refused before the wallet (NOT_SUBMITTED) or one that expired

@@ -141,7 +141,23 @@ confirmed and pending balance and history of a proven Native SegWit address are 
 web server (display only, never settlement or spending proof). An external wallet is proven with a signed message (UniSat) and stays bound to the
 browser session that proved it. Embedded Bitcoin wallets use the existing Privy configuration. A durable account link becomes available only after
 the owner applies the certified migration 0041 (`bitcoin-wallet-links-migrate`, exact schema 40); see
-[RELEASE-BITCOIN-WALLET-LINKS-0041.md](./RELEASE-BITCOIN-WALLET-LINKS-0041.md). FloFi still has no Bitcoin send path.
+[RELEASE-BITCOIN-WALLET-LINKS-0041.md](./RELEASE-BITCOIN-WALLET-LINKS-0041.md).
+
+**Native Bitcoin transfers (BUILD-BITCOIN-WALLET-003, flow `bitcoin-transfer`).** Off unless enabled; no migration is involved (runs, outpoint
+reservations and the per-account index use the existing execution log and lease tables). Set every variable identically on the Railway API and
+worker (the flow runtime) and on the web for local/embedded runtimes:
+
+| Variable | Meaning | Default | Secret |
+| --- | --- | --- | --- |
+| `GRYLOO_BITCOIN_TRANSFER` | `live` enables the read-only spendable read, Estimate (Prepare + Validate) and Review. Anything else: `BITCOIN_TRANSFER_NOT_ENABLED`. | off | no |
+| `GRYLOO_BITCOIN_TRANSFER_OWNER_EXECUTION` | `MAINNET_OWNER_APPROVED` additionally enables execution (outpoint reservation, the UniSat PSBT handoff, the verified broadcast) for **every** signed-in user, each from their own proven wallet and signature ("owner" is the wallet owner who signs, as in the other `*_OWNER_EXECUTION` switches). It is operator activation of the capability, tied to no account; the operator's owner-signed acceptance transfer is a separate step that grants nothing. Without it Begin/Submit answer `BITCOIN_TRANSFER_MAINNET_EXECUTION_NOT_ENABLED`. The deployment's execution pause still applies. | off | no |
+| `GRYLOO_BITCOIN_UNISAT_API_KEY` | UniSat Open API key (sent only as a server-side `Authorization: Bearer` header) for the asset-bearing outpoint classifier. Without it nothing is spendable (`BITCOIN_UTXO_CLASSIFIER_NOT_CONFIGURED`): an unclassified output is never treated as plain BTC. | — | **yes** |
+| `GRYLOO_BITCOIN_UNISAT_API_URL` | Override of the UniSat Open API base (HTTPS). | `https://open-api.unisat.io` | no |
+| `GRYLOO_BITCOIN_TRANSFER_HARNESS` | `MOCKED_LOOPBACK_ONLY`: the 127.0.0.1:8552 MOCKED harness (tests only; never on a hosted deployment). | — | no |
+| `GRYLOO_BITCOIN_TRANSFER_JOURNAL` | Local development only (no flow runtime): the directory of the file execution journal. | — | no |
+
+The Esplora indexers (`GRYLOO_BITCOIN_ESPLORA_URLS`) supply the tip, outpoints, the live fee rate, the broadcast (`POST /tx` to every
+configured indexer) and the confirmations. The worker's observer transport refuses the broadcast method unconditionally.
 
 ## 5. Copilot
 

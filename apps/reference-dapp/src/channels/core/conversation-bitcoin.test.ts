@@ -89,3 +89,19 @@ describe('BTC-NATIVE-001 Buy Bitcoin in a channel', () => {
     expect(readyLine(evm, 'EN')).not.toContain('Bitcoin address');
   });
 });
+
+describe('Bitcoin Mainnet send in Telegram', () => {
+  it.each(['Send 0.001 BTC to', 'Envie 100.000 satoshis para', 'Envie 0,001 BTC para', 'Send 0.001 BTC on Bitcoin to'])('%s → canonical approval input', async prefix => {
+    const { canonicalWorkflow } = await import('./strategy.ts');
+    const { readyLine } = await import('./service.ts');
+    const turn = await chat('EN')(`${prefix} ${ADDRESS}`);
+    expect(turn.action).toBe('PROPOSE');
+    const proposal = canonicalWorkflow([turn.command!]);
+    expect(proposal).toMatchObject({ ok: true, intendedWallet: null, fundsClass: 'REAL_FUNDS', stepCount: 1,
+      spec: { version: 1, action: 'transfer', network: 'bitcoin', asset: 'BTC', amount: '0.001', recipient: ADDRESS } });
+    if (proposal.ok) expect(readyLine(proposal.steps[0]!, turn.state.language)).toContain(ADDRESS);
+  });
+  it.each(['Send 0.000000001 BTC to', 'Send half my BTC to', 'Send 1 BTC and 2 BTC to', 'Send 1 BTC on Solana to'])('will not propose %s', async prefix => {
+    expect((await chat('EN')(`${prefix} ${ADDRESS}`)).action).toBe('REPLY');
+  });
+});

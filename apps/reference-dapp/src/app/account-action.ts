@@ -12,7 +12,8 @@ import { ExistingAccountFound, type MaskedMethod } from '../accounts/account-ser
 import type { IdentityKind } from '../accounts/account-model';
 import type { RetirementBlocker } from '../accounts/account-store';
 import { platformStateHost } from '../server/platform-state-host';
-import { BITCOIN_WALLET_COOKIE, freshlyAuthenticated, newBitcoinWalletChallenge, readBitcoinWalletChallenge, readBitcoinWalletSession, safeReturnPath, sealBitcoinWalletSession, type AccountSessionToken } from '../accounts/account-session';
+import { BITCOIN_WALLET_COOKIE, freshlyAuthenticated, newBitcoinWalletChallenge, readBitcoinWalletChallenge, safeReturnPath, sealBitcoinWalletSession, type AccountSessionToken } from '../accounts/account-session';
+import { externalBitcoinWallet, provenBitcoinWallet } from '../server/bitcoin-wallet/ownership';
 import { parseAccountWalletId, type AccountView, type AccountWallet } from '../accounts/account-model';
 import type { PrivyBrowserConfig } from '../accounts/privy-server';
 import type { PrivyWalletSync } from '../accounts/account-service';
@@ -273,14 +274,6 @@ export async function syncPrivyWallets(accessToken: string): Promise<Result<Priv
   } catch (cause) { return failure(cause, 'ACCOUNT_WALLET_SAVE_FAILED'); }
 }
 
-async function externalBitcoinWallet(host: AccountHost, session: AccountSessionToken): Promise<{ readonly address: string | null; readonly linked: boolean }> {
-  const { domain, secure } = await requestOrigin();
-  const cookie = (await cookies()).get(sessionCookieName(BITCOIN_WALLET_COOKIE, secure))?.value;
-  const address = readBitcoinWalletSession(process.env, session, domain, cookie, new Date());
-  const link = await host.store.bitcoinWalletLink(session.accountId);
-  return { address: link === null || link.address === address ? address : null, linked: Boolean(link === null ? address : link.address) };
-}
-
 // New Bitcoin wallet use follows the product's access gate (closed beta). Disconnecting only removes an association and is always possible.
 export async function beginBitcoinWalletConnection(address: unknown): Promise<Result<{ challenge: string; message: string }>> {
   try { return await withFlightProductAccess(async () => {
@@ -328,13 +321,7 @@ export async function bitcoinWalletList(accessToken: string | null): Promise<Res
 }
 
 async function verifiedBitcoinReceivingAddress(accessToken: string | null, address: unknown): Promise<string> {
-  await withFlightProductAccess(async () => undefined);
-  const wallet = parseBitcoinAddress(address);
-  if (wallet?.type !== 'P2WPKH') return fail('BITCOIN_WALLET_ADDRESS_UNSUPPORTED');
-  const { host: h, session } = await signedIn();
-  if ((await externalBitcoinWallet(h, session)).address === wallet.address) return wallet.address;
-  if (!accessToken || !(await h.service.ownedBitcoinWallets(session, accessToken)).includes(wallet.address)) return fail('BITCOIN_WALLET_PROOF_REQUIRED');
-  return wallet.address;
+  return (await provenBitcoinWallet(accessToken, address)).address;
 }
 
 export async function bitcoinReceivingAddress(accessToken: string | null, address: unknown): Promise<Result<string>> {

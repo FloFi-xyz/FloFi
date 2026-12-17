@@ -44,6 +44,12 @@ it('serves schema 40 without wallet links and pins the opt-in schema 41 associat
   expect(await store.bitcoinWalletLink(owner.accountId)).toEqual({ address });
   expect(await store.bitcoinWalletLink(unlinked.accountId)).toEqual({ address: null });
   expect(await store.retirementBlockers(owner.accountId)).toContain('WALLETS');
+  // BUILD-BITCOIN-WALLET-003: an account whose Bitcoin transfer index exists holds financial records: it is never retired as an empty duplicate.
+  expect(await store.retirementBlockers(unlinked.accountId)).not.toContain('HISTORY');
+  await db.query(`INSERT INTO execution_logs (tenant_id, namespace, name, kind, version, segment_count, byte_length, content_sha256)
+    VALUES ('default', 'bitcoin-transfer', $1::text || '.btc-transfers', 'INTENT', 1, 1, 39, repeat('0', 64))`, [unlinked.accountId]);
+  expect(await store.retirementBlockers(unlinked.accountId)).toContain('HISTORY');
+  expect(await otherTenant.retirementBlockers(unlinked.accountId)).not.toContain('HISTORY');
   await expect(otherTenant.linkBitcoinWallet(other, proof(4), now)).resolves.toBeUndefined();
   await expect(store.linkBitcoinWallet({ ...owner, sessionId: other.sessionId }, proof(5, nextAddress), now)).rejects.toThrow('ACCOUNT_SESSION_REQUIRED');
   await store.linkBitcoinWallet(owner, proof(5, nextAddress), now);

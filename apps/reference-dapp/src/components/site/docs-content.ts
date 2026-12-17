@@ -484,7 +484,7 @@ export const DOCS: Readonly<Record<SiteLanguage, { readonly pages: readonly DocP
            "Bitcoin"
           ],
           [
-           "Somente destino: BTC nativo entregue a um endereço Bitcoin pelo Cross-chain Router, a partir das redes acima quando houver rota; a entrega é comprovada após 6 confirmações por indexadores somente leitura. A carteira Bitcoin mostra o endereço de recebimento, o saldo e o histórico de um endereço Native SegWit comprovado. O FloFi não guarda chave Bitcoin: sem swap, transferência ou envio em Bitcoin."
+           "Somente destino: BTC nativo entregue a um endereço Bitcoin pelo Cross-chain Router, a partir das redes acima quando houver rota; a entrega é comprovada após 6 confirmações por indexadores somente leitura. A carteira Bitcoin mostra o endereço de recebimento, o saldo e o histórico de um endereço Native SegWit comprovado e envia BTC nativo para endereços Bitcoin onde o ambiente o habilita: só BTC comum, assinado pelo dono na UniSat e concluído após 6 confirmações. O FloFi não guarda chave Bitcoin: sem swap em Bitcoin e sem rota com origem em BTC."
           ]
          ],
          [
@@ -2550,7 +2550,7 @@ export const DOCS: Readonly<Record<SiteLanguage, { readonly pages: readonly DocP
            "Bitcoin"
           ],
           [
-           "Destination only: native BTC delivered to a Bitcoin address by the Cross-chain Router, from the networks above when a route is available; delivery is proven after 6 confirmations by read-only indexers. The Bitcoin wallet view shows a proven Native SegWit address's receive address, balance and history. FloFi holds no Bitcoin key: no Bitcoin swap, transfer or send."
+           "Destination only: native BTC delivered to a Bitcoin address by the Cross-chain Router, from the networks above when a route is available; delivery is proven after 6 confirmations by read-only indexers. The Bitcoin wallet view shows a proven Native SegWit address's receive address, balance and history, and sends native BTC to Bitcoin addresses where the deployment enables it: plain BTC only, signed by the owner in UniSat and complete after 6 confirmations. FloFi holds no Bitcoin key: no Bitcoin swap and no BTC-origin route."
           ]
          ],
          [

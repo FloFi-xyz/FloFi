@@ -190,6 +190,9 @@ describe('BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: an execution confirmation\'s exp
     expect(storedMessage({ id: 3, role: 'ai', text: '**Bold**', rich: true })).toMatchObject({ rich: true });
     expect(storedMessage({ id: 3, role: 'ai', text: '**Bold**', rich: 'yes' })).toBeNull();
     expect(storedMessage({ id: 3, role: 'flofi', text: '**Bold**', rich: true })).toBeNull();
+    // BUILD-BITCOIN-WALLET-003: a live Bitcoin transfer card is never restored from history.
+    expect(historical({ id: 5, role: 'flofi', text: 'Here is your Bitcoin transfer.', bitcoinSend: { intent: 'SEND', recipient: 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu' } }))
+      .toEqual({ id: 5, role: 'flofi', text: 'Here is your Bitcoin transfer.' });
     expect(historical({ id: 4, role: 'ai', text: '```flofi\n{"type":"actions","items":[{"label":"Research BONK"}]}\n```', rich: true }).text).toBe('[FloFi offered: Research BONK]');
     // Its quick actions are answer buttons: never restored (the drawn blocks stay).
     const reply = '**Bold**\n\n```flofi\n{"type":"notice","tone":"info","text":"x"}\n```\n\n```flofi\n{"type":"actions","items":[{"label":"Research BONK"}]}\n```';

@@ -138,6 +138,10 @@ export async function resumeApproval(surface: ApprovalSurface, approvalId: unkno
     await assertLiveRunAuthority(h, profile, wallets, run.expiresAt, runs.now());
     return continueSequential(runs, run, wallets, approvalView(h, null, await viewerOf(profile, wallets)));
   }
+  if (h.plan.flow === 'bitcoin-transfer' && profile.claimPolicy) {
+    const rule = await profile.claimPolicy(h, claimantOf(h, wallets));
+    if (!rule.ok) return refuse(rule.code);
+  }
   const verified = await verifyHandoff(h, surface.runtime, profile.policy);
   if (!verified.ok) return refuse(verified.code);
   return { view: approvalView(h, verified, await viewerOf(profile, wallets)), command: verified.composition.command,

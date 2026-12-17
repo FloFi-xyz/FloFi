@@ -100,7 +100,7 @@ describe('BUILD-DEVELOPER-001 platform parity: MCP ≡ platform ≡ engine', () 
 
   it('reports the same capability facts on embedded and local runtimes, for every filter', async () => {
     const policy = readHandoffPolicy({});
-    for (const kind of ['embedded', 'local'] as const) for (const network of [undefined, ...NETWORK_IDS]) {
+    for (const kind of ['embedded', 'local'] as const) for (const network of [undefined, ...NETWORK_IDS, 'bitcoin' as const]) {
       const tool = (await mcp(runtime(kind)).callTool('get_capabilities', network ? { network } : {})).output as { capabilities: Record<string, Record<string, unknown>>[] };
       const facts = await capabilityFacts(runtime(kind), policy, { network });
       expect(tool.capabilities.map(c => [c.action, c.network, c.enabledByDeployment, c.enabledByPolicy, c.supportedByCode!.reason, c.mcp!.simulate,
