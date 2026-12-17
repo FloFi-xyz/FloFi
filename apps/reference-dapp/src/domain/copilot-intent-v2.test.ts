@@ -59,7 +59,7 @@ describe('CopilotIntentV2 strict parsing', () => {
     rejects(intent.action(supply, 'EN', { from: NO_TARGET, fields: [] }));
     rejects(intent.action(supply, 'EN', { from: NO_TARGET, fields: ['network', 'network'] }));
     rejects(intent.action(supply, 'EN', { from: NO_TARGET, fields: ['calldata'] }));
-    rejects(intent.composition([act.lending('SUPPLY'), act.lending('BORROW'), act.swap(), act.swap()]), 'COPILOT_TOO_MANY_ACTIONS');
+    rejects(intent.composition([act.lending('SUPPLY'), act.lending('BORROW'), ...Array(7).fill(act.swap())]), 'COPILOT_TOO_MANY_ACTIONS');
     rejects(intent.composition([act.lending('SUPPLY')]));
   });
   it('keeps V1 value patterns: no words for amounts, no malformed addresses or slippage', () => {

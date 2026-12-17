@@ -76,7 +76,7 @@ describe('mock model transport', () => {
       [answer({ intent: { ...supply, action: { ...supply.action, amount: 'all' } } }), 'COPILOT_INTENT_INVALID'],
       [answer({ intent: supply, note: 'extra' }), 'COPILOT_INTENT_INVALID'],
       [answer({ intent: { ...supply, action: { ...supply.action, calldata: '0xa9059cbb', to: '0x9999999999999999999999999999999999999999' } } }), 'COPILOT_INTENT_INVALID'],
-      [answer({ intent: { version: '1', kind: 'COMPOSITION', actions: [supply.action, supply.action, supply.action, supply.action] } }), 'COPILOT_TOO_MANY_ACTIONS'],
+      [answer({ intent: { version: '1', kind: 'COMPOSITION', actions: Array(9).fill(supply.action) } }), 'COPILOT_TOO_MANY_ACTIONS'],
       [answer({ intent: { version: '1', kind: 'EXECUTE', transaction: { to: '0x9999999999999999999999999999999999999999' } } }), 'COPILOT_INTENT_INVALID'],
       [{ status: 200, body: responseBody([{ type: 'refusal', refusal: 'No.' }]) }, 'COPILOT_REFUSED'],
       [{ status: 200, body: responseBody([{ type: 'output_text', text: '{"intent":' }], 'incomplete') }, 'COPILOT_RESPONSE_INCOMPLETE'],

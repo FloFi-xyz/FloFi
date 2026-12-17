@@ -45,7 +45,7 @@ export type MarketExecutionRead =
   | { readonly kind: 'ORDER'; readonly order: MarketOrder; readonly tokens: readonly MarketTokenRef[]; readonly kept: readonly ('amount' | 'asset' | 'network')[] }
   | { readonly kind: 'AMBIGUOUS'; readonly candidates: readonly MarketTokenRef[] }
   | { readonly kind: 'UNSUPPORTED'; readonly reason: 'NO_LIST' | 'POSITION' | 'NO_FOCUS' | 'TOO_MANY' | 'NETWORK_CONFLICT' | 'CATALOG' | 'UNLISTED' | 'DECIMALS' | 'UNITS' | 'LABEL' | 'SYMBOL' };
-/** The most tokens one request may name: a sequence holds at most three steps (`COPILOT_LIMITS.maxActions`). */
+/** The most listed market tokens one buy/sell request may name (an explicit refusal past it, never a silent drop; separate from `COPILOT_LIMITS.maxActions`). */
 export const MARKET_ORDER_TOKENS = 3;
 
 // ---------------------------------------------------------------------------------------------------------------- words

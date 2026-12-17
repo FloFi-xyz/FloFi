@@ -41,7 +41,8 @@ export const COPILOT_ASSET_REFERENCE = /^[A-Za-z0-9][A-Za-z0-9.&'-]*(?: [A-Za-z0
 export const COPILOT_MISSING_FIELDS = ['amount', 'asset', 'network', 'sourceNetwork', 'destinationNetwork', 'protocol', 'range', 'slippage',
   'beneficiary', 'recipient'] as const;
 export const COPILOT_LIMITS = Object.freeze({
-  maxActions: 3, /** BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: the sends of one Batch Payment. */ maxPaymentActions: 8, maxMessages: 6, maxUserMessageLength: 1024, maxAssistantMessageLength: 600, maxValueLength: 40,
+  /** BUILD-FLOFI-RELIABILITY-FIX-001 (P05): one request may hold every step of a workflow (`EDITOR_RUN_MAX_STEPS`, 8); it was 3, which dropped a fourth action. */
+  maxActions: 8, /** BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: the sends of one Batch Payment. */ maxPaymentActions: 8, maxMessages: 6, maxUserMessageLength: 1024, maxAssistantMessageLength: 600, maxValueLength: 40,
   maxQuestionLength: 300, maxReasonLength: 300, maxOptions: 4, maxOptionLength: 60, maxOutputTextLength: 8192,
 });
 
@@ -346,7 +347,7 @@ const actionSchemasV2 = [
 export const COPILOT_OUTPUT_SCHEMA = Object.freeze(object({ intent: { anyOf: [
   object({ version: constant('1'), kind: constant('ACTION'), action: { anyOf: actionSchemas } }),
   object({ version: constant('1'), kind: constant('COMPOSITION'),
-    actions: { type: 'array', description: 'Two or three dependent steps in order.', items: { anyOf: actionSchemas } } }),
+    actions: { type: 'array', description: 'Two to eight dependent steps in order, every step the user asked for.', items: { anyOf: actionSchemas } } }),
   object({ version: constant('1'), kind: constant('CLARIFICATION_REQUIRED'), missing: { type: 'array', items: choice(COPILOT_MISSING_FIELDS, 'Missing field.') },
     question: string('One short question in the user\'s language.'), options: { type: 'array', description: 'Up to 4 short answer options.', items: string('Option.') } }),
   object({ version: constant('1'), kind: constant('UNSUPPORTED'), reason: string('One short sentence in the user\'s language.') }),
