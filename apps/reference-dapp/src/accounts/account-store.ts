@@ -92,7 +92,8 @@ export const RETIREMENT_CHECKS: readonly (readonly [RetirementBlocker, string])[
   // financial records under retention, never orphaned by a retirement.
   ['HISTORY', `SELECT 1 FROM mcp_handoffs WHERE tenant_id=$1 AND requester_kind='EDITOR_SESSION' AND requester_ref=$2
     UNION ALL SELECT 1 FROM workflow_runs WHERE tenant_id=$1 AND requester_kind='EDITOR_SESSION' AND requester_ref=$2
-    UNION ALL SELECT 1 FROM execution_logs WHERE tenant_id=$1 AND namespace='bitcoin-transfer' AND name=$2::text || '.btc-transfers'`],
+    UNION ALL SELECT 1 FROM execution_logs WHERE tenant_id=$1 AND namespace='bitcoin-transfer' AND name=$2::text || '.btc-transfers'
+    UNION ALL SELECT 1 FROM execution_logs WHERE tenant_id=$1 AND namespace='bitcoin-transfer' AND name=$2::text || '.btc-bridges'`],
   // Exactly one Privy user, and only the sign-in identities a retirement may release (an allowlist).
   ['IDENTITIES', `SELECT 1 WHERE (SELECT count(*) FROM flofi_account_identities WHERE tenant_id=$1 AND account_id=$2 AND kind='PRIVY') <> 1
     OR EXISTS (SELECT 1 FROM flofi_account_identities WHERE tenant_id=$1 AND account_id=$2 AND kind NOT IN ('PRIVY','GOOGLE','APPLE','EMAIL','EIP155','SOLANA'))`],

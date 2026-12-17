@@ -7,3 +7,16 @@
 export function bitcoinSendingPublic(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
   return env.GRYLOO_BITCOIN_TRANSFER === 'live' && env.GRYLOO_BITCOIN_TRANSFER_OWNER_EXECUTION === 'MAINNET_OWNER_APPROVED';
 }
+/**
+ * BUILD-BITCOIN-CROSSCHAIN-004: the Bitcoin-origin activation switch (`GRYLOO_BITCOIN_ORIGIN_BRIDGE=enabled`, default off). Purpose: Relay bridges FROM
+ * native BTC add a provider leg (quote, order, settlement) to the native BTC transfer the switches above already allow, so the operator turns it on
+ * separately after reviewing it. Scope: the flow runtime's `bridge*` methods (quote, Simulate, Review, owner execution of the deposit, observation) and
+ * the public wording of Bitcoin-origin bridges. Owner execution of the deposit still needs the native BTC transfer switches. Never a secret.
+ */
+export function bitcoinOriginBridgeEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  return env.GRYLOO_BITCOIN_ORIGIN_BRIDGE === 'enabled';
+}
+/** Whether Bitcoin-origin bridges are offered to the public: the activation switch and native BTC sending. */
+export function bitcoinOriginBridgePublic(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  return bitcoinOriginBridgeEnabled(env) && bitcoinSendingPublic(env);
+}
