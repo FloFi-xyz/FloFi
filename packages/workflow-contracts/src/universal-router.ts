@@ -415,7 +415,7 @@ export function compareUniversalRoutes(reviewedInput: UniversalRoute, candidateI
     // BUILD-BITCOIN-CROSSCHAIN-004: the depository and the paid amount; the memo follows the order id (compared below, EXACT only).
     if (a.source.deposit.depository !== b.source.deposit.depository) changes.add('TRANSACTION_TARGET_CHANGED');
     if (a.source.deposit.amount !== b.source.deposit.amount) changes.add('VALUE_CHANGED');
-  } else if (a.source.ecosystem !== b.source.ecosystem) changes.add('TRANSACTION_TARGET_CHANGED');
+  } else changes.add('TRANSACTION_TARGET_CHANGED'); // the two routes are funded on different ecosystems
   if (a.order.depository !== b.order.depository || a.order.kind !== b.order.kind) changes.add('BRIDGE_CONTRACT_CHANGED');
   if (mode === 'EXACT') {
     const data = (r: UniversalRoute) => r.source.ecosystem === 'EVM' ? r.source.deposit.data : r.source.ecosystem === 'BITCOIN' ? r.source.deposit.memo
