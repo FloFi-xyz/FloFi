@@ -3356,6 +3356,10 @@
     "app.backend.bitcoin-origin-preview": {
       "path": "apps/reference-dapp/backend/bitcoin-origin-preview.test.ts",
       "stage": "unit"
+    },
+    "app.state.capability-probe": {
+      "path": "apps/reference-dapp/src/state/capability-probe.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -10309,7 +10313,8 @@
         "apps/reference-dapp/src/state/destination-wallets.ts",
         "apps/reference-dapp/src/state/router-store.tsx",
         "apps/reference-dapp/src/state/universal-router-store.tsx",
-        "apps/reference-dapp/src/state/settlement-sync.ts"
+        "apps/reference-dapp/src/state/settlement-sync.ts",
+        "apps/reference-dapp/src/state/capability-probe.ts"
       ],
       "suites": [
         "app.server.router-service",
@@ -10320,7 +10325,8 @@
         "app.state.settlement-sync",
         "app.domain.execution-ux-reliability",
         "app.state.router-store",
-        "app.state.destination-wallets"
+        "app.state.destination-wallets",
+        "app.state.capability-probe"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."

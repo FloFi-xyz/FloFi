@@ -51,6 +51,7 @@ vi.mock('../app/uniswap-liquidity-action', () => {
   const wrap = async <T,>(work: () => Promise<T>) => { try { return { ok: true as const, value: await work() }; } catch (cause) { return { ok: false as const, code: (cause as Error).message }; } };
   return {
     catalogLiquidityMode: async () => 'harness', catalogLiquidityInfo: async () => ({ ok: true, value: { executionEnabled: true } }),
+    catalogLiquidityCapabilities: async (chains: readonly string[]) => Object.fromEntries(chains.map(chain => [chain, { mode: 'harness', executionEnabled: true }])),
     uniswapPositionSimulate: (workflow: SemanticWorkflow, owner: string, request: unknown) => wrap(() => svc().positionSimulate(workflow, owner, request)),
     uniswapPositionRefresh: (id: string) => { f.refreshes++; return wrap(() => svc().positionRefresh(id)); },
     uniswapPositionReview: (id: string, commitment: string, workflow: SemanticWorkflow) => wrap(() => svc().positionReview(id, commitment, workflow)),

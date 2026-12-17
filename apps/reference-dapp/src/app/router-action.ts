@@ -64,11 +64,21 @@ async function run<T>(network: RouterNetwork, method: string, args: readonly unk
     return { ok: true, value: await action(service) };
   } catch (cause) { return { ok: false, code: classified(cause) }; }
 }
-export async function crossChainRouterMode(network: RouterNetwork = 'mainnet'): Promise<RouterMode> {
-  return withFlightAccess(async () => {
+async function modeOf(network: RouterNetwork): Promise<RouterMode> {
   if (!isNetwork(network)) return 'off';
   return await cloudFlowMode(FLOW[network]) ?? routerNetworkMode(network, process.env);
-
+}
+export async function crossChainRouterMode(network: RouterNetwork = 'mainnet'): Promise<RouterMode> {
+  return withFlightAccess(async () => modeOf(network));
+}
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-003 (P06): every router network's mode in ONE action — one access check, the networks read in parallel. The router store
+ * asked them one by one: 13 server actions, which Next.js runs one after another, on every page load. A network whose mode cannot be read is 'off'.
+ */
+export async function crossChainRouterModes(networks: readonly RouterNetwork[]): Promise<Partial<Record<RouterNetwork, RouterMode>>> {
+  return withFlightAccess(async () => {
+    const wanted = [...new Set(Array.isArray(networks) ? networks : [])].filter(isNetwork);
+    return Object.fromEntries(await Promise.all(wanted.map(async network => [network, await modeOf(network).catch((): RouterMode => 'off')] as const)));
   });
 }
 export async function routerInfo(network: RouterNetwork) {

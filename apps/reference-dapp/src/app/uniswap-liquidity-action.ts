@@ -100,23 +100,38 @@ export async function uniswapLiquidityInfo() {
   });
 }
 /** BUILD-RH-002 / BUILD-BASE-001: whether this instance serves a catalog network's positions (live or the MOCKED loopback harness). */
-export async function catalogLiquidityMode(chain: string): Promise<Mode> {
-  return withFlightAccess(async () => {
+async function catalogModeOf(chain: string): Promise<Mode> {
   const network = catalogNetworkOfChain(chain);
   if (!network?.flows.liquidity) return 'off';
   const cloud = await cloudFlowMode(network.flows.liquidity);
   if (cloud) return cloud;
   return localCatalogNetworkMode(network, process.env);
-
-  });
 }
-/** A catalog network's owner-execution switch. */
-export async function catalogLiquidityInfo(chain: string) {
-  return withFlightAccess(async () => {
+async function catalogInfoOf(chain: string) {
   const network = catalogNetworkOfChain(chain);
   if (!network) return { ok: false as const, code: 'UNISWAP_LIQUIDITY_NETWORK_UNSUPPORTED' };
   return run('info', [], async s => ({ executionEnabled: s.executionEnabled }), network);
-
+}
+export async function catalogLiquidityMode(chain: string): Promise<Mode> {
+  return withFlightAccess(async () => catalogModeOf(chain));
+}
+/** A catalog network's owner-execution switch. */
+export async function catalogLiquidityInfo(chain: string) {
+  return withFlightAccess(async () => catalogInfoOf(chain));
+}
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-003 (P06): each catalog network's liquidity mode and execution switch in ONE action (one access check, networks read in
+ * parallel). The liquidity and position stores asked mode then info per network, each: 16 sequential server actions on every page load.
+ * `executionEnabled` is null where the mode is off or the switch could not be read (the stores then keep execution off, as before).
+ */
+export async function catalogLiquidityCapabilities(chains: readonly string[]): Promise<Record<string, { readonly mode: Mode; readonly executionEnabled: boolean | null }>> {
+  return withFlightAccess(async () => {
+    const wanted = [...new Set(Array.isArray(chains) ? chains.filter((chain): chain is string => typeof chain === 'string') : [])].filter(chain => catalogNetworkOfChain(chain));
+    return Object.fromEntries(await Promise.all(wanted.map(async chain => {
+      const mode = await catalogModeOf(chain).catch((): Mode => 'off');
+      const info = mode === 'off' ? null : await catalogInfoOf(chain).catch(() => null);
+      return [chain, { mode, executionEnabled: info?.ok ? info.value.executionEnabled : null }] as const;
+    })));
   });
 }
 /** The current price of one catalog-network pool (its two catalog token addresses and fee tier). */
