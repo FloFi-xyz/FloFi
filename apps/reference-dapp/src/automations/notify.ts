@@ -25,13 +25,18 @@ export type NotifyDeps = { readonly store: AutomationStore; readonly db: Databas
   readonly now: () => Date; readonly notifier: ChannelNotifier | null };
 export const occurrenceLink = (origin: string, occurrenceId: string) => `${origin}/app/automations?occurrence=${occurrenceId}`;
 
-export async function notifyOccurrence(deps: NotifyDeps, occurrenceId: string): Promise<{ readonly attempted: number; readonly queued: number }> {
+/**
+ * `retrying`: messages the provider has not taken yet and will retry. BUILD-FLOFI-RELIABILITY-FIX-001 (P04-B): the work item is retried while any
+ * remain, so the worker itself retries the Telegram send (with FloFi closed and no channel dispatch call): a retry re-enqueues nothing (the outbox
+ * key is the occurrence's) and only delivers what is due, never resending an uncertain send.
+ */
+export async function notifyOccurrence(deps: NotifyDeps, occurrenceId: string): Promise<{ readonly attempted: number; readonly queued: number; readonly retrying: number }> {
   const now = deps.now(), o = await deps.store.occurrenceById(occurrenceId);
-  if (!o || !OPEN_OCCURRENCE.includes(o.state) || o.expiresAt <= now) return { attempted: 0, queued: 0 };
+  if (!o || !OPEN_OCCURRENCE.includes(o.state) || o.expiresAt <= now) return { attempted: 0, queued: 0, retrying: 0 };
   const rule = await deps.store.ruleById(o.ruleId);
-  if (!rule) return { attempted: 0, queued: 0 };
+  if (!rule) return { attempted: 0, queued: 0, retrying: 0 };
   const targets = (await targetsOf(deps.db, deps.tenantId, o.owner, now)).filter(t => t.channel === 'TELEGRAM');
-  let attempted = 0, queued = 0;
+  let attempted = 0, queued = 0, retrying = 0;
   for (const target of targets) {
     attempted++;
     if (!deps.notifier) {
@@ -43,9 +48,10 @@ export async function notifyOccurrence(deps: NotifyDeps, occurrenceId: string): 
       link: { label: notificationLinkLabel(language), url: occurrenceLink(deps.origin, o.occurrenceId) } }));
     const status = result.queued ? 'QUEUED' : 'SKIPPED';
     if (result.queued) queued++;
+    retrying += result.report?.retrying ?? 0;
     await deps.store.recordNotification(o.occurrenceId, target.channel, status, result.code === 'SUBSCRIBER_DUPLICATE' ? null : result.code, now);
     deps.log.info('automation.notification_attempted', { occurrence: o.occurrenceId, channel: 'telegram', status, ...result.code ? { code: result.code } : {},
       ...result.report ? { delivery: result.report.sent ? 'sent' : result.report.retrying ? 'retrying' : result.report.failed ? 'failed' : 'pending' } : {} });
   }
-  return { attempted, queued };
+  return { attempted, queued, retrying };
 }

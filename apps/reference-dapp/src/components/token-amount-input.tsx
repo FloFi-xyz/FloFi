@@ -4,8 +4,20 @@ import { useLocale } from '../i18n/locale';
 
 import type { ComponentProps } from 'react';
 
+/**
+ * BUILD-FLOFI-RELIABILITY-FIX-001 (P03): a Portuguese decimal comma is the decimal separator ("0,1" is 0.1), as is a comma after dot-grouped
+ * thousands ("1.234,5"); a comma-grouped English entry ("1,234.5") drops its grouping. An ambiguous "1,234" is left to the validators unchanged.
+ */
+export function decimalSeparatorEntry(value: string): string {
+  // "1,234" could be 1.234 or 1234: never guessed (left invalid, so nothing is simulated with a 1,000x different amount).
+  if (/^\d*,\d*$/.test(value)) return /^[1-9]\d{0,2},\d{3}$/.test(value) ? value : value.replace(',', '.');
+  if (/^\d{1,3}(?:\.\d{3})+,\d*$/.test(value)) return value.replace(/\./g, '').replace(',', '.');
+  if (/^\d{1,3}(?:,\d{3})+(?:\.\d*)?$/.test(value)) return value.replace(/,/g, '');
+  return value;
+}
 /** Entry formatting only: leave precision and invalid input to the existing validators. */
-export function normalizeAmountEntry(value: string): string {
+export function normalizeAmountEntry(entry: string): string {
+  const value = decimalSeparatorEntry(entry);
   if (!/^\d*(?:\.\d*)?$/.test(value)) return value;
   const [integer, fraction] = value.split('.');
   const whole = integer!.replace(/^0+(?=\d)/, '');

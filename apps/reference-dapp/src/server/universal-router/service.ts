@@ -10,7 +10,8 @@
  *
  * EVM source: the owner's wallet signs and sends each reviewed call (an exact approval when the allowance is short, then the deposit).
  * Solana source: the owner's wallet signs the reviewed message (Phantom may append verified Lighthouse assertions, HOTFIX #120); FloFi
- * verifies the signed bytes and broadcasts them exactly once.
+ * verifies the signed bytes and broadcasts them once (observation may re-send those exact bytes of an accepted attempt while their blockhash is valid:
+ * same signature, at most one execution; BUILD-FLOFI-RELIABILITY-FIX-001).
  *
  * Concurrency (HOTFIX-WORKFLOW-CONCURRENCY-001): identity is per transaction, never per owner. EVM attempts claim (owner, chain, nonce)
  * and the provider order id; Solana attempts claim the reviewed message hash, the owner signature and the order id; a delivery
@@ -57,6 +58,7 @@ import { assertMayanAdmission, assertMayanHandoff, buildMayanSolanaSource, findM
   mayanSourceLanded } from './mayan-execution.ts';
 import { assertMayanSwiftAdmission, buildMayanSwiftSource, findMayanSwiftDelivery, isMayanSwift, mayanSwiftFees, mayanSwiftSourceLanded,
   type MayanSwiftBuilder } from './mayan-swift.ts';
+import { rebroadcastSolanaTransaction, solanaHandoffWindowOpen } from '../solana-landing.ts';
 
 export * from './types.ts';
 export { FLOFI_WORKFLOW_FEE_BPS, flofiFeeAmount, flofiFeePolicy, feeObligationFor } from './fee-obligation.ts';
@@ -163,6 +165,9 @@ export function validateUniversalLog(bytes: Uint8Array): void {
     prior = run;
   }
 }
+/** A Solana deposit FloFi proved can never land: no status, no finalized transaction, and the finalized height past its blockhash validity. */
+const expiredUnexecuted = (attempt: { ecosystem: string; state: string; note: string | null }) =>
+  attempt.ecosystem === 'SOLANA' && attempt.state === 'NOT_FOUND' && attempt.note === 'UNIVERSAL_TRANSACTION_EXPIRED_NOT_EXECUTED';
 export function universalNeedsObservation(value: unknown): boolean {
   const record = value as UniversalRecord, last = record.attempts.at(-1);
   return record.verdict === 'PENDING' && (!!last && (UNIVERSAL_OBSERVABLE.includes(last.state) || legacyUnprovenApproval(last)) || UNIVERSAL_SETTLING.includes(record.phase));
@@ -171,7 +176,7 @@ export function universalNeedsObservation(value: unknown): boolean {
 export type UniversalRouterServiceInput = {
   readonly storage: ExecutionStorage;
   /** Chain-bound read clients of the four EVM mainnets, keyed by CAIP-2 chain. */ readonly evmRpcs: Readonly<Record<string, Rpc>>;
-  /** Solana mainnet-beta: reads, and `sendTransaction` only on the owner-signed submit path. */ readonly solanaRpc: SolanaRpc;
+  /** Solana mainnet-beta: reads, and `sendTransaction` only for owner-signed bytes (submit, and observation's re-send of an accepted attempt). */ readonly solanaRpc: SolanaRpc;
   /** BUILD-FLOFI-MAYAN-INTEGRATION-001: `mayan` absent: Mayan routes are stated as not executable here (never quoted for execution). */
   readonly providers: { readonly relay: UniversalProviderAdapter; readonly mayan?: MayanProviderAdapter };
   /** BUILD-FLOFI-MULTICHAIN-AUTOMATION-001: builds a Mayan Swift order's instructions (default: the Mayan provider's own builder). */
@@ -939,7 +944,8 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     const invalidate = async (code: string, changes: readonly RouteChange[] = []): Promise<never> => { await save(deauthorized(record, code, changes, true)); return fail(code); };
     await revalidateRoute(record, invalidate);
     const height = await blockHeight('confirmed');
-    if (height >= src.lastValidBlockHeight) return invalidate('UNIVERSAL_REVIEW_EXPIRED');
+    // BUILD-FLOFI-RELIABILITY-FIX-001 (P01): expired, or too close to expiry for the wallet prompt and the network: a fresh quote first.
+    if (height >= src.lastValidBlockHeight || !solanaHandoffWindowOpen(height, src.lastValidBlockHeight)) return invalidate('UNIVERSAL_REVIEW_EXPIRED');
     if (isMayan(review.route) && isMayanSwift(review.route)) {
       // BUILD-FLOFI-MULTICHAIN-AUTOMATION-001: the Swift deployments again; the owner is the only signer of the reviewed bytes.
       try { await assertMayanSwiftAdmission(input.solanaRpc, evmOf(review.route.destinationChain).rpc, review.route.destinationChain); }
@@ -951,10 +957,13 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       try { assertMayanHandoff(review); } catch { return invalidate('UNIVERSAL_STATE_CHANGED_REVIEW_REQUIRED'); }
     } else try { await sol.assertSolanaRelayProgram(input.solanaRpc, D.solana); } catch { return invalidate('UNIVERSAL_STATE_CHANGED_REVIEW_REQUIRED'); }
     if (now().getTime() >= Date.parse(review.expiresAt)) return invalidate('UNIVERSAL_REVIEW_EXPIRED');
+    // The window again, after the admission reads above: what the wallet gets is measured last (BUILD-FLOFI-RELIABILITY-FIX-001).
+    const handoff = await blockHeight('confirmed');
+    if (!solanaHandoffWindowOpen(handoff, src.lastValidBlockHeight)) return invalidate('UNIVERSAL_REVIEW_EXPIRED');
     await claimSolana('message', src.messageHash, record.id);
     const attempt: UniversalSolanaAttempt = { ecosystem: 'SOLANA', attemptId: `${record.id}.deposit.${record.attempts.length + 1}`, step: 'DEPOSIT', state: 'PREPARED',
       reviewCommitment: review.commitment, createdAt: now().toISOString(), transactionHash: null, reconciled: false, note: null, messageHash: src.messageHash,
-      preparedAtHeight: height, lastValidBlockHeight: src.lastValidBlockHeight, transaction: null, walletGuard: null, feeLamports: null };
+      preparedAtHeight: handoff, lastValidBlockHeight: src.lastValidBlockHeight, transaction: null, walletGuard: null, feeLamports: null };
     const route = review.route;
     record = await claim(`order-${route.order.orderId.slice(2, 34)}`, `order-${route.order.orderId.slice(2)}.xuni-order`, 'UNIVERSAL_ORDER_IN_FLIGHT_SIMULATE_AGAIN', record,
       attempt.attemptId, () => save({ ...record, attempts: [...record.attempts, attempt], error: null }));
@@ -989,6 +998,9 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
         const next = { ...attempt, state: 'NOT_FOUND' as const, note: 'UNIVERSAL_TRANSACTION_EXPIRED_NOT_EXECUTED' };
         return save(replaceAttempt(deauthorized(record, next.note, record.routeChanges, true), next));
       }
+      // BUILD-FLOFI-RELIABILITY-FIX-001 (P01): not seen yet and still valid: the exact recorded bytes go out again (same signature, at most once).
+      if (executionEnabled) await rebroadcastSolanaTransaction(input.solanaRpc, { state: attempt.state, signature: attempt.transactionHash, transaction: attempt.transaction,
+        lastValidBlockHeight: attempt.lastValidBlockHeight });
       return save(replaceAttempt({ ...record, error: 'UNIVERSAL_TRANSACTION_NOT_OBSERVED' }, attempt.state === 'SUBMITTING' ? { ...attempt, state: 'SUBMISSION_RESULT_UNKNOWN' } : attempt));
     }
     if (landed.status === 'REVERTED') return save(replaceAttempt({ ...transition(record, 'FAILED'), verdict: 'FAILED', authorization: null, error: 'UNIVERSAL_DEPOSIT_REVERTED',
@@ -1512,7 +1524,10 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       const note = refused ? refusalNote('UNIVERSAL', error!.code as number) : diagnostic.code;
       return save(replaceAttempt(deauthorized(record, note), { ...attempt!, state: 'CANCELLED', note, ...nonceCheck ? { nonceCheck } : {} }));
     }); },
-    /** Observation never sends, even when a wallet response or an earlier worker was lost. */
+    /**
+     * Observation never sends new bytes, even when a wallet response or an earlier worker was lost; it only re-sends the recorded owner-signed bytes
+     * of an accepted Solana attempt while their blockhash is valid (`solana-landing.ts`).
+     */
     async observe(id: string): Promise<UniversalRecord> { return locked(id, async () => {
       let record = await load(id);
       // Current allowance is an independently pinned read, never the allowance quoted at Review.
@@ -1541,7 +1556,10 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
         const outcome = record.verdict === 'RECONCILED' ? 'RECONCILED' : record.refund ? 'REFUND_OBSERVED'
           : record.destination ? 'DESTINATION_OBSERVED' : last?.state === 'REVERTED' ? 'REVERTED'
           : last?.state === 'CONFIRMED' ? last.step === 'APPROVAL' ? 'APPROVAL_CONFIRMED' : last.step === 'UNWRAP' ? 'UNWRAP_CONFIRMED' : 'CONFIRMED' : last?.state === 'PENDING' ? 'PENDING'
-          : !last || last.state === 'CANCELLED' ? 'NOT_SUBMITTED' : 'UNDETERMINED';
+          : !last || last.state === 'CANCELLED' ? 'NOT_SUBMITTED'
+          // BUILD-FLOFI-RELIABILITY-FIX-001 (P01): past its blockhash validity with no status and no finalized transaction it can never land: that is
+          // established non-execution (the run stays open for a fresh quote and a new authorization), never an undetermined submission.
+          : expiredUnexecuted(last) ? 'NOT_EXECUTED' : 'UNDETERMINED';
         return save({ ...record, observation: { checkedAt: now().toISOString(), outcome,
           reason: record.error ?? (record.destination ? 'UNIVERSAL_DESTINATION_OBSERVED' : record.source ? 'UNIVERSAL_SOURCE_CONFIRMED' : last?.note ?? 'UNIVERSAL_NOT_STARTED') } });
       } catch (cause) {

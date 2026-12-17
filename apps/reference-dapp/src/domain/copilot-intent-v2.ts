@@ -280,7 +280,7 @@ export const COPILOT_OUTPUT_SCHEMA_V2 = Object.freeze(object({ intent: { anyOf: 
   object({ ...head('ACTION'), action: ACTION, reuse: { anyOf: [object({ from: TARGET, fields: { type: 'array', items: choice(COPILOT_REUSE_FIELDS,
     'A value the user explicitly asked to reuse from an earlier step ("the same network", "a mesma rede").') } }), { type: 'null' }],
     description: 'Only when the user said "same …" about an earlier step; null otherwise.' } }),
-  object({ ...head('COMPOSITION'), actions: { type: 'array', description: 'Two or three dependent steps in order; or two to eight TRANSFER actions when the user ' +
+  object({ ...head('COMPOSITION'), actions: { type: 'array', description: 'Two to eight dependent steps in order, every step the user asked for; or two to eight TRANSFER actions when the user ' +
     'pays several recipients (each with its own recipient and amount exactly as written; FloFi makes them one Batch Payment).', items: ACTION } }),
   object({ ...head('EDIT'), target: TARGET, changes: CHANGES }),
   object({ ...head('REPEAT'), target: TARGET, changes: CHANGES }),

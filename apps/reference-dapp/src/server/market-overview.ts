@@ -35,7 +35,7 @@ export const MARKET_RETRY_MS = 2 * 60_000;
 export const MARKET_LIMITED_MS = 15 * 60_000;
 const MARKET_LIMITED_MAX_MS = 60 * 60_000;
 const TIMEOUT_MS = 5_000;
-const PRICES_PATH = `/simple/price?ids=${MARKET_ASSETS.map(asset => asset.id).join(',')}&vs_currencies=usd&include_24hr_change=true`;
+const PRICES_PATH = `/simple/price?ids=${MARKET_ASSETS.map(asset => asset.id).join(',')}&vs_currencies=usd&include_24hr_change=true&include_last_updated_at=true`;
 
 /**
  * CG-009: the loopback fixture server of the browser tests (`e2e/coingecko-harness.mjs`, `FLOFI_COINGECKO_HARNESS=MOCKED_LOOPBACK_ONLY`): MOCKED data

@@ -17,6 +17,7 @@ import { submissionCheckFailure } from './solana-submit-checks.ts';
 import { assertKoraStillSelected, withKoraFallback, type KoraGas, type KoraRelayOutcome } from '../gas-abstraction/kora/runtime.ts';
 import { SolanaPlatformFeeRefusal, type SolanaPlatformFeeRequest } from '@defi-workflow-engine/reference-compiler';
 import { legStillAuthorized, reviewedFeeLeg, type IntegratedFeePlan } from '../platform-fee/integrated-leg.ts';
+import { rebroadcastSolanaTransaction, solanaHandoffWindowOpen } from './solana-landing.ts';
 
 /** `change`: what the wallet altered in a refused transaction (public keys, counts and hashes only; never its bytes or signatures). */
 export type JupiterWalletDiagnostic = { stage: 'CONNECT' | 'SIGN' | 'PREFLIGHT'; code: string; error: unknown; change?: SolanaWalletChange };
@@ -173,6 +174,8 @@ export function createSolanaSwapService(input: { adapter: SolanaSwapAdapter; rpc
       if (record.attempt) throw new Error(`${X}_EXISTING_ATTEMPT_OBSERVE_ONLY`);
       const height = await blockHeight('confirmed');
       input.adapter.assertReview(record.review, workflow, solanaAddress(owner), height, now());
+      // BUILD-FLOFI-RELIABILITY-FIX-001 (P02): a blockhash too close to expiry is never handed to the wallet (it would expire unexecuted).
+      if (!solanaHandoffWindowOpen(height, record.review.lastValidBlockHeight)) throw new Error(`${X}_QUOTE_STALE`);
       // The reviewed platform fee leg is still exactly what the server would compose now (kill switch, treasury, policy, amount); otherwise a fresh
       // Simulate is required. Nothing is signed with a stale leg.
       const leg = reviewedFeeLeg(record);
@@ -187,8 +190,11 @@ export function createSolanaSwapService(input: { adapter: SolanaSwapAdapter; rpc
         await assertKoraStillSelected(input.rpc, record.review.owner, gas, record.review.input.mint === gas.token.mint
           ? { account: record.review.inspection.ownerInputAccount, amount: BigInt(record.review.amount) } : null);
       }
+      // The window again, after the checks above spent their reads: what the wallet gets is measured last (BUILD-FLOFI-RELIABILITY-FIX-001).
+      const handoff = await blockHeight('confirmed');
+      if (!solanaHandoffWindowOpen(handoff, record.review.lastValidBlockHeight)) throw new Error(`${X}_QUOTE_STALE`);
       await claimTransaction('message', record.review.messageHash, id);
-      const prepared = await save({ ...record, ...prepareSolanaSwapAttempt(record, height), error: null }); // Durable BEFORE the wallet is asked to sign.
+      const prepared = await save({ ...record, ...prepareSolanaSwapAttempt(record, handoff), error: null }); // Durable BEFORE the wallet is asked to sign.
       return { record: prepared, unsignedTransaction: record.review.unsignedTransaction, walletChain: runtime.walletChain };
     }); },
     /** The wallet never returned signed bytes: no transaction can exist. */
@@ -199,7 +205,10 @@ export function createSolanaSwapService(input: { adapter: SolanaSwapAdapter; rpc
       const cancelled = record.attempt ? solanaSwapTransition(record, 'CANCELLED') : record;
       return save({ ...record, ...cancelled, authorization: null, notSubmitted: Boolean(record.attempt), walletDiagnostic: diagnostic, error: diagnostic.code, submissionError: diagnostic.code });
     }); },
-    /** Verify the reviewed bytes (or a verified wallet guard) and the owner signature, persist both, then broadcast once. */
+    /**
+     * Verify the reviewed bytes (or a verified wallet guard) and the owner signature, persist both, then broadcast once. Observation may re-send
+     * those exact bytes of an accepted (PENDING) attempt while the blockhash is valid and execution is enabled (`solana-landing.ts`); never new bytes.
+     */
     async submit(id: string, signedTransaction: string): Promise<JupiterRecord> { return locked(idCheck(id), async () => {
       assertExecutionEnabled();
       const record = await load(id);
@@ -291,7 +300,12 @@ export function createSolanaSwapService(input: { adapter: SolanaSwapAdapter; rpc
       const current = record.attempt!;
       const observation = await reconcileSolanaSwapAttempt(record.review, current, input.rpc);
       const decision = solanaSwapObservationDecision(observation.found, finalizedHeight, record.review.lastValidBlockHeight);
-      if (decision === 'WAIT') return save({ ...record, error: observation.reason === 'TRANSACTION_NOT_OBSERVED' ? `${X}_TRANSACTION_NOT_OBSERVED` : observation.reason });
+      if (decision === 'WAIT') {
+        // BUILD-FLOFI-RELIABILITY-FIX-001 (P02): not seen yet and still valid: the exact recorded bytes go out again (same signature, at most once).
+        if (!observation.found && input.executionEnabled) await rebroadcastSolanaTransaction(input.rpc, { state: current.state, signature: current.signature,
+          transaction: record.review.gas ? current.kora?.signedTransaction : current.transaction, lastValidBlockHeight: record.review.lastValidBlockHeight });
+        return save({ ...record, error: observation.reason === 'TRANSACTION_NOT_OBSERVED' ? `${X}_TRANSACTION_NOT_OBSERVED` : observation.reason });
+      }
       if (decision === 'EXPIRED') {
         let next: SolanaSwapRun = record;
         if (attempt.state === 'SUBMITTING') next = solanaSwapTransition(next, 'SUBMISSION_RESULT_UNKNOWN');

@@ -4,6 +4,9 @@ type Attempt = { state: string; step?: string; note?: string | null };
 export function financialAttemptState(attempt: Attempt | null | undefined): string | null {
   if (!attempt) return null;
   if (attempt.state === 'NOT_FOUND' && /SUBMISSION_EXPIRED_NOT_EXECUTED$/.test(attempt.note ?? '') && attempt.step?.includes('APPROV')) return 'SUBMISSION_RESULT_UNKNOWN';
+  // BUILD-FLOFI-RELIABILITY-FIX-001 (P01): a Solana deposit whose blockhash validity passed with no status and no finalized transaction can never
+  // land (universal-router observeSolanaAttempt): established non-execution, reported as expired — never an open, undetermined submission.
+  if (attempt.state === 'NOT_FOUND' && attempt.note === 'UNIVERSAL_TRANSACTION_EXPIRED_NOT_EXECUTED') return 'EXPIRED';
   if (attempt.state === 'CANCELLED' && /_(REJECTED|WALLET_REJECTED)$/.test(attempt.note ?? '')) return 'REJECTED';
   if (attempt.state === 'CANCELLED' && /_(WALLET_NOT_SUBMITTED|WRONG_OWNER|WRONG_CHAIN|SEMANTIC_REVISION_CHANGED)$/.test(attempt.note ?? '')) return 'NOT_SUBMITTED';
   // BUILD-FLOFI-LIQUIDITY-EXECUTION-UX-FIX-001 (EXEC-01): the Review expired before the wallet was asked (the server concludes the prepared attempt
@@ -28,6 +31,8 @@ export function financialRunStatus(record: { verdict: string; phase: string; att
   if (unresolved) return unresolved;
   if (record.source) return record.phase;
   const last = states.at(-1);
-  if (['CANCELLED', 'REJECTED', 'NOT_SUBMITTED', 'REVERTED'].includes(last ?? '')) return states.includes('CONFIRMED') ? 'PARTIAL' : last!;
+  // An expired deposit's run that was re-quoted and authorized again is ready for its next attempt: its phase says so, not the old attempt.
+  if (last === 'EXPIRED' && record.phase === 'AUTHORIZED') return record.phase;
+  if (['CANCELLED', 'REJECTED', 'NOT_SUBMITTED', 'EXPIRED', 'REVERTED'].includes(last ?? '')) return states.includes('CONFIRMED') ? 'PARTIAL' : last!;
   return record.phase;
 }

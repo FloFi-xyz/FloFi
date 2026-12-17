@@ -250,7 +250,8 @@ describe('compositions', () => {
     if (mixed.kind === 'UNSUPPORTED') expect(mixed.message).toContain('Supply USDC → Borrow USDC → Swap');
     expect(convert({ version: '1', kind: 'COMPOSITION', actions: [supplyStep, borrowStep, { ...swapStep, amount: '0.005' }] },
       'Supply 0.1 USDC, borrow 0.01 USDC and swap 0.005 USDC to WETH on Base Sepolia').kind).toBe('UNSUPPORTED');
-    expect(convert({ version: '1', kind: 'COMPOSITION', actions: [supplyStep, borrowStep, swapStep, swapStep] }, 'anything'))
+    // BUILD-FLOFI-RELIABILITY-FIX-001 (P05): a request may hold a whole workflow (8 steps); only more than that is too many.
+    expect(convert({ version: '1', kind: 'COMPOSITION', actions: [supplyStep, borrowStep, swapStep, swapStep, swapStep, swapStep, swapStep, swapStep, swapStep] }, 'anything'))
       .toMatchObject({ kind: 'REJECTED', code: 'COPILOT_TOO_MANY_ACTIONS' });
   });
 });

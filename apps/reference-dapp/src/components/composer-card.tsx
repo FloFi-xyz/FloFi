@@ -27,8 +27,8 @@ import type { CryptoSelection } from '../domain/crypto-action-picker';
 import { SolanaVerifiedAssetSearch } from './solana-verified-asset-search';
 import { universalKeyOfCanvasLabel } from '../domain/universal-bridge-authoring';
 import { CANONICAL_TYPED_AMOUNT } from '../domain/canvas-action-setup';
-/** P0 workflow execution: how long a valid typed amount rests before it applies by itself (Enter or leaving the card applies at once). */
-export const AUTO_APPLY_PAUSE_MS = 1_200;
+/** How long a valid typed amount rests before it applies by itself (Enter or leaving the card applies at once). BUILD-FLOFI-RELIABILITY-FIX-001 (P03): 300 ms (was 1.2 s), and Simulate applies a ready draft at once. */
+export const AUTO_APPLY_PAUSE_MS = 300;
 import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
 import { AssetSearch } from './asset-search';
 import { LendingReservePicker, solanaMarketName, type LendingPickerData } from './lending-card-picker';

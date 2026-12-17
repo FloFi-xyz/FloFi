@@ -66,3 +66,28 @@ describe('BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 getProgramAccounts allowlist',
     expect(() => solanaRpcOverride('https://a:b@rpc.invalid', 'X_INVALID')).toThrow('X_INVALID');
   });
 });
+
+describe('BUILD-FLOFI-RELIABILITY-FIX-001 owner-signed sends are not queued behind reads', () => {
+  it('a sendTransaction waits only for the request in flight, never for reads queued ahead of it; requests stay one at a time', async () => {
+    const order: string[] = [];
+    let release!: () => void, inFlight = 0, most = 0;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      const request = JSON.parse(String(init.body)) as { method: string };
+      order.push(request.method); most = Math.max(most, ++inFlight);
+      if (request.method === 'getSlot') await gate; // a slow read holds the transport
+      inFlight--;
+      return Response.json({ jsonrpc: '2.0', id: 1, result: request.method === 'sendTransaction' ? 'sig' : 1 });
+    }));
+    const rpc = createSolanaRpc('http://127.0.0.1:1/rpc', true);
+    const reads = [rpc('getSlot', []), rpc('getBlockHeight', []), rpc('getMultipleAccounts', [[]])];
+    const send = rpc('sendTransaction', ['AA==', { encoding: 'base64' }]);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    expect(order).toEqual(['getSlot']);
+    release();
+    expect(await send).toBe('sig');
+    await Promise.all(reads);
+    expect(order).toEqual(['getSlot', 'sendTransaction', 'getBlockHeight', 'getMultipleAccounts']);
+    expect(most).toBe(1);
+  });
+});

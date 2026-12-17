@@ -84,7 +84,8 @@ function namedNetwork(text: string): NetworkIdentity | null {
  */
 export const SEQUENCE_STEP_COMMANDS: readonly string[] = Object.freeze(['ADD_CRYPTO_ACTION', 'ADD_SWAP', 'ADD_TESTNET_SWAP', 'ADD_ETHEREUM_SEPOLIA_SWAP', 'ADD_SOLANA_SWAP', 'ADD_ROUTER_BRIDGE', 'ADD_UNIVERSAL_BRIDGE', 'ADD_SUPPLY',
   'ADD_RH_TRANSFER', 'ADD_BORROW', 'ADD_REPAY', 'ADD_WITHDRAW', 'ADD_UNISWAP_LIQUIDITY', 'ADD_SOLANA_LIQUIDITY', 'ADD_LIQUIDITY']);
-export const MAX_SEQUENCE_STEPS = 4;
+/** BUILD-FLOFI-RELIABILITY-FIX-001 (P05): a sequence may add a whole workflow (8 steps, `EDITOR_RUN_MAX_STEPS`); it was 4, so a fifth requested step failed. */
+export const MAX_SEQUENCE_STEPS = 8;
 export type Command = Base & (
   /** BUILD-FLOFI-INTELLIGENCE-001: several authoring steps applied in order as one change (one review of the proposal, one undo). */
   | { readonly type: 'ADD_SEQUENCE'; readonly steps: readonly Command[] }
@@ -478,7 +479,7 @@ export function commandIsValid(input: unknown): input is Command {
   const id = (value: unknown) => typeof value === 'string' && /^node-\d{3,16}$/.test(value);
   const nodeRef = (value: unknown) => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value);
   switch (command.type) {
-    // Two to four authoring steps of the same source, each itself a valid command of a sequence-step type; never nested.
+    // Two to eight authoring steps of the same source, each itself a valid command of a sequence-step type; never nested.
     case 'ADD_SEQUENCE': return Array.isArray(command.steps) && Object.getPrototypeOf(command.steps) === Array.prototype && command.steps.length >= 2 &&
       command.steps.length <= MAX_SEQUENCE_STEPS && Reflect.ownKeys(command.steps).length === command.steps.length + 1 &&
       command.steps.every(step => !!step && typeof step === 'object' && SEQUENCE_STEP_COMMANDS.includes((step as { type?: unknown }).type as string) &&

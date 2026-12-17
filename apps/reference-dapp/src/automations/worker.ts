@@ -15,10 +15,12 @@ import type { Database, Logger, WorkHandler } from '@defi-workflow-engine/cloud-
 import { readAutomationWorkerConfig } from './config.ts';
 import { sweepAutomations } from './dispatch.ts';
 import { automationLogger } from './log.ts';
-import { automationHandlers, automationWorkRuntime, type AutomationSeams } from './runtime.ts';
+import { automationHandlers, automationWorkRuntime, channelNotifierUnavailable, type AutomationSeams } from './runtime.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
-export type AutomationWorkerParts = { readonly handlers: Readonly<Record<string, WorkHandler>>; readonly sweep: () => Promise<unknown>; readonly telegram: boolean };
+/** `telegramUnavailable` (P04-B): the channel configuration's refusal code when this worker cannot deliver Telegram notifications. */
+export type AutomationWorkerParts = { readonly handlers: Readonly<Record<string, WorkHandler>>; readonly sweep: () => Promise<unknown>; readonly telegram: boolean;
+  readonly telegramUnavailable: { readonly code: string; readonly reason: string | null } | null };
 /** `seams` are the tests' clock, price source and Bot API double; production passes none. */
 export function automationWorkerParts(env: Env, db: Database, tenantId: string, logger: Logger,
   seams: AutomationSeams & { readonly now?: () => Date } = {}): AutomationWorkerParts | { readonly disabled: string; readonly reason: string | null } {
@@ -30,5 +32,6 @@ export function automationWorkerParts(env: Env, db: Database, tenantId: string, 
   // Telegram delivery needs the Channels configuration on this process; without it, notification items are left (unclaimed) to the
   // web deployment's dispatch instead of being recorded as undeliverable here.
   const handlers: Readonly<Record<string, WorkHandler>> = rt.notifier ? all : { 'automation.evaluate': all['automation.evaluate'] };
-  return { handlers, sweep: () => sweepAutomations(rt), telegram: rt.notifier !== null };
+  return { handlers, sweep: () => sweepAutomations(rt), telegram: rt.notifier !== null,
+    telegramUnavailable: rt.notifier ? null : channelNotifierUnavailable(env, { tenantId }) ?? { code: 'TELEGRAM_ADAPTER_UNAVAILABLE', reason: null } };
 }
