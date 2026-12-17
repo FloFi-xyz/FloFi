@@ -750,6 +750,47 @@ describe('L: pending, delayed, reverted, expired and refunded bridges', () => {
     const fresh = await c.service.refresh(run.id);
     expect((await c.service.review(run.id, fresh.review.commitment, w)).phase).toBe('AUTHORIZED');
   });
+  // BUILD-FLOFI-RELIABILITY-FIX-001 (P01): replay of xuni-c06b8952e1b741bb1014ac42da04d4d7 (Solana → Base, 0.50 USDC): the RPC accepted the
+  // deposit, it never landed, and 94 blocks (~20 s at today's ~4.8 blocks/s) later its blockhash expired.
+  it('P01: an accepted deposit that is not seen is re-sent (identical bytes) while valid; once expired it is NOT_EXECUTED, consistently, and re-quotable', async () => {
+    const sends: string[] = [];
+    const c = await setup({ solanaRpc: rpc => async (method, params) => { if (method === 'sendTransaction') sends.push(String(params[0])); return rpc(method, params); } });
+    const w = sol(), run = await reviewed(c, w, c.wallet.publicKey);
+    const begun = await c.service.begin(run.id, c.wallet.publicKey, w);
+    if (begun.ecosystem !== 'SOLANA') throw new Error('expected Solana');
+    const pending = await c.service.submit(run.id, c.wallet.sign(begun.unsignedTransaction));
+    expect(pending.attempts.at(-1)!.state).toBe('PENDING');
+    expect(sends).toHaveLength(1);
+    // Still valid, not seen: the observation re-sends the exact recorded bytes (same signature), nothing else.
+    expect(await c.service.observe(run.id)).toMatchObject({ error: 'UNIVERSAL_TRANSACTION_NOT_OBSERVED', verdict: 'PENDING' });
+    expect(sends).toHaveLength(2);
+    expect(new Set(sends).size).toBe(1);
+    // Past the validity: nothing is sent any more, and every reader agrees it was not executed.
+    c.solana.state.height += 1_000;
+    const expired = await c.service.observe(run.id);
+    expect(sends).toHaveLength(2);
+    expect(expired).toMatchObject({ phase: 'PREPARED', verdict: 'PENDING', requote: true, error: 'UNIVERSAL_TRANSACTION_EXPIRED_NOT_EXECUTED',
+      observation: { outcome: 'NOT_EXECUTED', reason: 'UNIVERSAL_TRANSACTION_EXPIRED_NOT_EXECUTED' } });
+    expect(expired.attempts.at(-1)).toMatchObject({ state: 'NOT_FOUND', note: 'UNIVERSAL_TRANSACTION_EXPIRED_NOT_EXECUTED' });
+    expect(financialRunStatus(expired)).toBe('EXPIRED');
+    expect(universalNeedsObservation(expired)).toBe(false);
+    // The worker's next pass changes nothing and sends nothing.
+    expect((await c.service.observe(run.id)).observation?.outcome).toBe('NOT_EXECUTED');
+    expect(sends).toHaveLength(2);
+    // Recovery: a fresh quote and a new owner authorization, a new message (never the expired bytes).
+    const fresh = await c.service.refresh(run.id);
+    expect(fresh.review.commitment).not.toBe(run.review.commitment);
+    expect((await c.service.review(run.id, fresh.review.commitment, w)).phase).toBe('AUTHORIZED');
+  });
+  it('P01: a blockhash too close to expiry is never handed to the wallet; a fresh quote is required', async () => {
+    const c = await setup(), w = sol(), run = await reviewed(c, w, c.wallet.publicKey);
+    const src = run.review.source as { lastValidBlockHeight: number };
+    c.solana.state.height = src.lastValidBlockHeight - 39;
+    await expect(c.service.begin(run.id, c.wallet.publicKey, w)).rejects.toThrow('UNIVERSAL_REVIEW_EXPIRED');
+    const after = await c.service.load(run.id);
+    expect(after.attempts).toHaveLength(0);
+    expect(after.authorization).toBeNull();
+  });
   it('a provider-reported refund is verified on chain before the run is REFUNDED', async () => {
     const c = await setup(), w = sol(), confirmed = await executeSolana(c, (await reviewed(c, w, c.wallet.publicKey)).id, w);
     const refund = c.solana.deliver({ recipient: c.wallet.publicKey, mint: USDC.solana, amount: 10_000_000n, orderId: confirmed.review.route.order.orderId });

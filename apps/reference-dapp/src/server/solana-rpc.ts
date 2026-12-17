@@ -43,11 +43,11 @@ export function solanaRpcOverride(value: string | undefined, code: string): stri
 }
 /** Serialized, allowlisted JSON-RPC transport shared by every Solana swap runtime. Cluster identity is verified by the callers. */
 export function createSolanaRpc(endpoint: string, loopback: boolean): SolanaRpc {
-  let queue: Promise<unknown> = Promise.resolve();
   const post = async (method: string, params: readonly unknown[]) => {
     if (!methods.has(method) && !(method === 'getProgramAccounts' && solanaProgramAccountsAllowed(params))) throw new Error('SOLANA_RPC_METHOD_DENIED');
     for (let attempt = 0; attempt < 3; attempt++) {
-      if (!loopback) await new Promise<void>(resolve => setTimeout(resolve, attempt === 0 ? 120 : 600 * attempt));
+      // BUILD-FLOFI-RELIABILITY-FIX-001 (P01/P02): a send is never paced; its blockhash window (~31 s on mainnet-beta today) is too short to wait.
+      if (!loopback && !(method === 'sendTransaction' && attempt === 0)) await new Promise<void>(resolve => setTimeout(resolve, attempt === 0 ? 120 : 600 * attempt));
       // The queue and pacing can outlive an operator's pause; check at the actual network boundary.
       if (method === 'sendTransaction') assertExecutionEnabled();
       const response = await fetch(endpoint, { method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(20_000),
@@ -69,8 +69,28 @@ export function createSolanaRpc(endpoint: string, loopback: boolean): SolanaRpc 
   };
   // P0 catalog reliability: a read queued for an abandoned preview (its context signal aborted) is dropped when its turn comes, never sent. Only the
   // preview transport passes a context (backend/app.ts untilAborted); submissions and owner flows never do, so they are unaffected.
-  return (method: string, params: readonly unknown[], context?: { readonly signal?: AbortSignal }) => {
-    const result = queue.then(() => context?.signal?.aborted ? Promise.reject(new Error('RPC_READ_ABANDONED')) : post(method, params));
-    queue = result.catch(() => undefined); return result;
+  // BUILD-FLOFI-RELIABILITY-FIX-001 (P01/P02): requests still go out one at a time, but owner-signed bytes never wait behind queued reads
+  // (portfolio, observation, previews) sharing this transport: a send takes the front of the queue, behind only the request already in flight and
+  // earlier sends. Each queued read costs at least the pacing delay, and a signed transaction's validity (~31 s on mainnet-beta today) runs out
+  // meanwhile. The operator pause is still checked when the send's turn arrives (`post`).
+  type Task = { readonly method: string; readonly run: () => void };
+  const waiting: Task[] = [];
+  let busy = false;
+  const next = () => {
+    if (busy) return;
+    const task = waiting.shift();
+    if (!task) return;
+    busy = true; task.run();
   };
+  return (method: string, params: readonly unknown[], context?: { readonly signal?: AbortSignal }) => new Promise<unknown>((resolve, reject) => {
+    const run = () => {
+      const result = context?.signal?.aborted ? Promise.reject(new Error('RPC_READ_ABANDONED')) : post(method, params);
+      result.then(resolve, reject).finally(() => { busy = false; next(); });
+    };
+    if (method === 'sendTransaction') {
+      const after = waiting.findIndex(task => task.method !== 'sendTransaction');
+      waiting.splice(after === -1 ? waiting.length : after, 0, { method, run });
+    } else waiting.push({ method, run });
+    next();
+  });
 }

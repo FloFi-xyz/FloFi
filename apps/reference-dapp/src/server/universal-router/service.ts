@@ -57,6 +57,7 @@ import { assertMayanAdmission, assertMayanHandoff, buildMayanSolanaSource, findM
   mayanSourceLanded } from './mayan-execution.ts';
 import { assertMayanSwiftAdmission, buildMayanSwiftSource, findMayanSwiftDelivery, isMayanSwift, mayanSwiftFees, mayanSwiftSourceLanded,
   type MayanSwiftBuilder } from './mayan-swift.ts';
+import { rebroadcastSolanaTransaction, solanaHandoffWindowOpen } from '../solana-landing.ts';
 
 export * from './types.ts';
 export { FLOFI_WORKFLOW_FEE_BPS, flofiFeeAmount, flofiFeePolicy, feeObligationFor } from './fee-obligation.ts';
@@ -163,6 +164,9 @@ export function validateUniversalLog(bytes: Uint8Array): void {
     prior = run;
   }
 }
+/** A Solana deposit FloFi proved can never land: no status, no finalized transaction, and the finalized height past its blockhash validity. */
+const expiredUnexecuted = (attempt: { ecosystem: string; state: string; note: string | null }) =>
+  attempt.ecosystem === 'SOLANA' && attempt.state === 'NOT_FOUND' && attempt.note === 'UNIVERSAL_TRANSACTION_EXPIRED_NOT_EXECUTED';
 export function universalNeedsObservation(value: unknown): boolean {
   const record = value as UniversalRecord, last = record.attempts.at(-1);
   return record.verdict === 'PENDING' && (!!last && (UNIVERSAL_OBSERVABLE.includes(last.state) || legacyUnprovenApproval(last)) || UNIVERSAL_SETTLING.includes(record.phase));
@@ -939,7 +943,8 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     const invalidate = async (code: string, changes: readonly RouteChange[] = []): Promise<never> => { await save(deauthorized(record, code, changes, true)); return fail(code); };
     await revalidateRoute(record, invalidate);
     const height = await blockHeight('confirmed');
-    if (height >= src.lastValidBlockHeight) return invalidate('UNIVERSAL_REVIEW_EXPIRED');
+    // BUILD-FLOFI-RELIABILITY-FIX-001 (P01): expired, or too close to expiry for the wallet prompt and the network: a fresh quote first.
+    if (height >= src.lastValidBlockHeight || !solanaHandoffWindowOpen(height, src.lastValidBlockHeight)) return invalidate('UNIVERSAL_REVIEW_EXPIRED');
     if (isMayan(review.route) && isMayanSwift(review.route)) {
       // BUILD-FLOFI-MULTICHAIN-AUTOMATION-001: the Swift deployments again; the owner is the only signer of the reviewed bytes.
       try { await assertMayanSwiftAdmission(input.solanaRpc, evmOf(review.route.destinationChain).rpc, review.route.destinationChain); }
@@ -989,6 +994,9 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
         const next = { ...attempt, state: 'NOT_FOUND' as const, note: 'UNIVERSAL_TRANSACTION_EXPIRED_NOT_EXECUTED' };
         return save(replaceAttempt(deauthorized(record, next.note, record.routeChanges, true), next));
       }
+      // BUILD-FLOFI-RELIABILITY-FIX-001 (P01): not seen yet and still valid: the exact recorded bytes go out again (same signature, at most once).
+      if (executionEnabled) await rebroadcastSolanaTransaction(input.solanaRpc, { signature: attempt.transactionHash, transaction: attempt.transaction,
+        currentHeight: finalized, lastValidBlockHeight: attempt.lastValidBlockHeight });
       return save(replaceAttempt({ ...record, error: 'UNIVERSAL_TRANSACTION_NOT_OBSERVED' }, attempt.state === 'SUBMITTING' ? { ...attempt, state: 'SUBMISSION_RESULT_UNKNOWN' } : attempt));
     }
     if (landed.status === 'REVERTED') return save(replaceAttempt({ ...transition(record, 'FAILED'), verdict: 'FAILED', authorization: null, error: 'UNIVERSAL_DEPOSIT_REVERTED',
@@ -1541,7 +1549,10 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
         const outcome = record.verdict === 'RECONCILED' ? 'RECONCILED' : record.refund ? 'REFUND_OBSERVED'
           : record.destination ? 'DESTINATION_OBSERVED' : last?.state === 'REVERTED' ? 'REVERTED'
           : last?.state === 'CONFIRMED' ? last.step === 'APPROVAL' ? 'APPROVAL_CONFIRMED' : last.step === 'UNWRAP' ? 'UNWRAP_CONFIRMED' : 'CONFIRMED' : last?.state === 'PENDING' ? 'PENDING'
-          : !last || last.state === 'CANCELLED' ? 'NOT_SUBMITTED' : 'UNDETERMINED';
+          : !last || last.state === 'CANCELLED' ? 'NOT_SUBMITTED'
+          // BUILD-FLOFI-RELIABILITY-FIX-001 (P01): past its blockhash validity with no status and no finalized transaction it can never land: that is
+          // established non-execution (the run stays open for a fresh quote and a new authorization), never an undetermined submission.
+          : expiredUnexecuted(last) ? 'NOT_EXECUTED' : 'UNDETERMINED';
         return save({ ...record, observation: { checkedAt: now().toISOString(), outcome,
           reason: record.error ?? (record.destination ? 'UNIVERSAL_DESTINATION_OBSERVED' : record.source ? 'UNIVERSAL_SOURCE_CONFIRMED' : last?.note ?? 'UNIVERSAL_NOT_STARTED') } });
       } catch (cause) {

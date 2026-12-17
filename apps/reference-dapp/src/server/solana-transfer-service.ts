@@ -24,6 +24,7 @@ import { buildSolanaTransferEvidence, classifySolanaTransferEvidence, reconcileS
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { solanaTransactionClaim } from './solana-transaction-claim.ts';
 import { submissionCheckFailure } from './solana-submit-checks.ts';
+import { rebroadcastSolanaTransaction, solanaHandoffWindowOpen } from './solana-landing.ts';
 import { assertKoraStillSelected, withKoraFallback, type KoraGas, type KoraRelayOutcome } from '../gas-abstraction/kora/runtime.ts';
 import { legStillAuthorized, type IntegratedFeePlan } from '../platform-fee/integrated-leg.ts';
 
@@ -192,6 +193,8 @@ export function createSolanaTransferService(input: { profile: SolanaTransferProf
       await assertCluster();
       const height = await blockHeight('confirmed');
       assertSolanaTransferReview(record.review, workflow, solanaAddress(owner), height, now());
+      // BUILD-FLOFI-RELIABILITY-FIX-001: a blockhash too close to expiry is never handed to the wallet (it would expire unexecuted).
+      if (!solanaHandoffWindowOpen(height, record.review.lastValidBlockHeight)) throw new Error('SOLANA_TRANSFER_REVIEW_EXPIRED');
       // The reviewed platform fee leg is still exactly what the server would compose now (kill switch, treasury, policy and amount); otherwise a
       // fresh Simulate is required. Nothing is signed with a stale leg.
       if (record.review.platformFee) {
@@ -304,7 +307,13 @@ export function createSolanaTransferService(input: { profile: SolanaTransferProf
       // An unavailable, malformed or wrong-cluster response proves nothing about whether a submitted transfer landed.
       if (!observation.found && !observation.absenceVerified) return save({ ...record, error: observation.reason });
       const decision = solanaTransferObservationDecision(observation.found, finalizedHeight, record.review.lastValidBlockHeight);
-      if (decision === 'WAIT') return save({ ...record, error: observation.reason === 'TRANSACTION_NOT_OBSERVED' ? `${X}_TRANSACTION_NOT_OBSERVED` : observation.reason });
+      if (decision === 'WAIT') {
+        // BUILD-FLOFI-RELIABILITY-FIX-001: not seen yet and still valid: the exact recorded bytes go out again (same signature, at most once).
+        const current = record.attempt!;
+        if (!observation.found && input.executionEnabled) await rebroadcastSolanaTransaction(input.rpc, { signature: current.signature,
+          transaction: record.review.gas ? current.kora?.signedTransaction : current.transaction, currentHeight: finalizedHeight, lastValidBlockHeight: record.review.lastValidBlockHeight });
+        return save({ ...record, error: observation.reason === 'TRANSACTION_NOT_OBSERVED' ? `${X}_TRANSACTION_NOT_OBSERVED` : observation.reason });
+      }
       if (decision === 'EXPIRED') {
         let next: SolanaTransferRun = record;
         if (attempt.state === 'SUBMITTING') next = solanaTransferTransition(next, 'SUBMISSION_RESULT_UNKNOWN');
