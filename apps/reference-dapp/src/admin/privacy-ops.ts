@@ -245,11 +245,12 @@ const PURGED_WORKFLOW_RUNS = `
 /**
  * BUILD-BITCOIN-WALLET-003: the native BTC transfer runs whose source address is the subject ($2). A Bitcoin run is bound to a FloFi account and its
  * projection has no `owner_account` (the column admits no Bitcoin address), so it is found from its own durable log: the first record of every
- * run log (`seq = 0`, written at Prepare) names the reviewed source address. Read-only.
+ * run log (`seq = 0`, written at Prepare) names the reviewed source address. Read-only. BUILD-BITCOIN-CROSSCHAIN-004: Bitcoin-origin bridge runs
+ * (`btcx-`) name it at the same path.
  */
 const BITCOIN_RUNS = `SELECT regexp_replace(l.name, '[.]jsonl$', '') FROM execution_logs l JOIN execution_log_segments s USING (tenant_id, namespace, name)
       WHERE l.tenant_id = $1 AND l.namespace = 'bitcoin-transfer' AND l.kind = 'RUN' AND s.seq = 0
-        AND CASE WHEN s.namespace = 'bitcoin-transfer' AND s.name LIKE 'btctx-%.jsonl' AND s.seq = 0
+        AND CASE WHEN s.namespace = 'bitcoin-transfer' AND (s.name LIKE 'btctx-%.jsonl' OR s.name LIKE 'btcx-%.jsonl') AND s.seq = 0
           THEN split_part(convert_from(s.bytes, 'UTF8'), E'\\n', 1)::jsonb #>> '{review,owner}' END = $2`;
 const subjectText = (purged: boolean) => `t.tenant_id = $1 AND (($2::text IS NOT NULL AND (
       t.run_id IN (SELECT run_id FROM execution_runs WHERE tenant_id = $1 AND owner_account = $2)

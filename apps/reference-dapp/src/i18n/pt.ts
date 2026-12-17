@@ -42,6 +42,7 @@ import { portugueseConcurrency } from './pt-concurrency';
 import { portugueseUniversalBridge } from './pt-universal-bridge';
 import { portugueseBuyBitcoin } from './pt-buy-bitcoin';
 import { portugueseBitcoinSend } from './pt-bitcoin-send';
+import { portugueseBitcoinCrosschain } from './pt-bitcoin-crosschain';
 import { portugueseCatalogReliability } from './pt-catalog-reliability';
 import { portugueseWorkflowExecution } from './pt-workflow-execution';
 import { portugueseConversation } from './pt-conversation';
@@ -418,6 +419,8 @@ export const portuguese: Readonly<Record<string, string>> = {
   ...portugueseBitcoinSend,
   // BUILD-FLOFI-PRODUCT-FIX-002: Portfolio liquidity card, position actions and protocol links (new keys).
   ...portugueseProductFix002,
+  // BUILD-BITCOIN-CROSSCHAIN-004: Bridge from Bitcoin (native BTC through Relay).
+  ...portugueseBitcoinCrosschain,
   // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: position Review row values; last, so their templates never shadow another message.
   ...portugueseLiquidityPositionValues,
 };

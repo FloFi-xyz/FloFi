@@ -15,7 +15,9 @@ const fail = (code: string): never => { throw new Error(code); };
 export const UNIVERSAL_ARTIFACT_ADAPTER = Object.freeze({ id: 'flofi.router.universal', version: '1.0.0' } as const);
 export type UniversalSourcePayload =
   | { readonly ecosystem: 'EVM'; readonly calls: readonly { readonly purpose: 'APPROVAL' | 'UNWRAP' | 'BRIDGE_DEPOSIT'; readonly to: string; readonly data: string; readonly value: string }[] }
-  | { readonly ecosystem: 'SOLANA'; readonly messageHash: string; readonly programId: string };
+  | { readonly ecosystem: 'SOLANA'; readonly messageHash: string; readonly programId: string }
+  /** BUILD-BITCOIN-CROSSCHAIN-004: the unsigned deposit transaction FloFi built (its txid as `messageHash`), paying Relay's depository (`programId`). */
+  | { readonly ecosystem: 'BITCOIN'; readonly messageHash: string; readonly programId: string };
 export type UniversalArtifactInput = {
   readonly workflow: SemanticWorkflow; readonly nodeId: string; readonly route: UniversalRoute; readonly routeCommitment: string; readonly owner: string;
   readonly payload: UniversalSourcePayload;
@@ -49,7 +51,9 @@ export function compileUniversalArtifacts(input: UniversalArtifactInput): Univer
   const freshness = { observedAt: input.simulation.observedAt, expiresAt: input.expiresAt, maximumAgeSeconds: ageSeconds };
   const uncertainty = [{ code: 'CROSS_CHAIN_SETTLEMENT_NOT_SIMULATED',
     description: `The source deposit is simulated on ${sourceNetwork.name}; the destination delivery by the ${route.provider} solver remains the order's guarantee until observed on chain.` }];
-  const depositTarget = route.source.ecosystem === 'EVM' ? route.source.deposit.to : route.source.instruction.programId;
+  // BUILD-BITCOIN-CROSSCHAIN-004: a native BTC deposit's target is Relay's Bitcoin depository address.
+  const depositTarget = route.source.ecosystem === 'EVM' ? route.source.deposit.to : route.source.ecosystem === 'BITCOIN' ? route.source.deposit.depository
+    : route.source.instruction.programId;
   const contracts = [...route.inputToken.kind === 'TOKEN' ? [{ chainId: src, address: route.inputToken.address!, version: 'verified' }] : [],
     { chainId: src, address: depositTarget, version: 'pinned' }];
   const included = route.fees.filter(f => f.included && f.chainId === src && f.token === (route.inputToken.address ?? 'native'))

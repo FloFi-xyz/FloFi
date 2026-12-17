@@ -8,7 +8,7 @@ import type { SemanticWorkflow } from './semantic-workflow.js';
  * BUILD-BITCOIN-WALLET-003: a native BTC transfer on Bitcoin Mainnet, on the same chain-neutral `asset.transfer` action as the EVM and Solana
  * transfers. The amount is exact (satoshis, native BTC with 8 decimals); the recipient is always an explicit Bitcoin Mainnet address. The source
  * is never declared here: it is the owner's proven wallet at execution, whose outpoints the `bitcoin-transfer` flow verifies, reserves and plans.
- * Bitcoin stays a destination-only network for every route; this node is a same-chain transfer only.
+ * BUILD-BITCOIN-CROSSCHAIN-004: Bitcoin is also a universal-router source (native BTC through Relay); this node is a same-chain transfer only.
  */
 export const BITCOIN_TRANSFER_ADAPTER = 'bitcoin.p2wpkh-transfer';
 export type BitcoinTransferFields = { readonly amountSats: string; readonly recipient: string };

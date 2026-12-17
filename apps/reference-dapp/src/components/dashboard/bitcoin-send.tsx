@@ -41,7 +41,7 @@ export function usdOf(sats: string, priceUsd: number | null): string {
 }
 
 /** UniSat must still be on Bitcoin Mainnet with the reviewed address selected (account and network switches are refused, never followed). */
-async function signer(owner: string): Promise<UniSatSigner> {
+export async function signer(owner: string): Promise<UniSatSigner> {
   const wallet = uniSat();
   if (!wallet || typeof wallet.signPsbt !== 'function' || typeof wallet.getAccounts !== 'function' || typeof wallet.getChain !== 'function')
     return fail('BITCOIN_CONNECTOR_MISSING');
@@ -51,7 +51,7 @@ async function signer(owner: string): Promise<UniSatSigner> {
   return wallet as UniSatSigner;
 }
 /** A closed code for what the wallet returned instead of a signature (UniSat rejects with code 4001 when the owner declines). */
-function walletCode(cause: unknown): string {
+export function walletCode(cause: unknown): string {
   const message = cause instanceof Error ? cause.message : '';
   if (/^BITCOIN_[A-Z0-9_]{2,70}$/.test(message)) return message;
   const code = typeof cause === 'object' && cause !== null ? (cause as { code?: unknown }).code : undefined;

@@ -27,6 +27,11 @@ import { createEsploraBroadcaster } from '../server/bitcoin-wallet/network';
 import { bitcoinIndexerUrls, createBitcoinReader } from '../server/universal-router/bitcoin-chain';
 import type { BitcoinTransferAmount } from '../domain/bitcoin-amount';
 import { cloudFlow } from './cloud-flow';
+import { createBitcoinBridgeService, type BitcoinBridgeBegin, type BitcoinBridgeRecord, type BitcoinBridgeRequest,
+  type BitcoinBridgeService } from '../server/bitcoin-wallet/bridge-service';
+import { bitcoinOriginBridgeEnabled } from '../server/bitcoin-wallet/availability';
+import { createRelayProvider } from '../server/universal-router/relay-provider';
+import { universalRouterRuntime } from '../server/universal-router/runtime';
 import { readMarketOverview } from '../server/market-overview';
 
 type Result<T> = { ok: true; value: T } | { ok: false; code: string };
@@ -34,6 +39,7 @@ const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
 const classified = (cause: unknown, fallback: string) => cause instanceof Error && CODE.test(cause.message) ? cause.message : fallback;
 const HARNESS = 'http://127.0.0.1:8552';
 let local: BitcoinTransferService | null = null;
+let localBridge: BitcoinBridgeService | null = null;
 
 function localService(): BitcoinTransferService {
   if (local) return local;
@@ -51,6 +57,24 @@ function localService(): BitcoinTransferService {
     executionEnabled: harness || env.GRYLOO_BITCOIN_TRANSFER_OWNER_EXECUTION === 'MAINNET_OWNER_APPROVED' });
 }
 
+/** BUILD-BITCOIN-CROSSCHAIN-004: local development's Bitcoin-origin coordinator, over the same local transfer service and journal. */
+function localBridgeService(): BitcoinBridgeService {
+  if (localBridge) return localBridge;
+  const env = process.env, harness = env.GRYLOO_BITCOIN_TRANSFER_HARNESS === 'MOCKED_LOOPBACK_ONLY';
+  if (!bitcoinOriginBridgeEnabled(env) || harness) throw new Error('BITCOIN_ORIGIN_BRIDGE_NOT_ENABLED');
+  const transfers = localService(), runtime = universalRouterRuntime('live', env);
+  const urls = bitcoinIndexerUrls(env.GRYLOO_BITCOIN_ESPLORA_URLS);
+  return localBridge = createBitcoinBridgeService({ storage: createFileExecutionStorage(env.GRYLOO_BITCOIN_TRANSFER_JOURNAL!, 'BITCOIN_TRANSFER_BUSY'), transfers,
+    relay: createRelayProvider({ http: runtime.http, ...runtime.keys.relay ? { apiKey: runtime.keys.relay } : {} }), evmRpcs: runtime.evmRpcs, solanaRpc: runtime.solanaRpc,
+    bitcoin: createBitcoinReader(urls, { finalConfirmations: UNIVERSAL_ROUTER_DEPLOYMENT.bitcoin.finalConfirmations, proofOfWork: 'MAINNET' }),
+    provenance: 'PUBLIC_MAINNET', enabled: true });
+}
+async function runBridge<T>(method: string, args: readonly unknown[], action: (service: BitcoinBridgeService) => Promise<T>): Promise<Result<T>> {
+  const cloud = await cloudFlow<T>('bitcoin-transfer', method, args);
+  if (cloud) return cloud;
+  try { return { ok: true, value: await action(localBridgeService()) }; }
+  catch (cause) { return { ok: false, code: classified(cause, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE') }; }
+}
 async function run<T>(method: string, args: readonly unknown[], action: (service: BitcoinTransferService) => Promise<T>): Promise<Result<T>> {
   const cloud = await cloudFlow<T>('bitcoin-transfer', method, args);
   if (cloud) return cloud;
@@ -160,4 +184,57 @@ export async function bitcoinUsdPrice(): Promise<Result<BitcoinUsdPrice>> {
     return price && Number.isFinite(price.usd) && price.usd > 0 ? { ok: true, value: { usd: price.usd, assetId: 'bitcoin', source: 'COINGECKO' } }
       : { ok: false, code: 'BITCOIN_PRICE_UNAVAILABLE' };
   } catch { return { ok: false, code: 'BITCOIN_PRICE_UNAVAILABLE' }; }
+}
+
+/**
+ * BUILD-BITCOIN-CROSSCHAIN-004: native BTC → Ethereum, Base, Arbitrum One, Solana or Robinhood Chain through the Universal Router's Relay route. The
+ * same account binding and wallet proof as a native BTC transfer; the deposit is that transfer engine's run (reservations, PSBT, verification, one
+ * broadcast). Offered only when the deployment's Bitcoin-origin switch is on (`GRYLOO_BITCOIN_ORIGIN_BRIDGE=enabled`).
+ */
+export type BitcoinBridgeInfo = { readonly enabled: boolean; readonly executionEnabled: boolean };
+export async function bitcoinBridgeInfo(): Promise<Result<BitcoinBridgeInfo>> {
+  return withFlightAccess(() => guarded(() => runBridge('bridgeInfo', [], async service => ({ enabled: service.enabled,
+    executionEnabled: process.env.GRYLOO_BITCOIN_TRANSFER_OWNER_EXECUTION === 'MAINNET_OWNER_APPROVED' })), 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+}
+/** Quote + Prepare + Validate from the proven wallet: Relay's route and the deposit's exact unsigned transaction. Nothing is reserved or signed. */
+export async function bitcoinBridgeSimulate(accessToken: string | null, request: Omit<BitcoinBridgeRequest, 'handoffId'>): Promise<Result<BitcoinBridgeRecord>> {
+  return withFlightAccess(() => guarded(async () => {
+    const proven = await provenBitcoinWallet(accessToken, request?.owner);
+    if (proven.wallet !== 'UNISAT') throw new Error('BITCOIN_WALLET_SIGNING_UNAVAILABLE');
+    const body: BitcoinBridgeRequest = { owner: proven.address, destinationChain: request.destinationChain, outputAsset: request.outputAsset, amount: request.amount,
+      recipient: request.recipient, ...request.slippageBps !== undefined ? { slippageBps: request.slippageBps } : {} };
+    return runBridge('bridgeSimulate', [proven.accountId, body], service => service.simulate(proven.accountId, body));
+  }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+}
+export async function bitcoinBridgeReview(id: string, commitment: string): Promise<Result<BitcoinBridgeRecord>> {
+  return withFlightAccess(() => guarded(async () => { const a = await account(); return runBridge('bridgeReview', [id, a, commitment], service => service.review(id, a, commitment)); },
+    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+}
+/** Authorize: the deposit's outpoint reservations, then the PSBT for the owner's wallet (still the reviewed, proven one). */
+export async function bitcoinBridgeBegin(accessToken: string | null, id: string, owner: string): Promise<Result<BitcoinBridgeBegin>> {
+  return withFlightAccess(() => guarded(async () => {
+    const proven = await provenBitcoinWallet(accessToken, owner);
+    return runBridge('bridgeBegin', [id, proven.accountId, proven.address], service => service.begin(id, proven.accountId, proven.address));
+  }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+}
+export async function bitcoinBridgeWalletFailure(id: string, code: string): Promise<Result<BitcoinBridgeRecord>> {
+  return withFlightOwner(() => guarded(async () => { const a = await account(); return runBridge('bridgeWalletFailure', [id, a, code], service => service.walletFailure(id, a, code)); },
+    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+}
+export async function bitcoinBridgeSubmit(id: string, signed: string): Promise<Result<BitcoinBridgeRecord>> {
+  return withFlightAccess(() => guarded(async () => { const a = await account(); return runBridge('bridgeSubmit', [id, a, signed], service => service.submit(id, a, signed)); },
+    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+}
+export async function bitcoinBridgeObserve(id: string): Promise<Result<BitcoinBridgeRecord>> {
+  return withFlightOwner(() => guarded(async () => { const a = await account();
+    return runBridge('bridgeObserve', [id, a], async service => { await service.status(id, a); return service.observe(id); }); }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+}
+export async function bitcoinBridgeStatus(id: string): Promise<Result<BitcoinBridgeRecord>> {
+  return withFlightOwner(() => guarded(async () => { const a = await account(); return runBridge('bridgeStatus', [id, a], service => service.status(id, a)); },
+    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+}
+/** The account's Bitcoin-origin bridges, newest first. */
+export async function bitcoinBridgeList(): Promise<Result<readonly BitcoinBridgeRecord[]>> {
+  return withFlightOwner(() => guarded(async () => { const a = await account(); return runBridge('bridgeList', [a], service => service.list(a)); },
+    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
 }

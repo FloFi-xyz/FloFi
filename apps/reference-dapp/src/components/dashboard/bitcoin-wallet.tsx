@@ -9,6 +9,7 @@ import { useLocale } from '../../i18n/locale';
 import type { BitcoinWalletSnapshot } from '../../server/bitcoin-wallet/read';
 import { NetworkBrandIcon } from '../brand-icon';
 import { BitcoinSend, usdOf } from './bitcoin-send';
+import { BitcoinBridge } from './bitcoin-bridge';
 import { bitcoinUsdPrice } from '../../app/bitcoin-transfer-action';
 import styles from './portfolio-widget.module.css';
 
@@ -279,6 +280,7 @@ function BitcoinWalletAddress({ address, currentPrivyToken, exportWallet, checkC
       </div>
       {qr && <img className={styles.bitcoinQr} src={qr} width={176} height={176} alt={t('QR code for the Bitcoin receiving address')}/>}
     </section>
+    {canSend && <BitcoinBridge owner={address} currentPrivyToken={currentPrivyToken}/>}
     {canSend ? <BitcoinSend owner={address} currentPrivyToken={currentPrivyToken}/>
       : <p className={styles.note}>{t('Sending from the FloFi embedded Bitcoin wallet is not available yet. Export it or use UniSat to send.')}</p>}
     <section aria-busy={busy}>
