@@ -1644,6 +1644,23 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         if (proposal) setAutomation(proposal);
         if (reply?.manage) setManage(reply.manage);
         if (!reply) { system(scope, language, guidance); return; }
+        // BUILD-FLOFI-PRODUCT-FIX-004 (P04): the plan's complete steps are committed and the steps without an amount become the Canvas's draft cards,
+        // in one undoable entry. Authoring only: nothing is simulated, reviewed or signed, and Simulate stays held while a card is left.
+        if (direct && reply.drafts?.length) {
+          const spoken: ConversationLanguage = copilot.language() === 'PT' ? 'PT' : 'EN';
+          if (latest.current.bridge.editingPaused) { say(scope, spoken, language => translate(language, EDITING_PAUSED), 'ai'); return; }
+          const drafted = workflow.draftChatSteps(reply.command ?? null, reply.drafts);
+          if (!drafted.ok) {
+            const error = drafted.error;
+            say(scope, spoken, (language, c) => error === 'NO_CHANGE' ? c.noChange : error.startsWith('LOCKED_PARAMETER') ? c.locked : / /.test(error) && !/^[A-Z_]+:/.test(error) ? error
+              : copilotRejection(error.split(':')[0]!.trim(), language).message, 'ai');
+            return;
+          }
+          if (reply.command) copilot.committed(reply.command, drafted.expected, false);
+          setQuestion(null);
+          append(scope, { role: 'ai', text: reply.text, notes: reply.notes });
+          return;
+        }
         if (direct && reply.command) {
           const spoken: ConversationLanguage = copilot.language() === 'PT' ? 'PT' : 'EN';
           const read = APPLY_INSTRUCTION.test(reply.text) ? reply.text.replace(APPLY_INSTRUCTION, '')

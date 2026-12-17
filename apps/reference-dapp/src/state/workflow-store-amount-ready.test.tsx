@@ -61,4 +61,22 @@ describe('P03: a valid Canvas amount enables Simulate without Enter', () => {
     expect(store.authoringIncomplete).toBe(false);
     expect(store.draftReady).toBe(false);
   });
+
+  it('BUILD-FLOFI-PRODUCT-FIX-004 (P04): while a chat-drafted card still waits, a valid amount on the first card does not make the plan ready', () => {
+    const drafted = store.draftChatSteps(null, [{ action: 'swap', amount: '0' }, { action: 'swap', amount: '0' }]); render();
+    expect(drafted.ok).toBe(true);
+    expect(store.queuedSetups).toHaveLength(1);
+    const first = store.actionSetup!.id;
+    type(first, '1');
+    expect(store.authoringIncomplete).toBe(true);
+    expect(store.draftReady).toBe(false);
+    expect(store.applyReadyDraft!()).toBe(false);
+    expect(store.state.workflow.nodes).toHaveLength(0);
+    // Once the waiting card is gone the same amount is ready, exactly as for a single card.
+    store.removeActionSetup(store.queuedSetups![0]!.id); render();
+    expect(store.queuedSetups ?? []).toHaveLength(0);
+    expect(store.draftReady).toBe(true);
+    // More cards than a workflow holds are refused, never partly laid out.
+    expect(store.draftChatSteps(null, Array.from({ length: 9 }, () => ({ action: 'swap' as const, amount: '0' })))).toEqual({ ok: false, error: 'NO_CHANGE' });
+  });
 });

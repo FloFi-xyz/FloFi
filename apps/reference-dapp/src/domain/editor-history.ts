@@ -9,6 +9,7 @@ import type { Command } from './commands';
 import { directions, type Direction } from './swap-authoring';
 import { universalBridgeDetails, universalAssetResolves, universalKeyOfCanvasLabel } from './universal-bridge-authoring';
 import { universalCanvasNetworks } from './canvas-action-setup';
+import { UNIVERSAL_CANVAS_LABEL } from './universal-bridge-authoring';
 import { routerDetails } from './router-authoring';
 import type { UniswapLiquidityInput } from './uniswap-liquidity-authoring';
 import { bridgeFollowOn, terminalStep } from './workflow-propagation';
@@ -19,7 +20,7 @@ import { editorReducer, initialEditor, templateEditor, type EditorState } from '
 import type { DependencyBases } from './dependency-consistency';
 import { freeze, type Workflow } from './initial-workflow';
 import { workflowMixesPositionManagement } from './liquidity-positions';
-import { canEditCanvasAmount, canvasAmountCommand, amountCommandTarget, bridgeSetupNetworks, CANVAS_BRIDGE_NETWORK_OPTIONS, type CanvasActionSetup, type CanvasAmountInputs, type CanvasBridgeNetworks, type CanvasBridgeNetworkInputs, type CanvasRecipientInputs } from './canvas-action-setup';
+import { canEditCanvasAmount, canvasAmountCommand, amountCommandTarget, bridgeSetupNetworks, CANVAS_BRIDGE_NETWORK_OPTIONS, CANVAS_SETUP_DRAFT_LIMIT, FIXED_SWAP_NETWORK, type CanvasActionSetup, type CanvasSetupDraft, type CanvasAmountInputs, type CanvasBridgeNetworks, type CanvasBridgeNetworkInputs, type CanvasRecipientInputs } from './canvas-action-setup';
 import { transferDetails } from './robinhood-transfer-authoring';
 import { catalogSwapDetails } from './catalog-swap-authoring';
 import { checkRecipient, recipientPolicy } from './recipient-address';
@@ -28,6 +29,7 @@ import { solanaLendingMarketOption } from './solana-lending-authoring';
 import type { WalletEnvironment } from '../wallet/environment';
 
 type Snapshot = { readonly workflow: Workflow; readonly layout: CanvasLayout; readonly actionSetup: CanvasActionSetup | null; readonly amountInputs: CanvasAmountInputs; readonly bridgeNetworkInputs: CanvasBridgeNetworkInputs; readonly cryptoSelections: CryptoSelections; readonly recipientInputs: CanvasRecipientInputs;
+  readonly queuedSetups?: readonly CanvasActionSetup[];
   /** The Editor's dependency record at that point: an undo or redo restores it with the workflow (it never clears a stale dependent). */
   readonly dependencyBases?: DependencyBases };
 export type EditorHistory = { readonly editor: EditorState; readonly layout: CanvasLayout;
@@ -36,6 +38,12 @@ export type EditorHistory = { readonly editor: EditorState; readonly layout: Can
   readonly cryptoSelections: CryptoSelections;
   /** UX-001: edited "To" text of authored Send cards; it rides with that card's amount draft and is committed only on Apply. */
   readonly recipientInputs: CanvasRecipientInputs;
+  /**
+   * BUILD-FLOFI-PRODUCT-FIX-004 (P04): the steps the chat drafted after the card being set up (`actionSetup`), in the person's order. Each is the
+   * same required-field card, shown on the Canvas; it becomes the card being set up when the one before it is applied or removed, so the steps
+   * are applied in their order. Absent or empty: none. Never an executable node, and one exists only while `actionSetup` does.
+   */
+  readonly queuedSetups?: readonly CanvasActionSetup[];
   readonly past: readonly Snapshot[]; readonly future: readonly Snapshot[] };
 export type HistoryAction =
   | { readonly type: 'EDIT_CRYPTO_SELECTION'; readonly id: string; readonly selection: CryptoSelection; readonly context: ReviewContext; readonly beneficiary?: string; readonly automatic?: boolean }
@@ -71,7 +79,15 @@ export type HistoryAction =
   | { readonly type: 'EDIT_CANVAS_AMOUNT'; readonly id: string; readonly amount: string; readonly context: ReviewContext }
   | { readonly type: 'CANCEL_CANVAS_AMOUNT'; readonly id: string }
   | { readonly type: 'EDIT_CANVAS_RECIPIENT'; readonly id: string; readonly recipient: string; readonly context: ReviewContext }
-  | { readonly type: 'REMOVE_ACTION_SETUP' }
+  /** `id`: one of the chat's drafted cards still waiting its turn (P04); absent: the card being set up. */
+  | { readonly type: 'REMOVE_ACTION_SETUP'; readonly id?: string }
+  /**
+   * BUILD-FLOFI-PRODUCT-FIX-004 (P04): the chat's plan with steps whose amounts are not known yet: `command` adds the steps that are complete (absent:
+   * none is), `setups` are the rest as Canvas cards, in order. One undoable entry. It replaces the cards an earlier chat plan left; a card the owner
+   * is setting up from the toolbox keeps its place before them.
+   */
+  | { readonly type: 'CHAT_DRAFT'; readonly command?: Command; readonly setups: readonly CanvasSetupDraft[]; readonly context: ReviewContext;
+    /** The cards this browser kept with the Canvas, put back after a reload: not an edit, so not an undo entry. */ readonly restored?: true }
   | { readonly type: 'MOVE'; readonly positions: Readonly<Record<string, { x: number; y: number }>> }
   | { readonly type: 'DUPLICATE'; readonly nodeIds: readonly string[]; readonly context: ReviewContext }
   | { readonly type: 'LOAD_LAYOUT'; readonly layout: CanvasLayout }
@@ -81,7 +97,7 @@ export type HistoryAction =
 export const initialEditorHistory = (): EditorHistory => ({ editor: initialEditor(), layout: {}, actionSetup: null, amountInputs: {}, bridgeNetworkInputs: {}, cryptoSelections: {}, recipientInputs: {}, setupSerial: 0, past: [], future: [] });
 /** Engineering fixture history that starts with the protected mock template at `node-001` (not the product empty canvas). */
 export const templateEditorHistory = (): EditorHistory => ({ editor: templateEditor(), layout: {}, actionSetup: null, amountInputs: {}, bridgeNetworkInputs: {}, cryptoSelections: {}, recipientInputs: {}, setupSerial: 0, past: [], future: [] });
-const snapshot = (state: EditorHistory): Snapshot => ({ workflow: state.editor.workflow, layout: state.layout, actionSetup: state.actionSetup, amountInputs: state.amountInputs, bridgeNetworkInputs: state.bridgeNetworkInputs, cryptoSelections: state.cryptoSelections, recipientInputs: state.recipientInputs,
+const snapshot = (state: EditorHistory): Snapshot => ({ ...state.queuedSetups?.length ? { queuedSetups: state.queuedSetups } : {}, workflow: state.editor.workflow, layout: state.layout, actionSetup: state.actionSetup, amountInputs: state.amountInputs, bridgeNetworkInputs: state.bridgeNetworkInputs, cryptoSelections: state.cryptoSelections, recipientInputs: state.recipientInputs,
   ...state.editor.dependencyBases ? { dependencyBases: state.editor.dependencyBases } : {} });
 
 export function planCanvasDuplicate(workflow: Workflow, layout: CanvasLayout, nodeIds: readonly string[], context: ReviewContext) {
@@ -146,7 +162,117 @@ function lendingAssetChanged(previous: CryptoSelection, next: CryptoSelection): 
   const before = asset(previous), after = asset(next);
   return Boolean(before && after && (before.mint !== after.mint || before.decimals !== after.decimals));
 }
+const setupActionType = (setup: CanvasActionSetup) => setup.action === 'swap' ? 'asset.swap.exact-input' : setup.action === 'bridge' ? 'asset.bridge' : setup.action;
+/**
+ * Whether a step the chat adds is the drafted card's own step with its amount now given: the same action on the same network(s) with the same
+ * assets. Any other step is simply added; it never replaces a drafted card.
+ */
+/** The same party: both absent, or the same address (an EVM address in any letter case). A card drafted for one recipient is never another's step. */
+const sameParty = (a: string | undefined, b: string | undefined): boolean => {
+  const x = a ?? '', y = b ?? '';
+  return x === y || /^0x[0-9a-f]{40}$/i.test(x) && x.toLowerCase() === y.toLowerCase();
+};
+function standsFor(step: Command, card: CanvasActionSetup, typedRecipient = ''): boolean {
+  // A destination the owner typed on the bridge card is theirs: a chat step for the owner's own wallet is another step.
+  if (typedRecipient && (step.type === 'ADD_UNIVERSAL_BRIDGE' || step.type === 'ADD_ROUTER_BRIDGE')) return false;
+  if (step.type === 'ADD_UNIVERSAL_BRIDGE' && card.action === 'bridge' && card.networks) {
+    const input = step.input, networks = card.networks;
+    return UNIVERSAL_CANVAS_LABEL[input.source] === networks.source && UNIVERSAL_CANVAS_LABEL[input.destination] === networks.destination
+      && input.inputAsset === networks.inputAsset && input.outputAsset === networks.outputAsset && input.recipient === '';
+  }
+  if (step.type === 'ADD_ROUTER_BRIDGE' && card.action === 'bridge' && card.networks)
+    return step.input.source === card.networks.source && step.input.destination === card.networks.destination && !card.networks.inputAsset && !card.networks.outputAsset
+      && step.input.recipient === '';
+  if (!card.cryptoSelection) return false;
+  const selected = card.cryptoSelection;
+  if (step.type === 'ADD_SWAP') { const [from, to] = step.direction === 'USDC_TO_WETH' ? ['USDC', 'WETH'] : ['WETH', 'USDC'];
+    return selected.action === 'swap' && selected.network === FIXED_SWAP_NETWORK && selected.from === from && selected.to === to; }
+  if (step.type === 'ADD_SUPPLY' || step.type === 'ADD_BORROW' || step.type === 'ADD_REPAY')
+    return selected.action === step.type.slice(4).toLowerCase() && selected.network === step.input.network && selected.from === step.input.asset
+      && sameParty('beneficiary' in card ? card.beneficiary : undefined, step.input.beneficiary);
+  if (step.type === 'ADD_WITHDRAW') return selected.action === 'withdraw' && selected.network === step.input.network && selected.from === step.input.asset;
+  if (step.type === 'ADD_RH_TRANSFER')
+    return selected.action === 'transfer' && selected.network === step.input.network && selected.from === step.input.asset && sameParty(card.cryptoRecipient, step.input.recipient);
+  if (step.type === 'ADD_SOLANA_SWAP') return selected.action === 'swap' && selected.network === step.input.network && selected.from === step.input.from && selected.to === step.input.to;
+  if (step.type !== 'ADD_CRYPTO_ACTION') return false;
+  const a = step.input.selection;
+  return a.action === selected.action && a.network === selected.network && a.from === selected.from && a.to === selected.to && a.protocol === selected.protocol && a.market === selected.market
+    && sameParty(card.cryptoRecipient, step.input.recipient) && sameParty(card.cryptoBeneficiary, step.input.beneficiary);
+}
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-004 (P04): the Editor's history with the chat's drafted steps. The cards are applied in their order: when the card being
+ * set up is applied or removed, the next drafted card takes its place. A step the chat adds itself (the person gave the amount in conversation)
+ * stands for the drafted card of the same action at the front, so that step is never added twice. Everything else is `reduceHistory`, unchanged.
+ */
 export function editorHistoryReducer(state: EditorHistory, action: HistoryAction): EditorHistory {
+  if (action.type === 'CHAT_DRAFT') return chatDraft(state, action);
+  const all = state.actionSetup ? [state.actionSetup, ...state.queuedSetups ?? []] : [];
+  // A drafted card that is still waiting may be discarded on its own; the card being set up and the other cards stay as they are.
+  if (action.type === 'REMOVE_ACTION_SETUP' && action.id !== undefined && action.id !== state.actionSetup?.id) {
+    if (!all.some(card => card.chat && card.id === action.id)) return state;
+    const layout = { ...state.layout }; delete layout[action.id];
+    return { ...withCards(state, all.filter(card => card.id !== action.id), layout), past: [...state.past, snapshot(state)], future: [] };
+  }
+  let before = state;
+  if (action.type === 'COMMAND' && action.command.source === 'CHAT' && !action.authoringId && all.some(card => card.chat)) {
+    // Each step the chat states takes the drafted card it stands for, in the draft's order (a card the owner started stays untouched). A step for
+    // a card that is not next is refused before it reaches here (`chatStepOutOfOrder`), so the plan's order is never inverted.
+    const steps = action.command.type === 'ADD_SEQUENCE' ? action.command.steps : [action.command];
+    let cards = all;
+    const layout = { ...state.layout };
+    for (const step of steps) {
+      const next = cards.find(card => card.chat);
+      if (!next || !standsFor(step, next, state.recipientInputs[next.id])) break;
+      delete layout[next.id]; cards = cards.filter(card => card !== next);
+    }
+    if (cards.length !== all.length) before = withCards(state, cards, layout);
+  }
+  const next = reduceHistory(before, action);
+  // A refused chat step leaves the drafted cards exactly as they were.
+  if (next === before || before !== state && (next.editor.error || next.editor.workflow === before.editor.workflow)) return next === before ? state : { ...state, editor: next.editor };
+  // One undo brings back the cards the step replaced: the entry recorded is the Canvas as it was before the chat's step, cards included.
+  const settled = before !== state && next.past.length === before.past.length + 1 ? { ...next, past: [...state.past, snapshot(state)] } : next;
+  return settled.actionSetup || !settled.queuedSetups?.length ? settled : withCards(settled, settled.queuedSetups, settled.layout);
+}
+/**
+ * Whether a step the chat is about to add is a drafted step whose turn has not come: it stands for a waiting card while an earlier drafted card
+ * still has no amount. Adding it now would run it before the step the plan puts first, so the chat asks for the earlier amount instead.
+ */
+export function chatStepOutOfOrder(state: EditorHistory, command: Command): boolean {
+  let cards = [state.actionSetup, ...state.queuedSetups ?? []].filter((card): card is CanvasActionSetup => Boolean(card?.chat));
+  for (const step of command.type === 'ADD_SEQUENCE' ? command.steps : [command]) {
+    if (!cards.length) return false;
+    if (standsFor(step, cards[0]!, state.recipientInputs[cards[0]!.id])) { cards = cards.slice(1); continue; }
+    if (cards.slice(1).some(card => standsFor(step, card))) return true;
+  }
+  return false;
+}
+/** The history with exactly these cards: the first is the card being set up, the rest wait in order. */
+function withCards(state: EditorHistory, cards: readonly CanvasActionSetup[], layout: CanvasLayout): EditorHistory {
+  const { queuedSetups: _queued, ...rest } = state; void _queued;
+  return { ...rest, layout, actionSetup: cards[0] ?? null, ...cards.length > 1 ? { queuedSetups: cards.slice(1) } : {} };
+}
+function chatDraft(state: EditorHistory, action: Extract<HistoryAction, { type: 'CHAT_DRAFT' }>): EditorHistory {
+  if (!action.setups.length || action.setups.length > CANVAS_SETUP_DRAFT_LIMIT) return state;
+  // The cards of an earlier chat plan are replaced by this one; a card the owner started from the toolbox stays first.
+  const layoutBefore = { ...state.layout };
+  const own = state.actionSetup && !state.actionSetup.chat ? state.actionSetup : null;
+  for (const card of [state.actionSetup, ...state.queuedSetups ?? []]) if (card?.chat) delete layoutBefore[card.id];
+  const base = withCards(state, own ? [own] : [], layoutBefore);
+  let next = base;
+  if (action.command) {
+    next = reduceHistory(base, { type: 'COMMAND', command: action.command, context: action.context });
+    if (next === base || next.editor.error || next.editor.workflow === base.editor.workflow) return state;
+  }
+  const cards: CanvasActionSetup[] = action.setups.map((setup, index) => ({ ...setup, id: `action-setup-${next.setupSerial + 1 + index}`, chat: true } as CanvasActionSetup));
+  let layout = pinnedLayout(next.editor.workflow, next.layout, own?.id);
+  const shown = next.editor.workflow.nodes.filter(node => !node.actionType.startsWith('mock-')).length + (own ? 1 : 0);
+  for (const [index, card] of cards.entries()) layout = { ...layout, [card.id]: { ...defaultCanvasPosition(shown + index), actionType: setupActionType(card) } };
+  return { ...withCards(next, own ? [own, ...cards] : cards, layout), setupSerial: next.setupSerial + cards.length,
+    // One undo entry: the Canvas as it was before this draft (its workflow and any earlier cards).
+    past: action.restored ? next.past : [...state.past, snapshot(state)], future: [] };
+}
+function reduceHistory(state: EditorHistory, action: Exclude<HistoryAction, { type: 'CHAT_DRAFT' }>): EditorHistory {
   if (action.type === 'START_ACTION_SETUP') {
     // Configure one new action at a time so the existing canonical sequence never changes on acceptance.
     // A Supply / Borrow / Repay card needs its EVM beneficiary, except a card that starts on a Solana lending market (owner-only: no beneficiary).
@@ -379,7 +505,8 @@ export function editorHistoryReducer(state: EditorHistory, action: HistoryAction
     const workflow = semantic ? freeze({ ...target.workflow, revision: current.workflow.revision + 1 }) : current.workflow;
     // The dependency record travels with the workflow: an undo or redo restores the record of that point, so it can never clear a stale dependent.
     const bases = semantic ? target.dependencyBases : current.dependencyBases;
-    return { ...state, editor: { workflow, error: null, ...bases ? { dependencyBases: bases } : {} }, layout: target.layout, actionSetup: target.actionSetup, amountInputs: target.amountInputs, bridgeNetworkInputs: target.bridgeNetworkInputs, cryptoSelections: target.cryptoSelections, recipientInputs: target.recipientInputs,
+    const { queuedSetups: _queued, ...kept } = state; void _queued;
+    return { ...kept, ...target.queuedSetups?.length ? { queuedSetups: target.queuedSetups } : {}, editor: { workflow, error: null, ...bases ? { dependencyBases: bases } : {} }, layout: target.layout, actionSetup: target.actionSetup, amountInputs: target.amountInputs, bridgeNetworkInputs: target.bridgeNetworkInputs, cryptoSelections: target.cryptoSelections, recipientInputs: target.recipientInputs,
       past: action.type === 'UNDO' ? state.past.slice(0, -1) : [...state.past, current],
       future: action.type === 'REDO' ? state.future.slice(0, -1) : [...state.future, current] };
   }
@@ -387,8 +514,8 @@ export function editorHistoryReducer(state: EditorHistory, action: HistoryAction
     const layout = pinnedLayout(state.editor.workflow, state.layout, state.actionSetup?.id);
     let changed = false;
     for (const [id, position] of Object.entries(action.positions)) {
-      const node = state.editor.workflow.nodes.find(item => item.nodeId === id) ?? (state.actionSetup?.id === id
-        ? { actionType: state.actionSetup.action === 'swap' ? 'asset.swap.exact-input' : state.actionSetup.action === 'bridge' ? 'asset.bridge' : state.actionSetup.action } : undefined);
+      const card = state.actionSetup?.id === id ? state.actionSetup : state.queuedSetups?.find(queued => queued.id === id);
+      const node = state.editor.workflow.nodes.find(item => item.nodeId === id) ?? (card ? { actionType: setupActionType(card) } : undefined);
       if (!node || !Number.isFinite(position.x) || !Number.isFinite(position.y)) continue;
       const before = layout[id];
       if (before?.x === position.x && before?.y === position.y) continue;

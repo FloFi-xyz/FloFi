@@ -94,8 +94,12 @@ export type CopilotPositionRequest = { readonly operation: CopilotPositionOperat
 type Common = { readonly version: '2'; readonly language: CopilotLanguage };
 export type CopilotIntentV2 = Common & (
   | { readonly kind: 'AUTOMATION'; readonly draft: AutomationDraft }
-  | { readonly kind: 'ACTION'; readonly action: CopilotAction; readonly reuse: CopilotReuse | null }
-  | { readonly kind: 'COMPOSITION'; readonly actions: readonly CopilotAction[] }
+  /**
+   * `draft` (BUILD-FLOFI-PRODUCT-FIX-004, agent only): the person asked FloFi to lay the steps out now and set the missing amounts themselves. The steps
+   * whose amount is not known become editable Canvas cards instead of questions; it never supplies an amount and authorizes nothing.
+   */
+  | { readonly kind: 'ACTION'; readonly action: CopilotAction; readonly reuse: CopilotReuse | null; readonly draft?: true }
+  | { readonly kind: 'COMPOSITION'; readonly actions: readonly CopilotAction[]; readonly draft?: true }
   | { readonly kind: 'EDIT'; readonly target: CopilotTarget; readonly changes: CopilotChanges }
   | { readonly kind: 'REPEAT'; readonly target: CopilotTarget; readonly changes: CopilotChanges }
   | { readonly kind: 'REMOVE'; readonly target: CopilotTarget }
@@ -163,6 +167,12 @@ const common = (v: Record<string, unknown>): Common => {
   return { version: '2', language: oneOf(COPILOT_LANGUAGES, v.language) };
 };
 
+/** The optional `draft` flag: present only as exactly `true` (the interpreter's recorded answers never carry it). */
+const draftKey = (value: unknown): readonly string[] => {
+  if (!value || typeof value !== 'object' || !Object.hasOwn(value, 'draft')) return [];
+  return (value as { draft?: unknown }).draft === true ? ['draft'] : fail();
+};
+
 /** Strict validation of one V2 intent. Throws `CopilotIntentError` with a closed code; never repairs or guesses. */
 export function parseCopilotIntentV2(value: unknown): CopilotIntentV2 {
   const kind = value && typeof value === 'object' ? (value as Record<string, unknown>).kind : undefined;
@@ -170,7 +180,7 @@ export function parseCopilotIntentV2(value: unknown): CopilotIntentV2 {
   switch (kind) {
     case 'AUTOMATION': { const v = keys(['draft']); return { ...common(v), kind, draft: parseAutomationDraft(v.draft) }; }
     case 'ACTION': {
-      const v = keys(['action', 'reuse']);
+      const v = keys(['action', 'reuse', ...draftKey(value)]);
       let reuse: CopilotReuse | null = null;
       if (v.reuse !== null) {
         const r = exact(v.reuse, ['from', 'fields']);
@@ -178,17 +188,17 @@ export function parseCopilotIntentV2(value: unknown): CopilotIntentV2 {
         if (!fields.length || new Set(fields).size !== fields.length) return fail();
         reuse = { from: parseTarget(r.from), fields };
       }
-      return { ...common(v), kind, action: parseAction(v.action), reuse };
+      return { ...common(v), kind, action: parseAction(v.action), reuse, ...v.draft === true ? { draft: true as const } : {} };
     }
     case 'COMPOSITION': {
-      const v = keys(['actions']);
+      const v = keys(['actions', ...draftKey(value)]);
       // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: sends only (a payment to several recipients, one Batch Payment) may name up to its 8 recipients.
       const sendsOnly = Array.isArray(v.actions) && v.actions.every(a => a && typeof a === 'object' && (a as { type?: unknown }).type === 'TRANSFER');
       const limit = sendsOnly ? COPILOT_LIMITS.maxPaymentActions : COPILOT_LIMITS.maxActions;
       if (Array.isArray(v.actions) && v.actions.length > limit) return fail('COPILOT_TOO_MANY_ACTIONS');
       const actions = list(v.actions, limit).map(parseAction);
       if (actions.length < 2) return fail();
-      return { ...common(v), kind, actions };
+      return { ...common(v), kind, actions, ...v.draft === true ? { draft: true as const } : {} };
     }
     case 'EDIT': case 'REPEAT': {
       const v = keys(['target', 'changes']);

@@ -54,7 +54,7 @@ import { bridgeNetworksFor, inheritedAmount, pairProvenance, PROVENANCE_MESSAGES
 import { knownLiveEstimate } from '../state/build-estimate';
 import { counterpartSelection, invertCryptoSelection, cryptoInputOf, followOnSelectionFrom, cryptoNetworks, newCardProfile, solanaOnlyLendingStart, cryptoSelectionOf, cryptoProfile, cryptoTokenOptions, selectCryptoNetwork, selectCryptoToken, canSelectCryptoAssets, lendingAction, lendingMarketChoices, lendingProtocols, selectCryptoMarket, selectCryptoProtocol, type CryptoSelection, type CryptoAction } from '../domain/crypto-action-picker';
 import { solanaLendingDetails, solanaLendingMarketOption } from '../domain/solana-lending-authoring';
-import { actionReviewValue, amountEditNeedsReview, FOLLOW_ON_SELECTION_MESSAGES, keptBridgeRecipient } from '../domain/canvas-action-setup';
+import { actionReviewValue, amountEditNeedsReview, FOLLOW_ON_SELECTION_MESSAGES, keptBridgeRecipient, type CanvasActionSetup } from '../domain/canvas-action-setup';
 import { EDGE_STROKE, SimulateWorkflowCanvas } from './simulate-workflow-canvas';
 import { CANVAS_VISUAL_LABEL, canvasExecutionFor, edgeExecution, type CanvasExecution } from '../domain/canvas-execution';
 import { composerActions, composerSummary, composerNodeState, composerConnections, singleAmountProposalTarget, solanaLendingAmountKind, solanaLendingDetailLine } from '../domain/composer-presentation';
@@ -465,10 +465,11 @@ export function WorkflowCanvas(props: BuildCanvasProps | { mode: 'simulate'; wor
   return <BuildCanvas {...props}/>;
 }
 
+const NO_QUEUED: readonly CanvasActionSetup[] = Object.freeze([]);
 function BuildCanvas({ environment, selectedId, select, openSettings, settingsId = null, workflowName = 'Your Workflow', renameWorkflow = () => {}, onSave, estimateOwner, onToolboxModeChange, onAutomate, overview, runActive = false, runStatus = null, onNewWorkflow, execution: executionInput = null }: BuildCanvasProps) {
   const { t: tr } = useLocale();
   const { state, dispatch, context, canvasLayout, rememberCanvasViewport, forgetCanvasViewport, canUndo, canRedo, undo, redo, moveCanvasNodes, addCanvasCommand, duplicateCanvasNodes, propose, review,
-    sequence = null, actionSetup = null, amountInputs = {}, bridgeNetworkInputs = {}, cryptoSelections = {}, recipientInputs = {}, editCanvasRecipient, editCryptoSelection, startActionSetup, startStocksSetup, editCanvasAmount, editSwapSetupDirection, editBridgeNetworks, cancelCanvasAmount, reviewCanvasAmount, commitCanvasAmount, removeActionSetup, pending, applyProposal, dismissProposal,
+    sequence = null, actionSetup = null, queuedSetups = NO_QUEUED, amountInputs = {}, bridgeNetworkInputs = {}, cryptoSelections = {}, recipientInputs = {}, editCanvasRecipient, editCryptoSelection, startActionSetup, startStocksSetup, editCanvasAmount, editSwapSetupDirection, editBridgeNetworks, cancelCanvasAmount, reviewCanvasAmount, commitCanvasAmount, removeActionSetup, pending, applyProposal, dismissProposal,
     batchSetup = null, batchDrafts = {}, startBatchSetup, editBatchDraft, discardBatchDraft, applyBatchDraft } = useWorkflow();
   const workflow: Workflow = state.workflow;
   const wallet=useBuild009Wallet();
@@ -604,13 +605,13 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
   }, [workflow, selectedEdge]);
   useEffect(() => {
     // FE-BATCH-05: the Batch Payment card being set up is a card too (its toolbar Delete and the Delete key act on it), exactly like a setup card.
-    const setupCard = (id: string) => actionSetup?.id === id || batchSetup?.id === id;
+    const setupCard = (id: string) => actionSetup?.id === id || batchSetup?.id === id || queuedSetups.some(queued => queued.id === id);
     const remaining = selectedIdsRef.current.filter(id => setupCard(id) || workflow.nodes.some(node => node.nodeId === id));
     if (remaining.length !== selectedIdsRef.current.length) { selectedIdsRef.current = remaining; setSelectedIds(remaining); }
     // A newly accepted node replaces its setup card's ID; let the addition effect transfer selection without closing explicitly opened settings.
     if (selectedId && !setupCard(selectedId) && !workflow.nodes.some(node => node.nodeId === selectedId) &&
       !composerActions(workflow).some(node => !previousNodeIds.current.has(node.nodeId))) select(null);
-  }, [workflow, actionSetup, batchSetup?.id, selectedId, select]);
+  }, [workflow, actionSetup, queuedSetups, batchSetup?.id, selectedId, select]);
   const previousSetupId = useRef(actionSetup?.id);
   useEffect(() => {
     if (actionSetup && previousSetupId.current !== actionSetup.id) selectNodes([actionSetup.id], actionSetup.id);
@@ -658,19 +659,23 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
       const selected = selectedIdsRef.current;
       if (!selected.length) return;
       event.preventDefault();
+      // P04: a drafted card's removal selects the next one; a held key discards one card, never the whole draft.
+      if (event.repeat && selected.some(id => id === actionSetup?.id && actionSetup.chat || queuedSetups.some(card => card.id === id))) return;
       // BUILD-SOLANA-MAINNET-001 (requirement D): every selected card is deleted; linked steps that cannot run without it go too, and are named.
       const removingSetup = Boolean(actionSetup && selected.includes(actionSetup.id));
       if (batchSetup && selected.includes(batchSetup.id)) discardBatchDraft?.(batchSetup.id);
       const canonicalSelection = selected.filter(id => id !== actionSetup?.id && workflow.nodes.some(node => node.nodeId === id));
       const plan = canonicalSelection.length ? resolveCanvasRemoval(workflow, canonicalSelection, context) : null;
       if (removingSetup) removeActionSetup();
+      // P04: a drafted card still waiting its turn is discarded like any selected card.
+      for (const queued of queuedSetups) if (selected.includes(queued.id)) removeActionSetup(queued.id);
       if (plan) dispatch({ type: 'REMOVE_MANY', nodeIds: canonicalSelection, source: 'CANVAS', baseRevision: workflow.revision });
       selectNodes([], null);
       if (plan?.cascaded.length) setFeedback(removalFeedback(plan.cascaded.length));
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [dispatch, workflow, context, actionSetup, removeActionSetup, selectedEdge, select, undo, redo, runActive, batchSetup, discardBatchDraft]);
+  }, [dispatch, workflow, context, actionSetup, queuedSetups, removeActionSetup, selectedEdge, select, undo, redo, runActive, batchSetup, discardBatchDraft]);
   const previousEnvironment = useRef(environment);
   useEffect(() => {
     if (previousEnvironment.current === environment) return;
@@ -996,7 +1001,8 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
       { reserveDraft: Boolean(cryptoSelections[node.nodeId]), proposalPending: Boolean(pending && proposalTarget === node.nodeId) });
     // BUILD-FLOFI-BUILDER-UX-002: a step the chat or a proposal just added sits beside the step it consumes, or in the next free slot (layout only).
     const setupPosition = actionSetup ? canvasLayout[actionSetup.id] : undefined;
-    const positions = shownCanvasPositions(composerActions(workflow), canvasLayout, { lending: isLendingComposition(workflow), occupied: setupPosition ? [setupPosition] : [] });
+    const positions = shownCanvasPositions(composerActions(workflow), canvasLayout, { lending: isLendingComposition(workflow),
+      occupied: [...setupPosition ? [setupPosition] : [], ...queuedSetups.flatMap(queued => canvasLayout[queued.id] ? [canvasLayout[queued.id]!] : [])] });
     const projected: Node[] = composerActions(workflow).map((node, index) => ({
     id: node.nodeId, type: 'workflow',
     ariaLabel: tr('Step {0}: {1}', index + 1, tr(composerSummary(workflow, node, context).action)),
@@ -1103,6 +1109,14 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
           blocked: actionSetup.followOnIssue ? FOLLOW_ON_SELECTION_MESSAGES[actionSetup.followOnIssue] : actionSetup.action === 'bridge' ? bridgeSelection(actionSetup.id, bridgeSetupNetworks(actionSetup), true).valid ? null : 'Choose matching networks.'
             : actionSetup.cryptoSelection && actionSelection(actionSetup.id, actionSetup.cryptoSelection).valid ? null : 'Choose a network available for the connected wallet.' } } : {}),
       } });
+    // BUILD-FLOFI-PRODUCT-FIX-004 (P04): the steps the chat drafted after the card being set up, in order. Each shows what is known (action, network,
+    // assets) and takes its amount when the cards before it are applied: one card is set up at a time, so the steps keep the person's order.
+    for (const queued of queuedSetups) projected.push({ id: queued.id, type: 'workflow', ariaLabel: tr('Step {0}: {1}', projected.length + 1, tr(setupSummary(queued, context).action)),
+      position: canvasLayout[queued.id] ?? defaultCanvasPosition(projected.length), selected: selectedId === queued.id,
+      data: { composer: true, connectable: false, step: projected.length + 1, selected: selectedId === queued.id, vertical: false, summary: setupSummary(queued, context),
+        onOpenSettings: () => selectNodes([queued.id], queued.id), settingsOpen: false,
+        validation: { findings: [], status: 'Draft', tone: 'neutral', message: 'Set the amounts of the steps before this one first.', next: undefined },
+        cardStatus: canvasCardStatus({ status: 'Draft', tone: 'neutral' }, true) } });
     // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (WS02): an authored Batch Payment card edits its recipients in place; a new one is a draft card.
     for (const [index, card] of projected.entries()) {
       const saved = savedBatchPayment(workflow.nodes.find(node => node.nodeId === card.id) as Parameters<typeof savedBatchPayment>[0]);
@@ -1122,7 +1136,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
           cardStatus: canvasCardStatus({ status: 'Draft', tone: 'neutral' }, true), batchPayment: batchCardData(batchSetup.id, draft, null, !batchSetup.edited) } });
     }
     return projected;
-  }, [environment, state, workflow, sequence, actionSetup, amountInputs, bridgeNetworkInputs, cryptoSelections, recipientInputs, messageDrafts, messagesAvailable, editCanvasRecipient, editCryptoSelection, wallet.account, wallet.connect, solanaWallets, estimateOwner, destinations, selectedId, selectedIds, context, canvasLayout, review, editCanvasAmount, editSwapSetupDirection, editBridgeNetworks, reviewCanvasAmount, commitCanvasAmount, cancelCanvasAmount, openSettings, settingsId, pending, applyProposal, catalog.version, tr, batchSetup, batchDrafts, editBatchDraft, discardBatchDraft, applyBatchDraft]);
+  }, [environment, state, workflow, sequence, actionSetup, queuedSetups, amountInputs, bridgeNetworkInputs, cryptoSelections, recipientInputs, messageDrafts, messagesAvailable, editCanvasRecipient, editCryptoSelection, wallet.account, wallet.connect, solanaWallets, estimateOwner, destinations, selectedId, selectedIds, context, canvasLayout, review, editCanvasAmount, editSwapSetupDirection, editBridgeNetworks, reviewCanvasAmount, commitCanvasAmount, cancelCanvasAmount, openSettings, settingsId, pending, applyProposal, catalog.version, tr, batchSetup, batchDrafts, editBatchDraft, discardBatchDraft, applyBatchDraft]);
   // Live pointer positions stay in React Flow state; layout is committed on release.
   // BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: the execution state joins each card's data (no position, size or content change). A card whose
   // step has started executing keeps the estimate it shows and asks for no new one (`useLiveQuote` frozen); a waiting step keeps its live estimate.
@@ -1317,11 +1331,12 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
     const ends = connectionEnd({ nodeId: connection.fromNode.id, type: connection.fromHandle.type }, connection.toNode?.id ?? card?.dataset.id ?? null);
     if (ends) connect(ends.from, ends.to, 'output', 'input');
   }
-  const deleteAllowed = Boolean(selectedId && (selectedId === actionSetup?.id || selectedId === batchSetup?.id)) || canDeleteCanvasNode(workflow, selectedId);
+  const deleteAllowed = Boolean(selectedId && (selectedId === actionSetup?.id || selectedId === batchSetup?.id || queuedSetups.some(card => card.id === selectedId))) || canDeleteCanvasNode(workflow, selectedId);
   const emptyProposal = projectedNodes.length === 0 && workflowEditProposalVisible(pending, workflow);
   function deleteSelectedCard() {
     if (!selectedId || !deleteAllowed) return;
     if (selectedId === actionSetup?.id) { removeActionSetup(); selectNodes([], null); return; }
+    if (queuedSetups.some(card => card.id === selectedId)) { removeActionSetup(selectedId); selectNodes([], null); return; }
     if (selectedId === batchSetup?.id) { discardBatchDraft?.(batchSetup.id); selectNodes([], null); return; }
     const plan = resolveCanvasRemoval(workflow, [selectedId], context);
     dispatch({ type: 'REMOVE', nodeId: selectedId, source: 'CANVAS', baseRevision: workflow.revision });

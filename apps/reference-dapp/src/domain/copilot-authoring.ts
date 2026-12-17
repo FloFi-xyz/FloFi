@@ -146,6 +146,22 @@ export type Grounding = { readonly text: string; readonly carried: ReadonlySet<C
    */
   readonly addressText?: string;
   /**
+   * BUILD-FLOFI-PRODUCT-FIX-004 (P04): a step of the agent's multi-step request whose own identity establishes its network. One request may name a
+   * network for another step only ("swap my SOL for USDC, bridge it to Base"). `assetNetwork` is the network FloFi itself derives for this step:
+   * the one network where its coin is native (SOL: Solana; ETH is native on several networks and establishes none), or the network where the
+   * earlier step of the same request delivers the asset this step spends. `requestNetworks` is every network the request's steps use. The agent's
+   * typed network is kept only when it IS `assetNetwork` and the person's words name no network the request leaves unused; anything else must be
+   * named or carried, as before. The catalog still decides whether the step's tokens exist there.
+   */
+  readonly requestNetworks?: readonly (CopilotNetwork | null)[];
+  readonly assetNetwork?: CopilotNetwork;
+  /**
+   * P04: the step is being laid out as an editable Canvas draft card, not proposed. Its network is the agent's reading on a card whose network the
+   * owner can still change and must apply themselves, so it is kept under the request-wide rule alone (the person's words name no network the
+   * request leaves unused). Never set for a step that is proposed.
+   */
+  readonly draftCard?: true;
+  /**
    * BUILD-FLOFI-UX-FIX-003: the request is a new action (not an edit or repeat of a step), so an amount written after "to"/"receive" ("bridge ETH to
    * 1 USDC") is what the user wants to receive. Absent: no destination-amount reading (edits, V1, goal steps).
    */
@@ -186,6 +202,17 @@ export const COPILOT_NETWORK_LABEL: Readonly<Record<Network, string>> = Object.f
 // Explicit Ethereum names ground Mainnet; Sepolia/test wording never grants Mainnet authority.
 // BUILD-BASE-001: real-funds networks come from the network registry (Base, Arbitrum One, Ethereum, Solana, Robinhood Chain).
 const MAINNETS: ReadonlySet<CopilotNetwork> = new Set(NETWORK_IDS.filter(id => networkOfCopilot(id as CopilotNetworkId).environment === 'MAINNET'));
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-004 (P04): the one mainnet where this coin is the native asset, by the networks' own registry (SOL: Solana), or null when
+ * it is native on none or on several (ETH). Asset identity only: it says where the coin exists, never that an action is available there.
+ */
+export function nativeAssetNetwork(asset: string | null | undefined): CopilotNetwork | null {
+  if (!asset) return null;
+  const symbol = asset.trim().toUpperCase();
+  const homes = [...MAINNETS].filter(id => { const key = networkOfCopilot(id as CopilotNetworkId).key;
+    return Object.hasOwn(UNIVERSAL_NETWORKS, key) && UNIVERSAL_NETWORKS[key as UniversalNetworkKey].native.symbol.toUpperCase() === symbol; });
+  return homes.length === 1 ? homes[0]! : null;
+}
 /** The catalog networks (official asset catalog) and their CAIP-2 chains. */
 const isCatalogNetwork = (network: Network) => networkOfCopilot(network as CopilotNetworkId).catalog;
 /**
@@ -286,7 +313,15 @@ const userWords = (g: Grounding): string => g.addressText ? `${g.text}\n${g.addr
  * from Arbitrum" with a destination the model read from earlier in the conversation is not.
  */
 function networkCarried(g: Grounding, field: CarriedField, value: CopilotNetwork | null, used: readonly (CopilotNetwork | null)[] = [value]): boolean {
-  if (value === null || value === 'OTHER' || !g.carried.has(field)) return false;
+  if (value === null || value === 'OTHER') return false;
+  // P04: a step of the agent's multi-step request. Its typed network is kept without being named only where the step's own identity establishes it
+  // (its native coin, or the earlier step's delivery), and only while every network the person did name is used by some step of the request.
+  if (g.requestNetworks && !g.carried.has(field)) {
+    const requested = g.requestNetworks;
+    // The step's own identity says where it starts (its network, a bridge's source), never where a bridge delivers.
+    return (g.draftCard === true || g.assetNetwork === value && field !== 'destinationNetwork') && namedNetworks(g).every(network => used.includes(network) || requested.includes(network));
+  }
+  if (!g.carried.has(field)) return false;
   if (!g.settled || g.settled.has(field)) return true;
   const named = namedNetworks(g);
   return named.includes(value) || named.every(network => used.includes(network));

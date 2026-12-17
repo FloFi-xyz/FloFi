@@ -310,6 +310,26 @@ describe('BUILD-FLOFI-CONVERSATIONAL-001 conversational workflow', () => {
     const native = await say('swap 3 USDC to ETH on Base Sepolia slippage 100 bps');
     expect(last(native).text).toMatch(/^On this network FloFi has no native ETH swap/); expect(editor.workflow.revision).toBe(1);
   });
+  it('BUILD-FLOFI-PRODUCT-FIX-004 (P04): a drafted plan goes to the Canvas as cards in one change; nothing is proposed, simulated or authorized', async () => {
+    const drafts = [{ action: 'bridge', selection: null, network: null, amount: '0', input: 'USDC', output: 'USDC' }];
+    const calls: unknown[][] = [];
+    f.store = { ...f.store, draftChatSteps: (command: Command | null, setups: readonly unknown[]) => { calls.push([command, setups]);
+      return (f.store.commitChatCommand as (command: Command) => unknown)(command!); } };
+    const command = { type: 'ADD_SWAP', direction: 'USDC_TO_WETH', amount: '3', slippage: '100', source: 'CHAT', baseRevision: 0 } as unknown as Command;
+    f.respond = async () => ({ kind: 'PROPOSAL', text: 'I laid out the 2 steps on the Canvas. Set the amount of step 2 there or tell me here.', notes: [], options: [], sentence: 'swap', command, drafts });
+    render().send('build it, I will set the values'); await flush();
+    expect(calls).toEqual([[command, drafts]]);
+    expect(editor.workflow.revision).toBe(1); expect(f.propose).toEqual([]);
+    store(); lifecycle(reviewedPatch);
+    const chat = render();
+    expect(last(chat).text).toBe('I laid out the 2 steps on the Canvas. Set the amount of step 2 there or tell me here.');
+    expect(simulate).not.toHaveBeenCalled(); expect(controls.authorize).not.toHaveBeenCalled(); expect(controls.request).not.toHaveBeenCalled();
+    // A draft the editor refuses changes nothing and is explained, never reported as built.
+    f.store = { ...f.store, draftChatSteps: () => ({ ok: false, error: 'NO_CHANGE' }) };
+    render().send('build it again'); await flush();
+    expect(editor.workflow.revision).toBe(1);
+    expect(last(render()).text).not.toMatch(/laid out/);
+  });
   it('P0 FIX 1 (production 2026-11-13): "swap 1 usdc to eth on base and then bridge to arbitrum" reaches the Copilot, never the native-ETH refusal', async () => {
     const asked: string[] = [];
     f.respond = async text => { asked.push(text); return { kind: 'QUESTION', text: 'How much should the bridge send?', notes: [], options: [], sentence: null, command: null }; };

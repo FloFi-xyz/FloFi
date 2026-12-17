@@ -418,6 +418,10 @@
       "path": "apps/reference-dapp/src/domain/copilot-conversation.test.ts",
       "stage": "unit"
     },
+    "app.domain.copilot-workflow-draft": {
+      "path": "apps/reference-dapp/src/domain/copilot-workflow-draft.test.ts",
+      "stage": "unit"
+    },
     "app.domain.copilot-pool-dialogue": {
       "path": "apps/reference-dapp/src/domain/copilot-pool-dialogue.test.ts",
       "stage": "unit"
@@ -6653,6 +6657,7 @@
         "app.domain.build-entry",
         "app.domain.copilot-context",
         "app.domain.copilot-conversation",
+        "app.domain.copilot-workflow-draft",
         "app.domain.copilot-pool-dialogue",
         "app.domain.copilot-pool-dialogue.repro",
         "app.domain.copilot-position-dialogue",
@@ -7113,7 +7118,8 @@
         "app.domain.solana-lending-presentation",
         "app.server.agentic-performance",
         "app.lib.dashboard.terminal-outcomes",
-        "app.domain.execution-explanation"
+        "app.domain.execution-explanation",
+        "app.domain.copilot-workflow-draft"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
