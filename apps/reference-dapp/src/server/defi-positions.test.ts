@@ -53,10 +53,14 @@ describe('read-only DeFi positions', () => {
     const asset = { address: reserve.asset, symbol: 'USDC', decimals: 6, units: '2000000' };
     const observation: PriceObservation = { asset: 'USDC', priceUsd: '1.001', source: 'CHAINLINK', evidence: 'PUBLIC_READ_ONLY',
       observedAt: '2026-11-18T11:59:59.000Z', receivedAt: NOW.toISOString(), provenance: {} };
+    // P03 (BUILD-FLOFI-PRODUCT-FIX-002): a stablecoin feed is fresh for its 24-hour heartbeat plus an hour, whatever shorter age is configured.
     expect(valuePositionAmounts(asset, observation, 60_000, NOW).valuation).toEqual({
-      usd: '2.00', observedAt: observation.observedAt, expiresAt: '2026-11-18T12:00:59.000Z',
+      usd: '2.00', observedAt: observation.observedAt, expiresAt: '2026-11-19T12:59:59.000Z',
     });
-    expect(valuePositionAmounts(asset, observation, 500, NOW).valuation).toBeNull();
+    expect(valuePositionAmounts(asset, { ...observation, observedAt: '2026-11-17T10:59:59.000Z' }, 60_000, NOW).valuation).toBeNull();
+    const weth = { ...asset, symbol: 'WETH', decimals: 18, units: '2000000000000000000' }, eth = { ...observation, asset: 'ETH' as const, priceUsd: '3000' };
+    expect(valuePositionAmounts(weth, eth, 60_000, NOW).valuation).toEqual({ usd: '6000.00', observedAt: observation.observedAt, expiresAt: '2026-11-18T12:00:59.000Z' });
+    expect(valuePositionAmounts(weth, eth, 500, NOW).valuation).toBeNull();
     expect(valuePositionAmounts(asset, undefined, 60_000, NOW).valuation).toBeNull();
     expect(valuePositionAmounts(asset, { ...observation, source: 'FIXTURE', evidence: 'MOCKED' }, 60_000, NOW).valuation).toBeNull();
   });

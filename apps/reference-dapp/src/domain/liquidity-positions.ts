@@ -80,7 +80,10 @@ export function liquidityPositionOperations(view: Pick<LiquidityPositionView, 'm
   const liquid = /^[1-9][0-9]*$/.test(view.liquidity);
   const owed = [...view.recordedOwed, ...view.collectable ?? []].some(amount => /^[1-9][0-9]*$/.test(amount));
   // A position with liquidity may accrue fees not yet checkpointed; collecting is offered and the simulation decides whether anything is due.
-  return [...liquid || owed ? ['COLLECT' as const] : [], ...liquid ? ['DECREASE' as const] : [], 'EXIT' as const];
+  // BUILD-FLOFI-PRODUCT-FIX-002 (P04): unless the protocol's own collect, read at the observation, pays exactly nothing and nothing is recorded:
+  // a "Collect fees" that can only collect zero is not offered (the next read offers it again once fees accrue).
+  const nothingToCollect = view.collectable !== null && !owed;
+  return [...(liquid || owed) && !nothingToCollect ? ['COLLECT' as const] : [], ...liquid ? ['DECREASE' as const] : [], 'EXIT' as const];
 }
 
 /** The owner's staged choice for one position, before any simulation. `close` burns an emptied Uniswap NFT; an Orca exit always closes the position. */

@@ -10,7 +10,8 @@ import { CopilotSession, act, intent } from './copilot-session.test-harness';
 import { setActiveNetworkScope } from './network-scope';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from './intelligence/intelligence.test-harness';
 import type { SavedRecipient } from './saved-recipients';
-import { startTurn, finishAgentTurn, type CopilotRequestV2, type CopilotResultV2 } from './copilot-conversation';
+import { replyLanguage as conversationReplyLanguage, restoredConversationLanguage, type ConversationLanguageState } from './conversation-language';
+import { startTurn, finishAgentTurn, emptyConversation, rebindCopilot, restorableCopilot, restoredCopilot, snapshotOf, type CopilotRequestV2, type CopilotResultV2 } from './copilot-conversation';
 
 beforeAll(registerFixtureCatalogs);
 afterAll(() => { resetNetworkCatalogs(); setActiveNetworkScope(null); });
@@ -308,5 +309,90 @@ describe('web agent batch grounding', () => {
     s.say('Adiciona 5 USDC para Pedro'); s.apply();
     expect(payments(s.say('Muda o valor do segundo para 10 USDC.'))).toEqual([{ recipient: CAIO, amount: '20' }, { recipient: DAYANE, amount: '10' }, { recipient: PEDRO, amount: '5' }]);
     expect(payments(s.say('Remove o primeiro destinatário.'))).toEqual([{ recipient: DAYANE, amount: '10' }, { recipient: PEDRO, amount: '5' }]);
+  });
+});
+
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-002 (P08): the exact production reproduction across a reopened conversation. "enviar 0.1 usdc para alrimar e dayane" → the
+ * agent asks for the network in free text (no engine draft: the request is held) → the conversation is closed and reopened (its kept state is
+ * written, read back and rebound) → "arbitrum" prepares the two-recipient Batch Payment, in Portuguese, without asking again. Before the fix the
+ * held request was never kept, so "arbitrum" reached the model as a new, unrelated message.
+ */
+describe('P08: a reopened conversation resumes its pending Batch Payment', () => {
+  const book = [saved('Dayane', DAYANE, 'EVM', 'c'), saved('Alrimar', CAIO, 'EVM', 'b')];
+  const request = 'enviar 0.1 usdc para alrimar e dayane';
+  const actions = () => intent.composition([base('0.1', null, 'ARBITRUM'), base('0.1', null, 'ARBITRUM')], 'PT');
+  function turn(s: CopilotSession, text: string, answer: string | Record<string, unknown>, spoken: ConversationLanguageState = null) {
+    // As the chat does: the turn's language from the person's conversation language (restored with a reopened conversation), else the interface's.
+    const replyLanguage = conversationReplyLanguage(text, s.interfaceLanguage ?? 'EN', spoken).language;
+    const env = { ...s.env(), agent: true, replyLanguage }, start = startTurn(s.state, text, env);
+    if (start.kind === 'LOCAL') { s.state = start.next; return { reply: start.reply, sent: '' }; }
+    const result = finishAgentTurn(start.turn, { ok: true, lifecycle: null, text: typeof answer === 'string' ? answer : '', intent: typeof answer === 'string' ? null : answer }, env);
+    s.state = result.next;
+    return { reply: result.reply, sent: JSON.stringify(start.agentRequest ?? start.request) };
+  }
+  /** Close and reopen: the kept question as the server stores it (plain JSON), read back into an empty engine state and bound to this page. */
+  function reopen(s: CopilotSession, recipients: readonly SavedRecipient[] = book) {
+    const kept = restorableCopilot(s.state, book);
+    expect(kept).not.toBeNull();
+    const stored = JSON.parse(JSON.stringify(kept)) as unknown;
+    expect(JSON.stringify(stored)).not.toMatch(/0x5290|0x3333/i);
+    const read = restoredCopilot(stored)!;
+    s.state = read.state;
+    return { read, rebound: rebindCopilot(s.state, read.bound, snapshotOf({ ...s.env(), agent: true }), { ids: read.recipientIds, recipients }) };
+  }
+
+  it('"arbitrum" after reopening prepares the batch for Alrimar and Dayane (0.1 USDC each, 0.2 total) on Arbitrum One, in Portuguese', () => {
+    const s = session('EN', book);
+    turn(s, request, 'Em qual rede você quer enviar?');
+    const { rebound } = reopen(s);
+    expect(rebound).not.toBeNull();
+    s.state = rebound!;
+    // The reopened conversation's language comes from its own messages (the interface is English here).
+    const spoken = restoredConversationLanguage([request]);
+    expect(spoken).toEqual({ language: 'PT', chosen: false });
+    const { reply, sent } = turn(s, 'arbitrum', actions(), spoken);
+    expect(reply).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_BATCH_PAYMENT', input: { network: 'Arbitrum One', asset: 'USDC',
+      payments: [{ recipient: CAIO, amount: '0.1' }, { recipient: DAYANE, amount: '0.1' }] } } });
+    expect(reply.text).toContain('Alrimar'); expect(reply.text).toContain('Dayane');
+    expect(reply.text).toMatch(/Pagamento em lote|destinatários|Interpretado/);
+    expect(reply.text).not.toMatch(/\bInterpreted as\b/);
+    // The saved names and addresses still never left for the model.
+    expect(sent).not.toMatch(/alrimar|dayane|0x5290|0x3333/i);
+  });
+  it('the English equivalent resumes the same way and stays in English; a chosen language holds over the interface', () => {
+    const s = session('PT', book);
+    turn(s, 'send 0.1 usdc to alrimar and dayane', 'Which network should I use?');
+    const { rebound } = reopen(s);
+    s.state = rebound!;
+    const spoken = restoredConversationLanguage(['send 0.1 usdc to alrimar and dayane']);
+    expect(spoken).toEqual({ language: 'EN', chosen: false });
+    const { reply } = turn(s, 'arbitrum', intent.composition([base('0.1', null, 'ARBITRUM'), base('0.1', null, 'ARBITRUM')], 'EN'), spoken);
+    expect(reply).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_BATCH_PAYMENT', input: { network: 'Arbitrum One' } } });
+    expect(restoredConversationLanguage(['responda em português', 'send 1 usdc', 'ok'])).toEqual({ language: 'PT', chosen: true });
+    expect(restoredConversationLanguage(['arbitrum', '0,2'])).toBeNull();
+    // An exact command (English grammar by design) is no evidence of the person's language, as in the live chat.
+    const exact = (text: string) => text.startsWith('swap ');
+    expect(restoredConversationLanguage(['quero trocar usdc', 'swap 10 USDC to WETH on Base'], exact)).toEqual({ language: 'PT', chosen: false });
+  });
+  it('without the kept request (the previous behavior) the same answer prepares nothing', () => {
+    const s = session('EN', book);
+    turn(s, request, 'Em qual rede você quer enviar?');
+    s.state = { ...emptyConversation(), transcript: s.state.transcript };
+    expect(turn(s, 'arbitrum', actions()).reply.command).toBeUndefined();
+  });
+  it('is not resumed for another wallet or once a named recipient is no longer saved', () => {
+    const s = session('EN', book);
+    turn(s, request, 'Em qual rede você quer enviar?');
+    expect(reopen(s, [book[0]!]).rebound).toBeNull();
+    // A renamed recipient is not the name the words used (the old name would go unmasked): not resumed either.
+    const renamed = session('EN', book);
+    turn(renamed, request, 'Em qual rede você quer enviar?');
+    expect(reopen(renamed, [book[0]!, { ...book[1]!, label: 'Mom' }]).rebound).toBeNull();
+    const other = session('EN', book);
+    turn(other, request, 'Em qual rede você quer enviar?');
+    const kept = restorableCopilot(other.state, book)!, read = restoredCopilot(JSON.parse(JSON.stringify(kept)))!;
+    other.wallet = '0x9999999999999999999999999999999999999999';
+    expect(rebindCopilot(read.state, read.bound, snapshotOf({ ...other.env(), agent: true }), { ids: read.recipientIds, recipients: book })).toBeNull();
   });
 });

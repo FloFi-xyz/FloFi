@@ -11,20 +11,21 @@
  *
  * Pure. Anything this grammar does not read exactly returns null and goes on to the normal flow; nothing here guesses a value.
  */
-import type { CopilotOrdinal, CopilotStepKind, CopilotTarget } from './copilot-intent-v2';
+import { COPILOT_ORDINAL_INDEX, type CopilotOrdinal, type CopilotStepKind, type CopilotTarget } from './copilot-intent-v2';
 import { amountReadings } from './copilot-authoring';
 import type { WorkflowStep } from './workflow-steps';
 
 const fold = (text: string) => text.normalize('NFC').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[ºª]/g, 'o').replace(/\s+/g, ' ').trim();
 const ORDINAL: readonly (readonly [RegExp, CopilotOrdinal])[] = [[/^(?:primeir[ao]|first|1st|1o|1)$/, 'FIRST'], [/^(?:segund[ao]|second|2nd|2o|2)$/, 'SECOND'],
-  [/^(?:terceir[ao]|third|3rd|3o|3)$/, 'THIRD'], [/^(?:quart[ao]|fourth|4th|4o|4)$/, 'FOURTH'], [/^(?:quint[ao]|fifth|5th|5o|5)$/, 'FIFTH'], [/^(?:ultim[ao]|last)$/, 'LAST']];
+  [/^(?:terceir[ao]|third|3rd|3o|3)$/, 'THIRD'], [/^(?:quart[ao]|fourth|4th|4o|4)$/, 'FOURTH'], [/^(?:quint[ao]|fifth|5th|5o|5)$/, 'FIFTH'],
+  [/^(?:sext[ao]|sixth|6th|6o|6)$/, 'SIXTH'], [/^(?:setim[ao]|seventh|7th|7o|7)$/, 'SEVENTH'], [/^(?:oitav[ao]|eighth|8th|8o|8)$/, 'EIGHTH'], [/^(?:ultim[ao]|last)$/, 'LAST']];
 const ordinalOf = (word: string): CopilotOrdinal | null => ORDINAL.find(([pattern]) => pattern.test(word))?.[1] ?? null;
 const KIND: readonly (readonly [RegExp, CopilotStepKind])[] = [[/^(?:swap|troca)$/, 'SWAP'], [/^(?:bridge|ponte)$/, 'BRIDGE'],
   [/^(?:supply|deposito|deposit|fornecimento|aporte)$/, 'SUPPLY'], [/^(?:borrow|emprestimo)$/, 'BORROW'], [/^repay$/, 'REPAY'], [/^(?:withdraw|withdrawal|saque|retirada)$/, 'WITHDRAW'],
   [/^(?:liquidity|liquidez)$/, 'LIQUIDITY'], [/^(?:transfer|transferencia|envio|send|pagamento|payment)$/, 'TRANSFER']];
 const kindOf = (word: string): CopilotStepKind | null => KIND.find(([pattern]) => pattern.test(word))?.[1] ?? null;
 
-const ORD = '(primeir[ao]|segund[ao]|terceir[ao]|quart[ao]|quint[ao]|ultim[ao]|first|second|third|fourth|fifth|last|1st|2nd|3rd|4th|5th)';
+const ORD = '(primeir[ao]|segund[ao]|terceir[ao]|quart[ao]|quint[ao]|sext[ao]|setim[ao]|oitav[ao]|ultim[ao]|first|second|third|fourth|fifth|sixth|seventh|eighth|last|1st|2nd|3rd|4th|5th|6th|7th|8th)';
 const NOUN = '(?:etapa|passo|card|cartao|acao|bloco|step|action)';
 const KINDS = '(swap|troca|bridge|ponte|supply|deposito|deposit|fornecimento|aporte|borrow|emprestimo|repay|withdraw|withdrawal|saque|retirada|liquidity|liquidez|transfer|transferencia|envio|send|pagamento|payment)';
 const ARTICLE = '(?:(?:a|o|the|esse|essa|este|esta|this|that|do|da|no|na|of the|in the|on the)\\s+)?';
@@ -32,8 +33,8 @@ const ARTICLE = '(?:(?:a|o|the|esse|essa|este|esta|this|that|do|da|no|na|of the|
 const SHAPES: readonly ((text: string) => { readonly target: CopilotTarget; readonly length: number } | null)[] = [
   text => { const m = new RegExp(`^${ARTICLE}${ORD}\\s+${KINDS}\\b`).exec(text); return m ? { target: { step: kindOf(m[2]!), ordinal: ordinalOf(m[1]!) }, length: m[0].length } : null; },
   text => { const m = new RegExp(`^${ARTICLE}${ORD}\\s+${NOUN}\\b`).exec(text); return m ? { target: { step: null, ordinal: ordinalOf(m[1]!) }, length: m[0].length } : null; },
-  text => { const m = new RegExp(`^${ARTICLE}([1-5])[ao]?\\s+${NOUN}\\b`).exec(text); return m ? { target: { step: null, ordinal: ordinalOf(m[1]!) }, length: m[0].length } : null; },
-  text => { const m = new RegExp(`^${ARTICLE}${NOUN}\\s+(?:n(?:o|umero)?\\.?\\s*)?([1-5])(?![\\d.,])`).exec(text); return m ? { target: { step: null, ordinal: ordinalOf(m[1]!) }, length: m[0].length } : null; },
+  text => { const m = new RegExp(`^${ARTICLE}([1-8])[ao]?\\s+${NOUN}\\b`).exec(text); return m ? { target: { step: null, ordinal: ordinalOf(m[1]!) }, length: m[0].length } : null; },
+  text => { const m = new RegExp(`^${ARTICLE}${NOUN}\\s+(?:n(?:o|umero)?\\.?\\s*)?([1-8])(?![\\d.,])`).exec(text); return m ? { target: { step: null, ordinal: ordinalOf(m[1]!) }, length: m[0].length } : null; },
   // "the previous payment", "o pagamento anterior", "a bridge", "esse supply": a kind; several of that kind are asked about, never guessed.
   text => { const m = new RegExp(`^${ARTICLE}(?:(?:previous|earlier)\\s+)?${KINDS}(?:\\s+(?:anterior|de antes|previous))?\\b`).exec(text);
     return m ? { target: { step: kindOf(m[1]!), ordinal: null }, length: m[0].length } : null; },
@@ -85,8 +86,7 @@ export function findStepReference(raw: string): CopilotTarget | null {
 export function pickStep(target: CopilotTarget, steps: readonly WorkflowStep[]): { readonly step: WorkflowStep | null; readonly candidates: readonly WorkflowStep[] } {
   const actions = steps.filter(step => step.kind !== 'TEMPLATE');
   const pool = target.step ? actions.filter(step => step.kind === target.step || (target.step === 'TRANSFER' && step.kind === 'BATCH_PAYMENT')) : actions;
-  const index: Readonly<Record<Exclude<CopilotOrdinal, 'LAST'>, number>> = { FIRST: 0, SECOND: 1, THIRD: 2, FOURTH: 3, FIFTH: 4 };
-  if (target.ordinal) { const step = target.ordinal === 'LAST' ? pool.at(-1) : pool[index[target.ordinal]]; return { step: step ?? null, candidates: step ? [step] : [] }; }
+  if (target.ordinal) { const step = target.ordinal === 'LAST' ? pool.at(-1) : pool[COPILOT_ORDINAL_INDEX[target.ordinal]]; return { step: step ?? null, candidates: step ? [step] : [] }; }
   return { step: pool.length === 1 ? pool[0]! : null, candidates: pool };
 }
 

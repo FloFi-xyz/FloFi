@@ -41,6 +41,15 @@ export interface PriceSource {
   readonly assets: readonly PriceFeedAsset[];
   readonly observe: (asset: PriceFeedAsset, now: Date) => Promise<PriceResult>;
 }
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-002 (P03): the shortest age at which a feed's answer may be called stale. Chainlink's USDC/USD and USDT/USD feeds on Base
+ * update on a 0.3% deviation or a 24-hour heartbeat, so a stable stablecoin price is normally hours old: under the deployment's one-hour default it
+ * was stale most of the day and USDC showed "Valuation unavailable" beside a priced WETH. A stablecoin feed is therefore stale only past its
+ * heartbeat plus an hour of margin. It is still only its own verified feed (never assumed to be $1); ETH, BTC and SOL keep the configured age.
+ */
+export const FEED_HEARTBEAT_MAX_AGE_MS: Readonly<Partial<Record<PriceFeedAsset, number>>> = Object.freeze({ USDC: 25 * 3_600_000, USDT: 25 * 3_600_000 });
+/** The maximum age an observation of `asset` may have: the configured one, or the feed's heartbeat bound when that is longer. */
+export const feedMaxAgeMs = (asset: PriceFeedAsset, configuredMs: number) => Math.max(configuredMs, FEED_HEARTBEAT_MAX_AGE_MS[asset] ?? 0);
 /** Fresh: not older than `maxAgeMs` and not more than a minute in the future. */
 export const observationFresh = (o: PriceObservation, now: Date, maxAgeMs: number) => {
   const at = Date.parse(o.observedAt);
@@ -140,7 +149,7 @@ export function chainlinkSource(config: ChainlinkConfig): PriceSource {
       const observation: PriceObservation = { asset, priceUsd: scaledPrice(round.answer, decimals), observedAt: new Date(Number(round.updatedAt) * 1000).toISOString(),
         receivedAt: now.toISOString(), source: 'CHAINLINK', evidence: 'PUBLIC_READ_ONLY',
         provenance: { network: 'base', chainId: BASE_CHAIN_ID, feed: feed.toLowerCase(), roundId: round.roundId.toString(), description } };
-      return observationFresh(observation, now, config.maxAgeMs) ? { ok: true, observation } as const : { ok: false, code: 'PRICE_STALE' } as const;
+      return observationFresh(observation, now, feedMaxAgeMs(asset, config.maxAgeMs)) ? { ok: true, observation } as const : { ok: false, code: 'PRICE_STALE' } as const;
     } catch (error) {
       return { ok: false, code: error instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(error.message) ? error.message : 'PRICE_SOURCE_ERROR' } as const;
     }
@@ -160,6 +169,6 @@ export function fixtureSource(path: string, maxAgeMs: number, read: (path: strin
     if (units === null || units <= 0n || typeof observedAt !== 'string' || Number.isNaN(Date.parse(observedAt))) return { ok: false, code: 'PRICE_SOURCE_RESPONSE_INVALID' } as const;
     const observation: PriceObservation = { asset, priceUsd: formatScaled(units, PRICE_SCALE), observedAt: new Date(observedAt).toISOString(), receivedAt: now.toISOString(),
       source: 'FIXTURE', evidence: 'MOCKED', provenance: {} };
-    return observationFresh(observation, now, maxAgeMs) ? { ok: true, observation } as const : { ok: false, code: 'PRICE_STALE' } as const;
+    return observationFresh(observation, now, feedMaxAgeMs(asset, maxAgeMs)) ? { ok: true, observation } as const : { ok: false, code: 'PRICE_STALE' } as const;
   } });
 }

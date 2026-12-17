@@ -123,6 +123,9 @@ export function SummaryBar({ tab, setTab, simulationActionHost, reviewAvailable,
       </p>
     : overview.invalid ? <p className="summary-notice" data-notice="attention" role="status"><span className="summary-notice-icon" aria-hidden="true">!</span><strong>{tr('Edit not applied')}</strong></p>
     : overview.drafts ? <p className="summary-notice" data-notice="draft">{tr(overview.drafts === 1 ? '1 change not applied yet' : '{0} changes not applied yet', overview.drafts)}</p>
+    // P06 (BUILD-FLOFI-PRODUCT-FIX-002): an execution that needs attention or is unresolved is never followed by "No warnings".
+    : overview.execution ? <p className="summary-notice" data-notice="attention" role="status"><span className="summary-notice-icon" aria-hidden="true">!</span>
+      <strong>{tr(overview.execution === 'attention' ? 'Execution needs attention' : 'Execution status uncertain')}</strong></p>
     : overview.state === 'configured' && !simulationBlocked ? <p className="summary-notice" data-notice="none">{tr('No warnings')}</p>
     : null;
   // Board 06: Execute shows the footer only while the whole-workflow Review waits for its authorization (the shell passes its action then).

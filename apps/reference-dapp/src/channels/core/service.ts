@@ -41,7 +41,7 @@ import { decideTurn, parseState, type ChannelAgent, type ChannelInterpreter, typ
 import { learningCopy } from '../../domain/copilot-learning-copy.ts';
 import type { ChannelLearning, ChannelLearningPrincipal, ChannelLearningSession } from './learning.ts';
 import { channelLearningCopy } from './learning-copy.ts';
-import { channelCopy, readyText, shorten, type AuthorizationFacts, type MarketQuoteNote, type PreviewNote } from './copy.ts';
+import { channelCopy, readyText, readyCaption, shorten, type AuthorizationFacts, type MarketQuoteNote, type PreviewNote } from './copy.ts';
 import { channelRowId, keyedDigest, leaseToken, open, seal, sealContext } from './crypto.ts';
 import { addressContext, deliverConversation, newOutboxId, sealReply, textSafe, type DeliveryContext } from './delivery.ts';
 import type { ChannelLogger } from './log.ts';
@@ -505,12 +505,16 @@ export function createChannelService(ctx: ChannelContext) {
     const plan = approval.authorizationPlan;
     // BUILD-FLOFI-NATIVE-CHANNEL-SIGNING-001: the approval offers native wallet signing (its buttons are attached when the message is sent).
     const native = nativeLinks ? (await nativeLinks(approval.approvalId, conversationId, state.language).catch(() => [])).length > 0 : false;
-    const reply: ChannelReply = { text: readyText(state.language, { lines: strategy.steps.map(s => readyLine(s, state.language)), networks, fundsClass: strategy.fundsClass,
+    const facts = { lines: strategy.steps.map(s => readyLine(s, state.language)), networks, fundsClass: strategy.fundsClass,
       // The previous proposal already in the owner's signing flow may have run: this one never replaces it (a correction is a new, separate proposal).
       notes: [...revoked ? [m.replaced] : [], ...dropped ? [m.earlierApplied] : inSigningFlow(ended) ? [m.separateProposal] : [],
         ...plan ? m.authorizations(authorizationFacts(plan)) : [], ...notes.slice(0, 2)], preview, native,
       intendedWallet: strategy.intendedWallet ? shorten(strategy.intendedWallet.address) : null, aiInterpreted,
-      expiresMinutes: Math.round((approval.expiresAt.getTime() - now.getTime()) / 60_000) }),
+      expiresMinutes: Math.round((approval.expiresAt.getTime() - now.getTime()) / 60_000) } as const;
+    // P07 (BUILD-FLOFI-PRODUCT-FIX-002): beside the picture, a short caption: no step list, networks or long preview; the material notes stay.
+    const reply: ChannelReply = { text: readyText(state.language, facts), caption: readyCaption(state.language, { ...facts,
+      // Any earlier proposal of this conversation may have run (an applied one clears the current approval): then only this proposal is said unmoved.
+      earlierMayHaveRun: inSigningFlow(ended) || Boolean(state.lastApprovalId) }),
     choices: adapter.linkWithChoices ? approvalActions(state.language, specs.length > 1) : [], link: { label: m.linkLabel, url: approval.approvalUrl },
     visual: { model: strategy.visual, language: state.language } };
     return { outcome: 'APPROVAL_CREATED', replies: [reply], handoffId: approval.approvalId, approvalReply: { reply, handoffId: approval.approvalId },

@@ -14,6 +14,8 @@ import type { Database, Logger, WorkHandler } from '@defi-workflow-engine/cloud-
 import { createPgChannelStore } from '../channels/core/pg-store.ts';
 import { channelLogger, type ChannelLogSink } from '../channels/core/log.ts';
 import { notifySubscriber } from '../channels/core/subscriber.ts';
+import { conversationAddress } from '../channels/core/delivery.ts';
+import { accountLinksAvailable } from './subscriptions.ts';
 import { channelProviders, type ProviderSeams } from '../channels/providers.ts';
 import { readChannelDeployment } from '../channels/registry.ts';
 import { createPgHandoffStore, deploymentEngineRuntime, fixedWindow, typedId, type EngineRuntime, type HandoffStore, type WindowLimit } from '../platform/index.ts';
@@ -57,6 +59,24 @@ export function channelNotifierUnavailable(env: Env, host: Pick<AutomationHost, 
   if (!result.ok) return { code: result.code, reason: result.reason ?? null };
   if (!result.deployment.telegram) return { code: 'TELEGRAM_NOT_ENABLED', reason: null };
   return result.deployment.core.tenantId !== host.tenantId ? { code: 'CHANNEL_TENANT_MISMATCH', reason: null } : null;
+}
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-002 (P01): whether this process can open the send addresses of the chats linked to automation notifications. They are
+ * sealed by the deployment that receives the Telegram webhook; a worker holding a different FLOFI_CHANNEL_SECRET finds them present but
+ * unreadable, so every scheduled or price-trigger notification ends undeliverable while chat replies (sent by the webhook deployment) still work.
+ * Reads at most `limit` linked ACTIVE conversations, decrypts nothing outside this process and reports counts only (never an address).
+ */
+export async function linkedAddressProbe(env: Env, host: AutomationHost, limit = 20): Promise<{ readonly checked: number; readonly unreadable: number } | null> {
+  const result = readChannelDeployment(env);
+  if (!result.ok || result.deployment.core.tenantId !== host.tenantId) return null;
+  const { core } = result.deployment;
+  const accounts = await accountLinksAvailable(host.db);
+  const rows = (await host.db.query<{ conversation_id: string; address_ciphertext: Uint8Array }>(`SELECT c.conversation_id, c.address_ciphertext FROM channel_conversations c
+    WHERE c.tenant_id = $1 AND c.status = 'ACTIVE' AND c.address_ciphertext IS NOT NULL AND (EXISTS (SELECT 1 FROM automation_notification_targets t
+      WHERE t.tenant_id = c.tenant_id AND t.conversation_id = c.conversation_id AND t.expires_at > now())${accounts ? ` OR EXISTS (SELECT 1 FROM automation_account_notification_targets a
+      WHERE a.tenant_id = c.tenant_id AND a.conversation_id = c.conversation_id AND a.expires_at > now())` : ''}) ORDER BY c.last_activity_at DESC LIMIT $2`, [host.tenantId, limit])).rows;
+  const unreadable = rows.filter(row => conversationAddress(core, row.conversation_id, Buffer.from(row.address_ciphertext)).code !== null).length;
+  return { checked: rows.length, unreadable };
 }
 /** The Telegram notifier of this deployment (same tenant), or null when Telegram does not run here. */
 export function channelNotifier(env: Env, host: AutomationHost, now: () => Date, seams: AutomationSeams = {}): ChannelNotifier | null {
@@ -103,6 +123,8 @@ export function automationRuntime(env: Env, config: AutomationConfig, host: Auto
 export const newAutomationId = (prefix: 'aut' | 'occ') => typedId(prefix);
 /** How long a notification item waits before it retries a Telegram send the provider did not take yet. */
 export const NOTIFY_RETRY_MS = 60_000;
+/** How long a notification item waits before it retries a chat whose stored address this process could not open. */
+export const NOTIFY_BLOCKED_RETRY_MS = 300_000;
 /** The work handlers of automations (the same in the scheduler endpoint's drain and in the Railway worker). */
 export function automationHandlers(rt: AutomationWorkRuntime): Record<(typeof AUTOMATION_WORK_KINDS)[number], WorkHandler> {
   const evaluator: EvaluatorDeps = { store: rt.store, price: rt.price, log: rt.log, now: rt.now, newId: newAutomationId, tokens: rt.tokens };
@@ -123,6 +145,9 @@ export function automationHandlers(rt: AutomationWorkRuntime): Record<(typeof AU
       // BUILD-FLOFI-RELIABILITY-FIX-001 (P04-B): a send Telegram did not take yet is retried by this item (the worker's own backoff), so delivery
       // never depends on someone calling the channel dispatch endpoint. The outbox expiry ends the retries (the next pass finds nothing to retry).
       if (notified.retrying > 0) await settle({ outcome: 'RETRY', delayMs: NOTIFY_RETRY_MS, reason: 'NOTIFICATION_DELIVERY_RETRYING' });
+      // BUILD-FLOFI-PRODUCT-FIX-002 (P01): a linked chat whose address this process cannot open (channel secret mismatch) is retried slowly while the
+      // occurrence stays open, so correcting the secret delivers it; the next pass after expiry or completion attempts nothing and ends the item.
+      else if (notified.blocked > 0) await settle({ outcome: 'RETRY', delayMs: NOTIFY_BLOCKED_RETRY_MS, reason: 'CHANNEL_ADDRESS_UNREADABLE' });
       else await settle({ outcome: 'DONE' });
     },
   };

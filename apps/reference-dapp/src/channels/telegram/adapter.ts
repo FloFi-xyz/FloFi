@@ -24,8 +24,10 @@ export function createTelegramAdapter(botId: string, api: TelegramApi): ChannelA
   const adapter: ChannelAdapter = { channel: TELEGRAM_CHANNEL, clientId: `telegram:${botId}`, displayName: 'Telegram', windowHours: null,
     outsideWindow: ['REPLY', 'APPROVAL', 'NOTIFICATION'], deliveryReports: [], confirmsUncertainSends: false, choicesFit: choicesFitKeyboard, linkWithChoices: true,
     send: async (to, reply, _correlationId, context) => {
-      if (context?.image && captionFits(reply)) {
-        const photo = classifySend(await api('sendPhoto', renderSendPhoto(to, reply, context.image), 20_000), to.value);
+      // P07 (BUILD-FLOFI-PRODUCT-FIX-002): with the picture, the short caption (the picture states the steps); without it, the complete text.
+      const pictured = reply.caption ? { ...reply, text: reply.caption } : reply;
+      if (context?.image && captionFits(pictured)) {
+        const photo = classifySend(await api('sendPhoto', renderSendPhoto(to, pictured, context.image), 20_000), to.value);
         if (!photoRejected(photo)) return photo;
       }
       return classifySend(await api('sendMessage', renderSendMessage(to, reply)), to.value);

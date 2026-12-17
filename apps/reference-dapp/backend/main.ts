@@ -188,6 +188,12 @@ async function main(): Promise<void> {
       // the standard topology (no scheduler calls the web dispatch). Logged as an error with the configuration's own code, never silent.
       if (parts.telegramUnavailable) logger.error('automation.telegram_notifications_undeliverable', { error_code: parts.telegramUnavailable.code,
         reason: parts.telegramUnavailable.reason ?? undefined });
+      // BUILD-FLOFI-PRODUCT-FIX-002 (P01): linked chats whose stored address this worker cannot open mean its FLOFI_CHANNEL_SECRET differs from the
+      // webhook deployment's (production recorded these sends as NO_ADDRESS). Counts only; a failed probe changes nothing.
+      else void parts.addressProbe().then(probe => {
+        if (probe && probe.unreadable > 0) logger.error('automation.telegram_notifications_undeliverable', { error_code: 'CHANNEL_SECRET_MISMATCH',
+          checked: probe.checked, unreadable: probe.unreadable });
+      }).catch(() => undefined);
     }
   }
   // BUILD-AUTOMATION-002: the delegated executor, opt-in (FLOFI_DELEGATED_EXECUTION=enabled) and only with a signer provider — which a hosted

@@ -81,6 +81,7 @@ import { portugueseGasZeroEx } from './pt-gas-zerox';
 import { portugueseSavedRecipients } from './pt-saved-recipients';
 import { portugueseCopilotAssist } from './pt-copilot-assist';
 import { portugueseLiquidityExecution, portugueseLiquidityPositionValues } from './pt-liquidity-execution';
+import { portugueseProductFix002 } from './pt-product-fix-002';
 import { portugueseLiveCanvasActivity } from './pt-live-canvas-activity';
 import { portugueseUxEditorFinops } from './pt-ux-editor-finops';
 import { portugueseUxGuidelines } from './pt-ux-guidelines';
@@ -415,6 +416,8 @@ export const portuguese: Readonly<Record<string, string>> = {
   ...portugueseSigningCardV2,
   // BUILD-BITCOIN-WALLET-003: Send Bitcoin (owner-signed native BTC transfers).
   ...portugueseBitcoinSend,
+  // BUILD-FLOFI-PRODUCT-FIX-002: Portfolio liquidity card, position actions and protocol links (new keys).
+  ...portugueseProductFix002,
   // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: position Review row values; last, so their templates never shadow another message.
   ...portugueseLiquidityPositionValues,
 };
