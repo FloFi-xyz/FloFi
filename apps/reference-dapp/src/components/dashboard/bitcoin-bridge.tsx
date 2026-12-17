@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+'use client';
+/**
+ * BUILD-BITCOIN-CROSSCHAIN-004: bridge native BTC from the proven UniSat address to Ethereum, Base, Arbitrum One, Solana or Robinhood Chain (Relay).
+ *
+ * Quote + Prepare (server: Relay's route checked against the order, the deposit's exact unsigned transaction from verified plain-BTC outpoints) →
+ * Review (amount, Bitcoin network fee, Relay's fees, expected and minimum output, total debit, settlement time) → the owner signs THAT PSBT in
+ * UniSat → the server verifies and broadcasts it once → the deposit's depth, the verified delivery or refund are read from the durable record,
+ * which the worker keeps reconciling with this page closed. Nothing here holds a key, builds a transaction or decides a status.
+ */
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { BITCOIN_ORIGIN_RELAY_OUTPUTS, UNIVERSAL_NETWORKS, UNIVERSAL_SOURCE_NETWORK_KEYS, type UniversalSourceNetworkKey } from '@defi-workflow-engine/workflow-contracts';
+import { bitcoinBridgeBegin, bitcoinBridgeInfo, bitcoinBridgeList, bitcoinBridgeObserve, bitcoinBridgeReview, bitcoinBridgeSimulate, bitcoinBridgeStatus,
+  bitcoinBridgeSubmit, bitcoinBridgeWalletFailure } from '../../app/bitcoin-transfer-action';
+import { formatBtc, parseBitcoinAmount, type BitcoinTransferAmount } from '../../domain/bitcoin-amount';
+import { BITCOIN_BRIDGE_STATUS_LABELS, bitcoinBridgeLinks, bitcoinBridgeObserving } from '../../domain/bitcoin-bridge-status';
+import { useLocale } from '../../i18n/locale';
+import type { BitcoinBridgeRecord } from '../../server/bitcoin-wallet/bridge-service';
+import { signer, walletCode } from './bitcoin-send';
+import styles from './portfolio-widget.module.css';
+
+type Result<T> = { ok: true; value: T } | { ok: false; code: string };
+const fail = (value: string): never => { throw new Error(value); };
+const valueOf = <T,>(result: Result<T>): T => result.ok ? result.value : fail(result.code);
+const btc = (sats: string) => `${formatBtc(sats)} BTC`;
+const POLL_MS = 30_000;
+/** Base units of a destination asset as a decimal string (no float rounding). */
+export function unitsText(units: string, decimals: number): string {
+  const padded = units.padStart(decimals + 1, '0'), whole = padded.slice(0, -decimals) || '0', fraction = decimals ? padded.slice(-decimals).replace(/0+$/, '') : '';
+  return fraction ? `${whole}.${fraction}` : whole;
+}
+const MESSAGES: Readonly<Record<string, string>> = {
+  BITCOIN_ORIGIN_BRIDGE_NOT_ENABLED: 'Bridging from Bitcoin is not enabled on this deployment.',
+  BITCOIN_BRIDGE_ROUTE_UNSUPPORTED: 'This destination asset is not supported from Bitcoin.',
+  BITCOIN_BRIDGE_QUOTE_EXPIRED: 'The quote expired. Get a new quote.',
+  RELAY_INSUFFICIENT_FUNDS: 'Relay found no spendable bitcoin at this address.',
+  RELAY_TRANSACTION_MISMATCH: 'Relay’s answer did not match the order. Nothing was signed.',
+  BITCOIN_TRANSFER_INSUFFICIENT_SPENDABLE: 'Not enough spendable bitcoin for this amount and its network fee.',
+  BITCOIN_TRANSFER_NO_SPENDABLE_BITCOIN: 'No spendable bitcoin at this address.',
+  BITCOIN_WALLET_REJECTED: 'You declined in UniSat. Nothing was sent.',
+  BITCOIN_CONNECTOR_MISSING: 'Open UniSat to sign.',
+  BITCOIN_WALLET_NETWORK_CHANGED: 'UniSat is not on Bitcoin Mainnet. Nothing was signed.',
+  BITCOIN_WALLET_ACCOUNT_CHANGED: 'UniSat switched to another address. Nothing was signed.',
+  UNIVERSAL_RECIPIENT_INVALID: 'Enter a valid address on the destination network.',
+};
+const message = (cause: unknown) => {
+  const code = cause instanceof Error ? cause.message : '';
+  return MESSAGES[code] ?? 'The bridge could not continue. Nothing new was signed.';
+};
+
+export function BitcoinBridge({ owner, currentPrivyToken, defaultRecipients = {} }: { owner: string; currentPrivyToken: () => Promise<string | null>;
+  /** The connected EVM and Solana addresses, offered as the recipient (never assumed). */ defaultRecipients?: Partial<Record<'EVM' | 'SOLANA', string>> }) {
+  const { t } = useLocale(), form = useId();
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [destination, setDestination] = useState<UniversalSourceNetworkKey>('base');
+  const [asset, setAsset] = useState(0);
+  const [typed, setTyped] = useState(''), [unit, setUnit] = useState<'BTC' | 'SATS'>('BTC'), [share, setShare] = useState<number | null>(null);
+  const network = UNIVERSAL_NETWORKS[destination], outputs = BITCOIN_ORIGIN_RELAY_OUTPUTS[destination];
+  const [recipient, setRecipient] = useState(defaultRecipients.EVM ?? '');
+  const [record, setRecord] = useState<BitcoinBridgeRecord | null>(null), [history, setHistory] = useState<readonly BitcoinBridgeRecord[]>([]);
+  const [busy, setBusy] = useState(false), [notice, setNotice] = useState<string | null>(null);
+  const pending = useRef(false), token = useRef(currentPrivyToken); token.current = currentPrivyToken;
+
+  const loadHistory = useCallback(async () => { const listed = await bitcoinBridgeList().catch(() => null); if (listed?.ok) setHistory(listed.value); }, []);
+  useEffect(() => { void bitcoinBridgeInfo().then(info => { setEnabled(info.ok && info.value.enabled); if (info.ok && info.value.enabled) void loadHistory(); }).catch(() => setEnabled(false)); }, [loadHistory]);
+  useEffect(() => {
+    if (!record || !bitcoinBridgeObserving(record)) return;
+    const id = record.id, timer = setInterval(() => { void bitcoinBridgeObserve(id).then(result => { if (result.ok) setRecord(result.value); }); }, POLL_MS);
+    return () => clearInterval(timer);
+  }, [record]);
+  async function act(work: () => Promise<void>) {
+    if (pending.current) return;
+    pending.current = true; setBusy(true); setNotice(null);
+    try { await work(); } catch (cause) { setNotice(message(cause)); }
+    finally { pending.current = false; setBusy(false); }
+  }
+  function requested(): BitcoinTransferAmount {
+    if (share !== null) return { kind: 'PERCENT', percent: share };
+    const sats = parseBitcoinAmount(typed, unit);
+    return sats ? { kind: 'SATS', sats } : fail('BITCOIN_TRANSFER_AMOUNT_INVALID');
+  }
+  const quote = () => act(async () => {
+    setRecord(null);
+    const output = outputs[asset] ?? outputs[0]!;
+    setRecord(valueOf(await bitcoinBridgeSimulate(await token.current(), { owner, destinationChain: network.chain,
+      outputAsset: output.kind === 'NATIVE' ? { kind: 'NATIVE' } : { kind: 'TOKEN', address: output.address }, amount: requested(), recipient: recipient.trim() })));
+  });
+  /** Review accepted → the deposit's outpoints reserved → UniSat signs the exact PSBT → the server verifies and broadcasts once. */
+  const sign = (reviewed: BitcoinBridgeRecord) => act(async () => {
+    if (Date.now() >= Date.parse(reviewed.review.expiresAt)) fail('BITCOIN_BRIDGE_QUOTE_EXPIRED');
+    await signer(owner);
+    setRecord(valueOf(await bitcoinBridgeReview(reviewed.id, reviewed.review.commitment)));
+    const started = await bitcoinBridgeBegin(await token.current(), reviewed.id, owner);
+    if (!started.ok) { const current = await bitcoinBridgeStatus(reviewed.id).catch(() => null); if (current?.ok) setRecord(current.value); return fail(started.code); }
+    setRecord(started.value.record);
+    let signed: string;
+    try {
+      const wallet = await signer(owner);
+      signed = await wallet.signPsbt(started.value.psbtHex, { autoFinalized: true, toSignInputs: started.value.toSignInputs });
+      await signer(owner);
+      if (typeof signed !== 'string' || !signed) fail('BITCOIN_WALLET_SIGNING_FAILED');
+    } catch (cause) {
+      const code = walletCode(cause), released = await bitcoinBridgeWalletFailure(reviewed.id, code);
+      if (released.ok) setRecord(released.value);
+      return fail(code);
+    }
+    const submitted = await bitcoinBridgeSubmit(reviewed.id, signed);
+    if (!submitted.ok) { const current = await bitcoinBridgeStatus(reviewed.id).catch(() => null); if (current?.ok) setRecord(current.value); void loadHistory(); return fail(submitted.code); }
+    setRecord(submitted.value);
+    void loadHistory();
+  });
+
+  if (enabled !== true) return null;
+  const review = record?.review, output = review?.output;
+  const expired = review ? Date.now() >= Date.parse(review.expiresAt) : false;
+  const relayFees = review ? review.providerFees.filter(f => f.included && f.decimals === 8).reduce((sum, f) => sum + BigInt(f.amount), 0n) : 0n;
+  return <section aria-busy={busy} aria-labelledby={`${form}-title`}>
+    <h3 id={`${form}-title`}>{t('Bridge from Bitcoin')}</h3>
+    <p className={styles.note}>{t('Native BTC only, through Relay. You sign one Bitcoin transaction in UniSat; delivery is verified on the destination network.')}</p>
+    <div className={styles.controls}>
+      <label>{t('Destination network')}<select value={destination} disabled={busy} onChange={event => {
+        const key = event.target.value as UniversalSourceNetworkKey;
+        setDestination(key); setAsset(0); setRecord(null);
+        setRecipient((UNIVERSAL_NETWORKS[key].ecosystem === 'SOLANA' ? defaultRecipients.SOLANA : defaultRecipients.EVM) ?? '');
+      }}>{UNIVERSAL_SOURCE_NETWORK_KEYS.map(key => <option key={key} value={key}>{UNIVERSAL_NETWORKS[key].name}</option>)}</select></label>
+      <label>{t('Receive')}<select value={asset} disabled={busy} onChange={event => { setAsset(Number(event.target.value)); setRecord(null); }}>
+        {outputs.map((o, index) => <option key={o.symbol} value={index}>{o.symbol}</option>)}</select></label>
+    </div>
+    <div className={styles.controls}>
+      <label>{t('Amount')}<input inputMode="decimal" value={share !== null ? '' : typed} disabled={busy} placeholder={share !== null ? t('{0}% of spendable', share) : ''}
+        onChange={event => { setShare(null); setTyped(event.target.value); setRecord(null); }}/></label>
+      <select aria-label={t('Amount unit')} value={unit} disabled={busy} onChange={event => setUnit(event.target.value as 'BTC' | 'SATS')}>
+        <option value="BTC">BTC</option><option value="SATS">sats</option></select>
+      <button type="button" className="ux-button ux-button-small" disabled={busy} aria-pressed={share === 50} onClick={() => { setShare(50); setRecord(null); }}>{t('Half')}</button>
+      <button type="button" className="ux-button ux-button-small" disabled={busy} aria-pressed={share === 100} onClick={() => { setShare(100); setRecord(null); }}>{t('Max')}</button>
+    </div>
+    <label>{t('Recipient on {0}', network.name)}<input value={recipient} disabled={busy} spellCheck={false} onChange={event => { setRecipient(event.target.value); setRecord(null); }}/></label>
+    <div className={styles.controls}><button type="button" className="ux-button ux-button-small" disabled={busy || !recipient.trim() || (share === null && !typed.trim())}
+      onClick={() => void quote()}>{t('Get quote')}</button></div>
+    {review && output && <dl className={styles.identity} aria-label={t('Bridge review')}>
+      <div><dt>{t('You send')}</dt><dd>{btc(review.amountSats)}</dd></div>
+      <div><dt>{t('Bitcoin network fee')}</dt><dd>{btc(review.deposit.networkFeeSats)}</dd></div>
+      <div><dt>{t('Total debit')}</dt><dd>{btc(review.deposit.debitSats)}</dd></div>
+      <div><dt>{t('Relay fees (inside the quote)')}</dt><dd>{btc(relayFees.toString())}</dd></div>
+      <div><dt>{t('Expected to receive')}</dt><dd>{unitsText(review.expectedOutput, output.decimals)} {output.symbol}</dd></div>
+      <div><dt>{t('Minimum to receive')}</dt><dd>{unitsText(review.minimumOutput, output.decimals)} {output.symbol}</dd></div>
+      <div><dt>{t('Recipient')}</dt><dd>{review.recipient}</dd></div>
+      <div><dt>{t('Refund address')}</dt><dd>{review.refundTo}</dd></div>
+      {review.estimatedDurationSeconds > 0 && <div><dt>{t('Relay’s settlement estimate')}</dt><dd>{t('{0} s after the deposit is seen', review.estimatedDurationSeconds)}</dd></div>}
+      <div><dt>{t('Status')}</dt><dd>{t(BITCOIN_BRIDGE_STATUS_LABELS[record!.status])}</dd></div>
+    </dl>}
+    {record?.status === 'REVIEW_READY' && <div className={styles.controls}>
+      <button type="button" className="ux-button ux-button-small" disabled={busy || expired} onClick={() => void sign(record)}>{t('Approve and sign in UniSat')}</button>
+      {expired && <span className={styles.note}>{t('The quote expired. Get a new quote.')}</span>}</div>}
+    {record && bitcoinBridgeLinks(record).map(link => <p key={link.href} className={styles.note}>
+      <a href={link.href} target="_blank" rel="noopener noreferrer">{t(link.label)}</a></p>)}
+    {record?.attention && <p className={styles.note} role="status">{t('Delivery is taking longer than expected. FloFi keeps checking; nothing is retried automatically.')}</p>}
+    {notice && <p className={styles.note} role="status">{t(notice)}</p>}
+    {history.length > 0 && <ul className={`ux-list ${styles.holdings}`} aria-label={t('Bitcoin bridges')}>
+      {history.slice(0, 5).map(item => <li key={item.id}><span>{btc(item.review.amountSats)} → {item.review.output.symbol} · {item.review.destination.name}</span>
+        <strong>{t(BITCOIN_BRIDGE_STATUS_LABELS[item.status])}</strong></li>)}
+    </ul>}
+  </section>;
+}

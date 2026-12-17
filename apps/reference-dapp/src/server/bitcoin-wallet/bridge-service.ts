@@ -295,8 +295,7 @@ export function createBitcoinBridgeService(input: BitcoinBridgeServiceInput) {
     }
     if (!record.source) return save(withStatus({ ...record, error: deposit.error }, deposit));
     // The provider is asked only once the deposit is visible; its answer is a hint (every hash is verified on chain).
-    let fresh: ProviderStatusHint | null = null;
-    try { fresh = await relay.status(record.review.route); } catch { fresh = null; }
+    const fresh: ProviderStatusHint | null = await relay.status(record.review.route).catch(() => null);
     const hint = retainSettlementHint(record.lastHint, fresh);
     record = { ...record, lastHint: hint };
     const current = new Set(settlementHashes(fresh));
