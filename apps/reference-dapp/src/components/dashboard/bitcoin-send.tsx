@@ -256,7 +256,7 @@ export function BitcoinSend({ locked = false, onContinue, handoffId, owner, curr
     {review && view?.phase === 'REVIEW' && <div className={styles.bitcoinReview} aria-label={t('Review Bitcoin transfer')}>
       <h3>{t('Review')}</h3>
       <dl className={styles.identity}>
-        <div><dt>{t('Network')}</dt><dd>{t('Bitcoin Mainnet')}</dd></div>
+        <div><dt>{t('Network')}</dt><dd>{t('Bitcoin')}</dd></div>
         <div><dt>{t('From')}</dt><dd><code>{short(review.owner)}</code> · UniSat</dd></div>
         <div><dt>{t('To')}</dt><dd><code className={styles.bitcoinAddress}>{review.recipient}</code></dd></div>
         <div><dt>{t('Amount')}</dt><dd>{btc(review.amountSats)} ({t('{0} sats', formatSats(review.amountSats))}){usdOf(review.amountSats, price)}</dd></div>

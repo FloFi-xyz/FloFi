@@ -88,7 +88,7 @@ export const portugueseAutomations: Readonly<Record<string, string>> = {
   // Notifications
   'Notifications': 'Notificações', 'In FloFi': 'No FloFi', 'always on — proposals wait for you in this workspace.': 'sempre ativas — as propostas esperam por si nesta área.',
   'not available on this deployment.': 'indisponível neste ambiente.', 'linked to your chat until': 'conectado à sua conversa até', 'Unlink': 'Desconectar',
-  'not linked.': 'não conectado.', 'Connect Telegram': 'Conectar Telegram', 'Send this message to the FloFi bot within 10 minutes:': 'Envie esta mensagem ao bot do FloFi nos próximos 10 minutos:',
+  'not linked.': 'não conectado.', 'Connect Telegram': 'Conectar Telegram', 'Disconnect Telegram': 'Desconectar Telegram', 'Send this message to the FloFi bot within 10 minutes:': 'Envie esta mensagem ao bot do FloFi nos próximos 10 minutos:',
   'A notification never authorizes anything. It only brings you back here, where your own wallet decides.':
     'Uma notificação nunca autoriza nada. Só o traz de volta aqui, onde decide a sua própria carteira.',
   // History outcomes

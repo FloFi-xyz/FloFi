@@ -10,7 +10,7 @@ import { type ExecutionWorkspaceState } from '../domain/execution-presentation';
 import { shellChainLabel } from '../domain/product-shell';
 import { walletEnvironmentLabel } from '../wallet/environment';
 import type { ExecutionRecovery } from '../domain/execution-recovery';
-import type { ExecutionLifecycle } from '../domain/execution-lifecycle';
+import { executionProcessing, type ExecutionLifecycle } from '../domain/execution-lifecycle';
 import { ExecutionTimeline } from './execution-timeline';
 import { NetworkBrandIcon } from './brand-icon';
 import { SimulateWorkflowCanvas } from './simulate-workflow-canvas';
@@ -147,9 +147,11 @@ export function ExecuteWorkspace(props: ExecuteWorkspaceProps) {
   </>;
   const tone = verifying ? 'neutral' : result ? result.tone : live ? live.state === 'complete' ? 'ready' : live.state === 'active' ? 'neutral' : live.state === 'uncertain' ? 'attention' : 'blocked'
     : view.canExecute ? 'ready' : view.status === 'loading' || view.status === 'empty' ? 'neutral' : 'blocked';
+  // BUILD-FLOFI-PRODUCT-FIX-005 (P01): the dot pulses only while the run is genuinely processing (never when the owner must continue or act).
+  const processing = Boolean(live && !canContinue && executionProcessing(live));
   const status = continuation ? <div className="simulation-validity simulation-tone-neutral" role="status" aria-live="polite"><strong><span className="simulation-status-dot" aria-hidden="true"/>{tr('Workflow in progress')}</strong>
     <p>{tr('Step {0} of {1} continues here. Completed steps stay completed; nothing is sent again.', continuation.current, continuation.total)}</p></div>
-    : <div className={`simulation-validity simulation-tone-${tone}`} role="status" aria-live="polite"><strong><span className="simulation-status-dot" aria-hidden="true"/>{tr(statusLabel)}</strong><p>{tr(statusMessage)}</p></div>;
+    : <div className={`simulation-validity simulation-tone-${tone}`} role="status" aria-live="polite"><strong><span className="simulation-status-dot" data-processing={processing ? 'true' : undefined} aria-hidden="true"/>{tr(statusLabel)}</strong><p>{tr(statusMessage)}</p></div>;
   // What needs the owner's attention or action: the same lines in the side summary and in the chat-first status panel.
   const notices = <>
         {(requestFailed || live && props.source.state.error) && <p className="simulation-warning-blocking execution-request-error" role="status">{tr("The last request could not complete. Check the recorded status before taking another action.")}</p>}

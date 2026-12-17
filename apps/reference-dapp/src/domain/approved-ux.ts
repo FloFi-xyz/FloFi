@@ -31,7 +31,9 @@ export function countdown(ms: number): string {
 export const COUNTDOWN_ATTENTION_MS = 15_000;
 
 export type FooterStatus = { readonly tone: 'ready' | 'attention' | 'blocked' | 'expired' | 'neutral'; readonly text: string; readonly parameters?: readonly string[];
-  readonly detail?: string | null };
+  readonly detail?: string | null;
+  /** BUILD-FLOFI-PRODUCT-FIX-005 (P01): the execution is genuinely processing (its dot pulses); never set while the owner must act. */
+  readonly processing?: boolean };
 /**
  * The footer's left status on Simulate (board 06/07): a valid simulation counts down its own validity; a blocker names itself and, only when no
  * execution of this workflow has started, says nothing was sent; a running simulation says so. Null where the footer shows the Create notices.

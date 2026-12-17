@@ -48,7 +48,7 @@ it('bounds redeem by the contract fee cap without imposing a size threshold', ()
   expect(() => mayanDirectFloor(5n, 2n, 3n)).toThrow();
 });
 
-it.each([false, true])('requires finalized Base mint, nonce, burn body and recipient payment (refund %s)', async refund => {
+it.each([false, true])('requires a final (safe) Base mint, nonce, burn body and recipient payment (refund %s)', async refund => {
   const mayan = '0xc1062b7c5dc8e4b1df9f200fe360cdc0ed6e7741', usdc = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
   const word = (n: number) => n.toString(16).padStart(64, '0'), addr = (a: string) => '0x' + a.slice(2).padStart(64, '0');
   const key = (s: string) => Buffer.from(publicKeyBytes(s)).toString('hex');
@@ -80,6 +80,12 @@ it.each([false, true])('requires finalized Base mint, nonce, burn body and recip
     await expect(verifyMayanBaseSettlement(rpc, burn, hash)).rejects.toThrow();
     logs.splice(index, 0, entry);
   }
+  // BUILD-FLOFI-PRODUCT-FIX-005 (P02): final is the destination's safe head (as every other bridge settlement), whatever the finalized head says;
+  // a redemption above the safe head is still not final.
+  const heads = (safe: string) => async (method: string, params?: readonly unknown[]) => method === 'eth_getBlockByNumber' && params?.[0] === 'finalized'
+    ? { number: '0x1', hash: '0x' + word(1) } : method === 'eth_getBlockByNumber' && params?.[0] === 'safe' ? { number: safe, hash: '0x' + word(2) } : rpc(method);
+  expect(await verifyMayanBaseSettlement(heads('0x10'), burn, hash)).toEqual({ kind: refund ? 'REFUNDED' : 'DELIVERED', amount: 995n, hash });
+  await expect(verifyMayanBaseSettlement(heads('0xf'), burn, hash)).rejects.toThrow('MAYAN_DESTINATION_NOT_FINAL');
 });
 
 it('rejects unknown Base code before reading any burn or authorizing a route', async () => {

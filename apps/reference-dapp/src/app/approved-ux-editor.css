@@ -266,6 +266,9 @@
 @media(prefers-reduced-motion:no-preference){
   .composer-card[data-execution]{transition:border-color 220ms ease,box-shadow 220ms ease,background-color 220ms ease}
   .composer-card[data-execution="active"],.composer-card[data-execution="wallet"]{animation:canvas-exec-pulse 1.8s ease-in-out infinite}
+  /* BUILD-FLOFI-PRODUCT-FIX-005 (P01): the execution status dot pulses with the Canvas's own pulse while processing is genuinely ongoing
+     (box-shadow only: the dot's size, text and position are unchanged). */
+  .summary-status-dot[data-processing="true"],.simulation-status-dot[data-processing="true"],.editor-state-pill[data-processing="true"]::before{animation:canvas-exec-pulse 1.8s ease-in-out infinite}
   .canvas-execution-spin{transform-origin:50% 50%;animation:canvas-exec-spin 1.6s linear infinite}
   .canvas-execution-edge-active .react-flow__edge-path{stroke-dasharray:6 6;animation:canvas-exec-flow 1.2s linear infinite}
 }

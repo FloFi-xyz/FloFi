@@ -143,6 +143,19 @@ export type ExecutionLifecycle = { started: boolean; restored: boolean; local: b
   /** BUILD-P0-MAINNET-EXECUTION-RELIABILITY (Incident F): the run belongs to another workflow identity than an explicitly created new Canvas. */
   detached?: boolean; planUnavailable?: boolean; stepEvidence?: Record<string, ExecutionStepEvidence>; evidence?: ExecutionEvidence; steps: LifecycleStep[]; active: LifecycleStep | null; completed: number; label: string; message: string; state: 'idle' | 'active' | 'complete' | 'attention' | 'uncertain' | 'refunded'; runKey: string | null; fingerprint: string; busy: boolean };
 
+/** BUILD-FLOFI-PRODUCT-FIX-005 (P01): operation states in which FloFi itself is still working (a request in flight or a settlement being verified). */
+const PROCESSING_STATES: ReadonlySet<LifecycleState> = new Set(['preparing', 'submitting', 'submitted', 'pending', 'signed', 'posted', 'settling', 'partial']);
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-005 (P01): an execution is processing — its status indicator pulses — only while it is active, something is genuinely in
+ * flight, and nothing waits for the owner (no wallet prompt open). Complete, failed, uncertain, refunded or owner-action states never pulse.
+ * Presentation only: no state, gate or request depends on it.
+ */
+export function executionProcessing(lifecycle: Pick<ExecutionLifecycle, 'state' | 'steps'> | null | undefined): boolean {
+  if (!lifecycle || lifecycle.state !== 'active') return false;
+  const operations = lifecycle.steps.flatMap(step => step.operations);
+  return !operations.some(op => op.state === 'wallet') && operations.some(op => PROCESSING_STATES.has(op.state));
+}
+
 /**
  * BUILD-FLOFI-MAINNET-EXEC-002 review round 3: a router or universal attempt that was CANCELLED (a proven pre-broadcast refusal: the wallet
  * declined with no result, the hand-off refused it, or FloFi refused a signed transaction before broadcasting it) under another Review than the

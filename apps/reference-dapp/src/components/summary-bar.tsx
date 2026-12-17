@@ -147,7 +147,7 @@ export function SummaryBar({ tab, setTab, simulationActionHost, reviewAvailable,
     <div className="summary-count"><span className="eyebrow">{tr("WORKFLOW")}</span><strong>{tr(actionCount === 1 ? '1 step' : '{0} steps', actionCount)}</strong></div>
     {notice}
     {/* The m:ss countdown ticks visibly only; the live region speaks when the meaning changes (valid, under 15 s, expired, a blocker). */}
-    {status && <p className="summary-status-line" data-tone={status.tone}><span className="summary-status-dot" data-tone={status.tone} aria-hidden="true"/>
+    {status && <p className="summary-status-line" data-tone={status.tone}><span className="summary-status-dot" data-tone={status.tone} data-processing={status.processing ? 'true' : undefined} aria-hidden="true"/>
       <span className="summary-status-text" aria-hidden={ticking || undefined}>{tr(status.text, ...(status.parameters ?? []))}</span>{status.detail && <span className="summary-status-detail">{tr(status.detail)}</span>}</p>}
     {tab !== 'Build' && (simulation || statusOverride) && <span className="sr-only" role="status">{announcement}</span>}
     {stageNote && <p className="summary-stage-note">{tr(stageNote)}</p>}
