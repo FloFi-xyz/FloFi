@@ -41,10 +41,21 @@ export type CapabilityKey = keyof Probes;
 export type CapabilityValue<K extends CapabilityKey> = Awaited<ReturnType<Probes[K]>>;
 export type DeploymentCapabilities = { readonly [K in CapabilityKey]: { readonly ok: true; readonly value: CapabilityValue<K> } | { readonly ok: false } };
 
+/**
+ * The longest one probe may hold the shared answer. A slower probe (an external read on a deployment where its flow is configured) is reported as
+ * not answered, and its store asks its own action exactly as before, so no store ever waits for another store's probe.
+ */
+const PROBE_BOUND_MS = 1_500;
 export async function deploymentCapabilities(): Promise<DeploymentCapabilities> {
   const table = probes();
   const answers = await Promise.all((Object.keys(table) as CapabilityKey[]).map(async key => {
-    try { return [key, { ok: true, value: await (table[key] as () => Promise<unknown>)() }] as const; } catch { return [key, { ok: false }] as const; }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('CAPABILITY_LATE')), PROBE_BOUND_MS); });
+      const work = (table[key] as () => Promise<unknown>)();
+      work.catch(() => undefined);
+      return [key, { ok: true, value: await Promise.race([work, late]) }] as const;
+    } catch { return [key, { ok: false }] as const; } finally { clearTimeout(timer); }
   }));
   return Object.fromEntries(answers) as DeploymentCapabilities;
 }

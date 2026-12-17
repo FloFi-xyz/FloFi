@@ -3380,6 +3380,10 @@
     "app.state.capability-snapshot": {
       "path": "apps/reference-dapp/src/state/capability-snapshot.test.ts",
       "stage": "unit"
+    },
+    "app.app.capability-action": {
+      "path": "apps/reference-dapp/src/app/capability-action.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -4503,7 +4507,8 @@
         "app.server.universal-router.service",
         "reference-compiler.bridge",
         "reference-executor.bridge",
-        "reference-reconciler.bridge"
+        "reference-reconciler.bridge",
+        "app.app.capability-action"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."

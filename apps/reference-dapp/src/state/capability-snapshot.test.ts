@@ -5,17 +5,18 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const f = vi.hoisted(() => ({ calls: 0, failing: false, sessions: 0 }));
+const f = vi.hoisted(() => ({ calls: 0, failing: false, sessions: 0, own: 0 }));
 vi.mock('../app/capability-action', () => ({ deploymentCapabilities: async () => {
   f.calls += 1;
   return { acrossInfo: { ok: true, value: { ok: true, value: { liveQuoteAvailable: false } } }, automationsAvailability: f.failing ? { ok: false } : { ok: true, value: { enabled: true, code: null } } };
 } }));
+vi.mock('../app/automation-action', () => ({ automationsAvailability: async () => { f.own += 1; return { enabled: true, code: 'OWN' }; } }));
 vi.mock('../app/wallet-session-action', () => ({ walletSessionStatus: async () => { f.sessions += 1; await new Promise(resolve => setTimeout(resolve, 1)); return { account: '0xabc' }; },
   solanaSessionStatus: async () => null }));
 const { deploymentCapability, resetCapabilitySnapshot } = await import('./capability-snapshot');
 const { sharedWalletSession } = await import('./session-status');
 
-beforeEach(() => { resetCapabilitySnapshot(); f.calls = 0; f.failing = false; f.sessions = 0; });
+beforeEach(() => { resetCapabilitySnapshot(); f.calls = 0; f.failing = false; f.sessions = 0; f.own = 0; });
 
 describe('P02 deployment capability snapshot', () => {
   it('every store reads its probe from one server action for the page', async () => {
@@ -25,9 +26,10 @@ describe('P02 deployment capability snapshot', () => {
     await deploymentCapability('automationsAvailability');
     expect(f.calls).toBe(1);
   });
-  it('a failed probe rejects for its store, and the next caller asks again', async () => {
+  it('a probe the shared answer does not hold (failed, refused or late) is asked through its own action, as the store did before', async () => {
     f.failing = true;
-    await expect(deploymentCapability('automationsAvailability')).rejects.toThrow('CAPABILITY_UNAVAILABLE');
+    expect(await deploymentCapability('automationsAvailability')).toEqual({ enabled: true, code: 'OWN' });
+    expect(f.own).toBe(1);
     expect(await deploymentCapability('acrossInfo')).toMatchObject({ ok: true });
     f.failing = false;
     expect(await deploymentCapability('automationsAvailability')).toEqual({ enabled: true, code: null });
