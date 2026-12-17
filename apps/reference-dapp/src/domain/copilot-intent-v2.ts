@@ -16,7 +16,8 @@ import { GOAL_PREFERENCES, GOAL_USES, type GoalPreference, type GoalUse } from '
 export const COPILOT_INTENT_V2_VERSION = '2';
 /** BUILD-BASE-001: TRANSFER steps (catalog-network transfers) can be referred to like every other step. */
 export const COPILOT_STEP_KINDS = ['SWAP', 'BRIDGE', 'SUPPLY', 'BORROW', 'REPAY', 'WITHDRAW', 'LIQUIDITY', 'TRANSFER'] as const;
-export const COPILOT_ORDINALS = ['FIRST', 'SECOND', 'THIRD', 'FOURTH', 'FIFTH', 'LAST'] as const;
+/** BUILD-FLOFI-PRODUCT-FIX-002 (P02): every position of the eight-step workflow limit, plus LAST. */
+export const COPILOT_ORDINALS = ['FIRST', 'SECOND', 'THIRD', 'FOURTH', 'FIFTH', 'SIXTH', 'SEVENTH', 'EIGHTH', 'LAST'] as const;
 export const COPILOT_REUSE_FIELDS = ['network', 'asset', 'amount', 'destination', 'recipient', 'slippage'] as const;
 export const COPILOT_QUESTION_TOPICS = ['WORKFLOW_OVERVIEW', 'STEP_COUNT', 'STEP_DETAIL', 'PROTOCOLS', 'NETWORKS', 'APPROVALS', 'EXECUTION_FLOW',
   'EXECUTION_BLOCKERS', 'MANIFEST', 'SIMULATION', 'FAILURE', 'PROPOSAL', 'REVIEW_FINDINGS', 'CAPABILITIES', 'MARKET_DATA', 'OTHER',
@@ -50,6 +51,9 @@ export const COPILOT_TRANSCRIPT = Object.freeze({ proposed: 'Flofi proposed: ', 
 
 export type CopilotStepKind = (typeof COPILOT_STEP_KINDS)[number];
 export type CopilotOrdinal = (typeof COPILOT_ORDINALS)[number];
+/** The zero-based index each counted ordinal names (LAST is resolved against the list it picks from). */
+export const COPILOT_ORDINAL_INDEX: Readonly<Record<Exclude<CopilotOrdinal, 'LAST'>, number>> = Object.freeze({ FIRST: 0, SECOND: 1, THIRD: 2, FOURTH: 3, FIFTH: 4,
+  SIXTH: 5, SEVENTH: 6, EIGHTH: 7 });
 export type CopilotReuseField = (typeof COPILOT_REUSE_FIELDS)[number];
 export type CopilotQuestionTopic = (typeof COPILOT_QUESTION_TOPICS)[number];
 export type CopilotV2MissingField = (typeof COPILOT_V2_MISSING_FIELDS)[number];

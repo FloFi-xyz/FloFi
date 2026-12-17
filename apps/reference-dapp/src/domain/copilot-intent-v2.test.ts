@@ -38,7 +38,7 @@ describe('CopilotIntentV2 strict parsing', () => {
     rejects({ ...intent.edit({ amount: '2' }), target: { ...NO_TARGET, nodeId: 'node-002' } });
     // BUILD-BASE-001: TRANSFER is a step kind now; an undeclared kind is still refused.
     rejects({ ...intent.edit({ amount: '2' }), target: { step: 'STAKE', ordinal: null } });
-    rejects({ ...intent.edit({ amount: '2' }), target: { step: null, ordinal: 'SIXTH' } });
+    rejects({ ...intent.edit({ amount: '2' }), target: { step: null, ordinal: 'NINTH' } }); // P02: SIXTH–EIGHTH are valid (eight-step limit); beyond it is invented
     rejects(intent.question('SEND_FUNDS'));
     // BUILD-FLOFI-INTELLIGENCE-001: an explanation is a bounded string or null (its grounding is checked where the facts are, `domain/intelligence/grounding.ts`).
     rejects({ ...intent.question('PROTOCOLS'), answer: 42 });
