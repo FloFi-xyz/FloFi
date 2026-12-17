@@ -39,7 +39,7 @@ export function delegatedSourceFromAutomation(automation: unknown, terms: Delega
   if (input.action.kind !== 'ROUTE') return { ok: false, code: 'DELEGATED_SAVED_WORKFLOW_NOT_IMPLEMENTED' };
   // CG-008: a token by mint is never delegated (owner-confirmed occurrences only).
   const action = input.action, condition = input.kind === 'PRICE_TRIGGER' ? input.condition : null;
-  if (action.asset === 'TOKEN' || condition?.asset === 'TOKEN') return { ok: false, code: 'DELEGATION_NOT_APPLICABLE' };
+  if (action.asset === 'BTC' || action.asset === 'TOKEN' || condition?.asset === 'TOKEN') return { ok: false, code: 'DELEGATION_NOT_APPLICABLE' };
   if (action.slippageBps > DELEGATED_MAX_STEP_SLIPPAGE_BPS) return { ok: false, code: 'DELEGATED_STEP_SLIPPAGE_TOO_HIGH' };
   const { asset, side, network, amount, slippageBps } = action;
   if (!delegatedNetwork(network)) return { ok: false, code: 'DELEGATION_NOT_APPLICABLE' };

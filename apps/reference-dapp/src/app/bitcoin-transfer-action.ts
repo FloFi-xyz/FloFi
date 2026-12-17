@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use server';
 import { cookies } from 'next/headers';
+import { remoteApproval, remoteAutomationRecovery } from '../server/automation-operation';
+import type { ClaimedProposal } from '../platform/index';
 import { approvalSurface } from '../server/approval-surface';
 import { currentWalletPrincipals } from '../server/session-principal';
 import { flightProposalWallets } from '../server/flight-access';
@@ -202,12 +204,15 @@ export async function bitcoinBridgeInfo(): Promise<Result<BitcoinBridgeInfo>> {
  * one Bitcoin-origin bridge node. The run must match it exactly (destination, asset, amount, slippage; an explicit recipient, or the connected
  * destination wallet the owner chose), and is then bound to the handoff (shared status and receipts).
  */
-async function handoffBridge(handoffId: string) {
+async function handoffBridge(handoffId: string, bitcoinSource: string, bitcoinAccount: string) {
   const jar = await cookies(), surface = await approvalSurface(process.env, name => jar.get(name)?.value);
   const wallets = await flightProposalWallets(await currentWalletPrincipals());
-  const proposal = await resumeApproval(surface, handoffId, wallets);
+  const claim = (await Promise.all(wallets.map(w => surface.handoffs.forClaimant(handoffId, w)))).find(Boolean);
+  const proposal = claim?.requesterKind === 'AUTOMATION_RULE' && remoteAutomationRecovery()
+    ? await remoteApproval<ClaimedProposal>('resume', [handoffId]) : await resumeApproval(surface, handoffId, wallets);
   const workflow = proposal.workflow as SemanticWorkflow | undefined;
   if (!workflow || workflow.nodes.length !== 1 || !isBitcoinOriginBridgeNode(workflow.nodes[0]!)) throw new Error('HANDOFF_WORKFLOW_MISMATCH');
+  if (!claim || (claim.requesterKind === 'AUTOMATION_RULE' && (claim.requesterContext.bitcoinSource !== bitcoinSource || claim.requesterContext.bitcoinAccount !== bitcoinAccount))) throw new Error('HANDOFF_WORKFLOW_MISMATCH');
   const exact = readBitcoinOriginBridge(workflow.nodes[0]!);
   // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P06): a sequential workflow run's CURRENT step (`resumeApproval` returns the step the run loaded for its
   // owner, and only while it waits for them). A Bitcoin-origin step is only ever the first step, and its delivery funds the next one: it must reach
@@ -223,7 +228,7 @@ async function handoffBridge(handoffId: string) {
     connected = run.wallets[namespace] ?? null;
     if (!connected) throw new Error(namespace === 'solana' ? 'SOLANA_WALLET_PROOF_REQUIRED' : 'EVM_WALLET_PROOF_REQUIRED');
   }
-  return { surface, wallets, exact, connected };
+  return { surface, wallets, exact, connected, automation: claim.requesterKind === 'AUTOMATION_RULE' };
 }
 function matchesHandoff(exact: BitcoinOriginBridgeFields, body: { destinationChain: string; outputAsset: BitcoinBridgeRequest['outputAsset']; amount: unknown;
   recipient: string; slippageBps?: number | undefined }, connected: string | null = null): boolean {
@@ -240,13 +245,13 @@ export async function bitcoinBridgeSimulate(accessToken: string | null, request:
   return withFlightAccess(() => guarded(async () => {
     const proven = await provenBitcoinWallet(accessToken, request?.owner);
     if (proven.wallet !== 'UNISAT') throw new Error('BITCOIN_WALLET_SIGNING_UNAVAILABLE');
-    const bound = handoffId === undefined ? null : await handoffBridge(handoffId);
+    const bound = handoffId === undefined ? null : await handoffBridge(handoffId, proven.address, proven.accountId);
     const body: BitcoinBridgeRequest = { owner: proven.address, destinationChain: request.destinationChain, outputAsset: request.outputAsset, amount: request.amount,
       recipient: request.recipient, ...request.slippageBps !== undefined ? { slippageBps: request.slippageBps } : bound ? { slippageBps: bound.exact.slippageBps } : {},
       ...handoffId !== undefined ? { handoffId } : {} };
     if (bound && !matchesHandoff(bound.exact, body, bound.connected)) throw new Error('HANDOFF_WORKFLOW_MISMATCH');
     const result = await runBridge('bridgeSimulate', [proven.accountId, body], service => service.simulate(proven.accountId, body));
-    if (result.ok && bound && handoffId) await bound.surface.handoffs.bindRuns(handoffId, [result.value.id, result.value.review.deposit.transferId]);
+    if (result.ok && bound && !bound.automation && handoffId) await bound.surface.handoffs.bindRuns(handoffId, [result.value.id, result.value.review.deposit.transferId]);
     return result;
   }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
 }
@@ -263,7 +268,13 @@ export async function bitcoinBridgeBegin(accessToken: string | null, id: string,
     const review = current.value.review;
     if (review.handoffId) {
       // The handoff must still be this owner's and still name exactly this run (as a native BTC transfer's Authorize re-checks it).
-      const { surface, wallets, exact, connected } = await handoffBridge(review.handoffId);
+      const { surface, wallets, exact, connected, automation } = await handoffBridge(review.handoffId, proven.address, proven.accountId);
+      // Reserve exactly one reviewed run before UniSat can receive a PSBT. Expired simulations
+      // without a wallet request do not consume the occurrence.
+      if (automation) {
+        if (current.value.authorization !== review.commitment || Date.now() >= Date.parse(review.expiresAt)) throw new Error('BITCOIN_BRIDGE_REVIEW_REQUIRED');
+        await surface.handoffs.bindRuns(review.handoffId, [id, review.deposit.transferId]);
+      }
       const bound = (await Promise.all(wallets.map(w => surface.handoffs.forClaimant(review.handoffId!, w)))).some(h => h?.runIds.includes(id));
       if (!bound || !matchesHandoff(exact, { destinationChain: review.destination.chainId, outputAsset: review.output.kind === 'NATIVE' ? { kind: 'NATIVE' }
         : { kind: 'TOKEN', address: review.output.address! }, amount: { kind: 'SATS', sats: review.amountSats }, recipient: review.recipient, slippageBps: review.slippageBps }, connected))

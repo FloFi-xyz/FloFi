@@ -84,7 +84,7 @@ function readPointer(): Pointer | null {
   } catch { return null; }
 }
 
-export function UniversalRouterProvider({ children, approvalDestination = null }: { children: ReactNode;
+export function UniversalRouterProvider({ children, automationId, approvalDestination = null }: { children: ReactNode; automationId?: string | null;
   approvalDestination?: { readonly workflowId: string; readonly address: string } | null }) {
   const { t: tr } = useLocale();
   const { runtimeWorkflow } = useWorkflow(), wallet = useBuild009Wallet(), solana = useJupiter();
@@ -339,7 +339,7 @@ export function UniversalRouterProvider({ children, approvalDestination = null }
     let prepared = false, handedOff = false, attemptId = '';
     try {
       await validateSession();
-      const begun = unwrap(await universalBegin('EVM', id, connected.account, snapshot, current.review.commitment));
+      const begun = unwrap(await universalBegin('EVM', id, connected.account, snapshot, current.review.commitment, automationId));
       acceptCurrent(begun.record); prepared = true; attemptId = begun.attempt.attemptId; diagnostic.attemptId = attemptId;
       if (begun.ecosystem !== 'EVM') throw new Error('UNIVERSAL_TRANSACTION_ARTIFACT_CHANGED');
       const tx = { ...begun.transaction, nonce: '0x' + BigInt(begun.attempt.ecosystem === 'EVM' ? begun.attempt.nonce : '0').toString(16) };
@@ -417,7 +417,7 @@ export function UniversalRouterProvider({ children, approvalDestination = null }
     if (!session || session.chain !== 'solana:mainnet') throw new Error('UNIVERSAL_SOLANA_WALLET_REQUIRED');
     if (session.account.address !== current.owner || sessions.SOLANA !== current.owner) throw new Error('UNIVERSAL_WRONG_OWNER');
     const snapshot = current.workflow;
-    const begun = unwrap(await universalBegin('SOLANA', current.id, session.account.address, snapshot, current.review.commitment)); accept(begun.record);
+    const begun = unwrap(await universalBegin('SOLANA', current.id, session.account.address, snapshot, current.review.commitment, automationId)); accept(begun.record);
     if (begun.ecosystem !== 'SOLANA' || begun.walletChain !== session.chain) throw new Error('UNIVERSAL_WRONG_CLUSTER');
     let signed: string;
     const validateSession = () => {

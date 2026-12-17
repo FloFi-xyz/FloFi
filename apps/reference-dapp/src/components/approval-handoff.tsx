@@ -152,7 +152,7 @@ function takeSecret(presented = typeof window === 'undefined' ? '' : window.loca
  * wallet). `onClaimedWallet`: the proven wallet the loaded proposal belongs to (null until loaded). `onSigningCardChange` (V2-MCP-APPROVAL-UX-003):
  * what the signing card may say about this request (whether "Reject request" is offered, see `declinable`; whether an AI client sent it).
  */
-export function ApprovalHandoff({ onAutomationChange, slot = null, surface = 'canvas', onSurfaceChange, onAvailabilityChange, onGateChange, onSigningCardChange, onClaimedWallet, onClaimedDestination, execution = null }: { onAutomationChange?: ((automation: boolean) => void) | undefined; slot?: HTMLElement | null;
+export function ApprovalHandoff({ onAutomationId, onAutomationChange, slot = null, surface = 'canvas', onSurfaceChange, onAvailabilityChange, onGateChange, onSigningCardChange, onClaimedWallet, onClaimedDestination, execution = null }: { onAutomationId?: (id: string | null) => void; onAutomationChange?: ((automation: boolean) => void) | undefined; slot?: HTMLElement | null;
   /** BUILD-FLOFI-UNIVERSAL-CHANNEL-EXECUTION-PARITY-001: the shown execution's phase (AppShell), so a loaded proposal's notice follows it. */
   execution?: ApprovalNoticeExecution;
   surface?: 'signing' | 'canvas'; embedded?: boolean; onSurfaceChange?: ((surface: 'signing' | 'canvas') => void) | undefined; onAvailabilityChange?: (available: boolean) => void;
@@ -189,7 +189,10 @@ export function ApprovalHandoff({ onAutomationChange, slot = null, surface = 'ca
   // BUILD-CHAT-E2E-001: a workflow with EVM and Solana steps binds both of the owner's wallets when it is claimed, so both are proven first.
   const otherNamespace = view?.walletNamespaces?.find(namespace => namespace !== view.walletNamespace) ?? null;
   const secondProof = useWalletProof(otherNamespace, chain), allProven = proven && (!otherNamespace || secondProof.proven) ? proven : null;
-  const internal = view?.requesterKind === 'AUTOMATION_RULE';
+  // A Bitcoin deposit uses the locked UniSat approval card with its handoff id. The
+  // generic automation Chat shell has no PSBT signing surface.
+  const bitcoinSale = view?.steps.length === 1 && view.steps[0]?.network === 'bitcoin' && view.steps[0]?.action === 'bridge';
+  const internal = view?.requesterKind === 'AUTOMATION_RULE' && !bitcoinSale;
   const automationChat = internal && Boolean(onAutomationChange);
   const exact = useMemo(() => {
     if (!automationChat || !claimed) return false;
@@ -394,6 +397,8 @@ export function ApprovalHandoff({ onAutomationChange, slot = null, surface = 'ca
   const recoverable = !internal && !claimed && (recovery !== null || secret !== null && SECRET.test(secret) && view?.status === 'APPLIED' && view.claimedByYou);
   const loaded = claimed && view?.status === 'APPLIED';
   const loadedFor = loaded ? claimedBy : null;
+  const automationId = loaded && view.requesterKind === 'AUTOMATION_RULE' ? view.approvalId : null;
+  useEffect(() => { onAutomationId?.(automationId); return () => onAutomationId?.(null); }, [automationId, onAutomationId]);
   const blocked = available && !loaded;
   useEffect(() => {
     onGateChange?.(blocked);
@@ -461,7 +466,7 @@ export function ApprovalHandoff({ onAutomationChange, slot = null, surface = 'ca
   // BUILD-FLOFI-UNIVERSAL-SINGLE-AUTH-MAINNET-001: a workflow the owner started from their own Editor ("Run workflow").
   const fromEditor = view ? view.requesterKind === 'EDITOR_SESSION' : secret?.startsWith(EDITOR_LINK_PREFIX) === true;
   // The standalone automation route waits for its applied workflow. Embedded callers retain their own presentation.
-  useEffect(() => { if (!onAutomationChange && fromAutomation && surface === 'signing') onSurfaceChange?.('canvas'); }, [fromAutomation, surface, onSurfaceChange, onAutomationChange]);
+  useEffect(() => { if (!bitcoinSale && !onAutomationChange && fromAutomation && surface === 'signing') onSurfaceChange?.('canvas'); }, [bitcoinSale, fromAutomation, surface, onSurfaceChange, onAutomationChange]);
   if (closed && declinedFrom !== null) return <McpRouteState label="Approval" title="Request rejected" description={declinedFrom
     ? tr('No transaction was signed. This tab forgot the request; {0} is not told automatically, and an unused request expires by itself.', declinedFrom)
     : 'No transaction was signed. This tab forgot the request, and an unused request expires by itself.'}/>;

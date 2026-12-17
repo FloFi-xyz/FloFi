@@ -192,12 +192,9 @@ export function policyGate(plan: ExecutionPlan, policy: HandoffPolicy): Gates['e
   return { enabled: true, ...facts, reason: null };
 }
 
-/** All four facts for one composition on this deployment. */
-export async function evaluateGates(composition: Composition, runtime: McpRuntime, policy: HandoffPolicy): Promise<Gates & { readonly plan: ExecutionPlan }> {
-  const plan = executionPlan(composition), review = reviewComposition(composition);
-  const implemented = plan.kind !== 'NOT_EXECUTABLE' && review.capability.executionImplementedForOwnerWallet;
-  const supportedByCode = { execute: implemented, plan: plan.kind, flow: plan.flow,
-    reason: implemented ? null : plan.reason ?? 'OWNER_EXECUTION_NOT_IMPLEMENTED' };
+// Preflight a registered route before the user supplies financial terms or a recipient.
+// Full composition, policy and execution capability checks still run on the actual proposal.
+export async function deploymentGate(plan: Pick<ExecutionPlan, 'flow' | 'networks'>, runtime: McpRuntime, bitcoinOrigin: boolean) {
   const cloud = runtime.kind === 'remote' || runtime.kind === 'embedded';
   let enabledByDeployment: Gates['enabledByDeployment'];
   if (!plan.flow) enabledByDeployment = { enabled: false, flow: null, mode: 'NONE', executionSwitch: null, mockedHarness: false, reason: 'NO_EXECUTION_FLOW' };
@@ -212,11 +209,21 @@ export async function evaluateGates(composition: Composition, runtime: McpRuntim
     const networkReason = on && plan.flow === 'robinhood-transfer' ? !info?.networks ? 'EXECUTION_NETWORK_UNKNOWN'
       : !plan.networks.every(n => info.networks!.includes(n)) ? 'NETWORK_NOT_ENABLED_IN_DEPLOYMENT' : null
       // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin conversion also needs the deployment's Bitcoin-origin activation switch (operator-held).
-      : on && isBitcoinOriginBridge(composition.strategy) && info?.bitcoinOriginBridge !== true ? 'BITCOIN_ORIGIN_BRIDGE_NOT_ENABLED' : null;
+      : on && bitcoinOrigin && info?.bitcoinOriginBridge !== true ? 'BITCOIN_ORIGIN_BRIDGE_NOT_ENABLED' : null;
     const reason = !on ? 'FLOW_NOT_ENABLED_IN_DEPLOYMENT' : switchable && executionSwitch === null ? 'EXECUTION_SWITCH_UNKNOWN'
       : switchable && !executionSwitch ? 'OWNER_EXECUTION_NOT_ENABLED_IN_DEPLOYMENT' : networkReason;
     enabledByDeployment = { enabled: reason === null, flow: plan.flow, mode, executionSwitch, mockedHarness: mode === 'harness', reason };
   }
+  return enabledByDeployment;
+}
+
+/** All four facts for one composition on this deployment. */
+export async function evaluateGates(composition: Composition, runtime: McpRuntime, policy: HandoffPolicy): Promise<Gates & { readonly plan: ExecutionPlan }> {
+  const plan = executionPlan(composition), review = reviewComposition(composition);
+  const implemented = plan.kind !== 'NOT_EXECUTABLE' && review.capability.executionImplementedForOwnerWallet;
+  const supportedByCode = { execute: implemented, plan: plan.kind, flow: plan.flow,
+    reason: implemented ? null : plan.reason ?? 'OWNER_EXECUTION_NOT_IMPLEMENTED' };
+  const enabledByDeployment = await deploymentGate(plan, runtime, isBitcoinOriginBridge(composition.strategy));
   const enabledByPolicy = policyGate(plan, policy);
   const demonstratedEvidence = implemented && review.capability.evidenceCeiling ? review.capability.evidenceCeiling : 'NONE_DEMONSTRATED';
   const reason = supportedByCode.reason ?? enabledByDeployment.reason ?? enabledByPolicy.reason;

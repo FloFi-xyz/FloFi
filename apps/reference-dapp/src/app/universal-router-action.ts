@@ -206,9 +206,12 @@ export async function universalInvalidate(ecosystem: UniversalEcosystem, id: str
 
   });
 }
-export async function universalBegin(ecosystem: UniversalEcosystem, id: string, owner: string, workflow: SemanticWorkflow, commitment: string) {
+export async function universalBegin(ecosystem: UniversalEcosystem, id: string, owner: string, workflow: SemanticWorkflow, commitment: string, automationId?: string | null) {
   return withFlightFlowAccess(async () => {
-  return run(ecosystem, 'begin', [id, owner, workflow, commitment], s => s.begin(id, owner, workflow, commitment));
+    const result = await run(ecosystem, 'begin', [id, owner, workflow, commitment], s => s.begin(id, owner, workflow, commitment));
+    // Loaded lazily: Next's request APIs are absent where this module is imported outside a request.
+    if (result.ok && automationId) await (await import('../server/automation-operation')).bindAutomationRun(automationId, id, owner, 'crosschain-universal');
+    return result;
 
   });
 }

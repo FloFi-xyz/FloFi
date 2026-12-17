@@ -73,8 +73,12 @@ export async function jupiterInvalidate(id: string) {
   return withFlightOwner(async () => { return run('invalidate', [id], service => service.invalidate(id));
   });
 }
-export async function jupiterBegin(id: string, owner: string, workflow: SemanticWorkflow) {
-  return withFlightFlowAccess(async () => { return run('begin', [id, owner, workflow], service => service.begin(id, owner, workflow));
+export async function jupiterBegin(id: string, owner: string, workflow: SemanticWorkflow, automationId?: string | null) {
+  return withFlightFlowAccess(async () => {
+    const result = await run('begin', [id, owner, workflow], service => service.begin(id, owner, workflow));
+    // Loaded lazily: Next's request APIs are absent where this module is imported outside a request.
+    if (result.ok && automationId) await (await import('../server/automation-operation')).bindAutomationRun(automationId, id, owner, 'jupiter-swap');
+    return result;
   });
 }
 export async function jupiterWalletFailure(id: string, diagnostic: JupiterWalletDiagnostic) {

@@ -74,8 +74,8 @@ export async function runAutomationOperation(service: AutomationService, owner: 
   switch (method) {
     case 'overview': arity(0); return service.overview(owner, account);
     case 'create':
-      if (args.length === 2 && typeof args[1] === 'string') return service.create(owner, args[0], args[1]);
-      arity(1); return service.create(owner, args[0]);
+      if (args.length === 2 && typeof args[1] === 'string') return service.create(owner, args[0], args[1], account);
+      arity(1); return service.create(owner, args[0], undefined, account);
     case 'setState': {
       arity(3);
       const action = args[2] === 'PAUSE' || args[2] === 'RESUME' || args[2] === 'ARCHIVE' ? args[2] : invalid();
@@ -84,16 +84,18 @@ export async function runAutomationOperation(service: AutomationService, owner: 
     case 'rebind': arity(2); return service.rebind(owner, id(args[0]), version(args[1]));
     case 'replace': arity(3); return service.replace(owner, id(args[0]), version(args[1]), schedulePatch(args[2]));
     case 'history': arity(1); return service.history(owner, id(args[0]));
-    case 'open': arity(1); return service.open(owner, id(args[0]));
+    case 'open': arity(1); return service.open(owner, id(args[0]), account);
     case 'dismiss': arity(1); return service.dismiss(owner, id(args[0]));
     case 'prepareWatch': {
       arity(2);
-      const r = args[1] as { asset?: unknown; side?: unknown; network?: unknown; amount?: unknown; slippageBps?: unknown } | null;
-      if (!r || typeof r !== 'object' || Object.keys(r).some(k => !['asset', 'side', 'network', 'amount', 'slippageBps'].includes(k))) invalid();
+      const r = args[1] as { wallet?: string; quote?: string; recipient?: string; asset?: unknown; side?: unknown; network?: unknown; amount?: unknown; slippageBps?: unknown } | null;
+      if (!r || typeof r !== 'object' || Object.keys(r).some(k => !['asset', 'side', 'network', 'amount', 'slippageBps', 'wallet', 'quote', 'recipient'].includes(k))) invalid();
       if (typeof r!.asset !== 'string' || (r!.side !== 'BUY' && r!.side !== 'SELL') || typeof r!.network !== 'string' || r!.network.length > 40
         || typeof r!.amount !== 'string' || !AMOUNT.test(r!.amount) || !Number.isInteger(r!.slippageBps)) invalid();
+      if ([r!.wallet, r!.quote, r!.recipient].some(v => v !== undefined && (typeof v !== 'string' || v.length > 90))) invalid();
       const prepared = await service.prepareWatchAction(owner, id(args[0]), { asset: r!.asset as TradedAsset, side: r!.side as Side, network: r!.network as string,
-        amount: r!.amount as string, slippageBps: r!.slippageBps as number });
+        amount: r!.amount as string, slippageBps: r!.slippageBps as number, ...r!.wallet ? { wallet: r!.wallet } : {},
+        ...r!.quote ? { quote: r!.quote } : {}, ...r!.recipient ? { recipient: r!.recipient } : {} }, account);
       return { command: prepared.command, summary: prepared.summary };
     }
     case 'telegramLinkCode': arity(0); return service.telegramLinkCode(owner, account);

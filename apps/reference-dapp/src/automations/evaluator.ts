@@ -58,7 +58,7 @@ export async function limitViolation(rule: RuleRecord, reads: EvaluationReads, n
   const usage = await reads.usage({ amount: periods.amount ? new Date(periodStart(periods.amount, now.getTime(), tz)) : null,
     count: periods.count ? new Date(periodStart(periods.count, now.getTime(), tz)) : null }, except);
   const strategy = singleStrategy(rule.binding?.strategy ?? null);
-  return occurrenceViolation(limits, strategy ? spendOf(strategy) : null, strategy && strategy.action === 'swap' ? strategy.slippageBps ?? null : null, usage, now.getTime());
+  return occurrenceViolation(limits, strategy ? spendOf(strategy) : null, strategy && (strategy.action === 'swap' || strategy.action === 'bridge') ? strategy.slippageBps ?? null : null, usage, now.getTime());
 }
 
 function occurrenceOf(deps: EvaluatorDeps, rule: RuleRecord, kind: NewOccurrence['kind'], triggerKey: string, dueAtMs: number, expiresAtMs: number,

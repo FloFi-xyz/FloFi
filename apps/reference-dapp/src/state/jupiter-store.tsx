@@ -85,7 +85,7 @@ function walletCode(cause: unknown, prefix: string): string {
 }
 const bounded = (cause: unknown) => { try { const v = cause as Record<string, unknown>; return { name: String(v?.name ?? ''), code: typeof v?.code === 'number' ? v.code : null, message: String(v?.message ?? cause).slice(0, 500) }; } catch { return { message: 'unreadable' }; } };
 
-export function JupiterProvider({ children }: { children: ReactNode }) {
+export function JupiterProvider({ children, automationId }: { children: ReactNode; automationId?: string | null }) {
   const { runtimeWorkflow } = useWorkflow();
   const selector = useWalletSelector();
   const [record, setRecord] = useState<JupiterRecord | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
@@ -304,7 +304,8 @@ export function JupiterProvider({ children }: { children: ReactNode }) {
     // The wallet session must be on the reviewed cluster before any durable attempt exists.
     if (current.chain !== api.walletChain) throw new Error(`${api.prefix}_WRONG_CLUSTER`);
     const snapshot = latest.current;
-    const begin = await api.begin(record.id, current.account.address, snapshot); if (!begin.ok) throw new Error(begin.code);
+    const begin = automationId && api === runtimes.Solana ? await jupiterBegin(record.id, current.account.address, snapshot, automationId)
+      : await api.begin(record.id, current.account.address, snapshot); if (!begin.ok) throw new Error(begin.code);
     accept(begin.value.record);
     let signed: string;
     setSigning(true); busyRef.current = false; setBusy(false);

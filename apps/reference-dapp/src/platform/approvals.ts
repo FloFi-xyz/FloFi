@@ -99,6 +99,10 @@ export function approvalUrl(origin: string, secret: string): string {
 export const planNamespace = (plan: Pick<ExecutionPlan, 'networks'> & Partial<Pick<ExecutionPlan, 'kind' | 'steps'>>): WalletRef['namespace'] =>
   plan.steps?.length ? plan.steps[0]!.network.startsWith('solana') ? 'solana' : 'eip155'
     : plan.networks.every(n => n.startsWith('solana')) ? 'solana' : 'eip155';
+export function approvalNamespace(plan: ExecutionPlan, kind: HandoffRecord['requesterKind']) {
+  return kind === 'AUTOMATION_RULE' && plan.steps.length === 1 && plan.steps[0]!.network === 'bitcoin' && plan.steps[0]!.destinationNetwork === 'solana'
+    ? 'solana' : planNamespace(plan);
+}
 export const planNamespaces = (plan: Pick<ExecutionPlan, 'networks'>): readonly WalletRef['namespace'][] =>
   [...new Set(plan.networks.map(n => n.startsWith('solana') ? 'solana' as const : 'eip155' as const))].sort();
 /**
@@ -201,7 +205,7 @@ export async function prepareApprovalRequest(deps: ApprovalDeps, requester: Appr
   return { ok: true as const, draft, rules, value: { approvalId: handoffId, approvalUrl: approvalUrl(deps.origin, secret), workflowHash: stored.workflowHash,
     expiresAt: expiresAt.toISOString(), status: 'PENDING', networkEnvironment: gates.plan.networkEnvironment, fundsClass: gates.plan.fundsClass,
     executionPlan: gates.plan.kind, steps: gates.plan.steps.map(stepView), authority: AUTHORITY_NONE, requires: [...APPROVAL_REQUIRES],
-    walletNamespace: planNamespace(gates.plan), walletNamespaces: planNamespaces(gates.plan), gates: gateView(gates),
+    walletNamespace: approvalNamespace(gates.plan, requester.kind), walletNamespaces: requester.kind === 'AUTOMATION_RULE' ? [approvalNamespace(gates.plan, requester.kind)] : planNamespaces(gates.plan), gates: gateView(gates),
     summary: workflow.steps.length > 1 ? workflow.steps.map((c, i) => `${i + 1}. ${c.summary}`).join('\n') : composition.summary,
     // BUILD-CHAT-E2E-001: before anything executes, how many authorizations each mode needs (the owner's own grants decide the rest in FloFi).
     // BUILD-FLOFI-UNIVERSAL-WORKFLOW-002: the same user-funded plan /approve offers (wallet capabilities assumed until the owner's browser reports them).
@@ -304,7 +308,7 @@ export function approvalView(h: HandoffRecord, verified: Verified | null, viewer
     ...(developerProjectId ? { developerProjectId } : {}), ...(returnTarget ? { returnTarget } : {}),
     expiresAt: h.expiresAt.toISOString(),
     networkEnvironment: h.networkEnvironment, fundsClass: h.fundsClass, workflowHash: h.workflowHash, executionPlan: h.plan.kind, steps: h.plan.steps.map(stepView),
-    walletNamespace: planNamespace(h.plan), walletNamespaces: planNamespaces(h.plan),
+    walletNamespace: approvalNamespace(h.plan, h.requesterKind), walletNamespaces: h.requesterKind === 'AUTOMATION_RULE' ? [approvalNamespace(h.plan, h.requesterKind)] : planNamespaces(h.plan),
     // BUILD-CHAT-E2E-001: a sequence is summarized step by step (its first step alone would understate it).
     summary: verified?.ok ? verified.workflow.steps.length > 1 ? verified.workflow.steps.map((c, i) => `${i + 1}. ${c.summary}`).join('\n') : verified.composition.summary : null,
     explanation: verified?.ok ? verified.workflow.steps.length > 1 ? verified.workflow.steps.flatMap((c, i) => c.explanation.map(line => `${i + 1}. ${line}`))
@@ -395,7 +399,9 @@ export async function sharedRunsRead(h: HandoffRecord, runtime: EngineRuntime, h
   // Runs already bound to this approval are its own: they are always read again (whatever newer runs the wallet made since), so a run that
   // executed is never dropped from the window by later activity. Unbound runs after the claim are examined in a bounded window.
   const afterClaim = listed.value.filter(r => Date.parse(r.updatedAt) >= h.claimedAt!.getTime() - 1_000), bound = h.runIds.slice(-BOUND_READS);
-  const unbound = afterClaim.filter(r => !h.runIds.includes(r.runId)).map(r => r.runId);
+  // A repeated automation can have the same owner and workflow every week. Never infer which
+  // occurrence a run belongs to by scanning the owner's activity.
+  const unbound = h.requesterKind === 'AUTOMATION_RULE' && h.requesterContext.tracksSettlement === true ? [] : afterClaim.filter(r => !h.runIds.includes(r.runId)).map(r => r.runId);
   const window = unbound.length <= CANDIDATES_OLDEST + CANDIDATES_NEWEST ? unbound
     : [...unbound.slice(0, CANDIDATES_NEWEST), ...unbound.slice(-CANDIDATES_OLDEST)];
   const truncated = h.runIds.length > BOUND_READS || unbound.length > window.length

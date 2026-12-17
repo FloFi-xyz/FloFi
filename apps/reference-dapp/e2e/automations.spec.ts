@@ -164,9 +164,9 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     const workspace = await proveOwner(page, owner.address);
     await workspace.getByRole('button', { name: /Recurring buy/ }).click();
     const f = form(page);
-    // BTC can be watched, but FloFi has no BTC swap route: nothing is substituted and nothing can be created.
+    // This deployment does not admit Bitcoin. No other asset or network may be substituted.
     await f.getByLabel('Asset', { exact: true }).selectOption('BTC');
-    await expect(f).toContainText('FloFi has no BTC swap route yet');
+    await expect(f).toContainText('Bitcoin automation requires an enabled Relay route, a stablecoin and a recipient.');
     await expect(f.getByRole('button', { name: 'Continue', exact: true })).toBeDisabled();
     await expect(f.getByRole('button', { name: 'Create automation', exact: true })).toHaveCount(0);
     await workspace.getByRole('button', { name: 'Close', exact: true }).click();
