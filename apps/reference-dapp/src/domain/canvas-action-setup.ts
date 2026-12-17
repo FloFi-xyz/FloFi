@@ -33,10 +33,14 @@ export type CanvasActionSetup = { readonly id: string; readonly amount: string; 
 /**
  * Bridge drafts keep each network's asset reference independently. Assets outside certified fixed routes require a reviewed Universal Router proposal.
  */
-/** BTC-NATIVE-001: 'Bitcoin' is a destination only (a Buy Bitcoin card on the universal router). */
-export type CanvasBridgeNetworks = { source: RouterBridgeInput['source'] | 'Solana'; destination: RouterBridgeInput['destination'] | 'Solana' | 'Bitcoin'; inputAsset?: string; outputAsset?: string };
+/**
+ * BTC-NATIVE-001: 'Bitcoin' as a destination is a Buy Bitcoin card on the universal router. BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P02): 'Bitcoin' as
+ * a source is a Bitcoin-origin bridge (native BTC through Relay, the verified matrix only), run on the native BTC transfer flow, never the
+ * account-wallet universal router.
+ */
+export type CanvasBridgeNetworks = { source: RouterBridgeInput['source'] | 'Solana' | 'Bitcoin'; destination: RouterBridgeInput['destination'] | 'Solana' | 'Bitcoin'; inputAsset?: string; outputAsset?: string };
 const routerNetworks = (networks: CanvasBridgeNetworks): Pick<RouterBridgeInput, 'source' | 'destination'> => {
-  if (networks.source === 'Solana' || networks.destination === 'Solana' || networks.destination === 'Bitcoin') throw new Error('ROUTER_PAIR_UNSUPPORTED');
+  if (networks.source === 'Solana' || networks.source === 'Bitcoin' || networks.destination === 'Solana' || networks.destination === 'Bitcoin') throw new Error('ROUTER_PAIR_UNSUPPORTED');
   return { source: networks.source, destination: networks.destination };
 };
 export type CanvasBridgeNetworkInputs = Readonly<Record<string, CanvasBridgeNetworks>>;
@@ -57,7 +61,8 @@ export function invertCanvasBridgeNetworks(networks: CanvasBridgeNetworks): Canv
 export type CanvasRecipientInputs = Readonly<Record<string, string>>;
 /** Certified Router endpoints plus Solana (universal Bridge cards only; an authored Router card's picker never lists it). */
 export const CANVAS_BRIDGE_NETWORK_OPTIONS = {
-  source: [...Object.values(ROUTER_NETWORK_OPTIONS).map(option => option.source), 'Solana' as const],
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P02): Bitcoin (native BTC through Relay) is a universal source too.
+  source: [...Object.values(ROUTER_NETWORK_OPTIONS).map(option => option.source), 'Solana' as const, 'Bitcoin' as const],
   // BTC-NATIVE-001: Bitcoin (native BTC, Buy Bitcoin) is a universal destination only.
   destination: [...Object.values(ROUTER_NETWORK_OPTIONS).map(option => option.destination), 'Solana' as const, 'Bitcoin' as const],
 } as const;

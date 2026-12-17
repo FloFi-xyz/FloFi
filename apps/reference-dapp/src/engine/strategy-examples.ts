@@ -59,6 +59,11 @@ export const STRATEGY_EXAMPLES: readonly { readonly id: string; readonly strateg
     id: `buy-bitcoin-${sourceNetwork}-${asset.toLowerCase()}`, strategy: { action: 'bridge' as const, sourceNetwork, destinationNetwork: 'bitcoin' as const, asset, outputAsset: 'BTC',
       // The example recipient is FloFi's public Bitcoin quote subject (written as data: this module imports nothing): valid in shape, refused at Simulate and Review, so a copied example never pays it.
       amount: asset === 'ETH' ? '0.01' : '50', routing: 'relay' as const, recipient: 'bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq' } })), // = UNIVERSAL_QUOTE_SUBJECTS.BITCOIN (buy-bitcoin.test.ts)
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: Bitcoin-origin conversions — native BTC from the owner's own UniSat wallet through Relay to each account network's
+  // native coin (the verified route matrix); the owner's connected wallet of the destination network receives it.
+  ...([['base', 'ETH'], ['arbitrum-one', 'ETH'], ['ethereum', 'ETH'], ['robinhood', 'ETH'], ['solana', 'SOL']] as const).map(([destinationNetwork, outputAsset]) => ({
+    id: `bitcoin-origin-${destinationNetwork}-${outputAsset.toLowerCase()}`, strategy: { action: 'bridge' as const, sourceNetwork: 'bitcoin' as const, destinationNetwork, asset: 'BTC',
+      outputAsset, amount: '0.001', routing: 'relay' as const } })),
   { id: 'bridge-base-robinhood', strategy: { action: 'bridge', sourceNetwork: 'base', destinationNetwork: 'robinhood', asset: 'USDC', amount: '5', routing: 'auto' } },
   { id: 'bridge-robinhood-base', strategy: { action: 'bridge', sourceNetwork: 'robinhood', destinationNetwork: 'base', asset: 'USDG', amount: '5', routing: 'auto' } },
   { id: 'bridge-arbitrum-robinhood', strategy: { action: 'bridge', sourceNetwork: 'arbitrum-one', destinationNetwork: 'robinhood', asset: 'USDC', amount: '5', routing: 'auto' } },

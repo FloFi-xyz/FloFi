@@ -14,25 +14,37 @@ import type { BoundResolution, RunStepRecord } from './pg-store.ts';
 /** BUILD-FLOFI-MULTICHAIN-AUTOMATION-001: `MAYAN_SWIFT_V2_V1` proves a Mayan Swift delivery (the pinned Swift contract fulfilled the run's own order hash). */
 export type DeliveryOrderProof = 'RELAY_EVM_TOKEN_V1' | 'MAYAN_CCTP_V2_V1' | 'MAYAN_SWIFT_V2_V1';
 export const isDeliveryOrderProof = (value: unknown): value is DeliveryOrderProof => value === 'RELAY_EVM_TOKEN_V1' || value === 'MAYAN_CCTP_V2_V1' || value === 'MAYAN_SWIFT_V2_V1';
+/**
+ * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: `RELAY_BITCOIN_ORIGIN_V1` proves a Bitcoin-origin (`btcx-`) delivery: the coordinator reconciled the run
+ * (verdict RECONCILED, evidence recorded) only after the BTC deposit reached final depth AND the destination credit was verified on the destination
+ * chain as final, bound to the Relay order, to the reviewed recipient and asset, at least the reviewed minimum. It is the ONLY proof a
+ * `bitcoin-transfer` step's delivery is accepted with (`proofRequired`): a btcx record read by any other shape can never fund a later step.
+ */
+export const BITCOIN_ORIGIN_DELIVERY_PROOF = 'RELAY_BITCOIN_ORIGIN_V1';
+export type BitcoinOriginDeliveryProof = typeof BITCOIN_ORIGIN_DELIVERY_PROOF;
+const BITCOIN_FLOW = 'bitcoin-transfer';
 /** The proof a universal route's delivery must carry: Relay's, Mayan FAST_MCTP's CCTP message, or Mayan Swift's order hash. */
 export const deliveryProofOf = (route: { provider?: unknown; order?: unknown }): DeliveryOrderProof => route.provider !== 'mayan' ? 'RELAY_EVM_TOKEN_V1'
   : isObject(route.order) && route.order.kind === 'MAYAN_SWIFT_V2' ? 'MAYAN_SWIFT_V2_V1' : 'MAYAN_CCTP_V2_V1';
-export type FlowAmount = { readonly asset: string; readonly amount: string; readonly orderProof?: DeliveryOrderProof };
+export type FlowAmount = { readonly asset: string; readonly amount: string; readonly orderProof?: DeliveryOrderProof | BitcoinOriginDeliveryProof };
 
+/** Whether a step of `flow` funds a binding of `asset` only with a delivery proof. Every delivery of a Bitcoin-origin step needs its own proof. */
 export function proofRequired(flow: string | null, asset: string): boolean {
-  return flow === 'crosschain-universal' && /^eip155:[0-9]+\/erc20:/.test(asset);
+  return flow === BITCOIN_FLOW || flow === 'crosschain-universal' && /^eip155:[0-9]+\/erc20:/.test(asset);
 }
+/** The proof a delivery fact of `flow` must carry: a Bitcoin-origin step's own, else a universal route's (Relay or Mayan). */
+const proofAccepted = (flow: string | null, proof: unknown): boolean => flow === BITCOIN_FLOW ? proof === BITCOIN_ORIGIN_DELIVERY_PROOF : isDeliveryOrderProof(proof);
 export function amountsAvailable(outcome: { readonly flow: string | null; readonly received: readonly FlowAmount[] } | null | undefined, asset: string): readonly FlowAmount[] {
   if (!outcome) return [];
   const required = proofRequired(outcome.flow, asset);
-  return outcome.received.filter(fact => fact.asset === asset && (!required || isDeliveryOrderProof(fact.orderProof)));
+  return outcome.received.filter(fact => fact.asset === asset && (!required || proofAccepted(outcome.flow, fact.orderProof)));
 }
 
 export function missingDeliveryProof(binding: Pick<BoundResolution, 'amountFrom' | 'asset'>, steps: readonly RunStepRecord[]): boolean {
   const producer = steps[binding.amountFrom];
   const asset = assetKey({ chain: binding.asset.chainId, address: binding.asset.address });
-  return proofRequired(producer?.outcome?.flow ?? producer?.flow ?? null, asset) &&
-    !producer?.outcome?.received.some(fact => fact.asset === asset && isDeliveryOrderProof(fact.orderProof));
+  const flow = producer?.outcome?.flow ?? producer?.flow ?? null;
+  return proofRequired(flow, asset) && !producer?.outcome?.received.some(fact => fact.asset === asset && proofAccepted(flow, fact.orderProof));
 }
 
 export function boundDeliveryRefusal(bound: BoundResolution | null, steps: readonly RunStepRecord[]): string | null {
@@ -57,6 +69,9 @@ const listAmounts = (v: unknown): FlowAmount[] | null => Array.isArray(v) && v.e
 export type OwnerAmounts = { readonly spent: readonly FlowAmount[]; readonly received: readonly FlowAmount[]; readonly recipient?: string; readonly recipientChain?: string | null };
 export function amountsFromOwnerRecord(record: unknown): OwnerAmounts {
   if (!isObject(record)) return { spent: [], received: [] };
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin run is read ONLY by its own verdict-gated branch. Its `destination.amount` must never
+  // reach the generic shapes below (the Router branch would count it without a verdict, finality or order binding).
+  if (record.format === 'flofi.bitcoin-bridge-run.v1' || (typeof record.id === 'string' && /^btcx-/.test(record.id))) return bitcoinOriginAmounts(record);
   // A certified adapter selected for a Universal step must prove its own safe fill.
   if (record.format === 'flofi.router-run.v1') {
     const d = record.destination, review = record.review;
@@ -178,4 +193,36 @@ export function amountsFromOwnerRecord(record: unknown): OwnerAmounts {
     if (chain && token) return { spent: [], received: [{ asset: assetKey({ chain, address: token }), amount }] };
   }
   return { spent: [], received: [] };
+}
+
+const BITCOIN_MAINNET_CHAIN = 'bip122:000000000019d6689c085ae165831e93';
+/** The binding key of a Bitcoin-origin delivery's token (`native` is the destination's native coin, by the engine's identity convention). */
+const deliveredAddress = (chain: string, token: string): string | null => token !== 'native' ? token
+  : chain.startsWith('eip155:') ? '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee' : chain.startsWith('solana:') ? SOLANA_MAINNET_TOKENS.SOL.mint : null;
+/**
+ * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: what a Bitcoin-origin (`btcx-`) run delivered, for a later step. Only a RECONCILED run with recorded evidence,
+ * a FINAL source deposit and a FINAL destination credit that is ORDER-BOUND, on the reviewed destination chain, to the reviewed recipient, in the
+ * reviewed asset and at least the reviewed minimum counts, and then exactly `destination.amount` (the credit verified on chain): never
+ * `expectedOutput` or `minimumOutput`. A pending, refunded, not executed or divergent run delivered nothing a step may spend.
+ */
+export function bitcoinOriginAmounts(record: Record<string, unknown>): OwnerAmounts {
+  const none: OwnerAmounts = { spent: [], received: [] };
+  if (record.format !== 'flofi.bitcoin-bridge-run.v1' || record.verdict !== 'RECONCILED' || !isObject(record.review) || !isObject(record.source)
+      || !isObject(record.destination) || !isObject(record.evidence)) return none;
+  const review = record.review, source = record.source, d = record.destination, evidence = record.evidence;
+  const destination = isObject(review.destination) ? review.destination : null, output = isObject(review.output) ? review.output : null;
+  if (!destination || !output || typeof destination.chainId !== 'string' || typeof review.recipient !== 'string' || typeof d.token !== 'string'
+      || typeof d.recipient !== 'string' || typeof d.chainId !== 'string') return none;
+  const chain = destination.chainId, evm = chain.startsWith('eip155:');
+  const same = (a: string, b: string) => evm ? a.toLowerCase() === b.toLowerCase() : a === b;
+  const amount = units(d.amount), minimum = units(review.minimumOutput), sats = units(review.amountSats);
+  const reviewedToken = output.kind === 'NATIVE' ? 'native' : typeof output.address === 'string' ? output.address : null;
+  if (source.final !== true || d.final !== true || d.orderBound !== true || typeof evidence.bundleHash !== 'string' || !evidence.bundleHash
+      || d.chainId !== chain || output.chainId !== chain || !reviewedToken || !same(d.token, reviewedToken) || !same(d.recipient, review.recipient)
+      || !amount || !minimum || BigInt(amount) < BigInt(minimum)) return none;
+  const address = deliveredAddress(chain, d.token);
+  if (!address) return none;
+  return { spent: sats ? [{ asset: `${BITCOIN_MAINNET_CHAIN}/native:BTC`, amount: sats }] : [],
+    received: [{ asset: assetKey({ chain, address: evm ? address.toLowerCase() : address }), amount, orderProof: BITCOIN_ORIGIN_DELIVERY_PROOF }],
+    recipient: d.recipient, recipientChain: chain };
 }

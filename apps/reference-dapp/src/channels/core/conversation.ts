@@ -41,7 +41,8 @@ import { CONCEPT_IDS, CONCEPT_LEVELS, CONCEPT_PROTOCOLS } from '../../domain/int
 import { editorReducer, initialEditor } from '../../domain/editor';
 import type { Workflow } from '../../domain/initial-workflow';
 import { describeProposal } from '../../domain/proposal';
-import { dappReviewContext } from '../../engine/strategy-engine';
+import { composeStrategy, dappReviewContext } from '../../engine/strategy-engine';
+import { bitcoinOriginChannelTurn } from './bitcoin-origin.ts';
 import type { ChannelLanguage } from './config.ts';
 import { channelCopy } from './copy.ts';
 import { channelLearningCopy } from './learning-copy.ts';
@@ -364,6 +365,19 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   // BTC-NATIVE-001: Buy Bitcoin, read deterministically and asked one field at a time (the web chat's same journey, domain/buy-bitcoin.ts), then the
   // exact universal bridge command to Bitcoin. "My wallet" never becomes a Bitcoin address; nothing reaches a model.
   const bitcoinLanguage = PORTUGUESE.test(raw) ? 'PT' : state.language;
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P04): a Bitcoin-origin conversion ("convert 0.01 BTC to USDC on Base", "converta 0,01 BTC em SOL na Solana"),
+  // read deterministically (never by a model), proposed as the canonical Bitcoin-origin bridge. An exact amount only; the deposit is signed only in the
+  // owner's own UniSat wallet in FloFi, after its Review.
+  const origin = bitcoinOriginChannelTurn(raw);
+  if (origin?.kind === 'REFUSED') return decision('REPLY', origin.code, greet([text(origin.text[bitcoinLanguage])]), greeted);
+  if (origin?.kind === 'READY') {
+    const composed = composeStrategy(origin.spec);
+    if (!composed.ok) return decision('REPLY', composed.code, greet([text(copilotRejection(composed.code, bitcoinLanguage).message)]), greeted);
+    const command = composed.command;
+    const proposed = { ...withCopilot(greeted, recordProposal(closeSegment(conversation), environment(command, learning), command), environment(command, learning), { pending: command }),
+      language: bitcoinLanguage };
+    return decision('PROPOSE', 'PROPOSED_EXACT', greet([]), proposed, { command, notes: [...origin.notes[bitcoinLanguage]] });
+  }
   // A channel link must bind one exact amount and recipient. Never infer them from an unanchored chat-card prefill.
   const send = bitcoinSendChatTurn(raw);
   if (send?.kind === 'REFUSED') return decision('REPLY', send.code, greet([text(send.text[bitcoinLanguage])]), greeted);

@@ -26,6 +26,14 @@ export const DESTINATION_ONLY_NETWORK_IDS = ['bitcoin'] as const;
 export type DestinationNetworkId = NetworkId | (typeof DESTINATION_ONLY_NETWORK_IDS)[number];
 export const isDestinationOnlyNetwork = (id: unknown): id is (typeof DESTINATION_ONLY_NETWORK_IDS)[number] => (DESTINATION_ONLY_NETWORK_IDS as readonly unknown[]).includes(id);
 /**
+ * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: Bitcoin is also a bridge source (a Bitcoin-origin conversion, Relay only, signed by the owner's own UniSat wallet
+ * in FloFi). It stays no account network: no other action names it as a source, and only a native BTC transfer names it as its network.
+ */
+export const BITCOIN_ORIGIN_SOURCE_IDS = ['bitcoin'] as const;
+export type BridgeSourceNetworkId = NetworkId | (typeof BITCOIN_ORIGIN_SOURCE_IDS)[number];
+/** Whether a bridge strategy is funded in native BTC from the owner's Bitcoin wallet (its source is Bitcoin Mainnet). */
+export const isBitcoinOriginBridge = (spec: { readonly action: string; readonly sourceNetwork?: unknown }): boolean => spec.action === 'bridge' && spec.sourceNetwork === 'bitcoin';
+/**
  * BUILD-FLOFI-MAINNET-PRODUCT-001: the test networks. The engine composes them (CI and engineering certification), but the public product's
  * schema never offers them and every public surface refuses them (`platform/strategy.ts`, `domain/network-scope.ts`).
  */
@@ -75,10 +83,18 @@ const BridgeAsset = bridgeAsset('Asset spent on sourceNetwork: its native coin (
 const BridgeOutputAsset = bridgeAsset('Asset received on destinationNetwork when it differs from `asset` (e.g. ETH on base → USDC on arbitrum-one). ' +
   'The route converts it in flight: this is ONE bridge step (a Universal Bridge card); never add a separate swap step and never invent an amount for it. ' +
   'Omit to receive the same asset (USDC/USDG → the destination\'s dollar stablecoin, a native coin → the destination\'s native coin).');
+/**
+ * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: `bitcoin` as a bridge SOURCE is a Bitcoin-origin conversion: native BTC from the owner's own proven UniSat
+ * wallet (signed in FloFi, never by an agent) through Relay only, to an asset of the verified route matrix (`BITCOIN_ORIGIN_RELAY_OUTPUTS`).
+ */
+const BITCOIN_ORIGIN_SOURCE_TEXT = 'bitcoin = Bitcoin Mainnet as the source: native BTC (asset "BTC") from the owner\'s own UniSat wallet, signed in FloFi, through Relay only, ' +
+  'to ETH or USDC on ethereum and base, ETH, USDC or USDT on arbitrum-one, SOL, USDC or USDT on solana, ETH or USDG on robinhood. Omit recipient to deliver to the ' +
+  'owner\'s connected wallet of the destination network.';
 const Bridge = Type.Object({
   version: Type.Optional(Version), action: Type.Literal('bridge'),
-  sourceNetwork: enumOf(['base-sepolia', 'base', 'arbitrum-one', 'robinhood', 'ethereum', 'solana'] as const, 'Source network. Every mainnet (solana, base, arbitrum-one, ethereum, ' +
-    'robinhood) bridges to every other mainnet (real funds); base-sepolia pairs only with arbitrum-sepolia (test USDC). Routes are discovered live and shown with their provider at Review.'),
+  sourceNetwork: enumOf(['base-sepolia', 'base', 'arbitrum-one', 'robinhood', 'ethereum', 'solana', 'bitcoin'] as const, 'Source network. Every mainnet (solana, base, arbitrum-one, ethereum, ' +
+    'robinhood) bridges to every other mainnet (real funds); base-sepolia pairs only with arbitrum-sepolia (test USDC). Routes are discovered live and shown with their provider at Review. ' +
+    BITCOIN_ORIGIN_SOURCE_TEXT),
   destinationNetwork: enumOf(['arbitrum-sepolia', 'arbitrum-one', 'robinhood', 'base', 'ethereum', 'solana', 'bitcoin'] as const, 'Destination network (a different network from the source). ' +
     'bitcoin = Bitcoin Mainnet: buys NATIVE BTC (outputAsset "BTC", never WBTC/cbBTC) delivered to an explicit Bitcoin `recipient` address, which is required.'),
   asset: BridgeAsset,
@@ -182,7 +198,7 @@ const Transfer = Type.Object({
   version: Type.Optional(Version), action: Type.Literal('transfer'),
   network: enumOf(['robinhood', 'base', 'arbitrum-one', 'ethereum', 'solana', 'solana-devnet', 'ethereum-sepolia', 'robinhood-testnet', 'bitcoin'] as const, 'The network of this same-chain transfer. ' +
     'robinhood, base, arbitrum-one, ethereum, solana and bitcoin move real funds; solana-devnet moves valueless test tokens. ethereum-sepolia and robinhood-testnet support native test-ETH self-transfers only. ' +
-    'bitcoin: native BTC on Bitcoin Mainnet only (never WBTC or another token), to an explicit Bitcoin address, signed in the owner\'s own Bitcoin wallet; Bitcoin is never a bridge source.'),
+    'bitcoin: native BTC on Bitcoin Mainnet only (never WBTC or another token), to an explicit Bitcoin address, signed in the owner\'s own Bitcoin wallet. Converting BTC to an asset of another network is a bridge with sourceNetwork bitcoin, never a transfer.'),
   asset: Type.Union([Type.Literal('ETH'), Type.Literal('SOL'), Type.Literal('BTC'), CatalogSymbol], { description: 'EVM: native ETH, or a symbol or whole name of the selected network\'s ' +
     'validated official catalog. Solana: SOL, USDC or USDT (solana-devnet: SOL or devUSDC), or an SPL token mint address together with decimals and tokenProgram. Bitcoin: BTC only.' }),
   amount: Decimal('Amount as a decimal string.'),
@@ -290,7 +306,8 @@ const PUBLIC_EVM_LENDING = ['base', 'arbitrum-one', 'ethereum'] as const;
 // One bridge contract across public MCP, Developer API and the engineering engine.
 const PublicBridge = Type.Object({
   ...Bridge.properties,
-  sourceNetwork: enumOf(PUBLIC_NETWORK_IDS, 'Source mainnet. All 20 directed pairs are representable; provider eligibility is discovered separately.'),
+  sourceNetwork: enumOf([...PUBLIC_NETWORK_IDS, ...BITCOIN_ORIGIN_SOURCE_IDS], 'Source mainnet. All 20 directed pairs are representable; provider eligibility is discovered separately. ' +
+    BITCOIN_ORIGIN_SOURCE_TEXT),
   destinationNetwork: enumOf([...PUBLIC_NETWORK_IDS, ...DESTINATION_ONLY_NETWORK_IDS], 'Destination mainnet, different from the source. bitcoin = Bitcoin Mainnet: ' +
     'buys native BTC (outputAsset "BTC") delivered to the required Bitcoin `recipient` address.'),
 }, strict);
@@ -332,7 +349,7 @@ const PublicLiquidity = Type.Object({
 const PublicTransfer = Type.Object({
   version: Type.Optional(Version), action: Type.Literal('transfer'),
   network: enumOf(['robinhood', 'base', 'arbitrum-one', 'ethereum', 'solana', 'bitcoin'] as const, 'The network of this same-chain transfer (real funds). bitcoin: native BTC on ' +
-    'Bitcoin Mainnet only (never WBTC or another token), to an explicit Bitcoin address, signed in the owner\'s own Bitcoin wallet; Bitcoin is never a bridge source.'),
+    'Bitcoin Mainnet only (never WBTC or another token), to an explicit Bitcoin address, signed in the owner\'s own Bitcoin wallet. Converting BTC to an asset of another network is a bridge with sourceNetwork bitcoin, never a transfer.'),
   asset: Type.Union([Type.Literal('ETH'), Type.Literal('SOL'), Type.Literal('BTC'), CatalogSymbol], { description: 'EVM: native ETH, or a symbol or whole name of the selected network\'s ' +
     'validated official catalog. Solana: SOL, USDC or USDT, or an SPL token mint address together with decimals and tokenProgram. Bitcoin: BTC only.' }),
   amount: Decimal('Amount as a decimal string.'),

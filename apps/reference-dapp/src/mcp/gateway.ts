@@ -272,6 +272,27 @@ async function serve(request: Request, options: GatewayOptions, budget: RequestB
     // beneficiary the person left out).
     accountWallets = async () => (await wallets())?.owners ?? [];
   }
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P03): the subject of a Bitcoin-origin quote: the FloFi account this OAuth account is bound to (the Flight identity
+  // verified above for this request) and the UniSat address that account durably linked on FloFi (schema 41; none before it). Read lazily, only when a
+  // Bitcoin-origin conversion is quoted; never an address from a request. Without a bound FloFi account (a static credential, an open deployment) it is absent.
+  let bitcoinOriginWallet: ToolContext['bitcoinOriginWallet'];
+  if (principal.kind === 'mcp-oauth' && betaIdentity) {
+    const identity = betaIdentity, tenant = principal.tenantId;
+    bitcoinOriginWallet = async () => {
+      const link = await store(async () => {
+        const host = options.betaHost ?? await mcpStateHost(env);
+        if (host.tenantId !== tenant) return null;
+        const { createAccountStore } = await import('../accounts/account-store.ts');
+        return createAccountStore(host.db, host.tenantId).bitcoinWalletLink(identity.accountId);
+      }).catch((error: unknown) => {
+        // An unreadable store is never "no linked wallet" (that would tell the person to link a wallet they may have linked).
+        if (isDeadlineError(error)) throw error;
+        logger?.warn('mcp.oauth.store_unavailable', { request_id: budget.requestId });
+        throw new Error('MCP_OAUTH_STORE_UNAVAILABLE');
+      });
+      return link?.address ? { account: identity.accountId, address: link.address } : null;
+    };
+  }
   // Every runtime call of this request is bounded by its budget (an injected runtime too). Its deployment facts (a flow's mode and info, the
   // sequence facts) are read once for this request (`requestFacts`: a memo created here, per request, never shared with another one).
   const runtime = requestFacts(options.runtime ? boundedRuntime(options.runtime, budget) : deploymentRuntime(env, budget)), active = principal;
@@ -299,7 +320,7 @@ async function serve(request: Request, options: GatewayOptions, budget: RequestB
   const report = (fields: Readonly<Record<string, string | number | boolean | null>>) => logger?.info('mcp.panel.diagnostic', { request_id: budget.requestId, principal: active.id, ...fields });
   const handler = createMcpHandler(() => createFlofiMcpServer({ principal: active, runtime, policy, ui: ui ? { ...ui, claudeDomain } : ui, scope, budget, automations, portfolio, market,
     publicStudioIntegrations, native, report,
-    ...simulationWallets ? { simulationWallets } : {}, ...accountWallets ? { accountWallets } : {},
+    ...simulationWallets ? { simulationWallets } : {}, ...accountWallets ? { accountWallets } : {}, ...bitcoinOriginWallet ? { bitcoinOriginWallet } : {},
     ...state ? { state } : {}, ...oauth ? { oauth } : {},
     onTool: event => { seen.outcome = event.outcome;
       logger?.info('mcp.tool', { request_id: budget.requestId, principal: active.id, tenant: active.tenantId, tool: event.tool, outcome: event.outcome, duration_ms: event.durationMs }); } }),

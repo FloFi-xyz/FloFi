@@ -1611,3 +1611,32 @@ it('isolates a new Bitcoin question from an earlier conversation and its delayed
   expect(show('b').messages.some(m => m.text.includes('50 usdc'))).toBe(false);
   expect(simulate).not.toHaveBeenCalled();
 });
+
+describe('BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P01): Bitcoin-origin conversions are completed in the chat', () => {
+  const EVM = '0x1111111111111111111111111111111111111111', SOLANA = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
+  it('answers with a locked card, asks one field at a time, keeps native sends unchanged and never touches the Canvas', async () => {
+    const before = editor.workflow;
+    let chat = await say('bridge 50000 sats to USDC on Base');
+    expect(last(chat).bitcoinBridge).toEqual({ intent: 'BRIDGE', destination: 'base', symbol: 'USDC', request: { destinationChain: 'eip155:8453',
+      outputAsset: { kind: 'TOKEN', address: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913' }, amount: { kind: 'SATS', sats: '50000' }, recipient: EVM } });
+    // An ambiguous asset asks which verified network; the answer completes the same request.
+    chat = await say('convert 0.01 BTC to USDC');
+    expect(last(chat).options).toEqual(['Solana', 'Base', 'Arbitrum One', 'Ethereum']);
+    expect(last(chat).bitcoinBridge).toBeUndefined();
+    chat = await say('Arbitrum One');
+    expect(last(chat).bitcoinBridge).toMatchObject({ intent: 'BRIDGE', destination: 'arbitrum-one', request: { amount: { kind: 'SATS', sats: '1000000' }, recipient: EVM } });
+    // No Solana wallet in this page: the receiving address is asked for (never an EVM wallet, never assumed).
+    chat = await say('Converta metade do meu Bitcoin em SOL');
+    expect(last(chat).bitcoinBridge).toBeUndefined();
+    expect(last(chat).text).toBe('Qual endereço da rede Solana recebe o SOL? Conecte a sua carteira Solana e diga “pronto”, ou informe o endereço. Nada foi preparado.');
+    chat = await say(SOLANA);
+    expect(last(chat).bitcoinBridge).toMatchObject({ intent: 'BRIDGE', destination: 'solana', symbol: 'SOL', request: { amount: { kind: 'PERCENT', percent: 50 }, recipient: SOLANA } });
+    // "How is my conversion?" after a Bitcoin-origin card: the latest run.
+    chat = await say('como está minha conversão?');
+    expect(last(chat).bitcoinBridge).toEqual({ intent: 'STATUS' });
+    chat = await say('Send 0.001 BTC to bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu');
+    expect(last(chat).bitcoinSend).toMatchObject({ intent: 'SEND', recipient: 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu' });
+    expect(last(chat).bitcoinBridge).toBeUndefined();
+    expect(editor.workflow).toBe(before); expect(f.propose).toEqual([]); expect(simulate).not.toHaveBeenCalled();
+  });
+});

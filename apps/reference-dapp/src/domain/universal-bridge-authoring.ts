@@ -11,7 +11,7 @@
  */
 import { ownDeclaration } from './node-declaration';
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
-import { createUniversalBridgeNode, isSolanaPublicKey, parseBitcoinAddress, isUniversalBridgeNode, readUniversalBridgeNode, UNIVERSAL_NETWORKS, universalNetworkOfChain, type UniversalAssetRef,
+import { bitcoinOriginOutput, createUniversalBridgeNode, isSolanaPublicKey, parseBitcoinAddress, isUniversalBridgeNode, readUniversalBridgeNode, UNIVERSAL_NETWORKS, universalNetworkOfChain, type UniversalAssetRef,
   isUniversalAccountSource, type UniversalBridgeFields, type UniversalNetworkKey, type UniversalRouteSelection, type UniversalRoutingProvider, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { authoringAssetSymbol, featuredNetworkSymbols, resolveNetworkAsset } from './asset-catalogs';
 import { solanaDisplayAsset, resolveSolanaCatalogAsset } from './solana-asset-catalog';
@@ -41,7 +41,8 @@ const STABLE_USD = ['USDC', 'USDG'];
 export type ResolvedUniversalAsset = { readonly asset: UniversalAssetRef; readonly symbol: string };
 /** BUILD-FLOFI-PRODUCT-UX-001: the starting source asset when a network is chosen (catalog stablecoin, never a hard-coded three-token list). */
 export function defaultUniversalInputAsset(key: UniversalNetworkKey): string {
-  return key === 'robinhood' ? 'USDG' : 'USDC';
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: Bitcoin's one asset is native BTC.
+  return key === 'bitcoin' ? 'BTC' : key === 'robinhood' ? 'USDG' : 'USDC';
 }
 /** Whether `reference` resolves on this network (symbol, native coin, or `address@decimals`). */
 export function universalAssetResolves(key: UniversalNetworkKey, reference: string): boolean {
@@ -119,9 +120,17 @@ export function universalBridgeFields(input: UniversalBridgeInput): UniversalBri
   let amount: string;
   try { amount = parseTokenAmount(input.amount, inAsset.asset.decimals); } catch { return fail('UNIVERSAL_AMOUNT_INVALID'); }
   if (!/^[1-9][0-9]*$/.test(input.slippage)) fail('UNIVERSAL_SLIPPAGE_OUT_OF_RANGE');
-  const routing = UNIVERSAL_BRIDGE_ROUTING[input.routing] ?? fail('UNIVERSAL_ROUTING_INVALID');
+  let routing = UNIVERSAL_BRIDGE_ROUTING[input.routing] ?? fail('UNIVERSAL_ROUTING_INVALID');
   // BTC-NATIVE-001: only Relay delivers native BTC that FloFi verifies (LI.FI, Mayan and Across never execute a Bitcoin delivery).
   if (destination.ecosystem === 'BITCOIN' && !['BEST', 'RELAY'].includes(input.routing)) fail('UNIVERSAL_BITCOIN_ROUTING_UNSUPPORTED');
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P02): a Bitcoin source is a Bitcoin-origin bridge: Relay only (the best route is Relay's), and only a
+  // destination asset of the verified matrix (`BITCOIN_ORIGIN_RELAY_OUTPUTS`); anything else is refused, never guessed.
+  if (source.ecosystem === 'BITCOIN') {
+    if (!['BEST', 'RELAY'].includes(input.routing)) fail('UNIVERSAL_BITCOIN_SOURCE_PROVIDER_UNSUPPORTED');
+    const verified = destination.ecosystem === 'BITCOIN' ? null : bitcoinOriginOutput(destination.key, outAsset.asset);
+    if (!verified || verified.decimals !== outAsset.asset.decimals) fail('BITCOIN_BRIDGE_ROUTE_UNSUPPORTED');
+    routing = UNIVERSAL_BRIDGE_ROUTING.RELAY;
+  }
   const cross = source.ecosystem !== destination.ecosystem, recipient = input.recipient.trim();
   return { sourceChain: source.chain, destinationChain: destination.chain, inputAsset: inAsset.asset, outputAsset: outAsset.asset, amount,
     recipient: recipient === '' ? cross ? 'CONNECTED_DESTINATION_WALLET' : 'CONNECTED_OWNER' : recipient, slippageBps: Number(input.slippage),
@@ -180,8 +189,10 @@ export const universalKeyOfCanvasLabel = (label: string): UniversalNetworkKey | 
 /** A Canvas pair the certified Router does not serve but the universal router does (network or asset pair outside its fixed certified routes), or null. */
 export function universalCanvasPair(networks: { readonly source: string; readonly destination: string; readonly inputAsset?: string; readonly outputAsset?: string }): { source: UniversalNetworkKey; destination: UniversalNetworkKey } | null {
   const source = universalKeyOfCanvasLabel(networks.source), destination = universalKeyOfCanvasLabel(networks.destination);
-  // BTC-NATIVE-001: Bitcoin is a destination only (so a Buy Bitcoin card is never inverted into a Bitcoin source).
-  if (!source || !destination || source === destination || !isUniversalAccountSource(source)) return null;
+  if (!source || !destination || source === destination) return null;
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P02): a Bitcoin source is a Bitcoin-origin bridge, only to a verified destination network and asset (Relay).
+  if (source === 'bitcoin') return bitcoinOriginCanvasPair(destination, networks) ? { source, destination } : null;
+  if (!isUniversalAccountSource(source)) return null;
   const legacy = routerTokensOf(networks);
   const same = (key: UniversalNetworkKey, reference: string | undefined, symbol: string) => {
     if (reference === undefined) return true;
@@ -189,11 +200,22 @@ export function universalCanvasPair(networks: { readonly source: string; readonl
   };
   return legacy && same(source, networks.inputAsset, legacy.token) && same(destination, networks.outputAsset, legacy.destinationToken) ? null : { source, destination };
 }
+/** A Bitcoin-origin Canvas pair: native BTC in, and a verified destination network and asset out (the destination's native coin when none is named). */
+function bitcoinOriginCanvasPair(destination: UniversalNetworkKey, assets: { readonly inputAsset?: string; readonly outputAsset?: string }): boolean {
+  if (!isUniversalAccountSource(destination)) return false;
+  try {
+    if (assets.inputAsset !== undefined && resolveUniversalAsset('bitcoin', assets.inputAsset).symbol !== 'BTC') return false;
+    const output = resolveUniversalAsset(destination, assets.outputAsset !== undefined ? universalAssetReference(destination, assets.outputAsset) : UNIVERSAL_NETWORKS[destination].native.symbol).asset;
+    const verified = bitcoinOriginOutput(destination, output);
+    return verified !== null && verified.decimals === output.decimals;
+  } catch { return false; }
+}
 /** The universal bridge a new Canvas Bridge card authors for such a pair: the source network's dollar stablecoin and the stated default destination asset. */
 export function universalCanvasInput(pair: { source: UniversalNetworkKey; destination: UniversalNetworkKey }, amount: string, assets: { inputAsset?: string; outputAsset?: string } = {}): UniversalBridgeInput {
   const inputAsset = assets.inputAsset ?? defaultUniversalInputAsset(pair.source);
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P02): a Bitcoin source routes through Relay only (amount in BTC; the destination's native coin by default).
   return { source: pair.source, destination: pair.destination, inputAsset, outputAsset: assets.outputAsset ?? defaultUniversalOutput(pair.source, inputAsset, pair.destination), amount, recipient: '',
-    slippage: UNIVERSAL_BRIDGE_DEFAULT_SLIPPAGE, routing: 'BEST' };
+    slippage: UNIVERSAL_BRIDGE_DEFAULT_SLIPPAGE, routing: pair.source === 'bitcoin' ? 'RELAY' : 'BEST' };
 }
 
 /**
@@ -223,12 +245,20 @@ export function parseUniversalChat(text: string): UniversalBridgeInput | null {
   const inputAsset = universalAssetReference(source, m[2]!);
   const outputAsset = m[5] ? universalAssetReference(destination, m[5]) : defaultUniversalOutput(source, resolveUniversalAsset(source, inputAsset).symbol, destination);
   const ecosystem = UNIVERSAL_NETWORKS[destination].ecosystem, evmDestination = ecosystem === 'EVM', written = m[6] ?? '';
-  if (!isUniversalAccountSource(source)) fail('UNIVERSAL_SOURCE_NETWORK_UNSUPPORTED');
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: Bitcoin funds a bridge only as a Bitcoin-origin conversion: native BTC through Relay (best names no other
+  // provider here; any other one is refused) to an asset of the verified route matrix, exactly the node the strategy engine composes.
+  const bitcoinOrigin = source === 'bitcoin';
+  if (bitcoinOrigin) {
+    const out = resolveUniversalAsset(destination, outputAsset).asset;
+    if (!isUniversalAccountSource(destination) || !bitcoinOriginOutput(destination, out.kind === 'NATIVE' ? { kind: 'NATIVE' } : { kind: 'TOKEN', address: out.address }))
+      fail('BITCOIN_BRIDGE_ROUTE_UNSUPPORTED');
+    if (m[7] && !['best', 'auto', 'relay'].includes(m[7].toLowerCase())) fail('UNIVERSAL_BITCOIN_SOURCE_PROVIDER_UNSUPPORTED');
+  } else if (!isUniversalAccountSource(source)) fail('UNIVERSAL_SOURCE_NETWORK_UNSUPPORTED');
   if (written && (evmDestination ? !/^0x[0-9a-fA-F]{40}$/.test(written) : ecosystem === 'BITCOIN' ? !parseBitcoinAddress(written) : !isSolanaPublicKey(written)))
     fail('UNIVERSAL_RECIPIENT_INVALID');
   return { source, destination, inputAsset, outputAsset, amount: m[1]!,
     recipient: evmDestination ? written.toLowerCase() : ecosystem === 'BITCOIN' && written ? parseBitcoinAddress(written)!.address : written,
-    slippage: m[8] ?? UNIVERSAL_BRIDGE_DEFAULT_SLIPPAGE, routing: CHAT_ROUTING[(m[7] ?? 'best').toLowerCase()]! };
+    slippage: m[8] ?? UNIVERSAL_BRIDGE_DEFAULT_SLIPPAGE, routing: bitcoinOrigin ? 'RELAY' : CHAT_ROUTING[(m[7] ?? 'best').toLowerCase()]! };
 }
 /** The exact sentence of a universal bridge input (the inverse of `parseUniversalChat`). */
 export function universalChatSentence(input: UniversalBridgeInput): string {

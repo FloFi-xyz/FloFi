@@ -6,6 +6,7 @@ import { canvasAddCommand } from './canvas-authoring';
 import { canvasAmountCommand, canvasAmountMessage, canvasAuthoringIncomplete, amountCommandTarget, setupReviewValue, canvasAmountReviewValue, bridgeSetupNetworks, bridgePairLabel, CANVAS_BRIDGE_NETWORK_OPTIONS } from './canvas-action-setup';
 import { ROUTER_NETWORK_OPTIONS, routerDetails, createRouterNode } from './router-authoring';
 import { editorHistoryReducer, initialEditorHistory, type EditorHistory } from './editor-history';
+import { isBitcoinOriginBridgeNode, readBitcoinOriginBridge, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 
 const context = createBaseSepoliaReviewContext();
 const owner = '0x1111111111111111111111111111111111111111';
@@ -311,8 +312,9 @@ describe('Bridge card networks use existing router authoring capabilities', () =
     authoringAmount: state.actionSetup?.id === id ? setupReviewValue(state.actionSetup) : canvasAmountReviewValue(state.amountInputs[id], state.bridgeNetworkInputs[id])! });
 
   it('offers the existing endpoint catalog and changes only the chosen side of a new card', () => {
-    expect(CANVAS_BRIDGE_NETWORK_OPTIONS.source).toEqual([...Object.values(ROUTER_NETWORK_OPTIONS).map(option => option.source), 'Solana']);
-    // BTC-NATIVE-001: Bitcoin is a destination only (Buy Bitcoin), never a source.
+    // Intentional pin change (BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION, P02): Bitcoin is now a universal source too (a Bitcoin-origin bridge through Relay).
+    expect(CANVAS_BRIDGE_NETWORK_OPTIONS.source).toEqual([...Object.values(ROUTER_NETWORK_OPTIONS).map(option => option.source), 'Solana', 'Bitcoin']);
+    // BTC-NATIVE-001: Bitcoin as a destination is Buy Bitcoin.
     expect(CANVAS_BRIDGE_NETWORK_OPTIONS.destination).toEqual([...Object.values(ROUTER_NETWORK_OPTIONS).map(option => option.destination), 'Solana', 'Bitcoin']);
     const initial = input(start('bridge'), '2.5'), source = choose(initial, { source: 'Base' });
     expect(source.actionSetup).toMatchObject({ amount: '2.5', networks: { source: 'Base', destination: 'Arbitrum Sepolia' } });
@@ -340,6 +342,26 @@ describe('Bridge card networks use existing router authoring capabilities', () =
     const accepted = accept(aligned);
     expect(accepted.editor.error).toBeNull(); expect(incomplete(accepted)).toBe(false);
     expect(accepted.editor.workflow.nodes.some(node => node.adapterConstraints.adapters.some(a => a.id === 'flofi.router.universal'))).toBe(true);
+  });
+
+  it('BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P02): Bitcoin on a new Bridge card authors a Bitcoin-origin universal bridge (native BTC, Relay only, verified assets)', () => {
+    const initial = input(start('bridge'), '0.01'), id = initial.actionSetup!.id;
+    const bitcoin = editorHistoryReducer(initial, { type: 'EDIT_BRIDGE_NETWORKS', id, patch: { source: 'Bitcoin', destination: 'Base', inputAsset: 'BTC', outputAsset: 'USDC' }, context });
+    expect(bitcoin.actionSetup).toMatchObject({ amount: '0.01', networks: { source: 'Bitcoin', destination: 'Base', inputAsset: 'BTC', outputAsset: 'USDC' } });
+    expect(bridgePairLabel({ source: 'Bitcoin', destination: 'Base', inputAsset: 'BTC', outputAsset: 'USDC' })).toBe('BTC → USDC');
+    expect(review(bitcoin)).toMatchObject({ type: 'ADD_UNIVERSAL_BRIDGE', input: { source: 'bitcoin', destination: 'base', amount: '0.01', inputAsset: 'BTC', outputAsset: 'USDC', routing: 'RELAY', recipient: '' } });
+    const accepted = accept(bitcoin);
+    expect(accepted.editor.error).toBeNull(); expect(incomplete(accepted)).toBe(false);
+    const node = financial(accepted)[0]! as unknown as SemanticWorkflow['nodes'][number];
+    expect(isBitcoinOriginBridgeNode(node)).toBe(true);
+    expect(readBitcoinOriginBridge(node)).toMatchObject({ destinationChain: 'eip155:8453', amountSats: '1000000', recipient: 'CONNECTED_DESTINATION_WALLET',
+      outputAsset: { kind: 'TOKEN', address: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913' } });
+    expect(node.adapterConstraints.protocols).toEqual(['relay']);
+    // Without a named asset, the destination's native coin (verified); an unverified pair is never authored.
+    const native = editorHistoryReducer(initial, { type: 'EDIT_BRIDGE_NETWORKS', id, patch: { source: 'Bitcoin', destination: 'Solana' }, context });
+    expect(review(native)).toMatchObject({ type: 'ADD_UNIVERSAL_BRIDGE', input: { source: 'bitcoin', destination: 'solana', inputAsset: 'BTC', outputAsset: 'SOL', routing: 'RELAY' } });
+    const unverified = editorHistoryReducer(initial, { type: 'EDIT_BRIDGE_NETWORKS', id, patch: { source: 'Bitcoin', destination: 'Base', inputAsset: 'BTC', outputAsset: 'USDG' }, context });
+    expect(() => review(unverified)).toThrow();
   });
 
   it('rejects stale network reviews even when the amount did not change', () => {

@@ -6,7 +6,7 @@ import { useLocale } from '../i18n/locale';
 import Image from 'next/image';
 import type { WalletEnvironment } from '../wallet/environment';
 import { JUPITER_SOLANA_MAINNET, ORCA_WHIRLPOOLS_DEVNET } from '@defi-workflow-engine/action-registry';
-import {isLendingComposition, UNIVERSAL_NETWORKS} from '@defi-workflow-engine/workflow-contracts';
+import {isLendingComposition, UNIVERSAL_NETWORKS, BITCOIN_ORIGIN_RELAY_OUTPUTS, UNIVERSAL_BITCOIN_ORIGIN_DESTINATIONS, isUniversalAccountSource, type UniversalSourceNetworkKey} from '@defi-workflow-engine/workflow-contracts';
 import {lendingDetails,lendingCanvasEdges} from '../domain/lending-authoring';
 import {useBuild009Wallet} from '../state/build009-wallet-store';
 import { useOptionalJupiter } from '../state/jupiter-store';
@@ -851,10 +851,14 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
       const universal = universalAllowed && network === 'mainnet';
       // Keep the established EVM fallback (Base first) when a source change invalidates its destination. Solana remains independently selectable.
       const mainnets = [...Object.values(UNIVERSAL_CANVAS_LABEL).filter(label => label !== 'Solana'), 'Solana'];
-      const choices = network ? routerChainChoices(network, networks.source) : null;
-      // BTC-NATIVE-001: Bitcoin is a destination only (Buy Bitcoin); it is never offered as a source.
-      const sources = universal ? mainnets.filter(label => label !== UNIVERSAL_CANVAS_LABEL.bitcoin) : choices?.sources ?? [];
-      const destinations = (universal ? mainnets.filter(label => label !== networks.source) : choices?.destinations ?? []) as CanvasBridgeNetworks['destination'][];
+      const choices = network && networks.source !== 'Bitcoin' ? routerChainChoices(network, networks.source) : null;
+      // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P02): Bitcoin is a universal source too (native BTC through Relay). From Bitcoin, the destinations are
+      // the verified Bitcoin-origin networks only (every account network; never Bitcoin itself).
+      const fromBitcoin = (source: string) => source === UNIVERSAL_CANVAS_LABEL.bitcoin;
+      const destinationsOf = (source: string) => mainnets.filter(label => label !== source && (!fromBitcoin(source) ||
+        UNIVERSAL_BITCOIN_ORIGIN_DESTINATIONS.some(key => UNIVERSAL_CANVAS_LABEL[key] === label))) as CanvasBridgeNetworks['destination'][];
+      const sources = universal ? mainnets : choices?.sources ?? [];
+      const destinations = (universal ? destinationsOf(networks.source) : choices?.destinations ?? []) as CanvasBridgeNetworks['destination'][];
       const routed = routerNetworkOfInput(networks);
       return {
         source: sources, destination: destinations,
@@ -865,20 +869,39 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
           if (side === 'source') {
             const source = sources.find(candidate => candidate === selected);
             if (!source) return;
-            const next = universal ? mainnets.filter(label => label !== source) as CanvasBridgeNetworks['destination'][]
-              : routerChainChoices(network, source).destinations;
-            editBridgeNetworks(id, { source: source as CanvasBridgeNetworks['source'], ...next.includes(networks.destination) && networks.destination !== (source as string) ? {} : { destination: next[0]! } });
+            const next = universal ? destinationsOf(source) : routerChainChoices(network, source).destinations;
+            const destination = next.includes(networks.destination) && networks.destination !== (source as string) ? networks.destination : next[0]!;
+            // Into or out of Bitcoin the source asset changes kind (native BTC ⇄ the network's stablecoin), and from Bitcoin the received asset must be a
+            // verified one (the destination's native coin when the current one is not): never a blank or an unverified pair.
+            const assets = !universal || fromBitcoin(source) === fromBitcoin(networks.source) ? {} : fromBitcoin(source)
+              ? { inputAsset: 'BTC', outputAsset: bitcoinOriginAsset(destination, networks.outputAsset) }
+              : { inputAsset: defaultUniversalInputAsset(universalKeyOfCanvasLabel(source)!) };
+            editBridgeNetworks(id, { source: source as CanvasBridgeNetworks['source'], ...destination !== networks.destination ? { destination } : {}, ...assets });
           } else {
             const destination = destinations.find(candidate => candidate === selected);
-            if (destination) editBridgeNetworks(id, { destination });
+            if (destination) editBridgeNetworks(id, { destination, ...fromBitcoin(networks.source) ? { outputAsset: bitcoinOriginAsset(destination, networks.outputAsset) } : {} });
           }
         },
       };
     };
+    /**
+     * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P02): the asset a Bitcoin-origin card receives on `destination`: the current one when it is verified there,
+     * else the destination's native coin (always verified).
+     */
+    const bitcoinOriginAsset = (destination: string, current: string | undefined): string => {
+      const key = universalKeyOfCanvasLabel(destination);
+      if (!key || !isUniversalAccountSource(key)) return current ?? '';
+      const symbols = BITCOIN_ORIGIN_RELAY_OUTPUTS[key].map(output => output.symbol as string);
+      return current && universalCanvasPair({ source: UNIVERSAL_CANVAS_LABEL.bitcoin, destination, outputAsset: current }) ? current
+        : symbols.find(symbol => symbol === UNIVERSAL_NETWORKS[key].native.symbol) ?? symbols[0]!;
+    };
     const bridgeTokens = (id: string, networks: CanvasBridgeNetworks) => ({
       references: { source: networks.inputAsset, destination: networks.outputAsset },
       source: universalKeyOfCanvasLabel(networks.source) ? universalFeaturedAssets(universalKeyOfCanvasLabel(networks.source)!) : [routerTokensOf(networks)?.token ?? 'USDC'],
-      destination: universalKeyOfCanvasLabel(networks.destination) ? universalFeaturedAssets(universalKeyOfCanvasLabel(networks.destination)!) : [routerTokensOf(networks)?.destinationToken ?? 'USDC'],
+      // From Bitcoin, only the verified Bitcoin-origin assets of the destination are offered.
+      destination: networks.source === 'Bitcoin' && universalKeyOfCanvasLabel(networks.destination) && isUniversalAccountSource(universalKeyOfCanvasLabel(networks.destination)!)
+        ? BITCOIN_ORIGIN_RELAY_OUTPUTS[universalKeyOfCanvasLabel(networks.destination) as UniversalSourceNetworkKey].map(output => output.symbol as string)
+        : universalKeyOfCanvasLabel(networks.destination) ? universalFeaturedAssets(universalKeyOfCanvasLabel(networks.destination)!) : [routerTokensOf(networks)?.destinationToken ?? 'USDC'],
       onSelect: (side: 'source' | 'destination', reference: string) => {
         const key = universalKeyOfCanvasLabel(side === 'source' ? networks.source : networks.destination);
         if (!key) return;
@@ -912,7 +935,9 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
           status: check ? check.ok ? 'valid' : check.code === 'DESTINATION_WRONG_ECOSYSTEM' ? 'wrong-ecosystem' : 'invalid' : 'required',
           placeholder: 'Bitcoin address (bc1…, 1… or 3…)', changed: typed !== undefined, onChange: (next: string) => editCanvasRecipient?.(id, next) };
       }
-      const ecosystem = destinationEcosystemOf(destinationKey), cross = destinationEcosystemOf(sourceKey) !== ecosystem, network = UNIVERSAL_NETWORKS[destinationKey].name;
+      // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P02): from Bitcoin every destination is across ecosystems (the owner's wallet of the destination receives).
+      const ecosystem = destinationEcosystemOf(destinationKey), network = UNIVERSAL_NETWORKS[destinationKey].name;
+      const cross = UNIVERSAL_NETWORKS[sourceKey].ecosystem === 'BITCOIN' || destinationEcosystemOf(sourceKey) !== ecosystem;
       const resolution = ecosystem === 'evm' ? destinations.evm : destinations.solana;
       // Suggestions are the owner's wallets whose ADDRESS is valid for this destination (a mislabelled saved entry is never suggested).
       const tiers = [...destinations.inventory.session, ...destinations.inventory.account, ...destinations.inventory.saved]

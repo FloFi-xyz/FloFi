@@ -10,7 +10,7 @@
  * Base Sepolia workflow; a recovered Aave run claimed every workflow below it in the order (Solana included).
  */
 import { isBoundComposition, uniswapCatalogDeployment, uniswapLiquidityProfile } from '@defi-workflow-engine/action-registry';
-import { isBitcoinTransferNode, isJupiterPerpsNode, isLendingComposition, isSolanaTransferNode, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { isBitcoinOriginBridgeNode, isBitcoinTransferNode, isJupiterPerpsNode, isLendingComposition, isSolanaTransferNode, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { isPristineDraft, type Workflow } from './initial-workflow';
 import { ownerWalletSwapServes } from './public-testnet-swap';
 import { routerDetails } from './router-authoring';
@@ -36,9 +36,14 @@ export type OwnerRuntimeSignals = {
   /** Base USDC ⇄ WETH joins the owner-wallet swap only where Base mainnet swaps are served and no local fork runtime is available. */
   readonly baseReferenceServed: boolean;
 };
-export type OwnerRuntimeKind = 'universal' | 'router' | 'solana-transfer' | 'transfer' | 'lending' | 'solana-lending' | 'solana-perps' | 'supply' | 'uniswap-pool' | 'solana-composition' | 'solana-pool' | 'solana-swap' | 'public';
+export type OwnerRuntimeKind = 'bitcoin-bridge' | 'universal' | 'router' | 'solana-transfer' | 'transfer' | 'lending' | 'solana-lending' | 'solana-perps' | 'supply' | 'uniswap-pool' | 'solana-composition' | 'solana-pool' | 'solana-swap' | 'public';
 export type OwnerRuntime = {
   readonly kind: OwnerRuntimeKind | null;
+  /**
+   * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P02): a universal bridge node funded in native BTC (a Bitcoin-origin bridge). It runs on the native BTC
+   * transfer flow (`btcx-` runs, the owner's UniSat wallet signs), never on the account-wallet universal router, whose path is then always false.
+   */
+  readonly bitcoinBridgePath: boolean;
   readonly universalPath: boolean; readonly routerPath: boolean; readonly solanaTransferPath: boolean; readonly transferPath: boolean; readonly lendingPath: boolean;
   readonly withdrawPath: boolean; readonly repayPath: boolean; readonly borrowPath: boolean; readonly supplyPath: boolean;
   /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend step (its own runtime; never the Aave EVM supply runtime). */
@@ -81,8 +86,9 @@ export function selectOwnerRuntime(workflow: Workflow, signals: OwnerRuntimeSign
   const borrowPath = nodes.some(n => aave(n, 'borrow')) || operation === 'borrow';
   const supplyPath = nodes.some(n => aave(n, 'supply')) || supplyRecovered;
   const uniswapLiquidityPath = !supplyPath && (nodes.some(n => n.actionType === 'asset.liquidity.concentrated' && ownerPositionNetwork(n.chainId)) || recovers(signals.uniswapLiquidity));
-  const universalPath = nodes.some(n => universalBridgeDetails(n as SemanticWorkflow['nodes'][number])) || (signals.universal ? recovers(signals.universal) : false);
-  const routerPath = !universalPath && (nodes.some(n => routerDetails(n as SemanticWorkflow['nodes'][number])) || recovers(signals.router));
+  const bitcoinBridgePath = nodes.some(n => isBitcoinOriginBridgeNode(n as SemanticWorkflow['nodes'][number]));
+  const universalPath = !bitcoinBridgePath && (nodes.some(n => universalBridgeDetails(n as SemanticWorkflow['nodes'][number])) || (signals.universal ? recovers(signals.universal) : false));
+  const routerPath = !bitcoinBridgePath && !universalPath && (nodes.some(n => routerDetails(n as SemanticWorkflow['nodes'][number])) || recovers(signals.router));
   // Solana Devnet Swap → Orca liquidity (a registered bound composition) is checked before the isolated Solana paths.
   const solanaCompositionPath = !supplyPath && (isBoundComposition(workflow) || recovers(signals.solanaComposition));
   const solanaLiquidityPath = !supplyPath && !solanaCompositionPath && !uniswapLiquidityPath &&
@@ -97,12 +103,12 @@ export function selectOwnerRuntime(workflow: Workflow, signals: OwnerRuntimeSign
   // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: a workflow that holds a Jupiter Perps step is served only by the perps runtime (the step is its only
   // financial step). A recovered perps run claims the untouched draft only when no other runtime does, so every earlier recovery keeps its order.
   const perpsAuthored = nodes.some(n => isJupiterPerpsNode(n as SemanticWorkflow['nodes'][number]));
-  const others = universalPath || routerPath || solanaTransferPath || transferPath || lendingPath || solanaLendingPath || supplyPath || borrowPath || repayPath || withdrawPath ||
+  const others = bitcoinBridgePath || universalPath || routerPath || solanaTransferPath || transferPath || lendingPath || solanaLendingPath || supplyPath || borrowPath || repayPath || withdrawPath ||
     uniswapLiquidityPath || solanaCompositionPath || solanaLiquidityPath || solanaPath || publicPath;
   const solanaPerpsPath = perpsAuthored || (!others && (signals.solanaPerps ? recovers(signals.solanaPerps) : false));
-  const kind: OwnerRuntimeKind | null = perpsAuthored ? 'solana-perps' : universalPath ? 'universal' : routerPath ? 'router' : solanaTransferPath ? 'solana-transfer' : transferPath ? 'transfer' : lendingPath ? 'lending'
+  const kind: OwnerRuntimeKind | null = perpsAuthored ? 'solana-perps' : bitcoinBridgePath ? 'bitcoin-bridge' : universalPath ? 'universal' : routerPath ? 'router' : solanaTransferPath ? 'solana-transfer' : transferPath ? 'transfer' : lendingPath ? 'lending'
     : solanaLendingPath ? 'solana-lending' : supplyPath || borrowPath || repayPath || withdrawPath ? 'supply' : uniswapLiquidityPath ? 'uniswap-pool' : solanaCompositionPath ? 'solana-composition'
     : solanaLiquidityPath ? 'solana-pool' : solanaPath ? 'solana-swap' : publicPath ? 'public' : solanaPerpsPath ? 'solana-perps' : null;
-  return { kind, universalPath, routerPath, solanaTransferPath, transferPath, lendingPath, withdrawPath, repayPath, borrowPath, supplyPath, solanaLendingPath, solanaPerpsPath, uniswapLiquidityPath,
+  return { kind, bitcoinBridgePath, universalPath, routerPath, solanaTransferPath, transferPath, lendingPath, withdrawPath, repayPath, borrowPath, supplyPath, solanaLendingPath, solanaPerpsPath, uniswapLiquidityPath,
     solanaCompositionPath, solanaLiquidityPath, solanaPath, publicPath };
 }
