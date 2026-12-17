@@ -88,6 +88,18 @@ export const failedTransiently = (o: Pick<OutboxRecord, 'errorCode'>) => o.error
 const confirmBy = (ctx: Pick<DeliveryContext, 'adapter'>, now: Date) => new Date(now.getTime() + (ctx.adapter.confirmsUncertainSends ? CONFIRM_WINDOW_MS : 0));
 const bodyContext = (ctx: Pick<DeliveryContext, 'tenantId'>, outboxId: string) => sealContext(ctx.tenantId, 'channel_outbox', outboxId, 'body');
 export const addressContext = (tenantId: string, conversationId: string) => sealContext(tenantId, 'channel_conversations', conversationId, 'address');
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-002 (P01): a conversation's send address, or why there is none. `NO_ADDRESS`: nothing is stored (opted out, purged).
+ * `ADDRESS_UNREADABLE`: an address is stored but this process cannot open it — it was sealed under another FLOFI_CHANNEL_SECRET (the
+ * webhook deployment's) than this process holds. Production recorded this case as NO_ADDRESS, which hid a worker/web secret mismatch.
+ */
+export function conversationAddress(ctx: Pick<DeliveryContext, 'tenantId' | 'keys'>, conversationId: string, addressSealed: Buffer | null | undefined):
+  { readonly address: ChannelAddress; readonly code: null } | { readonly address: null; readonly code: 'NO_ADDRESS' | 'ADDRESS_UNREADABLE' } {
+  if (!addressSealed) return { address: null, code: 'NO_ADDRESS' };
+  let address: ChannelAddress | null = null;
+  try { address = JSON.parse(open(ctx.keys.seal, addressSealed, addressContext(ctx.tenantId, conversationId)) ?? 'null') as ChannelAddress | null; } catch { address = null; }
+  return address ? { address, code: null } : { address: null, code: 'ADDRESS_UNREADABLE' };
+}
 
 /** A sealed body stays well inside the outbox's 16 KiB ciphertext bound; a visual that would not fit is left out (the text never is). */
 export const MAX_SEALED_BODY_BYTES = 12_288;
@@ -169,10 +181,8 @@ export async function deliverConversation(ctx: DeliveryContext, conversationId: 
     const now = ctx.now(), due = await ctx.store.claimDue(conversationId, now, 8, options.kinds);
     if (!due.length) break;
     const conversation = await ctx.store.conversation(conversationId);
-    let address = options.address ?? null;
-    if (!address && conversation?.addressSealed) {
-      try { address = JSON.parse(open(ctx.keys.seal, conversation.addressSealed, addressContext(ctx.tenantId, conversationId)) ?? 'null') as ChannelAddress | null; } catch { address = null; }
-    }
+    const stored = options.address ? null : conversationAddress(ctx, conversationId, conversation?.addressSealed);
+    const address = options.address ?? stored?.address ?? null, addressCode = stored?.code ?? 'NO_ADDRESS';
     const windowOpen = ctx.adapter.windowHours === null || (conversation?.lastInboundAt !== null && conversation?.lastInboundAt !== undefined
       && now.getTime() - conversation.lastInboundAt.getTime() < ctx.adapter.windowHours * 3_600_000);
     // Later messages wait behind a retrying one — one that failed in this round, or an earlier one not yet due again — except an
@@ -194,7 +204,7 @@ export async function deliverConversation(ctx: DeliveryContext, conversationId: 
         await (failedTransiently(o) ? end('DEAD', o.errorCode!) : end('SKIPPED', 'EXPIRED_UNSENT')); continue;
       }
       if (!windowOpen && !ctx.adapter.outsideWindow.includes(o.kind)) { await end('SKIPPED', 'WINDOW_CLOSED'); continue; }
-      if (!address) { await end('SKIPPED', 'NO_ADDRESS'); continue; }
+      if (!address) { await end('SKIPPED', addressCode); continue; }
       let reply: ChannelReply | null;
       try { reply = JSON.parse(open(ctx.keys.seal, o.bodySealed, bodyContext(ctx, o.outboxId)) ?? 'null') as ChannelReply | null; } catch { reply = null; }
       if (!reply) { await end('FAILED', 'BODY_UNREADABLE'); continue; }

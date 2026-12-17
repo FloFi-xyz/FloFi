@@ -15,12 +15,14 @@ import type { Database, Logger, WorkHandler } from '@defi-workflow-engine/cloud-
 import { readAutomationWorkerConfig } from './config.ts';
 import { sweepAutomations } from './dispatch.ts';
 import { automationLogger } from './log.ts';
-import { automationHandlers, automationWorkRuntime, channelNotifierUnavailable, type AutomationSeams } from './runtime.ts';
+import { automationHandlers, automationWorkRuntime, channelNotifierUnavailable, linkedAddressProbe, type AutomationSeams } from './runtime.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 /** `telegramUnavailable` (P04-B): the channel configuration's refusal code when this worker cannot deliver Telegram notifications. */
 export type AutomationWorkerParts = { readonly handlers: Readonly<Record<string, WorkHandler>>; readonly sweep: () => Promise<unknown>; readonly telegram: boolean;
-  readonly telegramUnavailable: { readonly code: string; readonly reason: string | null } | null };
+  readonly telegramUnavailable: { readonly code: string; readonly reason: string | null } | null;
+  /** P01 (BUILD-FLOFI-PRODUCT-FIX-002): counts of linked chats whose stored address this worker can / cannot open; null without a notifier. */
+  readonly addressProbe: () => Promise<{ readonly checked: number; readonly unreadable: number } | null> };
 /** `seams` are the tests' clock, price source and Bot API double; production passes none. */
 export function automationWorkerParts(env: Env, db: Database, tenantId: string, logger: Logger,
   seams: AutomationSeams & { readonly now?: () => Date } = {}): AutomationWorkerParts | { readonly disabled: string; readonly reason: string | null } {
@@ -33,5 +35,6 @@ export function automationWorkerParts(env: Env, db: Database, tenantId: string, 
   // web deployment's dispatch instead of being recorded as undeliverable here.
   const handlers: Readonly<Record<string, WorkHandler>> = rt.notifier ? all : { 'automation.evaluate': all['automation.evaluate'] };
   return { handlers, sweep: () => sweepAutomations(rt), telegram: rt.notifier !== null,
-    telegramUnavailable: rt.notifier ? null : channelNotifierUnavailable(env, { tenantId }) ?? { code: 'TELEGRAM_ADAPTER_UNAVAILABLE', reason: null } };
+    telegramUnavailable: rt.notifier ? null : channelNotifierUnavailable(env, { tenantId }) ?? { code: 'TELEGRAM_ADAPTER_UNAVAILABLE', reason: null },
+    addressProbe: () => rt.notifier ? linkedAddressProbe(env, { db, tenantId }) : Promise.resolve(null) };
 }
