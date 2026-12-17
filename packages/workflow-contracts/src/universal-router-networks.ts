@@ -8,9 +8,11 @@
  * `sia.mayan.finance/v6/init` (`solana`/`base`/`arbitrum`/`ethereum`; no Robinhood Chain), Across `available-routes`
  * (EVM only; no Solana route).
  *
- * BTC-NATIVE-001: Bitcoin Mainnet (`bip122:000000000019d6689c085ae165831e93`, CAIP-2) is a DESTINATION-ONLY network: native BTC (8 decimals)
- * delivered to an explicit Bitcoin address. Relay `/chains` lists it as chain 8253038 (`bitcoin`, vm `bvm`, native currency sentinel
- * `bc1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqmql8k8`); LI.FI as 20000000000001. It is never a source and has no tokens.
+ * BTC-NATIVE-001: Bitcoin Mainnet (`bip122:000000000019d6689c085ae165831e93`, CAIP-2): native BTC (8 decimals) delivered to an explicit Bitcoin
+ * address. Relay `/chains` lists it as chain 8253038 (`bitcoin`, vm `bvm`, native currency sentinel `bc1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqmql8k8`,
+ * protocol v2 depository `bc1qzmtn0q92ayejt2hpffvlktcpmyy7vvsd06sefu`); LI.FI as 20000000000001. It has no tokens.
+ * BUILD-BITCOIN-CROSSCHAIN-004: Bitcoin is also a SOURCE of native BTC, through Relay only, from an owner-proven P2WPKH wallet that signs a PSBT FloFi
+ * builds itself (`UNIVERSAL_BITCOIN_ORIGIN_DESTINATIONS`). It is not one of the five account networks (`UNIVERSAL_SOURCE_NETWORK_KEYS`).
  */
 import { parseBitcoinAddress } from './bitcoin-address.js';
 export * from './bitcoin-address.js';
@@ -26,13 +28,13 @@ export const UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS = 500;
 
 export type UniversalEcosystem = 'EVM' | 'SOLANA' | 'BITCOIN';
 export type UniversalNetworkKey = 'solana' | 'base' | 'arbitrum-one' | 'ethereum' | 'robinhood' | 'bitcoin';
-/** The networks that can be a bridge source (every universal network except Bitcoin, which is destination-only). */
+/** The five account networks (every universal network except Bitcoin): EVM and Solana bridge sources and destinations. */
 export type UniversalSourceNetworkKey = Exclude<UniversalNetworkKey, 'bitcoin'>;
 export type UniversalNetwork = {
   readonly key: UniversalNetworkKey; readonly name: string; readonly chain: string; readonly ecosystem: UniversalEcosystem;
   /** EVM chain id; null on Solana and Bitcoin. */ readonly evmChainId: number | null;
   readonly native: { readonly nativeId: 'ETH' | 'SOL' | 'BTC'; readonly symbol: 'ETH' | 'SOL' | 'BTC'; readonly decimals: number };
-  /** BTC-NATIVE-001: false on Bitcoin — a destination-only network (never a source, no tokens). */ readonly source: boolean;
+  /** Whether the network can fund a bridge. BUILD-BITCOIN-CROSSCHAIN-004: true on Bitcoin too (native BTC through Relay; no tokens). */ readonly source: boolean;
   readonly explorer: string;
   readonly providers: { readonly relay: { readonly chainId: number; readonly slug: string }; readonly lifi: { readonly chainId: number };
     readonly mayan: string | null; readonly across: number | null };
@@ -56,15 +58,22 @@ export const UNIVERSAL_NETWORKS: Readonly<Record<UniversalNetworkKey, UniversalN
   robinhood: Object.freeze({ key: 'robinhood', name: 'Robinhood Chain', chain: 'eip155:4663', ecosystem: 'EVM', source: true, evmChainId: 4663,
     native: Object.freeze({ nativeId: 'ETH', symbol: 'ETH', decimals: 18 }), explorer: 'https://robinhoodchain.blockscout.com/',
     providers: Object.freeze({ relay: Object.freeze({ chainId: 4663, slug: 'robinhood' }), lifi: Object.freeze({ chainId: 4663 }), mayan: null, across: 4663 }) }),
-  bitcoin: Object.freeze({ key: 'bitcoin', name: 'Bitcoin', chain: BITCOIN_MAINNET, ecosystem: 'BITCOIN', source: false, evmChainId: null,
+  bitcoin: Object.freeze({ key: 'bitcoin', name: 'Bitcoin', chain: BITCOIN_MAINNET, ecosystem: 'BITCOIN', source: true, evmChainId: null,
     native: Object.freeze({ nativeId: 'BTC', symbol: 'BTC', decimals: 8 }), explorer: 'https://mempool.space/',
     providers: Object.freeze({ relay: Object.freeze({ chainId: 8253038, slug: 'bitcoin' }), lifi: Object.freeze({ chainId: 20000000000001 }), mayan: null, across: null }) }),
 });
 export const UNIVERSAL_NETWORK_KEYS = Object.freeze(Object.keys(UNIVERSAL_NETWORKS) as UniversalNetworkKey[]);
 export const universalNetworkOfChain = (chain: string): UniversalNetwork | null =>
   Object.values(UNIVERSAL_NETWORKS).find(network => network.chain === chain) ?? null;
-/** The networks that can be a bridge source (Bitcoin is destination-only). */
-export const UNIVERSAL_SOURCE_NETWORK_KEYS = Object.freeze(UNIVERSAL_NETWORK_KEYS.filter(key => UNIVERSAL_NETWORKS[key].source) as UniversalSourceNetworkKey[]);
+/** The five account networks (EVM and Solana). Bitcoin is a source of its own kind (`UNIVERSAL_BITCOIN_ORIGIN_DESTINATIONS`). */
+export const UNIVERSAL_SOURCE_NETWORK_KEYS = Object.freeze(UNIVERSAL_NETWORK_KEYS.filter(key => UNIVERSAL_NETWORKS[key].ecosystem !== 'BITCOIN') as UniversalSourceNetworkKey[]);
+/**
+ * BUILD-BITCOIN-CROSSCHAIN-004: the destinations of a native BTC source, every account network. Relay quoted all of them read-only on 2026-12-17
+ * (ETH and USDC on Ethereum and Base; ETH, USDC and USDT on Arbitrum One; SOL, USDC and USDT on Solana; ETH and USDG on Robinhood Chain).
+ */
+export const UNIVERSAL_BITCOIN_ORIGIN_DESTINATIONS: readonly UniversalSourceNetworkKey[] = UNIVERSAL_SOURCE_NETWORK_KEYS;
+/** Relay protocol v2's Bitcoin depository (`/chains`, `protocol.v2.depository` of chain 8253038, read 2026-12-17): an MPC-held P2WPKH address. */
+export const RELAY_BITCOIN_DEPOSITORY = 'bc1qzmtn0q92ayejt2hpffvlktcpmyy7vvsd06sefu';
 /** Every directed combination of two distinct networks between the five account networks (20). Bitcoin destinations are listed apart. */
 export const UNIVERSAL_DIRECTED_PAIRS: readonly { readonly source: UniversalSourceNetworkKey; readonly destination: UniversalSourceNetworkKey }[] = Object.freeze(
   UNIVERSAL_SOURCE_NETWORK_KEYS.flatMap(source => UNIVERSAL_SOURCE_NETWORK_KEYS.filter(destination => destination !== source).map(destination => Object.freeze({ source, destination }))));

@@ -70,8 +70,10 @@ export const universalAmountCeiling = (network: UniversalNetwork): bigint =>
 export function createUniversalBridgeNode(nodeId: string, fields: UniversalBridgeFields): Node {
   const source = networkOf(fields.sourceChain, 'UNIVERSAL_SOURCE_NETWORK_UNSUPPORTED'), destination = networkOf(fields.destinationChain, 'UNIVERSAL_DESTINATION_NETWORK_UNSUPPORTED');
   if (source.chain === destination.chain) fail('UNIVERSAL_SAME_NETWORK');
-  // BTC-NATIVE-001: Bitcoin is destination-only (no Bitcoin wallet signs in FloFi), and only native BTC exists there.
+  // BTC-NATIVE-001: only native BTC exists on Bitcoin. BUILD-BITCOIN-CROSSCHAIN-004: Bitcoin funds a bridge only through Relay (its route is a PSBT
+  // FloFi builds and the owner's proven P2WPKH wallet signs); every other provider is refused for a Bitcoin source.
   if (!source.source) fail('UNIVERSAL_SOURCE_NETWORK_UNSUPPORTED');
+  if (source.ecosystem === 'BITCOIN' && fields.providers.some(provider => provider !== 'relay')) fail('UNIVERSAL_BITCOIN_SOURCE_PROVIDER_UNSUPPORTED');
   const input = assetRef(source, fields.inputAsset, 'UNIVERSAL_INPUT_ASSET_INVALID'), output = assetRef(destination, fields.outputAsset, 'UNIVERSAL_OUTPUT_ASSET_INVALID');
   if (typeof fields.amount !== 'string' || !UNITS.test(fields.amount) || BigInt(fields.amount) < 1n || BigInt(fields.amount) > universalAmountCeiling(source))
     fail('UNIVERSAL_AMOUNT_OUT_OF_RANGE');
@@ -160,7 +162,19 @@ export type UniversalRouteSource =
        */
       readonly unwrap?: { readonly token: string; readonly amount: string } }
   | { readonly ecosystem: 'SOLANA'; readonly chainId: string;
-      readonly instruction: { readonly programId: string; readonly accounts: readonly UniversalSolanaAccount[]; readonly data: string } };
+      readonly instruction: { readonly programId: string; readonly accounts: readonly UniversalSolanaAccount[]; readonly data: string } }
+  /**
+   * BUILD-BITCOIN-CROSSCHAIN-004: a native BTC deposit to Relay's Bitcoin depository. What binds it to the order is in the transaction itself: one
+   * output paying exactly `amount` satoshis to `depository`, and exactly one OP_RETURN output whose single push is the ASCII text `0x<orderId>`
+   * (`memo`, hex). FloFi builds and verifies the transaction (inputs, change, fee) from the owner's verified spendable outputs at Simulate; the
+   * route commits only to what the order requires.
+   */
+  | { readonly ecosystem: 'BITCOIN'; readonly chainId: string; readonly deposit: { readonly depository: string; readonly amount: string; readonly memo: string } };
+/** BUILD-BITCOIN-CROSSCHAIN-004: the OP_RETURN data binding a native BTC deposit to a Relay order: the ASCII text `0x<orderId>`, as hex. */
+export const relayBitcoinOrderMemo = (orderId: string): string => {
+  if (!HASH.test(orderId)) fail('UNIVERSAL_ROUTE_ORDER_INVALID');
+  return [...orderId].map(char => char.charCodeAt(0).toString(16).padStart(2, '0')).join('');
+};
 /**
  * The provider order the source deposit commits to. Relay protocol v2: `orderId` = EIP-712 hashStruct of `orderData`.
  * BUILD-FLOFI-MAYAN-INTEGRATION-001 `MAYAN_FAST_MCTP_V1`: Mayan's direct FAST_MCTP bridge (Circle CCTP V2). `orderId` is the bridge ledger
@@ -298,6 +312,13 @@ export function canonicalizeUniversalRoute(route: UniversalRoute): UniversalRout
     if (unwrapping && !unwrap) fail('UNIVERSAL_ROUTE_TRANSACTION_INVALID');
     // `unwrap` is written only when present, so every route reviewed before it existed keeps its exact commitment.
     sourceTx = { ecosystem: 'EVM', chainId: source.chain, approval, deposit: { to, data: d.data, value: d.value }, ...unwrap ? { unwrap } : {} };
+  } else if (s.ecosystem === 'BITCOIN') {
+    // BUILD-BITCOIN-CROSSCHAIN-004: only the native coin, exactly the input amount, to a canonical Bitcoin address, with a memo of the order id's size.
+    const d = s.deposit;
+    if (unwrapping || inputToken.kind !== 'NATIVE' || !d || units(d.amount, 'UNIVERSAL_ROUTE_TRANSACTION_INVALID') !== inputAmount || typeof d.memo !== 'string'
+        || !/^(?:[0-9a-f]{2}){66}$/.test(d.memo)) fail('UNIVERSAL_ROUTE_TRANSACTION_INVALID');
+    sourceTx = { ecosystem: 'BITCOIN', chainId: source.chain, deposit: { depository: canonicalUniversalAddress(source, d.depository, 'UNIVERSAL_ROUTE_TRANSACTION_INVALID'),
+      amount: inputAmount, memo: d.memo } };
   } else {
     if (unwrapping) fail('UNIVERSAL_ROUTE_TRANSACTION_INVALID');
     const ix = s.instruction;
@@ -322,6 +343,9 @@ export function canonicalizeUniversalRoute(route: UniversalRoute): UniversalRout
       !Array.isArray(o.refunds) || (mayan ? o.refunds.length > 1 || route.provider !== 'mayan' || sourceTx.ecosystem !== (mayanEvm ? 'EVM' : 'SOLANA')
         : o.refunds.length < 1 || o.refunds.length > 4)) fail('UNIVERSAL_ROUTE_ORDER_INVALID');
   if (route.provider === 'mayan' && !mayan) fail('UNIVERSAL_ROUTE_ORDER_INVALID');
+  // A native BTC deposit funds only a Relay order, at that order's depository, bound by its own id.
+  if (sourceTx.ecosystem === 'BITCOIN' && (o.kind !== 'RELAY_V2' || route.provider !== 'relay' || o.depository !== sourceTx.deposit.depository
+      || sourceTx.deposit.memo !== relayBitcoinOrderMemo(o.orderId))) fail('UNIVERSAL_ROUTE_ORDER_INVALID');
   // A Swift order is refunded on the source chain, to the depositor, never anywhere else.
   if (mayanSwift && (o.refunds.length !== 1 || o.refunds[0]?.chainId !== source.chain || o.refunds[0]?.recipient !== depositor)) fail('UNIVERSAL_ROUTE_ORDER_INVALID');
   const order: UniversalRouteOrder = { kind: o.kind, orderId: o.orderId, orderData: JSON.parse(canonicalJson(o.orderData)) as Record<string, unknown>, solver: o.solver,
@@ -387,10 +411,15 @@ export function compareUniversalRoutes(reviewedInput: UniversalRoute, candidateI
     if (a.source.instruction.data.slice(0, 18) !== b.source.instruction.data.slice(0, 18)) changes.add('TRANSACTION_FUNCTION_CHANGED');
     if (!same(a.source.instruction.accounts.map(x => [x.isSigner, x.isWritable]), b.source.instruction.accounts.map(x => [x.isSigner, x.isWritable])))
       changes.add('TRANSACTION_TARGET_CHANGED');
-  }
+  } else if (a.source.ecosystem === 'BITCOIN' && b.source.ecosystem === 'BITCOIN') {
+    // BUILD-BITCOIN-CROSSCHAIN-004: the depository and the paid amount; the memo follows the order id (compared below, EXACT only).
+    if (a.source.deposit.depository !== b.source.deposit.depository) changes.add('TRANSACTION_TARGET_CHANGED');
+    if (a.source.deposit.amount !== b.source.deposit.amount) changes.add('VALUE_CHANGED');
+  } else if (a.source.ecosystem !== b.source.ecosystem) changes.add('TRANSACTION_TARGET_CHANGED');
   if (a.order.depository !== b.order.depository || a.order.kind !== b.order.kind) changes.add('BRIDGE_CONTRACT_CHANGED');
   if (mode === 'EXACT') {
-    const data = (r: UniversalRoute) => r.source.ecosystem === 'EVM' ? r.source.deposit.data : canonicalJson(r.source.instruction);
+    const data = (r: UniversalRoute) => r.source.ecosystem === 'EVM' ? r.source.deposit.data : r.source.ecosystem === 'BITCOIN' ? r.source.deposit.memo
+      : canonicalJson(r.source.instruction);
     if (data(a) !== data(b)) changes.add('CALLDATA_CHANGED');
     if (!same(a.quote, b.quote) || a.expectedOutput !== b.expectedOutput || a.minimumOutput !== b.minimumOutput || !same(a.fees, b.fees) || a.order.orderId !== b.order.orderId)
       changes.add('QUOTE_CHANGED');
