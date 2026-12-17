@@ -46,3 +46,14 @@ describe('APPV2 wallet value', () => {
     expect(formatUsd('1248.30', 'EN')).toBe('$1,248.30');
   });
 });
+
+// BUILD-FLOFI-PRODUCT-FIX-004 (P02/P03): after a run settles, the kept answer is read again once for the same wallets; nothing when no wallet was read.
+describe('revalidatePortfolio', () => {
+  it('with no wallet read on this page, asks nothing', async () => {
+    const fetch = vi.fn(); vi.stubGlobal('fetch', fetch);
+    const { revalidatePortfolio } = await import('./portfolio-store');
+    revalidatePortfolio();
+    expect(fetch).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+});
