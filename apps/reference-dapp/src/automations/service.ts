@@ -269,7 +269,9 @@ export function createAutomationService(deps: ServiceDeps) {
       return { rules: rules.map(r => ruleView(r, counts.get(r.ruleId) ?? 0)), pending: pending.filter(o => o.state === 'PENDING_OWNER' || o.state === 'APPROVAL_CREATED'),
         recent: [...pending.filter(o => o.state === 'COMPLETED'), ...recent], capabilities: await capabilities(owner),
         telegram: { available: deps.telegramAvailable, linked: linked ? { expiresAt: linked.expiresAt.toISOString(), scope: linked.scope } : null,
-          account: deps.telegramAvailable ? await accountNotifications(owner, account, now) : null } };
+          account: deps.telegramAvailable ? await accountNotifications(owner, account, now) : null,
+          ...deps.telegramAvailable && !(account !== null && ACCOUNT_ID.test(account)) && await accountLinksAvailable(deps.db)
+            ? { heldByAccount: await accountOfWallet(deps.db, config.tenantId, owner) !== null } : {} } };
     },
 
     async create(owner: Owner, input: unknown, proposalId?: string): Promise<RuleView> {
@@ -469,7 +471,7 @@ export function createAutomationService(deps: ServiceDeps) {
       if (!await deps.allow(forAccount ? accountBucket(config.keys, account!) : ownerBucket(config.keys, owner), 5, 3_600, now)) refuse('AUTOMATION_LINK_RATE_LIMITED');
       const { code, expiresAt } = forAccount ? await createAccountLinkCode(deps.db, config.tenantId, config.keys, account!, now)
         : await createLinkCode(deps.db, config.tenantId, config.keys, owner, now);
-      return { code, expiresAt: expiresAt.toISOString(), command: `automations ${code}` };
+      return { code, expiresAt: expiresAt.toISOString(), command: `automations ${code}`, scope: forAccount ? 'ACCOUNT' : 'WALLET' };
     },
     /**
      * P06: one action ends the account's link (when signed in) and this wallet's own link, if any.

@@ -161,6 +161,8 @@ const COMMANDS: readonly (readonly [Exclude<TurnAction, 'REPLY' | 'PROPOSE' | 'I
   // BUILD-AUTOMATION-001: link this chat to an owner's automation notifications with the one-time code shown in FloFi. Never authority.
   ['SUBSCRIBE', /^(?:automations?|notifications?) ([a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})$/, 'EN'],
   ['SUBSCRIBE', /^(?:automa[cç](?:[oõ]es|[aã]o)|notifica[cç](?:[oõ]es|[aã]o)) ([a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})$/, 'PT'],
+  // BUILD-FLOFI-PRODUCT-FIX-004 (P01): the code alone, pasted from FloFi when Telegram's Start button did not carry it.
+  ['SUBSCRIBE', /^([a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})$/, null],
 ];
 /** Messages that sound like an authorization. In a channel they never are one. */
 // A confirmation — alone or chained ("yes, execute it", "sim, pode executar agora") — is answered with the zero-authority notice.
@@ -309,7 +311,10 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   if (stepCommand) state = { ...state, language: stepCommand[2] };
   if (memoryCommand) state = { ...state, language: memoryCommand[2] };
   const m = channelCopy(state.language), greet = (replies: ChannelReply[]) => state.greeted ? replies : [text(m.firstContact(input.support, input.privacy)), ...replies];
-  const startingSubscription = content.kind === 'TEXT' && content.telegramStart && local?.[0] === 'SUBSCRIBE';
+  // BUILD-FLOFI-PRODUCT-FIX-004 (P01): a one-time code the person sends — through Telegram's Start payload, the typed command or the code alone — is
+  // their explicit request to reconnect, so it reaches the subscription path even after STOP (only a code FloFi issued and nobody used links).
+  // Anything else from an opted-out chat stays ignored, as before.
+  const startingSubscription = content.kind === 'TEXT' && local?.[0] === 'SUBSCRIBE';
   if (optedOut && !startingSubscription) return local?.[0] === 'OPT_IN' ? decision('OPT_IN', 'OPTED_IN', [text(m.optedIn), text(m.help(input.support, input.privacy))], { ...freshState(state.language), greeted: true })
     : decision('IGNORE', 'IGNORED_OPTED_OUT', []);
   // BTC-NATIVE-001 (security review): an open Buy Bitcoin question lives for exactly one turn; any other turn (CANCEL, a new request…) drops it.

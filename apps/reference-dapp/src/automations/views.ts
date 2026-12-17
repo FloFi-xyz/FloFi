@@ -68,7 +68,10 @@ export type CapabilityView = {
  * 0044 is applied; null otherwise): whether it has linked a chat, and whether it holds this wallet (a wallet it does not hold is not covered).
  */
 export type TelegramView = { readonly available: boolean; readonly linked: { readonly expiresAt: string; readonly scope?: 'WALLET' | 'ACCOUNT' } | null;
-  readonly account?: { readonly linked: boolean; readonly holdsWallet: boolean } | null };
+  readonly account?: { readonly linked: boolean; readonly holdsWallet: boolean } | null;
+  /** P01 (BUILD-FLOFI-PRODUCT-FIX-004): without an account session, whether this verified wallet belongs to a FloFi account (its code would link
+   *  this wallet only; signing in links every wallet of the account). Absent with a session. */
+  readonly heldByAccount?: boolean };
 export type OverviewView = { readonly rules: readonly RuleView[]; readonly pending: readonly OccurrenceView[]; readonly recent: readonly OccurrenceView[];
   readonly capabilities: CapabilityView; readonly telegram: TelegramView };
 export type RuleHistoryView = { readonly rule: RuleView; readonly entries: readonly HistoryEntryView[]; readonly occurrences: readonly OccurrenceView[] };
@@ -77,4 +80,5 @@ export type OpenedView = { readonly approvalUrl: string; readonly expiresAt: str
 export type ReplacedView = { readonly created: RuleView; readonly archived: RuleView };
 /** The schedule part an owner may change by replacement; the time zone stays the rule's. */
 export type SchedulePatchView = { readonly frequency: 'DAILY' | 'WEEKLY'; readonly weekday: number | null; readonly time: string };
-export type LinkCodeView = { readonly code: string; readonly expiresAt: string; readonly command: string };
+/** P01 (BUILD-FLOFI-PRODUCT-FIX-004): `scope` says what the code links — every wallet of the signed-in account, or this wallet only. */
+export type LinkCodeView = { readonly code: string; readonly expiresAt: string; readonly command: string; readonly scope?: 'ACCOUNT' | 'WALLET' };

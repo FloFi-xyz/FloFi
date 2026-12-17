@@ -417,6 +417,10 @@ export function CreateForm({ capabilities, owner, busy, run, initial, onCreated,
 
 /** The notice after a successful operation: fixed, or read from the operation's own result (BUILD-FLOFI-PRODUCT-FIX-003 P01). */
 type Done = string | ((result: { ok: boolean; code?: string; value?: unknown }) => string | undefined);
+/** P01: how often an open connection code re-reads the persisted link state, and the bot's own links for a code (Telegram app, Telegram Web). */
+const LINK_POLL_MS = 4_000;
+export const telegramStartUrl = (code: string) => `https://t.me/FloFiAppBot?start=auto_${encodeURIComponent(code)}`;
+export const telegramWebUrl = (code: string) => `https://web.telegram.org/k/#?tgaddr=${encodeURIComponent(`tg://resolve?domain=FloFiAppBot&start=auto_${code}`)}`;
 // ── Notifications ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 function Notifications({ overview, owner, busy, run, wallet, reload }: { reload?: () => void; overview: OverviewView; owner: WorkflowOwner; busy: boolean; run: (work: () => Promise<{ ok: boolean; code?: string }>, done?: Done) => Promise<boolean>;
   /** BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P04): the heading naming the wallet, when the page shows the Telegram link of more than one of the person's wallets (each has its own). */
@@ -427,7 +431,20 @@ function Notifications({ overview, owner, busy, run, wallet, reload }: { reload?
   useEffect(() => { if (linked) setCode(null); }, [linked]);
   const active = useRef(false);
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
-  // The primary overview already refreshes on return. A guest's second wallet has its own overview.
+  // BUILD-FLOFI-PRODUCT-FIX-004 (P01): the link is made in Telegram (often on another device), so while a code is open and nothing is linked yet the
+  // persisted state is read again every few seconds — bounded by the code's own expiry, stopped once linked, on unmount or when the code is replaced.
+  const [expired, setExpired] = useState(false), [copied, setCopied] = useState(false);
+  useEffect(() => {
+    setExpired(false); setCopied(false);
+    if (!code || linked) return;
+    const left = Date.parse(code.expiresAt) - Date.now();
+    if (!(left > 0)) { setExpired(true); return; }
+    const poll = reload ? setInterval(() => { if (document.visibilityState === 'visible') reload(); }, LINK_POLL_MS) : undefined;
+    const end = setTimeout(() => { clearInterval(poll); setExpired(true); }, left);
+    return () => { clearInterval(poll); clearTimeout(end); };
+  }, [code, linked, reload]);
+  const copy = () => { if (!code) return; void navigator.clipboard?.writeText(code.command).then(() => { if (active.current) setCopied(true); }, () => undefined); };
+  // The overview also refreshes on return to this tab.
   useEffect(() => {
     if (!reload || !code || linked) return;
     const wake = () => { if (document.visibilityState === 'visible') reload(); };
@@ -440,12 +457,12 @@ function Notifications({ overview, owner, busy, run, wallet, reload }: { reload?
   // another FloFi account than the one signed in here) is reported, never presented as disconnected; the overview refreshes either way.
   const unlink = async () => {
     const result = await unlinkTelegram(owner);
-    if (result.ok && result.value.linked) { reload?.(); return { ok: false, code: 'AUTOMATION_CHAT_LINK_HELD_ELSEWHERE' }; }
+    if (result.ok && result.value.linked) return { ok: false, code: 'AUTOMATION_CHAT_LINK_HELD_ELSEWHERE' };
     return result;
   };
   const connect = () => {
     if (code && Date.now() < Date.parse(code.expiresAt)) {
-      try { window.location.assign('https://t.me/FloFiAppBot?start=auto_' + encodeURIComponent(code.code)); } catch { /* Manual command stays available. */ }
+      try { window.location.assign(telegramStartUrl(code.code)); } catch { /* Manual command stays available. */ }
       return;
     }
     // Reserve the browsing context during the click. If the popup is unavailable, navigate this tab after issuing the same single-use code.
@@ -458,7 +475,7 @@ function Notifications({ overview, owner, busy, run, wallet, reload }: { reload?
       const result = await createTelegramLinkCode(owner);
       if (result.ok && active.current) {
         setCode(result.value);
-        const url = `https://t.me/FloFiAppBot?start=auto_${encodeURIComponent(result.value.code)}`;
+        const url = telegramStartUrl(result.value.code);
         try {
           if (tab && !tab.closed) {
             tab.location.replace(url);
@@ -483,7 +500,13 @@ function Notifications({ overview, owner, busy, run, wallet, reload }: { reload?
           : overview.telegram.account?.linked && !overview.telegram.account.holdsWallet ? <p><strong>{t('Telegram')}:</strong> {t('your FloFi account has a linked chat, but this wallet is not linked to your account, so its automations do not notify there. Link this wallet to your FloFi account to include it.')}</p>
           : <><p><strong>{t('Telegram')}:</strong> {t('not linked.')} <button type="button" className="workspace-action" disabled={busy}
             onClick={connect}>{t('Connect Telegram')}</button></p>
-            {code && <p role="status">{t('Send this message to the FloFi bot within 10 minutes:')} <code>{code.command}</code></p>}</>}
+            {code && (expired ? <p role="status">{t('This code expired. Choose Connect Telegram for a new one.')}</p> : <div role="status" data-telegram-code="">
+              <p>{t('Waiting for Telegram. In the FloFi bot chat, tap Start. If Telegram did not open or Start did nothing, send this message to @FloFiAppBot within 10 minutes:')}
+                {' '}<code>{code.command}</code> <button type="button" className="workspace-action" onClick={copy}>{t(copied ? 'Copied' : 'Copy')}</button></p>
+              <p><a href={telegramStartUrl(code.code)} target="_blank" rel="noopener noreferrer">{t('Open Telegram')}</a>
+                {' · '}<a href={telegramWebUrl(code.code)} target="_blank" rel="noopener noreferrer">{t('Open Telegram Web')}</a></p>
+              {code.scope === 'WALLET' && overview.telegram.heldByAccount && <p className="muted">{t('This code connects this wallet only. Sign in to your FloFi account to connect Telegram for every wallet of the account.')}</p>}
+            </div>)}</>}
       <p className="muted">{t('A notification never authorizes anything. It only brings you back here, where your own wallet decides.')}</p>
     </div>
   </section>;
@@ -686,6 +709,8 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
   }, [scope]);
   const load = useCallback(() => { void read(true); }, [read]);
   const refresh = useCallback(() => read(false, true), [read]);
+  /** P01: the Notifications section re-reads the overview while a Telegram code is open; a read in flight is joined, never aborted. */
+  const reloadPrimary = useCallback(() => { void read(false); }, [read]);
   useEffect(() => { setMode('CONFIRM'); setNotice(''); }, [ownerKey, proofReader]);
   // BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: what the person typed survives a change of wallet (connecting or switching to the wallet a route needs
   // selects it in the header); it is discarded when the signed-in FloFi account changes, so nothing of another account's session stays (2f58e2b).
@@ -938,7 +963,7 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
                 <DelegatedAuthorizations overview={delegation.overview!} owner={owner} busy={busy} run={run} onReview={setReview}/>
               </section>}
               {!showSignatures && recentPanel}
-              <details className="ux-details automation-notification-settings"><summary>{t('Notification settings')}</summary><Notifications key={`${ownerKey}:${accountKey}`} overview={overview} owner={owner} busy={busy} run={run}
+              <details className="ux-details automation-notification-settings"><summary>{t('Notification settings')}</summary><Notifications key={`${ownerKey}:${accountKey}`} overview={overview} owner={owner} busy={busy} run={run} reload={reloadPrimary}
                 {...perWalletLinks && ownerWallet ? { wallet: t('Notifications for your {0} wallet {1}', ...ownerWallet) } : {}}/>{perWalletLinks && otherKind_ && <Notifications key={`${other!.namespace}:${other!.address}`} reload={reloadOther} overview={otherOverview!} owner={other!} busy={busy} run={runOther}
                   wallet={t('Notifications for your {0} wallet {1}', ...otherKind_)}/>}</details>
             </>}
