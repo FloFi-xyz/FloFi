@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Observations only. This module cannot submit, retry, reconcile or recover an execution. */
+import { EXECUTION_EXPLANATIONS, executionOutcome } from './execution-explanation';
 import { BITCOIN_MAINNET, UNIVERSAL_NETWORKS, universalNetworkOfChain } from '@defi-workflow-engine/workflow-contracts';
 import { financialAttemptState } from './financial-run-status';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
@@ -498,7 +499,8 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
     ? 'FloFi is checking delivery on the destination network. Checking status requires no signature.'
     : 'The deposit was observed. FloFi is waiting for source network finality. Checking status requires no signature.');
   const message = refunded ? source.kind === 'universal' ? REFUND_CONFIRMED_MESSAGE : REFUND_RECORDED_MESSAGE : refundMessage ? refundMessage
-    : lifecycleState === 'uncertain' ? 'The current request cannot be confirmed or ruled out. No transaction is repeated.' : lifecycleState === 'attention' ? 'The current step could not complete. Any confirmed actions remain recorded. Nothing is retried automatically.' : lifecycleState === 'complete' ? planUnavailable ? 'The saved requests are confirmed. Original workflow details remain unavailable.' : 'All workflow actions are confirmed in the current execution record.'
+    // P06 (BUILD-FLOFI-PRODUCT-FIX-002): an unresolved or failed run says what happened, whether funds moved and the safe next step.
+    : lifecycleState === 'uncertain' ? EXECUTION_EXPLANATIONS.UNRESOLVED : lifecycleState === 'attention' ? EXECUTION_EXPLANATIONS[executionOutcome(operations) ?? 'INCOMPLETE'] : lifecycleState === 'complete' ? planUnavailable ? 'The saved requests are confirmed. Original workflow details remain unavailable.' : 'All workflow actions are confirmed in the current execution record.'
     : lifecycleState === 'idle' ? superseded ? source.kind === 'uniswap-pool' ? 'An earlier wallet request was not sent and the Review was refreshed. Check the updated Review and authorize it again.'
       : 'An earlier wallet request was not sent and the route was re-quoted. Review the fresh quote and authorize it again.'
       : 'Simulated or reviewed only: no wallet request was made, so nothing was sent.'

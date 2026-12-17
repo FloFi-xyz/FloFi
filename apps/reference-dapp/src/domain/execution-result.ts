@@ -3,6 +3,7 @@
 import type { ExecutionLifecycle } from './execution-lifecycle';
 import { shellChainLabel } from './product-shell';
 import { walletNonceMessage } from './wallet-nonce';
+import { EXECUTION_EXPLANATIONS, executionOutcome } from './execution-explanation';
 
 export type ExecutionResult = {
   label: string;
@@ -30,9 +31,10 @@ export function projectExecutionResult(progress: ExecutionLifecycle | null | und
     message: progress.planUnavailable ? 'The saved requests are confirmed. Original workflow details remain unavailable.' : progress.evidence?.attention.length ? 'All workflow steps are confirmed. A recorded allowance still needs attention.' : 'All workflow steps are confirmed in the current execution record.',
     tone: progress.evidence?.attention.length ? 'attention' : 'ready', completed, total, countLabel, networks,
   };
+  // P06 (BUILD-FLOFI-PRODUCT-FIX-002): what happened, whether funds moved and what to do, from the recorded states.
   if (progress.state === 'uncertain') return {
     label: 'Execution status unresolved',
-    message: 'FloFi has not yet confirmed the final state. Confirmed actions remain recorded.',
+    message: EXECUTION_EXPLANATIONS.UNRESOLVED,
     tone: 'attention', completed, total, countLabel, networks,
   };
   const operations = progress.steps.flatMap(step => step.operations);
@@ -50,12 +52,17 @@ export function projectExecutionResult(progress: ExecutionLifecycle | null | und
   // BUILD-FLOFI-LIQUIDITY-EXECUTION-UX-FIX-001 (EXEC-01): a request stopped because its Review expired before the wallet was asked says exactly
   // that, and how to continue — never "declined" or "cancelled", which would describe something the owner did.
   const expiredReview = incomplete.some(operation => operation.state === 'not-submitted' && !operation.hash && /_REVIEW_EXPIRED$/.test(operation.reason ?? ''));
+  // P06 (BUILD-FLOFI-PRODUCT-FIX-002): an expired request (it was left out above, so the card said only "needs attention") and every other ending
+  // explain what happened, whether funds moved and the safe next step.
+  const outcome = executionOutcome(operations, { declined: index => progress.evidence?.operations[operations[index]!.id]?.failure === 'declined' });
+  const partial = completed > 0 || confirmedActions || confirmedApproval;
   return {
-    label: completed > 0 || confirmedActions || confirmedApproval ? 'Execution partially completed' : declined || nothingSent ? 'Transaction not submitted' : definitiveFailure ? 'Execution failed' : 'Execution needs attention',
-    message: expiredReview ? (completed > 0 || confirmedActions || confirmedApproval ? REVIEW_EXPIRED_CONTINUE : REVIEW_EXPIRED_NOTHING_SENT)
+    label: partial ? 'Execution partially completed' : outcome === 'EXPIRED' ? 'Transaction expired' : declined || nothingSent ? 'Transaction not submitted'
+      : definitiveFailure ? 'Execution failed' : 'Execution needs attention',
+    message: expiredReview ? (partial ? REVIEW_EXPIRED_CONTINUE : REVIEW_EXPIRED_NOTHING_SENT)
       : approvalOnly ? 'An earlier approval is confirmed. The remaining request did not complete. Network costs and token allowance may remain.'
-      : declined ? 'Wallet confirmation was declined. Earlier confirmed requests remain recorded.' : definitiveFailure ? 'A recorded action failed. Earlier confirmed actions remain recorded.'
-      : nothingSent ? nonceReason ?? 'No transaction from this run was sent, so nothing reached the network. The step result explains why.' : 'The run has an incomplete action. Any confirmed actions remain recorded.',
+      : nonceReason && nothingSent ? nonceReason
+      : outcome ? EXECUTION_EXPLANATIONS[outcome] : EXECUTION_EXPLANATIONS.INCOMPLETE,
     tone: 'attention', completed, total, countLabel, networks,
   };
 }

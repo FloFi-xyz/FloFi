@@ -251,11 +251,13 @@ export function ActionRail({ id, expanded, onToggle, onScroll, children }: { id:
   </div>;
 }
 /** The one-line Canvas footer: the step count and the workflow review's own warnings, or nothing more when no review is known. */
-export function canvasFootLine(count: number, overview: Pick<EditorOverview, 'attention' | 'invalid'> | undefined, tr: (value: string, ...parameters: (string | number)[]) => string): string {
+export function canvasFootLine(count: number, overview: Pick<EditorOverview, 'attention' | 'invalid' | 'execution'> | undefined, tr: (value: string, ...parameters: (string | number)[]) => string): string {
   const steps = tr(count === 1 ? '{0} step' : '{0} steps', count);
   if (!overview) return steps;
   const warnings = overview.attention.length ? tr(overview.attention.length === 1 ? '1 step needs attention' : '{0} steps need attention', overview.attention.length)
-    : overview.invalid ? tr('Edit not applied') : tr('No warnings');
+    : overview.invalid ? tr('Edit not applied')
+    // P06 (BUILD-FLOFI-PRODUCT-FIX-002): never "No warnings" beside an execution that needs attention or is unresolved.
+    : overview.execution === 'attention' ? tr('Execution needs attention') : overview.execution === 'uncertain' ? tr('Execution status uncertain') : tr('No warnings');
   return `${steps} · ${warnings}`;
 }
 

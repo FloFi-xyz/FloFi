@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-/** BUILD-FLOFI-PRODUCT-FIX-002: Portfolio liquidity card (P03), position actions (P04), protocol links (P05). New keys only. */
+/** BUILD-FLOFI-PRODUCT-FIX-002: Portfolio liquidity card (P03), position actions (P04), protocol links (P05), execution explanations (P06). New keys only. */
 export const portugueseProductFix002: Readonly<Record<string, string>> = {
   'View on {0}': 'Ver em {0}',
   'Estimated value': 'Valor estimado',
@@ -19,4 +19,19 @@ export const portugueseProductFix002: Readonly<Record<string, string>> = {
     'O pool desta posição não corresponde mais ao pool verificado pela FloFi. Atualize as posições; nada foi enviado.',
   'FloFi cannot prepare actions for Uniswap positions on this network yet. You can manage it on Uniswap; nothing was sent.':
     'A FloFi ainda não prepara ações para posições da Uniswap nesta rede. Você pode gerenciá-la na Uniswap; nada foi enviado.',
+  // P06: what happened, whether funds moved and what to do now.
+  'No transaction from this run was sent, so no funds moved. Review the workflow again and sign when you are ready.':
+    'Nenhuma transação desta execução foi enviada, então nenhum fundo foi movimentado. Revise o fluxo de novo e assine quando estiver pronto.',
+  'You declined the request in your wallet, so nothing was sent and no funds moved. Review the workflow again and sign when you are ready.':
+    'Você recusou o pedido na sua carteira, então nada foi enviado e nenhum fundo foi movimentado. Revise o fluxo de novo e assine quando estiver pronto.',
+  'The request expired before the network included it and can no longer execute, so no funds moved and no network fee was charged. Refresh the quote and sign again if you still want it.':
+    'O pedido expirou antes de a rede incluí-lo e não pode mais ser executado, então nenhum fundo foi movimentado e nenhuma taxa de rede foi cobrada. Atualize a cotação e assine de novo se ainda quiser.',
+  'The transaction reached the network but was reverted, so the amount did not move. The network fee for the attempt was still charged. Review the workflow before you try again.':
+    'A transação chegou à rede, mas foi revertida, então o valor não foi movimentado. A taxa de rede da tentativa foi cobrada mesmo assim. Revise o fluxo antes de tentar de novo.',
+  'FloFi cannot yet confirm whether the transaction executed, so the outcome is still unverified. Do not sign it again: FloFi keeps checking the network. Check the transaction status for the latest.':
+    'A FloFi ainda não consegue confirmar se a transação foi executada, então o resultado ainda não foi verificado. Não assine de novo: a FloFi continua verificando a rede. Consulte o status da transação para a informação mais recente.',
+  'Some steps are confirmed and their funds moved as recorded; the next step did not complete. Review the remaining steps before you continue. Confirmed steps are never repeated.':
+    'Algumas etapas estão confirmadas e seus fundos foram movimentados como registrado; a etapa seguinte não foi concluída. Revise as etapas restantes antes de continuar. Etapas confirmadas nunca se repetem.',
+  'A step did not complete. Any confirmed steps stay recorded and nothing is retried automatically. Check the step for details before you continue.':
+    'Uma etapa não foi concluída. Etapas confirmadas continuam registradas e nada é repetido automaticamente. Confira a etapa para ver os detalhes antes de continuar.',
 };
