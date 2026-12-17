@@ -4,7 +4,7 @@ import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { HookHarness, deferred } from '../test-utils/hook-harness';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
 import { usePendingSignatures, AutomationInbox, AutomationsWorkspace, CreateForm, bpsToPercent, percentToBps, type RouteWallet } from './automations-workspace';
-import { createTelegramLinkCode } from '../app/automation-action';
+import { createTelegramLinkCode, unlinkTelegram } from '../app/automation-action';
 import { WalletProof } from './wallet-proof';
 import type { CapabilityView, OverviewView } from '../automations/views';
 const f = vi.hoisted(() => ({ overview: vi.fn(), create: vi.fn(), history: vi.fn(), enabled: true, availability: null as null | { enabled: boolean; code: string | null } | Error,
@@ -616,6 +616,31 @@ describe('P06: account-level Telegram in the Notifications section', () => {
     f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: telegram({ linked: true, holdsWallet: true }) } });
     focus(); await flush();
     expect(textOf(render(notificationSections(work())[0]!))).toContain('Unlink');
+    child.unmount();
+  });
+
+  // BUILD-FLOFI-PRODUCT-FIX-003 (P01): the page reported "Telegram unlinked." whatever the server removed; the result now decides what is said,
+  // and the refreshed overview replaces Unlink with Connect Telegram.
+  it.each([
+    [{ unlinked: true, linked: false }, 'Telegram unlinked.', true],
+    [{ unlinked: false, linked: false }, 'Telegram was not linked.', true],
+    [{ unlinked: false, linked: true }, 'Telegram is still linked through another FloFi account. Sign in with that account to disconnect it.', false],
+  ])('Unlink reports what the server confirmed (%o)', async (result, said, cleared) => {
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: telegram({ linked: true, holdsWallet: true }) } });
+    vi.mocked(unlinkTelegram).mockImplementation(async () => {
+      f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: cleared ? { available: true, linked: null, account: { linked: false, holdsWallet: true } }
+        : telegram({ linked: false, holdsWallet: false }) } });
+      return { ok: true, value: result };
+    });
+    work(); await flush(); work(); await flush();
+    const section = notificationSections(work())[0]!, child = new HookHarness();
+    (find(child.render(() => (section.type as (props: unknown) => ReactNode)(section.props)), e => e.type === 'button' && textOf(e) === 'Unlink').onClick as () => void)();
+    await flush(); work(); await flush(); work(); await flush();
+    const tree = work(), after = notificationSections(tree)[0]!;
+    expect(textOf(tree)).toContain(said);
+    if (cleared) expect(textOf(tree)).not.toContain('Telegram is still linked');
+    const buttons = nodes(child.render(() => (after.type as (props: unknown) => ReactNode)(after.props))).filter(e => e.type === 'button').map(textOf);
+    expect(buttons).toContain(cleared ? 'Connect Telegram' : 'Unlink');
     child.unmount();
   });
 

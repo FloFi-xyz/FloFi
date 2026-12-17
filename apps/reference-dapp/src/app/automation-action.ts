@@ -118,7 +118,7 @@ export async function createTelegramLinkCode(owner: WorkflowOwner): Promise<Resu
   return withFlightAccess(async () => { return automationOperation('telegramLinkCode', [], owner);
   });
 }
-export async function unlinkTelegram(owner: WorkflowOwner): Promise<Result<{ readonly unlinked: boolean }>> {
+export async function unlinkTelegram(owner: WorkflowOwner): Promise<Result<{ readonly unlinked: boolean; readonly linked: boolean }>> {
   return withFlightAccess(async () => { return automationOperation('telegramUnlink', [], owner);
   });
 }
