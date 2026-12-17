@@ -31,6 +31,8 @@ export function financialRunStatus(record: { verdict: string; phase: string; att
   if (unresolved) return unresolved;
   if (record.source) return record.phase;
   const last = states.at(-1);
+  // An expired deposit's run that was re-quoted and authorized again is ready for its next attempt: its phase says so, not the old attempt.
+  if (last === 'EXPIRED' && record.phase === 'AUTHORIZED') return record.phase;
   if (['CANCELLED', 'REJECTED', 'NOT_SUBMITTED', 'EXPIRED', 'REVERTED'].includes(last ?? '')) return states.includes('CONFIRMED') ? 'PARTIAL' : last!;
   return record.phase;
 }

@@ -4,7 +4,8 @@ import { solanaAddress, type SolanaRpc } from '@defi-workflow-engine/reference-c
 import { assertExecutionEnabled } from './execution-guard.ts';
 
 /**
- * Read methods for simulation/reconciliation. sendTransaction is reachable only from the owner-signed submit path. `getSignaturesForAddress`
+ * Read methods for simulation/reconciliation. sendTransaction is reachable only from the owner-signed submit path and, for those exact recorded bytes of
+ * an accepted attempt while their blockhash is valid, from observation (`solana-landing.ts`, BUILD-FLOFI-RELIABILITY-FIX-001). `getSignaturesForAddress`
  * and `getBlock` (ADR-0010 §4, read-only: one block's height, no transactions) recover a Kora transaction whose answer was lost, by the owner's
  * recorded signature, within the window its blockhash allowed.
  */

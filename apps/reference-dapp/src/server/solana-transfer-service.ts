@@ -202,8 +202,11 @@ export function createSolanaTransferService(input: { profile: SolanaTransferProf
         if (!plan || !legStillAuthorized(record.review.platformFee, plan)) throw new Error('PLATFORM_FEE_CHANGED_SIMULATE_AGAIN');
       }
       await assertStillExecutable(record.review);
+      // The window again, after the checks above spent their reads: what the wallet gets is measured last (BUILD-FLOFI-RELIABILITY-FIX-001).
+      const handoff = await blockHeight('confirmed');
+      if (!solanaHandoffWindowOpen(handoff, record.review.lastValidBlockHeight)) throw new Error('SOLANA_TRANSFER_REVIEW_EXPIRED');
       await claimTransaction('message', record.review.messageHash, id);
-      const prepared = await save({ ...record, ...prepareSolanaTransferAttempt(record, height), error: null }); // Durable BEFORE the wallet is asked to sign.
+      const prepared = await save({ ...record, ...prepareSolanaTransferAttempt(record, handoff), error: null }); // Durable BEFORE the wallet is asked to sign.
       return { record: prepared, unsignedTransaction: record.review.unsignedTransaction, walletChain: profile.walletChain };
     }); },
     /** The wallet never returned signed bytes: no transaction can exist. */
@@ -310,8 +313,8 @@ export function createSolanaTransferService(input: { profile: SolanaTransferProf
       if (decision === 'WAIT') {
         // BUILD-FLOFI-RELIABILITY-FIX-001: not seen yet and still valid: the exact recorded bytes go out again (same signature, at most once).
         const current = record.attempt!;
-        if (!observation.found && input.executionEnabled) await rebroadcastSolanaTransaction(input.rpc, { signature: current.signature,
-          transaction: record.review.gas ? current.kora?.signedTransaction : current.transaction, currentHeight: finalizedHeight, lastValidBlockHeight: record.review.lastValidBlockHeight });
+        if (!observation.found && input.executionEnabled) await rebroadcastSolanaTransaction(input.rpc, { state: current.state, signature: current.signature,
+          transaction: record.review.gas ? current.kora?.signedTransaction : current.transaction, lastValidBlockHeight: record.review.lastValidBlockHeight });
         return save({ ...record, error: observation.reason === 'TRANSACTION_NOT_OBSERVED' ? `${X}_TRANSACTION_NOT_OBSERVED` : observation.reason });
       }
       if (decision === 'EXPIRED') {

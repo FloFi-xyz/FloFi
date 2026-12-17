@@ -780,7 +780,33 @@ describe('L: pending, delayed, reverted, expired and refunded bridges', () => {
     // Recovery: a fresh quote and a new owner authorization, a new message (never the expired bytes).
     const fresh = await c.service.refresh(run.id);
     expect(fresh.review.commitment).not.toBe(run.review.commitment);
-    expect((await c.service.review(run.id, fresh.review.commitment, w)).phase).toBe('AUTHORIZED');
+    const authorized = await c.service.review(run.id, fresh.review.commitment, w);
+    expect(authorized.phase).toBe('AUTHORIZED');
+    expect(financialRunStatus(authorized)).toBe('AUTHORIZED');
+  });
+  it('P01: a submission the RPC refused is never sent by observation, and nothing is sent while execution is paused', async () => {
+    const sends: string[] = [];
+    let refuse = true;
+    const c = await setup({ solanaRpc: rpc => async (method, params) => {
+      if (method === 'sendTransaction') { sends.push(String(params[0])); if (refuse) throw new Error('SOLANA_SEND_REJECTED'); }
+      return rpc(method, params);
+    } });
+    const w = sol(), run = await reviewed(c, w, c.wallet.publicKey);
+    const begun = await c.service.begin(run.id, c.wallet.publicKey, w);
+    if (begun.ecosystem !== 'SOLANA') throw new Error('expected Solana');
+    expect((await c.service.submit(run.id, c.wallet.sign(begun.unsignedTransaction))).attempts.at(-1)!.state).toBe('SUBMISSION_RESULT_UNKNOWN');
+    refuse = false;
+    await c.service.observe(run.id);
+    expect(sends).toHaveLength(1); // refused first send: observation never sends it
+    // An accepted send is re-sent while valid, but never during an operator pause.
+    const second = await reviewed(c, w, c.wallet.publicKey), b2 = await c.service.begin(second.id, c.wallet.publicKey, w);
+    if (b2.ecosystem !== 'SOLANA') throw new Error('expected Solana');
+    expect((await c.service.submit(second.id, c.wallet.sign(b2.unsignedTransaction))).attempts.at(-1)!.state).toBe('PENDING');
+    vi.stubEnv('FLOFI_EXECUTION_PAUSED', 'true');
+    try { await c.service.observe(second.id); } finally { vi.unstubAllEnvs(); }
+    expect(sends).toHaveLength(2);
+    await c.service.observe(second.id);
+    expect(sends).toHaveLength(3);
   });
   it('P01: a blockhash too close to expiry is never handed to the wallet; a fresh quote is required', async () => {
     const c = await setup(), w = sol(), run = await reviewed(c, w, c.wallet.publicKey);

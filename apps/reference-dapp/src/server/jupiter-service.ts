@@ -190,8 +190,11 @@ export function createSolanaSwapService(input: { adapter: SolanaSwapAdapter; rpc
         await assertKoraStillSelected(input.rpc, record.review.owner, gas, record.review.input.mint === gas.token.mint
           ? { account: record.review.inspection.ownerInputAccount, amount: BigInt(record.review.amount) } : null);
       }
+      // The window again, after the checks above spent their reads: what the wallet gets is measured last (BUILD-FLOFI-RELIABILITY-FIX-001).
+      const handoff = await blockHeight('confirmed');
+      if (!solanaHandoffWindowOpen(handoff, record.review.lastValidBlockHeight)) throw new Error(`${X}_QUOTE_STALE`);
       await claimTransaction('message', record.review.messageHash, id);
-      const prepared = await save({ ...record, ...prepareSolanaSwapAttempt(record, height), error: null }); // Durable BEFORE the wallet is asked to sign.
+      const prepared = await save({ ...record, ...prepareSolanaSwapAttempt(record, handoff), error: null }); // Durable BEFORE the wallet is asked to sign.
       return { record: prepared, unsignedTransaction: record.review.unsignedTransaction, walletChain: runtime.walletChain };
     }); },
     /** The wallet never returned signed bytes: no transaction can exist. */
@@ -202,7 +205,10 @@ export function createSolanaSwapService(input: { adapter: SolanaSwapAdapter; rpc
       const cancelled = record.attempt ? solanaSwapTransition(record, 'CANCELLED') : record;
       return save({ ...record, ...cancelled, authorization: null, notSubmitted: Boolean(record.attempt), walletDiagnostic: diagnostic, error: diagnostic.code, submissionError: diagnostic.code });
     }); },
-    /** Verify the reviewed bytes (or a verified wallet guard) and the owner signature, persist both, then broadcast once. */
+    /**
+     * Verify the reviewed bytes (or a verified wallet guard) and the owner signature, persist both, then broadcast once. Observation may re-send
+     * those exact bytes of an accepted (PENDING) attempt while the blockhash is valid and execution is enabled (`solana-landing.ts`); never new bytes.
+     */
     async submit(id: string, signedTransaction: string): Promise<JupiterRecord> { return locked(idCheck(id), async () => {
       assertExecutionEnabled();
       const record = await load(id);
@@ -296,8 +302,8 @@ export function createSolanaSwapService(input: { adapter: SolanaSwapAdapter; rpc
       const decision = solanaSwapObservationDecision(observation.found, finalizedHeight, record.review.lastValidBlockHeight);
       if (decision === 'WAIT') {
         // BUILD-FLOFI-RELIABILITY-FIX-001 (P02): not seen yet and still valid: the exact recorded bytes go out again (same signature, at most once).
-        if (!observation.found && input.executionEnabled) await rebroadcastSolanaTransaction(input.rpc, { signature: current.signature,
-          transaction: record.review.gas ? current.kora?.signedTransaction : current.transaction, currentHeight: finalizedHeight, lastValidBlockHeight: record.review.lastValidBlockHeight });
+        if (!observation.found && input.executionEnabled) await rebroadcastSolanaTransaction(input.rpc, { state: current.state, signature: current.signature,
+          transaction: record.review.gas ? current.kora?.signedTransaction : current.transaction, lastValidBlockHeight: record.review.lastValidBlockHeight });
         return save({ ...record, error: observation.reason === 'TRANSACTION_NOT_OBSERVED' ? `${X}_TRANSACTION_NOT_OBSERVED` : observation.reason });
       }
       if (decision === 'EXPIRED') {
