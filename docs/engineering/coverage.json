@@ -3288,6 +3288,14 @@
     "app.channels.ready-caption": {
       "path": "apps/reference-dapp/src/channels/core/ready-caption.test.ts",
       "stage": "unit"
+    },
+    "app.server.bitcoin-wallet.bridge-service": {
+      "path": "apps/reference-dapp/src/server/bitcoin-wallet/bridge-service.test.ts",
+      "stage": "unit"
+    },
+    "app.server.universal-router.relay-bitcoin-origin": {
+      "path": "apps/reference-dapp/src/server/universal-router/relay-bitcoin-origin.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -3764,7 +3772,10 @@
         "apps/reference-dapp/src/components/dashboard/bitcoin-send.tsx",
         "apps/reference-dapp/src/components/dashboard/bitcoin-chat-card.tsx",
         "apps/reference-dapp/src/domain/bitcoin-transfer-status.ts",
-        "apps/reference-dapp/src/server/bitcoin-wallet/availability.ts"
+        "apps/reference-dapp/src/server/bitcoin-wallet/availability.ts",
+        "apps/reference-dapp/src/server/bitcoin-wallet/bridge-service.ts",
+        "apps/reference-dapp/src/components/dashboard/bitcoin-bridge.tsx",
+        "apps/reference-dapp/src/domain/bitcoin-bridge-status.ts"
       ],
       "suites": [
         "app.accounts.account-csp",
@@ -3842,7 +3853,8 @@
         "app.server.bitcoin-wallet.network",
         "app.server.bitcoin-wallet.transfer-service",
         "app.domain.bitcoin-amount",
-        "app.domain.bitcoin-transfer-status"
+        "app.domain.bitcoin-transfer-status",
+        "app.server.bitcoin-wallet.bridge-service"
       ],
       "gaps": [
         "Live Privy is unverified: the suites verify real ES256 access tokens with the official @privy-io/node SDK against a local key, and the browser suite uses the MOCKED loopback Privy stand-in (e2e/privy-emulator.ts). They certify FloFi's verification, linking, isolation and signing-gate rules, not Privy itself; docs/deploy/LIVE-VERIFICATION-PRIVY.md is the owner's live check.",
@@ -7332,7 +7344,8 @@
         "apps/reference-dapp/src/i18n/pt-appv2.ts",
         "apps/reference-dapp/src/i18n/pt-jupiter-perps.ts",
         "apps/reference-dapp/src/i18n/pt-bitcoin-send.ts",
-        "apps/reference-dapp/src/i18n/pt-product-fix-002.ts"
+        "apps/reference-dapp/src/i18n/pt-product-fix-002.ts",
+        "apps/reference-dapp/src/i18n/pt-bitcoin-crosschain.ts"
       ],
       "suites": [
         "app.e2e.canvas-keyboard",
@@ -9410,7 +9423,8 @@
         "apps/reference-dapp/src/server/testdata/universal/relay-bitcoin-fill-2026-11-30.json",
         "apps/reference-dapp/src/server/testdata/universal/relay-eth-usdc-btc-p2tr.json",
         "apps/reference-dapp/src/server/testdata/universal/relay-rh-eth-btc-p2pkh.json",
-        "apps/reference-dapp/src/server/testdata/universal/relay-sol-usdc-btc.json"
+        "apps/reference-dapp/src/server/testdata/universal/relay-sol-usdc-btc.json",
+        "apps/reference-dapp/src/server/testdata/universal/relay-btc-origin-base-usdc-2026-12-17.json"
       ],
       "suites": [
         "app.server.router-service",
@@ -9433,7 +9447,8 @@
         "app.platform.settlement-regression-matrix",
         "app.server.universal-router.bitcoin-service",
         "app.workflow-runs.bridge-batch-run.pg",
-        "app.server.agentic-performance"
+        "app.server.agentic-performance",
+        "app.server.universal-router.relay-bitcoin-origin"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."
