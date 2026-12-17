@@ -29,6 +29,11 @@ export type BitcoinTransferPlanInput = {
   readonly maximumFeeSats: string;
   /** Confirmed outpoints verified independently, eligible for spending and clear of an active reservation. */
   readonly utxos: readonly BitcoinTransferUtxo[];
+  /**
+   * BUILD-BITCOIN-CROSSCHAIN-004: data for one OP_RETURN output (hex, 1–75 bytes, value 0) placed right after the payment — a provider order's
+   * binding (Relay: the ASCII text `0x<orderId>`). Its weight is part of the fee; it carries no value.
+   */
+  readonly memo?: string;
 };
 
 type TransferOutput = { readonly valueSats: string; readonly scriptPubKey: string };
@@ -47,6 +52,8 @@ export type BitcoinTransferPlan = {
   /** P2WPKH witnesses never change the transaction identifier. */
   readonly txid: string;
   readonly commitment: string;
+  /** BUILD-BITCOIN-CROSSCHAIN-004: the OP_RETURN data the plan carries (present only when it carries one; a transfer plan never does). */
+  readonly memo?: string;
 };
 
 const fail = (code: string): never => { throw new Error(code); };
@@ -124,9 +131,10 @@ function spendable(utxos: readonly BitcoinTransferUtxo[], script: string): reado
   });
 }
 
-function transactionWeight(count: number, recipientScript: string, changeScript?: string): number {
+function transactionWeight(count: number, recipientScript: string, changeScript?: string, memoScript?: string): number {
   const outputBytes = (script: string) => 8 + bitcoinCompactSize(script.length / 2).length + script.length / 2;
-  const stripped = 4 + bitcoinCompactSize(count).length + count * 41 + 1 + outputBytes(recipientScript) + (changeScript ? outputBytes(changeScript) : 0) + 4;
+  const stripped = 4 + bitcoinCompactSize(count).length + count * 41 + 1 + outputBytes(recipientScript) + (memoScript ? outputBytes(memoScript) : 0)
+    + (changeScript ? outputBytes(changeScript) : 0) + 4;
   return stripped * 4 + 2 + count * INPUT_WITNESS_WEIGHT;
 }
 
@@ -134,6 +142,9 @@ function transactionWeight(count: number, recipientScript: string, changeScript?
 export function planBitcoinTransfer(input: BitcoinTransferPlanInput): BitcoinTransferPlan {
   const owner = parseBitcoinAddress(input.owner), recipient = parseBitcoinAddress(input.recipient);
   if (owner?.type !== 'P2WPKH' || !recipient) return fail('BITCOIN_TRANSFER_ADDRESS_UNSUPPORTED');
+  if (input.memo !== undefined && (typeof input.memo !== 'string' || !/^(?:[0-9a-f]{2}){1,75}$/.test(input.memo))) return fail('BITCOIN_TRANSFER_MEMO_INVALID');
+  const memoScript = input.memo === undefined ? undefined : '6a' + (input.memo.length / 2).toString(16).padStart(2, '0') + input.memo;
+  const weightOf = (count: number, changeScript?: string) => transactionWeight(count, recipient.scriptPubKey, changeScript, memoScript);
   if (!Number.isSafeInteger(input.feeRateSatPerVbyte) || input.feeRateSatPerVbyte < 1) return fail('BITCOIN_TRANSFER_FEE_RATE_INVALID');
   const rate = BigInt(input.feeRateSatPerVbyte), maximumFee = amount(input.maximumFeeSats, 'BITCOIN_TRANSFER_FEE_LIMIT_INVALID');
   const max = input.amountSats === 'MAX';
@@ -144,7 +155,7 @@ export function planBitcoinTransfer(input: BitcoinTransferPlanInput): BitcoinTra
   const changeDust = BigInt(BITCOIN_CORE_DUST_SATOSHIS.P2WPKH);
   const fixedPayment = (total: bigint, count: number, baseFee: bigint, baseSize: number) => {
     if (baseFee > maximumFee || total < requested + baseFee) return null;
-    const changeWeight = transactionWeight(count, recipient.scriptPubKey, owner.scriptPubKey);
+    const changeWeight = weightOf(count, owner.scriptPubKey);
     const changeSize = Math.ceil(changeWeight / 4), changeFee = BigInt(changeSize) * rate;
     const possibleChange = total - requested - changeFee;
     if (changeWeight <= MAX_STANDARD_WEIGHT && changeFee <= maximumFee && possibleChange >= changeDust) {
@@ -160,7 +171,7 @@ export function planBitcoinTransfer(input: BitcoinTransferPlanInput): BitcoinTra
   let choice: (FundedPayment & { count: number; explicitInputs?: readonly BitcoinTransferUtxo[]; sent: bigint }) | null = null;
   let total = 0n;
   for (let index = 0; index < eligible.length; index++) {
-    const count = index + 1, weight = transactionWeight(count, recipient.scriptPubKey);
+    const count = index + 1, weight = weightOf(count);
     const virtualSize = Math.ceil(weight / 4), fee = BigInt(virtualSize) * rate;
     if (weight > MAX_STANDARD_WEIGHT || fee > maximumFee) break;
     total += BigInt(eligible[index]!.valueSats);
@@ -179,7 +190,7 @@ export function planBitcoinTransfer(input: BitcoinTransferPlanInput): BitcoinTra
 
   if (!max && !choice) {
     // A smaller single input can fit the ceiling when a larger one needs a change output.
-    const size = Math.ceil(transactionWeight(1, recipient.scriptPubKey) / 4), baseFee = BigInt(size) * rate;
+    const size = Math.ceil(weightOf(1) / 4), baseFee = BigInt(size) * rate;
     for (let index = eligible.length - 1; index > 0; index--) {
       const payment = fixedPayment(BigInt(eligible[index]!.valueSats), 1, baseFee, size);
       if (!payment) continue;
@@ -190,7 +201,7 @@ export function planBitcoinTransfer(input: BitcoinTransferPlanInput): BitcoinTra
 
   if (!max && !choice && eligible.length > 2) {
     // A smaller pair can meet a tight fee ceiling even when the largest pair needs change.
-    const size = Math.ceil(transactionWeight(2, recipient.scriptPubKey) / 4), baseFee = BigInt(size) * rate;
+    const size = Math.ceil(weightOf(2) / 4), baseFee = BigInt(size) * rate;
     for (let first = 0, second = eligible.length - 1; baseFee <= maximumFee && first < second;) {
       const inputs = [eligible[first]!, eligible[second]!];
       const value = BigInt(inputs[0]!.valueSats) + BigInt(inputs[1]!.valueSats);
@@ -209,11 +220,11 @@ export function planBitcoinTransfer(input: BitcoinTransferPlanInput): BitcoinTra
     for (const utxo of eligible) sums.push(sums.at(-1)! + BigInt(utxo.valueSats));
     let remainingStates = MAX_SELECTION_STATES;
     for (let count = 3; count < eligible.length; count++) {
-      const weight = transactionWeight(count, recipient.scriptPubKey);
+      const weight = weightOf(count);
       const size = Math.ceil(weight / 4), baseFee = BigInt(size) * rate;
       if (weight > MAX_STANDARD_WEIGHT || baseFee > maximumFee) break;
       const low = requested + baseFee;
-      const changeFee = BigInt(Math.ceil(transactionWeight(count, recipient.scriptPubKey, owner.scriptPubKey) / 4)) * rate;
+      const changeFee = BigInt(Math.ceil(weightOf(count, owner.scriptPubKey) / 4)) * rate;
       const largestRemainder = changeFee + changeDust - 1n;
       const high = requested + (largestRemainder < maximumFee ? largestRemainder : maximumFee);
       const selected: BitcoinTransferUtxo[] = [];
@@ -241,11 +252,12 @@ export function planBitcoinTransfer(input: BitcoinTransferPlanInput): BitcoinTra
   const { count, explicitInputs, sent, fee, change, virtualSize } = choice;
   const selected = explicitInputs ?? eligible.slice(0, count);
   if (sent < recipientDust) return fail('BITCOIN_TRANSFER_OUTPUT_DUST');
-  const outputs = [{ scriptPubKey: recipient.scriptPubKey, valueSats: sent.toString() },
+  const outputs = [{ scriptPubKey: recipient.scriptPubKey, valueSats: sent.toString() }, ...memoScript ? [{ scriptPubKey: memoScript, valueSats: '0' }] : [],
     ...change > 0n ? [{ scriptPubKey: owner.scriptPubKey, valueSats: change.toString() }] : []];
   const unsigned = bitcoinTransferBytes(selected, outputs).unsigned;
   const psbt = buildPsbt(unsigned, selected, outputs), { txid } = parseBitcoinTransaction(unsigned.toString('hex'));
   const commitment = createHash('sha256').update('flofi/bitcoin-transfer/v1\n').update(JSON.stringify([psbt, input.feeRateSatPerVbyte, maximumFee.toString()])).digest('hex');
   return { owner: owner.address, recipient: recipient.address, inputs: selected, outputs, amountSats: sent.toString(), changeSats: change.toString(),
-    feeSats: fee.toString(), feeRateSatPerVbyte: input.feeRateSatPerVbyte, maximumFeeSats: maximumFee.toString(), virtualSizeUpperBound: virtualSize, psbt, txid, commitment };
+    feeSats: fee.toString(), feeRateSatPerVbyte: input.feeRateSatPerVbyte, maximumFeeSats: maximumFee.toString(), virtualSizeUpperBound: virtualSize, psbt, txid, commitment,
+    ...input.memo !== undefined ? { memo: input.memo } : {} };
 }

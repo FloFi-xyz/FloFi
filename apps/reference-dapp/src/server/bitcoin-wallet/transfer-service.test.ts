@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { parseBitcoinTransaction } from '@defi-workflow-engine/reference-compiler';
+import { parseBitcoinTransaction, psbtUnsignedTransactionHex, relayBitcoinDepositRefusal } from '@defi-workflow-engine/reference-compiler';
+import { parseBitcoinAddress, RELAY_BITCOIN_DEPOSITORY, relayBitcoinOrderMemo } from '@defi-workflow-engine/workflow-contracts';
 import { createFileExecutionStorage } from '@defi-workflow-engine/reference-executor';
 import { fixtureBitcoinSigner, fixtureBlock, fixtureConflict, fixtureEsplora, fixtureFunding, FIXTURE_TIP_HEIGHT } from '../../test-utils/bitcoin-chain-fixture';
 import { createEsploraBroadcaster } from './network';
@@ -251,4 +252,56 @@ describe('native Bitcoin transfer coordinator', () => {
       expect((await service.list(account)).map(r => r.id)).toEqual([run.id]);
     }
   });
+
+  describe('BUILD-BITCOIN-CROSSCHAIN-004: the deposit of a Bitcoin-origin bridge order', () => {
+    const ORDER = '0x' + 'ab'.repeat(32), ROUTE = '0x' + 'cd'.repeat(32), RUN = 'btcx-' + 'e'.repeat(32);
+    const binding = (quoteExpiresAt: string, patch: Record<string, unknown> = {}) => ({ provider: 'relay' as const, orderId: ORDER, memo: relayBitcoinOrderMemo(ORDER),
+      routeCommitment: ROUTE, quoteExpiresAt, bridgeRunId: RUN, ...patch });
+    const deposit = (owner: string, sats: string, bridge: ReturnType<typeof binding>, recipient = RELAY_BITCOIN_DEPOSITORY) =>
+      ({ ...request(owner, { kind: 'SATS', sats }, recipient), bridge });
+
+    it('pays exactly the order amount to the pinned depository with the order marker, and binds the order, route and quote expiry into the Review', async () => {
+      const { signer, service, chain } = setup();
+      const run = await service.simulate(ACCOUNT, deposit(signer.owner, '25000', binding('2026-12-16T12:02:00Z')));
+      expect(run.review).toMatchObject({ recipient: RELAY_BITCOIN_DEPOSITORY, amountSats: '25000', expiresAt: '2026-12-16T12:02:00.000Z',
+        bridge: { provider: 'relay', orderId: ORDER, routeCommitment: ROUTE, bridgeRunId: RUN }, plan: { memo: relayBitcoinOrderMemo(ORDER) } });
+      expect(run.review.plan.outputs.map(o => o.scriptPubKey.slice(0, 4))).toEqual(['0014', '6a42', run.review.plan.outputs[2]!.scriptPubKey.slice(0, 4)]);
+      const tx = parseBitcoinTransaction(psbtUnsignedTransactionHex(Buffer.from(run.review.plan.psbt, 'base64').toString('hex')));
+      expect(relayBitcoinDepositRefusal(tx, { depositoryScript: parseBitcoinAddress(RELAY_BITCOIN_DEPOSITORY)!.scriptPubKey, amount: 25000n, orderId: ORDER,
+        ownerScript: signer.scriptPubKey })).toBeNull();
+      // The fee pays for the marker output too: the Review's debit is still exactly amount + fee.
+      expect(BigInt(run.review.debitSats)).toBe(25000n + BigInt(run.review.feeSats));
+      // Signing, verification and the single broadcast are the ordinary transfer's.
+      await service.review(run.id, ACCOUNT, run.review.commitment);
+      await service.begin(run.id, ACCOUNT, signer.owner);
+      const { finalizedPsbt, raw } = signer.signPlan(run.review.plan);
+      expect(await service.submit(run.id, ACCOUNT, finalizedPsbt)).toMatchObject({ attempt: { state: 'PENDING', txid: run.review.plan.txid, rawHex: raw } });
+      expect(chain.posted).toEqual([raw, raw]);
+    });
+
+    it('refuses a deposit that is not exact: another recipient, a share or maximum, a changed marker, or an expired quote', async () => {
+      const { signer, service } = setup();
+      const later = '2026-12-16T12:05:00Z';
+      await expect(service.simulate(ACCOUNT, deposit(signer.owner, '25000', binding(later), RECIPIENT))).rejects.toThrow('BITCOIN_BRIDGE_BINDING_INVALID');
+      await expect(service.simulate(ACCOUNT, { ...request(signer.owner, { kind: 'PERCENT', percent: 50 }, RELAY_BITCOIN_DEPOSITORY), bridge: binding(later) }))
+        .rejects.toThrow('BITCOIN_TRANSFER_AMOUNT_INVALID');
+      await expect(service.simulate(ACCOUNT, deposit(signer.owner, '25000', binding(later, { memo: relayBitcoinOrderMemo('0x' + 'ac'.repeat(32)) }))))
+        .rejects.toThrow('BITCOIN_BRIDGE_BINDING_INVALID');
+      await expect(service.simulate(ACCOUNT, deposit(signer.owner, '25000', binding(later, { bridgeRunId: 'xuni-' + 'e'.repeat(32) }))))
+        .rejects.toThrow('BITCOIN_BRIDGE_BINDING_INVALID');
+      await expect(service.simulate(ACCOUNT, deposit(signer.owner, '25000', binding('2026-12-16T11:59:59Z')))).rejects.toThrow('BITCOIN_BRIDGE_QUOTE_EXPIRED');
+      // The whole spendable balance cannot be deposited: the fee is paid on top of the exact order amount.
+      await expect(service.simulate(ACCOUNT, deposit(signer.owner, '100000', binding(later)))).rejects.toThrow('BITCOIN_TRANSFER_INSUFFICIENT_SPENDABLE');
+    });
+
+    it('reports the maximum depositable amount net of the marker output', async () => {
+      const { signer, service } = setup();
+      const plain = await service.spendable(signer.owner, RELAY_BITCOIN_DEPOSITORY);
+      const marked = await service.spendable(signer.owner, RELAY_BITCOIN_DEPOSITORY, relayBitcoinOrderMemo(ORDER));
+      expect(BigInt(marked.maxSendableSats!)).toBeLessThan(BigInt(plain.maxSendableSats!));
+      const run = await service.simulate(ACCOUNT, deposit(signer.owner, marked.maxSendableSats!, binding('2026-12-16T12:05:00Z')));
+      expect(run.review).toMatchObject({ amountSats: marked.maxSendableSats, changeSats: '0', remainingSpendableSats: '0' });
+    });
+  });
 });
+

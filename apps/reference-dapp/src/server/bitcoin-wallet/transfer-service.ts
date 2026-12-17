@@ -19,7 +19,7 @@
  * outpoints for good: once broadcast is attempted, only the chain can decide, and a lost broadcast response never frees an input.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { parseBitcoinAddress, BITCOIN_MAINNET, hashJournalBytes, type ExecutionJournal } from '@defi-workflow-engine/workflow-contracts';
+import { parseBitcoinAddress, BITCOIN_MAINNET, hashJournalBytes, RELAY_BITCOIN_DEPOSITORY, relayBitcoinOrderMemo, type ExecutionJournal } from '@defi-workflow-engine/workflow-contracts';
 import { appendJournalState, createJournal, logMissing, utf8, type ExecutionStorage } from '@defi-workflow-engine/reference-executor';
 import { BITCOIN_TXID } from '@defi-workflow-engine/reference-compiler';
 import { isBitcoinTransferAmount, MAX_BITCOIN_SATS, percentOfSats, type BitcoinTransferAmount } from '../../domain/bitcoin-amount.ts';
@@ -71,8 +71,16 @@ export type BitcoinTransferReview = {
   readonly platformFee: { readonly status: 'NOT_COLLECTED'; readonly code: 'PLATFORM_FEE_NETWORK_NOT_COLLECTABLE' };
   readonly plan: BitcoinTransferPlan;
   readonly expiresAt: string;
+  /**
+   * BUILD-BITCOIN-CROSSCHAIN-004: present when this transfer is the native BTC deposit of a cross-chain order (a Bitcoin-origin bridge): the order it
+   * funds (Relay: the pinned depository is the recipient and the plan's OP_RETURN carries `0x<orderId>`), the reviewed route's commitment and the
+   * quote's expiry (the Review never outlives it). Absent on an ordinary transfer, whose Review is unchanged.
+   */
+  readonly bridge?: BitcoinBridgeBinding;
   readonly commitment: string;
 };
+export type BitcoinBridgeBinding = { readonly provider: 'relay'; readonly orderId: string; readonly memo: string; readonly routeCommitment: string;
+  readonly quoteExpiresAt: string; readonly bridgeRunId: string };
 export type BitcoinTransferAttempt = {
   readonly state: BitcoinAttemptState;
   readonly preparedAt: string;
@@ -143,6 +151,18 @@ function transition(record: BitcoinTransferRecord, state: BitcoinAttemptState, p
   return { ...record, journal, attempt: { ...attempt, ...patch, state } };
 }
 
+/**
+ * BUILD-BITCOIN-CROSSCHAIN-004: a deposit binding is exact: Relay's pinned Bitcoin depository is the recipient, the memo is the order id's ASCII text, the
+ * route commitment and quote expiry are well formed, and the bridge run is a `btcx-` run.
+ */
+export function bitcoinBridgeBinding(value: BitcoinBridgeBinding, recipient: string): BitcoinBridgeBinding {
+  const invalid = () => fail('BITCOIN_BRIDGE_BINDING_INVALID');
+  if (!value || value.provider !== 'relay' || recipient !== RELAY_BITCOIN_DEPOSITORY || typeof value.orderId !== 'string' || !/^0x[0-9a-f]{64}$/.test(value.orderId)
+      || value.memo !== relayBitcoinOrderMemo(value.orderId) || typeof value.routeCommitment !== 'string' || !/^0x[0-9a-f]{64}$/.test(value.routeCommitment)
+      || typeof value.quoteExpiresAt !== 'string' || !Number.isFinite(Date.parse(value.quoteExpiresAt)) || typeof value.bridgeRunId !== 'string'
+      || !/^btcx-[a-f0-9]{32}$/.test(value.bridgeRunId)) return invalid();
+  return { provider: 'relay', orderId: value.orderId, memo: value.memo, routeCommitment: value.routeCommitment, quoteExpiresAt: value.quoteExpiresAt, bridgeRunId: value.bridgeRunId };
+}
 /** Structural checks of every stored line; history must only ever be extended, never rewritten. */
 export function validateBitcoinTransferRecord(record: BitcoinTransferRecord, provenance?: BitcoinTransferProvenance): void {
   const corrupt = () => fail(`${X}_STORE_CORRUPT`);
@@ -152,6 +172,11 @@ export function validateBitcoinTransferRecord(record: BitcoinTransferRecord, pro
   if (reviewCommitment(rest) !== commitment || record.review.network !== BITCOIN_MAINNET || record.journal.journalId !== record.id ||
       (record.authorization !== null && record.authorization !== commitment) || !['PENDING', 'RECONCILED', 'NOT_EXECUTED'].includes(record.verdict)) return corrupt();
   hashJournalBytes(new TextEncoder().encode(JSON.stringify(record.journal)));
+  if (record.review.bridge !== undefined) {
+    const binding = record.review.bridge;
+    try { bitcoinBridgeBinding(binding, record.review.recipient); } catch { corrupt(); }
+    if (record.review.plan.memo !== binding.memo || record.review.requested.kind !== 'SATS' || record.review.plan.amountSats !== record.review.requested.sats) corrupt();
+  } else if (record.review.plan.memo !== undefined) corrupt();
   const attempt = record.attempt;
   if (!attempt) { if (record.verdict !== 'PENDING' || record.evidence) corrupt(); return; }
   const entry = [...record.journal.entries].reverse().find(e => e.entityId === `${record.id}.transfer`);
@@ -316,9 +341,9 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
     const hash = (await reader.indexers[0]!.get(`/block-height/${height}`))?.trim() ?? '';
     return BITCOIN_TXID.test(hash) ? { height, blockHash: hash } : fail('UNIVERSAL_RPC_BITCOIN_INVALID');
   }
-  function plan(owner: string, recipient: string, amountSats: string, feeRate: number, utxos: readonly BitcoinTransferUtxo[], total: bigint) {
+  function plan(owner: string, recipient: string, amountSats: string, feeRate: number, utxos: readonly BitcoinTransferUtxo[], total: bigint, memo?: string) {
     try {
-      return planBitcoinTransfer({ owner, recipient, amountSats, feeRateSatPerVbyte: feeRate,
+      return planBitcoinTransfer({ owner, recipient, amountSats, feeRateSatPerVbyte: feeRate, ...memo !== undefined ? { memo } : {},
         // The planner folds at most a sub-dust remainder into the fee; the ceiling never limits the amount (no product cap exists).
         maximumFeeSats: (total > 0n ? (total < MAX_BITCOIN_SATS ? total : MAX_BITCOIN_SATS) : 1n).toString(), utxos });
     } catch (cause) {
@@ -341,13 +366,14 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
       return records.filter((record): record is BitcoinTransferRecord => record !== null);
     },
     /** Read-only: verified spendable balance, live fee rate and the maximum sendable amount to an address of the owner's own type. */
-    async spendable(owner: string, recipient?: string): Promise<BitcoinSpendable> {
+    async spendable(owner: string, recipient?: string, memo?: string): Promise<BitcoinSpendable> {
       const address = ownerAddress(owner);
       const [set, feeRate] = await Promise.all([spendableSet(address, null), bitcoinFeeRate(reader)]);
       let maxSendableSats: string | null = null, maxFeeSats: string | null = null;
       if (set.outputs.length) {
         try {
-          const max = plan(address, recipient && parseBitcoinAddress(recipient) ? recipient : address, 'MAX', feeRate, set.outputs, set.spendableSats);
+          // BUILD-BITCOIN-CROSSCHAIN-004: a Bitcoin-origin deposit's MAX also pays for its OP_RETURN marker (`memo`).
+          const max = plan(address, recipient && parseBitcoinAddress(recipient) ? recipient : address, 'MAX', feeRate, set.outputs, set.spendableSats, memo);
           maxSendableSats = max.amountSats; maxFeeSats = max.feeSats;
         } catch { /* Nothing sendable above dust at this fee rate. */ }
       }
@@ -355,8 +381,9 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
         feeRateSatPerVbyte: feeRate, maxSendableSats, maxFeeSats, finalConfirmations: reader.finalConfirmations };
     },
     /** Prepare + Validate (read-only on the chain): a new run holding the exact unsigned transaction and its Review. Nothing is reserved yet. */
-    async simulate(account: string, request: { readonly owner: unknown; readonly recipient: unknown; readonly amount: unknown; readonly wallet: unknown; readonly handoffId?: string }):
-      Promise<BitcoinTransferRecord> {
+    async simulate(account: string, request: { readonly owner: unknown; readonly recipient: unknown; readonly amount: unknown; readonly wallet: unknown; readonly handoffId?: string;
+      /** BUILD-BITCOIN-CROSSCHAIN-004: the cross-chain order this transfer deposits for (recipient = its depository; the plan carries its marker). */
+      readonly bridge?: BitcoinBridgeBinding }): Promise<BitcoinTransferRecord> {
       accountCheck(account);
       if (request.handoffId !== undefined && !/^apr_[a-z2-7]{26}$/.test(request.handoffId)) fail('HANDOFF_NOT_FOUND');
       if (request.wallet !== 'UNISAT' && request.wallet !== 'FLOFI_EMBEDDED') fail(`${X}_WALLET_UNSUPPORTED`);
@@ -373,15 +400,21 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
       const amountSats = amount.kind === 'SATS' ? amount.sats : amount.percent === 100 ? 'MAX' : percentOfSats(set.spendableSats.toString(), amount.percent);
       if (amountSats !== 'MAX' && BigInt(amountSats) <= 0n) fail(`${X}_AMOUNT_INVALID`);
       if (amountSats !== 'MAX' && BigInt(amountSats) > set.spendableSats) fail(`${X}_INSUFFICIENT_SPENDABLE`);
-      const transfer = plan(owner, recipient.address, amountSats, feeRate, set.outputs, set.spendableSats);
+      const bridge = request.bridge === undefined ? null : bitcoinBridgeBinding(request.bridge, recipient.address);
+      // A deposit pays exactly the order's amount: never MAX or a share computed here (the bridge computed it before quoting), never a remainder.
+      if (bridge && amount.kind !== 'SATS') fail(`${X}_AMOUNT_INVALID`);
+      const transfer = plan(owner, recipient.address, amountSats, feeRate, set.outputs, set.spendableSats, bridge?.memo);
+      if (bridge && transfer.amountSats !== amountSats) fail(`${X}_AMOUNT_INVALID`);
       const debit = BigInt(transfer.amountSats) + BigInt(transfer.feeSats), at = now();
+      if (bridge && Date.parse(bridge.quoteExpiresAt) <= at) fail('BITCOIN_BRIDGE_QUOTE_EXPIRED');
       const id = 'btctx-' + randomBytes(16).toString('hex');
       const body: Omit<BitcoinTransferReview, 'commitment'> = {
         format: 'flofi.bitcoin-transfer-review.v1', ...request.handoffId ? { handoffId: request.handoffId } : {}, network: BITCOIN_MAINNET, wallet: 'UNISAT', owner, recipient: recipient.address, recipientType: recipient.type,
         requested: amount, tip: set.tip, spendableSats: set.spendableSats.toString(), reservedSats: set.reservedSats.toString(), feeRateSatPerVbyte: feeRate,
         amountSats: transfer.amountSats, feeSats: transfer.feeSats, changeSats: transfer.changeSats, debitSats: debit.toString(),
         remainingSpendableSats: (set.spendableSats - debit).toString(),
-        platformFee: { status: 'NOT_COLLECTED', code: 'PLATFORM_FEE_NETWORK_NOT_COLLECTABLE' }, plan: transfer, expiresAt: iso(at + BITCOIN_REVIEW_TTL_MS) };
+        platformFee: { status: 'NOT_COLLECTED', code: 'PLATFORM_FEE_NETWORK_NOT_COLLECTABLE' }, plan: transfer,
+        expiresAt: iso(bridge ? Math.min(at + BITCOIN_REVIEW_TTL_MS, Date.parse(bridge.quoteExpiresAt)) : at + BITCOIN_REVIEW_TTL_MS), ...bridge ? { bridge } : {} };
       const review: BitcoinTransferReview = { ...body, commitment: reviewCommitment(body) };
       let journal = createJournal({ journalId: id, workflowId: id, executionPlanHash: '0x' + transfer.commitment, manifestHash: '0x' + review.commitment });
       const names = journalStep(id);
