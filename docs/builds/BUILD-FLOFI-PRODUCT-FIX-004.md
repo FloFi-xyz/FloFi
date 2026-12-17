@@ -22,7 +22,7 @@ observation; which message the person sent was not established.
 
 | Metric or area | Before | After | Conditions |
 | --- | --- | --- | --- |
-| Server actions opening `/app` | 36 | 16 | local build, unconfigured, 130 ms injected per action, median of 3 |
+| Server actions opening `/app` | 36 | 17 | local build, unconfigured, 130 ms injected per action, median of 3 |
 | Last page-load action finished | 5.9 s | 3.2 s | same |
 | Server actions opening `/app` (production) | 37 | not measured (not deployed) | production, unauthenticated |
 | Internal navigation `/app` → Automations / Saved plans / Dashboard | 163–254 ms, 0–1 actions | 64–71 ms, 0–1 actions locally | production (#325) vs local; not comparable environments |
