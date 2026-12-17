@@ -151,7 +151,6 @@ import { dashboardRoute as resolveDashboardRoute } from '../lib/dashboard/routes
 import { secondaryWorkspaceRoute, type SecondaryWorkspace } from '../domain/secondary-workspaces';
 import { SecondaryProductWorkspace, type SecondaryPresentation } from './secondary-product-workspace';
 import { AutomationInbox, usePendingSignatures } from './automations-workspace';
-import { automationsAvailability } from '../app/automation-action';
 
 import { useSavedWorkflows } from '../state/saved-workflows';
 import { useExecutionEnvironment } from '../state/capability-store';
@@ -172,6 +171,7 @@ import { chatInitiated, ensureChatInitiation, forgetChatInitiation } from '../st
 import { ConversationBindingContext } from '../state/conversation-binding';
 import { automationWalletKind } from '../domain/copilot-automation';
 import type { WorkflowOwner } from '../domain/saved-workflow';
+import { deploymentCapability } from '../state/capability-snapshot';
 
 /** `approvalSlot`/`approvalGate` (BUILD-FLOFI-UX-UI-002, `/approve` only): where the proposal's notice renders, and whether Simulate and
  * Execute stay closed until the proposal is loaded for the proven wallet.
@@ -389,7 +389,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const otherProof = otherKind === owner?.namespace ? proof : ownOtherProof;
   // BUILD-AUTOMATION-002: "Automate this workflow" is offered only where automations run; it carries the exact Canvas workflow (shared state).
   const [automationsReady, setAutomationsReady] = useState(false), [automateCanvas, setAutomateCanvas] = useState(false);
-  useEffect(() => { void automationsAvailability().then(r => setAutomationsReady(r.enabled)).catch(() => setAutomationsReady(false)); }, []);
+  useEffect(() => { void deploymentCapability('automationsAvailability').then(r => setAutomationsReady(r.enabled)).catch(() => setAutomationsReady(false)); }, []);
   const signatures = usePendingSignatures(presentation && surface === 'workspace' && automationsReady && (pageProof.accountKey || pageProof.proven)
     ? pageOwner : null, pageProof, secondaryRoute?.id === 'automations', secondaryRoute?.id === 'workflows');
   const library = useSavedWorkflows(owner);

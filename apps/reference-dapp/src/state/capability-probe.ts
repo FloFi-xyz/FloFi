@@ -11,8 +11,7 @@
  * (a reload asks again); identical probes in flight share one request; a failure, a refusal or an answer `keep` rejects (for example a mode of
  * `off`, which a momentary API failure also produces) is never reused and is asked again next time, exactly as before.
  */
-import { catalogLiquidityCapabilities } from '../app/uniswap-liquidity-action';
-import { CATALOG_NETWORK_IDENTITIES } from '../domain/network-registry';
+import { deploymentCapability } from './capability-snapshot';
 
 const answers = new Map<string, Promise<unknown>>();
 
@@ -36,5 +35,4 @@ export function resetCapabilityProbes(): void { answers.clear(); }
  * Every catalog network's liquidity mode and execution switch, in one server action shared by the liquidity and position stores (16 sequential
  * actions on every page load before). Reused only while every network answered enabled with a readable switch.
  */
-export const catalogLiquidity = () => probeOnce('liquidity:catalog', () => catalogLiquidityCapabilities(CATALOG_NETWORK_IDENTITIES.map(network => network.chain)),
-  capabilities => Object.values(capabilities).every(entry => enabledMode(entry.mode) && entry.executionEnabled !== null));
+export const catalogLiquidity = () => deploymentCapability('catalogLiquidity');

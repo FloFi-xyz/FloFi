@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { jupiterPerpsCall as probeJupiterPerpsCall } from '../app/jupiter-perps-action';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { HookHarness } from '../test-utils/hook-harness';
 import { createJupiterPerpsWorkflowNode } from '../domain/jupiter-perps-authoring';
 import type { JupiterPerpsStore } from './jupiter-perps-context';
 
+// BUILD-FLOFI-PRODUCT-FIX-004 (P02): the page's capability snapshot asks the (mocked) action itself, on every call, as the store's own probe did.
+vi.mock('./capability-snapshot', () => ({ deploymentCapability: (key: string) => key === 'jupiterPerpsInfo' ? probeJupiterPerpsCall('info', []) : Promise.reject(new Error('CAPABILITY_UNAVAILABLE')) }));
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 const f = vi.hoisted(() => ({ calls: [] as string[], workflow: null as unknown, record: null as unknown, signing: vi.fn() }));
 vi.mock('./workflow-store', () => ({ useWorkflow: () => ({ runtimeWorkflow: f.workflow }) }));

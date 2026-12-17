@@ -16,6 +16,7 @@ import { bindFloFiSigning, isFloFiSigningTarget } from '../wallet/flofi-wallet-c
 import { floFiWalletMessage, signingContextOf } from '../wallet/flofi-signing';
 import { OBSERVATION_TIMEOUT_MS, observeUntilSettled } from '../domain/observation-schedule';
 import { forgetSolanaLendingMarkets } from './solana-lending-reads';
+import { deploymentCapability } from './capability-snapshot';
 
 /**
  * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Solana lending runtime in the browser (Kamino Lend and Jupiter Lend on Solana mainnet-beta). The
@@ -122,7 +123,7 @@ export function SolanaLendingProvider({ children }: { children: ReactNode }) {
     let recovery: Promise<void> = Promise.resolve();
     // A refusal (the flow is off: its DISABLED code) or an unreadable answer leaves the protocol not served; either way its availability is known.
     for (const name of ['kamino-lend', 'jupiter-lend'] as const)
-      solanaLendingCall(name, 'info', []).then(result => { if (mounted.current && result.ok) setEnabled(current => ({ ...current, [name]: (result.value as { executionEnabled?: unknown }).executionEnabled === true })); })
+      deploymentCapability(name === 'kamino-lend' ? 'kaminoLendInfo' : 'jupiterLendInfo').then(result => { if (mounted.current && result.ok) setEnabled(current => ({ ...current, [name]: (result.value as { executionEnabled?: unknown }).executionEnabled === true })); })
         .catch(() => undefined).finally(() => { if (mounted.current) setAnswered(current => ({ ...current, [name]: true })); });
     try {
       const pointer = JSON.parse(window.localStorage.getItem(key) ?? 'null') as { id?: unknown } | null;

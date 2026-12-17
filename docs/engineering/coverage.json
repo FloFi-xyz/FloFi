@@ -3376,6 +3376,10 @@
     "app.appv2.picker-balances": {
       "path": "apps/reference-dapp/src/appv2/picker-balances.test.tsx",
       "stage": "unit"
+    },
+    "app.state.capability-snapshot": {
+      "path": "apps/reference-dapp/src/state/capability-snapshot.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -4491,7 +4495,8 @@
         "apps/reference-dapp/src/app/across-action.ts",
         "apps/reference-dapp/src/app/bridge-action.ts",
         "apps/reference-dapp/src/app/router-action.ts",
-        "apps/reference-dapp/src/app/universal-router-action.ts"
+        "apps/reference-dapp/src/app/universal-router-action.ts",
+        "apps/reference-dapp/src/app/capability-action.ts"
       ],
       "suites": [
         "app.server.router-service",
@@ -10332,7 +10337,9 @@
         "apps/reference-dapp/src/state/router-store.tsx",
         "apps/reference-dapp/src/state/universal-router-store.tsx",
         "apps/reference-dapp/src/state/settlement-sync.ts",
-        "apps/reference-dapp/src/state/capability-probe.ts"
+        "apps/reference-dapp/src/state/capability-probe.ts",
+        "apps/reference-dapp/src/state/capability-snapshot.ts",
+        "apps/reference-dapp/src/state/session-status.ts"
       ],
       "suites": [
         "app.server.router-service",
@@ -10344,7 +10351,8 @@
         "app.domain.execution-ux-reliability",
         "app.state.router-store",
         "app.state.destination-wallets",
-        "app.state.capability-probe"
+        "app.state.capability-probe",
+        "app.state.capability-snapshot"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."

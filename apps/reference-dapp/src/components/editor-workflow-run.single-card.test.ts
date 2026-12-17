@@ -7,8 +7,11 @@
  * action and the wallet are doubles (no network).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { editorWorkflowExecutionAvailability as probeEditorWorkflowExecutionAvailability } from '../app/editor-workflow-execution-action';
 
 const hooks = vi.hoisted(() => ({ slots: [] as unknown[], at: 0, effects: [] as (() => unknown)[] }));
+// BUILD-FLOFI-PRODUCT-FIX-004 (P02): the page's capability snapshot asks the (mocked) action itself, on every call, as the store's own probe did.
+vi.mock('../state/capability-snapshot', () => ({ deploymentCapability: (key: string) => key === 'editorWorkflowExecutionAvailability' ? probeEditorWorkflowExecutionAvailability() : Promise.reject(new Error('CAPABILITY_UNAVAILABLE')) }));
 vi.mock('react', async importOriginal => {
   const actual = await importOriginal<typeof import('react')>();
   const slot = <T>(init: () => T): T => { const k = hooks.at++; if (!(k in hooks.slots)) hooks.slots[k] = init(); return hooks.slots[k] as T; };

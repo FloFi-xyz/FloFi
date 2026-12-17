@@ -24,7 +24,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { eip5792 } from '@defi-workflow-engine/reference-compiler';
 import { SOLANA_MAINNET_TRANSFER } from '@defi-workflow-engine/action-registry';
 import { BATCH_PAYMENT_ACTION } from '@defi-workflow-engine/workflow-contracts';
-import { authorizeEditorWorkflow, editorWorkflowExecutionAvailability, reviewEditorWorkflow } from '../app/editor-workflow-execution-action';
+import { authorizeEditorWorkflow, reviewEditorWorkflow } from '../app/editor-workflow-execution-action';
 import { authorizeUserFundedGroup, cancelWorkflowRunHandoff, permitUserFundedGroup, prepareUserFundedGroup, reportUserFundedBatch, reportUserFundedRefusal,
   reportUserFundedRejection, resumeWorkflowRunHandoff, workflowRunStatusHandoff } from '../app/approve-action';
 import { CIRCLE_FEE_CAP_ROSE_CONFIRM, CIRCLE_FEE_CONFIRM, CIRCLE_NOTHING_SENT, CIRCLE_ON_APPROVAL, CIRCLE_REFUSAL, EDITOR_MECHANISM_CHANGED,
@@ -51,6 +51,7 @@ import { OBSERVATION_TIMEOUT_MS } from '../domain/observation-schedule';
 import { FLIGHT_REFUSAL_MESSAGES } from '../domain/flight-refusal';
 import { EXECUTION_PHASE_LABEL } from '../domain/execution-phase';
 import { awaitedDelivery, networkLabel, runProgress, runStepPhase } from '../workflow-runs/run-step-phase';
+import { deploymentCapability } from '../state/capability-snapshot';
 
 /**
  * The whole-workflow runs this browser started and has not closed, by approval id. The Canvas keeps its workflow id across a reload
@@ -386,7 +387,7 @@ export function useEditorWorkflowRun(input: { readonly conversationId?: string |
   const evmWorkflow = evmChains.length > 0 && !chains.some(c => c.startsWith('solana:'));
   const runnable = evmWorkflow || namespace === 'solana';
   // Re-read when the wallet changes (a FloFi sign-in usually comes with it): without an account session the step-by-step path stays primary.
-  useEffect(() => { void editorWorkflowExecutionAvailability().then(r => setAvailability({ enabled: r.enabled, singleStep: r.enabled && r.singleStep === true, known: true, code: r.code ?? null }))
+  useEffect(() => { void deploymentCapability('editorWorkflowExecutionAvailability').then(r => setAvailability({ enabled: r.enabled, singleStep: r.enabled && r.singleStep === true, known: true, code: r.code ?? null }))
     .catch(() => setAvailability({ enabled: false, singleStep: false, known: true, code: 'EDITOR_EXECUTION_FAILED' })); }, [owner]);
   // A Review describes one workflow revision and one wallet: any edit or wallet change makes it stale (nothing was started).
   const reviewKey = `${input.conversationId ?? ''}:${workflow.workflowId}:${workflow.revision}:${owner ?? ''}`;

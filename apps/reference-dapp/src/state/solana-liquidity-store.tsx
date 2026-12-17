@@ -10,14 +10,15 @@ import { useJupiter } from './jupiter-store';
 import { solanaLiquidityDetails } from '../domain/solana-liquidity-authoring';
 import { orcaPositionRequestOfMarker, workflowPositionManagement } from '../domain/liquidity-positions';
 import { createPositionMintSigner, signOrcaLiquidityTransaction, type PositionMintSigner } from '../wallet/position-mint-signer';
-import { solanaLiquidityBegin, solanaLiquidityInfo, solanaLiquidityInvalidate, solanaLiquidityObserve, solanaLiquidityPositions, solanaLiquidityPrice,
+import { solanaLiquidityBegin, solanaLiquidityInvalidate, solanaLiquidityObserve, solanaLiquidityPositions, solanaLiquidityPrice,
   solanaLiquidityReview, solanaLiquiditySimulate, solanaLiquidityStatus, solanaLiquiditySubmit, solanaLiquidityWalletFailure } from '../app/solana-liquidity-action';
-import { solanaMainnetLiquidityBegin, solanaMainnetLiquidityInfo, solanaMainnetLiquidityInvalidate, solanaMainnetLiquidityObserve, solanaMainnetLiquidityPositions,
+import { solanaMainnetLiquidityBegin, solanaMainnetLiquidityInvalidate, solanaMainnetLiquidityObserve, solanaMainnetLiquidityPositions,
   solanaMainnetLiquidityPrice, solanaMainnetLiquidityReview, solanaMainnetLiquiditySimulate, solanaMainnetLiquidityStatus, solanaMainnetLiquiditySubmit,
   solanaMainnetLiquidityWalletFailure } from '../app/solana-mainnet-liquidity-action';
 import { JUPITER_SOLANA_MAINNET } from '@defi-workflow-engine/action-registry';
 import type { SolanaWalletChain } from '../wallet/solana-wallet';
 import type { OrcaLiquidityRecord, OrcaPositionEntry } from '../server/orca-liquidity-service';
+import { deploymentCapability } from './capability-snapshot';
 
 /**
  * BUILD-015 Orca liquidity on Solana Devnet; BUILD-SOLANA-MAINNET-001: the same flow on Solana mainnet-beta (real funds). The authored position's
@@ -39,10 +40,10 @@ type Store = { record: OrcaLiquidityRecord | null; positions: OrcaPositionEntry[
 const Context = createContext<Store | null>(null);
 const key = 'gryloo:build015:orca-liquidity';
 const runtimes = {
-  'Solana Devnet': { walletChain: 'solana:devnet' as SolanaWalletChain, info: solanaLiquidityInfo, price: solanaLiquidityPrice, positions: solanaLiquidityPositions,
+  'Solana Devnet': { walletChain: 'solana:devnet' as SolanaWalletChain, info: () => deploymentCapability('solanaLiquidityInfo'), price: solanaLiquidityPrice, positions: solanaLiquidityPositions,
     simulate: solanaLiquiditySimulate, review: solanaLiquidityReview, invalidate: solanaLiquidityInvalidate, begin: solanaLiquidityBegin,
     walletFailure: solanaLiquidityWalletFailure, submit: solanaLiquiditySubmit, observe: solanaLiquidityObserve, status: solanaLiquidityStatus },
-  Solana: { walletChain: 'solana:mainnet' as SolanaWalletChain, info: solanaMainnetLiquidityInfo, price: solanaMainnetLiquidityPrice, positions: solanaMainnetLiquidityPositions,
+  Solana: { walletChain: 'solana:mainnet' as SolanaWalletChain, info: () => deploymentCapability('solanaMainnetLiquidityInfo'), price: solanaMainnetLiquidityPrice, positions: solanaMainnetLiquidityPositions,
     simulate: solanaMainnetLiquiditySimulate, review: solanaMainnetLiquidityReview, invalidate: solanaMainnetLiquidityInvalidate, begin: solanaMainnetLiquidityBegin,
     walletFailure: solanaMainnetLiquidityWalletFailure, submit: solanaMainnetLiquiditySubmit, observe: solanaMainnetLiquidityObserve, status: solanaMainnetLiquidityStatus },
 } as const;

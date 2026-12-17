@@ -9,10 +9,11 @@ import { useWorkflow } from './workflow-store';
 import { useJupiter } from './jupiter-store';
 import { signWithSolanaWallet } from '../wallet/solana-wallet';
 import { createPositionMintSigner, signOrcaLiquidityTransaction, type PositionMintSigner } from '../wallet/position-mint-signer';
-import { solanaCompositionBeginLiquidity, solanaCompositionBeginSwap, solanaCompositionEnd, solanaCompositionInfo, solanaCompositionInvalidate, solanaCompositionObserve,
+import { solanaCompositionBeginLiquidity, solanaCompositionBeginSwap, solanaCompositionEnd, solanaCompositionInvalidate, solanaCompositionObserve,
   solanaCompositionPrepareLiquidity, solanaCompositionReview, solanaCompositionReviewLiquidity, solanaCompositionSimulate, solanaCompositionStatus, solanaCompositionSubmitLiquidity,
   solanaCompositionSubmitSwap, solanaCompositionWalletFailure } from '../app/solana-composition-action';
 import type { SolanaCompositionView } from '../server/solana-composition-service';
+import { deploymentCapability } from './capability-snapshot';
 
 /**
  * Solana Devnet Swap → Orca liquidity in the browser. Each method is one explicit owner action: `simulate` prepares the next
@@ -65,7 +66,7 @@ export function SolanaCompositionProvider({ children }: { children: ReactNode })
   function accept(value: SolanaCompositionView) { setRecord(value); try { window.localStorage.setItem(key, JSON.stringify({ id: value.record.id })); } catch { /* the server journal is authoritative */ } }
   useEffect(() => {
     let mounted = true;
-    solanaCompositionInfo().then(result => { if (mounted && result.ok) setEnabled(result.value.executionEnabled); }).catch(() => undefined);
+    deploymentCapability('solanaCompositionInfo').then(result => { if (mounted && result.ok) setEnabled(result.value.executionEnabled); }).catch(() => undefined);
     try {
       const pointer = JSON.parse(window.localStorage.getItem(key) ?? 'null') as { id?: unknown } | null;
       if (pointer && typeof pointer.id === 'string' && /^solcomp-[a-f0-9]{32}$/.test(pointer.id))

@@ -6,15 +6,15 @@ import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts'
 import { useWorkflow } from './workflow-store';
 import { injected, useBuild009Wallet } from './build009-wallet-store';
 import { uniswapLiquidityChainHex, uniswapLiquidityWalletTransactionMatches } from '../wallet/uniswap-liquidity-eip1193';
-import { uniswapLiquidityBegin, uniswapLiquidityHandoff, uniswapLiquidityInvalidate, uniswapLiquidityMode, uniswapLiquidityObserve, uniswapLiquidityPrice,
-  uniswapLiquidityRefresh, uniswapLiquidityReport, uniswapLiquidityReview, uniswapLiquiditySimulate, uniswapLiquidityStatus, uniswapLiquidityWalletFailure,
-  uniswapLiquidityInfo } from '../app/uniswap-liquidity-action';
+import { uniswapLiquidityBegin, uniswapLiquidityHandoff, uniswapLiquidityInvalidate, uniswapLiquidityObserve, uniswapLiquidityPrice,
+  uniswapLiquidityRefresh, uniswapLiquidityReport, uniswapLiquidityReview, uniswapLiquiditySimulate, uniswapLiquidityStatus, uniswapLiquidityWalletFailure } from '../app/uniswap-liquidity-action';
 import { networkIdentity } from '../domain/network-registry';
 import type { UniswapLiquidityPrice, UniswapLiquidityRecord, UniswapWalletDiagnostic } from '../server/uniswap-liquidity-service';
 import { observeWalletNonce, walletNonceRefusal } from '../domain/wallet-nonce';
 import { UNISWAP_REFRESH_IN_PLACE, uniswapRunResumable } from '../domain/uniswap-liquidity-continuation';
 import { OBSERVATION_TIMEOUT_MS, observeUntilSettled } from '../domain/observation-schedule';
-import { catalogLiquidity, enabledMode, okResult, probeOnce } from './capability-probe';
+import { catalogLiquidity } from './capability-probe';
+import { deploymentCapability } from './capability-snapshot';
 
 const KEY = 'flofi:uniswap-liquidity:run';
 const REFUSALS = [4001, 4100, 4200];
@@ -83,10 +83,10 @@ export function UniswapLiquidityProvider({ children }: { children: ReactNode }) 
   useEffect(() => {
     let mounted = true;
     // The testnet journey keeps its own probes; the catalog networks are read in one server action (P06), shared with the position store.
-    probeOnce('liquidity:mode:testnet', uniswapLiquidityMode, enabledMode).then(value => {
+    deploymentCapability('uniswapTestnetMode').then(value => {
       if (!mounted) return;
       setNetworks(current => ({ ...current, testnet: { executionEnabled: false, ...current.testnet, available: value !== 'off' } }));
-      if (value !== 'off') probeOnce('liquidity:info:testnet', uniswapLiquidityInfo, okResult).then(result => { if (mounted && result.ok) setNetworks(current => ({ ...current, testnet: { available: true, ...current.testnet, executionEnabled: result.value.executionEnabled } })); })
+      if (value !== 'off') deploymentCapability('uniswapTestnetInfo').then(result => { if (mounted && result.ok) setNetworks(current => ({ ...current, testnet: { available: true, ...current.testnet, executionEnabled: result.value.executionEnabled } })); })
         .catch(() => undefined);
     }).catch(() => undefined);
     catalogLiquidity().then(capabilities => {

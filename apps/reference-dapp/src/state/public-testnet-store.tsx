@@ -4,7 +4,7 @@ import { ConversationBindingContext } from './conversation-binding';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { publicBegin, publicBeginGasless, publicObserve, publicPrepare, publicRefresh, publicReport, publicReportGasless, publicReview,
-  publicStatus, publicSubmitGasless, publicSwapAvailability } from '../app/public-testnet-action';
+  publicStatus, publicSubmitGasless } from '../app/public-testnet-action';
 import { gaslessRequestMatches, signGaslessTypedData } from '../wallet/zeroex-gasless-signing';
 import type { EvmProvider } from '../wallet/evm-discovery';
 import type { PublicRun } from '../server/public-testnet-service';
@@ -18,6 +18,7 @@ import { OBSERVATION_TIMEOUT_MS, observeUntilSettled } from '../domain/observati
 import { gaslessUnsettled } from '../domain/gas-payment';
 import { createJourney, reportJourney, type Journey } from '../domain/journey-metrics';
 import { editorStorage, readPersistedEditor } from '../domain/editor-persistence';
+import { deploymentCapability } from './capability-snapshot';
 
 const KEY = 'gryloo:public-testnet-execution-id';
 /**
@@ -177,7 +178,7 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
   }, []);
   useEffect(() => {
     let cancelled = false;
-    publicSwapAvailability().then(result => {
+    deploymentCapability('publicSwapAvailability').then(result => {
       if (!cancelled) setAvailability({ ...result, known: true });
     }).catch(() => { if (!cancelled) setAvailability(value => ({ ...value, known: true })); });
     const id = localStorage.getItem(KEY);

@@ -4,6 +4,7 @@
 // reads (one plan and one wallet), the status read (replay or off) and the model transport (`copilotInterpret`, a spy answering as the scripted
 // model of the page that asked). Nothing is proposed to a store, simulated, signed or sent.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { copilotStatus as probeCopilotStatus } from '../app/copilot-action';
 import { readFileSync } from 'node:fs';
 import { parseArbitrumTokenList, toChecksumAddress } from '@defi-workflow-engine/action-registry';
 import { registerNetworkCatalog } from '../domain/asset-catalogs';
@@ -18,6 +19,8 @@ const ARBITRUM_DESTINATION_QUESTION = 'Which Arbitrum One wallet should I send i
 import type { Workflow } from '../domain/initial-workflow';
 import type { SavedRecipient } from '../domain/saved-recipients';
 
+// BUILD-FLOFI-PRODUCT-FIX-004 (P02): the page's capability snapshot asks the (mocked) action itself, on every call, as the store's own probe did.
+vi.mock('../state/capability-snapshot', () => ({ deploymentCapability: (key: string) => key === 'copilotStatus' ? probeCopilotStatus() : Promise.reject(new Error('CAPABILITY_UNAVAILABLE')) }));
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 const f = vi.hoisted(() => ({ store: null as unknown as Record<string, unknown>, wallet: { account: null as string | null, chainId: null as string | null },
   status: null as unknown as Promise<{ mode: string }>, configured: undefined as string | undefined, catalogs: null as Promise<void> | null,
