@@ -1,4 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { runAdminCommand } from './cli-commands';
+import { createEmailOutbox } from '../flight/email/outbox';
+import { addressHash } from '../flight/access';
+import { createEmailDelivery } from '../flight/email/delivery';
+import { createLogger } from '@defi-workflow-engine/cloud-runtime';
 /** Read-only Flight Admin against disposable loopback PostgreSQL. No production data or provider calls. */
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -7,7 +12,7 @@ import { createTestDatabase, type TestDatabase } from '../../../../packages/clou
 import { createTestWallet } from '../../../../packages/reference-reconciler/test/test-wallet.ts';
 import { adminConfig } from './config';
 import { handleAdminChallenge, handleAdminSignIn, type AdminHttpOptions } from './http';
-import { handleFlightEntries, handleFlightSummary } from './flight-http';
+import { handleFollowups, handleFlightEntries, handleFlightSummary } from './flight-http';
 import { createFlightAdminStore, flightAdminFilters, type FlightAdminEntries, type FlightAdminSummary } from './flight';
 import { adminCsrfToken, readAdminSession } from './session';
 import { createAdminStore } from './store';
@@ -224,4 +229,64 @@ describe('Flight Admin real projections and read-only exports (PostgreSQL)', () 
     expect(response.status).toBe(413); expect(await response.json()).toEqual({ ok: false, code: 'ADMIN_FLIGHT_EXPORT_TOO_LARGE' });
     expect((await createFlightAdminStore({ db: t.db, tenantId: 'default' }, FLIGHT_DEFAULT_CALENDAR).entries(flightAdminFilters({ search: 'large', pageSize: 25 }), clock.getTime())).rows).toHaveLength(25);
   });
+});
+
+it('certifies 0045 without changing existing contacts or mail, and binds operator confirmation to eligible recipients', async () => {
+  const { db } = t;
+  const snapshot = async () => (await db.query(`SELECT (SELECT count(*) FROM flight_list_entries) AS entries,
+    (SELECT jsonb_agg(m ORDER BY email_id) FROM flight_emails m) AS mail`)).rows;
+  const before = await snapshot();
+  const migrate = () => runAdminCommand('flight-followups-migrate', {}, db, 'default');
+  if ((await db.query('SELECT 1 FROM schema_migrations WHERE version=45')).rowCount === 0) {
+    await expect(migrate()).rejects.toThrow('FLIGHT_FOLLOWUPS_REQUIRES_SCHEMA_44');
+    for (const command of ['finops-migrate', 'finops-sync-migrate', 'position-purge-migrate', 'single-step-runs-migrate', 'workflow-run-purge-migrate',
+      'developer-projects-migrate', 'studio-migrate', 'studio-certification-migrate', 'revenue-origins-migrate', 'revenue-collection-migrate',
+      'lending-purge-migrate', 'bitcoin-recipients-migrate', 'bitcoin-wallet-links-migrate', 'conversation-history-migrate',
+      'transfer-messages-migrate', 'account-notifications-migrate'] as const) await runAdminCommand(command, {}, db, 'default');
+    expect(await migrate()).toEqual({ applied: [45] });
+  }
+  expect(await migrate()).toEqual({ applied: [] });
+  expect(await snapshot()).toEqual(before);
+  const host = { db, tenantId: 'default' }, outbox = createEmailOutbox(host);
+  const call = (body: unknown, auth = operator) => handleFollowups(request('POST', '/followups', body, auth), options());
+  const draft = { action: 'preview', filters: { flight: 'FIRST', pageSize: 1 }, entryId: null, subject: 'News', message: '<b>Update</b>' };
+  expect((await call(draft, viewer)).status).toBe(403);
+  expect((await call(draft, { ...operator, csrf: 'invalid' })).status).toBe(403);
+  expect((await call({ ...draft, subject: 'bad\nheader' })).status).toBe(400);
+  await db.query(`INSERT INTO flight_early_list_imports (tenant_id, entry_id, original_email, signed_up_at, campaign_consent)
+    SELECT tenant_id, entry_id, email, joined_at, false FROM flight_list_entries WHERE email='alpha@example.test'`);
+  const preview = await (await call(draft)).json();
+  expect(preview.count).toBe(3);
+  const send = { ...draft, action: 'send', expires: preview.expires, confirmation: preview.confirmation };
+  expect((await call({ ...send, subject: 'Changed' })).status).toBe(409);
+  await outbox.suppress(addressHash('beta@example.test'), 'UNSUBSCRIBED');
+  expect((await call(send)).status).toBe(409);
+  const review = await (await call(draft)).json();
+  expect(review.count).toBe(2);
+  const confirm = () => call({ ...send, confirmation: review.confirmation });
+  expect((await Promise.all([confirm(), confirm()])).map(r => r.status).sort()).toEqual([202,409]);
+  expect(await outbox.scheduleFollowups(clock.getTime())).toBe(2);
+  expect(await outbox.scheduleFollowups(clock.getTime())).toBe(0);
+  const rows = (await outbox.lease(clock.getTime(), { max: 10, campaign: true })).filter(r => r.template === 'FOLLOW_UP');
+  expect(rows).toHaveLength(2);
+  const delivery = createEmailDelivery({ ...host, outbox, calendar: FLIGHT_DEFAULT_CALENDAR, secret: randomBytes(32).toString('hex'), origin: ORIGIN,
+    provider: { send: async () => { throw Error(); }, domainStatus: async () => { throw Error(); } },
+    store: { cardForEmail: async () => { throw Error(); }, foundingOpen: async () => { throw Error(); } },
+    access: { issueToken: async () => { throw Error(); }, prune: async () => { throw Error(); } },
+    logger: createLogger({ service: 'admin-test', sink: () => undefined }) });
+  const result = await delivery.render(rows[0]!, clock.getTime());
+  expect(result.kind === 'SEND' && result.email.html).toContain('&lt;b&gt;Update&lt;/b&gt;');
+  expect(result.kind === 'SEND' && result.email.headers).toHaveProperty('List-Unsubscribe');
+  await outbox.suppress(addressHash(rows[1]!.recipient), 'UNSUBSCRIBED');
+  expect(await delivery.render(rows[1]!, clock.getTime())).toMatchObject({ kind: 'CANCEL' });
+  await outbox.settle(rows[0]!, { kind: 'FAILED', code: 'PROVIDER_REJECTED' }, clock.getTime());
+  const history = await (await call({ action: 'history', page: 1 })).json();
+  expect(history.rows).toContainEqual(expect.objectContaining({ state: 'FAILED', status_reason: 'PROVIDER_REJECTED' }));
+  for (const row of history.rows) expect(row.email).toMatch(/^.\*\*\*@/);
+  const single = (await list({ search: 'delta' })).body.entries.rows[0]!;
+  const individual = { ...draft, filters: {}, entryId: single.entryId };
+  const one = await (await call(individual)).json();
+  expect(one.count).toBe(1);
+  expect((await call({ ...individual, action: 'send', confirmation: one.confirmation, expires: one.expires })).status).toBe(202);
+  expect((await (await call(individual)).json()).count).toBe(0);
 });

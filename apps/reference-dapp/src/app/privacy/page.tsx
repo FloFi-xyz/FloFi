@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { ChangeCookies } from '../../components/cookie-notice';
 import type { Metadata } from 'next';
 import Image from 'next/image';
 import styles from './privacy.module.css';
@@ -46,11 +47,11 @@ const approvedSections = {
     },
     {
       "title": "4. Legal bases",
-      "body": "Performance of the Terms of Use (access, routes and card); consent (beta list, emails and the handle on your card), which you can withdraw at any time; legitimate interest (security and usage metrics); and legal obligations."
+      "body": "Performance of the Terms of Use (access, routes and card); consent (beta list, emails, the handle on your card and optional product analytics), which you can withdraw at any time; legitimate interest (security and operational metrics); and legal obligations."
     },
     {
       "title": "5. Who we share it with",
-      "body": "Only with providers that make the service work: hosting, database, email delivery, bot protection, and blockchain and routing data providers. They use the data only for that. We do not sell personal data. We may also share data when required by law or by an authority."
+      "body": "Only with providers that make the service work: hosting, database, email delivery, bot protection, and blockchain and routing data providers; and, only if you accept optional analytics, PostHog for pseudonymous product analytics. They use the data only for that. We do not sell personal data. We may also share data when required by law or by an authority."
     },
     {
       "title": "6. What is public",
@@ -86,7 +87,7 @@ const approvedSections = {
     },
     {
       "title": "14. Contact",
-      "body": "flofi.xyz@gmail.com · Version of November 12, 2026."
+      "body": "flofi.xyz@gmail.com · Version of December 18, 2026."
     }
   ],
   "PT": [
@@ -104,11 +105,11 @@ const approvedSections = {
     },
     {
       "title": "4. Bases legais",
-      "body": "Execução dos Termos de Uso (acesso, rotas e cartão); consentimento (lista beta, e-mails e @ no cartão), que você pode retirar quando quiser; legítimo interesse (segurança e métricas de uso); e cumprimento de obrigação legal."
+      "body": "Execução dos Termos de Uso (acesso, rotas e cartão); consentimento (lista beta, e-mails, @ no cartão e análise opcional do produto), que você pode retirar quando quiser; legítimo interesse (segurança e métricas operacionais); e cumprimento de obrigação legal."
     },
     {
       "title": "5. Com quem compartilhamos",
-      "body": "Só com fornecedores que fazem o serviço funcionar: hospedagem, banco de dados, envio de e-mail, proteção contra robôs e provedores de dados de blockchain e de rotas. Eles usam os dados apenas para isso. Não vendemos dados pessoais. Também podemos compartilhar dados quando a lei ou uma autoridade exigir."
+      "body": "Só com fornecedores que fazem o serviço funcionar: hospedagem, banco de dados, envio de e-mail, proteção contra robôs e provedores de dados de blockchain e de rotas; e, só se você aceitar a análise opcional, o PostHog, para análise pseudônima do produto. Eles usam os dados apenas para isso. Não vendemos dados pessoais. Também podemos compartilhar dados quando a lei ou uma autoridade exigir."
     },
     {
       "title": "6. O que fica público",
@@ -144,7 +145,7 @@ const approvedSections = {
     },
     {
       "title": "14. Contato",
-      "body": "flofi.xyz@gmail.com · Versão de 12 de novembro de 2026."
+      "body": "flofi.xyz@gmail.com · Versão de 18 de dezembro de 2026."
     }
   ]
 } as const;
@@ -176,7 +177,7 @@ const sectionsPT: readonly Paragraphs[] = [
   { title: 'Campanha Flight FloFi (/board)', id: 'campanha-flight-flofi', paragraphs: [
     'Lista beta: quando entra na lista em flofi.xyz/board, a FloFi guarda o email que indicou (em minúsculas), o idioma da página e a versão do aviso apresentado, para o beta da FloFi e só para isso: avisar quando o seu grupo embarca e reconhecer a sua conta quando entrar com esse email. Base legal: o seu consentimento, dado ao enviar o formulário, que pode retirar a qualquer momento. A FloFi avisa por email quando o seu grupo embarca (ver emails da campanha abaixo). Para limitar abusos do formulário, é guardado durante um dia um resumo com chave (HMAC) da rede do pedido (o endereço IPv4, ou o prefixo /64 de um endereço IPv6) — nunca o próprio endereço.',
     'Cartão de embarque: quando conclui uma simulação com a sua conta FloFi durante a campanha, a FloFi guarda durante duas horas a prova dessa simulação (identificador da conta, da execução, do fluxo e do fluxo de trabalho, e a rota simulada: redes e passos, nunca valores) e, ao emitir o cartão, guarda a rota (redes e passos, nunca valores), o número de embarque e, se o indicar, o seu @ do X. O seu @ e a sua rota só aparecem no painel público de partidas se o escolher; pode retirar essa escolha a qualquer momento. Os convites guardam qual conta usou cada código. Base legal: a execução da campanha que pediu e, para o painel público, o seu consentimento.',
-    'Emails da campanha (a partir de 9 de novembro de 2026): a FloFi envia os emails da campanha a partir de hello@flofi.xyz, através da Resend (serviço de email que atua como subcontratante da FloFi; as respostas vão para a caixa da equipa): a confirmação única aos inscritos antigos do Google Forms, a confirmação quando entra na lista, o lembrete na véspera do embarque, o link e o código de embarque do seu grupo, o seu cartão de embarque, a confirmação do próximo voo e os convites da equipa. Para cada email, a FloFi guarda o seu endereço, o idioma, o tipo de email e o estado de entrega até 90 dias depois do envio ou da retirada; um email ainda não enviado é guardado até ser enviado, retirado ou até o fim do beta. Cada email da campanha tem cancelamento com um clique: a FloFi deixa de lhe enviar emails da campanha e regista um resumo pseudonimizado (SHA-256) do seu endereço para nunca mais lhe escrever (o mesmo resumo faz parte do link de cancelamento de cada email), e só envia o link de embarque que você mesmo pedir. Esse resumo é guardado para respeitar a sua oposição, também depois da eliminação e do fim do beta (base legal: a sua oposição, que a FloFi tem de respeitar). A sua entrada na lista fica até ao fim do beta ou até pedir a eliminação.',
+    'Emails da campanha (a partir de 9 de novembro de 2026): a FloFi envia os emails da campanha a partir de hello@flofi.xyz, através da Resend (serviço de email que atua como subcontratante da FloFi; as respostas vão para a caixa da equipa): a confirmação única aos inscritos antigos do Google Forms, a confirmação quando entra na lista, o lembrete na véspera do embarque, o link e o código de embarque do seu grupo, o seu cartão de embarque, a confirmação do próximo voo, os convites da equipa e as atualizações sobre o beta Flight que a equipa escreve a uma pessoa ou a um grupo. Para cada email, a FloFi guarda o seu endereço, o idioma, o tipo de email e o estado de entrega (e, numa atualização da equipa, o assunto e o texto) até 90 dias depois do envio ou da retirada; uma atualização da equipa não enviada em sete dias é retirada; um email ainda não enviado é guardado até ser enviado, retirado ou até o fim do beta. Cada email da campanha tem cancelamento com um clique: a FloFi deixa de lhe enviar emails da campanha e regista um resumo pseudonimizado (SHA-256) do seu endereço para nunca mais lhe escrever (o mesmo resumo faz parte do link de cancelamento de cada email), e só envia o link de embarque que você mesmo pedir. Esse resumo é guardado para respeitar a sua oposição, também depois da eliminação e do fim do beta (base legal: a sua oposição, que a FloFi tem de respeitar). A sua entrada na lista fica até ao fim do beta ou até pedir a eliminação.',
     'Acesso ao embarque: o email do seu grupo traz um link (válido por 72 horas) e um código de seis dígitos (válido por 72 horas desde a geração); um novo código solicitado no Board vale por 15 minutos. Link e código são alternativas: usar um invalida o outro; a FloFi guarda só resumos deles, nunca o link nem o código. Usar um deles prova que lê esse endereço e associa essa entrada da lista à conta FloFi com que entrou (ou, antes de entrar, a um cookie desse navegador durante um dia, associado só quando toca em Embarcar agora com sessão iniciada). Nunca inicia sessão por si, nunca cria conta e nunca associa uma carteira. As tentativas são limitadas (um resumo com chave da sua rede e do endereço, guardado um dia).',
     'Cartão público: o seu cartão de embarque tem uma página pública própria em flofi.xyz/card/… (um link impossível de adivinhar, não indexado por motores de busca) que mostra só o cartão: rota, passos, assento, data e, se o indicou, o seu @ do X, assinalado como digitado por si e não verificado. Nunca mostra o seu email, carteira ou convites. Pode pedir a retirada da página a qualquer momento.',
     'Inscrições antigas do Google Forms: preservamos o endereço original, a data original de inscrição, o idioma quando disponível, a origem e a preferência de consentimento; a data de importação nunca substitui a inscrição original. O envio único do email 0 e os demais emails da campanha respeitam o consentimento e o descadastro.',
@@ -246,7 +247,7 @@ const sectionsEN: readonly Paragraphs[] = [
   { title: 'Flight FloFi campaign (/board)', id: 'flight-flofi', paragraphs: [
     'Beta list: when you join the list at flofi.xyz/board, FloFi stores the email you gave (lower-cased), the page language and the version of the notice shown, for the FloFi beta and only for it: to tell you when your group boards and to recognize your account when you sign in with that email. Legal basis: your consent, given by submitting the form, which you may withdraw at any time. FloFi tells you by email when your group boards (see campaign emails below). To limit abuse of the form, a keyed digest (HMAC) of the request’s network (the IPv4 address, or the /64 prefix of an IPv6 address) — never the address itself — is kept for one day.',
     'Boarding pass: when you complete a simulation with your FloFi account during the campaign, FloFi keeps proof of that simulation for two hours (account, run, flow and workflow identifiers, and the simulated route: networks and steps, never amounts) and, when it issues your pass, stores the route (networks and steps, never amounts), your boarding number and, if you give it, your X handle. Your handle and route appear on the public departures board only if you choose it, and you may withdraw that choice at any time. Invites record which account used each code. Legal basis: running the campaign you asked to join and, for the public board, your consent.',
-    'Campaign emails (from 9 November 2026): FloFi sends the campaign’s emails itself, from hello@flofi.xyz, through Resend (an email service acting as FloFi’s processor; replies go to the team’s mailbox): a one-time confirmation for earlier Google Forms signups, a confirmation when you join, a reminder the evening before boarding, your group’s boarding link and code, your boarding card, the next flight’s confirmation, and the team’s invitations. For each email FloFi keeps your address, the language, the kind of email and its delivery status until 90 days after it was sent or withdrawn; an email not yet sent is kept until it is sent, withdrawn or the beta ends. Every campaign email has a one-click unsubscribe: FloFi then stops campaign email to you and records a pseudonymised digest (SHA-256) of your address so it never writes to you again (the same digest is part of each email’s unsubscribe link), and sends you only the boarding link you ask for yourself. That digest is kept to honour your objection, also after erasure and after the beta ends (legal basis: your objection, which FloFi must respect). Your list entry itself stays until the end of the beta or until you ask for its erasure.',
+    'Campaign emails (from 9 November 2026): FloFi sends the campaign’s emails itself, from hello@flofi.xyz, through Resend (an email service acting as FloFi’s processor; replies go to the team’s mailbox): a one-time confirmation for earlier Google Forms signups, a confirmation when you join, a reminder the evening before boarding, your group’s boarding link and code, your boarding card, the next flight’s confirmation, the team’s invitations, and updates about the Flight beta that the team writes to one person or a group. For each email FloFi keeps your address, the language, the kind of email and its delivery status (and, for a team update, its subject and text) until 90 days after it was sent or withdrawn; a team update not sent within seven days is withdrawn; an email not yet sent is kept until it is sent, withdrawn or the beta ends. Every campaign email has a one-click unsubscribe: FloFi then stops campaign email to you and records a pseudonymised digest (SHA-256) of your address so it never writes to you again (the same digest is part of each email’s unsubscribe link), and sends you only the boarding link you ask for yourself. That digest is kept to honour your objection, also after erasure and after the beta ends (legal basis: your objection, which FloFi must respect). Your list entry itself stays until the end of the beta or until you ask for its erasure.',
     'Boarding access: your group’s email carries a link (valid 72 hours) and a six-digit code (valid 72 hours from generation); a new code requested on the Board lasts 15 minutes. Link and code are alternatives: using one invalidates the other; FloFi stores only digests of them, never the link or the code. Using one proves you read that address and attaches that list entry to the FloFi account you are signed in with (or, before you sign in, to a cookie in that browser for one day, attached only when you press Board now signed in). It never signs you in, never creates an account and never links a wallet. Tries are limited (a keyed digest of your network and of the address, kept one day).',
     'Public card: your boarding card has its own public page at flofi.xyz/card/… (an unguessable link, not indexed by search engines) that shows the card only: route, steps, seat, date and, if you gave it, your X handle, marked as typed by you and not verified. It never shows your email, wallet or invites. You can ask for the page to be taken down at any time.',
     'Earlier Google Forms signups: FloFi preserves the original address, signup time, language if known, source and consent. Email 0 and other campaign emails respect consent and unsubscribe choices.',
@@ -313,12 +314,16 @@ export default async function PrivacyPage() {
       <div className={styles.hero}>
         <span className={styles.kicker}>{PT ? 'FLOFI / PRIVACIDADE' : 'FLOFI / PRIVACY'}</span>
         <h1>{PT ? 'Política de Privacidade' : 'Privacy Policy'}</h1>
-        <p>{PT ? 'Beta da FloFi · Versão de 12 de novembro de 2026' : 'FloFi beta · Version of November 12, 2026'}</p>
+        <p>{PT ? 'Beta da FloFi · Versão de 18 de dezembro de 2026' : 'FloFi beta · Version of December 18, 2026'}</p>
       </div>
       <div className={styles.language}>
         {approvedSections[language].map((section, index) => <section key={section.title} aria-labelledby={`privacy-${index + 1}`}>
           <h2 id={`privacy-${index + 1}`} className={styles.sectionTitle}>{section.title}</h2>
           <p>{section.body}</p>
+          {index === 9 && <><p>{PT
+            ? 'Salvamos a sua escolha neste navegador por um ano. Se aceitar a análise opcional, cookies próprios HttpOnly (flofi_measure, a sua autorização, e flofi_measure_state, por um ano; flofi_measure_runs, por 12 horas) vinculam visitas, campanhas e login à simulação, autorização, envio e conclusão de workflows web das suas carteiras vinculadas na Mainnet, criados enquanto esta página estava aberta. Enviamos ao PostHog, na região de hospedagem do projeto da FloFi (UE ou EUA), apenas códigos pseudônimos, a origem da campanha e as etapas, sem endereços, e-mails, valores, hashes, URLs ou gravação da sessão. Os eventos ficam no PostHog pelo prazo de retenção do projeto da FloFi e são apagados a pedido. Pode recusar ou retirar o consentimento aqui a qualquer momento: a retirada interrompe a coleta futura.'
+            : 'We keep your choice in this browser for one year. If you accept optional analytics, first-party HttpOnly cookies (flofi_measure, your grant, and flofi_measure_state, for one year; flofi_measure_runs, for 12 hours) link visits, campaigns and sign-in with the simulation, authorization, submission and completion of web workflows from your linked Mainnet wallets created while this page was open. We send PostHog, in the hosting region of FloFi’s project (EU or US), only pseudonymous identifiers, the campaign source and the stages, without addresses, emails, amounts, hashes, URLs or session recordings. Events stay in PostHog for the retention period of FloFi’s project and are deleted on request. Decline or withdraw here at any time: withdrawal stops future collection.'}</p>
+            <ChangeCookies label={PT ? 'Alterar preferências de cookies' : 'Change cookie preferences'}/></>}
           {index === 0 && controller ? <p><strong>{PT ? 'Operador legal:' : 'Legal controller:'}</strong> {controller}</p> : null}
           {index === 0 && contact ? <p><strong>{PT ? 'Contato adicional de privacidade:' : 'Additional privacy contact:'}</strong> <a href={contact.href} rel="noopener noreferrer">{contact.label}</a></p> : null}
         </section>)}

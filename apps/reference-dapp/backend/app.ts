@@ -219,9 +219,10 @@ export function createBackend(options: BackendOptions) {
    * the owner's sharing choice. First record wins (`execution-origins.ts`); a failure is logged with a closed code and never changes the call's result.
    */
   async function recordCreatedOrigin(flow: FlowName, method: string, value: unknown, tenantId: string, context: OriginContext | null): Promise<void> {
-    if (!context || (method !== 'simulate' && method !== 'prepare')) return;
-    const runId = typeof value === 'object' && value !== null && typeof (value as { id?: unknown }).id === 'string' ? (value as { id: string }).id : null;
-    if (!runId || !FLOWS[flow].runId.test(runId)) return;
+    if (!context || (method !== 'simulate' && method !== 'prepare' && method !== 'bridgeSimulate')) return;
+    const result = value as { id?: unknown; quote?: { executionId?: unknown } } | null;
+    const runId = method === 'prepare' ? result?.quote?.executionId ?? result?.id : result?.id;
+    if (typeof runId !== 'string' || !FLOWS[flow].runId.test(runId)) return;
     try {
       // Checked on the pool first (remembered once active); the write itself is bounded so it can never hold the financial response for long.
       if (!await revenueOriginsActive(options.db)) return;

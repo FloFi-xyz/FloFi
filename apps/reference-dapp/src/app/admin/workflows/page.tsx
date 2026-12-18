@@ -4,6 +4,7 @@ import { ENVIRONMENT_LABELS, networkInfo } from '../../../admin/analytics/networ
 import { param, withParams, workflowView, type AnalyticsParams } from '../../../admin/analytics/view';
 import { OUTCOME_FILTERS, type Execution } from '../../../admin/analytics/workflows';
 import { adminPage } from '../../../admin/page-context';
+import { ExecutionAnalytics } from '../../../components/admin/execution-analytics';
 import { AnalyticsFilters } from '../../../components/admin/analytics-filters';
 import { AdminShell, AdminUnavailable } from '../../../components/admin/admin-shell';
 import { DataNotes } from '../../../components/admin/data-notes';
@@ -76,9 +77,9 @@ export default async function AdminWorkflowsPage({ searchParams }: { searchParam
   const page = await adminPage();
   if (!page.ok) return <AdminUnavailable code={page.code}/>;
   const search = await searchParams;
-  const params: AnalyticsParams = Object.fromEntries((['range', 'from', 'to', 'env', 'outcome'] as const).flatMap(key => {
+  const params: AnalyticsParams = Object.fromEntries((['range', 'from', 'to', 'env', 'action', 'channels', 'outcome'] as const).flatMap(key => {
     const value = param(search[key]); return value ? [[key, value]] : []; }));
-  const [{ language }, view] = await Promise.all([requestLanguage(), workflowView(page.host, params, page.now)]);
+  const [{ language }, view] = await Promise.all([requestLanguage(), workflowView(page.host, { ...params, env: params.env ?? "MAINNET" }, page.now)]);
   const { copy, count } = finopsCopy(language);
   if (!view.ok) return <AdminShell active="workflows" context={page.context} title="Workflows"><p className="admin-alert" data-tone="bad">Analytics are unavailable ({view.code}).</p></AdminShell>;
   const a = view.analytics, scoped = view.executions.filter(e => e.environment === view.environment && e.classification.started)
@@ -90,10 +91,11 @@ export default async function AdminWorkflowsPage({ searchParams }: { searchParam
   const past = shared ? shared.entries.filter(e => e.attention.lifecycle === 'HISTORICAL' || e.attention.lifecycle === 'VERIFIED_RESOLVED') : [];
   const fallback = shared ? [] : scoped.filter(e => e.classification.attention).slice(0, 25);
   return <AdminShell active="workflows" context={page.context} title="Workflows"
-    actions={<a className="admin-button" href="/admin/support">{copy('Open incident center')}</a>}>
-    <AnalyticsFilters base="/admin/workflows" params={params} range={view.range} environment={view.environment} executedByEnvironment={a.executedByEnvironment}
+    actions={<><a className="admin-button" href={withParams("/admin/automations", params, {})}>{copy("Automations")}</a><a className="admin-button" href="/admin/support">{copy('Open incident center')}</a></>}>
+    <AnalyticsFilters language={language} base="/admin/workflows" params={params} range={view.range} environment={view.environment} executedByEnvironment={a.executedByEnvironment}
       defaulted={view.environmentDefaulted}/>
     <DataNotes view={view}/>
+    <ExecutionAnalytics view={view} language={language} params={params} base="/admin/workflows"/>
     {shared ? <>
       <section className="admin-card" aria-labelledby="admin-attention" data-tone={open.length ? 'warn' : undefined}>
         <header><h2 id="admin-attention">{copy('Requiring attention')}</h2>

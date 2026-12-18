@@ -2954,6 +2954,10 @@
       "path": "packages/cloud-runtime/test/certificate-0044.pg.test.ts",
       "stage": "postgres"
     },
+    "cloud-runtime.certificate-0045.pg": {
+      "path": "packages/cloud-runtime/test/certificate-0045.pg.test.ts",
+      "stage": "postgres"
+    },
     "app.backend.account-notifications-migrate.pg": {
       "path": "apps/reference-dapp/backend/account-notifications-migrate.pg.test.ts",
       "stage": "postgres"
@@ -3360,6 +3364,30 @@
     "app.app.capability-action": {
       "path": "apps/reference-dapp/src/app/capability-action.test.ts",
       "stage": "unit"
+    },
+    "app.admin.analytics.users": {
+      "path": "apps/reference-dapp/src/admin/analytics/users.test.ts",
+      "stage": "unit"
+    },
+    "app.admin.analytics.users.pg": {
+      "path": "apps/reference-dapp/src/admin/analytics/users.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.admin.analytics.posthog": {
+      "path": "apps/reference-dapp/src/admin/analytics/posthog.test.ts",
+      "stage": "unit"
+    },
+    "app.components.admin.revenue": {
+      "path": "apps/reference-dapp/src/components/admin/revenue.test.tsx",
+      "stage": "unit"
+    },
+    "app.server.product-analytics": {
+      "path": "apps/reference-dapp/src/server/product-analytics.test.ts",
+      "stage": "unit"
+    },
+    "app.server.product-analytics.pg": {
+      "path": "apps/reference-dapp/src/server/product-analytics.pg.test.ts",
+      "stage": "postgres"
     }
   },
   "requiredUnitSuites": [
@@ -4217,28 +4245,22 @@
       ],
       "sharedFinancialCore": false,
       "sources": [
+        "apps/reference-dapp/backend/finops-worker.ts",
         "apps/reference-dapp/src/admin/analytics/actions.ts",
         "apps/reference-dapp/src/admin/analytics/channels.ts",
         "apps/reference-dapp/src/admin/analytics/classify.ts",
         "apps/reference-dapp/src/admin/analytics/copilot.ts",
         "apps/reference-dapp/src/admin/analytics/indexer.ts",
         "apps/reference-dapp/src/admin/analytics/networks.ts",
+        "apps/reference-dapp/src/admin/analytics/origin-backfill.ts",
+        "apps/reference-dapp/src/admin/analytics/posthog.ts",
+        "apps/reference-dapp/src/admin/analytics/users.ts",
         "apps/reference-dapp/src/admin/analytics/view.ts",
         "apps/reference-dapp/src/admin/analytics/workflows.ts",
         "apps/reference-dapp/src/admin/attention.ts",
         "apps/reference-dapp/src/admin/cli-commands.ts",
         "apps/reference-dapp/src/admin/config.ts",
         "apps/reference-dapp/src/admin/copilot-view.ts",
-        "apps/reference-dapp/src/admin/guard.ts",
-        "apps/reference-dapp/src/admin/health.ts",
-        "apps/reference-dapp/src/admin/host.ts",
-        "apps/reference-dapp/src/admin/http.ts",
-        "apps/reference-dapp/src/admin/learning-http.ts",
-        "apps/reference-dapp/src/admin/learning-view.ts",
-        "apps/reference-dapp/src/admin/page-context.ts",
-        "apps/reference-dapp/src/admin/session.ts",
-        "apps/reference-dapp/src/admin/settings-http.ts",
-        "apps/reference-dapp/src/admin/store.ts",
         "apps/reference-dapp/src/admin/finops/ai.ts",
         "apps/reference-dapp/src/admin/finops/csv.ts",
         "apps/reference-dapp/src/admin/finops/economics.ts",
@@ -4256,8 +4278,16 @@
         "apps/reference-dapp/src/admin/finops/sync-providers.ts",
         "apps/reference-dapp/src/admin/finops/sync-store.ts",
         "apps/reference-dapp/src/admin/finops/sync-transport.ts",
-        "apps/reference-dapp/backend/finops-worker.ts",
-        "apps/reference-dapp/src/admin/analytics/origin-backfill.ts"
+        "apps/reference-dapp/src/admin/guard.ts",
+        "apps/reference-dapp/src/admin/health.ts",
+        "apps/reference-dapp/src/admin/host.ts",
+        "apps/reference-dapp/src/admin/http.ts",
+        "apps/reference-dapp/src/admin/learning-http.ts",
+        "apps/reference-dapp/src/admin/learning-view.ts",
+        "apps/reference-dapp/src/admin/page-context.ts",
+        "apps/reference-dapp/src/admin/session.ts",
+        "apps/reference-dapp/src/admin/settings-http.ts",
+        "apps/reference-dapp/src/admin/store.ts"
       ],
       "suites": [
         "app.admin.analytics.workflows",
@@ -4288,7 +4318,10 @@
         "app.backend.bitcoin-wallet-links-migrate.pg",
         "app.backend.conversation-history-migrate.pg",
         "app.backend.transfer-messages-migrate.pg",
-        "app.backend.account-notifications-migrate.pg"
+        "app.backend.account-notifications-migrate.pg",
+        "app.admin.analytics.users",
+        "app.admin.analytics.users.pg",
+        "app.admin.analytics.posthog"
       ],
       "gaps": [
         "Synthetic events verify projection contracts, not production metrics completeness or telemetry delivery.",
@@ -4391,21 +4424,24 @@
         "apps/reference-dapp/src/app/admin/ai-analytics/page.tsx",
         "apps/reference-dapp/src/app/admin/ai-learning/page.tsx",
         "apps/reference-dapp/src/app/admin/ai-settings/page.tsx",
+        "apps/reference-dapp/src/app/admin/api/finops/export/route.ts",
+        "apps/reference-dapp/src/app/admin/api/finops/import/route.ts",
         "apps/reference-dapp/src/app/admin/api/learning/route.ts",
         "apps/reference-dapp/src/app/admin/api/session/challenge/route.ts",
         "apps/reference-dapp/src/app/admin/api/session/end/route.ts",
         "apps/reference-dapp/src/app/admin/api/session/route.ts",
         "apps/reference-dapp/src/app/admin/api/settings/copilot/route.ts",
+        "apps/reference-dapp/src/app/admin/finops/loading.tsx",
+        "apps/reference-dapp/src/app/admin/finops/page.tsx",
+        "apps/reference-dapp/src/app/admin/finops/report/page.tsx",
         "apps/reference-dapp/src/app/admin/health/page.tsx",
         "apps/reference-dapp/src/app/admin/layout.tsx",
         "apps/reference-dapp/src/app/admin/login/page.tsx",
         "apps/reference-dapp/src/app/admin/page.tsx",
-        "apps/reference-dapp/src/app/admin/workflows/page.tsx",
-        "apps/reference-dapp/src/app/admin/api/finops/export/route.ts",
-        "apps/reference-dapp/src/app/admin/api/finops/import/route.ts",
-        "apps/reference-dapp/src/app/admin/finops/loading.tsx",
-        "apps/reference-dapp/src/app/admin/finops/page.tsx",
-        "apps/reference-dapp/src/app/admin/finops/report/page.tsx"
+        "apps/reference-dapp/src/app/admin/revenue/page.tsx",
+        "apps/reference-dapp/src/app/admin/system/page.tsx",
+        "apps/reference-dapp/src/app/admin/users/page.tsx",
+        "apps/reference-dapp/src/app/admin/workflows/page.tsx"
       ],
       "suites": [
         "app.admin.analytics.workflows",
@@ -4561,6 +4597,7 @@
       ],
       "sharedFinancialCore": false,
       "sources": [
+        "apps/reference-dapp/src/app/api/analytics/route.ts",
         "apps/reference-dapp/src/app/learning-action.ts"
       ],
       "suites": [
@@ -4569,7 +4606,8 @@
         "app.learning.learning.pg",
         "cloud-runtime.forward-compatibility.pg",
         "cloud-runtime.migration-manifest",
-        "cloud-runtime.tenancy.pg"
+        "cloud-runtime.tenancy.pg",
+        "app.server.product-analytics"
       ],
       "gaps": [
         "Disposable PostgreSQL does not establish hosted Neon operational compatibility, retention operations or legal LGPD compliance."
@@ -5446,7 +5484,8 @@
         "packages/cloud-runtime/optional-migrations/0042_conversation_history.sql",
         "docs/deploy/RELEASE-TRANSFER-MESSAGES-0043.reversal.sql",
         "packages/cloud-runtime/optional-migrations/0043_transfer_messages.sql",
-        "packages/cloud-runtime/optional-migrations/0044_account_notification_links.sql"
+        "packages/cloud-runtime/optional-migrations/0044_account_notification_links.sql",
+        "packages/cloud-runtime/optional-migrations/0045_flight_followups.sql"
       ],
       "suites": [
         "app.learning.automatic",
@@ -5486,6 +5525,7 @@
         "cloud-runtime.certificate-0043.pg",
         "app.backend.transfer-messages-migrate.pg",
         "cloud-runtime.certificate-0044.pg",
+        "cloud-runtime.certificate-0045.pg",
         "app.backend.account-notifications-migrate.pg"
       ],
       "gaps": [
@@ -5578,7 +5618,8 @@
         "cloud-runtime.certificate-0041.pg",
         "cloud-runtime.certificate-0042.pg",
         "cloud-runtime.certificate-0043.pg",
-        "cloud-runtime.certificate-0044.pg"
+        "cloud-runtime.certificate-0044.pg",
+        "cloud-runtime.certificate-0045.pg"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -5597,6 +5638,7 @@
       ],
       "sharedFinancialCore": false,
       "sources": [
+        "apps/reference-dapp/src/components/admin/acquisition.tsx",
         "apps/reference-dapp/src/components/admin/admin-brand.tsx",
         "apps/reference-dapp/src/components/admin/admin-client.ts",
         "apps/reference-dapp/src/components/admin/admin-shell.tsx",
@@ -5604,15 +5646,18 @@
         "apps/reference-dapp/src/components/admin/admin-sign-out.tsx",
         "apps/reference-dapp/src/components/admin/admin-ui.tsx",
         "apps/reference-dapp/src/components/admin/analytics-filters.tsx",
+        "apps/reference-dapp/src/components/admin/business.tsx",
+        "apps/reference-dapp/src/components/admin/channel-counts.tsx",
         "apps/reference-dapp/src/components/admin/charts.tsx",
         "apps/reference-dapp/src/components/admin/copilot-settings-editor.tsx",
         "apps/reference-dapp/src/components/admin/data-notes.tsx",
-        "apps/reference-dapp/src/components/admin/learning-console.tsx",
+        "apps/reference-dapp/src/components/admin/execution-analytics.tsx",
         "apps/reference-dapp/src/components/admin/finops-controls.tsx",
-        "apps/reference-dapp/src/components/admin/finops-views.tsx",
         "apps/reference-dapp/src/components/admin/finops-copy.ts",
-        "apps/reference-dapp/src/components/admin/channel-counts.tsx",
-        "apps/reference-dapp/src/components/admin/platform-fees.tsx"
+        "apps/reference-dapp/src/components/admin/finops-views.tsx",
+        "apps/reference-dapp/src/components/admin/learning-console.tsx",
+        "apps/reference-dapp/src/components/admin/platform-fees.tsx",
+        "apps/reference-dapp/src/components/admin/revenue.tsx"
       ],
       "suites": [
         "app.admin.analytics.workflows",
@@ -5623,7 +5668,8 @@
         "app.e2e.admin-console",
         "app.components.admin.finops-views",
         "app.admin.analytics.channels",
-        "app.platform-fee.revenue-origins.pg"
+        "app.platform-fee.revenue-origins.pg",
+        "app.components.admin.revenue"
       ],
       "gaps": [
         "Synthetic events verify projection contracts, not production metrics completeness or telemetry delivery."
@@ -9626,6 +9672,7 @@
         "apps/reference-dapp/src/server/learning-web.ts",
         "apps/reference-dapp/src/server/owner-history.ts",
         "apps/reference-dapp/src/server/postgres-config.ts",
+        "apps/reference-dapp/src/server/product-analytics.ts",
         "apps/reference-dapp/src/server/saved-workflow-store.ts",
         "apps/reference-dapp/src/server/workflow-run-history.ts"
       ],
@@ -9636,7 +9683,9 @@
         "cloud-runtime.forward-compatibility.pg",
         "cloud-runtime.migration-manifest",
         "cloud-runtime.tenancy.pg",
-        "app.backend.owner-history.pg"
+        "app.backend.owner-history.pg",
+        "app.server.product-analytics",
+        "app.server.product-analytics.pg"
       ],
       "gaps": [
         "Disposable PostgreSQL does not establish hosted Neon operational compatibility, retention operations or legal LGPD compliance."
@@ -11191,6 +11240,7 @@
         "apps/reference-dapp/src/admin/flight-http.ts",
         "apps/reference-dapp/src/app/admin/api/flight/route.ts",
         "apps/reference-dapp/src/app/admin/api/flight/entries/route.ts",
+        "apps/reference-dapp/src/app/admin/api/flight/followups/route.ts",
         "apps/reference-dapp/src/app/admin/api/flight/export/route.ts",
         "apps/reference-dapp/src/app/admin/flight/page.tsx",
         "apps/reference-dapp/src/components/admin/flight-console.tsx"
@@ -12194,6 +12244,7 @@
     "app.backend.transfer-messages-migrate.pg",
     "app.accounts.transfer-message-store.pg",
     "cloud-runtime.certificate-0044.pg",
+    "cloud-runtime.certificate-0045.pg",
     "app.backend.account-notifications-migrate.pg",
     "app.automations.account-notifications.pg",
     "app.admin.support.execution-reconciliation.pg",

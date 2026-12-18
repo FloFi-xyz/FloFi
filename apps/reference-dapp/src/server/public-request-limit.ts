@@ -5,7 +5,7 @@ import { rateLimitClient } from '../flight/rate-limit-client';
 
 type Env = Readonly<Record<string, string | undefined>>;
 type RequestHeaders = Pick<Headers, 'get'>;
-export type PublicLimit = { readonly scope: 'copilot' | 'card' | 'market' | 'market-all'; readonly perMinute: number; readonly shared?: true };
+export type PublicLimit = { readonly scope: 'analytics' | 'copilot' | 'card' | 'market' | 'market-all'; readonly perMinute: number; readonly shared?: true };
 
 // Short burst checks across Vercel instances. The counts allow for several people sharing an address.
 export const WEB_COPILOT_LIMIT: PublicLimit = Object.freeze({ scope: 'copilot', perMinute: 120 });

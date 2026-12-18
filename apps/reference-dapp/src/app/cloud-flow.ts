@@ -47,7 +47,7 @@ export async function cloudFlow<T>(...args: Parameters<typeof runtimeFlow<T>>) {
   const surface = options?.surface !== undefined ? options.surface : CREATING.has(method) ? await requestOrigin(env) : null;
   return runtimeFlow<T>(flow, method, values, { ...options, principal, developerLive, surface });
 }
-const CREATING: ReadonlySet<string> = new Set(['simulate', 'prepare']);
+const CREATING: ReadonlySet<string> = new Set(['simulate', 'prepare', 'bridgeSimulate']);
 async function requestOrigin(env: Readonly<Record<string, string | undefined>>): Promise<OriginContext | null> {
   try {
     const { headers } = await import('next/headers');

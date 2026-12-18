@@ -6,38 +6,31 @@ import { AdminBrand } from './admin-brand';
 import { AdminSignOut } from './admin-sign-out';
 import { finopsCopy } from './finops-copy';
 
-/**
- * BUILD-ADMIN-001: the console frame (server component). Navigation is the same for every role; pages enforce permissions themselves.
- *
- * BUILD-ADMIN-AI-PROVIDERS-001 (Admin UX): navigation is grouped by what an operator is trying to do — see how FloFi is doing, run its
- * operations, manage the AI Copilot, manage the campaign, and control access — instead of by implementation area. Every route, its URL
- * and its link name are unchanged. The current page shows its group, a plain-language purpose and its page-level actions; on a phone the
- * navigation becomes a scrollable strip so no page scrolls sideways.
- */
 export const ADMIN_NAV_GROUPS = [
-  { id: 'monitor', label: 'Monitor', items: [
+  { id: 'overview', label: 'Overview', items: [
     { id: 'overview', href: '/admin', label: 'Overview', hint: 'Activity and outcomes at a glance' },
-    { id: 'health', href: '/admin/health', label: 'System Health', hint: 'Services, queues and incidents' },
   ] },
-  { id: 'finance', label: 'Finance', items: [
-    { id: 'finops', href: '/admin/finops', label: 'FinOps & Unit Economics', hint: 'Infrastructure costs and unit economics' },
+  { id: 'users', label: 'Users', items: [
+    { id: 'users', href: '/admin/users', label: 'Users', hint: 'Users' },
   ] },
-  { id: 'operations', label: 'Operations', items: [
-    { id: 'support', href: '/admin/support', label: 'Support & Recovery', hint: 'Incidents, diagnostics and safe recovery' },
+  { id: 'workflows', label: 'Workflows', items: [
     { id: 'workflows', href: '/admin/workflows', label: 'Workflows', hint: 'Executions and what needs attention' },
     { id: 'automations', href: '/admin/automations', label: 'Automations', hint: 'Rules, proposals and delegated runs' },
-    { id: 'studio', href: '/admin/studio', label: 'Studio certification', hint: 'Review integration evidence and publications' },
   ] },
-  { id: 'ai', label: 'AI Copilot', items: [
+  { id: 'revenue', label: 'Revenue', items: [
+    { id: 'revenue', href: '/admin/revenue', label: 'Revenue', hint: 'Revenue' },
+    { id: 'finops', href: '/admin/finops', label: 'FinOps & Unit Economics', hint: 'Infrastructure costs and unit economics' },
+  ] },
+  { id: 'system', label: 'System', items: [
+    { id: 'system', href: '/admin/system', label: 'System', hint: 'System' },
+    { id: 'health', href: '/admin/health', label: 'System Health', hint: 'Services, queues and incidents' },
+    { id: 'support', href: '/admin/support', label: 'Support & Recovery', hint: 'Incidents, diagnostics and safe recovery' },
+    { id: 'studio', href: '/admin/studio', label: 'Studio certification', hint: 'Review integration evidence and publications' },
     { id: 'ai-settings', href: '/admin/ai-settings', label: 'AI Settings', hint: 'Provider, model and channel settings' },
     { id: 'ai-analytics', href: '/admin/ai-analytics', label: 'AI Analytics', hint: 'Requests, tokens and estimated cost' },
     { id: 'ai-learning', href: '/admin/ai-learning', label: 'AI Learning', hint: 'Shared glossary and feedback' },
-  ] },
-  { id: 'growth', label: 'Campaigns', items: [
-    { id: 'flight', href: '/admin/flight', label: 'Flight FloFi', hint: 'Registrations, boarding and emails' },
-  ] },
-  { id: 'security', label: 'Security', items: [
     { id: 'access', href: '/admin/access', label: 'Access & audit', hint: 'Your session and the audit trail' },
+    { id: 'flight', href: '/admin/flight', label: 'Flight FloFi', hint: 'Registrations, boarding and emails' },
   ] },
 ] as const;
 type NavItem = (typeof ADMIN_NAV_GROUPS)[number]['items'][number];
@@ -52,11 +45,16 @@ export async function AdminShell({ active, context, title, description, actions,
   const { copy } = finopsCopy(language);
   const operator = context.principal.role === 'OPERATOR';
   const groups = <div className="admin-nav-groups">
-    {ADMIN_NAV_GROUPS.map(group => <div key={group.id} className="admin-nav-group">
-      <span className="admin-nav-group-label" aria-hidden="true">{copy(group.label)}</span>
-      <ul aria-label={copy(group.label)}>{group.items.map(item => <li key={item.id}>
-        <a href={item.href} aria-current={item.id === active ? 'page' : undefined} title={copy(item.hint)}>{copy(item.label)}</a></li>)}</ul>
-    </div>)}
+    <ul>{ADMIN_NAV_GROUPS.map(({ id, items: [item] }, index) => <li key={id}>
+      <a href={item.href} aria-current={groupOf(active).id === id ? 'page' : undefined}>
+        <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" strokeLinecap="round">
+          <path d={['M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+            'M13 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M2 21v-2a7 5 0 0 1 14 0v2M17 5a4 4 0 0 1 0 7M18 15q4 1 4 6',
+            'M3 3h7v7H3z M14 14h7v7h-7z M6 10v7h8M10 6h7v8',
+            'M3 20h18M5 16v-4M12 16V4M19 16V8',
+            'M3 6h6m4 0h8M3 18h11m4 0h3M3 12h1m4 0h13M9 4h4v4H9zM4 10h4v4H4zM14 16h4v4h-4z'][index]}/>
+        </svg>{copy(item.label)}
+      </a></li>)}</ul>
   </div>;
   return <div className="admin-layout">
     <a className="admin-skip" href="#admin-content">{copy('Skip to content')}</a>
@@ -78,7 +76,7 @@ export async function AdminShell({ active, context, title, description, actions,
     <main className="admin-main" id="admin-content" tabIndex={-1}>
       <header className="admin-header">
         <div className="admin-header-text">
-          <span className="admin-eyebrow">{copy(groupOf(active).label)}</span>
+          {groupOf(active).id !== active && <a href={groupOf(active).items[0].href}>{copy(groupOf(active).label)}</a>}
           <h1>{copy(title)}</h1>
           {description ? <p>{description}</p> : null}
         </div>
