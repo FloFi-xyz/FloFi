@@ -46,7 +46,6 @@ describe('GET /api/dashboard/history', () => {
     const url = `https://flofi.test/api/dashboard/history?account=${owner}&runId=xroute-1`;
     expect((await GET(new Request(url, { headers: { 'sec-fetch-site': 'same-origin' } }))).status).toBe(400);
     expect((await GET(new Request(url, { headers: { 'x-flofi-account': owner } }))).status).toBe(400);
-   
     expect((await get({ account: owner, runId: 'xroute-1' }, {})).status).toBe(200);
   });
   it('a failed read is a closed 500, never its message', async () => {
