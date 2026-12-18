@@ -1624,8 +1624,13 @@ BUILD-ADMIN-V2-001 extends the 0028 certificate through 0045 after the exact
 
 The migration creates an empty request table and a recent-history index. It
 widens the outbox template constraint to accept campaign-only version 1
-FOLLOW_UP rows with a list entry. Validation takes a table lock with a five
-second lock timeout. Existing records stay intact. The foreign keys delete
+FOLLOW_UP rows with a list entry. Redefining the constraint takes an ACCESS
+EXCLUSIVE lock on `flight_emails` (with a full validation scan), and the new
+foreign keys then lock `flight_list_entries`, all under a five second lock
+timeout. While held, outbox reads and writes (worker, Admin, unsubscribe) wait,
+and a concurrent list-entry erasure, which locks in the opposite order, can
+deadlock and roll the migration back. Run it with the campaign paused or in a
+quiet window, and simply rerun after a timeout. Existing records stay intact. The foreign keys delete
 the message with its list entry or pruned outbox row. A request remains queued
 until an enabled worker processes it. The operator cannot edit queued copy.
 The worker binds one batch per cycle under an advisory lock in one transaction.
@@ -1636,6 +1641,11 @@ rejects schema 45. With the direct owner connection run the command in
 [Admin V2 rollout](ADMIN-V2.md) and apply the reviewed ACL matrix. To suspend
 sends use the existing campaign pause. Keep schema 45 and the certificate
 during recovery. Never drop populated tables or remove ledger entries.
-The Flight Admin PostgreSQL suite checks the previous-schema refusal, migration,
-rerun, historical preservation, consent, confirmation and delivery rendering.
-The privilege suite checks the full chain and role matrix.
+`packages/cloud-runtime/test/certificate-0045.pg.test.ts` proves the pinned
+bytes, that a build carrying the 0044 certificate refuses schema 45, a catalog
+diff of exactly the redefined template check plus the new table and indexes,
+existing outbox rows surviving, the FOLLOW_UP branch and cascades, an idempotent
+rerun and a lock timeout rolling 0045 back to schema 44. There is no reversal:
+after 0045, roll back only to builds carrying this certificate. The Flight Admin
+PostgreSQL suite checks consent, confirmation and delivery rendering, and the
+privilege suite checks the full chain and role matrix.

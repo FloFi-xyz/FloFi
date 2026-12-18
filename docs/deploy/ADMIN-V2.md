@@ -7,26 +7,32 @@
    ```bash
    (cd apps/reference-dapp && node backend/admin-cli.ts flight-followups-migrate --tenant default)
    ```
-   The command applies only 0045. If behind, use each earlier owner procedure first. Verify the [certificate](SCHEMA-COMPATIBILITY.md#37-certificate-0045_flight_followups) and apply and verify the [schema 45 role policy](DATABASE-LEAST-PRIVILEGE.md). Admin reads subscriber eligibility, Bitcoin links and follow-ups, inserts requests and audits. Only the existing worker or trusted Flight CLI binds requests to the outbox. No provider credentials are needed in Admin.
+   Run it with the campaign paused or in a quiet window: it briefly locks the outbox (see the certificate). After a lock timeout, simply rerun. The command applies only 0045. If behind, use each earlier owner procedure first. Verify the [certificate](SCHEMA-COMPATIBILITY.md#37-certificate-0045_flight_followups) and apply and verify the [schema 45 role policy](DATABASE-LEAST-PRIVILEGE.md). Admin reads subscriber eligibility, Bitcoin links and follow-ups, inserts requests and audits. Only the existing worker or trusted Flight CLI binds requests to the outbox. No provider credentials are needed in Admin.
 3. Review campaign pause, queued historical work, reserves, quotas, domain verification and the existing [Resend setup](FLIGHT-EMAIL-RESEND.md) before enabling any worker. Enabling delivery can release **all** due campaign mail. Keep `RESEND_API_KEY` on the sending service, with the existing `FLOFI_FLIGHT_ACCESS_SECRET` shared with Vercel for unsubscribe. Preserve `FLOFI_EMAIL_DAILY_LIMIT`, `FLOFI_EMAIL_MONTHLY_LIMIT`, `FLOFI_EMAIL_EXTERNAL_DAILY_RESERVE`, `FLOFI_EMAIL_EXTERNAL_MONTHLY_RESERVE`, `FLOFI_EMAIL_PER_SECOND`, `FLOFI_PUBLIC_ORIGIN`, `FLOFI_EMAIL_FROM` and `FLOFI_EMAIL_REPLY_TO`. No new provider or fee configuration is required.
 4. In System → Closed campaigns → Flight FloFi, OPERATOR can preview up to 10,000 eligible contacts across all matching pages, or one contact. Only send Flight updates covered by the original notice. Account login alone grants no permission. Imported contacts require explicit campaign consent. Reapplying filters clears drafts. Review expires after five minutes. Identical trimmed copy is excluded per recipient while retained. A batch that exceeds available quota is held whole. Narrow filters before sending oversized batches. QUEUED awaits pickup. SENT proves provider acceptance only. Check FAILED, HELD and UNKNOWN against the existing outbox procedure before taking action. Message text may contain personal data. Do not include credentials or financial details.
 
 ## Analytics
 
-Use a dedicated FloFi PostHog project with recording, autocapture, experiments and heatmaps off, and a data retention period set in its settings (the policy refers to the project's retention). No SDK script is injected. Only Vercel needs the seven settings below. Use the existing project if suitably scoped. No live connectivity is implied by a successful build. From the linked Vercel project in WSL, add missing values interactively. Use `vercel env update` for existing entries. Redeploy after owner review.
+Use a dedicated FloFi PostHog project with recording, autocapture, experiments and heatmaps off, and a data retention period set in its settings (the policy refers to the project's retention). No SDK script is injected. Only Vercel needs the seven settings below. Use the existing project if suitably scoped. No live connectivity is implied by a successful build. Generate `FLOFI_POSTHOG_SECRET` once with `openssl rand -hex 32` in your own terminal and keep it in your password manager: erasure requests need it, Vercel cannot show a sensitive value again, and rotating it splits every person's history. From the linked Vercel project in WSL (checked with Vercel CLI 68), add the missing values without echoing them; existing names are reported and skipped, to be changed only with `vercel env update NAME production --sensitive`. Redeploy after owner review.
 
 ```bash
+existing=$(vercel env ls production 2>/dev/null)
 for key in FLOFI_POSTHOG_HOST FLOFI_POSTHOG_PROJECT_ID FLOFI_POSTHOG_TOKEN FLOFI_POSTHOG_SECRET FLOFI_POSTHOG_READ_KEY FLOFI_ANALYTICS_TEAM_ACCOUNT_IDS FLOFI_ANALYTICS_TEAM_WALLETS
 do
-  vercel env add "$key" production --sensitive || break
+  if printf '%s\n' "$existing" | grep -qw -- "$key"; then echo "$key already set: skipped"; continue; fi
+  read -r -s -p "$key: " value
+  printf '\n'
+  if [ -n "$value" ]; then printf %s "$value" | vercel env add "$key" production --sensitive; fi
+  unset value
 done
+unset existing
 ```
 
-Use `https://eu.i.posthog.com` or `https://us.i.posthog.com`, the numeric project ID, ingestion token, a stable high-entropy secret of at least 32 characters and a project-restricted credential with query read access. The two team lists are comma-separated canonical account IDs and verified wallet addresses, or literal `none` only after confirming an empty list. Missing or invalid lists disable activity and collection. Store all values server-side. No PostHog variable is needed on Railway. If the existing worker lacks Resend configuration, use the linked Railway project and the actual worker service name, staging changes without deploying.
+Use `https://eu.i.posthog.com` or `https://us.i.posthog.com`, the numeric project ID, ingestion token, a stable high-entropy secret of at least 32 characters and a project-restricted credential with query read access. The two team lists are comma-separated canonical account IDs and verified wallet addresses, or literal `none` only after confirming an empty list. Missing or invalid lists disable activity and collection. Store all values server-side. No PostHog variable is needed on Railway. If the existing worker lacks Resend configuration, use the linked Railway project and the actual worker service name (checked with Railway CLI 5.90). `--skip-deploys` only postpones a change: the next worker deploy applies it.
 
 ```bash
 read -r -p 'Railway worker service name: ' worker
-for key in RESEND_API_KEY FLOFI_FLIGHT_ACCESS_SECRET FLOFI_FLIGHT_EMAIL
+for key in RESEND_API_KEY FLOFI_FLIGHT_ACCESS_SECRET
 do
   read -r -s -p "$key (leave empty to preserve): " value
   printf '\n'
@@ -38,7 +44,7 @@ done
 unset value
 ```
 
-Only set `FLOFI_FLIGHT_EMAIL=enabled` after reviewing the queue. Do not rotate an existing access secret during setup. Use synthetic data in disposable local tests. For owner verification check a consented test visit and aggregate read in the intended project, with no financial operation or email required.
+Set `FLOFI_FLIGHT_EMAIL=enabled` only as a separate, deliberate step after reviewing the queue (step 3), for example `railway variable set FLOFI_FLIGHT_EMAIL=enabled --service "$worker" --environment production`, because it releases all due campaign mail. Do not rotate an existing access secret during setup. Use synthetic data in disposable local tests. For owner verification check a consented test visit and aggregate read in the intended project, with no financial operation or email required.
 
 ## Analytics erasure
 

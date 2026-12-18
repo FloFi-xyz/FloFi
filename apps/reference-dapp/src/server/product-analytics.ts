@@ -77,15 +77,26 @@ function restore(secret: string, tenant: string, grant: string, cookie: string |
 
 // HttpOnly proof of runs this browser was present for, scoped to a verified session and consent grant.
 // Minted only by the analytics Route Handler, never inside a financial Server Action.
+// Each entry is `runId:sent`, where `sent` is a bitmask of the stages already reported, so a later
+// projection write can never report the same stage of a run twice.
+const STAGES = ['simulated', 'authorized', 'submitted', 'completed'] as const;
+const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 function verifiedRuns(secret: string, tenant: string, session: AccountSessionToken, grant: string, proof?: string) {
+  const runs = new Map<string, number>();
   const [data, signature] = proof?.split('~') ?? [];
-  if (!data || !signature || data.length > 2400 || !/^[a-f0-9]{64}$/.test(signature)) return [];
+  if (!data || !signature || data.length > 2400 || !/^[a-f0-9]{64}$/.test(signature)) return runs;
   const expected = digest(secret, 'proof', tenant, session.accountId, session.sessionId, grant, data);
-  return timingSafeEqual(Buffer.from(signature), Buffer.from(expected)) ? data.split(',') : [];
+  if (!timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) return runs;
+  for (const entry of data.split(',')) {
+    const [id = '', sent = ''] = entry.split(':');
+    if (RUN_ID.test(id) && /^(?:[0-9]|1[0-5])$/.test(sent)) runs.set(id, Number(sent));
+  }
+  return runs;
 }
 
-export function runProof(secret: string, tenant: string, session: AccountSessionToken, grant: string, ids: readonly string[]) {
-  const data = [...new Set(ids)].filter(id => /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id)).slice(0, 16).join(',');
+export function runProof(secret: string, tenant: string, session: AccountSessionToken, grant: string, runs: ReadonlyMap<string, number>) {
+  const data = [...runs].filter(([id, sent]) => RUN_ID.test(id) && sent >= 0 && sent <= 15).slice(0, 16)
+    .map(([id, sent]) => id + ':' + sent).join(',');
   return data ? data + '~' + digest(secret, 'proof', tenant, session.accountId, session.sessionId, grant, data) : null;
 }
 
@@ -127,22 +138,27 @@ export async function collect(config: Config, host: PlatformStateHost, session: 
     if (prior && !prior.connected) add('$identify', prior.id, now, { $anon_distinct_id: prior.id });
     if (session.authenticatedAt >= Math.floor((previous?.since ?? now) / 1000)) add('account_connected', login, Math.max(since, session.authenticatedAt * 1000));
   }
-  let runs = session ? verifiedRuns(secret, host.tenantId, session, grant, proof) : [];
+  const known = session ? verifiedRuns(secret, host.tenantId, session, grant, proof) : new Map<string, number>();
   const start = session ? Math.max(since, session.authenticatedAt * 1000) : now;
+  let runs = known;
   if (session && prior && login && prior.login === login && now - prior.checked <= PRESENCE_MS) {
     const claimed = await claimable(host, session.accountId, Math.max(start, prior.checked - 5000), now);
-    runs = [...new Set([...claimed, ...runs])].slice(0, 16);
+    // Newest claims first; a fully reported run (15) is the first to make room.
+    runs = new Map([...claimed.filter(id => !known.has(id)).map(id => [id, 0] as const),
+      ...[...known].sort(([, a], [, b]) => (a === 15 ? 1 : 0) - (b === 15 ? 1 : 0))].slice(0, 16));
   }
-  const signed = session && runs.length ? runProof(secret, host.tenantId, session, grant, runs) : null;
-  if (session && prior && runs.length) {
+  if (session && prior && runs.size) {
     const after = Math.max(start, prior.checked - 30000);
-    for (const fact of await transitions(host, session.accountId, start, after, now, runs)) {
-      for (const stage of ['simulated','authorized','submitted','completed'] as const) {
+    for (const fact of await transitions(host, session.accountId, start, after, now, [...runs.keys()])) {
+      let sent = runs.get(fact.id) ?? 0;
+      STAGES.forEach((stage, bit) => {
         const at = fact[stage]?.getTime();
-        if (at && at >= start && at < now) add('workflow_' + stage, fact.id, at);
-      }
+        if (at && at >= start && at < now && !(sent & 1 << bit)) { add('workflow_' + stage, fact.id, at); sent |= 1 << bit; }
+      });
+      runs.set(fact.id, sent);
     }
   }
+  const signed = session && runs.size ? runProof(secret, host.tenantId, session, grant, runs) : null;
   if (events.length) {
     const response = await send(origin + '/batch/', { method: 'POST', headers: { 'content-type': 'application/json' },
       redirect: 'error', signal: AbortSignal.timeout(2000), body: JSON.stringify({ api_key: token, batch: events }) });

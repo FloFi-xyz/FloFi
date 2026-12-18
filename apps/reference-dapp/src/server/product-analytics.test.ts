@@ -31,9 +31,9 @@ it('links only the signed anonymous cursor, deduplicates replay and resets on ac
   expect(batches[1]).toEqual(batches[2]);
   expect(batches[1]).toContain('$identify');
   expect(batches[1]).toContain(tenantTag(config.secret, 'default'));
-  const proof = runProof(config.secret, 'default', session, 'g', ['simulation'])!;
-  for (const invalid of [proof + 'a', runProof(config.secret, 'other', session, 'g', ['simulation'])!,
-    runProof(config.secret, 'default', { ...session, sessionId: 'other' }, 'g', ['simulation'])!]) {
+  const proof = runProof(config.secret, 'default', session, 'g', new Map([['simulation', 0]]))!;
+  for (const invalid of [proof + 'a', runProof(config.secret, 'other', session, 'g', new Map([['simulation', 0]]))!,
+    runProof(config.secret, 'default', { ...session, sessionId: 'other' }, 'g', new Map([['simulation', 0]]))!]) {
     // Forged or foreign proofs are dropped; the browser only re-signs what it can claim itself (nothing, here).
     expect((await collect(config, host, session, 'g', next, { source: 'Other' }, 25000, send, false, invalid))!.proof).toBeNull();
   }

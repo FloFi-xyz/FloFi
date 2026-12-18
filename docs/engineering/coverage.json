@@ -2954,6 +2954,10 @@
       "path": "packages/cloud-runtime/test/certificate-0044.pg.test.ts",
       "stage": "postgres"
     },
+    "cloud-runtime.certificate-0045.pg": {
+      "path": "packages/cloud-runtime/test/certificate-0045.pg.test.ts",
+      "stage": "postgres"
+    },
     "app.backend.account-notifications-migrate.pg": {
       "path": "apps/reference-dapp/backend/account-notifications-migrate.pg.test.ts",
       "stage": "postgres"
@@ -5521,6 +5525,7 @@
         "cloud-runtime.certificate-0043.pg",
         "app.backend.transfer-messages-migrate.pg",
         "cloud-runtime.certificate-0044.pg",
+        "cloud-runtime.certificate-0045.pg",
         "app.backend.account-notifications-migrate.pg"
       ],
       "gaps": [
@@ -5613,7 +5618,8 @@
         "cloud-runtime.certificate-0041.pg",
         "cloud-runtime.certificate-0042.pg",
         "cloud-runtime.certificate-0043.pg",
-        "cloud-runtime.certificate-0044.pg"
+        "cloud-runtime.certificate-0044.pg",
+        "cloud-runtime.certificate-0045.pg"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -12238,6 +12244,7 @@
     "app.backend.transfer-messages-migrate.pg",
     "app.accounts.transfer-message-store.pg",
     "cloud-runtime.certificate-0044.pg",
+    "cloud-runtime.certificate-0045.pg",
     "app.backend.account-notifications-migrate.pg",
     "app.automations.account-notifications.pg",
     "app.admin.support.execution-reconciliation.pg",

@@ -38,7 +38,7 @@ describe('Admin revenue', () => {
     expect(fees.byState.COLLECTED).toBe(2);
     expect(fees.collectedByAsset).toEqual([{ ...eth, fee: '1000000000000000003' }, { ...base, fee: '15' }]);
     expect(fees.collectedByOriginAsset).toEqual([{ ...eth, fee: '1000000000000000001', origin: 'web_chat' },
-      { ...base, fee: '15', origin: 'web_chat' }, { ...eth, fee: '2', origin: 'unknown' }]);
+      { ...base, fee: '15', origin: 'web_chat' }, { ...eth, fee: '2', origin: 'unrecorded' }]);
     expect(fees.attentionByAsset).toEqual([{ ...eth, fee: '456' }]);
     expect(fees.dueByAsset).toEqual([{ ...eth, fee: '123', executions: 1 }]);
   });

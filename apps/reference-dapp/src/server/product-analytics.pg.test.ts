@@ -64,12 +64,17 @@ it('observes Mainnet transitions only after consent for the signed-in linked acc
     expect(ordered).toEqual(['site_visited', 'account_connected']);
     const present = await sync(cursor, now + 10000);
     // Claimed: pending, done and swap (owned, web, created while present). Never 'different' (another owner) or 'old' (before consent).
-    expect(proof?.split('~')[0]?.split(',').sort()).toEqual(['done', 'pending', 'swap']);
+    expect(proof?.split('~')[0]?.split(',').map(entry => entry.split(':')[0]).sort()).toEqual(['done', 'pending', 'swap']);
     expect(events.filter(e => e === 'workflow_completed')).toHaveLength(2);
     for (const stage of ['simulated','authorized','submitted']) expect(events.filter(e => e === 'workflow_' + stage)).toHaveLength(3);
     // After an absence longer than the presence window, 'rejected' is neither claimed nor reported.
     await sync(present, now + 10000 + PRESENCE_MS + 400000);
-    expect(proof?.split('~')[0]?.split(',')).not.toContain('rejected');
+    expect(proof?.split('~')[0]?.split(',').map(entry => entry.split(':')[0])).not.toContain('rejected');
     expect(events.filter(e => e === 'workflow_simulated')).toHaveLength(3);
+    // A later projection write moves updated_at; the completion was already reported and is never sent again.
+    const before = ordered.length;
+    await db.query("UPDATE execution_runs SET updated_at = $1 WHERE tenant_id = 'default' AND run_id = 'done'", [new Date(now + 10000 + PRESENCE_MS + 450000)]);
+    await sync(await sync(present, now + 10000 + PRESENCE_MS + 400000), now + 10000 + PRESENCE_MS + 460000);
+    expect(ordered.slice(before)).not.toContain('workflow_completed');
   } finally { await t.drop(); }
 });

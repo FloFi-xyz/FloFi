@@ -143,8 +143,9 @@ export async function runAdminCommand(command: AdminCommand, values: Readonly<Re
       if (transferMessages && (target.rows[0]?.version ?? 0) < 42) throw new Error('TRANSFER_MESSAGES_REQUIRES_SCHEMA_42');
       // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): 0044 follows 0029–0043, each activated by its own owner-run procedure; this command never
       // applies them implicitly. On exact schema 43 it applies only the certified 0044; on 44 a rerun applies nothing.
-      if (followups && (target.rows[0]?.version ?? 0) < 44) throw new Error('FLIGHT_FOLLOWUPS_REQUIRES_SCHEMA_44');
       if (accountNotifications && (target.rows[0]?.version ?? 0) < 43) throw new Error('ACCOUNT_NOTIFICATIONS_REQUIRES_SCHEMA_43');
+      // BUILD-ADMIN-V2-001: 0045 follows 0029–0044 the same way. On exact schema 44 it applies only the certified 0045; on 45 a rerun applies nothing.
+      if (followups && (target.rows[0]?.version ?? 0) < 44) throw new Error('FLIGHT_FOLLOWUPS_REQUIRES_SCHEMA_44');
       const migrations = await loadMigrations();
       // A command whose last migration is already applied verifies a newer certified schema against the shipped history (and the base-28
       // certificate) and leaves it alone: e.g. `finops-sync-migrate` on schema 31, or `single-step-runs-migrate` on schema 33.

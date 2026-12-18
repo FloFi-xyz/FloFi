@@ -318,8 +318,11 @@ export async function loadFeeTotals(db: Queryable, tenantId: string, period: { r
       WHERE tenant_id = $1 AND run_ids && $2::text[] AND refs.id = ANY($2::text[]) LIMIT 20001`, [tenantId, weak]);
     if (bound.rows.length > 20000) throw new Error('PLATFORM_FEE_BINDINGS_TRUNCATED');
     for (const binding of bound.rows) {
+      // As in the channel counts, only a non-web approval binding can supersede a web creation record.
+      const origin = originOfRequester(binding.requester_kind, binding.client_id);
+      if (['web', 'web_editor', 'web_chat'].includes(origin)) continue;
       const set = bindings.get(binding.id) ?? new Set<ExecutionOrigin>();
-      set.add(originOfRequester(binding.requester_kind, binding.client_id));
+      set.add(origin);
       bindings.set(binding.id,set);
     }
   }
@@ -349,7 +352,7 @@ export async function loadFeeTotals(db: Queryable, tenantId: string, period: { r
       const key = `${t.chainId}|${t.address}|${t.decimals}`, c = into!.get(key) ?? { chainId: t.chainId, address: t.address, decimals: t.decimals, fee: 0n };
       c.fee += BigInt(t.amount); into!.set(key, c);
       if (row.state === 'COLLECTED') {
-        const origin = row.origin ?? 'unknown', originKey = origin + '|' + key;
+        const origin = row.origin ?? 'unrecorded', originKey = origin + '|' + key;
         const line = collectedByOrigin.get(originKey) ?? { ...c, origin, fee: 0n };
         line.fee += BigInt(t.amount);
         collectedByOrigin.set(originKey, line);
