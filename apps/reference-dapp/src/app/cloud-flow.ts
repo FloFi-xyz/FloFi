@@ -45,13 +45,7 @@ export async function cloudFlow<T>(...args: Parameters<typeof runtimeFlow<T>>) {
   // the proxy's authoritative path, the Chat's verified initiation reference on the app page, the proven wallets on an approval page. Outside a
   // request (tools, tests) there is no context; any other method needs none.
   const surface = options?.surface !== undefined ? options.surface : CREATING.has(method) ? await requestOrigin(env) : null;
-  const result = await runtimeFlow<T>(flow, method, values, { ...options, principal, developerLive, surface });
-  if (result?.ok && CREATING.has(method) && env.FLOFI_POSTHOG_SECRET &&
-      (surface?.surface === 'WEB_CHAT' || surface?.surface === 'WEB_EDITOR')) {
-    try { await (await import('../server/product-analytics')).rememberSimulation(env, result.value); }
-    catch { /* Optional browser-local observation must never change a simulation result. */ }
-  }
-  return result;
+  return runtimeFlow<T>(flow, method, values, { ...options, principal, developerLive, surface });
 }
 const CREATING: ReadonlySet<string> = new Set(['simulate', 'prepare', 'bridgeSimulate']);
 async function requestOrigin(env: Readonly<Record<string, string | undefined>>): Promise<OriginContext | null> {

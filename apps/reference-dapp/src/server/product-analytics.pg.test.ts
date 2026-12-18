@@ -3,9 +3,9 @@ import { readFile } from 'node:fs/promises';
 import { expect, it } from 'vitest';
 import { CERTIFIED_FORWARD_MIGRATIONS, forwardMigrationSqlUrl, loadMigrations, migrate } from '@defi-workflow-engine/cloud-runtime';
 import { createTestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
-import { collect, simulationProof } from './product-analytics';
+import { collect, PRESENCE_MS } from './product-analytics';
 
-it('observes Mainnet transitions only after consent for the signed-in linked account, never treating pending as completed', async () => {
+it('observes Mainnet transitions only after consent for the signed-in linked account while the page is present, never treating pending as completed', async () => {
   const t = await createTestDatabase({ migrated: false });
   try {
     const { db } = t;
@@ -19,7 +19,8 @@ it('observes Mainnet transitions only after consent for the signed-in linked acc
     await db.query(`INSERT INTO flofi_account_wallets (tenant_id, account_id, ecosystem, address, origin, provider, provider_name, export, label, created_at)
       VALUES ('default', $1, 'EVM', $2, 'EXTERNAL', 'external', 'External', 'NONE', 'fixture', $3)`, [session.accountId, owner, new Date(now - 30000)]);
     for (const id of ['pending','done','different','old','rejected','swap']) {
-      const at = id === 'old' ? now - 10000 : now + 1000;
+      // 'rejected' is created while this browser was away (another browser of the same account): never claimed.
+      const at = id === 'old' ? now - 10000 : id === 'rejected' ? now + 400000 : now + 1000;
       await db.query("INSERT INTO workflows (tenant_id, workflow_id) VALUES ('default', $1)", [id]);
       await db.query(`INSERT INTO execution_logs (tenant_id, namespace, name, kind, version, segment_count, byte_length, content_sha256)
         VALUES ('default','base-swap',$1,'RUN',1,1,2,$2)`, [id, 'b'.repeat(64)]);
@@ -41,21 +42,34 @@ it('observes Mainnet transitions only after consent for the signed-in linked acc
           VALUES ('default',$1,$2,$3,$4,$1,$5,$6)`, [id, seq, '0x' + 'b'.repeat(64), seq === 2 ? 'attempt' : 'workflow', state, new Date(at + seq * 1000)]);
       }
     }
-    const events: string[] = [];
+    // Overlapping observations may resend a stage with the same deterministic uuid (PostHog deduplicates it): count distinct events.
+    const seen = new Map<string, string>();
+    const events = { filter: (match: (event: string) => boolean) => [...seen.values()].filter(match) };
+    const ordered: string[] = [];
     const send = async (_url: unknown, init?: RequestInit) => {
-      for (const event of JSON.parse(String(init?.body)).batch) events.push(event.event);
+      for (const event of JSON.parse(String(init?.body)).batch) {
+        if (!seen.has(event.uuid)) ordered.push(event.event);
+        seen.set(event.uuid, event.event);
+      }
       return new Response();
     };
     let proof: string | undefined;
-    for (const id of ['pending','done','different','old','swap']) {
-      proof = simulationProof('a'.repeat(32), 'default', session, 'grant', proof, id === 'swap' ? { quote: { executionId: id } } : { id })!;
-    }
-    const sync = (cookie: string | undefined, at: number) => collect({ secret: 'a'.repeat(32), token: 'test', host: 'https://example.invalid' },
-      { db, tenantId: 'default' }, session, 'grant', cookie, { source: 'Direct' }, at, send, true, proof);
+    const sync = async (cookie: string | undefined, at: number) => {
+      const next = await collect({ secret: 'a'.repeat(32), token: 'test', host: 'https://example.invalid' },
+        { db, tenantId: 'default' }, session, 'grant', cookie, { source: 'Direct' }, at, send, true, proof);
+      proof = next!.proof ?? undefined;
+      return next!.cursor;
+    };
     const cursor = await sync(undefined, now);
-    expect(events).toEqual(['site_visited', 'account_connected']);
-    await sync(cursor!, now + 10000);
+    expect(ordered).toEqual(['site_visited', 'account_connected']);
+    const present = await sync(cursor, now + 10000);
+    // Claimed: pending, done and swap (owned, web, created while present). Never 'different' (another owner) or 'old' (before consent).
+    expect(proof?.split('~')[0]?.split(',').sort()).toEqual(['done', 'pending', 'swap']);
     expect(events.filter(e => e === 'workflow_completed')).toHaveLength(2);
     for (const stage of ['simulated','authorized','submitted']) expect(events.filter(e => e === 'workflow_' + stage)).toHaveLength(3);
+    // After an absence longer than the presence window, 'rejected' is neither claimed nor reported.
+    await sync(present, now + 10000 + PRESENCE_MS + 400000);
+    expect(proof?.split('~')[0]?.split(',')).not.toContain('rejected');
+    expect(events.filter(e => e === 'workflow_simulated')).toHaveLength(3);
   } finally { await t.drop(); }
 });

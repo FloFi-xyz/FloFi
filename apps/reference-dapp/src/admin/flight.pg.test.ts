@@ -282,6 +282,7 @@ it('certifies 0045 without changing existing contacts or mail, and binds operato
   await outbox.settle(rows[0]!, { kind: 'FAILED', code: 'PROVIDER_REJECTED' }, clock.getTime());
   const history = await (await call({ action: 'history', page: 1 })).json();
   expect(history.rows).toContainEqual(expect.objectContaining({ state: 'FAILED', status_reason: 'PROVIDER_REJECTED' }));
+  for (const row of history.rows) expect(row.email).toMatch(/^.\*\*\*@/);
   const single = (await list({ search: 'delta' })).body.entries.rows[0]!;
   const individual = { ...draft, filters: {}, entryId: single.entryId };
   const one = await (await call(individual)).json();

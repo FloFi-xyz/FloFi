@@ -51,7 +51,8 @@ export async function acquisitionReport(tenant: string, range: AnalyticsRange, e
   const host = config.host.replace('.i.', '.');
   const tag = tenantTag(config.secret,tenant);
   const scope = [host,project,tag].join('/');
-  const key = [scope,'funnel',range.preset,...range.preset === 'custom' ? [+range.from,+range.to] : []].join('/');
+  // Custom ranges ending now (legacy deep links) share a key per minute instead of missing the cache on every load.
+  const key = [scope,'funnel',range.preset,...range.preset === 'custom' ? [Math.floor(+range.from/minute),Math.floor(+range.to/minute)] : []].join('/');
   const last = cache.get(key);
   if (last && now-last.refreshed < 5*minute) return { ...last, stale:false };
   const stale = last && now-last.refreshed < 60*minute ? { ...last, stale:true } : null;

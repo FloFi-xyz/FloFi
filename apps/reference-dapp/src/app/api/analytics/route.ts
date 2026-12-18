@@ -37,7 +37,10 @@ export async function POST(request: Request) {
       return empty();
     }
     const next = await collect(config, host, session, grant, jar.get(key)?.value, campaignOf(headers.get('x-flofi-acquisition')), Date.now(), fetch, headers.get('x-flofi-visit') === '1', jar.get(proofs)?.value);
-    if (next) jar.set(key, next, { ...options, maxAge: 31536000 });
+    if (next) {
+      jar.set(key, next.cursor, { ...options, maxAge: 31536000 });
+      if (next.proof) jar.set(proofs, next.proof, { ...options, maxAge: 43200 });
+    }
   } catch { /* Optional, fail closed. No payload, identifier, or provider error logging. */ }
   return empty();
 }

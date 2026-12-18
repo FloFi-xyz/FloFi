@@ -86,7 +86,8 @@ export function createEmailOutbox(host: { readonly db: Database; readonly tenant
   const { db, tenantId } = host;
   const dailyLimit = Math.max(0, limits.daily - limits.externalDailyReserve), monthlyLimit = Math.max(0, limits.monthly - limits.externalMonthlyReserve);
   // Optional 0045. Admin may request delivery, but only the existing worker writes
-  // the outbox. Move one complete batch atomically so quota reservation stays whole.
+  // the outbox. Move one complete batch atomically so quota reservation stays whole. A held follow-up expires
+  // after seven days; send-time rendering still cancels suppressed or non-consenting recipients.
   async function scheduleFollowups(now: number) {
     if (!(await db.query<{ ready: boolean }>("SELECT has_table_privilege(to_regclass('public.flight_followups')::oid, 'SELECT') AND has_column_privilege(to_regclass('public.flight_followups')::oid, 'email_id', 'UPDATE') AS ready")).rows[0]?.ready) return 0;
     return db.transaction(async tx => {
@@ -95,9 +96,9 @@ export function createEmailOutbox(host: { readonly db: Database; readonly tenant
         SELECT batch_key FROM flight_followups WHERE tenant_id = $1 AND email_id IS NULL ORDER BY created_at LIMIT 1
       ), queued AS (
         INSERT INTO flight_emails (tenant_id, email_id, dedupe_key, template, template_version, category,
-          recipient, language, trigger, batch_key, entry_id, not_before, next_attempt_at)
+          recipient, language, trigger, batch_key, entry_id, not_before, expires_at, next_attempt_at)
         SELECT f.tenant_id, 'fem_' || replace(gen_random_uuid()::text, '-', ''), f.batch_key || ':' || f.entry_id,
-          'FOLLOW_UP', $3, 'CAMPAIGN', e.email, e.language, 'admin_followup', f.batch_key, f.entry_id, $2, $2
+          'FOLLOW_UP', $3, 'CAMPAIGN', e.email, e.language, 'admin_followup', f.batch_key, f.entry_id, $2, $2::timestamptz + interval '7 days', $2
         FROM flight_followups f JOIN next_batch USING (batch_key) JOIN flight_list_entries e USING (tenant_id, entry_id)
         WHERE f.tenant_id = $1 AND f.email_id IS NULL
         RETURNING tenant_id, batch_key, entry_id, email_id

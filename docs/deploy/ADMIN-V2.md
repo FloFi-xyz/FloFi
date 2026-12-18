@@ -13,7 +13,7 @@
 
 ## Analytics
 
-Use a dedicated FloFi PostHog project with recording, autocapture, experiments and heatmaps off. No SDK script is injected. Only Vercel needs the seven settings below. Use the existing project if suitably scoped. No live connectivity is implied by a successful build. From the linked Vercel project in WSL, add missing values interactively. Use `vercel env update` for existing entries. Redeploy after owner review.
+Use a dedicated FloFi PostHog project with recording, autocapture, experiments and heatmaps off, and a data retention period set in its settings (the policy refers to the project's retention). No SDK script is injected. Only Vercel needs the seven settings below. Use the existing project if suitably scoped. No live connectivity is implied by a successful build. From the linked Vercel project in WSL, add missing values interactively. Use `vercel env update` for existing entries. Redeploy after owner review.
 
 ```bash
 for key in FLOFI_POSTHOG_HOST FLOFI_POSTHOG_PROJECT_ID FLOFI_POSTHOG_TOKEN FLOFI_POSTHOG_SECRET FLOFI_POSTHOG_READ_KEY FLOFI_ANALYTICS_TEAM_ACCOUNT_IDS FLOFI_ANALYTICS_TEAM_WALLETS
@@ -40,12 +40,25 @@ unset value
 
 Only set `FLOFI_FLIGHT_EMAIL=enabled` after reviewing the queue. Do not rotate an existing access secret during setup. Use synthetic data in disposable local tests. For owner verification check a consented test visit and aggregate read in the intended project, with no financial operation or email required.
 
+## Analytics erasure
+
+On an erasure or withdrawal request for a signed-in account, compute its PostHog distinct ID in a trusted shell from the repository root, entering the account ID and the existing secret without echoing them, then delete that person with its events in the intended project (PostHog → Persons, or the persons API with a personal key scoped to that project).
+
+```bash
+read -r -p 'Account ID: ' account
+read -r -s -p 'FLOFI_POSTHOG_SECRET: ' secret; printf '\n'
+ACCOUNT="$account" SECRET="$secret" node -e 'const c=require("node:crypto");console.log(c.createHmac("sha256",process.env.SECRET).update(JSON.stringify(["account","default",process.env.ACCOUNT])).digest("hex"))'
+unset account secret
+```
+
+Replace `default` with the deployment tenant if it differs. Anonymous visits that were never linked to a sign-in cannot be found once the browser's cookies are cleared, and expire under the project retention period. Follow-up emails held for more than seven days are withdrawn by the existing housekeeping.
+
 ## Reading the numbers
 
 - Inventory counts canonical accounts and current verified links separately. EVM addresses span networks. Active wallets are distinct Mainnet execution owners with confirmed completion in the UTC interval. Bitcoin link inventory does not imply Bitcoin execution attribution. Account activity needs a retained link at completion. New means first observed qualifying completion in retained history. Returning means a prior completion plus activity in range. Missing links, owners, unavailable data and truncated reports are labelled. Team exclusions apply to acquisition activity. Anonymous visits cannot be classified as team until sign-in.
-- Channel attribution uses persisted creation origins, approved corrections and handoffs. Prepare responses can nest executionId in quote. Bridge simulations use bridgeSimulate. Both are now recognized for future writes. Unknown historical traffic stays unknown. Workflow charts group by creation time. Activity uses reconciled completion timestamps, including the latest projection update for individual runs.
+- Channel attribution uses persisted creation origins, approved corrections and handoffs. Prepare responses can nest executionId in quote. Bridge simulations use bridgeSimulate. Both are now recognized for future writes. Unknown historical traffic stays unknown. Workflow charts group by creation time. Activity uses reconciled completion timestamps: the fee ledger's recorded completion where readable, otherwise the latest projection update for individual runs.
 - The policy rate is 80 basis points on eligible independently introduced principal. Integrated network support covers Ethereum, Base, Arbitrum One, Robinhood Chain and Solana. Bitcoin is outside integrated collection. Multi-transaction groups are ineligible. Only verified collected amounts appear as received, separated by network and asset. No conversion or inferred profit. Eligibility and local configuration cannot establish live API activation. A missing network can also mean no verified collection in range.
-- After opt-in, the first-party observer sends site_visited and account_connected, then workflow_simulated, workflow_authorized, workflow_submitted and workflow_completed from committed server records. Only linked Mainnet web runs with signed session and grant proof qualify. The observer retains up to 16 run references for 12 hours in an HttpOnly cookie. API and worker facts are read on a subsequent eligible visit or visible app refresh (90 seconds). Closing the browser, revocation, unauthenticated activity, unsupported paths or missing evidence can leave stages unobserved. No historical backfill. The funnel counts distinct consenting people in order within the selected interval, with first-touch source. Cache freshness is five minutes with a stale fallback for less than one hour. No optional event is needed for execution.
+- After opt-in, the first-party observer sends site_visited and account_connected, then workflow_simulated, workflow_authorized, workflow_submitted and workflow_completed from committed server records. Only the signed-in account's linked-wallet Mainnet web runs qualify, and only those created between two consecutive observations of the same browser and sign-in at most three minutes apart, that is while the consenting page was visibly open. The analytics Route Handler signs up to 16 such run references for 12 hours into an HttpOnly cookie bound to the session and grant. No simulation, authorization or execution request reads or writes analytics state. API and worker facts are read on a subsequent eligible visit or visible app refresh (90 seconds). Visit sources are reported by the browser and can be self-declared by a scripted client, so treat source counts as indicative; connection and workflow stages cannot be forged. Closing the browser, revocation, unauthenticated activity, unsupported paths or missing evidence can leave stages unobserved. No historical backfill. The funnel counts distinct consenting people in order within the selected interval, with first-touch source. Cache freshness is five minutes with a stale fallback for less than one hour. No optional event is needed for execution.
 - System uses existing health, incident, queue, worker and Copilot reports. Request-local traces without a retained aggregate, including chat time to first token, stay in operational logs. No new monitoring backend or Next telemetry is enabled.
 
 CLI and API references are [Vercel environment variables](https://vercel.com/docs/cli/env), [Railway variables](https://docs.railway.com/cli/variable), [PostHog batch capture](https://posthog.com/docs/api/capture) and [aggregate queries](https://posthog.com/docs/api/queries).

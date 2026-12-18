@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // First-party, pull-only observer. Neither the API nor workers contact PostHog on the execution path.
 // The next consented browser request observes their committed facts, never a UI claim about a transition.
+// Nothing here runs inside a simulation, authorization or execution request.
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { AccountSessionToken } from '../accounts/account-session';
 import type { PlatformStateHost } from './platform-state-host';
-import { acquisition, grantName, cookieChoiceFromCookies } from '../domain/cookie-choice';
+import { acquisition } from '../domain/cookie-choice';
 
 export function ingestion(env: Readonly<Record<string, string | undefined>>) {
   const { FLOFI_POSTHOG_HOST: host, FLOFI_POSTHOG_TOKEN: token, FLOFI_POSTHOG_SECRET: secret } = env;
@@ -74,8 +75,8 @@ function restore(secret: string, tenant: string, grant: string, cookie: string |
   return cursor.grant === grant ? cursor : null;
 }
 
-// HttpOnly proof of successful server simulations in this browser, scoped to a verified
-// session and consent grant. No queries or external requests on the execution path.
+// HttpOnly proof of runs this browser was present for, scoped to a verified session and consent grant.
+// Minted only by the analytics Route Handler, never inside a financial Server Action.
 function verifiedRuns(secret: string, tenant: string, session: AccountSessionToken, grant: string, proof?: string) {
   const [data, signature] = proof?.split('~') ?? [];
   if (!data || !signature || data.length > 2400 || !/^[a-f0-9]{64}$/.test(signature)) return [];
@@ -83,42 +84,27 @@ function verifiedRuns(secret: string, tenant: string, session: AccountSessionTok
   return timingSafeEqual(Buffer.from(signature), Buffer.from(expected)) ? data.split(',') : [];
 }
 
-export function simulationProof(secret: string, tenant: string, session: AccountSessionToken, grant: string, proof: string | undefined, value: unknown) {
-  const result = value as { id?: unknown; quote?: { executionId?: unknown } } | null;
-  const id = result?.quote?.executionId ?? result?.id;
-  if (typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id)) return null;
-  const ids = verifiedRuns(secret, tenant, session, grant, proof);
-  const data = [id, ...ids.filter(other => other !== id)].slice(0, 16).join(',');
-  return data + '~' + digest(secret, 'proof', tenant, session.accountId, session.sessionId, grant, data);
+export function runProof(secret: string, tenant: string, session: AccountSessionToken, grant: string, ids: readonly string[]) {
+  const data = [...new Set(ids)].filter(id => /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id)).slice(0, 16).join(',');
+  return data ? data + '~' + digest(secret, 'proof', tenant, session.accountId, session.sessionId, grant, data) : null;
 }
 
-export async function rememberSimulation(env: Readonly<Record<string, string | undefined>>, value: unknown) {
-  const config = ingestion(env);
-  if (!config) return;
-  const { cookies, headers } = await import('next/headers');
-  const h = await headers();
-  if (cookieChoiceFromCookies(h.get('cookie')) !== 'ACCEPTED') return;
-  const { originFromHeaders } = await import('./session-principal');
-  const { domain, secure } = originFromHeaders(h);
-  const { sessionCookieName } = await import('./session-cookie');
-  const { deploymentTenant } = await import('./deployment');
-  const { ACCOUNT_SESSION_COOKIE, readAccountSession } = await import('../accounts/account-session');
-  const jar = await cookies();
-  const grant = jar.get(grantName(secure))?.value;
-  const cursor = jar.get(sessionCookieName('flofi_measure_state', secure))?.value;
-  const tenant = deploymentTenant(env);
-  const session = readAccountSession(env, jar.get(sessionCookieName(ACCOUNT_SESSION_COOKIE, secure))?.value, new Date(), domain);
-  if (!grant || !session) return;
-  const previous = restore(config.secret, tenant, grant, cursor);
-  if (!previous || previous.connected && previous.id !== digest(config.secret, 'account', tenant, session.accountId)) return;
-  const name = sessionCookieName('flofi_measure_runs', secure);
-  const proof = simulationProof(config.secret, tenant, session, grant, jar.get(name)?.value, value);
-  if (proof) jar.set(name, proof, { httpOnly: true, secure, sameSite: 'strict', path: '/', maxAge: 43200 });
+// A browser claims only the account's own web runs created between two of its consecutive
+// observations, at most PRESENCE apart, while the same sign-in stayed active in it.
+export const PRESENCE_MS = 180_000;
+async function claimable({ db, tenantId }: PlatformStateHost, account: string, from: number, until: number) {
+  return (await db.query<{ id: string }>(`
+    SELECT r.run_id AS id FROM execution_runs r
+    JOIN flofi_account_wallets w ON w.tenant_id=r.tenant_id AND w.account_id=$2 AND w.address=r.owner_account AND w.created_at <= r.created_at
+    JOIN execution_origins o ON o.tenant_id=r.tenant_id AND o.run_id=r.run_id
+    WHERE r.tenant_id=$1 AND r.created_at >= $3 AND r.created_at < $4 AND r.provenance='PUBLIC_MAINNET' AND r.recovery_of IS NULL
+      AND left(r.workflow_id,4)<>'wfr_' AND o.basis='CREATION' AND o.origin IN ('web_chat','web_editor')
+    ORDER BY r.created_at DESC LIMIT 16`, [tenantId, account, new Date(from), new Date(until)], 1200)).rows.map(row => row.id);
 }
 
 type Config = NonNullable<ReturnType<typeof ingestion>>;
 export async function collect(config: Config, host: PlatformStateHost, session: AccountSessionToken | null,
-  grant: string, cookie: string | undefined, campaign: Campaign, now: number, send = fetch, pageLoad = true, proof?: string) {
+  grant: string, cookie: string | undefined, campaign: Campaign, now: number, send = fetch, pageLoad = true, proof?: string): Promise<{ cursor: string; proof: string | null } | null> {
   const { secret, token, host: origin } = config;
   const previous = restore(secret, host.tenantId, grant, cookie);
   const account = session && digest(secret, 'account', host.tenantId, session.accountId);
@@ -141,9 +127,14 @@ export async function collect(config: Config, host: PlatformStateHost, session: 
     if (prior && !prior.connected) add('$identify', prior.id, now, { $anon_distinct_id: prior.id });
     if (session.authenticatedAt >= Math.floor((previous?.since ?? now) / 1000)) add('account_connected', login, Math.max(since, session.authenticatedAt * 1000));
   }
-  const runs = session && verifiedRuns(secret, host.tenantId, session, grant, proof);
-  if (session && prior && runs?.length) {
-    const start = Math.max(since, session.authenticatedAt * 1000);
+  let runs = session ? verifiedRuns(secret, host.tenantId, session, grant, proof) : [];
+  const start = session ? Math.max(since, session.authenticatedAt * 1000) : now;
+  if (session && prior && login && prior.login === login && now - prior.checked <= PRESENCE_MS) {
+    const claimed = await claimable(host, session.accountId, Math.max(start, prior.checked - 5000), now);
+    runs = [...new Set([...claimed, ...runs])].slice(0, 16);
+  }
+  const signed = session && runs.length ? runProof(secret, host.tenantId, session, grant, runs) : null;
+  if (session && prior && runs.length) {
     const after = Math.max(start, prior.checked - 30000);
     for (const fact of await transitions(host, session.accountId, start, after, now, runs)) {
       for (const stage of ['simulated','authorized','submitted','completed'] as const) {
@@ -159,5 +150,5 @@ export async function collect(config: Config, host: PlatformStateHost, session: 
   }
   const state: Cursor = { login, grant, campaign: first, id, connected: !!session, since, checked: now, visit };
   const data = Buffer.from(JSON.stringify(state)).toString('base64url');
-  return data + '.' + digest(secret, 'cursor', host.tenantId, data);
+  return { cursor: data + '.' + digest(secret, 'cursor', host.tenantId, data), proof: signed };
 }

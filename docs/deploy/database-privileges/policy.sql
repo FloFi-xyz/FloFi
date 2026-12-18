@@ -11,7 +11,8 @@
 -- only its sealed content, its update time and its confirmation (transaction and time); it never deletes or truncates one. No other role has access;
 -- BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06) adds 0044, two tables of account-level automation notification links: the runtime creates,
 -- consumes and deletes an account's one-time link codes, and links, reads and unlinks an account's chat (as it does for a wallet's). No other
--- role has access.)
+-- role has access; BUILD-ADMIN-V2-001 adds 0045, one table flight_followups: Admin web reads and inserts follow-up requests, the runtime and
+-- admin operations read them and bind only email_id to the outbox. No role deletes one: rows leave only through their foreign-key cascades.)
 -- Table flags are SELECT (S), INSERT (I), UPDATE (U), DELETE (D). Column grants follow separately.
 SET LOCAL search_path = pg_catalog, pg_temp;
 SELECT pg_catalog.set_config('flofi_acl.policy', (

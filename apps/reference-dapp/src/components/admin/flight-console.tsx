@@ -203,7 +203,7 @@ function Followups({ entries, filters, csrf }: { entries: FlightAdminEntries; fi
     {history && <section><h3>Follow-up history · all batches</h3>
       <p>QUEUED awaits the worker. SENT means accepted by Resend. Inbox delivery is unverified.</p>
       <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Queued (UTC)</th><th>Recipient</th><th>Subject</th><th>Status</th><th>Reason</th><th>Attempts</th><th>Accepted (UTC)</th></tr></thead>
-        <tbody>{history.rows.map(row => <tr key={row.batch_key + row.email}><td>{at(row.created_at)}</td><td>{row.email}</td><td>{row.subject}</td>
+        <tbody>{history.rows.map((row, index) => <tr key={row.batch_key + ':' + index}><td>{at(row.created_at)}</td><td>{row.email}</td><td>{row.subject}</td>
           <td>{row.state}</td><td>{row.status_reason ?? '—'}</td><td>{row.attempts ?? 0}</td><td>{row.sent_at ? at(row.sent_at) : '—'}</td></tr>)}</tbody></table></div>
       {!history.rows.length && <p>No follow-ups recorded.</p>}
       <div className="admin-actions"><button className="admin-button" disabled={busy || page === 1} onClick={() => void loadHistory(page - 1)}>Earlier page</button>

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, it, vi } from 'vitest';
 import { acquisition } from '../domain/cookie-choice';
-import { campaignOf, collect, ingestion, simulationProof, tenantTag } from './product-analytics';
+import { campaignOf, collect, ingestion, runProof, tenantTag } from './product-analytics';
 import type { PlatformStateHost } from './platform-state-host';
 
 const config = { host: 'https://eu.i.posthog.com', token: 'fixture', secret: 'b'.repeat(32) };
@@ -17,35 +17,38 @@ it('discards all raw UTM, URL and unexpected fields outside the campaign vocabul
 });
 
 it('links only the signed anonymous cursor, deduplicates replay and resets on account changes or new consent', async () => {
-  const query = vi.fn(async () => ({ rows: [] }));
+  const query = vi.fn<(sql: string) => Promise<{ rows: never[] }>>(async () => ({ rows: [] }));
   const host = { tenantId: 'default', db: { query } } as unknown as PlatformStateHost;
   const session = { accountId: 'acct_example', sessionId: 'private', authenticatedAt: 12, method: 'email' as const, expiresAt: 5000 };
   const batches: string[] = [];
   const send = async (_url: unknown, init?: RequestInit) => { batches.push(String(init?.body)); return new Response(); };
   const first = await collect(config, host, null, 'g', undefined, { source: 'X' }, 10000, send);
-  await collect(config, { ...host, tenantId: 'other' }, session, 'g', first!, { source: 'Other' }, 13000, send);
+  await collect(config, { ...host, tenantId: 'other' }, session, 'g', first!.cursor, { source: 'Other' }, 13000, send);
   expect(batches.pop()).not.toContain('$identify');
-  const connect = () => collect(config, host, session, 'g', first!, { source: 'Other' }, 13000, send);
-  const next = await connect();
+  const connect = () => collect(config, host, session, 'g', first!.cursor, { source: 'Other' }, 13000, send);
+  const next = (await connect())!.cursor;
   await connect();
   expect(batches[1]).toEqual(batches[2]);
   expect(batches[1]).toContain('$identify');
   expect(batches[1]).toContain(tenantTag(config.secret, 'default'));
-  const proof = simulationProof(config.secret, 'default', session, 'g', undefined, { id: 'simulation' })!;
-  for (const invalid of [proof + 'a', simulationProof(config.secret, 'other', session, 'g', undefined, { id: 'simulation' })!,
-    simulationProof(config.secret, 'default', { ...session, sessionId: 'other' }, 'g', undefined, { id: 'simulation' })!]) {
-    await collect(config, host, session, 'g', next!, { source: 'Other' }, 25000, send, false, invalid);
+  const proof = runProof(config.secret, 'default', session, 'g', ['simulation'])!;
+  for (const invalid of [proof + 'a', runProof(config.secret, 'other', session, 'g', ['simulation'])!,
+    runProof(config.secret, 'default', { ...session, sessionId: 'other' }, 'g', ['simulation'])!]) {
+    // Forged or foreign proofs are dropped; the browser only re-signs what it can claim itself (nothing, here).
+    expect((await collect(config, host, session, 'g', next, { source: 'Other' }, 25000, send, false, invalid))!.proof).toBeNull();
   }
   expect(batches[1]).toContain('account_connected');
-  await collect(config, host, { ...session, accountId: 'acct_other' }, 'g', next!, { source: 'X' }, 15000, send);
+  await collect(config, host, { ...session, accountId: 'acct_other' }, 'g', next, { source: 'X' }, 15000, send);
   expect(batches[3]).not.toContain('$identify');
-  await collect(config, host, session, 'changed', next!, { source: 'Partners' }, 16000, send);
+  await collect(config, host, session, 'changed', next, { source: 'Partners' }, 16000, send);
   expect(batches[4]).not.toContain('account_connected');
-  await collect(config, host, { ...session, sessionId: 'private2', authenticatedAt: 17 }, 'g', next!, { source: 'X' }, 18000, send);
+  await collect(config, host, { ...session, sessionId: 'private2', authenticatedAt: 17 }, 'g', next, { source: 'X' }, 18000, send);
   expect(batches.at(-1)).toContain('account_connected');
   expect(batches.at(-1)).not.toContain('$identify');
   expect(batches.join('')).not.toMatch(/acct_|private/);
-  expect(query).not.toHaveBeenCalled();
+  // Only the bounded claim lookup ran: no transitions were read for an unproven run.
+  expect(query.mock.calls.length).toBeGreaterThan(0);
+  for (const [sql] of query.mock.calls) expect(sql).toContain('ORDER BY r.created_at DESC LIMIT 16');
 });
 
 const jar = vi.hoisted(() => ({ set: vi.fn(), get: vi.fn(() => ({ value: 'a'.repeat(36) })) }));

@@ -6,7 +6,7 @@ import { authenticateAdmin, adminSessionToken } from './guard.ts';
 import { adminMutation, adminRequest, json, readJsonObject, type AdminHttpOptions } from './http.ts';
 import { FLIGHT_EXPORT_MAX, createFlightAdminStore, flightAdminFilters, flightCsv } from './flight.ts';
 import { flightCalendarFrom } from '../flight/campaign.ts';
-import { emailLimitsFrom } from '../flight/email/outbox.ts';
+import { emailLimitsFrom, maskAddress } from '../flight/email/outbox.ts';
 
 function privateHeaders(response: Response): Response {
   response.headers.set('cache-control', 'no-store');
@@ -79,7 +79,9 @@ export async function handleFollowups(request: Request, options: AdminHttpOption
         LEFT JOIN flight_emails m ON m.tenant_id = f.tenant_id AND m.email_id = f.email_id
         WHERE f.tenant_id = $1 ORDER BY f.created_at DESC, f.batch_key, f.entry_id LIMIT 26 OFFSET $2`, [tenantId, (page - 1) * 25]);
       await base.store.audit({ actor, kind: 'ADMIN_FOLLOWUP_HISTORY', outcome: 'OK', detail: { page } });
-      return privateHeaders(json(200, { ok: true, rows: history.rows.slice(0, 25), more: history.rowCount > 25 }));
+      // Operator history views mask recipients, as the outbox views do.
+      const rows = history.rows.slice(0, 25).map(row => ({ ...row, email: maskAddress(String(row.email)) }));
+      return privateHeaders(json(200, { ok: true, rows, more: history.rowCount > 25 }));
     }
     if ((action !== 'preview' && action !== 'send') ||
       (entryId !== null && (typeof entryId !== 'string' || !/^fle_[a-f0-9]{32}$/.test(entryId))) ||

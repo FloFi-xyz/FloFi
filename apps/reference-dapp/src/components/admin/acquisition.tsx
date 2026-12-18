@@ -19,7 +19,7 @@ export async function Acquisition({ tenant, range, users, language }: {
   const drops = totals.slice(1).map((n,i) => totals[i]! - n);
   const largest = Math.max(...drops), index = drops.indexOf(largest);
   return <>
-    <div className="admin-diff" role="status">PostHog · {copy('Consenting people only · ordered within the selected period')} ·
+    <div className="admin-diff" role="status">PostHog · {copy('Consenting people only · ordered within the selected period')} · {copy('Visit sources are reported by the browser')} ·
       {' '}{report.stale && <strong>{copy('Stale data')} · </strong>}{copy('Last refresh')} {new Date(report.refreshed).toISOString()}</div>
     {!report.rows.length ? <section className="admin-card"><h2>{title}</h2>{copy('No eligible visits in this period.')}</section> :
       <div className={users ? 'admin-grid' : 'admin-grid admin-grid-2'}>

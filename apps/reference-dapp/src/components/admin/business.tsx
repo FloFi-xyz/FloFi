@@ -49,7 +49,7 @@ export async function Business({ section, searchParams }: { section: 'overview'|
   const props = { host, range, environment, language, now };
   return <AdminShell active={section} context={page.context} title={overview ? 'Overview' : users ? 'Users' : 'Revenue'}>
     <AnalyticsFilters language={language} base={base} params={params} range={range} environment={environment} executedByEnvironment={a?.executedByEnvironment} defaulted={false}/>
-    {legacy?.id === 'all' && <p role="status">{copy('Legacy all-time range applies only to channel counts.')}</p>}
+    {users && legacy?.id === 'all' && <p role="status">{copy('Legacy all-time range applies only to channel counts.')}</p>}
     {overview && (open == null || open > 0 || incidents?.truncated) && <div role="status" className="admin-alert" data-tone="warn">
       <strong>{open == null ? copy('Incident count unavailable') : copy('{0} executions require attention', (incidents?.truncated ? '≥ ' : '') + count(open))}</strong>
       {' · '}{copy('All dates · Mainnet and unknown environments')} · <a href="/admin/support?lifecycle=OPEN">{copy('View executions')}</a>
@@ -83,7 +83,7 @@ export async function Business({ section, searchParams }: { section: 'overview'|
               .map(([label,n]) => <Kpi key={label} label={copy(label)} value={value(n)}/>)}
           </div>
           <p>{copy('Wallet totals cover verified EVM and Solana links. Activity requires a confirmed Mainnet completion. Account history uses retained links.')}</p>
-          {environment === 'MAINNET' && <p>{copy('Missing owner: {0} · No verified account: {1}',value(metrics?.unattributed),value(metrics?.unlinked))}</p>}
+          {environment === 'MAINNET' && <p>{copy('Completions without owner: {0} · without verified account: {1}',value(metrics?.unattributed),value(metrics?.unlinked))}</p>}
           <a href="/admin/support">{copy('Support & Recovery')}</a> · {copy('Audited operator lookup')}
         </section>
         {channels && <ChannelCounts result={channels} period={period} environment={environment} language={language}/>}

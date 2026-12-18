@@ -47,13 +47,17 @@ function inventory(bitcoin: boolean) {
 // settlement transfers. As in the ledger, single-flow completion uses the reconciled projection's
 // updated_at. Collapse recoveries onto their root before joining. Walk *up* via the tenant/run PK.
 // Prior activity comes from retained history, never from the truncated dashboard sample.
-function activity(bitcoin: boolean) {
+// The fee ledger freezes a single run's completion time once; a later projection write
+// (an attention flag, say) moves updated_at but never that recorded instant.
+function activity(bitcoin: boolean, ledger: boolean) {
+  const completed = ledger ? 'coalesce(f.execution_completed_at, r.updated_at)' : 'r.updated_at';
   return `WITH RECURSIVE links AS (${links(bitcoin)}),
     team AS (SELECT unnest($4::text[]) AS account_id UNION SELECT account_id FROM links WHERE address = ANY($5::text[])),
     chain AS (
-      SELECT r.run_id, r.recovery_of, r.workflow_id, r.owner_account, r.updated_at AS completed_at
+      SELECT r.run_id, r.recovery_of, r.workflow_id, r.owner_account, ${completed} AS completed_at
       FROM execution_runs r
-      WHERE r.tenant_id = $1 AND r.provenance = 'PUBLIC_MAINNET' AND r.updated_at < $3
+      ${ledger ? 'LEFT JOIN platform_fee_ledger f ON f.tenant_id = r.tenant_id AND f.run_id = r.run_id' : ''}
+      WHERE r.tenant_id = $1 AND r.provenance = 'PUBLIC_MAINNET' AND ${completed} < $3
         AND r.status = ANY($6::text[]) AND NOT r.needs_observation AND r.has_evidence
       UNION
       SELECT p.run_id, p.recovery_of, p.workflow_id, c.owner_account, c.completed_at
@@ -97,12 +101,14 @@ export async function loadUserMetrics(host: AdminHost, range: { from: Date; to: 
   const unavailable = { activeAccounts: null, activeWallets: null, newAccounts: null, returningAccounts: null, unattributed: null, unlinked: null };
   return host.db.transaction(async tx => {
     await tx.query("SET LOCAL statement_timeout = '4000'");
-    const bitcoin = (await tx.query<{ ok: boolean | null }>(
-      "SELECT has_table_privilege(to_regclass('public.flofi_bitcoin_wallet_links')::oid, 'SELECT') AS ok")).rows[0]?.ok === true;
+    const readable = (await tx.query<{ bitcoin: boolean | null; ledger: boolean | null }>(
+      `SELECT has_table_privilege(to_regclass('public.flofi_bitcoin_wallet_links')::oid, 'SELECT') AS bitcoin,
+        has_table_privilege(to_regclass('public.platform_fee_ledger')::oid, 'SELECT') AS ledger`)).rows[0];
+    const bitcoin = readable?.bitcoin === true;
     const totals = (await tx.query<Inventory>(inventory(bitcoin), [host.tenantId])).rows[0];
     if (!totals) return null;
     if (!team || (!bitcoin && team.addresses.some(a => a.startsWith('bc1q')))) return { ...totals, ...unavailable };
-    const active = await tx.query<Activity>(activity(bitcoin), [host.tenantId, range.from, range.to, team.accounts, team.addresses,
+    const active = await tx.query<Activity>(activity(bitcoin, readable?.ledger === true), [host.tenantId, range.from, range.to, team.accounts, team.addresses,
       [...COMPLETED_STATUSES], SETTLEMENT_WORKFLOW_PREFIX]);
     return { ...totals, ...(active.rows[0] ?? unavailable) };
   }).catch(() => null);
@@ -116,7 +122,11 @@ export async function excludedFromAcquisition(host: AdminHost, accountId: string
   if (!accountId) return false;
   if (team.accounts.includes(accountId)) return true;
   if (!team.addresses.length) return false;
-  const bitcoin = team.addresses.some(address => address.startsWith('bc1q'));
+  // Check Bitcoin links whenever readable (a legacy base58 address can look like Solana). If a
+  // configured bc1q team wallet cannot be checked, treat the request as excluded.
+  const bitcoin = (await host.db.query<{ ok: boolean | null }>(
+    "SELECT has_table_privilege(to_regclass('public.flofi_bitcoin_wallet_links')::oid, 'SELECT') AS ok", [], 1200)).rows[0]?.ok === true;
+  if (!bitcoin && team.addresses.some(address => address.startsWith('bc1q'))) return true;
   const result = await host.db.query(`SELECT 1 FROM (${links(bitcoin)}) w
     WHERE account_id = $2 AND address = ANY($3::text[]) LIMIT 1`, [host.tenantId, accountId, team.addresses], 1200);
   return result.rowCount !== 0;
