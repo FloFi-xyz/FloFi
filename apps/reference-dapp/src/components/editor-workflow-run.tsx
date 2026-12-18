@@ -48,7 +48,6 @@ import { batchHandout, batchSponsorshipOf, evmWalletKind, isCirclePaid, keepBatc
   walletBatchHashes, walletProfile } from './user-funded-browser';
 import { useWalletProof } from './wallet-proof';
 import { OBSERVATION_TIMEOUT_MS } from '../domain/observation-schedule';
-import { FLIGHT_REFUSAL_MESSAGES } from '../domain/flight-refusal';
 import { EXECUTION_PHASE_LABEL } from '../domain/execution-phase';
 import { awaitedDelivery, networkLabel, runProgress, runStepPhase } from '../workflow-runs/run-step-phase';
 
@@ -1018,8 +1017,6 @@ const SOLANA_BATCH_RUN_REFUSAL: Readonly<Record<string, string>> = {
  * Review's own refusal that names its step uses `STEP_REFUSAL` instead.
  */
 export const EXECUTION_REFUSAL: Readonly<Record<string, string>> = {
-  // P0: Flight Beta refusals (wallet not linked to the account, session ended, access not active) in plain words.
-  ...FLIGHT_REFUSAL_MESSAGES,
   BORROW_UNSAFE_HEALTH_FACTOR: 'This Borrow would leave your Aave health factor below 2.0 after the batch. Lower the Borrow amount or supply more collateral.',
   SIMULATION_REVERTED: 'FloFi simulated the whole batch and one of its calls would fail on chain now, so your wallet was not asked. Check the amounts, balances and allowances, then try again.',
   SWAP_MINIMUM_NOT_MET: 'A swap in this batch would deliver less than its signed minimum now, so your wallet was not asked. Try again for a fresh quote.',

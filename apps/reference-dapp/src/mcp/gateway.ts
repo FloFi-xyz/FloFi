@@ -20,9 +20,8 @@
  * (`isError`), any other method as a JSON-RPC error.
  * Every response names its request id (`x-flofi-request-id`) and every request ends with one `mcp.request` log line.
  */
-import { betaAccessMode } from '../flight/beta-access.ts';
 import { withBetaIdentity, type BetaRequestIdentity } from '../flight/beta-context.ts';
-import { mcpBetaIdentity, mcpBetaWallets, type McpBetaHost } from './beta-access.ts';
+import { mcpAccountIdentity, type McpAccountHost } from './account-binding.ts';
 import { mcpStateHost } from './oauth/runtime.ts';
 import { networkScope } from '../server/network-scope.ts';
 import { readBoundedRequestText, RequestBodyTooLargeError } from '../server/request-body.ts';
@@ -58,7 +57,7 @@ export type GatewayLogger = { readonly info: (event: string, fields?: Readonly<R
   readonly warn: (event: string, fields?: Readonly<Record<string, string | number | boolean | null>>) => void };
 export type GatewayOptions = { readonly env?: Env; readonly runtime?: McpRuntime; readonly logger?: GatewayLogger; readonly state?: McpState; readonly now?: () => Date;
   /** Tests: the request budget (default `MCP_REQUEST_BUDGET_MS`) and the tool margin before it. */
-  readonly betaHost?: McpBetaHost;
+  readonly betaHost?: McpAccountHost;
   /** Tests: the read-only automation port of `get_automation_status` (default: the deployment's Automations read path). */
   readonly automations?: AutomationReadPort;
   /** Tests: the read-only portfolio port of `get_portfolio` (default: the deployment's Dashboard portfolio and position reads). */
@@ -223,17 +222,14 @@ async function serve(request: Request, options: GatewayOptions, budget: RequestB
     throw error;
   }
   seen.body = body;
+  // The FloFi account this OAuth account is bound to (consent, live session rechecked here), or null: identity only, never a grant.
   let betaIdentity: BetaRequestIdentity | null = null;
-  if (betaAccessMode(env) !== 'open') {
-    if (betaAccessMode(env) !== 'beta') return reject(403, 'BETA_ACCESS_CLOSED');
-    // Static credentials and legacy OAuth accounts carry no proven product account identity. No wallet allowlist is promoted to access.
-    if (principal.kind !== 'mcp-oauth') return reject(403, 'BETA_ACCESS_DENIED');
-    const account = principal.accountId, betaTenant = principal.tenantId;
+  if (principal.kind === 'mcp-oauth' && (options.betaHost || env.DATABASE_URL)) {
+    const account = principal.accountId, tenant = principal.tenantId;
     betaIdentity = await store(async () => {
       const host = options.betaHost ?? await mcpStateHost(env);
-      return host.tenantId === betaTenant ? mcpBetaIdentity(host, account, now.getTime(), env) : null;
+      return host.tenantId === tenant ? mcpAccountIdentity(host, account, now.getTime()) : null;
     }).catch(() => null);
-    if (!betaIdentity) return reject(403, 'BETA_ACCESS_DENIED');
   }
   const held = principalScopes(principal), required = body === null ? [] : requiredScopes(body, principal), missing = required.filter(s => !held.includes(s));
   if (missing.length) {
@@ -245,13 +241,11 @@ async function serve(request: Request, options: GatewayOptions, budget: RequestB
   // Owner reads require link storage. Simulation loads the same consented links only when it needs a compatible subject.
   if (principal.kind === 'mcp-oauth' && state && held.includes('flofi.runs')) {
     const linkState = state, account = principal.accountId;
-    const productIdentity = betaIdentity;
     const portfolioFrom = portfolioLinksFrom(env), portfolioReads = portfolioConsent(env, now);
     async function loadWallets() {
       const links = await store(() => linkState.links.active(account, now)).catch(() => null);
       if (!links) { logger?.warn('mcp.oauth.store_unavailable', { request_id: budget.requestId }); return null; }
-      const eligible = productIdentity ? await store(async () => mcpBetaWallets(options.betaHost ?? await mcpStateHost(env), productIdentity, links, now.getTime(), env)).catch(() => []) : links;
-      const owners = Object.freeze(eligible.map(l => Object.freeze({ namespace: l.namespace, address: l.address })));
+      const owners = Object.freeze(links.map(l => Object.freeze({ namespace: l.namespace, address: l.address })));
       // Balance reads require links made after the connections disclosure took effect, and only while that consent instant is in effect here
       // (BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: tied to the consent state by construction, so wallet states and get_portfolio always agree).
       const portfolioOwners = Object.freeze(portfolioFrom && portfolioReads.status === 'ENABLED' ? owners.filter(e => links.some(l => l.namespace === e.namespace
@@ -272,9 +266,9 @@ async function serve(request: Request, options: GatewayOptions, budget: RequestB
     // beneficiary the person left out).
     accountWallets = async () => (await wallets())?.owners ?? [];
   }
-  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P03): the subject of a Bitcoin-origin quote: the FloFi account this OAuth account is bound to (the Flight identity
-  // verified above for this request) and the UniSat address that account durably linked on FloFi (schema 41; none before it). Read lazily, only when a
-  // Bitcoin-origin conversion is quoted; never an address from a request. Without a bound FloFi account (a static credential, an open deployment) it is absent.
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P03): the subject of a Bitcoin-origin quote: the FloFi account this OAuth account is bound to (the account
+  // identity verified above for this request) and the UniSat address that account durably linked on FloFi (schema 41; none before it). Read lazily, only when a
+  // Bitcoin-origin conversion is quoted; never an address from a request. Without a bound FloFi account (a static credential, no consent session) it is absent.
   let bitcoinOriginWallet: ToolContext['bitcoinOriginWallet'];
   if (principal.kind === 'mcp-oauth' && betaIdentity) {
     const identity = betaIdentity, tenant = principal.tenantId;

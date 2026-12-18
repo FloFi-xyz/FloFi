@@ -158,7 +158,7 @@ describe('developer console ownership', () => {
   it('binds live-shaped approvals to the exact project and gates further signing after shutdown', async () => {
     const dispatchToken = randomBytes(24).toString('hex');
     const env = developerEnv({ VERCEL: '1', VERCEL_ENV: 'production', FLOFI_PUBLIC_ORIGIN: FLOFI_PRODUCTION_ORIGIN,
-      FLOFI_BETA_ACCESS: 'open', FLOFI_WORKFLOW_RUNS: 'enabled',
+      FLOFI_WORKFLOW_RUNS: 'enabled',
       FLOFI_DEVELOPER_CONSOLE: 'enabled', FLOFI_DEVELOPER_LIVE: 'enabled',
       FLOFI_DEVELOPER_DISPATCH_TOKEN_SHA256: createHash('sha256').update(dispatchToken).digest('hex') });
     const live = developerConfig(env);
@@ -224,7 +224,7 @@ describe('developer console ownership', () => {
     if (!workflow) throw new Error('Workflow fixture missing');
     // Keep the approval policy mainnet-shaped, and route the owner flow only to deterministic in-process RPC and provider fixtures.
     const router = createRouterHarness({ owner: wallet.address, wallets: [otherWallet.address] });
-    const backend = createBackend({ db: t.db, env: { GRYLOO_ROUTER_HARNESS: 'MOCKED_LOOPBACK_ONLY', FLOFI_BETA_ACCESS: 'open' },
+    const backend = createBackend({ db: t.db, env: { GRYLOO_ROUTER_HARNESS: 'MOCKED_LOOPBACK_ONLY' },
       logger: createLogger({ service: 'developer-test', sink: () => undefined }), tenantId: tenant, holderId: 'developer-test', evidenceStore: null,
       rpc: { 'crosschain-router': router.baseRpc },
       routers: { 'crosschain-router': { destinationRpc: router.arbitrumRpc, providers: router.providers } } });

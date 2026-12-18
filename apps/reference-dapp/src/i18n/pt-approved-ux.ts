@@ -109,39 +109,6 @@ export const portugueseApprovedUx: Readonly<Record<string, string>> = {
     "Nenhuma rota de ponte executável",
   "Liquidity unavailable":
     "Liquidez indisponível",
-  // P0 Track A: Flight Beta refusals (src/domain/flight-refusal.ts).
-  "Wallet not linked to your FloFi account":
-    "Carteira não vinculada à sua conta FloFi",
-  "Link a wallet to your FloFi account":
-    "Vincule uma carteira à sua conta FloFi",
-  "Sign in again":
-    "Entre novamente",
-  "Flight access not active for this account":
-    "O acesso ao Flight não está ativo nesta conta",
-  "Flight access ended":
-    "O acesso ao Flight foi encerrado",
-  "Boarding has not opened yet":
-    "O embarque ainda não abriu",
-  "FloFi is not accepting new activity":
-    "A FloFi não está aceitando novas operações",
-  "Flight access could not be checked":
-    "Não foi possível verificar seu acesso ao Flight",
-  "This wallet is not linked to your FloFi account for Flight access, so FloFi stopped this request: it was not quoted, simulated or sent. Save it in Credentials (you sign a message, never a transaction), then choose Board now on the Board page to add it to your access — or switch to a wallet you already linked.":
-    "Esta carteira não está vinculada à sua conta FloFi para o acesso ao Flight, por isso a FloFi interrompeu este pedido: ele não foi cotado, simulado nem enviado. Salve-a em Credenciais (você assina uma mensagem, nunca uma transação) e depois toque em Embarcar agora na página do Board para adicioná-la ao seu acesso — ou troque para uma carteira que você já vinculou.",
-  "Your FloFi account has no wallet linked for Flight access yet, so FloFi stopped this request: it was not quoted, simulated or sent. Link the wallet you will sign with in Credentials, then choose Board now on the Board page.":
-    "Sua conta FloFi ainda não tem uma carteira vinculada para o acesso ao Flight, por isso a FloFi interrompeu este pedido: ele não foi cotado, simulado nem enviado. Vincule em Credenciais a carteira com que você vai assinar e depois toque em Embarcar agora na página do Board.",
-  "Your FloFi session ended, so FloFi stopped this request. Sign in again to continue; anything already sent stays tracked.":
-    "Sua sessão na FloFi terminou, por isso a FloFi interrompeu este pedido. Entre novamente para continuar; o que já foi enviado continua sendo acompanhado.",
-  "This FloFi account does not have active Flight access, so FloFi stopped this request: it was not quoted, simulated or sent. Open the Board page to check your access.":
-    "Esta conta FloFi não tem acesso ativo ao Flight, por isso a FloFi interrompeu este pedido: ele não foi cotado, simulado nem enviado. Abra a página do Board para verificar seu acesso.",
-  "Flight access for this account has ended, so FloFi stopped this request: it was not quoted, simulated or sent. Anything already sent stays tracked.":
-    "O acesso ao Flight desta conta foi encerrado, por isso a FloFi interrompeu este pedido: ele não foi cotado, simulado nem enviado. O que já foi enviado continua sendo acompanhado.",
-  "Boarding has not opened yet, so FloFi stopped this request: it was not quoted, simulated or sent. Open the Board page to see when it opens.":
-    "O embarque ainda não abriu, por isso a FloFi interrompeu este pedido: ele não foi cotado, simulado nem enviado. Abra a página do Board para ver quando ele abre.",
-  "FloFi is not accepting new activity right now, so FloFi stopped this request: it was not quoted, simulated or sent. Anything already sent stays tracked.":
-    "A FloFi não está aceitando novas operações agora, por isso a FloFi interrompeu este pedido: ele não foi cotado, simulado nem enviado. O que já foi enviado continua sendo acompanhado.",
-  "FloFi could not check your Flight access right now, so FloFi stopped this request: it was not quoted, simulated or sent. Try again in a moment.":
-    "A FloFi não conseguiu verificar seu acesso ao Flight agora, por isso a FloFi interrompeu este pedido: ele não foi cotado, simulado nem enviado. Tente novamente em instantes.",
   // Board 08 (Confirm in wallet)
   'EXECUTION · REQUEST {0} OF {1}': 'EXECUÇÃO · PEDIDO {0} DE {1}', 'EXECUTION · REQUEST {0}': 'EXECUÇÃO · PEDIDO {0}',
   'Confirm in your wallet': 'Confirme na sua carteira', 'This request has 1 call:': 'Este pedido tem 1 chamada:',

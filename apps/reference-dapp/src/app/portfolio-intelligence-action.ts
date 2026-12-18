@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use server';
 import { headers } from 'next/headers';
-import { withFlightAccess } from '../server/flight-access';
 import { portfolioIntelligence } from '../server/portfolio-intelligence';
 import { portfolioLimiter } from '../server/portfolio-admission';
 import { platformStateHost } from '../server/platform-state-host';
@@ -29,16 +28,14 @@ export async function analyzePortfolioAction(request: unknown): Promise<Portfoli
     || !Number.isInteger(asked.days) || (asked.days as number) < 1 || (asked.days as number) > PORTFOLIO_MAX_DAYS) return { ok: false, code: 'PORTFOLIO_REQUEST_INVALID' };
   const owner = asked.owner, days = asked.days as number, scope = asked.scope;
   if (scope !== undefined && !validPortfolioScope(owner, scope)) return { ok: false, code: 'PORTFOLIO_REQUEST_INVALID' };
-  return withFlightAccess(async () => {
-    const release = portfolioLimiter().acquire();
-    if (!release) return { ok: false, code: 'PORTFOLIO_BUSY' };
-    try {
-      const outcome = scope ? await portfolioIntelligence.analyze({ owner, days, scope }, { admit: admitted }) : await portfolioIntelligence.analyze({ owner, days });
-      if ('analysis' in outcome) return { ok: true, value: { kind: outcome.kind, analysis: outcome.analysis } };
-      const { code } = outcome;
-      return { ok: false, code: CODE.test(code) ? code : 'PORTFOLIO_UNAVAILABLE' };
-    } catch {
-      return { ok: false, code: 'PORTFOLIO_UNAVAILABLE' };
-    } finally { release(); }
-  });
+  const release = portfolioLimiter().acquire();
+  if (!release) return { ok: false, code: 'PORTFOLIO_BUSY' };
+  try {
+    const outcome = scope ? await portfolioIntelligence.analyze({ owner, days, scope }, { admit: admitted }) : await portfolioIntelligence.analyze({ owner, days });
+    if ('analysis' in outcome) return { ok: true, value: { kind: outcome.kind, analysis: outcome.analysis } };
+    const { code } = outcome;
+    return { ok: false, code: CODE.test(code) ? code : 'PORTFOLIO_UNAVAILABLE' };
+  } catch {
+    return { ok: false, code: 'PORTFOLIO_UNAVAILABLE' };
+  } finally { release(); }
 }

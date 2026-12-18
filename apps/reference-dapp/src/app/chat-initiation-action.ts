@@ -8,19 +8,16 @@
  */
 import { headers } from 'next/headers';
 import { accountHost, currentAccountSession } from '../accounts/account-host';
-import { withFlightAccess } from '../server/flight-access';
 import { chatInitiationKey, issueChatInitiation, type ChatInitiation } from '../server/chat-initiation';
 import { platformStateHost } from '../server/platform-state-host';
 import { pageOfPath } from '../workflow-runs/action-page';
 
 export async function chatInitiationReference(): Promise<ChatInitiation | null> {
   try {
-    return await withFlightAccess(async () => {
-      if (pageOfPath((await headers()).get('x-flofi-pathname')) !== 'APP') return null;
-      const env = process.env, session = await currentAccountSession(await accountHost(env).catch(() => null), env);
-      if (!session) return null;
-      const { tenantId } = await platformStateHost(env);
-      return issueChatInitiation(chatInitiationKey(env), tenantId, session.accountId);
-    });
+    if (pageOfPath((await headers()).get('x-flofi-pathname')) !== 'APP') return null;
+    const env = process.env, session = await currentAccountSession(await accountHost(env).catch(() => null), env);
+    if (!session) return null;
+    const { tenantId } = await platformStateHost(env);
+    return issueChatInitiation(chatInitiationKey(env), tenantId, session.accountId);
   } catch { return null; }
 }

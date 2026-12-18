@@ -17,10 +17,8 @@ import type { ConsumeResult } from './access-store';
 import { clientDigest, flightAccessStore, flightNow, flightOutbox, flightPerson, flightStore, requestClient, type FlightPerson } from './host';
 import { sessionCookieName } from '../server/session-cookie';
 import type { AccountFlight, FlightStore } from './store';
-import { betaAccessMode, createBetaAccessStore } from './beta-access';
 import { platformStateHost } from '../server/platform-state-host';
 import { heldElsewhere as accountHeldElsewhere } from './held-elsewhere';
-import { requireFlightAccess, requireFlightProductAccess } from '../server/flight-access';
 
 const HEADERS = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-type': 'application/json; charset=utf-8' };
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: HEADERS });
@@ -153,25 +151,8 @@ export async function handleBoard(request: Request): Promise<Response> {
     if (!person) return refuse(401, 'FLIGHT_SIGN_IN_REQUIRED');
     const now = await flightNow(), pending = await pendingSession(request);
     const pendingBound = pending ? await bindPending(person, pending, now) : 'NONE';
-    const bound = pendingBound === 'NONE' && betaAccessMode(process.env) === 'open'
-      ? await store.claimVerifiedEntry({ ...person, now }) : pendingBound;
+    const bound = pendingBound === 'NONE' ? await store.claimVerifiedEntry({ ...person, now }) : pendingBound;
     const state = await store.account({ ...person, now }), detail = accessResultDetail(state.access);
-    if (betaAccessMode(process.env) === 'beta') {
-      // HOTFIX-P1-FLIGHT-ACCESS: a refusal also ends the pending browser session (its row is already gone), so it never holds back the
-      // server's /board?board=1 → /app hand-off afterwards.
-      const refused = (code: string) => {
-        const response = json(403, { ok: false, code, flight: state });
-        if (pending) response.headers.append('set-cookie', sessionCookie(request, null));
-        return response;
-      };
-      const grant = await createBetaAccessStore(await platformStateHost(), store.calendar).grant(person.accountId, now);
-      if (!grant.ok) return refused(grant.code);
-      // HOTFIX-P1-FLIGHT-ACCESS: "eligible" sends the browser to /app, so it is answered only when the product layout's own check
-      // (requireFlightProductAccess, read-only) admits this account too: a refusal is shown here with its reason, never an /app ↔ /board loop.
-      const product = await requireFlightProductAccess().then(() => null,
-        (error: unknown) => error instanceof Error && /^BETA_[A-Z_]+$/.test(error.message) ? error.message : 'BETA_ACCESS_UNAVAILABLE');
-      if (product) return refused(product);
-    }
     const origin: FlightOrigin | null = state.access.kind === 'eligible' ? state.access.origin : null;
     if (detail) await store.recordEvent('access_result', detail, origin, now);
     const response = json(200, { ok: true, flight: state, ...bound === 'CLAIMED_ELSEWHERE' || bound === 'ACCOUNT_HAS_OTHER_ENTRY' ? { access: bound } : {} });
@@ -210,8 +191,6 @@ export async function handlePass(request: Request): Promise<Response> {
   if (workflowId === undefined) return refuse(400, 'FLIGHT_WORKFLOW_INVALID');
   const store = await storeOr503();
   if (store instanceof Response) return store;
-  try { await requireFlightAccess(); }
-  catch (error) { return refuse(403, error instanceof Error && /^BETA_[A-Z_]+$/.test(error.message) ? error.message : 'BETA_ACCESS_UNAVAILABLE'); }
   try {
     const person = await flightPerson();
     if (!person) return refuse(401, 'FLIGHT_SIGN_IN_REQUIRED');

@@ -59,10 +59,10 @@ describe('BUILD-DEVELOPER-001 developer configuration', () => {
 
   it('keeps live credentials disabled unless the production release prerequisites hold together', () => {
     const liveSettings = { ...BASE, VERCEL_ENV: 'production', FLOFI_PUBLIC_ORIGIN: FLOFI_PRODUCTION_ORIGIN,
-      FLOFI_DEVELOPER_LIVE: 'enabled', FLOFI_DEVELOPER_CONSOLE: 'enabled', FLOFI_BETA_ACCESS: 'open',
+      FLOFI_DEVELOPER_LIVE: 'enabled', FLOFI_DEVELOPER_CONSOLE: 'enabled',
       FLOFI_WORKFLOW_RUNS: 'enabled', FLOFI_DEVELOPER_DISPATCH_TOKEN_SHA256: 'a'.repeat(64) };
     expect(enabled(liveSettings).live).toBe(true);
-    for (const key of ['VERCEL_ENV', 'FLOFI_DEVELOPER_LIVE', 'FLOFI_DEVELOPER_CONSOLE', 'FLOFI_BETA_ACCESS',
+    for (const key of ['VERCEL_ENV', 'FLOFI_DEVELOPER_LIVE', 'FLOFI_DEVELOPER_CONSOLE',
       'FLOFI_WORKFLOW_RUNS', 'FLOFI_DEVELOPER_DISPATCH_TOKEN_SHA256'] as const) {
       expect(enabled({ ...liveSettings, [key]: undefined }).live, key).toBe(false);
     }

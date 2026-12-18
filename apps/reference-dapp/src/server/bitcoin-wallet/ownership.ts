@@ -14,7 +14,6 @@ import { accountHost, currentAccountSession, type AccountHost } from '../../acco
 import { BITCOIN_WALLET_COOKIE, readBitcoinWalletSession, type AccountSessionToken } from '../../accounts/account-session';
 import { requestOrigin } from '../session-principal';
 import { sessionCookieName } from '../session-cookie';
-import { withFlightProductAccess } from '../flight-access';
 
 const fail = (code: string): never => { throw new Error(code); };
 export type BitcoinWalletKind = 'UNISAT' | 'FLOFI_EMBEDDED';
@@ -36,9 +35,8 @@ export async function externalBitcoinWallet(host: AccountHost, session: AccountS
   return { address: link === null || link.address === address ? address : null, linked: Boolean(link === null ? address : link.address) };
 }
 
-/** The proven Native SegWit address and its wallet kind, or a closed refusal. Follows the product's access gate. */
+/** The proven Native SegWit address and its wallet kind, or a closed refusal. */
 export async function provenBitcoinWallet(accessToken: string | null, address: unknown): Promise<ProvenBitcoinWallet> {
-  await withFlightProductAccess(async () => undefined);
   const wallet = parseBitcoinAddress(address);
   if (wallet?.type !== 'P2WPKH') return fail('BITCOIN_WALLET_ADDRESS_UNSUPPORTED');
   const { host, session } = await signedInAccount();

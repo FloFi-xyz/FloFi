@@ -60,7 +60,7 @@ export function readDeveloperConfig(env: Env): DeveloperConfigResult {
   // Loopback webhook endpoints are a local test seam only; a hosted deployment with it set is misconfigured.
   if (loopback === 'ALLOW_LOCAL_ONLY' && isHostedDeployment(env)) return invalid('FLOFI_DEVELOPER_WEBHOOK_LOOPBACK_HOSTED');
   const live = env.FLOFI_DEVELOPER_LIVE === 'enabled' && deploymentEnvironment(env) === 'production'
-    && env.FLOFI_BETA_ACCESS === 'open' && env.FLOFI_WORKFLOW_RUNS === 'enabled'
+    && env.FLOFI_WORKFLOW_RUNS === 'enabled'
     && env.FLOFI_DEVELOPER_CONSOLE === 'enabled' && dispatch !== '';
   return Object.freeze({ enabled: true, tenantId, origin, live,
     keys: Object.freeze({ apiKey: developerKey(secret, 'api-key'), handoff: developerKey(secret, 'handoff'), webhook: developerKey(secret, 'webhook') }),
