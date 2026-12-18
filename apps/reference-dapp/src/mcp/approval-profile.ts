@@ -11,7 +11,6 @@
  *
  * MCP contributes to /approve only while its OAuth server is enabled; the page itself no longer depends on MCP.
  */
-import { currentBetaIdentity } from '../flight/beta-context.ts';
 import { boundFloFiAccount, signedInAccount } from './account-binding.ts';
 import { approvalLinkScheme, HANDOFF_RATE, HANDOFF_SECONDS, MAX_PENDING_HANDOFFS, type ApprovalContributor, type ApprovalLinkScheme, type CookieReader,
   type HandoffRules } from '../platform/index.ts';
@@ -48,8 +47,7 @@ export function mcpApprovalContributor(env: Env): ApprovalContributor | null {
         // browser's requester only while that same FloFi account is signed in here.
         const bound = await boundFloFiAccount(host, account);
         if (bound) {
-          const identity = currentBetaIdentity() ?? await signedInAccount(env);
-          if (identity?.accountId !== bound) return null;
+          if ((await signedInAccount(env))?.accountId !== bound) return null;
         }
         return { kind: 'MCP_ACCOUNT', ref: account };
       } } } };

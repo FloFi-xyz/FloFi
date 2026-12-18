@@ -66,6 +66,8 @@ describe('BUILD-DEVELOPER-001 developer configuration', () => {
       'FLOFI_WORKFLOW_RUNS', 'FLOFI_DEVELOPER_DISPATCH_TOKEN_SHA256'] as const) {
       expect(enabled({ ...liveSettings, [key]: undefined }).live, key).toBe(false);
     }
+    // BUILD-POST-LAUNCH-CLEANUP-001: the retired closed-beta flag no longer takes part, whatever value a deployment still carries.
+    for (const value of [undefined, 'open', 'beta', 'closed']) expect(enabled({ ...liveSettings, FLOFI_BETA_ACCESS: value }).live, String(value)).toBe(true);
   });
 });
 

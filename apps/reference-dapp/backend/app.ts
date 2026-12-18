@@ -269,8 +269,8 @@ export function createBackend(options: BackendOptions) {
     const refusal = mode === 'live' ? testNetworkFlowRefusal(flow, method, scopeEnv) : null;
     if (refusal) return { ok: false, code: refusal };
     const runId = typeof args[0] === 'string' && definition.runId.test(args[0]) ? args[0] : undefined;
-    // BUILD-BITCOIN-WALLET-003: a Bitcoin transfer run belongs to a FloFi account, never to a wallet principal. When the BFF forwards the verified
-    // Flight identity, the account the call names must be that identity's account (the service then refuses any other account's run).
+    // BUILD-BITCOIN-WALLET-003: a Bitcoin transfer run belongs to a FloFi account, never to a wallet principal. When the caller forwards a verified
+    // account identity (an MCP account bound to its FloFi account), the account the call names must be that identity's account (the service then refuses any other account's run).
     const accountIndex = flow === 'bitcoin-transfer' ? BITCOIN_TRANSFER_ACCOUNT_ARGUMENT[method] : undefined;
     if (accountIndex !== undefined && betaIdentity && args[accountIndex] !== betaIdentity.accountId) return { ok: false, code: 'ACCOUNT_SESSION_MISMATCH' };
     // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (completion): a fee settlement transfer moves only inside the attempt the ledger opened.
@@ -348,7 +348,7 @@ export function createBackend(options: BackendOptions) {
       : validate(args) && (purpose !== 'QUOTE' || !definition.quote || args.length === 1);
     if (!valid) throw new HttpError(400, 'ARGUMENTS_INVALID');
     // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P03): a Bitcoin-origin preview is computed for a FloFi account (argument 0, as `callFlow` reads it): with a
-    // verified Flight identity it must be that identity's account.
+    // verified account identity it must be that identity's account.
     if (flow === 'bitcoin-transfer' && callOptions.betaIdentity && args[BITCOIN_TRANSFER_ACCOUNT_ARGUMENT[method]!] !== callOptions.betaIdentity.accountId)
       return { ok: false, code: 'ACCOUNT_SESSION_MISMATCH' };
     const mode = flowMode(flow, env);
@@ -615,7 +615,6 @@ export function createBackend(options: BackendOptions) {
       const budget = request.headers[PREVIEW_DEADLINE_HEADER];
       const deadlineMs = typeof budget === 'string' && /^[1-9][0-9]{2,5}$/.test(budget) ? Number(budget) : undefined;
       const availability = { ...(request.signal ? { signal: request.signal } : {}), ...(deadlineMs === undefined ? {} : { deadlineMs }) };
-      // The HTTP wrapper already checked a principal-free request. A principal-bound request keeps both existing checks.
       const purpose = body.purpose as PreviewPurpose | undefined;
       // The identity also binds a Bitcoin-origin preview to its account (`computePreview`).
       const result = indexPrincipal(request) ? await previewFlow(flow, body.args, purpose, { ...availability, betaIdentity: requestIdentity(request) })

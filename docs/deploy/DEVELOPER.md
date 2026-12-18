@@ -144,7 +144,7 @@ external wallet journey in an eligible environment. Sandbox and simulated-wallet
 - Verify that every database consumer accepts the exact certified 0034 migration and that the required predecessor migrations
   are installed. Apply 0034 through the owner-run migration procedure above. The one-step workflow runner requires 0032 and 0033.
 - The live policy requires the canonical production `FLOFI_PUBLIC_ORIGIN`, `FLOFI_DEVELOPER=enabled`,
-  `FLOFI_DEVELOPER_CONSOLE=enabled`, `FLOFI_BETA_ACCESS=open`, `FLOFI_WORKFLOW_RUNS=enabled`, and
+  `FLOFI_DEVELOPER_CONSOLE=enabled`, `FLOFI_WORKFLOW_RUNS=enabled`, and
   `FLOFI_DEVELOPER_DISPATCH_TOKEN_SHA256`. Use the existing financial runtime and the owner-execution switches for the intended
   registry capabilities. Confirm the eligibility reported by the API on that deployment.
 - The owner configures and verifies the scheduler from section 5. Check that scheduled sweeps happen without integrator traffic

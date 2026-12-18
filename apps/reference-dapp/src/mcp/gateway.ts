@@ -223,13 +223,20 @@ async function serve(request: Request, options: GatewayOptions, budget: RequestB
   }
   seen.body = body;
   // The FloFi account this OAuth account is bound to (consent, live session rechecked here), or null: identity only, never a grant.
-  let betaIdentity: BetaRequestIdentity | null = null;
+  let betaIdentity: BetaRequestIdentity | null = null, identityUnavailable = false;
   if (principal.kind === 'mcp-oauth' && (options.betaHost || env.DATABASE_URL)) {
     const account = principal.accountId, tenant = principal.tenantId;
-    betaIdentity = await store(async () => {
-      const host = options.betaHost ?? await mcpStateHost(env);
-      return host.tenantId === tenant ? mcpAccountIdentity(host, account, now.getTime()) : null;
-    }).catch(() => null);
+    try {
+      betaIdentity = await store(async () => {
+        const host = options.betaHost ?? await mcpStateHost(env);
+        return host.tenantId === tenant ? mcpAccountIdentity(host, account, now.getTime()) : null;
+      });
+    } catch (error) {
+      if (isDeadlineError(error)) throw error;
+      // An unreadable store is never "no bound account": the Bitcoin-origin subject below says it is unavailable instead.
+      logger?.warn('mcp.oauth.store_unavailable', { request_id: budget.requestId });
+      identityUnavailable = true;
+    }
   }
   const held = principalScopes(principal), required = body === null ? [] : requiredScopes(body, principal), missing = required.filter(s => !held.includes(s));
   if (missing.length) {
@@ -270,7 +277,8 @@ async function serve(request: Request, options: GatewayOptions, budget: RequestB
   // identity verified above for this request) and the UniSat address that account durably linked on FloFi (schema 41; none before it). Read lazily, only when a
   // Bitcoin-origin conversion is quoted; never an address from a request. Without a bound FloFi account (a static credential, no consent session) it is absent.
   let bitcoinOriginWallet: ToolContext['bitcoinOriginWallet'];
-  if (principal.kind === 'mcp-oauth' && betaIdentity) {
+  if (principal.kind === 'mcp-oauth' && identityUnavailable) bitcoinOriginWallet = async () => { throw new Error('MCP_OAUTH_STORE_UNAVAILABLE'); };
+  else if (principal.kind === 'mcp-oauth' && betaIdentity) {
     const identity = betaIdentity, tenant = principal.tenantId;
     bitcoinOriginWallet = async () => {
       const link = await store(async () => {

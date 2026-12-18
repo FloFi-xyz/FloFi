@@ -751,7 +751,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const simulationRequest = { workflow: state.workflow, runtime: runtimeWorkflow, signer, kind: simulationSource.kind, incomplete: Boolean(authoringIncomplete) };
   const currentSimulationRequest = useRef(simulationRequest);
   currentSimulationRequest.current = simulationRequest;
-  // P0: Flight first, for the same wallet the API binds; the runtime simulates only when that wallet may act (a refusal is a value, not a throw).
+  // A call from a stale render (another workflow, runtime, signer or kind) starts nothing.
   // BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001 (final wallet-execution review): the simulation FloFi starts by itself is non-interactive — the Router
   // and Transfer stores never open the wallet selector or ask for a sign-in then (their inline error instead); every other runtime's simulation is
   // read-only already. Only an explicit `{ quiet: true }` selects it (an event object passed by a click never does).

@@ -5,11 +5,13 @@
  * same `flofi_hs_` secrets, the same view, claim and application, and status sharing on by default only in the creating MCP account's
  * own browser (its sealed account cookie, read through the request's cookie reader).
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+// The FloFi account signed in in this "browser" (the verified account session the MCP approval profile reads).
+const signed = vi.hoisted(() => ({ identity: null as { accountId: string; sessionId: string } | null }));
+vi.mock('../accounts/account-host.ts', () => ({ accountHost: async () => ({}), currentAccountSession: async () => signed.identity }));
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
 import type { FlowName } from '../../backend/flows.ts';
 import { composeWorkflow } from '../engine/strategy-engine';
-import { withBetaIdentity } from '../flight/beta-context';
 import { session } from '../mcp/gateway.test-harness.ts';
 import { deriveKey } from '../mcp/oauth/config.ts';
 import { sealValue } from '../mcp/oauth/crypto.ts';
@@ -97,15 +99,18 @@ describe('BUILD-DEVELOPER-001 the deployment approval surface', () => {
       VALUES ('default', $1, $2, $3)`, [approval.account, alice.accountId, alice.sessionId]);
     const surface = await surfaceWith(accountCookie(approval.account), [], oauthEnv({ FLOFI_MCP: 'enabled' }));
     const view = () => viewApproval(surface, approval.secret, []);
+    const as = async <T>(identity: { accountId: string; sessionId: string } | null, work: () => Promise<T>): Promise<T> => {
+      signed.identity = identity; try { return await work(); } finally { signed.identity = null; }
+    };
     expect(await view()).toMatchObject({ sameAccount: false, statusShared: false });
-    expect(await withBetaIdentity(renewedAlice, view)).toMatchObject({ sameAccount: true, statusShared: false });
-    expect(await withBetaIdentity(bob, view)).toMatchObject({ sameAccount: false, statusShared: false });
+    expect(await as(renewedAlice, view)).toMatchObject({ sameAccount: true, statusShared: false });
+    expect(await as(bob, view)).toMatchObject({ sameAccount: false, statusShared: false });
     const wallets = [evm(2)];
-    expect(await withBetaIdentity(bob, () => claimApproval(surface, approval.secret, wallets, null)))
+    expect(await as(bob, () => claimApproval(surface, approval.secret, wallets, null)))
       .toMatchObject({ view: { sameAccount: false, status: 'CLAIMED', statusShared: false } });
-    expect(await withBetaIdentity(bob, () => applyApproval(surface, approval.secret, wallets, WORKFLOW)))
+    expect(await as(bob, () => applyApproval(surface, approval.secret, wallets, WORKFLOW)))
       .toMatchObject({ status: 'APPLIED', statusShared: false });
-    await expect(withBetaIdentity(bob, () => shareAppliedMcpApproval(surface, approval.approvalId, wallets, true)))
+    await expect(as(bob, () => shareAppliedMcpApproval(surface, approval.approvalId, wallets, true)))
       .rejects.toThrow('HANDOFF_NOT_FOUND');
   });
 });

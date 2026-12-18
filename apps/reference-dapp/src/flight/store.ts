@@ -169,7 +169,7 @@ export function createFlightStore(host: FlightHost, given: FlightCalendar = FLIG
     const pass = (await q.query<PassRow>(`SELECT ${PASS_COLUMNS} FROM flight_passes WHERE tenant_id = $1 AND account_id = $2`, [tenantId, input.accountId])).rows[0];
     const invite = (await q.query<{ issuer: 'FOUNDING' | 'CREATOR' }>('SELECT issuer FROM flight_invites WHERE tenant_id = $1 AND redeemed_by = $2 AND revoked_at IS NULL',
       [tenantId, input.accountId])).rows[0]?.issuer ?? null;
-    // Open rollout retains legacy campaign eligibility reads. Closed beta requires a durable Flight claim.
+    // The public deployment (allowVerifiedEmail) also reads an unclaimed entry for the account's verified email; other readers need a claim.
     const entries = (await q.query<{ flight: 'FIRST' | 'NEXT'; batch_no: number | null; opens_at: Date | null }>(`SELECT e.flight, e.batch_no, b.opens_at
       FROM flight_list_entries e LEFT JOIN flight_batches b ON b.tenant_id = e.tenant_id AND b.batch_no = e.batch_no
       LEFT JOIN flight_access_claims c ON c.tenant_id = e.tenant_id AND c.entry_id = e.entry_id

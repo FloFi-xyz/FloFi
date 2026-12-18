@@ -2,8 +2,7 @@
 'use server';
 /**
  * The owner's read of one execution's FloFi platform fee and the start of its collection (API `/v1/platform-fees/*`, `backend/platform-fee-api.ts`).
- * The wallet principal is always the verified session of this request (never a client field), and Flight access is checked as for a run-id flow
- * method: `status` is an owner read. Nothing here signs or submits. BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the fee is collected inside the
+ * The wallet principal is always the verified session of this request (never a client field): `status` is an owner read. Nothing here signs or submits. BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the fee is collected inside the
  * execution itself; the separate settlement (`settle`) is retired on the API and no longer offered here.
  */
 import { walletPrincipalOf } from '../server/wallet-principal';

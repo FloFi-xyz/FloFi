@@ -16,7 +16,7 @@
  */
 import { timingSafeEqual } from 'node:crypto';
 import { readBoundedRequestText, RequestBodyTooLargeError } from '../../server/request-body.ts';
-import { bindMcpAccount, signedInAccount, type McpAccountHost } from '../account-binding.ts';
+import { bindMcpAccount, boundFloFiAccount, signedInAccount, type McpAccountHost } from '../account-binding.ts';
 import { mcpStateHost } from './runtime.ts';
 import { cimdClientId, fetchClientMetadata, redirectMatches, redirectUriAcceptable, isLoopbackRedirect, type DocumentFetcher } from './cimd.ts';
 import { consentPage, errorPage, pageHeaders, type ConsentView } from './consent-page.ts';
@@ -208,16 +208,29 @@ async function authorizePost(ctx: Context, request: Request): Promise<Response> 
       allowed ? 400 : 429, [FORM_ORIGIN(pending.redirectUri)]);
     }
   }
-  const accountId = existing ?? newId('mcpacct'), code = newCredential('code');
-  const decided = await ctx.store.decide(requestId, csrfDigest, { decision: 'APPROVE', accountId, createAccount: !existing, grantId: newId('grt'),
+  // Identity linking, decided before anything is approved: an MCP account bound to a FloFi account is used only while that account is the
+  // one signed in here; an existing MCP account that was never bound is never bound to whoever signs in next (it may hold another person's
+  // grants), so a signed-in person gets a fresh MCP account instead.
+  let host: Awaited<ReturnType<typeof mcpStateHost>> | null = null;
+  let reuse = existing;
+  if (existing || accountIdentity) {
+    try { host = ctx.betaHost ?? await mcpStateHost(ctx.env); }
+    catch { ctx.logger?.warn('mcp.oauth.store_unavailable', {}); return html(errorPage('Try again', 'FloFi could not check this connection right now. Try again in a moment.'), 503); }
+    if (host.tenantId !== config.tenantId) return html(errorPage('Request refused', 'This connection belongs to another FloFi deployment.'), 403);
+    if (existing) {
+      const bound = await boundFloFiAccount(host, existing);
+      if (bound && accountIdentity?.accountId !== bound)
+        return html(errorPage('Sign in to your FloFi account', 'This connection belongs to another FloFi account. Sign in to FloFi with that account, then try again.'), 403);
+      if (!bound && accountIdentity) reuse = null;
+    }
+  }
+  const accountId = reuse ?? newId('mcpacct'), code = newCredential('code');
+  const decided = await ctx.store.decide(requestId, csrfDigest, { decision: 'APPROVE', accountId, createAccount: !reuse, grantId: newId('grt'),
     codeDigest: credentialDigest(config.keys.token, code), codeExpiresAt: later(ctx.now, AUTHORIZATION_CODE_SECONDS) }, ctx.now);
   if (!decided) return html(errorPage('Request expired', 'This connection request has expired or was already decided.'), 400);
-  if (accountIdentity) {
-    const host = ctx.betaHost ?? await mcpStateHost(ctx.env);
-    if (host.tenantId !== config.tenantId || await bindMcpAccount(host, accountId, accountIdentity, ctx.now.getTime()))
-      return html(errorPage('Account mismatch', 'This MCP account cannot be linked to this FloFi account. Start a new connection.'), 403);
-  }
-  ctx.logger?.info('mcp.oauth.approved', { client: decided.clientName, new_account: !existing });
+  if (accountIdentity && host && await bindMcpAccount(host, accountId, accountIdentity, ctx.now.getTime()))
+    return html(errorPage('Sign in to your FloFi account', 'This connection could not be linked to the FloFi account signed in here. Sign in again, then try again.'), 403);
+  ctx.logger?.info('mcp.oauth.approved', { client: decided.clientName, new_account: !reuse });
   return redirectWith(config, decided.redirectUri, { code, state: decided.state }, [clearConsent, accountCookie(config, accountId, ctx.now)]);
 }
 

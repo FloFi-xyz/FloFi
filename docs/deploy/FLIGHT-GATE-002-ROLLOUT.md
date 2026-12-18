@@ -1,5 +1,11 @@
 # Flight gate 002 — activation, compatibility and rollback
 
+> **Retired (BUILD-POST-LAUNCH-CLEANUP-001).** FloFi is a public product: the closed-beta gate described below no longer exists in the
+> application, and `FLOFI_BETA_ACCESS`, `FLOFI_BETA_EARLY_ACCESS_ACCOUNTS` and `FLOFI_BETA_EARLY_ACCESS_TENANT` are no longer read by any
+> service. The Flight tables (`flight_beta_grants`, `flight_beta_wallets`, `flight_beta_mcp_accounts`, list entries, claims, invites, passes,
+> emails) are kept as historical records and remain visible in Admin; `flight_beta_mcp_accounts` still links an MCP account to the FloFi
+> account that consented. This runbook is kept for history only; see `docs/deploy/POST-LAUNCH-CLEANUP-001.md` for the configuration cleanup.
+
 Owner review is required before merging or deploying production. This runbook is a proposed operation, not evidence that it ran.
 No production grants, Admin roles, credentials, queues, schedules or financial operations are changed by this build.
 

@@ -27,12 +27,12 @@ export async function bindMcpAccount(host: McpAccountHost, mcpAccountId: string,
 
 /** The already authenticated MCP account's bound FloFi account, while the session it was bound with is live; otherwise null. */
 export async function mcpAccountIdentity(host: McpAccountHost, mcpAccountId: string, now: number): Promise<BetaRequestIdentity | null> {
-  if (!MCP_ACCOUNT.test(mcpAccountId)) return null;
-  const row = (await host.db.query<{ flofi_account_id: string; session_id: string }>(`SELECT flofi_account_id, session_id FROM flight_beta_mcp_accounts
-    WHERE tenant_id = $1 AND mcp_account_id = $2`, [host.tenantId, mcpAccountId])).rows[0];
-  if (!row) return null;
-  const identity = { accountId: row.flofi_account_id, sessionId: row.session_id };
-  return await liveSession(host, identity, now) ? identity : null;
+  if (!MCP_ACCOUNT.test(mcpAccountId) || !Number.isSafeInteger(now)) return null;
+  const row = (await host.db.query<{ flofi_account_id: string; session_id: string }>(`SELECT b.flofi_account_id, b.session_id
+    FROM flight_beta_mcp_accounts b JOIN flofi_account_sessions s ON s.tenant_id = b.tenant_id AND s.account_id = b.flofi_account_id
+      AND s.session_id = b.session_id AND s.revoked_at IS NULL AND s.expires_at > $3::timestamptz
+    WHERE b.tenant_id = $1 AND b.mcp_account_id = $2`, [host.tenantId, mcpAccountId, new Date(now).toISOString()])).rows[0];
+  return row ? { accountId: row.flofi_account_id, sessionId: row.session_id } : null;
 }
 
 /** The server-verified FloFi account session of this browser, or null (none, or no request context such as a direct test call). */
