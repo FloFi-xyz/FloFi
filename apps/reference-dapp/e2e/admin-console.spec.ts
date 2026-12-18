@@ -192,9 +192,13 @@ test('admin console: refusal until granted, overview with network distribution, 
     await expect(page.getByRole('button', { name: 'Save and activate version 2' })).toBeVisible();
     // Provider-aware editing: Anthropic offers Claude models with friendly names and exact ids, Anthropic efforts, and no temperature.
     const defaults = page.getByRole('region', { name: 'Default settings' }).or(page.locator('section').filter({ has: page.getByRole('heading', { name: 'Default settings' }) }));
-    await defaults.getByRole('radio', { name: /Anthropic/ }).check();
     const model = defaults.getByLabel('Model', { exact: false }).first();
-    await expect(model).toHaveValue('claude-sonnet-5-5');
+    // Saving reloads the page: a click that lands on the server-rendered radio before React hydrates is undone by the controlled state
+    // (certification-browser-8, main 8b0d890). Retry the choice until the editor itself switched the provider.
+    await expect(async () => {
+      await defaults.getByRole('radio', { name: /Anthropic/ }).check();
+      await expect(model).toHaveValue('claude-sonnet-5-5', { timeout: 2_000 });
+    }).toPass({ timeout: 30_000 });
     await expect(model.locator('option', { hasText: 'Claude Sonnet 5.5 — claude-sonnet-5-5' })).toHaveCount(1);
     await expect(defaults.getByLabel('Reasoning effort').locator('option', { hasText: 'Extra high' })).toHaveCount(1);
     await expect(defaults.getByLabel('Send temperature')).toHaveCount(0);

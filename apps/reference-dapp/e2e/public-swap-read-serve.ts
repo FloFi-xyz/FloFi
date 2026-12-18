@@ -23,7 +23,7 @@ const history = new Map<number, Balances>([[head, { ...balances }]]);
 const transactions: Record<string, unknown>[] = [], receipts = new Map<string, Record<string, unknown>>();
 const blockHash = (number: number) => word(BigInt(number));
 const at = (block: unknown) => typeof block === 'string' && /^0x[0-9a-f]+$/i.test(block) ? history.get(Number(BigInt(block))) ?? balances : balances;
-createServer({ key: readFileSync(join(directory, 'key.pem')), cert: readFileSync(join(directory, 'cert.pem')) }, async (request, response) => {
+const server = createServer({ key: readFileSync(join(directory, 'key.pem')), cert: readFileSync(join(directory, 'cert.pem')) }, async (request, response) => {
   if (request.method === 'GET') { response.end(JSON.stringify({ environment: 'MOCKED', methods, sends: transactions.length })); return; }
   try {
     let raw = ''; for await (const chunk of request) { raw += chunk; if (raw.length > 65_536) throw Error('INPUT_TOO_LARGE'); }
@@ -100,4 +100,10 @@ createServer({ key: readFileSync(join(directory, 'key.pem')), cert: readFileSync
     } else throw Error('READ_METHOD_DENIED');
     response.setHeader('content-type', 'application/json'); response.end(JSON.stringify({ jsonrpc: '2.0', id, result }));
   } catch { response.statusCode = 400; response.end(JSON.stringify({ error: 'READ_METHOD_DENIED' })); }
-}).listen(8558, '127.0.0.1');
+});
+// Playwright's request context reuses idle keep-alive sockets. Node closes an idle socket after 5 s by default, so a /control call made after a
+// longer pause could race that close and fail with "socket hang up" (certification-browser-5, main 8b0d890). Keep idle sockets open far longer
+// than any pause inside a spec; the headers timeout must stay above it.
+server.keepAliveTimeout = 120_000;
+server.headersTimeout = 121_000;
+server.listen(8558, '127.0.0.1');
