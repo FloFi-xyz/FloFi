@@ -33,6 +33,15 @@ const FIAT: readonly [FiatCurrency, RegExp][] = [
   ['EUR', /^(?:eur|€|euros?)$/iu],
   ['BRL', /^(?:brl|r\$|reais|real(?:\s+brasileiro)?)$/iu],
 ];
+/**
+ * BUILD-NORA-001: a currency written anywhere in a request ("R$ 100", "100 reais", "BRL") for which a registered stablecoin identity exists (BRL →
+ * Nora's BRS), so an agent that turned that currency into its stablecoin is asked instead of trusted. "real" alone is not matched ("real funds").
+ */
+const WRITTEN_REGISTERED_CURRENCY: readonly [FiatCurrency, RegExp][] = [['BRL', /(?<![\p{L}\p{N}])(?:r\$|brl|reais|real\s+brasileiro)(?![\p{L}])/iu]];
+export function writtenRegisteredCurrency(text: string): { readonly currency: FiatCurrency; readonly written: string } | null {
+  for (const [currency, pattern] of WRITTEN_REGISTERED_CURRENCY) { const match = pattern.exec(typeof text === 'string' ? text : ''); if (match) return { currency, written: match[0] }; }
+  return null;
+}
 /** The fiat currency a whole token reference names, or null. */
 export function fiatReference(reference: string | null | undefined): FiatCurrency | null {
   const text = typeof reference === 'string' ? reference.trim() : '';

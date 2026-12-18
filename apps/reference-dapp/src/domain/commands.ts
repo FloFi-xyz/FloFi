@@ -319,7 +319,7 @@ export function parseLocalCommand(text: string, workflow: Workflow, context: Rev
       // KAN-20: on Solana every recipient is one base58 wallet key, exactly as written ("my wallet", a name or a 0x address is never resolved).
       if (payNetwork.name === BATCH_PAYMENT_SOLANA_NETWORK) {
         if (lines.some(line => !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(line![2]!.trim()))) throw new Error('BATCH_PAYMENT_SOLANA_RECIPIENT_INVALID');
-        // Only SOL, USDC and USDT of the verified registry (never a mint, a Token-2022 or another token): a closed refusal, never an interpretation.
+        // Only SOL, USDC, USDT and BRS of the verified registry (never a mint, a Token-2022 or another token): a closed refusal, never an interpretation.
         if (lines.some(line => !SOLANA_BATCH_PAYMENT_ASSETS.includes(line![1]!.trim().toUpperCase()))) throw new Error('BATCH_PAYMENT_ASSET_UNSUPPORTED');
       }
       // A recipient that names no full address at all. One that holds an address with more words ("0x… on Base") is not this grammar: it is read as

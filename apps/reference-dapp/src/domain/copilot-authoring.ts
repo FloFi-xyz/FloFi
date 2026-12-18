@@ -20,7 +20,8 @@ import { COPILOT_FEE_TIERS, COPILOT_LIMITS, CopilotIntentError, parseCopilotInte
   type CopilotLegacyAsset, type CopilotLendingAction, type CopilotLiquidityAction, type CopilotMissingField, type CopilotNetwork, type CopilotSwapAction,
   type CopilotTransferAction } from './copilot-intent';
 import { copilotCopy, type CopilotCopy, type CopilotLanguage, type NetworkSubject, type Subject } from './copilot-messages';
-import { AAVE_V3_AMOUNT_POLICY, assetDisplayName, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY, SOLANA_MAINNET_TOKENS, solanaTransferAsset, type CanonicalAsset } from '@defi-workflow-engine/action-registry';
+import { AAVE_V3_AMOUNT_POLICY, assetDisplayName, isNoraBrs, NORA_BRS, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY, registeredStablecoinCurrency, SOLANA_MAINNET_TOKENS, solanaTransferAsset,
+  type CanonicalAsset } from '@defi-workflow-engine/action-registry';
 import { solanaTransferProfileFor } from './solana-transfer-authoring';
 import { copilotNetworksFor, lendingOffers, routeLabels, type StrategyAction } from './authoring-capabilities';
 import { lendingProfileFor, lendingReservesFor } from './supply-authoring';
@@ -34,7 +35,7 @@ import { checkRecipient } from './recipient-address';
 import { defaultUniversalOutput, resolveUniversalAsset, universalAssetReference, universalChatSentence, UNIVERSAL_CANVAS_LABEL, universalCanvasPair, type UniversalBridgeRouting } from './universal-bridge-authoring';
 import { DIRECT_SWAP_MAXIMUM_SLIPPAGE_BPS, isSolanaPublicKey, UNIVERSAL_NETWORKS, UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS, UNIVERSAL_SOURCE_NETWORK_KEYS, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { lexiconAssets, lexiconNamedNetworkIds, lexiconNetworks, targetEnvironment, type LexiconEntry } from './copilot-lexicon';
-import { fiatCandidates, fiatReference, lookupAsset } from './intelligence/asset-resolution';
+import { fiatCandidates, fiatReference, lookupAsset, writtenRegisteredCurrency } from './intelligence/asset-resolution';
 import { activeNetworkScope, TEST_NETWORK_NOT_AVAILABLE } from './network-scope';
 import { intelligenceCopy } from './intelligence/copy';
 import { solanaLendingMarketOption, solanaLendingMarketOptions, solanaLendingSymbols, SOLANA_LENDING_PROTOCOL_IDS, SOLANA_LENDING_PROTOCOL_LABELS,
@@ -674,6 +675,18 @@ function fiatGuard(action: CopilotAction, g: Grounding): void {
     const identity = network && network !== 'OTHER' ? networkOfCopilot(network) : null;
     const candidates = identity ? fiatCandidates(identity.key, currency) : [];
     ask([missing], intelligenceCopy(g.policy.language).fiatAmbiguous(value, currency, identity?.name ?? null, candidates), candidates);
+  }
+  // BUILD-NORA-001: the user wrote a currency ("R$ 100") and the proposal names that currency's registered stablecoin (BRS) although the user never
+  // wrote its symbol or name: that is a currency turned into a token amount at its nominal peg, so FloFi asks, exactly as for a written currency slot.
+  const written = writtenRegisteredCurrency(g.text);
+  if (written) for (const [, value, network, missing] of slots) {
+    if (!value || fiatReference(value) || !network || network === 'OTHER') continue;
+    const identity = networkOfCopilot(network), found = lookupAsset(identity.key, value);
+    if (found.kind !== 'FOUND' || registeredStablecoinCurrency(found.identity.chain, found.identity.address, found.identity.decimals) !== written.currency) continue;
+    const name = isNoraBrs(found.identity.chain, found.identity.address) ? NORA_BRS.name : null;
+    if (symbolNamed(plain(g.text), found.identity.symbol) || (name && plain(g.text).toUpperCase().includes(name.toUpperCase()))) continue;
+    const candidates = fiatCandidates(identity.key, written.currency);
+    ask([missing], intelligenceCopy(g.policy.language).fiatAmbiguous(written.written, written.currency, identity.name, candidates), candidates);
   }
 }
 function slippageOf(value: string | null, fallback: string, g: Grounding, notes: string[], maximum?: number, strict = false): string {

@@ -10,7 +10,7 @@
  */
 import { ETHEREUM_BASE_ASSETS, ARBITRUM_BASE_ASSETS, AAVE_V3_LENDING_PROFILES, executionCapabilityRegistry, LENDING_BASE_SEPOLIA, resolveNodeCapability, ROBINHOOD_BASE_ASSETS, BASE_BASE_ASSETS,
   resolveWorkflowCapability, SOLANA_DEVNET_CHAIN, SOLANA_DEVNET_TOKENS, SOLANA_MAINNET_CHAIN, SOLANA_MAINNET_TOKENS, SOLANA_MAINNET_TRANSFER, SOLANA_TRANSFER_PROFILES, UNISWAP_LIQUIDITY_PROFILES,
-  NATIVE_TRANSFER_PROFILES, ORCA_LIQUIDITY_PROFILES, ROBINHOOD_TESTNET_TRANSFER, SOLANA_LENDING_PROFILES, solanaLendingAssetOf,
+  NATIVE_TRANSFER_PROFILES, NORA_BRS_SOURCE, ORCA_LIQUIDITY_PROFILES, ROBINHOOD_TESTNET_TRANSFER, SOLANA_LENDING_PROFILES, solanaLendingAssetOf,
   type CapabilityDimension, type EvidenceMaturity, type ExecutionEnvironment } from '@defi-workflow-engine/action-registry';
 import { createBaseSepoliaReviewContext, createEthereumSepoliaReviewContext } from '@defi-workflow-engine/reference-linter';
 import { ROUTER_PAIRS } from '@defi-workflow-engine/workflow-contracts';
@@ -107,8 +107,11 @@ function assetEntries(): Entry[] {
   for (const [catalog, name] of [[ROBINHOOD_BASE_ASSETS, 'robinhood'], [BASE_BASE_ASSETS, 'base'], [ARBITRUM_BASE_ASSETS, 'arbitrum-one'], [ETHEREUM_BASE_ASSETS, 'ethereum']] as const)
     for (const t of (networkCatalog(catalog.chain) ?? catalog).assets)
       // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: a Batch Payment pays native ETH or a catalog ERC-20, never a Stock Token.
-      for (const action of [...(t.kind === 'NATIVE' ? ['swap', 'bridge', 'transfer'] as const : UNIVERSAL_BRIDGE_TOKENS.includes(t.symbol)
-        ? ['swap', 'add_liquidity', 'bridge', 'transfer'] as const : ['swap', 'add_liquidity', 'transfer'] as const), ...'stock' in t && t.stock ? [] : ['batch_payment'] as const]
+      // BUILD-NORA-001: an issuer-pinned asset (Nora's BRS) is discovered for transfers only: catalog swaps and positions need a Uniswap v3 pool, which
+      // listing does not prove (none exists for BRS on Base or Ethereum today). A swap can still be authored; its quote decides, and fails closed.
+      for (const action of [...(t.kind === 'NATIVE' ? ['swap', 'bridge', 'transfer'] as const : t.source.provider === NORA_BRS_SOURCE.provider ? ['transfer'] as const
+        : UNIVERSAL_BRIDGE_TOKENS.includes(t.symbol) ? ['swap', 'add_liquidity', 'bridge', 'transfer'] as const : ['swap', 'add_liquidity', 'transfer'] as const),
+        ...'stock' in t && t.stock ? [] : ['batch_payment'] as const]
         .filter(action => actionsOn(name).includes(action)))
         out.push({ chain: catalog.chain, symbol: t.symbol, address: t.address, decimals: t.decimals, action,
           source: action === 'bridge' ? `crosschain-universal:${name}` : `${name}-catalog:${action}` });

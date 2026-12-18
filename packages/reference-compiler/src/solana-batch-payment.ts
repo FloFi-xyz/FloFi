@@ -100,7 +100,7 @@ export function solanaBatchPaymentIntent(workflow: SemanticWorkflow, ownerInput:
   const token: SolanaTransferToken | null = fields.asset.kind === 'SPL_TOKEN' ? { mint: fields.asset.mint, decimals: fields.asset.decimals, program: fields.asset.program } : null;
   if (token) {
     try { solanaAddress(token.mint); } catch { return fail('MINT_INVALID'); }
-    // Only the registry's verified assets (USDC, USDT: classic SPL Token) with exactly their decimals and program; Token-2022 is not advertised.
+    // Only the registry's verified assets (USDC, USDT, BRS: classic SPL Token) with exactly their decimals and program; Token-2022 is not advertised.
     const known = solanaBatchPaymentAsset(token.mint);
     if (!known || known.decimals !== token.decimals || known.program !== token.program) fail('ASSET_UNSUPPORTED', { mint: token.mint });
   }

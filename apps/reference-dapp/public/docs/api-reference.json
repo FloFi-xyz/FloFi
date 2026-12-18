@@ -3949,7 +3949,7 @@
                             "amount": {
                               "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
                               "maxLength": 48,
-                              "description": "This recipient's exact amount, as a decimal string, at most 9 decimals for SOL and 6 for USDC or USDT (the same amount for each recipient only when the person asked for equal amounts).",
+                              "description": "This recipient's exact amount, as a decimal string, at most 9 decimals for SOL and 6 for USDC, USDT or BRS (the same amount for each recipient only when the person asked for equal amounts).",
                               "type": "string"
                             }
                           }
@@ -5471,7 +5471,7 @@
                                       "amount": {
                                         "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
                                         "maxLength": 48,
-                                        "description": "This recipient's exact amount, as a decimal string, at most 9 decimals for SOL and 6 for USDC or USDT (the same amount for each recipient only when the person asked for equal amounts).",
+                                        "description": "This recipient's exact amount, as a decimal string, at most 9 decimals for SOL and 6 for USDC, USDT or BRS (the same amount for each recipient only when the person asked for equal amounts).",
                                         "type": "string"
                                       }
                                     }

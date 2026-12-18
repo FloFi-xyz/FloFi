@@ -356,3 +356,24 @@ describe('goal-to-workflow acceptance: one message, a complete reviewable propos
     expect(reply).toMatchObject({ kind: 'CLARIFICATION', text: 'Which network is that token on?' });
   });
 });
+
+describe('BUILD-NORA-001: a written Brazilian real is never turned into BRS by the interpreter', () => {
+  it('asks which BRL stablecoin when the user wrote "R$ 100" and the model answered BRS; the user\'s own choice then authors it', () => {
+    const s = mainnet();
+    const asked = s.say('Convert R$ 100 to USDC on Base', intent.action(act.swap({ network: 'BASE', inputAsset: 'BRS', outputAsset: 'USDC', amount: '100' })))!;
+    expect(asked.kind).toBe('CLARIFICATION');
+    expect(asked.text).toContain('“R$” is a currency (BRL), not a token on Base');
+    expect(asked.options).toEqual(['BRS']);
+    expect(asked.command).toBeUndefined();
+  });
+  it('asks the same way in Portuguese ("reais")', () => {
+    const asked = mainnet().say('troque 100 reais por USDC na base', intent.action(act.swap({ network: 'BASE', inputAsset: 'BRS', outputAsset: 'USDC', amount: '100' }), 'PT'))!;
+    expect(asked.kind).toBe('CLARIFICATION');
+    expect(asked.text).toContain('é uma moeda (BRL)');
+    expect(asked.options).toEqual(['BRS']);
+  });
+  it('authors BRS when the user wrote BRS, even next to a currency', () => {
+    const reply = mainnet().say('swap 100 BRS (about R$ 100) to USDC on Base', intent.action(act.swap({ network: 'BASE', inputAsset: 'BRS', outputAsset: 'USDC', amount: '100' })))!;
+    expect(reply).toMatchObject({ kind: 'PROPOSAL', sentence: 'swap 100 BRS to USDC on Base slippage 100 bps' });
+  });
+});

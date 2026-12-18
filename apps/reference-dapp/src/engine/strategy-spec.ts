@@ -238,7 +238,7 @@ export const SOLANA_BATCH_PAYMENT_ASSET_IDS = ['SOL', 'USDC', 'USDT', 'BRS'] as 
 const SolanaBatchPaymentLine = Type.Object({
   recipient: SolanaAddress('Recipient Solana wallet address (base58), exactly as the person gave it: letter case matters, never change, shorten or lower-case it. ' +
     'Never invent, guess or substitute one; each recipient at most once. Never the paying wallet itself, a program, a sysvar or a token mint.'),
-  amount: Decimal('This recipient\'s exact amount, as a decimal string, at most 9 decimals for SOL and 6 for USDC or USDT (the same amount for each recipient only when the person asked for equal amounts).'),
+  amount: Decimal('This recipient\'s exact amount, as a decimal string, at most 9 decimals for SOL and 6 for USDC, USDT or BRS (the same amount for each recipient only when the person asked for equal amounts).'),
 }, strict);
 const SolanaBatchPayment = Type.Object({
   version: Type.Optional(Version), action: Type.Literal('batch_payment'),

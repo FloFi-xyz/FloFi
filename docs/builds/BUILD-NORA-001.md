@@ -42,6 +42,11 @@ for unlisted mints; SOL, USDC and USDT keep their earlier slot read. Every execu
 - Copilot capability text (shared by Web Chat, MCP planning and Telegram): Solana transfer assets are generated from the registry, and one
   BRS line states its denomination, identities, "never 1 BRS = 1 USD", and which swap routes FloFi can execute.
 - MCP/Developer schema text and the Solana batch asset enum (`docs/developer/openapi.json` regenerated).
+- The deterministic Solana chat grammars (swap, send, pay list) accept BRS, so Web Chat, Telegram and the Copilot sentences reach it.
+- Capability discovery (MCP `get_supported_assets`, Copilot) lists BRS on Base and Ethereum for transfer and batch payment only, never for
+  swap or liquidity: listing does not prove a Uniswap v3 pool. Copilot swap examples leave BRS out there.
+- A written Brazilian real ("R$ 100", "100 reais", "BRL") is never turned into a BRS amount by the interpreter: when the proposal names BRS
+  and the user did not write BRS or its name, FloFi asks which BRL stablecoin is meant (EN and PT).
 
 ## Capability matrix
 
@@ -51,7 +56,7 @@ for unlisted mints; SOL, USDC and USDT keep their earlier slot read. Every execu
 | Portfolio discovery | Implemented (needs BRS in Jupiter's verified list, which it is today) | Implemented (pinned) | Implemented (pinned) |
 | USD valuation | Only from CoinGecko on-chain price for the exact mint; otherwise "unavailable" | Same, exact contract | Same, exact contract |
 | Research / compare / pools | Existing address-keyed CoinGecko tools | Same | Same; GeckoTerminal lists no pools |
-| Swap | Implemented via Jupiter; a real route must be quoted at Simulate | Authorable; **no executable route today** | Authorable; **no executable route today** |
+| Swap | Implemented via Jupiter; a real route must be quoted at Simulate | Authorable, not advertised; **no executable route today** | Authorable, not advertised; **no executable route today** |
 | Transfer | Implemented (SPL `TransferChecked`, batch payment) | Implemented (catalog ERC-20 transfer) | Implemented (catalog ERC-20 transfer) |
 | Lending, liquidity | Not offered | Not offered | Not offered |
 | Bridging | Not advertised (see below) | Not advertised | Not advertised |
