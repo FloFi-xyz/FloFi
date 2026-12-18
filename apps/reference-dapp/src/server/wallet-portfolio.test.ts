@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it, vi } from 'vitest';
-import { AAVE_V3_MARKETS, UNISWAP_V3_BASE, toChecksumAddress, type AssetCatalog, type CanonicalAsset } from '@defi-workflow-engine/action-registry';
+import { AAVE_V3_MARKETS, BASE_BASE_ASSETS, NORA_BRS, UNISWAP_V3_BASE, toChecksumAddress, type AssetCatalog, type CanonicalAsset } from '@defi-workflow-engine/action-registry';
 import { base58Decode, base58Encode, type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
 import type { PriceFeedAsset, PriceSource } from '../automations/price-source.ts';
 import { clockAccount, interestBearing, metadataPointer, scaledUiAmount, token2022Mint } from '../test-utils/token-2022-fixtures.ts';
@@ -415,6 +415,27 @@ describe('wallet portfolio: Solana reads the owner and its token accounts', () =
     expect(portfolio.accounts.map(a => a.ecosystem)).toEqual(['evm', 'solana']);
     expect(portfolio.holdings.map(h => [h.network, h.symbol, h.provenance, h.valueUsd])).toEqual([['Base', 'ETH', 'PUBLIC_MAINNET', '3000.00'], ['Solana', 'SOL', 'MOCKED', '0.00']]);
     expect(portfolio.mocked).toBe(true);
+  });
+});
+
+describe('BUILD-NORA-001 wallet portfolio: BRS (a BRL stablecoin) is discovered, never valued at a nominal peg', () => {
+  const BRS_EVM = NORA_BRS.evm['eip155:8453']!, BRS_MINT = NORA_BRS.solana.mint;
+  it('reads BRS from the pinned Base catalog and leaves it unpriced by the USD feeds (no 1 BRS = 1 USD, no BRL peg)', async () => {
+    const feed = prices({ ETH: '3000', USDC: '1.0000', USDT: '1.0000' });
+    const portfolio = await readWalletPortfolio({ evm: OWNER, solana: null }, {}, seams({ modes: { base: 'live' }, catalogs: { base: BASE_BASE_ASSETS },
+      chains: { base: base({ [BRS_EVM]: 250_000_000n }) }, prices: feed }));
+    expect(portfolio.holdings.map(h => [h.symbol, h.address, h.decimals, h.units, h.price, h.valueUsd])).toEqual([['BRS', BRS_EVM, 6, '250000000', null, null]]);
+    expect(portfolio).toMatchObject({ pricedTotalUsd: null, unpricedCount: 1 });
+    // No USD stablecoin feed stands in for BRS.
+    expect(feed.observed.filter(asset => asset === 'USDC' || asset === 'USDT')).toEqual([]);
+  });
+  it('shows a Solana BRS balance from the verified catalog, at 6 decimals, unpriced by the deployment feeds', async () => {
+    const catalog: SolanaAssetCatalog = { ...solanaCatalog(), assets: [...solanaCatalog().assets, { symbol: 'BRS', name: 'Nora BRS', mint: BRS_MINT, decimals: 6, native: false, logoUrl: null }] };
+    const rpc = solanaRpc({ lamports: 0, classic: [rpcAccount(TOKEN_PROGRAM, tokenAccount(BRS_MINT, SOL_OWNER, 50_000_000n))] });
+    const portfolio = await readWalletPortfolio({ evm: null, solana: SOL_OWNER }, {}, seams({ modes: { solana: 'live' }, solana: rpc, solanaCatalog: catalog,
+      prices: prices({ SOL: '150', USDC: '1.0000', USDT: '1.0000' }, 'chainlink') }));
+    expect(portfolio.holdings.map(h => [h.symbol, h.address, h.decimals, h.units, h.valueUsd])).toEqual([['BRS', BRS_MINT, 6, '50000000', null]]);
+    expect(portfolio).toMatchObject({ unlisted: 0, pricedTotalUsd: null, unpricedCount: 1 });
   });
 });
 

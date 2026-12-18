@@ -53,7 +53,7 @@ const assetReference = '([^\\x00-\\x1f\\x7f]{1,160}?)';
  * `I` and `l`) so a mistyped address is refused by the authoring as an invalid Solana recipient instead of falling to another grammar; `0` stays out,
  * so a 0x address never matches.
  */
-const SOLANA_PAY_CLAUSE = String.raw`([0-9]+(?:\.[0-9]+)?)\s+(SOL|USDC|USDT)\s+(?:to|para)\s+([1-9A-Za-z]{32,44})`;
+const SOLANA_PAY_CLAUSE = String.raw`([0-9]+(?:\.[0-9]+)?)\s+(SOL|USDC|USDT|BRS)\s+(?:to|para)\s+([1-9A-Za-z]{32,44})`;
 const SOLANA_PAY_LIST = new RegExp(String.raw`^(?:batch\s+)?(?:pay|send|transfer|pague|pagar|envie|enviar|transfira|transferir)\s+(${SOLANA_PAY_CLAUSE}(?:\s*(?:,\s*(?:and\s+|e\s+)?|\s+and\s+|\s+e\s+)${SOLANA_PAY_CLAUSE})+)(?:\s+(?:on|na|em)\s+Solana)?\s*[.!]?$`, 'i');
 /** Where a request continues with another step ("…, then bridge", "… and then …", "… e depois …"). */
 const SEQUENCED = /[,;]|\b(?:and|then|after|afterwards|next|e|depois|ent[aã]o)\b/i;
@@ -272,7 +272,7 @@ export function parseLocalCommand(text: string, workflow: Workflow, context: Rev
     createAuthoredTransfer('node-preview', fields);
     return { type: 'ADD_RH_TRANSFER', input: fields, source: 'CHAT', baseRevision: workflow.revision };
   }
-  // KAN-20: a Solana pay list: 2..8 "<amount> SOL|USDC|USDT to <base58>" clauses, one asset, optional " on Solana" (mainnet only; base58 recipients name
+  // KAN-20: a Solana pay list: 2..8 "<amount> SOL|USDC|USDT|BRS to <base58>" clauses, one asset, optional " on Solana" (mainnet only; base58 recipients name
   // Solana, as the single Solana send already infers). Recipients exactly as typed (validated case-sensitively by the authoring), never lower-cased.
   // The `i` flag covers the verbs, prepositions and symbols; the captured address is the original text. No decimal comma here (it would be ambiguous
   // with the list separator: such a request reaches the Copilot, which asks). "on Solana Devnet" does not match and stays the closed refusal below.
@@ -319,7 +319,7 @@ export function parseLocalCommand(text: string, workflow: Workflow, context: Rev
       // KAN-20: on Solana every recipient is one base58 wallet key, exactly as written ("my wallet", a name or a 0x address is never resolved).
       if (payNetwork.name === BATCH_PAYMENT_SOLANA_NETWORK) {
         if (lines.some(line => !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(line![2]!.trim()))) throw new Error('BATCH_PAYMENT_SOLANA_RECIPIENT_INVALID');
-        // Only SOL, USDC and USDT of the verified registry (never a mint, a Token-2022 or another token): a closed refusal, never an interpretation.
+        // Only SOL, USDC, USDT and BRS of the verified registry (never a mint, a Token-2022 or another token): a closed refusal, never an interpretation.
         if (lines.some(line => !SOLANA_BATCH_PAYMENT_ASSETS.includes(line![1]!.trim().toUpperCase()))) throw new Error('BATCH_PAYMENT_ASSET_UNSUPPORTED');
       }
       // A recipient that names no full address at all. One that holds an address with more words ("0x… on Base") is not this grammar: it is read as

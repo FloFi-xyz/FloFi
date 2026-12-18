@@ -1366,6 +1366,14 @@
       "path": "packages/action-registry/test/base-network.test.ts",
       "stage": "unit"
     },
+    "action-registry.nora-brs": {
+      "path": "packages/action-registry/test/nora-brs.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.nora-brs": {
+      "path": "apps/reference-dapp/src/domain/nora-brs.test.ts",
+      "stage": "unit"
+    },
     "reference-compiler.aave-reserves": {
       "path": "packages/reference-compiler/test/aave-reserves.test.ts",
       "stage": "unit"
@@ -4105,6 +4113,7 @@
         "packages/action-registry/src/base-token-list.ts",
         "packages/action-registry/src/ethereum-chain.ts",
         "packages/action-registry/src/ethereum-token-list.ts",
+        "packages/action-registry/src/nora-brs.ts",
         "packages/action-registry/src/robinhood-chain.ts",
         "packages/action-registry/src/robinhood-stock-tokens.ts",
         "packages/action-registry/src/solana-devnet.ts",
@@ -4118,7 +4127,9 @@
         "action-registry.execution-capabilities",
         "app.server.provider-boundary",
         "app.server.router-providers",
-        "action-registry.base-network"
+        "action-registry.base-network",
+        "action-registry.nora-brs",
+        "app.domain.nora-brs"
       ],
       "gaps": [
         "Catalog/discovery and offline provider responses do not certify provider uptime or real execution."

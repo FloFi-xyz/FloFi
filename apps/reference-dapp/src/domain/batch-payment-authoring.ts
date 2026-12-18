@@ -10,7 +10,7 @@
  * address, a duplicate recipient and an amount that is zero or above the profile's per-transfer maximum.
  *
  * BUILD-FLOFI-ADMIN-ANALYTICS-AND-SOLANA-BATCH-001 (WS02, KAN-20): the same card, chat, MCP and channels author a Solana mainnet-beta Batch Payment
- * (SOL, USDC or USDT of the verified Solana transfer registry, by symbol only) as a dispatched branch: every EVM function keeps its exact behavior and
+ * (SOL, USDC, USDT or BRS of the verified Solana transfer registry, by symbol only) as a dispatched branch: every EVM function keeps its exact behavior and
  * refusal order. Solana recipients are base58 Ed25519 wallet keys kept exactly as written (never trimmed inside, never lower-cased: two spellings that
  * differ in letter case are two different keys), never a program, sysvar or the asset's mint, and the batch executes as ONE owner-signed transaction.
  */
@@ -39,11 +39,11 @@ export const BATCH_PAYMENT_EVM_NETWORKS: readonly EvmTransferNetwork[] = Object.
 export const BATCH_PAYMENT_NETWORKS: readonly BatchPaymentNetwork[] = Object.freeze([...BATCH_PAYMENT_EVM_NETWORKS, BATCH_PAYMENT_SOLANA_NETWORK]);
 export type BatchPaymentLineInput = { readonly recipient: string; readonly amount: string };
 /**
- * `asset`: 'ETH' or a symbol / whole name of the network's validated catalog (EVM), or SOL, USDC or USDT (Solana); amounts are decimal strings in that
+ * `asset`: 'ETH' or a symbol / whole name of the network's validated catalog (EVM), or SOL, USDC, USDT or BRS (Solana); amounts are decimal strings in that
  * asset.
  */
 export type BatchPaymentInput = { readonly network: BatchPaymentNetwork; readonly asset: string; readonly payments: readonly BatchPaymentLineInput[] };
-/** The assets a Solana Batch Payment pays: exactly the verified mainnet transfer registry, by symbol (SOL, USDC, USDT). */
+/** The assets a Solana Batch Payment pays: exactly the verified mainnet transfer registry, by symbol (SOL, USDC, USDT, BRS). */
 export const SOLANA_BATCH_PAYMENT_ASSETS: readonly string[] = Object.freeze(SOLANA_MAINNET_TRANSFER.assets.map(a => a.symbol));
 /** A registry asset by its symbol only (never a mint, never a Token-2022 or Devnet token); null for anything else. */
 const solanaBatchAsset = (asset: unknown): SolanaTransferAsset | null => typeof asset === 'string'
@@ -196,7 +196,7 @@ export function batchPaymentLegs(input: BatchPaymentInput): readonly RobinhoodTr
  * (presentation shortcuts only: whatever is chosen is still resolved and validated by `createAuthoredBatchPayment`).
  */
 export function batchPaymentAssetOptions(network: BatchPaymentNetwork): readonly string[] {
-  // KAN-20: Solana pays exactly the verified registry assets (SOL, USDC, USDT), never a catalog or a typed mint.
+  // KAN-20: Solana pays exactly the verified registry assets (SOL, USDC, USDT, BRS), never a catalog or a typed mint.
   if (network === BATCH_PAYMENT_SOLANA_NETWORK) return SOLANA_BATCH_PAYMENT_ASSETS;
   const profile = TRANSFER_NETWORKS[network];
   if (!profile || !(BATCH_PAYMENT_EVM_NETWORKS as readonly string[]).includes(network)) return [];

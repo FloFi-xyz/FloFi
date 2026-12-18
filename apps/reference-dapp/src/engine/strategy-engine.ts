@@ -257,13 +257,14 @@ export function normalizeStrategy(spec: StrategySpec): { readonly strategy: Stra
         }
         if (spec.network !== 'solana') return symbol(spec.network, written);
         // CG-007: an exact SPL mint with its decimals (`mint@decimals`, the `strategyAsset` FloFi's market tools return) is never matched by symbol: SOL,
-        // USDC and USDT at their own mint and decimals read as themselves (one meaning, one hash); any other is kept exactly as written, and Simulate
+        // USDC, USDT and (BUILD-NORA-001) BRS at their own mint and decimals read as themselves (one meaning, one hash); any other is kept exactly as written, and Simulate
         // verifies the mint, its token program and its decimals on chain (CG-005).
         if (isSolanaTokenReference(written)) {
           const [mint, decimals] = written.split('@') as [string, string];
           return Object.values(SOLANA_MAINNET_TOKENS).find(token => token.mint === mint && token.decimals === Number(decimals))?.symbol ?? written;
         }
-        const upper = written.toUpperCase(); return upper === 'SOLANA' ? 'SOL' : ['SOL', 'USDC', 'USDT'].includes(upper) ? upper : symbol(spec.network, written); };
+        // BUILD-NORA-001: every listed Solana mainnet token (SOL, USDC, USDT, BRS) reads as its registry symbol.
+        const upper = written.toUpperCase(); return upper === 'SOLANA' ? 'SOL' : Object.values(SOLANA_MAINNET_TOKENS).some(token => token.symbol === upper) ? upper : symbol(spec.network, written); };
       return { notes, strategy: { version: 1, action: 'swap', network: spec.network, inputAsset: canonical(spec.inputAsset), outputAsset: canonical(spec.outputAsset), amount: spec.amount, slippageBps: slippage! } };
     }
     // BUILD AAVE-V3-EXPANSION-001: a lending asset is canonical as its Aave market's reserve label (exact identity, independent of whether the

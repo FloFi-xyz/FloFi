@@ -293,9 +293,9 @@ const FAMILIES: readonly (readonly [RegExp, Plain])[] = [
     PT: 'A etapa anterior entregou menos do que o valor fixo que a próxima etapa gasta, então essa etapa parou antes de qualquer assinatura: o FloFi nunca reduz um valor ' +
       'fixo nem o completa com o saldo da sua carteira. Revise o fluxo de novo com um valor que caiba.' }],
   [/^BATCH_PAYMENT_(?:NETWORK|ASSET|TOKEN|RECIPIENT)_UNSUPPORTED$/, { EN: 'Batch Payments are available for native ETH and catalog tokens on Base, Arbitrum One, ' +
-      'Ethereum and Robinhood Chain (never Stock Tokens), and for SOL, USDC and USDT on Solana.',
+      'Ethereum and Robinhood Chain (never Stock Tokens), and for SOL, USDC, USDT and BRS on Solana.',
     PT: 'Pagamentos em lote estão disponíveis para ETH nativo e tokens do catálogo na Base, Arbitrum One, Ethereum e Robinhood Chain (nunca Stock Tokens), e para SOL, ' +
-      'USDC e USDT na Solana.' }],
+      'USDC, USDT e BRS na Solana.' }],
   [/^BATCH_PAYMENT_AMOUNT_ABOVE_MAXIMUM$/, { EN: 'An ETH amount in this Batch Payment is above the per-payment maximum FloFi sends on this network. Nothing was signed or sent. '
       + 'Lower the amount or split the payment.',
     PT: 'Um valor em ETH neste Pagamento em lote está acima do máximo por pagamento que o FloFi envia nesta rede. Nada foi assinado nem enviado. Diminua o valor ou '

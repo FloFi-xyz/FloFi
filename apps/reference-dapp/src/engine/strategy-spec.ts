@@ -200,7 +200,7 @@ const Transfer = Type.Object({
     'robinhood, base, arbitrum-one, ethereum, solana and bitcoin move real funds; solana-devnet moves valueless test tokens. ethereum-sepolia and robinhood-testnet support native test-ETH self-transfers only. ' +
     'bitcoin: native BTC on Bitcoin Mainnet only (never WBTC or another token), to an explicit Bitcoin address, signed in the owner\'s own Bitcoin wallet. Converting BTC to an asset of another network is a bridge with sourceNetwork bitcoin, never a transfer.'),
   asset: Type.Union([Type.Literal('ETH'), Type.Literal('SOL'), Type.Literal('BTC'), CatalogSymbol], { description: 'EVM: native ETH, or a symbol or whole name of the selected network\'s ' +
-    'validated official catalog. Solana: SOL, USDC or USDT (solana-devnet: SOL or devUSDC), or an SPL token mint address together with decimals and tokenProgram. Bitcoin: BTC only.' }),
+    'validated official catalog. Solana: SOL, USDC, USDT or BRS (solana-devnet: SOL or devUSDC), or an SPL token mint address together with decimals and tokenProgram. Bitcoin: BTC only.' }),
   amount: Decimal('Amount as a decimal string.'),
   recipient: Type.Optional(Type.Union([EvmAddress('EVM recipient.'), SolanaAddress('Solana recipient wallet address.'), BitcoinAddress], { description: 'Recipient. EVM: omit to transfer ' +
     'to the wallet that signs in the FloFi app (bound at Review). Solana and Bitcoin: required — the destination address; FloFi never substitutes the signing wallet.' })),
@@ -208,7 +208,7 @@ const Transfer = Type.Object({
   tokenProgram: Type.Optional(enumOf(['spl-token', 'token-2022'] as const, 'Solana SPL mint transfers only: the token program (verified on chain).')),
 }, strict);
 /**
- * BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (WS02): one Batch Payment: one source wallet, one mainnet (EVM, or Solana for SOL, USDC and USDT; KAN-20), one asset, 2..8 recipients each with its
+ * BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (WS02): one Batch Payment: one source wallet, one mainnet (EVM, or Solana for SOL, USDC, USDT and BRS; KAN-20), one asset, 2..8 recipients each with its
  * own exact amount. It is ONE operation (one step of a workflow) whose ordered manifest the workflow hash binds; FloFi executes it only as one atomic
  * authorization of the owner's own wallet (every payment settles, or none does), and refuses it where that is not available. Each recipient counts
  * as one step of the workflow's 8-step budget.
@@ -231,19 +231,19 @@ const BatchPayment = Type.Object({
   recipients: Type.Array(BatchPaymentLine, { minItems: 2, maxItems: 8, description: BATCH_PAYMENT_RECIPIENTS_DESCRIPTION }),
 }, strict);
 /**
- * KAN-20: a Solana mainnet-beta Batch Payment of SOL, USDC or USDT (the verified Solana transfer registry): ONE atomic transaction the owner's own
+ * KAN-20: a Solana mainnet-beta Batch Payment of SOL, USDC, USDT or BRS (the verified Solana transfer registry): ONE atomic transaction the owner's own
  * wallet signs. Recipients are base58 wallet keys kept exactly as given (letter case is part of the key).
  */
-export const SOLANA_BATCH_PAYMENT_ASSET_IDS = ['SOL', 'USDC', 'USDT'] as const;
+export const SOLANA_BATCH_PAYMENT_ASSET_IDS = ['SOL', 'USDC', 'USDT', 'BRS'] as const;
 const SolanaBatchPaymentLine = Type.Object({
   recipient: SolanaAddress('Recipient Solana wallet address (base58), exactly as the person gave it: letter case matters, never change, shorten or lower-case it. ' +
     'Never invent, guess or substitute one; each recipient at most once. Never the paying wallet itself, a program, a sysvar or a token mint.'),
-  amount: Decimal('This recipient\'s exact amount, as a decimal string, at most 9 decimals for SOL and 6 for USDC or USDT (the same amount for each recipient only when the person asked for equal amounts).'),
+  amount: Decimal('This recipient\'s exact amount, as a decimal string, at most 9 decimals for SOL and 6 for USDC, USDT or BRS (the same amount for each recipient only when the person asked for equal amounts).'),
 }, strict);
 const SolanaBatchPayment = Type.Object({
   version: Type.Optional(Version), action: Type.Literal('batch_payment'),
   network: Type.Literal('solana', { description: 'Solana mainnet-beta (real funds).' }),
-  asset: enumOf(SOLANA_BATCH_PAYMENT_ASSET_IDS, 'SOL, or USDC or USDT (SPL Token). Every recipient receives this one asset; no other Solana token is paid in a batch.'),
+  asset: enumOf(SOLANA_BATCH_PAYMENT_ASSET_IDS, 'SOL, or USDC, USDT or BRS (SPL Token; BRS is Nora\'s Brazilian real stablecoin). Every recipient receives this one asset; no other Solana token is paid in a batch.'),
   recipients: Type.Array(SolanaBatchPaymentLine, { minItems: 2, maxItems: 8, description: BATCH_PAYMENT_RECIPIENTS_DESCRIPTION }),
 }, strict);
 const BatchPayments = Type.Union([BatchPayment, SolanaBatchPayment], { description: 'One Batch Payment: one source wallet, one network, one asset, 2 to 8 recipients, ' +
@@ -351,7 +351,7 @@ const PublicTransfer = Type.Object({
   network: enumOf(['robinhood', 'base', 'arbitrum-one', 'ethereum', 'solana', 'bitcoin'] as const, 'The network of this same-chain transfer (real funds). bitcoin: native BTC on ' +
     'Bitcoin Mainnet only (never WBTC or another token), to an explicit Bitcoin address, signed in the owner\'s own Bitcoin wallet. Converting BTC to an asset of another network is a bridge with sourceNetwork bitcoin, never a transfer.'),
   asset: Type.Union([Type.Literal('ETH'), Type.Literal('SOL'), Type.Literal('BTC'), CatalogSymbol], { description: 'EVM: native ETH, or a symbol or whole name of the selected network\'s ' +
-    'validated official catalog. Solana: SOL, USDC or USDT, or an SPL token mint address together with decimals and tokenProgram. Bitcoin: BTC only.' }),
+    'validated official catalog. Solana: SOL, USDC, USDT or BRS, or an SPL token mint address together with decimals and tokenProgram. Bitcoin: BTC only.' }),
   amount: Decimal('Amount as a decimal string.'),
   recipient: Type.Optional(Type.Union([EvmAddress('EVM recipient.'), SolanaAddress('Solana recipient wallet address.'), BitcoinAddress], { description: 'Recipient. EVM: omit to transfer ' +
     'to the wallet that signs in the FloFi app (bound at Review). Solana and Bitcoin: required — the destination address; FloFi never substitutes the signing wallet.' })),
