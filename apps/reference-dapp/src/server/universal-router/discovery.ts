@@ -20,6 +20,7 @@ import { createLogger } from '@defi-workflow-engine/cloud-runtime';
 import { providerHttpError, providerRefusalCode, type UniversalHttp, type UniversalHttpOptions } from './http.ts';
 import { isMayanDirectQuote, isMayanSwiftQuote, mayanDirectTerms, mayanEvmTerms, mayanSlippageBound, mayanSwiftTerms } from './mayan-provider.ts';
 import { normalizeRelayQuote, relayCurrency, relayQuoteBody, relayQuoteRefusal, RELAY_API, type UniversalQuoteRequest } from './relay-provider.ts';
+import { LAYERZERO_PROTOCOL, layerZeroRequestRefusal, type LayerZeroOftAdapter } from './layerzero-oft.ts';
 
 export type DiscoveryStatus = 'EXECUTABLE' | 'LIVE_QUOTE' | 'SUPPORTED_BY_PROVIDER' | 'TEMPORARILY_UNAVAILABLE' | 'NO_ROUTE' | 'BELOW_MINIMUM' | 'ABOVE_MAXIMUM' | 'INSUFFICIENT_LIQUIDITY' | 'INTERNAL_ERROR';
 export type DiscoveryFee = { readonly label: string; readonly amount: string; readonly symbol: string; readonly decimals: number; readonly included: boolean; readonly chainId: string };
@@ -219,6 +220,29 @@ async function discoverAcross(http: UniversalHttp, api: string, r: DiscoveryRequ
     reason: 'ACROSS_REQUIRES_CERTIFIED_ROUTER_VALIDATION', quoteId: typeof raw.id === 'string' ? raw.id.slice(0, 80) : null });
 }
 
+// --- LayerZero OFT (BUILD-NORA-002) --------------------------------------------------------------------------------------
+/**
+ * A pair LayerZero does not cover (anything but canonical BRS on a registered route) yields no candidate at all: LayerZero is never listed as a
+ * route for an asset it cannot carry. A registered pair FloFi cannot execute (Solana as the source) is stated with its reason. An executable pair is
+ * quoted on chain by the same adapter the Review uses (no provider API).
+ */
+async function discoverLayerZero(adapter: LayerZeroOftAdapter | undefined, r: UniversalQuoteRequest): Promise<DiscoveryCandidate[]> {
+  const refusal = layerZeroRequestRefusal(r);
+  if (refusal === 'LAYERZERO_ROUTE_NOT_REGISTERED' || refusal === 'LAYERZERO_ASSET_NOT_REGISTERED') return [];
+  if (refusal) return [candidate('layerzero', LAYERZERO_PROTOCOL, 'NO_ROUTE', { reason: refusal })];
+  if (!adapter) return [candidate('layerzero', LAYERZERO_PROTOCOL, 'TEMPORARILY_UNAVAILABLE', { reason: 'LAYERZERO_NOT_CONFIGURED' })];
+  try {
+    const route = await adapter.quote(r);
+    return [candidate('layerzero', LAYERZERO_PROTOCOL, 'EXECUTABLE', { executableBy: 'UNIVERSAL_ROUTER', expectedOutput: route.expectedOutput, minimumOutput: route.minimumOutput,
+      expiresAt: route.quote.expiresAt, estimatedDurationSeconds: route.quote.estimatedDurationSeconds, quoteId: route.quote.id,
+      fees: route.fees.map(f => ({ label: f.label, amount: f.amount, symbol: f.symbol, decimals: f.decimals, included: f.included, chainId: f.chainId })) })];
+  } catch (cause) {
+    const code = codeOf(cause);
+    // A contract that no longer matches its verified pins is not a route (never "temporarily" one).
+    return [candidate('layerzero', LAYERZERO_PROTOCOL, /^(PUBLIC_RPC_|UNIVERSAL_RPC_)/.test(code) || AVAILABILITY.test(code) ? 'TEMPORARILY_UNAVAILABLE' : 'NO_ROUTE', { reason: code })];
+  }
+}
+
 const RANK: Readonly<Record<DiscoveryStatus, number>> = { EXECUTABLE: 0, LIVE_QUOTE: 1, SUPPORTED_BY_PROVIDER: 2, BELOW_MINIMUM: 3, ABOVE_MAXIMUM: 4, INSUFFICIENT_LIQUIDITY: 5, TEMPORARILY_UNAVAILABLE: 6, NO_ROUTE: 7, INTERNAL_ERROR: 8 };
 const rank = (candidates: readonly DiscoveryCandidate[]) => [...candidates].sort((a, b) => RANK[a.status] - RANK[b.status] ||
   (BigInt(b.minimumOutput ?? '0') > BigInt(a.minimumOutput ?? '0') ? 1 : BigInt(b.minimumOutput ?? '0') < BigInt(a.minimumOutput ?? '0') ? -1 : 0));
@@ -240,20 +264,22 @@ export type DiscoveryWindow = { readonly deadlineMs: number; readonly compareMs:
 export const DISCOVERY_WINDOW: DiscoveryWindow = Object.freeze({ deadlineMs: 12_000, compareMs: 1_500 });
 /** Conversational tools (web chat, channels): under the tool's 8 s limit, so a partial answer arrives instead of a timeout. */
 export const CONVERSATIONAL_DISCOVERY_WINDOW: DiscoveryWindow = Object.freeze({ deadlineMs: 5_500, compareMs: 1_000 });
-const PROVIDER_CODE: Readonly<Record<UniversalRoutingProvider, string>> = { relay: 'RELAY', lifi: 'LIFI', mayan: 'MAYAN', across: 'ACROSS' };
+const PROVIDER_CODE: Readonly<Record<UniversalRoutingProvider, string>> = { relay: 'RELAY', lifi: 'LIFI', mayan: 'MAYAN', across: 'ACROSS', layerzero: 'LAYERZERO' };
 export type DiscoveryTiming = { readonly provider: UniversalRoutingProvider; readonly durationMs: number | null; readonly settled: boolean };
 
 export function createUniversalDiscovery(config: { readonly http: UniversalHttp; readonly now?: () => Date; readonly reviewTtlSeconds?: number;
   readonly correlationId?: string;
   readonly apis?: { readonly relay?: string; readonly lifi?: string; readonly mayan?: string; readonly across?: string };
   readonly keys?: { readonly relay?: string; readonly lifi?: string };
+  /** BUILD-NORA-002: LayerZero OFT quotes (on chain, public mainnet only); absent: a registered BRS pair is stated as temporarily unavailable. */
+  readonly layerzero?: LayerZeroOftAdapter;
   readonly window?: DiscoveryWindow; readonly clock?: () => number }) {
   const now = config.now ?? (() => new Date()), P = UNIVERSAL_ROUTER_DEPLOYMENT.providers, clock = config.clock ?? (() => performance.now());
   const apis = { relay: config.apis?.relay ?? RELAY_API, lifi: config.apis?.lifi ?? P.lifi.api, mayan: config.apis?.mayan ?? P.mayan.api, across: config.apis?.across ?? P.across.api };
   const window = config.window ?? DISCOVERY_WINDOW;
   if (!(window.deadlineMs > 0 && window.compareMs >= 0 && window.compareMs <= window.deadlineMs)) throw new Error('UNIVERSAL_DISCOVERY_WINDOW_INVALID');
   return {
-    async discover(r: DiscoveryRequest, providers: readonly UniversalRoutingProvider[] = ['relay', 'lifi', 'mayan', 'across'], options: { readonly signal?: AbortSignal } = {}): Promise<DiscoveryResult> {
+    async discover(r: DiscoveryRequest, providers: readonly UniversalRoutingProvider[] = ['relay', 'lifi', 'mayan', 'across', 'layerzero'], options: { readonly signal?: AbortSignal } = {}): Promise<DiscoveryResult> {
       const subject = (n: UniversalNetwork) => n.ecosystem === 'EVM' ? QUOTE_SUBJECTS.EVM : n.ecosystem === 'BITCOIN' ? QUOTE_SUBJECTS.BITCOIN : QUOTE_SUBJECTS.SOLANA;
       const owner = r.owner ?? subject(r.source), recipient = r.recipient ?? subject(r.destination);
       const relayRequest: UniversalQuoteRequest = { source: r.source, destination: r.destination, inputToken: r.inputToken, outputToken: r.outputToken, amount: r.amount, owner,
@@ -272,6 +298,7 @@ export function createUniversalDiscovery(config: { readonly http: UniversalHttp;
       settleOnAbort = () => settle();
       const deadline = setTimeout(() => settle(), window.deadlineMs);
       const ask = (p: UniversalRoutingProvider): Promise<DiscoveryCandidate[]> => p === 'relay' ? discoverRelay(config.http, apis.relay, relayRequest, relayHeaders, o, r.recommendSlippage === true).then(c => [c])
+        : p === 'layerzero' ? discoverLayerZero(config.layerzero, relayRequest)
         : p === 'lifi' ? discoverLifi(config.http, apis.lifi, r, owner, recipient, lifiHeaders, o) : p === 'mayan' ? discoverMayan(config.http, apis.mayan, relayRequest, P.mayan.sdkVersion, o)
           : discoverAcross(config.http, apis.across, r, owner, recipient, o).then(c => [c]);
       let open = true;

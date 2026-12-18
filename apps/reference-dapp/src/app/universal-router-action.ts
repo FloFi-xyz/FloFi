@@ -19,6 +19,7 @@ import { prepareStandaloneBridge, type StandaloneCandidate, createUniversalRoute
 import { readKoraGasConfig } from '../gas-abstraction/config';
 import { createRelayProvider } from '../server/universal-router/relay-provider';
 import { createMayanProvider } from '../server/universal-router/mayan-provider';
+import { createLayerZeroOftAdapter } from '../server/universal-router/layerzero-oft';
 import type { DiscoveryResult } from '../server/universal-router/discovery';
 import { readBridgeDiscovery } from '../server/bridge-discovery';
 import { universalRouterMode, universalRouterRuntime, type UniversalRouterMode } from '../server/universal-router/runtime';
@@ -53,7 +54,9 @@ function current(preview = false): UniversalRouterService {
     const instance = createUniversalRouterService({ storage: preview ? previewStorage() : createFileExecutionStorage(journalDir(), 'UNIVERSAL_BUSY'), evmRpcs: runtime.evmRpcs, solanaRpc: runtime.solanaRpc, ...runtime.bitcoin ? { bitcoin: runtime.bitcoin } : {},
       providers: { relay: createRelayProvider({ http: runtime.http, ...runtime.apis.relay ? { api: runtime.apis.relay } : {}, ...runtime.keys.relay ? { apiKey: runtime.keys.relay } : {} }),
         // BUILD-FLOFI-MAYAN-INTEGRATION-001: Mayan's direct FAST_MCTP executes against its official mainnet deployments only (never the loopback harness).
-        ...runtime.provenance === 'PUBLIC_MAINNET' ? { mayan: createMayanProvider({ http: runtime.http }) } : {} },
+        ...runtime.provenance === 'PUBLIC_MAINNET' ? { mayan: createMayanProvider({ http: runtime.http }),
+          // BUILD-NORA-002: LayerZero OFT reads and quotes the verified BRS deployments on chain (mainnet pins only; never the loopback harness).
+          layerzero: createLayerZeroOftAdapter({ evmRpcs: runtime.evmRpcs, solanaRpc: runtime.solanaRpc }) } : {} },
       provenance: runtime.provenance, executionEnabled: runtime.executionEnabled, ...runtime.mockedDeployment ? { mockedDeployment: runtime.mockedDeployment } : {},
       // ADR-0010 §4: a Relay Solana deposit is refused explicitly (KORA_OPERATION_UNSUPPORTED) when Kora is offered and the owner's SOL cannot pay.
       koraEnabled: readKoraGasConfig(process.env).enabled });

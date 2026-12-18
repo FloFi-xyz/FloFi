@@ -12,8 +12,10 @@ import type { BoundResolution, RunStepRecord } from './pg-store.ts';
 
 /** BUILD-FLOFI-MAYAN-INTEGRATION-001: `MAYAN_CCTP_V2_V1` proves a Mayan delivery (the Base redemption of the run's own CCTP message) as Relay's proof does. */
 /** BUILD-FLOFI-MULTICHAIN-AUTOMATION-001: `MAYAN_SWIFT_V2_V1` proves a Mayan Swift delivery (the pinned Swift contract fulfilled the run's own order hash). */
-export type DeliveryOrderProof = 'RELAY_EVM_TOKEN_V1' | 'MAYAN_CCTP_V2_V1' | 'MAYAN_SWIFT_V2_V1';
-export const isDeliveryOrderProof = (value: unknown): value is DeliveryOrderProof => value === 'RELAY_EVM_TOKEN_V1' || value === 'MAYAN_CCTP_V2_V1' || value === 'MAYAN_SWIFT_V2_V1';
+/** BUILD-NORA-002: `LAYERZERO_OFT_V2_V1` proves a LayerZero OFT delivery (the destination OFT received the run's own message GUID, exactly the reviewed amount). */
+export type DeliveryOrderProof = 'RELAY_EVM_TOKEN_V1' | 'MAYAN_CCTP_V2_V1' | 'MAYAN_SWIFT_V2_V1' | 'LAYERZERO_OFT_V2_V1';
+export const isDeliveryOrderProof = (value: unknown): value is DeliveryOrderProof => value === 'RELAY_EVM_TOKEN_V1' || value === 'MAYAN_CCTP_V2_V1' || value === 'MAYAN_SWIFT_V2_V1'
+  || value === 'LAYERZERO_OFT_V2_V1';
 /**
  * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: `RELAY_BITCOIN_ORIGIN_V1` proves a Bitcoin-origin (`btcx-`) delivery: the coordinator reconciled the run
  * (verdict RECONCILED, evidence recorded) only after the BTC deposit reached final depth AND the destination credit was verified on the destination
@@ -24,7 +26,8 @@ export const BITCOIN_ORIGIN_DELIVERY_PROOF = 'RELAY_BITCOIN_ORIGIN_V1';
 export type BitcoinOriginDeliveryProof = typeof BITCOIN_ORIGIN_DELIVERY_PROOF;
 const BITCOIN_FLOW = 'bitcoin-transfer';
 /** The proof a universal route's delivery must carry: Relay's, Mayan FAST_MCTP's CCTP message, or Mayan Swift's order hash. */
-export const deliveryProofOf = (route: { provider?: unknown; order?: unknown }): DeliveryOrderProof => route.provider !== 'mayan' ? 'RELAY_EVM_TOKEN_V1'
+export const deliveryProofOf = (route: { provider?: unknown; order?: unknown }): DeliveryOrderProof => route.provider === 'layerzero' ? 'LAYERZERO_OFT_V2_V1'
+  : route.provider !== 'mayan' ? 'RELAY_EVM_TOKEN_V1'
   : isObject(route.order) && route.order.kind === 'MAYAN_SWIFT_V2' ? 'MAYAN_SWIFT_V2_V1' : 'MAYAN_CCTP_V2_V1';
 export type FlowAmount = { readonly asset: string; readonly amount: string; readonly orderProof?: DeliveryOrderProof | BitcoinOriginDeliveryProof };
 
@@ -128,7 +131,8 @@ export function amountsFromOwnerRecord(record: unknown): OwnerAmounts {
     const spent: FlowAmount[] = [];
     if (out && typeof route.destinationChain === 'string') {
       const address = tokenAddress(out);
-      const mayan = route.provider === 'mayan', evm = route.destinationChain.startsWith('eip155:');
+      // BUILD-NORA-002: a LayerZero delivery, like Mayan's, counts only with its own proof (on every destination, Solana included).
+      const mayan = route.provider === 'mayan' || route.provider === 'layerzero', evm = route.destinationChain.startsWith('eip155:');
       const matches = (a: unknown, b: unknown) => typeof a === 'string' && typeof b === 'string' && (evm ? a.toLowerCase() === b.toLowerCase() : a === b);
       const orderVerified = !mayan && (!evm || out.kind === 'NATIVE') ||
         isObject(record.destination) && isDeliveryOrderProof(record.destination.orderProof) &&

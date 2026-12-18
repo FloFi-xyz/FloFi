@@ -66,11 +66,13 @@ describe('BUILD-NORA-001 BRS capabilities from the existing registries', () => {
     const solana = supportedAssets('PUBLIC_MAINNET', 'solana').find(asset => asset.symbol === 'BRS')!;
     expect(solana).toBeDefined();
     expect([...solana.actions].sort()).toEqual(['batch_payment', 'swap', 'transfer']);
-    // Base and Ethereum: discovered for transfers only (no Uniswap v3 pool is proven by listing; a swap must be quoted to exist).
+    // Base and Ethereum: discovered for transfers and (BUILD-NORA-002) bridges through BRS's own LayerZero OFT, never for swaps (no Uniswap v3 pool is
+    // proven by listing; a swap must be quoted to exist). Solana BRS is not advertised for bridges: its LayerZero sends are not executable in FloFi yet.
     for (const network of ['base', 'ethereum'] as const) {
       const brs = supportedAssets('PUBLIC_MAINNET', network).find(asset => asset.symbol === 'BRS')!;
-      expect([...brs.actions].sort()).toEqual(['batch_payment', 'transfer']);
+      expect([...brs.actions].sort()).toEqual(['batch_payment', 'bridge', 'transfer']);
     }
+    expect(solana.actions).not.toContain('bridge');
   });
 
   it('tells the agent what BRS is, in BRL, with no USD peg, and which swap routes are real', () => {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Product projections of existing records. No quoting, fee aggregation or execution decisions. */
 import { displaySymbolFor } from './token-display';
-import { BITCOIN_MAINNET, hashArtifactBytes, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { BITCOIN_MAINNET, hashArtifactBytes, universalNetworkOfChain, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { bridgeFailureMessage } from './bridge-failure';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import type { useSupply } from '../state/supply-store';
@@ -676,7 +676,7 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       // BUILD-CROSSCHAIN-UNIVERSAL-001: the reviewed route; the provider order guarantees the minimum, delivery and refunds are not simulated.
       const r = source.state.record; if (!r) break; const q = r.review, route = q.route;
       if (!guard(same(r.workflow) && boundHash(q.workflowHash, q.revision), r.provenance, Math.min(iso(q.expiresAt), iso(route.quote.expiresAt)), r.error ?? (r.requote ? 'REQUOTE' : null))) break;
-      const s = step(q.nodeId), provider = { relay: 'Relay', lifi: 'LI.FI', mayan: 'Mayan', across: 'Across' }[route.provider] ?? route.provider;
+      const s = step(q.nodeId), provider = { relay: 'Relay', lifi: 'LI.FI', mayan: 'Mayan', across: 'Across', layerzero: 'LayerZero' }[route.provider] ?? route.provider;
       const bitcoin = route.destinationChain === BITCOIN_MAINNET;
       result(s, simulationAmount(route.inputAmount, route.inputToken.decimals, route.inputToken.symbol), simulationAmount(route.expectedOutput, route.outputToken.decimals, route.outputToken.symbol),
         provider, simulationAmount(route.minimumOutput, route.outputToken.decimals, route.outputToken.symbol), route.slippageBps);
@@ -692,6 +692,13 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       const includedCost = bridgeIncludedCost(route);
       for (const f of route.fees) if (f.included && BigInt(f.amount) > 0n) fee(f.label, f.amount, f.decimals, f.symbol, includedCost ? 'Part of the fees included in the quote.' : 'Included in the quoted output.', includedCost ? 'COMPONENT' : 'INCLUDED');
       for (const f of route.fees) if (!f.included && BigInt(f.amount) > 0n && f.kind !== 'SOURCE_NETWORK_FEE') fee(f.label, f.amount, f.decimals, f.symbol, 'Paid separately, on top of the amount sent.', 'ADDITIONAL');
+      // BUILD-NORA-002: a LayerZero send carries its messaging fee as value, with a bounded headroom the endpoint refunds in the same transaction; the source
+      // confirmation is never the delivery (the destination OFT's receipt of the message is).
+      if (route.provider === 'layerzero' && route.source.ecosystem === 'EVM') {
+        fee('Maximum LayerZero messaging fee sent', route.source.deposit.value, universalNetworkOfChain(route.sourceChain)?.native.decimals ?? 18,
+          universalNetworkOfChain(route.sourceChain)?.native.symbol ?? 'ETH', 'Sent with your transaction; LayerZero refunds the part the delivery does not need to your address in the same transaction.', 'CEILING');
+        warn('info', 'Your source transaction confirms first. The BRS arrive only when LayerZero delivers the message on the destination network; FloFi shows the bridge as complete only after it sees that delivery on chain.');
+      }
       if (includedCost) {
         const share = basisPointsLabel(includedCost.basisPoints);
         fee('Provider fees included in the quote', includedCost.units.toString(), includedCost.decimals, includedCost.symbol,
@@ -700,8 +707,10 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
           'Provider fees take about {0} of the amount you send. Fixed costs weigh more for small amounts. Review the amounts before you continue.'.replace('{0}', share));
       }
       // BUILD-P0-MAINNET-EXECUTION-RELIABILITY (Incident C): a Solana recipient without a token account for this token gets one on delivery.
-      if (q.destination.recipientTokenAccount === 'MISSING') warn('info',
-        'The recipient’s Solana wallet has no {0} account yet. The bridge provider creates it at delivery; its one-time cost is part of the provider’s destination fee, already included in the quote.'
+      if (q.destination.recipientTokenAccount === 'MISSING') warn('info', route.provider === 'layerzero'
+        ? 'The recipient’s Solana wallet has no {0} account yet. LayerZero’s executor creates it at delivery; its rent is part of the LayerZero messaging fee paid on the source network.'
+          .replace('{0}', route.outputToken.symbol)
+        : 'The recipient’s Solana wallet has no {0} account yet. The bridge provider creates it at delivery; its one-time cost is part of the provider’s destination fee, already included in the quote.'
           .replace('{0}', route.outputToken.symbol));
       // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001: the rate this Review disclosed (80 bps; a Review made under the earlier policy keeps 10 bps).
       // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (completion): one concise line; the Review's cost summary shows it once for the whole execution.

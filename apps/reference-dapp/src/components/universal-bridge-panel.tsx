@@ -22,7 +22,7 @@ import { useLocale } from '../i18n/locale';
 import { useWorkflow } from '../state/workflow-store';
 import { useUniversalRouter } from '../state/universal-router-store';
 import { createUniversalBridgeFromInput, resolveUniversalAsset, universalAssetResolves, universalBridgeDetails,
-  universalFeaturedAssets, universalInputOf, UNIVERSAL_BRIDGE_DEFAULT_SLIPPAGE, UNIVERSAL_BRIDGE_NETWORKS, UNIVERSAL_BRIDGE_ROUTING_LABEL,
+  universalFeaturedAssets, universalInputOf, universalRoutingOptions, UNIVERSAL_BRIDGE_DEFAULT_SLIPPAGE, UNIVERSAL_BRIDGE_NETWORKS, UNIVERSAL_BRIDGE_ROUTING_LABEL,
   type UniversalBridgeInput, type UniversalBridgeRouting } from '../domain/universal-bridge-authoring';
 import { TokenUnitsText } from './token-amount-text';
 import type { DisplayRounding } from '../domain/token-amount-display';
@@ -371,7 +371,7 @@ export function UniversalBridgeForm({ nodeId, onDone, options = false, direct = 
       set({ routing }); if (applies) applySetting({ routing });
     }}>
       {/* APPV2: brief routing names, the selected one explained under the field (`compact-options.tsx`); without V2, exactly as before. */}
-      <CompactOptionList names={ROUTING_NAMES} options={(Object.keys(UNIVERSAL_BRIDGE_ROUTING_LABEL) as UniversalBridgeRouting[]).map(k => ({ value: k, text: tr(UNIVERSAL_BRIDGE_ROUTING_LABEL[k]) }))}/></select></label>
+      <CompactOptionList names={ROUTING_NAMES} options={universalRoutingOptions(input).map(k => ({ value: k, text: tr(UNIVERSAL_BRIDGE_ROUTING_LABEL[k]) }))}/></select></label>
     <CompactOptionDetail text={tr(UNIVERSAL_BRIDGE_ROUTING_LABEL[input.routing])}/>
     {compact && existing ? <AppliedSlippageControls label={tr('Max price difference (%)')} inputLabel={tr('Universal bridge max price difference (%)')} maxLength={5}
       bps={existing.slippage} maximumBps={UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS} onCommit={commitSlippage}

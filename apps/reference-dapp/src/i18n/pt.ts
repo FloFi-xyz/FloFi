@@ -78,6 +78,7 @@ import { portugueseWalletResolution } from './pt-wallet-resolution';
 import { portugueseBetaUxIntelligence } from './pt-beta-ux-intelligence';
 import { portugueseRound2Requote } from './pt-round2-requote';
 import { portugueseExecutionReliability } from './pt-execution-reliability';
+import { portugueseNoraBridge } from './pt-nora-bridge';
 import { portugueseRound2Frontend } from './pt-round2-frontend';
 import { portugueseGasCircle } from './pt-gas-circle';
 import { portugueseGasKora } from './pt-gas-kora';
@@ -403,6 +404,7 @@ export const portuguese: Readonly<Record<string, string>> = {
   ...portugueseGasZeroEx,
   // BUILD-P0-MAINNET-EXECUTION-RELIABILITY: classified nonce refusals, bridge cost disclosure, Log out (new keys, last).
   ...portugueseExecutionReliability,
+  ...portugueseNoraBridge,
   // BUILD-FLOFI-EXECUTION-UX-RELIABILITY-001: destination observed, execution status answers, run details and recovery diagnostics (new keys, last).
   ...portugueseExecutionUxReliability,
   // BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: Live Canvas states, History wallet activity and loading states (new keys, last).

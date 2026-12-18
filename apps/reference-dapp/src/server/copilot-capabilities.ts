@@ -5,7 +5,8 @@
  * (`engine/capability-catalog.ts` `supportedAssets`, for the tokens of networks without an official catalog). The model reads them only to
  * classify a request; FloFi still decides support deterministically for every proposal, so nothing here is authority.
  */
-import { NORA_BRS, NORA_BRS_SOURCE, SOLANA_MAINNET_TRANSFER } from '@defi-workflow-engine/action-registry';
+import { NORA_BRS, NORA_BRS_OFT_ROUTES, NORA_BRS_SOURCE, SOLANA_MAINNET_TRANSFER } from '@defi-workflow-engine/action-registry';
+import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
 import { COPILOT_FEE_TIERS } from '../domain/copilot-intent';
 import { COPILOT_POOLS } from '../domain/copilot-authoring';
 import { AUTHORING_CAPABILITIES, bridgeOffers, universalNames, catalogCapabilityNetworks, copilotCapabilityNetworks, lendingAmountScopeText, lendingOffers,
@@ -28,7 +29,19 @@ const noraBrsLine = `- BRS: ${NORA_BRS.issuer}'s ${NORA_BRS.name}, denominated i
   `Solana mint ${NORA_BRS.solana.mint}; Base and Ethereum contract ${NORA_BRS.evm['eip155:8453']}. Never treat 1 BRS as 1 USD or as any fixed USD value: its USD ` +
   'value comes only from market data for that exact mint or contract (research_token). Swaps execute only on a real route: Jupiter on Solana; on Base and Ethereum ' +
   'only a Uniswap v3 pool, checked at quote (BRS pools on other venues are not FloFi routes), so a BRS swap there is refused when no such pool exists. ' +
-  'FloFi is not affiliated with Nora and does not mint, redeem or bridge BRS through Nora, and never promises its value, redemption or liquidity.';
+  'FloFi is not affiliated with Nora, does not mint or redeem BRS, and never promises its value, redemption or liquidity. ' + noraBrsBridgeText();
+/**
+ * BUILD-NORA-002: BRS bridging through its own LayerZero V2 OFT, from the verified route registry (nora-brs-oft.ts): which directions execute, which
+ * do not yet, and what the owner pays. A plain universal bridge of BRS to BRS authors it (the automatic route asks LayerZero for a registered pair).
+ */
+function noraBrsBridgeText(): string {
+  const name = (chain: string) => Object.values(UNIVERSAL_NETWORKS).find(n => n.chain === chain)?.name ?? chain;
+  const routes = (status: 'EXECUTABLE' | 'NOT_EXECUTABLE') => join(NORA_BRS_OFT_ROUTES.filter(r => r.status === status).map(r => `${name(r.source)} → ${name(r.destination)}`), 'and');
+  return `BRS bridges between its own LayerZero V2 OFT deployments (burn on the source, mint on the destination; provider "layerzero"): FloFi executes ${routes('EXECUTABLE')} ` +
+    `as a universal bridge of BRS to BRS; ${routes('NOT_EXECUTABLE')} are verified on chain but FloFi cannot execute them yet (say so; never offer another route as the same thing). ` +
+    'Each send pays a LayerZero messaging fee in the source network\'s ETH (quoted on chain at Review, never zero) plus network gas; the amount received equals the amount ' +
+    'sent (no dust at 6 shared decimals) but delivery is only confirmed on the destination chain. No other OFT token is bridged this way.';
+}
 /** BUILD-NORA-001: the verified Solana mainnet transfer assets, from the transfer registry (SOL, USDC, USDT, BRS). */
 const solanaTransferSymbols = join(SOLANA_MAINNET_TRANSFER.assets.map(asset => asset.symbol), 'or');
 const names = (networks: readonly NetworkIdentity[]) => join(networks.map(network => network.name));

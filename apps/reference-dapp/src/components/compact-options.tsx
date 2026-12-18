@@ -23,7 +23,7 @@ export function compactOption(text: string): { readonly label: string; readonly 
   return { label: text, detail: null, kind: null };
 }
 /** The routing choices' brief names in V2: the providers by name (never translated); Automatic keeps its translated name. */
-export const ROUTING_NAMES: Readonly<Record<string, string>> = Object.freeze({ RELAY: 'Relay', LIFI: 'LI.FI', MAYAN: 'Mayan', ACROSS: 'Across' });
+export const ROUTING_NAMES: Readonly<Record<string, string>> = Object.freeze({ RELAY: 'Relay', LIFI: 'LI.FI', MAYAN: 'Mayan', ACROSS: 'Across', LAYERZERO: 'LayerZero' });
 /**
  * A select's options (value and translated text): the text as before, or (in V2) the brief name — `names` by value where given — with the whole
  * text as its title.
