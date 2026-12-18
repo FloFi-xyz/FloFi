@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use server';
-import { withFlightAccess, withFlightOwner } from '../server/flight-access';
 import { readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
@@ -90,14 +89,10 @@ async function run<T>(method: string, args: readonly unknown[], action: (service
   catch (cause) { const code = cause instanceof Error ? cause.message : ''; return { ok: false, code: /^[A-Z][A-Z0-9_]{2,80}$/.test(code) ? code : 'UNISWAP_LIQUIDITY_SERVICE_UNAVAILABLE' }; }
 }
 export async function uniswapLiquidityMode(): Promise<Mode> {
-  return withFlightAccess(async () => {
   return await cloudFlowMode('uniswap-liquidity') ?? localMode();
-
-  });
 }
 export async function uniswapLiquidityInfo() {
-  return withFlightAccess(async () => { return run('info', [], async s => ({ executionEnabled: s.executionEnabled }));
-  });
+  return run('info', [], async s => ({ executionEnabled: s.executionEnabled }));
 }
 /** BUILD-RH-002 / BUILD-BASE-001: whether this instance serves a catalog network's positions (live or the MOCKED loopback harness). */
 async function catalogModeOf(chain: string): Promise<Mode> {
@@ -113,11 +108,11 @@ async function catalogInfoOf(chain: string) {
   return run('info', [], async s => ({ executionEnabled: s.executionEnabled }), network);
 }
 export async function catalogLiquidityMode(chain: string): Promise<Mode> {
-  return withFlightAccess(async () => catalogModeOf(chain));
+  return catalogModeOf(chain);
 }
 /** A catalog network's owner-execution switch. */
 export async function catalogLiquidityInfo(chain: string) {
-  return withFlightAccess(async () => catalogInfoOf(chain));
+  return catalogInfoOf(chain);
 }
 /**
  * BUILD-FLOFI-PRODUCT-FIX-003 (P06): each catalog network's liquidity mode and execution switch in ONE action (one access check, networks read in
@@ -125,82 +120,61 @@ export async function catalogLiquidityInfo(chain: string) {
  * `executionEnabled` is null where the mode is off or the switch could not be read (the stores then keep execution off, as before).
  */
 export async function catalogLiquidityCapabilities(chains: readonly string[]): Promise<Record<string, { readonly mode: Mode; readonly executionEnabled: boolean | null }>> {
-  return withFlightAccess(async () => {
-    const wanted = [...new Set(Array.isArray(chains) ? chains.filter((chain): chain is string => typeof chain === 'string') : [])].filter(chain => catalogNetworkOfChain(chain));
-    return Object.fromEntries(await Promise.all(wanted.map(async chain => {
-      const mode = await catalogModeOf(chain).catch((): Mode => 'off');
-      const info = mode === 'off' ? null : await catalogInfoOf(chain).catch(() => null);
-      return [chain, { mode, executionEnabled: info?.ok ? info.value.executionEnabled : null }] as const;
-    })));
-  });
+  const wanted = [...new Set(Array.isArray(chains) ? chains.filter((chain): chain is string => typeof chain === 'string') : [])].filter(chain => catalogNetworkOfChain(chain));
+  return Object.fromEntries(await Promise.all(wanted.map(async chain => {
+    const mode = await catalogModeOf(chain).catch((): Mode => 'off');
+    const info = mode === 'off' ? null : await catalogInfoOf(chain).catch(() => null);
+    return [chain, { mode, executionEnabled: info?.ok ? info.value.executionEnabled : null }] as const;
+  })));
 }
 /** The current price of one catalog-network pool (its two catalog token addresses and fee tier). */
 export async function catalogLiquidityPrice(chain: string, pair: { tokenA: string; tokenB: string; fee: number }) {
-  return withFlightAccess(async () => {
   const network = catalogNetworkOfChain(chain);
   if (!network) return { ok: false as const, code: 'UNISWAP_LIQUIDITY_NETWORK_UNSUPPORTED' };
   return run('price', [network.chain, pair], s => s.price(network.chain, pair), network);
-
-  });
 }
 export async function robinhoodLiquidityMode(): Promise<Mode> {
-  return withFlightAccess(async () => { return catalogLiquidityMode(CATALOG_NETWORKS.robinhood.chain);
-  });
+  return catalogLiquidityMode(CATALOG_NETWORKS.robinhood.chain);
 }
 export async function robinhoodLiquidityInfo() {
-  return withFlightAccess(async () => { return catalogLiquidityInfo(CATALOG_NETWORKS.robinhood.chain);
-  });
+  return catalogLiquidityInfo(CATALOG_NETWORKS.robinhood.chain);
 }
 export async function uniswapLiquidityPrice(chain?: 'eip155:84532' | 'eip155:11155111') {
-  return withFlightAccess(async () => { return run('price', chain ? [chain] : [], s => s.price(chain));
-  });
+  return run('price', chain ? [chain] : [], s => s.price(chain));
 }
 /** BUILD-RH-002: the current price of one Robinhood Chain pool (its two catalog token addresses and fee tier). */
 export async function robinhoodLiquidityPrice(pair: { tokenA: string; tokenB: string; fee: number }) {
-  return withFlightAccess(async () => { return catalogLiquidityPrice(CATALOG_NETWORKS.robinhood.chain, pair);
-  });
+  return catalogLiquidityPrice(CATALOG_NETWORKS.robinhood.chain, pair);
 }
 export async function uniswapLiquiditySimulate(workflow: SemanticWorkflow, owner: string) {
-  return withFlightAccess(async () => { return run('simulate', [workflow, owner], s => s.simulate(workflow, owner));
-  });
+  return run('simulate', [workflow, owner], s => s.simulate(workflow, owner));
 }
 export async function uniswapLiquidityRefresh(id: string) {
-  return withFlightAccess(async () => { return run('refresh', [id], s => s.refresh(id));
-  });
+  return run('refresh', [id], s => s.refresh(id));
 }
 export async function uniswapLiquidityReview(id: string, commitment: string, workflow: SemanticWorkflow) {
-  return withFlightAccess(async () => { return run('review', [id, commitment, workflow], s => s.review(id, commitment, workflow));
-  });
+  return run('review', [id, commitment, workflow], s => s.review(id, commitment, workflow));
 }
 export async function uniswapLiquidityInvalidate(id: string) {
-  return withFlightOwner(async () => { return run('invalidate', [id], s => s.invalidate(id));
-  });
+  return run('invalidate', [id], s => s.invalidate(id));
 }
 export async function uniswapLiquidityBegin(id: string, owner: string, workflow: SemanticWorkflow) {
-  return withFlightAccess(async () => { return run('begin', [id, owner, workflow], s => s.begin(id, owner, workflow));
-  });
+  return run('begin', [id, owner, workflow], s => s.begin(id, owner, workflow));
 }
 export async function uniswapLiquidityHandoff(id: string) {
-  return withFlightAccess(async () => { return run('handoff', [id], s => s.handoff(id));
-  });
+  return run('handoff', [id], s => s.handoff(id));
 }
 export async function uniswapLiquidityReport(id: string, result: { kind: 'HASH'; hash: string } | { kind: 'UNKNOWN' | 'REJECTED'; code?: string }) {
-  return withFlightOwner(async () => {
   return run('report', [id, result], s => s.report(id, result));
-
-  });
 }
 export async function uniswapLiquidityWalletFailure(id: string, diagnostic: UniswapWalletDiagnostic) {
-  return withFlightOwner(async () => { return run('walletFailure', [id, diagnostic], s => s.walletFailure(id, diagnostic));
-  });
+  return run('walletFailure', [id, diagnostic], s => s.walletFailure(id, diagnostic));
 }
 export async function uniswapLiquidityObserve(id: string) {
-  return withFlightOwner(async () => { return run('observe', [id], s => s.observe(id));
-  });
+  return run('observe', [id], s => s.observe(id));
 }
 export async function uniswapLiquidityStatus(id: string) {
-  return withFlightOwner(async () => { return run('status', [id], s => s.load(id));
-  });
+  return run('status', [id], s => s.load(id));
 }
 
 /**
@@ -209,34 +183,34 @@ export async function uniswapLiquidityStatus(id: string) {
  * request; FloFi never signs or sends. Simulate and Review are read-only.
  */
 export async function uniswapPositionSimulate(workflow: SemanticWorkflow, owner: string, request: UniswapPositionRequest) {
-  return withFlightAccess(async () => run('simulate', [workflow, owner, request], s => s.positionSimulate(workflow, owner, request)));
+  return run('simulate', [workflow, owner, request], s => s.positionSimulate(workflow, owner, request));
 }
 export async function uniswapPositionRefresh(id: string) {
-  return withFlightAccess(async () => run('refresh', [id], s => s.positionRefresh(id)));
+  return run('refresh', [id], s => s.positionRefresh(id));
 }
 export async function uniswapPositionReview(id: string, commitment: string, workflow: SemanticWorkflow) {
-  return withFlightAccess(async () => run('review', [id, commitment, workflow], s => s.positionReview(id, commitment, workflow)));
+  return run('review', [id, commitment, workflow], s => s.positionReview(id, commitment, workflow));
 }
 export async function uniswapPositionInvalidate(id: string) {
-  return withFlightOwner(async () => run('invalidate', [id], s => s.positionInvalidate(id)));
+  return run('invalidate', [id], s => s.positionInvalidate(id));
 }
 export async function uniswapPositionBegin(id: string, owner: string, workflow: SemanticWorkflow) {
-  return withFlightAccess(async () => run('begin', [id, owner, workflow], s => s.positionBegin(id, owner, workflow)));
+  return run('begin', [id, owner, workflow], s => s.positionBegin(id, owner, workflow));
 }
 export async function uniswapPositionHandoff(id: string) {
-  return withFlightAccess(async () => run('handoff', [id], s => s.positionHandoff(id)));
+  return run('handoff', [id], s => s.positionHandoff(id));
 }
 export async function uniswapPositionReport(id: string, result: { kind: 'HASH'; hash: string } | { kind: 'UNKNOWN' | 'REJECTED'; code?: string }) {
-  return withFlightOwner(async () => run('report', [id, result], s => s.positionReport(id, result)));
+  return run('report', [id, result], s => s.positionReport(id, result));
 }
 export async function uniswapPositionWalletFailure(id: string, diagnostic: UniswapWalletDiagnostic) {
-  return withFlightOwner(async () => run('walletFailure', [id, diagnostic], s => s.positionWalletFailure(id, diagnostic)));
+  return run('walletFailure', [id, diagnostic], s => s.positionWalletFailure(id, diagnostic));
 }
 export async function uniswapPositionObserve(id: string) {
-  return withFlightOwner(async () => landed(await run('observe', [id], s => s.positionObserve(id))));
+  return landed(await run('observe', [id], s => s.positionObserve(id)));
 }
 export async function uniswapPositionStatus(id: string) {
-  return withFlightOwner(async () => landed(await run('status', [id], s => s.positionStatus(id))));
+  return landed(await run('status', [id], s => s.positionStatus(id)));
 }
 /**
  * A position operation that reached a final verdict changed the owner's positions on chain: the Dashboard's cached scan of that wallet from before

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use server';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
-import { isFlightRecoveryMethod, withFlightOwner } from '../server/flight-access';
-import { cloudFlow, withFlightFlowAccess } from './cloud-flow';
+import { cloudFlow } from './cloud-flow';
 import { createJupiterPerpsService, JUPITER_PERPS_DEPLOYMENT, jupiterPerpsExecutionEnabled, jupiterPerpsMode, jupiterPerpsTransport, type JupiterPerpsService,
   type JupiterPerpsWalletDiagnostic } from '../server/jupiter-perps-service';
 
@@ -56,15 +55,13 @@ async function run(method: string, args: readonly unknown[]): Promise<JupiterPer
 }
 
 /**
- * One call of a flow method. Observation, status, a wallet's refusal and invalidation stay reachable to the run's owner after a grant ends
- * (`withFlightOwner`); every other method needs the product grant, as for the other flows.
+ * One call of a flow method.
  */
 export async function jupiterPerpsCall(method: string, args: unknown[]): Promise<JupiterPerpsActionResult> {
   if (typeof method !== 'string' || !METHODS.has(method) || !Array.isArray(args) || args.length > 3) return { ok: false, code: 'JUPITER_PERPS_METHOD_UNSUPPORTED' };
-  const boundary = isFlightRecoveryMethod(method) ? withFlightOwner : withFlightFlowAccess;
-  return boundary(async () => run(method, args));
+  return run(method, args);
 }
 /** Read-only: the owner's open Jupiter Perps positions as the protocol reports them now. */
 export async function readJupiterPerpsPositionsAction(owner: string): Promise<JupiterPerpsActionResult> {
-  return withFlightFlowAccess(async () => run('positions', [owner]));
+  return run('positions', [owner]);
 }

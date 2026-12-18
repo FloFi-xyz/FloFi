@@ -12,7 +12,6 @@ import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts'
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
 import { ACCESS_LINK_MS, ACCESS_SESSION_MS, addressHash, CODE_MAX_ATTEMPTS, codeFor, EMAIL_CODE_MS, linkTokenFor, REQUESTED_CODE_MS } from './access';
 import { createAccessStore, type AccessStore } from './access-store';
-import { createBetaAccessStore } from './beta-access';
 import { FLIGHT_DEFAULT_CALENDAR, flightRoute } from './campaign';
 import { createEmailDelivery } from './email/delivery';
 import { createEmailOutbox, enqueueEmail, type EmailOutbox, type EmailRow } from './email/outbox';
@@ -533,7 +532,7 @@ describe('access by link and code', () => {
     expect(fake.sent).toEqual([]); // Render-only: no provider, even the fake, receives these emails.
   });
 
-  it('never extends or revives old expired, consumed or revoked tokens, and an unused valid proof never opens the product early', async () => {
+  it('never extends or revives old expired, consumed or revoked tokens, and an unused valid proof never boards early', async () => {
     const email = `unchanged-${hex(5)}@example.test`, owner = await newAccount();
     await store.joinList({ email, language: 'EN', flight: 'FIRST', client: hex(32), now: BEFORE });
     const entry = (await rows('SELECT entry_id FROM flight_list_entries WHERE email = $1', [email]))[0]!.entry_id as string;
@@ -550,9 +549,6 @@ describe('access by link and code', () => {
     const token = await access.issueToken({ emailId: `fem_${hex(16)}`, entryId: entry, codeMs: EMAIL_CODE_MS, now: CAL.boardingOpensAt - 60_000 });
     expect(await access.consumeCode({ email, code: token.code, accountId: owner, client: email, now: CAL.boardingOpensAt - 1 })).toEqual({ status: 'CLAIMED' });
     expect((await store.account({ accountId: owner, emails: [], now: CAL.boardingOpensAt - 1 })).access.kind).toBe('not_yet');
-    const gate = createBetaAccessStore({ db: t.db, tenantId: 'default' }, CAL);
-    expect(await gate.grant(owner, CAL.boardingOpensAt - 1)).toEqual({ ok: false, code: 'BETA_NOT_OPEN' });
-    expect(await gate.requireAccount(owner, CAL.boardingOpensAt - 1)).toEqual({ ok: false, code: 'BETA_NOT_OPEN' });
   });
 
   it('rejects a revoked 72-hour proof while unexpired and serializes concurrent code/link use', async () => {

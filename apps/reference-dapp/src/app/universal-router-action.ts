@@ -9,7 +9,6 @@ import { routerNetworkOf } from '../domain/router-authoring';
 import { certifiedBridgeCandidates } from '../server/universal-router/requests';
 import type { RouterRecord } from '../server/router-service';
 import type { WalletSession } from '../server/wallet-session';
-import { withFlightOwner } from '../server/flight-access';
 import { reportUniversalFailure } from '../server/universal-router/failure';
 import { readdir, stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
@@ -25,7 +24,7 @@ import { readBridgeDiscovery } from '../server/bridge-discovery';
 import { universalRouterMode, universalRouterRuntime, type UniversalRouterMode } from '../server/universal-router/runtime';
 import { evmTokenDecimals } from '../server/universal-router/evm-chain';
 import { solanaMintFacts } from '../server/universal-router/solana-chain';
-import { cloudFlow, cloudFlowMode, cloudRuns, withFlightFlowAccess } from './cloud-flow';
+import { cloudFlow, cloudFlowMode, cloudRuns } from './cloud-flow';
 import { assertRunOwnership, UNIVERSAL_OWNERSHIP } from '../server/run-ownership';
 import { currentSolanaSession, currentWalletSession } from '../server/session-principal';
 
@@ -81,27 +80,19 @@ async function run<T>(ecosystem: UniversalEcosystem, method: string, args: reado
   } catch (cause) { return reportUniversalFailure(cause, method); }
 }
 export async function universalRouterAvailability(): Promise<UniversalRouterMode> {
-  return withFlightFlowAccess(async () => {
   return await cloudFlowMode(FLOW) ?? universalRouterMode(process.env);
-
-  });
 }
 export async function universalInfo() {
-  return withFlightFlowAccess(async () => { return run('EVM', 'info', [], async s => ({ executionEnabled: s.executionEnabled }));
-  });
+  return run('EVM', 'info', [], async s => ({ executionEnabled: s.executionEnabled }));
 }
 /** Read-only route discovery for a pair (every provider, every answer classified). Persists nothing; binds no owner. */
 export async function universalDiscover(request: unknown): Promise<Result<DiscoveryResult>> {
-  return withFlightFlowAccess(async () => {
   try {
     return await readBridgeDiscovery(request);
   } catch (cause) { return reportUniversalFailure(cause, 'request'); }
-
-  });
 }
 /** Read-only token facts for an explicit contract or mint (decimals and, on EVM, the token's own symbol), so a custom asset can be authored. */
 export async function universalTokenFacts(network: UniversalNetworkKey, address: string): Promise<Result<{ decimals: number; symbol: string | null }>> {
-  return withFlightFlowAccess(async () => {
   try {
     const mode = universalRouterMode(process.env);
     if (mode === 'off') throw new Error('UNIVERSAL_ROUTER_NOT_ENABLED');
@@ -121,131 +112,101 @@ export async function universalTokenFacts(network: UniversalNetworkKey, address:
     } catch { symbol = null; }
     return { ok: true, value: { decimals, symbol } };
   } catch (cause) { return reportUniversalFailure(cause, 'request'); }
-
-  });
 }
 export async function universalSimulate(workflow: SemanticWorkflow, owner: string, destinationWallet?: string) {
-  return withFlightFlowAccess(async () => {
   const args = destinationWallet === undefined ? [workflow, owner] : [workflow, owner, destinationWallet];
   return run(ecosystemOfAddress(owner), 'simulate', args, s => s.simulate(workflow, owner, destinationWallet));
-
-  });
 }
 // Interactive preparation only. Approval links, refreshes, handoffs and observation always stay
 // on their original flow. Each service retains its own ownership, deployment and execution gates.
 export async function prepareEvmBridge(workflow: SemanticWorkflow, owner: string): Promise<Result<{
   record: UniversalRecord | RouterRecord; session: WalletSession;
 }>> {
-  return withFlightFlowAccess(async () => {
-    try {
-      const session = await currentWalletSession();
-      if (!session || session.account !== owner) throw new Error('UNIVERSAL_WRONG_OWNER');
-      validateAuthoringWorkflow(workflow, createBaseSepoliaReviewContext());
-      const candidates = certifiedBridgeCandidates(workflow);
-      const network = candidates[0] && routerNetworkOf(candidates[0].workflow);
-      if (isUniversalQuoteSubject(owner)) throw new Error('UNIVERSAL_OWNER_INVALID');
-      const info = await universalInfo();
-      if (!info.ok) return info;
-      if (!info.value.executionEnabled || !network) {
-        const result = await universalSimulate(workflow, owner);
-        return result.ok ? { ok: true as const, value: { record: result.value, session } } : result;
-      }
-      const [mode, adapterMode, status] = await Promise.all([universalRouterAvailability(), crossChainRouterMode(network), routerInfo(network)]);
-      if (mode === 'off') throw new Error('UNIVERSAL_ROUTER_NOT_ENABLED');
-      const enabled = adapterMode === mode && status.ok && status.value.executionEnabled;
-      const preview = async (candidate: StandaloneCandidate): Promise<Result<UniversalRecord | RouterRecord>> => {
-        const { provider, workflow: projection } = candidate;
-        try {
-          if (provider !== 'relay' && !enabled) throw new Error('UNIVERSAL_NO_EXECUTABLE_ROUTE');
-          const flow = provider === 'relay' ? FLOW : network === 'mainnet' ? 'crosschain-router' as const : `crosschain-router-${network}` as const;
-          const result = await cloudPreview<UniversalRecord | RouterRecord>(flow, [projection, owner], { timeoutMs: 25_000, maxAttempts: 1 });
-          if (result) {
-            if (!result.ok) throw new Error(result.code === 'CLOUD_PREVIEW_TIMEOUT' ? 'UNIVERSAL_PROVIDER_TIMEOUT' : result.code);
-            return result;
-          }
-          if (provider === 'relay') return { ok: true, value: await current(true).simulate(projection, owner) };
-          const mode = routerNetworkMode(network, process.env);
-          if (mode === 'off') throw new Error('UNIVERSAL_NO_EXECUTABLE_ROUTE');
-          const adapter = createRouterService({ storage: previewStorage(), ...routerNetworkRuntime(network, mode, process.env) });
-          return { ok: true, value: await adapter.simulate(projection, owner) };
-        } catch (cause) {
-          const error = cause instanceof Error ? cause : new Error('UNIVERSAL_SERVICE_UNAVAILABLE');
-          return reportUniversalFailure(Object.assign(error, { provider }), 'simulate');
+  try {
+    const session = await currentWalletSession();
+    if (!session || session.account !== owner) throw new Error('UNIVERSAL_WRONG_OWNER');
+    validateAuthoringWorkflow(workflow, createBaseSepoliaReviewContext());
+    const candidates = certifiedBridgeCandidates(workflow);
+    const network = candidates[0] && routerNetworkOf(candidates[0].workflow);
+    if (isUniversalQuoteSubject(owner)) throw new Error('UNIVERSAL_OWNER_INVALID');
+    const info = await universalInfo();
+    if (!info.ok) return info;
+    if (!info.value.executionEnabled || !network) {
+      const result = await universalSimulate(workflow, owner);
+      return result.ok ? { ok: true as const, value: { record: result.value, session } } : result;
+    }
+    const [mode, adapterMode, status] = await Promise.all([universalRouterAvailability(), crossChainRouterMode(network), routerInfo(network)]);
+    if (mode === 'off') throw new Error('UNIVERSAL_ROUTER_NOT_ENABLED');
+    const enabled = adapterMode === mode && status.ok && status.value.executionEnabled;
+    const preview = async (candidate: StandaloneCandidate): Promise<Result<UniversalRecord | RouterRecord>> => {
+      const { provider, workflow: projection } = candidate;
+      try {
+        if (provider !== 'relay' && !enabled) throw new Error('UNIVERSAL_NO_EXECUTABLE_ROUTE');
+        const flow = provider === 'relay' ? FLOW : network === 'mainnet' ? 'crosschain-router' as const : `crosschain-router-${network}` as const;
+        const result = await cloudPreview<UniversalRecord | RouterRecord>(flow, [projection, owner], { timeoutMs: 25_000, maxAttempts: 1 });
+        if (result) {
+          if (!result.ok) throw new Error(result.code === 'CLOUD_PREVIEW_TIMEOUT' ? 'UNIVERSAL_PROVIDER_TIMEOUT' : result.code);
+          return result;
         }
-      };
-      const prepared = await prepareStandaloneBridge(workflow, owner, {
-        provenance: mode === 'live' ? 'PUBLIC_MAINNET' : 'MOCKED', preview,
-        simulate: async candidate => {
-          if (candidate.provider === 'relay') return universalSimulate(workflow, owner);
-          if (!enabled) return { ok: false, code: 'UNIVERSAL_NO_EXECUTABLE_ROUTE' };
-          const result = await routerSimulate(network, candidate.workflow, owner);
-          return result.ok ? result : reportUniversalFailure(Object.assign(new Error(result.code), { provider: candidate.provider }), 'simulate');
-        },
-      });
-      return prepared.ok ? { ok: true as const, value: { record: prepared.value, session } } : prepared;
-    } catch (cause) { return reportUniversalFailure(cause, 'simulate'); }
-  });
+        if (provider === 'relay') return { ok: true, value: await current(true).simulate(projection, owner) };
+        const mode = routerNetworkMode(network, process.env);
+        if (mode === 'off') throw new Error('UNIVERSAL_NO_EXECUTABLE_ROUTE');
+        const adapter = createRouterService({ storage: previewStorage(), ...routerNetworkRuntime(network, mode, process.env) });
+        return { ok: true, value: await adapter.simulate(projection, owner) };
+      } catch (cause) {
+        const error = cause instanceof Error ? cause : new Error('UNIVERSAL_SERVICE_UNAVAILABLE');
+        return reportUniversalFailure(Object.assign(error, { provider }), 'simulate');
+      }
+    };
+    const prepared = await prepareStandaloneBridge(workflow, owner, {
+      provenance: mode === 'live' ? 'PUBLIC_MAINNET' : 'MOCKED', preview,
+      simulate: async candidate => {
+        if (candidate.provider === 'relay') return universalSimulate(workflow, owner);
+        if (!enabled) return { ok: false, code: 'UNIVERSAL_NO_EXECUTABLE_ROUTE' };
+        const result = await routerSimulate(network, candidate.workflow, owner);
+        return result.ok ? result : reportUniversalFailure(Object.assign(new Error(result.code), { provider: candidate.provider }), 'simulate');
+      },
+    });
+    return prepared.ok ? { ok: true as const, value: { record: prepared.value, session } } : prepared;
+  } catch (cause) { return reportUniversalFailure(cause, 'simulate'); }
 }
 export async function universalRefresh(ecosystem: UniversalEcosystem, id: string, destinationWallet?: string) {
-  return withFlightFlowAccess(async () => {
   return run(ecosystem, 'refresh', destinationWallet === undefined ? [id] : [id, destinationWallet], s => s.refresh(id, destinationWallet));
-
-  });
 }
 export async function universalReview(ecosystem: UniversalEcosystem, id: string, commitment: string, workflow: SemanticWorkflow) {
-  return withFlightFlowAccess(async () => {
   return run(ecosystem, 'review', [id, commitment, workflow], s => s.review(id, commitment, workflow));
-
-  });
 }
 export async function universalInvalidate(ecosystem: UniversalEcosystem, id: string, reason: 'SEMANTIC_EDIT' | 'WALLET_CHANGED' = 'SEMANTIC_EDIT',
   commitment?: string) {
-  return withFlightOwner(async () => {
   return run(ecosystem, 'invalidate', commitment ? [id, reason, commitment] : reason === 'SEMANTIC_EDIT' ? [id] : [id, reason],
     s => s.invalidate(id, reason, commitment));
-
-  });
 }
 export async function universalBegin(ecosystem: UniversalEcosystem, id: string, owner: string, workflow: SemanticWorkflow, commitment: string, automationId?: string | null) {
-  return withFlightFlowAccess(async () => {
-    const result = await run(ecosystem, 'begin', [id, owner, workflow, commitment], s => s.begin(id, owner, workflow, commitment));
-    // Loaded lazily: Next's request APIs are absent where this module is imported outside a request.
-    if (result.ok && automationId) await (await import('../server/automation-operation')).bindAutomationRun(automationId, id, owner, 'crosschain-universal');
-    return result;
-
-  });
+  const result = await run(ecosystem, 'begin', [id, owner, workflow, commitment], s => s.begin(id, owner, workflow, commitment));
+  // Loaded lazily: Next's request APIs are absent where this module is imported outside a request.
+  if (result.ok && automationId) await (await import('../server/automation-operation')).bindAutomationRun(automationId, id, owner, 'crosschain-universal');
+  return result;
 }
 export async function universalHandoff(id: string, attemptId: string) {
-  return withFlightFlowAccess(async () => { return run('EVM', 'handoff', [id, attemptId], s => s.handoff(id, attemptId));
-  });
+  return run('EVM', 'handoff', [id, attemptId], s => s.handoff(id, attemptId));
 }
 export async function universalReport(id: string, result: ({ kind: 'HASH'; hash: string } | { kind: 'UNKNOWN' | 'REJECTED'; code?: string }) & { attemptId?: string }) {
-  return withFlightOwner(async () => {
   return run('EVM', 'report', [id, result], s => s.report(id, result));
-
-  });
 }
 export async function universalSubmit(id: string, signedTransaction: string) {
-  return withFlightFlowAccess(async () => { return run('SOLANA', 'submit', [id, signedTransaction], s => s.submit(id, signedTransaction));
-  });
+  return run('SOLANA', 'submit', [id, signedTransaction], s => s.submit(id, signedTransaction));
 }
 export async function universalWalletFailure(ecosystem: UniversalEcosystem, id: string, diagnostic: UniversalWalletDiagnostic) {
-  return withFlightOwner(async () => {
   return run(ecosystem, 'walletFailure', [id, diagnostic], s => s.walletFailure(id, diagnostic));
-
-  });
 }
 export async function universalObserve(ecosystem: UniversalEcosystem, id: string) {
-  return withFlightOwner(async () => { return run(ecosystem, 'observe', [id], s => s.observe(id));
-  });
+  return run(ecosystem, 'observe', [id], s => s.observe(id));
 }
 export async function universalStatus(ecosystem: UniversalEcosystem, id: string): Promise<Result<UniversalRecord>> {
-  return withFlightOwner(async () => { return run(ecosystem, 'status', [id], s => s.load(id));
-  });
+  return run(ecosystem, 'status', [id], s => s.load(id));
 }
 /** The signed-in wallet's universal runs, newest first, so a run can be recovered from any browser. */
 export async function universalRuns(ecosystem: UniversalEcosystem): Promise<Result<UniversalRunSummary[]>> {
-  return withFlightFlowAccess(async () => {
   let principal: string | null;
   try { principal = await principalFor(ecosystem); } catch (cause) { return reportUniversalFailure(cause, 'request'); }
   if (!principal) return { ok: false, code: 'WALLET_SESSION_REQUIRED' };
@@ -265,6 +226,4 @@ export async function universalRuns(ecosystem: UniversalEcosystem): Promise<Resu
     }
     return { ok: true, value: runs };
   } catch (cause) { return reportUniversalFailure(cause, 'request'); }
-
-  });
 }

@@ -16,8 +16,6 @@ import { orcaPositionRequestOf, orcaPositionRequestOfMarker, workflowPositionMan
 import type { LiquidityPositionPoolInput } from '../domain/commands';
 import { lendingPositionPreparationRefusal } from '../domain/solana-lending-positions';
 import { solanaLendingProtocolOfWorkflow, type SolanaLendingInput } from '../domain/solana-lending-authoring';
-import { flightWalletAccess } from '../app/flight-wallet-action';
-import { FLIGHT_REFUSAL_HREF, flightRefusal } from '../domain/flight-refusal';
 import { selectOwnerRuntime, type OwnerRuntimeSignals } from '../domain/runtime-selection';
 import { compositionWorkflow, deliveredByRun, DELIVERY_READABLE, deliveredByRecord, localExecutionHolds, SEQUENCE_RUNTIMES, SINGLE_CARD_RUNTIMES, singleCardFallsBack, sequenceOrder, stepAssets,
   type SequenceStep } from '../domain/workflow-sequence';
@@ -110,7 +108,7 @@ import { SummaryBar } from './summary-bar';
 import type { SimulationSource } from '../domain/simulation-presentation';
 import { SimulateWorkspace } from './simulate-workspace';
 import { ReviewSummaryPanel } from './review-summary-panel';
-import { networkQuestionPending, flightRefusalPlacement, flightSignerFor, recordNeedsAttention } from '../domain/approved-ux';
+import { networkQuestionPending, recordNeedsAttention } from '../domain/approved-ux';
 import { projectSimulation, simulationAmount, simulationError, simulationStatusPresentation } from '../domain/simulation-presentation';
 import { SigningSurface, type SigningCardRequest } from './signing-surface';
 import { TopBar, type ProductSection, type TopBarWalletView } from './top-bar';
@@ -595,15 +593,6 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const authoredStepChain = runtimeWorkflow.nodes.find(node => !node.actionType.startsWith('mock-'))?.chainId ?? null;
   const reviewBinding = useReviewAuthorization(simulationSource.kind, authoredStepChain);
   const stepChain = authoredStepChain ?? reviewBinding.authorization.chain;
-  // P0 (owner test 2026-11-12): the Flight decision for the signing wallet, read before each simulation (`flightWalletAccess`). A refusal is shown
-  // as this simulation's own classified blocker ("Wallet not linked to your FloFi account"), never as a failed simulation; it applies only while
-  // the same wallet is connected, and nothing was quoted, simulated or sent for it.
-  // It never masks a run's own state: with an execution started or live, a previous record, a recovery or a retired Review, those keep their
-  // own words (a Flight sentence there would read as if nothing had been sent).
-  // The wallet checked is the signer of the step being simulated, by its chain family (a mixed EVM/Solana workflow's EVM step is signed by the EVM
-  // wallet even when the whole workflow's wallet kind is Solana) — the owner that step's flow call names.
-  const flightSigner = flightSignerFor(stepChain, { evm: connectedWallet.account ?? null, solana: solanaSession?.account.address ?? null, fallback: reviewBinding.wallet.account });
-  const [flightBlock, setFlightBlock] = useState<{ readonly owner: string; readonly code: string; readonly workflowId: string } | null>(null);
   // The position store's run has its own lifecycle projection (the same projections the shared hook applies to the mint run).
   const positionServed = simulationSource.kind === 'uniswap-pool' && uniswapPosition.engaged;
   const sharedProgress = useExecutionLifecycle(simulationSource.kind, reviewBinding.wallet), positionProgress = useUniswapPositionExecutionLifecycle(reviewBinding.wallet);
@@ -612,19 +601,6 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // BUILD-FIX-UX-001: a final run of another (new or edited) workflow has not started this workflow's execution; its record is unchanged.
   const executionStart = executionProgress.started && !currentExecution(executionProgress) ? { ...recordedStart, started: false } : recordedStart;
   const sourceState = simulationSource.state as { readonly record?: unknown; readonly run?: unknown; readonly recoveryOnly?: boolean; readonly retired?: boolean; readonly busy?: boolean };
-  const flightHere = Boolean(flightBlock && flightSigner && flightBlock.owner.toLowerCase() === flightSigner.toLowerCase() && flightBlock.workflowId === state.workflow.workflowId);
-  // Only evidence that something ran, may have run, or a record that needs attention keeps the run's own words. A simulation-only record or run
-  // (nothing sent) is replaced by the refusal: the previous simulation is never presented as this request's result.
-  const flightPlacement = flightRefusalPlacement({ applies: flightHere, busy: Boolean(sourceState.busy), recoveryOnly: Boolean(sourceState.recoveryOnly),
-    recordAttention: recordNeedsAttention(sourceState.record), executionStarted: executionStart.started || Boolean(currentExecution(executionProgress)) });
-  if (flightPlacement === 'SOURCE') simulationSource = { ...simulationSource, state: { ...simulationSource.state, error: flightBlock!.code } } as SimulationSource;
-  // While Flight is being asked the simulation is already under way for the owner: the lifecycle control shows "Simulating workflow…" (locked),
-  // so a second click can never start a second simulation (e2e: workflow-ux-execution held server actions).
-  const [preflighting, setPreflighting] = useState(false);
-  const preflight = useRef(false);
-  if (preflighting && !simulationSource.state.busy) simulationSource = { ...simulationSource, state: { ...simulationSource.state, busy: true } } as SimulationSource;
-  // Where the run keeps its own words, the refusal is still said — never swallowed — as a notice that keeps what was already sent tracked.
-  const flightNotice = flightPlacement === 'NOTICE' ? flightRefusal(flightBlock!.code) : null;
   const [restoredBinding, setRestoredBinding] = useState({ epoch: restorationEpoch, key: null as string | null });
   if (restoredBinding.epoch !== restorationEpoch) setRestoredBinding({ epoch: restorationEpoch, key: reviewBinding.authorization.key });
   if (restorationEpoch > 0 && (restoredBinding.epoch !== restorationEpoch || restoredBinding.key === reviewBinding.authorization.key))
@@ -775,7 +751,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const simulationRequest = { workflow: state.workflow, runtime: runtimeWorkflow, signer, kind: simulationSource.kind, incomplete: Boolean(authoringIncomplete) };
   const currentSimulationRequest = useRef(simulationRequest);
   currentSimulationRequest.current = simulationRequest;
-  // P0: Flight first, for the same wallet the API binds; the runtime simulates only when that wallet may act (a refusal is a value, not a throw).
+  // A call from a stale render (another workflow, runtime, signer or kind) starts nothing.
   // BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001 (final wallet-execution review): the simulation FloFi starts by itself is non-interactive — the Router
   // and Transfer stores never open the wallet selector or ask for a sign-in then (their inline error instead); every other runtime's simulation is
   // read-only already. Only an explicit `{ quiet: true }` selects it (an event object passed by a click never does).
@@ -783,30 +759,13 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     : simulationSource.kind === 'router' ? () => refreshBridgeAfterApproval(routerState.record, runtimeWorkflow, routerState.retired) ? routerState.refresh() : routerState.simulate({ interactive: false })
     : simulateRuntime;
   const simulateAgain = async (options?: { readonly quiet?: true }): Promise<void> => {
-    if (automationMismatch || preflight.current) return; // a click while Flight is being asked starts nothing more
+    if (automationMismatch) return;
     // P0 hotfix (execution continuity): a finished sequence has no step left to simulate; its last step is never simulated (or offered) again.
     if (sequence?.finished) return;
-    preflight.current = true; setPreflighting(true);
-    let simulation: Promise<unknown> | undefined;
-    try {
-      let access: Awaited<ReturnType<typeof flightWalletAccess>> | null = null;
-      if (flightSigner) {
-        // FIX-09: a Flight check that never answers never leaves the simulation locked on "Simulating workflow…"; the runtime's own
-        // authorization checks still protect execution (an unanswered read fails open exactly like a failed one, as before).
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        try { access = await Promise.race([flightWalletAccess(flightSigner).catch(() => null),
-          new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 20_000); })]); }
-        finally { clearTimeout(timer); }
-      }
-      const latest = currentSimulationRequest.current;
-      if (latest.incomplete || latest.workflow !== simulationRequest.workflow || latest.runtime !== simulationRequest.runtime ||
-        latest.signer !== simulationRequest.signer || latest.kind !== simulationRequest.kind) return;
-      if (flightSigner && access && !access.ok) { setFlightBlock({ owner: flightSigner, code: access.code, workflowId: state.workflow.workflowId }); return; }
-      setFlightBlock(null);
-      // Started before the lock lifts, so the runtime's own busy state takes over in the same update (no enabled gap between the two).
-      simulation = Promise.resolve(options?.quiet === true ? simulateQuietly() : simulateRuntime());
-    } finally { preflight.current = false; setPreflighting(false); }
-    await simulation;
+    const latest = currentSimulationRequest.current;
+    if (latest.incomplete || latest.workflow !== simulationRequest.workflow || latest.runtime !== simulationRequest.runtime ||
+      latest.signer !== simulationRequest.signer || latest.kind !== simulationRequest.kind) return;
+    await Promise.resolve(options?.quiet === true ? simulateQuietly() : simulateRuntime());
   };
   const walletConnection = useWalletConnection(stepChain);
   const requiredSigningChain = !('retired' in simulationSource.state && simulationSource.state.retired) && authorization.chain
@@ -1027,7 +986,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     // APPV2 (conversation history): with a conversation identity given by the presentation, a new workflow from scratch is a new conversation.
     planRead.current++;
     conversationBinding?.renew();
-    setFlightBlock(null); createNewWorkflow(); setWorkflowName('Your Workflow'); selectAction(null); setSaveNotice(null); setShowVerification(false); setAutomateCanvas(false);
+    createNewWorkflow(); setWorkflowName('Your Workflow'); selectAction(null); setSaveNotice(null); setShowVerification(false); setAutomateCanvas(false);
     setWorkflowEpoch(epoch => epoch + 1);
   }
   function startNewWorkflow() { resetForNewWorkflow(); setTab('Build'); }
@@ -1374,11 +1333,6 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const canvasReady = !isPristineDraft(state.workflow) || !canvasRestoring;
   if (tab === BUILD_ENTRY && section === null && !entryFresh && canvasReady && !entryDraft.trim() && !conversation.busy) setSection('Build');
   // Every shell that calls `simulateAgain` (the workspace and the /approve signing surface) states a Flight refusal the run keeps its words over.
-  const flightHref = flightNotice ? FLIGHT_REFUSAL_HREF[flightNotice.action] : null;
-  const flightNoticeView = flightNotice && <div className="error-banner flight-run-notice" role="alert"><strong>{tr(flightNotice.title)}</strong>
-    <span>{tr(flightNotice.message)}{/already sent stays tracked/.test(flightNotice.message) ? null : <> {tr('Anything already sent stays tracked.')}</>}</span>
-    {flightHref && <a className="secondary" href={flightHref} {...surface === 'signing' ? { target: '_blank', rel: 'noopener noreferrer' } : {}}>
-      {tr(flightNotice.action === 'LINK_WALLET' ? 'Open Credentials' : flightNotice.action === 'SIGN_IN' ? 'Sign in' : 'Open Board')}</a>}</div>;
   const entry = chatFirst;
   // APPV2: the secondary page's element is built by one function, so the page's own route and an optional presentation show the same element.
   const secondaryPage = (id: SecondaryWorkspace['id'], secondaryPresentation?: SecondaryPresentation) => <SecondaryProductWorkspace workspace={id} presentation={secondaryPresentation} workflows={{ ...pageWorkflows, loading: pageLibrary.loading, connected: Boolean(pageOwner), restoring: pageRestoring, activityAccount: pageOwner?.address ?? null, verification: pageOwner && pageLibrary.error === 'WALLET_SESSION_REQUIRED' ? <WorkflowVerification namespace={pageOwner.namespace} account={pageOwner.address} proof={pageProof} onRefresh={pageWorkflows.refresh}/> : undefined,
@@ -1400,7 +1354,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     newConversation: startNewChatWorkflow, saveWorkflow: () => void saveCurrentWorkflow(), navigate: path => navigate?.(path), setTab,
     topBar: wallet => <TopBar compact={autoPrepare} tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering} entry={entry} newWorkflow={startNewChatWorkflow} wallet={wallet}/>,
     pendingSignatures: signatures.count,
-    notices: <>{betaNotice}{area === 'editor' && flightNoticeView}{(area === 'chat' || area === 'editor') &&
+    notices: <>{betaNotice}{(area === 'chat' || area === 'editor') &&
       <AutomationInbox owner={pageOwner} proven={Boolean(pageOwner && pageProof.proven === pageOwner.address)} sharedCount={signatures.proposals} open={() => navigate?.('/app/automations')}/>}</>,
     observingExecution: Boolean(executionProgress.started || workflowRunHere.started || sequenceRestore || sequence?.completed.length),
     body, page: secondaryPage, conversation, workflow: state.workflow, proposal, draft: entryDraft, setDraft: setEntryDraft,
@@ -1416,7 +1370,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
       // Even two conversations about the same saved revision have independent
       // drafts and Review lifetimes. Invalid saved content leaves an empty draft.
       planRead.current++;
-      setFlightBlock(null); createNewWorkflow(); selectAction(null); setAutomateCanvas(false);
+      createNewWorkflow(); selectAction(null); setAutomateCanvas(false);
       if (planned) restoreWorkflow(workflow);
       else adoptDraftIdentity(workflow.workflowId);
       setSaveNotice(null); setShowVerification(false); setEntryDraft('');
@@ -1427,7 +1381,6 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const present = surface === 'workspace' ? presentation : undefined;
   if (surface === 'signing') return <div className="app-shell signing-shell" inert={!interactive}><a className="skip-link" href="#workspace">{tr("Skip to workspace")}</a>
     <TopBar compact tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering}/>
-    {flightNoticeView}
     {bitcoinTransfer || bitcoinBridge ? <main id="workspace" className="main"><div className="approval-notice-slot" ref={approvalSlot}/></main>
       : <SigningSurface {...lifecycleState} controls={lifecycleControls} workflowName={workflowName} simulate={simulateAgain} simulationDisabled={simulationDisabled || !actionable}
       simulationReason={simulationReason} destinationIssue={destinationBlocked} destinationLoading={Boolean(destinationLoading)} destinationActions={destinationActions}
@@ -1636,7 +1589,6 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     {approvalSlot && <div className="approval-notice-slot" ref={approvalSlot}/>}
     {/* Execution UX regression fixes: no previous-workflow banner here. Previous and ongoing executions are in My Workflows (and the Dashboard);
         their records keep being reconciled server-side, and a run of the shown workflow is followed in place. */}
-    {flightNoticeView}
     <AutomationInbox owner={owner} proven={Boolean(owner && proof.proven === owner.address)} open={() => navigate?.('/app/automations')}/>
     {/* BUILD-FLOFI-CONVERSATIONAL-001: on Simulate and Execute the same conversation continues beside the stage (complementary to main). */}
     {stage}{/* BUILD-FLOFI-UX-EDITOR-FINOPS-001: one contextual footer on every stage of the public Editor (step count, the stage's status, ONE primary action). */}

@@ -2,10 +2,8 @@
 /** BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: the wallet activity GET route reads only for the wallet's owner, same-origin, never cached. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const access = vi.fn(async (work: () => Promise<unknown>) => work());
 const principals = vi.fn(async () => [{ namespace: 'eip155', address: '0x' + 'a'.repeat(40) }]);
 const read = vi.fn(async (input: { account: string; cursor: string | null }) => ({ account: input.account, transfers: [], coverage: [], cursor: null, hidden: 0 }));
-vi.mock('../../../../server/flight-access', () => ({ withFlightAccess: (work: () => Promise<unknown>) => access(work) }));
 vi.mock('../../../../server/history-principals', () => ({ historyPrincipals: () => principals() }));
 vi.mock('../../../../server/wallet-activity', async importOriginal => ({ ...await importOriginal<typeof import('../../../../server/wallet-activity')>(),
   readWalletActivity: (input: { account: string; cursor: string | null }) => read(input) }));
@@ -20,11 +18,11 @@ const get = (query = '', headers: Record<string, string> = { 'sec-fetch-site': '
   GET(new Request(`https://flofi.test/api/dashboard/activity${query}`, { headers }));
 
 describe('GET /api/dashboard/activity', () => {
-  beforeEach(() => { access.mockClear(); read.mockClear(); principals.mockClear(); });
+  beforeEach(() => { read.mockClear(); principals.mockClear(); });
   it('reads one page for a wallet this browser or the signed-in account holds, through the Flight boundary, never cached', async () => {
     const response = await get('', { 'sec-fetch-site': 'same-origin', 'x-flofi-account': owner, 'x-flofi-cursor': 'abc' });
     expect(response.status).toBe(200); expect(response.headers.get('cache-control')).toBe('no-store');
-    expect(read).toHaveBeenCalledWith({ account: owner, cursor: 'abc' }); expect(access).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledWith({ account: owner, cursor: 'abc' });
   });
   it('refuses another wallet (no proof, no account link) without reading anything', async () => {
     const response = await get('', { 'sec-fetch-site': 'same-origin', 'x-flofi-account': '0x' + 'b'.repeat(40) });

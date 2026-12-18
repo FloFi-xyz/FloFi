@@ -154,10 +154,6 @@
       "path": "apps/reference-dapp/src/app/wallet-session-action.test.ts",
       "stage": "unit"
     },
-    "app.automations.beta-access.pg": {
-      "path": "apps/reference-dapp/src/automations/beta-access.pg.test.ts",
-      "stage": "postgres"
-    },
     "app.automations.boundaries": {
       "path": "apps/reference-dapp/src/automations/boundaries.test.ts",
       "stage": "unit"
@@ -198,8 +194,8 @@
       "path": "apps/reference-dapp/backend/automation-production.pg.test.ts",
       "stage": "postgres"
     },
-    "app.backend.beta-access.pg": {
-      "path": "apps/reference-dapp/backend/beta-access.pg.test.ts",
+    "app.backend.execution-pause.pg": {
+      "path": "apps/reference-dapp/backend/execution-pause.pg.test.ts",
       "stage": "postgres"
     },
     "app.backend.flight-admin.pg": {
@@ -216,14 +212,6 @@
     },
     "app.backend.support-recovery-cloud.pg": {
       "path": "apps/reference-dapp/backend/support-recovery-cloud.pg.test.ts",
-      "stage": "postgres"
-    },
-    "app.channels.beta-access": {
-      "path": "apps/reference-dapp/src/channels/beta-access.test.ts",
-      "stage": "unit"
-    },
-    "app.channels.beta-access.pg": {
-      "path": "apps/reference-dapp/src/channels/beta-access.pg.test.ts",
       "stage": "postgres"
     },
     "app.channels.core.approval": {
@@ -465,10 +453,6 @@
       "path": "apps/reference-dapp/src/domain/editor-run.test.ts",
       "stage": "unit"
     },
-    "app.domain.flight-refusal": {
-      "path": "apps/reference-dapp/src/domain/flight-refusal.test.ts",
-      "stage": "unit"
-    },
     "app.domain.solana-refusal": {
       "path": "apps/reference-dapp/src/domain/solana-refusal.test.ts",
       "stage": "unit"
@@ -637,14 +621,6 @@
       "path": "apps/reference-dapp/src/editor/workflow-strategy.test.ts",
       "stage": "unit"
     },
-    "app.flight.beta-access": {
-      "path": "apps/reference-dapp/src/flight/beta-access.test.ts",
-      "stage": "unit"
-    },
-    "app.flight.beta-access.pg": {
-      "path": "apps/reference-dapp/src/flight/beta-access.pg.test.ts",
-      "stage": "postgres"
-    },
     "app.flight.campaign": {
       "path": "apps/reference-dapp/src/flight/campaign.test.ts",
       "stage": "unit"
@@ -728,10 +704,6 @@
     "app.mcp.automation-status": {
       "path": "apps/reference-dapp/src/mcp/automation-status.test.ts",
       "stage": "unit"
-    },
-    "app.mcp.beta-access.pg": {
-      "path": "apps/reference-dapp/src/mcp/beta-access.pg.test.ts",
-      "stage": "postgres"
     },
     "app.mcp.deadline": {
       "path": "apps/reference-dapp/src/mcp/deadline.test.ts",
@@ -874,8 +846,8 @@
       "path": "apps/reference-dapp/src/server/execution-guard.test.ts",
       "stage": "unit"
     },
-    "app.server.flight-access": {
-      "path": "apps/reference-dapp/src/server/flight-access.test.ts",
+    "app.server.wallet-principal": {
+      "path": "apps/reference-dapp/src/server/wallet-principal.test.ts",
       "stage": "unit"
     },
     "app.server.history-principals": {
@@ -1704,10 +1676,6 @@
     },
     "app.flight.account-continue": {
       "path": "apps/reference-dapp/src/flight/account-continue.test.ts",
-      "stage": "unit"
-    },
-    "app.flight.other-account": {
-      "path": "apps/reference-dapp/src/flight/other-account.test.ts",
       "stage": "unit"
     },
     "app.e2e.chat-review-overflow": {
@@ -3353,6 +3321,10 @@
       "path": "apps/reference-dapp/src/mcp/bitcoin-origin-quote.test.ts",
       "stage": "unit"
     },
+    "app.mcp.account-binding.pg": {
+      "path": "apps/reference-dapp/src/mcp/account-binding.pg.test.ts",
+      "stage": "postgres"
+    },
     "app.mcp.bitcoin-origin-quote.pg": {
       "path": "apps/reference-dapp/src/mcp/bitcoin-origin-quote.pg.test.ts",
       "stage": "postgres"
@@ -3406,7 +3378,6 @@
     "app.app.api.flofi.journey.route",
     "app.app.wallet-session-action",
     "app.automations.boundaries",
-    "app.channels.beta-access",
     "app.channels.core.copilot-assist",
     "app.channels.core.delivery",
     "app.channels.core.workflow",
@@ -3424,7 +3395,6 @@
     "app.domain.journey-metrics",
     "app.domain.saved-recipients",
     "app.editor.chat-canvas-parity",
-    "app.flight.beta-access",
     "app.flight.campaign",
     "app.flight.email.templates",
     "app.flight.identity-http",
@@ -3445,7 +3415,7 @@
     "app.server.copilot-metrics",
     "app.server.copilot-orchestration",
     "app.server.execution-guard",
-    "app.server.flight-access",
+    "app.server.wallet-principal",
     "app.server.journey-telemetry",
     "app.server.lending-composition-service",
     "app.server.native-signing.pages",
@@ -4480,7 +4450,6 @@
         "app.automations.schedule",
         "app.automations.scheduler.pg",
         "app.backend.automation-production.pg",
-        "app.automations.beta-access.pg",
         "app.app.api.automations.overview.route",
         "app.app.automation-reads"
       ],
@@ -4542,9 +4511,7 @@
         "app.channels.core.delivery",
         "app.channels.core.workflow",
         "app.channels.telegram.workflow.pg",
-        "app.channels.whatsapp.journey.pg",
-        "app.channels.beta-access",
-        "app.channels.beta-access.pg"
+        "app.channels.whatsapp.journey.pg"
       ],
       "gaps": [
         "WhatsApp is fixture-only; Telegram provider delivery needs configured acceptance; no cross-provider live guarantee."
@@ -5336,7 +5303,6 @@
         "apps/reference-dapp/src/channels/core/subscriber.ts",
         "apps/reference-dapp/src/channels/core/types.ts",
         "apps/reference-dapp/src/channels/dispatch-http.ts",
-        "apps/reference-dapp/src/channels/flight-gate.ts",
         "apps/reference-dapp/src/channels/http.ts",
         "apps/reference-dapp/src/channels/learning-runtime.ts",
         "apps/reference-dapp/src/channels/native-signing.ts",
@@ -5370,8 +5336,6 @@
         "app.channels.core.delivery",
         "app.channels.core.workflow",
         "app.channels.route-discovery",
-        "app.channels.beta-access",
-        "app.channels.beta-access.pg",
         "app.channels.telegram.learning.pg",
         "app.channels.telegram.workflow.pg",
         "app.channels.whatsapp.journey.pg",
@@ -7047,7 +7011,6 @@
         "apps/reference-dapp/src/domain/secondary-workspaces.ts",
         "apps/reference-dapp/src/domain/sequence-presentation.ts",
         "apps/reference-dapp/src/domain/simulation-presentation.ts",
-        "apps/reference-dapp/src/domain/flight-refusal.ts",
         "apps/reference-dapp/src/domain/simulation-unavailable.ts",
         "apps/reference-dapp/src/domain/solana-refusal.ts",
         "apps/reference-dapp/src/domain/usd-estimate.ts",
@@ -7093,7 +7056,6 @@
         "app.domain.wallet-portfolio",
         "app.domain.editor-overview",
         "app.domain.editor-run",
-        "app.domain.flight-refusal",
         "app.domain.solana-refusal",
         "app.domain.sequence-presentation",
         "app.domain.p0-swap-bridge-connections",
@@ -7334,15 +7296,13 @@
         "apps/reference-dapp/src/components/flight/flight-transition.tsx",
         "apps/reference-dapp/src/flight/board-arrival.ts",
         "apps/reference-dapp/src/flight/account-continue.ts",
-        "apps/reference-dapp/src/flight/held-elsewhere.ts",
-        "apps/reference-dapp/src/flight/other-account.ts"
+        "apps/reference-dapp/src/flight/held-elsewhere.ts"
       ],
       "suites": [
         "app.flight.campaign",
         "app.flight.launch",
         "app.e2e.flight",
-        "app.flight.account-continue",
-        "app.flight.other-account"
+        "app.flight.account-continue"
       ],
       "gaps": [
         "Browser profiles cover selected journeys; full accessibility audit, device matrix and language completeness remain acceptance gaps. The Portuguese /board copy is a translation of English-only boards, pending team review."
@@ -7602,7 +7562,6 @@
         "apps/reference-dapp/src/mcp/app/panel.ts",
         "apps/reference-dapp/src/mcp/approval-profile.ts",
         "apps/reference-dapp/src/mcp/automations.ts",
-        "apps/reference-dapp/src/mcp/beta-access.ts",
         "apps/reference-dapp/src/mcp/config.ts",
         "apps/reference-dapp/src/mcp/deadline.ts",
         "apps/reference-dapp/src/mcp/execution.ts",
@@ -7628,7 +7587,8 @@
         "apps/reference-dapp/src/mcp/tools.ts",
         "apps/reference-dapp/src/platform/output-guard.ts",
         "apps/reference-dapp/src/mcp/financial-display.ts",
-        "apps/reference-dapp/src/mcp/market.ts"
+        "apps/reference-dapp/src/mcp/market.ts",
+        "apps/reference-dapp/src/mcp/account-binding.ts"
       ],
       "suites": [
         "app.mcp.tool-schemas",
@@ -7649,7 +7609,6 @@
         "app.platform.engineering-continuity",
         "app.platform.intelligence-parity",
         "app.mcp.gateway-deadline",
-        "app.mcp.beta-access.pg",
         "app.mcp.account-tools",
         "app.mcp.app.panel",
         "app.platform.external-single-step",
@@ -7663,7 +7622,8 @@
         "app.server.solana-lending-flow",
         "app.platform.solana-lending-surfaces",
         "app.mcp.market-intelligence",
-        "app.mcp.request-facts"
+        "app.mcp.request-facts",
+        "app.mcp.account-binding.pg"
       ],
       "gaps": [
         "External ChatGPT/Claude OAuth and approval acceptance remains manual; local gateway tests do not certify hosted clients."
@@ -11258,24 +11218,18 @@
       ],
       "sharedFinancialCore": true,
       "sources": [
-        "apps/reference-dapp/src/flight/beta-access.ts",
         "apps/reference-dapp/src/flight/beta-context.ts",
-        "apps/reference-dapp/src/server/flight-access.ts",
-        "apps/reference-dapp/src/app/flight-wallet-action.ts",
         "apps/reference-dapp/src/server/execution-guard.ts",
-        "apps/reference-dapp/src/server/flight-gate.ts"
+        "apps/reference-dapp/src/server/wallet-principal.ts"
       ],
       "suites": [
-        "app.flight.beta-access",
-        "app.flight.beta-access.pg",
-        "app.server.flight-access",
         "app.server.execution-guard",
-        "app.backend.beta-access.pg",
-        "app.domain.flight-refusal",
-        "app.flight.board-access-http"
+        "app.flight.board-access-http",
+        "app.server.wallet-principal",
+        "app.backend.execution-pause.pg"
       ],
       "gaps": [
-        "Temporary team policy is tested in the required beta-access unit/PostgreSQL suites and guarded flight-team-early-access browser profile. Its e2e/flight-team-clock.mjs preload is an engineering-only fixture excluded from the maintained production source inventory; no hosted-clock or real-wallet acceptance is established.",
+        "BUILD-POST-LAUNCH-CLEANUP-001 retired the closed-beta access gate, its team early-access policy and their suites/browser profiles; this module keeps the execution guard, the BFF-to-API account identity contract and the wallet principal parser. Public account identity (no silent duplicate, explicit move, linked Google) is certified by the flight browser profile.",
         "Local PostgreSQL and provider stand-ins prove request/session/tenant/wallet isolation and emergency pause behavior; live Privy devices, coordinated hosted rollout and external-wallet prompts already released require owner acceptance. No public financial execution is certified."
       ]
     },
@@ -12145,18 +12099,16 @@
     "app.admin.http.pg",
     "app.admin.settings.pg",
     "app.admin.support-http.pg",
-    "app.automations.beta-access.pg",
     "app.automations.multichain.pg",
     "app.automations.remote.pg",
     "app.automations.replace.pg",
     "app.automations.scheduler.pg",
     "app.backend.api-failover.pg",
     "app.backend.automation-production.pg",
-    "app.backend.beta-access.pg",
+    "app.backend.execution-pause.pg",
     "app.backend.flight-admin.pg",
     "app.backend.pix-payment-cloud.pg",
     "app.backend.support-recovery-cloud.pg",
-    "app.channels.beta-access.pg",
     "app.channels.telegram.learning.pg",
     "app.channels.telegram.workflow.pg",
     "app.channels.whatsapp.journey.pg",
@@ -12167,14 +12119,12 @@
     "app.developer.engine.pg",
     "app.developer.sdk.pg",
     "app.developer.webhooks.pg",
-    "app.flight.beta-access.pg",
     "app.flight.launch-1311.pg",
     "app.flight.launch.pg",
     "app.flight.recovery.pg",
     "app.flight.store.pg",
     "app.learning.automatic.pg",
     "app.learning.learning.pg",
-    "app.mcp.beta-access.pg",
     "app.mcp.handoff.workflow.pg",
     "app.mcp.link-integrity.pg",
     "app.mcp.oauth.server.pg",
@@ -12248,6 +12198,7 @@
     "app.automations.account-notifications.pg",
     "app.admin.support.execution-reconciliation.pg",
     "app.workflow-runs.expiry-observation.pg",
-    "app.backend.bitcoin-transfer-cloud.pg"
+    "app.backend.bitcoin-transfer-cloud.pg",
+    "app.mcp.account-binding.pg"
   ]
 }

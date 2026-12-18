@@ -22,7 +22,6 @@ vi.mock('../server/copilot-metrics-store', () => ({ copilotMetricsEnabled: () =>
 vi.stubEnv('FLOFI_COPILOT', 'live');
 vi.stubEnv('OPENAI_API_KEY', 'test-key');
 vi.stubEnv('OPENAI_COPILOT_MODEL', 'test-model');
-vi.stubEnv('FLOFI_BETA_ACCESS', undefined);
 const { copilotInterpret, copilotTurnReport } = await import('./copilot-action');
 
 const V1 = { messages: [{ role: 'user', text: 'Put 1 USDC into Aave on Base Sepolia' }] };

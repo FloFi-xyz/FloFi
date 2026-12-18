@@ -5,11 +5,13 @@
  * same `flofi_hs_` secrets, the same view, claim and application, and status sharing on by default only in the creating MCP account's
  * own browser (its sealed account cookie, read through the request's cookie reader).
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+// The FloFi account signed in in this "browser" (the verified account session the MCP approval profile reads).
+const signed = vi.hoisted(() => ({ identity: null as { accountId: string; sessionId: string } | null }));
+vi.mock('../accounts/account-host.ts', () => ({ accountHost: async () => ({}), currentAccountSession: async () => signed.identity }));
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
 import type { FlowName } from '../../backend/flows.ts';
 import { composeWorkflow } from '../engine/strategy-engine';
-import { withBetaIdentity } from '../flight/beta-context';
 import { session } from '../mcp/gateway.test-harness.ts';
 import { deriveKey } from '../mcp/oauth/config.ts';
 import { sealValue } from '../mcp/oauth/crypto.ts';
@@ -19,7 +21,7 @@ import { ACCOUNT_COOKIE } from '../mcp/oauth/server.ts';
 import { stateOf } from '../mcp/oauth/state.ts';
 import type { McpRuntime } from '../mcp/runtime.ts';
 import { applyApproval, claimApproval, viewApproval, type WalletRef } from '../platform/index.ts';
-import { shareAppliedMcpApproval, viewAppliedMcpApproval } from '../platform/approve.ts';
+import { shareAppliedMcpApproval } from '../platform/approve.ts';
 import { approvalContributors, approvalSurface } from './approval-surface.ts';
 
 let t: TestDatabase;
@@ -83,7 +85,7 @@ describe('BUILD-DEVELOPER-001 the deployment approval surface', () => {
     expect((await viewApproval(await surfaceWith('ma1.e30.forged'), a.secret, [])).sameAccount).toBe(false);
   });
 
-  it('keeps a retained MCP cookie from borrowing another signed-in Flight account', async () => {
+  it('keeps a retained MCP cookie from borrowing another signed-in FloFi account', async () => {
     const approval = await mcpApproval();
     const alice = { accountId: 'acct_' + '1'.repeat(32), sessionId: '2'.repeat(32) };
     const bob = { accountId: 'acct_' + '3'.repeat(32), sessionId: '4'.repeat(32) };
@@ -95,61 +97,20 @@ describe('BUILD-DEVELOPER-001 the deployment approval surface', () => {
     }
     await t.db.query(`INSERT INTO flight_beta_mcp_accounts (tenant_id, mcp_account_id, flofi_account_id, session_id)
       VALUES ('default', $1, $2, $3)`, [approval.account, alice.accountId, alice.sessionId]);
-    const surface = await surfaceWith(accountCookie(approval.account), [], oauthEnv({ FLOFI_MCP: 'enabled', FLOFI_BETA_ACCESS: 'beta' }));
+    const surface = await surfaceWith(accountCookie(approval.account), [], oauthEnv({ FLOFI_MCP: 'enabled' }));
     const view = () => viewApproval(surface, approval.secret, []);
+    const as = async <T>(identity: { accountId: string; sessionId: string } | null, work: () => Promise<T>): Promise<T> => {
+      signed.identity = identity; try { return await work(); } finally { signed.identity = null; }
+    };
     expect(await view()).toMatchObject({ sameAccount: false, statusShared: false });
-    expect(await withBetaIdentity(renewedAlice, view)).toMatchObject({ sameAccount: true, statusShared: false });
-    expect(await withBetaIdentity(bob, view)).toMatchObject({ sameAccount: false, statusShared: false });
+    expect(await as(renewedAlice, view)).toMatchObject({ sameAccount: true, statusShared: false });
+    expect(await as(bob, view)).toMatchObject({ sameAccount: false, statusShared: false });
     const wallets = [evm(2)];
-    expect(await withBetaIdentity(bob, () => claimApproval(surface, approval.secret, wallets, null)))
+    expect(await as(bob, () => claimApproval(surface, approval.secret, wallets, null)))
       .toMatchObject({ view: { sameAccount: false, status: 'CLAIMED', statusShared: false } });
-    expect(await withBetaIdentity(bob, () => applyApproval(surface, approval.secret, wallets, WORKFLOW)))
+    expect(await as(bob, () => applyApproval(surface, approval.secret, wallets, WORKFLOW)))
       .toMatchObject({ status: 'APPLIED', statusShared: false });
-    await expect(withBetaIdentity(bob, () => shareAppliedMcpApproval(surface, approval.approvalId, wallets, true)))
+    await expect(as(bob, () => shareAppliedMcpApproval(surface, approval.approvalId, wallets, true)))
       .rejects.toThrow('HANDOFF_NOT_FOUND');
-  });
-
-  it('allows only the historically bound Flight owner to change receipt consent without another wallet proof', async () => {
-    const approval = await mcpApproval(), other = await mcpApproval();
-    const accountId = 'acct_' + '7'.repeat(32), sessionId = '8'.repeat(32), owner = evm(7);
-    await t.db.query(`INSERT INTO flofi_accounts (tenant_id, account_id) VALUES ('default', $1)`, [accountId]);
-    await t.db.query(`INSERT INTO flofi_account_sessions (tenant_id, account_id, session_id, method, authenticated_at, expires_at)
-      VALUES ('default', $1, $2, 'EIP155', now(), now() + interval '1 hour')`, [accountId, sessionId]);
-    await t.db.query(`INSERT INTO flofi_account_identities (tenant_id, account_id, kind, subject) VALUES ('default', $1, 'EIP155', $2)`, [accountId, owner.address]);
-    await t.db.query(`INSERT INTO flight_beta_grants (tenant_id, account_id, source, source_ref, granted_at)
-      VALUES ('default', $1, 'INVITE', 'local-test', now() - interval '1 day')`, [accountId]);
-    await t.db.query(`INSERT INTO flight_beta_wallets (tenant_id, account_id, namespace, address, linked_at)
-      VALUES ('default', $1, 'eip155', $2, now() - interval '1 hour')`, [accountId, owner.address]);
-    await t.db.query(`INSERT INTO flight_beta_mcp_accounts (tenant_id, mcp_account_id, flofi_account_id, session_id)
-      VALUES ('default', $1, $2, $3)`, [approval.account, accountId, sessionId]);
-    const gated = oauthEnv({ FLOFI_MCP: 'enabled', FLOFI_BETA_ACCESS: 'beta' });
-    const browser = await surfaceWith(accountCookie(approval.account), [], gated);
-    const differentRequester = await surfaceWith(accountCookie(other.account), [], gated);
-    const noRequester = await surfaceWith(undefined, [], gated);
-    await withBetaIdentity({ accountId, sessionId }, async () => {
-      await claimApproval(browser, approval.secret, [owner], false);
-      await applyApproval(browser, approval.secret, [owner], WORKFLOW);
-      const read = () => viewAppliedMcpApproval(browser, approval.approvalId, []);
-      const change = (share: boolean) => shareAppliedMcpApproval(browser, approval.approvalId, [], share);
-      expect(await read()).toMatchObject({ receiptConsentAllowed: true, claimedByYou: false, authorized: false, statusShared: false });
-      for (const surface of [differentRequester, noRequester]) {
-        await expect(viewAppliedMcpApproval(surface, approval.approvalId, [])).rejects.toThrow('HANDOFF_NOT_FOUND');
-        await expect(shareAppliedMcpApproval(surface, approval.approvalId, [], true)).rejects.toThrow('HANDOFF_NOT_FOUND');
-      }
-      expect(await change(true)).toEqual({ statusShared: true });
-      expect(await change(false)).toEqual({ statusShared: false });
-      await t.db.query(`UPDATE flight_beta_wallets SET linked_at = now() + interval '1 second' WHERE tenant_id = 'default' AND account_id = $1`, [accountId]);
-      expect(await read()).not.toHaveProperty('receiptConsentAllowed');
-      await expect(change(true)).rejects.toThrow('HANDOFF_NOT_FOUND');
-      await t.db.query(`UPDATE flight_beta_wallets SET linked_at = now() - interval '1 hour' WHERE tenant_id = 'default' AND account_id = $1`, [accountId]);
-      await t.db.query(`UPDATE flofi_account_sessions SET revoked_at = now() WHERE tenant_id = 'default' AND session_id = $1`, [sessionId]);
-      expect(await read()).not.toHaveProperty('receiptConsentAllowed');
-      await expect(change(true)).rejects.toThrow('HANDOFF_NOT_FOUND');
-      // The claimant can always withdraw consent with their proven wallet, even once this account no longer qualifies to enable it.
-      await t.db.query(`UPDATE mcp_handoffs SET share_status = true WHERE tenant_id = 'default' AND handoff_id = $1`, [approval.approvalId]);
-      await expect(shareAppliedMcpApproval(browser, approval.approvalId, [owner], true)).rejects.toThrow('HANDOFF_NOT_FOUND');
-      expect(await shareAppliedMcpApproval(browser, approval.approvalId, [owner], false)).toEqual({ statusShared: false });
-      expect(await shareAppliedMcpApproval(browser, approval.approvalId, [evm(8)], false).catch((error: Error) => error.message)).toBe('HANDOFF_NOT_FOUND');
-    });
   });
 });

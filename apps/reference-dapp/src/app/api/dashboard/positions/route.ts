@@ -2,7 +2,6 @@
 
 import { positionsWalletKey, type PositionWallet } from '../../../../domain/defi-positions';
 import { readWalletPositions } from '../../../../server/defi-positions';
-import { withFlightAccess } from '../../../../server/flight-access';
 import { accountWalletPrincipals } from '../../../../server/history-principals';
 import { currentWalletPrincipals } from '../../../../server/session-principal';
 import { portfolioAccounts } from '../../../../server/wallet-portfolio';
@@ -29,17 +28,14 @@ export async function GET(request: Request) {
   }
 
   try {
-    return await withFlightAccess(async () => {
-      const [linked, proven] = await Promise.all([accountWalletPrincipals(), currentWalletPrincipals()]);
-      const wallets = new Map([...proven, ...linked].map(wallet => [positionsWalletKey(wallet), wallet]));
-      if (!expected) return Response.json({ ok: true, value: [...wallets.values()] }, { headers });
-      if (!wallets.has(positionsWalletKey(expected))) return refuse('POSITION_WALLET_UNVERIFIED', 403);
-      return Response.json({ ok: true, value: await readWalletPositions(expected) }, { headers });
-    });
+    const [linked, proven] = await Promise.all([accountWalletPrincipals(), currentWalletPrincipals()]);
+    const wallets = new Map([...proven, ...linked].map(wallet => [positionsWalletKey(wallet), wallet]));
+    if (!expected) return Response.json({ ok: true, value: [...wallets.values()] }, { headers });
+    if (!wallets.has(positionsWalletKey(expected))) return refuse('POSITION_WALLET_UNVERIFIED', 403);
+    return Response.json({ ok: true, value: await readWalletPositions(expected) }, { headers });
   } catch (error) {
     const code = error instanceof Error ? error.message : '';
     if (code === 'POSITION_SCAN_BUSY') return refuse(code, 429);
-    if (/^BETA_[A-Z_]+$/.test(code)) return refuse(code, 403);
     return refuse('POSITION_SCAN_UNAVAILABLE', 503);
   }
 }

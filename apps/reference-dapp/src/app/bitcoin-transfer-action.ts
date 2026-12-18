@@ -5,7 +5,6 @@ import { remoteApproval, remoteAutomationRecovery } from '../server/automation-o
 import type { ClaimedProposal } from '../platform/index';
 import { approvalSurface } from '../server/approval-surface';
 import { currentWalletPrincipals } from '../server/session-principal';
-import { flightProposalWallets } from '../server/flight-access';
 import { resumeApproval } from '../platform/approve';
 import { validateBitcoinTransferWorkflow } from '@defi-workflow-engine/reference-linter';
 import { isBitcoinOriginBridgeNode, readBitcoinOriginBridge, type BitcoinOriginBridgeFields, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
@@ -20,7 +19,6 @@ import { isBitcoinOriginBridgeNode, readBitcoinOriginBridge, type BitcoinOriginB
  */
 import { UNIVERSAL_ROUTER_DEPLOYMENT } from '@defi-workflow-engine/action-registry';
 import { createFileExecutionStorage } from '@defi-workflow-engine/reference-executor';
-import { withFlightAccess, withFlightOwner } from '../server/flight-access';
 import { provenBitcoinWallet, signedInAccount } from '../server/bitcoin-wallet/ownership';
 import { createBitcoinTransferService, type BitcoinSpendable, type BitcoinTransferBegin, type BitcoinTransferRecord,
   type BitcoinTransferService } from '../server/bitcoin-wallet/transfer-service';
@@ -91,27 +89,27 @@ async function guarded<T>(work: () => Promise<Result<T>>, fallback: string): Pro
 
 export type BitcoinTransferInfo = { readonly executionEnabled: boolean; readonly classifierConfigured: boolean; readonly network: string; readonly finalConfirmations: number };
 export async function bitcoinTransferInfo(): Promise<Result<BitcoinTransferInfo>> {
-  return withFlightAccess(() => guarded(() => run('info', [], async service => service.info()), 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+  return guarded(() => run('info', [], async service => service.info()), 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
 }
 /** Read-only: the proven wallet's verified spendable (plain, unreserved) balance, the live fee rate and the maximum sendable amount. */
 export async function bitcoinTransferSpendable(accessToken: string | null, owner: string, recipient?: string): Promise<Result<BitcoinSpendable>> {
-  return withFlightAccess(() => guarded(async () => {
+  return guarded(async () => {
     const proven = await provenBitcoinWallet(accessToken, owner);
     const args = recipient ? [proven.accountId, proven.address, recipient] : [proven.accountId, proven.address];
     return run('spendable', args, service => service.spendable(proven.address, recipient));
-  }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+  }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
 }
 /** Prepare + Validate: a new run with the exact unsigned transaction and its Review. Nothing is reserved or signed. */
 export async function bitcoinTransferSimulate(accessToken: string | null, request: { readonly owner: string; readonly recipient: string;
   readonly amount: BitcoinTransferAmount }, handoffId?: string): Promise<Result<BitcoinTransferRecord>> {
-  return withFlightAccess(() => guarded(async () => {
+  return guarded(async () => {
     const proven = await provenBitcoinWallet(accessToken, request?.owner);
     const body = { ...handoffId ? { handoffId } : {}, owner: proven.address, recipient: request.recipient, amount: request.amount, wallet: proven.wallet };
     const simulate = () => run('simulate', [proven.accountId, body], service => service.simulate(proven.accountId, body));
     if (handoffId === undefined) return simulate();
     // The existing proposal claimant identifies the browser session. Only the independently proven Bitcoin wallet can sign.
     const jar = await cookies(), surface = await approvalSurface(process.env, name => jar.get(name)?.value);
-    const proposal = await resumeApproval(surface, handoffId, await flightProposalWallets(await currentWalletPrincipals()));
+    const proposal = await resumeApproval(surface, handoffId, await currentWalletPrincipals());
     if (!proposal.workflow || proposal.view.workflowRun) throw new Error('HANDOFF_WORKFLOW_MISMATCH');
     const exact = validateBitcoinTransferWorkflow(proposal.workflow as SemanticWorkflow);
     if (body.amount.kind !== 'SATS' || body.amount.sats !== exact.amountSats || body.recipient !== exact.recipient)
@@ -119,26 +117,26 @@ export async function bitcoinTransferSimulate(accessToken: string | null, reques
     const result = await simulate();
     if (result.ok) await surface.handoffs.bindRuns(handoffId, [result.value.id]);
     return result;
-  }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+  }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
 }
 export async function bitcoinTransferReview(id: string, commitment: string): Promise<Result<BitcoinTransferRecord>> {
-  return withFlightAccess(() => guarded(async () => { const a = await account(); return run('review', [id, a, commitment], service => service.review(id, a, commitment)); },
-    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+  return guarded(async () => { const a = await account(); return run('review', [id, a, commitment], service => service.review(id, a, commitment)); },
+    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
 }
 export async function bitcoinTransferInvalidate(id: string): Promise<Result<BitcoinTransferRecord>> {
-  return withFlightOwner(() => guarded(async () => { const a = await account(); return run('invalidate', [id, a], service => service.invalidate(id, a)); },
-    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+  return guarded(async () => { const a = await account(); return run('invalidate', [id, a], service => service.invalidate(id, a)); },
+    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
 }
 /** Authorize: reserves the reviewed outpoints and returns the PSBT for the owner's wallet. The wallet must still be the reviewed, proven one. */
 export async function bitcoinTransferBegin(accessToken: string | null, id: string, owner: string): Promise<Result<BitcoinTransferBegin>> {
-  return withFlightAccess(() => guarded(async () => {
+  return guarded(async () => {
     const proven = await provenBitcoinWallet(accessToken, owner);
     const current = await run('status', [id, proven.accountId], service => service.status(id, proven.accountId));
     if (!current.ok) return current;
     const review = current.value.review;
     if (review.handoffId) {
       const jar = await cookies(), surface = await approvalSurface(process.env, name => jar.get(name)?.value);
-      const wallets = await flightProposalWallets(await currentWalletPrincipals());
+      const wallets = await currentWalletPrincipals();
       const proposal = await resumeApproval(surface, review.handoffId, wallets);
       const exact = proposal.workflow && validateBitcoinTransferWorkflow(proposal.workflow as SemanticWorkflow);
       if (!exact || exact.amountSats !== review.amountSats || exact.recipient !== review.recipient ||
@@ -146,32 +144,32 @@ export async function bitcoinTransferBegin(accessToken: string | null, id: strin
         throw new Error('HANDOFF_WORKFLOW_MISMATCH');
     }
     return run('begin', [id, proven.accountId, proven.address], service => service.begin(id, proven.accountId, proven.address));
-  }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+  }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
 }
 export async function bitcoinTransferWalletFailure(id: string, code: string): Promise<Result<BitcoinTransferRecord>> {
-  return withFlightOwner(() => guarded(async () => { const a = await account(); return run('walletFailure', [id, a, code], service => service.walletFailure(id, a, code)); },
-    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+  return guarded(async () => { const a = await account(); return run('walletFailure', [id, a, code], service => service.walletFailure(id, a, code)); },
+    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
 }
 export async function bitcoinTransferSubmit(id: string, signed: string): Promise<Result<BitcoinTransferRecord>> {
-  return withFlightAccess(() => guarded(async () => { const a = await account(); return run('submit', [id, a, signed], service => service.submit(id, a, signed)); },
-    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+  return guarded(async () => { const a = await account(); return run('submit', [id, a, signed], service => service.submit(id, a, signed)); },
+    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
 }
 export async function bitcoinTransferRebroadcast(id: string): Promise<Result<BitcoinTransferRecord>> {
-  return withFlightAccess(() => guarded(async () => { const a = await account(); return run('rebroadcast', [id, a], service => service.rebroadcast(id, a)); },
-    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+  return guarded(async () => { const a = await account(); return run('rebroadcast', [id, a], service => service.rebroadcast(id, a)); },
+    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
 }
 export async function bitcoinTransferObserve(id: string): Promise<Result<BitcoinTransferRecord>> {
-  return withFlightOwner(() => guarded(async () => { const a = await account();
-    return run('observe', [id, a], async service => { await service.status(id, a); return service.observe(id); }); }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+  return guarded(async () => { const a = await account();
+    return run('observe', [id, a], async service => { await service.status(id, a); return service.observe(id); }); }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
 }
 export async function bitcoinTransferStatus(id: string): Promise<Result<BitcoinTransferRecord>> {
-  return withFlightOwner(() => guarded(async () => { const a = await account(); return run('status', [id, a], service => service.status(id, a)); },
-    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+  return guarded(async () => { const a = await account(); return run('status', [id, a], service => service.status(id, a)); },
+    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
 }
 /** The account's recent Bitcoin transfers, newest first. */
 export async function bitcoinTransferList(): Promise<Result<readonly BitcoinTransferRecord[]>> {
-  return withFlightOwner(() => guarded(async () => { const a = await account(); return run('list', [a], service => service.list(a)); },
-    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+  return guarded(async () => { const a = await account(); return run('list', [a], service => service.list(a)); },
+    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
 }
 
 /**
@@ -195,8 +193,8 @@ export async function bitcoinUsdPrice(): Promise<Result<BitcoinUsdPrice>> {
  */
 export type BitcoinBridgeInfo = { readonly enabled: boolean; readonly executionEnabled: boolean };
 export async function bitcoinBridgeInfo(): Promise<Result<BitcoinBridgeInfo>> {
-  return withFlightAccess(() => guarded(() => runBridge('bridgeInfo', [], async service => ({ enabled: service.enabled,
-    executionEnabled: process.env.GRYLOO_BITCOIN_TRANSFER_OWNER_EXECUTION === 'MAINNET_OWNER_APPROVED' })), 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+  return guarded(() => runBridge('bridgeInfo', [], async service => ({ enabled: service.enabled,
+    executionEnabled: process.env.GRYLOO_BITCOIN_TRANSFER_OWNER_EXECUTION === 'MAINNET_OWNER_APPROVED' })), 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
 }
 /** Quote + Prepare + Validate from the proven wallet: Relay's route and the deposit's exact unsigned transaction. Nothing is reserved or signed. */
 /**
@@ -206,7 +204,7 @@ export async function bitcoinBridgeInfo(): Promise<Result<BitcoinBridgeInfo>> {
  */
 async function handoffBridge(handoffId: string, bitcoinSource: string, bitcoinAccount: string) {
   const jar = await cookies(), surface = await approvalSurface(process.env, name => jar.get(name)?.value);
-  const wallets = await flightProposalWallets(await currentWalletPrincipals());
+  const wallets = await currentWalletPrincipals();
   const claim = (await Promise.all(wallets.map(w => surface.handoffs.forClaimant(handoffId, w)))).find(Boolean);
   const proposal = claim?.requesterKind === 'AUTOMATION_RULE' && remoteAutomationRecovery()
     ? await remoteApproval<ClaimedProposal>('resume', [handoffId]) : await resumeApproval(surface, handoffId, wallets);
@@ -242,7 +240,7 @@ function matchesHandoff(exact: BitcoinOriginBridgeFields, body: { destinationCha
     && (toConnected ? connected !== null && sameAddress(body.recipient, connected) : sameAddress(exact.recipient, body.recipient));
 }
 export async function bitcoinBridgeSimulate(accessToken: string | null, request: Omit<BitcoinBridgeRequest, 'handoffId'>, handoffId?: string): Promise<Result<BitcoinBridgeRecord>> {
-  return withFlightAccess(() => guarded(async () => {
+  return guarded(async () => {
     const proven = await provenBitcoinWallet(accessToken, request?.owner);
     if (proven.wallet !== 'UNISAT') throw new Error('BITCOIN_WALLET_SIGNING_UNAVAILABLE');
     const bound = handoffId === undefined ? null : await handoffBridge(handoffId, proven.address, proven.accountId);
@@ -253,15 +251,15 @@ export async function bitcoinBridgeSimulate(accessToken: string | null, request:
     const result = await runBridge('bridgeSimulate', [proven.accountId, body], service => service.simulate(proven.accountId, body));
     if (result.ok && bound && !bound.automation && handoffId) await bound.surface.handoffs.bindRuns(handoffId, [result.value.id, result.value.review.deposit.transferId]);
     return result;
-  }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+  }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
 }
 export async function bitcoinBridgeReview(id: string, commitment: string): Promise<Result<BitcoinBridgeRecord>> {
-  return withFlightAccess(() => guarded(async () => { const a = await account(); return runBridge('bridgeReview', [id, a, commitment], service => service.review(id, a, commitment)); },
-    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+  return guarded(async () => { const a = await account(); return runBridge('bridgeReview', [id, a, commitment], service => service.review(id, a, commitment)); },
+    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
 }
 /** Authorize: the deposit's outpoint reservations, then the PSBT for the owner's wallet (still the reviewed, proven one). */
 export async function bitcoinBridgeBegin(accessToken: string | null, id: string, owner: string): Promise<Result<BitcoinBridgeBegin>> {
-  return withFlightAccess(() => guarded(async () => {
+  return guarded(async () => {
     const proven = await provenBitcoinWallet(accessToken, owner);
     const current = await runBridge('bridgeStatus', [id, proven.accountId], service => service.status(id, proven.accountId));
     if (!current.ok) return current;
@@ -281,26 +279,26 @@ export async function bitcoinBridgeBegin(accessToken: string | null, id: string,
         throw new Error('HANDOFF_WORKFLOW_MISMATCH');
     }
     return runBridge('bridgeBegin', [id, proven.accountId, proven.address], service => service.begin(id, proven.accountId, proven.address));
-  }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+  }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
 }
 export async function bitcoinBridgeWalletFailure(id: string, code: string): Promise<Result<BitcoinBridgeRecord>> {
-  return withFlightOwner(() => guarded(async () => { const a = await account(); return runBridge('bridgeWalletFailure', [id, a, code], service => service.walletFailure(id, a, code)); },
-    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+  return guarded(async () => { const a = await account(); return runBridge('bridgeWalletFailure', [id, a, code], service => service.walletFailure(id, a, code)); },
+    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
 }
 export async function bitcoinBridgeSubmit(id: string, signed: string): Promise<Result<BitcoinBridgeRecord>> {
-  return withFlightAccess(() => guarded(async () => { const a = await account(); return runBridge('bridgeSubmit', [id, a, signed], service => service.submit(id, a, signed)); },
-    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+  return guarded(async () => { const a = await account(); return runBridge('bridgeSubmit', [id, a, signed], service => service.submit(id, a, signed)); },
+    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
 }
 export async function bitcoinBridgeObserve(id: string): Promise<Result<BitcoinBridgeRecord>> {
-  return withFlightOwner(() => guarded(async () => { const a = await account();
-    return runBridge('bridgeObserve', [id, a], async service => { await service.status(id, a); return service.observe(id); }); }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+  return guarded(async () => { const a = await account();
+    return runBridge('bridgeObserve', [id, a], async service => { await service.status(id, a); return service.observe(id); }); }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
 }
 export async function bitcoinBridgeStatus(id: string): Promise<Result<BitcoinBridgeRecord>> {
-  return withFlightOwner(() => guarded(async () => { const a = await account(); return runBridge('bridgeStatus', [id, a], service => service.status(id, a)); },
-    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+  return guarded(async () => { const a = await account(); return runBridge('bridgeStatus', [id, a], service => service.status(id, a)); },
+    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
 }
 /** The account's Bitcoin-origin bridges, newest first. */
 export async function bitcoinBridgeList(): Promise<Result<readonly BitcoinBridgeRecord[]>> {
-  return withFlightOwner(() => guarded(async () => { const a = await account(); return runBridge('bridgeList', [a], service => service.list(a)); },
-    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE'));
+  return guarded(async () => { const a = await account(); return runBridge('bridgeList', [a], service => service.list(a)); },
+    'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
 }

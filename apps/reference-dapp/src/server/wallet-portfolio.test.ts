@@ -477,7 +477,6 @@ it('retries unavailable prices and shares successful market enrichment only for 
   const valueMissing = vi.fn().mockResolvedValueOnce(raw).mockResolvedValueOnce(enriched).mockResolvedValueOnce(raw);
   vi.doMock('./wallet-portfolio', () => ({ cachedWalletPortfolio: cached }));
   vi.doMock('./portfolio-intelligence', () => ({ portfolioIntelligence: { valueMissing } }));
-  vi.doMock('./flight-access', () => ({ withFlightAccess: (work: () => unknown) => work() }));
   try {
     const { walletPortfolio } = await import('../app/portfolio-action');
     expect(await walletPortfolio(request)).toEqual({ ok: true, portfolio: raw });
@@ -492,6 +491,5 @@ it('retries unavailable prices and shares successful market enrichment only for 
   } finally {
     vi.doUnmock('./wallet-portfolio');
     vi.doUnmock('./portfolio-intelligence');
-    vi.doUnmock('./flight-access');
   }
 });

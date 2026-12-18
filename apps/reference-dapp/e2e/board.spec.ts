@@ -13,7 +13,7 @@
 import { test as base, expect, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile, rename } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,7 +22,7 @@ import { createDatabase } from '@defi-workflow-engine/cloud-runtime';
 import { codeFor, codeHash, linkTokenFor, sha256Hex, tokenIdFor, unsubscribeTokenFor } from '../src/flight/access';
 import { E2E_APP_ORIGIN, browserWallet, returningVisitor, signInMethod } from './app-origin';
 import { openSimulationDetails } from './fixtures';
-import { continueToBuilder, navigationTrigger } from './build-entry-navigation';
+import { navigationTrigger } from './build-entry-navigation';
 import { authorSolanaSwap, chooseSolanaWallet, jupiterControl } from './jupiter-fixtures';
 
 const PRIVY = process.env.FLOFI_PRIVY_EMULATOR_ORIGIN ?? '';
@@ -327,7 +327,7 @@ test('Now boarding: an example route fills the request; "Board now" signs a list
   await privy(page, { email: ANA });
   await page.goto('/board');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Say where you’re going.');
-  await expect(hero(page)).toContainText('CLOSED BETA · OPENING IN GROUPS');
+  await expect(hero(page)).toContainText('OPEN ON MAINNET');
   await noCounters(page);
   await shot(page, 'state-2-now-boarding-1440');
   await page.locator('#routes').getByRole('button', { name: 'Use this route' }).nth(1).click();
@@ -859,7 +859,7 @@ test('Terms and Privacy stay public, display one selected language, and preserve
     expect(privacyResponse?.status()).toBe(200);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(privacyTitle);
     await expect(page.locator('main')).not.toContainText(language === 'PT' ? 'Privacy Policy' : 'Política de Privacidade');
-    await expect(page.locator(language === 'PT' ? '#campanha-flight-flofi' : '#flight-flofi')).toContainText(language === 'PT' ? 'acesso Flight ativo' : 'active Flight access');
+    await expect(page.locator(language === 'PT' ? '#campanha-flight-flofi' : '#flight-flofi')).toContainText(language === 'PT' ? 'contadores diários' : 'daily counters');
     await expect(page.locator('footer').getByRole('link', { name: language === 'PT' ? 'Termos' : 'Terms', exact: true })).toHaveAttribute('href', '/terms');
     for (const width of [320, 390, 768, 1440]) {
       await page.setViewportSize({ width, height: 900 }); await noOverflow(page);
@@ -868,46 +868,32 @@ test('Terms and Privacy stay public, display one selected language, and preserve
   }
 });
 
-
-if (process.env.FLOFI_BETA_ACCESS === 'beta') test('closed beta protects direct product requests and returning linked-wallet sign-in', async ({ page, context, browser }) => {
-  const email = `beta-${run}@flofi-e2e.test`;
+/**
+ * BUILD-POST-LAUNCH-CLEANUP-001: the public product has no closed-beta gate. A visitor opens /app (no hop to /board, no BETA_* refusal), and a
+ * returning Web3 wallet sign-in opens the same FloFi account again (one account, one more session), with no boarding.
+ */
+test('public product: /app opens without boarding and a returning wallet sign-in reaches the same account', async ({ page, context, browser }) => {
   const post = (p: Page, path: string, data: object) => p.evaluate(async ({ path, data }) => {
     const response = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
-    return { status: response.status, body: await response.json() as unknown };
+    return { status: response.status, body: await response.text() };
   }, { path, data });
   await at(context, BOARDING);
   await page.goto('/app');
-  await expect(page).toHaveURL('/board');
-  await expect(page.locator('.app-shell')).toHaveCount(0);
-  const anonymous = await post(page, '/api/build-estimate', {});
-  expect(anonymous.status).toBe(403);
-  expect(anonymous.body).toMatchObject({ ok: false, code: 'BETA_SIGN_IN_REQUIRED' });
-  await shot(page, 'closed-beta-anonymous-redirect');
-
-  await query(`INSERT INTO flight_list_entries (tenant_id, entry_id, email, flight, language, notice)
-    VALUES ('default', $1, $2, 'FIRST', 'EN', '2026-11-05')`, [`fle_${randomBytes(16).toString('hex')}`, email]);
-  const address = '11111111111111111111111111111112';
-  await privy(page, { wallet: { address, chain: 'solana' } });
-  await page.goto('/login?returnTo=%2Fboard');
-  await browserWallet(page).click();
-  await expect(page).toHaveURL('/board');
-  const unproved = await post(page, '/api/build-estimate', {});
-  expect(unproved.status).toBe(403);
-  expect(unproved.body).toMatchObject({ code: 'BETA_ACCESS_DENIED' });
-  expect((await post(page, '/api/board/board', {})).status).toBe(403);
-  expect(await query('SELECT account_id FROM flight_beta_grants')).toEqual([]);
-
-  const { code } = await accessEmail(email);
-  expect((await post(page, '/api/board/access/code', { email, code })).status).toBe(200);
-  const boarded = await post(page, '/api/board/board', {});
-  expect(boarded.status).toBe(200);
-  expect(boarded.body).toMatchObject({ flight: { access: { kind: 'eligible', origin: 'LIST' } } });
-  const [grant] = await query<{ account_id: string }>('SELECT account_id FROM flight_beta_grants');
-  expect(grant).toBeTruthy();
-  await page.goto('/app');
   await expect(page).toHaveURL('/app');
   await expect(page.locator('.app-shell')).toBeVisible();
-  expect((await post(page, '/api/build-estimate', {})).status).not.toBe(403);
+  const anonymous = await post(page, '/api/build-estimate', {});
+  expect(anonymous.status).not.toBe(403);
+  expect(anonymous.body).not.toMatch(/BETA_/);
+
+  const address = '11111111111111111111111111111112';
+  await privy(page, { wallet: { address, chain: 'solana' } });
+  await page.goto('/login?returnTo=%2Fapp');
+  await browserWallet(page).click();
+  await expect(page).toHaveURL('/app');
+  await expect(page.locator('.app-shell')).toBeVisible();
+  const [owner] = await query<{ account_id: string }>(`SELECT account_id FROM flofi_account_identities WHERE kind = 'SOLANA' AND subject = $1`, [address]);
+  expect(owner).toBeTruthy();
+  expect(await query('SELECT account_id FROM flight_beta_grants WHERE account_id = $1', [owner!.account_id])).toEqual([]);
 
   const returning = await browser.newContext({ baseURL: E2E_APP_ORIGIN, storageState: returningVisitor(E2E_APP_ORIGIN) });
   try {
@@ -918,22 +904,20 @@ if (process.env.FLOFI_BETA_ACCESS === 'beta') test('closed beta protects direct 
     await browserWallet(later).click();
     await expect(later).toHaveURL('/app');
     await expect(later.locator('.app-shell')).toBeVisible();
-    expect(await query(`SELECT method FROM flofi_account_sessions WHERE account_id = $1 AND method = 'SOLANA'`, [grant!.account_id])).toEqual([{ method: 'SOLANA' }, { method: 'SOLANA' }]);
-    await shot(later, 'closed-beta-returning-wallet');
-    await query(`UPDATE flofi_account_sessions SET revoked_at = clock_timestamp() WHERE account_id = $1`, [grant!.account_id]);
-    expect((await post(later, '/api/build-estimate', {})).status).toBe(403);
-    await later.goto('/app');
-    await expect(later).toHaveURL('/board');
+    // One account for the wallet, with a second session of its own (no duplicate account was created).
+    expect(await query(`SELECT count(DISTINCT account_id)::int AS n FROM flofi_account_identities WHERE kind = 'SOLANA' AND subject = $1`, [address])).toEqual([{ n: 1 }]);
+    expect(await query(`SELECT method FROM flofi_account_sessions WHERE account_id = $1 AND method = 'SOLANA'`, [owner!.account_id])).toEqual([{ method: 'SOLANA' }, { method: 'SOLANA' }]);
+    await shot(later, 'public-returning-wallet');
   } finally { await returning.close(); }
 });
 
 /**
- * BUILD-FLOFI-IDENTITY-RECOVERY-UX-001 (P0), the reported incident, in closed beta: a person boarded with a Web3 wallet, later signed in with
- * Google (same address) and reached an empty second account ("Not on the list. Yet.", no way back). Now: FloFi asks before creating that
- * duplicate; the explicit move (proof of BOTH accounts) closes the empty one; Google is linked to the boarded account through the sign-in
- * provider; and Google then opens it. A boarded address asking for a link gets its sign-in method by email, with the same public answer.
+ * BUILD-FLOFI-IDENTITY-RECOVERY-UX-001 (P0), migrated to the public product by BUILD-POST-LAUNCH-CLEANUP-001: a person who signed in with a Web3
+ * wallet and proved their email later signs in with Google (same address). FloFi asks before creating a duplicate; the explicit move (proof of
+ * BOTH accounts) closes the empty one, audited; Google is linked to the first account through the sign-in provider and then opens it, with
+ * everything that account holds unchanged. A claimed address asking for a link gets its sign-in method by email, with the same public answer.
  */
-if (process.env.FLOFI_BETA_ACCESS === 'beta') test('closed beta protects one account across sign-in methods: no silent duplicate, explicit move, linked Google, boarding recovery', async ({ page, context, browser }) => {
+test('one account across sign-in methods: no silent duplicate, explicit move, linked Google, holdings unchanged, sign-in recovery', async ({ page, context, browser }) => {
   test.setTimeout(240_000);
   const owner = `owner-${run}@gmail.com`, wallet = `0x${randomBytes(20).toString('hex')}`, google = `owner-g-${run}`;
   const post = (p: Page, path: string, data: object) => p.evaluate(async ({ path, data }) => {
@@ -941,7 +925,7 @@ if (process.env.FLOFI_BETA_ACCESS === 'beta') test('closed beta protects one acc
     return { status: response.status, body: await response.text() };
   }, { path, data });
   await at(context, BOARDING);
-  // The owner boards with a Web3 wallet: listed address, proven by an emailed code, Board now.
+  // The owner signs in with a Web3 wallet and proves their listed email with an emailed code (a claim this account now holds).
   await query(`INSERT INTO flight_list_entries (tenant_id, entry_id, email, flight, language, notice) VALUES ('default', $1, $2, 'FIRST', 'EN', '2026-11-05')`,
     [`fle_${randomBytes(16).toString('hex')}`, owner]);
   await privy(page, { wallet: { address: wallet } });
@@ -952,6 +936,20 @@ if (process.env.FLOFI_BETA_ACCESS === 'beta') test('closed beta protects one acc
   expect((await post(page, '/api/board/access/code', { email: owner, code })).status).toBe(200);
   expect((await post(page, '/api/board/board', {})).status).toBe(200);
   const [main] = await query<{ account_id: string }>(`SELECT account_id FROM flofi_account_identities WHERE kind = 'EIP155' AND subject = $1`, [wallet]);
+  expect(await query(`SELECT count(*)::int AS n FROM flight_access_claims WHERE account_id = $1`, [main!.account_id])).toEqual([{ n: 1 }]);
+  // Everything the account holds (what a retirement checks, and its sign-in identities other than the Google the recovery adds).
+  const holdings = async () => {
+    const rows: unknown[] = [];
+    for (const sql of [
+      `SELECT to_jsonb(t) AS row FROM flofi_account_wallets t WHERE account_id = $1 ORDER BY to_jsonb(t)::text`,
+      `SELECT to_jsonb(t) AS row FROM flofi_account_recipients t WHERE account_id = $1 ORDER BY to_jsonb(t)::text`,
+      `SELECT to_jsonb(t) AS row FROM flight_passes t WHERE account_id = $1 ORDER BY to_jsonb(t)::text`,
+      `SELECT to_jsonb(t) AS row FROM flight_access_claims t WHERE account_id = $1 ORDER BY to_jsonb(t)::text`,
+      `SELECT kind, subject FROM flofi_account_identities WHERE account_id = $1 AND kind <> 'GOOGLE' ORDER BY kind, subject`,
+    ]) rows.push(await query(sql, [main!.account_id]));
+    return rows;
+  };
+  const before = await holdings();
 
   // Later, the same person signs in with Google (same address): FloFi asks instead of silently creating a second account.
   const later = await browser.newContext({ baseURL: E2E_APP_ORIGIN, storageState: returningVisitor(E2E_APP_ORIGIN) });
@@ -959,14 +957,14 @@ if (process.env.FLOFI_BETA_ACCESS === 'beta') test('closed beta protects one acc
     await at(later, BOARDING);
     const duplicate = await later.newPage();
     await privy(duplicate, { google, googleEmail: owner, wallet: { address: wallet }, link: { google, googleEmail: owner } });
-    await duplicate.goto('/login?returnTo=%2Fboard');
+    await duplicate.goto('/login?returnTo=%2Fapp');
     await (await signInMethod(duplicate, 'Google')).click();
     const question = duplicate.locator('[data-existing-account="true"]');
     await expect(question).toContainText('This email already belongs to a FloFi account.');
     await expect(question).toContainText('Web3 wallet');
     await expect(question).not.toContainText(wallet);
     await shot(duplicate, 'identity-existing-account-question');
-    // Bring this Google sign-in to the boarded account: the (empty) duplicate is created and its move started, then the boarded account proves itself.
+    // Bring this Google sign-in to the first account: the (empty) duplicate is created and its move started, then the first account proves itself.
     await question.getByRole('button', { name: 'Add this sign-in to that account' }).click();
     await expect(duplicate).toHaveURL(/\/login\?move=1$/);
     await expect(duplicate.locator('[data-sign-in-mode="move"]')).toContainText('Sign in to the account that keeps everything');
@@ -979,10 +977,10 @@ if (process.env.FLOFI_BETA_ACCESS === 'beta') test('closed beta protects one acc
     await confirm.getByRole('checkbox', { name: 'I understand the duplicate account will be closed for good.' }).check();
     await confirm.getByRole('button', { name: 'Close it and continue' }).click();
     await expect(duplicate.locator('[data-move-done="true"]')).toContainText('The duplicate account is closed.');
-    // No account holds the duplicate's Privy user any more; nothing moved to the boarded account; the closure is audited.
+    // No account holds the duplicate's Privy user any more; nothing moved to the first account; the closure is audited.
     expect(await query(`SELECT count(*)::int AS n FROM flofi_account_identities WHERE kind = 'GOOGLE' AND subject = $1`, [google])).toEqual([{ n: 0 }]);
     expect(await query(`SELECT count(*)::int AS n FROM admin_audit_events WHERE kind = 'ACCOUNT_DUPLICATE_RETIRED' AND detail->>'kept' = $1`, [main!.account_id])).toEqual([{ n: 1 }]);
-    // Link Google to the boarded account (a recent sign-in; FloFi's server adopts what the provider linked).
+    // Link Google to the first account (a recent sign-in; FloFi's server adopts what the provider linked).
     await duplicate.getByRole('button', { name: 'Link Google' }).click();
     await expect(duplicate.getByRole('status').filter({ hasText: 'Linked. You can now sign in with it.' })).toBeVisible();
     await expect(duplicate.getByRole('list', { name: 'Sign-in methods' })).toContainText('Google');
@@ -990,7 +988,7 @@ if (process.env.FLOFI_BETA_ACCESS === 'beta') test('closed beta protects one acc
     expect(await query(`SELECT account_id FROM flofi_account_identities WHERE kind = 'GOOGLE' AND subject = $1`, [google])).toEqual([{ account_id: main!.account_id }]);
   } finally { await later.close(); }
 
-  // Google now opens the boarded account, straight into the product.
+  // Google now opens the first account, straight into the product, with everything it held.
   const returning = await browser.newContext({ baseURL: E2E_APP_ORIGIN, storageState: returningVisitor(E2E_APP_ORIGIN) });
   try {
     await at(returning, BOARDING);
@@ -1001,11 +999,12 @@ if (process.env.FLOFI_BETA_ACCESS === 'beta') test('closed beta protects one acc
     await expect(again).toHaveURL('/app');
     await expect(again.locator('.app-shell')).toBeVisible();
     expect(await query(`SELECT account_id FROM flofi_account_sessions WHERE method = 'GOOGLE' AND account_id = $1 LIMIT 1`, [main!.account_id])).toEqual([{ account_id: main!.account_id }]);
+    expect(await holdings()).toEqual(before);
   } finally { await returning.close(); }
 
-  // A boarded (claimed) address asking for a link gets its sign-in method by email; the public answer is the same as for any address.
-  const unknown = await post(page, '/api/board/access/request', { email: `nobody-${run}@flofi-e2e.test`, language: 'EN' });
-  const listed = `listed-${run}@flofi-e2e.test`;
+  // A claimed address asking for a link gets its sign-in method by email; the public answer is the same as for any address.
+  const unknown = await post(page, '/api/board/access/request', { email: `nobody-id-${run}@flofi-e2e.test`, language: 'EN' });
+  const listed = `waiting-id-${run}@flofi-e2e.test`;
   await query(`INSERT INTO flight_list_entries (tenant_id, entry_id, email, flight, language, notice) VALUES ('default', $1, $2, 'FIRST', 'EN', '2026-11-05')`,
     [`fle_${randomBytes(16).toString('hex')}`, listed]);
   const waiting = await post(page, '/api/board/access/request', { email: listed, language: 'EN' });
@@ -1013,261 +1012,4 @@ if (process.env.FLOFI_BETA_ACCESS === 'beta') test('closed beta protects one acc
   expect(new Set([unknown, waiting, recovered].map(answer => JSON.stringify(answer))).size).toBe(1);
   expect(await query(`SELECT trigger, template_version FROM flight_emails WHERE recipient = $1 AND template = 'ACCESS_REQUESTED'`, [owner]))
     .toEqual([{ trigger: 'access_recovery', template_version: 100 }]);
-});
-
-/**
- * Authentication UX & Login Regression Fix (item 6), in closed beta and in EN and PT: a person who boarded with a Web3 wallet is signed in
- * with Google in a separate (empty) account and lands on "You boarded with another sign-in." The page keeps its board panel and mascot and
- * offers ONE action, "Continue to my account"; help (the boarded method, the method by email) stays closed until asked for, with no email
- * or 6-digit code field and no beta explanation by default. Continue proves the boarded account (its own sign-in), asks once to close the
- * empty duplicate, then offers only the link of the closed method; the person ends in the boarded account with the pass and access it had,
- * Google opens that same account afterwards, and no step loops back to sign-in.
- */
-if (process.env.FLOFI_BETA_ACCESS === 'beta') test('closed beta protects a boarded person signed in another way: one Continue to my account, help on request, one account (EN and PT)', async ({ browser }) => {
-  test.setTimeout(420_000);
-  const L = {
-    EN: { create: 'Create a separate account', title: 'You boarded with another sign-in.', continue: 'Continue to my account',
-      help: 'Need help signing in?', boardedMethod: 'Sign in with the method I boarded with', emailLabel: 'Your boarding email',
-      send: 'Email me my sign-in method', sent: 'Check your inbox. If this email is on the list, we sent what you need to sign in.',
-      move: 'Sign in to the account that keeps everything', confirm: 'Close the duplicate account?',
-      understand: 'I understand the duplicate account will be closed for good.', close: 'Close it and continue', closed: 'The duplicate account is closed.',
-      linkGoogle: 'Link Google', linked: 'Linked. You can now sign in with it.', methods: 'Sign-in methods', addMethod: 'Add a sign-in method' },
-    PT: { create: 'Criar uma conta separada', title: 'Você embarcou com outro login.', continue: 'Continuar para minha conta',
-      send: 'Enviar meu método de login', sent: 'Confira sua caixa de entrada. Se este e-mail estiver na lista, enviamos o que você precisa para entrar.',
-      help: 'Precisa de ajuda para entrar?', boardedMethod: 'Entrar com o método que usei para embarcar', emailLabel: 'Seu e-mail de embarque',
-      move: 'Entre na conta que fica com tudo', confirm: 'Fechar a conta duplicada?',
-      understand: 'Entendo que a conta duplicada será fechada de vez.', close: 'Fechar e continuar', closed: 'A conta duplicada foi fechada.',
-      linkGoogle: 'Vincular Google', linked: 'Vinculado. Agora você pode entrar com ele.', methods: 'Métodos de login', addMethod: 'Adicionar um método de login' },
-  } as const;
-  const post = (p: Page, path: string, data: object) => p.evaluate(async ({ path, data }) => {
-    const response = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
-    return { status: response.status, body: await response.text() };
-  }, { path, data });
-  const contextIn = async (language: 'EN' | 'PT') => {
-    const context = await browser.newContext({ baseURL: E2E_APP_ORIGIN, storageState: returningVisitor(E2E_APP_ORIGIN) });
-    await at(context, BOARDING);
-    await context.addCookies([{ name: 'flofi_language', value: language, url: E2E_APP_ORIGIN }]);
-    return context;
-  };
-  for (const language of ['EN', 'PT'] as const) {
-    const t = L[language], tag = `${language.toLowerCase()}-${run}`;
-    const owner = `boarded-${tag}@gmail.com`, wallet = `0x${randomBytes(20).toString('hex')}`, google = `boarded-g-${tag}`;
-    // The person boards with a Web3 wallet (listed address, proven by an emailed code, Board now): list claim, beta access and beta wallet.
-    await query(`INSERT INTO flight_list_entries (tenant_id, entry_id, email, flight, language, notice) VALUES ('default', $1, $2, 'FIRST', 'EN', '2026-11-05')`,
-      [`fle_${randomBytes(16).toString('hex')}`, owner]);
-    const first = await contextIn(language);
-    let main: string;
-    try {
-      const page = await first.newPage();
-      await privy(page, { wallet: { address: wallet } });
-      await page.goto('/login?returnTo=%2Fboard');
-      await browserWallet(page).click();
-      await expect(page).toHaveURL('/board');
-      const { code } = await accessEmail(owner);
-      expect((await post(page, '/api/board/access/code', { email: owner, code })).status).toBe(200);
-      expect((await post(page, '/api/board/board', {})).status).toBe(200);
-      main = (await query<{ account_id: string }>(`SELECT account_id FROM flofi_account_identities WHERE kind = 'EIP155' AND subject = $1`, [wallet]))[0]!.account_id;
-    } finally { await first.close(); }
-    // Everything the boarded account holds (every table a retirement checks, its list entry and its sign-in identities other than the Google
-    // the recovery adds): unchanged by the whole recovery, and again after Google opens it.
-    const holdings = async () => {
-      const rows: unknown[] = [];
-      for (const sql of [
-        `SELECT to_jsonb(t) AS row FROM flofi_account_wallets t WHERE account_id = $1 ORDER BY to_jsonb(t)::text`,
-        `SELECT to_jsonb(t) AS row FROM flofi_account_recipients t WHERE account_id = $1 ORDER BY to_jsonb(t)::text`,
-        `SELECT to_jsonb(t) AS row FROM flight_passes t WHERE account_id = $1 ORDER BY to_jsonb(t)::text`,
-        `SELECT to_jsonb(t) AS row FROM flight_invites t WHERE redeemed_by = $1 ORDER BY to_jsonb(t)::text`,
-        `SELECT to_jsonb(t) AS row FROM flight_access_claims t WHERE account_id = $1 ORDER BY to_jsonb(t)::text`,
-        `SELECT to_jsonb(t) AS row FROM flight_list_entries t WHERE entry_id IN (SELECT entry_id FROM flight_access_claims WHERE account_id = $1) ORDER BY to_jsonb(t)::text`,
-        `SELECT to_jsonb(t) AS row FROM flight_beta_grants t WHERE account_id = $1 ORDER BY to_jsonb(t)::text`,
-        `SELECT to_jsonb(t) AS row FROM flight_beta_wallets t WHERE account_id = $1 ORDER BY to_jsonb(t)::text`,
-        `SELECT to_jsonb(t) AS row FROM flight_beta_mcp_accounts t WHERE flofi_account_id = $1 ORDER BY to_jsonb(t)::text`,
-        `SELECT to_jsonb(t) AS row FROM flight_simulations t WHERE account_id = $1 ORDER BY to_jsonb(t)::text`,
-        `SELECT kind, subject FROM flofi_account_identities WHERE account_id = $1 AND kind <> 'GOOGLE' ORDER BY kind, subject`,
-      ]) rows.push(await query(sql, [main]));
-      return rows;
-    };
-    const before = await holdings();
-    // The list claim and beta access exist (the state the recovery must keep).
-    expect(await query(`SELECT count(*)::int AS n FROM flight_access_claims WHERE account_id = $1`, [main])).toEqual([{ n: 1 }]);
-
-    // Later, Google (same address) in a separate, empty account: /board says where the person boarded, with one action.
-    const later = await contextIn(language);
-    try {
-      const page = await later.newPage();
-      await privy(page, { google, googleEmail: owner, wallet: { address: wallet }, link: { google, googleEmail: owner } });
-      await page.goto('/login?returnTo=%2Fboard');
-      await (await signInMethod(page, 'Google')).click();
-      await page.locator('[data-existing-account="true"]').getByRole('button', { name: t.create }).click();
-      // Authentication UX & Login Regression Fix (P0): the person's other account goes straight to /board's recovery, never through wallet
-      // onboarding, and cannot open it directly either (a wallet created there would make it impossible to close).
-      await expect(page).toHaveURL('/board');
-      const duplicate = (await query<{ account_id: string }>(`SELECT account_id FROM flofi_account_identities WHERE kind = 'GOOGLE' AND subject = $1`, [google]))[0]!.account_id;
-      expect(duplicate).not.toBe(main);
-      await page.goto('/onboarding/wallets');
-      await expect(page).toHaveURL('/board');
-      expect(await query(`SELECT count(*)::int AS n FROM flofi_account_wallets WHERE account_id = $1`, [duplicate])).toEqual([{ n: 0 }]);
-      const top = hero(page);
-      await expect(top.locator('[data-boarded-elsewhere="true"]')).toBeVisible();
-      await expect(top.getByRole('heading', { level: 1 })).toHaveText(t.title);
-      // The identity is preserved: the board panel, the mascot, the page's own styles.
-      await expect(flaps(top, language === 'EN' ? 'OTHER LOGIN' : 'OUTRO LOGIN')).toBeVisible();
-      await expect(top.locator('img[src="/brand/flight/gota-safety.svg"]')).toBeVisible();
-      // One main action; help is secondary and closed; no email, code or beta explanation by default.
-      await expect(top.getByRole('button', { name: t.continue })).toHaveCount(1);
-      await expect(top.locator('[data-boarded-elsewhere="true"] :is(a, button)[class*="btn"]:visible')).toHaveCount(1);
-      await expect(top.getByRole('button', { name: t.help })).toHaveAttribute('aria-expanded', 'false');
-      await expect(top.locator('input:visible')).toHaveCount(0);
-      await expect(top).not.toContainText(/6-digit|6 dígitos|beta/i);
-      await fitsPhones(page);
-      await shot(page, `account-recovery-board-${language}`);
-      // Help on request: the boarded method and the method by email (an email field only now, never a code field).
-      await top.getByRole('button', { name: t.help }).click();
-      await expect(top.getByRole('button', { name: t.help })).toHaveAttribute('aria-expanded', 'true');
-      await expect(top.getByRole('link', { name: t.boardedMethod })).toBeVisible();
-      await expect(top.getByLabel(t.emailLabel, { exact: true })).toBeVisible();
-      await expect(top.locator('input[autocomplete="one-time-code"]')).toHaveCount(0);
-      await fitsPhones(page);
-      await shot(page, `account-recovery-help-${language}`);
-      // The answer reads the same for an unknown address and the boarded one (the server's answer is identical).
-      const answers: string[] = [];
-      for (const address of [`nobody-${tag}@flofi-e2e.test`, owner]) {
-        await top.getByLabel(t.emailLabel, { exact: true }).fill(address);
-        await top.getByRole('button', { name: t.send }).click();
-        const status = top.locator('[data-sign-in-help="true"] [role="status"]');
-        await expect(status).toHaveText(t.sent);
-        answers.push(await status.innerText());
-      }
-      expect(new Set(answers).size).toBe(1);
-      await top.getByRole('button', { name: t.help }).click();
-      await expect(top.locator('[data-sign-in-help="true"]')).toBeHidden();
-      // A "?continue=1" link this tab did not ask for starts nothing: the duplicate's session and the board stay as they are.
-      await page.goto('/board?continue=1');
-      await expect(page).toHaveURL('/board');
-      await expect(hero(page).getByRole('button', { name: t.continue })).toBeVisible();
-      expect(await query(`SELECT count(*)::int AS n FROM flofi_accounts WHERE account_id = $1`, [duplicate])).toEqual([{ n: 1 }]);
-
-      // Continue to my account: the boarded account proves itself with its own sign-in (nothing is linked before that).
-      await top.getByRole('button', { name: t.continue }).click();
-      await expect(page).toHaveURL(/\/login\?move=1$/);
-      await expect(page.locator('[data-sign-in-mode="move"]')).toContainText(t.move);
-      expect(await query(`SELECT account_id FROM flofi_account_identities WHERE kind = 'GOOGLE' AND subject = $1`, [google])).not.toEqual([{ account_id: main }]);
-      // The duplicate's Privy session was still open in this browser (/board does not end it): the methods wait until it has ended, so the
-      // keeper's login is never started over it (Privy would ignore it, as its real SDK does).
-      await browserWallet(page).click();
-      expect(await page.evaluate(() => (window as unknown as { __FLOFI_PRIVY_E2E_IGNORED_LOGINS__?: number }).__FLOFI_PRIVY_E2E_IGNORED_LOGINS__ ?? 0)).toBe(0);
-      await expect(page).toHaveURL('/account/sign-in-methods');
-      // Only this step: the confirmation, never the full page (other methods, an email field, the duplicate section).
-      const confirm = page.locator('[data-move-confirm="true"]');
-      await expect(confirm).toContainText(t.confirm);
-      await expect(page.getByRole('heading', { name: t.addMethod })).toHaveCount(0);
-      await expect(page.locator('input[type="email"]')).toHaveCount(0);
-      await fitsPhones(page);
-      await shot(page, `account-recovery-confirm-${language}`);
-      await confirm.getByRole('checkbox', { name: t.understand }).check();
-      await confirm.getByRole('button', { name: t.close }).click();
-      const done = page.locator('[data-move-done="true"]');
-      await expect(done).toContainText(t.closed);
-      await expect(page.locator('#move-done')).toBeFocused();
-      // The duplicate is gone (it held nothing; nothing of it moved here) and its closure is audited against the boarded account.
-      expect(await query(`SELECT count(*)::int AS n FROM flofi_accounts WHERE account_id = $1`, [duplicate])).toEqual([{ n: 0 }]);
-      expect(await query(`SELECT count(*)::int AS n FROM admin_audit_events WHERE kind = 'ACCOUNT_DUPLICATE_RETIRED' AND detail->>'kept' = $1`, [main])).toEqual([{ n: 1 }]);
-      // Then only the link of the method that was closed.
-      await expect(done.getByRole('button', { name: t.linkGoogle })).toBeVisible();
-      await expect(page.locator('input[type="email"]')).toHaveCount(0);
-      await done.getByRole('button', { name: t.linkGoogle }).click();
-      await expect(page.getByRole('status').filter({ hasText: t.linked })).toBeVisible();
-      await expect(done.getByRole('list', { name: t.methods })).toContainText('Google');
-      await shot(page, `account-recovery-linked-${language}`);
-      expect(await query(`SELECT account_id FROM flofi_account_identities WHERE kind = 'GOOGLE' AND subject = $1`, [google])).toEqual([{ account_id: main }]);
-      // Into the boarded account, with the access it had (nothing lost, nothing granted to the closed duplicate).
-      await done.getByRole('link', { name: t.continue }).click();
-      await expect(page).toHaveURL('/app');
-      await expect(page.locator('.app-shell')).toBeVisible();
-      expect(await holdings()).toEqual(before);
-    } finally { await later.close(); }
-
-    // Google now opens that same boarded account, straight into the product: one account, no loop back to sign-in.
-    const again = await contextIn(language);
-    try {
-      const page = await again.newPage();
-      await privy(page, { google, googleEmail: owner });
-      await page.goto('/login');
-      await (await signInMethod(page, 'Google')).click();
-      await expect(page).toHaveURL('/app');
-      await expect(page.locator('.app-shell')).toBeVisible();
-      await page.goto('/board');
-      await expect(hero(page).locator('[data-boarded-elsewhere="true"]')).toHaveCount(0);
-      expect(await holdings()).toEqual(before);
-    } finally { await again.close(); }
-  }
-});
-
-if (process.env.FLOFI_FLIGHT_TEAM_E2E === 'MOCKED_LOOPBACK_ONLY') test('temporary team access uses public login, protects APIs and expires without campaign records', async ({ page, context }) => {
-  test.setTimeout(180_000); // Multiple real login/session transitions and deep links in one isolated scenario.
-  const accounts = process.env.FLOFI_FLIGHT_TEAM_ACCOUNTS!.split(',');
-  const clock = process.env.FLOFI_FLIGHT_TEAM_CLOCK!;
-  const post = (path: string, data: object = {}) => page.evaluate(async ({ path, data }) => {
-    const response = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
-    return { status: response.status, body: await response.json() as unknown };
-  }, { path, data });
-  const before = async () => {
-    const snapshot = [];
-    for (const table of ['flight_beta_grants', 'flight_beta_wallets', 'flight_invites', 'flight_passes', 'flight_issuance', 'flight_emails', 'flight_access_claims'])
-      snapshot.push(await query(`SELECT to_jsonb(t) AS row FROM ${table} t ORDER BY to_jsonb(t)::text`));
-    return snapshot;
-  };
-  const login = async (address: string) => {
-    await privy(page, { wallet: { address, chain: 'ethereum' } });
-    await page.goto('/login');
-    // This suite switches identities in one browser. Set the current one after all init scripts have run.
-    await page.evaluate(address => {
-      (window as unknown as { __FLOFI_PRIVY_E2E_IDENTITY__: unknown }).__FLOFI_PRIVY_E2E_IDENTITY__ = { wallet: { address, chain: 'ethereum' } };
-    }, address);
-    await browserWallet(page).click();
-  };
-  const original = await before();
-  await at(context, FINAL_CALL);
-  for (const path of ['/app', '/app/dashboard', '/app/workflows']) {
-    await page.goto(path); await expect(page).toHaveURL('/board');
-  }
-  expect(await post('/api/build-estimate')).toMatchObject({ status: 403, body: { code: 'BETA_SIGN_IN_REQUIRED' } });
-  for (const [i, accountId] of accounts.entries()) {
-    const address = `0x${String(i + 7).repeat(40)}`;
-    await query(`INSERT INTO flofi_accounts (tenant_id,account_id,onboarding) VALUES ('default',$1,'COMPLETED')`, [accountId]);
-    await query(`INSERT INTO flofi_account_identities (tenant_id,account_id,kind,subject,label) VALUES ('default',$1,'EIP155',$2,'Fixture')`, [accountId, address]);
-    await query(`INSERT INTO flofi_account_wallets (tenant_id,account_id,ecosystem,address,origin,provider,provider_name,export,label)
-      VALUES ('default',$1,'EVM',$2,'EXTERNAL','fixture','Fixture','NONE','Fixture')`, [accountId, address]);
-    await login(address);
-    await expect(page).toHaveURL('/app'); await expect(page.locator('.app-shell')).toBeVisible();
-    for (const path of ['/app/dashboard', '/app/workflows']) {
-      await page.goto(path); await expect(page).toHaveURL(path); await expect(page.locator('.app-shell')).toBeVisible();
-    }
-    expect((await post('/api/build-estimate')).status).not.toBe(403);
-    await page.goto('/app');
-    await continueToBuilder(page);
-    await expect(page.getByRole('region', { name: 'Workflow canvas', exact: true })).toBeVisible();
-    await shot(page, `early-team-${i + 1}`);
-    await context.clearCookies(); await context.addCookies(returningVisitor(E2E_APP_ORIGIN).cookies); await page.goto('/login');
-  }
-  // A wallet login establishes an ordinary authenticated account, but never early entitlement.
-  await login('0x' + '9'.repeat(40));
-  await expect(page).toHaveURL('/board');
-  expect(await post('/api/build-estimate', { accountId: accounts[0], email: 'founder@example.test' }))
-    .toMatchObject({ status: 403, body: { code: 'BETA_NOT_OPEN' } });
-  await context.clearCookies(); await context.addCookies(returningVisitor(E2E_APP_ORIGIN).cookies);
-  await login('0x' + '7'.repeat(40));
-  await expect(page).toHaveURL('/app');
-  await query(`UPDATE flofi_account_sessions SET revoked_at = clock_timestamp() WHERE account_id=$1`, [accounts[0]]);
-  expect((await post('/api/build-estimate')).status).toBe(403);
-  await context.clearCookies(); await context.addCookies(returningVisitor(E2E_APP_ORIGIN).cookies);
-  await login('0x' + '7'.repeat(40));
-  await expect(page).toHaveURL('/app');
-  // Changing the browser/campaign clock cannot extend the fixed server-time exception.
-  await writeFile(clock + '.next', String(Date.parse('2026-11-12T12:00:00Z')));
-  await rename(clock + '.next', clock);
-  await at(context, FINAL_CALL);
-  expect((await post('/api/build-estimate')).status).toBe(403);
-  await page.goto('/app'); await expect(page).toHaveURL('/board');
-  expect(await before()).toEqual(original);
 });

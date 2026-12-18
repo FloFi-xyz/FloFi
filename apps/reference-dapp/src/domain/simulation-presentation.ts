@@ -36,7 +36,6 @@ import { quoteDecimals } from './public-testnet-swap';
 import { resolveNetworkAsset } from './asset-catalogs';
 import { flofiFeeAmount, reviewedFeeRate, type FloFiFeeRateBps } from '../server/universal-router/fee-obligation.ts';
 import { floFiWalletMessage } from '../wallet/flofi-signing';
-import { flightRefusalMessage, flightRefusalTitleOf } from './flight-refusal';
 import { gaslessUnavailableReason, INCLUDED_NETWORK_FEE_LABEL, SIGNATURES_LABEL, ZEROX_FEE_LABEL } from './gas-payment';
 import { walletNonceMessage } from './wallet-nonce';
 import { basisPointsLabel, bridgeIncludedCost, HIGH_BRIDGE_COST_BASIS_POINTS } from './bridge-costs';
@@ -120,9 +119,6 @@ export type SimulationPresentation = {
 /** Labels and visual emphasis only. The existing projection remains the readiness source. */
 export function simulationStatusPresentation(view: SimulationPresentation, invalidWorkflow = false, busy?: boolean | string | null) {
   if (invalidWorkflow) return { label: 'Check workflow', message: 'Check the workflow configuration on the Canvas before continuing.', tone: 'blocked' };
-  // P0: a Flight Beta refusal is named ("Wallet not linked to your FloFi account"), never shown as a failed simulation.
-  const flight = flightRefusalTitleOf(view.message);
-  if (flight) return { label: flight, message: view.message, tone: 'blocked' };
   if (!view.steps.length && view.status !== 'blocked') return { label: 'No workflow', message: 'Create a workflow in the Editor first.', tone: 'neutral' };
   if (view.message === 'Updating the simulation…') return { label: typeof busy === 'string' && /review/i.test(busy) ? 'Preparing authorization…' : 'Simulating workflow…', message: 'Checking the current workflow before continuing.', tone: 'neutral' };
   if (view.message === 'Run a simulation to see the expected result.') return { label: 'No simulation yet', message: 'Run a simulation to see expected execution.', tone: 'neutral' };
@@ -272,8 +268,7 @@ export function simulationError(error: string, kind?: SimulationSource['kind']):
     const message = bridgeFailureMessage(error);
     if (message) return message;
   }
-  // P0 (owner test 2026-11-12): a Flight Beta refusal (e.g. BETA_WALLET_NOT_LINKED) says what to do; it used to fall through to "Simulation failed".
-  const refusal = flightRefusalMessage(error) ?? (kind === 'public' ? stockTradingRefusal(error) : null);
+  const refusal = kind === 'public' ? stockTradingRefusal(error) : null;
   if (refusal) return refusal;
   // V2-QA-005: the operator's execution pause (FLOFI_EXECUTION_PAUSED; an invalid value pauses too) refuses the wallet request after a successful
   // simulation and Review. It is said as such — never "Simulation failed" for a run the server recorded as reviewed and authorized.

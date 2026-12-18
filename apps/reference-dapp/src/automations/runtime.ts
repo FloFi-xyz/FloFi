@@ -6,9 +6,6 @@
  * store / abuse limiter / runtime, the configured price source, and — when Telegram runs here — the Channel Core notifier.
  * Nothing wired here can sign or submit: the price transport is read-only and no execution flow is reachable from the handlers.
  */
-import { betaAccessMode, createBetaAccessStore } from '../flight/beta-access.ts';
-import { flightCalendarFrom } from '../flight/campaign.ts';
-import type { Owner } from './store.ts';
 import { randomBytes } from 'node:crypto';
 import type { Database, Logger, WorkHandler } from '@defi-workflow-engine/cloud-runtime';
 import { createPgChannelStore } from '../channels/core/pg-store.ts';
@@ -94,7 +91,6 @@ export function channelNotifier(env: Env, host: AutomationHost, now: () => Date,
  * the origin of notification links. No engine runtime (nothing here runs a flow) and no key material (nothing here mints approvals).
  */
 export type AutomationWorkRuntime = { readonly origin: string; readonly host: AutomationHost; readonly store: AutomationStore; readonly handoffs: HandoffStore;
-  readonly authorizeBeta?: (owner: Owner) => Promise<string | null>;
   readonly price: PriceSource; readonly notifier: ChannelNotifier | null; readonly log: AutomationLogger; readonly now: () => Date;
   /** CG-008: CoinGecko observations of Solana tokens by exact mint, or null where this process has no CoinGecko configuration. */
   readonly tokens: TokenPriceSource | null };
@@ -103,15 +99,6 @@ export type AutomationRuntime = AutomationWorkRuntime & { readonly config: Autom
 export function automationWorkRuntime(env: Env, settings: Pick<AutomationConfig, 'origin' | 'price'>, host: AutomationHost, log: AutomationLogger, now: () => Date,
   seams: AutomationSeams = {}): AutomationWorkRuntime {
   return { origin: settings.origin, host, store: createPgAutomationStore(host.db, host.tenantId), handoffs: createPgHandoffStore(host.db, host.tenantId),
-    authorizeBeta: async owner => {
-      const mode = betaAccessMode(env);
-      if (mode === 'open') return null;
-      if (mode !== 'beta') return 'BETA_ACCESS_CLOSED';
-      const { calendar } = flightCalendarFrom(env);
-      if (!calendar) return 'BETA_CONFIGURATION_INVALID';
-      const result = await createBetaAccessStore(host, calendar, env).requireWallet(owner, now().getTime());
-      return result.ok ? null : result.code;
-    },
     price: seams.price ?? priceSourceOf(settings.price, seams.fetch), notifier: channelNotifier(env, host, now, seams), log, now,
     tokens: seams.tokens !== undefined ? seams.tokens : tokenSourceOf(env, seams.fetch) };
 }
@@ -132,9 +119,6 @@ export function automationHandlers(rt: AutomationWorkRuntime): Record<(typeof AU
     'automation.evaluate': async (item, settle) => {
       const ruleId = item.payload.ruleId;
       if (typeof ruleId !== 'string' || !/^aut_[a-z2-7]{26}$/.test(ruleId)) { await settle({ outcome: 'DEAD', reason: 'WORK_PAYLOAD_INVALID' }); return; }
-      const rule = await rt.store.ruleById(ruleId);
-      const refused = rule && rt.authorizeBeta ? await rt.authorizeBeta(rule.owner) : null;
-      if (refused) { await settle({ outcome: 'RETRY', delayMs: 300_000, reason: refused }); return; }
       await evaluateRule(evaluator, ruleId);
       await settle({ outcome: 'DONE' });
     },

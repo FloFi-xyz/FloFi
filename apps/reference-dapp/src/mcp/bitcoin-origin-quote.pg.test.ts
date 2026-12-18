@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
  * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P03): the subject of an MCP Bitcoin-origin quote, end to end through the real OAuth consent and gateway on a disposable
- * loopback PostgreSQL at schema 41 (durable UniSat links), in Flight beta mode. The gateway reads the UniSat address linked by the FloFi account this OAuth
- * account is bound to (verified per request) and nothing else: another account's link is never used, an account without a link gets the honest refusal,
+ * loopback PostgreSQL at schema 41 (durable UniSat links), on the public product (BUILD-POST-LAUNCH-CLEANUP-001: the consent binds the browser's signed-in
+ * FloFi account, no beta grant). The gateway reads the UniSat address linked by the FloFi account this OAuth account is bound to (its session verified
+ * per request) and nothing else: another account's link is never used, an account without a link gets the honest refusal,
  * and the preview is the runtime's read-only one (a stub here that records its arguments): no run, handoff or log row is written. No network.
  */
 import { readFile } from 'node:fs/promises';
@@ -11,10 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { CERTIFIED_FORWARD_MIGRATIONS, forwardMigrationSqlUrl, loadMigrations, migrate } from '@defi-workflow-engine/cloud-runtime';
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
 const auth = vi.hoisted(() => ({ identity: null as { accountId: string; sessionId: string } | null }));
-vi.mock('../server/flight-access.ts', () => ({ requireFlightAccess: async () => {
-  if (!auth.identity) throw new Error('BETA_SIGN_IN_REQUIRED'); return auth.identity;
-} }));
-import { createBetaAccessStore } from '../flight/beta-access';
+vi.mock('../accounts/account-host.ts', () => ({ accountHost: async () => ({}), currentAccountSession: async () => auth.identity }));
 import { currentBetaIdentity } from '../flight/beta-context';
 import { FLIGHT_DEFAULT_CALENDAR } from '../flight/campaign';
 import { session } from './gateway.test-harness';
@@ -26,7 +24,7 @@ import type { McpRuntime } from './runtime';
 let t: TestDatabase;
 const NOW = FLIGHT_DEFAULT_CALENDAR.boardingOpensAt + 3600_000, now = () => new Date(NOW);
 const iso = (n: number) => new Date(n).toISOString(), hex = (n: number) => randomBytes(n).toString('hex');
-const env = () => ({ FLOFI_MCP: 'enabled', ...oauthEnv({ FLOFI_BETA_ACCESS: 'beta' }) });
+const env = () => ({ FLOFI_MCP: 'enabled', ...oauthEnv({}) });
 const host = () => ({ db: t.db, tenantId: 'default' });
 const A_BTC = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', B_BTC = 'bc1q8h8s4zd9y0lkrx334aqnj4ykqs220ss735a3gh', RECIPIENT = '0x' + '5a'.repeat(20);
 const STRATEGY = { action: 'bridge', sourceNetwork: 'Bitcoin', destinationNetwork: 'base', asset: 'BTC', outputAsset: 'USDC', amount: '0.001', recipient: RECIPIENT };
@@ -40,18 +38,14 @@ beforeAll(async () => {
 });
 afterAll(async () => { await t?.drop(); });
 beforeEach(() => { auth.identity = null; });
-/** A Flight-authorized FloFi account with a live session and an EVM wallet; optionally its durable UniSat link. */
+/** A FloFi account with a live session and an EVM wallet; optionally its durable UniSat link. */
 async function person(bitcoin: string | null) {
-  const accountId = 'acct_' + hex(16), sessionId = hex(16), wallet = '0x' + hex(20), entryId = 'fle_' + hex(16);
+  const accountId = 'acct_' + hex(16), sessionId = hex(16), wallet = '0x' + hex(20);
   await t.db.query(`INSERT INTO flofi_accounts (tenant_id,account_id) VALUES ('default',$1)`, [accountId]);
   await t.db.query(`INSERT INTO flofi_account_sessions (tenant_id,session_id,account_id,method,authenticated_at,expires_at)
     VALUES ('default',$1,$2,'EIP155',$3,$4)`, [sessionId, accountId, iso(NOW - 60_000), iso(NOW + 86400_000)]);
   await t.db.query(`INSERT INTO flofi_account_wallets (tenant_id,account_id,ecosystem,address,origin,provider,provider_name,export,label)
     VALUES ('default',$1,'EVM',$2,'EXTERNAL','fixture','Fixture','NONE','Fixture')`, [accountId, wallet]);
-  await t.db.query(`INSERT INTO flight_list_entries (tenant_id,entry_id,email,language,flight,notice,joined_at)
-    VALUES ('default',$1,$2,'EN','FIRST','2026-11-09',$3)`, [entryId, hex(8) + '@example.test', iso(NOW - 86400_000)]);
-  await t.db.query(`INSERT INTO flight_access_claims (tenant_id,entry_id,account_id) VALUES ('default',$1,$2)`, [entryId, accountId]);
-  expect(await createBetaAccessStore(host()).grant(accountId, NOW)).toEqual({ ok: true, accountId });
   if (bitcoin) await t.db.query(`INSERT INTO flofi_bitcoin_wallet_links (tenant_id,account_id,address,linked_at) VALUES ('default',$1,$2,$3)`, [accountId, bitcoin, iso(NOW - 30_000)]);
   return { accountId, sessionId };
 }
@@ -74,7 +68,7 @@ async function consumer(identity: { accountId: string; sessionId: string }, seen
 }
 const count = async (sql: string) => Number((await t.db.query<{ n: string }>(sql)).rows[0]!.n);
 
-describe('BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION MCP Bitcoin-origin quote subject (schema 41, Flight beta)', () => {
+describe('BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION MCP Bitcoin-origin quote subject (schema 41, public product)', () => {
   it('quotes for the bound account\'s own linked UniSat address only; another account\'s link is never used; nothing is written', async () => {
     const alice = await person(A_BTC), bob = await person(B_BTC), seen: Seen[] = [];
     const before = { logs: await count('SELECT count(*) AS n FROM execution_logs'), handoffs: await count('SELECT count(*) AS n FROM mcp_handoffs') };

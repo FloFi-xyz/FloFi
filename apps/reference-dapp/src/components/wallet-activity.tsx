@@ -10,7 +10,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocale } from '../i18n/locale';
 import { walletActivity } from '../app/wallet-activity-reads';
 import { activityRows, mergeCoverage, shortAddress, signedAmount, signedDisplayAmount, type ActivityCoverage, type ActivityFilter, type CoverageState, type WalletActivityPage, type WalletTransfer } from '../domain/wallet-activity';
-import { FLIGHT_REFUSAL_HREF, flightRefusal } from '../domain/flight-refusal';
 import { NetworkBrandIcon, TokenBrandIcon } from './brand-icon';
 import { dateLabel } from './dashboard/dashboard-view';
 import { StatusTag } from './dashboard/dashboard-status';
@@ -29,18 +28,8 @@ const PARTIAL_TEXT: Readonly<Record<string, string>> = {
   SOLANA_TRANSACTION_UNREADABLE: '{0}: some transactions could not be read right now, so their movements are not listed.',
 };
 const PARTIAL_FALLBACK = '{0}: part of the activity is not listed.';
-/**
- * A refusal that means FloFi no longer reads this wallet for this browser (the wallet is not verified here, the FloFi session ended, another
- * account signed in, access was revoked or the wallet is not linked): nothing loaded earlier stays on screen. A refusal whose own action is a
- * retry (access could not be checked right now) is temporary.
- */
-/**
- * The History's own words where a Flight title would name a wallet: the gate checks every wallet proven in this browser, so a refusal is never
- * presented as being about the wallet on screen. Sign-in returns to the History.
- */
-const REFUSAL_TITLE: Readonly<Record<string, string>> = { BETA_WALLET_NOT_LINKED: 'A wallet used in this browser is not linked to your FloFi account' };
-const REFUSAL_HREF: Readonly<Partial<Record<string, string>>> = { SIGN_IN: '/login?returnTo=%2Fapp%2Fworkflows' };
-const refusedReader = (code: string | null) => code === 'ACTIVITY_SIGN_IN_REQUIRED' || Boolean(code && flightRefusal(code) && flightRefusal(code)!.action !== 'RETRY');
+/** A refusal that means FloFi no longer reads this wallet for this browser (it is not verified here): nothing loaded earlier stays on screen. */
+const refusedReader = (code: string | null) => code === 'ACTIVITY_SIGN_IN_REQUIRED';
 
 function DirectionIcon({ direction }: { direction: WalletTransfer['direction'] }) {
   const common = { viewBox: '0 0 16 16', width: 16, height: 16, fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true };
@@ -131,7 +120,6 @@ export function WalletActivity({ account, filter, recorded, epoch = 0, refreshRe
   const notes = shown ? [...shown.coverage.current.filter(c => STATUS_TEXT[c.status]).map(c => ({ key: `${c.network}:${c.status}`, text: STATUS_TEXT[c.status]!, name: c.name })),
     ...shown.coverage.gaps.map(c => ({ key: `${c.network}:${c.code}`, text: PARTIAL_TEXT[c.code ?? ''] ?? PARTIAL_FALLBACK, name: c.name }))] : [];
   const hidden = shown?.hiddenMoves.length ?? 0;
-  const refusal = state.account === account && state.status === 'error' && state.code !== 'ACTIVITY_SIGN_IN_REQUIRED' && refusedReader(state.code) ? flightRefusal(state.code) : null;
   // Honest empty states: no network could be read is not "no activity", and movements already shown as workflows are not "nothing".
   const readable = Boolean(shown?.coverage.current.some(c => c.status === 'COVERED' || c.status === 'PARTIAL'));
   const onlyWorkflows = Boolean(shown && filter === 'ALL' && !rows.length && !waiting && shown.transfers.length);
@@ -143,14 +131,10 @@ export function WalletActivity({ account, filter, recorded, epoch = 0, refreshRe
     <p className="ux-panel-text">{t(filter === 'ALL' ? 'Tokens your wallet received and sent on supported networks, including transfers made outside FloFi. A transaction FloFi matches to a workflow record above is shown with that record, not repeated here.' : filter === 'IN'
       ? 'Tokens your wallet received, including transfers from other wallets and outside FloFi.' : 'Tokens your wallet sent, including transfers made outside FloFi.')}</p>
     {status === 'loading' && !shown && <p className="muted" role="status">{t('Loading wallet activity…')}</p>}
-    {status === 'error' && <div className="ux-notice" role="status"><p>{refusal ? <><strong>{t(REFUSAL_TITLE[refusal.code] ?? refusal.title)}</strong> {t('FloFi stopped reading wallet activity for this browser.')}</>
-      : t(state.code === 'ACTIVITY_SIGN_IN_REQUIRED' ? 'Verify this wallet above to see its activity.'
+    {status === 'error' && <div className="ux-notice" role="status"><p>{t(state.code === 'ACTIVITY_SIGN_IN_REQUIRED' ? 'Verify this wallet above to see its activity.'
       : state.code === 'ACTIVITY_RATE_LIMITED' ? 'Wallet activity was refreshed many times in a short period. Try again in a minute.'
       : 'Wallet activity is temporarily unavailable. Your FloFi workflow history is not affected.')}</p>
-      {/* The Flight refusal's own next step (it names the access the gate checked, never claims it is this wallet's); Retry only where it can help. */}
-      {refusal && FLIGHT_REFUSAL_HREF[refusal.action] && <a className="ux-button ux-button-small" href={REFUSAL_HREF[refusal.action] ?? FLIGHT_REFUSAL_HREF[refusal.action]!}>
-        {t(refusal.action === 'LINK_WALLET' ? 'Open Credentials' : refusal.action === 'SIGN_IN' ? 'Sign in' : 'Open Board')}</a>}
-      {refusal?.action !== 'NONE' && <button type="button" className="ux-button ux-button-small" onClick={() => { keepFocus(); load(state.cursor && shown ? state.cursor : null); }}>{t('Retry')}</button>}</div>}
+      <button type="button" className="ux-button ux-button-small" onClick={() => { keepFocus(); load(state.cursor && shown ? state.cursor : null); }}>{t('Retry')}</button></div>}
     {shown && (rows.length || waiting ? rows.length > 0 && <ul className="ux-list wallet-activity-list" aria-label={t(heading)}>{rows.map(row => <Row key={row.transfer.id} transfer={row.transfer} flofi={row.flofi}/>)}</ul>
       : <p className="ux-panel-text wallet-activity-empty">{t(!readable ? 'Wallet activity could not be read on any network right now. This does not mean there is none.'
         : onlyWorkflows ? 'The recent movements of this wallet are your FloFi workflows above. Open Received or Sent to see each transfer.'

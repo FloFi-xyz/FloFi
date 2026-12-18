@@ -2,11 +2,10 @@
 'use server';
 /**
  * The owner's read of one execution's FloFi platform fee and the start of its collection (API `/v1/platform-fees/*`, `backend/platform-fee-api.ts`).
- * The wallet principal is always the verified session of this request (never a client field), and Flight access is checked as for a run-id flow
- * method: `status` is an owner read. Nothing here signs or submits. BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the fee is collected inside the
+ * The wallet principal is always the verified session of this request (never a client field): `status` is an owner read. Nothing here signs or submits. BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the fee is collected inside the
  * execution itself; the separate settlement (`settle`) is retired on the API and no longer offered here.
  */
-import { requireFlightMethodAccess, walletPrincipalOf } from '../server/flight-access';
+import { walletPrincipalOf } from '../server/wallet-principal';
 import { callCloudPlatformFee } from '../server/cloud-api-client';
 import { platformFeeExecutionOf } from '../domain/platform-fee-execution';
 
@@ -35,9 +34,7 @@ async function call<T>(path: 'status', execution: unknown, namespace: unknown): 
   const account = await sessionPrincipal(namespace === 'eip155' || namespace === 'solana' ? namespace : undefined);
   const proven = walletPrincipalOf(account);
   if (!proven) return { ok: false, code: 'WALLET_PRINCIPAL_REQUIRED' };
-  // `status` is an owner read (recovery boundary).
-  const identity = await requireFlightMethodAccess(path, proven);
-  return callCloudPlatformFee<T>(path, ref, { principal: proven.address, betaIdentity: identity });
+  return callCloudPlatformFee<T>(path, ref, { principal: proven.address });
 }
 
 export async function platformFeeStatus(execution: unknown, namespace?: 'eip155' | 'solana'): Promise<PlatformFeeResult<PlatformFeeStatus>> {

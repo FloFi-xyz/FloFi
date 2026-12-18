@@ -10,8 +10,8 @@
  *   FLOFI_DEVELOPER_DISPATCH_TOKEN_SHA256=<hex>    optional: SHA-256 of the scheduler bearer for the internal dispatch endpoint
  *   FLOFI_DEVELOPER_WEBHOOK_LOOPBACK=ALLOW_LOCAL_ONLY  tests only: `http://127.0.0.1` webhook endpoints on a non-hosted server
  *
- * Production access is an explicit release. The account console, open product access, durable workflow runs and
- * authenticated scheduled dispatch must all be configured. The end user's wallet retains financial authority.
+ * Production access is an explicit release. The production deployment, the account console, durable workflow runs and
+ * authenticated scheduled dispatch must all be configured (BUILD-POST-LAUNCH-CLEANUP-001: the retired closed-beta flag no longer takes part). The end user's wallet retains financial authority.
  */
 import { createHash, hkdfSync, timingSafeEqual } from 'node:crypto';
 import { DESTINATION_ONLY_NETWORK_IDS, PUBLIC_NETWORK_IDS } from '../engine/strategy-spec.ts';
@@ -60,7 +60,7 @@ export function readDeveloperConfig(env: Env): DeveloperConfigResult {
   // Loopback webhook endpoints are a local test seam only; a hosted deployment with it set is misconfigured.
   if (loopback === 'ALLOW_LOCAL_ONLY' && isHostedDeployment(env)) return invalid('FLOFI_DEVELOPER_WEBHOOK_LOOPBACK_HOSTED');
   const live = env.FLOFI_DEVELOPER_LIVE === 'enabled' && deploymentEnvironment(env) === 'production'
-    && env.FLOFI_BETA_ACCESS === 'open' && env.FLOFI_WORKFLOW_RUNS === 'enabled'
+    && env.FLOFI_WORKFLOW_RUNS === 'enabled'
     && env.FLOFI_DEVELOPER_CONSOLE === 'enabled' && dispatch !== '';
   return Object.freeze({ enabled: true, tenantId, origin, live,
     keys: Object.freeze({ apiKey: developerKey(secret, 'api-key'), handoff: developerKey(secret, 'handoff'), webhook: developerKey(secret, 'webhook') }),

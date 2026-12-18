@@ -17,7 +17,6 @@ import { channelLiveCopilot } from '../server/copilot-runtime.ts';
 import { channelLogger, type ChannelLogSink } from './core/log.ts';
 import { createChannelService } from './core/service.ts';
 import type { ChannelVisualRenderer } from './core/types.ts';
-import { channelPrivateAuthorizer } from './flight-gate.ts';
 import { channelLendingMarkets, channelLendingReads } from './lending.ts';
 import { channelSubscriptions } from './subscriptions.ts';
 import { channelProviders, type ProviderSeams } from './providers.ts';
@@ -74,7 +73,7 @@ export async function handleChannelDispatch(request: Request, options: ChannelOp
       const mode = env.FLOFI_COPILOT === 'live' ? 'live' : 'replay';
       if (copilotMetricsEnabled(env, mode)) await recordCopilotMetrics(() => persistCopilotTurn(host, mode, record, 'SERVER', now()));
     },
-    previewTimeoutMs: 30_000, /* a 60 s function: the agent turn and the preview must both fit */ agentTurnMs: 20_000, subscriptions: channelSubscriptions(env, host), authorizePrivate: channelPrivateAuthorizer(env, host, adapter.channel),
+    previewTimeoutMs: 30_000, /* a 60 s function: the agent turn and the preview must both fit */ agentTurnMs: 20_000, subscriptions: channelSubscriptions(env, host),
     lending: channelLendingReads(env, adapter.channel),
     market: adapter.channel === 'TELEGRAM' ? channelMarketReads(env, host, store, now) : null,
     visuals: options.visuals !== undefined ? options.visuals : channelVisualRenderer,

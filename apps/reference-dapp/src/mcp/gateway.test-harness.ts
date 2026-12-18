@@ -3,7 +3,7 @@
  * BUILD-MCP-001 test harness: speaks raw MCP JSON-RPC to the real gateway handler, exactly as a remote client does over HTTP
  * (2025-11-25 stateless Streamable HTTP by default; the 2026-07-28 envelope on request). No network, no model.
  */
-import type { McpBetaHost } from './beta-access';
+import type { McpAccountHost } from './account-binding';
 import type { AutomationReadPort } from './automations';
 import type { PortfolioReadPort } from './account';
 import type { MarketReadPort } from './market';
@@ -34,7 +34,7 @@ export type Session = {
 };
 /** One client of one gateway configuration. `token: null` sends no Authorization header. */
 export function session(options: { env: Record<string, string>; token: string | null; runtime?: McpRuntime; logger?: GatewayLogger; state?: McpState;
-  now?: () => Date; budgetMs?: number; marginMs?: number; signal?: AbortSignal; betaHost?: McpBetaHost; automations?: AutomationReadPort; portfolio?: PortfolioReadPort;
+  now?: () => Date; budgetMs?: number; marginMs?: number; signal?: AbortSignal; betaHost?: McpAccountHost; automations?: AutomationReadPort; portfolio?: PortfolioReadPort;
   market?: MarketReadPort;
   native?: McpNativeSigning | null }): Session {
   let id = 0;

@@ -19,7 +19,7 @@ export async function ownerHistoryOperation(expectedAccount: string, method: 'ch
     const principal = expected && principals.find(p => p.namespace === expected.namespace && p.address === expected.address);
     if (!principal) return { ok: false, code: 'RUN_NOT_FOUND' };
     const env = seams.env ?? process.env, runtime = flowRuntimeKind(env), args = [kind, id, ...method === 'change' ? [action] : []];
-    if (runtime === 'embedded') return await (await embeddedRuntime(env)).backend.callHistory(method, args, principal, currentBetaIdentity());
+    if (runtime === 'embedded') return await (await embeddedRuntime(env)).backend.callHistory(method, args, principal);
     if (runtime !== 'remote') return { ok: false, code: 'HISTORY_INVALID' };
     const base = cloudApiBaseUrl(env)!;
     const response = await (seams.transport ?? fetch)(new URL(`v1/owner-history/${method}`, base.href.endsWith('/') ? base : new URL(base.href + '/')), {
