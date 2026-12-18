@@ -211,9 +211,10 @@ async function authorizePost(ctx: Context, request: Request): Promise<Response> 
   // Identity linking, decided before anything is approved: an MCP account bound to a FloFi account is used only while that account is the
   // one signed in here; an existing MCP account that was never bound is never bound to whoever signs in next (it may hold another person's
   // grants), so a signed-in person gets a fresh MCP account instead.
+  // Without the platform state database no binding can exist (bindings are written only there), so there is nothing to check.
   let host: Awaited<ReturnType<typeof mcpStateHost>> | null = null;
   let reuse = existing;
-  if (existing || accountIdentity) {
+  if ((existing || accountIdentity) && (ctx.betaHost || ctx.env.DATABASE_URL)) {
     try { host = ctx.betaHost ?? await mcpStateHost(ctx.env); }
     catch { ctx.logger?.warn('mcp.oauth.store_unavailable', {}); return html(errorPage('Try again', 'FloFi could not check this connection right now. Try again in a moment.'), 503); }
     if (host.tenantId !== config.tenantId) return html(errorPage('Request refused', 'This connection belongs to another FloFi deployment.'), 403);
