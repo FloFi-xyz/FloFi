@@ -385,10 +385,10 @@ async function findSolanaDelivery(solana: SolanaRpc, route: UniversalRoute, guid
   // Paged back to the Review slot (bounded), so other transfers to the account cannot hide the delivery behind the newest page.
   const listed: unknown[] = [];
   for (let page = 0, before: string | undefined; page < SOLANA_PAGES; page++) {
-    const batch = await solana('getSignaturesForAddress', [ata, { limit: SOLANA_SIGNATURES, commitment: 'finalized', ...before ? { before } : {} }]);
-    if (!Array.isArray(batch)) fail('UNIVERSAL_RPC_INVALID');
-    listed.push(...batch as unknown[]);
-    const last = (batch as unknown[]).at(-1);
+    const raw = await solana('getSignaturesForAddress', [ata, { limit: SOLANA_SIGNATURES, commitment: 'finalized', ...before ? { before } : {} }]);
+    const batch: unknown[] = Array.isArray(raw) ? raw : fail('UNIVERSAL_RPC_INVALID');
+    listed.push(...batch);
+    const last = batch.at(-1);
     if (batch.length < SOLANA_SIGNATURES || !evm.isObject(last) || typeof last.slot !== 'number' || last.slot < fromSlot || typeof last.signature !== 'string') break;
     before = last.signature;
   }

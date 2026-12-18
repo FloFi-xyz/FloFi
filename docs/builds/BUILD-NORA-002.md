@@ -157,3 +157,15 @@ append-only JSON run record (`messageGuid`, `layerZeroScanFrom`, delivery `disco
 - Nora's documentation could not be read; the on-chain facts above should be cross-checked by the owner.
 
 No new dependency, environment variable or database migration. The pinned Gitleaks and Node 24.21.0 were used only locally for the gates.
+
+## Specialist review (read-only reviewers; `agent_guard.py impact` selected 10 must-review and 8 dependency-only domains)
+
+| Domain | Result | Disposition |
+| --- | --- | --- |
+| flofi-bridge | 5 findings, highest medium, nothing blocking | Fixed: cursor never passes the safe head; Solana paging; GUID-keyed delivery claim; Solana ProgramData pin; destination receive-ULN check. Coverage gaps addressed (inner instruction / v0, two messages in one tx, conditional assertion). |
+| flofi-security | 7 findings, highest medium, nothing blocking on financial authority | Fixed: GUID claim, safe-head cursor, Solana program pin, receive config, freeze checks (`isFrozen`, frozen Solana token account). Open (owner decision): absolute messaging-fee ceiling; OFT `owner()`/delegate not read. |
+| flofi-workflow | 6 findings, highest high (run-log growth) | Fixed: cursor recorded only per full scan budget (bounded log), safe-head cursor, Solana paging, LayerZero pin refused for non-executable pairs and not offered, lossless routing round-trip. Open (owner decision): ranking by guaranteed minimum ignores the separate messaging fee. |
+| flofi-wallet-execution | 5 findings, highest medium, nothing blocking | Open: a lost hash is recovered only through the owner's nonce (an EIP-7702 delegated or nonce-shifted send would stay unresolved; no double send), no source-side GUID claim, `observe` still reads a BRS allowance to Relay's Depository, evidence does not record the actual messaging fee paid/refunded, no durable Solana signature cursor. |
+| flofi-mcp, flofi-protocol-integrations | Not completed (the reviewers stopped on a usage limit) | To be re-run. |
+| flofi-chat, flofi-channels, flofi-frontend-ux, flofi-infrastructure-ci | Not run | The owner asked for the PR to be opened as it stands. |
+| 8 dependency-only domains | Not run | Same. |
