@@ -101,6 +101,8 @@ class SecretScan(unittest.TestCase):
             "verificationKey": "0x" + WALLET_VECTOR,
             "txHash": "0x" + WALLET_VECTOR,
             "contractAddress": "0x" + WALLET_VECTOR[:40],
+            "variableDebtToken": "0x" + WALLET_VECTOR[:40],
+            "aToken": "0x" + WALLET_VECTOR[:40],
             "publicKey": "9xQeWvG816bUx9EPfEZyrT4uY5AM4KmE8o8B9MwB1iSh",
             "signature": "4ZGrH89NmFFZHmS1NKzSVZd4V6tGiDfpBkuYKN1xfC9QNaAkhtMVSV6unYzerd1GAqFFdG2hHJou",
             "KMS_KEY_ID": "arn:aws:kms:eu-west-1:123456789012:key/12345678-1234-1234-1234-123456789012",
@@ -114,6 +116,9 @@ class SecretScan(unittest.TestCase):
         self.assert_scan(self.scan("--artifact", artifact), 0)
         if_renamed = self.write("renamed.json", json.dumps({"apiKey": examples["verificationKey"]}))
         self.assert_scan(self.scan("--artifact", if_renamed), 1, examples["verificationKey"])
+        # A 32-byte value under a token-like name is still a credential; only an exact 20-byte address is public.
+        token_secret = self.write("token-secret.json", json.dumps({"accessToken": "0x" + WALLET_VECTOR}))
+        self.assert_scan(self.scan("--artifact", token_secret), 1, "0x" + WALLET_VECTOR)
         raw_dispatch = self.write("dispatch.json", json.dumps({"FLOFI_AUTOMATION_DISPATCH_TOKEN": WALLET_VECTOR}))
         self.assert_scan(self.scan("--artifact", raw_dispatch), 1, WALLET_VECTOR)
         vector = self.write("public-vector.json", json.dumps(keypair_bytes))
