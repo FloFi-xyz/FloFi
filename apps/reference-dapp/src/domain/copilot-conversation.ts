@@ -984,7 +984,8 @@ function stepAction(step: WorkflowStep): Base | null {
     case 'UNIVERSAL_BRIDGE': return { composition: false, role: null, actions: [{ type: 'BRIDGE',
       sourceNetwork: lendingNetworkOf(UNIVERSAL_NETWORKS[d.input.source].chain), destinationNetwork: lendingNetworkOf(UNIVERSAL_NETWORKS[d.input.destination].chain),
       asset: d.input.inputAsset, outputAsset: d.input.outputAsset, amount: d.input.amount, slippageBps: d.input.slippage,
-      routing: d.input.routing, recipient: d.input.recipient || null }] };
+      // BUILD-NORA-002: a LayerZero-only pin is re-authored as the automatic choice, which asks LayerZero for a registered BRS pair.
+      routing: d.input.routing === 'LAYERZERO' ? 'BEST' : d.input.routing, recipient: d.input.recipient || null }] };
     case 'AAVE': return { composition: false, role: null, actions: [{ type: d.operation, protocol: 'AAVE_V3', network: lendingNetworkOf(d.input.network), asset: d.input.asset,
       amount: d.input.amount, beneficiary: d.input.beneficiary.toLowerCase() }] };
     case 'AAVE_WITHDRAW': return { composition: false, role: null, actions: [{ type: 'WITHDRAW', protocol: 'AAVE_V3', network: lendingNetworkOf(d.input.network), asset: d.input.asset,

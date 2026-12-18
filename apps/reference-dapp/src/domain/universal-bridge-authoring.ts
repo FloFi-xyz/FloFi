@@ -10,7 +10,7 @@
  * Review before anything is authorized.
  */
 import { ownDeclaration } from './node-declaration';
-import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
+import { layerZeroOftRefusal, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import { bitcoinOriginOutput, createUniversalBridgeNode, isSolanaPublicKey, parseBitcoinAddress, isUniversalBridgeNode, readUniversalBridgeNode, UNIVERSAL_NETWORKS, universalNetworkOfChain, type UniversalAssetRef,
   isUniversalAccountSource, type UniversalBridgeFields, type UniversalNetworkKey, type UniversalRouteSelection, type UniversalRoutingProvider, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { authoringAssetSymbol, featuredNetworkSymbols, resolveNetworkAsset } from './asset-catalogs';
@@ -20,17 +20,28 @@ import { networkIdentity } from './network-registry';
 import { formatTokenAmount, parseTokenAmount } from './jupiter-authoring';
 import { DEFAULT_SLIPPAGE } from './slippage-policy';
 
-export type UniversalBridgeRouting = 'BEST' | 'RELAY' | 'LIFI' | 'MAYAN' | 'ACROSS';
+export type UniversalBridgeRouting = 'BEST' | 'RELAY' | 'LIFI' | 'MAYAN' | 'ACROSS' | 'LAYERZERO';
 /** Every value is a string so the Canvas form, chat and the editor command validate the same closed shape. */
 export type UniversalBridgeInput = { source: UniversalNetworkKey; destination: UniversalNetworkKey; inputAsset: string; outputAsset: string; amount: string;
   /** '' = the connected wallet (same ecosystem) or the connected destination wallet (across ecosystems), bound at Review. */ recipient: string;
   slippage: string; routing: UniversalBridgeRouting };
 export const UNIVERSAL_BRIDGE_ROUTING: Readonly<Record<UniversalBridgeRouting, { providers: readonly UniversalRoutingProvider[]; selection: UniversalRouteSelection }>> = Object.freeze({
   BEST: { providers: ['relay', 'lifi', 'mayan', 'across'], selection: 'BEST_MINIMUM_OUTPUT' }, RELAY: { providers: ['relay'], selection: 'PREFERENCE_ORDER' },
-  LIFI: { providers: ['lifi'], selection: 'PREFERENCE_ORDER' }, MAYAN: { providers: ['mayan'], selection: 'PREFERENCE_ORDER' }, ACROSS: { providers: ['across'], selection: 'PREFERENCE_ORDER' } });
+  LIFI: { providers: ['lifi'], selection: 'PREFERENCE_ORDER' }, MAYAN: { providers: ['mayan'], selection: 'PREFERENCE_ORDER' }, ACROSS: { providers: ['across'], selection: 'PREFERENCE_ORDER' },
+  LAYERZERO: { providers: ['layerzero'], selection: 'PREFERENCE_ORDER' } });
 export const UNIVERSAL_BRIDGE_ROUTING_LABEL: Readonly<Record<UniversalBridgeRouting, string>> = Object.freeze({
   BEST: 'Automatic: the executable route with the highest guaranteed minimum', RELAY: 'Relay only', LIFI: 'LI.FI only (quotes; execution not available yet)',
-  MAYAN: 'Mayan only (direct USDC bridges; other routes are quotes)', ACROSS: 'Across only (certified Router pairs)' });
+  MAYAN: 'Mayan only (direct USDC bridges; other routes are quotes)', ACROSS: 'Across only (certified Router pairs)',
+  LAYERZERO: 'LayerZero OFT only (canonical BRS between Base, Ethereum and Solana)' });
+/**
+ * BUILD-NORA-002: whether a pair is a registered LayerZero OFT route (canonical BRS on both sides, a verified deployment pair), executable or not.
+ * Only such pairs ask LayerZero: every other bridge keeps exactly its earlier providers (and its workflow hash).
+ */
+export function layerZeroRegisteredPair(source: string, inputAsset: UniversalAssetRef, destination: string, outputAsset: UniversalAssetRef): boolean {
+  if (inputAsset.kind !== 'TOKEN' || outputAsset.kind !== 'TOKEN') return false;
+  const refusal = layerZeroOftRefusal(source, inputAsset.address, destination, outputAsset.address);
+  return refusal !== 'LAYERZERO_ROUTE_NOT_REGISTERED' && refusal !== 'LAYERZERO_ASSET_NOT_REGISTERED';
+}
 /** The shared 1% authoring default. */
 export const UNIVERSAL_BRIDGE_DEFAULT_SLIPPAGE = DEFAULT_SLIPPAGE;
 export const UNIVERSAL_BRIDGE_NETWORKS: readonly { readonly key: UniversalNetworkKey; readonly label: string }[] = Object.freeze(
@@ -112,6 +123,19 @@ export function defaultUniversalOutput(source: UniversalNetworkKey, inputSymbol:
   if (symbol === 'TOKEN') return fail('UNIVERSAL_OUTPUT_ASSET_REQUIRED');
   try { resolveUniversalAsset(destination, symbol); return symbol; } catch { return fail('UNIVERSAL_OUTPUT_ASSET_REQUIRED'); }
 }
+/**
+ * BUILD-NORA-002: the routing choices a bridge form offers for an input: every choice as before, plus LayerZero only for a registered BRS pair (it
+ * is refused for any other asset, so it is never offered there). The current choice always stays listed.
+ */
+export function universalRoutingOptions(input: Pick<UniversalBridgeInput, 'source' | 'destination' | 'inputAsset' | 'outputAsset' | 'routing'>): readonly UniversalBridgeRouting[] {
+  let layerZero = false;
+  try {
+    const source = UNIVERSAL_NETWORKS[input.source], destination = UNIVERSAL_NETWORKS[input.destination];
+    const a = resolveUniversalAsset(input.source, input.inputAsset).asset, b = resolveUniversalAsset(input.destination, input.outputAsset).asset;
+    layerZero = !!source && !!destination && a.kind === 'TOKEN' && b.kind === 'TOKEN' && layerZeroOftRefusal(source.chain, a.address, destination.chain, b.address) === null;
+  } catch { layerZero = false; }
+  return (Object.keys(UNIVERSAL_BRIDGE_ROUTING) as UniversalBridgeRouting[]).filter(k => k !== 'LAYERZERO' || layerZero || input.routing === 'LAYERZERO');
+}
 /** The canonical fields of a universal bridge input (amount parsed with the input asset's decimals). */
 export function universalBridgeFields(input: UniversalBridgeInput): UniversalBridgeFields {
   const source = UNIVERSAL_NETWORKS[input.source] ?? fail('UNIVERSAL_SOURCE_NETWORK_UNSUPPORTED'), destination = UNIVERSAL_NETWORKS[input.destination] ?? fail('UNIVERSAL_DESTINATION_NETWORK_UNSUPPORTED');
@@ -131,6 +155,17 @@ export function universalBridgeFields(input: UniversalBridgeInput): UniversalBri
     if (!verified || verified.decimals !== outAsset.asset.decimals) fail('BITCOIN_BRIDGE_ROUTE_UNSUPPORTED');
     routing = UNIVERSAL_BRIDGE_ROUTING.RELAY;
   }
+  // BUILD-NORA-002: the automatic choice also asks LayerZero for a registered BRS pair (the best guaranteed minimum still decides; LayerZero is never
+  // forced over another executable route). LayerZero alone is refused for any other pair rather than authored as a route that cannot run.
+  const layerZero = layerZeroRegisteredPair(source.chain, inAsset.asset, destination.chain, outAsset.asset);
+  if (input.routing === 'LAYERZERO') {
+    if (!layerZero) fail('LAYERZERO_ASSET_NOT_REGISTERED');
+    // Pinned alone, only a pair FloFi executes (a Solana-source pair is stated by the automatic route, never authored as its only provider).
+    const refusal = inAsset.asset.kind === 'TOKEN' && outAsset.asset.kind === 'TOKEN'
+      ? layerZeroOftRefusal(source.chain, inAsset.asset.address, destination.chain, outAsset.asset.address) : 'LAYERZERO_ASSET_NOT_REGISTERED';
+    if (refusal) fail(refusal);
+  }
+  if (input.routing === 'BEST' && layerZero) routing = { ...routing, providers: [...routing.providers, 'layerzero'] };
   const cross = source.ecosystem !== destination.ecosystem, recipient = input.recipient.trim();
   return { sourceChain: source.chain, destinationChain: destination.chain, inputAsset: inAsset.asset, outputAsset: outAsset.asset, amount,
     recipient: recipient === '' ? cross ? 'CONNECTED_DESTINATION_WALLET' : 'CONNECTED_OWNER' : recipient, slippageBps: Number(input.slippage),
@@ -155,7 +190,7 @@ const symbolOf = (key: UniversalNetworkKey, asset: UniversalAssetRef) => {
 };
 const routingOf = (fields: UniversalBridgeFields): UniversalBridgeRouting =>
   (Object.keys(UNIVERSAL_BRIDGE_ROUTING) as UniversalBridgeRouting[]).find(k => UNIVERSAL_BRIDGE_ROUTING[k].selection === fields.selection &&
-    UNIVERSAL_BRIDGE_ROUTING[k].providers.join() === fields.providers.join()) ?? 'BEST';
+    UNIVERSAL_BRIDGE_ROUTING[k].providers.join() === (k === 'BEST' ? fields.providers.filter(p => p !== 'layerzero') : fields.providers).join()) ?? 'BEST';
 /** Readable details of a universal bridge node (labels, symbols, the decimal amount), or null for any other node. */
 export function universalBridgeDetails(node: SemanticWorkflow['nodes'][number] | { readonly actionType: string }): UniversalBridgeDetails | null {
   node = ownDeclaration(node);
@@ -220,7 +255,7 @@ export function universalCanvasInput(pair: { source: UniversalNetworkKey; destin
 
 /**
  * The exact chat grammar of a universal bridge (the sentence the Copilot plans into, and what an owner may type):
- * `bridge <amount> <asset> from <network> to <network>[ receive <asset>][ to <recipient>][ via best|relay|LI.FI|Mayan|Across][ slippage <bps> bps]`.
+ * `bridge <amount> <asset> from <network> to <network>[ receive <asset>][ to <recipient>][ via best|relay|LI.FI|Mayan|Across|LayerZero][ slippage <bps> bps]`.
  * A certified Router sentence is parsed first by its own grammar (same command and hash as before); this one serves every other pair of
  * the five mainnets. Assets and the recipient are canonicalized exactly as the strategy engine does; a missing destination asset is the
  * stated default (`defaultUniversalOutput`).
@@ -233,9 +268,9 @@ const CHAT_NETWORK: readonly { readonly key: UniversalNetworkKey; readonly patte
 const CHAT_NETWORKS = CHAT_NETWORK.map(n => `(?:${n.pattern})`).join('|');
 export const UNIVERSAL_CHAT_PATTERN = new RegExp(String.raw`^(?:bridge|move|manda|traga) ([0-9]+(?:\.[0-9]+)?) ([^\x00-\x1f\x7f]{1,160}?) (?:from|da|de|do) (${CHAT_NETWORKS}) (?:to|para) (?:a |o )?(${CHAT_NETWORKS})` +
   String.raw`(?: (?:receive|receiving|recebendo|receber) ([^\x00-\x1f\x7f\s]{1,160}))?(?: (?:to|recipient|para) (0x[0-9a-fA-F]{40}|bc1[0-9a-z]{11,87}|[1-9A-HJ-NP-Za-km-z]{25,44}))?` +
-  String.raw`(?: via (best|auto|relay|LI\.FI|LIFI|Mayan|Across))?(?: (?:with )?slippage ([0-9]+) bps)?$`, 'i');
+  String.raw`(?: via (best|auto|relay|LI\.FI|LIFI|Mayan|Across|LayerZero))?(?: (?:with )?slippage ([0-9]+) bps)?$`, 'i');
 const chatNetwork = (text: string) => CHAT_NETWORK.find(n => new RegExp(`^(?:${n.pattern})$`, 'i').test(text))?.key ?? null;
-const CHAT_ROUTING: Readonly<Record<string, UniversalBridgeRouting>> = { best: 'BEST', auto: 'BEST', relay: 'RELAY', 'li.fi': 'LIFI', lifi: 'LIFI', mayan: 'MAYAN', across: 'ACROSS' };
+const CHAT_ROUTING: Readonly<Record<string, UniversalBridgeRouting>> = { best: 'BEST', auto: 'BEST', relay: 'RELAY', 'li.fi': 'LIFI', lifi: 'LIFI', mayan: 'MAYAN', across: 'ACROSS', layerzero: 'LAYERZERO' };
 /** A universal bridge sentence as its canonical input, or null when the text is not one. Asset and recipient refusals throw their codes. */
 export function parseUniversalChat(text: string): UniversalBridgeInput | null {
   const m = UNIVERSAL_CHAT_PATTERN.exec(text.trim());
@@ -262,7 +297,7 @@ export function parseUniversalChat(text: string): UniversalBridgeInput | null {
 }
 /** The exact sentence of a universal bridge input (the inverse of `parseUniversalChat`). */
 export function universalChatSentence(input: UniversalBridgeInput): string {
-  const via = { BEST: 'best', RELAY: 'relay', LIFI: 'LI.FI', MAYAN: 'Mayan', ACROSS: 'Across' }[input.routing];
+  const via = { BEST: 'best', RELAY: 'relay', LIFI: 'LI.FI', MAYAN: 'Mayan', ACROSS: 'Across', LAYERZERO: 'LayerZero' }[input.routing];
   return `bridge ${input.amount} ${input.inputAsset} from ${UNIVERSAL_NETWORKS[input.source].name} to ${UNIVERSAL_NETWORKS[input.destination].name} receive ${input.outputAsset}` +
     `${input.recipient ? ' to ' + input.recipient : ''} via ${via} slippage ${input.slippage} bps`;
 }

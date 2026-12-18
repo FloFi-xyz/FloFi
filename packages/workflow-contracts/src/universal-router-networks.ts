@@ -19,7 +19,11 @@ export * from './bitcoin-address.js';
 export const UNIVERSAL_ROUTER_ADAPTER = Object.freeze({ id: 'flofi.router.universal', version: '1.0.0' } as const);
 export const UNIVERSAL_ROUTER_CAPABILITY = 'bridge.universal-route';
 /** Routing providers the universal router asks for routes. Order in the IR is the owner's preference (used by `PREFERENCE_ORDER`). */
-export const UNIVERSAL_ROUTING_PROVIDERS = Object.freeze(['relay', 'lifi', 'mayan', 'across'] as const);
+/**
+ * BUILD-NORA-002: `layerzero` — LayerZero V2 OFT, the token issuer's own burn/mint messaging. FloFi executes it only for the verified canonical BRS
+ * deployments (`nora-brs-oft.ts` in action-registry); every other asset or network is answered as not executable, never quoted.
+ */
+export const UNIVERSAL_ROUTING_PROVIDERS = Object.freeze(['relay', 'lifi', 'mayan', 'across', 'layerzero'] as const);
 export type UniversalRoutingProvider = typeof UNIVERSAL_ROUTING_PROVIDERS[number];
 /** `BEST_MINIMUM_OUTPUT`: the executable route with the highest guaranteed minimum output. `PREFERENCE_ORDER`: the first executable provider in order. */
 export const UNIVERSAL_ROUTE_SELECTIONS = Object.freeze(['BEST_MINIMUM_OUTPUT', 'PREFERENCE_ORDER'] as const);
@@ -37,7 +41,9 @@ export type UniversalNetwork = {
   /** Whether the network can fund a bridge. BUILD-BITCOIN-CROSSCHAIN-004: true on Bitcoin too (native BTC through Relay; no tokens). */ readonly source: boolean;
   readonly explorer: string;
   readonly providers: { readonly relay: { readonly chainId: number; readonly slug: string }; readonly lifi: { readonly chainId: number };
-    readonly mayan: string | null; readonly across: number | null };
+    readonly mayan: string | null; readonly across: number | null;
+    /** BUILD-NORA-002: the LayerZero V2 endpoint id (`eid()` of the chain's EndpointV2), only where a verified OFT deployment is registered. */
+    readonly layerzero: number | null };
 };
 export const SOLANA_MAINNET = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
 /** BTC-NATIVE-001: Bitcoin Mainnet, CAIP-2 `bip122:<first 16 bytes of the genesis block hash>`. */
@@ -45,22 +51,22 @@ export const BITCOIN_MAINNET = 'bip122:000000000019d6689c085ae165831e93';
 export const UNIVERSAL_NETWORKS: Readonly<Record<UniversalNetworkKey, UniversalNetwork>> = Object.freeze({
   solana: Object.freeze({ key: 'solana', name: 'Solana', chain: SOLANA_MAINNET, ecosystem: 'SOLANA', source: true, evmChainId: null,
     native: Object.freeze({ nativeId: 'SOL', symbol: 'SOL', decimals: 9 }), explorer: 'https://solscan.io/',
-    providers: Object.freeze({ relay: Object.freeze({ chainId: 792703809, slug: 'solana' }), lifi: Object.freeze({ chainId: 1151111081099710 }), mayan: 'solana', across: null }) }),
+    providers: Object.freeze({ relay: Object.freeze({ chainId: 792703809, slug: 'solana' }), lifi: Object.freeze({ chainId: 1151111081099710 }), mayan: 'solana', across: null, layerzero: 30168 }) }),
   base: Object.freeze({ key: 'base', name: 'Base', chain: 'eip155:8453', ecosystem: 'EVM', source: true, evmChainId: 8453,
     native: Object.freeze({ nativeId: 'ETH', symbol: 'ETH', decimals: 18 }), explorer: 'https://basescan.org/',
-    providers: Object.freeze({ relay: Object.freeze({ chainId: 8453, slug: 'base' }), lifi: Object.freeze({ chainId: 8453 }), mayan: 'base', across: 8453 }) }),
+    providers: Object.freeze({ relay: Object.freeze({ chainId: 8453, slug: 'base' }), lifi: Object.freeze({ chainId: 8453 }), mayan: 'base', across: 8453, layerzero: 30184 }) }),
   'arbitrum-one': Object.freeze({ key: 'arbitrum-one', name: 'Arbitrum One', chain: 'eip155:42161', ecosystem: 'EVM', source: true, evmChainId: 42161,
     native: Object.freeze({ nativeId: 'ETH', symbol: 'ETH', decimals: 18 }), explorer: 'https://arbiscan.io/',
-    providers: Object.freeze({ relay: Object.freeze({ chainId: 42161, slug: 'arbitrum' }), lifi: Object.freeze({ chainId: 42161 }), mayan: 'arbitrum', across: 42161 }) }),
+    providers: Object.freeze({ relay: Object.freeze({ chainId: 42161, slug: 'arbitrum' }), lifi: Object.freeze({ chainId: 42161 }), mayan: 'arbitrum', across: 42161, layerzero: null }) }),
   ethereum: Object.freeze({ key: 'ethereum', name: 'Ethereum', chain: 'eip155:1', ecosystem: 'EVM', source: true, evmChainId: 1,
     native: Object.freeze({ nativeId: 'ETH', symbol: 'ETH', decimals: 18 }), explorer: 'https://etherscan.io/',
-    providers: Object.freeze({ relay: Object.freeze({ chainId: 1, slug: 'ethereum' }), lifi: Object.freeze({ chainId: 1 }), mayan: 'ethereum', across: 1 }) }),
+    providers: Object.freeze({ relay: Object.freeze({ chainId: 1, slug: 'ethereum' }), lifi: Object.freeze({ chainId: 1 }), mayan: 'ethereum', across: 1, layerzero: 30101 }) }),
   robinhood: Object.freeze({ key: 'robinhood', name: 'Robinhood Chain', chain: 'eip155:4663', ecosystem: 'EVM', source: true, evmChainId: 4663,
     native: Object.freeze({ nativeId: 'ETH', symbol: 'ETH', decimals: 18 }), explorer: 'https://robinhoodchain.blockscout.com/',
-    providers: Object.freeze({ relay: Object.freeze({ chainId: 4663, slug: 'robinhood' }), lifi: Object.freeze({ chainId: 4663 }), mayan: null, across: 4663 }) }),
+    providers: Object.freeze({ relay: Object.freeze({ chainId: 4663, slug: 'robinhood' }), lifi: Object.freeze({ chainId: 4663 }), mayan: null, across: 4663, layerzero: null }) }),
   bitcoin: Object.freeze({ key: 'bitcoin', name: 'Bitcoin', chain: BITCOIN_MAINNET, ecosystem: 'BITCOIN', source: true, evmChainId: null,
     native: Object.freeze({ nativeId: 'BTC', symbol: 'BTC', decimals: 8 }), explorer: 'https://mempool.space/',
-    providers: Object.freeze({ relay: Object.freeze({ chainId: 8253038, slug: 'bitcoin' }), lifi: Object.freeze({ chainId: 20000000000001 }), mayan: null, across: null }) }),
+    providers: Object.freeze({ relay: Object.freeze({ chainId: 8253038, slug: 'bitcoin' }), lifi: Object.freeze({ chainId: 20000000000001 }), mayan: null, across: null, layerzero: null }) }),
 });
 export const UNIVERSAL_NETWORK_KEYS = Object.freeze(Object.keys(UNIVERSAL_NETWORKS) as UniversalNetworkKey[]);
 export const universalNetworkOfChain = (chain: string): UniversalNetwork | null =>

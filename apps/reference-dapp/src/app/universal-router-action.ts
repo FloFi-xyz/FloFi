@@ -19,6 +19,9 @@ import { prepareStandaloneBridge, type StandaloneCandidate, createUniversalRoute
 import { readKoraGasConfig } from '../gas-abstraction/config';
 import { createRelayProvider } from '../server/universal-router/relay-provider';
 import { createMayanProvider } from '../server/universal-router/mayan-provider';
+import { createLayerZeroOftAdapter } from '../server/universal-router/layerzero-oft';
+import { verifiedUniversalPrices } from '../server/universal-router/route-economics';
+import { deploymentPriceSource } from '../automations/config';
 import type { DiscoveryResult } from '../server/universal-router/discovery';
 import { readBridgeDiscovery } from '../server/bridge-discovery';
 import { universalRouterMode, universalRouterRuntime, type UniversalRouterMode } from '../server/universal-router/runtime';
@@ -53,15 +56,20 @@ function current(preview = false): UniversalRouterService {
     const instance = createUniversalRouterService({ storage: preview ? previewStorage() : createFileExecutionStorage(journalDir(), 'UNIVERSAL_BUSY'), evmRpcs: runtime.evmRpcs, solanaRpc: runtime.solanaRpc, ...runtime.bitcoin ? { bitcoin: runtime.bitcoin } : {},
       providers: { relay: createRelayProvider({ http: runtime.http, ...runtime.apis.relay ? { api: runtime.apis.relay } : {}, ...runtime.keys.relay ? { apiKey: runtime.keys.relay } : {} }),
         // BUILD-FLOFI-MAYAN-INTEGRATION-001: Mayan's direct FAST_MCTP executes against its official mainnet deployments only (never the loopback harness).
-        ...runtime.provenance === 'PUBLIC_MAINNET' ? { mayan: createMayanProvider({ http: runtime.http }) } : {} },
+        ...runtime.provenance === 'PUBLIC_MAINNET' ? { mayan: createMayanProvider({ http: runtime.http }),
+          // BUILD-NORA-002: LayerZero OFT reads and quotes the verified BRS deployments on chain (mainnet pins only; never the loopback harness).
+          layerzero: createLayerZeroOftAdapter({ evmRpcs: runtime.evmRpcs, solanaRpc: runtime.solanaRpc }) } : {} },
       provenance: runtime.provenance, executionEnabled: runtime.executionEnabled, ...runtime.mockedDeployment ? { mockedDeployment: runtime.mockedDeployment } : {},
       // ADR-0010 §4: a Relay Solana deposit is refused explicitly (KORA_OPERATION_UNSUPPORTED) when Kora is offered and the owner's SOL cannot pay.
-      koraEnabled: readKoraGasConfig(process.env).enabled });
+      koraEnabled: readKoraGasConfig(process.env).enabled,
+      // BUILD-NORA-002: verified prices (Chainlink) compare routes whose costs are not all inside their quotes; absent, such routes rank by dominance only.
+      ...priced(verifiedUniversalPrices(deploymentPriceSource(process.env))) });
     if (preview) return instance;
     service = instance;
   }
   return service;
 }
+const priced = <T,>(prices: T | undefined) => prices ? { prices } : {};
 const ecosystemOfAddress = (address: unknown): UniversalEcosystem => typeof address === 'string' && /^0x/i.test(address) ? 'EVM' : 'SOLANA';
 async function principalFor(ecosystem: UniversalEcosystem): Promise<string | null> {
   return ecosystem === 'EVM' ? (await currentWalletSession())?.account ?? null : (await currentSolanaSession())?.account ?? null;

@@ -52,6 +52,7 @@ import { createUniversalRouterService, universalNeedsObservation, UNIVERSAL_RUN_
 import { CONVERSATIONAL_DISCOVERY_WINDOW, createUniversalDiscovery } from '../src/server/universal-router/discovery.ts';
 import { createRelayProvider } from '../src/server/universal-router/relay-provider.ts';
 import { createMayanProvider } from '../src/server/universal-router/mayan-provider.ts';
+import { createLayerZeroOftAdapter } from '../src/server/universal-router/layerzero-oft.ts';
 import { universalRouterMode, universalRouterRuntime, universalRouterTransport, type UniversalRouterTransport } from '../src/server/universal-router/runtime.ts';
 import { parseDiscoveryRequest } from '../src/server/universal-router/requests.ts';
 import type { RouteProvider } from '../src/server/router-providers.ts';
@@ -1174,11 +1175,17 @@ const crosschainUniversal: FlowDefinition = {
     const s = createUniversalRouterService({ storage, evmRpcs: runtime.evmRpcs, solanaRpc: runtime.solanaRpc, ...runtime.bitcoin ? { bitcoin: runtime.bitcoin } : {},
       providers: { relay: createRelayProvider({ http: runtime.http, ...runtime.apis.relay ? { api: runtime.apis.relay } : {}, ...runtime.keys.relay ? { apiKey: runtime.keys.relay } : {} }),
         // BUILD-FLOFI-MAYAN-INTEGRATION-001: Mayan's direct FAST_MCTP executes against its official mainnet deployments only (never the loopback harness).
-        ...runtime.provenance === 'PUBLIC_MAINNET' ? { mayan: createMayanProvider({ http: runtime.http }) } : {} },
+        ...runtime.provenance === 'PUBLIC_MAINNET' ? { mayan: createMayanProvider({ http: runtime.http }),
+          // BUILD-NORA-002: LayerZero OFT reads and quotes the verified BRS deployments on chain (mainnet pins only; never the loopback harness).
+          layerzero: createLayerZeroOftAdapter({ evmRpcs: runtime.evmRpcs, solanaRpc: runtime.solanaRpc }) } : {} },
       provenance: runtime.provenance, executionEnabled: runtime.executionEnabled, ...runtime.mockedDeployment ? { mockedDeployment: runtime.mockedDeployment } : {},
+      // BUILD-NORA-002: no price reader here (the automations price configuration does not load under the backend's plain Node): routes whose costs are
+      // not all inside their quotes are ranked by dominance only and refused as not comparable otherwise (BRS has no verified price in any case).
       koraEnabled: readKoraGasConfig(env).enabled });
-    const discovery = createUniversalDiscovery({ http: runtime.http, apis: runtime.apis, keys: runtime.keys });
-    const conversational = createUniversalDiscovery({ http: runtime.http, apis: runtime.apis, keys: runtime.keys, window: CONVERSATIONAL_DISCOVERY_WINDOW });
+    // BUILD-NORA-002: LayerZero OFT quotes read the verified BRS deployments on chain (public mainnet only).
+    const layerzero = runtime.provenance === 'PUBLIC_MAINNET' ? { layerzero: createLayerZeroOftAdapter({ evmRpcs: runtime.evmRpcs, solanaRpc: runtime.solanaRpc }) } : {};
+    const discovery = createUniversalDiscovery({ http: runtime.http, apis: runtime.apis, keys: runtime.keys, ...layerzero });
+    const conversational = createUniversalDiscovery({ http: runtime.http, apis: runtime.apis, keys: runtime.keys, window: CONVERSATIONAL_DISCOVERY_WINDOW, ...layerzero });
     const table: Record<string, (args: Args) => Promise<unknown>> = {
       info: async () => ({ executionEnabled: s.executionEnabled }),
       discover: async ([r, w]) => { const request = parseDiscoveryRequest(r); return (w === 'CONVERSATIONAL' ? conversational : discovery).discover(request, request.providers); },

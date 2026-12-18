@@ -16,7 +16,7 @@ import type { UniversalEvmDeployment, UniversalSolanaDeployment } from '@defi-wo
 import { associatedTokenAddress, base58Decode, base58Encode, compileMessageV0, decompileMessageV0, encodeErc20ApproveExact, encodeRelayDepositErc20,
   encodeRelayDepositNative, encodeRelayDepositLog, parseMessageV0, parseTransaction, relayOrderId, relaySolanaDepositInstruction, serializeMessageV0, serializeSignedTransaction,
   toBase64, fromBase64, RELAY_EVM_DEPOSITORY, RELAY_SOLANA_DEPOSITORY_PROGRAM, RELAY_SOLANA_VAULT, RELAY_SOLANA_DISCRIMINATORS, SOLANA_ASSOCIATED_TOKEN_PROGRAM_ID,
-  SOLANA_SYSTEM_PROGRAM_ID, SOLANA_TOKEN_PROGRAM_ID, RELAY_BITCOIN_NATIVE_CURRENCY, type RelayOrderData } from '@defi-workflow-engine/reference-compiler';
+  SOLANA_SYSTEM_PROGRAM_ID, SOLANA_TOKEN_PROGRAM_ID, RELAY_BITCOIN_NATIVE_CURRENCY, decodeOftSend, OFT_SEND_SELECTOR, OFT_SENT_TOPIC, type RelayOrderData } from '@defi-workflow-engine/reference-compiler';
 import { parseBitcoinAddress, sha256d, UNIVERSAL_NETWORKS, type UniversalNetwork, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import type { BitcoinIndexer, BitcoinReader } from './bitcoin-chain.ts';
 import type { UniversalHttp } from './http.ts';
@@ -43,7 +43,12 @@ type Receipt = Record<string, unknown>;
 export type EvmMock = ReturnType<typeof createEvmMockChain>;
 /** BUILD-FLOFI-MAINNET-EXEC-002: a wrapped-native token's `withdraw(uint256)` and how it logs the burn (WETH9 `Withdrawal`, or an aeWETH Transfer burn). */
 const WITHDRAWAL = '0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3bf7268a95bf5081b65';
-export function createEvmMockChain(d: UniversalEvmDeployment, options: { now: () => number; tokens: Record<string, number>; wrapped?: Record<string, 'WETH9' | 'MINT_BURN'> }) {
+/**
+ * BUILD-NORA-002: `oft` — native OFT contracts (here, BRS) whose `send(SendParam, MessagingFee, refund)` burns the sender's tokens, takes the messaging
+ * fee as value (the endpoint refunds any excess to `refund`, modelled as kept here) and logs the burn and `OFTSent`, like the deployed contract.
+ */
+export function createEvmMockChain(d: UniversalEvmDeployment, options: { now: () => number; tokens: Record<string, number>; wrapped?: Record<string, 'WETH9' | 'MINT_BURN'>;
+  oft?: Record<string, { readonly eid: number; readonly messagingFee: bigint }> }) {
   const state = { head: 5_000, safeLag: 2, hashes: new Map<number, string>(), times: new Map<number, number>(), balances: new Map<string, bigint>(), allowances: new Map<string, bigint>(),
     native: new Map<string, bigint>(), nonces: new Map<string, number>(), pending: new Map<string, number>(), code: new Map<string, string>([[d.relayDepository, MOCK_DEPOSITORY_CODE]]),
     receipts: new Map<string, Receipt>(), txs: new Map<string, Record<string, unknown>>(), blockTxs: new Map<number, string[]>(), traces: new Map<string, unknown>(), callTraces: new Map<string, unknown>(),
@@ -62,6 +67,19 @@ export function createEvmMockChain(d: UniversalEvmDeployment, options: { now: ()
   function execute(s: { balances: Map<string, bigint>; allowances: Map<string, bigint>; native: Map<string, bigint> }, from: string, to: string, data: string, value: bigint) {
     const logs: { address: string; topics: string[]; data: string }[] = [];
     const sel = data.slice(0, 10), arg = (i: number) => data.slice(10 + i * 64, 74 + i * 64);
+    const oft = options.oft?.[to];
+    if (oft && sel === OFT_SEND_SELECTOR) {
+      if (state.depositRevert) return { ok: false, logs };
+      const { param, fee, refundAddress } = decodeOftSend(data), balance = s.balances.get(key(to, from)) ?? 0n, native = s.native.get(from) ?? 0n;
+      if (value !== fee.nativeFee || value < oft.messagingFee || balance < param.amountLD || native < value || param.minAmountLD > param.amountLD) return { ok: false, logs };
+      s.balances.set(key(to, from), balance - param.amountLD);
+      s.native.set(from, native - oft.messagingFee);
+      void refundAddress;
+      const guid = '0x' + sha(`${d.chain}-oft-${from}-${state.head}-${param.to}-${param.amountLD}`);
+      logs.push({ address: to, topics: [TRANSFER, '0x' + addrWord(from), '0x' + '0'.repeat(64)], data: '0x' + word(param.amountLD) },
+        { address: to, topics: [OFT_SENT_TOPIC, guid, '0x' + addrWord(from)], data: '0x' + word(BigInt(param.dstEid)) + word(param.amountLD) + word(param.minAmountLD) });
+      return { ok: true, logs };
+    }
     if (value > 0n && sel !== '0x49290c1c') return { ok: false, logs };
     if (sel === '0x2e1a7d4d' && options.wrapped?.[to]) {
       const amount = BigInt('0x' + arg(0)), balance = s.balances.get(key(to, from)) ?? 0n;
@@ -226,12 +244,15 @@ export function createEvmMockChain(d: UniversalEvmDeployment, options: { now: ()
       case 'trace_transaction': return state.traces.get(String(p[0]).toLowerCase()) ?? null;
       case 'debug_traceTransaction': return state.callTraces.get(String(p[0]).toLowerCase()) ?? null;
       case 'eth_getLogs': {
-        const f = p[0] as { address: string; fromBlock: string; toBlock: string };
+        const f = p[0] as { address: string; fromBlock: string; toBlock: string; topics?: (string | null)[] };
         const from = Number(BigInt(f.fromBlock)), to = Number(BigInt(f.toBlock)), out: unknown[] = [];
+        // BUILD-NORA-002: an OFTSent query (topic0, and the indexed sender when given) answers the OFT double's own logs.
+        const oftSent = f.topics?.[0] === OFT_SENT_TOPIC;
         for (const r of state.receipts.values()) {
           const n = Number(BigInt(r.blockNumber as string));
           if (n < from || n > to) continue;
-          for (const l of r.logs as { address: string; topics: string[] }[]) if (l.address === f.address.toLowerCase() && ['0x49fed1d0', '0x80320665'].some(x => l.topics[0]!.startsWith(x)))
+          for (const l of r.logs as { address: string; topics: string[] }[]) if (l.address === f.address.toLowerCase() && (oftSent
+            ? l.topics[0] === OFT_SENT_TOPIC && (!f.topics?.[2] || l.topics[2] === f.topics[2]) : ['0x49fed1d0', '0x80320665'].some(x => l.topics[0]!.startsWith(x))))
             out.push({ ...l, blockNumber: r.blockNumber, transactionHash: r.transactionHash });
         }
         return out;

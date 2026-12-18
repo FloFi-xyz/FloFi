@@ -11,6 +11,8 @@ import { authoringCatalogPreparer } from './authoring-catalogs.ts';
 import { CONVERSATIONAL_DISCOVERY_WINDOW, createUniversalDiscovery } from './universal-router/discovery.ts';
 import { createUniversalHttp, type UniversalHttp } from './universal-router/http.ts';
 import { parseDiscoveryRequest } from './universal-router/requests.ts';
+import { universalRouterMode, universalRouterTransport } from './universal-router/runtime.ts';
+import { createLayerZeroOftAdapter } from './universal-router/layerzero-oft.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 /**
@@ -22,8 +24,11 @@ const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
 
 export function channelCopilotToolkit(env: Env, ports: ReadOnlyPorts = {}): CopilotToolkit | null {
   if (!copilotToolsEnabled(env)) return null;
+  // BUILD-NORA-002: with the universal router live, LayerZero OFT quotes read the verified BRS deployments through its read-only RPC clients.
+  const layerzero = !ports.http && universalRouterMode(env) === 'live' ? (() => { const t = universalRouterTransport('live', env);
+    return { layerzero: createLayerZeroOftAdapter({ evmRpcs: t.evmRpcs, solanaRpc: t.solanaRpc }) }; })() : {};
   const discovery = createUniversalDiscovery({ http: ports.http ?? createUniversalHttp(fetch, 7_000), window: CONVERSATIONAL_DISCOVERY_WINDOW,
-    keys: { ...env.RELAY_API_KEY ? { relay: env.RELAY_API_KEY } : {}, ...env.LIFI_API_KEY ? { lifi: env.LIFI_API_KEY } : {} } });
+    keys: { ...env.RELAY_API_KEY ? { relay: env.RELAY_API_KEY } : {}, ...env.LIFI_API_KEY ? { lifi: env.LIFI_API_KEY } : {} }, ...layerzero });
   const discover: NonNullable<CopilotToolPorts['discover']> = async request => {
     try {
       // The tool contract has no owner fields. Enforce it again at the provider boundary rather than trusting a caller.

@@ -159,7 +159,9 @@ export type UniversalToken = { readonly chainId: string; readonly kind: 'NATIVE'
  * `included`: deducted inside the quote (the expected output is already net of it). Not included: paid separately by the
  * owner (the source network fee, in the source chain's native coin).
  */
-export type UniversalRouteFeeKind = 'RELAYER_SERVICE' | 'RELAYER_DESTINATION_GAS' | 'INTEGRATOR_THIRD_PARTY' | 'BRIDGE_OTHER' | 'SOURCE_NETWORK_FEE';
+/** BUILD-NORA-002: `MESSAGING_FEE` — LayerZero's messaging fee (DVNs, executor and the destination execution it pays for), quoted on chain and paid by the
+ * owner in the source chain's native coin with the source transaction; like the source network fee it is outside the quote (the output is not net of it). */
+export type UniversalRouteFeeKind = 'RELAYER_SERVICE' | 'RELAYER_DESTINATION_GAS' | 'INTEGRATOR_THIRD_PARTY' | 'BRIDGE_OTHER' | 'SOURCE_NETWORK_FEE' | 'MESSAGING_FEE';
 export type UniversalRouteFee = { readonly kind: UniversalRouteFeeKind; readonly label: string; readonly chainId: string; readonly token: string;
   readonly decimals: number; readonly symbol: string; readonly amount: string; readonly included: boolean; readonly recipient: string | null };
 /** BUILD-FLOFI-MAINNET-EXEC-002: `SOURCE_UNWRAP` — the owner's own WETH → native ETH conversion (1:1, the network's pinned wrapped-native contract)
@@ -205,8 +207,12 @@ export const relayBitcoinOrderMemo = (orderId: string): string => {
  * into the order's input token). `orderId` is the Swift order hash (the key the destination contract emits when it fulfils the order),
  * `solver` the pinned Swift EVM contract that fulfils it, `depository` the Swift V2 Solana program. An order no solver fulfils before its
  * deadline is refunded on Solana to the owner, in the order's locked token: exactly one refund target, the depositor on the source chain.
+ * BUILD-NORA-002 `LAYERZERO_OFT_V2`: a LayerZero V2 OFT `send` from an EVM source (the token's own contract burns the owner's tokens; its peer mints
+ * them on the destination). `orderId` is a fresh FloFi order identity bound to the quote, the owner and random entropy (the LayerZero GUID is assigned
+ * on chain and read from the source receipt); `solver` and `depository` are the source OFT. There is no refund: a message that cannot be executed on
+ * the destination stays retryable there, never returned to the source.
  */
-export type UniversalRouteOrder = { readonly kind: 'RELAY_V2' | 'MAYAN_FAST_MCTP_V1' | 'MAYAN_FAST_MCTP_EVM_V1' | 'MAYAN_SWIFT_V2'; readonly orderId: string; readonly orderData: Readonly<Record<string, unknown>>;
+export type UniversalRouteOrder = { readonly kind: 'RELAY_V2' | 'MAYAN_FAST_MCTP_V1' | 'MAYAN_FAST_MCTP_EVM_V1' | 'MAYAN_SWIFT_V2' | 'LAYERZERO_OFT_V2'; readonly orderId: string; readonly orderData: Readonly<Record<string, unknown>>;
   readonly solver: string; readonly deadline: number; readonly depository: string;
   readonly refunds: readonly { readonly chainId: string; readonly recipient: string; readonly currency: string }[] };
 export type UniversalRoute = {
@@ -222,7 +228,16 @@ export type UniversalRoute = {
   readonly quote: { readonly id: string; readonly rawHash: string; readonly quotedAt: string; readonly expiresAt: string; readonly estimatedDurationSeconds: number };
 };
 
-const FEE_KINDS: readonly UniversalRouteFeeKind[] = ['RELAYER_SERVICE', 'RELAYER_DESTINATION_GAS', 'INTEGRATOR_THIRD_PARTY', 'BRIDGE_OTHER', 'SOURCE_NETWORK_FEE'];
+const FEE_KINDS: readonly UniversalRouteFeeKind[] = ['RELAYER_SERVICE', 'RELAYER_DESTINATION_GAS', 'INTEGRATOR_THIRD_PARTY', 'BRIDGE_OTHER', 'SOURCE_NETWORK_FEE', 'MESSAGING_FEE'];
+/** Fees the owner pays outside the quote, in the source chain's native coin. */
+const OUTSIDE_QUOTE: readonly UniversalRouteFeeKind[] = ['SOURCE_NETWORK_FEE', 'MESSAGING_FEE'];
+/** BUILD-NORA-002: the LayerZero OFT `send(SendParam, MessagingFee, address)` selector. */
+export const LAYERZERO_OFT_SEND_SELECTOR = '0xc7c7f5b3';
+/** The LayerZero messaging fee quoted into a route (the `MESSAGING_FEE` line), or null for any other route. */
+export const universalMessagingFee = (route: Pick<UniversalRoute, 'fees'>): bigint | null => {
+  const lines = route.fees.filter(f => f.kind === 'MESSAGING_FEE');
+  return lines.length === 1 ? BigInt(lines[0]!.amount) : null;
+};
 const isoTime = (value: unknown) => typeof value === 'string' && Number.isFinite(Date.parse(value)) && new Date(Date.parse(value)).toISOString() === value;
 const units = (value: unknown, code = 'UNIVERSAL_ROUTE_AMOUNT_INVALID'): string => typeof value === 'string' && UNITS.test(value) ? value : fail(code);
 const symbolOk = (value: unknown) => typeof value === 'string' && /^[A-Za-z0-9.$+_-]{1,24}$/.test(value);
@@ -298,15 +313,33 @@ export function canonicalizeUniversalRoute(route: UniversalRoute): UniversalRout
     const network = networkOf(f.chainId, 'UNIVERSAL_ROUTE_FEES_INVALID');
     if (f.chainId !== source.chain && f.chainId !== destination.chain) fail('UNIVERSAL_ROUTE_FEES_INVALID');
     const token = f.token === 'native' ? 'native' : canonicalUniversalToken(network, f.token, 'UNIVERSAL_ROUTE_FEES_INVALID');
-    // The source network fee is paid in the source chain's native coin, outside the quote; every other line is inside it.
-    if ((f.kind === 'SOURCE_NETWORK_FEE') !== !f.included || f.kind === 'SOURCE_NETWORK_FEE' && (token !== 'native' || f.chainId !== source.chain)) fail('UNIVERSAL_ROUTE_FEES_INVALID');
+    // The source network fee (and LayerZero's messaging fee) is paid in the source chain's native coin, outside the quote; every other line is inside it.
+    const outside = OUTSIDE_QUOTE.includes(f.kind);
+    if (outside !== !f.included || outside && (token !== 'native' || f.chainId !== source.chain) || f.kind === 'MESSAGING_FEE' && route.provider !== 'layerzero')
+      fail('UNIVERSAL_ROUTE_FEES_INVALID');
     const feeRecipient = f.recipient === null ? null : canonicalUniversalAddress(network, f.recipient, 'UNIVERSAL_ROUTE_FEES_INVALID');
     return { kind: f.kind, label: f.label, chainId: f.chainId, token, decimals: f.decimals, symbol: f.symbol, amount: units(f.amount), included: f.included, recipient: feeRecipient };
   }));
   const s = route.source;
   let sourceTx: UniversalRouteSource;
   if (!s || s.chainId !== source.chain || s.ecosystem !== source.ecosystem) return fail('UNIVERSAL_ROUTE_TRANSACTION_INVALID');
-  if (s.ecosystem === 'EVM') {
+  // BUILD-NORA-002: a LayerZero OFT route is the owner's own `send` on the source token's OFT, from an EVM source: no allowance (a native OFT burns from
+  // its caller), exactly one bridge step, and a value that pays the quoted messaging fee (any excess is refunded by the endpoint to the owner).
+  const layerZero = route.provider === 'layerzero';
+  if (layerZero) {
+    const messagingFee = fees.filter(f => f.kind === 'MESSAGING_FEE');
+    if (s.ecosystem !== 'EVM' || inputToken.kind !== 'TOKEN' || s.approval !== null || s.unwrap !== undefined || unwrapping || steps.length !== 1 ||
+        !s.deposit || typeof s.deposit.value !== 'string' || !UNITS.test(s.deposit.value) || typeof s.deposit.to !== 'string' || s.deposit.to.toLowerCase() !== inputToken.address ||
+        typeof s.deposit.data !== 'string' || !s.deposit.data.startsWith(LAYERZERO_OFT_SEND_SELECTOR) || messagingFee.length !== 1 ||
+        BigInt(messagingFee[0]!.amount) < 1n || BigInt(messagingFee[0]!.amount) > BigInt(s.deposit.value) || minimumOutput !== expectedOutput)
+      fail('UNIVERSAL_ROUTE_TRANSACTION_INVALID');
+  }
+  if (s.ecosystem === 'EVM' && layerZero) {
+    const d = s.deposit;
+    if (d.data.length > 100_000 || !HEX.test(d.data)) fail('UNIVERSAL_ROUTE_TRANSACTION_INVALID');
+    sourceTx = { ecosystem: 'EVM', chainId: source.chain, approval: null, deposit: { to: canonicalUniversalAddress(source, d.to, 'UNIVERSAL_ROUTE_TRANSACTION_INVALID'), data: d.data,
+      value: d.value } };
+  } else if (s.ecosystem === 'EVM') {
     const d = s.deposit;
     if (!d || typeof d.data !== 'string' || !HEX.test(d.data) || d.data.length < 10 || d.data.length > 100_000 || typeof d.value !== 'string' || !UNITS.test(d.value))
       fail('UNIVERSAL_ROUTE_TRANSACTION_INVALID');
@@ -355,9 +388,13 @@ export function canonicalizeUniversalRoute(route: UniversalRoute): UniversalRout
   const o = route.order;
   // A Mayan FAST_MCTP order is refunded only by not executing (no refund target), except an auction order: its recipient, on the destination, in USDC.
   const mayanEvm = o?.kind === 'MAYAN_FAST_MCTP_EVM_V1', mayanSwift = o?.kind === 'MAYAN_SWIFT_V2', mayan = o?.kind === 'MAYAN_FAST_MCTP_V1' || mayanEvm || mayanSwift;
-  if (!o || (o.kind !== 'RELAY_V2' && !mayan) || !HASH.test(o.orderId) || !o.orderData || typeof o.orderData !== 'object' || Array.isArray(o.orderData) ||
+  // BUILD-NORA-002: a LayerZero OFT order belongs to the layerzero provider only, has no refund target, and its solver and depository are the source OFT.
+  const lzOrder = o?.kind === 'LAYERZERO_OFT_V2';
+  if (lzOrder !== layerZero || lzOrder && (o.refunds?.length !== 0 || sourceTx.ecosystem !== 'EVM' || o.solver !== sourceTx.deposit.to || o.depository !== sourceTx.deposit.to))
+    fail('UNIVERSAL_ROUTE_ORDER_INVALID');
+  if (!o || (o.kind !== 'RELAY_V2' && !mayan && !lzOrder) || !HASH.test(o.orderId) || !o.orderData || typeof o.orderData !== 'object' || Array.isArray(o.orderData) ||
       typeof o.solver !== 'string' || !/^0x[0-9a-f]{40}$/.test(o.solver) || !Number.isSafeInteger(o.deadline) || o.deadline <= 0 || typeof o.depository !== 'string' ||
-      !Array.isArray(o.refunds) || (mayan ? o.refunds.length > 1 || route.provider !== 'mayan' || sourceTx.ecosystem !== (mayanEvm ? 'EVM' : 'SOLANA')
+      !Array.isArray(o.refunds) || (lzOrder ? false : mayan ? o.refunds.length > 1 || route.provider !== 'mayan' || sourceTx.ecosystem !== (mayanEvm ? 'EVM' : 'SOLANA')
         : o.refunds.length < 1 || o.refunds.length > 4)) fail('UNIVERSAL_ROUTE_ORDER_INVALID');
   if (route.provider === 'mayan' && !mayan) fail('UNIVERSAL_ROUTE_ORDER_INVALID');
   // A native BTC deposit funds only a Relay order, at that order's depository, bound by its own id.
@@ -421,7 +458,9 @@ export function compareUniversalRoutes(reviewedInput: UniversalRoute, candidateI
     if (!same(a.source.approval, b.source.approval)) changes.add('APPROVAL_CHANGED');
     if (a.source.deposit.to !== b.source.deposit.to) changes.add('TRANSACTION_TARGET_CHANGED');
     if (a.source.deposit.data.slice(0, 10) !== b.source.deposit.data.slice(0, 10)) changes.add('TRANSACTION_FUNCTION_CHANGED');
-    if (a.source.deposit.value !== b.source.deposit.value) changes.add('VALUE_CHANGED');
+    // BUILD-NORA-002: a LayerZero send's value is its messaging fee (with headroom), which moves with gas prices on every quote. A re-quote is judged on
+    // the fee alone (below): the reviewed value must still pay the fresh fee. The exact comparison keeps every byte material.
+    if (a.source.deposit.value !== b.source.deposit.value && !(mode === 'REQUOTE' && a.provider === 'layerzero' && b.provider === 'layerzero')) changes.add('VALUE_CHANGED');
     if (canonicalJson(a.source.unwrap ?? null) !== canonicalJson(b.source.unwrap ?? null)) changes.add('STEPS_CHANGED');
   } else if (a.source.ecosystem === 'SOLANA' && b.source.ecosystem === 'SOLANA') {
     if (a.source.instruction.programId !== b.source.instruction.programId) changes.add('TRANSACTION_TARGET_CHANGED');
@@ -444,6 +483,10 @@ export function compareUniversalRoutes(reviewedInput: UniversalRoute, candidateI
   } else {
     const fa = includedFees(a), fb = includedFees(b);
     if (Object.keys(fb).some(k => !(k in fa))) changes.add('FEES_OUT_OF_BOUNDS');
+    if (a.provider === 'layerzero' && a.source.ecosystem === 'EVM') {
+      const fresh = universalMessagingFee(b);
+      if (fresh === null || fresh > BigInt(a.source.deposit.value)) changes.add('FEES_OUT_OF_BOUNDS');
+    }
     if (a.destinationChain === BITCOIN_MAINNET && b.destinationChain === BITCOIN_MAINNET) {
       // Check for a worsening provider quote before handing off the original order. Source gas has its own reviewed ceiling.
       if (BigInt(b.minimumOutput) < BigInt(a.minimumOutput)) changes.add('MINIMUM_OUTPUT_DECREASED');

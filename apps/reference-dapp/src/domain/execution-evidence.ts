@@ -245,10 +245,22 @@ export function projectExecutionEvidence(source: ExecutionLifecycleSource, progr
       const unwrapping = review.source.ecosystem === 'EVM' && !review.source.calls.some(call => call.purpose === 'APPROVAL')
         && (review.source.calls.some(call => call.purpose === 'UNWRAP') || (route.source?.ecosystem === 'EVM' && route.source.unwrap !== undefined));
       const approvedBefore = record.attempts.some(attempt => attempt.step === 'APPROVAL');
-      if (review.source.ecosystem === 'EVM' && route.inputToken.kind === 'TOKEN' && (!unwrapping || approvedBefore)) allowanceFacts(record.allowanceObservation, route.inputToken.decimals, route.inputToken.symbol);
-      if (!record.attempts.some(a => a.step === 'DEPOSIT' && !supersededUnsent(a, review.commitment))) op('DEPOSIT').note = unwrapping && !approvedBefore
+      // BUILD-NORA-002: a LayerZero send burns from its caller and grants no allowance: no allowance facts and no allowance warning.
+      const layerZero = route.provider === 'layerzero';
+      if (review.source.ecosystem === 'EVM' && route.inputToken.kind === 'TOKEN' && !layerZero && (!unwrapping || approvedBefore)) allowanceFacts(record.allowanceObservation, route.inputToken.decimals, route.inputToken.symbol);
+      if (!record.attempts.some(a => a.step === 'DEPOSIT' && !supersededUnsent(a, review.commitment))) op('DEPOSIT').note = layerZero
+        ? 'The source send has not been requested. A LayerZero send needs no token approval; nothing has left your wallet.'
+        : unwrapping && !approvedBefore
         ? 'The source deposit has not been requested. A confirmed unwrap can still have network costs; its ETH stays in your wallet.'
         : 'The source deposit has not been requested. A confirmed approval can still have network costs and an open allowance.';
+      // BUILD-NORA-002: the LayerZero messaging fee actually paid (the value sent minus the endpoint's same-transaction refund), when the owner's native
+      // balance across the send's block isolates it; otherwise only the maximum sent is known.
+      if (layerZero && record.source?.messagingFee) {
+        const m = record.source.messagingFee, native = route.fees.find(f => f.kind === 'MESSAGING_FEE');
+        if (m.paid !== null) amount('DEPOSIT', 'LayerZero messaging fee paid (derived from your balance)', m.paid, native?.decimals ?? 18, native?.symbol ?? 'ETH', m.quoted);
+        else op('DEPOSIT').values.push({ label: 'LayerZero messaging fee paid (derived from your balance)', value: 'Not derived: the wallet had other activity in that block, or the network could not return its earlier balance. At most the amount sent with the transaction.' });
+        amount('DEPOSIT', 'Maximum LayerZero messaging fee sent', m.sent, native?.decimals ?? 18, native?.symbol ?? 'ETH');
+      }
       if (record.observation) {
         detail('Last execution check', record.observation.checkedAt); detail('Observation reason', record.observation.reason);
         op(record.source ? 'destination' : record.attempts.filter(a => !supersededUnsent(a, review.commitment)).at(-1)?.step ?? 'DEPOSIT').note ??= financialObservationMessage(record.observation);

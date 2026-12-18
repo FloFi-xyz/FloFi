@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Product projections of existing records. No quoting, fee aggregation or execution decisions. */
 import { displaySymbolFor } from './token-display';
-import { BITCOIN_MAINNET, hashArtifactBytes, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { BITCOIN_MAINNET, hashArtifactBytes, universalNetworkOfChain, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { bridgeFailureMessage } from './bridge-failure';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import type { useSupply } from '../state/supply-store';
@@ -310,6 +310,13 @@ export function simulationError(error: string, kind?: SimulationSource['kind']):
   if (/^(?:BRIDGE_|RELAY_|LIFI_|ACROSS_|MAYAN_|ROUTER_|UNIVERSAL_)?AMOUNT_TOO_LOW$|^(?:BRIDGE_)?BELOW_MINIMUM$/.test(error)) return 'The amount is below the bridge provider’s minimum for this route, so this step was not simulated or sent. Choose a larger amount, then simulate again.';
   // P0 hotfix (FIX 3, 2026-11-13): Relay answers a WETH bridge with a native-ETH order through its own router contracts, which FloFi does not verify.
   if (error === 'RELAY_WRAPPED_NATIVE_INPUT_UNSUPPORTED') return 'FloFi cannot bridge WETH on this route: the bridge provider converts it to native ETH through contracts FloFi does not verify, so this step was not simulated or sent. Bridge ETH (unwrap the WETH first) or USDC instead.';
+  // BUILD-NORA-002: the LayerZero OFT's own refusals (canonical BRS only); none is fixed by simulating again unchanged.
+  if (error === 'LAYERZERO_SOLANA_SOURCE_NOT_IMPLEMENTED') return 'FloFi cannot send BRS from Solana yet: only Base → Ethereum, Ethereum → Base and Base or Ethereum → Solana are executable. Nothing was simulated or sent.';
+  if (/^LAYERZERO_(?:ASSET|ROUTE)_NOT_REGISTERED$/.test(error)) return 'The LayerZero route carries only canonical BRS to BRS between Base, Ethereum and Solana. Choose another provider for this asset or network. Nothing was simulated or sent.';
+  if (/^LAYERZERO_AMOUNT_(?:HAS_DUST|OUT_OF_LIMITS)$/.test(error)) return 'This BRS amount cannot be bridged through LayerZero as written (it is outside the token\'s bridge limits or below its precision). Change the amount, then simulate again.';
+  if (/^LAYERZERO_(?:OWNER|RECIPIENT)_FROZEN$/.test(error)) return 'The BRS issuer has frozen the sending wallet or the recipient, so FloFi will not bridge: the BRS would be out of reach. Nothing was simulated or sent.';
+  // BUILD-NORA-002: the best route is judged on total cost; routes whose costs are in different assets, with no verified price to compare them, are not ranked.
+  if (error === 'UNIVERSAL_ROUTES_NOT_COMPARABLE') return 'FloFi found more than one bridge route but cannot tell safely which one costs less: one charges a separate fee in the network\'s native coin, and no verified price is available to compare it with the amount received. Nothing was simulated or sent. Choose a provider for this bridge (for example, LayerZero), then simulate again.';
   if (/^(?:BRIDGE_|RELAY_|LIFI_|ACROSS_|MAYAN_|ROUTER_|UNIVERSAL_)?NO_EXECUTABLE_ROUTE$/.test(error)) return 'No bridge route that FloFi can verify and execute is available for this amount right now, so this step was not simulated or sent. Try again later or change the amount.';
   // BUILD-FLOFI-BETA-REGRESSION-FIX-001 (FIX-09): a simulation never waits forever — an unanswered wallet sign-in or quote read becomes this
   // refusal (nothing was signed or sent) and the owner can simply try again.
@@ -676,7 +683,7 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       // BUILD-CROSSCHAIN-UNIVERSAL-001: the reviewed route; the provider order guarantees the minimum, delivery and refunds are not simulated.
       const r = source.state.record; if (!r) break; const q = r.review, route = q.route;
       if (!guard(same(r.workflow) && boundHash(q.workflowHash, q.revision), r.provenance, Math.min(iso(q.expiresAt), iso(route.quote.expiresAt)), r.error ?? (r.requote ? 'REQUOTE' : null))) break;
-      const s = step(q.nodeId), provider = { relay: 'Relay', lifi: 'LI.FI', mayan: 'Mayan', across: 'Across' }[route.provider] ?? route.provider;
+      const s = step(q.nodeId), provider = { relay: 'Relay', lifi: 'LI.FI', mayan: 'Mayan', across: 'Across', layerzero: 'LayerZero' }[route.provider] ?? route.provider;
       const bitcoin = route.destinationChain === BITCOIN_MAINNET;
       result(s, simulationAmount(route.inputAmount, route.inputToken.decimals, route.inputToken.symbol), simulationAmount(route.expectedOutput, route.outputToken.decimals, route.outputToken.symbol),
         provider, simulationAmount(route.minimumOutput, route.outputToken.decimals, route.outputToken.symbol), route.slippageBps);
@@ -692,6 +699,13 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       const includedCost = bridgeIncludedCost(route);
       for (const f of route.fees) if (f.included && BigInt(f.amount) > 0n) fee(f.label, f.amount, f.decimals, f.symbol, includedCost ? 'Part of the fees included in the quote.' : 'Included in the quoted output.', includedCost ? 'COMPONENT' : 'INCLUDED');
       for (const f of route.fees) if (!f.included && BigInt(f.amount) > 0n && f.kind !== 'SOURCE_NETWORK_FEE') fee(f.label, f.amount, f.decimals, f.symbol, 'Paid separately, on top of the amount sent.', 'ADDITIONAL');
+      // BUILD-NORA-002: a LayerZero send carries its messaging fee as value, with a bounded headroom the endpoint refunds in the same transaction; the source
+      // confirmation is never the delivery (the destination OFT's receipt of the message is).
+      if (route.provider === 'layerzero' && route.source.ecosystem === 'EVM') {
+        fee('Maximum LayerZero messaging fee sent', route.source.deposit.value, universalNetworkOfChain(route.sourceChain)?.native.decimals ?? 18,
+          universalNetworkOfChain(route.sourceChain)?.native.symbol ?? 'ETH', 'Sent with your transaction; LayerZero refunds the part the delivery does not need to your address in the same transaction.', 'CEILING');
+        warn('info', 'Your source transaction confirms first. The BRS arrive only when LayerZero delivers the message on the destination network; FloFi shows the bridge as complete only after it sees that delivery on chain.');
+      }
       if (includedCost) {
         const share = basisPointsLabel(includedCost.basisPoints);
         fee('Provider fees included in the quote', includedCost.units.toString(), includedCost.decimals, includedCost.symbol,
@@ -700,8 +714,10 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
           'Provider fees take about {0} of the amount you send. Fixed costs weigh more for small amounts. Review the amounts before you continue.'.replace('{0}', share));
       }
       // BUILD-P0-MAINNET-EXECUTION-RELIABILITY (Incident C): a Solana recipient without a token account for this token gets one on delivery.
-      if (q.destination.recipientTokenAccount === 'MISSING') warn('info',
-        'The recipient’s Solana wallet has no {0} account yet. The bridge provider creates it at delivery; its one-time cost is part of the provider’s destination fee, already included in the quote.'
+      if (q.destination.recipientTokenAccount === 'MISSING') warn('info', route.provider === 'layerzero'
+        ? 'The recipient’s Solana wallet has no {0} account yet. LayerZero’s executor creates it at delivery; its rent is part of the LayerZero messaging fee paid on the source network.'
+          .replace('{0}', route.outputToken.symbol)
+        : 'The recipient’s Solana wallet has no {0} account yet. The bridge provider creates it at delivery; its one-time cost is part of the provider’s destination fee, already included in the quote.'
           .replace('{0}', route.outputToken.symbol));
       // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001: the rate this Review disclosed (80 bps; a Review made under the earlier policy keeps 10 bps).
       // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (completion): one concise line; the Review's cost summary shows it once for the whole execution.
@@ -721,7 +737,8 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
         s.destination = q.recipient; s.destinationOwned = boundRecipientOwned(q.recipientKind, q.recipient, own);
       }
       if (bitcoin) warn('info', 'Relay checks whether it can fill the order after deposit and does not publish a separate fill minimum. The simulation checks the source transaction. FloFi verifies any Bitcoin delivery or refund on chain.');
-      else warn('attention', 'Destination delivery is guaranteed by the provider order and proven on chain after it lands. The simulation checks the source transaction; delivery and refunds are not simulated.');
+      // BUILD-NORA-002: a LayerZero send has no provider order: its own notice above says delivery is confirmed only on the destination chain.
+      else if (route.provider !== 'layerzero') warn('attention', 'Destination delivery is guaranteed by the provider order and proven on chain after it lands. The simulation checks the source transaction; delivery and refunds are not simulated.');
       break;
     }
     case 'public': {

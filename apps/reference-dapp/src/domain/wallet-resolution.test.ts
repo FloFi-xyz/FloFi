@@ -58,7 +58,9 @@ describe('BUILD-FLOFI-UNIFIED-WALLET-RESOLUTION-P0-001 route matrix of the publi
     expect(Object.values(UNIVERSAL_NETWORKS).some(n => /bnb|bsc|binance/i.test(n.name + n.chain))).toBe(false);
   });
   it('classifies every provider of every pair as the runtime declares it, and quote-only providers keep their non-wallet reasons', () => {
-    expect(UNIVERSAL_NOT_EXECUTABLE).toEqual({ lifi: 'LIFI_BRIDGE_VERIFIER_NOT_IMPLEMENTED', mayan: 'MAYAN_ROUTE_NOT_EXECUTABLE', across: 'ACROSS_EXECUTES_ON_CERTIFIED_ROUTER' });
+    // BUILD-NORA-002: LayerZero executes only canonical BRS on its registered routes; anything else is stated with the adapter's own reason.
+    expect(UNIVERSAL_NOT_EXECUTABLE).toEqual({ lifi: 'LIFI_BRIDGE_VERIFIER_NOT_IMPLEMENTED', mayan: 'MAYAN_ROUTE_NOT_EXECUTABLE', across: 'ACROSS_EXECUTES_ON_CERTIFIED_ROUTER',
+      layerzero: 'LAYERZERO_ROUTE_NOT_REGISTERED' });
     for (const row of ROUTE_MATRIX) {
       expect(row.providers.relay).toBe('EXECUTABLE');
       expect(row.providers.lifi).toBe('QUOTE_ONLY');

@@ -3396,6 +3396,38 @@
     "app.server.product-analytics.pg": {
       "path": "apps/reference-dapp/src/server/product-analytics.pg.test.ts",
       "stage": "postgres"
+    },
+    "action-registry.nora-brs-oft": {
+      "path": "packages/action-registry/test/nora-brs-oft.test.ts",
+      "stage": "unit"
+    },
+    "reference-compiler.layerzero-oft": {
+      "path": "packages/reference-compiler/test/layerzero-oft.test.ts",
+      "stage": "unit"
+    },
+    "workflow-contracts.universal-router-layerzero": {
+      "path": "packages/workflow-contracts/test/universal-router-layerzero.test.ts",
+      "stage": "unit"
+    },
+    "app.server.universal-router.layerzero-oft": {
+      "path": "apps/reference-dapp/src/server/universal-router/layerzero-oft.test.ts",
+      "stage": "unit"
+    },
+    "app.server.universal-router.layerzero-service": {
+      "path": "apps/reference-dapp/src/server/universal-router/layerzero-service.test.ts",
+      "stage": "unit"
+    },
+    "app.server.universal-router.route-economics": {
+      "path": "apps/reference-dapp/src/server/universal-router/route-economics.test.ts",
+      "stage": "unit"
+    },
+    "app.server.bridge-read-rpc-log-range": {
+      "path": "apps/reference-dapp/src/server/bridge-read-rpc-log-range.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.nora-brs-bridge": {
+      "path": "apps/reference-dapp/src/domain/nora-brs-bridge.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -3976,7 +4008,8 @@
       "sharedFinancialCore": true,
       "sources": [
         "packages/action-registry/src/crosschain-router.ts",
-        "packages/action-registry/src/universal-router.ts"
+        "packages/action-registry/src/universal-router.ts",
+        "packages/action-registry/src/nora-brs-oft.ts"
       ],
       "suites": [
         "app.components.router-panel",
@@ -3984,7 +4017,9 @@
         "app.server.universal-router.service",
         "reference-compiler.bridge",
         "reference-executor.bridge",
-        "reference-reconciler.bridge"
+        "reference-reconciler.bridge",
+        "action-registry.nora-brs-oft",
+        "app.server.universal-router.layerzero-oft"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."
@@ -6585,7 +6620,8 @@
         "app.domain.bridge-costs",
         "app.domain.buy-bitcoin",
         "app.channels.core.conversation-bitcoin",
-        "app.domain.bitcoin-origin-canvas"
+        "app.domain.bitcoin-origin-canvas",
+        "app.domain.nora-brs-bridge"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."
@@ -7470,7 +7506,8 @@
         "apps/reference-dapp/src/i18n/pt-bitcoin-crosschain.ts",
         "apps/reference-dapp/src/i18n/pt-bitcoin-origin-agents.ts",
         "apps/reference-dapp/src/i18n/pt-bitcoin-origin-runs.ts",
-        "apps/reference-dapp/src/i18n/pt-bitcoin-origin-surfaces.ts"
+        "apps/reference-dapp/src/i18n/pt-bitcoin-origin-surfaces.ts",
+        "apps/reference-dapp/src/i18n/pt-nora-bridge.ts"
       ],
       "suites": [
         "app.e2e.canvas-keyboard",
@@ -7886,14 +7923,17 @@
       "sharedFinancialCore": false,
       "sources": [
         "scripts/router-readonly-preflight.mjs",
-        "scripts/workflow-grant-mainnet-probe.mjs"
+        "scripts/workflow-grant-mainnet-probe.mjs",
+        "scripts/nora-brs-oft-preflight.mjs",
+        "scripts/nora-brs-rpc-logs-check.mjs"
       ],
       "suites": [
         "app.server.router-service",
         "app.server.universal-router.service",
         "reference-compiler.bridge",
         "reference-executor.bridge",
-        "reference-reconciler.bridge"
+        "reference-reconciler.bridge",
+        "app.server.universal-router.layerzero-oft"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."
@@ -8353,14 +8393,16 @@
       "sources": [
         "packages/reference-compiler/src/across.ts",
         "packages/reference-compiler/src/bridge.ts",
-        "packages/reference-compiler/src/crosschain-router.ts"
+        "packages/reference-compiler/src/crosschain-router.ts",
+        "packages/reference-compiler/src/layerzero-oft.ts"
       ],
       "suites": [
         "app.server.router-service",
         "app.server.universal-router.service",
         "reference-compiler.bridge",
         "reference-executor.bridge",
-        "reference-reconciler.bridge"
+        "reference-reconciler.bridge",
+        "reference-compiler.layerzero-oft"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."
@@ -9559,7 +9601,10 @@
         "apps/reference-dapp/src/server/testdata/universal/relay-eth-usdc-btc-p2tr.json",
         "apps/reference-dapp/src/server/testdata/universal/relay-rh-eth-btc-p2pkh.json",
         "apps/reference-dapp/src/server/testdata/universal/relay-sol-usdc-btc.json",
-        "apps/reference-dapp/src/server/testdata/universal/relay-btc-origin-base-usdc-2026-12-17.json"
+        "apps/reference-dapp/src/server/testdata/universal/relay-btc-origin-base-usdc-2026-12-17.json",
+        "apps/reference-dapp/src/server/universal-router/layerzero-oft.ts",
+        "apps/reference-dapp/src/server/universal-router/route-economics.ts",
+        "apps/reference-dapp/src/server/testdata/universal/layerzero-brs-replay-2026-12-18.json"
       ],
       "suites": [
         "app.server.router-service",
@@ -9583,7 +9628,11 @@
         "app.server.universal-router.bitcoin-service",
         "app.workflow-runs.bridge-batch-run.pg",
         "app.server.agentic-performance",
-        "app.server.universal-router.relay-bitcoin-origin"
+        "app.server.universal-router.relay-bitcoin-origin",
+        "app.server.universal-router.layerzero-oft",
+        "app.server.universal-router.layerzero-service",
+        "app.server.universal-router.route-economics",
+        "app.server.bridge-read-rpc-log-range"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."
@@ -10855,7 +10904,9 @@
         "reference-executor.bridge",
         "reference-reconciler.bridge",
         "workflow-contracts.network-fee",
-        "workflow-contracts.bitcoin-address"
+        "workflow-contracts.bitcoin-address",
+        "workflow-contracts.universal-router-layerzero",
+        "app.server.universal-router.layerzero-oft"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."

@@ -71,8 +71,10 @@ describe('BUILD-FLOFI-POST-257-HOTFIX-001 P1-5: MCP capability and conversationa
       const eth = assets.find(asset => asset.symbol === 'ETH' && asset.address === null);
       expect(eth?.actions, network).toEqual(expect.arrayContaining(['swap', 'bridge', 'transfer']));
       expect(assets.find(asset => asset.symbol === 'USDC')?.actions, network).toEqual(expect.arrayContaining(['swap', 'bridge']));
-      // Only the native coin, the dollar stablecoins and WETH are advertised for bridges (flofi-bridge review), never e.g. a Stock Token.
-      expect(assets.filter(asset => asset.actions.includes('bridge')).every(asset => asset.address === null || ['USDC', 'USDG', 'USDT', 'WETH'].includes(asset.symbol)), network).toBe(true);
+      // Only the native coin, the dollar stablecoins and WETH are advertised for bridges (flofi-bridge review), never e.g. a Stock Token; BUILD-NORA-002 adds
+      // exactly Nora's BRS on the networks its own LayerZero OFT route executes from (Base and Ethereum, never Arbitrum One).
+      expect(assets.filter(asset => asset.actions.includes('bridge')).every(asset => asset.address === null || ['USDC', 'USDG', 'USDT', 'WETH'].includes(asset.symbol)
+        || asset.symbol === 'BRS' && asset.address === '0x0000006238e3c7797ae71827da303560bae1b125' && network !== 'arbitrum-one'), network).toBe(true);
     }
   });
 
