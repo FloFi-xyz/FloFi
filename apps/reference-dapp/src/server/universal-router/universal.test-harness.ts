@@ -244,12 +244,15 @@ export function createEvmMockChain(d: UniversalEvmDeployment, options: { now: ()
       case 'trace_transaction': return state.traces.get(String(p[0]).toLowerCase()) ?? null;
       case 'debug_traceTransaction': return state.callTraces.get(String(p[0]).toLowerCase()) ?? null;
       case 'eth_getLogs': {
-        const f = p[0] as { address: string; fromBlock: string; toBlock: string };
+        const f = p[0] as { address: string; fromBlock: string; toBlock: string; topics?: (string | null)[] };
         const from = Number(BigInt(f.fromBlock)), to = Number(BigInt(f.toBlock)), out: unknown[] = [];
+        // BUILD-NORA-002: an OFTSent query (topic0, and the indexed sender when given) answers the OFT double's own logs.
+        const oftSent = f.topics?.[0] === OFT_SENT_TOPIC;
         for (const r of state.receipts.values()) {
           const n = Number(BigInt(r.blockNumber as string));
           if (n < from || n > to) continue;
-          for (const l of r.logs as { address: string; topics: string[] }[]) if (l.address === f.address.toLowerCase() && ['0x49fed1d0', '0x80320665'].some(x => l.topics[0]!.startsWith(x)))
+          for (const l of r.logs as { address: string; topics: string[] }[]) if (l.address === f.address.toLowerCase() && (oftSent
+            ? l.topics[0] === OFT_SENT_TOPIC && (!f.topics?.[2] || l.topics[2] === f.topics[2]) : ['0x49fed1d0', '0x80320665'].some(x => l.topics[0]!.startsWith(x))))
             out.push({ ...l, blockNumber: r.blockNumber, transactionHash: r.transactionHash });
         }
         return out;

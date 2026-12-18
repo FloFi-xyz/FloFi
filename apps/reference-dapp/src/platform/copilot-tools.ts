@@ -104,7 +104,8 @@ export const COPILOT_TOOL_DEFINITIONS: readonly Record<string, unknown>[] = Obje
     'comparison PROVISIONAL means the providers in notCompared had not answered in time: the comparison is incomplete, not a "no route".',
     parameters: object({ sourceNetwork: SCHEMA_STRING(NETWORK_TEXT, 60), destinationNetwork: SCHEMA_STRING(NETWORK_TEXT, 60), inputAsset: SCHEMA_STRING('Asset spent, as written.'),
       outputAsset: NULLABLE('Asset received, as written; null for the same asset.'), amount: SCHEMA_STRING('Decimal amount the user wrote ("." separator).', 40) }) },
-  { type: 'function', name: 'get_quote', strict: true, description: 'The recommended executable route of a live read-only discovery (the one FloFi would pick by guaranteed amount), ' +
+  { type: 'function', name: 'get_quote', strict: true, description: 'The recommended executable route of a live read-only discovery (the one FloFi would pick by guaranteed amount; beside a LayerZero route, by ' +
+    'total cost, fees included; UNIVERSAL_ROUTES_NOT_COMPARABLE when that cannot be compared and the person chooses the provider), ' +
     'with provider, fees, expected and guaranteed amount and observation time. Swaps are quoted by the fresh simulation at Review, not here. ' +
     'comparison PROVISIONAL means the providers in notCompared had not answered in time, so no route was compared against them.',
     parameters: object({ sourceNetwork: SCHEMA_STRING(NETWORK_TEXT, 60), destinationNetwork: SCHEMA_STRING(NETWORK_TEXT, 60), inputAsset: SCHEMA_STRING('Asset spent, as written.'),
@@ -312,7 +313,9 @@ export async function runCopilotTool(name: string, rawArguments: string, ctx: Co
         const partial = view.comparison === 'PROVISIONAL';
         return done(recommended ? { ok: true, provenance: view.provenance, observedAt: view.observedAt, freshness: view.freshness, receive: view.receive, quote: recommended,
           comparison: view.comparison, notCompared: view.notCompared }
-          : { ok: false, code: partial ? 'ROUTE_COMPARISON_INCOMPLETE' : view.status === 'EXECUTABLE' ? 'NO_RECOMMENDED_ROUTE' : view.status, status: view.status,
+          // BUILD-NORA-002: beside an executable LayerZero route, no recommendation means the routes could not be compared safely on total cost.
+          : { ok: false, code: partial ? 'ROUTE_COMPARISON_INCOMPLETE' : view.status === 'EXECUTABLE' ? view.candidates.some(c => c.provider === 'layerzero' && c.executable)
+            ? 'UNIVERSAL_ROUTES_NOT_COMPARABLE' : 'NO_RECOMMENDED_ROUTE' : view.status, status: view.status,
             observedAt: view.observedAt, comparison: view.comparison, notCompared: view.notCompared });
       }
       case 'get_workflow_context': {

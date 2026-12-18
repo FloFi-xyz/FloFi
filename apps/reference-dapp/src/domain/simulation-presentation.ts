@@ -310,6 +310,13 @@ export function simulationError(error: string, kind?: SimulationSource['kind']):
   if (/^(?:BRIDGE_|RELAY_|LIFI_|ACROSS_|MAYAN_|ROUTER_|UNIVERSAL_)?AMOUNT_TOO_LOW$|^(?:BRIDGE_)?BELOW_MINIMUM$/.test(error)) return 'The amount is below the bridge provider’s minimum for this route, so this step was not simulated or sent. Choose a larger amount, then simulate again.';
   // P0 hotfix (FIX 3, 2026-11-13): Relay answers a WETH bridge with a native-ETH order through its own router contracts, which FloFi does not verify.
   if (error === 'RELAY_WRAPPED_NATIVE_INPUT_UNSUPPORTED') return 'FloFi cannot bridge WETH on this route: the bridge provider converts it to native ETH through contracts FloFi does not verify, so this step was not simulated or sent. Bridge ETH (unwrap the WETH first) or USDC instead.';
+  // BUILD-NORA-002: the LayerZero OFT's own refusals (canonical BRS only); none is fixed by simulating again unchanged.
+  if (error === 'LAYERZERO_SOLANA_SOURCE_NOT_IMPLEMENTED') return 'FloFi cannot send BRS from Solana yet: only Base → Ethereum, Ethereum → Base and Base or Ethereum → Solana are executable. Nothing was simulated or sent.';
+  if (/^LAYERZERO_(?:ASSET|ROUTE)_NOT_REGISTERED$/.test(error)) return 'The LayerZero route carries only canonical BRS to BRS between Base, Ethereum and Solana. Choose another provider for this asset or network. Nothing was simulated or sent.';
+  if (/^LAYERZERO_AMOUNT_(?:HAS_DUST|OUT_OF_LIMITS)$/.test(error)) return 'This BRS amount cannot be bridged through LayerZero as written (it is outside the token\'s bridge limits or below its precision). Change the amount, then simulate again.';
+  if (/^LAYERZERO_(?:OWNER|RECIPIENT)_FROZEN$/.test(error)) return 'The BRS issuer has frozen the sending wallet or the recipient, so FloFi will not bridge: the BRS would be out of reach. Nothing was simulated or sent.';
+  // BUILD-NORA-002: the best route is judged on total cost; routes whose costs are in different assets, with no verified price to compare them, are not ranked.
+  if (error === 'UNIVERSAL_ROUTES_NOT_COMPARABLE') return 'FloFi found more than one bridge route but cannot tell safely which one costs less: one charges a separate fee in the network\'s native coin, and no verified price is available to compare it with the amount received. Nothing was simulated or sent. Choose a provider for this bridge (for example, LayerZero), then simulate again.';
   if (/^(?:BRIDGE_|RELAY_|LIFI_|ACROSS_|MAYAN_|ROUTER_|UNIVERSAL_)?NO_EXECUTABLE_ROUTE$/.test(error)) return 'No bridge route that FloFi can verify and execute is available for this amount right now, so this step was not simulated or sent. Try again later or change the amount.';
   // BUILD-FLOFI-BETA-REGRESSION-FIX-001 (FIX-09): a simulation never waits forever — an unanswered wallet sign-in or quote read becomes this
   // refusal (nothing was signed or sent) and the owner can simply try again.
@@ -730,7 +737,8 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
         s.destination = q.recipient; s.destinationOwned = boundRecipientOwned(q.recipientKind, q.recipient, own);
       }
       if (bitcoin) warn('info', 'Relay checks whether it can fill the order after deposit and does not publish a separate fill minimum. The simulation checks the source transaction. FloFi verifies any Bitcoin delivery or refund on chain.');
-      else warn('attention', 'Destination delivery is guaranteed by the provider order and proven on chain after it lands. The simulation checks the source transaction; delivery and refunds are not simulated.');
+      // BUILD-NORA-002: a LayerZero send has no provider order: its own notice above says delivery is confirmed only on the destination chain.
+      else if (route.provider !== 'layerzero') warn('attention', 'Destination delivery is guaranteed by the provider order and proven on chain after it lands. The simulation checks the source transaction; delivery and refunds are not simulated.');
       break;
     }
     case 'public': {

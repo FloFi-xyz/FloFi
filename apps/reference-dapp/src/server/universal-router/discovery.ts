@@ -35,7 +35,7 @@ export type DiscoveryRequest = { readonly source: UniversalNetwork; readonly des
 export type DiscoveryResult = { readonly format: 'flofi.universal-discovery.v1'; readonly sourceChain: string; readonly destinationChain: string;
   readonly inputToken: UniversalToken; readonly outputToken: UniversalToken; readonly amount: string; readonly observedAt: string;
   readonly quoteSubjects: 'OWNER' | 'PUBLIC_QUOTE_SUBJECT'; readonly candidates: readonly DiscoveryCandidate[];
-  /** Index of the executable candidate with the highest guaranteed minimum (the automatic choice), or null. */ readonly recommended: number | null;
+  /** Index of the automatic choice: the executable candidate with the highest guaranteed minimum (by total cost beside a LayerZero route), or null. */ readonly recommended: number | null;
   readonly status: DiscoveryStatus;
   /**
    * BUILD-FLOFI-EXECUTION-PERFORMANCE-001 (optional for older producers): COMPLETE when every provider answered; PARTIAL when the discovery window
@@ -248,9 +248,29 @@ const rank = (candidates: readonly DiscoveryCandidate[]) => [...candidates].sort
   (BigInt(b.minimumOutput ?? '0') > BigInt(a.minimumOutput ?? '0') ? 1 : BigInt(b.minimumOutput ?? '0') < BigInt(a.minimumOutput ?? '0') ? -1 : 0));
 
 /**
+ * BUILD-NORA-002: the candidate the automatic choice would take. Normally the first executable universal-router candidate (ranked by guaranteed
+ * minimum). When a LayerZero candidate competes with another, the selection ranks by total economic cost, which discovery cannot fully cost (it
+ * has no source gas bound for LayerZero and no verified prices): only another candidate that dominates every one (at least the same minimum, at most
+ * the same cost outside its quote, LayerZero's counted without its gas) is recommended; otherwise none is (presentation only; the Review decides).
+ */
+export function discoveryRecommendation(candidates: readonly DiscoveryCandidate[], source: UniversalNetwork, pending: readonly UniversalRoutingProvider[] = []): number {
+  const universal = candidates.flatMap((c, index) => c.executableBy === 'UNIVERSAL_ROUTER' ? [{ c, index }] : []);
+  const layerZero = universal.some(u => u.c.provider === 'layerzero');
+  // A LayerZero route is not recommended while another provider was still answering when the window closed: it was not compared on total cost.
+  if (layerZero && pending.some(p => p !== 'layerzero')) return -1;
+  if (universal.length < 2 || !layerZero) return universal[0]?.index ?? -1;
+  const cost = (c: DiscoveryCandidate) => c.fees.filter(f => !f.included).reduce<bigint | null>((sum, f) =>
+    sum === null || f.chainId !== source.chain || f.symbol !== source.native.symbol ? null : sum + BigInt(f.amount), 0n);
+  const terms = universal.map(u => ({ ...u, minimum: BigInt(u.c.minimumOutput ?? '0'), native: cost(u.c) }));
+  if (terms.some(t => t.native === null)) return -1;
+  const best = terms.find(a => a.c.provider !== 'layerzero' && terms.every(b => a.minimum >= b.minimum && a.native! <= b.native!));
+  return best ? best.index : -1;
+}
+
+/**
  * BUILD-FLOFI-EXECUTION-PERFORMANCE-001: the discovery window. Providers are asked at once; discovery answers at the earliest of
  *  - every provider answered (COMPLETE);
- *  - an executable route FloFi verified (the universal router's Relay route) arrived and `compareMs` passed for the others to compare (PARTIAL);
+ *  - an executable route FloFi verified (the universal router's Relay route; never a LayerZero route) arrived and `compareMs` passed for the others to compare (PARTIAL);
  *  - `deadlineMs` passed (PARTIAL).
  * A provider still pending then is aborted (request-scoped cancellation) and reported TEMPORARILY_UNAVAILABLE with `<PROVIDER>_DISCOVERY_WINDOW_ELAPSED`,
  * so one hanging provider never hides an executable route or holds a chat tool past its limit. Only the universal router's verified route (Relay)
@@ -305,8 +325,9 @@ export function createUniversalDiscovery(config: { readonly http: UniversalHttp;
       const tasks = providers.map(p => ask(p).catch(cause => [failed(p, p, cause)]).then(found => {
         if (!open) return; // late: the window already closed; never merged into a delivered result
         answers.set(p, found); durations.set(p, Math.round(clock() - started));
-        // Only a route the universal router verified (the one `recommended` can name) starts the compare window.
-        if (firstExecutableMs === null && found.some(c => c.status === 'EXECUTABLE' && c.executableBy === 'UNIVERSAL_ROUTER')) {
+        // Only a route the universal router verified (the one `recommended` can name) starts the compare window. BUILD-NORA-002: never a LayerZero route,
+        // which is recommended only after every other provider answered (or the deadline passed), so it is never named beside a route cut off by the window.
+        if (firstExecutableMs === null && found.some(c => c.status === 'EXECUTABLE' && c.executableBy === 'UNIVERSAL_ROUTER' && c.provider !== 'layerzero')) {
           firstExecutableMs = Math.round(clock() - started);
           compareTimer = setTimeout(() => settle(), window.compareMs);
         }
@@ -336,7 +357,8 @@ export function createUniversalDiscovery(config: { readonly http: UniversalHttp;
         ...Object.fromEntries(providers.map(p => [`answer_ms_${p}`, durations.get(p) ?? null])),
         first_executable_ms: firstExecutableMs, window_deadline_ms: window.deadlineMs, duration_ms: totalMs });
       // The automatic choice is the universal router's best guaranteed minimum (the certified Router pairs are chosen on their own flow).
-      const recommended = candidates.findIndex(c => c.executableBy === 'UNIVERSAL_ROUTER');
+      // BUILD-NORA-002: beside a LayerZero route (a messaging fee outside its quote), the selection ranks by total cost (route-economics.ts).
+      const recommended = discoveryRecommendation(candidates, r.source, pending);
       const status = candidates.length ? candidates[0]!.status : 'NO_ROUTE';
       return { format: 'flofi.universal-discovery.v1', sourceChain: r.source.chain, destinationChain: r.destination.chain, inputToken: r.inputToken, outputToken: r.outputToken,
         amount: r.amount, observedAt: observedAt.toISOString(), quoteSubjects: r.owner && r.recipient ? 'OWNER' : 'PUBLIC_QUOTE_SUBJECT', candidates,

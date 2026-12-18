@@ -1179,6 +1179,8 @@ const crosschainUniversal: FlowDefinition = {
           // BUILD-NORA-002: LayerZero OFT reads and quotes the verified BRS deployments on chain (mainnet pins only; never the loopback harness).
           layerzero: createLayerZeroOftAdapter({ evmRpcs: runtime.evmRpcs, solanaRpc: runtime.solanaRpc }) } : {} },
       provenance: runtime.provenance, executionEnabled: runtime.executionEnabled, ...runtime.mockedDeployment ? { mockedDeployment: runtime.mockedDeployment } : {},
+      // BUILD-NORA-002: no price reader here (the automations price configuration does not load under the backend's plain Node): routes whose costs are
+      // not all inside their quotes are ranked by dominance only and refused as not comparable otherwise (BRS has no verified price in any case).
       koraEnabled: readKoraGasConfig(env).enabled });
     // BUILD-NORA-002: LayerZero OFT quotes read the verified BRS deployments on chain (public mainnet only).
     const layerzero = runtime.provenance === 'PUBLIC_MAINNET' ? { layerzero: createLayerZeroOftAdapter({ evmRpcs: runtime.evmRpcs, solanaRpc: runtime.solanaRpc }) } : {};

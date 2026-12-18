@@ -23,11 +23,11 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { resolveWorkflowCapability, UNIVERSAL_ROUTER_DEPLOYMENT, type UniversalEvmDeployment, type UniversalRouterDeployment } from '@defi-workflow-engine/action-registry';
 import { createBaseSepoliaReviewContext, validateAuthoringWorkflow } from '@defi-workflow-engine/reference-linter';
-import { associatedTokenAddress, compileUniversalArtifacts, decodeRelayDepositLog, decodeSplTokenAccount, describeSolanaWalletChange, encodeErc20ApproveExact, readSolanaAccounts,
+import { associatedTokenAddress, compileUniversalArtifacts, decodeOftSentLog, decodeRelayDepositLog, OFT_SENT_TOPIC, decodeSplTokenAccount, describeSolanaWalletChange, encodeErc20ApproveExact, readSolanaAccounts,
   solanaAddress, verifySignedSolanaSwap, verifySolanaCluster, SOLANA_ASSOCIATED_TOKEN_PROGRAM_ID, type SignedSolanaTransaction, type SolanaRpc,
   type SolanaWalletChange } from '@defi-workflow-engine/reference-compiler';
 import { assertRouterTransition, canonicalUniversalAddress, compareUniversalRoutes, hashArtifactBytes, isUniversalQuoteSubject, l1FeeReviewBound, networkFeeWithinAuthorization, ROUTER_PHASES,
-  universalNetworkOfChain, universalRouteCommitment,
+  universalMessagingFee, universalNetworkOfChain, universalRouteCommitment,
   validateUniversalBridgeWorkflow, type EvidenceBundle, type RouteChange, type RouterPhase, type SemanticWorkflow, type UniversalBridgeFields, type UniversalNetwork,
   type UniversalRoute, type UniversalRoutingProvider, type UniversalToken } from '@defi-workflow-engine/workflow-contracts';
 import { validateArtifact } from '@defi-workflow-engine/workflow-contracts/schemas';
@@ -58,8 +58,9 @@ import { assertMayanAdmission, assertMayanHandoff, buildMayanSolanaSource, findM
   mayanSourceLanded } from './mayan-execution.ts';
 import { assertMayanSwiftAdmission, buildMayanSwiftSource, findMayanSwiftDelivery, isMayanSwift, mayanSwiftFees, mayanSwiftSourceLanded,
   type MayanSwiftBuilder } from './mayan-swift.ts';
-import { assertLayerZeroAdmission, assertLayerZeroRoute, assertLayerZeroSourceEffects, findLayerZeroDelivery, LAYERZERO_CURSOR_STEP, layerZeroScanUrl,
+import { assertLayerZeroAdmission, assertLayerZeroRoute, assertLayerZeroSourceEffects, findLayerZeroDelivery, LAYERZERO_CURSOR_STEP, LAYERZERO_SEND_GAS_BOUND, layerZeroScanUrl,
   type LayerZeroOftAdapter } from './layerzero-oft.ts';
+import { outsideQuoteNative, rankByDominance, rankByNetValue, type RouteCost, type UniversalPriceReader } from './route-economics.ts';
 import { rebroadcastSolanaTransaction, solanaHandoffWindowOpen } from '../solana-landing.ts';
 
 export * from './types.ts';
@@ -134,6 +135,8 @@ export function validateUniversalLog(bytes: Uint8Array): void {
           // BUILD-NORA-002: a LayerZero run settles only on the destination OFT's receipt of its own GUID, exactly the reviewed amount to the reviewed
           // recipient; it has no refund path, and its source records the GUID.
           : r.route.provider === 'layerzero' ? (run.refund !== null || run.source !== null && !/^0x[0-9a-f]{64}$/.test(run.source.messageGuid ?? '') ||
+            run.source?.messagingFee !== undefined && (!validMessagingFee(run.source.messagingFee) || run.source.messagingFee.quoted !== String(universalMessagingFee(r.route)) ||
+              r.route.source.ecosystem !== 'EVM' || run.source.messagingFee.sent !== r.route.source.deposit.value) ||
             run.destination !== null && (run.destination.orderProof !== 'LAYERZERO_OFT_V2_V1' || !run.destination.orderBound ||
               run.destination.chainId !== r.route.destinationChain || run.destination.recipient !== r.route.recipient || run.destination.token !== r.route.outputToken.address ||
               run.destination.amount !== r.route.minimumOutput ||
@@ -179,6 +182,10 @@ export function validateUniversalLog(bytes: Uint8Array): void {
 /** A Solana deposit FloFi proved can never land: no status, no finalized transaction, and the finalized height past its blockhash validity. */
 const expiredUnexecuted = (attempt: { ecosystem: string; state: string; note: string | null }) =>
   attempt.ecosystem === 'SOLANA' && attempt.state === 'NOT_FOUND' && attempt.note === 'UNIVERSAL_TRANSACTION_EXPIRED_NOT_EXECUTED';
+/** BUILD-NORA-002: a recorded LayerZero messaging fee: the quote and the paid amount never exceed the value sent. */
+const validMessagingFee = (m: { readonly quoted: unknown; readonly sent: unknown; readonly paid: unknown }) =>
+  [m.quoted, m.sent].every(v => typeof v === 'string' && /^[1-9][0-9]*$/.test(v)) && BigInt(m.quoted as string) <= BigInt(m.sent as string) &&
+  (m.paid === null || typeof m.paid === 'string' && /^[1-9][0-9]*$/.test(m.paid) && BigInt(m.paid) <= BigInt(m.sent as string));
 export function universalNeedsObservation(value: unknown): boolean {
   const record = value as UniversalRecord, last = record.attempts.at(-1);
   return record.verdict === 'PENDING' && (!!last && (UNIVERSAL_OBSERVABLE.includes(last.state) || legacyUnprovenApproval(last)) || UNIVERSAL_SETTLING.includes(record.phase));
@@ -206,6 +213,11 @@ export type UniversalRouterServiceInput = {
    * this build: when its owner's SOL cannot pay, it is refused explicitly (KORA_OPERATION_UNSUPPORTED) instead of offering a token fee.
    */
   readonly koraEnabled?: boolean;
+  /**
+   * BUILD-NORA-002: the deployment's verified USD prices (Chainlink feeds), used only to compare routes whose costs are not all inside their quotes
+   * (route-economics.ts). Absent: such routes are compared by dominance alone, and refused as not comparable otherwise.
+   */
+  readonly prices?: UniversalPriceReader;
 };
 
 /**
@@ -423,9 +435,44 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       throw Object.assign(new Error(reason?.code ?? 'UNIVERSAL_NO_EXECUTABLE_ROUTE'), { provider: reason?.provider });
     }
     // BEST_MINIMUM_OUTPUT: the highest guaranteed minimum; ties keep preference order. PREFERENCE_ORDER: the first executable provider.
-    const ranked = fields.selection === 'BEST_MINIMUM_OUTPUT' ? [...routes].sort((a, b) => BigInt(b.minimumOutput) > BigInt(a.minimumOutput) ? 1 : BigInt(b.minimumOutput) < BigInt(a.minimumOutput) ? -1 : 0) : routes;
+    // BUILD-NORA-002: when a candidate also costs a fee outside its quote (LayerZero's messaging fee), candidates are ranked by total economic cost.
+    const ranked = fields.selection !== 'BEST_MINIMUM_OUTPUT' ? routes : routes.length > 1 && routes.some(r => universalMessagingFee(r) !== null) ? await rankByEconomicCost(routes)
+      : [...routes].sort((a, b) => BigInt(b.minimumOutput) > BigInt(a.minimumOutput) ? 1 : BigInt(b.minimumOutput) < BigInt(a.minimumOutput) ? -1 : 0);
     const route = ranked[0]!;
     return { route, considered: selectedIn(considered, route), ranked };
+  }
+  /**
+   * BUILD-NORA-002 (route-economics.ts): candidates of one request share their source chain and output token. Each is costed as its guaranteed
+   * minimum and everything it pays outside the quote in the source native coin, source gas included; a route without a source gas figure of its
+   * own is costed with a bound only when FloFi can compute one (a LayerZero send), otherwise the routes are not comparable. Dominance first; then
+   * verified USD prices of the native coin and the output token; never a guess. Returns the routes that can be ordered safely, best first.
+   */
+  async function rankByEconomicCost(routes: readonly UniversalRoute[]): Promise<UniversalRoute[]> {
+    const costs = await Promise.all(routes.map(async (route): Promise<RouteCost | null> => {
+      const outside = outsideQuoteNative(route);
+      if (!outside) return null;
+      const gas = outside.sourceGas ? 0n : isLayerZero(route) ? await layerZeroSourceGasBound(route).catch(() => null) : null;
+      return gas === null ? null : { route, minimum: BigInt(route.minimumOutput), native: outside.amount + gas };
+    }));
+    if (costs.some(c => c === null)) fail('UNIVERSAL_ROUTES_NOT_COMPARABLE');
+    const known = costs as RouteCost[], dominance = rankByDominance(known);
+    if (dominance.length === known.length) return dominance;
+    const first = routes[0]!, at = now(), native = sourceNative(first.sourceChain);
+    const [nativePrice, outputPrice] = input.prices ? await Promise.all([input.prices(native, at), input.prices(first.outputToken, at)]).catch(() => [null, null]) : [null, null];
+    if (nativePrice !== null && outputPrice !== null)
+      return rankByNetValue(known, { native: nativePrice, nativeDecimals: native.decimals, output: outputPrice, outputDecimals: first.outputToken.decimals });
+    // Only the routes that dominate every route after them can be ordered (and fallen back to); with none, nothing is selected.
+    return dominance.length ? dominance : fail('UNIVERSAL_ROUTES_NOT_COMPARABLE');
+  }
+  /**
+   * An upper bound of a LayerZero send's source network fee: `LAYERZERO_SEND_GAS_BOUND` gas at the Review's own maximum fee per gas, plus the OP Stack
+   * L1 data fee bound. An over-estimate only makes the LayerZero route look more expensive (it never wins a comparison it should not).
+   */
+  async function layerZeroSourceGasBound(route: UniversalRoute): Promise<bigint> {
+    if (route.source.ecosystem !== 'EVM') return fail('UNIVERSAL_ROUTE_TRANSACTION_INVALID');
+    const { d, rpc } = evmOf(route.sourceChain), head = await evm.evmHead(rpc, d);
+    const [{ maximum }, l1] = await Promise.all([evm.evmFeePrice(rpc, d, head.baseFee), evm.evmL1FeeUpperBound(rpc, d, (route.source.deposit.data.length - 2) / 2, evm.tag(head.number))]);
+    return l1 === null ? fail('UNIVERSAL_FEE_INVALID') : LAYERZERO_SEND_GAS_BOUND * maximum + l1;
   }
   const selectedIn = (considered: readonly ProviderConsideration[], route: UniversalRoute) =>
     considered.map(c => c.outcome === 'AVAILABLE' && c.routeCommitment === universalRouteCommitment(route) ? { ...c, outcome: 'SELECTED' as const } : c);
@@ -834,7 +881,8 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
   async function discoverDeposit(rpc: Rpc, d: UniversalEvmDeployment, record: UniversalRecord, attempt: UniversalEvmAttempt): Promise<{ hash: string | null; nextBlock: number }> {
     let from = attempt.depositScanFrom ?? attempt.preparedAtBlock;
     // A Mayan deposit is the owner's own direct transaction (no relayed submission, no Depository log): the owner's nonce finds it.
-    if (isMayan(record.review.route) || isLayerZero(record.review.route)) return { hash: null, nextBlock: from };
+    if (isMayan(record.review.route)) return { hash: null, nextBlock: from };
+    if (isLayerZero(record.review.route)) return discoverLayerZeroSend(rpc, d, record, attempt, from);
     const safe = await evm.evmSafeHead(rpc);
     for (let i = 0; i < SCAN_WINDOWS && from <= safe; i++) {
       const to = Math.min(from + SCAN_BLOCKS - 1, safe);
@@ -847,6 +895,53 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
         let event: ReturnType<typeof decodeRelayDepositLog>;
         try { event = decodeRelayDepositLog({ address: String(e.address), topics: e.topics as string[], data: String(e.data) }, d.relayDepository); } catch { continue; }
         if (event && event.id === record.review.route.order.orderId && event.from === record.owner) return { hash: String(e.transactionHash).toLowerCase(), nextBlock: from };
+      }
+      from = to + 1;
+    }
+    return { hash: null, nextBlock: from };
+  }
+  /**
+   * BUILD-NORA-002: a LayerZero send whose hash the wallet did not return (or returned under another nonce) is found by the source OFT's own `OFTSent`
+   * from the owner (an indexed topic), for the reviewed destination and amount, scanned forward from the prepared block to the safe head in bounded
+   * windows. A log counts only when its transaction is exactly the reviewed send (from the owner, to the OFT, the reviewed calldata and value, this
+   * chain): settlement then proves it as any other hash, and a different nonce still makes the run divergent (UNIVERSAL_NONCE_MISMATCH), never a
+   * silent success. A send of the owner that is not that exact transaction (an EIP-7702 batch, another application) is never claimed here: the
+   * owner's nonce read reports it (UNIVERSAL_NONCE_CONSUMED_BY_DIFFERENT_TRANSACTION, with its hash) for attention.
+   */
+  async function discoverLayerZeroSend(rpc: Rpc, d: UniversalEvmDeployment, record: UniversalRecord, attempt: UniversalEvmAttempt, start: number): Promise<{ hash: string | null; nextBlock: number }> {
+    const route = record.review.route, owner = record.owner, dstEid = Number(route.order.orderData.dstEid), amount = BigInt(route.inputAmount);
+    // A hash the wallet returned that the chain still knows (pending) is this attempt's own: never replaced by a scanned sibling.
+    const known = attempt.replacementHash ?? attempt.transactionHash;
+    if (known && isObject(await rpc('eth_getTransactionByHash', [known]))) return { hash: null, nextBlock: start };
+    const safe = await evm.evmSafeHead(rpc);
+    let from = start;
+    for (let i = 0; i < SCAN_WINDOWS && from <= safe; i++) {
+      const to = Math.min(from + SCAN_BLOCKS - 1, safe);
+      const logs = await rpc('eth_getLogs', [{ address: attempt.tx.to, fromBlock: evm.tag(from), toBlock: evm.tag(to), topics: [OFT_SENT_TOPIC, null, '0x' + owner.slice(2).padStart(64, '0')] }]);
+      if (!Array.isArray(logs)) fail('UNIVERSAL_RPC_INVALID');
+      const shifted: { hash: string; nonce: bigint; guid: string }[] = [];
+      for (const entry of logs as unknown[]) {
+        if (!isObject(entry) || (entry as Record<string, unknown>).removed === true) continue;
+        const e = entry as Record<string, unknown>;
+        let sent: ReturnType<typeof decodeOftSentLog>;
+        try { sent = decodeOftSentLog({ address: String(e.address), topics: e.topics as string[], data: String(e.data) }, attempt.tx.to); } catch { continue; }
+        if (!sent || sent.from !== owner || sent.dstEid !== dstEid || sent.amountSentLD !== amount) continue;
+        const hash = String(e.transactionHash).toLowerCase(), tx = await rpc('eth_getTransactionByHash', [hash]);
+        // A matching log whose transaction this node cannot return yet: the window is read again next time (the cursor does not pass it).
+        if (!isObject(tx)) return { hash: null, nextBlock: from };
+        const t = tx as Record<string, unknown>;
+        if (Number(evm.quantity(t.chainId)) !== d.chainId || evm.hex(t.from) !== owner || evm.hex(t.to) !== attempt.tx.to || evm.hex(t.input) !== attempt.tx.data ||
+            evm.quantity(t.value) !== BigInt(attempt.tx.value)) continue;
+        const nonce = evm.quantity(t.nonce);
+        if (nonce === BigInt(attempt.nonce)) return { hash, nextBlock: from };
+        shifted.push({ hash, nonce, guid: sent.guid });
+      }
+      // The exact reviewed bytes under another nonce: this attempt's own send only if no other run holds that nonce or that message. Identical sends of
+      // two runs (same recipient, amount and fee) are byte-identical; a sibling's is never taken (settlement still makes a shifted own send divergent).
+      for (const c of shifted) {
+        const intent = await input.storage.log.read(`${d.chainHex}-${owner}-${c.nonce}.xuni-intent`);
+        const message = await input.storage.log.read(`layerzero-source-${c.guid.replace(/^0x/, '')}.xuni-source`);
+        if (intent === null && (message === null || utf8(message).trimEnd().split('\n').at(-1) === record.id)) return { hash: c.hash, nextBlock: from };
       }
       from = to + 1;
     }
@@ -904,10 +999,14 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       const { ownerDebit, guid } = depositEffects(record.review.route, d, logs, record.owner);
       const block = await rpc('eth_getBlockByNumber', [evm.tag(facts.blockNumber), false]);
       if (!isObject(block)) fail('UNIVERSAL_RPC_INVALID');
+      // BUILD-NORA-002: one LayerZero message (GUID) is the source of exactly one run, whatever found its transaction (the wallet's hash, the owner's
+      // nonce or the source log scan); a message another run already holds makes this run divergent, never a second claim on the same burn.
+      if (guid) await solanaTransactionClaim(input.storage, `layerzero-source-${guid.replace(/^0x/, '')}.xuni-source`, record.id, 'UNIVERSAL_SOURCE_CLAIMED_BY_ANOTHER_RUN');
+      const messagingFee = guid ? await layerZeroFeePaid(rpc, record, attempt, facts) : undefined;
       // BUILD-NORA-002: a LayerZero send records its message GUID (from its own OFTSent), the key of its destination proof.
       const settled: SourceSettlement = { chainId: record.review.route.sourceChain, transactionHash: hash, position: { kind: 'BLOCK', height: facts.blockNumber },
         blockHash: facts.blockHash, timestamp: Number(evm.quantity((block as Record<string, unknown>).timestamp)), orderId: record.review.route.order.orderId,
-        ownerDebit: ownerDebit.toString(), final: false, confirmedAt: now().toISOString(), ...guid ? { messageGuid: guid } : {} };
+        ownerDebit: ownerDebit.toString(), final: false, confirmedAt: now().toISOString(), ...guid ? { messageGuid: guid } : {}, ...messagingFee ? { messagingFee } : {} };
       // The authorization is consumed by the confirmed deposit; it can never authorize another one.
       return save(replaceAttempt({ ...transition(record, 'SOURCE_CONFIRMED'), authorization: null, source: settled, error: null }, confirmed));
     } catch (cause) {
@@ -915,6 +1014,23 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       if (!code || code === 'UNIVERSAL_RPC_INVALID') throw cause;
       return save(replaceAttempt(divergent(record, code), { ...attempt, state: 'RECONCILIATION_REQUIRED', receipt, note: code }));
     }
+  }
+  /**
+   * BUILD-NORA-002: the messaging fee a confirmed LayerZero send paid, derived from the owner's balance. The send's value is the reviewed maximum;
+   * EndpointV2 refunds the part the message did not need to the owner in the same transaction. The owner's native balance across the block (before −
+   * after − network fee) gives what was paid when this send was the owner's only transaction in that block; any other result, or a node without that
+   * historical state, records null (only the maximum sent is then known).
+   */
+  async function layerZeroFeePaid(rpc: Rpc, record: UniversalRecord, attempt: UniversalEvmAttempt, facts: evm.EvmReceiptFacts) {
+    const quoted = universalMessagingFee(record.review.route), sent = BigInt(attempt.tx.value);
+    if (quoted === null) return fail('UNIVERSAL_ROUTE_TRANSACTION_INVALID');
+    // Isolated only when this send is the owner's one transaction in the block (its nonce moved by exactly one); incoming value in the same block cannot
+    // be excluded this way, so the figure is labelled as derived from the owner's balance, never as the endpoint's own accounting.
+    const at = [evm.tag(facts.blockNumber - 1), evm.tag(facts.blockNumber)] as const;
+    const paid = await Promise.all([evm.evmBalance(rpc, record.owner, null, at[0]), evm.evmBalance(rpc, record.owner, null, at[1]),
+      rpc('eth_getTransactionCount', [record.owner, at[0]]).then(evm.quantity), rpc('eth_getTransactionCount', [record.owner, at[1]]).then(evm.quantity)])
+      .then(([before, after, n0, n1]) => n1 - n0 === 1n ? before - after - facts.gasCostWei : null, () => null);
+    return { quoted: quoted.toString(), sent: sent.toString(), paid: paid !== null && paid > 0n && paid <= sent ? paid.toString() : null };
   }
   async function observeEvmAttempt(recordInput: UniversalRecord, attemptInput: UniversalEvmAttempt): Promise<UniversalRecord> {
     let record = recordInput, attempt = attemptInput;
@@ -926,7 +1042,11 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     let scanError: { cause: unknown } | undefined;
     if (raw === null && attempt.step === 'DEPOSIT') {
       const scan = await discoverDeposit(rpc, d, record, attempt).catch(cause => { scanError = { cause }; return null; });
-      if (scan && scan.nextBlock > (attempt.depositScanFrom ?? attempt.preparedAtBlock)) { attempt = { ...attempt, depositScanFrom: scan.nextBlock }; record = await save(replaceAttempt(record, attempt)); }
+      // BUILD-NORA-002: a LayerZero source scan records its cursor only per full observation budget (an attempt that never resolves, such as a delegated
+      // send left for attention, must not grow the append-only run log with every poll).
+      const moved = scan ? scan.nextBlock - (attempt.depositScanFrom ?? attempt.preparedAtBlock) : 0;
+      if (scan && moved > 0 && (!isLayerZero(record.review.route) || moved >= LAYERZERO_CURSOR_STEP || scan.hash)) {
+        attempt = { ...attempt, depositScanFrom: scan.nextBlock }; record = await save(replaceAttempt(record, attempt)); }
       if (scan?.hash && scan.hash !== hash) {
         const current: UniversalEvmAttempt = { ...attempt, state: 'PENDING', transactionHash: attempt.transactionHash ?? scan.hash,
           replacementHash: attempt.transactionHash !== null && attempt.transactionHash !== scan.hash ? scan.hash : attempt.replacementHash };
@@ -1379,8 +1499,16 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       try { await solanaTransactionClaim(input.storage, `layerzero-guid-${messageGuid.replace(/^0x/, '')}.xuni-settlement`, record.id, 'UNIVERSAL_SETTLEMENT_CLAIMED_BY_ANOTHER_RUN'); return true; }
       catch (cause) { if (cause instanceof Error && cause.message === 'UNIVERSAL_SETTLEMENT_CLAIMED_BY_ANOTHER_RUN') return false; throw cause; }
     };
-    const found = await findLayerZeroDelivery(layerZeroDeps, route, guid, position.kind === 'SLOT' ? { slot: position.height }
-      : { block: record.layerZeroScanFrom ?? position.height }, claimDelivery);
+    let found: Awaited<ReturnType<typeof findLayerZeroDelivery>>;
+    try {
+      found = await findLayerZeroDelivery(layerZeroDeps, route, guid, position.kind === 'SLOT' ? { slot: position.height }
+        : { block: record.layerZeroScanFrom ?? position.height }, claimDelivery);
+    } catch (cause) {
+      // A destination RPC that cannot serve the scan (no logs, rate limits) must not hide a late message: past the attention window the run still needs
+      // attention (LayerZero Scan link), then the read error stands. Nothing is ever marked delivered without the scan.
+      if (late && record.phase !== 'RECOVERY_REQUIRED') await save({ ...transition(record, 'RECOVERY_REQUIRED'), error: 'UNIVERSAL_DELIVERY_DELAYED' });
+      throw cause;
+    }
     if ('divergent' in found) return save(divergent(record, found.divergent));
     if ('delivery' in found) {
       await save({ ...transition(record, 'DESTINATION_OBSERVED'), destination: found.delivery, received: found.delivery.amount, error: null });
@@ -1414,14 +1542,17 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
       differences: [], reconciliation: {
         balances: [{ asset: asset(route.outputToken), amount: destination.amount }], allowances: [], debt: [], positions: [],
         fees: [{ asset: { chainId: route.sourceChain, nativeId: network.native.nativeId, decimals: network.native.decimals }, amount: networkFee.toString() },
-          { asset: asset(paidIn), amount: included.toString() }],
+          { asset: asset(paidIn), amount: included.toString() },
+          // BUILD-NORA-002: the LayerZero messaging fee actually paid, as isolated from the owner's native balance (see layerZeroFeePaid).
+          ...source.messagingFee?.paid ? [{ asset: { chainId: route.sourceChain, nativeId: network.native.nativeId, decimals: network.native.decimals }, amount: source.messagingFee.paid }] : []],
         residualAssets: [], ownership: [{ chainId: route.sourceChain, address: record.owner }, { chainId: route.destinationChain, address: route.recipient }],
         limitations: [provenance === 'PUBLIC_MAINNET' ? 'PUBLIC_MAINNET_OWNER_EXECUTED' : 'MOCKED_CHAINS_ONLY',
           destination.orderBound ? 'DELIVERY_REFERENCES_ORDER_ON_CHAIN' : 'DELIVERY_REFERENCED_BY_PROVIDER_STATUS', 'SOURCE_AND_DESTINATION_FINAL',
           // BUILD-FLOFI-MAYAN-INTEGRATION-001: the documented trust model — Circle associates the source transaction with its CCTP message.
           ...route.provider === 'mayan' ? [isMayanSwift(route) ? 'MAYAN_SWIFT_ORDER_HASH_FULFILLED_BY_PINNED_CONTRACT' : 'MAYAN_CIRCLE_SOURCE_ASSOCIATION_TRUSTED'] : [],
           // BUILD-NORA-002: the message is trusted as verified by the pinned DVN set (LayerZero's security model); the GUID binds both receipts.
-          ...isLayerZero(route) ? ['LAYERZERO_MESSAGE_GUID_BOUND_DVN_VERIFIED'] : [],
+          ...isLayerZero(route) ? ['LAYERZERO_MESSAGE_GUID_BOUND_DVN_VERIFIED', source.messagingFee?.paid ? 'LAYERZERO_MESSAGING_FEE_PAID_DERIVED_FROM_OWNER_BALANCE'
+            : 'LAYERZERO_MESSAGING_FEE_NOT_DERIVED_AT_MOST_VALUE_SENT'] : [],
           'FLOFI_FEE_OBLIGATION_RECORDED_NOT_COLLECTED',
           ...record.attempts.some(x => x.step === 'UNWRAP' && x.note === 'UNIVERSAL_UNWRAP_NATIVE_CREDIT_NOT_ISOLATED') ? ['UNWRAP_NATIVE_CREDIT_NOT_ISOLATED'] : []] },
       evidence: [{ evidenceId: 'route-commitment', kind: 'EXTERNAL_REFERENCE', contentHash: record.review.routeCommitment },
@@ -1615,8 +1746,9 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     async observe(id: string): Promise<UniversalRecord> { return locked(id, async () => {
       let record = await load(id);
       // Current allowance is an independently pinned read, never the allowance quoted at Review.
+      // BUILD-NORA-002: a LayerZero send burns from its caller and grants no allowance: no spender exists to observe (never Relay's Depository).
       const route = record.review.route;
-      if (record.review.source.ecosystem === 'EVM' && route.inputToken.address) {
+      if (record.review.source.ecosystem === 'EVM' && route.inputToken.address && !isLayerZero(route)) {
         const { rpc, d } = evmOf(route.sourceChain);
         record = await save({ ...record, allowanceObservation: await observeEvmAllowance(rpc,
           { chain: route.sourceChain, owner: record.owner, token: route.inputToken.address, spender: spenderOf(route, d) }, now().toISOString()) });

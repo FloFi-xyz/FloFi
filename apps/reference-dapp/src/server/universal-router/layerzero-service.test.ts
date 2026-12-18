@@ -20,6 +20,7 @@ import { createRelayProvider } from './relay-provider.ts';
 import type * as LayerZero from './layerzero-oft.ts';
 import { createLayerZeroOftAdapter } from './layerzero-oft.ts';
 import { createUniversalRouterService, type EvmReviewSource, type UniversalRecord } from './service.ts';
+import type { UniversalPriceReader } from './route-economics.ts';
 import { createEvmMockChain, createRelayMock, createSolanaMock, mockedUniversalDeployment, type EvmMock } from './universal.test-harness.ts';
 
 const proofs = vi.hoisted(() => ({ admission: vi.fn<() => Promise<string>>(), delivery: vi.fn<(claim: (hash: string) => Promise<boolean>) => unknown>() }));
@@ -62,22 +63,23 @@ function bridge(fields: Partial<UniversalBridgeFields> = {}): SemanticWorkflow {
   return { schemaVersion: '1.0.0', workflowId: 'wf-layerzero', revision: 1, nodes: [node], resourceEdges: [] } as SemanticWorkflow;
 }
 
-async function setup(options: { relayFeeUnits?: bigint; native?: bigint } = {}) {
+async function setup(options: { relayFeeUnits?: bigint; native?: bigint; relayRate?: bigint; prices?: UniversalPriceReader } = {}) {
   let clock = REPLAY.nowMs, fee: bigint | null = null, entropy = 0;
   const D = mockedUniversalDeployment();
   const evm: Record<string, EvmMock> = Object.fromEntries(Object.keys(D.evm).map(chain => [chain, createEvmMockChain(D.evm[chain]!, { now: () => clock,
     tokens: chain === 'eip155:8453' ? { [BRS]: 6, [USDC.base]: 6 } : chain === 'eip155:1' ? { [BRS]: 6, [USDC.ethereum]: 6 } : {}, oft: chain === 'eip155:8453' ? { [BRS]: { eid: 30184, messagingFee: FEE } } : {} })]));
   const solana = createSolanaMock(D.solana, { mints: {} });
-  const relayMock = createRelayMock({ now: () => clock, decimals: () => 6, symbol: () => 'BRS', ...options.relayFeeUnits !== undefined ? { feeUnits: options.relayFeeUnits } : {} });
-  const dir = await mkdtemp(join(tmpdir(), 'flofi-layerzero-'));
-  const service = createUniversalRouterService({ storage: createFileExecutionStorage(dir, 'UNIVERSAL_BUSY'), evmRpcs: Object.fromEntries(Object.entries(evm).map(([c, m]) => [c, m.rpc])),
+  const relayMock = createRelayMock({ now: () => clock, decimals: () => 6, symbol: () => 'BRS', ...options.relayFeeUnits !== undefined ? { feeUnits: options.relayFeeUnits } : {},
+    ...options.relayRate !== undefined ? { rate: () => options.relayRate! } : {} });
+  const dir = await mkdtemp(join(tmpdir(), 'flofi-layerzero-')), storage = createFileExecutionStorage(dir, 'UNIVERSAL_BUSY');
+  const service = createUniversalRouterService({ storage, evmRpcs: Object.fromEntries(Object.entries(evm).map(([c, m]) => [c, m.rpc])),
     solanaRpc: solana.rpc, providers: { relay: createRelayProvider({ http: relayMock.http }),
       layerzero: createLayerZeroOftAdapter({ ...replay(() => fee), entropy: () => new Uint8Array(32).fill(++entropy % 251) }) },
-    provenance: 'MOCKED', executionEnabled: true, now: () => new Date(clock), mockedDeployment: D });
+    provenance: 'MOCKED', executionEnabled: true, now: () => new Date(clock), mockedDeployment: D, ...options.prices ? { prices: options.prices } : {} });
   const base = evm['eip155:8453']!;
   base.setNative(OWNER, options.native ?? 10n ** 18n);
   base.setToken(BRS, OWNER, 1_000_000_000n);
-  return { service, base, ethereum: evm['eip155:1']!, tick: (ms: number) => { clock += ms; }, raiseFee: (value: bigint | null) => { fee = value; } };
+  return { service, storage, base, relayMock, ethereum: evm['eip155:1']!, tick: (ms: number) => { clock += ms; }, raiseFee: (value: bigint | null) => { fee = value; } };
 }
 type Ctx = Awaited<ReturnType<typeof setup>>;
 async function execute(c: Ctx, id: string, w: SemanticWorkflow): Promise<UniversalRecord> {
@@ -145,6 +147,55 @@ describe('BUILD-NORA-002: LayerZero OFT BRS in the universal router', () => {
     expect(await c.service.observe(run2.id)).toMatchObject({ phase: 'RECONCILIATION_REQUIRED', verdict: 'DIVERGENT', error: 'UNIVERSAL_DELIVERY_CLAIMED_BY_ANOTHER_RUN' });
   });
 
+  // BUILD-NORA-002 wallet-execution review: transaction identification, the source-message claim, allowance handling and fee evidence.
+  it('records the messaging fee actually paid, observes no allowance, and never claims one source message for two runs', async () => {
+    // (A native balance the mock's quantities hold exactly.)
+    const c = await setup({ native: 8_000_000_000_000_000n }), w = bridge();
+    const sim = await c.service.simulate(w, OWNER), run = await c.service.review(sim.id, sim.review.commitment, w);
+    const record = await execute(c, run.id, w);
+    const sent = (run.review.route.source as { deposit: { value: string } }).deposit.value;
+    // The send carried the reviewed maximum; the endpoint kept the fee and refunded the rest in the same transaction (isolated from the owner's balance).
+    expect(record.source!.messagingFee).toEqual({ quoted: FEE.toString(), sent, paid: FEE.toString() });
+    // A native OFT grants no allowance: nothing is observed (never an allowance to Relay's Depository).
+    expect(record.allowanceObservation).toBeUndefined();
+    // A second run never takes over a source message another run already holds.
+    const sim2 = await c.service.simulate(w, OWNER), run2 = await c.service.review(sim2.id, sim2.review.commitment, w);
+    const begun = await c.service.begin(run2.id, OWNER, w);
+    if (begun.ecosystem !== 'EVM') throw new Error('expected EVM');
+    await c.service.handoff(run2.id);
+    const { hash } = c.base.wallet.send(begun.transaction);
+    const receipt = await (c.base.rpc('eth_getTransactionReceipt', [hash]) as Promise<{ logs: { topics: string[] }[] }>);
+    const guid = receipt.logs.find(l => l.topics.length === 3 && l.topics[0]!.startsWith('0x85496b76'))!.topics[1]!;
+    await c.storage.log.create(`layerzero-source-${guid.slice(2)}.xuni-source`, new TextEncoder().encode('xuni-another-run\n'));
+    await c.service.report(run2.id, { kind: 'HASH', hash });
+    expect(await c.service.observe(run2.id)).toMatchObject({ phase: 'RECONCILIATION_REQUIRED', verdict: 'DIVERGENT', error: 'UNIVERSAL_SOURCE_CLAIMED_BY_ANOTHER_RUN' });
+  });
+
+  it('finds a send whose hash the wallet never returned from its own OFTSent; a send under another nonce is identified and needs reconciliation', async () => {
+    const c = await setup(), w = bridge();
+    const sim = await c.service.simulate(w, OWNER), run = await c.service.review(sim.id, sim.review.commitment, w);
+    const begun = await c.service.begin(run.id, OWNER, w);
+    if (begun.ecosystem !== 'EVM') throw new Error('expected EVM');
+    await c.service.handoff(run.id);
+    const { hash } = c.base.wallet.send(begun.transaction);
+    for (let i = 0; i < 3; i++) c.base.mine();
+    // No hash was reported: the source OFT's OFTSent from the owner, for the reviewed destination and amount, names the exact reviewed send.
+    expect(await c.service.observe(run.id)).toMatchObject({ verdict: 'PENDING', source: { transactionHash: hash, messageGuid: expect.stringMatching(/^0x[0-9a-f]{64}$/) } });
+
+    const d = await setup();
+    const sim2 = await d.service.simulate(w, OWNER), run2 = await d.service.review(sim2.id, sim2.review.commitment, w);
+    const begun2 = await d.service.begin(run2.id, OWNER, w);
+    if (begun2.ecosystem !== 'EVM') throw new Error('expected EVM');
+    await d.service.handoff(run2.id);
+    // The wallet spends the reviewed nonce on something else, then sends the exact reviewed bytes under the next nonce.
+    d.base.wallet.send({ from: OWNER, to: BRS, data: '0x095ea7b3' + '0'.repeat(24) + RECIPIENT.slice(2) + '0'.repeat(64), value: '0' });
+    const shifted = d.base.wallet.send(begun2.transaction).hash;
+    for (let i = 0; i < 3; i++) d.base.mine();
+    const divergent = await d.service.observe(run2.id);
+    expect(divergent).toMatchObject({ phase: 'RECONCILIATION_REQUIRED', verdict: 'DIVERGENT' });
+    expect(divergent.attempts.at(-1)).toMatchObject({ state: 'RECONCILIATION_REQUIRED', note: 'UNIVERSAL_NONCE_MISMATCH', transactionHash: shifted });
+  });
+
   it('past the attention window the run needs attention and keeps verifying a late delivery; nothing is resubmitted', async () => {
     const c = await setup(), w = bridge();
     const sim = await c.service.simulate(w, OWNER), run = await c.service.review(sim.id, sim.review.commitment, w);
@@ -185,16 +236,44 @@ describe('BUILD-NORA-002: LayerZero OFT BRS in the universal router', () => {
     await expect(poor.service.simulate(w, OWNER)).rejects.toThrow('UNIVERSAL_INSUFFICIENT_GAS');
   });
 
-  it('BEST asks LayerZero beside Relay and picks the highest guaranteed minimum; LayerZero is never forced', async () => {
+  // BUILD-NORA-002 (owner decision 4): BEST ranks by total economic cost when a candidate pays a fee outside its quote (the messaging fee and source gas).
+  const BEST = { providers: ['relay', 'layerzero'] as UniversalBridgeFields['providers'], selection: 'BEST_MINIMUM_OUTPUT' as const };
+  it('BEST never ranks LayerZero by its minimum alone: a cheaper route with a lower minimum and no verified price to compare them selects nothing', async () => {
     const c = await setup({ relayFeeUnits: 0n });
-    const run = await c.service.simulate(bridge({ providers: ['relay', 'layerzero'], selection: 'BEST_MINIMUM_OUTPUT' }), OWNER);
-    const considered = run.review.selection.considered;
-    expect(considered.map(x => x.provider)).toEqual(['relay', 'layerzero']);
-    const best = [...considered].filter(x => x.minimumOutput).sort((a, b) => BigInt(b.minimumOutput!) > BigInt(a.minimumOutput!) ? 1 : -1)[0]!;
-    expect(run.review.route.provider).toBe(best.provider);
+    // Relay: 99.5 BRS guaranteed for 30,000 wei of gas; LayerZero: 100 BRS for ~0.0023 ETH plus gas. Neither dominates; BRS has no verified price.
+    await expect(c.service.simulate(bridge(BEST), OWNER)).rejects.toThrow('UNIVERSAL_ROUTES_NOT_COMPARABLE');
+    // A price for the native coin alone is not enough: both prices are required, never one assumed.
+    const ethOnly = await setup({ relayFeeUnits: 0n, prices: async t => t.kind === 'NATIVE' ? 3_000n * 10n ** 8n : null });
+    await expect(ethOnly.service.simulate(bridge(BEST), OWNER)).rejects.toThrow('UNIVERSAL_ROUTES_NOT_COMPARABLE');
+    // A Relay quote without a source network fee estimate cannot be costed: not comparable either.
+    const noGas = await setup({ relayFeeUnits: 0n, prices: async t => t.kind === 'NATIVE' ? 3_000n * 10n ** 8n : 17_500_000n });
+    noGas.relayMock.setTamper(raw => { delete raw.fees.gas; });
+    await expect(noGas.service.simulate(bridge(BEST), OWNER)).rejects.toThrow('UNIVERSAL_ROUTES_NOT_COMPARABLE');
+  });
+
+  it('BEST selects a dominant route without any price, and otherwise the best net value at verified prices', async () => {
+    // Relay guarantees more BRS (rate 2) and costs less: it dominates and is selected; LayerZero stays a ranked fallback.
+    const relayWins = await setup({ relayFeeUnits: 0n, relayRate: 2n * 10n ** 18n });
+    const a = await relayWins.service.simulate(bridge(BEST), OWNER);
+    expect(a.review.route.provider).toBe('relay');
+    expect(a.review.selection.considered.find(x => x.provider === 'layerzero')!.outcome).toBe('AVAILABLE');
+    // Relay's source gas costs more than LayerZero's fee and gas, for a lower minimum: LayerZero dominates and is selected.
+    const lzWins = await setup({ relayFeeUnits: 0n });
+    lzWins.relayMock.setTamper(raw => { raw.fees.gas.amount = (10n ** 17n).toString(); raw.fees.gas.minimumAmount = raw.fees.gas.amount; });
+    expect((await lzWins.service.simulate(bridge(BEST), OWNER)).review.route.provider).toBe('layerzero');
+    // Neither dominates: verified prices decide. ETH at $3,000 makes LayerZero's ~0.0023 ETH fee outweigh 0.5 BRS ($0.0875) — Relay is selected.
+    const dear = await setup({ relayFeeUnits: 0n, prices: async t => t.kind === 'NATIVE' ? 3_000n * 10n ** 8n : 17_500_000n });
+    expect((await dear.service.simulate(bridge(BEST), OWNER)).review.route.provider).toBe('relay');
+    // At $1 per ETH the fee is worth less than the 0.5 BRS Relay keeps: LayerZero is selected.
+    const cheap = await setup({ relayFeeUnits: 0n, prices: async t => t.kind === 'NATIVE' ? 10n ** 8n : 17_500_000n });
+    expect((await cheap.service.simulate(bridge(BEST), OWNER)).review.route.provider).toBe('layerzero');
+    // PREFERENCE_ORDER keeps the owner's order, whatever the cost.
+    const ordered = await setup({ relayFeeUnits: 0n });
+    expect((await ordered.service.simulate(bridge({ providers: ['layerzero', 'relay'], selection: 'PREFERENCE_ORDER' }), OWNER)).review.route.provider).toBe('layerzero');
+    const c = await setup({ relayFeeUnits: 0n });
     // A pair LayerZero does not carry states it as not executable and never reads the chain for it.
     c.base.setToken(USDC.base, OWNER, 1_000_000_000n);
-    const other = await c.service.simulate(bridge({ providers: ['relay', 'layerzero'], selection: 'BEST_MINIMUM_OUTPUT', inputAsset: { kind: 'TOKEN', address: USDC.base, decimals: 6 },
+    const other = await c.service.simulate(bridge({ ...BEST, inputAsset: { kind: 'TOKEN', address: USDC.base, decimals: 6 },
       outputAsset: { kind: 'TOKEN', address: USDC.ethereum, decimals: 6 } }), OWNER).catch((cause: Error) => cause);
     expect(other).not.toBeInstanceOf(Error);
     expect((other as UniversalRecord).review.selection.considered).toEqual(expect.arrayContaining([expect.objectContaining({ provider: 'layerzero',

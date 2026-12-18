@@ -101,7 +101,12 @@ export type SourceSettlement = { readonly chainId: string; readonly transactionH
   readonly blockHash: string | null; readonly timestamp: number | null; readonly orderId: string; readonly ownerDebit: string; readonly final: boolean;
   readonly confirmedAt: string;
   /** BUILD-NORA-002: the LayerZero message GUID, read from the confirmed source receipt's `OFTSent` (LayerZero runs only). */
-  readonly messageGuid?: string };
+  readonly messageGuid?: string;
+  /**
+   * BUILD-NORA-002: the LayerZero messaging fee: quoted at the Review, sent as the transaction's value, and `paid` (the value minus the endpoint's
+   * same-transaction refund) when the owner's native balance across the send's block isolates it (null: another movement of the owner in that block).
+   */
+  readonly messagingFee?: { readonly quoted: string; readonly sent: string; readonly paid: string | null } };
 export type DestinationDelivery = { readonly chainId: string; readonly transactionHash: string; readonly position: { readonly kind: 'BLOCK' | 'SLOT'; readonly height: number };
   readonly blockHash: string | null; readonly timestamp: number | null; readonly recipient: string; readonly token: string; readonly amount: string;
   /** `MAYAN_CCTP_V2_V1`: the redemption of the run's exact Circle CCTP V2 message and attestation by the pinned Mayan FastMCTP (Mayan runs only). */

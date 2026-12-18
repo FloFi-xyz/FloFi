@@ -2576,7 +2576,7 @@
                     ]
                   },
                   "routing": {
-                    "description": "Provider policy. auto = the certified Router (LI.FI first, then direct Across) for its USDC/USDG EVM pairs, otherwise best; best = every provider is asked and the executable route with the highest guaranteed minimum is chosen; relay, lifi, mayan, across = only that provider (execution eligibility is checked separately). Default auto.",
+                    "description": "Provider policy. auto = the certified Router (LI.FI first, then direct Across) for its USDC/USDG EVM pairs, otherwise best; best = every provider is asked and the executable route with the highest guaranteed minimum is chosen (beside a LayerZero route, the lowest total cost, its messaging fee and gas included; refused as UNIVERSAL_ROUTES_NOT_COMPARABLE when that cannot be compared safely); relay, lifi, mayan, across = only that provider (execution eligibility is checked separately); layerzero = only the LayerZero OFT, for canonical BRS → BRS between base, ethereum and solana (from base or ethereum). Default auto.",
                     "anyOf": [
                       {
                         "const": "auto",
@@ -2600,6 +2600,10 @@
                       },
                       {
                         "const": "across",
+                        "type": "string"
+                      },
+                      {
+                        "const": "layerzero",
                         "type": "string"
                       }
                     ]
@@ -4098,7 +4102,7 @@
                               ]
                             },
                             "routing": {
-                              "description": "Provider policy. auto = the certified Router (LI.FI first, then direct Across) for its USDC/USDG EVM pairs, otherwise best; best = every provider is asked and the executable route with the highest guaranteed minimum is chosen; relay, lifi, mayan, across = only that provider (execution eligibility is checked separately). Default auto.",
+                              "description": "Provider policy. auto = the certified Router (LI.FI first, then direct Across) for its USDC/USDG EVM pairs, otherwise best; best = every provider is asked and the executable route with the highest guaranteed minimum is chosen (beside a LayerZero route, the lowest total cost, its messaging fee and gas included; refused as UNIVERSAL_ROUTES_NOT_COMPARABLE when that cannot be compared safely); relay, lifi, mayan, across = only that provider (execution eligibility is checked separately); layerzero = only the LayerZero OFT, for canonical BRS → BRS between base, ethereum and solana (from base or ethereum). Default auto.",
                               "anyOf": [
                                 {
                                   "const": "auto",
@@ -4122,6 +4126,10 @@
                                 },
                                 {
                                   "const": "across",
+                                  "type": "string"
+                                },
+                                {
+                                  "const": "layerzero",
                                   "type": "string"
                                 }
                               ]

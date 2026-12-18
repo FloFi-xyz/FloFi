@@ -101,8 +101,10 @@ const Bridge = Type.Object({
   amount: Decimal('Source token amount as a decimal string, e.g. "5".'),
   /** BUILD-CROSSCHAIN-UNIVERSAL-001 */
   outputAsset: Type.Optional(BridgeOutputAsset),
-  routing: Type.Optional(enumOf(['auto', 'best', 'relay', 'lifi', 'mayan', 'across'] as const, 'Provider policy. auto = the certified Router (LI.FI first, then direct Across) for its USDC/USDG EVM pairs, ' +
-    'otherwise best; best = every provider is asked and the executable route with the highest guaranteed minimum is chosen; relay, lifi, mayan, across = only that provider (execution eligibility is checked separately). Default auto.')),
+  routing: Type.Optional(enumOf(['auto', 'best', 'relay', 'lifi', 'mayan', 'across', 'layerzero'] as const, 'Provider policy. auto = the certified Router (LI.FI first, then direct Across) for its USDC/USDG EVM pairs, ' +
+    'otherwise best; best = every provider is asked and the executable route with the highest guaranteed minimum is chosen (beside a LayerZero route, the lowest total cost, ' +
+    'its messaging fee and gas included; refused as UNIVERSAL_ROUTES_NOT_COMPARABLE when that cannot be compared safely); relay, lifi, mayan, across = only that provider ' +
+    '(execution eligibility is checked separately); layerzero = only the LayerZero OFT, for canonical BRS → BRS between base, ethereum and solana (from base or ethereum). Default auto.')),
   slippageBps: Type.Optional(Slippage),
   recipient: Type.Optional(Type.Union([EvmAddress('EVM destination recipient.'), SolanaAddress('Solana destination recipient wallet.'), BitcoinAddress],
     { description: 'Destination recipient in the destination network\'s address format. Omit to deliver to the signing wallet (same ecosystem) or to the wallet of the destination ' +

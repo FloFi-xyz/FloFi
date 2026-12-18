@@ -47,7 +47,9 @@ function rpcResult(result: unknown, read?: { readonly method: string; readonly p
     || code === -32603 && (!read || /^internal(?: json-rpc| server)? error[.!]?$/i.test(message))
     || read && ([401, 403, 408, 429].includes(read.status) || read.status >= 500
       || /timed out|request timeout|deadline exceeded|service unavailable|bad gateway|upstream (?:error|unavailable)|server overloaded/i.test(message))
-    || read?.method === 'eth_getLogs' && /(?:block )?range (?:is )?too (?:large|wide)|(?:max(?:imum)?|limit(?:ed)?|exceed)[^.]*block range|query returned more than|log response size exceeded/i.test(message)))
+    // BUILD-NORA-002: a log-range refusal is a capacity answer for that endpoint, also on clients that carry no read context (the bridge read pool), so
+    // the pool tries its next endpoint instead of failing the delivery scan; the messages are specific to log queries.
+    || (!read || read.method === 'eth_getLogs') && /(?:block )?range (?:is )?too (?:large|wide)|(?:max(?:imum)?|limit(?:ed)?|exceed)[^.]*block range|up to an? [\d,]+ block range|block range (?:exceeds|is limited)|query returned more than|log response size exceeded/i.test(message)))
     throw Object.assign(new Error('PUBLIC_RPC_UNAVAILABLE'), { rpcErrorCode: code });
   if (error && read && (code === -32601 || code === -32004
     || /method not found|unknown method|unsupported method|(?:method|eth_\w+|trace_\w+|debug_\w+)[^.]*(?:not supported|unsupported|does not exist|not available|not enabled|not allowed)/i.test(message)

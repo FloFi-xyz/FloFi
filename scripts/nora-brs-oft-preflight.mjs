@@ -21,7 +21,7 @@ import { NORA_BRS } from '../apps/reference-dapp/node_modules/@defi-workflow-eng
 import { assertLayerZeroRoute, assertLayerZeroSourceEffects, createLayerZeroOftAdapter } from '../apps/reference-dapp/src/server/universal-router/layerzero-oft.ts';
 
 const args = process.argv.slice(2), replayAt = args.indexOf('--replay');
-const replayFile = replayAt >= 0 ? args[replayAt + 1] : null, output = args.find((a, i) => !a.startsWith('--') && i !== replayAt + 1) ?? null;
+const replayFile = replayAt >= 0 ? args[replayAt + 1] : null, output = args.find((a, i) => !a.startsWith('--') && (replayAt < 0 || i !== replayAt + 1)) ?? null;
 const URLS = { 'eip155:8453': process.env.GRYLOO_BASE_RPC_URL ?? 'https://mainnet.base.org', 'eip155:1': process.env.GRYLOO_ETHEREUM_RPC_URL ?? 'https://ethereum-rpc.publicnode.com',
   solana: process.env.GRYLOO_SOLANA_RPC_URL ?? 'https://api.mainnet-beta.solana.com' };
 const READ = new Set(['eth_blockNumber', 'eth_call', 'eth_getCode', 'eth_getStorageAt', 'eth_simulateV1', 'getMultipleAccounts']);

@@ -9,7 +9,7 @@ import { NORA_BRS } from '@defi-workflow-engine/action-registry';
 import { UNIVERSAL_NETWORKS, type UniversalRoute, type UniversalToken } from '@defi-workflow-engine/workflow-contracts';
 import { createUniversalBridgeFromInput, parseUniversalChat, universalBridgeDetails, universalBridgeFields, universalChatSentence, universalRoutingOptions,
   type UniversalBridgeInput } from './universal-bridge-authoring';
-import { createUniversalDiscovery } from '../server/universal-router/discovery';
+import { createUniversalDiscovery, discoveryRecommendation, type DiscoveryCandidate } from '../server/universal-router/discovery';
 import { layerZeroRequestRefusal, type LayerZeroOftAdapter } from '../server/universal-router/layerzero-oft';
 import { copilotSupportsSection } from '../server/copilot-capabilities';
 
@@ -77,11 +77,103 @@ describe('BUILD-NORA-002: LayerZero in route discovery', () => {
       minimumOutput: '500000000', fees: [expect.objectContaining({ label: expect.stringContaining('LayerZero messaging fee'), amount: '1849186136040638', included: false })] })]);
     expect(result.recommended).toBe(0);
   });
+  it('recommends beside LayerZero only a route that dominates on total cost; otherwise no automatic recommendation', () => {
+    const c = (provider: 'relay' | 'layerzero', minimumOutput: string, fees: [string, boolean, string?][]): DiscoveryCandidate => ({ provider, bridge: provider, status: 'EXECUTABLE',
+      executableBy: 'UNIVERSAL_ROUTER', expectedOutput: minimumOutput, minimumOutput, estimatedDurationSeconds: 30, reason: null, quoteId: 'q',
+      fees: fees.map(([amount, included, symbol]) => ({ label: 'fee', amount, symbol: symbol ?? 'ETH', decimals: 18, included, chainId: 'eip155:8453' })) });
+    const base = UNIVERSAL_NETWORKS.base, lz = c('layerzero', '500000000', [['1849186136040638', false]]);
+    expect(discoveryRecommendation([lz], base)).toBe(0);
+    expect(discoveryRecommendation([c('relay', '499000000', [['30000', false]]), lz], base)).toBe(-1);
+    expect(discoveryRecommendation([lz, c('relay', '600000000', [['30000', false]])], base)).toBe(1);
+    expect(discoveryRecommendation([lz, c('relay', '600000000', [['3', false, 'BRS']])], base)).toBe(-1);
+    // A LayerZero route is never recommended while another provider was still answering when the window closed.
+    expect(discoveryRecommendation([lz], base, ['relay'])).toBe(-1);
+    expect(discoveryRecommendation([c('relay', '1', [])], base, ['mayan'])).toBe(0);
+    // Without LayerZero, the first executable candidate (highest minimum) as before.
+    expect(discoveryRecommendation([c('relay', '1', [['9', false, 'BRS']]), c('relay', '0', [])], base)).toBe(0);
+  });
   it('states why a registered Solana-source pair cannot run, and lists nothing for an asset LayerZero does not carry', async () => {
     const solana = await discover('solana', 'base', token('solana', MINT), token('base', BRS));
     expect(solana.candidates).toEqual([expect.objectContaining({ provider: 'layerzero', status: 'NO_ROUTE', reason: 'LAYERZERO_SOLANA_SOURCE_NOT_IMPLEMENTED' })]);
     const usdc = await discover('base', 'arbitrum-one', token('base', '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'), token('arbitrum-one', '0xaf88d065e77c8cc2239327c5edb3a432268e5831'));
     expect(usdc.candidates).toEqual([]);
     expect(adapter.quote).not.toHaveBeenCalled();
+  });
+});
+
+// BUILD-NORA-002 continuation: what the person reads when routes cannot be compared, and a LayerZero run's evidence (no allowance, the fee paid).
+describe('BUILD-NORA-002: route comparison and LayerZero evidence wording', () => {
+  it('states that the routes could not be compared safely, in EN and PT, on every surface', async () => {
+    const { simulationError } = await import('./simulation-presentation');
+    const { userFacingError } = await import('../platform/conversation-state');
+    const { portuguese } = await import('../i18n/pt');
+    const web = simulationError('UNIVERSAL_ROUTES_NOT_COMPARABLE', 'universal');
+    expect(web).toMatch(/cannot tell safely which one costs less.*no verified price.*Nothing was simulated or sent.*LayerZero/);
+    expect(portuguese[web]).toMatch(/não consegue saber com segurança qual custa menos/);
+    expect(userFacingError('UNIVERSAL_ROUTES_NOT_COMPARABLE')).toMatchObject({ EN: expect.stringMatching(/Nothing was signed or sent/), PT: expect.stringMatching(/Nada foi assinado/) });
+  });
+  it('a LayerZero run shows no allowance and its messaging fee as paid when isolated, otherwise as at most the value sent', async () => {
+    const { projectExecutionEvidence } = await import('./execution-evidence');
+    const { portuguese } = await import('../i18n/pt');
+    const route = { provider: 'layerzero', sourceChain: 'eip155:8453', destinationChain: 'eip155:1', inputAmount: '100000000', expectedOutput: '100000000', minimumOutput: '100000000',
+      inputToken: { chainId: 'eip155:8453', kind: 'TOKEN', address: BRS, decimals: 6, symbol: 'BRS' }, outputToken: { chainId: 'eip155:1', kind: 'TOKEN', address: BRS, decimals: 6, symbol: 'BRS' },
+      order: { orderId: '0x' + 'ab'.repeat(32) }, source: { ecosystem: 'EVM' },
+      fees: [{ kind: 'MESSAGING_FEE', chainId: 'eip155:8453', token: 'native', decimals: 18, symbol: 'ETH', amount: '1000', included: false }] };
+    const record = (messagingFee: unknown, attempts: unknown[] = []) => ({ owner: '0x1111111111111111111111111111111111111111', attempts, verdict: 'PENDING',
+      review: { route, commitment: 'c', source: { ecosystem: 'EVM', calls: [{ purpose: 'BRIDGE_DEPOSIT' }] } },
+      allowanceObservation: undefined, source: messagingFee ? { ownerDebit: '100000000', final: false, messagingFee } : null, destination: null, refund: null });
+    const evidence = (r: unknown) => projectExecutionEvidence({ kind: 'universal', state: { record: r } } as never, { steps: [] } as never);
+    const pending = JSON.stringify(evidence(record(null)));
+    expect(pending).toContain('A LayerZero send needs no token approval');
+    expect(pending).not.toMatch(/allowance/i);
+    expect(portuguese['The source send has not been requested. A LayerZero send needs no token approval; nothing has left your wallet.']).toBeTruthy();
+    const deposit = [{ ecosystem: 'EVM', step: 'DEPOSIT', state: 'CONFIRMED', transactionHash: '0x' + '12'.repeat(32), receipt: null, attemptId: 'a', reviewCommitment: 'c' }];
+    expect(JSON.stringify(evidence(record({ quoted: '1000', sent: '1100', paid: '990' }, deposit)))).toContain('LayerZero messaging fee paid (derived from your balance)');
+    expect(JSON.stringify(evidence(record({ quoted: '1000', sent: '1100', paid: null }, deposit)))).toContain('Not derived');
+  });
+});
+
+// BUILD-NORA-002 review round (MCP, chat, channels): the same BRS bridge from every surface, LayerZero pinned from MCP, and actionable wording.
+describe('BUILD-NORA-002: surfaces after review', () => {
+  it('MCP composes routing "layerzero" for a BRS pair, notes the total-cost rule for best, and refuses it for anything else', async () => {
+    const { composeStrategy } = await import('../engine/strategy-engine');
+    const { strategyOfCommand } = await import('../channels/core/strategy');
+    const pinned = composeStrategy({ action: 'bridge', sourceNetwork: 'base', destinationNetwork: 'ethereum', asset: 'BRS', amount: '100', routing: 'layerzero' });
+    if (!pinned.ok) throw new Error(pinned.code);
+    expect(pinned.command.type).toBe('ADD_UNIVERSAL_BRIDGE');
+    expect((pinned.workflow as unknown as { nodes: { fields?: unknown; parameters?: unknown }[] }).nodes.length).toBe(1);
+    // The channel reverse map reproduces the same strategy (same command, same hash).
+    const again = composeStrategy(strategyOfCommand(pinned.command as never)!);
+    expect(again.ok && again.workflowHash).toBe(pinned.workflowHash);
+    const best = composeStrategy({ action: 'bridge', sourceNetwork: 'base', destinationNetwork: 'solana', asset: 'BRS', amount: '100', recipient: 'GsWtMd3S5133XPhnfeR1CvPLcLxBSknhVhmaW7fHevBq' });
+    if (!best.ok) throw new Error(best.code);
+    expect(best.notes.join(' ')).toMatch(/compared on total cost/);
+    const solana = composeStrategy({ action: 'bridge', sourceNetwork: 'solana', destinationNetwork: 'base', asset: 'BRS', amount: '100' });
+    expect(solana.ok && solana.notes.join(' ')).toMatch(/LayerZero cannot send BRS from Solana yet/);
+    expect(composeStrategy({ action: 'bridge', sourceNetwork: 'base', destinationNetwork: 'ethereum', asset: 'USDC', amount: '100', routing: 'layerzero' }))
+      .toMatchObject({ ok: false, code: 'LAYERZERO_ASSET_NOT_REGISTERED' });
+  });
+  it('MCP display lines show the LayerZero messaging fee paid separately, rounded up, in EN and PT', async () => {
+    const { previewDisplay } = await import('../mcp/financial-display');
+    const brs = (chainId: string) => ({ chainId, kind: 'TOKEN', address: BRS, decimals: 6, symbol: 'BRS' });
+    const lines = previewDisplay('CROSS_CHAIN_ROUTE', { quote: { provider: 'layerzero', inputAmount: '100000000', expectedOutput: '100000000', minimumOutput: '100000000',
+      inputToken: brs('eip155:8453'), outputToken: brs('eip155:1') },
+      providerFees: [{ kind: 'MESSAGING_FEE', label: 'LayerZero messaging fee', chainId: 'eip155:8453', symbol: 'ETH', decimals: 18, amount: '1787047471614456', included: false }] }, 'PUBLIC_MAINNET');
+    expect(lines!.EN.join('\n')).toMatch(/LayerZero messaging fee \(paid separately[^:]*\): 0\.00178705 ETH/);
+    expect(lines!.PT.join('\n')).toMatch(/Taxa de mensagem da LayerZero/);
+  });
+  it('web Simulate names each LayerZero refusal, and a LayerZero Review never claims a guaranteed provider order', async () => {
+    const { simulationError } = await import('./simulation-presentation');
+    const { userFacingError } = await import('../platform/conversation-state');
+    const { portuguese } = await import('../i18n/pt');
+    for (const code of ['LAYERZERO_SOLANA_SOURCE_NOT_IMPLEMENTED', 'LAYERZERO_ASSET_NOT_REGISTERED', 'LAYERZERO_AMOUNT_OUT_OF_LIMITS', 'LAYERZERO_RECIPIENT_FROZEN']) {
+      const text = simulationError(code, 'universal');
+      expect(text).not.toMatch(/could not complete this simulation/);
+      expect(portuguese[text], code).toBeTruthy();
+      expect(userFacingError(code).EN).not.toMatch(/Try again or adjust/);
+    }
+    expect(userFacingError('UNIVERSAL_DELIVERY_DELAYED').EN).toMatch(/source transaction is confirmed.*never resubmits/);
+    const source = (await import('node:fs')).readFileSync(new URL('./simulation-presentation.ts', import.meta.url), 'utf8');
+    expect(source).toMatch(/else if \(route\.provider !== 'layerzero'\) warn\('attention', 'Destination delivery is guaranteed/);
   });
 });

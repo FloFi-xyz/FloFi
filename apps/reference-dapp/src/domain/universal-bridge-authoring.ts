@@ -255,7 +255,7 @@ export function universalCanvasInput(pair: { source: UniversalNetworkKey; destin
 
 /**
  * The exact chat grammar of a universal bridge (the sentence the Copilot plans into, and what an owner may type):
- * `bridge <amount> <asset> from <network> to <network>[ receive <asset>][ to <recipient>][ via best|relay|LI.FI|Mayan|Across][ slippage <bps> bps]`.
+ * `bridge <amount> <asset> from <network> to <network>[ receive <asset>][ to <recipient>][ via best|relay|LI.FI|Mayan|Across|LayerZero][ slippage <bps> bps]`.
  * A certified Router sentence is parsed first by its own grammar (same command and hash as before); this one serves every other pair of
  * the five mainnets. Assets and the recipient are canonicalized exactly as the strategy engine does; a missing destination asset is the
  * stated default (`defaultUniversalOutput`).

@@ -9,11 +9,28 @@ Base: `main` at `c105e9d` (PR #331, BUILD-NORA-001, already merged by the owner)
 
 ## P01 — verified deployments (read-only mainnet, 2026-12-18)
 
-Nora's documentation site (`docs.nora.finance`) and LayerZero Scan / metadata APIs were **not reachable** from the build environment (network
-policy). Every value below was therefore read from the chains themselves through public RPC (`mainnet.base.org`, `ethereum-rpc.publicnode.com`,
+Every value below was read from the chains themselves through public RPC (`mainnet.base.org`, `ethereum-rpc.publicnode.com`,
 `api.mainnet-beta.solana.com`), read-only, and is pinned in `packages/action-registry/src/nora-brs-oft.ts`. FloFi re-reads all of it before
-every quote, every Review and every execution; any drift fails closed (`UNIVERSAL_UNEXPECTED_CONTRACT`). The owner should still cross-check these
-values against Nora's Addresses page.
+every quote, every Review and every execution; any drift fails closed (`UNIVERSAL_UNEXPECTED_CONTRACT`).
+
+**Cross-check with Nora's official documentation (2026-12-18, continuation).** Nora's
+[Addresses](https://docs.nora.finance/integrate/addresses) and [Bridging](https://docs.nora.finance/integrate/flows/bridging) pages were read
+(through a fetch service; the build environment cannot reach `docs.nora.finance` directly). They match every pin: the BRS address on Base and
+Ethereum, the Solana mint, the OFT program `oftBRWDv3cK6DSei44HnwBABHYynNTTQSEkFqTjUh2e`, the OFT Store `LzSyZHz…jVr`, the escrow `FJSzLf…9GtF`,
+the program admin (Squads vault `AnPh3ST2…Mfh`), and the endpoint ids 30101 / 30184 / 30168 (Polygon 30109 and Optimism 30111 also listed, not
+registered here). The documented call shape is what FloFi builds: `quoteSend(sendParam, false)`, then `send(sendParam, fee, refundAddress)` with
+`msg.value` exactly equal to the `nativeFee` passed (FloFi passes the quoted fee plus its 10 % headroom as both, and the refund address, the
+owner, receives the difference when the fee recomputed at send is lower), `minAmountLD = amountLD`, empty `extraOptions`/`composeMsg`/`oftCmd`, and
+for Solana the recipient wallet's raw 32 bytes with the token-account rent inside `nativeFee`. Two documented behaviours refined the code's own
+notes: a token pause does not make `quoteSend` revert (FloFi reads `paused()` on both sides itself), and a freeze on an EVM destination does not
+stop the credit, which then stays on the frozen address (FloFi keeps refusing a frozen recipient: the BRS would be out of reach). Nora documents
+Solana-source sends only through LayerZero's `@layerzerolabs/oft-v2-solana-sdk` plus LayerZero's address lookup table (see P05).
+
+A live read-only recheck at 2026-12-18T21:02Z (`docs/builds/BUILD-NORA-002/readonly-preflight-recheck-2026-12-18T2102Z.json`) admitted every pin
+again and quoted and simulated the four EVM-source directions (Base → Ethereum messaging fee then 1,787,047,471,614,456 wei; the other three
+unchanged from 15:15Z; simulated gas identical). The continuation also pins the Solana mint authority at admission: the BRS mint's authority must
+be the 1-of-2 SPL multisig `mintBGnu…MjTs` with the OFT Store among its signers (read live: signers `3XtoMqqb…Detz` and the Store; freeze
+authority the Squads vault).
 
 | | Base (`eip155:8453`) | Ethereum (`eip155:1`) | Solana mainnet-beta |
 | --- | --- | --- | --- |
@@ -137,35 +154,59 @@ append-only JSON run record (`messageGuid`, `layerZeroScanFrom`, delivery `disco
 - Review (EN/PT): provider "LayerZero", the messaging fee as paid separately, the maximum sent and its refund, a notice that the source
   confirmation is not the delivery, and the correct statement of who pays a missing Solana token account's rent.
 
+## Continuation — owner decisions (2026-12-18)
+
+| Decision | Outcome |
+| --- | --- |
+| 1. Complete the critical reviews | flofi-mcp, flofi-protocol-integrations, flofi-wallet-execution (re-run on the fixes), flofi-chat and flofi-channels reviewed the working tree; findings fixed or recorded below. |
+| 2. Solana-source sends only if independently verifiable, no BUSL-1.1 | Not built; the explicit refusal stays (P05 note in "Not proven / blockers"). |
+| 3. No arbitrary absolute fee ceiling | None added. Disclosure (quoted fee, maximum sent, separate from the amount: Review, MCP display lines), wallet approval of the value, and `FEES_OUT_OF_BOUNDS` for a fee above the reviewed value at execution are kept. |
+| 4. BEST by total economic cost, fail closed | `route-economics.ts` + `service.ts rankByEconomicCost`: when a candidate pays a fee outside its quote (LayerZero), every candidate is costed as its guaranteed minimum and everything paid outside the quote in the source native coin, source gas included (Relay's own estimate; LayerZero a bound of 470,000 gas at the Review's maximum fee per gas plus the OP Stack L1 bound). A route that dominates (at least the minimum, at most the cost) is chosen without any price; otherwise verified USD prices (the deployment's fresh Chainlink feeds: ETH, SOL, canonical USDC/USDT) decide by net value; otherwise nothing is selected (`UNIVERSAL_ROUTES_NOT_COMPARABLE`, EN/PT on every surface; the person names the provider: "via LayerZero", or MCP routing `layerzero`, now accepted). BRS has no verified price, so in practice a non-dominated BRS comparison fails closed. The backend (cloud API) builds no price reader (the automations price configuration does not load under its plain Node) and ranks by dominance only. Discovery recommends beside LayerZero only a dominating other route, and never LayerZero while another provider was still answering. Bridges without a LayerZero candidate keep the guaranteed-minimum ranking unchanged. |
+| 5. Wallet-execution findings | Transaction identification: a lost or nonce-shifted send is found from the source OFT's `OFTSent` (indexed owner), only when its transaction is exactly the reviewed send; a known pending hash is never replaced; a byte-identical sibling run's send is never taken (another run's nonce intent or message claim); a different nonce stays divergent (`UNIVERSAL_NONCE_MISMATCH`); a delegated EIP-7702 send surfaces through the nonce conflict with its hash. Source-message claim: one GUID is the source of one run (`layerzero-source-<guid>.xuni-source`, `UNIVERSAL_SOURCE_CLAIMED_BY_ANOTHER_RUN`). Allowance: no allowance is observed or shown for LayerZero (never Relay's Depository). Fee evidence: the settlement records the quoted fee, the value sent and the fee paid derived from the owner's balance across the block (only when the send was the owner's one transaction in it; otherwise null, "at most the value sent"), bound to the Review by the log validator and shown in the evidence. |
+| 6. RPC `eth_getLogs` for delivery | Verified on the public endpoints (below); production values are secrets and were not read: the owner runs `scripts/nora-brs-rpc-logs-check.mjs` where they are set. A log-range refusal now fails over to the next configured endpoint, and a destination scan that cannot be read still moves a late run to attention (`UNIVERSAL_DELIVERY_DELAYED`). Source confirmation is never delivery. |
+| 7. Cross-check with Nora's Addresses and Bridging pages | Done; everything matches (P01). |
+| 8. Preserve existing behaviour | No new provider, environment variable, dependency, migration, fee or cap. Other bridges keep their providers, ranking and workflow hash. |
+
+### Production RPC configuration (decision 6)
+
+`scripts/nora-brs-rpc-logs-check.mjs` makes the reconciliation's own calls (a 2,000-block `eth_getLogs` window at the safe head on the BRS OFT, by
+`OFTReceived` + GUID and by `OFTSent` + sender) against the endpoints the universal router uses, in order (`GRYLOO_<CHAIN>_RPC_URL` or the public
+default, then `GRYLOO_<CHAIN>_FALLBACK_RPC_URLS`, then Alchemy when `GRYLOO_ALCHEMY_API_KEY` is set), printing hosts only. Read-only run on
+2026-12-18T21:02Z without production variables: `mainnet.base.org` (the Base default) refused (`-32011 request limit reached`);
+`base-rpc.publicnode.com` and `ethereum-rpc.publicnode.com` (the Ethereum default) served all three calls. Required in production (API and worker):
+Base needs `GRYLOO_BASE_RPC_URL` or `GRYLOO_BASE_FALLBACK_RPC_URLS` naming an endpoint that serves these calls; Ethereum works on its default, a second
+endpoint is advisable; a keyed Alchemy tier must allow a 2,000-block range; a non-public `GRYLOO_SOLANA_RPC_URL` is advisable for the Solana delivery scan.
+
 ## Not proven / blockers
 
 - **No real-fund execution** of any route; no observed production delivery through FloFi. The delivery verifiers are tested against
   in-memory receipts and transactions shaped after the OFT ABI and the observed Solana `send` layout, not against a recorded FloFi delivery.
-- **Solana-source sends (P05)** are not built. Nora's own sends from Solana (e.g. slot 482,750,344) use 43 accounts and an address lookup
-  table for the endpoint's send library, executor, DVNs and price feeds. LayerZero's official Solana SDKs are BUSL-1.1 with large dependency
-  trees; adopting them, or implementing that account derivation from public program behaviour, is an owner decision.
-- Public RPC limits: `mainnet.base.org` refused `eth_getLogs` during this build. Production delivery discovery needs RPCs that serve logs
-  (the existing `GRYLOO_BASE_RPC_URL` / `GRYLOO_ETHEREUM_RPC_URL` overrides and fallbacks).
+- **Solana-source sends (P05) stay refused** (`LAYERZERO_SOLANA_SOURCE_NOT_IMPLEMENTED`), per the owner's condition. Nora documents the Solana
+  send only through `@layerzerolabs/oft-v2-solana-sdk`; that package, `@layerzerolabs/lz-solana-sdk-v2` and `@layerzerolabs/lz-v2-utilities` are
+  BUSL-1.1 (npm registry, read 2026-12-18). Nora's own sends from Solana (e.g. slot 482,750,344) use 43 accounts and an address lookup table for
+  the endpoint's send library, executor, DVNs and price feeds; no non-BUSL specification of those accounts' derivation was available to verify
+  independently, and the owner ruled out approximating account metadata or transaction layout.
+- RPC capability for delivery reconciliation: see "Production RPC configuration" below.
 - The 10 % fee headroom and the 3,600 s attention window are engineering defaults, not protocol requirements. There is no absolute ceiling on the
-  messaging fee (it is shown at Review and approved in the wallet); adding one is an owner decision.
-- Route selection (`BEST_MINIMUM_OUTPUT`) compares guaranteed minimums; LayerZero's minimum equals the amount while its messaging fee is paid
-  outside the quote, so for small amounts it can rank first while costing more in ETH. Whether to rank by net cost is an owner decision.
+  messaging fee, by owner decision: it is disclosed at Review (quoted fee and the maximum sent), approved in the wallet, and a fee above the reviewed
+  value at execution is a route change (`FEES_OUT_OF_BOUNDS`), never signed.
 - A destination message that LayerZero's executor fails to execute is retryable by anyone on the destination; FloFi shows the LayerZero Scan link
   and keeps observing, but does not perform that retry.
 - The unit tests replay recorded mainnet reads and in-memory receipts; the service tests mock admission and delivery discovery. The LayerZero path
   cannot run in the MOCKED/fork browser acceptance (the adapter exists only on public mainnet).
-- Nora's documentation could not be read; the on-chain facts above should be cross-checked by the owner.
 
 No new dependency, environment variable or database migration. The pinned Gitleaks and Node 24.21.0 were used only locally for the gates.
 
-## Specialist review (read-only reviewers; `agent_guard.py impact` selected 10 must-review and 8 dependency-only domains)
+## Specialist review
+
+First round (HEAD 597fb07): flofi-bridge, flofi-security, flofi-workflow, flofi-wallet-execution (findings fixed or recorded in that version of this
+record; the open wallet-execution items are decision 5 above). Continuation round (working tree on top of 597fb07):
 
 | Domain | Result | Disposition |
 | --- | --- | --- |
-| flofi-bridge | 5 findings, highest medium, nothing blocking | Fixed: cursor never passes the safe head; Solana paging; GUID-keyed delivery claim; Solana ProgramData pin; destination receive-ULN check. Coverage gaps addressed (inner instruction / v0, two messages in one tx, conditional assertion). |
-| flofi-security | 7 findings, highest medium, nothing blocking on financial authority | Fixed: GUID claim, safe-head cursor, Solana program pin, receive config, freeze checks (`isFrozen`, frozen Solana token account). Open (owner decision): absolute messaging-fee ceiling; OFT `owner()`/delegate not read. |
-| flofi-workflow | 6 findings, highest high (run-log growth) | Fixed: cursor recorded only per full scan budget (bounded log), safe-head cursor, Solana paging, LayerZero pin refused for non-executable pairs and not offered, lossless routing round-trip. Open (owner decision): ranking by guaranteed minimum ignores the separate messaging fee. |
-| flofi-wallet-execution | 5 findings, highest medium, nothing blocking | Open: a lost hash is recovered only through the owner's nonce (an EIP-7702 delegated or nonce-shifted send would stay unresolved; no double send), no source-side GUID claim, `observe` still reads a BRS allowance to Relay's Depository, evidence does not record the actual messaging fee paid/refunded, no durable Solana signature cursor. |
-| flofi-mcp, flofi-protocol-integrations | Not completed (the reviewers stopped on a usage limit) | To be re-run. |
-| flofi-chat, flofi-channels, flofi-frontend-ux, flofi-infrastructure-ci | Not run | The owner asked for the PR to be opened as it stands. |
-| 8 dependency-only domains | Not run | Same. |
+| flofi-wallet-execution | 7 findings, highest medium, none can produce a false delivery or a second claim | Fixed: sibling-send binding in the source scan, known pending hash kept, cursor not passed on an unreadable transaction, cursor recorded per full budget, fee "paid" only with a one-transaction block and labelled as derived from the balance, messaging-fee record bound to the Review. Recorded: no re-quote at handoff (a fee rise above the value reverts on chain; fails closed), a 4337 send is not surfaced, BEST biased toward the other route by the LayerZero gas bound. |
+| flofi-mcp | 6 findings, highest medium | Fixed: MCP display lines show the messaging fee; routing `layerzero` accepted; LayerZero refusal families; wording. Recorded: BRS BEST workflow hash changed by NORA-002 (stale handoffs fail closed). |
+| flofi-protocol-integrations | 8 findings, highest medium | Fixed: attention on scan failure, log-range failover, Solana mint authority pinned at admission, documentation. Recorded: the 470,000 gas bound is empirical; Solana delivery scan has no durable cursor (100 signatures per poll); Solana receive configuration and OFT owner/delegate not read; competing BRS routes mostly fail closed (no verified BRS price). |
+| flofi-chat | 6 findings, highest medium | Fixed: no "guaranteed by the provider order" notice on a LayerZero Review, LayerZero refusals named on web Simulate, total-cost and Solana-source notes at composition, surface-neutral wording, PT "o FloFi". Recorded: the Canvas BEST label still says "highest guaranteed minimum". |
+| flofi-channels | 4 findings, highest medium | Fixed: LayerZero never opens the compare window nor is recommended beside a pending provider; `get_quote` answers `UNIVERSAL_ROUTES_NOT_COMPARABLE` beside LayerZero; `UNIVERSAL_DELIVERY_DELAYED` wording. Recorded: channel status lines for a delayed message carry no LayerZero Scan link (existing pattern). |
+| flofi-security, flofi-bridge, flofi-workflow, flofi-frontend-ux, flofi-infrastructure-ci and the 8 dependency-only domains | Not re-run in the continuation | The owner asked for MCP, protocol integrations, wallet execution, chat and channels. |

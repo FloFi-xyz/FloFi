@@ -18,8 +18,9 @@
  *    endpoint program the LayerZero EndpointV2 (`76y77…`); the mint authority is a 1-of-2 SPL multisig whose signers include the store. Peer
  *    configs (seeds "Peer", store, big-endian eid) for 30101 and 30184 name the EVM BRS address and enforce lzReceive gas 100,000.
  *
- * Nora's docs site (https://docs.nora.finance/integrate/addresses) was not reachable from the build environment; these facts are the chain's,
- * and they are re-read before every quote and every execution (`layerzero-oft.ts` in the app): any drift fails closed.
+ * These facts are the chain's, and they are re-read before every quote and every execution (`layerzero-oft.ts` in the app): any drift fails closed.
+ * They were cross-checked on 2026-12-18 against Nora's Addresses and Bridging pages (https://docs.nora.finance/integrate/addresses,
+ * https://docs.nora.finance/integrate/flows/bridging): the addresses, program, store, escrow, admin and endpoint ids all match.
  */
 import { NORA_BRS } from './nora-brs.js';
 

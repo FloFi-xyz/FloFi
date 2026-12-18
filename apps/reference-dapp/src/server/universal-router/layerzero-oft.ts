@@ -5,8 +5,8 @@
  * There is no provider API: the route is the token issuer's own burn/mint messaging, read and quoted on chain.
  *  - Admission (`assertLayerZeroAdmission`): before every quote, every Review and every execution, the source OFT, its proxy implementation, the
  *    EndpointV2, the peer for the destination, the enforced options, the send library and its ULN and executor configuration are read at one
- *    block and must equal the pins of `NORA_BRS_OFT_DEPLOYMENTS`; the destination side (the EVM peer or the Solana OFT store and peer config)
- *    must trust the source back. Any drift fails closed (`UNIVERSAL_UNEXPECTED_CONTRACT`).
+ *    source block and must equal the pins of `NORA_BRS_OFT_DEPLOYMENTS`; the destination side (the EVM peer and receive configuration at its latest
+ *    block, or the Solana OFT store, peer config, program deployment and mint authority at `finalized`) must trust the source back. Any drift fails closed (`UNIVERSAL_UNEXPECTED_CONTRACT`).
  *  - Quote: `quoteOFT` (limits, fee details, the exact received amount after shared-decimal conversion) and `quoteSend` (the native messaging
  *    fee) on the source chain. FloFi adds no options of its own; the destination executes what Nora enforced and the fee pays for it.
  *  - Transaction: FloFi encodes `send(SendParam, MessagingFee, owner)` itself; the value is the quoted fee plus a bounded headroom
@@ -35,6 +35,12 @@ import * as evm from './evm-chain.ts';
 export const LAYERZERO_PROTOCOL = 'layerzero-oft';
 /** The value sent above the quoted messaging fee, so a fee that rises a little before the owner signs still pays; the endpoint refunds the rest. */
 export const LAYERZERO_MESSAGING_FEE_HEADROOM_BPS = 1_000;
+/**
+ * An upper bound of the gas of one BRS OFT `send`, used only to cost a LayerZero route against another provider's route (route-economics.ts). The
+ * recorded `eth_simulateV1` of the exact send used 309,514 to 334,695 gas on the four directions (docs/builds/BUILD-NORA-002); the Review's own gas
+ * limit for the largest is 334,695 × 1.3 + 25,000 ≈ 460,104, so this bound only over-states the LayerZero route's cost. The Review simulates the real send.
+ */
+export const LAYERZERO_SEND_GAS_BOUND = 470_000n;
 /** A quote is served for at most this long; the Review re-reads everything at its own block, and execution re-quotes again. */
 export const LAYERZERO_QUOTE_TTL_SECONDS = 120;
 /** Source-chain confirmation time the pinned ULN configuration implies (16 confirmations): a lower bound, without DVN and executor latency. */
@@ -170,6 +176,21 @@ async function assertSolanaOft(solana: SolanaRpc, remoteChain: string): Promise<
     fail('UNIVERSAL_UNEXPECTED_CONTRACT');
   // PeerConfig: discriminator(8) ‖ peer_address(32) ‖ enforced_options …
   if (peer.length < 40 || '0x' + Buffer.from(peer.subarray(8, 40)).toString('hex') !== NORA_BRS_OFT_PEERS[SOLANA_MAINNET]?.[remoteChain]) fail('UNIVERSAL_UNEXPECTED_CONTRACT');
+  // The delivery mints with the store's signature: the BRS mint's authority must still be the pinned SPL multisig, initialized, needing one signature, with
+  // the store among its signers. A changed authority would make every lz_receive mint fail after the source burn (protocol-integrations review).
+  const mintRead = await solana('getMultipleAccounts', [[s.mint, s.mintAuthority], { encoding: 'base64', commitment: 'finalized' }]);
+  const accounts = evm.isObject(mintRead) && Array.isArray((mintRead as Record<string, unknown>).value) ? (mintRead as { value: unknown[] }).value : fail('UNIVERSAL_RPC_INVALID');
+  const tokenData = (i: number): Uint8Array => {
+    const a = accounts[i];
+    if (!evm.isObject(a) || a.owner !== s.tokenProgram || !Array.isArray(a.data) || a.data[1] !== 'base64') return fail('UNIVERSAL_UNEXPECTED_CONTRACT');
+    return Uint8Array.from(Buffer.from(String(a.data[0]), 'base64'));
+  };
+  // Mint: mint_authority COption(u32 tag ‖ pubkey) ‖ supply u64 ‖ decimals u8 ‖ is_initialized ‖ freeze_authority COption. Multisig: m ‖ n ‖ is_initialized ‖ signers[11].
+  const mint = tokenData(0), multisig = tokenData(1), storeKey = hexKey(s.store);
+  if (mint.length !== 82 || new DataView(mint.buffer, mint.byteOffset).getUint32(0, true) !== 1 || Buffer.from(mint.subarray(4, 36)).toString('hex') !== hexKey(s.mintAuthority) ||
+      mint[44] !== NORA_BRS.decimals || mint[45] !== 1 || multisig.length !== 355 || multisig[0] !== 1 || multisig[2] !== 1 || multisig[1]! < 1 || multisig[1]! > 11 ||
+      !Array.from({ length: multisig[1]! }, (_, i) => Buffer.from(multisig.subarray(3 + 32 * i, 35 + 32 * i)).toString('hex')).includes(storeKey))
+    fail('UNIVERSAL_UNEXPECTED_CONTRACT');
 }
 /**
  * The pins of a LayerZero route on both sides, at the source block `at`. Returns the SHA-256 of the source OFT implementation's code (recorded at
@@ -187,8 +208,10 @@ export async function assertLayerZeroAdmission(deps: LayerZeroDeps, sourceChain:
 
 /**
  * BRS is an issuer stablecoin with a freeze: its EVM implementation exposes `isFrozen(address)` (selector present in the pinned code), and the
- * Solana mint has a freeze authority. A frozen owner cannot send; a frozen recipient (or recipient token account) would make the destination mint
- * revert after the source burn, leaving the message stuck. Both are refused before anything is signed.
+ * Solana mint has a freeze authority. A frozen owner cannot send. Nora's Bridging page (docs.nora.finance/integrate/flows/bridging, read 2026-12-18)
+ * says a freeze on the destination does not stop an inbound credit on the EVM chains: the BRS lands on the frozen address and stays there until it is
+ * unfrozen. On Solana an SPL `mint_to` into a frozen token account fails, leaving the message undelivered. Either way the bridged BRS would be out of
+ * the recipient's reach, so both a frozen owner and a frozen recipient (or recipient token account) are refused before anything is signed.
  */
 const IS_FROZEN = '0xe5839836';
 async function assertNotFrozen(deps: LayerZeroDeps, sourceChain: string, owner: string, at: string, destinationChain: string, recipient: string): Promise<void> {

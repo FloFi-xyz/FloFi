@@ -40,7 +40,9 @@ function noraBrsBridgeText(): string {
   return `BRS bridges between its own LayerZero V2 OFT deployments (burn on the source, mint on the destination; provider "layerzero"): FloFi executes ${routes('EXECUTABLE')} ` +
     `as a universal bridge of BRS to BRS; ${routes('NOT_EXECUTABLE')} are verified on chain but FloFi cannot execute them yet (say so; never offer another route as the same thing). ` +
     'Each send pays a LayerZero messaging fee in the source network\'s ETH (quoted on chain at Review, never zero) plus network gas; the amount received equals the amount ' +
-    'sent (no dust at 6 shared decimals) but delivery is only confirmed on the destination chain. No other OFT token is bridged this way.';
+    'sent (no dust at 6 shared decimals) but delivery is only confirmed on the destination chain. With automatic routing, a LayerZero route is compared with ' +
+    'other routes on total cost (messaging fee and gas included); when that cannot be compared safely FloFi selects nothing and the person chooses the provider ' +
+    '(for example "via LayerZero"). No other OFT token is bridged this way.';
 }
 /** BUILD-NORA-001: the verified Solana mainnet transfer assets, from the transfer registry (SOL, USDC, USDT, BRS). */
 const solanaTransferSymbols = join(SOLANA_MAINNET_TRANSFER.assets.map(asset => asset.symbol), 'or');

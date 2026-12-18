@@ -3417,6 +3417,14 @@
       "path": "apps/reference-dapp/src/server/universal-router/layerzero-service.test.ts",
       "stage": "unit"
     },
+    "app.server.universal-router.route-economics": {
+      "path": "apps/reference-dapp/src/server/universal-router/route-economics.test.ts",
+      "stage": "unit"
+    },
+    "app.server.bridge-read-rpc-log-range": {
+      "path": "apps/reference-dapp/src/server/bridge-read-rpc-log-range.test.ts",
+      "stage": "unit"
+    },
     "app.domain.nora-brs-bridge": {
       "path": "apps/reference-dapp/src/domain/nora-brs-bridge.test.ts",
       "stage": "unit"
@@ -7916,7 +7924,8 @@
       "sources": [
         "scripts/router-readonly-preflight.mjs",
         "scripts/workflow-grant-mainnet-probe.mjs",
-        "scripts/nora-brs-oft-preflight.mjs"
+        "scripts/nora-brs-oft-preflight.mjs",
+        "scripts/nora-brs-rpc-logs-check.mjs"
       ],
       "suites": [
         "app.server.router-service",
@@ -9594,6 +9603,7 @@
         "apps/reference-dapp/src/server/testdata/universal/relay-sol-usdc-btc.json",
         "apps/reference-dapp/src/server/testdata/universal/relay-btc-origin-base-usdc-2026-12-17.json",
         "apps/reference-dapp/src/server/universal-router/layerzero-oft.ts",
+        "apps/reference-dapp/src/server/universal-router/route-economics.ts",
         "apps/reference-dapp/src/server/testdata/universal/layerzero-brs-replay-2026-12-18.json"
       ],
       "suites": [
@@ -9620,7 +9630,9 @@
         "app.server.agentic-performance",
         "app.server.universal-router.relay-bitcoin-origin",
         "app.server.universal-router.layerzero-oft",
-        "app.server.universal-router.layerzero-service"
+        "app.server.universal-router.layerzero-service",
+        "app.server.universal-router.route-economics",
+        "app.server.bridge-read-rpc-log-range"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."

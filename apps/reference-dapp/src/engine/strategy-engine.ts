@@ -23,7 +23,7 @@ import { createSolanaSwapNode, isSolanaTokenReference } from '../domain/jupiter-
 import { createAuthoredLending } from '../domain/lending-authoring';
 import { describeProposal } from '../domain/proposal';
 import { createRouterNode, routerNetworkOfInput, ROUTER_NETWORK_OPTIONS, type RouterBridgeInput, type RouterDestination, type RouterSource } from '../domain/router-authoring';
-import { createUniversalBridgeFromInput, defaultUniversalOutput, resolveUniversalAsset, universalAssetReference, type UniversalBridgeInput, type UniversalBridgeRouting } from '../domain/universal-bridge-authoring';
+import { createUniversalBridgeFromInput, defaultUniversalOutput, layerZeroRegisteredPair, resolveUniversalAsset, universalAssetReference, type UniversalBridgeInput, type UniversalBridgeRouting } from '../domain/universal-bridge-authoring';
 import { bitcoinAddressRefusal, BITCOIN_ORIGIN_RELAY_OUTPUTS, bitcoinOriginOutput, isSolanaPublicKey, isUniversalAccountSource, parseBitcoinAddress, UNIVERSAL_NETWORKS, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { networkIdentity } from '../domain/network-registry';
 import { authoringAssetSymbol, exactCatalogSymbol } from '../domain/asset-catalogs';
@@ -96,7 +96,7 @@ export function isUniversalBridgeSpec(spec: BridgeSpec): boolean {
   if (!isUniversalKey(spec.sourceNetwork) || !isUniversalKey(spec.destinationNetwork) || spec.sourceNetwork === spec.destinationNetwork) return false;
   // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin conversion is always a universal bridge node (Relay only, run on the native BTC flow).
   if (spec.sourceNetwork === 'bitcoin') return true;
-  if (spec.routing === 'best' || spec.routing === 'relay' || spec.routing === 'mayan' || isDestinationOnlyNetwork(spec.destinationNetwork)) return true;
+  if (spec.routing === 'best' || spec.routing === 'relay' || spec.routing === 'mayan' || spec.routing === 'layerzero' || isDestinationOnlyNetwork(spec.destinationNetwork)) return true;
   const chains = routerChains(spec), network = chains.source && chains.destination ? routerNetworkOfInput(chains) : null;
   if (!network) return true;
   const pair = ROUTER_NETWORK_OPTIONS[network].pair;
@@ -108,7 +108,8 @@ function bridgeSymbol(network: NetworkId, reference: string): string {
   try { return isUniversalKey(network) ? resolveUniversalAsset(network, universalAssetReference(network, reference)).symbol : reference; }
   catch { return reference; }
 }
-const UNIVERSAL_ROUTING: Readonly<Record<NonNullable<BridgeSpec['routing']>, UniversalBridgeRouting>> = { auto: 'BEST', best: 'BEST', relay: 'RELAY', lifi: 'LIFI', mayan: 'MAYAN', across: 'ACROSS' };
+const UNIVERSAL_ROUTING: Readonly<Record<NonNullable<BridgeSpec['routing']>, UniversalBridgeRouting>> = { auto: 'BEST', best: 'BEST', relay: 'RELAY', lifi: 'LIFI', mayan: 'MAYAN', across: 'ACROSS',
+  layerzero: 'LAYERZERO' };
 /**
  * Defaults FloFi applies when a spec omits slippage: the same values the Copilot planners and profiles use. BUILD-FLOFI-PRODUCT-UX-001: the shared
  * product default (1%, `slippage-policy.ts`), within the route's own limit; an explicit `slippageBps` is always kept as written.
@@ -221,6 +222,11 @@ export function normalizeStrategy(spec: StrategySpec): { readonly strategy: Stra
         const cross = UNIVERSAL_NETWORKS[source].ecosystem !== UNIVERSAL_NETWORKS[destination].ecosystem;
         if (spec.outputAsset === undefined) notes.push(`No destination asset given: ${output.symbol} on ${UNIVERSAL_NETWORKS[destination].name} is proposed and shown at Review.`);
         if (spec.routing === undefined || spec.routing === 'auto') notes.push('Default routing best applied: every provider is asked; the executable route with the highest guaranteed minimum is chosen and shown at Review.');
+        // BUILD-NORA-002: beside the BRS LayerZero OFT the automatic choice is judged on total cost; Solana cannot send BRS through it yet.
+        if (['auto', 'best'].includes(spec.routing ?? 'auto') && layerZeroRegisteredPair(UNIVERSAL_NETWORKS[source].chain, input.asset,
+          UNIVERSAL_NETWORKS[destination].chain, output.asset)) notes.push(source === 'solana'
+          ? 'LayerZero cannot send BRS from Solana yet: only another provider\'s route could run, and the Review says so if there is none.'
+          : 'BRS also goes through its own LayerZero OFT: routes are compared on total cost (its messaging fee and gas included); if they cannot be compared safely, nothing is chosen and you name the provider.');
         // BTC-NATIVE-001: Bitcoin needs the explicit Bitcoin address (FloFi connects no Bitcoin wallet; "my wallet" is never inferred).
         const bitcoin = UNIVERSAL_NETWORKS[destination].ecosystem === 'BITCOIN';
         if (bitcoin && spec.recipient === undefined) throw new Error('UNIVERSAL_BITCOIN_RECIPIENT_REQUIRED');
@@ -382,7 +388,7 @@ function build(spec: StrategySpec, context: ReviewContext): Built {
           recipient: spec.recipient ?? '', slippage, routing: UNIVERSAL_ROUTING[spec.routing ?? 'best'] };
         return { command: { ...base, type: 'ADD_UNIVERSAL_BRIDGE', input }, check: () => createUniversalBridgeFromInput('node-preview', input) };
       }
-      if (spec.routing === 'best' || spec.routing === 'relay' || spec.routing === 'mayan' || spec.outputAsset !== undefined) refuse('ROUTER_PAIR_UNSUPPORTED');
+      if (spec.routing === 'best' || spec.routing === 'relay' || spec.routing === 'mayan' || spec.routing === 'layerzero' || spec.outputAsset !== undefined) refuse('ROUTER_PAIR_UNSUPPORTED');
       const input: RouterBridgeInput = { ...routerChains(spec), token: spec.asset, amount: spec.amount, recipient: spec.recipient ?? '', slippage,
         routing: ROUTING[(spec.routing ?? 'auto') as keyof typeof ROUTING] };
       return { command: { ...base, type: 'ADD_ROUTER_BRIDGE', input }, check: () => createRouterNode('node-preview', input) };
