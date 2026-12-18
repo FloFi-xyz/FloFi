@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { ChangeCookies } from '../../components/cookie-notice';
 import type { Metadata } from 'next';
 import Image from 'next/image';
 import styles from './privacy.module.css';
@@ -319,6 +320,10 @@ export default async function PrivacyPage() {
         {approvedSections[language].map((section, index) => <section key={section.title} aria-labelledby={`privacy-${index + 1}`}>
           <h2 id={`privacy-${index + 1}`} className={styles.sectionTitle}>{section.title}</h2>
           <p>{section.body}</p>
+          {index === 9 && <><p>{PT
+            ? 'Salvamos a sua escolha neste navegador por um ano. Se aceitar a análise opcional, cookies próprios vinculam visitas, campanhas e login à atividade de simulação, autorização, envio e conclusão das suas carteiras vinculadas na Mainnet. Enviamos ao PostHog códigos pseudônimos e etapas, sem endereços, valores ou gravação da sessão. Pode recusar ou retirar o consentimento aqui a qualquer momento. A retirada interrompe a coleta futura.'
+            : 'We keep your choice in this browser for one year. If you accept optional analytics, first-party cookies link visits, campaigns and sign-in with simulation, authorization, submission and completion for your linked Mainnet wallets. We send pseudonymous identifiers and stages to PostHog without addresses, amounts or session recordings. Decline or withdraw here at any time to stop future collection.'}</p>
+            <ChangeCookies label={PT ? 'Alterar preferências de cookies' : 'Change cookie preferences'}/></>}
           {index === 0 && controller ? <p><strong>{PT ? 'Operador legal:' : 'Legal controller:'}</strong> {controller}</p> : null}
           {index === 0 && contact ? <p><strong>{PT ? 'Contato adicional de privacidade:' : 'Additional privacy contact:'}</strong> <a href={contact.href} rel="noopener noreferrer">{contact.label}</a></p> : null}
         </section>)}

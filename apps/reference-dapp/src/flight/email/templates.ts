@@ -22,11 +22,11 @@ import { renderEmail as renderEmailV5 } from './templates-v5.ts';
 /** Approved Email 6 destination, shared by both locales; historical renderers keep their supplied URL. */
 export const FLIGHT_CREATOR_BRIEF_URL = 'https://cooked-goat-9ec.notion.site/Flight-FloFi-Brief-do-criador-4147b5d0a5fd81afb15ffdeb090a6450';
 
-export type EmailTemplate = 'EARLY_LIST' | 'LIST_CONFIRMATION' | 'EVE' | 'GROUP_BOARDING' | 'ACCESS_REQUESTED' | 'CARD_FOUNDING' | 'CARD_PASSENGER' | 'NEXT_FLIGHT' | 'CREATOR_INVITE';
+export type EmailTemplate = 'FOLLOW_UP' | 'EARLY_LIST' | 'LIST_CONFIRMATION' | 'EVE' | 'GROUP_BOARDING' | 'ACCESS_REQUESTED' | 'CARD_FOUNDING' | 'CARD_PASSENGER' | 'NEXT_FLIGHT' | 'CREATOR_INVITE';
 export type EmailLanguage = 'EN' | 'PT';
 /** The version of each template. Bump it whenever its text or layout changes; every outbox row records the version it was enqueued with. */
 export const TEMPLATE_VERSIONS: Readonly<Record<EmailTemplate, number>> = Object.freeze({
-  EARLY_LIST: 1, LIST_CONFIRMATION: 2, EVE: 2, GROUP_BOARDING: 3, ACCESS_REQUESTED: 2, CARD_FOUNDING: 2, CARD_PASSENGER: 2, NEXT_FLIGHT: 2, CREATOR_INVITE: 6,
+  FOLLOW_UP: 1, EARLY_LIST: 1, LIST_CONFIRMATION: 2, EVE: 2, GROUP_BOARDING: 3, ACCESS_REQUESTED: 2, CARD_FOUNDING: 2, CARD_PASSENGER: 2, NEXT_FLIGHT: 2, CREATOR_INVITE: 6,
 });
 /**
  * Boarding moved to Friday 13 Nov, 09:00 BRT (canvas "Flight FloFi · E-mails de embarque (13/11)"): every recipient of emails 3, 4a, 4b, 5
@@ -49,12 +49,12 @@ export const LAUNCH_UPGRADABLE_FROM: Readonly<Partial<Record<EmailTemplate, read
 export const emailLanguage = (template: EmailTemplate, stored: EmailLanguage): EmailLanguage => LAUNCH_LANGUAGE[template] ?? stored;
 /** ESSENTIAL: an access email the person asked for themselves; sent even to an unsubscribed address and while campaign email is paused. */
 export const TEMPLATE_CATEGORY: Readonly<Record<EmailTemplate, 'CAMPAIGN' | 'ESSENTIAL'>> = Object.freeze({
-  EARLY_LIST: 'CAMPAIGN', LIST_CONFIRMATION: 'CAMPAIGN', EVE: 'CAMPAIGN', GROUP_BOARDING: 'CAMPAIGN', ACCESS_REQUESTED: 'ESSENTIAL', CARD_FOUNDING: 'CAMPAIGN',
+  FOLLOW_UP: 'CAMPAIGN', EARLY_LIST: 'CAMPAIGN', LIST_CONFIRMATION: 'CAMPAIGN', EVE: 'CAMPAIGN', GROUP_BOARDING: 'CAMPAIGN', ACCESS_REQUESTED: 'ESSENTIAL', CARD_FOUNDING: 'CAMPAIGN',
   CARD_PASSENGER: 'CAMPAIGN', NEXT_FLIGHT: 'CAMPAIGN', CREATOR_INVITE: 'CAMPAIGN',
 });
 /** Which approved email each template is (the artifact's numbering). */
 export const TEMPLATE_NUMBER: Readonly<Record<EmailTemplate, string>> = Object.freeze({
-  EARLY_LIST: '0', LIST_CONFIRMATION: '1', EVE: '2', GROUP_BOARDING: '3', ACCESS_REQUESTED: '3 (requested again)', CARD_FOUNDING: '4a', CARD_PASSENGER: '4b',
+  FOLLOW_UP: 'Follow-up', EARLY_LIST: '0', LIST_CONFIRMATION: '1', EVE: '2', GROUP_BOARDING: '3', ACCESS_REQUESTED: '3 (requested again)', CARD_FOUNDING: '4a', CARD_PASSENGER: '4b',
   NEXT_FLIGHT: '5', CREATOR_INVITE: '6',
 });
 /** Where the English differs from the approved artifact, and why (each needs the team's confirmation). */
@@ -77,6 +77,7 @@ export type CardView = {
   readonly publicUrl: string; readonly imageUrl: string; readonly downloadUrl: string;
 };
 export type TemplateInput =
+  | { readonly template: 'FOLLOW_UP'; readonly subject: string; readonly message: string }
   | { readonly template: 'EARLY_LIST' }
   | { readonly template: 'LIST_CONFIRMATION' | 'EVE' | 'NEXT_FLIGHT' }
   | { readonly template: 'GROUP_BOARDING' | 'ACCESS_REQUESTED'; readonly accessUrl: string; readonly code: string; readonly codeMinutes: number;
@@ -211,6 +212,13 @@ export function renderEmail(input: TemplateInput, ctx: EmailContext): RenderedEm
   const boardsDay = longDay(cal.boardingOpensAt, ctx.language), boardsAt = clock(cal.boardingOpensAt, ctx.language);
   const reason = FOOTER[ctx.language];
   switch (input.template) {
+    case 'FOLLOW_UP': {
+      const { subject, message } = input;
+      return { subject, preheader: subject,
+        html: layout(ctx, { subject, preheader: subject, band: 'Flight FloFi', pose: 'welcome',
+          body: p(e(message).replaceAll('\n', '<br>')), reason: reason.list }),
+        text: plain([message], ctx, reason.list) };
+    }
     case 'EARLY_LIST': {
       const subject = PT ? 'Você chegou cedo. Seu lugar no Flight FloFi está guardado ✈️' : 'You were early. Your Flight FloFi seat is saved ✈️';
       const preheader = PT ? 'Você se inscreveu antes de todo mundo. Veja o que acontece na quinta.' : "You signed up before anyone else. Here's what happens Thursday.";
@@ -427,7 +435,7 @@ function strip(html: string): string {
 
 /** Existing queued emails keep their recorded renderer, so retries preserve the provider's exact idempotency payload. */
 export function renderEmailForVersion(input: TemplateInput, ctx: EmailContext, version: number): RenderedEmail {
-  if (input.template === 'EARLY_LIST') {
+  if (input.template === 'EARLY_LIST' || input.template === 'FOLLOW_UP') {
     if (version === 1) return renderEmail(input, ctx);
   } else {
     // These are historical rendering adapters, never current creator eligibility or a sending path for retired invites.

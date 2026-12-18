@@ -96,11 +96,13 @@ test('admin console: refusal until granted, overview with network distribution, 
     await page.waitForURL(url => url.pathname === '/admin');
     await expect(page.getByRole('heading', { name: 'Overview', level: 1 })).toBeVisible();
     const nav = page.getByRole('navigation', { name: 'Admin' });
-    for (const label of ['Overview', 'Workflows', 'Automations', 'AI Settings', 'AI Analytics', 'AI Learning', 'System Health', 'Access & audit']) await expect(nav.getByRole('link', { name: label })).toBeVisible();
-    // BUILD-ADMIN-AI-PROVIDERS-001 (Admin UX): links are grouped by task; every route and link name is unchanged.
-    for (const [group, links] of [['Monitor', ['Overview', 'System Health']], ['Operations', ['Workflows', 'Automations']], ['AI Copilot', ['AI Settings', 'AI Analytics', 'AI Learning']],
-      ['Campaigns', ['Flight FloFi']], ['Security', ['Access & audit']]] as const)
-      for (const link of links) await expect(nav.getByRole('list', { name: group }).getByRole('link', { name: link })).toHaveAttribute('href', /^\/admin/);
+    for (const label of ['Overview','Users','Workflows','Revenue','System']) await expect(nav.getByRole('link', { name: label })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Environment' }).getByRole('link', { name: 'Mainnet · 0' })).toHaveAttribute('aria-current','true');
+    await expect(page.getByText(/PostHog unavailable/)).toBeVisible();
+    await nav.getByRole('link', { name:'System' }).click();
+    const directory = page.locator('.admin-directory');
+    for (const name of ['System Health','Support & Recovery','Studio certification','Automations','AI Settings','AI Analytics','AI Learning','Flight FloFi','Access & audit'])
+      await expect(directory.getByRole('link', { name })).toHaveAttribute('href', /^\/admin/);
     await expect(page.getByRole('heading', { name: 'Status at a glance' })).toBeVisible();
     await expect(page.locator('.admin-tile').filter({ hasText: 'AI Copilot' })).toBeVisible();
     await expect(nav.locator('.admin-brand').getByRole('img', { name: 'FloFi', exact: true })).toHaveAttribute('src', '/brand/flofi-wordmark-light.png');
@@ -110,25 +112,29 @@ test('admin console: refusal until granted, overview with network distribution, 
       if (colorScheme === 'dark') await page.emulateMedia({ colorScheme: 'light' });
     }
 
-    // Testnet/Devnet is chosen automatically (no mainnet activity); MOCKED and mainnet are separate views.
+    await nav.getByRole('link', { name:'Overview' }).click();
+    await page.getByRole('link', { name: 'Testnet / Devnet · 3' }).click();
     await expect(page.getByRole('navigation', { name: 'Environment' }).getByRole('link', { name: 'Testnet / Devnet · 3' })).toHaveAttribute('aria-current', 'true');
     await expect(page.locator('.admin-kpi').filter({ hasText: 'Executed workflows' }).locator('strong')).toHaveText('3');
     await expect(page.locator('.admin-kpi').filter({ hasText: 'Completed & reconciled' }).locator('strong')).toHaveText('1');
     await expect(page.locator('.admin-kpi').filter({ hasText: 'Failed (confirmed)' }).locator('strong')).toHaveText('1');
     // BUILD-FLOFI-ADMIN-ANALYTICS-AND-SOLANA-BATCH-001 (KAN-25): the one completed execution, by channel. No record names its origin, so it is
     // Unknown origin, never guessed (never FloFi Web by time or by the absence of a record).
+    await page.getByRole('link', { name: 'Completed executions by channel' }).click();
+    await expect(page.getByRole('heading', {name:'Users',level:1})).toBeVisible();
     const channels = page.getByRole('region', { name: 'Completed executions by channel' });
-    await expect(channels.getByRole('navigation', { name: 'Period' }).getByRole('link', { name: 'Last 30 days' })).toHaveAttribute('aria-current', 'true');
+    await expect(page.getByRole('navigation', { name: 'Time range' }).getByRole('link', { name: '7 days' })).toHaveAttribute('aria-current', 'true');
     await expect(channels.getByRole('row', { name: /^Unknown origin/ }).getByRole('cell')).toHaveText('1');
     await expect(channels.getByRole('row', { name: /^Total/ }).getByRole('cell')).toHaveText('1');
     await expect(channels.getByRole('row', { name: /^FloFi Web/ }).getByRole('cell')).toHaveText('0');
+    await page.goBack();
     await page.screenshot({ path: test.info().outputPath('admin-overview-desktop.png') });
     await page.setViewportSize({ width: 390, height: 844 });
     const mobileMenu = page.locator('.admin-nav-mobile summary');
     await mobileMenu.focus();
     await page.keyboard.press('Enter');
     await expect(nav.getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page');
-    await expect(nav.getByRole('link', { name: 'Support & Recovery' })).toBeVisible();
+    await expect(nav.getByRole('link', { name: 'System' })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: test.info().outputPath('admin-navigation-mobile.png') });
     await mobileMenu.click();
@@ -153,7 +159,8 @@ test('admin console: refusal until granted, overview with network distribution, 
     await expect(page.locator('.admin-donut-layout table').getByRole('row', { name: /Base Sepolia/ })).toContainText('100.0%');
     await expect(page.locator('.admin-kpi').filter({ hasText: 'Executed workflows' }).locator('strong')).toHaveText('3');
 
-    await nav.getByRole('link', { name: 'AI Analytics' }).click();
+    await nav.getByRole('link', { name:'System' }).click();
+    await directory.getByRole('link', { name: 'AI Analytics' }).click();
     await expect(page.getByRole('heading', { name: 'AI Analytics', level: 1 })).toBeVisible();
     await expect(page.locator('.admin-kpi').filter({ hasText: 'Model requests' }).locator('strong')).toHaveText('1');
     await expect(page.locator('.admin-kpi').filter({ hasText: 'Tool calls' }).locator('strong')).toHaveText('2');
@@ -165,7 +172,8 @@ test('admin console: refusal until granted, overview with network distribution, 
     await expect(page.locator('.admin-kpi').filter({ hasText: 'Browser proposal reports' }).locator('strong')).toHaveText('0');
 
     // AI settings: an operator versions the Copilot settings; no key is ever shown.
-    await nav.getByRole('link', { name: 'AI Settings' }).click();
+    await nav.getByRole('link', { name:'System' }).click();
+    await directory.getByRole('link', { name: 'AI Settings' }).click();
     await expect(page.getByRole('heading', { name: 'AI Settings', level: 1 })).toBeVisible();
     // BUILD-ADMIN-AI-PROVIDERS-001: provider connections are shown (never a key); neither provider is connected in this harness.
     await expect(page.locator('.admin-provider').filter({ hasText: 'OpenAI' })).toContainText('Not connected');
@@ -211,7 +219,8 @@ test('admin console: refusal until granted, overview with network distribution, 
     expect((await db.query(`SELECT count(*)::int AS n FROM admin_settings_versions`)).rows).toEqual([{ n: 1 }]);
 
     // BUILD-CHAT-LEARNING-001: AI Learning renders aggregates only (learning is off in this harness) and its API keeps the same CSRF rule.
-    await nav.getByRole('link', { name: 'AI Learning' }).click();
+    await nav.getByRole('link', { name:'System' }).click();
+    await directory.getByRole('link', { name: 'AI Learning' }).click();
     await expect(page.getByRole('heading', { name: 'AI Learning', level: 1 })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Learning on this deployment' })).toBeVisible();
     await expect(page.getByText('off (FLOFI_LEARNING not enabled)')).toBeVisible();
@@ -221,7 +230,8 @@ test('admin console: refusal until granted, overview with network distribution, 
     expect((await db.query(`SELECT count(*)::int AS n FROM learning_candidates`)).rows).toEqual([{ n: 0 }]);
 
     for (const [label, heading] of [['Workflows', 'Workflows'], ['Automations', 'Automations'], ['System Health', 'System Health'], ['Access & audit', 'Access & audit']] as const) {
-      await nav.getByRole('link', { name: label }).click();
+      await nav.getByRole('link', { name: 'System' }).click();
+      await directory.getByRole('link', { name: label }).click();
       await expect(page.getByRole('heading', { name: heading, level: 1 })).toBeVisible();
       if (label === 'Workflows') await expect(page.getByRole('heading', { name: 'By flow' })).toBeVisible();
       if (label === 'Automations') await expect(page.getByRole('heading', { name: 'From proposal to execution' })).toBeVisible();
@@ -232,7 +242,9 @@ test('admin console: refusal until granted, overview with network distribution, 
     await expect(page.getByRole('table').last()).toContainText('ADMIN_SIGN_IN');
     await expect(page.getByRole('table').last()).not.toContainText('ADMIN_COPILOT_SETTINGS_SAVED');
 
-    await nav.getByRole('link', { name: 'FinOps & Unit Economics' }).click();
+    await nav.getByRole('link', { name: 'Revenue' }).click();
+    await expect(page.getByRole('heading', {name:'Revenue',level:1})).toBeVisible();
+    await page.getByRole('link', { name:'Open FinOps' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'FinOps & Unit Economics' })).toBeVisible();
     await page.getByRole('link', { name: 'Expenses & invoices' }).click();
     await expect(page.getByText('Billing ledger unavailable.', { exact: false })).toBeVisible();
@@ -336,6 +348,10 @@ test('Flight Admin: live aggregates, OPERATOR subscriber filters/export and VIEW
   const db = createDatabase({ connectionString: process.env.FLOFI_E2E_DATABASE_URL!, maxConnections: 2 });
   const operator = createTestWallet(), viewer = createTestWallet();
   try {
+    for (const command of ['finops-migrate', 'finops-sync-migrate', 'position-purge-migrate', 'single-step-runs-migrate', 'workflow-run-purge-migrate',
+      'developer-projects-migrate', 'studio-migrate', 'studio-certification-migrate', 'revenue-origins-migrate', 'revenue-collection-migrate',
+      'lending-purge-migrate', 'bitcoin-recipients-migrate', 'bitcoin-wallet-links-migrate', 'conversation-history-migrate',
+      'transfer-messages-migrate', 'account-notifications-migrate', 'flight-followups-migrate'] as const) await runAdminCommand(command, {}, db, 'default');
     await db.query(`INSERT INTO flight_list_entries (tenant_id, entry_id, email, flight, language, notice, joined_at)
       SELECT 'default', 'fle_' || lpad(n::text, 32, '0'), 'flight-admin-' || lpad(n::text, 2, '0') || '@example.test',
         CASE WHEN n = 26 THEN 'NEXT' ELSE 'FIRST' END, CASE WHEN n % 2 = 0 THEN 'PT' ELSE 'EN' END,
@@ -347,7 +363,8 @@ test('Flight Admin: live aggregates, OPERATOR subscriber filters/export and VIEW
     expect(new URL(page.url()).pathname).toBe('/admin/login');
     await page.getByRole('listitem').filter({ hasText: 'Browser wallet' }).click();
     await page.waitForURL(url => url.pathname === '/admin');
-    await page.getByRole('navigation', { name: 'Admin' }).getByRole('link', { name: 'Flight FloFi' }).click();
+    await page.getByRole('navigation', { name: 'Admin' }).getByRole('link', { name: 'System' }).click();
+    await page.getByRole('link', { name: 'Flight FloFi' }).click();
     await expect(page.getByRole('heading', { name: 'Flight FloFi', exact: true })).toBeVisible();
     await expect(page.locator('.admin-kpi').filter({ hasText: 'FIRST registrations' }).locator('strong')).toHaveText('25');
     await expect(page.locator('.admin-kpi').filter({ hasText: 'NEXT registrations' }).locator('strong')).toHaveText('1');
@@ -374,6 +391,15 @@ test('Flight Admin: live aggregates, OPERATOR subscriber filters/export and VIEW
     const downloaded = await downloadEvent, csv = await readFile((await downloaded.path())!, 'utf8');
     expect(csv).toContain('flight-admin-26@example.test');
     expect(csv).not.toContain('flight-admin-25@example.test');
+    await page.getByRole('button', { name: 'Write email' }).click();
+    await page.getByLabel('Subject', { exact: true }).fill('Individual');
+    await page.getByRole('button', { name: 'Email filtered subscribers' }).click();
+    await expect(page.getByLabel('Subject', { exact: true })).toHaveValue('');
+    await page.getByLabel('Subject', { exact: true }).fill('Campaign update');
+    await page.getByLabel('Message', { exact: true }).fill('Browser fixture');
+    await page.getByRole('button', { name: 'Review recipients' }).click();
+    await page.getByRole('button', { name: 'Confirm send to 1', exact: true }).click();
+    await expect(page.getByRole('cell', { name: 'QUEUED', exact: true })).toBeVisible();
     const pii = await page.request.get('/admin/api/flight/entries');
     expect(pii.status()).toBe(405);
     expect(pii.headers()['cache-control']).toContain('no-store');
@@ -433,8 +459,9 @@ test('Support & Recovery: discover a stopped check, preview, confirm, run and ve
     await page.getByRole('listitem').filter({ hasText: 'Browser wallet' }).click();
     await page.waitForURL(url => url.pathname === '/admin');
     const nav = page.getByRole('navigation', { name: 'Admin' });
-    await expect(nav.getByRole('list', { name: 'Operations' }).getByRole('link', { name: 'Support & Recovery' })).toHaveAttribute('href', '/admin/support');
-    await nav.getByRole('link', { name: 'Support & Recovery' }).click();
+    await nav.getByRole('link', { name: 'System' }).click();
+    await expect(page.locator('.admin-directory').getByRole('link', { name: 'Support & Recovery' })).toHaveAttribute('href', '/admin/support');
+    await page.locator('.admin-directory').getByRole('link', { name: 'Support & Recovery' }).click();
     await expect(page.getByRole('heading', { name: 'Support & Recovery', level: 1 })).toBeVisible();
     const card = page.locator('.admin-incident').filter({ hasText: 'Transaction check stopped' }).filter({ hasText: 'base-sepolia-swap' });
     await expect(card).toHaveCount(0);
@@ -616,7 +643,8 @@ test('Studio certification: an independent operator publishes, suspends and revo
     expect(new URL(page.url()).pathname).toBe('/admin/login');
     await page.getByRole('listitem').filter({ hasText: 'Browser wallet' }).click();
     await page.waitForURL(url => url.pathname === '/admin');
-    await page.getByRole('navigation', { name: 'Admin' }).getByRole('link', { name: 'Studio certification' }).click();
+    await page.getByRole('navigation', { name: 'Admin' }).getByRole('link', { name: 'System' }).click();
+    await page.getByRole('link', { name: 'Studio certification' }).click();
     await expect(page.getByRole('heading', { name: 'Submitted integrations' })).toBeVisible();
     const card = (name: string) => page.getByRole('article').filter({ has: page.getByRole('heading', { name: new RegExp(name) }) });
     const aurora = card('Aurora Partner Network'), boreal = card('Boreal Partner Network');

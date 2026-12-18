@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- BUILD-FLOFI-DATABASE-LEAST-PRIVILEGE-001. Transaction-local policy for the version 44 schema (BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 adds 0037
+-- BUILD-FLOFI-DATABASE-LEAST-PRIVILEGE-001. Transaction-local policy for the version 45 schema (BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 adds 0037
 -- and, in its completion, 0038: the runtime records authorized fee bases and drives fee collection on the ledger's checked transitions;
 -- BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 adds 0039, which redefines only the non-SECURITY-DEFINER snapshot predicate: no privilege changes;
 -- BTC-NATIVE-001 adds 0040, which widens only two CHECK constraints of flofi_account_recipients: no table, column or privilege changes;
@@ -87,10 +87,11 @@ SELECT pg_catalog.set_config('flofi_acl.policy', (
       ('flight_beta_mcp_accounts',                      'SI',   '',     '',     ''),
       ('flight_beta_wallets',                           'SI',   '',     '',     ''),
       ('flight_daily_events',                           'SIUD', '',     'SD',   ''),
-      ('flight_early_list_imports',                     'S',    '',     'SIU',  ''),
+      ('flight_early_list_imports',                     'S',    'S',     'SIU',  ''),
       ('flight_email_control',                          'S',    'S',    'SIU',  ''),
-      ('flight_email_suppressions',                     'SI',   '',     'S',    ''),
+      ('flight_email_suppressions',                     'SI',   'S',     'S',    ''),
       ('flight_emails',                                 'SIUD', 'S',    'SIUD', ''),
+      ('flight_followups',                              'S',    'S',    'S',     ''),
       ('flight_invites',                                'SI',   'S',    'SIU',  ''),
       ('flight_issuance',                               'SIU',  'S',    'S',    ''),
       ('flight_join_attempts',                          'SID',  '',     'SD',   ''),
@@ -107,7 +108,7 @@ SELECT pg_catalog.set_config('flofi_acl.policy', (
       ('flofi_account_used_proofs',                     'SID',  '',     '',     ''),
       ('flofi_account_wallets',                         'SID',  'S',    '',     ''),
       ('flofi_accounts',                                'SID',  'S',    'S',    ''),
-      ('flofi_bitcoin_wallet_links',                    'SID',  '',     '',     ''),
+      ('flofi_bitcoin_wallet_links',                    'SID',  'S',     '',     ''),
       ('flofi_transfer_messages',                       'SI',   '',     '',     ''),
       ('journal_entries',                               'SI',   'S',    '',     ''),
       ('learning_automatic_settings',                   'SIU',  'SIU',  '',     ''),
@@ -173,6 +174,9 @@ SELECT pg_catalog.set_config('flofi_acl.policy', (
       ('runtime', 'execution_attempts', 'UPDATE', 'state transaction_hash reconciled updated_at'),
       ('runtime', 'execution_logs', 'UPDATE', 'version segment_count byte_length content_sha256 updated_at'),
       ('runtime', 'execution_runs', 'UPDATE', 'status error_code owner_account needs_observation has_evidence log_version updated_at attention_required'),
+      ('admin_web', 'flight_followups', 'INSERT', 'tenant_id entry_id batch_key subject message'),
+      ('admin_operations', 'flight_followups', 'UPDATE', 'email_id'),
+      ('runtime', 'flight_followups', 'UPDATE', 'email_id'),
       ('admin_web', 'flight_email_control', 'INSERT', 'tenant_id'),
       ('runtime', 'flight_early_list_imports', 'UPDATE', 'email0_sent_at'),
       ('runtime', 'flight_email_control', 'INSERT', 'tenant_id'),
@@ -204,7 +208,7 @@ SELECT pg_catalog.set_config('flofi_acl.policy', (
       ('runtime', 'platform_fee_ledger', 'UPDATE', 'state collection version'),
       ('runtime', 'workflows', 'UPDATE', 'last_seen_at')
     ) AS acl(role_key, table_name, privilege, columns)),
-    'ledger_sha256', '8a88d00ff2d1dba2045c7b0da78758c8f48c6dcbd6d4e555cb1c38afd3c6a6f9',
+    'ledger_sha256', 'f9bc75e968082fe9561fdf5c4988de56a3f7d17ae8756890eb912681a7093e76',
     'purges', jsonb_build_array('purge_unstarted_execution(text,text,text)', 'purge_unsubmitted_workflow_run(text,text,text)'),
     -- PostgreSQL 18 catalog fingerprints. Role names are normalized to their keys before hashing.
     'history_guard_sha256', 'ad86c7e2322fc22248d4a79acbd52f9c3064fc88e2962552eb313e699a7be552',

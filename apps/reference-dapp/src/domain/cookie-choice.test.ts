@@ -5,13 +5,13 @@ import { COOKIE_CHOICE_COOKIE, cookieChoiceCookie, cookieChoiceFromCookies, cook
 
 describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: cookie notice answer', () => {
   it('writes either answer for a year on the whole site, Secure over HTTPS', () => {
-    expect(cookieChoiceCookie('REJECTED', true)).toBe(`${COOKIE_CHOICE_COOKIE}=1.REJECTED; Path=/; Max-Age=31536000; SameSite=Lax; Secure`);
-    expect(cookieChoiceCookie('ACCEPTED', false)).toBe(`${COOKIE_CHOICE_COOKIE}=1.ACCEPTED; Path=/; Max-Age=31536000; SameSite=Lax`);
+    expect(cookieChoiceCookie('REJECTED', true)).toBe(`${COOKIE_CHOICE_COOKIE}=2.REJECTED; Path=/; Max-Age=31536000; SameSite=Lax; Secure`);
+    expect(cookieChoiceCookie('ACCEPTED', false)).toBe(`${COOKIE_CHOICE_COOKIE}=2.ACCEPTED; Path=/; Max-Age=31536000; SameSite=Lax`);
   });
   it('reads the current version only; anything else asks again', () => {
-    expect(cookieChoiceFromCookies(`flofi_language=PT; ${COOKIE_CHOICE_COOKIE}=1.ACCEPTED; x=y`)).toBe('ACCEPTED');
-    expect(cookieChoiceFromCookies(`${COOKIE_CHOICE_COOKIE}=1.REJECTED`)).toBe('REJECTED');
-    expect(parseCookieChoice('2.ACCEPTED')).toBeNull();
+    expect(cookieChoiceFromCookies(`flofi_language=PT; ${COOKIE_CHOICE_COOKIE}=2.ACCEPTED; x=y`)).toBe('ACCEPTED');
+    expect(cookieChoiceFromCookies(`${COOKIE_CHOICE_COOKIE}=2.REJECTED`)).toBe('REJECTED');
+    expect(parseCookieChoice('1.ACCEPTED')).toBeNull();
     expect(parseCookieChoice('1.MAYBE')).toBeNull();
     expect(cookieChoiceFromCookies('')).toBeNull();
     expect(cookieChoiceFromCookies(null)).toBeNull();

@@ -68,7 +68,7 @@ describe('certificate 0037_execution_origins_platform_fees', () => {
     // (intentional) extended it again with 0039 (anchor §31, certificate-0039.pg.test.ts), and BTC-NATIVE-001 (intentional) with 0040 (anchor §32,
     // certificate-0040.pg.test.ts).
     expect(CERTIFICATE.migrations.map(m => [m.version, m.name])[8]).toEqual([37, 'execution_origins_platform_fees']);
-    expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#36-certificate-0044_account_notification_links');
+    expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#37-certificate-0045_flight_followups');
     const { t, chain, m37 } = await schema36();
     const before = await catalog(t.db);
     expect(await migrate(t.db, [...chain, m37])).toEqual([37]);

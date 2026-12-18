@@ -32,6 +32,7 @@ export type FlightEmailRuntime = { readonly delivery: EmailDelivery; readonly ou
 export type RuntimeResult = FlightEmailRuntime | { readonly disabled: string };
 
 export function flightEmailRuntime(env: Env, db: Database, tenantId: string, logger: Logger, options: { readonly fetch?: typeof fetch } = {}): RuntimeResult {
+  if ((env.CI || env.CIRCLECI || env.NODE_ENV === 'test') && !options.fetch) return { disabled: 'FLIGHT_EMAIL_TEST_ENVIRONMENT' };
   const apiKey = env.RESEND_API_KEY?.trim();
   if (!apiKey || !/^re_[A-Za-z0-9_]{8,200}$/.test(apiKey)) return { disabled: 'RESEND_API_KEY_MISSING' };
   const secret = accessSecret(env);

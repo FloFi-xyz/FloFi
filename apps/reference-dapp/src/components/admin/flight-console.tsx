@@ -8,7 +8,7 @@ const DEFAULT_FILTERS: FlightAdminFilters = { search: '', flight: null, language
   status: null, sort: 'desc', page: 1, pageSize: 25 };
 const BOARDING = { WAITING: 'Waiting', ELIGIBLE: 'Eligible', BOARDED: 'Boarded' };
 const ACCESS = { CLAIMED: 'Account linked', INVITE_REDEEMED: 'Invite redeemed', INVITE_ISSUED: 'Invite issued', PROOF_USED: 'Email proof used', UNPROVEN: 'Not proven' };
-const STATES = ['PENDING', 'SENT', 'HELD', 'FAILED', 'UNKNOWN'] as const;
+const STATES = ['PENDING', 'SENDING', 'SENT', 'HELD', 'FAILED', 'UNKNOWN', 'CANCELLED'] as const;
 const fmt = (n: number) => n.toLocaleString('en-US');
 const at = (value: string) => new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }).format(new Date(value));
 const errorMessage = (code: string) => ({ ADMIN_SESSION_REQUIRED: 'Your admin session ended. Sign in again.',
@@ -23,6 +23,8 @@ export function FlightConsole({ csrf, operator }: { csrf: string; operator: bool
   const [filters, setFilters] = useState(DEFAULT_FILTERS), [applied, setApplied] = useState(DEFAULT_FILTERS);
   const [entries, setEntries] = useState<FlightAdminEntries | null>(null), [listError, setListError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false), [exporting, setExporting] = useState(false);
+  const changed = Object.keys(filters).some(key => key !== 'page' &&
+    filters[key as keyof FlightAdminFilters] !== applied[key as keyof FlightAdminFilters]);
   const listRequest = useRef(0);
 
   async function loadSummary(signal?: AbortSignal) {
@@ -115,15 +117,13 @@ export function FlightConsole({ csrf, operator }: { csrf: string; operator: bool
           </div>
           <div className="admin-actions"><button className="admin-button" data-variant="primary" type="submit" disabled={busy}>Search subscribers</button>
             <button className="admin-button" type="button" disabled={busy} onClick={() => { setFilters(DEFAULT_FILTERS); void loadEntries(DEFAULT_FILTERS); }}>Clear filters</button>
-            <button className="admin-button" type="button" disabled={!entries || busy || exporting} onClick={() => void exportCsv()}>{exporting ? 'Exporting…' : 'Export filtered CSV'}</button></div>
+            <button className="admin-button" type="button" disabled={!entries || changed || busy || exporting} onClick={() => void exportCsv()}>{exporting ? 'Exporting…' : 'Export filtered CSV'}</button></div>
         </form>
         {listError && <p role="alert" className="admin-alert" data-tone="bad">{listError}</p>}
         <p role="status">{busy ? 'Loading subscribers…' : entries ? `${fmt(entries.total)} matching registrations` : 'Search to load subscriber addresses.'}</p>
-        {entries && <>
-          <div className="admin-table-wrap"><table className="admin-table"><caption className="admin-sr">Flight subscribers</caption>
-            <thead><tr><th>Email</th><th>Registered (UTC)</th><th>Flight</th><th>Language</th><th>Group</th><th>Boarding</th><th>Access proof</th><th>Last email</th><th>Card</th></tr></thead>
-            <tbody>{entries.rows.map(row => <tr key={row.entryId}><td className="admin-flight-email">{row.email}</td><td>{at(row.joinedAt)}</td><td>{row.flight}</td><td>{row.language}</td><td>{row.group ?? 'Unassigned'}</td><td>{BOARDING[row.boarding]}</td><td>{ACCESS[row.access]}</td><td>{row.lastEmail ? `${row.lastEmail.template} · ${row.lastEmail.state}` : 'None'}</td><td>{row.card ?? (row.boarding === 'BOARDED' ? 'Unavailable' : 'Not issued')}</td></tr>)}</tbody>
-          </table></div>
+        {entries && changed && <p role="status">Search again to apply the updated filters before exporting or sending.</p>}
+        {entries && !changed && <>
+          <Followups entries={entries} filters={applied} csrf={csrf}/>
           <nav className="admin-actions" aria-label="Subscriber pages">
             <button className="admin-button" type="button" disabled={busy || entries.page <= 1} onClick={() => void loadEntries({ ...applied, page: entries.page - 1 })}>Previous</button>
             <span>Page {entries.page} of {Math.max(1, Math.ceil(entries.total / entries.pageSize))}</span>
@@ -132,4 +132,88 @@ export function FlightConsole({ csrf, operator }: { csrf: string; operator: bool
         </>}
       </section>}
   </div>;
+}
+
+type Preview = { count: number; confirmation: string; expires: number };
+type History = { more: boolean; rows: { email: string; subject: string; batch_key: string; created_at: string;
+  state: string; status_reason: string | null; attempts: number | null; sent_at: string | null }[] };
+const endpoint = '/admin/api/flight/followups';
+function Followups({ entries, filters, csrf }: { entries: FlightAdminEntries; filters: FlightAdminFilters; csrf: string }) {
+  const [target, setTarget] = useState<FlightAdminEntries['rows'][number] | 'all' | null>(null);
+  const [subject, setSubject] = useState(''), [message, setMessage] = useState('');
+  const [preview, setPreview] = useState<Preview | null>(null), [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState(''), [error, setError] = useState('');
+  const [history, setHistory] = useState<History | null>(null), [page, setPage] = useState(1);
+  const editor = useRef<HTMLInputElement>(null);
+  function compose(next: NonNullable<typeof target>) {
+    if (target !== next) { setSubject(''); setMessage(''); }
+    setTarget(next); setPreview(null); setStatus(''); setError('');
+    requestAnimationFrame(() => editor.current?.focus());
+  }
+  async function loadHistory(next: number) {
+    setBusy(true); setError('');
+    const result = await adminPost<History>(endpoint, { action: 'history', page: next }, csrf);
+    setBusy(false);
+    if (!result.ok) { setHistory(null); setError(errorMessage(result.code)); return; }
+    setPage(next); setHistory(result);
+  }
+  async function submit(confirm: boolean) {
+    if (!target || busy) return;
+    setBusy(true); setError('');
+    const result = await adminPost<Preview>(endpoint, { action: confirm ? 'send' : 'preview', filters,
+      entryId: target === 'all' ? null : target.entryId, subject, message,
+      confirmation: preview?.confirmation, expires: preview?.expires }, csrf);
+    setBusy(false);
+    if (!result.ok) {
+      setPreview(null);
+      setError(({ REVIEW_AGAIN: 'The selection changed or the confirmation expired. Review again.',
+        INVALID_MESSAGE: 'Check the subject and message.', NARROW_FILTERS: 'Narrow your selection to 10,000 eligible subscribers.',
+        FOLLOWUPS_UNAVAILABLE: 'Follow-ups unavailable. Check the migration and permissions.' })[result.code] ?? errorMessage(result.code));
+    } else if (confirm) {
+      setStatus(`Queued for ${fmt(result.count)} recipients. Check the history for sending status.`);
+      setPreview(null); setTarget(null); setSubject(''); setMessage(''); await loadHistory(1);
+    } else setPreview(result);
+  }
+  return <>
+    <div className="admin-actions">
+      <button className="admin-button" disabled={busy || !entries.total} onClick={() => compose('all')}>Email filtered subscribers</button>
+      <button className="admin-button" disabled={busy} onClick={() => void loadHistory(1)}>Follow-up history</button>
+    </div>
+    {target && <section className="admin-form admin-followup" aria-label="Compose follow-up">
+      <h3>Follow-up · {target === 'all' ? `All pages · ${fmt(entries.total)} matching registrations` : target.email}</h3>
+      {target === 'all' && <p>Applied filters · {Object.entries(filters)
+        .filter(([name, value]) => !['page', 'pageSize', 'sort'].includes(name) && value !== null && value !== '')
+        .map(([name, value]) => name + ' ' + value).join(' · ') || 'All subscribers'}</p>}
+      <p>Flight campaign updates only. Review excludes unsubscribed, suppressed and unconsented contacts and identical messages already recorded.</p>
+      <label className="admin-field">Subject<input ref={editor} maxLength={160} value={subject} disabled={busy}
+        onChange={event => { setSubject(event.target.value); setPreview(null); }}/></label>
+      <label className="admin-field">Message<textarea rows={6} maxLength={4000} value={message} disabled={busy}
+        onChange={event => { setMessage(event.target.value); setPreview(null); }}/></label>
+      <small>Plain text. FloFi adds the unsubscribe link. Campaign quotas and pauses apply.</small>
+      {preview && <strong role="status">{fmt(preview.count)} eligible recipients</strong>}
+      <div className="admin-actions">
+        <button className="admin-button" disabled={busy || !subject.trim() || !message.trim()} onClick={() => void submit(false)}>Review recipients</button>
+        {!!preview?.count && <button className="admin-button" data-variant="primary" disabled={busy}
+          onClick={() => void submit(true)}>Confirm send to {fmt(preview.count)}</button>}
+        <button className="admin-button" disabled={busy} onClick={() => { setTarget(null); setSubject(''); setMessage(''); }}>Cancel</button>
+      </div>
+    </section>}
+    {error && <p className="admin-alert" role="alert" data-tone="bad">{error}</p>}
+    <p role="status">{busy ? 'Working…' : status}</p>
+    {history && <section><h3>Follow-up history · all batches</h3>
+      <p>QUEUED awaits the worker. SENT means accepted by Resend. Inbox delivery is unverified.</p>
+      <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Queued (UTC)</th><th>Recipient</th><th>Subject</th><th>Status</th><th>Reason</th><th>Attempts</th><th>Accepted (UTC)</th></tr></thead>
+        <tbody>{history.rows.map(row => <tr key={row.batch_key + row.email}><td>{at(row.created_at)}</td><td>{row.email}</td><td>{row.subject}</td>
+          <td>{row.state}</td><td>{row.status_reason ?? '—'}</td><td>{row.attempts ?? 0}</td><td>{row.sent_at ? at(row.sent_at) : '—'}</td></tr>)}</tbody></table></div>
+      {!history.rows.length && <p>No follow-ups recorded.</p>}
+      <div className="admin-actions"><button className="admin-button" disabled={busy || page === 1} onClick={() => void loadHistory(page - 1)}>Earlier page</button>
+        <button className="admin-button" disabled={busy} onClick={() => void loadHistory(page)}>Refresh history</button>
+        <button className="admin-button" disabled={busy || !history.more} onClick={() => void loadHistory(page + 1)}>Older messages</button></div>
+    </section>}
+          <div className="admin-table-wrap"><table className="admin-table"><caption className="admin-sr">Flight subscribers</caption>
+            <thead><tr><th>Email</th><th>Registered (UTC)</th><th>Flight</th><th>Language</th><th>Group</th><th>Boarding</th><th>Access proof</th><th>Last email</th><th>Card</th><th>Follow-up</th></tr></thead>
+            <tbody>{entries.rows.map(row => <tr key={row.entryId}><td className="admin-flight-email">{row.email}</td><td>{at(row.joinedAt)}</td><td>{row.flight}</td><td>{row.language}</td><td>{row.group ?? 'Unassigned'}</td><td>{BOARDING[row.boarding]}</td><td>{ACCESS[row.access]}</td><td>{row.lastEmail ? `${row.lastEmail.template} · ${row.lastEmail.state}` : 'None'}</td><td>{row.card ?? (row.boarding === 'BOARDED' ? 'Unavailable' : 'Not issued')}</td>
+              <td><button className="admin-button" disabled={busy} onClick={() => compose(row)}>Write email</button></td></tr>)}</tbody>
+          </table></div>
+  </>;
 }

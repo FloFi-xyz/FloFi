@@ -1615,3 +1615,27 @@ queueing writers behind it.
 
 Emergency reversal (0044 as head only): move every account link back to a wallet only by relinking in FloFi; dropping the two tables removes the
 account links and must be an owner decision. No wallet-level link, automation or occurrence depends on them.
+
+## 37. Certificate 0045_flight_followups
+
+BUILD-ADMIN-V2-001 extends the 0028 certificate through 0045 after the exact
+0029–0044 chain. SHA-256 of `0045_flight_followups.sql` is
+`f3546f1736f729e26caa173ff51d76b94945103bc15dc3d1d358e582d288d539`.
+
+The migration creates an empty request table and a recent-history index. It
+widens the outbox template constraint to accept campaign-only version 1
+FOLLOW_UP rows with a list entry. Validation takes a table lock with a five
+second lock timeout. Existing records stay intact. The foreign keys delete
+the message with its list entry or pruned outbox row. A request remains queued
+until an enabled worker processes it. The operator cannot edit queued copy.
+The worker binds one batch per cycle under an advisory lock in one transaction.
+The worker skips scheduling on older schemas and while grants are unavailable.
+
+Deploy the certificate and renderer everywhere before migrating. A prior build
+rejects schema 45. With the direct owner connection run the command in
+[Admin V2 rollout](ADMIN-V2.md) and apply the reviewed ACL matrix. To suspend
+sends use the existing campaign pause. Keep schema 45 and the certificate
+during recovery. Never drop populated tables or remove ledger entries.
+The Flight Admin PostgreSQL suite checks the previous-schema refusal, migration,
+rerun, historical preservation, consent, confirmation and delivery rendering.
+The privilege suite checks the full chain and role matrix.

@@ -180,16 +180,15 @@ const counts = (over: Partial<ChannelCounts> = {}): ChannelCounts => {
     originsRecorded: false, ...over };
 };
 const render = (result: Parameters<typeof Section>[0]['result'], language: 'EN' | 'PT' = 'EN', environment: 'MAINNET' | 'TESTNET' = 'MAINNET', channels = '30d') =>
-  renderToStaticMarkup(createElement(Section, { result, period: channelPeriod(channels, new Date('2026-11-20T10:00:00Z')), environment, params: { range: '7d', env: environment, channels }, language }));
+  renderToStaticMarkup(createElement(Section, { result, period: channelPeriod(channels, new Date('2026-11-20T10:00:00Z')), environment, language }));
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 
 describe('BUILD-FLOFI-ADMIN-ANALYTICS-AND-SOLANA-BATCH-001 channel section', () => {
-  it('lists every channel in a fixed order with a total, an accessible period control and its notes', () => {
+  it('lists every channel in a fixed order with a total, the page period and its notes', () => {
     const html = render({ ok: true, value: counts() }), body = text(html);
     expect(html).toContain('aria-labelledby="admin-channels"');
-    expect(html).toMatch(/<nav class="admin-segmented" aria-label="Period">/);
-    expect(html).toContain('href="/admin?range=7d&amp;env=MAINNET&amp;channels=today"');
-    expect(html).toContain('href="/admin?range=7d&amp;env=MAINNET&amp;channels=30d" aria-current="true"');
+    expect(html).not.toContain('<nav');
+    expect(body).toContain('Last 30 days');
     expect([...html.matchAll(/<th scope="row">(?:<strong>)?([^<]+)</g)].map(m => m[1])).toEqual(['Web Chat', 'Web Editor', 'FloFi Web (Chat or Editor)',
       'Legacy Web (recovered history)', 'ChatGPT MCP', 'Claude MCP', 'Telegram', 'Developer API', 'Unidentified MCP client', 'Unknown origin', 'Total']);
     expect([...html.matchAll(/<td class="num">(?:<strong>)?([^<]+)</g)].map(m => m[1])).toEqual(['0', '0', '2', '0', '1', '0', '0', '0', '0', '0', '3']);
@@ -233,8 +232,7 @@ describe('BUILD-FLOFI-ADMIN-ANALYTICS-AND-SOLANA-BATCH-001 channel section', () 
       coverage: { truncated: true, runsInRange: 30_000, coveredFrom: new Date('2026-11-10T00:00:00Z') }, compositionsWithoutRecord: { MAINNET: 1, TESTNET: 0, MOCKED: 0 } });
     const pt = text(render({ ok: true, value }, 'PT', 'MAINNET', 'nope')) + text(render({ ok: false, code: 'ADMIN_CHANNEL_COUNTS_UNAVAILABLE' }, 'PT'))
       + text(render({ ok: true, value: counts() }, 'PT', 'TESTNET'));
-    for (const phrase of ['Execuções concluídas por canal', 'Canal', 'Origem desconhecida', 'Cliente MCP não identificado', 'API para desenvolvedores', 'Total', 'Hoje',
-      'Últimos 7 dias', 'Últimos 30 dias', 'Todo o período', 'Pagamento em lote conta uma vez', 'Pelo menos 3', 'Nenhuma execução concluída neste período.',
+    for (const phrase of ['Execuções concluídas por canal', 'Canal', 'Origem desconhecida', 'Cliente MCP não identificado', 'API para desenvolvedores', 'Total', 'Últimos 30 dias', 'Pagamento em lote conta uma vez', 'Pelo menos 3', 'Nenhuma execução concluída neste período.',
       'Chat na web e Editor na web são a mesma página do app', 'Editor na web', 'Chat na web', 'iniciadas diretamente no app não têm registro de origem',
       'uma aprovação registra no máximo 16 execuções, e aprovações podem ser removidas pela retenção',
       'Execuções de outros canais, como o WhatsApp, aparecem como Origem desconhecida.', 'As contagens de execuções concluídas estão indisponíveis.', 'O período solicitado não foi reconhecido'])
@@ -253,22 +251,22 @@ describe('BUILD-FLOFI-ADMIN-ANALYTICS-AND-SOLANA-BATCH-001 channel counts access
   const read = (path: string) => readFileSync(join(root, path), 'utf8');
   const sources = (dir: string): string[] => readdirSync(join(root, dir), { withFileTypes: true }).flatMap(entry =>
     entry.isDirectory() ? entry.name === 'node_modules' ? [] : sources(join(dir, entry.name)) : /\.(ts|tsx)$/.test(entry.name) && !/\.(test|spec)\./.test(entry.name) ? [join(dir, entry.name)] : []);
-  it('the loader is reachable only from the Overview page, after its Admin gate', () => {
+  it('the loader is reachable only from the guarded Users page, after its Admin gate', () => {
     // Every static or dynamic import whose relative specifier resolves to this module.
     const target = 'src/admin/analytics/channels';
     const importsChannels = (path: string) => [...read(path).matchAll(/(?:from\s+|import\(\s*)'(\.[^']+)'/g)]
       .some(([, specifier]) => relative(root, resolve(root, dirname(path), specifier!)).replace(/\.ts$/, '') === target);
     const importers = [...sources('src'), ...sources('backend')].filter(importsChannels);
-    expect(importers.sort()).toEqual(['src/app/admin/page.tsx', 'src/components/admin/channel-counts.tsx']);
+    expect(importers.sort()).toEqual(['src/components/admin/business.tsx', 'src/components/admin/channel-counts.tsx']);
     expect(read('src/components/admin/channel-counts.tsx')).not.toContain('loadChannelCounts');
-    const page = read('src/app/admin/page.tsx');
+    const page = read('src/components/admin/business.tsx');
     expect(page.indexOf('await adminPage()')).toBeGreaterThan(0);
     expect(page.indexOf('await adminPage()')).toBeLessThan(page.indexOf('loadChannelCounts('));
     expect(page).toMatch(/if \(!page\.ok\) return <AdminUnavailable/);
   });
 
-  it('the Overview never reads the counts without a live admin session', async () => {
-    const { default: AdminOverviewPage } = await import('../../app/admin/page');
+  it('Users never reads the counts without a live admin session', async () => {
+    const { default: AdminOverviewPage } = await import('../../app/admin/users/page');
     const searchParams = Promise.resolve({ channels: 'all' });
     await expect(AdminOverviewPage({ searchParams })).rejects.toThrow('NOT_FOUND'); // the console is off
     vi.stubEnv('FLOFI_ADMIN', 'enabled');
