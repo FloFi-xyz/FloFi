@@ -5,12 +5,12 @@
  * (`engine/capability-catalog.ts` `supportedAssets`, for the tokens of networks without an official catalog). The model reads them only to
  * classify a request; FloFi still decides support deterministically for every proposal, so nothing here is authority.
  */
-import { NORA_BRS, SOLANA_MAINNET_TRANSFER } from '@defi-workflow-engine/action-registry';
+import { NORA_BRS, NORA_BRS_SOURCE, SOLANA_MAINNET_TRANSFER } from '@defi-workflow-engine/action-registry';
 import { COPILOT_FEE_TIERS } from '../domain/copilot-intent';
 import { COPILOT_POOLS } from '../domain/copilot-authoring';
 import { AUTHORING_CAPABILITIES, bridgeOffers, universalNames, catalogCapabilityNetworks, copilotCapabilityNetworks, lendingAmountScopeText, lendingOffers,
   solanaLendingOffers } from '../domain/authoring-capabilities';
-import { declaredNetworkSymbols } from '../domain/asset-catalogs';
+import { declaredNetworkSymbols, resolveNetworkAsset } from '../domain/asset-catalogs';
 import { COPILOT_NETWORK_IDS, networkIdentity, networkOfCopilot, type NetworkIdentity } from '../domain/network-registry';
 import { ROUTER_NETWORK_OPTIONS } from '../domain/router-authoring';
 import { positionNetworksText } from '../domain/copilot-positions';
@@ -51,7 +51,9 @@ function routeText(route: ReturnType<typeof bridgeOffers>[number]): string {
 /** The symbols MCP discovery lists for an action on a network without an official catalog. */
 const tokensOf = (network: NetworkIdentity, action: StrategyAction) => supportedAssets('ENGINEERING', network.key as NetworkId).filter(asset => asset.actions.includes(action)).map(asset => asset.symbol);
 /** A few example symbols of a catalog network: its pinned ERC-20s, then its declared shortcuts (stable: no loaded catalog is read). */
-const examples = (network: NetworkIdentity): string => declaredNetworkSymbols(network.chain).slice(0, 5).join(', ');
+// BUILD-NORA-001: an issuer-pinned asset (Nora's BRS) is never offered as a swap example: its own line states where a route can exist.
+const examples = (network: NetworkIdentity): string => declaredNetworkSymbols(network.chain)
+  .filter(symbol => resolveNetworkAsset(network.chain, { symbol })?.source.provider !== NORA_BRS_SOURCE.provider).slice(0, 5).join(', ');
 
 /** Rule 8: which network identifiers mean real funds and which are test networks (the public product runs none of the latter). */
 export const copilotNetworkRule = (scope: NetworkScope = networkScope()): string => scope === 'ENGINEERING'

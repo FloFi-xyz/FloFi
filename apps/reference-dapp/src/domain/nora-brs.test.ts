@@ -13,6 +13,9 @@ import { fiatCandidates, lookupAsset } from './intelligence/asset-resolution';
 import { canonicalStablecoin, displayPriceAsset, knownPriceDecimals } from './price-assets';
 import { resolveUniversalAsset } from './universal-bridge-authoring';
 import { resolveAssetReference } from './asset-catalogs';
+import { commandIsValid, parseLocalCommand } from './commands';
+import { editorReducer, initialEditor } from './editor';
+import { BASE_CONTEXT } from './copilot-test-fixtures';
 
 const MINT = NORA_BRS.solana.mint, EVM = NORA_BRS.evm['eip155:8453']!;
 const OWNER = '0x' + '1'.repeat(40);
@@ -74,6 +77,11 @@ describe('BUILD-NORA-001 BRS capabilities from the existing registries', () => {
     expect(section).toContain('Never treat 1 BRS as 1 USD');
     expect(section).toContain('only a Uniswap v3 pool, checked at quote');
     expect(section).toContain('not affiliated with Nora');
+    // The catalog swap examples never offer BRS on Base or Ethereum (FloFi's Uniswap v3 venue has to quote a route first).
+    const swapLine = section.split('\n').find(line => line.startsWith('- SWAP:'))!;
+    expect(swapLine).toContain('USDT on Solana');
+    expect(swapLine).toMatch(/\bBRS\b.*on Solana/);
+    expect(swapLine.slice(swapLine.indexOf('any two tokens of the official catalog'))).not.toMatch(/\bBRS\b/);
   });
 });
 
@@ -117,5 +125,25 @@ describe('BUILD-NORA-001 BRS composes with existing operations (Chat ↔ Canvas,
     expect(composeWorkflow({ version: 1, action: 'swap', network: 'robinhood', inputAsset: 'BRS', outputAsset: 'USDG', amount: '1' }).ok).toBe(false);
     expect(composeWorkflow({ version: 1, action: 'swap', network: 'solana-devnet', inputAsset: 'BRS', outputAsset: 'SOL', amount: '1' }).ok).toBe(false);
     expect(composeWorkflow({ version: 1, action: 'supply', network: 'solana', protocol: 'kamino', asset: 'BRS', amount: '1' }).ok).toBe(false);
+  });
+});
+
+describe('BUILD-NORA-001 BRS in the deterministic chat grammar (Web Chat, Telegram and the Copilot sentences share it)', () => {
+  // Seed-derived Ed25519 wallet keys (the same as commands.test.ts).
+  const A = '2CERLkG39Jq8zc8FaVkmHjkpsptwQVFMwzvWQgdtmCzb', B = 'C4o8DvwfiPWCQPPH4AfDLBtG7vbCixVKYdwj1S4pDrty';
+  const parse = (text: string) => parseLocalCommand(text, initialEditor().workflow, BASE_CONTEXT, OWNER);
+  const node = (text: string) => editorReducer(initialEditor(), parse(text), BASE_CONTEXT).workflow.nodes.at(-1)!;
+  it('swaps USDC to BRS and BRS to USDC on Solana, by the exact BRS mint at 6 decimals', () => {
+    const command = parse('swap 100 USDC to BRS on Solana slippage 100 bps');
+    expect(command).toMatchObject({ type: 'ADD_SOLANA_SWAP', input: { network: 'Solana', from: 'USDC', to: 'BRS', amount: '100', slippage: '100' } });
+    expect(commandIsValid(command)).toBe(true);
+    expect(JSON.stringify(node('swap 250 BRS to USDC on Solana slippage 50 bps'))).toContain(`"address":"${MINT}","decimals":6`);
+    // Devnet has no BRS: never a real asset there.
+    expect(() => parse('swap 1 BRS to SOL on Solana Devnet slippage 100 bps')).toThrow();
+  });
+  it('sends BRS and pays a BRS batch on Solana', () => {
+    expect(parse(`send 50 BRS to ${A} on Solana`)).toMatchObject({ input: { network: 'Solana', asset: 'BRS', amount: '50', recipient: A } });
+    expect(parse(`pay 1 BRS to ${A} and 2 BRS to ${B} on Solana`)).toMatchObject({ type: 'ADD_BATCH_PAYMENT',
+      input: { network: 'Solana', asset: 'BRS', payments: [{ recipient: A, amount: '1' }, { recipient: B, amount: '2' }] } });
   });
 });

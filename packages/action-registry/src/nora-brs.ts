@@ -10,7 +10,8 @@
  *
  * Mainnet evidence (read-only, 2026-12-18): the Solana mint is owned by the classic SPL Token program (`TokenkegQ…`) with 6 decimals and a
  * freeze authority (Nora's Squads vault), per Jupiter's token API. Nora states that ordinary transfers between holders are not restricted;
- * only Nora mints and burns require a whitelister grant, which FloFi never performs. Simulate still re-reads every identity on chain.
+ * only Nora mints and burns require a whitelister grant, which FloFi never performs. The Jupiter swap path reads the BRS mint (owner program,
+ * initialization, decimals) from the chain before any route; every execution path reads balances and token accounts on chain.
  *
  * This module only names the asset. It is not a price, a peg, a redemption promise or a statement of liquidity, and listing BRS here does
  * not make any route executable: swaps, transfers and valuation each prove themselves from live provider state.

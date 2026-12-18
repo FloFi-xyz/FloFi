@@ -50,7 +50,7 @@ export function solanaTransferDetails(node: SemanticWorkflow['nodes'][number] | 
 }
 export const shortSolanaAddress = (address: string) => `${address.slice(0, 4)}…${address.slice(-4)}`;
 /** "send 0.5 SOL to <address> on Solana [Devnet]" (also transfer / pay). Only verified symbols or an explicit mint; the recipient is required. */
-export const SOLANA_TRANSFER_PATTERN = /^(?:send|transfer|pay|enviar?|transferir)\s+([0-9]+(?:[.,][0-9]+)?)\s+(SOL|USDC|USDT|devUSDC)\s+(?:to|para)\s+([1-9A-HJ-NP-Za-km-z]{32,44})(?:\s+(?:on|na|em)\s+Solana(\s+Devnet)?)?\s*[.!]?$/i;
+export const SOLANA_TRANSFER_PATTERN = /^(?:send|transfer|pay|enviar?|transferir)\s+([0-9]+(?:[.,][0-9]+)?)\s+(SOL|USDC|USDT|BRS|devUSDC)\s+(?:to|para)\s+([1-9A-HJ-NP-Za-km-z]{32,44})(?:\s+(?:on|na|em)\s+Solana(\s+Devnet)?)?\s*[.!]?$/i;
 export function parseSolanaTransferChat(text: string): SolanaTransferInput | null {
   const match = SOLANA_TRANSFER_PATTERN.exec(text.trim());
   if (!match) return null;

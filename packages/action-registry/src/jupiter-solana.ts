@@ -4,7 +4,8 @@
  * Sources: https://developers.jup.ag/docs/swap/build and
  * https://developers.jup.ag/docs/openapi-spec/swap/v2/swap.yaml (checked 2026-10-01).
  * The API has no cluster parameter; devnet mints return "No routes found". Execution is mainnet-only.
- * Mint owners/decimals and the executable Jupiter program were read from mainnet-beta at slot 452337813.
+ * Mint owners/decimals and the executable Jupiter program were read from mainnet-beta at slot 452337813 (SOL, USDC, USDT). BUILD-NORA-001: BRS was
+ * not part of that read; the swap compiler reads its mint from the chain before every route (`verifyUnlistedMints`).
  */
 import { DIRECT_SWAP_MAXIMUM_SLIPPAGE_BPS } from '@defi-workflow-engine/workflow-contracts';
 import { NORA_BRS } from './nora-brs.js';

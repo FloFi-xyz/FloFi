@@ -25,7 +25,8 @@ Read-only mainnet evidence, 2026-12-18 (indexer reads, not direct RPC):
   FloFi uses Nora's documented name "Brazilian Real Stablecoin".
 - Nora states that ordinary transfers between holders are not restricted; only Nora mints and burns need a whitelister grant.
 
-Simulate still re-reads every identity, decimals and token program on chain before any wallet request.
+Before any route, the Jupiter swap compiler reads the BRS mint from the chain (classic SPL Token owner, initialized, 6 decimals), as it does
+for unlisted mints; SOL, USDC and USDT keep their earlier slot read. Every execution path reads balances and token accounts on chain.
 
 ## What changed
 
@@ -52,20 +53,36 @@ Simulate still re-reads every identity, decimals and token program on chain befo
 | Research / compare / pools | Existing address-keyed CoinGecko tools | Same | Same; GeckoTerminal lists no pools |
 | Swap | Implemented via Jupiter; a real route must be quoted at Simulate | Authorable; **no executable route today** | Authorable; **no executable route today** |
 | Transfer | Implemented (SPL `TransferChecked`, batch payment) | Implemented (catalog ERC-20 transfer) | Implemented (catalog ERC-20 transfer) |
-| Lending, liquidity, bridging | Not offered | Not offered | Not offered |
+| Lending, liquidity | Not offered | Not offered | Not offered |
+| Bridging | Not advertised (see below) | Not advertised | Not advertised |
 
 Route evidence (GeckoTerminal and DexScreener, 2026-12-18, read-only):
 
-- Solana: Meteora DLMM BRS/USDC (about $63k reserve). Jupiter lists BRS as verified with about $29k liquidity. No live Jupiter quote was
-  requested from this build environment.
+- Solana: Meteora DLMM BRS/USDC (about $63k reserve). Read-only Jupiter quotes (`lite-api.jup.ag/swap/v1/quote`, the Metis router FloFi's
+  `swap/v2/build` uses; context slot 482897515, 50 bps): 100 BRS → 17.541438 USDC (minimum 17.453731, price impact about 0.09%) and
+  100 USDC → 569.508730 BRS (price impact about 0.008%), both one hop through Meteora DLMM. A quote is not an execution; FloFi re-quotes and
+  simulates before any signature.
 - Base: BRS pools exist on Uniswap v4, Aerodrome Slipstream and Curve. There is **no Uniswap v3 pool**. FloFi's EVM catalog swap executes only
   through Uniswap v3 (factory `getPool` per fee tier, then QuoterV2), so a Base BRS swap stops at the quote with no route. Adding a v4,
   Aerodrome or aggregator provider would be a new protocol integration, which this build does not authorize.
 - Ethereum: no BRS pool on any indexed venue. Total supply about 356 BRS.
 
+Bridging: this build adds no bridge integration (no Nora LayerZero OFT path). The existing Universal Router already took any registered or
+exactly referenced token, so BRS can be authored there by symbol now; it runs only if Relay, LI.FI, Mayan or Across returns a real quote,
+and FloFi does not present BRS bridging as a supported capability.
+
+Operational notes from review:
+
+- Uniswap token list collisions: a future list entry with the ticker `BRS` at another address, or Nora's address under another identity,
+  fails the whole Base or Ethereum list projection closed (pinned assets still resolve), exactly as for USDC and WETH today. The published
+  list (`@uniswap/default-token-list` 23.1.0, 2026-12-17) has no such entry. Excluding such a twin instead of failing is an owner decision.
+- Solana portfolio display of BRS depends on Jupiter's verified list, which includes BRS today; swaps and transfers use FloFi's registry.
+- Nora's logo is loaded by the user's browser from `static.nora.finance` (presentation only, no server fetch), like the existing
+  CoinGecko and explorer logo hosts.
+
 ## Not proven here
 
-- No swap or transfer was executed. No live Jupiter quote, RPC read or wallet flow ran from the build environment, which cannot reach
-  Solana/Base/Ethereum RPC, Jupiter or CoinGecko directly.
+- No swap or transfer was executed and no wallet flow ran. The build environment cannot reach Solana/Base/Ethereum RPC, Jupiter or CoinGecko
+  directly; the evidence above was read through public indexer and quote APIs, not through FloFi's own runtime.
 - Tests use closed, in-process fakes. They prove identity, precision, resolution, BRL/USD separation, allowlist scope, portfolio discovery
   and Chat/Canvas composition, not provider uptime or execution.

@@ -257,7 +257,7 @@ export function normalizeStrategy(spec: StrategySpec): { readonly strategy: Stra
         }
         if (spec.network !== 'solana') return symbol(spec.network, written);
         // CG-007: an exact SPL mint with its decimals (`mint@decimals`, the `strategyAsset` FloFi's market tools return) is never matched by symbol: SOL,
-        // USDC and USDT at their own mint and decimals read as themselves (one meaning, one hash); any other is kept exactly as written, and Simulate
+        // USDC, USDT and (BUILD-NORA-001) BRS at their own mint and decimals read as themselves (one meaning, one hash); any other is kept exactly as written, and Simulate
         // verifies the mint, its token program and its decimals on chain (CG-005).
         if (isSolanaTokenReference(written)) {
           const [mint, decimals] = written.split('@') as [string, string];
