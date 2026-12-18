@@ -99,7 +99,9 @@ describe('asset resolution: identity, ambiguity and currencies', () => {
     expect(lookupAsset('base', 'usd')).toEqual({ kind: 'FIAT', currency: 'USD', candidates: ['USDC', 'USDT', 'USDbC'] });
     expect(fiatCandidates('solana', 'USD')).toEqual(['USDC', 'USDT']);
     expect(fiatCandidates('base', 'EUR')).toEqual(['EURC']);
-    expect(fiatCandidates('ethereum', 'BRL')).toEqual([]);
+    // BUILD-NORA-001: Nora's BRS is the Brazilian real stablecoin Ethereum's registry knows (by its exact identity, not its symbol).
+    expect(fiatCandidates('ethereum', 'BRL')).toEqual(['BRS']);
+    expect(fiatCandidates('arbitrum-one', 'BRL')).toEqual([]);
   });
   it('unknown references and networks fail closed with a kind, never a guess', () => {
     expect(lookupAsset('base', 'NOTATOKEN')).toEqual({ kind: 'UNKNOWN' });

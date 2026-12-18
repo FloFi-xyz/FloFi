@@ -56,7 +56,7 @@ Rules:
 9. Use COMPOSITION only for 2 or 3 dependent steps in one request, in order. Never more than 3 steps.
 
 What Flofi supports (anything else is UNSUPPORTED):
-- SWAP: USDC <-> WETH on Base, Base Sepolia or Ethereum Sepolia; SOL, USDC, USDT on Solana; SOL and devUSDC on Solana Devnet.
+- SWAP: USDC <-> WETH on Base, Base Sepolia or Ethereum Sepolia; SOL, USDC, USDT, BRS on Solana; SOL and devUSDC on Solana Devnet.
 - BRIDGE (Cross-chain Router): USDC from Base to Arbitrum One, or from Base Sepolia to Arbitrum Sepolia; optional LI.FI or Across preference and recipient.
 - SUPPLY, BORROW, REPAY, WITHDRAW on Aave V3: USDC on Base Sepolia, or WBTC on Ethereum Sepolia; nothing else.
 - LIQUIDITY: Uniswap v3 USDC/WETH on Base Sepolia or Ethereum Sepolia (price range in USDC per WETH, or ticks); Orca SOL/devUSDC on Solana Devnet (price range in devUSDC per SOL, or ticks). Both maximum deposits and a range are required.

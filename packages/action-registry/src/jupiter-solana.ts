@@ -7,8 +7,9 @@
  * Mint owners/decimals and the executable Jupiter program were read from mainnet-beta at slot 452337813.
  */
 import { DIRECT_SWAP_MAXIMUM_SLIPPAGE_BPS } from '@defi-workflow-engine/workflow-contracts';
+import { NORA_BRS } from './nora-brs.js';
 export const SOLANA_MAINNET_CHAIN = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
-export type SolanaTokenSymbol = 'SOL' | 'USDC' | 'USDT';
+export type SolanaTokenSymbol = 'SOL' | 'USDC' | 'USDT' | 'BRS';
 export type SolanaToken = { readonly symbol: SolanaTokenSymbol; readonly mint: string; readonly decimals: number;
   readonly native: boolean; readonly maximumAmount: string };
 export const SOLANA_MAINNET_TOKENS: Readonly<Record<SolanaTokenSymbol, SolanaToken>> = Object.freeze({
@@ -16,6 +17,9 @@ export const SOLANA_MAINNET_TOKENS: Readonly<Record<SolanaTokenSymbol, SolanaTok
   SOL: Object.freeze({ symbol: 'SOL', mint: 'So11111111111111111111111111111111111111112', decimals: 9, native: true, maximumAmount: (2n ** 64n - 1n).toString() }),
   USDC: Object.freeze({ symbol: 'USDC', mint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', decimals: 6, native: false, maximumAmount: (2n ** 64n - 1n).toString() }),
   USDT: Object.freeze({ symbol: 'USDT', mint: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB', decimals: 6, native: false, maximumAmount: (2n ** 64n - 1n).toString() }),
+  // BUILD-NORA-001: Nora's BRS (a BRL stablecoin, classic SPL Token program, 6 decimals; see nora-brs.ts). The only addition to this list:
+  // listing it names the asset, it does not price it or make a route executable (Jupiter must return a real route at Simulate).
+  BRS: Object.freeze({ symbol: 'BRS', mint: NORA_BRS.solana.mint, decimals: NORA_BRS.decimals, native: false, maximumAmount: (2n ** 64n - 1n).toString() }),
 });
 export const JUPITER_SOLANA_MAINNET = Object.freeze({
   network: 'Solana', cluster: 'mainnet-beta', chain: SOLANA_MAINNET_CHAIN, walletChain: 'solana:mainnet',

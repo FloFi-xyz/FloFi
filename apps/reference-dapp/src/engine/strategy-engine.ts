@@ -263,7 +263,8 @@ export function normalizeStrategy(spec: StrategySpec): { readonly strategy: Stra
           const [mint, decimals] = written.split('@') as [string, string];
           return Object.values(SOLANA_MAINNET_TOKENS).find(token => token.mint === mint && token.decimals === Number(decimals))?.symbol ?? written;
         }
-        const upper = written.toUpperCase(); return upper === 'SOLANA' ? 'SOL' : ['SOL', 'USDC', 'USDT'].includes(upper) ? upper : symbol(spec.network, written); };
+        // BUILD-NORA-001: every listed Solana mainnet token (SOL, USDC, USDT, BRS) reads as its registry symbol.
+        const upper = written.toUpperCase(); return upper === 'SOLANA' ? 'SOL' : Object.values(SOLANA_MAINNET_TOKENS).some(token => token.symbol === upper) ? upper : symbol(spec.network, written); };
       return { notes, strategy: { version: 1, action: 'swap', network: spec.network, inputAsset: canonical(spec.inputAsset), outputAsset: canonical(spec.outputAsset), amount: spec.amount, slippageBps: slippage! } };
     }
     // BUILD AAVE-V3-EXPANSION-001: a lending asset is canonical as its Aave market's reserve label (exact identity, independent of whether the

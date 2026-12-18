@@ -20,7 +20,7 @@ import { COPILOT_FEE_TIERS, COPILOT_LIMITS, CopilotIntentError, parseCopilotInte
   type CopilotLegacyAsset, type CopilotLendingAction, type CopilotLiquidityAction, type CopilotMissingField, type CopilotNetwork, type CopilotSwapAction,
   type CopilotTransferAction } from './copilot-intent';
 import { copilotCopy, type CopilotCopy, type CopilotLanguage, type NetworkSubject, type Subject } from './copilot-messages';
-import { AAVE_V3_AMOUNT_POLICY, assetDisplayName, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY, solanaTransferAsset, type CanonicalAsset } from '@defi-workflow-engine/action-registry';
+import { AAVE_V3_AMOUNT_POLICY, assetDisplayName, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY, SOLANA_MAINNET_TOKENS, solanaTransferAsset, type CanonicalAsset } from '@defi-workflow-engine/action-registry';
 import { solanaTransferProfileFor } from './solana-transfer-authoring';
 import { copilotNetworksFor, lendingOffers, routeLabels, type StrategyAction } from './authoring-capabilities';
 import { lendingProfileFor, lendingReservesFor } from './supply-authoring';
@@ -807,7 +807,8 @@ function planSwap(a: CopilotSwapAction, g: Grounding): Plan {
   const solana = (written: string) => { if (!devnet && isSolanaTokenReference(written)) return written;
     const asset = legacyAsset(written) ?? written.toUpperCase();
     return asset === 'SOL' ? 'SOL' : devnet ? (asset === 'DEVUSDC' || asset === 'USDC' ? 'devUSDC' : refuse(m.devnetSwapTokens))
-      : asset === 'USDC' || asset === 'USDT' ? asset : refuse(m.solanaSwapTokens); };
+      // BUILD-NORA-001: the listed Solana mainnet SPL tokens (USDC, USDT, BRS) by their registry symbol; never another symbol.
+      : Object.values(SOLANA_MAINNET_TOKENS).some(token => !token.native && token.symbol === asset) ? asset : refuse(m.solanaSwapTokens); };
   const from = solana(input), to = solana(output);
   if (from === to) reject('INVALID_ASSET_PAIR', m.differentTokens);
   return { sentence: `swap ${amount} ${from} to ${to} on ${devnet ? 'Solana Devnet' : 'Solana'} slippage ${slippage} bps`, expect: 'ADD_SOLANA_SWAP', notes };

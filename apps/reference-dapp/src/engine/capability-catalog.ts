@@ -84,7 +84,7 @@ function assetEntries(): Entry[] {
   // address with its decimals and token program, and verified on chain.
   for (const profile of SOLANA_TRANSFER_PROFILES) for (const a of profile.assets)
     out.push({ chain: profile.chain, symbol: a.symbol, address: a.mint, decimals: a.decimals, action: 'transfer', source: `solana-transfer:${profile.network}` });
-  // KAN-20: a Solana Batch Payment pays exactly the verified mainnet transfer assets (SOL, USDC, USDT); never Devnet, never another mint.
+  // KAN-20: a Solana Batch Payment pays exactly the verified mainnet transfer assets (SOL, USDC, USDT, BRS); never Devnet, never another mint.
   for (const a of SOLANA_MAINNET_TRANSFER.assets)
     out.push({ chain: SOLANA_MAINNET_TRANSFER.chain, symbol: a.symbol, address: a.mint, decimals: a.decimals, action: 'batch_payment', source: 'solana-batch-payment:Solana' });
   for (const profile of ORCA_LIQUIDITY_PROFILES) for (const t of [profile.token0, profile.token1])

@@ -185,7 +185,7 @@ describe('one network per crypto action', () => {
 describe('KAN-39 token selection by the operation network', () => {
   it('changes a Solana Send card asset (it used to keep SOL whatever was picked), on the card and through the editor', () => {
     const solana = selectCryptoNetwork('transfer', 'Solana');
-    expect(cryptoTokenOptions(solana, 'source')).toEqual(['SOL', 'USDC', 'USDT']);
+    expect(cryptoTokenOptions(solana, 'source')).toEqual(['SOL', 'USDC', 'USDT', 'BRS']);
     expect(selectCryptoToken(solana, 'source', 'USDC')).toEqual({ action: 'transfer', network: 'Solana', from: 'USDC' });
     expect(selectCryptoToken({ ...solana, from: 'USDC' }, 'source', 'USDT')).toEqual({ action: 'transfer', network: 'Solana', from: 'USDT' });
     expect(() => selectCryptoToken(solana, 'source', 'WETH')).toThrow('ACTION_TOKEN_UNSUPPORTED');

@@ -86,7 +86,7 @@ describe('PR #254 follow-up: a suggestion\'s template is filled part by part ins
     const onBase = fill(fill(text, swap, 3, 'Base'), swap, 1, 'USDC'), baseParts = templateFields(onBase, swap);
     expect(fieldSuggestions(swap, baseParts, baseParts[2]!)).toEqual(['ETH', 'WETH']);
     const onSolana = fill(text, swap, 3, 'Solana'), solanaParts = templateFields(onSolana, swap);
-    expect(fieldSuggestions(swap, solanaParts, solanaParts[1]!)).toEqual(['SOL', 'USDC', 'USDT']);
+    expect(fieldSuggestions(swap, solanaParts, solanaParts[1]!)).toEqual(['SOL', 'USDC', 'USDT', 'BRS']);
     // Earn yield and collateral use Aave's networks and reserves; liquidity its pool networks.
     const yieldSession = sessionOf('yield', 'EN'), yieldParts = templateFields(template('yield', 'EN'), yieldSession);
     expect(fieldSuggestions(yieldSession, yieldParts, yieldParts[2]!)).toEqual(['Base', 'Arbitrum One', 'Ethereum']);

@@ -10,6 +10,8 @@ import { actionRegistrySchema, type ActionRegistry } from "./schemas.js";
 export { actionRegistrySchema } from "./schemas.js";
 export { referenceRegistry } from "./reference-registry.js";
 export { baseAssetRegistry } from "./base-assets.js";
+export { NORA_BRS, NORA_BRS_CHAINS, NORA_BRS_SOURCE, isNoraBrs, registeredStablecoinCurrency } from "./nora-brs.js";
+export type { StablecoinCurrency } from "./nora-brs.js";
 export { JUPITER_SOLANA_MAINNET, SOLANA_MAINNET_CHAIN, SOLANA_MAINNET_TOKENS, solanaTokenByMint } from "./jupiter-solana.js";
 export type { SolanaToken, SolanaTokenSymbol } from "./jupiter-solana.js";
 export { ORCA_WHIRLPOOLS_DEVNET, SOLANA_DEVNET_CHAIN, SOLANA_DEVNET_TOKENS, solanaDevnetTokenByMint } from "./solana-devnet.js";

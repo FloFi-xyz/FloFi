@@ -36,9 +36,9 @@ const PT_COMPOSITION = () => activeNetworkScope() === 'PUBLIC_MAINNET' ? 'O FloF
  * `rejection` entry, each language's sentence is chosen by `copilotCopy(language)`, not looked up in the product catalog.
  */
 const BATCH_PAYMENT_AVAILABILITY_EN = 'Batch Payments are available for native ETH and catalog tokens on Base, Arbitrum One, Ethereum and Robinhood Chain '
-  + '(never Stock Tokens), and for SOL, USDC and USDT on Solana.';
+  + '(never Stock Tokens), and for SOL, USDC, USDT and BRS on Solana.';
 const BATCH_PAYMENT_AVAILABILITY_PT = 'Pagamentos em lote estão disponíveis para ETH nativo e tokens do catálogo na Base, Arbitrum One, Ethereum e Robinhood Chain '
-  + '(nunca Stock Tokens), e para SOL, USDC e USDT na Solana.';
+  + '(nunca Stock Tokens), e para SOL, USDC, USDT e BRS na Solana.';
 const BATCH_PAYMENT_REJECTION_EN = {
   BATCH_PAYMENT_DUPLICATE_RECIPIENT: 'A recipient appears more than once. A Batch Payment pays each recipient once, and FloFi never merges or drops a payment: '
     + 'give that recipient one amount.',
@@ -263,7 +263,7 @@ const EN = {
   aaveNativeEth: 'Native ETH is not an Aave V3 reserve. Flofi can use WETH (wrapped ETH) instead, which your wallet must hold. Use WETH?',
   wrapNote: 'ETH ⇄ WETH is a 1:1 WETH9 wrap or unwrap on the same network: no pool, no price and no slippage.',
   devnetSwapTokens: 'Solana Devnet swaps support SOL and devUSDC.',
-  solanaSwapTokens: 'Solana swaps support SOL, USDC and USDT.',
+  solanaSwapTokens: 'Solana swaps support SOL, USDC, USDT and BRS.',
   routerRoutes: 'The Cross-chain Router bridges USDC from Base to Arbitrum One, or from Base Sepolia to Arbitrum Sepolia.',
   whichRoute: 'Which route do you mean?',
   routerSourceNote: 'Source Base Sepolia: the only source for Arbitrum Sepolia.',
@@ -558,7 +558,7 @@ const PT: CopilotCopy = {
   aaveNativeEth: 'ETH nativo não é uma reserva da Aave V3. O Flofi pode usar WETH (ETH encapsulado), que precisa estar na sua carteira. Usar WETH?',
   wrapNote: 'ETH ⇄ WETH é um wrap ou unwrap 1:1 do WETH9 na mesma rede: sem pool, sem preço e sem slippage.',
   devnetSwapTokens: 'Swaps na Solana Devnet aceitam SOL e devUSDC.',
-  solanaSwapTokens: 'Swaps na Solana aceitam SOL, USDC e USDT.',
+  solanaSwapTokens: 'Swaps na Solana aceitam SOL, USDC, USDT e BRS.',
   routerRoutes: 'O Cross-chain Router faz bridge de USDC da Base para a Arbitrum One, ou da Base Sepolia para a Arbitrum Sepolia.',
   whichRoute: 'Qual rota você quer dizer?',
   routerSourceNote: 'Origem Base Sepolia: a única origem para a Arbitrum Sepolia.',
@@ -806,7 +806,7 @@ const routesText = (language: CopilotLanguage) => routeLabels().join(language ==
 const EN_MAINNET: Partial<CopilotCopy> = {
   defaultNetworkNote: (subject: string, network: string) => `${subject} is available only on ${network}, so Flofi used it. ${network} uses real funds.`,
   get evmSwapTokens() { return `Flofi swaps official catalog tokens on ${catalogNetworkNames('EN')}.`; },
-  devnetSwapTokens: 'Solana swaps support SOL, USDC and USDT.',
+  devnetSwapTokens: 'Solana swaps support SOL, USDC, USDT and BRS.',
   get routerRoutes() { return `The Cross-chain Router bridges ${routesText('EN')}.`; },
   routerMixed: 'Flofi bridges between mainnets only. Which route do you mean?',
   poolOptions: ['Uniswap v3 on Base', 'Orca on Solana', 'Uniswap v3 on Ethereum'],
@@ -827,7 +827,7 @@ const EN_MAINNET: Partial<CopilotCopy> = {
 const PT_MAINNET: Partial<CopilotCopy> = {
   defaultNetworkNote: (subject: string, network: string) => `${subject} só está disponível na ${network}, então o Flofi a usou. A ${network} usa fundos reais.`,
   get evmSwapTokens() { return `O Flofi faz swap de tokens do catálogo oficial na ${catalogNetworkNames('PT')}.`; },
-  devnetSwapTokens: 'Swaps na Solana aceitam SOL, USDC e USDT.',
+  devnetSwapTokens: 'Swaps na Solana aceitam SOL, USDC, USDT e BRS.',
   get routerRoutes() { return `O Cross-chain Router faz bridge ${routesText('PT')}.`; },
   routerMixed: 'O Flofi faz bridge apenas entre mainnets. Qual rota você quer?',
   poolOptions: ['Uniswap v3 na Base', 'Orca na Solana', 'Uniswap v3 na Ethereum'],

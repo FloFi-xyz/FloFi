@@ -12,7 +12,7 @@
  *
  * Pure and read-only: a FOUND identity is display/authoring evidence only — Simulate re-validates every identity against its official source.
  */
-import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
+import { SOLANA_MAINNET_TOKENS, registeredStablecoinCurrency } from '@defi-workflow-engine/action-registry';
 import { UNIVERSAL_NETWORKS, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { networkCatalog, resolveAssetReference } from '../asset-catalogs';
 import { networkIdentity } from '../network-registry';
@@ -41,6 +41,12 @@ export function fiatReference(reference: string | null | undefined): FiatCurrenc
 /** Stablecoin symbols of a currency, by the catalog's own symbols (USD → USDC, USDT, USDbC, …); never a list FloFi maintains. */
 const ofCurrency = (currency: FiatCurrency) => (symbol: string) => symbol.toUpperCase().startsWith(currency) && symbol.length > currency.length;
 /**
+ * BUILD-NORA-001: a registered stablecoin identity whose currency is known by its exact chain + address + decimals (BRL → Nora's BRS), never by
+ * its symbol. The symbol rule above stays as it was for every other asset.
+ */
+const ofRegisteredCurrency = (currency: FiatCurrency, chain: string, address: string | null, decimals: number) =>
+  registeredStablecoinCurrency(chain, address, decimals) === currency;
+/**
  * The stablecoins of `currency` a network's registries know: the validated catalog's ERC-20s (pinned and featured ones first), Solana's
  * registered SPL tokens, at most four. Empty when the network has none — the caller then says so instead of guessing.
  */
@@ -48,11 +54,13 @@ export function fiatCandidates(network: string, currency: FiatCurrency): readonl
   const identity = networkIdentity(network);
   if (!identity) return [];
   if (identity.chain.startsWith('solana:'))
-    return identity.environment === 'MAINNET' ? Object.values(SOLANA_MAINNET_TOKENS).map(token => token.symbol).filter(ofCurrency(currency)).slice(0, 4) : [];
+    return identity.environment === 'MAINNET' ? Object.values(SOLANA_MAINNET_TOKENS)
+      .filter(token => ofCurrency(currency)(token.symbol) || ofRegisteredCurrency(currency, identity.chain, token.mint, token.decimals)).map(token => token.symbol).slice(0, 4) : [];
   const catalog = networkCatalog(identity.chain);
   if (!catalog) return [];
   const featured = new Set(catalog.featured);
-  const symbols = [...catalog.assets].filter(asset => asset.kind === 'ERC20' && ofCurrency(currency)(asset.symbol))
+  const symbols = [...catalog.assets].filter(asset => asset.kind === 'ERC20' && (ofCurrency(currency)(asset.symbol)
+    || ofRegisteredCurrency(currency, identity.chain, asset.address, asset.decimals)))
     .sort((a, b) => Number(featured.has(b.id)) - Number(featured.has(a.id)) || a.symbol.length - b.symbol.length || a.symbol.localeCompare(b.symbol))
     .map(asset => asset.symbol);
   return [...new Set(symbols)].slice(0, 4);

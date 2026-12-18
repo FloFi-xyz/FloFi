@@ -1,0 +1,71 @@
+# BUILD-NORA-001: BRS on-chain integration
+
+Nora Finance's BRS (Brazilian Real Stablecoin) is registered as a FloFi asset on Solana, Base and Ethereum mainnet through the existing
+registries. No Nora API, credentials, whitelisting, minting, redemption, Pix or bridge integration is part of this build. FloFi is not
+a Nora partner, and nothing here states or implies a guaranteed BRS value, redemption or liquidity.
+
+## Canonical identity
+
+Source of truth: <https://docs.nora.finance/integrate/addresses> and
+<https://docs.nora.finance/integrate/core-concepts/brs-token>, read 2026-12-18. Production identities only.
+
+| Network | Identity | Decimals | Token standard |
+| --- | --- | --- | --- |
+| Solana mainnet-beta | `BRSxQRUaGswjLs7ewcH7uXj3r7SgmfKSSLLXyCKHZtUo` | 6 | SPL mint, classic SPL Token program |
+| Base (eip155:8453) | `0x0000006238e3C7797Ae71827da303560bae1B125` | 6 | ERC-20 (upgradeable proxy) |
+| Ethereum (eip155:1) | `0x0000006238e3C7797Ae71827da303560bae1B125` | 6 | ERC-20 (upgradeable proxy) |
+
+Nora's sandbox identities (`BRS2CELW…pBk4`, `0x0000884179F8…B125`) are a different asset and are never registered. The same EVM address on
+Polygon, Optimism or any other chain is outside this build and does not resolve as BRS.
+
+Read-only mainnet evidence, 2026-12-18 (indexer reads, not direct RPC):
+
+- Solana (Jupiter token API): owner program `TokenkegQ…`, 6 decimals, Jupiter `verified`, freeze authority set (Nora's Squads vault).
+- Base and Ethereum (Blockscout token API): `symbol=BRS`, `decimals=6`, type ERC-20. The on-chain name is "Nora Brazilian Real Stablecoin";
+  FloFi uses Nora's documented name "Brazilian Real Stablecoin".
+- Nora states that ordinary transfers between holders are not restricted; only Nora mints and burns need a whitelister grant.
+
+Simulate still re-reads every identity, decimals and token program on chain before any wallet request.
+
+## What changed
+
+- `packages/action-registry/src/nora-brs.ts`: the single BRS identity (addresses, decimals, BRL denomination, source).
+  `registeredStablecoinCurrency` records BRL for the exact identity only, never by symbol.
+- Base and Ethereum pinned catalogs (`asset-registry.ts`): BRS pinned with Nora's provenance and Nora's published logo
+  (`asset-logo-rules.ts`, Nora's own prefix only). A token list that lists another `BRS` ticker, or Nora's address under another identity,
+  fails closed (`*_PINNED_ASSET_MISMATCH`), as for every pin.
+- Solana: `SOLANA_MAINNET_TOKENS` gains exactly the BRS mint (SOL, USDC, USDT unchanged; unlisted-mint policy unchanged). The verified
+  Solana transfer registry gains BRS (`spl-token`), so Send and Solana Batch Payment take it.
+- BRL semantics: `fiatCandidates` offers BRS for R$ / reais / BRL and never for USD. BRS is not in `CANONICAL_STABLECOINS`, so no USD feed or
+  nominal peg values it. Its USD value comes only from CoinGecko on-chain data for its exact address, when available.
+- Copilot capability text (shared by Web Chat, MCP planning and Telegram): Solana transfer assets are generated from the registry, and one
+  BRS line states its denomination, identities, "never 1 BRS = 1 USD", and which swap routes FloFi can execute.
+- MCP/Developer schema text and the Solana batch asset enum (`docs/developer/openapi.json` regenerated).
+
+## Capability matrix
+
+| Capability | Solana | Base | Ethereum |
+| --- | --- | --- | --- |
+| Registry identity, search, Canvas selectors | Implemented | Implemented | Implemented |
+| Portfolio discovery | Implemented (needs BRS in Jupiter's verified list, which it is today) | Implemented (pinned) | Implemented (pinned) |
+| USD valuation | Only from CoinGecko on-chain price for the exact mint; otherwise "unavailable" | Same, exact contract | Same, exact contract |
+| Research / compare / pools | Existing address-keyed CoinGecko tools | Same | Same; GeckoTerminal lists no pools |
+| Swap | Implemented via Jupiter; a real route must be quoted at Simulate | Authorable; **no executable route today** | Authorable; **no executable route today** |
+| Transfer | Implemented (SPL `TransferChecked`, batch payment) | Implemented (catalog ERC-20 transfer) | Implemented (catalog ERC-20 transfer) |
+| Lending, liquidity, bridging | Not offered | Not offered | Not offered |
+
+Route evidence (GeckoTerminal and DexScreener, 2026-12-18, read-only):
+
+- Solana: Meteora DLMM BRS/USDC (about $63k reserve). Jupiter lists BRS as verified with about $29k liquidity. No live Jupiter quote was
+  requested from this build environment.
+- Base: BRS pools exist on Uniswap v4, Aerodrome Slipstream and Curve. There is **no Uniswap v3 pool**. FloFi's EVM catalog swap executes only
+  through Uniswap v3 (factory `getPool` per fee tier, then QuoterV2), so a Base BRS swap stops at the quote with no route. Adding a v4,
+  Aerodrome or aggregator provider would be a new protocol integration, which this build does not authorize.
+- Ethereum: no BRS pool on any indexed venue. Total supply about 356 BRS.
+
+## Not proven here
+
+- No swap or transfer was executed. No live Jupiter quote, RPC read or wallet flow ran from the build environment, which cannot reach
+  Solana/Base/Ethereum RPC, Jupiter or CoinGecko directly.
+- Tests use closed, in-process fakes. They prove identity, precision, resolution, BRL/USD separation, allowlist scope, portfolio discovery
+  and Chat/Canvas composition, not provider uptime or execution.

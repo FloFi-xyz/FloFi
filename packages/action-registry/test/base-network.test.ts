@@ -53,16 +53,17 @@ describe('BUILD-BASE-001 Base asset catalog (Uniswap Labs Default Token List pol
   it('merges the code-pinned ETH/USDC/WETH with every policy-conforming Base entry of the source', () => {
     expect(catalog.chain).toBe('eip155:8453');
     expect(isBaseNetworkCatalog(catalog)).toBe(true);
-    // 18 Base records: USDC and WETH stay pinned, 1INCH is outside the symbol grammar → 15 listed + 3 pinned.
-    expect(catalog.assets).toHaveLength(18);
-    expect(catalog.assets.slice(0, 3).map(asset => asset.symbol)).toEqual(['ETH', 'USDC', 'WETH']);
-    expect(catalog.assets.slice(0, 3)).toEqual(BASE_BASE_ASSETS.assets);
-    // BUILD-BASE-001 (intentional change, owner addendum): a reviewed-prefix `logoURI` is kept as presentation metadata; pinned assets keep none.
+    // 18 Base records: USDC and WETH stay pinned, 1INCH is outside the symbol grammar → 15 listed + 4 pinned (BUILD-NORA-001: BRS, from Nora).
+    expect(catalog.assets).toHaveLength(19);
+    expect(catalog.assets.slice(0, 4).map(asset => asset.symbol)).toEqual(['ETH', 'USDC', 'WETH', 'BRS']);
+    expect(catalog.assets.slice(0, 4)).toEqual(BASE_BASE_ASSETS.assets);
+    // BUILD-BASE-001 (intentional change, owner addendum): a reviewed-prefix `logoURI` is kept as presentation metadata; pinned assets keep none,
+    // except BUILD-NORA-001's BRS, which carries Nora's own published logo under Nora's own rule.
     expect(Object.fromEntries(catalog.assets.filter(asset => asset.logoUrl !== null).map(asset => [asset.symbol, asset.logoUrl]))).toEqual({
-      cbBTC: 'https://assets.coingecko.com/coins/images/40143/standard/cbbtc.webp', AERO: 'https://basescan.org/token/images/aerodrome_32.png',
+      BRS: 'https://static.nora.finance/brs/icon.png', cbBTC: 'https://assets.coingecko.com/coins/images/40143/standard/cbbtc.webp', AERO: 'https://basescan.org/token/images/aerodrome_32.png',
       DEGEN: 'https://assets.coingecko.com/coins/images/34515/large/android-chrome-512x512.png?1706198225',
       ZORA: 'https://coin-images.coingecko.com/coins/images/54693/large/zora.jpg?1741094751' });
-    expect(catalog.assets.slice(3).every(asset => asset.assetClass === 'TOKEN' && asset.kind === 'ERC20' && asset.stock === null &&
+    expect(catalog.assets.slice(4).every(asset => asset.assetClass === 'TOKEN' && asset.kind === 'ERC20' && asset.stock === null &&
       asset.source.provider === BASE_TOKEN_LIST.provider && asset.source.officialId === null)).toBe(true);
     expect(catalog.provenance.at(-1)).toEqual({ provider: 'uniswap.default-token-list', source: 'https://tokens.uniswap.org', fetchedAt: FETCHED,
       contentSha256: contentSha256(FIXTURE), officialRecords: 18, activeRecords: 17 });

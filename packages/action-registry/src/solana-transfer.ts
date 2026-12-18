@@ -44,7 +44,9 @@ export const SOLANA_MAINNET_TRANSFER: SolanaTransferProfile = Object.freeze({
   baseFeeLamports: '5000', computeUnitPriceMicroLamports: '200000', maximumComputeUnits: 200_000, reviewTtlSeconds: 60, maximumLamports: (2n ** 64n - 1n).toString(),
   assets: Object.freeze([native('SOL'),
     Object.freeze({ symbol: 'USDC', label: 'USDC', mint: SOLANA_MAINNET_TOKENS.USDC.mint, decimals: SOLANA_MAINNET_TOKENS.USDC.decimals, program: 'spl-token' as const }),
-    Object.freeze({ symbol: 'USDT', label: 'USDT', mint: SOLANA_MAINNET_TOKENS.USDT.mint, decimals: SOLANA_MAINNET_TOKENS.USDT.decimals, program: 'spl-token' as const })]),
+    Object.freeze({ symbol: 'USDT', label: 'USDT', mint: SOLANA_MAINNET_TOKENS.USDT.mint, decimals: SOLANA_MAINNET_TOKENS.USDT.decimals, program: 'spl-token' as const }),
+    // BUILD-NORA-001: Nora's BRS, owned by the classic SPL Token program (read on mainnet 2026-12-18; Simulate re-reads it).
+    Object.freeze({ symbol: 'BRS', label: 'BRS', mint: SOLANA_MAINNET_TOKENS.BRS.mint, decimals: SOLANA_MAINNET_TOKENS.BRS.decimals, program: 'spl-token' as const })]),
   explorerTx: (signature: string) => `${JUPITER_SOLANA_MAINNET.explorer}/tx/${signature}`,
 });
 export const SOLANA_DEVNET_TRANSFER: SolanaTransferProfile = Object.freeze({
