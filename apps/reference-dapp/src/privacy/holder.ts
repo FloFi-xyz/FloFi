@@ -18,9 +18,15 @@ export type CloakView = {
   readonly scan: AccountScan | null;
   readonly records: readonly OperationRecord[];
   readonly code: string | null;
+  /**
+   * BUILD-PRIVACY-009 P01: where the last attempt stopped. `unlock`: the signatures, local storage or journal (the account is locked again).
+   * `scan`: the account is unlocked but the balance could not be verified (Solana read, Cloak index or verification); Refresh retries the
+   * scan without asking the wallet again. Codes and stages only: never a key, signature, note, balance or address.
+   */
+  readonly stage: 'unlock' | 'scan' | null;
   readonly journalMode: 'account' | 'device' | null;
 };
-const LOCKED: CloakView = Object.freeze({ status: 'locked', address: null, receiveAddress: null, scan: null, records: [], code: null, journalMode: null });
+const LOCKED: CloakView = Object.freeze({ status: 'locked', address: null, receiveAddress: null, scan: null, records: [], code: null, stage: null, journalMode: null });
 let view: CloakView = LOCKED, account: CloakAccount | null = null;
 const listeners = new Set<() => void>();
 const set = (next: Partial<CloakView>) => { view = Object.freeze({ ...view, ...next }); for (const listener of listeners) listener(); };
@@ -60,21 +66,26 @@ export async function unlockCloak(session: SolanaSession, scope: string, signal:
     next.expired.addEventListener('abort', () => { if (account === next) { account = null; set(LOCKED); } }, { once: true });
     account = next;
     set({ status: 'refreshing', address: next.address, receiveAddress: next.receiveAddress, journalMode: next.journalMode });
-    const loaded = await load(next);
-    if (epoch === unlockEpoch && account === next) set({ ...loaded, status: 'ready' });
   } catch (cause) {
     if (epoch !== unlockEpoch) return;
     account?.lock(); account = null;
-    set({ ...LOCKED, status: 'failed', code: codeOf(cause) });
+    set({ ...LOCKED, status: 'failed', code: codeOf(cause), stage: 'unlock' });
+    return;
   }
+  // The keys stay unlocked when only the scan fails: the person retries with Refresh instead of signing twice again.
+  await refreshCloak();
 }
 
 export async function refreshCloak() {
   const current = account;
   if (!current) return;
-  set({ status: 'refreshing', code: null });
-  try { const loaded = await load(current); if (current === account) set({ ...loaded, status: 'ready' }); }
-  catch (cause) { if (account === current) set({ status: 'ready', code: codeOf(cause) }); }
+  set({ status: 'refreshing', code: null, stage: null });
+  try { const loaded = await load(current); if (current === account) set({ ...loaded, status: 'ready', code: null, stage: null }); }
+  catch (cause) {
+    if (account !== current) return;
+    // Never show balances or spendable notes from an earlier scan as current after a failed one.
+    set({ status: 'ready', scan: null, code: codeOf(cause), stage: current.expired.aborted ? 'unlock' : 'scan' });
+  }
 }
 
 export async function prepareCloak(intent: OperationIntent): Promise<OperationPlan> {
@@ -101,10 +112,11 @@ export async function forgetCloakRecords(includeOpen: boolean) {
   const current = account;
   if (!current) throw new Error('CLOAK_ACCOUNT_LOCKED');
   const removed = await current.journal.forget({ includeOpen });
+  await current.indexCursor.clear().catch(() => undefined);
   // The note cache and continuity pin are disposable for every account on this device; the next unlock rebuilds them.
   lockCloak();
-  await new Promise<void>(resolve => {
-    const request = indexedDB.deleteDatabase('flofi-cloak-v2');
+  for (const name of ['flofi-cloak-v2', 'flofi-cloak-cursor-v1']) await new Promise<void>(resolve => {
+    const request = indexedDB.deleteDatabase(name);
     request.onsuccess = request.onerror = request.onblocked = () => resolve();
   });
   return removed;

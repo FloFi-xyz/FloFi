@@ -3236,6 +3236,14 @@
     "scripts.test_ci_cloak_bundle": {
       "stage": "governance",
       "path": "scripts/test_ci_cloak_bundle.py"
+    },
+    "app.privacy.recovery": {
+      "path": "apps/reference-dapp/src/privacy/recovery.test.ts",
+      "stage": "unit"
+    },
+    "app.server.cloak-rpc": {
+      "path": "apps/reference-dapp/src/server/cloak-rpc.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -3584,7 +3592,11 @@
         "apps/reference-dapp/src/privacy/provider.ts",
         "apps/reference-dapp/src/privacy/recovery.ts",
         "apps/reference-dapp/src/privacy/session.ts",
-        "apps/reference-dapp/src/privacy/vault.ts"
+        "apps/reference-dapp/src/privacy/vault.ts",
+        "apps/reference-dapp/src/privacy/rpc.ts",
+        "apps/reference-dapp/src/server/cloak-rpc.ts",
+        "apps/reference-dapp/src/app/api/privacy/solana-rpc/route.ts",
+        "apps/reference-dapp/src/app/cloak-execution-action.ts"
       ],
       "suites": [
         "app.privacy.journal-sync",
@@ -3592,10 +3604,14 @@
         "app.domain.cloak-intent",
         "app.privacy.foundation",
         "app.privacy.operations",
-        "app.server.cloak-deployment"
+        "app.server.cloak-deployment",
+        "app.privacy.recovery",
+        "app.server.cloak-rpc"
       ],
       "gaps": [
         "Unit suites use isolated doubles: no wallet prompt, proof, relay submission or Mainnet settlement is exercised; owner financial acceptance is separate.",
+        "Recovery is exercised through the real SDK against SDK-encoded index pages and synthetic tree accounts; live index evidence comes only from the operator-only recovery.live.test.ts (excluded from CI).",
+        "The staging Cloak bundle is certified by artifact checks; no CI browser job runs the staging variant against a wallet.",
         "Account journal requires migration 0045 and identical wallet, origin and account key continuity.",
         "Mixed workflows, live wallet acceptance and interrupted batch recovery require additional validation."
       ]

@@ -9,6 +9,8 @@ import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 vi.mock('../app/cloak-quote-action', () => ({ cloakSwapQuote: vi.fn() }));
 vi.mock('./session', () => ({ currentPrivacyScope: vi.fn() }));
 vi.mock('../state/jupiter-store', () => ({ useJupiter: vi.fn() }));
+const gate = vi.hoisted(() => ({ result: { ok: true } as { ok: true } | { ok: false; code: string } }));
+vi.mock('../app/cloak-execution-action', () => ({ cloakExecutionGate: async () => gate.result }));
 
 function memoryStore(): JournalStore & { data: Map<string, string> } {
   const data = new Map<string, string>();
@@ -154,5 +156,66 @@ describe('BUILD-PRIVACY-005 private batch payments', () => {
     expect(parseBatchLines(`${a} 12.5\n${wallet}, 3`, '', 6)).toEqual([{ recipient: a, amount: 12_500_000n }, { recipient: wallet, amount: 3_000_000n }]);
     expect(parseBatchLines(`${a}\n${wallet}`, '2', 6).map(item => item.amount)).toEqual([2_000_000n, 2_000_000n]);
     expect(() => parseBatchLines('not an address 5', '', 6)).toThrow('CLOAK_BATCH_LINE_INVALID');
+  });
+});
+
+describe('BUILD-PRIVACY-009 reconciliation and execution gate', () => {
+  const key = async () => {
+    const raw = crypto.getRandomValues(new Uint8Array(32));
+    const { cacheKeys } = await import('./account');
+    return journalCrypto(await cacheKeys(raw, 'scope'), ['test']);
+  };
+  const base = { kind: 'withdraw' as const, asset: 'USDC' as const, amount: '1000000', fee: '0', counterparty: 'EZcZ7mFpYvAo2dN3cZ5x8Kq1R4u9T6wB2hJ5sL8yP3n', inputs: ['5001'] };
+  async function signedRecord() {
+    const journal = bindJournal(memoryStore(), await key());
+    const record = await journal.prepare({ ...base, id: 'a'.repeat(32), digest: 'b'.repeat(64) });
+    await journal.transition(record.id, 'AUTHORIZED');
+    const submitted = await journal.transition(record.id, 'SUBMITTED', { signature: '5'.repeat(88) });
+    return { journal, submitted };
+  }
+  const rpcReplies = (status: unknown) => vi.stubGlobal('fetch', vi.fn(async (_input: unknown, init?: RequestInit) => {
+    const { id } = JSON.parse(String(init?.body));
+    return Response.json({ jsonrpc: '2.0', id, result: { context: { slot: 1 }, value: [status] } });
+  }));
+  const account = (journal: ReturnType<typeof bindJournal>) => ({ address: 'W'.repeat(43), expired: new AbortController().signal, check() {}, touch() {}, journal,
+    keys: () => ({ owner: { publicKey: 1n }, nk: new Uint8Array(32) }) }) as never;
+
+  it('reconciles an open operation with one status read at unlock, keeping it UNCERTAIN and its inputs reserved', async () => {
+    vi.stubGlobal('location', { origin: 'https://staging.flofi.test' });
+    rpcReplies(null);
+    const { reconcileOpen } = await import('./operations');
+    const { journal } = await signedRecord();
+    const started = Date.now();
+    const [result] = await reconcileOpen(account(journal), { unspent: new Set<string>() } as never);
+    expect(Date.now() - started).toBeLessThan(1_500);
+    expect(result).toMatchObject({ state: 'UNCERTAIN', code: 'CLOAK_FINALITY_PENDING' });
+    expect(await journal.isReserved(5001n)).toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+  });
+
+  it('returns the stored outcome when another reconciler moved the record first', async () => {
+    vi.stubGlobal('location', { origin: 'https://staging.flofi.test' });
+    rpcReplies({ confirmationStatus: 'finalized', err: null, slot: 1, confirmations: null });
+    const { reconcileOperation } = await import('./operations');
+    const { journal, submitted } = await signedRecord();
+    await journal.transition(submitted.id, 'FINALIZED');
+    // A stale copy still says SUBMITTED; the second FINALIZED transition is invalid and must not surface as an error.
+    expect(await reconcileOperation(account(journal), submitted, undefined, 1)).toMatchObject({ state: 'FINALIZED' });
+    vi.unstubAllGlobals();
+  });
+
+  it('refuses before recording anything or prompting the wallet while the operator pause is on', async () => {
+    const { executeOperation, planDigest } = await import('./operations');
+    const inner = bindJournal(memoryStore(), await key()), prepare = vi.fn(inner.prepare);
+    const journal = { ...inner, prepare } as typeof inner;
+    const plan = { id: 'c'.repeat(32), kind: 'withdraw' as const, asset: 'USDC' as const, amount: 1n, gross: 1n, protocolFee: 0n, networkFee: 0n, change: 0n,
+      inputs: [], recipient: base.counterparty, wallet: 'W'.repeat(43), expiresAt: Date.now() + 60_000 };
+    gate.result = { ok: false, code: 'EXECUTION_PAUSED' };
+    try {
+      await expect(executeOperation(account(journal), { ...plan, digest: await planDigest(plan) })).rejects.toThrow('EXECUTION_PAUSED');
+      expect(prepare).not.toHaveBeenCalled();
+      expect(await journal.list()).toEqual([]);
+    } finally { gate.result = { ok: true }; }
   });
 });

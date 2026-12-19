@@ -8,6 +8,8 @@ import type { OperationKind, OperationRecord } from './journal';
 import { privacyMint } from './provider';
 import { privacyWalletMode } from './vault';
 import { cloakSwapQuote } from '../app/cloak-quote-action';
+import { cloakRpc, retryRead } from './rpc';
+import { cloakExecutionGate } from '../app/cloak-execution-action';
 
 /**
  * BUILD-PRIVACY-003: Cloak operations on Solana Mainnet for SOL, USDC and USDT, following FloFi's lifecycle:
@@ -114,7 +116,9 @@ async function publicBalance(rpc: sdk.CloakRpc, owner: string, asset: PrivacyAss
 /** Preparation: everything the Review shows, read now. Nothing is signed or reserved here. */
 export async function prepareOperation(account: CloakAccount, scan: AccountScan, intent: OperationIntent): Promise<OperationPlan> {
   account.check();
-  const rpc = sdk.createCloakRpc(JUPITER_SOLANA_MAINNET.rpc), signal = AbortSignal.any([account.expired, AbortSignal.timeout(20_000)]);
+  // BUILD-PRIVACY-009: FloFi's same-origin RPC route; the public endpoint refuses browser origins.
+  let client: sdk.CloakRpc | undefined;
+  const rpc = () => client ??= cloakRpc(), signal = AbortSignal.any([account.expired, AbortSignal.timeout(20_000)]);
   const base = { id: randomId(), wallet: account.address, expiresAt: Date.now() + REVIEW_TTL_MS };
   if (intent.kind !== 'swap' && !['SOL', 'USDC', 'USDT'].includes(intent.asset)) refuse('CLOAK_ASSET_UNSUPPORTED');
   let plan: Omit<OperationPlan, 'digest'>;
@@ -122,7 +126,8 @@ export async function prepareOperation(account: CloakAccount, scan: AccountScan,
     case 'deposit': {
       if (privacyWalletMode(account.session) !== 'full') refuse('CLOAK_WALLET_DEPOSIT_UNSUPPORTED');
       if (intent.amount < MINIMUM_DEPOSIT[intent.asset]) refuse('CLOAK_DEPOSIT_BELOW_MINIMUM');
-      const balance = await publicBalance(rpc, account.address, intent.asset, signal);
+      const balance = await retryRead(() => publicBalance(rpc(), account.address, intent.asset, signal), signal)
+        .catch(cause => cause instanceof CloakOperationError ? Promise.reject(cause) : refuse('CLOAK_PUBLIC_BALANCE_UNAVAILABLE'));
       const networkFee = intent.asset === 'SOL' ? SIGNATURE_LAMPORTS : 2n * SIGNATURE_LAMPORTS + SPL_TABLE_RENT_LAMPORTS;
       if (balance.asset < intent.amount) refuse('CLOAK_PUBLIC_BALANCE_INSUFFICIENT');
       if (balance.lamports < networkFee + (intent.asset === 'SOL' ? intent.amount : 0n)) refuse('CLOAK_NETWORK_FEE_UNAVAILABLE');
@@ -144,7 +149,7 @@ export async function prepareOperation(account: CloakAccount, scan: AccountScan,
     }
     case 'withdraw': {
       if (!BASE58.test(intent.recipient.trim())) refuse('CLOAK_RECIPIENT_INVALID');
-      const fee = await sdk.readPoolFeeConfig(rpc, sdk.toAddress(privacyMint(intent.asset)), sdk.CLOAK_PROGRAM_ID);
+      const fee = await retryRead(() => sdk.readPoolFeeConfig(rpc(), sdk.toAddress(privacyMint(intent.asset)), sdk.CLOAK_PROGRAM_ID), signal).catch(() => refuse('CLOAK_FEE_UNAVAILABLE'));
       let inputs: sdk.Utxo[] | null, gross: bigint;
       if (intent.amount === 'max') {
         // "All" in one operation: the two largest notes, entirely; nothing private is left behind from them.
@@ -167,7 +172,7 @@ export async function prepareOperation(account: CloakAccount, scan: AccountScan,
       // SDK: swap input is SOL only (the pool is wSOL-locked); the output goes to the wallet's public token account.
       if (!['USDC', 'USDT'].includes(intent.output)) refuse('CLOAK_SWAP_PAIR_UNSUPPORTED');
       if (intent.amount <= 0n || !Number.isInteger(intent.slippageBps) || intent.slippageBps < 1 || intent.slippageBps > 1_000) refuse('CLOAK_AMOUNT_INVALID');
-      const fee = await sdk.readPoolFeeConfig(rpc, sdk.toAddress(privacyMint('SOL')), sdk.CLOAK_PROGRAM_ID);
+      const fee = await retryRead(() => sdk.readPoolFeeConfig(rpc(), sdk.toAddress(privacyMint('SOL')), sdk.CLOAK_PROGRAM_ID), signal).catch(() => refuse('CLOAK_FEE_UNAVAILABLE'));
       const net = sdk.withdrawalNetFor(intent.amount, fee);
       if (net <= 0n) refuse('CLOAK_AMOUNT_BELOW_FEE');
       const inputs = selectInputs(scan.notes, 'SOL', intent.amount) ?? refuse(spendableInOne(scan.notes, 'SOL') < scan.amounts.SOL ? 'CLOAK_CONSOLIDATION_REQUIRED' : 'CLOAK_PRIVATE_BALANCE_INSUFFICIENT');
@@ -250,8 +255,12 @@ export async function executeOperation(account: CloakAccount, plan: OperationPla
   // journal exists). Two Reviews of one deposit carry different digests, so this compares what the payment is, and waits for reconciliation.
   if (open.some(record => record.kind === same.kind && record.asset === same.asset && record.amount === same.amount && record.counterparty === same.counterparty))
     refuse('CLOAK_SIMILAR_OPERATION_OPEN');
+  // BUILD-PRIVACY-009: the operator's emergency pause and the staging session, checked before anything is recorded or any wallet prompt.
+  // Private sends, withdrawals and swaps are submitted by Cloak's relay, not through FloFi's route, so the route alone cannot pause them.
+  const gate = await cloakExecutionGate().catch(() => ({ ok: false as const, code: 'CLOAK_UNAVAILABLE' }));
+  if (!gate.ok) refuse(gate.code);
   const { owner, nk } = account.keys();
-  const connection = sdk.createCloakRpc(JUPITER_SOLANA_MAINNET.rpc);
+  const connection = cloakRpc();
   const { signer, signMessage } = walletSigner(account, plan.expiresAt);
   const common = { connection, programId: sdk.CLOAK_PROGRAM_ID, relayUrl: sdk.CLOAK_PRODUCTION_RELAY_URL, walletPublicKey: sdk.toAddress(account.address), signMessage,
     chainNoteViewingKeyNk: nk, ownerUtxoKeypair: owner, onProgress: () => progress('proving') };
@@ -313,34 +322,50 @@ export async function executeOperation(account: CloakAccount, plan: OperationPla
  * nullifiers exist on chain (spends) or the expected note appears in the index (deposits). Without either, an
  * operation stays UNCERTAIN without matching settlement evidence.
  */
-export async function reconcileOperation(account: CloakAccount, record: OperationRecord, scan?: AccountScan): Promise<OperationRecord> {
+export async function reconcileOperation(account: CloakAccount, record: OperationRecord, scan?: AccountScan, attempts = 30): Promise<OperationRecord> {
   account.check();
   if (!['SUBMITTED', 'UNCERTAIN', 'AUTHORIZED'].includes(record.state)) return record;
-  const rpc = sdk.createCloakRpc(JUPITER_SOLANA_MAINNET.rpc), signal = AbortSignal.any([account.expired, AbortSignal.timeout(20_000)]);
+  // BUILD-PRIVACY-009: another reconciler (a Refresh, another tab or device) may have moved the record first. Its stored state wins; a
+  // stale transition must not turn a submitted operation into an error the person might "retry".
+  const move = async (state: OperationRecord['state'], patch?: Parameters<CloakAccount['journal']['transition']>[2]) => {
+    if (record.state === state) return record;
+    try { return await account.journal.transition(record.id, state, patch); }
+    catch (cause) {
+      if (!(cause instanceof Error) || cause.message !== 'CLOAK_OPERATION_STATE_INVALID') throw cause;
+      const stored = (await account.journal.list()).find(entry => entry.id === record.id);
+      if (!stored) throw cause;
+      return stored;
+    }
+  };
+  const rpc = cloakRpc(), signal = AbortSignal.any([account.expired, AbortSignal.timeout(Math.max(20_000, attempts * 3_000))]);
   if (record.signature) {
-    for (let attempt = 0; attempt < 30; attempt++) {
-      const { value: [status] } = await rpc.getSignatureStatuses([record.signature as never], { searchTransactionHistory: true }).send({ abortSignal: signal });
-      if (status?.confirmationStatus === 'finalized' && status.err) return account.journal.transition(record.id, 'FAILED', { code: 'CLOAK_TRANSACTION_FAILED' });
-      if (status?.confirmationStatus === 'finalized') return account.journal.transition(record.id, 'FINALIZED');
-      await new Promise(resolve => setTimeout(resolve, 2_000));
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      // A read that keeps failing leaves the record as it is (reconciled again later); it never decides an outcome.
+      let status;
+      try { [status] = (await retryRead(() => rpc.getSignatureStatuses([record.signature as never], { searchTransactionHistory: true }).send({ abortSignal: signal }), signal)).value; }
+      catch { break; }
+      if (status?.confirmationStatus === 'finalized' && status.err) return move('FAILED', { code: 'CLOAK_TRANSACTION_FAILED' });
+      if (status?.confirmationStatus === 'finalized') return move('FINALIZED');
+      if (attempt + 1 < attempts) await new Promise(resolve => setTimeout(resolve, 2_000));
       account.check();
     }
-    return record.state === 'UNCERTAIN' ? record : account.journal.transition(record.id, 'UNCERTAIN', { code: 'CLOAK_FINALITY_PENDING' });
+    return move('UNCERTAIN', { code: 'CLOAK_FINALITY_PENDING' });
   }
   // A concurrent device may still be waiting for its wallet. Never overwrite its in-flight authorization.
   if (record.state === 'AUTHORIZED' && !(record.expectedCommitment && scan?.unspent.has(record.expectedCommitment))) return record;
-  // Without a signature, compare with a fresh index scan: no per-user lookup ever reaches the public RPC.
-  if (!scan) return record.state === 'UNCERTAIN' ? record : account.journal.transition(record.id, 'UNCERTAIN', { code: 'CLOAK_OUTCOME_UNKNOWN' });
+  // Without a signature, compare with a fresh index scan: no per-user lookup ever reaches an RPC.
+  if (!scan) return move('UNCERTAIN', { code: 'CLOAK_OUTCOME_UNKNOWN' });
   // An absent input could have been consumed by a different spend. Index lag and elapsed time prove neither failure nor settlement.
-  if (record.kind === 'deposit' && record.expectedCommitment && scan.unspent.has(record.expectedCommitment))
-    return account.journal.transition(record.id, 'FINALIZED');
-  return record.state === 'UNCERTAIN' ? record : account.journal.transition(record.id, 'UNCERTAIN', { code: 'CLOAK_OUTCOME_UNKNOWN' });
+  if (record.kind === 'deposit' && record.expectedCommitment && scan.unspent.has(record.expectedCommitment)) return move('FINALIZED');
+  return move('UNCERTAIN', { code: 'CLOAK_OUTCOME_UNKNOWN' });
 }
 
 /** Reconcile everything this account left open (after a reload, a crash or another tab). Called after each unlock. */
 export async function reconcileOpen(account: CloakAccount, scan: AccountScan) {
   const results: OperationRecord[] = [];
-  for (const record of await account.journal.open()) results.push(await reconcileOperation(account, record, scan));
+  // BUILD-PRIVACY-009: one status pass per record at unlock and refresh, so an operation that never finalizes cannot hold the balance for a
+  // minute on every read. The long finality wait belongs to the operation just executed (executeOperation).
+  for (const record of await account.journal.open()) results.push(await reconcileOperation(account, record, scan, 1));
   // Never authorized: a Review that was left alone. Its reservations are released.
   for (const record of await account.journal.list()) {
     if (record.state === 'PREPARED' && Date.now() - record.createdAt > REVIEW_TTL_MS) results.push(await account.journal.transition(record.id, 'CANCELLED'));
