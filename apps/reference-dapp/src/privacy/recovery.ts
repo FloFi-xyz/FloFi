@@ -4,7 +4,7 @@ import { base64ToBytes } from '../wallet/solana-wallet';
 import { inspectCloakMainnetCached, privacyMint, privacyProviders } from './provider';
 import type { CloakAccount } from './account';
 import { currentPrivacyScope } from './session';
-import { cloakRpc, retryRead } from './rpc';
+import { cloakRpc, readFailureCode, retryRead } from './rpc';
 
 const provider = privacyProviders.cloak;
 /** Thrown by a stage; the code names the stage that failed and nothing else (no key, note, amount, address or signature). */
@@ -126,7 +126,7 @@ export async function scanAccount(account: CloakAccount): Promise<AccountScan> {
       try {
         response = await retryRead(() => rpc.getMultipleAccounts(network.pools.map(pool => sdk.toAddress(pool.merkleTree)),
           { encoding: 'base64', commitment: 'finalized', minContextSlot: BigInt(network.slot) }).send({ abortSignal: signal }), signal);
-      } catch { return refuse('CLOAK_RPC_UNAVAILABLE'); }
+      } catch (cause) { return refuse(readFailureCode(cause)); }
       if (response.value.length !== addresses.length) return refuse('CLOAK_TREE_UNAVAILABLE');
       for (const [i, tree] of response.value.entries()) {
         if (!tree || tree.executable || tree.owner !== provider.program) return refuse('CLOAK_TREE_UNAVAILABLE');

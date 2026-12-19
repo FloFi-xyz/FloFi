@@ -20,8 +20,8 @@ it.skipIf(process.env.FLOFI_CLOAK_LIVE !== '1')('scans a fresh Mainnet Cloak acc
   vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     if (url !== ORIGIN + '/api/privacy/solana-rpc') return real(input, init);
-    return handleCloakRpc(new Request(url, { ...init, headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' } }),
-      { scope: async () => SCOPE, fetch: real, env: {} });
+    return handleCloakRpc(new Request(url, { ...init, headers: { ...init?.headers, 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' } }),
+      { scope: async () => SCOPE, fetch: real, env: { VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_REF: 'staging', FLOFI_SESSION_SECRET: SCOPE } });
   });
   const owner = await sdk.deriveUtxoKeypairFromSpendKey(sdk.spendKeyFromSignature('solana', crypto.getRandomValues(new Uint8Array(64))));
   let saved: sdk.NoteIndexCursor | undefined;

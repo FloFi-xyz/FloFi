@@ -24,8 +24,8 @@ const scalar = (value: bigint) => typeof value === 'bigint' && value >= 0n && va
 // Capability preflight only.
 // `full`: a Wallet Standard wallet that signs messages and legacy/v0 transactions: every Cloak operation.
 // `messages`: FloFi Wallet (BUILD-PRIVACY-008 P06). It signs messages in the browser through Privy, with Privy's confirmation for each
-// signature, so it can unlock, send privately, withdraw and swap. Deposits need a transaction signature, which FloFi Wallet gives only
-// to a server-reviewed FloFi run: they stay unavailable rather than widening its signing rules.
+// signature. Its general Wallet Standard adapter remains message-only for Cloak. A separate, reviewed
+// managed-deposit context may sign a single validated v0 transaction through Privy.
 export function privacyWalletMode(session: SolanaSession): 'full' | 'messages' | null {
   const { wallet, account, chain } = session;
   const base = chain === SOLANA_WALLET_CHAIN && wallet.chains.includes(chain) && wallet.accounts.length === 1 &&
