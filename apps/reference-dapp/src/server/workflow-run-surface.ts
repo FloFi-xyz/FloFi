@@ -21,6 +21,8 @@ import { sequenceFacts } from '../workflow-runs/facts.ts';
 import { createPgWorkflowRunStore } from '../workflow-runs/pg-store.ts';
 import { workflowRunsEnabled } from '../workflow-runs/service.ts';
 import { userFundedRuntime } from '../user-funded/runtime.ts';
+import { createPgHandoffStore } from '../platform/handoff-store.ts';
+import { bitcoinOriginReader } from '../workflow-runs/bitcoin-origin-step.ts';
 import { flowRuntimeKind } from './flow-runtime.ts';
 import { delegationOperation } from './delegation-operation.ts';
 import type { FlowResult } from './cloud-api-client.ts';
@@ -37,6 +39,13 @@ export async function workflowRunSurface(env: Env, host: ApprovalHost, runtime: 
   const userFunded = userFundedRuntime(env, fetch, host);
   return { store, runtime, delegation: delegation?.store ?? null, now: () => new Date(), log: () => undefined,
     userFundedFacts: userFunded.facts, userFunded: userFunded.deps,
+    // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin step's bound `btcx-` run, read through the signed-in FloFi account's own
+    // bitcoin-transfer flow (`bitcoinBridgeStatus`: another account's run is not found). Without an account session the step simply waits.
+    bitcoinOrigin: bitcoinOriginReader(createPgHandoffStore(host.db, host.tenantId), async runId => {
+      const { bitcoinBridgeStatus } = await import('../app/bitcoin-transfer-action');
+      const read = await bitcoinBridgeStatus(runId);
+      return read.ok ? { ok: true, value: read.value } : { ok: false, code: read.code };
+    }),
     policyFor: kind => profiles[kind]?.policy ?? CLOSED, delegationFacts: delegation ? sequenceFacts(env).delegation : null,
     ...delegation ? { grantsOf: (owner: Parameters<typeof delegation.store.grants>[0]) => delegation.store.grants(owner) } : {}, newId: typedId,
     delegationOps: delegation?.ops ?? null };

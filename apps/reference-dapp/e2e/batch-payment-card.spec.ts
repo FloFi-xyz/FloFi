@@ -172,7 +172,8 @@ test('KAN-20: Solana in the Batch Payment card: SOL / USDC / USDT, base58 recipi
   await network.selectOption('Solana');
   // USDC is offered on Solana too (same symbol, 6 decimals): kept. The choices are exactly the verified Solana assets.
   await expect(asset).toHaveValue('USDC');
-  await expect(asset.locator('option')).toHaveText(['SOL', 'USDC', 'USDT']);
+  // BUILD-NORA-001: Nora's BRS joined the verified Solana transfer registry.
+  await expect(asset.locator('option')).toHaveText(['SOL', 'USDC', 'USDT', 'BRS']);
   await asset.selectOption('SOL');
   await expect(form.getByRole('textbox', { name: 'Recipient 1 address' })).toHaveAttribute('placeholder', 'Solana address');
   await expect(form.getByRole('textbox', { name: 'Recipient 1 address' })).toHaveAttribute('autocapitalize', 'none');

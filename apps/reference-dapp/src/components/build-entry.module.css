@@ -30,6 +30,10 @@
 /* The composer itself carries the field's focus ring, so the textarea draws none of its own. */
 .composer textarea:focus-visible{outline:0}
 .status{margin:0;color:var(--muted);font-size:14px}
+/* BUILD-FLOFI-PRODUCT-FIX-003 (P02): the same text with a moving highlight while the request is processed; static under reduced motion. */
+.processing{background:linear-gradient(100deg,var(--muted) 0%,var(--muted) 38%,var(--ink) 50%,var(--muted) 62%,var(--muted) 100%) 0 0/300% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;animation:processing-shimmer 2.4s linear infinite}
+@keyframes processing-shimmer{from{background-position:100% 0}to{background-position:0% 0}}
+@media (prefers-reduced-motion:reduce),(forced-colors:active){.processing{animation:none;background:none;-webkit-text-fill-color:currentColor;color:var(--muted)}}
 .error{width:min(100%,800px);padding:16px 19px;border:1px solid var(--danger-line);border-radius:14px;background:var(--danger-soft);color:var(--red);text-align:left}
 .error p{margin:0 0 6px;font-weight:500}.error .errorNote{margin-bottom:12px;color:var(--muted);font-weight:400;font-size:13px}
 .error div{display:flex;flex-wrap:wrap;gap:8px}

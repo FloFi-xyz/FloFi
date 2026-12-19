@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/**
+ * BUILD-BITCOIN-WALLET-003 (P07): the chat's native BTC transfer requests, read deterministically from the owner's words (EN/PT), never by a model.
+ *
+ *   "Send 0.001 BTC to bc1q…" · "Envie 10.000 satoshis para este endereço" · "Send half of my Bitcoin balance" · "Envie todo meu Bitcoin disponível"
+ *   "Send BTC to Maria" (a saved Bitcoin recipient) · "Quanto custa enviar Bitcoin agora?" · "Quanto Bitcoin posso enviar?"
+ *   "Mostre as confirmações da minha transferência" (after a Bitcoin transfer in this conversation)
+ *
+ * The answer is a live Bitcoin transfer card in the chat (`components/dashboard/bitcoin-chat-card.tsx`): it reads the spendable balance and the
+ * live fee from the server, estimates the exact transaction, shows the Review and asks UniSat to sign — the same server lifecycle as the wallet
+ * panel. This reader only pre-fills what the owner wrote (an address, an exact amount, a share); it never invents a balance, a fee, an address or
+ * a status, and nothing is sent before the owner's Review and signature.
+ *
+ * Native BTC only: wrapped or synthetic bitcoin (WBTC, cbBTC, tBTC) is never read as BTC, buying BTC stays with Buy Bitcoin, and BTC-origin
+ * cross-chain routes or swaps (BTC → another network or asset) and Lightning are refused, not prepared.
+ */
+import { parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
+import { parseBitcoinAmount, type BitcoinTransferAmount } from './bitcoin-amount';
+
+export type BitcoinChatLanguage = 'EN' | 'PT';
+export type BitcoinChatIntent = 'SEND' | 'FEE' | 'SPENDABLE' | 'STATUS';
+export type BitcoinChatCard = { readonly intent: BitcoinChatIntent; readonly recipient?: string; readonly amount?: BitcoinTransferAmount };
+export type BitcoinChatTurn =
+  | { readonly kind: 'CARD'; readonly card: BitcoinChatCard; readonly text: Readonly<Record<BitcoinChatLanguage, string>>;
+      readonly notes: Readonly<Record<BitcoinChatLanguage, readonly string[]>> }
+  | { readonly kind: 'REFUSED'; readonly code: string; readonly text: Readonly<Record<BitcoinChatLanguage, string>> };
+export type SavedBitcoinRecipient = { readonly label: string; readonly address: string };
+
+const fold = (text: string) => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+const words = (folded: string, pattern: string) => new RegExp(`(?:^|[^\\p{L}\\p{N}])(?:${pattern})(?=$|[^\\p{L}\\p{N}])`, 'u').test(folded);
+
+const NATIVE = 'btc|bitcoin|bitcoins|satoshi|satoshis|sat|sats';
+const WRAPPED = 'wbtc|cbbtc|tbtc|renbtc|btcb|lbtc|solvbtc';
+const BUY = 'buy|purchase|comprar|compre|compra|compro|adquirir';
+const SEND = 'send|transfer|pay|envie|enviar|envia|envio|mande|mandar|manda|transfira|transferir|transfere|pague|pagar|paga';
+/** Another asset or a DeFi protocol named in the message: a request for another flow (a WBTC withdrawal, a USDC purchase), never a native BTC send. */
+const OTHER_CONTEXT = 'usdc|usdt|dai|weth|usdg|pyusd|eurc|aave|kamino|jupiter|uniswap|orca|relay|lend|lending|borrow|supply|deposit|withdraw|saque|sacar|emprestimo|deposito|liquidity|liquidez|perp|perps|long|short';
+const OTHER_NETWORKS = 'ethereum|eth|base|arbitrum|solana|sol|robinhood|polygon|optimism|bsc|avalanche|tron|lightning|ln|liquid|stacks|rootstock';
+const SWAP = 'swap|trade|exchange|convert|sell|bridge|trocar|troque|troca|converter|converta|vender|venda|ponte';
+const STATUS = 'confirmations?|confirmacoes|confirmacao|status|progress|progresso|andamento|acompanhar|track';
+const FEE = 'fee|fees|taxa|taxas|cost|costs|custa|custo|custar';
+const SPENDABLE = 'can i send|could i send|available|spendable|posso enviar|consigo enviar|disponivel|disponiveis';
+const ALL = 'all|everything|max|maximum|entire|todo|toda|todos|tudo|maximo|inteiro';
+const HALF = 'half|metade';
+/** Text shaped like a Bitcoin Mainnet address (validated exactly below), or a testnet one (refused). */
+const ADDRESS_LIKE = /\b(bc1[a-z0-9]{6,87}|[13][a-km-zA-HJ-NP-Z1-9]{25,34}|tb1[a-z0-9]{6,87}|bcrt1[a-z0-9]{6,87})\b/gi;
+const HAS_ADDRESS = new RegExp(ADDRESS_LIKE.source, 'i');
+/** An amount in another asset or in fiat ("50 USDC", "$20"): a purchase or another asset's send, never a BTC transfer amount. */
+const OTHER_ASSET_AMOUNT = /(?:\d[\d.,]*\s*(?:usdc|usdt|dai|eth|weth|sol|usd|dollars?|dolares|reais|brl|euros?)\b)|(?:[$€]\s?\d)|(?:r\$\s?\d)/;
+
+const refuse = (code: string, en: string, pt: string): BitcoinChatTurn => ({ kind: 'REFUSED', code, text: { EN: en, PT: pt } });
+
+function amountIn(text: string, folded: string): { amount?: BitcoinTransferAmount; invalid?: true } {
+  const percent = /(?:^|\s)(\d{1,3})\s?%/.exec(folded);
+  if (percent) {
+    const value = Number(percent[1]);
+    return value >= 1 && value <= 100 ? { amount: { kind: 'PERCENT', percent: value } } : { invalid: true };
+  }
+  if (words(folded, HALF)) return { amount: { kind: 'PERCENT', percent: 50 } };
+  const sats = /(\d[\d.,\s]*\d|\d)\s*(?:sats?|satoshis?)\b/i.exec(text);
+  if (sats) { const value = parseBitcoinAmount(sats[1]!.trim(), 'SATS'); return value ? { amount: { kind: 'SATS', sats: value } } : { invalid: true }; }
+  const btc = /(\d+(?:[.,]\d+)?)\s*(?:btc|bitcoins?)\b/i.exec(text);
+  if (btc) { const value = parseBitcoinAmount(btc[1]!, 'BTC'); return value ? { amount: { kind: 'SATS', sats: value } } : { invalid: true }; }
+  if (words(folded, ALL)) return { amount: { kind: 'PERCENT', percent: 100 } };
+  return {};
+}
+/** BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: the same amount reading (BTC, sats, a percentage, half, all/max) for the chat's Bitcoin-origin conversions. */
+export const bitcoinChatAmount = (text: string): { amount?: BitcoinTransferAmount; invalid?: true } => amountIn(text, fold(text));
+
+const TEXT: Readonly<Record<BitcoinChatIntent, Readonly<Record<BitcoinChatLanguage, string>>>> = {
+  SEND: {
+    EN: 'Here is your Bitcoin transfer. Check the recipient and amount, then Estimate: FloFi reads your spendable bitcoin and the live Bitcoin network fee, shows the exact Review, and you sign in UniSat. Nothing is sent before you sign.',
+    PT: 'Aqui está a sua transferência de Bitcoin. Confira o destinatário e o valor e toque em Estimar: a FloFi lê o seu bitcoin disponível e a taxa atual da rede Bitcoin, mostra a Revisão exata e você assina na UniSat. Nada é enviado antes da sua assinatura.',
+  },
+  FEE: {
+    EN: 'The current Bitcoin network fee rate, read from the network now, is below. The exact fee of a transfer depends on the coins it spends and is shown in its Review before you sign. FloFi charges no fee on Bitcoin transfers.',
+    PT: 'A taxa atual da rede Bitcoin, lida da rede agora, está abaixo. A taxa exata de uma transferência depende das moedas que ela gasta e aparece na Revisão antes de você assinar. A FloFi não cobra taxa em transferências de Bitcoin.',
+  },
+  SPENDABLE: {
+    EN: 'Your spendable bitcoin (plain BTC only, without coins reserved by transfers in progress) and the most you can send now, after the network fee, are below.',
+    PT: 'O seu bitcoin disponível (só BTC comum, sem as moedas reservadas por transferências em andamento) e o máximo que você pode enviar agora, já descontada a taxa da rede, estão abaixo.',
+  },
+  STATUS: {
+    EN: 'Your Bitcoin transfers and their confirmations are below, read from FloFi’s record of each transfer. A transfer is complete after 6 Bitcoin confirmations.',
+    PT: 'As suas transferências de Bitcoin e as confirmações delas estão abaixo, lidas do registro da FloFi de cada transferência. Uma transferência é concluída após 6 confirmações da rede Bitcoin.',
+  },
+};
+
+/**
+ * The chat turn for a native BTC request, or null when the message is not one (it then goes to the other readers and the Copilot unchanged).
+ * `recentBitcoin`: this conversation already showed a Bitcoin transfer card, so "show my transfer's confirmations" means that transfer.
+ */
+export function bitcoinSendChatTurn(text: string, options: { readonly saved?: readonly SavedBitcoinRecipient[]; readonly recentBitcoin?: boolean } = {}):
+  BitcoinChatTurn | null {
+  const folded = fold(text);
+  const native = words(folded, NATIVE);
+  if (words(folded, WRAPPED) || words(folded, BUY) || words(folded, OTHER_CONTEXT) || OTHER_ASSET_AMOUNT.test(folded)) return null;
+  const sending = words(folded, SEND);
+  if (words(folded, STATUS) && (native || options.recentBitcoin) && (sending || /transfer|transac|envio|pagamento|payment|my|minha|meu/.test(folded)) &&
+      !/\d/.test(folded.replace(ADDRESS_LIKE, ''))) return card('STATUS');
+  if (!native) return null;
+  if (words(folded, FEE) && (sending || /quanto|how much|what/.test(folded)) && !HAS_ADDRESS.test(text)) return card('FEE');
+  if (/quanto|how much/.test(folded) && words(folded, SPENDABLE)) return card('SPENDABLE');
+  if (!sending) return null;
+  // BTC → another network or asset, and Lightning, are separate future builds: refused, never prepared as an ordinary Bitcoin transfer.
+  if (words(folded, SWAP) || words(folded, `(?:to|para|on|na|no|em|into|for|por|via|over|pela|pelo)\\s+(?:(?:a|o|the|rede|network)\\s+)?(?:${OTHER_NETWORKS})`))
+    return refuse('BITCOIN_ORIGIN_ROUTE_UNAVAILABLE',
+      'Sending BTC to another network, swapping it or using Lightning is not available. FloFi sends native BTC only to Bitcoin Mainnet addresses, so nothing was prepared.',
+      'Enviar BTC para outra rede, trocá-lo ou usar a Lightning não está disponível. A FloFi envia BTC nativo só para endereços da Bitcoin Mainnet, então nada foi preparado.');
+
+  const notes: Record<BitcoinChatLanguage, string[]> = { EN: [], PT: [] };
+  let recipient: string | undefined;
+  for (const match of text.matchAll(ADDRESS_LIKE)) {
+    const candidate = match[1]!;
+    if (/^(tb1|bcrt1)/i.test(candidate)) return refuse('BITCOIN_ADDRESS_NOT_MAINNET', 'That is a Bitcoin testnet address. FloFi sends native BTC on Bitcoin Mainnet only, so nothing was prepared.',
+      'Esse é um endereço de testnet do Bitcoin. A FloFi envia BTC nativo só na Bitcoin Mainnet, então nada foi preparado.');
+    const parsed = parseBitcoinAddress(candidate);
+    if (!parsed) return refuse('BITCOIN_ADDRESS_INVALID', 'That Bitcoin address is not valid (check every character). Nothing was prepared.',
+      'Esse endereço Bitcoin não é válido (confira cada caractere). Nada foi preparado.');
+    if (recipient && recipient !== parsed.address) return refuse('BITCOIN_RECIPIENT_AMBIGUOUS', 'Your message has more than one Bitcoin address. Send to one address at a time.',
+      'A sua mensagem tem mais de um endereço Bitcoin. Envie para um endereço de cada vez.');
+    recipient = parsed.address;
+  }
+  if (!recipient) {
+    // A saved Bitcoin recipient named exactly (case- and accent-insensitive); a partial or repeated name is never guessed.
+    const named = (options.saved ?? []).filter(item => item.label.trim() && words(folded, fold(item.label.trim()).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    if (named.length === 1) recipient = named[0]!.address;
+    else if (named.length > 1) { notes.EN.push('More than one saved recipient matches: choose one below.'); notes.PT.push('Mais de um destinatário salvo corresponde: escolha um abaixo.'); }
+  }
+  const { amount, invalid } = amountIn(text, folded);
+  if (invalid) { notes.EN.push('The amount was not read: BTC has at most 8 decimal places. Enter it below.'); notes.PT.push('O valor não foi lido: o BTC tem no máximo 8 casas decimais. Informe-o abaixo.'); }
+  return { kind: 'CARD', card: { intent: 'SEND', ...recipient ? { recipient } : {}, ...amount ? { amount } : {} }, text: TEXT.SEND, notes };
+
+  function card(intent: Exclude<BitcoinChatIntent, 'SEND'>): BitcoinChatTurn {
+    return { kind: 'CARD', card: { intent }, text: TEXT[intent], notes: { EN: [], PT: [] } };
+  }
+}

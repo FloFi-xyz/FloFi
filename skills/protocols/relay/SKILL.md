@@ -6,3 +6,6 @@
   discovery window can answer once Relay's verified route arrives and the compare window passes.
 - Settlement status comes from Relay's status API and the destination chain; a "success" from the API alone is
   never completion.
+- BUILD-BITCOIN-CROSSCHAIN-004: Relay is the only provider of native BTC sources (`createUniversalBridgeNode` refuses others). The quote asks with
+  `useDepositAddress: false` and `refundTo` the owner's Bitcoin address; `normalizeRelayQuote` verifies the order and Relay's PSBT against it
+  (`relayBitcoinDepositRefusal`), and FloFi signs its own deposit PSBT instead. `INSUFFICIENT_FUNDS` maps to `RELAY_INSUFFICIENT_FUNDS`.

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use server';
-import { withFlightAccess } from '../server/flight-access';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after } from 'next/server';
@@ -46,11 +45,8 @@ async function mode(): Promise<CopilotMode> {
 }
 /** `agent`: live turns are served by the LLM-first agent (`copilotAgent`); false in replay, when off, and under the operator's `FLOFI_COPILOT_AGENT=off`. */
 export async function copilotStatus(): Promise<{ mode: CopilotMode; agent: boolean }> {
-  return withFlightAccess(async () => {
   const current = await mode();
   return { mode: current, agent: current === 'live' && copilotAgentEnabled(process.env) };
-
-  });
 }
 /** Collect during interpretation; finish durable writes before the server action returns. No in-memory delivery queue. */
 async function interpretWithMetrics(input: unknown, deps: Parameters<typeof interpretCopilotV2>[1]): Promise<CopilotResultV2> {
@@ -73,7 +69,6 @@ async function interpretWithMetrics(input: unknown, deps: Parameters<typeof inte
   return result;
 }
 export async function copilotInterpret(raw: unknown, options?: unknown): Promise<CopilotResult | CopilotResultV2> {
-  return withFlightAccess(async () => {
   const input = await inInterfaceLanguage(raw);
   const config = copilotConfig(process.env);
   if (config.mode === 'off') return { ok: false, code: 'COPILOT_OFF' };
@@ -109,8 +104,6 @@ export async function copilotInterpret(raw: unknown, options?: unknown): Promise
     const replay = parseCopilotReplay(JSON.parse(await readFile(REPLAY_FILE, 'utf8')));
     return interpretCopilot(input, { transport: createReplayTransport(replay), model: 'replay', temperature: 0, limiter: limiter() });
   } catch { return { ok: false, code: 'COPILOT_REPLAY_INVALID' }; }
-
-  });
 }
 
 /**
@@ -123,7 +116,7 @@ export async function copilotInterpret(raw: unknown, options?: unknown): Promise
 export async function copilotAgent(raw: unknown, options?: unknown): Promise<CopilotAgentResult> {
   // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: the same turn the streaming endpoint (`app/api/copilot/agent`) runs, without progressive display. Kept
   // for a browser that cannot read the stream; the chat itself streams (a server action would also hold the tab's action queue for the turn).
-  return withFlightAccess(() => webAgentTurn(raw, options));
+  return webAgentTurn(raw, options);
 }
 
 /** Held on globalThis: a per-process bound on client turn reports; excess reports are dropped, never queued. */
@@ -138,7 +131,6 @@ function turnLimiter(): CopilotLimiter {
  * persisted separately as CLIENT provenance. Counters only; client codes, identities and text are never persisted. Returns nothing the browser could depend on.
  */
 export async function copilotTurnReport(input: unknown): Promise<void> {
-  return withFlightAccess(async () => {
   // BUILD-ADMIN-AI-PROVIDERS-001: a live Copilot whose only key is Anthropic's is live here too (its model comes from the runtime settings).
   const config = { mode: copilotConfiguredMode(process.env) }, record = parseTurnMetrics(input);
   if (config.mode === 'off' || config.mode === 'unavailable' || !record || record.surface !== 'WEB') return;
@@ -149,6 +141,4 @@ export async function copilotTurnReport(input: unknown): Promise<void> {
     logCopilotTurn(process.env, mode, record, undefined, 'CLIENT');
     if (copilotMetricsEnabled(process.env, mode)) await recordCopilotMetrics(async () => persistCopilotTurn(await platformStateHost(process.env), mode, record, 'CLIENT'));
   } finally { release(); }
-
-  });
 }

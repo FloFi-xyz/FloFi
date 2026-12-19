@@ -28,7 +28,7 @@ import type { Database, Queryable } from '@defi-workflow-engine/cloud-runtime';
 import { composeWorkflowBound } from '../engine/strategy-engine';
 import { stepOutput } from '../engine/workflow-bindings';
 import { assetKey } from '../delegation/steps.ts';
-import { effectiveOrigins, revenueOriginsActive, type ExecutionOrigin } from '../workflow-runs/execution-origins.ts';
+import { effectiveOrigins, originOfRequester, revenueOriginsActive, type ExecutionOrigin } from '../workflow-runs/execution-origins.ts';
 import { PLATFORM_FEE_BPS, PLATFORM_FEE_POLICY_ID } from './policy';
 import { workflowFeeBasis, type FeeLine } from './principal';
 import { accountedExecution, type FeeActivation } from './activation';
@@ -284,6 +284,7 @@ export type FeeTotals = {
    */
   readonly dueByAsset: readonly { readonly chainId: string; readonly address: string; readonly decimals: number; readonly fee: string; readonly executions: number }[];
   /** Per exact asset of what the verified transactions of COLLECTED rows moved (exactly the authorized and final fee), never accrued lines. */
+  readonly collectedByOriginAsset: readonly { readonly origin: string; readonly chainId: string; readonly address: string; readonly decimals: number; readonly fee: string }[];
   readonly collectedByAsset: readonly { readonly chainId: string; readonly address: string; readonly decimals: number; readonly fee: string }[];
   /**
    * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: per exact asset, what verifiably moved in rows that need an operator's attention (a fee proven on an
@@ -295,13 +296,43 @@ export type FeeTotals = {
   readonly byOrigin: Readonly<Partial<Record<ExecutionOrigin | 'unrecorded', number>>>;
 };
 export async function loadFeeTotals(db: Queryable, tenantId: string, period: { readonly from: Date; readonly to: Date }, environment: string): Promise<FeeTotals> {
-  if (!await revenueOriginsActive(db)) return { migrated: false, byState: {}, dueByAsset: [], collectedByAsset: [], attentionByAsset: [], attentionByCode: {}, byOrigin: {} };
-  const { rows } = await db.query<{ state: LedgerState; origin: string | null; lines: FeeLine[]; collection: Collection | null }>(`SELECT state, origin, lines, collection FROM platform_fee_ledger
-    WHERE tenant_id = $1 AND coalesce(execution_completed_at, created_at) >= $2 AND coalesce(execution_completed_at, created_at) < $3 AND network_environment = $4
+  if (!await revenueOriginsActive(db)) return { migrated: false, byState: {}, dueByAsset: [], collectedByOriginAsset: [], collectedByAsset: [], attentionByAsset: [], attentionByCode: {}, byOrigin: {} };
+  const { rows } = await db.query<{ state: LedgerState; origin: string | null; lines: FeeLine[]; collection: Collection | null;
+    run_id: string | null; correction: string | null }>(`SELECT l.state, l.lines, l.collection, l.run_id,
+      (SELECT c.origin FROM execution_origin_corrections c
+        WHERE c.tenant_id = l.tenant_id AND (c.run_id = l.run_id OR c.workflow_run_id = l.workflow_run_id)
+        ORDER BY c.created_at DESC, c.correction_id DESC LIMIT 1) AS correction, coalesce(r.origin, w.origin, l.origin) AS origin
+    FROM platform_fee_ledger l
+    LEFT JOIN execution_origins r ON r.tenant_id = l.tenant_id AND r.run_id = l.run_id
+    LEFT JOIN execution_origins w ON w.tenant_id = l.tenant_id AND w.workflow_run_id = l.workflow_run_id
+    WHERE l.tenant_id = $1 AND coalesce(l.execution_completed_at, l.created_at) >= $2 AND coalesce(l.execution_completed_at, l.created_at) < $3 AND network_environment = $4
     LIMIT 20001`, [tenantId, period.from, period.to, environment]);
   if (rows.length > 20_000) throw new Error('PLATFORM_FEE_TOTALS_TRUNCATED');
+  // A later trusted approval binding can supersede a web creation record. One bounded
+  // lookup for the period, never one handoff scan per fee. Audited corrections win.
+  const weak = rows.flatMap(r => r.run_id && !r.correction && (!r.origin || ['web','web_editor','web_chat'].includes(r.origin)) ? [r.run_id] : []);
+  const bindings = new Map<string, Set<ExecutionOrigin>>();
+  if (weak.length) {
+    const bound = await db.query<{ id: string; requester_kind: string; client_id: string }>(
+      `SELECT refs.id, requester_kind, client_id FROM mcp_handoffs CROSS JOIN LATERAL unnest(run_ids) AS refs(id)
+      WHERE tenant_id = $1 AND run_ids && $2::text[] AND refs.id = ANY($2::text[]) LIMIT 20001`, [tenantId, weak]);
+    if (bound.rows.length > 20000) throw new Error('PLATFORM_FEE_BINDINGS_TRUNCATED');
+    for (const binding of bound.rows) {
+      // As in the channel counts, only a non-web approval binding can supersede a web creation record.
+      const origin = originOfRequester(binding.requester_kind, binding.client_id);
+      if (['web', 'web_editor', 'web_chat'].includes(origin)) continue;
+      const set = bindings.get(binding.id) ?? new Set<ExecutionOrigin>();
+      set.add(origin);
+      bindings.set(binding.id,set);
+    }
+  }
+  for (const row of rows) {
+    const bound = row.run_id ? bindings.get(row.run_id) : null;
+    row.origin = row.correction ?? (bound ? bound.size === 1 ? [...bound][0]! : null : row.origin);
+  }
   const byState: Partial<Record<LedgerState, number>> = {}, byOrigin: Partial<Record<string, number>> = {};
   const due = new Map<string, { chainId: string; address: string; decimals: number; fee: bigint; executions: number }>();
+  const collectedByOrigin = new Map<string, { origin: string; chainId: string; address: string; decimals: number; fee: bigint }>();
   const collected = new Map<string, { chainId: string; address: string; decimals: number; fee: bigint }>();
   const attention = new Map<string, { chainId: string; address: string; decimals: number; fee: bigint }>(), attentionByCode: Record<string, number> = {};
   for (const row of rows) {
@@ -320,10 +351,18 @@ export async function loadFeeTotals(db: Queryable, tenantId: string, period: { r
     for (const t of into ? row.collection?.transactions ?? [] : []) {
       const key = `${t.chainId}|${t.address}|${t.decimals}`, c = into!.get(key) ?? { chainId: t.chainId, address: t.address, decimals: t.decimals, fee: 0n };
       c.fee += BigInt(t.amount); into!.set(key, c);
+      if (row.state === 'COLLECTED') {
+        const origin = row.origin ?? 'unrecorded', originKey = origin + '|' + key;
+        const line = collectedByOrigin.get(originKey) ?? { ...c, origin, fee: 0n };
+        line.fee += BigInt(t.amount);
+        collectedByOrigin.set(originKey, line);
+      }
     }
   }
   return { migrated: true, byState, byOrigin: byOrigin as FeeTotals['byOrigin'],
     dueByAsset: [...due.values()].map(d => ({ ...d, fee: d.fee.toString() })).sort((a, b) => a.chainId.localeCompare(b.chainId) || a.address.localeCompare(b.address)),
-    collectedByAsset: [...collected.values()].map(c => ({ ...c, fee: c.fee.toString() })),
+    collectedByOriginAsset: [...collectedByOrigin.values()].map(c => ({ ...c, fee: c.fee.toString() })),
+    collectedByAsset: [...collected.values()].map(c => ({ ...c, fee: c.fee.toString() }))
+      .sort((a, b) => a.chainId.localeCompare(b.chainId) || a.address.localeCompare(b.address) || a.decimals - b.decimals),
     attentionByAsset: [...attention.values()].map(c => ({ ...c, fee: c.fee.toString() })), attentionByCode };
 }

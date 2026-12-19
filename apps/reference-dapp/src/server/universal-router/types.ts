@@ -99,11 +99,20 @@ export type UniversalReview = {
 };
 export type SourceSettlement = { readonly chainId: string; readonly transactionHash: string; readonly position: { readonly kind: 'BLOCK' | 'SLOT'; readonly height: number };
   readonly blockHash: string | null; readonly timestamp: number | null; readonly orderId: string; readonly ownerDebit: string; readonly final: boolean;
-  readonly confirmedAt: string };
+  readonly confirmedAt: string;
+  /** BUILD-NORA-002: the LayerZero message GUID, read from the confirmed source receipt's `OFTSent` (LayerZero runs only). */
+  readonly messageGuid?: string;
+  /**
+   * BUILD-NORA-002: the LayerZero messaging fee: quoted at the Review, sent as the transaction's value, and `paid` (the value minus the endpoint's
+   * same-transaction refund) when the owner's native balance across the send's block isolates it (null: another movement of the owner in that block).
+   */
+  readonly messagingFee?: { readonly quoted: string; readonly sent: string; readonly paid: string | null } };
 export type DestinationDelivery = { readonly chainId: string; readonly transactionHash: string; readonly position: { readonly kind: 'BLOCK' | 'SLOT'; readonly height: number };
   readonly blockHash: string | null; readonly timestamp: number | null; readonly recipient: string; readonly token: string; readonly amount: string;
   /** `MAYAN_CCTP_V2_V1`: the redemption of the run's exact Circle CCTP V2 message and attestation by the pinned Mayan FastMCTP (Mayan runs only). */
-  readonly orderBound: boolean; readonly orderProof?: 'RELAY_EVM_TOKEN_V1' | 'MAYAN_CCTP_V2_V1' | 'MAYAN_SWIFT_V2_V1'; readonly discoveredBy: 'PROVIDER_HINT'; readonly contentHash: string; readonly final: boolean };
+  readonly orderBound: boolean; readonly orderProof?: 'RELAY_EVM_TOKEN_V1' | 'MAYAN_CCTP_V2_V1' | 'MAYAN_SWIFT_V2_V1' | 'LAYERZERO_OFT_V2_V1';
+  /** BUILD-NORA-002 `CHAIN_SCAN`: found by FloFi on the destination chain from the message GUID (LayerZero has no provider status FloFi reads). */
+  readonly discoveredBy: 'PROVIDER_HINT' | 'CHAIN_SCAN'; readonly contentHash: string; readonly final: boolean };
 export type RefundRecord = { readonly chainId: string; readonly transactionHash: string; readonly recipient: string; readonly token: string; readonly amount: string };
 export type UniversalFeeObligation = {
   readonly rateBps: 10 | 80; readonly basis: 'COMPLETED_WORKFLOW_INPUT';
@@ -124,6 +133,8 @@ export type UniversalRecord = { readonly format: 'flofi.universal-bridge-run.v1'
   readonly verdict: UniversalVerdict; readonly error: string | null;
   /** The delivered amount proven on the destination chain (what a later bound step may spend). */ readonly received: string | null;
   /** Durable FloFi 0.1% obligation (or waiver) once the run reaches a terminal verdict; null while PENDING. */ readonly feeObligation: UniversalFeeObligation | null;
+  /** BUILD-NORA-002: the next destination block a LayerZero run's EVM delivery scan reads (a durable cursor; absent until the first scan). */
+  readonly layerZeroScanFrom?: number;
   /**
    * BTC-NATIVE-001: informational depth of a verified, order-bound Bitcoin delivery that is not final yet (0 = in the mempool). Never evidence:
    * the delivery is recorded in `destination` only at final depth.

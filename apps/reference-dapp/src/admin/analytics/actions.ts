@@ -5,6 +5,8 @@
  * Presentation-free and address-free: only action kinds, action types and CAIP-2 chains leave this module. A Solana composition also
  * names its step runs (`producerRunId`, `consumerRunIds`), so those runs are counted inside it, never twice.
  */
+import { BITCOIN_MAINNET } from '@defi-workflow-engine/workflow-contracts';
+
 export type ActionKind = 'SWAP' | 'BRIDGE' | 'LIQUIDITY' | 'LENDING' | 'TRANSFER' | 'PAYMENT' | 'OTHER';
 export const ACTION_KINDS: readonly ActionKind[] = ['SWAP', 'BRIDGE', 'LIQUIDITY', 'LENDING', 'TRANSFER', 'PAYMENT', 'OTHER'];
 export const ACTION_LABELS: Readonly<Record<ActionKind, string>> = { SWAP: 'Swap', BRIDGE: 'Bridge', LIQUIDITY: 'Liquidity / Pools', LENDING: 'Lending',
@@ -61,6 +63,21 @@ export function workflowOf(record: Record<string, unknown>): unknown {
 
 export function recordFacts(flow: string, record: unknown): RecordFacts {
   if (!object(record)) return { ok: false, code: 'RUN_RECORD_INVALID' };
+  // Bitcoin records carry a canonical review instead of workflow nodes. The
+  // deposit is a child transfer, never evidence of destination settlement.
+  if (flow === 'bitcoin-transfer' && object(record.review) && record.review.network === BITCOIN_MAINNET) {
+    const chain = BITCOIN_MAINNET;
+    if (record.format === 'flofi.bitcoin-transfer-run.v1' && record.review.format === 'flofi.bitcoin-transfer-review.v1')
+      return { ok: true, actions: [{ i: 0, kind: 'TRANSFER', type: 'asset.transfer', chain }], children: [], skipped: 0 };
+    if (record.format === 'flofi.bitcoin-bridge-run.v1' && record.review.format === 'flofi.bitcoin-bridge-review.v1') {
+      const { destination, deposit } = record.review;
+      if (object(destination) && typeof destination.chainId === 'string' && CHAIN.test(destination.chainId)
+        && object(deposit) && typeof deposit.transferId === 'string' && /^btctx-[a-f0-9]{32}$/.test(deposit.transferId)) {
+        const children = [deposit.transferId];
+        return { ok: true, actions: [{ i: 0, kind: 'BRIDGE', type: 'asset.bridge', chain, to: destination.chainId, runs: children }], children, skipped: 0 };
+      }
+    }
+  }
   const workflow = workflowOf(record);
   if (!object(workflow) || !Array.isArray(workflow.nodes) || workflow.nodes.length === 0) return { ok: false, code: 'RUN_WORKFLOW_MISSING' };
   const actions: FactAction[] = [], financial = workflow.nodes.filter(node => !nonFinancial(node));

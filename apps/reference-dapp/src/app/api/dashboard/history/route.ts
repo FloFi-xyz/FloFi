@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { withFlightAccess } from '../../../../server/flight-access';
 import { loadDashboardRunDetail, loadDashboardSnapshot } from '../../../../lib/dashboard/data-service';
 import { ownerHistoryOperation } from '../../../../server/owner-history';
 
@@ -10,7 +9,7 @@ import { ownerHistoryOperation } from '../../../../server/owner-history';
  * the page — the ~60 availability checks every page load sends, a slow swap preview, a bridge observation — and showed "Loading execution…" for
  * the sum of them. A route handler is fetched directly, in parallel with them.
  *
- * Same boundary and reads as the actions it replaces: the Flight boundary (`withFlightAccess`) for every read, and the owner-scoped, read-only
+ * Same reads as the actions it replaces: the owner-scoped, read-only
  * `loadDashboardSnapshot` / `loadDashboardRunDetail` / `ownerHistoryOperation('disposition')` (the wallet must be one this browser or the
  * signed-in account proved; another owner's run is NOT_FOUND). Nothing here observes, reconciles, signs or submits. Never cached.
  *
@@ -34,12 +33,12 @@ export async function GET(request: Request) {
     : (view === 'detail' || view === 'disposition') && Boolean(runId) && runId.length <= 200 && cursor === null;
   if (!ACCOUNT.test(account) || query.has('account') || !valid) return refuse('DASHBOARD_REQUEST_INVALID', 400);
   try {
-    const value: unknown = await withFlightAccess<unknown>(() => view === 'list' ? loadDashboardSnapshot(account, cursor)
+    const value: unknown = await (view === 'list' ? loadDashboardSnapshot(account, cursor)
       : view === 'disposition' ? ownerHistoryOperation(account, 'disposition', runId.startsWith('wfr_') ? 'WORKFLOW_RUN' : 'EXECUTION_RUN', runId)
       : loadDashboardRunDetail(account, runId));
     return Response.json({ ok: true, value }, { headers: NO_STORE });
-  } catch (error) {
-    // A Flight refusal keeps its closed code; anything else is a failed read (never a message or a cause).
-    return error instanceof Error && /^BETA_[A-Z_]+$/.test(error.message) ? refuse(error.message, 403) : refuse('DASHBOARD_READ_UNAVAILABLE', 500);
+  } catch {
+    // A failed read (never a message or a cause).
+    return refuse('DASHBOARD_READ_UNAVAILABLE', 500);
   }
 }

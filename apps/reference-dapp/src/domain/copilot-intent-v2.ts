@@ -16,7 +16,8 @@ import { GOAL_PREFERENCES, GOAL_USES, type GoalPreference, type GoalUse } from '
 export const COPILOT_INTENT_V2_VERSION = '2';
 /** BUILD-BASE-001: TRANSFER steps (catalog-network transfers) can be referred to like every other step. */
 export const COPILOT_STEP_KINDS = ['SWAP', 'BRIDGE', 'SUPPLY', 'BORROW', 'REPAY', 'WITHDRAW', 'LIQUIDITY', 'TRANSFER'] as const;
-export const COPILOT_ORDINALS = ['FIRST', 'SECOND', 'THIRD', 'FOURTH', 'FIFTH', 'LAST'] as const;
+/** BUILD-FLOFI-PRODUCT-FIX-002 (P02): every position of the eight-step workflow limit, plus LAST. */
+export const COPILOT_ORDINALS = ['FIRST', 'SECOND', 'THIRD', 'FOURTH', 'FIFTH', 'SIXTH', 'SEVENTH', 'EIGHTH', 'LAST'] as const;
 export const COPILOT_REUSE_FIELDS = ['network', 'asset', 'amount', 'destination', 'recipient', 'slippage'] as const;
 export const COPILOT_QUESTION_TOPICS = ['WORKFLOW_OVERVIEW', 'STEP_COUNT', 'STEP_DETAIL', 'PROTOCOLS', 'NETWORKS', 'APPROVALS', 'EXECUTION_FLOW',
   'EXECUTION_BLOCKERS', 'MANIFEST', 'SIMULATION', 'FAILURE', 'PROPOSAL', 'REVIEW_FINDINGS', 'CAPABILITIES', 'MARKET_DATA', 'OTHER',
@@ -50,6 +51,9 @@ export const COPILOT_TRANSCRIPT = Object.freeze({ proposed: 'Flofi proposed: ', 
 
 export type CopilotStepKind = (typeof COPILOT_STEP_KINDS)[number];
 export type CopilotOrdinal = (typeof COPILOT_ORDINALS)[number];
+/** The zero-based index each counted ordinal names (LAST is resolved against the list it picks from). */
+export const COPILOT_ORDINAL_INDEX: Readonly<Record<Exclude<CopilotOrdinal, 'LAST'>, number>> = Object.freeze({ FIRST: 0, SECOND: 1, THIRD: 2, FOURTH: 3, FIFTH: 4,
+  SIXTH: 5, SEVENTH: 6, EIGHTH: 7 });
 export type CopilotReuseField = (typeof COPILOT_REUSE_FIELDS)[number];
 export type CopilotQuestionTopic = (typeof COPILOT_QUESTION_TOPICS)[number];
 export type CopilotV2MissingField = (typeof COPILOT_V2_MISSING_FIELDS)[number];
@@ -90,8 +94,12 @@ export type CopilotPositionRequest = { readonly operation: CopilotPositionOperat
 type Common = { readonly version: '2'; readonly language: CopilotLanguage };
 export type CopilotIntentV2 = Common & (
   | { readonly kind: 'AUTOMATION'; readonly draft: AutomationDraft }
-  | { readonly kind: 'ACTION'; readonly action: CopilotAction; readonly reuse: CopilotReuse | null }
-  | { readonly kind: 'COMPOSITION'; readonly actions: readonly CopilotAction[] }
+  /**
+   * `draft` (BUILD-FLOFI-PRODUCT-FIX-004, agent only): the person asked FloFi to lay the steps out now and set the missing amounts themselves. The steps
+   * whose amount is not known become editable Canvas cards instead of questions; it never supplies an amount and authorizes nothing.
+   */
+  | { readonly kind: 'ACTION'; readonly action: CopilotAction; readonly reuse: CopilotReuse | null; readonly draft?: true }
+  | { readonly kind: 'COMPOSITION'; readonly actions: readonly CopilotAction[]; readonly draft?: true }
   | { readonly kind: 'EDIT'; readonly target: CopilotTarget; readonly changes: CopilotChanges }
   | { readonly kind: 'REPEAT'; readonly target: CopilotTarget; readonly changes: CopilotChanges }
   | { readonly kind: 'REMOVE'; readonly target: CopilotTarget }
@@ -159,6 +167,12 @@ const common = (v: Record<string, unknown>): Common => {
   return { version: '2', language: oneOf(COPILOT_LANGUAGES, v.language) };
 };
 
+/** The optional `draft` flag: present only as exactly `true` (the interpreter's recorded answers never carry it). */
+const draftKey = (value: unknown): readonly string[] => {
+  if (!value || typeof value !== 'object' || !Object.hasOwn(value, 'draft')) return [];
+  return (value as { draft?: unknown }).draft === true ? ['draft'] : fail();
+};
+
 /** Strict validation of one V2 intent. Throws `CopilotIntentError` with a closed code; never repairs or guesses. */
 export function parseCopilotIntentV2(value: unknown): CopilotIntentV2 {
   const kind = value && typeof value === 'object' ? (value as Record<string, unknown>).kind : undefined;
@@ -166,7 +180,7 @@ export function parseCopilotIntentV2(value: unknown): CopilotIntentV2 {
   switch (kind) {
     case 'AUTOMATION': { const v = keys(['draft']); return { ...common(v), kind, draft: parseAutomationDraft(v.draft) }; }
     case 'ACTION': {
-      const v = keys(['action', 'reuse']);
+      const v = keys(['action', 'reuse', ...draftKey(value)]);
       let reuse: CopilotReuse | null = null;
       if (v.reuse !== null) {
         const r = exact(v.reuse, ['from', 'fields']);
@@ -174,17 +188,17 @@ export function parseCopilotIntentV2(value: unknown): CopilotIntentV2 {
         if (!fields.length || new Set(fields).size !== fields.length) return fail();
         reuse = { from: parseTarget(r.from), fields };
       }
-      return { ...common(v), kind, action: parseAction(v.action), reuse };
+      return { ...common(v), kind, action: parseAction(v.action), reuse, ...v.draft === true ? { draft: true as const } : {} };
     }
     case 'COMPOSITION': {
-      const v = keys(['actions']);
+      const v = keys(['actions', ...draftKey(value)]);
       // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: sends only (a payment to several recipients, one Batch Payment) may name up to its 8 recipients.
       const sendsOnly = Array.isArray(v.actions) && v.actions.every(a => a && typeof a === 'object' && (a as { type?: unknown }).type === 'TRANSFER');
       const limit = sendsOnly ? COPILOT_LIMITS.maxPaymentActions : COPILOT_LIMITS.maxActions;
       if (Array.isArray(v.actions) && v.actions.length > limit) return fail('COPILOT_TOO_MANY_ACTIONS');
       const actions = list(v.actions, limit).map(parseAction);
       if (actions.length < 2) return fail();
-      return { ...common(v), kind, actions };
+      return { ...common(v), kind, actions, ...v.draft === true ? { draft: true as const } : {} };
     }
     case 'EDIT': case 'REPEAT': {
       const v = keys(['target', 'changes']);
@@ -280,7 +294,7 @@ export const COPILOT_OUTPUT_SCHEMA_V2 = Object.freeze(object({ intent: { anyOf: 
   object({ ...head('ACTION'), action: ACTION, reuse: { anyOf: [object({ from: TARGET, fields: { type: 'array', items: choice(COPILOT_REUSE_FIELDS,
     'A value the user explicitly asked to reuse from an earlier step ("the same network", "a mesma rede").') } }), { type: 'null' }],
     description: 'Only when the user said "same …" about an earlier step; null otherwise.' } }),
-  object({ ...head('COMPOSITION'), actions: { type: 'array', description: 'Two or three dependent steps in order; or two to eight TRANSFER actions when the user ' +
+  object({ ...head('COMPOSITION'), actions: { type: 'array', description: 'Two to eight dependent steps in order, every step the user asked for; or two to eight TRANSFER actions when the user ' +
     'pays several recipients (each with its own recipient and amount exactly as written; FloFi makes them one Batch Payment).', items: ACTION } }),
   object({ ...head('EDIT'), target: TARGET, changes: CHANGES }),
   object({ ...head('REPEAT'), target: TARGET, changes: CHANGES }),

@@ -4,7 +4,7 @@
  * cookies, form posts, PKCE, token exchange), on a store the test chooses. CIMD documents come from an in-memory map; no
  * network, no model, no wallet.
  */
-import type { McpBetaHost } from '../beta-access.ts';
+import type { McpAccountHost } from '../account-binding.ts';
 import { createHash, randomBytes } from 'node:crypto';
 import type { FetchedDocument } from './cimd.ts';
 import { handleOAuthRequest, type OAuthLogger, type OAuthRoute } from './server.ts';
@@ -45,7 +45,7 @@ export function memoryOAuthLogger(): OAuthLogger & { readonly lines: LogLine[] }
 }
 
 /** One browser (a cookie jar) and one OAuth deployment configuration. */
-export function oauthClient(options: { env: Record<string, string>; store?: McpOAuthStore; now?: () => Date; logger?: OAuthLogger; fetched?: string[]; ip?: string; betaHost?: McpBetaHost }) {
+export function oauthClient(options: { env: Record<string, string>; store?: McpOAuthStore; now?: () => Date; logger?: OAuthLogger; fetched?: string[]; ip?: string; betaHost?: McpAccountHost }) {
   const origin = options.env.FLOFI_PUBLIC_ORIGIN ?? ORIGIN;
   const jar = new Map<string, string>(), ip = options.ip ?? `198.51.${randomBytes(1)[0]}.${randomBytes(1)[0]}`;
   const send = async (route: OAuthRoute, path: string, init: { method?: string; headers?: Record<string, string>; body?: string; browser?: boolean } = {}) => {

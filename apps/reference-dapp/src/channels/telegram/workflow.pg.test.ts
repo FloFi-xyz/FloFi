@@ -76,7 +76,9 @@ describe('BUILD-CHAT-E2E-001 Telegram multi-step workflow (PostgreSQL, Bot API d
     const d = await deployment({ interpreter, flows: ['crosschain-router', 'arbitrum-aave'],
       env: { FLOFI_NETWORK_SCOPE: undefined, FLOFI_TELEGRAM_ACCESS_MODE: undefined, FLOFI_CHANNEL_SIMULATION: 'disabled' } });
     await d.say(`I have 10 USDC on Base and want to supply it on Aave on Arbitrum beneficiary ${OWNER}`);
-    expect(d.api.texts().at(-1)).toMatch(/Strategy ready:[\s\S]*1\.[\s\S]*2\./);
+    // P07: the two steps are in the picture (one photo); the caption is the short one.
+    expect(d.api.texts().at(-1)).toMatch(/^Workflow ready\./);
+    expect(d.api.delivered().filter(c => d.api.linkOf(c)).at(-1)!.method).toBe('sendPhoto');
     const first = d.api.lastLink();
     await d.say('link');
     expect(d.api.lastLink()).not.toBe(first);
@@ -91,7 +93,7 @@ describe('BUILD-CHAT-E2E-001 Telegram multi-step workflow (PostgreSQL, Bot API d
     await d.say('add step');
     await d.say('swap 0.001 WETH to USDC on Base Sepolia slippage 50 bps');
     const ready = d.api.texts().at(-1)!;
-    expect(ready).toMatch(/^Strategy ready:\n1\. [\s\S]*\n2\. /);
+    expect(ready).toMatch(/^Workflow ready\./);
     expect(ready).toContain('Authorizations: at least 2 wallet confirmations in FloFi — one per step, each after a fresh simulation.');
     expect(ready).toContain('Or, in groups of same-network steps: at least 1 wallet interaction in FloFi. Either way your own wallet pays every network fee; FloFi never pays gas.');
     // Never the retired executor-funded single authorization.
@@ -106,7 +108,7 @@ describe('BUILD-CHAT-E2E-001 Telegram multi-step workflow (PostgreSQL, Bot API d
     await d.say(BRIDGE);
     const ready = d.api.texts().at(-1)!, link = d.api.lastLink()!;
     expect(link).not.toBe(singleLink);
-    expect(ready).toMatch(/1\. [\s\S]*2\. /);
+    expect(ready).toMatch(/^Workflow ready\./);
     expect(ready).toContain('Authorizations: at least 2 wallet confirmations in FloFi — one per step');
     expect(ready).toContain('One authorization is not one transaction');
     // The one-step link sent before ADD STEP no longer works: the first step can never run alone and then again in the workflow.

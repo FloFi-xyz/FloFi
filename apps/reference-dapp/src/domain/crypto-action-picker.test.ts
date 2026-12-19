@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterAll, beforeAll, describe, it, expect } from 'vitest';
 import { cryptoNetworks, selectCryptoNetwork, selectCryptoToken, cryptoTokenOptions, createCryptoActionNode, cryptoInputOf, validCryptoSelection, cryptoReviewContext, canSelectCryptoAssets, followOnSelection, type CryptoAction } from './crypto-action-picker';
+import { checkRecipient } from './recipient-address';
 import { editorReducer, initialEditor } from './editor';
 import { editorHistoryReducer, initialEditorHistory } from './editor-history';
 import { canvasAmountCommand, actionReviewValue } from './canvas-action-setup';
@@ -55,6 +56,22 @@ function assetChains(node: ReturnType<typeof createCryptoActionNode>) {
 }
 
 describe('one network per crypto action', () => {
+  it('authors Bitcoin Mainnet Send with an exact native amount and explicit address', () => {
+    const recipient = '1BoatSLRHtKNngkdXEeobR76b53LETtpyT';
+    expect(cryptoNetworks('transfer', 'mainnet')).toContainEqual(expect.objectContaining({ network: 'Bitcoin', tokens: ['BTC'] }));
+    expect(cryptoNetworks('transfer', 'testnet').some(profile => profile.network === 'Bitcoin')).toBe(false);
+    const selection = selectCryptoNetwork('transfer', 'Bitcoin');
+    expect(checkRecipient('Bitcoin', recipient)).toEqual({ ok: true, recipient });
+    expect(checkRecipient('Bitcoin', recipient.toLowerCase()).ok).toBe(false);
+    const fields = { selection, amount: '0.00012345', slippage: '0.5' };
+    expect(() => createCryptoActionNode('send', fields)).toThrow('BITCOIN_TRANSFER_RECIPIENT_REQUIRED');
+    const initial = initialEditor();
+    const command = canvasAmountCommand(initial, { id: 'send', action: 'transfer', cryptoSelection: selection, amount: fields.amount, cryptoRecipient: recipient }, {}, 'send', context);
+    const authored = editorReducer(initial, command, context);
+    expect(authored.error).toBeNull();
+    expect(cryptoInputOf(authored.workflow.nodes.at(-1)!)).toMatchObject({ selection, amount: fields.amount, recipient });
+  });
+
   it.each(actions)('%s uses the shared wallet classifier and never mixes environments', action => {
     for (const environment of ['mainnet', 'testnet'] as const) {
       const profiles = cryptoNetworks(action, environment);
@@ -168,7 +185,7 @@ describe('one network per crypto action', () => {
 describe('KAN-39 token selection by the operation network', () => {
   it('changes a Solana Send card asset (it used to keep SOL whatever was picked), on the card and through the editor', () => {
     const solana = selectCryptoNetwork('transfer', 'Solana');
-    expect(cryptoTokenOptions(solana, 'source')).toEqual(['SOL', 'USDC', 'USDT']);
+    expect(cryptoTokenOptions(solana, 'source')).toEqual(['SOL', 'USDC', 'USDT', 'BRS']);
     expect(selectCryptoToken(solana, 'source', 'USDC')).toEqual({ action: 'transfer', network: 'Solana', from: 'USDC' });
     expect(selectCryptoToken({ ...solana, from: 'USDC' }, 'source', 'USDT')).toEqual({ action: 'transfer', network: 'Solana', from: 'USDT' });
     expect(() => selectCryptoToken(solana, 'source', 'WETH')).toThrow('ACTION_TOKEN_UNSUPPORTED');

@@ -204,7 +204,7 @@ export function BuildEntry({ conversation, workflow, proposal, actions, draft, s
       </div>}
       <p id="build-entry-hint" className="sr-only">{parts.length ? tr('Fill the selected part. Press Enter or Tab for the next part, or Shift+Tab for the previous one. Once every part is filled, Enter creates the workflow. Type any token or network, or choose one of the suggestions shown under the field.')
         : tr('Press Enter to create the workflow, or Shift+Enter for a new line.')}</p>
-      {busy && <p className={styles.status} role="status">{tr('Understanding your request and preparing the workflow…')}</p>}
+      {busy && <p className={`${styles.status} ${styles.processing}`} role="status" data-processing="true">{tr('Understanding your request and preparing the workflow…')}</p>}
       {refused && <div id="build-entry-error" className={styles.error} role="alert">
         <p>{refusal ?? tr('FloFi could not build this strategy yet. Try describing it differently or start manually.')}</p>
         <p className={styles.errorNote}>{tr('Your text was kept. Edit it and try again, or open the editor.')}</p>

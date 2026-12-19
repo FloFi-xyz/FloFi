@@ -5,7 +5,7 @@
 import { PrivateSteps } from '../components/cloak-workflow';
 import { PrivateSchedules, ScheduleButton } from './private-schedules';
 import { useEffect, useId, useRef, useState } from 'react';
-import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
+import { SOLANA_MAINNET_CHAIN, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import { useProductBootstrap } from '../state/product-bootstrap';
 import { useJupiter } from '../state/jupiter-store';
 import { useAccountPresence } from '../state/account-presence';
@@ -18,6 +18,11 @@ import { readCloakHandoff, type CloakSeed } from '../domain/cloak-intent';
 import { exactTokenAmount, shortAddress } from '../domain/wallet-portfolio';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
 import styles from './page.module.css';
+import { AssetPicker } from './asset-picker';
+import picker from './asset-picker.module.css';
+import { useKeptPortfolio } from './portfolio-store';
+import { holdingsOn } from './picker-balances';
+import { usePrivateOperationRunning } from '../privacy/activity';
 
 type Language = 'EN' | 'PT';
 export type PrivatePrices = Partial<Record<PrivacyAsset, { readonly usd: string; readonly observedAt: string }>>;
@@ -126,8 +131,10 @@ export function UnlockButton({ language, unlock }: { language: Language; unlock:
       try { sessionStorage.setItem(PRIVATE_VIEW_FLAG, '1'); } catch { /* the reload still works */ }
       if (['/app', '/app/dashboard', '/app/automations'].includes(location.pathname)) location.reload(); else location.assign('/app');
     }}>{pt ? 'Recarregar para continuar' : 'Reload to continue'}</button>;
-  return <button type="button" className={styles.outline} disabled={cloak.status === 'unlocking'} onClick={() => void unlock(new AbortController().signal)}>
-    {cloak.status === 'unlocking' ? pt ? 'Desbloqueando…' : 'Unlocking…' : pt ? 'Desbloquear conta privada' : 'Unlock private account'}</button>;
+  if (cloak.status === 'unlocking') return <button type="button" className={styles.outline} onClick={lockCloak}>
+    {pt ? 'Cancelar desbloqueio' : 'Cancel unlock'}</button>;
+  return <button type="button" className={styles.outline} onClick={() => void unlock(new AbortController().signal)}>
+    {pt ? 'Desbloquear conta privada' : 'Unlock private account'}</button>;
 }
 
 function Receive({ address, pt }: { address: string; pt: boolean }) {
@@ -154,6 +161,7 @@ function Receive({ address, pt }: { address: string; pt: boolean }) {
 function CloakPanel({ language, revision, prices, unlock }:
   { language: Language; revision: string; prices: PrivatePrices; unlock: (signal: AbortSignal) => Promise<void> }) {
   const pt = language === 'PT', title = useId(), cloak = useCloak(), [allowed] = useState(documentReady);
+  const running = usePrivateOperationRunning();
   const [confirmForget, setConfirmForget] = useState<null | 'closed' | 'open'>(null);
   // BUILD-PRIVACY-004: a Telegram or MCP handoff opens here with its request in the fragment; read once, then removed from the address bar.
   const [handoff] = useState(() => {
@@ -179,10 +187,11 @@ function CloakPanel({ language, revision, prices, unlock }:
         : 'Sign the same message twice to unlock your private account on this device. No funds will move. Sign this only on FloFi: another site that gets these signatures could open your private account.'}</p>}
       <div className={styles.headActions}>
         {!unlocked ? <UnlockButton language={language} unlock={unlock}/> : <>
-          <button type="button" className={styles.outline} disabled={busy} onClick={() => void refreshCloak()}>{pt ? 'Atualizar' : 'Refresh'}</button>
-          <button type="button" className={styles.outline} onClick={lockCloak}>{pt ? 'Bloquear' : 'Lock'}</button>
+          <button type="button" className={styles.outline} disabled={busy || running} onClick={() => void refreshCloak()}>{pt ? 'Atualizar' : 'Refresh'}</button>
+          <button type="button" className={styles.outline} disabled={running} onClick={lockCloak}>{pt ? 'Bloquear' : 'Lock'}</button>
         </>}
       </div>
+      {running && <p role="status" className={styles.note}>{pt ? 'Aguarde o resultado antes de bloquear ou atualizar.' : 'Wait for the result before locking or refreshing.'}</p>}
       {/* Announced, not kept on screen: once unlocked, the Refresh and Lock buttons already say so. */}
       <p role="status" className={cloak.status === 'ready' ? styles.srOnly : styles.note}>{cloak.status === 'unlocking' ? pt ? 'Confirme as duas mensagens na carteira e volte ao FloFi.' : 'Confirm both messages in your wallet and return to FloFi.' : busy ? pt ? 'Verificando seu saldo privado…' : 'Checking your private balance…' : cloak.status === 'ready' ? pt ? 'Conta privada desbloqueada.' : 'Private account unlocked.' : ''}</p>
       {(cloak.status === 'failed' || cloak.status === 'ready' && !cloak.scan) && <CloakFailure code={cloak.code} language={language}/>}
@@ -204,7 +213,7 @@ function CloakPanel({ language, revision, prices, unlock }:
         : 'Private history is encrypted on your FloFi account: visible on any device with this wallet, unreadable by FloFi.' : language === 'PT'
         ? 'Histórico privado apenas neste dispositivo.' : 'Private history on this device only.'}</p>}
       <span className={styles.headActions}>
-        {confirmForget === null && <button type="button" className={styles.link} onClick={() => setConfirmForget('closed')}>{pt ? 'Apagar histórico privado' : 'Delete private history'}</button>}
+        {confirmForget === null && <button type="button" className={styles.link} disabled={running} onClick={() => setConfirmForget('closed')}>{pt ? 'Apagar histórico privado' : 'Delete private history'}</button>}
         <a className={styles.link} href={`https://github.com/FloFi-xyz/FloFi/tree/${revision}`} target="_blank" rel="noopener noreferrer">{pt ? 'Código-fonte' : 'Source code'}</a>
         <a className={styles.link} href={`https://github.com/FloFi-xyz/FloFi/blob/${revision}/THIRD_PARTY_NOTICES.md`} target="_blank" rel="noopener noreferrer">{pt ? 'Licenças' : 'Licenses'}</a>
       </span>
@@ -215,7 +224,7 @@ function CloakPanel({ language, revision, prices, unlock }:
           ? 'Apaga seu histórico privado, os fluxos salvos e os dados guardados neste dispositivo. Os agendamentos não são apagados: cancele e exclua cada um separadamente. Seus fundos não são afetados: ao desbloquear com a carteira, o saldo é recuperado.'
           : 'Deletes your private history, saved workflows and the data stored on this device. Schedules are not deleted: cancel and delete them separately. Your funds are not affected: unlocking with your wallet restores the balance.'}</p>
         <div className={styles.headActions}>
-          <button type="button" className={styles.outline} onClick={() => void forget(confirmForget === 'open')}>{pt ? 'Apagar' : 'Delete'}</button>
+          <button type="button" className={styles.outline} disabled={running} onClick={() => void forget(confirmForget === 'open')}>{pt ? 'Apagar' : 'Delete'}</button>
           <button type="button" className={styles.outline} autoFocus onClick={() => setConfirmForget(null)}>{pt ? 'Cancelar' : 'Cancel'}</button>
         </div>
       </div>}
@@ -265,8 +274,10 @@ const MESSAGES: Record<string, [string, string]> = {
   CLOAK_OPERATION_REFUSED: ['Nothing was sent.', 'Nada foi enviado.'],
   CLOAK_OUTCOME_UNKNOWN: ['FloFi could not confirm the outcome. It checks again on each refresh; do not repeat this operation meanwhile.',
     'O FloFi não conseguiu confirmar o resultado. Ele verifica de novo a cada atualização; não repita esta operação enquanto isso.'],
-  CLOAK_DEPOSIT_EXPIRING: ['Solana has no record of this deposit and its time to be confirmed has passed. FloFi confirms that on the next Refresh; do not repeat it meanwhile.',
-    'A Solana não tem registro deste depósito e o prazo para confirmá-lo passou. O FloFi confirma isso na próxima atualização; não repita enquanto isso.'],
+  CLOAK_RELAY_UNVERIFIED: ['The relay response could not be verified. Check your transaction history before taking any further action. Do not repeat this operation.',
+    'Não foi possível verificar a resposta do relay. Confira o histórico de transações antes de prosseguir. Não repita esta operação.'],
+  CLOAK_DEPOSIT_EXPIRING: ['Solana has no record of this deposit and its time to be confirmed has passed. Refresh to check for further evidence. Do not repeat this deposit.',
+    'A Solana não tem registro deste depósito e o prazo para confirmá-lo passou. Atualize para buscar novas evidências. Não repita o depósito.'],
   CLOAK_DEPOSIT_EXPIRED: ['This deposit was never confirmed and can no longer be. Nothing moved; you can deposit again.',
     'Este depósito nunca foi confirmado e não pode mais ser. Nada foi movimentado; você pode depositar de novo.'],
   CLOAK_NOT_SIGNED: ['This operation was left before your wallet signed it. Nothing was sent.', 'Esta operação foi abandonada antes de a carteira assinar. Nada foi enviado.'],
@@ -301,8 +312,8 @@ const MESSAGES: Record<string, [string, string]> = {
   CLOAK_POOL_MISMATCH: ['Cloak on Solana does not match the version FloFi reviewed. Nothing is shown.', 'O Cloak na Solana não corresponde à versão revisada pelo FloFi. Nada é exibido.'],
   CLOAK_SDK_MISMATCH: ['This Cloak version does not match FloFi’s reviewed one.', 'Esta versão do Cloak não corresponde à revisada pelo FloFi.'],
   CLOAK_INDEX_UNAVAILABLE: ['Cloak is not answering right now. Refresh to try again.', 'O Cloak não está respondendo agora. Atualize para tentar de novo.'],
-  CLOAK_INDEX_UNREACHABLE: ['This browser could not reach Cloak (offline, or blocked by an extension or network). Refresh to try again.',
-    'Este navegador não alcançou o Cloak (sem conexão, ou bloqueado por uma extensão ou rede). Atualize para tentar de novo.'],
+  CLOAK_INDEX_UNREACHABLE: ['This browser could not reach Cloak (offline, or blocked by an extension or network). If you came from Settings, reload this page and unlock again.',
+    'Este navegador não alcançou o Cloak (sem conexão, ou bloqueado por uma extensão ou rede). Se veio de Configurações, recarregue a página e desbloqueie novamente.'],
   CLOAK_INDEX_INVALID: ['Cloak sent data that failed FloFi’s checks. Nothing is shown.', 'O Cloak enviou dados que falharam na verificação do FloFi. Nada é exibido.'],
   CLOAK_INDEX_BEHIND: ['Cloak has not caught up with your latest activity yet. Try again in a minute.', 'O Cloak ainda não registrou sua atividade mais recente. Tente de novo em um minuto.'],
   CLOAK_SCAN_TIMEOUT: ['Reading the private balance took too long. Refresh to continue; the next read resumes where this device left off.',
@@ -378,23 +389,53 @@ export function fundedFirst(amounts?: Balance['amounts']) {
   return [...ASSETS].sort((a,b) => Number(!!amounts?.[b]) - Number(!!amounts?.[a]));
 }
 
-function AssetOptions({ language, amounts }: { language: Language; amounts?: Balance['amounts'] | undefined }) {
-  return fundedFirst(amounts).map(value => <option key={value} value={value}>{value}{amounts ? ' · ' + show(amounts[value], value, language) : ''}</option>);
+// Only display balances from the corresponding source. Opening or searching this selector makes no network request.
+function AssetChoice({ language, value, source, onChange }: {
+  language: Language; value: PrivacyAsset; source: 'public' | 'private' | 'output'; onChange: (asset: PrivacyAsset) => void;
+}) {
+  const id = useId(), dialog = useRef<HTMLDialogElement>(null), [open, setOpen] = useState(false);
+  const { address, scan } = useCloak(), kept = useKeptPortfolio();
+  const pt = language === 'PT', title = source === 'output' ? pt ? 'Você recebe' : 'You receive' : pt ? 'Ativo' : 'Asset';
+  const amounts = source === 'private' ? scan?.amounts : undefined;
+  const tokens = source === 'output' ? ASSETS.filter(asset => asset !== 'SOL') : fundedFirst(amounts);
+  const rows = new Map<string, string>();
+  if (amounts) for (const asset of tokens) rows.set(asset, show(amounts[asset], asset, language));
+  if (source === 'public' && address && kept.solana === address && !kept.failed && Date.now() - kept.at <= 60_000) {
+    const publicHoldings = holdingsOn(kept.portfolio, SOLANA_MAINNET_CHAIN);
+    if (publicHoldings.state === 'ready') for (const asset of tokens) {
+      const balance = publicHoldings.held.get(asset === 'SOL' ? 'native' : SOLANA_MAINNET_TOKENS[asset].mint);
+      if (balance && balance.decimals === decimalsOf(asset)) rows.set(asset, show(balance.units, asset, language));
+    }
+  }
+  return <>
+    <button className={styles.outline} type="button" aria-haspopup="dialog" aria-controls={id} aria-expanded={open} aria-label={title}
+      onClick={() => { dialog.current?.showModal(); setOpen(true); }}>
+      {source === 'output' && title + ' '}{value}{rows.has(value) && ' · ' + rows.get(value)} ▾
+    </button>
+    <dialog className={picker.localDialog} data-appv2-layer="" id={id} aria-label={title} ref={dialog} onClose={() => setOpen(false)}>
+      {open && <AssetPicker id={id + '-picker'} kind="token" symbol={value} network="Solana" networks={['Solana']} unavailable={[]}
+        tokens={tokens} closing={false} localRows={rows} chooseShortcut={symbol => {
+          const selected = tokens.find(token => token === symbol);
+          if (selected) onChange(selected);
+        }} collapse={() => dialog.current?.close()}/>}
+    </dialog>
+  </>;
 }
 
-export function OperationComposer({ language, wallet, initial, beforeSign, onChangeSeed, blocked, onSettled }:
-  { language: Language; wallet: string; initial?: ComposerSeed; onChangeSeed?: (seed: CloakSeed) => void; blocked?: boolean; beforeSign?: BeforeSign; onSettled?: (record: OperationRecord) => void }) {
+export function OperationComposer({ language, wallet, fixedKind, initial, beforeSign, onChangeSeed, blocked, onSettled }:
+  { language: Language; wallet: string; fixedKind?: boolean; initial?: ComposerSeed; onChangeSeed?: (seed: CloakSeed) => void; blocked?: boolean; beforeSign?: BeforeSign; onSettled?: (record: OperationRecord) => void }) {
   const pt = language === 'PT', id = useId();
   const [kind, setKind] = useState<OperationIntent['kind']>(initial?.kind ?? 'deposit');
   const [asset, setAsset] = useState<PrivacyAsset>(initial?.asset ?? 'USDC');
   const [amount, setAmount] = useState(initial?.amount ?? ''), [recipient, setRecipient] = useState(initial?.recipient ?? (initial?.kind === 'withdraw' ? wallet : ''));
   const [output, setOutput] = useState<SwapOutput>(initial?.output ?? 'USDC'), [slippage, setSlippage] = useState(initial?.slippage ?? '100');
-  const scan = useCloak().scan;
+  const { scan, status } = useCloak();
+  const running = usePrivateOperationRunning();
   const [plan, setPlan] = useState<OperationPlan | null>(null), [error, setError] = useState<string | null>(null), [preparing, setPreparing] = useState(false);
   const fields = { kind, asset, amount, recipient, output, slippage };
   const effectiveAsset: PrivacyAsset = kind === 'swap' ? 'SOL' : asset;
   async function prepare() {
-    if (blocked || initial?.scheduled) return;
+    if (blocked || running || status !== 'ready' || initial?.scheduled) return;
     setError(null); setPlan(null);
     // Basis points: "1" would be 0.01%, and "0.5" or "1%" is not a number of them. Asked for plainly instead of failing as an amount.
     if (kind === 'swap' && !/^(?:[1-9]\d{0,2}|1000)$/.test(slippage.trim())) { setError('CLOAK_SLIPPAGE_INVALID'); return; }
@@ -415,19 +456,19 @@ export function OperationComposer({ language, wallet, initial, beforeSign, onCha
   }
   return <div className={styles.panelBody}>
     <form className={styles.privateFields} aria-labelledby={id} onSubmit={event => { event.preventDefault(); void prepare(); }}>
-      <fieldset disabled={preparing}>
+      <fieldset disabled={preparing || running || status !== 'ready'}>
       <h3 id={id} className={styles.srOnly}>{pt ? 'Operação privada' : 'Private operation'}</h3>
       <div className={styles.headActions}>
-        <label><span className={styles.srOnly}>{pt ? 'Operação' : 'Operation'}</span>
+        {!fixedKind && <label><span className={styles.srOnly}>{pt ? 'Operação' : 'Operation'}</span>
           <select className={styles.select} value={kind} disabled={!!onChangeSeed || !!beforeSign} onChange={event => { const next = event.target.value as OperationIntent['kind'];
             setKind(next); setRecipient(next === 'withdraw' ? wallet : ''); setAmount(''); setError(null); setPlan(null); }}>
             {(Object.keys(KIND_LABEL) as OperationIntent['kind'][]).filter(value => !initial?.scheduled || value !== 'deposit').map(value => <option key={value} value={value}>{KIND_LABEL[value][pt ? 1 : 0]}</option>)}
-          </select></label>
-        {kind !== 'swap' ? <label><span className={styles.srOnly}>{pt ? 'Ativo' : 'Asset'}</span>
-          <select className={styles.select} value={asset} onChange={event => { setAsset(event.target.value as PrivacyAsset); setPlan(null); onChangeSeed?.({ ...fields, asset: event.target.value as PrivacyAsset }); }}>
-            <AssetOptions language={language} amounts={kind === 'deposit' ? undefined : scan?.amounts}/></select></label>
-          : <label>{pt ? 'Você recebe' : 'You receive'} <select className={styles.select} value={output} onChange={event => { setOutput(event.target.value as SwapOutput); setPlan(null); onChangeSeed?.({ ...fields, output: event.target.value as SwapOutput }); }}>
-            <option>USDC</option><option>USDT</option></select></label>}
+          </select></label>}
+        {kind !== 'swap' ? <AssetChoice language={language} value={asset} source={kind === 'deposit' ? 'public' : 'private'}
+          onChange={next => { setAsset(next); setPlan(null); onChangeSeed?.({ ...fields, asset: next }); }}/>
+          : <AssetChoice language={language} value={output} source="output" onChange={next => {
+            if (next !== 'SOL') { setOutput(next); setPlan(null); onChangeSeed?.({ ...fields, output: next }); }
+          }}/>}
         <label><span className={styles.srOnly}>{pt ? 'Valor' : 'Amount'}</span>
           <input className={styles.select} inputMode="decimal" autoComplete="off" value={amount} placeholder={kind === 'withdraw' ? pt ? 'Valor ou tudo' : 'Amount or max' : pt ? 'Valor' : 'Amount'}
             onChange={event => { setAmount(event.target.value); setPlan(null); onChangeSeed?.({ ...fields, amount: event.target.value }); }}/> {effectiveAsset}</label>
@@ -475,6 +516,7 @@ export function OperationReview({ plan, language, onDone, beforeSign, onCancel }
   const [stage, setStage] = useState<'review' | 'running' | 'done'>('review'), [step, setStep] = useState(''), [record, setRecord] = useState<OperationRecord | null>(null);
   const [now, setNow] = useState(() => Date.now()), [error, setError] = useState<string | null>(null);
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1_000); return () => clearInterval(timer); }, []);
+  const running = usePrivateOperationRunning(), { status } = useCloak();
   const expired = now > plan.expiresAt && stage === 'review';
   // The Review appears below the form: focus goes to it once, so keyboard and screen-reader users land on what they asked for.
   const heading = useRef<HTMLHeadingElement>(null);
@@ -500,7 +542,7 @@ export function OperationReview({ plan, language, onDone, beforeSign, onCancel }
       ? 'A carteira assina uma mensagem para confirmar este pedido ao Cloak. Na primeira vez, o Cloak também pode pedir uma assinatura para registrar a sua conta.'
       : 'Your wallet signs a message to confirm this request to Cloak. The first time, Cloak may also ask for a signature to register your account.'}</p>}
     {stage === 'review' && <div className={styles.headActions}>
-      <button type="button" className={styles.primary} disabled={expired} onClick={() => void authorize()}>{pt ? 'Autorizar na carteira' : 'Authorize in wallet'}</button>
+      <button type="button" className={styles.primary} disabled={expired || running || status !== 'ready'} onClick={() => void authorize()}>{pt ? 'Autorizar na carteira' : 'Authorize in wallet'}</button>
       <button type="button" className={styles.outline} onClick={onCancel}>{pt ? 'Cancelar' : 'Cancel'}</button>
       {/* The ticking number is for the eyes only; a screen reader hears the expiry once, when it happens. */}
       <span className={styles.monoLine} aria-hidden="true">{expired ? pt ? 'Revisão expirada' : 'Review expired' : `${pt ? 'Expira em' : 'Expires in'} ${Math.max(0, Math.ceil((plan.expiresAt - now) / 1000))} s`}</span>
@@ -542,11 +584,6 @@ export function reviewRows(plan: OperationPlan, language: Language): [string, st
 
 /** A deposit settled from its note, or signed more than once: the recorded signature may not be the transaction that landed. */
 const unconfirmedLink = (record: OperationRecord) => record.code === 'CLOAK_SETTLED_FROM_NOTE' || record.resigned === true && record.state !== 'FINALIZED';
-/** Base units as the decimal text a batch line takes. */
-function decimal(units: bigint, asset: PrivacyAsset) {
-  const places = decimalsOf(asset), digits = units.toString().padStart(places + 1, '0');
-  return `${digits.slice(0, -places)}.${digits.slice(-places)}`.replace(/\.?0+$/, '');
-}
 export const tone = (state: OperationState) => state === 'FINALIZED' ? 'success' : state === 'FAILED' || state === 'CANCELLED' ? 'info' : 'attention';
 export function stateLabel(state: OperationState, pt: boolean) {
   const labels: Record<OperationState, [string, string]> = {
@@ -620,15 +657,15 @@ export function parseBatchLines(text: string, equal: string, decimals: number): 
 export function BatchComposer({ language, initialLines = '', initialAsset = 'USDC', expanded = false, beforeSign, blocked, onChangeSeed, onFinalized, initialEqual = '', scheduleOnly = false, frequency }:
   { language: Language; initialLines?: string; initialAsset?: PrivacyAsset; expanded?: boolean; beforeSign?: BeforeSign; blocked?: boolean; onChangeSeed?: (seed: CloakSeed) => void; onFinalized?: () => void; initialEqual?: string; scheduleOnly?: boolean; frequency?: CloakSeed['frequency'] }) {
   const pt = language === 'PT', id = useId();
-  const scan = useCloak().scan;
   const [open, setOpen] = useState(expanded || Boolean(initialLines)), [asset, setAsset] = useState<PrivacyAsset>(initialAsset);
   const [lines, setLines] = useState(initialLines), [equal, setEqual] = useState(initialEqual), [batch, setBatch] = useState<BatchPlan | null>(null);
   const [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false), [outcomes, setOutcomes] = useState<(OperationRecord | null)[]>([]);
   const [running, setRunning] = useState<number | null>(null), [paid, setPaid] = useState<number | null>(null);
+  const runningOperation = usePrivateOperationRunning(), { status } = useCloak();
   const fields = { kind: 'batch' as const, asset, amount: equal, lines };
   if (!open) return <div className={styles.panelBody}><button type="button" className={styles.link} onClick={() => setOpen(true)}>{pt ? 'Pagamentos em lote' : 'Batch payments'}</button></div>;
   async function prepare() {
-    if (blocked || scheduleOnly) return;
+    if (blocked || runningOperation || status !== 'ready' || scheduleOnly) return;
     setError(null); setBatch(null); setOutcomes([]); setPaid(null); setBusy(true);
     try { setBatch(await prepareCloakBatch(asset, parseBatchLines(lines, equal, decimalsOf(asset)))); }
     catch (cause) { setError(cause instanceof Error && /^[A-Z_]+$/.test(cause.message) ? cause.message : 'CLOAK_BATCH_LINE_INVALID'); }
@@ -639,17 +676,14 @@ export function BatchComposer({ language, initialLines = '', initialAsset = 'USD
     setBusy(true); setError(null);
     try {
       if (beforeSign) await admitCloak(batch.plans);
-      const release = await beforeSign?.(batch.plans.map(plan => plan.id));
+      await beforeSign?.(batch.plans.map(plan => plan.id));
+      // Once execution starts, only History can claim a retry of outstanding payees.
+      setEqual(''); setLines(''); setOutcomes(batch.plans.map(() => null));
+      if (!beforeSign) onChangeSeed?.({ ...fields, lines: '', amount: '' });
       const results = await executeCloakBatch(batch, (index, record) => { setRunning(record ? null : index); setOutcomes(current => { const next = [...current]; next[index] = record; return next; }); });
       setOutcomes(results);
-      // Nothing of the batch was paid: the first payment provably sent nothing and the rest never started.
-      if (results[0]?.state === 'FAILED') await release?.().catch(() => undefined);
-      // What is left to pay is what did not finalize. The form keeps only those lines, so reviewing again cannot pay anyone twice; a
-      // payment whose outcome is still unknown is refused until it has one (the same payment is still open).
-      const rest = batch.plans.filter((_, index) => results[index]?.state !== 'FINALIZED');
-      setPaid(batch.plans.length - rest.length);
-      setEqual('');
-      setLines(rest.map(plan => `${plan.recipient} ${decimal(plan.amount, batch.asset)}`).join('\n'));
+      // Even if the first leg fails, History owns the recovery. Never reopen the scheduled batch.
+      setPaid(results.filter(record => record?.state === 'FINALIZED').length);
       if (results.length === batch.plans.length && results.every(r => r?.state === 'FINALIZED')) onFinalized?.();
     }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'CLOAK_UNAVAILABLE'); }
@@ -658,11 +692,11 @@ export function BatchComposer({ language, initialLines = '', initialAsset = 'USD
   const expired = batch !== null && Date.now() > batch.expiresAt;
   return <div className={styles.panelBody}>
     <form className={styles.privateFields} aria-labelledby={id} onSubmit={event => { event.preventDefault(); void prepare(); }}>
-      <fieldset disabled={busy}>
+      <fieldset disabled={busy || runningOperation || status !== 'ready'}>
       <h3 id={id} className={styles.panelTitle}>{pt ? 'Pagamentos em lote' : 'Batch payments'}</h3>
       <div className={styles.headActions}>
-        <label><span className={styles.srOnly}>{pt ? 'Ativo' : 'Asset'}</span>
-          <select className={styles.select} value={asset} onChange={event => { setAsset(event.target.value as PrivacyAsset); setBatch(null); onChangeSeed?.({ ...fields, asset: event.target.value as PrivacyAsset }); }}><AssetOptions language={language} amounts={scan?.amounts}/></select></label>
+        <AssetChoice language={language} value={asset} source="private"
+          onChange={next => { setAsset(next); setBatch(null); onChangeSeed?.({ ...fields, asset: next }); }}/>
         <label>{pt ? 'Mesmo valor para todos (opcional)' : 'Same amount for everyone (optional)'} <input className={styles.select} inputMode="decimal" value={equal}
           onChange={event => { setEqual(event.target.value); setBatch(null); onChangeSeed?.({ ...fields, amount: event.target.value }); }}/></label>
       </div>
@@ -687,13 +721,14 @@ export function BatchComposer({ language, initialLines = '', initialAsset = 'USD
         </tr>)}</tbody></table></div>
       <p className={styles.monoLine}>{pt ? 'Total aos destinatários' : 'Total to payees'} · {show(batch.principal, batch.asset, language)} {batch.asset} · {pt ? 'Taxas do Cloak' : 'Cloak fees'} · {show(batch.fees, batch.asset, language)} {batch.asset}</p>
       <div className={styles.headActions}>
-        <button type="button" className={styles.primary} disabled={busy || expired || outcomes.length > 0} onClick={() => void run()}>{pt ? 'Autorizar pagamentos' : 'Authorize payments'}</button>
+        <button type="button" className={styles.primary} disabled={blocked || busy || runningOperation || status !== 'ready' || expired || outcomes.length > 0} onClick={() => void run()}>{pt ? 'Autorizar pagamentos' : 'Authorize payments'}</button>
         <button type="button" className={styles.outline} disabled={busy} onClick={() => { setBatch(null); setOutcomes([]); }}>{pt ? 'Cancelar' : 'Cancel'}</button>
         {expired && !outcomes.length && <span className={styles.monoLine}>{pt ? 'Revisão expirada' : 'Review expired'}</span>}
       </div>
+      {paid === null && outcomes.length > 0 && !busy && <p role="status">{pt ? 'Lote interrompido. Verifique o Histórico antes de prosseguir.' : 'Batch interrupted. Check History before continuing.'}</p>}
       {paid !== null && paid < batch.plans.length && <p role="status" className={styles.note}>{pt
-        ? `${paid} de ${batch.plans.length} pagamentos finalizados. O formulário agora lista só os que faltam: revise de novo para pagá-los. Um pagamento ainda em confirmação é recusado até ter resultado.`
-        : `${paid} of ${batch.plans.length} payments finalized. The form now lists only the ones left: review again to pay them. A payment still being confirmed is refused until it has an outcome.`}</p>}
+        ? `${paid} de ${batch.plans.length} pagamentos finalizados. Confira o Histórico para recuperar os pagamentos restantes. Não repita o lote.`
+        : `${paid} of ${batch.plans.length} payments finalized. Check History to recover outstanding payments. Do not repeat this batch.`}</p>}
       {paid !== null && paid === batch.plans.length && <p role="status" className={styles.note}>{pt ? 'Todos os pagamentos foram finalizados.' : 'Every payment was finalized.'}</p>}
     </section>}
   </div>;

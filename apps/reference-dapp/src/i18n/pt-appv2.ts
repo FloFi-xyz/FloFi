@@ -75,6 +75,8 @@ export const portugueseAppV2: Readonly<Record<string, string>> = {
   'Show conversation': 'Mostrar conversa',
   'Resize conversation': 'Redimensionar conversa',
   'Edit on the canvas': 'Editar no canvas',
+  'Amount to set': 'Valor a definir',
+  'An earlier step of your draft still has no amount. Set that one first, on the Canvas or here.': 'Um passo anterior do seu rascunho ainda está sem valor. Defina esse primeiro, no Canvas ou aqui.', 'Set the amounts of the steps before this one first.': 'Defina antes os valores dos passos anteriores.',
   'PLAN': 'PLANO',
   '{0} networks': '{0} redes',
   'Awaiting signature': 'Aguardando assinatura',

@@ -18,7 +18,6 @@
 import { createTransferMessageStore, messageWallet, transferMessageSealKey, RUN_ID, type MessageWallet, type TransferMessageStore } from '../accounts/transfer-message-store';
 import { loadDashboardRunDetail } from '../lib/dashboard/data-service';
 import { fixedWindow } from '../platform/fixed-window';
-import { withFlightAccess } from '../server/flight-access';
 import { historyPrincipals } from '../server/history-principals';
 import { platformStateHost } from '../server/platform-state-host';
 
@@ -63,50 +62,44 @@ export async function transferMessagesAvailable(): Promise<boolean> {
 export async function attachTransferMessage(input: { readonly runId: string; readonly sender: string; readonly recipient: string; readonly chain: string;
   readonly text: string }): Promise<Result<null>> {
   try {
-    return await withFlightAccess(async () => {
-      const sender = await verified(input.sender);
-      if (typeof input.runId !== 'string' || !RUN_ID.test(input.runId) || typeof input.recipient !== 'string' || typeof input.chain !== 'string'
-        || typeof input.text !== 'string') fail('TRANSFER_MESSAGE_INVALID');
-      const recipient = messageWallet({ namespace: sender.namespace, address: input.recipient });
-      const { store, allow } = await messages();
-      if (!await store.available()) fail('TRANSFER_MESSAGES_UNAVAILABLE');
-      if (!await allow(`transfer-messages:${sender.namespace}:${sender.address}`, WRITE_LIMIT, WINDOW_SECONDS, new Date())) fail('TRANSFER_MESSAGES_RATE_LIMITED');
-      await store.attach({ runId: input.runId, sender, recipient, chain: input.chain, text: input.text, now: new Date() });
-      return { ok: true as const, value: null };
-    });
+    const sender = await verified(input.sender);
+    if (typeof input.runId !== 'string' || !RUN_ID.test(input.runId) || typeof input.recipient !== 'string' || typeof input.chain !== 'string'
+      || typeof input.text !== 'string') fail('TRANSFER_MESSAGE_INVALID');
+    const recipient = messageWallet({ namespace: sender.namespace, address: input.recipient });
+    const { store, allow } = await messages();
+    if (!await store.available()) fail('TRANSFER_MESSAGES_UNAVAILABLE');
+    if (!await allow(`transfer-messages:${sender.namespace}:${sender.address}`, WRITE_LIMIT, WINDOW_SECONDS, new Date())) fail('TRANSFER_MESSAGES_RATE_LIMITED');
+    await store.attach({ runId: input.runId, sender, recipient, chain: input.chain, text: input.text, now: new Date() });
+    return { ok: true as const, value: null };
   } catch (cause) { return failure(cause); }
 }
 /** Records the message's confirmed transaction from the sender's own run once it is reconciled (idempotent; nothing happens before). */
 export async function confirmTransferMessage(input: { readonly runId: string; readonly sender: string }): Promise<Result<{ readonly confirmed: boolean }>> {
   try {
-    return await withFlightAccess(async () => {
-      const sender = await verified(input.sender);
-      if (typeof input.runId !== 'string' || !RUN_ID.test(input.runId)) fail('TRANSFER_MESSAGE_INVALID');
-      const { store } = await messages();
-      const kept = await store.forSender(sender, input.runId);
-      if (!kept) return { ok: true as const, value: { confirmed: false } };
-      if (kept.transaction) return { ok: true as const, value: { confirmed: true } };
-      const transaction = await confirmedTransaction(sender, input.runId);
-      return { ok: true as const, value: { confirmed: transaction ? await store.confirm(sender, input.runId, transaction, new Date()) : false } };
-    });
+    const sender = await verified(input.sender);
+    if (typeof input.runId !== 'string' || !RUN_ID.test(input.runId)) fail('TRANSFER_MESSAGE_INVALID');
+    const { store } = await messages();
+    const kept = await store.forSender(sender, input.runId);
+    if (!kept) return { ok: true as const, value: { confirmed: false } };
+    if (kept.transaction) return { ok: true as const, value: { confirmed: true } };
+    const transaction = await confirmedTransaction(sender, input.runId);
+    return { ok: true as const, value: { confirmed: transaction ? await store.confirm(sender, input.runId, transaction, new Date()) : false } };
   } catch (cause) { return failure(cause); }
 }
 /** The sender's own message of one of their runs (its details), confirming it first when the run is reconciled. Null: none. */
 export async function sentTransferMessage(input: { readonly runId: string; readonly sender: string }): Promise<Result<{ readonly text: string; readonly confirmed: boolean } | null>> {
   try {
-    return await withFlightAccess(async () => {
-      const sender = await verified(input.sender);
-      if (typeof input.runId !== 'string' || !RUN_ID.test(input.runId)) return { ok: true as const, value: null };
-      const { store } = await messages();
-      if (!await store.available()) return { ok: true as const, value: null };
-      const kept = await store.forSender(sender, input.runId);
-      if (!kept) return { ok: true as const, value: null };
-      let confirmed = kept.transaction !== null;
-      if (!confirmed) {
-        const transaction = await confirmedTransaction(sender, input.runId).catch(() => null);
-        confirmed = transaction ? await store.confirm(sender, input.runId, transaction, new Date()) : false;
-      }
-      return { ok: true as const, value: { text: kept.text, confirmed } };
-    });
+    const sender = await verified(input.sender);
+    if (typeof input.runId !== 'string' || !RUN_ID.test(input.runId)) return { ok: true as const, value: null };
+    const { store } = await messages();
+    if (!await store.available()) return { ok: true as const, value: null };
+    const kept = await store.forSender(sender, input.runId);
+    if (!kept) return { ok: true as const, value: null };
+    let confirmed = kept.transaction !== null;
+    if (!confirmed) {
+      const transaction = await confirmedTransaction(sender, input.runId).catch(() => null);
+      confirmed = transaction ? await store.confirm(sender, input.runId, transaction, new Date()) : false;
+    }
+    return { ok: true as const, value: { text: kept.text, confirmed } };
   } catch (cause) { return failure(cause); }
 }

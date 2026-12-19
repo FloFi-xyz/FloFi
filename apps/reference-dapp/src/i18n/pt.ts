@@ -41,6 +41,11 @@ import { portugueseMainnetProduct } from './pt-mainnet-product';
 import { portugueseConcurrency } from './pt-concurrency';
 import { portugueseUniversalBridge } from './pt-universal-bridge';
 import { portugueseBuyBitcoin } from './pt-buy-bitcoin';
+import { portugueseBitcoinSend } from './pt-bitcoin-send';
+import { portugueseBitcoinCrosschain } from './pt-bitcoin-crosschain';
+import { portugueseBitcoinOriginSurfaces } from './pt-bitcoin-origin-surfaces';
+import { portugueseBitcoinOriginRuns } from './pt-bitcoin-origin-runs';
+import { portugueseBitcoinOriginAgents } from './pt-bitcoin-origin-agents';
 import { portugueseCatalogReliability } from './pt-catalog-reliability';
 import { portugueseWorkflowExecution } from './pt-workflow-execution';
 import { portugueseConversation } from './pt-conversation';
@@ -73,6 +78,7 @@ import { portugueseWalletResolution } from './pt-wallet-resolution';
 import { portugueseBetaUxIntelligence } from './pt-beta-ux-intelligence';
 import { portugueseRound2Requote } from './pt-round2-requote';
 import { portugueseExecutionReliability } from './pt-execution-reliability';
+import { portugueseNoraBridge } from './pt-nora-bridge';
 import { portugueseRound2Frontend } from './pt-round2-frontend';
 import { portugueseGasCircle } from './pt-gas-circle';
 import { portugueseGasKora } from './pt-gas-kora';
@@ -80,6 +86,7 @@ import { portugueseGasZeroEx } from './pt-gas-zerox';
 import { portugueseSavedRecipients } from './pt-saved-recipients';
 import { portugueseCopilotAssist } from './pt-copilot-assist';
 import { portugueseLiquidityExecution, portugueseLiquidityPositionValues } from './pt-liquidity-execution';
+import { portugueseProductFix002 } from './pt-product-fix-002';
 import { portugueseLiveCanvasActivity } from './pt-live-canvas-activity';
 import { portugueseUxEditorFinops } from './pt-ux-editor-finops';
 import { portugueseUxGuidelines } from './pt-ux-guidelines';
@@ -334,7 +341,7 @@ export const portuguese: Readonly<Record<string, string>> = {
   'Connect your wallet': 'Conecte a carteira', 'Verify wallet': 'Verificar carteira', 'Verify ownership': 'Verificar titularidade', 'Verifying…': 'Verificando…',
   'Verification required': 'Verificação necessária', 'Wallet verification': 'Verificação da carteira', 'Verified': 'Verificado', 'Not verified': 'Não verificado',
   'Loading…': 'Carregando…', 'Loading workflows…': 'Carregando os fluxos…', 'Loading execution history…': 'Carregando o histórico de execuções…',
-  'Unavailable': 'Indisponível', 'Try again': 'Tentar novamente', 'This action is unavailable.': 'Esta ação está indisponível.',
+  'Unavailable': 'Indisponível', 'Try again': 'Tentar novamente', 'Send again': 'Enviar de novo', 'This action is unavailable.': 'Esta ação está indisponível.',
   'Configure the action amount on the Canvas first': 'Configure primeiro o valor da ação no Canvas',
   'Configure the action amount on the Canvas first.': 'Configure primeiro o valor da ação no Canvas.',
   'Configure the action amount first': 'Configure primeiro o valor da ação', 'Edit not applied': 'Alteração não aplicada',
@@ -397,6 +404,7 @@ export const portuguese: Readonly<Record<string, string>> = {
   ...portugueseGasZeroEx,
   // BUILD-P0-MAINNET-EXECUTION-RELIABILITY: classified nonce refusals, bridge cost disclosure, Log out (new keys, last).
   ...portugueseExecutionReliability,
+  ...portugueseNoraBridge,
   // BUILD-FLOFI-EXECUTION-UX-RELIABILITY-001: destination observed, execution status answers, run details and recovery diagnostics (new keys, last).
   ...portugueseExecutionUxReliability,
   // BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: Live Canvas states, History wallet activity and loading states (new keys, last).
@@ -412,6 +420,17 @@ export const portuguese: Readonly<Record<string, string>> = {
   ...portugueseChannelExecutionParity,
   // V2-MCP-APPROVAL-UX-003: the external approval card in the V2 Design System (new keys).
   ...portugueseSigningCardV2,
+  // BUILD-BITCOIN-WALLET-003: Send Bitcoin (owner-signed native BTC transfers).
+  ...portugueseBitcoinSend,
+  // BUILD-FLOFI-PRODUCT-FIX-002: Portfolio liquidity card, position actions and protocol links (new keys).
+  ...portugueseProductFix002,
+  // BUILD-BITCOIN-CROSSCHAIN-004: Bridge from Bitcoin (native BTC through Relay).
+  ...portugueseBitcoinCrosschain,
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: Bitcoin-origin conversions in the chat and on the Canvas (new keys).
+  ...portugueseBitcoinOriginSurfaces,
+  ...portugueseBitcoinOriginRuns,
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin conversion from MCP, a channel or the Developer API on /approve (new keys).
+  ...portugueseBitcoinOriginAgents,
   // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: position Review row values; last, so their templates never shadow another message.
   ...portugueseLiquidityPositionValues,
 };

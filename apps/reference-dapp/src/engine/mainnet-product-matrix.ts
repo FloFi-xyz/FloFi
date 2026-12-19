@@ -19,6 +19,7 @@ export type MainnetProductMatrix = { readonly rows: readonly CertificationRow[];
 /** The registry environments a row's network field names (a key, or a free-text list such as "base-sepolia, ethereum-sepolia (…)"). */
 function environments(value: string | null): readonly string[] {
   if (!value) return [];
+  if (value === 'bitcoin') return ['MAINNET'];
   const exact = networkIdentity(value);
   if (exact) return [exact.environment];
   return value.split(/[\s,()]+/).map(token => networkIdentity(token)?.environment).filter((environment): environment is 'MAINNET' | 'TESTNET' => Boolean(environment));

@@ -13,6 +13,7 @@ import { isJupiterPerpsWorkflow } from '../domain/jupiter-perps-authoring';
 import type { JupiterPerpsBegin, JupiterPerpsPositionsRead, JupiterPerpsRecord, JupiterPerpsWalletDiagnostic } from '../server/jupiter-perps-service';
 import { isFloFiSigningTarget } from '../wallet/flofi-wallet-channel';
 import { OBSERVATION_TIMEOUT_MS, observeUntilSettled } from '../domain/observation-schedule';
+import { deploymentCapability } from './capability-snapshot';
 
 /**
  * BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: the Jupiter Perps runtime in the browser (Solana mainnet-beta, real funds). Journal, recovery and
@@ -62,7 +63,7 @@ export function JupiterPerpsProvider({ children }: { children: ReactNode }) {
     mounted.current = true;
     let recovery: Promise<void> = Promise.resolve();
     // A refusal (the flow is off: its disabled code) or an unreadable answer leaves the flow not served; either way its availability is known.
-    jupiterPerpsCall('info', []).then(result => { if (mounted.current) setInfo({ answered: true, available: result.ok,
+    deploymentCapability('jupiterPerpsInfo').then(result => { if (mounted.current) setInfo({ answered: true, available: result.ok,
       executionEnabled: result.ok && (result.value as { executionEnabled?: unknown }).executionEnabled === true }); })
       .catch(() => { if (mounted.current) setInfo({ answered: true, available: false, executionEnabled: false }); });
     try {

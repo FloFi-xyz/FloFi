@@ -44,11 +44,13 @@ describe('BUILD-FLOFI-UNIVERSAL-E2E-001 owner-wallet runtime selection', () => {
     const kinds = Object.fromEntries(composed.map(({ id, workflow }) => [id, selectOwnerRuntime(workflow, quiet(true)).kind]));
     for (const [id, kind] of Object.entries(kinds)) {
       const action = STRATEGY_EXAMPLES.find(example => example.id === id)!.strategy.action;
-      const expected = ({ swap: id.includes('solana') ? 'solana-swap' : 'public', transfer: id.includes('solana') ? 'solana-transfer' : 'transfer',
+      // BUILD-BITCOIN-WALLET-003: no browser transfer runtime takes a native BTC Send: the Bitcoin coordinator card (`bitcoin-transfer` flow) runs it.
+      const expected = ({ swap: id.includes('solana') ? 'solana-swap' : 'public', transfer: id.includes('solana') ? 'solana-transfer' : id.includes('bitcoin') ? null : 'transfer',
         // P0 catalog reliability: the Solana ⇄ EVM directions are Universal Router rows, and (BUILD-FLOFI-POST-257-HOTFIX-001) so are the EVM bridges
         // with their own destination asset; every other bridge example is a certified Router route.
         // BTC-NATIVE-001: Buy Bitcoin examples are Universal Router rows (Bitcoin is a universal destination only).
-        bridge: id.includes('solana') || id.endsWith('-native-to-stable') || id.startsWith('buy-bitcoin-') ? 'universal' : 'router',
+        // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin conversion has its own runtime kind: the Bitcoin coordinator panel (never the universal engine).
+        bridge: id.startsWith('bitcoin-origin-') ? 'bitcoin-bridge' : id.includes('solana') || id.endsWith('-native-to-stable') || id.startsWith('buy-bitcoin-') ? 'universal' : 'router',
         // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Kamino Lend / Jupiter Lend examples are served by their own runtime; Aave keeps the supply runtime.
         ...Object.fromEntries((['supply', 'borrow', 'repay', 'withdraw'] as const).map(lending => [lending, id.includes('-solana-') ? 'solana-lending' : 'supply'])),
         add_liquidity: id.includes('solana') ? 'solana-pool' : 'uniswap-pool',

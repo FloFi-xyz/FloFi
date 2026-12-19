@@ -77,3 +77,37 @@ describe('Cloak portfolio disclosure', () => {
     expect(en).not.toContain('Private total');
   });
 });
+
+it('cancelling unlock aborts the pending attempt and ignores a late result without affecting the next attempt', async () => {
+  vi.stubGlobal('window', new EventTarget());
+  const attempts: AbortSignal[] = [], releases: (() => void)[] = [];
+  const lock = vi.fn();
+  vi.doMock('../privacy/account', () => ({ unlockCloakAccount: async (_session: unknown, _scope: string, signal: AbortSignal) => {
+    attempts.push(signal);
+    await new Promise<void>(resolve => releases.push(resolve));
+    return { lock };
+  } }));
+  const { unlockCloak, lockCloak } = await import('../privacy/holder');
+  const start = () => unlockCloak({} as Parameters<typeof unlockCloak>[0], 'fixture', new AbortController().signal);
+  try {
+    const first = start();
+    await vi.waitFor(() => expect(attempts).toHaveLength(1));
+    lockCloak();
+    expect(attempts[0]!.aborted).toBe(true);
+    const second = start();
+    await vi.waitFor(() => expect(attempts).toHaveLength(2));
+    releases[0]!();
+    await first;
+    expect(lock).toHaveBeenCalledTimes(1);
+    expect(attempts[1]!.aborted).toBe(false);
+    lockCloak();
+    expect(attempts[1]!.aborted).toBe(true);
+    releases[1]!();
+    await second;
+    expect(lock).toHaveBeenCalledTimes(2);
+  } finally {
+    lockCloak();
+    vi.doUnmock('../privacy/account');
+    vi.unstubAllGlobals();
+  }
+});

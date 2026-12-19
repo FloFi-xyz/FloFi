@@ -200,6 +200,20 @@ describe('APPV2 conversation and Canvas', () => {
       expect(now).toBeGreaterThanOrEqual(min!); expect(now).toBeLessThanOrEqual(max!);
     }
   });
+  it('BUILD-FLOFI-PRODUCT-FIX-004 (P04): lists the steps the chat drafted after the plan\'s own, each with its amount still to set', () => {
+    closeCanvas();
+    const drafts = [{ id: 'action-setup-2', action: 'Bridge', provider: '', chain: 'Solana → Base', amount: null, pair: 'USDC → USDC' },
+      { id: 'action-setup-3', action: 'Supply', provider: 'Aave V3', chain: 'Base', amount: null, pair: undefined }];
+    const html = render({ drafts });
+    const plan = html.slice(html.indexOf('conversation-node'), html.indexOf('</aside>'));
+    expect(plan).toContain('3 steps');
+    expect(plan.split('data-draft=""')).toHaveLength(3);
+    expect(plan.split('Amount to set')).toHaveLength(3);
+    expect(plan.indexOf('Swap')).toBeLessThan(plan.indexOf('Bridge')); expect(plan.indexOf('Bridge')).toBeLessThan(plan.indexOf('Supply'));
+    // Only drafted steps: the card still shows them, in order, and states no amount for any.
+    const only = render({ steps: 0, plan: [], savedPlans: { overview: () => ({ count: 0, steps: [], networks: [], state: 'draft', attention: [], drafts: 0, invalid: false }) }, drafts });
+    expect(only).toContain('2 steps'); expect(only.split('Amount to set')).toHaveLength(3);
+  });
   it('an empty plan shows no plan card', () => {
     closeCanvas();
     const html = render({ steps: 0, plan: [] });
@@ -233,5 +247,17 @@ describe('V2-UX-TRANSFERS-002 Workflow progress card', () => {
     expect(css).toContain('.editor .stage :global(.canvas-review-dock > .review-block-host > .editor-workflow-run.panel:not(.editor-review-block)) {\n  margin: 0; padding: 0; border: 0;');
     expect(css).toContain('.editor .stage :global(.canvas-review-dock .editor-workflow-run .editor-run-facts dd) { min-width: 0; font-family: var(--v2-font-sans); overflow-wrap: anywhere; }');
     expect(css).toContain('canvas-review-dock > .review-block-host > .execution-status-actions) {\n  position: sticky; bottom: 0;');
+  });
+});
+
+describe('BUILD-FLOFI-RELIABILITY-FIX-001 (P06): Execute\'s result panel stays inside its column', () => {
+  const css = readCss(new URL('./editor.module.css', import.meta.url), 'utf8');
+  it('the run timeline keeps its height, the panel follows it, the stage scrolls inside itself and long values wrap', () => {
+    expect(css).toContain('.editor .stage :global(.workflow-workspace) > :global(.execute-workspace):has(> :global(.execution-status-panel)) { overflow: hidden auto; overscroll-behavior: contain; scrollbar-gutter: stable; }');
+    expect(css).toContain('.editor .stage :global(.workflow-workspace .execute-workspace):has(> :global(.execution-status-panel)) > :global(.execute-workspace-grid) { flex: none; min-height: auto; }');
+    expect(css).toContain(':is(:global(.execution-plan), :global(.execution-status-panel)) { box-sizing: border-box; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }');
+    // The rules come after the grid's shrinking rule they correct (same specificity: order decides).
+    expect(css.indexOf('> :global(.execute-workspace-grid) { flex: none; min-height: auto; }'))
+      .toBeGreaterThan(css.indexOf(':is(:global(.simulate-workspace-grid), :global(.execute-workspace-grid)) { flex: 1; min-height: 0;'));
   });
 });

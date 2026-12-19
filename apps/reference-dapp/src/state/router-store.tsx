@@ -7,7 +7,7 @@ import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts'
 import { matchesCertifiedBridge } from '../server/universal-router/requests';
 import { useWorkflow } from './workflow-store';
 import { injected, useBuild009Wallet, type SimulateOptions } from './build009-wallet-store';
-import { crossChainRouterMode, routerBegin, routerHandoff, routerInfo, routerInvalidate, routerObserve, routerRefresh, routerReport, routerReview, routerRuns,
+import { routerBegin, routerHandoff, routerInfo, routerInvalidate, routerObserve, routerRefresh, routerReport, routerReview, routerRuns,
   routerSimulate, routerStatus, routerWalletFailure, type RouterRunSummary } from '../app/router-action';
 import { walletSessionStatus, walletSignIn, walletSignInChallenge, walletSignOut } from '../app/wallet-session-action';
 import { ROUTER_NETWORK_OPTIONS, routerNetworkOf, type RouterNetwork } from '../domain/router-authoring';
@@ -16,6 +16,12 @@ import type { RouterRecord, RouterWalletDiagnostic } from '../server/router-serv
 import type { WalletSession } from '../server/wallet-session';
 import { observeWalletNonce, walletNonceRefusal } from '../domain/wallet-nonce';
 import { useSettlementSync } from './settlement-sync';
+import { okResult, probeOnce } from './capability-probe';
+import { sharedWalletSession } from './session-status';
+import { deploymentCapability } from './capability-snapshot';
+/** P06: the router networks' modes, asked once per page while they are all enabled (an `off` may be momentary and is asked again). */
+/** P02 (FIX-004): the router networks' modes come with the page's deployment capability answer (one server action for every store). */
+const routerModes = () => deploymentCapability('routerModes');
 
 /**
  * BUILD-ROUTER-001 browser state for the Cross-chain Router. The server-held run is authoritative; this store only
@@ -155,9 +161,10 @@ export function RouterProvider({ children }: { children: ReactNode }) {
   }
   useEffect(() => {
     let mounted = true;
-    void Promise.allSettled(NETWORKS.map(net =>
-      crossChainRouterMode(net).then(mode => { if (mounted) setAvailability(value => ({ ...value, [net]: mode !== 'off' })); }))).then(() => { if (mounted) setAvailabilityKnown(true); });
-    walletSessionStatus().then(async current => {
+    // P06: every network's mode in one server action (13 sequential actions before), shared by every mount of this page.
+    void routerModes().then(modes => { if (mounted) setAvailability(value => ({ ...value, ...Object.fromEntries(Object.entries(modes).map(([net, mode]) => [net, mode !== 'off'])) })); })
+      .catch(() => undefined).then(() => { if (mounted) setAvailabilityKnown(true); });
+    sharedWalletSession().then(async current => {
       if (!mounted) return;
       setSessionReady(true);
       if (!current) return;
@@ -173,7 +180,7 @@ export function RouterProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let mounted = true;
     setExecutionEnabled(false);
-    if (available) routerInfo(network).then(info => { if (mounted && info.ok) setExecutionEnabled(info.value.executionEnabled); }).catch(() => undefined);
+    if (available) probeOnce(`router:info:${network}`, () => routerInfo(network), okResult).then(info => { if (mounted && info.ok) setExecutionEnabled(info.value.executionEnabled); }).catch(() => undefined);
     if (session) void refreshRuns(network);
     return () => { mounted = false; };
   }, [available, network, session?.account]);

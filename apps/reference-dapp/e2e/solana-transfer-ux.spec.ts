@@ -18,7 +18,8 @@ test.beforeAll(async () => {
   for (const [name, path] of Object.entries({ 'node:crypto': 'crypto-browserify/index.js', buffer: 'buffer/index.js', 'node:buffer': 'buffer/index.js', stream: 'stream-browserify/index.js', events: 'events/events.js', string_decoder: 'string_decoder/string_decoder.js', util: 'util/util.js', vm: 'vm-browserify/index.js', process: 'process/browser.js' }))
     aliases[name] = fileURLToPath(new URL(`${compiled}${path}`, import.meta.url));
   const result = await build({ root: fileURLToPath(new URL('../../../', import.meta.url)), configFile: false, logLevel: 'error', resolve: { alias: aliases },
-    define: { 'process.env.NODE_ENV': '"production"', __dirname: '"/"', global: 'globalThis' }, build: { write: false, minify: false,
+    // Match Next's production build so Vite drops the staging-only Cloak imports and their server actions.
+    define: { 'process.env.FLOFI_CLOAK_REVISION': '""', 'process.env.NODE_ENV': '"production"', __dirname: '"/"', global: 'globalThis' }, build: { write: false, minify: false,
       rolldownOptions: { transform: { inject: { Buffer: ['buffer', 'Buffer'], process: 'process' } } },
       lib: { entry: fileURLToPath(new URL('../src/test-utils/signing-acceptance-harness.tsx', import.meta.url)), name: 'FloFiSigningAcceptance', formats: ['iife'] } } });
   const entry = (Array.isArray(result) ? result : [result]).flatMap(output => 'output' in output ? output.output : []).find(output => output.type === 'chunk' && output.isEntry);

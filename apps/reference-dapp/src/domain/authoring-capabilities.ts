@@ -15,7 +15,7 @@
  */
 import { AAVE_V3_AMOUNT_POLICY, AAVE_V3_LENDING_PROFILES, SOLANA_LENDING_PROFILES, solanaLendingAssetOf } from '@defi-workflow-engine/action-registry';
 import { UNIVERSAL_NETWORKS, UNIVERSAL_SOURCE_NETWORK_KEYS } from '@defi-workflow-engine/workflow-contracts';
-import { isDestinationOnlyNetwork, type StrategyAction, type StrategySpec } from '../engine/strategy-spec';
+import { isBitcoinOriginBridge, isDestinationOnlyNetwork, type StrategyAction, type StrategySpec } from '../engine/strategy-spec';
 export type { StrategyAction };
 import { STRATEGY_EXAMPLES } from '../engine/strategy-examples';
 import { NETWORKS, networkIdentity, type CopilotNetworkId, type NetworkIdentity } from './network-registry';
@@ -39,8 +39,15 @@ function capabilityOf(strategy: StrategySpec): AuthoringCapability {
 }
 /** Every supported action × network (× destination), in the canonical examples' order. */
 // BTC-NATIVE-001: Buy Bitcoin examples (a destination-only network) are authored by their own deterministic journey (domain/buy-bitcoin.ts), not here.
+// BUILD-BITCOIN-WALLET-003: likewise a native BTC Send on Bitcoin Mainnet is read deterministically (chat grammar, Canvas card, channels, MCP and the
+// Developer API strategy), never authored by the Copilot model.
+export const isBitcoinTransferExample = (strategy: StrategySpec) => strategy.action === 'transfer' && strategy.network === 'bitcoin';
+// BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: so is a Bitcoin-origin conversion (the exact chat grammar, the channels' reader, MCP and the Developer API
+// strategy): Bitcoin is no Copilot network, and nothing about a Bitcoin wallet is read by a model.
 export const AUTHORING_CAPABILITIES: readonly AuthoringCapability[] = Object.freeze(STRATEGY_EXAMPLES
-  .filter(example => !(example.strategy.action === 'bridge' && isDestinationOnlyNetwork(example.strategy.destinationNetwork))).map(example => capabilityOf(example.strategy)));
+  .filter(example => !(example.strategy.action === 'bridge' && isDestinationOnlyNetwork(example.strategy.destinationNetwork)) && !isBitcoinTransferExample(example.strategy)
+    && !isBitcoinOriginBridge(example.strategy))
+  .map(example => capabilityOf(example.strategy)));
 
 const unique = <T>(values: readonly T[]): T[] => [...new Set(values)];
 /**

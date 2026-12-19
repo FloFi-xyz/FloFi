@@ -23,8 +23,8 @@ import { createSolanaSwapNode, isSolanaTokenReference } from '../domain/jupiter-
 import { createAuthoredLending } from '../domain/lending-authoring';
 import { describeProposal } from '../domain/proposal';
 import { createRouterNode, routerNetworkOfInput, ROUTER_NETWORK_OPTIONS, type RouterBridgeInput, type RouterDestination, type RouterSource } from '../domain/router-authoring';
-import { createUniversalBridgeFromInput, defaultUniversalOutput, resolveUniversalAsset, universalAssetReference, type UniversalBridgeInput, type UniversalBridgeRouting } from '../domain/universal-bridge-authoring';
-import { bitcoinAddressRefusal, isSolanaPublicKey, parseBitcoinAddress, UNIVERSAL_NETWORKS, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
+import { createUniversalBridgeFromInput, defaultUniversalOutput, layerZeroRegisteredPair, resolveUniversalAsset, universalAssetReference, type UniversalBridgeInput, type UniversalBridgeRouting } from '../domain/universal-bridge-authoring';
+import { bitcoinAddressRefusal, BITCOIN_ORIGIN_RELAY_OUTPUTS, bitcoinOriginOutput, isSolanaPublicKey, isUniversalAccountSource, parseBitcoinAddress, UNIVERSAL_NETWORKS, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { networkIdentity } from '../domain/network-registry';
 import { authoringAssetSymbol, exactCatalogSymbol } from '../domain/asset-catalogs';
 import { createCryptoActionNode, type CryptoActionInput } from '../domain/crypto-action-picker';
@@ -42,7 +42,7 @@ import { createSwapNode, type Direction } from '../domain/swap-authoring';
 import { DEFAULT_SLIPPAGE_BPS, defaultSlippageWithin, formatSlippage } from '../domain/slippage-policy';
 import { createUniswapLiquidityNode, uniswapLiquidityProfileFor, type UniswapLiquidityNetwork } from '../domain/uniswap-liquidity-authoring';
 import { workflowSteps, type WorkflowStep } from '../domain/workflow-steps';
-import { isDestinationOnlyNetwork, type DestinationNetworkId, isStrategyInput, isStrategySpec, isStrategyWorkflow, MAX_WORKFLOW_STEPS, strategyInputIssues, strategySpecIssues, NETWORK_IDS, type NetworkId, type SchemaIssue, type StrategyInput,
+import { isBitcoinOriginBridge, isDestinationOnlyNetwork, type DestinationNetworkId, isStrategyInput, isStrategySpec, isStrategyWorkflow, MAX_WORKFLOW_STEPS, strategyInputIssues, strategySpecIssues, NETWORK_IDS, type NetworkId, type SchemaIssue, type StrategyInput,
   type SolanaLendingStrategyProtocol, type StrategySpec } from './strategy-spec';
 import { canonicalBindings, validateBindings, type WorkflowBinding, type WorkflowBindingInput } from './workflow-bindings';
 
@@ -94,11 +94,13 @@ const isUniversalKey = (network: string): network is UniversalNetworkKey => Obje
  */
 export function isUniversalBridgeSpec(spec: BridgeSpec): boolean {
   if (!isUniversalKey(spec.sourceNetwork) || !isUniversalKey(spec.destinationNetwork) || spec.sourceNetwork === spec.destinationNetwork) return false;
-  if (spec.routing === 'best' || spec.routing === 'relay' || spec.routing === 'mayan' || isDestinationOnlyNetwork(spec.destinationNetwork)) return true;
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin conversion is always a universal bridge node (Relay only, run on the native BTC flow).
+  if (spec.sourceNetwork === 'bitcoin') return true;
+  if (spec.routing === 'best' || spec.routing === 'relay' || spec.routing === 'mayan' || spec.routing === 'layerzero' || isDestinationOnlyNetwork(spec.destinationNetwork)) return true;
   const chains = routerChains(spec), network = chains.source && chains.destination ? routerNetworkOfInput(chains) : null;
   if (!network) return true;
   const pair = ROUTER_NETWORK_OPTIONS[network].pair;
-  return bridgeSymbol(spec.sourceNetwork, spec.asset) !== pair.source.symbol ||
+  return bridgeSymbol(spec.sourceNetwork as NetworkId, spec.asset) !== pair.source.symbol ||
     spec.outputAsset !== undefined && bridgeSymbol(spec.destinationNetwork, spec.outputAsset) !== pair.destination.symbol || spec.recipient !== undefined && !/^0x/i.test(spec.recipient);
 }
 /** A bridge asset's canonical symbol (a catalog name resolves to its symbol); an unresolvable reference is kept as written for the decision. */
@@ -106,7 +108,8 @@ function bridgeSymbol(network: NetworkId, reference: string): string {
   try { return isUniversalKey(network) ? resolveUniversalAsset(network, universalAssetReference(network, reference)).symbol : reference; }
   catch { return reference; }
 }
-const UNIVERSAL_ROUTING: Readonly<Record<NonNullable<BridgeSpec['routing']>, UniversalBridgeRouting>> = { auto: 'BEST', best: 'BEST', relay: 'RELAY', lifi: 'LIFI', mayan: 'MAYAN', across: 'ACROSS' };
+const UNIVERSAL_ROUTING: Readonly<Record<NonNullable<BridgeSpec['routing']>, UniversalBridgeRouting>> = { auto: 'BEST', best: 'BEST', relay: 'RELAY', lifi: 'LIFI', mayan: 'MAYAN', across: 'ACROSS',
+  layerzero: 'LAYERZERO' };
 /**
  * Defaults FloFi applies when a spec omits slippage: the same values the Copilot planners and profiles use. BUILD-FLOFI-PRODUCT-UX-001: the shared
  * product default (1%, `slippage-policy.ts`), within the route's own limit; an explicit `slippageBps` is always kept as written.
@@ -154,8 +157,46 @@ function normalizeSolanaLending(spec: SolanaLendingSpec, notes: string[]): Solan
   return { version: 1, action: spec.action, network: 'solana', protocol: spec.protocol, market: option.marketId, asset: spec.asset, amount: spec.amount,
     ...spec.action === 'repay' || spec.action === 'withdraw' ? { mode } : {}, position } as SolanaLendingSpec;
 }
+/**
+ * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: the canonical Bitcoin-origin conversion. Native BTC only, from the owner's own Bitcoin wallet (UniSat, signed in
+ * FloFi), through Relay only (`routing: relay`: best and auto name no other provider here, every other provider is refused), to an asset of the verified
+ * route matrix (`bitcoinOriginOutput`; anything else is refused, never mapped to something nearby). Without a recipient, the owner's connected wallet of
+ * the destination network receives it (`CONNECTED_DESTINATION_WALLET`, bound when the owner reviews it in FloFi).
+ */
+function normalizeBitcoinOrigin(spec: BridgeSpec, slippage: number, notes: string[]): BridgeSpec {
+  const destination = spec.destinationNetwork;
+  if (!isUniversalAccountSource(destination)) throw new Error('BITCOIN_BRIDGE_DESTINATION_UNSUPPORTED');
+  if (resolveUniversalAsset('bitcoin', spec.asset).symbol !== 'BTC') throw new Error('UNIVERSAL_ASSET_UNKNOWN');
+  if (spec.routing !== undefined && !['auto', 'best', 'relay'].includes(spec.routing)) throw new Error('UNIVERSAL_BITCOIN_SOURCE_PROVIDER_UNSUPPORTED');
+  // The destination asset is read against the verified matrix first (its symbol, or its exact contract/mint@decimals), so an asset Relay was never
+  // verified for is refused as such, whatever catalogs are loaded; the catalog must then name that same asset.
+  const written = spec.outputAsset?.trim(), explicit = written ? /^([^@\s]+)@([0-9]{1,2})$/.exec(written) : null;
+  const verified = written === undefined ? BITCOIN_ORIGIN_RELAY_OUTPUTS[destination].find(o => o.kind === 'NATIVE')
+    : BITCOIN_ORIGIN_RELAY_OUTPUTS[destination].find(o => explicit ? o.address !== null && o.decimals === Number(explicit[2])
+      && (o.address === explicit[1] || /^0x/.test(o.address) && o.address === explicit[1]!.toLowerCase())
+      : o.symbol === written.toUpperCase() || o.kind === 'NATIVE' && destination === 'solana' && written.toUpperCase() === 'SOLANA');
+  if (!verified) throw new Error('BITCOIN_BRIDGE_ROUTE_UNSUPPORTED');
+  // Its symbol when the network's catalog names exactly that asset by it, else its exact contract/mint@decimals (the same node and hash either way; a
+  // catalog that names another token by that symbol, or none, never changes which asset is delivered).
+  const same = (asset: { readonly kind: string; readonly decimals: number; readonly address?: string }) => asset.kind === verified.kind && asset.decimals === verified.decimals
+    && (asset.kind === 'NATIVE' || bitcoinOriginOutput(destination, { kind: 'TOKEN', address: asset.address ?? null }) === verified);
+  const named = (() => { try { return same(resolveUniversalAsset(destination, verified.symbol).asset); } catch { return false; } })();
+  const outputAsset = named || verified.address === null ? verified.symbol : `${verified.address}@${verified.decimals}`;
+  if (!same(resolveUniversalAsset(destination, outputAsset).asset)) throw new Error('BITCOIN_BRIDGE_ROUTE_UNSUPPORTED');
+  const network = UNIVERSAL_NETWORKS[destination], evm = network.ecosystem === 'EVM';
+  if (spec.recipient !== undefined && (evm ? !/^0x[0-9a-fA-F]{40}$/.test(spec.recipient) : !isSolanaPublicKey(spec.recipient))) throw new Error('UNIVERSAL_RECIPIENT_INVALID');
+  notes.push('Native BTC leaves your own Bitcoin wallet (UniSat): you review the live Relay quote and sign the deposit in FloFi; no agent, chat or channel can sign it.');
+  if (spec.routing !== 'relay') notes.push('Routing Relay applied: Relay is the only provider whose native BTC deposit FloFi builds and verifies itself.');
+  if (spec.outputAsset === undefined) notes.push(`No destination asset given: ${verified.symbol} on ${network.name} is proposed and shown at Review.`);
+  notes.push(spec.recipient === undefined ? `No recipient given: the ${evm ? 'EVM' : 'Solana'} wallet you connect in the FloFi app receives the ${verified.symbol} (bound at Review).`
+    : `The ${verified.symbol} is delivered to ${spec.recipient} on ${network.name}.`);
+  notes.push(`The deposit is final after six Bitcoin confirmations; the delivery is reported only once verified on ${network.name}, and a refund only once verified on the Bitcoin network.`);
+  return { version: 1, action: 'bridge', sourceNetwork: 'bitcoin', destinationNetwork: destination, asset: 'BTC', outputAsset, amount: spec.amount, routing: 'relay',
+    slippageBps: slippage, ...spec.recipient === undefined ? {} : { recipient: evm ? spec.recipient.toLowerCase() : spec.recipient } };
+}
 /** Primary network of a spec (the bridge's source). */
-export const strategyNetwork = (spec: StrategySpec): NetworkId => spec.action === 'bridge' ? spec.sourceNetwork : spec.network;
+// BUILD-BITCOIN-WALLET-003: a native BTC transfer's network is Bitcoin Mainnet (a real-funds mainnet that is never an account network nor a bridge source).
+export const strategyNetwork = (spec: StrategySpec): DestinationNetworkId => spec.action === 'bridge' ? spec.sourceNetwork : spec.network;
 
 /** The spec with every default made explicit and addresses lower-cased: its canonical form. */
 export function normalizeStrategy(spec: StrategySpec): { readonly strategy: StrategySpec; readonly notes: readonly string[] } {
@@ -171,6 +212,7 @@ export function normalizeStrategy(spec: StrategySpec): { readonly strategy: Stra
   if (!('slippageBps' in spec && spec.slippageBps !== undefined) && slippage !== null) notes.push(`Default slippage ${formatSlippage(slippage)} applied.`);
   switch (spec.action) {
     case 'bridge': {
+      if (isBitcoinOriginBridge(spec)) return { notes, strategy: normalizeBitcoinOrigin(spec, slippage!, notes) };
       if (isUniversalBridgeSpec(spec)) {
         const source = spec.sourceNetwork as UniversalNetworkKey, destination = spec.destinationNetwork as UniversalNetworkKey;
         // Catalog networks resolve names and symbols exactly as every other action does (same refusals for unknown or unloaded assets).
@@ -180,6 +222,11 @@ export function normalizeStrategy(spec: StrategySpec): { readonly strategy: Stra
         const cross = UNIVERSAL_NETWORKS[source].ecosystem !== UNIVERSAL_NETWORKS[destination].ecosystem;
         if (spec.outputAsset === undefined) notes.push(`No destination asset given: ${output.symbol} on ${UNIVERSAL_NETWORKS[destination].name} is proposed and shown at Review.`);
         if (spec.routing === undefined || spec.routing === 'auto') notes.push('Default routing best applied: every provider is asked; the executable route with the highest guaranteed minimum is chosen and shown at Review.');
+        // BUILD-NORA-002: beside the BRS LayerZero OFT the automatic choice is judged on total cost; Solana cannot send BRS through it yet.
+        if (['auto', 'best'].includes(spec.routing ?? 'auto') && layerZeroRegisteredPair(UNIVERSAL_NETWORKS[source].chain, input.asset,
+          UNIVERSAL_NETWORKS[destination].chain, output.asset)) notes.push(source === 'solana'
+          ? 'LayerZero cannot send BRS from Solana yet: only another provider\'s route could run, and the Review says so if there is none.'
+          : 'BRS also goes through its own LayerZero OFT: routes are compared on total cost (its messaging fee and gas included); if they cannot be compared safely, nothing is chosen and you name the provider.');
         // BTC-NATIVE-001: Bitcoin needs the explicit Bitcoin address (FloFi connects no Bitcoin wallet; "my wallet" is never inferred).
         const bitcoin = UNIVERSAL_NETWORKS[destination].ecosystem === 'BITCOIN';
         if (bitcoin && spec.recipient === undefined) throw new Error('UNIVERSAL_BITCOIN_RECIPIENT_REQUIRED');
@@ -198,7 +245,8 @@ export function normalizeStrategy(spec: StrategySpec): { readonly strategy: Stra
       }
       if (spec.routing === undefined) notes.push('Default routing auto applied: LI.FI first, direct Across only if LI.FI has no reconcilable route.');
       if (spec.recipient === undefined) notes.push('No recipient given: the wallet that signs in the FloFi app receives the funds (bound at Review).');
-      return { notes, strategy: { version: 1, action: 'bridge', sourceNetwork: spec.sourceNetwork, destinationNetwork: spec.destinationNetwork, asset: spec.asset.includes('@') ? bridgeSymbol(spec.sourceNetwork, spec.asset) : symbol(spec.sourceNetwork, spec.asset), amount: spec.amount,
+      const source = spec.sourceNetwork as NetworkId;
+      return { notes, strategy: { version: 1, action: 'bridge', sourceNetwork: spec.sourceNetwork, destinationNetwork: spec.destinationNetwork, asset: spec.asset.includes('@') ? bridgeSymbol(source, spec.asset) : symbol(source, spec.asset), amount: spec.amount,
         routing: spec.routing ?? 'auto', slippageBps: slippage!, ...spec.recipient === undefined ? {} : { recipient: lower(spec.recipient) } } };
     }
     case 'swap': {
@@ -215,13 +263,14 @@ export function normalizeStrategy(spec: StrategySpec): { readonly strategy: Stra
         }
         if (spec.network !== 'solana') return symbol(spec.network, written);
         // CG-007: an exact SPL mint with its decimals (`mint@decimals`, the `strategyAsset` FloFi's market tools return) is never matched by symbol: SOL,
-        // USDC and USDT at their own mint and decimals read as themselves (one meaning, one hash); any other is kept exactly as written, and Simulate
+        // USDC, USDT and (BUILD-NORA-001) BRS at their own mint and decimals read as themselves (one meaning, one hash); any other is kept exactly as written, and Simulate
         // verifies the mint, its token program and its decimals on chain (CG-005).
         if (isSolanaTokenReference(written)) {
           const [mint, decimals] = written.split('@') as [string, string];
           return Object.values(SOLANA_MAINNET_TOKENS).find(token => token.mint === mint && token.decimals === Number(decimals))?.symbol ?? written;
         }
-        const upper = written.toUpperCase(); return upper === 'SOLANA' ? 'SOL' : ['SOL', 'USDC', 'USDT'].includes(upper) ? upper : symbol(spec.network, written); };
+        // BUILD-NORA-001: every listed Solana mainnet token (SOL, USDC, USDT, BRS) reads as its registry symbol.
+        const upper = written.toUpperCase(); return upper === 'SOLANA' ? 'SOL' : Object.values(SOLANA_MAINNET_TOKENS).some(token => token.symbol === upper) ? upper : symbol(spec.network, written); };
       return { notes, strategy: { version: 1, action: 'swap', network: spec.network, inputAsset: canonical(spec.inputAsset), outputAsset: canonical(spec.outputAsset), amount: spec.amount, slippageBps: slippage! } };
     }
     // BUILD AAVE-V3-EXPANSION-001: a lending asset is canonical as its Aave market's reserve label (exact identity, independent of whether the
@@ -259,6 +308,16 @@ export function normalizeStrategy(spec: StrategySpec): { readonly strategy: Stra
         if (known) return { notes, strategy: { version: 1, action: 'transfer', network: spec.network, asset, amount: spec.amount, recipient: spec.recipient } };
         return { notes, strategy: { version: 1, action: 'transfer', network: spec.network, asset, amount: spec.amount, recipient: spec.recipient,
           ...spec.decimals === undefined ? {} : { decimals: spec.decimals }, ...spec.tokenProgram === undefined ? {} : { tokenProgram: spec.tokenProgram } } };
+      }
+      // BUILD-BITCOIN-WALLET-003: native BTC only, to an explicit Bitcoin Mainnet address (its canonical form; checksum and type verified here).
+      if (spec.network === 'bitcoin') {
+        if (spec.asset !== 'BTC') throw new Error('BITCOIN_TRANSFER_ASSET_UNSUPPORTED');
+        if (spec.decimals !== undefined || spec.tokenProgram !== undefined) throw new Error('TRANSFER_PROFILE_UNSUPPORTED');
+        if (spec.recipient === undefined) throw new Error('BITCOIN_TRANSFER_RECIPIENT_REQUIRED');
+        const recipient = parseBitcoinAddress(spec.recipient);
+        if (!recipient) throw new Error('BITCOIN_ADDRESS_INVALID');
+        notes.push('Native BTC on Bitcoin Mainnet: the owner signs in their own Bitcoin wallet; the network fee is estimated live at Simulate.');
+        return { notes, strategy: { version: 1, action: 'transfer', network: 'bitcoin', asset: 'BTC', amount: spec.amount, recipient: recipient.address } };
       }
       if (spec.decimals !== undefined || spec.tokenProgram !== undefined) throw new Error('TRANSFER_PROFILE_UNSUPPORTED');
       if (spec.recipient !== undefined && !/^0x[0-9a-fA-F]{40}$/.test(spec.recipient)) throw new Error('TRANSFER_RECIPIENT_INVALID');
@@ -329,7 +388,7 @@ function build(spec: StrategySpec, context: ReviewContext): Built {
           recipient: spec.recipient ?? '', slippage, routing: UNIVERSAL_ROUTING[spec.routing ?? 'best'] };
         return { command: { ...base, type: 'ADD_UNIVERSAL_BRIDGE', input }, check: () => createUniversalBridgeFromInput('node-preview', input) };
       }
-      if (spec.routing === 'best' || spec.routing === 'relay' || spec.routing === 'mayan' || spec.outputAsset !== undefined) refuse('ROUTER_PAIR_UNSUPPORTED');
+      if (spec.routing === 'best' || spec.routing === 'relay' || spec.routing === 'mayan' || spec.routing === 'layerzero' || spec.outputAsset !== undefined) refuse('ROUTER_PAIR_UNSUPPORTED');
       const input: RouterBridgeInput = { ...routerChains(spec), token: spec.asset, amount: spec.amount, recipient: spec.recipient ?? '', slippage,
         routing: ROUTING[(spec.routing ?? 'auto') as keyof typeof ROUTING] };
       return { command: { ...base, type: 'ADD_ROUTER_BRIDGE', input }, check: () => createRouterNode('node-preview', input) };
@@ -402,6 +461,11 @@ function build(spec: StrategySpec, context: ReviewContext): Built {
       return { command: { ...base, type: 'ADD_BATCH_PAYMENT', input }, check: () => createAuthoredBatchPayment('node-preview', input) };
     }
     case 'transfer': {
+      // BUILD-BITCOIN-WALLET-003: the shared Send card on Bitcoin Mainnet (native BTC, an explicit Bitcoin address).
+      if (spec.network === 'bitcoin') {
+        const input: RobinhoodTransferInput = { network: 'Bitcoin', asset: 'BTC', amount: spec.amount, recipient: spec.recipient ?? refuse('BITCOIN_TRANSFER_RECIPIENT_REQUIRED') };
+        return { command: { ...base, type: 'ADD_RH_TRANSFER', input }, check: () => createAuthoredTransfer('node-preview', input) };
+      }
       const solana = spec.network === 'solana' || spec.network === 'solana-devnet';
       const input: RobinhoodTransferInput = solana ? { network: NETWORKS[spec.network].label as 'Solana' | 'Solana Devnet', asset: spec.asset, amount: spec.amount,
         recipient: spec.recipient ?? refuse('SOLANA_TRANSFER_RECIPIENT_REQUIRED'), ...spec.decimals === undefined ? {} : { decimals: String(spec.decimals) },
@@ -510,6 +574,12 @@ export function composeWorkflow(input: unknown): WorkflowComposition | ComposeFa
   // A bound workflow is a general sequence: its step indexes are what its bindings name, so it is never collapsed.
   const specs = isStrategyWorkflow(input) ? rawBindings.length ? input.steps.map(step => ({ ...step, version: 1 }) as StrategySpec)
     : collapseLending(input.steps.map(step => ({ ...step, version: 1 }) as StrategySpec)) : [input];
+  if (specs.length > 1 && specs.some(s => s.action === 'transfer' && s.network === 'bitcoin'))
+    return { ok: false, code: 'BITCOIN_TRANSFER_ISOLATED_ONLY', issues: [] };
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin conversion is funded by the owner's own Bitcoin wallet, so it can only START a workflow; the
+  // steps after it run on its destination network and may spend what it actually delivered there (a binding: never its estimate).
+  const laterBitcoin = specs.findIndex((s, index) => index > 0 && isBitcoinOriginBridge(s));
+  if (laterBitcoin > 0) return { ok: false, code: 'BITCOIN_ORIGIN_BRIDGE_FIRST_STEP_ONLY', issues: [{ path: `/steps/${laterBitcoin}`, rule: 'BITCOIN_ORIGIN_BRIDGE_FIRST_STEP_ONLY' }] };
   const steps: Composition[] = [], semantic: Composition[] = [], legStart: number[] = [], batches: BatchOperation[] = [];
   const located = (index: number, issues: readonly SchemaIssue[]) => issues.map(issue => ({ path: specs.length > 1 || isStrategyWorkflow(input)
     ? `/steps/${index}${issue.path === '/' ? '' : issue.path}` : issue.path, rule: issue.rule }));
@@ -599,7 +669,7 @@ const OWNER_STEPS = new Set(['WALLET_NOT_CONNECTED', 'WRONG_WALLET_CHAIN', 'ARTI
  * public environment, and strategy-level warnings. It never approves anything; the owner's Review in the FloFi app does.
  */
 export function reviewComposition(composed: Composition): StrategyReview {
-  const environment = NETWORKS[strategyNetwork(composed.strategy)].environment, findings: StrategyFinding[] = [];
+  const environment = destinationNetworkFacts(strategyNetwork(composed.strategy)).environment, findings: StrategyFinding[] = [];
   for (const f of lintWorkflow(composed.workflow, composed.context).findings)
     findings.push({ level: f.severity === 'BLOCK' ? 'BLOCK' : 'WARNING', code: f.code, source: 'LINTER', nodeId: f.nodeId, message: f.message });
   const capability = resolveWorkflowCapability(composed.workflow, { environment, runtime: {} });

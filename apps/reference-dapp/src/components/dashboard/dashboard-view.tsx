@@ -6,6 +6,7 @@ import { useLocale } from '../../i18n/locale';
 import type { DashboardConnection, DashboardRunView } from '../../lib/dashboard/types';
 import { DashboardStatusBadge } from './dashboard-status';
 import { HistoryActions, type HistoryChange } from '../history-actions';
+import { bitcoinBridgeRunId } from '../../lib/dashboard/run-mapping';
 import { createContext, useContext, useEffect, useId, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { ActionIcon } from '../action-icon';
 
@@ -74,7 +75,7 @@ function RunCard({ view, openRun, history, attention = false, inHistory = false,
       {/* KAN-31 (FIX-02): every record opens; a durable one opened from Your workflows returns there, the current run keeps its live view. */}
       <a className="ux-button" href={`${runHref(view.run.runId)}${inHistory && !view.current ? '#from-workflows' : ''}`} onClick={openRunLink(openRun, view.run.runId)}
         aria-label={tr(view.current ? 'View current run: {0}' : 'Open record: {0}', label)}>{tr(view.current ? 'View current run' : 'Open')}</a>
-      {history && <HistoryActions key={`${view.run.ownerAccount}:${view.run.runId}`} kind="execution" change={history.change(view.run.runId)} changed={disposition => history.changed(view.run.runId, disposition)}/>}
+      {history && !bitcoinBridgeRunId(view.run.runId) && <HistoryActions key={`${view.run.ownerAccount}:${view.run.runId}`} kind="execution" change={history.change(view.run.runId)} changed={disposition => history.changed(view.run.runId, disposition)}/>}
     </WorkflowRow>
     <div id={detailsId} className="ux-record-details" hidden={!expanded}>
       <p className="dashboard-run-message">{tr(view.message)}</p>

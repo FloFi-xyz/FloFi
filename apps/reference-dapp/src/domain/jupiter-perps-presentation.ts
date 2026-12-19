@@ -50,7 +50,7 @@ export const JUPITER_PERPS_ESTIMATE_NOTE = 'Prices, size and fees are estimates 
  * rows whose label is in `JUPITER_PERPS_MATERIAL_DETAILS` are the compact Review's.
  */
 export function jupiterPerpsReviewView(q: JupiterPerpsReview): PerpsReviewView {
-  const market = `${q.marketLabel} · ${sideLabel(q.side)} · Solana Mainnet`, details: PerpsDetail[] = [{ label: 'Perp market', value: market }];
+  const market = `${q.marketLabel} · ${sideLabel(q.side)} · Solana`, details: PerpsDetail[] = [{ label: 'Perp market', value: market }];
   const warnings: PerpsWarning[] = [];
   if (q.operation === 'open' && q.open) {
     const o = q.open;

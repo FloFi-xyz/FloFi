@@ -11,8 +11,6 @@
  * per step, whether a run may prepare it (`evaluateGates` when the group is prepared).
  */
 import type { Database } from '@defi-workflow-engine/cloud-runtime';
-import { betaAccessMode, createBetaAccessStore } from '../flight/beta-access.ts';
-import { flightCalendarFrom } from '../flight/campaign.ts';
 import { CROSSCHAIN_ROUTER_PROFILES, JUPITER_SOLANA_MAINNET } from '@defi-workflow-engine/action-registry';
 import { allowedMethods, guarded } from '../delegation/chains.ts';
 import { configuredEvmReadRpc } from '../server/bridge-read-rpc.ts';
@@ -123,19 +121,6 @@ export function userFundedRuntime(env: Env, fetchImpl: typeof fetch = fetch, hos
     catch { return false; }
   };
   const deps: UserFundedDeps = { chains: facts.chains, evm: chain => evm.get(chain) ?? null, bundler: chain => bundlers.get(chain) ?? null, across, sponsorship, circle, platformFee, platformFeeStillCollectable,
-    submissionRefusal: async (wallet, owner = wallet) => {
-      const mode = betaAccessMode(env);
-      if (mode === 'open') return null;
-      if (mode !== 'beta') return 'BETA_ACCESS_CLOSED';
-      const { calendar } = flightCalendarFrom(env);
-      if (!host || !calendar) return 'BETA_ACCESS_UNAVAILABLE';
-      const gate = createBetaAccessStore(host, calendar, env), now = Date.now();
-      const grant = await gate.requireWallet(owner, now);
-      if (!grant.ok) return grant.code;
-      if (wallet.namespace === owner.namespace && wallet.address === owner.address) return null;
-      const payer = await gate.requireAccount(grant.accountId, now, wallet);
-      return payer.ok ? null : payer.code;
-    },
     solana: solanaUrl ? createSolanaRpc(solanaUrl, false) : null,
     jupiter: solanaEnabled ? createJupiterHttp(JUPITER_SOLANA_MAINNET.api + JUPITER_SOLANA_MAINNET.endpoint, env.JUPITER_API_KEY) : null, now: () => new Date(),
     // ADR-0010 §4: Pimlico's Kora fee payer for Solana groups the owner's SOL cannot pay (FLOFI_KORA_TOKEN_GAS=enabled; the public endpoint only).

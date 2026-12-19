@@ -68,6 +68,10 @@ const SETTLEMENT: Readonly<Record<string, Settlement>> = {
   'asset.swap.exact-input|jupiter.swap-v2': { proof: 'Finalized transaction and its own pre/post token balances, fee accounted', finality: 'Finalized commitment', suites: [S + 'jupiter-service.test.ts'] },
   'asset.transfer|solana.system-transfer': { proof: 'Finalized transaction meta balances', finality: 'Finalized commitment', suites: [S + 'solana-transfer-service.test.ts'] },
   'asset.transfer|solana.spl-transfer': { proof: 'Finalized transaction token balances', finality: 'Finalized commitment', suites: [S + 'solana-transfer-service.test.ts'] },
+  // BUILD-BITCOIN-WALLET-003: an owner-signed native BTC transfer settles only as its exact reviewed transaction, independently verified.
+  'asset.transfer|bitcoin.p2wpkh-transfer': { proof: 'The exact verified signed transaction (txid of the reviewed plan) in a block every Esplora indexer names, with header proof of work and a Merkle branch; a conflicting spend counts only when every indexer agrees and its own bytes and inclusion verify',
+    finality: '6 Bitcoin confirmations below the lowest indexer tip',
+    suites: [S + 'bitcoin-wallet/transfer-service.test.ts', S + 'bitcoin-wallet/network.test.ts', 'apps/reference-dapp/backend/bitcoin-transfer-cloud.pg.test.ts'] },
   'asset.liquidity.concentrated|orca.whirlpools-mainnet-liquidity': { proof: 'Finalized transaction and the position account; COLLECT (BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001): the fee checkpoint and collect_fees_v2 vault outflows to the owner with liquidity and principal unchanged and the position authority re-verified',
     finality: 'Finalized commitment',
     suites: [S + 'orca-mainnet-liquidity-service.test.ts', 'packages/reference-reconciler/test/orca-mainnet-liquidity.test.ts', 'packages/reference-compiler/test/orca-mainnet-liquidity.test.ts'] },

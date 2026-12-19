@@ -15,12 +15,9 @@
  * wallet ownership or financial authority.
  */
 import { timingSafeEqual } from 'node:crypto';
-import { betaAccessMode } from '../../flight/beta-access.ts';
-import { requireFlightAccess } from '../../server/flight-access.ts';
 import { readBoundedRequestText, RequestBodyTooLargeError } from '../../server/request-body.ts';
-import { bindMcpBetaAccount, type McpBetaHost } from '../beta-access.ts';
+import { bindMcpAccount, boundFloFiAccount, signedInAccount, type McpAccountHost } from '../account-binding.ts';
 import { mcpStateHost } from './runtime.ts';
-import type { BetaRequestIdentity } from '../../flight/beta-context.ts';
 import { cimdClientId, fetchClientMetadata, redirectMatches, redirectUriAcceptable, isLoopbackRedirect, type DocumentFetcher } from './cimd.ts';
 import { consentPage, errorPage, pageHeaders, type ConsentView } from './consent-page.ts';
 import { DEFAULT_SCOPES, inviteAccepted, MCP_SCOPES, readOAuthConfig, type McpScope, type OAuthConfig } from './config.ts';
@@ -32,7 +29,7 @@ type Env = Readonly<Record<string, string | undefined>>;
 type Fields = Readonly<Record<string, string | number | boolean | null>>;
 export type OAuthLogger = { readonly info: (event: string, fields?: Fields) => void; readonly warn: (event: string, fields?: Fields) => void };
 export type OAuthRoute = 'protected-resource' | 'authorization-server' | 'authorize' | 'token' | 'revoke' | 'register';
-export type OAuthOptions = { readonly env?: Env; readonly store?: McpOAuthStore; readonly now?: () => Date; readonly fetcher?: DocumentFetcher; readonly logger?: OAuthLogger; readonly betaHost?: McpBetaHost };
+export type OAuthOptions = { readonly env?: Env; readonly store?: McpOAuthStore; readonly now?: () => Date; readonly fetcher?: DocumentFetcher; readonly logger?: OAuthLogger; readonly betaHost?: McpAccountHost };
 
 export const ACCESS_TOKEN_SECONDS = 900;
 export const REFRESH_FAMILY_SECONDS = 30 * 86_400;
@@ -123,7 +120,7 @@ export async function browserAccount(config: OAuthConfig, store: McpOAuthStore, 
 export const accountCookie = (config: OAuthConfig, accountId: string, now: Date) =>
   cookie(config, ACCOUNT_COOKIE, sealValue('ma1', { a: accountId, d: new URL(config.origin).host, e: seconds(now) + ACCOUNT_SECONDS }, config.keys.account), ACCOUNT_SECONDS, 'Lax');
 
-type Context = { readonly env: Env; readonly betaHost?: McpBetaHost; readonly config: OAuthConfig; readonly store: McpOAuthStore; readonly now: Date; readonly fetcher?: DocumentFetcher; readonly logger?: OAuthLogger };
+type Context = { readonly env: Env; readonly betaHost?: McpAccountHost; readonly config: OAuthConfig; readonly store: McpOAuthStore; readonly now: Date; readonly fetcher?: DocumentFetcher; readonly logger?: OAuthLogger };
 
 /** A usable client: a cached or freshly fetched CIMD document, or a dynamically registered client. */
 async function resolveClient(ctx: Context, clientId: string): Promise<ClientRecord | null> {
@@ -200,12 +197,8 @@ async function authorizePost(ctx: Context, request: Request): Promise<Response> 
     return redirectWith(config, pending.redirectUri, { error: 'access_denied', state: pending.state }, [clearConsent]);
   }
   if (form.get('decision') !== 'approve') return html(errorPage('Request refused', 'No decision was made.'), 400);
-  let betaIdentity: BetaRequestIdentity | null = null;
-  if (betaAccessMode(ctx.env) !== 'open') {
-    try { betaIdentity = await requireFlightAccess(undefined, ctx.env); }
-    catch { return html(errorPage('Flight access required', 'Sign in to your authorized Flight FloFi account at /board, then reconnect this application.'), 403); }
-    if (!betaIdentity) return html(errorPage('Flight access required', 'A valid Flight FloFi account is required.'), 403);
-  }
+  // The FloFi account signed in in this browser, if any: the MCP account is bound to it (identity linking only, never a grant).
+  const accountIdentity = await signedInAccount(ctx.env);
   const existing = await browserAccount(config, ctx.store, request, ctx.now);
   if (!existing && config.access === 'invite') {
     const allowed = await ctx.store.allow(`invite:ip:${ipBucket(config, request)}`, LIMITS.invite[0], LIMITS.invite[1], ctx.now);
@@ -215,16 +208,30 @@ async function authorizePost(ctx: Context, request: Request): Promise<Response> 
       allowed ? 400 : 429, [FORM_ORIGIN(pending.redirectUri)]);
     }
   }
-  const accountId = existing ?? newId('mcpacct'), code = newCredential('code');
-  const decided = await ctx.store.decide(requestId, csrfDigest, { decision: 'APPROVE', accountId, createAccount: !existing, grantId: newId('grt'),
+  // Identity linking, decided before anything is approved: an MCP account bound to a FloFi account is used only while that account is the
+  // one signed in here; an existing MCP account that was never bound is never bound to whoever signs in next (it may hold another person's
+  // grants), so a signed-in person gets a fresh MCP account instead.
+  // Without the platform state database no binding can exist (bindings are written only there), so there is nothing to check.
+  let host: Awaited<ReturnType<typeof mcpStateHost>> | null = null;
+  let reuse = existing;
+  if ((existing || accountIdentity) && (ctx.betaHost || ctx.env.DATABASE_URL)) {
+    try { host = ctx.betaHost ?? await mcpStateHost(ctx.env); }
+    catch { ctx.logger?.warn('mcp.oauth.store_unavailable', {}); return html(errorPage('Try again', 'FloFi could not check this connection right now. Try again in a moment.'), 503); }
+    if (host.tenantId !== config.tenantId) return html(errorPage('Request refused', 'This connection belongs to another FloFi deployment.'), 403);
+    if (existing) {
+      const bound = await boundFloFiAccount(host, existing);
+      if (bound && accountIdentity?.accountId !== bound)
+        return html(errorPage('Sign in to your FloFi account', 'This connection belongs to another FloFi account. Sign in to FloFi with that account, then try again.'), 403);
+      if (!bound && accountIdentity) reuse = null;
+    }
+  }
+  const accountId = reuse ?? newId('mcpacct'), code = newCredential('code');
+  const decided = await ctx.store.decide(requestId, csrfDigest, { decision: 'APPROVE', accountId, createAccount: !reuse, grantId: newId('grt'),
     codeDigest: credentialDigest(config.keys.token, code), codeExpiresAt: later(ctx.now, AUTHORIZATION_CODE_SECONDS) }, ctx.now);
   if (!decided) return html(errorPage('Request expired', 'This connection request has expired or was already decided.'), 400);
-  if (betaIdentity) {
-    const host = ctx.betaHost ?? await mcpStateHost(ctx.env);
-    if (host.tenantId !== config.tenantId || await bindMcpBetaAccount(host, accountId, betaIdentity, ctx.now.getTime(), ctx.env))
-      return html(errorPage('Flight access required', 'This MCP account cannot be linked to this Flight FloFi account. Start a new connection.'), 403);
-  }
-  ctx.logger?.info('mcp.oauth.approved', { client: decided.clientName, new_account: !existing });
+  if (accountIdentity && host && await bindMcpAccount(host, accountId, accountIdentity, ctx.now.getTime()))
+    return html(errorPage('Sign in to your FloFi account', 'This connection could not be linked to the FloFi account signed in here. Sign in again, then try again.'), 403);
+  ctx.logger?.info('mcp.oauth.approved', { client: decided.clientName, new_account: !reuse });
   return redirectWith(config, decided.redirectUri, { code, state: decided.state }, [clearConsent, accountCookie(config, accountId, ctx.now)]);
 }
 

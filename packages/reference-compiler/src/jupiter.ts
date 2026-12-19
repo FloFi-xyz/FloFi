@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { JUPITER_SOLANA_MAINNET as profile, solanaSwapTokenOn, solanaTokenOn, type SolanaSwapToken } from '@defi-workflow-engine/action-registry';
+import { JUPITER_SOLANA_MAINNET as profile, isNoraBrs, solanaSwapTokenOn, solanaTokenOn, type SolanaSwapToken } from '@defi-workflow-engine/action-registry';
 import { readExactInputSwap, EXACT_INPUT_SWAP_ACTION, isUniversalQuoteSubject, type SemanticWorkflow,
   type ArtifactSet, type SimulationBundle, type AuthorizationPolicy, type StrategyManifest, type ExecutionPlan } from '@defi-workflow-engine/workflow-contracts';
 import { associatedTokenAddress, findProgramAddress, compileMessageV0, decodeLookupTable, decodeTokenAccount, fromBase64, parseMessageV0,
@@ -68,10 +68,12 @@ const TOKEN_2022_PROGRAM = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
 /**
  * CG-005: a mint named only by its address (not a listed token) is authority for nothing until the chain says so. Read before any route is used:
  * it must exist as an initialized mint of the classic SPL Token program (the only token program whose accounts and instructions this swap
- * verifies; a Token-2022 mint is refused by name) with exactly the decimals the workflow states. Listed tokens were read from mainnet-beta once.
+ * verifies; a Token-2022 mint is refused by name) with exactly the decimals the workflow states. SOL, USDC and USDT were read from mainnet-beta
+ * once (jupiter-solana.ts). BUILD-NORA-001: BRS is listed from Nora's documentation and indexer reads, not from that slot read, so it is read from
+ * the chain here exactly like an unlisted mint.
  */
 export async function verifyUnlistedMints(rpc: SolanaRpc, intent: Pick<JupiterIntent, 'input' | 'output'>): Promise<void> {
-  const unlisted = [intent.input, intent.output].filter(token => !solanaTokenOn(profile.chain, token.mint));
+  const unlisted = [intent.input, intent.output].filter(token => !solanaTokenOn(profile.chain, token.mint) || isNoraBrs(profile.chain, token.mint));
   if (!unlisted.length) return;
   const { accounts } = await readSolanaAccounts(rpc, unlisted.map(token => token.mint));
   unlisted.forEach((token, i) => {

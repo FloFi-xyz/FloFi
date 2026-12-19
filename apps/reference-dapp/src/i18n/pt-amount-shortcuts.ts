@@ -20,5 +20,6 @@ export const portugueseAmountShortcuts: Readonly<Record<string, string>> = {
     'Seu saldo de {0} na {1} é {2}, então não há nada para usar neste pedido. Adicione fundos ou digite um valor.',
   'Balance on {0} at {1}: {2}': 'Saldo na {0} às {1}: {2}', 'Balance on {0}: {1}': 'Saldo na {0}: {1}',
   'Max keeps {0} for network fees.': 'O máximo reserva {0} para as taxas da rede.',
+  'Wallet {0} has no {1} on {2}, so the shortcuts cannot be used. You can still type an amount.': 'A carteira {0} não tem {1} na {2}, então os atalhos não podem ser usados. Você ainda pode digitar um valor.',
   'Nothing is signed: you still simulate and review.': 'Nada é assinado: você ainda simula e revisa.',
 };

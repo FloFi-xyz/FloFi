@@ -72,7 +72,8 @@ test.describe('BUILD-CHANNELS-001 Telegram → /approve (loopback Bot API double
     // BUILD-WORKFLOW-VISUAL-PRESENTATION-001: the proposal is one photo — the workflow PNG, its text as caption, the same Open FloFi button.
     expect(linkCall.method).toBe('sendPhoto');
     expect(linkCall.params.photo).toMatchObject({ mimeType: 'image/png', png: true });
-    expect(linkCall.params.caption).toMatch(/^Strategy ready:[\s\S]*Nothing is authorized yet/);
+    // BUILD-FLOFI-PRODUCT-FIX-002 (P07): a short caption beside the picture; the full proposal text stays in FloFi.
+    expect(linkCall.params.caption).toMatch(/^Workflow ready\. Review and sign in FloFi\.\nNo funds have moved; nothing is authorized\./);
     // The handoff is the one this link belongs to (never "the latest Telegram one": other specs and runs share the database).
     const handoff = await handoffOfLink(url);
     expect(handoff).toMatchObject({ requester_kind: 'CHANNEL_CONVERSATION', account_id: null, grant_id: null, client_name: 'Telegram', status: 'PENDING' });

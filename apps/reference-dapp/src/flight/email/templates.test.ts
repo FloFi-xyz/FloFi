@@ -21,7 +21,7 @@ const card = (founding: boolean): CardView => ({ founding, seat: founding ? '#04
   imageUrl: 'https://flofi.xyz/card/abcdefghijkl/image', downloadUrl: 'https://flofi.xyz/card/abcdefghijkl/image?download=1' });
 const access = { accessUrl: `https://flofi.xyz/board/access?l=pt#t=${'A'.repeat(43)}`, code: '482913', codeMinutes: 4320, linkHours: 72,
   foundingOpen: true, group: 3 } as const;
-const inputs: TemplateInput[] = [{ template: 'LIST_CONFIRMATION' }, { template: 'EVE' }, { template: 'GROUP_BOARDING', ...access },
+const inputs: Exclude<TemplateInput, { template: 'FOLLOW_UP' }>[] = [{ template: 'LIST_CONFIRMATION' }, { template: 'EVE' }, { template: 'GROUP_BOARDING', ...access },
   { template: 'ACCESS_REQUESTED', ...access, codeMinutes: 15 }, { template: 'CARD_FOUNDING', card: card(true), invites: ['FLF-7Q2K-9XMB', 'FLF-ABCD-EFGH', 'FLF-JKMN-PQRS'],
     invitesUrl: 'https://flofi.xyz/board#invites' }, { template: 'CARD_PASSENGER', card: card(false) }, { template: 'NEXT_FLIGHT' },
   { template: 'CREATOR_INVITE', code: 'FLF-7Q2K-9XMB', briefUrl: FLIGHT_CREATOR_BRIEF_URL }];
@@ -54,7 +54,7 @@ describe('Flight launch email copy and immutable queued versions', () => {
   it('freezes the deployed v3 renderer and leaves every unrelated template unchanged', () => {
     expect(createHash('sha256').update(readFileSync(new URL('./templates-v3.ts', import.meta.url))).digest('hex'))
       .toBe('af3a3425bc18700e502da188b9a0d08e978ade2ca831bdadab08fde1803390a5');
-    expect(TEMPLATE_VERSIONS).toEqual({ EARLY_LIST: 1, LIST_CONFIRMATION: 2, EVE: 2, GROUP_BOARDING: 3, ACCESS_REQUESTED: 2,
+    expect(TEMPLATE_VERSIONS).toEqual({ FOLLOW_UP: 1, EARLY_LIST: 1, LIST_CONFIRMATION: 2, EVE: 2, GROUP_BOARDING: 3, ACCESS_REQUESTED: 2,
       CARD_FOUNDING: 2, CARD_PASSENGER: 2, NEXT_FLIGHT: 2, CREATOR_INVITE: 6 });
     for (const language of ['EN', 'PT'] as const) {
       for (const input of [...inputs, { template: 'EARLY_LIST' } as const]) {
@@ -176,8 +176,8 @@ describe('Flight launch email copy and immutable queued versions', () => {
     }
     expect(() => renderEmailForVersion({ template: 'EARLY_LIST' }, context('EN'), 2)).toThrow('EMAIL_TEMPLATE_VERSION_UNSUPPORTED');
   });
-  it('renders the nine technical templates in both languages and refuses unsupported versions', () => {
-    const allInputs: TemplateInput[] = [...inputs, { template: 'EARLY_LIST' }];
+  it('renders the technical templates in both languages and refuses unsupported versions', () => {
+    const allInputs: TemplateInput[] = [...inputs, { template: 'FOLLOW_UP', subject: 'Hello', message: '<script>hello</script>' }, { template: 'EARLY_LIST' }];
     expect(allInputs.map(input => input.template).sort()).toEqual(Object.keys(TEMPLATE_VERSIONS).sort());
     for (const input of allInputs) for (const language of ['EN', 'PT'] as const) {
       const rendered = renderEmailForVersion(input, context(language), TEMPLATE_VERSIONS[input.template]);

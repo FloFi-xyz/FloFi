@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { NextConfig } from 'next';
 import { PRIVY_CONNECT_SOURCES } from './src/accounts/privy-hosts.ts';
-import { cloakBuildRevision } from './src/privacy/build-gate.ts';
+import { cloakBuildRevision, cloakReadOrigin } from './src/privacy/build-gate.ts';
 
 /**
  * BUILD-FLOFI-PRIVY-UX-001: optional `@privy-io/react-auth` packages that FloFi removes (pnpm-workspace.yaml overrides) resolve to a module
@@ -17,7 +17,7 @@ export const TRACE_EXCLUDES = Object.freeze(['./e2e/visual-evidence/**', './e2e/
 const config: NextConfig = {
   reactStrictMode: true,
   // BUILD-PRIVACY-002: inlined at build time; empty outside the staging Preview, which compiles the Cloak panel and SDK out.
-  env: { FLOFI_CLOAK_REVISION: cloakBuildRevision(process.env) },
+  env: { FLOFI_CLOAK_READ_ENDPOINT: cloakReadOrigin(process.env), FLOFI_CLOAK_REVISION: cloakBuildRevision(process.env) },
   turbopack: { resolveAlias: Object.fromEntries(PRIVY_REMOVED_DEPENDENCIES.map(name => [name, PRIVY_REMOVED])) },
   poweredByHeader: false,
   images: { unoptimized: true },

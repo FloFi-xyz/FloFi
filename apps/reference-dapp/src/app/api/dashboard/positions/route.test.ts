@@ -5,9 +5,8 @@ import { GET } from './route';
 import type { PositionWallet } from '../../../../domain/defi-positions';
 
 const seams = vi.hoisted(() => ({ linked: vi.fn<() => Promise<PositionWallet[]>>(), proven: vi.fn<() => Promise<PositionWallet[]>>(),
-  access: vi.fn(async (work: () => Promise<unknown>) => work()), read: vi.fn<(_wallet: PositionWallet) => Promise<unknown[]>>(async () => []) }));
+  read: vi.fn<(_wallet: PositionWallet) => Promise<unknown[]>>(async () => []) }));
 vi.mock('../../../../server/defi-positions', () => ({ readWalletPositions: seams.read }));
-vi.mock('../../../../server/flight-access', () => ({ withFlightAccess: seams.access }));
 vi.mock('../../../../server/history-principals', () => ({ accountWalletPrincipals: seams.linked }));
 vi.mock('../../../../server/session-principal', () => ({ currentWalletPrincipals: seams.proven }));
 
@@ -43,7 +42,7 @@ describe('dashboard positions route', () => {
     expect((await GET(request(OWNER.address, 'cross-site'))).status).toBe(403);
     expect((await GET(request('not-an-address'))).status).toBe(400);
     expect((await GET(request(undefined, 'same-origin', url + '?account=' + OWNER.address))).status).toBe(400);
-    expect(seams.access).not.toHaveBeenCalled();
+    expect(seams.read).not.toHaveBeenCalled();
   });
   it('distinguishes a disconnected wallet list from unavailable authority and provider failures', async () => {
     seams.linked.mockResolvedValue([]);

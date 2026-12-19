@@ -31,11 +31,6 @@ describe('blocker panel (board 07)', () => {
     expect(html).not.toMatch(/USER_FUNDED_|BETA_|bps|eip155:|Technical details/);
     expect(html).not.toMatch(/Authorize in wallet|Approve &amp; Continue|data-lifecycle-action/);
   });
-  it('names a Flight refusal and links to where it is fixed, never a failed simulation', () => {
-    const html = render(blocked('BETA_WALLET_NOT_LINKED'));
-    expect(html).toContain('Wallet not linked to your FloFi account');
-    expect(html).toContain('href="/app/credentials"'); expect(html).not.toContain('Simulation failed');
-  });
   it('without server numbers, states the classified sentence and invents none', () => {
     const html = render(blocked('INSUFFICIENT_GAS_FUNDS'));
     expect(html).toContain('Add funds for the network fee, then simulate again.');

@@ -203,18 +203,31 @@ describe('useCopilotInterpreter: a kept question reopened (review CHAT-12)', () 
     }
   });
 
-  it('a question asked about a saved recipient is never kept, and neither the name nor the address left for the model (review CHAT-6)', async () => {
+  it('a question asked about a saved recipient is kept with that recipient by id only (never the address), and neither the name nor the address left for the model (review CHAT-6, P08)', async () => {
     const asking = new CopilotSession(['swap 1 USDC to WETH on Arbitrum One']);
-    f.recipients = [{ id: `rcp_${'a'.repeat(26)}`, label: 'Ana', address: ANA, ecosystem: 'EVM', createdAt: '2026-11-15T12:00:00.000Z', updatedAt: '2026-11-15T12:00:00.000Z' }];
+    const id = `rcp_${'a'.repeat(26)}`;
+    f.recipients = [{ id, label: 'Ana', address: ANA, ecosystem: 'EVM', createdAt: '2026-11-15T12:00:00.000Z', updatedAt: '2026-11-15T12:00:00.000Z' }];
     page(asking);
     const copilot = await opened();
     f.interpret.mockResolvedValue({ ok: true, intent: intent.action(act.transfer({ network: 'ARBITRUM', asset: 'USDC' })) });
     expect(await copilot.respond('Please send USDC on Arbitrum to Ana')).toMatchObject({ kind: 'CLARIFICATION' });
     expect(copilot.drafting()).toBe(true);
-    expect(copilot.restorable()).toBeNull();
+    // BUILD-FLOFI-PRODUCT-FIX-002 (P08): kept, so reopening the conversation resumes it; the saved recipient travels by id, never by address.
+    const saved = copilot.restorable();
+    expect(saved).not.toBeNull();
+    expect(saved!.recipientIds).toEqual([id]);
+    expect(JSON.stringify(saved).toLowerCase()).not.toContain(ANA);
+    expect(JSON.stringify(saved)).not.toContain('recipientMasks');
     const sent = JSON.stringify(f.interpret.mock.calls[0]![0]);
     expect(sent).not.toMatch(/\bAna\b/);
     expect(sent.toLowerCase()).not.toContain(ANA);
+    // Once that recipient is no longer the account's, the question is no longer kept.
+    f.recipients = [];
+    page(asking);
+    const other = await opened();
+    other.clear();
+    expect(other.restore(saved)).toBe(true);
+    expect(other.restorable()).toBeNull();
   });
 
   it('after a restore no saved name reaches the model: the reopened request is masked with this page\'s saved recipients (review CHAT-6)', async () => {
@@ -257,5 +270,28 @@ describe('useCopilotInterpreter: a kept question reopened (review CHAT-12)', () 
       expect(copilot.drafting()).toBe(open);
       expect(copilot.restorable() !== null).toBe(open);
     }
+  });
+});
+
+// BUILD-FLOFI-PRODUCT-FIX-003 (P05): a turn the assistant did not answer in time keeps the person's message; "Send again" sends that same message
+// (nothing to retype), once, and only after a transient provider failure.
+describe('useCopilotInterpreter: Send again after a timeout', () => {
+  it('offers Send again on COPILOT_TIMEOUT and resends the exact message; a refusal offers nothing to resend', async () => {
+    page(new CopilotSession(['swap 1 USDC to WETH on Arbitrum One']));
+    const copilot = await opened();
+    f.interpret.mockResolvedValueOnce({ ok: false, code: 'COPILOT_TIMEOUT' });
+    const timedOut = await copilot.respond('swap 2 USDC to WETH on Arbitrum One');
+    expect(timedOut).toMatchObject({ kind: 'FAILED', code: 'COPILOT_TIMEOUT' });
+    expect(timedOut?.options).toContain('Send again');
+    f.interpret.mockResolvedValueOnce({ ok: false, code: 'COPILOT_UPSTREAM_REJECTED' });
+    const refused = await copilot.respond('Send again');
+    // The resend carried the original words, not the button's label.
+    const sent = (call: unknown[]) => JSON.stringify(call[0]);
+    expect(sent(f.interpret.mock.calls.at(-1)!)).toContain('swap 2 USDC to WETH on Arbitrum One');
+    expect(sent(f.interpret.mock.calls.at(-1)!)).not.toContain('Send again');
+    expect(refused?.options ?? []).not.toContain('Send again');
+    // Nothing is held after that: the label alone is just a message.
+    await copilot.respond('Send again');
+    expect(sent(f.interpret.mock.calls.at(-1)!)).toContain('Send again');
   });
 });

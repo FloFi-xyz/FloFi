@@ -136,7 +136,7 @@ describe('secondary product workspaces', () => {
     expect(html).toContain('<p class="ux-row-meta">Browser wallet · EVM · in use on Base Sepolia</p>');
     fixture.account = '0x' + 'a'.repeat(40); fixture.chainId = '0x2105'; fixture.session.chain = 'solana:mainnet';
     html = markup('credentials'); expect(html).toMatch(identity('EVM Default')); expect(html).toMatch(identity('Solana Default'));
-    expect(html).toContain(fixture.account); expect(html).toContain('Solana mainnet-beta'); expect(html).not.toContain('0x1234567890123456789012345678901234567890');
+    expect(html).toContain(fixture.account); expect(html).toContain('in use on Solana<'); expect(html).not.toMatch(/mainnet-beta|Mainnet/); expect(html).not.toContain('0x1234567890123456789012345678901234567890');
     fixture.session = null; html = markup('credentials'); expect(html).toMatch(identity('EVM Default')); expect(html).not.toMatch(identity('Solana Default'));
   });
 
@@ -268,5 +268,20 @@ describe('BTC-NATIVE-001 Credentials → Saved recipients: Bitcoin Mainnet addre
     expect(accountMessage('RECIPIENT_ECOSYSTEM_UNAVAILABLE')).not.toBe(accountMessage('RECIPIENTS_UNAVAILABLE'));
     expect(accountMessage('RECIPIENT_ADDRESS_INVALID')).toBe('Enter a valid EVM (0x…), Solana or Bitcoin (bc1…, 1… or 3…) address. Nothing was saved.');
     expect(translate('PT', accountMessage('RECIPIENT_ADDRESS_INVALID'))).not.toBe(accountMessage('RECIPIENT_ADDRESS_INVALID'));
+  });
+});
+
+// BUILD-FLOFI-PRODUCT-FIX-005 (P04, security review): My account → Notifications draws the Automations page's Telegram connection for exactly the
+// shown wallet and FloFi account; another wallet or account is a fresh connection (an open code of the previous one is never kept or reused).
+describe('My account Telegram connection', () => {
+  it('is keyed by the wallet and the FloFi account it serves', () => {
+    type Props = Parameters<typeof SecondaryProductWorkspace>[0];
+    const proof = (accountKey: string) => ({ proven: null, accountKey }) as unknown as NonNullable<Props['automations']>['proof'];
+    const element = (address: string, accountKey: string) => SecondaryProductWorkspace({ workspace: 'automations', presentation: { notifications: () => null },
+      automations: { owner: { namespace: 'eip155', address }, proof: proof(accountKey), onPropose: vi.fn() } }) as { key: string | null; props: { owner: unknown } };
+    const a = element('0x' + 'a'.repeat(40), 'acct-1');
+    expect(a.props.owner).toEqual({ namespace: 'eip155', address: '0x' + 'a'.repeat(40) });
+    expect(new Set([a.key, element('0x' + 'b'.repeat(40), 'acct-1').key, element('0x' + 'a'.repeat(40), 'acct-2').key]).size).toBe(3);
+    expect(element('0x' + 'a'.repeat(40), 'acct-1').key).toBe(a.key);
   });
 });

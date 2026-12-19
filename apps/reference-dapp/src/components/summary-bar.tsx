@@ -123,6 +123,9 @@ export function SummaryBar({ tab, setTab, simulationActionHost, reviewAvailable,
       </p>
     : overview.invalid ? <p className="summary-notice" data-notice="attention" role="status"><span className="summary-notice-icon" aria-hidden="true">!</span><strong>{tr('Edit not applied')}</strong></p>
     : overview.drafts ? <p className="summary-notice" data-notice="draft">{tr(overview.drafts === 1 ? '1 change not applied yet' : '{0} changes not applied yet', overview.drafts)}</p>
+    // P06 (BUILD-FLOFI-PRODUCT-FIX-002): an execution that needs attention or is unresolved is never followed by "No warnings".
+    : overview.execution ? <p className="summary-notice" data-notice="attention" role="status"><span className="summary-notice-icon" aria-hidden="true">!</span>
+      <strong>{tr(overview.execution === 'attention' ? 'Execution needs attention' : 'Execution status uncertain')}</strong></p>
     : overview.state === 'configured' && !simulationBlocked ? <p className="summary-notice" data-notice="none">{tr('No warnings')}</p>
     : null;
   // Board 06: Execute shows the footer only while the whole-workflow Review waits for its authorization (the shell passes its action then).
@@ -144,7 +147,7 @@ export function SummaryBar({ tab, setTab, simulationActionHost, reviewAvailable,
     <div className="summary-count"><span className="eyebrow">{tr("WORKFLOW")}</span><strong>{tr(actionCount === 1 ? '1 step' : '{0} steps', actionCount)}</strong></div>
     {notice}
     {/* The m:ss countdown ticks visibly only; the live region speaks when the meaning changes (valid, under 15 s, expired, a blocker). */}
-    {status && <p className="summary-status-line" data-tone={status.tone}><span className="summary-status-dot" data-tone={status.tone} aria-hidden="true"/>
+    {status && <p className="summary-status-line" data-tone={status.tone}><span className="summary-status-dot" data-tone={status.tone} data-processing={status.processing ? 'true' : undefined} aria-hidden="true"/>
       <span className="summary-status-text" aria-hidden={ticking || undefined}>{tr(status.text, ...(status.parameters ?? []))}</span>{status.detail && <span className="summary-status-detail">{tr(status.detail)}</span>}</p>}
     {tab !== 'Build' && (simulation || statusOverride) && <span className="sr-only" role="status">{announcement}</span>}
     {stageNote && <p className="summary-stage-note">{tr(stageNote)}</p>}

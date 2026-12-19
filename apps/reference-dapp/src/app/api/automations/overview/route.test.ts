@@ -3,11 +3,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const order: string[] = [];
-const access = vi.fn(async (work: () => Promise<unknown>) => work());
 const availability = vi.fn(async (): Promise<{ enabled: boolean; code: string | null }> => { order.push('availability:start'); await new Promise(r => setTimeout(r, 5)); order.push('availability:end'); return { enabled: true, code: null }; });
 const operation = vi.fn(async (method: string, args: unknown[], owner: unknown) => { order.push('overview:start'); await new Promise(r => setTimeout(r, 5)); order.push('overview:end');
   return { ok: true, value: { method, args, owner } }; });
-vi.mock('../../../../server/flight-access', () => ({ withFlightAccess: (work: () => Promise<unknown>) => access(work) }));
 const local = vi.fn(() => false);
 vi.mock('../../../../server/automation-operation', () => ({ automationAvailability: () => availability(), automationOperation: (m: string, a: unknown[], o: unknown) => operation(m, a, o),
   automationAvailabilityIsLocal: () => local() }));
@@ -17,14 +15,13 @@ const get = (query = '', headers: Record<string, string> = { 'sec-fetch-site': '
   GET(new Request(`https://flofi.test/api/automations/overview${query}`, { headers }));
 
 describe('GET /api/automations/overview', () => {
-  beforeEach(() => { order.length = 0; access.mockClear(); availability.mockClear(); operation.mockClear(); local.mockReturnValue(false); });
+  beforeEach(() => { order.length = 0; availability.mockClear(); operation.mockClear(); local.mockReturnValue(false); });
   it('runs availability and the owner-scoped overview in parallel, in one request, through the Flight boundary, never cached', async () => {
     const response = await get();
     expect(response.status).toBe(200); expect(response.headers.get('cache-control')).toBe('no-store');
     expect(order.slice(0, 2).sort()).toEqual(['availability:start', 'overview:start']);
     expect(await response.json()).toEqual({ ok: true, value: { availability: { enabled: true, code: null },
       overview: { ok: true, value: { method: 'overview', args: [], owner: { namespace: 'eip155', address: owner.toLowerCase() } } } } });
-    expect(access).toHaveBeenCalledOnce();
   });
   it('a background refresh reads the overview alone; without a wallet only availability is read', async () => {
     await get('?scope=overview'); expect(availability).not.toHaveBeenCalled(); expect(operation).toHaveBeenCalledOnce();

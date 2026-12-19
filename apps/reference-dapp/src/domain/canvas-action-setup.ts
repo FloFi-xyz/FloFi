@@ -26,17 +26,22 @@ import { abbreviatedAssetReference, createUniversalBridgeFromInput, universalBri
 
 /** Required-field authoring only, never an executable node or alternate workflow. */
 /** `cryptoRecipient` (UX-001): the Send card's typed "To" text, committed only as the transfer's canonical `recipient` on Apply. */
-export type CanvasActionSetup = { readonly id: string; readonly amount: string; readonly cryptoSelection?: CryptoSelection; readonly cryptoBeneficiary?: string; readonly cryptoRecipient?: string; readonly followOnIssue?: FollowOnSelection['issue'] } &
+/** `chat` (BUILD-FLOFI-PRODUCT-FIX-004): the card was drafted by the chat's plan (`EditorHistory.queuedSetups`); authoring only, like every other field. */
+export type CanvasActionSetup = { readonly id: string; readonly amount: string; readonly chat?: true; readonly cryptoSelection?: CryptoSelection; readonly cryptoBeneficiary?: string; readonly cryptoRecipient?: string; readonly followOnIssue?: FollowOnSelection['issue'] } &
   ({ readonly action: 'pool'; readonly input: UniswapLiquidityInput } |
   /** `stocks`: a Robinhood Chain catalog swap between a Stock Token and USDG. */
   { readonly action: 'swap'; readonly direction?: Direction; readonly stocks?: true } | { readonly action: 'bridge'; readonly networks?: CanvasBridgeNetworks } | { readonly action: 'withdraw' | 'transfer' } | { readonly action: 'supply' | 'borrow' | 'repay'; readonly beneficiary: string });
 /**
  * Bridge drafts keep each network's asset reference independently. Assets outside certified fixed routes require a reviewed Universal Router proposal.
  */
-/** BTC-NATIVE-001: 'Bitcoin' is a destination only (a Buy Bitcoin card on the universal router). */
-export type CanvasBridgeNetworks = { source: RouterBridgeInput['source'] | 'Solana'; destination: RouterBridgeInput['destination'] | 'Solana' | 'Bitcoin'; inputAsset?: string; outputAsset?: string };
+/**
+ * BTC-NATIVE-001: 'Bitcoin' as a destination is a Buy Bitcoin card on the universal router. BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P02): 'Bitcoin' as
+ * a source is a Bitcoin-origin bridge (native BTC through Relay, the verified matrix only), run on the native BTC transfer flow, never the
+ * account-wallet universal router.
+ */
+export type CanvasBridgeNetworks = { source: RouterBridgeInput['source'] | 'Solana' | 'Bitcoin'; destination: RouterBridgeInput['destination'] | 'Solana' | 'Bitcoin'; inputAsset?: string; outputAsset?: string };
 const routerNetworks = (networks: CanvasBridgeNetworks): Pick<RouterBridgeInput, 'source' | 'destination'> => {
-  if (networks.source === 'Solana' || networks.destination === 'Solana' || networks.destination === 'Bitcoin') throw new Error('ROUTER_PAIR_UNSUPPORTED');
+  if (networks.source === 'Solana' || networks.source === 'Bitcoin' || networks.destination === 'Solana' || networks.destination === 'Bitcoin') throw new Error('ROUTER_PAIR_UNSUPPORTED');
   return { source: networks.source, destination: networks.destination };
 };
 export type CanvasBridgeNetworkInputs = Readonly<Record<string, CanvasBridgeNetworks>>;
@@ -57,7 +62,8 @@ export function invertCanvasBridgeNetworks(networks: CanvasBridgeNetworks): Canv
 export type CanvasRecipientInputs = Readonly<Record<string, string>>;
 /** Certified Router endpoints plus Solana (universal Bridge cards only; an authored Router card's picker never lists it). */
 export const CANVAS_BRIDGE_NETWORK_OPTIONS = {
-  source: [...Object.values(ROUTER_NETWORK_OPTIONS).map(option => option.source), 'Solana' as const],
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P02): Bitcoin (native BTC through Relay) is a universal source too.
+  source: [...Object.values(ROUTER_NETWORK_OPTIONS).map(option => option.source), 'Solana' as const, 'Bitcoin' as const],
   // BTC-NATIVE-001: Bitcoin (native BTC, Buy Bitcoin) is a universal destination only.
   destination: [...Object.values(ROUTER_NETWORK_OPTIONS).map(option => option.destination), 'Solana' as const, 'Bitcoin' as const],
 } as const;
@@ -110,6 +116,105 @@ function recipientEdit(network: string, text: string | undefined): { recipient?:
   return { recipient: check.recipient };
 }
 export type CanvasAmountInputs = Readonly<Record<string, string>>;
+
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-004 (P04): a step the chat drafted for the Canvas before its amount is known: the same required-field authoring card the
+ * toolbox starts (`CanvasActionSetup`), without an id until the Editor takes it. Never an executable node: it becomes a step only when the owner
+ * applies it with a positive amount, and while one exists nothing can be simulated (`canvasAuthoringIncomplete`).
+ */
+type WithoutId<T> = T extends unknown ? Omit<T, 'id' | 'chat'> : never;
+export type CanvasSetupDraft = WithoutId<CanvasActionSetup>;
+/** Bounds of a stored or received draft: an amount as the cards type it, short labels, at most a workflow's steps. */
+const DRAFT_TEXT = /^\P{Cc}{1,128}$/u, DRAFT_AMOUNT = /^(?:0|[1-9][0-9]{0,29})(?:\.[0-9]{1,30})?$/;
+export const CANVAS_SETUP_DRAFT_LIMIT = 8;
+/** The network of the fixed USDC ⇄ WETH swap command (`ADD_SWAP`), as the cards name it. Drafts exist in the public Mainnet-only product alone, where that swap is Base's. */
+export const FIXED_SWAP_NETWORK = 'Base';
+const draftText = (value: unknown): value is string => typeof value === 'string' && DRAFT_TEXT.test(value);
+const optionalText = (value: unknown) => value === undefined || value === '' || draftText(value);
+/**
+ * The draft a chat-planned step leaves on the Canvas, or null when a card cannot hold it exactly (a pool, a legacy route, a stated slippage,
+ * provider, position or another recipient of a bridge): FloFi then asks instead of dropping what the person said. `amount` is the person's own
+ * amount, or '0' (the card's "no amount yet"): never a number FloFi chose.
+ */
+export function setupDraftOfCommand(command: Command, amount: string): CanvasSetupDraft | null {
+  if (!DRAFT_AMOUNT.test(amount)) return null;
+  if (command.type === 'ADD_UNIVERSAL_BRIDGE') {
+    const input = command.input;
+    if (input.recipient !== '' || input.routing !== 'BEST' || input.slippage !== DEFAULT_SLIPPAGE) return null;
+    return { action: 'bridge', amount, networks: { source: UNIVERSAL_CANVAS_LABEL[input.source], destination: UNIVERSAL_CANVAS_LABEL[input.destination],
+      inputAsset: input.inputAsset, outputAsset: input.outputAsset } as CanvasBridgeNetworks };
+  }
+  if (command.type === 'ADD_ROUTER_BRIDGE') {
+    const input = command.input;
+    return input.recipient !== '' || input.routing !== 'AUTO' || input.slippage !== DEFAULT_SLIPPAGE || routerTokensOf(input)?.token !== input.token ? null
+      : { action: 'bridge', amount, networks: { source: input.source, destination: input.destination } };
+  }
+  // Base's fixed USDC ⇄ WETH swap: the same pair on the card's own pickers (default slippage, as the card applies it).
+  if (command.type === 'ADD_SWAP') {
+    if (command.slippage !== String(SWAP_DEFAULT_SLIPPAGE_BPS)) return null;
+    const [from, to] = command.direction === 'USDC_TO_WETH' ? ['USDC', 'WETH'] : ['WETH', 'USDC'];
+    const selection: CryptoSelection = { action: 'swap', network: FIXED_SWAP_NETWORK, from, to };
+    return cryptoProfile(selection) ? { action: 'swap', amount, cryptoSelection: selection } : null;
+  }
+  // A Solana swap: the card's own network and token pickers hold it (the person stated no slippage, so the card's default applies when they apply it).
+  if (command.type === 'ADD_SOLANA_SWAP') {
+    const selection: CryptoSelection = { action: 'swap', network: command.input.network, from: command.input.from, to: command.input.to };
+    return cryptoProfile(selection) ? { action: 'swap', amount, cryptoSelection: selection } : null;
+  }
+  // An Aave V3 step and a send: the same selection the card's own pickers hold (network, asset; the beneficiary or the typed recipient).
+  if (command.type === 'ADD_SUPPLY' || command.type === 'ADD_BORROW' || command.type === 'ADD_REPAY') {
+    const action = command.type === 'ADD_SUPPLY' ? 'supply' : command.type === 'ADD_BORROW' ? 'borrow' : 'repay';
+    return { action, amount, beneficiary: command.input.beneficiary, cryptoSelection: { action, network: command.input.network, from: command.input.asset } };
+  }
+  if (command.type === 'ADD_WITHDRAW') return { action: 'withdraw', amount, cryptoSelection: { action: 'withdraw', network: command.input.network, from: command.input.asset } };
+  if (command.type === 'ADD_RH_TRANSFER') {
+    const input = command.input;
+    return input.recipient === 'CONNECTED_OWNER' || input.decimals !== undefined || input.program !== undefined ? null
+      : { action: 'transfer', amount, cryptoRecipient: input.recipient, cryptoSelection: { action: 'transfer', network: input.network, from: input.asset } };
+  }
+  if (command.type !== 'ADD_CRYPTO_ACTION') return null;
+  const { selection, beneficiary, recipient, slippage } = command.input, action = selection.action;
+  if (action === 'pool' || command.input.amountMode !== undefined || command.input.position !== undefined || command.input.secondAmount !== undefined) return null;
+  if (slippage !== (action === 'swap' ? String(SWAP_DEFAULT_SLIPPAGE_BPS) : DEFAULT_SLIPPAGE)) return null;
+  const kept = { amount, cryptoSelection: selection, ...(beneficiary ? { cryptoBeneficiary: beneficiary } : {}), ...(recipient !== undefined ? { cryptoRecipient: recipient } : {}) };
+  return action === 'supply' || action === 'borrow' || action === 'repay' ? { ...kept, action, beneficiary: beneficiary ?? '' } : { ...kept, action };
+}
+/** A draft read back from this browser's storage, or null: only the fields a card holds, each bounded; nothing here is authority for anything. */
+export function validSetupDraft(value: unknown): CanvasSetupDraft | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const v = value as Record<string, unknown>;
+  if (typeof v.amount !== 'string' || !DRAFT_AMOUNT.test(v.amount) || !optionalText(v.cryptoBeneficiary) && v.cryptoBeneficiary !== '' || !(v.cryptoRecipient === undefined || v.cryptoRecipient === '' || draftText(v.cryptoRecipient))) return null;
+  const kept = { amount: v.amount, ...(typeof v.cryptoBeneficiary === 'string' && v.cryptoBeneficiary ? { cryptoBeneficiary: v.cryptoBeneficiary } : {}),
+    ...(typeof v.cryptoRecipient === 'string' ? { cryptoRecipient: v.cryptoRecipient } : {}) };
+  if (v.action === 'bridge') {
+    const n = v.networks as Record<string, unknown> | undefined;
+    if (!n || typeof n !== 'object' || v.cryptoSelection !== undefined) return null;
+    if (!(CANVAS_BRIDGE_NETWORK_OPTIONS.source as readonly unknown[]).includes(n.source) || !(CANVAS_BRIDGE_NETWORK_OPTIONS.destination as readonly unknown[]).includes(n.destination)
+      || !optionalText(n.inputAsset) || !optionalText(n.outputAsset)) return null;
+    return { action: 'bridge', amount: v.amount, networks: { source: n.source, destination: n.destination, ...(n.inputAsset ? { inputAsset: n.inputAsset } : {}),
+      ...(n.outputAsset ? { outputAsset: n.outputAsset } : {}) } as CanvasBridgeNetworks };
+  }
+  if (!(['swap', 'withdraw', 'transfer', 'supply', 'borrow', 'repay'] as readonly unknown[]).includes(v.action)) return null;
+  const s = v.cryptoSelection as Record<string, unknown> | undefined;
+  if (!s || typeof s !== 'object' || s.action !== v.action || !draftText(s.network) || !draftText(s.from) || !optionalText(s.to) || !optionalText(s.protocol) || !optionalText(s.market)) return null;
+  const selection = { action: s.action, network: s.network, from: s.from, ...(s.to ? { to: s.to } : {}), ...(s.protocol ? { protocol: s.protocol } : {}),
+    ...(s.market ? { market: s.market } : {}) } as CryptoSelection;
+  // The selection must be one the catalogs know today: a stored card never names a network or asset the product no longer has.
+  if (!cryptoProfile(selection)) return null;
+  if (v.action === 'supply' || v.action === 'borrow' || v.action === 'repay')
+    return typeof v.beneficiary === 'string' && (v.beneficiary === '' || draftText(v.beneficiary)) ? { ...kept, cryptoSelection: selection, action: v.action, beneficiary: v.beneficiary } : null;
+  return v.action === 'swap' || v.action === 'withdraw' || v.action === 'transfer' ? { ...kept, cryptoSelection: selection, action: v.action } : null;
+}
+
+/**
+ * A drafted card as this browser keeps it: the card's own fields, with an amount still being typed ("", "1.") kept as "none yet" so a reload never
+ * drops the plan's other cards. Null when the card holds something storage does not keep.
+ */
+export function storableSetupDraft(card: CanvasSetupDraft): CanvasSetupDraft | null {
+  const kept = { ...card, amount: DRAFT_AMOUNT.test(card.amount) ? card.amount : '0' };
+  // A recipient still being typed or pasted with stray characters is not kept; the card is (one dropped card would reorder the plan).
+  return validSetupDraft(kept) ?? (card.cryptoRecipient !== undefined ? validSetupDraft({ ...kept, cryptoRecipient: '' }) : null);
+}
 
 export function amountCommandTarget(command: Command, workflow?: Workflow, preferredId?: string) {
   if (command.type === 'SET_CRYPTO_ACTION') return { id: command.nodeId, amount: command.input.amount };

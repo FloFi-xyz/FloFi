@@ -18,8 +18,8 @@
 import type { EvidenceMaturity, ExecutionEnvironment } from '@defi-workflow-engine/action-registry';
 import { ETHEREUM_ROUTER_NETWORKS } from '@defi-workflow-engine/action-registry';
 import type { FlowName } from '../../backend/flows.ts';
-import { NETWORKS, reviewComposition, type Composition, type WorkflowComposition } from '../engine/strategy-engine';
-import { DESTINATION_ONLY_NETWORK_IDS, isDestinationOnlyNetwork, NETWORK_IDS, type DestinationNetworkId, type NetworkId, type StrategyAction, type StrategySpec } from '../engine/strategy-spec';
+import { destinationNetworkFacts, NETWORKS, reviewComposition, type Composition, type WorkflowComposition } from '../engine/strategy-engine';
+import { DESTINATION_ONLY_NETWORK_IDS, isBitcoinOriginBridge, isDestinationOnlyNetwork, NETWORK_IDS, type DestinationNetworkId, type NetworkId, type StrategyAction, type StrategySpec } from '../engine/strategy-spec';
 import { agentRolloutAllows, type PendingAgentCapability } from '../domain/agent-rollout';
 import { delegableByCode } from '../workflow-runs/authorization-plan.ts';
 import type { McpRuntime } from './runtime.ts';
@@ -52,7 +52,9 @@ export const FLOWS_WITH_EXECUTION_SWITCH: readonly FlowName[] = Object.freeze(['
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Solana lending, each protocol with its own real-funds owner-execution approval.
   'kamino-lending', 'jupiter-lend',
   // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: Jupiter Perps exposes the same switch; no MCP strategy plans it (Perps is not exposed through MCP).
-  'jupiter-perps']);
+  'jupiter-perps',
+  // BUILD-BITCOIN-WALLET-003: native BTC transfers require the canonical wallet service execution switch.
+  'bitcoin-transfer']);
 
 /**
  * Review findings that are not defects but the owner's own pre-execution steps in FloFi: every executable flow quotes, simulates
@@ -95,7 +97,7 @@ export function readHandoffPolicy(env: Env): HandoffPolicy {
     destinationOnly: Object.freeze(bitcoin === 'enabled' ? [...new Set(listed.filter(isDestinationOnlyNetwork))] : []) };
 }
 
-export type PlanStep = { readonly index: number; readonly action: StrategyAction | 'supply' | 'borrow' | 'swap'; readonly network: NetworkId;
+export type PlanStep = { readonly index: number; readonly action: StrategyAction | 'supply' | 'borrow' | 'swap'; readonly network: DestinationNetworkId;
   readonly destinationNetwork: DestinationNetworkId | null; readonly nodeIds: readonly string[]; readonly kind: string; readonly protocol: string;
   readonly fundsClass: 'TEST_FUNDS' | 'REAL_FUNDS'; readonly environment: ExecutionEnvironment;
   /** The existing flow that executes this step on its own, and the hash of the step's own IR (what that flow reviews). */
@@ -107,14 +109,16 @@ export type PlanStep = { readonly index: number; readonly action: StrategyAction
  * `NOT_EXECUTABLE`: with its reason.
  */
 export type ExecutionPlan = { readonly kind: 'SINGLE_FLOW' | 'COMPOSITE_FLOW' | 'SEQUENTIAL' | 'NOT_EXECUTABLE'; readonly flow: FlowName | null; readonly reason: string | null;
-  readonly steps: readonly PlanStep[]; readonly networks: readonly NetworkId[]; readonly networkEnvironment: ExecutionEnvironment;
+  readonly steps: readonly PlanStep[]; readonly networks: readonly DestinationNetworkId[]; readonly networkEnvironment: ExecutionEnvironment;
   readonly fundsClass: 'TEST_FUNDS' | 'REAL_FUNDS' };
 
 // BTC-NATIVE-001: a destination-only network (Bitcoin) is a mainnet but no account network; the plan's networks are the account networks it uses.
-const networksOf = (spec: StrategySpec): NetworkId[] => spec.action === 'bridge'
+// BUILD-BITCOIN-WALLET-003: a native BTC transfer's own network is Bitcoin Mainnet, a real-funds mainnet (`destinationNetworkFacts`).
+// BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: so is a Bitcoin-origin conversion's source: [bitcoin, its destination]; the policy needs both (`policyGate`).
+const networksOf = (spec: StrategySpec): DestinationNetworkId[] => spec.action === 'bridge'
   ? [spec.sourceNetwork, ...isDestinationOnlyNetwork(spec.destinationNetwork) ? [] : [spec.destinationNetwork]] : [spec.network];
-const fundsOf = (networks: readonly NetworkId[]) => networks.some(n => NETWORKS[n].class === 'MAINNET') ? 'REAL_FUNDS' as const : 'TEST_FUNDS' as const;
-const environmentOf = (networks: readonly NetworkId[]): ExecutionEnvironment => networks.some(n => NETWORKS[n].environment === 'MAINNET') ? 'MAINNET' : 'PUBLIC_TESTNET';
+const fundsOf = (networks: readonly DestinationNetworkId[]) => networks.some(n => destinationNetworkFacts(n).class === 'MAINNET') ? 'REAL_FUNDS' as const : 'TEST_FUNDS' as const;
+const environmentOf = (networks: readonly DestinationNetworkId[]): ExecutionEnvironment => networks.some(n => destinationNetworkFacts(n).environment === 'MAINNET') ? 'MAINNET' : 'PUBLIC_TESTNET';
 
 /** The execution plan of a composition: its ordered steps and the existing flow (if any) that executes them with the owner's wallet. */
 export function executionPlan(composition: Composition): ExecutionPlan {
@@ -162,7 +166,7 @@ export type Gates = {
     readonly steps?: readonly StepFacts[]; readonly modes?: SequenceModes };
   readonly enabledByDeployment: { readonly enabled: boolean; readonly flow: FlowName | null; readonly mode: string; readonly executionSwitch: boolean | null;
     readonly mockedHarness: boolean; readonly reason: string | null };
-  readonly enabledByPolicy: { readonly enabled: boolean; readonly fundsClass: 'TEST_FUNDS' | 'REAL_FUNDS'; readonly networks: readonly NetworkId[]; readonly reason: string | null };
+  readonly enabledByPolicy: { readonly enabled: boolean; readonly fundsClass: 'TEST_FUNDS' | 'REAL_FUNDS'; readonly networks: readonly DestinationNetworkId[]; readonly reason: string | null };
   readonly demonstratedEvidence: EvidenceMaturity | 'NONE_DEMONSTRATED';
   readonly handoff: { readonly allowed: boolean; readonly reason: string | null };
 };
@@ -177,7 +181,9 @@ export function policyGate(plan: ExecutionPlan, policy: HandoffPolicy): Gates['e
     step.flow === 'kamino-lending' ? 'kamino' : step.flow === 'jupiter-lend' ? 'jupiter-lend' : undefined)))
     return { enabled: false, ...facts, reason: 'AGENT_ROLLOUT_NOT_APPROVED' };
   for (const network of plan.networks) {
-    if (NETWORKS[network].class === 'MAINNET') { if (!policy.mainnetNetworks.includes(network)) return { enabled: false, ...facts, reason: 'MAINNET_HANDOFF_DISABLED_BY_POLICY' }; }
+    // BUILD-BITCOIN-WALLET-003: a native BTC transfer (Bitcoin is its own network) needs Bitcoin in the policy, exactly as a delivery to Bitcoin does.
+    if (isDestinationOnlyNetwork(network)) { if (!(policy.destinationOnly ?? []).includes(network)) return { enabled: false, ...facts, reason: 'MAINNET_HANDOFF_DISABLED_BY_POLICY' }; }
+    else if (NETWORKS[network].class === 'MAINNET') { if (!policy.mainnetNetworks.includes(network)) return { enabled: false, ...facts, reason: 'MAINNET_HANDOFF_DISABLED_BY_POLICY' }; }
     else if (!policy.testFunds) return { enabled: false, ...facts, reason: 'TEST_FUNDS_HANDOFF_DISABLED_BY_POLICY' };
   }
   // BTC-NATIVE-001: an irreversible delivery to a destination-only network (Bitcoin) needs that network in the policy too (the source alone is not enough).
@@ -186,12 +192,9 @@ export function policyGate(plan: ExecutionPlan, policy: HandoffPolicy): Gates['e
   return { enabled: true, ...facts, reason: null };
 }
 
-/** All four facts for one composition on this deployment. */
-export async function evaluateGates(composition: Composition, runtime: McpRuntime, policy: HandoffPolicy): Promise<Gates & { readonly plan: ExecutionPlan }> {
-  const plan = executionPlan(composition), review = reviewComposition(composition);
-  const implemented = plan.kind !== 'NOT_EXECUTABLE' && review.capability.executionImplementedForOwnerWallet;
-  const supportedByCode = { execute: implemented, plan: plan.kind, flow: plan.flow,
-    reason: implemented ? null : plan.reason ?? 'OWNER_EXECUTION_NOT_IMPLEMENTED' };
+// Preflight a registered route before the user supplies financial terms or a recipient.
+// Full composition, policy and execution capability checks still run on the actual proposal.
+export async function deploymentGate(plan: Pick<ExecutionPlan, 'flow' | 'networks'>, runtime: McpRuntime, bitcoinOrigin: boolean) {
   const cloud = runtime.kind === 'remote' || runtime.kind === 'embedded';
   let enabledByDeployment: Gates['enabledByDeployment'];
   if (!plan.flow) enabledByDeployment = { enabled: false, flow: null, mode: 'NONE', executionSwitch: null, mockedHarness: false, reason: 'NO_EXECUTION_FLOW' };
@@ -204,11 +207,23 @@ export async function evaluateGates(composition: Composition, runtime: McpRuntim
     const executionSwitch = info?.executionEnabled ?? null;
     // The shared transfer flow is live if either testnet is enabled. Ask the runtime for the requested network too.
     const networkReason = on && plan.flow === 'robinhood-transfer' ? !info?.networks ? 'EXECUTION_NETWORK_UNKNOWN'
-      : !plan.networks.every(n => info.networks!.includes(n)) ? 'NETWORK_NOT_ENABLED_IN_DEPLOYMENT' : null : null;
+      : !plan.networks.every(n => info.networks!.includes(n)) ? 'NETWORK_NOT_ENABLED_IN_DEPLOYMENT' : null
+      // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin conversion also needs the deployment's Bitcoin-origin activation switch (operator-held).
+      : on && bitcoinOrigin && info?.bitcoinOriginBridge !== true ? 'BITCOIN_ORIGIN_BRIDGE_NOT_ENABLED' : null;
     const reason = !on ? 'FLOW_NOT_ENABLED_IN_DEPLOYMENT' : switchable && executionSwitch === null ? 'EXECUTION_SWITCH_UNKNOWN'
       : switchable && !executionSwitch ? 'OWNER_EXECUTION_NOT_ENABLED_IN_DEPLOYMENT' : networkReason;
     enabledByDeployment = { enabled: reason === null, flow: plan.flow, mode, executionSwitch, mockedHarness: mode === 'harness', reason };
   }
+  return enabledByDeployment;
+}
+
+/** All four facts for one composition on this deployment. */
+export async function evaluateGates(composition: Composition, runtime: McpRuntime, policy: HandoffPolicy): Promise<Gates & { readonly plan: ExecutionPlan }> {
+  const plan = executionPlan(composition), review = reviewComposition(composition);
+  const implemented = plan.kind !== 'NOT_EXECUTABLE' && review.capability.executionImplementedForOwnerWallet;
+  const supportedByCode = { execute: implemented, plan: plan.kind, flow: plan.flow,
+    reason: implemented ? null : plan.reason ?? 'OWNER_EXECUTION_NOT_IMPLEMENTED' };
+  const enabledByDeployment = await deploymentGate(plan, runtime, isBitcoinOriginBridge(composition.strategy));
   const enabledByPolicy = policyGate(plan, policy);
   const demonstratedEvidence = implemented && review.capability.evidenceCeiling ? review.capability.evidenceCeiling : 'NONE_DEMONSTRATED';
   const reason = supportedByCode.reason ?? enabledByDeployment.reason ?? enabledByPolicy.reason;

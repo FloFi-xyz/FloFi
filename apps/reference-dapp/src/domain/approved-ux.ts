@@ -31,7 +31,9 @@ export function countdown(ms: number): string {
 export const COUNTDOWN_ATTENTION_MS = 15_000;
 
 export type FooterStatus = { readonly tone: 'ready' | 'attention' | 'blocked' | 'expired' | 'neutral'; readonly text: string; readonly parameters?: readonly string[];
-  readonly detail?: string | null };
+  readonly detail?: string | null;
+  /** BUILD-FLOFI-PRODUCT-FIX-005 (P01): the execution is genuinely processing (its dot pulses); never set while the owner must act. */
+  readonly processing?: boolean };
 /**
  * The footer's left status on Simulate (board 06/07): a valid simulation counts down its own validity; a blocker names itself and, only when no
  * execution of this workflow has started, says nothing was sent; a running simulation says so. Null where the footer shows the Create notices.
@@ -194,30 +196,12 @@ export function circleSignatureView(stage: 1 | 2, cap: string): CircleSignatureV
     status: stage === 1 ? 'Sign the USDC permit in your wallet. It sends no transaction.' : 'Sign the operation in your wallet. It sends no transaction: FloFi relays it.' };
 }
 
-/**
- * P0 Track A: the wallet the Flight preflight checks — the signer of the step being simulated, by its chain family (an EVM step of a mixed
- * EVM/Solana workflow is signed by the EVM wallet even when the whole workflow's wallet kind is Solana). No step: the review binding's wallet.
- */
-export function flightSignerFor(stepChain: string | null, wallets: { readonly evm: string | null; readonly solana: string | null; readonly fallback: string | null }): string | null {
-  return stepChain === null ? wallets.fallback : stepChain.startsWith('solana:') ? wallets.solana : wallets.evm;
-}
 /** A runtime record whose own words must stay visible (a result that cannot be used, or a run that needs attention). */
 export function recordNeedsAttention(record: unknown): boolean {
   if (!record || typeof record !== 'object') return false;
   const r = record as { readonly verdict?: unknown; readonly status?: unknown };
   return ['DIVERGENT', 'FAILED', 'INCONCLUSIVE', 'NOT_EXECUTED', 'REFUNDED'].includes(String(r.verdict ?? ''))
     || ['FAILED', 'RECOVERY_REQUIRED', 'PAUSED', 'PARTIALLY_COMPLETED'].includes(String(r.status ?? ''));
-}
-/**
- * Where a Flight refusal for the current signer and workflow is said: as the simulation's own blocker ('SOURCE') while nothing of this workflow
- * ran — a simulation-only record is replaced, never presented as this request's result — or as a notice ('NOTICE') beside a run, a recovery or
- * a record that keeps its own words. Never swallowed; nothing while the runtime is busy.
- */
-export function flightRefusalPlacement(input: { readonly applies: boolean; readonly busy: boolean; readonly recoveryOnly: boolean; readonly recordAttention: boolean;
-  readonly executionStarted: boolean }): 'SOURCE' | 'NOTICE' | null {
-  if (!input.applies) return null;
-  if (input.recoveryOnly || input.recordAttention || input.executionStarted) return 'NOTICE';
-  return input.busy ? null : 'SOURCE';
 }
 
 /** Board 16: a network as people read it, without the chain id the technical label carries ("Base (8453)" → "Base"). */

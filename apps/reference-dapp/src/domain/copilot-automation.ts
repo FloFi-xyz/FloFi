@@ -25,7 +25,7 @@ const AUTOMATION_NETWORKS = [...COPILOT_NETWORK_IDS, 'OTHER'] as const;
 export type AutomationDraft = {
   kind: 'SCHEDULED_DCA' | 'PRICE_TRIGGER' | 'DAILY_WATCH'; asset: 'ETH' | 'WETH' | 'SOL' | 'BTC' | 'OTHER' | null;
   side: 'BUY' | 'SELL' | null; network: (typeof AUTOMATION_NETWORKS)[number] | null;
-  amount: string | null; spendAsset: 'USDC' | 'USDG' | 'DEVUSDC' | 'ETH' | 'WETH' | 'SOL' | 'OTHER' | null;
+  amount: string | null; spendAsset: 'USDC' | 'USDG' | 'USDT' | 'BTC' | 'DEVUSDC' | 'ETH' | 'WETH' | 'SOL' | 'OTHER' | null;
   time: string | null; condition: 'PRICE_BELOW' | 'PRICE_ABOVE' | 'PERCENT_DROP' | 'PERCENT_RISE' | null; threshold: string | null;
   /** BUILD-AUTOMATION-002: a percentage move ("5%" → "5"), measured from the stated reference price in `threshold`. */
   percent: string | null;
@@ -54,7 +54,7 @@ export function parseAutomationDraft(raw: unknown): AutomationDraft {
   return { kind: p.oneOf(['SCHEDULED_DCA', 'PRICE_TRIGGER', 'DAILY_WATCH'] as const, v.kind),
     asset: p.nullableOneOf(['ETH', 'WETH', 'SOL', 'BTC', 'OTHER'] as const, v.asset), side: p.nullableOneOf(['BUY', 'SELL'] as const, v.side),
     network: p.nullableOneOf(AUTOMATION_NETWORKS, v.network), amount: p.amount(v.amount),
-    spendAsset: p.nullableOneOf(['USDC', 'USDG', 'DEVUSDC', 'ETH', 'WETH', 'SOL', 'OTHER'] as const, v.spendAsset),
+    spendAsset: p.nullableOneOf(['USDC', 'USDG', 'USDT', 'BTC', 'DEVUSDC', 'ETH', 'WETH', 'SOL', 'OTHER'] as const, v.spendAsset),
     time, condition: p.nullableOneOf(['PRICE_BELOW', 'PRICE_ABOVE', 'PERCENT_DROP', 'PERCENT_RISE'] as const, v.condition), threshold: p.amount(v.threshold), percent,
     frequency: p.nullableOneOf(['DAILY', 'WEEKLY'] as const, v.frequency), weekday: p.nullableOneOf(WEEKDAYS, v.weekday), timezone };
 }
@@ -65,7 +65,7 @@ export const AUTOMATION_DRAFT_SCHEMA = s.object({
   side: s.nullableChoice(['BUY', 'SELL'], 'Buy or sell only if stated; null for watch.'),
   network: s.nullableChoice(AUTOMATION_NETWORKS, 'Exact named network; null if absent. Never infer a mainnet.'),
   amount: s.nullableString('Exact input amount stated, decimal digits; null if missing.'),
-  spendAsset: s.nullableChoice(['USDC', 'USDG', 'DEVUSDC', 'ETH', 'WETH', 'SOL', 'OTHER'], 'Token the amount spends; null if missing.'),
+  spendAsset: s.nullableChoice(['USDC', 'USDG', 'USDT', 'BTC', 'DEVUSDC', 'ETH', 'WETH', 'SOL', 'OTHER'], 'Token the amount spends; null if missing.'),
   time: s.nullableString('Schedule time in HH:mm (9h = 09:00, 3pm = 15:00), the latest one the user chose anywhere in this conversation; null if never said.'),
   condition: s.nullableChoice(['PRICE_BELOW', 'PRICE_ABOVE', 'PERCENT_DROP', 'PERCENT_RISE'], 'Explicit price direction, or a percentage fall/rise; null otherwise.'),
   threshold: s.nullableString('Explicit USD threshold, or for a percentage move the USD reference price the user stated ("from $3000"); normalized decimal; null if absent. Never the current price.'),
@@ -164,6 +164,7 @@ export function groundAutomationDraft(raw: AutomationDraft, text: string, timezo
   request: string = text): AutomationGrounding {
   const ask = (message: string, ...missing: import('./copilot-draft').DraftField[]): AutomationGrounding => ({ kind: 'CLARIFICATION', message, missing });
   const refuse = (message: string): AutomationGrounding => ({ kind: 'UNSUPPORTED', message });
+  if (raw.asset === 'BTC') request = request.replace(/\bbitcoin\b/gi, 'BTC');
   if (!raw.asset || raw.asset === 'OTHER' || !new RegExp(`\\b${raw.asset}\\b`, 'i').test(request)) return ask('Which asset should this automation watch or trade?', 'asset');
   const traded = raw.asset;
   // The frequency and weekday the model read must be the person's: a daily schedule needs their "every day"; a weekly one needs the weekday
@@ -198,11 +199,11 @@ export function groundAutomationDraft(raw: AutomationDraft, text: string, timezo
   const watch = raw.kind === 'DAILY_WATCH';
   if (watch && (!/\b(?:watch|check|monitor\w*|verifica\w*|acompanha\w*)\b/i.test(request) || BUY.test(request) || SELL.test(request))) return ask('Should FloFi only check the asset, or prepare a trade?', 'kind');
   if (!watch && (!raw.side || !(raw.side === 'BUY' ? BUY : SELL).test(request))) return ask('Should FloFi prepare a buy or a sell?', 'side');
-  if (!watch && raw.asset === 'BTC') return refuse('FloFi has no BTC swap route yet. You can watch BTC and get alerts, but FloFi cannot prepare a BTC purchase.');
+  let bitcoin: { quote: string; recipient: string } | null = null;
   let network: (typeof NETWORK)[keyof typeof NETWORK] | null = null;
   if (!watch) {
     if (!raw.amount || !groundedAmount(request, raw.amount) || !raw.spendAsset || !new RegExp(`\\b${raw.spendAsset}\\b`, 'i').test(request)) return ask('What amount and input asset should each proposal spend?', 'amount', 'spendAsset');
-    const money = [...request.matchAll(/(\d+(?:[.,]\d+)*)\s*(USDC|USDG|devUSDC|ETH|WETH|SOL)\b/gi)];
+    const money = [...request.matchAll(/(\d+(?:[.,]\d+)*)\s*(USDC|USDG|USDT|BTC|devUSDC|ETH|WETH|SOL)\b/gi)];
     if (!money.some(m => m[2]!.toUpperCase() === raw.spendAsset && groundedAmount(m[1]!, raw.amount!))) return ask('What amount and input asset should each proposal spend?', 'amount', 'spendAsset');
     if (raw.network && !(raw.network in NETWORK) && (raw.network === 'OTHER' || mentionedNetworks(request).includes(raw.network))) return refuse('This automation route is not supported.');
     if (!raw.network || !(raw.network in NETWORK) || !mentionedNetworks(request).includes(raw.network as Exclude<AutomationDraft['network'], 'OTHER' | null>) ||
@@ -210,7 +211,15 @@ export function groundAutomationDraft(raw: AutomationDraft, text: string, timezo
     network = NETWORK[raw.network as keyof typeof NETWORK];
     // BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: a purchase spends the network's stablecoin; a sale spends exactly the asset named (selling ETH spends
     // native ETH, selling WETH spends WETH): one is never accepted for the other.
-    const expected = raw.side === 'BUY' ? quoteOf(network).toUpperCase() : raw.asset;
+    if (raw.asset === 'BTC') {
+      if (TESTNET_WORDS.test(request)) return refuse('Bitcoin Mainnet only.');
+      const stable = new Set((request.match(/\b(?:USDC|USDG|USDT)\b/gi) ?? []).map(x => x.toUpperCase()));
+      if (stable.size !== 1) return ask(language === 'PT' ? 'Qual stablecoin pretende usar?' : 'Which stablecoin should this use?', 'outputAsset');
+      const addresses = request.match(/\b(?:0x[a-fA-F0-9]{40}|bc1[02-9ac-hj-np-z]{11,71}|BC1[02-9AC-HJ-NP-Z]{11,71}|[1-9A-HJ-NP-Za-km-z]{26,44})\b/g);
+      if (addresses?.length !== 1) return ask(language === 'PT' ? 'Qual é o endereço de destino?' : 'Which address should receive the funds?', 'recipient');
+      bitcoin = { quote: [...stable][0]!, recipient: addresses[0]! };
+    }
+    const expected = raw.side === 'BUY' ? bitcoin?.quote ?? quoteOf(network).toUpperCase() : raw.asset;
     if (expected !== raw.spendAsset) return refuse('The input asset does not match this automation route.');
   }
   const schedule = { frequency: daily ? 'DAILY' as const : 'WEEKLY' as const, weekday: daily ? null : weekdays[0] ?? null, time: raw.time ?? '', timezone: zone };
@@ -237,7 +246,7 @@ export function groundAutomationDraft(raw: AutomationDraft, text: string, timezo
       (raw.condition === 'PRICE_BELOW' ? BELOW : ABOVE).test(match[2]!) && (match[3] || match[5]) && groundedAmount(match[4]!, raw.threshold!)))
       return ask('What USD price threshold and direction should trigger the proposal?', 'threshold', 'condition');
   }
-  const action = watch ? null : { kind: 'ROUTE' as const, asset: raw.asset, side: raw.side!, network: network!, amount: raw.amount!, slippageBps: DEFAULT_SLIPPAGE_BPS };
+  const action = watch ? null : { kind: 'ROUTE' as const, ...bitcoin, asset: raw.asset, side: raw.side!, network: network!, amount: raw.amount!, slippageBps: DEFAULT_SLIPPAGE_BPS };
   if (action) {
     const route = routeStrategy(action);
     // BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: native ETH where only WETH trades (the test networks) is said as such, never traded as WETH.
@@ -285,7 +294,7 @@ export function automationCapabilityIssue(input: AutomationInput, capabilities: 
     const route = action.network === 'solana' ? capabilities.tokenRoute : capabilities.routes.find(r => r.network === action.network && r.asset === 'ETH');
     return route?.executable ? null : blocked(route?.reason);
   }
-  const route = action?.kind === 'ROUTE' ? capabilities.routes.find(r => r.asset === action.asset && r.network === action.network) : null;
+  const route = action?.kind === 'ROUTE' ? capabilities.routes.find(r => r.asset === action.asset && r.network === action.network && (action.asset !== 'BTC' || r.quote === action.quote && r.side === action.side)) : null;
   if (action?.kind === 'ROUTE' && !route?.executable) return blocked(route?.reason);
   return null;
 }
@@ -313,7 +322,8 @@ export function proposalWords(input: AutomationInput): string {
   }
   const action = 'action' in input ? input.action : null;
   if (action?.kind === 'ROUTE' && action.asset !== 'TOKEN') {
-    const spend = action.side === 'BUY' ? quoteOf(action.network) : action.asset;
+    const spend = action.side === 'BUY' ? action.quote ?? quoteOf(action.network) : action.asset;
+    if (action.asset === 'BTC' && action.quote && action.recipient) parts.push(action.quote, action.recipient);
     parts.push(action.side === 'BUY' ? 'buy' : 'sell', action.asset, `${action.amount} ${spend}`, `on ${NETWORK_WORDS[action.network] ?? action.network}`);
   }
   if (input.kind === 'DAILY_WATCH') parts.push('check', ...input.watch.assets);

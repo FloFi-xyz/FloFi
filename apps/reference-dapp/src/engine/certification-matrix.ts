@@ -14,7 +14,7 @@
  *
  * Documentation, unit tests, mocked browser tests and deployments never raise a row above IMPLEMENTED_UNCERTIFIED.
  */
-import type { StrategySpec } from './strategy-spec';
+import { isBitcoinOriginBridge, type StrategySpec } from './strategy-spec';
 import { codeCapabilities } from './capability-catalog';
 import { composeStrategy } from './strategy-engine';
 import { STRATEGY_EXAMPLES } from './strategy-examples';
@@ -119,7 +119,10 @@ export function certificationMatrix(ledger: Ledger, verification: LiveVerificati
     const network = strategyNetwork(strategy), destination = strategy.action === 'bridge' ? strategy.destinationNetwork : null;
     // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: a Batch Payment has no per-card browser runtime; it runs only as one atomic user-funded group of the
     // shared workflow run (the Editor's whole-workflow Review and /approve).
-    const webRuntime = strategy.action === 'batch_payment' ? 'per group' : selectOwnerRuntime(composed.workflow as Workflow, PRODUCTION_ROUTING).kind;
+    // BitcoinSend handles this one-card flow directly after a fresh wallet proof and review.
+    // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: so does a Bitcoin-origin conversion (the Bridge from Bitcoin panel, its `btcx-` run on the same flow).
+    const nativeBitcoin = strategy.action === 'transfer' && network === 'bitcoin' || isBitcoinOriginBridge(strategy);
+    const webRuntime = nativeBitcoin ? 'bitcoin-transfer' : strategy.action === 'batch_payment' ? 'per group' : selectOwnerRuntime(composed.workflow as Workflow, PRODUCTION_ROUTING).kind;
     // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana lending row is gated by its own protocol's rollout.
     const protocol = 'protocol' in strategy && typeof strategy.protocol === 'string' ? strategy.protocol : undefined;
     const agents = agentRolloutAllows(strategy.action, network, undefined, protocol), real = capability.funds === 'REAL_FUNDS';
@@ -134,7 +137,7 @@ export function certificationMatrix(ledger: Ledger, verification: LiveVerificati
     return { id, action: strategy.action, network, destinationNetwork: destination, funds: capability.funds, protocols: capability.adapters,
       flow: strategy.action === 'batch_payment' ? 'workflow-run' : strategyFlow(strategy),
       webRuntime, ownerWalletExecutionImplemented: implemented,
-      channels: { canvas: webRuntime !== null, approve: webRuntime !== null, copilot: agents, mcp: agents, telegram: agents, whatsapp: 'POLICY_BLOCKED', developerApi: !real && agents },
+      channels: { canvas: webRuntime !== null, approve: webRuntime !== null, copilot: agents, mcp: agents, telegram: agents, whatsapp: 'POLICY_BLOCKED', developerApi: (!real || nativeBitcoin) && agents },
       agentRollout: agents ? null : pendingAgentCapability(strategy.action, network, protocol), registryEvidence: capability.demonstratedEvidence, liveEvidence, status, reason };
   });
   const others = OTHER_ROWS.map(({ implemented, why, ...row }): CertificationRow => {

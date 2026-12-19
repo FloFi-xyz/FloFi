@@ -43,7 +43,7 @@ export function mayanAuctionLines(route: UniversalRoute) {
 /** Durable observation facts, separate from authorization and from a final evidence bundle. */
 export type FinancialObservation = {
   checkedAt: string;
-  outcome: 'CONFIRMED' | 'APPROVAL_CONFIRMED' | 'UNWRAP_CONFIRMED' | 'DESTINATION_OBSERVED' | 'REFUND_OBSERVED' | 'PENDING' | 'REVERTED' | 'NOT_SUBMITTED' | 'UNDETERMINED' | 'TEMPORARY_FAILURE' | 'RECONCILED';
+  outcome: 'CONFIRMED' | 'APPROVAL_CONFIRMED' | 'UNWRAP_CONFIRMED' | 'DESTINATION_OBSERVED' | 'REFUND_OBSERVED' | 'PENDING' | 'REVERTED' | 'NOT_SUBMITTED' | 'NOT_EXECUTED' | 'UNDETERMINED' | 'TEMPORARY_FAILURE' | 'RECONCILED';
   reason: string;
 };
 export type AllowanceObservation = {
@@ -111,6 +111,8 @@ export function financialObservationMessage(observation: FinancialObservation): 
     case 'PENDING': return 'The transaction was found and is awaiting confirmation. No transaction is repeated.';
     case 'REVERTED': return 'The transaction reverted. Any proven network costs remain recorded.';
     case 'NOT_SUBMITTED': return 'This request was not submitted. Earlier confirmed approvals and costs remain recorded.';
+    // BUILD-FLOFI-RELIABILITY-FIX-001 (P01): the signed transaction's validity passed with nothing on chain: proven not executed, never repeated.
+    case 'NOT_EXECUTED': return 'The transaction expired before the network included it, so it was not executed. Nothing is repeated. Simulate again for a fresh quote.';
     case 'TEMPORARY_FAILURE': return 'The network could not be checked right now. The previous financial state is preserved. Try checking again.';
     case 'RECONCILED': return 'Source and destination evidence confirm the completed transfer.';
     case 'UNDETERMINED': return 'No matching transaction was found in the available network view. A delayed or private submission cannot be ruled out. No transaction is repeated.';

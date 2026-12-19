@@ -115,7 +115,7 @@ describe('shared EVM wallet networks', () => {
   });
   it('names Ethereum Sepolia and Ethereum Mainnet distinctly', () => {
     expect(walletChainLabel('0xaa36a7')).toBe('Ethereum Sepolia (11155111)');
-    expect(walletChainLabel('0x1')).toBe('Ethereum Mainnet (1)');
+    expect(walletChainLabel('0x1')).toBe('Ethereum (1)');
   });
   it('switches explicitly to Ethereum Mainnet and verifies the returned chain without requesting signatures', async () => {
     expect(walletNetwork('0x1')).toMatchObject({ chain: 'eip155:1', switchable: true, add: { chainId: '0x1' } });

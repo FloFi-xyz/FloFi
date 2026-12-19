@@ -25,8 +25,10 @@ export * from './ids.ts';
 export * from './pinned-https.ts';
 // BUILD-FLOFI-UNIVERSAL-CHANNELS-001: the conversational lifecycle and plain-language refusals every external surface shares.
 export * from './conversation-state.ts';
+// BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: the shared receipt of a Bitcoin-origin conversion (MCP, channels, the Developer API).
+export { bitcoinBridgeDepositRun, bitcoinBridgeLifecycle, bitcoinBridgeReceipt, type BitcoinBridgeReceipt, type SharedBitcoinBridgeFacts } from './bitcoin-bridge-receipt.ts';
 export * from './native-signing.ts';
-export { ENGINE_VERSION, evaluateGates, evaluateWorkflowGates, executionPlan, handoffFindings, policyGate, workflowPlan, type ExecutionPlan, type Gates,
+export { ENGINE_VERSION, deploymentGate, evaluateGates, evaluateWorkflowGates, executionPlan, handoffFindings, policyGate, workflowPlan, type ExecutionPlan, type Gates,
   type HandoffPolicy, type PlanStep } from '../mcp/execution.ts';
 export { assertSafeOutput, previewPlan, projectSimulation, strategyFlow, type PreviewPlan, type SimulationView } from '../mcp/simulation.ts';
 export { deploymentRuntime as deploymentEngineRuntime, embeddedMcpRuntime as embeddedEngineRuntime, type EvidenceRecord, type McpRuntime as EngineRuntime,

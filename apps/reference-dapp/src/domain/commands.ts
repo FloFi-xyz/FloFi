@@ -53,7 +53,7 @@ const assetReference = '([^\\x00-\\x1f\\x7f]{1,160}?)';
  * `I` and `l`) so a mistyped address is refused by the authoring as an invalid Solana recipient instead of falling to another grammar; `0` stays out,
  * so a 0x address never matches.
  */
-const SOLANA_PAY_CLAUSE = String.raw`([0-9]+(?:\.[0-9]+)?)\s+(SOL|USDC|USDT)\s+(?:to|para)\s+([1-9A-Za-z]{32,44})`;
+const SOLANA_PAY_CLAUSE = String.raw`([0-9]+(?:\.[0-9]+)?)\s+(SOL|USDC|USDT|BRS)\s+(?:to|para)\s+([1-9A-Za-z]{32,44})`;
 const SOLANA_PAY_LIST = new RegExp(String.raw`^(?:batch\s+)?(?:pay|send|transfer|pague|pagar|envie|enviar|transfira|transferir)\s+(${SOLANA_PAY_CLAUSE}(?:\s*(?:,\s*(?:and\s+|e\s+)?|\s+and\s+|\s+e\s+)${SOLANA_PAY_CLAUSE})+)(?:\s+(?:on|na|em)\s+Solana)?\s*[.!]?$`, 'i');
 /** Where a request continues with another step ("…, then bridge", "… and then …", "… e depois …"). */
 const SEQUENCED = /[,;]|\b(?:and|then|after|afterwards|next|e|depois|ent[aã]o)\b/i;
@@ -84,7 +84,8 @@ function namedNetwork(text: string): NetworkIdentity | null {
  */
 export const SEQUENCE_STEP_COMMANDS: readonly string[] = Object.freeze(['ADD_CRYPTO_ACTION', 'ADD_SWAP', 'ADD_TESTNET_SWAP', 'ADD_ETHEREUM_SEPOLIA_SWAP', 'ADD_SOLANA_SWAP', 'ADD_ROUTER_BRIDGE', 'ADD_UNIVERSAL_BRIDGE', 'ADD_SUPPLY',
   'ADD_RH_TRANSFER', 'ADD_BORROW', 'ADD_REPAY', 'ADD_WITHDRAW', 'ADD_UNISWAP_LIQUIDITY', 'ADD_SOLANA_LIQUIDITY', 'ADD_LIQUIDITY']);
-export const MAX_SEQUENCE_STEPS = 4;
+/** BUILD-FLOFI-RELIABILITY-FIX-001 (P05): a sequence may add a whole workflow (8 steps, `EDITOR_RUN_MAX_STEPS`); it was 4, so a fifth requested step failed. */
+export const MAX_SEQUENCE_STEPS = 8;
 export type Command = Base & (
   /** BUILD-FLOFI-INTELLIGENCE-001: several authoring steps applied in order as one change (one review of the proposal, one undo). */
   | { readonly type: 'ADD_SEQUENCE'; readonly steps: readonly Command[] }
@@ -249,6 +250,14 @@ export function parseLocalCommand(text: string, workflow: Workflow, context: Rev
     createCryptoActionNode('node-preview', fields);
     return { type: 'ADD_CRYPTO_ACTION', input: fields, source: 'CHAT', baseRevision: workflow.revision };
   }
+  // BUILD-BITCOIN-WALLET-003: "send 0.001 BTC on Bitcoin to <Bitcoin address>" (or "send 0.001 BTC to <address> on Bitcoin"): native BTC on Bitcoin
+  // Mainnet, an exact amount in BTC and an explicit Bitcoin address; never wrapped bitcoin, never another network.
+  const bitcoinTransfer = /^(?:transfer|send) ([0-9]+(?:\.[0-9]{1,8})?) BTC (?:on Bitcoin to (\S+)|to (\S+) on Bitcoin)$/i.exec(input);
+  if (bitcoinTransfer) {
+    const fields: RobinhoodTransferInput = { network: 'Bitcoin', asset: 'BTC', amount: bitcoinTransfer[1]!, recipient: bitcoinTransfer[2] ?? bitcoinTransfer[3]! };
+    createAuthoredTransfer('node-preview', fields);
+    return { type: 'ADD_RH_TRANSFER', input: fields, source: 'CHAT', baseRevision: workflow.revision };
+  }
   // BUILD-SOLANA-TRANSFER-UX-001: "send 0.5 SOL to <Solana address> on Solana [Devnet]" — always an explicit recipient, never a self-send.
   const testTransfer = /^(?:transfer|send) ([0-9]+(?:\.[0-9]+)?) ETH on (Ethereum Sepolia|Robinhood(?: Chain)? Testnet)$/i.exec(input);
   if (testTransfer) {
@@ -263,7 +272,7 @@ export function parseLocalCommand(text: string, workflow: Workflow, context: Rev
     createAuthoredTransfer('node-preview', fields);
     return { type: 'ADD_RH_TRANSFER', input: fields, source: 'CHAT', baseRevision: workflow.revision };
   }
-  // KAN-20: a Solana pay list: 2..8 "<amount> SOL|USDC|USDT to <base58>" clauses, one asset, optional " on Solana" (mainnet only; base58 recipients name
+  // KAN-20: a Solana pay list: 2..8 "<amount> SOL|USDC|USDT|BRS to <base58>" clauses, one asset, optional " on Solana" (mainnet only; base58 recipients name
   // Solana, as the single Solana send already infers). Recipients exactly as typed (validated case-sensitively by the authoring), never lower-cased.
   // The `i` flag covers the verbs, prepositions and symbols; the captured address is the original text. No decimal comma here (it would be ambiguous
   // with the list separator: such a request reaches the Copilot, which asks). "on Solana Devnet" does not match and stays the closed refusal below.
@@ -310,7 +319,7 @@ export function parseLocalCommand(text: string, workflow: Workflow, context: Rev
       // KAN-20: on Solana every recipient is one base58 wallet key, exactly as written ("my wallet", a name or a 0x address is never resolved).
       if (payNetwork.name === BATCH_PAYMENT_SOLANA_NETWORK) {
         if (lines.some(line => !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(line![2]!.trim()))) throw new Error('BATCH_PAYMENT_SOLANA_RECIPIENT_INVALID');
-        // Only SOL, USDC and USDT of the verified registry (never a mint, a Token-2022 or another token): a closed refusal, never an interpretation.
+        // Only SOL, USDC, USDT and BRS of the verified registry (never a mint, a Token-2022 or another token): a closed refusal, never an interpretation.
         if (lines.some(line => !SOLANA_BATCH_PAYMENT_ASSETS.includes(line![1]!.trim().toUpperCase()))) throw new Error('BATCH_PAYMENT_ASSET_UNSUPPORTED');
       }
       // A recipient that names no full address at all. One that holds an address with more words ("0x… on Base") is not this grammar: it is read as
@@ -470,7 +479,7 @@ export function commandIsValid(input: unknown): input is Command {
   const id = (value: unknown) => typeof value === 'string' && /^node-\d{3,16}$/.test(value);
   const nodeRef = (value: unknown) => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value);
   switch (command.type) {
-    // Two to four authoring steps of the same source, each itself a valid command of a sequence-step type; never nested.
+    // Two to eight authoring steps of the same source, each itself a valid command of a sequence-step type; never nested.
     case 'ADD_SEQUENCE': return Array.isArray(command.steps) && Object.getPrototypeOf(command.steps) === Array.prototype && command.steps.length >= 2 &&
       command.steps.length <= MAX_SEQUENCE_STEPS && Reflect.ownKeys(command.steps).length === command.steps.length + 1 &&
       command.steps.every(step => !!step && typeof step === 'object' && SEQUENCE_STEP_COMMANDS.includes((step as { type?: unknown }).type as string) &&
@@ -662,6 +671,8 @@ export function summarize(workflow: Workflow, context?: ReviewContext): string {
     if (solana) return `${node.nodeId}: Swap ${solana.amount} ${solana.from} to ${solana.to} on ${solana.network} via ${solanaSwapLabels(solana.network).provider}, ${solana.slippage} bps, quote required.`;
     const transfer=transferDetails(node as Parameters<typeof transferDetails>[0]);
     // BUILD-SOLANA-TRANSFER-UX-001: a Solana transfer always names its recipient; mainnet-beta moves real funds, Devnet test tokens.
+    // BUILD-BITCOIN-WALLET-003: native BTC to an explicit Bitcoin address, signed in the owner's own Bitcoin wallet.
+    if(transfer&&transfer.network==='Bitcoin')return `${node.nodeId}: Send ${transfer.amount} BTC on Bitcoin to ${transfer.recipient}; native BTC, real funds, simulation, review and your Bitcoin wallet signature required.`;
     if(transfer&&isSolanaTransferNetwork(transfer.network))return `${node.nodeId}: Send ${transfer.amount} ${transfer.decimals===undefined?transfer.asset:`SPL token ${transfer.asset}`} on ${transfer.network} to ${transfer.recipient}; ${transfer.network==='Solana'?'real funds':'test tokens'}, simulation and review required.`;
     if(transfer&&networkIdentity(transfer.network)?.environment==='MAINNET')return `${node.nodeId}: Transfer ${transfer.amount} ${transfer.asset} on ${transfer.network} to ${transfer.recipient==='CONNECTED_OWNER'?'the connected owner':transfer.recipient}; real funds, simulation and review required.`;
     if(transfer)return `${node.nodeId}: Self-transfer ${transfer.amount} test ETH on ${transfer.network} to the connected owner; chain execution proof, not DeFi.`;

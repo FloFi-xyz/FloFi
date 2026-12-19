@@ -27,7 +27,8 @@ const change = (now: string, before: string | null | undefined) => {
   const pct = (a - b) / b * 100;
   return ` (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)`;
 };
-const action = (s: StrategySpec | null, pt: boolean) => !s || s.action !== 'swap' ? null
+const action = (s: StrategySpec | null, pt: boolean) => s?.action === 'bridge'
+  ? `${s.amount} ${s.asset} (${s.sourceNetwork}) → ${s.outputAsset} (${s.destinationNetwork}) ${pt ? '(FUNDOS REAIS)' : '(REAL FUNDS)'}` : !s || s.action !== 'swap' ? null
   : `${s.amount} ${s.inputAsset} → ${s.outputAsset} ${pt ? 'na' : 'on'} ${NETWORKS[s.network].label}${NETWORKS[s.network].class === 'MAINNET' ? (pt ? ' (FUNDOS REAIS)' : ' (REAL FUNDS)') : ''}`;
 const conditionText = (rule: RuleRecord, pt: boolean) => {
   const c = rule.definition.condition;

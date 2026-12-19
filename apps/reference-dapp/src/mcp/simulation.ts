@@ -15,7 +15,7 @@ import { validateArtifact } from '@defi-workflow-engine/workflow-contracts/schem
 import type { FlowName } from '../../backend/flows.ts';
 import { catalogNetworkOfChain } from '../server/catalog-networks.ts';
 import { networkIdentity } from '../domain/network-registry.ts';
-import type { StrategySpec } from '../engine/strategy-spec';
+import { isBitcoinOriginBridge, type StrategySpec } from '../engine/strategy-spec';
 import { isUniversalBridgeSpec } from '../engine/strategy-engine';
 import { UNIVERSAL_NETWORKS, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 
@@ -40,6 +40,10 @@ export type PreviewPlan = { readonly flow: FlowName; readonly subject: 'EVM' | '
 export function previewPlan(spec: StrategySpec): PreviewPlan | { readonly code: string } {
   switch (spec.action) {
     case 'bridge': {
+      // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin conversion is quoted and simulated only for the owner's own proven Bitcoin wallet (its
+      // UTXOs, change, network fee and Relay's order for that address): it has no wallet-independent preview. A surface that holds the account's own
+      // linked UniSat wallet previews it with `simulateBitcoinOriginPreview` (platform/preview.ts); every other caller gets this refusal.
+      if (isBitcoinOriginBridge(spec)) return { code: 'SIMULATION_REQUIRES_OWNER_BROWSER' };
       // BUILD-CROSSCHAIN-UNIVERSAL-001: every non-certified mainnet bridge previews on the universal router's own simulation.
       if (isUniversalBridgeSpec(spec)) {
         const source = UNIVERSAL_NETWORKS[spec.sourceNetwork as UniversalNetworkKey], destination = UNIVERSAL_NETWORKS[spec.destinationNetwork as UniversalNetworkKey];
@@ -86,6 +90,9 @@ export function previewPlan(spec: StrategySpec): PreviewPlan | { readonly code: 
 export function strategyFlow(spec: StrategySpec): FlowName | null {
   const plan = previewPlan(spec);
   if ('flow' in plan) return plan.flow;
+  // UTXOs, change and fees are simulated only in the proven user's Bitcoin wallet flow (BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin
+  // conversion too: its `btcx-` run is a method of that flow).
+  if (spec.action === 'transfer' && spec.network === 'bitcoin' || isBitcoinOriginBridge(spec)) return 'bitcoin-transfer';
   return spec.action === 'add_liquidity' ? spec.network === 'solana' ? 'orca-liquidity-mainnet' : 'orca-liquidity' : spec.action === 'transfer'
     ? spec.network === 'ethereum-sepolia' || spec.network === 'robinhood-testnet' ? 'robinhood-transfer'
       : catalogNetworkOfChain(networkIdentity(spec.network)?.chain)?.flows.transfer ?? null : null;
@@ -104,6 +111,8 @@ function pick(value: unknown, keys: readonly string[]): Record<string, Json> {
   }
   return out;
 }
+/** One scalar (string, finite number or boolean) copied as is; anything else is null. */
+const scalar = (value: unknown): Json => typeof value === 'string' || typeof value === 'boolean' || typeof value === 'number' && Number.isFinite(value) ? value : null;
 const list = (value: unknown, keys: readonly string[]): Record<string, Json>[] => Array.isArray(value) ? value.slice(0, 64).map(item => pick(item, keys)) : [];
 const hash = (kind: 'simulation-bundle' | 'authorization-policy' | 'strategy-manifest', value: unknown) =>
   hashArtifactBytes(kind, new TextEncoder().encode(JSON.stringify(value)));
@@ -143,6 +152,38 @@ export function projectJupiterMarketQuote(value: unknown): SimulationView {
     observedAt: typeof q.observedAt === 'string' ? q.observedAt : null, expiresAt: q.expiresAt,
     facts: { ...pick(q, ['amount', 'expectedOut', 'minimumOut', 'slippageBps']), inputToken: pick(q.input, ['mint', 'decimals', 'symbol']),
       outputToken: pick(q.output, ['mint', 'decimals', 'symbol']) }, canonicalArtifacts: null };
+}
+/** What a Bitcoin-origin preview was asked for: its result must be exactly that request's Simulate. */
+export type BitcoinOriginQuoteRequest = { readonly account: string; readonly owner: string; readonly destinationChain: string; readonly amountSats: string;
+  readonly recipient: string };
+/**
+ * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P03): the allowlisted view of a Bitcoin-origin preview (the `bitcoin-transfer` flow's `bridgeSimulate` on per-call
+ * storage): Relay's live quote for the account's own linked UniSat address and the Bitcoin network fee of FloFi's deposit for it. Never Relay's route or
+ * PSBTs, the deposit's transaction id or order marker, a Review commitment, or the wallet's balances (spendable, remaining). The record must be the
+ * unauthorized, unsubmitted Simulate of exactly `expected` (account, source wallet, destination, amount and recipient); anything else fails closed.
+ */
+export function projectBitcoinOriginQuote(value: unknown, expected: BitcoinOriginQuoteRequest): SimulationView {
+  const record = obj(value), review = obj(record.review), route = obj(review.route), quote = obj(route.quote), deposit = obj(review.deposit);
+  const destination = obj(review.destination), fee = obj(review.flofiFee);
+  const sameRecipient = typeof review.recipient === 'string' && (expected.recipient.startsWith('0x')
+    ? review.recipient.toLowerCase() === expected.recipient.toLowerCase() : review.recipient === expected.recipient);
+  if (record.format !== 'flofi.bitcoin-bridge-run.v1' || review.format !== 'flofi.bitcoin-bridge-review.v1' || record.account !== expected.account
+      || review.owner !== expected.owner || review.refundTo !== expected.owner || destination.chainId !== expected.destinationChain || review.amountSats !== expected.amountSats
+      || !sameRecipient || record.status !== 'REVIEW_READY' || record.verdict !== 'PENDING' || record.authorization !== null || record.submittedAt !== null
+      || (record.provenance !== 'PUBLIC_MAINNET' && record.provenance !== 'MOCKED') || route.provider !== 'relay' || route.inputAmount !== expected.amountSats) return fail();
+  return { kind: 'BITCOIN_ORIGIN_ROUTE', provenance: String(record.provenance), observedAt: typeof quote.quotedAt === 'string' ? quote.quotedAt : String(record.createdAt),
+    expiresAt: String(review.expiresAt),
+    facts: { sourceWallet: 'UNISAT', recipient: String(review.recipient), refundTo: 'OWNER_BITCOIN_WALLET', destination: pick(destination, ['chainId', 'key', 'name']),
+      quote: { provider: 'relay', inputAmount: expected.amountSats, inputToken: pick(route.inputToken, ['chainId', 'kind', 'address', 'decimals', 'symbol']),
+        outputToken: pick(review.output, ['chainId', 'kind', 'address', 'decimals', 'symbol']), ...pick(review, ['expectedOutput', 'minimumOutput', 'slippageBps',
+          'estimatedDurationSeconds']), ...pick(quote, ['quotedAt', 'expiresAt']) },
+      routeCommitment: String(review.routeCommitment),
+      // The receipt's names (platform/bitcoin-bridge-receipt.ts): FloFi's deposit fee at this fee rate, and the amount plus that fee.
+      fees: { bitcoinNetworkFeeSats: scalar(deposit.networkFeeSats), feeRateSatPerVbyte: scalar(deposit.feeRateSatPerVbyte), totalDebitSats: scalar(deposit.debitSats),
+        provider: list(review.providerFees, ['kind', 'label', 'chainId', 'symbol', 'decimals', 'amount', 'included']) },
+      feePolicy: { ...pick(fee, ['rateBps', 'basis', 'collection']) },
+      deadlines: { reviewExpiresAt: String(review.expiresAt), ...typeof quote.expiresAt === 'string' ? { quoteExpiresAt: quote.expiresAt } : {} } },
+    canonicalArtifacts: null };
 }
 /** The allowlisted view of a flow's preview result. Throws `MCP_SIMULATION_PROJECTION_FAILED` on an unexpected shape. */
 export function projectSimulation(flow: FlowName, value: unknown): SimulationView {

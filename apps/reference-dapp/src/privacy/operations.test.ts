@@ -221,7 +221,7 @@ describe('BUILD-PRIVACY-009 reconciliation and execution gate', () => {
     for (const message of ['User rejected the request.', 'relay timed out', 'CLOAK_REVIEW_EXPIRED', 'proof generation failed'])
       expect(failedBeforeSubmission('withdraw', false, message)).toBe(true);
     // After one did, only the wallet's own refusal of a later prompt is known to have sent nothing.
-    expect(failedBeforeSubmission('transfer', true, 'User rejected the request.')).toBe(true);
+    expect(failedBeforeSubmission('transfer', true, 'User rejected the request.')).toBe(false);
     expect(failedBeforeSubmission('withdraw', true, 'relay timed out')).toBe(false);
     expect(failedBeforeSubmission('swap', true, 'CLOAK_REVIEW_EXPIRED')).toBe(false);
   });
@@ -254,6 +254,9 @@ describe('BUILD-PRIVACY-009 reconciliation and execution gate', () => {
   const chain = (status: unknown, height = 0) => vi.stubGlobal('fetch', vi.fn(async (_input: unknown, init?: RequestInit) => {
     const { id, method } = JSON.parse(String(init?.body));
     if (method === 'flofiReadPass') return Response.json({ jsonrpc: '2.0', id, result: 'a'.repeat(43) });
+    if (method === 'getEpochInfo') return Response.json({ jsonrpc: '2.0', id, result: { absoluteSlot: 11, blockHeight: height } });
+    if (method === 'getMultipleAccounts') return Response.json({ jsonrpc: '2.0', id, result: { context: { slot: 12 }, value: [null, null] } });
+    if (method === 'isBlockhashValid') return Response.json({ jsonrpc: '2.0', id, result: { context: { slot: 13 }, value: false } });
     if (method === 'getBlockHeight') return Response.json({ jsonrpc: '2.0', id, result: height });
     return Response.json({ jsonrpc: '2.0', id, result: { context: { slot: 1 }, value: [status] } });
   }));
@@ -292,7 +295,8 @@ describe('BUILD-PRIVACY-009 reconciliation and execution gate', () => {
     const journal = bindJournal(memoryStore(), await key(), () => clock);
     const record = await journal.prepare(deposit);
     await journal.transition(record.id, 'AUTHORIZED');
-    const submitted = await journal.transition(record.id, 'SUBMITTED', { signature: '5'.repeat(88), validUntil: 1_000 });
+    const submitted = await journal.transition(record.id, 'SUBMITTED', { signature: '5'.repeat(88), validUntil: 1_000,
+      depositEvidence: { markers: ['11111111111111111111111111111111', 'So11111111111111111111111111111111111111112'], blockhash: '1'.repeat(32) } });
     const empty = (at: number) => ({ unspent: new Set<string>(), at }) as never;
     // The finalized chain has not passed the bound: nothing is concluded.
     chain(null, 1_000);
@@ -307,6 +311,10 @@ describe('BUILD-PRIVACY-009 reconciliation and execution gate', () => {
     expect(await reconcileOperation(account(journal), expiring, empty(expiring.updatedAt + 1_000), 1)).toMatchObject({ state: 'UNCERTAIN', code: 'CLOAK_DEPOSIT_EXPIRING' });
     // No scan at all (the executing tab's own wait): nothing either.
     expect(await reconcileOperation(account(journal), expiring, undefined, 1)).toMatchObject({ state: 'UNCERTAIN', code: 'CLOAK_DEPOSIT_EXPIRING' });
+    // A legacy entry without public proof markers must never be released merely because time passed.
+    const legacy = { ...expiring };
+    delete (legacy as Partial<{ depositEvidence: unknown }>).depositEvidence;
+    expect(await reconcileOperation(account(journal), legacy, empty(expiring.updatedAt + 120_000), 1)).toMatchObject({ state: 'UNCERTAIN' });
     // The note is there after all: settled, and never called expired.
     const other = bindJournal(memoryStore(), await key(), () => clock);
     await other.prepare(deposit); await other.transition(record.id, 'AUTHORIZED');

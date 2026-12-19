@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { withFlightAccess } from '../../../../server/flight-access';
 import { historyPrincipals } from '../../../../server/history-principals';
 import { activityAccount, readWalletActivity } from '../../../../server/wallet-activity';
 import { createTransferMessageStore, messageTransaction, transferMessageSealKey, type MessageWallet } from '../../../../accounts/transfer-message-store';
@@ -11,7 +10,7 @@ import type { WalletActivityPage } from '../../../../domain/wallet-activity';
  * Handler — fetched beside the execution history (`/api/dashboard/history`) and never queued behind the page's Server Actions, so a slow or
  * failing activity provider never delays FloFi's own History.
  *
- * The same boundary as the history reads: the Flight boundary (`withFlightAccess`), a same-origin browser fetch, the wallet in the
+ * The same boundary as the history reads: a same-origin browser fetch, the wallet in the
  * `x-flofi-account` header and its continuation in `x-flofi-cursor` (never in the URL or access logs), and only a wallet this browser proved or the signed-in account holds
  * (`historyPrincipals`) — chain data is public, but FloFi reads it only for its owner. Nothing here signs, submits or persists. Never cached
  * by the browser; the server keeps a short per-wallet cache and joins concurrent reads (`server/wallet-activity.ts`).
@@ -49,12 +48,10 @@ export async function GET(request: Request) {
   try { account = activityAccount(request.headers.get('x-flofi-account') ?? ''); } catch { return refuse('ACTIVITY_REQUEST_INVALID', 400); }
   if ([...query.keys()].length > 0 || (cursor !== null && !/^[A-Za-z0-9_.-]{1,4096}$/.test(cursor))) return refuse('ACTIVITY_REQUEST_INVALID', 400);
   try {
-    const value = await withFlightAccess(async () => {
-      const namespace = account.ecosystem === 'evm' ? 'eip155' : 'solana';
-      const allowed = (await historyPrincipals().catch(() => [])).some(p => p.namespace === namespace && p.address === account.address);
-      if (!allowed) throw new Error('ACTIVITY_SIGN_IN_REQUIRED');
-      return withTransferMessages(await readWalletActivity({ account: account.address, cursor }), { namespace, address: account.address });
-    });
+    const namespace = account.ecosystem === 'evm' ? 'eip155' : 'solana';
+    const allowed = (await historyPrincipals().catch(() => [])).some(p => p.namespace === namespace && p.address === account.address);
+    if (!allowed) throw new Error('ACTIVITY_SIGN_IN_REQUIRED');
+    const value = await withTransferMessages(await readWalletActivity({ account: account.address, cursor }), { namespace, address: account.address });
     return Response.json({ ok: true, value }, { headers: NO_STORE });
   } catch (error) {
     const code = error instanceof Error ? error.message : '';

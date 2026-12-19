@@ -9,13 +9,14 @@ import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts'
 import { useWorkflow } from './workflow-store';
 import { useJupiter } from './jupiter-store';
 import { signWithSolanaWallet, type SolanaWalletChain } from '../wallet/solana-wallet';
-import { solanaTransferBegin, solanaTransferInfo, solanaTransferInvalidate, solanaTransferObserve, solanaTransferReview, solanaTransferSimulate, solanaTransferStatus,
+import { solanaTransferBegin, solanaTransferInvalidate, solanaTransferObserve, solanaTransferReview, solanaTransferSimulate, solanaTransferStatus,
   solanaTransferSubmit, solanaTransferWalletFailure, type SolanaTransferCluster } from '../app/solana-transfer-action';
 import { solanaTransferDetails } from '../domain/solana-transfer-authoring';
 import type { SolanaNetwork } from '../domain/jupiter-authoring';
 import type { SolanaTransferRecord } from '../server/solana-transfer-service';
 import { bindFloFiSigning } from '../wallet/flofi-wallet-channel';
 import { signingContextOf } from '../wallet/flofi-signing';
+import { deploymentCapability } from './capability-snapshot';
 
 /**
  * BUILD-SOLANA-TRANSFER-UX-001: the Solana transfer runtime in the browser. It signs with the product's one Solana wallet session (the shared
@@ -59,7 +60,7 @@ export function SolanaTransferProvider({ children }: { children: ReactNode }) {
     let mounted = true;
     let recovery: Promise<void> = Promise.resolve();
     for (const name of ['mainnet', 'devnet'] as const)
-      solanaTransferInfo(name).then(result => { if (mounted && result.ok) setEnabled(current => ({ ...current, [name]: result.value.executionEnabled })); }).catch(() => undefined);
+      deploymentCapability(name === 'mainnet' ? 'solanaTransferMainnet' : 'solanaTransferDevnet').then(result => { if (mounted && result.ok) setEnabled(current => ({ ...current, [name]: result.value.executionEnabled })); }).catch(() => undefined);
     try {
       const pointer = JSON.parse(window.localStorage.getItem(key) ?? 'null') as { id?: unknown } | null;
       const recoveredCluster = pointer && typeof pointer.id === 'string' ? clusterOfId(pointer.id) : null;

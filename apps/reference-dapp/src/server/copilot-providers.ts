@@ -21,7 +21,7 @@
  * invoices exist only in the provider's console.
  */
 import { createHash } from 'node:crypto';
-import { COPILOT_SERVER_LIMITS, CopilotServiceError, copilotConfig, createOpenAITransport, readCapped, requestSignal, transportFailure, type CopilotHttpResponse,
+import { COPILOT_SERVER_LIMITS, CopilotServiceError, copilotConfig, createOpenAITransport, progressSignal, readCapped, transportFailure, type CopilotHttpResponse,
   type CopilotTransport } from './copilot-service.ts';
 import { anthropicStreamCollector, readServerSentEvents, STREAM_BYTES_FACTOR } from './copilot-stream.ts';
 import type { CopilotProvider } from './copilot-settings.ts';
@@ -366,18 +366,21 @@ export function createAnthropicTransport(apiKey: string, fetchImpl: typeof fetch
     // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: only a natural-language turn streams; a structured answer is read whole, as before.
     const streaming = Boolean(onText) && plan.structure.output === 'TEXT', request = JSON.stringify(streaming ? { ...plan.request, stream: true } : plan.request);
     let response: Response, text: string;
+    // P05: bounded by progress (first response, then silence between stream chunks) and a hard total, never by a streamed answer's length.
+    const bound = progressSignal(limits.timeoutMs, signal);
     try {
-      response = await fetchImpl(ANTHROPIC_MESSAGES_URL, { method: 'POST', body: request, cache: 'no-store', redirect: 'error', signal: requestSignal(limits.timeoutMs, signal),
+      response = await fetchImpl(ANTHROPIC_MESSAGES_URL, { method: 'POST', body: request, cache: 'no-store', redirect: 'error', signal: bound.signal,
         headers: { 'x-api-key': apiKey, 'anthropic-version': ANTHROPIC_VERSION, 'content-type': 'application/json' } });
       if (streaming && response.status >= 200 && response.status < 300) {
         const collector = anthropicStreamCollector(onText!);
-        await readServerSentEvents(response, limits.maxResponseBytes * STREAM_BYTES_FACTOR, data => collector.event(data));
+        bound.progress();
+        await readServerSentEvents(response, limits.maxResponseBytes * STREAM_BYTES_FACTOR, data => collector.event(data), bound.progress);
         text = collector.body();
       } else text = await readCapped(response, limits.maxResponseBytes);
     } catch (cause) {
       if (cause instanceof CopilotServiceError) throw cause;
       return fail(transportFailure(cause, signal));
-    }
+    } finally { bound.stop(); }
     const retryAfter = response.headers.get('retry-after');
     if (response.status === 429) return { status: 429, body: '', retryAfter };
     if (response.status < 200 || response.status >= 300) {

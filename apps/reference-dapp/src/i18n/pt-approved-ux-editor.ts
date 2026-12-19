@@ -62,8 +62,8 @@ export const portugueseApprovedUxEditor: Readonly<Record<string, string>> = {
   'Low {0} · High {1}': 'Mínima {0} · Máxima {1}',
   'Suggested actions': 'Ações sugeridas',
   'Cookie preferences': 'Preferências de cookies',
-  'We use essential cookies to keep you signed in and remember your language. Optional cookies are set only if you accept. We never use advertising cookies.':
-    'Usamos cookies essenciais para manter sua sessão e lembrar seu idioma. Cookies opcionais só são usados se você aceitar. Nunca usamos cookies de publicidade.',
+  'We use essential cookies to keep you signed in and remember your language. Accept all to enable optional PostHog analytics linking visits and sign-in to workflow stages. Change this in the Cookie Policy. We never use advertising cookies.':
+    'Usamos cookies essenciais para manter sua sessão e lembrar seu idioma. Aceitar todos ativa a análise opcional do PostHog que vincula visitas e login às etapas de workflows. Altere na Política de Cookies. Nunca usamos cookies de publicidade.',
   'Privacy Policy': 'Política de Privacidade',
   'Cookie Policy': 'Política de Cookies',
   'Reject all': 'Rejeitar todos',

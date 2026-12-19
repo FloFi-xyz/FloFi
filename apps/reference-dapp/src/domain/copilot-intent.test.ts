@@ -59,12 +59,14 @@ describe('CopilotIntentV1 strict parsing', () => {
   });
 
   it('limits a composition to the action budget and requires at least two steps', () => {
-    expect(() => parseCopilotIntent({ version: '1', kind: 'COMPOSITION', actions: [supply, supply, supply, supply] })).toThrow('COPILOT_TOO_MANY_ACTIONS');
+    // BUILD-FLOFI-RELIABILITY-FIX-001 (P05): a whole workflow (8 steps) fits one request; a ninth step is too many.
+    expect(() => parseCopilotIntent({ version: '1', kind: 'COMPOSITION', actions: Array(9).fill(supply) })).toThrow('COPILOT_TOO_MANY_ACTIONS');
+    expect(parseCopilotIntent({ version: '1', kind: 'COMPOSITION', actions: [supply, supply, supply, supply] })).toMatchObject({ kind: 'COMPOSITION' });
     expect(() => parseCopilotIntent({ version: '1', kind: 'COMPOSITION', actions: [supply] })).toThrow('COPILOT_INTENT_INVALID');
     const sparse = [supply, supply];
     (sparse as unknown as Record<string, unknown>).extra = 1;
     expect(() => parseCopilotIntent({ version: '1', kind: 'COMPOSITION', actions: sparse })).toThrow();
-    expect(COPILOT_LIMITS.maxActions).toBe(3);
+    expect(COPILOT_LIMITS.maxActions).toBe(8);
   });
 
   it('bounds displayed prose and refuses control and bidirectional characters', () => {

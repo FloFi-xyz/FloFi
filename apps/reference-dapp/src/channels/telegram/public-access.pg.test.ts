@@ -50,7 +50,7 @@ describe('BUILD-TELEGRAM-PUBLIC-001 public Telegram access (PostgreSQL, Bot API 
     expect(await d.say('/start', STRANGER)).toEqual({ status: 200, code: 'ACCEPTED' });
     expect(d.to(STRANGER)).toEqual([expect.stringMatching(/^FloFi \(automated assistant\)/), expect.stringMatching(/^What I can do/)]);
     await d.say(`supply 100 USDC to Aave on Base Sepolia beneficiary ${STRANGER_WALLET}`, STRANGER);
-    expect(d.to(STRANGER).at(-1)).toMatch(/^Strategy ready:[\s\S]*Nothing is authorized yet/);
+    expect(d.to(STRANGER).at(-1)).toMatch(/^Workflow ready\.[\s\S]*nothing is authorized/);
     const url = d.api.lastLink()!;
     expect(url).toMatch(/^http:\/\/127\.0\.0\.1:3100\/approve#flofi_chs_[A-Za-z0-9_-]{43}$/);
     const secret = decodeURIComponent(new URL(url).hash.slice(1));
@@ -65,7 +65,7 @@ describe('BUILD-TELEGRAM-PUBLIC-001 public Telegram access (PostgreSQL, Bot API 
     // A second stranger is an independent conversation that receives only its own replies.
     await d.say('/start', SECOND_STRANGER);
     expect(d.to(SECOND_STRANGER)).toEqual([expect.stringMatching(/^FloFi \(automated assistant\)/), expect.stringMatching(/^What I can do/)]);
-    expect(d.to(SECOND_STRANGER).join('\n')).not.toContain('Strategy ready');
+    expect(d.to(SECOND_STRANGER).join('\n')).not.toContain('Workflow ready');
     // Logs never carry a user id, a wallet, message text or the link.
     expect(d.logs.join('\n')).not.toMatch(new RegExp(`${STRANGER}|${STRANGER_WALLET}|flofi_chs_|supply 100`));
   });
@@ -107,7 +107,7 @@ describe('BUILD-TELEGRAM-PUBLIC-001 public Telegram access (PostgreSQL, Bot API 
     expect(modelCalls).toBe(1);
     expect(d.to(SECOND_STRANGER).at(-1)).toMatch(/handling too many requests/);
     await d.say(`supply 100 USDC to Aave on Base Sepolia beneficiary ${STRANGER_WALLET}`, SECOND_STRANGER);
-    expect(d.to(SECOND_STRANGER).at(-1)).toMatch(/^Strategy ready:/);
+    expect(d.to(SECOND_STRANGER).at(-1)).toMatch(/^Workflow ready\./);
     expect(modelCalls).toBe(1);
   });
 });

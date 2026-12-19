@@ -59,7 +59,10 @@ closed).
      and scheduled DCAs still work.
    - `FLOFI_AUTOMATION_HANDOFF_MAINNET_NETWORKS` lists the mainnet networks whose proposals FloFi may hand to their owner; it is empty by
      default (`MAINNET_HANDOFF_DISABLED_BY_POLICY`), and listing a network is an owner decision (§7). The swap flows an automation proposes
-     must also be enabled on the API as for any proposal.
+     must also be enabled on the API as for any proposal. BUILD-AUTOMATION-BITCOIN-SOLANA-001: adding `bitcoin` to the list admits native
+     BTC automations through Relay. A purchase needs its funding network and `bitcoin`; a sale needs `bitcoin`, its destination network,
+     `GRYLOO_BITCOIN_ORIGIN_BRIDGE` and the seller's verified UniSat wallet linked to the same FloFi account. `FLOFI_HANDOFF_BITCOIN=disabled`
+     still closes both.
    - Its log says `automation.api_enabled` at start only when the configuration is valid. Registered routes with an invalid configuration
      log `automation.api_unavailable` (`error_code`, `reason` = the variable) and answer `availability` and every operation with the closed
      code; a load failure logs `automation.api_disabled`. Every other route keeps serving.

@@ -106,3 +106,72 @@ describe('BUILD-PRIVACY-008 account journal across devices', () => {
     expect(remote.rows.size).toBe(0);
   });
 });
+
+it('allows exactly one new workflow review after proven refusal, never on a missing or uncertain outcome', async () => {
+  const remote = server(), sealing = journalCrypto(await keys(), ['w']);
+  const a = bindJournal((await syncedJournalStore(memory(), remote.call)).store,sealing);
+  const b = bindJournal((await syncedJournalStore(memory(), remote.call)).store,sealing);
+  await a.claimStep('draft',0,[op(1).id]);
+  expect(await b.stepStatus('draft',0)).toBe('held');
+  await a.prepare(op(1));
+  await a.transition(op(1).id,'AUTHORIZED');
+  await a.transition(op(1).id,'UNCERTAIN');
+  await expect(b.claimStep('draft',0,[op(2).id])).rejects.toThrow('CLOAK_OPERATION_DUPLICATE');
+  await a.transition(op(1).id,'FAILED');
+  expect(await b.stepStatus('draft',0)).toBe('retry');
+  const results = await Promise.allSettled([a.claimStep('draft',0,[op(2).id]), b.claimStep('draft',0,[op(3).id])]);
+  expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+  expect(await a.stepStatus('draft',0)).toBe('held');
+});
+
+it.each([false,true])('resumes a partially settled workflow only on exact History recovery (changed payment %s)', async changed => {
+  const remote = server(), sealing = journalCrypto(await keys(), ['w']);
+  const a = bindJournal((await syncedJournalStore(memory(), remote.call)).store,sealing);
+  const b = bindJournal((await syncedJournalStore(memory(), remote.call)).store,sealing);
+  const first = op(10).id, second = op(11).id;
+  const item = (n: number) => ({ id: op(n).id, amount: '1000000', recipient: 'private' + n });
+  await a.claimStep('draft',0,[op(1).id,op(2).id]);
+  await a.saveBatch({ batchId: first, asset: 'USDC', expiresAt: 0, items: [item(1),item(2)] });
+  await a.prepare({ ...op(1), expectedCommitment: '42', batchId: first });
+  await a.transition(op(1).id,'AUTHORIZED');
+  await a.transition(op(1).id,'FINALIZED');
+  expect(await b.stepStatus('draft',0)).toBe('held');
+  expect(await b.remainingBatch(first)).toEqual([item(2)]);
+  await b.claimStep('recovery-' + first,0,[op(3).id]);
+  expect(await a.remainingBatch(first)).toBeNull();
+  await b.saveBatch({ batchId: second, asset: 'USDC', expiresAt: 0, items: [{ ...item(changed ? 3 : 2), id: op(3).id }] });
+  await b.prepare({ ...op(3), expectedCommitment: '43', batchId: second });
+  await b.transition(op(3).id,'AUTHORIZED');
+  expect(await a.stepStatus('draft',0)).toBe('held');
+  await b.transition(op(3).id,'FINALIZED');
+  expect(await a.stepStatus('draft',0)).toBe(changed ? 'held' : 'settled');
+});
+
+it('prevents a stale open workflow from changing the encrypted execution draft', async () => {
+  const remote = server(), sealing = journalCrypto(await keys(), ['w']);
+  const a = bindJournal((await syncedJournalStore(memory(), remote.call)).store,sealing);
+  const b = bindJournal((await syncedJournalStore(memory(), remote.call)).store,sealing);
+  const initial = await a.saveDraft('x','first');
+  const current = await b.saveDraft('x','reviewed',initial);
+  await expect(a.saveDraft('x','stale',initial)).rejects.toThrow('CLOAK_REVIEW_CHANGED');
+  await b.claimStep('x',0,[op(4).id]);
+  await expect(a.saveDraft('x','stale',current)).rejects.toThrow('CLOAK_REVIEW_CHANGED');
+  expect(await a.draftCurrent('x',current)).toBe(true);
+  expect((await a.drafts())[0]!.value).toBe('reviewed');
+});
+
+it('fences a delayed Canvas runner on another device without releasing an existing preparation', async () => {
+  const remote = server(), sealing = journalCrypto(await keys(), ['w']);
+  const a = bindJournal((await syncedJournalStore(memory(), remote.call)).store,sealing);
+  const b = bindJournal((await syncedJournalStore(memory(), remote.call)).store,sealing);
+  await a.claimStep('draft',0,[op(1).id],true);
+  await b.stopUnstartedStep('draft',0);
+  expect(await b.stepStatus('draft',0)).toBe('retry');
+  await expect(a.prepare(op(1))).rejects.toThrow();
+  expect(await a.list()).toEqual([]);
+  await b.claimStep('draft',0,[op(2).id],true);
+  await b.prepare(op(2));
+  await a.stopUnstartedStep('draft',0);
+  expect(await a.stepStatus('draft',0)).toBe('held');
+  await expect(a.claimStep('draft',0,[op(3).id],true)).rejects.toThrow();
+});

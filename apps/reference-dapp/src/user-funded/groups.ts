@@ -43,7 +43,8 @@ import { ARBITRUM_ONE } from '@defi-workflow-engine/action-registry';
 import type { KoraGas } from '../gas-abstraction/kora/runtime.ts';
 import { nitroMaxFeePerGas } from '../server/arbitrum-fees.ts';
 import { createHash } from 'node:crypto';
-import type { BetaPrincipal } from '../flight/beta-access.ts';
+/** A run owner's or payer's wallet (EVM lower-cased, Solana base58). */
+type WalletOwner = { readonly namespace: 'eip155' | 'solana'; readonly address: string };
 import { assertExecutionEnabled, executionRefusal } from '../server/execution-guard.ts';
 import type { ChainTransport } from '../delegation/chains.ts';
 import { assetKey, type WorkflowRequirement } from '../delegation/steps.ts';
@@ -88,7 +89,7 @@ export type UserFundedDeps = {
   readonly solana: SolanaRpc | null;
   readonly jupiter: JupiterHttp | null;
   readonly now: () => Date;
-  readonly submissionRefusal?: (wallet: BetaPrincipal, runOwner?: BetaPrincipal) => Promise<string | null>;
+  readonly submissionRefusal?: (wallet: WalletOwner, runOwner?: WalletOwner) => Promise<string | null>;
   /**
    * P0 hotfix (E1): the Across routes of certified Router pairs this deployment quotes for wallet batches (read-only: quotes, deposit status
    * hints), or absent (a bridge then runs through its own flow). Its pins are the router profile's own on a public deployment.
@@ -839,7 +840,7 @@ async function checkCircleOperation(deps: UserFundedDeps, prepared: Prepared, au
  * Relays the owner-signed operation to the bundler. Called only after its submission was recorded (exactly one process won that write), and
  * again by reconciliation while neither the chain nor the bundler knows it: the same signed bytes, so a resend can never be a second operation.
  */
-export async function relayUserOperation(deps: UserFundedDeps, prepared: Prepared, authorization: Readonly<Record<string, unknown>>, runOwner?: BetaPrincipal): Promise<Result<string>> {
+export async function relayUserOperation(deps: UserFundedDeps, prepared: Prepared, authorization: Readonly<Record<string, unknown>>, runOwner?: WalletOwner): Promise<Result<string>> {
   const group = prepared.group as EvmGroupCalls;
   const paused = executionRefusal() ?? await deps.submissionRefusal?.({ namespace: 'eip155', address: group.owner }, runOwner);
   if (paused) return no(paused);
@@ -1014,7 +1015,7 @@ async function statuses(rpc: SolanaRpc, signatures: readonly string[]): Promise<
  * blockhash expired, the owner's history in its window is more than a scan reads); it may have landed, so it is surfaced, never resent.
  */
 export type SolanaAdvance = { readonly state: 'SENT' | 'WAITING' | 'DONE' | 'EXPIRED' | 'FAILED' | 'UNCERTAIN'; readonly index: number | null; readonly code: string | null };
-export async function advanceSolanaSubmission(deps: UserFundedDeps, prepared: Prepared, authorization: Readonly<Record<string, unknown>>, owner: string, runOwner?: BetaPrincipal,
+export async function advanceSolanaSubmission(deps: UserFundedDeps, prepared: Prepared, authorization: Readonly<Record<string, unknown>>, owner: string, runOwner?: WalletOwner,
   submission?: Readonly<Record<string, unknown>>, persist?: (submission: Readonly<Record<string, unknown>>) => Promise<boolean>)
   : Promise<SolanaAdvance> {
   const rpc = deps.solana;
@@ -1077,7 +1078,7 @@ class SolanaRpcWait extends Error {
  *                 never exist). Any other failure is unknown: only the chain decides, once the blockhash provably expired.
  */
 async function advanceKoraGroup(deps: UserFundedDeps, rpc: SolanaRpc, txs: readonly SolanaGroupTx[], signed: readonly { signature: string; transaction: string }[],
-  submission: Readonly<Record<string, unknown>>, owner: string, runOwner: BetaPrincipal | undefined, persist?: (submission: Readonly<Record<string, unknown>>) => Promise<boolean>)
+  submission: Readonly<Record<string, unknown>>, owner: string, runOwner: WalletOwner | undefined, persist?: (submission: Readonly<Record<string, unknown>>) => Promise<boolean>)
   : Promise<SolanaAdvance> {
   const hashes = [...submission.hashes as readonly (string | null)[]], relayed = [...submission.relayed as readonly (string | null)[]];
   const attempts = [...submission.relayAttempts as readonly number[]], ownerSignatures = submission.ownerSignatures as readonly string[];
@@ -1332,7 +1333,7 @@ export function supersede(previous: Prepared | null): readonly Superseded[] {
 }
 /** Reconciles an EVM group from the chain (wallet batch: the reported hashes; user operation: the bundler's bundle transaction, re-read). */
 export async function reconcileEvmGroup(deps: UserFundedDeps, prepared: Prepared, submission: Readonly<Record<string, unknown>>,
-  authorization: Readonly<Record<string, unknown>> | null = null, runOwner?: BetaPrincipal,
+  authorization: Readonly<Record<string, unknown>> | null = null, runOwner?: WalletOwner,
   options: { readonly observeOnly?: boolean; readonly observedSource?: string } = {}): Promise<Reconciled> {
   const group = prepared.group as EvmGroupCalls, transport = deps.evm(group.chain);
   if (!transport) return { status: 'PENDING' };
@@ -1496,7 +1497,7 @@ async function findUserOperationEvent(t: ChainTransport, userOpHash: string, fro
  *   unreadable         nothing is decided (PENDING)
  */
 async function reconcileLostUserOperation(deps: UserFundedDeps, t: ChainTransport, group: EvmGroupCalls, prepared: Prepared,
-  authorization: Readonly<Record<string, unknown>>, userOpHash: string, runOwner: BetaPrincipal | undefined, observeOnly: boolean): Promise<Reconciled> {
+  authorization: Readonly<Record<string, unknown>>, userOpHash: string, runOwner: WalletOwner | undefined, observeOnly: boolean): Promise<Reconciled> {
   let op: erc4337.PackedUserOperation;
   try { op = opOf(prepared.op as SerialOp); } catch { return { status: 'PENDING' }; }
   const entryPoint = entryPointOf(prepared);

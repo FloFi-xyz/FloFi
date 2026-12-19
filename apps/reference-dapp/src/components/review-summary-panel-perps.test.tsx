@@ -33,7 +33,7 @@ describe('Jupiter Perps in the Review panel', () => {
       const html = await panel('open-long-sol', stage);
       expect(rows(html)).toEqual(expect.arrayContaining(['Perp market', 'Position size (estimated)', 'Leverage', 'Entry price (estimated)', 'Liquidation price (estimated)',
         'Max slippage', 'Protocol fees (open · price impact)']));
-      expect(html).toContain('SOL-PERP · Long · Solana Mainnet');
+      expect(html).toContain('SOL-PERP · Long · Solana<');
       expect(html).toContain('if the mark price reaches the liquidation price');
       expect(html).not.toMatch(/FloFi fee|Authorize in wallet/);
       vi.useRealTimers();

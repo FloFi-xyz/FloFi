@@ -22,7 +22,6 @@ export default async function DeveloperConsole({ searchParams }: { searchParams:
   const t = projectCopy[language];
   const id = typeof params.project === 'string' && /^prj_[a-z2-7]{26}$/.test(params.project) ? params.project : null;
   const returnTo = id ? `${DEVELOPER_CONSOLE_PATH}?project=${id}` : DEVELOPER_CONSOLE_PATH;
-  if (host.status === 'other-account') redirect('/board');
   if (host.status === 'signed-out') redirect(`/login?returnTo=${encodeURIComponent(returnTo)}`);
   const [projects, selected, activity] = host.status === 'signed-in' ? await Promise.all([
     host.store.list(),

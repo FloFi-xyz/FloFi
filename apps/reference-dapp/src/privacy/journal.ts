@@ -69,6 +69,8 @@ export type OperationRecord = {
   readonly resigned?: true;
   /** A block height after which the recorded deposit transaction can no longer land (its blockhash has expired by then). */
   readonly validUntil?: number;
+  /** Public deposit proof accounts only. Never record private spend nullifiers. Absent on older records. */
+  readonly depositEvidence?: { readonly markers: readonly string[]; readonly blockhash: string };
 };
 
 const DIGEST = /^[0-9a-f]{64}$/, COMMITMENT = /^[1-9][0-9]{0,77}$/, AMOUNT = /^(0|[1-9][0-9]{0,25})$/, ID = /^[0-9a-f]{32}$/;
@@ -87,12 +89,16 @@ function valid(record: OperationRecord): boolean {
     (record.counterparty === null || typeof record.counterparty === 'string' && record.counterparty.length <= 128) &&
     Number.isSafeInteger(record.createdAt) && Number.isSafeInteger(record.updatedAt) && record.updatedAt >= record.createdAt &&
     (record.guarded === undefined || record.guarded === true) && (record.resigned === undefined || record.resigned === true) &&
+    (record.depositEvidence === undefined || (record.kind === 'deposit' && Array.isArray(record.depositEvidence?.markers) &&
+      record.depositEvidence.markers.length === 2 && new Set(record.depositEvidence.markers).size === 2 &&
+      [...record.depositEvidence.markers, record.depositEvidence.blockhash].every(key => typeof key === 'string' && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(key)))) &&
     (record.validUntil === undefined || Number.isSafeInteger(record.validUntil) && record.validUntil > 0);
 }
 
 export function bindJournal(store: JournalStore, crypto: JournalCrypto, now: () => number = Date.now) {
   const prefix = async () => (await crypto.name('journal')) + ':';
   const draftPrefix = async () => (await crypto.name('workflows')) + ':op:';
+  const draftKey = async (id: string) => await draftPrefix() + await crypto.name('draft',id);
   const batchKey = async (id: string, index: number) => (await crypto.name('workflows')) + ':input:' + await crypto.name('batch',id,String(index));
   const stepKey = async (id: string, index: number) => (await crypto.name('workflows')) + ':claim:' + await crypto.name('step',id,String(index));
   const recordKey = async (id: string) => (await prefix()) + 'op:' + await crypto.name('op', id);
@@ -122,6 +128,70 @@ export function bindJournal(store: JournalStore, crypto: JournalCrypto, now: () 
     return sealed === null ? null : crypto.open(key, sealed);
   }
 
+  async function readBatch(batchId: string): Promise<BatchRecovery | null> {
+    let batch: BatchRecovery | null = null;
+    let count = 1;
+    for (let i = 0; i < count; i++) {
+      const key = await batchKey(batchId,i), sealed = await store.get(key);
+      if (!sealed) return null;
+      const chunk = JSON.parse(await crypto.open(key,sealed)) as BatchRecovery & { count: number };
+      if (chunk.batchId !== batchId || !Number.isInteger(chunk.count) || chunk.count < 1 || chunk.count > 3 ||
+        (batch && (chunk.count !== count || chunk.asset !== batch.asset || chunk.expiresAt !== batch.expiresAt))) return null;
+      count = chunk.count;
+      batch ??= { ...chunk, items: [] };
+      batch.items.push(...chunk.items);
+    }
+    return batch;
+  }
+  // The exclusive start marker survives record pruning. A competing cancellation can
+  // win only before PREPARED and its reservations are atomically persisted.
+  const startKey = (op: string) => claimKey('start:' + op);
+  async function cancelled(op: string) {
+    const key = await startKey(op), sealed = await store.get(key);
+    return !!sealed && await crypto.open(key,sealed) === 'cancelled';
+  }
+  async function stepRecords(key: string, sealed: string) {
+    const payload = JSON.parse(await crypto.open(key,sealed)) as string[] | { single: string };
+    const fenced = !Array.isArray(payload);
+    const ids = Array.isArray(payload) ? payload : [payload.single];
+    if (!Array.isArray(ids) || !ids.length || !ids.every(op => ID.test(op)) || new Set(ids).size !== ids.length) return fail();
+    return { ids, fenced, records: await Promise.all(ids.map(async op => read(await recordKey(op)))) };
+  }
+  const finalized = (record: OperationRecord | null) => record?.state === 'FINALIZED' && !!(record.signature || record.expectedCommitment);
+  // A single proven refusal may be reviewed again. Batch retries always go through
+  // History's independent claim, so Canvas and History cannot both re-plan a batch.
+  const retryable = (records: (OperationRecord | null)[]) => records.length === 1 && !!records[0] &&
+    !records[0].batchId && (records[0].state === 'FAILED' || records[0].state === 'CANCELLED');
+
+  async function stepStatus(id: string, index: number): Promise<'ready' | 'settled' | 'retry' | 'held'> {
+    let key = await stepKey(id,index), sealed = await store.get(key);
+    if (!sealed) return 'ready';
+    let remaining: BatchRecovery | undefined;
+    const visited = new Set<string>();
+    for (;;) {
+      const { ids, records, fenced } = await stepRecords(key,sealed);
+      if (!remaining && fenced && !records[0] && await cancelled(ids[0]!)) return 'retry';
+      if (!remaining && records.every(finalized)) return 'settled';
+      if (!remaining && store.replace && retryable(records)) return 'retry';
+      // History allows an owner to edit a recovery batch. Only a recovery with the
+      // exact outstanding recipients, amounts, asset and order can finish this step.
+      const batchId = records.find(record => record?.batchId)?.batchId;
+      if (!batchId || visited.has(batchId) || records.some(record => record && record.batchId !== batchId)) return 'held';
+      visited.add(batchId);
+      const batch = await readBatch(batchId);
+      if (!batch || batch.items.length !== ids.length || batch.items.some((item,i) => item.id !== ids[i])) return 'held';
+      if (remaining && (remaining.asset !== batch.asset || remaining.items.length !== batch.items.length ||
+        remaining.items.some((item,i) => item.recipient !== batch.items[i]!.recipient || item.amount !== batch.items[i]!.amount))) return 'held';
+      if (records.every(finalized)) return 'settled';
+      if (batch.expiresAt >= now() || records.some(record => record && !finalized(record) &&
+          record.state !== 'FAILED' && record.state !== 'CANCELLED')) return 'held';
+      remaining = { ...batch, items: batch.items.filter((_,i) => !finalized(records[i]!)) };
+      key = await stepKey('recovery-' + batchId,0);
+      sealed = await store.get(key);
+      if (!sealed) return 'held';
+    }
+  }
+
   return Object.freeze({
     list,
     async saveBatch(batch: BatchRecovery) {
@@ -133,43 +203,69 @@ export function bindJournal(store: JournalStore, crypto: JournalCrypto, now: () 
       }
     },
     async remainingBatch(batchId: string) {
+      // A replacement may already be spending these payments on another device.
+      if (await store.get(await stepKey('recovery-' + batchId,0))) return null;
+      const batch = await readBatch(batchId);
+      if (!batch || batch.expiresAt >= now()) return null;
       const items: BatchRecovery['items'] = [];
-      let count = 1;
-      for (let i = 0; i < count; i++) {
-        const key = await batchKey(batchId,i), sealed = await store.get(key);
-        if (!sealed) return null;
-        const batch = JSON.parse(await crypto.open(key,sealed)) as BatchRecovery & { count: number };
-        if (batch.batchId !== batchId || batch.count > 3 || batch.expiresAt >= now()) return null;
-        count = batch.count;
-        for (const item of batch.items) {
-          const record = await read(await recordKey(item.id));
-          if (record && !TERMINAL.includes(record.state)) return null;
-          if (!record || record.state === 'FAILED' || record.state === 'CANCELLED') items.push(item);
-        }
+      for (const item of batch.items) {
+        const record = await read(await recordKey(item.id));
+        if (record && !TERMINAL.includes(record.state)) return null;
+        if (!record || record.state === 'FAILED' || record.state === 'CANCELLED') items.push(item);
       }
       return items;
     },
-    async claimStep(id: string, index: number, operations: readonly string[]) {
+    async claimStep(id: string, index: number, operations: readonly string[], single = false) {
       const key = await stepKey(id,index);
-      if (!operations.length || !operations.every(op => ID.test(op))) return fail();
-      try { await store.add(key, await crypto.seal(key, JSON.stringify(operations))); }
-      catch { return fail('CLOAK_OPERATION_DUPLICATE'); }
+      if (!operations.length || !operations.every(op => ID.test(op)) || new Set(operations).size !== operations.length) return fail();
+      const fenced = single && operations.length === 1 && store.reserve && store.replace;
+      const sealed = await crypto.seal(key, JSON.stringify(fenced ? { single: operations[0] } : operations));
+      const previous = await store.get(key);
+      if (previous) {
+        const prior = await stepRecords(key,previous);
+        const { ids, records } = prior;
+        const stopped = prior.fenced && !records[0] && await cancelled(ids[0]!);
+        if (!store.replace || !(stopped || retryable(records)) || ids.some(op => operations.includes(op)) ||
+          !await store.replace(key,previous,sealed)) return fail('CLOAK_OPERATION_DUPLICATE');
+      } else {
+        try { await store.add(key, sealed); }
+        catch { return fail('CLOAK_OPERATION_DUPLICATE'); }
+      }
     },
-    async stepStatus(id: string, index: number) {
+    async stopUnstartedStep(id: string, index: number) {
       const key = await stepKey(id,index), sealed = await store.get(key);
-      if (!sealed) return 'ready';
-      const ids: string[] = JSON.parse(await crypto.open(key,sealed));
-      const records = await Promise.all(ids.map(async op => read(await recordKey(op))));
-      // Only a prefix with a matching settlement record may unlock its successor. An absent, partial or interrupted run stays blocked.
-      return records.length && records.every(record => record?.state === 'FINALIZED' && !!(record.signature || record.expectedCommitment)) ? 'settled' : 'held';
+      if (!sealed || !store.reserve || !store.replace) return;
+      const { ids, records, fenced } = await stepRecords(key,sealed);
+      if (!fenced || records[0]) return;
+      const marker = await startKey(ids[0]!);
+      try { await store.add(marker, await crypto.seal(marker,'cancelled')); }
+      catch (cause) {
+        if (!(cause instanceof Error && cause.message === 'CLOAK_JOURNAL_EXISTS')) throw cause;
+      }
     },
-    async saveDraft(id: string, value: string) {
-      const key = await draftPrefix() + await crypto.name('draft',id);
-      await store.put(key, await crypto.seal(key,value));
+    stepStatus,
+    // Rotate the encrypted revision even on an unchanged save. A competing author must
+    // reopen the latest revision and cannot overwrite a step that another device started.
+    async saveDraft(id: string, value: string, previous: string | null = null, cursor = 0) {
+      const key = await draftKey(id), sealed = await crypto.seal(key,value);
+      if (previous === null) await store.add(key,sealed);
+      else {
+        const status = await stepStatus(id,cursor);
+        if (status === 'held' || status === 'settled' || !store.replace || !await store.replace(key,previous,sealed))
+          return fail('CLOAK_REVIEW_CHANGED');
+      }
+      return sealed;
+    },
+    async draftCurrent(id: string, snapshot: string) {
+      return (await store.get(await draftKey(id))) === snapshot;
     },
     async drafts() {
       const keys = await store.keys(await draftPrefix());
-      return Promise.all(keys.map(async key => ({ key, value: await crypto.open(key,(await store.get(key))!) })));
+      return Promise.all(keys.map(async key => {
+        const snapshot = await store.get(key);
+        if (!snapshot) return fail();
+        return { key, snapshot, value: await crypto.open(key,snapshot) };
+      }));
     },
     get: async (id: string) => ID.test(id) ? read(await recordKey(id)) : null,
     async isReserved(commitment: bigint) { return await reservedBy(commitment.toString()) !== null; },
@@ -186,6 +282,7 @@ export function bindJournal(store: JournalStore, crypto: JournalCrypto, now: () 
         const key = await recordKey(full.id);
         const entries: [string,string][] = [[key, await crypto.seal(key, JSON.stringify(full))]];
         const names = [claim, ...await Promise.all(full.inputs.map(reservationKey))];
+        if (!full.batchId) names.push(await startKey(full.id));
         if (full.kind === 'deposit') names.push(await depositKey(full));
         for (const name of names) entries.push([name, await crypto.seal(name,full.id)]);
         try { await store.reserve(entries); }
@@ -223,12 +320,12 @@ export function bindJournal(store: JournalStore, crypto: JournalCrypto, now: () 
      * `expect` binds a decision to the snapshot it was made from: a reconciler that read one signature must not conclude anything about a
      * record that meanwhile holds another (the wallet signed the deposit again).
      */
-    async transition(id: string, state: OperationState, patch: Pick<Partial<OperationRecord>, 'signature' | 'code' | 'validUntil'> = {},
-      expect?: { signature: string | undefined }): Promise<OperationRecord> {
+    async transition(id: string, state: OperationState, patch: Pick<Partial<OperationRecord>, 'signature' | 'code' | 'validUntil' | 'depositEvidence'> = {},
+      expect?: { signature: string | undefined; state?: OperationState }): Promise<OperationRecord> {
       const key = await recordKey(id), previous = ID.test(id) ? await store.get(key) : null;
       const current = previous ? await read(key,previous) : null;
       if (!current) return fail('CLOAK_OPERATION_UNKNOWN');
-      if (expect && current.signature !== expect.signature) return fail('CLOAK_OPERATION_STATE_INVALID');
+      if (expect && (current.signature !== expect.signature || expect.state && expect.state !== current.state)) return fail('CLOAK_OPERATION_STATE_INVALID');
       // The executing tab learns a signature while the record is still open: a deposit signed again by its wallet (the SDK does so after
       // an expired blockhash or a transport error), or the transaction a relay reports for a spend recorded without one. A reconciler
       // may have called the outcome unknown in between; a terminal state is never reopened.
@@ -243,8 +340,12 @@ export function bindJournal(store: JournalStore, crypto: JournalCrypto, now: () 
       const resigned = current.kind === 'deposit' && current.signature !== undefined && patch.signature !== undefined && patch.signature !== current.signature;
       // A new signature has its own expiry: the previous transaction's bound says nothing about it.
       const kept: { -readonly [K in keyof OperationRecord]: OperationRecord[K] } = { ...current };
-      if (patch.signature !== undefined) delete kept.validUntil;
+      if (patch.signature !== undefined) {
+        delete kept.validUntil;
+        delete kept.depositEvidence;
+      }
       const next: OperationRecord = { ...kept, ...patch, ...resigned ? { resigned: true as const } : {}, state, updatedAt: Math.max(now(), current.updatedAt) };
+      if (!valid(next)) return fail('CLOAK_JOURNAL_RECORD_INVALID');
       if (store.replace) {
         if (!await store.replace(key,previous!,await crypto.seal(key,JSON.stringify(next)))) return fail('CLOAK_OPERATION_STATE_INVALID');
       } else await write(next);
@@ -311,6 +412,16 @@ export async function openJournalStore(name = 'flofi-cloak-journal-v1'): Promise
   return {
     close: () => db.close(),
     get: async key => { const value = await run<unknown>('readonly', store => store.get(key)); return typeof value === 'string' ? value : null; },
+    replace: async (key, previous, value) => {
+      let matched = false;
+      await run('readwrite', store => {
+        const request = store.get(key);
+        request.onsuccess = () => {
+          if (request.result === previous) { store.put(value,key); matched = true; }
+        };
+      });
+      return matched;
+    },
     add: async (key, value) => { await run('readwrite', store => store.add(value, key)); },
     put: async (key, value) => { await run('readwrite', store => store.put(value, key)); },
     delete: async keys => { await run('readwrite', store => { for (const key of keys) store.delete(key); }); },

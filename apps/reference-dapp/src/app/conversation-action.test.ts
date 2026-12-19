@@ -1,21 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * BUILD-FLOFI-CONVERSATION-HISTORY-001 (final review, 2026-12-06): the conversation-history server actions' own boundary. New content (turning
- * history on, creating, appending, saving the state, renaming, pinning) passes the closed-beta Flight gate; reading what is kept, turning history
- * off and deleting need the account session only. Every write and deletion names the account the page was loaded for, and a request whose
+ * BUILD-FLOFI-CONVERSATION-HISTORY-001 (final review, 2026-12-06): the conversation-history server actions' own boundary. Every operation
+ * needs the account session (BUILD-POST-LAUNCH-CLEANUP-001: the closed-beta gate on new content is retired). Every write and deletion names the account the page was loaded for, and a request whose
  * session is another account changes nothing (ACCOUNT_SESSION_CHANGED). The list is counted in the read bucket; erasure has its own bucket; the
- * embedded approval route never reaches an account. The session, Flight gate, store and rate limit are fakes; nothing is stored.
+ * embedded approval route never reaches an account. The session, store and rate limit are fakes; nothing is stored.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const fake = vi.hoisted(() => ({
-  path: '/app', admitted: true, allow: vi.fn(async (key: string) => key.length > 0), calls: [] as string[],
+  path: '/app', allow: vi.fn(async (key: string) => key.length > 0), calls: [] as string[],
 }));
 vi.mock('next/headers', () => ({ headers: async () => new Headers({ 'x-flofi-pathname': fake.path }) }));
 vi.mock('../accounts/account-host', () => ({ accountHost: async () => ({}), currentAccountSession: async () => ({ accountId: 'acct_fixture' }) }));
 vi.mock('../server/platform-state-host', () => ({ platformStateHost: async () => ({ db: {}, tenantId: 'default' }) }));
 vi.mock('../server/conversation-scope', () => ({ conversationScopeKey: () => Buffer.alloc(32), conversationScopeOf: (_key: unknown, tenant: string, account: string) => `scope-${tenant}-${account}` }));
-vi.mock('../server/flight-access', () => ({ withFlightProductAccess: async <T>(work: () => Promise<T>) => { if (!fake.admitted) throw new Error('BETA_ACCESS_REQUIRED'); return work(); } }));
 vi.mock('../platform/fixed-window', () => ({ fixedWindow: () => ({ allow: fake.allow }) }));
 vi.mock('../accounts/conversation-store', () => {
   const call = (name: string, value: unknown) => async () => { fake.calls.push(name); return value; };
@@ -37,19 +35,15 @@ const { EMBEDDED_APPROVAL_PATH } = await import('../server/embedded-approval');
 const MINE = 'scope-default-acct_fixture', OTHER = 'scope-default-acct_other', ID = `cnv_${'a'.repeat(26)}`;
 const message = { ref: `${'b'.repeat(26)}:1`, message: { id: 1, role: 'you' as const, text: 'swap 1 USDC' } };
 
-beforeEach(() => { fake.path = '/app'; fake.admitted = true; fake.calls = []; fake.allow.mockClear(); });
+beforeEach(() => { fake.path = '/app'; fake.calls = []; fake.allow.mockClear(); });
 
-describe('conversation history actions: the Flight gate, the page\'s account and the buckets', () => {
-  it('passes new content through the closed-beta Flight gate; reading, turning off and deleting need the session only', async () => {
-    fake.admitted = false;
-    const refused = { ok: false, code: 'BETA_ACCESS_REQUIRED' };
-    expect(await actions.setConversationHistory(true, MINE)).toEqual(refused);
-    expect(await actions.createConversationRecord(ID, 'swap 1 USDC', MINE)).toEqual(refused);
-    expect(await actions.appendConversationMessages(ID, [message], MINE)).toEqual(refused);
-    expect(await actions.saveConversationState(ID, {}, 0, MINE)).toEqual(refused);
-    expect(await actions.renameConversationRecord(ID, 'Kept', MINE)).toEqual(refused);
-    expect(await actions.pinConversationRecord(ID, true, MINE)).toEqual(refused);
-    expect(fake.calls).toEqual([]);
+describe('conversation history actions: the session, the page\'s account and the buckets', () => {
+  it('lets the signed-in account add, read, turn off and delete what is kept, with no beta gate', async () => {
+    for (const result of [await actions.setConversationHistory(true, MINE), await actions.createConversationRecord(ID, 'swap 1 USDC', MINE),
+      await actions.appendConversationMessages(ID, [message], MINE), await actions.renameConversationRecord(ID, 'Kept', MINE),
+      await actions.pinConversationRecord(ID, true, MINE)]) expect(result.ok).toBe(true);
+    expect(fake.calls).toEqual(['setEnabled', 'create', 'append', 'rename', 'pin']);
+    fake.calls = [];
     for (const result of [await actions.listConversations(), await actions.searchConversations('swap'), await actions.readConversationRecord(ID),
       await actions.exportConversations(), await actions.setConversationHistory(false, MINE), await actions.deleteConversationRecord(ID, MINE),
       await actions.deleteAllConversations(MINE)]) expect(result.ok).toBe(true);

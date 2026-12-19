@@ -149,6 +149,23 @@ export async function unlinkAccount(db: Database, tenantId: string, accountId: s
     return rows.length > 0;
   });
 }
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-003 (P01): ends the link of the account that verifiably holds `owner` (`HELD_WALLETS`: an address two accounts claim is
+ * neither's), resolved and deleted in ONE statement so a wallet moving between accounts meanwhile can never end the previous holder's link.
+ * Authority: the proven wallet. Controlling a wallet the account saved (with a fresh proof) or signs in with is authority over that account's
+ * notifications; ending them stops notifications for every wallet the account holds, never moves funds, and is undone by linking again. Requires 0044.
+ */
+export async function unlinkHolderAccount(db: Database, tenantId: string, owner: Owner, channel: string): Promise<boolean> {
+  return db.transaction(async tx => {
+    const rows = (await tx.query<{ conversation_id: string }>(`WITH ${HELD_WALLETS} DELETE FROM automation_account_notification_targets t USING held_wallets w
+      WHERE t.tenant_id = $1 AND t.account_id = w.account_id AND w.ecosystem = $2 AND w.address = $3 AND t.channel = $4 RETURNING t.conversation_id`,
+    [tenantId, ecosystemOf(owner.namespace), owner.address, channel])).rows;
+    if (rows.length) await tx.query(`UPDATE channel_conversations c SET retain_until = NULL WHERE c.tenant_id = $1 AND c.conversation_id = ANY($2::text[])
+      AND NOT EXISTS (SELECT 1 FROM automation_notification_targets t WHERE t.tenant_id = c.tenant_id AND t.conversation_id = c.conversation_id)`,
+    [tenantId, rows.map(r => r.conversation_id)]);
+    return rows.length > 0;
+  });
+}
 /** The account's live link to an ACTIVE conversation on a channel, or null (0044 not applied reads as none). */
 export async function accountTargetOf(db: Queryable, tenantId: string, accountId: string, channel: string, now: Date): Promise<Target | null> {
   if (!await accountLinksAvailable(db)) return null;

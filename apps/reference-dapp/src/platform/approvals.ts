@@ -42,6 +42,8 @@ import { trustedFlofiUrl } from './navigation.ts';
 import { landedAttempts, type AttemptFacts } from '../domain/landed-attempts.ts';
 import { reviewedWorkflows } from '../workflow-runs/approval-page-origin.ts';
 import { belongsToApproval, sharedWorkflowReceiptFees } from './approval-workflow-results.ts';
+import { bitcoinBridgeDepositRun, bitcoinBridgeLifecycle, bitcoinBridgeReceipt, type BitcoinBridgeReceipt } from './bitcoin-bridge-receipt.ts';
+import type { CanonicalLifecycle } from '../domain/canonical-execution-status';
 
 export const HANDOFF_SECONDS = 900;
 export const CLAIM_SECONDS = 600;
@@ -97,8 +99,24 @@ export function approvalUrl(origin: string, secret: string): string {
 export const planNamespace = (plan: Pick<ExecutionPlan, 'networks'> & Partial<Pick<ExecutionPlan, 'kind' | 'steps'>>): WalletRef['namespace'] =>
   plan.steps?.length ? plan.steps[0]!.network.startsWith('solana') ? 'solana' : 'eip155'
     : plan.networks.every(n => n.startsWith('solana')) ? 'solana' : 'eip155';
+export function approvalNamespace(plan: ExecutionPlan, kind: HandoffRecord['requesterKind']) {
+  return kind === 'AUTOMATION_RULE' && plan.steps.length === 1 && plan.steps[0]!.network === 'bitcoin' && plan.steps[0]!.destinationNetwork === 'solana'
+    ? 'solana' : planNamespace(plan);
+}
 export const planNamespaces = (plan: Pick<ExecutionPlan, 'networks'>): readonly WalletRef['namespace'][] =>
   [...new Set(plan.networks.map(n => n.startsWith('solana') ? 'solana' as const : 'eip155' as const))].sort();
+/**
+ * BUILD-BITCOIN-WALLET-003: a native Bitcoin transfer plan uses the dedicated wallet service, never a sequence or a delegated authorization.
+ * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: so does a single Bitcoin-origin conversion (a bridge from Bitcoin to an account network, its `btcx-` run on
+ * the same flow, signed only by the owner's own proven UniSat wallet in FloFi).
+ */
+export function isBitcoinApproval(plan: ExecutionPlan): boolean {
+  const step = plan.steps[0];
+  return plan.kind === 'SINGLE_FLOW' && plan.flow === 'bitcoin-transfer' && plan.fundsClass === 'REAL_FUNDS' &&
+    plan.steps.length === 1 && step?.network === 'bitcoin' && step.flow === plan.flow
+    && (step.action === 'transfer' && (step.destinationNetwork ?? null) === null
+      || step.action === 'bridge' && typeof step.destinationNetwork === 'string' && step.destinationNetwork !== 'bitcoin');
+}
 const stepView = (s: PlanStep) => ({ index: s.index, action: s.action, network: s.network, destinationNetwork: s.destinationNetwork, kind: s.kind, protocol: s.protocol,
   fundsClass: s.fundsClass, environment: s.environment, flow: s.flow, stepWorkflowHash: s.workflowHash });
 const gateView = (g: Gates) => ({ supportedByCode: g.supportedByCode, enabledByDeployment: g.enabledByDeployment, enabledByPolicy: g.enabledByPolicy,
@@ -187,7 +205,7 @@ export async function prepareApprovalRequest(deps: ApprovalDeps, requester: Appr
   return { ok: true as const, draft, rules, value: { approvalId: handoffId, approvalUrl: approvalUrl(deps.origin, secret), workflowHash: stored.workflowHash,
     expiresAt: expiresAt.toISOString(), status: 'PENDING', networkEnvironment: gates.plan.networkEnvironment, fundsClass: gates.plan.fundsClass,
     executionPlan: gates.plan.kind, steps: gates.plan.steps.map(stepView), authority: AUTHORITY_NONE, requires: [...APPROVAL_REQUIRES],
-    walletNamespace: planNamespace(gates.plan), walletNamespaces: planNamespaces(gates.plan), gates: gateView(gates),
+    walletNamespace: approvalNamespace(gates.plan, requester.kind), walletNamespaces: requester.kind === 'AUTOMATION_RULE' ? [approvalNamespace(gates.plan, requester.kind)] : planNamespaces(gates.plan), gates: gateView(gates),
     summary: workflow.steps.length > 1 ? workflow.steps.map((c, i) => `${i + 1}. ${c.summary}`).join('\n') : composition.summary,
     // BUILD-CHAT-E2E-001: before anything executes, how many authorizations each mode needs (the owner's own grants decide the rest in FloFi).
     // BUILD-FLOFI-UNIVERSAL-WORKFLOW-002: the same user-funded plan /approve offers (wallet capabilities assumed until the owner's browser reports them).
@@ -290,7 +308,7 @@ export function approvalView(h: HandoffRecord, verified: Verified | null, viewer
     ...(developerProjectId ? { developerProjectId } : {}), ...(returnTarget ? { returnTarget } : {}),
     expiresAt: h.expiresAt.toISOString(),
     networkEnvironment: h.networkEnvironment, fundsClass: h.fundsClass, workflowHash: h.workflowHash, executionPlan: h.plan.kind, steps: h.plan.steps.map(stepView),
-    walletNamespace: planNamespace(h.plan), walletNamespaces: planNamespaces(h.plan),
+    walletNamespace: approvalNamespace(h.plan, h.requesterKind), walletNamespaces: h.requesterKind === 'AUTOMATION_RULE' ? [approvalNamespace(h.plan, h.requesterKind)] : planNamespaces(h.plan),
     // BUILD-CHAT-E2E-001: a sequence is summarized step by step (its first step alone would understate it).
     summary: verified?.ok ? verified.workflow.steps.length > 1 ? verified.workflow.steps.map((c, i) => `${i + 1}. ${c.summary}`).join('\n') : verified.composition.summary : null,
     explanation: verified?.ok ? verified.workflow.steps.length > 1 ? verified.workflow.steps.flatMap((c, i) => c.explanation.map(line => `${i + 1}. ${line}`))
@@ -315,6 +333,13 @@ export type RunProgress = { readonly executionId: string; readonly flow: string;
   readonly refundVerified?: true;
   readonly errorCode: string | null; readonly evidenceEnvironment: string | null; readonly evidenceOutcome: string | null; readonly evidenceBundleHash: string | null;
   readonly updatedAt: string; readonly receiptUrl?: string | null;
+  /**
+   * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: present on a Bitcoin-origin conversion (`btcx-`) only: its receipt (source and destination transactions, actual
+   * amounts, fees, confirmations, Relay's order id, the verified refund and explorer links), from its durable record (`bitcoin-bridge-receipt.ts`).
+   */
+  readonly bitcoinBridge?: BitcoinBridgeReceipt;
+  /** The run's canonical lifecycle when its reader computed it from the full facts (a Bitcoin-origin conversion's own status vocabulary). */
+  readonly lifecycle?: CanonicalLifecycle;
   /**
    * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: present on a Solana lending run only, from its reconciled evidence (`lendingRepayFacts`): "repaid in full"
    * only for FULLY_REPAID; RESIDUAL_DEBT names the debt still owed; NOT_CONFIRMED / null never mean fully repaid.
@@ -347,13 +372,36 @@ export type SharedRunsRead = {
 /** Unbound candidates examined per read: the oldest after the claim (an approval's own run usually starts right after it is applied) and the newest. */
 const CANDIDATES_OLDEST = 4, CANDIDATES_NEWEST = 4, BOUND_READS = 16, LISTING_PAGE = 25;
 export async function sharedRunsRead(h: HandoffRecord, runtime: EngineRuntime, handoffs: HandoffStore): Promise<SharedRunsRead | null> {
-  if (h.status !== 'APPLIED' || !h.shareStatus || !h.claimed || !h.claimedAt || !h.plan.flow || !runtime.runs || !runtime.record) return null;
+  if (h.status !== 'APPLIED' || !h.shareStatus || !h.claimed || !h.claimedAt || !h.plan.flow) return null;
+  if (h.plan.flow === 'bitcoin-transfer') {
+    const rows = await mapBounded(h.runIds, READ_FAN_OUT, async id => handoffs.sharedBitcoinRun?.(h.handoffId, id).catch(() => null));
+    // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a bound Bitcoin-origin conversion's own deposit run is part of it (its receipt says the deposit), never a
+    // run that is missing from this list.
+    const deposits = new Set(rows.flatMap(row => row?.bridge ? [bitcoinBridgeDepositRun(row.bridge)].filter((id): id is string => id !== null) : []));
+    const expected = h.runIds.filter(id => !deposits.has(id)).length;
+    const runs = rows.flatMap((row, index): RunProgress[] => {
+      if (!row || deposits.has(h.runIds[index]!)) return [];
+      const { run, evidence } = row, bridge = row.bridge ? bitcoinBridgeReceipt(row.bridge) : null;
+      // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin conversion ends refunded only with its verified refund (evidence REFUNDED, the refund recorded).
+      const refundVerified = bridge !== null && !run.needsObservation && run.status === 'REFUNDED' && evidence?.bundle.outcome === 'REFUNDED' && bridge.refund !== null;
+      return [{ executionId: run.runId, flow: run.flow, status: run.status, reconciled: !!evidence && run.status === 'RECONCILED',
+        terminal: ['RECONCILED', 'NOT_EXECUTED', 'CANCELLED'].includes(run.status) || refundVerified, errorCode: run.errorCode, updatedAt: run.updatedAt,
+        ...refundVerified ? { refundVerified: true as const } : {},
+        ...run.needsObservation ? { observing: true as const } : {}, evidenceEnvironment: evidence?.bundle.environment ?? null,
+        evidenceOutcome: evidence?.bundle.outcome ?? null, evidenceBundleHash: evidence?.bundleHash ?? null,
+        ...bridge ? { bitcoinBridge: bridge, lifecycle: bitcoinBridgeLifecycle(bridge, { hasEvidence: !!evidence, refundVerified }) } : {} }];
+    });
+    return { runs, complete: runs.length === expected, truncated: false };
+  }
+  if (!runtime.runs || !runtime.record) return null;
   const flow = h.plan.flow, owner = h.claimed.address, claimedAt = h.claimedAt, readRecord = runtime.record, listed = await runtime.runs(flow, owner);
   if (!listed.ok) return { runs: [], complete: false, truncated: false };
   // Runs already bound to this approval are its own: they are always read again (whatever newer runs the wallet made since), so a run that
   // executed is never dropped from the window by later activity. Unbound runs after the claim are examined in a bounded window.
   const afterClaim = listed.value.filter(r => Date.parse(r.updatedAt) >= h.claimedAt!.getTime() - 1_000), bound = h.runIds.slice(-BOUND_READS);
-  const unbound = afterClaim.filter(r => !h.runIds.includes(r.runId)).map(r => r.runId);
+  // A repeated automation can have the same owner and workflow every week. Never infer which
+  // occurrence a run belongs to by scanning the owner's activity.
+  const unbound = h.requesterKind === 'AUTOMATION_RULE' && h.requesterContext.tracksSettlement === true ? [] : afterClaim.filter(r => !h.runIds.includes(r.runId)).map(r => r.runId);
   const window = unbound.length <= CANDIDATES_OLDEST + CANDIDATES_NEWEST ? unbound
     : [...unbound.slice(0, CANDIDATES_NEWEST), ...unbound.slice(-CANDIDATES_OLDEST)];
   const truncated = h.runIds.length > BOUND_READS || unbound.length > window.length
@@ -414,7 +462,7 @@ export async function sharedRunsRead(h: HandoffRecord, runtime: EngineRuntime, h
  */
 export async function approvalRunIds(h: HandoffRecord, runtime: EngineRuntime): Promise<{ readonly runIds: readonly string[]; readonly complete: boolean }> {
   const ids = new Set(h.runIds);
-  if (!h.claimed || !h.claimedAt || !h.plan.flow) return { runIds: [...ids], complete: true };
+  if (h.plan.flow === 'bitcoin-transfer' || !h.claimed || !h.claimedAt || !h.plan.flow) return { runIds: [...ids], complete: true };
   if (!runtime.runs || !runtime.record) return { runIds: [...ids], complete: false };
   const flow = h.plan.flow, owner = h.claimed.address, listed = await runtime.runs(flow, owner);
   if (!listed.ok) return { runIds: [...ids], complete: false };
@@ -467,7 +515,7 @@ export async function approvalProgress(h: HandoffRecord, runtime: EngineRuntime,
     note: run ? null : h.status === 'PENDING' ? 'Waiting for the owner to open the approval and prove their wallets.' : null };
   const shared = await sharedRunsRead(h, runtime, handoffs);
   // A receipt link grants no read access: the existing Dashboard still requires the execution owner's authenticated wallet.
-  const runs = shared?.runs.map(run => origin ? { ...run, receiptUrl: run.reconciled || run.refundVerified ? `${origin}/app/dashboard/runs/${encodeURIComponent(run.executionId)}` : null } : run);
+  const runs = shared?.runs.map(run => origin && run.flow !== 'bitcoin-transfer' ? { ...run, receiptUrl: run.reconciled || run.refundVerified ? `${origin}/app/dashboard/runs/${encodeURIComponent(run.executionId)}` : null } : run);
   return { ...status, ...sharing, runs: runs ?? [], runsVisible: shared !== null, workflowRun: null,
     ...shared && !shared.complete ? { runsComplete: false as const, runsReadError: 'RUNS_READ_FAILED' } : {},
     ...shared?.truncated && !shared.runs.length ? { runsTruncated: true as const } : {},

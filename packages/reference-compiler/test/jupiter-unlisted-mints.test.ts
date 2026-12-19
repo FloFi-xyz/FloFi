@@ -96,3 +96,25 @@ describe('Jupiter swaps of an exact unlisted mint, verified on chain before any 
     expect(review.output).toEqual({ symbol: 'USDT', mint: T.USDT.mint, decimals: 6 });
   });
 });
+
+describe('BUILD-NORA-001: the listed BRS mint is still read from the chain before any route (not part of the pinned slot read)', () => {
+  const BRS: Side = { address: T.BRS.mint, decimals: 6 };
+  const withBrs = (program?: 'token-2022') => setup({ mints: [...MINTS, { mint: T.BRS.mint, decimals: 6, priceMicroUsd: 175_000n, ...program ? { program } : {} }] });
+  it('reads the BRS mint (and only it) on chain; SOL, USDC and USDT stay unread', async () => {
+    const never: Parameters<typeof verifyUnlistedMints>[0] = async () => { throw new Error('unexpected read'); };
+    await expect(verifyUnlistedMints(never, { input: T.USDC, output: T.BRS })).rejects.toThrow('unexpected read');
+    await expect(verifyUnlistedMints(never, { input: T.BRS, output: T.SOL })).rejects.toThrow('unexpected read');
+  });
+  it('swaps USDC into BRS with its exact mint, 6 decimals and listed symbol through quote, simulation and Review', async () => {
+    const { env, wallet } = withBrs(), wf = workflow(listed('USDC'), BRS, '10000000');
+    const review = await simulateJupiterSwap(wf, wallet.owner, env.http, env.rpc, T0);
+    expect(env.state.sent).toEqual([]);
+    expect(env.state.queries[0]).toMatchObject({ inputMint: T.USDC.mint, outputMint: T.BRS.mint, amount: '10000000' });
+    expect(review.output).toEqual({ symbol: 'BRS', mint: T.BRS.mint, decimals: 6 });
+    expect(() => assertJupiterReview(review, wf, wallet.owner, env.state.blockHeight, T0 + 10_000)).not.toThrow();
+  });
+  it('refuses BRS if the chain ever reports another token program for its mint', async () => {
+    const { env, wallet } = withBrs('token-2022');
+    await expect(simulateJupiterSwap(workflow(listed('USDC'), BRS, '10000000'), wallet.owner, env.http, env.rpc, T0)).rejects.toThrow('SOLANA_TOKEN_PROGRAM_UNSUPPORTED');
+  });
+});

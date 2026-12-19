@@ -57,7 +57,9 @@ describe('BUILD-BASE-001 trusted asset logos', () => {
     expect(trustedAssetLogo({ ...tsla, logoUrl: cbbtc.logoUrl })).toBeNull();
     expect(trustedAssetLogo({ ...cbbtc, chain: tsla.chain })).toBeNull();
     expect(trustedAssetLogo({ ...cbbtc, source: { ...cbbtc.source, provider: 'someone.else' } })).toBeNull();
-    expect(ASSET_LOGO_RULES).toEqual([ROBINHOOD_STOCK_TOKEN_LOGOS, BASE_TOKEN_LIST_LOGOS, ARBITRUM_TOKEN_LIST_LOGOS, ETHEREUM_TOKEN_LIST_LOGOS]);
+    expect(ASSET_LOGO_RULES.slice(0, 4)).toEqual([ROBINHOOD_STOCK_TOKEN_LOGOS, BASE_TOKEN_LIST_LOGOS, ARBITRUM_TOKEN_LIST_LOGOS, ETHEREUM_TOKEN_LIST_LOGOS]);
+    // BUILD-NORA-001: one rule per network Nora publishes BRS on (Ethereum, Base), for Nora's own pinned BRS asset only.
+    expect(ASSET_LOGO_RULES.slice(4).map(rule => [rule.provider, rule.chain])).toEqual([['nora.addresses', 'eip155:1'], ['nora.addresses', 'eip155:8453']]);
     expect(acceptAssetLogo(tsla.logoUrl, ROBINHOOD_STOCK_TOKEN_LOGOS, null)).toBeNull();
   });
 });

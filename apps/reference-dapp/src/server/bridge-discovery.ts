@@ -2,6 +2,7 @@
 import { cloudFlow } from './flow-runtime.ts';
 import { CONVERSATIONAL_DISCOVERY_WINDOW, createUniversalDiscovery, type DiscoveryResult } from './universal-router/discovery.ts';
 import { parseDiscoveryRequest } from './universal-router/requests.ts';
+import { createLayerZeroOftAdapter } from './universal-router/layerzero-oft.ts';
 import { universalRouterMode, universalRouterRuntime } from './universal-router/runtime.ts';
 import type { FlowResult } from './cloud-api-client.ts';
 
@@ -25,5 +26,7 @@ export async function readBridgeDiscovery(request: unknown, env: Readonly<Record
   if (mode === 'off') return { ok: false, code: 'UNIVERSAL_ROUTER_NOT_ENABLED' };
   const runtime = universalRouterRuntime(mode, env);
   return { ok: true, value: await createUniversalDiscovery({ http: runtime.http, apis: runtime.apis, keys: runtime.keys,
+    // BUILD-NORA-002: LayerZero OFT quotes read the verified BRS deployments on chain (public mainnet only).
+    ...runtime.provenance === 'PUBLIC_MAINNET' ? { layerzero: createLayerZeroOftAdapter({ evmRpcs: runtime.evmRpcs, solanaRpc: runtime.solanaRpc }) } : {},
     ...window === 'CONVERSATIONAL' ? { window: CONVERSATIONAL_DISCOVERY_WINDOW } : {}, ...correlationId ? { correlationId } : {} }).discover(parsed, parsed.providers) };
 }

@@ -179,3 +179,13 @@ describe('APPV2 token selector: lending "Try again" (final review LENDING-1)', (
     expect(retrySearchField(null, alone)).toBeNull();
   });
 });
+
+it('uses only supplied wallet-local rows with balances, including verified zeroes, on a fixed network', () => {
+  const html = render({ id: 'assets', kind: 'token', network: 'Solana', networks: ['Solana'], unavailable: [], tokens: ['SOL', 'USDT', 'USDC'],
+    symbol: 'USDT', closing: false, localRows: new Map([['SOL', '0.015'], ['USDT', '0']]), chooseShortcut: vi.fn(), collapse: vi.fn() });
+  expect(count(html, /data-picker-row=""/g)).toBe(3);
+  expect(count(html, /data-picker-balance=""/g)).toBe(2);
+  expect(html).toContain('>0.015</span>');
+  expect(html).toContain('>0</span>');
+  expect(html).not.toMatch(/data-picker-tile|Choose network|BRS/);
+});

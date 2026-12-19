@@ -21,6 +21,11 @@ import styles from './wallet.module.css';
  * language, theme, account presence and the one Disconnect / Log out come from the existing Settings menu (`HeaderSettingsView`). This file
  * decides nothing about a wallet or a session: it draws those values and calls those actions.
  */
+/** BUILD-FLOFI-PRODUCT-FIX-005 (P03): a pair is one toggle; clicking its checked side checks the other, so focus follows the checked side. */
+const focusOther = (button: HTMLButtonElement) => {
+  if (button.getAttribute('aria-checked') !== 'true') return;
+  [...button.parentElement?.querySelectorAll<HTMLButtonElement>('button') ?? []].find(other => other !== button)?.focus();
+};
 const shortAddress = (address: string) => address.length > 13 ? `${address.slice(0, 6)}…${address.slice(-4)}` : address;
 
 export function WalletCard({ wallet, wallets, rail, attention, page, closeDrawer }: {
@@ -170,14 +175,16 @@ function Card({ wallet, wallets, settings, rail, attention, page, closeDrawer }:
           {item.selected && <Icon size={16} stroke={2}>{paths.check}</Icon>}</button>)}
       </div>}
       {active && (wallet.wallets?.length ?? 0) > 1 && <div className={styles.divider} role="separator"/>}
+      {/* BUILD-FLOFI-PRODUCT-FIX-005 (P03): each pair is one toggle — either side, the selected one included, switches to the other value (the same
+          preferences as My account → General). */}
       <div className={styles.row}><span id={`${menuId}-language`}>{tr('Language')}</span>
         <span className={styles.segmented} role="group" aria-labelledby={`${menuId}-language`}>
           {(['PT', 'EN'] as const).map(value => <button key={value} type="button" role="menuitemradio" aria-checked={settings.language === value} lang={value === 'PT' ? 'pt-BR' : 'en'}
-            onClick={() => settings.setLanguage(value)}>{value}</button>)}</span></div>
+            onClick={event => { settings.setLanguage(settings.language === 'PT' ? 'EN' : 'PT'); focusOther(event.currentTarget); }}>{value}</button>)}</span></div>
       <div className={styles.row}><span id={`${menuId}-theme`}>{tr('Theme')}</span>
         <span className={styles.segmented} role="group" aria-labelledby={`${menuId}-theme`}>
           {(['light', 'dark'] as const).map(value => <button key={value} type="button" role="menuitemradio" aria-checked={settings.theme === value}
-            onClick={() => settings.setTheme(value)}>{tr(value === 'light' ? 'Light' : 'Dark')}</button>)}</span></div>
+            onClick={event => { settings.setTheme(settings.theme === 'dark' ? 'light' : 'dark'); focusOther(event.currentTarget); }}>{tr(value === 'light' ? 'Light' : 'Dark')}</button>)}</span></div>
       <div className={styles.divider} role="separator"/>
       {/* Switch wallet switches: to the other ecosystem's connected wallet, or through the existing connection flow for it (a cancel or a refusal
           keeps the wallet shown). The wallets of this browser and of the account are still managed on Credentials, in the navigation. */}

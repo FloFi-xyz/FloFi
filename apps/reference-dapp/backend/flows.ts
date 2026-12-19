@@ -52,6 +52,7 @@ import { createUniversalRouterService, universalNeedsObservation, UNIVERSAL_RUN_
 import { CONVERSATIONAL_DISCOVERY_WINDOW, createUniversalDiscovery } from '../src/server/universal-router/discovery.ts';
 import { createRelayProvider } from '../src/server/universal-router/relay-provider.ts';
 import { createMayanProvider } from '../src/server/universal-router/mayan-provider.ts';
+import { createLayerZeroOftAdapter } from '../src/server/universal-router/layerzero-oft.ts';
 import { universalRouterMode, universalRouterRuntime, universalRouterTransport, type UniversalRouterTransport } from '../src/server/universal-router/runtime.ts';
 import { parseDiscoveryRequest } from '../src/server/universal-router/requests.ts';
 import type { RouteProvider } from '../src/server/router-providers.ts';
@@ -63,6 +64,16 @@ import { createPaymentFlowService, PAYMENT_RUN_ID, paymentNeedsObservation, type
 import { paymentMode, paymentRuntime } from '../src/server/payment-runtime.ts';
 import { MAX_LOG_BYTES } from '@defi-workflow-engine/cloud-runtime';
 import { createManagedWalletEvm, type ManagedEvmExpected } from '../src/server/managed-wallet-evm.ts';
+import { BITCOIN_TRANSFER_ID, bitcoinTransferNeedsObservation, createBitcoinTransferService, type BitcoinTransferRecord } from '../src/server/bitcoin-wallet/transfer-service.ts';
+import { BITCOIN_BRIDGE_ID, bitcoinBridgeNeedsObservation, createBitcoinBridgeService, type BitcoinBridgeRecord, type BitcoinBridgeService } from '../src/server/bitcoin-wallet/bridge-service.ts';
+import { bitcoinOriginBridgeEnabled } from '../src/server/bitcoin-wallet/availability.ts';
+import { mockedUniversalDeployment } from '../src/server/universal-router/mock-deployment.ts';
+import { bitcoinClassifierFrom } from '../src/server/bitcoin-wallet/classifier.ts';
+import { createEsploraBroadcaster, type BitcoinBroadcastOutcome } from '../src/server/bitcoin-wallet/network.ts';
+import { bitcoinIndexerUrls, createBitcoinReader } from '../src/server/universal-router/bitcoin-chain.ts';
+import { isBitcoinTransferAmount } from '../src/domain/bitcoin-amount.ts';
+import { UNIVERSAL_ROUTER_DEPLOYMENT } from '@defi-workflow-engine/action-registry';
+import { parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
 
 export type FlowName = `crosschain-router-${EthereumRouterNetwork}` | 'robinhood-transfer' | 'aave-supply' | 'base-sepolia-swap' | 'solana-devnet-swap' | 'orca-liquidity' | 'jupiter-swap' | 'uniswap-liquidity' | 'crosschain-router'
   /** BUILD-SOLANA-MAINNET-001: Orca Whirlpools liquidity on Solana mainnet-beta (real funds), the same service as `orca-liquidity` on its own storage. */
@@ -82,7 +93,9 @@ export type FlowName = `crosschain-router-${EthereumRouterNetwork}` | 'robinhood
   /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Solana mainnet-beta lending, one flow per independent protocol adapter (Kamino Lend, Jupiter Lend). */
   | 'kamino-lending' | 'jupiter-lend'
   /** BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: Jupiter Perps on Solana mainnet-beta (market open with USDC, full close, the owner's positions). */
-  | 'jupiter-perps';
+  | 'jupiter-perps'
+  /** BUILD-BITCOIN-WALLET-003: owner-signed native BTC transfers on Bitcoin Mainnet (UniSat PSBT signing; FloFi never holds a key). */
+  | 'bitcoin-transfer';
 export type Rpc = (method: string, params: readonly unknown[], context?: { readonly signal?: AbortSignal }) => Promise<unknown>;
 /** Network transport for one flow. Built from configuration in production; replaced by MOCKED chains in tests. */
 export type FlowDeps = { readonly rpc: Rpc; readonly mode: 'live' | 'harness'; readonly env: Readonly<Record<string, string | undefined>>; readonly http?: JupiterHttp;
@@ -701,6 +714,149 @@ const solanaLendingFlow = (name: 'kamino-lending' | 'jupiter-lend', profile: Sol
  * execution additionally needs the explicit owner-execution approval. There is no harness mode. Workers only observe by signature.
  */
 const JUPITER_PERPS_ID = /^jperp-[a-f0-9]{32}$/;
+/**
+ * BUILD-BITCOIN-WALLET-003: native BTC transfers on Bitcoin Mainnet (`btctx-` runs). Every run is bound to the FloFi account that created it (the BFF
+ * passes the verified session's account; the API re-checks it against the request's Flight identity). The only write to Bitcoin — the broadcast of
+ * the owner's verified signed bytes — travels through this flow's transport as `bitcoin_sendRawTransaction`, which the observer (worker) transport
+ * refuses unconditionally. `GRYLOO_BITCOIN_TRANSFER=live` enables the read-only spendable read, Simulate and Review; owner execution additionally needs
+ * `GRYLOO_BITCOIN_TRANSFER_OWNER_EXECUTION=MAINNET_OWNER_APPROVED`, and nothing is spendable without the configured outpoint classifier.
+ */
+const BITCOIN_HARNESS = 'http://127.0.0.1:8552';
+const bitcoinAccount = (value: unknown) => typeof value === 'string' && /^acct_[0-9a-f]{32}$/.test(value);
+const bitcoinAddress = (value: unknown) => typeof value === 'string' && value.length <= 90 && parseBitcoinAddress(value) !== null;
+const bitcoinRequest = (value: unknown) => isObject(value) && Object.keys(value).every(k => ['owner', 'recipient', 'amount', 'wallet', 'handoffId'].includes(k)) &&
+  (value.handoffId === undefined || typeof value.handoffId === 'string' && /^apr_[a-z2-7]{26}$/.test(value.handoffId)) &&
+  bitcoinAddress(value.owner) && bitcoinAddress(value.recipient) && isBitcoinTransferAmount(value.amount) && (value.wallet === 'UNISAT' || value.wallet === 'FLOFI_EMBEDDED');
+const bitcoinCode = (value: unknown) => typeof value === 'string' && /^BITCOIN_[A-Z0-9_]{2,70}$/.test(value);
+const bitcoinSigned = (value: unknown) => typeof value === 'string' && value.length > 0 && value.length <= 800_000;
+const hex64 = (value: unknown) => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+const bitcoinRunId = id(BITCOIN_TRANSFER_ID);
+/** BUILD-BITCOIN-CROSSCHAIN-004: Bitcoin-origin bridge runs (`btcx-`) share this flow's storage, account binding, broadcaster and worker. */
+const bitcoinBridgeRunId = id(BITCOIN_BRIDGE_ID);
+const BITCOIN_FLOW_RUN_ID = /^(btctx|btcx)-[a-f0-9]{32}$/;
+const bitcoinBridgeRequest = (value: unknown) => isObject(value)
+  && Object.keys(value).every(k => ['owner', 'destinationChain', 'outputAsset', 'amount', 'recipient', 'slippageBps', 'handoffId'].includes(k))
+  && bitcoinAddress(value.owner) && typeof value.destinationChain === 'string' && value.destinationChain.length <= 64
+  && isObject(value.outputAsset) && Object.keys(value.outputAsset).every(k => k === 'kind' || k === 'address')
+  && (value.outputAsset.kind === 'NATIVE' || value.outputAsset.kind === 'TOKEN' && typeof value.outputAsset.address === 'string' && value.outputAsset.address.length <= 64)
+  && isBitcoinTransferAmount(value.amount) && typeof value.recipient === 'string' && value.recipient.length <= 90
+  && (value.slippageBps === undefined || Number.isInteger(value.slippageBps)) && (value.handoffId === undefined || typeof value.handoffId === 'string' && /^apr_[a-z2-7]{26}$/.test(value.handoffId));
+const bitcoinTransferUrls = (mode: 'live' | 'harness', env: Readonly<Record<string, string | undefined>>) =>
+  mode === 'harness' ? [`${BITCOIN_HARNESS}/bitcoin`, `${BITCOIN_HARNESS}/bitcoin-secondary`] : bitcoinIndexerUrls(env.GRYLOO_BITCOIN_ESPLORA_URLS);
+/** Which argument of each method carries the FloFi account (the API checks it against the Flight identity). */
+export const BITCOIN_TRANSFER_ACCOUNT_ARGUMENT: Readonly<Record<string, number>> = Object.freeze({ spendable: 0, simulate: 0, list: 0, review: 1, invalidate: 1,
+  begin: 1, walletFailure: 1, submit: 1, rebroadcast: 1, observe: 1, status: 1,
+  bridgeSimulate: 0, bridgeList: 0, bridgeReview: 1, bridgeBegin: 1, bridgeWalletFailure: 1, bridgeSubmit: 1, bridgeObserve: 1, bridgeStatus: 1 });
+const bitcoinTransfer: FlowDefinition = {
+  name: 'bitcoin-transfer', busyCode: 'BITCOIN_TRANSFER_BUSY', runId: BITCOIN_FLOW_RUN_ID, unavailableCode: 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE',
+  methods: {
+    info: { mutates: false, validate: shape() },
+    spendable: { mutates: false, validate: optionalShape(2, bitcoinAccount, bitcoinAddress, bitcoinAddress) },
+    list: { mutates: false, validate: shape(bitcoinAccount) },
+    simulate: { mutates: true, validate: shape(bitcoinAccount, bitcoinRequest) },
+    review: { mutates: true, validate: shape(bitcoinRunId, bitcoinAccount, hex64) },
+    invalidate: { mutates: true, validate: shape(bitcoinRunId, bitcoinAccount) },
+    begin: { mutates: true, validate: shape(bitcoinRunId, bitcoinAccount, bitcoinAddress) },
+    walletFailure: { mutates: true, validate: shape(bitcoinRunId, bitcoinAccount, bitcoinCode) },
+    submit: { mutates: true, validate: shape(bitcoinRunId, bitcoinAccount, bitcoinSigned) },
+    rebroadcast: { mutates: true, validate: shape(bitcoinRunId, bitcoinAccount) },
+    observe: { mutates: true, validate: shape(bitcoinRunId, bitcoinAccount) },
+    status: { mutates: false, validate: shape(bitcoinRunId, bitcoinAccount) },
+    // BUILD-BITCOIN-CROSSCHAIN-004: native BTC → the account networks through Relay (default off: `GRYLOO_BITCOIN_ORIGIN_BRIDGE=enabled`).
+    bridgeInfo: { mutates: false, validate: shape() },
+    bridgeSimulate: { mutates: true, validate: shape(bitcoinAccount, bitcoinBridgeRequest) },
+    bridgeList: { mutates: false, validate: shape(bitcoinAccount) },
+    bridgeReview: { mutates: true, validate: shape(bitcoinBridgeRunId, bitcoinAccount, hex64) },
+    bridgeBegin: { mutates: true, validate: shape(bitcoinBridgeRunId, bitcoinAccount, bitcoinAddress) },
+    bridgeWalletFailure: { mutates: true, validate: shape(bitcoinBridgeRunId, bitcoinAccount, bitcoinCode) },
+    bridgeSubmit: { mutates: true, validate: shape(bitcoinBridgeRunId, bitcoinAccount, bitcoinSigned) },
+    bridgeObserve: { mutates: true, validate: shape(bitcoinBridgeRunId, bitcoinAccount) },
+    bridgeStatus: { mutates: false, validate: shape(bitcoinBridgeRunId, bitcoinAccount) },
+  },
+  transport: (mode, env) => {
+    // The one submitting method of this flow; observer transports reject it (`SUBMISSION_METHODS` in app.ts).
+    const broadcast = createEsploraBroadcaster(bitcoinTransferUrls(mode, env));
+    return { rpc: async (method, params) => {
+      if (method !== 'bitcoin_sendRawTransaction' || typeof params[0] !== 'string' || typeof params[1] !== 'string') throw new Error('BITCOIN_TRANSFER_RPC_METHOD_INVALID');
+      return broadcast(params[0], params[1]);
+    },
+    // BUILD-BITCOIN-CROSSCHAIN-004: the universal router's read clients and provider transport (Relay quotes and status; destination verification).
+    ...bitcoinOriginBridgeEnabled(env) ? { universal: universalRouterTransport(mode, env) } : {} };
+  },
+  create(storage, { rpc, mode, env, universal }) {
+    const harness = mode === 'harness';
+    const reader = createBitcoinReader(bitcoinTransferUrls(mode, env), { finalConfirmations: UNIVERSAL_ROUTER_DEPLOYMENT.bitcoin.finalConfirmations,
+      proofOfWork: harness ? 'MOCKED' : 'MAINNET' });
+    const s = createBitcoinTransferService({ storage, reader, provenance: harness ? 'MOCKED' : 'PUBLIC_MAINNET',
+      classifier: bitcoinClassifierFrom(harness ? { ...env, GRYLOO_BITCOIN_UNISAT_API_URL: `${BITCOIN_HARNESS}/unisat` } : env),
+      broadcaster: (rawHex, txid) => rpc('bitcoin_sendRawTransaction', [rawHex, txid]) as Promise<BitcoinBroadcastOutcome>,
+      executionEnabled: harness || env.GRYLOO_BITCOIN_TRANSFER_OWNER_EXECUTION === 'MAINNET_OWNER_APPROVED' });
+    const table: Record<string, (args: Args) => Promise<unknown>> = {
+      // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: whether this deployment runs Bitcoin-origin conversions (GRYLOO_BITCOIN_ORIGIN_BRIDGE), so a handoff
+      // that cannot run here is refused when it is requested, not after the owner opened it.
+      info: async () => ({ ...await s.info(), bitcoinOriginBridge: bridge !== null }),
+      spendable: ([, o, r]) => s.spendable(o as string, r as string | undefined),
+      list: ([a]) => s.list(a as string),
+      simulate: ([a, r]) => s.simulate(a as string, r as Parameters<typeof s.simulate>[1]),
+      review: ([i, a, c]) => s.review(i as string, a as string, c as string),
+      invalidate: ([i, a]) => s.invalidate(i as string, a as string),
+      begin: ([i, a, o]) => s.begin(i as string, a as string, o as string),
+      walletFailure: ([i, a, c]) => s.walletFailure(i as string, a as string, c as string),
+      submit: ([i, a, t]) => s.submit(i as string, a as string, t),
+      rebroadcast: ([i, a]) => s.rebroadcast(i as string, a as string),
+      // An account's own run only (the worker observes through `observe` below, without an account).
+      observe: async ([i, a]) => { await s.status(i as string, a as string); return s.observe(i as string); },
+      status: ([i, a]) => s.status(i as string, a as string),
+    };
+    // BUILD-BITCOIN-CROSSCHAIN-004: the Bitcoin-origin coordinator on the same storage and transfer service (shared outpoint reservations).
+    let bridge: BitcoinBridgeService | null = null;
+    if (universal && bitcoinOriginBridgeEnabled(env)) {
+      const runtime = universalRouterRuntime(mode, env, universal);
+      bridge = createBitcoinBridgeService({ storage, transfers: s, evmRpcs: runtime.evmRpcs, solanaRpc: runtime.solanaRpc, bitcoin: reader,
+        relay: createRelayProvider({ http: runtime.http, ...runtime.apis.relay ? { api: runtime.apis.relay } : {}, ...runtime.keys.relay ? { apiKey: runtime.keys.relay } : {} }),
+        provenance: harness ? 'MOCKED' : 'PUBLIC_MAINNET', enabled: true, ...harness ? { deployment: mockedUniversalDeployment() } : {} });
+    }
+    const b = (): BitcoinBridgeService => bridge ?? (() => { throw new Error('BITCOIN_ORIGIN_BRIDGE_NOT_ENABLED'); })();
+    Object.assign(table, {
+      bridgeInfo: async () => ({ enabled: bridge !== null, executionEnabled: bridge !== null && (harness || env.GRYLOO_BITCOIN_TRANSFER_OWNER_EXECUTION === 'MAINNET_OWNER_APPROVED') }),
+      bridgeSimulate: ([a, r]: Args) => b().simulate(a as string, r as Parameters<BitcoinBridgeService['simulate']>[1]),
+      bridgeList: ([a]: Args) => b().list(a as string),
+      bridgeReview: ([i, a, c]: Args) => b().review(i as string, a as string, c as string),
+      bridgeBegin: ([i, a, o]: Args) => b().begin(i as string, a as string, o as string),
+      bridgeWalletFailure: ([i, a, c]: Args) => b().walletFailure(i as string, a as string, c as string),
+      bridgeSubmit: ([i, a, t]: Args) => b().submit(i as string, a as string, t),
+      // An account's own run only (the worker observes through `observe` below, without an account).
+      bridgeObserve: async ([i, a]: Args) => { await b().status(i as string, a as string); return b().observe(i as string); },
+      bridgeStatus: ([i, a]: Args) => b().status(i as string, a as string),
+    });
+    const bridged = (runId: string) => BITCOIN_BRIDGE_ID.test(runId);
+    return { call: (method, args) => table[method]!(args), load: runId => bridged(runId) ? b().load(runId) : s.load(runId),
+      observe: runId => bridged(runId) ? b().observe(runId) : s.observe(runId) };
+  },
+  needsObservation: record => bitcoinBridgeNeedsObservation(record) || bitcoinTransferNeedsObservation(record),
+  projector: (name, bytes) => {
+    if (!name.endsWith('.jsonl')) return null;
+    if (name.startsWith('btcx-')) {
+      // BUILD-BITCOIN-CROSSCHAIN-004: a Bitcoin-origin run. Its deposit is a `btctx-` run of its own (projected below); txids stay in the record.
+      const bridge = lastRecord<BitcoinBridgeRecord>(bytes), observe = bitcoinBridgeNeedsObservation(bridge), evidence = evidenceOf(bridge);
+      return { run: { runId: bridge.id, workflowId: bridge.id, flow: 'bitcoin-transfer', status: bridge.verdict !== 'PENDING' ? bridge.verdict : bridge.status,
+        provenance: bridge.provenance, ownerAccount: null, recoveryOf: null, errorCode: errorCode(bridge.error), needsObservation: observe, hasEvidence: evidence !== null,
+        attempts: [], journal: [] },
+      work: work('bitcoin-transfer', bridge.id, observe, 60_000, evidence !== null) };
+    }
+    const record = lastRecord<BitcoinTransferRecord>(bytes), attempt = record.attempt, observe = bitcoinTransferNeedsObservation(record);
+    const evidence = evidenceOf(record);
+    // A Bitcoin txid is not an EVM or Solana hash (the projection's CHECK); it stays in the durable record, which every surface reads.
+    return { run: { runId: record.id, workflowId: record.id, flow: 'bitcoin-transfer',
+      status: record.verdict !== 'PENDING' ? record.verdict : attempt ? attempt.state : record.authorization ? 'AUTHORIZED' : 'SIMULATED',
+      provenance: record.provenance, ownerAccount: null, recoveryOf: null, errorCode: errorCode(record.error), needsObservation: observe, hasEvidence: evidence !== null,
+      attempts: attempt ? [{ attemptId: `${record.id}.transfer`, step: 'TRANSFER', state: attempt.state, nonce: null, transactionHash: null, preparedAtBlock: null,
+        reconciled: false }] : [],
+      journal: journalRows(record.journal as TransferRecord['journal']) },
+    work: work('bitcoin-transfer', record.id, observe, 30_000, evidence !== null) };
+  },
+  evidence: record => evidenceOf(record as BitcoinTransferRecord),
+};
 const jupiterPerps: FlowDefinition = {
   name: 'jupiter-perps', busyCode: 'JUPITER_PERPS_BUSY', runId: JUPITER_PERPS_ID, unavailableCode: 'JUPITER_PERPS_SERVICE_UNAVAILABLE',
   methods: { ...solanaSwapMethods(JUPITER_PERPS_ID), positions: { mutates: false, validate: shape(solanaOwner) } },
@@ -1019,11 +1175,17 @@ const crosschainUniversal: FlowDefinition = {
     const s = createUniversalRouterService({ storage, evmRpcs: runtime.evmRpcs, solanaRpc: runtime.solanaRpc, ...runtime.bitcoin ? { bitcoin: runtime.bitcoin } : {},
       providers: { relay: createRelayProvider({ http: runtime.http, ...runtime.apis.relay ? { api: runtime.apis.relay } : {}, ...runtime.keys.relay ? { apiKey: runtime.keys.relay } : {} }),
         // BUILD-FLOFI-MAYAN-INTEGRATION-001: Mayan's direct FAST_MCTP executes against its official mainnet deployments only (never the loopback harness).
-        ...runtime.provenance === 'PUBLIC_MAINNET' ? { mayan: createMayanProvider({ http: runtime.http }) } : {} },
+        ...runtime.provenance === 'PUBLIC_MAINNET' ? { mayan: createMayanProvider({ http: runtime.http }),
+          // BUILD-NORA-002: LayerZero OFT reads and quotes the verified BRS deployments on chain (mainnet pins only; never the loopback harness).
+          layerzero: createLayerZeroOftAdapter({ evmRpcs: runtime.evmRpcs, solanaRpc: runtime.solanaRpc }) } : {} },
       provenance: runtime.provenance, executionEnabled: runtime.executionEnabled, ...runtime.mockedDeployment ? { mockedDeployment: runtime.mockedDeployment } : {},
+      // BUILD-NORA-002: no price reader here (the automations price configuration does not load under the backend's plain Node): routes whose costs are
+      // not all inside their quotes are ranked by dominance only and refused as not comparable otherwise (BRS has no verified price in any case).
       koraEnabled: readKoraGasConfig(env).enabled });
-    const discovery = createUniversalDiscovery({ http: runtime.http, apis: runtime.apis, keys: runtime.keys });
-    const conversational = createUniversalDiscovery({ http: runtime.http, apis: runtime.apis, keys: runtime.keys, window: CONVERSATIONAL_DISCOVERY_WINDOW });
+    // BUILD-NORA-002: LayerZero OFT quotes read the verified BRS deployments on chain (public mainnet only).
+    const layerzero = runtime.provenance === 'PUBLIC_MAINNET' ? { layerzero: createLayerZeroOftAdapter({ evmRpcs: runtime.evmRpcs, solanaRpc: runtime.solanaRpc }) } : {};
+    const discovery = createUniversalDiscovery({ http: runtime.http, apis: runtime.apis, keys: runtime.keys, ...layerzero });
+    const conversational = createUniversalDiscovery({ http: runtime.http, apis: runtime.apis, keys: runtime.keys, window: CONVERSATIONAL_DISCOVERY_WINDOW, ...layerzero });
     const table: Record<string, (args: Args) => Promise<unknown>> = {
       info: async () => ({ executionEnabled: s.executionEnabled }),
       discover: async ([r, w]) => { const request = parseDiscoveryRequest(r); return (w === 'CONVERSATIONAL' ? conversational : discovery).discover(request, request.providers); },
@@ -1251,7 +1413,7 @@ export const FLOWS: Readonly<Record<FlowName, FlowDefinition>> = Object.freeze({
   'solana-transfer': solanaTransferFlow('solana-transfer', SOLANA_MAINNET_TRANSFER), 'solana-devnet-transfer': solanaTransferFlow('solana-devnet-transfer', SOLANA_DEVNET_TRANSFER),
   'crosschain-universal': crosschainUniversal, 'managed-wallet-evm': managedWalletEvm,
   'kamino-lending': solanaLendingFlow('kamino-lending', KAMINO_LEND_MAINNET), 'jupiter-lend': solanaLendingFlow('jupiter-lend', JUPITER_LEND_MAINNET),
-  'jupiter-perps': jupiterPerps });
+  'jupiter-perps': jupiterPerps, 'bitcoin-transfer': bitcoinTransfer });
 export const isFlowName = (value: string): value is FlowName => Object.hasOwn(FLOWS, value);
 
 /**
@@ -1287,6 +1449,9 @@ function configuredFlowMode(flow: FlowName, env: Readonly<Record<string, string 
   // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: `GRYLOO_JUPITER_PERPS=live` enables the read-only positions / Simulate / Review; owner execution
   // additionally needs GRYLOO_JUPITER_PERPS_OWNER_EXECUTION. No harness mode exists for this flow.
   if (flow === 'jupiter-perps') return jupiterPerpsMode(env);
+  // BUILD-BITCOIN-WALLET-003: `GRYLOO_BITCOIN_TRANSFER=live` (read-only spendable reads, Simulate, Review); owner execution additionally needs
+  // GRYLOO_BITCOIN_TRANSFER_OWNER_EXECUTION. The MOCKED loopback harness wins.
+  if (flow === 'bitcoin-transfer') return env.GRYLOO_BITCOIN_TRANSFER_HARNESS === 'MOCKED_LOOPBACK_ONLY' ? 'harness' : env.GRYLOO_BITCOIN_TRANSFER === 'live' ? 'live' : 'off';
   // Base Sepolia Uniswap v3 liquidity (test tokens): explicit backend enablement; the MOCKED loopback harness wins.
   if (flow === 'uniswap-liquidity')
     return env.GRYLOO_UNISWAP_LIQUIDITY_HARNESS === 'MOCKED_LOOPBACK_ONLY' ? 'harness' : env.GRYLOO_UNISWAP_LIQUIDITY_TESTNET === 'live' ? 'live' : 'off';
@@ -1352,5 +1517,5 @@ const DISABLED: Readonly<Record<FlowName, string>> = { 'robinhood-transfer': 'TR
   'solana-transfer': 'SOLANA_TRANSFER_PUBLIC_MAINNET_NOT_ENABLED', 'solana-devnet-transfer': 'SOLANA_TRANSFER_PUBLIC_DEVNET_NOT_ENABLED',
   'crosschain-universal': 'UNIVERSAL_ROUTER_NOT_ENABLED', 'managed-wallet-evm': 'FLOFI_WALLET_NETWORK_UNSUPPORTED',
   'kamino-lending': SOLANA_LENDING_DEPLOYMENT['kamino-lend'].disabledCode, 'jupiter-lend': SOLANA_LENDING_DEPLOYMENT['jupiter-lend'].disabledCode,
-  'jupiter-perps': JUPITER_PERPS_DEPLOYMENT.disabledCode };
+  'jupiter-perps': JUPITER_PERPS_DEPLOYMENT.disabledCode, 'bitcoin-transfer': 'BITCOIN_TRANSFER_NOT_ENABLED' };
 export const disabledCode = (flow: FlowName) => DISABLED[flow];

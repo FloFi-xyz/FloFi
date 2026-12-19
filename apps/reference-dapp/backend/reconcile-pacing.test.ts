@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 import { backoffMs } from '@defi-workflow-engine/cloud-runtime';
-import { BITCOIN_CONFIRMATION_CADENCE_MS, reconcileDelayMs, SETTLEMENT_CADENCE_MS, SETTLEMENT_WINDOW_MS, SETTLING_OUTCOMES, TRANSIENT_RETRY_MS } from './reconcile-pacing.ts';
+import { BITCOIN_CONFIRMATION_CADENCE_MS, BITCOIN_UNCONFIRMED_CADENCE_MS, BITCOIN_UNCONFIRMED_FAST_MS, reconcileDelayMs, SETTLEMENT_CADENCE_MS, SETTLEMENT_WINDOW_MS, SETTLING_OUTCOMES, TRANSIENT_RETRY_MS } from './reconcile-pacing.ts';
 import { ADVANCE_RETRY_MS } from '../src/workflow-runs/state-machine.ts';
 
 const createdAt = new Date('2026-11-25T12:00:00Z'), mid = () => 0.5;
@@ -71,5 +71,12 @@ describe('reconcile pacing (execution reconciliation regression)', () => {
     expect(500 * BITCOIN_CONFIRMATION_CADENCE_MS * 0.8).toBeGreaterThan(24 * 3_600_000);
     // Any other reason keeps the ordinary pacing.
     expect(reconcileDelayMs({ ...base, reason: 'UNIVERSAL_DESTINATION_PENDING', now: at(60_000), deliveries: 3 })).toBeLessThanOrEqual(18_000);
+  });
+  it('BUILD-BITCOIN-WALLET-003: an unconfirmed native BTC transfer keeps the backoff for a day, then is observed hourly within one item\'s budget', () => {
+    const base = { outcome: null, createdAt, reason: 'BITCOIN_TRANSFER_UNCONFIRMED', random: mid };
+    expect(reconcileDelayMs({ ...base, now: at(60_000), deliveries: 2 })).toBeLessThanOrEqual(36_000);
+    expect(reconcileDelayMs({ ...base, now: at(BITCOIN_UNCONFIRMED_FAST_MS + 1), deliveries: 200 })).toBe(BITCOIN_UNCONFIRMED_CADENCE_MS);
+    // A first day at the backoff (at most one delivery per ~12 s, then per ~8 min at its cap) plus six hourly days stays inside 500 deliveries.
+    expect(Math.ceil(BITCOIN_UNCONFIRMED_FAST_MS / (600_000 * 0.8)) + 20 + Math.ceil(6 * 24 * 3_600_000 / (BITCOIN_UNCONFIRMED_CADENCE_MS * 0.8))).toBeLessThan(500);
   });
 });

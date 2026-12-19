@@ -4,7 +4,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const analyze = vi.fn(), acquire = vi.fn();
-vi.mock('../server/flight-access', () => ({ withFlightAccess: (work: () => unknown) => work() }));
 vi.mock('../server/portfolio-intelligence', () => ({ portfolioIntelligence: { analyze } }));
 vi.mock('../server/portfolio-admission', () => ({ portfolioLimiter: () => ({ acquire }) }));
 const { analyzePortfolioAction } = await import('./portfolio-intelligence-action');

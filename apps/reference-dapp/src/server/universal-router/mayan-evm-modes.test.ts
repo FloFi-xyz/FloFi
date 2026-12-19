@@ -24,7 +24,7 @@ function recordedRpc(chainId: string, txs: Record<string, unknown>[], receipts: 
     if (method === 'eth_getTransactionReceipt') return receipts.find(r => r.transactionHash === params[0]) ?? null;
     if (method === 'eth_getTransactionByHash') return txs.find(t => t.hash === params[0]) ?? null;
     if (method === 'eth_getBlockByNumber') {
-      if (params[0] === 'finalized') return { number: '0xffffffff', hash: '0x' + '1'.repeat(64) };
+      if (params[0] === 'safe') return { number: '0xffffffff', hash: '0x' + '1'.repeat(64) };
       const r = receipts.find(x => x.blockNumber === params[0])!;
       return { number: r.blockNumber, hash: r.blockHash, timestamp: '0x6750ab00', transactions: Array.from({ length: Number(r.transactionIndex) + 1 },
         (_, i) => i === Number(r.transactionIndex) ? r.transactionHash : '0x' + '0'.repeat(64)) };

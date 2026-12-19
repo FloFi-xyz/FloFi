@@ -8,13 +8,13 @@
  *    execution capability registry is resolved on that exact IR. "Supported by code" is the registry's verdict; demonstrated
  *    evidence is the registry's ceiling (often none). Deployment enablement is added by the caller from the runtime.
  */
-import { ETHEREUM_BASE_ASSETS, ARBITRUM_BASE_ASSETS, AAVE_V3_LENDING_PROFILES, executionCapabilityRegistry, LENDING_BASE_SEPOLIA, resolveNodeCapability, ROBINHOOD_BASE_ASSETS, BASE_BASE_ASSETS,
+import { NORA_BRS_OFT_ROUTES, ETHEREUM_BASE_ASSETS, ARBITRUM_BASE_ASSETS, AAVE_V3_LENDING_PROFILES, executionCapabilityRegistry, LENDING_BASE_SEPOLIA, resolveNodeCapability, ROBINHOOD_BASE_ASSETS, BASE_BASE_ASSETS,
   resolveWorkflowCapability, SOLANA_DEVNET_CHAIN, SOLANA_DEVNET_TOKENS, SOLANA_MAINNET_CHAIN, SOLANA_MAINNET_TOKENS, SOLANA_MAINNET_TRANSFER, SOLANA_TRANSFER_PROFILES, UNISWAP_LIQUIDITY_PROFILES,
-  NATIVE_TRANSFER_PROFILES, ORCA_LIQUIDITY_PROFILES, ROBINHOOD_TESTNET_TRANSFER, SOLANA_LENDING_PROFILES, solanaLendingAssetOf,
+  NATIVE_TRANSFER_PROFILES, NORA_BRS_SOURCE, ORCA_LIQUIDITY_PROFILES, ROBINHOOD_TESTNET_TRANSFER, SOLANA_LENDING_PROFILES, solanaLendingAssetOf,
   type CapabilityDimension, type EvidenceMaturity, type ExecutionEnvironment } from '@defi-workflow-engine/action-registry';
 import { createBaseSepoliaReviewContext, createEthereumSepoliaReviewContext } from '@defi-workflow-engine/reference-linter';
 import { ROUTER_PAIRS } from '@defi-workflow-engine/workflow-contracts';
-import { composeStrategy, dappReviewContext, NETWORKS, strategyNetwork } from './strategy-engine';
+import { composeStrategy, dappReviewContext, destinationNetworkFacts, NETWORKS, strategyNetwork } from './strategy-engine';
 import { STRATEGY_EXAMPLES } from './strategy-examples';
 import { networkCatalog } from '../domain/asset-catalogs';
 import { isDestinationOnlyNetwork, NETWORK_IDS, PUBLIC_NETWORK_IDS, PUBLIC_STRATEGY_ACTIONS, type DestinationNetworkId, type NetworkId, type StrategyAction, type StrategySpec } from './strategy-spec';
@@ -38,7 +38,7 @@ export const strategyInScope = (strategy: StrategySpec): boolean => [strategyNet
 const actionsOn = (network: NetworkId): StrategyAction[] => [...new Set(STRATEGY_EXAMPLES.filter(e => strategyNetwork(e.strategy) === network ||
   e.strategy.action === 'bridge' && e.strategy.destinationNetwork === network).map(e => e.strategy.action))];
 
-export type NetworkInfo = { readonly id: NetworkId; readonly name: string; readonly chainId: string; readonly class: 'MAINNET' | 'TESTNET' | 'DEVNET';
+export type NetworkInfo = { readonly id: DestinationNetworkId; readonly name: string; readonly chainId: string; readonly class: 'MAINNET' | 'TESTNET' | 'DEVNET';
   readonly funds: 'REAL_FUNDS' | 'TEST_FUNDS'; readonly actions: readonly StrategyAction[] };
 /**
  * BUILD-FLOFI-MAINNET-PRODUCT-001: the networks of `scope`. The public product lists mainnets only (each with its public actions); engineering
@@ -46,12 +46,14 @@ export type NetworkInfo = { readonly id: NetworkId; readonly name: string; reado
  */
 const networksOf = (scope: NetworkScope): readonly NetworkId[] => scope === 'ENGINEERING' ? NETWORK_IDS : PUBLIC_NETWORK_IDS;
 export function supportedNetworks(scope: NetworkScope): readonly NetworkInfo[] {
-  return networksOf(scope).map(id => ({ id, name: NETWORKS[id].label, chainId: NETWORK_CHAINS[id], class: NETWORKS[id].class,
-    funds: NETWORKS[id].class === 'MAINNET' ? 'REAL_FUNDS' : 'TEST_FUNDS', actions: actionsOn(id).filter(action => scope === 'ENGINEERING' || PUBLIC_STRATEGY_ACTIONS.includes(action)) }));
+  return [...networksOf(scope).map<NetworkInfo>(id => ({ id, name: NETWORKS[id].label, chainId: NETWORK_CHAINS[id], class: NETWORKS[id].class,
+    funds: NETWORKS[id].class === 'MAINNET' ? 'REAL_FUNDS' : 'TEST_FUNDS', actions: actionsOn(id).filter(action => scope === 'ENGINEERING' || PUBLIC_STRATEGY_ACTIONS.includes(action)) })),
+    // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: Bitcoin is also a bridge source (a Bitcoin-origin conversion), besides a native BTC transfer.
+    { id: 'bitcoin', name: 'Bitcoin', chainId: BITCOIN_MAINNET, class: 'MAINNET', funds: 'REAL_FUNDS', actions: ['transfer', 'bridge'] }];
 }
 
 /** A null address is the chain's native currency, never an ERC-20 identity. */
-export type AssetInfo = { readonly network: NetworkId; readonly chainId: string; readonly symbol: string; readonly address: string | null; readonly decimals: number;
+export type AssetInfo = { readonly network: DestinationNetworkId; readonly chainId: string; readonly symbol: string; readonly address: string | null; readonly decimals: number;
   readonly actions: readonly StrategyAction[]; readonly sources: readonly string[] };
 type Entry = { chain: string; symbol: string; address: string | null; decimals: number; action: StrategyAction; source: string };
 /** The catalog tokens discovery offers as Universal Bridge assets (besides the native coin). */
@@ -82,7 +84,7 @@ function assetEntries(): Entry[] {
   // address with its decimals and token program, and verified on chain.
   for (const profile of SOLANA_TRANSFER_PROFILES) for (const a of profile.assets)
     out.push({ chain: profile.chain, symbol: a.symbol, address: a.mint, decimals: a.decimals, action: 'transfer', source: `solana-transfer:${profile.network}` });
-  // KAN-20: a Solana Batch Payment pays exactly the verified mainnet transfer assets (SOL, USDC, USDT); never Devnet, never another mint.
+  // KAN-20: a Solana Batch Payment pays exactly the verified mainnet transfer assets (SOL, USDC, USDT, BRS); never Devnet, never another mint.
   for (const a of SOLANA_MAINNET_TRANSFER.assets)
     out.push({ chain: SOLANA_MAINNET_TRANSFER.chain, symbol: a.symbol, address: a.mint, decimals: a.decimals, action: 'batch_payment', source: 'solana-batch-payment:Solana' });
   for (const profile of ORCA_LIQUIDITY_PROFILES) for (const t of [profile.token0, profile.token1])
@@ -105,8 +107,13 @@ function assetEntries(): Entry[] {
   for (const [catalog, name] of [[ROBINHOOD_BASE_ASSETS, 'robinhood'], [BASE_BASE_ASSETS, 'base'], [ARBITRUM_BASE_ASSETS, 'arbitrum-one'], [ETHEREUM_BASE_ASSETS, 'ethereum']] as const)
     for (const t of (networkCatalog(catalog.chain) ?? catalog).assets)
       // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: a Batch Payment pays native ETH or a catalog ERC-20, never a Stock Token.
-      for (const action of [...(t.kind === 'NATIVE' ? ['swap', 'bridge', 'transfer'] as const : UNIVERSAL_BRIDGE_TOKENS.includes(t.symbol)
-        ? ['swap', 'add_liquidity', 'bridge', 'transfer'] as const : ['swap', 'add_liquidity', 'transfer'] as const), ...'stock' in t && t.stock ? [] : ['batch_payment'] as const]
+      // BUILD-NORA-001: an issuer-pinned asset (Nora's BRS) is discovered for transfers only: catalog swaps and positions need a Uniswap v3 pool, which
+      // listing does not prove (none exists for BRS on Base or Ethereum today). A swap can still be authored; its quote decides, and fails closed.
+      // BUILD-NORA-002: and for bridges only where its own LayerZero OFT route executes from that network (Base and Ethereum; Solana-source sends are not).
+      for (const action of [...(t.kind === 'NATIVE' ? ['swap', 'bridge', 'transfer'] as const : t.source.provider === NORA_BRS_SOURCE.provider
+        ? NORA_BRS_OFT_ROUTES.some(r => r.source === catalog.chain && r.status === 'EXECUTABLE') ? ['transfer', 'bridge'] as const : ['transfer'] as const
+        : UNIVERSAL_BRIDGE_TOKENS.includes(t.symbol) ? ['swap', 'add_liquidity', 'bridge', 'transfer'] as const : ['swap', 'add_liquidity', 'transfer'] as const),
+        ...'stock' in t && t.stock ? [] : ['batch_payment'] as const]
         .filter(action => actionsOn(name).includes(action)))
         out.push({ chain: catalog.chain, symbol: t.symbol, address: t.address, decimals: t.decimals, action,
           source: action === 'bridge' ? `crosschain-universal:${name}` : `${name}-catalog:${action}` });
@@ -116,7 +123,7 @@ function assetEntries(): Entry[] {
   return out;
 }
 /** Every asset a strategy can name, grouped by chain and address (one symbol can be two tokens on one network). */
-export function supportedAssets(scope: NetworkScope, network?: NetworkId): readonly AssetInfo[] {
+export function supportedAssets(scope: NetworkScope, network?: DestinationNetworkId): readonly AssetInfo[] {
   const merged = new Map<string, { network: NetworkId; chainId: string; symbol: string; address: string | null; decimals: number; actions: Set<StrategyAction>; sources: Set<string> }>();
   for (const e of assetEntries()) {
     const id = networkOfChain(e.chain);
@@ -124,12 +131,15 @@ export function supportedAssets(scope: NetworkScope, network?: NetworkId): reado
     const key = `${e.chain}\0${e.address}`, item = merged.get(key) ?? { network: id, chainId: e.chain, symbol: e.symbol, address: e.address, decimals: e.decimals, actions: new Set(), sources: new Set() };
     item.actions.add(e.action); item.sources.add(e.source); merged.set(key, item);
   }
-  return [...merged.values()].map(a => ({ network: a.network, chainId: a.chainId, symbol: a.symbol, address: a.address, decimals: a.decimals,
+  const assets: AssetInfo[] = [...merged.values()].map(a => ({ network: a.network, chainId: a.chainId, symbol: a.symbol, address: a.address, decimals: a.decimals,
     actions: [...a.actions].sort(), sources: [...a.sources].sort() })).sort((a, b) => NETWORK_IDS.indexOf(a.network) - NETWORK_IDS.indexOf(b.network) || a.symbol.localeCompare(b.symbol));
+  if (!network || network === 'bitcoin') assets.push({ network: 'bitcoin', chainId: BITCOIN_MAINNET, symbol: 'BTC', address: null,
+    decimals: 8, actions: ['bridge', 'transfer'], sources: ['bitcoin-transfer'] });
+  return assets;
 }
 
 export type CodeCapability = {
-  readonly action: StrategyAction; readonly network: NetworkId; readonly destinationNetwork: DestinationNetworkId | null; readonly example: StrategySpec;
+  readonly action: StrategyAction; readonly network: DestinationNetworkId; readonly destinationNetwork: DestinationNetworkId | null; readonly example: StrategySpec;
   readonly funds: 'REAL_FUNDS' | 'TEST_FUNDS'; readonly actionTypes: readonly string[]; readonly adapters: readonly string[];
   /** The registry's verdict for this network's public environment (PUBLIC_TESTNET or MAINNET). */
   readonly publicEnvironment: ExecutionEnvironment;
@@ -146,7 +156,7 @@ export function codeCapabilities(scope: NetworkScope): readonly CodeCapability[]
   return STRATEGY_EXAMPLES.filter(({ strategy }) => scope === 'ENGINEERING' || strategyInScope(strategy)).map(({ strategy }) => {
     const composed = composeStrategy(strategy);
     if (!composed.ok) throw new Error('CAPABILITY_EXAMPLE_INVALID');
-    const network = strategyNetwork(strategy), environment = NETWORKS[network].environment;
+    const network = strategyNetwork(strategy), environment = destinationNetworkFacts(network).environment;
     const financial = composed.workflow.nodes.filter(n => !n.actionType.startsWith('mock-'));
     const resolved = resolveWorkflowCapability(composed.workflow, { environment, runtime: {} });
     const nodes = financial.map(node => resolveNodeCapability(node, { environment }));

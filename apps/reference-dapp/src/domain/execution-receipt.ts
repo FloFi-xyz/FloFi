@@ -12,12 +12,21 @@ import type { ExecutionLifecycle, LifecycleOperation, LifecycleStep } from './ex
 import type { EvidenceValue } from './execution-evidence';
 import { shellChainLabel } from './product-shell';
 import { stepReconciled } from './workflow-progress';
+import { BITCOIN_BRIDGE_STATUS_LABELS } from './bitcoin-bridge-status';
+import { BITCOIN_EXPLORER_TX } from './bitcoin-transfer-status';
+import type { BitcoinBridgeRunFacts } from '../lib/dashboard/types';
+import type { BitcoinBridgeStatus } from '../server/bitcoin-wallet/bridge-service';
 
 export type ReceiptTone = 'success' | 'attention' | 'progress' | 'failed' | 'neutral';
 /** A row of the receipt. `observed`: the record observed this value (an execution effect), as opposed to the configured plan. */
 export type ReceiptValue = { readonly label: string; readonly value: string; readonly observed: boolean;
   /** Parameters of a templated label ("Network fee · {0}"), translated by the catalog. */ readonly args?: readonly string[] };
 export type ReceiptLink = { readonly hash: string; readonly explorer: string | null; readonly network: string; readonly label?: string };
+/**
+ * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a further fact of the record (an order id, a confirmation count, refund or evidence status). `copy`: an
+ * identifier shown short with its full value one copy away; `amount`: a recorded "<number> <unit>"; otherwise a catalog phrase with `valueArgs`.
+ */
+export type ReceiptDetail = { readonly label: string; readonly value: string; readonly valueArgs?: readonly string[]; readonly copy?: boolean; readonly amount?: boolean };
 export type ReceiptStep = {
   readonly number: number; readonly action: string; readonly network: string; readonly provider: string | null;
   readonly status: string; readonly tone: ReceiptTone;
@@ -51,6 +60,8 @@ export type ExecutionReceipt = {
   readonly provenance: string | null;
   /** Whether any request of the run reached a network (a hash is recorded): without one, no fee row is shown at all. */
   readonly submitted: boolean;
+  /** BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: further recorded facts (a Bitcoin-origin run's order, confirmations, refund and evidence). */
+  readonly details?: readonly ReceiptDetail[];
 };
 
 /** Records that are not public-chain executions, by their recorded environment. */
@@ -149,7 +160,59 @@ function feesOf(evidence: ExecutionLifecycle['evidence'], steps: readonly Lifecy
   return fees;
 }
 
+/** Native units as a decimal string (no exponent, no trailing zeros), never rounded. */
+function unitsText(amount: string, decimals: number): string {
+  if (!/^(0|[1-9][0-9]*)$/.test(amount)) return amount;
+  const text = amount.padStart(decimals + 1, '0'), whole = text.slice(0, text.length - decimals), fraction = text.slice(text.length - decimals).replace(/0+$/, '');
+  return fraction ? `${whole}.${fraction}` : whole;
+}
+const btc = (sats: string) => `${unitsText(sats, 8)} BTC`;
+/**
+ * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P07): the receipt of a Bitcoin-origin bridge, by the receipt's own rules, from its coordinator's durable facts:
+ * what was sent (the deposit, once it reached the network), what was delivered (only the credit verified on the destination chain; before that only
+ * the quote's minimum, labelled as such) or refunded (only the refund verified on Bitcoin), the Bitcoin network fee and Relay's fees, the total debit,
+ * confirmations, the Relay order, refund and evidence status, the FloFi fee obligation as recorded, and every transaction on its own explorer.
+ */
+function bitcoinBridgeReceipt(view: DashboardRunView, f: BitcoinBridgeRunFacts): ExecutionReceipt {
+  const output = (amount: string) => `${unitsText(amount, f.output.decimals)} ${f.output.symbol}`;
+  const sent = f.submitted && f.source !== null;
+  const values: ReceiptValue[] = [sent ? { label: 'You sent', value: btc(f.amountSats), observed: true } : { label: 'Configured amount', value: btc(f.amountSats), observed: false }];
+  if (f.delivery) values.push(f.verdict === 'RECONCILED' && f.delivery.final && f.delivery.orderBound ? { label: 'Delivered', value: output(f.delivery.amount), observed: true }
+    : { label: 'Destination amount observed · awaiting reconciliation', value: output(f.delivery.amount), observed: true });
+  if (f.refund) values.push(f.verdict === 'REFUNDED' ? { label: 'Refunded', value: btc(f.refund.amount), observed: true }
+    : { label: 'Refund observed · awaiting verification', value: btc(f.refund.amount), observed: true });
+  if (!f.delivery && !f.refund && f.verdict === 'PENDING') values.push({ label: 'Minimum to receive', value: output(f.minimumOutput), observed: false });
+  if (!f.delivery && f.verdict === 'RECONCILED') values.push({ label: 'Received amount', value: 'Not recorded in this history', observed: false });
+  const fees: ReceiptValue[] = f.submitted ? [{ label: 'Bitcoin network fee', value: btc(f.networkFeeSats), observed: true },
+    ...BigInt(f.relayFeesSats) > 0n ? [{ label: 'Relay fees (inside the quote)', value: btc(f.relayFeesSats), observed: false }] : []] : [];
+  const details: ReceiptDetail[] = [{ label: 'Status', value: BITCOIN_BRIDGE_STATUS_LABELS[f.status as BitcoinBridgeStatus] ?? f.status },
+    { label: 'Total debit', value: btc(f.debitSats), amount: true }];
+  if (f.source) details.push({ label: 'Bitcoin confirmations', value: f.source.final ? '{0} (final)' : '{0} (not final yet)', valueArgs: [String(f.source.confirmations)] });
+  details.push({ label: 'Relay order', value: f.orderId, copy: true });
+  if (f.delivery) details.push({ label: 'Destination delivery', value: f.delivery.final && f.delivery.orderBound ? 'Verified on chain · final · bound to the Relay order'
+    : f.delivery.orderBound ? 'Verified on chain · awaiting finality' : 'Observed · not bound to the Relay order yet' });
+  if (f.refund) details.push({ label: 'Refund evidence', value: !f.refund.orderBound ? 'Not bound to the Relay order'
+    : f.refund.final ? 'Verified on Bitcoin · {0} confirmations · bound to the Relay order' : 'Bound to the Relay order · {0} confirmations so far',
+  valueArgs: [String(f.refund.confirmations)] }, { label: 'Refund address', value: f.refundTo, copy: true });
+  if (f.evidence) details.push({ label: 'Evidence bundle', value: f.evidence.bundleHash, copy: true },
+    { label: 'Evidence', value: f.evidence.verified ? 'Recorded · its hash matches the bundle' : 'Recorded · its hash could not be verified' });
+  if (f.feeObligation) details.push(f.feeObligation.status === 'OBLIGATED'
+    ? { label: 'FloFi fee', value: 'Recorded as owed · {0} · not collected', valueArgs: [`${unitsText(f.feeObligation.feeAmount, f.feeObligation.decimals)} ${f.feeObligation.symbol}`] }
+    : { label: 'FloFi fee', value: 'Waived: the bridge did not complete' });
+  const delivery = f.delivery ? { hash: f.delivery.transactionHash, explorer: f.destination.explorer ? `${f.destination.explorer}tx/${f.delivery.transactionHash}` : null,
+    network: f.destination.name, label: 'View destination transaction' } : null;
+  const refund = f.refund ? { hash: f.refund.txid, explorer: BITCOIN_EXPLORER_TX + f.refund.txid, network: 'Bitcoin', label: 'View refund transaction' } : null;
+  const clean = view.status === 'Completed' && !view.attention.length;
+  return { title: view.title, titleIsAction: true, status: view.status, tone: TONE[view.status], at: view.run.updatedAt ?? view.run.createdAt, values,
+    network: `Bitcoin → ${f.destination.name}`, protocol: 'Relay', recipient: f.recipient, fees, wallet: f.owner, completed: null, total: null,
+    transaction: f.depositTxid ? { hash: f.depositTxid, explorer: BITCOIN_EXPLORER_TX + f.depositTxid, network: 'Bitcoin', label: 'View source deposit' } : null,
+    settlementTransaction: delivery ?? refund, steps: [],
+    notice: clean ? null : { message: view.message, items: view.attention.filter(item => item !== view.message) },
+    provenance: PROVENANCE[view.run.provenance] ?? null, submitted: f.submitted, details };
+}
+
 export function projectExecutionReceipt(view: DashboardRunView): ExecutionReceipt {
+  if (view.run.bitcoinBridge && !view.progress) return bitcoinBridgeReceipt(view, view.run.bitcoinBridge);
   const progress: ExecutionLifecycle | null = view.progress;
   const steps = progress?.steps ?? [];
   const evidence = progress?.evidence;

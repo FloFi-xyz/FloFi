@@ -172,7 +172,7 @@ export async function mayanSourceLanded(solana: SolanaRpc, review: UniversalRevi
 
 export type MayanDeliveryResult = { delivery: DestinationDelivery; nonce: string } | { refund: RefundRecord; nonce: string } | { divergent: string } | { waiting: string };
 /**
- * The destination redemption of this run's exact CCTP message, proven on Base at finality. Candidates: Circle's `destinationMintTxHash` and
+ * The destination redemption of this run's exact CCTP message, proven on the destination at its safe head (FloFi's settlement finality). Candidates: Circle's `destinationMintTxHash` and
  * Mayan's reported redeem hash. `claim` reserves the nonce and the delivery transaction for this run only (no duplicate settlement).
  */
 export async function findMayanDelivery(deps: { solana: SolanaRpc; base: Rpc; circle: Pick<UniversalHttp, 'get'>; iris: string },

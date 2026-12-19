@@ -15,10 +15,10 @@
  * Server-side and read-only: nothing here can sign or send.
  */
 import { createHash } from 'node:crypto';
-import { BITCOIN_CORE_DUST_SATOSHIS, BITCOIN_MAINNET, BITCOIN_MAXIMUM_SATOSHIS, canonicalizeUniversalRoute, EVM_ZERO_ADDRESS, parseBitcoinAddress, SOLANA_SYSTEM_PROGRAM, type UniversalNetwork, type UniversalRoute, type UniversalRouteFee,
-  type UniversalToken } from '@defi-workflow-engine/workflow-contracts';
-import { encodeErc20ApproveExact, encodeRelayDepositErc20, encodeRelayDepositNative, relaySolanaDepositInstruction, verifyRelayOrder, RELAY_BITCOIN_NATIVE_CURRENCY,
-  RELAY_EVM_DEPOSITORY, RELAY_SOLANA_DEPOSITORY_PROGRAM, type RelayOrderData } from '@defi-workflow-engine/reference-compiler';
+import { BITCOIN_CORE_DUST_SATOSHIS, BITCOIN_MAINNET, BITCOIN_MAXIMUM_SATOSHIS, canonicalizeUniversalRoute, EVM_ZERO_ADDRESS, parseBitcoinAddress, RELAY_BITCOIN_DEPOSITORY,
+  relayBitcoinOrderMemo, SOLANA_SYSTEM_PROGRAM, type UniversalNetwork, type UniversalRoute, type UniversalRouteFee, type UniversalToken } from '@defi-workflow-engine/workflow-contracts';
+import { encodeErc20ApproveExact, encodeRelayDepositErc20, encodeRelayDepositNative, parseBitcoinTransaction, psbtUnsignedTransactionHex, relayBitcoinDepositRefusal,
+  relaySolanaDepositInstruction, verifyRelayOrder, RELAY_BITCOIN_NATIVE_CURRENCY, RELAY_EVM_DEPOSITORY, RELAY_SOLANA_DEPOSITORY_PROGRAM, type RelayOrderData } from '@defi-workflow-engine/reference-compiler';
 import { ARBITRUM_BASE_ASSETS, BASE_BASE_ASSETS, ETHEREUM_BASE_ASSETS, ROBINHOOD_BASE_ASSETS } from '@defi-workflow-engine/action-registry';
 import { providerHttpError, providerRefusalCode, type UniversalHttp } from './http.ts';
 
@@ -56,7 +56,11 @@ const vmOf = (slug: string) => slug === 'solana' ? 'solana-vm' as const : slug =
 /** Each EVM mainnet's pinned wrapped-native token (WETH9), as `chain:address`. */
 const WRAPPED_NATIVE: ReadonlyMap<string, string> = new Map([BASE_BASE_ASSETS, ARBITRUM_BASE_ASSETS, ETHEREUM_BASE_ASSETS, ROBINHOOD_BASE_ASSETS]
   .flatMap(catalog => catalog.assets.filter(asset => asset.assetClass === 'WRAPPED_NATIVE' && asset.address).map(asset => [`${asset.chain}:${asset.address!.toLowerCase()}`, asset.symbol] as const)));
-/** The quote body FloFi sends: exact input, FloFi's slippage, refunds to the owner, no app fee, no deposit-address flow. */
+/**
+ * The quote body FloFi sends: exact input, FloFi's slippage, refunds to the owner, no app fee, no deposit-address flow. BUILD-BITCOIN-CROSSCHAIN-004:
+ * for a native BTC source the owner is the proven P2WPKH address (Relay builds its PSBT from that address's outputs; without spendable outputs it
+ * answers INSUFFICIENT_FUNDS) and refunds go back to that address on Bitcoin.
+ */
 export function relayQuoteBody(r: UniversalQuoteRequest, recommendSlippage = false): Record<string, unknown> {
   return { user: r.owner, recipient: r.recipient, originChainId: r.source.providers.relay.chainId, destinationChainId: r.destination.providers.relay.chainId,
     originCurrency: relayCurrency(r.source, r.inputToken), destinationCurrency: relayCurrency(r.destination, r.outputToken), amount: r.amount, tradeType: 'EXACT_INPUT',
@@ -74,6 +78,8 @@ export function relayQuoteRefusal(refused: NonNullable<ReturnType<typeof provide
   if ([401, 403, 408, 425, 429].includes(refused.status) || refused.status >= 500) return providerRefusalCode('RELAY', refused);
   if (refused.errorCode === 'AMOUNT_TOO_LOW') return 'RELAY_AMOUNT_TOO_LOW';
   if (refused.errorCode === 'AMOUNT_TOO_HIGH') return 'RELAY_AMOUNT_TOO_HIGH';
+  // BUILD-BITCOIN-CROSSCHAIN-004: a Bitcoin source address with no outputs Relay can spend.
+  if (refused.errorCode === 'INSUFFICIENT_FUNDS') return 'RELAY_INSUFFICIENT_FUNDS';
   return relayRefusal(refused.message);
 }
 
@@ -97,7 +103,8 @@ export function normalizeRelayQuote(raw: unknown, r: UniversalQuoteRequest): Uni
   const orderData = rec(protocol.orderData, 'RELAY_PROTOCOL_UNSUPPORTED') as unknown as RelayOrderData;
   if (protocol.hubType !== undefined && protocol.hubType !== 'onchain') fail('RELAY_PROTOCOL_UNSUPPORTED');
   const S = r.source, D = r.destination, inputCurrency = relayCurrency(S, r.inputToken), outputCurrency = relayCurrency(D, r.outputToken);
-  const depository = S.ecosystem === 'EVM' ? RELAY_EVM_DEPOSITORY : RELAY_SOLANA_DEPOSITORY_PROGRAM;
+  // BUILD-BITCOIN-CROSSCHAIN-004: a native BTC deposit goes to Relay's pinned Bitcoin depository (an MPC-held address, `/chains`).
+  const depository = S.ecosystem === 'EVM' ? RELAY_EVM_DEPOSITORY : S.ecosystem === 'BITCOIN' ? RELAY_BITCOIN_DEPOSITORY : RELAY_SOLANA_DEPOSITORY_PROGRAM;
   const payment = rec(protocol.paymentDetails, 'RELAY_PROTOCOL_UNSUPPORTED');
   // The payment Relay asks for: on the source chain, to the Depository, exactly the requested amount, in `currency` (the check is unchanged).
   const pays = (currency: string) => payment.chainId === S.providers.relay.slug && sameCurrency(S, payment.depository, depository) &&
@@ -136,6 +143,7 @@ export function normalizeRelayQuote(raw: unknown, r: UniversalQuoteRequest): Uni
   // The source step: rebuilt by FloFi, Relay's must match exactly. Anything beyond approve + deposit (EVM) or one deposit (Solana) is refused.
   const steps = list(q.steps, 'RELAY_STEPS_UNSUPPORTED').map(s => rec(s, 'RELAY_STEPS_UNSUPPORTED'));
   const ids = steps.map(s => s.id), allowed = S.ecosystem === 'EVM' && r.inputToken.kind === 'TOKEN' ? [['approve', 'deposit'], ['deposit']] : [['deposit']];
+  if (S.ecosystem === 'BITCOIN' && (unwrapping || r.inputToken.kind !== 'NATIVE')) fail('RELAY_PAYMENT_MISMATCH');
   if (!unwrapping && (!allowed.some(a => a.length === ids.length && a.every((id, i) => id === ids[i])) || steps.some(s => s.kind !== 'transaction'))) fail('RELAY_STEPS_UNSUPPORTED');
   if (unwrapping && (steps.length < 1 || steps.some(s => s.kind !== 'transaction'))) fail('RELAY_STEPS_UNSUPPORTED');
   const item = (s: Record<string, unknown>) => { const items = list(s.items, 'RELAY_STEPS_UNSUPPORTED'); if (items.length !== 1) fail('RELAY_STEPS_UNSUPPORTED');
@@ -157,6 +165,20 @@ export function normalizeRelayQuote(raw: unknown, r: UniversalQuoteRequest): Uni
           typeof d.data !== 'string' || d.data.toLowerCase() !== expected.data || String(d.value ?? '0') !== expected.value) fail('RELAY_TRANSACTION_MISMATCH');
     }
     source = { ecosystem: 'EVM', chainId: S.chain, approval: token ? { token, spender: RELAY_EVM_DEPOSITORY, amount: r.amount } : null, deposit: { to: RELAY_EVM_DEPOSITORY, data, value } };
+  } else if (S.ecosystem === 'BITCOIN') {
+    // BUILD-BITCOIN-CROSSCHAIN-004: Relay answers a PSBT it built from the owner's outputs. FloFi never signs it (its coin selection knows nothing of
+    // inscriptions or FloFi's reservations): it only checks that Relay's deposit pays exactly what FloFi will pay — exactly the amount to the pinned
+    // depository, the order id as the one OP_RETURN marker, change only to the owner — and FloFi builds the owner's transaction itself at Simulate.
+    const psbt = item(steps[0]!).psbt;
+    if (typeof psbt !== 'string' || !/^70736274ff[0-9a-f]+$/i.test(psbt)) fail('RELAY_TRANSACTION_MISMATCH');
+    const owner = parseBitcoinAddress(r.owner), vault = parseBitcoinAddress(RELAY_BITCOIN_DEPOSITORY);
+    if (!owner || !vault) fail('RELAY_PARTY_MISMATCH');
+    let refusal: string | null;
+    try { refusal = relayBitcoinDepositRefusal(parseBitcoinTransaction(psbtUnsignedTransactionHex((psbt as string).toLowerCase())),
+      { depositoryScript: vault!.scriptPubKey, amount: BigInt(r.amount), orderId, ownerScript: owner!.scriptPubKey }); }
+    catch { refusal = 'RELAY_TRANSACTION_MISMATCH'; }
+    if (refusal) fail('RELAY_TRANSACTION_MISMATCH');
+    source = { ecosystem: 'BITCOIN', chainId: S.chain, deposit: { depository: RELAY_BITCOIN_DEPOSITORY, amount: r.amount, memo: relayBitcoinOrderMemo(orderId) } };
   } else {
     const built = relaySolanaDepositInstruction({ owner: r.owner, mint: r.inputToken.kind === 'TOKEN' ? r.inputToken.address : null,
       tokenProgram: r.inputToken.kind === 'TOKEN' ? r.inputTokenProgram ?? fail('RELAY_TOKEN_PROGRAM_UNKNOWN') : null, amount, orderId });

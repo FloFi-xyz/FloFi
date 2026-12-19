@@ -117,18 +117,20 @@ describe('BUILD-AUTOMATION-001 Automations BFF on the remote runtime', () => {
 });
 
 // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): the verified FloFi account session travels server-to-server only with the operations that read or change
-// the Telegram link (never with any other operation, never from the browser); without a session nothing is sent.
+// the Telegram link and, since BUILD-AUTOMATION-BITCOIN-SOLANA-001, with create, open and prepareWatch (a Bitcoin sale is bound to the account's
+// verified UniSat link; a Daily Watch action may use the account's wallet of the other namespace). Never with any other operation, never from
+// the browser; without a session nothing is sent.
 describe('P06: the account of the verified session for account-level Telegram links', () => {
   const ACCOUNT = 'acct_' + 'c'.repeat(32);
   const headersOf = (transport: ReturnType<typeof reply>, call = 0) => (transport.mock.calls[call] as [URL, RequestInit])[1].headers as Record<string, string>;
-  it('forwards it for overview, telegramLinkCode and telegramUnlink only', async () => {
+  it('forwards it for overview, telegram link operations, create, open and prepareWatch only', async () => {
     vi.mocked(historyPrincipals).mockResolvedValue([evm]);
     const transport = reply({ ok: true, value: {} }), account = async () => ACCOUNT;
     for (const method of ['overview', 'telegramLinkCode', 'telegramUnlink'] as const) await automationOperation(method, [], evm, { env: REMOTE, transport, account });
     await automationOperation('create', [{ name: 'Draft' }], evm, { env: REMOTE, transport, account });
     await automationOperation('dismiss', ['occ_1'], evm, { env: REMOTE, transport, account });
     expect([0, 1, 2].map(call => headersOf(transport, call)['x-flofi-notification-account'])).toEqual([ACCOUNT, ACCOUNT, ACCOUNT]);
-    expect(headersOf(transport, 3)).not.toHaveProperty('x-flofi-notification-account');
+    expect(headersOf(transport, 3)['x-flofi-notification-account']).toBe(ACCOUNT);
     expect(headersOf(transport, 4)).not.toHaveProperty('x-flofi-notification-account');
   });
   it('sends nothing without an account session', async () => {

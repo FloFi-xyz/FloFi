@@ -29,7 +29,6 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { approvalRunIds, claimApproval, applyApproval, isNativeSigningFlow, nativeSigningEligible, openApprovalSession, typedId, verifyHandoff, type ApprovalRequester,
   type ApprovalSurface, type HandoffRecord, type RequesterScope } from '../../platform/index.ts';
 import { issueWalletChallenge, solanaChallengeMessage, verifySolanaSignIn } from '../wallet-session.ts';
-import type { BetaRequestIdentity } from '../../flight/beta-context.ts';
 import { base58DecodeBytes as base58Decode, base58EncodeBytes as base58Encode } from './deeplink/base58.ts';
 import { boxKeyPair } from './deeplink/nacl-box.ts';
 import { connectUrl, connectedAccount, DEEPLINK_WALLETS, openAnswer, signedMessage, signedTransaction, signMessageUrl, signTransactionUrl,
@@ -90,8 +89,7 @@ export function noWorse(confirmed: NativeReview, fresh: NativeReview): boolean {
     && BigInt(fresh.maximumNetworkCostLamports) <= BigInt(confirmed.maximumNetworkCostLamports);
 }
 
-export type NativeFlowPort = <T>(flow: NativeFlow, method: string, args: readonly unknown[], context: { readonly principal: string;
-  readonly betaIdentity: BetaRequestIdentity | null }) => Promise<Result<T>>;
+export type NativeFlowPort = <T>(flow: NativeFlow, method: string, args: readonly unknown[], context: { readonly principal: string }) => Promise<Result<T>>;
 /**
  * `REVIEW_RENEWED`: FloFi simulated again at the confirmation and asked the wallet with those (no worse) terms. `PROGRESS`: after the broadcast, the
  * run's status may have changed (no message of its own: the approval's status notifications follow).
@@ -105,8 +103,6 @@ export type NativeDeps = {
    * single-use reference (REVIEW_READY only). Failures never change the session.
    */
   readonly notify: (session: NativeSession, event: NativeEvent, confirmRef: string | null) => Promise<void>;
-  /** The Flight (beta) identity the requester carries, where the deployment's beta access needs one. */
-  readonly betaIdentity: (requester: NativeSession['requester']) => Promise<BetaRequestIdentity | null>;
   /** An exclusive section per approval across instances (its confirmations); absent: in-process only (tests). */
   readonly lock?: <T>(key: string, action: () => Promise<T>) => Promise<T>;
   readonly now?: () => Date };
@@ -157,7 +153,6 @@ export function createNativeSigning(deps: NativeDeps) {
     return { walletPublicKey: base58Decode(c.walletKey), session: new TextDecoder().decode(deps.sealer.open(s.id, 'wallet-session', c.walletSession)) };
   };
   const stamp = (s: NativeSession, patch: Partial<NativeSession>): NativeSession => ({ ...s, ...patch, updatedAt: now().toISOString() });
-  const beta = (s: NativeSession) => deps.betaIdentity(s.requester);
   /**
    * Ends a session — only if this write wins (compare-and-swap). The conversation is told only then; a lost write returns what is stored instead
    * (another answer already moved the session on, and that answer's outcome is the one to tell).
@@ -172,7 +167,7 @@ export function createNativeSigning(deps: NativeDeps) {
     return next;
   };
   const flowCall = async <T,>(s: NativeSession, method: string, args: readonly unknown[]) =>
-    unwrap(await deps.flow<T>(s.flow, method, args, { principal: s.owner ?? fail('NATIVE_OWNER_UNPROVEN'), betaIdentity: await beta(s) }));
+    unwrap(await deps.flow<T>(s.flow, method, args, { principal: s.owner ?? fail('NATIVE_OWNER_UNPROVEN') }));
 
   /** The approval as its requester sees it, re-verified now, with the exact canonical workflow it holds. */
   async function verified(surface: ApprovalSurface, s: Pick<NativeSession, 'handoffId' | 'requester'>) {
@@ -336,7 +331,7 @@ export function createNativeSigning(deps: NativeDeps) {
         const next = await ended(version, s, answer.code, { afterSignature: false });
         if (next.state === 'ENDED' && next.outcome?.code === answer.code && step === 'sign' && s.review)
           await deps.flow(s.flow, 'walletFailure', [s.review.runId, { stage: 'SIGN', code: `${NATIVE_FLOWS[s.flow].prefix}_WALLET_REJECTED`,
-            error: { code: answer.walletCode, message: answer.message ?? '' } }], { principal: s.owner!, betaIdentity: await beta(s) }).catch(() => undefined);
+            error: { code: answer.walletCode, message: answer.message ?? '' } }], { principal: s.owner! }).catch(() => undefined);
         return { kind: 'PAGE', page: next.state === 'ENDED' ? 'ENDED' : 'RETURN', code: next.outcome?.code ?? answer.code, session: next };
       }
       if (step === 'connect') {
@@ -396,17 +391,17 @@ export function createNativeSigning(deps: NativeDeps) {
       if (refusal) {
         const next = await ended(at, submitting, refusal, { afterSignature: false });
         await deps.flow(s.flow, 'walletFailure', [review.runId, { stage: 'SIGN', code: `${NATIVE_FLOWS[s.flow].prefix}_WALLET_NOT_SUBMITTED`,
-          error: { code: refusal, message: 'FloFi did not send the signed transaction.' } }], { principal: s.owner!, betaIdentity: await beta(s) }).catch(() => undefined);
+          error: { code: refusal, message: 'FloFi did not send the signed transaction.' } }], { principal: s.owner! }).catch(() => undefined);
         return { kind: 'PAGE', page: 'ENDED', code: refusal, session: next };
       }
-      const submitted = await deps.flow<RunFacts>(s.flow, 'submit', [review.runId, Buffer.from(bytes).toString('base64')], { principal: s.owner!, betaIdentity: await beta(s) })
+      const submitted = await deps.flow<RunFacts>(s.flow, 'submit', [review.runId, Buffer.from(bytes).toString('base64')], { principal: s.owner! })
         .catch(error => ({ ok: false as const, code: codeOf(error, 'NATIVE_SUBMISSION_UNKNOWN') }));
-      const observe = async () => { await deps.flow(s.flow, 'observe', [review.runId], { principal: s.owner!, betaIdentity: await beta(s) }).catch(() => undefined); };
+      const observe = async () => { await deps.flow(s.flow, 'observe', [review.runId], { principal: s.owner! }).catch(() => undefined); };
       if (!submitted.ok) {
         // A failed call is not proof that nothing was broadcast: the run is observed, then the flow's own journal decides (a refusal before any
         // broadcast — paused execution, an unavailable runtime, a cancelled attempt — reads as never sent; anything else may have been sent).
         await observe();
-        const facts = await deps.flow<RunFacts>(s.flow, 'status', [review.runId], { principal: s.owner!, betaIdentity: await beta(s) }).catch(() => null);
+        const facts = await deps.flow<RunFacts>(s.flow, 'status', [review.runId], { principal: s.owner! }).catch(() => null);
         // Positive proof only: this run was begun, so its attempt must be on record (cancelled, or proven not executed).
         const proven = facts?.ok === true && !!facts.value.attempt && notSent(facts.value);
         return { kind: 'PAGE', page: 'ENDED', code: submitted.code, session: await ended(at, submitting, submitted.code,
@@ -513,7 +508,7 @@ export function createNativeSigning(deps: NativeDeps) {
       let verdict: string | null = null;
       for (let i = 0; i < attempts && !verdict; i++) {
         if (i > 0) await sleep(options.intervalMs ?? 5_000);
-        const run = await deps.flow<RunFacts>(s.flow, 'observe', [s.review.runId], { principal: s.owner, betaIdentity: await beta(s) }).catch(() => null);
+        const run = await deps.flow<RunFacts>(s.flow, 'observe', [s.review.runId], { principal: s.owner }).catch(() => null);
         verdict = run?.ok && run.value.verdict && run.value.verdict !== 'PENDING' ? run.value.verdict : null;
       }
       await deps.notify(s, 'PROGRESS', null).catch(() => undefined);

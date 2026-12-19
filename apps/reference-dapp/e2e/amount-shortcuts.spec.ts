@@ -106,6 +106,18 @@ test('an unknown balance or a missing wallet disables every shortcut with its re
   expect(await picks(page)).toEqual([]);
 });
 
+// BUILD-FLOFI-PRODUCT-FIX-003 (P04): a VERIFIED zero (the network and every listed token were read) says why the shortcuts are disabled and names the
+// wallet read; an unreadable balance (above) is never shown as zero.
+test('a verified zero balance disables the shortcuts and says why, naming the wallet that was read', async ({ page }) => {
+  await set(page, { units: '0' });
+  await expect(note(page)).toContainText('0 USDC');
+  await expect(note(page)).toContainText('Wallet 7xKXtg…gAsU has no USDC on Solana, so the shortcuts cannot be used. You can still type an amount.');
+  for (const key of ['25', '50', '75', 'MAX']) await expect(shortcut(page, key)).toBeDisabled();
+  await set(page, { status: 'UNAVAILABLE' });
+  await expect(note(page)).toHaveText('Your balance could not be read. Type an amount instead.');
+  expect(await picks(page)).toEqual([]);
+});
+
 test('a balance read more than 30 seconds ago is read again before a pick, and a changed amount is never sent', async ({ page }) => {
   await expect(shortcut(page, '50')).toHaveAccessibleName('Use 50% of your balance: 1.25 USDC');
   const before = await page.evaluate(() => window.flofiAmountShortcuts.requests());

@@ -76,6 +76,11 @@ export type EditorOverview = {
   readonly drafts: number;
   /** The workflow itself could not be reviewed (an edit was refused). */
   readonly invalid: boolean;
+  /**
+   * BUILD-FLOFI-PRODUCT-FIX-002 (P06): this workflow's execution needs attention or is unresolved. The footers then say so instead of "No warnings",
+   * which describes only the authoring review.
+   */
+  readonly execution?: 'attention' | 'uncertain';
 };
 
 const networkName = (label: string) => label.replace(/ \(\d+\)$/, '').trim();

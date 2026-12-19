@@ -64,6 +64,17 @@ export type ChatMessage = {
    * shows the card where it was. Presentation only: never authority for any workflow, Review, wallet or execution fact.
    */
   readonly plan?: true;
+  /**
+   * BUILD-BITCOIN-WALLET-003: a live native BTC transfer card under this message (send, fee, spendable or confirmations), pre-filled only with what
+   * the owner wrote (`domain/bitcoin-send-chat.ts`). Every balance, fee, Review and status in it is read from the server; not kept in history.
+   */
+  readonly bitcoinSend?: import('./bitcoin-send-chat').BitcoinChatCard;
+  /**
+   * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P01): a live Bitcoin-origin conversion card under this message (a locked request read from the owner's
+   * words, or the latest run's status; `domain/bitcoin-bridge-chat.ts`). Relay's quote, the Review, the UniSat signature, the status and the receipt
+   * links are read from the server; not kept in history.
+   */
+  readonly bitcoinBridge?: import('./bitcoin-bridge-chat').BitcoinBridgeChatCard;
 };
 /** One rendering of a FloFi message. */
 export type ChatContent = Pick<ChatMessage, 'text' | 'notes' | 'options' | 'question' | 'review' | 'explorer'>;

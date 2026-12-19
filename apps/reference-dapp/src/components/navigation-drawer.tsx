@@ -7,8 +7,8 @@ import Link from 'next/link';
 import { SECONDARY_WORKSPACES as items, secondaryWorkspaceRoute, type SecondaryWorkspace } from '../domain/secondary-workspaces';
 import { dashboardRoute } from '../lib/dashboard/routes';
 import type { WorkflowStage } from '../domain/product-shell';
-import { automationsAvailability } from '../app/automation-action';
 import { delegationEnabled } from '../app/delegation-action';
+import { deploymentCapability } from '../state/capability-snapshot';
 
 type NavigationItem = SecondaryWorkspace['id'] | 'dashboard' | 'chat' | 'build' | 'logout';
 /** P0 approved UX (board 03b): a status next to an item that is not available yet (never a disabled control that looks clickable). */
@@ -94,7 +94,7 @@ export function NavigationDrawer({ pathname, section = 'Build', onBuild, onChat,
   useEffect(() => {
     if (!(open || expanded || engaged) || status) return;
     let live = true;
-    void Promise.all([automationsAvailability().then(r => r.enabled, () => null), delegationEnabled().then(r => r.enabled, () => null)])
+    void Promise.all([deploymentCapability('automationsAvailability').then(r => r.enabled, () => null), delegationEnabled().then(r => r.enabled, () => null)])
       .then(([automations, passkeys]) => { if (live) setStatus({ automations: automations === false ? 'Coming soon' : null, passkeys: passkeys === false ? 'Coming soon' : null }); });
     return () => { live = false; };
   }, [open, expanded, engaged, status]);

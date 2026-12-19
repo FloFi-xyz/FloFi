@@ -9,6 +9,7 @@ import { userFacingError } from '../../platform/conversation-state.ts';
 import type { ChannelLanguage } from './config.ts';
 import { LANDED_LABELS_PT, landedKind, type LandedKind } from '../../domain/landed-attempts.ts';
 import { formatDisplayTokenAmount } from '../../domain/token-amount-display.ts';
+import type { BitcoinBridgeReceipt } from '../../platform/bitcoin-bridge-receipt.ts';
 
 /** `0x1234…abcd` for every address or hash in a channel text. */
 export const shorten = (text: string) => text.replace(/0x([0-9a-fA-F]{4})[0-9a-fA-F]{32,60}([0-9a-fA-F]{4})(?![0-9a-fA-F])/g, '0x$1…$2');
@@ -54,7 +55,9 @@ export type RunLine = { readonly status: string; readonly reconciled: boolean; r
    * evidence) and the asset it repays (from the approval's strategy). "Repaid in full" only for FULLY_REPAID; any other outcome never says it.
    */
   readonly repayOutcome?: 'FULLY_REPAID' | 'RESIDUAL_DEBT' | 'PARTIAL' | 'NOT_CONFIRMED' | null; readonly residualDebt?: string | null;
-  readonly repaid?: { readonly symbol: string; readonly decimals: number } | null };
+  readonly repaid?: { readonly symbol: string; readonly decimals: number } | null;
+  /** BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin conversion's receipt (`platform/bitcoin-bridge-receipt.ts`), shared by its owner. */
+  readonly bitcoinBridge?: BitcoinBridgeReceipt };
 
 const RUN_OBSERVATION = {
   UNIVERSAL_PROVIDER_PROCESSING: {
@@ -93,6 +96,52 @@ function observationLine(run: RunLine, language: ChannelLanguage): string | null
   }
   const code = runObservationCode(run);
   return code ? RUN_OBSERVATION[code][language] : null;
+}
+/**
+ * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin conversion said in its own words: its phase (the deposit's confirmations, Relay's order, the
+ * delivery or refund being verified), then what FloFi recorded: the deposit, the verified delivery and its actual amount, the verified refund, Relay's
+ * order. "Completed" only reconciled; "refunded" only with the refund verified on the Bitcoin network.
+ */
+const BITCOIN_BRIDGE_PHASE: Readonly<Record<string, Readonly<Record<ChannelLanguage, string>>>> = {
+  REVIEW_READY: { EN: 'Quote ready in FloFi: review it and sign the Bitcoin deposit in your UniSat wallet. Nothing was sent yet.',
+    PT: 'Cotação pronta na FloFi: revise e assine o depósito de Bitcoin na sua carteira UniSat. Nada foi enviado ainda.' },
+  AUTHORIZED: { EN: 'Review accepted in FloFi; waiting for your signature in UniSat. Nothing was sent yet.', PT: 'Revisão aceita na FloFi; aguardando sua assinatura na UniSat. Nada foi enviado ainda.' },
+  AWAITING_SIGNATURE: { EN: 'Waiting for your signature in UniSat. Nothing was sent yet.', PT: 'Aguardando sua assinatura na UniSat. Nada foi enviado ainda.' },
+  SUBMITTED: { EN: 'Bitcoin deposit sent; waiting for the Bitcoin network to see it.', PT: 'Depósito de Bitcoin enviado; aguardando a rede Bitcoin vê-lo.' },
+  SOURCE_OBSERVED: { EN: 'Bitcoin deposit seen on the network, waiting for a block.', PT: 'Depósito de Bitcoin visto na rede, aguardando um bloco.' },
+  CONFIRMATIONS_PENDING: { EN: 'Bitcoin deposit confirming (final after 6 confirmations).', PT: 'Depósito de Bitcoin em confirmação (definitivo após 6 confirmações).' },
+  SOURCE_VERIFIED: { EN: 'Bitcoin deposit final; Relay is filling the order.', PT: 'Depósito de Bitcoin definitivo; a Relay está executando a ordem.' },
+  PROVIDER_PROCESSING: { EN: 'Relay is processing the order; FloFi verifies the delivery on the destination network.',
+    PT: 'A Relay está processando a ordem; a FloFi verifica a entrega na rede de destino.' },
+  DESTINATION_OBSERVED: { EN: 'Delivery found on the destination network; FloFi is verifying it.', PT: 'Entrega encontrada na rede de destino; a FloFi está verificando.' },
+  DESTINATION_VERIFIED: { EN: 'Delivery verified on the destination network; waiting for the deposit\'s Bitcoin finality to reconcile.',
+    PT: 'Entrega verificada na rede de destino; aguardando a confirmação definitiva do depósito no Bitcoin para reconciliar.' },
+  REFUND_EXPECTED: { EN: 'Relay reported a failure; a refund to your Bitcoin address is expected, and FloFi verifies it on the Bitcoin network.',
+    PT: 'A Relay informou uma falha; um reembolso para o seu endereço Bitcoin é esperado, e a FloFi o verifica na rede Bitcoin.' },
+  REFUND_REPORTED: { EN: 'Relay reported a refund that FloFi has not verified on the Bitcoin network yet.', PT: 'A Relay informou um reembolso que a FloFi ainda não verificou na rede Bitcoin.' },
+  REFUND_AWAITING_VERIFICATION: { EN: 'Refund seen on the Bitcoin network; FloFi is verifying it.', PT: 'Reembolso visto na rede Bitcoin; a FloFi está verificando.' },
+  UNKNOWN: { EN: 'The deposit\'s broadcast result is unknown; FloFi is checking the Bitcoin network. Do not send it again.',
+    PT: 'O resultado do envio do depósito é desconhecido; a FloFi está verificando a rede Bitcoin. Não envie de novo.' },
+  RECONCILED: { EN: 'Conversion completed and reconciled ✅', PT: 'Conversão concluída e reconciliada ✅' },
+  REFUNDED: { EN: 'Refunded: FloFi verified the refund on the Bitcoin network.', PT: 'Reembolsado: a FloFi verificou o reembolso na rede Bitcoin.' },
+  NOT_EXECUTED: { EN: 'Not executed: no bitcoin moved.', PT: 'Não executada: nenhum bitcoin saiu da carteira.' },
+  FAILED: { EN: 'Not executed: no bitcoin moved.', PT: 'Não executada: nenhum bitcoin saiu da carteira.' },
+  DIVERGENT: { EN: 'Needs attention: the result does not match the Review. Check it in FloFi.', PT: 'Requer atenção: o resultado não corresponde à Revisão. Confira na FloFi.' },
+};
+const shortHash = (hash: string) => hash.length > 18 && !hash.startsWith('0x') ? `${hash.slice(0, 8)}…${hash.slice(-6)}` : shorten(hash);
+/** An explorer link only where the channel's own address shortening keeps it intact (a Bitcoin txid, a Solana signature). */
+const link = (url: string | null) => url && shorten(url) === url ? ` ${url}` : '';
+function bitcoinRunLine(r: RunLine, language: ChannelLanguage): string {
+  const b = r.bitcoinBridge!, pt = language === 'PT';
+  const key = r.status === 'REFUNDED' && !r.refundVerified ? 'REFUND_REPORTED' : r.status === 'RECONCILED' && !r.reconciled ? 'DESTINATION_VERIFIED' : r.status;
+  const lines = [BITCOIN_BRIDGE_PHASE[key]?.[language] ?? (pt ? `Status: ${r.status}.` : `Status: ${r.status}.`)];
+  if (b.source) lines.push(`${pt ? 'Depósito Bitcoin' : 'Bitcoin deposit'} ${shortHash(b.source.txid)}` +
+    `${b.source.confirmations !== null ? ` · ${b.source.confirmations} ${pt ? 'confirmações' : 'confirmations'}` : ''}${link(b.source.explorerUrl)}`);
+  if (b.delivery) lines.push(`${pt ? 'Entrega verificada' : 'Verified delivery'}: ${b.delivery.amount !== null && b.output.decimals !== null
+    ? `${exactUnits(b.delivery.amount, b.output.decimals)} ${b.output.symbol ?? ''}`.trim() : ''} ${pt ? 'na' : 'on'} ${b.destination.name ?? ''} · ${shortHash(b.delivery.transactionHash)}${link(b.delivery.explorerUrl)}`);
+  if (b.refund) lines.push(`${pt ? 'Reembolso' : 'Refund'} ${shortHash(b.refund.txid)}${b.refund.amountSats !== null ? ` · ${exactUnits(b.refund.amountSats, 8)} BTC` : ''}${link(b.refund.explorerUrl)}`);
+  if (b.orderId) lines.push(`${pt ? 'Ordem Relay' : 'Relay order'} ${shorten(b.orderId)}`);
+  return lines.join('\n');
 }
 /** Raw units as an exact decimal (never rounded: a debt still owed is never understated). */
 function exactUnits(raw: string, decimals: number): string {
@@ -200,7 +249,7 @@ const EN = {
   noRuns: 'No simulation or execution record is available from this proposal yet.',
   runsOlder: 'No run of this proposal is among the wallet\'s most recent runs; older runs were not checked here. Open FloFi to see all your runs.',
   runsUnknown: 'Some run records of this proposal could not be read right now, so their status is unknown — this is not evidence that nothing was sent. Send STATUS again in a moment.',
-  run: (r: RunLine) => observationLine(r, 'EN') ?? (r.reconciled ? `Execution reconciled ✅ · evidence: ${r.evidenceEnvironment ?? 'unknown'} · outcome: ${r.evidenceOutcome ?? 'unknown'}${r.evidenceBundleHash ? ` · bundle ${shorten(r.evidenceBundleHash)}` : ''}${repayLine(r, 'EN')}${r.receiptUrl ? `\nReceipt: ${r.receiptUrl}` : ''}`
+  run: (r: RunLine) => r.bitcoinBridge ? bitcoinRunLine(r, 'EN') : observationLine(r, 'EN') ?? (r.reconciled ? `Execution reconciled ✅ · evidence: ${r.evidenceEnvironment ?? 'unknown'} · outcome: ${r.evidenceOutcome ?? 'unknown'}${r.evidenceBundleHash ? ` · bundle ${shorten(r.evidenceBundleHash)}` : ''}${repayLine(r, 'EN')}${r.receiptUrl ? `\nReceipt: ${r.receiptUrl}` : ''}`
     // A terminal run keeps its terminal sentence (never "continue"); the landed label only says what is confirmed onchain.
     : r.terminal ? `${r.landed ? `${r.landed}. ` : ''}Workflow ended without verified execution (${r.errorCode ?? r.status}). See FloFi for details.`
     // §9.2: the finality wait is said as such, before what landed at the source (the delivery is already found on the destination).
@@ -217,16 +266,6 @@ const EN = {
   subscribedAccount: (days: number) => `This chat now receives FloFi automation notifications for every wallet of your FloFi account (for ${days} days; send STOP to end them, or unlink in FloFi). A notification never authorizes anything: it only points you to FloFi, where your own wallet decides.`,
   subscribeFailed: 'That code is not valid (it may have expired or been used). Create a new one in FloFi → Automations → Notifications.',
   subscribeUnavailable: 'Automation notifications are not available in this chat.',
-  /** Closed-beta guidance: never a grant. Linking uses FloFi's one-time automation code; Flight access is checked server-side afterwards. */
-  betaAccess: (code: string) => code === 'BETA_CHANNEL_NOT_LINKED'
-    ? 'This chat is not linked to a FloFi Flight wallet yet. In FloFi open Automations → Notifications, create a one-time code, then send: automations CODE. HELP shows commands; STOP ends messages. Linking does not authorize funds or grant Flight access by itself.'
-    : code === 'BETA_ACCESS_REVOKED' || code === 'BETA_ACCESS_DENIED' || code === 'BETA_WALLET_NOT_LINKED' || code === 'BETA_WALLET_REQUIRED'
-      ? 'FloFi Flight access for the linked wallet is not active. You can still check STATUS of earlier proposals and send STOP. New strategies need active Flight access in FloFi — messages here never authorize funds.'
-      : code === 'BETA_NOT_OPEN'
-        ? 'FloFi Flight boarding is not open yet. You can link this chat, ask HELP, or send STOP. Private strategies open with boarding.'
-        : code === 'BETA_CHANNEL_ACCESS_CLOSED'
-          ? 'Private authoring on this channel is not available during the closed Flight beta. HELP, privacy and STOP still work; delivery and status for earlier work continue.'
-          : `Private channel authoring is unavailable right now (${code}). HELP and STOP still work; messages here never authorize funds.`,
   grammarOnly: 'I could not read that as a strategy. Try for example: "supply 100 USDC to Aave on Base beneficiary 0x…" or "swap 1 USDC to WETH on Base slippage 50 bps". Send HELP for more.',
   choose: 'Reply with the number of your choice.',
   busy: 'Too many messages right now — please wait a moment and try again.',
@@ -347,7 +386,7 @@ const PT: Copy = {
   noRuns: 'Ainda não há registro de simulação ou execução disponível para esta proposta.',
   runsOlder: 'Nenhuma execução desta proposta está entre as execuções mais recentes da carteira; as mais antigas não foram verificadas aqui. Abra o FloFi para ver todas as suas execuções.',
   runsUnknown: 'Alguns registros de execução desta proposta não puderam ser lidos agora, então o status deles é desconhecido — isso não é prova de que nada foi enviado. Envie ESTADO de novo em instantes.',
-  run: r => observationLine(r, 'PT') ?? (r.reconciled ? `Execução reconciliada ✅ · evidência: ${r.evidenceEnvironment ?? 'desconhecida'} · resultado: ${r.evidenceOutcome ?? 'desconhecido'}${r.evidenceBundleHash ? ` · bundle ${shorten(r.evidenceBundleHash)}` : ''}${repayLine(r, 'PT')}${r.receiptUrl ? `\nRecibo: ${r.receiptUrl}` : ''}`
+  run: r => r.bitcoinBridge ? bitcoinRunLine(r, 'PT') : observationLine(r, 'PT') ?? (r.reconciled ? `Execução reconciliada ✅ · evidência: ${r.evidenceEnvironment ?? 'desconhecida'} · resultado: ${r.evidenceOutcome ?? 'desconhecido'}${r.evidenceBundleHash ? ` · bundle ${shorten(r.evidenceBundleHash)}` : ''}${repayLine(r, 'PT')}${r.receiptUrl ? `\nRecibo: ${r.receiptUrl}` : ''}`
     : r.terminal ? `${r.landed ? `${LANDED_LABELS_PT[r.landed] ?? r.landed}. ` : ''}Workflow terminou sem execução verificada (${r.errorCode ?? r.status}). Veja os detalhes no FloFi.`
     : r.status === 'DESTINATION_OBSERVED' ? RUN_PT.DESTINATION_OBSERVED!
     : r.landed ? `${LANDED_LABELS_PT[r.landed] ?? r.landed}. ${LANDED_PT[runLandedKind(r)!]}`
@@ -362,15 +401,6 @@ const PT: Copy = {
   subscribedAccount: days => `Esta conversa agora recebe as notificações de automações do FloFi de todas as carteiras da sua conta FloFi (por ${days} dias; envie PARAR para encerrar, ou desvincule no FloFi). Uma notificação nunca autoriza nada: ela só leva você ao FloFi, onde a sua própria carteira decide.`,
   subscribeFailed: 'Esse código não é válido (pode ter expirado ou já ter sido usado). Crie um novo no FloFi → Automações → Notificações.',
   subscribeUnavailable: 'As notificações de automações não estão disponíveis nesta conversa.',
-  betaAccess: (code: string) => code === 'BETA_CHANNEL_NOT_LINKED'
-    ? 'Esta conversa ainda não está vinculada a uma carteira FloFi Flight. No FloFi abra Automações → Notificações, crie um código de uso único e envie: automacoes CODIGO. AJUDA mostra os comandos; PARAR encerra as mensagens. Vincular não autoriza fundos nem concede acesso Flight sozinho.'
-    : code === 'BETA_ACCESS_REVOKED' || code === 'BETA_ACCESS_DENIED' || code === 'BETA_WALLET_NOT_LINKED' || code === 'BETA_WALLET_REQUIRED'
-      ? 'O acesso FloFi Flight da carteira vinculada não está ativo. Você ainda pode consultar ESTADO de propostas anteriores e enviar PARAR. Novas estratégias exigem acesso Flight ativo no FloFi — mensagens aqui nunca autorizam fundos.'
-      : code === 'BETA_NOT_OPEN'
-        ? 'O embarque FloFi Flight ainda não abriu. Você pode vincular esta conversa, pedir AJUDA ou enviar PARAR. Estratégias privadas abrem com o embarque.'
-        : code === 'BETA_CHANNEL_ACCESS_CLOSED'
-          ? 'A autoria privada neste canal não está disponível durante o beta fechado do Flight. AJUDA, privacidade e PARAR continuam; entrega e status de trabalhos anteriores seguem.'
-          : `A autoria privada no canal está indisponível agora (${code}). AJUDA e PARAR continuam; mensagens aqui nunca autorizam fundos.`,
   grammarOnly: 'Não consegui ler isso como uma estratégia. Tente por exemplo: "supply 100 USDC to Aave on Base beneficiary 0x…" ou "swap 1 USDC to WETH on Base slippage 50 bps". Envie AJUDA para mais.',
   choose: 'Responda com o número da sua escolha.',
   busy: 'Muitas mensagens agora — espere um momento e tente de novo.',
@@ -443,6 +473,34 @@ const APPROVAL_PT: Readonly<Record<string, (expires: string) => string>> = {
 
 export const channelCopy = (language: ChannelLanguage): Copy => language === 'PT' ? PT : EN;
 
+const BITCOIN_ADDRESS = /(?<![A-Za-z0-9])(?:bc1[02-9ac-hj-np-z]{11,71}|[13][1-9A-HJ-NP-Za-km-z]{25,34})(?![A-Za-z0-9])/;
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-002 (P07): the caption under the workflow picture. The picture already shows every step, amount, network and the funds class,
+ * so the caption keeps only readiness, the next action, whether funds moved (said only of this proposal when an earlier one may have run), the link's
+ * validity and what is material: real funds, a replaced or separate proposal, a failed preview, an AI interpretation and the native signing option.
+ */
+export function readyCaption(language: ChannelLanguage, facts: ReadyFacts & { readonly earlierMayHaveRun: boolean }): string {
+  const pt = language === 'PT', m = channelCopy(language);
+  const lines = [
+    pt ? `Fluxo pronto. Revise e assine na FloFi${facts.intendedWallet ? ` com a carteira ${facts.intendedWallet}` : ''}.`
+      : `Workflow ready. Review and sign in FloFi${facts.intendedWallet ? ` with the wallet ${facts.intendedWallet}` : ''}.`,
+    facts.earlierMayHaveRun ? (pt ? 'Esta proposta ainda não moveu fundos; nada está autorizado.' : 'This proposal has not moved any funds; nothing is authorized.')
+      : (pt ? 'Nenhum fundo foi movimentado; nada está autorizado.' : 'No funds have moved; nothing is authorized.'),
+    pt ? `Link válido por ${facts.expiresMinutes} minutos, uma única vez.` : `Link valid for ${facts.expiresMinutes} minutes, once.`,
+    ...facts.fundsClass === 'REAL_FUNDS' ? [pt ? 'Usa fundos reais (mainnet).' : 'Uses real funds (mainnet).'] : [],
+    // An irreversible Bitcoin destination is never left to the picture (which shortens it): its whole step line stays, address included.
+    ...facts.lines.filter(line => BITCOIN_ADDRESS.test(line)),
+    ...facts.notes.slice(0, 3),
+    // A failed preview and a market quote (the estimate the picture does not show) are said as before; a passed preview in one line.
+    ...facts.preview.kind === 'FAILED' || facts.preview.kind === 'MARKET_QUOTE' ? [m.preview(facts.preview)] : facts.preview.kind === 'PASSED'
+      ? [pt ? 'Prévia da simulação aprovada; a FloFi simula de novo antes da sua assinatura.' : 'Simulation preview passed; FloFi simulates again before you sign.']
+      // A workflow preview keeps its estimates, waiting steps and the reasons a step could not be simulated (with what to do).
+      : facts.preview.kind === 'WORKFLOW' ? [m.preview(facts.preview)] : [],
+    // Native signing shares this operation's status with the conversation: its consent note is kept whole.
+    ...facts.native ? [m.nativeNote] : [],
+    ...facts.aiInterpreted ? [pt ? 'Interpretado por IA; não é recomendação financeira.' : 'Interpreted by AI; not financial advice.'] : []];
+  return shorten(lines.join('\n'));
+}
 /** The "Strategy ready" text (the approval link travels separately, as the reply's one link). */
 export function readyText(language: ChannelLanguage, facts: ReadyFacts): string {
   const m = channelCopy(language);

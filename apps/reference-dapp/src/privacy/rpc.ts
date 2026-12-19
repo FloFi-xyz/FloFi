@@ -30,7 +30,9 @@ export function allowLinkedReads(untilLock: AbortSignal, scope: string) {
 function privacyRpc(endpoint: string): sdk.CloakRpc {
   let pass: { until: number; pending: Promise<string> } | undefined;
   async function post(body: string, ticket: string | null, signal?: AbortSignal, consent?: NonNullable<typeof linked>) {
-    const response = await fetch(endpoint, { method: 'POST', credentials: ticket && !consent ? 'omit' : 'same-origin',
+    // The pass is minted at the protected origin. Only reads can leave it, without credentials or redirects.
+    const remote = ticket && !consent && process.env.FLOFI_CLOAK_READ_ENDPOINT;
+    const response = await fetch(remote ? remote + CLOAK_RPC_PATH : endpoint, { method: 'POST', credentials: ticket && !consent ? 'omit' : 'same-origin',
       cache: 'no-store', referrerPolicy: 'no-referrer', redirect: ticket && !consent ? 'manual' : 'error', body, ...(consent ? { signal: signal ? AbortSignal.any([signal, consent.until]) : consent.until } : signal ? { signal } : {}),
       headers: { 'content-type': 'application/json', ...(consent ? { 'x-flofi-linked-read': consent.scope } : ticket ? { 'x-flofi-read-pass': ticket } : {}) } });
     // FloFi's route answers 401 to nothing: a sign-in wall in front of it did. Not transient, so it is not retried.

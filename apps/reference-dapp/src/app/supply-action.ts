@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use server';
-import { withFlightOwner } from '../server/flight-access';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { createSupplyService, type SupplyWalletDiagnostic, type SupplyService } from '../server/supply-service';
 import { join } from 'node:path';
 import { createCatalogLendingReadRpc, createLendingReadRpcs } from '../server/supply-rpc';
-import { cloudFlow, withFlightFlowAccess } from './cloud-flow';
+import { cloudFlow } from './cloud-flow';
 import { catalogNetworkOfChain, catalogNetworkOfRun, catalogNetworkOfWorkflow, localCatalogNetworkMode, type CatalogNetworkRuntime } from '../server/catalog-networks';
 import type { AaveMarketCatalog } from '@defi-workflow-engine/reference-compiler';
 let service:SupplyService|null=null;
@@ -45,51 +44,40 @@ async function run<T>(method:string,args:readonly unknown[],action:(service:Supp
 }
 
 export async function supplySimulate(workflow:SemanticWorkflow,account:string){
-  return withFlightFlowAccess(async () => {return run('simulate',[workflow,account],service=>service.simulate(workflow,account));
-  });
+  return run('simulate',[workflow,account],service=>service.simulate(workflow,account));
 }
 export async function supplyReview(id:string,commitment:string,workflow:SemanticWorkflow){
-  return withFlightFlowAccess(async () => {return run('review',[id,commitment,workflow],service=>service.review(id,commitment,workflow));
-  });
+  return run('review',[id,commitment,workflow],service=>service.review(id,commitment,workflow));
 }
 export async function supplyBegin(id:string,account:string,workflow:SemanticWorkflow){
-  return withFlightFlowAccess(async () => {return run('begin',[id,account,workflow],service=>service.begin(id,account,workflow));
-  });
+  return run('begin',[id,account,workflow],service=>service.begin(id,account,workflow));
 }
 export async function supplyReport(id:string,step:'APPROVAL'|'SUPPLY'|'BORROW'|'REPAY'|'WITHDRAW',result:{kind:'HASH';hash:string}|{kind:'UNKNOWN'|'REJECTED';code?:string}){
-  return withFlightOwner(async () => {return run('report',[id,step,result],service=>service.report(id,step,result));
-  });
+  return run('report',[id,step,result],service=>service.report(id,step,result));
 }
 export async function supplyObserve(id:string){
-  return withFlightOwner(async () => {return run('observe',[id],service=>service.observe(id));
-  });
+  return run('observe',[id],service=>service.observe(id));
 }
 export async function supplyStatus(id:string){
-  return withFlightOwner(async () => {return run('status',[id],service=>service.load(id));
-  });
+  return run('status',[id],service=>service.load(id));
 }
 
 export async function supplyInvalidate(id:string){
-  return withFlightOwner(async () => {return run('invalidate',[id],service=>service.invalidate(id));
-  });
+  return run('invalidate',[id],service=>service.invalidate(id));
 }
 export async function supplyRecoverReview(id:string){
-  return withFlightOwner(async () => {return run('recoverReview',[id],service=>service.recoverReview(id));
-  });
+  return run('recoverReview',[id],service=>service.recoverReview(id));
 }
 
 export async function supplyWalletFailure(id:string,diagnostic:SupplyWalletDiagnostic){
-  return withFlightOwner(async () => {return run('walletFailure',[id,diagnostic],service=>service.walletFailure(id,diagnostic));
-  });
+  return run('walletFailure',[id,diagnostic],service=>service.walletFailure(id,diagnostic));
 }
 export async function supplyWalletTrace(id:string,diagnostic:SupplyWalletDiagnostic){
-  return withFlightFlowAccess(async () => {return run('walletTrace',[id,diagnostic],service=>service.walletTrace(id,diagnostic));
-  });
+  return run('walletTrace',[id,diagnostic],service=>service.walletTrace(id,diagnostic));
 }
 
 export async function supplyHandoff(id:string,step:'APPROVAL'|'SUPPLY'|'BORROW'|'REPAY'|'WITHDRAW',walletManagedNonce=false){
-  return withFlightFlowAccess(async () => {return run('handoff',[id,step,walletManagedNonce],service=>service.handoff(id,step,walletManagedNonce));
-  });
+  return run('handoff',[id,step,walletManagedNonce],service=>service.handoff(id,step,walletManagedNonce));
 }
 
 /**
@@ -97,12 +85,9 @@ export async function supplyHandoff(id:string,step:'APPROVAL'|'SUPPLY'|'BORROW'|
  * owner, balances and account aggregates). Read-only: it prepares and authorizes nothing; Simulate re-reads everything it relies on.
  */
 export async function supplyReserves(chain:string,account?:string):Promise<{ok:true;value:AaveMarketCatalog}|{ok:false;code:string}>{
-  return withFlightFlowAccess(async () => {
   const network=catalogNetworkOfChain(chain);
   if(!network?.flows.lending||(account!==undefined&&!/^0x[0-9a-fA-F]{40}$/.test(account)))return{ok:false,code:'SUPPLY_NETWORK_UNAVAILABLE'};
   const args=account===undefined?[chain]:[chain,account];
   const cloud=await cloudFlow<AaveMarketCatalog>(network.flows.lending,'reserves',args);if(cloud)return cloud;
   try{return{ok:true,value:await catalog(network).reserves(chain,account)};}catch(cause){const code=cause instanceof Error?cause.message:'';return{ok:false,code:/^[A-Z][A-Z0-9_]{2,80}$/.test(code)?code:'SUPPLY_SERVICE_UNAVAILABLE'};}
-
-  });
 }

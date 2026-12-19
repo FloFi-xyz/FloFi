@@ -13,6 +13,7 @@ import { keccak_256 } from '@noble/hashes/sha3.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { ARBITRUM_ONE } from './arbitrum-chain.js';
 import { ETHEREUM_MAINNET } from './ethereum-chain.js';
+import { NORA_BRS, NORA_BRS_SOURCE } from './nora-brs.js';
 
 export type AssetKind = 'NATIVE' | 'ERC20';
 /** `TOKEN` (BUILD-BASE-001): a listed ERC-20 of a curated token list; its listing proves nothing about liquidity or lending support. */
@@ -241,15 +242,28 @@ export function formatAssetAmount(units: string, decimals: number): string {
 // -------------------------------------------------------------------------------------------------------------------
 // Static, code-pinned base assets (one provider per network). Curated providers merge these identities without rebinding them.
 // -------------------------------------------------------------------------------------------------------------------
-type StaticAsset = { symbol: string; name: string; assetClass: AssetClass; address: string | null; decimals: number };
+/** `issuer` (BUILD-NORA-001): an asset pinned from its own issuer's published addresses instead of the catalog's default source. */
+type StaticAsset = { symbol: string; name: string; assetClass: AssetClass; address: string | null; decimals: number;
+  issuer?: { readonly provider: string; readonly url: string; readonly checkedAt: string; readonly logoUrl: string | null } };
 function staticCatalog(chain: string, network: string, provider: string, url: string, items: readonly StaticAsset[]): AssetCatalog {
   const chainId = caip2ChainId(chain);
+  const own = items.filter(item => !item.issuer), issuers = [...new Map(items.flatMap(item => item.issuer ? [[item.issuer.provider, item.issuer] as const] : [])).values()];
   return createAssetCatalog({ chain, network, provenance: [{ provider, source: url, fetchedAt: '2026-10-11T00:00:00.000Z', contentSha256: null,
-    officialRecords: items.length, activeRecords: items.length }], assets: items.map(item => ({
+    officialRecords: own.length, activeRecords: own.length }, ...issuers.map(issuer => {
+    const count = items.filter(item => item.issuer?.provider === issuer.provider).length;
+    return { provider: issuer.provider, source: issuer.url, fetchedAt: `${issuer.checkedAt}T00:00:00.000Z`, contentSha256: null, officialRecords: count, activeRecords: count };
+  })], assets: items.map(item => ({
     id: item.address ? erc20AssetId(chain, item.address) : nativeAssetId(chain), chain, chainId, network, kind: item.address ? 'ERC20' as const : 'NATIVE' as const,
     assetClass: item.assetClass, symbol: item.symbol, name: item.name, address: item.address?.toLowerCase() ?? null, decimals: item.decimals,
-    logoUrl: null, source: { provider, url, officialId: null }, stock: null })) });
+    logoUrl: item.issuer?.logoUrl ?? null, source: { provider: item.issuer?.provider ?? provider, url: item.issuer?.url ?? url, officialId: null }, stock: null })) });
 }
+/**
+ * BUILD-NORA-001: Nora's BRS where Nora publishes it (Ethereum and Base mainnet). A BRL stablecoin: its `STABLECOIN` class says nothing about
+ * its currency or value; `registeredStablecoinCurrency` (nora-brs.ts) says BRL, and nothing here prices it.
+ */
+const noraBrs = (chain: string): StaticAsset => ({ symbol: NORA_BRS.symbol, name: NORA_BRS.name, assetClass: 'STABLECOIN',
+  address: NORA_BRS.evm[chain] ?? fail('ASSET_CHAIN_INVALID'), decimals: NORA_BRS.decimals,
+  issuer: { provider: NORA_BRS_SOURCE.provider, url: NORA_BRS_SOURCE.url, checkedAt: NORA_BRS_SOURCE.checkedAt, logoUrl: NORA_BRS.logo } });
 export const ROBINHOOD_TOKEN_CONTRACTS_SOURCE = 'https://docs.robinhood.com/chain/contracts';
 /** Robinhood Chain base assets from the official Token Contracts page (USDG reads 6 decimals onchain, WETH 18). */
 export const ROBINHOOD_BASE_ASSETS = staticCatalog('eip155:4663', 'Robinhood Chain', 'robinhood.token-contracts', ROBINHOOD_TOKEN_CONTRACTS_SOURCE, [
@@ -257,11 +271,12 @@ export const ROBINHOOD_BASE_ASSETS = staticCatalog('eip155:4663', 'Robinhood Cha
   { symbol: 'WETH', name: 'Wrapped Ether', assetClass: 'WRAPPED_NATIVE', address: '0x0bd7d308f8e1639fab988df18a8011f41eacad73', decimals: 18 },
   { symbol: 'USDG', name: 'Global Dollar', assetClass: 'STABLECOIN', address: '0x5fc5360d0400a0fd4f2af552add042d716f1d168', decimals: 6 },
 ]);
-/** Base mainnet: the pinned assets FloFi already uses (Circle USDC, OP Stack WETH). */
+/** Base mainnet: the pinned assets FloFi already uses (Circle USDC, OP Stack WETH) and, since BUILD-NORA-001, Nora's BRS. */
 export const BASE_BASE_ASSETS = staticCatalog('eip155:8453', 'Base', 'flofi.pinned', 'https://developers.circle.com/stablecoins/usdc-contract-addresses', [
   { symbol: 'ETH', name: 'Ether', assetClass: 'NATIVE', address: null, decimals: 18 },
   { symbol: 'USDC', name: 'USD Coin', assetClass: 'STABLECOIN', address: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', decimals: 6 },
   { symbol: 'WETH', name: 'Wrapped Ether', assetClass: 'WRAPPED_NATIVE', address: '0x4200000000000000000000000000000000000006', decimals: 18 },
+  noraBrs('eip155:8453'),
 ]);
 /** Arbitrum One: the pinned assets FloFi already uses (Circle USDC, canonical WETH). */
 export const ARBITRUM_BASE_ASSETS = staticCatalog(ARBITRUM_ONE.chain, ARBITRUM_ONE.name, 'flofi.pinned', 'https://developers.circle.com/stablecoins/usdc-contract-addresses', [
@@ -269,9 +284,10 @@ export const ARBITRUM_BASE_ASSETS = staticCatalog(ARBITRUM_ONE.chain, ARBITRUM_O
   { symbol: 'USDC', name: 'USD Coin', assetClass: 'STABLECOIN', address: '0xaf88d065e77c8cc2239327c5edb3a432268e5831', decimals: 6 },
   { symbol: 'WETH', name: 'Wrapped Ether', assetClass: 'WRAPPED_NATIVE', address: '0x82af49447d8a07e3bd95bd0d56f35241523fbab1', decimals: 18 },
 ]);
-/** Ethereum native ETH is distinct from canonical WETH9. Circle USDC is never a Sepolia token. */
+/** Ethereum native ETH is distinct from canonical WETH9. Circle USDC is never a Sepolia token. BUILD-NORA-001: Nora's BRS is pinned too. */
 export const ETHEREUM_BASE_ASSETS = staticCatalog(ETHEREUM_MAINNET.chain, ETHEREUM_MAINNET.name, 'flofi.pinned', 'https://developers.circle.com/stablecoins/usdc-contract-addresses', [
   { symbol: 'ETH', name: 'Ether', assetClass: 'NATIVE', address: null, decimals: 18 },
   { symbol: 'USDC', name: 'USD Coin', assetClass: 'STABLECOIN', address: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', decimals: 6 },
   { symbol: 'WETH', name: 'Wrapped Ether', assetClass: 'WRAPPED_NATIVE', address: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2', decimals: 18 },
+  noraBrs(ETHEREUM_MAINNET.chain),
 ]);

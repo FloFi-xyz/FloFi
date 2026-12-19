@@ -73,6 +73,17 @@
 .plansEmpty { margin: 0; padding: 10px 12px; font: var(--v2-text-body); color: var(--v2-muted); }
 
 .status { margin: -12px 0 0; text-align: center; font: 400 13px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
+/* BUILD-FLOFI-PRODUCT-FIX-003 (P02): while the agent is genuinely processing, a highlight moves across the SAME text (no spinner, no card, no
+   layout change). Pure CSS on the compositor-friendly background position; the darkest point is the theme's ink and the base stays --v2-muted,
+   so contrast never drops below the static line. Reduced motion and forced colours keep the static text. */
+.processing { width: fit-content; max-width: 100%; margin-inline: auto;
+  background: linear-gradient(100deg, var(--v2-muted) 0%, var(--v2-muted) 38%, var(--v2-ink) 50%, var(--v2-muted) 62%, var(--v2-muted) 100%) 0 0 / 300% 100%;
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; color: transparent;
+  animation: v2-processing-shimmer 2.4s linear infinite; }
+@keyframes v2-processing-shimmer { from { background-position: 100% 0; } to { background-position: 0% 0; } }
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .processing { animation: none; background: none; -webkit-text-fill-color: currentColor; color: var(--v2-muted); }
+}
 .error { margin: -12px 0 0; padding: 14px 16px; border-radius: var(--v2-radius-lg); background: var(--v2-red-soft); color: var(--v2-red); font: 400 14px/1.5 var(--v2-font-sans); }
 .error p { margin: 0; }
 .error p + p { margin-top: 4px; color: var(--v2-ink); font-size: 13px; }

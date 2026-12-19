@@ -38,7 +38,7 @@ describe('Solana transfers across Copilot, channels and MCP', () => {
   });
   it('advertises Solana assets and an explicit base58 destination in the interpreter capability instructions', () => {
     const section = copilotSupportsSection();
-    expect(section).toContain('Solana: SOL, USDC or USDT'); expect(section).toContain('case-sensitive');
+    expect(section).toContain('Solana: SOL, USDC, USDT or BRS'); expect(section).toContain('case-sensitive');
   });
   it.each([['ETHEREUM_SEPOLIA', 'Ethereum Sepolia'], ['ROBINHOOD_TESTNET', 'Robinhood Chain Testnet']])('keeps the existing %s native self-transfer available through chat and handoff', (network, label) => {
     const request = `Please send 0.000001 ETH to my own wallet on ${label}`, action = act.transfer({ network, asset: 'ETH', amount: '0.000001' });
