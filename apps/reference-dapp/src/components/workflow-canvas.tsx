@@ -525,7 +525,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
   const ignorePaneClick = useRef(false);
   const [selectedEdge, setSelectedEdge] = useState<{ from: string; to: string } | null>(null);
   const [feedback, setFeedback] = useState('');
-  // BUILD-FLOFI-BETA-UX-INTELLIGENCE-001 (WS04, workflow review): cards whose draft FloFi proposed from a connection. Their draft never applies on a
+  // BUILD-FLOFI-BETA-UX-INTELLIGENCE-001 (WS04, workflow review): connection proposals and swap inversions stay drafts. Neither applies on a
   // timer (no auto-apply pause): only the person's own gesture applies it — Enter, Apply, or leaving the card's field after focusing it. An id
   // leaves the set when its draft is applied, cancelled or superseded (a Chat commit on that step drops the draft).
   const [proposedDrafts, setProposedDrafts] = useState<ReadonlySet<string>>(() => new Set());
@@ -782,7 +782,12 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
         onNetwork: (network: string) => { if (editable && profiles.some(profile => profile.network === network)) editCryptoSelection(id, selectCryptoNetwork(selection.action, network, selection), wallet.account ?? undefined); },
         onToken: (side: 'source' | 'destination', token: string) => { if (editable) editCryptoSelection(id, selectCryptoToken(selection, side, token)); },
         // BUILD-SOLANA-MAINNET-001 (requirement C): the arrow exchanges From and To as a draft (the old estimate is dropped and the draft re-quoted).
-        ...(editable && invertCryptoSelection(selection) ? { onInvert: () => { const inverted = invertCryptoSelection(selection); if (inverted) editCryptoSelection(id, inverted); } } : {}),
+        ...(editable && invertCryptoSelection(selection) ? { onInvert: () => {
+          const inverted = invertCryptoSelection(selection);
+          if (!inverted) return;
+          setProposedDrafts(current => new Set([...current, id]));
+          editCryptoSelection(id, inverted);
+        } } : {}),
         // BUILD AAVE-V3-CARD-CATALOG-FIX-001: a lending card names its registry reserve (exact address, for its icon) and, when it may be edited,
         // opens its market's live per-action Aave catalog in its own token picker. A card fixed by a composition keeps its single asset.
         ...(lendingAction(selection.action) ? (() => {
@@ -1149,7 +1154,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
           cardStatus: canvasCardStatus({ status: 'Draft', tone: 'neutral' }, true), batchPayment: batchCardData(batchSetup.id, draft, null, !batchSetup.edited) } });
     }
     return projected;
-  }, [environment, state, workflow, sequence, actionSetup, queuedSetups, amountInputs, bridgeNetworkInputs, cryptoSelections, recipientInputs, messageDrafts, messagesAvailable, editCanvasRecipient, editCryptoSelection, wallet.account, wallet.connect, solanaWallets, estimateOwner, destinations, selectedId, selectedIds, context, canvasLayout, review, editCanvasAmount, editSwapSetupDirection, editBridgeNetworks, reviewCanvasAmount, commitCanvasAmount, cancelCanvasAmount, openSettings, settingsId, pending, applyProposal, catalog.version, tr, batchSetup, batchDrafts, editBatchDraft, discardBatchDraft, applyBatchDraft]);
+  }, [environment, state, workflow, sequence, actionSetup, queuedSetups, proposedDrafts, amountInputs, bridgeNetworkInputs, cryptoSelections, recipientInputs, messageDrafts, messagesAvailable, editCanvasRecipient, editCryptoSelection, wallet.account, wallet.connect, solanaWallets, estimateOwner, destinations, selectedId, selectedIds, context, canvasLayout, review, editCanvasAmount, editSwapSetupDirection, editBridgeNetworks, reviewCanvasAmount, commitCanvasAmount, cancelCanvasAmount, openSettings, settingsId, pending, applyProposal, catalog.version, tr, batchSetup, batchDrafts, editBatchDraft, discardBatchDraft, applyBatchDraft]);
   // Live pointer positions stay in React Flow state; layout is committed on release.
   // BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: the execution state joins each card's data (no position, size or content change). A card whose
   // step has started executing keeps the estimate it shows and asks for no new one (`useLiveQuote` frozen); a waiting step keeps its live estimate.

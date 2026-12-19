@@ -151,6 +151,7 @@ test('the Swap arrow inverts SOL/USDC to USDC/SOL on the same network, drops the
   const arrow = card.getByRole('button', { name: 'Switch From and To tokens', exact: true });
   // The existing arrow, unchanged in place and look.
   await expect(arrow).toHaveClass(/composer-value-arrow/);
+  await page.clock.install();
   const box = (await arrow.boundingBox())!; expect(Math.round(box.width)).toBe(Math.round(box.height));
   await arrow.click();
   await expect(source).toContainText('USDC'); await expect(destination).toContainText('SOL');
@@ -159,6 +160,8 @@ test('the Swap arrow inverts SOL/USDC to USDC/SOL on the same network, drops the
   await expect(card.locator('.composer-destination-box')).not.toContainText('150.25');
   await expect(card.locator('.composer-destination-box')).toContainText('0.006655');
   expect(seen).toContain('USDC→SOL');
+  // Advance beyond the ordinary amount-edit debounce to verify inversion stays a draft.
+  await page.clock.runFor(1_000);
   // The typed amount is now spent in USDC; nothing was applied yet (a draft), and Enter applies it.
   await expect(card.getByRole('textbox', { name: 'Source amount (USDC)', exact: true })).toHaveValue('1');
   await expect(revision(page)).toHaveAttribute('data-workflow-revision', '1');
