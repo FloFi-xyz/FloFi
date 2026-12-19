@@ -212,7 +212,9 @@ export function bindJournal(store: JournalStore, crypto: JournalCrypto, now: () 
       const key = await recordKey(id), previous = ID.test(id) ? await store.get(key) : null;
       const current = previous ? await read(key,previous) : null;
       if (!current) return fail('CLOAK_OPERATION_UNKNOWN');
-      if (!NEXT[current.state].includes(state)) return fail('CLOAK_OPERATION_STATE_INVALID');
+      // A submitted deposit may be signed again by its wallet (the SDK does so after an expired blockhash): only its signature changes.
+      const resigned = state === 'SUBMITTED' && current.state === 'SUBMITTED' && current.kind === 'deposit' && patch.signature !== undefined;
+      if (!resigned && !NEXT[current.state].includes(state)) return fail('CLOAK_OPERATION_STATE_INVALID');
       if (patch.signature !== undefined && !/^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(patch.signature)) fail('CLOAK_JOURNAL_RECORD_INVALID');
       if (patch.code !== undefined && !/^[A-Z][A-Z0-9_]{2,80}$/.test(patch.code)) fail('CLOAK_JOURNAL_RECORD_INVALID');
       const next: OperationRecord = { ...current, ...patch, state, updatedAt: Math.max(now(), current.updatedAt) };

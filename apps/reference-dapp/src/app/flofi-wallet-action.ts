@@ -176,3 +176,49 @@ export async function floFiEvmBroadcast(signing: unknown, raw: unknown): Promise
 
   });
 }
+
+/** Managed deposits have a public on-chain amount and output commitment. Only those public fields and an
+ * operation identifier enter the server review. Never send note salts, the viewing key or the account signature. */
+type Deposit = import('../server/cloak-deposit').ManagedDeposit;
+async function managedDepositContext(review: Deposit) {
+  assertExecutionEnabled();
+  const origin = await requestOrigin();
+  if (!process.env.FLOFI_CLOAK_REVISION || process.env.VERCEL_ENV !== 'preview' || process.env.VERCEL_GIT_COMMIT_REF !== 'staging' ||
+    cloakHandoffOrigin(process.env) !== origin.uri) fail('CLOAK_UNAVAILABLE');
+  const { host, session } = await signedIn();
+  if (!host.privy || !(await accountManagedWallets(host, session)).some(wallet => wallet.ecosystem === 'solana' && wallet.address === review.wallet))
+    fail('FLOFI_WALLET_ACCOUNT_MISMATCH');
+  // The same per-account budget as the Cloak RPC route: a review reads Solana and simulates on the deployment's RPC.
+  const { withinBudget } = await import('../server/cloak-rpc');
+  if (!withinBudget('managed-deposit/' + session.accountId)) fail('FLOFI_WALLET_RATE_LIMITED');
+  return { host, session, scope: [origin.uri, session.accountId, session.sessionId] };
+}
+
+export async function floFiDepositReview(review: Deposit): Promise<string | null> {
+  return withFlightAccess(async () => {
+    try {
+      const { scope } = await managedDepositContext(review);
+      const { depositReceipt } = await import('../server/cloak-deposit');
+      return depositReceipt(review, scope, process.env);
+    } catch { return null; }
+  });
+}
+
+/** One reviewed SDK deposit only. No signing authority, broadcast, or fallback to a generic Solana flow. */
+export async function floFiDepositSigningGate(review: Deposit, receipt: string, wire: string) {
+  return withFlightAccess(async () => {
+    try {
+      const { host, session, scope } = await managedDepositContext(review);
+      const { matchesDepositReceipt, validateCloakDeposit } = await import('../server/cloak-deposit');
+      if (!matchesDepositReceipt(receipt, review, scope, process.env) || !await validateCloakDeposit(wire, review.wallet, review)) return null;
+      assertExecutionEnabled();
+      if (!await host.store.verifySession(session) || review.expiresAt <= Date.now() ||
+        !await claimAttempt(host.store, 'signature', ['cloak-deposit', session.accountId, review.wallet, review.id].join('/'), review.expiresAt)) return null;
+      const decimals = review.asset === 'SOL' ? 9 : 6, digits = review.amount.padStart(decimals + 1, '0');
+      const amount = digits.slice(0, -decimals) + '.' + digits.slice(-decimals);
+      return { title: 'FloFi reviewed deposit', action: 'Deposit ' + amount + ' ' + review.asset,
+        description: 'Solana Mainnet (real funds) · Public deposit to private balance · ' + review.wallet +
+          ' · Fees and rent up to 0.00281656 SOL · Confirm before ' + new Date(review.expiresAt).toISOString().slice(11, 19) + ' UTC · Review ' + review.id };
+    } catch { return null; }
+  });
+}

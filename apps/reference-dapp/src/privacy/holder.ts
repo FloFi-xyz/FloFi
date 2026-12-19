@@ -6,6 +6,7 @@ import type { CloakAccount } from './account';
 import type { AccountScan } from './recovery';
 import type { BatchItem, BatchPlan, OperationIntent, OperationPlan, ExecutionProgress } from './operations';
 import type { OperationRecord } from './journal';
+import { trackPrivateOperation } from './activity';
 
 /**
  * BUILD-PRIVACY-003/004: one unlocked Cloak account per tab, shared by Portfolio and Chat so both review and execute
@@ -25,8 +26,10 @@ export type CloakView = {
    */
   readonly stage: 'unlock' | 'scan' | null;
   readonly journalMode: 'account' | 'device' | null;
+  /** BUILD-PRIVACY-010 P07: the person chose session-linked Solana reads for this unlocked account (privacy/rpc.ts). Ends with the lock. */
+  readonly linkedReads: boolean;
 };
-const LOCKED: CloakView = Object.freeze({ status: 'locked', address: null, receiveAddress: null, scan: null, records: [], code: null, stage: null, journalMode: null });
+const LOCKED: CloakView = Object.freeze({ status: 'locked', address: null, receiveAddress: null, scan: null, records: [], code: null, stage: null, journalMode: null, linkedReads: false });
 let view: CloakView = LOCKED, account: CloakAccount | null = null;
 const listeners = new Set<() => void>();
 const set = (next: Partial<CloakView>) => { view = Object.freeze({ ...view, ...next }); for (const listener of listeners) listener(); };
@@ -58,15 +61,19 @@ export async function unlockCloak(session: SolanaSession, scope: string, signal:
   if (account && account.accountId === scope && account.address === session.account.address && !account.expired.aborted) return;
   lockCloak();
   const epoch = unlockEpoch;
+  const cancel = new AbortController();
+  const invalidate = () => { cancel.abort(); if (epoch === unlockEpoch) lockCloak(); };
+  window.addEventListener('pagehide', invalidate, { once: true, signal: cancel.signal });
   set({ status: 'unlocking', code: null });
   try {
     const { unlockCloakAccount } = await import('./account');
-    const next = await unlockCloakAccount(session, scope, signal);
-    if (epoch !== unlockEpoch) { next.lock(); return; }
-    next.expired.addEventListener('abort', () => { if (account === next) { account = null; set(LOCKED); } }, { once: true });
+    const next = await unlockCloakAccount(session, scope, AbortSignal.any([signal,cancel.signal]));
+    if (epoch !== unlockEpoch) { next.lock(); cancel.abort(); return; }
+    next.expired.addEventListener('abort', () => { cancel.abort(); if (account === next) { account = null; set(LOCKED); } }, { once: true });
     account = next;
     set({ status: 'refreshing', address: next.address, receiveAddress: next.receiveAddress, journalMode: next.journalMode });
   } catch (cause) {
+    cancel.abort();
     if (epoch !== unlockEpoch) return;
     account?.lock(); account = null;
     set({ ...LOCKED, status: 'failed', code: codeOf(cause), stage: 'unlock' });
@@ -76,13 +83,26 @@ export async function unlockCloak(session: SolanaSession, scope: string, signal:
   await refreshCloak();
 }
 
+/** The person's explicit choice after a sign-in wall refused cookie-free reads: reads carry the session until this account locks. */
+export async function linkCloakReads() {
+  const current = account;
+  if (!current || current.expired.aborted) return;
+  const { allowLinkedReads } = await import('./rpc');
+  if (current !== account || current.expired.aborted) return;
+  allowLinkedReads(current.expired, current.accountId);
+  set({ linkedReads: true });
+  await refreshCloak();
+}
+
+let scanEpoch = 0;
 export async function refreshCloak() {
   const current = account;
   if (!current) return;
+  const epoch = ++scanEpoch;
   set({ status: 'refreshing', code: null, stage: null });
-  try { const loaded = await load(current); if (current === account) set({ ...loaded, status: 'ready', code: null, stage: null }); }
+  try { const loaded = await load(current); if (current === account && epoch === scanEpoch) set({ ...loaded, status: 'ready', code: null, stage: null }); }
   catch (cause) {
-    if (account !== current) return;
+    if (account !== current || epoch !== scanEpoch) return;
     // Never show balances or spendable notes from an earlier scan as current after a failed one.
     set({ status: 'ready', scan: null, code: codeOf(cause), stage: current.expired.aborted ? 'unlock' : 'scan' });
   }
@@ -100,7 +120,7 @@ export async function executeCloak(plan: OperationPlan, progress?: ExecutionProg
   const current = account;
   if (!current) throw new Error('CLOAK_ACCOUNT_LOCKED');
   const { executeOperation } = await import('./operations');
-  try { return await executeOperation(current, plan, progress, batchId); }
+  try { return await trackPrivateOperation(() => executeOperation(current, plan, progress, batchId)); }
   finally { if (account === current) void refreshCloak(); }
 }
 
@@ -134,6 +154,6 @@ export async function executeCloakBatch(batch: BatchPlan, progress?: (index: num
   const current = account;
   if (!current) throw new Error('CLOAK_ACCOUNT_LOCKED');
   const { executeBatch } = await import('./operations');
-  try { return await executeBatch(current, batch, progress); }
+  try { return await trackPrivateOperation(() => executeBatch(current, batch, progress)); }
   finally { if (account === current) void refreshCloak(); }
 }
