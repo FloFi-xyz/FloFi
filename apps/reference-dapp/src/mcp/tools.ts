@@ -415,7 +415,7 @@ export const APPROVAL_TOOL_NAMES = Object.freeze(['request_user_approval', 'get_
  */
 export const APP_ONLY_TOOLS: readonly ToolName[] = Object.freeze(['open_approval_session', 'get_execution_progress', 'start_wallet_session', 'confirm_wallet_review',
   'reopen_wallet_request', 'report_panel_diagnostic']);
-/** BUILD-PRIVACY-004 C05: listed only where Cloak is offered (the staging deployment); elsewhere the tool does not exist. */
+/** BUILD-PRIVACY-004 C05: listed only where Cloak is offered; elsewhere the tool does not exist. */
 export const PRIVACY_TOOL_NAMES = Object.freeze(['prepare_private_operation'] as const);
 export type ToolName = (typeof MCP_TOOL_NAMES)[number] | (typeof APPROVAL_TOOL_NAMES)[number] | (typeof PRIVACY_TOOL_NAMES)[number];
 export const TOOL_SCOPES: Readonly<Record<ToolName, McpScope>> = Object.freeze({
@@ -1016,7 +1016,7 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
   // BUILD-PRIVACY-004 C05: a private request becomes a link to its Cloak card in FloFi. The host never receives notes, keys, private balances or
   // authority; the owner unlocks, reviews and authorizes in FloFi with their own wallet. Only a closed destination name travels in the fragment.
   const cloakOrigin = cloakHandoffOrigin();
-  if (cloakOrigin) register('prepare_private_operation', 'Prepare a private operation (Cloak)', 'Staging only. Prepare a Cloak private operation on Solana ' +
+  if (cloakOrigin) register('prepare_private_operation', 'Prepare a private operation (Cloak)', 'Prepare a Cloak private operation on Solana ' +
     'Mainnet (SOL, USDC, USDT): deposit into the private balance, send privately to a cloak_ address, withdraw to a public address, swap private SOL ' +
     'for public USDC/USDT, or view the private balance. Returns a FloFi link where the owner unlocks their private account, reviews live fees and ' +
     'authorizes in their own wallet. It never returns private balances, notes or keys, and it executes nothing.', Type.Object({

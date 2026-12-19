@@ -6,6 +6,9 @@ import { AccountRole, generateKeyPairSigner, getAddressEncoder, getProgramDerive
 import { CLOAK_PROGRAM, CLOAK_RPC_BUDGET_PER_MINUTE, CLOAK_RPC_PASS_READS_PER_MINUTE, cloakRpcParamsAllowed, cloakTransactionAllowed, handleCloakRpc, invokedPrograms, withinBudget, withinPassBudget,
   type CloakRpcDeps } from './cloak-rpc';
 
+const genesis = vi.hoisted(() => vi.fn(async () => '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d'));
+vi.mock('./solana-rpc.ts', async original => ({ ...await original<typeof import('./solana-rpc.ts')>(), createSolanaRpc: () => genesis }));
+
 const PAYER = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG', TREE = '66Nrg51LFWD1p932GUvK6iACkbUHQ7bGfXvbQCCznoNz';
 const SIGNATURE = '5'.repeat(88);
 function wire(...programs: string[]) {
@@ -18,16 +21,17 @@ const ALT = 'AddressLookupTab1e1111111111111111111111111', SYSTEM = '11111111111
 const ED25519 = 'Ed25519SigVerify111111111111111111111111111', BUDGET = 'ComputeBudget111111111111111111111111111111';
 const options = { encoding: 'base64' };
 // Offline fixture with an ephemeral unfunded signer and invalid lifetime, never submitted.
-async function lookupFixture(mismatch = false) {
+async function lookupFixture(mismatch = false, foreign = false) {
   const payer = await generateKeyPairSigner();
   const programAddress = address(ALT), slot = new Uint8Array(8);
   const [table, bump] = await getProgramDerivedAddress({ programAddress, seeds: [getAddressEncoder().encode(payer.address), slot] });
   const accounts = [{ address: table, role: AccountRole.WRITABLE }, { address: payer.address, role: AccountRole.READONLY_SIGNER },
     { address: payer.address, role: AccountRole.WRITABLE_SIGNER }, { address: address(SYSTEM), role: AccountRole.READONLY }];
-  const create = new Uint8Array(13), extend = new Uint8Array(44);
+  const create = new Uint8Array(13), extend = new Uint8Array(140);
   create[12] = mismatch ? bump ^ 1 : bump;
-  extend[0] = 2; extend[4] = 1;
-  extend.set(getAddressEncoder().encode(address(TREE)), 12);
+  extend[0] = 2; extend[4] = 4;
+  [foreign ? TREE : SYSTEM, 'SysvarS1otHashes111111111111111111111111111', 'Sysvar1nstructions1111111111111111111111111', BUDGET]
+    .forEach((key, index) => extend.set(getAddressEncoder().encode(address(key)), 12 + index * 32));
   const message = pipe(createTransactionMessage({ version: 'legacy' }), m => setTransactionMessageFeePayerSigner(payer, m),
     m => setTransactionMessageLifetimeUsingBlockhash({ blockhash: SYSTEM as never, lastValidBlockHeight: 0n }, m),
     m => appendTransactionMessageInstruction({ programAddress, accounts, data: create }, m),
@@ -193,12 +197,17 @@ describe('Staging Cloak RPC route', () => {
     const badSignature = Buffer.from(lookup.wire, 'base64');
     badSignature[4] = badSignature[4]! ^ 1;
     const invalid = await lookupFixture(true);
+    const foreign = await lookupFixture(false, true);
+    expect((await handleCloakRpc(rpc('sendTransaction', [foreign.wire, options]), { ...d, ownsWallet: async () => true })).status).toBe(403);
     for (const other of [wire('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'), wire(SYSTEM), wire(ALT, SYSTEM), wire(), 'not base64!',
       'A'.repeat(2_000), wire(CLOAK_PROGRAM), wire(ED25519, BUDGET, CLOAK_PROGRAM), badSignature.toString('base64')])
       expect((await handleCloakRpc(rpc('sendTransaction', [other, options]), d)).status).toBe(403);
     expect((await handleCloakRpc(rpc('sendTransaction', [invalid.wire, options]), { ...d, ownsWallet: async () => true })).status).toBe(403);
     expect((await handleCloakRpc(rpc('sendTransaction', [lookup.wire, options]), { ...d, ownsWallet: async () => false })).status).toBe(403);
     expect((await handleCloakRpc(rpc('sendTransaction', [lookup.wire, { ...options, skipPreflight: true }]), d)).status).toBe(403);
+    expect(upstream).not.toHaveBeenCalled();
+    genesis.mockResolvedValueOnce('wrong-cluster');
+    expect((await handleCloakRpc(rpc('sendTransaction', [lookup.wire, options]), d)).status).toBe(403);
     expect(upstream).not.toHaveBeenCalled();
     const paused = deps({ env: { FLOFI_EXECUTION_PAUSED: 'true' } });
     const response = await handleCloakRpc(rpc('sendTransaction', [lookup.wire, options]), paused.deps);

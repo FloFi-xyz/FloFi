@@ -28,7 +28,7 @@ describe('APPV2 portfolio position scans', () => {
 });
 
 describe('Cloak portfolio disclosure', () => {
-  it('compiles in only for the staging preview build with a pinned source revision', () => {
+  it('defaults to the staging preview build with a pinned source revision', () => {
     const sha = 'a'.repeat(40);
     const staging = { VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_REF: 'staging', VERCEL_GIT_COMMIT_SHA: sha };
     expect(cloakBuildRevision(staging)).toBe(sha);

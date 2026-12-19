@@ -5,6 +5,10 @@ set -eu
 cd "$(dirname "$0")/../.."
 PATH="$(cat .flofi-toolchain/bin-path):$PATH"; export PATH
 test "$(node --version)" = "v24.21.0"
+if [ "${VERCEL_ENV:-}" = production ] && [ "${FLOFI_CLOAK_PRODUCTION:-}" = enabled ] && [ -n "${FLOFI_CLOAK_READ_SECRET:-}" ]; then
+  echo "Production Cloak requires same-origin reads" >&2
+  exit 1
+fi
 pnpm exec turbo run build --filter='@defi-workflow-engine/reference-dapp...'
 # BUILD-CLOUD-PARITY-001: a Preview that runs the embedded runtime on its own database may apply the shipped migrations here,
 # only when the owner opts in with FLOFI_MIGRATE_ON_BUILD=preview on the Preview environment. The production owner runs migrations

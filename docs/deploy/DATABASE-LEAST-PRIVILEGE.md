@@ -32,7 +32,7 @@ logins do not establish row isolation between unrelated tenants by themselves.
 
 ## Privilege matrix and audit
 
-[The policy matrix](database-privileges/policy.sql) enumerates all 127 public
+[The policy matrix](database-privileges/policy.sql) enumerates all 130 public
 tables on version 46 and the necessary privileges for each login. Blank cells
 mean no table-level access. The column rows specify narrower INSERT and UPDATE
 permissions, including columns needed for authorized row locks and upserts.

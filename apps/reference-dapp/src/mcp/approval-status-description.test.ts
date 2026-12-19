@@ -33,6 +33,17 @@ describe('get_approval_status description', () => {
       expect(JSON.stringify(privateTool!.inputSchema)).not.toMatch(/"amount"|"recipient"/);
       const response = await staging.request('tools/call', { name: 'prepare_private_operation', arguments: { action: 'payroll' } });
       expect(JSON.stringify(response.result)).toContain('https://staging.example/app/dashboard#cloak=');
+      vi.stubEnv('VERCEL_ENV', 'production');
+      vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'main');
+      vi.stubEnv('VERCEL_GIT_COMMIT_SHA', 'a'.repeat(40));
+      vi.stubEnv('FLOFI_PUBLIC_ORIGIN', 'https://flofi.xyz');
+      vi.stubEnv('FLOFI_CLOAK_PRODUCTION', 'enabled');
+      const production = session({ env, token, state });
+      expect(findPrivate((await production.request('tools/list')).result)).toBeDefined();
+      const handoff = await production.request('tools/call', { name: 'prepare_private_operation', arguments: { action: 'send' } });
+      expect(JSON.stringify(handoff.result)).toContain('https://flofi.xyz/app/dashboard#cloak=');
+      const refused = await production.request('tools/call', { name: 'prepare_private_operation', arguments: { action: 'send', amount: '12345', recipient: 'private-test' } });
+      expect(JSON.stringify(refused)).not.toMatch(/handoffUrl|12345|private-test/);
     } finally { vi.unstubAllEnvs(); }
     const tool = ((listed.result as { tools: { name: string; description: string }[] }).tools).find(t => t.name === 'get_approval_status')!;
     expect(tool.description).toContain('Resume is possible only while `workflowRun.resumable` is true');

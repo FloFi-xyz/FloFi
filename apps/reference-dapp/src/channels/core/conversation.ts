@@ -125,7 +125,7 @@ export type TurnInput = { readonly content: TurnContent; readonly state: Channel
   /** The model time this turn may take in all; default `CHANNEL_AGENT_TURN_MS`. */ readonly agentTurnMs?: number;
   /** BTC-NATIVE-001: the clock an open Buy Bitcoin question lapses by (tests); default the system clock. */ readonly now?: () => number;
   readonly support: string; readonly privacy: string;
-  /** BUILD-PRIVACY-004 C06: the FloFi origin a supported private request links to (staging only); absent or null keeps the refusal. */
+  /** BUILD-PRIVACY-004 C06: the FloFi origin a supported private request links to; absent or null keeps the refusal. */
   readonly cloakHandoff?: string | null;
   /** BUILD-BASE-001: registers the validated catalogs of the catalog networks a text (and an untrusted intent) names; none = pinned assets only. */
   readonly catalogs?: ((text: string, intent?: unknown) => Promise<void>) | null;

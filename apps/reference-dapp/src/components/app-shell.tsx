@@ -156,6 +156,8 @@ import { useExecutionEnvironment } from '../state/capability-store';
 import { useBuild009Wallet } from '../state/build009-wallet-store';
 import { defaultProofChain, useWalletProof } from './wallet-proof';
 import { WorkflowVerification } from './saved-workflows';
+import { CanvasAutomationAction } from './canvas-automation-card';
+import { CanvasAutomationContext, openRuleInCanvas, useCanvasAutomationController } from '../state/canvas-automation';
 import { BuildEntry } from './build-entry';
 import { BUILD_ENTRY, buildEntryFresh, buildEntryLanding } from '../domain/build-entry';
 import { editorOverview, EMPTY_EDITOR_OVERVIEW, type EditorOverview } from '../domain/editor-overview';
@@ -1208,6 +1210,10 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const runUnloaded = workflowRunHere.started && workflowRunHere.unloaded;
   const editingPaused = Boolean(['authorizing', 'proving', 'wallet', 'confirming', 'confirm-update'].includes(workflowRunHere.phase) || runOpen
     || runUnloaded || liveExecution && !isFinalExecutionResult(liveExecution));
+  // BUILD-FLOFI-AUTOMATION-CANVAS-001: the Canvas's Automation card acts for the wallet the Automations page acts for (`pageOwner`), through the
+  // same server operations; it reads nothing until a card is on the Canvas.
+  const canvasAutomation = useCanvasAutomationController({ workflow: state.workflow, owner: pageOwner, enabled: automationsReady && surface === 'workspace', paused: editingPaused,
+    visible: tab === 'Build' && !secondaryRoute && !dashboardRoute });
   // BUILD-FLOFI-EXECUTION-UX-RELIABILITY-001 (EXEC-02): while editing is paused, the Canvas header states the execution's own status (from the same
   // authoritative lifecycle Execute and the Assistant read), never the authoring state that invites a new simulation.
   const canvasRunStatus = !editingPaused ? null : liveExecution && !isFinalExecutionResult(liveExecution) ? liveExecution.label
@@ -1342,6 +1348,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
         openWorkflow={{ names: new Map(pageLibrary.list?.items.map(item => [item.workflowId, item.name] as const) ?? []), open: id => { void reopenWorkflow(id, pageLibrary); } }} signInPrompt={pageLibrary.error === 'WALLET_SESSION_REQUIRED'}/> : undefined }}
       automations={{ onOverview: signatures.publish, owner: pageOwner, restoring: pageRestoring, proof: pageProof, otherWallet: { kind: otherKind, owner: otherOwner, proof: otherProof },
         openChat: () => setTab(BUILD_ENTRY), onPropose: command => { propose({ ...command, baseRevision: state.workflow.revision }); setTab('Build'); },
+        openInCanvas: pageOwner ? rule => { openRuleInCanvas(state.workflow, rule, pageOwner); setTab('Build'); navigate?.('/app'); } : undefined,
         canvas: automateCanvas ? { workflow: state.workflow, name: workflowName, dismiss: () => setAutomateCanvas(false) } : null }}/>;
   // APPV2: what an optional presentation receives (see `ShellView`). Built only when one is given; nothing below changes without it.
   const shellView = (area: ShellArea, body: ReactNode, parts: Pick<ShellView, 'footer' | 'mobilePane' | 'portfolio' | 'chat' | 'saveStatus'> = {}): ShellView => ({ area, interactive, pathname: pathname ?? null, tab,
@@ -1537,10 +1544,14 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     : simulateActionFor(sequenceNote);
   // APPV2 (owner decision 1, Option A): with a presentation, the Simulate stage's one action (and, once the result is valid, its way on to Execute)
   // is drawn in the footer, where Create's is, and its panel holds none. The same elements, handlers and states: only where they are drawn.
+  // BUILD-FLOFI-AUTOMATION-CANVAS-001: with the Automation card on the Canvas, Create's primary action is the automation's own lifecycle
+  // operation (create, save, review a proposal). It never simulates, authorizes or executes; Simulate and Execute keep their own actions.
+  const automationAction = canvasAutomation.card ? <CanvasAutomationAction automation={canvasAutomation}
+    verification={pageOwner ? <WorkflowVerification namespace={pageOwner.namespace} account={pageOwner.address} proof={pageProof} onRefresh={canvasAutomation.refresh}/> : undefined}/> : null;
   const actionsInFooter = Boolean(present) && chatFirst;
   const simulateFooterAction = actionsInFooter && (simulatePanelAction || continueToAuthorization) ? <>{simulatePanelAction}{continueToAuthorization}</> : undefined;
   const footerAction = tab === 'Execute' ? chatFirst ? executeFooterAction : reviewBlock ? reviewFooterAction : undefined
-    : tab === 'Build' ? createAction : tab === 'Simulate' ? simulateFooterAction : undefined;
+    : tab === 'Build' ? automationAction ?? createAction : tab === 'Simulate' ? simulateFooterAction : undefined;
   const footerStatusSource = !chatFirst ? undefined : tab === 'Execute' ? executeSimulation : tab === 'Simulate' && groupedPrimary ? groupedSimulationFooter : footerSimulation;
   // APPV2: the stage and its footer are named so an optional presentation receives the same two elements the Editor shows below.
   const stage = wrapStage(<main id="workspace" className={`main workflow-workspace${tab === 'Build' ? ' build-workspace' : ''}`} data-workspace-toolbox={tab === 'Build' ? workspaceToolboxMode : undefined} tabIndex={-1} aria-label={tr(tab === 'Build' ? 'Workflow workspace' : tab === 'Simulate' ? 'Simulation workspace' : 'Execution workspace')}>
@@ -1585,7 +1596,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
       statusOverride={tab === 'Execute' && chatFirst ? executeStatus : null} stageBar={chatFirst && tab === 'Simulate'}
       stageNote={tab === 'Simulate' && chatFirst && !simulationReady && !executionUnderway && (groupedPrimary ? !runReviewed && !workflowRunHere.error
         : footerSimulation.status !== 'blocked' && footerSimulation.expiresAt === null) ? 'After simulating, you can review the details and then execute.' : null}/>;
-  return <EstimateOwnersContext.Provider value={estimateOwners}><EditorChromeProvider value={{ stepper: editorStepper, networks: headNetworks, rename: setWorkflowName }}>{present ? present(shellView('editor', stage, { footer: stageFooter, mobilePane: mobile.pane, chat, saveStatus: tab === 'Build' ? saveStatus : null })) : <div className="app-shell" inert={!interactive} data-mobile-pane={mobile.pane}><a className="skip-link" href="#workspace">{tr("Skip to workspace")}</a><TopBar tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering} entry={entry} newWorkflow={startNewChatWorkflow}/>{betaNotice}
+  return <CanvasAutomationContext.Provider value={canvasAutomation}><EstimateOwnersContext.Provider value={estimateOwners}><EditorChromeProvider value={{ stepper: editorStepper, networks: headNetworks, rename: setWorkflowName }}>{present ? present(shellView('editor', stage, { footer: stageFooter, mobilePane: mobile.pane, chat, saveStatus: tab === 'Build' ? saveStatus : null })) : <div className="app-shell" inert={!interactive} data-mobile-pane={mobile.pane}><a className="skip-link" href="#workspace">{tr("Skip to workspace")}</a><TopBar tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering} entry={entry} newWorkflow={startNewChatWorkflow}/>{betaNotice}
     {approvalSlot && <div className="approval-notice-slot" ref={approvalSlot}/>}
     {/* Execution UX regression fixes: no previous-workflow banner here. Previous and ongoing executions are in My Workflows (and the Dashboard);
         their records keep being reconciled server-side, and a run of the shown workflow is followed in place. */}
@@ -1593,5 +1604,5 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     {/* BUILD-FLOFI-CONVERSATIONAL-001: on Simulate and Execute the same conversation continues beside the stage (complementary to main). */}
     {stage}{/* BUILD-FLOFI-UX-EDITOR-FINOPS-001: one contextual footer on every stage of the public Editor (step count, the stage's status, ONE primary action). */}
     {stageFooter}
-  </div>}</EditorChromeProvider></EstimateOwnersContext.Provider>;
+  </div>}</EditorChromeProvider></EstimateOwnersContext.Provider></CanvasAutomationContext.Provider>;
 }

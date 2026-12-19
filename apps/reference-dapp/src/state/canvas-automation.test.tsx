@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// BUILD-FLOFI-AUTOMATION-CANVAS-001: the Canvas's Automation card runs the existing automation engine through the Automations page's own server
+// actions. These tests hold its cross-interface contract: one rule per card (no duplicate), the server's state only, the engine's lifecycle
+// operations, and nothing simulated, signed or sent by creating or saving.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AssetRouteAction } from '../automations/assets';
+import type { CapabilityView, OccurrenceView, OverviewView, RuleView } from '../automations/views';
+import { CARD_ISSUE } from '../domain/canvas-automation';
+import type { Workflow } from '../domain/initial-workflow';
+import { HookHarness, deferred } from '../test-utils/hook-harness';
+import { EMPTY_CANVAS_SCOPE, automationCardKey, cardProposalId, openRuleInCanvas, readAutomationCard, resetAutomationCards, useCanvasAutomationController, writeAutomationCard } from './canvas-automation';
+
+const f = vi.hoisted(() => ({ overview: vi.fn(), steps: vi.fn(), create: vi.fn(), state: vi.fn(), replace: vi.fn(), open: vi.fn(), history: vi.fn() }));
+vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks,
+  useSyncExternalStore: (_subscribe: unknown, read: () => unknown) => read() }));
+vi.mock('../app/automation-reads', () => ({ automationSnapshot: async (owner: unknown) => ({ availability: null, overview: await f.overview(owner) }) }));
+vi.mock('../app/automation-action', () => ({ canvasAutomationSteps: f.steps, createAutomation: f.create, changeAutomationState: f.state, replaceAutomationSchedule: f.replace,
+  openAutomationOccurrence: f.open, automationHistory: f.history }));
+
+const owner = { namespace: 'eip155' as const, address: '0x' + 'a'.repeat(40) }, ownerKey = `eip155:${owner.address}`, stranger = { namespace: 'eip155' as const, address: '0x' + 'b'.repeat(40) };
+const route = { kind: 'ROUTE', asset: 'ETH', side: 'BUY', network: 'base', amount: '10', slippageBps: 100 } as AssetRouteAction;
+const workflow = { workflowId: 'w1', revision: 1, resourceEdges: [], nodes: [{ nodeId: 'swap', dependencies: [], actionType: 'asset.swap.exact-input' }, { nodeId: 'lend', dependencies: [], actionType: 'aave.supply' }] } as unknown as Workflow;
+const capabilities: CapabilityView = { priceSource: 'chainlink', priceEvidence: 'PUBLIC_READ_ONLY', observable: ['ETH', 'BTC', 'SOL'], unavailable: [],
+  routes: [{ asset: 'ETH', network: 'base', networkLabel: 'Base', base: 'ETH', quote: 'USDC', executable: true, reason: null, fundsClass: 'REAL_FUNDS' }] };
+const rule = (patch: Partial<RuleView> = {}): RuleView => ({ ruleId: 'rule-1', name: 'Weekly ETH', kind: 'SCHEDULED_DCA', state: 'ACTIVE', executionMode: 'CONFIRM_EACH_TIME', authorizationId: null, version: 3, timezone: 'UTC',
+  schedule: { frequency: 'WEEKLY', weekday: 1, time: '09:00' }, condition: null, watch: null,
+  limits: { maxAmountPerExecution: '10', maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null },
+  action: { network: 'base', side: 'BUY', amount: '10', inputAsset: 'USDC', outputAsset: 'ETH', slippageBps: 100 } as unknown as RuleView['action'], source: null,
+  nextEvaluationAt: '2026-01-12T09:00:00.000Z', lastEvaluationAt: null, lastOutcome: null, lastObservation: null, armed: null, attention: null, expiresAt: null, createdAt: '2026-01-01T00:00:00.000Z', pending: 0, ...patch });
+const overview = (rules: RuleView[] = [], pending: OccurrenceView[] = []): OverviewView => ({ capabilities, rules, pending, recent: [], telegram: { available: false, linked: null } });
+const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+
+let host: HookHarness, storage: Map<string, string>, assign: ReturnType<typeof vi.fn>;
+const controller = (props: Partial<Parameters<typeof useCanvasAutomationController>[0]> = {}) => host.render(() => useCanvasAutomationController({ workflow, owner, enabled: true, ...props }));
+/** Renders until the pending reads have settled into state. */
+const settled = async (props: Partial<Parameters<typeof useCanvasAutomationController>[0]> = {}) => { controller(props); await flush(); controller(props); await flush(); return controller(props); };
+beforeEach(() => {
+  vi.clearAllMocks(); host = new HookHarness(); storage = new Map(); assign = vi.fn();
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { assign },
+    localStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => void storage.set(key, value), removeItem: (key: string) => void storage.delete(key) } }));
+  resetAutomationCards();
+  f.overview.mockResolvedValue({ ok: true, value: overview() });
+  f.steps.mockResolvedValue({ ok: true, value: { steps: [{ nodeId: 'swap', route }, { nodeId: 'lend', route: null }] } });
+  f.create.mockResolvedValue({ ok: true, value: { ruleId: 'rule-1' } });
+  f.state.mockResolvedValue({ ok: true, value: {} });
+  f.replace.mockResolvedValue({ ok: true, value: { created: { ruleId: 'rule-2' } } });
+  f.open.mockResolvedValue({ ok: true, value: { approvalUrl: '/approve?automation=occ-1' } });
+  f.history.mockResolvedValue({ ok: true, value: { rule: rule({ state: 'ARCHIVED' }) } });
+});
+afterEach(() => { host.unmount(); vi.unstubAllGlobals(); });
+
+/** A draft recurring purchase, linked to the swap card and ready to create. */
+async function draft() {
+  (await settled()).add({ x: 10, y: 20 });
+  let c = await settled();
+  c.edit({ name: 'Weekly ETH' });
+  expect(c.link('swap')).toBeNull();
+  c = await settled();
+  expect(c.action).toMatchObject({ kind: 'create', disabled: false });
+  return c;
+}
+
+describe('Canvas Automation card: a native card of the existing engine', () => {
+  it('reads nothing until a card is on the Canvas, and is not offered where automations are off', async () => {
+    const off = await settled({ enabled: false });
+    expect(off.available).toBe(false); expect(off.card).toBeNull();
+    await settled();
+    expect(f.overview).not.toHaveBeenCalled(); expect(f.steps).not.toHaveBeenCalled();
+  });
+  it('holds one card per Canvas, kept in this browser beside the workflow and restored on reopen', async () => {
+    const c = await draft();
+    c.add({ x: 500, y: 500 });
+    expect(readAutomationCard('w1')).toMatchObject({ kind: 'SCHEDULED_DCA', name: 'Weekly ETH', target: 'swap', position: { x: 10, y: 20 }, ruleId: null });
+    resetAutomationCards();
+    expect(JSON.parse(storage.get(automationCardKey('w1'))!)).toMatchObject({ name: 'Weekly ETH', target: 'swap' });
+    expect((await settled()).card).toMatchObject({ name: 'Weekly ETH', target: 'swap' });
+  });
+  it('keeps an empty Canvas’s card across a reload (a new empty workflow) and moves it with the workflow that gets its first step', async () => {
+    const empty = (workflowId: string) => ({ ...workflow, workflowId, nodes: [] }) as unknown as Workflow;
+    (await settled({ workflow: empty('first-visit') })).add({ x: 1, y: 2 });
+    (await settled({ workflow: empty('first-visit') })).edit({ name: 'Kept' });
+    expect(readAutomationCard(EMPTY_CANVAS_SCOPE)).toMatchObject({ name: 'Kept' });
+    host.unmount(); host = new HookHarness(); resetAutomationCards();
+    expect((await settled({ workflow: empty('after-reload') })).card).toMatchObject({ name: 'Kept', position: { x: 1, y: 2 } });
+    // The same workflow gets a step: its card follows it. Another workflow opened in the Editor would not take it.
+    expect((await settled({ workflow: { ...workflow, workflowId: 'after-reload' } as Workflow })).card).toMatchObject({ name: 'Kept' });
+    expect(readAutomationCard('after-reload')).toMatchObject({ name: 'Kept' }); expect(readAutomationCard(EMPTY_CANVAS_SCOPE)).toBeNull();
+    expect((await settled({ workflow })).card).toBeNull();
+  });
+  it('links only what the engine reproduces; a refused link changes nothing', async () => {
+    const c = await draft();
+    expect(c.link('lend')).toBe(CARD_ISSUE.OPERATION_UNSUPPORTED);
+    expect(c.link('gone')).toBe(CARD_ISSUE.OPERATION_MISSING);
+    f.steps.mockResolvedValue({ ok: false, code: 'TEST_NETWORK_NOT_AVAILABLE' });
+    host.unmount(); host = new HookHarness();
+    const refused = await settled();
+    expect(refused.link('swap')).toBe(CARD_ISSUE.TEST_NETWORK); expect(refused.action).toMatchObject({ kind: 'create', disabled: true, note: CARD_ISSUE.TEST_NETWORK });
+    f.steps.mockResolvedValue({ ok: true, value: { steps: [{ nodeId: 'swap', route }, { nodeId: 'lend', route: null }] } });
+    host.unmount(); host = new HookHarness(); await settled();
+    expect(readAutomationCard('w1')?.target).toBe('swap');
+    c.edit({ kind: 'DAILY_WATCH', target: null });
+    expect((await settled()).link('swap')).toBe(CARD_ISSUE.WATCH_NO_OPERATION);
+  });
+});
+
+describe('Canvas Automation card: one canonical automation, never a duplicate', () => {
+  it('creates through the engine’s own create with the card’s key, without simulating, opening a review or signing', async () => {
+    const c = await draft(), key = cardProposalId(readAutomationCard('w1')!);
+    c.act(); await flush();
+    expect(f.create).toHaveBeenCalledExactlyOnceWith(owner, expect.objectContaining({ kind: 'SCHEDULED_DCA', name: 'Weekly ETH',
+      action: { kind: 'ROUTE', asset: 'ETH', side: 'BUY', network: 'base', amount: '10', slippageBps: 100 }, limits: expect.objectContaining({ maxAmountPerExecution: '10' }) }), key);
+    expect(key).toMatch(/^canvas\.[a-f0-9]{24}$/);
+    expect(f.open).not.toHaveBeenCalled(); expect(assign).not.toHaveBeenCalled();
+    expect(readAutomationCard('w1')).toMatchObject({ ruleId: 'rule-1', owner: ownerKey });
+  });
+  it('starts one creation for repeated clicks, and a retry after a lost answer reuses the same key', async () => {
+    const c = await draft(), pending = deferred<{ ok: false; code: string }>();
+    f.create.mockReturnValueOnce(pending.promise);
+    c.act(); c.act(); controller().act();
+    expect(f.create).toHaveBeenCalledTimes(1);
+    pending.resolve({ ok: false, code: 'AUTOMATION_UNAVAILABLE' }); await flush();
+    expect(readAutomationCard('w1')?.ruleId).toBeNull();
+    (await settled()).act(); await flush();
+    expect(f.create).toHaveBeenCalledTimes(2);
+    expect(f.create.mock.calls[1]![2]).toBe(f.create.mock.calls[0]![2]);
+  });
+  it('adopts the rule the server already created for this card instead of creating again', async () => {
+    await draft();
+    f.overview.mockResolvedValue({ ok: true, value: overview([rule({ proposalId: cardProposalId(readAutomationCard('w1')!) })]) });
+    host.unmount(); host = new HookHarness();
+    const c = await settled();
+    expect(readAutomationCard('w1')).toMatchObject({ ruleId: 'rule-1', owner: ownerKey });
+    expect(c.action.kind).toBe('status');
+    c.act(); await flush();
+    expect(f.create).not.toHaveBeenCalled();
+  });
+  it('does not create while the wallet is unverified, the engine has not answered, or editing is paused', async () => {
+    const c = await draft();
+    f.overview.mockResolvedValue({ ok: false, code: 'WALLET_SESSION_REQUIRED' });
+    host.unmount(); host = new HookHarness();
+    const unverified = await settled();
+    expect(unverified.action.kind).toBe('verify');
+    unverified.act(); (await settled({ paused: true })).act(); void c; await flush();
+    expect(f.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('Canvas Automation card: the same automation in every interface', () => {
+  const proposal = { occurrenceId: 'occ-1', ruleId: 'rule-1' } as unknown as OccurrenceView;
+  it('opens an automation made elsewhere with the server’s own configuration, creating and changing nothing', async () => {
+    const made = rule({ name: 'From Telegram', schedule: { frequency: 'DAILY', weekday: null, time: '18:30' }, timezone: 'America/Sao_Paulo' });
+    f.overview.mockResolvedValue({ ok: true, value: overview([made]) });
+    openRuleInCanvas(workflow, made, owner);
+    const c = await settled();
+    expect(c.card).toMatchObject({ ruleId: 'rule-1', owner: ownerKey, name: 'From Telegram', frequency: 'DAILY', time: '18:30', timezone: 'America/Sao_Paulo' });
+    expect(c.rule).toBe(made); expect(c.action).toMatchObject({ kind: 'status', label: 'Automation active' });
+    expect(f.create).not.toHaveBeenCalled(); expect(f.replace).not.toHaveBeenCalled(); expect(f.state).not.toHaveBeenCalled();
+  });
+  it('shows the server’s state after a change made elsewhere (paused in the chat or Telegram)', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: overview([rule()]) });
+    openRuleInCanvas(workflow, rule(), owner);
+    expect((await settled()).action.label).toBe('Automation active');
+    f.overview.mockResolvedValue({ ok: true, value: overview([rule({ state: 'PAUSED', version: 4 })]) });
+    window.dispatchEvent(new Event('focus'));
+    expect((await settled()).action.label).toBe('Automation paused');
+  });
+  it('reads the server again when the Canvas comes back on screen (after the Automations page changed the rule)', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: overview([rule()]) });
+    openRuleInCanvas(workflow, rule(), owner);
+    expect((await settled()).action.label).toBe('Automation active');
+    await settled({ visible: false });
+    f.overview.mockResolvedValue({ ok: true, value: overview([rule({ state: 'PAUSED', version: 4 })]) });
+    expect((await settled({ visible: true })).action.label).toBe('Automation paused');
+  });
+  it('pauses, resumes and cancels through the engine’s own state change, at the version it read', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: overview([rule()]) });
+    openRuleInCanvas(workflow, rule(), owner);
+    (await settled()).setState('PAUSE'); await flush();
+    expect(f.state).toHaveBeenLastCalledWith(owner, 'rule-1', 3, 'PAUSE');
+    (await settled()).setState('ARCHIVE'); await flush();
+    expect(f.state).toHaveBeenLastCalledWith(owner, 'rule-1', 3, 'ARCHIVE');
+    expect(readAutomationCard('w1')?.ruleId).toBe('rule-1');
+  });
+  it('saves a schedule change as the engine’s own replacement of that rule and follows the replacement', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: overview([rule()]) });
+    openRuleInCanvas(workflow, rule(), owner);
+    (await settled()).edit({ time: '10:15' });
+    const c = await settled();
+    expect(c.action).toMatchObject({ kind: 'save', disabled: false });
+    c.act(); await flush();
+    expect(f.replace).toHaveBeenCalledExactlyOnceWith(owner, 'rule-1', 3, { frequency: 'WEEKLY', weekday: 1, time: '10:15' });
+    expect(f.create).not.toHaveBeenCalled();
+    expect(readAutomationCard('w1')?.ruleId).toBe('rule-2');
+  });
+  it('opens a pending proposal on the existing review page; it signs and sends nothing itself', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: overview([rule({ pending: 1 })], [proposal]) });
+    openRuleInCanvas(workflow, rule(), owner);
+    const c = await settled();
+    expect(c.pending).toEqual([proposal]); expect(c.action).toMatchObject({ kind: 'review', label: 'Review proposal' });
+    c.act(); await flush();
+    expect(f.open).toHaveBeenCalledExactlyOnceWith(owner, 'occ-1');
+    expect(assign).toHaveBeenCalledExactlyOnceWith('/approve?automation=occ-1');
+  });
+  it('acts for the owning wallet only: another wallet reads and changes nothing of it', async () => {
+    openRuleInCanvas(workflow, rule(), owner);
+    f.overview.mockResolvedValue({ ok: true, value: overview([rule({ ruleId: 'other-wallet-rule' })]) });
+    const c = await settled({ owner: stranger });
+    expect(c.rule).toBeNull(); expect(c.action).toMatchObject({ kind: 'status', disabled: true, label: 'Connect the wallet that owns this automation.' });
+    c.act(); c.setState('ARCHIVE'); await flush();
+    expect(f.state).not.toHaveBeenCalled(); expect(f.replace).not.toHaveBeenCalled(); expect(f.history).not.toHaveBeenCalled();
+  });
+  it('reads a cancelled automation by its id, and says so when the server no longer knows one', async () => {
+    openRuleInCanvas(workflow, rule(), owner);
+    expect((await settled()).action.label).toBe('Automation cancelled');
+    expect(f.history).toHaveBeenCalledWith(owner, 'rule-1');
+    f.history.mockResolvedValue({ ok: false, code: 'AUTOMATION_NOT_FOUND' });
+    host.unmount(); host = new HookHarness();
+    expect((await settled()).action.label).toBe('This automation is no longer available.');
+  });
+  it('removing the card from the Canvas leaves the automation untouched', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: overview([rule()]) });
+    openRuleInCanvas(workflow, rule(), owner);
+    (await settled()).remove();
+    expect(readAutomationCard('w1')).toBeNull(); expect(storage.has(automationCardKey('w1'))).toBe(false);
+    expect(f.state).not.toHaveBeenCalled();
+    writeAutomationCard('w1', null);
+  });
+});

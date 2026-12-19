@@ -10,6 +10,7 @@ describe('BUILD-PRIVACY-004 local Cloak intent', () => {
     ['Show my private balance', { kind: 'balance' }],
     ['Withdraw my private SOL', { kind: 'withdraw', asset: 'SOL' }],
     ['Withdraw all my private USDT', { kind: 'withdraw', asset: 'USDT' }],
+    ['Use Cloak to swap 1 SOL for USDC', { kind: 'swap', amount: '1', output: 'USDC' }],
     ['Swap SOL using Cloak', { kind: 'swap', output: 'USDC' }],
     ['Swap 2 SOL to USDT using Cloak', { kind: 'swap', amount: '2', output: 'USDT' }],
     ['Coloque 200 USDC no meu saldo privado', { kind: 'deposit', asset: 'USDC', amount: '200' }],

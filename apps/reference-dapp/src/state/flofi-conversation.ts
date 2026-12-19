@@ -1459,7 +1459,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       // Keep confidential requests out of transcript persistence, exact grammar and agent context. Earlier proposals,
       // questions and drafts stay as they were: this reply creates nothing and discards nothing.
       const language = replyLanguage(request, interfaceLanguage, spoken.current, false).language;
-      // BUILD-PRIVACY-004: where Cloak is compiled in (staging), a supported request gets a Cloak card read locally, never by a model.
+      // BUILD-PRIVACY-004: where Cloak is compiled in, a supported request gets a Cloak card read locally, never by a model.
       // The card reviews and executes through the Cloak engine only; it can never become a public action.
       let cloak = !secret && !looksSecret(text) && process.env.FLOFI_CLOAK_REVISION
         ? follow === undefined ? parseCloakIntent(request || text) : follow : null;

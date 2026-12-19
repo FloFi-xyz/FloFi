@@ -180,7 +180,7 @@ describe('product page Content Security Policy (BUILD-FLOFI-PRIVY-UX-001: every 
   });
 });
 
-it('allows Cloak index and public RPC reads only on staging portfolio documents', () => {
+it('allows Cloak index and public RPC reads only on enabled product documents', () => {
   const sources = (path: string) => directives(proxy(new NextRequest('https://preview.example' + path,
     { headers: { host: 'preview.example' } })).headers.get('content-security-policy') ?? '').get('connect-src');
   try {
@@ -200,6 +200,12 @@ it('allows Cloak index and public RPC reads only on staging portfolio documents'
     vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'staging');
     vi.stubEnv('VERCEL_ENV', 'production');
     expect(sources('/app')).not.toContain('cloak.ag');
+    vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'main');
+    vi.stubEnv('VERCEL_GIT_COMMIT_SHA', '1'.repeat(40));
+    vi.stubEnv('FLOFI_PUBLIC_ORIGIN', 'https://flofi.xyz');
+    vi.stubEnv('FLOFI_CLOAK_PRODUCTION', 'enabled');
+    expect(sources('/app')).toContain('https://api.cloak.ag');
+    expect(sources('/app/credentials')).not.toContain('cloak.ag');
     expect(sources('/app')).not.toContain('api.mainnet-beta.solana.com');
   } finally { vi.unstubAllEnvs(); }
 });

@@ -11,13 +11,14 @@ import { request as httpRequest } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { createMockedSolanaWallet } from '@defi-workflow-engine/reference-compiler';
 import * as sdk from '@cloak.dev/sdk';
-import { browserWallet, signInMethod, E2E_APP_ORIGIN, E2E_CLOAK_ORIGIN as ORIGIN } from './app-origin';
+import { browserWallet, signInMethod, E2E_APP_ORIGIN, E2E_CLOAK_PORT, E2E_CLOAK_ORIGIN as ORIGIN } from './app-origin';
 import { chooseWallet } from './fixtures';
 
-async function managedDriver(page: Page) {
+const MANAGED_ORIGIN = process.env.VERCEL_ENV === 'production' ? `https://127.0.0.1:${E2E_CLOAK_PORT}` : E2E_APP_ORIGIN;
+async function managedDriver(page: Page, origin = E2E_APP_ORIGIN) {
   let prompts = 0;
   const ctx = page.context();
-  await ctx.route(E2E_APP_ORIGIN + '/__privy-e2e/**', async route => {
+  await ctx.route(origin + '/__privy-e2e/**', async route => {
     const path = new URL(route.request().url()).pathname.slice('/__privy-e2e/'.length);
     if (path.startsWith('sign/')) prompts++;
     if (path === 'sign/solana' || path.startsWith('sign/evm')) throw new Error('TRANSACTION_FORBIDDEN');
@@ -52,7 +53,8 @@ async function login(page: Page, wallet: ReturnType<typeof createMockedSolanaWal
       const { cookie: _cookie, 'content-length': _length, ...headers } = request.headers();
       void _cookie; void _length;
       const issued = await new Promise<string[]>((resolve, reject) => {
-        const replay = httpRequest(E2E_APP_ORIGIN + '/login', { method: 'POST', headers: { ...headers, host: new URL(ORIGIN).host, 'x-forwarded-proto': 'https', origin: ORIGIN, referer: ORIGIN + '/login' } },
+        const issuer = process.env.VERCEL_ENV === 'production' ? 'https://flofi.xyz' : ORIGIN;
+        const replay = httpRequest(E2E_APP_ORIGIN + '/login', { method: 'POST', headers: { ...headers, host: new URL(issuer).host, 'x-forwarded-proto': 'https', origin: issuer, referer: issuer + '/login' } },
           response => { response.resume(); response.on('end', () => resolve(response.headers['set-cookie'] ?? [])); });
         replay.on('error', reject);
         replay.end(body);
@@ -460,17 +462,17 @@ test('Chat: private requests in English and Portuguese, corrections, leaving pri
 // authenticated cookies. No production hook, proof, transaction signatures or network activity.
 test('FloFi Wallet: managed account confirmation, deposit review binding and refusal before signing', async ({ page }) => {
   const ctx = page.context();
-  await ctx.route('**/*', route => new URL(route.request().url()).origin === E2E_APP_ORIGIN ? route.continue() : route.abort('blockedbyclient'));
+  await ctx.route('**/*', route => new URL(route.request().url()).origin === MANAGED_ORIGIN ? route.continue() : route.abort('blockedbyclient'));
   await ctx.routeWebSocket('**', socket => { void socket.close(); });
-  const prompts = await managedDriver(page);
+  const prompts = await managedDriver(page, MANAGED_ORIGIN);
   await ctx.addInitScript(() => {
     Object.assign(window, { __FLOFI_PRIVY_E2E_IDENTITY__: { google: 'e2e-cloak-depositor' } });
     localStorage.setItem('flofi.language', 'EN');
   });
-  await page.goto(E2E_APP_ORIGIN + '/login');
+  await page.goto(MANAGED_ORIGIN + '/login');
   await (await signInMethod(page, 'Google')).click();
   await expect(page).toHaveURL(/\/(app|onboarding\/wallets)$/);
-  await page.goto(E2E_APP_ORIGIN + '/onboarding/wallets');
+  await page.goto(MANAGED_ORIGIN + '/onboarding/wallets');
   const card = page.locator('section[data-ecosystem="solana"]');
   const create = card.getByRole('button', { name: /Create wallet/ });
   const owner = card.locator('[data-wallet-address]').first();
@@ -478,7 +480,7 @@ test('FloFi Wallet: managed account confirmation, deposit review binding and ref
   if (!await owner.count()) await create.click();
   await expect(owner).toBeVisible();
   const wallet = (await owner.getAttribute('data-wallet-address'))!;
-  await page.goto(E2E_APP_ORIGIN + '/app/dashboard');
+  await page.goto(MANAGED_ORIGIN + '/app/dashboard');
   const manifest: { node: Record<string, { exportedName: string }> } = JSON.parse(await readFile(new URL('../.next/server/server-reference-manifest.json', import.meta.url), 'utf8'));
   const action = (name: string) => Object.keys(manifest.node).find(key => manifest.node[key]!.exportedName === name)!;
   const result = await page.evaluate(async ({ wallet, review, gate, other }) => {

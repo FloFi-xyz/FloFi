@@ -38,7 +38,10 @@ function selfSigned(name) {
 createServer(selfSigned('flofi-cloak-e2e'), (incoming, outgoing) => {
   if (incoming.url === '/__cloak-tls-front') { outgoing.writeHead(204).end(); return; }
   const forward = request({ host: '127.0.0.1', port: target, method: incoming.method, path: incoming.url,
-    headers: { ...incoming.headers, 'x-forwarded-proto': 'https' } }, response => {
+    headers: { ...incoming.headers, 'x-forwarded-proto': 'https',
+      // Exercise canonical production host checks. The socket destination stays pinned to loopback.
+      ...process.env.VERCEL_ENV === 'production' ? { host: 'flofi.xyz', 'x-forwarded-host': 'flofi.xyz',
+        ...incoming.headers.origin ? { origin: 'https://flofi.xyz' } : {} } : {} } }, response => {
     outgoing.writeHead(response.statusCode ?? 502, response.headers);
     response.pipe(outgoing);
   });

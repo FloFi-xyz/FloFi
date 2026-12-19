@@ -575,6 +575,7 @@ export const PRIVACY_PT = /\bprivadamente\b|\bde\s+forma\s+privada\b|\bcom\s+pri
 export function requestsPrivacy(text: string): boolean {
   const normalized = text.normalize('NFKC');
   return PRIVACY_EN.test(normalized) || PRIVACY_PT.test(normalized)
+    || /\b(?:use|usar|usa)\s+(?:o\s+)?cloak\b(?!\s+labs)|\bcloak\s+(?:payroll|batch|folha|lote)\b/i.test(normalized)
     || /\b(?:send|transfer|pay|deposit|withdraw|swap|envi\w*|pag\w*|sac\w*|deposit\w*|troqu\w*)\b[^\n]*\b(?:private|confidential|confidencial)\b[\s).!?]*$/i.test(normalized)
     || /\b(?:out of|my|do meu|no meu|meu)\s+cloak\b(?!\s+labs)/i.test(normalized)
     || /\b(?:confidentially|confidencialmente|with\s+privacy|com\s+sigilo|em\s+sigilo|de\s+forma\s+confidencial|sem\s+revelar|without\s+revealing)\b/i.test(normalized)

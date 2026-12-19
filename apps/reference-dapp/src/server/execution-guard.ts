@@ -11,6 +11,11 @@ export function executionRefusal(env: Env = process.env): ExecutionRefusal | nul
   const value = env.FLOFI_EXECUTION_PAUSED;
   return value === undefined || value === 'false' ? null : value === 'true' ? 'EXECUTION_PAUSED' : 'EXECUTION_PAUSE_CONFIGURATION_INVALID';
 }
+// A Cloak incident need not suspend public workflows or prevent private balance recovery.
+export function cloakExecutionRefusal(env: Env = process.env): ExecutionRefusal | null {
+  return executionRefusal(env) ?? executionRefusal({ FLOFI_EXECUTION_PAUSED: env.FLOFI_CLOAK_PAUSED });
+}
+
 export function assertExecutionEnabled(env: Env = process.env): void {
   const code = executionRefusal(env);
   if (code) throw new Error(code);

@@ -7,6 +7,7 @@
  * therefore never keeps product state in a local journal, `/tmp` or process memory, never talks to a loopback MOCKED harness
  * and never invents a per-process session key. Local development and the deterministic test suites are not hosted.
  */
+import { cloakWebEnabled, productionCloak } from '../privacy/build-gate.ts';
 import { createHash } from 'node:crypto';
 import { FLOFI_PRODUCTION_ORIGIN } from '../platform/navigation.ts';
 
@@ -88,9 +89,10 @@ export function publicOrigin(env: Env): string | null {
 
 /**
  * BUILD-PRIVACY-004: the FloFi origin a chat channel or MCP host may link to for a Cloak card, or null where Cloak is not offered.
- * Only the staging Vercel Preview or a declared Railway Staging qualifies, with the same exact public origin approval links use.
+ * Railway workers use their own deployment metadata and the same opt-in and canonical production origin.
  */
 export function cloakHandoffOrigin(env: Env = process.env): string | null {
-  const staging = env.VERCEL_ENV === 'preview' && env.VERCEL_GIT_COMMIT_REF === 'staging' || declaredStage(env) === 'staging';
-  return staging ? publicOrigin(env) : null;
+  const railway = env.RAILWAY_PROJECT_ID && env.RAILWAY_ENVIRONMENT_ID && !env.VERCEL && !env.VERCEL_ENV &&
+    env.RAILWAY_ENVIRONMENT_NAME === 'production' && (env.RAILWAY_GIT_BRANCH === undefined || env.RAILWAY_GIT_BRANCH === 'main') && productionCloak(env);
+  return cloakWebEnabled(env) || declaredStage(env) === 'staging' || railway ? publicOrigin(env) : null;
 }

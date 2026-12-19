@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
  * By default only a fixed pass request and public, wallet-signed deposit instructions use the
- * account session. Read passes are shared across the staging cohort for a minute.
+ * account session. Read passes are shared across the deployment cohort for a minute.
  * FloFi still observes IP, timing and RPC parameters. No unlinkability guarantee.
  */
 import { createHmac, hkdfSync, timingSafeEqual } from 'node:crypto';
 import { address, getAddressEncoder, getCompiledTransactionMessageDecoder, getCompiledTransactionMessageEncoder,
   getProgramDerivedAddress, getPublicKeyFromAddress, getTransactionDecoder, getTransactionEncoder, verifySignature } from '@solana/kit';
+import { cloakWebEnabled } from '../privacy/build-gate.ts';
 import { declaredStage, publicOrigin, deploymentTenant } from './deployment.ts';
 import { walletSessionKey } from './wallet-session.ts';
 import { REVIEW_WINDOW_MS, validateCloakDeposit } from './cloak-deposit.ts';
 import { JUPITER_SOLANA_MAINNET } from '@defi-workflow-engine/action-registry';
-import { executionRefusal } from './execution-guard.ts';
-import { solanaRpcOverride } from './solana-rpc.ts';
+import { cloakExecutionRefusal } from './execution-guard.ts';
+import { verifySolanaCluster } from '@defi-workflow-engine/reference-compiler';
+import { createSolanaRpc, solanaRpcOverride } from './solana-rpc.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 export const CLOAK_PROGRAM = 'zh1eLd6rSphLejbFfJEneUwzHRfMKxgzrgkfwA6qRkW';
@@ -61,7 +63,7 @@ const SIGNATURE = /^[1-9A-HJ-NP-Za-km-z]{64,90}$/;
 const headers = { 'content-type': 'application/json', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' };
 
 export type CloakRpcDeps = {
-  /** The signed-in staging privacy scope, or null (not staging, not signed in). */
+  /** The signed-in privacy scope, or null. */
   readonly scope: () => Promise<string | null>;
   readonly ownsWallet?: (payer: string) => Promise<boolean>;
   readonly fetch: typeof fetch;
@@ -86,7 +88,7 @@ const keyed = (env: Env, purpose: string) => {
 };
 
 function readBudget(request: Request, env: Env, pass: string): string | null {
-  if ((declaredStage(env) !== 'staging' && (env.VERCEL_ENV !== 'preview' || env.VERCEL_GIT_COMMIT_REF !== 'staging')) ||
+  if ((declaredStage(env) !== 'staging' && !cloakWebEnabled(env)) ||
       request.headers.has('cookie') || request.headers.has('authorization') || !/^[\w-]{43}$/.test(pass)) return null;
   const now = minute();
   if (![now, now - 1].some(window => timingSafeEqual(Buffer.from(pass), Buffer.from(keyed(env, 'read/' + window))))) return null;
@@ -151,14 +153,17 @@ async function verifiedTransaction(base64: string, deps: Pick<CloakRpcDeps, 'own
     const extend = Buffer.from(message.instructions[1]!.data ?? []);
     if (create.length !== 13 || create.readUInt32LE(0) !== 0 || extend.length <= 12 || extend.length > 12 + 20 * 32 || extend.readUInt32LE(0) !== 2 ||
         extend.readBigUInt64LE(4) * 32n !== BigInt(extend.length - 12)) return false;
-    if (unsigned) {
+    {
       // SDK createEphemeralALT always starts with this common address list.
       const common = [SYSTEM, 'SysvarS1otHashes111111111111111111111111111', 'Sysvar1nstructions1111111111111111111111111', COMPUTE_BUDGET];
       if (!common.every((key, i) => extend.subarray(12 + i * 32, 44 + i * 32).equals(getAddressEncoder().encode(address(key)) as Uint8Array))) return false;
     }
     const [table, bump] = await getProgramDerivedAddress({ programAddress: address(LOOKUP_TABLE),
       seeds: [getAddressEncoder().encode(payer), create.subarray(4, 12)] });
-    return table === message.staticAccounts[1] && bump === create[12];
+    if (table !== message.staticAccounts[1] || bump !== create[12]) return false;
+    const endpoint = solanaRpcOverride(process.env.GRYLOO_SOLANA_RPC_URL, 'CLOAK_RPC_CONFIGURATION_INVALID') ?? JUPITER_SOLANA_MAINNET.rpc;
+    await verifySolanaCluster(createSolanaRpc(endpoint, false), JUPITER_SOLANA_MAINNET.genesisHash);
+    return true;
   } catch { return false; }
 }
 
@@ -211,14 +216,14 @@ export async function handleReadService(request: Request, env: Env, upstream: ty
   return new Response(response.body, { status: response.status, headers: { ...headers, ...cors } });
 }
 
-/** Handles one same-origin JSON-RPC POST from the staging Cloak client. */
+/** Handles one same-origin JSON-RPC POST from the Cloak client. */
 export async function handleCloakRpc(request: Request, deps: CloakRpcDeps): Promise<Response> {
   const site = request.headers.get('sec-fetch-site');
   if (request.method !== 'POST') return refusal(405, 'CLOAK_RPC_METHOD_NOT_ALLOWED');
   if (site !== null && site !== 'same-origin' && declaredStage(deps.env) !== 'staging') return refusal(403, 'CLOAK_RPC_CROSS_ORIGIN_REFUSED');
   if (request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json') return refusal(415, 'CLOAK_RPC_INPUT_INVALID');
   const pass = request.headers.get('x-flofi-read-pass');
-  // Not staging, not signed in or an unknown pass: answered as unavailable (the route's code is public; this hides nothing but the upstream).
+  // Disabled, not signed in or an unknown pass: answered as unavailable (the route's code is public; this hides nothing but the upstream).
   const scope = await Promise.resolve().then(() => pass === null ? deps.scope() : readBudget(request, deps.env, pass)).catch(() => null);
   if (!scope) return refusal(404, 'CLOAK_RPC_UNAVAILABLE');
   if (!(pass === null ? withinBudget(scope) : withinPassBudget(scope))) return refusal(429, 'CLOAK_RPC_RATE_LIMITED');
@@ -240,7 +245,7 @@ export async function handleCloakRpc(request: Request, deps: CloakRpcDeps): Prom
   const linked = pass === null && site === 'same-origin' && request.headers.get('x-flofi-linked-read') === scope;
   if ((transaction ? pass !== null || linked : pass === null && !linked) || !cloakRpcParamsAllowed(method, params)) return refusal(403, 'CLOAK_RPC_METHOD_DENIED', id);
   if (transaction) {
-    const paused = executionRefusal(deps.env);
+    const paused = cloakExecutionRefusal(deps.env);
     if (paused) return refusal(503, paused, id);
     // The check is bounded: a slow upstream must not leave the function killed after the relay below already accepted the deposit.
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -258,7 +263,7 @@ export async function handleCloakRpc(request: Request, deps: CloakRpcDeps): Prom
   const send = method === 'sendTransaction', attempts = send ? 1 : READ_ATTEMPTS;
   for (let attempt = 0; attempt < attempts; attempt++) {
     if (attempt > 0) await sleep(400 * 3 ** (attempt - 1));
-    if (send && executionRefusal(deps.env)) return refusal(503, 'EXECUTION_PAUSED', id);
+    if (send && cloakExecutionRefusal(deps.env)) return refusal(503, 'EXECUTION_PAUSED', id);
     let response: Response;
     try {
       // No Origin, cookie or client header is forwarded: the upstream sees FloFi's server, never the person's browser.

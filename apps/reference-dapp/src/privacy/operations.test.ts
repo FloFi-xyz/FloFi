@@ -367,6 +367,23 @@ describe('BUILD-PRIVACY-009 reconciliation and execution gate', () => {
     vi.unstubAllGlobals();
   });
 
+  it('withholds relay credentials if the operator pauses during a prompt', async () => {
+    const { walletSigner } = await import('./operations');
+    const onMessage = vi.fn(), signMessage = vi.fn(async () => {
+      gate.result = { ok: false, code: 'EXECUTION_PAUSED' };
+      return [{ signature: new Uint8Array(64) }];
+    });
+    const owner = { address: 'EZcZ7mFpYvAo2dN3cZ5x8Kq1R4u9T6wB2hJ5sL8yP3n', accountId: 'scope', check() {},
+      session: { account: {}, wallet: { features: { 'solana:signMessage': { signMessage } } } } };
+    const signer = walletSigner(owner as never, Date.now() + 60_000, { deposit: false, table: false, message: false, onDeposit: vi.fn(), onMessage });
+    try {
+      await expect(signer.signMessage(new Uint8Array())).rejects.toThrow('EXECUTION_PAUSED');
+      await expect(signer.signMessage(new Uint8Array())).rejects.toThrow('EXECUTION_PAUSED');
+      expect(signMessage).toHaveBeenCalledTimes(1);
+      expect(onMessage).not.toHaveBeenCalled();
+    } finally { gate.result = { ok: true }; }
+  });
+
   it('refuses before recording anything or prompting the wallet while the operator pause is on', async () => {
     const { executeOperation, planDigest } = await import('./operations');
     const inner = bindJournal(memoryStore(), await key()), prepare = vi.fn(inner.prepare);

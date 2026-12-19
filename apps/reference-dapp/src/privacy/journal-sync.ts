@@ -6,7 +6,7 @@ import { cloakJournal } from '../app/cloak-journal-action';
  * BUILD-PRIVACY-008 (P03/P07): the account's journal on the server, authoritative after one-time local import. Names and values are already HMAC-named and
  * AES-GCM-sealed with keys from the wallet signature, so every device of the same wallet derives the same names and can read the same records,
  * and the server reads none of them. With the server journal, an exclusive claim is won once across devices (a duplicate deposit started on
- * another device is refused). Without it (schema 45 not applied, signed out, not staging), the journal stays on this device, as before.
+ * another device is refused). Only staging can fall back to device storage when the table is missing.
  */
 export type JournalMode = 'account' | 'device';
 export const journalRemote = (scope: string) => async <T>(request: Parameters<typeof cloakJournal>[0]): Promise<T> => {
