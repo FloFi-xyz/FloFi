@@ -75,6 +75,8 @@ export type AccountScan = Awaited<ReturnType<typeof totalRecovered>> & {
   readonly notes: readonly sdk.Utxo[];
   /** Every unspent commitment the index lists, reserved or not: what reconciliation compares against. */
   readonly unspent: ReadonlySet<string>;
+  /** When this scan started (this device's clock): reconciliation may conclude from a missing note only in a scan started late enough. */
+  readonly at: number;
   readonly diagnostics: ScanDiagnostics;
 };
 
@@ -101,6 +103,7 @@ export const SCAN_TIMEOUT_MS = 180_000;
  * Reserved inputs (an operation in flight) are counted apart and never offered again. Failures throw a stage code (CloakScanError).
  */
 export async function scanAccount(account: CloakAccount): Promise<AccountScan> {
+  const at = Date.now();
   const { owner, nk } = account.keys();
   const signal = AbortSignal.any([account.expired, AbortSignal.timeout(SCAN_TIMEOUT_MS)]);
   const rpc = cloakRpc();
@@ -174,6 +177,6 @@ export async function scanAccount(account: CloakAccount): Promise<AccountScan> {
   const spendable: sdk.Utxo[] = [];
   for (const { utxo } of scan.notes) if (!await reserved(utxo.commitment!)) spendable.push(utxo);
   const { skipped, conflicts, dropped, pages, items, ms } = scan.stats;
-  return { ...result, notes: spendable, unspent: new Set(scan.notes.map(({ utxo }) => utxo.commitment!.toString())),
+  return { ...result, notes: spendable, at, unspent: new Set(scan.notes.map(({ utxo }) => utxo.commitment!.toString())),
     diagnostics: { skipped, conflicts, dropped, legacy: scan.atRisk.length, pages, items, ms, incremental: cursor !== undefined } };
 }

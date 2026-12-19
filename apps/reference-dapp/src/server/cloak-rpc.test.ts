@@ -3,7 +3,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountRole, generateKeyPairSigner, getAddressEncoder, getProgramDerivedAddress, signTransactionMessageWithSigners, address, appendTransactionMessageInstruction, compileTransaction, createNoopSigner, createTransactionMessage, getBase64EncodedWireTransaction,
   pipe, setTransactionMessageFeePayerSigner, setTransactionMessageLifetimeUsingBlockhash, type Instruction } from '@solana/kit';
-import { CLOAK_PROGRAM, CLOAK_RPC_BUDGET_PER_MINUTE, cloakRpcParamsAllowed, cloakTransactionAllowed, handleCloakRpc, invokedPrograms, withinBudget, type CloakRpcDeps } from './cloak-rpc';
+import { CLOAK_PROGRAM, CLOAK_RPC_BUDGET_PER_MINUTE, CLOAK_RPC_PASS_READS_PER_MINUTE, cloakRpcParamsAllowed, cloakTransactionAllowed, handleCloakRpc, invokedPrograms, withinBudget, withinPassBudget,
+  type CloakRpcDeps } from './cloak-rpc';
 
 const PAYER = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG', TREE = '66Nrg51LFWD1p932GUvK6iACkbUHQ7bGfXvbQCCznoNz';
 const SIGNATURE = '5'.repeat(88);
@@ -128,6 +129,14 @@ describe('Staging Cloak RPC route', () => {
     expect(withinBudget(scope, start + 1)).toBe(false);
     expect(withinBudget('C'.repeat(32), start + 1)).toBe(true);
     expect(withinBudget(scope, start + 60_000)).toBe(true);
+  });
+
+  it('does not let one throttled source use up the pass-read ceiling every other source shares', () => {
+    const start = 9_000_000_000;
+    for (let i = 0; i < CLOAK_RPC_BUDGET_PER_MINUTE; i++) expect(withinPassBudget('source-a', start)).toBe(true);
+    // Far more refused reads than the shared ceiling holds: none of them counts against it.
+    for (let i = 0; i < CLOAK_RPC_PASS_READS_PER_MINUTE + 10; i++) expect(withinPassBudget('source-a', start + 1)).toBe(false);
+    expect(withinPassBudget('source-b', start + 2)).toBe(true);
   });
 
   it('never writes requests, parameters or responses to the console', async () => {

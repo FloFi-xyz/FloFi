@@ -51,7 +51,8 @@ Private requests are read by a local grammar, never by a model, and are not writ
 balance questions ("Qual é o meu saldo privado?"), swaps ("Troque meu SOL privado por USDC"), several payees with one amount each,
 recurring payments ("every month", "semanal"), corrections of the open draft ("actually 7", "na verdade 7,5", a pasted address).
 
-- One actionable private draft per conversation: a correction replaces the card instead of stacking a second one. While an operation is
+- One actionable private draft per conversation: a correction replaces the card instead of stacking a second one. A balance question
+  asked while a draft is open answers below it and ends nothing: the draft and private mode stay, so the next message is still private. While an operation is
   executing, its card is never replaced or removed: a correction or "exit" is answered "A private operation is still in progress…".
 - In private mode a message the draft cannot take is answered "That did not change the private draft…" and is not passed on as a public
   request. "exit" / "sair" leaves private mode; public chat then behaves as before. A balance answer starts no private mode.
@@ -76,8 +77,11 @@ the canvas model. Remediation: a build that adds client-held nodes to the canvas
 
 - Batch lines: one address and at most one amount per line, decimal comma accepted, an equal amount excludes per-line amounts; an ambiguous
   line is refused instead of guessed. Each payment keeps its own Review, approval and outcome; the Review stays on screen with its result.
-- Schedules: create, edit (`reschedule`, which dismisses a pending run and never offers again a period the person already signed for),
-  pause, resume, cancel and delete. Daily, weekly (by weekday name) and monthly. A due run is a reminder with a six-hour window; the
+  After a run the form lists only the payments that did not finalize, so reviewing again cannot pay a finalized payee twice.
+- Schedules: create, edit (`reschedule`, which dismisses a pending run and never offers again a period the person already signed for;
+  neither does a resume), pause, resume, cancel and delete. A run is authorized only after every refusal that needs no record (pause,
+  expired Review, an input in use, the same payment still open), and is offered again inside its window when its payment provably sent
+  nothing (a declined wallet prompt). Daily, weekly (by weekday name) and monthly. A due run is a reminder with a six-hour window; the
   payment is prepared, reviewed and signed by the person each time. Without Telegram linked to the account there is no notice: the run
   waits in the list, and the copy says so.
 - A batch line with an ordinary Solana address is a public withdrawal. The batch form now says so in words, not only in the Review's
@@ -116,13 +120,34 @@ Now:
 - an unknown outcome is explained as unknown, never by the refusal that interrupted it; a concurrent reconciler's stored outcome wins;
 - on Portfolio the Review now stays on screen with the outcome and its reason while the balance is read again (it used to unmount).
 
-Residual: a deposit that was signed and never broadcast stays "Outcome being confirmed" until the person deletes the private history, because
-the record does not hold the transaction's last valid block height. Remediation: store it with the signature and conclude after expiry at
-finalized commitment.
+### Operations that can no longer complete now conclude (second review pass)
+
+Before, a record that was left open stayed open for good, kept its inputs reserved and refused the same payment again until the person
+deleted the private history. Now:
+- **Nothing signed.** Every record of this build is written before any signature leaves the browser: a deposit's transaction signature,
+  and for a spend the first message signature (Cloak's relay accepts a spend only with one; verified in SDK 0.2.26). So a record that is
+  still "Authorized" five minutes after its Review deadline had nothing sent: a closed tab, a reload or a lock during proving or at the
+  wallet prompt ends "Not executed" and releases what it reserved. A spend that failed before the wallet signed anything ends "Not
+  executed" at once (it used to be "Outcome being confirmed" for every error but a wallet rejection).
+- **Signed once, never landed.** The record keeps a block height after which the deposit's transaction cannot land (the chain's height
+  when the wallet was asked, plus the 150-block blockhash lifetime, plus 150 for a lagging node). It ends "Not executed" only on two
+  readings: the finalized chain is past that height while no node knows the transaction, and then a verified scan started at least 30
+  seconds later still lacks the note while the transaction is still unknown.
+- **Signed more than once.** The journal itself marks the record (a sticky field, no longer only the explanation code), and a
+  reconciler's decision is bound to the signature it read: a stale reader cannot write over a record that meanwhile holds another
+  signature. The executing tab can still record a further signature after a reconciler called the outcome unknown.
+- A signature returned by the wallet is verified against the account's key before it is recorded or sent.
+- A deposit settled from its note is not linked to a transaction that may not be the one that landed.
+
+Residual: a deposit that was signed more than once and of which nothing landed, a spend whose tab died after the wallet authenticated
+it, and a deposit whose height could not be read when it was signed stay "Outcome being confirmed" until the person deletes the private
+history. Records left open by 008/009 are not concluded by these rules (they were written without the guarantee).
 
 ## P07 · Privacy architecture decision and actual guarantees
 
-**Decision.** Reads no longer carry the FloFi session; submissions are bound to the account's wallet and to the reviewed deposit.
+**Decision.** Reads no longer carry the FloFi session; a submission must be signed by the account's wallet and have the pinned deposit
+layout. The reviewed amount, asset and commitment are bound before signing (enforced by a single-use claim for FloFi Wallet; for an
+external wallet the server's check precedes the prompt and the wallet's own signature is the authority).
 
 1. **Read pass.** A signed-in request obtains `flofiReadPass`: an HMAC over the tenant and the current minute, identical for everyone
    signed in during that minute, valid for two minutes, with no submission authority. Every read then leaves the browser without cookies
@@ -177,7 +202,9 @@ and told why. The real pre-sign simulation of an unsigned deposit has not run ag
 
 ## FloFi Wallet deposit
 
-Status: **implemented, unit-certified, not executed with a real wallet.**
+Status: **implemented, not executed with a real wallet.** Unit-certified: the deposit layout and receipt (`cloak-deposit.test.ts`), the
+route's policy (`cloak-rpc.test.ts`) and the lifecycle classification (`operations.test.ts`). The server gate that grants the single
+signature (`floFiDepositSigningGate`) and the pre-sign gate of external wallets have no unit test of their own.
 
 - At Review the browser sends only the deposit's public fields (id, wallet, asset, amount, output commitment, deadline). The server checks
   the session, the staging origin and that the wallet is one of this account's Privy Solana wallets, and returns an HMAC receipt bound to
@@ -205,10 +232,10 @@ Measured in the browser suite on the staging-variant build (decoded JavaScript l
 
 | Moment | JavaScript loaded | Note |
 | --- | --- | --- |
-| Portfolio, public balance | 8,214,523 bytes | No Cloak code |
-| After choosing "Private balance" | +82,642 bytes | The panel; before this build it loaded on every Portfolio visit |
-| After unlocking | +3,010,138 bytes | The Cloak SDK, loaded only here (Portfolio, Chat card, Canvas panel and Automations all defer it) |
-| Refresh of a funded account (index download, tree check, reconciliation) | 233 ms on fixtures | Not a Mainnet figure |
+| Portfolio, public balance | 8,214,863 bytes | No Cloak code |
+| After choosing "Private balance" | +85,349 bytes | The panel; before this build it loaded on every Portfolio visit |
+| After unlocking | +3,012,310 bytes | The Cloak SDK, loaded only here (Portfolio, Chat card, Canvas panel and Automations all defer it) |
+| Refresh of a funded account (index download, tree check, reconciliation) | 230 ms on fixtures | Not a Mainnet figure |
 
 Also changed: the deposit fee estimate reads rent from the chain (three identical-for-everyone reads) instead of assuming it; the
 Automations page loads the private module only when its section is opened. Not measured: proof generation time and memory (no proof is
@@ -269,8 +296,8 @@ evidence.
 | --- | --- |
 | App typecheck | Pass |
 | Lint (`pnpm lint`) and schema drift (`pnpm schemas:check`) | Pass |
-| Unit suites (`pnpm test`, local, without a database) | 13,695 passed, 2 skipped (skips that exist on the base; `.pg`, `.fork`, `.live` and `.remote` suites are excluded from this command), 0 failed |
-| PostgreSQL: `privacy-journal-store.pg.test.ts` on a loopback database | Pass (5 tests, including `reschedule`) |
+| Unit suites (`pnpm test`, local, without a database) | 13,699 passed, 2 skipped (skips that exist on the base; `.pg`, `.fork`, `.live` and `.remote` suites are excluded from this command), 0 failed |
+| PostgreSQL: `privacy-journal-store.pg.test.ts` on a loopback database | Pass (6 tests, including `reschedule`, `resume` and `release`) |
 | Governance: `governance_lite.py`, `scripts/test_*.py` (425 tests), `agent_guard.py check` | Pass |
 | Staging-variant build, function traces, client artifact scan, Cloak bundle check | Pass |
 | Cloak browser journeys on that build | 4 of 4 pass |
@@ -280,6 +307,10 @@ These are local results on the working tree. CircleCI is the certification autho
 The other PostgreSQL suites and the existing browser profiles were not run locally.
 
 ## Specialist review (advisory)
+
+Two passes. The first, on the working tree before it was committed, is described next. The second, on commit `2ba110f3` (certified
+green by CircleCI), re-ran flofi-security, flofi-wallet-execution and flofi-workflow on the fixes of the first: no high finding, 20
+findings (7 medium, 13 low). Its fixes are the section "Operations that can no longer complete now conclude" and the list below.
 
 Read-only reviewers were run in batches of at most three: flofi-security, flofi-wallet-execution, flofi-data-privacy; then
 flofi-workflow, flofi-chat, flofi-infrastructure-ci; then flofi-frontend-ux and flofi-automations. The first batch could not open the
@@ -309,7 +340,27 @@ Fixed from their findings:
   "never sent to FloFi" claims (schedules and synced history are stored encrypted), Cloak's own service named in "What stays private",
   jargon removed ("notes", "index", "relay", "viewing key", "lookup table" no longer appear in messages), Brazilian Portuguese forms.
 
-Accepted and recorded: the residual UNCERTAIN case above; in device-only history mode (no account journal) a re-signature can overwrite a
+Fixed from the second pass:
+- records that could never leave "Authorized" or "Outcome being confirmed" (above); the re-signed mark that a stale reconciler could
+  erase, after which a landed deposit could be written "Not executed"; an unverified wallet signature journaled before it was refused;
+- a scheduled run consumed before the payment was even recorded (now authorized after the refusals that need no record, and released
+  when the payment provably sent nothing); the same paid-period rule on resume; pause and cancel no longer relabel an expired run;
+- a partly run batch whose "Review batch" planned the finalized payees again; the batch status column one row off while a payment ran;
+- a balance question inside private mode that silently removed the draft and ended private mode (the next message then went to the
+  public assistant); the executing card dropped on a wallet change;
+- the pass-read ceiling that one throttled source could use up for everyone; the submission's policy check now bounded (8 s) so the
+  function cannot be killed after the upstream accepted a deposit; FloFi Wallet's deadline in the person's own clock, not bare UTC;
+- history now lists an operation that just ended even when the balance read after it failed.
+
+Accepted from the second pass: Cloak's server actions and RPC route are gated by the staging build and the account session, as since
+003, and not by the Flight grant (`withFlightAccess`) that the FloFi Wallet actions add: an owner decision whether to add it; the
+server's pre-sign debit ceiling (0.00281656 SOL, plus the vault account's rent for an external wallet) is higher than the Review's
+"up to" figure and is what Privy's screen shows; a Review that unmounts when the read after an operation fails (its outcome is in
+History); other surfaces than Portfolio do not block a new Review during that read (it fails closed with "input in use"); a recovery
+step's claim is not given back; the second Authorize of a reviewed batch after a refusal fails with a generic message; Refresh and
+Lock stay enabled while an operation runs.
+
+Accepted and recorded from the first pass: the residual UNCERTAIN cases above; in device-only history mode (no account journal) a re-signature can overwrite a
 concurrent tab's terminal state, which the next read corrects; privacy wording the public grammar does not recognise ("deposit to Cloak",
 kept as an ordinary request by an existing test) still reaches the public path; an unresolved named destination of a withdrawal
 ("para a Maria") is still pre-filled with the person's own wallet and shown in the Review; the Automations private section has no

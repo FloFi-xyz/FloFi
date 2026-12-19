@@ -218,7 +218,9 @@ export async function floFiDepositSigningGate(review: Deposit, receipt: string, 
       const amount = digits.slice(0, -decimals) + '.' + digits.slice(-decimals);
       return { title: 'FloFi reviewed deposit', action: 'Deposit ' + amount + ' ' + review.asset,
         description: 'Solana Mainnet (real funds) · Public deposit to private balance · ' + review.wallet +
-          ' · Fees and rent up to 0.00281656 SOL · Confirm before ' + new Date(review.expiresAt).toISOString().slice(11, 19) + ' UTC · Review ' + review.id };
+          ' · Fees and rent up to 0.00281656 SOL · Review ' + review.id,
+        // The reviewed deadline, shown by the browser in the person's own clock (wallet/flofi-privy-signer.ts `localDeadline`).
+        expiresAt: new Date(review.expiresAt).toISOString() };
     } catch { return null; }
   });
 }

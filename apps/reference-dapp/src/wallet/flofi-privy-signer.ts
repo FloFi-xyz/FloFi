@@ -124,7 +124,10 @@ export async function signReviewedDeposit(review: import('../server/cloak-deposi
   check();
   if (!summary || privy !== currentFloFiPrivy() || !privy.canSign('solana', address) || Date.now() >= review.expiresAt) throw unavailable();
   let signed: Uint8Array;
-  try { signed = await privy.signSolanaTransaction(address, unsigned.slice(), summary); }
+  // The deadline is the reviewed one, in the person's own clock with its offset, as on every other FloFi Wallet confirmation.
+  const { expiresAt, ...shown } = summary;
+  const screen = { ...shown, description: shown.description + ' · Confirm before ' + localDeadline(expiresAt) };
+  try { signed = await privy.signSolanaTransaction(address, unsigned.slice(), screen); }
   catch (cause) { throw afterPrivy(cause, 'FLOFI_WALLET_SIGNATURE_UNKNOWN'); }
   check();
   const { signedSameTransaction } = await import('./flofi-solana-wallet');

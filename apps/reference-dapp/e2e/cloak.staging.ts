@@ -391,6 +391,13 @@ test('Chat: private requests in English and Portuguese, corrections, leaving pri
   // Portuguese, answered from the same unlocked account without another prompt.
   await say('Qual é o meu saldo privado?');
   await expect(chat.getByRole('region', { name: 'Saldo privado' }).getByRole('row', { name: /^SOL/ })).toContainText('0,15');
+  // A balance is an answer: the draft stays open and private mode stays on, so a correction without any privacy wording is still read
+  // privately (it never reaches the transcript or becomes a public request).
+  await expect(chat.getByText('O rascunho privado continua aberto.', { exact: false })).toBeVisible();
+  await expect(chat.getByRole('form', { name: /Private operation|Operação privada/ })).toHaveCount(1);
+  await say('na verdade 0,03');
+  await expect(chat.getByText('na verdade 0,03')).toHaveCount(0);
+  await expect(chat.getByRole('form', { name: /Private operation|Operação privada/ }).getByLabel(/Amount|Valor/)).toHaveValue('0.03');
   await say('Agende um pagamento privado semanal');
   await expect(chat.getByText('Agendar para aprovação')).toBeVisible();
   await say('exit');

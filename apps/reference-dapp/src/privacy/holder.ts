@@ -103,8 +103,11 @@ export async function refreshCloak() {
   try { const loaded = await load(current); if (current === account && epoch === scanEpoch) set({ ...loaded, status: 'ready', code: null, stage: null }); }
   catch (cause) {
     if (account !== current || epoch !== scanEpoch) return;
+    // The history is this device's own record and needs no scan: an operation that just ended is listed even when the read after it failed.
+    const records = await current.journal.list().catch(() => null);
+    if (account !== current || epoch !== scanEpoch) return;
     // Never show balances or spendable notes from an earlier scan as current after a failed one.
-    set({ status: 'ready', scan: null, code: codeOf(cause), stage: current.expired.aborted ? 'unlock' : 'scan' });
+    set({ status: 'ready', scan: null, ...records ? { records } : {}, code: codeOf(cause), stage: current.expired.aborted ? 'unlock' : 'scan' });
   }
 }
 
@@ -114,6 +117,14 @@ export async function prepareCloak(intent: OperationIntent): Promise<OperationPl
   current.touch();
   const { prepareOperation } = await import('./operations');
   return prepareOperation(current, scan, intent);
+}
+
+/** Asks every pre-journal refusal of these plans (expiry, pause, a reserved input, the same payment still open) without recording anything. */
+export async function admitCloak(plans: readonly OperationPlan[]): Promise<void> {
+  const current = account;
+  if (!current) throw new Error('CLOAK_ACCOUNT_LOCKED');
+  const { admitOperation } = await import('./operations');
+  for (const plan of plans) await admitOperation(current, plan);
 }
 
 export async function executeCloak(plan: OperationPlan, progress?: ExecutionProgress, batchId?: string): Promise<OperationRecord> {

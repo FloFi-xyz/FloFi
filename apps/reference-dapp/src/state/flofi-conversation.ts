@@ -1401,8 +1401,10 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   const guidance = copilotHelp(copilot.mode) ?? 'This request could not be understood. Check the action, amount, asset and chain, then try again.';
   const privateContext = useRef<{ session: number; wallet: string | null; seed: import('../domain/cloak-intent').CloakSeed } | null>(null);
   // Keep one actionable private draft. A correction invalidates the previous review.
-  const dropPrivateCards = () => setThread(old => old.messages.some(m => m.cloakCard)
-    ? { ...old, messages: old.messages.filter(m => !m.cloakCard) } : old);
+  const dropPrivateCards = (only?: 'balance') => {
+    const dropped = (m: { cloakCard?: { kind: string } }) => !!m.cloakCard && (!only || m.cloakCard.kind === only);
+    setThread(old => old.messages.some(dropped) ? { ...old, messages: old.messages.filter(m => !dropped(m)) } : old);
+  };
   async function send(raw: string) {
     const text = raw.trim();
     if (!text || copilot.busy || lock.current) return;
@@ -1412,7 +1414,10 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const wallet = latest.current.bridge.wallet.account ?? null;
     const context = privateContext.current;
     // Another wallet or conversation: the draft belonged to the earlier one and goes with it.
-    if (context && (context.session !== session.current || context.wallet !== wallet)) { privateContext.current = null; dropPrivateCards(); }
+    // Except while its operation is executing in this conversation: that card is kept until it shows its outcome (answered below).
+    if (context && (context.session !== session.current || context.wallet !== wallet) && !(context.session === session.current && privateOperationRunning())) {
+      privateContext.current = null; dropPrivateCards();
+    }
     if (privateContext.current) {
       const language = replyLanguage(request, interfaceLanguage, spoken.current, false).language;
       // The card of an operation that is executing is never replaced or removed: its prompts, outcome and reason are shown there.
@@ -1445,11 +1450,13 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         else if (match.kind !== 'NONE') cloak = null;
       }
       if (cloak) {
-        dropPrivateCards();
-        // A balance is an answer, not a draft: it starts no private mode. A draft does, until the person leaves it.
-        const draft = cloak.kind !== 'balance';
-        privateContext.current = draft ? { session: session.current, wallet, seed: cloak } : null;
-        append(session.current, { role: 'ai', language, cloakCard: cloak, text: !draft ? language === 'PT' ? 'Seu saldo privado está abaixo.' : 'Your private balance is below.'
+        // A balance is an answer, not a draft: it starts no private mode, and asked while a draft is open it ends none. The draft and
+        // private mode stay as they are, so the next message is still read privately and never becomes a public request.
+        const draft = cloak.kind !== 'balance', open = !draft && !!privateContext.current;
+        dropPrivateCards(open ? 'balance' : undefined);
+        if (draft) privateContext.current = { session: session.current, wallet, seed: cloak };
+        append(session.current, { role: 'ai', language, cloakCard: cloak, text: open ? language === 'PT' ? 'Seu saldo privado está abaixo. O rascunho privado continua aberto.' : 'Your private balance is below. Your private draft is still open.'
+          : !draft ? language === 'PT' ? 'Seu saldo privado está abaixo.' : 'Your private balance is below.'
           : language === 'PT' ? 'Seu rascunho privado está abaixo. Nada é enviado sem a sua revisão e assinatura na carteira. No modo privado o FloFi não cria operações públicas; digite “sair” para encerrar.'
             : 'Your private draft is below. Nothing is sent until you review and sign it in your wallet. While private mode is on, FloFi creates no public actions; type “exit” to leave.' });
         return;

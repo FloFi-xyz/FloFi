@@ -10,7 +10,7 @@ export type PrivateSchedule = { frequency: 'DAILY' | 'WEEKLY' | 'MONTHLY'; weekd
 export type PrivateRow = PrivateSchedule & { history: { due: string; state: string }[]; schedule_id: string; sealed: string; state: string; next_due_at: Date | null; due_at: Date | null; occurrence: string | null };
 export type PrivateCommand = { op: 'list' } | { op: 'create'; id: string; cadence: PrivateSchedule; sealed: string }
   | { op: 'reschedule'; id: string; cadence: PrivateSchedule }
-  | { op: 'pause' | 'resume' | 'cancel' | 'delete'; id: string } | { op: 'authorize' | 'dismiss'; id: string; due: string };
+  | { op: 'pause' | 'resume' | 'cancel' | 'delete'; id: string } | { op: 'authorize' | 'dismiss' | 'release'; id: string; due: string };
 
 export function nextPrivateSlot(c: PrivateSchedule, after: Date) {
   if (c.frequency !== 'MONTHLY') {
@@ -53,18 +53,25 @@ export async function privateCommand(db: Database, tenant: string, account: stri
   return db.transaction(async tx => {
     const rule = (await tx.query<PrivateRow>(`SELECT * FROM ${rules} WHERE ${scope} AND state IN ('ACTIVE','PAUSED') FOR UPDATE`, args.slice(0,3))).rows[0];
     if (!rule) return false;
+    // The browser authorizes a run before it records the payment. When that payment then provably sent nothing (the journal's "Not
+    // executed"), the run is offered again inside its window instead of being counted as paid.
+    if (cmd.op === 'release') return rule.state === 'ACTIVE' && (await tx.query(
+      `UPDATE ${runs} SET state='PENDING', updated_at=$4 WHERE ${scope} AND due_at=$5 AND state='AUTHORIZED' AND expires_at>$4 RETURNING 1`, [...args, cmd.due])).rows.length === 1;
     if (cmd.op === 'authorize' || cmd.op === 'dismiss') {
       if (rule.state !== 'ACTIVE') return false;
       return (await tx.query(`UPDATE ${runs} SET state=$6, updated_at=$4 WHERE ${scope} AND due_at=$5 AND state='PENDING' AND expires_at>$4 RETURNING 1`,
         [...args,cmd.due,cmd.op === 'authorize' ? 'AUTHORIZED' : 'DISMISSED'])).rows.length === 1;
     }
-    if (cmd.op === 'reschedule') {
-      const c = cmd.cadence;
-      let next = nextPrivateSlot(c, now);
-      // A period the person already signed for is not offered again because the schedule was edited: the new cadence starts in the next one.
+    // A period the person already signed for is not offered again because the schedule was edited or resumed: the cadence continues in the next one.
+    const upcoming = async (c: PrivateSchedule) => {
+      const next = nextPrivateSlot(c, now);
       const paid = (await tx.query<{ due_at: Date }>(`SELECT due_at FROM ${runs} WHERE ${scope} AND state='AUTHORIZED' ORDER BY due_at DESC LIMIT 1`, args.slice(0, 3))).rows[0];
       const period = c.frequency === 'DAILY' ? 'DAY' : c.frequency === 'WEEKLY' ? 'WEEK' : 'MONTH';
-      if (paid && periodStart(period, paid.due_at.getTime(), c.timezone) === periodStart(period, next.getTime(), c.timezone)) next = nextPrivateSlot(c, next);
+      return paid && periodStart(period, paid.due_at.getTime(), c.timezone) === periodStart(period, next.getTime(), c.timezone) ? nextPrivateSlot(c, next) : next;
+    };
+    if (cmd.op === 'reschedule') {
+      const c = cmd.cadence;
+      const next = await upcoming(c);
       await tx.query(`UPDATE ${rules} SET updated_at=$4, frequency=$5, weekday=$6, monthday=$7, local_time=$8, timezone=$9, next_due_at=$10 WHERE ${scope}`,
         [...args,c.frequency,c.weekday,c.monthday,c.local_time,c.timezone,rule.state === 'ACTIVE' ? next : null]);
       // A run already past its window is the sweep's to mark expired, not this edit's to call dismissed.
@@ -73,8 +80,8 @@ export async function privateCommand(db: Database, tenant: string, account: stri
     }
     if (!['pause','cancel','resume'].includes(cmd.op) || (cmd.op === 'resume' && rule.state !== 'PAUSED')) return false;
     await tx.query(`UPDATE ${rules} SET state=$5, updated_at=$4, next_due_at=$6 WHERE ${scope}`,
-      [...args,cmd.op === 'resume' ? 'ACTIVE' : cmd.op === 'cancel' ? 'CANCELLED' : 'PAUSED',cmd.op === 'resume' ? nextPrivateSlot(rule,now) : null]);
-    await tx.query(`UPDATE ${runs} SET state='DISMISSED',updated_at=$4 WHERE ${scope} AND state='PENDING'`, args);
+      [...args,cmd.op === 'resume' ? 'ACTIVE' : cmd.op === 'cancel' ? 'CANCELLED' : 'PAUSED',cmd.op === 'resume' ? await upcoming(rule) : null]);
+    await tx.query(`UPDATE ${runs} SET state='DISMISSED',updated_at=$4 WHERE ${scope} AND state='PENDING' AND expires_at>$4`, args);
     return true;
   });
 }

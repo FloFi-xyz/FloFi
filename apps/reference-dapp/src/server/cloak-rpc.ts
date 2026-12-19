@@ -25,9 +25,10 @@ const LOOKUP_TABLE = 'AddressLookupTab1e1111111111111111111111111';
 export const CLOAK_RPC_METHODS: ReadonlySet<string> = new Set(['getAccountInfo', 'getMultipleAccounts', 'getBalance', 'getTokenAccountBalance',
   'getTokenAccountsByOwner', 'getMinimumBalanceForRentExemption', 'getLatestBlockhash', 'getBlockHeight', 'getSlot', 'getGenesisHash',
   'getSignatureStatuses', 'getTransaction', 'simulateTransaction', 'sendTransaction']);
-// A read gets two attempts of 10 s; a submission gets one of 20 s. Both stay under maxDuration (30 s). A rate limit is not retried here:
-// the browser's own bounded retry backs off, so one logical read never multiplies into many upstream calls.
-const READ_ATTEMPTS = 2, READ_TIMEOUT_MS = 10_000, SEND_TIMEOUT_MS = 20_000;
+// A read gets two attempts of 10 s; a submission gets 8 s for its policy check (which reads the cluster and the lookup tables) and one
+// attempt of 20 s. Both stay under maxDuration (30 s). A rate limit is not retried here: the browser's own bounded retry backs off, so
+// one logical read never multiplies into many upstream calls.
+const READ_ATTEMPTS = 2, READ_TIMEOUT_MS = 10_000, SEND_TIMEOUT_MS = 20_000, VERIFY_TIMEOUT_MS = 8_000;
 /** Requests per account (passes, linked reads, reviews and submissions) or network source (pass reads) per minute on one server instance: a full scan plus several operations, far below an abusive rate. */
 export const CLOAK_RPC_BUDGET_PER_MINUTE = 240;
 /** Every pass read of one server instance, whatever its source: the pass is shared, so sources alone cannot bound the upstream RPC. */
@@ -46,9 +47,10 @@ function spend(budgets: Budgets, scope: string, now: number): boolean {
   return ++entry.used <= CLOAK_RPC_BUDGET_PER_MINUTE;
 }
 export const withinBudget = (scope: string, now = Date.now()): boolean => spend(accountBudgets, scope, now);
-function withinPassBudget(source: string, now = Date.now()): boolean {
+export function withinPassBudget(source: string, now = Date.now()): boolean {
   if (now - passReads.start >= 60_000) passReads = { start: now, used: 0 };
-  return ++passReads.used <= CLOAK_RPC_PASS_READS_PER_MINUTE && spend(sourceBudgets, source, now);
+  // The source first: reads its own budget refuses must not use up the ceiling every other source shares.
+  return spend(sourceBudgets, source, now) && ++passReads.used <= CLOAK_RPC_PASS_READS_PER_MINUTE;
 }
 const MAX_REQUEST_BYTES = 16 * 1024;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
@@ -216,7 +218,12 @@ export async function handleCloakRpc(request: Request, deps: CloakRpcDeps): Prom
   if (transaction) {
     const paused = executionRefusal(deps.env);
     if (paused) return refusal(503, paused, id);
-    if (!await verifiedTransaction((params as string[])[0]!, deps)) return refusal(403, 'CLOAK_RPC_METHOD_DENIED', id);
+    // The check is bounded: a slow upstream must not leave the function killed after the relay below already accepted the deposit.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const verdict = await Promise.race([verifiedTransaction((params as string[])[0]!, deps),
+      new Promise<'late'>(resolve => { timer = setTimeout(() => resolve('late'), VERIFY_TIMEOUT_MS); })]).finally(() => clearTimeout(timer));
+    if (verdict === 'late') return refusal(503, 'CLOAK_RPC_UPSTREAM_UNREACHABLE', id);
+    if (!verdict) return refusal(403, 'CLOAK_RPC_METHOD_DENIED', id);
   }
   let endpoint: string;
   try { endpoint = solanaRpcOverride(deps.env.GRYLOO_SOLANA_RPC_URL, 'CLOAK_RPC_CONFIGURATION_INVALID') ?? JUPITER_SOLANA_MAINNET.rpc; }

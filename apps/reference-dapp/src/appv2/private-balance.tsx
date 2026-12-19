@@ -10,7 +10,7 @@ import { useProductBootstrap } from '../state/product-bootstrap';
 import { useJupiter } from '../state/jupiter-store';
 import { useAccountPresence } from '../state/account-presence';
 import { compatiblePrivacySession } from '../privacy/vault';
-import { cloakAccountFor, executeCloak, executeCloakBatch, forgetCloakRecords, linkCloakReads, lockCloak, prepareCloak, prepareCloakBatch, refreshCloak, unlockCloak, useCloak } from '../privacy/holder';
+import { admitCloak, cloakAccountFor, executeCloak, executeCloakBatch, forgetCloakRecords, linkCloakReads, lockCloak, prepareCloak, prepareCloakBatch, refreshCloak, unlockCloak, useCloak } from '../privacy/holder';
 import type { BatchItem, BatchPlan, OperationIntent, OperationPlan, PrivacyAsset, SwapOutput } from '../privacy/operations';
 import type { OperationRecord, OperationState } from '../privacy/journal';
 import { parseTokenAmount } from '../domain/jupiter-authoring';
@@ -265,6 +265,13 @@ const MESSAGES: Record<string, [string, string]> = {
   CLOAK_OPERATION_REFUSED: ['Nothing was sent.', 'Nada foi enviado.'],
   CLOAK_OUTCOME_UNKNOWN: ['FloFi could not confirm the outcome. It checks again on each refresh; do not repeat this operation meanwhile.',
     'O FloFi não conseguiu confirmar o resultado. Ele verifica de novo a cada atualização; não repita esta operação enquanto isso.'],
+  CLOAK_DEPOSIT_EXPIRING: ['Solana has no record of this deposit and its time to be confirmed has passed. FloFi confirms that on the next Refresh; do not repeat it meanwhile.',
+    'A Solana não tem registro deste depósito e o prazo para confirmá-lo passou. O FloFi confirma isso na próxima atualização; não repita enquanto isso.'],
+  CLOAK_DEPOSIT_EXPIRED: ['This deposit was never confirmed and can no longer be. Nothing moved; you can deposit again.',
+    'Este depósito nunca foi confirmado e não pode mais ser. Nada foi movimentado; você pode depositar de novo.'],
+  CLOAK_NOT_SIGNED: ['This operation was left before your wallet signed it. Nothing was sent.', 'Esta operação foi abandonada antes de a carteira assinar. Nada foi enviado.'],
+  CLOAK_WALLET_SIGNATURE_INVALID: ['Your wallet returned a signature FloFi could not verify for this account. Nothing was sent. Check which account is active in the wallet.',
+    'A carteira devolveu uma assinatura que o FloFi não conseguiu verificar para esta conta. Nada foi enviado. Confira qual conta está ativa na carteira.'],
   CLOAK_FINALITY_PENDING: ['Sent. Waiting for Solana to finalize it; Refresh checks again.', 'Enviada. Aguardando a Solana finalizar; Atualizar verifica de novo.'],
   CLOAK_TRANSACTION_FAILED: ['Solana rejected the transaction. Nothing moved.', 'A Solana rejeitou a transação. Nada foi movimentado.'],
   CLOAK_SWAP_REFUNDED: ['The swap timed out and the amount returned to your private balance, net of Cloak’s fee.', 'A troca expirou e o valor voltou ao saldo privado, menos a taxa do Cloak.'],
@@ -376,7 +383,7 @@ function AssetOptions({ language, amounts }: { language: Language; amounts?: Bal
 }
 
 export function OperationComposer({ language, wallet, initial, beforeSign, onChangeSeed, blocked, onSettled }:
-  { language: Language; wallet: string; initial?: ComposerSeed; onChangeSeed?: (seed: CloakSeed) => void; blocked?: boolean; beforeSign?: (ids: string[]) => Promise<void>; onSettled?: (record: OperationRecord) => void }) {
+  { language: Language; wallet: string; initial?: ComposerSeed; onChangeSeed?: (seed: CloakSeed) => void; blocked?: boolean; beforeSign?: BeforeSign; onSettled?: (record: OperationRecord) => void }) {
   const pt = language === 'PT', id = useId();
   const [kind, setKind] = useState<OperationIntent['kind']>(initial?.kind ?? 'deposit');
   const [asset, setAsset] = useState<PrivacyAsset>(initial?.asset ?? 'USDC');
@@ -441,6 +448,12 @@ export function OperationComposer({ language, wallet, initial, beforeSign, onCha
   </div>;
 }
 
+/**
+ * What a surface claims for an operation before the wallet is asked (a scheduled run, a workflow step). It may return how to give that
+ * claim back: used only when the journal says the operation provably sent nothing.
+ */
+export type BeforeSign = (ids: string[]) => Promise<void | (() => Promise<void>)>;
+
 /** Material privacy facts per operation. They stay visible at composition and at Review. */
 export function disclosure(kind: OperationIntent['kind'], pt: boolean) {
   switch (kind) {
@@ -455,7 +468,7 @@ export function disclosure(kind: OperationIntent['kind'], pt: boolean) {
   }
 }
 
-export function OperationReview({ plan, language, onDone, beforeSign, onCancel }: { beforeSign?: (ids: string[]) => Promise<void>; plan: OperationPlan; language: Language; onDone: (record: OperationRecord) => void; onCancel: () => void }) {
+export function OperationReview({ plan, language, onDone, beforeSign, onCancel }: { beforeSign?: BeforeSign; plan: OperationPlan; language: Language; onDone: (record: OperationRecord) => void; onCancel: () => void }) {
   const pt = language === 'PT', title = useId();
   const stages: Record<string,string> = pt ? { claimed: 'Preparando', proving: 'Protegendo o pagamento', signing: 'Confirme na carteira', submitted: 'Enviado', settling: 'Aguardando confirmação' }
     : { claimed: 'Preparing', proving: 'Securing payment', signing: 'Confirm in wallet', submitted: 'Submitted', settling: 'Waiting for confirmation' };
@@ -469,8 +482,11 @@ export function OperationReview({ plan, language, onDone, beforeSign, onCancel }
   async function authorize() {
     setStage('running'); setError(null);
     try {
-      await beforeSign?.([plan.id]);
+      // Every refusal that needs no record comes first, so it cannot use up what `beforeSign` claims.
+      if (beforeSign) await admitCloak([plan]);
+      const release = await beforeSign?.([plan.id]);
       const settled = await executeCloak(plan, (value) => setStep(stages[value] ?? ''));
+      if (settled.state === 'FAILED') await release?.().catch(() => undefined);
       setRecord(settled); setStage('done'); onDone(settled);
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'CLOAK_UNAVAILABLE'); setStage('review'); }
   }
@@ -493,7 +509,7 @@ export function OperationReview({ plan, language, onDone, beforeSign, onCancel }
     <div role="status">
       {stage === 'running' && <p className={styles.note}>{pt ? 'Em andamento' : 'In progress'}{step ? ` · ${step}` : ''}</p>}
       {record && <p><span className={styles.pill} data-tone={tone(record.state)}>{stateLabel(record.state, pt)}</span>
-        {record.signature && <> · <a className={styles.link} href={`https://solscan.io/tx/${record.signature}`} target="_blank" rel="noopener noreferrer"
+        {record.signature && !unconfirmedLink(record) && <> · <a className={styles.link} href={`https://solscan.io/tx/${record.signature}`} target="_blank" rel="noopener noreferrer"
           aria-label={pt ? 'Ver transação no Solscan (nova aba)' : 'View transaction on Solscan (new tab)'}>{record.signature.slice(0, 8)}…</a></>}</p>}
       {/* Why it ended as it did, in words: a bare "Not executed" leaves the person guessing whether to try again. */}
       {record?.code && record.state !== 'FINALIZED' && <p className={styles.note}>{failure(record.code, pt)}</p>}
@@ -524,6 +540,13 @@ export function reviewRows(plan: OperationPlan, language: Language): [string, st
   ];
 }
 
+/** A deposit settled from its note, or signed more than once: the recorded signature may not be the transaction that landed. */
+const unconfirmedLink = (record: OperationRecord) => record.code === 'CLOAK_SETTLED_FROM_NOTE' || record.resigned === true && record.state !== 'FINALIZED';
+/** Base units as the decimal text a batch line takes. */
+function decimal(units: bigint, asset: PrivacyAsset) {
+  const places = decimalsOf(asset), digits = units.toString().padStart(places + 1, '0');
+  return `${digits.slice(0, -places)}.${digits.slice(-places)}`.replace(/\.?0+$/, '');
+}
 export const tone = (state: OperationState) => state === 'FINALIZED' ? 'success' : state === 'FAILED' || state === 'CANCELLED' ? 'info' : 'attention';
 export function stateLabel(state: OperationState, pt: boolean) {
   const labels: Record<OperationState, [string, string]> = {
@@ -568,7 +591,7 @@ export function OperationHistory({ records, language }: { records: readonly Oper
         {KIND_LABEL[record.kind][pt ? 1 : 0]} · {show(record.amount, record.asset, language)} {record.asset}{record.outputAsset ? ` → ${record.outputAsset}` : ''}
         {record.counterparty ? ` · ${record.counterparty.length > 24 ? shortAddress(record.counterparty) : record.counterparty}` : ''}</span>
       <span className={styles.note}>{new Date(record.createdAt).toLocaleString(pt ? 'pt-BR' : 'en-US', { dateStyle: 'medium', timeStyle: 'short' })}
-        {record.signature && <> · <a className={styles.link} href={`https://solscan.io/tx/${record.signature}`} target="_blank" rel="noopener noreferrer"
+        {record.signature && !unconfirmedLink(record) && <> · <a className={styles.link} href={`https://solscan.io/tx/${record.signature}`} target="_blank" rel="noopener noreferrer"
           aria-label={pt ? 'Ver transação no Solscan (nova aba)' : 'View transaction on Solscan (new tab)'}>{record.signature.slice(0, 8)}…</a></>}
         {record.code && record.state !== 'FINALIZED' && <> · {failure(record.code, pt)}</>}</span>
       {record.batchId && records.findIndex(r => r.batchId === record.batchId) === index &&
@@ -595,17 +618,18 @@ export function parseBatchLines(text: string, equal: string, decimals: number): 
 }
 
 export function BatchComposer({ language, initialLines = '', initialAsset = 'USDC', expanded = false, beforeSign, blocked, onChangeSeed, onFinalized, initialEqual = '', scheduleOnly = false, frequency }:
-  { language: Language; initialLines?: string; initialAsset?: PrivacyAsset; expanded?: boolean; beforeSign?: (ids: string[]) => Promise<void>; blocked?: boolean; onChangeSeed?: (seed: CloakSeed) => void; onFinalized?: () => void; initialEqual?: string; scheduleOnly?: boolean; frequency?: CloakSeed['frequency'] }) {
+  { language: Language; initialLines?: string; initialAsset?: PrivacyAsset; expanded?: boolean; beforeSign?: BeforeSign; blocked?: boolean; onChangeSeed?: (seed: CloakSeed) => void; onFinalized?: () => void; initialEqual?: string; scheduleOnly?: boolean; frequency?: CloakSeed['frequency'] }) {
   const pt = language === 'PT', id = useId();
   const scan = useCloak().scan;
   const [open, setOpen] = useState(expanded || Boolean(initialLines)), [asset, setAsset] = useState<PrivacyAsset>(initialAsset);
   const [lines, setLines] = useState(initialLines), [equal, setEqual] = useState(initialEqual), [batch, setBatch] = useState<BatchPlan | null>(null);
   const [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false), [outcomes, setOutcomes] = useState<(OperationRecord | null)[]>([]);
+  const [running, setRunning] = useState<number | null>(null), [paid, setPaid] = useState<number | null>(null);
   const fields = { kind: 'batch' as const, asset, amount: equal, lines };
   if (!open) return <div className={styles.panelBody}><button type="button" className={styles.link} onClick={() => setOpen(true)}>{pt ? 'Pagamentos em lote' : 'Batch payments'}</button></div>;
   async function prepare() {
     if (blocked || scheduleOnly) return;
-    setError(null); setBatch(null); setOutcomes([]); setBusy(true);
+    setError(null); setBatch(null); setOutcomes([]); setPaid(null); setBusy(true);
     try { setBatch(await prepareCloakBatch(asset, parseBatchLines(lines, equal, decimalsOf(asset)))); }
     catch (cause) { setError(cause instanceof Error && /^[A-Z_]+$/.test(cause.message) ? cause.message : 'CLOAK_BATCH_LINE_INVALID'); }
     finally { setBusy(false); }
@@ -613,12 +637,23 @@ export function BatchComposer({ language, initialLines = '', initialAsset = 'USD
   async function run() {
     if (!batch) return;
     setBusy(true); setError(null);
-    try { await beforeSign?.(batch.plans.map(plan => plan.id)); const results = await executeCloakBatch(batch, (index, record) => setOutcomes(current => { const next = [...current]; next[index] = record; return next; }));
+    try {
+      if (beforeSign) await admitCloak(batch.plans);
+      const release = await beforeSign?.(batch.plans.map(plan => plan.id));
+      const results = await executeCloakBatch(batch, (index, record) => { setRunning(record ? null : index); setOutcomes(current => { const next = [...current]; next[index] = record; return next; }); });
       setOutcomes(results);
+      // Nothing of the batch was paid: the first payment provably sent nothing and the rest never started.
+      if (results[0]?.state === 'FAILED') await release?.().catch(() => undefined);
+      // What is left to pay is what did not finalize. The form keeps only those lines, so reviewing again cannot pay anyone twice; a
+      // payment whose outcome is still unknown is refused until it has one (the same payment is still open).
+      const rest = batch.plans.filter((_, index) => results[index]?.state !== 'FINALIZED');
+      setPaid(batch.plans.length - rest.length);
+      setEqual('');
+      setLines(rest.map(plan => `${plan.recipient} ${decimal(plan.amount, batch.asset)}`).join('\n'));
       if (results.length === batch.plans.length && results.every(r => r?.state === 'FINALIZED')) onFinalized?.();
     }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'CLOAK_UNAVAILABLE'); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setRunning(null); }
   }
   const expired = batch !== null && Date.now() > batch.expiresAt;
   return <div className={styles.panelBody}>
@@ -648,14 +683,18 @@ export function BatchComposer({ language, initialLines = '', initialAsset = 'USD
           <th scope="row">{plan.recipient!.startsWith('cloak_') ? `${plan.recipient!.slice(0, 12)}…` : shortAddress(plan.recipient!)}</th>
           <td>{plan.kind === 'transfer' ? pt ? 'Privado' : 'Private' : pt ? 'Público' : 'Public'}</td>
           <td className={styles.end}>{show(plan.amount, batch.asset, language)}</td><td className={styles.end}>{show(plan.protocolFee, batch.asset, language)}</td>
-          <td>{outcomes[i] ? <span className={styles.pill} data-tone={tone(outcomes[i]!.state)}>{stateLabel(outcomes[i]!.state, pt)}</span> : busy && outcomes.length === i ? pt ? 'Em andamento' : 'In progress' : pt ? 'Não iniciado' : 'Not started'}</td>
+          <td>{outcomes[i] ? <span className={styles.pill} data-tone={tone(outcomes[i]!.state)}>{stateLabel(outcomes[i]!.state, pt)}</span> : running === i ? pt ? 'Em andamento' : 'In progress' : pt ? 'Não iniciado' : 'Not started'}</td>
         </tr>)}</tbody></table></div>
       <p className={styles.monoLine}>{pt ? 'Total aos destinatários' : 'Total to payees'} · {show(batch.principal, batch.asset, language)} {batch.asset} · {pt ? 'Taxas do Cloak' : 'Cloak fees'} · {show(batch.fees, batch.asset, language)} {batch.asset}</p>
       <div className={styles.headActions}>
         <button type="button" className={styles.primary} disabled={busy || expired || outcomes.length > 0} onClick={() => void run()}>{pt ? 'Autorizar pagamentos' : 'Authorize payments'}</button>
         <button type="button" className={styles.outline} disabled={busy} onClick={() => { setBatch(null); setOutcomes([]); }}>{pt ? 'Cancelar' : 'Cancel'}</button>
-        {expired && <span className={styles.monoLine}>{pt ? 'Revisão expirada' : 'Review expired'}</span>}
+        {expired && !outcomes.length && <span className={styles.monoLine}>{pt ? 'Revisão expirada' : 'Review expired'}</span>}
       </div>
+      {paid !== null && paid < batch.plans.length && <p role="status" className={styles.note}>{pt
+        ? `${paid} de ${batch.plans.length} pagamentos finalizados. O formulário agora lista só os que faltam: revise de novo para pagá-los. Um pagamento ainda em confirmação é recusado até ter resultado.`
+        : `${paid} of ${batch.plans.length} payments finalized. The form now lists only the ones left: review again to pay them. A payment still being confirmed is refused until it has an outcome.`}</p>}
+      {paid !== null && paid === batch.plans.length && <p role="status" className={styles.note}>{pt ? 'Todos os pagamentos foram finalizados.' : 'Every payment was finalized.'}</p>}
     </section>}
   </div>;
 }

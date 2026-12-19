@@ -100,9 +100,13 @@ export function PrivateSchedules({ language }: { language: Language }) {
     if (command.op !== 'authorize') setSelected(null);
     window.dispatchEvent(new Event('private-schedules'));
   }
+  // The run is authorized before the payment is recorded. If that payment then provably sent nothing ("Not executed"), the run is
+  // offered again within its window (the returned function): a declined wallet prompt does not use the period up.
   const authorize = async () => {
     if (!selected) throw new Error('CLOAK_SCHEDULED_RUN_CLOSED');
-    await apply({ op: 'authorize', id: selected.row.schedule_id, due: selected.row.due_at!.toISOString() });
+    const run = { id: selected.row.schedule_id, due: selected.row.due_at!.toISOString() };
+    await apply({ op: 'authorize', ...run });
+    return async () => { if (await journalRemote(account.accountId)<boolean>({ op: 'schedule', command: { op: 'release', ...run } })) window.dispatchEvent(new Event('private-schedules')); };
   };
   const labels: Record<string, string> = pt ? {
     transfer: 'Transferência', withdraw: 'Saque', swap: 'Troca', batch: 'Lote', DAILY: 'Diário', WEEKLY: 'Semanal', MONTHLY: 'Mensal',

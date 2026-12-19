@@ -60,6 +60,15 @@ export type OperationRecord = {
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly code?: string;
+  /**
+   * BUILD-PRIVACY-010: written by a build that journals before any signature leaves it (a deposit's transaction signature, a spend's
+   * first message signature). While such a record is AUTHORIZED, nothing signed has left the browser for it.
+   */
+  readonly guarded?: true;
+  /** A deposit whose wallet signed more than one transaction for the same proof. Sticky: one signature's failure then proves nothing. */
+  readonly resigned?: true;
+  /** A block height after which the recorded deposit transaction can no longer land (its blockhash has expired by then). */
+  readonly validUntil?: number;
 };
 
 const DIGEST = /^[0-9a-f]{64}$/, COMMITMENT = /^[1-9][0-9]{0,77}$/, AMOUNT = /^(0|[1-9][0-9]{0,25})$/, ID = /^[0-9a-f]{32}$/;
@@ -76,7 +85,9 @@ function valid(record: OperationRecord): boolean {
     (record.expectedCommitment === undefined || COMMITMENT.test(record.expectedCommitment)) &&
     (record.batchId === undefined || ID.test(record.batchId)) &&
     (record.counterparty === null || typeof record.counterparty === 'string' && record.counterparty.length <= 128) &&
-    Number.isSafeInteger(record.createdAt) && Number.isSafeInteger(record.updatedAt) && record.updatedAt >= record.createdAt;
+    Number.isSafeInteger(record.createdAt) && Number.isSafeInteger(record.updatedAt) && record.updatedAt >= record.createdAt &&
+    (record.guarded === undefined || record.guarded === true) && (record.resigned === undefined || record.resigned === true) &&
+    (record.validUntil === undefined || Number.isSafeInteger(record.validUntil) && record.validUntil > 0);
 }
 
 export function bindJournal(store: JournalStore, crypto: JournalCrypto, now: () => number = Date.now) {
@@ -167,7 +178,7 @@ export function bindJournal(store: JournalStore, crypto: JournalCrypto, now: () 
      * input another open operation holds, is refused here and in every other tab of this profile.
      */
     async prepare(record: Omit<OperationRecord, 'state' | 'createdAt' | 'updatedAt'>): Promise<OperationRecord> {
-      const at = now(), full: OperationRecord = { ...record, state: 'PREPARED', createdAt: at, updatedAt: at };
+      const at = now(), full: OperationRecord = { ...record, guarded: true, state: 'PREPARED', createdAt: at, updatedAt: at };
       if (!valid(full)) fail('CLOAK_JOURNAL_RECORD_INVALID');
       for (const input of full.inputs) if (await reservedBy(input) !== null) fail('CLOAK_INPUT_RESERVED');
       const claim = await claimKey(full.digest);
@@ -208,16 +219,32 @@ export function bindJournal(store: JournalStore, crypto: JournalCrypto, now: () 
       await write(full);
       return full;
     },
-    async transition(id: string, state: OperationState, patch: Pick<Partial<OperationRecord>, 'signature' | 'code'> = {}): Promise<OperationRecord> {
+    /**
+     * `expect` binds a decision to the snapshot it was made from: a reconciler that read one signature must not conclude anything about a
+     * record that meanwhile holds another (the wallet signed the deposit again).
+     */
+    async transition(id: string, state: OperationState, patch: Pick<Partial<OperationRecord>, 'signature' | 'code' | 'validUntil'> = {},
+      expect?: { signature: string | undefined }): Promise<OperationRecord> {
       const key = await recordKey(id), previous = ID.test(id) ? await store.get(key) : null;
       const current = previous ? await read(key,previous) : null;
       if (!current) return fail('CLOAK_OPERATION_UNKNOWN');
-      // A submitted deposit may be signed again by its wallet (the SDK does so after an expired blockhash): only its signature changes.
-      const resigned = state === 'SUBMITTED' && current.state === 'SUBMITTED' && current.kind === 'deposit' && patch.signature !== undefined;
-      if (!resigned && !NEXT[current.state].includes(state)) return fail('CLOAK_OPERATION_STATE_INVALID');
+      if (expect && current.signature !== expect.signature) return fail('CLOAK_OPERATION_STATE_INVALID');
+      // The executing tab learns a signature while the record is still open: a deposit signed again by its wallet (the SDK does so after
+      // an expired blockhash or a transport error), or the transaction a relay reports for a spend recorded without one. A reconciler
+      // may have called the outcome unknown in between; a terminal state is never reopened.
+      const signed = state === 'SUBMITTED' && patch.signature !== undefined && (current.state === 'SUBMITTED' || current.state === 'UNCERTAIN') &&
+        (current.kind === 'deposit' || current.signature === undefined);
+      // An open record's explanation may change while its state does not ("finality pending" becomes "expiring").
+      const noted = state === current.state && OPEN.includes(state) && patch.code !== undefined && patch.signature === undefined;
+      if (!signed && !noted && !NEXT[current.state].includes(state)) return fail('CLOAK_OPERATION_STATE_INVALID');
       if (patch.signature !== undefined && !/^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(patch.signature)) fail('CLOAK_JOURNAL_RECORD_INVALID');
       if (patch.code !== undefined && !/^[A-Z][A-Z0-9_]{2,80}$/.test(patch.code)) fail('CLOAK_JOURNAL_RECORD_INVALID');
-      const next: OperationRecord = { ...current, ...patch, state, updatedAt: Math.max(now(), current.updatedAt) };
+      if (patch.validUntil !== undefined && !(Number.isSafeInteger(patch.validUntil) && patch.validUntil > 0)) fail('CLOAK_JOURNAL_RECORD_INVALID');
+      const resigned = current.kind === 'deposit' && current.signature !== undefined && patch.signature !== undefined && patch.signature !== current.signature;
+      // A new signature has its own expiry: the previous transaction's bound says nothing about it.
+      const kept: { -readonly [K in keyof OperationRecord]: OperationRecord[K] } = { ...current };
+      if (patch.signature !== undefined) delete kept.validUntil;
+      const next: OperationRecord = { ...kept, ...patch, ...resigned ? { resigned: true as const } : {}, state, updatedAt: Math.max(now(), current.updatedAt) };
       if (store.replace) {
         if (!await store.replace(key,previous!,await crypto.seal(key,JSON.stringify(next)))) return fail('CLOAK_OPERATION_STATE_INVALID');
       } else await write(next);
