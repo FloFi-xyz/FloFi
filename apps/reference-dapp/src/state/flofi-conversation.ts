@@ -10,6 +10,7 @@ export type { ConversationIdentity, RestoredThread } from './conversation-bindin
 import type { AutomationInput } from '../automations/definition';
 import { copilotCopy } from '../domain/copilot-messages';
 import { parseCloakIntent, privateFollowUp } from '../domain/cloak-intent';
+import { privateOperationRunning } from '../privacy/activity';
 import { looksSecret, mentionsPrivacyKey, privacyUnavailable, requestsPrivacy, batchPaymentConfirmation, planBinding, type CopilotReply, type PlanBinding } from '../domain/copilot-conversation';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { parseLocalCommand, summarize, type Command } from '../domain/commands';
@@ -1399,6 +1400,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   // ── Messages ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   const guidance = copilotHelp(copilot.mode) ?? 'This request could not be understood. Check the action, amount, asset and chain, then try again.';
   const privateContext = useRef<{ session: number; wallet: string | null; seed: import('../domain/cloak-intent').CloakSeed } | null>(null);
+  // Keep one actionable private draft. A correction invalidates the previous review.
+  const dropPrivateCards = () => setThread(old => old.messages.some(m => m.cloakCard)
+    ? { ...old, messages: old.messages.filter(m => !m.cloakCard) } : old);
   async function send(raw: string) {
     const text = raw.trim();
     if (!text || copilot.busy || lock.current) return;
@@ -1407,15 +1411,27 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     // Any other secret keeps its existing handling and warning below.
     const wallet = latest.current.bridge.wallet.account ?? null;
     const context = privateContext.current;
-    if (context && (context.session !== session.current || context.wallet !== wallet)) privateContext.current = null;
-    if (privateContext.current && /^(?:cancel|cancelar|exit|sair|new request|novo pedido)$/i.test(text)) {
-      privateContext.current = null;
-      append(session.current, { role: 'ai', text: interfaceLanguage === 'PT' ? 'Contexto privado encerrado.' : 'Private context closed.' });
-      return;
+    // Another wallet or conversation: the draft belonged to the earlier one and goes with it.
+    if (context && (context.session !== session.current || context.wallet !== wallet)) { privateContext.current = null; dropPrivateCards(); }
+    if (privateContext.current) {
+      const language = replyLanguage(request, interfaceLanguage, spoken.current, false).language;
+      // The card of an operation that is executing is never replaced or removed: its prompts, outcome and reason are shown there.
+      if (privateOperationRunning()) {
+        say(session.current, language, language => language === 'PT'
+          ? 'Uma operação privada ainda está em andamento. Aguarde o resultado no cartão antes de alterar ou encerrar este rascunho.'
+          : 'A private operation is still in progress. Wait for its result in the card before changing or leaving this draft.', 'ai');
+        return;
+      }
+      if (/^[“"'‘]?(?:cancel|cancelar|exit|sair|leave|new request|novo pedido)(?:\s+(?:private\s+mode|do\s+modo\s+privado))?[”"'’]?[.!]?$/i.test(text)) {
+        privateContext.current = null; dropPrivateCards();
+        say(session.current, language, language => language === 'PT' ? 'Modo privado encerrado. O rascunho foi removido.' : 'Private mode ended. The draft was removed.', 'ai');
+        return;
+      }
     }
-    const follow = privateContext.current && !requestsPrivacy(text) ? privateFollowUp(text, privateContext.current.seed) ?? null
-      : privateContext.current && /^(?:schedule|agend|repeat|faça o mesmo)/i.test(text) ? privateFollowUp(text, privateContext.current.seed) : undefined;
-    if (secret || follow !== undefined || (!looksSecret(text) && requestsPrivacy(request || text))) {
+    const privacy = requestsPrivacy(request || text) || /cloak_/i.test(text);
+    const follow = privateContext.current && (!privacy || /^(?:repeat|faça o mesmo|schedule this|agend\w* (?:este|esse)|cloak_|change|alter|mude|use )/i.test(text))
+      ? privateFollowUp(text, privateContext.current.seed) ?? null : undefined;
+    if (secret || follow !== undefined || privacy) {
       // Keep confidential requests out of transcript persistence, exact grammar and agent context. Earlier proposals,
       // questions and drafts stay as they were: this reply creates nothing and discards nothing.
       const language = replyLanguage(request, interfaceLanguage, spoken.current, false).language;
@@ -1429,13 +1445,25 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         else if (match.kind !== 'NONE') cloak = null;
       }
       if (cloak) {
-        privateContext.current = { session: session.current, wallet, seed: cloak };
-        append(session.current, { role: 'ai', language, cloakCard: cloak,
-          text: language === 'PT' ? 'Operação privada com Cloak. Digite “sair” para encerrar o contexto privado. Revise os detalhes no cartão abaixo; nada acontece sem a sua autorização na carteira.'
-            : 'A private operation with Cloak. Type “exit” to leave private context. Review the details in the card below; nothing happens until you authorize it in your wallet.' });
+        dropPrivateCards();
+        // A balance is an answer, not a draft: it starts no private mode. A draft does, until the person leaves it.
+        const draft = cloak.kind !== 'balance';
+        privateContext.current = draft ? { session: session.current, wallet, seed: cloak } : null;
+        append(session.current, { role: 'ai', language, cloakCard: cloak, text: !draft ? language === 'PT' ? 'Seu saldo privado está abaixo.' : 'Your private balance is below.'
+          : language === 'PT' ? 'Seu rascunho privado está abaixo. Nada é enviado sem a sua revisão e assinatura na carteira. No modo privado o FloFi não cria operações públicas; digite “sair” para encerrar.'
+            : 'Your private draft is below. Nothing is sent until you review and sign it in your wallet. While private mode is on, FloFi creates no public actions; type “exit” to leave.' });
         return;
       }
-      say(session.current, language, language => secret ? copilotCopy(language).secret : privacyUnavailable(language), 'ai');
+      // In private mode an unrecognized message is never passed on as a public request. Say what happened and how to leave.
+      const hidden = secret || looksSecret(text), unapplied = follow === null && !!privateContext.current && !hidden;
+      say(session.current, language, language => hidden ? copilotCopy(language).secret : unapplied ? language === 'PT'
+        ? 'Isso não alterou o rascunho privado. Edite os campos no cartão ou digite “sair” para encerrar o modo privado. Nenhuma operação pública foi criada.'
+        : 'That did not change the private draft. Edit the fields in the card, or type “exit” to leave private mode. No public action was created.'
+        // Where private operations exist, a request FloFi could not read is not "unavailable": say what can be asked for.
+        : process.env.FLOFI_CLOAK_REVISION ? language === 'PT'
+          ? 'O FloFi não conseguiu preparar esse pedido de forma privada. Aqui é possível ver o saldo privado, depositar, enviar a um endereço cloak_, sacar, trocar SOL por USDC ou USDT e agendar pagamentos, em SOL, USDC ou USDT na Solana. Nenhuma operação pública foi criada.'
+          : 'FloFi could not prepare that privately. Here you can see your private balance, deposit, send to a cloak_ address, withdraw, swap SOL for USDC or USDT and schedule payments, in SOL, USDC or USDT on Solana. No public action was created.'
+        : privacyUnavailable(language), 'ai');
       return;
     }
     lock.current = true; setSending(true);

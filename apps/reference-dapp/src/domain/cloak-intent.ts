@@ -7,26 +7,49 @@
 export type CloakSeed = { readonly kind: 'deposit' | 'transfer' | 'withdraw' | 'swap' | 'balance' | 'batch'; readonly asset?: 'SOL' | 'USDC' | 'USDT';
   readonly amount?: string; readonly recipient?: string; readonly output?: 'USDC' | 'USDT';
   /** BUILD-PRIVACY-005: a private batch, one "<cloak_ address> <amount>" per line. */
-  readonly lines?: string; readonly slippage?: string; readonly minimum?: string; readonly next?: CloakSeed; readonly scheduled?: boolean };
+  readonly lines?: string; readonly slippage?: string; readonly minimum?: string; readonly next?: CloakSeed; readonly scheduled?: boolean; readonly frequency?: 'DAILY' | 'WEEKLY' | 'MONTHLY' };
 
 const AMOUNT = String.raw`([0-9]+(?:[.,][0-9]+)?|max|all|tudo)`, ASSET = String.raw`(SOL|USDC|USDT)`;
 const CLOAK_ADDRESS = /\bcloak_[1-9A-HJ-NP-Za-km-z]{40,120}\b/, SOLANA_ADDRESS = /(?:^|\s)([1-9A-HJ-NP-Za-km-z]{32,44})(?=\s|[.!?]?$)/;
-const amountAsset = new RegExp(String.raw`\b${AMOUNT}\s*${ASSET}\b`, 'i'), assetOnly = new RegExp(String.raw`\b${ASSET}\b`, 'i');
+const amountAsset = new RegExp(String.raw`(?<![0-9.,])\b${AMOUNT}\s*${ASSET}\b`, 'i'), assetOnly = new RegExp(String.raw`\b${ASSET}\b`, 'i');
+// "1,000", "1.000,50", "10 000": a grouped number is never guessed at (a decimal comma and a thousands comma look the same).
+const GROUPED = /\d{1,3},\d{3}(?![0-9])|\d[.,]\d+[.,]\d|\d\s\d{3}(?![0-9])/;
 
-const BALANCE = /\b(?:show|what(?:'s| is)|how much|check)\b.*\bprivate\s+balance\b|\bprivate\s+balance\s*\?|\bquanto\b.*\bsaldo\s+privado\b|\b(?:mostrar?|ver|consultar)\b.*\bsaldo\s+privado\b/i;
+const BALANCE = /\b(?:show|what(?:'s| is)|how much|check)\b.*\bprivate\s+balance\b|\bprivate\s+balance\s*\?|\bquanto\b.*\bsaldo\s+privado\b|\b(?:mostr\w*|ver|veja|consult\w*)\b.*\bsaldo\s+privado\b|\bqual\s+(?:[ée]\s+)?(?:o\s+)?(?:meu\s+)?saldo\s+privado\b|\bsaldo\s+privado\s*\?/i;
 const DEPOSIT = /\b(?:deposit|shield|add|put|move)\b.*\b(?:private\s+balance|cloak|privately)\b|\b(?:shield)\b|\b(?:coloc|coloqu|deposit|adicion|mov|guard)\w*\b.*\bsaldo\s+privado\b/i;
-const WITHDRAW = /\b(?:withdraw|unshield|cash\s+out)\b|\b(?:sac|saqu|retir|resgat)\w*\b/i;
-const SWAP = /\b(?:swap|trade|convert|troc|convert\w*)\w*\b/i;
+// Whole verbs only: "vendor", "seller", "retirement" and names are not requests.
+const WITHDRAW = /\b(?:withdraw(?:s|ing|al)?|unshield|cash\s+out)\b|\b(?:sac(?:ar|o|a|ue)|saqu(?:e|ei|em)|retir(?:ar|o|a|e)|resgat(?:ar|o|a|e))\b/i;
+const SWAP = /\b(?:swap\w*|trade\w*|convert\w*|troc\w*|troqu\w*|sell(?:s|ing)?|vend(?:a|e|er|o))\b/i;
 const SEND = /\b(?:send|pay|transfer)\b.*\b(?:privately|private(?:ly)?\s+(?:transfer|payment)|using\s+cloak|via\s+cloak)\b|\b(?:envi|pag|transfer)\w*\b.*\b(?:de\s+forma\s+privada|privadamente|com\s+privacidade|usando\s+(?:o\s+)?cloak)\b/i;
 
+// A schedule is asked for with a scheduling verb or an "every …" phrase. "My monthly salary" or "daily expenses" describe a payment.
+// A closing "… daily" or an adverb ("mensalmente") asks for one too.
+const SCHEDULING = new RegExp(String.raw`\b(?:schedule|agend(?:e|ar|a|o)|program(?:e|ar))\b|\b(?:every\s+(?:day|week|month)|todos\s+os\s+dias|toda\s+semana|todo\s+m[eê]s)\b` +
+  String.raw`|\b(?:diariamente|semanalmente|mensalmente)\b|\b(?:daily|weekly|monthly|di[aá]ri[oa]|semanal|mensal)[.!]?$`, 'i');
+function recurrence(text: string): CloakSeed['frequency'] {
+  if (/\b(?:weekly|every week|semanal(?:mente)?|toda semana)\b/i.test(text)) return 'WEEKLY';
+  if (/\b(?:daily|every day|di[aá]ri[oa](?:mente)?|todos os dias)\b/i.test(text)) return 'DAILY';
+  if (/\b(?:monthly|every month|mensal(?:mente)?|todo m[eê]s)\b/i.test(text)) return 'MONTHLY';
+  return undefined;
+}
+
 export function parseCloakIntent(text: string): CloakSeed | null {
+  const seed = localIntent(text), frequency = recurrence(text);
+  if (!seed || !SCHEDULING.test(text)) return seed;
+  if (seed.kind === 'deposit' || seed.kind === 'balance' || seed.next) return null;
+  return { ...seed, scheduled: true, ...frequency ? { frequency } : {} };
+}
+
+function localIntent(text: string): CloakSeed | null {
   const t = text.normalize('NFKC').trim();
-  if (!t || t.length > 400) return null;
+  if (!t || t.length > 8000 || GROUPED.test(t)) return null;
   const pair = t.match(amountAsset), asset = (pair?.[2] ?? t.match(assetOnly)?.[1])?.toUpperCase() as CloakSeed['asset'] | undefined;
   const amount = pair?.[1]?.replace(',', '.').toLowerCase();
-  if (/\b(?:bridge|borrow|lend|stake|staking|ponte|emprestar|bitcoin|eth|btc|bonk)\b/i.test(t)) return null;
-  if (/\b(?:payroll|suppliers|team|folha|equipe|fornecedores|batch|lote)\b/i.test(t))
-    return { kind: 'batch', ...asset ? { asset } : {} };
+  if (/\b(?:ethereum|base|arbitrum|polygon|bridge|borrow|lend|stake|staking|ponte|emprestar|bitcoin|eth|btc|bonk)\b/i.test(t)) return null;
+  const addresses = [...t.matchAll(new RegExp(CLOAK_ADDRESS.source, 'g'))].map(match => match[0]);
+  const batch = /\b(?:payroll|suppliers|team|recipients|destinat[aá]rios|folha|equipe|fornecedores|batch|lote)\b/i.test(t);
+  if (addresses.length > 50) return null;
+  if (batch && !addresses.length) return { kind: 'batch', ...asset ? { asset } : {} };
   if (DEPOSIT.test(t) && SWAP.test(t)) {
     const parts = t.split(/\s+(?:and(?: then)?|then|e(?: depois)?)\s+/i);
     if (parts.length !== 2 || !DEPOSIT.test(parts[0]!) || !SWAP.test(parts[1]!)) return null;
@@ -34,26 +57,37 @@ export function parseCloakIntent(text: string): CloakSeed | null {
     if (deposit?.asset !== 'SOL' || swap?.kind !== 'swap') return null;
     return { ...deposit, next: swap };
   }
-  if (BALANCE.test(t)) return { kind: 'balance' };
+  if (BALANCE.test(t) || /^(?:(?:meu )?saldo privado|(?:my )?private balance)[?.!]?$/i.test(t)) return { kind: 'balance' };
   if (SWAP.test(t) && /\b(?:cloak|private|privad[oa]|privately|privadamente)\b/i.test(t)) {
     // Cloak's swap sells private SOL for public USDC or USDT; nothing else is offered.
-    if (/\b(?:USDC|USDT)\b.*\bSOL\b/i.test(t) || /\b(?:to|para)\s+(?!USDC\b|USDT\b)[a-z]{2,}\b/i.test(t)) return null;
+    // Only private SOL is sold, for USDC or USDT: another amount's asset, or both outputs named, is not this operation.
+    if (pair && pair[2]!.toUpperCase() !== 'SOL' || /\bUSDC\b/i.test(t) && /\bUSDT\b/i.test(t)) return null;
+    // Another target ("to JUP", "por BONK") is never read as USDC: that would silently change what the person asked for.
+    if (/\b(?:USDC|USDT)\b.*\bSOL\b/i.test(t) || /\b(?:to|into|for|para|por|em)\s+(?:(?:my|meu|minha|o|a)\s+)*(?!USDC\b|USDT\b|public\b|p[úu]blic[oa]\b|wallet\b|carteira\b|balance\b|saldo\b|cloak\b|privacy\b|privacidade\b)[a-z0-9]{2,}\b/i.test(t)) return null;
     const output = /\bUSDT\b/i.test(t) ? 'USDT' : 'USDC';
     const sol = t.match(new RegExp(String.raw`\b${AMOUNT}\s*SOL\b`, 'i'))?.[1];
     return { kind: 'swap', ...sol && !/^(max|all|tudo)$/i.test(sol) ? { amount: sol.replace(',', '.') } : {}, output };
   }
   if (WITHDRAW.test(t)) {
+    // A withdrawal pays a public Solana address. A cloak_ or EVM destination was meant as something else: never default to own wallet.
+    if (addresses.length || /\b0x[0-9a-fA-F]{40}\b/.test(t)) return null;
     const recipient = t.match(SOLANA_ADDRESS)?.[1];
     if (/\b(?:half|metade)\b/i.test(t)) return { kind: 'withdraw', amount: 'half', ...asset ? { asset } : {}, ...recipient ? { recipient } : {} };
     return { kind: 'withdraw', ...asset ? { asset } : {}, ...amount ? { amount } : {}, ...recipient ? { recipient } : {} };
   }
-  if (SEND.test(t)) {
+  if (SEND.test(t) || batch || /\b(?:private (?:payment|transfer)|pagamento privado|transfer[eê]ncia privada)\b/i.test(t) ||
+      (addresses.length && /\b(?:send|pay|envi\w*|pag\w*)\b/i.test(t))) {
     // Several private payees: "send 20 USDC to cloak_a and 30 USDC to cloak_b privately" becomes a batch, one line per payee.
     const payees = [...t.matchAll(new RegExp(String.raw`\b${AMOUNT}\s*${ASSET}\s+(?:to|para)\s+(cloak_[1-9A-HJ-NP-Za-km-z]{40,120})`, 'gi'))];
     if (new Set(payees.map(m => m[2]!.toUpperCase())).size > 1) return null;
-    if (payees.length > 1) return { kind: 'batch', asset: payees[0]![2]!.toUpperCase() as NonNullable<CloakSeed['asset']>,
+    if (payees.length > 1 && payees.length === addresses.length) return { kind: 'batch', asset: payees[0]![2]!.toUpperCase() as NonNullable<CloakSeed['asset']>,
       lines: payees.map(match => `${match[3]} ${match[1]!.replace(',', '.')}`).join('\n') };
-    const recipient = t.match(CLOAK_ADDRESS)?.[0];
+    if (batch || addresses.length > 1) {
+      const each = /\b(?:each|cada)\b/i.test(t) && payees.length === 0;
+      if (payees.length || (amount && !each)) return null;
+      return { kind: 'batch', lines: addresses.join('\n'), ...asset ? { asset } : {}, ...amount ? { amount } : {} };
+    }
+    const recipient = addresses[0];
     return { kind: 'transfer', ...asset ? { asset } : {}, ...amount && !/^(max|all|tudo)$/.test(amount) ? { amount } : {}, ...recipient ? { recipient } : {} };
   }
   if (DEPOSIT.test(t)) return { kind: 'deposit', ...asset ? { asset } : {}, ...amount && !/^(max|all|tudo)$/.test(amount) ? { amount } : {} };
@@ -83,10 +117,21 @@ export function privateFollowUp(raw: string, prior: CloakSeed | undefined): Cloa
   const t = raw.trim().normalize('NFKC');
   if (/\b(?:ethereum|base|arbitrum|polygon|bitcoin|eth|btc|bonk|bridge|stake)\b/i.test(t)) return null;
   if (/^(?:repeat|same payment|faça o mesmo pagamento privado|repita)/i.test(t)) return prior;
-  if (/^(?:schedule|agend|program)/i.test(t)) return { ...prior, scheduled: true };
+  // A scheduling follow-up is the whole message ("schedule this", "every week", "semanal"). A recurrence word inside another request
+  // ("buy 10 USDC of SOL every week") is not about this draft.
+  const frequency = recurrence(t), plain = !/\d/.test(t) && !assetOnly.test(t) && !CLOAK_ADDRESS.test(t);
+  if (plain && (/^(?:schedule|agend|program)/i.test(t) || frequency && t.split(/\s+/).length <= 5)) {
+    if (prior.kind === 'balance' || prior.kind === 'deposit' || prior.next) return null;
+    return { ...prior, scheduled: true, ...frequency ? { frequency } : {} };
+  }
+  if (GROUPED.test(t)) return null;
+  if (prior.kind === 'withdraw' && t.match(SOLANA_ADDRESS)?.[1] === t) return { ...prior, recipient: t };
   if (prior.kind !== 'batch' && /\b(?:recipient|destinat[aá]rio|for|para)\b/i.test(t) && !CLOAK_ADDRESS.test(t) && !/\bpara\s+\d/i.test(t)) return null;
-  if (!/^(?:change|make it|alter|mude|corrij|use|instead|troque|set|actually|\d|SOL\b|USDC\b|USDT\b|cloak_)/i.test(t)) return undefined;
-  const pair = t.match(amountAsset), amount = pair?.[1]?.replace(',', '.') ?? t.match(/^\d+(?:[.,]\d+)?$/)?.[0]?.replace(',', '.');
+  if (!/^(?:change|make it|na verdade|para |to |alter|mude|corrij|use|instead|troque|set|actually|\d|SOL\b|USDC\b|USDT\b|cloak_)/i.test(t)) return undefined;
+  // "actually 7", "na verdade 7,5", "mude para 10": a bare number is the amount. A digit that starts an address is not followed by a boundary.
+  // Two numbers ("actually 7 not 5") are not guessed at.
+  if ((t.replace(CLOAK_ADDRESS, '').match(/(?<![A-Za-z0-9])\d+(?:[.,]\d+)?(?![A-Za-z0-9])/g) ?? []).length > 1) return null;
+  const pair = t.match(amountAsset), amount = (pair?.[1] ?? t.match(/(?:^|\s)(\d+(?:[.,]\d+)?)(?=[\s.!?]*$)/)?.[1])?.replace(',', '.');
   const asset = t.match(assetOnly)?.[1]?.toUpperCase() as CloakSeed['asset'];
   const recipient = t.match(CLOAK_ADDRESS)?.[0];
   if (!amount && !asset && !recipient) return null;
@@ -98,7 +143,9 @@ export function privateFollowUp(raw: string, prior: CloakSeed | undefined): Cloa
     return { ...prior, lines: lines.join('\n') };
   }
   if (prior.kind === 'balance' || (prior.kind === 'swap' && asset && asset !== 'SOL') || (recipient && prior.kind !== 'transfer')) return null;
-  return { ...prior, ...amount ? { amount } : {}, ...asset ? { asset } : {}, ...recipient ? { recipient } : {} };
+  // "Change to 10 USDC and make it weekly": both parts apply, or neither.
+  if (frequency && (prior.kind === 'deposit' || prior.next)) return null;
+  return { ...prior, ...amount ? { amount } : {}, ...asset ? { asset } : {}, ...recipient ? { recipient } : {}, ...frequency ? { scheduled: true, frequency } : {} };
 }
 
 /** Only fixed vocabulary can leave this boundary. Never include a transcript, wallet, value, address, asset or free-form field. */

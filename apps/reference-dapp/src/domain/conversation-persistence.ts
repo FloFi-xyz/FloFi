@@ -63,8 +63,14 @@ export function mayHoldSecret(text: string): boolean {
 
 /** A message as history: its answer buttons and open question are not restored (the question it asked is no longer open). */
 export function historical(message: ChatMessage): ChatMessage {
-  const { options: _options, question: _question, awaitingAmount: _awaiting, focus: _focus, cloakCard: _cloak, variants, ...kept } = message;
-  void _options; void _question; void _awaiting; void _focus; void _cloak;
+  // A private card is never restored (its draft lives in the tab only), so the line that introduced it says so instead of pointing at nothing.
+  const { options: _options, question: _question, awaitingAmount: _awaiting, focus: _focus, cloakCard, variants: shown, ...kept } = message;
+  void _options; void _question; void _awaiting; void _focus;
+  if (cloakCard) {
+    const text = (kept.language ?? 'EN') === 'PT' ? 'Um cartão privado apareceu aqui. Ele não fica salvo.' : 'A private card was shown here. It is not kept.';
+    return { ...kept, text };
+  }
+  const variants = shown;
   // BUILD-FLOFI-COPILOT-PRESENTATION-001: an AI reply's quick actions are answer buttons too: never restored.
   // A reply that was only quick actions keeps a line naming them, never an empty bubble.
   const rest = kept.rich ? { ...kept, text: withoutActionBlocks(kept.text) || visualPlaceholders(kept.text) } : kept;

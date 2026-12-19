@@ -519,8 +519,8 @@ export const mentionsPrivacyKey = (text: string) => /\b(?:(?:viewing|spending)[\
 // "with a private message", "are transactions private?") stay ordinary requests.
 const PRIVACY_ASSET = String.raw`(?:swaps?|transfers?|deposits?|withdrawals?|balances?|sol|usdc|usdt)`;
 const PRIVACY_EN = new RegExp(String.raw`\bprivately\b|\bprivate\s+${PRIVACY_ASSET}\b|\bprivacy\s+${PRIVACY_ASSET}\b|\b(?:un)?shield(?:ed|ing)?\s+(?:\d|${PRIVACY_ASSET}\b)` +
-  String.raw`|\b(?:via|using|with|through|on|in|into|from)\s+cloak\b|\bcloak\s+${PRIVACY_ASSET}\b`, 'i');
-export const PRIVACY_PT = /\bprivadamente\b|\bde\s+forma\s+privada\b|\bcom\s+privacidade\b|\b(?:saldos?|swaps?|dep[óo]sitos?|saques?|envios?|sol|usdc|usdt)\s+privad[oa]s?\b|\b(?:transfer[êe]ncias?|trocas?)\s+privadas?\b|\b(?:usando|pelo|pela|com)\s+(?:o\s+)?cloak\b/i;
+  String.raw`|\b(?:via|using|with|through|on|in|into|from)\s+cloak\b|\bcloak\s+${PRIVACY_ASSET}\b|\bprivate\s+sends?\b|\bin\s+private\b`, 'i');
+export const PRIVACY_PT = /\bprivadamente\b|\bde\s+forma\s+privada\b|\bcom\s+privacidade\b|\b(?:saldos?|swaps?|dep[óo]sitos?|saques?|envios?|sol|usdc|usdt)\s+privad[oa]s?\b|\b(?:transfer[êe]ncias?|trocas?)\s+privadas?\b|\b(?:usando|pelo|pela|com)\s+(?:o\s+)?cloak\b|\bde\s+(?:maneira|modo)\s+privad[oa]\b|\bem\s+privado\b/i;
 export function requestsPrivacy(text: string): boolean {
   const normalized = text.normalize('NFKC');
   return PRIVACY_EN.test(normalized) || PRIVACY_PT.test(normalized)
