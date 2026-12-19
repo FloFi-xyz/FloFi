@@ -118,7 +118,9 @@ for (const width of [1440, 1536, 1920]) test(`UX-008 every Canvas tool fits — 
   await page.setViewportSize({ width, height: 1080 }); await open(page);
   await useToolbarRail(page);
   // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: Batch Payment joins the first group, after Send (authorized catalog entry).
-  const actions = ['Swap','Bridge','Send','Batch Payment','Pool / Liquidity','Supply','Withdraw','Borrow','Repay','Lending','Stocks'];
+  // BUILD-FLOFI-AUTOMATION-CANVAS-001 (intentional change): the Automation card joins the toolbar, last and in its own group, where automations
+  // are enabled (this suite's server). The same fit, label and hit checks below now cover it.
+  const actions = ['Swap','Bridge','Send','Batch Payment','Pool / Liquidity','Supply','Withdraw','Borrow','Repay','Lending','Stocks','Automation'];
   const rail = await toolbarGeometry(page, 'Canvas tools');
   expect(rail.buttons.map(b => b.text)).toEqual(actions);
   // One column inside the graph.

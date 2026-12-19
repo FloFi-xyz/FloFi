@@ -38,7 +38,9 @@ export type AutomationNavigation = { readonly onOverview?: (value: OverviewView 
   /** BUILD-AUTOMATION-002: "Automate this workflow" — the exact Canvas workflow, when the owner came from the Canvas. */
   readonly openChat?: () => void; readonly canvas?: CanvasAutomationDraft | null; readonly restoring?: boolean;
   /** BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: the person's wallet of the other kind (connected in this page, or none) and its proof (see `RouteWallet`). */
-  readonly otherWallet?: RouteWallet | null };
+  readonly otherWallet?: RouteWallet | null;
+  /** BUILD-FLOFI-AUTOMATION-CANVAS-001: shows this automation (of the page's wallet) as the Canvas's Automation card. It changes nothing on the server. */
+  readonly openInCanvas?: ((rule: RuleView) => void) | undefined };
 /**
  * BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: a route of the other wallet kind (Solana while an EVM wallet is shown, or the reverse) is owned by the person's
  * wallet of that kind, exactly as the chat's proposal resolves it (BUILD-FLOFI-UX-AUTOMATION-001): the connected wallet of that kind, which proves its own
@@ -189,8 +191,8 @@ function PendingCard({ alternate, o, rule, highlighted, capabilities, busy, run,
 }
 
 // ── Rules ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-function RuleCard({ rule, busy, run, owner, onHistory }: { rule: RuleView; busy: boolean; run: (work: () => Promise<{ ok: boolean; code?: string }>, done?: Done) => Promise<boolean>;
-  owner: WorkflowOwner; onHistory: () => void }) {
+function RuleCard({ rule, busy, run, owner, onHistory, onCanvas }: { rule: RuleView; busy: boolean; run: (work: () => Promise<{ ok: boolean; code?: string }>, done?: Done) => Promise<boolean>;
+  owner: WorkflowOwner; onHistory: () => void; onCanvas?: (() => void) | undefined }) {
   const { t } = useLocale(), text = useAutomationText();
   const state = (action: 'PAUSE' | 'RESUME' | 'ARCHIVE', done: string) => void run(() => changeAutomationState(owner, rule.ruleId, rule.version, action), done);
   return <article className="automation-card automation-record" aria-label={t('Automation {0}', rule.name)}>
@@ -219,6 +221,7 @@ function RuleCard({ rule, busy, run, owner, onHistory }: { rule: RuleView; busy:
       {rule.state === 'ACTIVE' && <button type="button" className="workspace-action" disabled={busy} onClick={() => state('PAUSE', 'Automation paused.')}>{t('Pause')}</button>}
       {rule.state === 'PAUSED' && rule.executionMode !== 'DELEGATED_WITH_LIMITS' && <button type="button" className="workspace-action" disabled={busy} onClick={() => state('RESUME', 'Automation resumed.')}>{t('Resume')}</button>}
       {rule.state !== 'ARCHIVED' && <button type="button" className="workspace-action" disabled={busy} onClick={() => state('ARCHIVE', 'Automation archived.')}>{t('Archive')}</button>}
+      {onCanvas && <button type="button" className="workspace-action" data-open-in-canvas onClick={onCanvas}>{t('Open in Canvas')}</button>}
       <button type="button" className="workspace-action" onClick={onHistory}>{t('History')}</button>
     </div></details>
   </article>;
@@ -782,7 +785,7 @@ export function usePendingSignatures(ownerProp: WorkflowOwner | null, proof: Pic
   return { count: current?.count ?? 0, proposals: current?.proposals ?? 0, publish, rules: current?.rules };
 }
 
-export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPropose, openChat, canvas = null, restoring = false, otherWallet = null }: Partial<AutomationNavigation>) {
+export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPropose, openChat, canvas = null, restoring = false, otherWallet = null, openInCanvas }: Partial<AutomationNavigation>) {
   const { t, language } = useLocale(), text = useAutomationText();
   const owner = useStableOwner(ownerProp);
   const ownerKey = owner ? `${owner.namespace}:${owner.address}` : null;
@@ -1109,14 +1112,14 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
                   {overview.pending.length + otherPending.length === 0 && <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={() => void refreshAll()}>{t('Refresh')}</button>}</div>
                 {live.length > 0 && otherLive.length > 0 && <p className="muted">{ownerLabel}</p>}
                 {live.length ? <div className="automation-list">{live.map(rule => <RuleCard key={rule.ruleId} rule={rule} busy={busy} run={run} owner={owner}
-                  onHistory={() => void loadHistory(rule.ruleId)}/>)}</div>
+                  onCanvas={openInCanvas && (() => openInCanvas(rule))} onHistory={() => void loadHistory(rule.ruleId)}/>)}</div>
                   : !otherLive.length && !otherNotice && <p className="ux-panel-text">{t('No automations yet. Choose a routine above.')}</p>}
                 {other && otherLive.length > 0 && <><p className="muted">{otherLabel}</p><div className="automation-list">{otherLive.map(rule => <RuleCard key={rule.ruleId} rule={rule} busy={busy} run={runOther} owner={other}
                   onHistory={() => void loadHistory(rule.ruleId, other)}/>)}</div></>}
                 {otherNotice}
                 {archived.length + otherArchived.length > 0 && <details className="ux-details automation-archived"><summary>{t('Archived ({0})', String(archived.length + otherArchived.length))}</summary>
                   <div className="automation-list">{archived.map(rule => <RuleCard key={rule.ruleId} rule={rule} busy={busy} run={run} owner={owner}
-                    onHistory={() => void loadHistory(rule.ruleId)}/>)}
+                    onCanvas={openInCanvas && (() => openInCanvas(rule))} onHistory={() => void loadHistory(rule.ruleId)}/>)}
                     {other && otherArchived.map(rule => <RuleCard key={rule.ruleId} rule={rule} busy={busy} run={runOther} owner={other}
                       onHistory={() => void loadHistory(rule.ruleId, other)}/>)}</div></details>}
               </section>

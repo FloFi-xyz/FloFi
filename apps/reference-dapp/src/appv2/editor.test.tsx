@@ -28,6 +28,11 @@ describe('APPV2 add step menu', () => {
   it('never lists an action the Canvas does not offer', () => {
     expect(names(menuRows(offered('swap', 'supply'), '', name))).toEqual(['Move: swap', 'Yield: supply']);
     expect(menuRows([], '', name)).toEqual([]);
+    // BUILD-FLOFI-AUTOMATION-CANVAS-001: the Canvas's Automation card is offered by this application's own "Add step" menu (where the Canvas
+    // offers it: automations enabled), under More, and by no row where it does not.
+    expect(names(menuRows(offered('swap', 'stocks', 'automation'), '', name))).toEqual(['Move: swap', 'More: stocks, automation']);
+    expect(names(menuRows(offered('swap', 'automation'), '', name))).toEqual(['Move: swap', 'More: automation']);
+    expect(names(menuRows(offered('swap', 'stocks'), '', name))).toEqual(['Move: swap', 'More: stocks']);
   });
   it('narrows by the shown name, ignoring case and accents', () => {
     expect(names(menuRows(offered('swap', 'bridge', 'pool', 'supply', 'withdraw', 'stocks'), 'acoes', name))).toEqual(['More: stocks']);

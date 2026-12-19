@@ -20,7 +20,7 @@ import { assertAutomationHarness, dispatch, occurrencesOf, query, ruleOf, setPri
 import { test, expect, proveConnectedEvmWallet, readWorkflowIr } from './fixtures';
 import { installJourneyWallet, walletRequests } from './journey-fixtures';
 import type { Page } from '@playwright/test';
-import { expectChatSection } from './build-entry-navigation';
+import { expectChatSection, openBuilder, reloadBuilder } from './build-entry-navigation';
 
 const SIGNING = ['eth_sendTransaction', 'eth_sendRawTransaction', 'eth_signTypedData_v4', 'eth_signTransaction'];
 /** BUILD-SOLANA-TRANSFER-UX-001: the proof reuses the wallet already connected in this browser (no selector); it signs the sign-in message. */
@@ -237,6 +237,174 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     await expectChatSection(page);
     await expect(page.locator('#build-entry-request')).toBeVisible();
     expect((await walletRequests(page)).filter(m => SIGNING.includes(m) || m === 'personal_sign')).toEqual([]);
+    networkGuard.assertClean();
+  });
+
+  // BUILD-FLOFI-AUTOMATION-CANVAS-001: the Canvas's Automation card is one more interface of the same engine. One rule row backs the card, the
+  // Automations page and every later change; creating, saving, pausing and cancelling ask the wallet for nothing.
+  test('Canvas Automation card: creates one canonical automation, shows the page’s changes, and manages it; nothing signed', async ({ page, networkGuard }) => {
+    test.setTimeout(120_000);
+    const owner = createTestWallet(), errors: string[] = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await installJourneyWallet(page, [owner], { chain: '0x14a34' });
+    await proveOwner(page, owner.address);
+    const rules = () => query<{ rule_id: string; state: string; kind: string; proposal_id: string | null }>(
+      "SELECT rule_id, state, kind, definition->'proposal'->>'id' AS proposal_id FROM automation_rules WHERE owner_account = $1 ORDER BY created_at", [owner.address.toLowerCase()]);
+
+    // 1. The card is in the Canvas's own action list; adding it adds no workflow step and offers no Simulate or Execute.
+    await openBuilder(page);
+    await page.getByRole('button', { name: 'Add automation', exact: true }).click();
+    const card = page.getByRole('group', { name: 'Automation', exact: true });
+    await expect(card).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Add automation', exact: true })).toBeDisabled();
+    expect(JSON.parse(await readWorkflowIr(page)).nodes).toEqual([]);
+    const create = page.getByRole('button', { name: 'Create automation', exact: true });
+    await expect(create).toBeDisabled();
+    // The Editor's one primary action is the automation's own: no Simulate, Review, Authorize or Execute action is offered beside it.
+    await expect(page.locator('button[data-lifecycle-action]')).toHaveCount(1);
+    await expect(page.locator('button[data-lifecycle-action]')).toHaveAttribute('data-lifecycle-action', 'automation-create');
+    await expect(page.getByRole('button', { name: /^(Simulate workflow|Review operation|Authorize in wallet|Authorize workflow)$/ })).toHaveCount(0);
+
+    // 2. Its three types are the engine's; a recurring purchase needs an operation, a daily watch has none.
+    await expect(card.getByLabel('Type', { exact: true }).locator('option')).toHaveText(['Recurring buy', 'Price trigger', 'Daily watch']);
+    await card.getByLabel('Name', { exact: true }).fill('Canvas watch');
+    await expect(card).toContainText('Connect the Automation card to the operation it should prepare.');
+    await card.getByLabel('Type', { exact: true }).selectOption('DAILY_WATCH');
+    await card.getByLabel('Frequency', { exact: true }).selectOption('DAILY');
+    await card.getByLabel('Time', { exact: true }).fill('08:30');
+    await card.getByLabel('Time zone', { exact: true }).fill('Europe/Lisbon');
+    await expect(create).toBeEnabled();
+
+    // 3. The configuration survives a reload; nothing exists on the server until it is created.
+    await reloadBuilder(page);
+    await expect(card.getByLabel('Name', { exact: true })).toHaveValue('Canvas watch');
+    await expect(card.getByLabel('Type', { exact: true })).toHaveValue('DAILY_WATCH');
+    expect(await rules()).toEqual([]);
+
+    // 4. Create: ONE rule in the engine's own table, under the card's key. It is the Automations page's rule.
+    await create.click();
+    await expect(card).toHaveAttribute('data-automation-state', 'ACTIVE');
+    await expect(page.locator('[data-automation-action="status"]')).toContainText('Automation active');
+    const [rule] = await rules();
+    expect(await rules()).toEqual([{ rule_id: expect.any(String), state: 'ACTIVE', kind: 'DAILY_WATCH', proposal_id: expect.stringMatching(/^canvas\.[a-f0-9]{24}$/) }]);
+    await reloadBuilder(page);
+    await expect(card).toHaveAttribute('data-automation-state', 'ACTIVE');
+    await expect(card).toContainText('Canvas watch');
+    await expect(create).toHaveCount(0);
+    expect(await rules()).toHaveLength(1);
+
+    // 5. A schedule change is the engine's own replacement of that rule (the old one archived): still one live automation.
+    await card.getByLabel('Time', { exact: true }).fill('10:15');
+    await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await expect(card).toContainText('Schedule updated.');
+    const after = await rules();
+    expect(after.map(r => r.state)).toEqual(['ARCHIVED', 'ACTIVE']);
+    expect(after[0]!.rule_id).toBe(rule!.rule_id);
+
+    // 6. The Automations page shows the same rule; a change made there is what the Canvas shows next.
+    await page.goto('/app/automations');
+    const workspace = page.getByRole('region', { name: 'Automations', exact: true });
+    const listed = workspace.getByRole('article', { name: 'Automation Canvas watch', exact: true }).first();
+    await expect(listed).toContainText('Active');
+    await listed.getByText('Details and management', { exact: true }).click();
+    await expect(listed).toContainText('Every day at 10:15 (Europe/Lisbon)');
+    await listed.getByRole('button', { name: 'Pause', exact: true }).click();
+    await expect(listed).toContainText('Paused');
+    await listed.getByRole('button', { name: 'Open in Canvas', exact: true }).click();
+    await expect(card).toHaveAttribute('data-automation-state', 'PAUSED');
+    await expect(card.getByLabel('Time', { exact: true })).toHaveValue('10:15');
+    await expect(card.getByLabel('Time zone', { exact: true })).toBeDisabled();
+    expect((await rules()).map(r => r.state)).toEqual(['ARCHIVED', 'PAUSED']);
+
+    // 7. Resume and cancel from the card are the engine's own state changes of that same rule.
+    await card.getByRole('button', { name: 'Resume', exact: true }).click();
+    await expect(card).toHaveAttribute('data-automation-state', 'ACTIVE');
+    await card.getByRole('button', { name: 'Cancel automation', exact: true }).click();
+    await expect(card).toHaveAttribute('data-automation-state', 'ARCHIVED');
+    expect((await rules()).map(r => r.state)).toEqual(['ARCHIVED', 'ARCHIVED']);
+    expect(await query<{ n: number }>('SELECT count(*)::int AS n FROM automation_occurrences WHERE rule_id = ANY($1)', [(await rules()).map(r => r.rule_id)])).toEqual([{ n: 0 }]);
+
+    // 8. Nothing was signed or sent after the owner's sign-in.
+    expect((await walletRequests(page)).filter(m => SIGNING.includes(m))).toEqual([]);
+    expect(errors).toEqual([]);
+    networkGuard.assertClean();
+  });
+
+  test('Canvas Automation card: opens an automation made on the Automations page and reviews its proposal through /approve', async ({ page, networkGuard }) => {
+    test.setTimeout(120_000);
+    const owner = createTestWallet();
+    await installJourneyWallet(page, [owner], { chain: '0x14a34' });
+    const workspace = await proveOwner(page, owner.address);
+    await workspace.getByRole('button', { name: /Recurring buy/ }).click();
+    const f = form(page);
+    await f.getByRole('textbox', { name: 'Name', exact: true }).fill('Page DCA');
+    await f.getByLabel('Network', { exact: true }).selectOption('base-sepolia');
+    await f.getByRole('textbox', { name: 'Amount (USDC)', exact: true }).fill('50');
+    await f.getByRole('button', { name: 'Continue', exact: true }).click();
+    await f.getByLabel('Day', { exact: true }).selectOption('1');
+    await f.getByLabel('Time', { exact: true }).fill('09:00');
+    await f.getByRole('combobox', { name: 'Time zone', exact: true }).fill('Europe/Lisbon');
+    await f.getByRole('button', { name: 'Continue', exact: true }).click();
+    await f.getByRole('button', { name: 'Create automation', exact: true }).click();
+    const listed = workspace.getByRole('article', { name: 'Automation Page DCA', exact: true });
+    await expect(listed).toContainText('Active');
+    const rule = await ruleOf(owner.address, 'Page DCA');
+    // The existing scheduler evaluates it: one proposal.
+    expect((await dispatch(new Date(new Date(rule.next_evaluation_at).getTime() + 30_000))).status).toBe(200);
+    expect((await occurrencesOf(rule.rule_id)).map(o => o.state)).toEqual(['PENDING_OWNER']);
+
+    // Open in Canvas: the card shows the rule's actual configuration, operation and pending proposal. Nothing is created or changed.
+    await listed.getByText('Details and management', { exact: true }).click();
+    await listed.getByRole('button', { name: 'Open in Canvas', exact: true }).click();
+    const card = page.getByRole('group', { name: 'Automation', exact: true });
+    await expect(card).toHaveAttribute('data-automation-state', 'ACTIVE');
+    await expect(card).toContainText('Page DCA');
+    await expect(card).toContainText('Prepare 50 USDC → WETH on Base Sepolia');
+    await expect(card).toContainText('1 pending proposal(s)');
+    await expect(card.getByLabel('Day', { exact: true })).toHaveValue('1');
+    await expect(card.getByLabel('Time', { exact: true })).toHaveValue('09:00');
+    await expect(card.getByLabel('Time zone', { exact: true })).toHaveValue('Europe/Lisbon');
+    expect(JSON.parse(await readWorkflowIr(page)).nodes).toEqual([]);
+    expect(await query<{ n: number }>('SELECT count(*)::int AS n FROM automation_rules WHERE owner_account = $1', [owner.address.toLowerCase()])).toEqual([{ n: 1 }]);
+
+    // The primary action opens the existing review handoff; the card itself signs and sends nothing.
+    const review = page.getByRole('button', { name: 'Review proposal', exact: true });
+    await expect(review).toBeEnabled();
+    expect((await walletRequests(page)).filter(m => SIGNING.includes(m))).toEqual([]);
+    await review.click();
+    await expect(page).toHaveURL(/\/approve$/);
+    await expect.poll(async () => (await occurrencesOf(rule.rule_id))[0]!.handoff_id).not.toBeNull();
+    expect((await occurrencesOf(rule.rule_id))).toHaveLength(1);
+    expect((await walletRequests(page)).filter(m => SIGNING.includes(m))).toEqual([]);
+    networkGuard.assertClean();
+  });
+
+  test('Canvas Automation card: an operation the engine cannot automate is refused, not simulated', async ({ page, networkGuard }) => {
+    const owner = createTestWallet();
+    await installJourneyWallet(page, [owner], { chain: '0x14a34' });
+    await proveOwner(page, owner.address);
+    await openBuilder(page);
+    await page.getByRole('button', { name: 'Add send', exact: true }).click();
+    const send = page.locator('.build-flow-surface .react-flow__node-workflow').first();
+    await send.getByRole('textbox', { name: /^Source amount/ }).fill('0.000001');
+    await send.getByRole('textbox', { name: /^Source amount/ }).press('Enter');
+    await expect.poll(async () => JSON.parse(await readWorkflowIr(page)).nodes.length).toBe(1);
+    await page.getByRole('button', { name: 'Add automation', exact: true }).click();
+    const card = page.getByRole('group', { name: 'Automation', exact: true });
+    await card.getByLabel('Name', { exact: true }).fill('Not a route');
+    const from = (await page.locator('.react-flow__node-automation .react-flow__handle.source').boundingBox())!, to = (await send.locator('.composer-action-title').boundingBox())!;
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2); await page.mouse.down();
+    await page.mouse.move(to.x + 10, to.y + 10, { steps: 14 }); await page.mouse.up();
+    await expect(page.locator('.canvas-feedback')).toHaveText('This operation cannot run as an automation.');
+    await expect(page.locator('.react-flow__edge.automation-link')).toHaveCount(0);
+    await expect(card).toContainText('Not connected');
+    await expect(page.getByRole('button', { name: 'Create automation', exact: true })).toBeDisabled();
+    // A daily watch prepares no operation at all.
+    await card.getByLabel('Type', { exact: true }).selectOption('DAILY_WATCH');
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2); await page.mouse.down();
+    await page.mouse.move(to.x + 10, to.y + 10, { steps: 14 }); await page.mouse.up();
+    await expect(page.locator('.react-flow__edge.automation-link')).toHaveCount(0);
+    expect(await query<{ n: number }>('SELECT count(*)::int AS n FROM automation_rules WHERE owner_account = $1', [owner.address.toLowerCase()])).toEqual([{ n: 0 }]);
     networkGuard.assertClean();
   });
 
