@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { cloakHandoffUrl } from '../domain/cloak-intent.ts';
 import { createHash } from 'node:crypto';
 import type { Database } from '@defi-workflow-engine/cloud-runtime';
-import { addDays, localToInstant, nextSlotAfter, validTime, validTimeZone, zonedParts } from './schedule.ts';
+import { addDays, localToInstant, nextSlotAfter, validTime, validTimeZone, zonedParts, periodStart } from './schedule.ts';
 import { accountTargetOf } from './subscriptions.ts';
 import type { AutomationWorkRuntime } from './runtime.ts';
 
 export type PrivateSchedule = { frequency: 'DAILY' | 'WEEKLY' | 'MONTHLY'; weekday: number | null; monthday: number | null; local_time: string; timezone: string };
 export type PrivateRow = PrivateSchedule & { history: { due: string; state: string }[]; schedule_id: string; sealed: string; state: string; next_due_at: Date | null; due_at: Date | null; occurrence: string | null };
 export type PrivateCommand = { op: 'list' } | { op: 'create'; id: string; cadence: PrivateSchedule; sealed: string }
+  | { op: 'reschedule'; id: string; cadence: PrivateSchedule }
   | { op: 'pause' | 'resume' | 'cancel' | 'delete'; id: string } | { op: 'authorize' | 'dismiss'; id: string; due: string };
 
 export function nextPrivateSlot(c: PrivateSchedule, after: Date) {
@@ -30,7 +32,8 @@ export function nextPrivateSlot(c: PrivateSchedule, after: Date) {
 const rules = 'flofi_account_private_schedules', runs = 'flofi_account_private_occurrences';
 const scope = 'tenant_id=$1 AND account_id=$2 AND schedule_id=$3';
 export async function privateCommand(db: Database, tenant: string, account: string, cmd: PrivateCommand, now: Date) {
-  if (cmd.op === 'list') return (await db.query<PrivateRow>(`SELECT s.*, o.due_at, o.state AS occurrence,
+  // Only what the browser shows: the tenant and account identifiers of a row never leave the server.
+  if (cmd.op === 'list') return (await db.query<PrivateRow>(`SELECT s.schedule_id, s.sealed, s.state, s.frequency, s.weekday, s.monthday, s.local_time, s.timezone, s.next_due_at, o.due_at, o.state AS occurrence,
     (SELECT coalesce(json_agg(json_build_object('due',h.due_at,'state',CASE WHEN h.state='PENDING' AND h.expires_at <= $3 THEN 'EXPIRED' ELSE h.state END)
         ORDER BY h.due_at DESC),'[]'::json) FROM ${runs} h
       WHERE h.tenant_id=s.tenant_id AND h.account_id=s.account_id AND h.schedule_id=s.schedule_id) AS history FROM ${rules} s
@@ -54,6 +57,19 @@ export async function privateCommand(db: Database, tenant: string, account: stri
       if (rule.state !== 'ACTIVE') return false;
       return (await tx.query(`UPDATE ${runs} SET state=$6, updated_at=$4 WHERE ${scope} AND due_at=$5 AND state='PENDING' AND expires_at>$4 RETURNING 1`,
         [...args,cmd.due,cmd.op === 'authorize' ? 'AUTHORIZED' : 'DISMISSED'])).rows.length === 1;
+    }
+    if (cmd.op === 'reschedule') {
+      const c = cmd.cadence;
+      let next = nextPrivateSlot(c, now);
+      // A period the person already signed for is not offered again because the schedule was edited: the new cadence starts in the next one.
+      const paid = (await tx.query<{ due_at: Date }>(`SELECT due_at FROM ${runs} WHERE ${scope} AND state='AUTHORIZED' ORDER BY due_at DESC LIMIT 1`, args.slice(0, 3))).rows[0];
+      const period = c.frequency === 'DAILY' ? 'DAY' : c.frequency === 'WEEKLY' ? 'WEEK' : 'MONTH';
+      if (paid && periodStart(period, paid.due_at.getTime(), c.timezone) === periodStart(period, next.getTime(), c.timezone)) next = nextPrivateSlot(c, next);
+      await tx.query(`UPDATE ${rules} SET updated_at=$4, frequency=$5, weekday=$6, monthday=$7, local_time=$8, timezone=$9, next_due_at=$10 WHERE ${scope}`,
+        [...args,c.frequency,c.weekday,c.monthday,c.local_time,c.timezone,rule.state === 'ACTIVE' ? next : null]);
+      // A run already past its window is the sweep's to mark expired, not this edit's to call dismissed.
+      await tx.query(`UPDATE ${runs} SET state='DISMISSED',updated_at=$4 WHERE ${scope} AND state='PENDING' AND expires_at>$4`, args);
+      return true;
     }
     if (!['pause','cancel','resume'].includes(cmd.op) || (cmd.op === 'resume' && rule.state !== 'PAUSED')) return false;
     await tx.query(`UPDATE ${rules} SET state=$5, updated_at=$4, next_due_at=$6 WHERE ${scope}`,
@@ -95,7 +111,7 @@ export async function sweepPrivateSchedules(rt: AutomationWorkRuntime, now: Date
     const key = createHash('sha256').update(JSON.stringify([tenantId,row.account_id,row.schedule_id,row.due_at])).digest('hex');
     const result = await rt.notifier.send(target.conversationId, 'automation:' + key, language => ({
       text: language === 'PT' ? 'Há uma revisão pendente no FloFi. Autorize apenas na carteira.' : 'A review is pending in FloFi. Authorize only in your wallet.',
-      choices: [], link: { label: language === 'PT' ? 'Abrir no FloFi' : 'Open in FloFi', url: rt.origin + '/app/dashboard' },
+      choices: [], link: { label: language === 'PT' ? 'Abrir no FloFi' : 'Open in FloFi', url: cloakHandoffUrl(rt.origin, { kind: 'status' }) },
     }));
     if (result.queued || result.code === 'SUBSCRIBER_DUPLICATE') await db.query(`UPDATE ${runs} SET notified_at=$4 WHERE ${scope} AND due_at=$5`,
       [tenantId,row.account_id,row.schedule_id,now,row.due_at]);

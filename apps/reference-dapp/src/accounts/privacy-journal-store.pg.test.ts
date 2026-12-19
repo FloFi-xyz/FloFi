@@ -29,6 +29,26 @@ async function database(version: 44 | 45) {
 }
 
 describe('BUILD-PRIVACY-008 privacy journal store (PostgreSQL)', { timeout: 120_000 }, () => {
+  it('never offers again a period already signed for when the schedule is edited, and refuses an invalid cadence without writing', async () => {
+    await database(45);
+    const db = t!.db, id = 'pvs_' + 'b'.repeat(26), due = new Date('2026-03-02T11:00:00Z');
+    const run = (cmd: Parameters<typeof privateCommand>[3], at: Date) => privateCommand(db, 'default', ACCOUNT, cmd, at);
+    const daily = { frequency: 'DAILY', timezone: 'UTC', monthday: null, weekday: null } as const;
+    await run({ op: 'create', id, sealed: SEALED, cadence: { ...daily, local_time: '11:00' } }, new Date('2026-03-02T10:00:00Z'));
+    await sweepPrivateSchedules({ host: { db, tenantId: 'default' }, notifier: null } as Parameters<typeof sweepPrivateSchedules>[0], due, 10);
+    expect(await run({ op: 'authorize', id, due: due.toISOString() }, due)).toBe(true);
+    const noon = new Date('2026-03-02T12:00:00Z');
+    // Today's payment was signed at 11:00: moving the time to 13:00 must not ask for today again.
+    expect(await run({ op: 'reschedule', id, cadence: { ...daily, local_time: '13:00' } }, noon)).toBe(true);
+    expect(await run({ op: 'list' }, noon)).toMatchObject([{ local_time: '13:00', next_due_at: new Date('2026-03-03T13:00:00Z'), occurrence: 'AUTHORIZED' }]);
+    for (const cadence of [{ ...daily, local_time: '25:00' }, { ...daily, local_time: '13:00', timezone: 'Mars/Olympus' },
+      { frequency: 'MONTHLY', timezone: 'UTC', local_time: '13:00', monthday: 31, weekday: null }, { ...daily, local_time: '13:00', weekday: 9 }] as const)
+      await expect(run({ op: 'reschedule', id, cadence: cadence as never }, noon)).rejects.toThrow();
+    expect(await run({ op: 'list' }, noon)).toMatchObject([{ frequency: 'DAILY', local_time: '13:00', next_due_at: new Date('2026-03-03T13:00:00Z') }]);
+    // No tenant or account identifier leaves the server with the list.
+    expect(Object.keys((await run({ op: 'list' }, noon) as object[])[0]!)).not.toEqual(expect.arrayContaining(['tenant_id', 'account_id']));
+  });
+
   it('prepares once across sweeps, isolates accounts, expires and revokes pending reviews', async () => {
     await database(45);
     const db = t!.db, now = new Date('2026-03-01T10:00:00Z'), id = 'pvs_' + 'a'.repeat(26);
@@ -43,7 +63,14 @@ describe('BUILD-PRIVACY-008 privacy journal store (PostgreSQL)', { timeout: 120_
     const second = new Date('2026-04-01T11:00:00Z');
     await tick(second);
     expect(await run({ ...authorize, due: second.toISOString() }, new Date(second.getTime()+21600000))).toBe(false);
+    const edit = { op: 'reschedule', id, cadence: { frequency: 'DAILY', timezone: 'UTC', local_time: '13:00', monthday: null, weekday: null } } as const;
+    expect(await run(edit,second,OTHER)).toBe(false);
+    expect(await run(edit,second)).toBe(true);
+    expect(await run({ ...authorize, due: second.toISOString() }, second)).toBe(false);
+    expect(await run({ op: 'list' },second)).toMatchObject([{ frequency: 'DAILY', next_due_at: new Date('2026-04-01T13:00:00Z'), sealed: SEALED }]);
     await run({ op: 'pause', id }, second);
+    expect(await run(edit,second)).toBe(true);
+    expect(await run({ op: 'list' },second)).toMatchObject([{ state: 'PAUSED', next_due_at: null }]);
     expect(await run({ ...authorize, due: second.toISOString() }, second)).toBe(false);
     await run({ op: 'resume', id }, second);
     await run({ op: 'cancel', id }, second);
