@@ -150,7 +150,7 @@ function privatePrices(holdings: readonly PortfolioHolding[]) {
   }
   return prices;
 }
-// BUILD-PRIVACY-002: next.config.ts inlines FLOFI_CLOAK_REVISION as a literal, empty outside the staging Preview build, so this
+// BUILD-PRIVACY-002: next.config.ts inlines FLOFI_CLOAK_REVISION as a literal, empty when disabled, so this
 // branch and the Cloak module it imports are compiled out of every other build.
 const PrivateBalancePanel = process.env.FLOFI_CLOAK_REVISION
   ? lazy(() => import('./private-balance').then(module => ({ default: module.PrivateBalancePanel }))) : null;

@@ -36,7 +36,8 @@ function chat(options: { script?: Script; interpreter?: boolean; state?: Channel
 const input = (command: Command | null) => (command as unknown as { input?: Record<string, string> })?.input;
 
 describe('BUILD-CHANNELS-001 channel conversation', () => {
-  it.each(['Send 100 USDC privately', 'Envie 50 USDC de forma privada', 'Swap SOL using Cloak'])('refuses %s before public authoring', async raw => {
+  it.each(['Send 100 USDC privately', 'Envie 50 USDC de forma privada', 'Swap SOL using Cloak',
+    'Use Cloak to swap 1 SOL for USDC', 'Quero usar Cloak para pagar 100 USDC', 'Cloak payroll 100 USDC'])('refuses %s before public authoring', async raw => {
     const c = chat();
     const result = await c.say(raw);
     expect(result).toMatchObject({ action: 'REPLY', command: null, outcome: 'PRIVACY_UNAVAILABLE' });

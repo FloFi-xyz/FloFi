@@ -7,7 +7,7 @@ import { currentPrivacyScope } from '../privacy/session';
 /**
  * BUILD-PRIVACY-003 B04: the Jupiter quote behind a Cloak swap's proof-bound minimum output. Read-only: FloFi's existing
  * Jupiter client and key quote SOL (net of Cloak's pool fee) into USDC or USDT for the wallet's public account; Cloak's
- * relay routes and executes the swap. Staging only, signed-in only; it receives no note, key or private balance.
+ * relay routes and executes the swap. Signed-in only; it receives no note, key or private balance.
  */
 export type CloakSwapQuoteResult = { ok: true; value: { outAmount: string; minOutAmount: string; priceImpactPct: string; route: string[]; slippageBps: number } }
   | { ok: false; code: string };

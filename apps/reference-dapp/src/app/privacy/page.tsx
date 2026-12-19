@@ -317,6 +317,17 @@ export default async function PrivacyPage() {
         <p>{PT ? 'Beta da FloFi · Versão de 18 de dezembro de 2026' : 'FloFi beta · Version of December 18, 2026'}</p>
       </div>
       <div className={styles.language}>
+        {process.env.FLOFI_CLOAK_REVISION && <section id="cloak">
+          <h2 className={styles.sectionTitle}>Cloak · Solana Mainnet</h2>
+          <p>{PT
+            ? 'O navegador usa a assinatura da carteira para abrir a conta privada e criptografar o histórico sincronizado. A FloFi guarda registros criptografados e dados de agendamento, como horários e estado. Use a mesma conta e carteira em outro dispositivo. Apagar o histórico não cancela agendamentos e pode impedir a detecção de pagamentos duplicados.'
+            : 'Your browser uses a wallet signature to unlock the private account and encrypt synced history. FloFi stores encrypted records and schedule metadata such as times and status. Use the same account and wallet on another device. Deleting history leaves schedules in place and can prevent duplicate payment detection.'}</p>
+          <p>{PT
+            ? 'Isso não garante anonimato. Depósitos, saques e saídas de swaps têm uma parte pública. A FloFi e os provedores de RPC podem relacionar leituras à sua conta pelo endereço de rede, horário ou carteira. O Cloak processa consultas e envios, a Jupiter recebe dados da cotação e a Privy processa assinaturas da Carteira FloFi. Informe dados confidenciais apenas na área privada da FloFi.'
+            : 'This does not guarantee anonymity. Deposits, withdrawals and swap outputs have a public side. FloFi and RPC providers can link reads to your account through network address, timing or wallet. Cloak processes scans and submissions, Jupiter receives quote parameters and Privy handles FloFi Wallet signatures. Enter confidential details only in the private FloFi interface.'}</p>
+          <a href={`https://github.com/FloFi-xyz/FloFi/tree/${process.env.FLOFI_CLOAK_REVISION}`}>{PT ? 'Código-fonte' : 'Source code'}</a>
+          {' · '}<a href={`https://github.com/FloFi-xyz/FloFi/blob/${process.env.FLOFI_CLOAK_REVISION}/THIRD_PARTY_NOTICES.md`}>{PT ? 'Licenças' : 'Licenses'}</a>
+        </section>}
         {approvedSections[language].map((section, index) => <section key={section.title} aria-labelledby={`privacy-${index + 1}`}>
           <h2 id={`privacy-${index + 1}`} className={styles.sectionTitle}>{section.title}</h2>
           <p>{section.body}</p>

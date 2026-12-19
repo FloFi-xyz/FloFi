@@ -117,6 +117,9 @@ describe('Managed Cloak deposits', () => {
 const request = vi.hoisted(() => ({
   accountHost: vi.fn(), currentAccountSession: vi.fn(), requestOrigin: vi.fn(), createSolanaRpc: vi.fn(),
 }));
+vi.mock('./conversation-scope', () => ({ currentConversationScope: async () => 's'.repeat(32) }));
+const ledger = vi.hoisted(() => vi.fn());
+vi.mock('./platform-state-host', () => ({ platformStateHost: async () => ({ db: { query: ledger } }) }));
 vi.mock('../accounts/account-host', () => ({ accountHost: request.accountHost, currentAccountSession: request.currentAccountSession }));
 vi.mock('./session-principal', () => ({ requestOrigin: request.requestOrigin }));
 vi.mock('./solana-rpc', () => ({ createSolanaRpc: request.createSolanaRpc, solanaRpcOverride: () => undefined }));
@@ -141,6 +144,7 @@ describe('FloFi Wallet single-use Cloak deposit authorization', () => {
   beforeEach(() => {
     claims.clear();
     vi.clearAllMocks();
+    vi.stubEnv('VERCEL_GIT_COMMIT_SHA', 'a'.repeat(40));
     vi.stubEnv('FLOFI_CLOAK_REVISION', 'a'.repeat(40));
     vi.stubEnv('VERCEL_ENV', 'preview');
     vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'staging');
@@ -161,6 +165,25 @@ describe('FloFi Wallet single-use Cloak deposit authorization', () => {
     expect(receipt).toMatch(/^[a-f0-9]{64}$/);
     return { review, receipt: receipt!, rpc, unsigned, data, result };
   }
+
+  it('requires canonical production, a matching build, schema 46 and an unpaused review', async () => {
+    const { review } = await prepared();
+    vi.stubEnv('VERCEL_ENV', 'production');
+    vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'main');
+    vi.stubEnv('FLOFI_PUBLIC_ORIGIN', 'https://flofi.xyz');
+    vi.stubEnv('FLOFI_CLOAK_PRODUCTION', 'enabled');
+    ledger.mockResolvedValue({ rows: [{ version: 46 }] });
+    expect(await floFiDepositReview(review)).toBeNull();
+    request.requestOrigin.mockResolvedValue({ uri: 'https://flofi.xyz' });
+    ledger.mockResolvedValueOnce({ rows: [{ version: 45 }] });
+    expect(await floFiDepositReview(review)).toBeNull();
+    expect(await floFiDepositReview(review)).toBeTruthy();
+    vi.stubEnv('VERCEL_GIT_COMMIT_SHA', 'b'.repeat(40));
+    expect(await floFiDepositReview(review)).toBeNull();
+    vi.stubEnv('VERCEL_GIT_COMMIT_SHA', 'a'.repeat(40));
+    vi.stubEnv('FLOFI_CLOAK_PAUSED', 'true');
+    expect(await floFiDepositReview(review)).toBeNull();
+  });
 
   it('only one concurrent request wins, and a new receipt for the same operation cannot replay the claim', async () => {
     const { review, receipt, unsigned } = await prepared();

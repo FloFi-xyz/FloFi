@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
-// BUILD-PRIVACY-002…006: the staging-only Cloak panel. portfolio.tsx loads this module only in builds whose
+// BUILD-PRIVACY-002…006: the optional Cloak panel. portfolio.tsx loads this module only in builds whose
 // FLOFI_CLOAK_REVISION is set (next.config.ts), so every other build carries none of it or the Cloak SDK.
 import { PrivateSteps } from '../components/cloak-workflow';
 import { PrivateSchedules, ScheduleButton } from './private-schedules';
@@ -124,7 +124,7 @@ export function PrivateBalancePanel({ address, language, revision, prices = {} }
 
 export function UnlockButton({ language, unlock }: { language: Language; unlock: (signal: AbortSignal) => Promise<void> }) {
   const pt = language === 'PT', cloak = useCloak(), [allowed] = useState(documentReady);
-  // Only approved product documents carry the staging Cloak connect-src: reload one of them, never widen another page's policy.
+  // Only approved product documents carry the Cloak connect-src: reload one of them, never widen another page's policy.
   if (!allowed) return <button type="button" className={styles.outline}
     onClick={() => {
       // The reload returns to the private view the person was in, once.
@@ -207,17 +207,17 @@ function CloakPanel({ language, revision, prices, unlock }:
     {unlocked && cloak.scan && handoff?.kind !== 'cancel' && handoff?.kind !== 'status' && handoff?.kind !== 'workflow' && <BatchComposer language={language} expanded={handoff?.kind === 'batch'} blocked={cloak.status === 'refreshing'}/>}
     {cloak.address && <PrivateSchedules key={cloak.address} language={language}/>}
     {cloak.records.length > 0 && <OperationHistory records={cloak.records} language={language}/>}
-    {cloak.address && <div className={styles.panelFoot}>
+    <div className={styles.panelFoot}>
       {cloak.journalMode && <p className={styles.note}>{cloak.journalMode === 'account' ? language === 'PT'
         ? 'Histórico privado criptografado na sua conta FloFi: visível em qualquer dispositivo desta carteira, ilegível para o FloFi.'
         : 'Private history is encrypted on your FloFi account: visible on any device with this wallet, unreadable by FloFi.' : language === 'PT'
         ? 'Histórico privado apenas neste dispositivo.' : 'Private history on this device only.'}</p>}
       <span className={styles.headActions}>
-        {confirmForget === null && <button type="button" className={styles.link} disabled={running} onClick={() => setConfirmForget('closed')}>{pt ? 'Apagar histórico privado' : 'Delete private history'}</button>}
+        {cloak.address && confirmForget === null && <button type="button" className={styles.link} disabled={running} onClick={() => setConfirmForget('closed')}>{pt ? 'Apagar histórico privado' : 'Delete private history'}</button>}
         <a className={styles.link} href={`https://github.com/FloFi-xyz/FloFi/tree/${revision}`} target="_blank" rel="noopener noreferrer">{pt ? 'Código-fonte' : 'Source code'}</a>
         <a className={styles.link} href={`https://github.com/FloFi-xyz/FloFi/blob/${revision}/THIRD_PARTY_NOTICES.md`} target="_blank" rel="noopener noreferrer">{pt ? 'Licenças' : 'Licenses'}</a>
       </span>
-      {confirmForget !== null && <div role="group" aria-label={pt ? 'Apagar histórico privado' : 'Delete private history'}>
+      {cloak.address && confirmForget !== null && <div role="group" aria-label={pt ? 'Apagar histórico privado' : 'Delete private history'}>
         <p className={styles.note}>{confirmForget === 'open' ? pt
           ? 'Há uma operação cujo resultado ainda não foi confirmado. Apagar agora impede que os dispositivos sincronizados detectem uma duplicação dela.'
           : 'An operation’s outcome is not confirmed yet. Deleting now stops synced devices from detecting a duplicate of it.' : pt
@@ -228,7 +228,7 @@ function CloakPanel({ language, revision, prices, unlock }:
           <button type="button" className={styles.outline} autoFocus onClick={() => setConfirmForget(null)}>{pt ? 'Cancelar' : 'Cancel'}</button>
         </div>
       </div>}
-    </div>}
+    </div>
   </section>;
 }
 
@@ -321,8 +321,8 @@ const MESSAGES: Record<string, [string, string]> = {
   CLOAK_SCAN_INTERRUPTED: ['Reading the private balance was interrupted. Refresh to try again.', 'A leitura do saldo privado foi interrompida. Atualize para tentar de novo.'],
   CLOAK_TREE_UNVERIFIED: ['Cloak’s data does not match Solana yet. Nothing is shown until it does.', 'Os dados do Cloak ainda não conferem com a Solana. Nada é exibido até conferirem.'],
   CLOAK_BALANCE_UNVERIFIED: ['Part of your private balance failed verification. Nothing is shown.', 'Parte do seu saldo privado falhou na verificação. Nada é exibido.'],
-  EXECUTION_PAUSED: ['FloFi has paused new operations. Nothing was signed or sent.', 'O FloFi pausou novas operações. Nada foi assinado ou enviado.'],
-  EXECUTION_PAUSE_CONFIGURATION_INVALID: ['New operations are unavailable right now. Nothing was signed or sent.', 'Novas operações estão indisponíveis agora. Nada foi assinado ou enviado.'],
+  EXECUTION_PAUSED: ['New private operations are paused. Check History before trying again.', 'Novas operações privadas estão pausadas. Consulte o histórico antes de tentar novamente.'],
+  EXECUTION_PAUSE_CONFIGURATION_INVALID: ['New private operations are unavailable. Check History before trying again.', 'Novas operações privadas estão indisponíveis. Consulte o histórico antes de tentar novamente.'],
   CLOAK_UNAVAILABLE: ['Private operations are unavailable in this session. Sign in again.', 'Operações privadas indisponíveis nesta sessão. Entre de novo.'],
   CLOAK_FEE_UNAVAILABLE: ['Cloak’s current fee could not be read. Nothing was prepared.', 'Não foi possível ler a taxa atual do Cloak. Nada foi preparado.'],
 };

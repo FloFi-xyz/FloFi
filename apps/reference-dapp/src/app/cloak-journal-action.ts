@@ -7,8 +7,8 @@ import { platformStateHost } from '../server/platform-state-host';
 import { currentPrivacyScope } from '../privacy/session';
 
 /**
- * BUILD-PRIVACY-008 (P03/P07): the signed-in account's sealed Cloak journal, staging only. The account comes from the verified session, never from
- * the browser; names and values are opaque to this server. Unavailable (no schema 45, no session, not staging) leaves the browser journal alone.
+ * BUILD-PRIVACY-008 (P03/P07): the signed-in account's sealed Cloak journal. The account comes from the verified session, never from
+ * the browser; names and values are opaque to this server. Unavailable (missing tables, no session, disabled) leaves the browser journal alone.
  */
 type Result<T> = { ok: true; value: T } | { ok: false; code: string };
 type Op = { op: 'replace'; key: string; previous: string; value: string } | { op: 'reserve'; entries: [string,string][] }
@@ -23,7 +23,7 @@ export async function cloakJournal(request: Op, scope: string): Promise<Result<u
     const session = await currentAccountSession(await accountHost());
     if (!session) return { ok: false, code: 'CLOAK_JOURNAL_UNAVAILABLE' };
     const store = createPrivacyJournalStore(host.db, host.tenantId), account = session.accountId;
-    if (!await store.available()) return request.op === 'available' ? { ok: true, value: false } : { ok: false, code: 'CLOAK_JOURNAL_UNAVAILABLE' };
+    if (!await store.available()) return request.op === 'available' && process.env.VERCEL_ENV !== 'production' ? { ok: true, value: false } : { ok: false, code: 'CLOAK_JOURNAL_UNAVAILABLE' };
     if (request.op !== 'get' && request.op !== 'keys' && request.op !== 'available'
         && !await fixedWindow(host.db, host.tenantId).allow(`cloak-journal:${account}`, WRITE_LIMIT, WINDOW_SECONDS, new Date())) return { ok: false, code: 'CLOAK_JOURNAL_RATE_LIMITED' };
     switch (request?.op) {

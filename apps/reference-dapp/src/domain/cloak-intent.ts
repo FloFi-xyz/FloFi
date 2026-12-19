@@ -54,7 +54,7 @@ export function parseCloakIntent(text: string): CloakSeed | null {
 
 function localIntent(text: string): CloakSeed | null {
   if (ambiguousAmount.test(text)) return null;
-  const t = normalizeRequest(text);
+  const t = normalizeRequest(text).replace(/^use cloak to (?=swap\b)/i, 'Cloak ');
   if (!t || t.length > 8000 || GROUPED.test(t)) return null;
   const pair = t.match(amountAsset), asset = (pair?.[2] ?? t.match(assetOnly)?.[1])?.toUpperCase() as CloakSeed['asset'] | undefined;
   const amount = pair?.[1]?.replace(',', '.').toLowerCase();

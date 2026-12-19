@@ -316,7 +316,7 @@ jobs:
       - wait-for-postgres
       - bootstrap-browser
       - run:
-          name: "Cloak staging bundle (the staging Preview variant: Cloak compiled in, traces, client artifact gates and its browser journeys)"
+          name: "Cloak staging bundle and enabled production (both variants: Cloak compiled in, traces, client artifact gates and its browser journeys)"
           no_output_timeout: 30m
           command: |
             set -euo pipefail
@@ -325,6 +325,9 @@ jobs:
       - store_artifacts:
           path: apps/reference-dapp/test-results/cloak
           destination: cloak-staging
+      - store_artifacts:
+          path: apps/reference-dapp/test-results/cloak-production
+          destination: cloak-production
       - record-certification
   certification-checks:
     executor: certification

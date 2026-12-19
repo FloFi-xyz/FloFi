@@ -22,7 +22,7 @@
  * document keeps the policy it was loaded with, and the workspace's chunks would fail before the signer pages' reload. Every policy here now
  * restricts forms to FloFi itself (`form-action 'self'`); route handlers with their own stricter policy (the OAuth consent form) keep theirs.
  */
-import { cloakReadOrigin } from '../privacy/build-gate';
+import { cloakReadOrigin, cloakWebEnabled } from '../privacy/build-gate';
 import { privyBotConnectSources, privyScriptSources, PRIVY_CONNECT_SOURCES, PRIVY_FRAME_SOURCES, PRIVY_IMAGE_SOURCES } from './privy-hosts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -70,9 +70,9 @@ export function accountPagePolicy(nonce: string, env: Env = process.env, options
  * leaves it unrestricted). Frames, images and fonts keep the product's existing freedom; none of them runs script in this origin.
  */
 export function productPagePolicy(nonce: string, options: { readonly frameAncestors: string | null; readonly privacyReads?: boolean; readonly evaluation?: boolean }, env: Env = process.env): string {
-  const privacy = options.privacyReads && env.VERCEL_ENV === 'preview' && env.VERCEL_GIT_COMMIT_REF === 'staging'
+  const privacy = options.privacyReads && cloakWebEnabled(env)
     // BUILD-PRIVACY-003: Cloak's relay (note index, transact, swap, status, viewing-key registration) and the SDK's pinned,
-    // digest-checked circuit bundle. Same staging-only documents as before. BUILD-PRIVACY-009: no public Solana RPC: it refuses
+    // digest-checked circuit bundle. Same product documents as before. BUILD-PRIVACY-009: no public Solana RPC: it refuses
     // browser origins (HTTP 403), so Cloak's Solana reads go to FloFi's own `/api/privacy/solana-rpc` ('self').
     ? ' https://api.cloak.ag https://storage.googleapis.com/cloak-circuits/circuits/0.2.0/' + (cloakReadOrigin(env) ? ' ' + cloakReadOrigin(env) : '') : '';
   return [

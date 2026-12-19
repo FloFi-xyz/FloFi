@@ -310,7 +310,7 @@ async function depositBound(): Promise<number | undefined> {
   } catch { return undefined; }
 }
 
-function walletSigner(account: CloakAccount, expiresAt: number, signing: Signing, managed?: ManagedContext, external?: ManagedDeposit) {
+export function walletSigner(account: CloakAccount, expiresAt: number, signing: Signing, managed?: ManagedContext, external?: ManagedDeposit) {
   let managedPrompted = false;
   const wire = (bytes: Uint8Array) => { let text = ''; for (const byte of bytes) text += String.fromCharCode(byte); return btoa(text); };
   const checkPrompt = () => {
@@ -318,10 +318,18 @@ function walletSigner(account: CloakAccount, expiresAt: number, signing: Signing
     if (Date.now() > expiresAt) refuse('CLOAK_REVIEW_EXPIRED');
   };
   const { session } = account, features = session.wallet.features as unknown as WalletFeatures;
+  // The relay can receive a spend without touching FloFi's transaction RPC. Proof generation
+  // and a wallet prompt can each outlive the session or an operator pause.
+  async function checkRelay() {
+    checkPrompt();
+    const gate = await cloakExecutionGate(account.accountId).catch(() => ({ ok: false as const, code: 'CLOAK_UNAVAILABLE' }));
+    if (!gate.ok) refuse(gate.code);
+    checkPrompt();
+  }
   async function signMessage(message: Uint8Array): Promise<Uint8Array> {
-    checkPrompt();
+    await checkRelay();
     const [result] = await features['solana:signMessage'].signMessage({ account: session.account, message });
-    checkPrompt();
+    await checkRelay();
     const signature = result?.signature;
     if (!(signature instanceof Uint8Array) || signature.byteLength !== 64) return refuse('CLOAK_WALLET_RESPONSE_INVALID');
     if (result!.signedMessage instanceof Uint8Array &&
@@ -429,7 +437,7 @@ export async function admitOperation(account: CloakAccount, plan: OperationPlan)
   // journal exists). Two Reviews of one deposit carry different digests, so this compares what the payment is, and waits for reconciliation.
   if (open.some(record => record.kind === same.kind && record.asset === same.asset && record.amount === same.amount && record.counterparty === same.counterparty))
     refuse('CLOAK_SIMILAR_OPERATION_OPEN');
-  // BUILD-PRIVACY-009: the operator's emergency pause and the staging session, checked before anything is recorded or any wallet prompt.
+  // BUILD-PRIVACY-009: the operator's emergency pause and the active session, checked before anything is recorded or any wallet prompt.
   // Private sends, withdrawals and swaps are submitted by Cloak's relay, not through FloFi's route, so the route alone cannot pause them.
   const gate = await cloakExecutionGate(account.accountId, plan.kind === 'deposit' ? account.address : undefined).catch(() => ({ ok: false as const, code: 'CLOAK_UNAVAILABLE' }));
   if (!gate.ok) refuse(gate.code);

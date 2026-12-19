@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# BUILD-PRIVACY-007: the 'Cloak staging bundle' certification stage. Builds the exact staging Preview variant of this revision
+# BUILD-PRIVACY-012: build the enabled production and staging Preview variants of this revision
 # (FLOFI_CLOAK_REVISION compiled in) beside the production-equivalent build, checks it with the same artifact gates, and puts
 # the production-equivalent build back untouched, so no later stage or browser job ever receives the staging variant.
 set -euo pipefail
@@ -19,6 +19,18 @@ restore() {
   if [ -n "$kept" ]; then mv "$kept/next" "$app/.next" && rmdir "$kept"; fi
 }
 trap restore EXIT
+# Certify both enabled targets independently, retaining the original disabled build for public shards.
+(
+export VERCEL_ENV=production VERCEL_GIT_COMMIT_REF=main VERCEL_GIT_COMMIT_SHA="$revision" FLOFI_CLOAK_PRODUCTION=enabled
+source scripts/ci-build-sentinels.sh
+pnpm build
+python3 scripts/cloak_bundle_check.py production "$app"
+export TEST_DATABASE_URL="${TEST_DATABASE_URL:-postgres://flofi@127.0.0.1:5432/postgres}"
+for sentinel in ${FLOFI_CLIENT_SCAN_SENTINELS//,/ }; do unset "$sentinel"; done
+unset FLOFI_CLIENT_SCAN_SENTINELS
+pnpm --filter @defi-workflow-engine/reference-dapp exec playwright test --config playwright.cloak.config.ts --forbid-only --output test-results/cloak-production
+)
+rm -rf "$app/.next"
 source scripts/ci-build-sentinels.sh
 export VERCEL_ENV=preview VERCEL_GIT_COMMIT_REF=staging VERCEL_GIT_COMMIT_SHA="$revision"
 pnpm build

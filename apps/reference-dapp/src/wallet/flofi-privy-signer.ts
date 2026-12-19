@@ -112,7 +112,7 @@ export async function requestThroughPrivy(request: FloFiWalletRequest): Promise<
   }
 }
 
-/** The sole alternate reviewed context for Privy Solana transactions. Available only in the staging privacy build. */
+/** The sole alternate reviewed context for Privy Solana transactions. Available only in an enabled privacy build. */
 export async function signReviewedDeposit(review: import('../server/cloak-deposit').ManagedDeposit, receipt: string,
   transaction: Uint8Array, check: () => void): Promise<Uint8Array> {
   const privy = currentFloFiPrivy();

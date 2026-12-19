@@ -19,7 +19,7 @@ import { BitcoinBridgeChatCard } from './dashboard/bitcoin-bridge-chat-card';
 import type { AwaitingAmount } from '../domain/amount-shortcuts';
 import { FloFiAvatar, UserAvatar } from './flofi-avatar';
 import { focusCanvasStep } from './editor-overview-panel';
-// BUILD-PRIVACY-004: compiled in only where next.config.ts inlines a Cloak revision (the staging Preview); elsewhere this is null and the
+// BUILD-PRIVACY-004: compiled in only where next.config.ts inlines a Cloak revision; elsewhere this is null and the
 // card module, with the Cloak SDK behind it, is never referenced.
 const CloakChatCard = process.env.FLOFI_CLOAK_REVISION ? lazy(() => import('./cloak-chat-card').then(module => ({ default: module.CloakChatCard }))) : null;
 

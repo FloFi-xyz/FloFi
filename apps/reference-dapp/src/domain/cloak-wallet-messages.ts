@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * BUILD-PRIVACY-008 P06: the only non-sign-in messages FloFi Wallet may sign, and only where Cloak is offered (staging). FloFi Wallet
+ * BUILD-PRIVACY-008 P06: the only non-sign-in messages FloFi Wallet may sign, and only where Cloak is offered. FloFi Wallet
  * signs in the browser through Privy, which shows its confirmation screen for every signature (`showWalletUIs: true`); FloFi's server
  * sees the message text only, never the signature, so it never holds Cloak spending authority. No SDK import: these are pinned copies,
  * checked against the SDK by tests.

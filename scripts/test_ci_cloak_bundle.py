@@ -54,11 +54,15 @@ class CloakBrowserStage(unittest.TestCase):
 
     def test_the_stage_script_builds_gates_runs_the_journeys_and_restores_the_ordinary_build(self):
         script = (self.ROOT / "scripts/ci-cloak-bundle.sh").read_text()
-        ordered = ["set -euo pipefail", "chrome-headless-shell", "trap restore EXIT", "pnpm build", "python3 scripts/cloak_bundle_check.py staging",
-                   "unset FLOFI_CLIENT_SCAN_SENTINELS",
-                   "pnpm --filter @defi-workflow-engine/reference-dapp exec playwright test --config playwright.cloak.config.ts --forbid-only --output test-results/cloak"]
-        offsets = [script.index(line) for line in ordered]
-        self.assertEqual(offsets, sorted(offsets))
+        browser = "pnpm --filter @defi-workflow-engine/reference-dapp exec playwright test --config playwright.cloak.config.ts --forbid-only --output test-results/cloak"
+        ordered = ["set -euo pipefail", "chrome-headless-shell", "trap restore EXIT",
+                   "VERCEL_ENV=production VERCEL_GIT_COMMIT_REF=main", "FLOFI_CLOAK_PRODUCTION=enabled",
+                   "pnpm build", "python3 scripts/cloak_bundle_check.py production", "unset FLOFI_CLIENT_SCAN_SENTINELS", browser + "-production",
+                   "VERCEL_ENV=preview VERCEL_GIT_COMMIT_REF=staging", "pnpm build", "python3 scripts/cloak_bundle_check.py staging",
+                   "unset FLOFI_CLIENT_SCAN_SENTINELS", browser]
+        cursor = 0
+        for line in ordered:
+            cursor = script.index(line, cursor) + len(line)
         # Nothing may turn a failing journey into a passing stage.
         for tolerated in ("|| true", "set +e", "|| :", "--pass-with-no-tests"):
             self.assertNotIn(tolerated, script)
@@ -80,9 +84,9 @@ class CloakBrowserStage(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertLess(text.index("bootstrap-playwright.py"), text.index("bash scripts/ci-cloak-bundle.sh"))
 
-    def test_the_journeys_can_only_run_on_the_staging_variant_and_never_as_a_guarded_browser_profile(self):
+    def test_the_journeys_can_only_run_on_enabled_variants_and_never_as_a_guarded_browser_profile(self):
         config = (self.ROOT / "apps/reference-dapp/playwright.cloak.config.ts").read_text()
-        self.assertIn("throw Error('CLOAK_STAGING_BROWSER_ONLY')", config)
+        self.assertIn("throw Error('CLOAK_ENABLED_BROWSER_ONLY')", config)
         self.assertIn("testMatch: 'cloak.staging.ts'", config)
         # The guarded shards certify the production-equivalent build, which carries no Cloak: this file is not one of their specs.
         self.assertNotIn("cloak.staging", (self.ROOT / "scripts/guarded-release-browser.mjs").read_text())

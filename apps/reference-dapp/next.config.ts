@@ -16,7 +16,7 @@ export const TRACE_EXCLUDES = Object.freeze(['./e2e/visual-evidence/**', './e2e/
 
 const config: NextConfig = {
   reactStrictMode: true,
-  // BUILD-PRIVACY-002: inlined at build time; empty outside the staging Preview, which compiles the Cloak panel and SDK out.
+  // BUILD-PRIVACY-002: inlined at build time; empty unless the deployment qualifies, which compiles the Cloak panel and SDK out.
   env: { FLOFI_CLOAK_READ_ENDPOINT: cloakReadOrigin(process.env), FLOFI_CLOAK_REVISION: cloakBuildRevision(process.env) },
   turbopack: { resolveAlias: Object.fromEntries(PRIVY_REMOVED_DEPENDENCIES.map(name => [name, PRIVY_REMOVED])) },
   poweredByHeader: false,

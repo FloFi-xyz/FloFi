@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use server';
-import { assertExecutionEnabled } from '../server/execution-guard';
+import { currentPrivacyScope } from '../privacy/session';
+import { assertExecutionEnabled, cloakExecutionRefusal } from '../server/execution-guard';
 /**
  * The product origin's server actions for the person's FloFi wallets (BUILD-FLOFI-AUTH-WALLETS-001; Privy since BUILD-FLOFI-PRIVY-UX-001).
  * Each one derives the account from the verified HttpOnly account session, never from an argument.
@@ -92,10 +93,11 @@ export async function floFiMessageGate(ecosystem: unknown, address: unknown, mes
     const { host, session } = await signedIn();
     if (!(await accountManagedWallets(host, session)).some(wallet => wallet.ecosystem === eco && wallet.address === owner)) fail('FLOFI_WALLET_ACCOUNT_MISMATCH');
     const origin = await requestOrigin();
-    // BUILD-PRIVACY-008 P06: where Cloak is offered (staging only), a Solana FloFi Wallet may also sign Cloak's pinned account message and
+    // BUILD-PRIVACY-008 P06: where Cloak is offered, a Solana FloFi Wallet may also sign Cloak's pinned account message and
     // its relay authentication preimages. Privy confirms each signature with the person; the signature never reaches this server.
     const cloak = eco === 'solana' && process.env.FLOFI_CLOAK_REVISION && cloakHandoffOrigin(process.env) === origin.uri
-      && (message === 'CLOAK_VIEWING_KEY_REGISTER' || (await import('../domain/cloak-wallet-messages')).isCloakWalletMessage(message as string));
+      && (message === 'CLOAK_VIEWING_KEY_REGISTER' || (await import('../domain/cloak-wallet-messages')).isCloakWalletMessage(message as string))
+      && (!(message as string).startsWith('CLOAK_RELAY_REQUEST_AUTH_V1') || !cloakExecutionRefusal()) && await currentPrivacyScope();
     if (!cloak && !floFiSignInMessage(message as string, eco, owner!, { host: origin.domain, origin: origin.uri })) fail('FLOFI_WALLET_MESSAGE_UNSUPPORTED');
     return { ok: true, value: null };
   } catch (cause) { return failure(cause, 'FLOFI_WALLET_MESSAGE_UNSUPPORTED'); }
@@ -161,7 +163,7 @@ type Deposit = import('../server/cloak-deposit').ManagedDeposit;
 async function managedDepositContext(review: Deposit) {
   assertExecutionEnabled();
   const origin = await requestOrigin();
-  if (!process.env.FLOFI_CLOAK_REVISION || process.env.VERCEL_ENV !== 'preview' || process.env.VERCEL_GIT_COMMIT_REF !== 'staging' ||
+  if (!process.env.FLOFI_CLOAK_REVISION || cloakExecutionRefusal() || !await currentPrivacyScope() ||
     cloakHandoffOrigin(process.env) !== origin.uri) fail('CLOAK_UNAVAILABLE');
   const { host, session } = await signedIn();
   if (!host.privy || !(await accountManagedWallets(host, session)).some(wallet => wallet.ecosystem === 'solana' && wallet.address === review.wallet))
@@ -190,11 +192,11 @@ export async function floFiDepositSigningGate(review: Deposit, receipt: string, 
     if (!await host.store.verifySession(session) || !(await accountManagedWallets(host, session))
       .some(wallet => wallet.ecosystem === 'solana' && wallet.address === review.wallet)) return null;
     assertExecutionEnabled();
-    if (review.expiresAt <= Date.now() ||
+    if (cloakExecutionRefusal() || review.expiresAt <= Date.now() ||
       !await claimAttempt(host.store, 'signature', ['cloak-deposit', session.accountId, review.wallet, review.id].join('/'), review.expiresAt)) return null;
     if (!await host.store.verifySession(session)) return null;
     assertExecutionEnabled();
-    if (review.expiresAt <= Date.now()) return null;
+    if (cloakExecutionRefusal() || review.expiresAt <= Date.now()) return null;
     const decimals = review.asset === 'SOL' ? 9 : 6, digits = review.amount.padStart(decimals + 1, '0');
     const amount = digits.slice(0, -decimals) + '.' + digits.slice(-decimals);
     const fees = '0.' + String(depositFeeLimit(review)).padStart(9, '0').replace(/0+$/, '');
