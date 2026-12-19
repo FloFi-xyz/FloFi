@@ -45,14 +45,14 @@ function canvasTransform(transform: string | undefined): { x: number; y: number;
 const MENU: readonly { readonly title: string; readonly rows: readonly (readonly string[])[] }[] = [
   { title: 'Move', rows: [['swap'], ['bridge'], ['transfer'], ['batch']] },
   { title: 'Yield', rows: [['pool'], ['supply', 'withdraw'], ['borrow', 'repay'], ['lending']] },
-  { title: 'More', rows: [['stocks']] },
+  { title: 'More', rows: [['stocks'], ['automation']] },
 ];
 /** Each row's mark: the Canvas cards' own action icons (`ActionIcon`); a paired row (Lend · Withdraw, Borrow · Repay) shows its first action's. */
 const ICONS: Readonly<Record<string, Parameters<typeof ActionIcon>[0]['action']>> = { swap: 'swap', bridge: 'bridge', transfer: 'transfer', batch: 'batch',
-  pool: 'pool', supply: 'supply', withdraw: 'withdraw', borrow: 'borrow', repay: 'repay', lending: 'lending', stocks: 'stocks' };
+  pool: 'pool', supply: 'supply', withdraw: 'withdraw', borrow: 'borrow', repay: 'repay', lending: 'lending', stocks: 'stocks', automation: 'automation' };
 const GROUP_ICONS: Readonly<Record<string, keyof typeof paths>> = { Move: 'route', Yield: 'percent', More: 'grid' };
 const NAMES: Readonly<Record<string, string>> = { swap: 'Swap', bridge: 'Bridge to another network', transfer: 'Send', batch: 'Send to several wallets',
-  pool: 'Liquidity', supply: 'Lend', withdraw: 'Withdraw', borrow: 'Borrow', repay: 'Repay', lending: 'Lending', stocks: 'Stocks' };
+  pool: 'Liquidity', supply: 'Lend', withdraw: 'Withdraw', borrow: 'Borrow', repay: 'Repay', lending: 'Lending', stocks: 'Stocks', automation: 'Automation' };
 const plain = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 /** The menu's rows for the actions the Canvas offers, narrowed by what was typed (matched against each action's shown name). */
 export function menuRows(offered: readonly CanvasHeadAction[], query: string, name: (action: string) => string) {

@@ -222,6 +222,25 @@
 /* BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (WS02): the Batch Payment card's recipient rows, built from the Send card's existing field tokens. */
 .batch-payment-fields{display:flex;flex-direction:column;gap:4px}
 .batch-payment-selects{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px}
+/* BUILD-FLOFI-AUTOMATION-CANVAS-001: the Automation card. It is a Canvas card like the others (same shell, fields, notes and buttons); only its
+   own facts list, asset choices and link are new. Every colour is a theme token, so light and dark follow the card's. */
+.automation-canvas-card{position:relative;width:340px;max-width:calc(100vw - 32px)}
+.automation-canvas-card>.composer-card-head>.composer-head-tools{position:absolute;top:8px;right:8px;display:flex}
+.automation-card-watch legend,.automation-card-operation>span:first-child{color:var(--muted);font-size:11px;font-weight:600}
+.automation-card-fields{display:flex;flex-direction:column;gap:4px}
+.automation-card-grid .composer-recipient{margin:0}
+.automation-card-watch{display:flex;flex-wrap:wrap;gap:4px 12px;margin:2px 0 4px;padding:0;border:0;min-width:0}
+.automation-card-watch legend{padding:0;margin-bottom:3px}
+.automation-card-watch label{display:inline-flex;align-items:center;gap:5px;min-height:24px;color:var(--ink);font-size:11px}
+.automation-card-facts{display:flex;flex-direction:column;gap:4px;margin:0 0 4px}
+.automation-card-facts>div{display:grid;grid-template-columns:96px minmax(0,1fr);gap:8px}
+.automation-card-facts dt{color:var(--muted);font-size:11px;font-weight:600}
+.automation-card-facts dd{margin:0;color:var(--ink);font-size:11px;line-height:1.35;overflow-wrap:anywhere}
+.automation-canvas-card .composer-amount-actions{flex-wrap:wrap}
+.automation-canvas-card .automation-card-remove{min-width:24px;min-height:24px;border:0;background:transparent;color:var(--muted);font-size:16px;line-height:1;cursor:pointer}
+.automation-canvas-card .automation-card-remove:hover{color:var(--ink)}
+.automation-card-foot{display:flex;align-items:center;min-height:20px;margin-top:4px}
+@media(max-width:480px){.automation-canvas-card{width:300px}.automation-card-facts>div{grid-template-columns:80px minmax(0,1fr)}}
 .batch-payment-rows{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
 .batch-payment-row{display:grid;grid-template-columns:12px minmax(0,1fr) 68px 16px;gap:4px;align-items:center}
 .batch-payment-index{color:var(--muted);font-size:10px;text-align:right}

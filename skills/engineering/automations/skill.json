@@ -21,6 +21,7 @@
       "apps/reference-dapp/src/domain/*automation*",
       "apps/reference-dapp/src/server/*automation*",
       "apps/reference-dapp/src/components/*automation*",
+      "apps/reference-dapp/src/state/*automation*",
       "apps/reference-dapp/backend/automation-*",
       "apps/reference-dapp/src/app/*automation*",
       "apps/reference-dapp/src/delegation/automation-*",

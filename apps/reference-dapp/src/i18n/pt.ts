@@ -96,6 +96,7 @@ import { portugueseGlobalPrecision } from './pt-global-precision';
 import { portugueseChannelExecutionParity } from './pt-channel-execution-parity';
 import { portugueseSigningCardV2 } from './pt-signing-card-v2';
 import { portugueseBatchPayment } from './pt-batch-payment';
+import { portugueseAutomationCanvas } from './pt-automation-canvas';
 import { portugueseSolanaBatchPayment } from './pt-solana-batch-payment';
 /** English source messages are stable presentation keys. Technical identifiers never enter this catalog. */
 export const portuguese: Readonly<Record<string, string>> = {
@@ -115,6 +116,8 @@ export const portuguese: Readonly<Record<string, string>> = {
   // BUILD-FLOFI-UNIFIED-COPILOT-001: Saved recipients (new keys only), first so every existing translation of a shared word still wins.
   ...portugueseSavedRecipients,
   ...portugueseBatchPayment,
+  // BUILD-FLOFI-AUTOMATION-CANVAS-001: the Canvas's Automation card (new keys).
+  ...portugueseAutomationCanvas,
   // KAN-20: the Solana Batch Payment run (Editor and /approve): new keys only.
   ...portugueseSolanaBatchPayment,
   // UX-01/02/03/05 (owner guidelines of 21-11-2026): new keys only.

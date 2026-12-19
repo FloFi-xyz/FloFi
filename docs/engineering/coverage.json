@@ -3480,6 +3480,14 @@
     "app.domain.nora-brs-bridge": {
       "path": "apps/reference-dapp/src/domain/nora-brs-bridge.test.ts",
       "stage": "unit"
+    },
+    "app.domain.canvas-automation": {
+      "path": "apps/reference-dapp/src/domain/canvas-automation.test.ts",
+      "stage": "unit"
+    },
+    "app.state.canvas-automation": {
+      "path": "apps/reference-dapp/src/state/canvas-automation.test.tsx",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -5861,9 +5869,11 @@
       "sources": [
         "apps/reference-dapp/src/components/automation-run-status.ts",
         "apps/reference-dapp/src/components/automations-workspace.tsx",
+        "apps/reference-dapp/src/components/canvas-automation-card.tsx",
         "apps/reference-dapp/src/components/canvas-automation.tsx",
         "apps/reference-dapp/src/components/copilot-automation-proposal.tsx",
-        "apps/reference-dapp/src/components/delegated-automations.tsx"
+        "apps/reference-dapp/src/components/delegated-automations.tsx",
+        "apps/reference-dapp/src/state/canvas-automation.tsx"
       ],
       "suites": [
         "app.automations.boundaries",
@@ -5874,7 +5884,9 @@
         "app.backend.automation-production.pg",
         "app.components.automation-run-status",
         "app.components.automations-workspace",
-        "app.components.copilot-automation-proposal"
+        "app.components.copilot-automation-proposal",
+        "app.domain.canvas-automation",
+        "app.state.canvas-automation"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
@@ -6694,6 +6706,7 @@
       ],
       "sharedFinancialCore": false,
       "sources": [
+        "apps/reference-dapp/src/domain/canvas-automation.ts",
         "apps/reference-dapp/src/domain/copilot-automation.ts"
       ],
       "suites": [
@@ -6702,7 +6715,9 @@
         "app.automations.remote.pg",
         "app.automations.schedule",
         "app.automations.scheduler.pg",
-        "app.backend.automation-production.pg"
+        "app.backend.automation-production.pg",
+        "app.domain.canvas-automation",
+        "app.state.canvas-automation"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
@@ -7545,6 +7560,7 @@
         "apps/reference-dapp/src/i18n/pt-approved-ux-pages.ts",
         "apps/reference-dapp/src/i18n/pt-approved-ux.ts",
         "apps/reference-dapp/src/i18n/pt-authoring.ts",
+        "apps/reference-dapp/src/i18n/pt-automation-canvas.ts",
         "apps/reference-dapp/src/i18n/pt-automations.ts",
         "apps/reference-dapp/src/i18n/pt-base.ts",
         "apps/reference-dapp/src/i18n/pt-bridge-live-fix.ts",
