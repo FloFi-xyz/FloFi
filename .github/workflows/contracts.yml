@@ -170,6 +170,14 @@ jobs:
           python3 scripts/client_artifact_scan.py apps/reference-dapp
           python3 scripts/cloak_bundle_check.py absent apps/reference-dapp
 
+      - name: Bootstrap exact approved headless shell
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/ci-observe.sh 'Browser bootstrap'
+          export BUILD002_BROWSER_CACHE="$RUNNER_TEMP/gryloo-playwright/chromium_headless_shell-1243"
+          python3 scripts/bootstrap-playwright.py "$BUILD002_BROWSER_CACHE"
+
       - name: Cloak staging bundle
         shell: bash
         run: |
@@ -190,14 +198,6 @@ jobs:
           set -euo pipefail
           source scripts/ci-observe.sh 'Anvil bootstrap'
           python3 scripts/bootstrap-anvil.py "$RUNNER_TEMP/gryloo-anvil/foundry-v1.8.3"
-
-      - name: Bootstrap exact approved headless shell
-        shell: bash
-        run: |
-          set -euo pipefail
-          source scripts/ci-observe.sh 'Browser bootstrap'
-          export BUILD002_BROWSER_CACHE="$RUNNER_TEMP/gryloo-playwright/chromium_headless_shell-1243"
-          python3 scripts/bootstrap-playwright.py "$BUILD002_BROWSER_CACHE"
 
       - name: Run critical browser regressions first (Copilot learning, wallet isolation, Canvas basics, financial Review)
         id: browser-critical

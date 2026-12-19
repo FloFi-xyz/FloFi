@@ -47,5 +47,46 @@ class CloakBundle(unittest.TestCase):
             self.assertEqual(check.main(["staging", self.app(full)]), 3)
 
 
+class CloakBrowserStage(unittest.TestCase):
+    """BUILD-PRIVACY-010 P10: the staging variant's browser journeys stay inside the 'Cloak staging bundle' stage of every CI definition."""
+
+    ROOT = Path(__file__).resolve().parents[1]
+
+    def test_the_stage_script_builds_gates_runs_the_journeys_and_restores_the_ordinary_build(self):
+        script = (self.ROOT / "scripts/ci-cloak-bundle.sh").read_text()
+        ordered = ["set -euo pipefail", "chrome-headless-shell", "trap restore EXIT", "pnpm build", "python3 scripts/cloak_bundle_check.py staging",
+                   "unset FLOFI_CLIENT_SCAN_SENTINELS",
+                   "pnpm --filter @defi-workflow-engine/reference-dapp exec playwright test --config playwright.cloak.config.ts --forbid-only --output test-results/cloak"]
+        offsets = [script.index(line) for line in ordered]
+        self.assertEqual(offsets, sorted(offsets))
+        # Nothing may turn a failing journey into a passing stage.
+        for tolerated in ("|| true", "set +e", "|| :", "--pass-with-no-tests"):
+            self.assertNotIn(tolerated, script)
+        spec = (self.ROOT / "apps/reference-dapp/e2e/cloak.staging.ts").read_text()
+        self.assertNotIn("test.only", spec)
+        self.assertNotIn("test.skip", spec)
+        self.assertNotIn("test.fixme", spec)
+        self.assertEqual(spec.count("transactions: 0"), spec.count("expect(stats())"))
+
+    def test_every_ci_definition_prepares_the_database_and_the_browser_before_the_stage(self):
+        circle = (self.ROOT / ".circleci/config.yml").read_text()
+        job = circle[circle.index("\n  certification-static:"):circle.index("\n  certification-checks:")]
+        self.assertIn("executor: certification\n", job)
+        self.assertLess(job.index("- wait-for-postgres"), job.index("bash scripts/ci-cloak-bundle.sh"))
+        self.assertLess(job.index("- bootstrap-browser"), job.index("bash scripts/ci-cloak-bundle.sh"))
+        self.assertIn("path: apps/reference-dapp/test-results/cloak", job)
+        for name in (".github/workflows/contracts.yml", "scripts/gcp-ci-full.sh"):
+            text = (self.ROOT / name).read_text()
+            with self.subTest(name=name):
+                self.assertLess(text.index("bootstrap-playwright.py"), text.index("bash scripts/ci-cloak-bundle.sh"))
+
+    def test_the_journeys_can_only_run_on_the_staging_variant_and_never_as_a_guarded_browser_profile(self):
+        config = (self.ROOT / "apps/reference-dapp/playwright.cloak.config.ts").read_text()
+        self.assertIn("throw Error('CLOAK_STAGING_BROWSER_ONLY')", config)
+        self.assertIn("testMatch: 'cloak.staging.ts'", config)
+        # The guarded shards certify the production-equivalent build, which carries no Cloak: this file is not one of their specs.
+        self.assertNotIn("cloak.staging", (self.ROOT / "scripts/guarded-release-browser.mjs").read_text())
+
+
 if __name__ == "__main__":
     unittest.main()
