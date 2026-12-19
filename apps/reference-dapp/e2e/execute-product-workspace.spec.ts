@@ -53,7 +53,8 @@ test.beforeAll(async () => {
       vm: fileURLToPath(new URL('../node_modules/next/dist/compiled/vm-browserify/index.js', import.meta.url)),
       process: fileURLToPath(new URL('../node_modules/next/dist/compiled/process/browser.js', import.meta.url)),
     } },
-    define: { 'process.env.NODE_ENV': '"production"', __dirname: '"/"', global: 'globalThis' },
+    // Match Next's production build so Vite drops the staging-only Cloak imports and their server actions.
+    define: { 'process.env.FLOFI_CLOAK_REVISION': '""', 'process.env.NODE_ENV': '"production"', __dirname: '"/"', global: 'globalThis' },
     build: { write: false, minify: false,
       rolldownOptions: { transform: { inject: { Buffer: ['buffer', 'Buffer'], process: 'process' } } },
       lib: { entry: fileURLToPath(new URL('../src/test-utils/execute-acceptance-harness.tsx', import.meta.url)), name: 'FloFiExecuteAcceptance', formats: ['iife'] } } });
