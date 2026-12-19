@@ -52,7 +52,7 @@ it('compares isolated simulations, falls back before Review and never substitute
     review: { recipient: owner, selection: { selected }, route: { minimumOutput }, expiresAt: session.expiresAt } } });
   const info = { ok: true, value: { executionEnabled: true } };
   vi.doMock('../session-principal', () => ({ currentWalletSession: async () => session }));
-  vi.doMock('../../app/cloud-flow', () => ({ cloudFlowMode: async () => 'live', withFlightFlowAccess: (run: () => unknown) => run(),
+  vi.doMock('../../app/cloud-flow', () => ({ cloudFlowMode: async () => 'live',
     cloudFlow: async (_flow: string, method: string) => {
       if (method === 'info') return info;
       throw new Error('UNEXPECTED_RELAY_OPERATION');

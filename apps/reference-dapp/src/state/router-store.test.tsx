@@ -42,7 +42,7 @@ vi.mock('../app/wallet-session-action', () => ({
 }));
 vi.mock('../app/router-action', () => {
   const refused = async () => ({ ok: false, code: 'ROUTER_TEST_DOUBLE' });
-  return { crossChainRouterMode: async () => 'off', routerInfo: refused, routerRuns: async () => ({ ok: true, value: [] }),
+  return { crossChainRouterMode: async () => 'off', crossChainRouterModes: async (networks: readonly string[]) => Object.fromEntries(networks.map(network => [network, 'off'])), routerInfo: refused, routerRuns: async () => ({ ok: true, value: [] }),
     routerStatus: async () => f.status ? { ok: true, value: f.status } : refused(), routerBegin: refused,
     routerHandoff: refused, routerInvalidate: refused, routerObserve: refused, routerRefresh: refused, routerReport: refused, routerReview: refused, routerWalletFailure: refused,
     routerSimulate: async () => { f.calls.simulate++; return { ok: false, code: 'ROUTER_SIMULATION_DOUBLE' }; } };

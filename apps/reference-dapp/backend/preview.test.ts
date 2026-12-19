@@ -83,8 +83,11 @@ describe('BUILD-MCP-001 read-only flow previews', () => {
     expect(await call('robinhood-transfer', { args: [] })).toEqual({ ok: false, code: 'PREVIEW_NOT_AVAILABLE' });
     expect(await call('orca-liquidity', { args: [] })).toEqual({ ok: false, code: 'PREVIEW_NOT_AVAILABLE' });
     expect(await call('no-such-flow', { args: [] })).toBe('HTTP_404_FLOW_NOT_FOUND');
-    // Previews never use a mutating/authorizing method: only the flows' own simulate (or the swap's prepare).
-    expect(new Set(Object.values(PREVIEW_METHODS))).toEqual(new Set(['simulate', 'prepare']));
+    // Previews never use an authorizing method: only the flows' own simulate (or the swap's prepare). Intentional change (BUILD-BITCOIN-CROSSCHAIN-004-
+    // COMPLETION, P03): `bridgeSimulate` is the native BTC flow's Bitcoin-origin Simulate (quote, deposit plan and fee; no reservation, signature or send),
+    // on this per-call storage like every other preview (bitcoin-origin-preview.test.ts).
+    expect(new Set(Object.values(PREVIEW_METHODS))).toEqual(new Set(['simulate', 'prepare', 'bridgeSimulate']));
+    expect(PREVIEW_METHODS['bitcoin-transfer']).toBe('bridgeSimulate');
   });
 });
 

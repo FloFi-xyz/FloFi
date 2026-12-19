@@ -21,13 +21,25 @@ import { cloakHandoffOrigin } from '../../server/deployment.ts';
 import { failureText, looksSecret } from '../../domain/copilot-conversation';
 import { stepSummary } from '../../domain/copilot-answers';
 import type { WorkflowStep } from '../../domain/workflow-steps';
-import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
+import { BITCOIN_ORIGIN_RELAY_OUTPUTS, UNIVERSAL_NETWORKS, type BitcoinOriginOutput } from '@defi-workflow-engine/workflow-contracts';
 /**
  * BTC-NATIVE-001 (channels review): a step that delivers to Bitcoin names its Bitcoin address in its own line, whatever authored it (Buy Bitcoin,
  * the exact grammar or the Copilot) and however the notes are shortened: the irreversible destination is never left out of "Strategy ready".
  */
 export function readyLine(step: WorkflowStep, language: ChannelLanguage): string {
   const line = stepSummary(step, language), d = step.detail;
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin conversion names its source (BTC on Bitcoin), the destination network and asset, an explicit
+  // recipient, and where it is signed (the owner's own UniSat wallet, in FloFi), in its own line.
+  if (d.type === 'UNIVERSAL_BRIDGE' && d.input.source === 'bitcoin') {
+    const pt = language === 'PT', network = UNIVERSAL_NETWORKS[d.input.destination], [written] = d.input.outputAsset.split('@');
+    const symbol = ((BITCOIN_ORIGIN_RELAY_OUTPUTS as Readonly<Record<string, readonly BitcoinOriginOutput[]>>)[d.input.destination] ?? [])
+      .find(o => o.address === null ? o.symbol === written : o.address.toLowerCase() === written!.toLowerCase())?.symbol ?? d.input.outputAsset;
+    const to = d.input.recipient ? ` · ${pt ? 'destinatário' : 'recipient'} ${d.input.recipient}` : '';
+    return pt ? `Converter ${d.input.amount} BTC (Bitcoin) → ${symbol} na ${network.name}${to} · assinatura na sua carteira UniSat, na FloFi`
+      : `Convert ${d.input.amount} BTC (Bitcoin) → ${symbol} on ${network.name}${to} · signed in your own UniSat wallet, in FloFi`;
+  }
+  if (d.type === 'TRANSFER' && d.input.network === 'Bitcoin')
+    return `${line} · ${language === 'PT' ? 'endereço Bitcoin' : 'Bitcoin address'} ${d.input.recipient}`;
   return d.type === 'UNIVERSAL_BRIDGE' && UNIVERSAL_NETWORKS[d.input.destination].ecosystem === 'BITCOIN' && d.input.recipient
     ? `${line} · ${language === 'PT' ? 'endereço Bitcoin' : 'Bitcoin address'} ${d.input.recipient}` : line;
 }
@@ -40,7 +52,7 @@ import { decideTurn, parseState, type ChannelAgent, type ChannelInterpreter, typ
 import { learningCopy } from '../../domain/copilot-learning-copy.ts';
 import type { ChannelLearning, ChannelLearningPrincipal, ChannelLearningSession } from './learning.ts';
 import { channelLearningCopy } from './learning-copy.ts';
-import { channelCopy, readyText, shorten, type AuthorizationFacts, type MarketQuoteNote, type PreviewNote } from './copy.ts';
+import { channelCopy, readyText, readyCaption, shorten, type AuthorizationFacts, type MarketQuoteNote, type PreviewNote } from './copy.ts';
 import { channelRowId, keyedDigest, leaseToken, open, seal, sealContext } from './crypto.ts';
 import { addressContext, deliverConversation, newOutboxId, sealReply, textSafe, type DeliveryContext } from './delivery.ts';
 import type { ChannelLogger } from './log.ts';
@@ -53,28 +65,6 @@ import { logChannelTurn } from './interpreter.ts';
 import { isStrategyWorkflow } from '../../engine/strategy-spec';
 import type { ChannelAdapter, ChannelAddress, ChannelReply, ChannelVisualRenderer, DeliveryUpdate, InboundMessage } from './types.ts';
 import type { TurnMetrics } from '../../domain/intelligence/turn-metrics';
-
-/** Closed-beta private-authoring decision supplied by the HTTP/dispatch wiring (`channels/flight-gate.ts`). Channel Core stays Flight-agnostic. */
-export type ChannelPrivateAccess = { readonly ok: true } | { readonly ok: false; readonly code: string };
-export type ChannelPrivateAuthorizer = (conversationId: string, now: Date) => Promise<ChannelPrivateAccess>;
-/** HELP/STOP/privacy/link, observation and safe cancel stay available without an active Flight grant. */
-export function isPublicChannelTurn(decision: Pick<TurnDecision, 'action' | 'outcome'>): boolean {
-  switch (decision.action) {
-    case 'IGNORE':
-    case 'OPT_OUT':
-    case 'OPT_IN':
-    case 'SUBSCRIBE':
-    case 'STATUS':
-    case 'CANCEL':
-    case 'MEMORY':
-      return true;
-    case 'REPLY':
-      return decision.outcome === 'HELP' || decision.outcome === 'SECRET_REFUSED' || decision.outcome === 'UNSUPPORTED_MESSAGE'
-        || decision.outcome === 'AUTHORIZATION_REFUSED';
-    default:
-      return false;
-  }
-}
 
 export type ChannelContext = { readonly core: ChannelCoreConfig; readonly store: ChannelStore; readonly platform: ChannelPlatform; readonly adapter: ChannelAdapter;
   readonly interpreter: ChannelInterpreter | null; readonly log: ChannelLogger; readonly now: () => Date; readonly previewTimeoutMs?: number;
@@ -90,11 +80,6 @@ export type ChannelContext = { readonly core: ChannelCoreConfig; readonly store:
   readonly catalogs?: ((text: string, intent?: unknown) => Promise<void>) | null;
   /** BUILD-CHAT-LEARNING-001: learning for this provider's senders (`learning.ts`, implemented by the wiring); none = learning off (turns as before). */
   readonly learning?: ChannelLearning | null;
-  /**
-   * Closed-beta private-authoring gate from the webhook/dispatch wiring. Re-checked at drain time so a queued message cannot create a
-   * handoff after Flight revocation. `null`/absent = open rollout (no channel Flight gate).
-   */
-  readonly authorizePrivate?: ChannelPrivateAuthorizer | null;
   /** Awaited content-free server metrics, attached by the authenticated entry point. */ readonly metrics?: (record: TurnMetrics) => Promise<void>;
   /**
    * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the read-only Kamino Lend / Jupiter Lend market comparison (the shared server read), wired by the entry
@@ -306,21 +291,17 @@ export function createChannelService(ctx: ChannelContext) {
     const hint = session?.learning.languageHint;
     if (hint && !state.greeted && state.copilot === null && state.language !== hint) state = { ...state, language: hint };
     const prior = state;
-    // Closed beta: resolve Flight access before the model/catalog path. Public commands (HELP/STOP/link/STATUS/CANCEL) stay available.
-    const privateAccess = ctx.authorizePrivate ? await ctx.authorizePrivate(conversationId, now) : { ok: true as const };
-    const interpretForTurn = privateAccess.ok ? interpret : null;
-    // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: lending reads only for a private turn the deployment admits (as the model and the catalogs).
-    const lendingPort = privateAccess.ok ? ctx.lending ?? null : null;
+    const lendingPort = ctx.lending ?? null;
     const lending = lendingPort ? { read: lendingPort.read } : null;
-    let decision = await decideTurn({ content: payload.content, state, optedOut: !active, interpret: interpretForTurn, agent: privateAccess.ok ? agent : null, ...ctx.agentTurnMs !== undefined ? { agentTurnMs: ctx.agentTurnMs } : {}, support: core.supportContact, privacy: core.privacyUrl, cloakHandoff: adapter.channel === 'TELEGRAM' ? cloakHandoffOrigin() : null,
-      catalogs: privateAccess.ok ? ctx.catalogs ?? null : null, surface: ctx.adapter.channel === 'WHATSAPP' ? 'WHATSAPP' : 'TELEGRAM', ...lending ? { lending } : {},
-      market: interpretForTurn && adapter.channel === 'TELEGRAM' ? ctx.market?.(conversationId) ?? null : null,
-      ...session && privateAccess.ok && session.learning.memory !== 'UNAVAILABLE' ? { learning: session.learning } : {} });
+    let decision = await decideTurn({ content: payload.content, state, optedOut: !active, interpret, agent, ...ctx.agentTurnMs !== undefined ? { agentTurnMs: ctx.agentTurnMs } : {}, support: core.supportContact, privacy: core.privacyUrl, cloakHandoff: adapter.channel === 'TELEGRAM' ? cloakHandoffOrigin() : null,
+      catalogs: ctx.catalogs ?? null, surface: ctx.adapter.channel === 'WHATSAPP' ? 'WHATSAPP' : 'TELEGRAM', ...lending ? { lending } : {},
+      market: interpret && adapter.channel === 'TELEGRAM' ? ctx.market?.(conversationId) ?? null : null,
+      ...session && session.learning.memory !== 'UNAVAILABLE' ? { learning: session.learning } : {} });
     // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: an agent's own words that the delivery guard would drop (a long opaque string, a credential-shaped
     // phrase) are replaced here, so the user gets FloFi's failure text instead of silence.
     if (decision.action === 'REPLY' && decision.outcome.startsWith('COPILOT_') && decision.replies.some(reply => !textSafe(reply.text)))
       decision = { ...decision, replies: decision.replies.map(reply => textSafe(reply.text) ? reply : { ...reply, text: failureText('COPILOT_UNAVAILABLE', decision.state.language), choices: [] }) };
-    if (session && privateAccess.ok) decision = await learn(decision, principal!, session, conversationId);
+    if (session) decision = await learn(decision, principal!, session, conversationId);
     // BUILD-FLOFI-INTELLIGENCE-001: the turn's content-free record, under the Copilot's own telemetry switch.
     if (decision.metrics) {
       if (ctx.metrics) await ctx.metrics(decision.metrics);
@@ -328,15 +309,6 @@ export function createChannelService(ctx: ChannelContext) {
     }
     state = decision.state;
     const lm = channelCopy(state.language);
-    if (!privateAccess.ok && !isPublicChannelTurn(decision)) {
-      const guidance = lm.betaAccess(privateAccess.code);
-      // Keep only the conversation language/greeted flag. Never persist pending/steps/copilot from a refused private turn —
-      // otherwise a later link+grant could LINK a pre-grant draft that was never authorized to author.
-      const deniedState = { ...prior, language: state.language, greeted: true, choices: [] as const };
-      await commit('BETA_CHANNEL_ACCESS_DENIED', prior.greeted ? [text(guidance)] : [text(lm.firstContact(core.supportContact, core.privacyUrl)), text(guidance)],
-        deniedState);
-      return { address: null, language: deniedState.language };
-    }
     switch (decision.action) {
       case 'IGNORE': await commit(decision.outcome, [], undefined); return { address: null, language: state.language };
       case 'OPT_OUT': {
@@ -504,12 +476,16 @@ export function createChannelService(ctx: ChannelContext) {
     const plan = approval.authorizationPlan;
     // BUILD-FLOFI-NATIVE-CHANNEL-SIGNING-001: the approval offers native wallet signing (its buttons are attached when the message is sent).
     const native = nativeLinks ? (await nativeLinks(approval.approvalId, conversationId, state.language).catch(() => [])).length > 0 : false;
-    const reply: ChannelReply = { text: readyText(state.language, { lines: strategy.steps.map(s => readyLine(s, state.language)), networks, fundsClass: strategy.fundsClass,
+    const facts = { lines: strategy.steps.map(s => readyLine(s, state.language)), networks, fundsClass: strategy.fundsClass,
       // The previous proposal already in the owner's signing flow may have run: this one never replaces it (a correction is a new, separate proposal).
       notes: [...revoked ? [m.replaced] : [], ...dropped ? [m.earlierApplied] : inSigningFlow(ended) ? [m.separateProposal] : [],
         ...plan ? m.authorizations(authorizationFacts(plan)) : [], ...notes.slice(0, 2)], preview, native,
       intendedWallet: strategy.intendedWallet ? shorten(strategy.intendedWallet.address) : null, aiInterpreted,
-      expiresMinutes: Math.round((approval.expiresAt.getTime() - now.getTime()) / 60_000) }),
+      expiresMinutes: Math.round((approval.expiresAt.getTime() - now.getTime()) / 60_000) } as const;
+    // P07 (BUILD-FLOFI-PRODUCT-FIX-002): beside the picture, a short caption: no step list, networks or long preview; the material notes stay.
+    const reply: ChannelReply = { text: readyText(state.language, facts), caption: readyCaption(state.language, { ...facts,
+      // Any earlier proposal of this conversation may have run (an applied one clears the current approval): then only this proposal is said unmoved.
+      earlierMayHaveRun: inSigningFlow(ended) || Boolean(state.lastApprovalId) }),
     choices: adapter.linkWithChoices ? approvalActions(state.language, specs.length > 1) : [], link: { label: m.linkLabel, url: approval.approvalUrl },
     visual: { model: strategy.visual, language: state.language } };
     return { outcome: 'APPROVAL_CREATED', replies: [reply], handoffId: approval.approvalId, approvalReply: { reply, handoffId: approval.approvalId },

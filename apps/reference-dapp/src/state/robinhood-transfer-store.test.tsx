@@ -262,7 +262,9 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: a reload with a submitte
     const { id } = await sentBeforeReload();
     chain.state.block += 2; await (f.service as RobinhoodTransferService).report(id, { kind: 'HASH', hash: JSON.parse(values.get(POINTER)!).hash });
     await (f.service as RobinhoodTransferService).observe(id);
-    read(); await settle();
+    // Recovery reads storage asynchronously: wait for the recovered record itself (a fixed number of
+    // event-loop turns was not enough on a loaded CI runner) rather than a fixed settle.
+    read(); await until(() => store.record?.id === id); await settle();
     expect(store.record?.verdict).toBe('RECONCILED');
     expect(f.calls.observe).toBe(0);
     // An uncertain request without a hash stays for the explicit observation (the e2e lost-response contract), not an automatic follow.
@@ -271,7 +273,7 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: a reload with a submitte
     const simulated = await service.simulate(w, TRANSFER_OWNER), second = await service.review(simulated.id, simulated.review.commitment, w);
     await service.begin(second.id, TRANSFER_OWNER, w); await service.handoff(second.id); await service.report(second.id, { kind: 'UNKNOWN' });
     values.set(POINTER, JSON.stringify({ id: second.id }));
-    read(); await settle();
+    read(); await until(() => store.record?.id === second.id); await settle();
     expect(store.record).toMatchObject({ id: second.id, attempt: { state: 'SUBMISSION_RESULT_UNKNOWN', transactionHash: null } });
     expect(f.calls.observe).toBe(0);
   });

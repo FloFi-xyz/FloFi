@@ -20,6 +20,7 @@ import { catalogAsset, ROBINHOOD_BASE_ASSETS, tokenListNetwork, type AssetCatalo
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { reviewContextForChain } from '@defi-workflow-engine/reference-linter';
 import { savedWorkflowHash } from '../domain/saved-workflow.ts';
+import { bitcoinRoute } from './assets.ts';
 import { SWAP_ACTION, swapDetails } from '../domain/swap-authoring';
 import { catalogSwapDetails } from '../domain/catalog-swap-authoring';
 import { composeWorkflowBound, dappReviewContext } from '../engine/strategy-engine';
@@ -76,7 +77,7 @@ export function bindStrategy(input: unknown, source: WorkflowSource | null = nul
   if (networkScope() !== 'ENGINEERING' && strategyTestNetworks(composed).length) return { ok: false, code: TEST_NETWORK_NOT_AVAILABLE };
   if (composed.steps.length !== 1) return { ok: false, code: 'AUTOMATION_ACTION_UNSUPPORTED' };
   const step = composed.steps[0]!;
-  if (step.strategy.action !== 'swap') return { ok: false, code: 'AUTOMATION_ACTION_UNSUPPORTED' };
+  if (step.strategy.action !== 'swap' && !bitcoinRoute(step.strategy)) return { ok: false, code: 'AUTOMATION_ACTION_UNSUPPORTED' };
   return { ok: true, binding: { strategy: step.strategy, workflowHash: step.workflowHash, engineVersion: ENGINE_VERSION, source } };
 }
 /** The binding still reproduces with the current engine (same hash), or STRATEGY_STALE. Only a delegated rule may bind several steps. */
@@ -103,7 +104,7 @@ const CATALOG_SWAP_NETWORKS = new Set(['ethereum', 'arbitrum-one', 'robinhood'])
  */
 const ROUTE_PAIR_NETWORKS = new Set(['arbitrum-one', 'robinhood']);
 const routePair = (network: string, from: string, to: string) => Object.values(EXECUTION_ROUTES).flat()
-  .some(route => route.network === network && ((route.quote === from && route.base === to) || (route.base === from && route.quote === to)));
+  .some(route => route.base !== 'BTC' && route.network === network && ((route.quote === from && route.base === to) || (route.base === from && route.quote === to)));
 /** Key-order-independent JSON (a stored document comes back from JSONB with its keys reordered). */
 const canonical = (value: unknown): string => JSON.stringify(value, (_key, v: unknown) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v as object).sort().map(k => [k, (v as Record<string, unknown>)[k]])) : v);

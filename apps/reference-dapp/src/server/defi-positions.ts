@@ -4,7 +4,7 @@ import { AAVE_V3_MARKETS, ARBITRUM_BASE_ASSETS, BASE_BASE_ASSETS, ETHEREUM_BASE_
   ROBINHOOD_BASE_ASSETS, type CanonicalAsset } from '@defi-workflow-engine/action-registry';
 import { supplyReserves } from '../app/supply-action';
 import { deploymentPriceSource } from '../automations/config';
-import { observationFresh, type PriceFeedAsset, type PriceObservation, type PriceSource } from '../automations/price-source';
+import { feedMaxAgeMs, observationFresh, type PriceFeedAsset, type PriceObservation, type PriceSource } from '../automations/price-source';
 import { positionsWalletKey, type PositionAsset, type PositionScan, type PositionWallet } from '../domain/defi-positions';
 import { usdAmount } from '../domain/usd-estimate';
 import { CATALOG_NETWORKS, type CatalogNetworkId } from './catalog-networks';
@@ -61,7 +61,9 @@ async function usdObservations(now: Date, requested: ReadonlySet<PriceFeedAsset>
   } catch { return null; }
 }
 
-export function valuePositionAmounts(asset: Omit<PositionAsset, 'valuation'>, observation: PriceObservation | undefined, maxAgeMs: number, now: Date): PositionAsset {
+export function valuePositionAmounts(asset: Omit<PositionAsset, 'valuation'>, observation: PriceObservation | undefined, configuredMaxAgeMs: number, now: Date): PositionAsset {
+  // P03 (BUILD-FLOFI-PRODUCT-FIX-002): each feed's own freshness bound (a stablecoin's 24-hour heartbeat), the same one the source applied.
+  const maxAgeMs = observation ? feedMaxAgeMs(observation.asset, configuredMaxAgeMs) : configuredMaxAgeMs;
   if (!observation || observation.source !== 'CHAINLINK' || observation.evidence !== 'PUBLIC_READ_ONLY' || !observationFresh(observation, now, maxAgeMs) ||
       asset.units === null || asset.units === '0') return { ...asset, valuation: null };
   const usd = usdAmount(asset.units, asset.decimals, observation.priceUsd);

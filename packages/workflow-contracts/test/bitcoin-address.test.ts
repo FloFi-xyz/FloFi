@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { bitcoinAddressRefusal, BITCOIN_MAINNET, BITCOIN_MAXIMUM_SATOSHIS, canonicalUniversalAddress, canonicalUniversalToken, createUniversalBridgeNode,
   encodeSegwitAddress, isSecp256k1XOnlyKey, isUniversalQuoteSubject, parseBitcoinAddress, readUniversalBridgeNode, sha256Bytes, universalAmountCeiling, UNIVERSAL_DIRECTED_PAIRS,
-  UNIVERSAL_NETWORKS, UNIVERSAL_QUOTE_SUBJECTS, UNIVERSAL_SOURCE_NETWORK_KEYS, universalNetworkOfChain, type UniversalBridgeFields } from '../src/index.js';
+  UNIVERSAL_NETWORKS, UNIVERSAL_QUOTE_SUBJECTS, UNIVERSAL_SOURCE_NETWORK_KEYS, UNIVERSAL_BITCOIN_ORIGIN_DESTINATIONS, universalNetworkOfChain, type UniversalBridgeFields } from '../src/index.js';
 
 /** BTC-NATIVE-001: each type was a live Relay Bitcoin recipient on 2026-11-30 (sha256-derived programs, nobody holds a key). */
 const VALID = {
@@ -53,13 +53,14 @@ describe('BTC-NATIVE-001 Bitcoin Mainnet addresses', () => {
   });
 });
 
-describe('BTC-NATIVE-001 Bitcoin as a destination-only universal network', () => {
+describe('BTC-NATIVE-001 Bitcoin as a universal network (BUILD-BITCOIN-CROSSCHAIN-004: also a Relay-only native BTC source)', () => {
   const base = (patch: Partial<UniversalBridgeFields> = {}): UniversalBridgeFields => ({ sourceChain: 'eip155:8453', destinationChain: BITCOIN_MAINNET,
     inputAsset: { kind: 'TOKEN', address: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', decimals: 6 }, outputAsset: { kind: 'NATIVE', decimals: 8 }, amount: '100000000',
     recipient: VALID.P2WPKH, slippageBps: 100, providers: ['relay'], selection: 'PREFERENCE_ORDER', ...patch });
-  it('is a known chain, never a source, outside the 20 account-network pairs', () => {
+  it('is a known chain, a source of its own kind, outside the 20 account-network pairs', () => {
     expect(universalNetworkOfChain(BITCOIN_MAINNET)?.key).toBe('bitcoin');
-    expect(BTC).toMatchObject({ ecosystem: 'BITCOIN', source: false, native: { symbol: 'BTC', decimals: 8 }, providers: { relay: { chainId: 8253038, slug: 'bitcoin' } } });
+    expect(BTC).toMatchObject({ ecosystem: 'BITCOIN', source: true, native: { symbol: 'BTC', decimals: 8 }, providers: { relay: { chainId: 8253038, slug: 'bitcoin' } } });
+    expect(UNIVERSAL_BITCOIN_ORIGIN_DESTINATIONS).toEqual(['solana', 'base', 'arbitrum-one', 'ethereum', 'robinhood']);
     expect(UNIVERSAL_SOURCE_NETWORK_KEYS).not.toContain('bitcoin');
     expect(UNIVERSAL_DIRECTED_PAIRS).toHaveLength(20);
     expect(universalAmountCeiling(BTC)).toBe(BITCOIN_MAXIMUM_SATOSHIS);
@@ -72,9 +73,15 @@ describe('BTC-NATIVE-001 Bitcoin as a destination-only universal network', () =>
     // An upper-case Bech32 address is canonicalized to lower case in the node.
     expect(readUniversalBridgeNode(createUniversalBridgeNode('n1', base({ recipient: VALID.P2WPKH.toUpperCase() }))).recipient).toBe(VALID.P2WPKH);
   });
-  it('refuses Bitcoin as a source, tokens on Bitcoin, wrong decimals, implicit wallets and invalid recipients', () => {
-    expect(() => createUniversalBridgeNode('n1', base({ sourceChain: BITCOIN_MAINNET, destinationChain: 'eip155:8453', inputAsset: { kind: 'NATIVE', decimals: 8 },
-      outputAsset: { kind: 'NATIVE', decimals: 18 }, recipient: '0x7e63d8d571a4793941b903ce2f445dcfb1f1090f' }))).toThrow('UNIVERSAL_SOURCE_NETWORK_UNSUPPORTED');
+  it('authors native BTC as a Relay-only source; refuses tokens on Bitcoin, wrong decimals, implicit wallets and invalid recipients', () => {
+    const fromBitcoin = base({ sourceChain: BITCOIN_MAINNET, destinationChain: 'eip155:8453', inputAsset: { kind: 'NATIVE', decimals: 8 },
+      outputAsset: { kind: 'TOKEN', address: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', decimals: 6 }, recipient: '0x7e63d8d571a4793941b903ce2f445dcfb1f1090f' });
+    expect(readUniversalBridgeNode(createUniversalBridgeNode('n1', fromBitcoin))).toMatchObject({ sourceChain: BITCOIN_MAINNET, inputAsset: { kind: 'NATIVE', decimals: 8 } });
+    expect(readUniversalBridgeNode(createUniversalBridgeNode('n1', { ...fromBitcoin, recipient: 'CONNECTED_DESTINATION_WALLET' })).recipient).toBe('CONNECTED_DESTINATION_WALLET');
+    expect(() => createUniversalBridgeNode('n1', { ...fromBitcoin, providers: ['relay', 'lifi'] })).toThrow('UNIVERSAL_BITCOIN_SOURCE_PROVIDER_UNSUPPORTED');
+    expect(() => createUniversalBridgeNode('n1', { ...fromBitcoin, recipient: 'CONNECTED_OWNER' })).toThrow('UNIVERSAL_RECIPIENT_REQUIRED_ACROSS_ECOSYSTEMS');
+    expect(() => createUniversalBridgeNode('n1', { ...fromBitcoin, inputAsset: { kind: 'NATIVE', decimals: 18 } })).toThrow('UNIVERSAL_INPUT_ASSET_INVALID');
+    expect(() => createUniversalBridgeNode('n1', { ...fromBitcoin, inputAsset: { kind: 'TOKEN', address: VALID.P2WPKH, decimals: 8 } })).toThrow('UNIVERSAL_INPUT_ASSET_INVALID');
     expect(() => createUniversalBridgeNode('n1', base({ outputAsset: { kind: 'TOKEN', address: VALID.P2WPKH, decimals: 8 } }))).toThrow('UNIVERSAL_OUTPUT_ASSET_INVALID');
     expect(() => createUniversalBridgeNode('n1', base({ outputAsset: { kind: 'NATIVE', decimals: 18 } }))).toThrow('UNIVERSAL_OUTPUT_ASSET_INVALID');
     expect(() => createUniversalBridgeNode('n1', base({ recipient: 'CONNECTED_DESTINATION_WALLET' }))).toThrow('UNIVERSAL_BITCOIN_RECIPIENT_REQUIRED');

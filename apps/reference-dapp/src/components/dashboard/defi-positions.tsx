@@ -14,6 +14,8 @@ import { DEFAULT_SLIPPAGE_BPS } from '../../domain/slippage-policy';
 import { WALLET_PROOF_CHANGED } from '../../domain/wallet-proof-events';
 import { formatObservedAt, formatTokenAmount, formatUsdValue, shortAddress } from '../../domain/wallet-portfolio';
 import { useLocale } from '../../i18n/locale';
+import { positionValuation, rangeDisplay, compactDecimal } from '../../domain/liquidity-position-display';
+import { aaveMarketLink, lendingPositionLink, liquidityPositionLink, type ProtocolLink } from '../../domain/protocol-links';
 import styles from './defi-positions.module.css';
 
 /** The position read (the wallet directory, or one wallet's scans). Exported for APPV2's Portfolio, which asks the same question the same way. */
@@ -170,6 +172,7 @@ export function PositionResults({ scans, prepare, prepareLending }: { scans: rea
         {scan.notices?.map((notice, index) => <p key={`${notice.code}:${notice.position ?? index}`} className="ux-panel-text" data-scan-notice={notice.code}>
           <ScanNotice notice={notice} scan={scan}/></p>)}
         {observedAt && <p className="ux-panel-text">{t('Last scanned {0}', observedAt)}</p>}
+        {scan.protocol === 'Aave V3' && scan.positions.length > 0 && <ProtocolLinkText link={aaveMarketLink(scan.chain)}/>}
         {scan.risk && <p className="ux-panel-text">
           {t('Health factor: {0}', formatTokenAmount(scan.risk.healthFactor, 18, language))} · {' '}
           {t('Liquidation threshold: {0}%', formatTokenAmount(scan.risk.liquidationThresholdBps, 2, language))}
@@ -180,7 +183,8 @@ export function PositionResults({ scans, prepare, prepareLending }: { scans: rea
             <strong>{t(typeLabel[group.position.type])}{group.position.type === 'LIQUIDITY' && <small> · {shortAddress(group.position.id)}</small>}</strong>
             {group.position.collateralEnabled === true && <small>{t('Enabled as collateral')}</small>}
             <ul>{group.position.assets.map(asset => <AssetLine key={asset.address} asset={asset} now={now}/>)}</ul>
-            {group.position.type === 'LIQUIDITY' && group.position.liquidity && <LiquidityPositionFacts view={group.position.liquidity} prepare={prepareAction}/>}
+            {group.position.type === 'LIQUIDITY' && group.position.liquidity && <LiquidityPositionFacts view={group.position.liquidity} assets={group.position.assets} now={now}
+              prepare={prepareAction}/>}
           </li>)}</ul>}
       </section>;
     })}
@@ -199,6 +203,13 @@ function AssetLine({ asset, now }: { asset: PositionAsset; now: number }) {
     {asset.recordedOwedUnits && <small title={displayTokenAmount({ units: asset.recordedOwedUnits, decimals: asset.decimals }, { language })?.exactText}>
       {t('{0} {1} recorded unclaimed', formatTokenAmount(asset.recordedOwedUnits, asset.decimals, language), asset.symbol)}</small>}
   </li>;
+}
+
+/** P05 (BUILD-FLOFI-PRODUCT-FIX-002): a discreet link to the protocol's own application, in a new tab, carrying no referrer or opener. */
+export function ProtocolLinkText({ link }: { link: ProtocolLink | null }) {
+  const { t } = useLocale();
+  if (!link) return null;
+  return <p className={styles.note}><a href={link.url} target="_blank" rel="noopener noreferrer" data-protocol-link={link.protocol}>{t('View on {0}', link.protocol)}</a></p>;
 }
 
 // ---------------------------------------------------------------------------------------------------------------- Solana lending (Kamino Lend, Jupiter Lend)
@@ -310,6 +321,7 @@ function LendingPositionFacts({ view, prepare }: { view: LendingPositionView; pr
     {!earn && <p className={styles.note}>{t('Risk uses the protocol’s own measures and oracle prices at the read slot, not an Aave health factor. FloFi’s Review refuses a borrow or withdrawal that would leave debt above half of the protocol’s liquidation limit.')}</p>}
     {view.readOnly && <p className={styles.note}>{t(lendingReadOnly[view.readOnly])}</p>}
     {view.manageable && prepare && <LendingPositionActions view={view} prepare={prepare}/>}
+    <ProtocolLinkText link={lendingPositionLink(view)}/>
   </div>;
 }
 /**
@@ -430,10 +442,12 @@ const unmanageable: Readonly<Record<string, string>> = {
  * collection would pay now, last verification) and its capability-driven actions. The actions PREPARE the workflow and open the Editor; they
  * never simulate, sign or send anything.
  */
-function LiquidityPositionFacts({ view, prepare }: { view: LiquidityPositionView; prepare: PreparePosition | null }) {
+function LiquidityPositionFacts({ view, assets = [], now = Date.now(), prepare }: { view: LiquidityPositionView; assets?: readonly PositionAsset[]; now?: number;
+  prepare: PreparePosition | null }) {
   const { t, language } = useLocale();
+  const lang = language === 'PT' ? 'PT' : 'EN';
   const [removing, setRemoving] = useState(false), [share, setShare] = useState(5_000);
-  const [refusal, setRefusal] = useState<{ readonly code: string; readonly choice: LiquidityPositionChoice } | null>(null);
+  const [refusal, setRefusal] = useState<{ readonly code: string; readonly choice: LiquidityPositionChoice | null } | null>(null);
   // Six significant digits rounded down (what the owner holds is never overstated), the exact amounts one tap away (TokenAmountText).
   const exact = (units: string, token: { decimals: number }) => displayTokenAmount({ units, decimals: token.decimals })?.exact ?? null;
   const pair = (units: readonly (string | null)[]) => {
@@ -443,23 +457,33 @@ function LiquidityPositionFacts({ view, prepare }: { view: LiquidityPositionView
   };
   // The price unit is the catalog's own phrase ("WETH per USDC" / "WETH por USDC"), never an English word inside a Portuguese line.
   const priced = (value: string) => t('{0} {1} per {2}', value, view.price.quote, view.price.base);
+  // P03 (BUILD-FLOFI-PRODUCT-FIX-002): short prices (six significant figures; the exact bounds in the title), a whole-range position named as such.
+  const range = rangeDisplay(view, lang);
+  const valuation = positionValuation(assets, now);
   const verified = formatObservedAt(view.observedAt, language);
   const actions = prepare ? liquidityPositionActions(view) : [];
   const orca = view.ref.protocol === 'ORCA';
+  // P04 (BUILD-FLOFI-PRODUCT-FIX-002): a click never does nothing silently: an action the view cannot form, or a preparation the Editor refused, says why.
   const run = (choice: LiquidityPositionChoice | null, fresh = false) => {
-    if (!choice || !prepare) return;
-    const code = prepare(choice, liquidityPositionPoolOf(view), fresh);
+    if (!prepare) return;
+    if (!choice) { setRefusal({ code: 'LIQUIDITY_POSITION_CHOICE_INVALID', choice: null }); return; }
+    let code: string | null;
+    try { code = prepare(choice, liquidityPositionPoolOf(view), fresh); } catch { code = 'LIQUIDITY_POSITION_PREPARATION_FAILED'; }
     setRefusal(code ? { code, choice } : null);
   };
   return <div className={styles.liquidity} data-liquidity-position={view.ref.positionId}>
     <dl className={styles.facts}>
-      <div><dt>{t('Range')}</dt><dd>{priced(`${view.lowerPrice}–${view.upperPrice}`)} · {t(view.rangeState ? rangeLabel[view.rangeState] : 'Range state unavailable')}</dd></div>
-      <div><dt>{t('Current price')}</dt><dd>{view.currentPrice === null ? t('Unavailable') : priced(view.currentPrice)}</dd></div>
+      <div><dt>{t('Estimated value')}</dt><dd data-position-valuation={valuation.kind}>{valuation.kind === 'COMPLETE' ? `≈ ${formatUsdValue(valuation.usd, language)}`
+        : valuation.kind === 'PARTIAL' ? t('≈ {0} (partial: {1} not priced)', formatUsdValue(valuation.usd, language), valuation.unpriced.join(', ')) : t('Valuation unavailable')}</dd></div>
+      <div><dt>{t('Range')}</dt><dd title={range.full ? undefined : range.exact}>{range.full ? t('Full range (0 to ∞)') : priced(`${range.lower} – ${range.upper}`)} · {t(view.rangeState ? rangeLabel[view.rangeState] : 'Range state unavailable')}</dd></div>
+      <div><dt>{t('Current price')}</dt><dd title={view.currentPrice ?? undefined}>{view.currentPrice === null ? t('Unavailable') : priced(compactDecimal(view.currentPrice, lang))}</dd></div>
       {/* The position's status (an adjective, "Aberta"), never the catalog's verb "Open" → "Abrir" of the buttons. */}
       <div><dt>{t('Liquidity')}</dt><dd>{t(view.status === 'OPEN' ? 'Open (has liquidity)' : 'Empty (no liquidity)')}</dd></div>
       <div><dt>{t('Principal')}</dt><dd>{pair(view.principal) ?? t('Unavailable')}</dd></div>
-      <div><dt>{t('Owed tokens and fees (recorded)')}</dt><dd>{pair(view.recordedOwed) ?? t('Unavailable')}</dd></div>
-      <div><dt>{t('Collectable now')}</dt><dd>{view.collectable ? pair(view.collectable) : t('Unavailable')}</dd></div>
+      <div><dt title={t('Fees and tokens the protocol has already checkpointed for this position. They are part of what a collection pays.')}>{t('Owed tokens and fees (recorded)')}</dt>
+        <dd>{pair(view.recordedOwed) ?? t('Unavailable')}</dd></div>
+      <div><dt title={t('Exactly what collecting would pay now: the recorded amounts plus the fees earned since. Your liquidity is not included.')}>{t('Collectable now')}</dt>
+        <dd>{view.collectable ? pair(view.collectable) : t('Unavailable')}</dd></div>
       {verified && <div><dt>{t('Last verified')}</dt><dd>{verified}</dd></div>}
     </dl>
     {!view.manageable.ok && <p className={styles.note}>{t(unmanageable[view.manageable.reason] ?? 'FloFi cannot prepare actions for this position.')}</p>}
@@ -469,6 +493,7 @@ function LiquidityPositionFacts({ view, prepare }: { view: LiquidityPositionView
         {actions.includes('REMOVE') && <button type="button" className="ux-button ux-button-small" aria-expanded={removing} onClick={() => setRemoving(value => !value)}>{t('Remove liquidity')}</button>}
         {actions.includes('CLOSE') && <button type="button" className="ux-button ux-button-small" onClick={() => run(liquidityPositionChoiceFor(view, 'CLOSE'))}>{t('Close position')}</button>}
       </div>
+      {!actions.includes('COLLECT') && view.collectable && <p className={styles.note}>{t('Nothing to collect right now.')}</p>}
       {removing && <div className={styles.actions} role="group" aria-label={t('Share of liquidity to remove')}>
         <label>{t('Share to remove')}
           <select value={share} onChange={event => setShare(Number(event.target.value))}>
@@ -482,6 +507,7 @@ function LiquidityPositionFacts({ view, prepare }: { view: LiquidityPositionView
         : 'These actions prepare the workflow only. You review it and confirm in your wallet; nothing is executed here.')}</p>
     </>}
     {refusal && <PreparationRefusal code={refusal.code} startNew={() => run(refusal.choice, true)}/>}
+    <ProtocolLinkText link={liquidityPositionLink(view)}/>
   </div>;
 }
 
@@ -490,6 +516,15 @@ function LiquidityPositionFacts({ view, prepare }: { view: LiquidityPositionView
  * new workflow for the position — an explicit click), it is still being executed or checked (it is never changed under its run), or the
  * preparation failed.
  */
+/** P04 (BUILD-FLOFI-PRODUCT-FIX-002): the known reasons a position action could not be prepared, each with what the owner can do. */
+const PREPARATION_REASONS: Readonly<Record<string, string>> = {
+  LIQUIDITY_POSITION_UNAVAILABLE: 'Position actions are not available on this page right now. Open the position in chat or in the Editor; nothing was sent.',
+  LENDING_POSITION_UNAVAILABLE: 'Position actions are not available on this page right now. Open the position in chat or in the Editor; nothing was sent.',
+  LIQUIDITY_POSITION_CHOICE_INVALID: 'This action is not available for this position as it was last read. Refresh the positions and try again; nothing was sent.',
+  UNISWAP_POSITION_POOL_MISMATCH: 'This position’s pool no longer matches FloFi’s verified pool. Refresh the positions; nothing was sent.',
+  ORCA_POSITION_POOL_MISMATCH: 'This position’s pool no longer matches FloFi’s verified pool. Refresh the positions; nothing was sent.',
+  UNISWAP_POSITION_NETWORK_UNSUPPORTED: 'FloFi cannot prepare actions for Uniswap positions on this network yet. You can manage it on Uniswap; nothing was sent.',
+};
 export function PreparationRefusal({ code, startNew }: { code: string; startNew: () => void }) {
   const { t } = useLocale();
   if (code === 'POSITION_WORKFLOW_HAS_OTHER_STEPS') return <div role="alert" className={styles.actions} data-position-refusal={code}>
@@ -498,5 +533,5 @@ export function PreparationRefusal({ code, startNew }: { code: string; startNew:
   </div>;
   return <p role="alert" data-position-refusal={code}>{t(code === 'POSITION_WORKFLOW_EXECUTING'
     ? 'Your current workflow is still being executed or checked. Follow it in Operate; prepare this position once it has finished. Nothing was changed.'
-    : 'This position could not be prepared. Nothing was simulated or sent. Refresh the positions and try again.')}</p>;
+    : PREPARATION_REASONS[code] ?? 'This position could not be prepared. Nothing was simulated or sent. Refresh the positions and try again.')}</p>;
 }

@@ -3,7 +3,7 @@
 // nothing signed, swapped, transferred or sent on Bitcoin), with its existing reviewed mark.
 import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
+import { isUniversalAccountSource, UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
 import { BITCOIN_MARK } from '../../domain/network-registry';
 import { docPage } from './docs-content';
 import { SITE_COPY, SITE_NETWORKS } from './site-copy';
@@ -17,8 +17,9 @@ describe('Bitcoin on the site', () => {
     expect(bitcoin).toMatchObject({ mark: BITCOIN_MARK, href: 'https://bitcoin.org/', glyph: false, receiveOnly: true });
     expect(existsSync(new URL(`../../../public${bitcoin.mark}`, import.meta.url))).toBe(true);
     expect(SITE_NETWORKS.filter(network => network.receiveOnly).map(network => network.name)).toEqual(['Bitcoin']);
-    // The code agrees: Bitcoin is the router's one network that is never a source.
-    expect(Object.values(UNIVERSAL_NETWORKS).filter(network => !network.source).map(network => network.key)).toEqual(['bitcoin']);
+    // The code agrees: Bitcoin is the router's one network that never funds an account-wallet route. Its Relay-only bridges (BUILD-BITCOIN-CROSSCHAIN-004)
+    // are off unless the deployment enables them, so the public copy still claims receiving only.
+    expect(Object.values(UNIVERSAL_NETWORKS).filter(network => !isUniversalAccountSource(network.key)).map(network => network.key)).toEqual(['bitcoin']);
     expect(SITE_COPY.EN.home.networksLabel).toBe(`On ${SITE_NETWORKS.length} networks`);
     expect(SITE_COPY.PT.home.networksLabel).toBe(`Em ${SITE_NETWORKS.length} redes`);
   });
@@ -36,7 +37,20 @@ describe('Bitcoin on the site', () => {
       const table = docPage(language, 'supported-networks')!.sections.find(section => section.id === 'network-overview')!.blocks.find(block => block.kind === 'table');
       if (table?.kind !== 'table') throw new Error('network overview table missing');
       const row = table.rows.find(([name]) => name![0] === 'Bitcoin')!;
-      expect(String(row[1]![0]), language).toMatch(language === 'EN' ? /^Destination only: .*no Bitcoin swap, transfer or send\.$/ : /^Somente destino: .*sem swap, transferência ou envio em Bitcoin\.$/);
+      // BUILD-BITCOIN-WALLET-003: Bitcoin stays destination-only for routes; native BTC sends between Bitcoin addresses are owner-signed in UniSat.
+      expect(String(row[1]![0]), language).toMatch(language === 'EN' ? /^Destination only: .*signed by the owner in UniSat.*no Bitcoin swap and no BTC-origin route\.$/
+        : /^Somente destino: .*assinado pelo dono na UniSat.*sem swap em Bitcoin e sem rota com origem em BTC\.$/);
     }
+  });
+  it('BUILD-BITCOIN-WALLET-003: names native BTC sending only when the deployment offers it, and never a BTC-origin route', async () => {
+    const { bitcoinSendingPublic } = await import('../../server/bitcoin-wallet/availability');
+    const { capabilityRows } = await import('./site-copy');
+    expect(bitcoinSendingPublic({})).toBe(false);
+    expect(bitcoinSendingPublic({ GRYLOO_BITCOIN_TRANSFER: 'live' })).toBe(false);
+    expect(bitcoinSendingPublic({ GRYLOO_BITCOIN_TRANSFER: 'live', GRYLOO_BITCOIN_TRANSFER_OWNER_EXECUTION: 'MAINNET_OWNER_APPROVED' })).toBe(true);
+    expect(capabilityRows('EN', false).find(([name]) => name === 'Bitcoin')).toEqual(['Bitcoin', '—', 'Receive native BTC only', '—', '—', '—']);
+    expect(capabilityRows('EN', true).find(([name]) => name === 'Bitcoin')).toEqual(['Bitcoin', '—', 'Receive native BTC only', 'Native BTC', '—', '—']);
+    expect(capabilityRows('PT', true).find(([name]) => name === 'Bitcoin')).toEqual(['Bitcoin', '—', 'Só receber BTC nativo', 'BTC nativo', '—', '—']);
+    expect(capabilityRows('EN', true).filter(([name]) => name !== 'Bitcoin')).toEqual(capabilityRows('EN', false).filter(([name]) => name !== 'Bitcoin'));
   });
 });

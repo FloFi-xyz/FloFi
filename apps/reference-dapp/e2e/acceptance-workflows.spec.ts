@@ -274,7 +274,7 @@ test('an owned execution record opens while every Server Action of the page is s
   expect(reads.filter(view => view === 'list')).toHaveLength(1);
 });
 
-for (const [initialChain, initialLabel] of [['0x1', 'Ethereum Mainnet'], ['0xaa36a7', 'Ethereum Sepolia']] as const) {
+for (const [initialChain, initialLabel] of [['0x1', 'Ethereum (1)'], ['0xaa36a7', 'Ethereum Sepolia']] as const) {
 test(`header tracks external chain changes and reloads the actual provider on ${initialLabel}`, async ({ page, networkGuard }) => {
   const owner = createTestWallet(); await resetJourneyHarness([owner]); await installJourneyWallet(page, [owner], { chain: initialChain }); await openBuilder(page);
   const header = page.getByRole('group', { name: 'Wallet connection' });
@@ -282,7 +282,7 @@ test(`header tracks external chain changes and reloads the actual provider on ${
   await expect(header).toContainText(owner.address.slice(0, 6));
   await expect(walletSlot).toHaveAttribute('title', new RegExp(initialLabel.replace(/[()]/g, '\\$&')));
   await reloadBuilder(page); await expect(walletSlot).toHaveAttribute('title', new RegExp(initialLabel.replace(/[()]/g, '\\$&')));
-  for (const [chain, label] of [['0x2105', 'Base (8453)'], ['0x1', 'Ethereum Mainnet'], ['0xa4b1', 'Arbitrum (42161)'], ['0x14a34', 'Base Sepolia'], ['0xaa36a7', 'Ethereum Sepolia'], ['0xdeadbeef', 'Other chain (0xdeadbeef)']]) {
+  for (const [chain, label] of [['0x2105', 'Base (8453)'], ['0x1', 'Ethereum (1)'], ['0xa4b1', 'Arbitrum (42161)'], ['0x14a34', 'Base Sepolia'], ['0xaa36a7', 'Ethereum Sepolia'], ['0xdeadbeef', 'Other chain (0xdeadbeef)']]) {
     await setWalletChain(page, chain!);
     await expect(header).toContainText(owner.address.slice(0, 6));
     await expect(walletSlot).toHaveAttribute('title', new RegExp(label!.replace(/[()]/g, '\\$&')));

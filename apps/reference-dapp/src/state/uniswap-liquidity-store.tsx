@@ -6,14 +6,15 @@ import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts'
 import { useWorkflow } from './workflow-store';
 import { injected, useBuild009Wallet } from './build009-wallet-store';
 import { uniswapLiquidityChainHex, uniswapLiquidityWalletTransactionMatches } from '../wallet/uniswap-liquidity-eip1193';
-import { uniswapLiquidityBegin, uniswapLiquidityHandoff, uniswapLiquidityInvalidate, uniswapLiquidityMode, uniswapLiquidityObserve, uniswapLiquidityPrice,
-  uniswapLiquidityRefresh, uniswapLiquidityReport, uniswapLiquidityReview, uniswapLiquiditySimulate, uniswapLiquidityStatus, uniswapLiquidityWalletFailure,
-  uniswapLiquidityInfo, catalogLiquidityInfo, catalogLiquidityMode } from '../app/uniswap-liquidity-action';
-import { CATALOG_NETWORK_IDENTITIES, networkIdentity } from '../domain/network-registry';
+import { uniswapLiquidityBegin, uniswapLiquidityHandoff, uniswapLiquidityInvalidate, uniswapLiquidityObserve, uniswapLiquidityPrice,
+  uniswapLiquidityRefresh, uniswapLiquidityReport, uniswapLiquidityReview, uniswapLiquiditySimulate, uniswapLiquidityStatus, uniswapLiquidityWalletFailure } from '../app/uniswap-liquidity-action';
+import { networkIdentity } from '../domain/network-registry';
 import type { UniswapLiquidityPrice, UniswapLiquidityRecord, UniswapWalletDiagnostic } from '../server/uniswap-liquidity-service';
 import { observeWalletNonce, walletNonceRefusal } from '../domain/wallet-nonce';
 import { UNISWAP_REFRESH_IN_PLACE, uniswapRunResumable } from '../domain/uniswap-liquidity-continuation';
 import { OBSERVATION_TIMEOUT_MS, observeUntilSettled } from '../domain/observation-schedule';
+import { catalogLiquidity } from './capability-probe';
+import { deploymentCapability } from './capability-snapshot';
 
 const KEY = 'flofi:uniswap-liquidity:run';
 const REFUSALS = [4001, 4100, 4200];
@@ -81,16 +82,22 @@ export function UniswapLiquidityProvider({ children }: { children: ReactNode }) 
   }
   useEffect(() => {
     let mounted = true;
-    const sources: readonly (readonly [string, () => Promise<string>, () => Promise<{ ok: true; value: { executionEnabled: boolean } } | { ok: false; code: string }>])[] = [
-      ['testnet', uniswapLiquidityMode, uniswapLiquidityInfo],
-      ...CATALOG_NETWORK_IDENTITIES.map(network => [network.chain, () => catalogLiquidityMode(network.chain), () => catalogLiquidityInfo(network.chain)] as const)];
-    for (const [network, mode, info] of sources)
-      mode().then(value => {
-        if (!mounted) return;
-        setNetworks(current => ({ ...current, [network]: { executionEnabled: false, ...current[network], available: value !== 'off' } }));
-        if (value !== 'off') info().then(result => { if (mounted && result.ok) setNetworks(current => ({ ...current, [network]: { available: true, ...current[network], executionEnabled: result.value.executionEnabled } })); })
-          .catch(() => undefined);
-      }).catch(() => undefined);
+    // The testnet journey keeps its own probes; the catalog networks are read in one server action (P06), shared with the position store.
+    deploymentCapability('uniswapTestnetMode').then(value => {
+      if (!mounted) return;
+      setNetworks(current => ({ ...current, testnet: { executionEnabled: false, ...current.testnet, available: value !== 'off' } }));
+      if (value !== 'off') deploymentCapability('uniswapTestnetInfo').then(result => { if (mounted && result.ok) setNetworks(current => ({ ...current, testnet: { available: true, ...current.testnet, executionEnabled: result.value.executionEnabled } })); })
+        .catch(() => undefined);
+    }).catch(() => undefined);
+    catalogLiquidity().then(capabilities => {
+      if (!mounted) return;
+      setNetworks(current => {
+        const next = { ...current };
+        for (const [network, { mode, executionEnabled }] of Object.entries(capabilities))
+          next[network] = { ...current[network], available: mode !== 'off', executionEnabled: mode !== 'off' && executionEnabled === true };
+        return next;
+      });
+    }).catch(() => undefined);
     try {
       const pointer = JSON.parse(window.localStorage.getItem(KEY) ?? 'null') as { id?: unknown; hash?: unknown } | null;
       if (pointer && typeof pointer.id === 'string' && /^(?:unilp|rhlp|balp|arlp|etlp)-[a-f0-9]{32}$/.test(pointer.id)) (async () => {

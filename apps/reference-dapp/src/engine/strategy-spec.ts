@@ -26,6 +26,14 @@ export const DESTINATION_ONLY_NETWORK_IDS = ['bitcoin'] as const;
 export type DestinationNetworkId = NetworkId | (typeof DESTINATION_ONLY_NETWORK_IDS)[number];
 export const isDestinationOnlyNetwork = (id: unknown): id is (typeof DESTINATION_ONLY_NETWORK_IDS)[number] => (DESTINATION_ONLY_NETWORK_IDS as readonly unknown[]).includes(id);
 /**
+ * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: Bitcoin is also a bridge source (a Bitcoin-origin conversion, Relay only, signed by the owner's own UniSat wallet
+ * in FloFi). It stays no account network: no other action names it as a source, and only a native BTC transfer names it as its network.
+ */
+export const BITCOIN_ORIGIN_SOURCE_IDS = ['bitcoin'] as const;
+export type BridgeSourceNetworkId = NetworkId | (typeof BITCOIN_ORIGIN_SOURCE_IDS)[number];
+/** Whether a bridge strategy is funded in native BTC from the owner's Bitcoin wallet (its source is Bitcoin Mainnet). */
+export const isBitcoinOriginBridge = (spec: { readonly action: string; readonly sourceNetwork?: unknown }): boolean => spec.action === 'bridge' && spec.sourceNetwork === 'bitcoin';
+/**
  * BUILD-FLOFI-MAINNET-PRODUCT-001: the test networks. The engine composes them (CI and engineering certification), but the public product's
  * schema never offers them and every public surface refuses them (`platform/strategy.ts`, `domain/network-scope.ts`).
  */
@@ -75,18 +83,28 @@ const BridgeAsset = bridgeAsset('Asset spent on sourceNetwork: its native coin (
 const BridgeOutputAsset = bridgeAsset('Asset received on destinationNetwork when it differs from `asset` (e.g. ETH on base → USDC on arbitrum-one). ' +
   'The route converts it in flight: this is ONE bridge step (a Universal Bridge card); never add a separate swap step and never invent an amount for it. ' +
   'Omit to receive the same asset (USDC/USDG → the destination\'s dollar stablecoin, a native coin → the destination\'s native coin).');
+/**
+ * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: `bitcoin` as a bridge SOURCE is a Bitcoin-origin conversion: native BTC from the owner's own proven UniSat
+ * wallet (signed in FloFi, never by an agent) through Relay only, to an asset of the verified route matrix (`BITCOIN_ORIGIN_RELAY_OUTPUTS`).
+ */
+const BITCOIN_ORIGIN_SOURCE_TEXT = 'bitcoin = Bitcoin Mainnet as the source: native BTC (asset "BTC") from the owner\'s own UniSat wallet, signed in FloFi, through Relay only, ' +
+  'to ETH or USDC on ethereum and base, ETH, USDC or USDT on arbitrum-one, SOL, USDC or USDT on solana, ETH or USDG on robinhood. Omit recipient to deliver to the ' +
+  'owner\'s connected wallet of the destination network.';
 const Bridge = Type.Object({
   version: Type.Optional(Version), action: Type.Literal('bridge'),
-  sourceNetwork: enumOf(['base-sepolia', 'base', 'arbitrum-one', 'robinhood', 'ethereum', 'solana'] as const, 'Source network. Every mainnet (solana, base, arbitrum-one, ethereum, ' +
-    'robinhood) bridges to every other mainnet (real funds); base-sepolia pairs only with arbitrum-sepolia (test USDC). Routes are discovered live and shown with their provider at Review.'),
+  sourceNetwork: enumOf(['base-sepolia', 'base', 'arbitrum-one', 'robinhood', 'ethereum', 'solana', 'bitcoin'] as const, 'Source network. Every mainnet (solana, base, arbitrum-one, ethereum, ' +
+    'robinhood) bridges to every other mainnet (real funds); base-sepolia pairs only with arbitrum-sepolia (test USDC). Routes are discovered live and shown with their provider at Review. ' +
+    BITCOIN_ORIGIN_SOURCE_TEXT),
   destinationNetwork: enumOf(['arbitrum-sepolia', 'arbitrum-one', 'robinhood', 'base', 'ethereum', 'solana', 'bitcoin'] as const, 'Destination network (a different network from the source). ' +
     'bitcoin = Bitcoin Mainnet: buys NATIVE BTC (outputAsset "BTC", never WBTC/cbBTC) delivered to an explicit Bitcoin `recipient` address, which is required.'),
   asset: BridgeAsset,
   amount: Decimal('Source token amount as a decimal string, e.g. "5".'),
   /** BUILD-CROSSCHAIN-UNIVERSAL-001 */
   outputAsset: Type.Optional(BridgeOutputAsset),
-  routing: Type.Optional(enumOf(['auto', 'best', 'relay', 'lifi', 'mayan', 'across'] as const, 'Provider policy. auto = the certified Router (LI.FI first, then direct Across) for its USDC/USDG EVM pairs, ' +
-    'otherwise best; best = every provider is asked and the executable route with the highest guaranteed minimum is chosen; relay, lifi, mayan, across = only that provider (execution eligibility is checked separately). Default auto.')),
+  routing: Type.Optional(enumOf(['auto', 'best', 'relay', 'lifi', 'mayan', 'across', 'layerzero'] as const, 'Provider policy. auto = the certified Router (LI.FI first, then direct Across) for its USDC/USDG EVM pairs, ' +
+    'otherwise best; best = every provider is asked and the executable route with the highest guaranteed minimum is chosen (beside a LayerZero route, the lowest total cost, ' +
+    'its messaging fee and gas included; refused as UNIVERSAL_ROUTES_NOT_COMPARABLE when that cannot be compared safely); relay, lifi, mayan, across = only that provider ' +
+    '(execution eligibility is checked separately); layerzero = only the LayerZero OFT, for canonical BRS → BRS between base, ethereum and solana (from base or ethereum). Default auto.')),
   slippageBps: Type.Optional(Slippage),
   recipient: Type.Optional(Type.Union([EvmAddress('EVM destination recipient.'), SolanaAddress('Solana destination recipient wallet.'), BitcoinAddress],
     { description: 'Destination recipient in the destination network\'s address format. Omit to deliver to the signing wallet (same ecosystem) or to the wallet of the destination ' +
@@ -180,18 +198,19 @@ const LendingComposition = Type.Object({
 /** BUILD-RH-002: a transfer on Robinhood Chain (real funds): native ETH or an official catalog asset, to the signing wallet or a recipient. BUILD-BASE-001: and Base. */
 const Transfer = Type.Object({
   version: Type.Optional(Version), action: Type.Literal('transfer'),
-  network: enumOf(['robinhood', 'base', 'arbitrum-one', 'ethereum', 'solana', 'solana-devnet', 'ethereum-sepolia', 'robinhood-testnet'] as const, 'The network of this same-chain transfer. ' +
-    'robinhood, base, arbitrum-one, ethereum and solana move real funds; solana-devnet moves valueless test tokens. ethereum-sepolia and robinhood-testnet support native test-ETH self-transfers only.'),
-  asset: Type.Union([Type.Literal('ETH'), Type.Literal('SOL'), CatalogSymbol], { description: 'EVM: native ETH, or a symbol or whole name of the selected network\'s ' +
-    'validated official catalog. Solana: SOL, USDC or USDT (solana-devnet: SOL or devUSDC), or an SPL token mint address together with decimals and tokenProgram.' }),
+  network: enumOf(['robinhood', 'base', 'arbitrum-one', 'ethereum', 'solana', 'solana-devnet', 'ethereum-sepolia', 'robinhood-testnet', 'bitcoin'] as const, 'The network of this same-chain transfer. ' +
+    'robinhood, base, arbitrum-one, ethereum, solana and bitcoin move real funds; solana-devnet moves valueless test tokens. ethereum-sepolia and robinhood-testnet support native test-ETH self-transfers only. ' +
+    'bitcoin: native BTC on Bitcoin Mainnet only (never WBTC or another token), to an explicit Bitcoin address, signed in the owner\'s own Bitcoin wallet. Converting BTC to an asset of another network is a bridge with sourceNetwork bitcoin, never a transfer.'),
+  asset: Type.Union([Type.Literal('ETH'), Type.Literal('SOL'), Type.Literal('BTC'), CatalogSymbol], { description: 'EVM: native ETH, or a symbol or whole name of the selected network\'s ' +
+    'validated official catalog. Solana: SOL, USDC, USDT or BRS (solana-devnet: SOL or devUSDC), or an SPL token mint address together with decimals and tokenProgram. Bitcoin: BTC only.' }),
   amount: Decimal('Amount as a decimal string.'),
-  recipient: Type.Optional(Type.Union([EvmAddress('EVM recipient.'), SolanaAddress('Solana recipient wallet address.')], { description: 'Recipient. EVM: omit to transfer ' +
-    'to the wallet that signs in the FloFi app (bound at Review). Solana: required — the destination wallet; FloFi never substitutes the signing wallet.' })),
+  recipient: Type.Optional(Type.Union([EvmAddress('EVM recipient.'), SolanaAddress('Solana recipient wallet address.'), BitcoinAddress], { description: 'Recipient. EVM: omit to transfer ' +
+    'to the wallet that signs in the FloFi app (bound at Review). Solana and Bitcoin: required — the destination address; FloFi never substitutes the signing wallet.' })),
   decimals: Type.Optional(Type.Integer({ minimum: 0, maximum: 18, description: 'Solana SPL mint transfers only: the token\'s decimals (verified on chain).' })),
   tokenProgram: Type.Optional(enumOf(['spl-token', 'token-2022'] as const, 'Solana SPL mint transfers only: the token program (verified on chain).')),
 }, strict);
 /**
- * BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (WS02): one Batch Payment: one source wallet, one mainnet (EVM, or Solana for SOL, USDC and USDT; KAN-20), one asset, 2..8 recipients each with its
+ * BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (WS02): one Batch Payment: one source wallet, one mainnet (EVM, or Solana for SOL, USDC, USDT and BRS; KAN-20), one asset, 2..8 recipients each with its
  * own exact amount. It is ONE operation (one step of a workflow) whose ordered manifest the workflow hash binds; FloFi executes it only as one atomic
  * authorization of the owner's own wallet (every payment settles, or none does), and refuses it where that is not available. Each recipient counts
  * as one step of the workflow's 8-step budget.
@@ -214,19 +233,19 @@ const BatchPayment = Type.Object({
   recipients: Type.Array(BatchPaymentLine, { minItems: 2, maxItems: 8, description: BATCH_PAYMENT_RECIPIENTS_DESCRIPTION }),
 }, strict);
 /**
- * KAN-20: a Solana mainnet-beta Batch Payment of SOL, USDC or USDT (the verified Solana transfer registry): ONE atomic transaction the owner's own
+ * KAN-20: a Solana mainnet-beta Batch Payment of SOL, USDC, USDT or BRS (the verified Solana transfer registry): ONE atomic transaction the owner's own
  * wallet signs. Recipients are base58 wallet keys kept exactly as given (letter case is part of the key).
  */
-export const SOLANA_BATCH_PAYMENT_ASSET_IDS = ['SOL', 'USDC', 'USDT'] as const;
+export const SOLANA_BATCH_PAYMENT_ASSET_IDS = ['SOL', 'USDC', 'USDT', 'BRS'] as const;
 const SolanaBatchPaymentLine = Type.Object({
   recipient: SolanaAddress('Recipient Solana wallet address (base58), exactly as the person gave it: letter case matters, never change, shorten or lower-case it. ' +
     'Never invent, guess or substitute one; each recipient at most once. Never the paying wallet itself, a program, a sysvar or a token mint.'),
-  amount: Decimal('This recipient\'s exact amount, as a decimal string, at most 9 decimals for SOL and 6 for USDC or USDT (the same amount for each recipient only when the person asked for equal amounts).'),
+  amount: Decimal('This recipient\'s exact amount, as a decimal string, at most 9 decimals for SOL and 6 for USDC, USDT or BRS (the same amount for each recipient only when the person asked for equal amounts).'),
 }, strict);
 const SolanaBatchPayment = Type.Object({
   version: Type.Optional(Version), action: Type.Literal('batch_payment'),
   network: Type.Literal('solana', { description: 'Solana mainnet-beta (real funds).' }),
-  asset: enumOf(SOLANA_BATCH_PAYMENT_ASSET_IDS, 'SOL, or USDC or USDT (SPL Token). Every recipient receives this one asset; no other Solana token is paid in a batch.'),
+  asset: enumOf(SOLANA_BATCH_PAYMENT_ASSET_IDS, 'SOL, or USDC, USDT or BRS (SPL Token; BRS is Nora\'s Brazilian real stablecoin). Every recipient receives this one asset; no other Solana token is paid in a batch.'),
   recipients: Type.Array(SolanaBatchPaymentLine, { minItems: 2, maxItems: 8, description: BATCH_PAYMENT_RECIPIENTS_DESCRIPTION }),
 }, strict);
 const BatchPayments = Type.Union([BatchPayment, SolanaBatchPayment], { description: 'One Batch Payment: one source wallet, one network, one asset, 2 to 8 recipients, ' +
@@ -289,7 +308,8 @@ const PUBLIC_EVM_LENDING = ['base', 'arbitrum-one', 'ethereum'] as const;
 // One bridge contract across public MCP, Developer API and the engineering engine.
 const PublicBridge = Type.Object({
   ...Bridge.properties,
-  sourceNetwork: enumOf(PUBLIC_NETWORK_IDS, 'Source mainnet. All 20 directed pairs are representable; provider eligibility is discovered separately.'),
+  sourceNetwork: enumOf([...PUBLIC_NETWORK_IDS, ...BITCOIN_ORIGIN_SOURCE_IDS], 'Source mainnet. All 20 directed pairs are representable; provider eligibility is discovered separately. ' +
+    BITCOIN_ORIGIN_SOURCE_TEXT),
   destinationNetwork: enumOf([...PUBLIC_NETWORK_IDS, ...DESTINATION_ONLY_NETWORK_IDS], 'Destination mainnet, different from the source. bitcoin = Bitcoin Mainnet: ' +
     'buys native BTC (outputAsset "BTC") delivered to the required Bitcoin `recipient` address.'),
 }, strict);
@@ -330,12 +350,13 @@ const PublicLiquidity = Type.Object({
 }, strict);
 const PublicTransfer = Type.Object({
   version: Type.Optional(Version), action: Type.Literal('transfer'),
-  network: enumOf(['robinhood', 'base', 'arbitrum-one', 'ethereum', 'solana'] as const, 'The network of this same-chain transfer (real funds).'),
-  asset: Type.Union([Type.Literal('ETH'), Type.Literal('SOL'), CatalogSymbol], { description: 'EVM: native ETH, or a symbol or whole name of the selected network\'s ' +
-    'validated official catalog. Solana: SOL, USDC or USDT, or an SPL token mint address together with decimals and tokenProgram.' }),
+  network: enumOf(['robinhood', 'base', 'arbitrum-one', 'ethereum', 'solana', 'bitcoin'] as const, 'The network of this same-chain transfer (real funds). bitcoin: native BTC on ' +
+    'Bitcoin Mainnet only (never WBTC or another token), to an explicit Bitcoin address, signed in the owner\'s own Bitcoin wallet. Converting BTC to an asset of another network is a bridge with sourceNetwork bitcoin, never a transfer.'),
+  asset: Type.Union([Type.Literal('ETH'), Type.Literal('SOL'), Type.Literal('BTC'), CatalogSymbol], { description: 'EVM: native ETH, or a symbol or whole name of the selected network\'s ' +
+    'validated official catalog. Solana: SOL, USDC, USDT or BRS, or an SPL token mint address together with decimals and tokenProgram. Bitcoin: BTC only.' }),
   amount: Decimal('Amount as a decimal string.'),
-  recipient: Type.Optional(Type.Union([EvmAddress('EVM recipient.'), SolanaAddress('Solana recipient wallet address.')], { description: 'Recipient. EVM: omit to transfer ' +
-    'to the wallet that signs in the FloFi app (bound at Review). Solana: required — the destination wallet; FloFi never substitutes the signing wallet.' })),
+  recipient: Type.Optional(Type.Union([EvmAddress('EVM recipient.'), SolanaAddress('Solana recipient wallet address.'), BitcoinAddress], { description: 'Recipient. EVM: omit to transfer ' +
+    'to the wallet that signs in the FloFi app (bound at Review). Solana and Bitcoin: required — the destination address; FloFi never substitutes the signing wallet.' })),
   decimals: Type.Optional(Type.Integer({ minimum: 0, maximum: 18, description: 'Solana SPL mint transfers only: the token\'s decimals (verified on chain).' })),
   tokenProgram: Type.Optional(enumOf(['spl-token', 'token-2022'] as const, 'Solana SPL mint transfers only: the token program (verified on chain).')),
 }, strict);

@@ -43,11 +43,11 @@ import { CopyValue } from './copy-value';
 import { TechnicalBody, TechnicalGroup } from './technical-body';
 import { WALLET_BATCH_OUTCOME_UNKNOWN, canEndWorkflow, haltedAs, walletBatchRefusalCode } from '../workflow-runs/state-machine';
 import { useLocale } from '../i18n/locale';
+import { revalidatePortfolio } from '../appv2/portfolio-store';
 import { batchHandout, batchSponsorshipOf, evmWalletKind, isCirclePaid, keepBatchHandout, sendWalletBatch, signCirclePaidGroup, signSolanaGroup, signUserOperation,
   walletBatchHashes, walletProfile } from './user-funded-browser';
 import { useWalletProof } from './wallet-proof';
 import { OBSERVATION_TIMEOUT_MS } from '../domain/observation-schedule';
-import { FLIGHT_REFUSAL_MESSAGES } from '../domain/flight-refusal';
 import { EXECUTION_PHASE_LABEL } from '../domain/execution-phase';
 import { awaitedDelivery, networkLabel, runProgress, runStepPhase } from '../workflow-runs/run-step-phase';
 
@@ -334,6 +334,14 @@ export function useEditorWorkflowRun(input: { readonly conversationId?: string |
   const [updated, setUpdated] = useState<EditorWorkflowRunState['updated']>([]);
   // A HALTED run no longer asks the updated minimums (Resume or End takes over): their notice goes with the question.
   useEffect(() => { if (run?.state === 'HALTED' && phase !== 'confirm-update' && updated.length) setUpdated([]); }, [run?.state, phase, updated.length]);
+  // P02/P03 (BUILD-FLOFI-PRODUCT-FIX-004): a run that settles after this page followed it (it may have moved funds) has the shared balance answer read
+  // again once, so the sidebar, Portfolio, the token selector and the amount shortcuts stop showing the balances from before it.
+  const seenState = useRef<string | null>(null);
+  useEffect(() => {
+    const previous = seenState.current, now = run?.state ?? null;
+    seenState.current = now;
+    if (previous && previous !== now && (now === 'COMPLETED' || now === 'HALTED' || now === 'FAILED' || now === 'ATTENTION')) revalidatePortfolio();
+  }, [run?.state]);
   const pendingSend = useRef<{ approvalId: string; index: number } | null>(null);
   /** `refusedGroup`, also as a ref: a status update retires the refusal once that group was answered or stopped (`refusalSettled`). */
   const [refusedGroup, setRefusedGroup] = useState<number | null>(null);
@@ -1009,8 +1017,6 @@ const SOLANA_BATCH_RUN_REFUSAL: Readonly<Record<string, string>> = {
  * Review's own refusal that names its step uses `STEP_REFUSAL` instead.
  */
 export const EXECUTION_REFUSAL: Readonly<Record<string, string>> = {
-  // P0: Flight Beta refusals (wallet not linked to the account, session ended, access not active) in plain words.
-  ...FLIGHT_REFUSAL_MESSAGES,
   BORROW_UNSAFE_HEALTH_FACTOR: 'This Borrow would leave your Aave health factor below 2.0 after the batch. Lower the Borrow amount or supply more collateral.',
   SIMULATION_REVERTED: 'FloFi simulated the whole batch and one of its calls would fail on chain now, so your wallet was not asked. Check the amounts, balances and allowances, then try again.',
   SWAP_MINIMUM_NOT_MET: 'A swap in this batch would deliver less than its signed minimum now, so your wallet was not asked. Try again for a fresh quote.',
@@ -1539,6 +1545,8 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
   const explorerOf = (step: RunView['steps'][number]) => step.outcome?.submissions.find(tx => tx.explorerUrl)?.explorerUrl
     ?? groupOfStep(step.index)?.submissions.find(tx => tx.explorerUrl)?.explorerUrl ?? null;
   const authorizingHere = due || state.updated.length > 0 || ['authorizing', 'proving', 'wallet', 'confirming', 'confirm-update'].includes(phase);
+  // BUILD-FLOFI-PRODUCT-FIX-005 (P01): the status dot pulses only while the run waits for its reconciliation and nothing is asked of the owner here.
+  const runProcessing = run?.state === 'RUNNING' && run.nextAction === 'WAITING_FOR_RECONCILIATION' && !authorizingHere;
   const runFee = (g: RunView['groups'][number]): string | null => {
     const reviewed = review?.groups.find(x => x.index === g.index);
     if (g.gasPaid) return paidWords(g.gasPaid, g.chain);
@@ -1556,7 +1564,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
   const principalRows = (group: Pick<EditorExecutionReview['groups'][number], 'batches'>) => group.batches?.map(batch =>
     <div key={`principal-${batch.payments[0]!.index}`}><dt>{tr('Planned total')}</dt><dd className="numeric"><TokenAmountText value={batch.principal.text}/></dd></div>) ?? [];
   const runSummary = run && runStatus && <div className="editor-run-summary" data-run-status={runStatus[1]}>
-    <p className="review-panel-validity editor-run-status" data-tone={runStatus[1]} role="status"><span className="simulation-status-dot" aria-hidden="true"/>{tr(runStatus[0])}</p>
+    <p className="review-panel-validity editor-run-status" data-tone={runStatus[1]} role="status"><span className="simulation-status-dot" data-processing={runProcessing ? 'true' : undefined} aria-hidden="true"/>{tr(runStatus[0])}</p>
     <ol className="editor-run-summary-steps" aria-label={tr('Steps')}>
       {run.steps.map(step => {
         const reviewed = review?.steps.find(s => s.index === step.index) ?? null, planned = plannedOf(step.index), group = groupOfStep(step.index);

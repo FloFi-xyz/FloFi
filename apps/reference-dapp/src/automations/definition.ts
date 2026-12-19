@@ -44,10 +44,11 @@ const LimitsInput = Type.Object({
   maxSlippageBps: Type.Union([Type.Integer({ minimum: 0, maximum: 10_000 }), Type.Null()]),
 }, strict);
 /**
- * BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: a route names the asset it trades (native ETH, WETH, SOL; BTC has no route), never a substitute; its price
+ * BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: a route names the asset it trades (native ETH, WETH, SOL; native BTC), never a substitute; its price
  * is observed through `observedOf` (WETH → ETH).
  */
-const RouteAction = Type.Object({ kind: Type.Literal('ROUTE'), asset: literalUnion(TRADED_ASSETS), side: literalUnion(['BUY', 'SELL'] as const),
+const RouteAction = Type.Object({ kind: Type.Literal('ROUTE'), asset: literalUnion(TRADED_ASSETS), bitcoinSource: Type.Optional(Type.String({ maxLength: 90 })), quote: Type.Optional(Type.String({ maxLength: 4 })),
+  recipient: Type.Optional(Type.String({ maxLength: 90 })), side: literalUnion(['BUY', 'SELL'] as const),
   network: literalUnion(['base', 'base-sepolia', 'ethereum-sepolia', 'solana', 'solana-devnet', 'ethereum', 'arbitrum-one', 'robinhood'] as const), amount: Decimal,
   slippageBps: Type.Integer({ minimum: 0, maximum: 10_000 }) }, strict);
 /** CG-008: a mainnet token by network and address (Market Intelligence). The symbol is display only; control, bidirectional and invisible characters are refused. */
@@ -86,6 +87,8 @@ const schema = compileSchema<AutomationInput>(AutomationInputSchema);
 
 /** The normalized definition stored with a rule (`automation_rules.definition`). */
 export type Definition = {
+  readonly bitcoinSource?: string;
+  readonly bitcoinAccount?: string;
   readonly schedule: Schedule | null;
   readonly condition: (PriceCondition & { readonly checkEveryMinutes: number }) | null;
   readonly watch: { readonly assets: readonly (typeof OBSERVED_ASSETS)[number][]; readonly tokens?: readonly MarketToken[] } | null;

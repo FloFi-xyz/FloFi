@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { publicSwapAvailability as probePublicSwapAvailability } from '../app/public-testnet-action';
 import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { parseRobinhoodStockTokenRegistry, robinhoodNetworkCatalog } from '@defi-workflow-engine/action-registry';
@@ -15,6 +16,8 @@ import { registerNetworkCatalog, resetNetworkCatalogs } from '../domain/asset-ca
 import { floFiRefusal, publicSwapMessage, rejected } from './public-testnet-store';
 import { FloFiProviderError } from '../wallet/flofi-evm-provider';
 
+// BUILD-FLOFI-PRODUCT-FIX-004 (P02): the page's capability snapshot asks the (mocked) action itself, on every call, as the store's own probe did.
+vi.mock('./capability-snapshot', () => ({ deploymentCapability: (key: string) => key === 'publicSwapAvailability' ? probePublicSwapAvailability() : Promise.reject(new Error('CAPABILITY_UNAVAILABLE')) }));
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 const f = vi.hoisted(() => ({ workflow: null as Workflow | null, restore: vi.fn(), session: vi.fn() }));
 vi.mock('./workflow-store', () => ({ useWorkflow: () => ({ state: { workflow: f.workflow }, runtimeWorkflow: f.workflow, restoreWorkflow: f.restore }) }));

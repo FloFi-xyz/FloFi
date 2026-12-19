@@ -36,7 +36,7 @@ describe('BUILD-PRIVACY-008 privacy journal store (PostgreSQL)', { timeout: 120_
     const daily = { frequency: 'DAILY', timezone: 'UTC', monthday: null, weekday: null } as const;
     await run({ op: 'create', id, sealed: SEALED, cadence: { ...daily, local_time: '11:00' } }, new Date('2026-03-02T10:00:00Z'));
     await sweepPrivateSchedules({ host: { db, tenantId: 'default' }, notifier: null } as Parameters<typeof sweepPrivateSchedules>[0], due, 10);
-    expect(await run({ op: 'authorize', id, due: due.toISOString() }, due)).toBe(true);
+    expect(await run({ op: 'authorize', id, due: due.toISOString() }, due)).toEqual(expect.any(String));
     const noon = new Date('2026-03-02T12:00:00Z');
     // Today's payment was signed at 11:00: moving the time to 13:00 must not ask for today again.
     expect(await run({ op: 'reschedule', id, cadence: { ...daily, local_time: '13:00' } }, noon)).toBe(true);
@@ -61,15 +61,18 @@ describe('BUILD-PRIVACY-008 privacy journal store (PostgreSQL)', { timeout: 120_
     const tick = (at: Date) => sweepPrivateSchedules({ host: { db, tenantId: 'default' }, notifier: null } as Parameters<typeof sweepPrivateSchedules>[0], at, 10);
     await run({ op: 'create', id, sealed: SEALED, cadence: { frequency: 'DAILY', timezone: 'UTC', monthday: null, weekday: null, local_time: '11:00' } }, new Date('2026-03-02T10:00:00Z'));
     await tick(due);
-    const claim = { id, due: due.toISOString() };
+    const claim = { id, due: due.toISOString(), attempt: due.toISOString() };
     // Nothing to give back while the run is only pending.
     expect(await run({ op: 'release', ...claim }, due)).toBe(false);
-    expect(await run({ op: 'authorize', ...claim }, due)).toBe(true);
+    claim.attempt = String(await run({ op: 'authorize', ...claim }, due));
     expect(await run({ op: 'release', ...claim }, due, OTHER)).toBe(false);
     expect((await Promise.all([run({ op: 'release', ...claim }, due), run({ op: 'release', ...claim }, due)])).sort()).toEqual([false, true]);
     expect(await run({ op: 'list' }, due)).toMatchObject([{ occurrence: 'PENDING' }]);
     // Authorized again, then past the six-hour window: no longer offered.
-    expect(await run({ op: 'authorize', ...claim }, due)).toBe(true);
+    const newer = await run({ op: 'authorize', ...claim }, due);
+    expect(newer).toEqual(expect.any(String));
+    expect(await run({ op: 'release', ...claim }, due)).toBe(false);
+    claim.attempt = String(newer);
     const late = new Date(due.getTime() + 6 * 3_600_000);
     expect(await run({ op: 'release', ...claim }, late)).toBe(false);
     expect(await run({ op: 'list' }, late)).toMatchObject([{ occurrence: 'AUTHORIZED' }]);
@@ -91,7 +94,7 @@ describe('BUILD-PRIVACY-008 privacy journal store (PostgreSQL)', { timeout: 120_
     await Promise.all([tick(first), tick(first)]);
     expect(await run({ op: 'list' }, first)).toMatchObject([{ occurrence: 'PENDING', next_due_at: new Date('2026-04-01T11:00:00Z') }]);
     expect(await run(authorize, first, OTHER)).toBe(false);
-    expect((await Promise.all([run(authorize, first), run(authorize, first)])).sort()).toEqual([false,true]);
+    expect((await Promise.all([run(authorize, first), run(authorize, first)])).map(Boolean).sort()).toEqual([false,true]);
     const second = new Date('2026-04-01T11:00:00Z');
     await tick(second);
     expect(await run({ ...authorize, due: second.toISOString() }, new Date(second.getTime()+21600000))).toBe(false);

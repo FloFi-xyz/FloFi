@@ -46,7 +46,7 @@ it('applies only the certified 0045 on exact schema 44; refuses below 44; reruns
   expect(applied, applied.stderr).toMatchObject({ code: 0, stderr: '' });
   expect(JSON.parse(applied.stdout)).toEqual({ tenantId: 'default', applied: [45] });
   expect(await installed()).toBe(true);
-  expect((await db.query('SELECT version, name, sha256 FROM schema_migrations WHERE version >= 29 ORDER BY version')).rows).toEqual(CERTIFICATE.migrations.map(m => ({ ...m })));
+  expect((await db.query('SELECT version, name, sha256 FROM schema_migrations WHERE version >= 29 ORDER BY version')).rows).toEqual(CERTIFICATE.migrations.slice(0, 17).map(m => ({ ...m })));
   expect(CERTIFICATE.migrations[16]).toMatchObject({ version: 45, name: 'privacy_journal' });
 
   expect(await run('privacy-journal-migrate')).toEqual({ applied: [] });
@@ -54,4 +54,35 @@ it('applies only the certified 0045 on exact schema 44; refuses below 44; reruns
   expect(await migrate(db)).toEqual([]);
   expect(await head()).toBe(45);
   expect(await assertSchemaCompatible(db, SHIPPED_MIGRATIONS)).toMatchObject({ version: 45, application: SHIPPED_MIGRATIONS.length });
+});
+
+it.each([true, false])('converges without replacing historical rows (Flight first %s)', { timeout: 120_000 }, async flightFirst => {
+  t = await createTestDatabase();
+  const db = t.db;
+  const run = (command: Parameters<typeof runAdminCommand>[0]) => runAdminCommand(command, {}, db, 'default');
+  for (const command of TO_SCHEMA_44) await run(command);
+  const flight = 'flight-followups-migrate', privacy = 'privacy-journal-migrate';
+  const first = flightFirst ? flight : privacy, missing = flightFirst ? privacy : flight;
+  expect(await run(first)).toEqual({ applied: [45] });
+  expect(await assertSchemaCompatible(db)).toMatchObject({ version: 45 });
+  const historical = () => db.query('SELECT * FROM schema_migrations WHERE version <= 45 ORDER BY version').then(r => r.rows);
+  const original = await historical();
+  await db.query("INSERT INTO tenants (tenant_id) VALUES ('default') ON CONFLICT DO NOTHING");
+  if (flightFirst) {
+    const entry = 'fle_' + 'a'.repeat(32);
+    await db.query("INSERT INTO flight_list_entries (tenant_id, entry_id, email, flight, language, notice) VALUES ('default', $1, 'user@example.test', 'FIRST', 'EN', 'flight-v1')", [entry]);
+    await db.query("INSERT INTO flight_followups (tenant_id,entry_id,batch_key,subject,message) VALUES ('default',$1,$2,'test','preserved')", [entry, 'follow-' + 'b'.repeat(32)]);
+  } else {
+    const id = 'acct_' + 'a'.repeat(32);
+    await db.query("INSERT INTO flofi_accounts (tenant_id,account_id) VALUES ('default',$1)", [id]);
+    await db.query("INSERT INTO flofi_account_privacy_records VALUES ('default',$1,$2,$3,now(),now())", [id, 'A'.repeat(43) + ':op:' + 'B'.repeat(43), 'QUJD'.repeat(20)]);
+  }
+  const upgrades = await Promise.all([run(missing), run(missing)]);
+  expect(upgrades).toEqual(expect.arrayContaining([{ applied: [46] }, { applied: [] }]));
+  expect(await historical()).toEqual(original);
+  expect(await assertSchemaCompatible(db)).toMatchObject({ version: 46 });
+  expect(await run(privacy)).toEqual({ applied: [] });
+  expect(await run(flight)).toEqual({ applied: [] });
+  expect((await db.query('SELECT message FROM flight_followups')).rows).toEqual(flightFirst ? [{ message: 'preserved' }] : []);
+  expect((await db.query('SELECT sealed FROM flofi_account_privacy_records')).rows).toEqual(flightFirst ? [] : [{ sealed: 'QUJD'.repeat(20) }]);
 });

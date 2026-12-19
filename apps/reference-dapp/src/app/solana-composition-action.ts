@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use server';
-import { withFlightAccess, withFlightOwner } from '../server/flight-access';
 import { ORCA_WHIRLPOOLS_DEVNET as profile } from '@defi-workflow-engine/action-registry';
 import { createFileExecutionStorage } from '@defi-workflow-engine/reference-executor';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
@@ -39,62 +38,44 @@ async function run<T>(method: string, args: readonly unknown[], action: (service
   catch (cause) { const code = cause instanceof Error ? cause.message : ''; return { ok: false, code: /^[A-Z][A-Z0-9_]{2,80}$/.test(code) ? code : 'SOLANA_COMPOSITION_SERVICE_UNAVAILABLE' }; }
 }
 export async function solanaCompositionInfo() {
-  return withFlightAccess(async () => { return run('info', [], async service => ({ executionEnabled: service.executionEnabled }));
-  });
+  return run('info', [], async service => ({ executionEnabled: service.executionEnabled }));
 }
 export async function solanaCompositionSimulate(workflow: SemanticWorkflow, owner: string) {
-  return withFlightAccess(async () => { return run('simulate', [workflow, owner], service => service.simulate(workflow, owner));
-  });
+  return run('simulate', [workflow, owner], service => service.simulate(workflow, owner));
 }
 export async function solanaCompositionReview(id: string, commitment: string, workflow: SemanticWorkflow) {
-  return withFlightAccess(async () => { return run('review', [id, commitment, workflow], service => service.review(id, commitment, workflow));
-  });
+  return run('review', [id, commitment, workflow], service => service.review(id, commitment, workflow));
 }
 export async function solanaCompositionInvalidate(id: string) {
-  return withFlightOwner(async () => { return run('invalidate', [id], service => service.invalidate(id));
-  });
+  return run('invalidate', [id], service => service.invalidate(id));
 }
 export async function solanaCompositionBeginSwap(id: string, owner: string, workflow: SemanticWorkflow) {
-  return withFlightAccess(async () => { return run('beginSwap', [id, owner, workflow], service => service.beginSwap(id, owner, workflow));
-  });
+  return run('beginSwap', [id, owner, workflow], service => service.beginSwap(id, owner, workflow));
 }
 export async function solanaCompositionSubmitSwap(id: string, signedTransaction: string) {
-  return withFlightAccess(async () => { return run('submitSwap', [id, signedTransaction], service => service.submitSwap(id, signedTransaction));
-  });
+  return run('submitSwap', [id, signedTransaction], service => service.submitSwap(id, signedTransaction));
 }
 export async function solanaCompositionPrepareLiquidity(id: string, owner: string, workflow: SemanticWorkflow, positionMint: string) {
-  return withFlightAccess(async () => {
   return run('prepareLiquidity', [id, owner, workflow, positionMint], service => service.prepareLiquidity(id, owner, workflow, positionMint));
-
-  });
 }
 export async function solanaCompositionReviewLiquidity(id: string, commitment: string, workflow: SemanticWorkflow) {
-  return withFlightAccess(async () => {
   return run('reviewLiquidity', [id, commitment, workflow], service => service.reviewLiquidity(id, commitment, workflow));
-
-  });
 }
 export async function solanaCompositionBeginLiquidity(id: string, owner: string, workflow: SemanticWorkflow) {
-  return withFlightAccess(async () => { return run('beginLiquidity', [id, owner, workflow], service => service.beginLiquidity(id, owner, workflow));
-  });
+  return run('beginLiquidity', [id, owner, workflow], service => service.beginLiquidity(id, owner, workflow));
 }
 export async function solanaCompositionSubmitLiquidity(id: string, signedTransaction: string) {
-  return withFlightAccess(async () => { return run('submitLiquidity', [id, signedTransaction], service => service.submitLiquidity(id, signedTransaction));
-  });
+  return run('submitLiquidity', [id, signedTransaction], service => service.submitLiquidity(id, signedTransaction));
 }
 export async function solanaCompositionWalletFailure(id: string, failure: SolanaCompositionDiagnostic) {
-  return withFlightOwner(async () => { return run('walletFailure', [id, failure], service => service.walletFailure(id, failure));
-  });
+  return run('walletFailure', [id, failure], service => service.walletFailure(id, failure));
 }
 export async function solanaCompositionObserve(id: string) {
-  return withFlightOwner(async () => { return run('observe', [id], service => service.observe(id));
-  });
+  return run('observe', [id], service => service.observe(id));
 }
 export async function solanaCompositionEnd(id: string) {
-  return withFlightOwner(async () => { return run('end', [id], service => service.end(id));
-  });
+  return run('end', [id], service => service.end(id));
 }
 export async function solanaCompositionStatus(id: string) {
-  return withFlightOwner(async () => { return run('status', [id], service => service.status(id));
-  });
+  return run('status', [id], service => service.status(id));
 }

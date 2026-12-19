@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
+import type { PrivateCanvasProjection } from '../domain/cloak-workflow';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { useLocale } from '../i18n/locale';
 
 import Image from 'next/image';
 import type { WalletEnvironment } from '../wallet/environment';
 import { JUPITER_SOLANA_MAINNET, ORCA_WHIRLPOOLS_DEVNET } from '@defi-workflow-engine/action-registry';
-import {isLendingComposition, UNIVERSAL_NETWORKS} from '@defi-workflow-engine/workflow-contracts';
+import {isLendingComposition, UNIVERSAL_NETWORKS, BITCOIN_ORIGIN_RELAY_OUTPUTS, UNIVERSAL_BITCOIN_ORIGIN_DESTINATIONS, isUniversalAccountSource, type UniversalSourceNetworkKey} from '@defi-workflow-engine/workflow-contracts';
 import {lendingDetails,lendingCanvasEdges} from '../domain/lending-authoring';
 import {useBuild009Wallet} from '../state/build009-wallet-store';
 import { useOptionalJupiter } from '../state/jupiter-store';
@@ -54,7 +55,7 @@ import { bridgeNetworksFor, inheritedAmount, pairProvenance, PROVENANCE_MESSAGES
 import { knownLiveEstimate } from '../state/build-estimate';
 import { counterpartSelection, invertCryptoSelection, cryptoInputOf, followOnSelectionFrom, cryptoNetworks, newCardProfile, solanaOnlyLendingStart, cryptoSelectionOf, cryptoProfile, cryptoTokenOptions, selectCryptoNetwork, selectCryptoToken, canSelectCryptoAssets, lendingAction, lendingMarketChoices, lendingProtocols, selectCryptoMarket, selectCryptoProtocol, type CryptoSelection, type CryptoAction } from '../domain/crypto-action-picker';
 import { solanaLendingDetails, solanaLendingMarketOption } from '../domain/solana-lending-authoring';
-import { actionReviewValue, amountEditNeedsReview, FOLLOW_ON_SELECTION_MESSAGES, keptBridgeRecipient } from '../domain/canvas-action-setup';
+import { actionReviewValue, amountEditNeedsReview, FOLLOW_ON_SELECTION_MESSAGES, keptBridgeRecipient, type CanvasActionSetup } from '../domain/canvas-action-setup';
 import { EDGE_STROKE, SimulateWorkflowCanvas } from './simulate-workflow-canvas';
 import { CANVAS_VISUAL_LABEL, canvasExecutionFor, edgeExecution, type CanvasExecution } from '../domain/canvas-execution';
 import { composerActions, composerSummary, composerNodeState, composerConnections, singleAmountProposalTarget, solanaLendingAmountKind, solanaLendingDetailLine } from '../domain/composer-presentation';
@@ -120,8 +121,17 @@ function WorkflowCard({ data }: NodeProps) {
     <Handle type="source" position={Position.Right} isConnectable={!card.composition && !card.supply} />
   </div>;
 }
-const PrivateCanvasPanel = process.env.FLOFI_CLOAK_REVISION ? lazy(() => import('./cloak-workflow')) : null;
-const nodeTypes = { workflow: WorkflowCard };
+const PrivateCanvasTools = process.env.FLOFI_CLOAK_REVISION ? lazy(() => import('./cloak-workflow')) : null;
+// React Flow sees only empty slots, ordinals and ordering links. The lazy browser-local
+// composer mounts its own fields in the slots and owns their entire lifetime.
+function PrivateStepSlot({ data }: NodeProps) {
+  return <div className="ph-no-capture">
+    <Handle type="target" id="input" position={Position.Left} isConnectable={false}/>
+    <div ref={data.mount as (host: HTMLDivElement | null) => void}/>
+    <Handle type="source" id="output" position={Position.Right} isConnectable={false}/>
+  </div>;
+}
+const nodeTypes = { workflow: WorkflowCard, privateStep: PrivateStepSlot };
 export { CANVAS_EDGE_LABEL } from './canvas-edge-style';
 /** BUILD-FLOFI-UX-REFINEMENT-HISTORY-001: room above the fitted cards for a selected card's Duplicate / Delete toolbar (never clipped by the header). */
 const COMPOSER_FIT_PADDING = { top: '64px', bottom: '90px', left: '32px', right: '32px' } as const;
@@ -252,11 +262,13 @@ export function ActionRail({ id, expanded, onToggle, onScroll, children }: { id:
   </div>;
 }
 /** The one-line Canvas footer: the step count and the workflow review's own warnings, or nothing more when no review is known. */
-export function canvasFootLine(count: number, overview: Pick<EditorOverview, 'attention' | 'invalid'> | undefined, tr: (value: string, ...parameters: (string | number)[]) => string): string {
+export function canvasFootLine(count: number, overview: Pick<EditorOverview, 'attention' | 'invalid' | 'execution'> | undefined, tr: (value: string, ...parameters: (string | number)[]) => string): string {
   const steps = tr(count === 1 ? '{0} step' : '{0} steps', count);
   if (!overview) return steps;
   const warnings = overview.attention.length ? tr(overview.attention.length === 1 ? '1 step needs attention' : '{0} steps need attention', overview.attention.length)
-    : overview.invalid ? tr('Edit not applied') : tr('No warnings');
+    : overview.invalid ? tr('Edit not applied')
+    // P06 (BUILD-FLOFI-PRODUCT-FIX-002): never "No warnings" beside an execution that needs attention or is unresolved.
+    : overview.execution === 'attention' ? tr('Execution needs attention') : overview.execution === 'uncertain' ? tr('Execution status uncertain') : tr('No warnings');
   return `${steps} · ${warnings}`;
 }
 
@@ -438,6 +450,8 @@ type BuildCanvasProps = { environment?: WalletEnvironment; selectedId: string | 
    * which describes a workflow that is not executing. Absent: the authoring state is shown.
    */
   runStatus?: string | null;
+  /** BUILD-FLOFI-PRODUCT-FIX-005 (P01): `runStatus` describes processing that is genuinely ongoing (its dot pulses; reduced motion keeps it still). */
+  runProcessing?: boolean;
   /** BUILD-FLOFI-MAINNET-EXEC-002: the header's New workflow button (the shell's `startNewWorkflow`); absent: no button. */
   onNewWorkflow?: (() => void) | undefined;
   /**
@@ -464,10 +478,11 @@ export function WorkflowCanvas(props: BuildCanvasProps | { mode: 'simulate'; wor
   return <BuildCanvas {...props}/>;
 }
 
-function BuildCanvas({ environment, selectedId, select, openSettings, settingsId = null, workflowName = 'Your Workflow', renameWorkflow = () => {}, onSave, estimateOwner, onToolboxModeChange, onAutomate, overview, runActive = false, runStatus = null, onNewWorkflow, execution: executionInput = null }: BuildCanvasProps) {
+const NO_QUEUED: readonly CanvasActionSetup[] = Object.freeze([]);
+function BuildCanvas({ environment, selectedId, select, openSettings, settingsId = null, workflowName = 'Your Workflow', renameWorkflow = () => {}, onSave, estimateOwner, onToolboxModeChange, onAutomate, overview, runActive = false, runStatus = null, runProcessing = false, onNewWorkflow, execution: executionInput = null }: BuildCanvasProps) {
   const { t: tr } = useLocale();
   const { state, dispatch, context, canvasLayout, rememberCanvasViewport, forgetCanvasViewport, canUndo, canRedo, undo, redo, moveCanvasNodes, addCanvasCommand, duplicateCanvasNodes, propose, review,
-    sequence = null, actionSetup = null, amountInputs = {}, bridgeNetworkInputs = {}, cryptoSelections = {}, recipientInputs = {}, editCanvasRecipient, editCryptoSelection, startActionSetup, startStocksSetup, editCanvasAmount, editSwapSetupDirection, editBridgeNetworks, cancelCanvasAmount, reviewCanvasAmount, commitCanvasAmount, removeActionSetup, pending, applyProposal, dismissProposal,
+    sequence = null, actionSetup = null, queuedSetups = NO_QUEUED, amountInputs = {}, bridgeNetworkInputs = {}, cryptoSelections = {}, recipientInputs = {}, editCanvasRecipient, editCryptoSelection, startActionSetup, startStocksSetup, editCanvasAmount, editSwapSetupDirection, editBridgeNetworks, cancelCanvasAmount, reviewCanvasAmount, commitCanvasAmount, removeActionSetup, pending, applyProposal, dismissProposal,
     batchSetup = null, batchDrafts = {}, startBatchSetup, editBatchDraft, discardBatchDraft, applyBatchDraft } = useWorkflow();
   const workflow: Workflow = state.workflow;
   const wallet=useBuild009Wallet();
@@ -603,13 +618,13 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
   }, [workflow, selectedEdge]);
   useEffect(() => {
     // FE-BATCH-05: the Batch Payment card being set up is a card too (its toolbar Delete and the Delete key act on it), exactly like a setup card.
-    const setupCard = (id: string) => actionSetup?.id === id || batchSetup?.id === id;
+    const setupCard = (id: string) => actionSetup?.id === id || batchSetup?.id === id || queuedSetups.some(queued => queued.id === id);
     const remaining = selectedIdsRef.current.filter(id => setupCard(id) || workflow.nodes.some(node => node.nodeId === id));
     if (remaining.length !== selectedIdsRef.current.length) { selectedIdsRef.current = remaining; setSelectedIds(remaining); }
     // A newly accepted node replaces its setup card's ID; let the addition effect transfer selection without closing explicitly opened settings.
     if (selectedId && !setupCard(selectedId) && !workflow.nodes.some(node => node.nodeId === selectedId) &&
       !composerActions(workflow).some(node => !previousNodeIds.current.has(node.nodeId))) select(null);
-  }, [workflow, actionSetup, batchSetup?.id, selectedId, select]);
+  }, [workflow, actionSetup, queuedSetups, batchSetup?.id, selectedId, select]);
   const previousSetupId = useRef(actionSetup?.id);
   useEffect(() => {
     if (actionSetup && previousSetupId.current !== actionSetup.id) selectNodes([actionSetup.id], actionSetup.id);
@@ -626,7 +641,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       // Dialogs own their keyboard interaction while the persistent canvas stays mounted.
-      if (event.defaultPrevented || event.target instanceof Element && event.target.closest('dialog[open], [role="dialog"], [role="menu"]')) return;
+      if (event.defaultPrevented || event.target instanceof Element && event.target.closest('dialog[open], [role="dialog"], [role="menu"], .react-flow__node-privateStep, .private-workflow-tools')) return;
       if (event.isComposing || event.key === 'Process' || event.keyCode === 229 || event.altKey || event.metaKey) return;
       const textEntry = isTextEntry(event.target);
       if (event.key === 'Escape' && (selectedIdsRef.current.length || selectedEdge)) { event.preventDefault(); selectNodes([], null); return; }
@@ -657,19 +672,23 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
       const selected = selectedIdsRef.current;
       if (!selected.length) return;
       event.preventDefault();
+      // P04: a drafted card's removal selects the next one; a held key discards one card, never the whole draft.
+      if (event.repeat && selected.some(id => id === actionSetup?.id && actionSetup.chat || queuedSetups.some(card => card.id === id))) return;
       // BUILD-SOLANA-MAINNET-001 (requirement D): every selected card is deleted; linked steps that cannot run without it go too, and are named.
       const removingSetup = Boolean(actionSetup && selected.includes(actionSetup.id));
       if (batchSetup && selected.includes(batchSetup.id)) discardBatchDraft?.(batchSetup.id);
       const canonicalSelection = selected.filter(id => id !== actionSetup?.id && workflow.nodes.some(node => node.nodeId === id));
       const plan = canonicalSelection.length ? resolveCanvasRemoval(workflow, canonicalSelection, context) : null;
       if (removingSetup) removeActionSetup();
+      // P04: a drafted card still waiting its turn is discarded like any selected card.
+      for (const queued of queuedSetups) if (selected.includes(queued.id)) removeActionSetup(queued.id);
       if (plan) dispatch({ type: 'REMOVE_MANY', nodeIds: canonicalSelection, source: 'CANVAS', baseRevision: workflow.revision });
       selectNodes([], null);
       if (plan?.cascaded.length) setFeedback(removalFeedback(plan.cascaded.length));
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [dispatch, workflow, context, actionSetup, removeActionSetup, selectedEdge, select, undo, redo, runActive, batchSetup, discardBatchDraft]);
+  }, [dispatch, workflow, context, actionSetup, queuedSetups, removeActionSetup, selectedEdge, select, undo, redo, runActive, batchSetup, discardBatchDraft]);
   const previousEnvironment = useRef(environment);
   useEffect(() => {
     if (previousEnvironment.current === environment) return;
@@ -850,10 +869,14 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
       const universal = universalAllowed && network === 'mainnet';
       // Keep the established EVM fallback (Base first) when a source change invalidates its destination. Solana remains independently selectable.
       const mainnets = [...Object.values(UNIVERSAL_CANVAS_LABEL).filter(label => label !== 'Solana'), 'Solana'];
-      const choices = network ? routerChainChoices(network, networks.source) : null;
-      // BTC-NATIVE-001: Bitcoin is a destination only (Buy Bitcoin); it is never offered as a source.
-      const sources = universal ? mainnets.filter(label => label !== UNIVERSAL_CANVAS_LABEL.bitcoin) : choices?.sources ?? [];
-      const destinations = (universal ? mainnets.filter(label => label !== networks.source) : choices?.destinations ?? []) as CanvasBridgeNetworks['destination'][];
+      const choices = network && networks.source !== 'Bitcoin' ? routerChainChoices(network, networks.source) : null;
+      // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P02): Bitcoin is a universal source too (native BTC through Relay). From Bitcoin, the destinations are
+      // the verified Bitcoin-origin networks only (every account network; never Bitcoin itself).
+      const fromBitcoin = (source: string) => source === UNIVERSAL_CANVAS_LABEL.bitcoin;
+      const destinationsOf = (source: string) => mainnets.filter(label => label !== source && (!fromBitcoin(source) ||
+        UNIVERSAL_BITCOIN_ORIGIN_DESTINATIONS.some(key => UNIVERSAL_CANVAS_LABEL[key] === label))) as CanvasBridgeNetworks['destination'][];
+      const sources = universal ? mainnets : choices?.sources ?? [];
+      const destinations = (universal ? destinationsOf(networks.source) : choices?.destinations ?? []) as CanvasBridgeNetworks['destination'][];
       const routed = routerNetworkOfInput(networks);
       return {
         source: sources, destination: destinations,
@@ -864,20 +887,39 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
           if (side === 'source') {
             const source = sources.find(candidate => candidate === selected);
             if (!source) return;
-            const next = universal ? mainnets.filter(label => label !== source) as CanvasBridgeNetworks['destination'][]
-              : routerChainChoices(network, source).destinations;
-            editBridgeNetworks(id, { source: source as CanvasBridgeNetworks['source'], ...next.includes(networks.destination) && networks.destination !== (source as string) ? {} : { destination: next[0]! } });
+            const next = universal ? destinationsOf(source) : routerChainChoices(network, source).destinations;
+            const destination = next.includes(networks.destination) && networks.destination !== (source as string) ? networks.destination : next[0]!;
+            // Into or out of Bitcoin the source asset changes kind (native BTC ⇄ the network's stablecoin), and from Bitcoin the received asset must be a
+            // verified one (the destination's native coin when the current one is not): never a blank or an unverified pair.
+            const assets = !universal || fromBitcoin(source) === fromBitcoin(networks.source) ? {} : fromBitcoin(source)
+              ? { inputAsset: 'BTC', outputAsset: bitcoinOriginAsset(destination, networks.outputAsset) }
+              : { inputAsset: defaultUniversalInputAsset(universalKeyOfCanvasLabel(source)!) };
+            editBridgeNetworks(id, { source: source as CanvasBridgeNetworks['source'], ...destination !== networks.destination ? { destination } : {}, ...assets });
           } else {
             const destination = destinations.find(candidate => candidate === selected);
-            if (destination) editBridgeNetworks(id, { destination });
+            if (destination) editBridgeNetworks(id, { destination, ...fromBitcoin(networks.source) ? { outputAsset: bitcoinOriginAsset(destination, networks.outputAsset) } : {} });
           }
         },
       };
     };
+    /**
+     * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P02): the asset a Bitcoin-origin card receives on `destination`: the current one when it is verified there,
+     * else the destination's native coin (always verified).
+     */
+    const bitcoinOriginAsset = (destination: string, current: string | undefined): string => {
+      const key = universalKeyOfCanvasLabel(destination);
+      if (!key || !isUniversalAccountSource(key)) return current ?? '';
+      const symbols = BITCOIN_ORIGIN_RELAY_OUTPUTS[key].map(output => output.symbol as string);
+      return current && universalCanvasPair({ source: UNIVERSAL_CANVAS_LABEL.bitcoin, destination, outputAsset: current }) ? current
+        : symbols.find(symbol => symbol === UNIVERSAL_NETWORKS[key].native.symbol) ?? symbols[0]!;
+    };
     const bridgeTokens = (id: string, networks: CanvasBridgeNetworks) => ({
       references: { source: networks.inputAsset, destination: networks.outputAsset },
       source: universalKeyOfCanvasLabel(networks.source) ? universalFeaturedAssets(universalKeyOfCanvasLabel(networks.source)!) : [routerTokensOf(networks)?.token ?? 'USDC'],
-      destination: universalKeyOfCanvasLabel(networks.destination) ? universalFeaturedAssets(universalKeyOfCanvasLabel(networks.destination)!) : [routerTokensOf(networks)?.destinationToken ?? 'USDC'],
+      // From Bitcoin, only the verified Bitcoin-origin assets of the destination are offered.
+      destination: networks.source === 'Bitcoin' && universalKeyOfCanvasLabel(networks.destination) && isUniversalAccountSource(universalKeyOfCanvasLabel(networks.destination)!)
+        ? BITCOIN_ORIGIN_RELAY_OUTPUTS[universalKeyOfCanvasLabel(networks.destination) as UniversalSourceNetworkKey].map(output => output.symbol as string)
+        : universalKeyOfCanvasLabel(networks.destination) ? universalFeaturedAssets(universalKeyOfCanvasLabel(networks.destination)!) : [routerTokensOf(networks)?.destinationToken ?? 'USDC'],
       onSelect: (side: 'source' | 'destination', reference: string) => {
         const key = universalKeyOfCanvasLabel(side === 'source' ? networks.source : networks.destination);
         if (!key) return;
@@ -911,7 +953,9 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
           status: check ? check.ok ? 'valid' : check.code === 'DESTINATION_WRONG_ECOSYSTEM' ? 'wrong-ecosystem' : 'invalid' : 'required',
           placeholder: 'Bitcoin address (bc1…, 1… or 3…)', changed: typed !== undefined, onChange: (next: string) => editCanvasRecipient?.(id, next) };
       }
-      const ecosystem = destinationEcosystemOf(destinationKey), cross = destinationEcosystemOf(sourceKey) !== ecosystem, network = UNIVERSAL_NETWORKS[destinationKey].name;
+      // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P02): from Bitcoin every destination is across ecosystems (the owner's wallet of the destination receives).
+      const ecosystem = destinationEcosystemOf(destinationKey), network = UNIVERSAL_NETWORKS[destinationKey].name;
+      const cross = UNIVERSAL_NETWORKS[sourceKey].ecosystem === 'BITCOIN' || destinationEcosystemOf(sourceKey) !== ecosystem;
       const resolution = ecosystem === 'evm' ? destinations.evm : destinations.solana;
       // Suggestions are the owner's wallets whose ADDRESS is valid for this destination (a mislabelled saved entry is never suggested).
       const tiers = [...destinations.inventory.session, ...destinations.inventory.account, ...destinations.inventory.saved]
@@ -970,7 +1014,8 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
       { reserveDraft: Boolean(cryptoSelections[node.nodeId]), proposalPending: Boolean(pending && proposalTarget === node.nodeId) });
     // BUILD-FLOFI-BUILDER-UX-002: a step the chat or a proposal just added sits beside the step it consumes, or in the next free slot (layout only).
     const setupPosition = actionSetup ? canvasLayout[actionSetup.id] : undefined;
-    const positions = shownCanvasPositions(composerActions(workflow), canvasLayout, { lending: isLendingComposition(workflow), occupied: setupPosition ? [setupPosition] : [] });
+    const positions = shownCanvasPositions(composerActions(workflow), canvasLayout, { lending: isLendingComposition(workflow),
+      occupied: [...setupPosition ? [setupPosition] : [], ...queuedSetups.flatMap(queued => canvasLayout[queued.id] ? [canvasLayout[queued.id]!] : [])] });
     const projected: Node[] = composerActions(workflow).map((node, index) => ({
     id: node.nodeId, type: 'workflow',
     ariaLabel: tr('Step {0}: {1}', index + 1, tr(composerSummary(workflow, node, context).action)),
@@ -1013,7 +1058,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
       } } : {}),
       ...(node.actionType === 'asset.transfer' && nodeRecipient(node) ? { recipient: nodeRecipient(node)! } : {}),
       // V2-UX-TRANSFERS-002: offered on a Send that is the workflow's only step (its own transfer flow keeps the message with its run).
-      ...(node.actionType === 'asset.transfer' && composerActions(workflow).length === 1 && nodeRecipient(node) && !nodeRecipient(node)!.ownerOnly ? { message: {
+      ...(node.actionType === 'asset.transfer' && transferDetails(node as Parameters<typeof transferDetails>[0])?.network !== 'Bitcoin' && composerActions(workflow).length === 1 && nodeRecipient(node) && !nodeRecipient(node)!.ownerOnly ? { message: {
         value: messageDrafts.get(transferMessageKey(workflow.workflowId, node.nodeId)) ?? '', available: messagesAvailable,
         onChange: (next: string) => setTransferMessage(transferMessageKey(workflow.workflowId, node.nodeId), next) } } : {}),
       ...(lendingAction(node.actionType as CryptoAction) && fundingOf(node.nodeId, cryptoSelections[node.nodeId]) ? { funding: fundingOf(node.nodeId, cryptoSelections[node.nodeId])! }
@@ -1077,6 +1122,14 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
           blocked: actionSetup.followOnIssue ? FOLLOW_ON_SELECTION_MESSAGES[actionSetup.followOnIssue] : actionSetup.action === 'bridge' ? bridgeSelection(actionSetup.id, bridgeSetupNetworks(actionSetup), true).valid ? null : 'Choose matching networks.'
             : actionSetup.cryptoSelection && actionSelection(actionSetup.id, actionSetup.cryptoSelection).valid ? null : 'Choose a network available for the connected wallet.' } } : {}),
       } });
+    // BUILD-FLOFI-PRODUCT-FIX-004 (P04): the steps the chat drafted after the card being set up, in order. Each shows what is known (action, network,
+    // assets) and takes its amount when the cards before it are applied: one card is set up at a time, so the steps keep the person's order.
+    for (const queued of queuedSetups) projected.push({ id: queued.id, type: 'workflow', ariaLabel: tr('Step {0}: {1}', projected.length + 1, tr(setupSummary(queued, context).action)),
+      position: canvasLayout[queued.id] ?? defaultCanvasPosition(projected.length), selected: selectedId === queued.id,
+      data: { composer: true, connectable: false, step: projected.length + 1, selected: selectedId === queued.id, vertical: false, summary: setupSummary(queued, context),
+        onOpenSettings: () => selectNodes([queued.id], queued.id), settingsOpen: false,
+        validation: { findings: [], status: 'Draft', tone: 'neutral', message: 'Set the amounts of the steps before this one first.', next: undefined },
+        cardStatus: canvasCardStatus({ status: 'Draft', tone: 'neutral' }, true) } });
     // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (WS02): an authored Batch Payment card edits its recipients in place; a new one is a draft card.
     for (const [index, card] of projected.entries()) {
       const saved = savedBatchPayment(workflow.nodes.find(node => node.nodeId === card.id) as Parameters<typeof savedBatchPayment>[0]);
@@ -1096,7 +1149,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
           cardStatus: canvasCardStatus({ status: 'Draft', tone: 'neutral' }, true), batchPayment: batchCardData(batchSetup.id, draft, null, !batchSetup.edited) } });
     }
     return projected;
-  }, [environment, state, workflow, sequence, actionSetup, amountInputs, bridgeNetworkInputs, cryptoSelections, recipientInputs, messageDrafts, messagesAvailable, editCanvasRecipient, editCryptoSelection, wallet.account, wallet.connect, solanaWallets, estimateOwner, destinations, selectedId, selectedIds, context, canvasLayout, review, editCanvasAmount, editSwapSetupDirection, editBridgeNetworks, reviewCanvasAmount, commitCanvasAmount, cancelCanvasAmount, openSettings, settingsId, pending, applyProposal, catalog.version, tr, batchSetup, batchDrafts, editBatchDraft, discardBatchDraft, applyBatchDraft]);
+  }, [environment, state, workflow, sequence, actionSetup, queuedSetups, amountInputs, bridgeNetworkInputs, cryptoSelections, recipientInputs, messageDrafts, messagesAvailable, editCanvasRecipient, editCryptoSelection, wallet.account, wallet.connect, solanaWallets, estimateOwner, destinations, selectedId, selectedIds, context, canvasLayout, review, editCanvasAmount, editSwapSetupDirection, editBridgeNetworks, reviewCanvasAmount, commitCanvasAmount, cancelCanvasAmount, openSettings, settingsId, pending, applyProposal, catalog.version, tr, batchSetup, batchDrafts, editBatchDraft, discardBatchDraft, applyBatchDraft]);
   // Live pointer positions stay in React Flow state; layout is committed on release.
   // BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: the execution state joins each card's data (no position, size or content change). A card whose
   // step has started executing keeps the estimate it shows and asks for no new one (`useLiveQuote` frozen); a waiting step keeps its live estimate.
@@ -1109,13 +1162,24 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
     if (step.visual !== 'waiting' && node.ariaLabel) shown.ariaLabel = `${node.ariaLabel} · ${tr(CANVAS_VISUAL_LABEL[step.visual])}`;
     return shown;
   }), [projectedNodes, execution, tr]);
+  const [privateGraph, setPrivateGraph] = useState<PrivateCanvasProjection | null>(null);
+  const localSlots = useMemo<Node[]>(() => {
+    if (!privateGraph) return [];
+    const right = shownNodes.reduce((x, node) => Math.max(x, node.position.x + 400), 85);
+    return privateGraph.slots.map(({ id, mount }, i) => ({
+      id, type: 'privateStep', data: { mount }, selectable: false, connectable: false, deletable: false,
+      position: { x: right + i * 410, y: 90 },
+    }));
+  }, [privateGraph, shownNodes]);
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>(shownNodes);
   useLayoutEffect(() => {
-    setNodes(current => shownNodes.map(node => {
+    setNodes(current => [...shownNodes, ...localSlots].map(node => {
       const previous = current.find(item => item.id === node.id);
+      if (previous?.type === 'privateStep' && node.type === 'privateStep' && previous.data.moved)
+        return { ...node, data: { ...node.data, moved: true }, position: previous.position, ...previous.measured && { measured: previous.measured } };
       return previous?.measured ? { ...node, measured: previous.measured } : node;
     }));
-  }, [shownNodes, setNodes]);
+  }, [shownNodes, localSlots, setNodes]);
   // Only the workflow's own links are drawn (composerConnections); BUILD-FLOFI-BUILDER-UX-002: as thin curves with a small arrow and a short label
   // that fits between cards ("Then" for a link that only orders two steps; a link that passes a value keeps its own). The full label names the edge.
   const edges = useMemo(() => composerConnections(workflow).map(edge => {
@@ -1132,12 +1196,26 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
     style: { stroke, strokeWidth: selected || visual && visual !== 'waiting' ? 2 : 1.5 },
     ...CANVAS_EDGE_LABEL,
   }; }), [workflow, selectedEdge, tr, execution]);
+  const graphEdges = useMemo(() => {
+    if (!localSlots.length) return edges;
+    const stroke = 'var(--edge-line)';
+    const order = localSlots.flatMap(({ id: target }, i) => {
+      const sources = i ? [localSlots[i - 1]!.id] : privateGraph?.after ?? [];
+      return sources.filter(source => i || shownNodes.some(n => n.id === source)).map(source => ({
+        id: 'order:' + source + ':' + target, source, target, type: 'default', className: 'private-order',
+        sourceHandle: 'output', targetHandle: 'input', selectable: false, deletable: false, reconnectable: false,
+        label: tr('Then'), ariaLabel: tr('Then: after the previous step'), style: { stroke, strokeWidth: 1.5 },
+        markerEnd: { type: MarkerType.ArrowClosed, width: 11, height: 11, color: stroke }, ...CANVAS_EDGE_LABEL,
+      }));
+    });
+    return [...edges, ...order];
+  }, [edges, localSlots, privateGraph, shownNodes, tr]);
   function addAction(action: RailAction) {
     if (actionSetup) { selectNodes([actionSetup.id], actionSetup.id); setFeedback('Configure this action before adding another.'); return; }
     if (batchSetup) { selectNodes([batchSetup.id], batchSetup.id); setFeedback('Configure this action before adding another.'); return; }
     if (action === 'batch') {
       let slot = projectedNodes.length, position = defaultCanvasPosition(slot);
-      while (nodes.some(node => Math.abs(node.position.x - position.x) < CANVAS_CLEARANCE.x && Math.abs(node.position.y - position.y) < CANVAS_CLEARANCE.y)) position = defaultCanvasPosition(++slot);
+      while (nodes.some(node => node.type !== 'privateStep' && Math.abs(node.position.x - position.x) < CANVAS_CLEARANCE.x && Math.abs(node.position.y - position.y) < CANVAS_CLEARANCE.y)) position = defaultCanvasPosition(++slot);
       if (!startBatchSetup) return;
       const id = startBatchSetup(position);
       selectNodes([id], id); setFeedback(''); setLastAdded(action);
@@ -1145,7 +1223,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
     }
     if (action === 'stocks') {
       let slot = projectedNodes.length, position = defaultCanvasPosition(slot);
-      while (nodes.some(node => Math.abs(node.position.x - position.x) < CANVAS_CLEARANCE.x && Math.abs(node.position.y - position.y) < CANVAS_CLEARANCE.y)) position = defaultCanvasPosition(++slot);
+      while (nodes.some(node => node.type !== 'privateStep' && Math.abs(node.position.x - position.x) < CANVAS_CLEARANCE.x && Math.abs(node.position.y - position.y) < CANVAS_CLEARANCE.y)) position = defaultCanvasPosition(++slot);
       const id = startStocksSetup(position);
       selectNodes([id], id); setFeedback(''); setLastAdded(action);
       return;
@@ -1157,7 +1235,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
       if (['supply', 'borrow', 'repay'].includes(action) && !wallet.account && !solanaStart) { setFeedback('Connect your wallet to set the beneficiary before adding this action.'); return; }
       let slot = composerActions(workflow).length;
       let position = defaultCanvasPosition(slot);
-      while (nodes.some(node => Math.abs(node.position.x - position.x) < CANVAS_CLEARANCE.x && Math.abs(node.position.y - position.y) < CANVAS_CLEARANCE.y)) position = defaultCanvasPosition(++slot);
+      while (nodes.some(node => node.type !== 'privateStep' && Math.abs(node.position.x - position.x) < CANVAS_CLEARANCE.x && Math.abs(node.position.y - position.y) < CANVAS_CLEARANCE.y)) position = defaultCanvasPosition(++slot);
       // BUILD-FLOFI-BETA-UX-INTELLIGENCE-001 (WS04): the previous step's live estimate (already shown on its card) starts the new card's amount
       // when the new card spends exactly that output; the person can change it, and execution spends min(it, what actually settles).
       // Not while the previous card shows an unapplied draft (its visible estimate is the draft's, not the committed step's).
@@ -1183,7 +1261,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
     const nodeId = added.nodeId;
     let slot = projectedNodes.length;
     let position = defaultCanvasPosition(slot);
-    while (nodes.some(node => Math.abs(node.position.x - position.x) < CANVAS_CLEARANCE.x && Math.abs(node.position.y - position.y) < CANVAS_CLEARANCE.y)) {
+    while (nodes.some(node => node.type !== 'privateStep' && Math.abs(node.position.x - position.x) < CANVAS_CLEARANCE.x && Math.abs(node.position.y - position.y) < CANVAS_CLEARANCE.y)) {
       slot += 1;
       position = defaultCanvasPosition(slot);
     }
@@ -1192,7 +1270,11 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
   }
   function commitDrag(dragged: Node, draggedNodes: Node[]) {
     const moved = draggedNodes.length ? draggedNodes : [dragged];
-    moveCanvasNodes(Object.fromEntries(moved.map(node => [node.id, node.position])));
+    const publicMoves = moved.filter(node => node.type !== 'privateStep');
+    if (publicMoves.length) moveCanvasNodes(Object.fromEntries(publicMoves.map(node => [node.id, node.position])));
+    // Positions of private cards last for this view only, never persisted in the public layout.
+    if (dragged.type === 'privateStep') setNodes(current => current.map(node => node.id === dragged.id
+      ? { ...node, data: { ...node.data, moved: true }, position: dragged.position } : node));
   }
   const duplicatePlan = actionSetup || Object.keys(amountInputs).length ? null : planCanvasDuplicate(workflow, canvasLayout, selectedIds, context);
   function duplicateSelection() {
@@ -1222,7 +1304,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
       const box = { left: bounds.left + rectangle.left, right: bounds.left + rectangle.left + rectangle.width,
         top: bounds.top + rectangle.top, bottom: bounds.top + rectangle.top + rectangle.height };
       const ids = [...surface.querySelectorAll<HTMLElement>('.react-flow__node[data-id]')]
-        .filter(element => marqueeIntersects(box, element.getBoundingClientRect()))
+        .filter(element => !element.classList.contains('react-flow__node-privateStep') && marqueeIntersects(box, element.getBoundingClientRect()))
         .map(element => element.dataset.id!).filter(Boolean);
       selectNodes(ids, ids.length === 1 ? ids[0]! : null);
     };
@@ -1231,6 +1313,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
     marqueeCleanup.current = cleanup;
   }
   function connect(source: string | null, target: string | null, sourceHandle: string | null | undefined, targetHandle: string | null | undefined) {
+    if (localSlots.some(node => node.id === source || node.id === target)) return;
     if (!source || !target || sourceHandle !== 'output' || targetHandle !== 'input') { setFeedback('Connect an output handle to an input handle.'); return; }
     const checked = checkConnection(state, context, source, target);
     if (!checked.ok) { setFeedback(checked.message); return; }
@@ -1291,11 +1374,12 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
     const ends = connectionEnd({ nodeId: connection.fromNode.id, type: connection.fromHandle.type }, connection.toNode?.id ?? card?.dataset.id ?? null);
     if (ends) connect(ends.from, ends.to, 'output', 'input');
   }
-  const deleteAllowed = Boolean(selectedId && (selectedId === actionSetup?.id || selectedId === batchSetup?.id)) || canDeleteCanvasNode(workflow, selectedId);
-  const emptyProposal = projectedNodes.length === 0 && workflowEditProposalVisible(pending, workflow);
+  const deleteAllowed = Boolean(selectedId && (selectedId === actionSetup?.id || selectedId === batchSetup?.id || queuedSetups.some(card => card.id === selectedId))) || canDeleteCanvasNode(workflow, selectedId);
+  const emptyProposal = !localSlots.length && projectedNodes.length === 0 && workflowEditProposalVisible(pending, workflow);
   function deleteSelectedCard() {
     if (!selectedId || !deleteAllowed) return;
     if (selectedId === actionSetup?.id) { removeActionSetup(); selectNodes([], null); return; }
+    if (queuedSetups.some(card => card.id === selectedId)) { removeActionSetup(selectedId); selectNodes([], null); return; }
     if (selectedId === batchSetup?.id) { discardBatchDraft?.(batchSetup.id); selectNodes([], null); return; }
     const plan = resolveCanvasRemoval(workflow, [selectedId], context);
     dispatch({ type: 'REMOVE', nodeId: selectedId, source: 'CANVAS', baseRevision: workflow.revision });
@@ -1338,7 +1422,8 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
   // count and its real state, shown once — with Undo, Redo and ··· (Save, Automate where enabled, toolbar layout). The lifecycle control lives
   // in the Editor footer. While a run is active the header says editing is paused instead of offering edits.
   const shownName = workflowName === 'Your Workflow' ? tr('Your Workflow') : workflowName;
-  const stepCount = tr(projectedNodes.length === 1 ? '{0} step' : '{0} steps', projectedNodes.length);
+  const shownCount = projectedNodes.length + localSlots.length;
+  const stepCount = tr(shownCount === 1 ? '{0} step' : '{0} steps', shownCount);
   const networkPending = Boolean(overview && overview.count > 0 && overview.networks.length === 0);
   const stepper = useEditorStepper();
   const presentHead = useContext(CanvasHeadContext);
@@ -1368,7 +1453,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
         {overview && overview.networks.length > 0 && <EditorNetworkChips networks={overview.networks}/>}
         {networkPending && <span className="editor-network-chips editor-network-pending"><span className="editor-network-pending-dot" aria-hidden="true"/>{tr('Network?')}</span>}
         <span className="revision">{stepCount}</span>
-        {overview && (runActive && runStatus ? <span className="editor-state-pill" data-editor-state={/needs attention|uncertain/i.test(runStatus) ? 'attention' : 'executing'} title={tr(runStatus)}><span className="sr-only">{tr('Workflow state: ')}</span><span className="editor-state-label">{tr(runStatus)}</span></span>
+        {overview && (runActive && runStatus ? <span className="editor-state-pill" data-editor-state={/needs attention|uncertain/i.test(runStatus) ? 'attention' : 'executing'} data-processing={runProcessing ? 'true' : undefined} title={tr(runStatus)}><span className="sr-only">{tr('Workflow state: ')}</span><span className="editor-state-label">{tr(runStatus)}</span></span>
           : <span className="editor-state-pill" data-editor-state={overview.state} title={tr(editorStateDetail(overview))}><span className="sr-only">{tr('Workflow state: ')}</span><span className="editor-state-label">{tr(EDITOR_STATE_LABEL[overview.state])}</span></span>)}
       </div></div>
       {/* BUILD-FLOFI-UX-EDITOR-FINOPS-001 (A2): the discreet Create → Simulate → Execute indicator inside the Editor header (the shell's own control). */}
@@ -1393,14 +1478,15 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
       {/* Focus order (board 16 §8): header → rail → canvas → assistant, so the rail precedes the graph in the document. */}
       {rail && <ActionRail id={railId} expanded={railWide} onToggle={toggleRail} onScroll={hideTip}>{toolbox}</ActionRail>}
       {tip && railTips && <span className="canvas-rail-tooltip" aria-hidden="true" style={{ top: tip.top, left: tip.left }}>{tip.label}</span>}
-      <CardHeadToolsContext.Provider value={headTools}><PanelRevealProvider><ReactFlow key={isLendingComposition(workflow)?'lending':'general'} nodes={nodes} edges={edges} nodeTypes={nodeTypes} onNodesChange={(changes: NodeChange<Node>[]) => onNodesChange(changes.filter(change => change.type !== 'select'))} fitViewOptions={{ padding: fitPadding }} minZoom={0.35} maxZoom={1.4}
+      <CardHeadToolsContext.Provider value={headTools}><PanelRevealProvider><ReactFlow key={isLendingComposition(workflow)?'lending':'general'} nodes={nodes} edges={graphEdges} nodeTypes={nodeTypes} onNodesChange={(changes: NodeChange<Node>[]) => onNodesChange(changes.filter(change => change.type !== 'select'))} fitViewOptions={{ padding: fitPadding }} minZoom={0.35} maxZoom={1.4}
         nodesDraggable={!runActive} nodesConnectable={!runActive} deleteKeyCode={null} selectNodesOnDrag={false} panOnDrag={[1, 2]} {...CANVAS_GESTURES} proOptions={CANVAS_PRO_OPTIONS}
         onMoveEnd={(event, view) => { if (event) rememberView(view); }}
         // BUILD-FIX-UX-001: an ordinary click never connects; a drag snaps to a nearby input; only a connection the workflow accepts is shown as valid.
         connectOnClick={false} connectionDragThreshold={4} connectionRadius={48}
-        isValidConnection={connection => connection.sourceHandle === 'output' && connection.targetHandle === 'input' && checkConnection(state, context, connection.source, connection.target).ok}
+        isValidConnection={connection => !localSlots.some(node => node.id === connection.source || node.id === connection.target) && connection.sourceHandle === 'output' && connection.targetHandle === 'input' && checkConnection(state, context, connection.source, connection.target).ok}
         onConnectEnd={finishConnection}
         onNodeClick={(event, node) => {
+          if (node.type === 'privateStep') { selectNodes([], null); return; }
           if (ignorePaneClick.current) return;
           if (event.shiftKey) {
             const current = selectedIdsRef.current;
@@ -1408,20 +1494,20 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
             selectNodes(ids, ids.includes(node.id) ? node.id : ids.length === 1 ? ids[0]! : null);
           } else selectNodes([node.id], node.id);
         }}
-        onNodeDragStart={(_event, node) => { if (!selectedIdsRef.current.includes(node.id)) selectNodes([node.id], node.id); }}
+        onNodeDragStart={(_event, node) => { if (node.type !== 'privateStep' && !selectedIdsRef.current.includes(node.id)) selectNodes([node.id], node.id); }}
         onNodeDragStop={(_event, node, draggedNodes) => commitDrag(node, draggedNodes)}
-        onEdgeClick={(_event, edge) => { selectNodes([], null); setSelectedEdge({ from: edge.source, to: edge.target }); }}
+        onEdgeClick={(_event, edge) => { if (edge.className === 'private-order') return; selectNodes([], null); setSelectedEdge({ from: edge.source, to: edge.target }); }}
         onPaneClick={() => { if (ignorePaneClick.current) return; selectNodes([], null); }} onConnect={({ source, target, sourceHandle, targetHandle }) => runActive ? undefined : connect(source, target, sourceHandle, targetHandle)}>
-        <InsertionViewport workflowId={workflow.workflowId} ids={composerActions(workflow).map(node => node.nodeId)} padding={fitPadding}/><HandleHitArea/><CanvasFocus onFocus={id => selectNodes([id], id)}/><CanvasChatHighlight/>
+        <InsertionViewport workflowId={workflow.workflowId} ids={[...composerActions(workflow).map(node => node.nodeId), ...localSlots.map(node => node.id)]} padding={fitPadding}/><HandleHitArea/><CanvasFocus onFocus={id => selectNodes([id], id)}/><CanvasChatHighlight/>
         <Background {...CANVAS_BACKGROUND}/><DarkSpotlight/><CanvasNavigator fitViewOptions={{ padding: fitPadding }} position="bottom-right" onViewportChange={rememberView} onFit={forgetCanvasViewport}/><PanelRevealer/>
-        {PrivateCanvasPanel && <Suspense fallback={null}><PrivateCanvasPanel key={workflow.workflowId + workflow.revision} source={workflow} execution={execution}/></Suspense>}
+        {PrivateCanvasTools && <Suspense fallback={null}><PrivateCanvasTools key={workflow.workflowId} source={workflow} execution={execution} project={setPrivateGraph}/></Suspense>}
         {/* BUILD UX POLISH 004 (UXA-02): mouse wheel zooms at the cursor; lists in cards scroll; the page and chat keep their own scrolling. */}
         <CanvasWheelNavigation onViewportChange={rememberView}/>
         <SelectionToolbar ids={toolsInCard ? NO_TOOLBAR : toolbarIds}>{selectionTools}</SelectionToolbar>
       </ReactFlow></PanelRevealProvider></CardHeadToolsContext.Provider>
       {/* UX-006: an empty Canvas shows the uncommitted proposal confirmation in the empty state's place; Apply/Dismiss are unchanged. */}
       <WorkflowEditReview centered={emptyProposal}/>
-      {projectedNodes.length === 0 && !emptyProposal && <div className="canvas-empty">
+      {projectedNodes.length === 0 && !localSlots.length && !emptyProposal && <div className="canvas-empty">
         <span className="canvas-empty-mascot" aria-hidden="true">
           <Image className="flofi-droplet-wave-light" src="/brand/flofi-droplet-wave.svg" alt={tr("")} width={400} height={400} draggable={false} unoptimized/>
           <Image className="flofi-droplet-wave-dark" src="/brand/flofi-droplet-wave-dark.svg" alt={tr("")} width={400} height={400} draggable={false} unoptimized/>
@@ -1431,6 +1517,6 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
       {marquee && marquee.width >= 4 && marquee.height >= 4 && <div className="canvas-marquee" aria-hidden="true" style={marquee}/>}
     </div>
     {/* P0 approved UX (board 04): one footer line — the step count and the review's warnings (no usage hints). */}
-    <div className="canvas-foot"><span>{canvasFootLine(projectedNodes.length, overview, tr)}</span>{isLendingComposition(workflow) && <span>{tr('Supply → Borrow → Swap · HF ≥ 2 policy checkpoint')}</span>}</div>
+    <div className="canvas-foot"><span>{canvasFootLine(shownCount, localSlots.length ? undefined : overview, tr)}</span>{isLendingComposition(workflow) && <span>{tr('Supply → Borrow → Swap · HF ≥ 2 policy checkpoint')}</span>}</div>
   </section>;
 }

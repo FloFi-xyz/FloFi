@@ -99,7 +99,8 @@ export function solanaSwapDetails(node: SemanticWorkflow['nodes'][number] | { re
     return { network: runtime.network, from: sideOf(fields.chain, from), to: sideOf(fields.chain, to), amount: formatTokenAmount(fields.amount, from.decimals), slippage: String(fields.slippageBps) };
   } catch { return null; }
 }
-export const SOLANA_SWAP_PATTERN = /^swap ([0-9]+(?:\.[0-9]+)?) (test )?(SOL|USDC|USDT|devUSDC|[1-9A-HJ-NP-Za-km-z]{32,44}@[0-9]{1,3}) (?:to|for) (test )?(SOL|USDC|USDT|devUSDC|[1-9A-HJ-NP-Za-km-z]{32,44}@[0-9]{1,3}) on Solana( Devnet)?(?: (?:with )?slippage ([0-9]+) bps)?$/i;
+// BUILD-NORA-001: BRS is a listed Solana mainnet token (SOLANA_MAINNET_TOKENS); Devnet has none, so a Devnet BRS swap stays unsupported.
+export const SOLANA_SWAP_PATTERN = /^swap ([0-9]+(?:\.[0-9]+)?) (test )?(SOL|USDC|USDT|BRS|devUSDC|[1-9A-HJ-NP-Za-km-z]{32,44}@[0-9]{1,3}) (?:to|for) (test )?(SOL|USDC|USDT|BRS|devUSDC|[1-9A-HJ-NP-Za-km-z]{32,44}@[0-9]{1,3}) on Solana( Devnet)?(?: (?:with )?slippage ([0-9]+) bps)?$/i;
 /**
  * "test"/devUSDC tokens exist only on Devnet; on mainnet they resolve to an unsupported token rather than to a real asset. An exact `mint@decimals`
  * stays exactly as written (base58 is case-sensitive); Devnet refuses it.

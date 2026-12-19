@@ -11,6 +11,27 @@ export type DashboardRun = {
    * none are recorded. `attemptsUnavailable`: a read was needed and failed, so "nothing was sent" is never claimed for this run.
    */
   attempts?: readonly DashboardAttempt[]; attemptsUnavailable?: boolean;
+  /** BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin bridge run's public facts (its coordinator's durable record); absent for every other run. */
+  bitcoinBridge?: BitcoinBridgeRunFacts;
+};
+/**
+ * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P07): the public facts of a Bitcoin-origin (`btcx-`) run, read from its coordinator's durable record. Amounts
+ * are native units (sats for BTC; the destination token's units for `expectedOutput`, `minimumOutput` and the verified `delivery.amount`). The quote's
+ * expected and minimum outputs are estimates; only `delivery` (verified on the destination chain) and `refund` (verified on Bitcoin) are results.
+ */
+export type BitcoinBridgeRunFacts = {
+  status: string; verdict: string; submitted: boolean;
+  destination: { chainId: string; name: string; explorer: string | null };
+  owner: string; recipient: string; refundTo: string;
+  amountSats: string; networkFeeSats: string; debitSats: string; relayFeesSats: string;
+  output: { symbol: string; decimals: number }; expectedOutput: string; minimumOutput: string;
+  orderId: string; depositTxid: string | null;
+  source: { confirmations: number; final: boolean; blockHeight: number | null } | null;
+  delivery: { transactionHash: string; amount: string; final: boolean; orderBound: boolean; blockHeight: number } | null;
+  refund: { txid: string; amount: string; confirmations: number; final: boolean; orderBound: boolean } | null;
+  evidence: { bundleHash: string; environment: string; outcome: string; verified: boolean } | null;
+  feeObligation: { status: string; rateBps: number; feeAmount: string; decimals: number; symbol: string; collection: string } | null;
+  attention: boolean;
 };
 export type DashboardConnection = 'SIGN_IN_REQUIRED' | 'NOT_CONFIGURED' | 'UNAVAILABLE' | 'CONNECTED';
 export type DashboardSnapshot = { connection: DashboardConnection; account: string | null; runs: DashboardRun[]; hasMore: boolean; next?: string | null };

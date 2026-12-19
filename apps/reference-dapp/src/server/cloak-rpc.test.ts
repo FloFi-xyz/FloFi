@@ -218,3 +218,31 @@ describe('Staging Cloak RPC route', () => {
     expect(await (await handleCloakRpc(rpc('getSlot'), invalid.deps)).json()).toMatchObject({ error: { message: 'CLOAK_RPC_CONFIGURATION_INVALID' } });
   });
 });
+
+it('separates the Railway reader from protected Preview sessions, simulation and signing', async () => {
+  const { handleReadService } = await import('./cloak-rpc');
+  const { cloakReadOrigin } = await import('../privacy/build-gate');
+  const origin = 'https://staging.example.test', secret = 'ab'.repeat(32);
+  const preview = deps({ env: { FLOFI_CLOAK_READ_SECRET: secret } });
+  const reader = { FLOFI_DEPLOYMENT_ENVIRONMENT: 'staging', RAILWAY_PROJECT_ID: 'test', TENANT_ID: 'pv-staging-e919a753',
+    FLOFI_PUBLIC_ORIGIN: origin, FLOFI_CLOAK_READ_SECRET: secret };
+  const enabled = { ...preview.deps.env, VERCEL_GIT_COMMIT_SHA: '1'.repeat(40), FLOFI_CLOAK_READ_ORIGIN: 'https://reads.example.test' };
+  expect(cloakReadOrigin(enabled)).toBe(enabled.FLOFI_CLOAK_READ_ORIGIN);
+  expect(cloakReadOrigin({ ...enabled, VERCEL_ENV: 'production' })).toBe('');
+  expect(() => cloakReadOrigin({ ...enabled, FLOFI_CLOAK_READ_ORIGIN: 'https://example.test/?key=test' })).toThrow();
+  const ticket = (await (await handleCloakRpc(rpc('flofiReadPass'), preview.deps)).json()).result;
+  expect(ticket).toMatch(/^[a-zA-Z0-9_-]{43}$/);
+  const call = (method: string, extra = {}, env = reader) => handleReadService(rpc(method, [], {
+    origin, 'sec-fetch-site': 'cross-site', 'x-flofi-read-pass': ticket, ...extra }), env, preview.deps.fetch);
+  const response = await call('getSlot');
+  expect(response.status).toBe(200);
+  expect(response.headers.get('access-control-allow-origin')).toBe(origin);
+  expect(response.headers.has('access-control-allow-credentials')).toBe(false);
+  for (const extra of [{ cookie: 'session' }, { authorization: 'bearer' }, { origin: 'https://other.example' }, { 'x-flofi-read-pass': 'x' }])
+    expect((await call('getSlot', extra)).ok).toBe(false);
+  for (const method of ['flofiReadPass', 'simulateTransaction', 'sendTransaction', 'getProgramAccounts'])
+    expect((await call(method)).ok).toBe(false);
+  expect((await call('getSlot', {}, { ...reader, TENANT_ID: 'different' })).ok).toBe(false);
+  expect(preview.upstream).toHaveBeenCalledTimes(1);
+  expect(preview.upstream.mock.calls[0]![1]!.headers).toEqual({ 'content-type': 'application/json' });
+});

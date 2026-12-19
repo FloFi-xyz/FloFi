@@ -4,7 +4,7 @@ import { SOLANA_MAINNET_TRANSFER, type SolanaTransferAsset } from './solana-tran
  * KAN-20 (BUILD-FLOFI-ADMIN-ANALYTICS-AND-SOLANA-BATCH-001 WS02): Batch Payment on Solana mainnet-beta, executed as ONE atomic owner-signed v0
  * transaction (no address lookup tables) whose legs are each byte-identical to a reviewed single Solana transfer: System `Transfer` for SOL, ATA
  * `CreateIdempotent` + `TransferChecked` for SPL tokens. Mainnet only (no Devnet batch). Only the registry's fully verified transfer assets are
- * advertised: SOL, USDC and USDT (classic SPL Token); Token-2022 and arbitrary mints are refused.
+ * advertised: SOL, USDC, USDT and BRS (classic SPL Token); Token-2022 and arbitrary mints are refused.
  *
  * Bounds (measured with the repository codec; the compiler refuses before signing whenever any is exceeded, it never splits or trims a batch):
  *   transaction  1,232 bytes, with 96 reserved for a wallet guard (Phantom's observed Lighthouse append is 93 bytes for an SPL batch)
@@ -25,5 +25,5 @@ export const SOLANA_BATCH_PAYMENT = Object.freeze({
 /** The compute probe ceiling for a batch of `recipients` payments: never above the runtime maximum. */
 export const solanaBatchPaymentComputeCap = (recipients: number): number =>
   Math.min(SOLANA_BATCH_PAYMENT.maximumTransactionComputeUnits, recipients * SOLANA_BATCH_PAYMENT.perPaymentComputeUnits);
-/** Only registry assets with fully verified semantics: SOL (`null` mint), USDC, USDT (classic SPL Token). Any other mint is null. */
+/** Only registry assets with fully verified semantics: SOL (`null` mint), USDC, USDT, BRS (classic SPL Token). Any other mint is null. */
 export const solanaBatchPaymentAsset = (mint: string | null): SolanaTransferAsset | null => SOLANA_MAINNET_TRANSFER.assets.find(a => a.mint === mint) ?? null;

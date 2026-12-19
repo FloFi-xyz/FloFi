@@ -9,7 +9,7 @@ import type { ConversationIdentity, RestoredThread } from './conversation-bindin
 export type { ConversationIdentity, RestoredThread } from './conversation-binding';
 import type { AutomationInput } from '../automations/definition';
 import { copilotCopy } from '../domain/copilot-messages';
-import { parseCloakIntent, privateFollowUp } from '../domain/cloak-intent';
+import { parseCloakIntent, privateFollowUp, type CloakSeed } from '../domain/cloak-intent';
 import { privateOperationRunning } from '../privacy/activity';
 import { looksSecret, mentionsPrivacyKey, privacyUnavailable, requestsPrivacy, batchPaymentConfirmation, planBinding, type CopilotReply, type PlanBinding } from '../domain/copilot-conversation';
 import type { WorkflowOwner } from '../domain/saved-workflow';
@@ -35,6 +35,8 @@ import { jupiterPerpsInfoAnswer, jupiterPerpsPositionsAnswer, jupiterPerpsRefusa
 import { isJupiterPerpsNode } from '@defi-workflow-engine/workflow-contracts';
 import type { JupiterPerpsStore } from './jupiter-perps-context';
 import { BUY_BITCOIN_QUESTION_TTL_MS, buyBitcoinCopilotNetwork, buyBitcoinTurn as decideBuyBitcoin, type BuyBitcoinOpen } from '../domain/buy-bitcoin';
+import { bitcoinSendChatTurn } from '../domain/bitcoin-send-chat';
+import { bitcoinBridgeChatTurn, type BitcoinBridgeOpen } from '../domain/bitcoin-bridge-chat';
 import type { AwaitingAmount } from '../domain/amount-shortcuts';
 import { usesFloFiWallet } from '../wallet/flofi-wallet-channel';
 import { floFiWalletMessage } from '../wallet/flofi-signing';
@@ -58,7 +60,7 @@ import { conversationStorage, forgetConversations, historical, pruneConversation
 import { conversationCopy } from '../domain/conversation-copy';
 import { randomBase32, clarificationShape, perpsContextShape, type PerpsPositionReference, type SavedClarification, type SavedPerpsContext } from '../domain/conversation-history';
 import { AUTOMATION_DISMISSED, openAutomationCard, type ChatContent, type ChatMessage, type Rendering } from '../domain/chat-message';
-import { languageRequest, replyLanguage, type ConversationLanguageState } from '../domain/conversation-language';
+import { languageRequest, replyLanguage, restoredConversationLanguage, type ConversationLanguageState } from '../domain/conversation-language';
 import { assistantSimulation } from '../domain/assistant-facts';
 import { answerReadOnly, readOnlyQuestion } from '../domain/assistant-answers';
 import { termAnswer, termQuestion } from '../domain/operation-terms';
@@ -247,6 +249,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
    */
   const [thread, setThread] = useState<{ readonly key: string | null; readonly messages: ChatMessage[] }>(() => ({ key: null, messages: [intro()] }));
   const messages = thread.messages;
+  /** BUILD-BITCOIN-WALLET-003: the messages as last rendered, for a turn that asks whether this conversation just showed a Bitcoin transfer card. */
+  const shownMessages = useRef(messages); shownMessages.current = messages;
   // The account scope the server verified for this page. Once known it is kept for the page (a re-render that could not verify the session
   // never switches the conversation away); another account's scope opens that account's conversations. Sign-out leaves the page.
   const knownScope = useRef(accountScope);
@@ -262,6 +266,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   // BTC-NATIVE-001: a Buy Bitcoin request waiting for exactly one field (asset, source network, amount or Bitcoin address).
   const pendingBudget = useRef<ReturnType<typeof purchaseBudget>>(null);
   const buyBitcoin = useRef<{ open: BuyBitcoinOpen; awaiting: AwaitingAmount | null } | null>(null);
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P01): a Bitcoin-origin conversion waiting for one field (network, amount or receiving wallet), and the
+  // message that asked it (answered only while that message is still FloFi's latest).
+  const bitcoinBridgeAsk = useRef<{ readonly open: BitcoinBridgeOpen; readonly message: number } | null>(null);
   // BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: the open Jupiter Perps question (a missing field of an open, or which position to close).
   const perpsQuestion = useRef<PerpsQuestion | null>(null);
   // The position references this thread discussed, bound to its Solana wallet and workflow revision.
@@ -393,7 +400,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
    * (model notes the message carries).
    */
   const say = (scope: number, language: ConversationLanguage, build: (language: ConversationLanguage, c: Copy) => Rendering,
-    role: ChatMessage['role'] = 'flofi', fixed: Partial<ChatContent> & Pick<ChatMessage, 'focus' | 'awaitingAmount'> = {}) => {
+    role: ChatMessage['role'] = 'flofi', fixed: Partial<ChatContent> & Pick<ChatMessage, 'focus' | 'awaitingAmount' | 'bitcoinSend' | 'bitcoinBridge'> = {}) => {
     const render = (l: ConversationLanguage): ChatContent => { const out = build(l, conversationCopy(l)); return typeof out === 'string' ? { text: out } : { text: out[0], ...out[1] ?? {} }; };
     const variants = { EN: render('EN'), PT: render('PT') };
     // A09: written in the person's conversational language rather than the interface's: it stays in that language after a switch.
@@ -432,6 +439,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     threadKey.current = key;
     setThread({ key, messages: next });
     setQuestion(null); setAutomation(openAutomationCard(next)); setManage(null); setDestination(null); buyBitcoin.current = null; perpsQuestion.current = null;
+    bitcoinBridgeAsk.current = null;
     perpsQuestionBinding.current = null;
     restoredPerpsQuestion.current = null;
     savedPerps.current = restoredThread?.perps?.after === answered ? perpsContextShape(restoredThread?.perps) : null;
@@ -441,7 +449,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (history?.length) copilot.recall?.(next);
     pendingCommit.current = null; lastCommit.current = null; reviewLock.current = null; watch.current = null; restored.current = null;
     resume.current = null; handover.current = null; lastReview.current = null; requote.current = null; declined.current = new Set(); finished.current = null;
-    spoken.current = null;
+    // P08 (BUILD-FLOFI-PRODUCT-FIX-002): a reopened conversation keeps the language its person was writing in (or chose), never the interface's by default.
+    const exact = (text: string) => { const now = latest.current; try { parseLocalCommand(text, now.state.workflow, now.context, wallet.account); return true; } catch { return false; } };
+    spoken.current = history?.length ? restoredConversationLanguage(next.filter(message => message.role === 'you').map(message => message.text), exact) : null;
     // Only an authoring question comes back (a missing amount, token, network or destination): never a confirmation, a Review, a run or a continuation.
     if (reopens && saved) {
       if (saved.perps) restoredPerpsQuestion.current = { ...saved, message: { ...saved.message, id: last!.id } };
@@ -1399,7 +1409,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
 
   // ── Messages ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   const guidance = copilotHelp(copilot.mode) ?? 'This request could not be understood. Check the action, amount, asset and chain, then try again.';
-  const privateContext = useRef<{ session: number; wallet: string | null; seed: import('../domain/cloak-intent').CloakSeed } | null>(null);
+  const privateContext = useRef<{ session: number; wallet: string | null; seed?: CloakSeed; edited?: CloakSeed } | null>(null);
   // Keep one actionable private draft. A correction invalidates the previous review.
   const dropPrivateCards = (only?: 'balance') => {
     const dropped = (m: { cloakCard?: { kind: string } }) => !!m.cloakCard && (!only || m.cloakCard.kind === only);
@@ -1411,12 +1421,13 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const { request, message } = chatTransferMessage(text);
     const secret = mentionsPrivacyKey(text);
     // Any other secret keeps its existing handling and warning below.
-    const wallet = latest.current.bridge.wallet.account ?? null;
+    const wallet = copilot.solanaOwner?.() ?? latest.current.bridge.wallet.account ?? null;
     const context = privateContext.current;
     // Another wallet or conversation: the draft belonged to the earlier one and goes with it.
     // Except while its operation is executing in this conversation: that card is kept until it shows its outcome (answered below).
     if (context && (context.session !== session.current || context.wallet !== wallet) && !(context.session === session.current && privateOperationRunning())) {
-      privateContext.current = null; dropPrivateCards();
+      privateContext.current = context.session === session.current ? { session: session.current, wallet } : null;
+      dropPrivateCards();
     }
     if (privateContext.current) {
       const language = replyLanguage(request, interfaceLanguage, spoken.current, false).language;
@@ -1434,8 +1445,16 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       }
     }
     const privacy = requestsPrivacy(request || text) || /cloak_/i.test(text);
-    const follow = privateContext.current && (!privacy || /^(?:repeat|faça o mesmo|schedule this|agend\w* (?:este|esse)|cloak_|change|alter|mude|use )/i.test(text))
-      ? privateFollowUp(text, privateContext.current.seed) ?? null : undefined;
+    const prior = privateContext.current?.edited ?? privateContext.current?.seed;
+    if (privateContext.current && /^(?:what(?:'s| is| are) (?:the )?fees?|how much (?:does (?:it|that) cost|are the fees)|quais (?:são )?as taxas|qual (?:é )?a taxa|quanto custa(?: isso)?)[?.!]?$/i.test(text)) {
+      say(session.current, replyLanguage(request, interfaceLanguage, spoken.current, false).language, language => language === 'PT'
+        ? 'Use Revisar no cartão privado para ver as taxas atuais antes de assinar. A revisão não envia fundos.'
+        : 'Choose Review on the private card to check current fees before signing. Reviewing sends no funds.', 'ai');
+      return;
+    }
+    const follow = privateContext.current && (!privacy || /^(?:repeat|faça o mesmo|schedule this|agend\w* (?:este|esse)|cloak_|change|alter|mude|use |actually|na verdade|send it to cloak_|envie para cloak_)/i.test(text))
+      ? privateFollowUp(text, prior) ?? (/^(?:please |por favor,? )?(?:deposit|withdraw|swap|send|pay|deposite|saque|envie|pague|troque)\b/i.test(text)
+        && !/\b(?:public(?:ly)?|p[úu]blic[oa]|publicamente)\b/i.test(text) ? parseCloakIntent(text + ' using Cloak') : null) : undefined;
     if (secret || follow !== undefined || privacy) {
       // Keep confidential requests out of transcript persistence, exact grammar and agent context. Earlier proposals,
       // questions and drafts stay as they were: this reply creates nothing and discards nothing.
@@ -1450,26 +1469,27 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         else if (match.kind !== 'NONE') cloak = null;
       }
       if (cloak) {
-        // A balance is an answer, not a draft: it starts no private mode, and asked while a draft is open it ends none. The draft and
-        // private mode stay as they are, so the next message is still read privately and never becomes a public request.
-        const draft = cloak.kind !== 'balance', open = !draft && !!privateContext.current;
+        // A balance question opens private mode too. Preserve an existing draft across read-only questions.
+        const draft = cloak.kind !== 'balance', open = !draft && !!prior && prior.kind !== 'balance';
         dropPrivateCards(open ? 'balance' : undefined);
-        if (draft) privateContext.current = { session: session.current, wallet, seed: cloak };
+        if (!open) privateContext.current = { session: session.current, wallet, seed: cloak };
         append(session.current, { role: 'ai', language, cloakCard: cloak, text: open ? language === 'PT' ? 'Seu saldo privado está abaixo. O rascunho privado continua aberto.' : 'Your private balance is below. Your private draft is still open.'
-          : !draft ? language === 'PT' ? 'Seu saldo privado está abaixo.' : 'Your private balance is below.'
+          : !draft ? language === 'PT' ? 'Seu saldo privado está abaixo. Digite “sair” para voltar ao modo público.' : 'Your private balance is below. Type “exit” to return to public mode.'
           : language === 'PT' ? 'Seu rascunho privado está abaixo. Nada é enviado sem a sua revisão e assinatura na carteira. No modo privado o FloFi não cria operações públicas; digite “sair” para encerrar.'
             : 'Your private draft is below. Nothing is sent until you review and sign it in your wallet. While private mode is on, FloFi creates no public actions; type “exit” to leave.' });
         return;
       }
       // In private mode an unrecognized message is never passed on as a public request. Say what happened and how to leave.
-      const hidden = secret || looksSecret(text), unapplied = follow === null && !!privateContext.current && !hidden;
+      const hidden = secret || looksSecret(text), unapplied = !!prior && prior.kind !== 'balance' && !hidden;
+      // Do not leak a clarification to public chat after an ambiguous private request.
+      if (privacy && !privateContext.current && process.env.FLOFI_CLOAK_REVISION) privateContext.current = { session: session.current, wallet };
       say(session.current, language, language => hidden ? copilotCopy(language).secret : unapplied ? language === 'PT'
         ? 'Isso não alterou o rascunho privado. Edite os campos no cartão ou digite “sair” para encerrar o modo privado. Nenhuma operação pública foi criada.'
         : 'That did not change the private draft. Edit the fields in the card, or type “exit” to leave private mode. No public action was created.'
         // Where private operations exist, a request FloFi could not read is not "unavailable": say what can be asked for.
         : process.env.FLOFI_CLOAK_REVISION ? language === 'PT'
-          ? 'O FloFi não conseguiu preparar esse pedido de forma privada. Aqui é possível ver o saldo privado, depositar, enviar a um endereço cloak_, sacar, trocar SOL por USDC ou USDT e agendar pagamentos, em SOL, USDC ou USDT na Solana. Nenhuma operação pública foi criada.'
-          : 'FloFi could not prepare that privately. Here you can see your private balance, deposit, send to a cloak_ address, withdraw, swap SOL for USDC or USDT and schedule payments, in SOL, USDC or USDT on Solana. No public action was created.'
+          ? 'O FloFi não conseguiu preparar esse pedido de forma privada. Você quer consultar o saldo, depositar, enviar, sacar, trocar SOL ou agendar um pagamento? Informe uma operação e um ativo (SOL, USDC ou USDT) ou digite “sair” para voltar ao modo público. Nenhuma operação pública foi criada.'
+          : 'FloFi could not prepare that privately. Do you want to check your balance, deposit, send, withdraw, swap SOL or schedule a payment? Give one operation and one asset (SOL, USDC or USDT), or type “exit” to return to public mode. No public action was created.'
         : privacyUnavailable(language), 'ai');
       return;
     }
@@ -1632,6 +1652,10 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       say(scope, language, shown => explainPurchase(purchase, quote, shown), 'ai');
       return;
     }
+    // An open Copilot draft keeps its own clarification (its answer may name Bitcoin); a new Bitcoin request is read once nothing is being drafted.
+    // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P01): a Bitcoin-origin conversion (BTC → another network or asset) is read before a native send.
+    if (!exactCommand && !copilot.drafting() && bitcoinBridgeTurn(scope, text, language)) return;
+    if (!exactCommand && !copilot.drafting() && bitcoinSendTurn(scope, text, language)) return;
     if (await buyBitcoinTurn(scope, text, language, now, exactCommand)) return;
     if (scope !== session.current) return;
     // UX-001: a one-word answer completes the pending exact Send with that destination; anything else starts a new request.
@@ -1703,6 +1727,23 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         if (proposal) setAutomation(proposal);
         if (reply?.manage) setManage(reply.manage);
         if (!reply) { system(scope, language, guidance); return; }
+        // BUILD-FLOFI-PRODUCT-FIX-004 (P04): the plan's complete steps are committed and the steps without an amount become the Canvas's draft cards,
+        // in one undoable entry. Authoring only: nothing is simulated, reviewed or signed, and Simulate stays held while a card is left.
+        if (direct && reply.drafts?.length) {
+          const spoken: ConversationLanguage = copilot.language() === 'PT' ? 'PT' : 'EN';
+          if (latest.current.bridge.editingPaused) { say(scope, spoken, language => translate(language, EDITING_PAUSED), 'ai'); return; }
+          const drafted = workflow.draftChatSteps(reply.command ?? null, reply.drafts);
+          if (!drafted.ok) {
+            const error = drafted.error;
+            say(scope, spoken, (language, c) => error === 'NO_CHANGE' ? c.noChange : error.startsWith('LOCKED_PARAMETER') ? c.locked : / /.test(error) && !/^[A-Z_]+:/.test(error) ? error
+              : copilotRejection(error.split(':')[0]!.trim(), language).message, 'ai');
+            return;
+          }
+          if (reply.command) copilot.committed(reply.command, drafted.expected, false);
+          setQuestion(null);
+          append(scope, { role: 'ai', text: reply.text, notes: reply.notes });
+          return;
+        }
         if (direct && reply.command) {
           const spoken: ConversationLanguage = copilot.language() === 'PT' ? 'PT' : 'EN';
           const read = APPLY_INSTRUCTION.test(reply.text) ? reply.text.replace(APPLY_INSTRUCTION, '')
@@ -1732,7 +1773,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
           ...proposal ? { automationCard: proposal } : {},
           ...reply.markdown || reply.agent ? { marketMemory: copilot.marketMemory?.() ?? null } : {},
           ...awaiting ? { awaitingAmount: awaiting } : {} });
-        if (reply.kind === 'CLARIFICATION') markAsked(before);
+        // P08: the agent's own free-text question about a payment it holds (a network, which recipients) is FloFi's open question too, so it is kept
+        // with the conversation and reopened with it.
+        if (reply.kind === 'CLARIFICATION' || copilot.holdsRequest?.()) markAsked(before);
         if (reply.offer) append(scope, { role: 'ai', text: reply.offer.text, options: reply.offer.options });
         return;
       }
@@ -1947,6 +1990,45 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     return { ...q, fees: [], inputDecimals: input.value.asset.decimals, outputDecimals: output.value.decimals };
   }
 
+  /**
+   * BUILD-BITCOIN-WALLET-003: a native BTC transfer request (send, fee, spendable, confirmations) read deterministically from the owner's words; the
+   * answer is a live card whose every value comes from the server. Never a model's reading, never a Canvas step, nothing sent before the owner's
+   * Review and signature in UniSat. BTC-origin routes, swaps and Lightning are refused here; buying BTC stays with Buy Bitcoin.
+   */
+  function bitcoinSendTurn(scope: number, text: string, language: ConversationLanguage): boolean {
+    const saved = (copilot.savedRecipients?.() ?? []).filter(recipient => recipient.ecosystem === 'BITCOIN').map(({ label, address }) => ({ label, address }));
+    const recentBitcoin = shownMessages.current.slice(-12).some(message => message.bitcoinSend !== undefined);
+    const turn = bitcoinSendChatTurn(text, { saved, recentBitcoin });
+    if (!turn) return false;
+    buyBitcoin.current = null; setDestination(null); copilot.reset();
+    if (turn.kind === 'REFUSED') { say(scope, language, shown => turn.text[shown], 'system'); return true; }
+    say(scope, language, shown => [turn.text[shown], turn.notes[shown].length ? { notes: [...turn.notes[shown]] } : {}], 'flofi', { bitcoinSend: turn.card });
+    return true;
+  }
+  /**
+   * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P01): a Bitcoin-origin conversion (or its status) read deterministically from the owner's words; the answer
+   * is a live card that runs the existing Bridge from Bitcoin lifecycle with the request locked (Relay's quote, the Review, the owner's approval and
+   * UniSat signature, the status and receipts), completed in the chat without the Canvas. Nothing is quoted, reserved or signed by this turn.
+   */
+  function bitcoinBridgeTurn(scope: number, text: string, language: ConversationLanguage): boolean {
+    const asked = bitcoinBridgeAsk.current;
+    bitcoinBridgeAsk.current = null;
+    const latestFloFi = shownMessages.current.filter(message => message.role !== 'you').at(-1);
+    const open = asked && latestFloFi?.id === asked.message ? asked.open : null;
+    const recentBridge = shownMessages.current.slice(-12).some(message => message.bitcoinBridge !== undefined);
+    const turn = bitcoinBridgeChatTurn(text, { open, recentBridge, connected: { EVM: wallet.account ?? null, SOLANA: copilot.solanaOwner?.() ?? null } });
+    if (!turn) return false;
+    buyBitcoin.current = null; setDestination(null); copilot.reset();
+    if (turn.kind === 'REFUSED') { say(scope, language, shown => turn.text[shown], 'system'); return true; }
+    if (turn.kind === 'ASK') {
+      const before = ids.current;
+      say(scope, language, shown => [turn.text[shown], turn.options.length ? { options: [...turn.options] } : {}], 'flofi');
+      if (ids.current > before) bitcoinBridgeAsk.current = { open: turn.open, message: ids.current - 1 };
+      return true;
+    }
+    say(scope, language, shown => [turn.text[shown], turn.notes[shown].length ? { notes: [...turn.notes[shown]] } : {}], 'flofi', { bitcoinBridge: turn.card });
+    return true;
+  }
   async function buyBitcoinTurn(scope: number, text: string, language: ConversationLanguage, now: typeof latest.current, exactCommand: boolean): Promise<boolean> {
     // BTC-NATIVE-001 (Bitcoin Address Book): the signed-in account's saved Bitcoin addresses are offered at the address question (picked by their
     // option or name; never assumed). Chat channels pass none (no verified account link there).
@@ -2015,6 +2097,11 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   }, [planKey, stage, markPlan]);
   // BUILD0-UX-001: `submit` is the same `send`, awaitable, for Build 0 (the request and FloFi's answer stay in this conversation).
   return { messages, input, setInput, send: (text: string) => void send(text), submit: send, busy: copilot.busy || sending, copilot, automation, automationCard,
+    // Keep edits local to this instance of the card. They are never appended as conversation messages.
+    ...process.env.FLOFI_CLOAK_REVISION ? { editPrivate: (original: CloakSeed, edited: CloakSeed) => {
+      const current = privateContext.current;
+      if (current?.session === session.current && current.seed === original) current.edited = edited;
+    } } : {},
     dismissAutomation: () => {
       setAutomation(null);
       if (automationCard) append(session.current, { role: 'system', text: AUTOMATION_DISMISSED });

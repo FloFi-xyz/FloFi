@@ -234,6 +234,27 @@ const FAMILIES: readonly (readonly [RegExp, Plain])[] = [
     PT: 'O Bitcoin nativo é comprado somente pela rota verificada do FloFi: use o roteamento "best" ou "relay". Nada foi assinado nem enviado.' }],
   [/(?:TIMEOUT|DEADLINE|REQUEST_CANCELLED)/, { EN: 'FloFi did not get an answer in time. Check the status before trying again; nothing is repeated automatically.',
     PT: 'O FloFi não recebeu resposta a tempo. Consulte o status antes de tentar de novo; nada é repetido automaticamente.' }],
+  // BUILD-NORA-002: routes that cannot be compared safely on total cost are not ranked; the person can choose the provider.
+  [/^UNIVERSAL_ROUTES_NOT_COMPARABLE$/, {
+    EN: 'FloFi found more than one bridge route but cannot tell safely which one costs less (one charges a separate fee in the network\'s native coin, and no verified price compares it with the amount received). Nothing was signed or sent. Name the provider to use, for example LayerZero ("via LayerZero" in chat, routing "layerzero" in a strategy).',
+    PT: 'O FloFi encontrou mais de uma rota de bridge, mas não consegue saber com segurança qual custa menos (uma cobra uma taxa à parte na moeda nativa da rede, e nenhum preço verificado a compara com o valor recebido). Nada foi assinado nem enviado. Indique o provedor, por exemplo LayerZero ("via LayerZero" no chat, roteamento "layerzero" numa estratégia).' }],
+  // BUILD-NORA-002: a bridge whose source is confirmed but whose delivery is not yet seen on the destination (never "nothing was sent").
+  [/^UNIVERSAL_DELIVERY_DELAYED$/, {
+    EN: 'Your source transaction is confirmed, but the delivery on the destination network has not been seen yet. FloFi keeps checking and never resubmits; you can follow the message on the bridge\'s explorer (LayerZero Scan for LayerZero).',
+    PT: 'A sua transação de origem está confirmada, mas a entrega na rede de destino ainda não foi vista. O FloFi continua verificando e nunca reenvia; você pode acompanhar a mensagem no explorador da bridge (LayerZero Scan, para a LayerZero).' }],
+  // BUILD-NORA-002: the LayerZero OFT's own refusals (BRS only); none of them is fixed by trying again.
+  [/^LAYERZERO_SOLANA_SOURCE_NOT_IMPLEMENTED$/, {
+    EN: 'FloFi cannot send BRS from Solana yet: only Base → Ethereum, Ethereum → Base and Base or Ethereum → Solana are executable. Nothing was signed or sent.',
+    PT: 'O FloFi ainda não envia BRS a partir da Solana: só Base → Ethereum, Ethereum → Base e Base ou Ethereum → Solana são executáveis. Nada foi assinado nem enviado.' }],
+  [/^LAYERZERO_(?:ASSET|ROUTE)_NOT_REGISTERED$/, {
+    EN: 'The LayerZero route carries only canonical BRS to BRS between Base, Ethereum and Solana. Choose another provider for this asset or network. Nothing was signed or sent.',
+    PT: 'A rota LayerZero leva somente BRS canônico para BRS entre Base, Ethereum e Solana. Escolha outro provedor para esse ativo ou rede. Nada foi assinado nem enviado.' }],
+  [/^LAYERZERO_AMOUNT_(?:HAS_DUST|OUT_OF_LIMITS)$/, {
+    EN: 'This BRS amount cannot be bridged through LayerZero as written (it is outside the token\'s bridge limits or below its precision). Change the amount. Nothing was signed or sent.',
+    PT: 'Esse valor de BRS não pode passar pela LayerZero como está (fora dos limites de bridge do token ou abaixo da sua precisão). Mude o valor. Nada foi assinado nem enviado.' }],
+  [/^LAYERZERO_(?:OWNER|RECIPIENT)_FROZEN$/, {
+    EN: 'The BRS issuer has frozen the sending wallet or the recipient, so FloFi will not bridge: the BRS would be out of reach. Nothing was signed or sent.',
+    PT: 'O emissor do BRS congelou a carteira de origem ou a de destino, então o FloFi não fará a bridge: os BRS ficariam inacessíveis. Nada foi assinado nem enviado.' }],
   // BUILD-FLOFI-POST-257-HOTFIX-001 (P1-5): a bridge with no route FloFi can verify and execute (the providers' own definitive refusals included)
   // says so, instead of the generic "could not complete this step".
   [/(?:NO_EXECUTABLE_ROUTE|^(?:LIFI|ACROSS|RELAY|MAYAN|UNIVERSAL|BRIDGE)_NO_ROUTE$|^LIFI_UNDERLYING_PROTOCOL_NOT_RECONCILABLE$|^ROUTER_ROUTE_INTENT_MISMATCH$)/, {
@@ -293,9 +314,9 @@ const FAMILIES: readonly (readonly [RegExp, Plain])[] = [
     PT: 'A etapa anterior entregou menos do que o valor fixo que a próxima etapa gasta, então essa etapa parou antes de qualquer assinatura: o FloFi nunca reduz um valor ' +
       'fixo nem o completa com o saldo da sua carteira. Revise o fluxo de novo com um valor que caiba.' }],
   [/^BATCH_PAYMENT_(?:NETWORK|ASSET|TOKEN|RECIPIENT)_UNSUPPORTED$/, { EN: 'Batch Payments are available for native ETH and catalog tokens on Base, Arbitrum One, ' +
-      'Ethereum and Robinhood Chain (never Stock Tokens), and for SOL, USDC and USDT on Solana.',
+      'Ethereum and Robinhood Chain (never Stock Tokens), and for SOL, USDC, USDT and BRS on Solana.',
     PT: 'Pagamentos em lote estão disponíveis para ETH nativo e tokens do catálogo na Base, Arbitrum One, Ethereum e Robinhood Chain (nunca Stock Tokens), e para SOL, ' +
-      'USDC e USDT na Solana.' }],
+      'USDC, USDT e BRS na Solana.' }],
   [/^BATCH_PAYMENT_AMOUNT_ABOVE_MAXIMUM$/, { EN: 'An ETH amount in this Batch Payment is above the per-payment maximum FloFi sends on this network. Nothing was signed or sent. '
       + 'Lower the amount or split the payment.',
     PT: 'Um valor em ETH neste Pagamento em lote está acima do máximo por pagamento que o FloFi envia nesta rede. Nada foi assinado nem enviado. Diminua o valor ou '

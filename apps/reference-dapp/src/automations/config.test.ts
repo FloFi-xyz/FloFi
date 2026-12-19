@@ -143,3 +143,10 @@ describe('BUILD-AUTOMATION-001 notification copy', () => {
     expect(outputSafe({ ...reply, text: 'flofi_auhs_' + 'a'.repeat(43) }, 'https://flofi.test')).toBe(false);
   });
 });
+
+it('admits bitcoin separately from the account networks and respects the Bitcoin handoff switch', () => {
+  const env = base({ FLOFI_AUTOMATION_HANDOFF_MAINNET_NETWORKS: 'base,ethereum,solana,arbitrum-one,robinhood,bitcoin' });
+  expect(readAutomationConfig(env)).toMatchObject({ enabled: true, policy: { mainnetNetworks: ['base','ethereum','solana','arbitrum-one','robinhood'], destinationOnly: ['bitcoin'] } });
+  const closed = readAutomationConfig({ ...env, FLOFI_HANDOFF_BITCOIN: 'disabled' });
+  expect(closed.enabled && closed.policy.destinationOnly).toBeUndefined();
+});

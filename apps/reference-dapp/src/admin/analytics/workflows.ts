@@ -98,7 +98,7 @@ export type IdleRuns = { readonly flow: string; readonly provenance: string; rea
   readonly count: number };
 
 /** `$4` is the composition flows. A run outside this set cannot have started: the classifier's `started` needs one of these facts. */
-const MAY_HAVE_STARTED = `(r.has_evidence OR r.flow = ANY($4::text[]) OR r.recovery_of IS NOT NULL OR EXISTS (SELECT 1 FROM execution_attempts a
+const MAY_HAVE_STARTED = `(r.has_evidence OR (r.flow = 'bitcoin-transfer' AND r.run_id LIKE 'btcx-%') OR r.flow = ANY($4::text[]) OR r.recovery_of IS NOT NULL OR EXISTS (SELECT 1 FROM execution_attempts a
     WHERE a.tenant_id = r.tenant_id AND a.run_id = r.run_id AND a.state NOT IN ('PREPARED', 'CANCELLED')))`;
 const COMPOSITIONS = [...COMPOSITION_FLOWS];
 
@@ -192,7 +192,7 @@ export function executionsOf(runs: readonly LoadedRun[]): Execution[] {
   const steps = new Set<string>();
   for (const run of runs) {
     if (run.fact?.compositionOf) steps.add(run.runId);
-    if (COMPOSITION_FLOWS.has(run.flow)) for (const action of run.fact?.actions ?? []) for (const id of action.runs ?? []) steps.add(id);
+    if (COMPOSITION_FLOWS.has(run.flow) || run.flow === 'bitcoin-transfer') for (const action of run.fact?.actions ?? []) for (const id of action.runs ?? []) steps.add(id);
   }
   const groups = new Map<string, LoadedRun[]>();
   for (const run of runs) {

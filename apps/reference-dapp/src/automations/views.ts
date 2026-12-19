@@ -6,7 +6,7 @@
 export type ObservedAssetView = 'ETH' | 'BTC' | 'SOL';
 /** BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: the asset a route trades; native ETH and WETH are distinct (WETH follows ETH's price). */
 export type TradedAssetView = 'ETH' | 'WETH' | 'BTC' | 'SOL';
-export type ActionView = { readonly network: string; readonly networkLabel: string; readonly inputAsset: string; readonly outputAsset: string; readonly amount: string;
+export type ActionView = { readonly destinationNetwork?: string; readonly recipient?: string; readonly network: string; readonly networkLabel: string; readonly inputAsset: string; readonly outputAsset: string; readonly amount: string;
   readonly slippageBps: number | null; readonly side: 'BUY' | 'SELL' | null; readonly fundsClass: 'TEST_FUNDS' | 'REAL_FUNDS' } | null;
 /** CG-008: a Solana token by exact mint (display symbol only). */
 export type MarketTokenView = import('./trigger').MarketToken;
@@ -51,9 +51,10 @@ export type OccurrenceView = {
 };
 export type HistoryEntryView = { readonly at: string; readonly outcome: string; readonly occurrenceId: string | null; readonly observation: ObservationView | null;
   readonly detail: Readonly<Record<string, unknown>> | null };
-export type RouteCapability = { readonly asset: TradedAssetView; readonly network: string; readonly networkLabel: string; readonly quote: string; readonly base: string;
+export type RouteCapability = { readonly side?: 'BUY' | 'SELL'; readonly bitcoinSource?: string; readonly asset: TradedAssetView; readonly network: string; readonly networkLabel: string; readonly quote: string; readonly base: string;
   readonly executable: boolean; readonly reason: string | null; readonly fundsClass: 'TEST_FUNDS' | 'REAL_FUNDS' };
 export type CapabilityView = {
+  readonly accountHeld?: boolean;
   readonly priceSource: 'off' | 'chainlink' | 'fixture'; readonly priceEvidence: 'PUBLIC_READ_ONLY' | 'MOCKED' | null; readonly observable: readonly ObservedAssetView[];
   readonly routes: readonly RouteCapability[]; readonly unavailable: readonly { readonly asset: TradedAssetView; readonly code: string }[];
   /** CG-008: whether Solana tokens by exact mint can be observed here (CoinGecko), how stale a price may be, and how often a rule may check. */
@@ -68,7 +69,10 @@ export type CapabilityView = {
  * 0044 is applied; null otherwise): whether it has linked a chat, and whether it holds this wallet (a wallet it does not hold is not covered).
  */
 export type TelegramView = { readonly available: boolean; readonly linked: { readonly expiresAt: string; readonly scope?: 'WALLET' | 'ACCOUNT' } | null;
-  readonly account?: { readonly linked: boolean; readonly holdsWallet: boolean } | null };
+  readonly account?: { readonly linked: boolean; readonly holdsWallet: boolean } | null;
+  /** P01 (BUILD-FLOFI-PRODUCT-FIX-004): without an account session, whether this verified wallet belongs to a FloFi account (its code would link
+   *  this wallet only; signing in links every wallet of the account). Absent with a session. */
+  readonly heldByAccount?: boolean };
 export type OverviewView = { readonly rules: readonly RuleView[]; readonly pending: readonly OccurrenceView[]; readonly recent: readonly OccurrenceView[];
   readonly capabilities: CapabilityView; readonly telegram: TelegramView };
 export type RuleHistoryView = { readonly rule: RuleView; readonly entries: readonly HistoryEntryView[]; readonly occurrences: readonly OccurrenceView[] };
@@ -77,4 +81,5 @@ export type OpenedView = { readonly approvalUrl: string; readonly expiresAt: str
 export type ReplacedView = { readonly created: RuleView; readonly archived: RuleView };
 /** The schedule part an owner may change by replacement; the time zone stays the rule's. */
 export type SchedulePatchView = { readonly frequency: 'DAILY' | 'WEEKLY'; readonly weekday: number | null; readonly time: string };
-export type LinkCodeView = { readonly code: string; readonly expiresAt: string; readonly command: string };
+/** P01 (BUILD-FLOFI-PRODUCT-FIX-004): `scope` says what the code links — every wallet of the signed-in account, or this wallet only. */
+export type LinkCodeView = { readonly code: string; readonly expiresAt: string; readonly command: string; readonly scope?: 'ACCOUNT' | 'WALLET' };

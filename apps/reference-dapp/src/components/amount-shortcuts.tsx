@@ -104,6 +104,12 @@ export function AmountShortcuts({ request, evm, solana, workflow, disabled, stil
     : relativeAnswer?.shortfall === 'RESERVE' ? tr('FloFi keeps {0} for network fees, so that share of your {1} cannot be used. Type a smaller amount.',
       shortcutFigure(reserve ?? 0n, source.decimals, symbol, lang), balanceFigure)
     : relativeAnswer?.shortfall ? tr('FloFi cannot write that share of your balance as an amount here. Type an amount.') : null;
+  // BUILD-FLOFI-PRODUCT-FIX-003 (P04): a verified zero (every listed token of this network was read for this wallet) disabled all four buttons with no
+  // reason. It now says so, naming the wallet that was read, so a balance held in another wallet or on another network is recognisable. A read that
+  // failed is never this case (it is 'unavailable' above), and typing an amount stays possible.
+  const wallet = owner ? `${owner.slice(0, 6)}…${owner.slice(-4)}` : '';
+  const zero = read.status === 'ready' && read.units === 0n && !relativeAnswer
+    ? tr('Wallet {0} has no {1} on {2}, so the shortcuts cannot be used. You can still type an amount.', wallet, symbol, networkName) : null;
   return <div className="amount-shortcuts">
     {relativeLabel && <div className="copilot-options" role="group" aria-label={tr('The amount you asked for')}>
       <button type="button" className="chat-action amount-shortcut" data-variant="primary" data-shortcut="relative" disabled={busy}
@@ -129,8 +135,9 @@ export function AmountShortcuts({ request, evm, solana, workflow, disabled, stil
           : shortfall ? shortfall
             : <>{time ? tr('Balance on {0} at {1}: {2}', networkName, time, shortcutFigure(read.units, source.decimals, symbol, lang))
               : tr('Balance on {0}: {1}', networkName, shortcutFigure(read.units, source.decimals, symbol, lang))}
-            {reserve !== null && <> {tr('Max keeps {0} for network fees.', shortcutFigure(reserve, source.decimals, symbol, lang))}</>}
-            {' '}{tr('Nothing is signed: you still simulate and review.')}</>}
+            {zero ? <> {zero}</> : <>
+              {reserve !== null && <> {tr('Max keeps {0} for network fees.', shortcutFigure(reserve, source.decimals, symbol, lang))}</>}
+              {' '}{tr('Nothing is signed: you still simulate and review.')}</>}</>}
     </p>
   </div>;
 }

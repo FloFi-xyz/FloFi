@@ -78,6 +78,12 @@
 .bitcoinQr { display: block; margin-top: 12px; max-width: 100%; height: auto; }
 .bitcoinTx { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; padding: 8px 0; }
 .bitcoinTx strong { margin-inline-start: auto; }
+/* BUILD-BITCOIN-WALLET-003: Send Bitcoin form and Review/progress card, in the panel's existing surface and type scale. */
+.bitcoinSend, .bitcoinReview { display: grid; gap: 10px; margin-top: 12px; padding: 14px 16px; border-radius: 12px; background: var(--surface-raised); min-width: 0; }
+.bitcoinSend label { font-size: 13px; font-weight: 500; }
+.bitcoinSend input, .bitcoinSend select { height: 40px; min-width: 0; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); }
+.bitcoinSend input { flex: 1 1 200px; }
+.bitcoinReview progress { width: 100%; }
 .tableWrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
 .table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 1.5; }
 .table th, .table td { padding: 9px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; white-space: nowrap; }

@@ -71,7 +71,11 @@ describe('BUILD-CHANNELS-001 channel conversation', () => {
     expect((await c.say('Retire meu saldo privado')).state).toMatchObject({
       language: 'PT', approvalId: 'live', lastApprovalId: 'live', requests: 2,
     });
-    expect((await c.say('cancel')).action).toBe('CANCEL');
+    expect((await c.say('7 USDC')).outcome).toBe('PRIVACY_UNAVAILABLE');
+    expect(c.requests).toEqual([]);
+    expect(await c.say({ kind: 'CHOICE', id: 'act:cancel', label: 'Cancel' })).toMatchObject({
+      action: 'CANCEL', state: { approvalId: null, privateContext: false },
+    });
   });
 
   it('persists an outputAsset question without options and resolves a bare reply after JSON rehydration', async () => {

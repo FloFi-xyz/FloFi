@@ -23,6 +23,14 @@ import { createPgAutomationStore } from './pg-store.ts';
 import type { AutomationStore, OccurrenceRecord, Owner, RuleRecord } from './store.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
+// Existing swap approvals retain their legacy proposal-only status. Mainnet SOL and native Bitcoin
+// have an explicit run binding, so applying the proposal cannot itself settle an occurrence.
+export function tracksSettlement(strategy: OccurrenceRecord['strategy']) {
+  return !!strategy && 'action' in strategy && (strategy.action === 'bridge' && (strategy.sourceNetwork === 'bitcoin' || strategy.destinationNetwork === 'bitcoin')
+    || strategy.action === 'swap' && strategy.network === 'solana' && (strategy.inputAsset === 'SOL' || strategy.outputAsset === 'SOL'));
+}
+/** Whether this handoff was created with settlement tracking. Handoffs created before the flag existed keep the legacy semantics. */
+export const handoffTracksSettlement = (h: { readonly requesterContext: Readonly<Record<string, unknown>> } | null | undefined) => h?.requesterContext.tracksSettlement === true;
 export const AUTOMATION_APPROVAL_PREFIX = AUTOMATION_LINK_PREFIX;
 export const AUTOMATION_CLIENT_ID = 'flofi-automations';
 export const AUTOMATION_DISPLAY_NAME = 'FloFi Automations';
@@ -33,7 +41,7 @@ export const ruleScope = (ruleId: string): RequesterScope => ({ kind: 'AUTOMATIO
 /** The requester of one occurrence's approval: the rule; its owner and occurrence are immutable, non-secret claim context. */
 export function automationRequester(rule: RuleRecord, occurrence: OccurrenceRecord): ApprovalRequester {
   return { kind: 'AUTOMATION_RULE', ref: rule.ruleId, clientId: AUTOMATION_CLIENT_ID, displayName: AUTOMATION_DISPLAY_NAME,
-    context: { owner: { namespace: rule.owner.namespace, address: rule.owner.address }, occurrenceId: occurrence.occurrenceId } };
+    context: { ...tracksSettlement(occurrence.strategy) ? { tracksSettlement: true } : {}, ...rule.definition.bitcoinSource ? { bitcoinSource: rule.definition.bitcoinSource, bitcoinAccount: rule.definition.bitcoinAccount } : {}, owner: { namespace: rule.owner.namespace, address: rule.owner.address }, occurrenceId: occurrence.occurrenceId } };
 }
 export const sameOwner = (owner: Owner | WalletRef | undefined, wallet: WalletRef) => !!owner && owner.namespace === wallet.namespace
   && (wallet.namespace === 'eip155' ? owner.address.toLowerCase() === wallet.address.toLowerCase() : owner.address === wallet.address);

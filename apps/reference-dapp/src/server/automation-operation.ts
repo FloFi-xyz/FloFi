@@ -35,7 +35,7 @@ type Env = Readonly<Record<string, string | undefined>>;
 type Seams = { readonly principals?: () => Promise<readonly WalletPrincipal[]>; readonly transport?: typeof fetch; readonly env?: Env;
   /** P06: the verified FloFi account session's id (tests inject it). */ readonly account?: () => Promise<string | null> };
 /** BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): the operations that read or change the account-level Telegram link. */
-const ACCOUNT_OPERATIONS: ReadonlySet<string> = new Set(['overview', 'telegramLinkCode', 'telegramUnlink']);
+const ACCOUNT_OPERATIONS: ReadonlySet<string> = new Set(['overview', 'create', 'open', 'prepareWatch', 'telegramLinkCode', 'telegramUnlink']);
 /**
  * The FloFi account of this request's verified session (sealed HttpOnly cookie + unrevoked server record), or null: never an argument, never a
  * wallet, and never inside the embedded approval route, whose wallet authority stays isolated from the account.
@@ -123,4 +123,38 @@ export async function remoteApproval<T>(method: 'view' | 'claim' | 'apply' | 'sh
   } catch { throw new Error('APPROVAL_STORE_UNAVAILABLE'); }
   if (!result.ok) throw new Error(result.code === 'AUTOMATIONS_NOT_ENABLED' ? 'APPROVALS_NOT_ENABLED' : result.code);
   return result.value;
+}
+
+/** Only the proven claimant can associate a reviewed run with an applied occurrence. The
+ * execution service still verifies the commitment, freshness, wallet and workflow at Begin.
+ * Serialize on the durable run so identical recurring proposals cannot share a receipt. */
+export async function bindAutomationRun(approvalId: string, runId: string, address: string, flow: 'jupiter-swap' | 'crosschain-universal') {
+  const principal = (await currentWalletPrincipals()).find(w => w.address === address);
+  if (!principal) throw new Error('WALLET_SESSION_REQUIRED');
+  const { platformStateHost } = await import('./platform-state-host.ts');
+  const { createPgHandoffStore } = await import('../platform/handoff-store.ts');
+  const { db, tenantId } = await platformStateHost();
+  const handoffs = createPgHandoffStore(db, tenantId);
+  const h = await handoffs.forClaimant(approvalId, principal);
+  if (!h || h.requesterKind !== 'AUTOMATION_RULE' || h.plan.flow !== flow) throw new Error('HANDOFF_WORKFLOW_MISMATCH');
+  if (h.requesterContext.tracksSettlement !== true) return;
+  const { automationClaimPolicy } = await import('../automations/approval.ts');
+  const { createPgAutomationStore } = await import('../automations/pg-store.ts');
+  const permission = await automationClaimPolicy(createPgAutomationStore(db, tenantId))(h, principal);
+  if (!permission.ok) throw new Error(permission.code);
+  const { reviewedWorkflows } = await import('../workflow-runs/approval-page-origin.ts');
+  const { hashArtifactBytes } = await import('@defi-workflow-engine/workflow-contracts');
+  await db.transaction(async tx => {
+    const run = (await tx.query<{ record: string }>(`SELECT split_part(convert_from(s.bytes,'UTF8'), E'\\n', 1) AS record
+      FROM execution_runs r JOIN LATERAL (SELECT bytes FROM execution_log_segments WHERE tenant_id=r.tenant_id AND namespace=r.namespace
+        AND name=r.log_name ORDER BY seq DESC LIMIT 1) s ON true
+      WHERE r.tenant_id=$1 AND r.run_id=$2 AND r.owner_account=$3 AND r.flow=$4 AND r.created_at >= $5 FOR UPDATE OF r`,
+    [tenantId, runId, address, flow, h.claimedAt])).rows[0];
+    if (!run || !reviewedWorkflows(JSON.parse(run.record)).some(w =>
+      hashArtifactBytes('semantic-workflow', new TextEncoder().encode(JSON.stringify(w))) === h.workflowHash)) throw new Error('HANDOFF_WORKFLOW_MISMATCH');
+    const result = await tx.query(`UPDATE mcp_handoffs SET run_ids=ARRAY[$3::text] WHERE tenant_id=$1 AND handoff_id=$2 AND status='APPLIED'
+      AND (cardinality(run_ids)=0 OR run_ids=ARRAY[$3::text])
+      AND NOT EXISTS (SELECT 1 FROM mcp_handoffs WHERE tenant_id=$1 AND handoff_id<>$2 AND $3=ANY(run_ids))`, [tenantId, approvalId, runId]);
+    if (result.rowCount !== 1) throw new Error('AUTOMATION_OCCURRENCE_CHANGED');
+  });
 }

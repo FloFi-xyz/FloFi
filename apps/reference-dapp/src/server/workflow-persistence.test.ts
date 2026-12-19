@@ -19,7 +19,7 @@ describe('saved-workflow signed-session boundary', () => {
     vi.mocked(embeddedRuntime).mockResolvedValue({ backend: { callWorkflows } } as unknown as Awaited<ReturnType<typeof embeddedRuntime>>);
     const env = { FLOFI_RUNTIME: 'embedded', DATABASE_URL: 'postgres://test-only' };
     expect((await workflowOperation('list', [], owner, { principals: async () => [owner], env })).ok).toBe(true);
-    expect(callWorkflows).toHaveBeenCalledExactlyOnceWith('list', [], owner, undefined, null); expect(embeddedRuntime).toHaveBeenCalledExactlyOnceWith(env);
+    expect(callWorkflows).toHaveBeenCalledExactlyOnceWith('list', [], owner); expect(embeddedRuntime).toHaveBeenCalledExactlyOnceWith(env);
   });
   it.each([evm, solana])('uses cloud persistence, owner headers and idempotency for %j', async owner => {
     const transport = vi.fn().mockResolvedValue(Response.json({ ok: true, value: { version: 1 } }));
@@ -43,7 +43,7 @@ describe('saved-workflow signed-session boundary', () => {
  * merge (`historyPrincipals`) and the exact-match guard, with each principal source stubbed: an account-held or already proven wallet lists its
  * plans with no new proof, any other wallet never. What feeds the sources is pinned in their own suites: the session's MAC and expiry
  * (wallet-session.test.ts), account-session revocation and the one-account-per-wallet exclusion (account-store.pg.test.ts), the embedded
- * approval route (history-principals.test.ts). In closed beta the library also passes `withFlightAccess`, which these do not cover.
+ * approval route (history-principals.test.ts).
  */
 describe('V2-QA-013 Saved Plans ownership: reuse every valid proof, never infer one', () => {
   const runtime = () => {
@@ -59,7 +59,7 @@ describe('V2-QA-013 Saved Plans ownership: reuse every valid proof, never infer 
   it.each([evm, solana])('a wallet held by the signed-in account lists its plans with no wallet proof %j', async owner => {
     const callWorkflows = runtime();
     expect((await list(owner, [], [owner])).ok).toBe(true);
-    expect(callWorkflows).toHaveBeenCalledExactlyOnceWith('list', [], owner, undefined, null);
+    expect(callWorkflows).toHaveBeenCalledExactlyOnceWith('list', [], owner);
   });
   it.each([evm, solana])('a wallet proven in this browser (a restored, unexpired session) lists its plans with no new proof %j', async owner => {
     runtime();
@@ -69,7 +69,7 @@ describe('V2-QA-013 Saved Plans ownership: reuse every valid proof, never infer 
     runtime();
     expect(await list(solana, [], [evm])).toEqual({ ok: false, code: 'WALLET_SESSION_REQUIRED' });
     expect(embeddedRuntime).not.toHaveBeenCalled();
-    // Once that wallet signs the sign-in message (its own session), the same plans open (open beta; see withFlightAccess above).
+    // Once that wallet signs the sign-in message (its own session), the same plans open.
     expect((await list(solana, [solana], [evm])).ok).toBe(true);
   });
   it('another wallet\'s proof or account never opens these plans, whichever namespace it is in', async () => {

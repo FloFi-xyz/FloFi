@@ -13,6 +13,7 @@ import { formatUsd, useSharedPortfolio } from './portfolio-store';
 import { formatObservedAt, formatTokenAmount, holdingKey, partialValuation, portfolioSummary, priceObservedAt, shortAddress, sumUsd, type PortfolioHolding } from '../domain/wallet-portfolio';
 import { positionsWalletKey, type DefiPosition, type PositionScan, type PositionWallet } from '../domain/defi-positions';
 import { lendingPositionKey } from '../domain/solana-lending-positions';
+import { positionValuation } from '../domain/liquidity-position-display';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
 import styles from './page.module.css';
 
@@ -120,10 +121,13 @@ function PositionCard({ group, now, language, wallet }: { group: Group; now: num
   const debt = group.rows.some(row => row.type === 'VARIABLE_DEBT' && row.assets.some(asset => asset.units !== '0'));
   const [tone, state] = liquidity ? liquidity.status === 'EMPTY' ? [undefined, 'No liquidity'] as const : liquidity.rangeState ? RANGE[liquidity.rangeState] : [undefined, 'Liquidity position'] as const
     : first.type === 'VARIABLE_DEBT' && !lending ? ['attention', 'Variable debt'] as const : debt ? ['attention', 'Supplied and borrowed'] as const : ['info', 'Deposited'] as const;
-  const values = heldValues(group.rows, now), total = values.length && values.every(value => value !== null) ? sumUsd(values) : null;
+  // P03 (BUILD-FLOFI-PRODUCT-FIX-002): a position with some assets priced shows the priced part marked partial (never as the total), not "unavailable".
+  const values = heldValues(group.rows, now);
+  const valuation = positionValuation(group.rows.filter(row => row.type !== 'VARIABLE_DEBT').flatMap(row => row.assets), now);
   return <li className={styles.position} data-open={open || undefined}>
     <div className={styles.positionHead}><strong>{title}</strong><span className={styles.pill} data-tone={tone}>{tr(state)}</span></div>
-    <span className={styles.monoLine}>{values.length === 0 ? group.scan.network : <>{total ? formatUsd(total, language) : tr('Valuation unavailable')} · {group.scan.network}</>}</span>
+    <span className={styles.monoLine}>{values.length === 0 ? group.scan.network : <>{valuation.kind === 'COMPLETE' ? formatUsd(valuation.usd, language)
+      : valuation.kind === 'PARTIAL' ? tr('≈ {0} (partial)', formatUsd(valuation.usd, language)) : tr('Valuation unavailable')} · {group.scan.network}</>}</span>
     <div><button type="button" className={styles.link} aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen(value => !value)}>{tr(open ? 'Hide details' : 'Details and actions')}</button></div>
     {/* The existing position view, whole: its amounts, facts, notices and the actions that prepare a step in the Editor. */}
     <div id={detailsId} className={styles.legacy} hidden={!open}>

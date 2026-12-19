@@ -5,6 +5,7 @@ import { assertSimulationReviewBlocked } from './release-safety-fixtures';
 import { signRequests } from './jupiter-fixtures';
 import { devnetControl, installDevnetWallet, resetDevnetHarness } from './solana-devnet-fixtures';
 import { openBuilder } from './build-entry-navigation';
+import { replayProviderLogos } from './asset-logo-replay';
 
 /**
  * BUILD-FLOFI-MAINNET-PRODUCT-001 on MOCKED loopback harnesses only, with the app exactly as deployed (no engineering opt-in): FloFi is Mainnet-only.
@@ -14,6 +15,10 @@ import { openBuilder } from './build-entry-navigation';
  * answered "unavailable" in the browser, so the server never calls a provider.
  */
 async function closedEstimates(page: Page) {
+  // BUILD-FLOFI-PRODUCT-FIX-004: the token selector opens on Base before these tests pick Solana. Once Base's validated catalog answers (sooner
+  // since P02 shortened the page-load action queue) its rows ask for their provider logos; the closed logo replay answers them locally, as in the
+  // Base authoring specs. Any other non-loopback request still reaches the network guard and fails the test.
+  await replayProviderLogos(page);
   await page.route('**/api/build-estimate', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: false, code: 'ESTIMATE_UNAVAILABLE' }) }));
 }
 const mainnetControl = async (body: Record<string, unknown>) => (await (await fetch('http://127.0.0.1:8552/mainnet-control', { method: 'POST',

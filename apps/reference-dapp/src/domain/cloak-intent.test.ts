@@ -170,3 +170,72 @@ it('applies a bare corrected amount to the private draft and leaves addresses al
   expect(privateFollowUp(address, { kind: 'withdraw', asset: 'SOL' })).toEqual({ kind: 'withdraw', asset: 'SOL', recipient: address });
   expect(privateFollowUp('what is the fee?', prior)).toBeUndefined();
 });
+
+describe('BUILD-PRIVACY-011 local instructions and corrections', () => {
+  it.each([
+    ['Could you send 0.01 SOL confidentially?', { kind: 'transfer', amount: '0.01', asset: 'SOL' }],
+    ['Deposit 0.05 SOL to Cloak', { kind: 'deposit', amount: '0.05', asset: 'SOL' }],
+    ['Adicione 15 de USDC ao saldo confidencial.', { kind: 'deposit', amount: '15', asset: 'USDC' }],
+    ['Quanto USDT ainda tenho no Cloak?', { kind: 'balance' }],
+    ['How much SOL do I have in Cloak?', { kind: 'balance' }],
+    ['Privately send USDC 20', { kind: 'transfer', amount: '20', asset: 'USDC' }],
+    ['Pode mandar 2,5 SOL em sigilo?', { kind: 'transfer', amount: '2.5', asset: 'SOL' }],
+    ['Agende a folha de pagamento confidencial todo mês', { kind: 'batch', scheduled: true, frequency: 'MONTHLY' }],
+    ['Schedule a confidential payment every week', { kind: 'transfer', scheduled: true, frequency: 'WEEKLY' }],
+    ['Withdraw 1 USDC from my private balance to Maria', { kind: 'withdraw', asset: 'USDC', amount: '1' }],
+  ])('intercepts %s before the public assistant', (text, seed) => {
+    expect(requestsPrivacy(text)).toBe(true);
+    expect(parseCloakIntent(text)).toEqual(seed);
+  });
+
+  it('refuses ambiguous amounts, directions and operations', () => {
+    for (const text of ['Send -1 USDC privately', 'Send 10 USDC or 20 USDC privately', 'Send 1 SOL or USDT confidentially',
+      'Withdraw and deposit 1 SOL privately', 'Deposit 1 USDC to cloak_broken', "Don't pay 1 SOL privately"]) {
+      expect(requestsPrivacy(text), text).toBe(true);
+      expect(parseCloakIntent(text), text).toBeNull();
+    }
+  });
+
+  it('keeps follow-ups scoped to fields of one local draft', () => {
+    const recipient = 'cloak_' + '7'.repeat(60);
+    const transfer = { kind: 'transfer', amount: '2', asset: 'SOL', recipient } as const;
+    expect(privateFollowUp('Same recipient, 3 USDC', transfer)).toEqual({ ...transfer, asset: 'USDC', amount: '3' });
+    expect(privateFollowUp('Corrigindo, 0,1 SOL', transfer)).toEqual({ ...transfer, amount: '0.1' });
+    expect(privateFollowUp('And my balance?', transfer)).toEqual({ kind: 'balance' });
+    expect(privateFollowUp('USDT instead', { kind: 'swap', output: 'USDC' })).toEqual({ kind: 'swap', output: 'USDT' });
+    expect(privateFollowUp('metade', { kind: 'withdraw' })).toEqual({ kind: 'withdraw', amount: 'half' });
+    expect(privateAgentQuestion({ kind: 'withdraw', asset: 'SOL', amount: '1' }, 'EN')?.missing).toEqual(['PUBLIC_ADDRESS']);
+  });
+});
+
+it('binds order-only private transitions to the entire public prefix and never infers a payout value', async () => {
+  const { samePrefix, privateWorkflow, privateSteps, prefixSettled } = await import('./cloak-workflow');
+  const required = { workflowId: 'original', revision: 1, nodes: ['one', 'two'] };
+  expect(samePrefix(required, { ...required, nodes: ['two','one'] })).toBe(false);
+  expect(samePrefix(required, { ...required, revision: 2 })).toBe(false);
+  const step = { phase: 'RECONCILED', visual: 'done', text: { key: 'Done', args: [] } } as const;
+  const execution = { ...required, key: 'run', runKeys: [], started: true, settled: true, nodes: { one: step, two: step } };
+  expect(prefixSettled(required,required,execution)).toBe(true);
+  expect(prefixSettled(required,required,{ ...execution, nodes: { one: step } })).toBe(false);
+  expect(prefixSettled(required,required,{ ...execution, nodes: { one: step, two: { ...step, phase: 'OUTCOME_UNKNOWN' } } })).toBe(false);
+  const workflow = privateWorkflow('flow', 1, privateSteps({ kind: 'deposit', amount: '987.65', next: {
+    kind: 'withdraw', recipient: 'public-destination', next: { kind: 'swap', output: 'USDT' } } }));
+  expect(workflow.resourceEdges).toEqual([]);
+  expect(workflow.nodes.map(node => node.dependencies)).toEqual([[], ['private-1'], ['private-2']]);
+  expect(JSON.stringify(workflow)).not.toMatch(/987[.]65|public-destination|USDT/);
+});
+
+it('keeps private variations local and clarifies ambiguous corrections', () => {
+  for (const text of ['send 2 SOL to Bob (private)', 'send 2 SOL to Bob confidential', 'withdraw 9 SOL out of Cloak',
+    'saque 4 SOL do meu Cloak', 'how much is left in my Cloak account?']) expect(requestsPrivacy(text)).toBe(true);
+  expect(privateFollowUp('actually 7 USDC to cloak_X', { kind: 'transfer', recipient: 'old', amount: '1', asset: 'SOL' })).toBeNull();
+  expect(parseCloakIntent('deposit 5 SOL 10 privately')).toBeNull();
+});
+
+it('clarifies unknown destinations and expands equal amounts for one payee correction', () => {
+  expect(privateFollowUp('actually 7 USDC to Bob', { kind: 'transfer', recipient: 'old', amount: '1', asset: 'SOL' })).toBeNull();
+  const lines = 'cloak_' + 'A'.repeat(44) + '\ncloak_' + 'B'.repeat(44);
+  const seed = { kind: 'batch', asset: 'SOL', amount: '2', lines } as const;
+  expect(privateFollowUp('change first to 3 SOL', seed)).toEqual({ kind: 'batch', asset: 'SOL', lines: lines.replace('\n',' 3\n') + ' 2' });
+  expect(privateFollowUp('change first to 3 SOL to Bob', seed)).toBeNull();
+});

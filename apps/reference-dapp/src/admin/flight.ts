@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Read-only Flight projections. Campaign issuance and email state remain owned by their existing stores. */
 import type { AdminHost } from './host.ts';
-import { decideAccess, type FlightCalendar } from '../flight/campaign.ts';
+import { FLIGHT_NOTICE_VERSION, decideAccess, type FlightCalendar } from '../flight/campaign.ts';
 import { createFlightStore } from '../flight/store.ts';
 import { createEmailOutbox, type EmailLimits, type EmailState } from '../flight/email/outbox.ts';
 import type { EmailTemplate } from '../flight/email/templates.ts';
@@ -84,7 +84,7 @@ function entry(row: EntryRow, now: number, calendar: FlightCalendar): FlightAdmi
 export function createFlightAdminStore(host: AdminHost, calendar: FlightCalendar, limits?: EmailLimits) {
   const { db, tenantId } = host, flightStore = createFlightStore(host, calendar), outbox = createEmailOutbox(host, limits);
   // Correlations are always scoped to the entry's tenant. An addressed invite alone never proves who redeemed it.
-  const projection = `SELECT e.entry_id, e.email, e.joined_at, e.flight, e.language, e.batch_no, e.boarded_at, b.opens_at, c.account_id,
+  const projection = `SELECT e.entry_id, e.email, e.notice, e.joined_at, e.flight, e.language, e.batch_no, e.boarded_at, b.opens_at, c.account_id,
     (SELECT i.issuer FROM flight_invites i WHERE i.tenant_id = e.tenant_id AND i.redeemed_by = c.account_id LIMIT 1) AS invite_issuer,
     EXISTS (SELECT 1 FROM flight_invites i WHERE i.tenant_id = e.tenant_id AND i.recipient = e.email) AS invite_issued,
     EXISTS (SELECT 1 FROM flight_access_tokens t WHERE t.tenant_id = e.tenant_id AND t.entry_id = e.entry_id AND t.consumed_at IS NOT NULL) AS proof_used,
@@ -152,7 +152,20 @@ export function createFlightAdminStore(host: AdminHost, calendar: FlightCalendar
       invites: invites.rows.map(r => ({ issuer: r.issuer, issued: Number(r.issued), used: Number(r.used) })),
       emails: emailStatus.states, usage: emailStatus.usage, limits: { daily: emailStatus.limits.daily, monthly: emailStatus.limits.monthly }, delivered: null };
   }
-  return { summary, entries, exportEntries };
+  // Apply the same subscriber filters across all pages. Imported addresses require
+  // explicit campaign consent, even when they also registered directly.
+  function audience(tx: import('@defi-workflow-engine/cloud-runtime').Queryable, filters: FlightAdminFilters,
+    now: number, entryId: string | null, subject: string, message: string) {
+    return tx.query<{ entry_id: string; email: string }>(`SELECT f.entry_id, f.email FROM (${query}) f
+      LEFT JOIN flight_early_list_imports i ON i.tenant_id = $1 AND i.entry_id = f.entry_id
+      WHERE ($11::text IS NULL OR f.entry_id = $11) AND coalesce(i.campaign_consent, f.notice = $12)
+        AND NOT EXISTS (SELECT 1 FROM flight_email_suppressions s WHERE s.tenant_id = $1
+          AND s.address_hash = encode(sha256(convert_to('flofi-flight-address-v1:' || f.email, 'UTF8')), 'hex'))
+        AND NOT EXISTS (SELECT 1 FROM flight_followups p WHERE p.tenant_id = $1 AND p.entry_id = f.entry_id
+          AND p.subject = $13 AND p.message = $14)
+      ORDER BY f.entry_id LIMIT $15`, [...params(filters, now), entryId, FLIGHT_NOTICE_VERSION, subject, message, FLIGHT_EXPORT_MAX + 1]);
+  }
+  return { summary, entries, exportEntries, audience };
 }
 
 /** RFC 4180 quoting plus spreadsheet formula neutralization, including leading whitespace/control characters. */

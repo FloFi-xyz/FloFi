@@ -162,10 +162,6 @@
       "path": "apps/reference-dapp/src/app/wallet-session-action.test.ts",
       "stage": "unit"
     },
-    "app.automations.beta-access.pg": {
-      "path": "apps/reference-dapp/src/automations/beta-access.pg.test.ts",
-      "stage": "postgres"
-    },
     "app.automations.boundaries": {
       "path": "apps/reference-dapp/src/automations/boundaries.test.ts",
       "stage": "unit"
@@ -206,8 +202,8 @@
       "path": "apps/reference-dapp/backend/automation-production.pg.test.ts",
       "stage": "postgres"
     },
-    "app.backend.beta-access.pg": {
-      "path": "apps/reference-dapp/backend/beta-access.pg.test.ts",
+    "app.backend.execution-pause.pg": {
+      "path": "apps/reference-dapp/backend/execution-pause.pg.test.ts",
       "stage": "postgres"
     },
     "app.backend.flight-admin.pg": {
@@ -224,14 +220,6 @@
     },
     "app.backend.support-recovery-cloud.pg": {
       "path": "apps/reference-dapp/backend/support-recovery-cloud.pg.test.ts",
-      "stage": "postgres"
-    },
-    "app.channels.beta-access": {
-      "path": "apps/reference-dapp/src/channels/beta-access.test.ts",
-      "stage": "unit"
-    },
-    "app.channels.beta-access.pg": {
-      "path": "apps/reference-dapp/src/channels/beta-access.pg.test.ts",
       "stage": "postgres"
     },
     "app.channels.core.approval": {
@@ -426,6 +414,10 @@
       "path": "apps/reference-dapp/src/domain/copilot-conversation.test.ts",
       "stage": "unit"
     },
+    "app.domain.copilot-workflow-draft": {
+      "path": "apps/reference-dapp/src/domain/copilot-workflow-draft.test.ts",
+      "stage": "unit"
+    },
     "app.domain.copilot-pool-dialogue": {
       "path": "apps/reference-dapp/src/domain/copilot-pool-dialogue.test.ts",
       "stage": "unit"
@@ -467,10 +459,6 @@
     },
     "app.domain.editor-run": {
       "path": "apps/reference-dapp/src/domain/editor-run.test.ts",
-      "stage": "unit"
-    },
-    "app.domain.flight-refusal": {
-      "path": "apps/reference-dapp/src/domain/flight-refusal.test.ts",
       "stage": "unit"
     },
     "app.domain.solana-refusal": {
@@ -641,14 +629,6 @@
       "path": "apps/reference-dapp/src/editor/workflow-strategy.test.ts",
       "stage": "unit"
     },
-    "app.flight.beta-access": {
-      "path": "apps/reference-dapp/src/flight/beta-access.test.ts",
-      "stage": "unit"
-    },
-    "app.flight.beta-access.pg": {
-      "path": "apps/reference-dapp/src/flight/beta-access.pg.test.ts",
-      "stage": "postgres"
-    },
     "app.flight.campaign": {
       "path": "apps/reference-dapp/src/flight/campaign.test.ts",
       "stage": "unit"
@@ -732,10 +712,6 @@
     "app.mcp.automation-status": {
       "path": "apps/reference-dapp/src/mcp/automation-status.test.ts",
       "stage": "unit"
-    },
-    "app.mcp.beta-access.pg": {
-      "path": "apps/reference-dapp/src/mcp/beta-access.pg.test.ts",
-      "stage": "postgres"
     },
     "app.mcp.deadline": {
       "path": "apps/reference-dapp/src/mcp/deadline.test.ts",
@@ -878,8 +854,8 @@
       "path": "apps/reference-dapp/src/server/execution-guard.test.ts",
       "stage": "unit"
     },
-    "app.server.flight-access": {
-      "path": "apps/reference-dapp/src/server/flight-access.test.ts",
+    "app.server.wallet-principal": {
+      "path": "apps/reference-dapp/src/server/wallet-principal.test.ts",
       "stage": "unit"
     },
     "app.server.history-principals": {
@@ -1398,6 +1374,14 @@
       "path": "packages/action-registry/test/base-network.test.ts",
       "stage": "unit"
     },
+    "action-registry.nora-brs": {
+      "path": "packages/action-registry/test/nora-brs.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.nora-brs": {
+      "path": "apps/reference-dapp/src/domain/nora-brs.test.ts",
+      "stage": "unit"
+    },
     "reference-compiler.aave-reserves": {
       "path": "packages/reference-compiler/test/aave-reserves.test.ts",
       "stage": "unit"
@@ -1708,10 +1692,6 @@
     },
     "app.flight.account-continue": {
       "path": "apps/reference-dapp/src/flight/account-continue.test.ts",
-      "stage": "unit"
-    },
-    "app.flight.other-account": {
-      "path": "apps/reference-dapp/src/flight/other-account.test.ts",
       "stage": "unit"
     },
     "app.e2e.chat-review-overflow": {
@@ -2990,6 +2970,18 @@
       "path": "packages/cloud-runtime/test/certificate-0044.pg.test.ts",
       "stage": "postgres"
     },
+    "app.backend.privacy-journal-migrate.pg": {
+      "path": "apps/reference-dapp/backend/privacy-journal-migrate.pg.test.ts",
+      "stage": "postgres"
+    },
+    "cloud-runtime.certificate-flight-0045.pg": {
+      "path": "packages/cloud-runtime/test/certificate-flight-0045.pg.test.ts",
+      "stage": "postgres"
+    },
+    "cloud-runtime.certificate-0045.pg": {
+      "path": "packages/cloud-runtime/test/certificate-0045.pg.test.ts",
+      "stage": "postgres"
+    },
     "app.backend.account-notifications-migrate.pg": {
       "path": "apps/reference-dapp/backend/account-notifications-migrate.pg.test.ts",
       "stage": "postgres"
@@ -3252,6 +3244,242 @@
     "app.server.cloak-deposit": {
       "path": "apps/reference-dapp/src/server/cloak-deposit.test.ts",
       "stage": "unit"
+    },
+    "app.server.bitcoin-wallet.classifier": {
+      "path": "apps/reference-dapp/src/server/bitcoin-wallet/classifier.test.ts",
+      "stage": "unit"
+    },
+    "app.server.bitcoin-wallet.network": {
+      "path": "apps/reference-dapp/src/server/bitcoin-wallet/network.test.ts",
+      "stage": "unit"
+    },
+    "app.server.bitcoin-wallet.transfer-service": {
+      "path": "apps/reference-dapp/src/server/bitcoin-wallet/transfer-service.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.bitcoin-amount": {
+      "path": "apps/reference-dapp/src/domain/bitcoin-amount.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.bitcoin-transfer-status": {
+      "path": "apps/reference-dapp/src/domain/bitcoin-transfer-status.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.bitcoin-send-chat": {
+      "path": "apps/reference-dapp/src/domain/bitcoin-send-chat.test.ts",
+      "stage": "unit"
+    },
+    "app.backend.bitcoin-transfer-cloud.pg": {
+      "path": "apps/reference-dapp/backend/bitcoin-transfer-cloud.pg.test.ts",
+      "stage": "postgres"
+    },
+    "workflow-contracts.bitcoin-transfer": {
+      "path": "packages/workflow-contracts/test/bitcoin-transfer.test.ts",
+      "stage": "unit"
+    },
+    "reference-linter.bitcoin-transfer": {
+      "path": "packages/reference-linter/test/bitcoin-transfer.test.ts",
+      "stage": "unit"
+    },
+    "app.server.copilot-price-tool": {
+      "path": "apps/reference-dapp/src/server/copilot-price-tool.test.ts",
+      "stage": "unit"
+    },
+    "app.server.copilot-notification-tool": {
+      "path": "apps/reference-dapp/src/server/copilot-notification-tool.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.copilot-multi-step": {
+      "path": "apps/reference-dapp/src/domain/copilot-multi-step.test.ts",
+      "stage": "unit"
+    },
+    "app.automations.notify-retry": {
+      "path": "apps/reference-dapp/src/automations/notify-retry.test.ts",
+      "stage": "unit"
+    },
+    "app.state.workflow-store-amount-ready": {
+      "path": "apps/reference-dapp/src/state/workflow-store-amount-ready.test.tsx",
+      "stage": "unit"
+    },
+    "app.server.jupiter-service": {
+      "path": "apps/reference-dapp/src/server/jupiter-service.test.ts",
+      "stage": "unit"
+    },
+    "app.automations.notify-address": {
+      "path": "apps/reference-dapp/src/automations/notify-address.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.step-ordinals-eight": {
+      "path": "apps/reference-dapp/src/domain/step-ordinals-eight.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.liquidity-position-display": {
+      "path": "apps/reference-dapp/src/domain/liquidity-position-display.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.execution-explanation": {
+      "path": "apps/reference-dapp/src/domain/execution-explanation.test.ts",
+      "stage": "unit"
+    },
+    "app.channels.ready-caption": {
+      "path": "apps/reference-dapp/src/channels/core/ready-caption.test.ts",
+      "stage": "unit"
+    },
+    "app.server.bitcoin-wallet.bridge-service": {
+      "path": "apps/reference-dapp/src/server/bitcoin-wallet/bridge-service.test.ts",
+      "stage": "unit"
+    },
+    "app.server.universal-router.relay-bitcoin-origin": {
+      "path": "apps/reference-dapp/src/server/universal-router/relay-bitcoin-origin.test.ts",
+      "stage": "unit"
+    },
+    "app.channels.core.conversation-bitcoin-origin": {
+      "path": "apps/reference-dapp/src/channels/core/conversation-bitcoin-origin.test.ts",
+      "stage": "unit"
+    },
+    "app.components.dashboard.bitcoin-bridge-chat-card": {
+      "path": "apps/reference-dapp/src/components/dashboard/bitcoin-bridge-chat-card.test.tsx",
+      "stage": "unit"
+    },
+    "app.domain.bitcoin-origin-canvas": {
+      "path": "apps/reference-dapp/src/domain/bitcoin-origin-canvas.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.bitcoin-bridge-chat": {
+      "path": "apps/reference-dapp/src/domain/bitcoin-bridge-chat.test.ts",
+      "stage": "unit"
+    },
+    "app.lib.dashboard.data-service-bitcoin": {
+      "path": "apps/reference-dapp/src/lib/dashboard/data-service-bitcoin.test.ts",
+      "stage": "unit"
+    },
+    "app.components.dashboard.bitcoin-bridge-receipt": {
+      "path": "apps/reference-dapp/src/components/dashboard/bitcoin-bridge-receipt.test.tsx",
+      "stage": "unit"
+    },
+    "app.mcp.bitcoin-origin": {
+      "path": "apps/reference-dapp/src/mcp/bitcoin-origin.test.ts",
+      "stage": "unit"
+    },
+    "app.mcp.bitcoin-origin-approval.pg": {
+      "path": "apps/reference-dapp/src/mcp/bitcoin-origin-approval.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.developer.bitcoin-origin": {
+      "path": "apps/reference-dapp/src/developer/bitcoin-origin.test.ts",
+      "stage": "unit"
+    },
+    "app.engine.bitcoin-origin-strategy": {
+      "path": "apps/reference-dapp/src/engine/bitcoin-origin-strategy.test.ts",
+      "stage": "unit"
+    },
+    "app.workflow-runs.bitcoin-origin-runs": {
+      "path": "apps/reference-dapp/src/workflow-runs/bitcoin-origin-runs.test.ts",
+      "stage": "unit"
+    },
+    "app.workflow-runs.bitcoin-origin-run.pg": {
+      "path": "apps/reference-dapp/src/workflow-runs/bitcoin-origin-run.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.mcp.bitcoin-origin-quote": {
+      "path": "apps/reference-dapp/src/mcp/bitcoin-origin-quote.test.ts",
+      "stage": "unit"
+    },
+    "app.mcp.account-binding.pg": {
+      "path": "apps/reference-dapp/src/mcp/account-binding.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.mcp.bitcoin-origin-quote.pg": {
+      "path": "apps/reference-dapp/src/mcp/bitcoin-origin-quote.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.backend.bitcoin-origin-preview": {
+      "path": "apps/reference-dapp/backend/bitcoin-origin-preview.test.ts",
+      "stage": "unit"
+    },
+    "app.state.capability-probe": {
+      "path": "apps/reference-dapp/src/state/capability-probe.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.copilot-natural-language": {
+      "path": "apps/reference-dapp/src/domain/copilot-natural-language.test.ts",
+      "stage": "unit"
+    },
+    "app.server.copilot-timeout": {
+      "path": "apps/reference-dapp/src/server/copilot-timeout.test.ts",
+      "stage": "unit"
+    },
+    "app.appv2.processing-shimmer": {
+      "path": "apps/reference-dapp/src/appv2/processing-shimmer.test.ts",
+      "stage": "unit"
+    },
+    "app.appv2.picker-balances": {
+      "path": "apps/reference-dapp/src/appv2/picker-balances.test.tsx",
+      "stage": "unit"
+    },
+    "app.state.capability-snapshot": {
+      "path": "apps/reference-dapp/src/state/capability-snapshot.test.ts",
+      "stage": "unit"
+    },
+    "app.app.capability-action": {
+      "path": "apps/reference-dapp/src/app/capability-action.test.ts",
+      "stage": "unit"
+    },
+    "app.admin.analytics.users": {
+      "path": "apps/reference-dapp/src/admin/analytics/users.test.ts",
+      "stage": "unit"
+    },
+    "app.admin.analytics.users.pg": {
+      "path": "apps/reference-dapp/src/admin/analytics/users.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.admin.analytics.posthog": {
+      "path": "apps/reference-dapp/src/admin/analytics/posthog.test.ts",
+      "stage": "unit"
+    },
+    "app.components.admin.revenue": {
+      "path": "apps/reference-dapp/src/components/admin/revenue.test.tsx",
+      "stage": "unit"
+    },
+    "app.server.product-analytics": {
+      "path": "apps/reference-dapp/src/server/product-analytics.test.ts",
+      "stage": "unit"
+    },
+    "app.server.product-analytics.pg": {
+      "path": "apps/reference-dapp/src/server/product-analytics.pg.test.ts",
+      "stage": "postgres"
+    },
+    "action-registry.nora-brs-oft": {
+      "path": "packages/action-registry/test/nora-brs-oft.test.ts",
+      "stage": "unit"
+    },
+    "reference-compiler.layerzero-oft": {
+      "path": "packages/reference-compiler/test/layerzero-oft.test.ts",
+      "stage": "unit"
+    },
+    "workflow-contracts.universal-router-layerzero": {
+      "path": "packages/workflow-contracts/test/universal-router-layerzero.test.ts",
+      "stage": "unit"
+    },
+    "app.server.universal-router.layerzero-oft": {
+      "path": "apps/reference-dapp/src/server/universal-router/layerzero-oft.test.ts",
+      "stage": "unit"
+    },
+    "app.server.universal-router.layerzero-service": {
+      "path": "apps/reference-dapp/src/server/universal-router/layerzero-service.test.ts",
+      "stage": "unit"
+    },
+    "app.server.universal-router.route-economics": {
+      "path": "apps/reference-dapp/src/server/universal-router/route-economics.test.ts",
+      "stage": "unit"
+    },
+    "app.server.bridge-read-rpc-log-range": {
+      "path": "apps/reference-dapp/src/server/bridge-read-rpc-log-range.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.nora-brs-bridge": {
+      "path": "apps/reference-dapp/src/domain/nora-brs-bridge.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -3270,7 +3498,6 @@
     "app.app.api.flofi.journey.route",
     "app.app.wallet-session-action",
     "app.automations.boundaries",
-    "app.channels.beta-access",
     "app.channels.core.copilot-assist",
     "app.channels.core.delivery",
     "app.channels.core.workflow",
@@ -3288,7 +3515,6 @@
     "app.domain.journey-metrics",
     "app.domain.saved-recipients",
     "app.editor.chat-canvas-parity",
-    "app.flight.beta-access",
     "app.flight.campaign",
     "app.flight.email.templates",
     "app.flight.identity-http",
@@ -3309,7 +3535,7 @@
     "app.server.copilot-metrics",
     "app.server.copilot-orchestration",
     "app.server.execution-guard",
-    "app.server.flight-access",
+    "app.server.wallet-principal",
     "app.server.journey-telemetry",
     "app.server.lending-composition-service",
     "app.server.native-signing.pages",
@@ -3562,7 +3788,15 @@
     "app.channels.core.working",
     "app.api.copilot-agent-route",
     "app.lib.dashboard.terminal-outcomes",
-    "app.server.swap-deadline"
+    "app.server.swap-deadline",
+    "app.server.bitcoin-wallet.classifier",
+    "app.server.bitcoin-wallet.network",
+    "app.server.bitcoin-wallet.transfer-service",
+    "app.domain.bitcoin-amount",
+    "app.domain.bitcoin-transfer-status",
+    "app.domain.bitcoin-send-chat",
+    "workflow-contracts.bitcoin-transfer",
+    "reference-linter.bitcoin-transfer"
   ],
   "modules": [
     {
@@ -3605,6 +3839,7 @@
         "apps/reference-dapp/src/privacy/vault.ts",
         "apps/reference-dapp/src/privacy/rpc.ts",
         "apps/reference-dapp/src/server/cloak-rpc.ts",
+        "apps/reference-dapp/backend/cloak-reads.ts",
         "apps/reference-dapp/src/server/cloak-deposit.ts",
         "apps/reference-dapp/playwright.cloak.config.ts",
         "apps/reference-dapp/src/app/api/privacy/solana-rpc/route.ts",
@@ -3668,7 +3903,9 @@
         "flofi-data-privacy",
         "flofi-frontend-ux",
         "flofi-infrastructure-ci",
-        "flofi-wallet-execution"
+        "flofi-transfer-payments",
+        "flofi-wallet-execution",
+        "flofi-workflow"
       ],
       "sharedFinancialCore": false,
       "sources": [
@@ -3720,6 +3957,12 @@
         "apps/reference-dapp/src/server/bitcoin-wallet/signed-transfer.ts",
         "apps/reference-dapp/src/server/bitcoin-wallet/spendable.ts",
         "apps/reference-dapp/src/server/bitcoin-wallet/transfer-plan.ts",
+        "apps/reference-dapp/src/app/bitcoin-transfer-action.ts",
+        "apps/reference-dapp/src/domain/bitcoin-amount.ts",
+        "apps/reference-dapp/src/server/bitcoin-wallet/classifier.ts",
+        "apps/reference-dapp/src/server/bitcoin-wallet/network.ts",
+        "apps/reference-dapp/src/server/bitcoin-wallet/ownership.ts",
+        "apps/reference-dapp/src/server/bitcoin-wallet/transfer-service.ts",
         "apps/reference-dapp/src/components/dashboard/bitcoin-wallet.tsx",
         "apps/reference-dapp/src/components/account/account-icons.tsx",
         "apps/reference-dapp/src/components/account/account-messages.ts",
@@ -3774,7 +4017,15 @@
         "apps/reference-dapp/src/accounts/transfer-message-store.ts",
         "apps/reference-dapp/src/app/conversation-action.ts",
         "apps/reference-dapp/src/app/transfer-message-action.ts",
-        "apps/reference-dapp/src/app/api/conversations/read/route.ts"
+        "apps/reference-dapp/src/app/api/conversations/read/route.ts",
+        "apps/reference-dapp/src/components/dashboard/bitcoin-send.tsx",
+        "apps/reference-dapp/src/components/dashboard/bitcoin-chat-card.tsx",
+        "apps/reference-dapp/src/domain/bitcoin-transfer-status.ts",
+        "apps/reference-dapp/src/server/bitcoin-wallet/availability.ts",
+        "apps/reference-dapp/src/server/bitcoin-wallet/bridge-service.ts",
+        "apps/reference-dapp/src/components/dashboard/bitcoin-bridge.tsx",
+        "apps/reference-dapp/src/domain/bitcoin-bridge-status.ts",
+        "apps/reference-dapp/src/components/dashboard/bitcoin-bridge-chat-card.tsx"
       ],
       "suites": [
         "app.accounts.account-csp",
@@ -3847,11 +4098,18 @@
         "app.accounts.conversation-seal",
         "app.accounts.conversation-store-page.pg",
         "app.accounts.transfer-message-store.pg",
-        "app.app.transfer-message-action"
+        "app.app.transfer-message-action",
+        "app.server.bitcoin-wallet.classifier",
+        "app.server.bitcoin-wallet.network",
+        "app.server.bitcoin-wallet.transfer-service",
+        "app.domain.bitcoin-amount",
+        "app.domain.bitcoin-transfer-status",
+        "app.server.bitcoin-wallet.bridge-service",
+        "app.components.dashboard.bitcoin-bridge-chat-card"
       ],
       "gaps": [
         "Live Privy is unverified: the suites verify real ES256 access tokens with the official @privy-io/node SDK against a local key, and the browser suite uses the MOCKED loopback Privy stand-in (e2e/privy-emulator.ts). They certify FloFi's verification, linking, isolation and signing-gate rules, not Privy itself; docs/deploy/LIVE-VERIFICATION-PRIVY.md is the owner's live check.",
-        "Native Bitcoin wallet balance and proof contracts are offline. Live Privy Bitcoin provisioning, user export, and the UniSat extension are unverified.",
+        "Native Bitcoin transfers (BUILD-BITCOIN-WALLET-003) are proven offline: synthetic signed PSBTs, in-memory Esplora and UniSat stand-ins, and the file execution store. The UniSat classifier response schema is taken from its published documentation and was not probed with a key; live UniSat extension signing, Privy Bitcoin provisioning/export and any Mainnet broadcast are unverified. The FloFi (Privy) embedded Bitcoin wallet has no spending path: its wallets are TEE (unified-stack) wallets, react-auth exposes only raw-hash signing for them and the js-sdk-core PSBT provider refuses TEE wallets. Bitcoin transfer runs are bound to the FloFi account inside their run logs (projection owner_account stays null); privacy ACCESS/ERASURE find them by Bitcoin address from those logs and retain the records. Canvas, MCP, the Developer API and Telegram author the canonical node and hand execution to the same coordinator card; the PostgreSQL suites for these paths run in CI only. The chat card is not kept in conversation history (the run and its receipt are).",
         "Privy's embedded wallet trusts the whole product origin. All product-origin HTML, including public, admin and error pages, carries a nonce script policy; the signer additionally mounts only in a document loaded with its route's policy class. This mitigates injected script but is not a cryptographic restriction on trusted page code or browser extensions. Live Privy and owner device acceptance remain separate.",
         "Legacy FloFi Wallet (Turnkey) is export-only; its unlock and export remain covered by the wallet-app and wallet-relay suites with the in-process provider stand-in. Current hosted reliance is unverified."
       ]
@@ -3869,7 +4127,8 @@
       "sharedFinancialCore": true,
       "sources": [
         "packages/action-registry/src/crosschain-router.ts",
-        "packages/action-registry/src/universal-router.ts"
+        "packages/action-registry/src/universal-router.ts",
+        "packages/action-registry/src/nora-brs-oft.ts"
       ],
       "suites": [
         "app.components.router-panel",
@@ -3877,7 +4136,9 @@
         "app.server.universal-router.service",
         "reference-compiler.bridge",
         "reference-executor.bridge",
-        "reference-reconciler.bridge"
+        "reference-reconciler.bridge",
+        "action-registry.nora-brs-oft",
+        "app.server.universal-router.layerzero-oft"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."
@@ -4006,6 +4267,7 @@
         "packages/action-registry/src/base-token-list.ts",
         "packages/action-registry/src/ethereum-chain.ts",
         "packages/action-registry/src/ethereum-token-list.ts",
+        "packages/action-registry/src/nora-brs.ts",
         "packages/action-registry/src/robinhood-chain.ts",
         "packages/action-registry/src/robinhood-stock-tokens.ts",
         "packages/action-registry/src/solana-devnet.ts",
@@ -4019,7 +4281,9 @@
         "action-registry.execution-capabilities",
         "app.server.provider-boundary",
         "app.server.router-providers",
-        "action-registry.base-network"
+        "action-registry.base-network",
+        "action-registry.nora-brs",
+        "app.domain.nora-brs"
       ],
       "gaps": [
         "Catalog/discovery and offline provider responses do not certify provider uptime or real execution."
@@ -4146,28 +4410,22 @@
       ],
       "sharedFinancialCore": false,
       "sources": [
+        "apps/reference-dapp/backend/finops-worker.ts",
         "apps/reference-dapp/src/admin/analytics/actions.ts",
         "apps/reference-dapp/src/admin/analytics/channels.ts",
         "apps/reference-dapp/src/admin/analytics/classify.ts",
         "apps/reference-dapp/src/admin/analytics/copilot.ts",
         "apps/reference-dapp/src/admin/analytics/indexer.ts",
         "apps/reference-dapp/src/admin/analytics/networks.ts",
+        "apps/reference-dapp/src/admin/analytics/origin-backfill.ts",
+        "apps/reference-dapp/src/admin/analytics/posthog.ts",
+        "apps/reference-dapp/src/admin/analytics/users.ts",
         "apps/reference-dapp/src/admin/analytics/view.ts",
         "apps/reference-dapp/src/admin/analytics/workflows.ts",
         "apps/reference-dapp/src/admin/attention.ts",
         "apps/reference-dapp/src/admin/cli-commands.ts",
         "apps/reference-dapp/src/admin/config.ts",
         "apps/reference-dapp/src/admin/copilot-view.ts",
-        "apps/reference-dapp/src/admin/guard.ts",
-        "apps/reference-dapp/src/admin/health.ts",
-        "apps/reference-dapp/src/admin/host.ts",
-        "apps/reference-dapp/src/admin/http.ts",
-        "apps/reference-dapp/src/admin/learning-http.ts",
-        "apps/reference-dapp/src/admin/learning-view.ts",
-        "apps/reference-dapp/src/admin/page-context.ts",
-        "apps/reference-dapp/src/admin/session.ts",
-        "apps/reference-dapp/src/admin/settings-http.ts",
-        "apps/reference-dapp/src/admin/store.ts",
         "apps/reference-dapp/src/admin/finops/ai.ts",
         "apps/reference-dapp/src/admin/finops/csv.ts",
         "apps/reference-dapp/src/admin/finops/economics.ts",
@@ -4185,8 +4443,16 @@
         "apps/reference-dapp/src/admin/finops/sync-providers.ts",
         "apps/reference-dapp/src/admin/finops/sync-store.ts",
         "apps/reference-dapp/src/admin/finops/sync-transport.ts",
-        "apps/reference-dapp/backend/finops-worker.ts",
-        "apps/reference-dapp/src/admin/analytics/origin-backfill.ts"
+        "apps/reference-dapp/src/admin/guard.ts",
+        "apps/reference-dapp/src/admin/health.ts",
+        "apps/reference-dapp/src/admin/host.ts",
+        "apps/reference-dapp/src/admin/http.ts",
+        "apps/reference-dapp/src/admin/learning-http.ts",
+        "apps/reference-dapp/src/admin/learning-view.ts",
+        "apps/reference-dapp/src/admin/page-context.ts",
+        "apps/reference-dapp/src/admin/session.ts",
+        "apps/reference-dapp/src/admin/settings-http.ts",
+        "apps/reference-dapp/src/admin/store.ts"
       ],
       "suites": [
         "app.admin.analytics.workflows",
@@ -4217,7 +4483,10 @@
         "app.backend.bitcoin-wallet-links-migrate.pg",
         "app.backend.conversation-history-migrate.pg",
         "app.backend.transfer-messages-migrate.pg",
-        "app.backend.account-notifications-migrate.pg"
+        "app.backend.account-notifications-migrate.pg",
+        "app.admin.analytics.users",
+        "app.admin.analytics.users.pg",
+        "app.admin.analytics.posthog"
       ],
       "gaps": [
         "Synthetic events verify projection contracts, not production metrics completeness or telemetry delivery.",
@@ -4320,21 +4589,24 @@
         "apps/reference-dapp/src/app/admin/ai-analytics/page.tsx",
         "apps/reference-dapp/src/app/admin/ai-learning/page.tsx",
         "apps/reference-dapp/src/app/admin/ai-settings/page.tsx",
+        "apps/reference-dapp/src/app/admin/api/finops/export/route.ts",
+        "apps/reference-dapp/src/app/admin/api/finops/import/route.ts",
         "apps/reference-dapp/src/app/admin/api/learning/route.ts",
         "apps/reference-dapp/src/app/admin/api/session/challenge/route.ts",
         "apps/reference-dapp/src/app/admin/api/session/end/route.ts",
         "apps/reference-dapp/src/app/admin/api/session/route.ts",
         "apps/reference-dapp/src/app/admin/api/settings/copilot/route.ts",
+        "apps/reference-dapp/src/app/admin/finops/loading.tsx",
+        "apps/reference-dapp/src/app/admin/finops/page.tsx",
+        "apps/reference-dapp/src/app/admin/finops/report/page.tsx",
         "apps/reference-dapp/src/app/admin/health/page.tsx",
         "apps/reference-dapp/src/app/admin/layout.tsx",
         "apps/reference-dapp/src/app/admin/login/page.tsx",
         "apps/reference-dapp/src/app/admin/page.tsx",
-        "apps/reference-dapp/src/app/admin/workflows/page.tsx",
-        "apps/reference-dapp/src/app/admin/api/finops/export/route.ts",
-        "apps/reference-dapp/src/app/admin/api/finops/import/route.ts",
-        "apps/reference-dapp/src/app/admin/finops/loading.tsx",
-        "apps/reference-dapp/src/app/admin/finops/page.tsx",
-        "apps/reference-dapp/src/app/admin/finops/report/page.tsx"
+        "apps/reference-dapp/src/app/admin/revenue/page.tsx",
+        "apps/reference-dapp/src/app/admin/system/page.tsx",
+        "apps/reference-dapp/src/app/admin/users/page.tsx",
+        "apps/reference-dapp/src/app/admin/workflows/page.tsx"
       ],
       "suites": [
         "app.admin.analytics.workflows",
@@ -4379,7 +4651,6 @@
         "app.automations.schedule",
         "app.automations.scheduler.pg",
         "app.backend.automation-production.pg",
-        "app.automations.beta-access.pg",
         "app.app.api.automations.overview.route",
         "app.app.automation-reads"
       ],
@@ -4402,14 +4673,16 @@
         "apps/reference-dapp/src/app/across-action.ts",
         "apps/reference-dapp/src/app/bridge-action.ts",
         "apps/reference-dapp/src/app/router-action.ts",
-        "apps/reference-dapp/src/app/universal-router-action.ts"
+        "apps/reference-dapp/src/app/universal-router-action.ts",
+        "apps/reference-dapp/src/app/capability-action.ts"
       ],
       "suites": [
         "app.server.router-service",
         "app.server.universal-router.service",
         "reference-compiler.bridge",
         "reference-executor.bridge",
-        "reference-reconciler.bridge"
+        "reference-reconciler.bridge",
+        "app.app.capability-action"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."
@@ -4439,9 +4712,7 @@
         "app.channels.core.delivery",
         "app.channels.core.workflow",
         "app.channels.telegram.workflow.pg",
-        "app.channels.whatsapp.journey.pg",
-        "app.channels.beta-access",
-        "app.channels.beta-access.pg"
+        "app.channels.whatsapp.journey.pg"
       ],
       "gaps": [
         "WhatsApp is fixture-only; Telegram provider delivery needs configured acceptance; no cross-provider live guarantee."
@@ -4491,6 +4762,7 @@
       ],
       "sharedFinancialCore": false,
       "sources": [
+        "apps/reference-dapp/src/app/api/analytics/route.ts",
         "apps/reference-dapp/src/app/learning-action.ts"
       ],
       "suites": [
@@ -4499,7 +4771,8 @@
         "app.learning.learning.pg",
         "cloud-runtime.forward-compatibility.pg",
         "cloud-runtime.migration-manifest",
-        "cloud-runtime.tenancy.pg"
+        "cloud-runtime.tenancy.pg",
+        "app.server.product-analytics"
       ],
       "gaps": [
         "Disposable PostgreSQL does not establish hosted Neon operational compatibility, retention operations or legal LGPD compliance."
@@ -5002,7 +5275,9 @@
         "app.automations.market-monitoring.pg",
         "app.automations.multichain.pg",
         "app.automations.price-source",
-        "app.automations.account-notifications.pg"
+        "app.automations.account-notifications.pg",
+        "app.automations.notify-retry",
+        "app.automations.notify-address"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
@@ -5185,7 +5460,9 @@
         "reference-reconciler.evidence",
         "workflow-contracts.revision-state",
         "app.backend.uniswap-position-flow",
-        "app.server.solana-lending-flow"
+        "app.server.solana-lending-flow",
+        "app.backend.bitcoin-transfer-cloud.pg",
+        "app.backend.bitcoin-origin-preview"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -5230,7 +5507,6 @@
         "apps/reference-dapp/src/channels/core/subscriber.ts",
         "apps/reference-dapp/src/channels/core/types.ts",
         "apps/reference-dapp/src/channels/dispatch-http.ts",
-        "apps/reference-dapp/src/channels/flight-gate.ts",
         "apps/reference-dapp/src/channels/http.ts",
         "apps/reference-dapp/src/channels/learning-runtime.ts",
         "apps/reference-dapp/src/channels/native-signing.ts",
@@ -5253,7 +5529,8 @@
         "apps/reference-dapp/src/channels/whatsapp/handler.ts",
         "apps/reference-dapp/src/channels/whatsapp/render.ts",
         "apps/reference-dapp/src/channels/whatsapp/transport.ts",
-        "apps/reference-dapp/src/channels/whatsapp/webhook.ts"
+        "apps/reference-dapp/src/channels/whatsapp/webhook.ts",
+        "apps/reference-dapp/src/channels/core/bitcoin-origin.ts"
       ],
       "suites": [
         "app.channels.core.conversation-mainnet",
@@ -5263,8 +5540,6 @@
         "app.channels.core.delivery",
         "app.channels.core.workflow",
         "app.channels.route-discovery",
-        "app.channels.beta-access",
-        "app.channels.beta-access.pg",
         "app.channels.telegram.learning.pg",
         "app.channels.telegram.workflow.pg",
         "app.channels.whatsapp.journey.pg",
@@ -5285,7 +5560,10 @@
         "app.accounts.conversation-store.pg",
         "app.accounts.conversation-seal",
         "app.accounts.conversation-store-page.pg",
-        "app.channels.core.working"
+        "app.channels.core.working",
+        "app.automations.notify-address",
+        "app.channels.ready-caption",
+        "app.channels.core.conversation-bitcoin-origin"
       ],
       "gaps": [
         "WhatsApp is fixture-only; Telegram provider delivery needs configured acceptance; no cross-provider live guarantee."
@@ -5373,7 +5651,8 @@
         "docs/deploy/RELEASE-TRANSFER-MESSAGES-0043.reversal.sql",
         "packages/cloud-runtime/optional-migrations/0043_transfer_messages.sql",
         "packages/cloud-runtime/optional-migrations/0044_account_notification_links.sql",
-        "packages/cloud-runtime/optional-migrations/0045_privacy_journal.sql"
+        "packages/cloud-runtime/optional-migrations/0045_privacy_journal.sql",
+        "packages/cloud-runtime/optional-migrations/0045_flight_followups.sql"
       ],
       "suites": [
         "app.learning.automatic",
@@ -5413,6 +5692,9 @@
         "cloud-runtime.certificate-0043.pg",
         "app.backend.transfer-messages-migrate.pg",
         "cloud-runtime.certificate-0044.pg",
+        "app.backend.privacy-journal-migrate.pg",
+        "cloud-runtime.certificate-flight-0045.pg",
+        "cloud-runtime.certificate-0045.pg",
         "app.backend.account-notifications-migrate.pg"
       ],
       "gaps": [
@@ -5505,7 +5787,10 @@
         "cloud-runtime.certificate-0041.pg",
         "cloud-runtime.certificate-0042.pg",
         "cloud-runtime.certificate-0043.pg",
-        "cloud-runtime.certificate-0044.pg"
+        "cloud-runtime.certificate-0044.pg",
+        "app.backend.privacy-journal-migrate.pg",
+        "cloud-runtime.certificate-flight-0045.pg",
+        "cloud-runtime.certificate-0045.pg"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -5524,6 +5809,7 @@
       ],
       "sharedFinancialCore": false,
       "sources": [
+        "apps/reference-dapp/src/components/admin/acquisition.tsx",
         "apps/reference-dapp/src/components/admin/admin-brand.tsx",
         "apps/reference-dapp/src/components/admin/admin-client.ts",
         "apps/reference-dapp/src/components/admin/admin-shell.tsx",
@@ -5531,15 +5817,18 @@
         "apps/reference-dapp/src/components/admin/admin-sign-out.tsx",
         "apps/reference-dapp/src/components/admin/admin-ui.tsx",
         "apps/reference-dapp/src/components/admin/analytics-filters.tsx",
+        "apps/reference-dapp/src/components/admin/business.tsx",
+        "apps/reference-dapp/src/components/admin/channel-counts.tsx",
         "apps/reference-dapp/src/components/admin/charts.tsx",
         "apps/reference-dapp/src/components/admin/copilot-settings-editor.tsx",
         "apps/reference-dapp/src/components/admin/data-notes.tsx",
-        "apps/reference-dapp/src/components/admin/learning-console.tsx",
+        "apps/reference-dapp/src/components/admin/execution-analytics.tsx",
         "apps/reference-dapp/src/components/admin/finops-controls.tsx",
-        "apps/reference-dapp/src/components/admin/finops-views.tsx",
         "apps/reference-dapp/src/components/admin/finops-copy.ts",
-        "apps/reference-dapp/src/components/admin/channel-counts.tsx",
-        "apps/reference-dapp/src/components/admin/platform-fees.tsx"
+        "apps/reference-dapp/src/components/admin/finops-views.tsx",
+        "apps/reference-dapp/src/components/admin/learning-console.tsx",
+        "apps/reference-dapp/src/components/admin/platform-fees.tsx",
+        "apps/reference-dapp/src/components/admin/revenue.tsx"
       ],
       "suites": [
         "app.admin.analytics.workflows",
@@ -5550,7 +5839,8 @@
         "app.e2e.admin-console",
         "app.components.admin.finops-views",
         "app.admin.analytics.channels",
-        "app.platform-fee.revenue-origins.pg"
+        "app.platform-fee.revenue-origins.pg",
+        "app.components.admin.revenue"
       ],
       "gaps": [
         "Synthetic events verify projection contracts, not production metrics completeness or telemetry delivery."
@@ -5841,7 +6131,8 @@
         "apps/reference-dapp/src/components/token-amount-text.tsx",
         "apps/reference-dapp/src/components/wallet-address.tsx",
         "apps/reference-dapp/src/components/batch-payment-fields.tsx",
-        "apps/reference-dapp/src/state/dashboard-overview.ts"
+        "apps/reference-dapp/src/state/dashboard-overview.ts",
+        "apps/reference-dapp/src/components/approval-bitcoin-bridge.tsx"
       ],
       "suites": [
         "app.components.canvas-panel-reveal",
@@ -6440,7 +6731,8 @@
         "apps/reference-dapp/src/domain/router-authoring.ts",
         "apps/reference-dapp/src/domain/universal-bridge-authoring.ts",
         "apps/reference-dapp/src/domain/bridge-costs.ts",
-        "apps/reference-dapp/src/domain/buy-bitcoin.ts"
+        "apps/reference-dapp/src/domain/buy-bitcoin.ts",
+        "apps/reference-dapp/src/domain/bitcoin-bridge-authoring.ts"
       ],
       "suites": [
         "app.domain.bridge-requote",
@@ -6452,7 +6744,9 @@
         "reference-reconciler.bridge",
         "app.domain.bridge-costs",
         "app.domain.buy-bitcoin",
-        "app.channels.core.conversation-bitcoin"
+        "app.channels.core.conversation-bitcoin",
+        "app.domain.bitcoin-origin-canvas",
+        "app.domain.nora-brs-bridge"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."
@@ -6545,6 +6839,7 @@
         "app.domain.build-entry",
         "app.domain.copilot-context",
         "app.domain.copilot-conversation",
+        "app.domain.copilot-workflow-draft",
         "app.domain.copilot-pool-dialogue",
         "app.domain.copilot-pool-dialogue.repro",
         "app.domain.copilot-position-dialogue",
@@ -6594,7 +6889,9 @@
         "app.domain.run-confirmation",
         "app.domain.copilot-agent",
         "app.channels.core.conversation-agent",
-        "app.domain.copilot-visuals"
+        "app.domain.copilot-visuals",
+        "app.domain.step-ordinals-eight",
+        "app.domain.copilot-natural-language"
       ],
       "gaps": [
         "Goal plans compose certified sequence steps including funded liquidity after a conversion when the position and range are stated; Channel Core uses the public-quote discovery adapter.",
@@ -6668,7 +6965,9 @@
         "apps/reference-dapp/src/domain/uniswap-liquidity-authoring.ts",
         "apps/reference-dapp/src/domain/uniswap-liquidity-continuation.ts",
         "apps/reference-dapp/src/domain/liquidity-positions.ts",
-        "apps/reference-dapp/src/domain/liquidity-position-summary.ts"
+        "apps/reference-dapp/src/domain/liquidity-position-summary.ts",
+        "apps/reference-dapp/src/domain/liquidity-position-display.ts",
+        "apps/reference-dapp/src/domain/protocol-links.ts"
       ],
       "suites": [
         "reference-compiler.liquidity",
@@ -6695,7 +6994,8 @@
         "app.domain.liquidity-position-summary",
         "app.domain.liquidity-position-execute",
         "app.components.review-summary-panel-position",
-        "app.e2e.chat-liquidity-positions"
+        "app.e2e.chat-liquidity-positions",
+        "app.domain.liquidity-position-display"
       ],
       "gaps": [
         "Liquidity conversion sequences now have canonical token-specific bindings and owner-wallet runtime support; current-state per-step previews do not establish a full post-prefix mainnet simulation.",
@@ -6814,7 +7114,8 @@
         "apps/reference-dapp/src/domain/robinhood-transfer-authoring.ts",
         "apps/reference-dapp/src/domain/send-destination.ts",
         "apps/reference-dapp/src/domain/transfer-message.ts",
-        "apps/reference-dapp/src/domain/solana-transfer-authoring.ts"
+        "apps/reference-dapp/src/domain/solana-transfer-authoring.ts",
+        "apps/reference-dapp/src/domain/bitcoin-transfer-authoring.ts"
       ],
       "suites": [
         "app.backend.pix-payment-flow",
@@ -6827,7 +7128,8 @@
         "workflow-contracts.native-transfer",
         "app.workflow-runs.solana-batch-payment-run.pg",
         "app.domain.copilot-batch-payment-solana",
-        "app.domain.transfer-message"
+        "app.domain.transfer-message",
+        "workflow-contracts.bitcoin-transfer"
       ],
       "gaps": [
         "Real recipient settlement and provider availability require separate acceptance; draft contracts do not establish executable destinations."
@@ -6927,7 +7229,6 @@
         "apps/reference-dapp/src/domain/secondary-workspaces.ts",
         "apps/reference-dapp/src/domain/sequence-presentation.ts",
         "apps/reference-dapp/src/domain/simulation-presentation.ts",
-        "apps/reference-dapp/src/domain/flight-refusal.ts",
         "apps/reference-dapp/src/domain/simulation-unavailable.ts",
         "apps/reference-dapp/src/domain/solana-refusal.ts",
         "apps/reference-dapp/src/domain/usd-estimate.ts",
@@ -6955,7 +7256,8 @@
         "apps/reference-dapp/src/domain/batch-run-record.ts",
         "apps/reference-dapp/src/domain/dependency-consistency.ts",
         "apps/reference-dapp/src/i18n/pt-dependency-modes.ts",
-        "apps/reference-dapp/src/domain/step-content.ts"
+        "apps/reference-dapp/src/domain/step-content.ts",
+        "apps/reference-dapp/src/domain/execution-explanation.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
@@ -6972,7 +7274,6 @@
         "app.domain.wallet-portfolio",
         "app.domain.editor-overview",
         "app.domain.editor-run",
-        "app.domain.flight-refusal",
         "app.domain.solana-refusal",
         "app.domain.sequence-presentation",
         "app.domain.p0-swap-bridge-connections",
@@ -6996,7 +7297,9 @@
         "app.domain.solana-lending-sequence",
         "app.domain.solana-lending-presentation",
         "app.server.agentic-performance",
-        "app.lib.dashboard.terminal-outcomes"
+        "app.lib.dashboard.terminal-outcomes",
+        "app.domain.execution-explanation",
+        "app.domain.copilot-workflow-draft"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -7211,15 +7514,13 @@
         "apps/reference-dapp/src/components/flight/flight-transition.tsx",
         "apps/reference-dapp/src/flight/board-arrival.ts",
         "apps/reference-dapp/src/flight/account-continue.ts",
-        "apps/reference-dapp/src/flight/held-elsewhere.ts",
-        "apps/reference-dapp/src/flight/other-account.ts"
+        "apps/reference-dapp/src/flight/held-elsewhere.ts"
       ],
       "suites": [
         "app.flight.campaign",
         "app.flight.launch",
         "app.e2e.flight",
-        "app.flight.account-continue",
-        "app.flight.other-account"
+        "app.flight.account-continue"
       ],
       "gaps": [
         "Browser profiles cover selected journeys; full accessibility audit, device matrix and language completeness remain acceptance gaps. The Portuguese /board copy is a translation of English-only boards, pending team review."
@@ -7324,7 +7625,14 @@
         "apps/reference-dapp/src/i18n/pt-solana-lending-surfaces.ts",
         "apps/reference-dapp/src/i18n/pt-buy-bitcoin.ts",
         "apps/reference-dapp/src/i18n/pt-appv2.ts",
-        "apps/reference-dapp/src/i18n/pt-jupiter-perps.ts"
+        "apps/reference-dapp/src/i18n/pt-jupiter-perps.ts",
+        "apps/reference-dapp/src/i18n/pt-bitcoin-send.ts",
+        "apps/reference-dapp/src/i18n/pt-product-fix-002.ts",
+        "apps/reference-dapp/src/i18n/pt-bitcoin-crosschain.ts",
+        "apps/reference-dapp/src/i18n/pt-bitcoin-origin-agents.ts",
+        "apps/reference-dapp/src/i18n/pt-bitcoin-origin-runs.ts",
+        "apps/reference-dapp/src/i18n/pt-bitcoin-origin-surfaces.ts",
+        "apps/reference-dapp/src/i18n/pt-nora-bridge.ts"
       ],
       "suites": [
         "app.e2e.canvas-keyboard",
@@ -7430,7 +7738,8 @@
         "apps/reference-dapp/src/lib/dashboard/record-projection.ts",
         "apps/reference-dapp/src/lib/dashboard/routes.ts",
         "apps/reference-dapp/src/lib/dashboard/run-mapping.ts",
-        "apps/reference-dapp/src/lib/dashboard/types.ts"
+        "apps/reference-dapp/src/lib/dashboard/types.ts",
+        "apps/reference-dapp/src/lib/dashboard/bitcoin-bridge-runs.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
@@ -7446,7 +7755,9 @@
         "reference-linter.composition",
         "reference-reconciler.evidence",
         "workflow-contracts.revision-state",
-        "app.lib.dashboard.terminal-outcomes"
+        "app.lib.dashboard.terminal-outcomes",
+        "app.lib.dashboard.data-service-bitcoin",
+        "app.components.dashboard.bitcoin-bridge-receipt"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -7470,7 +7781,6 @@
         "apps/reference-dapp/src/mcp/app/panel.ts",
         "apps/reference-dapp/src/mcp/approval-profile.ts",
         "apps/reference-dapp/src/mcp/automations.ts",
-        "apps/reference-dapp/src/mcp/beta-access.ts",
         "apps/reference-dapp/src/mcp/config.ts",
         "apps/reference-dapp/src/mcp/deadline.ts",
         "apps/reference-dapp/src/mcp/execution.ts",
@@ -7496,7 +7806,8 @@
         "apps/reference-dapp/src/mcp/tools.ts",
         "apps/reference-dapp/src/platform/output-guard.ts",
         "apps/reference-dapp/src/mcp/financial-display.ts",
-        "apps/reference-dapp/src/mcp/market.ts"
+        "apps/reference-dapp/src/mcp/market.ts",
+        "apps/reference-dapp/src/mcp/account-binding.ts"
       ],
       "suites": [
         "app.mcp.tool-schemas",
@@ -7517,7 +7828,6 @@
         "app.platform.engineering-continuity",
         "app.platform.intelligence-parity",
         "app.mcp.gateway-deadline",
-        "app.mcp.beta-access.pg",
         "app.mcp.account-tools",
         "app.mcp.app.panel",
         "app.platform.external-single-step",
@@ -7531,7 +7841,8 @@
         "app.server.solana-lending-flow",
         "app.platform.solana-lending-surfaces",
         "app.mcp.market-intelligence",
-        "app.mcp.request-facts"
+        "app.mcp.request-facts",
+        "app.mcp.account-binding.pg"
       ],
       "gaps": [
         "External ChatGPT/Claude OAuth and approval acceptance remains manual; local gateway tests do not certify hosted clients."
@@ -7687,7 +7998,8 @@
         "apps/reference-dapp/src/platform/workflow-visual.ts",
         "apps/reference-dapp/src/platform/external-single-step.ts",
         "apps/reference-dapp/src/platform/native-signing.ts",
-        "apps/reference-dapp/src/platform/bounded-reads.ts"
+        "apps/reference-dapp/src/platform/bounded-reads.ts",
+        "apps/reference-dapp/src/platform/bitcoin-bridge-receipt.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
@@ -7710,7 +8022,13 @@
         "app.platform.native-signing",
         "app.platform.bounded-reads",
         "app.platform.shared-runs-read",
-        "app.platform.execution-reads"
+        "app.platform.execution-reads",
+        "app.mcp.bitcoin-origin",
+        "app.mcp.bitcoin-origin-approval.pg",
+        "app.developer.bitcoin-origin",
+        "app.engine.bitcoin-origin-strategy",
+        "app.mcp.bitcoin-origin-quote",
+        "app.mcp.bitcoin-origin-quote.pg"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -7730,14 +8048,17 @@
       "sharedFinancialCore": false,
       "sources": [
         "scripts/router-readonly-preflight.mjs",
-        "scripts/workflow-grant-mainnet-probe.mjs"
+        "scripts/workflow-grant-mainnet-probe.mjs",
+        "scripts/nora-brs-oft-preflight.mjs",
+        "scripts/nora-brs-rpc-logs-check.mjs"
       ],
       "suites": [
         "app.server.router-service",
         "app.server.universal-router.service",
         "reference-compiler.bridge",
         "reference-executor.bridge",
-        "reference-reconciler.bridge"
+        "reference-reconciler.bridge",
+        "app.server.universal-router.layerzero-oft"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."
@@ -8201,14 +8522,16 @@
       "sources": [
         "packages/reference-compiler/src/across.ts",
         "packages/reference-compiler/src/bridge.ts",
-        "packages/reference-compiler/src/crosschain-router.ts"
+        "packages/reference-compiler/src/crosschain-router.ts",
+        "packages/reference-compiler/src/layerzero-oft.ts"
       ],
       "suites": [
         "app.server.router-service",
         "app.server.universal-router.service",
         "reference-compiler.bridge",
         "reference-executor.bridge",
-        "reference-reconciler.bridge"
+        "reference-reconciler.bridge",
+        "reference-compiler.layerzero-oft"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."
@@ -8960,14 +9283,17 @@
       "sharedFinancialCore": true,
       "sources": [
         "packages/reference-linter/src/native-transfer.ts",
-        "packages/reference-linter/src/solana-transfer.ts"
+        "packages/reference-linter/src/solana-transfer.ts",
+        "packages/reference-linter/src/bitcoin-transfer.ts"
       ],
       "suites": [
         "app.backend.pix-payment-flow",
         "app.server.solana-transfer-service",
         "reference-compiler.solana-transfer",
         "workflow-contracts.native-transfer",
-        "reference-linter.batch-payment-solana"
+        "reference-linter.batch-payment-solana",
+        "reference-linter.bitcoin-transfer",
+        "app.server.bitcoin-wallet.transfer-service"
       ],
       "gaps": [
         "Real recipient settlement and provider availability require separate acceptance; draft contracts do not establish executable destinations."
@@ -9403,7 +9729,11 @@
         "apps/reference-dapp/src/server/testdata/universal/relay-bitcoin-fill-2026-11-30.json",
         "apps/reference-dapp/src/server/testdata/universal/relay-eth-usdc-btc-p2tr.json",
         "apps/reference-dapp/src/server/testdata/universal/relay-rh-eth-btc-p2pkh.json",
-        "apps/reference-dapp/src/server/testdata/universal/relay-sol-usdc-btc.json"
+        "apps/reference-dapp/src/server/testdata/universal/relay-sol-usdc-btc.json",
+        "apps/reference-dapp/src/server/testdata/universal/relay-btc-origin-base-usdc-2026-12-17.json",
+        "apps/reference-dapp/src/server/universal-router/layerzero-oft.ts",
+        "apps/reference-dapp/src/server/universal-router/route-economics.ts",
+        "apps/reference-dapp/src/server/testdata/universal/layerzero-brs-replay-2026-12-18.json"
       ],
       "suites": [
         "app.server.router-service",
@@ -9426,7 +9756,12 @@
         "app.platform.settlement-regression-matrix",
         "app.server.universal-router.bitcoin-service",
         "app.workflow-runs.bridge-batch-run.pg",
-        "app.server.agentic-performance"
+        "app.server.agentic-performance",
+        "app.server.universal-router.relay-bitcoin-origin",
+        "app.server.universal-router.layerzero-oft",
+        "app.server.universal-router.layerzero-service",
+        "app.server.universal-router.route-economics",
+        "app.server.bridge-read-rpc-log-range"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."
@@ -9478,7 +9813,9 @@
         "apps/reference-dapp/src/server/schema-compact.ts",
         "apps/reference-dapp/src/server/copilot-stream.ts",
         "apps/reference-dapp/src/server/copilot-web.ts",
-        "apps/reference-dapp/src/server/copilot-market-tools.ts"
+        "apps/reference-dapp/src/server/copilot-market-tools.ts",
+        "apps/reference-dapp/src/server/copilot-price-tool.ts",
+        "apps/reference-dapp/src/server/copilot-notification-tool.ts"
       ],
       "suites": [
         "app.domain.copilot-context",
@@ -9497,7 +9834,11 @@
         "app.server.copilot-stream",
         "app.server.copilot-market-tools",
         "app.server.copilot-presentation",
-        "app.domain.market-agent-context"
+        "app.domain.market-agent-context",
+        "app.server.copilot-price-tool",
+        "app.server.copilot-notification-tool",
+        "app.domain.copilot-multi-step",
+        "app.server.copilot-timeout"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity.",
@@ -9520,6 +9861,7 @@
         "apps/reference-dapp/src/server/learning-web.ts",
         "apps/reference-dapp/src/server/owner-history.ts",
         "apps/reference-dapp/src/server/postgres-config.ts",
+        "apps/reference-dapp/src/server/product-analytics.ts",
         "apps/reference-dapp/src/server/saved-workflow-store.ts",
         "apps/reference-dapp/src/server/workflow-run-history.ts"
       ],
@@ -9530,7 +9872,9 @@
         "cloud-runtime.forward-compatibility.pg",
         "cloud-runtime.migration-manifest",
         "cloud-runtime.tenancy.pg",
-        "app.backend.owner-history.pg"
+        "app.backend.owner-history.pg",
+        "app.server.product-analytics",
+        "app.server.product-analytics.pg"
       ],
       "gaps": [
         "Disposable PostgreSQL does not establish hosted Neon operational compatibility, retention operations or legal LGPD compliance."
@@ -9845,7 +10189,8 @@
         "apps/reference-dapp/src/server/mode-b-service.ts",
         "apps/reference-dapp/src/server/solana-submit-checks.ts",
         "apps/reference-dapp/src/server/solana-transaction-claim.ts",
-        "apps/reference-dapp/src/server/wallet-session.ts"
+        "apps/reference-dapp/src/server/wallet-session.ts",
+        "apps/reference-dapp/src/server/solana-landing.ts"
       ],
       "suites": [
         "app.server.solana-submit-checks",
@@ -9856,7 +10201,10 @@
         "reference-executor.recovery",
         "reference-executor.restart.fork",
         "reference-reconciler.evidence",
-        "app.server.evm-submission-discovery"
+        "app.server.evm-submission-discovery",
+        "app.server.solana-rpc",
+        "app.server.universal-router.service",
+        "app.server.jupiter-service"
       ],
       "gaps": [
         "Injected test wallets do not certify browser extension hardware/user ceremonies or real signatures; production delegated signing is unavailable.",
@@ -10197,7 +10545,10 @@
         "apps/reference-dapp/src/state/destination-wallets.ts",
         "apps/reference-dapp/src/state/router-store.tsx",
         "apps/reference-dapp/src/state/universal-router-store.tsx",
-        "apps/reference-dapp/src/state/settlement-sync.ts"
+        "apps/reference-dapp/src/state/settlement-sync.ts",
+        "apps/reference-dapp/src/state/capability-probe.ts",
+        "apps/reference-dapp/src/state/capability-snapshot.ts",
+        "apps/reference-dapp/src/state/session-status.ts"
       ],
       "suites": [
         "app.server.router-service",
@@ -10208,7 +10559,9 @@
         "app.state.settlement-sync",
         "app.domain.execution-ux-reliability",
         "app.state.router-store",
-        "app.state.destination-wallets"
+        "app.state.destination-wallets",
+        "app.state.capability-probe",
+        "app.state.capability-snapshot"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."
@@ -10230,7 +10583,9 @@
         "apps/reference-dapp/src/state/flofi-conversation.ts",
         "apps/reference-dapp/src/state/chat-initiation.ts",
         "apps/reference-dapp/src/state/conversation-binding.ts",
-        "apps/reference-dapp/src/state/copilot-agent-stream.ts"
+        "apps/reference-dapp/src/state/copilot-agent-stream.ts",
+        "apps/reference-dapp/src/domain/bitcoin-send-chat.ts",
+        "apps/reference-dapp/src/domain/bitcoin-bridge-chat.ts"
       ],
       "suites": [
         "app.domain.copilot-context",
@@ -10244,7 +10599,9 @@
         "app.state.flofi-conversation-perps",
         "app.domain.copilot-restore",
         "app.appv2.conversation-sync",
-        "app.server.copilot-stream"
+        "app.server.copilot-stream",
+        "app.domain.bitcoin-send-chat",
+        "app.domain.bitcoin-bridge-chat"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity."
@@ -10493,7 +10850,8 @@
         "reference-reconciler.evidence",
         "workflow-contracts.revision-state",
         "app.state.build-estimate",
-        "app.state.workflow-store-batch-payment"
+        "app.state.workflow-store-batch-payment",
+        "app.state.workflow-store-amount-ready"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -10675,7 +11033,9 @@
         "reference-executor.bridge",
         "reference-reconciler.bridge",
         "workflow-contracts.network-fee",
-        "workflow-contracts.bitcoin-address"
+        "workflow-contracts.bitcoin-address",
+        "workflow-contracts.universal-router-layerzero",
+        "app.server.universal-router.layerzero-oft"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."
@@ -10882,7 +11242,8 @@
       "sources": [
         "packages/workflow-contracts/src/batch-payment.ts",
         "packages/workflow-contracts/src/native-transfer.ts",
-        "packages/workflow-contracts/src/solana-transfer.ts"
+        "packages/workflow-contracts/src/solana-transfer.ts",
+        "packages/workflow-contracts/src/bitcoin-transfer.ts"
       ],
       "suites": [
         "app.backend.pix-payment-flow",
@@ -10891,7 +11252,9 @@
         "workflow-contracts.batch-payment",
         "workflow-contracts.native-transfer",
         "reference-compiler.solana-batch-payment",
-        "reference-reconciler.solana-batch-payment"
+        "reference-reconciler.solana-batch-payment",
+        "workflow-contracts.bitcoin-transfer",
+        "app.server.bitcoin-wallet.transfer-service"
       ],
       "gaps": [
         "Real recipient settlement and provider availability require separate acceptance; draft contracts do not establish executable destinations."
@@ -11016,7 +11379,8 @@
         "apps/reference-dapp/src/workflow-runs/testdata/evm-batch-plans.fed320e.json",
         "apps/reference-dapp/src/workflow-runs/execution-origins.ts",
         "apps/reference-dapp/src/workflow-runs/approval-page-origin.ts",
-        "apps/reference-dapp/src/workflow-runs/action-page.ts"
+        "apps/reference-dapp/src/workflow-runs/action-page.ts",
+        "apps/reference-dapp/src/workflow-runs/bitcoin-origin-step.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
@@ -11043,7 +11407,9 @@
         "app.platform-fee.revenue-origins.pg",
         "app.workflow-runs.execution-origins",
         "app.backend.execution-origins-cloud.pg",
-        "app.workflow-runs.expiry-observation.pg"
+        "app.workflow-runs.expiry-observation.pg",
+        "app.workflow-runs.bitcoin-origin-runs",
+        "app.workflow-runs.bitcoin-origin-run.pg"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -11065,6 +11431,7 @@
         "apps/reference-dapp/src/admin/flight-http.ts",
         "apps/reference-dapp/src/app/admin/api/flight/route.ts",
         "apps/reference-dapp/src/app/admin/api/flight/entries/route.ts",
+        "apps/reference-dapp/src/app/admin/api/flight/followups/route.ts",
         "apps/reference-dapp/src/app/admin/api/flight/export/route.ts",
         "apps/reference-dapp/src/app/admin/flight/page.tsx",
         "apps/reference-dapp/src/components/admin/flight-console.tsx"
@@ -11092,24 +11459,18 @@
       ],
       "sharedFinancialCore": true,
       "sources": [
-        "apps/reference-dapp/src/flight/beta-access.ts",
         "apps/reference-dapp/src/flight/beta-context.ts",
-        "apps/reference-dapp/src/server/flight-access.ts",
-        "apps/reference-dapp/src/app/flight-wallet-action.ts",
         "apps/reference-dapp/src/server/execution-guard.ts",
-        "apps/reference-dapp/src/server/flight-gate.ts"
+        "apps/reference-dapp/src/server/wallet-principal.ts"
       ],
       "suites": [
-        "app.flight.beta-access",
-        "app.flight.beta-access.pg",
-        "app.server.flight-access",
         "app.server.execution-guard",
-        "app.backend.beta-access.pg",
-        "app.domain.flight-refusal",
-        "app.flight.board-access-http"
+        "app.flight.board-access-http",
+        "app.server.wallet-principal",
+        "app.backend.execution-pause.pg"
       ],
       "gaps": [
-        "Temporary team policy is tested in the required beta-access unit/PostgreSQL suites and guarded flight-team-early-access browser profile. Its e2e/flight-team-clock.mjs preload is an engineering-only fixture excluded from the maintained production source inventory; no hosted-clock or real-wallet acceptance is established.",
+        "BUILD-POST-LAUNCH-CLEANUP-001 retired the closed-beta access gate, its team early-access policy and their suites/browser profiles; this module keeps the execution guard, the BFF-to-API account identity contract and the wallet principal parser. Public account identity (no silent duplicate, explicit move, linked Google) is certified by the flight browser profile.",
         "Local PostgreSQL and provider stand-ins prove request/session/tenant/wallet isolation and emergency pause behavior; live Privy devices, coordinated hosted rollout and external-wallet prompts already released require owner acceptance. No public financial execution is certified."
       ]
     },
@@ -11452,7 +11813,8 @@
         "apps/reference-dapp/src/appv2/market-cards.tsx",
         "apps/reference-dapp/src/appv2/market-cards.module.css",
         "apps/reference-dapp/src/appv2/market-preview.tsx",
-        "apps/reference-dapp/src/appv2/market-preview.module.css"
+        "apps/reference-dapp/src/appv2/market-preview.module.css",
+        "apps/reference-dapp/src/appv2/picker-balances.ts"
       ],
       "suites": [
         "app.appv2.agents",
@@ -11477,7 +11839,9 @@
         "app.appv2.concise-text",
         "app.appv2.accessibility",
         "app.appv2.market-cards",
-        "app.appv2.market-preview"
+        "app.appv2.market-preview",
+        "app.appv2.processing-shimmer",
+        "app.appv2.picker-balances"
       ],
       "gaps": [
         "FloFi V2 is the application at /app (official release); it is a presentation over the existing engine and controls, and no browser profile certifies that presentation yet. The browser profiles serve the previous presentation of the same workspace (FLOFI_APP_SURFACE=legacy, kept for rollback), so they certify the shared engine and the rollback surface; V2 itself is covered by its unit and component suites and by Staging acceptance.",
@@ -11977,18 +12341,16 @@
     "app.admin.http.pg",
     "app.admin.settings.pg",
     "app.admin.support-http.pg",
-    "app.automations.beta-access.pg",
     "app.automations.multichain.pg",
     "app.automations.remote.pg",
     "app.automations.replace.pg",
     "app.automations.scheduler.pg",
     "app.backend.api-failover.pg",
     "app.backend.automation-production.pg",
-    "app.backend.beta-access.pg",
+    "app.backend.execution-pause.pg",
     "app.backend.flight-admin.pg",
     "app.backend.pix-payment-cloud.pg",
     "app.backend.support-recovery-cloud.pg",
-    "app.channels.beta-access.pg",
     "app.channels.telegram.learning.pg",
     "app.channels.telegram.workflow.pg",
     "app.channels.whatsapp.journey.pg",
@@ -11999,14 +12361,12 @@
     "app.developer.engine.pg",
     "app.developer.sdk.pg",
     "app.developer.webhooks.pg",
-    "app.flight.beta-access.pg",
     "app.flight.launch-1311.pg",
     "app.flight.launch.pg",
     "app.flight.recovery.pg",
     "app.flight.store.pg",
     "app.learning.automatic.pg",
     "app.learning.learning.pg",
-    "app.mcp.beta-access.pg",
     "app.mcp.handoff.workflow.pg",
     "app.mcp.link-integrity.pg",
     "app.mcp.oauth.server.pg",
@@ -12076,9 +12436,14 @@
     "app.backend.transfer-messages-migrate.pg",
     "app.accounts.transfer-message-store.pg",
     "cloud-runtime.certificate-0044.pg",
+    "app.backend.privacy-journal-migrate.pg",
+    "cloud-runtime.certificate-flight-0045.pg",
+    "cloud-runtime.certificate-0045.pg",
     "app.backend.account-notifications-migrate.pg",
     "app.automations.account-notifications.pg",
     "app.admin.support.execution-reconciliation.pg",
-    "app.workflow-runs.expiry-observation.pg"
+    "app.workflow-runs.expiry-observation.pg",
+    "app.backend.bitcoin-transfer-cloud.pg",
+    "app.mcp.account-binding.pg"
   ]
 }

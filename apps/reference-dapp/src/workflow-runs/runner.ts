@@ -19,7 +19,7 @@
  *
  * Nothing here signs, chooses a wallet or retries a submission with different bytes. Bound amounts are resolved only from reconciled facts.
  */
-import type { NetworkId, StrategySpec } from '../engine/strategy-spec';
+import { isDestinationOnlyNetwork, type NetworkId, type StrategySpec } from '../engine/strategy-spec';
 import { composeWorkflowBound, type WorkflowComposition } from '../engine/strategy-engine';
 import { recomposeWithCatalogs } from '../platform/recompose.ts';
 import { NETWORK_CHAINS } from '../engine/capability-catalog';
@@ -31,8 +31,11 @@ import { PlatformRefusal } from '../platform/refusal.ts';
 import { BEST_BRIDGE_ENGINE_VERSION, evaluateGates, handoffFindings, type HandoffPolicy } from '../mcp/execution.ts';
 import type { McpRuntime as EngineRuntime } from '../mcp/runtime.ts';
 import { executionStep, isLiveDeveloperRun } from './external-step.ts';
-import { observeOwnerStep } from './observe.ts';
+import { observeOwnerStep, type StepVerdict } from './observe.ts';
 import { amountsAvailable } from './received-amounts.ts';
+import { BITCOIN_ORIGIN_FLOW, bitcoinOriginExpectation, bitcoinOriginNamespace, isBitcoinOriginStrategy, observeBitcoinOriginStep,
+  type BitcoinOriginReader } from './bitcoin-origin-step.ts';
+import type { WorkflowBinding } from '../engine/workflow-bindings';
 import type { BoundResolution, RunRecord, RunStepRecord, StepOutcome, WorkflowRunStore } from './pg-store.ts';
 import { OWNER_EXECUTION_CLAIMED } from './pg-store.ts';
 import { ADVANCE_RETRY_MS, OWNER_STEP_EXPIRY_GRACE_MS, TERMINAL_RUN, type RunState } from './state-machine.ts';
@@ -50,6 +53,11 @@ export type RunnerDeps = {
   readonly delegation: Pick<DelegationStore, 'executionForRun' | 'steps'> | null;
   /** BUILD-FLOFI-UNIVERSAL-WORKFLOW-002: user-funded group transports (null where not enabled; a USER_FUNDED run then waits and reports it). */
   readonly userFunded?: UserFundedDeps | null;
+  /**
+   * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: the reads a Bitcoin-origin first step is observed with (its btcx run bound to the run's approval, read
+   * through the account-scoped `bitcoin-transfer` flow). Absent: such a step waits (UNAVAILABLE), it is never guessed.
+   */
+  readonly bitcoinOrigin?: BitcoinOriginReader | null;
   readonly now: () => Date;
   readonly log: (event: string, fields: Readonly<Record<string, string | number | boolean | null>>) => void;
 };
@@ -60,7 +68,14 @@ const READY_RECHECK_MS = 5 * 60_000;
 const OPEN_RECHECK_MS = 60_000;
 
 const namespaceOf = (network: string): 'eip155' | 'solana' => network.startsWith('solana') ? 'solana' : 'eip155';
-const networkOf = (s: StrategySpec): NetworkId => s.action === 'bridge' ? s.sourceNetwork : s.network;
+// BUILD-BITCOIN-WALLET-003: a native BTC transfer is a single-step approval only (its own `bitcoin-transfer` flow and the owner's Bitcoin wallet), never a
+// step of a server-advanced multi-step run: its network is never an account namespace here. BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin
+// bridge step has no account network either; it is resolved and observed by its own rules below (`bitcoin-origin-step.ts`), never through this.
+const networkOf = (s: StrategySpec): NetworkId => {
+  const network = s.action === 'bridge' ? s.sourceNetwork : s.network;
+  if (isDestinationOnlyNetwork(network)) throw new Error('WORKFLOW_RUN_NETWORK_UNSUPPORTED');
+  return network;
+};
 
 /** Advances one run. Returns when nothing more can happen now; `retryMs` says when to look again (null: only an owner action can). */
 export async function advanceRun(deps: RunnerDeps, runId: string): Promise<AdvanceOutcome> {
@@ -118,29 +133,14 @@ async function confirmPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
       let strategy = composed.steps[k]!.strategy;
       let bound: BoundResolution | null = null;
       const resolutions: BoundResolution[] = [];
+      // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin bridge spends the owner's own BTC chosen at its Review; nothing earlier can fund it.
+      if (isBitcoinOriginStrategy(strategy) && bindings.length) return stopBefore(deps, run, steps, k, 'BITCOIN_ORIGIN_BRIDGE_AMOUNT_NOT_BINDABLE');
       for (const binding of bindings) {
-        const producer = steps[binding.amountFrom]!;
-        if (producer.state !== 'RECONCILED' || !producer.outcome) return stopBefore(deps, run, steps, k, 'WORKFLOW_BINDING_PRODUCER_NOT_RECONCILED');
-        const key = assetKey({ chain: binding.asset.chainId, address: binding.asset.address });
-        const received = amountsAvailable(producer.outcome, key).reduce((sum, r) => sum + BigInt(r.amount), 0n);
-        // One reconciled delivery is a finite funding budget across all its consumers. Reserve an earlier consumer's approved maximum
-        // unless its reconciled record proves it spent less; missing spend evidence must never unlock the owner's unrelated balance.
-        const consumed = steps.filter(previous => previous.stepIndex < k && previous.bound).reduce((sum, previous) => {
-          const prior = [previous.bound!, ...previous.bound!.additional ?? []].filter(resolution => resolution.amountFrom === binding.amountFrom &&
-            assetKey({ chain: resolution.asset.chainId, address: resolution.asset.address }) === key);
-          if (!prior.length) return sum;
-          const reserved = prior.reduce((total, resolution) => total + BigInt(resolution.used), 0n);
-          const facts = previous.outcome?.spent.filter(fact => fact.asset === key) ?? [];
-          const spent = facts.reduce((total, fact) => total + BigInt(fact.amount), 0n);
-          return sum + (facts.length && spent < reserved ? spent : reserved);
-        }, 0n);
-        // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: a Batch Payment leg pays exactly its amount, never less (a new Review is needed instead).
-        // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001: the binding's consumption mode (all, a share or a fixed amount of THIS delivery) is applied here.
-        const taken = consumption(binding, received, received > consumed ? received - consumed : 0n);
-        if (!taken.ok) return stopBefore(deps, run, steps, k, taken.code);
-        const used = taken.amount;
+        const resolved = resolveBoundAmount(steps, k, binding);
+        if (!resolved.ok) return stopBefore(deps, run, steps, k, resolved.code);
+        const used = resolved.used;
         strategy = boundStrategy(strategy, used, binding.asset.decimals, binding.inputAsset);
-        resolutions.push({ amountFrom: binding.amountFrom, asset: binding.asset, cap: binding.cap, received: received.toString(), used: used.toString() });
+        resolutions.push({ amountFrom: binding.amountFrom, asset: binding.asset, cap: binding.cap, received: resolved.received.toString(), used: used.toString() });
       }
       if (resolutions[0]) bound = { ...resolutions[0], ...resolutions.length > 1 ? { additional: resolutions.slice(1) } : {} };
       const policy = deps.policyFor(run);
@@ -152,8 +152,15 @@ async function confirmPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
       if (isLiveDeveloperRun(run) && gates.enabledByDeployment.mockedHarness) return stopBefore(deps, run, steps, k, 'MAINNET_RUNTIME_REQUIRED');
       if (!gates.handoff.allowed) return stopBefore(deps, run, steps, k, gates.handoff.reason ?? 'WORKFLOW_STEP_NOT_EXECUTABLE');
       if (handoffFindings(alone.steps[0]!).blockers.length) return stopBefore(deps, run, steps, k, 'REVIEW_BLOCKED');
-      const namespace = namespaceOf(networkOf(strategy));
-      if (!run.wallets[namespace]) return stopBefore(deps, run, steps, k, namespace === 'solana' ? 'SOLANA_WALLET_PROOF_REQUIRED' : 'EVM_WALLET_PROOF_REQUIRED');
+      if (strategy.action === 'transfer' && isDestinationOnlyNetwork(strategy.network)) return stopBefore(deps, run, steps, k, 'BITCOIN_TRANSFER_SEQUENCE_UNSUPPORTED');
+      // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin step is signed in the owner's proven UniSat wallet (its own flow, `btcx-` runs) and is
+      // only ever the first step; delivered to the owner's connected wallet of the destination network, that wallet must be the run's own.
+      const bitcoinOrigin = isBitcoinOriginStrategy(strategy) ? strategy : null;
+      if (bitcoinOrigin && k !== 0) return stopBefore(deps, run, steps, k, 'BITCOIN_ORIGIN_BRIDGE_FIRST_STEP_ONLY');
+      if (bitcoinOrigin && gates.plan.flow !== BITCOIN_ORIGIN_FLOW) return stopBefore(deps, run, steps, k, 'BITCOIN_ORIGIN_BRIDGE_FLOW_UNAVAILABLE');
+      const namespace = bitcoinOrigin ? bitcoinOriginNamespace(bitcoinOrigin) : namespaceOf(networkOf(strategy));
+      if ((!bitcoinOrigin || bitcoinOrigin.recipient === undefined) && !run.wallets[namespace])
+        return stopBefore(deps, run, steps, k, namespace === 'solana' ? 'SOLANA_WALLET_PROOF_REQUIRED' : 'EVM_WALLET_PROOF_REQUIRED');
       // Freeze the selected provider at the same transition as the resolved amount. The parent
       // hash stays unchanged. A reload, existing approval or submitted step cannot select again.
       let selected = alone.steps[0]!, flow = gates.plan.flow!;
@@ -197,13 +204,20 @@ async function confirmPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
       if (run.expiresAt <= now) return stopBefore(deps, run, steps, k, 'WORKFLOW_RUN_EXPIRED');
       return settled(run, READY_RECHECK_MS);
     case 'AWAITING_OWNER': case 'UNCERTAIN': {
-      const network = networkOf(step.strategy!), wallet = run.wallets[namespaceOf(network)];
-      if (!wallet) return { ...settled(run, ADVANCE_RETRY_MS), code: 'WORKFLOW_RUN_WALLET_MISSING' };
       const liveDeveloper = isLiveDeveloperRun(run);
-      const pinnedExecutionId = liveDeveloper && step.outcome?.kind === 'OWNER_RUN' ? step.outcome.executionId : null;
-      const verdict = await observeOwnerStep(deps.runtime, { flow: step.flow!, wallet, workflowHash: step.workflowHash!, claimedAt: step.claimedAt!,
-        chain: NETWORK_CHAINS[network], now, ownerWallets: run.wallets,
-        ...(pinnedExecutionId ? { pinnedExecutionId } : {}) });
+      let verdict: StepVerdict;
+      if (isBitcoinOriginStrategy(step.strategy)) {
+        // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: observed by its bound btcx run through the account-scoped Bitcoin flow (never by wallet).
+        verdict = await observeBitcoinOriginStep(deps.bitcoinOrigin, { run, step, now,
+          expected: bitcoinOriginExpectation(run, step.strategy, reviewedStepWorkflow(step.strategy)) });
+      } else {
+        const network = networkOf(step.strategy!), wallet = run.wallets[namespaceOf(network)];
+        if (!wallet) return { ...settled(run, ADVANCE_RETRY_MS), code: 'WORKFLOW_RUN_WALLET_MISSING' };
+        const pinnedExecutionId = liveDeveloper && step.outcome?.kind === 'OWNER_RUN' ? step.outcome.executionId : null;
+        verdict = await observeOwnerStep(deps.runtime, { flow: step.flow!, wallet, workflowHash: step.workflowHash!, claimedAt: step.claimedAt!,
+          chain: NETWORK_CHAINS[network], now, ownerWallets: run.wallets,
+          ...(pinnedExecutionId ? { pinnedExecutionId } : {}) });
+      }
       if ((verdict.verdict === 'OPEN' || verdict.verdict === 'UNAVAILABLE') && step.code === OWNER_EXECUTION_CLAIMED)
         return afterAttention(deps, run, OWNER_EXECUTION_CLAIMED);
       if (verdict.verdict === 'UNAVAILABLE') return { ...settled(run, ADVANCE_RETRY_MS), code: verdict.code };
@@ -249,6 +263,41 @@ async function confirmPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
     case 'FAILED': return afterFailed(deps, run, steps, k, step.code ?? 'WORKFLOW_RUN_FAILED');
     default: return settled(run);
   }
+}
+
+/**
+ * How much of a reconciled producer's delivery a bound step `k` takes: only the producer's reconciled RECEIVED facts that carry the proof their flow
+ * requires (`amountsAvailable`: a Bitcoin-origin delivery only with its own verified, final, order-bound credit), less what earlier consumers of the
+ * same delivery reserved or proved they spent, by the binding's consumption rule (`consumption`). Never a quote, an expected or a minimum output.
+ */
+export function resolveBoundAmount(steps: readonly RunStepRecord[], k: number, binding: Pick<WorkflowBinding, 'amountFrom' | 'asset' | 'cap' | 'exact' | 'consume' | 'bps'>):
+  { readonly ok: true; readonly received: bigint; readonly used: bigint } | { readonly ok: false; readonly code: string } {
+  const producer = steps[binding.amountFrom];
+  if (!producer || producer.state !== 'RECONCILED' || !producer.outcome) return { ok: false, code: 'WORKFLOW_BINDING_PRODUCER_NOT_RECONCILED' };
+  const key = assetKey({ chain: binding.asset.chainId, address: binding.asset.address });
+  const received = amountsAvailable(producer.outcome, key).reduce((sum, r) => sum + BigInt(r.amount), 0n);
+  // One reconciled delivery is a finite funding budget across all its consumers. Reserve an earlier consumer's approved maximum
+  // unless its reconciled record proves it spent less; missing spend evidence must never unlock the owner's unrelated balance.
+  const consumed = steps.filter(previous => previous.stepIndex < k && previous.bound).reduce((sum, previous) => {
+    const prior = [previous.bound!, ...previous.bound!.additional ?? []].filter(resolution => resolution.amountFrom === binding.amountFrom &&
+      assetKey({ chain: resolution.asset.chainId, address: resolution.asset.address }) === key);
+    if (!prior.length) return sum;
+    const reserved = prior.reduce((total, resolution) => total + BigInt(resolution.used), 0n);
+    const facts = previous.outcome?.spent.filter(fact => fact.asset === key) ?? [];
+    const spent = facts.reduce((total, fact) => total + BigInt(fact.amount), 0n);
+    return sum + (facts.length && spent < reserved ? spent : reserved);
+  }, 0n);
+  // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: a Batch Payment leg pays exactly its amount, never less (a new Review is needed instead).
+  // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001: the binding's consumption mode (all, a share or a fixed amount of THIS delivery) is applied here.
+  const taken = consumption(binding, received, received > consumed ? received - consumed : 0n);
+  return taken.ok ? { ok: true, received, used: taken.amount } : { ok: false, code: taken.code };
+}
+/** A Bitcoin-origin step's reviewed node, re-composed from its stored strategy (null when it cannot be now: its stored facts then decide). */
+function reviewedStepWorkflow(strategy: StrategySpec): { readonly nodes?: readonly unknown[] } | null {
+  try {
+    const alone = composeWorkflowBound(strategy, undefined);
+    return alone.ok && alone.steps.length === 1 ? alone.steps[0]!.workflow as { readonly nodes?: readonly unknown[] } : null;
+  } catch { return null; }
 }
 
 /**

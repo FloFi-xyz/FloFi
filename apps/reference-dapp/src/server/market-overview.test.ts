@@ -92,7 +92,7 @@ describe('market overview reader', () => {
     expect(await reader(fetcher)()).toEqual({ marketCap: marketFromGlobal(GLOBAL), marketCapHistory: marketCapHistoryFrom(CHART),
       prices: pricesFromSimplePrice(PRICES), fearGreed: { value: 15, sentiment: 'extreme_fear' } });
     expect(calls.map(call => call.url)).toEqual(['https://pro-api.coingecko.com/api/v3/global', 'https://pro-api.coingecko.com/api/v3/global/market_cap_chart?days=1',
-      'https://pro-api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana&vs_currencies=usd&include_24hr_change=true']);
+      'https://pro-api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana&vs_currencies=usd&include_24hr_change=true&include_last_updated_at=true']);
     for (const call of calls) {
       expect(call.url).not.toContain(KEY);
       expect(call.init.headers).toEqual({ accept: 'application/json', 'x-cg-pro-api-key': KEY });
@@ -146,5 +146,19 @@ describe('market overview reader', () => {
     const refused = (status: number, retryAfter?: string) => refusalPause(json({}, status, retryAfter ? { 'retry-after': retryAfter } : {}));
     expect([refused(400), refused(401), refused(403), refused(429), refused(429, '1800'), refused(429, '86400'), refused(429, 'soon'), refused(500), refused(404)])
       .toEqual([MARKET_LIMITED_MS, MARKET_LIMITED_MS, MARKET_LIMITED_MS, MARKET_LIMITED_MS, 30 * 60_000, 60 * 60_000, MARKET_LIMITED_MS, MARKET_RETRY_MS, MARKET_RETRY_MS]);
+  });
+});
+
+// BUILD-BITCOIN-WALLET-003: native BTC is valued only with CoinGecko's canonical `bitcoin` asset, never a wrapped-BTC price.
+describe('native BTC valuation', () => {
+  it('requests the canonical `bitcoin` asset and never substitutes a wrapped-BTC price', async () => {
+    const { fetcher, calls } = source();
+    await reader(fetcher)();
+    const prices = calls.find(call => kind(call.url) === 'prices')!.url;
+    expect(new URL(prices).searchParams.get('ids')!.split(',')).toContain('bitcoin');
+    expect(prices).not.toMatch(/wrapped-bitcoin|wbtc/i);
+    expect(pricesFromSimplePrice(PRICES)?.find(p => p.symbol === 'BTC')?.usd).toBe(47243);
+    // Only a wrapped-BTC quote answered: BTC has no price (the wallet shows no USD value rather than a substitute).
+    expect(pricesFromSimplePrice({ 'wrapped-bitcoin': { usd: 47000 }, ethereum: PRICES.ethereum })?.some(p => p.symbol === 'BTC')).toBe(false);
   });
 });

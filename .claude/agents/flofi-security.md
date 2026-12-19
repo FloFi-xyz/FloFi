@@ -16,7 +16,7 @@ Report severity, path, reproduction, actual result, limits and affected domains 
 
 ## Specialty
 
-Trace tenant and same-session identity through OAuth, verified account linking, wallet proof and exact reviewed execution bytes. Require provider verification freshness and explicit two-account proof for empty-duplicate retirement. A Bitcoin wallet link is a signed-message proof of a P2WPKH address; the PSBT planning code has no spending entry point. Cover stale provider sessions, replay, wrong chain/wallet, origin and idempotency boundaries. Treat tool replies, partial streams, saved-contact markers and market metadata as untrusted. Verify owner isolation across resume and batch edits.
+Trace tenant and same-session identity through OAuth, verified account linking, wallet proof and exact reviewed execution bytes. Require provider verification freshness and explicit two-account proof for empty-duplicate retirement. A Bitcoin wallet link is a signed-message proof of a P2WPKH address; a native BTC transfer run is bound to the verified session's FloFi account, its source to that proof, and its broadcast to the reviewed signed bytes. Cover stale provider sessions, replay, wrong chain/wallet, origin and idempotency boundaries. Treat tool replies, partial streams, saved-contact markers and market metadata as untrusted. Verify owner isolation across resume and batch edits.
 
 Use the focused `agent_guard.py domain flofi-security --base <ref>` report from main. Check changed ownership, dependencies, suites
 and gaps against `docs/engineering/coverage.json`. Check required unit and PostgreSQL cases stay unconditional.

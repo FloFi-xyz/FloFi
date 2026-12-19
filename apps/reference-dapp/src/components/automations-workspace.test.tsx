@@ -4,7 +4,7 @@ import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { HookHarness, deferred } from '../test-utils/hook-harness';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
 import { usePendingSignatures, AutomationInbox, AutomationsWorkspace, CreateForm, bpsToPercent, percentToBps, type RouteWallet } from './automations-workspace';
-import { createTelegramLinkCode } from '../app/automation-action';
+import { createTelegramLinkCode, unlinkTelegram } from '../app/automation-action';
 import { WalletProof } from './wallet-proof';
 import type { CapabilityView, OverviewView } from '../automations/views';
 const f = vi.hoisted(() => ({ overview: vi.fn(), create: vi.fn(), history: vi.fn(), enabled: true, availability: null as null | { enabled: boolean; code: string | null } | Error,
@@ -615,25 +615,101 @@ describe('P06: account-level Telegram in the Notifications section', () => {
     expect(textOf(render())).toContain(command);
     f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: telegram({ linked: true, holdsWallet: true }) } });
     focus(); await flush();
-    expect(textOf(render(notificationSections(work())[0]!))).toContain('Unlink');
+    expect(textOf(render(notificationSections(work())[0]!))).toContain('Disconnect Telegram');
     child.unmount();
   });
 
-  it('one section for the account, saying it covers every wallet of the account', async () => {
+  // BUILD-FLOFI-PRODUCT-FIX-004 (P01): while a code is open the persisted state is re-read every few seconds (the link happens in Telegram), the
+  // fallbacks stay on screen, a wallet-only code says so when the wallet has an account, and an expired code asks for a new one.
+  it('polls the persisted link while a code is open, then stops once linked; fallbacks, scope and expiry are shown', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'Date'] });
+    vi.setSystemTime(new Date('2026-12-17T16:27:15Z'));
+    Object.assign(browser, { open: vi.fn(() => null), location: { assign: vi.fn() } });
+    const code = 'ABCD-EFGH-JKLM', command = `automations ${code}`;
+    vi.mocked(createTelegramLinkCode).mockResolvedValue({ ok: true, value: { code, command, expiresAt: '2026-12-17T16:37:15Z', scope: 'WALLET' } });
+    const unlinked = { ...overview, telegram: { available: true, linked: null, account: null, heldByAccount: true } };
+    f.overview.mockResolvedValue({ ok: true, value: unlinked });
+    work(); await flush(); work(); await flush();
+    const child = new HookHarness(), render = () => { const el = notificationSections(work())[0]!; return child.render(() => (el.type as (props: unknown) => ReactNode)(el.props)); };
+    (find(render(), e => e.type === 'button' && textOf(e) === 'Connect Telegram').onClick as () => void)();
+    await flush(); work(); await flush();
+    const shown = textOf(render());
+    expect(shown).toContain(command);
+    expect(shown).toContain('Open Telegram Web');
+    expect(shown).toContain('This code connects this wallet only.');
+    const reads = f.overview.mock.calls.length;
+    vi.advanceTimersByTime(4_000); await flush();
+    expect(f.overview.mock.calls.length).toBeGreaterThan(reads);
+    // Linked in Telegram: the next read shows it and polling stops.
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: telegram({ linked: true, holdsWallet: true }) } });
+    vi.advanceTimersByTime(4_000); await flush(); work(); await flush(); render();
+    expect(textOf(render())).toContain('Disconnect Telegram');
+    const settled = f.overview.mock.calls.length;
+    vi.advanceTimersByTime(20_000); await flush();
+    expect(f.overview.mock.calls.length).toBe(settled);
+    child.unmount();
+  });
+
+  it('an expired code asks for a new one instead of offering the old command', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'Date'] });
+    vi.setSystemTime(new Date('2026-12-17T16:27:15Z'));
+    Object.assign(browser, { open: vi.fn(() => null), location: { assign: vi.fn() } });
+    vi.mocked(createTelegramLinkCode).mockResolvedValue({ ok: true, value: { code: 'ABCD-EFGH-JKLM', command: 'automations ABCD-EFGH-JKLM', expiresAt: '2026-12-17T16:37:15Z', scope: 'ACCOUNT' } });
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: { available: true, linked: null, account: { linked: false, holdsWallet: true } } } });
+    work(); await flush(); work(); await flush();
+    const child = new HookHarness(), render = () => { const el = notificationSections(work())[0]!; return child.render(() => (el.type as (props: unknown) => ReactNode)(el.props)); };
+    (find(render(), e => e.type === 'button' && textOf(e) === 'Connect Telegram').onClick as () => void)();
+    await flush(); work(); await flush(); render();
+    expect(textOf(render())).not.toContain('This code connects this wallet only.');
+    vi.advanceTimersByTime(10 * 60_000 + 1); await flush(); render();
+    const shown = textOf(render());
+    expect(shown).toContain('This code expired. Choose Connect Telegram for a new one.');
+    expect(shown).not.toContain('automations ABCD-EFGH-JKLM');
+    child.unmount();
+  });
+
+  // BUILD-FLOFI-PRODUCT-FIX-003 (P01): the page reported "Telegram unlinked." whatever the server removed; the result now decides what is said,
+  // and the refreshed overview replaces Unlink with Connect Telegram.
+  it.each([
+    [{ unlinked: true, linked: false }, 'Telegram unlinked.', true],
+    [{ unlinked: false, linked: false }, 'Telegram was not linked.', true],
+    [{ unlinked: false, linked: true }, 'Telegram is still linked through another FloFi account. Sign in with that account to disconnect it.', false],
+  ])('Unlink reports what the server confirmed (%o)', async (result, said, cleared) => {
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: telegram({ linked: true, holdsWallet: true }) } });
+    vi.mocked(unlinkTelegram).mockImplementation(async () => {
+      f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: cleared ? { available: true, linked: null, account: { linked: false, holdsWallet: true } }
+        : telegram({ linked: false, holdsWallet: false }) } });
+      return { ok: true, value: result };
+    });
+    work(); await flush(); work(); await flush();
+    const section = notificationSections(work())[0]!, child = new HookHarness();
+    (find(child.render(() => (section.type as (props: unknown) => ReactNode)(section.props)), e => e.type === 'button' && textOf(e) === 'Disconnect Telegram').onClick as () => void)();
+    await flush(); work(); await flush(); work(); await flush();
+    const tree = work(), after = notificationSections(tree)[0]!;
+    expect(textOf(tree)).toContain(said);
+    if (cleared) expect(textOf(tree)).not.toContain('Telegram is still linked');
+    const buttons = nodes(child.render(() => (after.type as (props: unknown) => ReactNode)(after.props))).filter(e => e.type === 'button').map(textOf);
+    expect(buttons).toContain(cleared ? 'Connect Telegram' : 'Disconnect Telegram');
+    child.unmount();
+  });
+
+  // BUILD-FLOFI-PRODUCT-FIX-005 (P06): the Disconnect Telegram button states the link; no status sentence or notice paragraph repeats it.
+  it('one section for the account, its link stated by Disconnect Telegram alone', async () => {
     f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: telegram({ linked: true, holdsWallet: true }) } });
     page(); await flush(); page(); await flush();
     const sections = notificationSections(page());
     expect(sections).toHaveLength(1);
-    const rendered = host.render(() => (sections[0]!.type as (props: unknown) => ReactNode)(sections[0]!.props));
-    expect(textOf(rendered)).toContain('linked to your chat for every wallet of your FloFi account until');
+    const rendered = new HookHarness().render(() => (sections[0]!.type as (props: unknown) => ReactNode)(sections[0]!.props));
+    expect(nodes(rendered).some(e => e.type === 'button' && textOf(e) === 'Disconnect Telegram')).toBe(true);
     expect(nodes(rendered).some(e => e.type === 'button' && textOf(e) === 'Connect Telegram')).toBe(false);
+    expect(textOf(rendered)).not.toMatch(/linked to your chat|not linked\.|A notification never authorizes anything/);
   });
 
   it('a wallet the account does not hold is told so, with no second connection; a guest keeps one section per wallet', async () => {
     f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: { available: true, linked: null, account: { linked: true, holdsWallet: false } } } });
     page(); await flush(); page(); await flush();
     const [section] = notificationSections(page());
-    const rendered = host.render(() => (section!.type as (props: unknown) => ReactNode)(section!.props));
+    const rendered = new HookHarness().render(() => (section!.type as (props: unknown) => ReactNode)(section!.props));
     expect(textOf(rendered)).toContain('this wallet is not linked to your account');
     expect(nodes(rendered).some(e => e.type === 'button' && textOf(e) === 'Connect Telegram')).toBe(false);
 

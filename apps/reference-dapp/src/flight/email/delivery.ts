@@ -9,7 +9,7 @@
  * while the provider has blocked sending (quota, key), or for campaign email while the operator paused it. Logs carry codes, never an address.
  */
 import type { Database, Logger } from '@defi-workflow-engine/cloud-runtime';
-import type { FlightCalendar } from '../campaign.ts';
+import { FLIGHT_NOTICE_VERSION, type FlightCalendar } from '../campaign.ts';
 import { ACCESS_LINK_MS, ACCESS_RECOVERY_VERSION, addressHash, EMAIL_CODE_MS, REQUESTED_CODE_MS, unsubscribeTokenFor } from '../access.ts';
 import type { AccessStore } from '../access-store.ts';
 import type { FlightStore } from '../store.ts';
@@ -76,6 +76,17 @@ export function createEmailDelivery(deps: DeliveryDeps) {
     }
     let input!: TemplateInput, attachments: OutgoingEmail['attachments'], recovery: RecoveryInput | null = null;
     switch (row.template) {
+      case 'FOLLOW_UP': {
+        const copy = (await deps.db.query<{ subject: string; message: string }>(`SELECT f.subject, f.message
+          FROM flight_followups f JOIN flight_list_entries e USING (tenant_id, entry_id)
+          LEFT JOIN flight_early_list_imports i USING (tenant_id, entry_id)
+          WHERE f.tenant_id = $1 AND f.email_id = $2 AND f.entry_id = $3 AND e.email = $4
+            AND coalesce(i.campaign_consent, e.notice = $5)`,
+        [deps.tenantId, row.emailId, row.entryId, row.recipient, FLIGHT_NOTICE_VERSION])).rows[0];
+        if (!copy) return { kind: 'CANCEL', code: 'NOT_ELIGIBLE' };
+        input = { template: 'FOLLOW_UP', ...copy };
+        break;
+      }
       case 'EARLY_LIST': case 'LIST_CONFIRMATION': case 'EVE': case 'NEXT_FLIGHT': {
         const entry = await entryOf(row.entryId);
         if (!entry) return { kind: 'CANCEL', code: 'ENTRY_GONE' };
@@ -151,6 +162,7 @@ export function createEmailDelivery(deps: DeliveryDeps) {
   async function cycle(): Promise<CycleReport> {
     const report = { scheduled: 0, leased: 0, sent: 0, unknown: 0, held: 0, failed: 0, cancelled: 0, retried: 0, skipped: null as string | null };
     const start = now();
+    report.scheduled += await deps.outbox.scheduleFollowups(start);
     await deps.outbox.housekeeping(start);
     // Retention holds whether or not /board gets visits: settled emails after 90 days, access records on their schedule (hourly at most).
     if (start - prunedAt > 3_600_000) { prunedAt = start; await Promise.all([deps.outbox.prune(start), deps.access.prune(start)]); }
@@ -163,6 +175,7 @@ export function createEmailDelivery(deps: DeliveryDeps) {
     report.leased = rows.length;
     let stop: string | null = null;
     for (const [index, row] of rows.entries()) {
+      if (!stop && index > 0) await sleep(Math.ceil(1000 / perSecond));
       const at = now();
       // An email whose earlier outcome is unknown stays UNKNOWN (retried with its key only inside the provider's window, then held).
       const wasUnknown = row.previousState === 'UNKNOWN';
@@ -180,7 +193,6 @@ export function createEmailDelivery(deps: DeliveryDeps) {
         await deps.outbox.settle(row, { kind: 'HELD', code }, at); report.held++; continue;
       }
       if (rendered.kind === 'CANCEL') { await deps.outbox.settle(row, { kind: 'CANCELLED', code: rendered.code }, at); report.cancelled++; continue; }
-      if (index > 0) await sleep(Math.ceil(1000 / perSecond));
       const outcome = await deps.provider.send(rendered.email);
       const settled = settlementOf(outcome);
       const settlement: Settlement = recoveryRow && settled.kind === 'UNKNOWN' ? { kind: 'HELD', code: 'UNRESOLVED_OUTCOME' }

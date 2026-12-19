@@ -4,6 +4,7 @@ import type { StrategySpec } from '../engine/strategy-spec';
 import { NETWORKS } from '../engine/strategy-engine';
 
 export function routeStrategyLabel(strategy: StrategySpec | null): string | null {
+  if (strategy?.action === 'bridge') return `${strategy.amount} ${strategy.asset} (${strategy.sourceNetwork}) → ${strategy.outputAsset} (${strategy.destinationNetwork})`;
   if (!strategy || strategy.action !== 'swap') return null;
   return `${strategy.amount} ${strategy.inputAsset} → ${strategy.outputAsset} on ${NETWORKS[strategy.network].label}`;
 }

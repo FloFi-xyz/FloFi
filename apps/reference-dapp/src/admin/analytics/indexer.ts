@@ -17,18 +17,19 @@ import type { Database, Queryable } from '@defi-workflow-engine/cloud-runtime';
 import { COMPOSITION_FLOWS } from './classify.ts';
 import { lastRecordLine, recordFacts } from './actions.ts';
 
-export const INDEXER_VERSION = 1;
+export const INDEXER_VERSION = 2;
 const FULL_READ_LIMIT = 8 * 1024 * 1024;
 const COMPOSITIONS = [...COMPOSITION_FLOWS];
 export type IndexSummary = { readonly indexed: number; readonly unindexable: number; readonly pending: number; readonly budgetExhausted: boolean };
 export type IndexOptions = { readonly from?: Date | null; readonly to?: Date | null; readonly limit: number; readonly budgetMs: number; readonly now?: () => number };
 
+const PARENT = `(r.flow = ANY($5::text[]) OR (r.flow = 'bitcoin-transfer' AND r.run_id LIKE 'btcx-%'))`;
 const CANDIDATES = `FROM execution_runs r LEFT JOIN admin_run_facts f ON f.tenant_id = r.tenant_id AND f.run_id = r.run_id
-  WHERE r.tenant_id = $1 AND ($2::timestamptz IS NULL OR (r.updated_at >= $2::timestamptz - interval '1 hour' AND (r.created_at >= $2 OR r.flow = ANY($5::text[]))))
+  WHERE r.tenant_id = $1 AND ($2::timestamptz IS NULL OR (r.updated_at >= $2::timestamptz - interval '1 hour' AND (r.created_at >= $2 OR ${PARENT})))
     AND ($3::timestamptz IS NULL OR r.created_at < $3)
-    AND (r.has_evidence OR r.flow = ANY($5::text[]) OR EXISTS (SELECT 1 FROM execution_attempts a WHERE a.tenant_id = r.tenant_id AND a.run_id = r.run_id
+    AND (r.has_evidence OR ${PARENT} OR EXISTS (SELECT 1 FROM execution_attempts a WHERE a.tenant_id = r.tenant_id AND a.run_id = r.run_id
       AND a.state NOT IN ('PREPARED', 'CANCELLED')))
-    AND (f.run_id IS NULL OR f.indexer_version < $4 OR (r.flow = ANY($5::text[]) AND f.indexed_log_version < r.log_version))`;
+    AND (f.run_id IS NULL OR f.indexer_version < $4 OR (${PARENT} AND f.indexed_log_version < r.log_version))`;
 
 export async function readRunRecord(db: Queryable, tenantId: string, namespace: string, name: string): Promise<unknown> {
   const last = await db.query<{ bytes: Buffer }>(`SELECT bytes FROM execution_log_segments WHERE tenant_id = $1 AND namespace = $2 AND name = $3
@@ -46,7 +47,7 @@ export async function indexRunFacts(db: Database, tenantId: string, options: Ind
   const now = options.now ?? (() => Date.now()), started = now();
   const args = [tenantId, options.from ?? null, options.to ?? null, INDEXER_VERSION, COMPOSITIONS];
   const { rows } = await db.query<{ run_id: string; flow: string; namespace: string; log_name: string; log_version: string }>(`SELECT r.run_id, r.flow, r.namespace,
-    r.log_name, r.log_version::text AS log_version ${CANDIDATES} ORDER BY (r.flow = ANY($5::text[])) DESC, r.created_at DESC, r.run_id LIMIT $6`, [...args, options.limit]);
+    r.log_name, r.log_version::text AS log_version ${CANDIDATES} ORDER BY (${PARENT}) DESC, r.created_at DESC, r.run_id LIMIT $6`, [...args, options.limit]);
   let indexed = 0, unindexable = 0, budgetExhausted = false;
   for (const run of rows) {
     if (now() - started > options.budgetMs) { budgetExhausted = true; break; }

@@ -41,8 +41,12 @@ export function useCloak(): CloakView {
 export function cloakAccountFor(address: string) { return account && account.address === address ? account : null; }
 
 let unlockEpoch = 0;
+let pendingUnlock: AbortController | null = null;
 export function lockCloak() {
   unlockEpoch++;
+  // A wallet may still show its current prompt. Ignore its answer and stop before requesting another one.
+  pendingUnlock?.abort();
+  pendingUnlock = null;
   account?.lock();
   account = null;
   set(LOCKED);
@@ -62,11 +66,13 @@ export async function unlockCloak(session: SolanaSession, scope: string, signal:
   lockCloak();
   const epoch = unlockEpoch;
   const cancel = new AbortController();
+  pendingUnlock = cancel;
   const invalidate = () => { cancel.abort(); if (epoch === unlockEpoch) lockCloak(); };
   window.addEventListener('pagehide', invalidate, { once: true, signal: cancel.signal });
   set({ status: 'unlocking', code: null });
   try {
     const { unlockCloakAccount } = await import('./account');
+    if (cancel.signal.aborted) return;
     const next = await unlockCloakAccount(session, scope, AbortSignal.any([signal,cancel.signal]));
     if (epoch !== unlockEpoch) { next.lock(); cancel.abort(); return; }
     next.expired.addEventListener('abort', () => { cancel.abort(); if (account === next) { account = null; set(LOCKED); } }, { once: true });
@@ -78,6 +84,8 @@ export async function unlockCloak(session: SolanaSession, scope: string, signal:
     account?.lock(); account = null;
     set({ ...LOCKED, status: 'failed', code: codeOf(cause), stage: 'unlock' });
     return;
+  } finally {
+    if (pendingUnlock === cancel) pendingUnlock = null;
   }
   // The keys stay unlocked when only the scan fails: the person retries with Refresh instead of signing twice again.
   await refreshCloak();

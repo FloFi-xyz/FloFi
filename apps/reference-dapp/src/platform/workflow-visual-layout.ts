@@ -113,9 +113,11 @@ export function workflowVisualText(model: WorkflowVisualModel, language: VisualL
   return { title: glyphSafe(title), summary: glyphSafe(summary), alt: glyphSafe(alt), lines: lines.map(glyphSafe) };
 }
 
-// Palette: FloFi's MCP panel tokens (light), so the picture matches the in-chat panel.
-const C = { page: '#f4f7fb', card: '#ffffff', ink: '#14233a', muted: '#52627a', line: '#dce4ef', blue: '#1d5fca', blueSoft: '#e8f0fd', red: '#a11c29', redSoft: '#fdecee',
-  amber: '#915e08', amberSoft: '#fff5de', chip: '#eaf0f7' } as const;
+// BUILD-FLOFI-PRODUCT-FIX-002 (P07): the current FloFi Design System (V2) light tokens (`src/appv2/tokens.css`: bg, paper, line, ink/navy, muted, blue,
+// blue-soft, red, amber, soft) and its radii (sm 10, md 14, pill), so a Telegram or WhatsApp picture looks like the workflow cards people see in FloFi.
+// The face stays the rasterizer's bundled one: the product's Outfit files are WOFF2, which the rasterizer cannot read (and it never fetches a font).
+const C = { page: '#F7F9FC', card: '#FFFFFF', ink: '#041B3D', muted: '#4B5B73', line: '#D9E2EC', blue: '#2343D9', blueSoft: '#E9EDFD', red: '#B42318', redSoft: '#FDECEA',
+  amber: '#8A5A00', amberSoft: '#FFF4E0', chip: '#F5F8FB' } as const;
 /**
  * The layout's base width: phone-first, so a chat bubble (~330 pt) or a narrow panel shows it at about two thirds of its size and the
  * smallest text stays near 10 pt. The PNG scales it to 1080 px; the panel scales it to its frame.
@@ -160,8 +162,8 @@ function card(s: VisualStep, facts: readonly string[], language: VisualLanguage,
     for (const fact of facts.slice(0, s.payments ? facts.length : MAX_FACTS)) { rows.push(line(clip(fact, 46), 15, M.fact, C.muted, scale)); height += M.fact; }
   }
   height += 2 * pad + 2;
-  const badge = div({ width: px(M.badge, scale), height: px(M.badge, scale), borderRadius: px(M.badge / 2, scale), backgroundColor: C.blue, color: '#ffffff',
-    fontSize: px(15, scale), alignItems: 'center', justifyContent: 'center', flexShrink: 0, marginRight: px(M.gap, scale) }, String(s.index));
+  const badge = div({ width: px(M.badge, scale), height: px(M.badge, scale), borderRadius: px(10, scale), backgroundColor: C.blueSoft, color: C.blue,
+    fontSize: px(15, scale), fontWeight: 600, alignItems: 'center', justifyContent: 'center', flexShrink: 0, marginRight: px(M.gap, scale) }, String(s.index));
   const node = div({ flexDirection: 'row', alignItems: 'flex-start', height: px(height, scale), padding: `${px(pad, scale)} ${px(M.cardSide, scale)}`, backgroundColor: C.card,
     border: `${px(1, scale)} solid ${C.line}`, borderRadius: px(14, scale) }, [badge, div({ flexDirection: 'column', flexGrow: 1, flexShrink: 1, minWidth: '0px' }, rows)]);
   return { node, height };
@@ -175,8 +177,8 @@ function connector(linked: boolean, compact: boolean, scale: number): { node: Vi
     line('↓', 14, 16, C.blue, scale, { justifyContent: 'center', width: px(16, scale) })] ) };
 }
 function chip(text: string, scale: number, colors: { color: string; background: string }, shrink = false): VisualNode {
-  return div({ height: px(28, scale), alignItems: 'center', padding: `0px ${px(10, scale)}`, borderRadius: px(14, scale), backgroundColor: colors.background,
-    marginRight: px(8, scale), flexShrink: shrink ? 1 : 0, minWidth: '0px', overflow: 'hidden' }, [line(text, 14, 28, colors.color, scale)]);
+  return div({ height: px(28, scale), alignItems: 'center', padding: `0px ${px(10, scale)}`, borderRadius: px(999, scale), backgroundColor: colors.background,
+    border: `${px(1, scale)} solid ${C.line}`, marginRight: px(8, scale), flexShrink: shrink ? 1 : 0, minWidth: '0px', overflow: 'hidden' }, [line(text, 14, 26, colors.color, scale)]);
 }
 
 /** The picture of a workflow: one deterministic tree at `scale` × the base size (1 for the panel, 1.6875 for a 1080-px PNG). */
@@ -185,7 +187,7 @@ export function workflowVisualLayout(model: WorkflowVisualModel, language: Visua
   const linked = (from: string, to: string) => model.connections.some(c => c.from === from && c.to === to);
   const funds = model.fundsClass === 'REAL_FUNDS' ? chip(w.real, scale, { color: C.red, background: C.redSoft }) : chip(w.test, scale, { color: C.ink, background: C.chip });
   const header = div({ flexDirection: 'column', height: px(M.header, scale), marginBottom: px(M.headerGap, scale) }, [
-    line(w.eyebrow, 13, 18, C.muted, scale, { letterSpacing: px(1.6, scale) }),
+    line(w.eyebrow, 13, 18, C.blue, scale, { letterSpacing: px(1.6, scale), fontWeight: 600 }),
     line(clip(text.title, 44), titleSize(text.title), 32, C.ink, scale, { marginTop: px(6, scale) }),
     div({ flexDirection: 'row', alignItems: 'center', height: px(28, scale), marginTop: px(10, scale), overflow: 'hidden' }, [funds,
       chip(w.steps(model.steps.length), scale, { color: C.ink, background: C.chip }), chip(clip(model.networks.join(' · '), 40), scale, { color: C.muted, background: C.chip }, true)]),
@@ -201,6 +203,7 @@ export function workflowVisualLayout(model: WorkflowVisualModel, language: Visua
     const tone = x === 'REAL_FUNDS' ? { color: C.red, background: C.redSoft } : x === 'DEBT_REMAINS' ? { color: C.amber, background: C.amberSoft }
       : { color: C.blue, background: C.blueSoft };
     return div({ height: px(M.warning, scale), alignItems: 'center', padding: `0px ${px(12, scale)}`, borderRadius: px(10, scale), backgroundColor: tone.background,
+      borderLeft: `${px(3, scale)} solid ${tone.color}`,
       marginTop: px(i === 0 ? M.warningsTop : M.warningGap, scale) }, [line(w.warnings[x], 15, M.warning, tone.color, scale)]);
   });
   if (warnings.length) height += M.warningsTop + warnings.length * M.warning + (warnings.length - 1) * M.warningGap;

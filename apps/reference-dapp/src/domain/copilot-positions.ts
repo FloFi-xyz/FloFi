@@ -200,7 +200,8 @@ const fold = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '').toL
   .replace(/^(?:ok|okay|ah|hmm)[,]?\s+/, '').replace(/(?:[,]?\s+(?:please|pls|por favor|pf))$/, '');
 const ORDINAL_WORDS: readonly (readonly [CopilotOrdinal, RegExp])[] = [
   ['FIRST', /^(?:first|1st|primeir[ao])$/], ['SECOND', /^(?:second|2nd|segund[ao])$/], ['THIRD', /^(?:third|3rd|terceir[ao])$/],
-  ['FOURTH', /^(?:fourth|4th|quart[ao])$/], ['FIFTH', /^(?:fifth|5th|quint[ao])$/], ['LAST', /^(?:last|ultim[ao])$/]];
+  ['FOURTH', /^(?:fourth|4th|quart[ao])$/], ['FIFTH', /^(?:fifth|5th|quint[ao])$/], ['SIXTH', /^(?:sixth|6th|sext[ao])$/], ['SEVENTH', /^(?:seventh|7th|setim[ao])$/],
+  ['EIGHTH', /^(?:eighth|8th|oitav[ao])$/], ['LAST', /^(?:last|ultim[ao])$/]];
 /** An ordinal the user wrote anywhere in a request ("my second position", "a última"), for grounding a model's `select.ordinal`. */
 export function ordinalNamed(text: string, ordinal: CopilotOrdinal): boolean {
   const pattern = ORDINAL_WORDS.find(([name]) => name === ordinal)![1];

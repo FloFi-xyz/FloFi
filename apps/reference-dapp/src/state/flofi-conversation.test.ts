@@ -310,6 +310,26 @@ describe('BUILD-FLOFI-CONVERSATIONAL-001 conversational workflow', () => {
     const native = await say('swap 3 USDC to ETH on Base Sepolia slippage 100 bps');
     expect(last(native).text).toMatch(/^On this network FloFi has no native ETH swap/); expect(editor.workflow.revision).toBe(1);
   });
+  it('BUILD-FLOFI-PRODUCT-FIX-004 (P04): a drafted plan goes to the Canvas as cards in one change; nothing is proposed, simulated or authorized', async () => {
+    const drafts = [{ action: 'bridge', selection: null, network: null, amount: '0', input: 'USDC', output: 'USDC' }];
+    const calls: unknown[][] = [];
+    f.store = { ...f.store, draftChatSteps: (command: Command | null, setups: readonly unknown[]) => { calls.push([command, setups]);
+      return (f.store.commitChatCommand as (command: Command) => unknown)(command!); } };
+    const command = { type: 'ADD_SWAP', direction: 'USDC_TO_WETH', amount: '3', slippage: '100', source: 'CHAT', baseRevision: 0 } as unknown as Command;
+    f.respond = async () => ({ kind: 'PROPOSAL', text: 'I laid out the 2 steps on the Canvas. Set the amount of step 2 there or tell me here.', notes: [], options: [], sentence: 'swap', command, drafts });
+    render().send('build it, I will set the values'); await flush();
+    expect(calls).toEqual([[command, drafts]]);
+    expect(editor.workflow.revision).toBe(1); expect(f.propose).toEqual([]);
+    store(); lifecycle(reviewedPatch);
+    const chat = render();
+    expect(last(chat).text).toBe('I laid out the 2 steps on the Canvas. Set the amount of step 2 there or tell me here.');
+    expect(simulate).not.toHaveBeenCalled(); expect(controls.authorize).not.toHaveBeenCalled(); expect(controls.request).not.toHaveBeenCalled();
+    // A draft the editor refuses changes nothing and is explained, never reported as built.
+    f.store = { ...f.store, draftChatSteps: () => ({ ok: false, error: 'NO_CHANGE' }) };
+    render().send('build it again'); await flush();
+    expect(editor.workflow.revision).toBe(1);
+    expect(last(render()).text).not.toMatch(/laid out/);
+  });
   it('P0 FIX 1 (production 2026-11-13): "swap 1 usdc to eth on base and then bridge to arbitrum" reaches the Copilot, never the native-ETH refusal', async () => {
     const asked: string[] = [];
     f.respond = async text => { asked.push(text); return { kind: 'QUESTION', text: 'How much should the bridge send?', notes: [], options: [], sentence: null, command: null }; };
@@ -1098,6 +1118,29 @@ describe('HOTFIX-P1 conversation identity and recovery', () => {
     expect(texts(view(page)).join(' ')).toContain('Private operations are unavailable');
   });
 
+  it('intercepts clarifications, balances, fees and corrections without exposing private fields to providers or storage', async () => {
+    vi.stubEnv('FLOFI_CLOAK_REVISION', 'a'.repeat(40));
+    try {
+      const page = new HookHarness(), provider = vi.fn(async () => null);
+      f.respond = provider;
+      const ask = async (text: string) => { view(page).send(text); await flush(); return view(page); };
+      const address = 'cloak_' + '7'.repeat(60);
+      await ask('Send 9 SOL or 7 USDC confidentially');
+      await ask('5173.802');
+      await ask('What is my private balance?');
+      await ask('send 7 USDT');
+      await ask(address);
+      await ask('What is the fee?');
+      const corrected = await ask('make that 5173.802');
+      expect(corrected.messages.at(-1)?.cloakCard).toMatchObject({ kind: 'transfer', amount: '5173.802', recipient: address, asset: 'USDT' });
+      expect(texts(corrected).join(' ')).not.toMatch(/5173|cloak_777/);
+      expect([...storage.values()].join('')).not.toMatch(/5173|cloak_777/);
+      expect((await ask('exit')).messages.some(m => m.cloakCard)).toBe(false);
+      expect(provider).not.toHaveBeenCalled();
+      expect(f.propose).toEqual([]);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it('keeps the existing secret handling for Portuguese private-key wording', async () => {
     const page = new HookHarness(); view(page); await flush();
     view(page).send(`minha chave privada é 0x${'ab'.repeat(32)}`); await flush(); view(page);
@@ -1629,4 +1672,33 @@ it('isolates a new Bitcoin question from an earlier conversation and its delayed
   expect(show('a').messages.some(m => m.text.includes('50 usdc'))).toBe(true);
   expect(show('b').messages.some(m => m.text.includes('50 usdc'))).toBe(false);
   expect(simulate).not.toHaveBeenCalled();
+});
+
+describe('BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P01): Bitcoin-origin conversions are completed in the chat', () => {
+  const EVM = '0x1111111111111111111111111111111111111111', SOLANA = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
+  it('answers with a locked card, asks one field at a time, keeps native sends unchanged and never touches the Canvas', async () => {
+    const before = editor.workflow;
+    let chat = await say('bridge 50000 sats to USDC on Base');
+    expect(last(chat).bitcoinBridge).toEqual({ intent: 'BRIDGE', destination: 'base', symbol: 'USDC', request: { destinationChain: 'eip155:8453',
+      outputAsset: { kind: 'TOKEN', address: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913' }, amount: { kind: 'SATS', sats: '50000' }, recipient: EVM } });
+    // An ambiguous asset asks which verified network; the answer completes the same request.
+    chat = await say('convert 0.01 BTC to USDC');
+    expect(last(chat).options).toEqual(['Solana', 'Base', 'Arbitrum One', 'Ethereum']);
+    expect(last(chat).bitcoinBridge).toBeUndefined();
+    chat = await say('Arbitrum One');
+    expect(last(chat).bitcoinBridge).toMatchObject({ intent: 'BRIDGE', destination: 'arbitrum-one', request: { amount: { kind: 'SATS', sats: '1000000' }, recipient: EVM } });
+    // No Solana wallet in this page: the receiving address is asked for (never an EVM wallet, never assumed).
+    chat = await say('Converta metade do meu Bitcoin em SOL');
+    expect(last(chat).bitcoinBridge).toBeUndefined();
+    expect(last(chat).text).toBe('Qual endereço da rede Solana recebe o SOL? Conecte a sua carteira Solana e diga “pronto”, ou informe o endereço. Nada foi preparado.');
+    chat = await say(SOLANA);
+    expect(last(chat).bitcoinBridge).toMatchObject({ intent: 'BRIDGE', destination: 'solana', symbol: 'SOL', request: { amount: { kind: 'PERCENT', percent: 50 }, recipient: SOLANA } });
+    // "How is my conversion?" after a Bitcoin-origin card: the latest run.
+    chat = await say('como está minha conversão?');
+    expect(last(chat).bitcoinBridge).toEqual({ intent: 'STATUS' });
+    chat = await say('Send 0.001 BTC to bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu');
+    expect(last(chat).bitcoinSend).toMatchObject({ intent: 'SEND', recipient: 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu' });
+    expect(last(chat).bitcoinBridge).toBeUndefined();
+    expect(editor.workflow).toBe(before); expect(f.propose).toEqual([]); expect(simulate).not.toHaveBeenCalled();
+  });
 });

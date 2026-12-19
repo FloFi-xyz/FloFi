@@ -5,16 +5,14 @@ import { callCloudPlatformFee } from '../server/cloud-api-client';
 import * as actions from './platform-fee-action';
 import { platformFeeStatus } from './platform-fee-action';
 
-const f = vi.hoisted(() => ({ evm: null as string | null, solana: null as string | null, access: [] as string[], calls: [] as unknown[][] }));
+const f = vi.hoisted(() => ({ evm: null as string | null, solana: null as string | null, calls: [] as unknown[][] }));
 vi.mock('../server/session-principal', () => ({
   currentWalletSession: async () => f.evm ? { account: f.evm } : null, currentSolanaSession: async () => f.solana ? { account: f.solana } : null }));
-vi.mock('../server/flight-access', async original => ({ ...await original<typeof import('../server/flight-access')>(),
-  requireFlightMethodAccess: async (method: string) => { f.access.push(method); return null; } }));
 vi.mock('../server/cloud-api-client', async original => ({ ...await original<typeof import('../server/cloud-api-client')>(),
   callCloudPlatformFee: vi.fn(async (...args: unknown[]) => { f.calls.push(args); return { ok: true, value: { state: 'COLLECTED', transfers: [] } }; }) }));
 
 const EVM = '0x' + 'a'.repeat(40), WFR = 'wfr_' + 'a'.repeat(26);
-beforeEach(() => { f.evm = null; f.solana = null; f.access = []; f.calls = []; });
+beforeEach(() => { f.evm = null; f.solana = null; f.calls = []; });
 
 describe('platform-fee server actions', () => {
   it('refuse any argument that is not exactly one run id or workflow run id, before any session or network work', async () => {
@@ -23,16 +21,15 @@ describe('platform-fee server actions', () => {
       { workflowRunId: 'wfr_short' }, { runId: '../x' }, { runId: 'a'.repeat(129) }, { runId: 5 }]) {
       expect(await platformFeeStatus(bad)).toEqual({ ok: false, code: 'ARGUMENTS_INVALID' });
     }
-    expect(f.calls).toEqual([]); expect(f.access).toEqual([]);
+    expect(f.calls).toEqual([]);
   });
   it('need a verified wallet session', async () => {
     expect(await platformFeeStatus({ runId: 'run-1' })).toEqual({ ok: false, code: 'WALLET_PRINCIPAL_REQUIRED' });
     expect(f.calls).toEqual([]);
   });
-  it('forward the exact execution as the session wallet, with the flow-method access of status (an owner read)', async () => {
+  it('forward the exact execution as the session wallet, as an owner read', async () => {
     f.evm = EVM;
     await platformFeeStatus({ runId: 'run-1' }); await platformFeeStatus({ workflowRunId: WFR });
-    expect(f.access).toEqual(['status', 'status']);
     expect(f.calls.map(([path, execution, options]) => [path, execution, (options as { principal: string }).principal])).toEqual([
       ['status', { runId: 'run-1' }, EVM], ['status', { workflowRunId: WFR }, EVM]]);
     expect(vi.mocked(callCloudPlatformFee)).toHaveBeenCalledTimes(2);

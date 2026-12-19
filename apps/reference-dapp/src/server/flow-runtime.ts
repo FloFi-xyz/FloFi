@@ -25,7 +25,6 @@ import { isHostedDeployment } from './deployment.ts';
 import { notifySimulation } from './simulation-observer.ts';
 import { serverlessPostgresConfig } from './postgres-config.ts';
 import { testNetworkFlowRefusal, testNetworkPreviewRefusal } from './test-network-flows.ts';
-import { betaAccessMode } from '../flight/beta-access.ts';
 import { currentBetaIdentity, type BetaRequestIdentity } from '../flight/beta-context.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -189,8 +188,6 @@ export async function cloudRun(runId: string, owner: string, options: { readonly
   if (kind === 'remote') return readCloudRun<CloudRun>(runId, owner, { env, ...options.transport ? { transport: options.transport } : {},
     ...options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs } });
   try { const runtime = await embeddedRuntime(env);
-    const refused = await runtime.backend.authorizeBeta(currentBetaIdentity(), owner);
-    if (refused) return { ok: false, code: refused };
     return { ok: true, value: await runtime.run(runId, owner) }; }
   catch (error) { return { ok: false, code: classified(error, 'CLOUD_RUNTIME_UNAVAILABLE') }; }
 }
@@ -202,8 +199,6 @@ export async function cloudRunJournal(runId: string, owner: string, after: numbe
   if (kind === 'remote') return readCloudRun<CloudJournalPage>(runId, owner, { env, journal: { after, limit }, ...options.transport ? { transport: options.transport } : {},
     ...options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs } });
   try { const runtime = await embeddedRuntime(env);
-    const refused = await runtime.backend.authorizeBeta(currentBetaIdentity(), owner);
-    if (refused) return { ok: false, code: refused };
     return { ok: true, value: await runtime.journal(runId, owner, after, limit) }; }
   catch (error) { return { ok: false, code: classified(error, 'CLOUD_RUNTIME_UNAVAILABLE') }; }
 }
@@ -214,10 +209,6 @@ export async function cloudRuns(flow: FlowName, principal: string, env: Env = pr
   if (kind === 'unconfigured') return { ok: false, code: 'CLOUD_RUNTIME_NOT_CONFIGURED' };
   if (kind === 'remote') return listCloudRuns(flow, principal, { env });
   try { const runtime = await embeddedRuntime(env);
-    if (betaAccessMode(env) !== 'open') {
-      const refused = await runtime.backend.authorizeBeta(currentBetaIdentity(), principal);
-      if (refused) return { ok: false, code: refused };
-    }
     return { ok: true, value: (await runtime.runs(flow, principal)).filter(r => r.ownerAccount === principal && r.flow === flow) }; }
   catch (error) { return { ok: false, code: classified(error, 'CLOUD_RUNTIME_UNAVAILABLE') }; }
 }

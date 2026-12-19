@@ -239,6 +239,61 @@ test('a new Canvas Bridge card on mainnet offers Solana and applies a universal 
   await expect(panel(page)).toContainText(/Bridge 12 USDC from Solana to (Base|Arbitrum One|Ethereum|Robinhood Chain), receiving (USDC|USDG)\./);
 });
 
+/**
+ * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P01, P02): Bitcoin-origin conversions reach the Bitcoin-origin path from the chat and from the existing
+ * Bridge card, never the account-wallet universal engine. The loopback deployment keeps its activation switch off, so the card says so (the full
+ * quote → Review → UniSat signature lifecycle is the Bridge from Bitcoin panel's own, unit-tested with doubles; nothing is quoted or signed here).
+ */
+test('a new Canvas Bridge card offers Bitcoin as a source, only verified destinations, and runs it on the Bitcoin-origin path', async ({ page }) => {
+  const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
+  await installEvmWallet(page, wallets.evm);
+  await openBuilder(page);
+  const before = await counters();
+  await page.getByRole('button', { name: 'Add bridge', exact: true }).click();
+  const card = page.locator('.build-flow-surface .composer-card');
+  await card.getByRole('textbox').fill('0.001');
+  const source = card.getByRole('button', { name: 'Configure source asset', exact: true }), destination = card.getByRole('button', { name: 'Configure destination asset', exact: true });
+  await source.click();
+  await page.getByRole('region', { name: 'Source network picker', exact: true }).getByRole('button', { name: 'Bitcoin', exact: true }).click();
+  await expect(source).toHaveAttribute('title', 'BTC on Bitcoin');
+  // The card's destination network stays (Arbitrum is a verified Bitcoin-origin destination); its native coin is the received asset.
+  await expect(destination).toHaveAttribute('title', 'ETH on Arbitrum');
+  await page.getByRole('button', { name: 'Hide bridge picker', exact: true }).click();
+  await destination.click();
+  const networks = page.getByRole('region', { name: 'Destination network picker', exact: true }), tokens = page.getByRole('region', { name: 'Destination token picker', exact: true });
+  expect(await networks.getByRole('button').evaluateAll(elements => elements.map(element => element.getAttribute('aria-label')))).toEqual(['Base', 'Arbitrum', 'Ethereum', 'Robinhood Chain', 'Solana']);
+  expect(await tokens.getByRole('radio').evaluateAll(elements => elements.map(element => (element as HTMLInputElement).value))).toEqual(['ETH', 'USDC', 'USDT']);
+  await networks.getByRole('button', { name: 'Base', exact: true }).click();
+  await expect(destination).toHaveAttribute('title', 'ETH on Base');
+  expect(await tokens.getByRole('radio').evaluateAll(elements => elements.map(element => (element as HTMLInputElement).value))).toEqual(['ETH', 'USDC']);
+  await tokens.locator('label').filter({ hasText: 'USDC' }).click();
+  await expect(destination).toHaveAttribute('title', 'USDC on Base');
+  await page.getByRole('button', { name: 'Hide bridge picker', exact: true }).click();
+  await card.getByRole('textbox').press('Enter');
+  // Like a native BTC Send, a Bitcoin-origin card has the plain Simulate control instead of the engine's summary bar.
+  await expect(page.locator('.canvas-lifecycle-control').getByRole('button', { name: 'Simulate workflow' })).toBeEnabled();
+  const node = (JSON.parse(await readWorkflowIr(page)) as { nodes: { chainId: string; adapterConstraints: { protocols: string[] } }[] }).nodes[0]!;
+  expect(node.chainId).toBe('bip122:000000000019d6689c085ae165831e93'); expect(node.adapterConstraints.protocols).toEqual(['relay']);
+  await page.getByRole('button', { name: 'Simulate workflow' }).click();
+  await expect(page.getByRole('button', { name: 'Back to the Canvas', exact: true })).toBeVisible();
+  // The Bitcoin-origin card (switch off here), or its own question for the receiving EVM wallet: never the universal engine's panel.
+  await expect(page.locator('#workspace')).toContainText(/Bridging from Bitcoin is not enabled on this deployment\.|wallet can receive on Base yet|wallets your account has for Base|more than one wallet on Base/);
+  await expect(panel(page)).toHaveCount(0);
+  expect(await counters()).toEqual(before);
+  expect(errors).toEqual([]);
+});
+
+test('the chat reads a Bitcoin-origin conversion into a locked card completed in the chat', async ({ page }) => {
+  await openBuilder(page);
+  await ask(page, 'bridge 50000 sats to USDC on Base to 0x2222222222222222222222222222222222222222');
+  const conversation = page.getByRole('log', { name: 'Conversation' });
+  await expect(conversation).toContainText('Here is your conversion from Bitcoin: 0.0005 BTC to USDC on Base, delivered to 0x2222…2222.');
+  await expect(conversation).toContainText('Bridging from Bitcoin is not enabled on this deployment.');
+  await ask(page, 'convert 0.01 BTC to USDC');
+  await expect(conversation).toContainText('Which network should receive the USDC? From Bitcoin, FloFi delivers USDC on Solana, Base, Arbitrum One and Ethereum.');
+  await expect(page.locator('.summary-bar')).toHaveAttribute('data-workflow-revision', '0');
+});
+
 test('chat authors Base → Solana receiving SOL through Relay; the Review needs the Solana destination wallet', async ({ page }) => {
   await installEvmWallet(page, wallets.evm);
   await authorByChat(page, 'bridge 10 USDC from Base to Solana receive SOL via relay');

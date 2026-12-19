@@ -15,7 +15,7 @@
  * options from the registries. The plan grants nothing: each step is still authored through the exact grammar, simulated fresh, reviewed by
  * the owner and signed by the owner's wallet. Pure; no quotes, balances or network access (live quotes come from the read-only route tools).
  */
-import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
+import { isUniversalAccountSource, UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
 import { bridgeOffers, lendingOffers, solanaLendingOffers } from '../authoring-capabilities';
 import { networkIdentity, type NetworkIdentity } from '../network-registry';
 import { networkAllowed, type NetworkScope } from '../network-scope';
@@ -191,7 +191,7 @@ export const stepNetworkNames = (step: GoalStep): readonly string[] => [nameOf(s
  * A bridge can convert assets internally, so the two sides need not use the same intermediate. */
 export function conversionPaths(input: UniversalBridgeInput) {
   const paths: { swapFirst: boolean; intermediate: string }[] = [];
-  if (input.routing !== 'BEST' || input.source === input.destination || !UNIVERSAL_NETWORKS[input.source].source ||
+  if (input.routing !== 'BEST' || input.source === input.destination || !isUniversalAccountSource(input.source) ||
       input.destination === 'bitcoin' || Number(input.slippage) < 2 || same(input.inputAsset, input.outputAsset)) return paths;
   for (const swapFirst of [true, false]) {
     const network = swapFirst ? input.source : input.destination;

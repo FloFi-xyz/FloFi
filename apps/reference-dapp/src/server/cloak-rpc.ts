@@ -7,7 +7,7 @@
 import { createHmac, hkdfSync, timingSafeEqual } from 'node:crypto';
 import { address, getAddressEncoder, getCompiledTransactionMessageDecoder, getCompiledTransactionMessageEncoder,
   getProgramDerivedAddress, getPublicKeyFromAddress, getTransactionDecoder, getTransactionEncoder, verifySignature } from '@solana/kit';
-import { deploymentTenant } from './deployment.ts';
+import { declaredStage, publicOrigin, deploymentTenant } from './deployment.ts';
 import { walletSessionKey } from './wallet-session.ts';
 import { REVIEW_WINDOW_MS, validateCloakDeposit } from './cloak-deposit.ts';
 import { JUPITER_SOLANA_MAINNET } from '@defi-workflow-engine/action-registry';
@@ -23,7 +23,7 @@ const SYSTEM = '11111111111111111111111111111111';
 const LOOKUP_TABLE = 'AddressLookupTab1e1111111111111111111111111';
 /** Public reads the pinned SDK's deposit, send, withdraw, swap, fee, recovery and settlement paths make, plus the owner-signed submission. */
 export const CLOAK_RPC_METHODS: ReadonlySet<string> = new Set(['getAccountInfo', 'getMultipleAccounts', 'getBalance', 'getTokenAccountBalance',
-  'getTokenAccountsByOwner', 'getMinimumBalanceForRentExemption', 'getLatestBlockhash', 'getBlockHeight', 'getSlot', 'getGenesisHash',
+  'getTokenAccountsByOwner', 'getMinimumBalanceForRentExemption', 'getLatestBlockhash', 'getBlockHeight', 'getEpochInfo', 'isBlockhashValid', 'getSlot', 'getGenesisHash',
   'getSignatureStatuses', 'getTransaction', 'simulateTransaction', 'sendTransaction']);
 // A read gets two attempts of 10 s; a submission gets 8 s for its policy check (which reads the cluster and the lookup tables) and one
 // attempt of 20 s. Both stay under maxDuration (30 s). A rate limit is not retried here: the browser's own bounded retry backs off, so
@@ -75,16 +75,23 @@ const refusal = (status: number, code: string, id: unknown = null) =>
     { status, headers });
 
 const minute = () => Math.floor(Date.now() / 60_000);
-const keyed = (env: Env, purpose: string) =>
-  createHmac('sha256', Buffer.from(hkdfSync('sha256', walletSessionKey(env), 'flofi', 'flofi/cloak/rpc/v1', 32))).update(JSON.stringify([deploymentTenant(env),purpose])).digest('base64url');
+const keyed = (env: Env, purpose: string) => {
+  // A read service never receives the web session key. Use a distinct, staging-only pass secret.
+  if (env.FLOFI_CLOAK_READ_SECRET || env.FLOFI_CLOAK_READ_ORIGIN || declaredStage(env) === 'staging') {
+    const secret = env.FLOFI_CLOAK_READ_SECRET ?? '';
+    if (!/^[a-f0-9]{64}$/.test(secret)) throw new Error('CLOAK_READ_SECRET_INVALID');
+    return createHmac('sha256', Buffer.from(secret, 'hex')).update(JSON.stringify(['cloak-read-v1', deploymentTenant(env), purpose])).digest('base64url');
+  }
+  return createHmac('sha256', Buffer.from(hkdfSync('sha256', walletSessionKey(env), 'flofi', 'flofi/cloak/rpc/v1', 32))).update(JSON.stringify([deploymentTenant(env),purpose])).digest('base64url');
+};
 
 function readBudget(request: Request, env: Env, pass: string): string | null {
-  if (env.VERCEL_ENV !== 'preview' || env.VERCEL_GIT_COMMIT_REF !== 'staging' ||
+  if ((declaredStage(env) !== 'staging' && (env.VERCEL_ENV !== 'preview' || env.VERCEL_GIT_COMMIT_REF !== 'staging')) ||
       request.headers.has('cookie') || request.headers.has('authorization') || !/^[\w-]{43}$/.test(pass)) return null;
   const now = minute();
   if (![now, now - 1].some(window => timingSafeEqual(Buffer.from(pass), Buffer.from(keyed(env, 'read/' + window))))) return null;
   // Vercel overwrites this header. Never retain the raw IP or a stable identifier.
-  const source = request.headers.get('x-vercel-forwarded-for') ?? 'shared';
+  const source = declaredStage(env) === 'staging' ? 'railway' : request.headers.get('x-vercel-forwarded-for') ?? 'shared';
   return keyed(env, 'budget/' + now + '/' + source);
 }
 
@@ -170,6 +177,9 @@ export function cloakRpcParamsAllowed(method: string, params: unknown): boolean 
   if (config && ('filters' in config || 'dataSlice' in config && method !== 'getMultipleAccounts' && method !== 'getAccountInfo')) return false;
   switch (method) {
     case 'getMultipleAccounts': return Array.isArray(params[0]) && params[0].length >= 1 && params[0].length <= 100 && params[0].every(item => typeof item === 'string' && BASE58.test(item));
+    case 'isBlockhashValid': return params.length === 2 && typeof params[0] === 'string' && BASE58.test(params[0]) &&
+      isObject(params[1]) && params[1].commitment === 'finalized' && Number.isSafeInteger(params[1].minContextSlot);
+    case 'getEpochInfo': return params.length === 1 && isObject(params[0]) && params[0].commitment === 'finalized';
     case 'getAccountInfo': case 'getBalance': case 'getTokenAccountBalance': return typeof params[0] === 'string' && BASE58.test(params[0]);
     case 'getTokenAccountsByOwner': return typeof params[0] === 'string' && BASE58.test(params[0]) && isObject(params[1]) &&
       Object.keys(params[1]).length === 1 && (typeof params[1].mint === 'string' && BASE58.test(params[1].mint) || typeof params[1].programId === 'string' && BASE58.test(params[1].programId));
@@ -187,11 +197,25 @@ export function cloakRpcParamsAllowed(method: string, params: unknown): boolean 
   }
 }
 
+// Separate Railway service. It has no session middleware, read-pass issuer, linked mode or submission authority.
+export async function handleReadService(request: Request, env: Env, upstream: typeof fetch): Promise<Response> {
+  const origin = publicOrigin(env);
+  if (declaredStage(env) !== 'staging' || !origin || request.headers.get('origin') !== origin ||
+      request.headers.has('cookie') || request.headers.has('authorization') || request.headers.has('x-flofi-linked-read'))
+    return refusal(403, 'CLOAK_RPC_CROSS_ORIGIN_REFUSED');
+  const cors = { 'access-control-allow-origin': origin, 'access-control-allow-methods': 'POST',
+    'access-control-allow-headers': 'content-type, x-flofi-read-pass', 'vary': 'Origin', 'cache-control': 'no-store' };
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  if (!request.headers.has('x-flofi-read-pass')) return refusal(403, 'CLOAK_RPC_METHOD_DENIED');
+  const response = await handleCloakRpc(request, { env, scope: async () => null, fetch: upstream });
+  return new Response(response.body, { status: response.status, headers: { ...headers, ...cors } });
+}
+
 /** Handles one same-origin JSON-RPC POST from the staging Cloak client. */
 export async function handleCloakRpc(request: Request, deps: CloakRpcDeps): Promise<Response> {
   const site = request.headers.get('sec-fetch-site');
   if (request.method !== 'POST') return refusal(405, 'CLOAK_RPC_METHOD_NOT_ALLOWED');
-  if (site !== null && site !== 'same-origin') return refusal(403, 'CLOAK_RPC_CROSS_ORIGIN_REFUSED');
+  if (site !== null && site !== 'same-origin' && declaredStage(deps.env) !== 'staging') return refusal(403, 'CLOAK_RPC_CROSS_ORIGIN_REFUSED');
   if (request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json') return refusal(415, 'CLOAK_RPC_INPUT_INVALID');
   const pass = request.headers.get('x-flofi-read-pass');
   // Not staging, not signed in or an unknown pass: answered as unavailable (the route's code is public; this hides nothing but the upstream).

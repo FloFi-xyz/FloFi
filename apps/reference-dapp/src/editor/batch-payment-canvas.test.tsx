@@ -242,9 +242,9 @@ describe('KAN-20 Solana in the Batch Payment card', () => {
     expect(BATCH_PAYMENT_NETWORKS.at(-1)).toBe('Solana');
     expect(BATCH_PAYMENT_NETWORKS.slice(0, -1)).toEqual(BATCH_PAYMENT_EVM_NETWORKS);
     expect([...BATCH_PAYMENT_EVM_NETWORKS].sort()).toEqual(['Arbitrum One', 'Base', 'Ethereum', 'Robinhood Chain']);
-    expect(batchPaymentAssetOptions('Solana')).toEqual(['SOL', 'USDC', 'USDT']);
+    expect(batchPaymentAssetOptions('Solana')).toEqual(['SOL', 'USDC', 'USDT', 'BRS']);
     // Never an asset Solana does not pay (no catalog loads for it), whatever the draft held.
-    expect(batchPaymentAssetChoices('Solana', 'WETH')).toEqual(['SOL', 'USDC', 'USDT']);
+    expect(batchPaymentAssetChoices('Solana', 'WETH')).toEqual(['SOL', 'USDC', 'USDT', 'BRS']);
     expect(batchPaymentChain('Solana')).toBe('solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp');
     expect(batchPaymentChain('Solana Devnet')).toBeNull();
     // Base USDC → Solana keeps USDC (same symbol, same 6 decimals); ETH is cleared, never carried over.

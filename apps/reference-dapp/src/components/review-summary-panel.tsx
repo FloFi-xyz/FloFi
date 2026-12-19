@@ -18,7 +18,6 @@ import { CopyValue } from './copy-value';
 import type { Workflow } from '../domain/initial-workflow';
 import { projectSimulation, REVIEW_COST_AND_RISK_DETAILS, REVIEW_NEW_POSITION_FACTS, REVIEW_STEP_FACTS, simulationStatusPresentation, type SimulationSource } from '../domain/simulation-presentation';
 import { projectReview, type ReviewAuthorization, type ReviewWallet } from '../domain/review-presentation';
-import { flightRefusal, FLIGHT_REFUSAL_HREF } from '../domain/flight-refusal';
 import { feeShortfallView } from '../domain/approved-ux';
 import { circleUnavailableReason } from '../domain/token-fee';
 import { isIncludedNetworkFee, paidToPimlicoNote, SIGNATURES_LABEL } from '../domain/gas-payment';
@@ -304,7 +303,7 @@ export function RefreshBadge({ text, hint = null }: { text: string; hint?: strin
 }
 
 /** Board 07: what blocks the simulation, the server's own numbers when it has them, and the one next action (the footer keeps "Simulate again"). */
-export function BlockerPanel({ title, message, error, owner, feeShortfall, simulation = false, action = null, root }: { title: string; message: string; error: string | null; owner: string | null;
+export function BlockerPanel({ title, message, owner, feeShortfall, simulation = false, action = null, root }: { title: string; message: string; error: string | null; owner: string | null;
   feeShortfall: NativeFeeShortfall | null; simulation?: boolean;
   /** BUILD-FLOFI-UX-EDITOR-FINOPS-001 (B2): on Simulate, the panel holds the one primary action (Simulate again) after the blocker's own actions. */
   action?: ReactNode;
@@ -313,8 +312,6 @@ export function BlockerPanel({ title, message, error, owner, feeShortfall, simul
   const { t } = useLocale();
   const [copied, setCopied] = useState<'copied' | 'failed' | null>(null);
   const fee = feeShortfallView(feeShortfall);
-  const flight = flightRefusal(error);
-  const href = flight ? FLIGHT_REFUSAL_HREF[flight.action] : null;
   const address = fee?.owner ?? owner;
   const copy = async () => {
     if (!address) return;
@@ -339,7 +336,6 @@ export function BlockerPanel({ title, message, error, owner, feeShortfall, simul
     {fee?.alternatives?.length ? <p className="review-panel-note">{t('Paying this fee in USDC through Circle is not available: {0}.', t(circleUnavailableReason(fee.alternatives[0]!)))}</p> : null}
     <div className="review-panel-actions">
       {address && (fee || /network fee/i.test(message)) && <button type="button" className="secondary" onClick={() => void copy()}>{t('Copy address')} <span className="numeric">{`${address.slice(0, 6)}…${address.slice(-4)}`}</span></button>}
-      {href && <a className="secondary" href={href}>{t(flight!.action === 'LINK_WALLET' ? 'Open Credentials' : flight!.action === 'SIGN_IN' ? 'Sign in' : 'Open Board')}</a>}
       <span role="status" className={copied ? undefined : 'sr-only'}>{copied ? t(copied === 'copied' ? 'Address copied.' : 'Address could not be copied.') : ''}</span>
     </div>
     {action}

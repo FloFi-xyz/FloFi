@@ -22,7 +22,7 @@ export const privacyProviders = Object.freeze({
 });
 
 export function privacyMint(asset: SolanaTokenSymbol) {
-  if (!assets.includes(asset)) throw new Error('CLOAK_ASSET_UNSUPPORTED');
+  if (!assets.some(supported => supported === asset)) throw new Error('CLOAK_ASSET_UNSUPPORTED');
   return SOLANA_MAINNET_TOKENS[asset].mint;
 }
 

@@ -3,7 +3,7 @@ import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { LIGHTHOUSE_PROGRAM, appendMockedWalletGuards, applyMockedPhantomLighthouseGuards, createMockedSolanaJupiter, createMockedSolanaWallet, fromBase64, parseTransaction,
+import { LIGHTHOUSE_PROGRAM, appendMockedWalletGuards, base58Encode, applyMockedPhantomLighthouseGuards, createMockedSolanaJupiter, createMockedSolanaWallet, fromBase64, parseTransaction,
   type MockedJupiterOptions } from '@defi-workflow-engine/reference-compiler';
 import { createSolanaSwapNode } from '../domain/jupiter-authoring';
 import { createJupiterService } from './jupiter-service';
@@ -156,6 +156,54 @@ describe('Jupiter service lifecycle (MOCKED loopback, no public submission)', ()
     const restarted = s.make();
     expect((await restarted.observe(record.id)).verdict).toBe('RECONCILED');
     expect(s.env.state.sent).toHaveLength(1);
+  });
+  // BUILD-FLOFI-RELIABILITY-FIX-001 (P02): replay of jupiter-b0c477031eb2673fb9d9bc15e234c6a7 (0.1 SOL → USDC): the RPC accepted the swap
+  // and returned its signature, the transaction never reached a leader, and 119 blocks (~25 s at ~4.8 blocks/s) later its blockhash expired.
+  it('P02: an accepted swap that was dropped is re-sent (identical bytes) while valid, lands once and reconciles', async () => {
+    const s = await setup();
+    let dropFirst = true;
+    const rpc: typeof s.env.rpc = async (method, params) => {
+      if (method === 'sendTransaction' && dropFirst) { dropFirst = false; s.env.state.sent.push(params[0] as string);
+        return base58Encode(parseTransaction(fromBase64(params[0], 2048)).signatures[0]!); }
+      return s.env.rpc(method, params);
+    };
+    let clock = Date.parse('2026-10-01T12:00:00.000Z');
+    const service = createJupiterService({ rpc, http: s.env.http, journalDir: s.dir, provenance: 'MOCKED', executionEnabled: true, now: () => clock });
+    const simulated = await service.simulate(workflow('0.1', 'SOL', 'USDC'), s.wallet.owner);
+    await service.review(simulated.id, simulated.review.commitment, workflow('0.1', 'SOL', 'USDC'));
+    const begin = await service.begin(simulated.id, s.wallet.owner, workflow('0.1', 'SOL', 'USDC'));
+    const pending = await service.submit(simulated.id, s.wallet.sign(begin.unsignedTransaction));
+    expect(pending.attempt?.state).toBe('PENDING');
+    expect(s.env.state.transactions.size).toBe(0); // dropped: nothing landed
+    clock += 2_000;
+    await service.observe(simulated.id); // not seen yet, still valid: re-sent
+    expect(s.env.state.sent).toHaveLength(2);
+    expect(new Set(s.env.state.sent).size).toBe(1); // the exact owner-signed bytes, never re-signed or re-built
+    s.env.advance(40);
+    const done = await service.observe(simulated.id);
+    expect(done).toMatchObject({ verdict: 'RECONCILED', attempt: { state: 'CONFIRMED', signature: pending.attempt!.signature } });
+    expect(s.env.state.transactions.size).toBe(1);
+    expect(s.env.state.sent).toHaveLength(2); // nothing is sent once it is found
+  });
+  it('P02: a dropped swap is never re-sent after its blockhash expired; it is NOT_EXECUTED and a fresh Simulate is required', async () => {
+    const s = await setup({ send: 'DROPPED' });
+    const record = await reviewed(s);
+    const begin = await s.service.begin(record.id, s.wallet.owner, workflow());
+    await s.service.submit(record.id, s.wallet.sign(begin.unsignedTransaction));
+    s.env.advance(200);
+    const sent = s.env.state.sent.length;
+    expect(await s.service.observe(record.id)).toMatchObject({ verdict: 'NOT_EXECUTED', attempt: { state: 'EXPIRED' }, error: 'JUPITER_TRANSACTION_EXPIRED_NOT_EXECUTED' });
+    expect(s.env.state.sent).toHaveLength(sent);
+    await expect(s.service.begin(record.id, s.wallet.owner, workflow())).rejects.toThrow();
+    const fresh = await reviewed(s);
+    expect((await s.service.begin(fresh.id, s.wallet.owner, workflow())).record.attempt?.state).toBe('PREPARED');
+  });
+  it('P02: a reviewed blockhash with fewer than 40 blocks left is never handed to the wallet', async () => {
+    const s = await setup();
+    const record = await reviewed(s);
+    s.env.advance(record.review.lastValidBlockHeight - s.env.state.blockHeight - 39);
+    await expect(s.service.begin(record.id, s.wallet.owner, workflow())).rejects.toThrow('JUPITER_QUOTE_STALE');
+    expect((await s.service.load(record.id)).attempt).toBeNull();
   });
   it('proves a dropped transaction expired before allowing a new attempt', async () => {
     const s = await setup({ send: 'RPC_ERROR_DROPPED' });

@@ -20,7 +20,8 @@ import { COPILOT_FEE_TIERS, COPILOT_LIMITS, CopilotIntentError, parseCopilotInte
   type CopilotLegacyAsset, type CopilotLendingAction, type CopilotLiquidityAction, type CopilotMissingField, type CopilotNetwork, type CopilotSwapAction,
   type CopilotTransferAction } from './copilot-intent';
 import { copilotCopy, type CopilotCopy, type CopilotLanguage, type NetworkSubject, type Subject } from './copilot-messages';
-import { AAVE_V3_AMOUNT_POLICY, assetDisplayName, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY, solanaTransferAsset, type CanonicalAsset } from '@defi-workflow-engine/action-registry';
+import { AAVE_V3_AMOUNT_POLICY, assetDisplayName, isNoraBrs, NORA_BRS, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY, registeredStablecoinCurrency, SOLANA_MAINNET_TOKENS, solanaTransferAsset,
+  type CanonicalAsset } from '@defi-workflow-engine/action-registry';
 import { solanaTransferProfileFor } from './solana-transfer-authoring';
 import { copilotNetworksFor, lendingOffers, routeLabels, type StrategyAction } from './authoring-capabilities';
 import { lendingProfileFor, lendingReservesFor } from './supply-authoring';
@@ -34,7 +35,7 @@ import { checkRecipient } from './recipient-address';
 import { defaultUniversalOutput, resolveUniversalAsset, universalAssetReference, universalChatSentence, UNIVERSAL_CANVAS_LABEL, universalCanvasPair, type UniversalBridgeRouting } from './universal-bridge-authoring';
 import { DIRECT_SWAP_MAXIMUM_SLIPPAGE_BPS, isSolanaPublicKey, UNIVERSAL_NETWORKS, UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS, UNIVERSAL_SOURCE_NETWORK_KEYS, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { lexiconAssets, lexiconNamedNetworkIds, lexiconNetworks, targetEnvironment, type LexiconEntry } from './copilot-lexicon';
-import { fiatCandidates, fiatReference, lookupAsset } from './intelligence/asset-resolution';
+import { fiatCandidates, fiatReference, lookupAsset, writtenRegisteredCurrency } from './intelligence/asset-resolution';
 import { activeNetworkScope, TEST_NETWORK_NOT_AVAILABLE } from './network-scope';
 import { intelligenceCopy } from './intelligence/copy';
 import { solanaLendingMarketOption, solanaLendingMarketOptions, solanaLendingSymbols, SOLANA_LENDING_PROTOCOL_IDS, SOLANA_LENDING_PROTOCOL_LABELS,
@@ -146,6 +147,22 @@ export type Grounding = { readonly text: string; readonly carried: ReadonlySet<C
    */
   readonly addressText?: string;
   /**
+   * BUILD-FLOFI-PRODUCT-FIX-004 (P04): a step of the agent's multi-step request whose own identity establishes its network. One request may name a
+   * network for another step only ("swap my SOL for USDC, bridge it to Base"). `assetNetwork` is the network FloFi itself derives for this step:
+   * the one network where its coin is native (SOL: Solana; ETH is native on several networks and establishes none), or the network where the
+   * earlier step of the same request delivers the asset this step spends. `requestNetworks` is every network the request's steps use. The agent's
+   * typed network is kept only when it IS `assetNetwork` and the person's words name no network the request leaves unused; anything else must be
+   * named or carried, as before. The catalog still decides whether the step's tokens exist there.
+   */
+  readonly requestNetworks?: readonly (CopilotNetwork | null)[];
+  readonly assetNetwork?: CopilotNetwork;
+  /**
+   * P04: the step is being laid out as an editable Canvas draft card, not proposed. Its network is the agent's reading on a card whose network the
+   * owner can still change and must apply themselves, so it is kept under the request-wide rule alone (the person's words name no network the
+   * request leaves unused). Never set for a step that is proposed.
+   */
+  readonly draftCard?: true;
+  /**
    * BUILD-FLOFI-UX-FIX-003: the request is a new action (not an edit or repeat of a step), so an amount written after "to"/"receive" ("bridge ETH to
    * 1 USDC") is what the user wants to receive. Absent: no destination-amount reading (edits, V1, goal steps).
    */
@@ -186,6 +203,17 @@ export const COPILOT_NETWORK_LABEL: Readonly<Record<Network, string>> = Object.f
 // Explicit Ethereum names ground Mainnet; Sepolia/test wording never grants Mainnet authority.
 // BUILD-BASE-001: real-funds networks come from the network registry (Base, Arbitrum One, Ethereum, Solana, Robinhood Chain).
 const MAINNETS: ReadonlySet<CopilotNetwork> = new Set(NETWORK_IDS.filter(id => networkOfCopilot(id as CopilotNetworkId).environment === 'MAINNET'));
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-004 (P04): the one mainnet where this coin is the native asset, by the networks' own registry (SOL: Solana), or null when
+ * it is native on none or on several (ETH). Asset identity only: it says where the coin exists, never that an action is available there.
+ */
+export function nativeAssetNetwork(asset: string | null | undefined): CopilotNetwork | null {
+  if (!asset) return null;
+  const symbol = asset.trim().toUpperCase();
+  const homes = [...MAINNETS].filter(id => { const key = networkOfCopilot(id as CopilotNetworkId).key;
+    return Object.hasOwn(UNIVERSAL_NETWORKS, key) && UNIVERSAL_NETWORKS[key as UniversalNetworkKey].native.symbol.toUpperCase() === symbol; });
+  return homes.length === 1 ? homes[0]! : null;
+}
 /** The catalog networks (official asset catalog) and their CAIP-2 chains. */
 const isCatalogNetwork = (network: Network) => networkOfCopilot(network as CopilotNetworkId).catalog;
 /**
@@ -286,7 +314,15 @@ const userWords = (g: Grounding): string => g.addressText ? `${g.text}\n${g.addr
  * from Arbitrum" with a destination the model read from earlier in the conversation is not.
  */
 function networkCarried(g: Grounding, field: CarriedField, value: CopilotNetwork | null, used: readonly (CopilotNetwork | null)[] = [value]): boolean {
-  if (value === null || value === 'OTHER' || !g.carried.has(field)) return false;
+  if (value === null || value === 'OTHER') return false;
+  // P04: a step of the agent's multi-step request. Its typed network is kept without being named only where the step's own identity establishes it
+  // (its native coin, or the earlier step's delivery), and only while every network the person did name is used by some step of the request.
+  if (g.requestNetworks && !g.carried.has(field)) {
+    const requested = g.requestNetworks;
+    // The step's own identity says where it starts (its network, a bridge's source), never where a bridge delivers.
+    return (g.draftCard === true || g.assetNetwork === value && field !== 'destinationNetwork') && namedNetworks(g).every(network => used.includes(network) || requested.includes(network));
+  }
+  if (!g.carried.has(field)) return false;
   if (!g.settled || g.settled.has(field)) return true;
   const named = namedNetworks(g);
   return named.includes(value) || named.every(network => used.includes(network));
@@ -360,6 +396,15 @@ function writtenAmounts(text: string): string[] {
   }
   return [...out];
 }
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-003 (P03): names a number can be glued to that make it part of an identifier, never an amount: the asset symbols,
+ * protocols and networks FloFi speaks about ("usdc2", "aave3", "arbitrum1"). Version and layer markers are excluded by shape (`GLUED_IDENTIFIER`).
+ */
+const GLUED_NAMES = new Set(['usdc', 'usdt', 'eth', 'weth', 'sol', 'wsol', 'btc', 'wbtc', 'cbbtc', 'aave', 'link', 'uni', 'jup', 'arb', 'op', 'pol', 'dai', 'hood',
+  'uniswap', 'aerodrome', 'kamino', 'jupiter', 'orca', 'raydium', 'meteora', 'relay', 'mayan', 'cctp', 'across', 'base', 'ethereum', 'arbitrum', 'solana',
+  'robinhood', 'mainnet', 'sepolia', 'devnet', 'testnet', 'layer', 'chain', 'version', 'pool', 'tier', 'step', 'passo', 'etapa', 'token', 'wallet', 'carteira']);
+/** A name followed by a version marker ("uniswapv3", "aavev3"); a lone letter before a number ("v3", "L2", "x2") never reaches the glued reader. */
+const gluedIdentifier = (word: string) => { const lower = word.toLowerCase(); return GLUED_NAMES.has(lower) || (lower.endsWith('v') && GLUED_NAMES.has(lower.slice(0, -1))); };
 function numbersIn(text: string): Reading[] {
   // Digits inside addresses and other hex strings are not amounts.
   const clean = text.replace(/0x[0-9a-f]*/gi, ' ');
@@ -367,6 +412,14 @@ function numbersIn(text: string): Reading[] {
   for (const match of clean.matchAll(/(?<![A-Za-z0-9_.,])\d(?:[\d.,]*\d)?/g)) {
     const before = clean[match.index - 1], after = clean.slice(match.index + match[0].length);
     for (const value of amountReadings(match[0])) out.push({ value, negative: before === '-' || before === '−', percent: /^\s*%/.test(after) });
+  }
+  // P03: a number written without a space after an ordinary word ("de1 usdc", "troca0.1 SOL", "por2usdc") is still the number the person wrote.
+  // Only a lowercase or capitalised word of two or more letters counts, never an all-caps ticker ("ETH2"), a version or layer marker ("v3", "L2"),
+  // or a name FloFi uses for an asset, protocol or network ("usdc2", "aave3", "uniswapv3"). Hex identifiers ("0x…") were removed above.
+  for (const match of clean.matchAll(/(?<![\p{L}\d_])(\p{L}{2,})(\d(?:[\d.,]*\d)?)(?![\d_])/gu)) {
+    const word = match[1]!, digits = match[2]!, after = clean.slice(match.index + match[0].length);
+    if (word === word.toUpperCase() || gluedIdentifier(word)) continue;
+    for (const value of amountReadings(digits)) out.push({ value, negative: false, percent: /^\s*%/.test(after) });
   }
   return out;
 }
@@ -623,6 +676,18 @@ function fiatGuard(action: CopilotAction, g: Grounding): void {
     const candidates = identity ? fiatCandidates(identity.key, currency) : [];
     ask([missing], intelligenceCopy(g.policy.language).fiatAmbiguous(value, currency, identity?.name ?? null, candidates), candidates);
   }
+  // BUILD-NORA-001: the user wrote a currency ("R$ 100") and the proposal names that currency's registered stablecoin (BRS) although the user never
+  // wrote its symbol or name: that is a currency turned into a token amount at its nominal peg, so FloFi asks, exactly as for a written currency slot.
+  const written = writtenRegisteredCurrency(g.text);
+  if (written) for (const [, value, network, missing] of slots) {
+    if (!value || fiatReference(value) || !network || network === 'OTHER') continue;
+    const identity = networkOfCopilot(network), found = lookupAsset(identity.key, value);
+    if (found.kind !== 'FOUND' || registeredStablecoinCurrency(found.identity.chain, found.identity.address, found.identity.decimals) !== written.currency) continue;
+    const name = isNoraBrs(found.identity.chain, found.identity.address) ? NORA_BRS.name : null;
+    if (symbolNamed(plain(g.text), found.identity.symbol) || (name && plain(g.text).toUpperCase().includes(name.toUpperCase()))) continue;
+    const candidates = fiatCandidates(identity.key, written.currency);
+    ask([missing], intelligenceCopy(g.policy.language).fiatAmbiguous(written.written, written.currency, identity.name, candidates), candidates);
+  }
 }
 function slippageOf(value: string | null, fallback: string, g: Grounding, notes: string[], maximum?: number, strict = false): string {
   const m = copyOf(g);
@@ -755,7 +820,8 @@ function planSwap(a: CopilotSwapAction, g: Grounding): Plan {
   const solana = (written: string) => { if (!devnet && isSolanaTokenReference(written)) return written;
     const asset = legacyAsset(written) ?? written.toUpperCase();
     return asset === 'SOL' ? 'SOL' : devnet ? (asset === 'DEVUSDC' || asset === 'USDC' ? 'devUSDC' : refuse(m.devnetSwapTokens))
-      : asset === 'USDC' || asset === 'USDT' ? asset : refuse(m.solanaSwapTokens); };
+      // BUILD-NORA-001: the listed Solana mainnet SPL tokens (USDC, USDT, BRS) by their registry symbol; never another symbol.
+      : Object.values(SOLANA_MAINNET_TOKENS).some(token => !token.native && token.symbol === asset) ? asset : refuse(m.solanaSwapTokens); };
   const from = solana(input), to = solana(output);
   if (from === to) reject('INVALID_ASSET_PAIR', m.differentTokens);
   return { sentence: `swap ${amount} ${from} to ${to} on ${devnet ? 'Solana Devnet' : 'Solana'} slippage ${slippage} bps`, expect: 'ADD_SOLANA_SWAP', notes };

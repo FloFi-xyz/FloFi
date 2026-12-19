@@ -220,14 +220,14 @@ function PlanCard({ view, staged, closer }: { view: ShellView; staged: boolean; 
   const { t: tr } = useLocale();
   const chrome = useEditorChrome();
   const titleId = useId();
-  const { workflow, savedPlans } = view;
+  const { workflow, savedPlans } = view, drafts = view.drafts ?? [];
   // `overview` is the shell's own reading of a workflow; it is asked again only when the workflow changes.
   const overview = useMemo(() => savedPlans.overview(workflow as SemanticWorkflow), [workflow]);
   const pill = PHASE_PILL[view.conversation.phase ?? ''];
   const networks = overview.networks;
   return <section className={styles.plan} aria-labelledby={titleId}>
     <div className={styles.planHead}>
-      <h2 id={titleId} className={styles.planLabel}>{tr('PLAN')} · {tr(overview.count === 1 ? '1 step' : '{0} steps', overview.count)}
+      <h2 id={titleId} className={styles.planLabel}>{tr('PLAN')} · {tr(overview.count + drafts.length === 1 ? '1 step' : '{0} steps', overview.count + drafts.length)}
         {networks.length === 1 ? <> · {tr(networks[0]!)}</> : networks.length > 1 ? <> · {tr('{0} networks', networks.length)}</> : null}</h2>
       {pill && <span className={styles.planPill} data-tone={pill[0]}>{tr(pill[1])}</span>}
     </div>
@@ -238,6 +238,14 @@ function PlanCard({ view, staged, closer }: { view: ShellView; staged: boolean; 
         <span className={styles.planNumber} aria-hidden="true">{index + 1}</span>
         <span className={styles.planText}><strong>{tr(step.action)}</strong>{where && <span>{where}</span>}</span>
         {what && <span className={styles.planValue}>{what}</span>}
+      </li>;
+    })}{/* P04: the steps the chat drafted, in order; each becomes a step when its amount is set on the Canvas or in the chat. */}
+    {drafts.map((step, index) => {
+      const where = [step.provider ? tr(step.provider.replace(/Cross-chain Router/g, 'Router')) : null, step.chain.split(' → ').map(side => tr(plainNetwork(side))).join(' → ')].filter(Boolean).join(' · ');
+      return <li key={step.id} className={styles.planStep} data-draft="">
+        <span className={styles.planNumber} aria-hidden="true">{view.plan.length + index + 1}</span>
+        <span className={styles.planText}><strong>{tr(step.action)}</strong>{where && <span>{where}</span>}</span>
+        <span className={styles.planValue}>{step.amount ? planValue(tr(step.amount), step.pair) : [step.pair, tr('Amount to set')].filter(Boolean).join(' · ')}</span>
       </li>;
     })}</ol>
     {/* The stage that is not the Canvas: the existing panel, with the Canvas it frames left to "Abrir canvas". */}
@@ -346,7 +354,7 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
    */
   const stagedInChat = !open && (view.tab !== 'Build' || view.area === 'incomplete');
   // BUILD-FLOFI-UX-AUTOMATION-001: an empty plan has nothing to simulate: no card, unless an execution of it is followed (Execute keeps its records).
-  const planned = !open && (view.steps > 0 || stagedInChat && view.tab === 'Execute');
+  const planned = !open && (view.steps > 0 || Boolean(view.drafts?.length) || stagedInChat && view.tab === 'Execute');
   const conversation = useMemo<CopilotPresentation>(() => ({ after: planned ? <PlanCard view={view} staged={stagedInChat} closer={closer}/> : undefined, reviews: !open }), [planned, stagedInChat, open, view]);
   const canvasSection = useRef<HTMLElement>(null);
   // Simulate and Execute fit the workflow once on entry, animating from the view just left (`StageViewportContext`): another stage's last view,

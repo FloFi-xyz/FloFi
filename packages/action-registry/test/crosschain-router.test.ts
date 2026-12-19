@@ -29,7 +29,9 @@ describe('BUILD-ROUTER-001 router capability', () => {
       .map(row => [row.adapterId, row.environment, row.evidenceMaturity])).toEqual([['lifi.rest', 'MOCK', 'MOCKED'], ['across.direct', 'MOCK', 'MOCKED']]);
     // BUILD-CROSSCHAIN-UNIVERSAL-001: the universal router is a separate adapter, one MAINNET row per network, owner wallet only, no evidence ceiling.
     expect(executionCapabilityRegistry.filter(row => row.adapterId === 'flofi.router.universal').map(row => [row.chainId, row.environment, row.evidenceMaturity, row.authorizationModes.join()]))
-      .toEqual(['solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', 'eip155:8453', 'eip155:42161', 'eip155:1', 'eip155:4663'].map(chain => [chain, 'MAINNET', null, 'A']));
+      // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: plus Bitcoin Mainnet, a Relay-only native BTC source run on the bitcoin-transfer flow.
+      .toEqual(['solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', 'eip155:8453', 'eip155:42161', 'eip155:1', 'eip155:4663', 'bip122:000000000019d6689c085ae165831e93']
+        .map(chain => [chain, 'MAINNET', null, 'A']));
   });
   it('profile matches the canonical pair and pins every contract it touches', () => {
     expect(ROUTER_PAIRS[0]!.source.address).toBe(profile.source.token);

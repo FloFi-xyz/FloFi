@@ -182,7 +182,19 @@ async function main(): Promise<void> {
     const parts = await import('./automation-worker.ts').then(m => m.loadAutomationWorker(process.env, db, config.tenantId, logger))
       .catch(loadFailed('AUTOMATION_WORKER_LOAD_FAILED'));
     if ('disabled' in parts) logger.error('automation.worker_disabled', disabledFields(parts));
-    else { automations = parts; logger.info('automation.worker_enabled', { kinds: Object.keys(parts.handlers).join(','), telegram: parts.telegram }); }
+    else {
+      automations = parts; logger.info('automation.worker_enabled', { kinds: Object.keys(parts.handlers).join(','), telegram: parts.telegram });
+      // BUILD-FLOFI-RELIABILITY-FIX-001 (P04-B): without the Channels configuration here, Telegram automation notifications are never delivered in
+      // the standard topology (no scheduler calls the web dispatch). Logged as an error with the configuration's own code, never silent.
+      if (parts.telegramUnavailable) logger.error('automation.telegram_notifications_undeliverable', { error_code: parts.telegramUnavailable.code,
+        reason: parts.telegramUnavailable.reason ?? undefined });
+      // BUILD-FLOFI-PRODUCT-FIX-002 (P01): linked chats whose stored address this worker cannot open mean its FLOFI_CHANNEL_SECRET differs from the
+      // webhook deployment's (production recorded these sends as NO_ADDRESS). Counts only; a failed probe changes nothing.
+      else void parts.addressProbe().then(probe => {
+        if (probe && probe.unreadable > 0) logger.error('automation.telegram_notifications_undeliverable', { error_code: 'CHANNEL_SECRET_MISMATCH',
+          checked: probe.checked, unreadable: probe.unreadable });
+      }).catch(() => undefined);
+    }
   }
   // BUILD-AUTOMATION-002: the delegated executor, opt-in (FLOFI_DELEGATED_EXECUTION=enabled) and only with a signer provider — which a hosted
   // deployment cannot configure, so in standard production it stays disabled (logged) and nothing below changes.

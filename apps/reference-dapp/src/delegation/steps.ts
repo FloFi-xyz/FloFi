@@ -10,7 +10,7 @@ import { orcaLiquidityProfile, resolveNodeCapability, uniswapLiquidityProfile } 
 import { resolveNetworkAsset } from '../domain/asset-catalogs';
 import { composeWorkflowBound, destinationNetworkFacts, NETWORKS, strategyNetwork, type Composition, type WorkflowComposition } from '../engine/strategy-engine';
 import { destinationChainOf, NETWORK_CHAINS } from '../engine/capability-catalog';
-import type { NetworkId, StrategyAction, StrategyInput, StrategySpec } from '../engine/strategy-spec';
+import { isDestinationOnlyNetwork, type NetworkId, type StrategyAction, type StrategyInput, type StrategySpec } from '../engine/strategy-spec';
 
 export type Namespace = 'eip155' | 'solana';
 /** A token on one chain: its CAIP-2 chain, contract/mint address, decimals and the strategy's symbol (display only). */
@@ -78,7 +78,10 @@ function ref(asset: Quantity['asset'], symbol: string): AssetRef {
   return { chain: asset.chainId, address: asset.chainId.startsWith('eip155:') ? address.toLowerCase() : address, decimals: asset.decimals, symbol };
 }
 function stepOf(composition: Composition, index: number): StepRequirement {
-  const strategy = composition.strategy, network = strategyNetwork(strategy), symbols = SYMBOLS(strategy);
+  const strategy = composition.strategy, symbols = SYMBOLS(strategy), stepNetwork = strategyNetwork(strategy);
+  // BUILD-BITCOIN-WALLET-003: a native BTC transfer is always signed by the owner's own Bitcoin wallet: never a delegated step.
+  if (isDestinationOnlyNetwork(stepNetwork)) throw new Error('DELEGATION_NETWORK_UNSUPPORTED');
+  const network = stepNetwork;
   const nodes = composition.workflow.nodes.filter((n: Node) => !n.actionType.startsWith('mock-'));
   if (!nodes.length) throw new Error('DELEGATION_STEP_EMPTY');
   const environment = NETWORKS[network].environment;

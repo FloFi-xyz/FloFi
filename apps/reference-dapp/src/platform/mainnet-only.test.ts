@@ -52,11 +52,11 @@ describe('BUILD-FLOFI-MAINNET-PRODUCT-001: public composition, discovery and han
   });
   it('discovers mainnets, their assets and their capability rows only', () => {
     const networks = supportedNetworks('PUBLIC_MAINNET');
-    expect(networks.map(n => n.id).sort()).toEqual([...PUBLIC_NETWORK_IDS].sort());
+    expect(networks.map(n => n.id).sort()).toEqual([...PUBLIC_NETWORK_IDS, 'bitcoin'].sort());
     expect(networks.every(n => n.class === 'MAINNET' && n.funds === 'REAL_FUNDS' && !n.actions.includes('lending_composition'))).toBe(true);
     const assets = supportedAssets('PUBLIC_MAINNET');
     expect(assets.length).toBeGreaterThan(0);
-    expect(assets.every(a => PUBLIC_NETWORK_IDS.includes(a.network))).toBe(true);
+    expect(assets.every(a => a.network === 'bitcoin' || PUBLIC_NETWORK_IDS.includes(a.network))).toBe(true);
     expect(assets.some(a => a.symbol === 'devUSDC')).toBe(false);
     expect(supportedAssets('PUBLIC_MAINNET', 'base-sepolia')).toEqual([]);
     const rows = codeCapabilities('PUBLIC_MAINNET');

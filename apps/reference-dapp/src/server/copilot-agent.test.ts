@@ -95,6 +95,16 @@ describe('workflow capability arguments', () => {
     expect(workflowCall('workflow_lifecycle', '{"step":"REVIEW"}', null)).toEqual({ ok: true, terminal: { kind: 'LIFECYCLE', step: 'REVIEW' } });
     expect(workflowCall('find_routes', '{}', null)).toBeNull();
   });
+  it('carries the draft request only when the model sets it to true, and never an amount with it', () => {
+    const steps = [{ ...swap, amount: null }, { ...swap, inputAsset: 'ETH', outputAsset: 'USDC', amount: null }];
+    const intent = (args: Record<string, unknown>) => { const call = workflowCall('propose_workflow_steps', JSON.stringify(args), null);
+      return call?.ok && call.terminal?.kind === 'INTENT' ? call.terminal.intent as unknown as Record<string, unknown> : null; };
+    const drafted = intent({ language: 'EN', actions: steps, draft: true });
+    expect(drafted).toMatchObject({ kind: 'COMPOSITION', draft: true });
+    expect((drafted!.actions as { amount: unknown }[]).map(step => step.amount)).toEqual([null, null]);
+    expect(intent({ language: 'EN', actions: [steps[0]], draft: true })).toMatchObject({ kind: 'ACTION', draft: true });
+    for (const draft of [false, null, undefined]) expect('draft' in intent({ language: 'EN', actions: steps, ...draft === undefined ? {} : { draft } })!).toBe(false);
+  });
   it('reports arguments it cannot use back to the model with a reason, and never an execution step', () => {
     expect(workflowCall('propose_workflow_steps', '{not json', null)).toMatchObject({ ok: false, output: { code: 'ARGUMENTS_INVALID' } });
     expect(workflowCall('propose_workflow_steps', JSON.stringify({ language: 'EN', actions: [] }), null)).toMatchObject({ ok: false, output: { detail: expect.stringContaining('at least one step') } });

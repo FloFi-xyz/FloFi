@@ -31,8 +31,7 @@ export const INDEX_BATCH = 400, INDEX_BUDGET_MS = 2_500;
 export const param = (value: string | string[] | undefined) => typeof value === 'string' ? value : undefined;
 
 export async function workflowView(host: AdminHost, params: AnalyticsParams, now: Date,
-  shared: Promise<ExecutionAttention | null> = loadExecutionAttention(host.db, host.tenantId, now).catch(() => null)): Promise<WorkflowView> {
-  const range = analyticsRange(params, now);
+  shared: Promise<ExecutionAttention | null> = loadExecutionAttention(host.db, host.tenantId, now).catch(() => null), range = analyticsRange(params, now)): Promise<WorkflowView> {
   let indexing: IndexSummary | null = null, indexingCode: string | null = null;
   try { indexing = await indexRunFacts(host.db, host.tenantId, { from: range.from, to: range.to, limit: INDEX_BATCH, budgetMs: INDEX_BUDGET_MS }); }
   catch { indexingCode = 'ADMIN_INDEXING_FAILED'; }

@@ -63,7 +63,8 @@
                 "arbitrum-one",
                 "ethereum",
                 "solana",
-                "robinhood"
+                "robinhood",
+                "bitcoin"
               ]
             }
           },
@@ -2477,7 +2478,7 @@
                     "type": "string"
                   },
                   "sourceNetwork": {
-                    "description": "Source mainnet. All 20 directed pairs are representable; provider eligibility is discovered separately.",
+                    "description": "Source mainnet. All 20 directed pairs are representable; provider eligibility is discovered separately. bitcoin = Bitcoin Mainnet as the source: native BTC (asset \"BTC\") from the owner's own UniSat wallet, signed in FloFi, through Relay only, to ETH or USDC on ethereum and base, ETH, USDC or USDT on arbitrum-one, SOL, USDC or USDT on solana, ETH or USDG on robinhood. Omit recipient to deliver to the owner's connected wallet of the destination network.",
                     "anyOf": [
                       {
                         "const": "base",
@@ -2497,6 +2498,10 @@
                       },
                       {
                         "const": "robinhood",
+                        "type": "string"
+                      },
+                      {
+                        "const": "bitcoin",
                         "type": "string"
                       }
                     ]
@@ -2571,7 +2576,7 @@
                     ]
                   },
                   "routing": {
-                    "description": "Provider policy. auto = the certified Router (LI.FI first, then direct Across) for its USDC/USDG EVM pairs, otherwise best; best = every provider is asked and the executable route with the highest guaranteed minimum is chosen; relay, lifi, mayan, across = only that provider (execution eligibility is checked separately). Default auto.",
+                    "description": "Provider policy. auto = the certified Router (LI.FI first, then direct Across) for its USDC/USDG EVM pairs, otherwise best; best = every provider is asked and the executable route with the highest guaranteed minimum is chosen (beside a LayerZero route, the lowest total cost, its messaging fee and gas included; refused as UNIVERSAL_ROUTES_NOT_COMPARABLE when that cannot be compared safely); relay, lifi, mayan, across = only that provider (execution eligibility is checked separately); layerzero = only the LayerZero OFT, for canonical BRS → BRS between base, ethereum and solana (from base or ethereum). Default auto.",
                     "anyOf": [
                       {
                         "const": "auto",
@@ -2595,6 +2600,10 @@
                       },
                       {
                         "const": "across",
+                        "type": "string"
+                      },
+                      {
+                        "const": "layerzero",
                         "type": "string"
                       }
                     ]
@@ -3683,7 +3692,7 @@
                     "type": "string"
                   },
                   "network": {
-                    "description": "The network of this same-chain transfer (real funds).",
+                    "description": "The network of this same-chain transfer (real funds). bitcoin: native BTC on Bitcoin Mainnet only (never WBTC or another token), to an explicit Bitcoin address, signed in the owner's own Bitcoin wallet. Converting BTC to an asset of another network is a bridge with sourceNetwork bitcoin, never a transfer.",
                     "anyOf": [
                       {
                         "const": "robinhood",
@@ -3704,11 +3713,15 @@
                       {
                         "const": "solana",
                         "type": "string"
+                      },
+                      {
+                        "const": "bitcoin",
+                        "type": "string"
                       }
                     ]
                   },
                   "asset": {
-                    "description": "EVM: native ETH, or a symbol or whole name of the selected network's validated official catalog. Solana: SOL, USDC or USDT, or an SPL token mint address together with decimals and tokenProgram.",
+                    "description": "EVM: native ETH, or a symbol or whole name of the selected network's validated official catalog. Solana: SOL, USDC, USDT or BRS, or an SPL token mint address together with decimals and tokenProgram. Bitcoin: BTC only.",
                     "anyOf": [
                       {
                         "const": "ETH",
@@ -3716,6 +3729,10 @@
                       },
                       {
                         "const": "SOL",
+                        "type": "string"
+                      },
+                      {
+                        "const": "BTC",
                         "type": "string"
                       },
                       {
@@ -3733,7 +3750,7 @@
                     "type": "string"
                   },
                   "recipient": {
-                    "description": "Recipient. EVM: omit to transfer to the wallet that signs in the FloFi app (bound at Review). Solana: required — the destination wallet; FloFi never substitutes the signing wallet.",
+                    "description": "Recipient. EVM: omit to transfer to the wallet that signs in the FloFi app (bound at Review). Solana and Bitcoin: required — the destination address; FloFi never substitutes the signing wallet.",
                     "anyOf": [
                       {
                         "pattern": "^0x[0-9a-fA-F]{40}$",
@@ -3747,6 +3764,13 @@
                         "minLength": 32,
                         "maxLength": 44,
                         "description": "Solana recipient wallet address.",
+                        "type": "string"
+                      },
+                      {
+                        "pattern": "^(?:bc1[02-9ac-hj-np-z]{11,71}|BC1[02-9AC-HJ-NP-Z]{11,71}|[13][1-9A-HJ-NP-Za-km-z]{24,34})$",
+                        "minLength": 26,
+                        "maxLength": 74,
+                        "description": "Bitcoin Mainnet recipient address, exactly as the user wrote it.",
                         "type": "string"
                       }
                     ]
@@ -3886,7 +3910,7 @@
                         "type": "string"
                       },
                       "asset": {
-                        "description": "SOL, or USDC or USDT (SPL Token). Every recipient receives this one asset; no other Solana token is paid in a batch.",
+                        "description": "SOL, or USDC, USDT or BRS (SPL Token; BRS is Nora's Brazilian real stablecoin). Every recipient receives this one asset; no other Solana token is paid in a batch.",
                         "anyOf": [
                           {
                             "const": "SOL",
@@ -3898,6 +3922,10 @@
                           },
                           {
                             "const": "USDT",
+                            "type": "string"
+                          },
+                          {
+                            "const": "BRS",
                             "type": "string"
                           }
                         ]
@@ -3925,7 +3953,7 @@
                             "amount": {
                               "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
                               "maxLength": 48,
-                              "description": "This recipient's exact amount, as a decimal string, at most 9 decimals for SOL and 6 for USDC or USDT (the same amount for each recipient only when the person asked for equal amounts).",
+                              "description": "This recipient's exact amount, as a decimal string, at most 9 decimals for SOL and 6 for USDC, USDT or BRS (the same amount for each recipient only when the person asked for equal amounts).",
                               "type": "string"
                             }
                           }
@@ -3976,7 +4004,7 @@
                               "type": "string"
                             },
                             "sourceNetwork": {
-                              "description": "Source mainnet. All 20 directed pairs are representable; provider eligibility is discovered separately.",
+                              "description": "Source mainnet. All 20 directed pairs are representable; provider eligibility is discovered separately. bitcoin = Bitcoin Mainnet as the source: native BTC (asset \"BTC\") from the owner's own UniSat wallet, signed in FloFi, through Relay only, to ETH or USDC on ethereum and base, ETH, USDC or USDT on arbitrum-one, SOL, USDC or USDT on solana, ETH or USDG on robinhood. Omit recipient to deliver to the owner's connected wallet of the destination network.",
                               "anyOf": [
                                 {
                                   "const": "base",
@@ -3996,6 +4024,10 @@
                                 },
                                 {
                                   "const": "robinhood",
+                                  "type": "string"
+                                },
+                                {
+                                  "const": "bitcoin",
                                   "type": "string"
                                 }
                               ]
@@ -4070,7 +4102,7 @@
                               ]
                             },
                             "routing": {
-                              "description": "Provider policy. auto = the certified Router (LI.FI first, then direct Across) for its USDC/USDG EVM pairs, otherwise best; best = every provider is asked and the executable route with the highest guaranteed minimum is chosen; relay, lifi, mayan, across = only that provider (execution eligibility is checked separately). Default auto.",
+                              "description": "Provider policy. auto = the certified Router (LI.FI first, then direct Across) for its USDC/USDG EVM pairs, otherwise best; best = every provider is asked and the executable route with the highest guaranteed minimum is chosen (beside a LayerZero route, the lowest total cost, its messaging fee and gas included; refused as UNIVERSAL_ROUTES_NOT_COMPARABLE when that cannot be compared safely); relay, lifi, mayan, across = only that provider (execution eligibility is checked separately); layerzero = only the LayerZero OFT, for canonical BRS → BRS between base, ethereum and solana (from base or ethereum). Default auto.",
                               "anyOf": [
                                 {
                                   "const": "auto",
@@ -4094,6 +4126,10 @@
                                 },
                                 {
                                   "const": "across",
+                                  "type": "string"
+                                },
+                                {
+                                  "const": "layerzero",
                                   "type": "string"
                                 }
                               ]
@@ -5182,7 +5218,7 @@
                               "type": "string"
                             },
                             "network": {
-                              "description": "The network of this same-chain transfer (real funds).",
+                              "description": "The network of this same-chain transfer (real funds). bitcoin: native BTC on Bitcoin Mainnet only (never WBTC or another token), to an explicit Bitcoin address, signed in the owner's own Bitcoin wallet. Converting BTC to an asset of another network is a bridge with sourceNetwork bitcoin, never a transfer.",
                               "anyOf": [
                                 {
                                   "const": "robinhood",
@@ -5203,11 +5239,15 @@
                                 {
                                   "const": "solana",
                                   "type": "string"
+                                },
+                                {
+                                  "const": "bitcoin",
+                                  "type": "string"
                                 }
                               ]
                             },
                             "asset": {
-                              "description": "EVM: native ETH, or a symbol or whole name of the selected network's validated official catalog. Solana: SOL, USDC or USDT, or an SPL token mint address together with decimals and tokenProgram.",
+                              "description": "EVM: native ETH, or a symbol or whole name of the selected network's validated official catalog. Solana: SOL, USDC, USDT or BRS, or an SPL token mint address together with decimals and tokenProgram. Bitcoin: BTC only.",
                               "anyOf": [
                                 {
                                   "const": "ETH",
@@ -5215,6 +5255,10 @@
                                 },
                                 {
                                   "const": "SOL",
+                                  "type": "string"
+                                },
+                                {
+                                  "const": "BTC",
                                   "type": "string"
                                 },
                                 {
@@ -5232,7 +5276,7 @@
                               "type": "string"
                             },
                             "recipient": {
-                              "description": "Recipient. EVM: omit to transfer to the wallet that signs in the FloFi app (bound at Review). Solana: required — the destination wallet; FloFi never substitutes the signing wallet.",
+                              "description": "Recipient. EVM: omit to transfer to the wallet that signs in the FloFi app (bound at Review). Solana and Bitcoin: required — the destination address; FloFi never substitutes the signing wallet.",
                               "anyOf": [
                                 {
                                   "pattern": "^0x[0-9a-fA-F]{40}$",
@@ -5246,6 +5290,13 @@
                                   "minLength": 32,
                                   "maxLength": 44,
                                   "description": "Solana recipient wallet address.",
+                                  "type": "string"
+                                },
+                                {
+                                  "pattern": "^(?:bc1[02-9ac-hj-np-z]{11,71}|BC1[02-9AC-HJ-NP-Z]{11,71}|[13][1-9A-HJ-NP-Za-km-z]{24,34})$",
+                                  "minLength": 26,
+                                  "maxLength": 74,
+                                  "description": "Bitcoin Mainnet recipient address, exactly as the user wrote it.",
                                   "type": "string"
                                 }
                               ]
@@ -5385,7 +5436,7 @@
                                   "type": "string"
                                 },
                                 "asset": {
-                                  "description": "SOL, or USDC or USDT (SPL Token). Every recipient receives this one asset; no other Solana token is paid in a batch.",
+                                  "description": "SOL, or USDC, USDT or BRS (SPL Token; BRS is Nora's Brazilian real stablecoin). Every recipient receives this one asset; no other Solana token is paid in a batch.",
                                   "anyOf": [
                                     {
                                       "const": "SOL",
@@ -5397,6 +5448,10 @@
                                     },
                                     {
                                       "const": "USDT",
+                                      "type": "string"
+                                    },
+                                    {
+                                      "const": "BRS",
                                       "type": "string"
                                     }
                                   ]
@@ -5424,7 +5479,7 @@
                                       "amount": {
                                         "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
                                         "maxLength": 48,
-                                        "description": "This recipient's exact amount, as a decimal string, at most 9 decimals for SOL and 6 for USDC or USDT (the same amount for each recipient only when the person asked for equal amounts).",
+                                        "description": "This recipient's exact amount, as a decimal string, at most 9 decimals for SOL and 6 for USDC, USDT or BRS (the same amount for each recipient only when the person asked for equal amounts).",
                                         "type": "string"
                                       }
                                     }
@@ -7630,6 +7685,466 @@
           "accessBasis": {
             "const": "OWNER_SHARED_WITH_PROJECT",
             "type": "string"
+          },
+          "bitcoinBridge": {
+            "additionalProperties": false,
+            "description": "A Bitcoin-origin conversion only: its source and destination transactions, actual amounts, fees, confirmations, Relay order id and verified refund, as FloFi recorded them.",
+            "type": "object",
+            "required": [
+              "provider",
+              "orderId",
+              "status",
+              "verdict",
+              "destination",
+              "recipient",
+              "amountSats",
+              "output",
+              "expectedOutput",
+              "minimumOutput",
+              "fees",
+              "source",
+              "delivery",
+              "refund"
+            ],
+            "properties": {
+              "provider": {
+                "const": "relay",
+                "type": "string"
+              },
+              "orderId": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "verdict": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "destination": {
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "network",
+                  "name",
+                  "chainId"
+                ],
+                "properties": {
+                  "network": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "name": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "chainId": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              },
+              "recipient": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "amountSats": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "output": {
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "symbol",
+                  "decimals",
+                  "address"
+                ],
+                "properties": {
+                  "symbol": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "decimals": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "address": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              },
+              "expectedOutput": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "minimumOutput": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "fees": {
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "bitcoinNetworkFeeSats",
+                  "totalDebitSats",
+                  "provider"
+                ],
+                "properties": {
+                  "bitcoinNetworkFeeSats": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "totalDebitSats": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "provider": {
+                    "type": "array",
+                    "items": {
+                      "additionalProperties": false,
+                      "type": "object",
+                      "required": [
+                        "kind",
+                        "label",
+                        "symbol",
+                        "decimals",
+                        "amount",
+                        "included"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "label": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "symbol": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "decimals": {
+                          "anyOf": [
+                            {
+                              "type": "integer"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "amount": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "included": {
+                          "anyOf": [
+                            {
+                              "type": "boolean"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "source": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "txid",
+                      "confirmations",
+                      "final",
+                      "blockHeight",
+                      "explorerUrl"
+                    ],
+                    "properties": {
+                      "txid": {
+                        "type": "string"
+                      },
+                      "confirmations": {
+                        "anyOf": [
+                          {
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "final": {
+                        "type": "boolean"
+                      },
+                      "blockHeight": {
+                        "anyOf": [
+                          {
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "explorerUrl": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "delivery": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "transactionHash",
+                      "amount",
+                      "recipient",
+                      "final",
+                      "orderBound",
+                      "blockHeight",
+                      "explorerUrl"
+                    ],
+                    "properties": {
+                      "transactionHash": {
+                        "type": "string"
+                      },
+                      "amount": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "recipient": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "final": {
+                        "type": "boolean"
+                      },
+                      "orderBound": {
+                        "type": "boolean"
+                      },
+                      "blockHeight": {
+                        "anyOf": [
+                          {
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "explorerUrl": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "refund": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "txid",
+                      "amountSats",
+                      "confirmations",
+                      "final",
+                      "orderBound",
+                      "explorerUrl"
+                    ],
+                    "properties": {
+                      "txid": {
+                        "type": "string"
+                      },
+                      "amountSats": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "confirmations": {
+                        "anyOf": [
+                          {
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "final": {
+                        "type": "boolean"
+                      },
+                      "orderBound": {
+                        "type": "boolean"
+                      },
+                      "explorerUrl": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
           }
         }
       },

@@ -81,7 +81,7 @@ beforeAll(async () => {
     expect(createHash('sha256').update(body).digest('hex')).toBe(m.sha256);
     return { ...m, sql: body };
   }));
-  expect(await migrate(owner(), [...await loadMigrations(), ...optional])).toHaveLength(45);
+  expect(await migrate(owner(), [...await loadMigrations(), ...optional])).toHaveLength(46);
   await owner().query(`REVOKE ALL ON execution_purge_permits, workflow_run_purge_permits FROM ${name('runtime')};
     REVOKE INSERT, UPDATE, DELETE ON schema_migrations, execution_purge_audit, workflow_run_purge_audit FROM ${name('runtime')};
     GRANT EXECUTE ON FUNCTION purge_unstarted_execution(text, text, text), purge_unsubmitted_workflow_run(text, text, text) TO ${name('runtime')}`);
@@ -99,8 +99,8 @@ afterAll(async () => {
 it('reports the old ACL and preserves the protected ledger and runtime during additive preparation', async () => {
   const before = await ledger();
   const pre = await audit('audit');
-  expect(pre).toMatchObject({ existing_protections_intact: true, migration_ledger: { version: 45, entries: 45 } });
-  expect(pre.tables).toHaveLength(129 * roles.filter(r => r !== 'owner').length);
+  expect(pre).toMatchObject({ existing_protections_intact: true, migration_ledger: { version: 46, entries: 46 } });
+  expect(pre.tables).toHaveLength(130 * roles.filter(r => r !== 'owner').length);
   await audit('stage', { apply: true });
   await audit('stage');
   expect(await ledger()).toEqual(before);
@@ -148,7 +148,7 @@ it('applies once and on rerun, checks exact privileges and denies new implicit a
 });
 
 it('preserves runtime startup, account authentication, durable logs, the queue and both checked History functions', async () => {
-  expect(await assertSchemaCompatible(runtime())).toMatchObject({ version: 45, application: 28 });
+  expect(await assertSchemaCompatible(runtime())).toMatchObject({ version: 46, application: 28 });
   const runtimeEnv = { DATABASE_URL: url('runtime'), FLOFI_DEPLOYMENT: 'hosted' };
   const schema = await node('main.ts', ['check-schema'], runtimeEnv);
   expect(schema.stdout).toContain('schema.compatible');
@@ -253,6 +253,15 @@ it('preserves runtime startup, account authentication, durable logs, the queue a
 
 it('uses dedicated administrative logins for support, privacy, operator audit and FinOps', async () => {
   const web = db('admin_web'), ops = db('admin_operations'), finops = db('finops_worker');
+  await web.query('SELECT tenant_id, account_id, address, linked_at FROM flofi_bitcoin_wallet_links LIMIT 0');
+  await web.query('SELECT campaign_consent FROM flight_early_list_imports LIMIT 0');
+  await web.query('SELECT address_hash FROM flight_email_suppressions LIMIT 0');
+  await expect(web.query('INSERT INTO flight_emails DEFAULT VALUES')).rejects.toMatchObject(restricted);
+  await expect(web.query('UPDATE flight_followups SET email_id = NULL')).rejects.toMatchObject(restricted);
+  await runtime().query('UPDATE flofi_account_private_schedules SET frequency=frequency, weekday=weekday, monthday=monthday, local_time=local_time, timezone=timezone WHERE false');
+  await expect(runtime().query('UPDATE flofi_account_private_schedules SET sealed=sealed WHERE false')).rejects.toMatchObject(restricted);
+  await expect(runtime().query('UPDATE flight_followups SET subject = NULL')).rejects.toMatchObject(restricted);
+  for (const sender of [runtime(), ops]) await expect(createEmailOutbox({ db: sender, tenantId }).scheduleFollowups(Date.now())).resolves.toBe(0);
   const principal = await admins().grant({ account: wallet, role: 'OPERATOR', label: null });
   const listed = await node('admin-cli.ts', ['list', '--tenant', tenantId], { DATABASE_ADMIN_OPERATIONS_URL: url('admin_operations') });
   expect(JSON.parse(listed.stdout)).toMatchObject({ principals: [expect.objectContaining({ principalId: principal.principalId })] });

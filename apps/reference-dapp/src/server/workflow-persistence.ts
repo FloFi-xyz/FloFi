@@ -19,7 +19,7 @@ export async function workflowOperation<T>(method: 'list' | 'get' | 'save', args
     const principal = principals.find(p => p.namespace === expected.namespace && p.address === expected.address);
     if (!principal) return { ok: false, code: 'WALLET_SESSION_REQUIRED' };
     const env = seams.env ?? process.env, kind = flowRuntimeKind(env);
-    if (kind === 'embedded') return await (await embeddedRuntime(env)).backend.callWorkflows(method, args, principal, undefined, currentBetaIdentity()) as FlowResult<T>;
+    if (kind === 'embedded') return await (await embeddedRuntime(env)).backend.callWorkflows(method, args, principal) as FlowResult<T>;
     if (kind !== 'remote') return { ok: false, code: 'CLOUD_RUNTIME_NOT_CONFIGURED' };
     const base = cloudApiBaseUrl(env)!;
     const url = new URL(`v1/workflows/${method}`, base.href.endsWith('/') ? base : new URL(base.href + '/'));

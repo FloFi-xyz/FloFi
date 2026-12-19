@@ -19,7 +19,7 @@
  *  - Each network is isolated (one failure leaves the others), the whole read has a time budget, and results are cached briefly per wallet.
  */
 import { CATALOG_NETWORKS, type CatalogNetworkId } from './catalog-networks.ts';
-import { AAVE_V3_MARKETS, JUPITER_LEND_MAINNET, JUPITER_SOLANA_MAINNET, SOLANA_MAINNET_TOKENS, underlyingShares, type AssetCatalog,
+import { AAVE_V3_MARKETS, JUPITER_LEND_MAINNET, JUPITER_SOLANA_MAINNET, NORA_BRS, SOLANA_MAINNET_TOKENS, underlyingShares, type AssetCatalog,
   type CanonicalAsset } from '@defi-workflow-engine/action-registry';
 import { decodeRpcAccount, decodeSplTokenAccount, readSolanaAccounts, verifySolanaCluster, type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
 import { isSolanaPublicKey } from '@defi-workflow-engine/workflow-contracts';
@@ -268,7 +268,7 @@ async function readEvmNetwork(id: CatalogNetworkId, mode: ReadMode, owner: strin
 const SOLANA_NAME = 'Solana';
 /** Harness: the code-pinned mainnet tokens only (no public catalog read from a test run). */
 function pinnedSolanaCatalog(): SolanaAssetCatalog {
-  const names: Readonly<Record<string, string>> = { SOL: 'Solana', USDC: 'USD Coin', USDT: 'Tether USD' };
+  const names: Readonly<Record<string, string>> = { SOL: 'Solana', USDC: 'USD Coin', USDT: 'Tether USD', BRS: NORA_BRS.name };
   return { assets: Object.values(SOLANA_MAINNET_TOKENS).map(token => ({ symbol: token.symbol, name: names[token.symbol] ?? token.symbol, mint: token.mint,
     decimals: token.decimals, native: token.native, logoUrl: null })), fetchedAt: new Date(0).toISOString(), source: 'pinned', contentSha256: '', excludedRecords: 0 };
 }

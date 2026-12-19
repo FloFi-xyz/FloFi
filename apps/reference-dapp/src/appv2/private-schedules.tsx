@@ -95,18 +95,20 @@ export function PrivateSchedules({ language }: { language: Language }) {
   async function apply(command: PrivateCommand) {
     if (!account) throw new Error();
     account.check();
-    const ok = await journalRemote(account.accountId)<boolean>({ op: 'schedule', command });
+    const ok = await journalRemote(account.accountId)<boolean | string>({ op: 'schedule', command });
     if (!ok) throw new Error(command.op === 'authorize' ? 'CLOAK_SCHEDULED_RUN_CLOSED' : 'CLOAK_REVIEW_EXPIRED');
     if (command.op !== 'authorize') setSelected(null);
     window.dispatchEvent(new Event('private-schedules'));
+    return ok;
   }
   // The run is authorized before the payment is recorded. If that payment then provably sent nothing ("Not executed"), the run is
   // offered again within its window (the returned function): a declined wallet prompt does not use the period up.
   const authorize = async () => {
     if (!selected) throw new Error('CLOAK_SCHEDULED_RUN_CLOSED');
     const run = { id: selected.row.schedule_id, due: selected.row.due_at!.toISOString() };
-    await apply({ op: 'authorize', ...run });
-    return async () => { if (await journalRemote(account.accountId)<boolean>({ op: 'schedule', command: { op: 'release', ...run } })) window.dispatchEvent(new Event('private-schedules')); };
+    const attempt = await apply({ op: 'authorize', ...run });
+    if (typeof attempt !== 'string') throw new Error('CLOAK_SCHEDULED_RUN_CLOSED');
+    return async () => { if (await journalRemote(account.accountId)<boolean>({ op: 'schedule', command: { op: 'release', attempt, ...run } })) window.dispatchEvent(new Event('private-schedules')); };
   };
   const labels: Record<string, string> = pt ? {
     transfer: 'Transferência', withdraw: 'Saque', swap: 'Troca', batch: 'Lote', DAILY: 'Diário', WEEKLY: 'Semanal', MONTHLY: 'Mensal',

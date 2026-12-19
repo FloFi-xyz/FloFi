@@ -197,6 +197,8 @@ describe('model sentences in another language than the interface', () => {
 describe('Batch Payment from the chat', () => {
   const A = '0x2222222222222222222222222222222222222222', B = '0x3333333333333333333333333333333333333333', C = '0x4444444444444444444444444444444444444444';
   const D = '0x5555555555555555555555555555555555555555', E = '0x6666666666666666666666666666666666666666';
+  const NINE = [A, B, C, D, E, '0x7777777777777777777777777777777777777777', '0x8888888888888888888888888888888888888888', '0x9999999999999999999999999999999999999999',
+    '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'];
   const send = (network: string, asset: string, amount: string, recipient: string) => act.transfer({ network, asset, amount, recipient });
   const base = (amount: string, recipient: string) => send('BASE', 'USDC', amount, recipient);
   beforeAll(() => { registerFixtureCatalogs(); setActiveNetworkScope('PUBLIC_MAINNET'); });
@@ -297,30 +299,32 @@ describe('Batch Payment from the chat', () => {
     const five = new CopilotSession([]);
     expect(five.say(`Send 1 USDC to ${A}, 2 USDC to ${B}, 3 USDC to ${C}, 4 USDC to ${D} and 5 USDC to ${E} on Base`,
       intent.composition([base('1', A), base('2', B), base('3', C), base('4', D), base('5', E)]))).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_BATCH_PAYMENT' } });
-    // Five Stock Token sends cannot be one Batch Payment, and five separate transfers are more steps than a proposal may hold.
+    // BUILD-FLOFI-RELIABILITY-FIX-001 (P05): a sequence holds a whole workflow (8 steps). Nine Stock Token sends cannot be one Batch Payment, and nine
+    // separate transfers are more steps than a proposal may hold.
     const stocks = new CopilotSession([]);
-    const tsla = [A, B, C, D, E].map((recipient, index) => send('ROBINHOOD', 'TSLA', String(index + 1), recipient));
-    expect(stocks.say(`Send 1 TSLA to ${A}, 2 TSLA to ${B}, 3 TSLA to ${C}, 4 TSLA to ${D} and 5 TSLA to ${E} on Robinhood Chain`, intent.composition(tsla)))
+    const tsla = NINE.map((recipient, index) => send('ROBINHOOD', 'TSLA', String(index + 1), recipient));
+    expect(stocks.say(NINE.map((recipient, index) => `${index + 1} TSLA to ${recipient}`).join(', ') + ' on Robinhood Chain', intent.composition(tsla)))
       .toEqual({ kind: 'FAILED', text: tooMany, notes: [], options: [], code: 'COPILOT_TOO_MANY_ACTIONS' });
     expect(stocks.pending).toBeNull();
-    // Four sends on two networks are not one Batch Payment shape at all: discarded at once, as before.
+    // Nine sends on two networks are not one Batch Payment shape at all: discarded at once, as before.
     const mixed = new CopilotSession([]);
-    expect(mixed.say(`Send 1 USDC to ${A} and 2 USDC to ${B} on Base, then 3 USDC to ${C} and 4 USDC to ${D} on Arbitrum One`,
-      intent.composition([base('1', A), base('2', B), send('ARBITRUM', 'USDC', '3', C), send('ARBITRUM', 'USDC', '4', D)])))
+    expect(mixed.say(NINE.map((recipient, index) => `${index + 1} USDC to ${recipient}`).join(', ') + ' on Base and Arbitrum One',
+      intent.composition(NINE.map((recipient, index) => index < 4 ? base(String(index + 1), recipient) : send('ARBITRUM', 'USDC', String(index + 1), recipient)))))
       .toEqual({ kind: 'FAILED', text: tooMany, notes: [], options: [], code: 'COPILOT_TOO_MANY_ACTIONS' });
   });
   it('chat review C5: sends that name no network are a Batch Payment shape only in the public product; elsewhere "too many steps" exactly as before', () => {
     const tooMany = 'The AI returned more steps than one proposal may contain, so it was discarded. Nothing changed. You can also type an exact command.';
-    const text = `Send 1 USDC to ${A}, 2 USDC to ${B}, 3 USDC to ${C}, 4 USDC to ${D} and 5 USDC to ${E}`;
-    const unnamed = () => intent.composition([A, B, C, D, E].map((recipient, index) => send(null as never, 'USDC', String(index + 1), recipient)));
+    // P05: a request now holds a whole workflow (8), the same as a Batch Payment's recipients, so the shape question only arises past 8.
+    const text = (list: readonly string[]) => list.map((recipient, index) => `Send ${index + 1} USDC to ${recipient}`).join(', ');
+    const unnamed = (list: readonly string[] = NINE) => intent.composition(list.map((recipient, index) => send(null as never, 'USDC', String(index + 1), recipient)));
     // Public product: the sequence authoring asks for the network (nothing is discarded).
     const mainnet = new CopilotSession([]);
-    const asked = mainnet.say(text, unnamed())!;
+    const asked = mainnet.say(text(NINE.slice(0, 8)), unnamed(NINE.slice(0, 8)))!;
     expect(asked.code).not.toBe('COPILOT_TOO_MANY_ACTIONS'); expect(asked.kind).toBe('CLARIFICATION'); expect(mainnet.pending).toBeNull();
     setActiveNetworkScope('ENGINEERING');
     try {
       const engineering = new CopilotSession([]);
-      expect(engineering.say(text, unnamed())).toEqual({ kind: 'FAILED', text: tooMany, notes: [], options: [], code: 'COPILOT_TOO_MANY_ACTIONS' });
+      expect(engineering.say(text(NINE), unnamed())).toEqual({ kind: 'FAILED', text: tooMany, notes: [], options: [], code: 'COPILOT_TOO_MANY_ACTIONS' });
       expect(engineering.pending).toBeNull();
     } finally { setActiveNetworkScope('PUBLIC_MAINNET'); }
   });
