@@ -26,21 +26,42 @@ export function privacyMint(asset: SolanaTokenSymbol) {
   return SOLANA_MAINNET_TOKENS[asset].mint;
 }
 
-// Fixed public reads only. Never initialize a client with a wallet or call relay services here.
-export async function inspectCloakMainnet() {
+type CloakRpc = import('@cloak.dev/sdk').CloakRpc;
+type Retry = <T>(read: () => Promise<T>, signal?: AbortSignal) => Promise<T>;
+const once: Retry = read => read();
+// The pinned network identity and pool accounts never change for a deployment: one successful check per page load is enough.
+let inspected: Promise<CloakMainnet> | undefined;
+export type CloakMainnet = { genesis: string; program: string; slot: string; pools: { asset: SolanaTokenSymbol; pool: string; merkleTree: string }[] };
+
+/**
+ * Fixed public reads only. Never initialize a client with a wallet or call relay services here. The browser passes FloFi's same-origin
+ * RPC (privacy/rpc.ts); a server or the documented operator command uses the registry's public endpoint, which serves non-browser clients.
+ * Errors are stage codes: CLOAK_RPC_UNAVAILABLE (could not read), CLOAK_NETWORK_MISMATCH, CLOAK_POOL_MISMATCH, CLOAK_SDK_MISMATCH.
+ */
+export async function inspectCloakMainnet(rpc?: CloakRpc, retry: Retry = once): Promise<CloakMainnet> {
   const { CLOAK_PROGRAM_ID, getShieldPoolPDAs, toAddress, createCloakRpc, NATIVE_SOL_MINT } = await import('@cloak.dev/sdk');
   if (CLOAK_PROGRAM_ID !== program || NATIVE_SOL_MINT !== privacyMint('SOL')) throw new Error('CLOAK_SDK_MISMATCH');
-  const rpc = createCloakRpc(JUPITER_SOLANA_MAINNET.rpc);
+  const client = rpc ?? createCloakRpc(JUPITER_SOLANA_MAINNET.rpc);
   const abortSignal = AbortSignal.timeout(15000);
-  const genesis = await rpc.getGenesisHash().send({ abortSignal });
+  const read = async <T>(call: () => Promise<T>) => { try { return await retry(call, abortSignal); } catch { throw new Error('CLOAK_RPC_UNAVAILABLE'); } };
+  const genesis = await read(() => client.getGenesisHash().send({ abortSignal }));
   if (genesis !== JUPITER_SOLANA_MAINNET.genesisHash) throw new Error('CLOAK_NETWORK_MISMATCH');
   const pools = await Promise.all(assets.map(async asset => ({
     asset, ...await getShieldPoolPDAs(CLOAK_PROGRAM_ID, toAddress(privacyMint(asset))),
   })));
-  const { context, value: [executable, ...accounts] } = await rpc.getMultipleAccounts(
+  const { context, value: [executable, ...accounts] } = await read(() => client.getMultipleAccounts(
     [CLOAK_PROGRAM_ID, ...pools.flatMap(p => [p.pool, p.merkleTree])],
-    { commitment: 'finalized', encoding: 'base64', dataSlice: { offset: 0, length: 0 } }).send({ abortSignal });
+    { commitment: 'finalized', encoding: 'base64', dataSlice: { offset: 0, length: 0 } }).send({ abortSignal }));
   if (!executable?.executable || accounts.length !== pools.length * 2 ||
       accounts.some(account => account?.owner !== program || account.executable)) throw new Error('CLOAK_POOL_MISMATCH');
-  return { genesis, program, slot: context.slot.toString(), pools: pools.map(({ asset, pool, merkleTree }) => ({ asset, pool, merkleTree })) };
+  return { genesis, program, slot: context.slot.toString(), pools: pools.map(({ asset, pool, merkleTree }) => ({ asset, pool: String(pool), merkleTree: String(merkleTree) })) };
+}
+/** The browser's cached check: the pinned identity once per page, and a fresh finalized slot floor on every call after the first. */
+export async function inspectCloakMainnetCached(rpc: CloakRpc, retry: Retry): Promise<CloakMainnet> {
+  const first = inspected ??= inspectCloakMainnet(rpc, retry).catch(cause => { inspected = undefined; throw cause; });
+  const identity = await first;
+  try {
+    const slot = await retry(() => rpc.getSlot({ commitment: 'finalized' }).send({ abortSignal: AbortSignal.timeout(15000) }));
+    return { ...identity, slot: BigInt(slot) > BigInt(identity.slot) ? slot.toString() : identity.slot };
+  } catch { throw new Error('CLOAK_RPC_UNAVAILABLE'); }
 }

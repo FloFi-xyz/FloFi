@@ -165,20 +165,35 @@ it('pins the first SDK owner to the account and wallet across unlocks', async ()
   await open({ ...scope, accountId: 'other' }, 2n).checkContinuity();
 });
 
-it('keeps indexed, reserved and pending notes separate and rejects incomplete scans', async () => {
+it('keeps indexed, reserved and pending notes separate and refuses only unverifiable results', async () => {
   const { totalRecovered } = await import('./recovery');
   const trees = Object.fromEntries(provider.assets.map(asset => [privacyMint(asset), { mismatch: false, verified: 3, frontier: { nextIndex: 3 } }]));
-  const scan = { cursor: { trees }, stats: { items: 5 }, atRisk: [], warnings: [], pending: 1,
+  const scan = { cursor: { trees }, stats: { items: 5, skipped: 0, conflicts: 0, dropped: 0, pendingDropped: 0 }, atRisk: [], warnings: [], pending: 1,
     notes: [1n, 2n].map(n => ({ legacyExposed: false, utxo: { mintAddress: sol, amount: 10n * n, index: Number(n), commitment: n } })) } as unknown as sdk.RecoverNotesFromIndexResult;
   const reserved = async (input: bigint) => input === 1n;
-  expect(await totalRecovered(scan, reserved)).toEqual({ amounts: { SOL: 20n, USDC: 0n, USDT: 0n },
-    reserved: { SOL: 10n, USDC: 0n, USDT: 0n }, pendingCount: 1 });
-  for (const bad of [{ notes: [...scan.notes, ...scan.notes] }, { warnings: ['incomplete'] }, { atRisk: scan.notes },
-    { stats: { ...scan.stats, skipped: 1 } }, { cursor: { ...scan.cursor, trees: {} } },
-    { notes: [{ ...scan.notes[0]!, utxo: { ...scan.notes[0]!.utxo, index: 3, commitment: 3n } }] }])
-    await expect(totalRecovered({ ...scan, ...bad }, reserved)).rejects.toThrow('CLOAK_BALANCE_UNAVAILABLE');
+  const expected = { amounts: { SOL: 20n, USDC: 0n, USDT: 0n }, reserved: { SOL: 10n, USDC: 0n, USDT: 0n }, pendingCount: 1 };
+  expect(await totalRecovered(scan, reserved)).toEqual(expected);
+  // BUILD-PRIVACY-009 P01: conditions the SDK documents as non-fatal, or that concern the index as a whole, no longer hide the balance.
+  // A malformed public entry, a leaf conflict, a rejected candidate, a warning, an empty index or legacy-exposed notes (never counted).
+  for (const tolerated of [{ warnings: ['1 note index entries could not be processed and were skipped'] }, { stats: { ...scan.stats, skipped: 1, conflicts: 2, dropped: 1, items: 0 } },
+    { atRisk: [{ ...scan.notes[0]!, legacyExposed: true }] }])
+    expect(await totalRecovered({ ...scan, ...tolerated }, reserved)).toEqual(expected);
+  // A note past the cursor's resume frontier (any note in the newest index pages) is a verified SDK result, not an error.
+  const recent = { ...scan.notes[0]!, utxo: { ...scan.notes[0]!.utxo, index: 3, commitment: 3n } };
+  expect((await totalRecovered({ ...scan, notes: [...scan.notes, recent] }, reserved)).amounts.SOL).toBe(30n);
+  // An empty verified account is zero, not an error.
+  expect(await totalRecovered({ ...scan, notes: [], pending: 0 }, reserved)).toEqual({ amounts: { SOL: 0n, USDC: 0n, USDT: 0n },
+    reserved: { SOL: 0n, USDC: 0n, USDT: 0n }, pendingCount: 0 });
+  // Still refused: duplicated notes or leaves, foreign mints, legacy or request-key notes in `notes`, non-canonical amounts.
+  const first = scan.notes[0]!;
+  for (const bad of [{ notes: [...scan.notes, ...scan.notes] }, { notes: [first, { ...first, utxo: { ...first.utxo, commitment: 9n } }] },
+    { notes: [{ ...first, legacyExposed: true }] }, { notes: [{ ...first, requestIndex: 0 }] }, { notes: [{ ...first, utxo: { ...first.utxo, mintAddress: 'x' } }] },
+    { notes: [{ ...first, utxo: { ...first.utxo, amount: 1n << 64n } }] }, { notes: [{ ...first, utxo: { ...first.utxo, index: -1 } }] }, { pending: -1 }])
+    await expect(totalRecovered({ ...scan, ...bad } as typeof scan, reserved)).rejects.toThrow('CLOAK_BALANCE_UNVERIFIED');
+  // A pool tree absent from the result, or disproved by the chain, refuses everything.
+  await expect(totalRecovered({ ...scan, cursor: { ...scan.cursor, trees: {} } }, reserved)).rejects.toThrow('CLOAK_TREE_UNVERIFIED');
   trees[sol]!.mismatch = true;
-  await expect(totalRecovered({ ...scan, notes: [] }, reserved)).rejects.toThrow('CLOAK_BALANCE_UNAVAILABLE');
+  await expect(totalRecovered({ ...scan, notes: [] }, reserved)).rejects.toThrow('CLOAK_TREE_UNVERIFIED');
 });
 
 it('runs FloFi Wallet in message-only mode and every other compatible wallet in full mode', async () => {

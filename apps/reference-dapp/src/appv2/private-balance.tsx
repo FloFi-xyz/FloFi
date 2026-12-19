@@ -36,7 +36,7 @@ export function privateValueUsd(units: bigint, asset: PrivacyAsset, prices: Priv
   return units * exact * 100n / (10n ** BigInt(decimalsOf(asset)) * scale);
 }
 
-type Balance = { amounts: Record<PrivacyAsset, bigint>; reserved: Record<PrivacyAsset, bigint>; pendingCount: number };
+type Balance = { amounts: Record<PrivacyAsset, bigint>; reserved: Record<PrivacyAsset, bigint>; pendingCount: number; diagnostics?: { readonly legacy: number } };
 /** Each private unit counted once: spendable plus in flight. Null unless every held asset has a verified price. */
 export function privateTotalUsd(balance: Balance, prices: PrivatePrices): bigint | null {
   let total = 0n;
@@ -69,7 +69,10 @@ export function PrivateHoldings({ balance, language, prices = {} }: { balance: B
     <p className={styles.note}>{pt
       ? 'Notas verificadas no índice do Cloak, descontadas as já gastas. O índice pode estar atrasado. Preços CoinGecko dos ativos públicos da carteira.'
       : 'Verified notes from the Cloak index, net of spent notes. The index may lag. CoinGecko prices of the wallet’s public assets.'}</p>
-    {balance.pendingCount > 0 && <p className={styles.panelBody}>{pt ? 'Registros pendentes de confirmação' : 'Records awaiting confirmation'} · {balance.pendingCount}</p>}
+    {balance.pendingCount > 0 && <p className={styles.panelBody}>{pt ? 'Notas recebidas aguardando verificação do índice (não incluídas)' : 'Incoming notes awaiting index verification (not included)'} · {balance.pendingCount}</p>}
+    {(balance.diagnostics?.legacy ?? 0) > 0 && <p className={styles.note}>{pt
+      ? `${balance.diagnostics!.legacy} nota(s) antiga(s) do Cloak não entram no saldo: exigem uma migração que o FloFi não oferece.`
+      : `${balance.diagnostics!.legacy} older Cloak note(s) are not included: they need a migration FloFi does not offer.`}</p>}
   </>;
 }
 
@@ -152,16 +155,16 @@ function CloakPanel({ language, revision, prices, publicTotalUsd, unlock }:
         <a className={styles.link} href={`https://github.com/FloFi-xyz/FloFi/blob/${revision}/THIRD_PARTY_NOTICES.md`} target="_blank" rel="noopener noreferrer">{pt ? 'Licenças' : 'Licenses'}</a>
       </div>
       <p role="status" className={styles.note}>{busy ? pt ? 'Lendo o índice do Cloak…' : 'Reading the Cloak index…' : cloak.status === 'ready' ? pt ? 'Conta privada desbloqueada.' : 'Private account unlocked.' : ''}</p>
-      {cloak.status === 'failed' && <p role="alert">{failure(cloak.code, pt)}</p>}
+      {(cloak.status === 'failed' || cloak.status === 'ready' && !cloak.scan) && <CloakFailure code={cloak.code} language={language}/>}
       {cloak.receiveAddress && <p className={styles.monoLine}>{pt ? 'Seu endereço privado' : 'Your private address'} · <span title={cloak.receiveAddress}>{cloak.receiveAddress.slice(0, 14)}…{cloak.receiveAddress.slice(-6)}</span>{' '}
         <button type="button" className={styles.link} onClick={() => { void navigator.clipboard?.writeText(cloak.receiveAddress!); setCopied(true); }}>{copied ? pt ? 'Copiado' : 'Copied' : pt ? 'Copiar' : 'Copy'}</button></p>}
     </div>
     {cloak.scan && <PrivateHoldings balance={cloak.scan} language={language} prices={prices}/>}
     {combined !== null && <p className={styles.monoLine}>{pt ? 'Público + privado' : 'Public + private'} · {cents(combined)}</p>}
     {handoff?.kind === 'workflow' && cloak.address && <PrivateSteps editable language={language} wallet={cloak.address} seed={{ kind: 'deposit' }}/>}
-    {cloak.status === 'ready' && cloak.address && handoff?.kind !== 'workflow' && handoff?.kind !== 'status' && handoff?.kind !== 'cancel' && <OperationComposer language={language} wallet={cloak.address}
+    {cloak.status === 'ready' && cloak.scan && cloak.address && handoff?.kind !== 'workflow' && handoff?.kind !== 'status' && handoff?.kind !== 'cancel' && <OperationComposer language={language} wallet={cloak.address}
       {...handoff?.kind === 'schedule' ? { initial: { kind: 'transfer' as const, scheduled: true } } : handoff && handoff.kind !== 'balance' && handoff.kind !== 'batch' ? { initial: { ...handoff, kind: handoff.kind } as ComposerSeed } : {}}/>}
-    {cloak.status === 'ready' && handoff?.kind !== 'cancel' && handoff?.kind !== 'status' && handoff?.kind !== 'workflow' && <BatchComposer language={language} expanded={handoff?.kind === 'batch'}/>}
+    {cloak.status === 'ready' && cloak.scan && handoff?.kind !== 'cancel' && handoff?.kind !== 'status' && handoff?.kind !== 'workflow' && <BatchComposer language={language} expanded={handoff?.kind === 'batch'}/>}
     {cloak.address && <PrivateSchedules key={cloak.address} language={language}/>}
     {cloak.journalMode && <p className={styles.note}>{cloak.journalMode === 'account' ? language === 'PT'
       ? 'Histórico privado criptografado na sua conta FloFi: visível em qualquer dispositivo desta carteira, ilegível para o FloFi.'
@@ -215,7 +218,57 @@ const MESSAGES: Record<string, [string, string]> = {
   CLOAK_BATCH_LINE_INVALID: ['Each line needs one address and one amount (or set the same amount for everyone).', 'Cada linha precisa de um endereço e um valor (ou defina o mesmo valor para todos).'],
   CLOAK_BATCH_DUPLICATE_RECIPIENT: ['A payee appears twice in this batch.', 'Um destinatário aparece duas vezes neste lote.'],
   CLOAK_BATCH_SIZE_INVALID: ['A batch has between 1 and 50 payees.', 'Um lote tem de 1 a 50 destinatários.'],
+  // BUILD-PRIVACY-009 P01: each stage of unlock and recovery says what stopped, without technical detail beyond the code line.
+  CLOAK_SIGNATURE_REJECTED: ['The wallet declined the signature. Nothing was unlocked.', 'A carteira recusou a assinatura. Nada foi desbloqueado.'],
+  CLOAK_SIGNATURE_FAILED: ['The wallet did not return a signature. Try again.', 'A carteira não devolveu uma assinatura. Tente de novo.'],
+  CLOAK_WALLET_RESPONSE_INVALID: ['The wallet returned a signature for a different message. This wallet cannot unlock a Cloak account.',
+    'A carteira devolveu uma assinatura de outra mensagem. Esta carteira não consegue desbloquear uma conta Cloak.'],
+  CLOAK_SIGNATURE_INVALID: ['The wallet’s signature does not match the account message. This wallet cannot unlock a Cloak account.',
+    'A assinatura da carteira não corresponde à mensagem da conta. Esta carteira não consegue desbloquear uma conta Cloak.'],
+  CLOAK_SIGNATURE_NONDETERMINISTIC: ['The wallet signed the same message differently twice. Cloak needs a wallet whose signatures repeat; use another wallet.',
+    'A carteira assinou a mesma mensagem de formas diferentes. O Cloak precisa de uma carteira com assinaturas repetíveis; use outra carteira.'],
+  CLOAK_ACCOUNT_CONTINUITY: ['This wallet now derives a different Cloak account than before on this device. Nothing was changed.',
+    'Esta carteira agora gera uma conta Cloak diferente da anterior neste dispositivo. Nada foi alterado.'],
+  CLOAK_JOURNAL_UNAVAILABLE: ['The private history could not be opened. Try again.', 'Não foi possível abrir o histórico privado. Tente de novo.'],
+  CLOAK_SESSION_CHANGED: ['Your FloFi session changed. Sign in again and unlock.', 'Sua sessão FloFi mudou. Entre de novo e desbloqueie.'],
+  CLOAK_RPC_UNAVAILABLE: ['Solana could not be read right now. Your account is unlocked: Refresh to try again.',
+    'Não foi possível ler a Solana agora. Sua conta está desbloqueada: atualize para tentar de novo.'],
+  CLOAK_TREE_UNAVAILABLE: ['Cloak’s on-chain state could not be read completely. Refresh to try again.', 'O estado do Cloak na rede não pôde ser lido por completo. Atualize para tentar de novo.'],
+  CLOAK_RPC_METHOD_REFUSED: ['The Cloak SDK asked for a network read FloFi does not allow. Nothing was sent.', 'O SDK do Cloak pediu uma leitura que o FloFi não permite. Nada foi enviado.'],
+  CLOAK_NETWORK_MISMATCH: ['The network answered as something other than Solana Mainnet. Nothing is shown.', 'A rede respondeu como algo diferente da Solana Mainnet. Nada é exibido.'],
+  CLOAK_POOL_MISMATCH: ['Cloak’s pools on Solana do not match this version. Nothing is shown.', 'Os pools do Cloak na Solana não correspondem a esta versão. Nada é exibido.'],
+  CLOAK_SDK_MISMATCH: ['This Cloak version does not match FloFi’s reviewed one.', 'Esta versão do Cloak não corresponde à revisada pelo FloFi.'],
+  CLOAK_INDEX_UNAVAILABLE: ['Cloak’s note index is not answering right now. Refresh to try again.', 'O índice de notas do Cloak não está respondendo agora. Atualize para tentar de novo.'],
+  CLOAK_INDEX_UNREACHABLE: ['This browser could not reach Cloak’s note index (offline, or blocked by an extension or network). Refresh to try again.',
+    'Este navegador não alcançou o índice de notas do Cloak (sem conexão, ou bloqueado por uma extensão ou rede). Atualize para tentar de novo.'],
+  CLOAK_INDEX_INVALID: ['Cloak’s note index sent data that failed verification. Nothing is shown.', 'O índice de notas do Cloak enviou dados que falharam na verificação. Nada é exibido.'],
+  CLOAK_INDEX_BEHIND: ['Cloak’s note index is behind what this device already saw. Try again in a minute.', 'O índice de notas do Cloak está atrás do que este dispositivo já viu. Tente de novo em um minuto.'],
+  CLOAK_SCAN_TIMEOUT: ['Reading the private balance took too long. Refresh to continue; the next read resumes where this device left off.',
+    'A leitura do saldo privado demorou demais. Atualize para continuar; a próxima leitura retoma de onde este dispositivo parou.'],
+  CLOAK_SCAN_INTERRUPTED: ['Reading the private balance was interrupted. Refresh to try again.', 'A leitura do saldo privado foi interrompida. Atualize para tentar de novo.'],
+  CLOAK_TREE_UNVERIFIED: ['Cloak’s index does not match the on-chain tree yet. Nothing is shown until it does.', 'O índice do Cloak ainda não corresponde à árvore na rede. Nada é exibido até corresponder.'],
+  CLOAK_BALANCE_UNVERIFIED: ['A private note failed verification. Nothing is shown.', 'Uma nota privada falhou na verificação. Nada é exibido.'],
+  CLOAK_FEE_UNAVAILABLE: ['Cloak’s current fee could not be read. Nothing was prepared.', 'Não foi possível ler a taxa atual do Cloak. Nada foi preparado.'],
 };
+/** The stage a code belongs to, for the diagnostic line. Codes only: never values. */
+export function failureStage(code: string | null): [string, string] | null {
+  if (!code) return null;
+  if (/^CLOAK_(SIGNATURE|WALLET_RESPONSE)/.test(code)) return ['Wallet signature', 'Assinatura da carteira'];
+  if (/^CLOAK_(STORAGE|JOURNAL|ACCOUNT_CONTINUITY)/.test(code)) return ['This device', 'Este dispositivo'];
+  if (/^CLOAK_(RPC|TREE_UNAVAILABLE|NETWORK|POOL|SDK)/.test(code)) return ['Solana network read', 'Leitura da rede Solana'];
+  if (/^CLOAK_(INDEX|SCAN)/.test(code)) return ['Cloak note index', 'Índice de notas do Cloak'];
+  if (/^CLOAK_(TREE_UNVERIFIED|BALANCE_UNVERIFIED)/.test(code)) return ['Verification', 'Verificação'];
+  return null;
+}
+/** What stopped the last unlock or balance read, with the stage and code for support. Shared by Portfolio and Chat. */
+export function CloakFailure({ code, language }: { code: string | null; language: Language }) {
+  const pt = language === 'PT', stage = failureStage(code);
+  if (!code) return null;
+  return <div role="alert">
+    <p>{failure(code, pt)}</p>
+    {stage && <p className={styles.monoLine}>{pt ? 'Etapa' : 'Stage'} · {stage[pt ? 1 : 0]} · {code}</p>}
+  </div>;
+}
 export function failure(code: string | null, pt: boolean) {
   const known = code ? MESSAGES[code] : undefined;
   return known ? known[pt ? 1 : 0] : pt ? 'Operação privada indisponível.' : 'Private operation unavailable.';

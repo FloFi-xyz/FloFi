@@ -71,8 +71,9 @@ export function accountPagePolicy(nonce: string, env: Env = process.env, options
 export function productPagePolicy(nonce: string, options: { readonly frameAncestors: string | null; readonly privacyReads?: boolean; readonly evaluation?: boolean }, env: Env = process.env): string {
   const privacy = options.privacyReads && env.VERCEL_ENV === 'preview' && env.VERCEL_GIT_COMMIT_REF === 'staging'
     // BUILD-PRIVACY-003: Cloak's relay (note index, transact, swap, status, viewing-key registration) and the SDK's pinned,
-    // digest-checked circuit bundle. Same staging-only documents as before.
-    ? ' https://api.cloak.ag https://storage.googleapis.com/cloak-circuits/circuits/0.2.0/ https://api.mainnet-beta.solana.com' : '';
+    // digest-checked circuit bundle. Same staging-only documents as before. BUILD-PRIVACY-009: no public Solana RPC: it refuses
+    // browser origins (HTTP 403), so Cloak's Solana reads go to FloFi's own `/api/privacy/solana-rpc` ('self').
+    ? ' https://api.cloak.ag https://storage.googleapis.com/cloak-circuits/circuits/0.2.0/' : '';
   return [
     ...signerScripts(nonce, env, false, options.evaluation ?? true),
     `connect-src 'self' ${PRIVY_CONNECT_SOURCES.join(' ')}${privacy}`,

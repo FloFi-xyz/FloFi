@@ -8,7 +8,8 @@ import { useCloak } from '../privacy/holder';
 import { useState } from 'react';
 import { copilotAgent } from '../app/copilot-action';
 import { privateAgentQuestion, type CloakSeed } from '../domain/cloak-intent';
-import { BatchComposer, OperationComposer, PrivateHoldings, UnlockButton, disclosure, useCloakEligibility } from '../appv2/private-balance';
+import { BatchComposer, CloakFailure, OperationComposer, PrivateHoldings, UnlockButton, disclosure, useCloakEligibility } from '../appv2/private-balance';
+import { refreshCloak } from '../privacy/holder';
 
 export function CloakChatCard({ seed, language }: { seed: CloakSeed; language: 'EN' | 'PT' }) {
   const pt = language === 'PT', { session } = useJupiter(), address = session?.account.address ?? null;
@@ -39,9 +40,14 @@ export function CloakChatCard({ seed, language }: { seed: CloakSeed; language: '
       <button type="button" className="ux-link" onClick={() => void clarify()}>{pt ? 'Permitir uma vez' : 'Allow once'}</button>
       <span role="status">{question}</span></details>}
     {seed.kind !== 'balance' && seed.kind !== 'batch' && <p className="copilot-notes">{disclosure(seed.kind, pt)}</p>}
+    {/* BUILD-PRIVACY-009 P01/P05: the chat shows what stopped, as Portfolio does; Refresh retries the read without new signatures. */}
+    {(cloak.status === 'failed' || unlocked && !cloak.scan && cloak.code) && <CloakFailure code={cloak.code} language={language}/>}
+    {unlocked && !cloak.scan && cloak.code && <button type="button" className="ux-link" disabled={cloak.status === 'refreshing'} onClick={() => void refreshCloak()}>{pt ? 'Atualizar' : 'Refresh'}</button>}
+    {unlocked && cloak.status === 'refreshing' && !cloak.scan && <p role="status" className="copilot-notes">{pt ? 'Lendo o saldo privado…' : 'Reading the private balance…'}</p>}
     {!unlocked ? <><p className="copilot-notes">{pt ? 'Desbloqueie a conta privada: a carteira assina a mesma mensagem duas vezes. Nenhum fundo é movimentado.'
       : 'Unlock the private account: the wallet signs the same message twice. No funds move.'}</p><UnlockButton language={language} unlock={eligible.unlock}/></>
       : seed.kind === 'balance' ? cloak.scan && <PrivateHoldings balance={cloak.scan} language={language}/>
+      : !cloak.scan ? null
       : seed.next && cloak.address ? <PrivateSteps seed={seed} wallet={cloak.address} language={language}/>
       : seed.kind === 'batch' ? <BatchComposer language={language} expanded initialAsset={seed.asset ?? 'USDC'} initialLines={seed.lines ?? ''}/>
       : cloak.address && <OperationComposer language={language} wallet={cloak.address}

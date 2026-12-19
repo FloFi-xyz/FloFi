@@ -190,7 +190,8 @@ it('allows Cloak index and public RPC reads only on staging portfolio documents'
       expect(sources(page)).toContain('https://api.cloak.ag');
       expect(sources(page)).toContain('https://storage.googleapis.com/cloak-circuits/circuits/0.2.0/');
       expect(sources(page)).not.toMatch(/https:\/\/storage\.googleapis\.com(?:\/)?(?:\s|$)/);
-      expect(sources(page)).toContain('https://api.mainnet-beta.solana.com');
+      // BUILD-PRIVACY-009: the public RPC refuses browser origins; Cloak reads Solana through FloFi's same-origin route.
+      expect(sources(page)).not.toContain('api.mainnet-beta.solana.com');
     }
     for (const page of ['/app/credentials', '/login', '/mcp/approve']) expect(sources(page)).not.toContain('cloak.ag');
     vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'feature');
