@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
-import { useEffect, useId, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useId, useMemo, useState } from 'react';
 import { COINGECKO_API_URL } from '../domain/market-overview';
+import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import { useProductBootstrap } from '../state/product-bootstrap';
 import { useLocale } from '../i18n/locale';
 import type { ShellView } from '../components/app-shell';
@@ -135,12 +136,40 @@ function PositionCard({ group, now, language, wallet }: { group: Group; now: num
   </li>;
 }
 
+export function cloakSourceRevision(): string | null {
+  const sha = process.env.FLOFI_CLOAK_REVISION;
+  return sha && /^[a-f0-9]{40}$/.test(sha) ? sha : null;
+}
+/** BUILD-PRIVACY-003 B05: the verified CoinGecko prices Portfolio already read for SOL, USDC and USDT on Solana Mainnet. */
+function privatePrices(holdings: readonly PortfolioHolding[]) {
+  const prices: Partial<Record<'SOL' | 'USDC' | 'USDT', { usd: string; observedAt: string }>> = {};
+  for (const holding of holdings) {
+    if (holding.networkId !== 'solana' || holding.provenance !== 'PUBLIC_MAINNET' || !holding.price) continue;
+    const symbol = holding.native && holding.symbol === 'SOL' ? 'SOL' : (['USDC', 'USDT'] as const).find(s => SOLANA_MAINNET_TOKENS[s].mint === holding.address);
+    if (symbol) prices[symbol] = { usd: holding.price.usd, observedAt: holding.price.observedAt };
+  }
+  return prices;
+}
+// BUILD-PRIVACY-002: next.config.ts inlines FLOFI_CLOAK_REVISION as a literal, empty when disabled, so this
+// branch and the Cloak module it imports are compiled out of every other build.
+const PrivateBalancePanel = process.env.FLOFI_CLOAK_REVISION
+  ? lazy(() => import('./private-balance').then(module => ({ default: module.PrivateBalancePanel }))) : null;
+
 /** P01: the longest the balances wait for the first history answer of a visit before they are drawn anyway. */
 const HISTORY_WAIT_MS = 3_000;
 export function PortfolioPage({ overview, wallet, label }: { overview: DashboardOverview; wallet: Wallets; label: string }) {
   const { t: tr, language: locale } = useLocale();
   const language: Language = locale === 'PT' ? 'PT' : 'EN';
   const { evm, solana } = wallet;
+  const revision = cloakSourceRevision();
+  const [privateView, setPrivateView] = useState(false);
+  useEffect(() => {
+    // A handoff link opens the private view; so does the reload the private panel asked for (private-balance.tsx), once.
+    const reloaded = (() => {
+      try { const asked = sessionStorage.getItem('flofi.private-view') === '1'; sessionStorage.removeItem('flofi.private-view'); return asked; } catch { return false; }
+    })();
+    if (revision && (location.hash.startsWith('#cloak=') || reloaded)) setPrivateView(true);
+  }, [revision]);
   const connected = Boolean(evm || solana);
   const assetsId = useId(), positionsId = useId(), needsId = useId(), currentId = useId();
   // The same answer the sidebar's wallet card shows; asked again here when it is older than a minute.
@@ -220,6 +249,15 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
           </div>
         </div>
 
+        {PrivateBalancePanel && revision && solana && <div className={styles.headActions} role="group" aria-label={language === 'PT' ? 'Saldos' : 'Balances'}>
+          <button type="button" className={privateView ? styles.outline : styles.primary} aria-pressed={!privateView} onClick={() => setPrivateView(false)}>
+            {language === 'PT' ? 'Saldo público' : 'Public balance'}</button>
+          <button type="button" className={privateView ? styles.primary : styles.outline} aria-pressed={privateView} onClick={() => setPrivateView(true)}>
+            {language === 'PT' ? 'Saldo privado' : 'Private balance'}</button>
+        </div>}
+        {PrivateBalancePanel && revision && solana && privateView ? <Suspense fallback={<p role="status">{language === 'PT' ? 'Carregando…' : 'Loading…'}</p>}>
+          <PrivateBalancePanel address={solana} revision={revision} language={language} prices={privatePrices(holdings)}/>
+        </Suspense> :
         <section className={styles.panel} aria-labelledby={assetsId} aria-busy={balances.loading}>
           <div className={styles.panelHead}>
             <h2 id={assetsId} className={styles.panelTitle}>{tr('Assets')}</h2>
@@ -257,7 +295,7 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
                 : tr('Prices: Chainlink USD feeds on Base, observed {0}. Values are estimates, not quotes.', pricesAt)}
               {updated && <> {tr('Updated {0}', updated)}</>}</p>}
           </div>}
-        </section>
+        </section>}
 
         <section className={styles.section} aria-labelledby={positionsId} aria-busy={positions.loading}>
           <div className={styles.sectionHead}>

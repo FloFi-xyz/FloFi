@@ -1,0 +1,400 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// BUILD-PRIVACY-003: the operation journal's guarantees (one execution per Review, reserved inputs, reconciliation states,
+// retention and deletion) and the planning rules (two-input selection, review digest binding). No network, wallet or relay.
+import { describe, expect, it, vi } from 'vitest';
+import { bindJournal, JOURNAL_RETENTION_MS, type JournalStore } from './journal';
+import { journalCrypto } from './account';
+import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
+
+vi.mock('../app/cloak-quote-action', () => ({ cloakSwapQuote: vi.fn() }));
+vi.mock('./session', () => ({ currentPrivacyScope: vi.fn() }));
+vi.mock('../state/jupiter-store', () => ({ useJupiter: vi.fn() }));
+const gate = vi.hoisted(() => ({ result: { ok: true } as { ok: true } | { ok: false; code: string } }));
+vi.mock('../app/cloak-execution-action', () => ({ cloakExecutionGate: async () => gate.result }));
+
+function memoryStore(): JournalStore & { data: Map<string, string> } {
+  const data = new Map<string, string>();
+  return { data,
+    get: async key => data.get(key) ?? null,
+    add: async (key, value) => { if (data.has(key)) throw new Error('exists'); data.set(key, value); },
+    put: async (key, value) => { data.set(key, value); },
+    delete: async keys => { for (const key of keys) data.delete(key); },
+    keys: async prefix => [...data.keys()].filter(key => key.startsWith(prefix)) };
+}
+async function fixture(now = () => 1_000_000) {
+  const encryption = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  const lookup = await crypto.subtle.generateKey({ name: 'HMAC', hash: 'SHA-256', length: 256 }, false, ['sign']);
+  const store = memoryStore();
+  return { store, journal: bindJournal(store, journalCrypto({ encryption, lookup }, ['account-a']), now) };
+}
+const id = (n: number) => n.toString(16).padStart(32, '0');
+const op = (n: number, inputs: string[] = [], digest = n.toString(16).padStart(64, '0')) =>
+  ({ id: id(n), kind: 'withdraw' as const, asset: 'USDC' as const, amount: '1000000', fee: '453000', counterparty: 'EZcZ', digest, inputs });
+
+describe('Cloak operation journal', () => {
+  it('claims a reviewed digest once and reserves its inputs across tabs', async () => {
+    const { journal } = await fixture();
+    await journal.prepare(op(1, ['11', '12']));
+    await expect(journal.prepare(op(2, [], op(1).digest))).rejects.toThrow('CLOAK_OPERATION_DUPLICATE');
+    await expect(journal.prepare(op(3, ['12']))).rejects.toThrow('CLOAK_INPUT_RESERVED');
+    expect(await journal.isReserved(11n)).toBe(true);
+    expect(await journal.isReserved(13n)).toBe(false);
+  });
+
+  it('releases inputs and the claim only when nothing could have moved', async () => {
+    const { journal } = await fixture();
+    await journal.prepare(op(1, ['21']));
+    await journal.transition(id(1), 'AUTHORIZED');
+    await journal.transition(id(1), 'UNCERTAIN', { code: 'CLOAK_OUTCOME_UNKNOWN' });
+    expect(await journal.isReserved(21n)).toBe(true);
+    expect((await journal.open()).map(r => r.id)).toEqual([id(1)]);
+    await journal.transition(id(1), 'FAILED', { code: 'CLOAK_NOT_SETTLED' });
+    expect(await journal.isReserved(21n)).toBe(false);
+    await journal.prepare(op(2, ['21'], op(1).digest));
+  });
+
+  it('keeps a finalized spend reserved and refuses impossible transitions', async () => {
+    const { journal } = await fixture();
+    await journal.prepare(op(1, ['31']));
+    await expect(journal.transition(id(1), 'FINALIZED')).rejects.toThrow('CLOAK_OPERATION_STATE_INVALID');
+    await journal.transition(id(1), 'AUTHORIZED');
+    await journal.transition(id(1), 'SUBMITTED', { signature: '5'.repeat(88) });
+    await journal.transition(id(1), 'FINALIZED');
+    await expect(journal.transition(id(1), 'FAILED')).rejects.toThrow('CLOAK_OPERATION_STATE_INVALID');
+    expect(await journal.isReserved(31n)).toBe(true);
+    await expect(journal.transition(id(1), 'FINALIZED', { signature: 'not-base58' })).rejects.toThrow();
+  });
+
+  it('stores no plaintext amounts or counterparties and rejects records it cannot authenticate', async () => {
+    const { journal, store } = await fixture();
+    await journal.prepare({ ...op(1, ['41234567890123456789']), counterparty: 'Recipient9xQeWvG816bUx9EPfEZyrT4uY5AM4Km' });
+    const raw = [...store.data.keys(), ...store.data.values()].join(' ');
+    for (const secret of ['1000000', 'Recipient9xQe', '41234567890123456789']) expect(raw).not.toContain(secret);
+    const [key] = [...store.data.keys()].filter(k => k.includes(':op:'));
+    store.data.set(key!, store.data.get(key!)!.slice(0, -4) + 'AAAA');
+    await expect(journal.list()).rejects.toThrow();
+  });
+
+  it('prunes finished records after retention and deletes only with confirmation while one is open', async () => {
+    let now = 1_000_000;
+    const { journal, store } = await fixture(() => now);
+    await journal.prepare(op(1));
+    await journal.transition(id(1), 'CANCELLED');
+    await journal.prepare(op(2, ['51']));
+    await journal.transition(id(2), 'AUTHORIZED');
+    now += JOURNAL_RETENTION_MS + 1;
+    expect(await journal.prune()).toBe(1);
+    expect((await journal.list()).map(r => r.id)).toEqual([id(2)]);
+    await expect(journal.forget()).rejects.toThrow('CLOAK_OPERATION_OPEN');
+    expect(await journal.forget({ includeOpen: true })).toBeGreaterThan(0);
+    expect(store.data.size).toBe(0);
+  });
+
+  it('keeps accounts apart on one device', async () => {
+    const store = memoryStore();
+    const keys = async () => ({ encryption: await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']),
+      lookup: await crypto.subtle.generateKey({ name: 'HMAC', hash: 'SHA-256', length: 256 }, false, ['sign']) });
+    const a = bindJournal(store, journalCrypto(await keys(), ['a'])), b = bindJournal(store, journalCrypto(await keys(), ['b']));
+    await a.prepare(op(1, ['61']));
+    expect(await b.list()).toEqual([]);
+    expect(await b.isReserved(61n)).toBe(false);
+    await b.forget();
+    expect(await a.list()).toHaveLength(1);
+  });
+});
+
+describe('Cloak operation planning', () => {
+  const usdc = SOLANA_MAINNET_TOKENS.USDC.mint, sol = SOLANA_MAINNET_TOKENS.SOL.mint;
+  const note = (amount: bigint, mint = usdc, index = Number(amount)) => ({ amount, mintAddress: mint, index, commitment: BigInt(index + 1000), keypair: {}, blinding: 1n }) as never;
+
+  it('spends at most two notes and prefers one covering note', async () => {
+    const { selectInputs, spendableInOne } = await import('./operations');
+    const notes = [note(5n), note(20n), note(9n), note(100n, sol)];
+    expect(selectInputs(notes, 'USDC', 8n)!.map((n: { amount: bigint }) => n.amount)).toEqual([9n]);
+    expect(selectInputs(notes, 'USDC', 25n)!.map((n: { amount: bigint }) => n.amount)).toEqual([9n, 20n]);
+    expect(selectInputs(notes, 'USDC', 30n)).toBeNull();
+    expect(spendableInOne(notes, 'USDC')).toBe(29n);
+    expect(selectInputs(notes, 'SOL', 100n)!.length).toBe(1);
+  });
+
+  it('binds the Review to every reviewed field', async () => {
+    const { planDigest } = await import('./operations');
+    const plan = { id: id(1), kind: 'withdraw' as const, asset: 'USDC' as const, amount: 1_000_000n, gross: 1_456_000n, protocolFee: 456_000n, networkFee: 0n,
+      change: 0n, inputs: [note(1_456_000n)], recipient: 'EZcZ7mFpYvAo2dN3cZ5x8Kq1R4u9T6wB2hJ5sL8yP3n', wallet: 'W'.repeat(43), expiresAt: 5 };
+    const digest = await planDigest(plan);
+    expect(digest).toMatch(/^[0-9a-f]{64}$/);
+    for (const change of [{ amount: 1_000_001n }, { recipient: 'EZcZ7mFpYvAo2dN3cZ5x8Kq1R4u9T6wB2hJ5sL8yP3m' }, { protocolFee: 1n }, { expiresAt: 6 },
+      { wallet: 'X'.repeat(43) }, { inputs: [note(1_456_001n)] }])
+      expect(await planDigest({ ...plan, ...change })).not.toBe(digest);
+  });
+});
+
+describe('BUILD-PRIVACY-005 private batch payments', () => {
+  const usdc = SOLANA_MAINNET_TOKENS.USDC.mint;
+  const note = (amount: bigint, index: number) => ({ amount, mintAddress: usdc, index, commitment: BigInt(5000 + index), keypair: {}, blinding: 1n }) as never;
+  const account = { address: 'W'.repeat(43), expired: new AbortController().signal, check() {}, touch() {}, keys: () => ({ owner: { publicKey: 1n }, nk: new Uint8Array(32) }) } as never;
+  const cloakAddress = async (n: number) => (await import('@cloak.dev/sdk')).encodeCloakAddress({ version: 2, utxoPubkey: BigInt(1000 + n), viewingPubkey: new Uint8Array(32).fill(n) });
+
+  it('gives every payment its own notes and never pays a payee twice', async () => {
+    const { prepareBatch } = await import('./operations');
+    const scan = { amounts: { SOL: 0n, USDC: 60n, USDT: 0n }, reserved: { SOL: 0n, USDC: 0n, USDT: 0n }, pendingCount: 0, unspent: new Set<string>(),
+      notes: [note(10n, 1), note(20n, 2), note(30n, 3)] } as never;
+    const [a, b] = [await cloakAddress(1), await cloakAddress(2)];
+    const batch = await prepareBatch(account, scan, 'USDC', [{ recipient: a, amount: 25n }, { recipient: b, amount: 15n }]);
+    const inputs = batch.plans.flatMap(plan => plan.inputs.map(input => input.index));
+    expect(new Set(inputs).size).toBe(inputs.length);
+    expect(batch.principal).toBe(40n);
+    expect(batch.plans.every(plan => plan.kind === 'transfer' && plan.protocolFee === 0n)).toBe(true);
+    expect(new Set(batch.plans.map(plan => plan.digest)).size).toBe(2);
+    await expect(prepareBatch(account, scan, 'USDC', [{ recipient: a, amount: 1n }, { recipient: a, amount: 2n }])).rejects.toThrow('CLOAK_BATCH_DUPLICATE_RECIPIENT');
+    await expect(prepareBatch(account, scan, 'USDC', [{ recipient: a, amount: 31n }, { recipient: b, amount: 25n }])).rejects.toThrow();
+  });
+
+  it('reads payee lines with their own amounts or one amount for everyone', async () => {
+    const { parseBatchLines } = await import('../appv2/private-balance');
+    const a = await cloakAddress(3), wallet = 'EZcZ7mFpYvAo2dN3cZ5x8Kq1R4u9T6wB2hJ5sL8yP3n';
+    expect(parseBatchLines(`${a} 12.5\n${wallet}, 3`, '', 6)).toEqual([{ recipient: a, amount: 12_500_000n }, { recipient: wallet, amount: 3_000_000n }]);
+    expect(parseBatchLines(`${a}\n${wallet}`, '2', 6).map(item => item.amount)).toEqual([2_000_000n, 2_000_000n]);
+    expect(parseBatchLines(`${a} 1,50`, '', 6)[0]?.amount).toBe(1_500_000n);
+    for (const bad of [`${a} ${wallet} 10`, `${a} 2 3`, `${a} 2,3,4`]) expect(() => parseBatchLines(bad, '', 6)).toThrow();
+    expect(() => parseBatchLines(`${a} 2`, '3', 6)).toThrow();
+    expect(() => parseBatchLines('not an address 5', '', 6)).toThrow('CLOAK_BATCH_LINE_INVALID');
+  });
+});
+
+describe('BUILD-PRIVACY-009 reconciliation and execution gate', () => {
+  const key = async () => {
+    const raw = crypto.getRandomValues(new Uint8Array(32));
+    const { cacheKeys } = await import('./account');
+    return journalCrypto(await cacheKeys(raw, 'scope'), ['test']);
+  };
+  const base = { kind: 'withdraw' as const, asset: 'USDC' as const, amount: '1000000', fee: '0', counterparty: 'EZcZ7mFpYvAo2dN3cZ5x8Kq1R4u9T6wB2hJ5sL8yP3n', inputs: ['5001'] };
+  async function signedRecord() {
+    const journal = bindJournal(memoryStore(), await key());
+    const record = await journal.prepare({ ...base, id: 'a'.repeat(32), digest: 'b'.repeat(64) });
+    await journal.transition(record.id, 'AUTHORIZED');
+    const submitted = await journal.transition(record.id, 'SUBMITTED', { signature: '5'.repeat(88) });
+    return { journal, submitted };
+  }
+  const rpcReplies = (status: unknown) => vi.stubGlobal('fetch', vi.fn(async (_input: unknown, init?: RequestInit) => {
+    const { id, method } = JSON.parse(String(init?.body));
+    if (method === 'flofiReadPass') return Response.json({ jsonrpc: '2.0', id, result: 'a'.repeat(43) });
+    return Response.json({ jsonrpc: '2.0', id, result: { context: { slot: 1 }, value: [status] } });
+  }));
+  const account = (journal: ReturnType<typeof bindJournal>) => ({ address: 'W'.repeat(43), expired: new AbortController().signal, check() {}, touch() {}, journal,
+    keys: () => ({ owner: { publicKey: 1n }, nk: new Uint8Array(32) }) }) as never;
+
+  it('reconciles an open operation with one status read at unlock, keeping it UNCERTAIN and its inputs reserved', async () => {
+    vi.stubGlobal('location', { origin: 'https://staging.flofi.test' });
+    rpcReplies(null);
+    const { reconcileOpen } = await import('./operations');
+    const { journal } = await signedRecord();
+    const started = Date.now();
+    const [result] = await reconcileOpen(account(journal), { unspent: new Set<string>() } as never);
+    expect(Date.now() - started).toBeLessThan(1_500);
+    expect(result).toMatchObject({ state: 'UNCERTAIN', code: 'CLOAK_FINALITY_PENDING' });
+    expect(await journal.isReserved(5001n)).toBe(true);
+    expect(vi.mocked(fetch).mock.calls.map(([,init]) => JSON.parse(String(init?.body)).method)).toEqual(['flofiReadPass','getSignatureStatuses']);
+    vi.unstubAllGlobals();
+  });
+
+  it('returns the stored outcome when another reconciler moved the record first', async () => {
+    vi.stubGlobal('location', { origin: 'https://staging.flofi.test' });
+    rpcReplies({ confirmationStatus: 'finalized', err: null, slot: 1, confirmations: null });
+    const { reconcileOperation } = await import('./operations');
+    const { journal, submitted } = await signedRecord();
+    await journal.transition(submitted.id, 'FINALIZED');
+    // A stale copy still says SUBMITTED; the second FINALIZED transition is invalid and must not surface as an error.
+    expect(await reconcileOperation(account(journal), submitted, undefined, 1)).toMatchObject({ state: 'FINALIZED' });
+    vi.unstubAllGlobals();
+  });
+
+  it('ends a deposit FAILED only while no signed deposit left the signer, and a spend only when the wallet refused first', async () => {
+    const { failedBeforeSubmission } = await import('./operations');
+    // Nothing signed: whatever stopped the run, nothing can have been sent.
+    for (const message of ['CLOAK_WALLET_DEPOSIT_UNSUPPORTED', 'User rejected the request.', 'proof generation failed', ''])
+      expect(failedBeforeSubmission('deposit', false, message)).toBe(true);
+    // A signed deposit went to the SDK: a later refusal or a declined second prompt proves nothing about the first.
+    for (const message of ['CLOAK_WALLET_DEPOSIT_UNSUPPORTED', 'User rejected the request.', 'CLOAK_OUTCOME_UNKNOWN'])
+      expect(failedBeforeSubmission('deposit', true, message)).toBe(false);
+    // A spend is sent by the relay only once a message signature authenticates it: before one left the signer, nothing was sent.
+    for (const message of ['User rejected the request.', 'relay timed out', 'CLOAK_REVIEW_EXPIRED', 'proof generation failed'])
+      expect(failedBeforeSubmission('withdraw', false, message)).toBe(true);
+    // After one did, only the wallet's own refusal of a later prompt is known to have sent nothing.
+    expect(failedBeforeSubmission('transfer', true, 'User rejected the request.')).toBe(false);
+    expect(failedBeforeSubmission('withdraw', true, 'relay timed out')).toBe(false);
+    expect(failedBeforeSubmission('swap', true, 'CLOAK_REVIEW_EXPIRED')).toBe(false);
+  });
+
+  it('records a deposit signature again when its wallet re-signs, and settles it from the note when that signature never appears', async () => {
+    vi.stubGlobal('location', { origin: 'https://staging.flofi.test' });
+    rpcReplies(null);
+    const { reconcileOperation } = await import('./operations');
+    const journal = bindJournal(memoryStore(), await key());
+    const record = await journal.prepare({ kind: 'deposit', asset: 'SOL', amount: '10000000', fee: '0', counterparty: null, inputs: [],
+      id: 'c'.repeat(32), digest: 'd'.repeat(64), expectedCommitment: '777' });
+    await journal.transition(record.id, 'AUTHORIZED');
+    await journal.transition(record.id, 'SUBMITTED', { signature: '5'.repeat(88) });
+    const resigned = await journal.transition(record.id, 'SUBMITTED', { signature: '6'.repeat(88) });
+    expect(resigned).toMatchObject({ state: 'SUBMITTED', signature: '6'.repeat(88) });
+    // Only a deposit, only with a new signature: every other repeated transition stays invalid.
+    await expect(journal.transition(record.id, 'SUBMITTED')).rejects.toThrow('CLOAK_OPERATION_STATE_INVALID');
+    const { submitted } = await signedRecord();
+    void submitted;
+    // The journal itself marks a deposit whose signature changed, and no later explanation removes the mark.
+    expect(resigned.resigned).toBe(true);
+    expect(await reconcileOperation(account(journal), resigned, { unspent: new Set<string>(), at: Date.now() } as never, 1)).toMatchObject({ state: 'UNCERTAIN', code: 'CLOAK_DEPOSIT_RESIGNED', resigned: true });
+    const pending = (await journal.list()).find(entry => entry.id === record.id)!;
+    expect(await reconcileOperation(account(journal), pending, { unspent: new Set(['777']), at: Date.now() } as never, 1))
+      .toMatchObject({ state: 'FINALIZED', code: 'CLOAK_SETTLED_FROM_NOTE', resigned: true });
+    vi.unstubAllGlobals();
+  });
+
+  /** Replies per method: a status for getSignatureStatuses, a height for getBlockHeight. */
+  const chain = (status: unknown, height = 0) => vi.stubGlobal('fetch', vi.fn(async (_input: unknown, init?: RequestInit) => {
+    const { id, method } = JSON.parse(String(init?.body));
+    if (method === 'flofiReadPass') return Response.json({ jsonrpc: '2.0', id, result: 'a'.repeat(43) });
+    if (method === 'getEpochInfo') return Response.json({ jsonrpc: '2.0', id, result: { absoluteSlot: 11, blockHeight: height } });
+    if (method === 'getMultipleAccounts') return Response.json({ jsonrpc: '2.0', id, result: { context: { slot: 12 }, value: [null, null] } });
+    if (method === 'isBlockhashValid') return Response.json({ jsonrpc: '2.0', id, result: { context: { slot: 13 }, value: false } });
+    if (method === 'getBlockHeight') return Response.json({ jsonrpc: '2.0', id, result: height });
+    return Response.json({ jsonrpc: '2.0', id, result: { context: { slot: 1 }, value: [status] } });
+  }));
+  const deposit = { kind: 'deposit' as const, asset: 'SOL' as const, amount: '10000000', fee: '0', counterparty: null, inputs: [], id: 'c'.repeat(32), digest: 'd'.repeat(64), expectedCommitment: '777' };
+  const failedOnChain = { confirmationStatus: 'finalized', err: { InstructionError: [4, { Custom: 1 }] }, slot: 1, confirmations: null };
+
+  it('never ends a re-signed deposit FAILED from one signature, and a stale snapshot cannot write over a newer signature', async () => {
+    vi.stubGlobal('location', { origin: 'https://staging.flofi.test' });
+    chain(failedOnChain);
+    const { reconcileOperation } = await import('./operations');
+    const journal = bindJournal(memoryStore(), await key());
+    const record = await journal.prepare(deposit);
+    await journal.transition(record.id, 'AUTHORIZED');
+    const first = await journal.transition(record.id, 'SUBMITTED', { signature: '5'.repeat(88), validUntil: 1_000 });
+    // Another tab read the record here, then the wallet signed the same deposit again.
+    const second = await journal.transition(record.id, 'SUBMITTED', { signature: '6'.repeat(88), code: 'CLOAK_DEPOSIT_RESIGNED' });
+    expect(second).toMatchObject({ resigned: true, signature: '6'.repeat(88) });
+    // The earlier transaction's bound says nothing about the new one.
+    expect(second.validUntil).toBeUndefined();
+    // The stale reader sees its signature fail on chain. It decided from a signature the record no longer holds: nothing is written.
+    expect(await reconcileOperation(account(journal), first, { unspent: new Set<string>(), at: Date.now() } as never, 1)).toMatchObject({ state: 'SUBMITTED', signature: '6'.repeat(88), resigned: true });
+    // The current record's own signature failing is what an earlier one landing looks like: it stays open, whatever its code says.
+    const noted = await journal.transition(record.id, 'UNCERTAIN', { code: 'CLOAK_FINALITY_PENDING' });
+    expect(await reconcileOperation(account(journal), noted, { unspent: new Set<string>(), at: Date.now() } as never, 1)).toMatchObject({ state: 'UNCERTAIN', code: 'CLOAK_DEPOSIT_RESIGNED' });
+    // The executing tab can still record a further signature after a reconciler called the outcome unknown; a terminal state is never reopened.
+    expect(await journal.transition(record.id, 'SUBMITTED', { signature: '7'.repeat(88) })).toMatchObject({ state: 'SUBMITTED', resigned: true });
+    await journal.transition(record.id, 'FINALIZED');
+    await expect(journal.transition(record.id, 'SUBMITTED', { signature: '8'.repeat(88) })).rejects.toThrow('CLOAK_OPERATION_STATE_INVALID');
+    vi.unstubAllGlobals();
+  });
+
+  it('ends a deposit signed once "Not executed" only after its transaction expired unseen and a later verified scan still lacks its note', async () => {
+    vi.stubGlobal('location', { origin: 'https://staging.flofi.test' });
+    const { reconcileOperation } = await import('./operations');
+    let clock = 1_000_000;
+    const journal = bindJournal(memoryStore(), await key(), () => clock);
+    const record = await journal.prepare(deposit);
+    await journal.transition(record.id, 'AUTHORIZED');
+    const submitted = await journal.transition(record.id, 'SUBMITTED', { signature: '5'.repeat(88), validUntil: 1_000,
+      depositEvidence: { markers: ['11111111111111111111111111111111', 'So11111111111111111111111111111111111111112'], blockhash: '1'.repeat(32) } });
+    const empty = (at: number) => ({ unspent: new Set<string>(), at }) as never;
+    // The finalized chain has not passed the bound: nothing is concluded.
+    chain(null, 1_000);
+    const pending = await reconcileOperation(account(journal), submitted, empty(clock), 1);
+    expect(pending).toMatchObject({ state: 'UNCERTAIN', code: 'CLOAK_FINALITY_PENDING' });
+    // Past the bound and unknown to the chain: marked, not concluded.
+    chain(null, 1_001);
+    clock += 60_000;
+    const expiring = await reconcileOperation(account(journal), pending, empty(clock), 1);
+    expect(expiring).toMatchObject({ state: 'UNCERTAIN', code: 'CLOAK_DEPOSIT_EXPIRING' });
+    // A scan that started before the mark (or right at it) proves nothing about a note that landed just before the bound.
+    expect(await reconcileOperation(account(journal), expiring, empty(expiring.updatedAt + 1_000), 1)).toMatchObject({ state: 'UNCERTAIN', code: 'CLOAK_DEPOSIT_EXPIRING' });
+    // No scan at all (the executing tab's own wait): nothing either.
+    expect(await reconcileOperation(account(journal), expiring, undefined, 1)).toMatchObject({ state: 'UNCERTAIN', code: 'CLOAK_DEPOSIT_EXPIRING' });
+    // A legacy entry without public proof markers must never be released merely because time passed.
+    const legacy = { ...expiring };
+    delete (legacy as Partial<{ depositEvidence: unknown }>).depositEvidence;
+    expect(await reconcileOperation(account(journal), legacy, empty(expiring.updatedAt + 120_000), 1)).toMatchObject({ state: 'UNCERTAIN' });
+    // The note is there after all: settled, and never called expired.
+    const other = bindJournal(memoryStore(), await key(), () => clock);
+    await other.prepare(deposit); await other.transition(record.id, 'AUTHORIZED');
+    await other.transition(record.id, 'SUBMITTED', { signature: '5'.repeat(88), validUntil: 1_000 });
+    const marked = await other.transition(record.id, 'UNCERTAIN', { code: 'CLOAK_DEPOSIT_EXPIRING' });
+    expect(await reconcileOperation(account(other), marked, { unspent: new Set(['777']), at: marked.updatedAt + 120_000 } as never, 1)).toMatchObject({ state: 'FINALIZED' });
+    // A transaction the chain knows after all is followed by its status, not by the mark.
+    chain({ confirmationStatus: 'confirmed', err: null, slot: 1, confirmations: 3 }, 1_001);
+    expect(await reconcileOperation(account(journal), expiring, empty(expiring.updatedAt + 120_000), 1)).toMatchObject({ state: 'UNCERTAIN', code: 'CLOAK_FINALITY_PENDING' });
+    // Still unknown in a scan started well after the mark: "Not executed", and the same deposit can be made again.
+    chain(null, 1_001);
+    const again = (await journal.list()).find(entry => entry.id === record.id)!;
+    const marked2 = await reconcileOperation(account(journal), again, empty(clock), 1);
+    expect(marked2).toMatchObject({ state: 'UNCERTAIN', code: 'CLOAK_DEPOSIT_EXPIRING' });
+    expect(await reconcileOperation(account(journal), marked2, empty(marked2.updatedAt + 120_000), 1)).toMatchObject({ state: 'FAILED', code: 'CLOAK_DEPOSIT_EXPIRED' });
+    expect(await journal.open()).toEqual([]);
+    vi.unstubAllGlobals();
+  });
+
+  it('ends an abandoned, never-signed record "Not executed" after its Review deadline, and leaves every other one alone', async () => {
+    vi.stubGlobal('location', { origin: 'https://staging.flofi.test' });
+    chain(null);
+    const { reconcileOpen, REVIEW_TTL_MS } = await import('./operations');
+    let clock = Date.now();
+    const store = memoryStore(), journal = bindJournal(store, await key(), () => clock);
+    const scan = () => ({ unspent: new Set<string>(), at: Date.now() }) as never;
+    // A reload during proving or at the wallet prompt: AUTHORIZED, nothing signed.
+    const record = await journal.prepare({ ...base, id: 'a'.repeat(32), digest: 'b'.repeat(64) });
+    expect(record.guarded).toBe(true);
+    await journal.transition(record.id, 'AUTHORIZED');
+    // Within the deadline and its margin another tab may still be at the wallet prompt.
+    expect((await reconcileOpen(account(journal), scan()))[0]).toMatchObject({ state: 'AUTHORIZED' });
+    expect(await journal.isReserved(5001n)).toBe(true);
+    const later = vi.spyOn(Date, 'now').mockReturnValue(clock + REVIEW_TTL_MS + 5 * 60_000 + 1);
+    try {
+      clock = Date.now();
+      expect((await reconcileOpen(account(journal), scan()))[0]).toMatchObject({ state: 'FAILED', code: 'CLOAK_NOT_SIGNED' });
+      expect(await journal.isReserved(5001n)).toBe(false);
+      // A spend the wallet authenticated is SUBMITTED without a signature: its outcome is unknown, never "Not executed".
+      const sent = await journal.prepare({ ...base, id: 'e'.repeat(32), digest: 'f'.repeat(64) });
+      await journal.transition(sent.id, 'AUTHORIZED');
+      await journal.transition(sent.id, 'SUBMITTED');
+      // Just authenticated: left to the tab that runs it.
+      expect((await reconcileOpen(account(journal), scan()))[0]).toMatchObject({ state: 'SUBMITTED' });
+      later.mockReturnValue(clock + 5 * 60_000 + 1);
+      expect((await reconcileOpen(account(journal), scan()))[0]).toMatchObject({ state: 'UNCERTAIN', code: 'CLOAK_OUTCOME_UNKNOWN' });
+      // The relay's transaction, reported late to the tab that ran it, is still recorded.
+      expect(await journal.transition(sent.id, 'SUBMITTED', { signature: '5'.repeat(88) })).toMatchObject({ state: 'SUBMITTED', signature: '5'.repeat(88) });
+    } finally { later.mockRestore(); }
+    vi.unstubAllGlobals();
+  });
+
+  it('withholds relay credentials if the operator pauses during a prompt', async () => {
+    const { walletSigner } = await import('./operations');
+    const onMessage = vi.fn(), signMessage = vi.fn(async () => {
+      gate.result = { ok: false, code: 'EXECUTION_PAUSED' };
+      return [{ signature: new Uint8Array(64) }];
+    });
+    const owner = { address: 'EZcZ7mFpYvAo2dN3cZ5x8Kq1R4u9T6wB2hJ5sL8yP3n', accountId: 'scope', check() {},
+      session: { account: {}, wallet: { features: { 'solana:signMessage': { signMessage } } } } };
+    const signer = walletSigner(owner as never, Date.now() + 60_000, { deposit: false, table: false, message: false, onDeposit: vi.fn(), onMessage });
+    try {
+      await expect(signer.signMessage(new Uint8Array())).rejects.toThrow('EXECUTION_PAUSED');
+      await expect(signer.signMessage(new Uint8Array())).rejects.toThrow('EXECUTION_PAUSED');
+      expect(signMessage).toHaveBeenCalledTimes(1);
+      expect(onMessage).not.toHaveBeenCalled();
+    } finally { gate.result = { ok: true }; }
+  });
+
+  it('refuses before recording anything or prompting the wallet while the operator pause is on', async () => {
+    const { executeOperation, planDigest } = await import('./operations');
+    const inner = bindJournal(memoryStore(), await key()), prepare = vi.fn(inner.prepare);
+    const journal = { ...inner, prepare } as typeof inner;
+    const plan = { id: 'c'.repeat(32), kind: 'withdraw' as const, asset: 'USDC' as const, amount: 1n, gross: 1n, protocolFee: 0n, networkFee: 0n, change: 0n,
+      inputs: [], recipient: base.counterparty, wallet: 'W'.repeat(43), expiresAt: Date.now() + 60_000 };
+    gate.result = { ok: false, code: 'EXECUTION_PAUSED' };
+    try {
+      await expect(executeOperation(account(journal), { ...plan, digest: await planDigest(plan) })).rejects.toThrow('EXECUTION_PAUSED');
+      expect(prepare).not.toHaveBeenCalled();
+      expect(await journal.list()).toEqual([]);
+    } finally { gate.result = { ok: true }; }
+  });
+});

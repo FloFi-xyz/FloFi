@@ -36,6 +36,49 @@ function chat(options: { script?: Script; interpreter?: boolean; state?: Channel
 const input = (command: Command | null) => (command as unknown as { input?: Record<string, string> })?.input;
 
 describe('BUILD-CHANNELS-001 channel conversation', () => {
+  it.each(['Send 100 USDC privately', 'Envie 50 USDC de forma privada', 'Swap SOL using Cloak',
+    'Use Cloak to swap 1 SOL for USDC', 'Quero usar Cloak para pagar 100 USDC', 'Cloak payroll 100 USDC'])('refuses %s before public authoring', async raw => {
+    const c = chat();
+    const result = await c.say(raw);
+    expect(result).toMatchObject({ action: 'REPLY', command: null, outcome: 'PRIVACY_UNAVAILABLE' });
+    expect(JSON.stringify(result)).not.toContain(raw);
+    expect(c.requests).toEqual([]);
+  });
+
+  it('links a supported private request to FloFi on staging and never executes it here', async () => {
+    const result = await decideTurn({ content: { kind: 'TEXT', text: 'Deposit 100 USDC into my private balance' }, state: { ...freshState('EN'), greeted: true },
+      optedOut: false, interpret: null, support: SUPPORT, privacy: PRIVACY, cloakHandoff: 'https://staging.example' });
+    expect(result).toMatchObject({ action: 'REPLY', command: null, outcome: 'PRIVACY_HANDOFF' });
+    const link = result.replies.at(-1)!.link!;
+    expect(link.url.startsWith('/app/dashboard#cloak=')).toBe(true);
+    const { workspaceLink, pageLink } = await import('./delivery');
+    expect(pageLink(link.url)).toBe(true);
+    expect(workspaceLink('https://staging.example' + link.url, 'https://staging.example')).toBe(true);
+    expect(pageLink(link.url + 'extra')).toBe(false);
+    const refused = await decideTurn({ content: { kind: 'TEXT', text: 'Deposit 100 USDC into my private balance' }, state: { ...freshState('EN'), greeted: true },
+      optedOut: false, interpret: null, support: SUPPORT, privacy: PRIVACY });
+    expect(refused).toMatchObject({ outcome: 'PRIVACY_UNAVAILABLE' });
+  });
+
+  it('answers an English privacy request in English and keeps the conversation language', async () => {
+    const c = chat({ state: freshState('EN') });
+    const result = await c.say('Swap 1 SOL via Cloak');
+    expect(result).toMatchObject({ outcome: 'PRIVACY_UNAVAILABLE', state: { language: 'EN' } });
+    expect(JSON.stringify(result.replies)).toContain('Private operations are unavailable');
+  });
+
+  it('keeps existing approvals reachable for cancellation after a privacy refusal', async () => {
+    const c = chat({ state: { ...freshState('EN'), approvalId: 'live', lastApprovalId: 'live', requests: 2 } });
+    expect((await c.say('Retire meu saldo privado')).state).toMatchObject({
+      language: 'PT', approvalId: 'live', lastApprovalId: 'live', requests: 2,
+    });
+    expect((await c.say('7 USDC')).outcome).toBe('PRIVACY_UNAVAILABLE');
+    expect(c.requests).toEqual([]);
+    expect(await c.say({ kind: 'CHOICE', id: 'act:cancel', label: 'Cancel' })).toMatchObject({
+      action: 'CANCEL', state: { approvalId: null, privateContext: false },
+    });
+  });
+
   it('persists an outputAsset question without options and resolves a bare reply after JSON rehydration', async () => {
     const c = chat({ script: [intent.action(act.bridge({ sourceNetwork: 'SOLANA', destinationNetwork: 'ROBINHOOD', asset: 'USDT', amount: '1' }), 'PT')] });
     expect(await c.say('quero bridge de 1 USDT da Solana para Robinhood Chain')).toMatchObject({ action: 'REPLY', outcome: 'COPILOT_CLARIFICATION' });

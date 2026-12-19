@@ -14,7 +14,7 @@ import { BatchPaymentFields, type BatchPaymentCardData } from './batch-payment-f
 import { ActionIcon } from './action-icon';
 import { TRANSFER_MESSAGE_MAX, TRANSFER_MESSAGE_PROBLEM_TEXT, transferMessageProblem } from '../domain/transfer-message';
 import { TokenBrandIcon, NetworkBrandIcon } from './brand-icon';
-import { cloneElement, createContext, isValidElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type FocusEvent, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
+import { lazy, Suspense, cloneElement, createContext, isValidElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type FocusEvent, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
 import { PoolPriceRange, usePoolPriceRange, type PoolPricePreset } from './pool-price-range';
 import { TokenAmountInput } from './token-amount-input';
 import { usePoolContributionInputs } from './canvas-card-inputs';
@@ -295,6 +295,8 @@ export type AssetNetworkPickerProps = {
 export type AssetPickerSearch = { readonly source: 'catalog'; readonly chain: string; readonly accept?: ((asset: CanonicalAsset) => boolean) | undefined; readonly assetClass?: AssetClass | undefined }
   | { readonly source: 'solana'; readonly accept?: ((asset: SolanaCatalogAsset) => boolean) | undefined };
 export type AssetPickerView = {
+  /** A fixed wallet-local list. Never refresh the public portfolio or start a market preview for these rows. */
+  readonly localRows?: ReadonlyMap<string, string>;
   readonly id: string; readonly kind: 'token' | 'bridge' | 'stocks'; readonly side?: 'source' | 'destination' | undefined;
   /** The selected token (symbol) and, for a bridge, its exact reference (`address@decimals`), as the existing panel compares them. */
   readonly symbol: string; readonly selectedReference?: string | undefined;
@@ -764,8 +766,13 @@ export type ComposerCardData = {
  * exactly as before and those tools stay in the toolbar above the selection.
  */
 export const CardHeadToolsContext = createContext<{ readonly tools: ReactNode } | null>(null);
+const PrivateTransfer = process.env.FLOFI_CLOAK_REVISION
+  ? lazy(() => import('./cloak-chat-card').then(module => ({ default: module.PrivateTransferDialog }))) : null;
+
 export function ComposerCard({ data: card }: { data: ComposerCardData }) {
   const headTools = useContext(CardHeadToolsContext);
+  const [privateTransferHost, setPrivateTransferHost] = useState<HTMLElement | null>(null);
+  const selection = card.actionSelection?.selection;
   const pickerPresentation = useContext(AssetPickerPresentationContext);
   const AmountAssist = useContext(CardAmountAssistContext);
   const { t: tr, language } = useLocale();
@@ -1037,6 +1044,16 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
         {tr(card.provenance.message, card.provenance.step)}</span>}
       {!card.inspection && card.recipient && <RecipientField recipient={card.recipient} formId={card.supplyProposal?.formId}
         onCommit={directCommit ? commitAmount : undefined} onLeave={directCommit ? commitOnLeave : undefined}/>}
+      {PrivateTransfer && pickerPresentation && !card.inspection && !quoteFrozen && selection?.action === 'transfer' && selection.network === 'Solana'
+        && (selection.from === 'SOL' || selection.from === 'USDC' || selection.from === 'USDT') &&
+        <div className="composer-message nodrag nopan" onClick={event => event.stopPropagation()}>
+          <span className="composer-message-note">{language === 'PT' ? 'Transferência pública' : 'Public transfer'}</span>
+          <button type="button" className="ux-link" aria-haspopup="dialog" onClick={event => setPrivateTransferHost(event.currentTarget.closest<HTMLElement>('[data-appv2]'))}>
+            {language === 'PT' ? 'Enviar de forma privada' : 'Send privately'}</button>
+          {privateTransferHost && <Suspense fallback={<span role="status">{language === 'PT' ? 'Abrindo…' : 'Opening…'}</span>}>
+            <PrivateTransfer host={privateTransferHost} asset={selection.from} language={language === 'PT' ? 'PT' : 'EN'} close={() => setPrivateTransferHost(null)}/>
+          </Suspense>}
+        </div>}
       {!card.inspection && card.message && <MessageField message={card.message}/>}
       {/* Review round 2: a destination drafted alone says how it applies (Enter) and can be cancelled with the card's own cancel, which clears the
           recipient draft; with an amount draft the amount form already says both. */}

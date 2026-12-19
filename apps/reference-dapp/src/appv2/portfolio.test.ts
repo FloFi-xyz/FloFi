@@ -2,8 +2,13 @@
 // APPV2: the Portfolio draws only positions the wallet holds. What could not be read is one line, never a card per protocol or network,
 // and never a confirmed "nothing held".
 import { describe, expect, it, vi } from 'vitest';
-import { positionScanState } from './portfolio';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { cloakSourceRevision, positionScanState } from './portfolio';
+import { cloakReadsAllowed, PrivateHoldings, privateTotalUsd, privateValueUsd } from './private-balance';
+import { cloakBuildRevision } from '../privacy/build-gate';
 
+vi.mock('../state/jupiter-store', () => ({ useJupiter: vi.fn() }));
 vi.mock('../app/portfolio-action', () => ({ walletPortfolio: vi.fn() }));
 
 const scans = (...status: Parameters<typeof positionScanState>[0][number]['status'][]) => status.map(value => ({ status: value }));
@@ -20,4 +25,89 @@ describe('APPV2 portfolio position scans', () => {
   it('is unread when no protocol could be read at all', () => {
     expect(positionScanState(scans('UNAVAILABLE', 'NETWORK_UNAVAILABLE', 'UNSUPPORTED'))).toBe('unread');
   });
+});
+
+describe('Cloak portfolio disclosure', () => {
+  it('defaults to the staging preview build with a pinned source revision', () => {
+    const sha = 'a'.repeat(40);
+    const staging = { VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_REF: 'staging', VERCEL_GIT_COMMIT_SHA: sha };
+    expect(cloakBuildRevision(staging)).toBe(sha);
+    for (const env of [{ ...staging, VERCEL_ENV: 'production' }, { ...staging, VERCEL_GIT_COMMIT_REF: 'main' },
+      { ...staging, VERCEL_GIT_COMMIT_SHA: 'HEAD' }, { ...staging, VERCEL_ENV: undefined }, {}]) expect(cloakBuildRevision(env)).toBe('');
+    try {
+      vi.stubEnv('FLOFI_CLOAK_REVISION', sha);
+      expect(cloakSourceRevision()).toBe(sha);
+      vi.stubEnv('FLOFI_CLOAK_REVISION', '');
+      expect(cloakSourceRevision()).toBeNull();
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it('offers the read only in documents loaded with the widened connect-src', () => {
+    for (const path of ['/app', '/app/dashboard']) expect(cloakReadsAllowed('https://staging.example' + path + '?x=1')).toBe(true);
+    for (const url of ['https://staging.example/app/workflows', 'https://staging.example/app/credentials', 'not a url', undefined])
+      expect(cloakReadsAllowed(url)).toBe(false);
+  });
+
+  it('separates unreserved, reserved and pending and preserves atomic precision in both languages', () => {
+    const balance = { amounts: { SOL: 1n, USDC: 1_234_567n, USDT: 0n }, reserved: { SOL: 0n, USDC: 123_456n, USDT: 0n }, pendingCount: 2 };
+    const en = renderToStaticMarkup(createElement(PrivateHoldings, { language: 'EN', balance }));
+    expect(en).toContain('Available');
+    expect(en).toContain('In progress');
+    expect(en).toContain('0.000000001');
+    expect(en).toContain('1.234567');
+    expect(en).toContain('0.123456');
+    // BUILD-PRIVACY-009: the count is the SDK's unverified incoming notes (excluded from the balance), not journal records.
+    expect(en).toContain('Incoming payments awaiting confirmation (not included yet) · 2');
+    const pt = renderToStaticMarkup(createElement(PrivateHoldings, { language: 'PT', balance }));
+    expect(pt).toContain('Disponível');
+    expect(pt).toContain('Em andamento');
+    expect(pt).toContain('0,000000001');
+    expect(pt).toContain('1,234567');
+    expect(pt).toContain('Pagamentos recebidos aguardando confirmação (ainda não incluídos) · 2');
+  });
+
+  it('values private holdings with verified prices only and never shows an unknown value as zero', () => {
+    const balance = { amounts: { SOL: 1_500_000_000n, USDC: 2_000_000n, USDT: 0n }, reserved: { SOL: 0n, USDC: 500_000n, USDT: 0n }, pendingCount: 0 };
+    const prices = { SOL: { usd: '150.25', observedAt: 'now' }, USDC: { usd: '1', observedAt: 'now' } };
+    expect(privateValueUsd(1_500_000_000n, 'SOL', prices)).toBe(22537n);
+    expect(privateTotalUsd(balance, prices)).toBe(22537n + 250n);
+    expect(privateTotalUsd(balance, { SOL: prices.SOL })).toBeNull();
+    const en = renderToStaticMarkup(createElement(PrivateHoldings, { language: 'EN', balance, prices: { SOL: prices.SOL } }));
+    expect(en).toContain('Unpriced');
+    expect(en).not.toContain('Private total');
+  });
+});
+
+it('cancelling unlock aborts the pending attempt and ignores a late result without affecting the next attempt', async () => {
+  vi.stubGlobal('window', new EventTarget());
+  const attempts: AbortSignal[] = [], releases: (() => void)[] = [];
+  const lock = vi.fn();
+  vi.doMock('../privacy/account', () => ({ unlockCloakAccount: async (_session: unknown, _scope: string, signal: AbortSignal) => {
+    attempts.push(signal);
+    await new Promise<void>(resolve => releases.push(resolve));
+    return { lock };
+  } }));
+  const { unlockCloak, lockCloak } = await import('../privacy/holder');
+  const start = () => unlockCloak({} as Parameters<typeof unlockCloak>[0], 'fixture', new AbortController().signal);
+  try {
+    const first = start();
+    await vi.waitFor(() => expect(attempts).toHaveLength(1));
+    lockCloak();
+    expect(attempts[0]!.aborted).toBe(true);
+    const second = start();
+    await vi.waitFor(() => expect(attempts).toHaveLength(2));
+    releases[0]!();
+    await first;
+    expect(lock).toHaveBeenCalledTimes(1);
+    expect(attempts[1]!.aborted).toBe(false);
+    lockCloak();
+    expect(attempts[1]!.aborted).toBe(true);
+    releases[1]!();
+    await second;
+    expect(lock).toHaveBeenCalledTimes(2);
+  } finally {
+    lockCloak();
+    vi.doUnmock('../privacy/account');
+    vi.unstubAllGlobals();
+  }
 });

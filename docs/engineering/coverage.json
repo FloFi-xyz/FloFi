@@ -2,6 +2,10 @@
   "version": 1,
   "basis": "Explicit maintained source inventory. Suite references are representative. Runtime support remains in action-registry execution-capabilities.",
   "suites": {
+    "app.privacy.foundation": {
+      "path": "apps/reference-dapp/src/privacy/foundation.test.ts",
+      "stage": "unit"
+    },
     "action-registry.asset-registry": {
       "path": "packages/action-registry/test/asset-registry.test.ts",
       "stage": "unit"
@@ -44,6 +48,10 @@
     },
     "app.accounts.account-store-schema19.pg": {
       "path": "apps/reference-dapp/src/accounts/account-store-schema19.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.accounts.privacy-journal-store.pg": {
+      "path": "apps/reference-dapp/src/accounts/privacy-journal-store.pg.test.ts",
       "stage": "postgres"
     },
     "app.accounts.bitcoin-wallet-links.pg": {
@@ -2962,6 +2970,14 @@
       "path": "packages/cloud-runtime/test/certificate-0044.pg.test.ts",
       "stage": "postgres"
     },
+    "app.backend.privacy-journal-migrate.pg": {
+      "path": "apps/reference-dapp/backend/privacy-journal-migrate.pg.test.ts",
+      "stage": "postgres"
+    },
+    "cloud-runtime.certificate-flight-0045.pg": {
+      "path": "packages/cloud-runtime/test/certificate-flight-0045.pg.test.ts",
+      "stage": "postgres"
+    },
     "cloud-runtime.certificate-0045.pg": {
       "path": "packages/cloud-runtime/test/certificate-0045.pg.test.ts",
       "stage": "postgres"
@@ -3191,6 +3207,42 @@
     },
     "app.server.swap-deadline": {
       "path": "apps/reference-dapp/src/server/swap-deadline.test.ts",
+      "stage": "unit"
+    },
+    "app.privacy.operations": {
+      "path": "apps/reference-dapp/src/privacy/operations.test.ts",
+      "stage": "unit"
+    },
+    "app.privacy.journal-sync": {
+      "path": "apps/reference-dapp/src/privacy/journal-sync.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.cloak-wallet-messages": {
+      "path": "apps/reference-dapp/src/domain/cloak-wallet-messages.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.cloak-intent": {
+      "path": "apps/reference-dapp/src/domain/cloak-intent.test.ts",
+      "stage": "unit"
+    },
+    "app.server.cloak-deployment": {
+      "path": "apps/reference-dapp/src/server/cloak-deployment.test.ts",
+      "stage": "unit"
+    },
+    "scripts.test_ci_cloak_bundle": {
+      "stage": "governance",
+      "path": "scripts/test_ci_cloak_bundle.py"
+    },
+    "app.privacy.recovery": {
+      "path": "apps/reference-dapp/src/privacy/recovery.test.ts",
+      "stage": "unit"
+    },
+    "app.server.cloak-rpc": {
+      "path": "apps/reference-dapp/src/server/cloak-rpc.test.ts",
+      "stage": "unit"
+    },
+    "app.server.cloak-deposit": {
+      "path": "apps/reference-dapp/src/server/cloak-deposit.test.ts",
       "stage": "unit"
     },
     "app.server.bitcoin-wallet.classifier": {
@@ -3747,6 +3799,73 @@
     "reference-linter.bitcoin-transfer"
   ],
   "modules": [
+    {
+      "id": "privacy--cloak",
+      "primary": "flofi-data-privacy",
+      "dependencies": [
+        "flofi-channels",
+        "flofi-chat",
+        "flofi-frontend-ux",
+        "flofi-infrastructure-ci",
+        "flofi-mcp",
+        "flofi-protocol-integrations",
+        "flofi-security",
+        "flofi-transfer-payments",
+        "flofi-wallet-execution",
+        "flofi-workflow"
+      ],
+      "sharedFinancialCore": false,
+      "sources": [
+        "apps/reference-dapp/src/accounts/privacy-journal-store.ts",
+        "apps/reference-dapp/src/app/cloak-journal-action.ts",
+        "apps/reference-dapp/src/domain/cloak-wallet-messages.ts",
+        "apps/reference-dapp/src/privacy/journal-sync.ts",
+        "apps/reference-dapp/src/app/cloak-quote-action.ts",
+        "apps/reference-dapp/src/appv2/private-balance.tsx",
+        "apps/reference-dapp/src/appv2/private-schedules.tsx",
+        "apps/reference-dapp/src/components/cloak-chat-card.tsx",
+        "apps/reference-dapp/src/domain/cloak-intent.ts",
+        "apps/reference-dapp/src/domain/cloak-workflow.ts",
+        "apps/reference-dapp/src/components/cloak-workflow.tsx",
+        "apps/reference-dapp/src/privacy/account.ts",
+        "apps/reference-dapp/src/privacy/activity.ts",
+        "apps/reference-dapp/src/privacy/build-gate.ts",
+        "apps/reference-dapp/src/privacy/holder.ts",
+        "apps/reference-dapp/src/privacy/journal.ts",
+        "apps/reference-dapp/src/privacy/operations.ts",
+        "apps/reference-dapp/src/privacy/provider.ts",
+        "apps/reference-dapp/src/privacy/recovery.ts",
+        "apps/reference-dapp/src/privacy/session.ts",
+        "apps/reference-dapp/src/privacy/vault.ts",
+        "apps/reference-dapp/src/privacy/rpc.ts",
+        "apps/reference-dapp/src/server/cloak-rpc.ts",
+        "apps/reference-dapp/backend/cloak-reads.ts",
+        "apps/reference-dapp/src/server/cloak-deposit.ts",
+        "apps/reference-dapp/playwright.cloak.config.ts",
+        "apps/reference-dapp/src/app/api/privacy/solana-rpc/route.ts",
+        "apps/reference-dapp/src/app/cloak-execution-action.ts"
+      ],
+      "suites": [
+        "app.privacy.journal-sync",
+        "app.domain.cloak-wallet-messages",
+        "app.domain.cloak-intent",
+        "app.privacy.foundation",
+        "app.privacy.operations",
+        "app.server.cloak-deployment",
+        "app.privacy.recovery",
+        "app.server.cloak-rpc",
+        "app.server.cloak-deposit",
+        "app.accounts.privacy-journal-store.pg"
+      ],
+      "gaps": [
+        "Unit suites use isolated doubles: no wallet prompt, proof, relay submission or Mainnet settlement is exercised; owner financial acceptance is separate.",
+        "Recovery is exercised through the real SDK against SDK-encoded index pages and synthetic tree accounts; live index evidence comes only from the operator-only recovery.live.test.ts (excluded from CI).",
+        "The staging variant's browser journeys (apps/reference-dapp/e2e/cloak.staging.ts, run by scripts/ci-cloak-bundle.sh inside the 'Cloak staging bundle' stage, not a browser-stage suite) use loopback fixtures for Solana and the Cloak note index and a message-only signer: no transaction is signed, no proof is generated and no relay is contacted.",
+        "The deposit layout policy is unit-tested on synthetic layouts; its agreement with finalized Mainnet deposits comes only from the operator-only cloak-deposit.live.test.ts (excluded from CI).",
+        "Account journal requires migration 0045 and identical wallet, origin and account key continuity.",
+        "Mixed workflows, live wallet acceptance and interrupted batch recovery require additional validation."
+      ]
+    },
     {
       "id": "acceptance-utilities",
       "primary": "flofi-protocol-integrations",
@@ -5117,6 +5236,7 @@
         "apps/reference-dapp/src/automations/decimal.ts",
         "apps/reference-dapp/src/automations/definition.ts",
         "apps/reference-dapp/src/automations/dispatch.ts",
+        "apps/reference-dapp/src/automations/private-schedules.ts",
         "apps/reference-dapp/src/automations/evaluator.ts",
         "apps/reference-dapp/src/automations/explain.ts",
         "apps/reference-dapp/src/automations/http.ts",
@@ -5531,6 +5651,7 @@
         "docs/deploy/RELEASE-TRANSFER-MESSAGES-0043.reversal.sql",
         "packages/cloud-runtime/optional-migrations/0043_transfer_messages.sql",
         "packages/cloud-runtime/optional-migrations/0044_account_notification_links.sql",
+        "packages/cloud-runtime/optional-migrations/0045_privacy_journal.sql",
         "packages/cloud-runtime/optional-migrations/0045_flight_followups.sql"
       ],
       "suites": [
@@ -5571,6 +5692,8 @@
         "cloud-runtime.certificate-0043.pg",
         "app.backend.transfer-messages-migrate.pg",
         "cloud-runtime.certificate-0044.pg",
+        "app.backend.privacy-journal-migrate.pg",
+        "cloud-runtime.certificate-flight-0045.pg",
         "cloud-runtime.certificate-0045.pg",
         "app.backend.account-notifications-migrate.pg"
       ],
@@ -5665,6 +5788,8 @@
         "cloud-runtime.certificate-0042.pg",
         "cloud-runtime.certificate-0043.pg",
         "cloud-runtime.certificate-0044.pg",
+        "app.backend.privacy-journal-migrate.pg",
+        "cloud-runtime.certificate-flight-0045.pg",
         "cloud-runtime.certificate-0045.pg"
       ],
       "gaps": [
@@ -7988,6 +8113,7 @@
         "package.json",
         "patches/@streamparser__json@0.0.26.patch",
         "patches/@xyflow__system@0.0.82.patch",
+        "patches/circomlibjs@0.1.7.patch",
         "pnpm-lock.yaml",
         "pnpm-workspace.yaml",
         "scripts/agent_evolution.py",
@@ -8027,7 +8153,9 @@
         "scripts/gitleaks.toml",
         "scripts/secret_scan.py",
         "scripts/public_evidence.py",
-        ".env.example"
+        ".env.example",
+        "scripts/ci-cloak-bundle.sh",
+        "scripts/cloak_bundle_check.py"
       ],
       "suites": [
         "scripts.test_ci_agent_evolution",
@@ -8042,7 +8170,8 @@
         "scripts.test_ci_vercel_deployment_cleanup",
         "scripts.test_governance_lite",
         "scripts.test_secret_scan",
-        "scripts.test_ci_public_evidence"
+        "scripts.test_ci_public_evidence",
+        "scripts.test_ci_cloak_bundle"
       ],
       "gaps": [
         "Static/config contracts do not deploy or prove hosted Vercel/Railway/Cloud Build operations; CI branch protection remains owner-managed.",
@@ -12203,6 +12332,7 @@
     }
   ],
   "requiredPostgresSuites": [
+    "app.accounts.privacy-journal-store.pg",
     "app.workflow-runs.user-funded-expiry.pg",
     "app.accounts.account-store-schema19.pg",
     "app.accounts.bitcoin-wallet-links.pg",
@@ -12306,6 +12436,8 @@
     "app.backend.transfer-messages-migrate.pg",
     "app.accounts.transfer-message-store.pg",
     "cloud-runtime.certificate-0044.pg",
+    "app.backend.privacy-journal-migrate.pg",
+    "cloud-runtime.certificate-flight-0045.pg",
     "cloud-runtime.certificate-0045.pg",
     "app.backend.account-notifications-migrate.pg",
     "app.automations.account-notifications.pg",

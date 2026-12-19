@@ -14,6 +14,7 @@
  * Nothing here signs, submits, claims or approves: the handlers write proposals and notifications for the owner, nothing else.
  */
 import { createWorker, type Logger, type WorkQueue } from '@defi-workflow-engine/cloud-runtime';
+import { sweepPrivateSchedules } from './private-schedules.ts';
 import { notificationLinkLabel } from './copy.ts';
 import { occurrenceLink } from './notify.ts';
 import { targetsOf } from './subscriptions.ts';
@@ -97,6 +98,10 @@ export async function sweepAutomations(rt: AutomationWorkRuntime, limits: Dispat
   await rt.store.purge(rt.now()).catch(() => undefined);
   await rt.host.db.query(`DELETE FROM mcp_rate_limits WHERE tenant_id = $1 AND (bucket LIKE 'automation:%' OR bucket LIKE 'handoff:automation:%') AND window_start < $2`,
     [rt.host.tenantId, new Date(rt.now().getTime() - 86_400_000)]).catch(() => undefined);
+  if (rt.privateSchedules && Date.now() < deadline) {
+    try { await sweepPrivateSchedules(rt, now, limits.enqueue); }
+    catch { rt.log.info('automation.private_sweep_failed', {}); }
+  }
   return { expired, enqueued, synced, truncated };
 }
 

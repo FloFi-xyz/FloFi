@@ -14,7 +14,7 @@ import { LANGUAGE_COOKIE, type Language } from '../src/i18n/language.ts';
 
 export const E2E_DEFAULT_APP_PORT = 3000;
 /** Loopback ports the browser suites already bind (MOCKED harnesses, synthetic and replayed forks). */
-export const E2E_RESERVED_PORTS: readonly number[] = Object.freeze([8545, 8546, 8547, 8549, 8551, 8552, 8553, 8554, 8555, 8556, 8557, 8560, 8567]);
+export const E2E_RESERVED_PORTS: readonly number[] = Object.freeze([8545, 8546, 8547, 8549, 8551, 8552, 8553, 8554, 8555, 8556, 8557, 8560, 8562, 8567, 8581, 8591]);
 
 export function e2eAppPort(value: string | undefined): number {
   if (value === undefined) return E2E_DEFAULT_APP_PORT;
@@ -27,6 +27,14 @@ export const e2eAppOrigin = (port: number) => `http://127.0.0.1:${port}`;
 
 export const E2E_APP_PORT = e2eAppPort(process.env.FLOFI_E2E_APP_PORT ?? process.env.FLOFI_E2E_PORT ?? '3108');
 export const E2E_APP_ORIGIN = e2eAppOrigin(E2E_APP_PORT);
+/**
+ * BUILD-PRIVACY-010 P10: the origin the staging Cloak suite's browser uses for the same loopback server: https, under a name Chromium maps
+ * to 127.0.0.1 (playwright.cloak.config.ts and its TLS front, e2e/cloak-tls-front.mjs). The pinned Cloak SDK refuses a production-relay
+ * build whose Solana RPC is served by this machine, and FloFi's RPC path is same-origin, so that suite cannot run under a loopback name;
+ * FloFi in turn serves any other name as https with `Secure` cookies. No public DNS is involved: `.test` never resolves.
+ */
+export const E2E_CLOAK_PORT = 8591;
+export const E2E_CLOAK_ORIGIN = `https://cloak.flofi.test:${E2E_CLOAK_PORT}`;
 /** BUILD-FLOFI-PRIVY-UX-001: the card origin of the MOCKED card suite, the same server under its other loopback name (another origin). */
 export const E2E_CARD_ORIGIN = `http://localhost:${E2E_APP_PORT}`;
 // Preserve release isolation and the earlier harness API; CI's canonical variable takes precedence.

@@ -17,6 +17,7 @@
  * the interpreter request, performs a memory action only after the sender's own statement or click, answers MEMORY commands, records
  * content-free feedback, and erases the sender's learning data on STOP. Learning problems never fail a turn.
  */
+import { cloakHandoffOrigin } from '../../server/deployment.ts';
 import { failureText, looksSecret } from '../../domain/copilot-conversation';
 import { stepSummary } from '../../domain/copilot-answers';
 import type { WorkflowStep } from '../../domain/workflow-steps';
@@ -116,7 +117,7 @@ function approvalActions(language: ChannelLanguage, multiStep: boolean): Channel
   return [{ id: 'act:status', label: a.status }, { id: 'act:add', label: a.add }, ...multiStep ? [{ id: 'act:steps', label: a.steps }] : [],
     { id: 'act:cancel', label: a.cancel }];
 }
-const PORTUGUESE_SECRET = /chaves?\s+privad|frases?\s+(?:semente|secreta|de\s+recupera)|palavras\s+secretas/i;
+const PORTUGUESE_SECRET = /chaves?\s+privad|chaves?\s+de\s+(?:visualiza[çc][ãa]o|gasto)|frases?\s+(?:semente|secreta|de\s+recupera)|palavras\s+secretas/i;
 
 /**
  * BUILD-CHAT-E2E-001: the authorizations the "Strategy ready" reply states, from the approval's own plan. Confirm-each-step: one wallet
@@ -292,7 +293,7 @@ export function createChannelService(ctx: ChannelContext) {
     const prior = state;
     const lendingPort = ctx.lending ?? null;
     const lending = lendingPort ? { read: lendingPort.read } : null;
-    let decision = await decideTurn({ content: payload.content, state, optedOut: !active, interpret, agent, ...ctx.agentTurnMs !== undefined ? { agentTurnMs: ctx.agentTurnMs } : {}, support: core.supportContact, privacy: core.privacyUrl,
+    let decision = await decideTurn({ content: payload.content, state, optedOut: !active, interpret, agent, ...ctx.agentTurnMs !== undefined ? { agentTurnMs: ctx.agentTurnMs } : {}, support: core.supportContact, privacy: core.privacyUrl, cloakHandoff: adapter.channel === 'TELEGRAM' ? cloakHandoffOrigin() : null,
       catalogs: ctx.catalogs ?? null, surface: ctx.adapter.channel === 'WHATSAPP' ? 'WHATSAPP' : 'TELEGRAM', ...lending ? { lending } : {},
       market: interpret && adapter.channel === 'TELEGRAM' ? ctx.market?.(conversationId) ?? null : null,
       ...session && session.learning.memory !== 'UNAVAILABLE' ? { learning: session.learning } : {} });

@@ -8,7 +8,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ConversationIdentity, RestoredThread } from './conversation-binding';
 export type { ConversationIdentity, RestoredThread } from './conversation-binding';
 import type { AutomationInput } from '../automations/definition';
-import { batchPaymentConfirmation, planBinding, type CopilotReply, type PlanBinding } from '../domain/copilot-conversation';
+import { copilotCopy } from '../domain/copilot-messages';
+import { parseCloakIntent, privateFollowUp, type CloakSeed } from '../domain/cloak-intent';
+import { privateOperationRunning } from '../privacy/activity';
+import { looksSecret, mentionsPrivacyKey, privacyUnavailable, requestsPrivacy, batchPaymentConfirmation, planBinding, type CopilotReply, type PlanBinding } from '../domain/copilot-conversation';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { parseLocalCommand, summarize, type Command } from '../domain/commands';
 import { hashArtifactBytes, UNIVERSAL_NETWORKS, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
@@ -1406,9 +1409,90 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
 
   // ── Messages ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   const guidance = copilotHelp(copilot.mode) ?? 'This request could not be understood. Check the action, amount, asset and chain, then try again.';
+  const privateContext = useRef<{ session: number; wallet: string | null; seed?: CloakSeed; edited?: CloakSeed } | null>(null);
+  // Keep one actionable private draft. A correction invalidates the previous review.
+  const dropPrivateCards = (only?: 'balance') => {
+    const dropped = (m: { cloakCard?: { kind: string } }) => !!m.cloakCard && (!only || m.cloakCard.kind === only);
+    setThread(old => old.messages.some(dropped) ? { ...old, messages: old.messages.filter(m => !dropped(m)) } : old);
+  };
   async function send(raw: string) {
     const text = raw.trim();
     if (!text || copilot.busy || lock.current) return;
+    const { request, message } = chatTransferMessage(text);
+    const secret = mentionsPrivacyKey(text);
+    // Any other secret keeps its existing handling and warning below.
+    const wallet = copilot.solanaOwner?.() ?? latest.current.bridge.wallet.account ?? null;
+    const context = privateContext.current;
+    // Another wallet or conversation: the draft belonged to the earlier one and goes with it.
+    // Except while its operation is executing in this conversation: that card is kept until it shows its outcome (answered below).
+    if (context && (context.session !== session.current || context.wallet !== wallet) && !(context.session === session.current && privateOperationRunning())) {
+      privateContext.current = context.session === session.current ? { session: session.current, wallet } : null;
+      dropPrivateCards();
+    }
+    if (privateContext.current) {
+      const language = replyLanguage(request, interfaceLanguage, spoken.current, false).language;
+      // The card of an operation that is executing is never replaced or removed: its prompts, outcome and reason are shown there.
+      if (privateOperationRunning()) {
+        say(session.current, language, language => language === 'PT'
+          ? 'Uma operação privada ainda está em andamento. Aguarde o resultado no cartão antes de alterar ou encerrar este rascunho.'
+          : 'A private operation is still in progress. Wait for its result in the card before changing or leaving this draft.', 'ai');
+        return;
+      }
+      if (/^[“"'‘]?(?:cancel|cancelar|exit|sair|leave|new request|novo pedido)(?:\s+(?:private\s+mode|do\s+modo\s+privado))?[”"'’]?[.!]?$/i.test(text)) {
+        privateContext.current = null; dropPrivateCards();
+        say(session.current, language, language => language === 'PT' ? 'Modo privado encerrado. O rascunho foi removido.' : 'Private mode ended. The draft was removed.', 'ai');
+        return;
+      }
+    }
+    const privacy = requestsPrivacy(request || text) || /cloak_/i.test(text);
+    const prior = privateContext.current?.edited ?? privateContext.current?.seed;
+    if (privateContext.current && /^(?:what(?:'s| is| are) (?:the )?fees?|how much (?:does (?:it|that) cost|are the fees)|quais (?:são )?as taxas|qual (?:é )?a taxa|quanto custa(?: isso)?)[?.!]?$/i.test(text)) {
+      say(session.current, replyLanguage(request, interfaceLanguage, spoken.current, false).language, language => language === 'PT'
+        ? 'Use Revisar no cartão privado para ver as taxas atuais antes de assinar. A revisão não envia fundos.'
+        : 'Choose Review on the private card to check current fees before signing. Reviewing sends no funds.', 'ai');
+      return;
+    }
+    const follow = privateContext.current && (!privacy || /^(?:repeat|faça o mesmo|schedule this|agend\w* (?:este|esse)|cloak_|change|alter|mude|use |actually|na verdade|send it to cloak_|envie para cloak_)/i.test(text))
+      ? privateFollowUp(text, prior) ?? (/^(?:please |por favor,? )?(?:deposit|withdraw|swap|send|pay|deposite|saque|envie|pague|troque)\b/i.test(text)
+        && !/\b(?:public(?:ly)?|p[úu]blic[oa]|publicamente)\b/i.test(text) ? parseCloakIntent(text + ' using Cloak') : null) : undefined;
+    if (secret || follow !== undefined || privacy) {
+      // Keep confidential requests out of transcript persistence, exact grammar and agent context. Earlier proposals,
+      // questions and drafts stay as they were: this reply creates nothing and discards nothing.
+      const language = replyLanguage(request, interfaceLanguage, spoken.current, false).language;
+      // BUILD-PRIVACY-004: where Cloak is compiled in, a supported request gets a Cloak card read locally, never by a model.
+      // The card reviews and executes through the Cloak engine only; it can never become a public action.
+      let cloak = !secret && !looksSecret(text) && process.env.FLOFI_CLOAK_REVISION
+        ? follow === undefined ? parseCloakIntent(request || text) : follow : null;
+      if (cloak?.kind === 'withdraw' && !cloak.recipient) {
+        const match = matchSavedRecipients(text, copilot.savedRecipients?.() ?? []);
+        if (match.kind === 'ONE' && match.recipient.ecosystem === 'SOLANA') cloak = { ...cloak, recipient: match.recipient.address };
+        else if (match.kind !== 'NONE') cloak = null;
+      }
+      if (cloak) {
+        // A balance question opens private mode too. Preserve an existing draft across read-only questions.
+        const draft = cloak.kind !== 'balance', open = !draft && !!prior && prior.kind !== 'balance';
+        dropPrivateCards(open ? 'balance' : undefined);
+        if (!open) privateContext.current = { session: session.current, wallet, seed: cloak };
+        append(session.current, { role: 'ai', language, cloakCard: cloak, text: open ? language === 'PT' ? 'Seu saldo privado está abaixo. O rascunho privado continua aberto.' : 'Your private balance is below. Your private draft is still open.'
+          : !draft ? language === 'PT' ? 'Seu saldo privado está abaixo. Digite “sair” para voltar ao modo público.' : 'Your private balance is below. Type “exit” to return to public mode.'
+          : language === 'PT' ? 'Seu rascunho privado está abaixo. Nada é enviado sem a sua revisão e assinatura na carteira. No modo privado o FloFi não cria operações públicas; digite “sair” para encerrar.'
+            : 'Your private draft is below. Nothing is sent until you review and sign it in your wallet. While private mode is on, FloFi creates no public actions; type “exit” to leave.' });
+        return;
+      }
+      // In private mode an unrecognized message is never passed on as a public request. Say what happened and how to leave.
+      const hidden = secret || looksSecret(text), unapplied = !!prior && prior.kind !== 'balance' && !hidden;
+      // Do not leak a clarification to public chat after an ambiguous private request.
+      if (privacy && !privateContext.current && process.env.FLOFI_CLOAK_REVISION) privateContext.current = { session: session.current, wallet };
+      say(session.current, language, language => hidden ? copilotCopy(language).secret : unapplied ? language === 'PT'
+        ? 'Isso não alterou o rascunho privado. Edite os campos no cartão ou digite “sair” para encerrar o modo privado. Nenhuma operação pública foi criada.'
+        : 'That did not change the private draft. Edit the fields in the card, or type “exit” to leave private mode. No public action was created.'
+        // Where private operations exist, a request FloFi could not read is not "unavailable": say what can be asked for.
+        : process.env.FLOFI_CLOAK_REVISION ? language === 'PT'
+          ? 'O FloFi não conseguiu preparar esse pedido de forma privada. Você quer consultar o saldo, depositar, enviar, sacar, trocar SOL ou agendar um pagamento? Informe uma operação e um ativo (SOL, USDC ou USDT) ou digite “sair” para voltar ao modo público. Nenhuma operação pública foi criada.'
+          : 'FloFi could not prepare that privately. Do you want to check your balance, deposit, send, withdraw, swap SOL or schedule a payment? Give one operation and one asset (SOL, USDC or USDT), or type “exit” to return to public mode. No public action was created.'
+        : privacyUnavailable(language), 'ai');
+      return;
+    }
     lock.current = true; setSending(true);
     const scope = session.current;
     latestUserText.current = text;
@@ -1416,7 +1500,6 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     append(scope, { role: 'you', text });
     // V2-UX-TRANSFERS-002: a quoted private message ("… with the message 'Pagamento do seu caderno'") is taken out of the request before the
     // grammar or the assistant reads it, and waits for this request's Send step (the person's own transcript keeps what they wrote).
-    const { request, message } = chatTransferMessage(text);
     if (message) setPendingChatMessage(message);
     try { await handle(scope, request || text); } finally {
       if (scope === session.current && savedPerps.current) savedPerps.current = { ...savedPerps.current, after: text };
@@ -2014,6 +2097,11 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   }, [planKey, stage, markPlan]);
   // BUILD0-UX-001: `submit` is the same `send`, awaitable, for Build 0 (the request and FloFi's answer stay in this conversation).
   return { messages, input, setInput, send: (text: string) => void send(text), submit: send, busy: copilot.busy || sending, copilot, automation, automationCard,
+    // Keep edits local to this instance of the card. They are never appended as conversation messages.
+    ...process.env.FLOFI_CLOAK_REVISION ? { editPrivate: (original: CloakSeed, edited: CloakSeed) => {
+      const current = privateContext.current;
+      if (current?.session === session.current && current.seed === original) current.edited = edited;
+    } } : {},
     dismissAutomation: () => {
       setAutomation(null);
       if (automationCard) append(session.current, { role: 'system', text: AUTOMATION_DISMISSED });

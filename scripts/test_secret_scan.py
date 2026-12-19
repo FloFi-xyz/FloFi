@@ -1,5 +1,6 @@
 """Verify publication controls in disposable repositories using synthetic data."""
 
+import base64
 import gzip
 import io
 import json
@@ -127,6 +128,23 @@ class SecretScan(unittest.TestCase):
         self.assert_scan(self.scan("--artifact", vector), 0)
         self.assert_scan(self.scan("--artifact", keypair), 1)
         self.assert_scan(self.scan("--artifact", assigned), 1)
+
+    def test_only_pinned_npm_public_keys_in_the_dependency_policy_pass(self):
+        # A synthetic 91-byte P-256 SubjectPublicKeyInfo: the fixed DER header and 64 bytes of point data.
+        public = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE" + base64.b64encode(bytes(range(7, 72))).decode()
+        public = public[:122] + "=="
+        self.assertEqual(len(public), 124)
+        other = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg" + base64.b64encode(bytes(range(60))).decode()[:76]
+        policy = self.write("docs/security/dependency-policy.json", json.dumps({"keys": [{"key": public}]}, indent=2))
+        self.git("add", "docs/security/dependency-policy.json")
+        self.assert_scan(self.scan("--staged"), 0)
+        self.write("docs/security/other.json", json.dumps({"keys": [{"key": public}]}, indent=2))
+        self.git("add", "docs/security/other.json")
+        self.assert_scan(self.scan("--staged"), 1, public)
+        self.git("rm", "-q", "--cached", "docs/security/other.json")
+        policy.write_text(json.dumps({"keys": [{"key": other}]}, indent=2))
+        self.git("add", "docs/security/dependency-policy.json")
+        self.assert_scan(self.scan("--staged"), 1, other)
 
     def test_raw_capture_is_blocked_in_artifacts_staged_blobs_and_commit_ranges(self):
         self.git("commit", "--allow-empty", "-m", "baseline")

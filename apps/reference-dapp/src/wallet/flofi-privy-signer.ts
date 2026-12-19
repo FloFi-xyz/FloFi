@@ -94,7 +94,14 @@ export async function requestThroughPrivy(request: FloFiWalletRequest): Promise<
       return { signature: signature.toLowerCase() };
     }
     case 'evm_sign_message': case 'solana_sign_message': {
-      const gate = await floFiMessageGate(ecosystem, request.address, request.message).catch(() => ({ ok: false as const, code: 'FLOFI_WALLET_MESSAGE_UNSUPPORTED' }));
+      let gateMessage = request.message;
+      if (ecosystem === 'solana' && request.message.startsWith('CLOAK_VIEWING_KEY_REGISTER')) {
+        if (!process.env.FLOFI_CLOAK_REVISION) throw new Error('FLOFI_WALLET_MESSAGE_UNSUPPORTED');
+        const { registrationChallenge, VIEWING_REGISTRATION_GATE } = await import('../domain/cloak-wallet-messages');
+        if (!registrationChallenge(request.message, request.address)) throw new Error('FLOFI_WALLET_MESSAGE_UNSUPPORTED');
+        gateMessage = VIEWING_REGISTRATION_GATE;
+      }
+      const gate = await floFiMessageGate(ecosystem, request.address, gateMessage).catch(() => ({ ok: false as const, code: 'FLOFI_WALLET_MESSAGE_UNSUPPORTED' }));
       if (!gate.ok) throw new Error(gate.code);
       try {
         return { signature: ecosystem === 'evm' ? await privy.signEvmMessage(request.address, request.message)
@@ -103,4 +110,35 @@ export async function requestThroughPrivy(request: FloFiWalletRequest): Promise<
     }
     default: throw new Error('FLOFI_WALLET_METHOD_UNSUPPORTED');
   }
+}
+
+/** The sole alternate reviewed context for Privy Solana transactions. Available only in an enabled privacy build. */
+export async function signReviewedDeposit(review: import('../server/cloak-deposit').ManagedDeposit, receipt: string,
+  transaction: Uint8Array, check: () => void): Promise<Uint8Array> {
+  const privy = currentFloFiPrivy();
+  const unavailable = () => new Error('CLOAK_WALLET_DEPOSIT_UNSUPPORTED');
+  if (!process.env.FLOFI_CLOAK_REVISION || !privy?.ready || !privy.authenticated || !privy.canSign('solana', review.wallet)) throw unavailable();
+  const unsigned = Uint8Array.from(transaction), address = review.wallet, deadline = review.expiresAt;
+  // The Privy context object itself can change while its confirmation modal is shown.
+  const user = privy.userId;
+  const stillConnected = () => {
+    const current = currentFloFiPrivy();
+    return current?.ready && current.authenticated && current.userId === user && current.canSign('solana', address);
+  };
+  const { floFiDepositSigningGate } = await import('../app/flofi-wallet-action');
+  const summary = await floFiDepositSigningGate(review, receipt, toBase64(unsigned)).catch(() => null);
+  check();
+  if (!summary || privy !== currentFloFiPrivy() || !stillConnected() || Date.parse(summary.expiresAt) !== deadline || Date.now() >= deadline) throw unavailable();
+  let signed: Uint8Array;
+  // The deadline is the reviewed one, in the person's own clock with its offset, as on every other FloFi Wallet confirmation.
+  const { expiresAt, ...shown } = summary;
+  const screen = { ...shown, description: shown.description + ' · Confirm before ' + localDeadline(expiresAt) };
+  try { signed = Uint8Array.from(await privy.signSolanaTransaction(address, unsigned.slice(), screen)); }
+  catch (cause) { throw afterPrivy(cause, 'FLOFI_WALLET_SIGNATURE_UNKNOWN'); }
+  check();
+  const { signedSameTransaction } = await import('./flofi-solana-wallet');
+  const { verifyEd25519 } = await import('@defi-workflow-engine/reference-compiler');
+  if (!stillConnected() || Date.now() >= deadline || !signedSameTransaction(unsigned, signed) || !verifyEd25519(signed.slice(1, 65), unsigned.slice(65), address))
+    throw new Error('FLOFI_WALLET_SIGNATURE_UNKNOWN');
+  return signed;
 }

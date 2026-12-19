@@ -166,3 +166,15 @@ test('a bridge asks where it should go, the button answer needs no model, and "t
   await undo(page);
   await revision(page, 3); await expect(page.locator('.build-flow-surface .composer-card')).toHaveCount(1);
 });
+
+test('Cloak requests stay out of public proposals and the conversation transcript', async ({ page }) => {
+  await installSupplyWallet(page);
+  await openBuilder(page);
+  const request = 'Swap SOL using Cloak';
+  await ask(page, request);
+  await expect(conversation(page)).toContainText('Private operations are unavailable');
+  await expect(conversation(page)).not.toContainText(request);
+  await expect(proposal(page)).toHaveCount(0);
+  await commits(page, 0);
+  expect(await supplySendCount(page)).toBe(0);
+});

@@ -5,16 +5,16 @@
  * rejection (nothing signed); anything else after Privy was asked is unknown.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { erc7710 } from '@defi-workflow-engine/reference-compiler';
+import { createMockedSolanaWallet, erc7710 } from '@defi-workflow-engine/reference-compiler';
 import { classifySigningFailure } from './flofi-signing';
 
-const gate = vi.fn(), messageGate = vi.fn();
-vi.mock('../app/flofi-wallet-action', () => ({ floFiSigningGate: (...args: unknown[]) => gate(...args), floFiMessageGate: (...args: unknown[]) => messageGate(...args) }));
+const gate = vi.fn(), depositGate = vi.fn(), messageGate = vi.fn();
+vi.mock('../app/flofi-wallet-action', () => ({ floFiDepositSigningGate: (...args: unknown[]) => depositGate(...args), floFiSigningGate: (...args: unknown[]) => gate(...args), floFiMessageGate: (...args: unknown[]) => messageGate(...args) }));
 const privy = { ready: true, authenticated: true, embedded: [] as { ecosystem: string; address: string; imported: boolean }[], canSign: vi.fn<(ecosystem: string, address: string) => boolean>(() => true),
   signEvmTransaction: vi.fn(), signEvmMessage: vi.fn(), signSolanaTransaction: vi.fn(), signSolanaMessage: vi.fn(), signEvmTypedData: vi.fn(), signEvmAuthorization: vi.fn() };
 let current: typeof privy | null = privy;
 vi.mock('../accounts/privy-context', async importOriginal => ({ ...await importOriginal<object>(), currentFloFiPrivy: () => current }));
-const { requestThroughPrivy } = await import('./flofi-privy-signer');
+const { requestThroughPrivy, signReviewedDeposit } = await import('./flofi-privy-signer');
 
 const OWNER = '0x' + '1'.repeat(40);
 const evm = { op: 'evm_sign_transaction' as const, address: OWNER, signing: { flow: 'base-mainnet-transfer', runId: `bat-${'a'.repeat(32)}` },
@@ -189,5 +189,75 @@ describe('EIP-7702 authorization (owner requirement: FloFi Wallet + Circle, the 
     }
     privy.signEvmAuthorization.mockRejectedValueOnce(Object.assign(new Error('closed'), { privyErrorCode: 'user_exited_auth_flow' }));
     expect(await code(requestThroughPrivy(request))).toBe('FLOFI_WALLET_REJECTED');
+  });
+});
+
+it('keeps the Cloak viewing challenge out of the server gate and rejects malformed or cross-wallet variants', async () => {
+  const message = ['CLOAK_VIEWING_KEY_REGISTER',solana.address,'12345678-1234-4234-8234-123456789012','a'.repeat(64)].join('\n');
+  const sign = (value: string) => requestThroughPrivy({ op: 'solana_sign_message', address: solana.address, message: value });
+  try {
+    vi.stubEnv('FLOFI_CLOAK_REVISION','');
+    await expect(sign(message)).rejects.toThrow('FLOFI_WALLET_MESSAGE_UNSUPPORTED');
+    vi.stubEnv('FLOFI_CLOAK_REVISION','a'.repeat(40));
+    for (const bad of [message.replace(solana.address,'other'), message + '\nextra', message.slice(0,-1), 'CLOAK_VIEWING_KEY_REGISTER'])
+      await expect(sign(bad)).rejects.toThrow('FLOFI_WALLET_MESSAGE_UNSUPPORTED');
+    expect(messageGate).not.toHaveBeenCalled();
+    messageGate.mockResolvedValueOnce({ ok: true, value: null });
+    privy.signSolanaMessage.mockResolvedValueOnce(new Uint8Array(64).fill(1));
+    await sign(message);
+    expect(messageGate).toHaveBeenCalledWith('solana',solana.address,'CLOAK_VIEWING_KEY_REGISTER');
+    expect(privy.signSolanaMessage).toHaveBeenCalledWith(solana.address,new TextEncoder().encode(message));
+  } finally { vi.unstubAllEnvs(); }
+});
+
+describe('Managed Cloak signing with an inert message fixture', () => {
+  // A deliberately incomplete message that can never be submitted. No network or wallet provider is used.
+  const owner = createMockedSolanaWallet();
+  const review = { id: 'a'.repeat(32), wallet: owner.owner, asset: 'SOL' as const, amount: '10000000',
+    commitment: '1'.repeat(64), expiresAt: 0 };
+  const wire = Uint8Array.from(atob(solana.transaction), c => c.charCodeAt(0));
+  const run = () => signReviewedDeposit(review, 'receipt', wire, () => {});
+  const answer = (message: Uint8Array) => {
+    const bytes = message.slice();
+    bytes.set(owner.signMessage(message.slice(65)), 1);
+    return bytes;
+  };
+  beforeEach(() => {
+    vi.stubEnv('FLOFI_CLOAK_REVISION', 'a'.repeat(40));
+    review.expiresAt = Date.now() + 60_000;
+    depositGate.mockResolvedValue({ expiresAt: new Date(review.expiresAt).toISOString(),
+      title: 'FloFi reviewed deposit', action: 'Deposit 0.010000000 SOL', description: 'Public deposit' });
+    return () => vi.unstubAllEnvs();
+  });
+
+  it('shows the reviewed amount and local deadline and returns only the same message signed by the intended wallet', async () => {
+    privy.signSolanaTransaction.mockImplementationOnce(async (_: string, bytes: Uint8Array) => answer(bytes));
+    await expect(run()).resolves.toEqual(answer(wire));
+    expect(depositGate).toHaveBeenCalledWith(review, 'receipt', solana.transaction);
+    expect(privy.signSolanaTransaction).toHaveBeenCalledWith(owner.owner, wire,
+      expect.objectContaining({ action: 'Deposit 0.010000000 SOL', description: expect.stringContaining('Confirm before') }));
+    expect(gate).not.toHaveBeenCalled();
+  });
+
+  it('does not open a prompt on refusal or after a session change, and never retries a rejection or an unknown outcome', async () => {
+    depositGate.mockResolvedValueOnce(null).mockImplementationOnce(async () => { current = null; return {}; });
+    expect(await code(run())).toBe('CLOAK_WALLET_DEPOSIT_UNSUPPORTED');
+    expect(await code(run())).toBe('CLOAK_WALLET_DEPOSIT_UNSUPPORTED');
+    expect(privy.signSolanaTransaction).not.toHaveBeenCalled();
+    current = privy;
+    privy.signSolanaTransaction.mockRejectedValueOnce(Error('User exited the modal')).mockRejectedValueOnce(Error('transport'));
+    expect(await code(run())).toBe('FLOFI_WALLET_REJECTED');
+    expect(await code(run())).toBe('FLOFI_WALLET_SIGNATURE_UNKNOWN');
+    expect(privy.signSolanaTransaction).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops changed messages, foreign signatures and signatures returned after sign-out', async () => {
+    privy.signSolanaTransaction.mockImplementationOnce(async (_: string, bytes: Uint8Array) => {
+      bytes[66] = 4;
+      return answer(bytes);
+    }).mockResolvedValueOnce(Uint8Array.from([1, ...new Uint8Array(64).fill(1), ...wire.slice(65)]))
+      .mockImplementationOnce(async () => { privy.authenticated = false; return answer(wire); });
+    for (let i = 0; i < 3; i++) expect(await code(run())).toBe('FLOFI_WALLET_SIGNATURE_UNKNOWN');
+    expect(privy.signSolanaTransaction).toHaveBeenCalledTimes(3);
   });
 });

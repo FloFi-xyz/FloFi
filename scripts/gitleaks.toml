@@ -12,6 +12,15 @@ regexTarget = "match"
 regexes = ['''(?i)^verificationKey["']?\s*[:=]\s*["']0x[0-9a-f]{64}["']?$''']
 
 [[rules.allowlists]]
+# The npm registry's published signature keys (https://registry.npmjs.org/-/npm/v1/keys), pinned by the dependency policy.
+# The DER prefix fixes a P-256 SubjectPublicKeyInfo of exactly 91 bytes: a public key, never a private one.
+description = "npm registry ECDSA P-256 public signing keys pinned in the dependency policy"
+condition = "AND"
+paths = ['''(?:^|/)docs/security/dependency-policy\.json$''']
+regexTarget = "match"
+regexes = ['''^key["']?\s*:\s*["']MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE[A-Za-z0-9+/]{86}==["']?$''']
+
+[[rules.allowlists]]
 description = "FloFi dispatch bearer-token digest fields"
 regexTarget = "match"
 regexes = ['''(?i)^FLOFI_(?:AUTOMATION|CHANNEL|DELEGATION|DEVELOPER)_DISPATCH_TOKEN_SHA256["']?\s*[:=]\s*["']?[0-9a-f]{64}["']?$''']

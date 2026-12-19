@@ -4,7 +4,7 @@
  * run view's `resumable` is true; a partial completion never implies nothing later was submitted (a later step may have been sent and failed);
  * a batch handed to the owner's wallet whose outcome is unknown is never reported as not run.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { HandoffStore } from '../platform/index.ts';
 import { credentialDigest, newCredential } from './oauth/crypto';
 import { readOAuthConfig, type OAuthConfig } from './oauth/config';
@@ -21,6 +21,30 @@ describe('get_approval_status description', () => {
       resource: config.resource, familyId: 'fam_' + 'a'.repeat(26), expiresAt: new Date(Date.now() + 3_600_000) } : null, allow: async () => true },
     handoffs: {} as HandoffStore, links: { active: async () => [] }, workflowRuns: {} } as unknown as McpState;
     const listed = await session({ env, token, state }).request('tools/list');
+    const findPrivate = (result: unknown) => (result as { tools: { name: string; inputSchema: unknown }[] }).tools.find(t => t.name === 'prepare_private_operation');
+    expect(findPrivate(listed.result)).toBeUndefined();
+    try {
+      vi.stubEnv('VERCEL_ENV','preview');
+      vi.stubEnv('VERCEL_GIT_COMMIT_REF','staging');
+      vi.stubEnv('FLOFI_PUBLIC_ORIGIN','https://staging.example');
+      const staging = session({ env, token, state });
+      const privateTool = findPrivate((await staging.request('tools/list')).result);
+      expect(privateTool).toBeDefined();
+      expect(JSON.stringify(privateTool!.inputSchema)).not.toMatch(/"amount"|"recipient"/);
+      const response = await staging.request('tools/call', { name: 'prepare_private_operation', arguments: { action: 'payroll' } });
+      expect(JSON.stringify(response.result)).toContain('https://staging.example/app/dashboard#cloak=');
+      vi.stubEnv('VERCEL_ENV', 'production');
+      vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'main');
+      vi.stubEnv('VERCEL_GIT_COMMIT_SHA', 'a'.repeat(40));
+      vi.stubEnv('FLOFI_PUBLIC_ORIGIN', 'https://flofi.xyz');
+      vi.stubEnv('FLOFI_CLOAK_PRODUCTION', 'enabled');
+      const production = session({ env, token, state });
+      expect(findPrivate((await production.request('tools/list')).result)).toBeDefined();
+      const handoff = await production.request('tools/call', { name: 'prepare_private_operation', arguments: { action: 'send' } });
+      expect(JSON.stringify(handoff.result)).toContain('https://flofi.xyz/app/dashboard#cloak=');
+      const refused = await production.request('tools/call', { name: 'prepare_private_operation', arguments: { action: 'send', amount: '12345', recipient: 'private-test' } });
+      expect(JSON.stringify(refused)).not.toMatch(/handoffUrl|12345|private-test/);
+    } finally { vi.unstubAllEnvs(); }
     const tool = ((listed.result as { tools: { name: string; description: string }[] }).tools).find(t => t.name === 'get_approval_status')!;
     expect(tool.description).toContain('Resume is possible only while `workflowRun.resumable` is true');
     expect(tool.description).toContain('PARTIAL: they stay done; a later step may have been sent and failed');

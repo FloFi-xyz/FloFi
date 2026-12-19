@@ -160,14 +160,17 @@ function SolanaList({ view, query, choose, tr, balances }: { view: AssetPickerVi
 function ShortcutList({ view, query, tr, balances }: { view: AssetPickerView; query: string; tr: Translate; balances: Balances }) {
   const wanted = fold(query.trim());
   const held = ({ asset }: { asset: CanonicalAsset | null }) => asset ? heldOf(balances, asset.address, asset.kind === 'NATIVE') : undefined;
-  const rows = orderByBalance(view.tokens.map(symbol => ({ symbol, asset: shortcutAsset(view.network, symbol) }))
-    .filter(({ symbol, asset }) => !wanted || fold(symbol).includes(wanted) || (asset ? fold(assetDisplayName(asset)).includes(wanted) : false)), held);
+  const choices = view.tokens.map(symbol => ({ symbol, asset: shortcutAsset(view.network, symbol) }))
+    .filter(({ symbol, asset }) => !wanted || fold(symbol).includes(wanted) || (asset ? fold(assetDisplayName(asset)).includes(wanted) : false));
+  const rows = view.localRows ? choices : orderByBalance(choices, held);
   if (!rows.length) return <Status>{tr('No token matches this search.')}</Status>;
   return <Rows network={view.network} label={tr('Tokens')} rows={rows.map(({ symbol, asset }) => ({ key: symbol, symbol, name: asset ? assetDisplayName(asset) : null,
     address: asset?.address ?? null, selected: symbol === view.symbol, choose: () => { view.chooseShortcut(symbol); view.collapse(); },
-    identity: previewIdentity(view.network, asset?.address ?? null, asset?.decimals ?? null, asset?.kind === 'NATIVE'), balance: rowBalance(held({ asset }), balances),
+    identity: view.localRows ? null : previewIdentity(view.network, asset?.address ?? null, asset?.decimals ?? null, asset?.kind === 'NATIVE'),
+    balance: view.localRows ? localBalance(view.localRows.get(symbol)) : rowBalance(held({ asset }), balances),
     mark: <TokenBrandIcon symbol={symbol} network={view.network} address={asset?.address ?? undefined}/> }))}/>;
 }
+const localBalance = (amount: string | undefined) => amount === undefined ? undefined : { amount, usd: null };
 const rowBalance = (balance: ReturnType<typeof heldOf>, balances: Balances) => balance ? balanceText(balance, balances.language) : undefined;
 
 /** The selector's height: 480px, or what a shorter Canvas holds between its top margin and its bottom controls (at least 280px). */
@@ -210,7 +213,7 @@ export function AssetPicker(view: AssetPickerView) {
   const kept = useKeptPortfolio(), refreshKept = useRef(kept.refresh); refreshKept.current = kept.refresh;
   const keptStale = (kept.evm || kept.solana) && !kept.loading && (!kept.portfolio || Date.now() - kept.at > BALANCE_FRESH_MS);
   // Once per opening (the selector is mounted when it opens).
-  const staleAtOpen = useRef(keptStale);
+  const staleAtOpen = useRef(!view.localRows && keptStale);
   useEffect(() => { if (staleAtOpen.current) refreshKept.current(); }, []);
   const balanceChain = view.search?.source === 'catalog' ? view.search.chain : (networkIdentity(view.network) ?? networkIdentity(plainNetwork(view.network)))?.chain ?? null;
   const balances: Balances = { holdings: holdingsOn(kept.portfolio, balanceChain), chain: balanceChain, language: language === 'PT' ? 'PT' : 'EN' };
@@ -269,7 +272,7 @@ export function AssetPicker(view: AssetPickerView) {
   const chooseAsset = view.chooseAsset ? (asset: CanonicalAsset) => { view.chooseAsset!(asset); done(); } : undefined;
   const chooseReference = view.chooseReference ? (reference: string) => { view.chooseReference!(reference); done(); } : undefined;
   // P03: once the wallet's balances on this network are known, the shortcut tiles are the tokens it holds (none: no tiles); until then, as before.
-  const chips = lending || query.trim() ? [] : balances.holdings.state === 'ready'
+  const chips = view.localRows || lending || query.trim() ? [] : balances.holdings.state === 'ready'
     ? view.tokens.filter(symbol => { const asset = shortcutAsset(view.network, symbol); return asset ? heldOf(balances, asset.address, asset.kind === 'NATIVE') : false; })
     : view.tokens;
 
@@ -323,9 +326,10 @@ export function AssetPicker(view: AssetPickerView) {
   const title = view.kind === 'stocks' ? tr('Select stock') : tr('Select a token');
   const hide = view.kind === 'stocks' ? tr('Hide Stocks configuration') : view.kind === 'bridge' ? tr('Hide bridge picker') : tr('Hide token picker');
   return <section ref={panel} id={view.id} className={`${styles.picker} nodrag nopan nowheel`} data-asset-picker={view.kind} data-state={view.closing ? 'closing' : 'open'}
-    role="dialog" aria-modal="false" aria-labelledby={titleId} inert={view.closing}
+    role={view.localRows ? 'region' : 'dialog'} aria-modal={view.localRows ? undefined : false} aria-labelledby={titleId} inert={view.closing}
     onClick={event => event.stopPropagation()} onKeyDown={onKey} onPointerDownCapture={() => { keyed.current = false; }} onKeyDownCapture={event => {
       keyed.current = true;
+      if (view.localRows && event.key === 'Enter' && event.target === search.current) event.preventDefault();
       if (event.key !== 'Escape') return;
       // Build 14: Escape in the market preview is the preview's own (back to its token); on a token with an open preview it closes the preview.
       if (preview.contains(event.target as Node)) return;

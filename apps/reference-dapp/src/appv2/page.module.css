@@ -234,3 +234,21 @@
 @media (min-width: 901px) and (max-width: 1180px) {
   .stats { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
 }
+
+.privateFields { min-width: 0; overflow-wrap: anywhere; margin-block: 12px; }
+.privateFields fieldset { display: grid; gap: 12px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.privateFields :is(label, input, select, textarea) { min-width: 0; max-width: 100%; }
+.privateFields textarea { width: 100%; height: auto; padding-block: 10px; resize: vertical; }
+.privateFields select { font-family: var(--v2-font-sans); }
+.privateFields .headActions > :is(input, textarea) { flex: 1 1 14rem; }
+.privateFields summary { cursor: pointer; }
+.privateRow { display: flex; flex-direction: column; gap: 8px; padding-block: 12px; border-top: 1px solid var(--v2-line); font: 400 14px/1.5 var(--v2-font-sans); color: var(--v2-ink); overflow-wrap: anywhere; }
+.privateRow:first-of-type { border-top: 0; }
+.privateList { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+/* A Review is read on a phone too: labels and values wrap instead of pushing the figures off screen. */
+.reviewTable th, .reviewTable td { white-space: normal; overflow-wrap: anywhere; padding-inline: 0; vertical-align: top; }
+.reviewTable th { width: 40%; padding-right: 12px; }
+/* Text-styled controls of the private panel keep a comfortable target. */
+.privateFields > summary, .panelFoot .link, .privateRow .link { padding-block: 10px; }
+.privateFields pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.privateFields .monoLine { white-space: normal; overflow-wrap: anywhere; }

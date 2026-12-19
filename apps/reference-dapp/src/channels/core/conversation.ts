@@ -29,11 +29,12 @@ import { MAX_WORKFLOW_STEPS } from '../../engine/strategy-spec';
 import { buildCopilotFacts } from '../../domain/copilot-answers';
 import { COPILOT_AUTHORING_COMMANDS, copilotRejection } from '../../domain/copilot-authoring';
 import { turnMetrics, type TurnMetrics } from '../../domain/intelligence/turn-metrics';
-import { closeSegment, emptyConversation, failureText, finishAgentTurn, finishTurn, phraseAgentOutcome, recordProposal, startTurn, type AgentTurnResult, type CopilotConversation, type CopilotEnvironment,
+import { PRIVACY_PT, privacyUnavailable, requestsPrivacy, closeSegment, emptyConversation, failureText, finishAgentTurn, finishTurn, phraseAgentOutcome, recordProposal, startTurn, type AgentTurnResult, type CopilotConversation, type CopilotEnvironment,
   type CopilotLearning, type CopilotReply, type CopilotRequestV2, type CopilotResultV2, type MemoryAction } from '../../domain/copilot-conversation';
 import { parseLexicon, type LexiconEntry } from '../../domain/copilot-lexicon';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult } from '../../domain/copilot-agent';
 import { detectLanguage } from '../../domain/conversation-language';
+import { cloakHandoffUrl, parseCloakIntent } from '../../domain/cloak-intent';
 import { inertText, type CopilotMarketFacts, type CopilotMarketRead } from '../../domain/market-intelligence-chat';
 import { networkIdentity } from '../../domain/network-registry';
 import { solanaLendingExactNotes, type CopilotLendingFacts, type CopilotLendingRead } from '../../domain/solana-lending-copilot';
@@ -93,6 +94,7 @@ export type ChannelState = {
   /** BUILD-CHAT-LEARNING-002: how many Copilot requests this conversation made (an observation counts once per request). */
   readonly requests?: number;
   /** BTC-NATIVE-001: a Buy Bitcoin request waiting for one field (re-validated on every use; never an authorization). */
+  readonly privateContext?: boolean;
   readonly buyBitcoin?: BuyBitcoinOpen | null;
 };
 export const freshState = (language: ChannelLanguage): ChannelState =>
@@ -123,6 +125,8 @@ export type TurnInput = { readonly content: TurnContent; readonly state: Channel
   /** The model time this turn may take in all; default `CHANNEL_AGENT_TURN_MS`. */ readonly agentTurnMs?: number;
   /** BTC-NATIVE-001: the clock an open Buy Bitcoin question lapses by (tests); default the system clock. */ readonly now?: () => number;
   readonly support: string; readonly privacy: string;
+  /** BUILD-PRIVACY-004 C06: the FloFi origin a supported private request links to; absent or null keeps the refusal. */
+  readonly cloakHandoff?: string | null;
   /** BUILD-BASE-001: registers the validated catalogs of the catalog networks a text (and an untrusted intent) names; none = pinned assets only. */
   readonly catalogs?: ((text: string, intent?: unknown) => Promise<void>) | null;
   /** BUILD-CHAT-LEARNING-001: the sender's learning context; absent = learning off (the turn behaves exactly as before). */
@@ -319,6 +323,24 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     : decision('IGNORE', 'IGNORED_OPTED_OUT', []);
   // BTC-NATIVE-001 (security review): an open Buy Bitcoin question lives for exactly one turn; any other turn (CANCEL, a new request…) drops it.
   const greeted = { ...state, greeted: true, choices: [], buyBitcoin: null };
+  if (state.privateContext && /^(exit|sair)$/i.test(raw.trim())) return decision('REPLY','PRIVACY_EXIT',
+    [text(state.language === 'PT' ? 'Contexto privado encerrado.' : 'Private context closed.')], { ...greeted, privateContext: false });
+  if (!local && (requestsPrivacy(raw) || state.privateContext)) {
+    // Only clearly Portuguese wording changes the language. The Copilot conversation is kept, as on the other refusal paths.
+    const language = detectLanguage(raw) ?? (PRIVACY_PT.test(raw) ? 'PT' : state.language);
+    // A chat channel never holds keys or authority: a supported request gets a link to its Cloak card in FloFi, where the owner unlocks,
+    // reviews and authorizes in their own wallet. Only the operation kind travels in the fragment.
+    const seed = input.cloakHandoff ? /\bworkflow\b/i.test(raw) ? { kind: 'workflow' as const }
+      : /\b(?:cancel|cancelar)\b/i.test(raw) ? { kind: 'cancel' as const }
+      : /\b(?:schedule|agendar|automation|automação)\b/i.test(raw) ? { kind: 'schedule' as const }
+      : /\b(?:status|pending|pendente)\b/i.test(raw) ? { kind: 'status' as const }
+      : parseCloakIntent(raw) ?? (state.privateContext ? { kind: 'balance' as const } : null) : null;
+    if (seed) return decision('REPLY', 'PRIVACY_HANDOFF', greet([{ text: language === 'PT'
+      ? 'Operações privadas com Cloak são revisadas e autorizadas no FloFi, com a sua carteira. Nada foi executado aqui. Digite “sair” para encerrar o contexto privado.'
+      : 'Private operations with Cloak are reviewed and authorized in FloFi, with your wallet. Nothing was executed here. Type “exit” to leave private context.',
+    choices: [], link: { label: language === 'PT' ? 'Abrir no FloFi' : 'Open in FloFi', url: cloakHandoffUrl('', seed) } }]), { ...greeted, language, privateContext: true });
+    return decision('REPLY', 'PRIVACY_UNAVAILABLE', greet([text(privacyUnavailable(language) + (language === 'PT' ? ' Digite “sair” para encerrar o contexto privado.' : ' Type “exit” to leave private context.'))]), { ...greeted, language, privateContext: true });
+  }
   const keptChoices = state.choices.filter(choice => !choice.id.startsWith('btc-'));
   if (local) {
     const [kind] = local;
@@ -328,7 +350,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
       ? `${m.help(input.support, input.privacy)}\n${channelLearningCopy(state.language).help}` : m.help(input.support, input.privacy))]), greeted);
     if (kind === 'OPT_OUT') return decision('OPT_OUT', 'OPTED_OUT', [text(m.optedOut)], freshState(state.language));
     // NEW/CANCEL also forgets the open question; the service revokes the live approval link.
-    if (kind === 'CANCEL') return decision('CANCEL', 'CANCELLED', greet([]), { ...greeted, pending: null, approvalId: null, copilot: null, steps: [] });
+    if (kind === 'CANCEL') return decision('CANCEL', 'CANCELLED', greet([]), { ...greeted, privateContext: false, pending: null, approvalId: null, copilot: null, steps: [] });
     if (kind === 'SUBSCRIBE') return decision('SUBSCRIBE', 'SUBSCRIBE', greet([]), greeted, { subscribeCode: local[1].exec(normalized)![1]!.toUpperCase() });
     // BUILD-FLOFI-UNIVERSAL-CHANNELS-001: STATUS is read-only, so FloFi's open question keeps its choices (a later tap still answers it).
     // BTC-NATIVE-001: except a Buy Bitcoin question's choices — that question lives one turn, so its buttons go with it.

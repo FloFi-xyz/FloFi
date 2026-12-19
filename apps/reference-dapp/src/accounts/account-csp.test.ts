@@ -179,3 +179,33 @@ describe('product page Content Security Policy (BUILD-FLOFI-PRIVY-UX-001: every 
     for (const path of ['/', '/login', '/onboarding/wallets', '/docs', '/privacy', '/admin', '/apps', '/approved', '/card-entry']) expect(isProductPage(path), path).toBe(false);
   });
 });
+
+it('allows Cloak index and public RPC reads only on enabled product documents', () => {
+  const sources = (path: string) => directives(proxy(new NextRequest('https://preview.example' + path,
+    { headers: { host: 'preview.example' } })).headers.get('content-security-policy') ?? '').get('connect-src');
+  try {
+    vi.stubEnv('VERCEL_ENV', 'preview');
+    vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'staging');
+    for (const page of ['/app', '/app/dashboard']) {
+      expect(sources(page)).toContain('https://api.cloak.ag');
+      expect(sources(page)).toContain('https://storage.googleapis.com/cloak-circuits/circuits/0.2.0/');
+      expect(sources(page)).not.toMatch(/https:\/\/storage\.googleapis\.com(?:\/)?(?:\s|$)/);
+      // BUILD-PRIVACY-009: the public RPC refuses browser origins; Cloak reads Solana through FloFi's same-origin route.
+      expect(sources(page)).not.toContain('api.mainnet-beta.solana.com');
+    }
+    for (const page of ['/app/credentials', '/login', '/mcp/approve']) expect(sources(page)).not.toContain('cloak.ag');
+    vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'feature');
+    expect(sources('/app')).not.toContain('cloak.ag');
+    expect(sources('/app')).not.toContain('api.mainnet-beta.solana.com');
+    vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'staging');
+    vi.stubEnv('VERCEL_ENV', 'production');
+    expect(sources('/app')).not.toContain('cloak.ag');
+    vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'main');
+    vi.stubEnv('VERCEL_GIT_COMMIT_SHA', '1'.repeat(40));
+    vi.stubEnv('FLOFI_PUBLIC_ORIGIN', 'https://flofi.xyz');
+    vi.stubEnv('FLOFI_CLOAK_PRODUCTION', 'enabled');
+    expect(sources('/app')).toContain('https://api.cloak.ag');
+    expect(sources('/app/credentials')).not.toContain('cloak.ag');
+    expect(sources('/app')).not.toContain('api.mainnet-beta.solana.com');
+  } finally { vi.unstubAllEnvs(); }
+});

@@ -6,6 +6,7 @@
  * (/approve → fresh simulation → Strategy Manifest Review → own wallet signature). Nothing here signs, submits or approves: every
  * server action re-verifies the owner's wallet session, and the only way forward from a proposal is the shared approval flow.
  */
+import { lazy, Suspense } from 'react';
 import { loadSavedRecipients, useSavedRecipients } from '../state/saved-recipients-store';
 import { useSearchParams } from 'next/navigation';
 import { COINGECKO_API_URL } from '../domain/market-overview';
@@ -782,7 +783,7 @@ export function usePendingSignatures(ownerProp: WorkflowOwner | null, proof: Pic
 }
 
 export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPropose, openChat, canvas = null, restoring = false, otherWallet = null }: Partial<AutomationNavigation>) {
-  const { t } = useLocale(), text = useAutomationText();
+  const { t, language } = useLocale(), text = useAutomationText();
   const owner = useStableOwner(ownerProp);
   const ownerKey = owner ? `${owner.namespace}:${owner.address}` : null;
   const proven = Boolean(owner && proof?.proven === owner.address);
@@ -1032,6 +1033,7 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
         {otherWallet?.proof && <WalletProof namespace={other.namespace} proof={{ ...otherWallet.proof, proven: null }}/>}</div>
         : <p className="ux-panel-text" role="alert">{t('The automations of your {0} wallet {1} could not be loaded. This is not a change to your automations.', ...otherKind_!)}{' '}
           <button type="button" className="ux-button ux-button-small" onClick={reloadOther}>{t('Retry')}</button></p>;
+  const [privateOpen,setPrivateOpen] = useState(false);
   const choose = (kind: Kind, unconfirmed = false) => { setMode('CONFIRM'); setCreationDraft({}); setCreationStep(1); setCreating(kind); unconfirmedRoutine.current = unconfirmed; };
   // V2-QA-020: without the owner's overview (the wallet is not verified yet) the routines are offered as they are described; the deployment's
   // availability is read with the overview, and a routine chosen before it that turns out unavailable is closed again (effect above).
@@ -1044,6 +1046,12 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
     <header className="ux-page-head"><div><h1>{t('Automations')}</h1>
       <p>{t('Routines that prepare proposals. You review and sign each one.')}</p></div>
       {overview && owner && <span className="automation-session">{t('Wallet session verified')} · <code>{owner.address.slice(0, 6)}…{owner.address.slice(-4)}</code></span>}</header>
+    {PrivateAutomationPanel && enabled && <details className="ux-panel" onToggle={event => setPrivateOpen(event.currentTarget.open)}>
+      <summary className="ux-link">{language === 'PT' ? 'Pagamentos privados' : 'Private payments'}</summary>
+      {privateOpen && <Suspense fallback={<p role="status">{language === 'PT' ? 'Carregando…' : 'Loading…'}</p>}>
+        <PrivateAutomationPanel language={language === 'PT' ? 'PT' : 'EN'}/>
+      </Suspense>}
+    </details>}
     <p className="workspace-notice" role="status">{t(notice)}</p>
     {error && <div className="ux-panel ux-notice automation-read-error" role="alert"><p>{text.error(error)}</p><button type="button" className="ux-button ux-button-small" onClick={() => void refresh()}>{t('Retry')}</button></div>}
     {enabled === null && availabilityIssue ? <div className="ux-panel ux-notice automation-availability-issue" role="status">
@@ -1159,3 +1167,5 @@ export function AutomationInbox({ owner: ownerProp, proven, open, sharedCount }:
   return <div className="automation-inbox" role="status"><span>{t(count === 1 ? '1 automation proposal is waiting for you.' : '{0} automation proposals are waiting for you.', String(count))}</span>
     <button type="button" className="workspace-action" onClick={open}>{t('Open Automations')}</button></div>;
 }
+
+const PrivateAutomationPanel = process.env.FLOFI_CLOAK_REVISION ? lazy(() => import('../appv2/private-schedules')) : null;

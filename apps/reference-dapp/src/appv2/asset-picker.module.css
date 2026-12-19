@@ -199,3 +199,20 @@
 @media (max-width: 480px) {
   .picker { width: min(320px, calc(100vw - 48px)); }
 }
+
+.localDialog {
+  box-sizing: border-box;
+  width: min(36rem, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 16px;
+  color: var(--v2-ink);
+  font: var(--v2-text-body);
+  background: var(--v2-paper);
+  border: 1px solid var(--v2-line);
+  border-radius: var(--v2-radius-lg);
+  margin: auto;
+  overflow-wrap: anywhere;
+}
+.localDialog::backdrop { background: rgba(4, 27, 61, .32); }
+.localDialog:has(> .picker) { width: min(320px, calc(100vw - 24px)); border: 0; padding: 0; }
+.localDialog > .picker { width: 100%; height: clamp(240px, calc(100dvh - 32px), 350px); }
