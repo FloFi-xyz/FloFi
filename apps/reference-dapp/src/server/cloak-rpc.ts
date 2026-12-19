@@ -12,8 +12,12 @@
  *  - one JSON-RPC request per call, from a fixed method allowlist sized to the pinned SDK's operations; no program scans, no airdrops;
  *  - `sendTransaction` only for bytes the owner's wallet already signed, only if they invoke the Cloak program (or only build its lookup
  *    table), and never while the operator pause is on. FloFi adds no signature and no authority;
+ *  - bounded: one deadline under the function's 30 s limit, and a per-account request budget;
  *  - stateless: no request or response is stored or logged, and errors carry codes only.
- * It never receives keys, notes, viewing keys or balances; reads of public accounts are the only content.
+ * It never receives keys, notes, viewing keys or private balances. It does see, tied to the signed-in session, the per-operation reads an
+ * operation makes (the owner's public balances, the SDK's spend-time nullifier preflight, the relay signature's status). The note-index scan
+ * itself sends only one read that is identical for every user. Before this route those reads went from the browser to a third-party RPC,
+ * tied to the person's IP; now the upstream sees FloFi's server. That linkage at FloFi is an owner decision recorded in BUILD-PRIVACY-009.
  */
 import { getCompiledTransactionMessageDecoder, getTransactionDecoder } from '@solana/kit';
 import { JUPITER_SOLANA_MAINNET } from '@defi-workflow-engine/action-registry';
@@ -29,7 +33,18 @@ const LOOKUP_TABLE = 'AddressLookupTab1e1111111111111111111111111';
 export const CLOAK_RPC_METHODS: ReadonlySet<string> = new Set(['getAccountInfo', 'getMultipleAccounts', 'getBalance', 'getTokenAccountBalance',
   'getTokenAccountsByOwner', 'getMinimumBalanceForRentExemption', 'getLatestBlockhash', 'getBlockHeight', 'getSlot', 'getGenesisHash',
   'getSignatureStatuses', 'getTransaction', 'simulateTransaction', 'sendTransaction']);
-const READ_RETRIES = 2;
+// A read gets two attempts of 10 s; a submission gets one of 20 s. Both stay under maxDuration (30 s). A rate limit is not retried here:
+// the browser's own bounded retry backs off, so one logical read never multiplies into many upstream calls.
+const READ_ATTEMPTS = 2, READ_TIMEOUT_MS = 10_000, SEND_TIMEOUT_MS = 20_000;
+/** Requests per account per minute on one server instance: a full scan plus several operations, far below an abusive rate. */
+export const CLOAK_RPC_BUDGET_PER_MINUTE = 240;
+const budgets = new Map<string, { start: number; used: number }>();
+export function withinBudget(scope: string, now = Date.now()): boolean {
+  if (budgets.size > 10_000) for (const [key, value] of budgets) if (now - value.start >= 60_000) budgets.delete(key);
+  const entry = budgets.get(scope);
+  if (!entry || now - entry.start >= 60_000) { budgets.set(scope, { start: now, used: 1 }); return true; }
+  return ++entry.used <= CLOAK_RPC_BUDGET_PER_MINUTE;
+}
 const MAX_REQUEST_BYTES = 16 * 1024;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 // A Solana transaction is at most 1,232 bytes; base64 adds a third.
@@ -85,7 +100,7 @@ export function cloakRpcParamsAllowed(method: string, params: unknown): boolean 
     case 'getMinimumBalanceForRentExemption': return Number.isSafeInteger(params[0]) && (params[0] as number) >= 0 && (params[0] as number) <= 10_485_760;
     case 'getSignatureStatuses': return Array.isArray(params[0]) && params[0].length >= 1 && params[0].length <= 16 && params[0].every(item => typeof item === 'string' && SIGNATURE.test(item));
     case 'getTransaction': return typeof params[0] === 'string' && SIGNATURE.test(params[0]);
-    case 'simulateTransaction': return invokedPrograms(params[0] as string) !== null;
+    case 'simulateTransaction': return cloakTransactionAllowed(params[0] as string);
     case 'sendTransaction': return cloakTransactionAllowed(params[0] as string);
     default: return params.every(item => item === undefined || isObject(item));
   }
@@ -97,8 +112,10 @@ export async function handleCloakRpc(request: Request, deps: CloakRpcDeps): Prom
   if (request.method !== 'POST') return refusal(405, 'CLOAK_RPC_METHOD_NOT_ALLOWED');
   if (site !== null && site !== 'same-origin') return refusal(403, 'CLOAK_RPC_CROSS_ORIGIN_REFUSED');
   if (!(request.headers.get('content-type') ?? '').toLowerCase().startsWith('application/json')) return refusal(415, 'CLOAK_RPC_INPUT_INVALID');
-  // Not staging or not signed in: indistinguishable from an absent route.
-  if (!await deps.scope().catch(() => null)) return refusal(404, 'CLOAK_RPC_UNAVAILABLE');
+  // Not staging or not signed in: answered as unavailable (the route's code is public; this hides nothing but the upstream).
+  const scope = await deps.scope().catch(() => null);
+  if (!scope) return refusal(404, 'CLOAK_RPC_UNAVAILABLE');
+  if (!withinBudget(scope)) return refusal(429, 'CLOAK_RPC_RATE_LIMITED');
   const text = await request.text().catch(() => '');
   if (!text || text.length > MAX_REQUEST_BYTES) return refusal(413, 'CLOAK_RPC_INPUT_INVALID');
   let body: unknown;
@@ -116,21 +133,21 @@ export async function handleCloakRpc(request: Request, deps: CloakRpcDeps): Prom
   try { endpoint = solanaRpcOverride(deps.env.GRYLOO_SOLANA_RPC_URL, 'CLOAK_RPC_CONFIGURATION_INVALID') ?? JUPITER_SOLANA_MAINNET.rpc; }
   catch { return refusal(503, 'CLOAK_RPC_CONFIGURATION_INVALID', id); }
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
-  // Safe reads retry a rate limit or an upstream failure a bounded number of times. A submission is never repeated here:
+  // Safe reads retry an upstream failure once. A submission is never repeated here:
   // the SDK and the journal own its outcome.
-  const attempts = method === 'sendTransaction' ? 1 : 1 + READ_RETRIES;
+  const send = method === 'sendTransaction', attempts = send ? 1 : READ_ATTEMPTS;
   for (let attempt = 0; attempt < attempts; attempt++) {
     if (attempt > 0) await sleep(400 * 3 ** (attempt - 1));
     let response: Response;
     try {
       // No Origin, cookie or client header is forwarded: the upstream sees FloFi's server, never the person's browser.
-      response = await deps.fetch(endpoint, { method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(20_000), headers: { 'content-type': 'application/json' },
+      response = await deps.fetch(endpoint, { method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(send ? SEND_TIMEOUT_MS : READ_TIMEOUT_MS), headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', id, method, params }) });
     } catch {
       if (attempt + 1 < attempts) continue;
       return refusal(502, 'CLOAK_RPC_UPSTREAM_UNREACHABLE', id);
     }
-    if ((response.status === 429 || response.status >= 500) && attempt + 1 < attempts) continue;
+    if (response.status >= 500 && attempt + 1 < attempts) continue;
     const reply = await response.text().catch(() => '');
     if (reply.length > MAX_RESPONSE_BYTES) return refusal(502, 'CLOAK_RPC_RESPONSE_TOO_LARGE', id);
     if (response.status === 429) return refusal(429, 'CLOAK_RPC_RATE_LIMITED', id);

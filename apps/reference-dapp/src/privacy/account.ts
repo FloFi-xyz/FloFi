@@ -25,7 +25,9 @@ async function walletKey(session: SolanaSession, check: () => void) {
     try { encoded = await signSolanaMessage(session, sdk.CLOAK_ACCOUNT_MESSAGE, 'CLOAK'); }
     catch (cause) {
       check();
-      return stage(sdk.isWalletRejection(cause) ? 'CLOAK_SIGNATURE_REJECTED' : cause instanceof Error && /^CLOAK_[A-Z_]+$/.test(cause.message) ? cause.message : 'CLOAK_SIGNATURE_FAILED');
+      // FloFi Wallet reports a refusal as FLOFI_WALLET_REJECTED, which the SDK's classifier may not know.
+      const rejected = sdk.isWalletRejection(cause) || cause instanceof Error && /^FLOFI_WALLET_REJECTED\b|user rejected|user denied/i.test(cause.message);
+      return stage(rejected ? 'CLOAK_SIGNATURE_REJECTED' : cause instanceof Error && /^CLOAK_[A-Z_]+$/.test(cause.message) ? cause.message : 'CLOAK_SIGNATURE_FAILED');
     }
     const decoded = base64ToBytes(encoded);
     const signature = decoded.slice();
@@ -84,6 +86,8 @@ export type IndexCursorStore = {
 };
 /** Largest sealed cursor kept; a larger one (an unusually long carried list) is simply not stored and the next scan starts at page 0. */
 const CURSOR_LIMIT = 512 * 1024;
+/** Device-only, disposable: losing it only means the next scan starts at page 0. */
+export const CURSOR_DATABASE = 'flofi-cloak-cursor-v1';
 export function sealedCursorStore(store: Pick<JournalStore, 'get' | 'put' | 'delete'>, sealing: JournalCrypto): IndexCursorStore {
   const key = () => sealing.name('index-cursor', 'v2');
   return {
@@ -146,12 +150,12 @@ export async function unlockCloakAccount(session: SolanaSession, accountId: stri
   const off = (wallet.features['standard:events'] as { on(name: 'change', callback: () => void): (() => void) | undefined }).on('change', () => controller.abort());
   let secret: Uint8Array | undefined, keys: { owner: sdk.UtxoKeypair; nk: Uint8Array } | undefined;
   let checkpoints: Awaited<ReturnType<typeof openPrivateVault>> | undefined, records: Awaited<ReturnType<typeof openJournalStore>> | undefined;
-  let idle: ReturnType<typeof setTimeout> | undefined;
+  let idle: ReturnType<typeof setTimeout> | undefined, cursorStore: JournalStore | undefined;
   const release = () => {
     clearTimeout(idle);
     keys?.nk.fill(0);
     keys = undefined;
-    for (const close of [stop, off, checkpoints?.close, records?.close]) { try { if (typeof close === 'function') close(); } catch { /* keep releasing */ } }
+    for (const close of [stop, off, checkpoints?.close, records?.close, cursorStore?.close]) { try { if (typeof close === 'function') close(); } catch { /* keep releasing */ } }
   };
   expired.addEventListener('abort', release, { once: true });
   try {
@@ -178,7 +182,9 @@ export async function unlockCloakAccount(session: SolanaSession, accountId: stri
       journal = bindJournal(synced.store, sealing);
       await journal.prune();
     } catch { check(); return stage('CLOAK_JOURNAL_UNAVAILABLE'); }
-    const indexCursor = sealedCursorStore(records, sealing);
+    // Its own disposable database: "Delete Cloak records" removes every wallet's cursor on this device at once (forgetCloakRecords).
+    const cursors = cursorStore = await openJournalStore(CURSOR_DATABASE).catch(() => undefined);
+    const indexCursor = cursors ? sealedCursorStore(cursors, sealing) : { load: async () => undefined, save: async () => undefined, clear: async () => undefined };
     const receiveAddress = sdk.encodeCloakAddress({ version: 2, utxoPubkey: owner.publicKey, viewingPubkey: sdk.deriveViewingKeyFromNk(nk).publicKey });
     const touch = () => { clearTimeout(idle); idle = setTimeout(() => controller.abort(), UNLOCK_IDLE_MS); };
     touch();

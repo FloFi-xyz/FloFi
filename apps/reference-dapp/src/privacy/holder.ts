@@ -115,8 +115,8 @@ export async function forgetCloakRecords(includeOpen: boolean) {
   await current.indexCursor.clear().catch(() => undefined);
   // The note cache and continuity pin are disposable for every account on this device; the next unlock rebuilds them.
   lockCloak();
-  await new Promise<void>(resolve => {
-    const request = indexedDB.deleteDatabase('flofi-cloak-v2');
+  for (const name of ['flofi-cloak-v2', 'flofi-cloak-cursor-v1']) await new Promise<void>(resolve => {
+    const request = indexedDB.deleteDatabase(name);
     request.onsuccess = request.onerror = request.onblocked = () => resolve();
   });
   return removed;

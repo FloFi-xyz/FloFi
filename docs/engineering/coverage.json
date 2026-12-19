@@ -3595,7 +3595,8 @@
         "apps/reference-dapp/src/privacy/vault.ts",
         "apps/reference-dapp/src/privacy/rpc.ts",
         "apps/reference-dapp/src/server/cloak-rpc.ts",
-        "apps/reference-dapp/src/app/api/privacy/solana-rpc/route.ts"
+        "apps/reference-dapp/src/app/api/privacy/solana-rpc/route.ts",
+        "apps/reference-dapp/src/app/cloak-execution-action.ts"
       ],
       "suites": [
         "app.privacy.journal-sync",

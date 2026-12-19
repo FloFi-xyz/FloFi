@@ -41,8 +41,13 @@ Load-balanced RPC lag (`minContextSlot`) is a real secondary risk on the fixed p
   same-origin. It accepts no batches. Allowed methods: the 14 the pinned SDK's deposit, send, withdraw, swap, fee, recovery and settlement paths
   use, with bounded shapes. There is no program scan, signature history, airdrop or filter. `sendTransaction` relays only bytes the owner's
   wallet already signed, and only when they invoke the Cloak program or only build its deposit lookup table (ALT, ComputeBudget, System).
-  It is sent once and refused while `FLOFI_EXECUTION_PAUSED` is set. Safe reads retry 429/5xx/transport failures twice (0.4 s, 1.2 s).
-  Nothing is stored or logged, the upstream response is relayed byte for byte (exact u64 lexemes), and errors are codes only.
+  It is sent once and refused while `FLOFI_EXECUTION_PAUSED` is set. `simulateTransaction` follows the same transaction policy.
+  Reads get two 10 s attempts (5xx/transport only) and a submission one 20 s attempt, inside the 30 s function limit. A rate limit is not
+  retried at the route. Each account has a budget of 240 requests per minute per instance. Nothing is stored or logged (a test asserts no
+  console output), the upstream response is relayed byte for byte (exact u64 lexemes), and errors are codes only.
+- **Pause before any prompt.** Private sends, withdrawals and swaps are submitted by Cloak's relay, not through the route. Every
+  operation therefore asks `cloakExecutionGate` (staging session and `FLOFI_EXECUTION_PAUSED`) before it records anything or opens a
+  wallet prompt.
 - **Browser** (`privacy/rpc.ts`): every Cloak RPC client points at that route. `retryRead` retries safe reads only (transport, rate limit,
   `minContextSlot` not reached), never a submission or a prompt. CSP for `/app` and `/app/dashboard` no longer lists the public RPC.
 - **Scan privacy is unchanged.** Discovery still sends exactly one identical read of the three public tree accounts per scan. Every other
@@ -59,9 +64,31 @@ Load-balanced RPC lag (`minContextSlot`) is a real secondary risk on the fixed p
   "Stage · <stage> · <code>". No signature, key, note, balance, address or payment value is logged or sent.
 - **Retry without re-signing.** If only the scan fails, the account stays unlocked (same idle, wallet-change and page-hide locks) and Refresh
   retries the scan. Balances from an earlier scan are never shown as current after a failed one. Composers require a fresh scan.
-- **Recovery.** A head behind this device's cursor (stale CDN edge) is retried once with the same cursor. Signature-status reconciliation keeps
-  a record `UNCERTAIN` when reads keep failing; it never decides an outcome from a failed read. Its window is 90 s (previously a 20 s signal
-  could abort a 60 s loop).
+- **Recovery.** A head behind this device's cursor (stale CDN edge) is retried once with the same cursor. At unlock and refresh, every
+  open operation gets one status read. Before this build, a 30-read loop under a 20 s abort could fail the whole unlock. The operation
+  just executed keeps the long finality wait. A failed read never decides an outcome: the record stays `UNCERTAIN` and its inputs stay
+  reserved. A concurrent reconciler (another tab, device or Refresh) no longer turns a submitted operation into an error: the stored
+  state wins.
+- **Defense in depth.** A returned note at or past the finalized on-chain leaf count is shown as pending verification, never counted or
+  offered for spending. The SDK already returns only notes below the chain-authenticated prefix.
+
+## Privacy trade-off for owner decision
+
+The note-index scan keeps its privacy property: one read, identical for every user. The **operations** now reach FloFi's server,
+tied to the signed-in session:
+- the owner's public balance;
+- the SDK's spend-time nullifier preflight;
+- the relay signature's status.
+
+FloFi's server (and any log drain or APM on that function) could therefore link a FloFi account to its Cloak spends. Amounts and private
+recipients are still not revealed: they are not on chain. Before this build these reads went, unworkably, from the browser to a
+third-party RPC tied to the person's IP. The code stores and logs none of it.
+
+Alternatives for BUILD-PRIVACY-010:
+- serve the per-user reads from a CORS-capable provider directly in the browser with a browser-scoped key;
+- confirm that no Vercel log drain or tracing captures `/api/privacy/*` on staging.
+
+Until that decision, record this processing in the privacy review.
 
 ## P07 · Performance
 
@@ -131,6 +158,30 @@ staging, if any). Without it, Cloak reads use the public endpoint from Vercel's 
 
 Migration divergence for BUILD-PRIVACY-010: staging `0045` is `privacy_journal` while main `0045` is `flight_followups` (Admin V2,
 PR #330). Neither ledger nor any applied file was modified here. Controlled integration with main belongs to BUILD-PRIVACY-010.
+
+## Specialist review (advisory)
+
+Three read-only reviewers were run: flofi-security, flofi-data-privacy and flofi-wallet-execution. All found no added signing
+authority and no secret reaching the server.
+
+Fixed:
+- unlock-time reconciliation wait (medium);
+- concurrent-reconciler error;
+- pause coverage for relay-submitted operations;
+- simulation relay;
+- route time budget and 429 multiplication;
+- per-account budget;
+- cursor retention (now its own database, deleted with the records);
+- FloFi Wallet rejection code;
+- chain leaf-count defense;
+- comments that overstated the route's privacy.
+
+Accepted and documented:
+- the session ↔ spend linkage above (owner decision);
+- `sendTransaction` accepts Cloak transactions carrying other instructions, because the relay-supplied risk-quote instruction's program is
+  not pinned in SDK 0.2.26. The bytes are owner-signed, so no authority is added;
+- a deposit the route refuses after signing stays `UNCERTAIN` (fail-closed) until the person deletes the records. The pause is now
+  checked before signing.
 
 ## Owner Mainnet acceptance (staging)
 

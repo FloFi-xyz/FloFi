@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { address, appendTransactionMessageInstruction, compileTransaction, createNoopSigner, createTransactionMessage, getBase64EncodedWireTransaction,
   pipe, setTransactionMessageFeePayerSigner, setTransactionMessageLifetimeUsingBlockhash, type Instruction } from '@solana/kit';
-import { CLOAK_PROGRAM, cloakRpcParamsAllowed, cloakTransactionAllowed, handleCloakRpc, invokedPrograms, type CloakRpcDeps } from './cloak-rpc';
+import { CLOAK_PROGRAM, CLOAK_RPC_BUDGET_PER_MINUTE, cloakRpcParamsAllowed, cloakTransactionAllowed, handleCloakRpc, invokedPrograms, withinBudget, type CloakRpcDeps } from './cloak-rpc';
 
 const PAYER = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG', TREE = '66Nrg51LFWD1p932GUvK6iACkbUHQ7bGfXvbQCCznoNz';
 const SIGNATURE = '5'.repeat(88);
@@ -34,17 +34,38 @@ describe('BUILD-PRIVACY-009 staging Cloak RPC route', () => {
     expect(JSON.parse(String(init!.body))).toEqual({ jsonrpc: '2.0', id: 7, method: 'getMultipleAccounts', params: [[TREE], { encoding: 'base64', minContextSlot: 1 }] });
   });
 
-  it('defaults to the registry RPC and retries a transient upstream failure for reads only', async () => {
+  it('defaults to the registry RPC, retries an upstream failure once for reads only and never multiplies a rate limit', async () => {
     let calls = 0;
-    const { upstream, deps: d } = deps({}, () => ++calls < 3 ? new Response('busy', { status: 429 }) : Response.json({ jsonrpc: '2.0', id: 7, result: 'x' }));
+    const { upstream, deps: d } = deps({}, () => ++calls < 2 ? new Response('down', { status: 503 }) : Response.json({ jsonrpc: '2.0', id: 7, result: 'x' }));
     const response = await handleCloakRpc(rpc('getGenesisHash'), d);
     expect(response.status).toBe(200);
-    expect(upstream).toHaveBeenCalledTimes(3);
+    expect(upstream).toHaveBeenCalledTimes(2);
     expect(upstream.mock.calls[0]![0]).toBe('https://api.mainnet-beta.solana.com');
-    calls = 0;
+    const limited = deps({}, () => new Response('busy', { status: 429 }));
+    expect((await handleCloakRpc(rpc('getGenesisHash'), limited.deps)).status).toBe(429);
+    expect(limited.upstream).toHaveBeenCalledTimes(1);
     const send = deps({}, () => new Response('busy', { status: 503 }));
     expect((await handleCloakRpc(rpc('sendTransaction', [wire(CLOAK_PROGRAM), { encoding: 'base64' }]), send.deps)).status).toBe(502);
     expect(send.upstream).toHaveBeenCalledTimes(1);
+  });
+
+  it('caps each account at a per-minute request budget', () => {
+    const scope = 'B'.repeat(32), start = 1_000_000;
+    for (let i = 0; i < CLOAK_RPC_BUDGET_PER_MINUTE; i++) expect(withinBudget(scope, start)).toBe(true);
+    expect(withinBudget(scope, start + 1)).toBe(false);
+    expect(withinBudget('C'.repeat(32), start + 1)).toBe(true);
+    expect(withinBudget(scope, start + 60_000)).toBe(true);
+  });
+
+  it('never writes requests, parameters or responses to the console', async () => {
+    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map(level => vi.spyOn(console, level).mockImplementation(() => undefined));
+    try {
+      const { deps: d } = deps();
+      await handleCloakRpc(rpc('getBalance', [TREE]), d);
+      await handleCloakRpc(rpc('getProgramAccounts', [CLOAK_PROGRAM]), d);
+      await handleCloakRpc(rpc('sendTransaction', [wire(CLOAK_PROGRAM), { encoding: 'base64' }]), deps({}, () => { throw new Error('down'); }).deps);
+      for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+    } finally { for (const spy of spies) spy.mockRestore(); }
   });
 
   it('answers as an absent route off staging or when signed out, and refuses cross-origin or malformed calls', async () => {
@@ -75,6 +96,9 @@ describe('BUILD-PRIVACY-009 staging Cloak RPC route', () => {
     expect(cloakRpcParamsAllowed('getTokenAccountsByOwner', [PAYER, { mint: TREE }, { encoding: 'jsonParsed', commitment: 'confirmed' }])).toBe(true);
     expect(cloakRpcParamsAllowed('getSignatureStatuses', [[SIGNATURE], { searchTransactionHistory: true }])).toBe(true);
     expect(cloakRpcParamsAllowed('getLatestBlockhash', [{ commitment: 'confirmed' }])).toBe(true);
+    // Simulation follows the submission policy: not a general simulation relay.
+    expect(cloakRpcParamsAllowed('simulateTransaction', [wire('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'), { encoding: 'base64' }])).toBe(false);
+    expect(cloakRpcParamsAllowed('simulateTransaction', [wire(CLOAK_PROGRAM), { encoding: 'base64' }])).toBe(true);
   });
 
   it('relays only owner-signed Cloak transactions, never while execution is paused', async () => {

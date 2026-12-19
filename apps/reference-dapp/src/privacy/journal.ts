@@ -263,10 +263,10 @@ export const isTerminal = (state: OperationState) => TERMINAL.includes(state);
 export const isOpen = (state: OperationState) => OPEN.includes(state);
 
 /** IndexedDB, separate from the immutable checkpoint store. Strict durability; no persistent-storage request. */
-export async function openJournalStore(): Promise<JournalStore> {
+export async function openJournalStore(name = 'flofi-cloak-journal-v1'): Promise<JournalStore> {
   if (typeof indexedDB === 'undefined') fail('CLOAK_STORAGE_UNAVAILABLE');
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('flofi-cloak-journal-v1', 1);
+    const request = indexedDB.open(name, 1);
     request.onupgradeneeded = () => request.result.createObjectStore('records');
     request.onsuccess = () => { const db = request.result; db.onversionchange = () => db.close(); resolve(db); };
     request.onerror = () => reject(new Error('CLOAK_STORAGE_UNAVAILABLE'));

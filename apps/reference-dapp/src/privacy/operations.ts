@@ -9,6 +9,7 @@ import { privacyMint } from './provider';
 import { privacyWalletMode } from './vault';
 import { cloakSwapQuote } from '../app/cloak-quote-action';
 import { cloakRpc, retryRead } from './rpc';
+import { cloakExecutionGate } from '../app/cloak-execution-action';
 
 /**
  * BUILD-PRIVACY-003: Cloak operations on Solana Mainnet for SOL, USDC and USDT, following FloFi's lifecycle:
@@ -254,6 +255,10 @@ export async function executeOperation(account: CloakAccount, plan: OperationPla
   // journal exists). Two Reviews of one deposit carry different digests, so this compares what the payment is, and waits for reconciliation.
   if (open.some(record => record.kind === same.kind && record.asset === same.asset && record.amount === same.amount && record.counterparty === same.counterparty))
     refuse('CLOAK_SIMILAR_OPERATION_OPEN');
+  // BUILD-PRIVACY-009: the operator's emergency pause and the staging session, checked before anything is recorded or any wallet prompt.
+  // Private sends, withdrawals and swaps are submitted by Cloak's relay, not through FloFi's route, so the route alone cannot pause them.
+  const gate = await cloakExecutionGate().catch(() => ({ ok: false as const, code: 'CLOAK_UNAVAILABLE' }));
+  if (!gate.ok) refuse(gate.code);
   const { owner, nk } = account.keys();
   const connection = cloakRpc();
   const { signer, signMessage } = walletSigner(account, plan.expiresAt);
@@ -317,37 +322,50 @@ export async function executeOperation(account: CloakAccount, plan: OperationPla
  * nullifiers exist on chain (spends) or the expected note appears in the index (deposits). Without either, an
  * operation stays UNCERTAIN without matching settlement evidence.
  */
-export async function reconcileOperation(account: CloakAccount, record: OperationRecord, scan?: AccountScan): Promise<OperationRecord> {
+export async function reconcileOperation(account: CloakAccount, record: OperationRecord, scan?: AccountScan, attempts = 30): Promise<OperationRecord> {
   account.check();
   if (!['SUBMITTED', 'UNCERTAIN', 'AUTHORIZED'].includes(record.state)) return record;
-  const rpc = cloakRpc(), signal = AbortSignal.any([account.expired, AbortSignal.timeout(90_000)]);
+  // BUILD-PRIVACY-009: another reconciler (a Refresh, another tab or device) may have moved the record first. Its stored state wins; a
+  // stale transition must not turn a submitted operation into an error the person might "retry".
+  const move = async (state: OperationRecord['state'], patch?: Parameters<CloakAccount['journal']['transition']>[2]) => {
+    if (record.state === state) return record;
+    try { return await account.journal.transition(record.id, state, patch); }
+    catch (cause) {
+      if (!(cause instanceof Error) || cause.message !== 'CLOAK_OPERATION_STATE_INVALID') throw cause;
+      const stored = (await account.journal.list()).find(entry => entry.id === record.id);
+      if (!stored) throw cause;
+      return stored;
+    }
+  };
+  const rpc = cloakRpc(), signal = AbortSignal.any([account.expired, AbortSignal.timeout(Math.max(20_000, attempts * 3_000))]);
   if (record.signature) {
-    for (let attempt = 0; attempt < 30; attempt++) {
+    for (let attempt = 0; attempt < attempts; attempt++) {
       // A read that keeps failing leaves the record as it is (reconciled again later); it never decides an outcome.
       let status;
       try { [status] = (await retryRead(() => rpc.getSignatureStatuses([record.signature as never], { searchTransactionHistory: true }).send({ abortSignal: signal }), signal)).value; }
       catch { break; }
-      if (status?.confirmationStatus === 'finalized' && status.err) return account.journal.transition(record.id, 'FAILED', { code: 'CLOAK_TRANSACTION_FAILED' });
-      if (status?.confirmationStatus === 'finalized') return account.journal.transition(record.id, 'FINALIZED');
-      await new Promise(resolve => setTimeout(resolve, 2_000));
+      if (status?.confirmationStatus === 'finalized' && status.err) return move('FAILED', { code: 'CLOAK_TRANSACTION_FAILED' });
+      if (status?.confirmationStatus === 'finalized') return move('FINALIZED');
+      if (attempt + 1 < attempts) await new Promise(resolve => setTimeout(resolve, 2_000));
       account.check();
     }
-    return record.state === 'UNCERTAIN' ? record : account.journal.transition(record.id, 'UNCERTAIN', { code: 'CLOAK_FINALITY_PENDING' });
+    return move('UNCERTAIN', { code: 'CLOAK_FINALITY_PENDING' });
   }
   // A concurrent device may still be waiting for its wallet. Never overwrite its in-flight authorization.
   if (record.state === 'AUTHORIZED' && !(record.expectedCommitment && scan?.unspent.has(record.expectedCommitment))) return record;
-  // Without a signature, compare with a fresh index scan: no per-user lookup ever reaches the public RPC.
-  if (!scan) return record.state === 'UNCERTAIN' ? record : account.journal.transition(record.id, 'UNCERTAIN', { code: 'CLOAK_OUTCOME_UNKNOWN' });
+  // Without a signature, compare with a fresh index scan: no per-user lookup ever reaches an RPC.
+  if (!scan) return move('UNCERTAIN', { code: 'CLOAK_OUTCOME_UNKNOWN' });
   // An absent input could have been consumed by a different spend. Index lag and elapsed time prove neither failure nor settlement.
-  if (record.kind === 'deposit' && record.expectedCommitment && scan.unspent.has(record.expectedCommitment))
-    return account.journal.transition(record.id, 'FINALIZED');
-  return record.state === 'UNCERTAIN' ? record : account.journal.transition(record.id, 'UNCERTAIN', { code: 'CLOAK_OUTCOME_UNKNOWN' });
+  if (record.kind === 'deposit' && record.expectedCommitment && scan.unspent.has(record.expectedCommitment)) return move('FINALIZED');
+  return move('UNCERTAIN', { code: 'CLOAK_OUTCOME_UNKNOWN' });
 }
 
 /** Reconcile everything this account left open (after a reload, a crash or another tab). Called after each unlock. */
 export async function reconcileOpen(account: CloakAccount, scan: AccountScan) {
   const results: OperationRecord[] = [];
-  for (const record of await account.journal.open()) results.push(await reconcileOperation(account, record, scan));
+  // BUILD-PRIVACY-009: one status pass per record at unlock and refresh, so an operation that never finalizes cannot hold the balance for a
+  // minute on every read. The long finality wait belongs to the operation just executed (executeOperation).
+  for (const record of await account.journal.open()) results.push(await reconcileOperation(account, record, scan, 1));
   // Never authorized: a Review that was left alone. Its reservations are released.
   for (const record of await account.journal.list()) {
     if (record.state === 'PREPARED' && Date.now() - record.createdAt > REVIEW_TTL_MS) results.push(await account.journal.transition(record.id, 'CANCELLED'));

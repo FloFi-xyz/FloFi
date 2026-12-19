@@ -248,6 +248,9 @@ const MESSAGES: Record<string, [string, string]> = {
   CLOAK_SCAN_INTERRUPTED: ['Reading the private balance was interrupted. Refresh to try again.', 'A leitura do saldo privado foi interrompida. Atualize para tentar de novo.'],
   CLOAK_TREE_UNVERIFIED: ['Cloak’s index does not match the on-chain tree yet. Nothing is shown until it does.', 'O índice do Cloak ainda não corresponde à árvore na rede. Nada é exibido até corresponder.'],
   CLOAK_BALANCE_UNVERIFIED: ['A private note failed verification. Nothing is shown.', 'Uma nota privada falhou na verificação. Nada é exibido.'],
+  EXECUTION_PAUSED: ['FloFi has paused new operations. Nothing was signed or sent.', 'O FloFi pausou novas operações. Nada foi assinado ou enviado.'],
+  EXECUTION_PAUSE_CONFIGURATION_INVALID: ['New operations are unavailable right now. Nothing was signed or sent.', 'Novas operações estão indisponíveis agora. Nada foi assinado ou enviado.'],
+  CLOAK_UNAVAILABLE: ['Private operations are unavailable in this session. Sign in again.', 'Operações privadas indisponíveis nesta sessão. Entre de novo.'],
   CLOAK_FEE_UNAVAILABLE: ['Cloak’s current fee could not be read. Nothing was prepared.', 'Não foi possível ler a taxa atual do Cloak. Nada foi preparado.'],
 };
 /** The stage a code belongs to, for the diagnostic line. Codes only: never values. */

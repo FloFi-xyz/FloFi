@@ -56,13 +56,14 @@ describe('Cloak portfolio disclosure', () => {
     expect(en).toContain('0.000000001');
     expect(en).toContain('1.234567');
     expect(en).toContain('0.123456');
-    expect(en).toContain('Records awaiting confirmation · 2');
+    // BUILD-PRIVACY-009: the count is the SDK's unverified incoming notes (excluded from the balance), not journal records.
+    expect(en).toContain('Incoming notes awaiting index verification (not included) · 2');
     const pt = renderToStaticMarkup(createElement(PrivateHoldings, { language: 'PT', balance }));
     expect(pt).toContain('Disponível');
     expect(pt).toContain('Em operação');
     expect(pt).toContain('0,000000001');
     expect(pt).toContain('1,234567');
-    expect(pt).toContain('Registros pendentes de confirmação · 2');
+    expect(pt).toContain('Notas recebidas aguardando verificação do índice (não incluídas) · 2');
   });
 
   it('values private holdings with verified prices only and never shows an unknown value as zero', () => {

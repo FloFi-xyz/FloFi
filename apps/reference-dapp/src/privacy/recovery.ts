@@ -113,6 +113,7 @@ export async function scanAccount(account: CloakAccount): Promise<AccountScan> {
   // only the trees. Refuse every other RPC method so an SDK change cannot start per-user lookups. Not an RPC endpoint itself: the read goes
   // through FloFi's same-origin route (privacy/rpc.ts).
   let treesRead = false, treeFailure: string | null = null;
+  const chainLeaves = new Map<string, number>();
   const connection = new Proxy(rpc, { get(target, prop, receiver) {
     if (prop !== 'getMultipleAccounts') {
       const value = Reflect.get(target, prop, receiver);
@@ -127,13 +128,14 @@ export async function scanAccount(account: CloakAccount): Promise<AccountScan> {
           { encoding: 'base64', commitment: 'finalized', minContextSlot: BigInt(network.slot) }).send({ abortSignal: signal }), signal);
       } catch { return refuse('CLOAK_RPC_UNAVAILABLE'); }
       if (response.value.length !== addresses.length) return refuse('CLOAK_TREE_UNAVAILABLE');
-      for (const tree of response.value) {
+      for (const [i, tree] of response.value.entries()) {
         if (!tree || tree.executable || tree.owner !== provider.program) return refuse('CLOAK_TREE_UNAVAILABLE');
         const data = base64ToBytes(tree.data[0]);
         // SDK 0.2.26 readTreeAccountFrontier rejects truncated history or an invalid leaf count by silently treating the account as
         // absent. Refuse an incomplete result instead.
-        if (data.length < TREE_BYTES || new DataView(data.buffer, data.byteOffset, data.byteLength).getBigUint64(32, true) > 1n << BigInt(sdk.MERKLE_TREE_HEIGHT))
-          return refuse('CLOAK_TREE_UNAVAILABLE');
+        const leaves = data.length < TREE_BYTES ? -1n : new DataView(data.buffer, data.byteOffset, data.byteLength).getBigUint64(32, true);
+        if (leaves < 0n || leaves > 1n << BigInt(sdk.MERKLE_TREE_HEIGHT)) return refuse('CLOAK_TREE_UNAVAILABLE');
+        chainLeaves.set(privacyMint(network.pools[i]!.asset), Number(leaves));
       }
       treesRead = true;
       return response;
@@ -158,6 +160,10 @@ export async function scanAccount(account: CloakAccount): Promise<AccountScan> {
   }
   account.check();
   if (!treesRead) return stop('CLOAK_TREE_UNAVAILABLE');
+  // Defense in depth: the SDK returns only notes below the prefix the chain authenticated, which never exceeds the finalized leaf count
+  // read above. A note at or past that count is shown as pending verification, never counted or offered for spending.
+  const beyond = scan.notes.filter(({ utxo }) => utxo.index === undefined || utxo.index >= (chainLeaves.get(utxo.mintAddress) ?? 0));
+  if (beyond.length) scan = { ...scan, notes: scan.notes.filter(note => !beyond.includes(note)), pending: scan.pending + beyond.length };
   const reserved = (commitment: bigint) => account.journal.isReserved(commitment);
   const result = await totalRecovered(scan, reserved);
   try { await account.vault.cacheDiscovered(scan); } catch { return unverified(); }
