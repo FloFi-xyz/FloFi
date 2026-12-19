@@ -51,19 +51,19 @@ describe('Cloak portfolio disclosure', () => {
   it('separates unreserved, reserved and pending and preserves atomic precision in both languages', () => {
     const balance = { amounts: { SOL: 1n, USDC: 1_234_567n, USDT: 0n }, reserved: { SOL: 0n, USDC: 123_456n, USDT: 0n }, pendingCount: 2 };
     const en = renderToStaticMarkup(createElement(PrivateHoldings, { language: 'EN', balance }));
-    expect(en).toContain('Spendable');
-    expect(en).toContain('In flight');
+    expect(en).toContain('Available');
+    expect(en).toContain('In progress');
     expect(en).toContain('0.000000001');
     expect(en).toContain('1.234567');
     expect(en).toContain('0.123456');
     // BUILD-PRIVACY-009: the count is the SDK's unverified incoming notes (excluded from the balance), not journal records.
-    expect(en).toContain('Incoming notes awaiting index verification (not included) · 2');
+    expect(en).toContain('Incoming payments awaiting confirmation (not included yet) · 2');
     const pt = renderToStaticMarkup(createElement(PrivateHoldings, { language: 'PT', balance }));
     expect(pt).toContain('Disponível');
-    expect(pt).toContain('Em operação');
+    expect(pt).toContain('Em andamento');
     expect(pt).toContain('0,000000001');
     expect(pt).toContain('1,234567');
-    expect(pt).toContain('Notas recebidas aguardando verificação do índice (não incluídas) · 2');
+    expect(pt).toContain('Pagamentos recebidos aguardando confirmação (ainda não incluídos) · 2');
   });
 
   it('values private holdings with verified prices only and never shows an unknown value as zero', () => {

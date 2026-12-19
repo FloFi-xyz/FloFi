@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import * as sdk from '@cloak.dev/sdk';
-import { getAddressEncoder, getProgramDerivedAddress, address as kitAddress } from '@solana/kit';
+import { getAddressEncoder, getBase58Decoder, getProgramDerivedAddress, address as kitAddress } from '@solana/kit';
 import { JUPITER_SOLANA_MAINNET } from '@defi-workflow-engine/action-registry';
+import type { ManagedDeposit } from '../server/cloak-deposit';
 import type { CloakAccount } from './account';
 import type { AccountScan } from './recovery';
 import type { OperationKind, OperationRecord } from './journal';
@@ -9,7 +10,7 @@ import { privacyMint } from './provider';
 import { privacyWalletMode } from './vault';
 import { cloakSwapQuote } from '../app/cloak-quote-action';
 import { cloakRpc, retryRead } from './rpc';
-import { cloakExecutionGate } from '../app/cloak-execution-action';
+import { cloakExecutionGate, cloakExternalDepositGate } from '../app/cloak-execution-action';
 
 /**
  * BUILD-PRIVACY-003: Cloak operations on Solana Mainnet for SOL, USDC and USDT, following FloFi's lifecycle:
@@ -51,16 +52,36 @@ export type OperationPlan = {
 
 /** Review is valid for this long: fees, balances and swap quotes are read again after it. */
 export const REVIEW_TTL_MS = 120_000;
-// Solana's base fee per signature. A deposit is one signature, or two when the SPL path creates its own lookup table.
-const SIGNATURE_LAMPORTS = 5_000n;
-// SDK README: an SPL deposit without the relay's shared lookup table creates a reclaimable table (about 0.0056 SOL rent).
-const SPL_TABLE_RENT_LAMPORTS = 5_600_000n;
+// What a deposit costs the wallet besides its amount: two signature checks (the wallet and Cloak's risk quote) plus the SDK's priority fee,
+// and the rent of the accounts it creates (two one-byte nullifier markers and the risk nonce). Rent is read from the chain at Review.
+// The server's pre-sign review refuses a simulated debit above its own fixed ceiling (server/cloak-deposit.ts).
+const DEPOSIT_FEES_LAMPORTS = 130_000n;
+// The SDK's own lookup table (its fallback when Cloak's relay table is unavailable) holds at most 20 addresses after a 56-byte header.
+const LOOKUP_TABLE_BYTES = 56n + 20n * 32n;
+async function depositRent(rpc: sdk.CloakRpc, signal: AbortSignal) {
+  const [marker, empty, table] = await Promise.all([1n, 0n, LOOKUP_TABLE_BYTES].map(size =>
+    rpc.getMinimumBalanceForRentExemption(size, { commitment: 'confirmed' }).send({ abortSignal: signal })));
+  return { accounts: 2n * BigInt(marker!) + BigInt(empty!), keep: BigInt(empty!), table: BigInt(table!) };
+}
+type ManagedContext = { review: ManagedDeposit; receipt: string; noteSalt: bigint };
+// Keep salts out of serializable plans, server actions and journals. Recreate the note from the live owner at execution.
+const managedReviews = new WeakMap<OperationPlan, ManagedContext>();
 // Protocol minimums (SDK README, "Fees and limits"): DepositTooSmall below these.
 const MINIMUM_DEPOSIT: Readonly<Record<PrivacyAsset, bigint>> = { SOL: 10_000_000n, USDC: 1_000_000n, USDT: 1_000_000n };
 const TOKEN_PROGRAM = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', ATA_PROGRAM = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL';
 const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 export class CloakOperationError extends Error {}
+/** Journal code of a deposit whose wallet signed it more than once (see reconcileOperation). */
+const RESIGNED = 'CLOAK_DEPOSIT_RESIGNED';
+/** A deposit settled from its note in a verified scan, not from a transaction status. */
+const FROM_NOTE = 'CLOAK_SETTLED_FROM_NOTE';
+/** A signed-once deposit whose transaction can no longer land and is unknown to the chain; the next verified scan concludes it. */
+const EXPIRING = 'CLOAK_DEPOSIT_EXPIRING';
+/** How much later than the EXPIRING mark a scan must have started before its missing note concludes the deposit. */
+const EXPIRY_SETTLE_MS = 30_000;
+/** How long past its Review deadline an unsigned (AUTHORIZED) record is left alone, and a just-authenticated spend to its own tab. */
+const ABANDONED_MARGIN_MS = 5 * 60_000;
 const refuse = (code: string): never => { throw new CloakOperationError(code); };
 const hex = (data: ArrayBuffer) => [...new Uint8Array(data)].map(b => b.toString(16).padStart(2, '0')).join('');
 const randomId = () => hex(crypto.getRandomValues(new Uint8Array(16)).buffer);
@@ -102,10 +123,12 @@ async function associatedTokenAccount(owner: string, mint: string) {
 async function publicBalance(rpc: sdk.CloakRpc, owner: string, asset: PrivacyAsset, signal: AbortSignal) {
   const lamports = (await rpc.getBalance(sdk.toAddress(owner), { commitment: 'confirmed' }).send({ abortSignal: signal })).value;
   if (asset === 'SOL') return { asset: BigInt(lamports), lamports: BigInt(lamports) };
+  const source = await associatedTokenAccount(owner, privacyMint(asset));
   const { value } = await rpc.getTokenAccountsByOwner(sdk.toAddress(owner), { mint: sdk.toAddress(privacyMint(asset)) },
     { commitment: 'confirmed', encoding: 'jsonParsed' }).send({ abortSignal: signal });
   let total = 0n;
-  for (const entry of value as readonly { account: { data: { parsed?: { info?: { tokenAmount?: { amount?: string } } } } } }[]) {
+  for (const entry of value as readonly { pubkey: string; account: { data: { parsed?: { info?: { tokenAmount?: { amount?: string } } } } } }[]) {
+    if (entry.pubkey !== source) continue;
     const amount = entry.account.data.parsed?.info?.tokenAmount?.amount;
     if (typeof amount !== 'string' || !/^\d+$/.test(amount)) return refuse('CLOAK_PUBLIC_BALANCE_UNAVAILABLE');
     total += BigInt(amount);
@@ -122,15 +145,32 @@ export async function prepareOperation(account: CloakAccount, scan: AccountScan,
   const base = { id: randomId(), wallet: account.address, expiresAt: Date.now() + REVIEW_TTL_MS };
   if (intent.kind !== 'swap' && !['SOL', 'USDC', 'USDT'].includes(intent.asset)) refuse('CLOAK_ASSET_UNSUPPORTED');
   let plan: Omit<OperationPlan, 'digest'>;
+  let managed: ManagedContext | undefined;
   switch (intent.kind) {
     case 'deposit': {
-      if (privacyWalletMode(account.session) !== 'full') refuse('CLOAK_WALLET_DEPOSIT_UNSUPPORTED');
+      const mode = privacyWalletMode(account.session);
+      if (!mode) refuse('CLOAK_WALLET_DEPOSIT_UNSUPPORTED');
       if (intent.amount < MINIMUM_DEPOSIT[intent.asset]) refuse('CLOAK_DEPOSIT_BELOW_MINIMUM');
       const balance = await retryRead(() => publicBalance(rpc(), account.address, intent.asset, signal), signal)
         .catch(cause => cause instanceof CloakOperationError ? Promise.reject(cause) : refuse('CLOAK_PUBLIC_BALANCE_UNAVAILABLE'));
-      const networkFee = intent.asset === 'SOL' ? SIGNATURE_LAMPORTS : 2n * SIGNATURE_LAMPORTS + SPL_TABLE_RENT_LAMPORTS;
+      const rent = await retryRead(() => depositRent(rpc(), signal), signal).catch(() => refuse('CLOAK_PUBLIC_BALANCE_UNAVAILABLE'));
+      // An SPL deposit from an external wallet may have to create the SDK's own lookup table first (one more signature and its rent).
+      const networkFee = DEPOSIT_FEES_LAMPORTS + rent.accounts + (intent.asset !== 'SOL' && mode === 'full' ? 5_000n + rent.table : 0n);
       if (balance.asset < intent.amount) refuse('CLOAK_PUBLIC_BALANCE_INSUFFICIENT');
-      if (balance.lamports < networkFee + (intent.asset === 'SOL' ? intent.amount : 0n)) refuse('CLOAK_NETWORK_FEE_UNAVAILABLE');
+      // The wallet must also keep Solana's minimum for an account: a deposit that leaves less fails on chain.
+      if (balance.lamports < networkFee + rent.keep + (intent.asset === 'SOL' ? intent.amount : 0n)) refuse('CLOAK_NETWORK_FEE_UNAVAILABLE');
+      if (mode === 'messages') {
+        const { owner, nk } = account.keys();
+        const { utxo, noteSalt } = await sdk.createRecoverableDepositUtxo({ amount: intent.amount, viewingKeyNk: nk, ownerUtxoKeypair: owner,
+          mintAddress: sdk.toAddress(privacyMint(intent.asset)) });
+        const commitment = (await sdk.computeUtxoCommitment(utxo)).toString(16).padStart(64, '0');
+        const review = { ...base, asset: intent.asset, amount: String(intent.amount), commitment };
+        account.check();
+        const { floFiDepositReview } = await import('../app/flofi-wallet-action');
+        const receipt = await floFiDepositReview(review).catch(() => null);
+        if (!receipt) return refuse('CLOAK_WALLET_DEPOSIT_UNSUPPORTED');
+        managed = { review, receipt, noteSalt };
+      }
       plan = { ...base, kind: 'deposit', asset: intent.asset, amount: intent.amount, gross: intent.amount, protocolFee: 0n, networkFee, change: 0n,
         inputs: [], recipient: null, publicBalance: balance.asset };
       break;
@@ -185,7 +225,9 @@ export async function prepareOperation(account: CloakAccount, scan: AccountScan,
     }
   }
   account.check();
-  return { ...plan, digest: await planDigest(plan) };
+  const prepared = { ...plan, digest: await planDigest(plan) };
+  if (managed) managedReviews.set(prepared, managed);
+  return prepared;
 }
 
 /** What the record keeps: no notes, keys or blindings; a private recipient is shortened. */
@@ -205,7 +247,66 @@ type WalletFeatures = {
  * Cloak's own bridge to the connected Wallet Standard wallet: the wire bytes go to `solana:signTransaction` and a relay
  * preimage to `solana:signMessage`. FloFi's ordinary signing helpers are untouched. Each prompt first re-checks the session.
  */
-function walletSigner(account: CloakAccount, expiresAt: number) {
+type Signing = {
+  /** A signed deposit left this signer for the SDK. From then on no refusal, rejection or error proves that nothing was sent. */
+  deposit: boolean;
+  /** The SDK's lookup-table transaction was signed (and is sent by the SDK): public SOL moved even if the deposit itself never does. */
+  table: boolean;
+  /**
+   * Runs before signed deposit bytes are handed to the SDK: the journal learns the transaction's signature first, with a block height
+   * after which that transaction can no longer land (absent when it could not be read).
+   */
+  onDeposit: (signature: Uint8Array, validUntil?: number) => Promise<void>;
+  /** A message signature left this signer for the SDK. Cloak's relay accepts a spend only with one, so before it nothing can be sent. */
+  message: boolean;
+  /** Runs before the first message signature is handed to the SDK: the journal learns that the wallet has signed. */
+  onMessage: () => Promise<void>;
+  /** The proof and public inputs (nullifiers, commitment, amount) of the first deposit request of this run. */
+  proof?: string;
+};
+/**
+ * The SDK may ask for the same deposit again (a fresh blockhash after an expiry or a transport error). The chain lets a deposit's
+ * nullifiers land once, so a second signature is safe only for the SAME proof and public inputs: anything else could be a second deposit.
+ */
+async function sameDeposit(signing: Signing, transaction: Uint8Array): Promise<boolean> {
+  const { parseTransaction, parseMessageV0 } = await import('@defi-workflow-engine/reference-compiler');
+  let proof: string;
+  try {
+    const data = parseMessageV0(parseTransaction(transaction).message).instructions.at(-1)!.data;
+    if (data.length !== 581) return false;
+    proof = Array.from(data.subarray(1, 521), byte => byte.toString(16).padStart(2, '0')).join('');
+  } catch { return false; }
+  if (signing.proof === undefined) signing.proof = proof;
+  return signing.proof === proof;
+}
+/**
+ * Whether a failed execution provably sent nothing, so its record can end FAILED and release what it reserved. A deposit moves funds only
+ * through a transaction signed here: until one left the signer nothing can have been sent, whatever stopped the run; once one did, a later
+ * refusal or a declined second prompt says nothing about the first. Spends are submitted by Cloak's relay after the wallet authenticates
+ * the request with a message signature: until one left the signer nothing can have been sent either, and after that only the wallet's
+ * own refusal of a later prompt is known to have sent nothing.
+ */
+export function failedBeforeSubmission(kind: OperationKind, signed: boolean, message: string): boolean {
+  // `signed`: a signed deposit transaction (deposits) or any message signature (spends) left the signer for the SDK.
+  if (kind === 'deposit' || !signed) return !signed;
+  return /^(?:User rejected|User denied|FLOFI_WALLET_REJECTED|InvalidCloakAddress)\b/i.test(message);
+}
+
+/**
+ * A deposit transaction's blockhash is at most as recent as the chain at the moment the wallet is asked, and stays valid for 150 blocks.
+ * The read may come from a node that lags, so the bound adds as many again: past it, the transaction cannot land.
+ */
+const BLOCKHASH_BLOCKS = 150, LAG_BLOCKS = 150;
+async function depositBound(): Promise<number | undefined> {
+  try {
+    const height = Number(await cloakRpc().getBlockHeight({ commitment: 'confirmed' }).send({ abortSignal: AbortSignal.timeout(4_000) }));
+    return Number.isSafeInteger(height) && height > 0 ? height + BLOCKHASH_BLOCKS + LAG_BLOCKS : undefined;
+  } catch { return undefined; }
+}
+
+function walletSigner(account: CloakAccount, expiresAt: number, signing: Signing, managed?: ManagedContext, external?: ManagedDeposit) {
+  let managedPrompted = false;
+  const wire = (bytes: Uint8Array) => { let text = ''; for (const byte of bytes) text += String.fromCharCode(byte); return btoa(text); };
   const checkPrompt = () => {
     account.check();
     if (Date.now() > expiresAt) refuse('CLOAK_REVIEW_EXPIRED');
@@ -219,16 +320,73 @@ function walletSigner(account: CloakAccount, expiresAt: number) {
     if (!(signature instanceof Uint8Array) || signature.byteLength !== 64) return refuse('CLOAK_WALLET_RESPONSE_INVALID');
     if (result!.signedMessage instanceof Uint8Array &&
         (result!.signedMessage.length !== message.length || result!.signedMessage.some((b, i) => b !== message[i]))) return refuse('CLOAK_WALLET_RESPONSE_INVALID');
+    // The journal learns that the wallet signed before the signature goes anywhere (see `Signing.onMessage`).
+    if (!signing.message) { await signing.onMessage(); signing.message = true; }
     return signature.slice();
   }
   const signer = sdk.signerFromTransactionBytes({
     address: sdk.toAddress(account.address),
     async signTransaction(transaction) {
       checkPrompt();
+      if (managed) {
+        // A retry after returning signed bytes could be a second deposit. Leave that outcome for reconciliation.
+        if (managedPrompted) return refuse('CLOAK_OUTCOME_UNKNOWN');
+        // Check the encrypted recovery note locally. The server independently checks its envelope, owner,
+        // amount, output commitment and simulation, but deliberately cannot decrypt it.
+        // A lookup-table transaction (the SDK's self-funded fallback) is not a reviewed deposit: FloFi Wallet never signs it.
+        const { parseTransaction, parseMessageV0 } = await import('@defi-workflow-engine/reference-compiler');
+        let data: Uint8Array | undefined, legacy = false;
+        try {
+          const message = parseTransaction(transaction).message;
+          legacy = (message[0]! & 0x80) === 0;
+          data = legacy ? undefined : parseMessageV0(message).instructions.at(-1)?.data;
+        } catch { data = undefined; }
+        if (legacy) return refuse('CLOAK_LOOKUP_TABLE_REQUIRED');
+        if (!data || data.length !== 581) return refuse('CLOAK_WALLET_DEPOSIT_UNSUPPORTED');
+        const note = await sdk.decryptCompactChainNote(data.slice(524), account.keys().nk, [managed.review.commitment]).catch(() => null);
+        if (note?.noteSalt !== managed.noteSalt) return refuse('CLOAK_WALLET_DEPOSIT_UNSUPPORTED');
+        const { signReviewedDeposit } = await import('../wallet/flofi-privy-signer');
+        checkPrompt();
+        managedPrompted = true;
+        const bound = depositBound();
+        const signed = await signReviewedDeposit(managed.review, managed.receipt, transaction, checkPrompt);
+        checkPrompt();
+        await signing.onDeposit(signed.slice(1, 65), await bound);
+        signing.deposit = true;
+        return signed;
+      }
+      let lookup = false;
+      // Read while the server reviews and the wallet asks: the bound costs the deposit no time.
+      const bound = external ? depositBound() : undefined;
+      if (external) {
+        // BUILD-PRIVACY-010 P07: the server checks the unsigned SDK bytes before the wallet is asked: the pinned deposit layout, this
+        // account's wallet, the reviewed asset, amount and commitment, and a simulation. A refusal here means THIS request was not signed;
+        // whether an earlier one of the same deposit was is what `signing` remembers (the SDK asks again after an expired blockhash).
+        // Only the SDK's own lookup-table fallback is a legacy message; every deposit is v0.
+        const { parseTransaction } = await import('@defi-workflow-engine/reference-compiler');
+        try { lookup = (parseTransaction(transaction).message[0]! & 0x80) === 0; } catch { return refuse('CLOAK_WALLET_DEPOSIT_UNSUPPORTED'); }
+        if (!lookup && !await sameDeposit(signing, transaction)) return refuse(signing.deposit ? 'CLOAK_OUTCOME_UNKNOWN' : 'CLOAK_WALLET_DEPOSIT_UNSUPPORTED');
+        const allowed = await cloakExternalDepositGate(account.accountId, external, wire(transaction), lookup).catch(() => false);
+        checkPrompt();
+        if (!allowed) return refuse(signing.deposit ? 'CLOAK_OUTCOME_UNKNOWN' : 'CLOAK_WALLET_DEPOSIT_UNSUPPORTED');
+      }
       const [result] = await features['solana:signTransaction'].signTransaction({ account: session.account, transaction, chain: session.chain });
       checkPrompt();
       if (!result || !(result.signedTransaction instanceof Uint8Array)) return refuse('CLOAK_WALLET_RESPONSE_INVALID');
-      return result.signedTransaction;
+      const signed = result.signedTransaction;
+      if (external) {
+        // FloFi's route relays only the reviewed layout. A wallet that returns other bytes (an added instruction, another fee) is told so
+        // here, before anything is sent, instead of being refused after the fact.
+        const { signedSameTransaction } = await import('../wallet/flofi-solana-wallet');
+        if (!signedSameTransaction(transaction, signed)) return refuse('CLOAK_WALLET_CHANGED_TRANSACTION');
+        // A signature by another key (a wallet that switched its account without saying so) would be journaled and then refused by the
+        // route: it is refused here instead, while nothing of this request has been recorded or sent.
+        const { verifyEd25519 } = await import('@defi-workflow-engine/reference-compiler');
+        if (!verifyEd25519(signed.slice(1, 65), transaction.slice(65), account.address)) return refuse(signing.deposit ? 'CLOAK_OUTCOME_UNKNOWN' : 'CLOAK_WALLET_SIGNATURE_INVALID');
+        if (lookup) signing.table = true;
+        else { await signing.onDeposit(signed.slice(1, 65), await bound); signing.deposit = true; }
+      }
+      return signed;
     },
     signMessage,
   });
@@ -244,6 +402,15 @@ export type ExecutionProgress = (stage: 'claimed' | 'proving' | 'signing' | 'sub
  */
 export async function executeOperation(account: CloakAccount, plan: OperationPlan, progress: ExecutionProgress = () => {},
   batchId?: string): Promise<OperationRecord> {
+  await admitOperation(account, plan);
+  return admitted(account, plan, progress, batchId);
+}
+
+/**
+ * Every refusal that precedes the journal: nothing is recorded, claimed or asked of the wallet. Callers that claim something else for
+ * the operation first (a scheduled run, a recovery step) ask this before they do, so a refusal here does not use that claim up.
+ */
+export async function admitOperation(account: CloakAccount, plan: OperationPlan): Promise<void> {
   account.check();
   if (Date.now() > plan.expiresAt) refuse('CLOAK_REVIEW_EXPIRED');
   if (plan.wallet !== account.address) refuse('CLOAK_WALLET_CHANGED');
@@ -257,22 +424,51 @@ export async function executeOperation(account: CloakAccount, plan: OperationPla
     refuse('CLOAK_SIMILAR_OPERATION_OPEN');
   // BUILD-PRIVACY-009: the operator's emergency pause and the staging session, checked before anything is recorded or any wallet prompt.
   // Private sends, withdrawals and swaps are submitted by Cloak's relay, not through FloFi's route, so the route alone cannot pause them.
-  const gate = await cloakExecutionGate().catch(() => ({ ok: false as const, code: 'CLOAK_UNAVAILABLE' }));
+  const gate = await cloakExecutionGate(account.accountId, plan.kind === 'deposit' ? account.address : undefined).catch(() => ({ ok: false as const, code: 'CLOAK_UNAVAILABLE' }));
   if (!gate.ok) refuse(gate.code);
+}
+
+async function admitted(account: CloakAccount, plan: OperationPlan, progress: ExecutionProgress, batchId?: string): Promise<OperationRecord> {
   const { owner, nk } = account.keys();
   const connection = cloakRpc();
-  const { signer, signMessage } = walletSigner(account, plan.expiresAt);
-  const common = { connection, programId: sdk.CLOAK_PROGRAM_ID, relayUrl: sdk.CLOAK_PRODUCTION_RELAY_URL, walletPublicKey: sdk.toAddress(account.address), signMessage,
-    chainNoteViewingKeyNk: nk, ownerUtxoKeypair: owner, onProgress: () => progress('proving') };
-
+  const managed = managedReviews.get(plan);
+  if (plan.kind === 'deposit' && privacyWalletMode(account.session) !== (managed ? 'messages' : 'full')) refuse('CLOAK_REVIEW_CHANGED');
   let deposit: Awaited<ReturnType<typeof sdk.createRecoverableDepositUtxo>> | undefined, expected: bigint | undefined;
   if (plan.kind === 'deposit') {
-    deposit = await sdk.createRecoverableDepositUtxo({ amount: plan.amount, viewingKeyNk: nk, ownerUtxoKeypair: owner, mintAddress: sdk.toAddress(privacyMint(plan.asset)) });
+    deposit = await sdk.createRecoverableDepositUtxo({ ...managed ? { noteSalt: managed.noteSalt } : {}, amount: plan.amount, viewingKeyNk: nk, ownerUtxoKeypair: owner, mintAddress: sdk.toAddress(privacyMint(plan.asset)) });
     expected = await sdk.computeUtxoCommitment(deposit.utxo);
+    if (managed && managed.review.commitment !== expected.toString(16).padStart(64, '0')) refuse('CLOAK_REVIEW_CHANGED');
   }
+  // An external wallet's deposit is reviewed by the server from its public fields only, before the wallet prompt.
+  const external: ManagedDeposit | undefined = plan.kind === 'deposit' && !managed && expected !== undefined
+    ? { id: plan.id, wallet: plan.wallet, asset: plan.asset, amount: plan.amount.toString(), commitment: expected.toString(16).padStart(64, '0'), expiresAt: plan.expiresAt } : undefined;
+  const signing: Signing = { deposit: false, table: false, onDeposit: async () => undefined, message: false, onMessage: async () => undefined };
+  const { signer, signMessage } = walletSigner(account, plan.expiresAt, signing, managed, external);
+  const common = { connection, programId: sdk.CLOAK_PROGRAM_ID, relayUrl: sdk.CLOAK_PRODUCTION_RELAY_URL, walletPublicKey: sdk.toAddress(account.address), signMessage,
+    chainNoteViewingKeyNk: nk, ownerUtxoKeypair: owner, onProgress: () => progress('proving') };
   const record = await account.journal.prepare({ ...recordOf(plan, expected), ...batchId ? { batchId } : {} });
   progress('claimed');
-  await account.journal.transition(record.id, 'AUTHORIZED');
+  let current = await account.journal.transition(record.id, 'AUTHORIZED');
+  // A deposit's signature is on record before its signed bytes go anywhere: reconciliation can follow that transaction even if this tab
+  // never hears back. A later signature of the same deposit (the SDK signs again after an expired blockhash) replaces it and is marked:
+  // from then on one signature's failure no longer proves that the deposit did not land.
+  signing.onDeposit = async (bytes, validUntil) => {
+    current = await account.journal.transition(record.id, 'SUBMITTED', { signature: getBase58Decoder().decode(bytes), ...validUntil ? { validUntil } : {},
+      ...current.state === 'SUBMITTED' ? { code: RESIGNED } : {} });
+  };
+  // A spend is submitted by Cloak's relay once the wallet's message signature authenticates the request: the record leaves AUTHORIZED
+  // before that signature goes anywhere, so an AUTHORIZED record always means that nothing signed has left this browser. A deposit's own
+  // message signatures (the viewing-key registration, the risk quote) move no funds: its transaction signature is what is journaled.
+  if (plan.kind !== 'deposit') signing.onMessage = async () => { current = await account.journal.transition(record.id, 'SUBMITTED'); };
+  // Another reconciler (a Refresh, another tab or device) may move this record while the SDK works: its stored outcome wins.
+  const settle = async (state: OperationRecord['state'], patch: Parameters<CloakAccount['journal']['transition']>[2]) => {
+    try { return await account.journal.transition(record.id, state, patch); }
+    catch (cause) {
+      const stored = cause instanceof Error && cause.message === 'CLOAK_OPERATION_STATE_INVALID' ? (await account.journal.list()).find(entry => entry.id === record.id) : undefined;
+      if (!stored) throw cause;
+      return stored;
+    }
+  };
   let signature: string | undefined;
   try {
     progress('signing');
@@ -305,14 +501,22 @@ export async function executeOperation(account: CloakAccount, plan: OperationPla
     }
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : '';
-    // Refused before anything was sent (rejected prompt, preflight, validation): safe to release. Anything else may have moved funds.
-    const before = /^(?:User rejected|User denied|FLOFI_WALLET_REJECTED|InvalidCloakAddress|DepositTooSmall)\b/i.test(message);
+    // Provably nothing sent: safe to release. Anything else may have moved funds and is left to reconciliation.
+    const before = failedBeforeSubmission(plan.kind, plan.kind === 'deposit' ? signing.deposit : signing.message, message);
     const swapRefunded = plan.kind === 'swap' && /^Swap refunded:/i.test(message);
-    return account.journal.transition(record.id, swapRefunded ? 'REFUNDED' : before ? 'FAILED' : 'UNCERTAIN',
-      { code: cause instanceof CloakOperationError ? cause.message : swapRefunded ? 'CLOAK_SWAP_REFUNDED' : before ? 'CLOAK_OPERATION_REFUSED' : 'CLOAK_OUTCOME_UNKNOWN' });
+    // The code explains the state it is stored with. An unknown outcome is never explained by the refusal that interrupted it ("this
+    // Review expired", "the wallet changed the transaction"); a lookup table that was signed for is mentioned, never "nothing happened".
+    const refusal = cause instanceof CloakOperationError && cause.message !== 'CLOAK_OUTCOME_UNKNOWN' ? cause.message : 'CLOAK_OPERATION_REFUSED';
+    const code = swapRefunded ? 'CLOAK_SWAP_REFUNDED' : !before ? current.resigned ? RESIGNED : 'CLOAK_OUTCOME_UNKNOWN'
+      : signing.table ? 'CLOAK_TABLE_SIGNED_DEPOSIT_NOT_SENT' : refusal;
+    return settle(swapRefunded ? 'REFUNDED' : before ? 'FAILED' : 'UNCERTAIN', { code });
   }
   progress('submitted', signature);
-  const submitted = await account.journal.transition(record.id, 'SUBMITTED', /^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(signature ?? '') ? { signature } : {});
+  const valid = /^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(signature ?? '');
+  // A deposit is already SUBMITTED with the signature its wallet returned, and a spend since its wallet authenticated it; the SDK reports
+  // the transaction that was confirmed (for a deposit signed more than once, that marks the record: journal `resigned`).
+  const submitted = current.state === 'SUBMITTED' && (!valid || current.signature === signature) ? current
+    : await settle('SUBMITTED', valid ? { signature: signature! } : {});
   progress('settling');
   return reconcileOperation(account, submitted);
 }
@@ -328,8 +532,9 @@ export async function reconcileOperation(account: CloakAccount, record: Operatio
   // BUILD-PRIVACY-009: another reconciler (a Refresh, another tab or device) may have moved the record first. Its stored state wins; a
   // stale transition must not turn a submitted operation into an error the person might "retry".
   const move = async (state: OperationRecord['state'], patch?: Parameters<CloakAccount['journal']['transition']>[2]) => {
-    if (record.state === state) return record;
-    try { return await account.journal.transition(record.id, state, patch); }
+    if (record.state === state && (patch?.code === undefined || patch.code === record.code)) return record;
+    // Decided from this snapshot: if the record meanwhile holds another signature (its wallet signed the deposit again), nothing is written.
+    try { return await account.journal.transition(record.id, state, patch, { signature: record.signature }); }
     catch (cause) {
       if (!(cause instanceof Error) || cause.message !== 'CLOAK_OPERATION_STATE_INVALID') throw cause;
       const stored = (await account.journal.list()).find(entry => entry.id === record.id);
@@ -338,21 +543,53 @@ export async function reconcileOperation(account: CloakAccount, record: Operatio
     }
   };
   const rpc = cloakRpc(), signal = AbortSignal.any([account.expired, AbortSignal.timeout(Math.max(20_000, attempts * 3_000))]);
+  const resigned = record.resigned === true || record.code === RESIGNED;
   if (record.signature) {
+    // Whether the last read answered, and answered that no node knows this transaction.
+    let unknown = false;
     for (let attempt = 0; attempt < attempts; attempt++) {
       // A read that keeps failing leaves the record as it is (reconciled again later); it never decides an outcome.
       let status;
+      unknown = false;
       try { [status] = (await retryRead(() => rpc.getSignatureStatuses([record.signature as never], { searchTransactionHistory: true }).send({ abortSignal: signal }), signal)).value; }
       catch { break; }
+      unknown = status === null || status === undefined;
+      // A deposit that was signed more than once: this signature failing (its nullifiers already exist) is what an earlier one landing
+      // looks like. Only the note itself, or nothing, decides it.
+      if (status?.confirmationStatus === 'finalized' && status.err && record.kind === 'deposit' && resigned) break;
       if (status?.confirmationStatus === 'finalized' && status.err) return move('FAILED', { code: 'CLOAK_TRANSACTION_FAILED' });
       if (status?.confirmationStatus === 'finalized') return move('FINALIZED');
       if (attempt + 1 < attempts) await new Promise(resolve => setTimeout(resolve, 2_000));
       account.check();
     }
+    // The recorded signature may be an earlier one of the same deposit: the note itself, in a verified scan, settles it.
+    // Settled from the note: the recorded signature may not be the transaction that landed, and is not shown as if it were.
+    if (record.kind === 'deposit' && record.expectedCommitment && scan?.unspent.has(record.expectedCommitment)) return move('FINALIZED', { code: FROM_NOTE });
+    if (resigned) return move('UNCERTAIN', { code: RESIGNED });
+    // BUILD-PRIVACY-010: a deposit whose only transaction can no longer land ends "Not executed" instead of staying open for good. Two
+    // readings, never one: first the finalized chain is past the transaction's bound while no node knows it (marked EXPIRING); then a
+    // verified scan STARTED after that mark still lacks the note and the transaction is still unknown. Signed once only: with a second
+    // signature the recorded transaction is not the only one that could have landed.
+    if (record.kind === 'deposit' && unknown && record.validUntil && record.expectedCommitment) {
+      if (record.code === EXPIRING && scan && scan.at > record.updatedAt + EXPIRY_SETTLE_MS) return move('FAILED', { code: 'CLOAK_DEPOSIT_EXPIRED' });
+      if (record.code !== EXPIRING) {
+        let finalized: number | undefined;
+        try { finalized = Number(await retryRead(() => rpc.getBlockHeight({ commitment: 'finalized' }).send({ abortSignal: signal }), signal)); } catch { finalized = undefined; }
+        if (finalized !== undefined && finalized > record.validUntil) return move('UNCERTAIN', { code: EXPIRING });
+      } else return record;
+    }
     return move('UNCERTAIN', { code: 'CLOAK_FINALITY_PENDING' });
   }
-  // A concurrent device may still be waiting for its wallet. Never overwrite its in-flight authorization.
-  if (record.state === 'AUTHORIZED' && !(record.expectedCommitment && scan?.unspent.has(record.expectedCommitment))) return record;
+  if (record.state === 'AUTHORIZED') {
+    if (record.expectedCommitment && scan?.unspent.has(record.expectedCommitment)) return move('FINALIZED', { code: FROM_NOTE });
+    // BUILD-PRIVACY-010: a guarded record that is still AUTHORIZED had nothing signed leave the browser (see `Signing`), and after the
+    // Review's deadline nothing can be signed for it any more: a closed tab, a reload or a lock during proving or at the wallet prompt
+    // ends "Not executed" and releases what it reserved, instead of blocking the same payment for good. The margin covers another device
+    // of this account whose clock differs; its late journal write would then be refused and its signature never released.
+    if (record.guarded && scan && Date.now() > record.createdAt + REVIEW_TTL_MS + ABANDONED_MARGIN_MS) return move('FAILED', { code: 'CLOAK_NOT_SIGNED' });
+    // A concurrent tab or device may still be waiting for its wallet. Never overwrite its in-flight authorization.
+    return record;
+  }
   // Without a signature, compare with a fresh index scan: no per-user lookup ever reaches an RPC.
   if (!scan) return move('UNCERTAIN', { code: 'CLOAK_OUTCOME_UNKNOWN' });
   // An absent input could have been consumed by a different spend. Index lag and elapsed time prove neither failure nor settlement.
@@ -365,7 +602,11 @@ export async function reconcileOpen(account: CloakAccount, scan: AccountScan) {
   const results: OperationRecord[] = [];
   // BUILD-PRIVACY-009: one status pass per record at unlock and refresh, so an operation that never finalizes cannot hold the balance for a
   // minute on every read. The long finality wait belongs to the operation just executed (executeOperation).
-  for (const record of await account.journal.open()) results.push(await reconcileOperation(account, record, scan, 1));
+  for (const record of await account.journal.open()) {
+    // A spend the wallet has just authenticated is still with the relay in the tab that runs it: its outcome is that tab's to record.
+    if (record.state === 'SUBMITTED' && !record.signature && Date.now() < record.updatedAt + ABANDONED_MARGIN_MS) { results.push(record); continue; }
+    results.push(await reconcileOperation(account, record, scan, 1));
+  }
   // Never authorized: a Review that was left alone. Its reservations are released.
   for (const record of await account.journal.list()) {
     if (record.state === 'PREPARED' && Date.now() - record.createdAt > REVIEW_TTL_MS) results.push(await account.journal.transition(record.id, 'CANCELLED'));

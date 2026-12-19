@@ -38,12 +38,14 @@ export type CloakMainnet = { genesis: string; program: string; slot: string; poo
  * RPC (privacy/rpc.ts); a server or the documented operator command uses the registry's public endpoint, which serves non-browser clients.
  * Errors are stage codes: CLOAK_RPC_UNAVAILABLE (could not read), CLOAK_NETWORK_MISMATCH, CLOAK_POOL_MISMATCH, CLOAK_SDK_MISMATCH.
  */
+// A sign-in wall in front of FloFi's route (privacy/rpc.ts) keeps its own code; everything else is "unavailable".
+const readFailure = (cause: unknown) => cause instanceof Error && cause.message === 'CLOAK_READS_BLOCKED' ? cause.message : 'CLOAK_RPC_UNAVAILABLE';
 export async function inspectCloakMainnet(rpc?: CloakRpc, retry: Retry = once): Promise<CloakMainnet> {
   const { CLOAK_PROGRAM_ID, getShieldPoolPDAs, toAddress, createCloakRpc, NATIVE_SOL_MINT } = await import('@cloak.dev/sdk');
   if (CLOAK_PROGRAM_ID !== program || NATIVE_SOL_MINT !== privacyMint('SOL')) throw new Error('CLOAK_SDK_MISMATCH');
   const client = rpc ?? createCloakRpc(JUPITER_SOLANA_MAINNET.rpc);
   const abortSignal = AbortSignal.timeout(15000);
-  const read = async <T>(call: () => Promise<T>) => { try { return await retry(call, abortSignal); } catch { throw new Error('CLOAK_RPC_UNAVAILABLE'); } };
+  const read = async <T>(call: () => Promise<T>) => { try { return await retry(call, abortSignal); } catch (cause) { throw new Error(readFailure(cause), { cause }); } };
   const genesis = await read(() => client.getGenesisHash().send({ abortSignal }));
   if (genesis !== JUPITER_SOLANA_MAINNET.genesisHash) throw new Error('CLOAK_NETWORK_MISMATCH');
   const pools = await Promise.all(assets.map(async asset => ({
@@ -63,5 +65,5 @@ export async function inspectCloakMainnetCached(rpc: CloakRpc, retry: Retry): Pr
   try {
     const slot = await retry(() => rpc.getSlot({ commitment: 'finalized' }).send({ abortSignal: AbortSignal.timeout(15000) }));
     return { ...identity, slot: BigInt(slot) > BigInt(identity.slot) ? slot.toString() : identity.slot };
-  } catch { throw new Error('CLOAK_RPC_UNAVAILABLE'); }
+  } catch (cause) { throw new Error(readFailure(cause), { cause }); }
 }

@@ -158,6 +158,14 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
   const language: Language = locale === 'PT' ? 'PT' : 'EN';
   const { evm, solana } = wallet;
   const revision = cloakSourceRevision();
+  const [privateView, setPrivateView] = useState(false);
+  useEffect(() => {
+    // A handoff link opens the private view; so does the reload the private panel asked for (private-balance.tsx), once.
+    const reloaded = (() => {
+      try { const asked = sessionStorage.getItem('flofi.private-view') === '1'; sessionStorage.removeItem('flofi.private-view'); return asked; } catch { return false; }
+    })();
+    if (revision && (location.hash.startsWith('#cloak=') || reloaded)) setPrivateView(true);
+  }, [revision]);
   const connected = Boolean(evm || solana);
   const assetsId = useId(), positionsId = useId(), needsId = useId(), currentId = useId();
   // The same answer the sidebar's wallet card shows; asked again here when it is older than a minute.
@@ -237,6 +245,15 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
           </div>
         </div>
 
+        {PrivateBalancePanel && revision && solana && <div className={styles.headActions} role="group" aria-label={language === 'PT' ? 'Saldos' : 'Balances'}>
+          <button type="button" className={privateView ? styles.outline : styles.primary} aria-pressed={!privateView} onClick={() => setPrivateView(false)}>
+            {language === 'PT' ? 'Saldo público' : 'Public balance'}</button>
+          <button type="button" className={privateView ? styles.primary : styles.outline} aria-pressed={privateView} onClick={() => setPrivateView(true)}>
+            {language === 'PT' ? 'Saldo privado' : 'Private balance'}</button>
+        </div>}
+        {PrivateBalancePanel && revision && solana && privateView ? <Suspense fallback={<p role="status">{language === 'PT' ? 'Carregando…' : 'Loading…'}</p>}>
+          <PrivateBalancePanel address={solana} revision={revision} language={language} prices={privatePrices(holdings)}/>
+        </Suspense> :
         <section className={styles.panel} aria-labelledby={assetsId} aria-busy={balances.loading}>
           <div className={styles.panelHead}>
             <h2 id={assetsId} className={styles.panelTitle}>{tr('Assets')}</h2>
@@ -274,7 +291,7 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
                 : tr('Prices: Chainlink USD feeds on Base, observed {0}. Values are estimates, not quotes.', pricesAt)}
               {updated && <> {tr('Updated {0}', updated)}</>}</p>}
           </div>}
-        </section>
+        </section>}
 
         <section className={styles.section} aria-labelledby={positionsId} aria-busy={positions.loading}>
           <div className={styles.sectionHead}>
@@ -302,12 +319,6 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
           {/* V2 UX cleanup 001: the coverage is named, not explained (the scan itself is unchanged). */}
           <p className={styles.note}>{tr('Position coverage')}</p>
         </section>
-
-        {/* BUILD-PRIVACY-002: after the existing sections, so a late wallet restore never moves them. */}
-        {PrivateBalancePanel && revision && solana && <Suspense fallback={null}>
-          <PrivateBalancePanel address={solana} revision={revision} language={language} prices={privatePrices(holdings)}
-            publicTotalUsd={portfolio && portfolio.unpricedCount === 0 ? portfolio.pricedTotalUsd : null}/>
-        </Suspense>}
 
         {wallet.bitcoin && <div className={styles.legacy}>{wallet.bitcoin}</div>}
 

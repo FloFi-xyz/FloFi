@@ -50,6 +50,10 @@
       "path": "apps/reference-dapp/src/accounts/account-store-schema19.pg.test.ts",
       "stage": "postgres"
     },
+    "app.accounts.privacy-journal-store.pg": {
+      "path": "apps/reference-dapp/src/accounts/privacy-journal-store.pg.test.ts",
+      "stage": "postgres"
+    },
     "app.accounts.bitcoin-wallet-links.pg": {
       "path": "apps/reference-dapp/src/accounts/bitcoin-wallet-links.pg.test.ts",
       "stage": "postgres"
@@ -3244,6 +3248,10 @@
     "app.server.cloak-rpc": {
       "path": "apps/reference-dapp/src/server/cloak-rpc.test.ts",
       "stage": "unit"
+    },
+    "app.server.cloak-deposit": {
+      "path": "apps/reference-dapp/src/server/cloak-deposit.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -3564,6 +3572,7 @@
         "flofi-channels",
         "flofi-chat",
         "flofi-frontend-ux",
+        "flofi-infrastructure-ci",
         "flofi-mcp",
         "flofi-protocol-integrations",
         "flofi-security",
@@ -3585,6 +3594,7 @@
         "apps/reference-dapp/src/domain/cloak-workflow.ts",
         "apps/reference-dapp/src/components/cloak-workflow.tsx",
         "apps/reference-dapp/src/privacy/account.ts",
+        "apps/reference-dapp/src/privacy/activity.ts",
         "apps/reference-dapp/src/privacy/build-gate.ts",
         "apps/reference-dapp/src/privacy/holder.ts",
         "apps/reference-dapp/src/privacy/journal.ts",
@@ -3595,6 +3605,8 @@
         "apps/reference-dapp/src/privacy/vault.ts",
         "apps/reference-dapp/src/privacy/rpc.ts",
         "apps/reference-dapp/src/server/cloak-rpc.ts",
+        "apps/reference-dapp/src/server/cloak-deposit.ts",
+        "apps/reference-dapp/playwright.cloak.config.ts",
         "apps/reference-dapp/src/app/api/privacy/solana-rpc/route.ts",
         "apps/reference-dapp/src/app/cloak-execution-action.ts"
       ],
@@ -3606,12 +3618,15 @@
         "app.privacy.operations",
         "app.server.cloak-deployment",
         "app.privacy.recovery",
-        "app.server.cloak-rpc"
+        "app.server.cloak-rpc",
+        "app.server.cloak-deposit",
+        "app.accounts.privacy-journal-store.pg"
       ],
       "gaps": [
         "Unit suites use isolated doubles: no wallet prompt, proof, relay submission or Mainnet settlement is exercised; owner financial acceptance is separate.",
         "Recovery is exercised through the real SDK against SDK-encoded index pages and synthetic tree accounts; live index evidence comes only from the operator-only recovery.live.test.ts (excluded from CI).",
-        "The staging Cloak bundle is certified by artifact checks; no CI browser job runs the staging variant against a wallet.",
+        "The staging variant's browser journeys (apps/reference-dapp/e2e/cloak.staging.ts, run by scripts/ci-cloak-bundle.sh inside the 'Cloak staging bundle' stage, not a browser-stage suite) use loopback fixtures for Solana and the Cloak note index and a message-only signer: no transaction is signed, no proof is generated and no relay is contacted.",
+        "The deposit layout policy is unit-tested on synthetic layouts; its agreement with finalized Mainnet deposits comes only from the operator-only cloak-deposit.live.test.ts (excluded from CI).",
         "Account journal requires migration 0045 and identical wallet, origin and account key continuity.",
         "Mixed workflows, live wallet acceptance and interrupted batch recovery require additional validation."
       ]
@@ -11953,6 +11968,7 @@
     }
   ],
   "requiredPostgresSuites": [
+    "app.accounts.privacy-journal-store.pg",
     "app.workflow-runs.user-funded-expiry.pg",
     "app.accounts.account-store-schema19.pg",
     "app.accounts.bitcoin-wallet-links.pg",

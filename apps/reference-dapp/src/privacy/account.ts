@@ -182,7 +182,7 @@ export async function unlockCloakAccount(session: SolanaSession, accountId: stri
       journal = bindJournal(synced.store, sealing);
       await journal.prune();
     } catch { check(); return stage('CLOAK_JOURNAL_UNAVAILABLE'); }
-    // Its own disposable database: "Delete Cloak records" removes every wallet's cursor on this device at once (forgetCloakRecords).
+    // Its own disposable database: "Delete private history" removes every wallet's cursor on this device at once (forgetCloakRecords).
     const cursors = cursorStore = await openJournalStore(CURSOR_DATABASE).catch(() => undefined);
     const indexCursor = cursors ? sealedCursorStore(cursors, sealing) : { load: async () => undefined, save: async () => undefined, clear: async () => undefined };
     const receiveAddress = sdk.encodeCloakAddress({ version: 2, utxoPubkey: owner.publicKey, viewingPubkey: sdk.deriveViewingKeyFromNk(nk).publicKey });

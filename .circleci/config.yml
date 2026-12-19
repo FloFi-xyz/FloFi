@@ -7,7 +7,7 @@
 #   hands it to the browser jobs through the workflow workspace (scripts/ci_build_artifact.py: bound to this revision and lockfile,
 #   digest-verified, extracted only into build-output paths). A workspace never crosses workflows, and no cache is involved.
 # - After governance: `certification-supply-chain` (dependency security, audit, SBOM; small runner), `certification-static` (typecheck,
-#   lint, schema drift; no database), `certification-checks` (PostgreSQL and fork suites) and `certification-unit` (its own package
+#   lint, schema drift and staging Cloak browser), `certification-checks` (PostgreSQL and fork suites) and `certification-unit` (its own package
 #   build, then the unit and contract suites), on large runners.
 # - After governance and the build: ten browser jobs on medium runners (the browser suites wait on loopback lifecycles and use under
 #   half of a large runner's CPU). Job 1 runs the critical tier first. The shards come from scripts/guarded-release-browser.mjs, which
@@ -287,9 +287,10 @@ jobs:
           paths:
             - flofi-build
       - record-certification
-  # Typecheck, lint and schema drift need no database or fork runtime, so they report beside the PostgreSQL job, not before it.
+  # Typecheck, lint and schema drift report beside the PostgreSQL job, not before it. The staging Cloak variant is built and exercised in a
+  # browser here too (scripts/ci-cloak-bundle.sh), which needs the job's disposable PostgreSQL and the headless shell.
   certification-static:
-    executor: certification-no-database
+    executor: certification
     steps:
       - prepare-certification
       - run:
@@ -312,13 +313,18 @@ jobs:
             set -euo pipefail
             source scripts/ci-observe.sh 'Schema drift'
             pnpm schemas:check
+      - wait-for-postgres
+      - bootstrap-browser
       - run:
-          name: "Cloak staging bundle (the staging Preview variant: Cloak compiled in, traces and client artifact gates)"
+          name: "Cloak staging bundle (the staging Preview variant: Cloak compiled in, traces, client artifact gates and its browser journeys)"
           no_output_timeout: 30m
           command: |
             set -euo pipefail
             source scripts/ci-observe.sh 'Cloak staging bundle'
             bash scripts/ci-cloak-bundle.sh
+      - store_artifacts:
+          path: apps/reference-dapp/test-results/cloak
+          destination: cloak-staging
       - record-certification
   certification-checks:
     executor: certification

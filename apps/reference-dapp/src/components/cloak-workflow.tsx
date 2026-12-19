@@ -8,7 +8,7 @@ import { cloakAccountFor, useCloak } from '../privacy/holder';
 import type { CanvasExecution } from '../domain/canvas-execution';
 import { prefixSettled, publicPrefix, type PublicPrefix, privateActions, privateSteps, privateWorkflow, type PrivateAction, type PrivateStep } from '../domain/cloak-workflow';
 import type { CloakSeed } from '../domain/cloak-intent';
-import { BatchComposer, OperationComposer, UnlockButton, useCloakEligibility } from '../appv2/private-balance';
+import { BatchComposer, CloakFailure, OperationComposer, UnlockButton, useCloakEligibility } from '../appv2/private-balance';
 import styles from '../appv2/page.module.css';
 
 const names = { EN: ['Deposit','Private transfer','Public withdrawal','Swap to public balance','Batch payments','Confidential payroll'],
@@ -36,7 +36,7 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
     try {
       await account.journal.saveDraft(id, JSON.stringify({ steps, id, revision, required }));
       setMessage(pt ? 'Salvo com criptografia.' : 'Saved encrypted.');
-    } catch { setMessage(pt ? 'Falha ao salvar.' : 'Save failed.'); }
+    } catch { setMessage(pt ? 'Não foi possível salvar.' : 'Could not save.'); }
   }
   async function list() {
     if (!account) return;
@@ -48,7 +48,7 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
       });
       setLibrary(drafts);
       setMessage(drafts.length ? '' : pt ? 'Nenhum fluxo salvo.' : 'No saved workflows.');
-    } catch { setMessage(pt ? 'Falha ao abrir.' : 'Open failed.'); }
+    } catch { setMessage(pt ? 'Não foi possível abrir os fluxos salvos.' : 'Could not open saved workflows.'); }
   }
   async function reopen(draft: typeof library[number]) {
     if (!account || locked.current) return;
@@ -64,37 +64,37 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
       setInstance(value => value + 1);
       setHeld(pending); locked.current = pending;
       setMessage('');
-    } catch { setMessage(pt ? 'Falha ao abrir.' : 'Open failed.'); }
+    } catch { setMessage(pt ? 'Não foi possível abrir os fluxos salvos.' : 'Could not open saved workflows.'); }
   }
   const last = cursor >= steps.length;
   return <div>
     {prefix && cursor === 0 && !held && !required && steps[0]?.action === 'deposit' &&
-      <button type="button" onClick={() => { setRequired(prefix); setInstance(v => v + 1); }}>
+      <button type="button" className={styles.outline} onClick={() => { setRequired(prefix); setInstance(v => v + 1); }}>
         {pt ? 'Depositar após finalizar as etapas públicas deste Canvas' : 'Deposit after this Canvas finishes its public steps'}</button>}
-    {required && <p role="status">{ready ? pt ? 'Etapas públicas conciliadas. Revise o depósito.' : 'Public steps reconciled. Review the deposit.'
+    {required && <p role="status" className={styles.note}>{ready ? pt ? 'Etapas públicas concluídas. Revise o depósito.' : 'Public steps complete. Review the deposit.'
       : pt ? 'Aguardando a execução pública deste fluxo no Canvas.' : 'Waiting for this workflow’s public execution on Canvas.'}</p>}
-    <ol>{workflow.nodes.map((node,i) => <li key={node.nodeId} aria-current={i === cursor ? 'step' : undefined}>
+    <ol className={styles.note}>{workflow.nodes.map((node,i) => <li key={node.nodeId} aria-current={i === cursor ? 'step' : undefined}>
       {label(steps[i]!.action)} {i < cursor ? '✓' : ''}
-      {editable && !cursor && !held && steps.length > 1 && <button type="button" aria-label={(pt ? 'Remover ' : 'Remove ') + (i+1)}
+      {editable && !cursor && !held && steps.length > 1 && <button type="button" className={styles.link} aria-label={`${pt ? 'Remover etapa' : 'Remove step'} ${i + 1}: ${label(steps[i]!.action)}`}
         onClick={() => edit(steps.filter((_,index) => index !== i))}>×</button>}
     </li>)}</ol>
     {editable && !cursor && !held && <div className={styles.headActions}>
-      <select aria-label={pt ? 'Adicionar etapa' : 'Add step'} value="" onChange={event => {
+      <select className={styles.select} aria-label={pt ? 'Adicionar etapa' : 'Add step'} value="" onChange={event => {
         const action = event.target.value as PrivateAction;
         if (privateActions.includes(action)) edit([...steps, { action, fields: { kind: action === 'payroll' ? 'batch' : action } }]);
       }}><option value="">{pt ? 'Adicionar etapa' : 'Add step'}</option>
         {privateActions.map(action => <option value={action} key={action}>{label(action)}</option>)}</select>
-      <button type="button" onClick={() => void save()}>{pt ? 'Salvar' : 'Save'}</button>
-      <button type="button" onClick={() => void list()}>{pt ? 'Abrir' : 'Open'}</button>
-      {library.map(draft => <button key={draft.key} type="button" onClick={() => void reopen(draft)}>{draft.steps.map(step => label(step.action)).join(' → ')} · {draft.id.slice(0,6)}</button>)}
-      <p role="status">{message}</p>
+      <button type="button" className={styles.outline} onClick={() => void save()}>{pt ? 'Salvar' : 'Save'}</button>
+      <button type="button" className={styles.outline} onClick={() => void list()}>{pt ? 'Abrir' : 'Open'}</button>
+      {library.map(draft => <button key={draft.key} type="button" className={styles.link} onClick={() => void reopen(draft)}>{draft.steps.map(step => label(step.action)).join(' → ')} · {draft.id.slice(0,6)}</button>)}
+      <p role="status" className={styles.note}>{message}</p>
     </div>}
-    {held && <p role="status">{pt ? 'Etapa reservada. Verifique o histórico antes de continuar.' : 'Step claimed. Check history before continuing.'}</p>}
-    {editable && (held || last) && <button type="button" onClick={() => {
+    {held && <p role="status" className={styles.note}>{pt ? 'Esta etapa já está em andamento. Confira o histórico privado antes de continuar.' : 'This step is already in progress. Check your private history before continuing.'}</p>}
+    {editable && (held || last) && <button type="button" className={styles.outline} onClick={() => {
       generation.current++; locked.current = false; setHeld(false); setCursor(0); setId(crypto.randomUUID());
       setInstance(v => v + 1); setRevision(1); setSteps(privateSteps(seed)); setRequired(null); setLibrary([]); setMessage('');
     }}>{pt ? 'Novo fluxo' : 'New workflow'}</button>}
-    {last && <p role="status">{pt ? 'Etapas finalizadas.' : 'Steps finalized.'}</p>}
+    {last && <p role="status" className={styles.note}>{pt ? 'Etapas finalizadas.' : 'Steps finalized.'}</p>}
     {steps.map(({ fields,action }, i) => {
       if (i < cursor || (!editable && i !== cursor)) return null;
       const active = ready && cursor === i && workflow.nodes[i]!.dependencies.every(dep => workflow.nodes.slice(0,cursor).some(n => n.nodeId === dep));
@@ -131,10 +131,14 @@ export default function PrivateCanvasPanel({ source, execution }: { source: Para
   const wallet = session?.account.address ?? null, eligible = useCloakEligibility(wallet);
   if (!eligible || !wallet) return null;
   return <Panel position="top-right" className="nodrag nowheel nopan">
-    <details className={styles.panelBody} style={{ maxWidth: 'min(28rem,80vw)', maxHeight: '65vh', overflow: 'auto', background: 'Canvas', color: 'CanvasText' }}>
-      <summary>{pt ? 'Fluxo privado' : 'Private workflow'}</summary>
+    <details className={styles.panelBody} style={{ maxWidth: 'min(28rem,80vw)', maxHeight: '65vh', overflow: 'auto', background: 'var(--v2-paper, Canvas)', color: 'var(--v2-ink, CanvasText)', border: '1px solid var(--v2-line, GrayText)', borderRadius: 'var(--v2-radius-lg, 12px)' }}>
+      <summary className={styles.panelTitle} style={{ cursor: 'pointer' }}>{pt ? 'Fluxo privado' : 'Private workflow'}</summary>
       {view.address === wallet ? <PrivateSteps prefix={publicPrefix(source)} execution={execution} key={wallet} editable language={language} wallet={wallet} seed={{ kind: 'deposit' }}/>
-        : <UnlockButton language={language} unlock={eligible.unlock}/>}
+        : <>
+          <p className={styles.note}>{pt ? 'Desbloqueie a conta privada: a carteira assina a mesma mensagem duas vezes. Nenhum fundo é movimentado.' : 'Unlock the private account: the wallet signs the same message twice. No funds move.'}</p>
+          <UnlockButton language={language} unlock={eligible.unlock}/>
+          {view.status === 'failed' && <CloakFailure code={view.code} language={language}/>}
+        </>}
     </details>
   </Panel>;
 }

@@ -69,6 +69,15 @@ function serve() {
     // Everything else must be FloFi's same-origin route: the public RPC refuses browser origins (the root cause).
     expect(url.href).toBe(ORIGIN + '/api/privacy/solana-rpc');
     const { id, method, params } = JSON.parse(String(init?.body));
+    if (method === 'flofiReadPass') {
+      expect(init?.credentials).toBe('same-origin');
+      expect(params).toEqual([]);
+      requests.push('pass');
+      return Response.json({ jsonrpc: '2.0', id, result: 'x'.repeat(43) });
+    }
+    expect(init?.credentials).toBe('omit');
+    expect(init?.referrerPolicy).toBe('no-referrer');
+    expect(new Headers(init?.headers).get('x-flofi-read-pass')).toBe('x'.repeat(43));
     requests.push('rpc ' + method);
     if (fixture.rpcStatus) return Response.json({ jsonrpc: '2.0', id, error: { code: 403, message: 'Access forbidden' } }, { status: fixture.rpcStatus });
     const context = { slot: 483_000_000 };
@@ -105,6 +114,22 @@ describe('BUILD-PRIVACY-009 Cloak recovery through the real SDK', () => {
   beforeEach(() => { vi.stubGlobal('location', { origin: ORIGIN }); requests.length = 0; serve(); });
   afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
 
+  it('keeps exact u64 values and never retries a read with session credentials', async () => {
+    const { cloakRpc } = await import('./rpc');
+    const seen: RequestCredentials[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_input: unknown, init: RequestInit) => {
+      seen.push(init.credentials!);
+      if (seen.length === 1) return Response.json({ jsonrpc: '2.0', id: 1, result: 'x'.repeat(43) });
+      if (seen.length === 2) return new Response('{"jsonrpc":"2.0","id":1,"result":{"context":{"slot":12},"value":18446744073709551615}}');
+      return new Response('', { status: 403 });
+    }));
+    const rpc = cloakRpc();
+    expect(rpc.endpoint).toBe(ORIGIN + '/api/privacy/solana-rpc');
+    expect((await rpc.getBalance(sdk.CLOAK_PROGRAM_ID).send()).value).toBe(18_446_744_073_709_551_615n);
+    await expect(rpc.getSlot().send()).rejects.toThrow();
+    expect(seen).toEqual(['same-origin', 'omit', 'omit']);
+  });
+
   it('shows a funded account whose deposit sits in the newest index pages, then resumes from the sealed cursor', async () => {
     const { scanAccount } = await import('./recovery');
     const [mine, stranger] = [await keys(), await keys()];
@@ -120,6 +145,7 @@ describe('BUILD-PRIVACY-009 Cloak recovery through the real SDK', () => {
     expect(scan.notes[0]!.index).toBeGreaterThanOrEqual(cursor.value!.trees[privacyMint('SOL')]!.frontier.nextIndex);
     // Only one tree read and the fixed public identity reads reach Solana; no per-user lookup.
     expect(requests.filter(r => r.startsWith('rpc '))).toEqual(['rpc getGenesisHash', 'rpc getMultipleAccounts', 'rpc getSlot', 'rpc getMultipleAccounts']);
+    expect(requests.filter(r => r === 'pass')).toHaveLength(1);
     requests.length = 0;
     const again = await scanAccount(account(mine, cursor, new Set([ours.commitment])));
     expect(again.diagnostics.incremental).toBe(true);

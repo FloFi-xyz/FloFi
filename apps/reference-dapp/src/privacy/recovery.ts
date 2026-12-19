@@ -4,7 +4,7 @@ import { base64ToBytes } from '../wallet/solana-wallet';
 import { inspectCloakMainnetCached, privacyMint, privacyProviders } from './provider';
 import type { CloakAccount } from './account';
 import { currentPrivacyScope } from './session';
-import { cloakRpc, retryRead } from './rpc';
+import { cloakRpc, readFailureCode, retryRead } from './rpc';
 
 const provider = privacyProviders.cloak;
 /** Thrown by a stage; the code names the stage that failed and nothing else (no key, note, amount, address or signature). */
@@ -75,6 +75,8 @@ export type AccountScan = Awaited<ReturnType<typeof totalRecovered>> & {
   readonly notes: readonly sdk.Utxo[];
   /** Every unspent commitment the index lists, reserved or not: what reconciliation compares against. */
   readonly unspent: ReadonlySet<string>;
+  /** When this scan started (this device's clock): reconciliation may conclude from a missing note only in a scan started late enough. */
+  readonly at: number;
   readonly diagnostics: ScanDiagnostics;
 };
 
@@ -101,6 +103,7 @@ export const SCAN_TIMEOUT_MS = 180_000;
  * Reserved inputs (an operation in flight) are counted apart and never offered again. Failures throw a stage code (CloakScanError).
  */
 export async function scanAccount(account: CloakAccount): Promise<AccountScan> {
+  const at = Date.now();
   const { owner, nk } = account.keys();
   const signal = AbortSignal.any([account.expired, AbortSignal.timeout(SCAN_TIMEOUT_MS)]);
   const rpc = cloakRpc();
@@ -126,7 +129,7 @@ export async function scanAccount(account: CloakAccount): Promise<AccountScan> {
       try {
         response = await retryRead(() => rpc.getMultipleAccounts(network.pools.map(pool => sdk.toAddress(pool.merkleTree)),
           { encoding: 'base64', commitment: 'finalized', minContextSlot: BigInt(network.slot) }).send({ abortSignal: signal }), signal);
-      } catch { return refuse('CLOAK_RPC_UNAVAILABLE'); }
+      } catch (cause) { return refuse(readFailureCode(cause)); }
       if (response.value.length !== addresses.length) return refuse('CLOAK_TREE_UNAVAILABLE');
       for (const [i, tree] of response.value.entries()) {
         if (!tree || tree.executable || tree.owner !== provider.program) return refuse('CLOAK_TREE_UNAVAILABLE');
@@ -174,6 +177,6 @@ export async function scanAccount(account: CloakAccount): Promise<AccountScan> {
   const spendable: sdk.Utxo[] = [];
   for (const { utxo } of scan.notes) if (!await reserved(utxo.commitment!)) spendable.push(utxo);
   const { skipped, conflicts, dropped, pages, items, ms } = scan.stats;
-  return { ...result, notes: spendable, unspent: new Set(scan.notes.map(({ utxo }) => utxo.commitment!.toString())),
+  return { ...result, notes: spendable, at, unspent: new Set(scan.notes.map(({ utxo }) => utxo.commitment!.toString())),
     diagnostics: { skipped, conflicts, dropped, legacy: scan.atRisk.length, pages, items, ms, incremental: cursor !== undefined } };
 }

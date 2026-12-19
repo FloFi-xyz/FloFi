@@ -105,3 +105,68 @@ it('requires reconciliation for the same public Solana prefix and revision', asy
   expect(prefixSettled(prefix,prefix,{ ...record, settled: false })).toBe(false);
   expect(prefixSettled(prefix,prefix,null)).toBe(false);
 });
+
+it('routes private schedules, balance shorthand and grouped payments locally', () => {
+  for (const [text,expected] of [
+    ['Schedule a private payment every month', { kind: 'transfer', scheduled: true, frequency: 'MONTHLY' }],
+    ['Agende um pagamento privado semanal', { kind: 'transfer', scheduled: true, frequency: 'WEEKLY' }],
+    ['Pay these recipients privately', { kind: 'batch' }],
+    ['Saldo privado', { kind: 'balance' }],
+    ['Swap my private SOL to USDC', { kind: 'swap', output: 'USDC' }],
+  ] as const) {
+    expect(requestsPrivacy(text)).toBe(true);
+    expect(parseCloakIntent(text)).toEqual(expected);
+  }
+  const a = 'cloak_' + '4'.repeat(60), b = 'cloak_' + '5'.repeat(60);
+  expect(parseCloakIntent(`Pay 5 USDC each to ${a} and ${b} privately`)).toEqual({ kind: 'batch', asset: 'USDC', amount: '5', lines: a + '\n' + b });
+  expect(parseCloakIntent(`Pay 5 USDC to ${a} and ${b} privately`)).toBeNull();
+  expect(parseCloakIntent('Deposit 1 SOL into private balance daily')).toBeNull();
+  expect(privateFollowUp('every week', { kind: 'transfer', amount: '1' })).toEqual({ kind: 'transfer', amount: '1', scheduled: true, frequency: 'WEEKLY' });
+});
+
+it('reads the Portuguese balance and swap wording, and never turns another swap target into USDC', () => {
+  for (const text of ['Qual é o meu saldo privado?', 'qual o saldo privado', 'Saldo privado?', 'Veja meu saldo privado']) expect(parseCloakIntent(text)).toEqual({ kind: 'balance' });
+  expect(parseCloakIntent('Troque meu SOL privado por USDC')).toEqual({ kind: 'swap', output: 'USDC' });
+  expect(parseCloakIntent('Venda 0,5 SOL privado por USDT')).toEqual({ kind: 'swap', amount: '0.5', output: 'USDT' });
+  for (const text of ['Troque meu SOL privado por JUP', 'Swap my private SOL for WIF', 'Swap my private SOL into JitoSOL']) expect(parseCloakIntent(text)).toBeNull();
+});
+
+it('never guesses at a grouped number, a payment to a vendor, a reversed sale or a destination it cannot pay', () => {
+  const a = 'cloak_' + '4'.repeat(60);
+  for (const text of ['Send 1,000 USDC privately', 'Envie 1.000,50 USDC de forma privada', 'Send 10 000 USDC privately']) expect(parseCloakIntent(text)).toBeNull();
+  expect(parseCloakIntent('Send 0.125 SOL privately')).toEqual({ kind: 'transfer', asset: 'SOL', amount: '0.125' });
+  // "vendor" and "seller" are not the verb "sell"; USDC is never what a private swap sells.
+  expect(parseCloakIntent('Pay my vendor 50 USDC privately')).toEqual({ kind: 'transfer', asset: 'USDC', amount: '50' });
+  expect(parseCloakIntent('Pague o vendedor 50 USDC de forma privada')).toEqual({ kind: 'transfer', asset: 'USDC', amount: '50' });
+  for (const text of ['Sell 100 USDC privately', 'Venda 100 USDC de forma privada', 'Swap 5 USDC to USDT using Cloak']) expect(parseCloakIntent(text)).toBeNull();
+  // A withdrawal pays a public Solana address: a cloak_ or EVM destination is not silently replaced by the person's own wallet.
+  expect(parseCloakIntent(`Withdraw 5 USDC from my private balance to ${a}`)).toBeNull();
+  expect(parseCloakIntent('Withdraw 5 USDC privately to 0x' + '1'.repeat(40))).toBeNull();
+  expect(parseCloakIntent('Send 5 USDC privately for my retirement')).toEqual({ kind: 'transfer', asset: 'USDC', amount: '5' });
+});
+
+it('schedules only when a schedule is asked for, and applies a recurrence follow-up only when it is the whole message', () => {
+  const a = 'cloak_' + '4'.repeat(60);
+  expect(parseCloakIntent(`Pay his monthly salary privately: 500 USDC to ${a}`)).toEqual({ kind: 'transfer', asset: 'USDC', amount: '500', recipient: a });
+  expect(parseCloakIntent('Withdraw my private SOL for my daily expenses')).toEqual({ kind: 'withdraw', asset: 'SOL' });
+  expect(parseCloakIntent(`Send 5 USDC privately to ${a} for the affiliate program`)).toEqual({ kind: 'transfer', asset: 'USDC', amount: '5', recipient: a });
+  expect(parseCloakIntent(`Send 5 USDC privately to ${a} every week`)).toEqual({ kind: 'transfer', asset: 'USDC', amount: '5', recipient: a, scheduled: true, frequency: 'WEEKLY' });
+  expect(parseCloakIntent(`Envie 5 USDC de forma privada para ${a} mensalmente`)).toMatchObject({ scheduled: true, frequency: 'MONTHLY' });
+  const prior = { kind: 'transfer', asset: 'USDC', amount: '5', recipient: a } as const;
+  expect(privateFollowUp('semanal', prior)).toEqual({ ...prior, scheduled: true, frequency: 'WEEKLY' });
+  expect(privateFollowUp('buy 10 USDC of SOL every week', prior)).toBeUndefined();
+  expect(privateFollowUp('Change to 10 USDC and make it weekly', prior)).toEqual({ ...prior, amount: '10', scheduled: true, frequency: 'WEEKLY' });
+  expect(privateFollowUp('actually 7 not 5', prior)).toBeNull();
+  expect(privateFollowUp('mude para 1,000', prior)).toBeNull();
+});
+
+it('applies a bare corrected amount to the private draft and leaves addresses alone', () => {
+  const prior = { kind: 'transfer', asset: 'USDC', amount: '5' } as const;
+  expect(privateFollowUp('actually 7', prior)).toEqual({ ...prior, amount: '7' });
+  expect(privateFollowUp('na verdade 7,5', prior)).toEqual({ ...prior, amount: '7.5' });
+  expect(privateFollowUp('mude para 10.', prior)).toEqual({ ...prior, amount: '10' });
+  // A Solana address that starts with a digit is a withdrawal destination, never an amount.
+  const address = '7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV';
+  expect(privateFollowUp(address, { kind: 'withdraw', asset: 'SOL' })).toEqual({ kind: 'withdraw', asset: 'SOL', recipient: address });
+  expect(privateFollowUp('what is the fee?', prior)).toBeUndefined();
+});
