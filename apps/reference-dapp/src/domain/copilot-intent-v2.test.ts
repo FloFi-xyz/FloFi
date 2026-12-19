@@ -38,7 +38,7 @@ describe('CopilotIntentV2 strict parsing', () => {
     rejects({ ...intent.edit({ amount: '2' }), target: { ...NO_TARGET, nodeId: 'node-002' } });
     // BUILD-BASE-001: TRANSFER is a step kind now; an undeclared kind is still refused.
     rejects({ ...intent.edit({ amount: '2' }), target: { step: 'STAKE', ordinal: null } });
-    rejects({ ...intent.edit({ amount: '2' }), target: { step: null, ordinal: 'SIXTH' } });
+    rejects({ ...intent.edit({ amount: '2' }), target: { step: null, ordinal: 'NINTH' } }); // P02: SIXTH–EIGHTH are valid (eight-step limit); beyond it is invented
     rejects(intent.question('SEND_FUNDS'));
     // BUILD-FLOFI-INTELLIGENCE-001: an explanation is a bounded string or null (its grounding is checked where the facts are, `domain/intelligence/grounding.ts`).
     rejects({ ...intent.question('PROTOCOLS'), answer: 42 });
@@ -59,7 +59,7 @@ describe('CopilotIntentV2 strict parsing', () => {
     rejects(intent.action(supply, 'EN', { from: NO_TARGET, fields: [] }));
     rejects(intent.action(supply, 'EN', { from: NO_TARGET, fields: ['network', 'network'] }));
     rejects(intent.action(supply, 'EN', { from: NO_TARGET, fields: ['calldata'] }));
-    rejects(intent.composition([act.lending('SUPPLY'), act.lending('BORROW'), act.swap(), act.swap()]), 'COPILOT_TOO_MANY_ACTIONS');
+    rejects(intent.composition([act.lending('SUPPLY'), act.lending('BORROW'), ...Array(7).fill(act.swap())]), 'COPILOT_TOO_MANY_ACTIONS');
     rejects(intent.composition([act.lending('SUPPLY')]));
   });
   it('keeps V1 value patterns: no words for amounts, no malformed addresses or slippage', () => {

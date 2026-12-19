@@ -37,15 +37,22 @@ test('the stepper opens the Editor sections in order, marks only where the owner
   await expectEditorSection(page, 'Simulate');
   await steps.getByRole('button', { name: 'Create', exact: true }).click();
   await expectEditorSection(page, 'Build');
-  // An unapplied Canvas amount closes Simulate and Execute, and says why, exactly as the former footer buttons did.
+  // An invalid Canvas amount (zero) closes Simulate and Execute, and says why, exactly as the former footer buttons did.
   const amount = page.locator('.build-flow-surface .composer-card').first().getByRole('textbox').first();
-  await amount.fill('3');
+  await amount.fill('0');
   for (const name of ['Simulate', 'Execute'] as const) {
     await expect(editorSectionAction(page, name)).toBeDisabled();
     await expect(editorSectionAction(page, name)).toHaveAttribute('title', 'Configure the action amount on the Canvas first');
     // P0 approved UX (board 16): a closed step also states its reason in its accessible name.
     await expect(editorSectionAction(page, name)).toHaveAccessibleName(new RegExp(`^${name} ?: Configure the action amount on the Canvas first$`));
   }
+  // BUILD-FLOFI-RELIABILITY-FIX-001 (P03, intentional change): a valid amount is recognized as it is typed: Simulate opens without Enter or leaving
+  // the field (and applies it), while Execute still waits for a simulation.
+  await amount.fill('3');
+  await expect(editorSectionAction(page, 'Simulate')).toBeEnabled();
+  await expect(editorSectionAction(page, 'Execute')).toHaveAccessibleName(/^Execute ?: Simulate the workflow first$/);
+  await steps.getByRole('button', { name: 'Simulate', exact: true }).click();
+  await expectEditorSection(page, 'Simulate');
 });
 
 test('header, cards, FloFi summary and footer state only the real workflow; Show step selects the step that needs attention', async ({ page }) => {

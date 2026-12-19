@@ -24,8 +24,8 @@ BEGIN
     RAISE EXCEPTION 'FLOFI_ACL_EXPECTED_DATABASE_OWNER_AND_MODE';
   END IF;
 
-  IF (SELECT encode(sha256(convert_to(string_agg(version || ':' || name || ':' || sha256, E'\n' ORDER BY version), 'UTF8')), 'hex')
-        FROM public.schema_migrations) IS DISTINCT FROM policy->>'ledger_sha256' THEN
+  IF (policy->'ledger_sha256' ? (SELECT encode(sha256(convert_to(string_agg(version || ':' || name || ':' || sha256, E'\n' ORDER BY version), 'UTF8')), 'hex')
+        FROM public.schema_migrations)) IS NOT TRUE THEN
     RAISE EXCEPTION 'FLOFI_ACL_SCHEMA_HISTORY_MISMATCH';
   END IF;
 

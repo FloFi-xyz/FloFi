@@ -36,6 +36,13 @@ export const SETTLEMENT_WINDOW_MS = 60 * 60_000;
  * enough that the observation budget (`MAX_DELIVERIES`) covers more than a day of confirmations and the public indexers are not polled hard.
  */
 export const BITCOIN_CONFIRMATION_CADENCE_MS = 240_000;
+/**
+ * BUILD-BITCOIN-WALLET-003: a broadcast native BTC transfer not (yet) in a block — in a mempool, not visible, or its broadcast outcome unknown — may
+ * wait days at a low fee rate. It keeps the ordinary backoff for its first day, then is observed hourly, so one work item covers its whole age
+ * budget (`MAX_AGE_MS`) well inside `MAX_DELIVERIES`; the reconcile handler then hands it to the sweeper for a fresh item (never a rebroadcast).
+ */
+export const BITCOIN_UNCONFIRMED_FAST_MS = 24 * 3600_000;
+export const BITCOIN_UNCONFIRMED_CADENCE_MS = 3600_000;
 
 export function reconcileDelayMs(input: { readonly outcome: string | null | undefined; readonly phase?: string | null | undefined; readonly deliveries: number;
   readonly createdAt: Date; readonly settlingSince?: string | null | undefined; readonly now: number; readonly random?: () => number;
@@ -45,7 +52,10 @@ export function reconcileDelayMs(input: { readonly outcome: string | null | unde
   const since = Math.max(input.createdAt.getTime(), Number.isFinite(confirmed) ? confirmed : Number.NEGATIVE_INFINITY);
   const inWindow = input.now - since < SETTLEMENT_WINDOW_MS;
   const jitter = (ms: number) => Math.round(ms * (0.8 + 0.4 * random()));
-  if (input.reason === 'UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS') return jitter(BITCOIN_CONFIRMATION_CADENCE_MS);
+  // BUILD-BITCOIN-WALLET-003: a broadcast native BTC transfer waiting for mempool acceptance or its six confirmations, at the same cadence.
+  if (input.reason === 'UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS' || input.reason === 'BITCOIN_TRANSFER_AWAITING_CONFIRMATIONS') return jitter(BITCOIN_CONFIRMATION_CADENCE_MS);
+  if (input.reason === 'BITCOIN_TRANSFER_UNCONFIRMED')
+    return input.now - input.createdAt.getTime() < BITCOIN_UNCONFIRMED_FAST_MS ? backoff : jitter(BITCOIN_UNCONFIRMED_CADENCE_MS);
   if (inWindow && typeof input.outcome === 'string' && SETTLING_OUTCOMES.includes(input.outcome) && input.phase !== 'RECOVERY_REQUIRED')
     return Math.min(backoff, jitter(SETTLEMENT_CADENCE_MS));
   if (inWindow && (input.outcome === 'TEMPORARY_FAILURE' || input.reason === 'UNIVERSAL_REFUND_NOT_OBSERVED'

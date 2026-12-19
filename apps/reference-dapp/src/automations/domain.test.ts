@@ -230,3 +230,21 @@ describe('BUILD-FLOFI-AUTOMATION-MULTICHAIN-001 Arbitrum One and Robinhood Chain
       strategy: { network: 'ethereum', inputAsset: 'USDC', outputAsset: 'ETH' } });
   });
 });
+
+describe('Native Bitcoin automation bindings', () => {
+  for (const [network, quote] of [['base','USDC'], ['ethereum','USDC'], ['arbitrum-one','USDC'], ['arbitrum-one','USDT'], ['solana','USDC'], ['solana','USDT'], ['robinhood','USDG']] as const)
+    for (const side of ['BUY','SELL'] as const) it(`${side} BTC with ${network} ${quote}`, () => {
+      const buy = side === 'BUY', amount = buy ? '20' : '0.001';
+      const recipient = buy ? 'bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq' : network === 'solana' ? 'So11111111111111111111111111111111111111112' : '0x1111111111111111111111111111111111111111';
+      const result = routeStrategy({ asset: 'BTC', side, network, quote, recipient, amount, slippageBps: 50 });
+      if (!result.ok) throw Error(result.code);
+      const bound = bindStrategy(result.strategy);
+      if (!bound.ok) throw Error(bound.code);
+      expect(verifyBinding(bound.binding)).toEqual({ ok: true });
+      const s = bound.binding.strategy as StrategySpec;
+      expect(s).toMatchObject({ action: 'bridge', routing: 'relay', recipient, sourceNetwork: buy ? network : 'bitcoin', destinationNetwork: buy ? 'bitcoin' : network });
+      expect(observedAssetOf(s)).toBe('BTC');
+      expect(sideOf(s)).toBe(side);
+      expect(spendOf(s)).toEqual({ amount, asset: buy ? quote : 'BTC' });
+    });
+});

@@ -59,7 +59,7 @@ describe('portfolio questions in English and Portuguese, answered from the conne
     expect(text).toContain('Holdings without a value here: 1 (each line says why), so the total is partial.');
     expect(text).toContain('Tokens held outside the verified token list: 1, not identified or valued here.');
     expect(text).toContain('Wallet balances only: DeFi positions (lending deposits, liquidity) are not included.');
-    expect(text).toContain('Balances: read on chain from Solana mainnet-beta at');
+    expect(text).toContain('Balances: read on chain from Solana at');
     expect(text).toContain('Prices: CoinGecko onchain reference prices (GeckoTerminal), retrieved');
     expect(text).toContain('Read only: nothing was proposed, signed or sent.');
     // The list the next message refers to is these exact mints; the transcript keeps what FloFi did, never holdings or figures.

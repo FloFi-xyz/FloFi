@@ -34,7 +34,7 @@ function recordedRpc(chainId: string, tx: Record<string, string>, receipt: Recor
     if (method === 'eth_chainId') return chainId;
     if (method === 'eth_getTransactionReceipt') return params[0] === tx.hash ? receipt : null;
     if (method === 'eth_getTransactionByHash') return params[0] === tx.hash ? tx : null;
-    if (method === 'eth_getBlockByNumber') return params[0] === 'finalized' ? { number: '0xffffffff', hash: '0x' + '1'.repeat(64) }
+    if (method === 'eth_getBlockByNumber') return params[0] === 'safe' ? { number: '0xffffffff', hash: '0x' + '1'.repeat(64) }
       : { number: receipt.blockNumber, hash: receipt.blockHash, timestamp: '0x6750ab00', transactions: Array.from({ length: Number(receipt.transactionIndex) + 1 },
         (_, i) => i === Number(receipt.transactionIndex) ? tx.hash : '0x' + '0'.repeat(64)) };
     throw new Error('UNEXPECTED_READ_' + method);

@@ -13,7 +13,6 @@ const h = vi.hoisted(() => ({
   detail: vi.fn(),
 }));
 vi.mock('../server/history-principals', () => ({ historyPrincipals: async () => h.principals }));
-vi.mock('../server/flight-access', () => ({ withFlightAccess: (work: () => unknown) => work() }));
 vi.mock('../server/platform-state-host', () => ({ platformStateHost: async () => ({ db: {}, tenantId: 'default' }) }));
 vi.mock('../platform/fixed-window', () => ({ fixedWindow: () => ({ allow: async () => true }) }));
 vi.mock('../lib/dashboard/data-service', () => ({ loadDashboardRunDetail: (...args: unknown[]) => h.detail(...args) }));

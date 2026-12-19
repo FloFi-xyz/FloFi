@@ -291,7 +291,7 @@ export function TopBar({ tab, setTab, pathname, engineering = false, compact = f
     : walletSlotState(lifecycle, bootstrap.accountPresence?.signedIn ?? null, Boolean(privy && !privy.ready));
   const fork = info?.available ? info : null;
   const title = active ? `${active.provider?.name ?? 'EVM'} · ${active.address} · ${active.ecosystem === 'evm' ? chainName(active.chainId)
-    : active.chainId === 'solana:devnet' ? 'Solana Devnet' : active.chainId === 'solana:mainnet' ? 'Solana mainnet-beta' : 'Solana'}` : undefined;
+    : active.chainId === 'solana:devnet' ? 'Solana Devnet' : 'Solana'}` : undefined;
   // The wallet is on another network than the workflow's: the one attention strip with the existing user-driven switch (never automatic).
   const networkAttention = Boolean(!solanaActive && build009.account && switchTarget && build009.chainId !== switchTarget.hex);
   const walletProviderError = Boolean(!solanaActive && !build009.account && build009.providerError);

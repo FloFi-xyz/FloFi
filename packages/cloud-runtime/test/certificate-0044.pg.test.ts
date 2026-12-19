@@ -65,9 +65,9 @@ const accountLinks = async (db: Database) => (await db.query<{ account_id: strin
 
 describe('BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): certificate for 0044 account_notification_links (v28 build, PostgreSQL)', { timeout: 120_000 }, () => {
   it('pins the exact bytes, follows 0043 and points to its assessment', async () => {
-    expect(CERTIFICATE.migrations.map(m => m.version)).toEqual([29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45]);
+    expect(CERTIFICATE.migrations.map(m => m.version)).toEqual([29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46]);
     expect(CERTIFICATE.migrations[15]).toEqual({ version: 44, name: 'account_notification_links', sha256: SHA_0044 });
-    expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#37-certificate-0045_privacy_journal');
+    expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#39-certificate-0046-convergence');
     expect(forwardMigrationSqlUrl(CERTIFICATE.migrations[15]!).pathname).toMatch(/\/packages\/cloud-runtime\/optional-migrations\/0044_account_notification_links\.sql$/);
     expect(SHIPPED_MIGRATIONS.some(m => m.version === 44)).toBe(false);
   });

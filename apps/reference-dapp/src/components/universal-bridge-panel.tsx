@@ -12,7 +12,7 @@ import { localizedProvider, retryAccountWallets, useDestinationWallets } from '.
 import { loadSavedRecipients, useSavedRecipients } from '../state/saved-recipients-store';
 import type { DestinationInventory } from '../domain/destination-wallet';
 import { useOptionalBuild009Wallet } from '../state/build009-wallet-store';
-import { ROUTER_PHASES, UNIVERSAL_NETWORKS, UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS, type RouteChange, type RouterPhase, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
+import { isUniversalAccountSource, ROUTER_PHASES, UNIVERSAL_NETWORKS, UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS, type RouteChange, type RouterPhase, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { bridgeFailureMessage } from '../domain/bridge-failure';
 import { mayanAuctionLines, universalRefundAsset, refundObservationMessage, relayRejectionMessage } from '../domain/financial-observation';
 import { bridgeEstimateRequest } from '../domain/bridge-estimate';
@@ -22,7 +22,7 @@ import { useLocale } from '../i18n/locale';
 import { useWorkflow } from '../state/workflow-store';
 import { useUniversalRouter } from '../state/universal-router-store';
 import { createUniversalBridgeFromInput, resolveUniversalAsset, universalAssetResolves, universalBridgeDetails,
-  universalFeaturedAssets, universalInputOf, UNIVERSAL_BRIDGE_DEFAULT_SLIPPAGE, UNIVERSAL_BRIDGE_NETWORKS, UNIVERSAL_BRIDGE_ROUTING_LABEL,
+  universalFeaturedAssets, universalInputOf, universalRoutingOptions, UNIVERSAL_BRIDGE_DEFAULT_SLIPPAGE, UNIVERSAL_BRIDGE_NETWORKS, UNIVERSAL_BRIDGE_ROUTING_LABEL,
   type UniversalBridgeInput, type UniversalBridgeRouting } from '../domain/universal-bridge-authoring';
 import { TokenUnitsText } from './token-amount-text';
 import type { DisplayRounding } from '../domain/token-amount-display';
@@ -186,7 +186,7 @@ export function UniversalBridgeForm({ nodeId, onDone, options = false, direct = 
     // A source token change never changes the independently selected destination token.
     // Clear a token that does not exist on a new network so the owner can select one explicitly.
     // BTC-NATIVE-001: Bitcoin is a destination only; native BTC is its only asset.
-    if (!UNIVERSAL_NETWORKS[next.source].source) next.source = UNIVERSAL_BRIDGE_NETWORKS.find(n => UNIVERSAL_NETWORKS[n.key].source && n.key !== next.destination)!.key;
+    if (!isUniversalAccountSource(next.source)) next.source = UNIVERSAL_BRIDGE_NETWORKS.find(n => isUniversalAccountSource(n.key) && n.key !== next.destination)!.key;
     if (next.source === next.destination) next.destination = UNIVERSAL_BRIDGE_NETWORKS.find(n => n.key !== next.source)!.key;
     if (UNIVERSAL_NETWORKS[next.destination].ecosystem === 'BITCOIN') next.outputAsset = 'BTC';
     if (patch.source && !universalAssetResolves(next.source, next.inputAsset)) next.inputAsset = '';
@@ -335,7 +335,7 @@ export function UniversalBridgeForm({ nodeId, onDone, options = false, direct = 
     <p className="muted">{tr('Universal Cross-chain Router · any FloFi mainnet to any other · real funds. Routes are discovered live; the one you authorize is shown at Review.')}</p>
     {bitcoinDestination && <p className="muted">{tr('Buy Bitcoin · native BTC on the Bitcoin network, delivered to the Bitcoin address you give. The estimated BTC, the minimum received, fees and the quote expiry come from a live quote at Review.')}</p>}
     <label>{tr('Source network')}<select aria-label={tr('Universal bridge source network')} value={input.source} onChange={e => set({ source: e.target.value as UniversalNetworkKey })}>
-      {UNIVERSAL_BRIDGE_NETWORKS.filter(n => UNIVERSAL_NETWORKS[n.key].source).map(n => <option key={n.key} value={n.key}>{n.label}</option>)}</select></label>
+      {UNIVERSAL_BRIDGE_NETWORKS.filter(n => isUniversalAccountSource(n.key)).map(n => <option key={n.key} value={n.key}>{n.label}</option>)}</select></label>
     <UniversalAssetPicker networkKey={input.source} value={input.inputAsset} onChange={inputAsset => set({ inputAsset })}
       label={tr('Source asset')} inputLabel={tr('Universal bridge source asset')}/>
     <label>{tr('Destination network')}<select aria-label={tr('Universal bridge destination network')} value={input.destination}
@@ -371,7 +371,7 @@ export function UniversalBridgeForm({ nodeId, onDone, options = false, direct = 
       set({ routing }); if (applies) applySetting({ routing });
     }}>
       {/* APPV2: brief routing names, the selected one explained under the field (`compact-options.tsx`); without V2, exactly as before. */}
-      <CompactOptionList names={ROUTING_NAMES} options={(Object.keys(UNIVERSAL_BRIDGE_ROUTING_LABEL) as UniversalBridgeRouting[]).map(k => ({ value: k, text: tr(UNIVERSAL_BRIDGE_ROUTING_LABEL[k]) }))}/></select></label>
+      <CompactOptionList names={ROUTING_NAMES} options={universalRoutingOptions(input).map(k => ({ value: k, text: tr(UNIVERSAL_BRIDGE_ROUTING_LABEL[k]) }))}/></select></label>
     <CompactOptionDetail text={tr(UNIVERSAL_BRIDGE_ROUTING_LABEL[input.routing])}/>
     {compact && existing ? <AppliedSlippageControls label={tr('Max price difference (%)')} inputLabel={tr('Universal bridge max price difference (%)')} maxLength={5}
       bps={existing.slippage} maximumBps={UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS} onCommit={commitSlippage}

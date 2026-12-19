@@ -11,7 +11,7 @@ import { useCallback, useSyncExternalStore, useEffect, useId, useRef, useState, 
 import type { SecondaryWorkspace } from '../domain/secondary-workspaces';
 import { useBuild009Wallet } from '../state/build009-wallet-store';
 import { YourWorkflows, type WorkflowNavigation } from './saved-workflows';
-import { AutomationsWorkspace, type AutomationNavigation } from './automations-workspace';
+import { AccountTelegram, AutomationsWorkspace, type AccountTelegramView, type AutomationNavigation } from './automations-workspace';
 import { ExecutionCredentials, PasskeysPanel, type DelegationAccess } from './delegation-credentials';
 import { PrivacyControls } from './privacy-controls';
 import { useJupiter } from '../state/jupiter-store';
@@ -21,6 +21,7 @@ import { evmNetworkRef, useWalletConnection, type ConnectedWallet } from '../sta
 import { evmWalletEntries } from '../wallet/evm-discovery';
 import { solanaWalletChoices } from '../wallet/solana-wallet';
 import { EVM_WALLET_NETWORKS } from '../wallet/evm-networks';
+import { withoutChainId } from '../domain/approved-ux';
 import { ECOSYSTEM_LABEL } from '../wallet/wallet-registry';
 import { addProviderCard, cardProviderStatus, removeProviderCard, type CardEntryStatus } from '../app/card-action';
 import { parseCardFrameMessage, type CardParentMessage } from './card-frame-protocol';
@@ -100,7 +101,8 @@ const networkIcons: Record<string, string> = {
   'eip155:1': '/brand/crypto/ethereum.svg', 'eip155:11155111': '/brand/crypto/ethereum.svg',
 };
 function credentialNetworkLabel(network: string | null): string {
-  if (network?.startsWith('eip155:')) return EVM_WALLET_NETWORKS.find(candidate => candidate.chain === network)?.label ?? `Chain ${network.slice(7)}`;
+  // BUILD-FLOFI-PRODUCT-FIX-005 (P05): "in use on Ethereum" — the network's public name, without its chain number (the chain itself is unchanged).
+  if (network?.startsWith('eip155:')) { const known = EVM_WALLET_NETWORKS.find(candidate => candidate.chain === network); return known ? withoutChainId(known.label) : `Chain ${network.slice(7)}`; }
   return networkLabel(network);
 }
 
@@ -719,11 +721,15 @@ function PasskeysWorkspace({ access }: { access?: DelegationAccess | undefined }
  * APPV2: an optional presentation of a secondary page. It receives the page's own existing navigation (the same list, states and actions the
  * page below renders) and draws it; it holds no state and adds no action. Absent, every page renders exactly as before.
  */
-export type SecondaryPresentation = { workflows?(navigation: Partial<WorkflowNavigation>): ReactNode };
+export type SecondaryPresentation = { workflows?(navigation: Partial<WorkflowNavigation>): ReactNode;
+  /** BUILD-FLOFI-PRODUCT-FIX-005 (P04): the Automations page's Telegram connection alone (same owner, proof and actions), drawn by My account. */
+  notifications?(view: AccountTelegramView): ReactNode };
 export function SecondaryProductWorkspace({ workspace, workflows, automations, presentation }: { workspace: SecondaryWorkspace['id']; workflows?: WorkflowNavigation | undefined;
   automations?: AutomationNavigation | undefined; presentation?: SecondaryPresentation | undefined }) {
   const access: DelegationAccess | undefined = automations?.proof ? { owner: automations.owner ?? null, proof: automations.proof } : undefined;
   if (workspace === 'workflows' && presentation?.workflows) return <>{presentation.workflows({ ...workflows, create: workflows?.create ?? automations?.openChat })}</>;
+  if (workspace === 'automations' && presentation?.notifications) return <AccountTelegram key={`${automations?.owner?.namespace ?? ''}:${automations?.owner?.address ?? ''}:${automations?.proof?.accountKey ?? ''}`}
+    owner={automations?.owner} proof={automations?.proof} restoring={automations?.restoring} render={presentation.notifications}/>;
   // Board 11: Your workflows' "Create workflow" opens the Chat entry (the shell's own open-chat callback, also used by Automations).
   return workspace === 'workflows' ? <YourWorkflows {...workflows} create={workflows?.create ?? automations?.openChat}/> : workspace === 'automations' ? <AutomationsWorkspace {...automations}/>
     : workspace === 'credentials' ? <ScopedCredentials access={access}/> : workspace === 'agents' ? <AgentsWorkspace/>

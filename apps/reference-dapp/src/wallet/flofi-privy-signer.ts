@@ -118,21 +118,27 @@ export async function signReviewedDeposit(review: import('../server/cloak-deposi
   const privy = currentFloFiPrivy();
   const unavailable = () => new Error('CLOAK_WALLET_DEPOSIT_UNSUPPORTED');
   if (!process.env.FLOFI_CLOAK_REVISION || !privy?.ready || !privy.authenticated || !privy.canSign('solana', review.wallet)) throw unavailable();
-  const unsigned = transaction.slice(), address = review.wallet;
+  const unsigned = Uint8Array.from(transaction), address = review.wallet, deadline = review.expiresAt;
+  // The Privy context object itself can change while its confirmation modal is shown.
+  const user = privy.userId;
+  const stillConnected = () => {
+    const current = currentFloFiPrivy();
+    return current?.ready && current.authenticated && current.userId === user && current.canSign('solana', address);
+  };
   const { floFiDepositSigningGate } = await import('../app/flofi-wallet-action');
   const summary = await floFiDepositSigningGate(review, receipt, toBase64(unsigned)).catch(() => null);
   check();
-  if (!summary || privy !== currentFloFiPrivy() || !privy.canSign('solana', address) || Date.now() >= review.expiresAt) throw unavailable();
+  if (!summary || privy !== currentFloFiPrivy() || !stillConnected() || Date.parse(summary.expiresAt) !== deadline || Date.now() >= deadline) throw unavailable();
   let signed: Uint8Array;
   // The deadline is the reviewed one, in the person's own clock with its offset, as on every other FloFi Wallet confirmation.
   const { expiresAt, ...shown } = summary;
   const screen = { ...shown, description: shown.description + ' · Confirm before ' + localDeadline(expiresAt) };
-  try { signed = await privy.signSolanaTransaction(address, unsigned.slice(), screen); }
+  try { signed = Uint8Array.from(await privy.signSolanaTransaction(address, unsigned.slice(), screen)); }
   catch (cause) { throw afterPrivy(cause, 'FLOFI_WALLET_SIGNATURE_UNKNOWN'); }
   check();
   const { signedSameTransaction } = await import('./flofi-solana-wallet');
   const { verifyEd25519 } = await import('@defi-workflow-engine/reference-compiler');
-  if (Date.now() >= review.expiresAt || !signedSameTransaction(unsigned, signed) || !verifyEd25519(signed.slice(1, 65), unsigned.slice(65), address))
+  if (!stillConnected() || Date.now() >= deadline || !signedSameTransaction(unsigned, signed) || !verifyEd25519(signed.slice(1, 65), unsigned.slice(65), address))
     throw new Error('FLOFI_WALLET_SIGNATURE_UNKNOWN');
   return signed;
 }

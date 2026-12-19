@@ -89,7 +89,7 @@ for (const theme of ['Light', 'Dark']) test(`${theme} Swap shares live environme
   const panel = page.getByRole('region', { name: 'Source asset picker', exact: true }), networks = panel.getByRole('region', { name: 'Action network picker', exact: true });
   expect(await networks.getByRole('button').evaluateAll(elements => elements.map(element => element.getAttribute('aria-label')))).toEqual(['Base', 'Solana']);
   await networks.getByRole('button', { name: 'Solana', exact: true }).click();
-  expect(await panel.getByRole('radio').evaluateAll(elements => elements.map(element => (element as HTMLInputElement).value))).toEqual(['SOL', 'USDC', 'USDT']);
+  expect(await panel.getByRole('radio').evaluateAll(elements => elements.map(element => (element as HTMLInputElement).value))).toEqual(['SOL', 'USDC', 'USDT', 'BRS']);
   await panel.getByRole('button', { name: 'Hide token picker', exact: true }).click();
   await card.getByRole('button', { name: 'Select destination token', exact: true }).click();
   await page.getByRole('region', { name: 'Destination token picker', exact: true }).locator('label').filter({ hasText: 'USDT' }).click();

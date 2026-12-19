@@ -5,7 +5,8 @@
  * re-simulations, recovery runs and composition step runs never add executions; environments are never mixed.
  */
 import { describe, expect, it } from 'vitest';
-import type { FactAction } from './actions.ts';
+import { BITCOIN_MAINNET } from '@defi-workflow-engine/workflow-contracts';
+import { recordFacts, type FactAction } from './actions.ts';
 import type { AttemptFact } from './classify.ts';
 import { analyticsRange, bucketStart, bucketsOf, executionsOf, summarize, type Coverage, type LoadedRun } from './workflows.ts';
 
@@ -169,4 +170,20 @@ describe('BUILD-ADMIN-001 workflow analytics', () => {
     expect(a.series.find(p => p.at === Date.parse('2026-10-13T00:00:00Z'))).toMatchObject({ COMPLETED: 1 });
     expect(a.series.reduce((sum, p) => sum + p.COMPLETED, 0)).toBe(1);
   });
+});
+
+it('folds a Bitcoin deposit into its bridge without promoting source confirmation to completion', () => {
+  const deposit = 'btctx-' + 'a'.repeat(32);
+  const flow = 'bitcoin-transfer';
+  const review = { network: BITCOIN_MAINNET, format: 'flofi.bitcoin-bridge-review.v1', destination: { chainId: BASE }, deposit: { transferId: deposit } };
+  const facts = recordFacts(flow, { format: 'flofi.bitcoin-bridge-run.v1', review });
+  if (!facts.ok) throw Error(facts.code);
+  expect(facts.children).toEqual([deposit]);
+  const child = run({ flow, runId: deposit, actions: [] });
+  const bridge = run({ flow, status: 'SOURCE_VERIFIED', attempts: [], hasEvidence: false, needsObservation: true, actions: [...facts.actions] });
+  expect(executionsOf([child, bridge])).toMatchObject([{ actions: [{ chain: BITCOIN_MAINNET, to: BASE, outcome: 'IN_PROGRESS' }] }]);
+  expect(executionsOf([child, { ...bridge, status: 'RECONCILED', needsObservation: false, hasEvidence: true }]))
+    .toMatchObject([{ actions: [{ kind: 'BRIDGE', outcome: 'COMPLETED' }] }]);
+  expect(recordFacts(flow, { format: 'flofi.bitcoin-transfer-run.v1', review: { network: BITCOIN_MAINNET, format: 'flofi.bitcoin-transfer-review.v1' } }))
+    .toMatchObject({ actions: [{ kind: 'TRANSFER', chain: BITCOIN_MAINNET }] });
 });

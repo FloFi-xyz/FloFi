@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { withFlightAccess } from '../../../../server/flight-access';
 import { automationAvailability, automationAvailabilityIsLocal, automationOperation } from '../../../../server/automation-operation';
 import type { OverviewView } from '../../../../automations/views';
 
@@ -9,7 +8,7 @@ import type { OverviewView } from '../../../../automations/views';
  * other, and Next.js dispatches a page's Server Actions one at a time, so "Loading automations…" lasted for every action already queued on the
  * page plus both reads in turn (the pattern the Dashboard history reads already left, `/api/dashboard/history`).
  *
- * The same boundary and reads as the actions it replaces for reading: the Flight boundary (`withFlightAccess`), `automationAvailability()` and
+ * The same reads as the actions it replaces for reading: `automationAvailability()` and
  * the owner-scoped `automationOperation('overview')`, which re-verifies the owner server-side (proven in this browser or held by the signed-in
  * account) — the header is only a selection hint. A same-origin browser fetch only; never cached. Every mutation stays a Server Action.
  * `scope=overview` (background refreshes) skips the availability read; `scope=availability` (the proposals notice until automations are known to be
@@ -33,18 +32,19 @@ export async function GET(request: Request) {
     || scope === 'overview' && account === null || scope === 'availability' && account !== null) return refuse('AUTOMATION_REQUEST_INVALID', 400);
   const owner = account === null ? null : EVM.test(account) ? { namespace: 'eip155' as const, address: account.toLowerCase() } : { namespace: 'solana' as const, address: account };
   try {
-    const value = await withFlightAccess<AutomationSnapshot>(async () => {
-      if (scope === 'availability') return { availability: await automationAvailability(), overview: null };
-      if (scope === 'all' && automationAvailabilityIsLocal()) {
-        const availability = await automationAvailability();
-        return { availability, overview: availability.enabled && owner ? await automationOperation<OverviewView>('overview', [], owner) : null };
-      }
-      const [availability, overview] = await Promise.all([scope === 'all' ? automationAvailability() : Promise.resolve(null),
-        owner ? automationOperation<OverviewView>('overview', [], owner) : Promise.resolve(null)]);
-      return { availability, overview };
-    });
+    const value = await automationSnapshot(scope, owner);
     return Response.json({ ok: true, value }, { headers: NO_STORE });
-  } catch (error) {
-    return error instanceof Error && /^BETA_[A-Z_]+$/.test(error.message) ? refuse(error.message, 403) : refuse('AUTOMATION_UNAVAILABLE', 500);
+  } catch {
+    return refuse('AUTOMATION_UNAVAILABLE', 500);
   }
+}
+async function automationSnapshot(scope: string, owner: { readonly namespace: 'eip155' | 'solana'; readonly address: string } | null): Promise<AutomationSnapshot> {
+  if (scope === 'availability') return { availability: await automationAvailability(), overview: null };
+  if (scope === 'all' && automationAvailabilityIsLocal()) {
+    const availability = await automationAvailability();
+    return { availability, overview: availability.enabled && owner ? await automationOperation<OverviewView>('overview', [], owner) : null };
+  }
+  const [availability, overview] = await Promise.all([scope === 'all' ? automationAvailability() : Promise.resolve(null),
+    owner ? automationOperation<OverviewView>('overview', [], owner) : Promise.resolve(null)]);
+  return { availability, overview };
 }

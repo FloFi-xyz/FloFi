@@ -1,14 +1,15 @@
 {
   "format": "flofi.engineering-skill.v1",
   "id": "networks/bitcoin",
-  "title": "Bitcoin Mainnet destination, addresses, dust and delivery proof",
-  "version": "1.0.0",
+  "title": "Bitcoin Mainnet route destination, native BTC transfers, addresses, dust and delivery proof",
+  "version": "1.3.0",
   "networks": [
     "bitcoin"
   ],
   "protocols": [],
   "operations": [
-    "bridge"
+    "bridge",
+    "transfer"
   ],
   "domains": [
     "flofi-bridge",
@@ -25,7 +26,10 @@
       "apps/reference-dapp/src/domain/buy-bitcoin*",
       "packages/reference-compiler/src/bitcoin-settlement.ts",
       "packages/workflow-contracts/src/bitcoin-address.ts",
-      "scripts/bitcoin-route-matrix.mjs"
+      "scripts/bitcoin-route-matrix.mjs",
+      "apps/reference-dapp/src/app/bitcoin-transfer-action.ts",
+      "apps/reference-dapp/src/domain/bitcoin-*",
+      "apps/reference-dapp/src/components/dashboard/bitcoin-*"
     ],
     "keywords": [
       "bitcoin",
@@ -37,7 +41,10 @@
       "psbt",
       "esplora",
       "op_return",
-      "buy bitcoin"
+      "buy bitcoin",
+      "utxo",
+      "send bitcoin",
+      "unisat"
     ]
   },
   "capabilities": [],
@@ -80,7 +87,7 @@
     }
   ],
   "guidance": "SKILL.md",
-  "guidanceDigest": "sha256:f5d1241376a3428996293c0185d62410f0990a32de11831953c5c78920ab4534",
+  "guidanceDigest": "sha256:c0362222ea6135b7bd150821193f0892b165a58d011a042435f63480ce637fde",
   "reviewIntervalDays": 90,
   "authority": "ENGINEERING_REFERENCE_ONLY",
   "performance": []

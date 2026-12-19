@@ -25,12 +25,20 @@ const pda = (name: string, ...seeds: Uint8Array[]) => findProgramAddress([Buffer
 const ata = (owner: string, mint: string) => associatedTokenAddress(owner, mint, TOKEN_PROGRAM, ATA);
 const minimum = (asset: ManagedDeposit['asset']) => asset === 'SOL' ? 10_000_000n : 1_000_000n;
 export type ManagedDeposit = {
-  id: string; wallet: string; asset: typeof assets[number]; amount: string; commitment: string; expiresAt: number;
+  id: string; wallet: string; asset: typeof assets[number]; amount: string; commitment: string; expiresAt: number; feeLimit?: string;
 };
 type Env = Readonly<Record<string, string | undefined>>;
 /** The browser sets a Review's deadline with its own clock (two minutes ahead). The server accepts a deadline up to one more minute away,
  * so an ordinary clock difference does not refuse every Review; an expired deadline is always refused by the server's clock. */
 export const REVIEW_WINDOW_MS = 180_000;
+
+// A cheaper rent quote at Review must also lower the maximum debit permitted by simulation.
+const MAX_FEES = 2_816_560n;
+export function depositFeeLimit({ feeLimit }: ManagedDeposit) {
+  if (feeLimit === undefined) return MAX_FEES;
+  if (typeof feeLimit !== 'string' || !/^[1-9]\d{0,7}$/.test(feeLimit)) throw new Error('CLOAK_REVIEW_CHANGED');
+  return BigInt(feeLimit) < MAX_FEES ? BigInt(feeLimit) : MAX_FEES;
+}
 
 // A server review issued before the person clicks Authorize. The wallet session, tenant and origin are bound
 // without writing an account identifier or the wire transaction into the browser's review receipt.
@@ -42,7 +50,7 @@ export function depositReceipt(review: ManagedDeposit, scope: readonly string[],
     || !Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt > now + REVIEW_WINDOW_MS)
     throw new Error('CLOAK_REVIEW_CHANGED');
   const key = Buffer.from(hkdfSync('sha256', walletSessionKey(env), 'flofi', 'flofi/cloak-deposit/v1', 32));
-  return createHmac('sha256', key).update(JSON.stringify([deploymentTenant(env), ...scope, PROGRAM, id, wallet, asset, amount, commitment, expiresAt])).digest('hex');
+  return createHmac('sha256', key).update(JSON.stringify([deploymentTenant(env), ...scope, PROGRAM, id, wallet, asset, amount, commitment, expiresAt, String(depositFeeLimit(review))])).digest('hex');
 }
 export function matchesDepositReceipt(receipt: unknown, review: ManagedDeposit, scope: readonly string[], env: Env): boolean {
   return typeof receipt === 'string' && /^[a-f0-9]{64}$/.test(receipt) &&
@@ -116,7 +124,7 @@ export async function validateCloakDeposit(base64: string, payer: string, review
     const after = (await simulateSolanaMessage(client, tx.message, balances, 'CLOAK')).accounts;
     if (before[0]?.owner !== SYSTEM || after[0]?.owner !== SYSTEM) return false;
     const cost = before[0].lamports - after[0].lamports - (asset === 'SOL' ? amount : 0n);
-    if (cost < 0n || cost > 2_816_560n + vaultRent) return false;
+    if (cost < 0n || cost > depositFeeLimit(review) + vaultRent) return false;
     if (asset !== 'SOL') {
       const start = solanaTokenAmount(before[1]!, payer, mint), end = solanaTokenAmount(after[1]!, payer, mint);
       if (start === null || end === null || BigInt(start) - BigInt(end) !== amount) return false;

@@ -82,9 +82,22 @@ export type Approval = { id: string; object: 'approval'; environment: Environmen
   /** The owner chose to share run status and evidence with your project (off by default). */
   statusShared: boolean; workflowRun?: ApprovalWorkflowRun | null; executions: ApprovalExecution[]; executionsVisible: boolean; note: string | null; createdAt: string; authority: Authority };
 export type Attempt = { attemptId: string | null; step: string | null; state: string | null; transactionHash: string | null; reconciled: boolean | null; updatedAt: string | null };
+/**
+ * A Bitcoin-origin conversion's receipt (native BTC through Relay to an account network), as FloFi recorded it: a delivery or a refund appears only once
+ * verified on its own chain.
+ */
+export type BitcoinBridgeReceipt = { provider: 'relay'; orderId: string | null; status: string | null; verdict: string | null;
+  destination: { network: string | null; name: string | null; chainId: string | null }; recipient: string | null; amountSats: string | null;
+  output: { symbol: string | null; decimals: number | null; address: string | null }; expectedOutput: string | null; minimumOutput: string | null;
+  fees: { bitcoinNetworkFeeSats: string | null; totalDebitSats: string | null;
+    provider: { kind: string | null; label: string | null; symbol: string | null; decimals: number | null; amount: string | null; included: boolean | null }[] };
+  source: { txid: string; confirmations: number | null; final: boolean; blockHeight: number | null; explorerUrl: string } | null;
+  delivery: { transactionHash: string; amount: string | null; recipient: string | null; final: boolean; orderBound: boolean; blockHeight: number | null;
+    explorerUrl: string | null } | null;
+  refund: { txid: string; amountSats: string | null; confirmations: number | null; final: boolean; orderBound: boolean; explorerUrl: string } | null };
 export type Execution = { id: string; object: 'execution'; approvalId: string; status: string; provenance: string; reconciled: boolean; terminal: boolean;
   errorCode: string | null; attentionRequired: boolean | null; owner: string; attempts: Attempt[]; createdAt: string | null; updatedAt: string | null;
-  accessBasis: 'OWNER_SHARED_WITH_PROJECT' };
+  accessBasis: 'OWNER_SHARED_WITH_PROJECT'; bitcoinBridge?: BitcoinBridgeReceipt };
 export type Evidence = { object: 'evidence'; executionId: string; approvalId: string; status: string; provenance: string;
   evidence: { bundleHash: string; environment: string; outcome: string; canonical: boolean; bundle: Record<string, unknown> | null } | null;
   reason: 'NO_RECONCILED_EVIDENCE_YET' | null; accessBasis: 'OWNER_SHARED_WITH_PROJECT' };

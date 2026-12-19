@@ -30,7 +30,7 @@ const ROUTING = { AUTO: 'auto', LIFI: 'lifi', ACROSS: 'across' } as const;
 /** The router's chain names as strategy networks (BUILD-RH-002 adds Robinhood Chain in and out of Base and Arbitrum One). */
 const ROUTER_NETWORK: Readonly<Record<string, NetworkId>> = { 'Ethereum': 'ethereum', 'Base': 'base', 'Base Sepolia': 'base-sepolia', 'Arbitrum': 'arbitrum-one', 'Arbitrum Sepolia': 'arbitrum-sepolia',
   'Robinhood Chain': 'robinhood' };
-const UNIVERSAL_ROUTING: Readonly<Partial<Record<UniversalBridgeRouting, string>>> = { BEST: 'best', RELAY: 'relay', LIFI: 'lifi', MAYAN: 'mayan', ACROSS: 'across' };
+const UNIVERSAL_ROUTING: Readonly<Partial<Record<UniversalBridgeRouting, string>>> = { BEST: 'best', RELAY: 'relay', LIFI: 'lifi', MAYAN: 'mayan', ACROSS: 'across', LAYERZERO: 'layerzero' };
 const bps = (value: string) => /^(0|[1-9][0-9]{0,4})$/.test(value) ? Number(value) : NaN;
 
 /** The StrategySpec (v1) an authoring command expresses, or null for anything that is not one of the Copilot's authoring commands. */
@@ -83,6 +83,8 @@ export function strategyOfCommand(command: Command): StrategySpec | null {
     }
     case 'ADD_RH_TRANSFER': {
       const i = c.input as { network: string; asset: string; amount: string; recipient: string; decimals?: string; program?: 'spl-token' | 'token-2022' };
+      if (i.network === 'Bitcoin') return i.asset === 'BTC' && i.recipient !== 'CONNECTED_OWNER' && i.decimals === undefined && i.program === undefined
+        ? { version: 1, action: 'transfer', network: 'bitcoin', asset: 'BTC', amount: i.amount, recipient: i.recipient } : null;
       // BUILD-SOLANA-TRANSFER-UX-001: a Solana transfer always carries its explicit recipient wallet (and, for a mint, its decimals and program).
       if (i.network === 'Solana' || i.network === 'Solana Devnet') return i.recipient === 'CONNECTED_OWNER' ? null : { version: 1, action: 'transfer',
         network: i.network === 'Solana' ? 'solana' : 'solana-devnet', asset: i.asset, amount: i.amount, recipient: i.recipient,

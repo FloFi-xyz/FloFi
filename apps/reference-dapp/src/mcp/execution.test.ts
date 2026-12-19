@@ -11,6 +11,7 @@ import { composeStrategy, type Composition } from '../engine/strategy-engine';
 import { STRATEGY_EXAMPLES } from '../engine/strategy-examples';
 import type { StrategySpec } from '../engine/strategy-spec';
 import { evaluateGates, executionPlan, FLOWS_WITH_EXECUTION_SWITCH, policyGate, readHandoffPolicy, type HandoffPolicy } from './execution.ts';
+import { previewPlan } from './simulation.ts';
 import { PENDING_AGENT_CAPABILITIES } from '../domain/agent-rollout';
 import type { McpRuntime } from './runtime.ts';
 import type { ExecutionStorage } from '@defi-workflow-engine/reference-executor';
@@ -53,6 +54,17 @@ describe('BUILD-MCP-002 handoff policy', () => {
 });
 
 describe('BUILD-MCP-002 execution plans', () => {
+  it('hands native BTC to the wallet service only after the deployment and Bitcoin policy gates', async () => {
+    const composition = compose({ action: 'transfer', network: 'bitcoin', asset: 'BTC', amount: '0.001',
+      recipient: 'bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq' });
+    expect(previewPlan(composition.strategy)).toEqual({ code: 'SIMULATION_REQUIRES_OWNER_BROWSER' });
+    const policy = readHandoffPolicy({ FLOFI_MCP_HANDOFF_MAINNET_NETWORKS: 'bitcoin' });
+    const enabled = runtime({ 'bitcoin-transfer': 'live' }, { 'bitcoin-transfer': true });
+    expect(await evaluateGates(composition, enabled, policy)).toMatchObject({
+      plan: { kind: 'SINGLE_FLOW', flow: 'bitcoin-transfer', networkEnvironment: 'MAINNET', fundsClass: 'REAL_FUNDS' }, handoff: { allowed: true } });
+    expect((await evaluateGates(composition, enabled, DEFAULT)).handoff.allowed).toBe(false);
+    expect((await evaluateGates(composition, runtime({ 'bitcoin-transfer': 'live' }), policy)).handoff.allowed).toBe(false);
+  });
   it('maps every supported strategy to an existing flow, the lending composition to its executor, and nothing nearby', () => {
     const plans = Object.fromEntries(STRATEGY_EXAMPLES.map(e => [e.id, executionPlan(compose(e.strategy))]));
     // BUILD-BASE-001 (intentional change): the Base swap (reference pair included) is the Base catalog-network swap flow.

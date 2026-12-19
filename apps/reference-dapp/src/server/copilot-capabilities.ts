@@ -5,11 +5,13 @@
  * (`engine/capability-catalog.ts` `supportedAssets`, for the tokens of networks without an official catalog). The model reads them only to
  * classify a request; FloFi still decides support deterministically for every proposal, so nothing here is authority.
  */
+import { NORA_BRS, NORA_BRS_OFT_ROUTES, NORA_BRS_SOURCE, SOLANA_MAINNET_TRANSFER } from '@defi-workflow-engine/action-registry';
+import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
 import { COPILOT_FEE_TIERS } from '../domain/copilot-intent';
 import { COPILOT_POOLS } from '../domain/copilot-authoring';
 import { AUTHORING_CAPABILITIES, bridgeOffers, universalNames, catalogCapabilityNetworks, copilotCapabilityNetworks, lendingAmountScopeText, lendingOffers,
   solanaLendingOffers } from '../domain/authoring-capabilities';
-import { declaredNetworkSymbols } from '../domain/asset-catalogs';
+import { declaredNetworkSymbols, resolveNetworkAsset } from '../domain/asset-catalogs';
 import { COPILOT_NETWORK_IDS, networkIdentity, networkOfCopilot, type NetworkIdentity } from '../domain/network-registry';
 import { ROUTER_NETWORK_OPTIONS } from '../domain/router-authoring';
 import { positionNetworksText } from '../domain/copilot-positions';
@@ -19,6 +21,31 @@ import type { NetworkScope } from '../domain/network-scope';
 import { networkScope } from './network-scope.ts';
 
 const join = (items: readonly string[], word = 'and') => items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} ${word} ${items.at(-1)}`;
+/**
+ * BUILD-NORA-001: BRS identity and denomination, from the registry (nora-brs.ts). Reference data for research and pricing asks; it grants no
+ * capability (swap and transfer support come from the lines above, and every route still needs a real provider quote).
+ */
+const noraBrsLine = `- BRS: ${NORA_BRS.issuer}'s ${NORA_BRS.name}, denominated in ${NORA_BRS.currency} (Brazilian reais), never in US dollars; ${NORA_BRS.decimals} decimals. ` +
+  `Solana mint ${NORA_BRS.solana.mint}; Base and Ethereum contract ${NORA_BRS.evm['eip155:8453']}. Never treat 1 BRS as 1 USD or as any fixed USD value: its USD ` +
+  'value comes only from market data for that exact mint or contract (research_token). Swaps execute only on a real route: Jupiter on Solana; on Base and Ethereum ' +
+  'only a Uniswap v3 pool, checked at quote (BRS pools on other venues are not FloFi routes), so a BRS swap there is refused when no such pool exists. ' +
+  'FloFi is not affiliated with Nora, does not mint or redeem BRS, and never promises its value, redemption or liquidity. ' + noraBrsBridgeText();
+/**
+ * BUILD-NORA-002: BRS bridging through its own LayerZero V2 OFT, from the verified route registry (nora-brs-oft.ts): which directions execute, which
+ * do not yet, and what the owner pays. A plain universal bridge of BRS to BRS authors it (the automatic route asks LayerZero for a registered pair).
+ */
+function noraBrsBridgeText(): string {
+  const name = (chain: string) => Object.values(UNIVERSAL_NETWORKS).find(n => n.chain === chain)?.name ?? chain;
+  const routes = (status: 'EXECUTABLE' | 'NOT_EXECUTABLE') => join(NORA_BRS_OFT_ROUTES.filter(r => r.status === status).map(r => `${name(r.source)} → ${name(r.destination)}`), 'and');
+  return `BRS bridges between its own LayerZero V2 OFT deployments (burn on the source, mint on the destination; provider "layerzero"): FloFi executes ${routes('EXECUTABLE')} ` +
+    `as a universal bridge of BRS to BRS; ${routes('NOT_EXECUTABLE')} are verified on chain but FloFi cannot execute them yet (say so; never offer another route as the same thing). ` +
+    'Each send pays a LayerZero messaging fee in the source network\'s ETH (quoted on chain at Review, never zero) plus network gas; the amount received equals the amount ' +
+    'sent (no dust at 6 shared decimals) but delivery is only confirmed on the destination chain. With automatic routing, a LayerZero route is compared with ' +
+    'other routes on total cost (messaging fee and gas included); when that cannot be compared safely FloFi selects nothing and the person chooses the provider ' +
+    '(for example "via LayerZero"). No other OFT token is bridged this way.';
+}
+/** BUILD-NORA-001: the verified Solana mainnet transfer assets, from the transfer registry (SOL, USDC, USDT, BRS). */
+const solanaTransferSymbols = join(SOLANA_MAINNET_TRANSFER.assets.map(asset => asset.symbol), 'or');
 const names = (networks: readonly NetworkIdentity[]) => join(networks.map(network => network.name));
 /** The Copilot identifiers of the networks something can be authored on (as a source or a destination), by environment. */
 const ids = (environment: 'MAINNET' | 'TESTNET') => join(COPILOT_NETWORK_IDS.map(id => networkOfCopilot(id))
@@ -39,7 +66,9 @@ function routeText(route: ReturnType<typeof bridgeOffers>[number]): string {
 /** The symbols MCP discovery lists for an action on a network without an official catalog. */
 const tokensOf = (network: NetworkIdentity, action: StrategyAction) => supportedAssets('ENGINEERING', network.key as NetworkId).filter(asset => asset.actions.includes(action)).map(asset => asset.symbol);
 /** A few example symbols of a catalog network: its pinned ERC-20s, then its declared shortcuts (stable: no loaded catalog is read). */
-const examples = (network: NetworkIdentity): string => declaredNetworkSymbols(network.chain).slice(0, 5).join(', ');
+// BUILD-NORA-001: an issuer-pinned asset (Nora's BRS) is never offered as a swap example: its own line states where a route can exist.
+const examples = (network: NetworkIdentity): string => declaredNetworkSymbols(network.chain)
+  .filter(symbol => resolveNetworkAsset(network.chain, { symbol })?.source.provider !== NORA_BRS_SOURCE.provider).slice(0, 5).join(', ');
 
 /** Rule 8: which network identifiers mean real funds and which are test networks (the public product runs none of the latter). */
 export const copilotNetworkRule = (scope: NetworkScope = networkScope()): string => scope === 'ENGINEERING'
@@ -92,8 +121,9 @@ export function copilotSupportsSection(scope: NetworkScope = networkScope()): st
     'What Flofi supports (generated from Flofi\'s capability registry; anything else is UNSUPPORTED):',
     `- SWAP: ${swap.join('; ')}.`,
     `- TRANSFER: ETH or any official catalog token on ${names(scoped(scope, 'transfer').filter(network => network.chain.startsWith('eip155:')))}, to the connected wallet or an explicit 0x address. ` +
-      (scope === 'ENGINEERING' ? 'Solana: SOL, USDC or USDT; Solana Devnet: SOL or devUSDC.' : 'Solana: SOL, USDC or USDT.') +
+      (scope === 'ENGINEERING' ? `Solana: ${solanaTransferSymbols}; Solana Devnet: SOL or devUSDC.` : `Solana: ${solanaTransferSymbols}.`) +
       ' Solana transfers require an explicit recipient wallet public key in base58, kept case-sensitive. Never substitute the connected wallet.',
+    noraBrsLine,
     `- BRIDGE (Cross-chain Router): ${join(bridgeOffers().filter(route => inScope(scope)(route.source) && inScope(scope)(route.destination)).map(routeText), 'or')}; optional LI.FI or Across preference and recipient.`,
     `- BRIDGE (universal Cross-chain Router): any asset Flofi knows, between any two of ${universalNames('EN')} (mainnets, real funds), including Solana in or out; ` +
       'put the source token in asset and the independently requested destination token in outputAsset (null only if unstated), and both networks. ' +

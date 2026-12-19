@@ -7,8 +7,6 @@
  * of many seconds would hold the person's Simulate or Review behind it. Closing the request cancels the model call; an agent turn never signs,
  * submits or changes a workflow, so a cancelled turn changes nothing.
  */
-import { requireFlightAccess } from '../../../../server/flight-access';
-import { withBetaIdentity } from '../../../../flight/beta-context';
 import { webAgentTurn } from '../../../../server/copilot-web';
 import type { CopilotAgentResult, CopilotAgentStreamEvent } from '../../../../domain/copilot-agent';
 
@@ -28,9 +26,6 @@ export async function POST(request: Request): Promise<Response> {
   let sameOrigin: boolean;
   try { sameOrigin = site ? site === 'same-origin' : origin !== null && origin === new URL(request.url).origin; } catch { sameOrigin = false; }
   if (!sameOrigin) return refuse('COPILOT_CROSS_ORIGIN_REFUSED', 403);
-  let identity: Awaited<ReturnType<typeof requireFlightAccess>>;
-  try { identity = await requireFlightAccess(); }
-  catch (error) { return refuse(error instanceof Error && /^BETA_[A-Z_]+$/.test(error.message) ? error.message : 'BETA_ACCESS_UNAVAILABLE', 403); }
   if (Number(request.headers.get('content-length') ?? '0') > MAX_BYTES) return refuse('COPILOT_INPUT_INVALID', 413);
   let payload: { request?: unknown; options?: unknown };
   try {
@@ -52,7 +47,7 @@ export async function POST(request: Request): Promise<Response> {
         if (!open) return;
         try { controller.enqueue(encoder.encode(JSON.stringify(line) + '\n')); } catch { open = false; }
       };
-      void withBetaIdentity(identity, () => webAgentTurn(payload.request, payload.options, { onEvent: send, signal, deadlineMs: TURN_DEADLINE_MS }))
+      void webAgentTurn(payload.request, payload.options, { onEvent: send, signal, deadlineMs: TURN_DEADLINE_MS })
         .catch((): CopilotAgentResult => ({ ok: false, code: 'COPILOT_UNAVAILABLE' }))
         .then(result => { send({ type: 'result', result }); if (open) { open = false; try { controller.close(); } catch { /* the client left */ } } });
     },

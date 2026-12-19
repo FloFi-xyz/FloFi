@@ -14,8 +14,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
 import { botApi, textUpdate, telegramEnv, telegramRequest, TELEGRAM_USER } from '../channels/telegram/fixtures.test-harness.ts';
 import { handleTelegramWebhook } from '../channels/telegram/handler.ts';
-import { createPgHandoffStore, fixedWindow } from '../platform/index.ts';
-import { enabledRuntime, OWNER_A, OWNER_B, scriptedPrices, weeklyDca } from './automation.test-harness.ts';
+import { applyApproval, claimApproval, resumeApproval, createPgHandoffStore, fixedWindow } from '../platform/index.ts';
+import { automationHarness, enabledRuntime, OWNER_A, OWNER_B, scriptedPrices, weeklyDca } from './automation.test-harness.ts';
 import { readAutomationConfig, type AutomationConfig } from './config.ts';
 import { dispatchAutomations } from './dispatch.ts';
 import { automationLogger } from './log.ts';
@@ -100,7 +100,7 @@ describe('P06 account-level Telegram notifications (schema 44)', () => {
     expect(await targetsOf(t.db, 'default', OWNER_A, new Date())).toMatchObject([{ channel: 'TELEGRAM', scope: 'ACCOUNT' }]);
 
     // One account-level action ends it for every wallet.
-    expect(await d.service.telegramUnlink(OWNER_A, ACCOUNT)).toEqual({ unlinked: true });
+    expect(await d.service.telegramUnlink(OWNER_A, ACCOUNT)).toEqual({ unlinked: true, linked: false });
     expect((await d.service.overview(OWNER_A, ACCOUNT)).telegram).toMatchObject({ linked: null, account: { linked: false, holdsWallet: true } });
   });
 
@@ -143,5 +143,168 @@ describe('P06 account-level Telegram notifications (schema 44)', () => {
     expect(await targetsOf(t.db, 'default', OWNER_B, new Date())).toHaveLength(1);
     expect(guest.command).toMatch(/^automations [A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
     expect((await d.service.overview(OWNER_B)).telegram.account).toBeNull();
+  });
+});
+
+describe('BUILD-FLOFI-PRODUCT-FIX-003 (P01): Disconnect ends the link the page shows, and reconnecting after a channel-secret rotation delivers', () => {
+  // Each test issues codes for the same synthetic account: start every test with a fresh code budget.
+  beforeEach(async () => { await t.db.query('TRUNCATE mcp_rate_limits'); });
+  const linkedRows = async () => (await t.db.query('SELECT account_id FROM automation_account_notification_targets ORDER BY account_id')).rows.map(r => r.account_id);
+  const notifications = (d: ReturnType<typeof deployment>) => d.api.delivered().filter(call => String(call.params.text).startsWith('FloFi automation'));
+
+  it('without the account session (lapsed), Disconnect still ends the held account\'s link, reports it, and a new code links a fresh chat that receives the scheduled notification', async () => {
+    const before = deployment();
+    await holdWallet(OWNER_A.address);
+    await before.say(`/start auto_${(await before.service.telegramLinkCode(OWNER_A, ACCOUNT)).code}`);
+    expect(await linkedRows()).toEqual([ACCOUNT]);
+
+    // FLOFI_CHANNEL_SECRET rotated (a new deployment secret): the old chat's sealed address cannot be opened here any more.
+    const d = deployment();
+    d.set('2026-10-08T10:00:00Z');
+    await d.service.create(OWNER_A, weeklyDca());
+    // The production shape: the page shows the account link to this verified wallet although the account session is gone.
+    expect((await d.service.overview(OWNER_A)).telegram).toMatchObject({ linked: { scope: 'ACCOUNT' }, account: null });
+    // Before the fix this returned { unlinked: false } and the page said "Telegram unlinked." with the persisted link intact.
+    expect(await d.service.telegramUnlink(OWNER_A, null)).toEqual({ unlinked: true, linked: false });
+    expect(await linkedRows()).toEqual([]);
+    expect((await d.service.overview(OWNER_A)).telegram).toMatchObject({ linked: null });
+    // A second Disconnect removes nothing and says so (never a false success).
+    expect(await d.service.telegramUnlink(OWNER_A, null)).toEqual({ unlinked: false, linked: false });
+    // The rule survives; the account signs in again, issues a code, and the chat's fresh message seals its address under the current secret.
+    expect((await d.service.overview(OWNER_A)).rules).toHaveLength(1);
+    d.set(new Date().toISOString()); // the chat answers in real time: the code is issued now
+    await d.say(`/start auto_${(await d.service.telegramLinkCode(OWNER_A, ACCOUNT)).code}`);
+    expect(await linkedRows()).toEqual([ACCOUNT]);
+    expect((await d.service.overview(OWNER_A, ACCOUNT)).telegram).toMatchObject({ linked: { scope: 'ACCOUNT' }, account: { linked: true, holdsWallet: true } });
+    d.set('2026-10-12T08:00:30Z');
+    await d.dispatch(); await d.dispatch();
+    expect(notifications(d)).toHaveLength(1);
+    expect(notifications(before)).toHaveLength(0);
+  });
+
+  it('never ends another account\'s link: signed in as an account that does not hold the wallet, the holder\'s link stays and is reported as still linked', async () => {
+    const OTHER = 'acct_' + '3'.repeat(32), d = deployment();
+    await t.db.query(`INSERT INTO flofi_accounts (tenant_id, account_id) VALUES ('default', $1)`, [OTHER]);
+    await holdWallet(OWNER_A.address);
+    await d.say(`/start auto_${(await d.service.telegramLinkCode(OWNER_A, ACCOUNT)).code}`);
+    expect(await d.service.telegramUnlink(OWNER_A, OTHER)).toEqual({ unlinked: false, linked: true });
+    expect(await linkedRows()).toEqual([ACCOUNT]);
+    // A wallet the account does not hold never ends that account's link either.
+    expect(await d.service.telegramUnlink(OWNER_B, null)).toEqual({ unlinked: false, linked: false });
+    expect(await linkedRows()).toEqual([ACCOUNT]);
+    // An address two accounts claim is neither's: without a session nothing account-level is ended through it.
+    await t.db.query(`INSERT INTO flofi_account_identities (tenant_id, kind, subject, account_id) VALUES ('default', 'EIP155', $1, $2)`, [OWNER_A.address, OTHER]);
+    expect(await d.service.telegramUnlink(OWNER_A, null)).toEqual({ unlinked: false, linked: false });
+    expect(await linkedRows()).toEqual([ACCOUNT]);
+    // Signed in as the holder: exactly its own link ends.
+    await t.db.query(`DELETE FROM flofi_account_identities WHERE account_id = $1`, [OTHER]);
+    expect(await d.service.telegramUnlink(OWNER_A, ACCOUNT)).toEqual({ unlinked: true, linked: false });
+    expect(await linkedRows()).toEqual([]);
+  });
+});
+
+describe('BUILD-FLOFI-PRODUCT-FIX-004 (P01): reconnecting a chat that sent STOP, with any form of the code the person sends', () => {
+  beforeEach(async () => { await t.db.query('TRUNCATE mcp_rate_limits'); });
+  const linkedRows = async () => (await t.db.query('SELECT account_id FROM automation_account_notification_targets ORDER BY account_id')).rows.map(r => r.account_id);
+  const status = async () => (await t.db.query(`SELECT status FROM channel_conversations`)).rows.map(r => r.status);
+  const notifications = (d: ReturnType<typeof deployment>) => d.api.delivered().filter(call => String(call.params.text).startsWith('FloFi automation'));
+
+  it.each([
+    ['the typed command', (code: string) => `automations ${code}`],
+    ['the code alone', (code: string) => code],
+    ['the Start payload', (code: string) => `/start auto_${code}`],
+  ])('after STOP, %s links again, reactivates the chat and the scheduled notification arrives; the code works once', async (_, form) => {
+    const d = deployment();
+    await holdWallet(OWNER_A.address);
+    await d.say('/start');
+    await d.say('stop');
+    expect(await status()).toEqual(['OPTED_OUT']);
+    // Anything else from the opted-out chat is still ignored (nothing sent back, nothing linked).
+    const before = d.api.texts().length;
+    await d.say('hello');
+    expect(d.api.texts()).toHaveLength(before);
+    const { code, scope } = await d.service.telegramLinkCode(OWNER_A, ACCOUNT);
+    expect(scope).toBe('ACCOUNT');
+    await d.say(form(code));
+    expect(await linkedRows()).toEqual([ACCOUNT]);
+    expect(await status()).toEqual(['ACTIVE']);
+    expect(d.api.texts().at(-1)).toMatch(/^This chat now receives FloFi automation notifications for every wallet of your FloFi account/);
+    // One-time: the same code again links nothing new and is refused.
+    await d.say(form(code));
+    expect(d.api.texts().at(-1)).not.toMatch(/^This chat now receives/);
+    d.set('2026-10-08T10:00:00Z');
+    await d.service.create(OWNER_A, weeklyDca());
+    d.set('2026-10-12T08:00:30Z');
+    await d.dispatch(); await d.dispatch();
+    expect(notifications(d)).toHaveLength(1);
+  });
+
+  it('an expired code is refused; without an account session the code says it links this wallet only, and the overview says the wallet has an account', async () => {
+    const d = deployment();
+    await holdWallet(OWNER_A.address);
+    d.set('2026-10-08T10:00:00Z');
+    const { code } = await d.service.telegramLinkCode(OWNER_A, ACCOUNT);
+    await d.say(`automations ${code}`);
+    expect(await linkedRows()).toEqual([]);
+    d.set(new Date().toISOString());
+    const wallet = await d.service.telegramLinkCode(OWNER_A, null);
+    expect(wallet.scope).toBe('WALLET');
+    expect((await d.service.overview(OWNER_A)).telegram).toMatchObject({ account: null, heldByAccount: true });
+    expect((await d.service.overview(OWNER_B)).telegram).toMatchObject({ heldByAccount: false });
+    expect((await d.service.overview(OWNER_A, ACCOUNT)).telegram).not.toHaveProperty('heldByAccount');
+  });
+});
+
+describe('Account-bound mainnet watch and Relay proposals', () => {
+  const solana = { namespace: 'solana' as const, address: '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM' };
+  const bitcoin = 'bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq';
+  const harness = () => automationHarness(t.db, { bitcoin: true, mainnetNetworks: ['solana', 'base'] });
+  const sweep = (h: ReturnType<typeof harness>) => dispatchAutomations(h.rt(), createPostgresWorkQueue({ db: t.db, ownerId: 'w', tenantId: 'default' }), silent, 'w');
+  beforeEach(async () => {
+    await holdWallet(OWNER_A.address);
+    await t.db.query(`INSERT INTO flofi_account_wallets (tenant_id, ecosystem, address, account_id, origin, provider, provider_name, export, label)
+      VALUES ('default', 'SOLANA', $1, $2, 'EXTERNAL', 'phantom', 'Phantom', 'NONE', 'Phantom')`, [solana.address, ACCOUNT]);
+  });
+  it.each(['BUY', 'SELL'] as const)('prepares SOL %s for the watch owner only with the verified Solana wallet of this account', async side => {
+    const h = harness();
+    await h.service().create(OWNER_A, { version: 1, kind: 'DAILY_WATCH', name: 'Market', schedule: { frequency: 'DAILY', weekday: null, time: '09:00',
+      timezone: 'Europe/Lisbon' }, watch: { assets: ['ETH', 'SOL'] }, expiresAt: null });
+    h.set('2026-10-09T08:00:30Z'); h.prices.set('ETH', '3010', h.now()); h.prices.set('SOL', '150', h.now());
+    await sweep(h);
+    const overview = await h.service().overview(OWNER_A, ACCOUNT), id = overview.pending[0]!.occurrenceId;
+    expect(overview.capabilities.routes.find(r => r.network === 'solana' && r.asset === 'SOL')).toMatchObject({ executable: false, reason: 'AUTOMATION_WALLET_NAMESPACE_MISMATCH' });
+    expect((await h.service().overview(solana, ACCOUNT)).capabilities.routes.find(r => r.network === 'solana' && r.asset === 'SOL')).toMatchObject({ executable: true });
+    const request = { asset: 'SOL' as const, side, wallet: solana.address, network: 'solana', amount: '1', slippageBps: 50 };
+    await expect(h.service().prepareWatchAction(OWNER_A, id, request)).rejects.toThrow('AUTOMATION_WALLET_NAMESPACE_MISMATCH');
+    await expect(h.service().prepareWatchAction(OWNER_A, id, { ...request, wallet: 'unlinked' }, ACCOUNT)).rejects.toThrow('AUTOMATION_WALLET_NAMESPACE_MISMATCH');
+    expect((await h.service().prepareWatchAction(OWNER_A, id, request, ACCOUNT)).command).toBeTruthy();
+    expect((await t.db.query('SELECT 1 FROM mcp_handoffs')).rowCount).toBe(0);
+  });
+  it.each(['BUY', 'SELL'] as const)('keeps a native Bitcoin %s applied but unsettled and prevents reopening', async side => {
+    const h = harness(), owner = side === 'BUY' ? OWNER_A : solana;
+    const action = { kind: 'ROUTE', asset: 'BTC', side, amount: side === 'BUY' ? '20' : '0.001', network: side === 'BUY' ? 'base' : 'solana',
+      quote: side === 'BUY' ? 'USDC' : 'USDT', recipient: side === 'BUY' ? bitcoin : solana.address, slippageBps: 50, ...side === 'SELL' ? { bitcoinSource: bitcoin } : {} };
+    if (side === 'SELL') {
+      await expect(h.service().create(owner, weeklyDca({ action }), undefined, ACCOUNT)).rejects.toThrow('BITCOIN_WALLET_PROOF_REQUIRED');
+      await t.db.query("INSERT INTO flofi_bitcoin_wallet_links VALUES ('default',$1,$2,now())", [ACCOUNT, bitcoin]);
+    }
+    const route = (await h.service().overview(owner, ACCOUNT)).capabilities.routes.find(r => r.asset === 'BTC' && r.side === side && r.network === action.network && r.quote === action.quote);
+    expect(route).toMatchObject({ executable: true });
+    const rule = await h.service().create(owner, weeklyDca({ action }), undefined, ACCOUNT);
+    h.set('2026-10-12T08:00:30Z'); await sweep(h); await sweep(h);
+    const pending = (await h.service().overview(owner, ACCOUNT)).pending;
+    expect(pending).toHaveLength(1);
+    const id = pending[0]!.occurrenceId;
+    if (side === 'SELL') await expect(h.service().open(owner, id)).rejects.toThrow('BITCOIN_WALLET_PROOF_REQUIRED');
+    const opened = await h.service().open(owner, id, ACCOUNT), secret = new URL(opened.approvalUrl).hash.slice(1);
+    const proposal = await claimApproval(h.surface(), secret, [owner], false, h.now());
+    expect(proposal.view.walletNamespace).toBe(owner.namespace);
+    expect(proposal.view.walletNamespaces).toEqual([owner.namespace]);
+    await applyApproval(h.surface(), secret, [owner], proposal.workflow, h.now());
+    await sweep(h);
+    expect((await h.service().overview(owner, ACCOUNT)).pending).toHaveLength(0);
+    expect((await h.service().history(owner, rule.ruleId)).occurrences[0]).toMatchObject({ state: 'APPROVAL_CREATED', approval: { status: 'APPLIED' } });
+    expect((await resumeApproval(h.surface(), proposal.view.approvalId, [owner])).workflowHash).toBe(proposal.workflowHash);
+    await expect(h.service().open(owner, id, ACCOUNT)).rejects.toThrow('AUTOMATION_APPROVAL_APPLIED');
   });
 });

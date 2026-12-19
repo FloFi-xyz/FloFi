@@ -107,7 +107,9 @@ export const PROVENANCE_MESSAGES: Readonly<Record<Exclude<StepProvenance['state'
 export function bridgeNetworksFor(output: SequenceAsset, current?: CanvasBridgeNetworks): { readonly networks: CanvasBridgeNetworks } | { readonly issue: 'network' | 'asset' } {
   const network = universalNetworkOfChain(output.chainId);
   const source = network ? UNIVERSAL_CANVAS_LABEL[network.key] : null;
-  if (!network || !source || !(CANVAS_BRIDGE_NETWORK_OPTIONS.source as readonly string[]).includes(source)) return { issue: 'network' };
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin bridge runs alone (a lone node on the native BTC transfer flow); it never spends what an
+  // earlier step delivered, so a follow-on Bridge card never starts from Bitcoin.
+  if (!network || !source || network.ecosystem === 'BITCOIN' || !(CANVAS_BRIDGE_NETWORK_OPTIONS.source as readonly string[]).includes(source)) return { issue: 'network' };
   const explicit = output.address === null ? network.native.symbol : `${output.address}@${output.decimals}`;
   let reference: string;
   try {

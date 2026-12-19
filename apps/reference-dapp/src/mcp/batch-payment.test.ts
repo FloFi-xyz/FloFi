@@ -81,9 +81,9 @@ describe('BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 Batch Payment over MCP
     expect(networks.filter(n => n.actions.includes('batch_payment')).map(n => n.id).sort()).toEqual(['arbitrum-one', 'base', 'ethereum', 'robinhood', 'solana']);
     const assets = (await client.callTool('get_supported_assets', { network: 'base' })).output.assets as { symbol: string; actions: string[] }[];
     expect(assets.find(a => a.symbol === 'USDC')!.actions).toContain('batch_payment');
-    // KAN-20: on Solana exactly SOL, USDC and USDT are paid in batches (the verified transfer registry).
+    // KAN-20: on Solana exactly SOL, USDC and USDT are paid in batches (the verified transfer registry); BUILD-NORA-001 adds BRS to that registry.
     const solana = (await client.callTool('get_supported_assets', { network: 'solana' })).output.assets as { symbol: string; actions: string[] }[];
-    expect(solana.filter(a => a.actions.includes('batch_payment')).map(a => a.symbol).sort()).toEqual(['SOL', 'USDC', 'USDT']);
+    expect(solana.filter(a => a.actions.includes('batch_payment')).map(a => a.symbol).sort()).toEqual(['BRS', 'SOL', 'USDC', 'USDT']);
     const composed = (await client.callTool('compose_strategy', { strategy: BATCH })).output;
     const preview = (await client.callTool('simulate_strategy', { strategy: composed.strategy, workflowHash: composed.workflowHash, simulationSubject: A })).output;
     expect(preview).toMatchObject({ ok: true, kind: 'WORKFLOW_PREVIEW', authorizable: false, status: 'INCOMPLETE' });

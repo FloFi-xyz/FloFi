@@ -11,6 +11,7 @@
  * The port has no other method: nothing here creates, pauses, resumes, archives, replaces, rebinds, dismisses or opens an automation, mints an
  * approval link, reads a balance or signs anything. Those are the owner's, in the FloFi app.
  */
+import { EXECUTION_ROUTES } from '../automations/assets.ts';
 import { AUTOMATION_KINDS, EXECUTION_MODE, type AutomationKind } from '../automations/definition.ts';
 import { AUTOMATION_FAQ_TOPICS, automationFaq, explainRuleStatus, KIND_LABEL, OUTCOME_LABEL, ruleSummary, STATE_LABEL, type Language } from '../automations/explain.ts';
 import type { OverviewView, RuleHistoryView, RuleView } from '../automations/views.ts';
@@ -74,6 +75,9 @@ export const MARKET_MONITORING: Readonly<Record<Language, Readonly<Record<string
 /** What FloFi's automations are and how each occurrence is authorized. No user data, no network. */
 export function automationTypes(language: Language) {
   return {
+    mainnetRoutes: { requiresWalletApproval: true, availability: 'CHECK_IN_FLOFI', solana: { provider: 'Jupiter', pair: ['USDC', 'SOL'] },
+      bitcoin: { provider: 'Relay', asset: 'BTC', recipientRequired: true, saleWallet: 'UniSat',
+        stablecoins: EXECUTION_ROUTES.BTC.map(({ network, quote }) => ({ network, asset: quote })) } },
     marketMonitoring: { priceSource: { ...MARKET_SOURCE, referencePrice: true, realTime: false, maxAgeSeconds: 300 }, ...MARKET_MONITORING[language] },
     kinds: AUTOMATION_KINDS.map(kind => ({ kind, label: translate(language, KIND_LABEL[kind]), description: translate(language, KIND_DESCRIPTION[kind]) })),
     executionMode: { mode: EXECUTION_MODE, label: translate(language, 'Ask me before every execution'), description: automationFaq('AUTHORIZATION', language) },

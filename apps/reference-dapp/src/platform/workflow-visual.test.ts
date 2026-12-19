@@ -100,6 +100,13 @@ describe('BUILD-WORKFLOW-VISUAL-PRESENTATION-001 visual model: a deterministic p
     expect(workflowVisualText(visualOf(example('add-liquidity-base-sepolia')), 'EN').lines[0]).toMatch(/^1\. Add liquidity \(Uniswap v3\) · Up to 10 USDC \+ 0\.005 WETH · /);
   });
 
+  it('shows Bitcoin as a standalone real-funds transfer with a specified recipient', () => {
+    const model = visualOf(example('transfer-bitcoin'));
+    expect(model.chains).toEqual(['BITCOIN']);
+    expect(only(model)).toMatchObject({ action: 'TRANSFER', chain: 'BITCOIN', network: 'Bitcoin', testFunds: false,
+      amounts: [{ amount: '0.001', asset: 'BTC' }], account: { role: 'RECIPIENT', address: 'bc1quc…ljfq' } });
+  });
+
   it('shows a native transfer read from the canonical IR (a FloFi-authored workflow), bound to its semanticWorkflowHash', () => {
     const workflow: Workflow = freeze({ schemaVersion: '1.0.0', workflowId: 'workflow-local', revision: 1, resourceEdges: [],
       nodes: [createAuthoredTransfer('node-transfer', { network: 'Ethereum Sepolia', asset: 'ETH', amount: '0.000001', recipient: 'CONNECTED_OWNER' })] });

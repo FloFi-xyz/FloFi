@@ -9,7 +9,7 @@ import { validateBridgeWorkflow } from './bridge.js';
 import { validateRouterBridgeWorkflow } from './crosschain-router.js';
 import { validateBridgeSwapWorkflow } from './bridge-swap.js';
 import { validateCrossChainLiquidityWorkflow } from './cross-chain-liquidity.js';
-import { BRIDGE_ACTION, isBatchPaymentNode, isRouterBridgeNode, isSolanaBatchPaymentNode, isSolanaTransferNode, isUniversalBridgeNode, validateUniversalBridgeWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { BRIDGE_ACTION, isBitcoinTransferNode, isBatchPaymentNode, isRouterBridgeNode, isSolanaBatchPaymentNode, isSolanaTransferNode, isUniversalBridgeNode, validateUniversalBridgeWorkflow } from '@defi-workflow-engine/workflow-contracts';
 
 import { isLendingComposition } from '@defi-workflow-engine/workflow-contracts';
 import { validateLendingComposition } from './lending-composition.js';
@@ -21,6 +21,7 @@ import { validateJupiterPerpsWorkflow } from './jupiter-perps.js';
 import { validateNativeTransferWorkflow } from './native-transfer.js';
 import { validateBatchPaymentWorkflow, validateSolanaBatchPaymentWorkflow } from './batch-payment.js';
 import { validateSolanaTransferWorkflow } from './solana-transfer.js';
+import { validateBitcoinTransferWorkflow } from './bitcoin-transfer.js';
 import { isSolanaSwapNode, validateSolanaSwapWorkflow } from './solana-swap.js';
 import { isSolanaCompositionCandidate, validateSolanaCompositionWorkflow } from './solana-composition.js';
 import { isConcentratedLiquidityNode, validateSolanaLiquidityWorkflow } from './solana-liquidity.js';
@@ -126,6 +127,8 @@ export function validateAuthoringWorkflow(input: unknown, context: ReviewContext
   if (workflow.nodes.some(isJupiterPerpsNode)) { validateJupiterPerpsWorkflow(workflow); return workflow; }
   if (workflow.nodes.some(node => isPerpAction(node.actionType))) fail('JUPITER_PERPS_ADAPTER_REQUIRED');
   if (workflow.nodes.some(node => ['supply','borrow','repay','withdraw'].includes(node.actionType))) validateSupplyWorkflow(workflow);
+  // BUILD-BITCOIN-WALLET-003: the same transfer action on Bitcoin Mainnet (an owner-signed native BTC transfer) has its own validator.
+  if (workflow.nodes.some(isBitcoinTransferNode)) { validateBitcoinTransferWorkflow(workflow); return workflow; }
   // BUILD-SOLANA-TRANSFER-UX-001: the same transfer action on Solana (System Program / SPL TransferChecked) has its own validator.
   if (workflow.nodes.some(isSolanaTransferNode)) { validateSolanaTransferWorkflow(workflow); return workflow; }
   if (workflow.nodes.some(node => node.actionType === 'asset.transfer')) { validateNativeTransferWorkflow(workflow); return workflow; }

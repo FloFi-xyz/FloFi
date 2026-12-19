@@ -2,7 +2,7 @@
 // Layout fixtures only. A disposable key attests a synthetic risk test vector. Transactions have an empty
 // signature slot, no valid blockhash and no proof. Simulation and lookup data are local test doubles.
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as sdk from '@cloak.dev/sdk';
 import { JUPITER_SOLANA_MAINNET, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import {
@@ -109,5 +109,145 @@ describe('Managed Cloak deposits', () => {
     // The deadline is the browser's clock: one minute of difference is tolerated, more is refused.
     expect(depositReceipt({ ...review, expiresAt: 1_000_000 + 179_000 }, scope, env, 1_000_000)).toMatch(/^[a-f0-9]{64}$/);
     expect(() => depositReceipt({ ...review, expiresAt: 1_000_000 + 181_000 }, scope, env, 1_000_000)).toThrow('CLOAK_REVIEW_CHANGED');
+  });
+});
+
+// Exercise the actual server actions, receipt, wire policy and claim key. Substitute the host, external RPC
+// and unrelated flow actions only. consumeProof models the store's atomic unique insert.
+const request = vi.hoisted(() => ({
+  accountHost: vi.fn(), currentAccountSession: vi.fn(), requestOrigin: vi.fn(), createSolanaRpc: vi.fn(),
+}));
+vi.mock('../accounts/account-host', () => ({ accountHost: request.accountHost, currentAccountSession: request.currentAccountSession }));
+vi.mock('./session-principal', () => ({ requestOrigin: request.requestOrigin }));
+vi.mock('./solana-rpc', () => ({ createSolanaRpc: request.createSolanaRpc, solanaRpcOverride: () => undefined }));
+vi.mock('../app/jupiter-action', () => ({ jupiterStatus: vi.fn() }));
+vi.mock('../app/solana-transfer-action', () => ({ solanaTransferStatus: vi.fn() }));
+vi.mock('../app/robinhood-transfer-action', () => ({ transferStatus: vi.fn() }));
+vi.mock('../app/public-testnet-action', () => ({ publicStatus: vi.fn() }));
+const { floFiDepositReview, floFiDepositSigningGate } = await import('../app/flofi-wallet-action');
+
+describe('FloFi Wallet single-use Cloak deposit authorization', () => {
+  const identity = { accountId: 'owner', sessionId: 'session' };
+  const managed = { ecosystem: 'solana', address: payer, origin: 'generated', provider: 'privy' };
+  const origin = 'https://staging.example.test';
+  const claims = new Set<string>();
+  const consumeProof = vi.fn(async (digest: string) => {
+    if (claims.has(digest)) return false;
+    claims.add(digest);
+    return true;
+  });
+  const wallets = vi.fn(), verifySession = vi.fn();
+  const host = { privy: {}, store: { wallets, verifySession, consumeProof } };
+  beforeEach(() => {
+    claims.clear();
+    vi.clearAllMocks();
+    vi.stubEnv('FLOFI_CLOAK_REVISION', 'a'.repeat(40));
+    vi.stubEnv('VERCEL_ENV', 'preview');
+    vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'staging');
+    vi.stubEnv('FLOFI_PUBLIC_ORIGIN', origin);
+    vi.stubEnv('FLOFI_EXECUTION_PAUSED', 'false');
+    request.accountHost.mockResolvedValue(host);
+    request.currentAccountSession.mockResolvedValue(identity);
+    request.requestOrigin.mockResolvedValue({ uri: origin });
+    wallets.mockResolvedValue([managed]);
+    verifySession.mockResolvedValue(true);
+  });
+  afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+  async function prepared() {
+    const { review: draft, rpc, unsigned, data, result } = await fixture('SOL');
+    const review = { ...draft, feeLimit: '1200000' };
+    request.createSolanaRpc.mockReturnValue(rpc);
+    const receipt = await floFiDepositReview(review);
+    expect(receipt).toMatch(/^[a-f0-9]{64}$/);
+    return { review, receipt: receipt!, rpc, unsigned, data, result };
+  }
+
+  it('only one concurrent request wins, and a new receipt for the same operation cannot replay the claim', async () => {
+    const { review, receipt, unsigned } = await prepared();
+    const wire = unsigned();
+    const results = await Promise.all(Array.from({ length: 3 }, () => floFiDepositSigningGate(review, receipt, wire)));
+    const allowed = results.filter(Boolean);
+    expect(allowed).toHaveLength(1);
+    expect(allowed[0]).toMatchObject({ action: 'Deposit 0.010000000 SOL', expiresAt: new Date(review.expiresAt).toISOString(),
+      description: expect.stringContaining(payer + ' · Fees and rent up to 0.0012 SOL · Review ' + review.id) });
+    expect(claims.size).toBe(1);
+    expect(wallets).toHaveBeenCalledWith(identity.accountId);
+    expect(await floFiDepositSigningGate(review, receipt, wire)).toBeNull();
+    const repeated = { ...review, expiresAt: review.expiresAt + 1 };
+    expect(await floFiDepositSigningGate(repeated, (await floFiDepositReview(repeated))!, wire)).toBeNull();
+  });
+
+  it('refuses a session, tenant, account, wallet, provider or origin change before simulation', async () => {
+    const { review, receipt, unsigned } = await prepared();
+    const run = () => floFiDepositSigningGate(review, receipt, unsigned());
+    for (const session of [null, { ...identity, accountId: 'other' }, { ...identity, sessionId: 'new' }]) {
+      request.currentAccountSession.mockResolvedValueOnce(session);
+      expect(await run()).toBeNull();
+    }
+    for (const patch of [{ address: table }, { ecosystem: 'evm' }, { provider: 'turnkey' }, { origin: 'external' }]) {
+      wallets.mockResolvedValueOnce([{ ...managed, ...patch }]);
+      expect(await run()).toBeNull();
+    }
+    request.accountHost.mockResolvedValueOnce({ ...host, privy: null });
+    expect(await run()).toBeNull();
+    request.requestOrigin.mockResolvedValueOnce({ uri: 'https://other.example.test' });
+    expect(await run()).toBeNull();
+    vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'main');
+    expect(await run()).toBeNull();
+    expect(await floFiDepositReview(review)).toBeNull();
+    expect(request.createSolanaRpc).not.toHaveBeenCalled();
+    expect(consumeProof).not.toHaveBeenCalled();
+  });
+
+  it('rejects altered review fields, wire commitment, instruction, missing simulation and excess costs without consuming a claim', async () => {
+    const { review, receipt, unsigned, data, result } = await prepared();
+    const run = (candidate: ManagedDeposit = review) => floFiDepositSigningGate(candidate, receipt, unsigned());
+    for (const patch of [{ asset: 'USDC' as const }, { amount: '10000001' }, { id: 'b'.repeat(32) }, { commitment: '1'.repeat(64) },
+      { feeLimit: '2816560' }, { expiresAt: review.expiresAt + 1000 }]) expect(await run({ ...review, ...patch })).toBeNull();
+    expect(request.createSolanaRpc).not.toHaveBeenCalled();
+    for (const offset of [0, 257 + 168, 257 + 32, 257 + 72]) {
+      data[offset] = data[offset]! ^ 1;
+      expect(await run()).toBeNull();
+      data[offset] = data[offset]! ^ 1;
+    }
+    request.createSolanaRpc.mockReturnValueOnce(async () => { throw Error('unavailable'); });
+    expect(await run()).toBeNull();
+    result.cost = 1_200_001;
+    expect(await run()).toBeNull();
+    expect(consumeProof).not.toHaveBeenCalled();
+    result.cost = 1_200_000;
+    expect(await run()).not.toBeNull();
+  });
+
+  it('keeps the claim consumed when the session is revoked during storage', async () => {
+    const { review, receipt, unsigned } = await prepared();
+    verifySession.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    expect(await floFiDepositSigningGate(review, receipt, unsigned())).toBeNull();
+    expect(claims.size).toBe(1);
+    expect(await floFiDepositSigningGate(review, receipt, unsigned())).toBeNull();
+  });
+
+  it('rechecks session, ownership, pause and expiration through the claim and fails closed on ambiguous storage responses', async () => {
+    const { review, receipt, unsigned, rpc } = await prepared();
+    const run = () => floFiDepositSigningGate(review, receipt, unsigned());
+    verifySession.mockResolvedValueOnce(false);
+    expect(await run()).toBeNull();
+    wallets.mockResolvedValueOnce([managed]).mockResolvedValueOnce([{ ...managed, address: table }]);
+    expect(await run()).toBeNull();
+    request.createSolanaRpc.mockReturnValueOnce(async (...args: Parameters<SolanaRpc>) => {
+      vi.stubEnv('FLOFI_EXECUTION_PAUSED', 'true');
+      return rpc(...args);
+    });
+    expect(await run()).toBeNull();
+    expect(await floFiDepositReview(review)).toBeNull();
+    vi.stubEnv('FLOFI_EXECUTION_PAUSED', 'false');
+    const now = vi.spyOn(Date, 'now').mockReturnValue(review.expiresAt);
+    expect(await run()).toBeNull();
+    now.mockRestore();
+    expect(consumeProof).not.toHaveBeenCalled();
+    consumeProof.mockImplementationOnce(async digest => { claims.add(digest); throw Error('lost acknowledgement'); });
+    expect(await run()).toBeNull();
+    expect(await run()).toBeNull();
+    expect(claims.size).toBe(1);
   });
 });

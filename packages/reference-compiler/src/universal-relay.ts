@@ -229,8 +229,8 @@ export function verifyRelayOrder(order: RelayOrderData, x: RelayOrderExpectation
   if (!order || typeof order !== 'object' || order.version !== 'v1') fail('RELAY_ORDER_VERSION_UNSUPPORTED');
   if (relayOrderId(order, x.vmOf) !== x.orderId.toLowerCase()) fail('RELAY_ORDER_ID_MISMATCH');
   const srcVm = x.vmOf(x.sourceSlug), dstVm = x.vmOf(x.destinationSlug);
-  // BTC-NATIVE-001: Bitcoin is only ever an order output; no FloFi deposit can be paid from it.
-  if (srcVm === 'bitcoin-vm') fail('RELAY_ORDER_INPUT_MISMATCH');
+  // BUILD-BITCOIN-CROSSCHAIN-004: a Bitcoin input is native BTC only (the depository payment itself is checked in the deposit transaction FloFi builds).
+  if (srcVm === 'bitcoin-vm' && x.inputCurrency !== RELAY_BITCOIN_NATIVE_CURRENCY) fail('RELAY_ORDER_INPUT_MISMATCH');
   if (!/^0x[0-9a-fA-F]{40}$/.test(order.solver)) fail('RELAY_ORDER_SOLVER_INVALID');
   if (order.inputs.length !== 1) fail('RELAY_ORDER_INPUTS_UNSUPPORTED');
   const input = order.inputs[0]!;

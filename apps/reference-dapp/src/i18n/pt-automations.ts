@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** BUILD-AUTOMATION-001: the Automations workspace, its in-app notice and the automation wording of /approve. */
 export const portugueseAutomations: Readonly<Record<string, string>> = {
+  'Choose network and stablecoin': 'Escolha a rede e a stablecoin',
+  'Recipient on {0}': 'Destinatário na rede {0}',
+  'Bitcoin Mainnet recipient': 'Destinatário na rede principal Bitcoin',
+  'Choose a saved address or enter one': 'Escolha um endereço salvo ou digite um',
+  'Bitcoin automation requires an enabled Relay route, a stablecoin and a recipient.': 'A automação de Bitcoin requer uma rota Relay ativa, uma stablecoin e um destinatário.',
+  'Link and verify your UniSat wallet to sell BTC.': 'Vincule e verifique a sua carteira UniSat para vender BTC.',
+  'Connect the wallet for the stablecoin network. BTC sales also require your verified UniSat wallet.': 'Conecte a carteira da rede da stablecoin. A venda de BTC também exige a sua carteira UniSat verificada.',
   // Workspace
   'Automations': 'Automações', 'Open Automations': 'Abrir Automações', 'Loading automations…': 'Carregando as automações…',
   'FloFi evaluates the schedules and price conditions you set, and asks you before every execution. Nothing runs or signs on its own: each proposal goes through a fresh simulation, your Strategy Manifest review and your own wallet signature.':
@@ -88,7 +95,7 @@ export const portugueseAutomations: Readonly<Record<string, string>> = {
   // Notifications
   'Notifications': 'Notificações', 'In FloFi': 'No FloFi', 'always on — proposals wait for you in this workspace.': 'sempre ativas — as propostas esperam por si nesta área.',
   'not available on this deployment.': 'indisponível neste ambiente.', 'linked to your chat until': 'conectado à sua conversa até', 'Unlink': 'Desconectar',
-  'not linked.': 'não conectado.', 'Connect Telegram': 'Conectar Telegram', 'Send this message to the FloFi bot within 10 minutes:': 'Envie esta mensagem ao bot do FloFi nos próximos 10 minutos:',
+  'not linked.': 'não conectado.', 'Connect Telegram': 'Conectar Telegram', 'Disconnect Telegram': 'Desconectar Telegram', 'Send this message to the FloFi bot within 10 minutes:': 'Envie esta mensagem ao bot do FloFi nos próximos 10 minutos:',
   'A notification never authorizes anything. It only brings you back here, where your own wallet decides.':
     'Uma notificação nunca autoriza nada. Só o traz de volta aqui, onde decide a sua própria carteira.',
   // History outcomes
@@ -117,7 +124,11 @@ export const portugueseAutomations: Readonly<Record<string, string>> = {
   'Checking this wallet…': 'Verificando esta carteira…',
   'Verify the wallet this network uses to create this automation.': 'Verifique a carteira que esta rede usa para criar esta automação.', 'Automation paused.': 'Automação em pausa.',
   'Automation resumed.': 'Automação retomada.', 'Automation archived.': 'Automação arquivada.', 'Automation rebound.': 'Automação associada de novo.', 'Proposal dismissed.': 'Proposta recusada.',
-  'Your own trade is in the Editor. Apply it, simulate and review before signing.': 'A sua operação está no Editor. Aplique-a, simule e revise antes de assinar.', 'Telegram unlinked.': 'Telegram desconectado.',
+  'Your own trade is in the Editor. Apply it, simulate and review before signing.': 'A sua operação está no Editor. Aplique-a, simule e revise antes de assinar.', 'Telegram unlinked.': 'Telegram desconectado.', 'This code expired. Choose Connect Telegram for a new one.': 'Este código expirou. Escolha Conectar Telegram para gerar outro.',
+  'Waiting for Telegram. In the FloFi bot chat, tap Start. If Telegram did not open or Start did nothing, send this message to @FloFiAppBot within 10 minutes:': 'Aguardando o Telegram. Na conversa com o bot da FloFi, toque em Iniciar. Se o Telegram não abriu ou Iniciar não fez nada, envie esta mensagem para @FloFiAppBot em até 10 minutos:',
+  'Copy': 'Copiar', 'Copied': 'Copiado', 'Open Telegram': 'Abrir o Telegram', 'Open Telegram Web': 'Abrir o Telegram Web',
+  'This code connects this wallet only. Sign in to your FloFi account to connect Telegram for every wallet of the account.': 'Este código conecta só esta carteira. Entre na sua conta FloFi para conectar o Telegram a todas as carteiras da conta.', 'Telegram was not linked.': 'O Telegram não estava conectado.',
+  'Telegram is still linked through another FloFi account. Sign in with that account to disconnect it.': 'O Telegram continua conectado por outra conta FloFi. Entre com essa conta para desconectá-lo.',
   'FloFi could not complete this ({0}).': 'O FloFi não conseguiu concluir isto ({0}).', 'Automations are unavailable on this deployment right now.': 'As automações estão indisponíveis neste ambiente de momento.',
   'This automation changed in another session. Refresh and try again.': 'Esta automação mudou em outra sessão. Atualize e tente novamente.',
   'You have reached the maximum number of automations.': 'Atingiu o número máximo de automações.',

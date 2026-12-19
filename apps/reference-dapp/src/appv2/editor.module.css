@@ -455,6 +455,15 @@
   position: sticky; bottom: 0; z-index: 1; align-self: stretch; width: auto; margin: 12px -20px -20px; padding: 12px 20px 20px;
   border-top: 1px solid var(--v2-line); background: var(--v2-paper);
 }
+/*
+ * BUILD-FLOFI-RELIABILITY-FIX-001 (P06): Execute with a run's own timeline and that panel after it. The grid above is a flex item that shrinks to
+ * the room left (`flex: 1; min-height: 0`) in a column that clips (`overflow: hidden`): a long result (four steps with their evidence) overflowed
+ * the grid and the panel was laid over it, across the stage, with the last steps unreachable. Here the timeline keeps its own height, the panel
+ * follows it, the stage column scrolls inside itself, and long hashes, amounts and labels wrap inside their column.
+ */
+.editor .stage :global(.workflow-workspace) > :global(.execute-workspace):has(> :global(.execution-status-panel)) { overflow: hidden auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.editor .stage :global(.workflow-workspace .execute-workspace):has(> :global(.execution-status-panel)) > :global(.execute-workspace-grid) { flex: none; min-height: auto; }
+.editor .stage :global(.workflow-workspace .execute-workspace) :is(:global(.execution-plan), :global(.execution-status-panel)) { box-sizing: border-box; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) {
   .editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body > .canvas-review-dock),
   .editor .stage :global(.workflow-workspace .execute-workspace) > :global(.execution-status-panel) { animation: none; }

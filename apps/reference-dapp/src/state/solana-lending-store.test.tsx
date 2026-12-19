@@ -7,6 +7,7 @@
  * and that the protocol comes from the node. No public network, no real wallet.
  */
 import { mkdtemp } from 'node:fs/promises';
+import { solanaLendingCall as probeSolanaLendingCall } from '../app/solana-lending-action';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -18,6 +19,8 @@ import { HookHarness } from '../test-utils/hook-harness';
 import { createSolanaLendingWorkflowNode, type SolanaLendingInput } from '../domain/solana-lending-authoring';
 import { createSolanaLendingService, type SolanaLendingService } from '../server/solana-lending-service';
 
+// BUILD-FLOFI-PRODUCT-FIX-004 (P02): the page's capability snapshot asks the (mocked) action itself, on every call, as the store's own probe did.
+vi.mock('./capability-snapshot', () => ({ deploymentCapability: (key: string) => key === 'kaminoLendInfo' || key === 'jupiterLendInfo' ? probeSolanaLendingCall(key === 'kaminoLendInfo' ? 'kamino-lend' : 'jupiter-lend', 'info', []) : Promise.reject(new Error('CAPABILITY_UNAVAILABLE')) }));
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 type Wallet = ReturnType<typeof createMockedSolanaWallet>;
 const f = vi.hoisted(() => ({ workflow: null as unknown, session: null as unknown, services: {} as Record<string, unknown>, enabled: true, calls: [] as [string, string][],

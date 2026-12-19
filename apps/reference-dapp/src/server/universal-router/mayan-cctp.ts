@@ -243,8 +243,14 @@ const TRANSFER = supplyTopic('Transfer(address,address,uint256)');
 const REFUND = supplyTopic('OrderRefunded(uint32,bytes32,uint256)');
 const FULFILLED = supplyTopic('OrderFulfilled(uint32,bytes32,uint256)');
 
-/** Require Circle receipt, mint and net USDC credit in the same finalized canonical destination tx (Base, Arbitrum One or Ethereum).
- * Payload 1 is redeem-only. A refund requires payload 3 and the matching Mayan OrderRefunded. */
+/** Require Circle receipt, mint and net USDC credit in the same final canonical destination tx (Base, Arbitrum One or Ethereum).
+ * Payload 1 is redeem-only. A refund requires payload 3 and the matching Mayan OrderRefunded.
+ * BUILD-FLOFI-PRODUCT-FIX-005 (P02): "final" is the destination's `safe` head — the finality every other bridge settlement in FloFi already
+ * reconciles on (`evmSafeHead`: the universal and router settlement, Mayan Swift) — instead of the `finalized` head. On Base that head was
+ * measured ~18 min behind the tip against ~1 min for `safe`, so a delivered Solana → Base transfer stayed "awaiting independent verification"
+ * for most of that time. Every proof below (canonical receipt, this exact CCTP message and nonce, the mint, the recipient's net credit) is
+ * unchanged, and the block hash at that height is read again before the run reconciles. As on those paths, a reorganization after the
+ * run reconciled is not detected (the safe head is the accepted finality). */
 export async function verifyMayanBaseSettlement(rpc: Rpc, burn: Burn, hash: string, redemption?: { blockHash: string; blockNumber: string }) {
   const destination = mayanDestination(burn.destination), USDC = destination.usdc;
   const origin = burn.origin ?? { domain: MAYAN_CCTP.sourceDomain, sender: bytes(CCTP_MESSENGER_PROGRAM), burnToken: bytes(MINT), messageSender: bytes(burn.messageSender),
@@ -258,7 +264,7 @@ export async function verifyMayanBaseSettlement(rpc: Rpc, burn: Burn, hash: stri
     (burn.hook.startsWith('0x03') || burn.minimum <= burn.amount) && burn.maxFee >= 0n && burn.maxFee < burn.amount &&
     /^0x(?:01[0-9a-f]{226}|03[0-9a-f]{274})$/.test(burn.hook) && burn.hook.slice(4, 68) === address(burn.recipient).slice(2));
   requireProof(quantity(await rpc('eth_chainId', [])) === destination.chainId);
-  const final = await rpc('eth_getBlockByNumber', ['finalized', false]);
+  const final = await rpc('eth_getBlockByNumber', ['safe', false]);
   const receipt = await evmCanonicalReceipt(rpc, hash);
   requireProof(isObject(final) && receipt && quantity(receipt.status) === 1n && quantity(receipt.blockNumber) <= quantity(final.number) &&
     hex(receipt.to) === MAYAN && Array.isArray(receipt.logs), 'MAYAN_DESTINATION_NOT_FINAL');

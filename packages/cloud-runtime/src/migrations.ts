@@ -127,8 +127,9 @@ export const CERTIFIED_FORWARD_MIGRATIONS: readonly ForwardCompatibilityCertific
       { version: 42, name: 'conversation_history', sha256: '9cfe708908ac11c085f85e115430da01a15ab9cceea987da9f612eccff3f6fa1' },
       { version: 43, name: 'transfer_messages', sha256: 'f0071c6af8a4ca8c9e3bd77789b5c6d382a3aaa5d5d811544136691bb3e9483f' },
       { version: 44, name: 'account_notification_links', sha256: '8fdb3cb9e644b4de69ea05ded3562529f84118ffcc5877caeca254096c3544c9' },
-      { version: 45, name: 'privacy_journal', sha256: 'af881d90a1b57c34c9087eddb9fe220916323b1d8fc9e5f0b79899e871f7821a' }],
-    assessment: 'docs/deploy/SCHEMA-COMPATIBILITY.md#37-certificate-0045_privacy_journal',
+      { version: 45, name: 'privacy_journal', sha256: 'af881d90a1b57c34c9087eddb9fe220916323b1d8fc9e5f0b79899e871f7821a' },
+      { version: 46, name: 'flight_followups', sha256: 'f3546f1736f729e26caa173ff51d76b94945103bc15dc3d1d358e582d288d539' }],
+    assessment: 'docs/deploy/SCHEMA-COMPATIBILITY.md#39-certificate-0046-convergence',
   },
   {
     // BUILD-FLOFI-UNIFIED-COPILOT-001 (Release A): the v27 build keeps working on a database with 0028 — one new table, flofi_account_recipients
@@ -226,12 +227,23 @@ export const CERTIFIED_FORWARD_MIGRATIONS: readonly ForwardCompatibilityCertific
 ].map(certificate => Object.freeze({ base: Object.freeze(certificate.base),
   migrations: Object.freeze(certificate.migrations.map(migration => Object.freeze(migration))), assessment: certificate.assessment })));
 
+/** Both historical heads are immutable. Reissue only the other file at 46 with its original digest.
+ * The alternate path is available solely on the reviewed base-28 certificate, never inferred from unknown ledger rows. */
+const canonical = CERTIFIED_FORWARD_MIGRATIONS.find(c => c.base.version === 28)!;
+const flightHistory = Object.freeze([...canonical.migrations.slice(0, 16),
+  Object.freeze({ ...canonical.migrations[17]!, version: 45 }),
+  Object.freeze({ ...canonical.migrations[16]!, version: 46 }), ...canonical.migrations.slice(18)]);
+export function certifiedForwardHistory(flightFirst: boolean): readonly MigrationIdentity[] {
+  return flightFirst ? flightHistory : canonical.migrations;
+}
+
 /** Location of the exact SQL for a migration a forward certificate pins. Only explicit tools apply this SQL. */
 export function forwardMigrationSqlUrl(identity: MigrationIdentity): URL {
   if (!Number.isSafeInteger(identity.version) || identity.version < 1 || !/^[a-z0-9_]+$/.test(identity.name)) {
     throw new Error('MIGRATION_IDENTITY_INVALID');
   }
-  const filename = String(identity.version).padStart(4, '0') + '_' + identity.name + '.sql';
+  const reissued = identity.version === 46 && [canonical.migrations[17]!, flightHistory[17]!].some(m => sameIdentity(m, identity));
+  const filename = String(reissued ? 45 : identity.version).padStart(4, '0') + '_' + identity.name + '.sql';
   const directory = identity.version < 35 ? '../test/fixtures/' : '../optional-migrations/';
   return new URL(directory + filename, import.meta.url);
 }
@@ -303,7 +315,11 @@ export function schemaCompatibility(applied: readonly MigrationIdentity[], shipp
   verifyPrefix(applied.slice(0, shipped.length), shipped);
   if (applied.length < shipped.length) throw new Error('SCHEMA_NOT_MIGRATED');
   const newer = applied.slice(shipped.length);
-  if (newer.length) verifyPrefix(newer, certificateFor(shipped.at(-1), certificates)?.migrations ?? []);
+  if (newer.length) {
+    const certificate = certificateFor(shipped.at(-1), certificates);
+    const flightFirst = certificate === canonical && applied[44]?.name === 'flight_followups';
+    verifyPrefix(newer, flightFirst ? flightHistory : certificate?.migrations ?? []);
+  }
   return Object.freeze({ version: applied.length, application: shipped.length,
     forward: Object.freeze(newer.map(({ version, name, sha256 }) => Object.freeze({ version, name, sha256 }))) });
 }

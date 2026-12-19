@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * P0 hotfix (Flight transition): the arrival on /board after sign-in. The server sends only a person the product already admits straight to
- * /app (read-only), the board opens on its checking state when it will check, and the check's answer maps to the board's own outcomes.
+ * P0 hotfix (Flight transition): the arrival on /board after sign-in. The board opens on its checking state when it will check, and the
+ * check's answer maps to the board's own outcomes.
  */
 import { describe, expect, it } from 'vitest';
-import { boardArrival, boardArrivalCandidate, boardArrivalChecks, boardOutcome, decideBoardArrival, type BoardArrivalFacts } from './board-arrival';
-
-const admitted: BoardArrivalFacts = { arrival: 'BOARD', mode: 'beta', phase: 'BOARDING', signedIn: true, accessPending: false, access: 'eligible' };
+import { boardArrival, boardArrivalChecks, boardOutcome } from './board-arrival';
 
 describe('board arrival', () => {
   it('reads /board’s own return marks; an invite wins, as on the client', () => {
@@ -22,30 +20,6 @@ describe('board arrival', () => {
     for (const phase of ['FINAL_CALL', 'GATE_CLOSED', null] as const) expect(boardArrivalChecks('BOARD', phase)).toBe(false);
     expect(boardArrivalChecks('INVITE', 'BOARDING')).toBe(false);
     expect(boardArrivalChecks(null, 'BOARDING')).toBe(false);
-  });
-  it('sends to /app only an eligible, signed-in arrival in closed beta that the product gate already admits', () => {
-    expect(boardArrivalCandidate(admitted)).toBe(true);
-    expect(decideBoardArrival({ ...admitted, productAccess: true })).toBe('APP');
-    expect(decideBoardArrival({ ...admitted, arrival: 'INVITE', productAccess: true })).toBe('APP');
-    // The product gate decides: a candidate it refuses stays on the board (and its own check runs there).
-    expect(decideBoardArrival({ ...admitted, productAccess: false })).toBe('BOARD');
-  });
-  it('keeps everyone else on the board, so "Board now" writes what it must (grant, wallet links, claim, pending link) explicitly', () => {
-    const refused: [string, Partial<BoardArrivalFacts>][] = [
-      ['no return mark', { arrival: null }],
-      // Open rollout: "Board now" also claims the verified entry and records the result; a page view never does.
-      ['open rollout', { mode: 'open' }], ['closed gate', { mode: 'closed' }],
-      ['before boarding', { phase: 'GATE_CLOSED' }], ['final call', { phase: 'FINAL_CALL' }], ['no campaign state', { phase: null }],
-      ['signed out', { signedIn: false }],
-      // A link or code proved a list address before sign-in: only the explicit Board now binds it.
-      ['pending access link', { accessPending: true }],
-      ['a pass to show', { access: 'boarded' }], ['group still closed', { access: 'batch_closed' }], ['not on the list', { access: 'not_listed' }],
-      ['not yet', { access: 'not_yet' }], ['no campaign answer', { access: null }],
-    ];
-    for (const [name, change] of refused) {
-      expect(boardArrivalCandidate({ ...admitted, ...change }), name).toBe(false);
-      expect(decideBoardArrival({ ...admitted, ...change, productAccess: true }), name).toBe('BOARD');
-    }
   });
 });
 

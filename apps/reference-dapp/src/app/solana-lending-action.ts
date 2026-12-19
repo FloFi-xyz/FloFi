@@ -2,8 +2,7 @@
 'use server';
 import { solanaLendingProfile } from '@defi-workflow-engine/action-registry';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
-import { isFlightRecoveryMethod, withFlightOwner } from '../server/flight-access';
-import { cloudFlow, withFlightFlowAccess } from './cloud-flow';
+import { cloudFlow } from './cloud-flow';
 import { createSolanaLendingService, SOLANA_LENDING_DEPLOYMENT, solanaLendingExecutionEnabled, solanaLendingMode, solanaLendingTransport,
   type SolanaLendingService, type SolanaLendingWalletDiagnostic } from '../server/solana-lending-service';
 import { solanaLendingComparisonRead, solanaLendingMarketsRead, solanaLendingPositionsRead, type SolanaLendingComparisonRequest } from '../server/solana-lending-reads';
@@ -74,34 +73,25 @@ async function run(protocol: Protocol, method: string, args: readonly unknown[])
 
 /**
  * One call of a Solana lending flow method (`info`, `simulate`, `review`, `invalidate`, `begin`, `walletFailure`, `submit`, `observe`, `status`).
- * Observation, status, a wallet's refusal and invalidation stay reachable to the run's owner after a grant ends (`withFlightOwner`); every other
- * method needs the product grant, as for the other flows.
  */
 export async function solanaLendingCall(protocol: 'kamino-lend' | 'jupiter-lend', method: string, args: unknown[]): Promise<SolanaLendingActionResult> {
   if (!known(protocol)) return { ok: false, code: 'SOLANA_LENDING_PROTOCOL_UNSUPPORTED' };
   if (typeof method !== 'string' || !METHODS.has(method) || !Array.isArray(args) || args.length > 3) return { ok: false, code: 'SOLANA_LENDING_METHOD_UNSUPPORTED' };
-  const boundary = isFlightRecoveryMethod(method) ? withFlightOwner : withFlightFlowAccess;
-  return boundary(async () => run(protocol, method, args));
+  return run(protocol, method, args);
 }
 /** Read-only: every pinned market of the requested protocols (default both) as the chain shows it now; a disabled or unreadable protocol is `unavailable`. */
 export async function readSolanaLendingMarketsAction(protocols?: readonly ('kamino-lend' | 'jupiter-lend')[]): Promise<SolanaLendingActionResult> {
-  return withFlightFlowAccess(async () => {
-    if (protocols !== undefined && (!Array.isArray(protocols) || protocols.length > 2 || !protocols.every(known))) return { ok: false, code: 'SOLANA_LENDING_PROTOCOL_UNSUPPORTED' };
-    try { return { ok: true, value: await solanaLendingMarketsRead(process.env, protocols) }; }
-    catch (cause) { return { ok: false, code: closed(cause, 'SOLANA_LENDING_READ_FAILED') }; }
-  });
+  if (protocols !== undefined && (!Array.isArray(protocols) || protocols.length > 2 || !protocols.every(known))) return { ok: false, code: 'SOLANA_LENDING_PROTOCOL_UNSUPPORTED' };
+  try { return { ok: true, value: await solanaLendingMarketsRead(process.env, protocols) }; }
+  catch (cause) { return { ok: false, code: closed(cause, 'SOLANA_LENDING_READ_FAILED') }; }
 }
 /** Read-only: the owner's lending positions in the pinned markets of each enabled protocol (`complete` is false whenever anything was skipped). */
 export async function readSolanaLendingPositionsAction(owner: string): Promise<SolanaLendingActionResult> {
-  return withFlightFlowAccess(async () => {
-    try { return { ok: true, value: await solanaLendingPositionsRead(process.env, owner) }; }
-    catch (cause) { return { ok: false, code: closed(cause, 'SOLANA_LENDING_READ_FAILED') }; }
-  });
+  try { return { ok: true, value: await solanaLendingPositionsRead(process.env, owner) }; }
+  catch (cause) { return { ok: false, code: closed(cause, 'SOLANA_LENDING_READ_FAILED') }; }
 }
 /** Read-only: the deterministic comparison of eligible markets for one operation and asset (`query.amount`: raw units as a decimal string). */
 export async function compareSolanaLendingAction(query: SolanaLendingComparisonRequest): Promise<SolanaLendingActionResult> {
-  return withFlightFlowAccess(async () => {
-    try { return { ok: true, value: await solanaLendingComparisonRead(process.env, query) }; }
-    catch (cause) { return { ok: false, code: closed(cause, 'SOLANA_LENDING_COMPARISON_FAILED') }; }
-  });
+  try { return { ok: true, value: await solanaLendingComparisonRead(process.env, query) }; }
+  catch (cause) { return { ok: false, code: closed(cause, 'SOLANA_LENDING_COMPARISON_FAILED') }; }
 }

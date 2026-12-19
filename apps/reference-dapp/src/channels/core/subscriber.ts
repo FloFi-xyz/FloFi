@@ -9,7 +9,7 @@
  * approval secret (the output guard enforces it). A failed delivery is only a failed message: it changes nothing anywhere else.
  */
 import { open, sealContext } from './crypto.ts';
-import { deliverConversation, newOutboxId, sealReply, type DeliveryContext, type DeliveryReport } from './delivery.ts';
+import { conversationAddress, deliverConversation, newOutboxId, sealReply, type DeliveryContext, type DeliveryReport } from './delivery.ts';
 import { parseStateLanguage } from './state-language.ts';
 import type { ChannelLanguage } from './config.ts';
 import type { ChannelAdapter, ChannelId, ChannelReply } from './types.ts';
@@ -34,6 +34,9 @@ export async function notifySubscriber(ctx: Omit<DeliveryContext, 'adapter'> & {
   if (!conversation || conversation.channel !== ctx.adapter.channel) return { queued: false, code: 'SUBSCRIBER_NOT_FOUND', report: null };
   if (conversation.status !== 'ACTIVE') return { queued: false, code: 'SUBSCRIBER_OPTED_OUT', report: null };
   if (!conversation.addressSealed) return { queued: false, code: 'SUBSCRIBER_NO_ADDRESS', report: null };
+  // BUILD-FLOFI-PRODUCT-FIX-002 (P01): an address this process cannot open is refused before anything is queued, so no outbox row is spent
+  // on a send that cannot happen (its dedupe key stays free for the retry that follows a corrected channel secret).
+  if (conversationAddress(ctx, conversationId, conversation.addressSealed).code) return { queued: false, code: 'SUBSCRIBER_ADDRESS_UNREADABLE', report: null };
   const state = open(ctx.keys.seal, conversation.stateSealed, sealContext(ctx.tenantId, 'channel_conversations', conversationId, 'state'));
   const language = parseStateLanguage(state, ctx.fallbackLanguage), outboxId = newOutboxId();
   const inserted = await ctx.store.enqueue(conversationId, [{ outboxId, dedupeKey, kind: 'NOTIFICATION', sequence: 0, bodySealed: sealReply(ctx, outboxId, reply(language), ctx.origin),

@@ -21,7 +21,7 @@ import { strategyFlow } from '../mcp/simulation.ts';
 
 export const WORKFLOW_VISUAL_VERSION = 1;
 export type VisualAction = 'SWAP' | 'BRIDGE' | 'SUPPLY' | 'BORROW' | 'REPAY' | 'WITHDRAW' | 'ADD_LIQUIDITY' | 'TRANSFER' | 'BATCH_PAYMENT' | 'OTHER';
-export type VisualChain = 'EVM' | 'SOLANA';
+export type VisualChain = 'EVM' | 'SOLANA' | 'BITCOIN';
 /** An exact amount as the IR states it (a decimal string, never rounded) and its asset symbol. */
 export type VisualAmount = { readonly amount: string; readonly asset: string };
 /** The one account a step names, shortened (`0x1234…abcd`), or the wallet that signs in FloFi; a Batch Payment names how many recipients it pays. */
@@ -76,7 +76,7 @@ export type WorkflowVisualModel = {
 const short = (address: string) => /^0x[0-9a-fA-F]{40}$/.test(address) ? `0x${address.slice(2, 6)}…${address.slice(-4)}`.toLowerCase() : address.length > 16
   ? `${address.slice(0, 6)}…${address.slice(-4)}` : address;
 const bps = (value: string) => /^(0|[1-9][0-9]{0,4})$/.test(value) ? Number(value) : null;
-const chainOf = (network: string): VisualChain => network.startsWith('Solana') ? 'SOLANA' : 'EVM';
+const chainOf = (network: string): VisualChain => network === 'Bitcoin' ? 'BITCOIN' : network.startsWith('Solana') ? 'SOLANA' : 'EVM';
 const ROUTING_PROVIDER = { AUTO: 'LI.FI / Across', LIFI: 'LI.FI', ACROSS: 'Across' } as const;
 
 type Projected = Omit<VisualStep, 'id' | 'index'>;
@@ -178,7 +178,7 @@ function assemble(parts: readonly Part[], workflowHash: string, fundsClass: Work
     if (part.steps.length) previousLast = ids.get(part.steps.at(-1)!.nodeId)!;
   });
   const networks = [...new Set(steps.flatMap(s => s.toNetwork ? [s.network, s.toNetwork] : [s.network]))];
-  const chains = (['EVM', 'SOLANA'] as const).filter(c => steps.some(s => s.chain === c));
+  const chains = (['EVM', 'SOLANA', 'BITCOIN'] as const).filter(c => steps.some(s => s.chain === c));
   const warnings = [...fundsClass === 'REAL_FUNDS' ? ['REAL_FUNDS' as const] : [], ...extra];
   return deepFreeze({ version: WORKFLOW_VISUAL_VERSION, workflowHash, fundsClass, networks, chains, steps, connections, warnings });
 }

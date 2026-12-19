@@ -8,8 +8,6 @@
 import { randomUUID } from 'node:crypto';
 import { createPostgresLeaseStore, createPostgresLogStore } from '@defi-workflow-engine/cloud-runtime';
 import { NATIVE_SIGNING_NAMESPACE, nativeSigningSwitch, type EngineRuntime } from '../../platform/index.ts';
-import { betaAccessMode } from '../../flight/beta-access.ts';
-import { mcpBetaIdentity } from '../../mcp/beta-access.ts';
 import { approvalSurface } from '../approval-surface.ts';
 import { publicOrigin } from '../deployment.ts';
 import { guardFlowExecution } from '../execution-guard.ts';
@@ -28,7 +26,7 @@ export const nativeSigningEnabled = nativeSigningSwitch;
 export function cloudNativeFlow(env: Env): NativeFlowPort {
   return async <T,>(flow: Parameters<NativeFlowPort>[0], method: string, args: readonly unknown[], context: Parameters<NativeFlowPort>[3]) => {
     try { guardFlowExecution(method, env); } catch (error) { return { ok: false as const, code: error instanceof Error ? error.message : 'EXECUTION_PAUSED' }; }
-    const result = await cloudFlow<T>(flow, method, args, { env, principal: context.principal, betaIdentity: context.betaIdentity });
+    const result = await cloudFlow<T>(flow, method, args, { env, principal: context.principal });
     return result ?? { ok: false as const, code: 'NATIVE_SIGNING_CLOUD_RUNTIME_REQUIRED' };
   };
 }
@@ -65,10 +63,6 @@ export async function nativeSigningService(env: Env = process.env, overrides: Pa
       await deliverNativeNotice(env, { conversationId: session.requester.ref, handoffId: session.handoffId, followStatus: event === 'SUBMITTED' || event === 'ENDED',
         ...message }, channelOptions);
     }),
-    // Beta: an MCP account carries the Flight identity it was bound to at sign-in. A conversation carries none: its native buttons are offered only
-    // while beta access is open (`channels/core/config.ts`), and a wallet's return to FloFi carries no Flight identity of its own.
-    betaIdentity: async requester => betaAccessMode(env) === 'open' || requester.kind !== 'MCP_ACCOUNT' ? null
-      : mcpBetaIdentity(host, requester.ref, Date.now(), env).catch(() => null),
     ...overrides.now ? { now: overrides.now } : {} });
 }
 

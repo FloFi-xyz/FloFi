@@ -31,7 +31,7 @@ test('a first visit shows the compact card at the bottom right; Reject all is ke
   await card.getByRole('button', { name: 'Reject all' }).click();
   await expect(card).toHaveCount(0);
   // The page writes document.cookie; the browser's store receives it asynchronously (as privacy-notice.spec.ts reads it).
-  await expect.poll(async () => (await answer(page))?.value ?? null).toBe('1.REJECTED');
+  await expect.poll(async () => (await answer(page))?.value ?? null).toBe('2.REJECTED');
   expect(await answer(page)).toMatchObject({ path: '/', sameSite: 'Lax' });
   // A visitor who answered never sees it again, on any page.
   for (const path of ['/', '/privacy']) {
@@ -49,7 +49,7 @@ test('Accept all is kept too, and the Cookie Policy link opens the policy\'s Coo
   await expect(page.locator('#privacy-10')).toContainText('Cookies');
   await notice(page).getByRole('button', { name: 'Accept all' }).click();
   await expect(notice(page)).toHaveCount(0);
-  await expect.poll(async () => (await answer(page))?.value ?? null).toBe('1.ACCEPTED');
+  await expect.poll(async () => (await answer(page))?.value ?? null).toBe('2.ACCEPTED');
   await page.reload();
   await expect(notice(page)).toHaveCount(0);
 });
@@ -78,4 +78,24 @@ test('Portuguese visitors read the notice in Portuguese', async ({ page, context
   await expect(card.getByRole('button', { name: 'Rejeitar todos' })).toBeVisible();
   await expect(card.getByRole('button', { name: 'Aceitar todos' })).toBeVisible();
   await expect(card.getByRole('link', { name: 'Política de Cookies' })).toHaveAttribute('href', '/privacy#privacy-10');
+});
+
+test('legacy consent never enables analytics, and withdrawing stops future observations', async ({ page }) => {
+  const calls: string[] = [];
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/analytics') calls.push(request.method());
+  });
+  await page.context().addCookies([{ name: COOKIE_CHOICE_COOKIE, value: '1.ACCEPTED', url: E2E_APP_ORIGIN }]);
+  await page.goto('/privacy');
+  await expect(notice(page)).toBeVisible();
+  expect(calls).toEqual([]);
+  await notice(page).getByRole('button', { name: 'Accept all' }).click();
+  await expect.poll(() => calls).toEqual(['POST']);
+  await page.getByRole('button', { name: 'Change cookie preferences' }).click();
+  await notice(page).getByRole('button', { name: 'Reject all' }).click();
+  await expect.poll(() => calls).toEqual(['POST', 'DELETE']);
+  await page.reload();
+  await page.waitForLoadState('networkidle');
+  expect(calls).toEqual(['POST', 'DELETE']);
+  expect((await page.context().cookies()).some(c => c.name.endsWith('flofi_measure'))).toBe(false);
 });

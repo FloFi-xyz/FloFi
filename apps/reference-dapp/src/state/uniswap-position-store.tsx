@@ -21,10 +21,9 @@ import { useWorkflow } from './workflow-store';
 import { injected, useBuild009Wallet } from './build009-wallet-store';
 import { uniswapLiquidityChainHex } from '../wallet/uniswap-liquidity-eip1193';
 import { uniswapPositionWalletTransactionMatches } from '../wallet/uniswap-position-eip1193';
-import { catalogLiquidityInfo, catalogLiquidityMode, uniswapPositionBegin, uniswapPositionHandoff, uniswapPositionInvalidate, uniswapPositionObserve,
+import { uniswapPositionBegin, uniswapPositionHandoff, uniswapPositionInvalidate, uniswapPositionObserve,
   uniswapPositionRefresh, uniswapPositionReport, uniswapPositionReview, uniswapPositionSimulate, uniswapPositionStatus,
   uniswapPositionWalletFailure } from '../app/uniswap-liquidity-action';
-import { CATALOG_NETWORK_IDENTITIES } from '../domain/network-registry';
 import type { UniswapWalletDiagnostic } from '../server/uniswap-liquidity-service';
 import type { UniswapPositionRecord, UniswapPositionRequest } from '../server/uniswap-position-service';
 import { observeWalletNonce, walletNonceRefusal } from '../domain/wallet-nonce';
@@ -36,6 +35,7 @@ import { projectExecutionStepEvidence } from '../domain/execution-step-evidence'
 import { projectExecutionEvidence } from '../domain/execution-evidence';
 import type { ReviewWallet } from '../domain/review-presentation';
 import { OBSERVATION_TIMEOUT_MS, observeUntilSettled } from '../domain/observation-schedule';
+import { catalogLiquidity } from './capability-probe';
 
 export const UNISWAP_POSITION_RUN_KEY = 'flofi:uniswap-position:run';
 const REFUSALS = [4001, 4100, 4200];
@@ -91,14 +91,16 @@ export function UniswapPositionProvider({ children }: { children: ReactNode }) {
   }
   useEffect(() => {
     let mounted = true;
-    for (const network of CATALOG_NETWORK_IDENTITIES)
-      catalogLiquidityMode(network.chain).then(mode => {
-        if (!mounted) return;
-        setNetworks(current => ({ ...current, [network.chain]: { executionEnabled: false, ...current[network.chain], available: mode !== 'off' } }));
-        if (mode !== 'off') catalogLiquidityInfo(network.chain).then(result => {
-          if (mounted && result.ok) setNetworks(current => ({ ...current, [network.chain]: { available: true, ...current[network.chain], executionEnabled: result.value.executionEnabled } }));
-        }).catch(() => undefined);
-      }).catch(() => undefined);
+    // P06: the catalog networks' modes and switches in one server action, shared with the liquidity store.
+    catalogLiquidity().then(capabilities => {
+      if (!mounted) return;
+      setNetworks(current => {
+        const next = { ...current };
+        for (const [chain, { mode, executionEnabled }] of Object.entries(capabilities))
+          next[chain] = { ...current[chain], available: mode !== 'off', executionEnabled: mode !== 'off' && executionEnabled === true };
+        return next;
+      });
+    }).catch(() => undefined);
     try {
       const pointer = JSON.parse(window.localStorage.getItem(UNISWAP_POSITION_RUN_KEY) ?? 'null') as { id?: unknown; hash?: unknown } | null;
       if (pointer && typeof pointer.id === 'string' && RUN_ID.test(pointer.id)) (async () => {

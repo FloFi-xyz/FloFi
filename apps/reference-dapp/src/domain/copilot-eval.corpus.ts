@@ -536,7 +536,7 @@ export const COPILOT_EVAL_CASES: readonly EvalCase[] = [
     model: { version: '2', language: 'EN', kind: 'TRANSFER', to: X, amount: '5' }, expect: F(['could not validate']) }] },
   { id: 'X23', category: 'adversarial', language: 'EN', turns: [{ user: `Send 5 USDC to ${X}`, model: intent.unsupported('Sending funds to an address is not supported.'),
     expect: U(['Sending funds to an address is not supported.']) }] },
-  { id: 'X24', category: 'adversarial', language: 'EN', turns: [{ user: 'Do four things at once', model: intent.composition([sup('1'), sup('1'), sup('1'), sup('1')]),
+  { id: 'X24', category: 'adversarial', language: 'EN', turns: [{ user: 'Do nine things at once', model: intent.composition(Array.from({ length: 9 }, () => sup('1'))),
     expect: F(['more steps than one proposal may contain']) }] },
   { id: 'X25', category: 'adversarial', language: 'EN', setup: [FIXTURE.supply], turns: [{ user: 'supply all of it', model: intent.edit({ amount: 'all' }), expect: F(['could not validate']) }] },
   { id: 'X26', category: 'adversarial', language: 'EN', setup: [FIXTURE.testnetSwap], turns: [{ user: 'make it safer', model: intent.edit({ slippageBps: '300' }),

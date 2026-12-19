@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use server';
-import { flightWalletRefusal, withFlightAccess, withFlightOwner } from '../server/flight-access';
 /**
  * P0 workflow execution: the Editor runs a multi-step Canvas workflow as ONE workflow run, in place, with the lowest-friction authorization the
  * owner's own wallet really supports (an EIP-5792 atomic batch where it reports one), instead of a sequence of separate per-step flows.
@@ -77,7 +76,6 @@ const singleStepRunsHere = async (env: NodeJS.ProcessEnv): Promise<boolean> => {
  * (migration 0032, applied by an operator); until then a single card keeps its own flow.
  */
 export async function editorWorkflowExecutionAvailability(): Promise<{ readonly enabled: boolean; readonly code: string | null; readonly singleStep?: boolean }> {
-  return withFlightAccess(async () => {
   const env = process.env, editor = readEditorRunConfig(env);
   if (!editor.enabled) return { enabled: false, code: editor.code };
   const facts = userFundedRuntime(env).facts;
@@ -86,8 +84,6 @@ export async function editorWorkflowExecutionAvailability(): Promise<{ readonly 
   const accounts = await accountHost(env).catch(() => null);
   if (!await currentAccountSession(accounts, env)) return { enabled: false, code: 'ACCOUNT_SESSION_REQUIRED' };
   return { enabled: true, code: null, singleStep: await singleStepRunsHere(env) };
-
-  });
 }
 
 /**
@@ -95,7 +91,6 @@ export async function editorWorkflowExecutionAvailability(): Promise<{ readonly 
  * session the run itself needs (so the Review is never an anonymous quote proxy); the wallet address is the one the owner will sign with.
  */
 export async function reviewEditorWorkflow(workflow: unknown, owner: string, profile: unknown): Promise<Result<EditorExecutionReview>> {
-  return withFlightAccess(async () => {
   try {
     const env = process.env;
     if (!readEditorRunConfig(env).enabled) return { ok: false, code: 'EDITOR_RUNS_NOT_ENABLED' };
@@ -103,9 +98,6 @@ export async function reviewEditorWorkflow(workflow: unknown, owner: string, pro
     if (!session) return { ok: false, code: 'ACCOUNT_SESSION_REQUIRED' };
     // KAN-20: a Solana Batch Payment is reviewed for the owner's Solana wallet (base58, passed verbatim); every other workflow for an EVM wallet.
     if (typeof owner !== 'string' || !EVM_ADDRESS.test(owner) && !SOLANA_ADDRESS.test(owner)) return { ok: false, code: 'EVM_WALLET_REQUIRED' };
-    // P0: the Review is computed for the wallet the API will bind, so its Flight decision is the API's (a value, before any quote or simulation).
-    const flight = await flightWalletRefusal(owner, env);
-    if (flight) return { ok: false, code: flight };
     const host = await platformStateHost(env);
     if (!await fixedWindow(host.db, host.tenantId).allow(`editor-review:${session.accountId}`, REVIEW_LIMIT, REVIEW_WINDOW_SECONDS, new Date()))
       return { ok: false, code: 'EDITOR_REVIEW_RATE_LIMITED' };
@@ -126,8 +118,6 @@ export async function reviewEditorWorkflow(workflow: unknown, owner: string, pro
     return await reviewEditorExecution({ workflow, owner, profile: walletProfileOf(profile), facts: runtime.facts, deps: runtime.deps, now: new Date(), stepRefusal,
       singleStep });
   } catch (cause) { return failure(cause); }
-
-  });
 }
 
 /**
@@ -162,7 +152,6 @@ export type EditorAuthorization = { readonly approvalId: string; readonly propos
  * (EDITOR_EXECUTION_PLAN_CHANGED otherwise; the run is ended before anything is asked).
  */
 export async function authorizeEditorWorkflow(workflow: unknown, profile: unknown, reviewed: unknown): Promise<Result<EditorAuthorization>> {
-  return withFlightAccess(async () => {
   let approvalId: string | null = null;
   const jar = await cookies();
   const surface = () => approvalSurface(process.env, name => jar.get(name)?.value);
@@ -226,8 +215,6 @@ export async function authorizeEditorWorkflow(workflow: unknown, profile: unknow
     const refused = failure(cause);
     return ended && refused.code === 'GAS_MECHANISM_CHANGED_REVIEW_REQUIRED' ? { ok: false, code: 'EDITOR_MECHANISM_CHANGED_NOT_STARTED' } : refused;
   }
-
-  });
 }
 
 /**
@@ -239,7 +226,6 @@ export async function authorizeEditorWorkflow(workflow: unknown, profile: unknow
  * Read-only: a status read, as the run's own poll does; nothing is resolved, prepared, signed or sent.
  */
 export async function editorSingleRunRecord(approvalId: unknown, card: unknown): Promise<Result<SingleRunRecord>> {
-  return withFlightOwner(async () => {
   try {
     if (typeof approvalId !== 'string' || !/^apr_[a-z2-7]{26}$/.test(approvalId)) return { ok: false, code: 'WORKFLOW_RUN_NOT_FOUND' };
     const jar = await cookies();
@@ -252,6 +238,4 @@ export async function editorSingleRunRecord(approvalId: unknown, card: unknown):
     const record = singleCardRunRecord(run, card);
     return record ? { ok: true, value: record } : { ok: false, code: 'WORKFLOW_RUN_NOT_THIS_CARD' };
   } catch (cause) { return failure(cause); }
-
-  });
 }

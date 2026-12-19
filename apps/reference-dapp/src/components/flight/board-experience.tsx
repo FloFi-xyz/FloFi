@@ -6,7 +6,7 @@
  * closed, 4 not on the list, 5 Founding full — and the person's own pass once issued. "Board now" signs the person in when needed,
  * checks list, group and invite, and opens /app with their request as an editable draft. Nothing here signs, simulates or moves funds.
  *
- * BUILD-FLOFI-FLIGHT-LAUNCH-001: no count of people anywhere (CLOSED BETA · OPENING IN GROUPS, PASSENGER SEATS OPEN); FINAL CALL marquee
+ * BUILD-FLOFI-FLIGHT-LAUNCH-001: no count of people anywhere (OPEN ON MAINNET, PASSENGER SEATS OPEN); FINAL CALL marquee
  * until boarding; "I have an invite code" in every state; a person on the list with another email gets a link and a code by email and can
  * type the code here (another device); the card flow: handle (optional), card, share, public page.
  */

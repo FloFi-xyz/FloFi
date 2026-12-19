@@ -28,10 +28,10 @@ const REFUSAL_TEXT: Readonly<Record<string, string>> = {
   TEST_NETWORK_NOT_AVAILABLE: 'This workflow uses a test network. FloFi runs on mainnets only: rebuild it on its mainnet in the Canvas first.',
 };
 const labelOf = (r: RouteAction) => {
-  const route = EXECUTION_ROUTES[r.asset].find(x => x.network === r.network);
-  if (!route) return `${r.amount} · ${NETWORK_LABEL[r.network] ?? r.network}`;
+  const route = EXECUTION_ROUTES[r.asset].find(x => x.network === r.network && (r.asset !== 'BTC' || x.quote === r.quote));
+  if (!route) return `${r.amount} · ${NETWORK_LABEL[r.network] ?? r.network}${r.recipient ? ' · ' + r.recipient : ''}`;
   const [from, to] = r.side === 'BUY' ? [route.quote, route.base] : [route.base, route.quote];
-  return `${r.amount} ${from} → ${to} · ${NETWORK_LABEL[r.network] ?? r.network}`;
+  return `${r.amount} ${from} → ${to} · ${NETWORK_LABEL[r.network] ?? r.network}${r.recipient ? ' · ' + r.recipient : ''}`;
 };
 /** Why a Canvas step cannot run as an automation: precise, before anything is created. */
 const reasonOf = (s: AutomationStep) => MAINNET_CHAINS.has(s.chainId) ? 'real-funds networks are disabled for automatic execution'

@@ -21,8 +21,8 @@ const sections = {
       "body": "FloFi does not hold your keys, funds or assets, and has no access to them. FloFi is not a broker, bank, payment institution, asset manager or investment adviser, and nothing on FloFi is investment advice, an offer of any asset or a promise of returns."
     },
     {
-      "title": "4. Closed beta on mainnet",
-      "body": "The beta runs on real networks (mainnet), with real assets. It is a test version: it may have bugs, be unavailable, change or end at any time. Only routes and contracts approved by FloFi can be used. Access is personal and may open in groups."
+      "title": "4. Beta on mainnet",
+      "body": "The beta runs on real networks (mainnet), with real assets. It is a test version: it may have bugs, be unavailable, change or end at any time. Only routes and contracts approved by FloFi can be used."
     },
     {
       "title": "5. Your wallet, your decisions",
@@ -87,8 +87,8 @@ const sections = {
       "body": "A FloFi não guarda suas chaves, seus fundos nem seus ativos, e não tem acesso a eles. A FloFi não é corretora, banco, instituição de pagamento, gestora ou consultora de investimentos, e nada na FloFi é recomendação de investimento, oferta de ativo ou promessa de rendimento."
     },
     {
-      "title": "4. Beta fechado em mainnet",
-      "body": "O beta usa redes reais (mainnet), com ativos reais. É uma versão de teste: pode ter falhas, ficar indisponível, mudar ou ser encerrada a qualquer momento. Só rotas e contratos aprovados pela FloFi podem ser usados. O acesso é pessoal e pode ser liberado por lotes."
+      "title": "4. Beta em mainnet",
+      "body": "O beta usa redes reais (mainnet), com ativos reais. É uma versão de teste: pode ter falhas, ficar indisponível, mudar ou ser encerrada a qualquer momento. Só rotas e contratos aprovados pela FloFi podem ser usados."
     },
     {
       "title": "5. Sua carteira, suas decisões",

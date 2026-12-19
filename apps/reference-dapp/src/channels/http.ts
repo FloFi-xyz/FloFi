@@ -20,7 +20,6 @@ import { keyedDigest } from './core/crypto.ts';
 import { channelLogger, type ChannelLogSink } from './core/log.ts';
 import { createChannelService } from './core/service.ts';
 import type { ChannelVisualRenderer } from './core/types.ts';
-import { channelPrivateAuthorizer } from './flight-gate.ts';
 import { channelLendingMarkets, channelLendingReads } from './lending.ts';
 import { channelSubscriptions } from './subscriptions.ts';
 import { channelProviders, type ProviderSeams } from './providers.ts';
@@ -112,7 +111,6 @@ export async function handleChannelWebhook(route: ChannelRoute, request: Request
       return answer(200, 'TELEGRAM_PUBLIC_RATE_LIMITED');
     }
   }
-  const authorizePrivate = channelPrivateAuthorizer(env, host, provider.adapter.channel);
   const service = createChannelService({ core, store, log, now, platform, previewTimeoutMs: options.previewTimeoutMs ?? 60_000, adapter: provider.adapter,
     interpreter: options.interpreter !== undefined ? options.interpreter
       : channelInterpreter(env, { enabled: core.copilot, live: channelLiveCopilot(env, route === 'whatsapp' ? 'WHATSAPP' : 'TELEGRAM', host),
@@ -122,7 +120,7 @@ export async function handleChannelWebhook(route: ChannelRoute, request: Request
           const at = now();
           await Promise.all([recordCopilotMetrics(() => persistCopilotInterpretation(host, record, at)),
             recordCopilotMetrics(() => persistCopilotBilling(host, record, at))]);
-        } }), subscriptions: channelSubscriptions(env, host), authorizePrivate, lending: channelLendingReads(env, provider.adapter.channel),
+        } }), subscriptions: channelSubscriptions(env, host), lending: channelLendingReads(env, provider.adapter.channel),
     market: route === 'telegram' ? channelMarketReads(env, host, store, now) : null,
     metrics: async record => {
       const mode = env.FLOFI_COPILOT === 'live' ? 'live' : 'replay';

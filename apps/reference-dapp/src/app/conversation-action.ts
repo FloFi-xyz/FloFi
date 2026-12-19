@@ -25,7 +25,6 @@ import type { ConversationHeader } from '../domain/conversation-history';
 import { fixedWindow } from '../platform/fixed-window';
 import { conversationScopeKey, conversationScopeOf } from '../server/conversation-scope';
 import { EMBEDDED_APPROVAL_PATH } from '../server/embedded-approval';
-import { withFlightProductAccess } from '../server/flight-access';
 import { platformStateHost } from '../server/platform-state-host';
 
 type Result<T> = { ok: true; value: T } | { ok: false; code: string };
@@ -74,20 +73,15 @@ async function allowed(context: Context, bucket: Bucket): Promise<void> {
   const { prefix, limit } = BUCKETS[bucket];
   if (!await context.allow(`${prefix}:${context.accountId}`, limit, WINDOW_SECONDS, new Date())) fail('CONVERSATIONS_RATE_LIMITED');
 }
-/**
- * `admitted`: new content (turning history on, creating, appending, saving the state, renaming, pinning) is product use, so it also passes the
- * closed-beta Flight gate (`withFlightProductAccess`), exactly as the product's pages and other new use do; reading what is kept, turning
- * history off and deleting need the account session only, so a person can always see, take away and erase what is kept.
- */
-async function run<T>(work: (context: Context) => Promise<T>, bucket: Bucket | null = null, admitted = false, scope?: unknown): Promise<Result<T>> {
-  const act = async (): Promise<Result<T>> => {
+/** Every operation needs the account session, so a person can always see, add to, take away and erase what is kept. */
+async function run<T>(work: (context: Context) => Promise<T>, bucket: Bucket | null = null, scope?: unknown): Promise<Result<T>> {
+  try {
     const context = await signedIn();
     // A write or deletion from a page loaded for another account (`scope`: that page's account; null: a page loaded signed out) changes nothing.
     if (scope !== undefined && scope !== context.scope) fail('ACCOUNT_SESSION_CHANGED');
     if (bucket) await allowed(context, bucket);
     return { ok: true, value: await work(context) };
-  };
-  try { return admitted ? await withFlightProductAccess(act) : await act(); } catch (cause) { return failure(cause); }
+  } catch (cause) { return failure(cause); }
 }
 
 /**
@@ -110,7 +104,7 @@ export async function conversationHistoryStatus(): Promise<ConversationHistorySt
 /** The person's own choice (Privacy & memory). Turning it on needs the whole feature; turning it off never does, stops new writes and deletes nothing. */
 export async function setConversationHistory(enabled: boolean, scope: string | null = null): Promise<Result<ConversationSettings>> {
   const on = enabled === true;
-  return run(context => context.conversations.setEnabled(context.accountId, on), on ? 'write' : 'erase', on, scope);
+  return run(context => context.conversations.setEnabled(context.accountId, on), on ? 'write' : 'erase', scope);
 }
 export async function listConversations(cursor?: string | null): Promise<Result<{ readonly items: readonly ConversationHeader[]; readonly next: string | null }>> {
   return run(context => context.conversations.list(context.accountId, cursor ?? null), 'read');
@@ -130,34 +124,34 @@ export async function searchConversations(query: string): Promise<Result<readonl
 }
 /** One page of a conversation (its messages after place `after`; the restorable state with the first page). */
 export async function readConversationRecord(id: string, after = 0, scope?: string | null): Promise<Result<ConversationRecord>> {
-  return run(context => context.conversations.get(context.accountId, id, after), 'read', false, scope);
+  return run(context => context.conversations.get(context.accountId, id, after), 'read', scope);
 }
 export async function createConversationRecord(id: string, title: string, scope: string | null = null): Promise<Result<{ readonly conversation: ConversationHeader; readonly created: boolean }>> {
-  return run(context => context.conversations.create(context.accountId, id, title), 'write', true, scope);
+  return run(context => context.conversations.create(context.accountId, id, title), 'write', scope);
 }
 export async function appendConversationMessages(id: string, messages: readonly NewMessage[], scope: string | null = null): Promise<Result<{ readonly appended: number; readonly messageCount: number }>> {
-  return run(context => context.conversations.append(context.accountId, id, messages), 'write', true, scope);
+  return run(context => context.conversations.append(context.accountId, id, messages), 'write', scope);
 }
 /** CONVERSATION_STATE_CONFLICT answers the current version too, so the writer can decide what to send. */
 export async function saveConversationState(id: string, state: unknown, expectedVersion: number, scope: string | null = null): Promise<Result<{ readonly stateVersion: number }>
   | { ok: false; code: 'CONVERSATION_STATE_CONFLICT'; stateVersion: number }> {
-  const saved = await run(context => context.conversations.saveState(context.accountId, id, state, expectedVersion), 'write', true, scope);
+  const saved = await run(context => context.conversations.saveState(context.accountId, id, state, expectedVersion), 'write', scope);
   if (saved.ok || saved.code !== 'CONVERSATION_STATE_CONFLICT') return saved;
-  const current = await run(context => context.conversations.stateVersion(context.accountId, id), null, false, scope);
+  const current = await run(context => context.conversations.stateVersion(context.accountId, id), null, scope);
   return current.ok ? { ok: false, code: 'CONVERSATION_STATE_CONFLICT', stateVersion: current.value } : current;
 }
 export async function renameConversationRecord(id: string, title: string, scope: string | null = null): Promise<Result<ConversationHeader>> {
-  return run(context => context.conversations.rename(context.accountId, id, title), 'write', true, scope);
+  return run(context => context.conversations.rename(context.accountId, id, title), 'write', scope);
 }
 export async function pinConversationRecord(id: string, pinned: boolean, scope: string | null = null): Promise<Result<ConversationHeader>> {
-  return run(context => context.conversations.pin(context.accountId, id, pinned), 'write', true, scope);
+  return run(context => context.conversations.pin(context.accountId, id, pinned), 'write', scope);
 }
 /** Deletes one conversation (its messages and state only: no saved plan, execution record, evidence or operation is a conversation row). */
 export async function deleteConversationRecord(id: string, scope: string | null = null): Promise<Result<null>> {
-  return run(async context => { await context.conversations.remove(context.accountId, id); return null; }, 'erase', false, scope);
+  return run(async context => { await context.conversations.remove(context.accountId, id); return null; }, 'erase', scope);
 }
 export async function deleteAllConversations(scope: string | null = null): Promise<Result<{ readonly removed: number }>> {
-  return run(context => context.conversations.removeAll(context.accountId), 'erase', false, scope);
+  return run(context => context.conversations.removeAll(context.accountId), 'erase', scope);
 }
 /** The person's own download, one page at a time (`cursor`: the previous page's `next`): their choice and every conversation, opened. */
 export async function exportConversations(cursor: string | null = null): Promise<Result<ConversationExportPage>> {

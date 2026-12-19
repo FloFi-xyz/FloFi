@@ -50,7 +50,7 @@ export const NETWORKS: readonly NetworkIdentity[] = Object.freeze([
     chatName: /(?:Arbitrum(?: One)?|ARB (?:network|rede))(?![\s-]*(?:One[\s-]*)?Sepolia)/ }),
   network({ key: 'arbitrum-sepolia', chain: 'eip155:421614', name: 'Arbitrum Sepolia', aliases: [], environment: 'TESTNET', mark: '/brand/crypto/arbitrum.png',
     catalog: false, copilot: 'ARBITRUM_SEPOLIA', family: 'arbitrum', mention: /\barbitrum[\s-]*sepolia\b/i, chatName: null }),
-  network({ key: 'ethereum', chain: ETHEREUM_MAINNET.chain, name: ETHEREUM_MAINNET.name, aliases: ['Ethereum Mainnet', 'Ethereum Mainnet (1)'], environment: 'MAINNET',
+  network({ key: 'ethereum', chain: ETHEREUM_MAINNET.chain, name: ETHEREUM_MAINNET.name, aliases: ['Ethereum (1)', 'Ethereum Mainnet', 'Ethereum Mainnet (1)'], environment: 'MAINNET',
     evm: ETHEREUM_MAINNET, mark: '/brand/crypto/ethereum-network.svg', catalog: true, copilot: 'ETHEREUM', family: 'ethereum',
     mention: /\bethereum\b(?![\s-]*sepolia)/i, chatName: /Ethereum(?: Mainnet)?(?![\s-]*Sepolia)/ }),
   network({ key: 'ethereum-sepolia', chain: ETHEREUM_SEPOLIA.chain, name: 'Ethereum Sepolia', aliases: ['Ethereum Sepolia (11155111)'], environment: 'TESTNET',

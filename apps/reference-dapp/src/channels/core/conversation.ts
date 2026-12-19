@@ -21,6 +21,8 @@
  * exactly as in the DApp. A decision only DESCRIBES what to do (propose, cancel, status…); the service performs it through the shared
  * platform. Nothing here can approve, sign or execute, and no message is ever treated as authorization.
  */
+import { bitcoinSendChatTurn } from '../../domain/bitcoin-send-chat';
+import { formatBtc } from '../../domain/bitcoin-amount';
 import { BUY_BITCOIN_RELATIVE_UNAVAILABLE, buyBitcoinTurn, type BuyBitcoinDraft, type BuyBitcoinOpen } from '../../domain/buy-bitcoin';
 import { parseLocalCommand, type Command } from '../../domain/commands';
 import { MAX_WORKFLOW_STEPS } from '../../engine/strategy-spec';
@@ -40,7 +42,8 @@ import { CONCEPT_IDS, CONCEPT_LEVELS, CONCEPT_PROTOCOLS } from '../../domain/int
 import { editorReducer, initialEditor } from '../../domain/editor';
 import type { Workflow } from '../../domain/initial-workflow';
 import { describeProposal } from '../../domain/proposal';
-import { dappReviewContext } from '../../engine/strategy-engine';
+import { composeStrategy, dappReviewContext } from '../../engine/strategy-engine';
+import { bitcoinOriginChannelTurn } from './bitcoin-origin.ts';
 import type { ChannelLanguage } from './config.ts';
 import { channelCopy } from './copy.ts';
 import { channelLearningCopy } from './learning-copy.ts';
@@ -162,6 +165,8 @@ const COMMANDS: readonly (readonly [Exclude<TurnAction, 'REPLY' | 'PROPOSE' | 'I
   // BUILD-AUTOMATION-001: link this chat to an owner's automation notifications with the one-time code shown in FloFi. Never authority.
   ['SUBSCRIBE', /^(?:automations?|notifications?) ([a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})$/, 'EN'],
   ['SUBSCRIBE', /^(?:automa[cç](?:[oõ]es|[aã]o)|notifica[cç](?:[oõ]es|[aã]o)) ([a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})$/, 'PT'],
+  // BUILD-FLOFI-PRODUCT-FIX-004 (P01): the code alone, pasted from FloFi when Telegram's Start button did not carry it.
+  ['SUBSCRIBE', /^([a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})$/, null],
 ];
 /** Messages that sound like an authorization. In a channel they never are one. */
 // A confirmation — alone or chained ("yes, execute it", "sim, pode executar agora") — is answered with the zero-authority notice.
@@ -310,12 +315,15 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   if (stepCommand) state = { ...state, language: stepCommand[2] };
   if (memoryCommand) state = { ...state, language: memoryCommand[2] };
   const m = channelCopy(state.language), greet = (replies: ChannelReply[]) => state.greeted ? replies : [text(m.firstContact(input.support, input.privacy)), ...replies];
-  const startingSubscription = content.kind === 'TEXT' && content.telegramStart && local?.[0] === 'SUBSCRIBE';
+  // BUILD-FLOFI-PRODUCT-FIX-004 (P01): a one-time code the person sends — through Telegram's Start payload, the typed command or the code alone — is
+  // their explicit request to reconnect, so it reaches the subscription path even after STOP (only a code FloFi issued and nobody used links).
+  // Anything else from an opted-out chat stays ignored, as before.
+  const startingSubscription = content.kind === 'TEXT' && local?.[0] === 'SUBSCRIBE';
   if (optedOut && !startingSubscription) return local?.[0] === 'OPT_IN' ? decision('OPT_IN', 'OPTED_IN', [text(m.optedIn), text(m.help(input.support, input.privacy))], { ...freshState(state.language), greeted: true })
     : decision('IGNORE', 'IGNORED_OPTED_OUT', []);
   // BTC-NATIVE-001 (security review): an open Buy Bitcoin question lives for exactly one turn; any other turn (CANCEL, a new request…) drops it.
   const greeted = { ...state, greeted: true, choices: [], buyBitcoin: null };
-  if (state.privateContext && /^(exit|sair|cancel|cancelar)$/i.test(raw.trim())) return decision('REPLY','PRIVACY_EXIT',
+  if (state.privateContext && /^(exit|sair)$/i.test(raw.trim())) return decision('REPLY','PRIVACY_EXIT',
     [text(state.language === 'PT' ? 'Contexto privado encerrado.' : 'Private context closed.')], { ...greeted, privateContext: false });
   if (!local && (requestsPrivacy(raw) || state.privateContext)) {
     // Only clearly Portuguese wording changes the language. The Copilot conversation is kept, as on the other refusal paths.
@@ -331,7 +339,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
       ? 'Operações privadas com Cloak são revisadas e autorizadas no FloFi, com a sua carteira. Nada foi executado aqui. Digite “sair” para encerrar o contexto privado.'
       : 'Private operations with Cloak are reviewed and authorized in FloFi, with your wallet. Nothing was executed here. Type “exit” to leave private context.',
     choices: [], link: { label: language === 'PT' ? 'Abrir no FloFi' : 'Open in FloFi', url: cloakHandoffUrl('', seed) } }]), { ...greeted, language, privateContext: true });
-    return decision('REPLY', 'PRIVACY_UNAVAILABLE', greet([text(privacyUnavailable(language))]), { ...greeted, language });
+    return decision('REPLY', 'PRIVACY_UNAVAILABLE', greet([text(privacyUnavailable(language) + (language === 'PT' ? ' Digite “sair” para encerrar o contexto privado.' : ' Type “exit” to leave private context.'))]), { ...greeted, language, privateContext: true });
   }
   const keptChoices = state.choices.filter(choice => !choice.id.startsWith('btc-'));
   if (local) {
@@ -342,7 +350,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
       ? `${m.help(input.support, input.privacy)}\n${channelLearningCopy(state.language).help}` : m.help(input.support, input.privacy))]), greeted);
     if (kind === 'OPT_OUT') return decision('OPT_OUT', 'OPTED_OUT', [text(m.optedOut)], freshState(state.language));
     // NEW/CANCEL also forgets the open question; the service revokes the live approval link.
-    if (kind === 'CANCEL') return decision('CANCEL', 'CANCELLED', greet([]), { ...greeted, pending: null, approvalId: null, copilot: null, steps: [] });
+    if (kind === 'CANCEL') return decision('CANCEL', 'CANCELLED', greet([]), { ...greeted, privateContext: false, pending: null, approvalId: null, copilot: null, steps: [] });
     if (kind === 'SUBSCRIBE') return decision('SUBSCRIBE', 'SUBSCRIBE', greet([]), greeted, { subscribeCode: local[1].exec(normalized)![1]!.toUpperCase() });
     // BUILD-FLOFI-UNIVERSAL-CHANNELS-001: STATUS is read-only, so FloFi's open question keeps its choices (a later tap still answers it).
     // BTC-NATIVE-001: except a Buy Bitcoin question's choices — that question lives one turn, so its buttons go with it.
@@ -384,6 +392,33 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   // BTC-NATIVE-001: Buy Bitcoin, read deterministically and asked one field at a time (the web chat's same journey, domain/buy-bitcoin.ts), then the
   // exact universal bridge command to Bitcoin. "My wallet" never becomes a Bitcoin address; nothing reaches a model.
   const bitcoinLanguage = PORTUGUESE.test(raw) ? 'PT' : state.language;
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P04): a Bitcoin-origin conversion ("convert 0.01 BTC to USDC on Base", "converta 0,01 BTC em SOL na Solana"),
+  // read deterministically (never by a model), proposed as the canonical Bitcoin-origin bridge. An exact amount only; the deposit is signed only in the
+  // owner's own UniSat wallet in FloFi, after its Review.
+  const origin = bitcoinOriginChannelTurn(raw);
+  if (origin?.kind === 'REFUSED') return decision('REPLY', origin.code, greet([text(origin.text[bitcoinLanguage])]), greeted);
+  if (origin?.kind === 'READY') {
+    const composed = composeStrategy(origin.spec);
+    if (!composed.ok) return decision('REPLY', composed.code, greet([text(copilotRejection(composed.code, bitcoinLanguage).message)]), greeted);
+    const command = composed.command;
+    const proposed = { ...withCopilot(greeted, recordProposal(closeSegment(conversation), environment(command, learning), command), environment(command, learning), { pending: command }),
+      language: bitcoinLanguage };
+    return decision('PROPOSE', 'PROPOSED_EXACT', greet([]), proposed, { command, notes: [...origin.notes[bitcoinLanguage]] });
+  }
+  // A channel link must bind one exact amount and recipient. Never infer them from an unanchored chat-card prefill.
+  const send = bitcoinSendChatTurn(raw);
+  if (send?.kind === 'REFUSED') return decision('REPLY', send.code, greet([text(send.text[bitcoinLanguage])]), greeted);
+  if (send?.kind === 'CARD' && send.card.intent === 'SEND') {
+    const { amount, recipient } = send.card;
+    const exact = /^(?:send|transfer|pay|envie|enviar|mande|transfira|pague)\s+(?:\d+(?:[.,]\d{1,8})?\s*(?:btc|bitcoins?)|\d+(?:[.,]\d{3})*\s*(?:sats?|satoshis?))(?: (?:on|na) Bitcoin)? (?:to|para) [a-z0-9]+(?: (?:on|na) Bitcoin)?[.]?$/i;
+    if (!exact.test(raw.trim()) || amount?.kind !== 'SATS' || !recipient)
+      return decision('REPLY', 'BITCOIN_TRANSFER_EXACT_REQUIRED', greet([text(bitcoinLanguage === 'PT'
+        ? 'Informe um valor exato e um endereço Bitcoin Mainnet. Exemplo: envie 0,001 BTC para <endereço>.'
+        : 'Enter an exact amount and one Bitcoin Mainnet address. Example: send 0.001 BTC to <address>.')]), greeted);
+    const command = parseLocalCommand(`send ${formatBtc(amount.sats)} BTC on Bitcoin to ${recipient}`, BASE, CONTEXT, null);
+    const next = withCopilot(greeted, recordProposal(closeSegment(conversation), environment(command, learning), command), environment(command, learning), { pending: command });
+    return decision('PROPOSE', 'PROPOSED_EXACT', greet([]), { ...next, language: bitcoinLanguage }, { command });
+  }
   const exactCommand = (() => { try { parseLocalCommand(raw, BASE, CONTEXT, null); return true; } catch { return false; } })();
   const stored = state.buyBitcoin && isBuyBitcoinDraft(state.buyBitcoin.draft) && ['asset', 'source', 'amount', 'recipient'].includes(state.buyBitcoin.field)
     && Number.isSafeInteger(state.buyBitcoin.openedAt) ? state.buyBitcoin : null;

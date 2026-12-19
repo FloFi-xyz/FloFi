@@ -44,6 +44,7 @@ export const portugueseUniversalBridge: Readonly<Record<string, string>> = {
   'Automatic: the executable route with the highest guaranteed minimum': 'Automático: a rota executável com o maior mínimo garantido',
   'Relay only': 'Só Relay', 'LI.FI only (quotes; execution not available yet)': 'Só LI.FI (cotações; execução ainda indisponível)',
   'Mayan only (direct USDC bridges; other routes are quotes)': 'Só Mayan (bridges diretas de USDC; as outras rotas são cotações)', 'Across only (certified Router pairs)': 'Só Across (pares certificados do Router)',
+  'LayerZero OFT only (canonical BRS between Base, Ethereum and Solana)': 'Só LayerZero OFT (BRS canônico entre Base, Ethereum e Solana)',
   // Route discovery
   'Routes found': 'Rotas encontradas', 'Find routes': 'Procurar rotas',
   'Every provider was asked about this pair. Executable routes are verified by FloFi; others are shown with the reason they cannot be executed.':

@@ -4,22 +4,15 @@ import { quoteFailure } from '../../../server/quote-failure';
 import { readBuildEstimate, readDisplayPrices } from '../../../server/build-estimate';
 import { randomUUID } from 'node:crypto';
 import { createLogger, parseTraceparent, withSpan } from '@defi-workflow-engine/cloud-runtime';
-import { requireFlightProductAccess } from '../../../server/flight-access';
-import { withBetaIdentity } from '../../../flight/beta-context';
 import { BUILD_ESTIMATE_STREAM } from '../../../domain/build-estimate';
 import type { UsdEstimate } from '../../../domain/usd-estimate';
 export const maxDuration = 45;
 export async function GET() {
   const headers = { 'cache-control': 'no-store' };
-  try {
-    const identity = await requireFlightProductAccess();
-    return await withBetaIdentity(identity, async () => Response.json(await readDisplayPrices().catch(() => ({})), { headers }));
-  } catch { return Response.json({}, { status: 403, headers }); }
+  return Response.json(await readDisplayPrices().catch(() => ({})), { headers });
 }
 export async function POST(request: Request) {
-  try { return await withBetaIdentity(await requireFlightProductAccess(), () => estimate(request)); }
-  catch (error) { return Response.json({ ok: false, code: error instanceof Error && /^BETA_[A-Z_]+$/.test(error.message)
-    ? error.message : 'BETA_ACCESS_UNAVAILABLE' }, { status: 403, headers: { 'cache-control': 'no-store' } }); }
+  return estimate(request);
 }
 async function estimate(request: Request) {
   const supplied = request.headers.get('x-quote-correlation-id');

@@ -78,6 +78,16 @@ function load(evm: string | null, solana: string | null) {
   return work;
 }
 
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-004 (P02/P03): after a run that may have moved funds settles, the kept answer of the connected wallets is read again once (in
+ * the background; the figures on screen stay until the new answer arrives). Display only: execution always validates balances on its own.
+ */
+export function revalidatePortfolio(): void {
+  if (!entry.key) return;
+  const [evm, solana] = JSON.parse(entry.key) as [string | null, string | null];
+  if (evm || solana) load(evm, solana);
+}
+
 /** Join the sidebar's read for the same connected wallets. A legacy surface without that store reads only the signer. */
 export async function shortcutPortfolio(evm: string | null, solana: string | null, ecosystem: PortfolioEcosystem, fresh: number) {
   if (entry.key === keyOf(evm, solana)) {

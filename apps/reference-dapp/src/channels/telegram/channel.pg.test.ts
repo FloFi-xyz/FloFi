@@ -76,8 +76,11 @@ describe('BUILD-CHANNELS-001 Telegram channel (PostgreSQL, Bot API double, MOCKE
     await d.say(SUPPLY());
     const url = d.api.lastLink()!;
     expect(url).toMatch(/^http:\/\/127\.0\.0\.1:3100\/approve#flofi_chs_[A-Za-z0-9_-]{43}$/);
-    expect(d.api.texts().at(-1)).toMatch(/^Strategy ready:[\s\S]*Nothing is authorized yet/);
-    // BUILD-WORKFLOW-VISUAL-PRESENTATION-001: one photo message — the workflow picture, the whole text as its caption, the same URL button.
+    // BUILD-FLOFI-PRODUCT-FIX-002 (P07): beside the picture, a short caption: readiness, no funds moved, nothing authorized, the link's validity; the
+    // steps are in the picture, never repeated in the caption.
+    expect(d.api.texts().at(-1)).toMatch(/^Workflow ready\. Review and sign in FloFi[\s\S]*No funds have moved; nothing is authorized\.\nLink valid for \d+ minutes, once\./);
+    expect(d.api.texts().at(-1)).not.toMatch(/^1\. /m);
+    // BUILD-WORKFLOW-VISUAL-PRESENTATION-001: one photo message — the workflow picture, its caption, the same URL button.
     const proposal = d.api.delivered().find(c => d.api.linkOf(c))!;
     expect([proposal.method, (proposal.params.photo as BotFile).mimeType, (proposal.params.photo as BotFile).bytes.subarray(1, 4).toString()]).toEqual(['sendPhoto', 'image/png', 'PNG']);
     const handoff = await conversationOfLastHandoff();

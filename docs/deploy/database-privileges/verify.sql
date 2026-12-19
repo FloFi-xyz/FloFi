@@ -152,7 +152,7 @@ history_guard_fingerprint AS (
 ),
 issues AS (
   SELECT 'ledger identity or ownership' AS issue FROM policy
-    WHERE NOT EXISTS (SELECT 1 FROM ledger WHERE digest = spec->>'ledger_sha256' AND owner_controls_ledger)
+    WHERE NOT EXISTS (SELECT 1 FROM ledger WHERE (spec->'ledger_sha256' ? digest) AND owner_controls_ledger)
   UNION ALL SELECT 'role ' || key FROM role_status
     WHERE NOT exists OR NOT rolcanlogin OR elevated OR cardinality(memberships) > 0 OR owns_objects
       OR (key <> 'runtime' OR current_setting('flofi_acl.mode', true) = 'enforce')

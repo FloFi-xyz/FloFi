@@ -67,3 +67,27 @@ it('requires a final Mayan proof for SPL and native delivery before funding anot
       expect(amountsFromOwnerRecord(record({ review, destination: { ...destination, ...patch } })).received).toEqual([]);
   }
 });
+
+describe('BUILD-NORA-002: a LayerZero BRS delivery funds later steps only with its own proof', () => {
+  const BRS = '0x0000006238e3c7797ae71827da303560bae1b125', BRS_MINT = 'BRSxQRUaGswjLs7ewcH7uXj3r7SgmfKSSLLXyCKHZtUo', ETHEREUM = 'eip155:1';
+  const evmRecipient = '0x1111111111111111111111111111111111111111', solRecipient = '9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin';
+  const lz = (destinationChain: string, token: string, recipient: string, destination: Record<string, unknown> | null) => ({ format: 'flofi.universal-bridge-run.v1',
+    verdict: 'RECONCILED', received: '500000000', destination: destination && { orderProof: 'LAYERZERO_OFT_V2_V1', final: true, orderBound: true, amount: '500000000',
+      recipient, chainId: destinationChain, token, ...destination },
+    review: { recipient, route: { provider: 'layerzero', order: { kind: 'LAYERZERO_OFT_V2' }, sourceChain: BASE, destinationChain, inputAmount: '500000000',
+      inputToken: { kind: 'TOKEN', address: BRS }, outputToken: { kind: 'TOKEN', address: token, chainId: destinationChain }, minimumOutput: '500000000' } } });
+  it('the actual destination amount, on Ethereum and on Solana, with the LayerZero proof', () => {
+    expect(amountsFromOwnerRecord(lz(ETHEREUM, BRS, evmRecipient, {})).received).toEqual([{ asset: `${ETHEREUM}/erc20:${BRS}`, amount: '500000000', orderProof: 'LAYERZERO_OFT_V2_V1' }]);
+    expect(amountsFromOwnerRecord(lz(SOLANA, BRS_MINT, solRecipient, {})).received).toEqual([{ asset: `${SOLANA}/token:${BRS_MINT}`, amount: '500000000' }]);
+  });
+  it('nothing without the proof, with another provider\'s proof, before finality or to another recipient (the source confirmation is never enough)', () => {
+    for (const [chain, token, recipient] of [[ETHEREUM, BRS, evmRecipient], [SOLANA, BRS_MINT, solRecipient]] as const) {
+      expect(amountsFromOwnerRecord(lz(chain, token, recipient, null)).received).toEqual([]);
+      expect(amountsFromOwnerRecord(lz(chain, token, recipient, { orderProof: 'RELAY_EVM_TOKEN_V1' })).received).toEqual([]);
+      expect(amountsFromOwnerRecord(lz(chain, token, recipient, { final: false })).received).toEqual([]);
+      expect(amountsFromOwnerRecord(lz(chain, token, recipient, { recipient: chain === SOLANA ? 'htEfnEL8TnmfY5huT9CdJhnRN4ze8T5brBunyuP6xXL' : '0x' + '2'.repeat(40) })).received)
+        .toEqual([]);
+      expect(amountsFromOwnerRecord({ ...lz(chain, token, recipient, {}), verdict: 'PENDING' }).received).toEqual([]);
+    }
+  });
+});

@@ -11,8 +11,8 @@ import { activeNetworkScope } from '../domain/network-scope';
 import { updateWalletPreference, walletPreference } from '../wallet/wallet-registry';
 import { forgetAccountWalletReconnect } from '../wallet/sign-in-wallet';
 import { useWalletSelector } from '../components/wallet-selector';
-import { jupiterBegin, jupiterInfo, jupiterInvalidate, jupiterObserve, jupiterReview, jupiterSimulate, jupiterStatus, jupiterSubmit, jupiterWalletFailure } from '../app/jupiter-action';
-import { solanaDevnetBegin, solanaDevnetInfo, solanaDevnetInvalidate, solanaDevnetObserve, solanaDevnetReview, solanaDevnetSimulate, solanaDevnetStatus,
+import { jupiterBegin, jupiterInvalidate, jupiterObserve, jupiterReview, jupiterSimulate, jupiterStatus, jupiterSubmit, jupiterWalletFailure } from '../app/jupiter-action';
+import { solanaDevnetBegin, solanaDevnetInvalidate, solanaDevnetObserve, solanaDevnetReview, solanaDevnetSimulate, solanaDevnetStatus,
   solanaDevnetSubmit, solanaDevnetWalletFailure } from '../app/solana-devnet-action';
 import { solanaSwapDetails, type SolanaNetwork } from '../domain/jupiter-authoring';
 import { solanaLiquidityDetails } from '../domain/solana-liquidity-authoring';
@@ -26,6 +26,7 @@ import { bindFloFiSigning, usesFloFiWallet } from '../wallet/flofi-wallet-channe
 import { signingContextOf } from '../wallet/flofi-signing';
 import { observeUntilSettled } from '../domain/observation-schedule';
 import { createJourney, reportJourney, type Journey } from '../domain/journey-metrics';
+import { deploymentCapability } from './capability-snapshot';
 
 /**
  * One Solana swap store for both runtimes of the canonical swap. The workflow's cluster selects the runtime:
@@ -33,9 +34,9 @@ import { createJourney, reportJourney, type Journey } from '../domain/journey-me
  */
 const key = 'gryloo:build014:jupiter';
 const runtimes = {
-  Solana: { prefix: 'JUPITER', idPrefix: 'jupiter', walletChain: 'solana:mainnet' as SolanaWalletChain, info: jupiterInfo, simulate: jupiterSimulate, review: jupiterReview,
+  Solana: { prefix: 'JUPITER', idPrefix: 'jupiter', walletChain: 'solana:mainnet' as SolanaWalletChain, info: () => deploymentCapability('jupiterInfo'), simulate: jupiterSimulate, review: jupiterReview,
     invalidate: jupiterInvalidate, begin: jupiterBegin, walletFailure: jupiterWalletFailure, submit: jupiterSubmit, observe: jupiterObserve, status: jupiterStatus },
-  'Solana Devnet': { prefix: 'DEVNET_SWAP', idPrefix: 'orca', walletChain: 'solana:devnet' as SolanaWalletChain, info: solanaDevnetInfo, simulate: solanaDevnetSimulate,
+  'Solana Devnet': { prefix: 'DEVNET_SWAP', idPrefix: 'orca', walletChain: 'solana:devnet' as SolanaWalletChain, info: () => deploymentCapability('solanaDevnetInfo'), simulate: solanaDevnetSimulate,
     review: solanaDevnetReview, invalidate: solanaDevnetInvalidate, begin: solanaDevnetBegin, walletFailure: solanaDevnetWalletFailure, submit: solanaDevnetSubmit,
     observe: solanaDevnetObserve, status: solanaDevnetStatus },
 } as const;
@@ -84,7 +85,7 @@ function walletCode(cause: unknown, prefix: string): string {
 }
 const bounded = (cause: unknown) => { try { const v = cause as Record<string, unknown>; return { name: String(v?.name ?? ''), code: typeof v?.code === 'number' ? v.code : null, message: String(v?.message ?? cause).slice(0, 500) }; } catch { return { message: 'unreadable' }; } };
 
-export function JupiterProvider({ children }: { children: ReactNode }) {
+export function JupiterProvider({ children, automationId }: { children: ReactNode; automationId?: string | null }) {
   const { runtimeWorkflow } = useWorkflow();
   const selector = useWalletSelector();
   const [record, setRecord] = useState<JupiterRecord | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
@@ -303,7 +304,8 @@ export function JupiterProvider({ children }: { children: ReactNode }) {
     // The wallet session must be on the reviewed cluster before any durable attempt exists.
     if (current.chain !== api.walletChain) throw new Error(`${api.prefix}_WRONG_CLUSTER`);
     const snapshot = latest.current;
-    const begin = await api.begin(record.id, current.account.address, snapshot); if (!begin.ok) throw new Error(begin.code);
+    const begin = automationId && api === runtimes.Solana ? await jupiterBegin(record.id, current.account.address, snapshot, automationId)
+      : await api.begin(record.id, current.account.address, snapshot); if (!begin.ok) throw new Error(begin.code);
     accept(begin.value.record);
     let signed: string;
     setSigning(true); busyRef.current = false; setBusy(false);

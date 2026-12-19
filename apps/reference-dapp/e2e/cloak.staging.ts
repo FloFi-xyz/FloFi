@@ -5,13 +5,28 @@
  * fixtures built with the SDK's own encoders, every other origin is aborted, and the wallet is a disposable in-memory key that signs only
  * the Cloak account message. Any transaction request fails the suite: nothing is proved, signed, relayed or sent. Fixture evidence only.
  */
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type Locator } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { createMockedSolanaWallet } from '@defi-workflow-engine/reference-compiler';
 import * as sdk from '@cloak.dev/sdk';
-import { browserWallet, E2E_APP_ORIGIN, E2E_CLOAK_ORIGIN as ORIGIN } from './app-origin';
+import { browserWallet, signInMethod, E2E_APP_ORIGIN, E2E_CLOAK_ORIGIN as ORIGIN } from './app-origin';
 import { chooseWallet } from './fixtures';
+
+async function managedDriver(page: Page) {
+  let prompts = 0;
+  const ctx = page.context();
+  await ctx.route(E2E_APP_ORIGIN + '/__privy-e2e/**', async route => {
+    const path = new URL(route.request().url()).pathname.slice('/__privy-e2e/'.length);
+    if (path.startsWith('sign/')) prompts++;
+    if (path === 'sign/solana' || path.startsWith('sign/evm')) throw new Error('TRANSACTION_FORBIDDEN');
+    const response = await fetch('http://127.0.0.1:8581/client/' + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: route.request().postData() ?? '{}' });
+    await route.fulfill({ status: response.status, contentType: 'application/json', body: await response.text() });
+  });
+  await ctx.addInitScript({ path: fileURLToPath(new URL('./privy-emulator-client.js', import.meta.url)) });
+  return () => prompts;
+}
 
 async function login(page: Page, wallet: ReturnType<typeof createMockedSolanaWallet>) {
   const identity = { wallet: { address: wallet.owner, chain: 'solana' } };
@@ -51,12 +66,7 @@ async function login(page: Page, wallet: ReturnType<typeof createMockedSolanaWal
     }
     await route.continue();
   });
-  await ctx.route(E2E_APP_ORIGIN + '/__privy-e2e/**', async route => {
-    const path = new URL(route.request().url()).pathname.slice('/__privy-e2e/'.length);
-    const response = await fetch('http://127.0.0.1:8581/client/' + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: route.request().postData() ?? '{}' });
-    await route.fulfill({ status: response.status, contentType: 'application/json', body: await response.text() });
-  });
-  await ctx.addInitScript({ path: fileURLToPath(new URL('./privy-emulator-client.js', import.meta.url)) });
+  await managedDriver(page);
   let prompts = 0, transactions = 0;
   await page.exposeFunction('signFixture', (message: number[]) => {
     if (new TextDecoder().decode(Uint8Array.from(message)) !== sdk.CLOAK_ACCOUNT_MESSAGE) throw Error('UNEXPECTED_MESSAGE');
@@ -190,6 +200,13 @@ const scripts = (page: Page) => page.evaluate(() => performance.getEntriesByType
   .reduce((sum, entry) => sum + (entry as PerformanceResourceTiming).decodedBodySize, 0));
 const privatePanel = (page: Page) => page.getByRole('region', { name: /Private balance · Cloak/ });
 
+async function selectSol(page: Page, form: Locator, privateFunds: boolean) {
+  await form.getByRole('button', { name: 'Asset', exact: true }).click();
+  const sol = page.getByRole('dialog', { name: 'Asset', exact: true }).locator('[data-picker-row]').filter({ hasText: /SOL/ }).first();
+  if (privateFunds) await expect(sol.locator('[data-picker-balance]')).toContainText('0.15');
+  await sol.click();
+}
+
 test('Portfolio: public and private balances, recovery without new signatures, reviews and schedules', async ({ page }) => {
   const wallet = createMockedSolanaWallet();
   const stats = await login(page, wallet);
@@ -202,17 +219,20 @@ test('Portfolio: public and private balances, recovery without new signatures, r
   await expect(page.getByRole('heading', { name: 'Assets', exact: true })).toBeVisible();
   await expect(privatePanel(page)).toHaveCount(0);
   const publicBytes = await scripts(page);
+  const publicLoadMs = await page.evaluate(() => performance.getEntriesByType('navigation')[0]?.duration);
+  const panelStart = Date.now();
   await choice.getByRole('button', { name: 'Private balance', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Assets', exact: true })).toHaveCount(0);
   const panel = privatePanel(page);
   await expect(panel.getByText(/Sign the same message twice/)).toBeVisible();
-  const panelBytes = await scripts(page);
+  const panelBytes = await scripts(page), panelOpenMs = Date.now() - panelStart;
+  const unlockStart = Date.now();
   await panel.getByRole('button', { name: 'Unlock private account' }).click();
   // Solana unavailable: the account stays unlocked, nothing is shown as a balance, and Refresh retries without asking the wallet again.
   await expect(panel.getByText(/Solana could not be read/)).toBeVisible();
   await expect(panel.getByRole('table')).toHaveCount(0);
   expect(stats()).toEqual({ prompts: 2, transactions: 0 });
-  const unlockBytes = await scripts(page);
+  const unlockBytes = await scripts(page), failedUnlockMs = Date.now() - unlockStart;
   state.mode = 'ok';
   await panel.getByRole('button', { name: 'Refresh' }).click();
   await expect(panel.getByRole('row', { name: /^SOL/ })).toContainText('0');
@@ -224,7 +244,8 @@ test('Portfolio: public and private balances, recovery without new signatures, r
   const fundedRefreshMs = Date.now() - start;
   expect(stats()).toEqual({ prompts: 2, transactions: 0 });
   expect(state.reads.linked).toBe(0);
-  console.info('Cloak fixture measurements', { publicBytes, panelBytes, unlockBytes, fundedRefreshMs });
+  const heapBytes = await page.evaluate(() => (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize);
+  console.info('Cloak fixture measurements', { publicLoadMs, panelOpenMs, publicBytes, panelBytes, unlockBytes, failedUnlockMs, fundedRefreshMs, heapBytes });
   await page.screenshot({ path: test.info().outputPath('portfolio-private.png'), fullPage: true });
 
   // What Cloak hides and what FloFi and the chain still see is one click away, in words.
@@ -240,7 +261,7 @@ test('Portfolio: public and private balances, recovery without new signatures, r
   const form = panel.getByRole('form', { name: 'Private operation' });
   for (const [kind, boundary] of [['deposit', /public deposit/i], ['transfer', /not shown on chain/i], ['withdraw', /public withdrawal/i]] as const) {
     await form.getByRole('combobox', { name: 'Operation', exact: true }).selectOption(kind);
-    await form.getByLabel('Asset').selectOption('SOL');
+    await selectSol(page, form, kind !== 'deposit');
     await form.getByLabel(/Amount/).fill('0.01');
     if (kind === 'transfer') await form.getByLabel(/Private address/).fill(state.recipient);
     await form.getByRole('button', { name: 'Review', exact: true }).click();
@@ -277,7 +298,7 @@ test('Portfolio: public and private balances, recovery without new signatures, r
   // Batch: one line per payee, an equal amount, a review per payment.
   await panel.getByRole('button', { name: 'Batch payments', exact: true }).click();
   const batch = panel.getByRole('form', { name: 'Batch payments' });
-  await batch.getByLabel('Asset').selectOption('SOL');
+  await selectSol(page, batch, true);
   await batch.getByLabel(/Same amount/).fill('0.01');
   await batch.locator('textarea').fill([state.recipient, state.secondRecipient].join('\n'));
   await batch.getByRole('button', { name: 'Review batch' }).click();
@@ -294,8 +315,10 @@ test('Portfolio: public and private balances, recovery without new signatures, r
   // Lock hides the balance; the wallet going away locks too.
   await privatePanel(page).getByRole('button', { name: 'Lock', exact: true }).click();
   await expect(privatePanel(page).getByRole('table')).toHaveCount(0);
+  const warm = Date.now();
   await privatePanel(page).getByRole('button', { name: 'Unlock private account' }).click();
   await expect(privatePanel(page).getByRole('row', { name: /^SOL/ })).toContainText('0.15');
+  console.info('Cloak fixture warm unlock to funded balance (ms)', Date.now() - warm);
   await page.evaluate(() => (window as unknown as { disconnectFixture: () => void }).disconnectFixture());
   await expect(page.getByText('0.15', { exact: true })).toHaveCount(0);
   expect(stats()).toEqual({ prompts: 4, transactions: 0 });
@@ -349,7 +372,7 @@ test.describe('phone', () => {
     await expect(panel.getByRole('row', { name: /^SOL/ })).toContainText('0.15');
     const form = panel.getByRole('form', { name: 'Private operation' });
     await form.getByRole('combobox', { name: 'Operation', exact: true }).selectOption('withdraw');
-    await form.getByLabel('Asset').selectOption('SOL');
+    await selectSol(page, form, true);
     await form.getByLabel(/Amount/).fill('0.01');
     await form.getByRole('button', { name: 'Review', exact: true }).click();
     await expect(panel.getByRole('region', { name: 'Review', exact: true }).getByRole('button', { name: 'Authorize in wallet' })).toBeVisible();
@@ -368,10 +391,10 @@ test('Chat: private requests in English and Portuguese, corrections, leaving pri
   // The start page's field, then the conversation's own composer.
   const prompt = page.getByPlaceholder(/^(e\.g\. swap 50 USDC for ETH on Base|Ask or request a change)$/);
   const say = async (text: string) => { await prompt.fill(text); await prompt.press('Enter'); };
-  await say('Send 0.01 SOL privately');
+  await say('Could you send 0.01 SOL confidentially?');
   const chat = page.getByRole('log', { name: 'Conversation' });
   // A private request is never echoed into the transcript, and it never becomes a public card.
-  await expect(chat.getByText('Send 0.01 SOL privately')).toHaveCount(0);
+  await expect(chat.getByText('Could you send 0.01 SOL confidentially?')).toHaveCount(0);
   await chat.getByRole('button', { name: 'Unlock private account' }).click({ timeout: 15_000 });
   const form = chat.getByRole('form', { name: 'Private operation' });
   await expect(form.getByLabel(/Amount/)).toHaveValue('0.01');
@@ -413,10 +436,65 @@ test('Chat: private requests in English and Portuguese, corrections, leaving pri
   await workflow.locator('summary').first().click();
   await workflow.getByRole('combobox', { name: 'Add step' }).selectOption('transfer');
   await expect(workflow.getByRole('listitem')).toHaveCount(2);
+  const privateCards = page.locator('.react-flow__node-privateStep .composer-card');
+  await expect(privateCards).toHaveCount(2);
+  await expect(page.locator('.react-flow__edge.private-order')).toHaveCount(1);
+  const depositAmount = privateCards.first().getByLabel(/Amount/);
+  await depositAmount.fill('3.141592');
+  await privateCards.last().getByLabel(/Amount/).fill('1.5');
+  await expect(privateCards.last()).toContainText('Waiting for previous step');
+  await expect(privateCards.last().getByRole('button', { name: 'Review', exact: true })).toBeDisabled();
   await workflow.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(workflow.getByText('Saved encrypted.')).toBeVisible();
+  await depositAmount.fill('5');
   await workflow.getByRole('button', { name: 'Open', exact: true }).click();
-  await expect(workflow.getByRole('button', { name: /Deposit → Private transfer/ })).toBeVisible();
+  await workflow.getByRole('button', { name: /Deposit → Private transfer/ }).click();
+  await expect(depositAmount).toHaveValue('3.141592');
+  await expect(privateCards.last().getByLabel(/Amount/)).toHaveValue('1.5');
   await page.screenshot({ path: test.info().outputPath('canvas-private-workflow.png') });
   expect(stats()).toEqual({ prompts: 2, transactions: 0 });
+});
+
+// The Privy stand-in can only run on a loopback host, which the pinned SDK refuses for recovery.
+// Exercise the managed-wallet side here and call this build's actual review actions with the browser's
+// authenticated cookies. No production hook, proof, transaction signatures or network activity.
+test('FloFi Wallet: managed account confirmation, deposit review binding and refusal before signing', async ({ page }) => {
+  const ctx = page.context();
+  await ctx.route('**/*', route => new URL(route.request().url()).origin === E2E_APP_ORIGIN ? route.continue() : route.abort('blockedbyclient'));
+  await ctx.routeWebSocket('**', socket => { void socket.close(); });
+  const prompts = await managedDriver(page);
+  await ctx.addInitScript(() => {
+    Object.assign(window, { __FLOFI_PRIVY_E2E_IDENTITY__: { google: 'e2e-cloak-depositor' } });
+    localStorage.setItem('flofi.language', 'EN');
+  });
+  await page.goto(E2E_APP_ORIGIN + '/login');
+  await (await signInMethod(page, 'Google')).click();
+  await expect(page).toHaveURL(/\/(app|onboarding\/wallets)$/);
+  await page.goto(E2E_APP_ORIGIN + '/onboarding/wallets');
+  const card = page.locator('section[data-ecosystem="solana"]');
+  const create = card.getByRole('button', { name: /Create wallet/ });
+  const owner = card.locator('[data-wallet-address]').first();
+  await expect.poll(async () => await owner.count() > 0 || await create.isEnabled()).toBe(true);
+  if (!await owner.count()) await create.click();
+  await expect(owner).toBeVisible();
+  const wallet = (await owner.getAttribute('data-wallet-address'))!;
+  await page.goto(E2E_APP_ORIGIN + '/app/dashboard');
+  const manifest: { node: Record<string, { exportedName: string }> } = JSON.parse(await readFile(new URL('../.next/server/server-reference-manifest.json', import.meta.url), 'utf8'));
+  const action = (name: string) => Object.keys(manifest.node).find(key => manifest.node[key]!.exportedName === name)!;
+  const result = await page.evaluate(async ({ wallet, review, gate, other }) => {
+    const call = async (id: string, args: unknown[]) => {
+      const response = await fetch(location.pathname, { method: 'POST', headers: { accept: 'text/x-component', 'next-action': id }, body: JSON.stringify(args) });
+      if (!response.ok) throw Error('REVIEW_ACTION_UNAVAILABLE');
+      const body = await response.text();
+      const value = body.match(/^1:("[a-f0-9]{64}"|null)$/m);
+      if (!value) throw Error('UNEXPECTED_REVIEW_RESPONSE');
+      return JSON.parse(value[1]!) as string | null;
+    };
+    const plan = { id: 'b'.repeat(32), wallet, asset: 'SOL', amount: '10000000', commitment: '1'.repeat(64), feeLimit: '1200000', expiresAt: Date.now() + 60_000 };
+    const receipt = await call(review, [plan]);
+    return { reviewed: !!receipt, otherWallet: await call(review, [{ ...plan, wallet: other }]),
+      badWire: await call(gate, [plan, receipt, 'AA==']), changed: await call(gate, [{ ...plan, amount: '20000000' }, receipt, 'AA==']) };
+  }, { wallet, review: action('floFiDepositReview'), gate: action('floFiDepositSigningGate'), other: createMockedSolanaWallet().owner });
+  expect(result).toEqual({ reviewed: true, otherWallet: null, badWire: null, changed: null });
+  expect(prompts()).toBe(0);
 });

@@ -114,7 +114,13 @@ export function createPgDeveloperStore(db: Database, tenantId: string): Develope
           JOIN workflow_run_steps s ON (s.tenant_id,s.run_id)=(r.tenant_id,r.run_id)
           WHERE a.tenant_id=$1 AND a.project_id=$2 AND a.environment='production' AND h.status='APPLIED' AND h.share_status
             AND r.requester_kind='DEVELOPER_PROJECT' AND r.requester_ref=h.requester_ref AND r.workflow_hash=a.workflow_hash
-            AND s.outcome->>'kind'='OWNER_RUN' AND s.outcome->>'executionId'=$3 LIMIT 2`, [tenantId, scope.projectId, runId]);
+            AND s.outcome->>'kind'='OWNER_RUN' AND s.outcome->>'executionId'=$3
+          UNION ALL
+          SELECT h.handoff_id FROM developer_approvals a
+          JOIN mcp_handoffs h ON (h.tenant_id,h.handoff_id)=(a.tenant_id,a.handoff_id)
+          WHERE a.tenant_id=$1 AND a.project_id=$2 AND a.environment='production' AND h.status='APPLIED' AND h.share_status
+            AND h.plan->>'kind'='SINGLE_FLOW' AND h.plan->>'flow'='bitcoin-transfer' AND h.workflow_hash=a.workflow_hash
+            AND h.requester_kind='DEVELOPER_PROJECT' AND h.run_ids @> ARRAY[$3]::text[] LIMIT 2`, [tenantId, scope.projectId, runId]);
         return rows.length === 1 ? String(rows[0]!.handoff_id) : null;
       }
       const row = (await db.query(`SELECT a.handoff_id FROM developer_approvals a JOIN mcp_handoffs h ON h.tenant_id = a.tenant_id AND h.handoff_id = a.handoff_id

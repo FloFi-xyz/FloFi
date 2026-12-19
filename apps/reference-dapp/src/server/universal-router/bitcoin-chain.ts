@@ -33,7 +33,10 @@ export function createEsploraIndexer(base: string, fetcher: typeof fetch = fetch
   if (root.protocol !== 'https:' && !['127.0.0.1', 'localhost'].includes(root.hostname) || root.username || root.password || root.search || root.hash)
     fail('UNIVERSAL_BITCOIN_INDEXER_INVALID');
   const prefix = root.toString().replace(/\/+$/, '');
-  return Object.freeze({ name: root.hostname, get: async (path: string) => {
+  // A public indexer is named by its host (distinct operators). The MOCKED loopback harness serves several indexers from one host, told apart
+  // by port and path (BUILD-BITCOIN-WALLET-003: its two Esplora stand-ins are `/bitcoin` and `/bitcoin-secondary` on 127.0.0.1:8552).
+  const loopback = root.hostname === '127.0.0.1' || root.hostname === 'localhost';
+  return Object.freeze({ name: loopback ? `${root.host}${root.pathname.replace(/\/+$/, '')}` : root.hostname, get: async (path: string) => {
     // Address reads preserve Base58 case. Only the history endpoint accepts a transaction cursor.
     const addressRead = /^\/address\/[a-zA-Z0-9]{1,90}(?:\/txs(?:\/chain\/[a-f0-9]{64}|\?after_txid=[a-f0-9]{64})?)?$/;
     if (!/^\/[a-z0-9/-]{1,120}$/.test(path) && !addressRead.test(path)) fail('UNIVERSAL_BITCOIN_PATH_INVALID');

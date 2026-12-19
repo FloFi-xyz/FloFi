@@ -32,6 +32,7 @@ const SENTENCES: Readonly<Record<string, string>> = {
   'swap-ethereum-sepolia': 'swap 1 USDC to WETH on Ethereum Sepolia slippage 50 bps',
   'swap-solana': 'swap 1 USDC to SOL on Solana slippage 50 bps',
   'swap-solana-devnet': 'swap 1 devUSDC to SOL on Solana Devnet slippage 50 bps',
+  'transfer-bitcoin': 'send 0.001 BTC on Bitcoin to bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq',
   'transfer-solana': 'send 1 USDC to CtV2foUoy5uJaK5Wybz8Nf1xmC6TgDv93itdja7n9yvH on Solana',
   'transfer-solana-devnet': 'send 0.01 SOL to CtV2foUoy5uJaK5Wybz8Nf1xmC6TgDv93itdja7n9yvH on Solana Devnet',
   'transfer-ethereum-sepolia': 'transfer 0.000001 ETH on Ethereum Sepolia',
@@ -114,6 +115,10 @@ const SENTENCES: Readonly<Record<string, string>> = {
   ...Object.fromEntries(([['base', 'Base', 'USDC', '50'], ['arbitrum-one', 'Arbitrum One', 'USDC', '50'], ['ethereum', 'Ethereum', 'USDC', '50'],
     ['robinhood', 'Robinhood Chain', 'ETH', '0.01'], ['solana', 'Solana', 'USDC', '50']] as const).map(([key, name, asset, amount]) => [`buy-bitcoin-${key}-${asset.toLowerCase()}`,
     `bridge ${amount} ${asset} from ${name} to Bitcoin receive BTC to bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq via relay slippage 100 bps`])),
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin conversion, the same universal grammar (Relay only; the connected destination wallet).
+  ...Object.fromEntries(([['base', 'Base', 'ETH'], ['arbitrum-one', 'Arbitrum One', 'ETH'], ['ethereum', 'Ethereum', 'ETH'], ['robinhood', 'Robinhood Chain', 'ETH'],
+    ['solana', 'Solana', 'SOL']] as const).map(([key, name, output]) => [`bitcoin-origin-${key}-${output.toLowerCase()}`,
+    `bridge 0.001 BTC from Bitcoin to ${name} receive ${output} via relay slippage 100 bps`])),
 };
 const base = initialEditor().workflow, context = dappReviewContext();
 const chat = (sentence: string) => parseLocalCommand(sentence, base, context, null);

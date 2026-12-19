@@ -38,10 +38,20 @@ export function publicPrefix(source: { workflowId: string; revision: number; nod
   return { workflowId: source.workflowId, revision: source.revision, nodes: source.nodes.map(n => n.nodeId) };
 }
 export function prefixSettled(required: PublicPrefix, current: PublicPrefix | null, execution: CanvasExecution | null) {
-  return !!current && current.workflowId === required.workflowId && current.revision === required.revision &&
-    current.nodes.length === required.nodes.length && !!execution?.settled && execution.started &&
-    execution.workflowId === required.workflowId && execution.revision === required.revision && required.nodes.every((id,i) => {
+  return samePrefix(required, current) && !!execution?.settled && execution.started &&
+    execution.workflowId === required.workflowId && execution.revision === required.revision && required.nodes.every(id => {
       const phase = execution.nodes[id]?.phase;
-      return id === current.nodes[i] && !!phase && phaseCompletesStep(phase);
+      return !!phase && phaseCompletesStep(phase);
     });
+}
+
+/** In-memory slots only. These IDs do not identify the encrypted workflow, wallet or operations. */
+export type PrivateCanvasProjection = {
+  slots: { id: string; mount: (host: HTMLDivElement | null) => void }[];
+  after: readonly string[];
+};
+
+export function samePrefix(required: PublicPrefix, current: PublicPrefix | null) {
+  return !!current && current.workflowId === required.workflowId && current.revision === required.revision &&
+    current.nodes.length === required.nodes.length && required.nodes.length > 0 && required.nodes.every((id,i) => current.nodes[i] === id);
 }

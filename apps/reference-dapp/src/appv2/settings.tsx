@@ -2,7 +2,6 @@
 'use client';
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import Link from 'next/link';
 import { useLocale } from '../i18n/locale';
 import type { ShellView } from '../components/app-shell';
 import type { TopBarWalletView } from '../components/top-bar';
@@ -22,7 +21,7 @@ import { ExecutionHistory } from './history';
 import { useConversations } from './recents';
 import { chooseHistory, deleteAllKept, downloadKept, keepVisit, refreshHistory, visitItems } from './conversation-sync';
 import { Icon, paths } from './icons';
-import { routePath, SIGN_IN } from './paths';
+import { SIGN_IN } from './paths';
 import styles from './settings.module.css';
 
 /**
@@ -36,11 +35,11 @@ import styles from './settings.module.css';
  *   Credentials page lists, each with its whole address; the existing Connect; the existing create-or-import page; and the way to export.
  * - Histórico de execuções: the wallet's execution records, the existing list moved here whole (it is no longer part of Saved plans).
  * - Passkeys and Privacidade e memória: the existing pages, shown as they are.
- * - Notificações: what exists today — notifications belong to automations and are set on the Automations page.
+ * - Notificações: what exists today — always on in FloFi, and Telegram connected or disconnected here directly with the Automations page's own
+ *   connection (BUILD-FLOFI-PRODUCT-FIX-005 P04).
  * - Suporte: FloFi's existing public help destinations.
  *
- * Design gaps kept honest (owner decision 4): there is no account-level notification preference and no support inbox, chat or ticket in
- * FloFi today, so neither section offers one. Exporting a key (Carteiras) opens the existing Privy export screen, the one Credentials uses, for the
+ * Design gaps kept honest (owner decision 4): there is no support inbox, chat or ticket in FloFi today, so Support offers none. Exporting a key (Carteiras) opens the existing Privy export screen, the one Credentials uses, for the
  * account's own FloFi wallets only: the key is shown by Privy, never in a FloFi page (final review SECURITY-2: this entry point is the approved
  * design's, under the never-framed headers of every V2 route).
  */
@@ -103,7 +102,7 @@ export function SettingsDialog({ tab, setTab, close, settings, wallet, wallets, 
               on its own page, so the dialog closes behind the link. */}
           {shown === 'history' && <div className="app-shell" style={{ display: 'contents' }} onClick={event => { if (event.target instanceof Element && event.target.closest('a[href*="/dashboard/runs/"]')) leave(); }}>
             {page('workflows', { workflows: nav => <ExecutionHistory nav={nav}/> })}</div>}
-          {shown === 'notifications' && <Notifications leave={leave}/>}
+          {shown === 'notifications' && <Notifications page={page}/>}
           {shown === 'support' && <Support/>}
           {/* The existing pages, as they are: their own state, actions and server checks. */}
           {shown === 'privacy' && <ConversationHistory/>}
@@ -124,7 +123,11 @@ export function arrowChoice<T>(values: readonly T[], current: T, key: string): T
   if (!step || !values.length) return null;
   return values[(Math.max(0, values.indexOf(current)) + step + values.length) % values.length]!;
 }
-/** A radio group as the platform's: one Tab stop (the checked choice), and the arrow keys choose (FRONTEND-UX-7). */
+/**
+ * A radio group as the platform's: one Tab stop (the checked choice), and the arrow keys choose (FRONTEND-UX-7).
+ * BUILD-FLOFI-PRODUCT-FIX-005 (P03): a two-choice group (language, theme) is one toggle — clicking either side, the selected one included, switches
+ * to the other value, and focus follows the checked choice as with the arrow keys.
+ */
 export function Segmented<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: readonly { readonly value: T; readonly text: string; readonly lang?: string }[]; onChange(value: T): void }) {
   const values = options.map(option => option.value), stop = values.includes(value) ? value : values[0];
   return <span className={styles.segmented} role="radiogroup" aria-label={label} onKeyDown={event => {
@@ -135,7 +138,11 @@ export function Segmented<T extends string>({ label, value, options, onChange }:
     event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')[values.indexOf(next)]?.focus();
   }}>
     {options.map(option => <button key={option.value} type="button" role="radio" aria-checked={value === option.value} tabIndex={option.value === stop ? 0 : -1} lang={option.lang}
-      onClick={() => onChange(option.value)}>{option.text}</button>)}
+      onClick={event => {
+        const next = values.length === 2 ? values.find(item => item !== value) ?? option.value : option.value;
+        onChange(next);
+        if (next !== option.value) event.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="radio"]')[values.indexOf(next)]?.focus();
+      }}>{option.text}</button>)}
   </span>;
 }
 
@@ -309,15 +316,22 @@ export function ConversationHistory() {
   </section>;
 }
 
-function Notifications({ leave }: { leave(): void }) {
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-005 (P04/P06): Telegram is connected and disconnected here directly — the Automations page's own connection (its
+ * single-use code, the bot's deep link, Telegram Web and the manual command), never a second one — and the button alone states the link.
+ */
+function Notifications({ page }: { page: ShellView['page'] }) {
   const { t: tr } = useLocale();
   return <>
     <div className={styles.group}>
       <Row label={tr('In FloFi')} hint={tr('Always on: what an automation prepares waits for you in the app.')}><span className={styles.tag} data-tone="success"><i aria-hidden="true"/>{tr('Active')}</span></Row>
-      <Row label="Telegram" hint={tr('Linked and unlinked in the notification settings of Automations.')}>
-        <Link className={styles.pill} href={routePath('/app/automations')} onClick={leave}>{tr('Open Automations')}</Link></Row>
+      {page('automations', { notifications: view => <>
+        <Row label="Telegram" hint={view.state === 'unavailable' ? tr('Not available on this deployment yet') : view.state === 'wallet' ? tr('No wallet connected.') : undefined}>
+          {view.state === 'linked' ? <button type="button" className={styles.pill} disabled={view.busy} onClick={view.disconnect}>{tr('Disconnect Telegram')}</button>
+            : view.state === 'unavailable' ? null
+            : <button type="button" className={styles.pill} disabled={view.busy || view.state !== 'unlinked'} aria-busy={view.state === 'loading' && !view.detail || undefined} onClick={view.connect}>{tr('Connect Telegram')}</button>}</Row>
+        {view.detail && <div className={`app-shell ${styles.embedded}`}>{view.detail}</div>}</> })}
     </div>
-    <p className={styles.note}>{tr('A notification never authorizes anything. It only brings you back here, where your own wallet decides.')}</p>
   </>;
 }
 

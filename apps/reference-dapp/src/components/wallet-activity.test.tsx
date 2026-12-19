@@ -49,35 +49,21 @@ const click = async (tree: ReactNode, name: string) => {
 };
 
 describe('History wallet activity panel', () => {
-  it('a FloFi session or access refusal clears the rows loaded earlier and says why; a temporary access check keeps them', async () => {
+  it('a wallet no longer verified here clears the rows loaded earlier and says why; a temporary failure keeps them', async () => {
     f.read.mockResolvedValueOnce(page());
     view(); await flush();
     expect(rows(view())).toEqual(['eip155:8453:1']);
-    f.read.mockRejectedValueOnce(new Error('BETA_UNAVAILABLE'));
+    f.read.mockRejectedValueOnce(new Error('ACTIVITY_READ_UNAVAILABLE'));
     await click(view(), 'Refresh wallet activity');
     expect(rows(view())).toEqual(['eip155:8453:1']);
-    f.read.mockRejectedValueOnce(new Error('BETA_SESSION_REQUIRED'));
+    f.read.mockRejectedValueOnce(new Error('ACTIVITY_SIGN_IN_REQUIRED'));
     await click(view(), 'Refresh wallet activity');
     const tree = view();
     expect(rows(tree)).toEqual([]);
-    // The gate's own reason and next step; never a claim that the wallet on screen lacks access.
-    expect(textOf(tree)).toContain('Sign in again'); expect(textOf(tree)).toContain('FloFi stopped reading wallet activity for this browser.'); expect(textOf(tree)).not.toContain('not affected');
-    // Signing in returns to the History.
-    expect(nodes(tree).find(e => e.type === 'a' && textOf(e.props.children) === 'Sign in')?.props.href).toBe('/login?returnTo=%2Fapp%2Fworkflows');
+    expect(textOf(tree)).toContain('Verify this wallet above to see its activity.'); expect(textOf(tree)).not.toContain('not affected');
     f.read.mockRejectedValueOnce(new Error('ACTIVITY_SIGN_IN_REQUIRED'));
     await click(tree, 'Retry');
     expect(f.read).toHaveBeenLastCalledWith(account, null);
-    expect(textOf(view())).toContain('Verify this wallet above to see its activity.');
-    // A wallet not linked: the Credentials step; access that ended: nothing to retry.
-    f.read.mockRejectedValueOnce(new Error('BETA_WALLET_NOT_LINKED'));
-    await click(view(), 'Retry');
-    // The gate checks every wallet proven in this browser: the title never says it is the wallet on screen.
-    expect(textOf(view())).toContain('A wallet used in this browser is not linked to your FloFi account');
-    expect(nodes(view()).find(e => e.type === 'a' && textOf(e.props.children) === 'Open Credentials')?.props.href).toBe('/app/credentials');
-    f.read.mockRejectedValueOnce(new Error('BETA_ACCESS_REVOKED'));
-    await click(view(), 'Retry');
-    expect(textOf(view())).toContain('Flight access ended');
-    expect(nodes(view()).some(e => e.type === 'button' && textOf(e.props.children) === 'Retry')).toBe(false);
   });
   it('Retry repeats exactly the request that failed: the next page after Load more, the newest after Refresh', async () => {
     f.read.mockResolvedValueOnce(page({ cursor: 'next-1' }));

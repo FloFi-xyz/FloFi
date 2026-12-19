@@ -56,7 +56,7 @@ describe('KAN-20 Solana Batch Payment capability', () => {
     expect(solanaBatchPaymentAsset(null)).toMatchObject({ symbol: 'SOL', decimals: 9, program: 'native' });
     expect(solanaBatchPaymentAsset(SOLANA_MAINNET_TOKENS.USDC.mint)).toMatchObject({ symbol: 'USDC', decimals: 6, program: 'spl-token' });
     expect(solanaBatchPaymentAsset(SOLANA_MAINNET_TOKENS.USDT.mint)).toMatchObject({ symbol: 'USDT', decimals: 6, program: 'spl-token' });
-    expect(SOLANA_MAINNET_TRANSFER.assets.map(a => solanaBatchPaymentAsset(a.mint)?.symbol)).toEqual(['SOL', 'USDC', 'USDT']);
+    expect(SOLANA_MAINNET_TRANSFER.assets.map(a => solanaBatchPaymentAsset(a.mint)?.symbol)).toEqual(['SOL', 'USDC', 'USDT', 'BRS']);
     for (const asset of SOLANA_DEVNET_TRANSFER.assets.filter(a => a.mint)) expect(solanaBatchPaymentAsset(asset.mint)).toBeNull();
     expect(solanaBatchPaymentAsset('So11111111111111111111111111111111111111112')).toBeNull();
     expect(solanaBatchPaymentAsset(SOLANA_MAINNET_TOKENS.USDC.mint.toLowerCase())).toBeNull();

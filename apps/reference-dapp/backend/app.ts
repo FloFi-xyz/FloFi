@@ -15,26 +15,22 @@ import { createHash } from 'node:crypto';
 import { UNIVERSAL_QUOTE_SUBJECTS, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import type { ExecutionStorage } from '@defi-workflow-engine/reference-executor';
 import type { JupiterHttp } from '@defi-workflow-engine/reference-compiler';
-import { disabledCode, flowMode, FLOWS, isFlowName, type FlowDeps, type FlowName, type FlowService, type Rpc } from './flows.ts';
+import { BITCOIN_TRANSFER_ACCOUNT_ARGUMENT, disabledCode, flowMode, FLOWS, isFlowName, type FlowDeps, type FlowName, type FlowService, type Rpc } from './flows.ts';
 import { jupiterQuotePreview, jupiterSlippagePreview, PREVIEW_METHODS, previewStorage, type PreviewPurpose } from './preview.ts';
 import { measureQuoteRpc } from '../src/server/public-testnet-rpc.ts';
 import { assertRunOwnership, normalizePrincipal, WALLET_PRINCIPAL_HEADER } from '../src/server/run-ownership.ts';
 import type { UniversalRecord } from '../src/server/universal-router/service.ts';
 import { testNetworkFlowRefusal, testNetworkPreviewRefusal } from '../src/server/test-network-flows.ts';
-import { betaAccessMode, createBetaAccessStore, type BetaPrincipal } from '../src/flight/beta-access.ts';
 import { BETA_ACCOUNT_HEADER, BETA_SESSION_HEADER, betaIdentityFrom, type BetaRequestIdentity } from '../src/flight/beta-context.ts';
-import { APPROVAL_PRINCIPALS_HEADER } from '../src/automations/api-headers.ts';
-import { flightCalendarFrom } from '../src/flight/campaign.ts';
 import { executionRefusal, isNewExecutionMethod } from '../src/server/execution-guard.ts';
 import { DEVELOPER_LIVE_HEADER, externalWalletRequestRefusal, isExternalStepWorkflow, issuesWalletRequest, loadedOwnerStepDeliveryRefusal } from '../src/workflow-runs/external-step.ts';
 import { installSourceResolution } from './source-resolution.ts';
-import { isFlightRecoveryMethod } from '../src/server/flight-access.ts';
 import { orcaLiquidityResponse } from '../src/server/orca-liquidity-response.ts';
 
 import { createSavedWorkflowStore, EXECUTED_WORKFLOW_RUN, validWorkflowId } from '../src/server/saved-workflow-store.ts';
 import { validateSavedWorkflow, workflowOwner, WORKFLOW_OWNER_HEADER, type WorkflowOwner } from '../src/domain/saved-workflow.ts';
 import { releaseResolvedArchiveAttention } from '../src/admin/support/attention-release.ts';
-import { createOwnerHistory, savedWorkflowDeleted, type HistoryDisposition, type HistoryKind } from '@defi-workflow-engine/cloud-runtime';
+import { createOwnerHistory, MAX_AGE_MS, MAX_DELIVERIES, savedWorkflowDeleted, type HistoryDisposition, type HistoryKind } from '@defi-workflow-engine/cloud-runtime';
 import { investigateNonceConflict, NONCE_CONFLICT_CODE, nonceConflictPacing, nonceConflictSubject, STABLE_ESCALATION_CODE,
   type NonceConflictPacing } from '../src/server/nonce-conflict.ts';
 import { loadNonceConflict, markNonceConflictEscalated, peerAttempts, peersByTransaction, previousScan, recordNonceConflict } from '../src/server/nonce-conflict-store.ts';
@@ -42,7 +38,9 @@ import { reconcileDelayMs } from './reconcile-pacing.ts';
 import { createPlatformFeeApi, executionRefOf } from './platform-fee-api.ts';
 
 /** Methods that could put a transaction on any network. Observer (worker) transports reject them unconditionally. */
-const SUBMISSION_METHODS = new Set(['sendTransaction', 'eth_sendRawTransaction', 'eth_sendTransaction']);
+const SUBMISSION_METHODS = new Set(['sendTransaction', 'eth_sendRawTransaction', 'eth_sendTransaction',
+  // BUILD-BITCOIN-WALLET-003: the broadcast of an owner-signed Bitcoin transaction (the `bitcoin-transfer` flow's only write).
+  'bitcoin_sendRawTransaction']);
 export function observeOnly(rpc: Rpc): Rpc {
   return (method, params, context) => SUBMISSION_METHODS.has(method) ? Promise.reject(new Error('WORKER_SUBMISSION_FORBIDDEN')) : rpc(method, params, context);
 }
@@ -129,86 +127,6 @@ export const PREVIEW_DEADLINE_HEADER = 'x-flofi-deadline-ms';
 
 export function createBackend(options: BackendOptions) {
   const { db, env, logger } = options;
-  const betaPrincipal = (address: string): BetaPrincipal => ({ namespace: address.startsWith('0x') ? 'eip155' : 'solana', address });
-  /** The service bearer authenticates the BFF, never its end user. Every private operation rechecks that user's durable authority. */
-  async function betaRefusal(tenantId: string, identity: BetaRequestIdentity | null | undefined, address?: string | null): Promise<string | null> {
-    const mode = betaAccessMode(env);
-    if (mode === 'open') return null;
-    if (mode !== 'beta') return 'BETA_ACCESS_CLOSED';
-    if (!identity) return 'BETA_SESSION_REQUIRED';
-    const { calendar } = flightCalendarFrom(env);
-    if (!calendar) return 'BETA_CONFIGURATION_INVALID';
-    const decision = await createBetaAccessStore({ db, tenantId }, calendar, env).require({ ...identity,
-      ...address ? { principal: betaPrincipal(address) } : {}, now: Date.now() });
-    return decision.ok ? null : decision.code;
-  }
-  /**
-   * Live account session only. Used for observation/report/cancel of already-owned work so a revoked grant cannot orphan
-   * a submitted transaction. Never grants new product or financial authority by itself.
-   */
-  async function betaSessionRefusal(tenantId: string, identity: BetaRequestIdentity | null | undefined): Promise<string | null> {
-    const mode = betaAccessMode(env);
-    if (mode === 'open') return null;
-    if (!identity) return 'BETA_SESSION_REQUIRED';
-    const live = await db.query(`SELECT 1 FROM flofi_account_sessions WHERE tenant_id = $1 AND session_id = $2 AND account_id = $3
-      AND revoked_at IS NULL AND expires_at > now()`, [tenantId, identity.sessionId, identity.accountId]);
-    return live.rowCount === 1 ? null : 'BETA_SESSION_REQUIRED';
-  }
-  async function betaMethodRefusal(tenantId: string, method: string, identity: BetaRequestIdentity | null | undefined,
-    address?: string | null): Promise<string | null> {
-    return isFlightRecoveryMethod(method) ? betaSessionRefusal(tenantId, identity) : betaRefusal(tenantId, identity, address);
-  }
-  /** Proven account wallets only — used after grant revocation so recovery cannot be borrowed by another signed-in account. */
-  async function accountOwnsAddress(tenantId: string, accountId: string, address: string): Promise<boolean> {
-    const principal = normalizePrincipal(address);
-    if (!principal) return false;
-    const namespace = principal.startsWith('0x') ? 'eip155' : 'solana';
-    const owned = await db.query(`SELECT 1 WHERE EXISTS (
-      SELECT 1 FROM flofi_account_wallets w WHERE w.tenant_id = $1 AND w.account_id = $2
-        AND w.address = $4 AND w.ecosystem = CASE WHEN $3 = 'eip155' THEN 'EVM' ELSE 'SOLANA' END
-      UNION ALL SELECT 1 FROM flofi_account_identities i WHERE i.tenant_id = $1 AND i.account_id = $2
-        AND i.subject = $4 AND i.kind = CASE WHEN $3 = 'eip155' THEN 'EIP155' ELSE 'SOLANA' END)`,
-    [tenantId, accountId, namespace, principal]);
-    return owned.rowCount === 1;
-  }
-  async function betaFlowOwnerRefusal(flow: FlowName, method: string, args: readonly unknown[], tenantId: string,
-    principal: string | null, betaIdentity?: BetaRequestIdentity | null): Promise<string | null> {
-    const mode = betaAccessMode(env);
-    // Open mode has no Flight identity. Closed and beta both re-bind recovery to the session account's proven wallets.
-    if (mode === 'open') return null;
-    const recovery = isFlightRecoveryMethod(method);
-    if (mode === 'closed' && !recovery) return 'BETA_ACCESS_CLOSED';
-    // The original flows do not all have a run-ownership policy. Bind both newly named owners and historical run owners to this same
-    // account. This check also runs before an idempotent response can be replayed, even when a legacy BFF did not send a wallet header.
-    const ownerArgument = ['simulate', 'begin', 'beginSwap', 'beginLiquidity', 'beginGasless', 'prepare', 'pendingNonce'].includes(method) ? args[1]
-      : ['positions', 'inspect'].includes(method) ? args[0]
-        : method === 'broadcast' && args[2] && typeof args[2] === 'object' ? (args[2] as { from?: unknown }).from : undefined;
-    if (typeof ownerArgument === 'string' && normalizePrincipal(ownerArgument)) {
-      if (recovery) {
-        const session = await betaSessionRefusal(tenantId, betaIdentity);
-        if (session) return session;
-        if (!betaIdentity || !(await accountOwnsAddress(tenantId, betaIdentity.accountId, ownerArgument))) return 'BETA_WALLET_NOT_LINKED';
-      } else {
-        const refused = await betaRefusal(tenantId, betaIdentity, ownerArgument);
-        if (refused) return refused;
-      }
-    }
-    const runId = typeof args[0] === 'string' && FLOWS[flow].runId.test(args[0]) ? args[0] : null;
-    if (runId) {
-      const owner = (await createRunQueries(db, tenantId).getRun(runId))?.ownerAccount;
-      if (owner) {
-        if (principal && principal !== owner) return 'RUN_OWNER_MISMATCH';
-        if (recovery) {
-          const session = await betaSessionRefusal(tenantId, betaIdentity);
-          if (session) return session;
-          if (!betaIdentity || !(await accountOwnsAddress(tenantId, betaIdentity.accountId, owner))) return 'BETA_WALLET_NOT_LINKED';
-          return null;
-        }
-        return betaRefusal(tenantId, betaIdentity, owner);
-      }
-    }
-    return null;
-  }
   // BUILD-FLOFI-MAINNET-PRODUCT-001: the deployment's network scope (the entry point passes `process.env` itself; a hosted one is always Mainnet-only).
   const scopeEnv = { ...process.env, ...env };
   const transports = new Map<FlowName, Omit<FlowDeps, 'mode' | 'env'>>(), services = new Map<string, FlowService>();
@@ -301,9 +219,10 @@ export function createBackend(options: BackendOptions) {
    * the owner's sharing choice. First record wins (`execution-origins.ts`); a failure is logged with a closed code and never changes the call's result.
    */
   async function recordCreatedOrigin(flow: FlowName, method: string, value: unknown, tenantId: string, context: OriginContext | null): Promise<void> {
-    if (!context || (method !== 'simulate' && method !== 'prepare')) return;
-    const runId = typeof value === 'object' && value !== null && typeof (value as { id?: unknown }).id === 'string' ? (value as { id: string }).id : null;
-    if (!runId || !FLOWS[flow].runId.test(runId)) return;
+    if (!context || (method !== 'simulate' && method !== 'prepare' && method !== 'bridgeSimulate')) return;
+    const result = value as { id?: unknown; quote?: { executionId?: unknown } } | null;
+    const runId = method === 'prepare' ? result?.quote?.executionId ?? result?.id : result?.id;
+    if (typeof runId !== 'string' || !FLOWS[flow].runId.test(runId)) return;
     try {
       // Checked on the pool first (remembered once active); the write itself is bounded so it can never hold the financial response for long.
       if (!await revenueOriginsActive(options.db)) return;
@@ -339,8 +258,6 @@ export function createBackend(options: BackendOptions) {
 
   async function callFlow(flow: FlowName, method: string, args: readonly unknown[], tenantId = options.tenantId, principal: string | null = null,
     betaIdentity?: BetaRequestIdentity | null, developerLive = false, surface: OriginContext | null = null, feeCollector = false): Promise<FlowResult> {
-    const refused = await betaMethodRefusal(tenantId, method, betaIdentity, principal);
-    if (refused) return { ok: false, code: refused };
     const paused = isNewExecutionMethod(method) ? executionRefusal(env) : null;
     if (paused) return { ok: false, code: paused };
     const definition = FLOWS[flow], mode = flowMode(flow, env);
@@ -353,8 +270,10 @@ export function createBackend(options: BackendOptions) {
     const refusal = mode === 'live' ? testNetworkFlowRefusal(flow, method, scopeEnv) : null;
     if (refusal) return { ok: false, code: refusal };
     const runId = typeof args[0] === 'string' && definition.runId.test(args[0]) ? args[0] : undefined;
-    const ownerRefusal = await betaFlowOwnerRefusal(flow, method, args, tenantId, principal, betaIdentity);
-    if (ownerRefusal) return { ok: false, code: ownerRefusal };
+    // BUILD-BITCOIN-WALLET-003: a Bitcoin transfer run belongs to a FloFi account, never to a wallet principal. When the caller forwards a verified
+    // account identity (an MCP account bound to its FloFi account), the account the call names must be that identity's account (the service then refuses any other account's run).
+    const accountIndex = flow === 'bitcoin-transfer' ? BITCOIN_TRANSFER_ACCOUNT_ARGUMENT[method] : undefined;
+    if (accountIndex !== undefined && betaIdentity && args[accountIndex] !== betaIdentity.accountId) return { ok: false, code: 'ACCOUNT_SESSION_MISMATCH' };
     // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (completion): a fee settlement transfer moves only inside the attempt the ledger opened.
     if (/-mainnet-transfer$|^solana-transfer$/.test(flow)) {
       const settlementCode = await platformFees.settlementRefusal(method, args, feeCollector);
@@ -414,12 +333,10 @@ export function createBackend(options: BackendOptions) {
   const inflightPreviews = new Map<string, { readonly result: Promise<FlowResult>; waiters: number; settled: boolean; readonly abandon: (code: string) => void }>();
   async function previewFlow(flow: FlowName, args: readonly unknown[], purpose: PreviewPurpose = 'SIMULATION',
     callOptions: { readonly signal?: AbortSignal; readonly deadlineMs?: number; readonly betaIdentity?: BetaRequestIdentity | null } = {}): Promise<FlowResult> {
-    const refused = await betaRefusal(options.tenantId, callOptions.betaIdentity);
-    if (refused) return { ok: false, code: refused };
     return computePreview(flow, args, purpose, callOptions);
   }
   async function computePreview(flow: FlowName, args: readonly unknown[], purpose: PreviewPurpose = 'SIMULATION',
-    callOptions: { readonly signal?: AbortSignal; readonly deadlineMs?: number } = {}): Promise<FlowResult> {
+    callOptions: { readonly signal?: AbortSignal; readonly deadlineMs?: number; readonly betaIdentity?: BetaRequestIdentity | null } = {}): Promise<FlowResult> {
     if (purpose !== 'SIMULATION' && purpose !== 'QUOTE' && purpose !== 'SLIPPAGE') return { ok: false, code: 'ARGUMENTS_INVALID' };
     if (purpose === 'SLIPPAGE' && flow !== 'jupiter-swap') return { ok: false, code: 'PREVIEW_SLIPPAGE_NOT_AVAILABLE' };
     const definition = FLOWS[flow], method = PREVIEW_METHODS[flow];
@@ -431,6 +348,10 @@ export function createBackend(options: BackendOptions) {
       ? (args.length === 1 || purpose === 'QUOTE' && args.length === 2 && normalizePrincipal(args[1]) !== null) && validate([args[0], UNIVERSAL_QUOTE_SUBJECTS.SOLANA])
       : validate(args) && (purpose !== 'QUOTE' || !definition.quote || args.length === 1);
     if (!valid) throw new HttpError(400, 'ARGUMENTS_INVALID');
+    // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P03): a Bitcoin-origin preview is computed for a FloFi account (argument 0, as `callFlow` reads it): with a
+    // verified account identity it must be that identity's account.
+    if (flow === 'bitcoin-transfer' && callOptions.betaIdentity && args[BITCOIN_TRANSFER_ACCOUNT_ARGUMENT[method]!] !== callOptions.betaIdentity.accountId)
+      return { ok: false, code: 'ACCOUNT_SESSION_MISMATCH' };
     const mode = flowMode(flow, env);
     if (mode === 'off') return { ok: false, code: disabledCode(flow) };
     const refusal = mode === 'live' ? testNetworkPreviewRefusal(flow, scopeEnv) : null;
@@ -552,37 +473,6 @@ export function createBackend(options: BackendOptions) {
   const integerParam = (value: string | null) => value === null ? null : /^-?\d{1,9}$/.test(value) ? Number(value) : NaN;
   const wrap = (handler: (request: HttpRequest, match: RegExpExecArray) => Promise<HttpResponse>) => async (request: HttpRequest, match: RegExpExecArray) => {
     try {
-      const principal = indexPrincipal(request), identity = requestIdentity(request);
-      const flowMatch = request.path.match(/^\/v1\/flows\/[a-z-]{1,40}\/([A-Za-z]{1,40})$/);
-      // An owner's read of a fee (and of an open collection) stays available like any run read.
-      const recoveryPath = (flowMatch !== null && isFlightRecoveryMethod(flowMatch[1]!)) || request.path.startsWith('/v1/runs') || request.path === '/v1/platform-fees/status';
-      // Recovery surfaces need a live session only. Every other private route still rechecks the Flight grant.
-      const checkAccess = () => recoveryPath
-        ? betaSessionRefusal(options.tenantId, identity)
-        : betaRefusal(options.tenantId, identity, principal);
-      const refused = request.path.startsWith('/v1/previews/') ? await withSpan(logger, 'flow.preview_access', {}, async () => {
-        const code = await checkAccess();
-        return code ? { ok: false as const, code } : { ok: true as const, code: null };
-      }).then(decision => decision.code) : await checkAccess();
-      if (refused) return { status: 403, body: { ok: false, code: refused } };
-      // Tenant-wide operator reads remain available in open mode. During beta/closed the API bearer alone cannot enumerate any wallet's data.
-      if (betaAccessMode(env) !== 'open' && request.path.startsWith('/v1/runs')) {
-        if (!principal) return { status: 403, body: { ok: false, code: 'BETA_WALLET_REQUIRED' } };
-        if (!identity || !(await accountOwnsAddress(options.tenantId, identity.accountId, principal)))
-          return { status: 403, body: { ok: false, code: 'BETA_WALLET_NOT_LINKED' } };
-      }
-      const selected = request.headers[APPROVAL_PRINCIPALS_HEADER];
-      if (betaAccessMode(env) === 'beta' && selected) {
-        if (typeof selected !== 'string') throw new HttpError(400, 'WALLET_PRINCIPAL_INVALID');
-        const wallets = selected.split(',').map(value => workflowOwner(value.trim()));
-        if (wallets.length > 2 || wallets.some(wallet => !wallet)) throw new HttpError(400, 'WALLET_PRINCIPAL_INVALID');
-        for (const wallet of wallets) {
-          const denied = recoveryPath
-            ? await betaSessionRefusal(options.tenantId, identity)
-            : await betaRefusal(options.tenantId, identity, wallet!.address);
-          if (denied) return { status: 403, body: { ok: false, code: denied } };
-        }
-      }
       return await handler(request, match);
     }
     catch (error) {
@@ -609,10 +499,7 @@ export function createBackend(options: BackendOptions) {
     return null;
   }
 
-  async function callWorkflows(method: string, args: readonly unknown[], owner: WorkflowOwner | null, tenantId = options.tenantId,
-    betaIdentity?: BetaRequestIdentity | null): Promise<FlowResult> {
-    const refused = await betaRefusal(tenantId, betaIdentity, owner?.address);
-    if (refused) return { ok: false, code: refused };
+  async function callWorkflows(method: string, args: readonly unknown[], owner: WorkflowOwner | null, tenantId = options.tenantId): Promise<FlowResult> {
     if (!owner || !workflowOwner(`${owner.namespace}:${owner.address}`)) return { ok: false, code: 'WALLET_SESSION_REQUIRED' };
     const store = createSavedWorkflowStore(db, tenantId, owner);
     try {
@@ -632,10 +519,7 @@ export function createBackend(options: BackendOptions) {
     } catch (error) { return { ok: false, code: error instanceof Error && CODE.test(error.message) ? error.message : 'WORKFLOW_UNAVAILABLE' }; }
   }
 
-  async function callHistory(method: 'change' | 'disposition', args: readonly unknown[], owner: WorkflowOwner | null,
-    betaIdentity?: BetaRequestIdentity | null): Promise<HistoryDisposition> {
-    const refused = await betaRefusal(options.tenantId, betaIdentity, owner?.address);
-    if (refused) throw new Error(refused);
+  async function callHistory(method: 'change' | 'disposition', args: readonly unknown[], owner: WorkflowOwner | null): Promise<HistoryDisposition> {
     if (!owner || !workflowOwner(`${owner.namespace}:${owner.address}`)) return { ok: false, code: 'RUN_NOT_FOUND' };
     const [kind, id, action] = args;
     if (!['EXECUTION_RUN','WORKFLOW_RUN','SAVED_WORKFLOW'].includes(kind as string) || typeof id !== 'string' ||
@@ -651,7 +535,7 @@ export function createBackend(options: BackendOptions) {
       if (!owner) throw new HttpError(401, 'WALLET_SESSION_REQUIRED');
       const body = request.body as { args?: unknown } | null;
       if (!body || !Array.isArray(body.args) || Object.keys(body).length !== 1) throw new HttpError(400, 'HISTORY_INVALID');
-      return { status: 200, body: await callHistory(match[1] as 'change' | 'disposition', body.args, owner, requestIdentity(request)) };
+      return { status: 200, body: await callHistory(match[1] as 'change' | 'disposition', body.args, owner) };
     }) },
     { method: 'POST', name: 'workflows', pattern: /^\/v1\/workflows\/(list|get|save)$/, handler: wrap(async (request, match) => {
       const owner = workflowOwner(request.headers[WORKFLOW_OWNER_HEADER]);
@@ -659,7 +543,7 @@ export function createBackend(options: BackendOptions) {
       const body = request.body as { args?: unknown } | null;
       if (!body || !Array.isArray(body.args) || Object.keys(body).length !== 1) throw new HttpError(400, 'WORKFLOW_INVALID');
       const method = match[1]!, args = body.args;
-      if (method !== 'save') return { status: 200, body: await callWorkflows(method, args, owner, options.tenantId, requestIdentity(request)) };
+      if (method !== 'save') return { status: 200, body: await callWorkflows(method, args, owner, options.tenantId) };
       const key = request.headers['idempotency-key'];
       if (typeof key !== 'string') throw new HttpError(400, 'IDEMPOTENCY_KEY_REQUIRED');
       const scope = 'workflows/save', hash = requestHash(scope, [owner, ...args]), store = idempotency(options.tenantId);
@@ -672,7 +556,7 @@ export function createBackend(options: BackendOptions) {
       }
       if (claim.kind === 'CONFLICT') throw new HttpError(409, 'IDEMPOTENCY_KEY_REUSED');
       if (claim.kind === 'IN_PROGRESS') throw new HttpError(409, 'IDEMPOTENCY_IN_PROGRESS');
-      const result = await callWorkflows(method, args, owner, options.tenantId, requestIdentity(request));
+      const result = await callWorkflows(method, args, owner, options.tenantId);
       if (result.ok) await store.complete(scope, key, hash, result); else await store.release(scope, key, hash);
       return { status: 200, body: result };
     }) },
@@ -685,8 +569,6 @@ export function createBackend(options: BackendOptions) {
       const mutates = method !== 'mode' && FLOWS[flow].methods[method]?.mutates === true;
       const identity = requestIdentity(request), paused = isNewExecutionMethod(method) ? executionRefusal(env) : null;
       if (paused) return { status: 403, body: { ok: false, code: paused } };
-      const ownerRefusal = await betaFlowOwnerRefusal(flow, method, args, tenantId, principal, identity);
-      if (ownerRefusal) return { status: 403, body: { ok: false, code: ownerRefusal } };
       const developerLive = request.headers[DEVELOPER_LIVE_HEADER] === 'enabled';
       // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001: set only by FloFi's own server (this API requires its bearer token), from server-held facts.
       const surface = originContextOf(request.headers);
@@ -734,10 +616,10 @@ export function createBackend(options: BackendOptions) {
       const budget = request.headers[PREVIEW_DEADLINE_HEADER];
       const deadlineMs = typeof budget === 'string' && /^[1-9][0-9]{2,5}$/.test(budget) ? Number(budget) : undefined;
       const availability = { ...(request.signal ? { signal: request.signal } : {}), ...(deadlineMs === undefined ? {} : { deadlineMs }) };
-      // The HTTP wrapper already checked a principal-free request. A principal-bound request keeps both existing checks.
       const purpose = body.purpose as PreviewPurpose | undefined;
+      // The identity also binds a Bitcoin-origin preview to its account (`computePreview`).
       const result = indexPrincipal(request) ? await previewFlow(flow, body.args, purpose, { ...availability, betaIdentity: requestIdentity(request) })
-        : await computePreview(flow, body.args, purpose, availability);
+        : await computePreview(flow, body.args, purpose, { ...availability, betaIdentity: requestIdentity(request) });
       return { status: 200, body: result };
     }) },
     { method: 'GET', name: 'runs', pattern: /^\/v1\/runs$/, handler: wrap(async request => {
@@ -828,7 +710,16 @@ export function createBackend(options: BackendOptions) {
   }
 
   /** Read-only observation of an attempt that may have reached the network. Never submits; never touches PREPARED. */
-  const reconcile: WorkHandler = async (item, settle, log) => {
+  const reconcile: WorkHandler = async (item, complete, log) => {
+    // All retry paths, including a disabled flow and transient failures, must leave unresolved BTC runs sweepable.
+    const settle: typeof complete = decision => {
+      if (item.payload.namespace === 'bitcoin-transfer' && decision.outcome === 'RETRY' &&
+          (item.deliveries >= MAX_DELIVERIES - 1 || Date.now() + decision.delayMs - item.createdAt.getTime() >= MAX_AGE_MS)) {
+        log.info('reconcile.renewed', { flow: 'bitcoin-transfer', run_id: item.runId, delivery: item.deliveries });
+        return complete({ outcome: 'DONE' });
+      }
+      return complete(decision);
+    };
     const target = payload(item);
     if (!target) { await settle({ outcome: 'DEAD', reason: 'WORK_PAYLOAD_INVALID' }); return; }
     const { flow, runId, definition } = target;
@@ -841,7 +732,7 @@ export function createBackend(options: BackendOptions) {
         const record = await svc.load(runId);
         if (!definition.needsObservation(record)) { await settle({ outcome: 'DONE' }); return; }
         const next = await svc.observe(runId) as { error?: string | null; verdict?: string; phase?: string; source?: { confirmedAt?: string } | null;
-          observation?: { outcome: string; reason: string } };
+          observation?: { outcome: string; reason: string }; progress?: { status?: string } | null };
         const pending = definition.needsObservation(next);
         log.info('reconcile.observed', { flow, run_id: runId, reconciliation_state: next.verdict ?? null, error_code: next.error ?? null,
           observation_outcome: next.observation?.outcome ?? null, observation_reason: next.observation?.reason ?? null, still_pending: pending });
@@ -851,7 +742,14 @@ export function createBackend(options: BackendOptions) {
         // A run that only waits for the chains (a confirming transaction, a bridge in flight, a delivery awaiting finality) is observed at the
         // settlement cadence, so it reconciles within seconds of its evidence becoming final instead of after a backoff of up to ten minutes.
         const delayMs = reconcileDelayMs({ outcome: next.observation?.outcome, phase: next.phase, settlingSince: next.source?.confirmedAt,
-          deliveries: item.deliveries, createdAt: item.createdAt, now: Date.now(), reason: next.error });
+          deliveries: item.deliveries, createdAt: item.createdAt, now: Date.now(),
+          // BUILD-BITCOIN-WALLET-003: a Bitcoin transfer already in a block is observed at the Bitcoin confirmation cadence until final; one not yet
+          // in a block (mempool, not visible, unknown outcome; possibly for days at a low fee rate) the first day at the backoff, then hourly.
+          reason: flow === 'bitcoin-transfer' && pending ? next.progress?.status === 'CONFIRMED' ? 'BITCOIN_TRANSFER_AWAITING_CONFIRMATIONS' : 'BITCOIN_TRANSFER_UNCONFIRMED'
+            : next.error });
+        // BUILD-BITCOIN-WALLET-003: an unresolved Bitcoin transfer outlives any one work item's budget (a dropped transaction stays unresolved until a
+        // conflicting spend is final). Before the item would be dead-lettered, it ends DONE and the sweeper re-creates a fresh reconcile item from the
+        // run's durable `needs_observation`: observation continues with the browser closed. Nothing is rebroadcast; only the owner can resend.
         await settle(pending ? { outcome: 'RETRY', delayMs, reason } : { outcome: 'DONE' });
       });
       if (conflict) {
@@ -877,6 +775,7 @@ export function createBackend(options: BackendOptions) {
       if (code === definition.busyCode || code === 'EXECUTION_LEASE_LOST') { await settle({ outcome: 'RETRY', delayMs: 2_000, reason: code }); return; }
       // Stored state that fails validation is never acted on; it needs an operator.
       if (/CORRUPT/.test(code)) { log.error('reconcile.state_corrupt', { flow, run_id: runId, error_code: code }); await settle({ outcome: 'DEAD', reason: code }); return; }
+      if (flow === 'bitcoin-transfer') { await settle({ outcome: 'RETRY', delayMs: backoffMs(item.deliveries), reason: code }); return; }
       throw error;
     }
   };
@@ -901,8 +800,7 @@ export function createBackend(options: BackendOptions) {
 
   /** Shared with the optional API route families; service authentication stays in the HTTP server, user authorization stays here. */
   const protectRoutes = (extra: readonly Route[]): Route[] => extra.map(route => ({ ...route, handler: wrap(route.handler) }));
-  const authorizeBeta = (identity: BetaRequestIdentity | null | undefined, principal?: string | null) => betaRefusal(options.tenantId, identity, principal);
-  return { routes, protectRoutes, authorizeBeta, callFlow, callWorkflows, callHistory, previewFlow, service, storage, platformFees,
+  return { routes, protectRoutes, callFlow, callWorkflows, callHistory, previewFlow, service, storage, platformFees,
     handlers: { reconcile, 'evidence.archive': archive } as Record<string, WorkHandler> };
 }
 export type Backend = ReturnType<typeof createBackend>;

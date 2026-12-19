@@ -27,7 +27,9 @@ const MATRIX: Readonly<Record<CryptoAction, Readonly<Record<'testnet' | 'mainnet
   pool: { testnet: [['Base Sepolia', 'eip155:84532'], ['Ethereum Sepolia', 'eip155:11155111'], ['Solana Devnet', ORCA_WHIRLPOOLS_DEVNET.chain]],
     mainnet: [['Base', 'eip155:8453'], ['Solana', JUPITER_SOLANA_MAINNET.chain], ['Robinhood Chain', 'eip155:4663'], ['Arbitrum One', 'eip155:42161'], ['Ethereum', 'eip155:1']] },
   transfer: { testnet: [['Robinhood Chain Testnet', 'eip155:46630'], ['Ethereum Sepolia', 'eip155:11155111'], ['Solana Devnet', ORCA_WHIRLPOOLS_DEVNET.chain]],
-    mainnet: [['Robinhood Chain', 'eip155:4663'], ['Base', 'eip155:8453'], ['Arbitrum One', 'eip155:42161'], ['Ethereum', 'eip155:1'], ['Solana', JUPITER_SOLANA_MAINNET.chain]] },
+    mainnet: [['Robinhood Chain', 'eip155:4663'], ['Base', 'eip155:8453'], ['Arbitrum One', 'eip155:42161'], ['Ethereum', 'eip155:1'], ['Solana', JUPITER_SOLANA_MAINNET.chain],
+      // BUILD-BITCOIN-WALLET-003: native BTC on Bitcoin Mainnet, offered in the mainnet environment only.
+      ['Bitcoin', 'bip122:000000000019d6689c085ae165831e93']] },
   supply: { testnet: [['Base Sepolia', 'eip155:84532'], ['Ethereum Sepolia', 'eip155:11155111']], mainnet: [['Base', 'eip155:8453'], ['Arbitrum One', 'eip155:42161'], ['Ethereum', 'eip155:1']] },
   borrow: { testnet: [['Base Sepolia', 'eip155:84532'], ['Ethereum Sepolia', 'eip155:11155111']], mainnet: [['Base', 'eip155:8453'], ['Arbitrum One', 'eip155:42161'], ['Ethereum', 'eip155:1']] },
   repay: { testnet: [['Base Sepolia', 'eip155:84532'], ['Ethereum Sepolia', 'eip155:11155111']], mainnet: [['Base', 'eip155:8453'], ['Arbitrum One', 'eip155:42161'], ['Ethereum', 'eip155:1']] },
@@ -37,12 +39,16 @@ const actions = Object.keys(MATRIX) as CryptoAction[];
 const cases = actions.flatMap(action => (['testnet', 'mainnet'] as const).flatMap(environment => MATRIX[action][environment].map(([network, chain]) => [action, environment, network, chain] as const)));
 // Native test-ETH transfers have small per-network caps; 0.001 is within every profile.
 function inputOf(selection: CryptoSelection) { return { selection, amount: selection.action === 'transfer' ? '0.001' : '0.1', secondAmount: '0.01', slippage: '50', beneficiary: owner,
-  ...selection.action === 'transfer' && selection.network.startsWith('Solana') ? { recipient: 'CtV2foUoy5uJaK5Wybz8Nf1xmC6TgDv93itdja7n9yvH' } : {} }; }
+  ...selection.action === 'transfer' && selection.network.startsWith('Solana') ? { recipient: 'CtV2foUoy5uJaK5Wybz8Nf1xmC6TgDv93itdja7n9yvH' } : {},
+  ...selection.action === 'transfer' && selection.network === 'Bitcoin' ? { recipient: 'bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq' } : {} }; }
 function assetChains(value: unknown): string[] {
   const chains: string[] = [];
   const visit = (item: unknown) => { if (!item || typeof item !== 'object') return; for (const [key, nested] of Object.entries(item)) { if (key === 'chainId' && typeof nested === 'string') chains.push(nested); else visit(nested); } };
   visit(value); return chains;
 }
+
+/** Solana Devnet's public genesis hash (a cluster identity, not a credential). */
+const DEVNET_GENESIS = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
 
 describe('the selected environment resolves to the right chains and identities', () => {
   it.each(actions)('%s offers exactly its verified networks per environment, each classified to that environment', action => {
@@ -50,7 +56,8 @@ describe('the selected environment resolves to the right chains and identities',
       // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (intentional change): the Solana lending protocols' profiles are certified by the next test.
       expect(cryptoNetworks(action, environment).filter(p => !p.protocol).map(p => [p.network, p.chain])).toEqual(MATRIX[action][environment]);
       for (const [, chain] of MATRIX[action][environment]) {
-        expect(classifyWalletEnvironment(chain)).toBe(environment);
+        // Bitcoin is not an EVM/Solana wallet environment: the Canvas offers it on mainnet only (`cryptoNetworks`), asserted by the list above.
+        if (!chain.startsWith('bip122:')) expect(classifyWalletEnvironment(chain)).toBe(environment);
         expect(networkIdentity(chain)?.environment).toBe(environment === 'mainnet' ? 'MAINNET' : 'TESTNET');
       }
     }
@@ -74,11 +81,11 @@ describe('the selected environment resolves to the right chains and identities',
   it('resolves each Solana cluster to its own RPC, genesis, wallet chain and provider — never the other cluster', () => {
     expect(SOLANA_SWAP_RUNTIMES.map(r => [r.network, r.cluster, r.walletChain, r.genesisHash, r.providerLabel, r.realFunds])).toEqual([
       ['Solana', 'mainnet-beta', 'solana:mainnet', '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d', 'Jupiter', true],
-      ['Solana Devnet', 'devnet', 'solana:devnet', 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG', 'Orca Whirlpools', false],
+      ['Solana Devnet', 'devnet', 'solana:devnet', DEVNET_GENESIS, 'Orca Whirlpools', false],
     ]);
     expect([JUPITER_SOLANA_MAINNET.rpc, ORCA_WHIRLPOOLS_DEVNET.rpc]).toEqual(['https://api.mainnet-beta.solana.com', 'https://api.devnet.solana.com']);
     expect(ORCA_LIQUIDITY_PROFILES.map(p => [p.network, p.rpc, p.genesisHash, p.walletChain])).toEqual([
-      ['Solana Devnet', 'https://api.devnet.solana.com', 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG', 'solana:devnet'],
+      ['Solana Devnet', 'https://api.devnet.solana.com', DEVNET_GENESIS, 'solana:devnet'],
       ['Solana', 'https://api.mainnet-beta.solana.com', '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d', 'solana:mainnet'],
     ]);
     for (const runtime of SOLANA_SWAP_RUNTIMES) expect(classifyWalletEnvironment(runtime.walletChain)).toBe(runtime.realFunds ? 'mainnet' : 'testnet');

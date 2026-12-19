@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use server';
-import { withFlightOwner, withFlightProductAccess } from '../server/flight-access';
 import { JUPITER_SOLANA_MAINNET as profile } from '@defi-workflow-engine/action-registry';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { createJupiterService, type JupiterService, type JupiterWalletDiagnostic } from '../server/jupiter-service';
 import { createSolanaRpc, solanaRpcOverride } from '../server/solana-rpc';
-import { cloudFlow, withFlightFlowAccess } from './cloud-flow';
+import { cloudFlow } from './cloud-flow';
 import { createJupiterHttp } from '../server/jupiter-http';
 import { koraGasForFlow } from '../gas-abstraction/kora/runtime';
 import { integratedFeePlanner } from '../platform-fee/integrated';
@@ -44,52 +43,44 @@ async function run<T>(method: string, args: readonly unknown[], action: (service
   catch (cause) { const code = cause instanceof Error ? cause.message : ''; return { ok: false, code: /^[A-Z][A-Z0-9_]{2,80}$/.test(code) ? code : 'JUPITER_SERVICE_UNAVAILABLE' }; }
 }
 export async function jupiterInfo() {
-  return withFlightFlowAccess(async () => { return run('info', [], async service => ({ executionEnabled: service.executionEnabled }));
-  });
+  return run('info', [], async service => ({ executionEnabled: service.executionEnabled }));
 }
 /** Price-tolerance recommendation for a draft. It creates no run or wallet request. */
 export async function jupiterSuggestSlippage(workflow: SemanticWorkflow): Promise<JupiterSlippagePreview | null> {
   try {
-    return await withFlightProductAccess(async () => {
-      const cloud = await cloudPreview<JupiterSlippagePreview>('jupiter-swap', [workflow], { purpose: 'SLIPPAGE', timeoutMs: 9_000, maxAttempts: 1 });
-      if (cloud) return cloud.ok ? cloud.value : null;
-      const harness = process.env.GRYLOO_JUPITER_HARNESS === 'MOCKED_LOOPBACK_ONLY';
-      const endpoint = harness ? HARNESS + '/swap/v2/build' : profile.api + profile.endpoint;
-      const http = createJupiterHttp(endpoint, harness ? undefined : process.env.JUPITER_API_KEY);
-      const signal = AbortSignal.timeout(9_000);
-      return await jupiterSlippagePreview(workflow, query => http(query, signal));
-    });
+    const cloud = await cloudPreview<JupiterSlippagePreview>('jupiter-swap', [workflow], { purpose: 'SLIPPAGE', timeoutMs: 9_000, maxAttempts: 1 });
+    if (cloud) return cloud.ok ? cloud.value : null;
+    const harness = process.env.GRYLOO_JUPITER_HARNESS === 'MOCKED_LOOPBACK_ONLY';
+    const endpoint = harness ? HARNESS + '/swap/v2/build' : profile.api + profile.endpoint;
+    const http = createJupiterHttp(endpoint, harness ? undefined : process.env.JUPITER_API_KEY);
+    const signal = AbortSignal.timeout(9_000);
+    return await jupiterSlippagePreview(workflow, query => http(query, signal));
   } catch { return null; }
 }
 export async function jupiterSimulate(workflow: SemanticWorkflow, owner: string) {
-  return withFlightFlowAccess(async () => { return run('simulate', [workflow, owner], service => service.simulate(workflow, owner));
-  });
+  return run('simulate', [workflow, owner], service => service.simulate(workflow, owner));
 }
 export async function jupiterReview(id: string, commitment: string, workflow: SemanticWorkflow) {
-  return withFlightFlowAccess(async () => { return run('review', [id, commitment, workflow], service => service.review(id, commitment, workflow));
-  });
+  return run('review', [id, commitment, workflow], service => service.review(id, commitment, workflow));
 }
 export async function jupiterInvalidate(id: string) {
-  return withFlightOwner(async () => { return run('invalidate', [id], service => service.invalidate(id));
-  });
+  return run('invalidate', [id], service => service.invalidate(id));
 }
-export async function jupiterBegin(id: string, owner: string, workflow: SemanticWorkflow) {
-  return withFlightFlowAccess(async () => { return run('begin', [id, owner, workflow], service => service.begin(id, owner, workflow));
-  });
+export async function jupiterBegin(id: string, owner: string, workflow: SemanticWorkflow, automationId?: string | null) {
+  const result = await run('begin', [id, owner, workflow], service => service.begin(id, owner, workflow));
+  // Loaded lazily: Next's request APIs are absent where this module is imported outside a request.
+  if (result.ok && automationId) await (await import('../server/automation-operation')).bindAutomationRun(automationId, id, owner, 'jupiter-swap');
+  return result;
 }
 export async function jupiterWalletFailure(id: string, diagnostic: JupiterWalletDiagnostic) {
-  return withFlightOwner(async () => { return run('walletFailure', [id, diagnostic], service => service.walletFailure(id, diagnostic));
-  });
+  return run('walletFailure', [id, diagnostic], service => service.walletFailure(id, diagnostic));
 }
 export async function jupiterSubmit(id: string, signedTransaction: string) {
-  return withFlightFlowAccess(async () => { return run('submit', [id, signedTransaction], service => service.submit(id, signedTransaction));
-  });
+  return run('submit', [id, signedTransaction], service => service.submit(id, signedTransaction));
 }
 export async function jupiterObserve(id: string) {
-  return withFlightOwner(async () => { return run('observe', [id], service => service.observe(id));
-  });
+  return run('observe', [id], service => service.observe(id));
 }
 export async function jupiterStatus(id: string) {
-  return withFlightOwner(async () => { return run('status', [id], service => service.load(id));
-  });
+  return run('status', [id], service => service.load(id));
 }

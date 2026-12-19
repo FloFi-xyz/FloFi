@@ -295,7 +295,8 @@ export function deliveredByRecord(kind: string, record: unknown, output: Sequenc
   if (kind === 'universal' && record.verdict === 'RECONCILED' && isObject(record.review) && isObject(record.review.route)) {
     const token = record.review.route.outputToken, units = record.received;
     if (output.chainId.startsWith('eip155:') && output.address !== null &&
-      (!isObject(record.destination) || record.destination.orderProof !== (record.review.route.provider !== 'mayan' ? 'RELAY_EVM_TOKEN_V1'
+      (!isObject(record.destination) || record.destination.orderProof !== (record.review.route.provider === 'layerzero' ? 'LAYERZERO_OFT_V2_V1'
+        : record.review.route.provider !== 'mayan' ? 'RELAY_EVM_TOKEN_V1'
         : isObject(record.review.route.order) && record.review.route.order.kind === 'MAYAN_SWIFT_V2' ? 'MAYAN_SWIFT_V2_V1' : 'MAYAN_CCTP_V2_V1') ||
         record.destination.orderBound !== true || record.destination.final !== true || record.destination.amount !== units ||
         !same(record.destination.chainId, record.destination.token) || !isObject(token) || token.decimals !== output.decimals ||

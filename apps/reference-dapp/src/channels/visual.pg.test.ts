@@ -72,7 +72,9 @@ describe('BUILD-WORKFLOW-VISUAL-PRESENTATION-001 channel workflow picture (Postg
     const photo = api.delivered().find(c => api.linkOf(c))!;
     expect(photo.method).toBe('sendPhoto');
     expect(isPng(new Uint8Array((photo.params.photo as BotFile).bytes))).toBe(true);
-    expect(String(photo.params.caption)).toMatch(/^Strategy ready:\n1\. Supply 3 USDC[\s\S]*Nothing is authorized yet/);
+    // BUILD-FLOFI-PRODUCT-FIX-002 (P07): the picture states the steps; its caption is short and never repeats them.
+    expect(String(photo.params.caption)).toMatch(/^Workflow ready\.[\s\S]*nothing is authorized/);
+    expect(String(photo.params.caption)).not.toContain('Supply 3 USDC');
     expect(seen.map(v => [v.language, v.model.steps.map(s => `${s.action} ${s.amounts[0]!.amount} ${s.amounts[0]!.asset} ${s.network}`).join()]))
       .toEqual([['EN', 'SUPPLY 3 USDC Base Sepolia']]);
     await openInFloFi(f.env, api.linkOf(photo)!, 'Telegram', seen[0]!.model.workflowHash, calls);
@@ -86,7 +88,7 @@ describe('BUILD-WORKFLOW-VISUAL-PRESENTATION-001 channel workflow picture (Postg
       host: { db: t.db, tenantId: 'default' }, runtime: recordingRuntime(calls), fetch: api.fetch, interpreter, visuals: renderer });
     const photo = api.delivered().find(c => api.linkOf(c))!;
     expect([photo.method, seen.map(v => v.language)]).toEqual(['sendPhoto', ['PT']]);
-    expect(String(photo.params.caption)).toMatch(/^Estratégia pronta:[\s\S]*Nada está autorizado ainda/);
+    expect(String(photo.params.caption)).toMatch(/^Fluxo pronto\. Revise e assine na FloFi[\s\S]*nada está autorizado\.\nLink válido por \d+ minutos/);
     await openInFloFi(f.env, api.linkOf(photo)!, 'Telegram', seen[0]!.model.workflowHash, calls);
   });
 

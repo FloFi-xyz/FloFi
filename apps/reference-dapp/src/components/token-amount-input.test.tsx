@@ -16,8 +16,13 @@ describe('token amount entry formatting without financial parsing', () => {
     expect(normalizeAmountEntry(entered)).toBe(expected);
   });
 
-  it.each(['-1', '+1', '1e2', '01e2', '0x10', '1,5', ' 007 ', '1..2', 'abc'])('leaves invalid input %j for the existing validator', value => {
+  it.each(['-1', '+1', '1e2', '01e2', '0x10', ' 007 ', '1..2', 'abc', '1,,5', '1,2.3', '1,234'])('leaves invalid or ambiguous input %j for the existing validator', value => {
     expect(normalizeAmountEntry(value)).toBe(value);
+  });
+  // BUILD-FLOFI-RELIABILITY-FIX-001 (P03): Portuguese decimal commas are recognized as they are typed (a 1,000x ambiguous "1,234" never is).
+  it.each([['0,1', '0.1'], ['0,', '0.'], [',5', '0.5'], ['1,5', '1.5'], ['12,25', '12.25'], ['0,123', '0.123'], ['1,2345', '1.2345'],
+    ['1.234,5', '1234.5'], ['1,234.5', '1234.5'], ['1,234,567', '1234567']])('reads the decimal separator of %j as %j', (entered, expected) => {
+    expect(normalizeAmountEntry(entered)).toBe(expected);
   });
 });
 

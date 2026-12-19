@@ -104,7 +104,7 @@ export function channelOfOrigin(origin: ExecutionOrigin): Origin {
 export const CHANNEL_PERIODS = ['today', '7d', '30d', 'all'] as const;
 export type ChannelPeriodId = (typeof CHANNEL_PERIODS)[number];
 export const CHANNEL_PERIOD_LABELS: Readonly<Record<ChannelPeriodId, string>> = { today: 'Today', '7d': 'Last 7 days', '30d': 'Last 30 days', all: 'All time' };
-export type ChannelPeriod = { readonly id: ChannelPeriodId; readonly from: Date; readonly to: Date; readonly invalid: boolean };
+export type ChannelPeriod = { readonly id: ChannelPeriodId | 'range'; readonly from: Date; readonly to: Date; readonly invalid: boolean };
 const DAY = 86_400_000;
 /** `channels=today|7d|30d|all` (default 30d). Today starts at UTC midnight; All time at the epoch. Every period ends now. */
 export function channelPeriod(value: string | undefined, now: Date): ChannelPeriod {

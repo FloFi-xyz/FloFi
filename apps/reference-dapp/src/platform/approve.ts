@@ -20,7 +20,7 @@ import { semanticWorkflowHash } from '../engine/strategy-engine';
 import type { HandoffPolicy } from '../mcp/execution.ts';
 import type { McpRuntime as EngineRuntime } from '../mcp/runtime.ts';
 import { resolveApprovalSecret, type ApprovalLinkScheme } from './approval-links.ts';
-import { approvalView, CLAIM_SECONDS, openApprovalSession, planNamespace, planNamespaces, verifyHandoff, type ApprovalView, type ClaimedProposal } from './approvals.ts';
+import { approvalView, CLAIM_SECONDS, openApprovalSession, approvalNamespace, planNamespaces, verifyHandoff, type ApprovalView, type ClaimedProposal } from './approvals.ts';
 import { authorizationReviewSequential, authorizeSequential, cancelSequential, claimSequential, continueSequential, ownedRun, resumeSequential, startSequential,
   statusSequential, type WorkflowRunClaim, type WorkflowRunSurface, userFundedAuthorizeSequential, userFundedConsentSequential, userFundedDeclineSequential,
   userFundedPermitSequential, userFundedPrepareSequential, userFundedUpgradeSequential,
@@ -138,6 +138,10 @@ export async function resumeApproval(surface: ApprovalSurface, approvalId: unkno
     await assertLiveRunAuthority(h, profile, wallets, run.expiresAt, runs.now());
     return continueSequential(runs, run, wallets, approvalView(h, null, await viewerOf(profile, wallets)));
   }
+  if (h.plan.flow === 'bitcoin-transfer' && profile.claimPolicy) {
+    const rule = await profile.claimPolicy(h, claimantOf(h, wallets));
+    if (!rule.ok) return refuse(rule.code);
+  }
   const verified = await verifyHandoff(h, surface.runtime, profile.policy);
   if (!verified.ok) return refuse(verified.code);
   return { view: approvalView(h, verified, await viewerOf(profile, wallets)), command: verified.composition.command,
@@ -185,7 +189,7 @@ export async function previewApproval(surface: ApprovalSurface, secret: unknown,
  */
 export async function claimApproval(surface: ApprovalSurface, secret: unknown, wallets: readonly WalletRef[], share: boolean | null, now = new Date()): Promise<ClaimedProposal> {
   const { handoff: current, digest, kinds, profile } = await locate(surface, secret, now);
-  const namespace = planNamespace(current.plan), sequence = current.plan.kind === 'SEQUENTIAL';
+  const namespace = approvalNamespace(current.plan, current.requesterKind), sequence = current.plan.kind === 'SEQUENTIAL';
   const wallet = wallets.find(w => w.namespace === namespace) ?? refuse(namespace === 'solana' ? 'SOLANA_WALLET_PROOF_REQUIRED' : 'EVM_WALLET_PROOF_REQUIRED');
   // BUILD-CHAT-E2E-001: a sequence needs this deployment's workflow runs and a proven wallet of EVERY namespace it uses, before it is claimed.
   if (sequence && !surface.workflowRuns) refuse('WORKFLOW_RUNS_NOT_ENABLED');

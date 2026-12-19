@@ -141,7 +141,24 @@ confirmed and pending balance and history of a proven Native SegWit address are 
 web server (display only, never settlement or spending proof). An external wallet is proven with a signed message (UniSat) and stays bound to the
 browser session that proved it. Embedded Bitcoin wallets use the existing Privy configuration. A durable account link becomes available only after
 the owner applies the certified migration 0041 (`bitcoin-wallet-links-migrate`, exact schema 40); see
-[RELEASE-BITCOIN-WALLET-LINKS-0041.md](./RELEASE-BITCOIN-WALLET-LINKS-0041.md). FloFi still has no Bitcoin send path.
+[RELEASE-BITCOIN-WALLET-LINKS-0041.md](./RELEASE-BITCOIN-WALLET-LINKS-0041.md).
+
+**Native Bitcoin transfers (BUILD-BITCOIN-WALLET-003, flow `bitcoin-transfer`).** Off unless enabled; no migration is involved (runs, outpoint
+reservations and the per-account index use the existing execution log and lease tables). Set every variable identically on the Railway API and
+worker (the flow runtime) and on the web for local/embedded runtimes:
+
+| Variable | Meaning | Default | Secret |
+| --- | --- | --- | --- |
+| `GRYLOO_BITCOIN_TRANSFER` | `live` enables the read-only spendable read, Estimate (Prepare + Validate) and Review. Anything else: `BITCOIN_TRANSFER_NOT_ENABLED`. | off | no |
+| `GRYLOO_BITCOIN_TRANSFER_OWNER_EXECUTION` | `MAINNET_OWNER_APPROVED` additionally enables execution (outpoint reservation, the UniSat PSBT handoff, the verified broadcast) for **every** signed-in user, each from their own proven wallet and signature ("owner" is the wallet owner who signs, as in the other `*_OWNER_EXECUTION` switches). It is operator activation of the capability, tied to no account; the operator's owner-signed acceptance transfer is a separate step that grants nothing. Without it Begin/Submit answer `BITCOIN_TRANSFER_MAINNET_EXECUTION_NOT_ENABLED`. The deployment's execution pause still applies. | off | no |
+| `GRYLOO_BITCOIN_ORIGIN_BRIDGE` | BUILD-BITCOIN-CROSSCHAIN-004 activation switch, on the flow runtime (API and worker) and the web. `enabled` turns on bridges FROM native BTC through Relay (`bridge*` methods of the `bitcoin-transfer` flow, `btcx-` runs, the Bridge from Bitcoin panel) to the verified matrix only. Purpose: it adds a provider leg (quote, order, settlement) to native BTC sending, so the operator enables it separately. Owner execution of the deposit still needs `GRYLOO_BITCOIN_TRANSFER=live` and `GRYLOO_BITCOIN_TRANSFER_OWNER_EXECUTION=MAINNET_OWNER_APPROVED` and the UniSat classifier key; Relay quotes use `RELAY_API_KEY` when set. Anything else: `BITCOIN_ORIGIN_BRIDGE_NOT_ENABLED`. | off | no |
+| `GRYLOO_BITCOIN_UNISAT_API_KEY` | UniSat Open API key (sent only as a server-side `Authorization: Bearer` header) for the asset-bearing outpoint classifier. Without it nothing is spendable (`BITCOIN_UTXO_CLASSIFIER_NOT_CONFIGURED`): an unclassified output is never treated as plain BTC. | — | **yes** |
+| `GRYLOO_BITCOIN_UNISAT_API_URL` | Override of the UniSat Open API base (HTTPS). | `https://open-api.unisat.io` | no |
+| `GRYLOO_BITCOIN_TRANSFER_HARNESS` | `MOCKED_LOOPBACK_ONLY`: the 127.0.0.1:8552 MOCKED harness (tests only; never on a hosted deployment). | — | no |
+| `GRYLOO_BITCOIN_TRANSFER_JOURNAL` | Local development only (no flow runtime): the directory of the file execution journal. | — | no |
+
+The Esplora indexers (`GRYLOO_BITCOIN_ESPLORA_URLS`) supply the tip, outpoints, the live fee rate, the broadcast (`POST /tx` to every
+configured indexer) and the confirmations. The worker's observer transport refuses the broadcast method unconditionally.
 
 ## 5. Copilot
 
@@ -301,7 +318,7 @@ Preview) the web deployment holds the API's column and, without a worker, the op
 | `FLOFI_PUBLIC_ORIGIN` | (shared) the web origin of `/approve` and of notification links | no | the Vercel origin | the Vercel origin | required | invalid → disabled |
 | `FLOFI_AUTOMATION_DISPATCH_TOKEN_SHA256` | SHA-256 hex of the bearer of the optional `/api/automations/dispatch` and `/health` (Vercel Cron: the digest of `CRON_SECRET`) | digest only | — | — | only for the optional dispatch | unset: both `404` |
 | `FLOFI_AUTOMATION_HANDOFF_TEST_FUNDS` | `enabled`/`disabled`: test-funds proposals may be handed to their owner | no | optional | — | optional | `enabled` |
-| `FLOFI_AUTOMATION_HANDOFF_MAINNET_NETWORKS` | mainnet ids an automation may hand to its owner | no | **leave empty** | — | **leave empty** | empty: mainnet refused by policy |
+| `FLOFI_AUTOMATION_HANDOFF_MAINNET_NETWORKS` | mainnet ids an automation may hand to its owner; the extra id `bitcoin` (BUILD-AUTOMATION-BITCOIN-SOLANA-001) admits native BTC purchase and sale proposals through Relay, still subject to `FLOFI_HANDOFF_BITCOIN`, the stablecoin network being listed too, and the Relay / Bitcoin-origin deployment switches | no | **leave empty** | — | **leave empty** | empty: mainnet refused by policy |
 | `FLOFI_AUTOMATION_PRICE_SOURCE` | `off`, `chainlink` (read-only Base mainnet feeds) or `fixture` (tests only; refused when hosted) | no | same as worker (observable assets only; the API never queries a price) | as chosen | as chosen | `off`: price rules never trigger |
 | `FLOFI_AUTOMATION_CHAINLINK_FEEDS` | `ETH=0x…,BTC=0x…,SOL=0x…`: Chainlink USD proxy addresses on **Base mainnet**, copied from data.chain.link; each is verified on-chain (chain 8453, `description()` = `<ASSET> / USD`, decimals) before use | no | with `chainlink` | with `chainlink` | with `chainlink` | — |
 | `FLOFI_AUTOMATION_CHAINLINK_RPC_URL` | Base mainnet JSON-RPC (`https://`, no userinfo); only `eth_chainId` and `eth_call` are ever sent | if keyed | with `chainlink` | recommended (keyed) | optional | `GRYLOO_BASE_RPC_URL`, else `https://mainnet.base.org` |
@@ -318,6 +335,15 @@ notify-only token rules still work). Startup logs: `automation.api_enabled` (rou
 `automation.api_unavailable` (routes registered, configuration invalid: `error_code`, `reason` = the variable; every automation call answers
 the closed code) / `automation.api_disabled` (load failure) on the API, `automation.worker_enabled` / `automation.worker_disabled` (worker);
 a disabled or failed load leaves every other route and the reconciliation running.
+
+**Telegram automation notifications (BUILD-FLOFI-RELIABILITY-FIX-001, P04-B).** In the standard topology the Railway worker is the only
+automation processor: no scheduler calls `/api/automations/dispatch` or `/api/channels/dispatch`. The worker delivers `automation.notify` items
+only when its own environment carries the Telegram channel configuration of §5e (`FLOFI_TELEGRAM=enabled`, `TELEGRAM_BOT_TOKEN`,
+`TELEGRAM_WEBHOOK_SECRET`, `FLOFI_CHANNEL_SECRET`, the support contact, privacy URL and handoff policy, the same values and tenant as the web
+deployment); without it the items stay unclaimed and no notification reaches Telegram. Such a worker now logs
+`automation.telegram_notifications_undeliverable` (`error_code`, `reason` = the missing or invalid variable) at startup, and
+`automation.worker_enabled` reports `telegram: true` once it can deliver. A send Telegram did not take yet is retried by the worker's own
+work item every minute until the outbox message ends; nothing is sent twice.
 
 ## 5g. Delegated execution (BUILD-AUTOMATION-002, Passkeys, Credentials → Automatic execution, `/v1/delegation/*`, `/api/delegation/dispatch`)
 

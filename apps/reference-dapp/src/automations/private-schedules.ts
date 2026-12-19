@@ -10,7 +10,7 @@ export type PrivateSchedule = { frequency: 'DAILY' | 'WEEKLY' | 'MONTHLY'; weekd
 export type PrivateRow = PrivateSchedule & { history: { due: string; state: string }[]; schedule_id: string; sealed: string; state: string; next_due_at: Date | null; due_at: Date | null; occurrence: string | null };
 export type PrivateCommand = { op: 'list' } | { op: 'create'; id: string; cadence: PrivateSchedule; sealed: string }
   | { op: 'reschedule'; id: string; cadence: PrivateSchedule }
-  | { op: 'pause' | 'resume' | 'cancel' | 'delete'; id: string } | { op: 'authorize' | 'dismiss' | 'release'; id: string; due: string };
+  | { op: 'pause' | 'resume' | 'cancel' | 'delete'; id: string } | { op: 'authorize' | 'dismiss'; id: string; due: string } | { op: 'release'; id: string; due: string; attempt: string };
 
 export function nextPrivateSlot(c: PrivateSchedule, after: Date) {
   if (c.frequency !== 'MONTHLY') {
@@ -55,12 +55,15 @@ export async function privateCommand(db: Database, tenant: string, account: stri
     if (!rule) return false;
     // The browser authorizes a run before it records the payment. When that payment then provably sent nothing (the journal's "Not
     // executed"), the run is offered again inside its window instead of being counted as paid.
-    if (cmd.op === 'release') return rule.state === 'ACTIVE' && (await tx.query(
-      `UPDATE ${runs} SET state='PENDING', updated_at=$4 WHERE ${scope} AND due_at=$5 AND state='AUTHORIZED' AND expires_at>$4 RETURNING 1`, [...args, cmd.due])).rows.length === 1;
+    if (cmd.op === 'release') return typeof cmd.attempt === 'string' && rule.state === 'ACTIVE' && (await tx.query(
+      `UPDATE ${runs} SET state='PENDING', updated_at=greatest(updated_at,$4) WHERE ${scope} AND due_at=$5 AND state='AUTHORIZED' AND updated_at=$6 AND expires_at>$4 RETURNING 1`, [...args, cmd.due,cmd.attempt])).rows.length === 1;
     if (cmd.op === 'authorize' || cmd.op === 'dismiss') {
       if (rule.state !== 'ACTIVE') return false;
-      return (await tx.query(`UPDATE ${runs} SET state=$6, updated_at=$4 WHERE ${scope} AND due_at=$5 AND state='PENDING' AND expires_at>$4 RETURNING 1`,
-        [...args,cmd.due,cmd.op === 'authorize' ? 'AUTHORIZED' : 'DISMISSED'])).rows.length === 1;
+      // A late duplicate release cannot reopen a newer authorization, even in the same millisecond.
+      const result = await tx.query<{ updated_at: Date }>(`UPDATE ${runs} SET state=$6, updated_at=greatest($4,updated_at + interval '1 millisecond')
+        WHERE ${scope} AND due_at=$5 AND state='PENDING' AND expires_at>$4 RETURNING updated_at`,
+        [...args,cmd.due,cmd.op === 'authorize' ? 'AUTHORIZED' : 'DISMISSED']);
+      return cmd.op === 'authorize' ? result.rows[0]?.updated_at.toISOString() ?? false : result.rows.length === 1;
     }
     // A period the person already signed for is not offered again because the schedule was edited or resumed: the cadence continues in the next one.
     const upcoming = async (c: PrivateSchedule) => {

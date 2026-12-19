@@ -51,7 +51,7 @@ export default async function setup(): Promise<() => Promise<void>> {
   try {
     const cloak = process.env.FLOFI_CLOAK_E2E === 'MOCKED_LOOPBACK_ONLY';
     if (cloak || process.env.FLOFI_E2E_SINGLE_CARD === 'MOCKED_LOOPBACK_ONLY') {
-      const { migrations, targets } = await throughCertifiedMigrations(cloak ? ['privacy_journal'] : SINGLE_CARD_MIGRATIONS);
+      const { migrations, targets } = await throughCertifiedMigrations(cloak ? ['privacy_journal', 'flight_followups'] : SINGLE_CARD_MIGRATIONS);
       await migrate(db, migrations);
       // What the app server checks when it starts: this build serves the database (exact, or certified-ahead by its own certificate), and the
       // ledger holds `single_step_runs` and `workflow_run_purge` with exactly the identities the Editor's single-card gate compares.

@@ -17,8 +17,10 @@ const decimals = (value: unknown): number | null => typeof value === 'number' &&
 const symbol = (value: unknown): string | null => typeof value === 'string' && /^[A-Za-z0-9.$_-]{1,24}$/.test(value) ? value : null;
 
 const LABELS = {
-  EN: { pay: 'You pay', receive: 'You receive (estimated)', minimum: 'Minimum received', provider: 'Route' },
-  PT: { pay: 'Você paga', receive: 'Você recebe (estimado)', minimum: 'Mínimo recebido', provider: 'Rota' },
+  EN: { pay: 'You pay', receive: 'You receive (estimated)', minimum: 'Minimum received', provider: 'Route', bitcoinFee: 'Bitcoin network fee (estimated)',
+    bitcoinDebit: 'Total debited from your Bitcoin wallet (estimated)', messagingFee: 'LayerZero messaging fee (paid separately, in the source network\'s native coin)' },
+  PT: { pay: 'Você paga', receive: 'Você recebe (estimado)', minimum: 'Mínimo recebido', provider: 'Rota', bitcoinFee: 'Taxa da rede Bitcoin (estimada)',
+    bitcoinDebit: 'Total debitado da sua carteira Bitcoin (estimado)', messagingFee: 'Taxa de mensagem da LayerZero (paga à parte, na moeda nativa da rede de origem)' },
 } as const;
 
 type Amounts = { readonly in: { readonly units: string; readonly decimals: number; readonly symbol: string }; readonly expected: string | null;
@@ -32,7 +34,8 @@ function amountsOf(kind: string, facts: Facts): Amounts | null {
     return { in: { units: amount, decimals: inDecimals, symbol: inSymbol }, expected: units(facts.expectedOut), minimum: units(facts.minimumOut),
       out: { decimals: outDecimals, symbol: outSymbol }, provider: null };
   }
-  if (kind === 'CROSS_CHAIN_ROUTE') {
+  // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P03): a Bitcoin-origin quote carries the same quote facts (its Bitcoin network fee is added below).
+  if (kind === 'CROSS_CHAIN_ROUTE' || kind === 'BITCOIN_ORIGIN_ROUTE') {
     const quote = obj(facts.quote), input = obj(quote.inputToken), output = obj(quote.outputToken);
     const amount = units(quote.inputAmount), inDecimals = decimals(input.decimals), outDecimals = decimals(output.decimals);
     const inSymbol = symbol(input.symbol), outSymbol = symbol(output.symbol);
@@ -87,5 +90,19 @@ function previewLines(kind: string, facts: unknown, language: DisplayLanguage): 
   if (expected) lines.push(`${label.receive}: ${expected}`);
   if (minimum) lines.push(`${label.minimum}: ${minimum}`);
   if (amounts.provider) lines.push(`${label.provider}: ${amounts.provider}`);
+  // BUILD-NORA-002: a LayerZero route's messaging fee is paid outside the quote (the amounts above are not net of it): shown rounded up, never omitted.
+  if (kind === 'CROSS_CHAIN_ROUTE') for (const f of Array.isArray(obj(facts).providerFees) ? obj(facts).providerFees as unknown[] : []) {
+    const fee = obj(f), raw = units(fee.amount), feeDecimals = decimals(fee.decimals), feeSymbol = symbol(fee.symbol);
+    if (fee.kind !== 'MESSAGING_FEE' || fee.included !== false || raw === null || feeDecimals === null || !feeSymbol) continue;
+    lines.push(`${label.messagingFee}: ${formatDisplayTokenAmount({ units: raw, decimals: feeDecimals }, { rounding: 'up', language, symbol: feeSymbol, marker: false })}`);
+  }
+  // A Bitcoin-origin quote: FloFi's deposit fee at the observed fee rate and the total debit, in BTC (rounded up: never shown lower than planned).
+  if (kind === 'BITCOIN_ORIGIN_ROUTE') {
+    const fees = obj(obj(facts).fees), btc = (value: unknown) => { const raw = units(value);
+      return raw === null ? null : formatDisplayTokenAmount({ units: raw, decimals: 8 }, { rounding: 'up', language, symbol: 'BTC', marker: false }); };
+    const fee = btc(fees.bitcoinNetworkFeeSats), debit = btc(fees.totalDebitSats);
+    if (fee) lines.push(`${label.bitcoinFee}: ${fee}`);
+    if (debit) lines.push(`${label.bitcoinDebit}: ${debit}`);
+  }
   return lines;
 }

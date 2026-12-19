@@ -103,7 +103,7 @@ describe('the Review of a perps step (protocol quotes replayed offline)', () => 
     expect(shown.action).toBe('Open Long');
     expect(shown.input).toBe(`${Number(open.input.amount) / 1e6} USDC`);
     expect(shown.result).toBeNull();
-    expect(row(shown.details, 'Perp market')).toBe('SOL-PERP · Long · Solana Mainnet');
+    expect(row(shown.details, 'Perp market')).toBe('SOL-PERP · Long · Solana');
     expect(row(shown.details, 'Position size (estimated)')).toBe(`${perpsUsdAmount(open.sizeUsdDelta)} USD`);
     expect(row(shown.details, 'Leverage')).toBe(`${open.leverage}x`);
     expect(row(shown.details, 'Entry price (estimated)')).toBe(`${perpsUsdAmount(open.entryPriceUsd)} USD`);
@@ -135,7 +135,7 @@ describe('the Review of a perps step (protocol quotes replayed offline)', () => 
   it('a short is collateralised by USDC: no conversion is claimed', async () => {
     const { review: q } = await review('open-short-btc'), shown = jupiterPerpsReviewView(q);
     expect(shown.action).toBe('Open Short');
-    expect(row(shown.details, 'Perp market')).toBe('BTC-PERP · Short · Solana Mainnet');
+    expect(row(shown.details, 'Perp market')).toBe('BTC-PERP · Short · Solana');
     expect(shown.warnings.some(w => /swaps your USDC/.test(w.message))).toBe(false);
     expect(row(shown.details, 'Minimum collateral after conversion')).toBeUndefined();
   });

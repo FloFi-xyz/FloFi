@@ -64,6 +64,12 @@ export type ChannelVisual = { readonly model: WorkflowVisualModel; readonly lang
 export type ChannelReply = { readonly text: string; readonly choices: readonly ReplyChoice[]; readonly link: { readonly label: string; readonly url: string } | null;
   readonly visual?: ChannelVisual | null;
   /**
+   * BUILD-FLOFI-PRODUCT-FIX-002 (P07): the shorter text sent as the caption when the workflow picture is shown: it leaves out what the picture
+   * already states (steps, amounts, networks) and keeps readiness, whether funds moved, the next action, the link's validity and material warnings.
+   * Without the picture (no renderer, a refused photo, a closed window) the complete `text` is sent, as before.
+   */
+  readonly caption?: string;
+  /**
    * BUILD-FLOFI-NATIVE-CHANNEL-SIGNING-001: an approval message's "Sign with Phantom / Solflare" buttons (FloFi's native signing start for this
    * conversation's approval). Attached in memory at send time, like the approval link, and never stored; providers without link buttons omit them.
    */

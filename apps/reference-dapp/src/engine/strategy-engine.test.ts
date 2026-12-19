@@ -69,6 +69,7 @@ describe('BUILD-MCP-001 deterministic engine facade', () => {
       // BUILD-BASE-001: Base mainnet (real funds) as a catalog network, and the Router's Arbitrum One → Base route.
       'bridge-arbitrum-base': 'bridge 5 USDC from Arbitrum to Base via auto slippage 100 bps',
       'add-liquidity-base': 'add liquidity 10 USDC and 0.003 WETH on Base fee 0.05% full range slippage 100 bps',
+      'transfer-bitcoin': 'send 0.001 BTC on Bitcoin to bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq',
       'transfer-base': 'transfer 1 USDC on Base',
       'supply-base': `supply 1 USDC to Aave on Base beneficiary 0x0000000000000000000000000000000000000001`,
       'borrow-base': `borrow 1 USDC from Aave on Base beneficiary 0x0000000000000000000000000000000000000001`,
@@ -131,6 +132,10 @@ describe('BUILD-MCP-001 deterministic engine facade', () => {
       ...Object.fromEntries(([['base', 'Base', 'USDC', '50'], ['arbitrum-one', 'Arbitrum One', 'USDC', '50'], ['ethereum', 'Ethereum', 'USDC', '50'],
         ['robinhood', 'Robinhood Chain', 'ETH', '0.01'], ['solana', 'Solana', 'USDC', '50']] as const).map(([key, name, asset, amount]) => [`buy-bitcoin-${key}-${asset.toLowerCase()}`,
         `bridge ${amount} ${asset} from ${name} to Bitcoin receive BTC to bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq via relay slippage 100 bps`])),
+      // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin conversion is the same universal grammar (Relay only; the connected destination wallet).
+      ...Object.fromEntries(([['base', 'Base', 'ETH'], ['arbitrum-one', 'Arbitrum One', 'ETH'], ['ethereum', 'Ethereum', 'ETH'], ['robinhood', 'Robinhood Chain', 'ETH'],
+        ['solana', 'Solana', 'SOL']] as const).map(([key, name, output]) => [`bitcoin-origin-${key}-${output.toLowerCase()}`,
+        `bridge 0.001 BTC from Bitcoin to ${name} receive ${output} via relay slippage 100 bps`])),
     };
     expect(Object.keys(sentences).sort()).toEqual(STRATEGY_EXAMPLES.map(e => e.id).sort());
     for (const example of STRATEGY_EXAMPLES) {
