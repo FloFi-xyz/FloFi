@@ -26,10 +26,8 @@ const createCanvas = async (page: Page, direction: 'USDC_TO_WETH' | 'WETH_TO_USD
   await page.getByRole('button', { name: 'Add swap', exact: true }).click();
   const card = page.locator('.build-flow-surface .composer-card');
   if (direction === 'WETH_TO_USDC') {
-    await card.getByRole('button', { name: 'Select source token', exact: true }).click();
-    const picker = page.getByRole('region', { name: 'Source token picker', exact: true });
-    await picker.locator('label', { has: page.getByRole('radio', { name: 'WETH', exact: true }) }).click();
-    await page.getByRole('button', { name: 'Hide token picker', exact: true }).click();
+    // Reverse the default pair on the card without loading the external Base token catalog.
+    await card.getByRole('button', { name: 'Switch From and To tokens', exact: true }).click();
   }
   // BUILD-FIX-UX-001: the amount applies on Enter; a new Canvas swap starts at 100 bps, and another limit is one direct settings edit.
   const input = card.getByRole('textbox', { name: `Source amount (${direction === 'USDC_TO_WETH' ? 'USDC' : 'WETH'})`, exact: true });
