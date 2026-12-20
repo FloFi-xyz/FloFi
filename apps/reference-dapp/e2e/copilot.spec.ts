@@ -2,7 +2,7 @@
 import type { Page } from '@playwright/test';
 import { test, expect, openSimulationDetails } from './fixtures';
 import { installSupplyWallet, resetSupplyHarness, supplySendCount, SUPPLY_OWNER } from './supply-fixtures';
-import { openBuilder } from './build-entry-navigation';
+import { addStep, openV2Canvas as openBuilder, revealCanvas } from './app-origin';
 
 // BUILD-COPILOT-001: FLOFI_COPILOT=replay serves committed answers (protocol V2 since BUILD-COPILOT-002: e2e/copilot/replay-v2.json). No model is
 // called and the network guard refuses every non-loopback request. The MOCKED supply harness provides the downstream Simulate/Review.
@@ -29,7 +29,8 @@ test.beforeEach(async () => { await resetSupplyHarness(); });
 // how it read the words and what the workflow now holds. Authoring is never authorization: Simulate and Review gates are unchanged.
 test('natural language → validated command committed at once → canonical workflow → Simulate and Review, with no wallet send', async ({ page }) => {
   await installSupplyWallet(page);
-  await openBuilder(page);
+  // The protocol diagnostics (Simulate Supply and approval details) only exist on the engineering route.
+  await page.goto('/__engineering');
   await expect(conversation(page)).toContainText('Replay mode: recorded answers, no AI model.');
   await expect(page.getByLabel('Describe your flow')).toBeVisible();
   await ask(page, 'Put 1 USDC into Aave on Base Sepolia');
@@ -54,8 +55,13 @@ test('natural language → validated command committed at once → canonical wor
 
 test('Portuguese and mainnet requests are committed with explicit notes, and the chat’s Undo reverts them', async ({ page }) => {
   await installSupplyWallet(page);
-  await openBuilder(page);
-  await ask(page, 'Coloca 1 USDC na Aave na Base Sepolia');
+  await page.goto('/app');
+  const start = page.locator('[data-appv2][data-area="chat"]');
+  await expect(page.locator('[data-menu-trigger]')).toContainText(new RegExp(SUPPLY_OWNER, 'i'));
+  await start.locator('textarea').fill('Coloca 1 USDC na Aave na Base Sepolia');
+  await start.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.locator('[data-canvas="closed"]')).toBeVisible();
+  await revealCanvas(page);
   // BUILD-COPILOT-002: a Portuguese request is understood; A09 (intentional): FloFi answers in Portuguese, whatever the interface language
   // (English here); the canonical sentence stays the exact grammar.
   await expect(copilotSays(page)).toContainText('Adicionado ao seu fluxo: Depositar');
@@ -152,12 +158,12 @@ test('an answer that arrives after a workflow change is discarded', async ({ pag
   await installSupplyWallet(page);
   await openBuilder(page);
   // The Canvas Supply below binds the connected owner as beneficiary: wait for the wallet's passive reconnect first.
-  await expect(page.locator('.build009-wallet-info')).toHaveAttribute('title', new RegExp(SUPPLY_OWNER, 'i'));
+  await expect(page.locator('[data-menu-trigger]')).toContainText(new RegExp(SUPPLY_OWNER, 'i'));
   // The replayed answer waits 8 s (replay.json): the Canvas edit below lands first even on a slow runner (CI lost a 3 s race once).
   await ask(page, 'Put 2 USDC into Aave on Base Sepolia');
   await expect(conversation(page)).toContainText('Interpreting your message…');
   await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeDisabled();
-  await page.getByRole('button', { name: 'Add supply', exact: true }).click();
+  await addStep(page, 'Lend');
   const card = page.locator('.build-flow-surface .composer-card.active');
   // P0 workflow execution: the Canvas amount applies on Enter (no Review/Apply proposal).
   await card.getByRole('textbox', { name: 'Source amount (USDC)', exact: true }).fill('3');

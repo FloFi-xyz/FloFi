@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { configureCanvasAction } from './composer-authoring-fixtures';
 import type { Page } from '@playwright/test';
 import { reviewNow } from '../src/test-utils/review-fixture';
-import { editorSteps, expectEditorSection, openBuilder, openEditorSection, reloadBuilder } from './build-entry-navigation';
+import { editorSteps, expectEditorSection, openBuilder, openEditorSection, reloadBuilder, addCanvasStep, walletInfo } from './build-entry-navigation';
 
 // Mount Execute with a real read-only canvas to verify native clicks, expiry and wallet updates.
 // These normalized fixtures do not claim to exercise RPC or wallet signatures.
@@ -225,8 +225,8 @@ test('the real shell preserves Build and embedded Review while Execute stays rea
   await openBuilder(page);
   // This provider already exposes an account. Wait for the shared wallet's passive reuse;
   // the transient Connect button disappears during hydration.
-  await expect(page.locator('.build009-wallet-info')).toBeVisible();
-  await page.getByRole('button', { name: 'Add swap', exact: true }).click(); await configureCanvasAction(page, '2.5');
+  await expect(walletInfo(page)).toBeVisible();
+  await addCanvasStep(page, 'swap'); await configureCanvasAction(page, '2.5');
   await page.getByRole('button', { name: 'Simulate workflow', exact: true }).click();
   await expect(page.locator('#simulation-review')).toBeVisible();
   await expect(editorSteps(page).getByRole('button', { name: 'Review', exact: true })).toHaveCount(0);

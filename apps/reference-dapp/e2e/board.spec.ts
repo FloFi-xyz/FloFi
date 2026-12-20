@@ -22,7 +22,6 @@ import { createDatabase } from '@defi-workflow-engine/cloud-runtime';
 import { codeFor, codeHash, linkTokenFor, sha256Hex, tokenIdFor, unsubscribeTokenFor } from '../src/flight/access';
 import { E2E_APP_ORIGIN, browserWallet, returningVisitor, signInMethod } from './app-origin';
 import { openSimulationDetails } from './fixtures';
-import { navigationTrigger } from './build-entry-navigation';
 import { authorSolanaSwap, chooseSolanaWallet, jupiterControl } from './jupiter-fixtures';
 
 const PRIVY = process.env.FLOFI_PRIVY_EMULATOR_ORIGIN ?? '';
@@ -338,7 +337,7 @@ test('Now boarding: an example route fills the request; "Board now" signs a list
   // A new account adds its wallet first, then comes back to /board, which checks the list and opens /app.
   await createSolanaWalletAndContinue(page);
   await expect(page).toHaveURL(/\/app$/);
-  await expect(page.locator('#build-entry-request')).toHaveValue(ETH_SOL);
+  await expect(page.locator('[data-appv2][data-area="chat"] textarea')).toHaveValue(ETH_SOL);
   expect(await events('board_click')).toBe(1);
   expect(await events('route_example_click', 'eth_sol')).toBe(1);
   expect(await events('prompt_submit')).toBe(1);
@@ -721,10 +720,8 @@ test('every CTA and link resolves; the campaign posts link to a real page with t
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Say where you’re going.');
   // With the rollout flag disabled in this legacy campaign profile, the existing /app behavior is preserved.
   await page.goto('/app');
-  // P0 approved UX (board 03b): the product shell's navigation (the former stage tabs are gone). BUILD UX POLISH 004 (UX-01): on this desktop
-  // viewport it is the persistent rail, revealed by its chevron (☰ remains the phone drawer's trigger).
-  await expect(navigationTrigger(page)).toBeVisible();
-  await expect(page.getByRole('navigation', { name: 'FloFi navigation', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'FloFi navigation', exact: true })).toBeVisible();
 });
 
 
@@ -880,7 +877,7 @@ test('public product: /app opens without boarding and a returning wallet sign-in
   await at(context, BOARDING);
   await page.goto('/app');
   await expect(page).toHaveURL('/app');
-  await expect(page.locator('.app-shell')).toBeVisible();
+  await expect(page.locator('[data-appv2]')).toBeVisible();
   const anonymous = await post(page, '/api/build-estimate', {});
   expect(anonymous.status).not.toBe(403);
   expect(anonymous.body).not.toMatch(/BETA_/);
@@ -890,7 +887,7 @@ test('public product: /app opens without boarding and a returning wallet sign-in
   await page.goto('/login?returnTo=%2Fapp');
   await browserWallet(page).click();
   await expect(page).toHaveURL('/app');
-  await expect(page.locator('.app-shell')).toBeVisible();
+  await expect(page.locator('[data-appv2]')).toBeVisible();
   const [owner] = await query<{ account_id: string }>(`SELECT account_id FROM flofi_account_identities WHERE kind = 'SOLANA' AND subject = $1`, [address]);
   expect(owner).toBeTruthy();
   expect(await query('SELECT account_id FROM flight_beta_grants WHERE account_id = $1', [owner!.account_id])).toEqual([]);
@@ -903,7 +900,7 @@ test('public product: /app opens without boarding and a returning wallet sign-in
     await later.goto('/login');
     await browserWallet(later).click();
     await expect(later).toHaveURL('/app');
-    await expect(later.locator('.app-shell')).toBeVisible();
+    await expect(later.locator('[data-appv2]')).toBeVisible();
     // One account for the wallet, with a second session of its own (no duplicate account was created).
     expect(await query(`SELECT count(DISTINCT account_id)::int AS n FROM flofi_account_identities WHERE kind = 'SOLANA' AND subject = $1`, [address])).toEqual([{ n: 1 }]);
     expect(await query(`SELECT method FROM flofi_account_sessions WHERE account_id = $1 AND method = 'SOLANA'`, [owner!.account_id])).toEqual([{ method: 'SOLANA' }, { method: 'SOLANA' }]);
@@ -997,7 +994,7 @@ test('one account across sign-in methods: no silent duplicate, explicit move, li
     await again.goto('/login');
     await (await signInMethod(again, 'Google')).click();
     await expect(again).toHaveURL('/app');
-    await expect(again.locator('.app-shell')).toBeVisible();
+    await expect(again.locator('[data-appv2]')).toBeVisible();
     expect(await query(`SELECT account_id FROM flofi_account_sessions WHERE method = 'GOOGLE' AND account_id = $1 LIMIT 1`, [main!.account_id])).toEqual([{ account_id: main!.account_id }]);
     expect(await holdings()).toEqual(before);
   } finally { await returning.close(); }

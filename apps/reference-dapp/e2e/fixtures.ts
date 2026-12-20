@@ -2,7 +2,7 @@
 import { test as base, expect, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { returningVisitor, E2E_APP_ORIGIN as APP_ORIGIN, E2E_CARD_ORIGIN } from './app-origin';
 import type { Language } from '../src/i18n/language';
-import { editorSectionWorkspace, openEditorSection, showMobilePane } from './build-entry-navigation';
+import { editorSectionWorkspace, openEditorSection, showMobilePane, walletInfo } from './build-entry-navigation';
 
 export const SYNTHETIC_GUARD_URL = 'https://example.invalid/gryloo-guard-self-test';
 
@@ -161,9 +161,14 @@ export const lifecycleAction = (page: Page) => page.locator('.canvas-primary-act
 export const AUTHORIZE_REVIEW = /^(Authorize in wallet|Execute workflow)$/;
 /** The simulation's own lifecycle action, by stage: Create/Simulate say "Simulate…"; Execute words the same action "Refresh review" (C2). */
 export const SIMULATE_AGAIN = /^(Simulate (workflow|again)|Refresh review)$/;
-const enabledReviewOperation = (page: Page) => page.locator('.simulation-panel-action button[data-lifecycle-action="review-operation"]:enabled');
+/**
+ * Where the Simulate stage states its one action: the previous shell's contextual panel; V2 draws the same control in the stage's footer
+ * (the Canvas column's, or the plan card's while the Canvas is closed).
+ */
+export const simulateStageAction = (page: Page) => page.locator(':is(.simulation-panel-action, [data-v2-foot])');
+const enabledReviewOperation = (page: Page) => simulateStageAction(page).locator('button[data-lifecycle-action="review-operation"]:enabled');
 /** UX-05: the Simulate panel's "Continue to authorization" (navigation to Execute only), once the simulation is valid. */
-export const continueToAuthorization = (page: Page) => page.locator('.simulation-panel-action').getByRole('button', { name: /^(Continue to authorization|Continuar para autorização)$/ });
+export const continueToAuthorization = (page: Page) => simulateStageAction(page).getByRole('button', { name: /^(Continue to authorization|Continuar para autorização)$/ });
 const reviewAcceptance = (page: Page) => page.locator('.canvas-primary-action').getByRole('button', { name: AUTHORIZE_REVIEW });
 /** A valid simulation's next step is offered: "Continue to authorization" in the public Editor, the simulation's own Authorize elsewhere. Read-only. */
 export async function expectSimulationValid(page: Page, options: { timeout?: number } = {}): Promise<void> {
@@ -189,8 +194,8 @@ export const signingSurface = (page: Page) => page.getByRole('main', { name: 'Au
  * (no Credentials step) and only asks that wallet to sign FloFi's sign-in message.
  */
 export async function proveConnectedEvmWallet(page: Page, region: Locator, account: string): Promise<void> {
-  // BUILD-FLOFI-PRODUCT-UX-001: compact chrome keeps the address (and chain) in the title tooltip.
-  await expect(page.locator('.build009-wallet-info')).toHaveAttribute('title', new RegExp(account, 'i'));
+  // The shell's wallet slot (compact chrome) keeps the address and network in its title.
+  await expect(walletInfo(page)).toHaveAttribute('title', new RegExp(account, 'i'));
   await region.getByRole('button', { name: /^(Connect wallet and prove ownership|Verify wallet)$/ }).click();
   await expect(page.locator('dialog.wallet-selector[open]')).toHaveCount(0);
 }

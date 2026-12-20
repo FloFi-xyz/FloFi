@@ -164,7 +164,7 @@ def control_errors(files):
     """Surface obvious gate removal; no hashes, build scopes or approval manifests."""
     errors = []
     required = (GOVERNANCE, CONTRACTS, "scripts/guarded-release-browser.mjs", "scripts/governance_lite.py",
-                "scripts/test_governance_lite.py", "CLAUDE.md", "docs/SCOPE_GUARD.md",
+                "scripts/test_governance_lite.py", "AGENTS.md", "CLAUDE.md", "docs/SCOPE_GUARD.md",
                 "scripts/bootstrap-ci.py", "pnpm-lock.yaml", "pnpm-workspace.yaml", DEPENDENCY_POLICY,
                 "scripts/dependency_security.py", "scripts/sbom_verify.py", SBOM_SCRIPT, "scripts/function_traces.py",
                 "scripts/client_artifact_scan.py", "scripts/ci-build-sentinels.sh", CIRCLECI, *SECRET_SCAN_FILES)

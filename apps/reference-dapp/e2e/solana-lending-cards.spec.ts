@@ -27,7 +27,7 @@ import { solanaLendingProfile } from '@defi-workflow-engine/action-registry';
 import { createMockedSolanaWallet } from '@defi-workflow-engine/reference-compiler';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { createSolanaLendingService, solanaLendingTransport, type SolanaLendingRecord } from '../src/server/solana-lending-service';
-import { openBuilder, openEditorSection } from './build-entry-navigation';
+import { openBuilder, openEditorSection, walletSlot, addCanvasStep, chooseActionNetwork } from './build-entry-navigation';
 import { assertNoFinancialCanvasAction, assertPassiveWallet, chooseWallet, continueToAuthorization, expect, installPassiveWallet, openSimulationDetails,
   readWorkflowIr, test } from './fixtures';
 import { installSolanaWallet, MOCKED_SOLANA_WALLET, signRequests } from './jupiter-fixtures';
@@ -89,13 +89,13 @@ const lendingRun = (page: Page) => page.evaluate(key => (JSON.parse(window.local
 const cards = (page: Page) => page.locator('.build-flow-surface .composer-card');
 const panel = (page: Page) => page.getByRole('region', { name: 'Solana lending', exact: true });
 async function addCard(page: Page, action: 'supply' | 'borrow') {
-  await page.getByRole('button', { name: `Add ${action}`, exact: true }).click();
+  await addCanvasStep(page, action);
   return cards(page).last();
 }
 /** The card's own picker: Solana in its network column, then the protocol on the card and one market of the protocol's list. */
 async function chooseLendingMarket(page: Page, card: Locator, protocol: 'Kamino Lend' | 'Jupiter Lend', market: string) {
   await card.getByRole('button', { name: 'Select source token', exact: true }).click();
-  await page.getByRole('region', { name: 'Action network picker', exact: true }).getByRole('button', { name: 'Solana', exact: true }).click();
+  await chooseActionNetwork(page, 'Solana');
   const protocols = card.getByRole('group', { name: 'Lending protocol', exact: true });
   await expect(protocols.getByRole('button')).toHaveText(['Kamino Lend', 'Jupiter Lend']);
   const choice = protocols.getByRole('button', { name: protocol, exact: true });
@@ -136,7 +136,7 @@ async function lendingNode(page: Page) {
  */
 async function simulateInProduct(page: Page, protocol: Protocol, summary: RegExp): Promise<string> {
   await page.getByRole('button', { name: 'Simulate workflow', exact: true }).click();
-  await page.getByRole('group', { name: 'Wallet connection', exact: true }).getByRole('button', { name: 'Connect Wallet', exact: true }).click();
+  await walletSlot(page).getByRole('button', { name: 'Connect Wallet', exact: true }).click();
   await chooseWallet(page, MOCKED_SOLANA_WALLET, 'Solana');
   const simulation = page.getByRole('region', { name: 'Simulation', exact: true });
   await simulation.getByRole('button', { name: 'Simulate workflow', exact: true }).click();

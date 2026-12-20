@@ -4,10 +4,10 @@ import { configureCanvasAction, openCanvasSettings } from './composer-authoring-
 import type {Page} from '@playwright/test';
 import {installSupplyWallet,resetSupplyHarness,supplySendCount,supplyHarnessRpc} from './supply-fixtures';
 import {withdrawOptions,WITHDRAW_OWNER as owner} from './withdraw-fixtures';
-import { openBuilder, openEditorSection, reloadBuilder } from './build-entry-navigation';
+import { openBuilder, openEditorSection, reloadBuilder, addCanvasStep } from './build-entry-navigation';
 const region=(page:Page)=>page.getByRole('region',{name:'Aave Withdraw'});
 async function author(page:Page,options:Parameters<typeof installSupplyWallet>[1]={}){
-  await installSupplyWallet(page,{account:owner,...options});await openBuilder(page);await page.getByRole('button',{name:'Add withdraw',exact:true}).click();
+  await installSupplyWallet(page,{account:owner,...options});await openBuilder(page);await addCanvasStep(page, 'withdraw');
   await configureCanvasAction(page,'0.1');
   await expect(page.locator('.react-flow__node[data-id="node-002"]')).toContainText('1. Withdraw');
   await page.getByRole('button',{name:'Simulate workflow'}).click(); await openSimulationDetails(page);await page.getByRole('button',{name:'Simulate Withdraw',exact:true}).click();await expect(page.getByRole('button',{name:'Approve & Continue',exact:true})).toBeVisible();

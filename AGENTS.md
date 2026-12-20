@@ -1,46 +1,48 @@
-# FloFi engineering orchestration
+# FloFi engineering (Codex and Claude)
 
-Read [CLAUDE.md](CLAUDE.md), [scope guard](docs/SCOPE_GUARD.md) and applicable
-nested AGENTS.md before changing code. Owner instructions govern. Use a named
-branch and deliver a PR for owner review; never merge, deploy or operate funds.
+Follow current owner instructions. Read the [scope guard](docs/SCOPE_GUARD.md)
+and applicable nested instructions once. Use a named branch and PR. CircleCI
+certifies a revision. Only the owner decides to merge. Never merge, enable
+auto-merge, deploy, change hosted settings or credentials, or operate funds.
 
-Before implementation, run `python3 scripts/agent_guard.py check` and
-`python3 scripts/agent_guard.py impact --base origin/main`. The explicit source
-inventory, domain dependencies, suite references and known gaps live in
-[coverage.json](docs/engineering/coverage.json); usage and capability limits are
-in [the engineering guide](docs/engineering/README.md).
+## Product
 
-Delegate independent reviews to the affected `.codex/agents/flofi-*.toml`
-specialists. Use the impact report to select reviewers; do not spawn all 19.
-Claude Code uses generated read-only twins in `.claude/agents/` with the same
-domains and coverage.json contracts. After editing a Codex role, review
-`python3 scripts/agent_guard.py claude-agents` and apply it with `--overwrite`.
-For shared financial-core changes always include flofi-workflow integration
-review and affected action domains, with flofi-security for authorization or
-identity boundaries. Review each affected boundary even when work runs in batches.
-Keep at most three subagents active (plus the main agent), and no grandchildren.
-Small documentation-only work can stay in the main agent.
+Develop and test V2 at /app (Chat → Build on the canvas → Add step).
+Use apps/reference-dapp/src/appv2 components, tokens.css, CSS modules, icons,
+themes and PT/EN catalogs. Check mobile and desktop. Historical screenshots
+and the legacy rollback shell are never design references. Keep Canvas optional.
+Vercel Web uses the embedded or Railway API runtime. API and worker share
+PostgreSQL state. See the [engineering map](docs/engineering/README.md).
 
-Reviews are read-only by default. Assign explicit disjoint file ownership before
-delegating edits; main owns shared files and coordinates transfers. Subagents must
-escalate cross-domain findings to main, with severity, impacted paths, concrete
-failure/reproduction and test evidence. Main resolves findings and runs integration
-checks after combining work. Report unresolved risks and skipped/failed/not-run
-checks. An AI review is advisory and never a deterministic certification pass.
+Preserve public mainnet scope, registry capabilities, workflow continuity,
+privacy, tenant and wallet isolation, fee gates and explicit wallet authorization.
+AI can propose only. No signing delegation, custody, transaction agents or
+real submissions. Fail closed and preserve reconciliation and recovery.
+Never request, print or commit secrets. Disposable keys belong in 0600 files
+under /tmp. Never invent action or network support. A skipped test is not a
+pass. Browser and fork tests use closed replay and loopback only.
 
-New maintained source files must be assigned explicitly to a module in coverage.json
-with a primary domain, dependencies and relevant suites or an honest coverage gap.
-Do not regenerate ownership blindly or remove tests/gates to make checks pass.
-Run focused suites, normal repository gates and applicable PostgreSQL/fork/browser
-checks. CircleCI's existing certification ledger remains authoritative. Follow the
-CI lifecycle rules in [the CI guide](docs/engineering/CI.md): consolidate fixes
-from every failing job before pushing, no manual pipelines for a revision that
-already has one, and at most one rerun of failed jobs (same SHA, proven transient).
+## Build and review
 
-Preserve mainnet-first public UX, optional Canvas, chat/MCP workflow continuity,
-tenant/wallet isolation and explicit applicable wallet authorization. Registry
-capabilities, current source and reproducible tests outrank historical reports.
-Never invent action/network support, activate deferred fees, add transaction-path
-agents, assume delegated signing, change production configuration or credentials,
-or create/sign/broadcast real-money transactions. Replay, fixtures and disposable
-loopback forks are test evidence only; never report them as public execution.
+- Inspect status, base and diff. Before editing run `python3 scripts/agent_guard.py check`,
+  `python3 scripts/agent_guard.py impact --base origin/main` and
+  `python3 scripts/agent_evolution.py --base origin/main`. Use changed paths
+  and relevant skills only. Avoid repeated scans, long logs and recursive reviews.
+- Map new maintained sources in docs/engineering/coverage.json with owner,
+  dependencies and suites or explicit gaps. After Codex role edits review
+  `python3 scripts/agent_guard.py claude-agents` then apply with --overwrite.
+- Delegate independent reviews to affected specialists per impact, three
+  concurrent at most, no grandchildren. Minor docs alone may stay local.
+  Include flofi-workflow and affected actions for shared financial core,
+  flofi-security for authorization or identity, and affected channel, MCP
+  and developer boundaries. Reviews are read-only by default. Assign disjoint
+  edits explicitly. Main owns shared files, resolves findings and integrates.
+- Run focused tests, normal gates and applicable PostgreSQL, fork and browser
+  checks. Preserve dependency, license and security gates. Never delete, skip
+  or weaken a test or gate to pass. Scan staged blobs before publishing.
+  Report `python3 scripts/agent_guard.py review --base origin/main`, failures,
+  gaps and skipped checks. AI advice and local tests cannot certify.
+- Follow the [CI lifecycle](docs/engineering/CI.md#pipeline-lifecycle).
+  Consolidate all failing jobs before pushing. No duplicate pipelines.
+  Only one failed-jobs rerun on the same SHA for proven transients.
+  Reuse successful evidence and stop when the requested scope is certified.

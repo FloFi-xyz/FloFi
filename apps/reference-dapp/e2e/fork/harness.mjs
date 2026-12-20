@@ -5,7 +5,7 @@ import { Buffer } from 'node:buffer';
 import { setTimeout, clearTimeout } from 'node:timers';
 import { createECDH, createHash, createHmac, pbkdf2Sync } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync } from 'node:fs';
-import { createConnection } from 'node:net';
+import { createConnection, createServer as createPortProbe } from 'node:net';
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -137,12 +137,24 @@ let rpcTimeoutMs = RPC_TIMEOUT_MS.replay;
 export const forkRpcTimeoutMs = () => rpcTimeoutMs;
 const sleep = ms => new Promise(resolvePromise => setTimeout(resolvePromise, ms));
 
-/** TCP connect only: no bytes are sent, so a recording proxy never sees a request. */
+/** No request bytes. On a timeout an exclusive bind can prove the port is unused. */
 export function probePort(port, timeoutMs = 1000) {
   return new Promise(resolvePromise => {
     const socket = createConnection({ host: '127.0.0.1', port });
     const done = state => { clearTimeout(timer); socket.destroy(); resolvePromise(state); };
-    const timer = setTimeout(() => done('timeout'), timeoutMs);
+    const timer = setTimeout(() => {
+      // Some local firewalls drop SYNs even on unused loopback ports. A timeout alone
+      // proves nothing. Require a successful exclusive bind and close before reuse.
+      socket.removeAllListeners('connect');
+      socket.removeAllListeners('error');
+      socket.on('error', () => {});
+      socket.destroy();
+      const probe = createPortProbe(connection => connection.destroy());
+      probe.once('error', () => resolvePromise('timeout'));
+      probe.listen({ host: '127.0.0.1', port, exclusive: true }, () => {
+        probe.close(error => resolvePromise(error ? 'timeout' : 'free'));
+      });
+    }, timeoutMs);
     socket.once('connect', () => done('listening'));
     socket.once('error', error => done(error?.code === 'ECONNREFUSED' ? 'free' : `error-${error?.code ?? 'UNKNOWN'}`));
   });

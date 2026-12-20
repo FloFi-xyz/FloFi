@@ -14,6 +14,22 @@ historical expansion to 29 reference skills is in
 
 The [maintenance report](BUILD-FLOFI-ENGINEERING-MAINTENANCE-001.md) covers the current 32 reference skills, review selection and local handoff format.
 
+## Application map
+
+Paths below are relative to [apps/reference-dapp](../../apps/reference-dapp).
+Use the live V2 components for visual decisions, including spacing, type, icons
+and focus states. Ignore historical boards, screenshots and rollback snapshots.
+
+| Boundary | Start here |
+| --- | --- |
+| Web | `/` landing, `/login` Privy, `/app` Chat. `src/app/(product)/layout.tsx` selects `src/appv2/shell.tsx`. Use `src/appv2/tokens.css`, `src/appv2/icons.tsx`, colocated modules, `src/appv2/locale.tsx` and `src/i18n/pt-appv2.ts`. Check both themes and the sidebar drawer at ≤900px. |
+| Authoring | `src/appv2/start.tsx` and `src/appv2/editor.tsx` present the conversation and optional Canvas. Add step uses the shared `src/components/workflow-canvas.tsx`. Keep Chat, Canvas and MCP on the same workflow and review lifecycle. |
+| Accounts and activity | Sidebar wallet and Settings, `/app/dashboard` Portfolio and history, `/app/workflows` saved plans, `/app/automations` rules. `src/accounts` manages sessions. Keep consent and Cloak controls scoped to the current identity. |
+| Proposals | See `src/domain`, `src/engine`, `src/automations` and `src/channels`. Telegram and Chat can prepare proposals. Scheduling or opening one never grants wallet approval. `/approve`, `/mcp/approve` and `/connections` have their own presentation outside V2, except an automation proposal's review on `/approve`, which V2 draws. |
+| Providers | Start with the capability registry and deployment gates. Check Bitcoin separately from EVM, Nora Finance in `src/domain/nora-brs.test.ts`, Cloak in `src/privacy` and the [CoinGecko guide](../../README.md#coingecko-and-solana-market-intelligence) for market data. Observations convey no execution rights. |
+| Services | Vercel serves Next.js. The embedded backend or separate Railway API handles requests. Railway worker handles durable jobs. See `backend/`, [cloud runtime](../../packages/cloud-runtime) and [cloud runbook](../deploy/CLOUD.md) for Neon PostgreSQL, migrations and environment separation. Never edit applied migrations. |
+| Delivery | [CircleCI](CI.md) certifies PR heads and actual main commits independently. GitHub Actions syncs certified main to staging. Deployment, staging sync and the [V2 rollback](../deploy/RELEASE-V2-OFFICIAL.md) are separate from implementation authority. |
+
 ## Ownership and review
 
 [COVERAGE.md](COVERAGE.md) is the generated module/owner/dependency/test matrix.

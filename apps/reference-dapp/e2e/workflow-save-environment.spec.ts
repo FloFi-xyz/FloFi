@@ -2,7 +2,7 @@
 import { test, expect } from './fixtures';
 import { installSupplyWallet } from './supply-fixtures';
 import { configureCanvasAction } from './composer-authoring-fixtures';
-import { openBuilder, openDashboard, openEditorSection } from './build-entry-navigation';
+import { openBuilder, openDashboard, openEditorSection, addCanvasStep, walletInfo } from './build-entry-navigation';
 
 for (const theme of ['light', 'dark'] as const) {
   test(`${theme} workflow save utility is truthful and preserves title, cards and session identity`, async ({ page }) => {
@@ -35,7 +35,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(canvas.getByRole('heading', { name: 'Rename workflow: Team workflow', exact: true })).toBeVisible();
     await rename.click(); await name.fill('Discarded title'); await name.press('Escape');
     await expect(canvas.getByRole('heading', { name: 'Rename workflow: Team workflow', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+    await addCanvasStep(page, 'swap');
     await configureCanvasAction(page, '2');
     const selected = canvas.locator('.composer-card.active');
     await expect(selected).toHaveCount(1);
@@ -64,7 +64,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.addInitScript(value => localStorage.setItem('flofi.theme', value), theme);
     await installSupplyWallet(page); await openBuilder(page);
     const header = page.getByRole('banner');
-    await expect(page.locator('.build009-wallet-info')).toHaveAttribute('title', /Base Sepolia/);
+    await expect(walletInfo(page)).toHaveAttribute('title', /Base Sepolia/);
     await expect(header.getByRole('combobox', { name: 'Environment', exact: true })).toHaveCount(0);
     await expect(header.getByRole('listbox', { name: 'Environment options', exact: true })).toHaveCount(0);
     await expect(page.locator('.summary-bar')).toHaveAttribute('data-workflow-revision', '0');

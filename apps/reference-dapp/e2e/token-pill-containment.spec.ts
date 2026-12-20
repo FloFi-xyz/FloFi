@@ -4,7 +4,7 @@ import { selectSettingsTheme } from './settings-fixtures';
 import { installSupplyWallet } from './supply-fixtures';
 import { configureCanvasAction, configureCanvasPool } from './composer-authoring-fixtures';
 import type { Locator } from '@playwright/test';
-import { openBuilder } from './build-entry-navigation';
+import { openBuilder, addCanvasStep } from './build-entry-navigation';
 
 async function tokenIconsStayInside(surface: Locator) {
   const icons = surface.locator('.composer-token-avatar > img.brand-icon');
@@ -34,7 +34,7 @@ for (const theme of ['Light', 'Dark']) test(`${theme} keeps token icons containe
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await selectSettingsTheme(page, theme);
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: `Add ${action}`, exact: true }).click();
+    await addCanvasStep(page, action);
     if (action === 'pool') await configureCanvasPool(page); else await configureCanvasAction(page, '1');
     const buildCard = page.locator('.build-flow-surface .composer-card');
     await expect(buildCard.locator('.composer-token-avatar[data-token="WETH"] > img')).toHaveAttribute('src', '/brand/crypto/tokens/eth.svg');

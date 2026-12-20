@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { test, expect } from './fixtures';
 import { installSupplyWallet } from './supply-fixtures';
-import { closeNavigation, navigationDrawer, navigationLink, openBuilder, openDashboard, openEditorSection, openNavigation } from './build-entry-navigation';
+import { closeNavigation, navigationDrawer, navigationLink, openBuilder, openDashboard, openEditorSection, openNavigation, addCanvasStep } from './build-entry-navigation';
 
 test('Build opens directly into the workspace with a standalone logo and neutral Dashboard item', async ({ page }) => {
   await openBuilder(page);
@@ -35,7 +35,7 @@ test('Dashboard has an intentionally blank content area', async ({ page }) => {
 test('switching through Dashboard preserves the canonical draft and supported Build editing', async ({ page }) => {
   await installSupplyWallet(page);
   await openBuilder(page);
-  await page.getByRole('button', { name: 'Add supply', exact: true }).click();
+  await addCanvasStep(page, 'supply');
   const form = page.getByRole('form', { name: 'Edit Supply' });
   await form.getByLabel('Supply amount (USDC)').fill('2');
   await form.getByRole('button', { name: 'Review Supply change', exact: true }).click();

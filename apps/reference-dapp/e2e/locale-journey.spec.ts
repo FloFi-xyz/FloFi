@@ -8,7 +8,7 @@ import type { APIRequestContext, Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { installJourneyWallet } from './journey-fixtures';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
-import { continueToBuilder, editorStep, openDashboard } from './build-entry-navigation';
+import { continueToBuilder, editorStep, openDashboard, switchLanguage, expectDashboardPage } from './build-entry-navigation';
 import { conversationCopy } from '../src/domain/conversation-copy';
 import { translate } from '../src/i18n/translate';
 
@@ -39,13 +39,6 @@ async function expectNone(page: Page, phrases: readonly string[], where: string)
   for (const phrase of phrases) expect(text, `${where}: "${phrase}"`).not.toContain(phrase);
 }
 const languageCookie = async (page: Page) => (await page.context().cookies()).find(cookie => cookie.name === 'flofi_language')?.value;
-/** The product's own language switch (Settings → Language), as a person uses it. */
-async function switchLanguage(page: Page, from: 'EN' | 'PT') {
-  await page.getByRole('button', { name: translate(from, 'Settings'), exact: true }).click();
-  await page.getByRole('switch', { name: translate(from, 'Language'), exact: true }).click();
-  await page.keyboard.press('Escape');
-}
-
 test('the chosen language holds across Editor, Assistant, Simulate, Execute, Dashboard and Flight Board, reloads, and switching back', async ({ page, request, networkGuard }) => {
   await control(request, 'MOCK_reset');
   const confirmations: (() => void)[] = []; let requested = 0;
@@ -67,7 +60,7 @@ test('the chosen language holds across Editor, Assistant, Simulate, Execute, Das
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
 
   // Portuguese, chosen in the product: the cookie is written at once (before any refresh) and the page follows without a reload.
-  await switchLanguage(page, 'EN');
+  await switchLanguage(page, 'PT');
   await expect.poll(() => languageCookie(page)).toBe('PT');
   await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
   // A reload renders Portuguese from the first byte: no English first paint, no flip after hydration.
@@ -111,7 +104,7 @@ test('the chosen language holds across Editor, Assistant, Simulate, Execute, Das
 
   // Dashboard and Flight Board keep the language (server-rendered from the cookie).
   await openDashboard(page);
-  await expect(page.getByRole('main', { name: translate('PT', 'Dashboard'), exact: true })).toBeVisible();
+  await expectDashboardPage(page);
   await expectNone(page, ENGLISH, 'Dashboard');
   const board = await page.goto('/board');
   expect(await board!.text()).toMatch(/<html lang="pt-BR"/);
@@ -124,7 +117,7 @@ test('the chosen language holds across Editor, Assistant, Simulate, Execute, Das
   await say(page, 'swap 1 USDC to WETH on Base Sepolia slippage 50 bps');
   await expect(flofi(page)).toContainText(PT.nextQuestion);
   await expect(flofi(page).getByRole('button', { name: PT.review, exact: true })).toBeVisible();
-  await switchLanguage(page, 'PT');
+  await switchLanguage(page, 'EN');
   await expect.poll(() => languageCookie(page)).toBe('EN');
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   await expect(flofi(page)).toContainText(EN.nextQuestion);

@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
+import { decideTurn, freshState } from '../src/channels/core/conversation';
+import { test, expect, proveConnectedEvmWallet, readWorkflowIr } from './fixtures';
+import { installJourneyWallet, switchAccount, walletRequests } from './journey-fixtures';
+import { addStep, openV2Canvas, revealCanvas } from './app-origin';
+import { assertAutomationHarness, query } from './automation-fixtures';
+
+test.beforeAll(() => {
+  assertAutomationHarness();
+  if (process.env.FLOFI_E2E_NETWORK_SCOPE !== 'PUBLIC_MAINNET' || process.env.GRYLOO_BASE_MAINNET_E2E !== 'MOCKED_LOOPBACK_ONLY')
+    throw Error('V2 requires the public network scope and loopback Base fixtures');
+});
+
+test('V2 sidebar, portfolio, history, Telegram, privacy and saved preferences', async ({ page }) => {
+  await page.goto('/app');
+  const app = page.locator('[data-appv2]');
+  await expect(app.locator('textarea')).toBeVisible();
+  await app.getByRole('link', { name: 'Portfolio' }).click();
+  await expect(page).toHaveURL(/\/app\/dashboard$/);
+  await expect(app.getByRole('heading', { name: 'Portfolio', exact: true })).toBeVisible();
+  const menu = app.getByRole('button', { name: 'Open wallet menu' });
+  await menu.click();
+  await page.getByRole('menuitem', { name: 'Privacy & memory' }).click();
+  const panel = page.getByRole('tabpanel');
+  await expect(panel).toContainText('Conversation history');
+  await expect(panel).toContainText('Keep my conversations');
+  await page.getByRole('tab', { name: 'Notifications' }).click();
+  await expect(panel.getByRole('button', { name: 'Connect Telegram' })).toBeDisabled();
+  const history = page.getByRole('tab', { name: 'Execution history' });
+  await history.click();
+  await expect(history).toHaveAttribute('aria-selected', 'true');
+  await expect(panel).toContainText('Connect a wallet to see its execution history.');
+  await page.keyboard.press('Escape');
+  await menu.click();
+  await page.getByRole('menuitemradio', { name: 'Dark' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.getByRole('menuitemradio', { name: 'PT' }).click();
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await app.getByRole('button', { name: /Abrir barra lateral/ }).click();
+  await app.getByRole('link', { name: 'Automações' }).click();
+  await expect(page).toHaveURL(/\/app\/automations$/);
+  const automations = app.getByRole('region', { name: 'Automações', exact: true });
+  await expect(automations).toBeVisible();
+  // V2 clips at its root, so the document never grows: the page fits when the region is inside the viewport and neither it nor
+  // any box around it holds more width than it shows.
+  expect(await automations.evaluate(region => {
+    const box = region.getBoundingClientRect();
+    if (box.left < 0 || box.right > innerWidth + 0.5) return 'region outside the viewport';
+    for (let node: Element | null = region; node && node !== document.body; node = node.parentElement)
+      if (node.scrollWidth > node.clientWidth + 1) return `${node.tagName.toLowerCase()} holds ${node.scrollWidth}px in ${node.clientWidth}px`;
+    return null;
+  })).toBeNull();
+});
+
+test('Base recurring purchase links a Swap, creates once and stays with its wallet', async ({ page, networkGuard }) => {
+  const owner = createTestWallet(), other = createTestWallet();
+  await installJourneyWallet(page, [owner, other], { chain: '0x2105' });
+  await page.goto('/app/automations');
+  const workspace = page.getByRole('region', { name: 'Automations', exact: true });
+  await proveConnectedEvmWallet(page, workspace, owner.address);
+  await expect(workspace).toContainText('Wallet session verified');
+  await page.route('**/api/build-estimate', route => route.fulfill({ json: { ok: false, code: 'ESTIMATE_UNAVAILABLE' } }));
+  const signatures = async () => (await walletRequests(page)).filter(m => /send|sign/i.test(m));
+  expect(await signatures()).toEqual(['personal_sign']);
+  await openV2Canvas(page);
+  await addStep(page, 'Swap');
+  const swap = page.locator('.react-flow__node-workflow').first();
+  const amount = swap.getByRole('textbox', { name: /^Source amount/ });
+  await amount.fill('10');
+  await amount.press('Enter');
+  await expect.poll(async () => JSON.parse(await readWorkflowIr(page)).nodes).toMatchObject([{ chainId: 'eip155:8453', actionType: 'asset.swap.exact-input' }]);
+  await addStep(page, 'Automation');
+  const card = page.getByRole('group', { name: 'Automation', exact: true });
+  await card.getByLabel('Name', { exact: true }).fill('Base purchase');
+  // A drop while the server is still checking the route is refused. Retry the gesture until linked.
+  await expect(async () => {
+    const link = page.locator('.react-flow__edge.automation-link');
+    if (!await link.count()) await page.locator('.react-flow__node-automation .react-flow__handle.source').dragTo(swap.locator('.composer-action-title'));
+    expect(await link.count()).toBe(1);
+  }).toPass({ timeout: 10_000 });
+  await expect(card).toContainText('10 USDC');
+  await expect(card).toContainText('Base');
+  const create = page.getByRole('button', { name: 'Create automation', exact: true });
+  await expect(create).toBeEnabled();
+  await create.dblclick();
+  await expect(card).toHaveAttribute('data-automation-state', 'ACTIVE');
+  const rows = () => query('SELECT rule_id, owner_account, kind, execution_mode, state, definition FROM automation_rules WHERE owner_account = ANY($1)',
+    [[owner.address.toLowerCase(), other.address.toLowerCase()]]);
+  // Exactly one rule after the double click; every later read must return this same row, unchanged.
+  const expected = await rows();
+  expect(expected).toMatchObject([{ owner_account: owner.address.toLowerCase(), kind: 'SCHEDULED_DCA', execution_mode: 'CONFIRM_EACH_TIME', state: 'ACTIVE' }]);
+  expect(expected).toHaveLength(1);
+  // Telegram returns a management link. It has no create or spending authority.
+  expect(await signatures()).toEqual([]);
+  const turn = await decideTurn({ content: { kind: 'TEXT', text: 'Which automations do I have?' },
+    state: { ...freshState('EN'), greeted: true }, optedOut: false, surface: 'TELEGRAM',
+    support: 'support@flofi.test', privacy: 'https://flofi.test/privacy',
+    interpret: async () => ({ ok: true, intent: { version: '2', language: 'EN', kind: 'AUTOMATION_MANAGE', operation: 'LIST' } }) });
+  const reply = turn.replies[0]!;
+  expect(reply.link).toEqual({ label: 'Automations', url: '/app/automations' });
+  await page.goto(reply.link!.url);
+  const listed = workspace.getByRole('article', { name: 'Automation Base purchase' });
+  await listed.getByText('Details and management', { exact: true }).click();
+  await listed.getByRole('button', { name: 'Open in Canvas' }).click();
+  await revealCanvas(page);
+  await expect(card).toHaveAttribute('data-automation-state', 'ACTIVE');
+  await expect(card).toContainText('Base purchase');
+  expect(await rows()).toEqual(expected);
+  // The owner can manage the rule from its card; the other wallet is offered no such control.
+  await expect(card.getByRole('button', { name: 'Cancel automation', exact: true })).toHaveCount(1);
+  await switchAccount(page, other.address);
+  await expect(page.locator('[data-menu-trigger]')).toContainText(new RegExp(other.address, 'i'));
+  await expect(page.getByRole('button', { name: 'Cancel automation' })).toHaveCount(0);
+  await page.getByRole('link', { name: 'Automations', exact: true }).click();
+  expect(await signatures()).toEqual([]);
+  await proveConnectedEvmWallet(page, workspace, other.address);
+  await expect(workspace).toContainText('Wallet session verified');
+  // Its own list has loaded (and is empty) before the owner's rule is looked for.
+  await expect(workspace).toContainText('No automations yet. Choose a routine above.');
+  await expect(workspace.getByRole('article', { name: /^Automation / })).toHaveCount(0);
+  await expect(workspace).not.toContainText('Base purchase');
+  expect(await rows()).toEqual(expected);
+  expect(await signatures()).toEqual(['personal_sign']);
+  networkGuard.assertClean();
+});

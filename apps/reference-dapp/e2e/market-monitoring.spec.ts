@@ -11,7 +11,7 @@ import { createTestWallet } from '../../../packages/reference-reconciler/test/te
 import { assertAutomationHarness, dispatch, occurrencesOf, query, ruleOf } from './automation-fixtures';
 import { test, expect, proveConnectedEvmWallet } from './fixtures';
 import { installJourneyWallet, walletRequests } from './journey-fixtures';
-import { openBuilder } from './build-entry-navigation';
+import { openV2Canvas as openBuilder } from './app-origin';
 
 if (process.env.FLOFI_MARKET_E2E !== 'MOCKED_LOOPBACK_ONLY') throw new Error('market-monitoring.spec.ts requires FLOFI_MARKET_E2E=MOCKED_LOOPBACK_ONLY');
 const BONK = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';

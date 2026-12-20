@@ -20,12 +20,13 @@ import { assertAutomationHarness, dispatch, occurrencesOf, query, ruleOf, setPri
 import { test, expect, proveConnectedEvmWallet, readWorkflowIr } from './fixtures';
 import { installJourneyWallet, walletRequests } from './journey-fixtures';
 import type { Page } from '@playwright/test';
-import { expectChatSection, openBuilder, reloadBuilder } from './build-entry-navigation';
+import { openV2Canvas, revealCanvas, addStep } from './app-origin';
 
 const SIGNING = ['eth_sendTransaction', 'eth_sendRawTransaction', 'eth_signTypedData_v4', 'eth_signTransaction'];
 /** BUILD-SOLANA-TRANSFER-UX-001: the proof reuses the wallet already connected in this browser (no selector); it signs the sign-in message. */
 async function proveOwner(page: Page, account: string) {
   await page.goto('/app/automations');
+  await expect(page.locator('[data-appv2]')).toBeVisible();
   const workspace = page.getByRole('region', { name: 'Automations', exact: true });
   await proveConnectedEvmWallet(page, workspace, account);
   // V2-QA-020: the workspace (and its "Create an automation" heading) now opens before the proof, so the proof is done only once the server
@@ -234,8 +235,8 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     expect((await walletRequests(page)).filter(m => SIGNING.includes(m) || m === 'personal_sign')).toEqual([]);
     // P0 approved UX (board 12): "Prefer to describe? Create with chat" opens the Chat entry.
     await workspace.getByRole('button', { name: 'Create with chat', exact: true }).click();
-    await expectChatSection(page);
-    await expect(page.locator('#build-entry-request')).toBeVisible();
+    await expect(page.locator('[data-appv2][data-area="chat"] textarea')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Build on the canvas' })).toBeVisible();
     expect((await walletRequests(page)).filter(m => SIGNING.includes(m) || m === 'personal_sign')).toEqual([]);
     networkGuard.assertClean();
   });
@@ -252,11 +253,13 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
       "SELECT rule_id, state, kind, definition->'proposal'->>'id' AS proposal_id FROM automation_rules WHERE owner_account = $1 ORDER BY created_at", [owner.address.toLowerCase()]);
 
     // 1. The card is in the Canvas's own action list; adding it adds no workflow step and offers no Simulate or Execute.
-    await openBuilder(page);
-    await page.getByRole('button', { name: 'Add automation', exact: true }).click();
+    await openV2Canvas(page);
+    await addStep(page, 'Automation');
     const card = page.getByRole('group', { name: 'Automation', exact: true });
     await expect(card).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Add automation', exact: true })).toBeDisabled();
+    await page.getByRole('button', { name: 'Add step', exact: true }).click();
+    await expect(page.getByRole('menuitem', { name: 'Automation', exact: true })).toBeDisabled();
+    await page.keyboard.press('Escape');
     expect(JSON.parse(await readWorkflowIr(page)).nodes).toEqual([]);
     const create = page.getByRole('button', { name: 'Create automation', exact: true });
     await expect(create).toBeDisabled();
@@ -276,7 +279,7 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     await expect(create).toBeEnabled();
 
     // 3. The configuration survives a reload; nothing exists on the server until it is created.
-    await reloadBuilder(page);
+    await openV2Canvas(page, true);
     await expect(card.getByLabel('Name', { exact: true })).toHaveValue('Canvas watch');
     await expect(card.getByLabel('Type', { exact: true })).toHaveValue('DAILY_WATCH');
     expect(await rules()).toEqual([]);
@@ -287,7 +290,7 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     await expect(page.locator('[data-automation-action="status"]')).toContainText('Automation active');
     const [rule] = await rules();
     expect(await rules()).toEqual([{ rule_id: expect.any(String), state: 'ACTIVE', kind: 'DAILY_WATCH', proposal_id: expect.stringMatching(/^canvas\.[a-f0-9]{24}$/) }]);
-    await reloadBuilder(page);
+    await openV2Canvas(page, true);
     await expect(card).toHaveAttribute('data-automation-state', 'ACTIVE');
     await expect(card).toContainText('Canvas watch');
     await expect(create).toHaveCount(0);
@@ -311,6 +314,7 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     await listed.getByRole('button', { name: 'Pause', exact: true }).click();
     await expect(listed).toContainText('Paused');
     await listed.getByRole('button', { name: 'Open in Canvas', exact: true }).click();
+    await revealCanvas(page);
     await expect(card).toHaveAttribute('data-automation-state', 'PAUSED');
     await expect(card.getByLabel('Time', { exact: true })).toHaveValue('10:15');
     await expect(card.getByLabel('Time zone', { exact: true })).toBeDisabled();
@@ -356,6 +360,7 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     // Open in Canvas: the card shows the rule's actual configuration, operation and pending proposal. Nothing is created or changed.
     await listed.getByText('Details and management', { exact: true }).click();
     await listed.getByRole('button', { name: 'Open in Canvas', exact: true }).click();
+    await revealCanvas(page);
     const card = page.getByRole('group', { name: 'Automation', exact: true });
     await expect(card).toHaveAttribute('data-automation-state', 'ACTIVE');
     await expect(card).toContainText('Page DCA');
@@ -383,13 +388,13 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     const owner = createTestWallet();
     await installJourneyWallet(page, [owner], { chain: '0x14a34' });
     await proveOwner(page, owner.address);
-    await openBuilder(page);
-    await page.getByRole('button', { name: 'Add send', exact: true }).click();
+    await openV2Canvas(page);
+    await addStep(page, 'Send');
     const send = page.locator('.build-flow-surface .react-flow__node-workflow').first();
     await send.getByRole('textbox', { name: /^Source amount/ }).fill('0.000001');
     await send.getByRole('textbox', { name: /^Source amount/ }).press('Enter');
     await expect.poll(async () => JSON.parse(await readWorkflowIr(page)).nodes.length).toBe(1);
-    await page.getByRole('button', { name: 'Add automation', exact: true }).click();
+    await addStep(page, 'Automation');
     const card = page.getByRole('group', { name: 'Automation', exact: true });
     await card.getByLabel('Name', { exact: true }).fill('Not a route');
     const from = (await page.locator('.react-flow__node-automation .react-flow__handle.source').boundingBox())!, to = (await send.locator('.composer-action-title').boundingBox())!;

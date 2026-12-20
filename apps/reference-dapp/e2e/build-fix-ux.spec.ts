@@ -7,7 +7,7 @@
 import { test, expect, installPassiveWallet, assertPassiveWallet, readWorkflowIr } from './fixtures';
 import type { Page, Route } from '@playwright/test';
 import { hashArtifactBytes } from '@defi-workflow-engine/workflow-contracts';
-import { openBuilder } from './build-entry-navigation';
+import { openBuilder, addCanvasStep } from './build-entry-navigation';
 import { setCanvasSwapSourceToUsdc } from './composer-authoring-fixtures';
 
 test.afterEach(async ({ page }) => { await assertPassiveWallet(page); });
@@ -30,7 +30,7 @@ async function settledViewport(page: Page) {
 /** A swap card whose amount applies on Enter (no Review/Apply step). */
 async function addSwap(page: Page, amount: string) {
   const before = await page.locator('.build-flow-surface .react-flow__node').count();
-  await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+  await addCanvasStep(page, 'swap');
   const card = page.locator('.build-flow-surface .composer-card').last();
   // Both swaps in this connection fixture spend USDC. Set the second card's input explicitly.
   if (before > 0) await setCanvasSwapSourceToUsdc(card);
@@ -158,7 +158,7 @@ test('a verified USD estimate is shown as an approximation (MOCKED here, labelle
   await installPassiveWallet(page, '0x2105');
   await page.route('**/api/build-estimate', mockedEstimate({ input: null, output: '2.49' }));
   await openBuilder(page);
-  await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+  await addCanvasStep(page, 'swap');
   const card = page.locator('.build-flow-surface .composer-card'), source = card.locator('.composer-amount'), destination = card.locator('.composer-destination-box');
   await expect(card.locator('.composer-chain')).toHaveText('Base');
   await card.getByRole('textbox', { name: 'Source amount (USDC)', exact: true }).fill('2.5');
@@ -187,7 +187,7 @@ test('BUILD-FLOFI-UX-FIX-003: with USD first, a token amount too long for the su
   await installPassiveWallet(page, '0x2105');
   await page.route('**/api/build-estimate', mockedEstimate({ input: null, output: '2.49' }, LONG));
   await openBuilder(page);
-  await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+  await addCanvasStep(page, 'swap');
   const card = page.locator('.build-flow-surface .composer-card'), destination = card.locator('.composer-destination-box');
   await card.getByRole('textbox', { name: 'Source amount (USDC)', exact: true }).fill('2.5');
   await destination.getByRole('button', { name: 'Show USD value first', exact: true }).click();
@@ -212,7 +212,7 @@ test('valueless test tokens never show a USD number, even when an estimate carri
   await installPassiveWallet(page, '0x14a34');
   await page.route('**/api/build-estimate', mockedEstimate({ input: '2.50', output: '2.49' }));
   await openBuilder(page);
-  await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+  await addCanvasStep(page, 'swap');
   const card = page.locator('.build-flow-surface .composer-card');
   await expect(card.locator('.composer-chain')).toHaveText('Base Sepolia');
   await card.getByRole('textbox', { name: 'Source amount (USDC)', exact: true }).fill('5');

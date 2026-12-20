@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def safety_files():
     paths = [STAGING_SYNC, GOVERNANCE, CONTRACTS, "scripts/guarded-release-browser.mjs", "scripts/governance_lite.py", "scripts/test_governance_lite.py",
-             "scripts/bootstrap-ci.py", "CLAUDE.md", "docs/SCOPE_GUARD.md", "package.json",
+             "scripts/bootstrap-ci.py", "AGENTS.md", "CLAUDE.md", "docs/SCOPE_GUARD.md", "package.json",
              "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc", DEPENDENCY_POLICY, SBOM_SCRIPT,
              "scripts/dependency_security.py", "scripts/sbom_verify.py", "scripts/function_traces.py",
              "scripts/client_artifact_scan.py", "scripts/ci-build-sentinels.sh", "LICENSES/Apache-2.0.txt", "LICENSES/AGPL-3.0-only.txt",
@@ -136,7 +136,7 @@ class GovernanceLite(unittest.TestCase):
 
     def test_f_required_file_removal_fails(self):
         for path in (GOVERNANCE, CONTRACTS, "scripts/governance_lite.py", "scripts/test_governance_lite.py",
-                     "CLAUDE.md", "docs/SCOPE_GUARD.md"):
+                     "AGENTS.md", "CLAUDE.md", "docs/SCOPE_GUARD.md"):
             files = dict(self.files)
             del files[path]
             self.assertTrue(control_errors(files), path)

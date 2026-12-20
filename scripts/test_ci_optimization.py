@@ -525,7 +525,7 @@ MAIN_SEPARATE_SUITES = {
 }
 # BUILD-FLOFI-CI-ARCHITECTURE-002 (intentional change): these two profiles of main run as parts, each its own profile with the same harness
 # settings, so CI can place them in different browser jobs. Together the parts run exactly the former spec list, each spec once, in its order.
-SPLIT_PROFILES = {'default-product': ['default-product-1', 'default-product-2'],
+SPLIT_PROFILES = {'default-product': ['default-product-1', 'default-product-2', 'default-product-v2'],
                   'execution-continuity': ['execution-continuity-1', 'execution-continuity-2', 'execution-continuity-3']}
 CRITICAL = ['copilot-learning', 'canvas-corrections', 'solana-wallet-refusal', 'supply-provenance', 'review-execute-recovery-components', 'solana-transfer-ux']
 
@@ -595,6 +595,17 @@ class BrowserPlan(unittest.TestCase):
         self.assertFalse({name for name in planned if name not in SPLIT_PROFILES} - set(profiles))
         # The OAuth-disabled route presentation is a distinct mode of the same spec, not a duplicate run.
         self.assertNotIn('GRYLOO_MCP_E2E', profiles['mcp-routes-oauth-disabled']['settings'])
+
+    def test_v2_journeys_and_rollback_new_visits(self):
+        plan = self.plan
+        migrated = {'copilot-learning', 'review-execute-recovery-components', *SPLIT_PROFILES['execution-continuity']}
+        self.assertTrue(migrated.issubset(plan['product']))
+        self.assertTrue(migrated.isdisjoint(plan['rollback']))
+        self.assertTrue({'editor-wallet-batch', 'editor-single-card', 'execution-continuity-new-visit'}.issubset(plan['rollback']))
+        visit = plan['profiles']['execution-continuity-new-visit']
+        self.assertEqual(visit['settings'], plan['profiles']['execution-continuity-3']['settings'])
+        self.assertEqual(visit['specs'], ['execution-continuity.spec.ts', '--grep',
+                                          'production regression: same MetaMask|lost second wallet response'])
 
     def test_each_profile_runs_exactly_once_in_every_ci_plan(self):
         plan = self.plan
@@ -756,18 +767,26 @@ class CiParity(unittest.TestCase):
 
     def test_p_caches_hold_only_digest_verified_raw_archives(self):
         saves = re.findall(r'(?m)^      - save_cache:\n          key: (.+)\n          paths:\n((?:            - .+\n)+)', self.circle)
-        self.assertEqual(len(saves), 2)
-        for key, paths in saves:
-            self.assertEqual(paths.strip().splitlines(), ['- /tmp/flofi-ci/archives'])
-            # A restored cache can write any path the job user can write: it must come from this branch, by exact key.
-            self.assertIn('-{{ .Branch }}-', key)
-            for script in ('bootstrap-ci.py', 'bootstrap-anvil.py', 'bootstrap-playwright.py', 'ci_archive_cache.py'):
+        tools = ['ci', 'anvil', 'playwright']
+        self.assertEqual(len(saves), len(tools))
+        for tool, (key, paths) in zip(tools, saves):
+            self.assertEqual(paths.strip().splitlines(), ['- /tmp/flofi-ci/archives/' + tool])
+            self.assertIn('linux-x64-' + tool + '-{{ .Branch }}-', key)
+            for script in ('bootstrap-' + tool + '.py', 'ci_archive_cache.py'):
                 self.assertIn('{{ checksum "scripts/' + script + '" }}', key)
+            self.assertIn('export FLOFI_CI_ARCHIVE_CACHE="$FLOFI_CI_ARCHIVE_CACHE/' + tool + '"', self.circle)
+        for path in ('.node-version', 'package.json', 'pnpm-lock.yaml'):
+            self.assertIn('{{ checksum "' + path + '" }}', saves[0][0])
         for script in ('bootstrap-ci.py', 'bootstrap-anvil.py', 'bootstrap-playwright.py'):
             self.assertIn('verified_archive(', (ROOT / 'scripts' / script).read_text(), script)
         restores = re.findall(r'(?m)^      - restore_cache:\n          keys:\n((?:            - .+\n)+)', self.circle)
-        self.assertEqual(len(restores), 1)
-        self.assertEqual([line.strip()[2:] for line in restores[0].splitlines()], [saves[0][0]])  # no prefix fallback
+        self.assertEqual([lines.strip() for lines in restores], ['- ' + key for key, _ in saves])  # one key each, no fallback key
+        for job, steps in self.certification.items():
+            restored = [step for name, step, _ in steps if name == 'restore_cache']
+            for tool in tools:
+                needed = tool == 'ci' or job.startswith('certification-browser-') or job == (
+                    'certification-static' if tool == 'playwright' else 'certification-checks')
+                self.assertEqual(sum('linux-x64-' + tool + '-' in step for step in restored), int(needed), (job, tool))
         self.assertNotRegex(self.circle, r'node_modules|\.next/cache|\.turbo|pnpm-store')
         # The workspace carries each job's ledger records and, from certification-build only, this revision's build artifact
         # (scripts/ci_build_artifact.py: revision- and lockfile-bound, digest-verified); never a cache, a store or node_modules.
@@ -862,6 +881,7 @@ class CiParity(unittest.TestCase):
 FAKE_PNPM = r"""#!/usr/bin/env bash
 # Stand-in for `pnpm --filter … exec playwright test …`: records the call, fails the configured spec.
 printf '%s\t%s\n' "$*" "${PLAYWRIGHT_JUNIT_OUTPUT_FILE:-}" >> "$FAKE_LOG"
+if [ -n "${FAKE_SURFACE_LOG:-}" ]; then printf '%s/%s/%s\n' "$FLOFI_APP_SURFACE" "$FLOFI_E2E_ROLLBACK" "${FLOFI_AUTOMATION_HANDOFF_MAINNET_NETWORKS:-}" >> "$FAKE_SURFACE_LOG"; fi
 if [ -n "${FLOFI_CANDIDATE_BASELINES:-}" ]; then printf '%s\t%s\n' "$FLOFI_CANDIDATE_BASELINES" "$*" >> "$FAKE_LOG.candidates"; fi
 out=""; prev=""
 for arg in "$@"; do [ "$prev" = "--output" ] && out="$arg"; prev="$arg"; done
@@ -911,6 +931,14 @@ class GuardedRunner(unittest.TestCase):
 
     def report(self, label):
         return json.loads((self.root / 'runner/flofi-ci-metrics/browser' / (label + '.json')).read_text())
+
+    def test_product_surface_does_not_inherit_rollback_or_handoff_policy(self):
+        log = self.root / 'surfaces'
+        for profile in ('product-v2', 'automations', 'chat-automations', 'auth-wallets-public', 'default-product-1'):
+            result = self.run_phase('profile', profile, FAKE_SURFACE_LOG=str(log), FLOFI_APP_SURFACE='legacy',
+                                    FLOFI_E2E_ROLLBACK='1', FLOFI_AUTOMATION_HANDOFF_MAINNET_NETWORKS='ethereum')
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(log.read_text().splitlines(), ['//base', '//', '//', '//', '/1/'])
 
     def test_passing_phase_records_timings_junit_and_isolated_artifacts(self):
         result = self.run_phase('critical')

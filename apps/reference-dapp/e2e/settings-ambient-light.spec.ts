@@ -2,7 +2,7 @@
 import { test, expect } from './fixtures';
 import { installSupplyWallet } from './supply-fixtures';
 import { configureCanvasAction } from './composer-authoring-fixtures';
-import { openBuilder, openEditorSection, reloadBuilder } from './build-entry-navigation';
+import { openBuilder, openEditorSection, reloadBuilder, addCanvasStep } from './build-entry-navigation';
 
 test('Settings switches toggle from either segment, the middle and edges with one keyboard stop each', async ({ page }) => {
   await installSupplyWallet(page); await openBuilder(page);
@@ -131,7 +131,7 @@ for (const theme of ['light', 'dark'] as const) {
   test(`${theme} spotlight preserves canvas cursors, editing, dragging and lifecycle geometry`, async ({ page }) => {
     await page.addInitScript(value => localStorage.setItem('flofi.theme', value), theme);
     await installSupplyWallet(page); await openBuilder(page);
-    await page.getByRole('button', { name: 'Add supply', exact: true }).click(); await configureCanvasAction(page, '1');
+    await addCanvasStep(page, 'supply'); await configureCanvasAction(page, '1');
     const graph = page.getByRole('region', { name: 'Workflow graph', exact: true });
     const canvas = page.getByRole('region', { name: 'Workflow canvas', exact: true });
     const cursorStyles = () => graph.evaluate(element => ['.react-flow__pane', '.react-flow__node', 'input', 'button', '.react-flow__handle']

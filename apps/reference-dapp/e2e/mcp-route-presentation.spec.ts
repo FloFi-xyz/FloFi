@@ -56,8 +56,8 @@ test.describe(`MCP route presentation (OAuth ${enabled ? 'enabled' : 'disabled'}
       await page.goto(path);
       await page.getByRole('link', { name: 'Go to FloFi', exact: true }).click();
       await expect(page).toHaveURL(/\/app$/);
-      await expect(navigationTrigger(page)).toBeVisible();
-      await expect(page.locator('.app-shell')).toHaveCount(1);
+      await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible();
+      await expect(page.locator('[data-appv2]')).toHaveCount(1);
       await expect(page.locator('.mcp-route-main')).toHaveCount(0);
     });
   }

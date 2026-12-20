@@ -17,7 +17,7 @@ import { createTestWallet } from '../../../packages/reference-reconciler/test/te
 import { createAccountStore } from '../src/accounts/account-store';
 import { ACCOUNT_SESSION_COOKIE, sealAccountSession, type AccountSessionToken } from '../src/accounts/account-session';
 import { APP_ORIGIN } from './app-origin';
-import { editorSectionAction, openBuilder, openEditorSection } from './build-entry-navigation';
+import { editorSectionAction, openBuilder, openEditorSection, expectWalletProvider } from './build-entry-navigation';
 import { expect, expectSimulationValid, test } from './fixtures';
 import { installJourneyWallet } from './journey-fixtures';
 
@@ -84,7 +84,7 @@ test('a simulated multi-step Canvas workflow starts the shared workflow run on /
   });
   const session = await signedInAccount(page, owner.address);
   await openBuilder(page);
-  await expect(page.locator('.header-wallet-provider')).toHaveAttribute('title', 'MetaMask');
+  await expectWalletProvider(page, 'MetaMask');
   await say(page, 'swap 1 USDC to WETH on Base Sepolia slippage 50 bps', 'Swap added to your workflow: 1 USDC');
   await say(page, 'swap 0.001 WETH to USDC on Base Sepolia slippage 50 bps', 'Swap added to your workflow: 0.001 WETH');
   await expect(cards(page)).toHaveCount(2);

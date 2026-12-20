@@ -42,12 +42,11 @@ Before publishing changes, scan the staged blobs with
 [local scanner and hook guide](engineering/CI.md#local-credential-scanning)
 for generated artifacts, a commit range, or opt-in commit checks.
 
-The existing `Governance` workflow/job runs one lightweight safety gate and its
+The CircleCI `governance` job runs one lightweight safety gate and its
 focused self-tests. It scans the current tree for secret indicators, detects
 obvious CI bypass/auto-merge changes, checks policy files and license copies,
 and checks whitespace. CircleCI scans introduced commits in the selected range using
-a full checkout. The local validator remains offline. The separate Contracts workflow
-retains broad product, dependency, audit, fork, browser and SBOM checks.
+a full checkout. The local validator remains offline. The CircleCI certification jobs retain product, dependency, audit, fork, browser and SBOM checks. GitHub Actions retains inactive backup workflows and active certified-main staging sync.
 
 Self-tests surface obvious disabling changes; they cannot make PR-controlled
 code tamper-proof. Owner review and owner-managed branch protection remain

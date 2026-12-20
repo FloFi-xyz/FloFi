@@ -17,7 +17,7 @@ import { installSolanaWallet, MOCKED_SOLANA_WALLET, signRequests } from './jupit
 import { createTestWallet, personalSignText, type TestWallet } from '../../../packages/reference-reconciler/test/test-wallet.ts';
 import type { BuildEstimateResult } from '../src/domain/build-estimate';
 import { replayProviderLogos } from './asset-logo-replay';
-import { openBuilder, openEditorSection, reloadBuilder } from './build-entry-navigation';
+import { openDiagnosticBuilder, openEditorSection, reloadBuilder, addCanvasStep } from './build-entry-navigation';
 
 const copilotSays = (page: Page) => page.getByRole('log', { name: 'Conversation' }).locator('.message.ai').last();
 async function ask(page: Page, text: string) {
@@ -26,7 +26,7 @@ async function ask(page: Page, text: string) {
 }
 const panel = (page: Page) => page.getByRole('region', { name: 'Universal cross-chain bridge' });
 test('Copilot keeps a destination question without buttons and resolves one token reply without repeating the request', async ({ page }) => {
-  await openBuilder(page);
+  await openDiagnosticBuilder(page);
   const before = await counters();
   await ask(page, 'quero bridge de 1 USDT da Solana para Robinhood Chain');
   // A Portuguese request is understood. A09 (intentional): a Portuguese request gets a Portuguese answer, whatever the interface language.
@@ -88,7 +88,7 @@ async function installEvmWallet(page: Page, wallet: TestWallet, mode: 'normal' |
   }, { owner: wallet.address, mode });
 }
 async function authorByChat(page: Page, sentence: string) {
-  await openBuilder(page);
+  await openDiagnosticBuilder(page);
   // Post-#254 hotfix (post-merge CI shard 8, also seen on PR #253's merge): the quote endpoint streams NDJSON, and Chromium can report that request
   // as cancelled (net::ERR_ABORTED) at the moment its last bytes reach the page — after the page has read and shown the estimate — so DevTools
   // keeps no body for a later `response.json()`. The test therefore reads the endpoint's own answer as it passes to the page, unchanged (the same
@@ -216,8 +216,8 @@ test('a Phantom wallet that adds its verified Lighthouse protections still signs
 test('a new Canvas Bridge card on mainnet offers Solana and applies a universal bridge (existing Router pairs keep their own card)', async ({ page }) => {
   const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
   await installEvmWallet(page, wallets.evm);
-  await openBuilder(page);
-  await page.getByRole('button', { name: 'Add bridge', exact: true }).click();
+  await openDiagnosticBuilder(page);
+  await addCanvasStep(page, 'bridge');
   const card = page.locator('.build-flow-surface .composer-card');
   await card.getByRole('textbox').fill('12');
   await card.getByRole('button', { name: 'Configure source asset', exact: true }).click();
@@ -247,9 +247,9 @@ test('a new Canvas Bridge card on mainnet offers Solana and applies a universal 
 test('a new Canvas Bridge card offers Bitcoin as a source, only verified destinations, and runs it on the Bitcoin-origin path', async ({ page }) => {
   const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
   await installEvmWallet(page, wallets.evm);
-  await openBuilder(page);
+  await openDiagnosticBuilder(page);
   const before = await counters();
-  await page.getByRole('button', { name: 'Add bridge', exact: true }).click();
+  await addCanvasStep(page, 'bridge');
   const card = page.locator('.build-flow-surface .composer-card');
   await card.getByRole('textbox').fill('0.001');
   const source = card.getByRole('button', { name: 'Configure source asset', exact: true }), destination = card.getByRole('button', { name: 'Configure destination asset', exact: true });
@@ -284,7 +284,7 @@ test('a new Canvas Bridge card offers Bitcoin as a source, only verified destina
 });
 
 test('the chat reads a Bitcoin-origin conversion into a locked card completed in the chat', async ({ page }) => {
-  await openBuilder(page);
+  await openDiagnosticBuilder(page);
   await ask(page, 'bridge 50000 sats to USDC on Base to 0x2222222222222222222222222222222222222222');
   const conversation = page.getByRole('log', { name: 'Conversation' });
   await expect(conversation).toContainText('Here is your conversion from Bitcoin: 0.0005 BTC to USDC on Base, delivered to 0x2222…2222.');
@@ -384,8 +384,8 @@ test('P0 simulation infrastructure failure has a safe specific message and a sup
 
 test('P0 Canvas independently selects Base USDC and Arbitrum WETH and applies the same universal bridge', async ({ page }) => {
   await installEvmWallet(page, wallets.evm);
-  await openBuilder(page);
-  await page.getByRole('button', { name: 'Add bridge', exact: true }).click();
+  await openDiagnosticBuilder(page);
+  await addCanvasStep(page, 'bridge');
   const card = page.locator('.build-flow-surface .composer-card');
   await card.getByRole('textbox').fill('1');
   await card.getByRole('button', { name: 'Configure source asset', exact: true }).click();
@@ -405,8 +405,8 @@ test('P0 Canvas independently selects Base USDC and Arbitrum WETH and applies th
 
 test('PR #254 follow-up: a universal bridge applies a max price difference preset at once; Enter applies a typed value; Escape discards it', async ({ page }) => {
   await installEvmWallet(page, wallets.evm);
-  await openBuilder(page);
-  await page.getByRole('button', { name: 'Add bridge', exact: true }).click();
+  await openDiagnosticBuilder(page);
+  await addCanvasStep(page, 'bridge');
   const card = page.locator('.build-flow-surface .composer-card'), revision = page.locator('.summary-bar');
   await card.getByRole('textbox').fill('1');
   await card.getByRole('button', { name: 'Configure source asset', exact: true }).click();

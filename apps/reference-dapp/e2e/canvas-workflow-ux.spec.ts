@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test';
 import { test, expect, installPassiveWallet, assertPassiveWallet, readWorkflowIr, sendChatCommand } from './fixtures';
 import { replayProviderLogos } from './asset-logo-replay';
 import { workflowOrder, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
-import { continueToBuilder, openBuilder, openEditorSection, useDockedToolbar, useToolbarRail } from './build-entry-navigation';
+import { continueToBuilder, openBuilder, openEditorSection, useDockedToolbar, useToolbarRail, addCanvasStep } from './build-entry-navigation';
 import { chooseLanguage } from './app-origin';
 const cards = (page: Page) => page.locator('.build-flow-surface .react-flow__node');
 const viewport = (page: Page) => page.locator('.build-flow-surface .react-flow__viewport');
@@ -20,7 +20,7 @@ test('a followed Send uses the swap output and the same workflow survives stage 
   await open(page);
   await say(page, 'swap 1 USDC to WETH on Arbitrum One');
   await visibleCards(page, 1);
-  await page.getByRole('button', { name: 'Add send', exact: true }).click();
+  await addCanvasStep(page, 'transfer');
   const send = cards(page).last();
   await expect(send.getByRole('textbox', { name: 'Source amount (WETH)' })).toHaveValue('0');
   await expect(send.locator('.composer-network-badge').first()).toHaveAttribute('aria-label', 'Arbitrum One network');
@@ -246,7 +246,7 @@ test('UX-009/010 repeated Send cards retain links and the manual viewport throug
 // FIX-BRIDGE-CATALOG-CANCEL-001: the visual card uses the same catalogs as the inspector; live metadata never proves a route.
 test('Bridge picker searches independent Arbitrum and Robinhood catalogs and authors a canonical non-legacy asset pair', async ({ page, networkGuard }, testInfo) => {
   await open(page);
-  await page.getByRole('button', { name: 'Add bridge', exact: true }).click();
+  await addCanvasStep(page, 'bridge');
   const card = cards(page).last();
   await card.getByRole('button', { name: 'Configure source asset', exact: true }).click();
   let picker = page.getByRole('region', { name: 'Source bridge picker', exact: true });
@@ -288,7 +288,7 @@ test('Bridge picker searches independent Arbitrum and Robinhood catalogs and aut
 
 test('Bridge picker offers searchable metadata on all five mainnets and refuses to infer route availability', async ({ page, networkGuard }) => {
   await open(page); await page.route('https://img.jup.ag/**', route => route.fulfill({ status: 404, body: '' }));
-  await page.getByRole('button', { name: 'Add bridge', exact: true }).click();
+  await addCanvasStep(page, 'bridge');
   const card = cards(page).last();
   await card.getByRole('button', { name: 'Configure source asset', exact: true }).click();
   const picker = page.getByRole('region', { name: 'Source bridge picker', exact: true });

@@ -15,7 +15,7 @@ import { createCoinGeckoOnchainProvider } from '../server/coingecko-onchain';
 import { createMarketDiscovery } from '../server/market-discovery';
 import { createPortfolioIntelligence } from '../server/portfolio-intelligence';
 import { createTokenIntelligence } from '../server/token-intelligence';
-import { BONK, HOLDINGS, NO_PRICE, OTHER, OTHER_USDC, OWNER, provider as portfolioProvider, USDC, walletReader, WIF, WSOL } from '../test-utils/portfolio-fixtures';
+import { BONK, HOLDINGS, NO_PRICE, NOW as FIXTURE_NOW, OTHER, OTHER_USDC, OWNER, provider as portfolioProvider, USDC, walletReader, WIF, WSOL } from '../test-utils/portfolio-fixtures';
 import type { PortfolioReadPort } from './account';
 import type { McpWalletOwner } from './config';
 import { credential, gatewayEnv, session } from './gateway.test-harness';
@@ -81,7 +81,9 @@ function marketPort(env: Record<string, string> = { COINGECKO_API_KEY: KEY }) {
     discover: (mode, request) => mode === 'trending' ? discovery.trending(request) : mode === 'new' ? discovery.newPools(request)
       : mode === 'search' ? discovery.search({ ...request, query: request.query ?? '' }) : discovery.screen(request),
     research: request => intelligence.research(request),
-    portfolio: (wallet, request) => createPortfolioIntelligence({ wallet, provider: holdings.provider }).analyze(request),
+    // The fixtures' wallet read and daily candles are dated at their own fixed instant, so the analysis reads that same clock: with the
+    // real one the 7-day start candle drifts out of tolerance as the calendar moves on (it did on 2026-12-20).
+    portfolio: (wallet, request) => createPortfolioIntelligence({ wallet, provider: holdings.provider, now: () => FIXTURE_NOW }).analyze(request),
   };
   return { port, fetcher, holdingsFetcher: holdings.fetcher };
 }

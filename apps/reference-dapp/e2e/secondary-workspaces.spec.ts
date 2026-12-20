@@ -4,7 +4,7 @@ import { installSupplyWallet, SUPPLY_OWNER } from './supply-fixtures';
 import { configureCanvasAction } from './composer-authoring-fixtures';
 import { selectSettingsTheme } from './settings-fixtures';
 import type { Page } from '@playwright/test';
-import { closeNavigation, editorSteps, expectEditorSection, navigateTo, navigationLink, navigationTrigger, openBuilder, openEditorSection, openNavigation } from './build-entry-navigation';
+import { closeNavigation, editorSteps, expectEditorSection, navigateTo, navigationLink, navigationTrigger, openBuilder, openEditorSection, openNavigation, addCanvasStep, walletInfo } from './build-entry-navigation';
 
 const workspaces = ['Credentials', 'Agents', 'Passkeys'] as const;
 function watchErrors(page: Page) {
@@ -41,7 +41,7 @@ for (const theme of ['light', 'dark'] as const) {
       for (const method of ['create', 'get'] as const) Object.defineProperty(navigator.credentials, method, { configurable: true, value: async () => { state.credentialCalls.push(method); return null; } });
     }, theme);
     await installSupplyWallet(page); await openBuilder(page);
-    await expect(page.locator('.build009-wallet-info')).toBeVisible();
+    await expect(walletInfo(page)).toBeVisible();
     await page.evaluate(() => { (window as unknown as { shellMarker: string }).shellMarker = 'persistent-shell'; });
     for (const label of workspaces) {
       await navigateWorkspace(page, label);
@@ -121,7 +121,7 @@ for (const theme of ['light', 'dark'] as const) {
       const response = await page.goto(`/app/${label.toLowerCase()}`);
       expect(response?.status()).toBe(200);
       await expect(page.getByRole('heading', { name: label, level: 1 })).toBeVisible();
-      await expect(page.locator('.build009-wallet-info')).toBeVisible();
+      await expect(walletInfo(page)).toBeVisible();
       await page.evaluate(() => document.fonts.ready);
       for (const width of [320, 375, 768, 1024, 1440]) {
         await page.setViewportSize({ width, height: 900 });
@@ -151,9 +151,9 @@ for (const theme of ['light', 'dark'] as const) {
     const errors = watchErrors(page);
     await page.addInitScript(value => localStorage.setItem('flofi.theme', value), theme);
     await installSupplyWallet(page); await openBuilder(page);
-    await expect(page.locator('.build009-wallet-info')).toBeVisible();
+    await expect(walletInfo(page)).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
-    await page.getByRole('button', { name: 'Add supply', exact: true }).click(); await configureCanvasAction(page, '1');
+    await addCanvasStep(page, 'supply'); await configureCanvasAction(page, '1');
     const measurements: Record<string, Awaited<ReturnType<typeof stageGeometry>>> = {};
     for (const width of [320, 375, 768, 1024, 1440]) {
       await page.setViewportSize({ width, height: 900 });

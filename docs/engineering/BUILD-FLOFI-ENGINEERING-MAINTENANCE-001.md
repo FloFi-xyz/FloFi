@@ -37,6 +37,11 @@ finishes to share its package outputs would introduce a new wait on the critical
   from 382.2–464.2 to 430.9–433.2 seconds. This excludes setup, contention and queueing.
   All 66 profiles and all 18 required stages remain. The ledger also rejects inconsistent exit codes,
   nonfinite or negative durations and browser spec drift.
+- The final refresh uses the 65 product timings from certified revision `d4b78711`. The new
+  rollback profile for two new-tab cases brings the total to 67 including composition.
+  The existing balancer estimates 446–448 seconds per shard across ten shards. It uses
+  the median for the new profile. The five migrated profiles still use their last certified
+  timings from before the V2 switch.
 - An MCP request-scoping test depended on a live loopback token-list server and timed out twice.
   Feed the existing Base fixture through the real catalog parser and restore fetch after each test.
   The original timeout and all five independent reads remain.

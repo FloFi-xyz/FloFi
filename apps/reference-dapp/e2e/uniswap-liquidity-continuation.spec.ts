@@ -18,7 +18,7 @@ import { createFileExecutionStorage } from '@defi-workflow-engine/reference-exec
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { test, expect, openSimulationDetails } from './fixtures';
 import { advanceUniswapHarness, installUniswapWallet, resetUniswapHarness, uniswapHarnessRpc, walletSends, UNI_E2E_OWNER as owner } from './uniswap-liquidity-fixtures';
-import { openBuilder, openEditorSection, reloadBuilder } from './build-entry-navigation';
+import { openEditorSection, reloadBuilder, openDiagnosticBuilder } from './build-entry-navigation';
 import { createUniswapLiquidityService, type UniswapLiquidityService } from '../src/server/uniswap-liquidity-service';
 import { createBaseSepoliaReadRpc, UNISWAP_LIQUIDITY_RPC_METHODS } from '../src/server/public-testnet-rpc';
 import { UNI_MOCK_CODE_PINS, UNI_MOCK_RPC_URL } from '../src/server/uniswap-liquidity-mock';
@@ -56,7 +56,7 @@ test.beforeEach(async () => { await resetUniswapHarness(); });
 test('a Review that expires between the two approvals: the browser recovers the run with its confirmed approval and "Simulate again" refreshes the same run', async ({ page }) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   await installUniswapWallet(page);
-  await openBuilder(page);
+  await openDiagnosticBuilder(page);
   // The workflow is written in the chat. The pool's MOCKED price is about 159 USDC per WETH: the range is around it.
   await page.locator('#mock-prompt').fill('add liquidity 10 USDC and 0.005 WETH from 140 to 180 USDC per WETH on Base Sepolia slippage 100 bps');
   await page.locator('.chat-form button[type=submit]').click();
