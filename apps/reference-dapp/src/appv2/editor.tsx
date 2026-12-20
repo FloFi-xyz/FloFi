@@ -20,8 +20,9 @@ import { StageCardMotion } from './stage-card-motion';
 import { CompactOptionsContext } from '../components/compact-options';
 import { ExecutionDetailsInCardContext } from '../components/execute-workspace';
 import { assetPickerPresentation } from './asset-picker';
-import { CHAT, closeCanvas, dragChatTo, openCanvas, repeatRequestedAt, setChatCollapsed, setChatWidth, settleRepeat, useCanvasState } from './canvas-state';
+import { PrivateChatHost, usePrivateMode, CHAT, closeCanvas, dragChatTo, openCanvas, repeatRequestedAt, setChatCollapsed, setChatWidth, settleRepeat, useCanvasState } from './canvas-state';
 import { ActionIcon } from '../components/action-icon';
+import { usePrivateOperationRunning } from '../privacy/activity';
 import { Icon, paths } from './icons';
 import styles from './editor.module.css';
 
@@ -48,7 +49,7 @@ const MENU: readonly { readonly title: string; readonly rows: readonly (readonly
   { title: 'More', rows: [['stocks'], ['automation']] },
 ];
 /** Each row's mark: the Canvas cards' own action icons (`ActionIcon`); a paired row (Lend · Withdraw, Borrow · Repay) shows its first action's. */
-const ICONS: Readonly<Record<string, Parameters<typeof ActionIcon>[0]['action']>> = { swap: 'swap', bridge: 'bridge', transfer: 'transfer', batch: 'batch',
+const ICONS: Readonly<Record<string, Parameters<typeof ActionIcon>[0]['action']>> = { deposit: 'supply', payroll: 'batch', swap: 'swap', bridge: 'bridge', transfer: 'transfer', batch: 'batch',
   pool: 'pool', supply: 'supply', withdraw: 'withdraw', borrow: 'borrow', repay: 'repay', lending: 'lending', stocks: 'stocks', automation: 'automation' };
 const GROUP_ICONS: Readonly<Record<string, keyof typeof paths>> = { Move: 'route', Yield: 'percent', More: 'grid' };
 const NAMES: Readonly<Record<string, string>> = { swap: 'Swap', bridge: 'Bridge to another network', transfer: 'Send', batch: 'Send to several wallets',
@@ -93,8 +94,10 @@ function AddStep({ head }: { head: CanvasHeadView }) {
     window.addEventListener('resize', fit); window.visualViewport?.addEventListener('resize', fit);
     return () => { window.removeEventListener('resize', fit); window.visualViewport?.removeEventListener('resize', fit); };
   }, [open]);
-  const name = (action: string) => tr(NAMES[action] ?? action);
-  const groups = menuRows(head.groups.flat(), query, name);
+  const offered = head.groups.flat();
+  const name = (action: string) => head.privateMode ? offered.find(item => item.action === action)!.label : tr(NAMES[action] ?? action);
+  const groups = head.privateMode ? [{ title: 'Private mode', rows: offered.filter(item => plain(item.label).includes(plain(query.trim()))).map(item => [item]) }].filter(group => group.rows.length)
+    : menuRows(offered, query, name);
   const close = useCallback((returnFocus: boolean) => { setOpen(false); setQuery(''); if (returnFocus) button.current?.focus({ preventScroll: true }); }, []);
   useEffect(() => {
     if (!open) return;
@@ -138,7 +141,7 @@ function AddStep({ head }: { head: CanvasHeadView }) {
         </div>)}
         {groups.length === 0 && <p className={styles.menuEmpty} role="status">{tr('No step matches.')}</p>}
       </div>
-      <p className={styles.menuNote}>{tr('Or ask in the chat: “then swap it all for SOL”.')}</p>
+      {!head.privateMode && <p className={styles.menuNote}>{tr('Or ask in the chat: “then swap it all for SOL”.')}</p>}
     </div>}
   </div>;
 }
@@ -156,6 +159,11 @@ function CanvasTools({ head, save }: { head: CanvasHeadView; save(): void }) {
     document.addEventListener('pointerdown', outside);
     return () => document.removeEventListener('pointerdown', outside);
   }, [more]);
+  // Private step names and status stay out of analytics, as on every private surface.
+  if (head.privateMode) return <div className="ph-no-capture" style={{ display: 'contents' }}>
+    <span className={styles.paused} role="status">{head.privateCount} · {head.privateStatus}</span>
+    <AddStep head={head}/>
+  </div>;
   if (head.runActive) return <span className={styles.paused} role="status">{tr('Editing paused during execution')}</span>;
   // APPV2 (FRONTEND-UX-6a): the menu closes with its item; chosen from the keyboard, focus returns to its button before the action runs (an
   // action may move it on).
@@ -278,6 +286,10 @@ function PlanCard({ view, staged, closer }: { view: ShellView; staged: boolean; 
 
 export function EditorArea({ view, title }: { view: ShellView; title: string }) {
   const { t: tr } = useLocale();
+  const privateMode = usePrivateMode();
+  // A running private operation keeps its Review mounted where it started (Chat or Canvas).
+  const privateRunning = usePrivateOperationRunning();
+  const [privateHost, setPrivateHost] = useState<HTMLDivElement | null>(null);
   const { open, repeat, chatWidth, chatCollapsed } = useCanvasState();
   const chrome = useEditorChrome();
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
@@ -313,7 +325,7 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
   const showChat = () => { setChatCollapsed(false); requestAnimationFrame(() => hider.current?.focus({ preventScroll: true })); };
   const save = view.saveWorkflow;
   // The Canvas header's controls are drawn by the Canvas (its own state and actions) into this header.
-  const head = useCallback((canvas: CanvasHeadView) => slot ? createPortal(<CanvasTools head={canvas} save={save}/>, slot) : null, [slot, save]);
+  const head = useCallback((canvas: CanvasHeadView) => slot && privateMode === !!canvas.privateMode ? createPortal(<CanvasTools key={String(privateMode)} head={canvas} save={save}/>, slot) : null, [slot, save, privateMode]);
 
   // "Show step" / "View in plan" (the conversation's own links to a card) bring the Canvas into view first: its focus event then finds it shown.
   useEffect(() => {
@@ -368,7 +380,7 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
    * on a stage that is not the Canvas itself (Simulate, Execute, or a configuration to finish first) — that stage's existing panels. The
    * Canvas keeps its place (mounted, hidden) while its stage is the one shown, so opening it finds the same cards, selection and view.
    */
-  const stagedInChat = !open && (view.tab !== 'Build' || view.area === 'incomplete');
+  const stagedInChat = !privateMode && !open && (view.tab !== 'Build' || view.area === 'incomplete');
   // BUILD-FLOFI-UX-AUTOMATION-001: an empty plan has nothing to simulate: no card, unless an execution of it is followed (Execute keeps its records).
   const planned = !open && (view.steps > 0 || Boolean(view.drafts?.length) || stagedInChat && view.tab === 'Execute');
   const conversation = useMemo<CopilotPresentation>(() => ({ after: planned ? <PlanCard view={view} staged={stagedInChat} closer={closer}/> : undefined, reviews: !open }), [planned, stagedInChat, open, view]);
@@ -397,19 +409,19 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
     <section id={chatId} className={styles.chat} aria-label={tr('Conversation')} inert={hidden}>
       <header className={styles.head}>
         {/* The plan's name: the existing rename control (session identity only; it is the name a saved plan is given). */}
-        <div className={styles.title} title={title}>{chrome.rename ? <WorkflowName name={view.workflowName} shownName={title} rename={chrome.rename}/> : <h1>{title}</h1>}</div>
+        <div className={styles.title} title={privateMode ? undefined : title}>{privateMode ? <h1><Icon size={16}>{paths.ghost}</Icon> {tr('Private mode')}</h1> : chrome.rename ? <WorkflowName name={view.workflowName} shownName={title} rename={chrome.rename}/> : <h1>{title}</h1>}</div>
         <div className={styles.headActions} inert={open}>
           {/* The Canvas's own Save, where its result is shown (the Create stage). */}
-          {view.tab === 'Build' && <button type="button" className={styles.pill} onClick={save}>{tr('Save plan')}</button>}
-          <button ref={opener} type="button" className={styles.pill} aria-expanded={open} data-layout-toggle="" onClick={show}><Icon size={16}>{paths.canvas}</Icon>{tr('Open canvas')}</button>
+          {!privateMode && view.tab === 'Build' && <button type="button" className={styles.pill} onClick={save}>{tr('Save plan')}</button>}
+          <button ref={opener} type="button" className={styles.pill} aria-expanded={open} data-layout-toggle="" disabled={privateMode && privateRunning} onClick={show}><Icon size={16}>{paths.canvas}</Icon>{tr(privateMode ? 'Build on the canvas' : 'Open canvas')}</button>
         </div>
         {/* Beside the Canvas: collapses the conversation (presentation only; it stays mounted, and the Canvas takes the room). */}
         {open && <button ref={hider} type="button" className={`${styles.iconButton} ${styles.hideChat}`} aria-label={tr('Hide conversation')} title={tr('Hide conversation')}
           aria-expanded={!hidden} aria-controls={chatId} data-layout-toggle="" onClick={hideChat}><Icon>{paths.sidebar}</Icon></button>}
       </header>
-      {view.saveStatus && <div className={styles.status}>{view.saveStatus}</div>}
+      {!privateMode && view.saveStatus && <div className={styles.status}>{view.saveStatus}</div>}
       {/* The one conversation panel (the shell's element), in the approved conversation's look; the plan card is its last element. */}
-      <div className={styles.conversation}><CopilotPresentationContext.Provider value={conversation}>{view.chat}</CopilotPresentationContext.Provider></div>
+      {privateMode ? <div ref={setPrivateHost} className={styles.conversation}/> : <div className={styles.conversation}><CopilotPresentationContext.Provider value={conversation}>{view.chat}</CopilotPresentationContext.Provider></div>}
     </section>
 
     <section ref={canvasSection} className={styles.canvas} aria-label={tr('Plan canvas')} inert={!open}>
@@ -420,16 +432,16 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
         <header className={`${styles.head} ${styles.canvasHead}`}>
           {hidden && <button ref={shower} type="button" className={styles.iconButton} aria-label={tr('Show conversation')} title={tr('Show conversation')}
             aria-expanded={false} aria-controls={chatId} onClick={showChat}><Icon>{paths.sidebar}</Icon></button>}
-          <div className={styles.stages}>{chrome.stepper}</div>
+          <div className={styles.stages}>{privateMode ? <span title={tr('Private mode')}><Icon size={18}>{paths.ghost}</Icon> {tr('Private mode')}</span> : chrome.stepper}</div>
           <div className={styles.tools}>
             <div ref={setSlot} className={styles.slot}/>
-            <button ref={closer} type="button" className={styles.round} aria-label={tr('Close canvas')} title={tr('Close canvas')} onClick={close}><Icon size={16} stroke={1.9}>{paths.close}</Icon></button>
+            <button ref={closer} type="button" className={styles.round} aria-label={tr('Close canvas')} title={tr('Close canvas')} disabled={privateMode && privateRunning} onClick={close}><Icon size={16} stroke={1.9}>{paths.close}</Icon></button>
           </div>
         </header>
         {/* The stage shown: the existing one, under the class its stylesheets expect. Its header's controls are drawn above, once. */}
         {/* The cards' token, bridge and Stocks panels open as the V2 token and network selector (`asset-picker.tsx`; the same choices); a
             card's settings name long choices briefly, with the selected one's explanation under the field (`compact-options.tsx`). */}
-        {!stagedInChat && <CanvasHeadContext.Provider value={head}><EditorChromeProvider value={{ ...chrome, stepper: null }}>
+        {!stagedInChat && <PrivateChatHost.Provider value={{ host: privateHost, interpret: view.conversation?.interpretPrivate }}><CanvasHeadContext.Provider value={head}><EditorChromeProvider value={{ ...chrome, stepper: null }}>
           <AssetPickerPresentationContext.Provider value={assetPickerPresentation}><CompactOptionsContext.Provider value={true}><CardAmountAssistContext.Provider value={AmountAssist}><ExecutionDetailsInCardContext.Provider value={true}>
             {/* A mouse wheel zooms Simulate's and Execute's Canvas at the cursor too, as it does Create's (the existing wheel navigation); their
                 view is fitted once on entry and never written into Create's. */}
@@ -437,7 +449,7 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
               <div className={`app-shell ${styles.stage}`}>{view.body}</div>
             </StageViewportContext.Provider></CanvasWheelZoomContext.Provider>
           </ExecutionDetailsInCardContext.Provider></CardAmountAssistContext.Provider></CompactOptionsContext.Provider></AssetPickerPresentationContext.Provider>
-        </EditorChromeProvider></CanvasHeadContext.Provider>}
+        </EditorChromeProvider></CanvasHeadContext.Provider></PrivateChatHost.Provider>}
       </div>
     </section>
 
@@ -448,6 +460,6 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
       onPointerDown={onResizeStart} onDoubleClick={() => setChatCollapsed(!chatCollapsed)} onKeyDown={onResizeKey}/>}
 
     {/* Beside the Canvas, the stage's existing footer (its summary, status and one action) closes the Canvas column. */}
-    {open && <div className={`app-shell ${styles.foot}`} data-v2-foot="">{view.footer}</div>}
+    {open && !privateMode && <div className={`app-shell ${styles.foot}`} data-v2-foot="">{view.footer}</div>}
   </div></div></TextReplacements>;
 }

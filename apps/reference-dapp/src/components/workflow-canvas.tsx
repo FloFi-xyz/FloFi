@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
-import type { PrivateCanvasProjection } from '../domain/cloak-workflow';
+import type { PrivateGraph } from './cloak-workflow';
+import { canvasState, usePrivateMode } from '../appv2/canvas-state';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { useLocale } from '../i18n/locale';
 
@@ -16,7 +17,7 @@ import { checkRecipient, recipientPolicy } from '../domain/recipient-address';
 import { lendingAmountLabel, lendingNodeAsset, lendingReservesFor } from '../domain/supply-authoring';
 import { lendingCardFunding } from '../domain/lending-card-catalog';
 import { lazy, Suspense, Fragment, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ReactFlow, getNodesBounds, Background, Handle, NodeToolbar, Position, useNodesInitialized, useNodesState, useReactFlow, useStore, useStoreApi, useUpdateNodeInternals, type Node, type NodeChange, type NodeProps, type ReactFlowState, type FinalConnectionState, type Viewport, MarkerType } from '@xyflow/react';
+import { ReactFlow, Panel, getNodesBounds, Background, Handle, NodeToolbar, Position, useNodesInitialized, useNodesState, useReactFlow, useStore, useStoreApi, useUpdateNodeInternals, type Node, type Edge, type NodeChange, type NodeProps, type ReactFlowState, type FinalConnectionState, type Viewport, MarkerType } from '@xyflow/react';
 import { MOCKED_CHAIN_PROFILE, type Symbol } from '@defi-workflow-engine/reference-linter';
 import { amountOf } from '../domain/commands';
 import { bridgeDetails } from '../domain/bridge-authoring';
@@ -123,6 +124,7 @@ function WorkflowCard({ data }: NodeProps) {
     <Handle type="source" position={Position.Right} isConnectable={!card.composition && !card.supply} />
   </div>;
 }
+const PrivateEntry = process.env.FLOFI_CLOAK_REVISION ? lazy(() => import('../appv2/private-entry')) : null;
 const PrivateCanvasTools = process.env.FLOFI_CLOAK_REVISION ? lazy(() => import('./cloak-workflow')) : null;
 // React Flow sees only empty slots, ordinals and ordering links. The lazy browser-local
 // composer mounts its own fields in the slots and owns their entire lifetime.
@@ -146,6 +148,7 @@ type FitPadding = typeof COMPOSER_FIT_PADDING | typeof RAIL_FIT_PADDING | typeof
  * Draft proposals, parameter edits, connections and layout changes cannot arm it.
  */
 function InsertionViewport({ workflowId, ids, padding = COMPOSER_FIT_PADDING }: { workflowId: string; ids: readonly string[]; padding?: FitPadding }) {
+  const privateMode = usePrivateMode();
   const initialized = useNodesInitialized();
   const { readCanvasViewport } = useWorkflow();
   const { fitView, setViewport } = useReactFlow();
@@ -166,7 +169,7 @@ function InsertionViewport({ workflowId, ids, padding = COMPOSER_FIT_PADDING }: 
     const state = store.getState();
     if (restored.current !== workflowId) {
       restored.current = workflowId;
-      const saved = readCanvasViewport?.(state.width, state.height);
+      const saved = !privateMode && readCanvasViewport?.(state.width, state.height);
       if (saved) { void setViewport(saved, { duration: 0 }); return; }
     }
     const bounds = getNodesBounds(ids.map(id => state.nodeLookup.get(id)!));
@@ -176,7 +179,7 @@ function InsertionViewport({ workflowId, ids, padding = COMPOSER_FIT_PADDING }: 
         x + (bounds.x + bounds.width) * zoom <= state.width - 32 &&
         y + (bounds.y + bounds.height) * zoom <= state.height - 90) return;
     void fitView({ nodes: ids.map(id => ({ id })), padding, minZoom: 0.35, maxZoom: 1.1, duration: 180 });
-  }, [workflowId, ids, initialized, measured, fitView, setViewport, store, padding, readCanvasViewport]);
+  }, [workflowId, ids, initialized, measured, fitView, setViewport, store, padding, readCanvasViewport, privateMode]);
   return null;
 }
 /** BUILD-FLOFI-MAINNET-PRODUCT-001: `lending` (Supply → Borrow → Swap) exists only on Base Sepolia, so the Mainnet-only product does not offer it. */
@@ -468,7 +471,8 @@ type BuildCanvasProps = { environment?: WalletEnvironment; selectedId: string | 
  * header drawn its way. It owns no workflow, card or selection state.
  */
 export type CanvasHeadAction = { readonly action: string; readonly label: string; readonly disabled: boolean; add(): void };
-export type CanvasHeadView = { readonly runActive: boolean; readonly groups: readonly (readonly CanvasHeadAction[])[];
+export type CanvasHeadView = { readonly privateMode?: boolean; readonly privateCount?: number; readonly privateStatus?: string;
+  readonly runActive: boolean; readonly groups: readonly (readonly CanvasHeadAction[])[];
   readonly undo: { readonly disabled: boolean; run(): void }; readonly redo: { readonly disabled: boolean; run(): void };
   readonly automate?: (() => void) | undefined };
 export const CanvasHeadContext = createContext<((view: CanvasHeadView) => ReactNode) | null>(null);
@@ -517,11 +521,13 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
   useEffect(() => { if (bitcoinDestinationShown) void loadSavedRecipients({ ifStale: true }); }, [bitcoinDestinationShown, savedIdle]);
   const [selectedIds, setSelectedIds] = useState<readonly string[]>(() => selectedId ? [selectedId] : []);
   const selectedIdsRef = useRef<readonly string[]>(selectedId ? [selectedId] : []);
+  const privateMode = usePrivateMode();
+  const [privateGraph, setPrivateGraph] = useState<PrivateGraph | null>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
   const rememberView = useCallback((view: Viewport) => {
     const surface = surfaceRef.current;
-    if (surface) rememberCanvasViewport?.(view, surface.clientWidth, surface.clientHeight);
-  }, [rememberCanvasViewport]);
+    if (!privateMode && surface) rememberCanvasViewport?.(view, surface.clientWidth, surface.clientHeight);
+  }, [rememberCanvasViewport, privateMode]);
   const marqueeCleanup = useRef<(() => void) | null>(null);
   const [marquee, setMarquee] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const ignorePaneClick = useRef(false);
@@ -642,6 +648,21 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
   }, [workflow]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      // The public selection stays untouched behind the private Canvas.
+      if (privateMode) {
+        if (!privateGraph || !canvasState().open || runActive || event.defaultPrevented || event.isComposing || event.repeat ||
+          event.altKey || event.metaKey || event.ctrlKey || isTextEntry(event.target) || !(event.target instanceof Element) ||
+          event.target.closest('dialog[open], [role="dialog"], [role="menu"]') ||
+          (event.target !== document.body && !surfaceRef.current?.contains(event.target))) return;
+        const id = event.target.closest('.react-flow__node-privateStep')?.getAttribute('data-id');
+        const index = privateGraph.slots.findIndex(slot => slot.id === id);
+        if (event.key === 'Escape') privateGraph.select(null);
+        else if ((event.key === 'Enter' || event.key === ' ') && index >= 0 && !event.target.closest('button')) privateGraph.select(index);
+        else if (event.key === 'Delete' || event.key === 'Backspace') privateGraph.removeSelected(index >= 0 ? index : undefined);
+        else return;
+        event.preventDefault();
+        return;
+      }
       // Dialogs own their keyboard interaction while the persistent canvas stays mounted.
       if (event.defaultPrevented || event.target instanceof Element && event.target.closest('dialog[open], [role="dialog"], [role="menu"], .react-flow__node-privateStep, .react-flow__node-automation, .private-workflow-tools')) return;
       if (event.isComposing || event.key === 'Process' || event.keyCode === 229 || event.altKey || event.metaKey) return;
@@ -690,7 +711,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [dispatch, workflow, context, actionSetup, queuedSetups, removeActionSetup, selectedEdge, select, undo, redo, runActive, batchSetup, discardBatchDraft]);
+  }, [dispatch, workflow, context, actionSetup, queuedSetups, removeActionSetup, selectedEdge, select, undo, redo, runActive, batchSetup, discardBatchDraft, privateMode, privateGraph]);
   const previousEnvironment = useRef(environment);
   useEffect(() => {
     if (previousEnvironment.current === environment) return;
@@ -1169,15 +1190,13 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
     if (step.visual !== 'waiting' && node.ariaLabel) shown.ariaLabel = `${node.ariaLabel} · ${tr(CANVAS_VISUAL_LABEL[step.visual])}`;
     return shown;
   }), [projectedNodes, execution, tr]);
-  const [privateGraph, setPrivateGraph] = useState<PrivateCanvasProjection | null>(null);
   const localSlots = useMemo<Node[]>(() => {
-    if (!privateGraph) return [];
-    const right = shownNodes.reduce((x, node) => Math.max(x, node.position.x + 400), 85);
+    if (!privateGraph || !privateMode) return [];
     return privateGraph.slots.map(({ id, mount }, i) => ({
-      id, type: 'privateStep', data: { mount }, selectable: false, connectable: false, deletable: false,
-      position: { x: right + i * 410, y: 90 },
+      id, type: 'privateStep', data: { mount }, ariaLabel: tr('Step {0}: {1}', i + 1, privateGraph.labels[i] ?? ''), style: { outline: 'none' }, selectable: false, connectable: false, deletable: false,
+      position: { x: 85 + i * 360, y: 90 },
     }));
-  }, [privateGraph, shownNodes]);
+  }, [privateGraph, privateMode, tr]);
   // BUILD-FLOFI-AUTOMATION-CANVAS-001: the Automation card is a Canvas card, not a workflow step (the workflow and its hash never hold it). Its
   // one link, to the operation it prepares, is drawn from the card's own record; its position is kept with that record.
   const automation = useCanvasAutomation();
@@ -1187,13 +1206,13 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
     position: automationCard.position ?? { x: 85, y: shownNodes.reduce((y, node) => Math.max(y, node.position.y + 460), 90) } }] : [], [automationCard, shownNodes]);
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>(shownNodes);
   useLayoutEffect(() => {
-    setNodes(current => [...shownNodes, ...localSlots, ...automationNodes].map(node => {
+    setNodes(current => (privateMode ? localSlots : [...shownNodes, ...automationNodes]).map(node => {
       const previous = current.find(item => item.id === node.id);
       if (previous?.type === 'privateStep' && node.type === 'privateStep' && previous.data.moved)
         return { ...node, data: { ...node.data, moved: true }, position: previous.position, ...previous.measured && { measured: previous.measured } };
       return previous?.measured ? { ...node, measured: previous.measured } : node;
     }));
-  }, [shownNodes, localSlots, automationNodes, setNodes]);
+  }, [shownNodes, localSlots, automationNodes, setNodes, privateMode]);
   // Only the workflow's own links are drawn (composerConnections); BUILD-FLOFI-BUILDER-UX-002: as thin curves with a small arrow and a short label
   // that fits between cards ("Then" for a link that only orders two steps; a link that passes a value keeps its own). The full label names the edge.
   const edges = useMemo(() => composerConnections(workflow).map(edge => {
@@ -1210,25 +1229,25 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
     style: { stroke, strokeWidth: selected || visual && visual !== 'waiting' ? 2 : 1.5 },
     ...CANVAS_EDGE_LABEL,
   }; }), [workflow, selectedEdge, tr, execution]);
-  const graphEdges = useMemo(() => {
+  const graphEdges = useMemo<Edge[]>(() => {
     const stroke = 'var(--edge-line)';
     const target = automation?.linked ? automationCard?.target : null;
     const link = target ? [{ id: 'automation:' + target, source: AUTOMATION_CARD_ID, target, type: 'default', className: 'automation-link',
       sourceHandle: 'output', targetHandle: 'input', selectable: false, deletable: false, reconnectable: false,
       label: tr('Prepares'), ariaLabel: tr('Prepares: the automation prepares this operation'), style: { stroke, strokeWidth: 1.5, strokeDasharray: '5 4' },
       markerEnd: { type: MarkerType.ArrowClosed, width: 11, height: 11, color: stroke }, ...CANVAS_EDGE_LABEL }] : [];
-    if (!localSlots.length) return link.length ? [...edges, ...link] : edges;
+    if (!privateMode) return link.length ? [...edges, ...link] : edges;
     const order = localSlots.flatMap(({ id: target }, i) => {
-      const sources = i ? [localSlots[i - 1]!.id] : privateGraph?.after ?? [];
-      return sources.filter(source => i || shownNodes.some(n => n.id === source)).map(source => ({
+      const sources = i ? [localSlots[i - 1]!.id] : [];
+      return sources.map(source => ({
         id: 'order:' + source + ':' + target, source, target, type: 'default', className: 'private-order',
         sourceHandle: 'output', targetHandle: 'input', selectable: false, deletable: false, reconnectable: false,
         label: tr('Then'), ariaLabel: tr('Then: after the previous step'), style: { stroke, strokeWidth: 1.5 },
         markerEnd: { type: MarkerType.ArrowClosed, width: 11, height: 11, color: stroke }, ...CANVAS_EDGE_LABEL,
       }));
     });
-    return [...edges, ...order, ...link];
-  }, [edges, localSlots, privateGraph, shownNodes, tr, automation?.linked, automationCard?.target]);
+    return order;
+  }, [edges, localSlots, privateMode, tr, automation?.linked, automationCard?.target]);
   function addAction(action: RailAction) {
     if (actionSetup) { selectNodes([actionSetup.id], actionSetup.id); setFeedback('Configure this action before adding another.'); return; }
     if (batchSetup) { selectNodes([batchSetup.id], batchSetup.id); setFeedback('Configure this action before adding another.'); return; }
@@ -1458,7 +1477,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
   // count and its real state, shown once — with Undo, Redo and ··· (Save, Automate where enabled, toolbar layout). The lifecycle control lives
   // in the Editor footer. While a run is active the header says editing is paused instead of offering edits.
   const shownName = workflowName === 'Your Workflow' ? tr('Your Workflow') : workflowName;
-  const shownCount = projectedNodes.length + localSlots.length;
+  const shownCount = privateMode ? localSlots.length : projectedNodes.length;
   const stepCount = tr(shownCount === 1 ? '{0} step' : '{0} steps', shownCount);
   const networkPending = Boolean(overview && overview.count > 0 && overview.networks.length === 0);
   const stepper = useEditorStepper();
@@ -1479,7 +1498,10 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
   return <section className={`canvas panel ${isLendingComposition(workflow)?'lending-canvas':''}`} tabIndex={-1} aria-label={tr("Workflow canvas")} data-toolbox={shownToolbox} data-toolbox-ready={toolboxReady} data-run-active={runActive || undefined} data-execution={execution ? execution.settled ? 'settled' : 'live' : undefined}>
     {/* UX-02: the shared Editor header row — identity on the left, the stage indicator centred, the Canvas controls on the right — the same row
         (and height) as on Simulate and Execute; the Create-only toolbar stays in its own row below. */}
-    {presentHead ? presentHead({ runActive,
+    {privateMode ? presentHead?.({
+      privateMode, privateCount: shownCount, privateStatus: privateGraph?.status ?? '', runActive,
+      groups: [privateGraph?.actions ?? []], undo: { disabled: true, run() {} }, redo: { disabled: true, run() {} },
+    }) : presentHead ? presentHead({ runActive,
       groups: [...RAIL_GROUPS.map(group => group.filter(action => action !== 'lending' || lendingAllowed)).filter(group => group.length).map(group => group.map(action => ({ action, label: actionLabel(action),
         disabled: runActive || (action === 'lending' && isLendingComposition(workflow)), add: () => addAction(action) }))),
         ...automation?.available ? [[{ action: 'automation', label: 'Automation', disabled: runActive || Boolean(automation.card), add: addAutomationCard }]] : []],
@@ -1504,19 +1526,20 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
         </>}
       </div></div>
       {toolboxMode === 'top' && <div className="canvas-toolbar-row">{toolbox}</div>}</div>}
-    {(feedback || actionSetup?.action === 'pool' && actionSetup.followOnIssue) && <p className="canvas-feedback" role="status">{tr(feedback || FOLLOW_ON_SELECTION_MESSAGES[actionSetup!.followOnIssue!])}</p>}
-    {legacyNetworks.length > 0 && <div className="canvas-legacy-network" role="status" data-legacy-network={legacyNetworks.map(network => network.key).join(' ')}>
+    {PrivateCanvasTools && privateMode && <Suspense fallback={null}><PrivateCanvasTools source={workflow} execution={execution} project={setPrivateGraph}/></Suspense>}
+    {!privateMode && (feedback || actionSetup?.action === 'pool' && actionSetup.followOnIssue) && <p className="canvas-feedback" role="status">{tr(feedback || FOLLOW_ON_SELECTION_MESSAGES[actionSetup!.followOnIssue!])}</p>}
+    {!privateMode && legacyNetworks.length > 0 && <div className="canvas-legacy-network" role="status" data-legacy-network={legacyNetworks.map(network => network.key).join(' ')}>
       <p><strong>{tr(...testNetworkTemplate(legacyNetworks))}</strong></p>
       <p>{tr('Nothing on this workflow runs on a test network. Rebuilding turns each step into a draft on its mainnet with the same amount: check every value and apply it. Mainnet uses real funds, and nothing runs before a fresh simulation, your Review and your wallet signature.')}</p>
       {legacyMainnets.length > 0 && <button type="button" disabled={runActive} onClick={rebuildOnMainnet}>{tr('Rebuild on {0}', legacyMainnets.join(' / '))}</button>}
     </div>}
     {/* Board 08: while this workflow executes the graph is inert — no card editor, connection, deletion or drag can change it. */}
-    <div ref={surfaceRef} className="flow-surface build-flow-surface" role="region" aria-label={tr("Workflow graph")} onMouseDown={startMarquee} inert={runActive}>
+    <div ref={surfaceRef} className="flow-surface build-flow-surface" role="region" aria-label={tr("Workflow graph")} onMouseDown={privateMode ? undefined : startMarquee} inert={runActive}>
       {/* Focus order (board 16 §8): header → rail → canvas → assistant, so the rail precedes the graph in the document. */}
-      {rail && <ActionRail id={railId} expanded={railWide} onToggle={toggleRail} onScroll={hideTip}>{toolbox}</ActionRail>}
+      {!privateMode && rail && <ActionRail id={railId} expanded={railWide} onToggle={toggleRail} onScroll={hideTip}>{toolbox}</ActionRail>}
       {tip && railTips && <span className="canvas-rail-tooltip" aria-hidden="true" style={{ top: tip.top, left: tip.left }}>{tip.label}</span>}
-      <CardHeadToolsContext.Provider value={headTools}><PanelRevealProvider><ReactFlow key={isLendingComposition(workflow)?'lending':'general'} nodes={nodes} edges={graphEdges} nodeTypes={nodeTypes} onNodesChange={(changes: NodeChange<Node>[]) => onNodesChange(changes.filter(change => change.type !== 'select'))} fitViewOptions={{ padding: fitPadding }} minZoom={0.35} maxZoom={1.4}
-        nodesDraggable={!runActive} nodesConnectable={!runActive} deleteKeyCode={null} selectNodesOnDrag={false} panOnDrag={[1, 2]} {...CANVAS_GESTURES} proOptions={CANVAS_PRO_OPTIONS}
+      <CardHeadToolsContext.Provider value={headTools}><PanelRevealProvider><ReactFlow key={privateMode ? 'private' : isLendingComposition(workflow)?'lending':'general'} nodes={nodes} edges={graphEdges} nodeTypes={nodeTypes} onNodesChange={(changes: NodeChange<Node>[]) => onNodesChange(changes.filter(change => change.type !== 'select'))} fitViewOptions={{ padding: fitPadding }} minZoom={0.35} maxZoom={1.4}
+        nodesDraggable={!runActive} nodesConnectable={!privateMode && !runActive} deleteKeyCode={null} selectNodesOnDrag={false} panOnDrag={[1, 2]} {...CANVAS_GESTURES} proOptions={CANVAS_PRO_OPTIONS}
         onMoveEnd={(event, view) => { if (event) rememberView(view); }}
         // BUILD-FIX-UX-001: an ordinary click never connects; a drag snaps to a nearby input; only a connection the workflow accepts is shown as valid.
         connectOnClick={false} connectionDragThreshold={4} connectionRadius={48}
@@ -1524,6 +1547,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
           : connection.target !== AUTOMATION_CARD_ID && !localSlots.some(node => node.id === connection.source || node.id === connection.target) && connection.sourceHandle === 'output' && connection.targetHandle === 'input' && checkConnection(state, context, connection.source, connection.target).ok}
         onConnectEnd={finishConnection}
         onNodeClick={(event, node) => {
+          if (privateMode) return;
           if (node.type === 'privateStep' || node.type === 'automation') { selectNodes([], null); return; }
           if (ignorePaneClick.current) return;
           if (event.shiftKey) {
@@ -1535,17 +1559,19 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
         onNodeDragStart={(_event, node) => { if (node.type !== 'privateStep' && node.type !== 'automation' && !selectedIdsRef.current.includes(node.id)) selectNodes([node.id], node.id); }}
         onNodeDragStop={(_event, node, draggedNodes) => commitDrag(node, draggedNodes)}
         onEdgeClick={(_event, edge) => { if (edge.className === 'private-order' || edge.className === 'automation-link') return; selectNodes([], null); setSelectedEdge({ from: edge.source, to: edge.target }); }}
-        onPaneClick={() => { if (ignorePaneClick.current) return; selectNodes([], null); }} onConnect={({ source, target, sourceHandle, targetHandle }) => runActive ? undefined : connect(source, target, sourceHandle, targetHandle)}>
-        <InsertionViewport workflowId={workflow.workflowId} ids={[...composerActions(workflow).map(node => node.nodeId), ...localSlots.map(node => node.id), ...automationNodes.map(node => node.id)]} padding={fitPadding}/><HandleHitArea/><CanvasFocus onFocus={id => selectNodes([id], id)}/><CanvasChatHighlight/>
-        <Background {...CANVAS_BACKGROUND}/><DarkSpotlight/><CanvasNavigator fitViewOptions={{ padding: fitPadding }} position="bottom-right" onViewportChange={rememberView} onFit={forgetCanvasViewport}/><PanelRevealer/>
-        {PrivateCanvasTools && <Suspense fallback={null}><PrivateCanvasTools key={workflow.workflowId} source={workflow} execution={execution} project={setPrivateGraph}/></Suspense>}
+        onPaneClick={() => { if (privateMode) { privateGraph?.select(null); return; } if (ignorePaneClick.current) return; selectNodes([], null); }} onConnect={({ source, target, sourceHandle, targetHandle }) => runActive ? undefined : connect(source, target, sourceHandle, targetHandle)}>
+        <InsertionViewport workflowId={workflow.workflowId} ids={privateMode ? localSlots.map(node => node.id) : [...composerActions(workflow).map(node => node.nodeId), ...automationNodes.map(node => node.id)]} padding={fitPadding}/><HandleHitArea/>{!privateMode && <><CanvasFocus onFocus={id => selectNodes([id], id)}/><CanvasChatHighlight/></>}
+        <Background {...CANVAS_BACKGROUND}/><DarkSpotlight/><CanvasNavigator fitViewOptions={{ padding: fitPadding }} position="bottom-right" onViewportChange={rememberView} onFit={privateMode ? () => {} : forgetCanvasViewport}/><PanelRevealer/>
+        {PrivateEntry && !privateMode && <Panel position="top-right" className="private-workflow-tools ph-no-capture nodrag nowheel nopan">
+          <Suspense fallback={null}><PrivateEntry canvas/></Suspense>
+        </Panel>}
         {/* BUILD UX POLISH 004 (UXA-02): mouse wheel zooms at the cursor; lists in cards scroll; the page and chat keep their own scrolling. */}
         <CanvasWheelNavigation onViewportChange={rememberView}/>
-        <SelectionToolbar ids={toolsInCard ? NO_TOOLBAR : toolbarIds}>{selectionTools}</SelectionToolbar>
+        <SelectionToolbar ids={privateMode || toolsInCard ? NO_TOOLBAR : toolbarIds}>{selectionTools}</SelectionToolbar>
       </ReactFlow></PanelRevealProvider></CardHeadToolsContext.Provider>
       {/* UX-006: an empty Canvas shows the uncommitted proposal confirmation in the empty state's place; Apply/Dismiss are unchanged. */}
-      <WorkflowEditReview centered={emptyProposal}/>
-      {projectedNodes.length === 0 && !localSlots.length && !automationNodes.length && !emptyProposal && <div className="canvas-empty">
+      {!privateMode && <WorkflowEditReview centered={emptyProposal}/>}
+      {(privateMode ? !localSlots.length : projectedNodes.length === 0 && !automationNodes.length && !emptyProposal) && <div className="canvas-empty">
         <span className="canvas-empty-mascot" aria-hidden="true">
           <Image className="flofi-droplet-wave-light" src="/brand/flofi-droplet-wave.svg" alt={tr("")} width={400} height={400} draggable={false} unoptimized/>
           <Image className="flofi-droplet-wave-dark" src="/brand/flofi-droplet-wave-dark.svg" alt={tr("")} width={400} height={400} draggable={false} unoptimized/>
@@ -1555,6 +1581,6 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
       {marquee && marquee.width >= 4 && marquee.height >= 4 && <div className="canvas-marquee" aria-hidden="true" style={marquee}/>}
     </div>
     {/* P0 approved UX (board 04): one footer line — the step count and the review's warnings (no usage hints). */}
-    <div className="canvas-foot"><span>{canvasFootLine(shownCount, localSlots.length ? undefined : overview, tr)}</span>{isLendingComposition(workflow) && <span>{tr('Supply → Borrow → Swap · HF ≥ 2 policy checkpoint')}</span>}</div>
+    <div className="canvas-foot"><span>{canvasFootLine(shownCount, privateMode ? undefined : overview, tr)}</span>{!privateMode && isLendingComposition(workflow) && <span>{tr('Supply → Borrow → Swap · HF ≥ 2 policy checkpoint')}</span>}</div>
   </section>;
 }

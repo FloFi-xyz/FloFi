@@ -22,7 +22,7 @@ import { closeAccount, openAccount } from './account-dialog';
 import { AgentsPage } from './agents';
 import { SavedPlans } from './plans';
 import { PortfolioPage } from './portfolio';
-import { canvasState, closeCanvas, openCanvas, settleRepeat, useCanvasState } from './canvas-state';
+import { canvasState, closeCanvas, openCanvas, settleRepeat, usePrivateMode, useCanvasState } from './canvas-state';
 import { EditorArea } from './editor';
 import { ChatStart } from './start';
 import { ProductTour } from './tour';
@@ -95,6 +95,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
   const active = activeItem(view.pathname);
   const conversing = view.area === 'chat' || view.area === 'editor' || view.area === 'incomplete';
   const conversations = useConversations();
+  const privateMode = usePrivateMode();
   const canvasOpen = useCanvasState().open;
   // Title search: this visit's titles here, the kept ones by the server (which opens only titles).
   const [query, setQuery] = useState(''), [found, setFound] = useState<readonly string[] | null>(null);
@@ -361,7 +362,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
   const title = view.workflowName === 'Your Workflow' ? tr('Your Workflow') : view.workflowName;
   const label = (text: string) => <span className={styles.label}>{text}</span>;
 
-  return <div ref={setFrame} data-appv2="" className={styles.root} data-rail={rail || undefined} data-drawer={overlay || undefined} data-resizing={resizing || undefined} data-area={view.area} data-typing={typing || undefined}
+  return <div ref={setFrame} data-appv2="" data-private-mode={privateMode && conversing || undefined} className={styles.root} data-rail={rail || undefined} data-drawer={overlay || undefined} data-resizing={resizing || undefined} data-area={view.area} data-typing={typing || undefined}
     style={{ '--v2-sidebar-width': `${sidebarState.width}px` } as CSSProperties} inert={!view.interactive} onClickCapture={keepInV2}>
     {/* APPV2 (FRONTEND-UX-4): to the main column, which every area has (the Editor's own workspace is hidden and inert while the Canvas is closed). */}
     <a className={styles.skip} href="#appv2-main" inert={tourOpen || undefined}>{tr('Skip to workspace')}</a>
