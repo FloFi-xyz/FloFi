@@ -33,7 +33,7 @@ vi.mock('../app/solana-asset-catalog-action', () => ({ loadSolanaAuthoringAssetC
 vi.mock('../components/copilot-ai', () => ({ copilotHelp: () => null,
   useCopilotInterpreter: () => ({ mode: f.respond ? 'replay' : 'off', enabled: Boolean(f.respond), busy: false, mayInterpret: Boolean(f.respond), reset: () => undefined, clear: () => { f.clears += 1; },
     committed: () => undefined, language: () => 'EN', drafting: () => false, respond: (text: string) => f.respond!(text), savedRecipients: () => f.recipients, solanaOwner: () => f.solanaOwner }) }));
-const { useFlofiConversation } = await import('./flofi-conversation');
+const { useFlofiConversation, localPrivateRequest } = await import('./flofi-conversation');
 
 const fixture = reviewFixture(), context = fixture.context;
 let editor: EditorState, past: EditorState[];
@@ -1801,5 +1801,21 @@ describe('BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P01): Bitcoin-origin conversi
     expect(last(chat).bitcoinSend).toMatchObject({ intent: 'SEND', recipient: 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu' });
     expect(last(chat).bitcoinBridge).toBeUndefined();
     expect(editor.workflow).toBe(before); expect(f.propose).toEqual([]); expect(simulate).not.toHaveBeenCalled();
+  });
+});
+
+describe('authenticated private workspace', () => {
+  it('interprets plain requests and corrections locally, with no withdrawal destination fallback', () => {
+    const deposit = localPrivateRequest('Deposit 5 USDC');
+    expect(deposit).toEqual({ kind: 'deposit', amount: '5', asset: 'USDC' });
+    expect(localPrivateRequest('actually 7', deposit!)).toEqual({ ...deposit, amount: '7' });
+    for (const text of ['How much SOL do I have?', 'Quanto SOL eu tenho?'])
+      expect(localPrivateRequest(text, deposit!)).toEqual({ kind: 'balance' });
+    expect(localPrivateRequest('Withdraw 50% SOL')).toEqual({ kind: 'withdraw', asset: 'SOL', amount: 'half', recipient: '' });
+    expect(localPrivateRequest('Sacar 50%', { kind: 'withdraw', asset: 'USDT', recipient: 'destination' }))
+      .toEqual({ kind: 'withdraw', asset: 'USDT', recipient: 'destination', amount: 'half' });
+    expect(localPrivateRequest('Withdraw 5 USDC to Alice')?.recipient).toBe('');
+    expect(localPrivateRequest('swap 123 ETH to BTC on Base', deposit!)).toBeNull();
+    expect(localPrivateRequest('Withdraw 120% SOL')).toBeNull();
   });
 });

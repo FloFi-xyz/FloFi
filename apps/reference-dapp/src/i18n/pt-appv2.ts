@@ -260,6 +260,12 @@ export const portugueseAppV2: Readonly<Record<string, string>> = {
   'Cloak': 'Cloak',
   'Private *workflows*': 'Fluxos *privados*',
   'Access supported private operations powered by Cloak.': 'Acesse operações privadas compatíveis com a Cloak.',
+  'Private mode': 'Modo privado',
+  'Exit private mode': 'Sair do modo privado',
+  'What do you want to do privately?': 'O que você quer fazer em privado?',
+  'Deposit 5 USDC': 'Depositar 5 USDC',
+  'How much SOL do I have?': 'Quanto SOL eu tenho?',
+  'Withdraw 50%': 'Sacar 50%',
   'Private workflow': 'Fluxo privado',
   'Deleting your account…': 'Excluindo sua conta…',
 };

@@ -119,12 +119,34 @@ export async function refreshCloak() {
   }
 }
 
-export async function prepareCloak(intent: OperationIntent): Promise<OperationPlan> {
-  const current = account, scan = view.scan;
+export async function prepareCloak(intent: OperationIntent, source: { scan: AccountScan; wallet: string; maximum?: bigint }) {
+  const current = account;
+  let scan = view.scan;
   if (!current || !scan) throw new Error('CLOAK_ACCOUNT_LOCKED');
+  if (current.address !== source.wallet || source.scan !== scan || view.status !== 'ready') throw new Error('CLOAK_REVIEW_CHANGED');
   current.touch();
-  const { prepareOperation } = await import('./operations');
-  return prepareOperation(current, scan, intent);
+  const { prepareOperation, spendableInOne, selectInputs } = await import('./operations');
+  if (source.maximum !== undefined && intent.kind !== 'deposit') {
+    // Reconcile and reread the notes before accepting a percentage of the displayed balance.
+    await refreshCloak();
+    if (account !== current || !view.scan || view.status !== 'ready') throw new Error('CLOAK_REVIEW_CHANGED');
+    scan = view.scan;
+    const asset = intent.kind === 'swap' ? 'SOL' : intent.asset;
+    if (intent.kind !== 'withdraw' && spendableInOne(scan.notes, asset) !== source.maximum)
+      throw new Error('CLOAK_REVIEW_CHANGED');
+  }
+  const prepared = await prepareOperation(current, scan, intent, source.maximum);
+  // A concurrent claim can reserve an input after the scan, including a note used to compute a
+  // percentage but not selected for this smaller spend. Authorization still claims atomically.
+  const inputs = new Set(prepared.inputs);
+  if (source.maximum !== undefined && intent.kind !== 'deposit') {
+    const gross = spendableInOne(scan.notes, prepared.asset);
+    for (const note of selectInputs(scan.notes, prepared.asset, gross) ?? []) inputs.add(note);
+  }
+  for (const note of inputs) if (await current.journal.isReserved(note.commitment!)) throw new Error('CLOAK_INPUT_RESERVED');
+  if (current !== account || scan !== view.scan || view.status !== 'ready') throw new Error('CLOAK_REVIEW_CHANGED');
+  current.check();
+  return { prepared, reviewedScan: scan };
 }
 
 /** Asks every pre-journal refusal of these plans (expiry, pause, a reserved input, the same payment still open) without recording anything. */

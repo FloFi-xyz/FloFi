@@ -13,9 +13,9 @@ import { compatiblePrivacySession, privacyWalletIssue } from '../privacy/vault';
 import { cloakAccessAction, cloakAccessReason, cloakAccessState, type CloakAccessState } from '../privacy/access';
 import { isV2Path, SIGN_IN } from './paths';
 import { admitCloak, cloakAccountFor, executeCloak, executeCloakBatch, forgetCloakRecords, linkCloakReads, lockCloak, prepareCloak, prepareCloakBatch, refreshCloak, unlockCloak, useCloak } from '../privacy/holder';
-import type { BatchItem, BatchPlan, OperationIntent, OperationPlan, PrivacyAsset, SwapOutput } from '../privacy/operations';
+import type { AmountRange, BatchItem, BatchPlan, OperationIntent, OperationPlan, PrivacyAsset, SwapOutput } from '../privacy/operations';
 import type { OperationRecord, OperationState } from '../privacy/journal';
-import { parseTokenAmount } from '../domain/jupiter-authoring';
+import { formatTokenAmount, parseTokenAmount } from '../domain/jupiter-authoring';
 import { readCloakHandoff, type CloakSeed } from '../domain/cloak-intent';
 import { exactTokenAmount, shortAddress } from '../domain/wallet-portfolio';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
@@ -91,7 +91,7 @@ export function PrivateHoldings({ balance, language, prices = {} }: { balance: B
 export function cloakReadsAllowed(documentUrl: string | undefined): boolean {
   try { return documentUrl !== undefined && ['/app', '/app/dashboard', '/app/automations'].includes(new URL(documentUrl).pathname); } catch { return false; }
 }
-const documentReady = () => typeof performance !== 'undefined' &&
+export const documentReady = () => typeof performance !== 'undefined' &&
   cloakReadsAllowed((performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.name);
 
 /** The signed-in FloFi profile and the connected, Cloak-compatible wallet; null hides every Cloak surface. */
@@ -346,7 +346,7 @@ const MESSAGES: Record<string, [string, string]> = {
   CLOAK_BATCH_DUPLICATE_RECIPIENT: ['A payee appears twice in this batch.', 'Um destinatário aparece duas vezes neste lote.'],
   CLOAK_BATCH_SIZE_INVALID: ['A batch has between 1 and 50 payees.', 'Um lote tem de 1 a 50 destinatários.'],
   // BUILD-PRIVACY-009 P01: each stage of unlock and recovery says what stopped, without technical detail beyond the code line.
-  CLOAK_SIGNATURE_REJECTED: ['The wallet declined the signature. Nothing was unlocked.', 'A carteira recusou a assinatura. Nada foi desbloqueado.'],
+  CLOAK_SIGNATURE_REJECTED: ["Signature declined. Try again whenever you're ready.", 'Assinatura recusada. Tente novamente quando quiser.'],
   CLOAK_SIGNATURE_FAILED: ['The wallet did not return a signature. Try again.', 'A carteira não devolveu uma assinatura. Tente de novo.'],
   CLOAK_WALLET_RESPONSE_INVALID: ['The wallet returned a signature for a different message. This wallet cannot unlock a Cloak account.',
     'A carteira devolveu uma assinatura de outra mensagem. Esta carteira não consegue desbloquear uma conta Cloak.'],
@@ -399,7 +399,7 @@ export function CloakFailure({ code, language }: { code: string | null; language
   return <div role="alert">
     <p>{failure(code, pt)}</p>
     {code === 'CLOAK_READS_BLOCKED' && <LinkedRetry pt={pt}/>}
-    {stage && <details><summary>{pt ? 'Detalhes' : 'Details'}</summary><p className={styles.monoLine}>{pt ? 'Etapa' : 'Stage'} · {stage[pt ? 1 : 0]} · {code}</p></details>}
+    {stage && code !== 'CLOAK_SIGNATURE_REJECTED' && <details><summary>{pt ? 'Detalhes' : 'Details'}</summary><p className={styles.monoLine}>{pt ? 'Etapa' : 'Stage'} · {stage[pt ? 1 : 0]} · {code}</p></details>}
   </div>;
 }
 function LinkedRetry({ pt }: { pt: boolean }) {
@@ -478,6 +478,33 @@ function AssetChoice({ language, value, source, onChange }: {
   </>;
 }
 
+const percentages = [25, 50, 75, 100] as const;
+type Share = typeof percentages[number];
+type AmountSource = { scan: ReturnType<typeof useCloak>['scan']; wallet: string; kind: OperationIntent['kind']; asset: PrivacyAsset };
+type Available = AmountSource & ({ code: string } | { range: AmountRange; portion: (share: Share) => bigint | null });
+
+// Keep the selection, never an old derived quantity, across a refreshed scan or an encrypted reopen.
+function useAvailable({ scan, wallet, kind, asset }: AmountSource) {
+  const [result, setResult] = useState<Available | null>(null);
+  useEffect(() => {
+    const account = cloakAccountFor(wallet);
+    if (!account || !scan) return;
+    const controller = new AbortController();
+    const source = { scan, wallet, kind, asset };
+    void import('../privacy/operations').then(async ({ operationRange, percentageUnits }) => {
+      if (controller.signal.aborted) return;
+      const range = await operationRange(account, scan, kind, asset, controller.signal);
+      account.check();
+      if (!controller.signal.aborted) setResult({ ...source, range, portion: share => percentageUnits(range, share) });
+    }).catch(cause => {
+      if (!controller.signal.aborted) setResult({ ...source, code: cause instanceof Error ? cause.message : 'CLOAK_UNAVAILABLE' });
+    });
+    return () => controller.abort();
+  }, [wallet, scan, kind, asset]);
+  const current = result && result.wallet === wallet && result.scan === scan && result.kind === kind && result.asset === asset ? result : null;
+  return { current, invalidate: (code: string) => setResult(previous => previous === current ? { scan, wallet, kind, asset, code } : previous) };
+}
+
 export function OperationComposer({ language, wallet, fixedKind, initial, beforeSign, onChangeSeed, blocked, onSettled }:
   { language: Language; wallet: string; fixedKind?: boolean; initial?: ComposerSeed; onChangeSeed?: (seed: CloakSeed) => void; blocked?: boolean; beforeSign?: BeforeSign; onSettled?: (record: OperationRecord) => void }) {
   const pt = language === 'PT', id = useId();
@@ -485,49 +512,78 @@ export function OperationComposer({ language, wallet, fixedKind, initial, before
   const [asset, setAsset] = useState<PrivacyAsset>(initial?.asset ?? 'USDC');
   const [amount, setAmount] = useState(initial?.amount ?? ''), [recipient, setRecipient] = useState(initial?.recipient ?? (initial?.kind === 'withdraw' ? wallet : ''));
   const [output, setOutput] = useState<SwapOutput>(initial?.output ?? 'USDC'), [slippage, setSlippage] = useState(initial?.slippage ?? '100');
-  const { scan, status } = useCloak();
+  const { address, scan, status } = useCloak();
   const running = usePrivateOperationRunning();
   const [plan, setPlan] = useState<OperationPlan | null>(null), [error, setError] = useState<string | null>(null), [preparing, setPreparing] = useState(false);
   const fields = { kind, asset, amount, recipient, output, slippage };
   const effectiveAsset: PrivacyAsset = kind === 'swap' ? 'SOL' : asset;
+  const { current: available, invalidate } = useAvailable({ wallet, scan: status === 'ready' && wallet === address ? scan : null, kind, asset: effectiveAsset });
+  const ready = available && 'range' in available ? available : null;
+  const share = kind === 'withdraw' && /^(max|all|tudo)$/i.test(amount.trim()) ? 100
+    : kind === 'withdraw' && amount === 'half' ? 50 : percentages.find(value => amount === value + '%');
+  const selected = share && ready ? ready.portion(share) : null;
+  const displayed = !share ? amount : selected ? formatTokenAmount(String(selected), decimalsOf(effectiveAsset)) : '';
+  const [reviewedScan, setReviewedScan] = useState<typeof scan>(null);
+  function changeAmount(next: string) {
+    setAmount(next); setPlan(null); setError(null);
+    onChangeSeed?.({ ...fields, amount: next });
+  }
   async function prepare() {
-    if (blocked || running || status !== 'ready' || initial?.scheduled) return;
+    if (blocked || running || status !== 'ready' || !scan || !ready || !displayed.trim() || initial?.scheduled) return;
     setError(null); setPlan(null);
     // Basis points: "1" would be 0.01%, and "0.5" or "1%" is not a number of them. Asked for plainly instead of failing as an amount.
     if (kind === 'swap' && !/^(?:[1-9]\d{0,2}|1000)$/.test(slippage.trim())) { setError('CLOAK_SLIPPAGE_INVALID'); return; }
     setPreparing(true);
     try {
-      const all = kind === 'withdraw' && /^(max|all|tudo)$/i.test(amount.trim());
-      const units = all ? 'max' : kind === 'withdraw' && amount === 'half' && scan ? scan.amounts[asset] / 2n : BigInt(parseTokenAmount(amount.trim().replace(',', '.'), decimalsOf(effectiveAsset)));
-      const intent: OperationIntent = kind === 'deposit' ? { kind, asset, amount: units as bigint }
-        : kind === 'transfer' ? { kind, asset, amount: units as bigint, recipient }
-        : kind === 'withdraw' ? { kind, asset, amount: units, recipient }
-        : { kind, amount: units as bigint, output, slippageBps: Number(slippage) };
-      const prepared = await prepareCloak(intent);
+      const units = selected ?? BigInt(parseTokenAmount(displayed.trim().replace(',', '.'), decimalsOf(effectiveAsset)));
+      const intent: OperationIntent = kind === 'deposit' ? { kind, asset, amount: units }
+        : kind === 'transfer' ? { kind, asset, amount: units, recipient }
+        : kind === 'withdraw' ? { kind, asset, amount: share === 100 ? 'max' : units, recipient }
+        : { kind, amount: units, output, slippageBps: Number(slippage) };
+      const { prepared, reviewedScan } = await prepareCloak(intent, { wallet, scan, ...share ? { maximum: ready.range.maximum } : {} });
       if (initial?.minimum && (!prepared.quote || prepared.outputAsset !== initial.output ||
         BigInt(prepared.quote.minOutAmount) < BigInt(parseTokenAmount(initial.minimum, decimalsOf(initial.output!))))) throw new Error('CLOAK_MINIMUM');
-      setPlan(prepared);
-    } catch (cause) { setError(cause instanceof Error && /^(?:CLOAK|EXECUTION)_[A-Z_]+$/.test(cause.message) ? cause.message : 'CLOAK_AMOUNT_INVALID'); }
+      setReviewedScan(reviewedScan); setPlan(prepared);
+    } catch (cause) {
+      const code = cause instanceof Error && /^(?:CLOAK|EXECUTION)_[A-Z_]+$/.test(cause.message) ? cause.message : 'CLOAK_AMOUNT_INVALID';
+      if (['CLOAK_INPUT_RESERVED', 'CLOAK_REVIEW_CHANGED', 'CLOAK_FEE_UNAVAILABLE', 'CLOAK_PUBLIC_BALANCE_UNAVAILABLE'].includes(code) ||
+          share && code === 'CLOAK_NETWORK_FEE_UNAVAILABLE')
+        invalidate(code);
+      else setError(code);
+    }
     finally { setPreparing(false); }
   }
   return <div className={styles.panelBody}>
     <form className={styles.privateFields} aria-labelledby={id} onSubmit={event => { event.preventDefault(); void prepare(); }}>
       <fieldset disabled={preparing || running || status !== 'ready'}>
       <h3 id={id} className={styles.srOnly}>{pt ? 'Operação privada' : 'Private operation'}</h3>
-      <div className={styles.headActions}>
+      <div className={styles.headActions} data-private-amount="">
         {!fixedKind && <label><span className={styles.srOnly}>{pt ? 'Operação' : 'Operation'}</span>
           <select className={styles.select} value={kind} disabled={!!onChangeSeed || !!beforeSign} onChange={event => { const next = event.target.value as OperationIntent['kind'];
             setKind(next); setRecipient(next === 'withdraw' ? wallet : ''); setAmount(''); setError(null); setPlan(null); }}>
             {(Object.keys(KIND_LABEL) as OperationIntent['kind'][]).filter(value => !initial?.scheduled || value !== 'deposit').map(value => <option key={value} value={value}>{KIND_LABEL[value][pt ? 1 : 0]}</option>)}
           </select></label>}
         {kind !== 'swap' ? <AssetChoice language={language} value={asset} source={kind === 'deposit' ? 'public' : 'private'}
-          onChange={next => { setAsset(next); setPlan(null); onChangeSeed?.({ ...fields, asset: next }); }}/>
+          onChange={next => { setAsset(next); setPlan(null); setError(null); onChangeSeed?.({ ...fields, asset: next }); }}/>
           : <AssetChoice language={language} value={output} source="output" onChange={next => {
             if (next !== 'SOL') { setOutput(next); setPlan(null); onChangeSeed?.({ ...fields, output: next }); }
           }}/>}
         <label><span className={styles.srOnly}>{pt ? 'Valor' : 'Amount'}</span>
-          <input className={styles.select} inputMode="decimal" autoComplete="off" value={amount} placeholder={kind === 'withdraw' ? pt ? 'Valor ou tudo' : 'Amount or max' : pt ? 'Valor' : 'Amount'}
-            onChange={event => { setAmount(event.target.value); setPlan(null); onChangeSeed?.({ ...fields, amount: event.target.value }); }}/> {effectiveAsset}</label>
+          <input className={styles.select} inputMode="decimal" autoComplete="off" value={displayed} placeholder={kind === 'withdraw' ? pt ? 'Valor ou tudo' : 'Amount or max' : pt ? 'Valor' : 'Amount'}
+            onChange={event => changeAmount(event.target.value)}/> {effectiveAsset}</label>
+      </div>
+      <div className={styles.note} data-private-available="" role="status">
+        {ready ? <>
+          {kind === 'deposit' ? pt ? 'Disponível na carteira' : 'Available in wallet' : kind === 'withdraw' ? pt ? 'Saque líquido disponível' : 'Available after fees' : pt ? 'Saldo privado disponível' : 'Available privately'}
+          {' · '}{show(ready.range.maximum, effectiveAsset, language)} {effectiveAsset}
+          {kind === 'deposit' && ready.range.maximum < ready.range.minimum && ' · ' + failure('CLOAK_DEPOSIT_BELOW_MINIMUM', pt)}
+        </> : available && 'code' in available ? <>
+          {failure(available.code, pt)} {pt ? 'Atualize o saldo para tentar de novo.' : 'Refresh the balance to try again.'}
+        </> : pt ? 'Verificando saldo…' : 'Checking balance…'}
+      </div>
+      <div className={styles.headActions} data-private-percent="">
+        {percentages.map(value => <button key={value} type="button" className={styles.outline} aria-pressed={share === value}
+          disabled={!ready?.portion(value)} onClick={() => changeAmount(value + '%')}>{value}%</button>)}
       </div>
       {(kind === 'transfer' || kind === 'withdraw') && <label className={styles.headActions}>
         <span>{kind === 'transfer' ? pt ? 'Endereço privado (cloak_…)' : 'Private address (cloak_…)' : pt ? 'Endereço público Solana' : 'Public Solana address'}</span>
@@ -536,12 +592,12 @@ export function OperationComposer({ language, wallet, fixedKind, initial, before
         <input className={styles.select} inputMode="numeric" value={slippage} onChange={event => { setSlippage(event.target.value); setPlan(null); onChangeSeed?.({ ...fields, slippage: event.target.value }); }}/></label>}
       {/* Shown at composition and at Review, never twice at once. */}
       {!plan && <p className={styles.note}>{disclosure(kind, pt)}</p>}
-      {!initial?.scheduled && <button type="submit" className={styles.primary} disabled={blocked || preparing || !amount.trim()}>{preparing ? pt ? 'Preparando…' : 'Preparing…' : pt ? 'Revisar' : 'Review'}</button>}
+      {!initial?.scheduled && <button type="submit" className={styles.primary} disabled={blocked || preparing || !ready || ready.range.maximum < ready.range.minimum || !displayed.trim()}>{preparing ? pt ? 'Preparando…' : 'Preparing…' : pt ? 'Revisar' : 'Review'}</button>}
       {error && <p role="alert" className={styles.note}>{failure(error, pt)}</p>}
       </fieldset>
     </form>
-    {!beforeSign && <ScheduleButton expanded={!!initial?.scheduled} seed={{ ...initial?.frequency ? { frequency: initial.frequency } : {}, kind, asset: effectiveAsset, amount, recipient, output, slippage }} language={language}/>}
-    {plan && <OperationReview key={plan.id} {...beforeSign ? { beforeSign } : {}} plan={plan} language={language} onDone={record => { onSettled?.(record); }} onCancel={() => setPlan(null)}/>}
+    {!beforeSign && <ScheduleButton expanded={!!initial?.scheduled} seed={{ ...initial?.frequency ? { frequency: initial.frequency } : {}, kind, asset: effectiveAsset, amount: displayed, recipient, output, slippage }} language={language}/>}
+    {plan && <OperationReview stale={reviewedScan !== scan} key={plan.id} {...beforeSign ? { beforeSign } : {}} plan={plan} language={language} onDone={record => { onSettled?.(record); }} onCancel={() => setPlan(null)}/>}
   </div>;
 }
 
@@ -565,7 +621,7 @@ export function disclosure(kind: OperationIntent['kind'], pt: boolean) {
   }
 }
 
-export function OperationReview({ plan, language, onDone, beforeSign, onCancel }: { beforeSign?: BeforeSign; plan: OperationPlan; language: Language; onDone: (record: OperationRecord) => void; onCancel: () => void }) {
+export function OperationReview({ plan, language, onDone, beforeSign, onCancel, stale }: { stale?: boolean; beforeSign?: BeforeSign; plan: OperationPlan; language: Language; onDone: (record: OperationRecord) => void; onCancel: () => void }) {
   const pt = language === 'PT', title = useId();
   const stages: Record<string,string> = pt ? { claimed: 'Preparando', proving: 'Protegendo o pagamento', signing: 'Confirme na carteira', submitted: 'Enviado', settling: 'Aguardando confirmação' }
     : { claimed: 'Preparing', proving: 'Securing payment', signing: 'Confirm in wallet', submitted: 'Submitted', settling: 'Waiting for confirmation' };
@@ -573,7 +629,7 @@ export function OperationReview({ plan, language, onDone, beforeSign, onCancel }
   const [now, setNow] = useState(() => Date.now()), [error, setError] = useState<string | null>(null);
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1_000); return () => clearInterval(timer); }, []);
   const running = usePrivateOperationRunning(), { status } = useCloak();
-  const expired = now > plan.expiresAt && stage === 'review';
+  const expired = (stale || now > plan.expiresAt) && stage === 'review';
   // The Review appears below the form: focus goes to it once, so keyboard and screen-reader users land on what they asked for.
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { heading.current?.focus(); }, []);

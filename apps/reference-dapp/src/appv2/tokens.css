@@ -91,3 +91,57 @@
   --v2-red-soft: #3A1614;
   --v2-blue-ink: #93A6FF;
 }
+
+/* The private workspace borrows the dark tokens without writing the user's theme. */
+:root [data-appv2][data-private-mode] {
+  color-scheme: dark;
+  --v2-bg: #091532;
+  --v2-paper: #122347;
+  --v2-soft: #0e1e40;
+  --v2-line: #344974;
+  --v2-grid: #223963;
+  --v2-ink: #f5f7ff;
+  --v2-muted: #b6c4df;
+  --v2-link: #a7baff;
+  --v2-blue-soft: #243d77;
+  --v2-blue-ink: #c9d2f8;
+  --v2-red: #ffaba3;
+  --v2-amber: #ffcd80;
+  --v2-green: #84edb3;
+  --v2-green-soft: #11301f; --v2-amber-soft: #3a2c12; --v2-red-soft: #3a1614;
+  --v2-blue: #2343D9; --v2-blue-light: #4b62c7; --v2-on-blue: #fff; --v2-graphite: #091532;
+  /* The Canvas and its cards read the shared product names: each is set here, since names derived at :root do not follow. */
+  --surface: #122347; --surface-raised: #0e1e40; --border: #344974; --text-primary: #f5f7ff; --text-secondary: #b6c4df;
+  --accent: #a7baff; --accent-soft: #243d77; --on-accent: #fff; --app-bg: #091532;
+  --ink: #f5f7ff; --muted: #b6c4df; --line: #344974; --soft: #0e1e40; --paper: #122347; --blue: #a7baff; --blue-soft: #243d77;
+  --page: #091532; --canvas-start: #0e1e40; --canvas-end: #0e1e40; --grid: #223963; --flow-line: #344974; --card-line: #344974;
+  --accent-line: #344974; --accent-ink: #a7baff; --accent-border: #a7baff; --accent-hover: #1a2d57; --accent-selected: #243d77;
+  --accent-quiet: #122347; --accent-review: #243d77; --message-line: #344974;
+  --amber: #ffcd80; --amber-soft: #3a2c12; --warning-text: #ffcd80; --warning-surface: #3a2c12; --warning-line: #344974;
+  --warning-border: #ffcd80; --warning-paper: #3a2c12;
+  --red: #ffaba3; --danger-soft: #3a1614; --danger-surface: #3a1614; --danger-line: #70414e; --success: #84edb3; --success-surface: #11301f;
+  --neutral-soft: #0e1e40; --neutral-line: #344974; --neutral-ink: #b6c4df; --neutral-paper: #0e1e40;
+  --edge-active: #a7baff; --edge-line: #b6c4df; --edge-label: #b6c4df;
+}
+:root [data-appv2][data-private-mode] .app-shell {
+  --fx-ink: #f5f7ff; --fx-blue: #a7baff; --fx-muted: #b6c4df; --fx-line: #344974; --fx-soft: #0e1e40; --fx-lavender: #243d77;
+  --fx-paper: #122347; --fx-warn: #ffcd80; --fx-warn-soft: #3a2c12; --fx-warn-line: #5b4521; --fx-shadow: rgba(0,0,0,.28);
+}
+/* The dark artwork, as the dark theme shows it. */
+[data-appv2][data-private-mode] .flofi-logo-light, [data-appv2][data-private-mode] .flofi-avatar img.flofi-logo-light,
+[data-appv2][data-private-mode] .canvas-empty-mascot .flofi-droplet-wave-light { display: none; }
+[data-appv2][data-private-mode] .flofi-logo-dark { display: flex; }
+[data-appv2][data-private-mode] .flofi-avatar img.flofi-logo-dark, [data-appv2][data-private-mode] .canvas-empty-mascot .flofi-droplet-wave-dark { display: block; }
+[data-appv2] [data-private-percent] { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 6px; }
+[data-appv2] [data-private-percent] button {
+  min-width: 0; min-height: 34px; padding: 4px; background: var(--v2-soft); color: var(--v2-muted);
+  font: 500 13px/1.3 var(--v2-font-sans); border-radius: var(--v2-radius-sm);
+}
+[data-appv2] [data-private-percent] button[aria-pressed=true] {
+  color: var(--v2-blue-ink); background: var(--v2-blue-soft); border-color: var(--v2-link);
+}
+[data-appv2] [data-private-amount] label:last-child {
+  min-width: 0; flex: 1 1 120px; display: flex; align-items: center; gap: 6px; font: var(--v2-text-label); white-space: nowrap;
+}
+[data-appv2] [data-private-amount] input { width: 100%; min-width: 0; font: 500 16px/1.4 var(--v2-font-mono); }
+@media (pointer: coarse) { [data-appv2] [data-private-percent] button { min-height: 44px; } }

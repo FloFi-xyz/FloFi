@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
-import { useSyncExternalStore } from 'react';
+import type { CloakSeed } from '../domain/cloak-intent';
+import { createContext, useSyncExternalStore } from 'react';
 
 /**
  * APPV2: whether the Canvas is shown beside the conversation, for this visit. Presentation only: the Canvas, its cards and the conversation
@@ -56,21 +57,21 @@ export const useCanvasState = () => useSyncExternalStore(subscribe, () => state,
 export const resetCanvasState = () => { repeatAt = 0; set(INITIAL); };
 export const canvasState = () => state;
 
-/**
- * BUILD-FLOFI-UX-POLISH-001 (P05): the home screen's privacy icon asks the Canvas's existing private-workflow panel to open (the one entry to
- * Cloak). A request only opens that panel: it unlocks, signs, sends and executes nothing, and the panel itself keeps its own eligibility.
- */
-export const PRIVATE_WORKFLOW_REQUEST = 'flofi:private-workflow-request';
-/** A request is for the Canvas the person is opening now: one not taken within this long (the panel was not offered) lapses. */
-export const PRIVATE_WORKFLOW_REQUEST_MS = 8000;
-let privateRequestedAt = 0;
-export function requestPrivateWorkflow(now = Date.now()) {
-  privateRequestedAt = now;
-  if (typeof window !== 'undefined') window.dispatchEvent(new Event(PRIVATE_WORKFLOW_REQUEST));
+
+/** Only a presentation flag. The unlocked account owns its lifetime, including expiry and wallet changes. */
+let privateSession: AbortSignal | null = null;
+export const usePrivateMode = () => useSyncExternalStore(subscribe, () => !!privateSession, () => false);
+export function enterPrivateMode(expired: AbortSignal) {
+  if (expired.aborted || privateSession === expired) return;
+  privateSession = expired;
+  expired.addEventListener('abort', () => {
+    if (privateSession !== expired) return;
+    privateSession = null;
+    for (const listener of listeners) listener();
+  }, { once: true });
+  for (const listener of listeners) listener();
 }
-/** Whether the private-workflow panel was asked to open, just now (taken once, by the panel). */
-export function takePrivateWorkflowRequest(now = Date.now()) {
-  const asked = privateRequestedAt > 0 && now - privateRequestedAt <= PRIVATE_WORKFLOW_REQUEST_MS;
-  privateRequestedAt = 0;
-  return asked;
-}
+export const PrivateChatHost = createContext<{
+  host: HTMLElement | null;
+  interpret?: ((text: string, prior?: CloakSeed) => CloakSeed | null) | undefined;
+} | null>(null);

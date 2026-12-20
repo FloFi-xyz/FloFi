@@ -4,6 +4,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { bindJournal, JOURNAL_RETENTION_MS, type JournalStore } from './journal';
 import { journalCrypto } from './account';
+import { parseBatchLines } from '../appv2/private-balance';
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 
 vi.mock('../app/cloak-quote-action', () => ({ cloakSwapQuote: vi.fn() }));
@@ -117,6 +118,99 @@ describe('Cloak operation planning', () => {
     expect(selectInputs(notes, 'SOL', 100n)!.length).toBe(1);
   });
 
+  it('applies shortcuts to the two largest unreserved notes, rounding down to base units beyond JS safe integer precision', async () => {
+    const { operationRange, percentageUnits } = await import('./operations');
+    const signal = new AbortController().signal;
+    const account = { check() {}, expired: signal } as never;
+    const scan = { notes: [note(9_007_199_254_740_993n, usdc, 0), note(6n), note(2n), note(20n, sol)],
+      reserved: { USDC: 100n }, amounts: { USDC: 9_007_199_254_741_001n } } as never;
+    const range = await operationRange(account, scan, 'transfer', 'USDC', signal);
+    expect(([25,50,75,100] as const).map(share => percentageUnits(range, share))).toEqual([
+      2_251_799_813_685_249n, 4_503_599_627_370_499n, 6_755_399_441_055_749n, 9_007_199_254_740_999n,
+    ]);
+    await expect(operationRange(account, scan, 'swap', 'USDC', signal)).rejects.toThrow('CLOAK_SWAP_PAIR_UNSUPPORTED');
+    expect(percentageUnits({ minimum: 1n, maximum: 3n }, 25)).toBeNull();
+  });
+
+  it('binds the SOL maximum to the public owner, rent and fees and rejects a new balance at Review', async () => {
+    const { operationRange, percentageUnits, prepareOperation } = await import('./operations');
+    const signal = new AbortController().signal, address = SOLANA_MAINNET_TOKENS.USDC.mint;
+    const account = { address, check() {}, expired: signal } as never;
+    const scan = { notes: [note(5n, sol)] } as never;
+    const mode = vi.spyOn(await import('./vault'), 'privacyWalletMode').mockReturnValue('full');
+    let lamports = 1_000_000_000;
+    const getBalance = vi.fn(() => ({ send: async () => ({ value: BigInt(lamports) }) }));
+    const rpc = vi.spyOn(await import('./rpc'), 'cloakRpc').mockReturnValue({
+      getBalance, getMinimumBalanceForRentExemption: (size: bigint) => ({ send: async () => (128n + size) * 2_575n }),
+    } as never);
+    try {
+      const range = await operationRange(account, scan, 'deposit', 'SOL', signal);
+      expect(getBalance).toHaveBeenCalledWith(address, { commitment: 'confirmed' });
+      expect(range).toEqual({ minimum: 10_000_000n, maximum: 998_546_450n });
+      expect(percentageUnits(range, 50)).toBe(499_273_225n);
+      lamports++;
+      await expect(prepareOperation(account, scan, { kind: 'deposit', asset: 'SOL', amount: range.maximum }, range.maximum))
+        .rejects.toThrow('CLOAK_REVIEW_CHANGED');
+      lamports = 100;
+      await expect(operationRange(account, scan, 'deposit', 'SOL', signal)).rejects.toThrow('CLOAK_NETWORK_FEE_UNAVAILABLE');
+    } finally { mode.mockRestore(); rpc.mockRestore(); }
+  });
+
+  it('only counts the active owner’s initialized USDC source ATA and reserves separate SOL for SPL fees', async () => {
+    const { operationRange } = await import('./operations');
+    const signal = new AbortController().signal;
+    const owner = '11111111111111111111111111111111', ata = 'HJt8Tjdsc9ms9i4WCZEzhzr4oyf3ANcdzXrNdLPFqm3M';
+    const account = { address: owner, check() {}, expired: signal } as never;
+    const scan = { notes: [note(123n)] } as never;
+    const info = { mint: usdc, owner, state: 'initialized', tokenAmount: { amount: '9876543210', decimals: 6 } };
+    const mode = vi.spyOn(await import('./vault'), 'privacyWalletMode').mockReturnValue('full');
+    let lamports = 1_000_000_000n;
+    const rpc = vi.spyOn(await import('./rpc'), 'cloakRpc').mockReturnValue({
+      getBalance: () => ({ send: async () => ({ value: lamports }) }),
+      getTokenAccountsByOwner: () => ({ send: async () => ({ value: [ata, usdc].map(pubkey => ({ pubkey, account: { data: { parsed: { info } } } })) }) }),
+      getMinimumBalanceForRentExemption: (size: bigint) => ({ send: async () => (128n + size) * 2_575n }),
+    } as never);
+    try {
+      const read = () => operationRange(account, scan, 'deposit', 'USDC', signal);
+      expect(await read()).toEqual({ minimum: 1_000_000n, maximum: 9_876_543_210n });
+      lamports = 2_000_000n;
+      await expect(read()).rejects.toThrow('CLOAK_NETWORK_FEE_UNAVAILABLE');
+      info.state = 'frozen';
+      await expect(read()).rejects.toThrow('CLOAK_PUBLIC_BALANCE_UNAVAILABLE');
+      info.state = 'initialized'; info.owner = usdc;
+      await expect(read()).rejects.toThrow('CLOAK_PUBLIC_BALANCE_UNAVAILABLE');
+    } finally { mode.mockRestore(); rpc.mockRestore(); }
+  });
+
+  it('withdraws net of fees, but swaps gross SOL and refuses a fee change before a percentage withdrawal', async () => {
+    const { operationRange, percentageUnits, prepareOperation } = await import('./operations');
+    const signal = new AbortController().signal, address = SOLANA_MAINNET_TOKENS.USDC.mint;
+    const account = { address, check() {}, expired: signal } as never;
+    const scan = { notes: [note(125_000_000n, sol), note(25_000_000n, sol)] } as never;
+    const pool = Buffer.alloc(27);
+    pool[0] = 1;
+    pool.writeBigUInt64LE(5_000_000n, 2);
+    pool.writeBigUInt64LE(100n, 18);
+    vi.stubGlobal('location', { origin: 'https://fees.flofi.test' });
+    vi.stubGlobal('fetch', vi.fn(async (_input: unknown, init?: RequestInit) => {
+      const { id, method } = JSON.parse(String(init?.body));
+      const result = method === 'flofiReadPass' ? 'a'.repeat(43) : { context: { slot: 1 }, value: {
+        data: [pool.toString('base64'), 'base64'], executable: false, lamports: 1,
+        owner: (await import('@cloak.dev/sdk')).CLOAK_PROGRAM_ID, rentEpoch: 0, space: pool.length,
+      } };
+      return Response.json({ jsonrpc: '2.0', id, result });
+    }));
+    try {
+      const range = await operationRange(account, scan, 'withdraw', 'SOL', signal);
+      expect(range.maximum).toBe(145_000_000n);
+      expect(percentageUnits(range, 50)).toBe(72_500_000n);
+      expect(await operationRange(account, scan, 'swap', 'SOL', signal)).toEqual({ minimum: 5_000_001n, maximum: 150_000_000n });
+      pool.writeBigUInt64LE(6_000_000n, 2);
+      await expect(prepareOperation(account, scan, { kind: 'withdraw', asset: 'SOL', amount: 'max', recipient: address }, range.maximum))
+        .rejects.toThrow('CLOAK_REVIEW_CHANGED');
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it('binds the Review to every reviewed field', async () => {
     const { planDigest } = await import('./operations');
     const plan = { id: id(1), kind: 'withdraw' as const, asset: 'USDC' as const, amount: 1_000_000n, gross: 1_456_000n, protocolFee: 456_000n, networkFee: 0n,
@@ -151,7 +245,6 @@ describe('BUILD-PRIVACY-005 private batch payments', () => {
   });
 
   it('reads payee lines with their own amounts or one amount for everyone', async () => {
-    const { parseBatchLines } = await import('../appv2/private-balance');
     const a = await cloakAddress(3), wallet = 'EZcZ7mFpYvAo2dN3cZ5x8Kq1R4u9T6wB2hJ5sL8yP3n';
     expect(parseBatchLines(`${a} 12.5\n${wallet}, 3`, '', 6)).toEqual([{ recipient: a, amount: 12_500_000n }, { recipient: wallet, amount: 3_000_000n }]);
     expect(parseBatchLines(`${a}\n${wallet}`, '2', 6).map(item => item.amount)).toEqual([2_000_000n, 2_000_000n]);
