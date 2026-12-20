@@ -51,7 +51,7 @@ function ZoneChoice({ value, disabled, edit }: { value: string; disabled: boolea
   const { t: tr } = useLocale();
   const options = CARD_TIME_ZONES.map(zone => ({ value: zone.value, label: tr(zone.label) }));
   return <Choice legend={tr('Time zone')} value={value} disabled={disabled} onChange={timezone => edit({ timezone })}
-    options={options.some(option => option.value === value) ? options : [...options, { value, label: value }]}/>;
+    options={options.some(option => option.value === value) ? options : [...options, { value, label: value || tr('Not set') }]}/>;
 }
 /** Frequency, day, time and time zone: the engine's schedule. A created automation keeps its time zone (a schedule change never moves it). */
 function ScheduleInputs({ card, edit, disabled, zoneLocked }: { card: AutomationCard; edit: CanvasAutomationController['edit']; disabled: boolean; zoneLocked: boolean }) {

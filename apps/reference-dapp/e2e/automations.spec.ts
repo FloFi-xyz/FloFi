@@ -285,7 +285,8 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     // 3. The configuration survives a reload; nothing exists on the server until it is created.
     await openV2Canvas(page, true);
     await expect(card.getByLabel('Name', { exact: true })).toHaveValue('Canvas watch');
-    await expect(card.getByLabel('Type', { exact: true })).toHaveValue('DAILY_WATCH');
+    await expect(card.getByRole('radio', { name: 'Daily watch', exact: true })).toBeChecked();
+    await expect(card.getByRole('radio', { name: 'Lisbon', exact: true })).toBeChecked();
     expect(await rules()).toEqual([]);
 
     // 4. Create: ONE rule in the engine's own table, under the card's key. It is the Automations page's rule.
