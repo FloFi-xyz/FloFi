@@ -91,7 +91,7 @@ export function ChatStart({ view }: { view: ShellView }) {
         <p className={styles.lede}>{tr('Say it in one sentence. FloFi builds the steps and simulates. Nothing happens without your signature.')}</p>
       </div>
 
-      <form className={styles.composer} onSubmit={onSubmit} aria-busy={busy}>
+      <form className={styles.composer} data-tour="chat" onSubmit={onSubmit} aria-busy={busy}>
         <label className={styles.srOnly} htmlFor={fieldId}>{tr('Describe the operation')}</label>
         <textarea ref={field} id={fieldId} className={styles.field} value={draft} rows={2} maxLength={1024} disabled={busy}
           placeholder={tr('e.g. swap 50 USDC for ETH on Base')} aria-describedby={refused ? errorId : undefined}
@@ -128,7 +128,7 @@ export function ChatStart({ view }: { view: ShellView }) {
         <div className={styles.chips} role="group" aria-labelledby={plans.length > 0 ? `${fieldId}-plans` : undefined} aria-label={plans.length > 0 ? undefined : tr('Build on the canvas')}>
           {plans.slice(0, 3).map(item => <button key={item.workflowId} type="button" className={styles.chip} disabled={busy} onClick={() => openPlan(item.workflowId)}>{item.name}</button>)}
           {/* The existing way into the Editor (no workflow, proposal or transaction is created by it; no wallet is asked). */}
-          <button type="button" className={styles.chipDashed} disabled={busy} onClick={() => { openCanvas(); view.setTab('Build'); }}>{tr('Build on the canvas')}</button>
+          <button type="button" className={styles.chipDashed} data-tour="canvas" disabled={busy} onClick={() => { openCanvas(); view.setTab('Build'); }}>{tr('Build on the canvas')}</button>
           {!!view.pendingSignatures && <Link className={styles.chipDashed} href={routePath('/app/automations?pending=signatures')}>
             {tr(view.pendingSignatures === 1 ? '1 pending signature' : '{0} pending signatures', String(view.pendingSignatures))}
           </Link>}

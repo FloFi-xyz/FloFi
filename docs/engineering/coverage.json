@@ -3488,6 +3488,10 @@
     "app.state.canvas-automation": {
       "path": "apps/reference-dapp/src/state/canvas-automation.test.tsx",
       "stage": "unit"
+    },
+    "app.appv2.tour": {
+      "path": "apps/reference-dapp/src/appv2/tour.test.tsx",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -11863,6 +11867,31 @@
       "gaps": [
         "V2 browser coverage at /app includes public network selection, wallet isolation, Chat, Automation, Canvas authoring, portfolio and preferences. The runner's rollback profiles still exercise the previous shell's header, drawer, toolbar, Build 0 entry, Dashboard and pixel baselines; they are not V2 evidence, and neither are the /approve, /admin and /__engineering profiles.",
         "Conversation history is covered by unit suites and disposable PostgreSQL only: no signed-in browser journey, cross-device run or hosted Neon database has exercised it, and migration 0042 is not applied or activated anywhere."
+      ]
+    },
+    {
+      "id": "appv2--onboarding",
+      "primary": "flofi-frontend-ux",
+      "dependencies": [
+        "flofi-chat",
+        "flofi-data-privacy",
+        "flofi-security"
+      ],
+      "sharedFinancialCore": false,
+      "sources": [
+        "apps/reference-dapp/src/appv2/tour-state.ts",
+        "apps/reference-dapp/src/appv2/tour.module.css",
+        "apps/reference-dapp/src/appv2/tour.tsx",
+        "apps/reference-dapp/src/server/product-tour.ts"
+      ],
+      "suites": [
+        "app.appv2.tour",
+        "app.e2e.auth-wallets",
+        "app.e2e.product-v2",
+        "app.appv2.catalog"
+      ],
+      "gaps": [
+        "The first-access tour's completed or skipped outcome is kept per FloFi account in the browser's storage (under the account's opaque scope), not on the server: a new account that opens FloFi on a second device within its first 30 days may see the tour there once. No real device, hosted deployment or production account has exercised it; browser evidence is the MOCKED loopback account suite."
       ]
     },
     {

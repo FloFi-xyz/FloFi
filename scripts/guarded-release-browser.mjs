@@ -203,7 +203,8 @@ const definitions = [
   ['auth-wallets', ['--config', 'playwright.auth-wallets.config.ts'], { TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
   // BUILD-FLOFI-BETA-UX-INTELLIGENCE-001 (WS01): the same suite in the public product's scope, where the account wallet lifecycle runs: a Google
   // user who skips Add wallets gets both wallets in /app, connected and copyable, without Credentials (MOCKED loopback Privy and database).
-  ['auth-wallets-public', ['--config', 'playwright.auth-wallets.config.ts', '--grep', 'BETA-UX-INTELLIGENCE'], { TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres', FLOFI_E2E_NETWORK_SCOPE: 'PUBLIC_MAINNET' }],
+  // BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P01): and a new account's first-access V2 tour (desktop and phone), which needs V2 and a real account.
+  ['auth-wallets-public', ['--config', 'playwright.auth-wallets.config.ts', '--grep', 'BETA-UX-INTELLIGENCE|ONBOARDING-RESPONSIVE'], { TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres', FLOFI_E2E_NETWORK_SCOPE: 'PUBLIC_MAINNET' }],
   // BUILD-FLOFI-FLIGHT-001: /board end to end (beta list, five states, invites, Founding seats, a pass from a real simulation) on the embedded runtime.
   // BUILD-POST-LAUNCH-CLEANUP-001: the public product (no closed-beta gate) — /app without boarding and one account across sign-in methods
   // (no silent duplicate, explicit move, linked Google) are certified here; the closed-beta and team early-access profiles are retired.

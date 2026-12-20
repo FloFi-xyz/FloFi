@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createDatabase } from '@defi-workflow-engine/cloud-runtime';
 import { codeFor, codeHash, linkTokenFor, sha256Hex, tokenIdFor, unsubscribeTokenFor } from '../src/flight/access';
-import { E2E_APP_ORIGIN, browserWallet, returningVisitor, signInMethod } from './app-origin';
+import { E2E_APP_ORIGIN, answeredProductTour, browserWallet, returningVisitor, signInMethod } from './app-origin';
 import { openSimulationDetails } from './fixtures';
 import { authorSolanaSwap, chooseSolanaWallet, jupiterControl } from './jupiter-fixtures';
 
@@ -45,6 +45,8 @@ const test = base.extend<{ guard: string[] }>({
 });
 test.skip(process.env.FLOFI_FLIGHT_E2E !== 'MOCKED_LOOPBACK_ONLY', 'Runs only under playwright.flight.config.ts');
 test.describe.configure({ mode: 'serial' });
+// P01: these accounts are new; the first-access tour has its own test (auth-wallets.spec.ts).
+test.beforeEach(async ({ context }) => { await answeredProductTour(context); });
 
 const FINAL_CALL = Date.parse('2026-11-09T12:00:00-03:00'), GATE_CLOSED = Date.parse('2026-11-12T02:00:00-03:00');
 const BOARDING = Date.parse('2026-11-12T10:00:00-03:00'), GROUP_TWO_OPEN = Date.parse('2026-11-19T09:30:00-03:00');
