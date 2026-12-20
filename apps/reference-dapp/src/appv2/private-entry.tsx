@@ -75,7 +75,7 @@ export function PrivateChat({ children, ask, disabled, empty }: {
           : 'Chat is interpreted on this device. Deposits, withdrawals and swaps are public on Solana.'}</p>
       </div>}
       <form className={home.composer} onSubmit={event => { event.preventDefault(); submit(); }}>
-        <textarea className={home.field} aria-label={tr('Describe the operation')} autoComplete="off" spellCheck={false}
+        <textarea data-private-chat="" className={home.field} aria-label={tr('Describe the operation')} autoComplete="off" spellCheck={false}
           placeholder={examples[0]} rows={2} maxLength={1024} value={input} onChange={event => write(event.target.value)}
           onKeyDown={event => {
             if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;

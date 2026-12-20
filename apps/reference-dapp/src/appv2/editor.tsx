@@ -22,6 +22,7 @@ import { ExecutionDetailsInCardContext } from '../components/execute-workspace';
 import { assetPickerPresentation } from './asset-picker';
 import { PrivateChatHost, usePrivateMode, CHAT, closeCanvas, dragChatTo, openCanvas, repeatRequestedAt, setChatCollapsed, setChatWidth, settleRepeat, useCanvasState } from './canvas-state';
 import { ActionIcon } from '../components/action-icon';
+import { usePrivateOperationRunning } from '../privacy/activity';
 import { Icon, paths } from './icons';
 import styles from './editor.module.css';
 
@@ -285,6 +286,8 @@ function PlanCard({ view, staged, closer }: { view: ShellView; staged: boolean; 
 export function EditorArea({ view, title }: { view: ShellView; title: string }) {
   const { t: tr } = useLocale();
   const privateMode = usePrivateMode();
+  // A running private operation keeps its Review mounted where it started (Chat or Canvas).
+  const privateRunning = usePrivateOperationRunning();
   const [privateHost, setPrivateHost] = useState<HTMLDivElement | null>(null);
   const { open, repeat, chatWidth, chatCollapsed } = useCanvasState();
   const chrome = useEditorChrome();
@@ -409,7 +412,7 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
         <div className={styles.headActions} inert={open}>
           {/* The Canvas's own Save, where its result is shown (the Create stage). */}
           {!privateMode && view.tab === 'Build' && <button type="button" className={styles.pill} onClick={save}>{tr('Save plan')}</button>}
-          <button ref={opener} type="button" className={styles.pill} aria-expanded={open} data-layout-toggle="" onClick={show}><Icon size={16}>{paths.canvas}</Icon>{tr(privateMode ? 'Build on the canvas' : 'Open canvas')}</button>
+          <button ref={opener} type="button" className={styles.pill} aria-expanded={open} data-layout-toggle="" disabled={privateMode && privateRunning} onClick={show}><Icon size={16}>{paths.canvas}</Icon>{tr(privateMode ? 'Build on the canvas' : 'Open canvas')}</button>
         </div>
         {/* Beside the Canvas: collapses the conversation (presentation only; it stays mounted, and the Canvas takes the room). */}
         {open && <button ref={hider} type="button" className={`${styles.iconButton} ${styles.hideChat}`} aria-label={tr('Hide conversation')} title={tr('Hide conversation')}
@@ -431,7 +434,7 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
           <div className={styles.stages}>{privateMode ? <span title={tr('Private mode')}><Icon size={18}>{paths.ghost}</Icon> {tr('Private mode')}</span> : chrome.stepper}</div>
           <div className={styles.tools}>
             <div ref={setSlot} className={styles.slot}/>
-            <button ref={closer} type="button" className={styles.round} aria-label={tr('Close canvas')} title={tr('Close canvas')} onClick={close}><Icon size={16} stroke={1.9}>{paths.close}</Icon></button>
+            <button ref={closer} type="button" className={styles.round} aria-label={tr('Close canvas')} title={tr('Close canvas')} disabled={privateMode && privateRunning} onClick={close}><Icon size={16} stroke={1.9}>{paths.close}</Icon></button>
           </div>
         </header>
         {/* The stage shown: the existing one, under the class its stylesheets expect. Its header's controls are drawn above, once. */}

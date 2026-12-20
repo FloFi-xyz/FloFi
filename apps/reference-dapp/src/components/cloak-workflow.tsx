@@ -24,6 +24,7 @@ const names = { EN: ['Deposit','Private transfer','Public withdrawal','Swap to p
 
 export type PrivateGraph = PrivateCanvasProjection & {
   actions: CanvasHeadAction[];
+  labels: string[];
   status: string;
   select(index: number | null): void;
   removeSelected(index?: number): void;
@@ -80,6 +81,12 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
     // composers, retiring reviews and rebuilding the remaining order from scratch.
     edit(steps.filter((_,i) => i !== index));
     setSelected(null);
+    // The removed card held focus: keep the person in the same surface.
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active && active !== document.body && active.isConnected) return;
+      document.querySelector<HTMLElement>(open ? 'section.canvas' : 'textarea[data-private-chat]')?.focus({ preventScroll: true });
+    });
   }
   const status = !steps.length ? pt ? 'Vazio' : 'Empty'
     : last ? pt ? 'Finalizado' : 'Finalized'
@@ -90,7 +97,7 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
   useLayoutEffect(() => {
     if (!project) return;
     project({
-      slots, after: bound?.nodes ?? [], status, select: setSelected, removeSelected,
+      slots, after: bound?.nodes ?? [], status, labels: steps.map(step => label(step.action)), select: setSelected, removeSelected,
       actions: privateActions.map(action => ({
         action, label: label(action), disabled: !canAdd,
         add: () => insert({ action, fields: { kind: action === 'payroll' ? 'batch' : action } }, steps.length),
@@ -167,10 +174,12 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
     const request = context?.interpret?.(text, prior?.fields);
     if (!request || request.scheduled) return 'unknown';
     if (request.kind === 'balance') return 'balance';
-    if (!mutable || locked.current || required && !at && request.kind !== 'deposit') return 'unknown';
+    // Another operation is a new step after the others; the same operation corrects the selected one. Nothing is replaced silently,
+    // so a deposit bound to the public steps can only be corrected, never swapped for another kind.
+    const append = !!prior && request.kind !== prior.fields.kind;
+    if (!mutable || locked.current) return 'unknown';
     const updates = privateSteps(request);
     if (prior?.action === 'payroll' && request.kind === 'batch') updates[0]!.action = 'payroll';
-    const append = !!prior && request.kind !== prior.fields.kind && (!conversational.current || steps.length > 1 || !!snapshot.current);
     const next = append ? [...steps, ...updates] : [...steps.slice(0,at), ...updates, ...steps.slice(at+1)];
     if (next.length > 1024) return 'unknown';
     conversational.current = true;
@@ -268,7 +277,7 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
       if (!project) return editor;
       if (inline) return <section key={i} className={entry.chatCard} data-selected={selected === i || undefined}
         onFocusCapture={() => setSelected(i)} onPointerDownCapture={() => setSelected(i)}>
-        {mutable && (!required || i > 0) && <button type="button" className={styles.link} onClick={() => removeSelected(i)}>{pt ? 'Excluir' : 'Delete'}</button>}
+        {mutable && (!required || i > 0) && <button type="button" className={styles.link} aria-label={`${pt ? 'Excluir etapa' : 'Delete step'} ${i + 1}: ${label(action)}`} onClick={() => removeSelected(i)}>{pt ? 'Excluir' : 'Delete'}</button>}
         <strong>{i+1} · {label(action)} {i < cursor && '✓'}</strong>
         {fields.kind === 'deposit' && <p>{depositQuestion(fields, language)}</p>}
         {i >= cursor && editor}

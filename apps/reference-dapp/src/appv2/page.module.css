@@ -35,6 +35,7 @@
 .primary { border: 0; background: var(--v2-blue); color: var(--v2-on-blue); }
 .primary:hover:not(:disabled) { background: var(--v2-blue-ink); color: var(--v2-on-blue); }
 :global(:root[data-theme="dark"]) .primary:hover:not(:disabled) { background: #3553E6; }
+:global([data-appv2][data-private-mode]) .primary:hover:not(:disabled) { background: #3553E6; }
 .outline { padding: 0 14px; border: 2px solid var(--v2-line); background: var(--v2-paper); color: var(--v2-ink); font-weight: 400; }
 .outline:hover:not(:disabled) { border-color: var(--v2-blue-light); color: var(--v2-blue-ink); }
 .primary:disabled, .outline:disabled { opacity: .5; cursor: default; }

@@ -636,6 +636,10 @@ test('Private mode shares one draft across Chat and Canvas and restores public C
     await page.screenshot({ path: test.info().outputPath('private-canvas-' + layout + '.png'), animations: 'disabled' });
     await close.click();
   }
+  // Another operation is added after the draft's step; it never replaces it.
+  await say('Deposit 5 USDC');
+  await expect(chat.getByRole('form', { name: 'Private operation' })).toHaveCount(2);
+  await expect(chat.getByRole('form', { name: 'Private operation' }).first().getByLabel(/Amount/)).toHaveValue('0.0725');
   await mode.getByRole('button', { name: 'Exit private mode' }).click();
   await expect(mode).toHaveCount(0);
   await expect(publicInput).toHaveValue('keep this public draft');

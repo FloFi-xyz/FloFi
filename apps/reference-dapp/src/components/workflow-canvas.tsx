@@ -1193,10 +1193,10 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
   const localSlots = useMemo<Node[]>(() => {
     if (!privateGraph || !privateMode) return [];
     return privateGraph.slots.map(({ id, mount }, i) => ({
-      id, type: 'privateStep', data: { mount }, style: { outline: 'none' }, selectable: false, connectable: false, deletable: false,
+      id, type: 'privateStep', data: { mount }, ariaLabel: tr('Step {0}: {1}', i + 1, privateGraph.labels[i] ?? ''), style: { outline: 'none' }, selectable: false, connectable: false, deletable: false,
       position: { x: 85 + i * 360, y: 90 },
     }));
-  }, [privateGraph, privateMode]);
+  }, [privateGraph, privateMode, tr]);
   // BUILD-FLOFI-AUTOMATION-CANVAS-001: the Automation card is a Canvas card, not a workflow step (the workflow and its hash never hold it). Its
   // one link, to the operation it prepares, is drawn from the card's own record; its position is kept with that record.
   const automation = useCanvasAutomation();
