@@ -3,13 +3,13 @@ import { test, expect, applyPendingProposal } from './fixtures';
 import { installSupplyWallet } from './supply-fixtures';
 import { configureCanvasAction } from './composer-authoring-fixtures';
 import type { Page, Locator } from '@playwright/test';
-import { expectEditorSection, openBuilder, openEditorSection } from './build-entry-navigation';
+import { expectEditorSection, openBuilder, openEditorSection, addCanvasStep, walletInfo } from './build-entry-navigation';
 
 async function prepare(page: Page, theme: 'light' | 'dark') {
   await page.addInitScript(value => localStorage.setItem('flofi.theme', value), theme);
   await installSupplyWallet(page); await openBuilder(page);
   await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-  await expect(page.locator('.build009-wallet-info')).toBeVisible();
+  await expect(walletInfo(page)).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
 }
 async function zoom(graph: Locator) {
@@ -46,7 +46,7 @@ for (const theme of ['light', 'dark'] as const) {
     page.on('pageerror', error => errors.push(error.message));
     page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
     await prepare(page, theme);
-    await page.getByRole('button', { name: 'Add supply', exact: true }).click();
+    await addCanvasStep(page, 'supply');
     await configureCanvasAction(page, '1');
     const graph = page.locator('main .flow-surface').first();
     for (const stage of ['Build', 'Simulate', 'Execute'] as const) {
@@ -109,7 +109,7 @@ for (const theme of ['light', 'dark'] as const) {
     page.on('pageerror', error => errors.push(error.message));
     page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
     await prepare(page, theme);
-    await page.getByRole('button', { name: 'Add supply', exact: true }).click();
+    await addCanvasStep(page, 'supply');
     await configureCanvasAction(page, '1');
     const graph = page.locator('main .flow-surface').first();
     const measurements: Record<string, Awaited<ReturnType<typeof geometry>>> = {};
@@ -167,7 +167,7 @@ for (const theme of ['light', 'dark'] as const) {
     await graph.getByRole('slider', { name: 'Canvas zoom' }).press('Home'); await synchronized(graph);
     await page.getByRole('button', { name: 'Dock toolbar', exact: true }).click();
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.getByRole('button', { name: 'Add Supply → Borrow → Swap', exact: true }).click();
+    await addCanvasStep(page, 'lending');
     await applyPendingProposal(page);
     await expect(graph.locator('.canvas-empty-mascot')).toHaveCount(0);
     await expect(graph.locator('.composer-card')).toHaveCount(3);
@@ -186,7 +186,7 @@ for (const theme of ['light', 'dark'] as const) {
 
 test('node drag moves only the node, pane drag moves neither nodes nor viewport, and the page keeps scrolling outside the canvas', async ({ page }) => {
   await prepare(page, 'light');
-  await page.getByRole('button', { name: 'Add supply', exact: true }).click();
+  await addCanvasStep(page, 'supply');
   await configureCanvasAction(page, '1');
   const graph = page.locator('main .flow-surface').first(), node = graph.locator('.react-flow__node').first();
   const position = () => node.evaluate(element => (element as HTMLElement).style.transform);
@@ -220,7 +220,7 @@ test('node drag moves only the node, pane drag moves neither nodes nor viewport,
 test('narrow canvas keeps trackpad pan, pinch, slider and Fit usable', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await prepare(page, 'dark');
-  await page.getByRole('button', { name: 'Add supply', exact: true }).click();
+  await addCanvasStep(page, 'supply');
   await configureCanvasAction(page, '1');
   const graph = page.locator('main .flow-surface').first();
   const box = (await graph.boundingBox())!, before = await viewport(graph);

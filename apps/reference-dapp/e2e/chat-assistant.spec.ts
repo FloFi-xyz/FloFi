@@ -7,7 +7,7 @@
  */
 import type { Page } from '@playwright/test';
 import { test, expect, readWorkflowIr } from './fixtures';
-import { openBuilder, showMobilePane } from './build-entry-navigation';
+import { openBuilder, showMobilePane, ROLLBACK_SHELL, expectNoSidewaysScroll } from './build-entry-navigation';
 import { chooseLanguage } from './app-origin';
 
 type IrNode = { inputs: { name: string; value: { asset?: unknown } }[]; adapterConstraints: { protocols: string[] }; userConstraints: { kind: string }[] };
@@ -36,28 +36,44 @@ for (const [width, height] of VIEWPORTS) for (const language of width === 1440 |
     await showMobilePane(page, 'conversation');
     const assistant = page.locator('aside.copilot');
     const title = assistant.locator('.copilot-head .assistant-title');
-    // P0 PT-BR copy: the panel's title is translated too ("Assistente FloFi").
-    await expect(title).toHaveText(language === 'PT' ? 'Assistente FloFi' : 'FloFi Assistant');
-    await expect(title.locator('img[src="/brand/flofi-symbol-light.svg"]')).toBeVisible();
-    // One symbol per avatar: the light theme hides the dark artwork (the header's and every message avatar's).
-    await expect(assistant.locator('.flofi-avatar img[src="/brand/flofi-symbol-dark.svg"]').first()).toBeHidden();
+    if (ROLLBACK_SHELL) {
+      // P0 PT-BR copy: the panel's title is translated too ("Assistente FloFi").
+      await expect(title).toHaveText(language === 'PT' ? 'Assistente FloFi' : 'FloFi Assistant');
+      await expect(title.locator('img[src="/brand/flofi-symbol-light.svg"]')).toBeVisible();
+      // One symbol per avatar: the light theme hides the dark artwork (the header's and every message avatar's).
+      await expect(assistant.locator('.flofi-avatar img[src="/brand/flofi-symbol-dark.svg"]').first()).toBeHidden();
+    } else {
+      // V2 draws no title bar over the conversation (the plan's name heads the column): the Assistant keeps its translated name for
+      // assistive technology, and each of its messages is headed by the FloFi name instead of an avatar.
+      await expect(page.getByRole('complementary', { name: language === 'PT' ? 'Assistente FloFi' : 'FloFi Assistant', exact: true })).toHaveCount(1);
+      await expect(title).toBeHidden();
+    }
     await expect(assistant).not.toContainText('ASSISTANT');
     const welcome = chat(page).locator('.message').first().locator('p');
     await expect(welcome).toHaveText(WELCOME[language][0]); await expect(welcome).toContainText(WELCOME[language][1]);
     expect((await welcome.innerText()).length).toBeLessThan(200);
-    await expect(chat(page).locator('.chat-row-flofi').first().locator('.flofi-avatar img').first()).toBeVisible();
+    if (ROLLBACK_SHELL) await expect(chat(page).locator('.chat-row-flofi').first().locator('.flofi-avatar img').first()).toBeVisible();
     await say(page, 'swap 10 USDC to WETH on Base Sepolia slippage 100 bps');
     await expect(flofi(page)).toContainText(language === 'PT' ? /adicionad/i : 'Swap added to your workflow');
     const you = chat(page).locator('.chat-row-you').last();
-    await expect(you.locator('.user-avatar svg')).toBeVisible();
-    await expect(chat(page).locator('.chat-row-flofi').last().locator('.flofi-avatar')).toBeVisible();
-    // The avatar sits beside its own bubble (same row), never over it; the owner's row is on the right.
-    const [bubble, avatar] = [await you.locator('.message.you').boundingBox(), await you.locator('.user-avatar').boundingBox()];
-    expect(avatar!.x).toBeGreaterThanOrEqual(bubble!.x + bubble!.width - 1);
-    // No horizontal page overflow; the header and its symbol are fully inside the assistant panel.
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
-    const [panel, head] = [await assistant.boundingBox(), await title.boundingBox()];
-    expect(head!.x).toBeGreaterThanOrEqual(panel!.x); expect(head!.x + head!.width).toBeLessThanOrEqual(panel!.x + panel!.width + 0.5);
+    if (ROLLBACK_SHELL) {
+      await expect(you.locator('.user-avatar svg')).toBeVisible();
+      await expect(chat(page).locator('.chat-row-flofi').last().locator('.flofi-avatar')).toBeVisible();
+      // The avatar sits beside its own bubble (same row), never over it; the owner's row is on the right.
+      const [bubble, avatar] = [await you.locator('.message.you').boundingBox(), await you.locator('.user-avatar').boundingBox()];
+      expect(avatar!.x).toBeGreaterThanOrEqual(bubble!.x + bubble!.width - 1);
+      // No horizontal page overflow; the header and its symbol are fully inside the assistant panel.
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+      const [panel, head] = [await assistant.boundingBox(), await title.boundingBox()];
+      expect(head!.x).toBeGreaterThanOrEqual(panel!.x); expect(head!.x + head!.width).toBeLessThanOrEqual(panel!.x + panel!.width + 0.5);
+    } else {
+      // The owner's bubble is on the right of the conversation, FloFi's message on the left, both inside the panel; nothing scrolls sideways.
+      const [panel, mine, theirs] = [await assistant.boundingBox(), await you.locator('.message.you').boundingBox(), await chat(page).locator('.chat-row-flofi .message').last().boundingBox()];
+      expect(mine!.x + mine!.width).toBeLessThanOrEqual(panel!.x + panel!.width + 0.5); expect(theirs!.x).toBeGreaterThanOrEqual(panel!.x);
+      expect(mine!.x + mine!.width / 2).toBeGreaterThan(panel!.x + panel!.width / 2);
+      expect(theirs!.x).toBeLessThan(mine!.x);
+      await expectNoSidewaysScroll(page, you.locator('.message.you'));
+    }
     await assistant.scrollIntoViewIfNeeded();
     await assistant.screenshot({ path: testInfo.outputPath(`flofi-assistant-${width}-${language}.png`) });
   });

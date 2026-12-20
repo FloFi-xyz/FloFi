@@ -2,13 +2,13 @@
 import { test, expect, openSimulationDetails, installPassiveWallet, assertPassiveWallet } from './fixtures';
 import type { Page } from '@playwright/test';
 import { configureCanvasAction } from './composer-authoring-fixtures';
-import { openBuilder, openEditorSection } from './build-entry-navigation';
+import { openBuilder, openEditorSection, addCanvasStep, chooseActionNetwork } from './build-entry-navigation';
 
 async function authorSwap(page: Page) {
   await expect(page.getByText('Advanced action setup', { exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+  await addCanvasStep(page, 'swap');
   await page.locator('.build-flow-surface .composer-card').getByRole('button', { name: 'Select source token', exact: true }).click();
-  await page.getByRole('region', { name: 'Action network picker', exact: true }).getByRole('button', { name: 'Base Sepolia', exact: true }).click();
+  await chooseActionNetwork(page, 'Base Sepolia');
   await page.getByRole('button', { name: 'Hide token picker', exact: true }).click();
   await configureCanvasAction(page, '2');
 }

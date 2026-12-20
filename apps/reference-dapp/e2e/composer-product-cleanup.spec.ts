@@ -3,7 +3,7 @@ import { test, expect } from './fixtures';
 import { installSupplyWallet, setSupplyWalletChain } from './supply-fixtures';
 import { configureCanvasAction, configureCanvasPool, openCanvasSettings } from './composer-authoring-fixtures';
 import type { Locator } from '@playwright/test';
-import { editorSectionAction, openBuilder, openEditorSection, useToolbarRail } from './build-entry-navigation';
+import { editorSectionAction, openBuilder, openEditorSection, useToolbarRail, addCanvasStep, walletInfo } from './build-entry-navigation';
 
 async function checkTokenPills(card: Locator) {
   for (const pill of await card.locator('.composer-amount-box > .composer-token-chip').all()) {
@@ -50,7 +50,7 @@ async function checkTokenPills(card: Locator) {
 
 for (const action of ['swap', 'bridge'] as const) test(`${action} has quiet editable values and opens settings only explicitly`, async ({ page }) => {
   await installSupplyWallet(page); await openBuilder(page);
-  await page.getByRole('button', { name: `Add ${action}`, exact: true }).click();
+  await addCanvasStep(page, action);
   const card = page.locator('.build-flow-surface .composer-card');
   const panel = page.getByRole('dialog', { name: 'Action settings', exact: true });
   const source = card.getByRole('textbox', { name: 'Source amount (USDC)', exact: true });
@@ -135,7 +135,7 @@ for (const action of ['swap', 'bridge'] as const) test(`${action} has quiet edit
 
 for (const action of ['swap', 'bridge'] as const) test(`${action} shows why there is no USD value on test tokens, in both boxes, without changing amounts`, async ({ page }) => {
   await installSupplyWallet(page); await openBuilder(page);
-  await page.getByRole('button', { name: `Add ${action}`, exact: true }).click();
+  await addCanvasStep(page, action);
   await configureCanvasAction(page, '2.5');
   const card = page.locator('.build-flow-surface .composer-card');
   const source = card.locator('.composer-amount'), destination = card.locator('.composer-destination-box');
@@ -167,7 +167,7 @@ for (const action of ['swap', 'bridge'] as const) test(`${action} shows why ther
 
 for (const action of ['borrow', 'repay', 'withdraw'] as const) test(`${action} uses Supply's editable zero-based value block and validated Review/Apply`, async ({ page }) => {
   await installSupplyWallet(page); await openBuilder(page);
-  await page.getByRole('button', { name: `Add ${action}`, exact: true }).click();
+  await addCanvasStep(page, action);
   const card = page.locator('.build-flow-surface .composer-card');
   const block = card.locator('.composer-amount-box');
   const name = action[0]!.toUpperCase() + action.slice(1);
@@ -234,8 +234,8 @@ for (const action of ['borrow', 'repay', 'withdraw'] as const) test(`${action} u
 
 test('Supply edits inline with one shared editor value and validates through its existing review/apply path', async ({ page }) => {
   await installSupplyWallet(page); await openBuilder(page);
-  await expect(page.locator('.build009-wallet-info')).toBeVisible();
-  await page.getByRole('button', { name: 'Add supply', exact: true }).click();
+  await expect(walletInfo(page)).toBeVisible();
+  await addCanvasStep(page, 'supply');
   const card = page.locator('.build-flow-surface .composer-card');
   const block = card.locator('.composer-amount-box');
   const panel = page.getByRole('dialog', { name: 'Action settings', exact: true });
@@ -350,7 +350,7 @@ test('header wallet network follows wallet changes without rewriting action amou
   await expect(header.getByRole('combobox', { name: 'Environment', exact: true })).toHaveCount(0);
   const wallet = header.getByRole('group', { name: 'Wallet connection', exact: true });
   await expect(wallet).toContainText('0x1111…1111');
-  await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+  await addCanvasStep(page, 'swap');
   const source = page.locator('.composer-card').getByRole('textbox', { name: 'Source amount (USDC)', exact: true });
   for (const value of ['PUBLIC_TESTNET', 'MAINNET']) {
     await setSupplyWalletChain(page, value === 'MAINNET' ? '0x2105' : '0x14a34');
@@ -393,7 +393,7 @@ async function waitForPoolLayout(card: ReturnType<import('@playwright/test').Pag
 
 test('Pool uses two real liquidity asset blocks with the shared display mode and existing position editor', async ({ page }) => {
   await installSupplyWallet(page); await openBuilder(page);
-  await page.getByRole('button', { name: 'Add pool', exact: true }).click();
+  await addCanvasStep(page, 'pool');
   await configureCanvasPool(page);
   const card = page.locator('.build-flow-surface .composer-card');
   const boxes = card.locator('.composer-amount-box');
@@ -508,7 +508,7 @@ test('Pool uses two real liquidity asset blocks with the shared display mode and
 
 test('linked Borrow edits use the existing composition command and keep Supply and Swap linkage intact', async ({ page }) => {
   await installSupplyWallet(page); await openBuilder(page);
-  await page.getByRole('button', { name: 'Add Supply → Borrow → Swap', exact: true }).click();
+  await addCanvasStep(page, 'lending');
   await page.getByRole('button', { name: 'Apply proposal', exact: true }).click();
   const supply = page.locator('.react-flow__node[data-id="lending-supply"] .composer-card');
   const borrow = page.locator('.react-flow__node[data-id="lending-borrow"] .composer-card');
@@ -539,7 +539,7 @@ test('linked Borrow edits use the existing composition command and keep Supply a
 
 test('Pool Tick/Price selector reveals attached right-side price tiles without changing the authored position', async ({ page }) => {
   await installSupplyWallet(page); await openBuilder(page);
-  await page.getByRole('button', { name: 'Add pool', exact: true }).click();
+  await addCanvasStep(page, 'pool');
   await configureCanvasPool(page);
   const card = page.locator('.build-flow-surface .composer-card');
   const view = card.getByRole('group', { name: 'Liquidity range view', exact: true });
@@ -683,7 +683,7 @@ test('Pool Tick/Price selector reveals attached right-side price tiles without c
 
 test('Pool custom price handles mirror live, share the percentage, and keep unavailable prices unapplied', async ({ page }) => {
   await installSupplyWallet(page); await openBuilder(page);
-  await page.getByRole('button', { name: 'Add pool', exact: true }).click();
+  await addCanvasStep(page, 'pool');
   await configureCanvasPool(page);
   const card = page.locator('.build-flow-surface .composer-card');
   const price = card.getByRole('button', { name: 'Price', exact: true });

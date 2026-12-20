@@ -2,7 +2,7 @@
 import type { Page } from '@playwright/test';
 import { test, expect, CHAT_COMMITTED } from './fixtures';
 import { installSupplyWallet, resetSupplyHarness, supplySendCount } from './supply-fixtures';
-import { openBuilder } from './build-entry-navigation';
+import { openV2Canvas as openBuilder } from './app-origin';
 
 // BUILD-COPILOT-002: conversational journeys on committed replay answers (e2e/copilot/replay-v2.json). No model is called, the network guard
 // refuses every non-loopback request, and Flofi's own question buttons are answered without any model at all. BUILD-FLOFI-CONVERSATIONAL-001: a valid
@@ -115,7 +115,7 @@ test('read-only questions are answered from Flofi state: no proposal, no change,
   await expect(answer()).toContainText('Protocols in this workflow: Uniswap v3.');
   await ask(page, 'What did the simulation show?');
   // A05: nothing was simulated, and this workflow cannot be simulated here (PUBLIC_MAINNET scope): FloFi says why, never "the last simulation".
-  await expect(answer()).toContainText('Simulation is not available for this workflow on the current network.');
+  await expect(answer()).toContainText('Simulation unavailable on this network.');
   await expect(answer()).not.toContainText('last simulation');
   await ask(page, "Why can't I execute this?");
   await expect(answer()).toContainText('Execution is blocked by:');

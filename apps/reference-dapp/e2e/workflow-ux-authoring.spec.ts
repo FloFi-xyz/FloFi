@@ -8,7 +8,7 @@ import { hashArtifactBytes, readCatalogSwapNode, type SemanticWorkflow } from '@
 import { test, expect, assertPassiveWallet, installPassiveWallet, readWorkflowIr, sendChatCommand, CHAT_COMMITTED } from './fixtures';
 import { replayProviderLogos } from './asset-logo-replay';
 import { composeStrategy } from '../src/engine/strategy-engine';
-import { expectEditorSection, openBuilder, openWorkflowMenu, workflowMenuItem } from './build-entry-navigation';
+import { expectEditorSection, openBuilder, openWorkflowMenu, workflowMenuItem, addCanvasStep } from './build-entry-navigation';
 
 test.skip(process.env.FLOFI_WORKFLOW_UX_AUTHORING_E2E !== 'MOCKED_LOOPBACK_ONLY', 'Runs under playwright.workflow-ux.config.ts');
 // The EIP-55 reference vector (mixed case) and the same address with one letter's case flipped (checksum fails).
@@ -80,7 +80,7 @@ test.describe('UX-001 / UX-005 Send card and destination', () => {
 
   test('an owner-only self-transfer network shows To as the connected wallet, read-only', async ({ page, networkGuard }) => {
     await replayProviderLogos(page); await installPassiveWallet(page, '0x14a34'); await openBuilder(page);
-    await page.getByRole('button', { name: 'Add send', exact: true }).click();
+    await addCanvasStep(page, 'transfer');
     const card = cards(page).first(), to = card.getByRole('textbox', { name: 'To', exact: true });
     await chooseNetwork(page, card, 'Robinhood Chain Testnet');
     await expect(to).toHaveAttribute('readonly', ''); await expect(to).toHaveAttribute('placeholder', 'Your connected wallet');
@@ -208,7 +208,7 @@ test.describe('UX-007 fast live quote feedback', () => {
     const seen = await replayQuotes(page, index => [{ delayMs: 200, expected: '0.04' }, { delayMs: 700, expected: '9.99' }, { delayMs: 50, expected: '0.4' }][index] ?? { delayMs: 50, expected: '0.4' });
     await page.clock.install();
     await open(page);
-    await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+    await addCanvasStep(page, 'swap');
     const card = cards(page).first(); await chooseNetwork(page, card, network);
     const input = card.getByRole('textbox', { name: 'Source amount (USDC)', exact: true });
     const destination = card.getByRole('group', { name: 'Destination amount (unquoted placeholder)', exact: true });
@@ -244,7 +244,7 @@ test.describe('UX-007 fast live quote feedback', () => {
   test('BUILD-FLOFI-UX-FIX-003: amounts stay on one line and the card keeps its size while a quote arrives (desktop and mobile)', async ({ page, networkGuard }) => {
     await replayQuotes(page, () => ({ delayMs: 300, expected: '1.549809' }));
     await open(page);
-    await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+    await addCanvasStep(page, 'swap');
     const card = cards(page).first(); await chooseNetwork(page, card, 'Arbitrum One');
     const input = card.getByRole('textbox', { name: 'Source amount (USDC)', exact: true });
     const destination = card.getByRole('group', { name: 'Destination amount (unquoted placeholder)', exact: true });
@@ -289,7 +289,7 @@ test.describe('UX-007 fast live quote feedback', () => {
       await page.getByRole('tab', { name: /^Conversation/ }).click();
       await expect(conversation(page)).toContainText('Hi FloFier!');
       await page.getByRole('tab', { name: 'Plan', exact: true }).click();
-      await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+      await addCanvasStep(page, 'swap');
       const card = cards(page).first(); await chooseNetwork(page, card, 'Arbitrum One');
       await card.getByRole('textbox', { name: 'Source amount (USDC)', exact: true }).fill('250');
       const destination = card.getByRole('group', { name: 'Destination amount (unquoted placeholder)', exact: true });
@@ -339,7 +339,7 @@ test.describe('UX-007 fast live quote feedback', () => {
   test('an unavailable route says Quote unavailable and never keeps another amount\'s quote', async ({ page, networkGuard }) => {
     await replayQuotes(page, (_index, s) => ({ delayMs: 20, expected: amountOf(s) === '7000000' ? null : '0.002' }));
     await open(page);
-    await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+    await addCanvasStep(page, 'swap');
     const card = cards(page).first(); await chooseNetwork(page, card, 'Arbitrum One');
     const input = card.getByRole('textbox', { name: 'Source amount (USDC)', exact: true });
     const destination = card.getByRole('group', { name: 'Destination amount (unquoted placeholder)', exact: true });
@@ -353,7 +353,7 @@ test.describe('UX-007 fast live quote feedback', () => {
   test('Robinhood Stock Token swap (Stocks card) uses the same live quote', async ({ page, networkGuard }) => {
     const seen = await replayQuotes(page, () => ({ delayMs: 20, expected: '0.026', symbol: 'AAPL' }));
     await open(page);
-    await page.getByRole('button', { name: 'Stocks', exact: true }).click();
+    await addCanvasStep(page, 'stocks');
     const card = cards(page).filter({ hasText: 'Robinhood' }).first();
     const input = card.getByRole('textbox', { name: /^Stocks amount/ });
     await input.pressSequentially('10', { delay: 30 });
@@ -391,7 +391,7 @@ test.describe('UX-007 fast live quote feedback', () => {
     try {
       await page.clock.install();
       await open(page);
-      await page.getByRole('button', { name: 'Stocks', exact: true }).click();
+      await addCanvasStep(page, 'stocks');
       const card = cards(page).first();
       const forward = card.getByRole('textbox', { name: 'Stocks amount (USDG)', exact: true });
       const reverse = card.getByRole('textbox', { name: 'Stocks amount (AAPL)', exact: true });

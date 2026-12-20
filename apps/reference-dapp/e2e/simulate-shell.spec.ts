@@ -2,7 +2,7 @@
 import { test, expect, assertNoFinancialCanvasAction } from './fixtures';
 import { configureCanvasAction } from './composer-authoring-fixtures';
 import { installSupplyWallet } from './supply-fixtures';
-import { openBuilder, openEditorSection } from './build-entry-navigation';
+import { openBuilder, openEditorSection, addCanvasStep } from './build-entry-navigation';
 
 test('Simulate and Execute open directly on existing content without a workspace introduction', async ({ page }) => {
   await installSupplyWallet(page);
@@ -27,7 +27,7 @@ test('Simulate and Execute open directly on existing content without a workspace
   await expect(main.getByRole('heading', { name: 'Prepare your workflow', exact: true })).toHaveCount(0);
   await expect(main.locator(':scope > :first-child')).toHaveAttribute('aria-label', 'Workflow simulation workspace');
   await openEditorSection(page, 'Build');
-  await page.getByRole('button', { name: 'Add supply', exact: true }).click();
+  await addCanvasStep(page, 'supply');
   await configureCanvasAction(page, '1');
   await page.getByRole('button', { name: 'Simulate workflow', exact: true }).click();
   await expect(main).toBeVisible();

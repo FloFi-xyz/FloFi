@@ -13,7 +13,7 @@ import type { APIRequestContext, Page } from '@playwright/test';
 import { test, expect, readWorkflowIr, AUTHORIZE_IN_WALLET } from './fixtures';
 import { installJourneyWallet, walletRequests } from './journey-fixtures';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
-import { expectEditorSection, openBuilder, openEditorSection, openSimulationReviewPanel, reloadBuilder, showMobilePane } from './build-entry-navigation';
+import { expectEditorSection, openBuilder, openEditorSection, openSimulationReviewPanel, reloadBuilder, showMobilePane, expectWalletProvider, ROLLBACK_SHELL, expectNoSidewaysScroll } from './build-entry-navigation';
 
 test.skip(process.env.FLOFI_SWAP_EXECUTION_E2E !== 'MOCKED_LOOPBACK_ONLY', 'Requires the opt-in loopback swap execution harness');
 test.setTimeout(180_000);
@@ -51,7 +51,7 @@ async function setup(page: Page, request: APIRequestContext, options: { chain?: 
       detail: { provider: w.ethereum, info: { rdns: 'io.metamask', name: 'MetaMask', uuid: 'chat-sequence-metamask' } } })));
   });
   await openBuilder(page);
-  await expect(page.locator('.header-wallet-provider')).toHaveAttribute('title', 'MetaMask');
+  await expectWalletProvider(page, 'MetaMask');
   return { requested: () => requested, sends: () => control(request, 'MOCK_sends'),
     confirm: async () => { await expect.poll(() => confirmations.length).toBe(1); confirmations.shift()!(); } };
 }
@@ -101,7 +101,10 @@ test('Swap → Swap funded by the first: each step simulated, confirmed, signed 
   await expect(review).toContainText('This workflow runs as 2 separate wallet transactions');
   await expectEditorSection(page, 'Build');
   // The Canvas action names the step it serves: a step's result never reads as the whole workflow's.
-  await expect(page.locator('.canvas-sequence-note')).toContainText('Confirm each step · Step 1 of 2: Swap. Each step is simulated, reviewed and confirmed in your wallet on its own, in order; this result covers this step only.');
+  // V2 states it in its short form (appv2/concise-text.ts); the chat's Review above already says each step is confirmed on its own.
+  await expect(page.locator('.canvas-sequence-note')).toContainText(ROLLBACK_SHELL
+    ? 'Confirm each step · Step 1 of 2: Swap. Each step is simulated, reviewed and confirmed in your wallet on its own, in order; this result covers this step only.'
+    : 'Step 1 of 2: Swap');
   expect(owner.requested()).toBe(0);
   await executeStep(page, owner, 1, 2);
   // Step 1 reconciled: FloFi says what it delivered and simulates step 2 by itself (read-only), bound to that delivery.
@@ -110,7 +113,7 @@ test('Swap → Swap funded by the first: each step simulated, confirmed, signed 
   const second = flofi(page).getByRole('region', { name: 'Workflow review', exact: true });
   await expect(second.locator('[data-sequence-state="COMPLETED"]')).toContainText('Completed and reconciled · delivered 0.0005 WETH');
   await expect(second.locator('[data-sequence-state="CURRENT"]')).toContainText('0.0005 WETH');
-  await expect(page.locator('.canvas-sequence-note')).toContainText('Step 2 of 2: Swap.');
+  await expect(page.locator('.canvas-sequence-note')).toContainText(ROLLBACK_SHELL ? 'Step 2 of 2: Swap.' : 'Step 2 of 2: Swap');
   await expect(second.locator('[data-sequence-state="CURRENT"]')).toContainText('Funded by step 1: spends 0.0005 WETH (what step 1 delivered, at most 0.001 WETH)');
   // The canonical workflow is unchanged: the bound amount is the step's runtime input, never an edit of the owner's workflow.
   expect(JSON.stringify(JSON.parse(await readWorkflowIr(page)))).toBe(authored);
@@ -306,10 +309,6 @@ for (const width of [1920, 1440, 1280, 1024, 390, 375]) test(`chat-first layout 
     ['Execute', '.execute-workspace-grid', '.execution-summary', null]] as const) {
     await openEditorSection(page, name);
     await expect(page.locator(grid)).toBeVisible();
-    // One column: the canvas (or timeline) frame — never a column of its own beside the chat. P0 hotfix (Simulate layout): on Simulate the
-    // Review panel (no authorize control) is docked INSIDE the Canvas frame at every width. V2 UX cleanup 001 (owner-authorized): the panel has
-    // no Technical details, and the Simulation Summary is not part of the public workspace.
-    expect((await page.locator(grid).evaluate(element => getComputedStyle(element).gridTemplateColumns)).trim().split(/\s+/)).toHaveLength(1);
     if (name === 'Simulate') {
       // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (B2): Simulate's panel states the simulation result (the Review is authorized on Execute).
       const dock = page.getByRole('complementary', { name: 'Simulation result', exact: true });
@@ -319,19 +318,44 @@ for (const width of [1920, 1440, 1280, 1024, 390, 375]) test(`chat-first layout 
     // BUILD0-UX-001: Execute shows its short status panel instead of collapsed details (and no technical disclosure).
     if (details) { await expect(page.locator(summary)).toHaveCount(0); await openSimulationReviewPanel(page); await expect(page.locator(details)).toHaveCount(0); }
     else { await expect(page.locator(summary)).toBeVisible(); await expect(page.locator('.execution-details, .execute-technical')).toHaveCount(0); }
-    // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (E11, P2-04, A10, intentional): up to 800 px the chat is the Conversation pane of the Plan /
-    // Conversation switch (never stacked below the stage); the stage is the Plan pane.
-    if (width <= 800) { await expect(page.locator('.stage-with-chat > .copilot')).toBeHidden(); await showMobilePane(page, 'conversation'); }
-    const chatBox = (await page.locator('.stage-with-chat > .copilot').boundingBox())!;
-    expect(chatBox.width).toBeGreaterThanOrEqual(Math.min(300, width - 32));
-    // Wide screens keep the chat beside the stage; narrower screens stack it below, at full width.
-    if (width > 800) {
-      const stageBox = (await page.locator('.stage-with-chat > .main').boundingBox())!;
-      if (width > 1280) expect(chatBox.x).toBeGreaterThanOrEqual(stageBox.x + stageBox.width - 1); else expect(chatBox.y).toBeGreaterThanOrEqual(stageBox.y + stageBox.height - 1);
-    } else await expect(page.locator(grid)).toBeHidden();
-    await page.locator('.stage-with-chat #mock-prompt').scrollIntoViewIfNeeded();
-    await expect(page.locator('.stage-with-chat #mock-prompt')).toBeVisible();
-    expect(await overflow()).toBeLessThanOrEqual(0);
+    if (ROLLBACK_SHELL) {
+      // One column: the canvas (or timeline) frame — never a column of its own beside the chat. P0 hotfix (Simulate layout): on Simulate the
+      // Review panel (no authorize control) is docked INSIDE the Canvas frame at every width. V2 UX cleanup 001 (owner-authorized): the panel has
+      // no Technical details, and the Simulation Summary is not part of the public workspace.
+      expect((await page.locator(grid).evaluate(element => getComputedStyle(element).gridTemplateColumns)).trim().split(/\s+/)).toHaveLength(1);
+      // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (E11, P2-04, A10, intentional): up to 800 px the chat is the Conversation pane of the Plan /
+      // Conversation switch (never stacked below the stage); the stage is the Plan pane.
+      if (width <= 800) { await expect(page.locator('.stage-with-chat > .copilot')).toBeHidden(); await showMobilePane(page, 'conversation'); }
+      const chatBox = (await page.locator('.stage-with-chat > .copilot').boundingBox())!;
+      expect(chatBox.width).toBeGreaterThanOrEqual(Math.min(300, width - 32));
+      // Wide screens keep the chat beside the stage; narrower screens stack it below, at full width.
+      if (width > 800) {
+        const stageBox = (await page.locator('.stage-with-chat > .main').boundingBox())!;
+        if (width > 1280) expect(chatBox.x).toBeGreaterThanOrEqual(stageBox.x + stageBox.width - 1); else expect(chatBox.y).toBeGreaterThanOrEqual(stageBox.y + stageBox.height - 1);
+      } else await expect(page.locator(grid)).toBeHidden();
+      await page.locator('.stage-with-chat #mock-prompt').scrollIntoViewIfNeeded();
+      await expect(page.locator('.stage-with-chat #mock-prompt')).toBeVisible();
+      expect(await overflow()).toBeLessThanOrEqual(0);
+    } else {
+      // V2: two columns and never a third, the conversation left of the Canvas; the stage and its docked panel are inside the Canvas
+      // column. On a phone the Canvas takes the whole width and the conversation is reached by closing it.
+      const editor = page.locator('[data-appv2] [data-canvas="open"]'), chatColumn = page.locator('#mock-prompt').locator('xpath=ancestor::section[1]');
+      expect((await editor.evaluate(element => getComputedStyle(element).gridTemplateColumns)).trim().split(/\s+/)).toHaveLength(2);
+      const stageBox = (await page.locator(grid).boundingBox())!;
+      if (width > 800) {
+        const chatBox = (await chatColumn.boundingBox())!;
+        expect(chatBox.width).toBeGreaterThanOrEqual(300);
+        expect(chatBox.x + chatBox.width).toBeLessThanOrEqual(stageBox.x + 1);
+        expect(stageBox.x + stageBox.width).toBeLessThanOrEqual(width + 1);
+      } else {
+        await expect(page.locator('#mock-prompt')).toBeHidden();
+        expect(stageBox.x).toBeGreaterThanOrEqual(0); expect(stageBox.x + stageBox.width).toBeLessThanOrEqual(width + 1);
+        await showMobilePane(page, 'conversation');
+      }
+      await page.locator('#mock-prompt').scrollIntoViewIfNeeded();
+      await expect(page.locator('#mock-prompt')).toBeVisible();
+      await expectNoSidewaysScroll(page, page.locator('#mock-prompt'));
+    }
     await page.screenshot({ path: testInfo.outputPath(`${name.toLowerCase()}-${width}.png`), fullPage: true });
     await showMobilePane(page, 'plan');
   }

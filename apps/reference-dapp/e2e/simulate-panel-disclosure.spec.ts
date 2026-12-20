@@ -31,7 +31,8 @@ test.beforeAll(async () => {
 test.beforeEach(async ({ page }) => {
   const found: string[] = []; errors.set(page, found); page.on('pageerror', error => found.push(error.message));
   await page.goto('/app/dashboard');
-  await expect(page.getByRole('heading', { name: 'Dashboard', level: 1, exact: true })).toBeVisible();
+  // Either shell's own page has rendered (the previous Dashboard, V2's Portfolio); only its stylesheets and font classes are reused.
+  await expect(page.getByRole('heading', { name: /^(Dashboard|Portfolio)$/, level: 1 })).toBeVisible();
   const styles = await page.locator('link[rel="stylesheet"]').evaluateAll(links => links.map(link => link.outerHTML).join(''));
   const fontClasses = await page.locator('html').getAttribute('class');
   await page.route('**/__simulate-panel-acceptance.js', route => route.fulfill({ contentType: 'application/javascript', body: bundle }));

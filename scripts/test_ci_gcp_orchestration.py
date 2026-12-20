@@ -29,7 +29,7 @@ class CloudOrchestration(unittest.TestCase):
                     'RUNNER_TEMP': str(self.root / 'runner'), 'FAKE_LOG': str(self.log), 'FLOFI_CI_REVISION': 'c' * 40}
 
         # Stub only external setup/fork work, not collection, reporting, the
-        # browser runner or the ledger. All 64 profiles execute the fake pnpm.
+        # browser runner or the ledger. All 67 profiles execute the fake pnpm.
         composition = (ROOT / 'scripts/gcp-ci-composition.sh').read_text()
         tail = composition[composition.index('composition_status=0\n'):]
         (self.root / 'scripts/gcp-ci-composition.sh').write_text(
@@ -71,26 +71,16 @@ class CloudOrchestration(unittest.TestCase):
     def reports(self):
         return [json.loads(path.read_text()) for path in (self.metrics / 'browser').glob('*.json')]
 
-    def test_green_requires_every_stage_and_all_64_profiles(self):
+    def test_green_requires_every_stage_and_all_67_profiles(self):
         result = self.run_cloud()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('Certification ledger: PASS (19 required stages', result.stdout)
-        # BUILD-FLOFI-AUTH-WALLETS-001 adds the auth-wallets profile (49 → 50); BUILD-FLOFI-FLIGHT-001 adds the flight profile (50 → 51).
-        # BUILD-FLOFI-FLIGHT-TEAM-EARLY-ACCESS-001 adds the Flight team and closed-beta profiles (51 → 53);
-        # P0 universal execution adds the editor-wallet-batch profile (53 → 54);
-        # BUILD-P1 pool conversational reliability adds the copilot-pool-dialogue profile (54 → 55).
-        # BUILD-FLOFI-CI-ARCHITECTURE-002 runs default-product as two parts and execution-continuity as three, the same specs (55 → 58);
-        # BUILD-FLOFI-LIQUIDITY-EXECUTION-UX-FIX-001 adds the uniswap-continuation profile (58 → 59);
-        # BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001 adds the liquidity-position-management profile (59 → 60) and the orca-position-management
-        # profile (60 → 61); BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001 adds the editor-single-card profile (61 → 62);
-        # BUILD-FLOFI-BETA-UX-INTELLIGENCE-001 adds the auth-wallets-public profile (62 → 63).
-        # BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 adds the solana-lending-cards profile (63 → 64).
-        # CG-009 (intentional change) adds the market-intelligence and market-monitoring profiles (64 → 66).
-        # BUILD-POST-LAUNCH-CLEANUP-001 retires the closed-beta and Flight team early-access profiles (66 → 64).
-        self.assertIn('64 browser profiles each exactly once', result.stdout)
+        # FLOFI-ENGINEERING-MAINTENANCE-001 adds product-v2, default-product-v2 and rollback new visits (64 → 67); none is dropped.
+        self.assertIn('67 browser profiles each exactly once', result.stdout)
         self.assertIn('Cloud certification: PASS', result.stdout)
         rows = [row for report in self.reports() for row in report['profiles']]
-        self.assertEqual(len(rows), 64)
+        self.assertEqual(len(rows), 67)
+        self.assertEqual([row['specs'] for row in rows if row['name'] == 'product-v2'], [['product-v2.spec.ts']])
         self.assertTrue(all(row['status'] == 'PASS' for row in rows))
         order = [line for line in self.log.read_text().splitlines() if '--add-reporter junit' in line]
         self.assertIn('copilot-learning-memory.spec.ts', order[0])
@@ -105,7 +95,7 @@ class CloudOrchestration(unittest.TestCase):
         self.assertIn('Certification ledger: FAIL', result.stdout)
         self.assertNotIn('Cloud certification: PASS', result.stdout)
         rows = {row['name']: row for report in self.reports() for row in report['profiles']}
-        self.assertEqual(len(rows), 64)
+        self.assertEqual(len(rows), 67)
         self.assertEqual([name for name, row in rows.items() if row['status'] == 'NOT_RUN'], [])
         for name in ['copilot-learning', 'default-product-1', 'approve-authorize-journeys']:
             self.assertEqual(rows[name]['status'], 'FAIL')
@@ -177,7 +167,7 @@ class CloudOrchestration(unittest.TestCase):
         result = self.run_cloud()
         self.assertEqual(result.returncode, 1)
         self.assertIn('required stage never ran: Production build', result.stdout)
-        self.assertEqual(len([row for report in self.reports() for row in report['profiles']]), 64)
+        self.assertEqual(len([row for report in self.reports() for row in report['profiles']]), 67)
 
     def test_composition_setup_and_fork_coverage_match_the_existing_pipeline(self):
         shared = (ROOT / '.circleci/scripts/ci-composition.sh').read_text()
@@ -214,7 +204,7 @@ class CloudOrchestration(unittest.TestCase):
         self.assertIn('flofi-ci-runner@celtic-volt-418819.iam.gserviceaccount.com', config)
         self.assertIn('postgres:18.6-bookworm@sha256:', config)
         self.assertIn("export TEST_DATABASE_URL='postgres://flofi@127.0.0.1:5432/postgres'", full)
-        self.assertEqual(len(browser_plan()['product']) + len(browser_plan()['composition']), 64)
+        self.assertEqual(len(browser_plan()['product']) + len(browser_plan()['composition']), 67)
         self.assertIn('flight', browser_plan()['product'])
         self.assertNotIn('flight-team-early-access', browser_plan()['product'])
         self.assertNotIn('flight-closed-beta', browser_plan()['product'])

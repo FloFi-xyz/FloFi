@@ -2,12 +2,12 @@
 import { test, expect } from './fixtures';
 import { selectSettingsTheme } from './settings-fixtures';
 import { installSupplyWallet } from './supply-fixtures';
-import { openBuilder } from './build-entry-navigation';
+import { openBuilder, addCanvasStep, walletInfo } from './build-entry-navigation';
 
 for (const action of ['swap', 'bridge', 'supply', 'borrow', 'repay', 'withdraw', 'pool']) {
   test(`${action} token pills expand with supported options and preserve amounts and network context`, async ({ page }) => {
     await installSupplyWallet(page); await openBuilder(page);
-    await page.getByRole('button', { name: `Add ${action}`, exact: true }).click();
+    await addCanvasStep(page, action);
     const card = page.locator('.build-flow-surface .composer-card');
     await card.getByRole('textbox').first().fill('2.5');
     const inputs = await card.locator('input').evaluateAll(elements => elements.map(element => (element as HTMLInputElement).value));
@@ -43,7 +43,7 @@ for (const action of ['swap', 'bridge', 'supply', 'borrow', 'repay', 'withdraw',
 
 test('Swap token selection synchronizes both pills and settings, invalidates review, and applies the selected supported direction', async ({ page }) => {
   // BUILD-FLOFI-MAINNET-PRODUCT-001: no header network selector; the wallet badge names the wallet's network.
-  await installSupplyWallet(page, { chain: '0x2105' }); await openBuilder(page); await expect(page.locator('.build009-wallet-info')).toHaveAttribute('title', /Base \(8453\)/); await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+  await installSupplyWallet(page, { chain: '0x2105' }); await openBuilder(page); await expect(walletInfo(page)).toHaveAttribute('title', /Base \(8453\)/); await addCanvasStep(page, 'swap');
   const card = page.locator('.build-flow-surface .composer-card');
   const revision = page.locator('.summary-bar');
   await card.getByRole('textbox').fill('0.25');
@@ -96,7 +96,7 @@ for (const theme of ['Light', 'Dark']) test(`${theme} Advanced Settings has clea
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await selectSettingsTheme(page, theme);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('button', { name: 'Stocks', exact: true }).click();
+  await addCanvasStep(page, 'stocks');
   const card = page.locator('.composer-card'), settings = card.getByRole('button', { name: 'Action settings', exact: true });
   await settings.hover();
   await expect(settings).toHaveCSS('outline-style', 'none'); await expect(settings).toHaveCSS('box-shadow', 'none'); await expect(settings).toHaveCSS('background-image', 'none');
@@ -112,7 +112,7 @@ for (const theme of ['Light', 'Dark']) test(`${theme} Advanced Settings has clea
 
 test('token panels fit compact and mobile canvases and collapse on outside interaction', async ({ page }) => {
   // BUILD-FLOFI-MAINNET-PRODUCT-001: no header network selector; the wallet badge names the wallet's network.
-  await installSupplyWallet(page); await openBuilder(page); await expect(page.locator('.build009-wallet-info')).toHaveAttribute('title', /Base Sepolia/); await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+  await installSupplyWallet(page); await openBuilder(page); await expect(walletInfo(page)).toHaveAttribute('title', /Base Sepolia/); await addCanvasStep(page, 'swap');
   const pill = page.getByRole('button', { name: 'Select source token', exact: true });
   await pill.click();
   const panel = page.getByRole('region', { name: 'Source token picker', exact: true });

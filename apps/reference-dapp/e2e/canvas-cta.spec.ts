@@ -2,7 +2,7 @@
 import { test, expect } from './fixtures';
 import { installSupplyWallet, SUPPLY_OWNER } from './supply-fixtures';
 import { configureCanvasAction } from './composer-authoring-fixtures';
-import { expectEditorSection, openBuilder, openEditorSection, useDockedToolbar, useToolbarRail } from './build-entry-navigation';
+import { expectEditorSection, openBuilder, openEditorSection, useDockedToolbar, useToolbarRail, addCanvasStep, walletInfo } from './build-entry-navigation';
 
 // BUILD-FLOFI-BUILDER-UX-002 (owner-approved Editor brief): the Canvas takes the space, the FloFi panel is compact, and the Canvas lifecycle control
 // (Simulate) moved from the Canvas corner to the Editor footer, rendered once with its own handler; Simulate and Execute open from the stepper.
@@ -10,8 +10,8 @@ test('the Build CTA lives once in the Editor footer, beside the real notices, an
   await installSupplyWallet(page);
   await openBuilder(page);
   // Supply binds the connected owner as beneficiary: wait for the wallet's passive reconnect before adding it.
-  await expect(page.locator('.build009-wallet-info')).toHaveAttribute('title', new RegExp(SUPPLY_OWNER, 'i'));
-  await page.getByRole('button', { name: 'Add supply', exact: true }).click();
+  await expect(walletInfo(page)).toHaveAttribute('title', new RegExp(SUPPLY_OWNER, 'i'));
+  await addCanvasStep(page, 'supply');
   const canvas = page.getByRole('region', { name: 'Workflow canvas', exact: true });
   const graph = page.getByRole('region', { name: 'Workflow graph', exact: true });
   const footer = page.locator('footer.summary-bar');
@@ -82,8 +82,8 @@ test('Canvas simulation runs the shared Supply lifecycle with one guarded Review
   await installSupplyWallet(page);
   await openBuilder(page);
   // Supply binds the connected owner as beneficiary: wait for the wallet's passive reconnect before adding it.
-  await expect(page.locator('.build009-wallet-info')).toHaveAttribute('title', new RegExp(SUPPLY_OWNER, 'i'));
-  await page.getByRole('button', { name: 'Add supply', exact: true }).click();
+  await expect(walletInfo(page)).toHaveAttribute('title', new RegExp(SUPPLY_OWNER, 'i'));
+  await addCanvasStep(page, 'supply');
   await configureCanvasAction(page, '1');
   await page.locator('footer.summary-bar').getByRole('button', { name: 'Simulate workflow', exact: true }).click();
   await expectEditorSection(page, 'Simulate');

@@ -2,7 +2,7 @@
 import { test, expect, applyPendingProposal, openSimulationDetails } from './fixtures';
 import type { Page } from '@playwright/test';
 import { configureCanvasAction, configureCanvasPool, openCanvasSettings } from './composer-authoring-fixtures';
-import { expectEditorSection, openBuilder, openEditorSection } from './build-entry-navigation';
+import { expectEditorSection, openBuilder, openEditorSection, addCanvasStep, walletInfo } from './build-entry-navigation';
 const owner = '0x1111111111111111111111111111111111111111';
 const graph = (page: Page) => page.getByRole('region', { name: 'Simulation workflow graph', exact: true });
 const summary = (page: Page) => page.getByRole('complementary', { name: 'Simulation Summary', exact: true });
@@ -45,7 +45,7 @@ test.afterEach(async ({ page }) => {
   expect(await page.evaluate(() => (window as unknown as { inspectionWalletRequests: string[] }).inspectionWalletRequests.filter(method => /sign|send/i.test(method)))).toEqual([]);
 });
 async function open(page: Page) {
-  await openBuilder(page); await expect(page.locator('.build009-wallet-info')).toBeVisible({ timeout: 15000 });
+  await openBuilder(page); await expect(walletInfo(page)).toBeVisible({ timeout: 15000 });
 }
 async function rename(page: Page, name: string) {
   await page.getByRole('button', { name: /^Rename workflow: / }).click();
@@ -55,7 +55,7 @@ async function rename(page: Page, name: string) {
 
 test('lending projects the same authored strategy, shared title and links without normal engineering controls', async ({ page }) => {
   await open(page); await rename(page, 'ESPARTACUS');
-  await page.getByRole('button', { name: 'Add Supply → Borrow → Swap', exact: true }).click();
+  await addCanvasStep(page, 'lending');
   await applyPendingProposal(page);
   const build = await summaries(page, '.build-flow-surface');
   const positions = await page.locator('.build-flow-surface .react-flow__node').evaluateAll(nodes => nodes.map(node => (node as HTMLElement).style.transform));
@@ -87,7 +87,7 @@ test('lending projects the same authored strategy, shared title and links withou
 });
 
 test('accepted Build edits refresh Simulate while current diagnostic artifacts and Review gates stay intact', async ({ page }) => {
-  await open(page); await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+  await open(page); await addCanvasStep(page, 'swap');
   await configureCanvasAction(page, '1');
   await rename(page, 'ETH Carry Strategy');
   await openEditorSection(page, 'Simulate');
@@ -121,7 +121,7 @@ test('accepted Build edits refresh Simulate while current diagnostic artifacts a
 test('empty workflows and supported isolated actions keep the same graph and original simulation controls', async ({ page }) => {
   for (const action of [null, 'supply', 'bridge', 'pool', 'borrow', 'repay', 'withdraw'] as const) {
     await open(page);
-    if (action) await page.getByRole('button', { name: `Add ${action}`, exact: true }).click();
+    if (action) await addCanvasStep(page, action);
     if (action && action !== 'pool') await configureCanvasAction(page, '1');
     if (action === 'pool') await configureCanvasPool(page);
     const build = await summaries(page, '.build-flow-surface');
@@ -139,7 +139,7 @@ test('empty workflows and supported isolated actions keep the same graph and ori
 });
 
 test('desktop/mobile graph keeps approved action order, zoom/fit controls and card clearance', async ({ page }) => {
-  await open(page); await page.getByRole('button', { name: 'Add Supply → Borrow → Swap', exact: true }).click();
+  await open(page); await addCanvasStep(page, 'lending');
   await applyPendingProposal(page);
   await openEditorSection(page, 'Simulate');
   for (const width of [1440, 390]) {

@@ -23,7 +23,7 @@ import { base58Encode } from '@defi-workflow-engine/reference-compiler';
 import { createNativeTransferNode, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { E2E_APP_ORIGIN, browserWallet, chooseLanguage, signInChoices, signInMethod } from './app-origin';
 import { openSimulationDetails } from './fixtures';
-import { logOut } from './build-entry-navigation';
+import { logOut, ROLLBACK_SHELL } from './build-entry-navigation';
 import { authorSolanaSwap, chooseSolanaWallet, jupiterControl } from './jupiter-fixtures';
 import { PRIVY_WALLET_LIST } from '../src/accounts/privy-hosts';
 import { accountPagePolicy, cspNonce } from '../src/accounts/account-csp';
@@ -441,6 +441,18 @@ test('a wallet whose save never finished is recovered on the next visit, and Cre
 // The account wallet lifecycle and auto-connect are off in engineering certification (deterministic wallets): this journey certifies the public
 // product and is DEFINED only in its own runner profile (`auth-wallets-public`, PUBLIC_MAINNET; scripts/guarded-release-browser.mjs). The default
 // profile neither runs nor skips it, and a public profile missing its scope finds no test and fails (infrastructure-ci review).
+// The wallet slot of the shell this profile serves: V2's sidebar wallet card, or the rollback header's group.
+const v2Shell = !ROLLBACK_SHELL;
+const walletPanel = (page: Page) => v2Shell ? page.locator('[data-appv2] aside [data-state]') : page.getByRole('group', { name: 'Wallet connection' });
+async function expectWalletAddress(panel: Locator, address: string | RegExp, options?: { timeout: number }) {
+  if (v2Shell) await expect(panel.getByText(address, { exact: true })).toHaveCount(1, options);
+  else await expect(panel.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', address, options);
+}
+async function expectPhantom(panel: Locator) {
+  if (v2Shell) await expect(panel.locator('span[title^="Phantom · "]')).toHaveCount(1);
+  else await expect(panel.locator('.header-wallet-provider')).toHaveAttribute('title', 'Phantom');
+}
+
 if (process.env.FLOFI_E2E_NETWORK_SCOPE === 'PUBLIC_MAINNET') test('BUILD-FLOFI-BETA-UX-INTELLIGENCE-001: a Google user who skips Add wallets gets both wallets in /app automatically, connected and copyable, without Credentials', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: E2E_APP_ORIGIN });
   await setup(page, { google: 'e2e-beta-ux' });
@@ -451,25 +463,26 @@ if (process.env.FLOFI_E2E_NETWORK_SCOPE === 'PUBLIC_MAINNET') test('BUILD-FLOFI-
   await expect(card(page, 'evm').getByRole('button', { name: /Create wallet/ })).toBeEnabled();
   await page.getByRole('button', { name: 'Skip for now', exact: true }).click();
   await expect(page).toHaveURL(/\/app$/);
-  const header = page.getByRole('group', { name: 'Wallet connection' });
+  const header = walletPanel(page);
   // Never "Wallet not connected" while FloFi sets the account's wallets up; then the account's own EVM wallet is connected.
-  await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', /^0x[0-9a-f]{40}$/, { timeout: 30_000 });
+  await expectWalletAddress(header, /^0x[0-9a-f]{40}$/, { timeout: 30_000 });
   await expect(header.getByText('Wallet not connected')).toHaveCount(0);
+  if (v2Shell) await expect(header).toHaveAttribute('data-state', 'connected');
   const user = await privyUser({ google: 'e2e-beta-ux' });
   expect(user!.wallets).toHaveLength(2);
   expect(await privyStats()).toMatchObject({ creations: before.creations + 2, signatures: before.signatures });
   const saved = await query<{ ecosystem: string; address: string }>(`SELECT ecosystem, address FROM flofi_account_wallets WHERE provider='privy' AND account_id IN
     (SELECT account_id FROM flofi_account_identities WHERE kind='GOOGLE' AND subject='e2e-beta-ux') ORDER BY ecosystem`);
   expect(saved.map(row => row.ecosystem.toLowerCase())).toEqual(['evm', 'solana']);
-  const evm = (await header.locator('[data-wallet-address]').getAttribute('data-wallet-address'))!;
+  const evm = await header.getByText(/^0x[0-9a-f]{40}$/).innerText();
   expect(saved.map(row => row.address)).toContain(evm);
   // Copy puts the full public address on the clipboard (never the shortened text).
-  await header.getByRole('button', { name: 'Copy EVM address' }).click();
+  await header.getByRole('button', { name: 'Copy full address' }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(evm);
   await shot(page, 'beta-ux-01-app-wallet-ready');
   // A reload restores the same wallets: nothing new is created, Credentials was never needed.
   await page.reload();
-  await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', evm, { timeout: 30_000 });
+  await expectWalletAddress(header, evm, { timeout: 30_000 });
   expect((await privyUser({ google: 'e2e-beta-ux' }))!.wallets).toEqual(user!.wallets);
 });
 
@@ -565,22 +578,23 @@ test('BETA-UX-INTELLIGENCE: Web3 Wallet sign-in through Privy keeps the account 
   const [row] = await query<{ account_id: string }>("SELECT account_id FROM flofi_account_identities WHERE kind='EIP155' AND subject=$1", [address]);
   expect(row).toBeTruthy();
   expect(await query("SELECT 1 FROM flofi_account_wallets WHERE address=$1 AND provider='privy'", [address])).toEqual([]);
-  const header = page.getByRole('group', { name: 'Wallet connection' });
-  await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', address);
-  await expect(header.getByText('· Base', { exact: true })).toBeVisible();
+  const header = walletPanel(page);
+  await expectWalletAddress(header, address);
+  await expect(header.getByText(v2Shell ? 'Base' : '· Base', { exact: true })).toBeVisible();
   // Privy's external wallets never become ready (a blocked frame or an outage): the live direct session of the sign-in wallet is shown
   // again after the restore window, never left as "Wallet not connected".
   await page.evaluate(() => (window as unknown as { __FLOFI_PRIVY_E2E__: { setExternalWallets: (snapshot: unknown) => void } })
     .__FLOFI_PRIVY_E2E__.setExternalWallets({ ready: { evm: false, solana: false }, connected: [] }));
-  await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', address, { timeout: 10_000 });
-  await expect(header.getByText('· Base', { exact: true })).toBeVisible();
+  await expectWalletAddress(header, address, { timeout: 10_000 });
+  await expect(header.getByText(v2Shell ? 'Base' : '· Base', { exact: true })).toBeVisible();
   await expect(header.getByText('Wallet not connected')).toHaveCount(0);
+  if (v2Shell) await expect(header).toHaveAttribute('data-state', 'connected');
   await page.evaluate(() => (window as unknown as { switchWalletHeaderAccount: () => void }).switchWalletHeaderAccount());
-  await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', replacement);
-  await expect(header.getByText('· Arbitrum', { exact: true })).toBeVisible();
+  await expectWalletAddress(header, replacement);
+  await expect(header.getByText(v2Shell ? 'Arbitrum' : '· Arbitrum', { exact: true })).toBeVisible();
   await page.reload();
-  await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', replacement);
-  await expect(header.getByText('· Arbitrum', { exact: true })).toBeVisible();
+  await expectWalletAddress(header, replacement);
+  await expect(header.getByText(v2Shell ? 'Arbitrum' : '· Arbitrum', { exact: true })).toBeVisible();
   expect(await query("SELECT 1 FROM flofi_account_identities WHERE kind='EIP155' AND subject=$1", [replacement])).toEqual([]);
 });
 
@@ -624,11 +638,13 @@ test('BETA-UX-INTELLIGENCE: Privy Solana login keeps the header on the verified 
       window.addEventListener('wallet-standard:app-ready', event => (event as CustomEvent).detail.register(wallet));
     }
     new MutationObserver(() => {
-      const current = document.querySelector('.header-wallet')?.textContent;
+      // V2 names the provider in the identity's title only, so the title is recorded with the text.
+      const slot = document.querySelector('.header-wallet, [data-appv2] aside [data-state]');
+      const current = slot ? `${slot.textContent ?? ''} ${slot.querySelector('span[title]')?.getAttribute('title') ?? ''}`.trim() : null;
       if (current && shown.at(-1) !== current) shown.push(current);
-    }).observe(document, { childList: true, subtree: true, characterData: true });
+    }).observe(document, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['title'] });
   }, { address, baseAddress, replacement });
-  const header = page.getByRole('group', { name: 'Wallet connection' });
+  const header = walletPanel(page);
   const setSolanaReady = (ready: boolean, selectedAddress = address) => page.evaluate(({ selectedAddress, baseAddress, ready }) => {
     const { __FLOFI_PRIVY_E2E__: driver, privySolanaConnector } = window as unknown as {
       __FLOFI_PRIVY_E2E__: { setExternalWallets: (snapshot: unknown) => void }; privySolanaConnector: object };
@@ -646,8 +662,8 @@ test('BETA-UX-INTELLIGENCE: Privy Solana login keeps the header on the verified 
     await setSolanaReady(false);
     await expect(header.getByText('Restoring wallet…')).toBeVisible();
     await setSolanaReady(true);
-    await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', address);
-    await expect(header.locator('.header-wallet-provider')).toHaveAttribute('title', 'Phantom');
+    await expectWalletAddress(header, address);
+    await expectPhantom(header);
     await expect(header.getByText('Solana', { exact: true })).toBeVisible();
     const evidence = await page.evaluate(() => (window as unknown as { walletHeaderEvidence: { calls: string[]; shown: string[] } }).walletHeaderEvidence);
     expect(evidence.shown.join('\n')).not.toMatch(/Base|MetaMask/);
@@ -661,35 +677,35 @@ test('BETA-UX-INTELLIGENCE: Privy Solana login keeps the header on the verified 
   await expect.poll(() => page.evaluate(() =>
     (window as unknown as { walletHeaderEvidence: { solanaReads: boolean[] } }).walletHeaderEvidence.solanaReads.length)).toBe(2);
   await page.evaluate(() => (window as unknown as { unlockPrivySolana: () => void }).unlockPrivySolana());
-  await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', address);
-  await expect(header.locator('.header-wallet-provider')).toHaveAttribute('title', 'Phantom');
+  await expectWalletAddress(header, address);
+  await expectPhantom(header);
   await expect(header.getByText('Solana', { exact: true })).toBeVisible();
   const restored = await page.evaluate(() => (window as unknown as { walletHeaderEvidence: { shown: string[]; solanaReads: boolean[] } }).walletHeaderEvidence);
   expect(restored.shown.join('\n')).not.toMatch(/Base|MetaMask/);
   expect(restored.solanaReads).toEqual([true, true, true]);
   await page.evaluate(() => (window as unknown as { switchPrivySolana: () => void }).switchPrivySolana());
-  await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', replacement);
+  await expectWalletAddress(header, replacement);
   await expect(header.getByText('Solana', { exact: true })).toBeVisible();
   // An explicit switch in Credentials takes precedence over the earlier sign-in wallet and stays selected after refresh.
   await page.goto('/app/credentials');
   await page.getByRole('button', { name: 'Add wallet', exact: true }).and(page.locator('[aria-haspopup="menu"]')).click();
   await page.getByRole('menuitem', { name: 'Connect a wallet you already have', exact: true }).click();
   await page.getByRole('button', { name: 'MetaMask on Ethereum', exact: true }).click();
-  await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', baseAddress);
-  await expect(header.getByText('· Base', { exact: true })).toBeVisible();
+  await expectWalletAddress(header, baseAddress);
+  await expect(header.getByText(v2Shell ? 'Base' : '· Base', { exact: true })).toBeVisible();
   await page.reload();
   await setSolanaReady(true);
-  await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', baseAddress);
+  await expectWalletAddress(header, baseAddress);
   await logOut(page);
   await expect(page).toHaveURL('/login');
   await signIn();
   await assertHeader();
   await setSolanaReady(true, replacement);
-  await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', replacement);
+  await expectWalletAddress(header, replacement);
   await expect(header.getByText('Solana', { exact: true })).toBeVisible();
   await page.reload();
   await setSolanaReady(true, replacement);
-  await expect(header.locator('[data-wallet-address]')).toHaveAttribute('data-wallet-address', replacement);
+  await expectWalletAddress(header, replacement);
 });
 
 test('BUILD-FLOFI-UX-FIX-003: Settings opens with its final rows and size — My account when signed in, Sign in otherwise — and never reflows', async ({ page, context }) => {

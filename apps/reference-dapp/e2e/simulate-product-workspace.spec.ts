@@ -4,7 +4,7 @@ import { selectSettingsTheme } from './settings-fixtures';
 import type { Locator, Page } from '@playwright/test';
 import { configureCanvasAction } from './composer-authoring-fixtures';
 import { resetSupplyHarness } from './supply-fixtures';
-import { editorSteps, expectEditorSection, openBuilder, openEditorSection } from './build-entry-navigation';
+import { editorSteps, expectEditorSection, openBuilder, openEditorSection, addCanvasStep, walletInfo } from './build-entry-navigation';
 
 const graph = (page: Page) => page.getByRole('region', { name: 'Simulation workflow graph', exact: true });
 const summary = (page: Page) => page.getByRole('complementary', { name: 'Simulation Summary', exact: true });
@@ -35,7 +35,7 @@ test.beforeEach(async ({ page }, testInfo) => {
     } });
   }, testInfo.title.includes('mocked diagnostics') ? '0x2105' : '0x14a34');
   await openBuilder(page);
-  await expect(page.locator('.build009-wallet-info')).toBeVisible();
+  await expect(walletInfo(page)).toBeVisible();
 });
 test.afterEach(async ({ page }) => {
   expect(browserErrors.get(page)).toEqual([]);
@@ -43,7 +43,7 @@ test.afterEach(async ({ page }) => {
 });
 
 test('current workflow, read-only cards, honest summary and Back to the Canvas', async ({ page }) => {
-  await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+  await addCanvasStep(page, 'swap');
   await configureCanvasAction(page, '2.5');
   await page.getByRole('button', { name: /^Rename workflow: / }).click();
   await page.getByRole('textbox', { name: 'Workflow name' }).fill('Carry Strategy');
@@ -95,7 +95,7 @@ test('current workflow, read-only cards, honest summary and Back to the Canvas',
 });
 
 test('light/dark reuse Build surfaces and preserve token/network brand colors', async ({ page }) => {
-  await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+  await addCanvasStep(page, 'swap');
   await configureCanvasAction(page, '1');
   const backgrounds: string[] = [];
   for (const theme of ['Dark', 'Light']) {
@@ -148,7 +148,7 @@ test('light/dark reuse Build surfaces and preserve token/network brand colors', 
 });
 
 test('lending links, zoom in/out and fit remain usable on desktop and mobile', async ({ page }) => {
-  await page.getByRole('button', { name: 'Add Supply → Borrow → Swap', exact: true }).click();
+  await addCanvasStep(page, 'lending');
   await applyPendingProposal(page);
   const positions = await page.locator('.build-flow-surface .react-flow__node').evaluateAll(nodes => nodes.map(node => (node as HTMLElement).style.transform));
   await openEditorSection(page, 'Simulate');
@@ -178,7 +178,7 @@ test('empty workflow stays empty and mocked diagnostics never fill the primary s
   for (const name of ['Slippage', 'Price impact', 'Workflow network']) await expect(row(page, name)).toHaveText('—');
   for (const name of ['Fees', 'Route', 'Expected result']) await expect(summary(page).getByRole('region', { name, exact: true }).locator('.simulation-empty-value')).toHaveText('—');
   await graph(page).getByRole('button', { name: 'Back to the Canvas', exact: true }).click();
-  await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+  await addCanvasStep(page, 'swap');
   await configureCanvasAction(page, '1');
   await openEditorSection(page, 'Simulate');
   await expect(page.locator('.simulation-technical')).toHaveCount(0);
@@ -197,7 +197,7 @@ test('empty workflow stays empty and mocked diagnostics never fill the primary s
 
 test('simulation failures remain blocking and readable in both themes', async ({ page }) => {
   await resetSupplyHarness({ balance: '0' });
-  await page.getByRole('button', { name: 'Add supply', exact: true }).click();
+  await addCanvasStep(page, 'supply');
   await configureCanvasAction(page, '1');
   await openEditorSection(page, 'Simulate');
   await graph(page).getByRole('button', { name: 'Simulate workflow', exact: true }).click();

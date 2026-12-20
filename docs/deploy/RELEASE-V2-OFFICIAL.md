@@ -37,9 +37,8 @@ In order of preference:
    had. Nothing is rewritten or redirected. Everything else of the release stays. Remove the variable and redeploy to return to V2.
 3. **Revert.** Revert the merge commit on `main` through a pull request and let certification run.
 
-The switch is also what the browser certification uses: every browser suite's server sets `FLOFI_APP_SURFACE=legacy`
-(`e2e/app-origin.ts`), so the suites certify the shared engine and exactly the surface the switch restores. V2's presentation is covered by
-its unit and component suites (`src/appv2`) and by Staging acceptance; no browser profile drives it yet.
+Browser certification defaults to V2. Only explicit [rollback profiles](../engineering/CI.md#browser-shards)
+set the switch on their loopback server. Do not copy their screenshots or environment into product development.
 
 ## Configuration this release needs in production
 

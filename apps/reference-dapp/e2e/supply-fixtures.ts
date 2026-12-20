@@ -8,7 +8,7 @@ import type { SupplyReview } from '@defi-workflow-engine/reference-compiler';
 import { createRequire } from 'node:module';
 import type { Page } from '@playwright/test';
 import type { SupplyRpc } from '@defi-workflow-engine/reference-compiler';
-import { openBuilder } from './build-entry-navigation';
+import { openBuilder, addCanvasStep } from './build-entry-navigation';
 export const REPAY_OWNER='0x5975c152fe58cdcb7e25586a3c9b994a16dbb615';
 export const repayOptions={owner:REPAY_OWNER,balance:'10000',scaledDebt:'8001',userConfig:'3'};
 export const SUPPLY_OWNER='0x1111111111111111111111111111111111111111';
@@ -73,8 +73,8 @@ export async function resetSupplyHarness(options:Record<string,unknown>={},route
   if(process.env.GRYLOO_SUPPLY_E2E!=='MOCKED_LOOPBACK_ONLY'||!process.env.GRYLOO_SUPPLY_JOURNAL?.startsWith(join(tmpdir(),'gryloo-build012a-')))throw new Error('MOCK_RESET_DENIED');
   await rm(process.env.GRYLOO_SUPPLY_JOURNAL,{recursive:true,force:true});await supplyHarnessRpc('MOCK_reset',[options],route);
 }
-export async function authorSupply(page:Page,amount='10',beneficiary=SUPPLY_OWNER){
-  await openBuilder(page);await page.getByRole('button',{name:'Add supply',exact:true}).click();
+export async function authorSupply(page:Page,amount='10',beneficiary=SUPPLY_OWNER,open:(page:Page)=>Promise<void>=openBuilder){
+  await open(page);await addCanvasStep(page, 'supply');
   const card=page.locator('.build-flow-surface .composer-card.active');
   // P0 workflow execution: the new Supply's amount applies on Enter (no Review/Apply proposal).
   await card.getByRole('textbox',{name:'Source amount (USDC)',exact:true}).fill(amount);

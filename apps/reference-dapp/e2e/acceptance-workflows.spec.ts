@@ -10,7 +10,7 @@ import { createBackend, type FlowResult } from '../backend/app';
 import type { RouterBegin, RouterRecord } from '../src/server/router-service';
 import { createTestWallet, type TestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
 import { installJourneyWallet, resetJourneyHarness, journeySends, switchAccount, walletRequests, setWalletChain } from './journey-fixtures';
-import { chooseWorkflowMenuItem, continueToBuilder, type EditorSection, openBuilder, openDashboard, openEditorSection, openNavigation, openPublicReviewPanel, reloadBuilder, simulationReviewPanel } from './build-entry-navigation';
+import { chooseWorkflowMenuItem, continueToBuilder, type EditorSection, openBuilder, openDashboard, openEditorSection, openNavigation, openPublicReviewPanel, reloadBuilder, simulationReviewPanel, walletInfo } from './build-entry-navigation';
 
 const stage = (page: Page, name: EditorSection) => openEditorSection(page, name);
 async function author(page: Page) {
@@ -223,7 +223,7 @@ test('Save → Your workflows → exact Canvas restoration; grouped executions, 
   library = await libraryWorkspace(page, 'PT');
   await expect(library.getByRole('button', { name: `Abrir fluxo: ${name}`, exact: true })).toHaveCount(0);
   // The proof reuses the account the wallet now exposes (B), never A's earlier session; no selector opens.
-  await expect(page.locator('.build009-wallet-info')).toHaveAttribute('title', new RegExp(B.address, 'i'));
+  await expect(walletInfo(page)).toHaveAttribute('title', new RegExp(B.address, 'i'));
   await library.getByRole('button', { name: /^(Conectar carteira e verificar titularidade|Verificar carteira)$/ }).click();
   await expect(page.locator('dialog.wallet-selector[open]')).toHaveCount(0);
   await expect(library).toContainText('Nenhum fluxo salvo aguardando.');

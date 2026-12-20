@@ -3,6 +3,7 @@
 import { test, expect, chooseWallet } from './fixtures';
 import { installMultichainWallets, promptingCalls, WALLET_ACCOUNTS } from './wallet-fixtures';
 import type { Locator, Page } from '@playwright/test';
+import { walletInfo } from './build-entry-navigation';
 
 const STORAGE = 'flofi.credentials.v1';
 /** P0 approved UX (board 13): each wallet is a row of the Wallets list. */
@@ -96,7 +97,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(trading.getByRole('group', { name: 'Remove Trading' })).toContainText('the wallet and its assets are not affected');
     await trading.getByRole('button', { name: 'Remove', exact: true }).click();
     await expect(cards(page)).toHaveCount(2);
-    await expect(page.locator('.build009-wallet-info')).toHaveCount(0);
+    await expect(walletInfo(page)).toHaveCount(0);
     await expect(notice).toHaveText('Trading removed from FloFi. Your wallet and its funds are unchanged.');
     expect(JSON.parse(await stored(page)).wallets).toHaveLength(2);
     expect(errors).toEqual([]);

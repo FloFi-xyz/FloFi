@@ -14,7 +14,7 @@ import { evaluateKnowledge } from '../src/learning/evaluation';
 import { KNOWLEDGE_SCHEMA, validateKnowledgeDocument } from '../src/learning/knowledge';
 import { createLearningStore } from '../src/learning/store';
 import type { Page } from '@playwright/test';
-import { openBuilder, reloadBuilder } from './build-entry-navigation';
+import { openBuilder, openPrivacyMemory, reloadBuilder, walletInfo } from './build-entry-navigation';
 
 test.beforeAll(() => {
   if (process.env.FLOFI_LEARNING_E2E !== 'LOOPBACK_ONLY' || process.env.FLOFI_COPILOT !== 'replay') throw new Error('LEARNING_HARNESS_REQUIRED');
@@ -38,7 +38,7 @@ async function answerSolDev(page: Page, amount: string) {
  * wallet still signs the server's sign-in message, and that signature alone proves it.
  */
 async function proveConnectedWallet(page: Page) {
-  await expect(page.getByRole('group', { name: 'Wallet connection' }).locator('.wallet-connection')).toHaveAttribute('title', /Base Sepolia/);
+  await expect(walletInfo(page)).toHaveAttribute('title', /Base Sepolia/);
   const signIns = async () => (await walletRequests(page)).filter(method => method === 'personal_sign').length, before = await signIns();
   await page.getByRole('button', { name: 'Prove an EVM wallet', exact: true }).click();
   await expect(page.getByText(/Memory for wallet/)).toBeVisible();
@@ -73,9 +73,7 @@ test('invisible learning: adapted in the conversation, learned after consent and
   // draft (openBuilder starts one: the remembered Canvas is not carried into a new visit) returns to the EVM wallet this journey proves.
   await openBuilder(page);
   // Privacy & memory lives in Settings, outside the chat. Proving the wallet signs a sign-in message only; learning is off until the user turns it on.
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('link', { name: 'Privacy & memory', exact: true }).click();
-  await expect(page).toHaveURL(/\/app\/privacy$/);
+  await openPrivacyMemory(page);
   await proveConnectedWallet(page);
   const learn = page.getByRole('checkbox', { name: /Learn from how I use the Copilot/ });
   await expect(learn).not.toBeChecked();

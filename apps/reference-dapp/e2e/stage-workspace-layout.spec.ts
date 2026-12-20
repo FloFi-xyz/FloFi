@@ -4,7 +4,7 @@ import { selectSettingsTheme } from './settings-fixtures';
 import type { Locator } from '@playwright/test';
 import { installSupplyWallet } from './supply-fixtures';
 import { configureCanvasAction } from './composer-authoring-fixtures';
-import { expectEditorSection, openBuilder, openEditorSection } from './build-entry-navigation';
+import { expectEditorSection, openBuilder, openEditorSection, addCanvasStep, walletInfo } from './build-entry-navigation';
 
 type Box = { x: number; y: number; width: number; height: number };
 const right = (box: Box) => box.x + box.width;
@@ -36,17 +36,17 @@ for (const theme of ['Light', 'Dark'] as const) for (const layout of ['standard'
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
     await installSupplyWallet(page); await openBuilder(page);
-    await expect(page.locator('.build009-wallet-info')).toBeVisible();
+    await expect(walletInfo(page)).toBeVisible();
     const settings = page.getByRole('button', { name: 'Settings', exact: true });
     await settings.click();
     await selectSettingsTheme(page, theme);
     await settings.press('Escape');
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme.toLowerCase());
     if (layout === 'lending') {
-      await page.getByRole('button', { name: 'Add Supply → Borrow → Swap', exact: true }).click();
+      await addCanvasStep(page, 'lending');
       await applyPendingProposal(page);
     } else {
-      await page.getByRole('button', { name: 'Add supply', exact: true }).click();
+      await addCanvasStep(page, 'supply');
       await configureCanvasAction(page, '1');
     }
     if (layout === 'floating') {

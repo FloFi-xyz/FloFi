@@ -6,7 +6,7 @@ import { test, expect, sendChatCommand, chooseWallet, readWorkflowIr, installPas
 import { createMockedSolanaWallet } from '@defi-workflow-engine/reference-compiler';
 import { installDevnetWallet } from './solana-devnet-fixtures';
 import { installSupplyWallet } from './supply-fixtures';
-import { openBuilder, reloadBuilder } from './build-entry-navigation';
+import { openBuilder, reloadBuilder, addCanvasStep, walletInfo, walletSlot } from './build-entry-navigation';
 
 /**
  * BUILD-SOLANA-MAINNET-001 PR B (requirements C, D, E) on the product Canvas. Nothing here quotes a public provider, signs or sends: Build
@@ -21,7 +21,7 @@ const empty = (page: Page) => page.locator('.build-flow-surface .canvas-empty');
 test('the Bridge arrow reverses the networks and preserves the input amount through the canonical authoring path without a wallet request', async ({ page }) => {
   await installPassiveWallet(page);
   await openBuilder(page);
-  await page.getByRole('button',{name:'Add bridge',exact:true}).click();
+  await addCanvasStep(page, 'bridge');
   const card=cards(page),amount=card.getByRole('textbox',{name:'Source amount (USDC)',exact:true});
   await amount.fill('2.5'); await amount.press('Enter');
   const before=JSON.parse(await readWorkflowIr(page));
@@ -67,7 +67,7 @@ test('Launch App starts with an empty Canvas and nothing adds an action afterwar
   await page.getByRole('button', { name: 'Connect Wallet', exact: true }).click();
   await chooseWallet(page, 'Browser wallet');
   // BUILD-FLOFI-PRODUCT-UX-001: header shows the short address; the connected network stays in the wallet title (details menu).
-  await expect(page.locator('.build009-wallet-info')).toHaveAttribute('title', /Base Sepolia/);
+  await expect(walletInfo(page)).toHaveAttribute('title', /Base Sepolia/);
   await page.waitForTimeout(1_000);
   await expect(cards(page)).toHaveCount(0); await expect(empty(page)).toBeVisible();
   // A reload starts empty too (execution-continuity.spec.ts covers a new visit with a finished run's pointer still in storage).
@@ -101,15 +101,15 @@ test('Add Swap → configure → delete leaves an empty Canvas with nothing in i
 test('Add Bridge → configure → delete keeps an editable Canvas', async ({ page }) => {
   await installSupplyWallet(page); await openBuilder(page);
   // BUILD-FLOFI-PRODUCT-UX-001: header shows the short address; the connected network stays in the wallet title (details menu).
-  await expect(page.locator('.build009-wallet-info')).toHaveAttribute('title', /Base Sepolia/);
-  await page.getByRole('button', { name: 'Add bridge', exact: true }).click();
+  await expect(walletInfo(page)).toHaveAttribute('title', /Base Sepolia/);
+  await addCanvasStep(page, 'bridge');
   const card = cards(page);
   await card.getByRole('textbox').fill('2.5'); await card.getByRole('textbox').press('Enter');
   await expect(revision(page)).toHaveAttribute('data-workflow-revision', '1');
   await selectAndDelete(page, card.first());
   await expect(cards(page)).toHaveCount(0);
   await expect(revision(page)).toHaveAttribute('data-workflow-revision', '2');
-  await page.getByRole('button', { name: 'Add bridge', exact: true }).click();
+  await addCanvasStep(page, 'bridge');
   await expect(cards(page)).toHaveCount(1);
 });
 
@@ -143,7 +143,7 @@ test('the Swap arrow inverts SOL/USDC to USDC/SOL on the same network, drops the
   // The owner's Solana wallet connects on the workflow's own cluster (mainnet-beta); it signs nothing here.
   await page.getByRole('button', { name: 'Connect Wallet', exact: true }).click();
   await chooseWallet(page, 'Gryloo MOCKED Solana wallet', 'Solana');
-  await expect(page.getByRole('group', { name: 'Wallet connection', exact: true })).toContainText(/[1-9A-HJ-NP-Za-km-z]{4}…[1-9A-HJ-NP-Za-km-z]{4}/);
+  await expect(walletSlot(page)).toContainText(/[1-9A-HJ-NP-Za-km-z]{4}…[1-9A-HJ-NP-Za-km-z]{4}/);
   const card = cards(page).first();
   const source = card.getByRole('button', { name: 'Select source token', exact: true }), destination = card.getByRole('button', { name: 'Select destination token', exact: true });
   await expect(source).toContainText('SOL'); await expect(destination).toContainText('USDC');

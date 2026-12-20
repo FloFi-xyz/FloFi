@@ -4,9 +4,9 @@ import { configureCanvasAction, openCanvasSettings } from './composer-authoring-
 import type {Page} from '@playwright/test';
 import {installSupplyWallet,resetSupplyHarness,supplySendCount,supplyHarnessRpc} from './supply-fixtures';
 import {REPAY_OWNER,repayOptions} from './supply-fixtures';
-import { openBuilder, openEditorSection, reloadBuilder } from './build-entry-navigation';
+import { openDiagnosticBuilder, openEditorSection, reloadBuilder, walletInfo, addCanvasStep } from './build-entry-navigation';
 async function author(page:Page,options:Parameters<typeof installSupplyWallet>[1]={}){
-  await installSupplyWallet(page,{account:REPAY_OWNER,...options});await openBuilder(page);await page.getByRole('button',{name:'Add repay',exact:true}).click();
+  await installSupplyWallet(page,{account:REPAY_OWNER,...options});await openDiagnosticBuilder(page);await addCanvasStep(page, 'repay');
   await configureCanvasAction(page,'0.005');
   await expect(page.locator('.react-flow__node[data-id="node-002"]')).toContainText('1. Repay');
   await page.getByRole('button',{name:'Simulate workflow'}).click(); await openSimulationDetails(page);await page.getByRole('button',{name:'Simulate Repay',exact:true}).click();await expect(page.getByRole('button',{name:'Authorize in wallet',exact:true})).toBeVisible();
@@ -48,9 +48,9 @@ test('semantic amount edit removes Repay authorization',async({page})=>{
   await author(page);await review(page);await page.getByRole('button',{name:'Build',exact:true}).click();await page.locator('.react-flow__node[data-id="node-002"] .flow-card').click();await openCanvasSettings(page);const form=page.getByRole('form',{name:'Edit Repay'});await form.getByLabel('Repay amount (USDC)').fill('0.004');await form.getByLabel('Repay amount (USDC)').press('Enter');await expect(page.getByRole('button',{name:'Apply proposal'})).toHaveCount(0);await openEditorSection(page,'Execute');await expect(region(page)).toContainText('The workflow changed');await expect(region(page).getByRole('button',{name:'Approve exactly 5000 raw USDC'})).toHaveCount(0);expect(await supplySendCount(page)).toBe(0);
 });
 test('insufficient debt blocks read-only simulation',async({page})=>{
-  await resetSupplyHarness({...repayOptions,scaledDebt:'4000'});await installSupplyWallet(page,{account:REPAY_OWNER});await openBuilder(page);
+  await resetSupplyHarness({...repayOptions,scaledDebt:'4000'});await installSupplyWallet(page,{account:REPAY_OWNER});await openDiagnosticBuilder(page);
   // Repay binds the connected owner: a click before the wallet's passive reconnect is refused ("Connect your wallet…"), so wait for it.
-  await expect(page.locator('.build009-wallet-info')).toHaveAttribute('title',new RegExp(REPAY_OWNER,'i'));await page.getByRole('button',{name:'Add repay',exact:true}).click();await configureCanvasAction(page,'0.005');await page.getByRole('button',{name:'Simulate workflow'}).click(); await openSimulationDetails(page);await page.getByRole('button',{name:'Simulate Repay',exact:true}).click();
+  await expect(walletInfo(page)).toHaveAttribute('title',new RegExp(REPAY_OWNER,'i'));await addCanvasStep(page, 'repay');await configureCanvasAction(page,'0.005');await page.getByRole('button',{name:'Simulate workflow'}).click(); await openSimulationDetails(page);await page.getByRole('button',{name:'Simulate Repay',exact:true}).click();
   await expect(region(page)).toContainText('Current variable debt must exceed');
   const details = page.locator('.review-authorization-details');
   await details.locator('summary').click();

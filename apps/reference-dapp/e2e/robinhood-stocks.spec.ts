@@ -12,7 +12,7 @@ import { test, expect, readWorkflowIr, CHAT_COMMITTED } from './fixtures';
 import type { Page } from '@playwright/test';
 import { installSupplyWallet } from './supply-fixtures';
 import { expectReviewedImagesOnly, replayProviderLogos } from './asset-logo-replay';
-import { openBuilder } from './build-entry-navigation';
+import { openBuilder, addCanvasStep, walletInfo } from './build-entry-navigation';
 
 test.skip(process.env.GRYLOO_ROBINHOOD_MAINNET_E2E !== 'MOCKED_LOOPBACK_ONLY', 'Robinhood Chain authoring requires the isolated loopback registry harness');
 test.describe.configure({ mode: 'serial' });
@@ -26,7 +26,7 @@ const CDN = 'https://cdn.robinhood.com/ncw_assets/logos/';
 let logos: string[] = [];
 test.beforeEach(async ({ page }) => { logos = await replayProviderLogos(page); });
 async function openStocks(page: Page) {
-  await page.getByRole('button', { name: 'Stocks', exact: true }).click();
+  await addCanvasStep(page, 'stocks');
   const card = cards(page).filter({ hasText: 'Robinhood' });
   await card.getByRole('button', { name: 'Select stock', exact: true }).click();
   return { card, panel: page.getByRole('region', { name: 'Stocks configuration', exact: true }) };
@@ -83,8 +83,8 @@ test('on mainnet the existing Bridge card offers the Robinhood Chain routes and 
   await installSupplyWallet(page, { chain: '0x2105' });
   await openBuilder(page);
   // BUILD-FLOFI-MAINNET-PRODUCT-001: no environment selector; the connected wallet's own network is shown.
-  await expect(page.locator('.build009-wallet-info')).toHaveAttribute('title', /Base \(8453\)/);
-  await page.getByRole('button', { name: 'Add bridge', exact: true }).click();
+  await expect(walletInfo(page)).toHaveAttribute('title', /Base \(8453\)/);
+  await addCanvasStep(page, 'bridge');
   const card = cards(page).filter({ hasText: 'Router' });
   const source = card.getByRole('button', { name: 'Configure source asset', exact: true });
   const destination = card.getByRole('button', { name: 'Configure destination asset', exact: true });

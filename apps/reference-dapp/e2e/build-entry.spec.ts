@@ -12,7 +12,7 @@
  */
 import type { Page } from '@playwright/test';
 import { test, expect, readWorkflowIr, sendChatCommand } from './fixtures';
-import { continueToBuilder, editorSectionAction, editorSteps, expectChatSection, expectEditorSection, navigationDrawer, navigationLink, navigationTrigger, openChat, openEditorSection, openNavigation } from './build-entry-navigation';
+import { continueToBuilder, editorSectionAction, editorSteps, expectChatSection, expectEditorSection, navigationDrawer, navigationLink, navigationTrigger, openChat, openEditorSection, openNavigation, addCanvasStep } from './build-entry-navigation';
 import { chooseLanguage } from './app-origin';
 import { EDITOR_WORKFLOW_STORAGE_KEY } from '../src/domain/editor-persistence';
 
@@ -68,7 +68,7 @@ for (const width of [1440, 390]) {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await open(page);
     await openEditorSection(page, 'Build');
-    await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+    await addCanvasStep(page, 'swap');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const toggle = page.getByRole('switch', { name: 'Theme', exact: true });
     await expect(toggle).not.toBeChecked();

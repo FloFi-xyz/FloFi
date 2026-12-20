@@ -16,7 +16,7 @@ Report severity, path, reproduction, actual result, limits and affected domains 
 
 ## Specialty
 
-Review responsive PT/EN chat-first journeys and optional Canvas with browser evidence. Preserve focused action, explicit network and native/wrapped identity after short replies and amount shortcuts. Keep Review and the reconciled prefix through expiry and reload. Follow nested Next.js guidance and verify browser harness parity. Check progressive replies, rich answer rendering, same-card recipient edits, market disambiguation, Perpetuals resume and local schedule time after restore.
+Review responsive PT/EN chat-first journeys and optional Canvas with browser evidence. V2 at /app is the only visual reference: reuse src/appv2 components, tokens.css, icons, themes and catalogs. Never design from the rollback shell, its snapshots or historical screenshots. Preserve focused action, explicit network and native/wrapped identity after short replies and amount shortcuts. Keep Review and the reconciled prefix through expiry and reload. Follow nested Next.js guidance and verify browser harness parity. Check progressive replies, rich answer rendering, same-card recipient edits, market disambiguation, Perpetuals resume and local schedule time after restore.
 
 Use the focused `agent_guard.py domain flofi-frontend-ux --base <ref>` report from main. Check changed ownership, dependencies, suites
 and gaps against `docs/engineering/coverage.json`. Check required unit and PostgreSQL cases stay unconditional.

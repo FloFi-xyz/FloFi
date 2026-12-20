@@ -5,7 +5,7 @@ import { seedCopilotPosition } from './copilot-solana-fixtures';
 import { assertSimulationReviewBlocked } from './release-safety-fixtures';
 import { chooseSolanaWallet, signRequests } from './jupiter-fixtures';
 import { devnetControl, installDevnetWallet, resetDevnetHarness } from './solana-devnet-fixtures';
-import { type EditorSection, openBuilder, openEditorSection } from './build-entry-navigation';
+import { type EditorSection, openBuilder, openEditorSection, openDiagnosticBuilder } from './build-entry-navigation';
 
 // PR B: context-aware Solana Devnet authoring in the Copilot, on committed replay answers (e2e/copilot/replay-v2.json) and the MOCKED Devnet
 // loopback. The pool price and the wallet's FloFi positions are read by FloFi itself; BUILD-FLOFI-CONVERSATIONAL-001: a valid request is committed to
@@ -68,7 +68,7 @@ test('chat selects the second registered position for partial removal and exit; 
   await seedCopilotPosition(wallet);
   const selected = await seedCopilotPosition(wallet);
   await installDevnetWallet(page, wallet);
-  await openBuilder(page);
+  await openDiagnosticBuilder(page);
   await ask(page, 'Add liquidity 0.01 SOL and 0.30 devUSDC ticks -39104 to -36992 on Solana Devnet');
   await commits(page, 1);
   await page.getByRole('button', { name: 'Simulate workflow' }).click();

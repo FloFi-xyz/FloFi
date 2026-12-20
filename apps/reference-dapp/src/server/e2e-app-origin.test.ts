@@ -3,7 +3,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { E2E_DEFAULT_APP_PORT, E2E_RESERVED_PORTS, e2eAppOrigin, e2eAppPort } from '../../e2e/app-origin';
+import { E2E_DEFAULT_APP_PORT, E2E_RESERVED_PORTS, e2eAppOrigin, e2eAppPort, e2eAppSurface, e2eNetworkScopeEnv } from '../../e2e/app-origin';
 
 const app = join(__dirname, '..', '..'), repo = join(app, '..', '..');
 const read = (path: string) => readFileSync(path, 'utf8');
@@ -40,5 +40,23 @@ describe('FLOFI_E2E_APP_PORT', () => {
     const ports = [...workflow.matchAll(/FLOFI_E2E_APP_PORT:\s*'([^']*)'/g)].map(match => match[1]!);
     expect(ports).toHaveLength(1);
     expect(e2eAppPort(ports[0])).not.toBe(E2E_DEFAULT_APP_PORT);
+  });
+});
+
+describe('the shell a browser suite serves', () => {
+  it('is V2 unless the runner marks a rollback profile, and never an inherited value', () => {
+    expect(e2eAppSurface('1')).toBe('legacy');
+    for (const value of [undefined, '', '0', 'true', 'legacy', ' 1']) expect(e2eAppSurface(value), JSON.stringify(value)).toBe('');
+    for (const scope of [undefined, 'ENGINEERING', 'PUBLIC_MAINNET']) expect(Object.keys(e2eNetworkScopeEnv(scope))).toContain('FLOFI_APP_SURFACE');
+  });
+  it('reaches the server of every Playwright config that starts the app', () => {
+    const served: string[] = [];
+    for (const name of readdirSync(app).filter(file => /^playwright\..*config\.ts$/.test(file))) {
+      const config = read(join(app, name));
+      if (!/reference-dapp start|pnpm start|next start/.test(config)) continue;
+      served.push(name);
+      expect(/e2eNetworkScopeEnv\(|E2E_APP_SURFACE_ENV|FLOFI_APP_SURFACE: ''/.test(config), name).toBe(true);
+    }
+    expect(served).toEqual(expect.arrayContaining(['playwright.config.ts', 'playwright.owner-history.config.ts', 'playwright.flight.config.ts']));
   });
 });

@@ -4,7 +4,7 @@ import { build } from 'vite';
 import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
 import { reviewNow } from '../src/test-utils/review-fixture';
-import { openBuilder } from './build-entry-navigation';
+import { openBuilder, expectBuilderReady } from './build-entry-navigation';
 
 // Mount real Summary/Review components to test effects, native buttons and prop updates.
 // These normalized fixtures do not claim to exercise RPC or wallet signatures.
@@ -37,7 +37,7 @@ test.beforeEach(async ({ page }) => {
   const errors: string[] = []; browserErrors.set(page, errors);
   page.on('pageerror', error => errors.push(error.message));
   await openBuilder(page);
-  await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
+  await expectBuilderReady(page);
   const styles = await page.locator('head link[rel="stylesheet"]').evaluateAll(links => links.map(link => link.outerHTML).join(''));
   await page.clock.install({ time: reviewNow });
   await page.route('**/__ux004-acceptance.js', route => route.fulfill({ contentType: 'application/javascript; charset=utf-8', body: bundle }));

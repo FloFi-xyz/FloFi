@@ -2,7 +2,7 @@
 import { test, expect, readWorkflowIr, applyPendingProposal } from './fixtures';
 import { installSupplyWallet, supplySendCount, SUPPLY_OWNER } from './supply-fixtures';
 import { configureCanvasAction, configureCanvasPool } from './composer-authoring-fixtures';
-import { openBuilder, openEditorSection, openPublicReviewPanel, simulationReviewPanel } from './build-entry-navigation';
+import { openBuilder, openEditorSection, openPublicReviewPanel, simulationReviewPanel, addCanvasStep, walletInfo } from './build-entry-navigation';
 import { chooseLanguage } from './app-origin';
 
 for (const action of ['swap', 'bridge', 'supply', 'borrow', 'repay', 'withdraw', 'pool', 'lending', 'transfer']) test(`Canvas parity without Advanced action setup: ${action}`, async ({ page }) => {
@@ -14,10 +14,10 @@ for (const action of ['swap', 'bridge', 'supply', 'borrow', 'repay', 'withdraw',
   // The swap this test used to add left the panel in a transient state that it asserted before the simulation answered;
   // with capabilities answering sooner the panel settles first and the old assertions raced. The step is now the action the
   // harness does simulate, added once the wallet is connected, so the same assertions run against a settled panel.
-  await expect(page.locator('.build009-wallet-info')).toHaveAttribute('title', new RegExp(SUPPLY_OWNER, 'i'));
+  await expect(walletInfo(page)).toHaveAttribute('title', new RegExp(SUPPLY_OWNER, 'i'));
   await expect(page.getByText('Advanced action setup', { exact: true })).toHaveCount(0);
   // UX-005: the canonical `transfer` action is presented as Send.
-  await page.getByRole('button', { name: action === 'lending' ? 'Add Supply → Borrow → Swap' : action === 'transfer' ? 'Add send' : `Add ${action}`, exact: true }).click();
+  await addCanvasStep(page, action);
   const card = page.locator('.build-flow-surface .composer-card').last();
   if (action === 'transfer') {
     // P0 workflow execution: a Send applies directly on Enter (no Review/Apply proposal).
@@ -48,9 +48,9 @@ test('normal Simulate has concise safety details and no engineering or duplicate
   // is not served here; the test passed with one only while the deployment's availability answer was still on its way (it arrived ~0.5 s after the
   // assertion, behind ~37 serial server actions), and the panel then said "Simulation unavailable". With the answer now arriving at once, the step
   // must be one the profile serves, added once the wallet is connected. The panel assertions are unchanged.
-  await expect(page.locator('.build009-wallet-info')).toHaveAttribute('title', new RegExp(SUPPLY_OWNER, 'i'));
-  await page.getByRole('button', { name: 'Add supply', exact: true }).click(); await configureCanvasAction(page, '1');
-  await page.getByRole('button', { name: 'Add supply', exact: true }).click(); await configureCanvasAction(page, '1');
+  await expect(walletInfo(page)).toHaveAttribute('title', new RegExp(SUPPLY_OWNER, 'i'));
+  await addCanvasStep(page, 'supply'); await configureCanvasAction(page, '1');
+  await addCanvasStep(page, 'supply'); await configureCanvasAction(page, '1');
   await openEditorSection(page, 'Simulate');
   // V2 UX cleanup 001 (owner-authorized): the public Review panel has no Technical details; it lists the operations as configured.
   const panel = await openPublicReviewPanel(page);
@@ -96,7 +96,7 @@ test('engineering harness is explicitly invoked separately from the normal works
 
 for (const network of ['Robinhood Chain Testnet', 'Ethereum Sepolia']) test(`Canvas native transfer authors and edits the supported self-transfer on ${network}`, async ({ page }) => {
   await installSupplyWallet(page); await openBuilder(page);
-  await page.getByRole('button', { name: 'Add send', exact: true }).click();
+  await addCanvasStep(page, 'transfer');
   const card = page.locator('.build-flow-surface .composer-card');
   await card.getByRole('button', { name: 'Select source token', exact: true }).click();
   const picker = page.getByRole('region', { name: 'Source asset picker', exact: true });
@@ -121,7 +121,7 @@ for (const network of ['Robinhood Chain Testnet', 'Ethereum Sepolia']) test(`Can
 
 for (const action of ['swap', 'pool']) test(`Solana Devnet ${action} remains authored in the normal Canvas`, async ({ page }) => {
   await installSupplyWallet(page); await openBuilder(page);
-  await page.getByRole('button', { name: `Add ${action}`, exact: true }).click();
+  await addCanvasStep(page, action);
   const card = page.locator('.build-flow-surface .composer-card');
   await card.getByRole('button', { name: 'Select source token', exact: true }).click();
   const picker = page.getByRole('region', { name: 'Source asset picker', exact: true });

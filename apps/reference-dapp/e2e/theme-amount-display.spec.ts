@@ -2,13 +2,13 @@
 import { test, expect } from './fixtures';
 import { selectSettingsTheme } from './settings-fixtures';
 import { installSupplyWallet } from './supply-fixtures';
-import { openBuilder, reloadBuilder, useToolbarRail } from './build-entry-navigation';
+import { openBuilder, reloadBuilder, useToolbarRail, addCanvasStep } from './build-entry-navigation';
 
 for (const action of ['swap', 'bridge', 'pool', 'Stocks', 'supply', 'borrow', 'repay', 'withdraw']) {
   test(`${action} explains the missing USD value on every line, without a USD-first mode or a changed amount`, async ({ page }) => {
     await installSupplyWallet(page);
     await openBuilder(page);
-    await page.getByRole('button', { name: action === 'Stocks' ? action : `Add ${action}`, exact: true }).click();
+    await addCanvasStep(page, action);
     const card = page.locator('.build-flow-surface .composer-card');
     const boxes = card.locator('.composer-amount-box');
     const input = boxes.first().getByRole('textbox');
@@ -34,7 +34,7 @@ test('theme defaults to light, covers product surfaces, persists and returns to 
   await openBuilder(page);
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await useToolbarRail(page);
-  await page.getByRole('button', { name: 'Stocks', exact: true }).click();
+  await addCanvasStep(page, 'stocks');
   const card = page.locator('.composer-card');
   await card.getByRole('textbox', { name: 'Stocks amount', exact: true }).fill('12.5');
   await card.getByRole('button', { name: 'Select stock', exact: true }).click();
@@ -114,7 +114,7 @@ test('theme remains functional when preference storage is unavailable', async ({
 
 test('short-value menus fit labels, grow for longer symbols and retain row targets', async ({ page }) => {
   await openBuilder(page);
-  await page.getByRole('button', { name: 'Stocks', exact: true }).click();
+  await addCanvasStep(page, 'stocks');
   await page.getByRole('button', { name: 'Select stock', exact: true }).click();
   const picker = page.getByRole('region', { name: 'Stocks configuration', exact: true });
   const geometry = () => picker.evaluate(element => ({
@@ -150,7 +150,7 @@ test('short-value menus fit labels, grow for longer symbols and retain row targe
 test('dark hover uses restrained borders and respects reduced motion', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await openBuilder(page);
-  await page.getByRole('button', { name: 'Stocks', exact: true }).click();
+  await addCanvasStep(page, 'stocks');
   const card = page.locator('.composer-card');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await selectSettingsTheme(page, 'Dark');
@@ -179,7 +179,7 @@ test('graphite ambient spotlight stays below usable controls and respects forced
   await expect(aura).toHaveAttribute('data-visible', 'true');
   await expect(aura).toHaveCSS('opacity', '1');
   await expect(aura).toHaveCSS('pointer-events', 'none');
-  await page.getByRole('button', { name: 'Stocks', exact: true }).click();
+  await addCanvasStep(page, 'stocks');
   const card = page.locator('.composer-card');
   await card.getByRole('textbox', { name: 'Stocks amount', exact: true }).fill('12.5');
   await card.getByRole('button', { name: 'Select stock', exact: true }).click();

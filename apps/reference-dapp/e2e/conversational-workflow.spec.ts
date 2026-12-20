@@ -10,8 +10,8 @@ import type { APIRequestContext, Page } from '@playwright/test';
 import { test, expect, readWorkflowIr } from './fixtures';
 import { installJourneyWallet, walletRequests } from './journey-fixtures';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
-import { expectEditorSection, openBuilder, openEditorSection, showMobilePane } from './build-entry-navigation';
-import { chooseLanguage } from './app-origin';
+import { expectEditorSection, openBuilder, openEditorSection, showMobilePane, expectWalletProvider, walletInfo, submitEntryRequest, onV2, expectNoSidewaysScroll } from './build-entry-navigation';
+import { chooseLanguage, revealCanvas } from './app-origin';
 
 test.skip(process.env.FLOFI_SWAP_EXECUTION_E2E !== 'MOCKED_LOOPBACK_ONLY', 'Requires the opt-in loopback swap execution harness');
 test.setTimeout(120_000);
@@ -64,8 +64,8 @@ async function setup(page: Page, request: APIRequestContext, options: { decline?
   if (options.viewport) await page.setViewportSize(options.viewport);
   // BUILD0-UX-001: `entry` keeps the visit on Build 0, where the owner's first request is typed.
   if (options.entry) await page.goto('/app'); else await openBuilder(page);
-  await expect(page.locator('.header-wallet-provider')).toHaveAttribute('title', 'MetaMask');
-  await expect(page.locator('.wallet-connection')).toHaveAttribute('title', /Base Sepolia/);
+  await expectWalletProvider(page, 'MetaMask');
+  await expect(walletInfo(page)).toHaveAttribute('title', /Base Sepolia/);
   return { owner: owner.address, other: other.address, requested: () => requested, sends: () => control(request, 'MOCK_sends'),
     confirm: async () => { await expect.poll(() => confirmations.length).toBe(1); confirmations.shift()!(); } };
 }
@@ -93,8 +93,7 @@ test('Build 0 request → card at once → Review in chat → workflow confirmat
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   const owner = await setup(page, request, { entry: true });
   // BUILD0-UX-001: the first request is typed in Build 0; the same conversation commits it and continues in the Build 1 chat.
-  await page.locator('#build-entry-request').fill('swap 1 USDC to WETH on Base Sepolia slippage 50 bps');
-  await page.getByRole('button', { name: 'Create workflow', exact: true }).click();
+  await submitEntryRequest(page, 'swap 1 USDC to WETH on Base Sepolia slippage 50 bps');
   await expectEditorSection(page, 'Build');
   await expect(chat(page).locator('.message.you > p')).toHaveText(['swap 1 USDC to WETH on Base Sepolia slippage 50 bps']);
   await expect(flofi(page)).toContainText('Swap added to your workflow: 1 USDC');
@@ -244,7 +243,9 @@ test('an unresolved wallet response restored after reload is followed read-only:
   await expect(flofi(page)).toContainText(/unresolved|uncertain/i, { timeout: 30_000 });
   const sends = await owner.sends();
   await page.reload();
-  // BUILD0-UX-001: the recovered run never stays behind Build 0: the visit opens Build 1 with the chat following it.
+  // BUILD0-UX-001: the recovered run never stays behind Build 0: the visit opens Build 1 with the chat following it. V2 reopens the
+  // plan's conversation (its Editor area, never the blank start); its Canvas then opens on Create.
+  if (await onV2(page)) { await expect(page.locator('[data-appv2]')).toHaveAttribute('data-area', 'editor', { timeout: 30_000 }); await revealCanvas(page); }
   await expectEditorSection(page, 'Build', { timeout: 30_000 });
   await expect(chat(page)).toContainText('FloFi restored this workflow’s execution from its saved record.', { timeout: 30_000 });
   await expect(flofi(page)).toContainText(/unresolved|uncertain/i);
@@ -280,7 +281,7 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844
   await openEditorSection(page, 'Simulate');
   // E11 (A10, intentional): on a phone the chat is the Conversation pane of the Plan / Conversation switch.
   await showMobilePane(page, 'conversation');
-  await expect(page.locator('.stage-with-chat #mock-prompt')).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  await expect(page.locator(await onV2(page) ? '#mock-prompt' : '.stage-with-chat #mock-prompt')).toBeVisible();
+  await expectNoSidewaysScroll(page, page.locator('#mock-prompt'));
   networkGuard.assertClean();
 });
