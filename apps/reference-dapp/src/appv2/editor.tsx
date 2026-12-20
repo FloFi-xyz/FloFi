@@ -124,7 +124,7 @@ function AddStep({ head }: { head: CanvasHeadView }) {
   const item = (entry: CanvasHeadAction, marked = true) => <button key={entry.action} type="button" role="menuitem" className={styles.menuItem} disabled={entry.disabled}
     onClick={event => { close(byKey(event)); entry.add(); }}>{marked && mark(entry.action)}{name(entry.action)}</button>;
   return <div ref={root} className={styles.addStep} onKeyDown={onKey}>
-    <button ref={button} type="button" className={styles.pill} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined} disabled={head.runActive}
+    <button ref={button} type="button" className={styles.pill} data-tour="add-step" aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined} disabled={head.runActive}
       onClick={() => (open ? close(false) : setOpen(true))}><Icon size={16} stroke={1.9}>{paths.plus}</Icon>{tr('Add step')}</button>
     {open && <div ref={menu} id={menuId} className={styles.menu}>
       <label className={styles.menuSearch}><Icon size={16}>{paths.search}</Icon><span className={styles.srOnly}>{tr('Search step')}</span>
@@ -401,11 +401,11 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
         <div className={styles.headActions} inert={open}>
           {/* The Canvas's own Save, where its result is shown (the Create stage). */}
           {view.tab === 'Build' && <button type="button" className={styles.pill} onClick={save}>{tr('Save plan')}</button>}
-          <button ref={opener} type="button" className={styles.pill} aria-expanded={open} onClick={show}><Icon size={16}>{paths.canvas}</Icon>{tr('Open canvas')}</button>
+          <button ref={opener} type="button" className={styles.pill} aria-expanded={open} data-layout-toggle="" onClick={show}><Icon size={16}>{paths.canvas}</Icon>{tr('Open canvas')}</button>
         </div>
         {/* Beside the Canvas: collapses the conversation (presentation only; it stays mounted, and the Canvas takes the room). */}
         {open && <button ref={hider} type="button" className={`${styles.iconButton} ${styles.hideChat}`} aria-label={tr('Hide conversation')} title={tr('Hide conversation')}
-          aria-expanded={!hidden} aria-controls={chatId} onClick={hideChat}><Icon>{paths.sidebar}</Icon></button>}
+          aria-expanded={!hidden} aria-controls={chatId} data-layout-toggle="" onClick={hideChat}><Icon>{paths.sidebar}</Icon></button>}
       </header>
       {view.saveStatus && <div className={styles.status}>{view.saveStatus}</div>}
       {/* The one conversation panel (the shell's element), in the approved conversation's look; the plan card is its last element. */}

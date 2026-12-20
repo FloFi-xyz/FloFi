@@ -890,3 +890,21 @@
   .head, .canvasHead { min-height: 52px; padding-top: 6px; padding-bottom: 6px; }
   .editor .foot > :global(.summary-bar) { min-height: 0; padding: 6px 16px; }
 }
+
+/* BUILD-FLOFI-UX-POLISH-001 (P06): typing in a Canvas field on a touch phone with the keyboard open (shell.tsx `data-typing`): the stage header and
+   the footer's count and primary action step aside until the field is left, so the card and its token selector keep the room above the keyboard. */
+@media (max-width: 900px) {
+  :global([data-appv2][data-typing]) .canvasHead { display: none; }
+  /* The footer's count and primary action step aside; its warnings and status lines stay (compact), as live regions. */
+  :global([data-appv2][data-typing]) .editor .foot > :global(.summary-bar) { min-height: 0; padding: 4px 12px; }
+  :global([data-appv2][data-typing]) .editor .foot :is(:global(.summary-count), :global(.summary-primary-action)) { display: none; }
+}
+
+/* BUILD-FLOFI-UX-POLISH-001 (P08): verifying the wallet before an automation, in the Canvas footer: only "Verify wallet" is shown. The reason and
+   the existing explanation (what the verification signs, that it never moves funds) stay for assistive technology; the proof itself, its
+   one signature and its errors are unchanged. */
+.editor .foot :global([data-automation-action="verify"]) > p[role="status"],
+.editor .foot :global([data-automation-action="verify"] .ux-notice) > p:first-child {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
+.editor .foot :global([data-automation-action="verify"] .ux-notice) { margin: 0; padding: 0; border: 0; background: transparent; }

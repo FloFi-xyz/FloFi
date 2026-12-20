@@ -247,4 +247,19 @@ export const portugueseAppV2: Readonly<Record<string, string>> = {
   'Open the menu to find them.': 'Abra o menu para encontrá-las.',
   'Skip': 'Pular',
   'Try an example': 'Experimente um exemplo',
+  // BUILD-FLOFI-UX-POLISH-001: Support's product tour (P02), the account deletion's dialog (P03), the Canvas tour (P04), the privacy icon (P05).
+  'Product tour': 'Tour da FloFi',
+  'Learn how to use FloFi.': 'Aprenda a usar a FloFi.',
+  'Start tour': 'Iniciar tour',
+  'Delete your account?': 'Excluir sua conta?',
+  'This permanently deletes your FloFi account data and revokes your developer credentials. Your wallets, funds and Privy account are not deleted.':
+    'Esta ação exclui permanentemente os dados da sua conta FloFi e revoga suas credenciais de desenvolvedor. Suas carteiras, fundos e conta Privy não serão excluídos.',
+  'How deletion and wallet export work': 'Como funcionam a exclusão e a exportação de carteiras',
+  'Build your *workflow*': 'Monte seu *fluxo*',
+  'Add and combine available actions to build your workflow.': 'Adicione e combine as ações disponíveis para montar seu fluxo.',
+  'Cloak': 'Cloak',
+  'Private *workflows*': 'Fluxos *privados*',
+  'Access supported private operations powered by Cloak.': 'Acesse operações privadas compatíveis com a Cloak.',
+  'Private workflow': 'Fluxo privado',
+  'Deleting your account…': 'Excluindo sua conta…',
 };

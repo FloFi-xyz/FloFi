@@ -258,7 +258,7 @@ export function ActionRail({ id, expanded, onToggle, onScroll, children }: { id:
   const { t: tr } = useLocale();
   return <div className="floating-toolbox" id={id} data-rail-expanded={expanded} onScroll={onScroll}>
     {children}
-    <button type="button" className="canvas-rail-toggle" aria-label={tr('Show action names')} aria-expanded={expanded} aria-controls={id} onClick={onToggle}>
+    <button type="button" className="canvas-rail-toggle" aria-label={tr('Show action names')} aria-expanded={expanded} aria-controls={id} data-layout-toggle="" onClick={onToggle}>
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
     </button>
   </div>;

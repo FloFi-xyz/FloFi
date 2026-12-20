@@ -50,6 +50,16 @@ export type CardRoutes = ReadonlyMap<string, AssetRouteAction | null>;
 const KEY = /^[A-Za-z0-9]{8,64}$/, RULE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/, OWNER = /^(eip155|solana):[A-Za-z0-9]{32,64}$/, TIME = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 const text = (value: unknown, max: number): value is string => typeof value === 'string' && value.length <= max;
 
+/**
+ * BUILD-FLOFI-UX-POLISH-001 (P07): the time zones the Automation card offers, for now Brazil and Lisbon. A card proposed elsewhere (the chat, the
+ * Automations page) keeps its own zone, shown as it is. A new card starts in the one nearer the browser's zone.
+ */
+export const CARD_TIME_ZONES: readonly { readonly value: string; readonly label: string }[] = Object.freeze([
+  { value: 'America/Sao_Paulo', label: 'Brazil' }, { value: 'Europe/Lisbon', label: 'Lisbon' }]);
+export function cardZone(browser: string): string {
+  if (CARD_TIME_ZONES.some(zone => zone.value === browser)) return browser;
+  return /^(Europe|Atlantic|Africa)\//.test(browser) ? 'Europe/Lisbon' : 'America/Sao_Paulo';
+}
 export function newAutomationCard(key: string, timezone: string, observable: readonly string[] = OBSERVED): AutomationCard {
   const watch = OBSERVED.filter(asset => observable.includes(asset));
   return { version: 1, key, kind: 'SCHEDULED_DCA', name: '', frequency: 'WEEKLY', weekday: '1', time: '09:00', timezone, asset: watch[0] ?? 'ETH', condition: 'PRICE_BELOW',

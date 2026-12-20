@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* APPV2 — the start of a conversation (board Main, "/app · Início do chat"). Values are the board's; colors and radii are tokens. */
 .root {
+  position: relative; /* P05: the privacy icon sits at its top right */
   flex: 1 0 auto;
   display: flex; flex-direction: column; align-items: center;
   min-height: 100%; padding: 24px;

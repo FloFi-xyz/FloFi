@@ -150,14 +150,19 @@ export function ExportWalletDialog({ wallet, state, onClose }: { wallet: Account
 
 /** Deleting the FloFi account: explicit confirmation, a recent sign-in, and an honest statement of what is and is not deleted. */
 /** `actionLabel` (APPV2, optional): the words on the control that opens the confirmation; absent, they are the existing ones. Nothing else changes. */
-export function DeleteAccount({ state, actionLabel = 'Delete FloFi account' }: { state: AccountState; actionLabel?: string }) {
-  const { t } = useLocale();
-  const [confirming, setConfirming] = useState(false);
+/**
+ * BUILD-FLOFI-UX-POLISH-001 (P03): deleting the FloFi account — the one deletion of both presentations (this inline confirmation and V2's
+ * dialog). The server action decides (session, recent sign-in, its own checks); a request already sent is never sent again (`busy`).
+ */
+export function useAccountDeletion() {
   const [error, setError] = useState<string | null>(null);
-  const managed = state.account?.wallets.some(wallet => wallet.origin !== 'external') ?? false;
+  const [busy, setBusy] = useState(false);
+  const sending = useRef(false);
   async function remove() {
+    if (sending.current) return;
+    sending.current = true; setBusy(true); setError(null);
     const result = await deleteFloFiAccount().catch(() => ({ ok: false as const, code: 'ACCOUNTS_UNAVAILABLE' }));
-    if (!result.ok) { setError(result.code); return; }
+    if (!result.ok) { sending.current = false; setBusy(false); setError(result.code); return; }
     invalidateSavedRecipients();
     // HOTFIX-P1-CHAT-RECOVERY: the deleted account's FloFi conversations kept in this tab go with it; the leaving page keeps none again.
     beginPageExit(); forgetConversations(conversationStorage());
@@ -165,6 +170,14 @@ export function DeleteAccount({ state, actionLabel = 'Delete FloFi account' }: {
     forgetTour();
     window.location.assign('/login');
   }
+  return { remove, busy, error, clearError: () => setError(null) };
+}
+
+export function DeleteAccount({ state, actionLabel = 'Delete FloFi account' }: { state: AccountState; actionLabel?: string }) {
+  const { t } = useLocale();
+  const [confirming, setConfirming] = useState(false);
+  const { remove, busy, error, clearError } = useAccountDeletion();
+  const managed = state.account?.wallets.some(wallet => wallet.origin !== 'external') ?? false;
   return <div className="workspace-inline-form" role="group" aria-label={t('Delete FloFi account')}>
     {confirming ? <>
       <p>{t('Delete your FloFi account? Your sign-in identities, sessions, saved wallet addresses and saved recipients are deleted from FloFi.')}{' '}
@@ -172,8 +185,8 @@ export function DeleteAccount({ state, actionLabel = 'Delete FloFi account' }: {
         {t(managed ? 'Wallets created or imported in FloFi are not deleted: they stay with their provider and their funds are unchanged. Export them first if you want to keep using them elsewhere.'
           : 'Your wallets and their funds are not affected.')}{' '}
         {state.account?.privy ? t('Your sign-in and wallets at our wallet provider, Privy, are not deleted by this. To have Privy delete them too, export your wallets first, then ask FloFi (see Privacy).') : null}</p>
-      <div className="workspace-wallet-actions"><button type="button" className="workspace-action workspace-action-danger" onClick={() => void remove()}>{t('Delete account')}</button>
-        <button type="button" className="workspace-action" onClick={() => { setConfirming(false); setError(null); }}>{t('Cancel')}</button></div>
+      <div className="workspace-wallet-actions"><button type="button" className="workspace-action workspace-action-danger" disabled={busy} onClick={() => void remove()}>{t('Delete account')}</button>
+        <button type="button" className="workspace-action" onClick={() => { setConfirming(false); clearError(); }}>{t('Cancel')}</button></div>
       {error === 'ACCOUNT_REAUTHENTICATION_REQUIRED' ? <p className="workspace-inline-error" role="alert">{t(accountMessage(error))}{' '}
         <a className="workspace-action" style={{ textDecoration: 'none' }} href="/login?returnTo=%2Fapp%2Fcredentials">{t('Sign in again')}</a></p>
         : error && <p className="workspace-inline-error" role="alert">{t(accountMessage(error))}</p>}

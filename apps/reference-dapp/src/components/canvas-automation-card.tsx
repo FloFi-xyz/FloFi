@@ -14,7 +14,7 @@ import { useId, type ReactNode } from 'react';
 import { EXECUTION_ROUTES, type AssetRouteAction } from '../automations/assets';
 import type { AutomationKind } from '../automations/definition';
 import { actionText, conditionText, formatWhen, KIND_LABEL, scheduleText, STATE_LABEL, WEEKDAYS } from '../automations/explain';
-import { CARD_CONDITION_LABEL, canvasUnsupported, cardSchedulePatch, AUTOMATION_CARD_KINDS, type AutomationCard, type CardAsset, type CardCondition } from '../domain/canvas-automation';
+import { CARD_CONDITION_LABEL, CARD_TIME_ZONES, canvasUnsupported, cardSchedulePatch, AUTOMATION_CARD_KINDS, type AutomationCard, type CardAsset, type CardCondition } from '../domain/canvas-automation';
 import { NETWORKS } from '../engine/strategy-engine';
 import { useLocale } from '../i18n/locale';
 import { ActionIcon } from './action-icon';
@@ -34,18 +34,36 @@ function Field({ label, children }: { label: string; children: (id: string) => R
   const id = useId();
   return <div className="composer-recipient"><label htmlFor={id}>{label}</label>{children(id)}</div>;
 }
+/**
+ * BUILD-FLOFI-UX-POLISH-001 (P07): a choice among a few named options, each visible in full (the card's type, its time zone): a group of radio
+ * buttons drawn as pills, like the card's assets. The same value as the select it replaces; nothing else about the card changes.
+ */
+function Choice<T extends string>({ legend, value, options, disabled, onChange }: { legend: string; value: T; options: readonly { readonly value: T; readonly label: string }[];
+  disabled: boolean; onChange(value: T): void }) {
+  const name = useId();
+  return <fieldset className="automation-card-choice" disabled={disabled}><legend>{legend}</legend>
+    {options.map(option => <label key={option.value} data-on={option.value === value || undefined}>
+      <input type="radio" name={name} value={option.value} checked={option.value === value} onChange={() => onChange(option.value)}/>{option.label}</label>)}
+  </fieldset>;
+}
+/** The card's time zone: Brazil or Lisbon; a zone given elsewhere (the chat, the Automations page) stays offered as it is. */
+function ZoneChoice({ value, disabled, edit }: { value: string; disabled: boolean; edit: CanvasAutomationController['edit'] }) {
+  const { t: tr } = useLocale();
+  const options = CARD_TIME_ZONES.map(zone => ({ value: zone.value, label: tr(zone.label) }));
+  return <Choice legend={tr('Time zone')} value={value} disabled={disabled} onChange={timezone => edit({ timezone })}
+    options={options.some(option => option.value === value) ? options : [...options, { value, label: value || tr('Not set') }]}/>;
+}
 /** Frequency, day, time and time zone: the engine's schedule. A created automation keeps its time zone (a schedule change never moves it). */
 function ScheduleInputs({ card, edit, disabled, zoneLocked }: { card: AutomationCard; edit: CanvasAutomationController['edit']; disabled: boolean; zoneLocked: boolean }) {
   const { t: tr } = useLocale();
-  return <div className="batch-payment-selects automation-card-grid">
+  return <><div className="batch-payment-selects automation-card-grid">
     <Field label={tr('Frequency')}>{id => <select id={id} className="composer-recipient-input" value={card.frequency} disabled={disabled} onChange={event => edit({ frequency: event.target.value as 'DAILY' | 'WEEKLY' })}>
       <option value="WEEKLY">{tr('Weekly')}</option><option value="DAILY">{tr('Daily')}</option></select>}</Field>
     {card.frequency === 'WEEKLY' && <Field label={tr('Day')}>{id => <select id={id} className="composer-recipient-input" value={card.weekday} disabled={disabled} onChange={event => edit({ weekday: event.target.value })}>
       {WEEKDAYS.map((day, index) => <option key={day} value={String(index + 1)}>{tr(day)}</option>)}</select>}</Field>}
     <Field label={tr('Time')}>{id => <input id={id} type="time" className="composer-recipient-input" value={card.time} disabled={disabled} required onChange={event => { if (event.target.value) edit({ time: event.target.value }); }}/>}</Field>
-    <Field label={tr('Time zone')}>{id => <input id={id} className="composer-recipient-input" value={card.timezone} disabled={disabled || zoneLocked} maxLength={64} autoComplete="off" spellCheck={false}
-      onChange={event => edit({ timezone: event.target.value.trim() })}/>}</Field>
-  </div>;
+  </div>
+  <ZoneChoice value={card.timezone} disabled={disabled || zoneLocked} edit={edit}/></>;
 }
 
 function DraftFields({ automation, card }: { automation: CanvasAutomationController; card: AutomationCard }) {
@@ -54,13 +72,12 @@ function DraftFields({ automation, card }: { automation: CanvasAutomationControl
   const percent = card.condition === 'PERCENT_DROP' || card.condition === 'PERCENT_RISE';
   const route = card.target ? automation.routes?.get(card.target) ?? null : null;
   return <>
+    <Choice legend={tr('Type')} value={card.kind} disabled={paused} options={AUTOMATION_CARD_KINDS.map(kind => ({ value: kind, label: tr(KIND_LABEL[kind]) }))}
+      onChange={(kind: AutomationKind) => edit({ kind, ...kind === 'DAILY_WATCH' ? { target: null } : {} })}/>
     <div className="batch-payment-selects automation-card-grid">
-      <Field label={tr('Type')}>{id => <select id={id} className="composer-recipient-input" value={card.kind} disabled={paused}
-        onChange={event => { const kind = event.target.value as AutomationKind; edit({ kind, ...kind === 'DAILY_WATCH' ? { target: null } : {} }); }}>
-        {AUTOMATION_CARD_KINDS.map(kind => <option key={kind} value={kind}>{tr(KIND_LABEL[kind])}</option>)}</select>}</Field>
       <Field label={tr('Name')}>{id => <input id={id} className="composer-recipient-input" value={card.name} maxLength={80} autoComplete="off" disabled={paused} onChange={event => edit({ name: event.target.value })}/>}</Field>
     </div>
-    {card.kind === 'PRICE_TRIGGER' ? <div className="batch-payment-selects automation-card-grid">
+    {card.kind === 'PRICE_TRIGGER' ? <><div className="batch-payment-selects automation-card-grid">
       <Field label={tr('Asset')}>{id => <select id={id} className="composer-recipient-input" value={card.asset} disabled={paused} onChange={event => edit({ asset: event.target.value as CardAsset })}>
         {[...new Set([card.asset, ...observable])].map(asset => <option key={asset} value={asset}>{asset}</option>)}</select>}</Field>
       <Field label={tr('Condition')}>{id => <select id={id} className="composer-recipient-input" value={card.condition} disabled={paused} onChange={event => edit({ condition: event.target.value as CardCondition })}>
@@ -74,9 +91,7 @@ function DraftFields({ automation, card }: { automation: CanvasAutomationControl
         onChange={event => edit({ threshold: event.target.value.trim() })}/>}</Field>}
       <Field label={tr('Check every (minutes)')}>{id => <input id={id} className="composer-recipient-input numeric" inputMode="numeric" autoComplete="off" maxLength={4} value={card.every} disabled={paused}
         onChange={event => edit({ every: event.target.value.replace(/\D/g, '') })}/>}</Field>
-      <Field label={tr('Time zone')}>{id => <input id={id} className="composer-recipient-input" value={card.timezone} maxLength={64} autoComplete="off" spellCheck={false} disabled={paused}
-        onChange={event => edit({ timezone: event.target.value.trim() })}/>}</Field>
-    </div> : <ScheduleInputs card={card} edit={edit} disabled={paused} zoneLocked={false}/>}
+    </div><ZoneChoice value={card.timezone} disabled={paused} edit={edit}/></> : <ScheduleInputs card={card} edit={edit} disabled={paused} zoneLocked={false}/>}
     {card.kind === 'DAILY_WATCH' ? <fieldset className="automation-card-watch"><legend>{tr('Assets')}</legend>
       {observable.map(asset => <label key={asset}><input type="checkbox" checked={card.watch.includes(asset as CardAsset)} disabled={paused}
         onChange={event => edit({ watch: event.target.checked ? [...card.watch, asset as CardAsset] : card.watch.filter(item => item !== asset) })}/> {asset}</label>)}
