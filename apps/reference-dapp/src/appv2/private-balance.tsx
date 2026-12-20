@@ -22,13 +22,16 @@ import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
 import styles from './page.module.css';
 import { AssetPicker } from './asset-picker';
 import picker from './asset-picker.module.css';
+import entryStyles from './private-entry.module.css';
 import { useKeptPortfolio } from './portfolio-store';
 import { holdingsOn } from './picker-balances';
 import { usePrivateOperationRunning } from '../privacy/activity';
 
 type Language = 'EN' | 'PT';
 export type PrivatePrices = Partial<Record<PrivacyAsset, { readonly usd: string; readonly observedAt: string }>>;
-const ASSETS = ['SOL', 'USDC', 'USDT'] as const;
+const ASSETS = ['SOL', 'USDC', 'USDT', 'BRS'] as const;
+/** Cloak's private swap sells SOL for these only (SDK 0.2.26); BRS is never a swap output. */
+const SWAP_OUTPUTS = ['USDC', 'USDT'] as const;
 const decimalsOf = (asset: PrivacyAsset) => SOLANA_MAINNET_TOKENS[asset].decimals;
 const show = (units: bigint | string, asset: PrivacyAsset, language: Language) => exactTokenAmount(String(units), decimalsOf(asset), language);
 const cents = (value: bigint) => `$${value / 100n}.${String(value % 100n).padStart(2, '0')}`;
@@ -296,7 +299,7 @@ const MESSAGES: Record<string, [string, string]> = {
   CLOAK_PUBLIC_BALANCE_UNAVAILABLE: ['The wallet’s public balance could not be read.', 'Não foi possível ler o saldo público da carteira.'],
   CLOAK_NETWORK_FEE_UNAVAILABLE: ['The wallet does not hold enough SOL for the network fees and the minimum Solana requires it to keep.',
     'A carteira não tem SOL suficiente para as taxas da rede e o mínimo que a Solana exige manter.'],
-  CLOAK_DEPOSIT_BELOW_MINIMUM: ['Cloak’s minimum deposit is 0.01 SOL or 1 USDC/USDT.', 'O depósito mínimo do Cloak é 0,01 SOL ou 1 USDC/USDT.'],
+  CLOAK_DEPOSIT_BELOW_MINIMUM: ['Cloak’s minimum deposit is 0.01 SOL or 1 USDC, USDT or BRS.', 'O depósito mínimo do Cloak é 0,01 SOL ou 1 USDC, USDT ou BRS.'],
   CLOAK_PRIVATE_BALANCE_INSUFFICIENT: ['The available private balance is lower than this amount.', 'O saldo privado disponível é menor que este valor.'],
   CLOAK_CONSOLIDATION_REQUIRED: ['Your private balance is made of separate deposits and payments received. One operation can combine at most two of them: enter a smaller amount, or split this into more than one operation.',
     'Seu saldo privado é formado por depósitos e pagamentos recebidos separados. Uma operação combina no máximo dois deles: informe um valor menor ou divida em mais de uma operação.'],
@@ -342,7 +345,7 @@ const MESSAGES: Record<string, [string, string]> = {
   CLOAK_FINALITY_PENDING: ['Sent. Waiting for Solana to finalize it; Refresh checks again.', 'Enviada. Aguardando a Solana finalizar; Atualizar verifica de novo.'],
   CLOAK_TRANSACTION_FAILED: ['Solana rejected the transaction. Nothing moved.', 'A Solana rejeitou a transação. Nada foi movimentado.'],
   CLOAK_SWAP_REFUNDED: ['The swap timed out and the amount returned to your private balance, net of Cloak’s fee.', 'A troca expirou e o valor voltou ao saldo privado, menos a taxa do Cloak.'],
-  CLOAK_BATCH_LINE_INVALID: ['Each line needs one address and one amount (or set the same amount for everyone).', 'Cada linha precisa de um endereço e um valor (ou defina o mesmo valor para todos).'],
+  CLOAK_BATCH_LINE_INVALID: ['Each recipient needs an address and an amount.', 'Cada destinatário precisa de um endereço e um valor.'],
   CLOAK_BATCH_DUPLICATE_RECIPIENT: ['A payee appears twice in this batch.', 'Um destinatário aparece duas vezes neste lote.'],
   CLOAK_BATCH_SIZE_INVALID: ['A batch has between 1 and 50 payees.', 'Um lote tem de 1 a 50 destinatários.'],
   // BUILD-PRIVACY-009 P01: each stage of unlock and recovery says what stopped, without technical detail beyond the code line.
@@ -453,7 +456,7 @@ function AssetChoice({ language, value, source, onChange }: {
   const { address, scan } = useCloak(), kept = useKeptPortfolio();
   const pt = language === 'PT', title = source === 'output' ? pt ? 'Você recebe' : 'You receive' : pt ? 'Ativo' : 'Asset';
   const amounts = source === 'private' ? scan?.amounts : undefined;
-  const tokens = source === 'output' ? ASSETS.filter(asset => asset !== 'SOL') : fundedFirst(amounts);
+  const tokens: readonly PrivacyAsset[] = source === 'output' ? SWAP_OUTPUTS : fundedFirst(amounts);
   const rows = new Map<string, string>();
   if (amounts) for (const asset of tokens) rows.set(asset, show(amounts[asset], asset, language));
   if (source === 'public' && address && kept.solana === address && !kept.failed && Date.now() - kept.at <= 60_000) {
@@ -476,6 +479,27 @@ function AssetChoice({ language, value, source, onChange }: {
         }} collapse={() => dialog.current?.close()}/>}
     </dialog>
   </>;
+}
+
+/**
+ * BUILD-FLOFI-SOLANA-PRIVACY-001 (P03): a private Canvas card's Review, drawn as the Canvas footer's one action, as on public V2. The footer
+ * button submits the card's own form (`form` attribute), so the card's own validation, availability and per-operation Review stay the only path.
+ */
+export type ReviewControl = { readonly form: string; readonly batch: boolean; readonly disabled: boolean; readonly busy: boolean };
+export type ReviewIn = (control: ReviewControl | null) => void;
+/** A Canvas card that is not the current step: its own Review is hidden and it reports nothing. */
+export const HIDDEN_REVIEW: ReviewIn = () => {};
+function useReviewIn(reviewIn: ReviewIn | undefined, control: ReviewControl | null) {
+  const latest = useRef(reviewIn);
+  latest.current = reviewIn;
+  // Whether this card is the one reporting: becoming the current step (cursor advance, reopen) reports at once, even unchanged.
+  const present = !!reviewIn && reviewIn !== HIDDEN_REVIEW, { form = '', batch = false, disabled = true, busy = false } = control ?? {}, shown = !!control;
+  useEffect(() => {
+    const report = latest.current;
+    if (!report) return;
+    report(shown ? { form, batch, disabled, busy } : null);
+    return () => report(null);
+  }, [present, shown, form, batch, disabled, busy]);
 }
 
 const percentages = [25, 50, 75, 100] as const;
@@ -505,9 +529,10 @@ function useAvailable({ scan, wallet, kind, asset }: AmountSource) {
   return { current, invalidate: (code: string) => setResult(previous => previous === current ? { scan, wallet, kind, asset, code } : previous) };
 }
 
-export function OperationComposer({ language, wallet, fixedKind, initial, beforeSign, onChangeSeed, blocked, onSettled }:
-  { language: Language; wallet: string; fixedKind?: boolean; initial?: ComposerSeed; onChangeSeed?: (seed: CloakSeed) => void; blocked?: boolean; beforeSign?: BeforeSign; onSettled?: (record: OperationRecord) => void }) {
-  const pt = language === 'PT', id = useId();
+export function OperationComposer({ language, wallet, fixedKind, initial, beforeSign, onChangeSeed, blocked, onSettled, reviewIn }:
+  { language: Language; wallet: string; fixedKind?: boolean; initial?: ComposerSeed; onChangeSeed?: (seed: CloakSeed) => void; blocked?: boolean; beforeSign?: BeforeSign; onSettled?: (record: OperationRecord) => void;
+    reviewIn?: ReviewIn | undefined }) {
+  const pt = language === 'PT', id = useId(), formId = id + '-form';
   const [kind, setKind] = useState<OperationIntent['kind']>(initial?.kind ?? 'deposit');
   const [asset, setAsset] = useState<PrivacyAsset>(initial?.asset ?? 'USDC');
   const [amount, setAmount] = useState(initial?.amount ?? ''), [recipient, setRecipient] = useState(initial?.recipient ?? (initial?.kind === 'withdraw' ? wallet : ''));
@@ -524,12 +549,14 @@ export function OperationComposer({ language, wallet, fixedKind, initial, before
   const selected = share && ready ? ready.portion(share) : null;
   const displayed = !share ? amount : selected ? formatTokenAmount(String(selected), decimalsOf(effectiveAsset)) : '';
   const [reviewedScan, setReviewedScan] = useState<typeof scan>(null);
+  // Once Authorize was pressed the Review owns the operation: preparing another one would unmount its live stage or its outcome.
+  const [authorizing, setAuthorizing] = useState(false);
   function changeAmount(next: string) {
     setAmount(next); setPlan(null); setError(null);
     onChangeSeed?.({ ...fields, amount: next });
   }
   async function prepare() {
-    if (blocked || running || status !== 'ready' || !scan || !ready || !displayed.trim() || initial?.scheduled) return;
+    if (blocked || running || authorizing || status !== 'ready' || !scan || !ready || !displayed.trim() || initial?.scheduled) return;
     setError(null); setPlan(null);
     // Basis points: "1" would be 0.01%, and "0.5" or "1%" is not a number of them. Asked for plainly instead of failing as an amount.
     if (kind === 'swap' && !/^(?:[1-9]\d{0,2}|1000)$/.test(slippage.trim())) { setError('CLOAK_SLIPPAGE_INVALID'); return; }
@@ -553,8 +580,10 @@ export function OperationComposer({ language, wallet, fixedKind, initial, before
     }
     finally { setPreparing(false); }
   }
+  const reviewDisabled = !!blocked || !!plan || preparing || running || authorizing || status !== 'ready' || !ready || ready.range.maximum < ready.range.minimum || !displayed.trim();
+  useReviewIn(reviewIn, initial?.scheduled ? null : { form: formId, batch: false, disabled: reviewDisabled, busy: preparing });
   return <div className={styles.panelBody}>
-    <form className={styles.privateFields} aria-labelledby={id} onSubmit={event => { event.preventDefault(); void prepare(); }}>
+    <form id={formId} className={styles.privateFields} aria-labelledby={id} onSubmit={event => { event.preventDefault(); void prepare(); }}>
       <fieldset disabled={preparing || running || status !== 'ready'}>
       <h3 id={id} className={styles.srOnly}>{pt ? 'Operação privada' : 'Private operation'}</h3>
       <div className={styles.headActions} data-private-amount="">
@@ -566,7 +595,7 @@ export function OperationComposer({ language, wallet, fixedKind, initial, before
         {kind !== 'swap' ? <AssetChoice language={language} value={asset} source={kind === 'deposit' ? 'public' : 'private'}
           onChange={next => { setAsset(next); setPlan(null); setError(null); onChangeSeed?.({ ...fields, asset: next }); }}/>
           : <AssetChoice language={language} value={output} source="output" onChange={next => {
-            if (next !== 'SOL') { setOutput(next); setPlan(null); onChangeSeed?.({ ...fields, output: next }); }
+            if (next === 'USDC' || next === 'USDT') { setOutput(next); setPlan(null); onChangeSeed?.({ ...fields, output: next }); }
           }}/>}
         <label><span className={styles.srOnly}>{pt ? 'Valor' : 'Amount'}</span>
           <input className={styles.select} inputMode="decimal" autoComplete="off" value={displayed} placeholder={kind === 'withdraw' ? pt ? 'Valor ou tudo' : 'Amount or max' : pt ? 'Valor' : 'Amount'}
@@ -592,12 +621,14 @@ export function OperationComposer({ language, wallet, fixedKind, initial, before
         <input className={styles.select} inputMode="numeric" value={slippage} onChange={event => { setSlippage(event.target.value); setPlan(null); onChangeSeed?.({ ...fields, slippage: event.target.value }); }}/></label>}
       {/* Shown at composition and at Review, never twice at once. */}
       {!plan && <p className={styles.note}>{disclosure(kind, pt)}</p>}
-      {!initial?.scheduled && <button type="submit" className={styles.primary} disabled={blocked || preparing || !ready || ready.range.maximum < ready.range.minimum || !displayed.trim()}>{preparing ? pt ? 'Preparando…' : 'Preparing…' : pt ? 'Revisar' : 'Review'}</button>}
+      {/* P03: on a Canvas card the Review is the Canvas footer's one action (it submits this form); in Chat and Portfolio it stays here. */}
+      {!initial?.scheduled && !reviewIn && <button type="submit" className={styles.primary} disabled={reviewDisabled}>{preparing ? pt ? 'Preparando…' : 'Preparing…' : pt ? 'Revisar' : 'Review'}</button>}
       {error && <p role="alert" className={styles.note}>{failure(error, pt)}</p>}
       </fieldset>
     </form>
     {!beforeSign && <ScheduleButton expanded={!!initial?.scheduled} seed={{ ...initial?.frequency ? { frequency: initial.frequency } : {}, kind, asset: effectiveAsset, amount: displayed, recipient, output, slippage }} language={language}/>}
-    {plan && <OperationReview stale={reviewedScan !== scan} key={plan.id} {...beforeSign ? { beforeSign } : {}} plan={plan} language={language} onDone={record => { onSettled?.(record); }} onCancel={() => setPlan(null)}/>}
+    {plan && <OperationReview stale={reviewedScan !== scan} key={plan.id} {...beforeSign ? { beforeSign } : {}} plan={plan} language={language} onDone={record => { onSettled?.(record); }}
+      onAuthorizing={setAuthorizing} onCancel={() => { setAuthorizing(false); setPlan(null); }}/>}
   </div>;
 }
 
@@ -621,7 +652,9 @@ export function disclosure(kind: OperationIntent['kind'], pt: boolean) {
   }
 }
 
-export function OperationReview({ plan, language, onDone, beforeSign, onCancel, stale }: { stale?: boolean; beforeSign?: BeforeSign; plan: OperationPlan; language: Language; onDone: (record: OperationRecord) => void; onCancel: () => void }) {
+export function OperationReview({ plan, language, onDone, beforeSign, onCancel, stale, onAuthorizing }: { stale?: boolean; beforeSign?: BeforeSign; plan: OperationPlan; language: Language; onDone: (record: OperationRecord) => void; onCancel: () => void;
+  /** True from Authorize until the Review is closed, or back at Review after a refusal that sent nothing. */
+  onAuthorizing?: (authorizing: boolean) => void }) {
   const pt = language === 'PT', title = useId();
   const stages: Record<string,string> = pt ? { claimed: 'Preparando', proving: 'Protegendo o pagamento', signing: 'Confirme na carteira', submitted: 'Enviado', settling: 'Aguardando confirmação' }
     : { claimed: 'Preparing', proving: 'Securing payment', signing: 'Confirm in wallet', submitted: 'Submitted', settling: 'Waiting for confirmation' };
@@ -634,7 +667,7 @@ export function OperationReview({ plan, language, onDone, beforeSign, onCancel, 
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { heading.current?.focus(); }, []);
   async function authorize() {
-    setStage('running'); setError(null);
+    setStage('running'); setError(null); onAuthorizing?.(true);
     try {
       // Every refusal that needs no record comes first, so it cannot use up what `beforeSign` claims.
       if (beforeSign) await admitCloak([plan]);
@@ -642,7 +675,7 @@ export function OperationReview({ plan, language, onDone, beforeSign, onCancel, 
       const settled = await executeCloak(plan, (value) => setStep(stages[value] ?? ''));
       if (settled.state === 'FAILED') await release?.().catch(() => undefined);
       setRecord(settled); setStage('done'); onDone(settled);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'CLOAK_UNAVAILABLE'); setStage('review'); }
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'CLOAK_UNAVAILABLE'); setStage('review'); onAuthorizing?.(false); }
   }
   return <section className={styles.panelBody} aria-labelledby={title}>
     <h3 id={title} ref={heading} tabIndex={-1} className={styles.panelTitle}>{pt ? 'Revisão' : 'Review'}</h3>
@@ -766,20 +799,80 @@ export function parseBatchLines(text: string, equal: string, decimals: number): 
   return items;
 }
 
-export function BatchComposer({ language, initialLines = '', initialAsset = 'USDC', expanded = false, beforeSign, blocked, onChangeSeed, onFinalized, initialEqual = '', scheduleOnly = false, frequency }:
-  { language: Language; initialLines?: string; initialAsset?: PrivacyAsset; expanded?: boolean; beforeSign?: BeforeSign; blocked?: boolean; onChangeSeed?: (seed: CloakSeed) => void; onFinalized?: () => void; initialEqual?: string; scheduleOnly?: boolean; frequency?: CloakSeed['frequency'] }) {
-  const pt = language === 'PT', id = useId();
+/** One payee row: the address and its own amount, as on the public Batch Payment card. */
+type BatchRow = { readonly recipient: string; readonly amount: string };
+/** The Cloak protocol's batch bound (`prepareBatch`: 1..50 payees); FloFi adds no other limit. */
+const BATCH_MAX = 50;
+/** Rows from the stored form (one "<address> [amount]" per line, and an optional amount for everyone), so saved drafts and schedules reopen. */
+export function batchRows(lines: string, equal: string): BatchRow[] {
+  // The address is the first token; the rest of the line is its amount, kept whole ("1500,75" is a decimal comma, never a third field).
+  const parsed = lines.split(/\n|;/).map(line => line.trim()).filter(Boolean).map(line => {
+    // A row saved with an amount and no address yet keeps its amount where it was typed.
+    if (/^\d{1,30}(?:[.,]\d+)?$/.test(line)) return { recipient: '', amount: line };
+    const [, recipient = '', amount = ''] = /^([^\s,]+)(?:\s*,\s*|\s+)?(.*)$/.exec(line) ?? [];
+    return { recipient, amount: amount.trim() };
+  });
+  // An older stored batch with one amount for everyone AND an amount on some line was refused before: no amount is guessed, each is entered again.
+  const mixed = !!equal.trim() && parsed.some(row => row.recipient && row.amount);
+  const rows = parsed.map(row => ({ ...row, amount: mixed ? '' : row.amount || equal.trim() }));
+  return rows.length ? rows : [{ recipient: '', amount: equal.trim() }];
+}
+/** The stored form of the rows: every row names its own amount. */
+export const batchLines = (rows: readonly BatchRow[]) => rows.filter(row => row.recipient.trim() || row.amount.trim())
+  .map(row => [row.recipient.trim(), row.amount.trim()].filter(Boolean).join(' ')).join('\n');
+/** A cloak_ address is paid privately; an ordinary Solana address is a public withdrawal. Format only: Review checks each one again. */
+export function batchDestination(recipient: string): 'private' | 'public' | 'invalid' | null {
+  const text = recipient.trim();
+  if (!text) return null;
+  if (/^cloak_[1-9A-HJ-NP-Za-km-z]{32,120}$/.test(text)) return 'private';
+  return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(text) ? 'public' : 'invalid';
+}
+
+export function BatchComposer({ language, initialLines = '', initialAsset = 'USDC', expanded = false, beforeSign, blocked, onChangeSeed, onFinalized, initialEqual = '', scheduleOnly = false, frequency, reviewIn }:
+  { language: Language; initialLines?: string; initialAsset?: PrivacyAsset; expanded?: boolean; beforeSign?: BeforeSign; blocked?: boolean; onChangeSeed?: (seed: CloakSeed) => void; onFinalized?: () => void; initialEqual?: string; scheduleOnly?: boolean; frequency?: CloakSeed['frequency'];
+    reviewIn?: ReviewIn | undefined }) {
+  const pt = language === 'PT', id = useId(), formId = id + '-form';
   const [open, setOpen] = useState(expanded || Boolean(initialLines)), [asset, setAsset] = useState<PrivacyAsset>(initialAsset);
-  const [lines, setLines] = useState(initialLines), [equal, setEqual] = useState(initialEqual), [batch, setBatch] = useState<BatchPlan | null>(null);
+  const [rows, setRows] = useState<BatchRow[]>(() => batchRows(initialLines, initialEqual)), [batch, setBatch] = useState<BatchPlan | null>(null);
   const [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false), [outcomes, setOutcomes] = useState<(OperationRecord | null)[]>([]);
   const [running, setRunning] = useState<number | null>(null), [paid, setPaid] = useState<number | null>(null);
+  // A field states its problem once the person left it, or once a Review was asked for: never while the address is still being typed.
+  const [left, setLeft] = useState<ReadonlySet<string>>(new Set()), [attempted, setAttempted] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [focusRow, setFocusRow] = useState<number | null>(null), list = useRef<HTMLOListElement>(null);
   const runningOperation = usePrivateOperationRunning(), { status } = useCloak();
-  const fields = { kind: 'batch' as const, asset, amount: equal, lines };
+  const lines = batchLines(rows);
+  const fields = { kind: 'batch' as const, asset, amount: '', lines };
+  const decimals = decimalsOf(asset);
+  const amountOf = (text: string) => { try { const units = BigInt(parseTokenAmount(text.trim().replace(',', '.'), decimals)); return units > 0n ? units : null; } catch { return null; } };
+  const checks = rows.map((row, index) => ({
+    destination: batchDestination(row.recipient),
+    amount: row.amount.trim() ? amountOf(row.amount) : null,
+    duplicate: !!row.recipient.trim() && rows.findIndex(other => other.recipient.trim() === row.recipient.trim()) !== index,
+  }));
+  const complete = rows.length > 0 && checks.every(check => (check.destination === 'private' || check.destination === 'public') && check.amount !== null && !check.duplicate);
+  const total = complete ? checks.reduce((sum, check) => sum + check.amount!, 0n) : null;
+  // After a row is removed, focus stays in the list: on the address of the row that took its place (or the new last row).
+  useEffect(() => {
+    if (focusRow === null) return;
+    list.current?.querySelector<HTMLInputElement>(`[data-batch-row="${Math.min(focusRow, rows.length - 1) + 1}"] .batch-payment-recipient`)?.focus();
+    setFocusRow(null);
+  }, [focusRow, rows.length]);
+  // The batch Review appears below the rows (on the Canvas, away from the footer that asked for it): focus moves to it once.
+  useEffect(() => { if (batch) heading.current?.focus(); }, [batch]);
+  const reviewDisabled = !!blocked || busy || runningOperation || status !== 'ready' || !complete || !!batch;
+  useReviewIn(reviewIn, open && !scheduleOnly ? { form: formId, batch: true, disabled: reviewDisabled, busy: busy && !batch } : null);
   if (!open) return <div className={styles.panelBody}><button type="button" className={styles.link} onClick={() => setOpen(true)}>{pt ? 'Pagamentos em lote' : 'Batch payments'}</button></div>;
+  function change(next: BatchRow[]) {
+    setRows(next); setBatch(null); setError(null);
+    onChangeSeed?.({ ...fields, lines: batchLines(next) });
+  }
+  const setRow = (index: number, field: keyof BatchRow, value: string) => change(rows.map((row, i) => i === index ? { ...row, [field]: value } : row));
   async function prepare() {
-    if (blocked || runningOperation || status !== 'ready' || scheduleOnly) return;
+    setAttempted(true);
+    if (blocked || runningOperation || status !== 'ready' || scheduleOnly || !complete) return;
     setError(null); setBatch(null); setOutcomes([]); setPaid(null); setBusy(true);
-    try { setBatch(await prepareCloakBatch(asset, parseBatchLines(lines, equal, decimalsOf(asset)))); }
+    try { setBatch(await prepareCloakBatch(asset, parseBatchLines(lines, '', decimals))); }
     catch (cause) { setError(cause instanceof Error && /^[A-Z_]+$/.test(cause.message) ? cause.message : 'CLOAK_BATCH_LINE_INVALID'); }
     finally { setBusy(false); }
   }
@@ -790,7 +883,7 @@ export function BatchComposer({ language, initialLines = '', initialAsset = 'USD
       if (beforeSign) await admitCloak(batch.plans);
       await beforeSign?.(batch.plans.map(plan => plan.id));
       // Once execution starts, only History can claim a retry of outstanding payees.
-      setEqual(''); setLines(''); setOutcomes(batch.plans.map(() => null));
+      setRows([{ recipient: '', amount: '' }]); setLeft(new Set()); setAttempted(false); setOutcomes(batch.plans.map(() => null));
       if (!beforeSign) onChangeSeed?.({ ...fields, lines: '', amount: '' });
       const results = await executeCloakBatch(batch, (index, record) => { setRunning(record ? null : index); setOutcomes(current => { const next = [...current]; next[index] = record; return next; }); });
       setOutcomes(results);
@@ -801,28 +894,69 @@ export function BatchComposer({ language, initialLines = '', initialAsset = 'USD
     catch (cause) { setError(cause instanceof Error ? cause.message : 'CLOAK_UNAVAILABLE'); }
     finally { setBusy(false); setRunning(null); }
   }
+  // Each field's own problem, said under its row and read with that field only.
+  const fieldProblem = (index: number, field: keyof BatchRow) => {
+    const check = checks[index]!, row = rows[index]!;
+    if (!attempted && !left.has(index + ':' + field)) return null;
+    if (field === 'recipient') return check.destination === 'invalid' ? pt ? 'Endereço inválido: use um endereço cloak_ ou um endereço Solana.' : 'Not a valid address: use a cloak_ or a Solana address.'
+      : check.duplicate ? failure('CLOAK_BATCH_DUPLICATE_RECIPIENT', pt) : null;
+    return row.amount.trim() && check.amount === null ? failure('CLOAK_AMOUNT_INVALID', pt) : null;
+  };
+  const leave = (index: number, field: keyof BatchRow) => setLeft(current => current.has(index + ':' + field) ? current : new Set([...current, index + ':' + field]));
   const expired = batch !== null && Date.now() > batch.expiresAt;
   return <div className={styles.panelBody}>
-    <form className={styles.privateFields} aria-labelledby={id} onSubmit={event => { event.preventDefault(); void prepare(); }}>
-      <fieldset disabled={busy || runningOperation || status !== 'ready'}>
+    <form id={formId} className="composer-amount-form batch-payment-fields ph-no-capture" aria-labelledby={id}
+      onSubmit={event => { event.preventDefault(); void prepare(); }}>
+      <fieldset disabled={busy || runningOperation || status !== 'ready'} className={entryStyles.batchFields}>
       <h3 id={id} className={styles.panelTitle}>{pt ? 'Pagamentos em lote' : 'Batch payments'}</h3>
       <div className={styles.headActions}>
         <AssetChoice language={language} value={asset} source="private"
           onChange={next => { setAsset(next); setBatch(null); onChangeSeed?.({ ...fields, asset: next }); }}/>
-        <label>{pt ? 'Mesmo valor para todos (opcional)' : 'Same amount for everyone (optional)'} <input className={styles.select} inputMode="decimal" value={equal}
-          onChange={event => { setEqual(event.target.value); setBatch(null); onChangeSeed?.({ ...fields, amount: event.target.value }); }}/></label>
       </div>
-      <label className={styles.headActions}><span>{pt ? 'Um destinatário por linha: endereço cloak_ (privado) ou Solana (público) e valor' : 'One payee per line: a cloak_ (private) or Solana (public) address and an amount'}</span>
-        <textarea className={styles.select} rows={4} spellCheck={false} value={lines} onChange={event => { setLines(event.target.value); setBatch(null); onChangeSeed?.({ ...fields, lines: event.target.value }); }}/></label>
-      <p className={styles.note}>{pt
+      <ol ref={list} className="batch-payment-rows">
+        {rows.map((row, index) => {
+          const check = checks[index]!, recipientProblem = fieldProblem(index, 'recipient'), amountProblem = fieldProblem(index, 'amount');
+          const kindId = `${id}-kind-${index}`, recipientErrorId = `${id}-recipient-${index}`, amountErrorId = `${id}-amount-${index}`;
+          const known = check.destination === 'private' || check.destination === 'public';
+          return <li key={index} className={`batch-payment-row ${entryStyles.batchRow}`} data-batch-row={index + 1}>
+            <span className="batch-payment-index numeric" aria-hidden="true">{index + 1}</span>
+            <input className="composer-recipient-input numeric batch-payment-recipient" type="text" inputMode="text" autoComplete="off" autoCapitalize="none" autoCorrect="off"
+              spellCheck={false} maxLength={128} placeholder={pt ? 'cloak_… ou endereço Solana' : 'cloak_… or Solana address'} value={row.recipient} title={row.recipient || undefined}
+              aria-label={pt ? `Endereço do destinatário ${index + 1}` : `Recipient ${index + 1} address`} aria-invalid={!!recipientProblem || undefined}
+              aria-describedby={[known ? kindId : '', recipientProblem ? recipientErrorId : ''].filter(Boolean).join(' ') || undefined}
+              onBlur={() => leave(index, 'recipient')} onChange={event => setRow(index, 'recipient', event.target.value)}/>
+            <input className="composer-recipient-input numeric batch-payment-amount" type="text" inputMode="decimal" autoComplete="off" maxLength={40} placeholder="0.00"
+              value={row.amount} aria-label={pt ? `Valor do destinatário ${index + 1} (${asset})` : `Recipient ${index + 1} amount (${asset})`}
+              aria-invalid={!!amountProblem || undefined} aria-describedby={amountProblem ? amountErrorId : undefined}
+              onBlur={() => leave(index, 'amount')} onChange={event => setRow(index, 'amount', event.target.value)}/>
+            <button type="button" className="composer-amount-cancel batch-payment-remove" aria-label={pt ? `Remover destinatário ${index + 1}` : `Remove recipient ${index + 1}`}
+              disabled={rows.length <= 1} onClick={() => { change(rows.filter((_, i) => i !== index)); setFocusRow(index); }}>×</button>
+            {/* Private or public, said per payee: a public withdrawal is never presented as a private payment. */}
+            {known && <span id={kindId} className={`composer-quote-note ${entryStyles.batchKind}`} data-batch-kind={check.destination}>
+              {check.destination === 'private' ? pt ? 'Envio privado' : 'Private send' : pt ? 'Saque público: destino e valor visíveis na rede' : 'Public withdrawal: destination and amount visible on chain'}</span>}
+            {recipientProblem && <span id={recipientErrorId} className={`composer-amount-error ${entryStyles.batchKind}`} data-batch-problem="">{recipientProblem}</span>}
+            {amountProblem && <span id={amountErrorId} className={`composer-amount-error ${entryStyles.batchKind}`} data-batch-problem="">{amountProblem}</span>}
+          </li>;
+        })}
+      </ol>
+      <div className="composer-amount-actions batch-payment-row-actions">
+        <button type="button" className="composer-amount-review" disabled={rows.length >= BATCH_MAX} onClick={() => { change([...rows, { recipient: '', amount: '' }]); setFocusRow(rows.length); }}>{pt ? 'Adicionar destinatário' : 'Add recipient'}</button>
+        <button type="button" className="composer-amount-cancel" disabled={!rows[0]?.amount.trim() || rows.length < 2} onClick={() => change(rows.map(row => ({ ...row, amount: rows[0]!.amount })))}>{pt ? 'Mesmo valor para todos' : 'Same amount for all'}</button>
+      </div>
+      <p className="composer-quote-note batch-payment-summary" data-batch-recipients={rows.length}>
+        {pt ? `${rows.length} ${rows.length === 1 ? 'destinatário' : 'destinatários'}` : `${rows.length} ${rows.length === 1 ? 'recipient' : 'recipients'}`}{' · '}
+        {total !== null ? `Total: ${show(total, asset, language)} ${asset}` : pt ? 'Total: preencha cada endereço e valor' : 'Total: enter every address and amount'}
+      </p>
+      <p className="composer-quote-note">{pt
         ? 'Pagamentos para endereços cloak_ são privados. Pagamentos para endereços Solana comuns são saques públicos: o destino e o valor ficam visíveis na rede. Os pagamentos são enviados um por vez, cada um com sua aprovação na carteira; se um não for finalizado, os seguintes não começam.'
         : 'Payments to cloak_ addresses are private. Payments to ordinary Solana addresses are public withdrawals: the destination and the amount are visible on chain. Payments are sent one at a time, each with its own wallet approval; if one is not finalized, the ones after it do not start.'}</p>
-      {!scheduleOnly && <button type="submit" className={styles.primary} disabled={blocked || busy || !lines.trim()}>{pt ? 'Revisar lote' : 'Review batch'}</button>}
+      {!scheduleOnly && !reviewIn && <button type="submit" className={styles.primary} disabled={reviewDisabled}>{busy && !batch ? pt ? 'Preparando…' : 'Preparing…' : pt ? 'Revisar lote' : 'Review batch'}</button>}
       {error && <p role="alert" className={styles.note}>{failure(error, pt)}</p>}
       </fieldset>
     </form>
-    {!beforeSign && <ScheduleButton expanded={scheduleOnly} seed={{ ...frequency ? { frequency } : {}, kind: 'batch', asset, lines, amount: equal }} language={language}/>}
+    {!beforeSign && <ScheduleButton expanded={scheduleOnly} seed={{ ...frequency ? { frequency } : {}, kind: 'batch', asset, lines, amount: '' }} language={language}/>}
     {batch && <section aria-label={pt ? 'Revisão do lote' : 'Batch review'}>
+      <h4 ref={heading} tabIndex={-1} className={styles.panelTitle}>{pt ? 'Revisão do lote' : 'Batch review'}</h4>
       <div className={styles.tableWrap} role="region" aria-label={pt ? 'Pagamentos do lote' : 'Batch payments table'} tabIndex={0}><table className={styles.table}><thead><tr><th scope="col">{pt ? 'Destinatário' : 'Payee'}</th><th scope="col">{pt ? 'Tipo' : 'Type'}</th>
         <th scope="col" className={styles.end}>{pt ? 'Recebe' : 'Receives'}</th><th scope="col" className={styles.end}>{pt ? 'Taxa' : 'Fee'}</th><th scope="col">{pt ? 'Status' : 'Status'}</th></tr></thead>
         <tbody>{batch.plans.map((plan, i) => <tr key={plan.id}>

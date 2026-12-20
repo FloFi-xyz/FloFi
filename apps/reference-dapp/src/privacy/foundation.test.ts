@@ -27,7 +27,11 @@ it('matches the official SDK and only describes Mainnet pools without enabling w
     ['SOL', 'XJ63J8R5Bgb7eEg6UehcF96yLXUV5Sgs2fnhTHKuTH8', '66Nrg51LFWD1p932GUvK6iACkbUHQ7bGfXvbQCCznoNz'],
     ['USDC', 'CtnHAR6cqWpeRKbtBrfj2AFPcSu6NwhDWVw5p26FHpSC', 'tFbxRVCREcaLfTUS5os5Lhyxue7xJgo3ZdJxEvqqjY7'],
     ['USDT', 'BDGJ96eazxQuCjyWVqmmWZomJzVU6D5nY3JHD1Gzo8Kv', 'EY4DML9VzZKrMgqJnYXqiW62UUsbATm9tssMBWanf2Bh'],
+    // BUILD-FLOFI-SOLANA-PRIVACY-001 (P02): Nora's BRS pool (program-owned on Mainnet, read 2026-12-20; the SDK's own CLOAK_TOKENS.BRS).
+    ['BRS', 'BTKW3m65wxin8c3MJYYi4nbaPAYKmFiWNz6HHbF8KLiF', '9hGFfJ4ccuRV1Mxtnctx8fLPQtg5KGNqo91Yh19PD8rG'],
   ]);
+  expect(privacyMint('BRS')).toBe('BRSxQRUaGswjLs7ewcH7uXj3r7SgmfKSSLLXyCKHZtUo');
+  expect(sdk.CLOAK_TOKENS.BRS).toEqual({ symbol: 'BRS', mint: privacyMint('BRS'), decimals: 6 });
   for (const method of [sdk.transfer, sdk.partialWithdraw, sdk.swapUtxo, sdk.registerViewingKey, sdk.recoverNotesFromIndex,
     sdk.scanNotesForWallet, sdk.computeUtxoCommitment, sdk.createRecoverableDepositUtxo]) expect(typeof method).toBe('function');
   for (const asset of provider.assets) for (const action of provider.operations) {
@@ -40,6 +44,9 @@ it('matches the official SDK and only describes Mainnet pools without enabling w
   }
   expect(provider.capability(provider.chain, 'swap', sol, privacyMint('USDT')).supported).toBe(true);
   expect(provider.capability(provider.chain, 'swap', sol, sol).supported).toBe(false);
+  // Cloak's private swap sells SOL for USDC or USDT only: BRS is neither a swap input nor an output.
+  expect(provider.capability(provider.chain, 'swap', sol, privacyMint('BRS')).supported).toBe(false);
+  expect(provider.capability(provider.chain, 'swap', privacyMint('BRS'), privacyMint('USDC')).supported).toBe(false);
   expect(provider.capability(provider.chain, 'balance', 'USDC').supported).toBe(false);
   expect(provider.capability(provider.chain, 'bridge' as PrivacyOperation, sol).supported).toBe(false);
   expect(provider.requireExecution).toThrow('CLOAK_EXECUTION_UNAVAILABLE');
@@ -171,7 +178,7 @@ it('keeps indexed, reserved and pending notes separate and refuses only unverifi
   const scan = { cursor: { trees }, stats: { items: 5, skipped: 0, conflicts: 0, dropped: 0, pendingDropped: 0 }, atRisk: [], warnings: [], pending: 1,
     notes: [1n, 2n].map(n => ({ legacyExposed: false, utxo: { mintAddress: sol, amount: 10n * n, index: Number(n), commitment: n } })) } as unknown as sdk.RecoverNotesFromIndexResult;
   const reserved = async (input: bigint) => input === 1n;
-  const expected = { amounts: { SOL: 20n, USDC: 0n, USDT: 0n }, reserved: { SOL: 10n, USDC: 0n, USDT: 0n }, pendingCount: 1 };
+  const expected = { amounts: { SOL: 20n, USDC: 0n, USDT: 0n, BRS: 0n }, reserved: { SOL: 10n, USDC: 0n, USDT: 0n, BRS: 0n }, pendingCount: 1 };
   expect(await totalRecovered(scan, reserved)).toEqual(expected);
   // BUILD-PRIVACY-009 P01: conditions the SDK documents as non-fatal, or that concern the index as a whole, no longer hide the balance.
   // A malformed public entry, a leaf conflict, a rejected candidate, a warning, an empty index or legacy-exposed notes (never counted).
@@ -182,8 +189,8 @@ it('keeps indexed, reserved and pending notes separate and refuses only unverifi
   const recent = { ...scan.notes[0]!, utxo: { ...scan.notes[0]!.utxo, index: 3, commitment: 3n } };
   expect((await totalRecovered({ ...scan, notes: [...scan.notes, recent] }, reserved)).amounts.SOL).toBe(30n);
   // An empty verified account is zero, not an error.
-  expect(await totalRecovered({ ...scan, notes: [], pending: 0 }, reserved)).toEqual({ amounts: { SOL: 0n, USDC: 0n, USDT: 0n },
-    reserved: { SOL: 0n, USDC: 0n, USDT: 0n }, pendingCount: 0 });
+  expect(await totalRecovered({ ...scan, notes: [], pending: 0 }, reserved)).toEqual({ amounts: { SOL: 0n, USDC: 0n, USDT: 0n, BRS: 0n },
+    reserved: { SOL: 0n, USDC: 0n, USDT: 0n, BRS: 0n }, pendingCount: 0 });
   // Still refused: duplicated notes or leaves, foreign mints, legacy or request-key notes in `notes`, non-canonical amounts.
   const first = scan.notes[0]!;
   for (const bad of [{ notes: [...scan.notes, ...scan.notes] }, { notes: [first, { ...first, utxo: { ...first.utxo, commitment: 9n } }] },

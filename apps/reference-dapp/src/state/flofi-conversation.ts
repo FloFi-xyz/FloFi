@@ -18,9 +18,9 @@ const PRIVATE_OPERATION_VERB = /\b(?:deposit\w*|withdraw\w*|swap\w*|send|pay|tra
 /** Local-only continuation shared by the conversation and the authenticated private workspace. */
 function privateTurn(text: string, prior: CloakSeed | undefined, privacy: boolean): CloakSeed | null | undefined {
   if (mentionsPrivacyKey(text) || looksSecret(text)) return null;
-  if (/^(?:withdraw|sacar|saque|retirar)\s+50\s*%(?:\s+(?:of |de )?(?:SOL|USDC|USDT))?[.!]?$/i.test(text))
+  if (/^(?:withdraw|sacar|saque|retirar)\s+50\s*%(?:\s+(?:of |de )?(?:SOL|USDC|USDT|BRS))?[.!]?$/i.test(text))
     return { ...prior?.kind === 'withdraw' ? prior : {}, ...parseCloakIntent(text.replace(/50\s*%/, 'half') + ' using Cloak'), kind: 'withdraw', amount: 'half' };
-  if (/^(?:how much (?:SOL|USDC|USDT) do I have|quanto (?:SOL|USDC|USDT) (?:eu )?tenho)[?.!]?$/i.test(text)) return { kind: 'balance' } as const;
+  if (/^(?:how much (?:SOL|USDC|USDT|BRS) do I have|quanto (?:SOL|USDC|USDT|BRS) (?:eu )?tenho)[?.!]?$/i.test(text)) return { kind: 'balance' } as const;
   return (!privacy || /^(?:repeat|faça o mesmo|schedule this|agend\w* (?:este|esse)|cloak_|change|alter|mude|use |actually|na verdade|send it to cloak_|envie para cloak_)/i.test(text))
       // BUILD-FLOFI-CLOAK-ACCESS-CHAT-001 (P05): inside private mode a new operation may be asked for in ordinary words ("agora quero retirar",
       // "now I want to send"): it becomes the one private draft. Never a public one: a message that says public stays unapplied below.
@@ -41,9 +41,9 @@ export function localPrivateRequest(text: string, prior?: CloakSeed, contacts: P
 /** P04: the one question a private deposit still needs (asset, amount or both), in the conversation's language. Fixed words only. */
 export function depositQuestion(seed: CloakSeed, language: 'EN' | 'PT'): string | null {
   const pt = language === 'PT';
-  if (!seed.asset && !seed.amount) return pt ? 'Posso ajudar você a depositar fundos da sua carteira no seu saldo privado. Qual ativo (SOL, USDC ou USDT) e quantidade você deseja depositar?'
-    : 'I can help you deposit funds from your wallet into your private balance. Which asset (SOL, USDC or USDT) and how much do you want to deposit?';
-  if (!seed.asset) return pt ? 'Qual ativo você deseja depositar no saldo privado: SOL, USDC ou USDT?' : 'Which asset do you want to deposit into your private balance: SOL, USDC or USDT?';
+  if (!seed.asset && !seed.amount) return pt ? 'Posso ajudar você a depositar fundos da sua carteira no seu saldo privado. Qual ativo (SOL, USDC, USDT ou BRS) e quantidade você deseja depositar?'
+    : 'I can help you deposit funds from your wallet into your private balance. Which asset (SOL, USDC, USDT or BRS) and how much do you want to deposit?';
+  if (!seed.asset) return pt ? 'Qual ativo você deseja depositar no saldo privado: SOL, USDC, USDT ou BRS?' : 'Which asset do you want to deposit into your private balance: SOL, USDC, USDT or BRS?';
   // The asset the person named stays on the card: the conversation's own text never repeats a private field.
   if (!seed.amount) return pt ? 'Qual quantidade você deseja depositar no saldo privado? Informe no cartão ou aqui.' : 'How much do you want to deposit into your private balance? Enter it on the card or here.';
   return null;
@@ -1532,8 +1532,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         : 'That did not change the private draft. Edit the fields in the card, or type “exit” to leave private mode. No public action was created.'
         // Where private operations exist, a request FloFi could not read is not "unavailable": say what can be asked for.
         : process.env.FLOFI_CLOAK_REVISION ? language === 'PT'
-          ? 'O FloFi não conseguiu preparar esse pedido de forma privada. Você quer consultar o saldo, depositar, enviar, sacar, trocar SOL ou agendar um pagamento? Informe uma operação e um ativo (SOL, USDC ou USDT) ou digite “sair” para voltar ao modo público. Nenhuma operação pública foi criada.'
-          : 'FloFi could not prepare that privately. Do you want to check your balance, deposit, send, withdraw, swap SOL or schedule a payment? Give one operation and one asset (SOL, USDC or USDT), or type “exit” to return to public mode. No public action was created.'
+          ? 'O FloFi não conseguiu preparar esse pedido de forma privada. Você quer consultar o saldo, depositar, enviar, sacar, trocar SOL ou agendar um pagamento? Informe uma operação e um ativo (SOL, USDC, USDT ou BRS) ou digite “sair” para voltar ao modo público. Nenhuma operação pública foi criada.'
+          : 'FloFi could not prepare that privately. Do you want to check your balance, deposit, send, withdraw, swap SOL or schedule a payment? Give one operation and one asset (SOL, USDC, USDT or BRS), or type “exit” to return to public mode. No public action was created.'
         : privacyUnavailable(language), 'ai');
       return;
     }

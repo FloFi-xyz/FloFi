@@ -171,7 +171,7 @@ async function verifiedTransaction(base64: string, deps: Pick<CloakRpcDeps, 'own
 export async function presignCloakTransaction(wire: string, review: import('./cloak-deposit').ManagedDeposit, lookup: boolean): Promise<boolean> {
   if (typeof wire !== 'string' || wire.length > MAX_TRANSACTION_BASE64 || !cloakTransactionAllowed(wire) ||
     !Number.isSafeInteger(review.expiresAt) || review.expiresAt <= Date.now() || review.expiresAt > Date.now() + REVIEW_WINDOW_MS ||
-    !['SOL', 'USDC', 'USDT'].includes(review.asset) || !/^[1-9]\d{0,18}$/.test(review.amount) || !/^[0-9a-f]{64}$/.test(review.commitment)) return false;
+    !['SOL', 'USDC', 'USDT', 'BRS'].includes(review.asset) || !/^[1-9]\d{0,18}$/.test(review.amount) || !/^[0-9a-f]{64}$/.test(review.commitment)) return false;
   return verifiedTransaction(wire, { ownsWallet: async payer => payer === review.wallet }, { review, lookup });
 }
 

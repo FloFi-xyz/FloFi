@@ -122,8 +122,7 @@ async function keys(signature = crypto.getRandomValues(new Uint8Array(64))) {
   return { owner, nk: sdk.getNkFromUtxoPrivateKey(owner.privateKey) };
 }
 /** A shield (deposit) transaction item exactly as the relay's Note Index v1 lists it. */
-async function depositItem(account: Awaited<ReturnType<typeof keys>>, amount: bigint, leaf: number) {
-  const mint = sdk.NATIVE_SOL_MINT;
+async function depositItem(account: Awaited<ReturnType<typeof keys>>, amount: bigint, leaf: number, mint: sdk.Address = sdk.NATIVE_SOL_MINT) {
   const { utxo, noteSalt } = await sdk.createRecoverableDepositUtxo({ amount, viewingKeyNk: account.nk, ownerUtxoKeypair: account.owner, mintAddress: mint });
   const commitment = await sdk.computeUtxoCommitment(utxo);
   const note = await sdk.encryptCompactChainNote(1_766_000_000n, account.nk, commitment.toString(16).padStart(64, '0'), noteSalt);
@@ -156,11 +155,16 @@ async function fixtures(page: Page, wallet: ReturnType<typeof createMockedSolana
   const recipient = sdk.encodeCloakAddress({ version: 2, utxoPubkey: other.owner.publicKey, viewingPubkey: sdk.deriveViewingKeyFromNk(other.nk).publicKey });
   const a = await depositItem(other, 50_000_000n, 0), b = await depositItem(ours, 125_000_000n, 1);
   const c = await depositItem(ours, 25_000_000n, 2), second = await keys();
+  // BUILD-FLOFI-SOLANA-PRIVACY-001: 120.5 BRS in Nora's BRS pool, leaf 0 of its own tree (the index lists every pool's items in one stream).
+  const brsMint = sdk.toAddress('BRSxQRUaGswjLs7ewcH7uXj3r7SgmfKSSLLXyCKHZtUo'), brs = await depositItem(ours, 120_500_000n, 0, brsMint);
+  const brsTree = String((await sdk.getShieldPoolPDAs(sdk.CLOAK_PROGRAM_ID, brsMint)).merkleTree), brsLeaves: bigint[] = [];
+  const solTree = String((await sdk.getShieldPoolPDAs(sdk.CLOAK_PROGRAM_ID, sdk.NATIVE_SOL_MINT)).merkleTree);
   const secondRecipient = sdk.encodeCloakAddress({ version: 2, utxoPubkey: second.owner.publicKey, viewingPubkey: sdk.deriveViewingKeyFromNk(second.nk).publicKey });
   const items = [a.item], leaves = [a.commitment];
   // `fail`: Solana answers 403. `wall`: a sign-in wall in front of FloFi answers every cookie-free read itself (a protected Preview).
   const state = { mode: 'ok' as 'ok' | 'fail' | 'wall', reads: { pass: 0, linked: 0 }, recipient, secondRecipient,
-    fund() { items.push(b.item, c.item); leaves.push(b.commitment, c.commitment); } };
+    fund() { items.push(b.item, c.item); leaves.push(b.commitment, c.commitment); },
+    fundBrs() { items.push({ ...brs.item, slot: 480_000_100n, signature: new Uint8Array(64).fill(101) }); brsLeaves.push(brs.commitment); } };
   const ctx = page.context();
   await ctx.route(sdk.CLOAK_PRODUCTION_RELAY_URL + '/note-index/**', async route => {
     const path = new URL(route.request().url()).pathname;
@@ -197,7 +201,9 @@ async function fixtures(page: Page, wallet: ReturnType<typeof createMockedSolana
     }
     if (method === 'getMultipleAccounts' && params[1].dataSlice) return reply({ context, value: params[0].map((_: string, i: number) =>
       i === 0 ? { ...account(''), executable: true, owner: 'BPFLoaderUpgradeab1e11111111111111111111111' } : account('')) });
-    if (method === 'getMultipleAccounts') return reply({ context, value: (await Promise.all([treeAccount(leaves), treeAccount([]), treeAccount([])])).map(account) });
+    // Every tree asked for, by its own address: SOL's and BRS's leaves, the other pools empty.
+    if (method === 'getMultipleAccounts') return reply({ context, value: (await Promise.all((params[0] as string[]).map(tree =>
+      treeAccount(tree === solTree ? leaves : tree === brsTree ? brsLeaves : [])))).map(account) });
     return route.abort();
   });
   return state;
@@ -301,12 +307,19 @@ test('Portfolio: public and private balances, recovery without new signatures, r
   await scheduled.getByRole('button', { name: 'Cancel schedule', exact: true }).click();
   await expect(scheduled).toContainText('Cancelled');
 
-  // Batch: one line per payee, an equal amount, a review per payment.
+  // Batch: one row per payee (P04: the public card's structured rows), the same amount for all, a review per payment.
   await panel.getByRole('button', { name: 'Batch payments', exact: true }).click();
   const batch = panel.getByRole('form', { name: 'Batch payments' });
+  await expect(batch.locator('textarea')).toHaveCount(0);
   await selectSol(page, batch, true);
-  await batch.getByLabel(/Same amount/).fill('0.01');
-  await batch.locator('textarea').fill([state.recipient, state.secondRecipient].join('\n'));
+  await batch.getByLabel('Recipient 1 address').fill(state.recipient);
+  await batch.getByLabel('Recipient 1 amount (SOL)').fill('0.01');
+  await batch.getByRole('button', { name: 'Add recipient' }).click();
+  await batch.getByLabel('Recipient 2 address').fill(state.secondRecipient);
+  await batch.getByRole('button', { name: 'Same amount for all' }).click();
+  await expect(batch.getByLabel('Recipient 2 amount (SOL)')).toHaveValue('0.01');
+  await expect(batch.locator('[data-batch-kind="private"]')).toHaveCount(2);
+  await expect(batch.locator('.batch-payment-summary')).toHaveText('2 recipients · Total: 0.02 SOL');
   await batch.getByRole('button', { name: 'Review batch' }).click();
   await expect(panel.getByRole('region', { name: 'Batch review' })).toContainText('0.02 SOL');
   await expect(panel.getByRole('region', { name: 'Batch review' }).getByRole('row')).toHaveCount(3);
@@ -477,20 +490,27 @@ test('Chat: private requests in English and Portuguese, corrections, leaving pri
   await page.locator('[data-tour="private"]').click();
   const workflow = page.locator('.private-workflow-tools');
   const privateCards = page.locator('.react-flow__node-privateStep .composer-card');
-  await expect(page.getByRole('region', { name: 'Plan canvas' }).getByText('0 · Empty', { exact: true })).toBeVisible();
+  const foot = page.locator('[data-private-foot]');
+  await expect(foot.getByText('Empty', { exact: true })).toBeVisible();
   // P06: Save, Open and Refresh live in the Canvas header's menu, not as loose links.
   await expect(workflow.getByRole('button', { name: /^(Save|Open|Refresh)$/ })).toHaveCount(0);
   await expect(privateCards).toHaveCount(0);
   await addPrivate(page, 'Deposit');
   await addPrivate(page, 'Private transfer');
-  await expect(page.getByRole('region', { name: 'Plan canvas' }).getByText('2 · Draft', { exact: true })).toBeVisible();
+  await expect(foot).toContainText('2 steps');
+  await expect(foot.getByText('Draft', { exact: true })).toBeVisible();
   await expect(privateCards).toHaveCount(2);
   await expect(page.locator('.react-flow__edge.private-order')).toHaveCount(1);
   const depositAmount = privateCards.first().getByLabel(/Amount/);
   await depositAmount.fill('3.141592');
   await privateCards.last().getByLabel(/Amount/).fill('1.5');
   await expect(privateCards.last()).toContainText('Waiting for previous step');
-  await expect(privateCards.last().getByRole('button', { name: 'Review', exact: true })).toBeDisabled();
+  // P03: no card carries its own Review; the footer reviews the current step only (one Cloak operation, never the workflow at once).
+  await expect(privateCards.getByRole('button', { name: /^(Review|Review batch)$/ })).toHaveCount(0);
+  // The footer keeps the card's own validation: a USDC deposit the wallet cannot fund has nothing to review until SOL is chosen.
+  await expect(foot.getByRole('button', { name: 'Review step 1' })).toBeDisabled();
+  await selectSol(page, privateCards.first(), false);
+  await expect(foot.getByRole('button', { name: 'Review step 1' })).toBeEnabled();
   await privateCommand(page, 'Save private workflow');
   await expect(workflow.getByText('Saved encrypted.')).toBeVisible();
   await depositAmount.fill('5');
@@ -598,6 +618,87 @@ async function privateCommand(page: Page, name: string) {
   await page.getByRole('menuitem', { name, exact: true }).click();
 }
 
+// BUILD-FLOFI-SOLANA-PRIVACY-001: Nora's BRS in private mode (P02), the structured private batch card (P04) and the Canvas footer's Review (P03).
+test('BRS in private mode: balance, a withdrawal share, a structured batch and the Canvas footer Review', async ({ page }) => {
+  const wallet = createMockedSolanaWallet(), stats = await login(page, wallet);
+  const state = await fixtures(page, wallet);
+  state.fund(); state.fundBrs();
+  await open(page, '/app');
+  await page.locator('[data-private-entry]').click();
+  const mode = page.locator('[data-private-mode]');
+  const prompt = mode.getByPlaceholder('Deposit 5 USDC');
+  const say = async (text: string) => { await prompt.fill(text); await prompt.press('Enter'); };
+  const chat = mode.getByRole('log', { name: 'Conversation' });
+  await say('Quanto BRS tenho na minha conta privada?');
+  await expect(chat.getByRole('row', { name: /^BRS/ })).toContainText('120.5');
+  await expect(chat.getByRole('row', { name: /^SOL/ })).toContainText('0.15');
+  // Half of the spendable private BRS after Cloak's fee, in exact six-decimal units.
+  await say('Sacar metade do meu BRS.');
+  const form = chat.getByRole('form', { name: 'Private operation' });
+  await expect(form.getByRole('button', { name: 'Asset', exact: true })).toContainText('BRS');
+  await expect(form.getByLabel(/Amount/)).toHaveValue('57.75');
+  await expect(form.getByRole('button', { name: '50%', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  // Chat-only: the card keeps its own Review without the Canvas.
+  await expect(form.getByRole('button', { name: 'Review', exact: true })).toBeVisible();
+  await say('Pagar três destinatários em BRS.');
+  const batch = chat.getByRole('form', { name: 'Batch payments' });
+  await expect(batch.getByRole('button', { name: 'Asset', exact: true })).toContainText('BRS');
+  await expect(batch.locator('textarea')).toHaveCount(0);
+  const publicPayee = createMockedSolanaWallet().owner;
+  await batch.getByLabel('Recipient 1 address').fill(state.recipient);
+  await batch.getByLabel('Recipient 1 amount (BRS)').fill('10.5');
+  for (const [n, address] of [[2, state.secondRecipient], [3, publicPayee]] as const) {
+    await batch.getByRole('button', { name: 'Add recipient' }).click();
+    await batch.getByLabel(`Recipient ${n} address`).fill(address);
+  }
+  await batch.getByRole('button', { name: 'Same amount for all' }).click();
+  await expect(batch.getByLabel('Recipient 3 amount (BRS)')).toHaveValue('10.5');
+  // Each payee says whether it is paid privately or withdrawn publicly.
+  await expect(batch.locator('[data-batch-kind="private"]')).toHaveCount(2);
+  await expect(batch.locator('[data-batch-kind="public"]')).toContainText('Public withdrawal');
+  await expect(batch.locator('.batch-payment-summary')).toHaveText('3 recipients · Total: 31.5 BRS');
+  // A field left with a wrong address states its problem, read with that field only.
+  const third = batch.getByLabel('Recipient 3 address');
+  await third.fill('0x' + 'a'.repeat(40));
+  await third.blur();
+  await expect(third).toHaveAttribute('aria-invalid', 'true');
+  await expect(third).toHaveAccessibleDescription(/Not a valid address/);
+  await third.fill(publicPayee);
+  await expect(batch.locator('[data-batch-problem]')).toHaveCount(0);
+  await expect(third).toHaveAccessibleDescription(/Public withdrawal/);
+  await mode.getByRole('button', { name: 'Open canvas' }).click();
+  const cards = mode.locator('.react-flow__node-privateStep .composer-card');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.last().getByLabel('Recipient 3 amount (BRS)')).toHaveValue('10.5');
+  // P03: no card has a Review of its own; the footer reviews the current step.
+  await expect(cards.getByRole('button', { name: /^(Review|Review batch)$/ })).toHaveCount(0);
+  const foot = mode.locator('[data-private-foot]');
+  await expect(foot).toContainText('2 steps');
+  const review = foot.getByRole('button', { name: 'Review step 1' });
+  await expect(review).toBeEnabled();
+  for (const [layout, width, height] of [['desktop', 1440, 960], ['mobile', 390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(review).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    // Both cards in view (the batch card sits to the right of the withdrawal on a narrow screen).
+    await mode.getByRole('button', { name: 'Fit workflow' }).click();
+    await expect(cards.last()).toBeInViewport();
+    await page.screenshot({ path: test.info().outputPath('private-batch-card-' + layout + '.png'), animations: 'disabled' });
+    await expect(foot).toBeInViewport();
+    const toolbar = await foot.boundingBox();
+    expect(toolbar).not.toBeNull();
+    await page.screenshot({ path: test.info().outputPath('private-review-toolbar-' + layout + '.png'), animations: 'disabled', clip: toolbar! });
+  }
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await cards.first().getByLabel(/Public Solana address/).fill(publicPayee);
+  await review.click();
+  const reviewed = cards.first().getByRole('region', { name: 'Review', exact: true });
+  await expect(reviewed.getByRole('button', { name: 'Authorize in wallet' })).toBeVisible();
+  await expect(reviewed).toContainText('57.75 BRS');
+  await reviewed.getByRole('button', { name: 'Cancel' }).click();
+  expect(stats()).toEqual({ prompts: 2, transactions: 0 });
+});
+
 async function addPrivate(page: Page, name: string) {
   await page.getByRole('button', { name: 'Add step', exact: true }).click();
   await page.getByRole('menuitem', { name, exact: true }).click();
@@ -641,6 +742,9 @@ test('Private mode shares one draft across Chat and Canvas and restores public C
   // P05: the public start's composer: no manual resize; P07: "Build on the canvas" directly under it.
   expect(await prompt.evaluate(element => getComputedStyle(element).resize)).toBe('none');
   const build = mode.getByRole('button', { name: 'Build on the canvas' });
+  // BUILD-FLOFI-SOLANA-PRIVACY-001 (P05): no suggested prompts; "Build on the canvas" is the only button under the composer.
+  await expect(mode.getByRole('button', { name: /Deposit 25%|How much SOL|Withdraw 50%/ })).toHaveCount(0);
+  await expect(build.locator('xpath=..').getByRole('button')).toHaveCount(1);
   const [composer, chip] = [await prompt.locator('xpath=ancestor::form').boundingBox(), await build.boundingBox()];
   expect(chip!.y).toBeGreaterThan(composer!.y + composer!.height);
   for (const [layout, width, height] of [['desktop', 1440, 960], ['mobile', 390, 844]] as const) {
@@ -652,7 +756,7 @@ test('Private mode shares one draft across Chat and Canvas and restores public C
   const cards = mode.locator('.react-flow__node-privateStep .composer-card');
   const close = mode.getByRole('button', { name: 'Close canvas' });
   await build.click();
-  await expect(mode.getByRole('region', { name: 'Plan canvas' }).getByText('0 · Empty', { exact: true })).toBeVisible();
+  await expect(mode.locator('[data-private-foot]').getByText('Empty', { exact: true })).toBeVisible();
   await expect(cards).toHaveCount(0);
   // P08: beside the Canvas the conversation is the native panel, never a second start screen.
   await expect(mode.getByText('What do you want to do privately?')).toHaveCount(0);

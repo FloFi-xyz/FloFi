@@ -3,7 +3,10 @@ import { JUPITER_SOLANA_MAINNET, SOLANA_MAINNET_CHAIN, SOLANA_MAINNET_TOKENS, ty
 
 export type PrivacyOperation = 'deposit' | 'transfer' | 'withdrawal' | 'swap' | 'balance' | 'recovery';
 export type PrivacyCapability = Readonly<{ supported: boolean; implemented: boolean; certified: boolean }>;
-const assets = Object.freeze(['SOL', 'USDC', 'USDT'] as const);
+// BUILD-FLOFI-SOLANA-PRIVACY-001 (P02): Nora's BRS has its own Cloak pool (SDK 0.2.26 `CLOAK_TOKENS.BRS`, live on Mainnet since 2026-10-15,
+// served by Cloak's relay). Its swap is not offered: the SDK's private swap sells SOL only, for USDC or USDT.
+const assets = Object.freeze(['SOL', 'USDC', 'USDT', 'BRS'] as const);
+export type PrivacyAssetSymbol = typeof assets[number];
 const operations: readonly PrivacyOperation[] = Object.freeze(['deposit', 'transfer', 'withdrawal', 'swap', 'balance', 'recovery']);
 const program = 'zh1eLd6rSphLejbFfJEneUwzHRfMKxgzrgkfwA6qRkW';
 
