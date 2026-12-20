@@ -40,6 +40,7 @@
   padding: 2px 12px; border-bottom: 1px solid var(--v2-line);
   background: var(--v2-paper); color: var(--v2-ink);
 }
+.controls:empty { display: none; }
 .controls > button, .library > button {
   min-height: 36px; padding: 0 8px; max-width: 100%; white-space: normal;
   border-radius: var(--v2-radius-sm); font: 500 13px/1.35 var(--v2-font-sans);
@@ -74,45 +75,38 @@
   :global(.build-flow-surface .react-flow__node-privateStep) .card:global(.active) { outline: 2px solid Highlight; }
 }
 
-.access { position: relative; }
-.notice, .hint {
-  position: absolute; right: 0; top: calc(100% + 6px); width: min(320px, 76vw);
+.access, .header { position: relative; }
+.header { display: flex; flex: none; }
+/* P02: the ghost's hover and keyboard focus name it, briefly (no explanation panel). */
+.tip {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 3; padding: 5px 10px; white-space: nowrap; pointer-events: none;
+  border-radius: var(--v2-radius-sm); background: var(--v2-ink); color: var(--v2-paper); font: var(--v2-text-label);
+  opacity: 0; visibility: hidden; transition: opacity 120ms ease, visibility 0s linear 120ms;
+}
+.icon:is(:hover, :focus-visible) + .tip { opacity: 1; visibility: visible; transition: opacity 120ms ease 300ms, visibility 0s; }
+/* P03: active, the ghost is filled in the selected tone; waiting for the wallet, it breathes once a second (nothing else is drawn). */
+.icon[aria-pressed="true"] { background: var(--v2-blue-soft); border-color: var(--v2-link); color: var(--v2-link); }
+.icon[aria-busy="true"] { cursor: progress; opacity: 1; animation: waiting 1.1s ease-in-out infinite; }
+@keyframes waiting { 50% { border-color: var(--v2-link); color: var(--v2-link); box-shadow: 0 0 0 4px var(--v2-blue-soft); } }
+.icon:disabled:not([aria-busy="true"]) { cursor: default; opacity: .6; }
+@media (prefers-reduced-motion: reduce) { .icon[aria-busy="true"] { animation: none; border-color: var(--v2-link); color: var(--v2-link); } .tip { transition: none; } }
+.notice {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 3; width: min(320px, 76vw); max-height: min(45vh, 300px); overflow: auto;
+  display: flex; gap: 10px; align-items: flex-start; justify-content: space-between;
   border-radius: var(--v2-radius-md); padding: 12px; background: var(--v2-paper); color: var(--v2-ink);
   border: 1px solid var(--v2-line); font: var(--v2-text-body);
 }
-.hint { pointer-events: none; visibility: hidden; }
-.icon:is(:hover, :focus-visible) + .hint:not(:has(+ .notice)) { visibility: visible; }
-.notice { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
 .notice p { margin: 0; }
-.notice > button { border: 0; padding: 6px; background: transparent; color: var(--v2-link); cursor: pointer; }
-.chat {
-  flex: 1; min-height: 0; overflow: auto; padding: 0 clamp(12px,4%,32px);
-  display: flex; flex-direction: column; align-items: center; container: private-chat / inline-size;
-  background: radial-gradient(ellipse at 50% 40%, var(--v2-soft), var(--v2-bg) 75%);
-  color: var(--v2-ink); font: var(--v2-text-body);
-}
-.chat > div { flex: 1 0 auto; max-width: 680px; }
-.chat textarea, .chat textarea:focus {
-  background: transparent; color: var(--v2-ink); border: 0; outline: 0; padding: 4px;
-  resize: vertical; font: 400 17px/1.55 var(--v2-font-sans);
-}
-.chat textarea::placeholder { color: var(--v2-muted); }
-.chat .controls { border: 0; background: transparent; justify-content: center; padding: 0; gap: 8px; }
+.notice > button { flex: none; border: 0; padding: 6px; background: transparent; color: var(--v2-link); cursor: pointer; }
+/* P05: the start of a private conversation is the public start screen (its own classes), scrolling within the conversation column. */
+.landing { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
 .chatCard {
   flex: 1 0 100%; min-width: 0; padding: 16px; background: var(--v2-paper);
-  border: 1px solid var(--v2-line); border-radius: var(--v2-radius-lg);
+  border: 1px solid var(--v2-line); border-radius: var(--v2-radius-lg); font: var(--v2-text-body);
 }
 .chatCard > strong { display: block; font: var(--v2-text-panel); margin-bottom: 12px; }
 .chatCard > fieldset > div { padding: 0; }
-@container private-chat (max-width: 460px) {
-  .chat > div { padding: 16px 0; gap: 16px; }
-  .chat h1 { font-size: 30px; }
-  .chat p { font-size: 14px; }
-}
 .chatCard > button { float: right; }
 .chatCard[data-selected] { border-color: var(--v2-link); }
-.notice { max-height: min(45vh, 300px); overflow: auto; }
-.caption {
-  position: absolute; right: calc(100% + 10px); top: 0; text-align: right; width: min(230px, 55vw);
-  font: var(--v2-text-label); color: var(--v2-muted); pointer-events: none;
-}
+.drafts { display: flex; flex-direction: column; gap: 12px; }
+.drafts > .controls { border: 0; background: transparent; padding: 0; }

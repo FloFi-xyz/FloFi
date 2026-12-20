@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { TextReplacements, useLocale } from '../i18n/locale';
@@ -146,6 +146,9 @@ function AddStep({ head }: { head: CanvasHeadView }) {
   </div>;
 }
 
+/** BUILD-FLOFI-PRIVATE-EXPERIENCE-002 (P03): the ghost that leaves private mode, where the public start screen shows the one that enters it. */
+const PrivateEntry = process.env.FLOFI_CLOAK_REVISION ? lazy(() => import('./private-entry')) : null;
+
 /** The Canvas header's own controls, drawn in the V2 header: Undo, Redo, the plan's menu (Save, Automate) and "Adicionar passo". */
 function CanvasTools({ head, save }: { head: CanvasHeadView; save(): void }) {
   const { t: tr } = useLocale();
@@ -160,8 +163,20 @@ function CanvasTools({ head, save }: { head: CanvasHeadView; save(): void }) {
     return () => document.removeEventListener('pointerdown', outside);
   }, [more]);
   // Private step names and status stay out of analytics, as on every private surface.
+  // P06: the private workflow's Save, Open and Refresh are this menu's items (the public header's "More plan actions"), not loose links.
   if (head.privateMode) return <div className="ph-no-capture" style={{ display: 'contents' }}>
     <span className={styles.paused} role="status">{head.privateCount} · {head.privateStatus}</span>
+    {!!head.privateCommands?.length && <div ref={root} className={styles.more} onKeyDown={event => {
+      if (event.key === 'Escape' && more) { event.preventDefault(); event.stopPropagation(); setMore(false); opener.current?.focus(); }
+      else if (event.key === 'Tab' && more) closeOnceTabbedOut(root.current, () => setMore(false));
+    }}>
+      <button ref={opener} type="button" className={styles.iconButton} aria-label={tr('More plan actions')} title={tr('More plan actions')} aria-haspopup="menu" aria-expanded={more}
+        aria-controls={more ? menuId : undefined} onClick={() => setMore(!more)}><Icon>{paths.more}</Icon></button>
+      {more && <div id={menuId} role="menu" aria-label={tr('More plan actions')} className={`${styles.menu} ${styles.moreMenu}`}>
+        {head.privateCommands.map(command => <button key={command.label} type="button" role="menuitem" className={styles.menuItem} disabled={command.disabled}
+          onClick={event => { setMore(false); if (byKey(event)) opener.current?.focus({ preventScroll: true }); command.run(); }}>{command.label}</button>)}
+      </div>}
+    </div>}
     <AddStep head={head}/>
   </div>;
   if (head.runActive) return <span className={styles.paused} role="status">{tr('Editing paused during execution')}</span>;
@@ -290,6 +305,8 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
   // A running private operation keeps its Review mounted where it started (Chat or Canvas).
   const privateRunning = usePrivateOperationRunning();
   const [privateHost, setPrivateHost] = useState<HTMLDivElement | null>(null);
+  // P07: on the private start screen "Build on the canvas" is under the composer, so the header offers none.
+  const [privateLanding, setPrivateLanding] = useState(false);
   const { open, repeat, chatWidth, chatCollapsed } = useCanvasState();
   const chrome = useEditorChrome();
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
@@ -409,11 +426,12 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
     <section id={chatId} className={styles.chat} aria-label={tr('Conversation')} inert={hidden}>
       <header className={styles.head}>
         {/* The plan's name: the existing rename control (session identity only; it is the name a saved plan is given). */}
-        <div className={styles.title} title={privateMode ? undefined : title}>{privateMode ? <h1><Icon size={16}>{paths.ghost}</Icon> {tr('Private mode')}</h1> : chrome.rename ? <WorkflowName name={view.workflowName} shownName={title} rename={chrome.rename}/> : <h1>{title}</h1>}</div>
+        <div className={styles.title} title={privateMode ? undefined : title}>{privateMode ? <h1>{tr('Private mode')}</h1> : chrome.rename ? <WorkflowName name={view.workflowName} shownName={title} rename={chrome.rename}/> : <h1>{title}</h1>}</div>
         <div className={styles.headActions} inert={open}>
           {/* The Canvas's own Save, where its result is shown (the Create stage). */}
           {!privateMode && view.tab === 'Build' && <button type="button" className={styles.pill} onClick={save}>{tr('Save plan')}</button>}
-          <button ref={opener} type="button" className={styles.pill} aria-expanded={open} data-layout-toggle="" disabled={privateMode && privateRunning} onClick={show}><Icon size={16}>{paths.canvas}</Icon>{tr(privateMode ? 'Build on the canvas' : 'Open canvas')}</button>
+          {!(privateMode && privateLanding) && <button ref={opener} type="button" className={styles.pill} aria-expanded={open} data-layout-toggle="" disabled={privateMode && privateRunning} onClick={show}><Icon size={16}>{paths.canvas}</Icon>{tr('Open canvas')}</button>}
+          {privateMode && PrivateEntry && <Suspense fallback={null}><PrivateEntry header/></Suspense>}
         </div>
         {/* Beside the Canvas: collapses the conversation (presentation only; it stays mounted, and the Canvas takes the room). */}
         {open && <button ref={hider} type="button" className={`${styles.iconButton} ${styles.hideChat}`} aria-label={tr('Hide conversation')} title={tr('Hide conversation')}
@@ -432,7 +450,7 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
         <header className={`${styles.head} ${styles.canvasHead}`}>
           {hidden && <button ref={shower} type="button" className={styles.iconButton} aria-label={tr('Show conversation')} title={tr('Show conversation')}
             aria-expanded={false} aria-controls={chatId} onClick={showChat}><Icon>{paths.sidebar}</Icon></button>}
-          <div className={styles.stages}>{privateMode ? <span title={tr('Private mode')}><Icon size={18}>{paths.ghost}</Icon> {tr('Private mode')}</span> : chrome.stepper}</div>
+          <div className={styles.stages}>{privateMode ? <span>{tr('Private mode')}</span> : chrome.stepper}</div>
           <div className={styles.tools}>
             <div ref={setSlot} className={styles.slot}/>
             <button ref={closer} type="button" className={styles.round} aria-label={tr('Close canvas')} title={tr('Close canvas')} disabled={privateMode && privateRunning} onClick={close}><Icon size={16} stroke={1.9}>{paths.close}</Icon></button>
@@ -441,7 +459,7 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
         {/* The stage shown: the existing one, under the class its stylesheets expect. Its header's controls are drawn above, once. */}
         {/* The cards' token, bridge and Stocks panels open as the V2 token and network selector (`asset-picker.tsx`; the same choices); a
             card's settings name long choices briefly, with the selected one's explanation under the field (`compact-options.tsx`). */}
-        {!stagedInChat && <PrivateChatHost.Provider value={{ host: privateHost, interpret: view.conversation?.interpretPrivate }}><CanvasHeadContext.Provider value={head}><EditorChromeProvider value={{ ...chrome, stepper: null }}>
+        {!stagedInChat && <PrivateChatHost.Provider value={{ host: privateHost, interpret: view.conversation?.interpretPrivate, setLanding: setPrivateLanding }}><CanvasHeadContext.Provider value={head}><EditorChromeProvider value={{ ...chrome, stepper: null }}>
           <AssetPickerPresentationContext.Provider value={assetPickerPresentation}><CompactOptionsContext.Provider value={true}><CardAmountAssistContext.Provider value={AmountAssist}><ExecutionDetailsInCardContext.Provider value={true}>
             {/* A mouse wheel zooms Simulate's and Execute's Canvas at the cursor too, as it does Create's (the existing wheel navigation); their
                 view is fitted once on entry and never written into Create's. */}

@@ -220,3 +220,109 @@ export function privateAgentQuestion(seed: CloakSeed, language: 'EN' | 'PT') {
   const text = 'Choose the next clarification for an abstract private ' + seed.kind + ' draft. Return exactly one of these field codes, with no prose or tool calls: ' + missing.join(', ');
   return { missing, request: { version: '3' as const, replyLanguage: language, messages: [{ role: 'user' as const, text }] } };
 }
+
+/**
+ * BUILD-FLOFI-PRIVATE-EXPERIENCE-002 (P01): the four balance shortcuts of a private card (25%, 50%, 75%, 100%), asked for in words, for the
+ * authenticated private workspace only. Local and fixed vocabulary: nothing here reaches a model, the public conversation or analytics.
+ *
+ * The amount stays a share ("25%"), never a token quantity: the card derives it from the verified source (public wallet for a deposit,
+ * spendable private balance otherwise) with `percentageUnits`, and Review binds it to that source again. `undefined` is "not a share
+ * request" (the ordinary private parser decides), `null` refuses, and a question asks for the one missing fact.
+ */
+export type PrivateShare = '25%' | '50%' | '75%' | '100%';
+export type PrivateQuestion = 'operation' | 'asset' | 'share' | 'batch' | 'swap-source';
+export type SharePending = { readonly kind?: 'deposit' | 'transfer' | 'withdraw' | 'swap'; readonly amount: PrivateShare; readonly asset?: 'SOL' | 'USDC' | 'USDT' };
+export type ShareTurn = { readonly seed: CloakSeed; readonly correction: boolean } | { readonly question: PrivateQuestion; readonly pending?: SharePending };
+
+const PERCENT = /(?<![\d.,])(\d{1,4}(?:[.,]\d+)?)\s*(?:%|por\s*cento|percent\b)/i;
+const SHARE_WORDS: readonly [RegExp, PrivateShare][] = [
+  [/\b(?:three[\s-]quarters?|tr[eê]s\s+quartos)\b|(?<![\d/])3\s*\/\s*4(?![\d/])/i, '75%'],
+  [/\b(?:a|one)\s+quarter\b|\bquarter\s+of\b|\bum\s+quarto\b|(?<![\d/])1\s*\/\s*4(?![\d/])/i, '25%'],
+  [/\b(?:half|metade)\b/i, '50%'],
+  [/\b(?:all|everything|tudo|max(?:imum)?|m[aá]ximo|(?:entire|whole|full)\s+(?:balance|amount)|(?:saldo|valor)\s+(?:inteiro|total|todo)|tod[oa]\s+(?:o\s+|a\s+)?(?:meu|minha|saldo))\b/i, '100%'],
+];
+const SINGLE: readonly NonNullable<SharePending['kind']>[] = ['deposit', 'transfer', 'withdraw', 'swap'];
+const SHARE_BLOCKED = /\b(?:ethereum|base|arbitrum|polygon|bridge|ponte|borrow|lend|stake|staking|bitcoin|eth|btc|bonk|cancel|cancelar|don['’]t|n[ãa]o|never|nunca|public(?:ly)?|p[úu]blic[oa]|schedule|agend\w*|every|tod[oa]s?\s+(?:os\s+dias|semana|m[eê]s)|daily|weekly|monthly|semanal|mensal|di[aá]ri[oa])\b/i;
+const BATCH_WORDS = /\b(?:payroll|batch|lote|folha|suppliers|fornecedores|team|equipe|recipients|destinat[aá]rios)\b/i;
+const CORRECTION = /^(?:(?:ok|okay|então|entao|then|na verdade|actually|instead|em vez disso|melhor|agora|now|please|por favor)[,!.]?\s+)*(?:use|usar|usa|uses|mude|mudar|muda|change|alter[ae]?|make\s+(?:it|that)|set|pode\s+ser|can\s+be|coloque|ponha|faça|faca|deixe|corrij\w*|troque\s+para|switch\s+to)\b|^(?:(?:na verdade|actually|instead|então|entao|ok)[,!.]?\s+)?(?:\d|half|metade|um\s+quarto|a\s+quarter|three|tr[eê]s|tudo|all|everything)/i;
+
+function shareOf(t: string): PrivateShare | 'other' | null {
+  const percent = t.match(PERCENT);
+  if (percent) {
+    const value = Number(percent[1]!.replace(',', '.'));
+    return value === 25 || value === 50 || value === 75 || value === 100 ? `${value}%` as PrivateShare : 'other';
+  }
+  for (const [pattern, share] of SHARE_WORDS) if (pattern.test(t)) return share;
+  return null;
+}
+function namedKinds(t: string) {
+  const kinds = new Set<NonNullable<SharePending['kind']>>();
+  if (WITHDRAW.test(t)) kinds.add('withdraw');
+  if (SWAP.test(t)) kinds.add('swap');
+  if (/\b(?:send|pay|transfer\w*|remit|envi\w*|mand(?:ar|e|o)|pag(?:ar|ue|o|a)|transf(?:er|ir|ira|ira)\w*|transfira)\b/i.test(t)) kinds.add('transfer');
+  if (/\b(?:deposit\w*|depositar|deposite|dep[óo]sito|top\s+up|shield|adicion\w*|coloc\w*|coloqu\w*|guard\w*)\b/i.test(t)) kinds.add('deposit');
+  return kinds;
+}
+const assetsIn = (t: string) => new Set((t.match(/\b(?:SOL|USDC|USDT)\b/gi) ?? []).map(symbol => symbol.toUpperCase() as 'SOL' | 'USDC' | 'USDT'));
+
+export function privateShareTurn(raw: string, prior: CloakSeed | undefined, pending: SharePending | null = null): ShareTurn | null | undefined {
+  const t = raw.normalize('NFKC').trim().replace(/\s+/g, ' ');
+  if (!t || t.length > 600) return undefined;
+  const share = shareOf(t), kinds = namedKinds(t);
+  const assets = assetsIn(t);
+  // An answer to the question just asked ("USDC", "deposit"): the pending share request continues with it.
+  if (!share && pending) {
+    const words = t.split(' ').length;
+    const asset = t.match(/^(?:(?:em|in|de|do|da|of|o|a|my|meu|minha)\s+)*(SOL|USDC|USDT)[.!]?$/i)?.[1]?.toUpperCase() as SharePending['asset'] | undefined;
+    if (pending.kind && asset) return complete({ ...pending, kind: pending.kind, asset }, t);
+    const noun = /\b(?:withdrawal|saque|retirada)\b/i.test(t) ? 'withdraw' : /\b(?:troca|swap)\b/i.test(t) ? 'swap'
+      : /\b(?:transfer[eê]ncia|transfer|envio)\b/i.test(t) ? 'transfer' : /\b(?:dep[óo]sito|deposit)\b/i.test(t) ? 'deposit' : null;
+    const kind = kinds.size === 1 ? [...kinds][0]! : kinds.size === 0 ? noun : null;
+    if (!pending.kind && kind && words <= 4 && !/\d/.test(t)) return complete({ ...pending, kind, ...assets.size === 1 ? { asset: [...assets][0]! } : {} }, t);
+    return undefined;
+  }
+  if (!share) return undefined;
+  if (share === 'other') return { question: 'share' };
+  if (SHARE_BLOCKED.test(t) || GROUPED.test(t) || /[-+]\s*\d/.test(t)) return null;
+  // A share is never combined with a token quantity ("half of 10 USDC"): which one was meant is not guessed.
+  const rest = t.replace(CLOAK_ADDRESS, ' ').replace(SOLANA_ADDRESS, ' ').replace(PERCENT, ' ').replace(/(?<![\d/])[13]\s*\/\s*4(?![\d/])/g, ' ');
+  if (/\d/.test(rest)) return null;
+  if (BATCH_WORDS.test(t) || (!kinds.size && prior?.kind === 'batch')) return { question: 'batch' };
+  if (kinds.size > 1) return null;
+  if (assets.size > 2) return null;
+  const kind = kinds.size ? [...kinds][0]! : null;
+  if (!kind) {
+    if (!CORRECTION.test(t) && !/^(?:(?:use|usar)\s+)?(?:25|50|75|100)\s*%/i.test(t)) return undefined;
+    // "Na verdade, use 25%", "Mude para 100%", "Use half of my balance": the selected step's amount, nothing else of it.
+    if (prior && SINGLE.includes(prior.kind as never)) {
+      if (prior.next || prior.scheduled) return null;
+      const named = assets.size === 1 ? [...assets][0]! : undefined;
+      if (assets.size > 1 || (prior.kind === 'swap' && named && named !== 'SOL')) return null;
+      return { seed: { ...prior, amount: share, ...named && prior.kind !== 'swap' ? { asset: named } : {} }, correction: true };
+    }
+    return { question: 'operation', pending: { amount: share, ...assets.size === 1 ? { asset: [...assets][0]! } : {} } };
+  }
+  return complete({ kind, amount: share, ...assets.size === 1 && kind !== 'swap' ? { asset: [...assets][0]! } : {} }, t, prior, assets);
+}
+
+function complete(request: SharePending & { kind: NonNullable<SharePending['kind']> }, t: string, prior?: CloakSeed, assets = assetsIn(t)): ShareTurn | null {
+  const { kind, amount } = request;
+  const cloak = [...t.matchAll(new RegExp(CLOAK_ADDRESS.source, 'g'))].map(match => match[0]);
+  const solana = t.match(SOLANA_ADDRESS)?.[1];
+  if (cloak.length > 1 || (t.match(/cloak_/gi) ?? []).length !== cloak.length) return null;
+  if (kind === 'swap') {
+    // Cloak's private swap sells SOL for public USDC or USDT only.
+    if (/\b(?:USDC|USDT)\b.*\b(?:por|para|for|to|into|em)\s+SOL\b/i.test(t) || (assets.has('USDC') && assets.has('USDT'))) return { question: 'swap-source' };
+    if (cloak.length || solana) return null;
+    return { seed: { kind, amount, output: assets.has('USDT') ? 'USDT' : 'USDC' }, correction: false };
+  }
+  if (assets.size > 1) return null;
+  if (kind === 'withdraw' && (cloak.length || /\b0x[0-9a-fA-F]{40}\b/.test(t))) return null;
+  if (kind !== 'transfer' && cloak.length) return null;
+  if (kind !== 'withdraw' && solana) return null;
+  const recipient = kind === 'transfer' ? cloak[0] : kind === 'withdraw' ? solana : undefined;
+  // The same operation without an asset ("Deposite metade do meu saldo") means the selected step's asset; another asset is never assumed.
+  const asset = request.asset ?? (prior?.kind === kind ? prior.asset : undefined);
+  if (!asset) return { question: 'asset', pending: { kind, amount } };
+  return { seed: { kind, asset, amount, ...recipient ? { recipient } : kind === 'withdraw' ? { recipient: '' } : {} }, correction: false };
+}

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { parseCloakIntent, privateAgentQuestion, privateFollowUp } from './cloak-intent';
+import { parseCloakIntent, privateAgentQuestion, privateFollowUp, privateShareTurn } from './cloak-intent';
 import { requestsPrivacy } from './copilot-conversation';
 
 describe('BUILD-PRIVACY-004 local Cloak intent', () => {
@@ -239,4 +239,55 @@ it('clarifies unknown destinations and expands equal amounts for one payee corre
   const seed = { kind: 'batch', asset: 'SOL', amount: '2', lines } as const;
   expect(privateFollowUp('change first to 3 SOL', seed)).toEqual({ kind: 'batch', asset: 'SOL', lines: lines.replace('\n',' 3\n') + ' 2' });
   expect(privateFollowUp('change first to 3 SOL to Bob', seed)).toBeNull();
+});
+
+describe('BUILD-FLOFI-PRIVATE-EXPERIENCE-002 private balance shares', () => {
+  const cloak = 'cloak_' + 'C'.repeat(44), solana = '7'.repeat(43);
+  it.each([
+    ['Deposite 25% do meu USDC', { kind: 'deposit', asset: 'USDC', amount: '25%' }],
+    ['Transfira 75% do meu USDC privado', { kind: 'transfer', asset: 'USDC', amount: '75%' }],
+    ['Withdraw 75% of my USDC', { kind: 'withdraw', asset: 'USDC', amount: '75%', recipient: '' }],
+    ['Troque um quarto do meu SOL por USDC', { kind: 'swap', amount: '25%', output: 'USDC' }],
+    ['Swap three quarters of my SOL to USDT', { kind: 'swap', amount: '75%', output: 'USDT' }],
+    ['Saque todo o meu SOL', { kind: 'withdraw', asset: 'SOL', amount: '100%', recipient: '' }],
+    ['Deposit half of my SOL', { kind: 'deposit', asset: 'SOL', amount: '50%' }],
+    ['deposite 100 por cento do meu USDT', { kind: 'deposit', asset: 'USDT', amount: '100%' }],
+    [`Send 50% of my USDC to ${cloak}`, { kind: 'transfer', asset: 'USDC', amount: '50%', recipient: cloak }],
+    [`Sacar metade do meu SOL para ${solana}`, { kind: 'withdraw', asset: 'SOL', amount: '50%', recipient: solana }],
+  ])('%s', (text, seed) => expect(privateShareTurn(text, undefined)).toEqual({ seed, correction: false }));
+
+  it('corrects only the selected step, keeping its operation, asset and recipient', () => {
+    const transfer = { kind: 'transfer', asset: 'USDC', amount: '5', recipient: cloak } as const;
+    for (const [text, amount] of [['Na verdade, use 25%', '25%'], ['Mude para 100%', '100%'], ['Use half of my balance', '50%'], ['actually 75%', '75%'], ['tudo', '100%']] as const)
+      expect(privateShareTurn(text, transfer)).toEqual({ seed: { ...transfer, amount }, correction: true });
+    // The same operation without an asset is the step's asset; another operation never inherits the old recipient.
+    expect(privateShareTurn('Deposite metade do meu saldo', { kind: 'deposit', asset: 'SOL', amount: '1' })).toEqual({ seed: { kind: 'deposit', asset: 'SOL', amount: '50%' }, correction: false });
+    expect(privateShareTurn('Withdraw 25% of my USDC', transfer)).toEqual({ seed: { kind: 'withdraw', asset: 'USDC', amount: '25%', recipient: '' }, correction: false });
+    expect(privateShareTurn('Use half of my SOL', { kind: 'swap', amount: '1', output: 'USDC' })).toEqual({ seed: { kind: 'swap', amount: '50%', output: 'USDC' }, correction: true });
+  });
+
+  it('asks for the missing fact and continues with the answer', () => {
+    const asset = privateShareTurn('Deposite metade do meu saldo', undefined);
+    expect(asset).toEqual({ question: 'asset', pending: { kind: 'deposit', amount: '50%' } });
+    expect(privateShareTurn('USDC', undefined, 'pending' in asset! ? asset.pending : null)).toEqual({ seed: { kind: 'deposit', asset: 'USDC', amount: '50%' }, correction: false });
+    expect(privateShareTurn('Saque tudo', undefined)).toEqual({ question: 'asset', pending: { kind: 'withdraw', amount: '100%' } });
+    const operation = privateShareTurn('Use half of my balance', undefined);
+    expect(operation).toEqual({ question: 'operation', pending: { amount: '50%' } });
+    const pending = 'pending' in operation! ? operation.pending! : null;
+    expect(privateShareTurn('saque', undefined, pending)).toEqual({ question: 'asset', pending: { kind: 'withdraw', amount: '50%' } });
+    expect(privateShareTurn('swap', undefined, pending)).toEqual({ seed: { kind: 'swap', amount: '50%', output: 'USDC' }, correction: false });
+    // Anything else is not an answer: the ordinary parser reads it.
+    expect(privateShareTurn('Deposit 5 USDC', undefined, pending)).toBeUndefined();
+  });
+
+  it('never turns a share into a token amount, and refuses what it cannot apply', () => {
+    for (const text of ['Deposit 5 USDC', 'How much SOL do I have?', 'Withdraw 0.5 SOL', 'send 2 USDC to ' + cloak]) expect(privateShareTurn(text, undefined)).toBeUndefined();
+    for (const text of ['Withdraw 30% of my SOL', 'Deposit 120% USDC', 'use 10%']) expect(privateShareTurn(text, undefined)).toEqual({ question: 'share' });
+    expect(privateShareTurn('Pay 50% of my USDC as payroll', undefined)).toEqual({ question: 'batch' });
+    expect(privateShareTurn('use 25%', { kind: 'batch', asset: 'USDC', lines: cloak })).toEqual({ question: 'batch' });
+    expect(privateShareTurn('Troque 25% do meu USDC por SOL', undefined)).toEqual({ question: 'swap-source' });
+    for (const text of ['Deposit half of 10 USDC', 'Deposit 50% of my USDC publicly', 'Withdraw 50% of my SOL on Base', 'Não deposite metade do meu USDC',
+      'Deposit and withdraw half of my SOL', `Withdraw 50% of my SOL to ${cloak}`, 'Schedule a weekly deposit of half my USDC', 'Withdraw half of my SOL and USDC'])
+      expect(privateShareTurn(text, undefined), text).toBeNull();
+  });
 });
