@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
-import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { PrivateChatHost, useCanvasState } from '../appv2/canvas-state';
 import { PrivateChat, type PrivateMessage, type PrivateReply } from '../appv2/private-entry';
@@ -15,7 +15,7 @@ import { cloakAccountFor, refreshCloak, useCloak } from '../privacy/holder';
 import type { CanvasExecution } from '../domain/canvas-execution';
 import { samePrefix, type PrivateCanvasProjection, prefixSettled, publicPrefix, type PublicPrefix, privateActions, privateSteps, privateWorkflow, type PrivateAction, type PrivateStep } from '../domain/cloak-workflow';
 import { privateShareTurn, type CloakSeed, type SharePending } from '../domain/cloak-intent';
-import { BatchComposer, CloakFailure, OperationComposer, useCloakEligibility } from '../appv2/private-balance';
+import { BatchComposer, CloakFailure, HIDDEN_REVIEW, OperationComposer, useCloakEligibility, type ReviewControl } from '../appv2/private-balance';
 import styles from '../appv2/page.module.css';
 import entry from '../appv2/private-entry.module.css';
 import { Icon, paths } from '../appv2/icons';
@@ -25,8 +25,11 @@ const names = { EN: ['Deposit','Private transfer','Public withdrawal','Swap to p
 
 /** A private workflow command for the Canvas header's menu (Save, Open saved, Refresh): contextual there, never on the Chat's start screen. */
 export type PrivateCommand = { readonly label: string; readonly disabled: boolean; run(): void };
+/** P03: the current step's Review for the Canvas footer (it submits that step's own form); null when no step can be reviewed now. */
+export type PrivateReview = ReviewControl & { readonly step: number };
 export type PrivateGraph = PrivateCanvasProjection & {
   actions: CanvasHeadAction[];
+  review: PrivateReview | null;
   commands: PrivateCommand[];
   labels: string[];
   status: string;
@@ -59,6 +62,13 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
   // The private conversation and a share request waiting for its one missing fact: this page's memory only, gone when the account locks.
   const [messages, setMessages] = useState<readonly PrivateMessage[]>([]);
   const pending = useRef<SharePending | null>(null), said = useRef(0);
+  // P03: what the current step's card reports about its Review; the Canvas footer draws it (a card on the Canvas has no Review of its own).
+  const [review, setReview] = useState<PrivateReview | null>(null);
+  const reportReview = useCallback((step: number, control: ReviewControl | null) => setReview(previous => {
+    if (!control) return previous?.step === step ? null : previous;
+    return previous?.step === step && previous.form === control.form && previous.batch === control.batch && previous.disabled === control.disabled &&
+      previous.busy === control.busy ? previous : { ...control, step };
+  }), []);
   const slots = useMemo(() => Array.from({ length: steps.length }, (_,i) => ({
     id: slot + '-' + i,
     mount: (host: HTMLDivElement | null) => setHosts(current => current[i] === host ? current : { ...current, [i]: host }),
@@ -118,13 +128,14 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
     if (!project) return;
     project({
       slots, after: bound?.nodes ?? [], status, labels: steps.map(step => label(step.action)), select: setSelected, removeSelected, commands,
+      review: review && review.step === cursor && cursor < steps.length ? review : null,
       actions: privateActions.map(action => ({
         action, label: label(action), disabled: !canAdd,
         add: () => insert({ action, fields: { kind: action === 'payroll' ? 'batch' : action } }, steps.length),
       })),
     });
     return () => project(null);
-  }, [project, slots, bound, status, language, steps, selected, canAdd, mutable, required, saving, held, running, library.length, view.status]);
+  }, [project, slots, bound, status, language, steps, selected, canAdd, mutable, required, saving, held, running, library.length, view.status, review, cursor]);
   async function save() {
     if (!account || !steps.length || saving || locked.current) return;
     setSaving(true);
@@ -308,13 +319,17 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
         locked.current = false; setHeld(false);
         setCursor(c => c === i ? c + 1 : c);
       };
+      // P03: on the Canvas the current step's Review is the footer's one action; in Chat each card keeps its own. The footer sits outside this
+      // step's fieldset, so a held, saving or claiming step is blocked explicitly (the fieldset alone would not stop a form-attribute submit).
+      // Every Canvas card hides its own Review; only the current step's card reports to the footer.
+      const reviewIn = !project || inline ? undefined : i === cursor ? (control: ReviewControl | null) => reportReview(i, control) : HIDDEN_REVIEW;
       const editor = <fieldset key={instance + ':' + id + ':' + i + action} disabled={held || saving} className={styles.panelBody}
         style={{ minWidth: 0, border: 0, padding: 0, margin: 0 }}>
         {!project && <legend>{i+1} · {label(action)}</legend>}
         {fields.kind === 'batch' ? <BatchComposer language={language} expanded initialAsset={fields.asset ?? 'USDC'} initialEqual={fields.amount ?? ''}
-          initialLines={fields.lines ?? ''} onChangeSeed={update} beforeSign={claim} blocked={!active} onFinalized={advance}/>
+          initialLines={fields.lines ?? ''} onChangeSeed={update} beforeSign={claim} blocked={!active || held || saving || claiming} onFinalized={advance} reviewIn={reviewIn}/>
           : fields.kind !== 'balance' && <OperationComposer fixedKind={!!project} language={language} wallet={wallet} initial={{ ...fields, kind: fields.kind }}
-            onChangeSeed={update} beforeSign={claim} blocked={!active} onSettled={record => { if (record.state === 'FINALIZED') advance(); }}/>}
+            onChangeSeed={update} beforeSign={claim} blocked={!active || held || saving || claiming} onSettled={record => { if (record.state === 'FINALIZED') advance(); }} reviewIn={reviewIn}/>}
       </fieldset>;
       if (!project) return editor;
       if (inline) return <section key={i} className={entry.chatCard} data-selected={selected === i || undefined}

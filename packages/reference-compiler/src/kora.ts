@@ -81,12 +81,29 @@ export function koraPaidAccountCreation(ix: SolanaInstruction, owner: string, fe
 export function koraCreatedAccounts(instructions: readonly SolanaInstruction[], feePayer: string): string[] {
   return instructions.filter(ix => ix.programId === KORA_ASSOCIATED_TOKEN_PROGRAM && ix.accounts[0]?.pubkey === feePayer).map(ix => ix.accounts[1]?.pubkey ?? fail('KORA_MESSAGE_INVALID'));
 }
-const isPayment = (ix: SolanaInstruction, terms: KoraGasTerms) => ix.accounts.some(a => a.pubkey === terms.paymentAccount || a.pubkey === terms.paymentAddress);
+/**
+ * The one way an instruction may name the fee payer: account 0 (`payer`) of an Associated Token Account Create/CreateIdempotent, compiled through
+ * static key 0, with the system program in place and a wallet other than the fee payer (Kora never creates an account it owns this way).
+ */
+function isKoraRentPayerCreation(decoded: SolanaInstruction, compiled: MessageV0['instructions'][number], terms: KoraGasTerms): boolean {
+  return decoded.programId === KORA_ASSOCIATED_TOKEN_PROGRAM && (decoded.data.length === 0 || decoded.data.length === 1 && decoded.data[0]! <= 1) &&
+    decoded.accounts.length === 6 && compiled.accounts[0] === 0 && compiled.accounts.slice(1).every(account => account !== 0) &&
+    decoded.accounts[4]?.pubkey === SYSTEM_PROGRAM && decoded.accounts[2]?.pubkey !== terms.feePayer;
+}
+/**
+ * An instruction that names the payment account or payment address counts as a payment. Pimlico's hosted Kora uses one key as signer and payment
+ * address, so the fee payer's validated rent-payer slot (account 0 of a Kora-paid ATA creation) is the single reference that does not count: any
+ * other position, the payment account itself, or a creation that fails the rent-payer shape still counts (and two payments are refused).
+ */
+const isPayment = (decoded: SolanaInstruction, compiled: MessageV0['instructions'][number], terms: KoraGasTerms) => decoded.accounts.some((a, position) =>
+  (a.pubkey === terms.paymentAccount || a.pubkey === terms.paymentAddress) &&
+  !(position === 0 && a.pubkey === terms.feePayer && isKoraRentPayerCreation(decoded, compiled, terms)));
 
 /**
  * K1 on a compiled message (the reviewed one, or what the owner signed): the pinned fee payer at static key 0 with exactly one other signer, the
  * owner at key 1; the fee payer in no instruction except as ATA rent payer; exactly one payment, byte for byte the reviewed TransferChecked, as
- * the last instruction (only verified wallet-guard assertions may follow it); no other instruction touching the payment account or address.
+ * the last instruction (only verified wallet-guard assertions may follow it); no other instruction touching the payment account or address (the
+ * rent-payer slot excepted when the signer is also the payment address).
  */
 export function assertKoraMessage(message: MessageV0, tables: LookupTables, owner: string, terms: KoraGasTerms): void {
   if (terms.mechanism !== KORA_MECHANISM || BigInt(terms.amount) <= 0n) fail('KORA_FEE_QUOTE_INVALID');
@@ -100,13 +117,10 @@ export function assertKoraMessage(message: MessageV0, tables: LookupTables, owne
     if (ix.programIdIndex === 0) fail('KORA_FEE_PAYER_REFERENCED');
     ix.accounts.forEach((account, position) => {
       if (account !== 0) return;
-      const decoded = instructions[i]!;
-      const create = decoded.programId === KORA_ASSOCIATED_TOKEN_PROGRAM && (decoded.data.length === 0 || decoded.data.length === 1 && decoded.data[0]! <= 1) &&
-        position === 0 && decoded.accounts.length === 6 && decoded.accounts[4]?.pubkey === SYSTEM_PROGRAM && decoded.accounts[2]?.pubkey !== terms.feePayer;
-      if (!create) fail('KORA_FEE_PAYER_REFERENCED');
+      if (position !== 0 || !isKoraRentPayerCreation(instructions[i]!, ix, terms)) fail('KORA_FEE_PAYER_REFERENCED');
     });
   });
-  const payments = instructions.map((ix, i) => ({ ix, i })).filter(({ ix }) => isPayment(ix, terms));
+  const payments = instructions.map((ix, i) => ({ ix, i })).filter(({ ix, i }) => isPayment(ix, message.instructions[i]!, terms));
   if (payments.length !== 1) fail('KORA_PAYMENT_MISSING');
   const { ix, i } = payments[0]!;
   const expected = koraPaymentInstruction(owner, terms, BigInt(terms.amount));

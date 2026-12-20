@@ -230,3 +230,87 @@ describe('Solana transfer with the Kora fee payer (MOCKED)', () => {
     await expect(simulateKoraSolanaTransfer(workflow(recipient, '50000000'), owner.owner, chain.rpc, port(), NOW)).rejects.toThrow('KORA_FEE_TOKEN_BALANCE_INSUFFICIENT');
   });
 });
+
+/**
+ * BUILD-FLOFI-SOLANA-PRIVACY-001 P01: Pimlico's hosted Kora uses one key as both signer and payment address. The fee payer then also appears as
+ * the rent payer of the ATA creations Kora pays for, and that legitimate reference must not count as a second payment (KORA_PAYMENT_MISSING).
+ */
+describe('Kora with the same signer and payment address', () => {
+  const same = (overrides: Partial<KoraQuote> = {}): KoraPort => ({ feePayer: kora.owner, paymentAddress: kora.owner, tokens: async () => tokens,
+    estimate: async () => ({ feeInLamports: '2049280', feeInToken: '241000', signerPubkey: kora.owner, paymentAddress: kora.owner, ...overrides }) });
+  function sameSetup(balances: Partial<Record<'USDC' | 'USDT', bigint>>) {
+    const env = createMockedSolanaJupiter(), wallet = createMockedSolanaWallet();
+    env.fund(wallet.owner, 0n, balances); env.fund(kora.owner, 5_000_000_000n, { USDC: 0n, USDT: 0n });
+    return { env, wallet };
+  }
+  it('builds, verifies and signs USDC→SOL for an owner with no SOL, Kora paying the wrapped-SOL rent and receiving the fee', async () => {
+    const { env, wallet } = sameSetup({ USDC: 100_000_000n });
+    const review = await simulateKoraJupiterSwap(swapWorkflow('USDC', 'SOL', '10000000'), wallet.owner, env.http, env.rpc, same(), NOW);
+    expect(review.gas).toMatchObject({ feePayer: kora.owner, paymentAddress: kora.owner, paymentAccount: koraAta(kora.owner, T.USDC.mint), amount: '241000' });
+    const ixs = decompileMessageV0(parseMessageV0(fromBase64(review.message)), review.lookupTables);
+    expect(ixs.filter(ix => ix.programId === profile.programs.associatedToken).map(ix => ix.accounts[0]!.pubkey)).toEqual([kora.owner]);
+    expect(ixs.at(-1)?.accounts[2]?.pubkey).toBe(koraAta(kora.owner, T.USDC.mint));
+    expect(review.simulationResult).toMatchObject({ inputSpent: '10000000', accountCreationLamports: '0' });
+    expect(() => assertJupiterReview(review, review.workflow, wallet.owner, env.state.blockHeight, NOW)).not.toThrow();
+    const signed = wallet.sign(review.unsignedTransaction);
+    expect(verifySignedJupiterTransaction(review, signed).transaction).toBe(signed);
+  });
+  it('builds USDT→SOL with the fee in USDT and USDC→USDT for an owner holding no SOL', async () => {
+    const usdt = sameSetup({ USDT: 20_000_000n });
+    await expect(simulateKoraJupiterSwap(swapWorkflow('USDT', 'SOL', '10000000'), usdt.wallet.owner, usdt.env.http, usdt.env.rpc, same(), NOW))
+      .resolves.toMatchObject({ gas: { token: { symbol: 'USDT' }, paymentAccount: koraAta(kora.owner, T.USDT.mint) } });
+    const pair = sameSetup({ USDC: 10_000_000n, USDT: 5_000_000n });
+    await expect(simulateKoraJupiterSwap(swapWorkflow('USDC', 'USDT', '10000000'), pair.wallet.owner, pair.env.http, pair.env.rpc, same(), NOW))
+      .resolves.toMatchObject({ gas: { token: { symbol: 'USDT' } } });
+  });
+  it('builds an SPL transfer that creates the recipient account, Kora as rent payer and payee', async () => {
+    const chain = createMockedSolanaTransferChain(), owner = createMockedSolanaWallet(), recipient = createMockedSolanaWallet().owner;
+    chain.createMint(T.USDC.mint, { decimals: 6 }); chain.createMint(T.USDT.mint, { decimals: 6 });
+    chain.fundWallet(kora.owner, 5_000_000_000n); chain.fundToken(kora.owner, T.USDC.mint, 0n); chain.fundToken(kora.owner, T.USDT.mint, 0n);
+    chain.fundToken(owner.owner, T.USDC.mint, 50_000_000n);
+    const usdc: SolanaTransferToken = { mint: T.USDC.mint, decimals: 6, program: 'spl-token' };
+    const workflow: SemanticWorkflow = { schemaVersion: '1.0.0', workflowId: 'workflow-transfer', revision: 1, resourceEdges: [],
+      nodes: [createSolanaTransferNode('node-002', { chain: SOLANA_MAINNET_TRANSFER.chain, amount: '12000000', recipient, token: usdc })] };
+    const review = await simulateKoraSolanaTransfer(workflow, owner.owner, chain.rpc, same(), NOW);
+    expect(review.gas).toMatchObject({ paymentAddress: kora.owner, paymentAccount: koraAta(kora.owner, T.USDC.mint) });
+    expect(review.token).toMatchObject({ createDestination: true });
+    expect(() => assertSolanaTransferReview(review, review.workflow, owner.owner, chain.state.blockHeight, NOW)).not.toThrow();
+    expect(verifySignedSolanaTransfer(review, owner.sign(review.unsignedTransaction)).transaction).toBeTruthy();
+  });
+  describe('K1 keeps refusing', () => {
+    const owner = createMockedSolanaWallet().owner, wallet = createMockedSolanaWallet().owner, blockhash = kora.owner;
+    const terms = { mechanism: 'PIMLICO_KORA_SPL_FEE' as const, feePayer: kora.owner, paymentAddress: kora.owner, paymentAccount: koraAta(kora.owner, T.USDC.mint),
+      feeAccount: koraAta(owner, T.USDC.mint), token: { symbol: 'USDC', mint: T.USDC.mint, decimals: 6 }, amount: '5000', quotedFeeLamports: '10000',
+      quotedAt: new Date(NOW).toISOString(), nativeWorstCaseLamports: '45000' };
+    const pay = (amount: bigint, to = terms.paymentAccount) => ({ programId: KORA_TOKEN_PROGRAM, data: Uint8Array.from([12, ...u64Bytes(amount), 6]), accounts: [
+      { pubkey: terms.feeAccount, isSigner: false, isWritable: true }, { pubkey: T.USDC.mint, isSigner: false, isWritable: false },
+      { pubkey: to, isSigner: false, isWritable: true }, { pubkey: owner, isSigner: true, isWritable: false }] });
+    // An Associated Token Account Create(Idempotent) with `payer` as account 0: [payer, ata, wallet, mint, system, token program].
+    const create = (payer: string, holder: string, mint = T.USDC.mint, data = [1]) => ({ programId: profile.programs.associatedToken, data: Uint8Array.from(data), accounts: [
+      { pubkey: payer, isSigner: true, isWritable: true }, { pubkey: koraAta(holder, mint), isSigner: false, isWritable: true },
+      { pubkey: holder, isSigner: false, isWritable: false }, { pubkey: mint, isSigner: false, isWritable: false },
+      { pubkey: '11111111111111111111111111111111', isSigner: false, isWritable: false }, { pubkey: KORA_TOKEN_PROGRAM, isSigner: false, isWritable: false }] });
+    const message = (ixs: { programId: string; data: Uint8Array; accounts: { pubkey: string; isSigner: boolean; isWritable: boolean }[] }[]) =>
+      parseMessageV0(serializeMessageV0(compileMessageV0(kora.owner, ixs, blockhash, {})));
+    const owned = { programId: '11111111111111111111111111111111', data: Uint8Array.from([2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]),
+      accounts: [{ pubkey: owner, isSigner: true, isWritable: true }, { pubkey: wallet, isSigner: false, isWritable: true }] };
+    it('accepts the Kora-paid account creation and exactly one reviewed payment', () => {
+      expect(() => assertKoraMessage(message([create(kora.owner, wallet), pay(5000n)]), {}, owner, terms)).not.toThrow();
+      expect(() => assertKoraMessage(message([create(kora.owner, wallet, T.USDT.mint, []), create(kora.owner, owner, T.USDT.mint), pay(5000n)]), {}, owner, terms)).not.toThrow();
+    });
+    it('refuses a missing, duplicate, changed or misplaced payment', () => {
+      expect(() => assertKoraMessage(message([create(kora.owner, wallet), owned]), {}, owner, terms)).toThrow('KORA_PAYMENT_MISSING');
+      expect(() => assertKoraMessage(message([create(kora.owner, wallet), pay(5000n), pay(5000n)]), {}, owner, terms)).toThrow('KORA_PAYMENT_MISSING');
+      expect(() => assertKoraMessage(message([create(kora.owner, wallet), pay(4999n)]), {}, owner, terms)).toThrow('KORA_PAYMENT_CHANGED');
+      expect(() => assertKoraMessage(message([pay(5000n), create(kora.owner, wallet)]), {}, owner, terms)).toThrow('KORA_PAYMENT_NOT_LAST');
+      expect(() => assertKoraMessage(message([create(kora.owner, wallet), pay(5000n, koraAta(wallet, T.USDC.mint))]), {}, owner, terms)).toThrow('KORA_PAYMENT_MISSING');
+    });
+    it('refuses an account creation that touches the payment account, or names Kora as anything but the rent payer', () => {
+      // Creating Kora's own payment account (or any Kora-owned account) is not a rent-payer reference.
+      expect(() => assertKoraMessage(message([create(kora.owner, kora.owner), pay(5000n)]), {}, owner, terms)).toThrow(/KORA_(FEE_PAYER_REFERENCED|PAYMENT_MISSING)/);
+      expect(() => assertKoraMessage(message([create(owner, kora.owner), pay(5000n)]), {}, owner, terms)).toThrow(/KORA_(FEE_PAYER_REFERENCED|PAYMENT_MISSING)/);
+      // An unknown Associated Token Account opcode (2: RecoverNested) with Kora as account 0 is refused.
+      expect(() => assertKoraMessage(message([create(kora.owner, wallet, T.USDC.mint, [2]), pay(5000n)]), {}, owner, terms)).toThrow('KORA_FEE_PAYER_REFERENCED');
+    });
+  });
+});

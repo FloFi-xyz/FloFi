@@ -4,12 +4,12 @@
  * never sent to a model: a private request's amounts and counterparties stay in the browser. The card's Review and the
  * operations engine decide what is executable; this only pre-fills what the person wrote. No SDK import (safe in every build).
  */
-export type CloakSeed = { readonly kind: 'deposit' | 'transfer' | 'withdraw' | 'swap' | 'balance' | 'batch'; readonly asset?: 'SOL' | 'USDC' | 'USDT';
+export type CloakSeed = { readonly kind: 'deposit' | 'transfer' | 'withdraw' | 'swap' | 'balance' | 'batch'; readonly asset?: 'SOL' | 'USDC' | 'USDT' | 'BRS';
   readonly amount?: string; readonly recipient?: string; readonly output?: 'USDC' | 'USDT';
   /** BUILD-PRIVACY-005: a private batch, one "<cloak_ address> <amount>" per line. */
   readonly lines?: string; readonly slippage?: string; readonly minimum?: string; readonly next?: CloakSeed; readonly scheduled?: boolean; readonly frequency?: 'DAILY' | 'WEEKLY' | 'MONTHLY' };
 
-const AMOUNT = String.raw`([0-9]+(?:[.,][0-9]+)?|max|all|tudo)`, ASSET = String.raw`(SOL|USDC|USDT)`;
+const AMOUNT = String.raw`([0-9]+(?:[.,][0-9]+)?|max|all|tudo)`, ASSET = String.raw`(SOL|USDC|USDT|BRS)`;
 const CLOAK_ADDRESS = /\bcloak_[1-9A-HJ-NP-Za-km-z]{40,120}\b/, SOLANA_ADDRESS = /(?:^|\s)([1-9A-HJ-NP-Za-km-z]{32,44})(?=\s|[.!?]?$)/;
 const amountAsset = new RegExp(String.raw`(?<![0-9.,])\b${AMOUNT}\s*${ASSET}\b`, 'i'), assetOnly = new RegExp(String.raw`\b${ASSET}\b`, 'i');
 // "1,000", "1.000,50", "10 000": a grouped number is never guessed at (a decimal comma and a thousands comma look the same).
@@ -19,11 +19,11 @@ const GROUPED = /\d{1,3},\d{3}(?![0-9])|\d[.,]\d+[.,]\d|\d\s\d{3}(?![0-9])/;
 const PRIVATE = /\b(?:cloak|privat(?:e|ely)|privad[oa](?:mente)?|privacy|privacidade|confidential(?:ly)?|confidencial(?:mente)?|sigilo|shielded)\b/i;
 const TRANSFER = /\b(?:send|pay|transfer|remit|wire|envi\w*|mand\w*|pag\w*|transf(?:er|ir)\w*)\b/i;
 const BLOCKED = /\b(?:ethereum|base|arbitrum|polygon|bridge|borrow|lend|stake|staking|ponte|emprestar|bitcoin|eth|btc|bonk|cancel|cancelar|don['’]t|n[ãa]o|never)\b/i;
-const ambiguousAmount = /\d\s*(?:SOL|USDT|USDC)\s+\d/i;
+const ambiguousAmount = /\d\s*(?:SOL|USDT|USDC|BRS)\s+\d/i;
 function normalizeRequest(text: string) {
   return text.normalize('NFKC').trim().replace(/\s+/g,' ')
-    .replace(/\b([0-9]+(?:[.,][0-9]+)?)\s+(?:of|de|em)\s+(?=SOL\b|USDC\b|USDT\b)/gi, '$1 ')
-    .replace(/\b(SOL|USDC|USDT)\s+([0-9]+(?:[.,][0-9]+)?)(?=\s|[!?]?$)/gi, '$2 $1');
+    .replace(/\b([0-9]+(?:[.,][0-9]+)?)\s+(?:of|de|em)\s+(?=SOL\b|USDC\b|USDT\b|BRS\b)/gi, '$1 ')
+    .replace(/\b(SOL|USDC|USDT|BRS)\s+([0-9]+(?:[.,][0-9]+)?)(?=\s|[!?]?$)/gi, '$2 $1');
 }
 
 const BALANCE = /\b(?:show|what(?:'s| is)|how much|check)\b.*\bprivate\s+balance\b|\bprivate\s+balance\s*\?|\bquanto\b.*\bsaldo\s+privado\b|\b(?:mostr\w*|ver|veja|consult\w*)\b.*\bsaldo\s+privado\b|\bqual\s+(?:[ée]\s+)?(?:o\s+)?(?:meu\s+)?saldo\s+privado\b|\bsaldo\s+privado\s*\?/i;
@@ -68,7 +68,7 @@ function localIntent(text: string): CloakSeed | null {
   const batch = /\b(?:payroll|suppliers|team|recipients|destinat[aá]rios|folha|equipe|fornecedores|batch|lote)\b/i.test(t);
   if (addresses.length > 50 || addresses.length !== (t.match(/cloak_/gi) ?? []).length) return null;
   if (WITHDRAW.test(t) && (transfer || batch) || deposit && (transfer || WITHDRAW.test(t) || addresses.length || batch) || SWAP.test(t) && (transfer || WITHDRAW.test(t) || addresses.length || batch)) return null;
-  if (!SWAP.test(t) && new Set((t.match(/\b(?:SOL|USDT|USDC)\b/gi) ?? []).map(symbol => symbol.toUpperCase())).size > 1) return null;
+  if (!SWAP.test(t) && new Set((t.match(/\b(?:SOL|USDT|USDC|BRS)\b/gi) ?? []).map(symbol => symbol.toUpperCase())).size > 1) return null;
   if (!(deposit && SWAP.test(t)) && addresses.length < 2 && (t.match(new RegExp(amountAsset.source, 'ig')) ?? []).length > 1) return null;
   if (batch && !addresses.length) return { kind: 'batch', ...asset ? { asset } : {} };
   if (deposit && SWAP.test(t)) {
@@ -82,11 +82,11 @@ function localIntent(text: string): CloakSeed | null {
     && /\b(?:how much|balance|funds|what do i have|what['’]s left|quanto|saldo|o que tenho|quanto sobrou)\b/i.test(t)) return { kind: 'balance' };
   if (!deposit && !transfer && !WITHDRAW.test(t) && !SWAP.test(t) && (BALANCE.test(t) || /^(?:(?:meu )?saldo privado|(?:my )?private balance)[?.!]?$/i.test(t))) return { kind: 'balance' };
   if (SWAP.test(t) && PRIVATE.test(t)) {
-    // Cloak's swap sells private SOL for public USDC or USDT; nothing else is offered.
+    // Cloak's swap sells private SOL for public USDC or USDT; nothing else is offered (no BRS swap: SDK 0.2.26's swap pool is wSOL-locked).
     // Only private SOL is sold, for USDC or USDT: another amount's asset, or both outputs named, is not this operation.
     if (pair && pair[2]!.toUpperCase() !== 'SOL' || /\bUSDC\b/i.test(t) && /\bUSDT\b/i.test(t)) return null;
     // Another target ("to JUP", "por BONK") is never read as USDC: that would silently change what the person asked for.
-    if (/\b(?:USDC|USDT)\b.*\bSOL\b/i.test(t) || /\b(?:to|into|for|para|por|em)\s+(?:(?:my|meu|minha|o|a)\s+)*(?!USDC\b|USDT\b|public\b|p[úu]blic[oa]\b|wallet\b|carteira\b|balance\b|saldo\b|cloak\b|privacy\b|privacidade\b)[a-z0-9]{2,}\b/i.test(t)) return null;
+    if (/\b(?:USDC|USDT|BRS)\b.*\bSOL\b/i.test(t) || /\b(?:to|into|for|para|por|em)\s+(?:(?:my|meu|minha|o|a)\s+)*(?!USDC\b|USDT\b|public\b|p[úu]blic[oa]\b|wallet\b|carteira\b|balance\b|saldo\b|cloak\b|privacy\b|privacidade\b)[a-z0-9]{2,}\b/i.test(t)) return null;
     const output = /\bUSDT\b/i.test(t) ? 'USDT' : 'USDC';
     const sol = t.match(new RegExp(String.raw`\b${AMOUNT}\s*SOL\b`, 'i'))?.[1];
     return { kind: 'swap', ...sol && !/^(max|all|tudo)$/i.test(sol) ? { amount: sol.replace(',', '.') } : {}, output };
@@ -169,7 +169,7 @@ export function privateFollowUp(raw: string, prior: CloakSeed | undefined): Cloa
   const wallet = t.match(SOLANA_ADDRESS)?.[1];
   if (prior.kind === 'withdraw' && wallet && (wallet === t || /^(?:(?:send|withdraw) (?:it )?to|(?:para|pra)|(?:change the recipient to)) [1-9A-HJ-NP-Za-km-z]{32,44}[.!]?$/i.test(t)))
     return { ...prior, recipient: wallet };
-  if (/\b(?:to|para)\s+(?!\d+(?:[.,]\d+)?\b|(?:USDC|USDT|SOL)\b|cloak_)/i.test(t)) return null;
+  if (/\b(?:to|para)\s+(?!\d+(?:[.,]\d+)?\b|(?:USDC|USDT|SOL|BRS)\b|cloak_)/i.test(t)) return null;
   if (prior.kind !== 'batch' && !/^(?:same recipient|mesmo destinatário)\b/i.test(t) && /\b(?:recipient|destinat[aá]rio|for|para)\b/i.test(t) && !CLOAK_ADDRESS.test(t) && !/\bpara\s+\d/i.test(t)) return null;
   // BUILD-FLOFI-CLOAK-ACCESS-CHAT-001 (P05): a message naming ANOTHER operation ("então quero sacar 5 USDC" on a deposit, "ok, deposit 10 USDC" on a
   // transfer) is a new request, never a correction of this draft: its amount must not land on the old operation or the old payee. Left to the
@@ -177,7 +177,7 @@ export function privateFollowUp(raw: string, prior: CloakSeed | undefined): Cloa
   const named = operationKind(t);
   if (named && named !== prior.kind && !(named === 'transfer' && prior.kind === 'batch')) return undefined;
   // "Pode ser SOL", "can be 10": an answer to the draft's question, like "actually …".
-  if (!/^(?:please change|correction|corrigindo|quer dizer|melhor |agora |pode ser |can be |então |entao |then |ok,? |same (?:but|recipient)|mesmo destinatário|send (?:it )?to cloak_|envie para cloak_|change|make (?:it|that)|na verdade|para |to |alter|mude|corrij|use|instead|troque|set|actually|\d|SOL\b|USDC\b|USDT\b|cloak_)/i.test(t)) return undefined;
+  if (!/^(?:please change|correction|corrigindo|quer dizer|melhor |agora |pode ser |can be |então |entao |then |ok,? |same (?:but|recipient)|mesmo destinatário|send (?:it )?to cloak_|envie para cloak_|change|make (?:it|that)|na verdade|para |to |alter|mude|corrij|use|instead|troque|set|actually|\d|SOL\b|USDC\b|USDT\b|BRS\b|cloak_)/i.test(t)) return undefined;
   if ((t.match(new RegExp(CLOAK_ADDRESS.source, 'g')) ?? []).length > 1 || (t.match(new RegExp(assetOnly.source, 'ig')) ?? []).length > 1) return null;
   // "actually 7", "na verdade 7,5", "mude para 10": a bare number is the amount. A digit that starts an address is not followed by a boundary.
   // Two numbers ("actually 7 not 5") are not guessed at.
@@ -231,13 +231,13 @@ export function privateAgentQuestion(seed: CloakSeed, language: 'EN' | 'PT') {
  */
 export type PrivateShare = '25%' | '50%' | '75%' | '100%';
 export type PrivateQuestion = 'operation' | 'asset' | 'share' | 'batch' | 'swap-source';
-export type SharePending = { readonly kind?: 'deposit' | 'transfer' | 'withdraw' | 'swap'; readonly amount: PrivateShare; readonly asset?: 'SOL' | 'USDC' | 'USDT' };
+export type SharePending = { readonly kind?: 'deposit' | 'transfer' | 'withdraw' | 'swap'; readonly amount: PrivateShare; readonly asset?: 'SOL' | 'USDC' | 'USDT' | 'BRS' };
 export type ShareTurn = { readonly seed: CloakSeed; readonly correction: boolean } | { readonly question: PrivateQuestion; readonly pending?: SharePending };
 
 const PERCENT = /(?<![\d.,])(\d{1,4}(?:[.,]\d+)?)\s*(?:%|por\s*cento|percent\b)/i;
 // A share word counts only as the amount: followed by what it is a share of ("half of my SOL", "metade do saldo", "tudo USDC") or closing
 // the request ("saque tudo"). "Tudo bem, saque USDC", "maximum privacy", "all set" or "that's all" are not amounts.
-const OF = String.raw`(?=\s+(?:of|do|da|de|dos|das|for|para|pra|to|my|meu|minha|meus|minhas|the|o|a|it|isso|disso|SOL|USDC|USDT|balance|saldo)\b|\s*[.!]?$)`;
+const OF = String.raw`(?=\s+(?:of|do|da|de|dos|das|for|para|pra|to|my|meu|minha|meus|minhas|the|o|a|it|isso|disso|SOL|USDC|USDT|BRS|balance|saldo)\b|\s*[.!]?$)`;
 const SHARE_WORDS: readonly [RegExp, PrivateShare][] = [
   [new RegExp(String.raw`\b(?:three[\s-]quarters?|tr[eê]s\s+quartos)\b${OF}|(?<![\d/])3\s*\/\s*4(?![\d/])`, 'i'), '75%'],
   [new RegExp(String.raw`\b(?:(?:a|one)\s+quarter|um\s+quarto)\b${OF}|\bquarter\s+of\b|(?<![\d/])1\s*\/\s*4(?![\d/])`, 'i'), '25%'],
@@ -270,7 +270,7 @@ function namedKinds(t: string) {
   if (/\b(?:deposit\w*|depositar|deposite|dep[óo]sito|top\s+up|shield|adicion\w*|coloc\w*|coloqu\w*|guard\w*)\b/i.test(t)) kinds.add('deposit');
   return kinds;
 }
-const assetsIn = (t: string) => new Set((t.match(/\b(?:SOL|USDC|USDT)\b/gi) ?? []).map(symbol => symbol.toUpperCase() as 'SOL' | 'USDC' | 'USDT'));
+const assetsIn = (t: string) => new Set((t.match(/\b(?:SOL|USDC|USDT|BRS)\b/gi) ?? []).map(symbol => symbol.toUpperCase() as NonNullable<SharePending['asset']>));
 
 export function privateShareTurn(raw: string, prior: CloakSeed | undefined, pending: SharePending | null = null): ShareTurn | null | undefined {
   const t = raw.normalize('NFKC').trim().replace(/\s+/g, ' ');
@@ -280,7 +280,7 @@ export function privateShareTurn(raw: string, prior: CloakSeed | undefined, pend
   // An answer to the question just asked ("USDC", "deposit"): the pending share request continues with it.
   if (!share && pending) {
     const words = t.split(' ').length;
-    const asset = t.match(/^(?:(?:em|in|de|do|da|of|o|a|my|meu|minha)\s+)*(SOL|USDC|USDT)[.!]?$/i)?.[1]?.toUpperCase() as SharePending['asset'] | undefined;
+    const asset = t.match(/^(?:(?:em|in|de|do|da|of|o|a|my|meu|minha)\s+)*(SOL|USDC|USDT|BRS)[.!]?$/i)?.[1]?.toUpperCase() as SharePending['asset'] | undefined;
     if (pending.kind && asset) return complete({ ...pending, kind: pending.kind, asset }, t);
     const noun = /\b(?:withdrawal|saque|retirada)\b/i.test(t) ? 'withdraw' : /\b(?:troca|swap)\b/i.test(t) ? 'swap'
       : /\b(?:transfer[eê]ncia|transfer|envio)\b/i.test(t) ? 'transfer' : /\b(?:dep[óo]sito|deposit)\b/i.test(t) ? 'deposit' : null;
@@ -324,7 +324,11 @@ function complete(request: SharePending & { kind: NonNullable<SharePending['kind
     // A named USDC or USDT that is not the target ("Swap all my USDT", "troque metade do meu USDC") is a source Cloak cannot sell.
     const target = t.match(/\b(?:por|para|pra|for|to|into|em)\s+(?:(?:my|meu|minha|o|a)\s+)*(USDC|USDT)\b/i)?.[1]?.toUpperCase() as 'USDC' | 'USDT' | undefined;
     const named = [...assets].filter(asset => asset !== 'SOL');
-    if (/\b(?:USDC|USDT)\b.*\b(?:por|para|for|to|into|em)\s+SOL\b/i.test(t) || named.length > 1 || (named.length === 1 && named[0] !== target)) return { question: 'swap-source' };
+    // BUILD-FLOFI-SOLANA-PRIVACY-001: Cloak offers no BRS swap (in or out): such a request is refused, never read as a SOL→USDC swap,
+    // including a BRS named in the earlier message of a pending share ("Use metade do meu BRS" → "troca").
+    if (assets.has('BRS') || request.asset === 'BRS') return null;
+    if (request.asset && request.asset !== 'SOL' && !assets.size) return { question: 'swap-source' };
+    if (/\b(?:USDC|USDT|BRS)\b.*\b(?:por|para|for|to|into|em)\s+SOL\b/i.test(t) || named.length > 1 || (named.length === 1 && named[0] !== target)) return { question: 'swap-source' };
     // Another target ("for JUP", "por BONK") is never read as USDC.
     if (/\b(?:to|into|for|para|pra|por|em)\s+(?:(?:my|meu|minha|o|a)\s+)*(?!USDC\b|USDT\b|SOL\b|public\b|p[úu]blic[oa]\b|wallet\b|carteira\b|balance\b|saldo\b|cloak\b|privacy\b|privacidade\b)[a-z0-9]{2,}\b/i.test(t)) return null;
     if (cloak.length || solana) return null;

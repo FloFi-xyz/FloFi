@@ -473,6 +473,8 @@ type BuildCanvasProps = { environment?: WalletEnvironment; selectedId: string | 
 export type CanvasHeadAction = { readonly action: string; readonly label: string; readonly disabled: boolean; add(): void };
 export type CanvasHeadView = { readonly privateMode?: boolean; readonly privateCount?: number; readonly privateStatus?: string;
   readonly privateCommands?: readonly { readonly label: string; readonly disabled: boolean; run(): void }[];
+  /** BUILD-FLOFI-SOLANA-PRIVACY-001 (P03): the current private step's Review, the private Canvas footer's one action (it submits that card's form). */
+  readonly privateReview?: { readonly step: number; readonly form: string; readonly batch: boolean; readonly disabled: boolean; readonly busy: boolean } | null;
   readonly runActive: boolean; readonly groups: readonly (readonly CanvasHeadAction[])[];
   readonly undo: { readonly disabled: boolean; run(): void }; readonly redo: { readonly disabled: boolean; run(): void };
   readonly automate?: (() => void) | undefined };
@@ -1500,7 +1502,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
     {/* UX-02: the shared Editor header row — identity on the left, the stage indicator centred, the Canvas controls on the right — the same row
         (and height) as on Simulate and Execute; the Create-only toolbar stays in its own row below. */}
     {privateMode ? presentHead?.({
-      privateMode, privateCount: shownCount, privateStatus: privateGraph?.status ?? '', privateCommands: privateGraph?.commands ?? [], runActive,
+      privateMode, privateCount: shownCount, privateStatus: privateGraph?.status ?? '', privateCommands: privateGraph?.commands ?? [], privateReview: privateGraph?.review ?? null, runActive,
       groups: [privateGraph?.actions ?? []], undo: { disabled: true, run() {} }, redo: { disabled: true, run() {} },
     }) : presentHead ? presentHead({ runActive,
       groups: [...RAIL_GROUPS.map(group => group.filter(action => action !== 'lending' || lendingAllowed)).filter(group => group.length).map(group => group.map(action => ({ action, label: actionLabel(action),

@@ -1151,7 +1151,7 @@ describe('HOTFIX-P1 conversation identity and recovery', () => {
       const card = (chat: FlofiConversation) => chat.messages.at(-1)?.cloakCard;
       const opened = await ask('Você pode adicionar saldo na minha Solana privada?');
       expect(card(opened)).toEqual({ kind: 'deposit' });
-      expect(opened.messages.at(-1)?.text).toMatch(/^Posso ajudar você a depositar fundos da sua carteira no seu saldo privado\. Qual ativo \(SOL, USDC ou USDT\) e quantidade você deseja depositar\? .*digite “sair”/);
+      expect(opened.messages.at(-1)?.text).toMatch(/^Posso ajudar você a depositar fundos da sua carteira no seu saldo privado\. Qual ativo \(SOL, USDC, USDT ou BRS\) e quantidade você deseja depositar\? .*digite “sair”/);
       expect(card(await ask('5 USDC.'))).toEqual({ kind: 'deposit', asset: 'USDC', amount: '5' });
       expect(card(await ask('Na verdade, 10 USDC'))).toEqual({ kind: 'deposit', asset: 'USDC', amount: '10' });
       expect(card(await ask('Pode ser SOL.'))).toEqual({ kind: 'deposit', asset: 'SOL', amount: '10' });
@@ -1817,5 +1817,19 @@ describe('authenticated private workspace', () => {
     expect(localPrivateRequest('Withdraw 5 USDC to Alice')?.recipient).toBe('');
     expect(localPrivateRequest('swap 123 ETH to BTC on Base', deposit!)).toBeNull();
     expect(localPrivateRequest('Withdraw 120% SOL')).toBeNull();
+  });
+  // BUILD-FLOFI-SOLANA-PRIVACY-001 (P02): BRS, read locally like SOL, USDC and USDT; never a swap output and never a public operation.
+  it('reads BRS requests in Portuguese and English locally', () => {
+    const cloak = 'cloak_' + '3'.repeat(60);
+    expect(localPrivateRequest('Depositar 100 BRS.')).toEqual({ kind: 'deposit', asset: 'BRS', amount: '100' });
+    expect(localPrivateRequest('Deposit 100 BRS')).toEqual({ kind: 'deposit', asset: 'BRS', amount: '100' });
+    expect(localPrivateRequest('Enviar 50 BRS em privado.')).toEqual({ kind: 'transfer', asset: 'BRS', amount: '50' });
+    expect(localPrivateRequest(`Send 50 BRS to ${cloak} privately`)).toEqual({ kind: 'transfer', asset: 'BRS', amount: '50', recipient: cloak });
+    for (const text of ['Quanto BRS tenho na minha conta privada?', 'Quanto BRS eu tenho?', 'How much BRS do I have?'])
+      expect(localPrivateRequest(text)).toEqual({ kind: 'balance' });
+    expect(localPrivateRequest('Pagar três destinatários em BRS.')).toEqual({ kind: 'batch', asset: 'BRS' });
+    expect(localPrivateRequest('Sacar 20 BRS')).toEqual({ kind: 'withdraw', asset: 'BRS', amount: '20', recipient: '' });
+    for (const text of ['Swap 10 BRS for USDC privately', 'Swap 1 SOL for BRS privately', 'Troque meu BRS por SOL de forma privada'])
+      expect(localPrivateRequest(text)).toBeNull();
   });
 });

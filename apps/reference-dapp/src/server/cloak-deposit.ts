@@ -19,7 +19,8 @@ const SYSTEM = '11111111111111111111111111111111';
 const ATA = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL';
 const ED25519 = 'Ed25519SigVerify111111111111111111111111111';
 const FIELD = 21888242871839275222246405745257275088548364400416034343698204186575808495617n;
-const assets = ['SOL', 'USDC', 'USDT'] as const;
+// BRS (BUILD-FLOFI-SOLANA-PRIVACY-001): a classic SPL Token mint, so its deposit has the same pinned SPL layout as USDC and USDT.
+const assets = ['SOL', 'USDC', 'USDT', 'BRS'] as const;
 const scalar = (bytes: Uint8Array) => BigInt('0x' + Buffer.from(bytes).toString('hex'));
 const pda = (name: string, ...seeds: Uint8Array[]) => findProgramAddress([Buffer.from(name), ...seeds], PROGRAM);
 const ata = (owner: string, mint: string) => associatedTokenAddress(owner, mint, TOKEN_PROGRAM, ATA);

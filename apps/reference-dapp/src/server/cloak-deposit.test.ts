@@ -70,7 +70,7 @@ async function fixture(asset: ManagedDeposit['asset']) {
 }
 
 describe('Managed Cloak deposits', () => {
-  it.each(['SOL', 'USDC', 'USDT'] as const)('checks SDK pool and account layout, exact debits and simulation for %s', async asset => {
+  it.each(['SOL', 'USDC', 'USDT', 'BRS'] as const)('checks SDK pool and account layout, exact debits and simulation for %s', async asset => {
     const { review, unsigned, rpc, result, ixs } = await fixture(asset);
     expect(await validateCloakDeposit(unsigned(), payer, review, rpc)).toBe(true);
     ixs.splice(2, 1); // Compact SDK transaction omits only the priority price.
@@ -84,7 +84,7 @@ describe('Managed Cloak deposits', () => {
     const { review, unsigned, rpc, ixs, addresses, risk, data } = await fixture('SOL');
     const wire = unsigned();
     expect(await validateCloakDeposit(wire, table, review, rpc)).toBe(false);
-    for (const change of [{ asset: 'USDC' as const }, { amount: '10000001' }, { commitment: '0'.repeat(64) }])
+    for (const change of [{ asset: 'USDC' as const }, { asset: 'BRS' as const }, { amount: '10000001' }, { commitment: '0'.repeat(64) }])
       expect(await validateCloakDeposit(wire, payer, { ...review, ...change }, rpc)).toBe(false);
     ixs.unshift(setComputeUnitLimit(1));
     expect(await validateCloakDeposit(unsigned(), payer, review, rpc)).toBe(false);

@@ -49,7 +49,7 @@ describe('Cloak portfolio disclosure', () => {
   });
 
   it('separates unreserved, reserved and pending and preserves atomic precision in both languages', () => {
-    const balance = { amounts: { SOL: 1n, USDC: 1_234_567n, USDT: 0n }, reserved: { SOL: 0n, USDC: 123_456n, USDT: 0n }, pendingCount: 2 };
+    const balance = { amounts: { SOL: 1n, USDC: 1_234_567n, USDT: 0n, BRS: 0n }, reserved: { SOL: 0n, USDC: 123_456n, USDT: 0n, BRS: 0n }, pendingCount: 2 };
     const en = renderToStaticMarkup(createElement(PrivateHoldings, { language: 'EN', balance }));
     expect(en).toContain('Available');
     expect(en).toContain('In progress');
@@ -67,7 +67,7 @@ describe('Cloak portfolio disclosure', () => {
   });
 
   it('values private holdings with verified prices only and never shows an unknown value as zero', () => {
-    const balance = { amounts: { SOL: 1_500_000_000n, USDC: 2_000_000n, USDT: 0n }, reserved: { SOL: 0n, USDC: 500_000n, USDT: 0n }, pendingCount: 0 };
+    const balance = { amounts: { SOL: 1_500_000_000n, USDC: 2_000_000n, USDT: 0n, BRS: 0n }, reserved: { SOL: 0n, USDC: 500_000n, USDT: 0n, BRS: 0n }, pendingCount: 0 };
     const prices = { SOL: { usd: '150.25', observedAt: 'now' }, USDC: { usd: '1', observedAt: 'now' } };
     expect(privateValueUsd(1_500_000_000n, 'SOL', prices)).toBe(22537n);
     expect(privateTotalUsd(balance, prices)).toBe(22537n + 250n);

@@ -37,14 +37,14 @@ const NEXT: Readonly<Record<OperationState, readonly OperationState[]>> = {
   FINALIZED: [], FAILED: [], CANCELLED: [], REFUNDED: [],
 };
 
-export type BatchRecovery = { batchId: string; expiresAt: number; asset: 'SOL' | 'USDC' | 'USDT';
+export type BatchRecovery = { batchId: string; expiresAt: number; asset: 'SOL' | 'USDC' | 'USDT' | 'BRS';
   items: { id: string; recipient: string; amount: string }[] };
 export type OperationRecord = {
   readonly id: string;
   readonly kind: OperationKind;
   /** Batch membership, so independent outcomes stay grouped in History. */
   readonly batchId?: string;
-  readonly asset: 'SOL' | 'USDC' | 'USDT';
+  readonly asset: 'SOL' | 'USDC' | 'USDT' | 'BRS';
   readonly outputAsset?: 'USDC' | 'USDT';
   /** Base units as decimal strings. */
   readonly amount: string;
@@ -80,7 +80,7 @@ export const JOURNAL_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 
 function valid(record: OperationRecord): boolean {
   return typeof record === 'object' && record !== null && ID.test(record.id) && OPERATION_KINDS.includes(record.kind) &&
-    ['SOL', 'USDC', 'USDT'].includes(record.asset) && (record.outputAsset === undefined || ['USDC', 'USDT'].includes(record.outputAsset)) &&
+    ['SOL', 'USDC', 'USDT', 'BRS'].includes(record.asset) && (record.outputAsset === undefined || ['USDC', 'USDT'].includes(record.outputAsset)) &&
     AMOUNT.test(record.amount) && AMOUNT.test(record.fee) && DIGEST.test(record.digest) && OPERATION_STATES.includes(record.state) &&
     Array.isArray(record.inputs) && record.inputs.length <= 2 && record.inputs.every(input => COMMITMENT.test(input)) &&
     new Set(record.inputs).size === record.inputs.length &&

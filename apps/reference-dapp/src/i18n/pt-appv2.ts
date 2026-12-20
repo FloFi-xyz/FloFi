@@ -264,10 +264,9 @@ export const portugueseAppV2: Readonly<Record<string, string>> = {
   'Exit private mode': 'Sair do modo privado',
   'What do you want to do privately?': 'O que você quer fazer em privado?',
   'Deposit 5 USDC': 'Depositar 5 USDC',
-  'How much SOL do I have?': 'Quanto SOL eu tenho?',
   'Private mode by Cloak': 'Modo privado by Cloak',
-  'Deposit 25% of my USDC': 'Deposite 25% do meu USDC',
-  'Withdraw 50% of my SOL': 'Saque 50% do meu SOL',
   'Private workflow': 'Fluxo privado',
+  'Review step {0}': 'Revisar passo {0}',
+  'Review batch (step {0})': 'Revisar lote (passo {0})',
   'Deleting your account…': 'Excluindo sua conta…',
 };

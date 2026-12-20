@@ -13,12 +13,12 @@ import { cloakRpc, retryRead } from './rpc';
 import { cloakExecutionGate, cloakExternalDepositGate } from '../app/cloak-execution-action';
 
 /**
- * BUILD-PRIVACY-003: Cloak operations on Solana Mainnet for SOL, USDC and USDT, following FloFi's lifecycle:
+ * BUILD-PRIVACY-003: Cloak operations on Solana Mainnet for SOL, USDC, USDT and BRS (BUILD-FLOFI-SOLANA-PRIVACY-001), following FloFi's lifecycle:
  * intent → preparation (fresh scan, live fees, balances, note selection) → Review (a digest over every reviewed
  * field) → authorization (the person's click) → wallet signature and proof → submission → finalized reconciliation.
  * Every protocol rule comes from the SDK or the chain: no FloFi ceiling, no assumed fee, no silent public fallback.
  */
-export type PrivacyAsset = 'SOL' | 'USDC' | 'USDT';
+export type PrivacyAsset = 'SOL' | 'USDC' | 'USDT' | 'BRS';
 export type SwapOutput = 'USDC' | 'USDT';
 export type OperationIntent =
   | { readonly kind: 'deposit'; readonly asset: PrivacyAsset; readonly amount: bigint }
@@ -67,8 +67,8 @@ type ManagedContext = { review: ManagedDeposit; receipt: string; noteSalt: bigin
 // Keep salts out of serializable plans, server actions and journals. Recreate the note from the live owner at execution.
 const externalFees = new WeakMap<OperationPlan, bigint>();
 const managedReviews = new WeakMap<OperationPlan, ManagedContext>();
-// Protocol minimums (SDK README, "Fees and limits"): DepositTooSmall below these.
-const MINIMUM_DEPOSIT: Readonly<Record<PrivacyAsset, bigint>> = { SOL: 10_000_000n, USDC: 1_000_000n, USDT: 1_000_000n };
+// Protocol minimums (SDK README, "Fees and limits"; BRS: the SDK's `MIN_DEPOSIT_SPL_BASE_UNITS`, one token for every SPL pool): DepositTooSmall below these.
+const MINIMUM_DEPOSIT: Readonly<Record<PrivacyAsset, bigint>> = { SOL: 10_000_000n, USDC: 1_000_000n, USDT: 1_000_000n, BRS: 1_000_000n };
 const TOKEN_PROGRAM = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', ATA_PROGRAM = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL';
 const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
@@ -186,7 +186,7 @@ export async function prepareOperation(account: CloakAccount, scan: AccountScan,
   let client: sdk.CloakRpc | undefined;
   const rpc = () => client ??= cloakRpc(), signal = AbortSignal.any([account.expired, AbortSignal.timeout(20_000)]);
   const base = { id: randomId(), wallet: account.address, expiresAt: Date.now() + REVIEW_TTL_MS };
-  if (intent.kind !== 'swap' && !['SOL', 'USDC', 'USDT'].includes(intent.asset)) refuse('CLOAK_ASSET_UNSUPPORTED');
+  if (intent.kind !== 'swap' && !['SOL', 'USDC', 'USDT', 'BRS'].includes(intent.asset)) refuse('CLOAK_ASSET_UNSUPPORTED');
   let plan: Omit<OperationPlan, 'digest'>;
   let managed: ManagedContext | undefined;
   let externalFee: bigint | undefined;
