@@ -10,7 +10,7 @@ import { cloakAccountFor, lockCloak, refreshCloak, useCloak } from '../privacy/h
 import type { CanvasExecution } from '../domain/canvas-execution';
 import { samePrefix, type PrivateCanvasProjection, prefixSettled, publicPrefix, type PublicPrefix, privateActions, privateSteps, privateWorkflow, type PrivateAction, type PrivateStep } from '../domain/cloak-workflow';
 import type { CloakSeed } from '../domain/cloak-intent';
-import { BatchComposer, CloakFailure, OperationComposer, UnlockButton, useCloakEligibility } from '../appv2/private-balance';
+import { BatchComposer, CloakAccessGuide, CloakFailure, OperationComposer, UnlockButton, useCloakAccess, useCloakEligibility } from '../appv2/private-balance';
 import styles from '../appv2/page.module.css';
 import entry from '../appv2/private-entry.module.css';
 import { Icon, paths } from '../appv2/icons';
@@ -235,7 +235,7 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
 
 export default function PrivateCanvasTools({ source, execution, project }: { project: Project; source: Parameters<typeof publicPrefix>[0]; execution: CanvasExecution | null }) {
   const { language } = useLocale(), pt = language === 'PT', { session } = useJupiter(), view = useCloak();
-  const wallet = session?.account.address ?? null, eligible = useCloakEligibility(wallet);
+  const wallet = session?.account.address ?? null, eligible = useCloakEligibility(wallet), access = useCloakAccess(wallet);
   const [started, setStarted] = useState(false);
   const details = useRef<HTMLDetailsElement>(null), { fitView } = useReactFlow();
   function reveal(id: string) {
@@ -243,15 +243,13 @@ export default function PrivateCanvasTools({ source, execution, project }: { pro
     void fitView({ nodes: [{ id }], padding: 0.18, minZoom: 0.35, maxZoom: 1.1 });
   }
   // BUILD-FLOFI-UX-POLISH-001 (P05): the home screen's privacy icon asks for this panel; it opens (nothing else: no unlock, signature or step).
-  const present = Boolean(eligible && wallet);
+  // BUILD-FLOFI-CLOAK-ACCESS-CHAT-001 (P02): the panel is always offered where Cloak is enabled; an ineligible wallet sees why, and its next step.
   useEffect(() => {
-    if (!present) return;
     const open = () => { if (takePrivateWorkflowRequest() && details.current && !details.current.open) details.current.open = true; };
     open();
     window.addEventListener(PRIVATE_WORKFLOW_REQUEST, open);
     return () => window.removeEventListener(PRIVATE_WORKFLOW_REQUEST, open);
-  }, [present]);
-  if (!eligible || !wallet) return null;
+  }, []);
   const label = pt ? 'Fluxo privado' : 'Private workflow';
   // P05: a compact privacy icon (its name for assistive technology and as its tooltip); open, the existing private workflow under it.
   return <Panel position="top-right" className="private-workflow-tools ph-no-capture nodrag nowheel nopan">
@@ -259,7 +257,8 @@ export default function PrivateCanvasTools({ source, execution, project }: { pro
       <summary className={entry.icon} data-tour="private" title={label}><Icon size={20}>{paths.ghost}</Icon><span className={entry.srOnly}>{label}</span></summary>
       <div className={entry.body}>
       <p className={entry.title} aria-hidden="true">{label}</p>
-      {view.address === wallet ? started && <PrivateSteps project={project} reveal={reveal} prefix={publicPrefix(source)} execution={execution} key={wallet} editable language={language} wallet={wallet} seed={{ kind: 'deposit' }}/>
+      {!eligible || !wallet ? <CloakAccessGuide state={access} language={language}/>
+        : view.address === wallet ? started && <PrivateSteps project={project} reveal={reveal} prefix={publicPrefix(source)} execution={execution} key={wallet} editable language={language} wallet={wallet} seed={{ kind: 'deposit' }}/>
         : <>
           <p className={styles.note}>{pt ? 'Desbloqueie a conta privada: a carteira assina a mesma mensagem duas vezes. Nenhum fundo é movimentado.' : 'Unlock the private account: the wallet signs the same message twice. No funds move.'}</p>
           <UnlockButton language={language} unlock={eligible.unlock}/>

@@ -3492,6 +3492,18 @@
     "app.appv2.tour": {
       "path": "apps/reference-dapp/src/appv2/tour.test.tsx",
       "stage": "unit"
+    },
+    "app.privacy.access": {
+      "path": "apps/reference-dapp/src/privacy/access.test.ts",
+      "stage": "unit"
+    },
+    "app.privacy.metamask-wallet-standard": {
+      "path": "apps/reference-dapp/src/privacy/metamask-wallet-standard.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.cloak-access-chat": {
+      "path": "apps/reference-dapp/src/domain/cloak-access-chat.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -3855,7 +3867,8 @@
         "apps/reference-dapp/src/server/cloak-deposit.ts",
         "apps/reference-dapp/playwright.cloak.config.ts",
         "apps/reference-dapp/src/app/api/privacy/solana-rpc/route.ts",
-        "apps/reference-dapp/src/app/cloak-execution-action.ts"
+        "apps/reference-dapp/src/app/cloak-execution-action.ts",
+        "apps/reference-dapp/src/privacy/access.ts"
       ],
       "suites": [
         "app.privacy.journal-sync",
@@ -3867,7 +3880,10 @@
         "app.privacy.recovery",
         "app.server.cloak-rpc",
         "app.server.cloak-deposit",
-        "app.accounts.privacy-journal-store.pg"
+        "app.accounts.privacy-journal-store.pg",
+        "app.privacy.access",
+        "app.privacy.metamask-wallet-standard",
+        "app.domain.cloak-access-chat"
       ],
       "gaps": [
         "Unit suites use isolated doubles: no wallet prompt, proof, relay submission or Mainnet settlement is exercised; owner financial acceptance is separate.",
