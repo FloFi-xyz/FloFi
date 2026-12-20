@@ -159,6 +159,7 @@ import { WorkflowVerification } from './saved-workflows';
 import { CanvasAutomationAction } from './canvas-automation-card';
 import { CanvasAutomationContext, openRuleInCanvas, useCanvasAutomationController } from '../state/canvas-automation';
 import { BuildEntry } from './build-entry';
+import { usePrivateMode } from '../appv2/canvas-state';
 import { BUILD_ENTRY, buildEntryFresh, buildEntryLanding } from '../domain/build-entry';
 import { editorOverview, EMPTY_EDITOR_OVERVIEW, type EditorOverview } from '../domain/editor-overview';
 import { EditorOverviewPanel, focusCanvasStep } from './editor-overview-panel';
@@ -352,7 +353,10 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   useFlightDraft(entryLanding ? setEntryDraft : null);
   const dashboardRoute = resolveDashboardRoute(pathname);
   const secondaryRoute = secondaryWorkspaceRoute(pathname);
-  const tab = dashboardRoute ? 'Dashboard' : section ?? (entryLanding ? BUILD_ENTRY : 'Build');
+  // During private access only the private Chat and its optional Canvas are reachable.
+  // Leave the public section, draft and conversation untouched for when the account locks.
+  const privateMode = usePrivateMode();
+  const tab = dashboardRoute ? 'Dashboard' : privateMode && presentation && surface === 'workspace' && !secondaryRoute ? 'Build' : section ?? (entryLanding ? BUILD_ENTRY : 'Build');
   const setTab = useCallback((section: ProductSection) => {
     if ((authoringIncomplete || approvalGate) && (section === 'Simulate' || section === 'Execute')
       && (approvalGate || section !== 'Simulate' || !applyReadyDraft?.())) return;

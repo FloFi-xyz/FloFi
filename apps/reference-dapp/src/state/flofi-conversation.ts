@@ -15,6 +15,29 @@ import { looksSecret, mentionsPrivacyKey, privacyUnavailable, requestsPrivacy, b
 
 /** BUILD-FLOFI-CLOAK-ACCESS-CHAT-001 (P05): an operation verb anywhere in a private-mode message (PT and EN). */
 const PRIVATE_OPERATION_VERB = /\b(?:deposit\w*|withdraw\w*|swap\w*|send|pay|transfer\w*|deposit\w*|depositar|deposite|saqu\w*|sacar|saque|retir(?:ar|e|o)|resgat(?:ar|e)|envi(?:ar|e|o)|mand(?:ar|e)|pag(?:ar|ue)|transfer(?:ir|a)|troc(?:ar|a)|troqu\w*|adicion(?:ar|e)|coloc(?:ar|a))\b/i;
+/** Local-only continuation shared by the conversation and the authenticated private workspace. */
+function privateTurn(text: string, prior: CloakSeed | undefined, privacy: boolean): CloakSeed | null | undefined {
+  if (mentionsPrivacyKey(text) || looksSecret(text)) return null;
+  if (/^(?:withdraw|sacar|saque|retirar)\s+50\s*%(?:\s+(?:of |de )?(?:SOL|USDC|USDT))?[.!]?$/i.test(text))
+    return { ...prior?.kind === 'withdraw' ? prior : {}, ...parseCloakIntent(text.replace(/50\s*%/, 'half') + ' using Cloak'), kind: 'withdraw', amount: 'half' };
+  if (/^(?:how much (?:SOL|USDC|USDT) do I have|quanto (?:SOL|USDC|USDT) (?:eu )?tenho)[?.!]?$/i.test(text)) return { kind: 'balance' } as const;
+  return (!privacy || /^(?:repeat|faça o mesmo|schedule this|agend\w* (?:este|esse)|cloak_|change|alter|mude|use |actually|na verdade|send it to cloak_|envie para cloak_)/i.test(text))
+      // BUILD-FLOFI-CLOAK-ACCESS-CHAT-001 (P05): inside private mode a new operation may be asked for in ordinary words ("agora quero retirar",
+      // "now I want to send"): it becomes the one private draft. Never a public one: a message that says public stays unapplied below.
+      ? privateFollowUp(text, prior ?? { kind: 'balance' }) ?? (PRIVATE_OPERATION_VERB.test(text) && !/\?\s*$/.test(text)
+        && !/\b(?:public(?:ly)?|p[úu]blic[oa]|publicamente)\b/i.test(text) ? parseCloakIntent(text + ' using Cloak') : null) : undefined;
+}
+function resolvePrivateRecipient(text: string, seed: CloakSeed | null, contacts: Parameters<typeof matchSavedRecipients>[1]) {
+  if (seed?.kind !== 'withdraw' || seed.recipient) return seed;
+  const match = matchSavedRecipients(text, contacts);
+  if (match.kind === 'ONE' && match.recipient.ecosystem === 'SOLANA') return { ...seed, recipient: match.recipient.address };
+  return match.kind === 'NONE' ? seed : null;
+}
+export function localPrivateRequest(text: string, prior?: CloakSeed, contacts: Parameters<typeof matchSavedRecipients>[1] = []) {
+  const follow = privateTurn(text, prior, requestsPrivacy(text) || /cloak_/i.test(text));
+  const result = resolvePrivateRecipient(text, follow === undefined ? parseCloakIntent(text) : follow, contacts);
+  return result?.kind === 'withdraw' && !result.recipient ? { ...result, recipient: '' } : result;
+}
 /** P04: the one question a private deposit still needs (asset, amount or both), in the conversation's language. Fixed words only. */
 export function depositQuestion(seed: CloakSeed, language: 'EN' | 'PT'): string | null {
   const pt = language === 'PT';
@@ -1475,11 +1498,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         : 'Choose Review on the private card to check current fees before signing. Reviewing sends no funds.', 'ai');
       return;
     }
-    const follow = privateContext.current && (!privacy || /^(?:repeat|faça o mesmo|schedule this|agend\w* (?:este|esse)|cloak_|change|alter|mude|use |actually|na verdade|send it to cloak_|envie para cloak_)/i.test(text))
-      // BUILD-FLOFI-CLOAK-ACCESS-CHAT-001 (P05): inside private mode a new operation may be asked for in ordinary words ("agora quero retirar",
-      // "now I want to send"): it becomes the one private draft. Never a public one: a message that says public stays unapplied below.
-      ? privateFollowUp(text, prior) ?? (PRIVATE_OPERATION_VERB.test(text) && !/\?\s*$/.test(text)
-        && !/\b(?:public(?:ly)?|p[úu]blic[oa]|publicamente)\b/i.test(text) ? parseCloakIntent(text + ' using Cloak') : null) : undefined;
+    const follow = privateContext.current ? privateTurn(text, prior, privacy) : undefined;
     if (secret || follow !== undefined || privacy) {
       // Keep confidential requests out of transcript persistence, exact grammar and agent context. Earlier proposals,
       // questions and drafts stay as they were: this reply creates nothing and discards nothing.
@@ -1488,11 +1507,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       // The card reviews and executes through the Cloak engine only; it can never become a public action.
       let cloak = !secret && !looksSecret(text) && process.env.FLOFI_CLOAK_REVISION
         ? follow === undefined ? parseCloakIntent(request || text) : follow : null;
-      if (cloak?.kind === 'withdraw' && !cloak.recipient) {
-        const match = matchSavedRecipients(text, copilot.savedRecipients?.() ?? []);
-        if (match.kind === 'ONE' && match.recipient.ecosystem === 'SOLANA') cloak = { ...cloak, recipient: match.recipient.address };
-        else if (match.kind !== 'NONE') cloak = null;
-      }
+      if (cloak?.kind === 'withdraw' && !cloak.recipient) cloak = resolvePrivateRecipient(text, cloak, copilot.savedRecipients?.() ?? []);
       if (cloak) {
         // A balance question opens private mode too. Preserve an existing draft across read-only questions.
         const draft = cloak.kind !== 'balance', open = !draft && !!prior && prior.kind !== 'balance';
@@ -2127,7 +2142,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   // BUILD0-UX-001: `submit` is the same `send`, awaitable, for Build 0 (the request and FloFi's answer stay in this conversation).
   return { messages, input, setInput, send: (text: string) => void send(text), submit: send, busy: copilot.busy || sending, copilot, automation, automationCard,
     // Keep edits local to this instance of the card. They are never appended as conversation messages.
-    ...process.env.FLOFI_CLOAK_REVISION ? { editPrivate: (original: CloakSeed, edited: CloakSeed) => {
+    ...process.env.FLOFI_CLOAK_REVISION ? {
+      interpretPrivate: (text: string, prior?: CloakSeed) => localPrivateRequest(text, prior, copilot.savedRecipients?.() ?? []),
+      editPrivate: (original: CloakSeed, edited: CloakSeed) => {
       const current = privateContext.current;
       if (current?.session === session.current && current.seed === original) current.edited = edited;
     } } : {},

@@ -6,7 +6,7 @@ import { useLocale } from '../i18n/locale';
 import type { ShellView } from '../components/app-shell';
 import { buildEntryOutcome, type BuildEntryOutcome, type BuildEntrySnapshot } from '../domain/build-entry';
 import { withoutChainId } from '../domain/approved-ux';
-import { openCanvas, repeatPlan, requestPrivateWorkflow } from './canvas-state';
+import { openCanvas, repeatPlan } from './canvas-state';
 import { Icon, paths } from './icons';
 import { routePath } from './paths';
 import { hasPlan } from './recents';
@@ -142,8 +142,7 @@ export function ChatStart({ view }: { view: ShellView }) {
       {/* Build 10: information only (market cap, BTC/ETH/SOL, Fear & Greed); it starts nothing and the page does not wait for it. */}
       <MarketCards/>
     </div>
-    {/* P05 (after the composer in the Tab order; drawn top right): the existing private workflow, on the Canvas: the Canvas opens with that panel (no workflow, step, unlock or signature is made). */}
-    {PrivateEntry && <Suspense fallback={null}><PrivateEntry open={() => { requestPrivateWorkflow(); openCanvas(); view.setTab('Build'); }}/></Suspense>}
+    {PrivateEntry && <Suspense fallback={null}><PrivateEntry/></Suspense>}
     <p className={styles.disclaimer}>{tr('Public beta on mainnet. Start small. DeFi involves risk. A simulation does not guarantee price or result. Review before you sign.')}</p>
   </main>;
 }

@@ -33,3 +33,86 @@
 @media (max-width: 900px) { .home { top: 12px; right: 12px; } }
 @media (prefers-reduced-motion: reduce) { .icon { transition: none; } }
 @media (forced-colors: active) { .icon { border-color: ButtonText; } details[open] > .icon { outline: 2px solid Highlight; } }
+
+/* Authoring controls stay above the graph, clear of the cards and the navigator. */
+.controls {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0;
+  padding: 2px 12px; border-bottom: 1px solid var(--v2-line);
+  background: var(--v2-paper); color: var(--v2-ink);
+}
+.controls > button, .library > button {
+  min-height: 36px; padding: 0 8px; max-width: 100%; white-space: normal;
+  border-radius: var(--v2-radius-sm); font: 500 13px/1.35 var(--v2-font-sans);
+}
+.controls > button:hover:not(:disabled), .library > button:hover:not(:disabled) { background: var(--v2-blue-soft); color: var(--v2-blue-ink); }
+.controls > button:focus-visible, .library > button:focus-visible { outline: 3px solid var(--v2-link); outline-offset: -2px; }
+.library { flex: 1 0 100%; display: grid; max-height: min(30vh, 240px); overflow: auto; }
+.library > button { text-align: left; overflow-wrap: anywhere; }
+
+/* Use the public composer dimensions. Selection and keyboard focus share one rounded edge. */
+:global(.build-flow-surface .react-flow__node-privateStep):focus-visible .card { outline: none; }
+:global(.build-flow-surface .react-flow__node-privateStep):focus-visible .card,
+:global(.build-flow-surface .react-flow__node-privateStep) .card:global(.active) {
+  border-color: var(--v2-link); box-shadow: 0 0 0 1px var(--v2-link);
+}
+.card:global(.composer-card) { color: var(--v2-ink); background: var(--v2-paper); }
+.card .fields { min-width: 0; color: var(--v2-ink); font: 400 13px/1.45 var(--v2-font-sans); }
+.fields > fieldset > div { min-width: 0; padding: 0; }
+.fields form { margin: 0; }
+.fields form > fieldset { gap: 9px; grid-template-columns: minmax(0, 1fr); }
+.fields form > fieldset > h3 { margin: 0; font-size: 13px; }
+.fields form p, .card > [role="status"] { font-size: 12px; line-height: 1.4; }
+.fields label > input:not([inputmode]) { width: 100%; }
+.fields button { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+.fields form > fieldset > button[type="submit"] { width: 100%; }
+@media (pointer: coarse) {
+  .controls > button, .library > button { min-height: 44px; }
+  .card :global(.composer-head-tools .canvas-utility-tools) > button { min-height: 44px; min-width: 44px; }
+}
+@media (forced-colors: active) {
+  :global(.build-flow-surface .react-flow__node-privateStep):focus-visible .card,
+  :global(.build-flow-surface .react-flow__node-privateStep) .card:global(.active) { outline: 2px solid Highlight; }
+}
+
+.access { position: relative; }
+.notice, .hint {
+  position: absolute; right: 0; top: calc(100% + 6px); width: min(320px, 76vw);
+  border-radius: var(--v2-radius-md); padding: 12px; background: var(--v2-paper); color: var(--v2-ink);
+  border: 1px solid var(--v2-line); font: var(--v2-text-body);
+}
+.hint { pointer-events: none; visibility: hidden; }
+.icon:is(:hover, :focus-visible) + .hint:not(:has(+ .notice)) { visibility: visible; }
+.notice { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+.notice p { margin: 0; }
+.notice > button { border: 0; padding: 6px; background: transparent; color: var(--v2-link); cursor: pointer; }
+.chat {
+  flex: 1; min-height: 0; overflow: auto; padding: 0 clamp(12px,4%,32px);
+  display: flex; flex-direction: column; align-items: center; container: private-chat / inline-size;
+  background: radial-gradient(ellipse at 50% 40%, var(--v2-soft), var(--v2-bg) 75%);
+  color: var(--v2-ink); font: var(--v2-text-body);
+}
+.chat > div { flex: 1 0 auto; max-width: 680px; }
+.chat textarea, .chat textarea:focus {
+  background: transparent; color: var(--v2-ink); border: 0; outline: 0; padding: 4px;
+  resize: vertical; font: 400 17px/1.55 var(--v2-font-sans);
+}
+.chat textarea::placeholder { color: var(--v2-muted); }
+.chat .controls { border: 0; background: transparent; justify-content: center; padding: 0; gap: 8px; }
+.chatCard {
+  flex: 1 0 100%; min-width: 0; padding: 16px; background: var(--v2-paper);
+  border: 1px solid var(--v2-line); border-radius: var(--v2-radius-lg);
+}
+.chatCard > strong { display: block; font: var(--v2-text-panel); margin-bottom: 12px; }
+.chatCard > fieldset > div { padding: 0; }
+@container private-chat (max-width: 460px) {
+  .chat > div { padding: 16px 0; gap: 16px; }
+  .chat h1 { font-size: 30px; }
+  .chat p { font-size: 14px; }
+}
+.chatCard > button { float: right; }
+.chatCard[data-selected] { border-color: var(--v2-link); }
+.notice { max-height: min(45vh, 300px); overflow: auto; }
+.caption {
+  position: absolute; right: calc(100% + 10px); top: 0; text-align: right; width: min(230px, 55vw);
+  font: var(--v2-text-label); color: var(--v2-muted); pointer-events: none;
+}

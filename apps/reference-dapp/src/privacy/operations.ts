@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import * as sdk from '@cloak.dev/sdk';
 import { getAddressEncoder, getBase58Decoder, getProgramDerivedAddress, address as kitAddress } from '@solana/kit';
-import { JUPITER_SOLANA_MAINNET } from '@defi-workflow-engine/action-registry';
+import { JUPITER_SOLANA_MAINNET, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import type { ManagedDeposit } from '../server/cloak-deposit';
 import type { CloakAccount } from './account';
 import type { AccountScan } from './recovery';
@@ -127,18 +127,60 @@ async function publicBalance(rpc: sdk.CloakRpc, owner: string, asset: PrivacyAss
   const source = await associatedTokenAccount(owner, privacyMint(asset));
   const { value } = await rpc.getTokenAccountsByOwner(sdk.toAddress(owner), { mint: sdk.toAddress(privacyMint(asset)) },
     { commitment: 'confirmed', encoding: 'jsonParsed' }).send({ abortSignal: signal });
-  let total = 0n;
-  for (const entry of value as readonly { pubkey: string; account: { data: { parsed?: { info?: { tokenAmount?: { amount?: string } } } } } }[]) {
-    if (entry.pubkey !== source) continue;
-    const amount = entry.account.data.parsed?.info?.tokenAmount?.amount;
-    if (typeof amount !== 'string' || !/^\d+$/.test(amount)) return refuse('CLOAK_PUBLIC_BALANCE_UNAVAILABLE');
-    total += BigInt(amount);
+  const matches = value.filter(entry => entry.pubkey === source);
+  if (!matches.length) return { asset: 0n, lamports: BigInt(lamports) };
+  const info = matches[0]!.account.data.parsed?.info;
+  const amount = info?.tokenAmount?.amount;
+  if (matches.length !== 1 || info?.owner !== owner || info?.mint !== privacyMint(asset) || info?.state !== 'initialized' ||
+      Number(info?.tokenAmount?.decimals) !== SOLANA_MAINNET_TOKENS[asset].decimals ||
+      typeof amount !== 'string' || !/^\d+$/.test(amount)) return refuse('CLOAK_PUBLIC_BALANCE_UNAVAILABLE');
+  return { asset: BigInt(amount), lamports: BigInt(lamports) };
+}
+
+// Both the picker and Review use the connected account's native balance or its exact source ATA.
+// The wallet must also keep Solana's minimum. External SPL deposits can require a lookup table and vault ATA.
+async function depositFunding(account: CloakAccount, asset: PrivacyAsset, rpc: sdk.CloakRpc, signal: AbortSignal) {
+  const mode = privacyWalletMode(account.session) ?? refuse('CLOAK_WALLET_DEPOSIT_UNSUPPORTED');
+  const balance = await retryRead(() => publicBalance(rpc, account.address, asset, signal), signal)
+    .catch(() => refuse('CLOAK_PUBLIC_BALANCE_UNAVAILABLE'));
+  const rent = await retryRead(() => depositRent(rpc, signal), signal).catch(() => refuse('CLOAK_PUBLIC_BALANCE_UNAVAILABLE'));
+  const externalFee = DEPOSIT_FEES_LAMPORTS + rent.accounts;
+  const networkFee = externalFee + (asset !== 'SOL' && mode === 'full' ? 2_039_280n + 5_000n + rent.table : 0n);
+  const remaining = balance.lamports - networkFee - rent.keep;
+  if (remaining < 0n) refuse('CLOAK_NETWORK_FEE_UNAVAILABLE');
+  return { mode, balance, networkFee, externalFee, maximum: asset === 'SOL' ? remaining : balance.asset };
+}
+
+const readFee = (rpc: sdk.CloakRpc, asset: PrivacyAsset, signal: AbortSignal) =>
+  retryRead(() => sdk.readPoolFeeConfig(rpc, sdk.toAddress(privacyMint(asset)), sdk.CLOAK_PROGRAM_ID), signal)
+    .catch(() => refuse('CLOAK_FEE_UNAVAILABLE'));
+
+export type AmountRange = { minimum: bigint; maximum: bigint };
+export function percentageUnits(range: AmountRange, percent: 25 | 50 | 75 | 100) {
+  const units = range.maximum * BigInt(percent) / 100n;
+  return units >= range.minimum ? units : null;
+}
+
+/** Read-only limits for one operation. Only unreserved, verified notes fit the two-input circuit.
+ * Withdrawals are entered as net received, swaps as gross SOL sold. */
+export async function operationRange(account: CloakAccount, scan: AccountScan, kind: OperationKind, asset: PrivacyAsset, cancel: AbortSignal): Promise<AmountRange> {
+  account.check();
+  const signal = AbortSignal.any([cancel, account.expired, AbortSignal.timeout(20_000)]);
+  if (kind === 'deposit') {
+    const { maximum } = await depositFunding(account, asset, cloakRpc(), signal);
+    return { minimum: MINIMUM_DEPOSIT[asset], maximum };
   }
-  return { asset: total, lamports: BigInt(lamports) };
+  if (kind === 'swap' && asset !== 'SOL') return refuse('CLOAK_SWAP_PAIR_UNSUPPORTED');
+  const gross = spendableInOne(scan.notes, asset);
+  if (kind === 'transfer' || !gross) return { minimum: 1n, maximum: gross };
+  const fee = await readFee(cloakRpc(), asset, signal);
+  const net = sdk.withdrawalNetFor(gross, fee);
+  if (!net) return refuse('CLOAK_AMOUNT_BELOW_FEE');
+  return kind === 'withdraw' ? { minimum: 1n, maximum: net } : { minimum: sdk.withdrawalGrossFor(1n, fee), maximum: gross };
 }
 
 /** Preparation: everything the Review shows, read now. Nothing is signed or reserved here. */
-export async function prepareOperation(account: CloakAccount, scan: AccountScan, intent: OperationIntent): Promise<OperationPlan> {
+export async function prepareOperation(account: CloakAccount, scan: AccountScan, intent: OperationIntent, expectedMaximum?: bigint): Promise<OperationPlan> {
   account.check();
   // BUILD-PRIVACY-009: FloFi's same-origin RPC route; the public endpoint refuses browser origins.
   let client: sdk.CloakRpc | undefined;
@@ -150,19 +192,13 @@ export async function prepareOperation(account: CloakAccount, scan: AccountScan,
   let externalFee: bigint | undefined;
   switch (intent.kind) {
     case 'deposit': {
-      const mode = privacyWalletMode(account.session);
-      if (!mode) refuse('CLOAK_WALLET_DEPOSIT_UNSUPPORTED');
       if (intent.amount < MINIMUM_DEPOSIT[intent.asset]) refuse('CLOAK_DEPOSIT_BELOW_MINIMUM');
-      const balance = await retryRead(() => publicBalance(rpc(), account.address, intent.asset, signal), signal)
-        .catch(cause => cause instanceof CloakOperationError ? Promise.reject(cause) : refuse('CLOAK_PUBLIC_BALANCE_UNAVAILABLE'));
-      const rent = await retryRead(() => depositRent(rpc(), signal), signal).catch(() => refuse('CLOAK_PUBLIC_BALANCE_UNAVAILABLE'));
-      // An SPL deposit from an external wallet may have to create the SDK's own lookup table first (one more signature and its rent).
-      // The server allows at most 2,039,280 extra lamports for creation of the SPL vault ATA.
-      externalFee = DEPOSIT_FEES_LAMPORTS + rent.accounts;
-      const networkFee = externalFee + (intent.asset !== 'SOL' && mode === 'full' ? 2_039_280n + 5_000n + rent.table : 0n);
+      const funding = await depositFunding(account, intent.asset, rpc(), signal);
+      const { mode, balance, networkFee, maximum } = funding;
+      externalFee = funding.externalFee;
+      if (expectedMaximum !== undefined && expectedMaximum !== maximum) refuse('CLOAK_REVIEW_CHANGED');
       if (balance.asset < intent.amount) refuse('CLOAK_PUBLIC_BALANCE_INSUFFICIENT');
-      // The wallet must also keep Solana's minimum for an account: a deposit that leaves less fails on chain.
-      if (balance.lamports < networkFee + rent.keep + (intent.asset === 'SOL' ? intent.amount : 0n)) refuse('CLOAK_NETWORK_FEE_UNAVAILABLE');
+      if (maximum < intent.amount) refuse('CLOAK_NETWORK_FEE_UNAVAILABLE');
       if (mode === 'messages') {
         const { owner, nk } = account.keys();
         const { utxo, noteSalt } = await sdk.createRecoverableDepositUtxo({ amount: intent.amount, viewingKeyNk: nk, ownerUtxoKeypair: owner,
@@ -194,7 +230,9 @@ export async function prepareOperation(account: CloakAccount, scan: AccountScan,
     case 'withdraw': {
       if (!BASE58.test(intent.recipient.trim())) refuse('CLOAK_RECIPIENT_INVALID');
       try { sdk.toAddress(intent.recipient.trim()); } catch { return refuse('CLOAK_RECIPIENT_INVALID'); }
-      const fee = await retryRead(() => sdk.readPoolFeeConfig(rpc(), sdk.toAddress(privacyMint(intent.asset)), sdk.CLOAK_PROGRAM_ID), signal).catch(() => refuse('CLOAK_FEE_UNAVAILABLE'));
+      const fee = await readFee(rpc(), intent.asset, signal);
+      if (expectedMaximum !== undefined && expectedMaximum !== sdk.withdrawalNetFor(spendableInOne(scan.notes, intent.asset), fee))
+        refuse('CLOAK_REVIEW_CHANGED');
       let inputs: sdk.Utxo[] | null, gross: bigint;
       if (intent.amount === 'max') {
         // "All" in one operation: the two largest notes, entirely; nothing private is left behind from them.
@@ -217,7 +255,7 @@ export async function prepareOperation(account: CloakAccount, scan: AccountScan,
       // SDK: swap input is SOL only (the pool is wSOL-locked); the output goes to the wallet's public token account.
       if (!['USDC', 'USDT'].includes(intent.output)) refuse('CLOAK_SWAP_PAIR_UNSUPPORTED');
       if (intent.amount <= 0n || !Number.isInteger(intent.slippageBps) || intent.slippageBps < 1 || intent.slippageBps > 1_000) refuse('CLOAK_AMOUNT_INVALID');
-      const fee = await retryRead(() => sdk.readPoolFeeConfig(rpc(), sdk.toAddress(privacyMint('SOL')), sdk.CLOAK_PROGRAM_ID), signal).catch(() => refuse('CLOAK_FEE_UNAVAILABLE'));
+      const fee = await readFee(rpc(), 'SOL', signal);
       const net = sdk.withdrawalNetFor(intent.amount, fee);
       if (net <= 0n) refuse('CLOAK_AMOUNT_BELOW_FEE');
       const inputs = selectInputs(scan.notes, 'SOL', intent.amount) ?? refuse(spendableInOne(scan.notes, 'SOL') < scan.amounts.SOL ? 'CLOAK_CONSOLIDATION_REQUIRED' : 'CLOAK_PRIVATE_BALANCE_INSUFFICIENT');
