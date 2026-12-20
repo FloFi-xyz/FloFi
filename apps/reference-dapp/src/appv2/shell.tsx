@@ -105,6 +105,8 @@ export function AppV2Shell({ view }: { view: ShellView }) {
   const [visit, setVisit] = useState<readonly VisitConversation[]>([]);
   // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P05): the kept conversation being read back after a click in Recents (immediate feedback).
   const [opening, setOpening] = useState<string | null>(null);
+  // P01: while the first-access tour is open, the rest of the frame is inert (the tour is a modal layer; this shell owns these elements' `inert`).
+  const [tourOpen, setTourOpen] = useState(false);
 
   /**
    * Recentes and the account's history (`recents.ts`, `conversation-sync.ts`): the conversation shown is recorded from the first message the person
@@ -328,10 +330,10 @@ export function AppV2Shell({ view }: { view: ShellView }) {
   return <div ref={setFrame} data-appv2="" className={styles.root} data-rail={rail || undefined} data-drawer={overlay || undefined} data-resizing={resizing || undefined} data-area={view.area}
     style={{ '--v2-sidebar-width': `${sidebarState.width}px` } as CSSProperties} inert={!view.interactive} onClickCapture={keepInV2}>
     {/* APPV2 (FRONTEND-UX-4): to the main column, which every area has (the Editor's own workspace is hidden and inert while the Canvas is closed). */}
-    <a className={styles.skip} href="#appv2-main">{tr('Skip to workspace')}</a>
+    <a className={styles.skip} href="#appv2-main" inert={tourOpen || undefined}>{tr('Skip to workspace')}</a>
 
-    <div className={styles.backdrop} aria-hidden="true" onClick={() => closeDrawer()}/>
-    <aside ref={sidebar} id={sidebarId} className={styles.sidebar} aria-label={tr('FloFi navigation')} inert={compact && !drawer}
+    <div className={styles.backdrop} aria-hidden="true" inert={tourOpen || undefined} onClick={() => closeDrawer()}/>
+    <aside ref={sidebar} id={sidebarId} className={styles.sidebar} aria-label={tr('FloFi navigation')} inert={compact && !drawer || tourOpen}
       {...overlay ? { role: 'dialog', 'aria-modal': true } : {}}>
       <div className={styles.brand}>
         <Link href={routePath('/app')} className={styles.logo} aria-label={tr('FloFi — go to the conversation')} tabIndex={rail ? -1 : undefined} onClick={() => { closeDrawer(); goHome(); }}><FloFiLogo/></Link>
@@ -390,7 +392,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
     </aside>
 
     {/* The skip link's target (FRONTEND-UX-4): focusable from that link, never a Tab stop. */}
-    <div id="appv2-main" className={styles.main} tabIndex={-1} inert={overlay}>
+    <div id="appv2-main" className={styles.main} tabIndex={-1} inert={overlay || tourOpen}>
       {/* Phone width: the bar that opens the drawer. */}
       <div className={styles.bar}>
         <button ref={opener} type="button" className={styles.iconButton} data-tour="menu" aria-label={tr('Open sidebar')} aria-expanded={drawer} aria-controls={sidebarId}
@@ -428,6 +430,6 @@ export function AppV2Shell({ view }: { view: ShellView }) {
     {/* BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P01): the first-access tour, once per new account, over the real elements above (`tour.tsx`). */}
     <ProductTour frame={frame} scope={bootstrap.productTour ?? null} conversation={shown} chatStart={view.area === 'chat'} interactive={view.interactive}
       idle={!view.draft.trim() && !hasMessages && !view.conversation.busy && opening === null}
-      writeExample={text => { if (view.draft.trim() || view.conversation.busy) return false; view.setDraft(text); return true; }}/>
+      writeExample={text => { if (view.draft.trim() || view.conversation.busy) return false; view.setDraft(text); return true; }} onOpenChange={setTourOpen}/>
   </div>;
 }

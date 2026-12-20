@@ -713,38 +713,51 @@ test('BETA-UX-INTELLIGENCE: Privy Solana login keeps the header on the verified 
 /**
  * BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P01): a NEW account's first access opens the four-step tour over the real V2 elements, once consent was
  * answered; Back, Next and Try an example work (the example is written, never sent); completed and skipped are kept for the account across a
- * reload, a sign-out and a new sign-in; at phone width the sidebar's steps point at the menu button, and the card stays on screen. V2 only.
+ * reload; at phone width the sidebar's steps point at the menu button, and the card stays on screen. V2 only: defined in the public-scope
+ * profile (auth-wallets-public), which serves V2; the rollback profile neither runs nor skips it. Each journey is its own test on the suite's
+ * guarded browser context (loopback only).
  */
-async function tourCard(page: Page) { return page.locator('[data-tour-layer] [role="dialog"]'); }
+const tourCard = (page: Page) => page.locator('[data-tour-layer] [role="dialog"]');
 async function expectSpotlightOn(page: Page, target: Locator) {
   const ring = page.locator('[data-tour-ring]'), box = (await target.boundingBox())!;
   await expect.poll(async () => { const r = await ring.boundingBox(); return r ? Math.abs(r.x + r.width / 2 - (box.x + box.width / 2)) < 8 && Math.abs(r.y + r.height / 2 - (box.y + box.height / 2)) < 8 : false; }).toBe(true);
 }
 async function expectCardInView(page: Page) {
-  const box = (await (await tourCard(page)).boundingBox())!, view = page.viewportSize()!;
+  const box = (await tourCard(page).boundingBox())!, view = page.viewportSize()!;
   expect(box.x).toBeGreaterThanOrEqual(0); expect(box.y).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(view.width); expect(box.y + box.height).toBeLessThanOrEqual(view.height);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 }
-test('ONBOARDING-RESPONSIVE: a new account’s first access opens the tour over real V2 elements, once, after consent; desktop and phone', async ({ page, browser }) => {
-  test.skip(!v2Shell, 'The tour is part of V2; the rollback shell has none');
-  await setup(page, { google: 'e2e-tour-desktop' }, { tour: true, theme: 'light' });
-  await page.setViewportSize({ width: 1280, height: 800 });
+/** The tour stays closed: the start of the conversation is ready and idle, and well past the moment the tour would have opened. */
+async function expectNoTour(page: Page) {
+  await page.locator('[data-appv2][data-area="chat"] main#workspace[data-ready]').waitFor();
+  await page.waitForTimeout(5000);
+  await expect(tourCard(page)).toHaveCount(0);
+}
+async function newAccountAtApp(page: Page, google: string, options: Parameters<typeof setup>[2]) {
+  expect(ROLLBACK_SHELL, 'the tour profile must serve V2').toBe(false);
+  await setup(page, { google }, { ...options, tour: true });
   await googleSignIn(page);
   await expect(page).toHaveURL(/\/(app|onboarding\/wallets)$/);
   await page.goto('/app');
-  const card = await tourCard(page), app = page.locator('[data-appv2]');
-  // Consent first: the Privacy & Memory notice is answered before the tour opens.
+}
+if (process.env.FLOFI_E2E_NETWORK_SCOPE === 'PUBLIC_MAINNET') test('ONBOARDING-RESPONSIVE: a new account’s first access opens the tour over real V2 elements, once, after consent (desktop)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await newAccountAtApp(page, 'e2e-tour-desktop', { theme: 'light' });
+  const card = tourCard(page), app = page.locator('[data-appv2]');
+  // Consent first: the Privacy & Memory notice is open and the tour waits behind it until it is answered.
   const notice = page.getByRole('dialog', { name: 'Privacy & Memory' });
-  if (await notice.isVisible().catch(() => false)) {
-    await page.waitForTimeout(1500);
-    await expect(card).toHaveCount(0);
-    await notice.getByRole('button', { name: 'Not now' }).click();
-  }
-  await expect(card).toBeVisible({ timeout: 10_000 });
+  await expect(notice).toBeVisible();
+  await page.locator('[data-appv2] main#workspace[data-ready]').waitFor();
+  await page.waitForTimeout(3000);
+  await expect(card).toHaveCount(0);
+  await notice.getByRole('button', { name: 'Not now' }).click();
+  await expect(card).toBeVisible({ timeout: 15_000 });
   await expect(card).toHaveAccessibleName('Your wallets, in one place');
   await expectSpotlightOn(page, app.locator('[data-tour="wallets"]'));
   await expectCardInView(page);
+  // A modal layer: what is under the dim is inert until the tour closes.
+  expect(await page.locator('[data-appv2] > aside').evaluate(element => (element as HTMLElement).inert)).toBe(true);
   await card.getByRole('button', { name: 'Next' }).click();
   await expect(card).toHaveAccessibleName('See every step');
   await expectSpotlightOn(page, app.locator('[data-tour="canvas"]'));
@@ -754,8 +767,6 @@ test('ONBOARDING-RESPONSIVE: a new account’s first access opens the tour over 
   await page.keyboard.press('ArrowRight');
   await expect(card).toHaveAccessibleName('Automate what you repeat');
   await expectSpotlightOn(page, app.locator('[data-tour="automations"]'));
-  // A modal layer: what is under the dim is inert until the tour closes.
-  expect(await page.locator('[data-appv2] > aside').evaluate(element => (element as HTMLElement).inert)).toBe(true);
   await card.getByRole('button', { name: 'Next' }).click();
   await expect(card).toHaveAccessibleName('What do you want to do first?');
   await expect(card.getByRole('button', { name: 'Skip' })).toHaveCount(0);
@@ -763,42 +774,42 @@ test('ONBOARDING-RESPONSIVE: a new account’s first access opens the tour over 
   await expectCardInView(page);
   const sent: string[] = [];
   page.on('request', request => { if (request.method() === 'POST' && request.postData()?.includes('What can I do with FloFi?')) sent.push(request.url()); });
-  await card.getByRole('button', { name: 'Try an example' }).click();
+  // Held Enter on "Try an example": the example is written, focus goes to the composer, and the key's repeats send nothing.
+  await card.getByRole('button', { name: 'Try an example' }).focus();
+  await page.keyboard.down('Enter');
+  await page.waitForTimeout(1200);
+  await page.keyboard.up('Enter');
   await expect(card).toHaveCount(0);
   const composer = app.getByRole('textbox', { name: 'Describe the operation' });
   await expect(composer).toHaveValue('What can I do with FloFi?');
   await expect(composer).toBeFocused();
-  await page.waitForTimeout(1500);
+  await expect(page.locator('[data-appv2]')).toHaveAttribute('data-area', 'chat');
   expect(sent).toEqual([]);
-  // Completed: never again for this account — a reload, then signing out and in again.
+  // Completed: never again for this account in this browser.
+  await composer.fill('');
   await page.reload();
-  await page.waitForTimeout(2500);
+  await expectNoTour(page);
+});
+if (process.env.FLOFI_E2E_NETWORK_SCOPE === 'PUBLIC_MAINNET') test('ONBOARDING-RESPONSIVE: at phone width in Portuguese and dark, the tour points at the menu button, stays on screen, and Escape skips it for good', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await newAccountAtApp(page, 'e2e-tour-phone', { theme: 'dark', language: 'PT' });
+  const notice = page.getByRole('dialog', { name: 'Privacidade e memória' });
+  await expect(notice).toBeVisible();
+  await notice.getByRole('button', { name: /^(Agora não|Not now)$/ }).click();
+  const card = tourCard(page);
+  await expect(card).toBeVisible({ timeout: 15_000 });
+  await expect(card).toHaveAccessibleName('Suas carteiras, em um só lugar');
+  await expect(card).toContainText('Abra o menu para encontrá-las.');
+  await expectSpotlightOn(page, page.locator('[data-appv2] [data-tour="menu"]'));
+  await expectCardInView(page);
+  await card.getByRole('button', { name: 'Próxima' }).click();
+  await expect(card).toHaveAccessibleName('Veja cada passo');
+  await expectCardInView(page);
+  await page.keyboard.press('Escape');
   await expect(card).toHaveCount(0);
-
-  // Phone width, a second new account, in Portuguese and dark: the sidebar's steps point at the menu button; Escape skips, and it stays skipped.
-  const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  try {
-    await setup(phone, { google: 'e2e-tour-phone' }, { tour: true, theme: 'dark', language: 'PT' });
-    await googleSignIn(phone);
-    await expect(phone).toHaveURL(/\/(app|onboarding\/wallets)$/);
-    await phone.goto('/app');
-    const mobileNotice = phone.getByRole('dialog', { name: /Privacidade/ });
-    if (await mobileNotice.isVisible().catch(() => false)) await mobileNotice.getByRole('button', { name: /^(Agora não|Not now)$/ }).click();
-    const mobileCard = await tourCard(phone);
-    await expect(mobileCard).toBeVisible({ timeout: 10_000 });
-    await expect(mobileCard).toHaveAccessibleName('Suas carteiras, em um só lugar');
-    await expect(mobileCard).toContainText('Abra o menu para encontrá-las.');
-    await expectSpotlightOn(phone, phone.locator('[data-appv2] [data-tour="menu"]'));
-    await expectCardInView(phone);
-    await mobileCard.getByRole('button', { name: 'Próxima' }).click();
-    await expect(mobileCard).toHaveAccessibleName('Veja cada passo');
-    await expectCardInView(phone);
-    await phone.keyboard.press('Escape');
-    await expect(mobileCard).toHaveCount(0);
-    await phone.reload();
-    await phone.waitForTimeout(2500);
-    await expect(mobileCard).toHaveCount(0);
-  } finally { await phone.close(); }
+  await expect(page.locator('[data-tour="chat"] textarea')).toBeFocused();
+  await page.reload();
+  await expectNoTour(page);
 });
 
 test('BUILD-FLOFI-UX-FIX-003: Settings opens with its final rows and size — My account when signed in, Sign in otherwise — and never reflows', async ({ page, context }) => {

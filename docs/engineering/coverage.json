@@ -11891,7 +11891,9 @@
         "app.appv2.catalog"
       ],
       "gaps": [
-        "The first-access tour's completed or skipped outcome is kept per FloFi account in the browser's storage (under the account's opaque scope), not on the server: a new account that opens FloFi on a second device within its first 30 days may see the tour there once. No real device, hosted deployment or production account has exercised it; browser evidence is the MOCKED loopback account suite."
+        "The first-access tour's completed or skipped outcome is kept per FloFi account in this browser's storage, under the tour's own server-derived key (not on the server): a new account that opens FloFi on a second device within its first 30 days may see the tour there once. No real device, hosted deployment or production account has exercised it.",
+        "Browser evidence for the tour is the auth-wallets-public profile only (MOCKED loopback accounts, V2); the rollback auth-wallets profile does not define those tests.",
+        "On-screen keyboard resizing (interactive-widget=resizes-content on V2 /app documents) is unverified: headless Chromium has no virtual keyboard, so product-v2 checks the viewport contract only."
       ]
     },
     {

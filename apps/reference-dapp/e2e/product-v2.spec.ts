@@ -58,9 +58,9 @@ test('V2 sidebar, portfolio, history, Telegram, privacy and saved preferences', 
 /**
  * BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P02): representative V2 screens on the reference phone, tablet and desktop widths — no page wider than
  * its window; on the Canvas at phone width the Create · Simulate · Execute names stay and "Add step" opens inside the screen; a phone held sideways
- * keeps room for the Canvas; the on-screen keyboard resizes the page instead of covering the composer.
+ * keeps room for the Canvas; /app declares the resize-on-keyboard viewport (headless Chromium has no on-screen keyboard: the contract only).
  */
-test('V2 fits phone, tablet and desktop widths: pages, Canvas menu and stages, landscape Canvas and keyboard', async ({ page }) => {
+test('V2 fits phone, tablet and desktop widths: pages, Canvas menu and stages, landscape Canvas and the keyboard viewport contract', async ({ page }) => {
   const app = page.locator('[data-appv2]');
   const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && (document.querySelector('[data-appv2]')?.scrollWidth ?? 0) <= innerWidth);
   await page.goto('/app');

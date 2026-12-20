@@ -90,8 +90,8 @@ function AddStep({ head }: { head: CanvasHeadView }) {
       if (canvas && box.left < canvas.left + 8) element.style.maxWidth = `${Math.max(200, Math.floor(box.right - canvas.left - 8))}px`;
     };
     fit();
-    window.addEventListener('resize', fit);
-    return () => window.removeEventListener('resize', fit);
+    window.addEventListener('resize', fit); window.visualViewport?.addEventListener('resize', fit);
+    return () => { window.removeEventListener('resize', fit); window.visualViewport?.removeEventListener('resize', fit); };
   }, [open]);
   const name = (action: string) => tr(NAMES[action] ?? action);
   const groups = menuRows(head.groups.flat(), query, name);

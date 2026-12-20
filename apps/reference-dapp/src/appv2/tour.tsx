@@ -126,10 +126,13 @@ export type ProductTourProps = {
   readonly idle: boolean;
   /** Writes the example question into the existing composer (never sends it); false when the composer is no longer empty. */
   readonly writeExample: (text: string) => boolean;
+  /** Whether the tour is open: the shell makes the rest of its frame inert meanwhile (it owns those elements' `inert`). */
+  readonly onOpenChange?: (open: boolean) => void;
 };
 
-export function ProductTour({ frame, scope, conversation, chatStart, interactive, idle, writeExample }: ProductTourProps) {
+export function ProductTour({ frame, scope, conversation, chatStart, interactive, idle, writeExample, onOpenChange }: ProductTourProps) {
   const [open, setOpen] = useState(false);
+  useEffect(() => { onOpenChange?.(open); }, [open, onOpenChange]);
   // The shell's key for this page (account deletion removes its record); records whose window has passed are removed.
   useEffect(() => { registerTourScope(scope); pruneTourRecords(); return () => registerTourScope(null); }, [scope]);
   // Opens by itself once the conditions hold, the page has settled and the person has not just done something; checked again until then.
@@ -178,22 +181,19 @@ function TourLayer({ frame, finish, writeExample }: { frame: HTMLElement; finish
   const [hole, setHole] = useState<Rect | null>(null);
   const [place, setPlace] = useState<Placement | null>(null);
   const card = useRef<HTMLDivElement>(null), probe = useRef<HTMLDivElement>(null), primary = useRef<HTMLButtonElement>(null);
-  const returnTo = useRef<Element | null>(null), layer = useRef<HTMLDivElement>(null);
+  const returnTo = useRef<Element | null>(null);
   const last = index === ORDER.length - 1;
   const reduced = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  // A modal layer: the rest of the V2 frame is inert while the tour is open (no Tab, pointer or screen reader reaches under the dim), Escape
-  // skips from anywhere, and focus returns where it was — or to the composer, the start of the conversation — when the tour closes.
+  // A modal layer: the shell makes the rest of the V2 frame inert while the tour is open (no Tab, pointer or screen reader reaches under the dim),
+  // Escape skips from anywhere, and focus returns where it was — or to the composer, the start of the conversation — when the tour closes.
   useEffect(() => {
     const before = document.activeElement;
     returnTo.current = before instanceof HTMLElement && before !== document.body && before.id !== 'appv2-main' ? before : null;
-    const others = [...frame.children].filter((child): child is HTMLElement => child instanceof HTMLElement && child !== layer.current && !child.inert);
-    for (const element of others) element.inert = true;
     const escape = (event: globalThis.KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); finish('SKIPPED'); } };
     document.addEventListener('keydown', escape);
     return () => {
       document.removeEventListener('keydown', escape);
-      for (const element of others) element.inert = false;
       const back = returnTo.current?.isConnected ? returnTo.current : frame.querySelector<HTMLElement>('[data-tour="chat"] textarea') ?? frame.querySelector<HTMLElement>('#workspace');
       if (back instanceof HTMLElement) requestAnimationFrame(() => back.focus({ preventScroll: true }));
     };
@@ -265,7 +265,7 @@ function TourLayer({ frame, finish, writeExample }: { frame: HTMLElement; finish
   const ready = place !== null && (target !== null || waited);
   // Focus moves to the step's main action once its card is shown (a hidden card cannot take focus).
   useEffect(() => { if (ready) primary.current?.focus({ preventScroll: true }); }, [index, ready]);
-  return <div ref={layer} className={styles.layer} data-tour-layer="" data-step={step} onKeyDown={onKeyDown}>
+  return <div className={styles.layer} data-tour-layer="" data-step={step} onKeyDown={onKeyDown}>
     {/* The device's safe-area insets, read by the placement (CSS env() is not readable from script). */}
     <div ref={probe} className={styles.probe} aria-hidden="true"/>
     {/* The dim, with the element left clear; clicks on it do nothing (the tour is closed by its own controls or Escape). */}

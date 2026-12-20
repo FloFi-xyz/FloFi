@@ -52,10 +52,15 @@ import '../../appv2/tokens.css';
  * never swaps one interface for another.
  */
 /**
- * BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P02): an on-screen keyboard resizes the page instead of covering it (browsers that support it), so V2's
- * frame — as tall as the viewport (`100dvh`) — keeps the conversation's composer above the keyboard. Zoom stays the person's (nothing is locked).
+ * BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P02): on V2's /app documents, an on-screen keyboard resizes the page instead of covering it (browsers that
+ * support it), so V2's frame — as tall as the viewport (`100dvh`) — keeps the conversation's composer above the keyboard. Every other page of
+ * this segment (/approve, /connections, /mcp/approve) and the rollback presentation keep the default viewport. Zoom stays the person's.
  */
-export const viewport: Viewport = { width: 'device-width', initialScale: 1, interactiveWidget: 'resizes-content' };
+export async function generateViewport(): Promise<Viewport> {
+  const pathname = (await headers()).get('x-flofi-pathname') ?? '';
+  const v2 = !legacyAppSurface(process.env) && (pathname === '/app' || pathname.startsWith('/app/'));
+  return { width: 'device-width', initialScale: 1, ...v2 ? { interactiveWidget: 'resizes-content' as const } : {} };
+}
 
 export default async function ProductLayout({ children }: { children: ReactNode }) {
   await connection();
