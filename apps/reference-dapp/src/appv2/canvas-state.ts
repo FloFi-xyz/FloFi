@@ -61,10 +61,16 @@ export const canvasState = () => state;
  * Cloak). A request only opens that panel: it unlocks, signs, sends and executes nothing, and the panel itself keeps its own eligibility.
  */
 export const PRIVATE_WORKFLOW_REQUEST = 'flofi:private-workflow-request';
-let privateRequested = false;
-export function requestPrivateWorkflow() {
-  privateRequested = true;
+/** A request is for the Canvas the person is opening now: one not taken within this long (the panel was not offered) lapses. */
+export const PRIVATE_WORKFLOW_REQUEST_MS = 8000;
+let privateRequestedAt = 0;
+export function requestPrivateWorkflow(now = Date.now()) {
+  privateRequestedAt = now;
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(PRIVATE_WORKFLOW_REQUEST));
 }
-/** Whether the private-workflow panel was asked to open (taken once, by the panel). */
-export function takePrivateWorkflowRequest() { const asked = privateRequested; privateRequested = false; return asked; }
+/** Whether the private-workflow panel was asked to open, just now (taken once, by the panel). */
+export function takePrivateWorkflowRequest(now = Date.now()) {
+  const asked = privateRequestedAt > 0 && now - privateRequestedAt <= PRIVATE_WORKFLOW_REQUEST_MS;
+  privateRequestedAt = 0;
+  return asked;
+}

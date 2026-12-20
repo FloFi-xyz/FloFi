@@ -261,4 +261,5 @@ export const portugueseAppV2: Readonly<Record<string, string>> = {
   'Private *workflows*': 'Fluxos *privados*',
   'Access supported private operations powered by Cloak.': 'Acesse operações privadas compatíveis com a Cloak.',
   'Private workflow': 'Fluxo privado',
+  'Deleting your account…': 'Excluindo sua conta…',
 };

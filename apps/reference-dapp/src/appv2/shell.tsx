@@ -118,10 +118,28 @@ export function AppV2Shell({ view }: { view: ShellView }) {
     const phone = window.matchMedia('(max-width: 900px) and (pointer: coarse)');
     const editing = (element: Element | null) => element instanceof HTMLElement && Boolean(element.closest('.react-flow'))
       && (element.isContentEditable || element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement && !/^(checkbox|radio|button|submit|range|color|file)$/.test(element.type));
+    // The on-screen keyboard is open when the visible height has dropped well below the tallest seen in this orientation (it shrinks the visual
+    // viewport on iOS, and the layout too where the page resizes for it). Focus alone is not enough: a keyboard hidden by the system's back
+    // gesture leaves the field focused. Without a measurable drop, nothing steps aside (as before).
+    const height = () => window.visualViewport?.height ?? window.innerHeight;
+    let tallest = height(), landscape = window.innerWidth > window.innerHeight;
     let timer = 0;
-    const update = () => { window.clearTimeout(timer); timer = window.setTimeout(() => setTyping(phone.matches && editing(document.activeElement)), 60); };
+    const update = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const now = window.innerWidth > window.innerHeight;
+        if (now !== landscape) { landscape = now; tallest = height(); }
+        if (!editing(document.activeElement)) tallest = Math.max(tallest, height());
+        setTyping(phone.matches && editing(document.activeElement) && height() < tallest * 0.8);
+      }, 60);
+    };
+    const visual = window.visualViewport;
     frame.addEventListener('focusin', update); frame.addEventListener('focusout', update); phone.addEventListener('change', update);
-    return () => { window.clearTimeout(timer); frame.removeEventListener('focusin', update); frame.removeEventListener('focusout', update); phone.removeEventListener('change', update); };
+    window.addEventListener('resize', update); visual?.addEventListener('resize', update);
+    return () => {
+      window.clearTimeout(timer); frame.removeEventListener('focusin', update); frame.removeEventListener('focusout', update); phone.removeEventListener('change', update);
+      window.removeEventListener('resize', update); visual?.removeEventListener('resize', update);
+    };
   }, [frame]);
 
   /**
@@ -447,6 +465,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
     <ProductTour frame={frame} scope={bootstrap.productTour ?? null} conversation={shown} chatStart={view.area === 'chat'} interactive={view.interactive}
       canvasOpen={conversing && view.area !== 'chat' && canvasOpen} surface={`${view.pathname}:${view.area}:${canvasOpen ? 'canvas' : ''}`}
       idle={!view.draft.trim() && !hasMessages && !view.conversation.busy && opening === null}
+      busy={view.conversation.busy}
       writeExample={text => { if (view.draft.trim() || view.conversation.busy) return false; view.setDraft(text); return true; }} onOpenChange={setTourOpen}/>
   </div>;
 }

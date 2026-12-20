@@ -13,12 +13,15 @@ const ALLOWED_ORIGINS: ReadonlySet<string> = new Set([APP_ORIGIN, ...process.env
 
 function guardedTest(negativeSelfTest: boolean) {
   // `savedLanguage`: the visitor's saved language (English by default); `null` is a new visitor, who gets the product default (English).
-  return base.extend<{ savedLanguage: Language | null; context: BrowserContext; page: Page; networkGuard: Guard }>({
+  return base.extend<{ savedLanguage: Language | null; touchPhone: boolean; context: BrowserContext; page: Page; networkGuard: Guard }>({
     savedLanguage: ['EN', { option: true }],
-    context: async ({ browser, savedLanguage }, use) => {
+    // BUILD-FLOFI-UX-POLISH-001: a suite may visit as a touch phone (390×844, touch, mobile); the guard below is the same either way.
+    touchPhone: [false, { option: true }],
+    context: async ({ browser, savedLanguage, touchPhone }, use) => {
       const context = await browser.newContext({
         baseURL: APP_ORIGIN,
-        serviceWorkers: 'block', bypassCSP: negativeSelfTest, viewport: { width: 1440, height: 900 },
+        serviceWorkers: 'block', bypassCSP: negativeSelfTest, viewport: touchPhone ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+        ...touchPhone ? { isMobile: true, hasTouch: true } : {},
         colorScheme: 'light', reducedMotion: 'reduce', locale: 'en-US', storageState: returningVisitor(APP_ORIGIN, savedLanguage),
       });
       const unexpected: string[] = [];

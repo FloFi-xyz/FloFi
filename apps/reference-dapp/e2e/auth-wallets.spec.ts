@@ -826,13 +826,15 @@ if (process.env.FLOFI_E2E_NETWORK_SCOPE === 'PUBLIC_MAINNET') test('ONBOARDING-R
  * tour included; Account and sign-in keeps its Log out row whole; Delete account asks in a centred modal dialog that Cancel and Escape dismiss
  * without deleting anything. V2 only (the public profile).
  */
+/** Walks a tour to its end, one step at a time (each click waits for the next step or for the tour to close); its step titles. */
 async function walkTour(page: Page) {
   const card = tourCard(page), seen: string[] = [];
   await expect(card).toBeVisible({ timeout: 15_000 });
   for (let i = 0; i < 8 && await card.count(); i++) {
-    seen.push((await card.locator('h2').textContent())!.trim());
+    const title = (await card.locator('h2').textContent())!.trim();
+    seen.push(title);
     await card.getByRole('button', { name: /^(Next|Done)$/ }).last().click();
-    await page.waitForTimeout(500);
+    await expect.poll(async () => await card.count() === 0 || (await card.locator('h2').textContent())?.trim() !== title).toBe(true);
   }
   await expect(card).toHaveCount(0);
   return seen;
@@ -855,7 +857,8 @@ if (process.env.FLOFI_E2E_NETWORK_SCOPE === 'PUBLIC_MAINNET') test('ONBOARDING-R
   await expectSpotlightOn(page, app.locator('[data-tour="add-step"]'));
   const canvasSteps = await walkTour(page);
   expect(canvasSteps[0]).toBe('Build your workflow');
-  expect(canvasSteps.slice(1).every(step => step === 'Private workflows')).toBe(true);
+  expect(canvasSteps.length).toBeLessThanOrEqual(2);
+  if (canvasSteps.length === 2) expect(canvasSteps[1]).toBe('Private workflows');
   await page.reload();
   await revealCanvas(page);
   await page.waitForTimeout(5000);
@@ -866,10 +869,12 @@ if (process.env.FLOFI_E2E_NETWORK_SCOPE === 'PUBLIC_MAINNET') test('ONBOARDING-R
   await expect(panel.getByText('Learn how to use FloFi.')).toBeVisible();
   await panel.getByRole('button', { name: 'Start tour' }).click();
   await expect(page.locator('dialog[open]')).toHaveCount(0);
-  const replay = await walkTour(page);
-  expect(replay[0]).toBe('Your wallets, in one place');
-  if (await app.locator('[data-tour="add-step"]').count()) expect(replay).toContain('Build your workflow');
-  // Account and sign-in: the Log out row is whole inside its group, above the danger section.
+  // On the Canvas, the home steps on screen (the sidebar's), then the Canvas tour.
+  expect(await walkTour(page)).toEqual(['Your wallets, in one place', 'Automate what you repeat']);
+  await expect(card).toHaveAccessibleName('Build your workflow', { timeout: 15_000 });
+  expect((await walkTour(page))[0]).toBe('Build your workflow');
+  // Account and sign-in, in a short window: the Log out row is whole inside its group, above the danger section (the group never shrinks).
+  await page.setViewportSize({ width: 1280, height: 560 });
   await openMyAccount(page, 'My account');
   await page.getByRole('tab', { name: 'Account and sign-in' }).click();
   const logout = panel.getByRole('button', { name: 'Log out' });
@@ -877,7 +882,8 @@ if (process.env.FLOFI_E2E_NETWORK_SCOPE === 'PUBLIC_MAINNET') test('ONBOARDING-R
   expect(await logout.evaluate(button => { const group = button.closest('[class*="group"]')!; const row = button.closest('[class*="row"]')!.getBoundingClientRect(), box = group.getBoundingClientRect();
     return row.bottom <= box.bottom + 1 && group.scrollHeight <= group.clientHeight + 1; })).toBe(true);
   // Delete account: a centred modal dialog (focus on Cancel); Escape, then Cancel, dismiss it; the account is untouched.
-  const [before] = await query<{ n: string }>('SELECT count(*)::text AS n FROM flofi_accounts');
+  const live = "SELECT (SELECT count(*) FROM flofi_accounts)::text AS n, (SELECT count(*) FROM flofi_account_sessions WHERE revoked_at IS NULL)::text AS s";
+  const [before] = await query<{ n: string; s: string }>(live);
   const remove = panel.getByRole('button', { name: 'Delete account', exact: true });
   await remove.click();
   const confirm = page.getByRole('alertdialog', { name: 'Delete your account?' });
@@ -892,8 +898,9 @@ if (process.env.FLOFI_E2E_NETWORK_SCOPE === 'PUBLIC_MAINNET') test('ONBOARDING-R
   await remove.click();
   await confirm.getByRole('button', { name: 'Cancel' }).click();
   await expect(confirm).toHaveCount(0);
-  const [after] = await query<{ n: string }>('SELECT count(*)::text AS n FROM flofi_accounts');
-  expect(after?.n).toBe(before?.n);
+  const [after] = await query<{ n: string; s: string }>(live);
+  expect(after).toEqual(before);
+  expect(await accountCookie(page.context())).toBeTruthy();
 });
 
 test('BUILD-FLOFI-UX-FIX-003: Settings opens with its final rows and size — My account when signed in, Sign in otherwise — and never reflows', async ({ page, context }) => {

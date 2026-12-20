@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { AssetRouteAction } from '../automations/assets';
 import { validateAutomationInput } from '../automations/definition';
 import type { CapabilityView, OccurrenceView, RuleView } from '../automations/views';
-import { CARD_ISSUE, automationCardInput, automationLinkIssue, canvasUnsupported, cardOfRule, cardSchedulePatch, checkAutomationCard, newAutomationCard, projectAutomationCardAction,
+import { CARD_ISSUE, CARD_TIME_ZONES, cardZone, automationCardInput, automationLinkIssue, canvasUnsupported, cardOfRule, cardSchedulePatch, checkAutomationCard, newAutomationCard, projectAutomationCardAction,
   routeIsRuleAction, validAutomationCard, type AutomationCard, type CardRoutes } from './canvas-automation';
 import type { Workflow } from './initial-workflow';
 
@@ -150,5 +150,17 @@ describe('Automation card: the primary action is always an automation lifecycle 
       expect(['create', 'save', 'review', 'verify', 'status']).toContain(action.kind);
       expect(action.label).not.toMatch(/simulat|execute|sign\b|authoriz|send/i);
     }
+  });
+});
+
+describe('BUILD-FLOFI-UX-POLISH-001 (P07): the card\'s time zones', () => {
+  it('offers Brazil and Lisbon, and a new card starts in the nearer one', () => {
+    expect(CARD_TIME_ZONES.map(zone => zone.value)).toEqual(['America/Sao_Paulo', 'Europe/Lisbon']);
+    expect(cardZone('America/Sao_Paulo')).toBe('America/Sao_Paulo');
+    expect(cardZone('Europe/Lisbon')).toBe('Europe/Lisbon');
+    expect(cardZone('Europe/Berlin')).toBe('Europe/Lisbon');
+    expect(cardZone('Atlantic/Azores')).toBe('Europe/Lisbon');
+    expect(cardZone('America/New_York')).toBe('America/Sao_Paulo');
+    expect(cardZone('UTC')).toBe('America/Sao_Paulo');
   });
 });

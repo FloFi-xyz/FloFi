@@ -90,8 +90,6 @@ export function ChatStart({ view }: { view: ShellView }) {
   const openPlan = (workflowId: string) => { setPlansOpen(false); void repeatPlan(savedPlans.reopen, workflowId); };
 
   return <main id="workspace" className={styles.root} tabIndex={-1} aria-labelledby={`${fieldId}-title`} data-ready={ready || undefined}>
-    {/* P05: the existing private workflow, on the Canvas: the Canvas opens with that panel (no workflow, step, unlock or signature is made). */}
-    {PrivateEntry && <Suspense fallback={null}><PrivateEntry open={() => { requestPrivateWorkflow(); openCanvas(); view.setTab('Build'); }}/></Suspense>}
     <div className={styles.column}>
       <div className={styles.heading}>
         <h1 id={`${fieldId}-title`} className={styles.title}>{tr('What do you want to ')}<span>{tr('do?')}</span></h1>
@@ -144,6 +142,8 @@ export function ChatStart({ view }: { view: ShellView }) {
       {/* Build 10: information only (market cap, BTC/ETH/SOL, Fear & Greed); it starts nothing and the page does not wait for it. */}
       <MarketCards/>
     </div>
+    {/* P05 (after the composer in the Tab order; drawn top right): the existing private workflow, on the Canvas: the Canvas opens with that panel (no workflow, step, unlock or signature is made). */}
+    {PrivateEntry && <Suspense fallback={null}><PrivateEntry open={() => { requestPrivateWorkflow(); openCanvas(); view.setTab('Build'); }}/></Suspense>}
     <p className={styles.disclaimer}>{tr('Public beta on mainnet. Start small. DeFi involves risk. A simulation does not guarantee price or result. Review before you sign.')}</p>
   </main>;
 }

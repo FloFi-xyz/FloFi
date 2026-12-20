@@ -269,13 +269,17 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     await expect(page.getByRole('button', { name: /^(Simulate workflow|Review operation|Authorize in wallet|Authorize workflow)$/ })).toHaveCount(0);
 
     // 2. Its three types are the engine's; a recurring purchase needs an operation, a daily watch has none.
-    await expect(card.getByLabel('Type', { exact: true }).locator('option')).toHaveText(['Recurring buy', 'Price trigger', 'Daily watch']);
+    // BUILD-FLOFI-UX-POLISH-001 (P07): each type in full, as a choice of its own.
+    await expect(card.getByRole('group', { name: 'Type', exact: true }).getByRole('radio')).toHaveCount(3);
+    await expect(card.getByRole('group', { name: 'Type', exact: true }).locator('label')).toHaveText(['Recurring buy', 'Price trigger', 'Daily watch']);
     await card.getByLabel('Name', { exact: true }).fill('Canvas watch');
     await expect(card).toContainText('Connect the Automation card to the operation it should prepare.');
-    await card.getByLabel('Type', { exact: true }).selectOption('DAILY_WATCH');
+    await card.getByRole('radio', { name: 'Daily watch', exact: true }).check();
     await card.getByLabel('Frequency', { exact: true }).selectOption('DAILY');
     await card.getByLabel('Time', { exact: true }).fill('08:30');
-    await card.getByLabel('Time zone', { exact: true }).fill('Europe/Lisbon');
+    // P07: Brazil or Lisbon.
+    await expect(card.getByRole('group', { name: 'Time zone', exact: true }).locator('label')).toHaveText(['Brazil', 'Lisbon']);
+    await card.getByRole('radio', { name: 'Lisbon', exact: true }).check();
     await expect(create).toBeEnabled();
 
     // 3. The configuration survives a reload; nothing exists on the server until it is created.
@@ -317,7 +321,7 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     await revealCanvas(page);
     await expect(card).toHaveAttribute('data-automation-state', 'PAUSED');
     await expect(card.getByLabel('Time', { exact: true })).toHaveValue('10:15');
-    await expect(card.getByLabel('Time zone', { exact: true })).toBeDisabled();
+    await expect(card.getByRole('radio', { name: 'Lisbon', exact: true })).toBeDisabled();
     expect((await rules()).map(r => r.state)).toEqual(['ARCHIVED', 'PAUSED']);
 
     // 7. Resume and cancel from the card are the engine's own state changes of that same rule.
@@ -368,7 +372,7 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     await expect(card).toContainText('1 pending proposal(s)');
     await expect(card.getByLabel('Day', { exact: true })).toHaveValue('1');
     await expect(card.getByLabel('Time', { exact: true })).toHaveValue('09:00');
-    await expect(card.getByLabel('Time zone', { exact: true })).toHaveValue('Europe/Lisbon');
+    await expect(card.getByRole('radio', { name: 'Lisbon', exact: true })).toBeChecked();
     expect(JSON.parse(await readWorkflowIr(page)).nodes).toEqual([]);
     expect(await query<{ n: number }>('SELECT count(*)::int AS n FROM automation_rules WHERE owner_account = $1', [owner.address.toLowerCase()])).toEqual([{ n: 1 }]);
 
@@ -405,7 +409,7 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     await expect(card).toContainText('Not connected');
     await expect(page.getByRole('button', { name: 'Create automation', exact: true })).toBeDisabled();
     // A daily watch prepares no operation at all.
-    await card.getByLabel('Type', { exact: true }).selectOption('DAILY_WATCH');
+    await card.getByRole('radio', { name: 'Daily watch', exact: true }).check();
     await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2); await page.mouse.down();
     await page.mouse.move(to.x + 10, to.y + 10, { steps: 14 }); await page.mouse.up();
     await expect(page.locator('.react-flow__edge.automation-link')).toHaveCount(0);

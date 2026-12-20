@@ -74,7 +74,7 @@ export function SettingsDialog({ tab, setTab, close, settings, wallet, wallets, 
   if (!host) return null;
   const leave = () => { close(); closeDrawer(); };
   return createPortal(<dialog ref={dialog} className={styles.dialog} aria-labelledby={titleId} data-appv2-layer=""
-    onClose={close} onCancel={event => { event.preventDefault(); close(); }}
+    onClose={event => { if (event.target === event.currentTarget) close(); }} onCancel={event => { if (event.target !== event.currentTarget) return; event.preventDefault(); close(); }}
     onClick={event => { if (event.target === event.currentTarget) close(); }}>
     <div className={styles.sheet}>
       <nav className={styles.nav} aria-label={tr('Settings sections')}>
@@ -187,7 +187,7 @@ function Account({ settings, account, read }: { settings: HeaderSettingsView; ac
     {view && account && <section className={styles.danger} aria-labelledby={dangerId}>
       <div className={styles.dangerText}><h3 id={dangerId} className={styles.dangerTitle}>{tr('Delete account')}</h3>
         <p className={styles.dangerHint}>{tr('Permanent. Your wallets and their funds are not affected.')}</p></div>
-      <DeleteAccountConfirm/>
+      <DeleteAccountConfirm managed={account.account?.wallets.some(wallet => wallet.origin !== 'external') ?? false}/>
     </section>}
   </>;
 }
@@ -197,12 +197,14 @@ function Account({ settings, account, read }: { settings: HeaderSettingsView; ac
  * behind it takes a pointer, a key or focus). Focus starts on Cancel; Cancel, Escape and the dim cancel before the request is sent; only the
  * destructive button sends it, once. The deletion, its server checks and the fresh sign-in it may ask for are the existing ones.
  */
-function DeleteAccountConfirm() {
-  const { t: tr } = useLocale();
+function DeleteAccountConfirm({ managed }: { managed: boolean }) {
+  const { t: tr, language } = useLocale();
   const { remove, busy, error, clearError } = useAccountDeletion();
   const [open, setOpen] = useState(false);
-  const dialog = useRef<HTMLDialogElement>(null), trigger = useRef<HTMLButtonElement>(null), cancel = useRef<HTMLButtonElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null), trigger = useRef<HTMLButtonElement>(null), cancel = useRef<HTMLButtonElement>(null), status = useRef<HTMLParagraphElement>(null);
   const titleId = useId(), textId = useId();
+  // While the request runs, focus rests on its status (the pressed button is disabled), so it never leaves the dialog.
+  useEffect(() => { if (busy) status.current?.focus({ preventScroll: true }); }, [busy]);
   useEffect(() => {
     const element = dialog.current;
     if (!open || !element || element.open) return;
@@ -216,15 +218,21 @@ function DeleteAccountConfirm() {
     requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
   };
   return <>
-    <div><button ref={trigger} type="button" className={styles.dangerFill} onClick={() => setOpen(true)}>{tr('Delete account')}</button></div>
+    <div><button ref={trigger} type="button" className={`${styles.dangerFill} ${styles.dangerTrigger}`} onClick={() => setOpen(true)}>{tr('Delete account')}</button></div>
     {open && <dialog ref={dialog} className={styles.confirmDialog} role="alertdialog" aria-labelledby={titleId} aria-describedby={textId} aria-busy={busy || undefined}
-      onCancel={event => { event.preventDefault(); close(); }} onClick={event => { if (event.target === event.currentTarget) close(); }}
+      // Its cancel and close are its own (they never reach Minha conta below, whose dialog they would otherwise also close).
+      onCancel={event => { event.preventDefault(); event.stopPropagation(); close(); }}
+      onClose={event => { event.stopPropagation(); if (!busy) { setOpen(false); clearError(); } }}
+      onClick={event => { if (event.target === event.currentTarget) close(); }}
       // Escape cancels this confirmation only: Minha conta, below it, stays open (the key never reaches the platform's dialog stack).
       onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } }}>
       <div className={shell.confirm}>
         <h2 id={titleId}>{tr('Delete your account?')}</h2>
-        <p id={textId}>{tr('This permanently deletes your FloFi account data and revokes your developer credentials. Your wallets, funds and Privy account are not deleted.')}</p>
-        <p><a className={styles.confirmLink} href="/privacy" target="_blank" rel="noopener noreferrer">{tr('How deletion and wallet export work')}</a></p>
+        <p id={textId}>{tr('This permanently deletes your FloFi account data and revokes your developer credentials. Your wallets, funds and Privy account are not deleted.')}
+          {/* The existing advice for wallets created or imported in FloFi: export them first to keep using them elsewhere. */}
+          {managed && <>{' '}{tr('Wallets created or imported in FloFi are not deleted: they stay with their provider and their funds are unchanged. Export them first if you want to keep using them elsewhere.')}</>}</p>
+        <p><a className={styles.confirmLink} href={language === 'PT' ? '/privacy#terceiros-transferencias' : '/privacy#service-providers'} target="_blank" rel="noopener noreferrer">{tr('How deletion and wallet export work')}<span className={styles.srOnly}>{' ('}{tr('opens in a new tab')}{')'}</span></a></p>
+        {busy && <p ref={status} className={styles.confirmStatus} role="status" tabIndex={-1}>{tr('Deleting your account…')}</p>}
         {error === 'ACCOUNT_REAUTHENTICATION_REQUIRED' ? <p className={styles.confirmError} role="alert">{tr(accountMessage(error))}{' '}
           <a className={styles.confirmLink} href="/login?returnTo=%2Fapp%2Fcredentials">{tr('Sign in again')}</a></p>
           : error && <p className={styles.confirmError} role="alert">{tr(accountMessage(error))}</p>}

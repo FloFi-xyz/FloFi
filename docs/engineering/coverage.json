@@ -11868,7 +11868,8 @@
       ],
       "gaps": [
         "V2 browser coverage at /app includes public network selection, wallet isolation, Chat, Automation, Canvas authoring, portfolio and preferences. The runner's rollback profiles still exercise the previous shell's header, drawer, toolbar, Build 0 entry, Dashboard and pixel baselines; they are not V2 evidence, and neither are the /approve, /admin and /__engineering profiles.",
-        "Conversation history is covered by unit suites and disposable PostgreSQL only: no signed-in browser journey, cross-device run or hosted Neon database has exercised it, and migration 0042 is not applied or activated anywhere."
+        "Conversation history is covered by unit suites and disposable PostgreSQL only: no signed-in browser journey, cross-device run or hosted Neon database has exercised it, and migration 0042 is not applied or activated anywhere.",
+        "BUILD-FLOFI-UX-POLISH-001: the privacy icons (src/appv2/private-entry.tsx and the Canvas panel's toggle) render only where Cloak is compiled in and the Solana wallet is eligible; CI browser profiles run without Cloak, so they are covered by type checks and the owner's Cloak-enabled verification, not by a CI browser test."
       ]
     },
     {

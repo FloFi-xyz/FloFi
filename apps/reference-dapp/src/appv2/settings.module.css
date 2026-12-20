@@ -130,3 +130,7 @@ section.historySection:focus { outline: 0; }
 .confirmLink { color: var(--v2-link); font: 500 13px/1.5 var(--v2-font-sans); }
 .confirmError { color: var(--v2-red) !important; }
 @media (prefers-reduced-motion: reduce) { .confirmDialog[open] { animation: none; } }
+.confirmStatus { color: var(--v2-ink) !important; font-weight: 600 !important; }
+.confirmStatus:focus { outline: 0; }
+/* The deletion's trigger: a 44px target and an edge that forced colours draw. */
+.dangerTrigger { min-height: var(--v2-target, 44px); padding: 0 18px; border: 2px solid transparent; }

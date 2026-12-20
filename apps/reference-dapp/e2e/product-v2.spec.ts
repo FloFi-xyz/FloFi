@@ -110,21 +110,32 @@ test('V2 fits phone, tablet and desktop widths: pages, Canvas menu and stages, l
  * sign-in keeps its last row whole in a short window.
  */
 test.describe('V2 on a touch phone', () => {
-  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  test('typing in a Canvas field gives the Canvas the room above the keyboard; leaving it restores the frame', async ({ page }) => {
+  test.use({ touchPhone: true });
+  test('typing in a Canvas field with the keyboard open gives the Canvas the room above it; a hidden keyboard or leaving the field restores the frame', async ({ page }) => {
     await openV2Canvas(page);
     await addStep(page, 'Swap');
     const app = page.locator('[data-appv2]'), flow = app.locator('.react-flow').first();
-    const before = (await flow.boundingBox())!.height;
+    const add = app.getByRole('button', { name: 'Add step', exact: true });
     const amount = app.locator('.react-flow input').first();
     await amount.tap();
+    // Focus alone changes nothing: the frame steps aside only once the on-screen keyboard takes the room (simulated: the page resizes for it).
+    await page.waitForTimeout(300);
+    await expect(app).not.toHaveAttribute('data-typing', '');
+    await page.setViewportSize({ width: 390, height: 480 });
     await expect(app).toHaveAttribute('data-typing', '');
-    await expect(app.getByRole('button', { name: 'Add step', exact: true })).toBeHidden();
+    await expect(add).toBeHidden();
     await expect(app.getByText(/FloFi Beta Mainnet/)).toBeVisible();
-    await expect.poll(async () => (await flow.boundingBox())!.height).toBeGreaterThan(before + 150);
+    const typed = (await flow.boundingBox())!.height;
+    expect(typed).toBeGreaterThan(240);
+    // The keyboard hidden with the field still focused (the system's back gesture): the frame is back.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(app).not.toHaveAttribute('data-typing', '');
+    await expect(add).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 480 });
+    await expect(app).toHaveAttribute('data-typing', '');
     await amount.blur();
     await expect(app).not.toHaveAttribute('data-typing', '');
-    await expect(app.getByRole('button', { name: 'Add step', exact: true })).toBeVisible();
+    await expect(add).toBeVisible();
   });
 });
 test('Account and sign-in keeps its last row whole in a short window', async ({ page }) => {
@@ -133,10 +144,15 @@ test('Account and sign-in keeps its last row whole in a short window', async ({ 
   await page.getByRole('button', { name: 'Open wallet menu' }).click();
   await page.getByRole('menuitem', { name: 'My account' }).click();
   await page.getByRole('tab', { name: 'Account and sign-in' }).click();
-  const panel = page.getByRole('tabpanel');
-  const groups = await panel.evaluate(element => [...element.querySelectorAll('[class*="group"]')].map(group => group.scrollHeight - group.clientHeight));
-  expect(groups.length).toBeGreaterThan(0);
-  for (const hidden of groups) expect(hidden).toBeLessThanOrEqual(1);
+  const panel = page.getByRole('tabpanel'), last = panel.getByRole('button', { name: /^(Log out|Disconnect)$/ });
+  await expect(last).toBeVisible();
+  // Scrolled to its end, the panel shows its last row whole: what is under that row's button is the button itself.
+  expect(await last.evaluate(button => {
+    const scroller = button.closest('[role="tabpanel"]') as HTMLElement;
+    scroller.scrollTop = scroller.scrollHeight;
+    const box = button.getBoundingClientRect(), row = button.parentElement!.getBoundingClientRect(), group = button.parentElement!.parentElement!.getBoundingClientRect();
+    return row.bottom <= group.bottom + 1 && button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+  })).toBe(true);
 });
 
 test('Base recurring purchase links a Swap, creates once and stays with its wallet', async ({ page, networkGuard }) => {

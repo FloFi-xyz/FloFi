@@ -133,6 +133,12 @@ export function blockedNow(frame: HTMLElement | null, focus = true): boolean {
   const active = document.activeElement;
   return Boolean(active && active !== document.body && active.id !== 'appv2-main' && active.id !== 'workspace');
 }
+/** A field is being edited (a Canvas amount, a search): a tour never opens over it. */
+function editingNow() {
+  const active = document.activeElement;
+  return active instanceof HTMLElement && (active.isContentEditable || active instanceof HTMLTextAreaElement || active instanceof HTMLSelectElement
+    || active instanceof HTMLInputElement && !/^(checkbox|radio|button|submit|range|color|file)$/.test(active.type));
+}
 /** The steps of a tour whose element is on screen now: a step without its element is skipped, never shown over nothing. */
 export function availableSteps(kind: TourKind, root: ParentNode = document): readonly StepId[] {
   return TOURS[kind].filter(step => findTarget(step, root) !== null);
@@ -152,13 +158,15 @@ export type ProductTourProps = {
   readonly surface: string;
   readonly interactive: boolean;
   readonly idle: boolean;
+  /** FloFi is answering in the conversation: the Canvas tour waits. */
+  readonly busy: boolean;
   /** Writes the example question into the existing composer (never sends it); false when the composer is no longer empty. */
   readonly writeExample: (text: string) => boolean;
   /** Whether the tour is open: the shell makes the rest of its frame inert meanwhile (it owns those elements' `inert`). */
   readonly onOpenChange?: (open: boolean) => void;
 };
 
-export function ProductTour({ frame, scope, conversation, chatStart, canvasOpen, surface, interactive, idle, writeExample, onOpenChange }: ProductTourProps) {
+export function ProductTour({ frame, scope, conversation, chatStart, canvasOpen, surface, interactive, idle, busy, writeExample, onOpenChange }: ProductTourProps) {
   const [run, setRun] = useState<Run | null>(null);
   const open = run !== null;
   useEffect(() => { onOpenChange?.(open); }, [open, onOpenChange]);
@@ -187,14 +195,16 @@ export function ProductTour({ frame, scope, conversation, chatStart, canvasOpen,
         const quiet = Date.now() - lastInput >= QUIET_AFTER_INPUT;
         if (quiet && shouldLaunchTour({ ...home, blocked: blockedNow(frame) })) { markTourOffered(scope); if (start('home', false)) return; }
         // On the Canvas, focus may rest on the Canvas itself; only menus, dialogs and the drawer hold the tour back.
-        else if (quiet && shouldLaunchCanvasTour({ ...canvas, blocked: blockedNow(frame, false) })) { markTourOffered(scope, 'canvas'); if (start('canvas', false)) return; }
+        else if (quiet && shouldLaunchCanvasTour({ ...canvas, blocked: blockedNow(frame, false) || editingNow() || busy }) && frame && availableSteps('canvas', frame).includes('addStep')) {
+          markTourOffered(scope, 'canvas'); if (start('canvas', false)) return;
+        }
         check();
       }, LAUNCH_DELAY);
     };
     document.addEventListener('pointerdown', input, true); document.addEventListener('keydown', input, true);
     check();
     return () => { window.clearTimeout(timer); document.removeEventListener('pointerdown', input, true); document.removeEventListener('keydown', input, true); };
-  }, [open, scope, chatStart, canvasOpen, interactive, idle, frame, start]);
+  }, [open, scope, chatStart, canvasOpen, interactive, idle, busy, frame, start]);
   // P02: "Product tour" in Support — once Minha conta (and the drawer) have closed, the home tour from its first step, over what is on screen
   // (nothing is navigated, opened or reset); the Canvas tour follows when the Canvas is open.
   useEffect(() => onProductTourRequest(() => {
