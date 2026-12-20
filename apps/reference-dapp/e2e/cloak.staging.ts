@@ -386,6 +386,42 @@ test.describe('phone', () => {
     await page.screenshot({ path: test.info().outputPath('portfolio-phone.png'), fullPage: true });
     expect(stats()).toEqual({ prompts: 2, transactions: 0 });
   });
+
+  // BUILD-FLOFI-PRIVATE-EXPERIENCE-002: the private start, conversation and Canvas on a touch phone (no keyboard opened unasked, no sideways scroll).
+  test('the private Chat and Canvas fit a touch phone', async ({ page }) => {
+    const wallet = createMockedSolanaWallet();
+    const stats = await login(page, wallet);
+    const state = await fixtures(page, wallet);
+    state.fund();
+    await page.goto('/app');
+    await page.getByRole('button', { name: 'Open sidebar', exact: true }).click();
+    await page.getByRole('button', { name: 'Connect Wallet', exact: true }).click();
+    await chooseWallet(page, 'Phantom', 'Solana');
+    const close = page.getByRole('button', { name: /^(Close|Collapse) sidebar$/ });
+    if (await close.isVisible()) await close.click();
+    await page.locator('[data-private-entry]').tap();
+    const mode = page.locator('[data-private-mode]');
+    await expect(mode.getByText('What do you want to do privately?')).toBeVisible();
+    const prompt = mode.getByPlaceholder('Deposit 5 USDC');
+    await expect(prompt).not.toBeFocused();
+    const sideways = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(await sideways()).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: test.info().outputPath('private-landing-phone.png'), animations: 'disabled' });
+    await prompt.fill('Withdraw 50% of my SOL');
+    await prompt.press('Enter');
+    const form = mode.getByRole('log', { name: 'Conversation' }).getByRole('form', { name: 'Private operation' });
+    await expect(form.getByLabel(/Amount/)).toHaveValue('0.0725');
+    expect(await sideways()).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: test.info().outputPath('private-chat-phone.png'), animations: 'disabled' });
+    await mode.getByRole('button', { name: 'Open canvas' }).tap();
+    const cards = mode.locator('.react-flow__node-privateStep .composer-card');
+    await expect(cards).toHaveCount(1);
+    await expect(cards.getByLabel(/Amount/)).toHaveValue('0.0725');
+    await page.screenshot({ path: test.info().outputPath('private-canvas-phone.png'), animations: 'disabled' });
+    await mode.getByRole('button', { name: 'Close canvas' }).tap();
+    await expect(form.getByLabel(/Amount/)).toHaveValue('0.0725');
+    expect(stats()).toEqual({ prompts: 2, transactions: 0 });
+  });
 });
 
 test('Chat: private requests in English and Portuguese, corrections, leaving private mode, and the Canvas private workflow', async ({ page }) => {
@@ -441,7 +477,9 @@ test('Chat: private requests in English and Portuguese, corrections, leaving pri
   await page.locator('[data-tour="private"]').click();
   const workflow = page.locator('.private-workflow-tools');
   const privateCards = page.locator('.react-flow__node-privateStep .composer-card');
-  await expect(workflow.getByRole('button', { name: 'Open', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Plan canvas' }).getByText('0 · Empty', { exact: true })).toBeVisible();
+  // P06: Save, Open and Refresh live in the Canvas header's menu, not as loose links.
+  await expect(workflow.getByRole('button', { name: /^(Save|Open|Refresh)$/ })).toHaveCount(0);
   await expect(privateCards).toHaveCount(0);
   await addPrivate(page, 'Deposit');
   await addPrivate(page, 'Private transfer');
@@ -453,10 +491,10 @@ test('Chat: private requests in English and Portuguese, corrections, leaving pri
   await privateCards.last().getByLabel(/Amount/).fill('1.5');
   await expect(privateCards.last()).toContainText('Waiting for previous step');
   await expect(privateCards.last().getByRole('button', { name: 'Review', exact: true })).toBeDisabled();
-  await workflow.getByRole('button', { name: 'Save', exact: true }).click();
+  await privateCommand(page, 'Save private workflow');
   await expect(workflow.getByText('Saved encrypted.')).toBeVisible();
   await depositAmount.fill('5');
-  await workflow.getByRole('button', { name: 'Open', exact: true }).click();
+  await privateCommand(page, 'Open saved workflow');
   await workflow.getByRole('button', { name: /Deposit → Private transfer/ }).click();
   await expect(depositAmount).toHaveValue('3.141592');
   await expect(privateCards.last().getByLabel(/Amount/)).toHaveValue('1.5');
@@ -481,13 +519,13 @@ test('Access and chat: the privacy icon guides a wallet-less visit, and "adicion
   await expect(workflow.getByText('Connect a Solana wallet to use your private balance.')).toBeVisible();
   await workflow.getByRole('button', { name: 'Connect Solana wallet', exact: true }).click();
   await chooseWallet(page, 'Phantom', 'Solana');
-  // Now eligible and locked: the same panel offers the unlock (nothing is signed until the person asks).
-  await expect(workflow.getByRole('button', { name: 'Unlock private account' })).toBeVisible();
+  // Now eligible and locked: the note closes and nothing is signed until the person presses the ghost again (no FloFi unlock panel).
+  await expect(workflow.locator('[data-cloak-access]')).toHaveCount(0);
+  await expect(workflow.getByRole('button', { name: 'Unlock private account' })).toHaveCount(0);
   expect(stats()).toEqual({ prompts: 0, transactions: 0 });
   await page.screenshot({ path: test.info().outputPath('canvas-private-access.png') });
 
   await expect(page.locator('[data-canvas="open"]')).toHaveCount(0);
-  await workflow.getByRole('button', { name: 'Close', exact: true }).click();
   const prompt = page.getByPlaceholder(/^(e\.g\. swap 50 USDC for ETH on Base|Ask or request a change|ex\.: troque 50 USDC por ETH na Base|Peça ou solicite uma alteração)$/);
   const say = async (text: string) => { await prompt.fill(text); await prompt.press('Enter'); };
   const request = 'Você pode adicionar saldo na minha Solana privada?';
@@ -555,6 +593,11 @@ test('FloFi Wallet: managed account confirmation, deposit review binding and ref
   expect(prompts()).toBe(0);
 });
 
+async function privateCommand(page: Page, name: string) {
+  await page.getByRole('region', { name: 'Plan canvas' }).getByRole('button', { name: 'More plan actions' }).click();
+  await page.getByRole('menuitem', { name, exact: true }).click();
+}
+
 async function addPrivate(page: Page, name: string) {
   await page.getByRole('button', { name: 'Add step', exact: true }).click();
   await page.getByRole('menuitem', { name, exact: true }).click();
@@ -576,24 +619,52 @@ test('Private mode shares one draft across Chat and Canvas and restores public C
   const state = await fixtures(page, wallet);
   state.fund();
   await open(page, '/app');
+  const theme = await page.evaluate(() => [document.documentElement.dataset.theme, localStorage.getItem('flofi.theme')]);
   const publicInput = page.getByPlaceholder('e.g. swap 50 USDC for ETH on Base');
   await publicInput.fill('keep this public draft');
-  await page.locator('[data-private-entry]').click();
+  // P02: the public start shows the ghost alone; its hover names it and nothing more.
+  const ghost = page.locator('[data-private-entry]');
+  await expect(page.getByText(/Two signatures grant|Duas assinaturas/)).toHaveCount(0);
+  await ghost.hover();
+  await expect(page.locator('[data-private-access]').getByText('Private mode by Cloak', { exact: true })).toBeVisible();
+  await expect(ghost).toHaveAccessibleName('Private mode by Cloak');
+  await ghost.click();
   const mode = page.locator('[data-private-mode]');
   await expect(mode.getByText('What do you want to do privately?')).toBeVisible();
   await expect(mode.locator('[data-canvas="open"]')).toHaveCount(0);
+  // P03: the same ghost, upper right, now active, leaves private mode.
+  // The header's ghost (the Canvas keeps its own, inert while the Canvas is closed).
+  const exit = mode.getByRole('region', { name: 'Conversation' }).getByRole('button', { name: 'Exit private mode' });
+  await expect(exit).toHaveAttribute('data-active');
+  await expect(mode.getByRole('button', { name: /^(Save|Open|Refresh|Open canvas)$/ })).toHaveCount(0);
   const prompt = mode.getByPlaceholder('Deposit 5 USDC');
+  // P05: the public start's composer: no manual resize; P07: "Build on the canvas" directly under it.
+  expect(await prompt.evaluate(element => getComputedStyle(element).resize)).toBe('none');
+  const build = mode.getByRole('button', { name: 'Build on the canvas' });
+  const [composer, chip] = [await prompt.locator('xpath=ancestor::form').boundingBox(), await build.boundingBox()];
+  expect(chip!.y).toBeGreaterThan(composer!.y + composer!.height);
+  for (const [layout, width, height] of [['desktop', 1440, 960], ['mobile', 390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(build).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath('private-landing-' + layout + '.png'), animations: 'disabled' });
+  }
+  await page.setViewportSize({ width: 1440, height: 960 });
+  const cards = mode.locator('.react-flow__node-privateStep .composer-card');
+  const close = mode.getByRole('button', { name: 'Close canvas' });
+  await build.click();
+  await expect(mode.getByRole('region', { name: 'Plan canvas' }).getByText('0 · Empty', { exact: true })).toBeVisible();
+  await expect(cards).toHaveCount(0);
+  // P08: beside the Canvas the conversation is the native panel, never a second start screen.
+  await expect(mode.getByText('What do you want to do privately?')).toHaveCount(0);
+  await close.click();
+  await expect(mode.getByText('What do you want to do privately?')).toBeVisible();
   const say = async (text: string) => { await prompt.fill(text); await prompt.press('Enter'); };
   const chat = mode.getByRole('log', { name: 'Conversation' });
   await say('How much SOL do I have?');
   await expect(chat.getByRole('row', { name: /^SOL/ })).toContainText('0.15');
-  const canvas = mode.getByRole('button', { name: 'Build on the canvas' });
-  const cards = mode.locator('.react-flow__node-privateStep .composer-card');
-  await canvas.click();
-  await expect(mode.getByRole('region', { name: 'Plan canvas' }).getByText('0 · Empty', { exact: true })).toBeVisible();
-  await expect(cards).toHaveCount(0);
-  const close = mode.getByRole('button', { name: 'Close canvas' });
-  await close.click();
+  await expect(chat.getByText('How much SOL do I have?', { exact: true })).toBeVisible();
+  await expect(prompt).toBeFocused();
+  const canvas = mode.getByRole('button', { name: 'Open canvas' });
   await say('Deposit 5 USDC');
   const form = chat.getByRole('form', { name: 'Private operation' });
   await expect(form.getByLabel(/Amount/)).toHaveValue('5');
@@ -606,6 +677,7 @@ test('Private mode shares one draft across Chat and Canvas and restores public C
   await canvas.click();
   await expect(cards).toHaveCount(1);
   await expect(cards.first().getByLabel(/Amount/)).toHaveValue('0.05');
+  await expect(chat.getByText('How much SOL do I have?', { exact: true })).toBeVisible();
   await addPrivate(page, 'Private transfer');
   await selectSol(page, cards.last(), true);
   await cards.last().getByRole('button', { name: '50%', exact: true }).click();
@@ -623,9 +695,31 @@ test('Private mode shares one draft across Chat and Canvas and restores public C
   await cards.first().getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(cards).toHaveCount(0);
   await expect(mode.locator('.react-flow__edge.private-order')).toHaveCount(0);
-  await close.click();
+  // P01: the four shortcuts in words, from the verified sources: private spending reads the spendable balance after fees.
   await say('Withdraw 50% SOL');
-  await expect(form.getByLabel(/Amount/)).toHaveValue('0.0725');
+  await expect(cards).toHaveCount(1);
+  await expect(cards.getByLabel(/Amount/)).toHaveValue('0.0725');
+  await close.click();
+  const amount = form.getByLabel(/Amount/);
+  await expect(amount).toHaveValue('0.0725');
+  for (const [text, value] of [['Na verdade, use 25%', '0.03625'], ['Mude para 100%', '0.145'], ['Use half of my balance', '0.0725']] as const) {
+    await say(text);
+    await expect(amount).toHaveValue(value);
+    await expect(form.getByRole('button', { name: text.includes('25') ? '25%' : text.includes('100') ? '100%' : '50%', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  }
+  await say('Withdraw 30% of my SOL');
+  await expect(chat.getByText('Use 25%, 50%, 75% or 100%, or enter an exact amount.')).toBeVisible();
+  await say('Pay 50% of my USDC as payroll');
+  await expect(chat.getByText('Batch payments and payroll have no percentage shortcuts. Enter each amount.')).toBeVisible();
+  await expect(chat.getByRole('form', { name: 'Private operation' })).toHaveCount(1);
+  // Acknowledgements are not amounts, and a pasted recovery phrase is neither read nor shown back.
+  await say('Tudo bem');
+  await expect(amount).toHaveValue('0.0725');
+  const phrase = 'abandon ability able about above absent absorb abstract absurd abuse access accident';
+  await say(phrase);
+  await expect(chat.getByText('That looks like a key or recovery phrase. It was not kept or used. Never share it.')).toBeVisible();
+  await expect(chat.getByText(phrase)).toHaveCount(0);
+  await expect(amount).toHaveValue('0.0725');
   for (const [layout, width, height] of [['desktop', 1440, 960], ['mobile', 390, 844]] as const) {
     await page.setViewportSize({ width, height });
     await expect(canvas).toBeVisible();
@@ -636,12 +730,22 @@ test('Private mode shares one draft across Chat and Canvas and restores public C
     await page.screenshot({ path: test.info().outputPath('private-canvas-' + layout + '.png'), animations: 'disabled' });
     await close.click();
   }
-  // Another operation is added after the draft's step; it never replaces it.
-  await say('Deposit 5 USDC');
-  await expect(chat.getByRole('form', { name: 'Private operation' })).toHaveCount(2);
-  await expect(chat.getByRole('form', { name: 'Private operation' }).first().getByLabel(/Amount/)).toHaveValue('0.0725');
-  await mode.getByRole('button', { name: 'Exit private mode' }).click();
+  await page.setViewportSize({ width: 1440, height: 960 });
+  // Another operation is added after the draft's step; it never replaces it nor takes its share. A deposit's share reads the public wallet.
+  await say('Deposit 25% of my SOL');
+  const forms = chat.getByRole('form', { name: 'Private operation' });
+  await expect(forms).toHaveCount(2);
+  await expect(forms.first().getByLabel(/Amount/)).toHaveValue('0.0725');
+  await expect(forms.last().getByLabel(/Amount/)).toHaveValue('0.249636612');
+  await say('Deposite metade do meu saldo');
+  await expect(forms).toHaveCount(2);
+  await expect(forms.last().getByLabel(/Amount/)).toHaveValue('0.499273225');
+  await expect(forms.first().getByLabel(/Amount/)).toHaveValue('0.0725');
+  await exit.click();
   await expect(mode).toHaveCount(0);
   await expect(publicInput).toHaveValue('keep this public draft');
+  await expect(page.locator('[data-private-entry]')).not.toHaveAttribute('data-active');
+  await expect(page.locator('[data-private-entry]')).toHaveAccessibleName('Private mode by Cloak');
+  expect(await page.evaluate(() => [document.documentElement.dataset.theme, localStorage.getItem('flofi.theme')])).toEqual(theme);
   expect(stats()).toEqual({ prompts: 2, transactions: 0 });
 });

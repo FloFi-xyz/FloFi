@@ -93,40 +93,48 @@
 }
 
 /* The private workspace borrows the dark tokens without writing the user's theme. */
+/*
+ * BUILD-FLOFI-PRIVATE-EXPERIENCE-002 (P04): private mode is FloFi's dark theme with a quiet navy cast — the dark tokens' neutrals moved a few
+ * steps toward the brand navy, the same brand blue for primary actions, and the dark theme's link, status and selection colors. Only while the
+ * mode lasts: the stored theme preference is never read or written here.
+ */
 :root [data-appv2][data-private-mode] {
   color-scheme: dark;
-  --v2-bg: #091532;
-  --v2-paper: #122347;
-  --v2-soft: #0e1e40;
-  --v2-line: #344974;
-  --v2-grid: #223963;
-  --v2-ink: #f5f7ff;
-  --v2-muted: #b6c4df;
-  --v2-link: #a7baff;
-  --v2-blue-soft: #243d77;
-  --v2-blue-ink: #c9d2f8;
-  --v2-red: #ffaba3;
-  --v2-amber: #ffcd80;
-  --v2-green: #84edb3;
-  --v2-green-soft: #11301f; --v2-amber-soft: #3a2c12; --v2-red-soft: #3a1614;
-  --v2-blue: #2343D9; --v2-blue-light: #4b62c7; --v2-on-blue: #fff; --v2-graphite: #091532;
+  --v2-bg: #090C14;
+  --v2-paper: #11151F;
+  --v2-soft: #161B27;
+  --v2-line: #262D3D;
+  --v2-grid: #1A2030;
+  --v2-ink: #F4F5F7;
+  --v2-muted: #A3ABBA;
+  --v2-link: #93A6FF;
+  --v2-blue-soft: #1A2350;
+  --v2-blue-ink: #93A6FF;
+  --v2-red: #FF8A80;
+  --v2-amber: #F5B94A;
+  --v2-green: #4ADE80;
+  --v2-green-soft: #11301F; --v2-amber-soft: #33270F; --v2-red-soft: #3A1614;
+  --v2-blue: #2343D9; --v2-blue-light: #C9D2F8; --v2-on-blue: #fff; --v2-graphite: #090C14; --v2-navy: #041B3D;
   /* The Canvas and its cards read the shared product names: each is set here, since names derived at :root do not follow. */
-  --surface: #122347; --surface-raised: #0e1e40; --border: #344974; --text-primary: #f5f7ff; --text-secondary: #b6c4df;
-  --accent: #a7baff; --accent-soft: #243d77; --on-accent: #fff; --app-bg: #091532;
-  --ink: #f5f7ff; --muted: #b6c4df; --line: #344974; --soft: #0e1e40; --paper: #122347; --blue: #a7baff; --blue-soft: #243d77;
-  --page: #091532; --canvas-start: #0e1e40; --canvas-end: #0e1e40; --grid: #223963; --flow-line: #344974; --card-line: #344974;
-  --accent-line: #344974; --accent-ink: #a7baff; --accent-border: #a7baff; --accent-hover: #1a2d57; --accent-selected: #243d77;
-  --accent-quiet: #122347; --accent-review: #243d77; --message-line: #344974;
-  --amber: #ffcd80; --amber-soft: #3a2c12; --warning-text: #ffcd80; --warning-surface: #3a2c12; --warning-line: #344974;
-  --warning-border: #ffcd80; --warning-paper: #3a2c12;
-  --red: #ffaba3; --danger-soft: #3a1614; --danger-surface: #3a1614; --danger-line: #70414e; --success: #84edb3; --success-surface: #11301f;
-  --neutral-soft: #0e1e40; --neutral-line: #344974; --neutral-ink: #b6c4df; --neutral-paper: #0e1e40;
-  --edge-active: #a7baff; --edge-line: #b6c4df; --edge-label: #b6c4df;
+  --surface: #11151F; --surface-raised: #161B27; --border: #262D3D; --text-primary: #F4F5F7; --text-secondary: #A3ABBA;
+  --accent: #93A6FF; --accent-soft: #1A2350; --on-accent: #fff; --app-bg: #090C14;
+  --ink: #F4F5F7; --muted: #A3ABBA; --line: #262D3D; --soft: #161B27; --paper: #11151F; --blue: #93A6FF; --blue-soft: #1A2350;
+  --page: #090C14; --canvas-start: #0C1019; --canvas-end: #0C1019; --grid: #1A2030; --flow-line: #262D3D; --card-line: #262D3D;
+  --accent-line: #262D3D; --accent-ink: #93A6FF; --accent-border: #93A6FF; --accent-hover: #161B27; --accent-selected: #1A2350;
+  --accent-quiet: #11151F; --accent-review: #1A2350; --message-line: #262D3D;
+  --amber: #F5B94A; --amber-soft: #33270F; --warning-text: #F5B94A; --warning-surface: #33270F; --warning-line: #4A3A1A;
+  --warning-border: #F5B94A; --warning-paper: #33270F;
+  --red: #FF8A80; --danger-soft: #3A1614; --danger-surface: #3A1614; --danger-line: #5C2A2A; --success: #4ADE80; --success-surface: #11301F;
+  --neutral-soft: #161B27; --neutral-line: #262D3D; --neutral-ink: #A3ABBA; --neutral-paper: #161B27;
+  --edge-active: #93A6FF; --edge-line: #A3ABBA; --edge-label: #A3ABBA;
 }
 :root [data-appv2][data-private-mode] .app-shell {
-  --fx-ink: #f5f7ff; --fx-blue: #a7baff; --fx-muted: #b6c4df; --fx-line: #344974; --fx-soft: #0e1e40; --fx-lavender: #243d77;
-  --fx-paper: #122347; --fx-warn: #ffcd80; --fx-warn-soft: #3a2c12; --fx-warn-line: #5b4521; --fx-shadow: rgba(0,0,0,.28);
+  --fx-ink: #F4F5F7; --fx-blue: #93A6FF; --fx-muted: #A3ABBA; --fx-line: #262D3D; --fx-soft: #161B27; --fx-lavender: #1A2350;
+  --fx-paper: #11151F; --fx-warn: #F5B94A; --fx-warn-soft: #33270F; --fx-warn-line: #4A3A1A; --fx-shadow: rgba(0,0,0,.36);
 }
+/* The one cross-fade between the public and the private look (`announcePrivateMode`): short, and none under reduced motion. */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 200ms; animation-timing-function: ease; }
+@media (prefers-reduced-motion: reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none; } }
 /* The dark artwork, as the dark theme shows it. */
 [data-appv2][data-private-mode] .flofi-logo-light, [data-appv2][data-private-mode] .flofi-avatar img.flofi-logo-light,
 [data-appv2][data-private-mode] .canvas-empty-mascot .flofi-droplet-wave-light { display: none; }

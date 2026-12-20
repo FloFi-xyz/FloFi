@@ -2,6 +2,7 @@
 'use client';
 import type { CloakSeed } from '../domain/cloak-intent';
 import { createContext, useSyncExternalStore } from 'react';
+import { flushSync } from 'react-dom';
 
 /**
  * APPV2: whether the Canvas is shown beside the conversation, for this visit. Presentation only: the Canvas, its cards and the conversation
@@ -61,17 +62,30 @@ export const canvasState = () => state;
 /** Only a presentation flag. The unlocked account owns its lifetime, including expiry and wallet changes. */
 let privateSession: AbortSignal | null = null;
 export const usePrivateMode = () => useSyncExternalStore(subscribe, () => !!privateSession, () => false);
+/**
+ * BUILD-FLOFI-PRIVATE-EXPERIENCE-002 (P04): entering or leaving private mode cross-fades the frame once (the browser's view transition: a
+ * snapshot, no component remount, no layout animation). Without support, under reduced motion or in a hidden tab, the change is immediate.
+ */
+function announcePrivateMode() {
+  const notify = () => { for (const listener of listeners) listener(); };
+  const doc = typeof document === 'undefined' ? null : document as Document & { startViewTransition?: (update: () => void) => unknown };
+  const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!doc?.startViewTransition || still || doc.visibilityState !== 'visible') { notify(); return; }
+  try { doc.startViewTransition(() => flushSync(notify)); } catch { notify(); }
+}
 export function enterPrivateMode(expired: AbortSignal) {
   if (expired.aborted || privateSession === expired) return;
   privateSession = expired;
   expired.addEventListener('abort', () => {
     if (privateSession !== expired) return;
     privateSession = null;
-    for (const listener of listeners) listener();
+    announcePrivateMode();
   }, { once: true });
-  for (const listener of listeners) listener();
+  announcePrivateMode();
 }
 export const PrivateChatHost = createContext<{
   host: HTMLElement | null;
   interpret?: ((text: string, prior?: CloakSeed) => CloakSeed | null) | undefined;
+  /** Whether the private Chat shows its start screen (the conversation header then offers no Canvas button: it is under the composer). */
+  setLanding?: ((landing: boolean) => void) | undefined;
 } | null>(null);

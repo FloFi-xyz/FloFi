@@ -3,17 +3,18 @@
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { PrivateChatHost, useCanvasState } from '../appv2/canvas-state';
-import { PrivateChat } from '../appv2/private-entry';
+import { PrivateChat, type PrivateMessage, type PrivateReply } from '../appv2/private-entry';
 import { depositQuestion } from '../state/flofi-conversation';
+import { looksSecret } from '../domain/copilot-conversation';
 import { ActionIcon } from './action-icon';
 import type { CanvasHeadAction } from './workflow-canvas';
 import { useLocale, type Language } from '../i18n/locale';
 import { useJupiter } from '../state/jupiter-store';
 import { usePrivateOperationRunning } from '../privacy/activity';
-import { cloakAccountFor, lockCloak, refreshCloak, useCloak } from '../privacy/holder';
+import { cloakAccountFor, refreshCloak, useCloak } from '../privacy/holder';
 import type { CanvasExecution } from '../domain/canvas-execution';
 import { samePrefix, type PrivateCanvasProjection, prefixSettled, publicPrefix, type PublicPrefix, privateActions, privateSteps, privateWorkflow, type PrivateAction, type PrivateStep } from '../domain/cloak-workflow';
-import type { CloakSeed } from '../domain/cloak-intent';
+import { privateShareTurn, type CloakSeed, type SharePending } from '../domain/cloak-intent';
 import { BatchComposer, CloakFailure, OperationComposer, useCloakEligibility } from '../appv2/private-balance';
 import styles from '../appv2/page.module.css';
 import entry from '../appv2/private-entry.module.css';
@@ -22,8 +23,11 @@ import { Icon, paths } from '../appv2/icons';
 const names = { EN: ['Deposit','Private transfer','Public withdrawal','Swap to public balance','Batch payments','Confidential payroll'],
   PT: ['Depósito','Transferência privada','Saque público','Troca para saldo público','Pagamentos em lote','Folha confidencial'] };
 
+/** A private workflow command for the Canvas header's menu (Save, Open saved, Refresh): contextual there, never on the Chat's start screen. */
+export type PrivateCommand = { readonly label: string; readonly disabled: boolean; run(): void };
 export type PrivateGraph = PrivateCanvasProjection & {
   actions: CanvasHeadAction[];
+  commands: PrivateCommand[];
   labels: string[];
   status: string;
   select(index: number | null): void;
@@ -52,6 +56,9 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
   const [hosts,setHosts] = useState<Record<number, HTMLDivElement | null>>({});
   const bound = required && samePrefix(required, prefix) ? required : null;
   const [selected, setSelected] = useState<number | null>(null);
+  // The private conversation and a share request waiting for its one missing fact: this page's memory only, gone when the account locks.
+  const [messages, setMessages] = useState<readonly PrivateMessage[]>([]);
+  const pending = useRef<SharePending | null>(null), said = useRef(0);
   const slots = useMemo(() => Array.from({ length: steps.length }, (_,i) => ({
     id: slot + '-' + i,
     mount: (host: HTMLDivElement | null) => setHosts(current => current[i] === host ? current : { ...current, [i]: host }),
@@ -87,7 +94,7 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
     requestAnimationFrame(() => {
       const active = document.activeElement;
       if (active && active !== document.body && active.isConnected) return;
-      document.querySelector<HTMLElement>(open ? 'section.canvas' : 'textarea[data-private-chat]')?.focus({ preventScroll: true });
+      document.querySelector<HTMLElement>(open ? 'section.canvas' : '[data-private-chat]')?.focus({ preventScroll: true });
     });
   }
   const status = !steps.length ? pt ? 'Vazio' : 'Empty'
@@ -96,17 +103,28 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
     : !ready ? pt ? 'Aguarda etapas públicas' : 'Waiting for public steps'
     : !canReview ? pt ? 'Aguarda saldo' : 'Waiting for balance'
     : pt ? 'Rascunho' : 'Draft';
+  // The header's commands call this render's handlers (the projection itself changes only with what it shows).
+  const handlers = useRef({ save, list, close: () => setLibrary([]) });
+  handlers.current = { save, list, close: () => setLibrary([]) };
+  const commands: PrivateCommand[] = [
+    ...mutable ? [
+      { label: pt ? 'Salvar fluxo privado' : 'Save private workflow', disabled: !steps.length, run: () => void handlers.current.save() },
+      library.length ? { label: pt ? 'Fechar fluxos salvos' : 'Close saved workflows', disabled: false, run: () => handlers.current.close() }
+        : { label: pt ? 'Abrir fluxo salvo' : 'Open saved workflow', disabled: false, run: () => void handlers.current.list() },
+    ] : [],
+    { label: pt ? 'Atualizar saldo privado' : 'Refresh private balance', disabled: held || saving || running || view.status === 'refreshing', run: () => void refreshCloak() },
+  ];
   useLayoutEffect(() => {
     if (!project) return;
     project({
-      slots, after: bound?.nodes ?? [], status, labels: steps.map(step => label(step.action)), select: setSelected, removeSelected,
+      slots, after: bound?.nodes ?? [], status, labels: steps.map(step => label(step.action)), select: setSelected, removeSelected, commands,
       actions: privateActions.map(action => ({
         action, label: label(action), disabled: !canAdd,
         add: () => insert({ action, fields: { kind: action === 'payroll' ? 'batch' : action } }, steps.length),
       })),
     });
     return () => project(null);
-  }, [project, slots, bound, status, language, steps, selected, canAdd, mutable, required]);
+  }, [project, slots, bound, status, language, steps, selected, canAdd, mutable, required, saving, held, running, library.length, view.status]);
   async function save() {
     if (!account || !steps.length || saving || locked.current) return;
     setSaving(true);
@@ -174,36 +192,54 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
   const busy = claiming || held || running, [placedOpen, setPlacedOpen] = useState(open);
   useEffect(() => { if (!busy) setPlacedOpen(open); }, [busy, open]);
   const inline = project && !(busy ? placedOpen : open);
-  function ask(text: string) {
+  const landing = !open && !messages.length && !steps.length;
+  const setLanding = context?.setLanding;
+  useLayoutEffect(() => { setLanding?.(landing); }, [setLanding, landing]);
+  // A share request waiting for its missing fact belongs to the step it was asked about: another selection or edit drops it.
+  useEffect(() => { pending.current = null; }, [selected, steps]);
+  function ask(text: string): PrivateReply {
     const at = selected ?? Math.max(0, steps.length - 1);
     const prior = steps[at];
-    const request = context?.interpret?.(text, prior?.fields);
-    if (!request || request.scheduled) return 'unknown';
-    if (request.kind === 'balance') return 'balance';
+    // P01: the four balance shortcuts in words ("metade do meu SOL", "use 25%") are read first; anything else is the ordinary private parser's.
+    const share = privateShareTurn(text, prior?.fields, pending.current);
+    pending.current = null;
+    if (share === null) return { kind: 'unknown' };
+    if (share && 'question' in share) { pending.current = share.pending ?? null; return { kind: 'question', question: share.question }; }
+    const request = share ? share.seed : context?.interpret?.(text, prior?.fields);
+    if (!request || request.scheduled) return { kind: 'unknown' };
+    if (request.kind === 'balance') return { kind: 'balance' };
     // Another operation is a new step after the others; the same operation corrects the selected one. Nothing is replaced silently,
     // so a deposit bound to the public steps can only be corrected, never swapped for another kind.
     const append = !!prior && request.kind !== prior.fields.kind;
-    if (!mutable || locked.current) return 'unknown';
+    if (!mutable || locked.current) return { kind: 'unknown' };
     const updates = privateSteps(request);
     if (prior?.action === 'payroll' && request.kind === 'batch') updates[0]!.action = 'payroll';
     const next = append ? [...steps, ...updates] : [...steps.slice(0,at), ...updates, ...steps.slice(at+1)];
-    if (next.length > 1024) return 'unknown';
+    if (next.length > 1024) return { kind: 'unknown' };
     conversational.current = true;
     edit(next);
     setInstance(value => value + 1);
-    setSelected(append ? steps.length : at);
-    return 'draft';
+    const index = append ? steps.length : at;
+    setSelected(index);
+    const first = updates[0]!;
+    return { kind: 'draft', step: index + 1, label: label(first.action), added: append || !prior,
+      recipient: (first.fields.kind === 'transfer' || first.fields.kind === 'withdraw') && !first.fields.recipient };
+  }
+  function send(text: string) {
+    // A key or recovery phrase is never read as a request nor shown back: the log keeps only that something was withheld.
+    if (looksSecret(text)) {
+      setMessages(current => [...current, { id: ++said.current, withheld: true }, { id: ++said.current, reply: { kind: 'secret' as const } }].slice(-200));
+      return;
+    }
+    const reply = ask(text);
+    setMessages(current => [...current, { id: ++said.current, you: text }, { id: ++said.current, reply }].slice(-200));
   }
   const controls = <div className={project ? `${entry.controls} private-workflow-tools ph-no-capture` : undefined}>
     {project && <>
       {view.status === 'ready' && !view.scan && <CloakFailure code={view.code} language={language}/>}
       {view.linkedReads && <p className={styles.note}>{pt ? 'As leituras da Solana usam a sua sessão até você bloquear a conta privada.' : 'Solana reads use your session until you lock the private account.'}</p>}
-      {mutable && <>
-        <button type="button" className={styles.link} disabled={!steps.length} onClick={() => void save()}>{pt ? 'Salvar' : 'Save'}</button>
-        <button type="button" className={styles.link} onClick={() => library.length ? setLibrary([]) : void list()}>{pt ? 'Abrir' : 'Open'}</button>
-      </>}
-      <button type="button" className={styles.link} disabled={held || saving || running || view.status === 'refreshing'} onClick={() => void refreshCloak()}>{pt ? 'Atualizar' : 'Refresh'}</button>{' '}
-      {!inline && <button type="button" className={styles.link} disabled={running || claiming || saving} onClick={lockCloak}>{pt ? 'Sair do modo privado' : 'Exit private mode'}</button>}
+      {/* P06: Save, Open and Refresh are the Canvas header's menu; here Refresh is offered only where a balance read failed. */}
+      {view.status === 'ready' && !view.scan && <button type="button" className={styles.link} disabled={held || saving || running} onClick={() => void refreshCloak()}>{pt ? 'Atualizar' : 'Refresh'}</button>}
     </>}
     {project && library.length > 0 && mutable && <div className={entry.library}>
       {library.map(draft => <button key={draft.key} type="button" className={styles.link} onClick={() => void reopen(draft)}>{draft.steps.map(step => label(step.action)).join(' → ')} · {draft.id.slice(0,6)}</button>)}
@@ -322,10 +358,11 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
     })}
   </div>;
   if (!project || !chat) return controls;
+  // P07, P08: the start screen only before anything was asked or drafted and while the Canvas is closed; then the conversation layout.
   return <>
     {!inline && controls}
-    {createPortal(<PrivateChat ask={ask} disabled={claiming || saving} empty={!steps.length}>
-      {inline ? controls : <p role="status">{steps.length} · {status}</p>}
+    {createPortal(<PrivateChat messages={messages} send={send} disabled={claiming || saving} landing={landing}>
+      {inline && steps.length > 0 ? <div className={`copilot-after ${entry.drafts}`} aria-live="off">{controls}</div> : inline ? controls : null}
     </PrivateChat>, chat)}
   </>;
 }
