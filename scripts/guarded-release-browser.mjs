@@ -54,6 +54,8 @@ const definitions = [
   ['execution-continuity-1', ['chat-sequence.spec.ts'], executionContinuity],
   ['execution-continuity-2', ['workflow-ux-execution.spec.ts', 'chat-assistant.spec.ts'], executionContinuity],
   ['execution-continuity-3', ['execution-continuity.spec.ts', 'conversational-workflow.spec.ts', 'locale-journey.spec.ts'], executionContinuity],
+  // With tab storage cleared the rollback shell restores the Canvas. V2 checks wallet history in execution-continuity-3.
+  ['execution-continuity-new-visit', ['execution-continuity.spec.ts', '--grep', 'production regression: same MetaMask|lost second wallet response'], executionContinuity],
   // BUILD-AUTOMATION-001: Automations (fixture price source, test clock) into the owner's /approve → Simulate → Review; never a transaction.
   // Public product presentation and network catalog. Only a loopback Base catalog and disposable database.
   ['product-v2', ['product-v2.spec.ts'], { FLOFI_E2E_NETWORK_SCOPE: 'PUBLIC_MAINNET', GRYLOO_BASE_MAINNET_E2E: 'MOCKED_LOOPBACK_ONLY',
@@ -212,11 +214,10 @@ const definitions = [
 // toolbar, Build 0 entry, Dashboard, card pickers, pixel baselines), so they certify the shared engine and that the rollback still works.
 // Every other profile serves V2, the default. To migrate one: rewrite its assertions for V2, run it without the switch, remove it here.
 const rollback = new Set([
-  'default-product-1', 'default-product-2', 'review-execute-recovery-components', 'workflow-acceptance', 'swap-read-acceptance',
-  'execution-continuity-1', 'execution-continuity-2', 'execution-continuity-3', 'canvas-automation-ux', 'copilot-learning',
+  'default-product-1', 'default-product-2', 'workflow-acceptance', 'swap-read-acceptance', 'canvas-automation-ux',
   'robinhood-mainnet-authoring', 'workflow-ux-authoring', 'canvas-workflow-ux', 'base-mainnet-authoring', 'liquidity-position-management',
-  'orca-position-management', 'solana-lending-cards', 'editor-wallet-batch', 'editor-single-card', 'approve-workflow-run', 'owner-history',
-  'auth-wallets',
+  'orca-position-management', 'solana-lending-cards', 'editor-wallet-batch', 'editor-single-card', 'execution-continuity-new-visit',
+  'approve-workflow-run', 'owner-history', 'auth-wallets',
 ]);
 const composition = [['composition-provenance', ['release-composition-provenance.spec.ts'], {}]];
 

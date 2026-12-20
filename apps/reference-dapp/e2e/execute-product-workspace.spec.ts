@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { configureCanvasAction } from './composer-authoring-fixtures';
 import type { Page } from '@playwright/test';
 import { reviewNow } from '../src/test-utils/review-fixture';
-import { editorSectionAction, editorSteps, expectEditorSection, openBuilder, openEditorSection, openPublicReviewPanel, reloadBuilder, addCanvasStep, walletInfo } from './build-entry-navigation';
+import { editorSectionAction, editorSteps, expectBuilderReady, expectEditorSection, openBuilder, openEditorSection, openPublicReviewPanel, reloadBuilder, addCanvasStep, walletInfo, chooseActionNetwork, onV2 } from './build-entry-navigation';
 
 // Mount Execute with a real read-only canvas to verify native clicks, expiry and wallet updates.
 // These normalized fixtures do not claim to exercise RPC or wallet signatures.
@@ -67,7 +67,7 @@ test.beforeEach(async ({ page }) => {
   const errors: string[] = []; browserErrors.set(page, errors);
   page.on('pageerror', error => errors.push(error.message));
   await openBuilder(page);
-  await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
+  await expectBuilderReady(page);
   const styles = await page.locator('head link[rel="stylesheet"]').evaluateAll(links => links.map(link => link.outerHTML).join(''));
   const fontClasses = await page.locator('html').getAttribute('class');
   await page.clock.install({ time: reviewNow });
@@ -243,9 +243,8 @@ test('the real shell preserves Build and embedded Review while Execute stays rea
   await expect(walletInfo(page)).toBeVisible();
   await addCanvasStep(page, 'swap');
   await page.locator('.composer-card').getByRole('button', { name: 'Select source token', exact: true }).click();
-  const picker = page.getByRole('region', { name: 'Source asset picker', exact: true });
-  await picker.getByRole('button', { name: 'Base Sepolia', exact: true }).click();
-  await picker.getByRole('button', { name: 'Hide token picker', exact: true }).click();
+  await chooseActionNetwork(page, 'Base Sepolia');
+  await page.getByRole('button', { name: 'Hide token picker', exact: true }).click();
   await configureCanvasAction(page, '2.5');
   // This idle-shell check has no RPC fixture. Navigation exposes the read-only
   // summary; financial simulation is covered by the dedicated swap acceptance.
@@ -269,7 +268,9 @@ test('the real shell preserves Build and embedded Review while Execute stays rea
   await expect(graph.locator('.composer-card input,.composer-card select')).toHaveCount(0);
   // The wallet, network and environment lines live in the Dashboard. P0 approved UX (board 03b): the header's passive "Workflow network" label is
   // gone (its row stays empty while the wallet is on the workflow's network); the simulation graph's card and the Canvas header chip name it.
-  await expect(page.locator('.shell-network-row')).toHaveAttribute('data-empty', 'true');
+  // The wallet is on the workflow's network: the previous header keeps its network row empty; V2's wallet card names that network.
+  if (await onV2(page)) await expect(walletInfo(page)).toHaveAttribute('title', /Base Sepolia/);
+  else await expect(page.locator('.shell-network-row')).toHaveAttribute('data-empty', 'true');
   await expect(graph).toContainText('Base Sepolia');
   await assertNoFinancialCanvasAction(page);
   for (const theme of ['light', 'dark']) {
@@ -290,7 +291,9 @@ test('the real shell preserves Build and embedded Review while Execute stays rea
   await openEditorSection(page, 'Build');
   await expectStageNavigationFits(page);
   await expect(page.locator('.build-flow-surface .composer-card')).toBeVisible();
-  await expect(page.getByRole('list', { name: 'Workflow networks', exact: true })).toContainText('Base Sepolia');
+  // The workflow's network: the previous Canvas header lists it as a chip; on V2 the card itself names it.
+  if (await onV2(page)) await expect(page.locator('.build-flow-surface .composer-card')).toContainText('Base Sepolia');
+  else await expect(page.getByRole('list', { name: 'Workflow networks', exact: true })).toContainText('Base Sepolia');
   await expect(page.getByRole('textbox', { name: 'Source amount (USDC)', exact: true })).toHaveValue('2.5');
 });
 

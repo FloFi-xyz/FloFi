@@ -29,7 +29,7 @@ class CloudOrchestration(unittest.TestCase):
                     'RUNNER_TEMP': str(self.root / 'runner'), 'FAKE_LOG': str(self.log), 'FLOFI_CI_REVISION': 'c' * 40}
 
         # Stub only external setup/fork work, not collection, reporting, the
-        # browser runner or the ledger. All 66 profiles execute the fake pnpm.
+        # browser runner or the ledger. All 67 profiles execute the fake pnpm.
         composition = (ROOT / 'scripts/gcp-ci-composition.sh').read_text()
         tail = composition[composition.index('composition_status=0\n'):]
         (self.root / 'scripts/gcp-ci-composition.sh').write_text(
@@ -71,15 +71,15 @@ class CloudOrchestration(unittest.TestCase):
     def reports(self):
         return [json.loads(path.read_text()) for path in (self.metrics / 'browser').glob('*.json')]
 
-    def test_green_requires_every_stage_and_all_66_profiles(self):
+    def test_green_requires_every_stage_and_all_67_profiles(self):
         result = self.run_cloud()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('Certification ledger: PASS (19 required stages', result.stdout)
-        # FLOFI-ENGINEERING-MAINTENANCE-001 adds the public V2 profile and the V2 part of default-product (64 → 66); none is dropped.
-        self.assertIn('66 browser profiles each exactly once', result.stdout)
+        # FLOFI-ENGINEERING-MAINTENANCE-001 adds product-v2, default-product-v2 and rollback new visits (64 → 67); none is dropped.
+        self.assertIn('67 browser profiles each exactly once', result.stdout)
         self.assertIn('Cloud certification: PASS', result.stdout)
         rows = [row for report in self.reports() for row in report['profiles']]
-        self.assertEqual(len(rows), 66)
+        self.assertEqual(len(rows), 67)
         self.assertEqual([row['specs'] for row in rows if row['name'] == 'product-v2'], [['product-v2.spec.ts']])
         self.assertTrue(all(row['status'] == 'PASS' for row in rows))
         order = [line for line in self.log.read_text().splitlines() if '--add-reporter junit' in line]
@@ -95,7 +95,7 @@ class CloudOrchestration(unittest.TestCase):
         self.assertIn('Certification ledger: FAIL', result.stdout)
         self.assertNotIn('Cloud certification: PASS', result.stdout)
         rows = {row['name']: row for report in self.reports() for row in report['profiles']}
-        self.assertEqual(len(rows), 66)
+        self.assertEqual(len(rows), 67)
         self.assertEqual([name for name, row in rows.items() if row['status'] == 'NOT_RUN'], [])
         for name in ['copilot-learning', 'default-product-1', 'approve-authorize-journeys']:
             self.assertEqual(rows[name]['status'], 'FAIL')
@@ -167,7 +167,7 @@ class CloudOrchestration(unittest.TestCase):
         result = self.run_cloud()
         self.assertEqual(result.returncode, 1)
         self.assertIn('required stage never ran: Production build', result.stdout)
-        self.assertEqual(len([row for report in self.reports() for row in report['profiles']]), 66)
+        self.assertEqual(len([row for report in self.reports() for row in report['profiles']]), 67)
 
     def test_composition_setup_and_fork_coverage_match_the_existing_pipeline(self):
         shared = (ROOT / '.circleci/scripts/ci-composition.sh').read_text()
@@ -204,7 +204,7 @@ class CloudOrchestration(unittest.TestCase):
         self.assertIn('flofi-ci-runner@celtic-volt-418819.iam.gserviceaccount.com', config)
         self.assertIn('postgres:18.6-bookworm@sha256:', config)
         self.assertIn("export TEST_DATABASE_URL='postgres://flofi@127.0.0.1:5432/postgres'", full)
-        self.assertEqual(len(browser_plan()['product']) + len(browser_plan()['composition']), 66)
+        self.assertEqual(len(browser_plan()['product']) + len(browser_plan()['composition']), 67)
         self.assertIn('flight', browser_plan()['product'])
         self.assertNotIn('flight-team-early-access', browser_plan()['product'])
         self.assertNotIn('flight-closed-beta', browser_plan()['product'])

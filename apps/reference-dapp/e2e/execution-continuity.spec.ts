@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Real public-swap UI/API/durable runtime, synthetic loopback RPC and explicit scripted owner confirmations. No public broadcast. */
 import type { APIRequestContext, Page } from '@playwright/test';
-import { test, expect, AUTHORIZE_REVIEW, openReview } from './fixtures';
+import { test, expect, AUTHORIZE_REVIEW, openReview, simulateStageAction } from './fixtures';
 import { installJourneyWallet, synchronizeWallet, walletRequests } from './journey-fixtures';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
 import { createDatabase } from '@defi-workflow-engine/cloud-runtime';
 import { hashArtifactBytes } from '@defi-workflow-engine/workflow-contracts';
 import { validateArtifact } from '@defi-workflow-engine/workflow-contracts/schemas';
 import { validatePublicRunLog, type PublicRun } from '../src/server/public-testnet-service';
-import { type EditorSection, openBuilder, openEditorSection, reloadBuilder, addCanvasStep, chooseActionNetwork } from './build-entry-navigation';
+import { type EditorSection, openBuilder, openEditorSection, reloadBuilder, addCanvasStep, chooseActionNetwork, expectWalletProvider, walletInfo, ROLLBACK_SHELL } from './build-entry-navigation';
 
 test.skip(process.env.FLOFI_SWAP_EXECUTION_E2E !== 'MOCKED_LOOPBACK_ONLY', 'Requires the opt-in loopback swap execution harness');
 test.setTimeout(90_000);
@@ -16,6 +16,24 @@ const stage = (page: Page, name: EditorSection) => openEditorSection(page, name)
 const summary = (page: Page) => page.locator('.execution-summary');
 const falseWalletChange = 'Wallet changed. Simulate and review this workflow again with the connected wallet.';
 const pointer = (page: Page) => page.evaluate(() => localStorage.getItem('gryloo:public-testnet-execution-id'));
+/**
+ * A new tab session on V2. V2 keys the Canvas to the conversation, and a new session starts a new conversation, so the visit opens the
+ * start page: an earlier run is not put back on a Canvas as the previous shell does (the rollback profile `execution-continuity-new-visit`
+ * keeps that coverage). The run stays the wallet's: Execution history lists it once the wallet is verified, which signs a message only.
+ */
+async function expectNewVisitHistory(page: Page, view: 'Executed' | 'Needs attention', status?: string) {
+  await page.reload();
+  await expect(page.locator('[data-appv2]')).toHaveAttribute('data-area', 'chat');
+  await expect(page.locator('[data-appv2] main#workspace[data-ready]')).toBeVisible();
+  await page.getByRole('button', { name: 'Open wallet menu', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'My account', exact: true }).click();
+  await page.getByRole('tab', { name: 'Execution history', exact: true }).click();
+  const panel = page.getByRole('tabpanel');
+  await panel.getByRole('button', { name: 'Verify wallet', exact: true }).click();
+  await expect(panel.getByRole('group', { name: 'History view', exact: true }).getByRole('button', { name: new RegExp(`^${view}`) })).toContainText('1', { timeout: 30_000 });
+  if (status) await expect(panel).toContainText(status);
+  await page.keyboard.press('Escape');
+}
 /** BUILD-SOLANA-TRANSFER-UX-001: the one owner action after a simulation (Review acceptance, then the wallet request). */
 // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (C1): "Execute workflow" where the Review covers the whole workflow, "Authorize in wallet" during a run.
 const authorize = (page: Page) => page.locator('.canvas-primary-action').getByRole('button', { name: AUTHORIZE_REVIEW });
@@ -66,8 +84,8 @@ async function setup(page: Page, request: APIRequestContext, loseAt = 0) {
     detail: { provider: (window as Window & { ethereum?: unknown }).ethereum, info: { rdns: 'io.metamask', name: 'MetaMask', uuid: 'continuity-metamask' } },
   }))));
   await openBuilder(page);
-  await expect(page.getByRole('group', { name: 'Wallet connection' })).toContainText('MetaMask');
-  await expect(page.getByRole('group', { name: 'Wallet connection' }).locator('.wallet-connection')).toHaveAttribute('title', /Base Sepolia/);
+  await expectWalletProvider(page, 'MetaMask');
+  await expect(walletInfo(page)).toHaveAttribute('title', /Base Sepolia/);
   await addCanvasStep(page, 'swap');
   const card = page.locator('.build-flow-surface .composer-card').first();
   await card.getByRole('button', { name: 'Select source token', exact: true }).click();
@@ -145,13 +163,16 @@ test('production regression: same MetaMask/account/Base Sepolia → approval CON
   // gone) keeps the Editor's Canvas this browser remembered — never an empty Editor after a run — and, the Canvas being exactly that run's
   // workflow, its final result (observation only). Before the hotfix (BUILD-SOLANA-MAINNET-001 requirement E) a new visit started empty; this
   // assertion pinned that behaviour, which is the defect fixed here. Its durable record and pointer are untouched and nothing is resent.
-  await page.evaluate(() => sessionStorage.clear()); await reloadBuilder(page);
-  await stage(page, 'Build');
-  await expect(page.locator('.build-flow-surface .composer-card')).toHaveCount(1);
-  await expect(page.locator('.build-flow-surface .canvas-empty')).toHaveCount(0);
-  await stage(page, 'Execute');
-  await expect(summary(page)).toContainText('Execution completed', { timeout: 30_000 });
-  await expect(page.getByRole('main', { name: 'Execution workspace', exact: true })).not.toContainText(/Review required|Simulate again/);
+  await page.evaluate(() => sessionStorage.clear());
+  if (ROLLBACK_SHELL) {
+    await reloadBuilder(page);
+    await stage(page, 'Build');
+    await expect(page.locator('.build-flow-surface .composer-card')).toHaveCount(1);
+    await expect(page.locator('.build-flow-surface .canvas-empty')).toHaveCount(0);
+    await stage(page, 'Execute');
+    await expect(summary(page)).toContainText('Execution completed', { timeout: 30_000 });
+    await expect(page.getByRole('main', { name: 'Execution workspace', exact: true })).not.toContainText(/Review required|Simulate again/);
+  } else await expectNewVisitHistory(page, 'Executed');
   await page.waitForTimeout(2_000);
   expect(await pointer(page)).toBe(id); expect(await owner.sends()).toBe(2); expect(owner.requested()).toBe(2);
   expect((await durable(id!)).runs).toEqual([{ status: 'RECONCILED', has_evidence: true }]);
@@ -169,7 +190,7 @@ test('reload after confirmed approval recovers the same run and refreshes its qu
   await stage(page, 'Simulate');
   // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (B2): Simulate's one action, before a valid result, is in its contextual panel (the simulated canvas
   // carries no action; the footer only leads to Execute).
-  await page.locator('.simulation-panel-action').getByRole('button', { name: 'Simulate again', exact: true }).click();
+  await simulateStageAction(page).getByRole('button', { name: 'Simulate again', exact: true }).click();
   // BUILD-SOLANA-TRANSFER-UX-001: the one owner action accepts the refreshed Review and makes the swap's wallet request; the confirmed
   // approval is never requested again. "Continue to authorization" (UX-05) opens that Review on Execute (navigation only).
   await openReview(page);
@@ -195,8 +216,10 @@ test('lost second wallet response stays uncertain across sync and reload and nev
   expect(await owner.sends()).toBe(2); expect(owner.requested()).toBe(2);
   // BUILD-SOLANA-MAINNET-001 (requirement E): even on a new visit (no tab session), an execution that still needs the owner is brought back to observe.
   await page.evaluate(() => sessionStorage.clear());
-  await reloadBuilder(page); await stage(page, 'Execute');
-  await expect(summary(page)).toContainText('Execution status unresolved');
+  if (ROLLBACK_SHELL) {
+    await reloadBuilder(page); await stage(page, 'Execute');
+    await expect(summary(page)).toContainText('Execution status unresolved');
+  } else await expectNewVisitHistory(page, 'Needs attention', 'Unresolved');
   expect(await pointer(page)).toBe(id); expect(await owner.sends()).toBe(2); expect(owner.requested()).toBe(2);
   await expect(page.locator('.canvas-primary-action').getByRole('button', { name: /Continue to|Authorize in wallet|Authorize workflow|Execute workflow|Retry|Try again/ })).toHaveCount(0);
 });

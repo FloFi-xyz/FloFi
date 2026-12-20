@@ -596,6 +596,17 @@ class BrowserPlan(unittest.TestCase):
         # The OAuth-disabled route presentation is a distinct mode of the same spec, not a duplicate run.
         self.assertNotIn('GRYLOO_MCP_E2E', profiles['mcp-routes-oauth-disabled']['settings'])
 
+    def test_v2_journeys_and_rollback_new_visits(self):
+        plan = self.plan
+        migrated = {'copilot-learning', 'review-execute-recovery-components', *SPLIT_PROFILES['execution-continuity']}
+        self.assertTrue(migrated.issubset(plan['product']))
+        self.assertTrue(migrated.isdisjoint(plan['rollback']))
+        self.assertTrue({'editor-wallet-batch', 'editor-single-card', 'execution-continuity-new-visit'}.issubset(plan['rollback']))
+        visit = plan['profiles']['execution-continuity-new-visit']
+        self.assertEqual(visit['settings'], plan['profiles']['execution-continuity-3']['settings'])
+        self.assertEqual(visit['specs'], ['execution-continuity.spec.ts', '--grep',
+                                          'production regression: same MetaMask|lost second wallet response'])
+
     def test_each_profile_runs_exactly_once_in_every_ci_plan(self):
         plan = self.plan
         self.assertEqual(plan['product'], plan['critical'] + plan['extended'])

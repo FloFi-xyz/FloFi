@@ -129,7 +129,12 @@ export async function revealCanvas(page: Page) {
   const open = app.getByRole('button', { name: /^(Build on the canvas|Montar no canvas|Open canvas|Abrir canvas)$/ });
   const canvas = app.locator('[data-canvas="open"]');
   await open.or(canvas).first().waitFor();
-  if (!await canvas.isVisible()) await open.click();
+  if (!await canvas.isVisible()) {
+    // The start page counts a press only once the shell is interactive, as the previous shell is inert until then: by that time a
+    // Canvas this browser remembered is back, so "Build on the canvas" opens it instead of an empty plan.
+    if (await page.locator('[data-appv2][data-area="chat"]').count()) await page.locator('[data-appv2][data-area="chat"] main#workspace[data-ready]').waitFor();
+    await open.click();
+  }
   await canvas.waitFor();
 }
 

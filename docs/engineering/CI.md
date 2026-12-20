@@ -94,7 +94,9 @@ Every profile's server draws V2 unless the runner lists the profile under `rollb
   assert the previous shell's own controls: header wallet and Settings, navigation drawer, docked
   toolbar, Build 0 entry, Dashboard, card pickers and pixel baselines. They certify the shared
   engine and that the [documented rollback](../deploy/RELEASE-V2-OFFICIAL.md#rollback) still
-  works. The ledger requires them all.
+  works. The ledger requires them all. After a new tab loses its session, `execution-continuity-new-visit`
+  checks restored Canvas state for completed and unresolved runs. The same two scenarios in
+  `execution-continuity-3` check V2 wallet history after verification.
 
 Write specs with the helpers in `apps/reference-dapp/e2e/build-entry-navigation.ts`
 (`openBuilder`, `addCanvasStep`, `walletInfo`, `walletSlot`, `chooseActionNetwork`,

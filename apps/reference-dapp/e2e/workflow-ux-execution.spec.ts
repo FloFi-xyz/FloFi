@@ -8,7 +8,7 @@ import { test, expect, AUTHORIZE_REVIEW, SIMULATE_AGAIN, expectSimulationValid, 
 import { installJourneyWallet, walletRequests } from './journey-fixtures';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
 import { createDatabase } from '@defi-workflow-engine/cloud-runtime';
-import { editorSectionAction, editorSectionWorkspace, expectEditorSection, openBuilder, openEditorSection, openPublicReviewPanel, reloadBuilder, addCanvasStep, chooseActionNetwork } from './build-entry-navigation';
+import { editorSectionAction, editorSectionWorkspace, expectEditorSection, openBuilder, openEditorSection, openPublicReviewPanel, reloadBuilder, addCanvasStep, chooseActionNetwork, walletSlot, walletInfo, expectWalletProvider, workflowStepCount, workflowNameHeading, ROLLBACK_SHELL } from './build-entry-navigation';
 
 test.skip(process.env.FLOFI_SWAP_EXECUTION_E2E !== 'MOCKED_LOOPBACK_ONLY', 'Requires the opt-in loopback swap execution harness');
 test.setTimeout(90_000);
@@ -67,9 +67,9 @@ async function setup(page: Page, request: APIRequestContext, options: { decline?
     await route.fallback();
   });
   await openBuilder(page);
-  const wallet = page.getByRole('group', { name: 'Wallet connection' });
-  await expect(wallet.locator('.header-wallet-provider')).toHaveAttribute('title', 'MetaMask');
-  await expect(wallet.locator('.wallet-connection')).toHaveAttribute('title', /Base Sepolia/);
+  const wallet = walletSlot(page);
+  await expectWalletProvider(page, 'MetaMask');
+  await expect(walletInfo(page)).toHaveAttribute('title', /Base Sepolia/);
   await buildSwap(page);
   await openEditorSection(page, 'Simulate');
   return {
@@ -87,7 +87,7 @@ async function buildSwap(page: Page) {
   await page.getByRole('button', { name: 'Hide token picker', exact: true }).click();
   await card.getByRole('textbox', { name: 'Source amount (USDC)', exact: true }).fill('1');
   await card.getByRole('textbox', { name: 'Source amount (USDC)', exact: true }).press('Enter');
-  await expect(page.locator('.build-canvas-head .revision')).toHaveText('1 step');
+  await expect(workflowStepCount(page)).toHaveText('1 step');
   await expect(card.getByRole('button', { name: /^(Review|Apply) amount$/ })).toHaveCount(0);
 }
 const pointer = (page: Page) => page.evaluate(() => localStorage.getItem('gryloo:public-testnet-execution-id'));
@@ -143,17 +143,17 @@ async function simulateAndExecute(page: Page, owner: Awaited<ReturnType<typeof s
 async function expectCleanNewWorkflow(page: Page, owner: Awaited<ReturnType<typeof setup>>, before: { workflowId: string; requested: number; sends: unknown }) {
   await expectEditorSection(page, 'Build');
   await expect(page.locator('.build-flow-surface .canvas-empty')).toContainText('Start your workflow');
-  await expect(page.locator('.build-canvas-head .revision')).toHaveText('0 steps');
+  await expect(workflowStepCount(page)).toHaveText('0 steps');
   await expect(page.locator('.build-flow-surface .composer-card')).toHaveCount(0);
   await expect(page.getByRole('button', { name: /^Review proposed change:/ })).toHaveCount(0);
-  await expect(page.locator('.build-canvas-head h2')).toHaveText('Your Workflow');
+  await expect(workflowNameHeading(page)).toHaveText('Your Workflow');
   await expect(page.getByRole('log', { name: 'Conversation' }).locator('.message')).toHaveCount(1);
   const fresh = JSON.parse(await readWorkflowIr(page)) as { workflowId: string; revision: number; nodes: { actionType: string }[] };
   expect(fresh.revision).toBe(0); expect(fresh.workflowId).not.toBe(before.workflowId); expect(fresh.workflowId).toMatch(/^workflow-[0-9a-f-]{36}$/);
   expect(fresh.nodes.every(node => node.actionType.startsWith('mock-'))).toBe(true);
   // The wallet connection and session stay; no wallet request or send happens.
-  await expect(owner.wallet.locator('.header-wallet-provider')).toHaveAttribute('title', 'MetaMask');
-  await expect(owner.wallet.locator('.wallet-connection')).toHaveAttribute('title', /Base Sepolia/);
+  await expectWalletProvider(page, 'MetaMask');
+  await expect(walletInfo(page)).toHaveAttribute('title', /Base Sepolia/);
   expect(owner.requested()).toBe(before.requested); expect(await owner.sends()).toEqual(before.sends);
   // No stale simulation, Review or execution result belongs to the new workflow. BUILD-FLOFI-UX-EDITOR-FINOPS-001 (Caio, section 03): with nothing
   // on the Canvas, Simulate and Execute are not yet eligible, so neither can show an earlier workflow's simulation, Review or result.
@@ -180,7 +180,7 @@ test('UX-003/UX-004: completed run — locked CTAs, Return to the Canvas keeps t
   const authored = await readWorkflowIr(page);
   await summary(page).getByRole('button', { name: 'Return to the Canvas', exact: true }).click();
   await expectEditorSection(page, 'Build');
-  expect(await readWorkflowIr(page)).toBe(authored); await expect(page.locator('.build-canvas-head .revision')).toHaveText('1 step');
+  expect(await readWorkflowIr(page)).toBe(authored); await expect(workflowStepCount(page)).toHaveText('1 step');
   // The old workflow's conversation must not survive a new workflow (BUILD-FLOFI-CONVERSATIONAL-001: the chat reports the recorded result and
   // offers Create new workflow; it never simulates over a completed run).
   await page.locator('#mock-prompt').fill('Review workflow'); await page.getByRole('button', { name: 'Send message', exact: true }).click();
@@ -277,8 +277,8 @@ test('BUILD-FIX-UX-001: declined request → Create new workflow → same swap �
   expect(second).not.toBe(declined);
   await confirmApprovalAndSwap(page, owner, 2);
   expect(await owner.sends()).toBe(2); expect(owner.requested()).toBe(3);
-  await expect(owner.wallet.locator('.header-wallet-provider')).toHaveAttribute('title', 'MetaMask');
-  await expect(owner.wallet.locator('.wallet-connection')).toHaveAttribute('title', /Base Sepolia/);
+  await expectWalletProvider(page, 'MetaMask');
+  await expect(walletInfo(page)).toHaveAttribute('title', /Base Sepolia/);
   // The declined attempt remains recorded exactly as it was; the new run is separate.
   expect(await durableAttempts(declined!)).toEqual([{ step: 'APPROVAL', state: 'REJECTED' }]);
   expect((await durableAttempts(second!)).map(a => a.state)).toEqual(['CONFIRMED', 'CONFIRMED']);
@@ -293,8 +293,8 @@ test('BUILD-FIX-UX-001: a declined request restored after reload offers Simulate
   await expect(summary(page)).toContainText('Transaction not submitted');
   const declined = await pointer(page), authored = JSON.parse(await readWorkflowIr(page)) as { workflowId: string };
   await reloadBuilder(page);
-  await expect(owner.wallet.locator('.header-wallet-provider')).toHaveAttribute('title', 'MetaMask');
-  await expect(owner.wallet.locator('.wallet-connection')).toHaveAttribute('title', /Base Sepolia/);
+  await expectWalletProvider(page, 'MetaMask');
+  await expect(walletInfo(page)).toHaveAttribute('title', /Base Sepolia/);
   // The recorded run is restored into the untouched draft as a result, with no recovery and no request.
   await expect(cta(page).getByRole('button', { name: SIMULATE_AGAIN })).toBeEnabled({ timeout: 30_000 });
   await expect(cta(page)).not.toContainText('Recover execution');
@@ -346,19 +346,30 @@ test('BUILD-FIX-UX-001: a new swap starts at 100 bps; slippage and amount apply 
   await openEditorSection(page, 'Build');
   expect(await slippageOf(page)).toBe(100);
   await openFirstActionSettings(page);
-  const inspector = page.getByRole('dialog', { name: 'Action settings', exact: true }), field = inspector.getByLabel('Max price difference (%)', { exact: true });
-  await expect(field).toHaveValue('1'); await expect(inspector).toContainText('Applied limit: 1%');
+  // The previous card settings offer the field in percent with presets and an "Applied limit" line. V2 draws the same setting as one
+  // compact field (components/price-difference-input.tsx): a value applies on Enter, and the field itself shows the applied limit.
+  const inspector = page.getByRole('dialog', { name: 'Action settings', exact: true });
+  const field = ROLLBACK_SHELL ? inspector.getByLabel('Max price difference (%)', { exact: true }) : inspector.getByRole('textbox', { name: 'Max price difference', exact: true });
+  const choose = async (percent: string) => {
+    if (ROLLBACK_SHELL) await inspector.getByRole('button', { name: `${percent}%`, exact: true }).click();
+    else { await field.fill(percent); await field.press('Enter'); }
+  };
+  const expectApplied = async (percent: string) => {
+    await expect(field).toHaveValue(percent);
+    if (ROLLBACK_SHELL) await expect(inspector).toContainText(`Applied limit: ${percent}%`);
+  };
+  await expectApplied('1');
   // Execution UX regression fixes: the presets read 1%, 2.5% and 5% (never "Manual …"), and one click populates the field AND applies the value
   // to the action (a new revision). There is no separate Apply button.
   await expect(inspector.getByRole('button', { name: 'Apply max price difference', exact: true })).toHaveCount(0);
   await expect(inspector.getByRole('button', { name: /^Manual/ })).toHaveCount(0);
-  await expect(inspector.getByRole('button', { name: '2.5%', exact: true })).toBeVisible();
-  await inspector.getByRole('button', { name: '5%', exact: true }).click();
-  await expect(field).toHaveValue('5'); await expect(inspector).toContainText('Applied limit: 5%');
+  if (ROLLBACK_SHELL) await expect(inspector.getByRole('button', { name: '2.5%', exact: true })).toBeVisible();
+  await choose('5');
+  await expectApplied('5');
   await expect(inspector).toContainText('Above 3%, the price can move substantially against you');
   await expect.poll(() => slippageOf(page)).toBe(500);
-  await inspector.getByRole('button', { name: '1%', exact: true }).click();
-  await expect(field).toHaveValue('1'); await expect(inspector).toContainText('Applied limit: 1%');
+  await choose('1');
+  await expectApplied('1');
   await expect.poll(() => slippageOf(page)).toBe(100);
   // Invalid values are refused with a reason and never silently reverted or applied.
   // Board 16: the limit is typed in percent; 0.125% has no whole basis-point value and is refused, never rounded.
@@ -374,8 +385,8 @@ test('BUILD-FIX-UX-001: a new swap starts at 100 bps; slippage and amount apply 
   await openEditorSection(page, 'Build'); await openFirstActionSettings(page);
   // A typed value is applied once committed (Enter), with no extra click.
   await field.fill('0.75'); await field.press('Enter');
-  await expect(inspector).toContainText('Applied limit: 0.75%');
-  expect(await slippageOf(page)).toBe(75);
+  await expectApplied('0.75');
+  await expect.poll(() => slippageOf(page)).toBe(75);
   await expect(authorize(page)).toHaveCount(0);
   const seventyFive = await simulateAndReadLimits(page);
   expect(seventyFive.slippage).toBe('0.75%');

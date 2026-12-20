@@ -161,9 +161,14 @@ export const lifecycleAction = (page: Page) => page.locator('.canvas-primary-act
 export const AUTHORIZE_REVIEW = /^(Authorize in wallet|Execute workflow)$/;
 /** The simulation's own lifecycle action, by stage: Create/Simulate say "Simulate…"; Execute words the same action "Refresh review" (C2). */
 export const SIMULATE_AGAIN = /^(Simulate (workflow|again)|Refresh review)$/;
-const enabledReviewOperation = (page: Page) => page.locator('.simulation-panel-action button[data-lifecycle-action="review-operation"]:enabled');
+/**
+ * Where the Simulate stage states its one action: the previous shell's contextual panel; V2 draws the same control in the stage's footer
+ * (the Canvas column's, or the plan card's while the Canvas is closed).
+ */
+export const simulateStageAction = (page: Page) => page.locator(':is(.simulation-panel-action, [data-v2-foot])');
+const enabledReviewOperation = (page: Page) => simulateStageAction(page).locator('button[data-lifecycle-action="review-operation"]:enabled');
 /** UX-05: the Simulate panel's "Continue to authorization" (navigation to Execute only), once the simulation is valid. */
-export const continueToAuthorization = (page: Page) => page.locator('.simulation-panel-action').getByRole('button', { name: /^(Continue to authorization|Continuar para autorização)$/ });
+export const continueToAuthorization = (page: Page) => simulateStageAction(page).getByRole('button', { name: /^(Continue to authorization|Continuar para autorização)$/ });
 const reviewAcceptance = (page: Page) => page.locator('.canvas-primary-action').getByRole('button', { name: AUTHORIZE_REVIEW });
 /** A valid simulation's next step is offered: "Continue to authorization" in the public Editor, the simulation's own Authorize elsewhere. Read-only. */
 export async function expectSimulationValid(page: Page, options: { timeout?: number } = {}): Promise<void> {

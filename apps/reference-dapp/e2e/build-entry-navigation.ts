@@ -75,10 +75,19 @@ export const openChat = (page: Page) => navigateTo(page, 'Chat');
 /** The Editor (its Canvas, the Create step) through the drawer. */
 export const openEditor = async (page: Page) => await onV2(page) ? revealCanvas(page) : navigateTo(page, 'Editor');
 /** The Dashboard through the drawer. */
-export const openDashboard = (page: Page) => navigateTo(page, 'Dashboard');
+export const openDashboard = async (page: Page) => {
+  // V2 names the same page (/app/dashboard) Portfolio, a link of its sidebar.
+  if (await onV2(page)) await page.locator('[data-appv2] aside').getByRole('link', { name: /^(Portfolio|Portfólio)$/ }).click();
+  else await navigateTo(page, 'Dashboard');
+};
 /** The Chat entry is the place in view (its `main` landmark). */
 export const chatWorkspace = (page: Page) => page.locator('main.build-entry-workspace');
 export const dashboardWorkspace = (page: Page) => page.getByRole('main', { name: /^(Dashboard|Painel)$/ });
+/** The Dashboard page is the one shown: the previous shell's `main`, V2's Portfolio heading. */
+export async function expectDashboardPage(page: Page): Promise<void> {
+  if (await onV2(page)) await expect(page.locator('[data-appv2]').getByRole('heading', { name: /^(Portfolio|Portfólio)$/, level: 1 })).toBeVisible();
+  else await expect(dashboardWorkspace(page)).toBeVisible();
+}
 /** Chat (the intent entry) is the place in view: its workspace is shown, the Editor stepper is not, and the drawer marks New workflow current. */
 export async function expectChatSection(page: Page): Promise<void> {
   await expect(chatWorkspace(page)).toBeVisible();
@@ -141,6 +150,60 @@ export async function expectWalletProvider(page: Page, name: string): Promise<vo
   if (await onV2(page)) await expect(walletInfo(page)).toHaveAttribute('title', new RegExp(`^${name} · `));
   else await expect(page.locator('.header-wallet-provider')).toHaveAttribute('title', name);
 }
+/** The shell has hydrated and shows its builder: the previous header's Settings control, or V2's open Canvas. */
+export async function expectBuilderReady(page: Page): Promise<void> {
+  if (await onV2(page)) await expect(page.locator('[data-appv2] [data-canvas="open"]')).toBeVisible();
+  else await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
+}
+/**
+ * Opens Privacy & memory as an owner does: the previous header's Settings links to its page (/app/privacy); V2's wallet menu opens the
+ * same controls as a section of its account dialog. Nothing is proven, consented or changed by opening it.
+ */
+export async function openPrivacyMemory(page: Page): Promise<void> {
+  if (await onV2(page)) {
+    await page.getByRole('button', { name: /^(Open wallet menu|Abrir menu da carteira)$/ }).click();
+    await page.getByRole('menuitem', { name: /^(Privacy & memory|Privacidade e memória)$/ }).click();
+    await expect(page.getByRole('tab', { name: /^(Privacy & memory|Privacidade e memória)$/ })).toHaveAttribute('aria-selected', 'true');
+    return;
+  }
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('link', { name: 'Privacy & memory', exact: true }).click();
+  await expect(page).toHaveURL(/\/app\/privacy$/);
+}
+/**
+ * Types the first request where a fresh /app visit asks for it and sends it: the previous shell's Build 0 entry ("Create workflow"),
+ * V2's conversation composer ("Send"). Both commit it through the one conversation; on V2 the Canvas is then opened beside it, so the
+ * Editor's stepper, cards and footer the specs go on to read are on screen as they are after the previous entry.
+ */
+export async function submitEntryRequest(page: Page, text: string): Promise<void> {
+  if (await onV2(page)) {
+    const start = page.locator('[data-appv2][data-area="chat"]');
+    await start.locator('textarea').fill(text);
+    await start.getByRole('button', { name: /^(Send|Enviar)$/ }).click();
+    await revealCanvas(page);
+    return;
+  }
+  await page.locator('#build-entry-request').fill(text);
+  await page.getByRole('button', { name: /^(Create workflow|Criar fluxo)$/ }).click();
+}
+/**
+ * Nothing scrolls sideways around an element. The previous shell lets the document grow, so its width is compared; V2 clips at its root,
+ * so there the element must sit inside the viewport and no box around it may hold more width than it shows.
+ */
+export async function expectNoSidewaysScroll(page: Page, within: Locator): Promise<void> {
+  if (!await onV2(page)) { expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0); return; }
+  expect(await within.evaluate(element => {
+    const box = element.getBoundingClientRect();
+    if (box.left < -0.5 || box.right > innerWidth + 0.5) return 'outside the viewport';
+    for (let node: Element | null = element; node && node !== document.body; node = node.parentElement)
+      if (node.scrollWidth > node.clientWidth + 1 && getComputedStyle(node).overflowX !== 'visible') return `${node.tagName.toLowerCase()}.${node.className} holds ${node.scrollWidth}px in ${node.clientWidth}px`;
+    return null;
+  })).toBeNull();
+}
+/** The workflow's step count as the shell states it ("1 step"): the previous Canvas header's counter, V2's footer under the Canvas. */
+export const workflowStepCount = (page: Page) => page.locator('.build-canvas-head .revision, [data-appv2] [data-v2-foot] .summary-bar strong').first();
+/** The workflow's name as the shell shows it: the previous Canvas header's title, V2's conversation header beside the Canvas. */
+export const workflowNameHeading = (page: Page) => page.locator('.build-canvas-head h2, [data-appv2] section[aria-label] header h2').first();
 /** The Canvas's own step actions: the previous toolbar's button, and the same action's row in V2's "Add step" menu. */
 const CANVAS_STEPS = { swap: ['Add swap', 'Swap'], bridge: ['Add bridge', 'Bridge to another network'], transfer: ['Add send', 'Send'],
   batch: ['Add batch payment', 'Send to several wallets'], pool: ['Add pool', 'Liquidity'], supply: ['Add supply', 'Lend'],
@@ -211,6 +274,16 @@ export const editorSectionAction = (page: Page, section: Exclude<EditorSection, 
  * Conversation, one at a time, through the Plan / Conversation switch. Selects the named pane when that switch is shown; a no-op on wider screens.
  */
 export async function showMobilePane(page: Page, pane: 'plan' | 'conversation'): Promise<void> {
+  // V2 on a phone shows the Canvas or the conversation, one at a time: "Close canvas" returns to the conversation (the Canvas stays
+  // mounted), "Open canvas" to the plan. On wider screens both are in view and nothing is pressed, as on the previous shell.
+  if (await onV2(page)) {
+    const canvas = page.locator('[data-appv2] [data-canvas]');
+    if (pane === 'plan') { if (await canvas.getAttribute('data-canvas') !== 'open') await revealCanvas(page); return; }
+    if (await canvas.getAttribute('data-canvas') === 'open' && !await page.locator('#mock-prompt').isVisible())
+      await page.getByRole('button', { name: /^(Close canvas|Fechar canvas)$/ }).click();
+    await expect(page.locator('#mock-prompt')).toBeVisible();
+    return;
+  }
   const tab = page.locator(`.mobile-pane-tabs [role="tab"][data-pane="${pane}"]`).filter({ visible: true });
   if (!(await tab.count())) return;
   if (await tab.first().getAttribute('aria-selected') !== 'true') await tab.first().click();
