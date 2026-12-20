@@ -111,3 +111,15 @@
 .chatCard[data-selected] { border-color: var(--v2-link); }
 .drafts { display: flex; flex-direction: column; gap: 12px; }
 .drafts > .controls { border: 0; background: transparent; padding: 0; }
+
+/* BUILD-FLOFI-SOLANA-PRIVACY-001 (P04): the private batch card is the public Batch Payment card's rows (approved-ux.css), with each payee's
+   private or public destination said under its address. No inner scroll: the card grows with its rows. */
+.batchFields { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.batchRow { grid-template-columns: 14px minmax(0, 1fr) minmax(64px, 88px) 20px; row-gap: 2px; }
+.batchKind { grid-column: 2 / -1; margin: 0; }
+.batchKind[data-batch-kind="public"] { color: var(--v2-amber, var(--warning-text)); }
+@media (pointer: coarse) {
+  .batchRow { grid-template-columns: 14px minmax(0, 1fr) minmax(64px, 88px) 36px; }
+  .batchRow :global(.composer-recipient-input) { height: 36px; font-size: 16px; }
+  .batchRow :global(.batch-payment-remove) { min-width: 36px; min-height: 36px; }
+}

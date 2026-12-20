@@ -89,7 +89,7 @@ function serve() {
       // Kit omits `commitment: 'finalized'` (the RPC default); the slot floor from the identity read is always sent.
       expect(params[1]).toMatchObject({ encoding: 'base64', minContextSlot: 483_000_000 });
       expect(params[1].commitment ?? 'finalized').toBe('finalized');
-      const trees = [await treeAccount(fixture.solLeaves), await treeAccount([]), await treeAccount([])];
+      const trees = [await treeAccount(fixture.solLeaves), await treeAccount([]), await treeAccount([]), await treeAccount([])];
       return Response.json({ jsonrpc: '2.0', id, result: { context, value: trees.map(data => ({ data: [data, 'base64'], executable: false, lamports: 1,
         owner: sdk.CLOAK_PROGRAM_ID, rentEpoch: 0, space: TREE_BYTES })) } });
     }
@@ -137,7 +137,7 @@ describe('BUILD-PRIVACY-009 Cloak recovery through the real SDK', () => {
     fixture = { items: [theirs.item, ours.item], solLeaves: [theirs.commitment, ours.commitment] };
     const cursor = memoryCursor();
     const scan = await scanAccount(account(mine, cursor));
-    expect(scan.amounts).toEqual({ SOL: 50_000_000n, USDC: 0n, USDT: 0n });
+    expect(scan.amounts).toEqual({ SOL: 50_000_000n, USDC: 0n, USDT: 0n, BRS: 0n });
     expect(scan.notes.map(note => note.commitment)).toEqual([ours.commitment]);
     expect(scan.unspent).toEqual(new Set([ours.commitment.toString()]));
     expect(scan.diagnostics).toMatchObject({ incremental: false, skipped: 0, legacy: 0, items: 2 });
@@ -155,13 +155,30 @@ describe('BUILD-PRIVACY-009 Cloak recovery through the real SDK', () => {
     expect(again.notes).toEqual([]);
   });
 
+  // BUILD-FLOFI-SOLANA-PRIVACY-001 (P02): a device whose sealed cursor was written before the BRS pool was admitted (three pools) is not stuck:
+  // the SDK refuses a cursor missing a listed pool and re-syncs from page 0, and the cursor saved after it covers BRS too.
+  it('re-syncs a cursor saved before BRS was admitted, and then covers the BRS pool', async () => {
+    const { scanAccount } = await import('./recovery');
+    const mine = await keys(), ours = await depositItem(mine, 50_000_000n, 0);
+    fixture = { items: [ours.item], solLeaves: [ours.commitment] };
+    const cursor = memoryCursor();
+    await scanAccount(account(mine, cursor));
+    const brs = privacyMint('BRS');
+    expect(cursor.value!.trees[brs]).toBeDefined();
+    delete cursor.value!.trees[brs];
+    const again = await scanAccount(account(mine, cursor));
+    expect(again.diagnostics.incremental).toBe(true);
+    expect(again.amounts).toEqual({ SOL: 50_000_000n, USDC: 0n, USDT: 0n, BRS: 0n });
+    expect(cursor.value!.trees[brs]).toBeDefined();
+  });
+
   it('shows an empty verified account as a zero balance, not an error', async () => {
     const { scanAccount } = await import('./recovery');
     const stranger = await keys(), theirs = await depositItem(stranger, 20_000_000n, 0);
     fixture = { items: [theirs.item], solLeaves: [theirs.commitment] };
     const scan = await scanAccount(account(await keys(), memoryCursor()));
-    expect(scan.amounts).toEqual({ SOL: 0n, USDC: 0n, USDT: 0n });
-    expect(scan.reserved).toEqual({ SOL: 0n, USDC: 0n, USDT: 0n });
+    expect(scan.amounts).toEqual({ SOL: 0n, USDC: 0n, USDT: 0n, BRS: 0n });
+    expect(scan.reserved).toEqual({ SOL: 0n, USDC: 0n, USDT: 0n, BRS: 0n });
     expect(scan.pendingCount).toBe(0);
     expect(scan.notes).toEqual([]);
   });

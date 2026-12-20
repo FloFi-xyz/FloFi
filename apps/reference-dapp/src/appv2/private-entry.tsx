@@ -82,7 +82,7 @@ export type PrivateMessage = { readonly id: number; readonly you?: string; reado
 
 const QUESTIONS: Record<PrivateQuestion, readonly [string, string]> = {
   operation: ['Which operation: deposit, private transfer, withdrawal or swap?', 'Qual operação: depósito, transferência privada, saque ou troca?'],
-  asset: ['Which asset: SOL, USDC or USDT?', 'De qual ativo: SOL, USDC ou USDT?'],
+  asset: ['Which asset: SOL, USDC, USDT or BRS?', 'De qual ativo: SOL, USDC, USDT ou BRS?'],
   share: ['Use 25%, 50%, 75% or 100%, or enter an exact amount.', 'Use 25%, 50%, 75% ou 100%, ou informe um valor exato.'],
   batch: ['Batch payments and payroll have no percentage shortcuts. Enter each amount.', 'Pagamentos em lote e folha não têm atalhos de porcentagem. Informe cada valor.'],
   'swap-source': ['A private swap sells SOL. Say how much of your SOL to swap.', 'A troca privada vende SOL. Diga quanto do seu SOL trocar.'],
@@ -118,7 +118,6 @@ export function PrivateChat({ children, messages, send, disabled, landing }: {
   const running = usePrivateOperationRunning(), blocked = disabled || running;
   const field = useRef<HTMLTextAreaElement>(null), line = useRef<HTMLInputElement>(null), log = useRef<HTMLDivElement>(null), refocus = useRef(false);
   const fieldId = useId();
-  const examples = [tr('Deposit 25% of my USDC'), tr('How much SOL do I have?'), tr('Withdraw 50% of my SOL')];
   const lastBalance = messages.findLastIndex(message => message.reply?.kind === 'balance');
   function submit() {
     const text = input.trim();
@@ -167,8 +166,8 @@ export function PrivateChat({ children, messages, send, disabled, landing }: {
           </div>
         </form>
         <div className={home.shortcuts}>
-          <div className={home.chips} role="group" aria-labelledby={`${fieldId}-title`}>
-            {examples.map(text => <button key={text} className={home.chip} type="button" onClick={() => { write(text); field.current?.focus(); }}>{text}</button>)}
+          {/* BUILD-FLOFI-SOLANA-PRIVACY-001 (P05): only "Build on the canvas" under the composer, where the public start screen has its shortcuts. */}
+          <div className={home.chips}>
             <button type="button" className={home.chipDashed} disabled={running} onClick={() => {
               openCanvas(); requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-canvas-close]')?.focus({ preventScroll: true }));
             }}>{tr('Build on the canvas')}</button>

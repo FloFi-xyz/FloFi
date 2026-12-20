@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { parseCloakIntent, privateAgentQuestion, privateFollowUp, privateShareTurn } from './cloak-intent';
+import { parseCloakIntent, privateAgentQuestion, privateFollowUp, privateShareTurn, type SharePending } from './cloak-intent';
 import { requestsPrivacy } from './copilot-conversation';
 
 describe('BUILD-PRIVACY-004 local Cloak intent', () => {
@@ -307,5 +307,32 @@ describe('BUILD-FLOFI-PRIVATE-EXPERIENCE-002 private balance shares', () => {
     for (const text of ['Deposit half of 10 USDC', 'Deposit 50% of my USDC publicly', 'Withdraw 50% of my SOL on Base', 'Não deposite metade do meu USDC',
       'Deposit and withdraw half of my SOL', `Withdraw 50% of my SOL to ${cloak}`, 'Schedule a weekly deposit of half my USDC', 'Withdraw half of my SOL and USDC'])
       expect(privateShareTurn(text, undefined), text).toBeNull();
+  });
+});
+
+describe('BUILD-FLOFI-SOLANA-PRIVACY-001 BRS shares and requests', () => {
+  it('reads BRS shares from the private BRS balance and never as a swap', () => {
+    expect(privateShareTurn('Sacar metade do meu BRS.', undefined)).toEqual({ seed: { kind: 'withdraw', amount: '50%', asset: 'BRS', recipient: '' }, correction: false });
+    expect(privateShareTurn('Transfira 75% do meu BRS privado', undefined)).toMatchObject({ seed: { kind: 'transfer', amount: '75%', asset: 'BRS' } });
+    expect(privateShareTurn('Deposit a quarter of my BRS', undefined)).toMatchObject({ seed: { kind: 'deposit', amount: '25%', asset: 'BRS' } });
+    expect(privateShareTurn('Withdraw all my BRS', undefined)).toMatchObject({ seed: { kind: 'withdraw', amount: '100%', asset: 'BRS' } });
+    expect(privateShareTurn('Troque metade do meu BRS', undefined)).toBeNull();
+    expect(privateShareTurn('Swap half of my SOL for BRS', undefined)).toBeNull();
+    // A BRS share whose operation is answered later is still never a swap; a pending USDC is a source Cloak cannot sell.
+    for (const [text, asset] of [['Use metade do meu BRS', 'BRS'], ['Use half of my USDC', 'USDC']] as const) {
+      const operation = privateShareTurn(text, undefined);
+      expect(operation).toEqual({ question: 'operation', pending: { amount: '50%', asset } });
+      expect(privateShareTurn('troca', undefined, (operation as { pending: SharePending }).pending)).toEqual(asset === 'BRS' ? null : { question: 'swap-source' });
+    }
+    // A pending share asks which asset: BRS is an answer.
+    const asked = privateShareTurn('Saque metade', undefined);
+    expect(asked).toEqual({ question: 'asset', pending: { kind: 'withdraw', amount: '50%' } });
+    expect(privateShareTurn('BRS', undefined, (asked as { pending: SharePending }).pending)).toMatchObject({ seed: { kind: 'withdraw', amount: '50%', asset: 'BRS' } });
+  });
+  it('parses BRS amounts exactly and keeps one asset per request', () => {
+    expect(parseCloakIntent('Deposit 100.5 BRS into my private balance')).toEqual({ kind: 'deposit', asset: 'BRS', amount: '100.5' });
+    expect(parseCloakIntent('Send 10 BRS and 5 USDC privately to cloak_' + '4'.repeat(60))).toBeNull();
+    expect(parseCloakIntent('Pay three recipients in BRS privately')).toEqual({ kind: 'batch', asset: 'BRS' });
+    expect(privateFollowUp('actually BRS', { kind: 'deposit', asset: 'USDC', amount: '5' })).toEqual({ kind: 'deposit', asset: 'BRS', amount: '5' });
   });
 });

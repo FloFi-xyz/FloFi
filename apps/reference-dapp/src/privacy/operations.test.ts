@@ -4,7 +4,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { bindJournal, JOURNAL_RETENTION_MS, type JournalStore } from './journal';
 import { journalCrypto } from './account';
-import { parseBatchLines } from '../appv2/private-balance';
+import { batchDestination, batchLines, batchRows, parseBatchLines } from '../appv2/private-balance';
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 
 vi.mock('../app/cloak-quote-action', () => ({ cloakSwapQuote: vi.fn() }));
@@ -252,6 +252,62 @@ describe('BUILD-PRIVACY-005 private batch payments', () => {
     for (const bad of [`${a} ${wallet} 10`, `${a} 2 3`, `${a} 2,3,4`]) expect(() => parseBatchLines(bad, '', 6)).toThrow();
     expect(() => parseBatchLines(`${a} 2`, '3', 6)).toThrow();
     expect(() => parseBatchLines('not an address 5', '', 6)).toThrow('CLOAK_BATCH_LINE_INVALID');
+  });
+});
+
+/**
+ * BUILD-FLOFI-SOLANA-PRIVACY-001 (P02): Nora's BRS in the Cloak pool the admitted SDK names (`CLOAK_TOKENS.BRS`): the canonical mint, six decimals,
+ * the SPL minimum deposit, its own notes and the same 25/50/75/100% shortcuts. No swap: the SDK's private swap sells SOL only.
+ */
+describe('BUILD-FLOFI-SOLANA-PRIVACY-001 BRS in the private balance', () => {
+  const brs = 'BRSxQRUaGswjLs7ewcH7uXj3r7SgmfKSSLLXyCKHZtUo', usdc = SOLANA_MAINNET_TOKENS.USDC.mint;
+  const note = (amount: bigint, mint = brs, index = Number(amount % 100_000n)) => ({ amount, mintAddress: mint, index, commitment: BigInt(index + 7000), keypair: {}, blinding: 1n }) as never;
+  const signal = new AbortController().signal;
+  it('uses the canonical BRS mint with six decimals and spends only BRS notes for BRS', async () => {
+    const { privacyMint } = await import('./provider');
+    const { selectInputs, spendableInOne } = await import('./operations');
+    expect(privacyMint('BRS')).toBe(brs);
+    expect(SOLANA_MAINNET_TOKENS.BRS).toMatchObject({ mint: brs, decimals: 6 });
+    const notes = [note(40_000_000n), note(25_000_000n), note(90_000_000n, usdc)];
+    expect(spendableInOne(notes, 'BRS')).toBe(65_000_000n);
+    expect(selectInputs(notes, 'BRS', 30_000_000n)!.map((n: { amount: bigint }) => n.amount)).toEqual([40_000_000n]);
+    expect(selectInputs(notes, 'BRS', 70_000_000n)).toBeNull();
+  });
+  it('derives BRS shares from the spendable private BRS and refuses a BRS swap', async () => {
+    const { operationRange, percentageUnits } = await import('./operations');
+    const account = { check() {}, expired: signal } as never;
+    const scan = { notes: [note(100_000_001n), note(3n), note(50_000_000n, usdc)] } as never;
+    const range = await operationRange(account, scan, 'transfer', 'BRS', signal);
+    expect(range).toEqual({ minimum: 1n, maximum: 100_000_004n });
+    expect(([25, 50, 75, 100] as const).map(share => percentageUnits(range, share))).toEqual([25_000_001n, 50_000_002n, 75_000_003n, 100_000_004n]);
+    await expect(operationRange(account, scan, 'swap', 'BRS', signal)).rejects.toThrow('CLOAK_SWAP_PAIR_UNSUPPORTED');
+  });
+  it('refuses a BRS deposit below one BRS before reading anything', async () => {
+    const { prepareOperation } = await import('./operations');
+    const account = { address: 'W'.repeat(43), check() {}, expired: signal } as never;
+    await expect(prepareOperation(account, { notes: [] } as never, { kind: 'deposit', asset: 'BRS', amount: 999_999n })).rejects.toThrow('CLOAK_DEPOSIT_BELOW_MINIMUM');
+  });
+  it('reads a BRS batch in exact six-decimal base units, each payee private or public', async () => {
+    const a = (await import('@cloak.dev/sdk')).encodeCloakAddress({ version: 2, utxoPubkey: 4242n, viewingPubkey: new Uint8Array(32).fill(4) });
+    const wallet = 'EZcZ7mFpYvAo2dN3cZ5x8Kq1R4u9T6wB2hJ5sL8yP3n';
+    expect(parseBatchLines(batchLines([{ recipient: a, amount: '100.000001' }, { recipient: wallet, amount: '0,5' }]), '', 6))
+      .toEqual([{ recipient: a, amount: 100_000_001n }, { recipient: wallet, amount: 500_000n }]);
+    expect([batchDestination(a), batchDestination(wallet), batchDestination('0x' + 'a'.repeat(40)), batchDestination(' ')]).toEqual(['private', 'public', 'invalid', null]);
+  });
+});
+
+describe('BUILD-FLOFI-SOLANA-PRIVACY-001 structured batch rows', () => {
+  const a = 'cloak_' + '2'.repeat(60), wallet = 'EZcZ7mFpYvAo2dN3cZ5x8Kq1R4u9T6wB2hJ5sL8yP3n';
+  it('opens stored lines and an amount for everyone as rows, and stores every row with its own amount', () => {
+    expect(batchRows(`${a} 12.5\n${wallet}, 3`, '')).toEqual([{ recipient: a, amount: '12.5' }, { recipient: wallet, amount: '3' }]);
+    expect(batchRows(`${a}\n${wallet}`, '2')).toEqual([{ recipient: a, amount: '2' }, { recipient: wallet, amount: '2' }]);
+    expect(batchRows('', '')).toEqual([{ recipient: '', amount: '' }]);
+    expect(batchRows(batchLines([{ recipient: a, amount: '2' }, { recipient: '', amount: '5,5' }]), '')).toEqual([{ recipient: a, amount: '2' }, { recipient: '', amount: '5,5' }]);
+    expect(batchRows(`${a} 3\n${wallet}`, '2')).toEqual([{ recipient: a, amount: '' }, { recipient: wallet, amount: '' }]);
+    // A decimal comma survives a reopen (a saved draft, a schedule, the old one-line-per-payee text), whatever the separator.
+    for (const line of [`${a} 1500,75`, `${a}, 1500,75`, `${a},1500,75`]) expect(batchRows(line, '')).toEqual([{ recipient: a, amount: '1500,75' }]);
+    expect(parseBatchLines(batchLines(batchRows(`${a} 0,5\n${wallet}, 1,25`, '')), '', 6).map(item => item.amount)).toEqual([500_000n, 1_250_000n]);
+    expect(batchLines([{ recipient: a, amount: '2' }, { recipient: '', amount: '' }, { recipient: wallet, amount: '' }])).toBe(`${a} 2\n${wallet}`);
   });
 });
 

@@ -183,7 +183,7 @@ export async function forgetCloakRecords(includeOpen: boolean) {
   return removed;
 }
 
-export async function prepareCloakBatch(asset: 'SOL' | 'USDC' | 'USDT', items: readonly BatchItem[]): Promise<BatchPlan> {
+export async function prepareCloakBatch(asset: 'SOL' | 'USDC' | 'USDT' | 'BRS', items: readonly BatchItem[]): Promise<BatchPlan> {
   const current = account, scan = view.scan;
   if (!current || !scan) throw new Error('CLOAK_ACCOUNT_LOCKED');
   current.touch();

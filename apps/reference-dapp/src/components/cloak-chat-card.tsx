@@ -52,7 +52,7 @@ export function CloakChatCard({ seed, language, transferOnly, edit }: { seed: Cl
   }
   const questions: Record<string,string> = {
       AMOUNT: pt ? 'Qual é o valor?' : 'What amount?',
-      ASSET: pt ? 'Qual ativo, SOL, USDC ou USDT?' : 'Which asset, SOL, USDC or USDT?',
+      ASSET: pt ? 'Qual ativo, SOL, USDC, USDT ou BRS?' : 'Which asset, SOL, USDC, USDT or BRS?',
       PAYEES: pt ? 'Insira os destinatários e valores no cartão.' : 'Enter recipients and amounts in the card.',
       RECIPIENT: pt ? 'Qual é o endereço Cloak do destinatário?' : 'What is the recipient’s Cloak address?',
       PUBLIC_ADDRESS: pt ? 'Qual é o endereço público de destino na Solana?' : 'Which public Solana address should receive this withdrawal?',

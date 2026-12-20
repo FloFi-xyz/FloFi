@@ -50,7 +50,7 @@ export async function totalRecovered(scan: sdk.RecoverNotesFromIndexResult, rese
     const tree = scan.cursor?.trees?.[privacyMint(asset)];
     if (!tree || tree.mismatch !== false) return stop('CLOAK_TREE_UNVERIFIED');
   }
-  const amounts = { SOL: 0n, USDC: 0n, USDT: 0n };
+  const amounts = { SOL: 0n, USDC: 0n, USDT: 0n, BRS: 0n };
   const reserved = { ...amounts };
   const seen = new Set<bigint>();
   const leaves = new Set<string>();

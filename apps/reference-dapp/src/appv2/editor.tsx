@@ -149,6 +149,24 @@ function AddStep({ head }: { head: CanvasHeadView }) {
 /** BUILD-FLOFI-PRIVATE-EXPERIENCE-002 (P03): the ghost that leaves private mode, where the public start screen shows the one that enters it. */
 const PrivateEntry = process.env.FLOFI_CLOAK_REVISION ? lazy(() => import('./private-entry')) : null;
 
+/**
+ * BUILD-FLOFI-SOLANA-PRIVACY-001 (P03): the private Canvas footer, the public footer's layout (count, status, one action): the current step's
+ * Review, which submits that step's own card form. It reviews one Cloak operation (or one batch, paid one approval at a time), never the
+ * workflow at once. Nothing here signs: the card's Review then asks for its own wallet authorization.
+ */
+function PrivateFoot({ head }: { head: CanvasHeadView }) {
+  const { t: tr } = useLocale();
+  const review = head.privateReview, count = head.privateCount ?? 0;
+  return <div className="summary-bar ph-no-capture" data-private-foot="">
+    <p className="summary-count"><strong>{tr(count === 1 ? '{0} step' : '{0} steps', count)}</strong></p>
+    <p className="summary-status-line" role="status">{head.privateStatus}</p>
+    <div className="summary-primary-action"><div className="canvas-lifecycle-control">
+      {review && <button type="submit" form={review.form} className="primary" data-lifecycle-action="private-review" disabled={review.disabled} aria-busy={review.busy || undefined}>
+        {review.busy ? tr('Preparing…') : review.batch ? tr('Review batch (step {0})', review.step + 1) : tr('Review step {0}', review.step + 1)}</button>}
+    </div></div>
+  </div>;
+}
+
 /** The Canvas header's own controls, drawn in the V2 header: Undo, Redo, the plan's menu (Save, Automate) and "Adicionar passo". */
 function CanvasTools({ head, save }: { head: CanvasHeadView; save(): void }) {
   const { t: tr } = useLocale();
@@ -164,8 +182,8 @@ function CanvasTools({ head, save }: { head: CanvasHeadView; save(): void }) {
   }, [more]);
   // Private step names and status stay out of analytics, as on every private surface.
   // P06: the private workflow's Save, Open and Refresh are this menu's items (the public header's "More plan actions"), not loose links.
+  // BUILD-FLOFI-SOLANA-PRIVACY-001 (P03): the step count and status moved to the Canvas footer, beside its Review, as on public V2.
   if (head.privateMode) return <div className="ph-no-capture" style={{ display: 'contents' }}>
-    <span className={styles.paused} role="status">{head.privateCount} · {head.privateStatus}</span>
     {!!head.privateCommands?.length && <div ref={root} className={styles.more} onKeyDown={event => {
       if (event.key === 'Escape' && more) { event.preventDefault(); event.stopPropagation(); setMore(false); opener.current?.focus(); }
       else if (event.key === 'Tab' && more) closeOnceTabbedOut(root.current, () => setMore(false));
@@ -310,6 +328,7 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
   const { open, repeat, chatWidth, chatCollapsed } = useCanvasState();
   const chrome = useEditorChrome();
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  const [privateFoot, setPrivateFoot] = useState<HTMLDivElement | null>(null);
   const [resizing, setResizing] = useState(false);
   const chatId = useId();
   const root = useRef<HTMLDivElement>(null), opener = useRef<HTMLButtonElement>(null), closer = useRef<HTMLButtonElement>(null);
@@ -342,7 +361,10 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
   const showChat = () => { setChatCollapsed(false); requestAnimationFrame(() => hider.current?.focus({ preventScroll: true })); };
   const save = view.saveWorkflow;
   // The Canvas header's controls are drawn by the Canvas (its own state and actions) into this header.
-  const head = useCallback((canvas: CanvasHeadView) => slot && privateMode === !!canvas.privateMode ? createPortal(<CanvasTools key={String(privateMode)} head={canvas} save={save}/>, slot) : null, [slot, save, privateMode]);
+  const head = useCallback((canvas: CanvasHeadView) => slot && privateMode === !!canvas.privateMode ? <>
+    {createPortal(<CanvasTools key={String(privateMode)} head={canvas} save={save}/>, slot)}
+    {privateMode && privateFoot && createPortal(<PrivateFoot head={canvas}/>, privateFoot)}
+  </> : null, [slot, save, privateMode, privateFoot]);
 
   // "Show step" / "View in plan" (the conversation's own links to a card) bring the Canvas into view first: its focus event then finds it shown.
   useEffect(() => {
@@ -480,5 +502,7 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
 
     {/* Beside the Canvas, the stage's existing footer (its summary, status and one action) closes the Canvas column. */}
     {open && !privateMode && <div className={`app-shell ${styles.foot}`} data-v2-foot="">{view.footer}</div>}
+    {/* P03: the private Canvas's footer (its count, status and the current step's Review), drawn by the private workflow into this slot. */}
+    {open && privateMode && <div ref={setPrivateFoot} className={`app-shell ${styles.foot}`} data-v2-foot=""/>}
   </div></div></TextReplacements>;
 }
