@@ -199,7 +199,12 @@ function TourLayer({ frame, finish, writeExample }: { frame: HTMLElement; finish
     return () => {
       document.removeEventListener('keydown', escape);
       const back = returnTo.current?.isConnected ? returnTo.current : frame.querySelector<HTMLElement>('[data-tour="chat"] textarea') ?? frame.querySelector<HTMLElement>('#workspace');
-      if (back instanceof HTMLElement) requestAnimationFrame(() => back.focus({ preventScroll: true }));
+      // The shell lifts the frame's `inert` on its next render: focus is retried for a few frames until the element can take it.
+      if (back instanceof HTMLElement) {
+        let tries = 0;
+        const give = () => { back.focus({ preventScroll: true }); if (document.activeElement !== back && back.isConnected && ++tries < 20) requestAnimationFrame(give); };
+        requestAnimationFrame(give);
+      }
     };
   }, [frame, finish]);
   // The step's element: found at once, or waited for briefly; a missing one shows the card without a spotlight.
