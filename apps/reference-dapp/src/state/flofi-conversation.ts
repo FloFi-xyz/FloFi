@@ -12,6 +12,19 @@ import { copilotCopy } from '../domain/copilot-messages';
 import { parseCloakIntent, privateFollowUp, type CloakSeed } from '../domain/cloak-intent';
 import { privateOperationRunning } from '../privacy/activity';
 import { looksSecret, mentionsPrivacyKey, privacyUnavailable, requestsPrivacy, batchPaymentConfirmation, planBinding, type CopilotReply, type PlanBinding } from '../domain/copilot-conversation';
+
+/** BUILD-FLOFI-CLOAK-ACCESS-CHAT-001 (P05): an operation verb anywhere in a private-mode message (PT and EN). */
+const PRIVATE_OPERATION_VERB = /\b(?:deposit\w*|withdraw\w*|swap\w*|send|pay|transfer\w*|deposit\w*|depositar|deposite|saqu\w*|sacar|saque|retir(?:ar|e|o)|resgat(?:ar|e)|envi(?:ar|e|o)|mand(?:ar|e)|pag(?:ar|ue)|transfer(?:ir|a)|troc(?:ar|a)|troqu\w*|adicion(?:ar|e)|coloc(?:ar|a))\b/i;
+/** P04: the one question a private deposit still needs (asset, amount or both), in the conversation's language. Fixed words only. */
+export function depositQuestion(seed: CloakSeed, language: 'EN' | 'PT'): string | null {
+  const pt = language === 'PT';
+  if (!seed.asset && !seed.amount) return pt ? 'Posso ajudar você a depositar fundos da sua carteira no seu saldo privado. Qual ativo (SOL, USDC ou USDT) e quantidade você deseja depositar?'
+    : 'I can help you deposit funds from your wallet into your private balance. Which asset (SOL, USDC or USDT) and how much do you want to deposit?';
+  if (!seed.asset) return pt ? 'Qual ativo você deseja depositar no saldo privado: SOL, USDC ou USDT?' : 'Which asset do you want to deposit into your private balance: SOL, USDC or USDT?';
+  // The asset the person named stays on the card: the conversation's own text never repeats a private field.
+  if (!seed.amount) return pt ? 'Qual quantidade você deseja depositar no saldo privado? Informe no cartão ou aqui.' : 'How much do you want to deposit into your private balance? Enter it on the card or here.';
+  return null;
+}
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { parseLocalCommand, summarize, type Command } from '../domain/commands';
 import { hashArtifactBytes, UNIVERSAL_NETWORKS, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
@@ -1409,7 +1422,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
 
   // ── Messages ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   const guidance = copilotHelp(copilot.mode) ?? 'This request could not be understood. Check the action, amount, asset and chain, then try again.';
-  const privateContext = useRef<{ session: number; wallet: string | null; seed?: CloakSeed; edited?: CloakSeed } | null>(null);
+  // BUILD-FLOFI-CLOAK-ACCESS-CHAT-001 (P05): the draft also records the FloFi account it was started in; it never resumes under another one.
+  const privateContext = useRef<{ session: number; account: string | null; wallet: string | null; seed?: CloakSeed; edited?: CloakSeed } | null>(null);
   // Keep one actionable private draft. A correction invalidates the previous review.
   const dropPrivateCards = (only?: 'balance') => {
     const dropped = (m: { cloakCard?: { kind: string } }) => !!m.cloakCard && (!only || m.cloakCard.kind === only);
@@ -1421,12 +1435,21 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const { request, message } = chatTransferMessage(text);
     const secret = mentionsPrivacyKey(text);
     // Any other secret keeps its existing handling and warning below.
-    const wallet = copilot.solanaOwner?.() ?? latest.current.bridge.wallet.account ?? null;
+    // BUILD-FLOFI-CLOAK-ACCESS-CHAT-001 (P05): a private draft belongs to the Solana wallet (Cloak runs on Solana only), not to an EVM account that
+    // happens to be connected too: connecting MetaMask on Solana after its EVM account no longer looks like a wallet change.
+    const wallet = copilot.solanaOwner?.() ?? null;
+    // BUILD-FLOFI-CLOAK-ACCESS-CHAT-001 (P05): a draft started before any Solana wallet was connected carries no wallet authority; the first wallet
+    // the person then connects in this same conversation takes it on, so connecting an eligible wallet keeps the draft. A draft that already
+    // belonged to a wallet still goes with it when the wallet changes (below).
+    // A draft already edited on its card (bound there to the wallet then shown) is not handed to whatever wallet sends next: it goes, as on a wallet change.
+    if (privateContext.current && privateContext.current.session === session.current && privateContext.current.account === knownScope.current && privateContext.current.wallet === null && wallet
+      && !privateContext.current.edited)
+      privateContext.current = { ...privateContext.current, wallet };
     const context = privateContext.current;
     // Another wallet or conversation: the draft belonged to the earlier one and goes with it.
     // Except while its operation is executing in this conversation: that card is kept until it shows its outcome (answered below).
-    if (context && (context.session !== session.current || context.wallet !== wallet) && !(context.session === session.current && privateOperationRunning())) {
-      privateContext.current = context.session === session.current ? { session: session.current, wallet } : null;
+    if (context && (context.session !== session.current || context.account !== knownScope.current || context.wallet !== wallet) && !(context.session === session.current && privateOperationRunning())) {
+      privateContext.current = context.session === session.current ? { session: session.current, account: knownScope.current, wallet } : null;
       dropPrivateCards();
     }
     if (privateContext.current) {
@@ -1453,7 +1476,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       return;
     }
     const follow = privateContext.current && (!privacy || /^(?:repeat|faça o mesmo|schedule this|agend\w* (?:este|esse)|cloak_|change|alter|mude|use |actually|na verdade|send it to cloak_|envie para cloak_)/i.test(text))
-      ? privateFollowUp(text, prior) ?? (/^(?:please |por favor,? )?(?:deposit|withdraw|swap|send|pay|deposite|saque|envie|pague|troque)\b/i.test(text)
+      // BUILD-FLOFI-CLOAK-ACCESS-CHAT-001 (P05): inside private mode a new operation may be asked for in ordinary words ("agora quero retirar",
+      // "now I want to send"): it becomes the one private draft. Never a public one: a message that says public stays unapplied below.
+      ? privateFollowUp(text, prior) ?? (PRIVATE_OPERATION_VERB.test(text) && !/\?\s*$/.test(text)
         && !/\b(?:public(?:ly)?|p[úu]blic[oa]|publicamente)\b/i.test(text) ? parseCloakIntent(text + ' using Cloak') : null) : undefined;
     if (secret || follow !== undefined || privacy) {
       // Keep confidential requests out of transcript persistence, exact grammar and agent context. Earlier proposals,
@@ -1471,10 +1496,14 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       if (cloak) {
         // A balance question opens private mode too. Preserve an existing draft across read-only questions.
         const draft = cloak.kind !== 'balance', open = !draft && !!prior && prior.kind !== 'balance';
+        // P04: a deposit that does not say what and how much is asked for first, in the person's words; the card below already shows the access
+        // steps (sign-in, wallet, unlock) so they can be done meanwhile. Nothing here reads a balance or prepares an operation.
+        const ask = cloak.kind === 'deposit' && !cloak.next ? depositQuestion(cloak, language) : null;
         dropPrivateCards(open ? 'balance' : undefined);
-        if (!open) privateContext.current = { session: session.current, wallet, seed: cloak };
+        if (!open) privateContext.current = { session: session.current, account: knownScope.current, wallet, seed: cloak };
         append(session.current, { role: 'ai', language, cloakCard: cloak, text: open ? language === 'PT' ? 'Seu saldo privado está abaixo. O rascunho privado continua aberto.' : 'Your private balance is below. Your private draft is still open.'
           : !draft ? language === 'PT' ? 'Seu saldo privado está abaixo. Digite “sair” para voltar ao modo público.' : 'Your private balance is below. Type “exit” to return to public mode.'
+          : ask ? ask + (language === 'PT' ? ' Nada é enviado sem a sua revisão e assinatura na carteira; digite “sair” para encerrar o modo privado.' : ' Nothing is sent until you review and sign it in your wallet; type “exit” to leave private mode.')
           : language === 'PT' ? 'Seu rascunho privado está abaixo. Nada é enviado sem a sua revisão e assinatura na carteira. No modo privado o FloFi não cria operações públicas; digite “sair” para encerrar.'
             : 'Your private draft is below. Nothing is sent until you review and sign it in your wallet. While private mode is on, FloFi creates no public actions; type “exit” to leave.' });
         return;
@@ -1482,7 +1511,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       // In private mode an unrecognized message is never passed on as a public request. Say what happened and how to leave.
       const hidden = secret || looksSecret(text), unapplied = !!prior && prior.kind !== 'balance' && !hidden;
       // Do not leak a clarification to public chat after an ambiguous private request.
-      if (privacy && !privateContext.current && process.env.FLOFI_CLOAK_REVISION) privateContext.current = { session: session.current, wallet };
+      if (privacy && !privateContext.current && process.env.FLOFI_CLOAK_REVISION) privateContext.current = { session: session.current, account: knownScope.current, wallet };
       say(session.current, language, language => hidden ? copilotCopy(language).secret : unapplied ? language === 'PT'
         ? 'Isso não alterou o rascunho privado. Edite os campos no cartão ou digite “sair” para encerrar o modo privado. Nenhuma operação pública foi criada.'
         : 'That did not change the private draft. Edit the fields in the card, or type “exit” to leave private mode. No public action was created.'

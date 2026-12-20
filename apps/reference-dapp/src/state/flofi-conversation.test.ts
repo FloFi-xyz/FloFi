@@ -18,7 +18,7 @@ import { conversationCopy } from '../domain/conversation-copy';
  * projection. The workflow store, wallet, Copilot transport and execution controls are test doubles: nothing is simulated, signed or sent.
  */
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
-const f = vi.hoisted(() => ({ store: null as unknown as Record<string, unknown>, propose: [] as unknown[], respond: null as null | ((text: string) => Promise<unknown>),
+const f = vi.hoisted(() => ({ solanaOwner: null as string | null, store: null as unknown as Record<string, unknown>, propose: [] as unknown[], respond: null as null | ((text: string) => Promise<unknown>),
   floFi: false, canSign: true, clears: 0, recipients: [] as unknown[] }));
 // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: the person's FloFi wallet (Privy) readiness, as the Canvas Authorize reads it.
 vi.mock('../wallet/flofi-wallet-channel', () => ({ usesFloFiWallet: () => f.floFi }));
@@ -32,7 +32,7 @@ vi.mock('../app/universal-router-action', () => ({ universalDiscover: discovery 
 vi.mock('../app/solana-asset-catalog-action', () => ({ loadSolanaAuthoringAssetCatalog: async () => ({ ok: false }) }));
 vi.mock('../components/copilot-ai', () => ({ copilotHelp: () => null,
   useCopilotInterpreter: () => ({ mode: f.respond ? 'replay' : 'off', enabled: Boolean(f.respond), busy: false, mayInterpret: Boolean(f.respond), reset: () => undefined, clear: () => { f.clears += 1; },
-    committed: () => undefined, language: () => 'EN', drafting: () => false, respond: (text: string) => f.respond!(text), savedRecipients: () => f.recipients }) }));
+    committed: () => undefined, language: () => 'EN', drafting: () => false, respond: (text: string) => f.respond!(text), savedRecipients: () => f.recipients, solanaOwner: () => f.solanaOwner }) }));
 const { useFlofiConversation } = await import('./flofi-conversation');
 
 const fixture = reviewFixture(), context = fixture.context;
@@ -1139,6 +1139,107 @@ describe('HOTFIX-P1 conversation identity and recovery', () => {
       expect(provider).not.toHaveBeenCalled();
       expect(f.propose).toEqual([]);
     } finally { vi.unstubAllEnvs(); }
+  });
+
+  // BUILD-FLOFI-CLOAK-ACCESS-CHAT-001 (P03/P04/P05): the owner-reported request, and the conversation that follows it, stay private end to end.
+  it('owner regression: "Você pode adicionar saldo na minha Solana privada?" opens a private deposit, asks for asset and amount, and keeps one draft', async () => {
+    vi.stubEnv('FLOFI_CLOAK_REVISION', 'a'.repeat(40));
+    try {
+      const page = new HookHarness(), provider = vi.fn(async () => null);
+      f.respond = provider;
+      const ask = async (text: string) => { view(page).send(text); await flush(); return view(page); };
+      const card = (chat: FlofiConversation) => chat.messages.at(-1)?.cloakCard;
+      const opened = await ask('Você pode adicionar saldo na minha Solana privada?');
+      expect(card(opened)).toEqual({ kind: 'deposit' });
+      expect(opened.messages.at(-1)?.text).toMatch(/^Posso ajudar você a depositar fundos da sua carteira no seu saldo privado\. Qual ativo \(SOL, USDC ou USDT\) e quantidade você deseja depositar\? .*digite “sair”/);
+      expect(card(await ask('5 USDC.'))).toEqual({ kind: 'deposit', asset: 'USDC', amount: '5' });
+      expect(card(await ask('Na verdade, 10 USDC'))).toEqual({ kind: 'deposit', asset: 'USDC', amount: '10' });
+      expect(card(await ask('Pode ser SOL.'))).toEqual({ kind: 'deposit', asset: 'SOL', amount: '10' });
+      // A balance look keeps the draft (one actionable draft, plus the balance).
+      const balance = await ask('Quanto tenho disponível?');
+      expect(card(balance)).toEqual({ kind: 'balance' });
+      expect(balance.messages.filter(m => m.cloakCard?.kind === 'deposit')).toHaveLength(1);
+      expect(texts(await ask('Quanto custa?')).at(-1)).toMatch(/Revisar no cartão privado/);
+      // A new operation in plain words replaces the draft, never as a public action.
+      const withdraw = await ask('Agora quero retirar.');
+      expect(card(withdraw)).toEqual({ kind: 'withdraw' });
+      expect(withdraw.messages.filter(m => m.cloakCard && m.cloakCard.kind !== 'balance')).toHaveLength(1);
+      expect(texts(withdraw).join(' ')).not.toMatch(/\b(?:5|10) USDC\b/);
+      expect([...storage.values()].join('')).not.toMatch(/Solana privada|10 USDC|Pode ser SOL|retirar/);
+      expect((await ask('sair')).messages.some(m => m.cloakCard)).toBe(false);
+      expect(provider).not.toHaveBeenCalled();
+      expect(f.propose).toEqual([]);
+    } finally { vi.unstubAllEnvs(); }
+  });
+  it('asks for a deposit in English too, and an incomplete private request never becomes a public action', async () => {
+    vi.stubEnv('FLOFI_CLOAK_REVISION', 'a'.repeat(40));
+    try {
+      const page = new HookHarness(), provider = vi.fn(async () => null);
+      f.respond = provider;
+      const ask = async (text: string) => { view(page).send(text); await flush(); return view(page); };
+      const english = await ask('Add funds to my private Solana account.');
+      expect(english.messages.at(-1)?.cloakCard).toEqual({ kind: 'deposit' });
+      expect(english.messages.at(-1)?.text).toMatch(/^I can help you deposit funds from your wallet into your private balance\. Which asset/);
+      // A public request inside private mode stays unapplied, and says so.
+      const pub = await ask('swap 10 USDC to WETH on Base Sepolia slippage 100 bps');
+      expect(texts(pub).at(-1)).toMatch(/No public action was created/);
+      expect(provider).not.toHaveBeenCalled();
+      expect(f.propose).toEqual([]);
+    } finally { vi.unstubAllEnvs(); }
+  });
+  it('a private draft never resumes under another FloFi account in the same tab', async () => {
+    vi.stubEnv('FLOFI_CLOAK_REVISION', 'a'.repeat(40));
+    try {
+      const page = new HookHarness(), provider = vi.fn(async () => null);
+      f.respond = provider;
+      view(page, { scope: null }).send('Você pode adicionar saldo na minha Solana privada?'); await flush();
+      expect(view(page, { scope: null }).messages.at(-1)?.cloakCard).toEqual({ kind: 'deposit' });
+      // Another person signs in (no reload): the guest's draft is not theirs; an amount is not applied to it.
+      view(page, { scope: ACCOUNT_B }).send('5 USDC.'); await flush();
+      const after = view(page, { scope: ACCOUNT_B });
+      expect(after.messages.some(m => m.cloakCard?.kind === 'deposit')).toBe(false);
+      expect(provider).not.toHaveBeenCalled();
+      expect(f.propose).toEqual([]);
+    } finally { vi.unstubAllEnvs(); }
+  });
+  it('a wallet-less draft continues once a Solana wallet connects, but never moves from one wallet to another', async () => {
+    vi.stubEnv('FLOFI_CLOAK_REVISION', 'a'.repeat(40));
+    const WALLET_A = 'WalletA111111111111111111111111111111111111', WALLET_B = 'WalletB222222222222222222222222222222222222';
+    try {
+      const page = new HookHarness();
+      const ask = async (text: string) => { view(page).send(text); await flush(); return view(page); };
+      const deposit = (chat: FlofiConversation) => chat.messages.filter(m => m.cloakCard?.kind === 'deposit').map(m => m.cloakCard);
+      f.solanaOwner = null;
+      await ask('Você pode adicionar saldo na minha Solana privada?');
+      // The person connects an eligible wallet: the draft is theirs to continue.
+      f.solanaOwner = WALLET_A;
+      expect(deposit(await ask('5 USDC.'))).toEqual([{ kind: 'deposit', asset: 'USDC', amount: '5' }]);
+      // Another wallet: the draft belonged to wallet A and goes with it; nothing is applied to it.
+      f.solanaOwner = WALLET_B;
+      expect(deposit(await ask('10 USDC.'))).toEqual([]);
+      // A wallet-less draft already edited on its card is not handed to the next wallet either.
+      f.solanaOwner = null;
+      await ask('sair');
+      const opened = await ask('Deposite 5 USDC no meu saldo privado.');
+      const seed = opened.messages.at(-1)!.cloakCard!;
+      opened.editPrivate?.(seed, { ...seed, amount: '7' });
+      f.solanaOwner = WALLET_B;
+      expect(deposit(await ask('8 USDC.'))).toEqual([]);
+      expect(f.propose).toEqual([]);
+    } finally { f.solanaOwner = null; vi.unstubAllEnvs(); }
+  });
+  it('without Cloak, the owner-reported request is refused privately, never answered by the public assistant', async () => {
+    const page = new HookHarness(), provider = vi.fn(async () => null);
+    f.respond = provider;
+    const request = 'Você pode adicionar saldo na minha Solana privada?';
+    view(page).send(request); await flush();
+    const chat = view(page);
+    expect(texts(chat)).not.toContain(request);
+    expect(texts(chat).at(-1)).toBe('As operações privadas estão indisponíveis. Nenhuma operação pública foi criada para este pedido.');
+    expect(chat.messages.some(m => m.cloakCard)).toBe(false);
+    expect([...storage.values()].join('')).not.toContain('Solana privada');
+    expect(provider).not.toHaveBeenCalled();
+    expect(f.propose).toEqual([]);
   });
 
   it('keeps the existing secret handling for Portuguese private-key wording', async () => {

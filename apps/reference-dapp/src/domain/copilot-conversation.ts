@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { relativeAnswerIn, relativeAmountIn, type RelativeAmount } from './relative-amount';
+import { parseCloakIntent } from './cloak-intent';
 import { visualPlaceholders } from './copilot-visuals';
 import { COPILOT_AGENT_LIMITS, COPILOT_AGENT_VERSION, type CopilotAgentFeedback, type CopilotAgentLifecycle, type CopilotAgentRequest, type CopilotAgentResult } from './copilot-agent';
 import { activeNetworkScope, introducedTestNetworks, mentionsTestNetwork, publicText, testNetworkMessage } from './network-scope';
@@ -572,9 +573,38 @@ const PRIVACY_ASSET = String.raw`(?:swaps?|transfers?|deposits?|withdrawals?|bal
 const PRIVACY_EN = new RegExp(String.raw`\bprivately\b|\bprivate\s+${PRIVACY_ASSET}\b|\bprivacy\s+${PRIVACY_ASSET}\b|\b(?:un)?shield(?:ed|ing)?\s+(?:\d|${PRIVACY_ASSET}\b)` +
   String.raw`|\b(?:via|using|with|through|on|in|into|from)\s+cloak\b|\bcloak\s+${PRIVACY_ASSET}\b|\bprivate\s+sends?\b|\bin\s+private\b`, 'i');
 export const PRIVACY_PT = /\bprivadamente\b|\bde\s+forma\s+privada\b|\bcom\s+privacidade\b|\b(?:saldos?|swaps?|dep[óo]sitos?|saques?|envios?|sol|usdc|usdt)\s+privad[oa]s?\b|\b(?:transfer[êe]ncias?|trocas?)\s+privadas?\b|\b(?:usando|pelo|pela|com)\s+(?:o\s+)?cloak\b|\bde\s+(?:maneira|modo)\s+privad[oa]\b|\bem\s+privado\b/i;
+/**
+ * BUILD-FLOFI-CLOAK-ACCESS-CHAT-001 (P03): a request the local Cloak reader (`parseCloakIntent`) already understands as a private operation is a
+ * private request, however it is phrased ("Você pode adicionar saldo na minha Solana privada?", "add funds to my private Solana account"). The
+ * boundary and the reader no longer disagree: before, the reader recognised such a deposit while this gate let it through to the public
+ * conversation. Three guards keep ordinary messages ordinary: the message must say it is private (or Cloak) itself, since the reader also
+ * accepts plain verbs like "withdraw" inside an open private draft; it must be about money (a balance, funds, an account, a wallet or one of
+ * Cloak's assets); and a question that only asks what something is ("what is a private key?", "o que é saldo privado?") is not a request.
+ * Key material never qualifies here: it has its own refusal.
+ */
+const PRIVATE_SAID = /\b(?:privat(?:e|ely)|privad[oa]s?|privadamente|cloak|confidential(?:ly)?|confidencia(?:l|is)|confidencialmente|shielded)\b(?!\s+labs)/i;
+const MONEY_CONTEXT = /\b(?:saldos?|balances?|funds?|fundos|dinheiro|money|contas?|accounts?|carteiras?|wallets?|solana|sol|usdc|usdt|cloak|dep[óo]sit\w*|deposit\w*|envi\w*|send|transfer\w*|pag\w*|pay\w*|sac\w*|saqu\w*|retir\w*|withdraw\w*|resgat\w*|swap\w*|troc\w*|troqu\w*)\b/i;
+const DEFINITION_ONLY = /^\s*(?:what\s+(?:is|are|does)|what's|o\s+que\s+(?:é|e|são|sao|significa)|explain|explique|define|defina|qual\s+(?:é|e)\s+a\s+diferen[çc]a)(?=[\s?.!,]|$)/i;
+// "Private" naming something other than the person's own money: private equity, the private sector, a private school or bank.
+const NOT_PERSONAL_PRIVACY = /\b(?:private|privad[oa]s?)\s+(?:equity|sector|company|companies|school|schools|hospital|bank(?:ing)?|banco|setor|empresas?|escolas?|ensino|previd[eê]ncia)\b|\b(?:setor|empresas?|escolas?|ensino|banco|previd[eê]ncia|cr[eé]dito|venda)\s+privad[oa]s?\b|\bprivate\s+(?:credit|sale|placement|markets?)\b/i;
+// Where a deposit goes: the private balance, account or Solana, or Cloak; never "my private wallet", which names an ordinary wallet.
+const PRIVATE_DESTINATION = /\b(?:private|privacy)\s+(?:solana\s+)?(?:balance|account|funds|solana)\b|\b(?:saldo|conta|solana|fundos|dinheiro)\s+privad[oa]s?\b|\bcloak\b(?!\s+labs)/i;
+const OWN = /\b(?:my|mine|i|me|meu|minha|meus|minhas|eu|quero|posso|pode|consigo|deposito|envio|saco|retiro|tenho)\b/i;
+export function requestsPrivateOperation(text: string): boolean {
+  const normalized = text.normalize('NFKC');
+  if (!PRIVATE_SAID.test(normalized) || !MONEY_CONTEXT.test(normalized) || SECRET_WORDS.test(normalized) || mentionsPrivacyKey(normalized)) return false;
+  if (DEFINITION_ONLY.test(normalized) && !OWN.test(normalized)) return false;
+  if (NOT_PERSONAL_PRIVACY.test(normalized)) return false;
+  // Only what the reader reads as money coming INTO the private balance, or a look at it. A send, withdrawal or swap still needs one of the
+  // explicit markers above: "send 1 SOL to my private wallet" pays the person's own (public) wallet, and stays an ordinary request.
+  const seed = parseCloakIntent(normalized);
+  // A balance look must be the person's own private money ("quanto tenho na minha carteira privada?"), not a question about a private market.
+  if (seed?.kind === 'balance') return OWN.test(normalized) && (PRIVATE_DESTINATION.test(normalized) || /\b(?:private\s+wallet|carteira\s+privada)\b/i.test(normalized));
+  return seed?.kind === 'deposit' && PRIVATE_DESTINATION.test(normalized);
+}
 export function requestsPrivacy(text: string): boolean {
   const normalized = text.normalize('NFKC');
-  return PRIVACY_EN.test(normalized) || PRIVACY_PT.test(normalized)
+  return PRIVACY_EN.test(normalized) || PRIVACY_PT.test(normalized) || requestsPrivateOperation(normalized)
     || /\b(?:use|usar|usa)\s+(?:o\s+)?cloak\b(?!\s+labs)|\bcloak\s+(?:payroll|batch|folha|lote)\b/i.test(normalized)
     || /\b(?:send|transfer|pay|deposit|withdraw|swap|envi\w*|pag\w*|sac\w*|deposit\w*|troqu\w*)\b[^\n]*\b(?:private|confidential|confidencial)\b[\s).!?]*$/i.test(normalized)
     || /\b(?:out of|my|do meu|no meu|meu)\s+cloak\b(?!\s+labs)/i.test(normalized)
