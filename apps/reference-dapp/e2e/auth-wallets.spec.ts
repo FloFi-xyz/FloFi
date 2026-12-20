@@ -748,6 +748,8 @@ async function newAccountAtApp(page: Page, google: string, options: Parameters<t
   await expect(page).toHaveURL(/\/(app|onboarding\/wallets)$/);
   // The suite visits as a returning visitor who answered the Privacy & Memory notice; the consent-first journey starts without that answer.
   if (consent === 'unanswered') await page.context().clearCookies({ name: PRIVACY_NOTICE_COOKIE });
+  // The language cookie is authoritative (the suite starts in English): set it the way the language menu does.
+  if (options?.language) await chooseLanguage(page.context(), options.language);
   await page.goto('/app');
 }
 if (process.env.FLOFI_E2E_NETWORK_SCOPE === 'PUBLIC_MAINNET') test('ONBOARDING-RESPONSIVE: a new account’s first access opens the tour over real V2 elements, once, after consent (desktop)', async ({ page }) => {
