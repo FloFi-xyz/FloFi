@@ -282,6 +282,8 @@ const shards = balance(extendedProfiles, BROWSER_SHARDS, fixedLoad);
 const names = definitions.map(([name]) => name), planned = [...critical, ...shards.flat()];
 if (new Set(names).size !== names.length || planned.length !== names.length || new Set(planned).size !== planned.length
   || !planned.every(name => names.includes(name))) throw new Error('Guarded browser plan must place every product profile exactly once');
+// A renamed or removed profile must not fall back to V2 silently while its specs still expect the previous shell.
+if (![...rollback].every(name => names.includes(name))) throw new Error('Guarded browser rollback set names a profile that does not exist');
 
 const byName = new Map([...definitions, ...composition].map(entry => [entry[0], entry]));
 const extended = shards.flat();

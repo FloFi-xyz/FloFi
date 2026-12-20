@@ -49,10 +49,18 @@ the PR diff. [Agent Evolution procedure](AGENT-EVOLUTION.md)
 On a warm tool archive hit the bootstrap hashes the bounded stream as it copies to a private file.
 A bad size, short copy, growing entry or digest mismatch falls back to the original verified download.
 CircleCI restores only the raw archives each job uses. Node/pnpm, Anvil and Chromium
-have separate exact Linux x64 keys pinned to the branch, bootstrap and verifier.
-The first also includes Node, package and lockfile inputs. Browser 1 writes each
-set once before the ledger. Keep dependencies installed from the frozen lockfile
-in each job. Never restore an executable store, credentials or a previous build.
+have separate Linux x64 keys that name the branch, bootstrap and verifier, with no
+fallback key. The first also includes Node, package and lockfile inputs. Browser 1
+writes each set once before the ledger. Keep dependencies installed from the frozen
+lockfile in each job. Never restore an executable store, credentials or a previous build.
+
+Tool archive cache, known limit: CircleCI matches cache keys by prefix and restores the
+newest match. The branch in the key separates pipelines that run this configuration. It
+does not stop someone with push access from editing the configuration on a branch to
+save a longer key that `main` would restore. Archive bytes are digest-checked before
+use, but a restored tarball can also write other paths. Fork pull requests use a
+separate cache. Removing the cache closes this at the cost of a download per job; that
+is an owner decision.
 
 ### The build artifact
 
@@ -100,8 +108,9 @@ shard the composition step as fixed load. A profile without a measurement counts
 manual placement. Each shard runs shortest first. `node scripts/guarded-release-browser.mjs list` prints the plan with
 `shardSeconds`. Cloud Build and the dormant GitHub Actions backup run all shards in one place.
 
-Profiles longer than a shard's share run as parts with identical settings (`default-product-1..2`, `execution-continuity-1..3`); each
-part starts its own servers and database, and together the parts run exactly the former spec lists (`scripts/test_ci_optimization.py`).
+Profiles longer than a shard's share run as parts with identical settings (`default-product-1`, `-2` and `-v2`,
+`execution-continuity-1..3`); each part starts its own servers and database, and together the parts run exactly the former spec
+lists (`scripts/test_ci_optimization.py`). `default-product-v2` serves V2; the other default-product parts are rollback profiles.
 
 The ledger checks each result against its exit code and requires finite, nonnegative timings. Browser
 spec arguments must match the current plan in order. Refresh fixtures when the runner report schema

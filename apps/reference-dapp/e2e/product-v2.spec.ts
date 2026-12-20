@@ -27,8 +27,10 @@ test('V2 sidebar, portfolio, history, Telegram, privacy and saved preferences', 
   await expect(panel).toContainText('Keep my conversations');
   await page.getByRole('tab', { name: 'Notifications' }).click();
   await expect(panel.getByRole('button', { name: 'Connect Telegram' })).toBeDisabled();
-  await page.getByRole('tab', { name: 'Execution history' }).click();
-  await expect(panel).toBeVisible();
+  const history = page.getByRole('tab', { name: 'Execution history' });
+  await history.click();
+  await expect(history).toHaveAttribute('aria-selected', 'true');
+  await expect(panel).toContainText('Connect a wallet to see its execution history.');
   await page.keyboard.press('Escape');
   await menu.click();
   await page.getByRole('menuitemradio', { name: 'Dark' }).click();
@@ -40,8 +42,17 @@ test('V2 sidebar, portfolio, history, Telegram, privacy and saved preferences', 
   await app.getByRole('button', { name: /Abrir barra lateral/ }).click();
   await app.getByRole('link', { name: 'Automações' }).click();
   await expect(page).toHaveURL(/\/app\/automations$/);
-  await expect(app.getByRole('region', { name: 'Automações', exact: true })).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  const automations = app.getByRole('region', { name: 'Automações', exact: true });
+  await expect(automations).toBeVisible();
+  // V2 clips at its root, so the document never grows: the page fits when the region is inside the viewport and neither it nor
+  // any box around it holds more width than it shows.
+  expect(await automations.evaluate(region => {
+    const box = region.getBoundingClientRect();
+    if (box.left < 0 || box.right > innerWidth + 0.5) return 'region outside the viewport';
+    for (let node: Element | null = region; node && node !== document.body; node = node.parentElement)
+      if (node.scrollWidth > node.clientWidth + 1) return `${node.tagName.toLowerCase()} holds ${node.scrollWidth}px in ${node.clientWidth}px`;
+    return null;
+  })).toBeNull();
 });
 
 test('Base recurring purchase links a Swap, creates once and stays with its wallet', async ({ page, networkGuard }) => {
@@ -76,10 +87,12 @@ test('Base recurring purchase links a Swap, creates once and stays with its wall
   await expect(create).toBeEnabled();
   await create.dblclick();
   await expect(card).toHaveAttribute('data-automation-state', 'ACTIVE');
-  const rows = () => query('SELECT owner_account, kind, execution_mode, state FROM automation_rules WHERE owner_account = ANY($1)',
+  const rows = () => query('SELECT rule_id, owner_account, kind, execution_mode, state, definition FROM automation_rules WHERE owner_account = ANY($1)',
     [[owner.address.toLowerCase(), other.address.toLowerCase()]]);
-  const expected = [{ owner_account: owner.address.toLowerCase(), kind: 'SCHEDULED_DCA', execution_mode: 'CONFIRM_EACH_TIME', state: 'ACTIVE' }];
-  expect(await rows()).toEqual(expected);
+  // Exactly one rule after the double click; every later read must return this same row, unchanged.
+  const expected = await rows();
+  expect(expected).toMatchObject([{ owner_account: owner.address.toLowerCase(), kind: 'SCHEDULED_DCA', execution_mode: 'CONFIRM_EACH_TIME', state: 'ACTIVE' }]);
+  expect(expected).toHaveLength(1);
   // Telegram returns a management link. It has no create or spending authority.
   expect(await signatures()).toEqual([]);
   const turn = await decideTurn({ content: { kind: 'TEXT', text: 'Which automations do I have?' },
@@ -96,6 +109,8 @@ test('Base recurring purchase links a Swap, creates once and stays with its wall
   await expect(card).toHaveAttribute('data-automation-state', 'ACTIVE');
   await expect(card).toContainText('Base purchase');
   expect(await rows()).toEqual(expected);
+  // The owner can manage the rule from its card; the other wallet is offered no such control.
+  await expect(card.getByRole('button', { name: 'Cancel automation', exact: true })).toHaveCount(1);
   await switchAccount(page, other.address);
   await expect(page.locator('[data-menu-trigger]')).toContainText(new RegExp(other.address, 'i'));
   await expect(page.getByRole('button', { name: 'Cancel automation' })).toHaveCount(0);
@@ -103,6 +118,9 @@ test('Base recurring purchase links a Swap, creates once and stays with its wall
   expect(await signatures()).toEqual([]);
   await proveConnectedEvmWallet(page, workspace, other.address);
   await expect(workspace).toContainText('Wallet session verified');
+  // Its own list has loaded (and is empty) before the owner's rule is looked for.
+  await expect(workspace).toContainText('No automations yet. Choose a routine above.');
+  await expect(workspace.getByRole('article', { name: /^Automation / })).toHaveCount(0);
   await expect(workspace).not.toContainText('Base purchase');
   expect(await rows()).toEqual(expected);
   expect(await signatures()).toEqual(['personal_sign']);

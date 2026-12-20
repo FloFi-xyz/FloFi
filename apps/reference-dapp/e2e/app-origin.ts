@@ -41,10 +41,12 @@ export const E2E_CARD_ORIGIN = `http://localhost:${E2E_APP_PORT}`;
 export const APP_PORT = String(E2E_APP_PORT);
 export const APP_ORIGIN = E2E_APP_ORIGIN;
 
-// Never inherit a deployment rollback from the host. Only the runner's explicit rollback profiles opt in.
-export const E2E_APP_SURFACE_ENV: Readonly<Record<string, string>> = {
-  FLOFI_APP_SURFACE: process.env.FLOFI_E2E_ROLLBACK === '1' ? 'legacy' : '',
-};
+/**
+ * The shell a suite's server draws at /app. Only the runner's rollback profiles (FLOFI_E2E_ROLLBACK=1, scripts/guarded-release-browser.mjs)
+ * ask for the previous one; every other value is an explicit empty switch, so the server is V2 and never inherits a rollback from the host.
+ */
+export const e2eAppSurface = (rollback: string | undefined): 'legacy' | '' => rollback === '1' ? 'legacy' : '';
+export const E2E_APP_SURFACE_ENV: Readonly<Record<string, string>> = { FLOFI_APP_SURFACE: e2eAppSurface(process.env.FLOFI_E2E_ROLLBACK) };
 
 /**
  * BUILD-FLOFI-MAINNET-PRODUCT-001: the app the browser suites serve. The existing suites certify every engine, test networks included, so they run the

@@ -769,7 +769,7 @@ class CiParity(unittest.TestCase):
         for script in ('bootstrap-ci.py', 'bootstrap-anvil.py', 'bootstrap-playwright.py'):
             self.assertIn('verified_archive(', (ROOT / 'scripts' / script).read_text(), script)
         restores = re.findall(r'(?m)^      - restore_cache:\n          keys:\n((?:            - .+\n)+)', self.circle)
-        self.assertEqual([lines.strip() for lines in restores], ['- ' + key for key, _ in saves])  # exact, no fallback
+        self.assertEqual([lines.strip() for lines in restores], ['- ' + key for key, _ in saves])  # one key each, no fallback key
         for job, steps in self.certification.items():
             restored = [step for name, step, _ in steps if name == 'restore_cache']
             for tool in tools:

@@ -18,8 +18,9 @@ Preserve public mainnet scope, registry capabilities, workflow continuity,
 privacy, tenant and wallet isolation, fee gates and explicit wallet authorization.
 AI can propose only. No signing delegation, custody, transaction agents or
 real submissions. Fail closed and preserve reconciliation and recovery.
-Keep secrets out of Git and logs. Disposable keys belong in 0600 files under
-/tmp. Browser and fork tests use closed replay and loopback only.
+Never request, print or commit secrets. Disposable keys belong in 0600 files
+under /tmp. Never invent action or network support. A skipped test is not a
+pass. Browser and fork tests use closed replay and loopback only.
 
 ## Build and review
 

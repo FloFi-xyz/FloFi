@@ -9,7 +9,10 @@ import { addStep, revealCanvas } from './app-origin';
  * The Canvas, its stepper, stages and footer are the same elements in both; only how they are reached differs.
  */
 export const ROLLBACK_SHELL = process.env.FLOFI_E2E_ROLLBACK === '1';
-/** Whether the page on screen is V2's. /approve, /connections, /mcp/approve and /__engineering keep the previous workspace in every profile. */
+/**
+ * Whether the page on screen is V2's, read once: call it after the navigation it follows has loaded. /connections, /mcp/approve and
+ * /__engineering keep the previous workspace in every profile, and so does /approve except for an automation proposal's review.
+ */
 export const onV2 = async (page: Page): Promise<boolean> => !ROLLBACK_SHELL && await page.locator('[data-appv2]').count() > 0;
 
 /**
@@ -116,7 +119,8 @@ export async function openBuilder(page: Page, options?: Parameters<Page['goto']>
 }
 /**
  * The connected wallet as the shell states it: the element whose `title` reads "provider · address · network" (the previous header's
- * wallet slot, V2's sidebar wallet card). Absent while no wallet is connected.
+ * wallet slot, V2's sidebar wallet card). Absent while no wallet is connected. The previous slot is the EVM wallet's only; V2's card
+ * names whichever wallet is active, and only while the sidebar is expanded. For "no wallet" on V2 read `walletSlot`'s `data-state`.
  */
 export const walletInfo = (page: Page) => page.locator('.build009-wallet-info, [data-appv2] aside [data-menu-trigger] > span[title]');
 /** The shell's wallet slot: the previous header's "Wallet connection" group, V2's sidebar wallet card (status, Connect, identity). */

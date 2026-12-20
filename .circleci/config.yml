@@ -89,8 +89,9 @@ commands:
     description: "The exact approved Node and pnpm, and the frozen install"
     steps:
       # Raw tool archives only (Node, pnpm, anvil, headless shell), digest-verified before use (scripts/ci_archive_cache.py).
-      # A restored cache is a tarball that can write any path the job user can write, so the key is exact (no prefix
-      # fallback) and scoped to this branch: another branch can never supply main's (or this PR's) cache.
+      # A restored cache is a tarball that can write any path the job user can write. The key names this branch and has no
+      # fallback key, but CircleCI matches keys by prefix: only pipelines that run this config are kept apart. A pusher who
+      # edits the config on a branch could save a longer key (docs/engineering/CI.md, "Tool archive cache"). Fork PRs cannot.
       - restore_cache:
           keys:
             - flofi-archives-v4-linux-x64-ci-{{ .Branch }}-{{ checksum "scripts/bootstrap-ci.py" }}-{{ checksum "scripts/ci_archive_cache.py" }}-{{ checksum ".node-version" }}-{{ checksum "package.json" }}-{{ checksum "pnpm-lock.yaml" }}

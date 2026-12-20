@@ -467,6 +467,7 @@ if (process.env.FLOFI_E2E_NETWORK_SCOPE === 'PUBLIC_MAINNET') test('BUILD-FLOFI-
   // Never "Wallet not connected" while FloFi sets the account's wallets up; then the account's own EVM wallet is connected.
   await expectWalletAddress(header, /^0x[0-9a-f]{40}$/, { timeout: 30_000 });
   await expect(header.getByText('Wallet not connected')).toHaveCount(0);
+  if (v2Shell) await expect(header).toHaveAttribute('data-state', 'connected');
   const user = await privyUser({ google: 'e2e-beta-ux' });
   expect(user!.wallets).toHaveLength(2);
   expect(await privyStats()).toMatchObject({ creations: before.creations + 2, signatures: before.signatures });
@@ -587,6 +588,7 @@ test('BETA-UX-INTELLIGENCE: Web3 Wallet sign-in through Privy keeps the account 
   await expectWalletAddress(header, address, { timeout: 10_000 });
   await expect(header.getByText(v2Shell ? 'Base' : '· Base', { exact: true })).toBeVisible();
   await expect(header.getByText('Wallet not connected')).toHaveCount(0);
+  if (v2Shell) await expect(header).toHaveAttribute('data-state', 'connected');
   await page.evaluate(() => (window as unknown as { switchWalletHeaderAccount: () => void }).switchWalletHeaderAccount());
   await expectWalletAddress(header, replacement);
   await expect(header.getByText(v2Shell ? 'Arbitrum' : '· Arbitrum', { exact: true })).toBeVisible();
@@ -636,9 +638,11 @@ test('BETA-UX-INTELLIGENCE: Privy Solana login keeps the header on the verified 
       window.addEventListener('wallet-standard:app-ready', event => (event as CustomEvent).detail.register(wallet));
     }
     new MutationObserver(() => {
-      const current = document.querySelector('.header-wallet, [data-appv2] aside [data-state]')?.textContent;
+      // V2 names the provider in the identity's title only, so the title is recorded with the text.
+      const slot = document.querySelector('.header-wallet, [data-appv2] aside [data-state]');
+      const current = slot ? `${slot.textContent ?? ''} ${slot.querySelector('span[title]')?.getAttribute('title') ?? ''}`.trim() : null;
       if (current && shown.at(-1) !== current) shown.push(current);
-    }).observe(document, { childList: true, subtree: true, characterData: true });
+    }).observe(document, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['title'] });
   }, { address, baseAddress, replacement });
   const header = walletPanel(page);
   const setSolanaReady = (ready: boolean, selectedAddress = address) => page.evaluate(({ selectedAddress, baseAddress, ready }) => {
