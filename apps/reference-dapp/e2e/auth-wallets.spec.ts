@@ -719,9 +719,15 @@ test('BETA-UX-INTELLIGENCE: Privy Solana login keeps the header on the verified 
  * guarded browser context (loopback only).
  */
 const tourCard = (page: Page) => page.locator('[data-tour-layer] [role="dialog"]');
+/** The spotlight's ring is centred on the element; both are measured afresh each time (the page may still settle, e.g. a notice above it). */
 async function expectSpotlightOn(page: Page, target: Locator) {
-  const ring = page.locator('[data-tour-ring]'), box = (await target.boundingBox())!;
-  await expect.poll(async () => { const r = await ring.boundingBox(); return r ? Math.abs(r.x + r.width / 2 - (box.x + box.width / 2)) < 8 && Math.abs(r.y + r.height / 2 - (box.y + box.height / 2)) < 8 : false; }).toBe(true);
+  const ring = page.locator('[data-tour-ring]');
+  await expect.poll(async () => {
+    const [r, box] = await Promise.all([ring.boundingBox(), target.boundingBox()]);
+    if (!r || !box) return `ring ${JSON.stringify(r)} target ${JSON.stringify(box)}`;
+    const dx = Math.round(r.x + r.width / 2 - (box.x + box.width / 2)), dy = Math.round(r.y + r.height / 2 - (box.y + box.height / 2));
+    return Math.abs(dx) < 8 && Math.abs(dy) < 8 ? 'centred' : `off by ${dx},${dy}: ring ${JSON.stringify(r)} target ${JSON.stringify(box)}`;
+  }).toBe('centred');
 }
 async function expectCardInView(page: Page) {
   const box = (await tourCard(page).boundingBox())!, view = page.viewportSize()!;
