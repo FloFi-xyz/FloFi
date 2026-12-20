@@ -61,6 +61,8 @@ test('V2 sidebar, portfolio, history, Telegram, privacy and saved preferences', 
  * keeps room for the Canvas; /app declares the resize-on-keyboard viewport (headless Chromium has no on-screen keyboard: the contract only).
  */
 test('V2 fits phone, tablet and desktop widths: pages, Canvas menu and stages, landscape Canvas and the keyboard viewport contract', async ({ page }) => {
+  // Twenty page loads at five widths, then the Canvas at three sizes: more than the default per-test budget.
+  test.setTimeout(180_000);
   const app = page.locator('[data-appv2]');
   const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && (document.querySelector('[data-appv2]')?.scrollWidth ?? 0) <= innerWidth);
   await page.goto('/app');

@@ -26,6 +26,7 @@ import { openSimulationDetails } from './fixtures';
 import { logOut, ROLLBACK_SHELL } from './build-entry-navigation';
 import { authorSolanaSwap, chooseSolanaWallet, jupiterControl } from './jupiter-fixtures';
 import { PRIVY_WALLET_LIST } from '../src/accounts/privy-hosts';
+import { PRIVACY_NOTICE_COOKIE } from '../src/domain/privacy-notice';
 import { accountPagePolicy, cspNonce } from '../src/accounts/account-csp';
 import { createAccountStore } from '../src/accounts/account-store';
 import { claimAttempt, signingDeps } from '../src/app/flofi-wallet-signing';
@@ -734,16 +735,18 @@ async function expectNoTour(page: Page) {
   await page.waitForTimeout(5000);
   await expect(tourCard(page)).toHaveCount(0);
 }
-async function newAccountAtApp(page: Page, google: string, options: Parameters<typeof setup>[2]) {
+async function newAccountAtApp(page: Page, google: string, options: Parameters<typeof setup>[2], { consent = 'answered' }: { consent?: 'answered' | 'unanswered' } = {}) {
   expect(ROLLBACK_SHELL, 'the tour profile must serve V2').toBe(false);
   await setup(page, { google }, { ...options, tour: true });
   await googleSignIn(page);
   await expect(page).toHaveURL(/\/(app|onboarding\/wallets)$/);
+  // The suite visits as a returning visitor who answered the Privacy & Memory notice; the consent-first journey starts without that answer.
+  if (consent === 'unanswered') await page.context().clearCookies({ name: PRIVACY_NOTICE_COOKIE });
   await page.goto('/app');
 }
 if (process.env.FLOFI_E2E_NETWORK_SCOPE === 'PUBLIC_MAINNET') test('ONBOARDING-RESPONSIVE: a new account’s first access opens the tour over real V2 elements, once, after consent (desktop)', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  await newAccountAtApp(page, 'e2e-tour-desktop', { theme: 'light' });
+  await newAccountAtApp(page, 'e2e-tour-desktop', { theme: 'light' }, { consent: 'unanswered' });
   const card = tourCard(page), app = page.locator('[data-appv2]');
   // Consent first: the Privacy & Memory notice is open and the tour waits behind it until it is answered.
   const notice = page.getByRole('dialog', { name: 'Privacy & Memory' });
@@ -793,9 +796,6 @@ if (process.env.FLOFI_E2E_NETWORK_SCOPE === 'PUBLIC_MAINNET') test('ONBOARDING-R
 if (process.env.FLOFI_E2E_NETWORK_SCOPE === 'PUBLIC_MAINNET') test('ONBOARDING-RESPONSIVE: at phone width in Portuguese and dark, the tour points at the menu button, stays on screen, and Escape skips it for good', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await newAccountAtApp(page, 'e2e-tour-phone', { theme: 'dark', language: 'PT' });
-  const notice = page.getByRole('dialog', { name: 'Privacidade e memória' });
-  await expect(notice).toBeVisible();
-  await notice.getByRole('button', { name: /^(Agora não|Not now)$/ }).click();
   const card = tourCard(page);
   await expect(card).toBeVisible({ timeout: 15_000 });
   await expect(card).toHaveAccessibleName('Suas carteiras, em um só lugar');
