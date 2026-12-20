@@ -21,11 +21,12 @@ import { JUPITER_SOLANA_MAINNET } from '@defi-workflow-engine/action-registry';
 import { createDatabase } from '@defi-workflow-engine/cloud-runtime';
 import { base58Encode } from '@defi-workflow-engine/reference-compiler';
 import { createNativeTransferNode, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
-import { E2E_APP_ORIGIN, browserWallet, chooseLanguage, signInChoices, signInMethod } from './app-origin';
+import { E2E_APP_ORIGIN, answeredProductTour, browserWallet, chooseLanguage, signInChoices, signInMethod } from './app-origin';
 import { openSimulationDetails } from './fixtures';
 import { logOut, ROLLBACK_SHELL } from './build-entry-navigation';
 import { authorSolanaSwap, chooseSolanaWallet, jupiterControl } from './jupiter-fixtures';
 import { PRIVY_WALLET_LIST } from '../src/accounts/privy-hosts';
+import { PRIVACY_NOTICE_COOKIE } from '../src/domain/privacy-notice';
 import { accountPagePolicy, cspNonce } from '../src/accounts/account-csp';
 import { createAccountStore } from '../src/accounts/account-store';
 import { claimAttempt, signingDeps } from '../src/app/flofi-wallet-signing';
@@ -72,9 +73,11 @@ const privyUser = async (by: { google?: string; email?: string }) => await (awai
   { id: string; wallets: string[]; tokens: number } | null;
 
 /** The MOCKED Privy stand-in for this browser context: its browser half, the routed `/__privy-e2e/*` and the identity a sign-in will use. */
-async function setup(page: Page, identity: Identity, { theme = 'dark', language = 'EN' }: { theme?: 'dark' | 'light'; language?: 'EN' | 'PT' } = {}) {
+async function setup(page: Page, identity: Identity, { theme = 'dark', language = 'EN', tour = false }: { theme?: 'dark' | 'light'; language?: 'EN' | 'PT'; tour?: boolean } = {}) {
   const context = page.context();
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  // P01: every account here is new; only the tour's own test meets the first-access tour.
+  if (!tour) await answeredProductTour(context);
   await context.route(`${E2E_APP_ORIGIN}/__privy-e2e/**`, async route => {
     const path = new URL(route.request().url()).pathname.slice('/__privy-e2e/'.length);
     const response = await fetch(`${PRIVY}/client/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: route.request().postData() ?? '{}' });
@@ -706,6 +709,115 @@ test('BETA-UX-INTELLIGENCE: Privy Solana login keeps the header on the verified 
   await page.reload();
   await setSolanaReady(true, replacement);
   await expectWalletAddress(header, replacement);
+});
+
+/**
+ * BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P01): a NEW account's first access opens the four-step tour over the real V2 elements, once consent was
+ * answered; Back, Next and Try an example work (the example is written, never sent); completed and skipped are kept for the account across a
+ * reload; at phone width the sidebar's steps point at the menu button, and the card stays on screen. V2 only: defined in the public-scope
+ * profile (auth-wallets-public), which serves V2; the rollback profile neither runs nor skips it. Each journey is its own test on the suite's
+ * guarded browser context (loopback only).
+ */
+const tourCard = (page: Page) => page.locator('[data-tour-layer] [role="dialog"]');
+/** The spotlight's ring is centred on the element; both are measured afresh each time (the page may still settle, e.g. a notice above it). */
+async function expectSpotlightOn(page: Page, target: Locator) {
+  const ring = page.locator('[data-tour-ring]');
+  await expect.poll(async () => {
+    const [r, box] = await Promise.all([ring.boundingBox(), target.boundingBox()]);
+    if (!r || !box) return `ring ${JSON.stringify(r)} target ${JSON.stringify(box)}`;
+    const dx = Math.round(r.x + r.width / 2 - (box.x + box.width / 2)), dy = Math.round(r.y + r.height / 2 - (box.y + box.height / 2));
+    return Math.abs(dx) < 8 && Math.abs(dy) < 8 ? 'centred' : `off by ${dx},${dy}: ring ${JSON.stringify(r)} target ${JSON.stringify(box)}`;
+  }).toBe('centred');
+}
+async function expectCardInView(page: Page) {
+  const box = (await tourCard(page).boundingBox())!, view = page.viewportSize()!;
+  expect(box.x).toBeGreaterThanOrEqual(0); expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(view.width); expect(box.y + box.height).toBeLessThanOrEqual(view.height);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+}
+/** The tour stays closed: the start of the conversation is ready and idle, and well past the moment the tour would have opened. */
+async function expectNoTour(page: Page) {
+  await page.locator('[data-appv2][data-area="chat"] main#workspace[data-ready]').waitFor();
+  await page.waitForTimeout(5000);
+  await expect(tourCard(page)).toHaveCount(0);
+}
+async function newAccountAtApp(page: Page, google: string, options: Parameters<typeof setup>[2], { consent = 'answered' }: { consent?: 'answered' | 'unanswered' } = {}) {
+  expect(ROLLBACK_SHELL, 'the tour profile must serve V2').toBe(false);
+  await setup(page, { google }, { ...options, tour: true });
+  await googleSignIn(page);
+  await expect(page).toHaveURL(/\/(app|onboarding\/wallets)$/);
+  // The suite visits as a returning visitor who answered the Privacy & Memory notice; the consent-first journey starts without that answer.
+  if (consent === 'unanswered') await page.context().clearCookies({ name: PRIVACY_NOTICE_COOKIE });
+  // The language cookie is authoritative (the suite starts in English): set it the way the language menu does.
+  if (options?.language) await chooseLanguage(page.context(), options.language);
+  await page.goto('/app');
+}
+if (process.env.FLOFI_E2E_NETWORK_SCOPE === 'PUBLIC_MAINNET') test('ONBOARDING-RESPONSIVE: a new account’s first access opens the tour over real V2 elements, once, after consent (desktop)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await newAccountAtApp(page, 'e2e-tour-desktop', { theme: 'light' }, { consent: 'unanswered' });
+  const card = tourCard(page), app = page.locator('[data-appv2]');
+  // Consent first: the Privacy & Memory notice is open and the tour waits behind it until it is answered.
+  const notice = page.getByRole('dialog', { name: 'Privacy & Memory' });
+  await expect(notice).toBeVisible();
+  await page.locator('[data-appv2] main#workspace[data-ready]').waitFor();
+  await page.waitForTimeout(3000);
+  await expect(card).toHaveCount(0);
+  await notice.getByRole('button', { name: 'Not now' }).click();
+  await expect(card).toBeVisible({ timeout: 15_000 });
+  await expect(card).toHaveAccessibleName('Your wallets, in one place');
+  await expectSpotlightOn(page, app.locator('[data-tour="wallets"]'));
+  await expectCardInView(page);
+  // A modal layer: what is under the dim is inert until the tour closes.
+  expect(await page.locator('[data-appv2] > aside').evaluate(element => (element as HTMLElement).inert)).toBe(true);
+  await card.getByRole('button', { name: 'Next' }).click();
+  await expect(card).toHaveAccessibleName('See every step');
+  await expectSpotlightOn(page, app.locator('[data-tour="canvas"]'));
+  await card.getByRole('button', { name: 'Back' }).click();
+  await expect(card).toHaveAccessibleName('Your wallets, in one place');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await expect(card).toHaveAccessibleName('Automate what you repeat');
+  await expectSpotlightOn(page, app.locator('[data-tour="automations"]'));
+  await card.getByRole('button', { name: 'Next' }).click();
+  await expect(card).toHaveAccessibleName('What do you want to do first?');
+  await expect(card.getByRole('button', { name: 'Skip' })).toHaveCount(0);
+  await expectSpotlightOn(page, app.locator('[data-tour="chat"]'));
+  await expectCardInView(page);
+  const sent: string[] = [];
+  page.on('request', request => { if (request.method() === 'POST' && request.postData()?.includes('What can I do with FloFi?')) sent.push(request.url()); });
+  // Held Enter on "Try an example": the example is written, focus goes to the composer, and the key's repeats send nothing.
+  await card.getByRole('button', { name: 'Try an example' }).focus();
+  await page.keyboard.down('Enter');
+  await page.waitForTimeout(1200);
+  await page.keyboard.up('Enter');
+  await expect(card).toHaveCount(0);
+  const composer = app.getByRole('textbox', { name: 'Describe the operation' });
+  await expect(composer).toHaveValue('What can I do with FloFi?');
+  await expect(composer).toBeFocused();
+  await expect(page.locator('[data-appv2]')).toHaveAttribute('data-area', 'chat');
+  expect(sent).toEqual([]);
+  // Completed: never again for this account in this browser.
+  await composer.fill('');
+  await page.reload();
+  await expectNoTour(page);
+});
+if (process.env.FLOFI_E2E_NETWORK_SCOPE === 'PUBLIC_MAINNET') test('ONBOARDING-RESPONSIVE: at phone width in Portuguese and dark, the tour points at the menu button, stays on screen, and Escape skips it for good', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await newAccountAtApp(page, 'e2e-tour-phone', { theme: 'dark', language: 'PT' });
+  const card = tourCard(page);
+  await expect(card).toBeVisible({ timeout: 15_000 });
+  await expect(card).toHaveAccessibleName('Suas carteiras, em um só lugar');
+  await expect(card).toContainText('Abra o menu para encontrá-las.');
+  await expectSpotlightOn(page, page.locator('[data-appv2] [data-tour="menu"]'));
+  await expectCardInView(page);
+  await card.getByRole('button', { name: 'Próxima' }).click();
+  await expect(card).toHaveAccessibleName('Veja cada passo');
+  await expectCardInView(page);
+  await page.keyboard.press('Escape');
+  await expect(card).toHaveCount(0);
+  await expect(page.locator('[data-tour="chat"] textarea')).toBeFocused();
+  await page.reload();
+  await expectNoTour(page);
 });
 
 test('BUILD-FLOFI-UX-FIX-003: Settings opens with its final rows and size — My account when signed in, Sign in otherwise — and never reflows', async ({ page, context }) => {

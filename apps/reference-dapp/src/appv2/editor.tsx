@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { TextReplacements, useLocale } from '../i18n/locale';
@@ -76,7 +76,23 @@ function AddStep({ head }: { head: CanvasHeadView }) {
   const { t: tr } = useLocale();
   const [open, setOpen] = useState(false), [query, setQuery] = useState('');
   const root = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null), search = useRef<HTMLInputElement>(null), list = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   const menuId = useId();
+  // BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P02): the menu is never taller or wider than the Canvas has room for (a phone, a short window, a narrow
+  // Canvas column beside the conversation), so no row is cut by the Canvas's edge; its last rows are reached by its own scroll.
+  useLayoutEffect(() => {
+    const element = menu.current;
+    if (!open || !element) return;
+    const fit = () => {
+      element.style.maxHeight = element.style.maxWidth = '';
+      const canvas = element.closest<HTMLElement>(`.${styles.canvas}`)?.getBoundingClientRect(), box = element.getBoundingClientRect();
+      element.style.maxHeight = `${Math.max(96, Math.floor((canvas?.bottom ?? window.innerHeight) - box.top - 12))}px`;
+      if (canvas && box.left < canvas.left + 8) element.style.maxWidth = `${Math.max(200, Math.floor(box.right - canvas.left - 8))}px`;
+    };
+    fit();
+    window.addEventListener('resize', fit); window.visualViewport?.addEventListener('resize', fit);
+    return () => { window.removeEventListener('resize', fit); window.visualViewport?.removeEventListener('resize', fit); };
+  }, [open]);
   const name = (action: string) => tr(NAMES[action] ?? action);
   const groups = menuRows(head.groups.flat(), query, name);
   const close = useCallback((returnFocus: boolean) => { setOpen(false); setQuery(''); if (returnFocus) button.current?.focus({ preventScroll: true }); }, []);
@@ -110,7 +126,7 @@ function AddStep({ head }: { head: CanvasHeadView }) {
   return <div ref={root} className={styles.addStep} onKeyDown={onKey}>
     <button ref={button} type="button" className={styles.pill} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined} disabled={head.runActive}
       onClick={() => (open ? close(false) : setOpen(true))}><Icon size={16} stroke={1.9}>{paths.plus}</Icon>{tr('Add step')}</button>
-    {open && <div id={menuId} className={styles.menu}>
+    {open && <div ref={menu} id={menuId} className={styles.menu}>
       <label className={styles.menuSearch}><Icon size={16}>{paths.search}</Icon><span className={styles.srOnly}>{tr('Search step')}</span>
         <input ref={search} type="search" value={query} placeholder={tr('Search step')} autoComplete="off" onChange={event => setQuery(event.target.value)}/></label>
       <div ref={list} role="menu" aria-label={tr('Add step')} className={styles.menuList}>

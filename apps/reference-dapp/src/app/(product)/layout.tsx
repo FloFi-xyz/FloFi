@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { ReactNode } from 'react';
+import type { Viewport } from 'next';
 import { randomUUID } from 'node:crypto';
 import { cookies, headers } from 'next/headers';
 import { connection } from 'next/server';
@@ -50,6 +51,17 @@ import '../../appv2/tokens.css';
  * session reconnects, and the Copilot mode this deployment is configured for (the live mode is still confirmed by the client) — so hydration
  * never swaps one interface for another.
  */
+/**
+ * BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P02): on V2's /app documents, an on-screen keyboard resizes the page instead of covering it (browsers that
+ * support it), so V2's frame — as tall as the viewport (`100dvh`) — keeps the conversation's composer above the keyboard. Every other page of
+ * this segment (/approve, /connections, /mcp/approve) and the rollback presentation keep the default viewport. Zoom stays the person's.
+ */
+export async function generateViewport(): Promise<Viewport> {
+  const pathname = (await headers()).get('x-flofi-pathname') ?? '';
+  const v2 = !legacyAppSurface(process.env) && (pathname === '/app' || pathname.startsWith('/app/'));
+  return { width: 'device-width', initialScale: 1, ...v2 ? { interactiveWidget: 'resizes-content' as const } : {} };
+}
+
 export default async function ProductLayout({ children }: { children: ReactNode }) {
   await connection();
   const initialWorkflowId = `workflow-${randomUUID()}`;
@@ -57,12 +69,14 @@ export default async function ProductLayout({ children }: { children: ReactNode 
   const configured = copilotConfiguredMode(process.env);
   const credentials = (await headers()).get('x-flofi-pathname') === '/app/credentials';
   const [account, engineeringEnabled, { language }] = await Promise.all([
-    currentAccountBootstrap(process.env, true, credentials), engineeringUiAllowed(), requestLanguage(),
+    currentAccountBootstrap(process.env, true, credentials, true), engineeringUiAllowed(), requestLanguage(),
   ]);
   const bootstrap = { walletHint: parseWalletHint(jar.get(WALLET_HINT_COOKIE)?.value), copilotMode: configured,
     loginWallet: account.loginWallet, selectedWallet: parseSelectedWallet(jar.get(SELECTED_WALLET_COOKIE)?.value),
     // HOTFIX-P1-CHAT-RECOVERY: the signed-in account's opaque chat scope (null: memory only), so a reload keeps this account's conversation.
     conversationScope: account.conversationScope,
+    // BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P01): a new account may be offered the first-access tour (presentation only).
+    productTour: account.productTour ?? null,
     // BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: the Settings menu's account presence from the same verified-session read (null: unknown).
     accountPresence: account.accountPresence, credentialsAccount: account.credentialsAccount,
     publishedIntegrations: account.publishedIntegrations,

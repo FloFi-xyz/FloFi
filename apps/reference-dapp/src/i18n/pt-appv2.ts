@@ -234,4 +234,17 @@ export const portugueseAppV2: Readonly<Record<string, string>> = {
   'Live reserve status unavailable.': 'Status da reserva indisponível.',
   "Step {0} ({1}) can't run in a multi-step workflow yet. Nothing was sent.": 'A etapa {0} ({1}) ainda não roda em fluxos com várias etapas. Nada foi enviado.',
   'Step {0} ({1}) is unavailable here. Nothing was sent.': 'A etapa {0} ({1}) não está disponível aqui. Nada foi enviado.',
+  // BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P01): the first-access tour (tour.tsx). Words from the Design System's "Voz e textos".
+  'Your *wallets*, in one place': 'Suas *carteiras*, em um só lugar',
+  'Connect and manage your wallets here. Your keys stay with you.': 'Conecte e gerencie suas carteiras aqui. Suas chaves ficam com você.',
+  'See every *step*': 'Veja cada *passo*',
+  'Build and adjust your steps on the canvas. FloFi simulates them before you sign.': 'Monte e ajuste seus passos no canvas. O FloFi simula antes de você assinar.',
+  'Automate what you *repeat*': 'Automatize o que você *repete*',
+  'Recurring purchases, price triggers and daily monitoring. You approve each one.': 'Compras recorrentes, gatilhos de preço e acompanhamento diário. Você aprova cada uma.',
+  'What do you want to do *first*?': 'O que você quer fazer *primeiro*?',
+  'Ask FloFi anything to start. Nothing happens until you sign.': 'Pergunte ao FloFi para começar. Nada acontece sem a sua assinatura.',
+  'What can I do with FloFi?': 'O que posso fazer com o FloFi?',
+  'Open the menu to find them.': 'Abra o menu para encontrá-las.',
+  'Skip': 'Pular',
+  'Try an example': 'Experimente um exemplo',
 };

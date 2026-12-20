@@ -25,6 +25,7 @@ import { PortfolioPage } from './portfolio';
 import { canvasState, closeCanvas, openCanvas, settleRepeat, useCanvasState } from './canvas-state';
 import { EditorArea } from './editor';
 import { ChatStart } from './start';
+import { ProductTour } from './tour';
 import { WalletCard } from './wallet-card';
 import { ConversationHistory } from './settings';
 import styles from './shell.module.css';
@@ -104,13 +105,15 @@ export function AppV2Shell({ view }: { view: ShellView }) {
   const [visit, setVisit] = useState<readonly VisitConversation[]>([]);
   // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P05): the kept conversation being read back after a click in Recents (immediate feedback).
   const [opening, setOpening] = useState<string | null>(null);
+  // P01: while the first-access tour is open, the rest of the frame is inert (the tour is a modal layer; this shell owns these elements' `inert`).
+  const [tourOpen, setTourOpen] = useState(false);
 
   /**
    * Recentes and the account's history (`recents.ts`, `conversation-sync.ts`): the conversation shown is recorded from the first message the person
    * sends and — only while their history is on — written to it. Only when the chat's thread IS the current conversation (`threadId`): while the
    * chat opens another one, nothing is attributed to the wrong conversation. Written a moment after the render, never in it.
    */
-  const pageScope = useProductBootstrap().conversationScope ?? null;
+  const bootstrap = useProductBootstrap(), pageScope = bootstrap.conversationScope ?? null;
   const threadId = view.conversation.threadId, shown = conversations.current, clarification = view.conversation.clarification;
   const perps = view.conversation.perpsContext;
   // A chat without its messages must not resume a failed plan on reload.
@@ -327,10 +330,10 @@ export function AppV2Shell({ view }: { view: ShellView }) {
   return <div ref={setFrame} data-appv2="" className={styles.root} data-rail={rail || undefined} data-drawer={overlay || undefined} data-resizing={resizing || undefined} data-area={view.area}
     style={{ '--v2-sidebar-width': `${sidebarState.width}px` } as CSSProperties} inert={!view.interactive} onClickCapture={keepInV2}>
     {/* APPV2 (FRONTEND-UX-4): to the main column, which every area has (the Editor's own workspace is hidden and inert while the Canvas is closed). */}
-    <a className={styles.skip} href="#appv2-main">{tr('Skip to workspace')}</a>
+    <a className={styles.skip} href="#appv2-main" inert={tourOpen || undefined}>{tr('Skip to workspace')}</a>
 
-    <div className={styles.backdrop} aria-hidden="true" onClick={() => closeDrawer()}/>
-    <aside ref={sidebar} id={sidebarId} className={styles.sidebar} aria-label={tr('FloFi navigation')} inert={compact && !drawer}
+    <div className={styles.backdrop} aria-hidden="true" inert={tourOpen || undefined} onClick={() => closeDrawer()}/>
+    <aside ref={sidebar} id={sidebarId} className={styles.sidebar} aria-label={tr('FloFi navigation')} inert={compact && !drawer || tourOpen}
       {...overlay ? { role: 'dialog', 'aria-modal': true } : {}}>
       <div className={styles.brand}>
         <Link href={routePath('/app')} className={styles.logo} aria-label={tr('FloFi — go to the conversation')} tabIndex={rail ? -1 : undefined} onClick={() => { closeDrawer(); goHome(); }}><FloFiLogo/></Link>
@@ -344,7 +347,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
         {/* The existing "New workflow": a clean conversation on a new workflow, opening on the chat (it navigates there itself). */}
         <button type="button" className={styles.newConversation} data-active={view.area === 'chat' || undefined} title={rail ? tr('New conversation') : undefined}
           onClick={() => { newConversation(); closeDrawer(); }}><Icon stroke={1.9}>{paths.plus}</Icon>{label(tr('New conversation'))}</button>
-        {NAV.map(item => <Link key={item.id} href={routePath(item.id === 'automations' && view.pendingSignatures ? '/app/automations?pending=signatures' : item.href)} className={styles.navItem} aria-current={active === item.id ? 'page' : undefined}
+        {NAV.map(item => <Link key={item.id} href={routePath(item.id === 'automations' && view.pendingSignatures ? '/app/automations?pending=signatures' : item.href)} className={styles.navItem} data-tour={item.id === 'automations' ? 'automations' : undefined} aria-current={active === item.id ? 'page' : undefined}
           title={rail ? tr(item.label) : undefined} onClick={() => closeDrawer()}><Icon>{item.icon}</Icon>{label(tr(item.label))}
           {item.id === 'automations' && !!view.pendingSignatures && <span className={styles.signatureCount} aria-label={tr(view.pendingSignatures === 1 ? '1 pending signature' : '{0} pending signatures', String(view.pendingSignatures))}>{view.pendingSignatures}</span>}</Link>)}
       </nav>
@@ -378,7 +381,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
       </div>}
 
       {/* The existing header, one instance: it resolves the wallet (identity, restoration, session, network attention) and this card draws it. */}
-      <div className={styles.walletDock}>
+      <div className={styles.walletDock} data-tour="wallets">
         {view.topBar(wallet => <WalletCard wallet={wallet} wallets={view.wallets} rail={rail} attention={attention} page={view.page} closeDrawer={() => closeDrawer()}/>)}
       </div>
 
@@ -389,10 +392,10 @@ export function AppV2Shell({ view }: { view: ShellView }) {
     </aside>
 
     {/* The skip link's target (FRONTEND-UX-4): focusable from that link, never a Tab stop. */}
-    <div id="appv2-main" className={styles.main} tabIndex={-1} inert={overlay}>
+    <div id="appv2-main" className={styles.main} tabIndex={-1} inert={overlay || tourOpen}>
       {/* Phone width: the bar that opens the drawer. */}
       <div className={styles.bar}>
-        <button ref={opener} type="button" className={styles.iconButton} aria-label={tr('Open sidebar')} aria-expanded={drawer} aria-controls={sidebarId}
+        <button ref={opener} type="button" className={styles.iconButton} data-tour="menu" aria-label={tr('Open sidebar')} aria-expanded={drawer} aria-controls={sidebarId}
           onClick={() => setDrawer(true)}><Icon>{paths.menu}</Icon></button>
         <Link href={routePath('/app')} className={styles.logo} aria-label={tr('FloFi — go to the conversation')} onClick={goHome}><FloFiLogo/></Link>
         <button type="button" className={styles.iconButton} aria-label={tr('New conversation')} onClick={newConversation}><Icon stroke={1.9}>{paths.plus}</Icon></button>
@@ -424,5 +427,9 @@ export function AppV2Shell({ view }: { view: ShellView }) {
           </div>
         </>}
     </div>
+    {/* BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P01): the first-access tour, once per new account, over the real elements above (`tour.tsx`). */}
+    <ProductTour frame={frame} scope={bootstrap.productTour ?? null} conversation={shown} chatStart={view.area === 'chat'} interactive={view.interactive}
+      idle={!view.draft.trim() && !hasMessages && !view.conversation.busy && opening === null}
+      writeExample={text => { if (view.draft.trim() || view.conversation.busy) return false; view.setDraft(text); return true; }} onOpenChange={setTourOpen}/>
   </div>;
 }

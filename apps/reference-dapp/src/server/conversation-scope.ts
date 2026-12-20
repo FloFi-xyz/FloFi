@@ -28,7 +28,12 @@ export async function currentConversationScope(env: Env = process.env): Promise<
  * with the page's first HTML instead of after a request queued behind the page's Server Actions. `accountPresence` null: not known (a failed
  * read), and the menu reads it itself as before. On the product page, a wallet sign-in also names the exact public wallet for the header.
  */
-export async function currentAccountBootstrap(env: Env = process.env, includeStudio = false, includeCredentials = false): Promise<{ readonly credentialsAccount?: AccountState; readonly conversationScope: string | null;
+export async function currentAccountBootstrap(env: Env = process.env, includeStudio = false, includeCredentials = false, includeTour = false): Promise<{ readonly credentialsAccount?: AccountState; readonly conversationScope: string | null;
+  /**
+   * BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P01): present only while this new account may be offered the first-access tour (`product-tour.ts`):
+   * the tour's own opaque key for this account, under which the browser keeps its outcome. Absent: not offered.
+   */
+  readonly productTour?: string;
   readonly accountPresence: { readonly accounts: boolean; readonly signedIn: boolean } | null;
   readonly loginWallet?: { readonly ecosystem: WalletHintEcosystem; readonly address?: string };
   readonly publishedIntegrations?: readonly PublishedStudioIntegration[] }> {
@@ -52,8 +57,11 @@ export async function currentAccountBootstrap(env: Env = process.env, includeStu
     try { if (state) conversationScope = conversationScopeOf(conversationScopeKey(env), state.tenantId, session.accountId); } catch { conversationScope = null; }
     const ecosystem = session.method === 'solana' ? 'solana' : session.method === 'eip155' ? 'evm' : null;
     const loginWallet = ecosystem ? { ecosystem, ...session.loginWallet ? { address: session.loginWallet } : {} } as const : null;
-    const account = await credentials;
+    // P01: one primary-key read of this session's own account row, beside the others; any failure is "not offered".
+    const tour = includeTour && state ? import('./product-tour.ts').then(async ({ accountProductTour, productTourKey, productTourScopeOf }) =>
+      await accountProductTour(state.db, state.tenantId, session.accountId) ? productTourScopeOf(productTourKey(env), state.tenantId, session.accountId) : null).catch(() => null) : null;
+    const [account, productTour] = await Promise.all([credentials, tour]);
     const credentialsAccount = account ? { account, availability: (await import('../accounts/account-host.ts')).accountAvailability(env, host), privy: host.privy } : null;
-    return { conversationScope, ...credentialsAccount ? { credentialsAccount } : {}, accountPresence: { accounts: true, signedIn: true }, ...loginWallet ? { loginWallet } : {}, ...studio };
+    return { conversationScope, ...credentialsAccount ? { credentialsAccount } : {}, ...productTour && conversationScope ? { productTour } : {}, accountPresence: { accounts: true, signedIn: true }, ...loginWallet ? { loginWallet } : {}, ...studio };
   } catch { return { conversationScope: null, accountPresence: null }; }
 }

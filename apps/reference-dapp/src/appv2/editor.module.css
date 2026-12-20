@@ -329,6 +329,13 @@
 .stages :global(.editor-stepper button[aria-disabled="true"]:hover) { color: var(--v2-muted); }
 .stages :global(.editor-stepper button:focus-visible) { outline: 3px solid var(--v2-link); outline-offset: 2px; }
 .stages :global(.editor-stepper-label) { all: unset; }
+/* P02: the previous presentation hides the other stages' names on a narrow screen and shows their numbers instead; V2 draws no numbers, so
+   the names stay (otherwise those pills are empty) and the pills tighten where the column is narrow. */
+.editor.editor .stages :global(.editor-stepper) li :global(.editor-stepper-label) { position: static; width: auto; height: auto; overflow: visible; clip: auto; white-space: nowrap; }
+@container (max-width: 400px) {
+  .stages :global(.editor-stepper ol), .stages :global(.editor-stepper li) { gap: 4px; }
+  .stages :global(.editor-stepper button) { padding: 6px 8px; }
+}
 .stages :global(.editor-stepper-notice) {
   position: absolute; top: calc(100% + 8px); left: 0; z-index: 20;
   margin: 0; padding: 8px 12px; width: max-content; max-width: 320px;
@@ -867,6 +874,19 @@
   .editor[data-canvas="open"] .chat { visibility: hidden; border-right: 0; }
   .canvasInner, .editor .foot > :global(.summary-bar) { width: 100cqw; }
   .head, .canvasHead { padding: 10px 16px; }
+  /* BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P02): "Adicionar passo" and the plan's menu open under the whole Canvas header, inside its 16px gutters,
+     instead of under their button (whose right edge left a 360px menu past the left of a phone screen). */
+  .canvasHead { position: relative; }
+  .canvasHead :is(.addStep, .more) { position: static; }
+  .canvasHead .menu { left: 16px; right: 16px; width: auto; max-width: none; }
+  .canvasHead .moreMenu { left: auto; width: min(240px, calc(100% - 32px)); }
   .editor[data-canvas="closed"] .chat .head { flex-wrap: wrap; }
   .editor[data-canvas="closed"] .chat .title { flex: 1 1 100%; }
+}
+
+/* BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P02): a phone held sideways (a short window) keeps room for the Canvas itself — the header and the
+   footer tighten, and the footer's count and its primary action share one row. Nothing is hidden; every control keeps its target size. */
+@media (max-height: 480px) and (orientation: landscape) {
+  .head, .canvasHead { min-height: 52px; padding-top: 6px; padding-bottom: 6px; }
+  .editor .foot > :global(.summary-bar) { min-height: 0; padding: 6px 16px; }
 }
