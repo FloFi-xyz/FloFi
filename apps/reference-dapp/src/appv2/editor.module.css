@@ -887,7 +887,6 @@
 /* BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P02): a phone held sideways (a short window) keeps room for the Canvas itself — the header and the
    footer tighten, and the footer's count and its primary action share one row. Nothing is hidden; every control keeps its target size. */
 @media (max-height: 480px) and (orientation: landscape) {
-  .head, .canvasHead { padding-top: 6px; padding-bottom: 6px; }
-  .editor .foot > :global(.summary-bar) { min-height: 0; padding: 6px 16px; flex-wrap: nowrap; }
-  .editor .foot > :global(.summary-bar) > :global(.summary-count) { flex: none; }
+  .head, .canvasHead { min-height: 52px; padding-top: 6px; padding-bottom: 6px; }
+  .editor .foot > :global(.summary-bar) { min-height: 0; padding: 6px 16px; }
 }

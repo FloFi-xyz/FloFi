@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocale } from '../i18n/locale';
-import { markTourOffered, recordTour, shouldLaunchTour, type TourOutcome } from './tour-state';
+import { markTourOffered, pruneTourRecords, recordTour, registerTourScope, shouldLaunchTour, type TourOutcome } from './tour-state';
 import styles from './tour.module.css';
 
 /**
@@ -32,6 +32,8 @@ const ORDER: readonly StepId[] = ['wallets', 'canvas', 'automations', 'chat'];
 const TARGET_WAIT = 1200;
 /** How long the start of a conversation is left to settle before the tour opens. */
 const LAUNCH_DELAY = 900;
+/** The tour never opens within this long after the person's own last input (a click, a tap or a key). */
+const QUIET_AFTER_INPUT = 2500;
 const GAP = 12, PAD = 6, EDGE = 12, CARD_WIDTH = 360;
 
 type Rect = { readonly top: number; readonly left: number; readonly width: number; readonly height: number };
@@ -83,7 +85,7 @@ function useCopy(): Record<StepId, Copy> {
   return {
     wallets: { kicker: tr('Wallets'), title: tr('Your *wallets*, in one place'), body: tr('Connect and manage your wallets here. Your keys stay with you.') },
     canvas: { kicker: tr('Canvas'), title: tr('See every *step*'), body: tr('Build and adjust your steps on the canvas. FloFi simulates them before you sign.') },
-    automations: { kicker: tr('Automations'), title: tr('Set it *once*'), body: tr('Recurring purchases, price triggers and daily monitoring. You approve each one.') },
+    automations: { kicker: tr('Automations'), title: tr('Automate what you *repeat*'), body: tr('Recurring purchases, price triggers and daily monitoring. You approve each one.') },
     chat: { kicker: tr('Chat'), title: tr('What do you want to do *first*?'), body: tr('Ask FloFi anything to start. Nothing happens until you sign.') },
   };
 }
@@ -97,48 +99,65 @@ function Title({ text }: { text: string }): ReactNode {
   return <>{before}{accent && <span className={styles.accent}>{accent}</span>}{after}</>;
 }
 
-/** A consent notice (privacy, cookies), a modal dialog or the phone drawer is open: the tour waits. */
-function blockedNow(frame: HTMLElement | null): boolean {
+/**
+ * The tour waits while anything is in progress on the page: a consent notice (privacy, cookies), a modal dialog, the phone drawer, an open menu
+ * or disclosure, focus on a control (the person is about to type or choose), or a conversation still being opened from Recents or the address.
+ */
+export function blockedNow(frame: HTMLElement | null): boolean {
   if (frame?.hasAttribute('data-drawer')) return true;
-  return Boolean(document.querySelector('dialog[open], [aria-modal="true"]:not([data-tour-layer]), [data-cookie-notice="open"]'));
+  if (document.querySelector('dialog[open], [aria-modal="true"], [data-cookie-notice="open"]')) return true;
+  // An open menu or disclosure; the sidebar's own collapse control states the sidebar (always expanded beside the page), not a menu.
+  const sidebar = frame?.querySelector('aside')?.id;
+  if ([...frame?.querySelectorAll('[aria-expanded="true"], [data-opening]') ?? []].some(element => !sidebar || element.getAttribute('aria-controls') !== sidebar)) return true;
+  if (new URLSearchParams(window.location.search).has('c')) return true;
+  const active = document.activeElement;
+  return Boolean(active && active !== document.body && active.id !== 'appv2-main' && active.id !== 'workspace');
 }
 
 export type ProductTourProps = {
   /** The V2 root: the tour is drawn inside it, so it reads the V2 tokens and theme. */
   readonly frame: HTMLElement | null;
+  /** The tour's own opaque key for this account, sent by the server only while it may be offered the tour; null: never offered. */
   readonly scope: string | null;
-  readonly eligible: boolean;
+  /** The conversation shown: another one (a reopen) closes the tour. */
+  readonly conversation: string;
   readonly chatStart: boolean;
   readonly interactive: boolean;
   readonly idle: boolean;
-  /** Writes the example question into the existing composer (never sends it). */
-  readonly writeExample: (text: string) => void;
+  /** Writes the example question into the existing composer (never sends it); false when the composer is no longer empty. */
+  readonly writeExample: (text: string) => boolean;
 };
 
-export function ProductTour({ frame, scope, eligible, chatStart, interactive, idle, writeExample }: ProductTourProps) {
+export function ProductTour({ frame, scope, conversation, chatStart, interactive, idle, writeExample }: ProductTourProps) {
   const [open, setOpen] = useState(false);
-  // Opens by itself once the conditions hold for a moment (the start of the conversation has settled, no notice appeared meanwhile).
+  // The shell's key for this page (account deletion removes its record); records whose window has passed are removed.
+  useEffect(() => { registerTourScope(scope); pruneTourRecords(); return () => registerTourScope(null); }, [scope]);
+  // Opens by itself once the conditions hold, the page has settled and the person has not just done something; checked again until then.
   useEffect(() => {
     if (open || !scope) return;
-    const base = { eligible, scope, chatStart, interactive, idle };
+    const base = { scope, chatStart, interactive, idle };
     if (!shouldLaunchTour({ ...base, blocked: false })) return;
+    let lastInput = Date.now();
+    const input = (event: Event) => { if (event.isTrusted) lastInput = Date.now(); };
     let timer = 0;
     const check = () => {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
-        if (!shouldLaunchTour({ ...base, blocked: blockedNow(frame) })) return;
+        if (!shouldLaunchTour({ ...base, blocked: blockedNow(frame) }) || Date.now() - lastInput < QUIET_AFTER_INPUT) { check(); return; }
         markTourOffered(scope);
         setOpen(true);
       }, LAUNCH_DELAY);
     };
+    document.addEventListener('pointerdown', input, true); document.addEventListener('keydown', input, true);
     check();
-    // A notice that opens or closes restarts the wait.
-    const observer = new MutationObserver(check);
-    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open', 'data-cookie-notice', 'data-drawer', 'aria-modal'] });
-    return () => { window.clearTimeout(timer); observer.disconnect(); };
-  }, [open, eligible, scope, chatStart, interactive, idle, frame]);
-  // Leaving the start of the conversation (another page, a request sent elsewhere) ends it without recording anything.
-  useEffect(() => { if (open && (!chatStart || !interactive)) setOpen(false); }, [open, chatStart, interactive]);
+    return () => { window.clearTimeout(timer); document.removeEventListener('pointerdown', input, true); document.removeEventListener('keydown', input, true); };
+  }, [open, scope, chatStart, interactive, idle, frame]);
+  // Leaving the start of the conversation, starting to work on it, or another conversation shown ends it without recording anything.
+  const shown = useRef(conversation);
+  useEffect(() => {
+    if (open && (!chatStart || !interactive || !idle || shown.current !== conversation)) setOpen(false);
+    shown.current = conversation;
+  }, [open, chatStart, interactive, idle, conversation]);
 
   const finish = useCallback((outcome: TourOutcome) => {
     if (scope) recordTour(scope, outcome);
@@ -148,7 +167,7 @@ export function ProductTour({ frame, scope, eligible, chatStart, interactive, id
   return createPortal(<TourLayer frame={frame} finish={finish} writeExample={writeExample}/>, frame);
 }
 
-function TourLayer({ frame, finish, writeExample }: { frame: HTMLElement; finish: (outcome: TourOutcome) => void; writeExample: (text: string) => void }) {
+function TourLayer({ frame, finish, writeExample }: { frame: HTMLElement; finish: (outcome: TourOutcome) => void; writeExample: (text: string) => boolean }) {
   const { t: tr } = useLocale();
   const copy = useCopy();
   const id = useId();
@@ -159,15 +178,26 @@ function TourLayer({ frame, finish, writeExample }: { frame: HTMLElement; finish
   const [hole, setHole] = useState<Rect | null>(null);
   const [place, setPlace] = useState<Placement | null>(null);
   const card = useRef<HTMLDivElement>(null), probe = useRef<HTMLDivElement>(null), primary = useRef<HTMLButtonElement>(null);
-  const returnTo = useRef<Element | null>(null);
+  const returnTo = useRef<Element | null>(null), layer = useRef<HTMLDivElement>(null);
   const last = index === ORDER.length - 1;
   const reduced = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  // Focus enters the tour and returns where it was when the tour closes.
+  // A modal layer: the rest of the V2 frame is inert while the tour is open (no Tab, pointer or screen reader reaches under the dim), Escape
+  // skips from anywhere, and focus returns where it was — or to the composer, the start of the conversation — when the tour closes.
   useEffect(() => {
-    returnTo.current = document.activeElement;
-    return () => { const back = returnTo.current; if (back instanceof HTMLElement && back.isConnected) back.focus({ preventScroll: true }); };
-  }, []);
+    const before = document.activeElement;
+    returnTo.current = before instanceof HTMLElement && before !== document.body && before.id !== 'appv2-main' ? before : null;
+    const others = [...frame.children].filter((child): child is HTMLElement => child instanceof HTMLElement && child !== layer.current && !child.inert);
+    for (const element of others) element.inert = true;
+    const escape = (event: globalThis.KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); finish('SKIPPED'); } };
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('keydown', escape);
+      for (const element of others) element.inert = false;
+      const back = returnTo.current?.isConnected ? returnTo.current : frame.querySelector<HTMLElement>('[data-tour="chat"] textarea') ?? frame.querySelector<HTMLElement>('#workspace');
+      if (back instanceof HTMLElement) requestAnimationFrame(() => back.focus({ preventScroll: true }));
+    };
+  }, [frame, finish]);
   // The step's element: found at once, or waited for briefly; a missing one shows the card without a spotlight.
   useEffect(() => {
     setWaited(false);
@@ -216,7 +246,8 @@ function TourLayer({ frame, finish, writeExample }: { frame: HTMLElement; finish
 
   const next = () => { if (last) finish('COMPLETED'); else setIndex(value => value + 1); };
   const back = () => setIndex(value => Math.max(0, value - 1));
-  const tryExample = () => { writeExample(tr('What can I do with FloFi?')); returnTo.current = document.querySelector('[data-tour="chat"] textarea'); finish('COMPLETED'); };
+  // The example is written only into an empty composer (never over the person's own words) and never sent; focus then goes to the composer.
+  const tryExample = () => { writeExample(tr('What can I do with FloFi?')); returnTo.current = frame.querySelector('[data-tour="chat"] textarea'); finish('COMPLETED'); };
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finish('SKIPPED'); return; }
     if (event.key === 'ArrowRight' && !last) { event.preventDefault(); next(); return; }
@@ -234,11 +265,11 @@ function TourLayer({ frame, finish, writeExample }: { frame: HTMLElement; finish
   const ready = place !== null && (target !== null || waited);
   // Focus moves to the step's main action once its card is shown (a hidden card cannot take focus).
   useEffect(() => { if (ready) primary.current?.focus({ preventScroll: true }); }, [index, ready]);
-  return <div className={styles.layer} data-tour-layer="" data-step={step} onKeyDown={onKeyDown}>
+  return <div ref={layer} className={styles.layer} data-tour-layer="" data-step={step} onKeyDown={onKeyDown}>
     {/* The device's safe-area insets, read by the placement (CSS env() is not readable from script). */}
     <div ref={probe} className={styles.probe} aria-hidden="true"/>
     {/* The dim, with the element left clear; clicks on it do nothing (the tour is closed by its own controls or Escape). */}
-    <svg className={styles.dim} aria-hidden="true" width="100%" height="100%">
+    <svg className={styles.dim} aria-hidden="true" width="100%" height="100%" onMouseDown={event => event.preventDefault()}>
       <defs><mask id={`${id}-mask`}><rect width="100%" height="100%" fill="white"/>
         {hole && target && <rect className={styles.holeRect} x={hole.left} y={hole.top} width={hole.width} height={hole.height} rx={14} fill="black"/>}</mask></defs>
       <rect width="100%" height="100%" className={styles.shade} mask={`url(#${id}-mask)`}/>

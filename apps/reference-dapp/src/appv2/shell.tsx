@@ -426,7 +426,8 @@ export function AppV2Shell({ view }: { view: ShellView }) {
         </>}
     </div>
     {/* BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P01): the first-access tour, once per new account, over the real elements above (`tour.tsx`). */}
-    <ProductTour frame={frame} scope={pageScope} eligible={bootstrap.productTour === true} chatStart={view.area === 'chat'} interactive={view.interactive}
-      idle={!view.draft.trim() && !hasMessages && !view.conversation.busy} writeExample={text => view.setDraft(text)}/>
+    <ProductTour frame={frame} scope={bootstrap.productTour ?? null} conversation={shown} chatStart={view.area === 'chat'} interactive={view.interactive}
+      idle={!view.draft.trim() && !hasMessages && !view.conversation.busy && opening === null}
+      writeExample={text => { if (view.draft.trim() || view.conversation.busy) return false; view.setDraft(text); return true; }}/>
   </div>;
 }

@@ -12,7 +12,7 @@
 }
 .dim { position: fixed; inset: 0; width: 100%; height: 100%; display: block; animation: tourFade 200ms ease both; }
 .shade { fill: color-mix(in srgb, var(--v2-navy) 52%, transparent); }
-:root[data-theme="dark"] .shade { fill: color-mix(in srgb, #000 62%, transparent); }
+:root[data-theme="dark"] .shade { fill: color-mix(in srgb, var(--v2-graphite) 78%, transparent); }
 .holeRect { transition: x 240ms var(--v2-ease, ease), y 240ms var(--v2-ease, ease), width 240ms var(--v2-ease, ease), height 240ms var(--v2-ease, ease); }
 
 /* The element's outline: the brand blue (the link blue in dark), with a soft halo of the same family. */
@@ -47,7 +47,7 @@
 .kicker { margin: 0; font: 500 12px/1.4 var(--v2-font-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--v2-link); }
 .skip {
   min-height: 44px; margin: -8px -10px -8px 0; padding: 0 10px;
-  border: 0; border-radius: var(--v2-radius-pill); background: transparent; color: var(--v2-muted);
+  border: 1px solid transparent; border-radius: var(--v2-radius-pill); background: transparent; color: var(--v2-muted);
   font: 500 13px/1 var(--v2-font-sans); cursor: pointer;
 }
 .skip:hover { color: var(--v2-blue-ink); }
@@ -63,9 +63,9 @@
   min-height: 44px; padding: 0 16px; border-radius: var(--v2-radius-pill);
   font: 600 14px/1 var(--v2-font-sans); white-space: nowrap; cursor: pointer;
 }
-.quiet { border: 0; background: transparent; color: var(--v2-ink); }
+.quiet { border: 1px solid transparent; background: transparent; color: var(--v2-ink); }
 .quiet:hover { color: var(--v2-blue-ink); background: var(--v2-blue-soft); }
-.primary { border: 0; background: var(--v2-blue); color: var(--v2-on-blue); }
+.primary { border: 1px solid transparent; background: var(--v2-blue); color: var(--v2-on-blue); }
 .primary:hover { background: var(--v2-blue-ink); }
 :root[data-theme="dark"] .primary:hover { background: color-mix(in srgb, var(--v2-blue) 85%, #fff); }
 .layer :is(button):focus-visible { outline: 3px solid var(--v2-link); outline-offset: 2px; }
@@ -86,4 +86,7 @@
 @media (forced-colors: active) {
   .ring { border-color: Highlight; }
   .card { border-color: CanvasText; }
+  .primary { border-color: ButtonText; }
+  .dots > span { background: GrayText; }
+  .dots > span[data-on] { background: Highlight; }
 }

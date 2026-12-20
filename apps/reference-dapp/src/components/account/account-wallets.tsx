@@ -21,6 +21,7 @@ import { useFloFiPrivy } from '../../accounts/privy-client';
 import { invalidateSavedRecipients } from '../../state/saved-recipients-store';
 import { beginPageExit } from '../../accounts/page-exit';
 import { conversationStorage, forgetConversations } from '../../domain/conversation-persistence';
+import { forgetTour } from '../../appv2/tour-state';
 import { useFloFiWallet } from '../flofi-wallet-continue';
 import { AccountIcon } from './account-icons';
 import { accountMessage } from './account-messages';
@@ -160,6 +161,8 @@ export function DeleteAccount({ state, actionLabel = 'Delete FloFi account' }: {
     invalidateSavedRecipients();
     // HOTFIX-P1-CHAT-RECOVERY: the deleted account's FloFi conversations kept in this tab go with it; the leaving page keeps none again.
     beginPageExit(); forgetConversations(conversationStorage());
+    // BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P01): the deleted account's first-access tour record in this browser goes with it.
+    forgetTour();
     window.location.assign('/login');
   }
   return <div className="workspace-inline-form" role="group" aria-label={t('Delete FloFi account')}>

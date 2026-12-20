@@ -747,13 +747,15 @@ test('ONBOARDING-RESPONSIVE: a new account’s first access opens the tour over 
   await expectCardInView(page);
   await card.getByRole('button', { name: 'Next' }).click();
   await expect(card).toHaveAccessibleName('See every step');
-  await expectSpotlightOn(page, app.getByRole('button', { name: 'Build on the canvas' }));
+  await expectSpotlightOn(page, app.locator('[data-tour="canvas"]'));
   await card.getByRole('button', { name: 'Back' }).click();
   await expect(card).toHaveAccessibleName('Your wallets, in one place');
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('ArrowRight');
-  await expect(card).toHaveAccessibleName('Set it once');
-  await expectSpotlightOn(page, app.getByRole('link', { name: /^Automations/ }));
+  await expect(card).toHaveAccessibleName('Automate what you repeat');
+  await expectSpotlightOn(page, app.locator('[data-tour="automations"]'));
+  // A modal layer: what is under the dim is inert until the tour closes.
+  expect(await page.locator('[data-appv2] > aside').evaluate(element => (element as HTMLElement).inert)).toBe(true);
   await card.getByRole('button', { name: 'Next' }).click();
   await expect(card).toHaveAccessibleName('What do you want to do first?');
   await expect(card.getByRole('button', { name: 'Skip' })).toHaveCount(0);
@@ -781,12 +783,12 @@ test('ONBOARDING-RESPONSIVE: a new account’s first access opens the tour over 
     await expect(phone).toHaveURL(/\/(app|onboarding\/wallets)$/);
     await phone.goto('/app');
     const mobileNotice = phone.getByRole('dialog', { name: /Privacidade/ });
-    if (await mobileNotice.isVisible().catch(() => false)) await mobileNotice.getByRole('button', { name: 'Agora não' }).click();
+    if (await mobileNotice.isVisible().catch(() => false)) await mobileNotice.getByRole('button', { name: /^(Agora não|Not now)$/ }).click();
     const mobileCard = await tourCard(phone);
     await expect(mobileCard).toBeVisible({ timeout: 10_000 });
     await expect(mobileCard).toHaveAccessibleName('Suas carteiras, em um só lugar');
     await expect(mobileCard).toContainText('Abra o menu para encontrá-las.');
-    await expectSpotlightOn(phone, phone.locator('[data-appv2]').getByRole('button', { name: 'Abrir barra lateral' }));
+    await expectSpotlightOn(phone, phone.locator('[data-appv2] [data-tour="menu"]'));
     await expectCardInView(phone);
     await mobileCard.getByRole('button', { name: 'Próxima' }).click();
     await expect(mobileCard).toHaveAccessibleName('Veja cada passo');

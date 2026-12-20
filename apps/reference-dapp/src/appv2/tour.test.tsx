@@ -2,8 +2,9 @@
 // BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P01): the first-access tour — who it opens for and when, what it records (per account, never per wallet),
 // that it never opens twice, that it fails quiet, where its card goes on every reference viewport, and that its words exist in Portuguese.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { productTourEligible, PRODUCT_TOUR_INTRODUCED, PRODUCT_TOUR_WINDOW_MS, accountProductTour } from '../server/product-tour';
-import { markTourOffered, recordTour, resetTourDocument, shouldLaunchTour, tourKey, tourRecord, type TourLaunch } from './tour-state';
+import { productTourEligible, PRODUCT_TOUR_INTRODUCED, PRODUCT_TOUR_WINDOW_MS, accountProductTour, productTourScopeOf } from '../server/product-tour';
+import { conversationScopeOf } from '../server/conversation-scope';
+import { forgetTour, markTourOffered, pruneTourRecords, recordTour, registerTourScope, resetTourDocument, shouldLaunchTour, tourKey, tourRecord, TOUR_RECORD_RETENTION_MS, type TourLaunch } from './tour-state';
 import { placeCard, titleParts } from './tour';
 import { translateV2 } from './locale';
 
@@ -12,9 +13,12 @@ function storage(fail: 'read' | 'write' | null = null) {
   return { items, localStorage: {
     getItem: (key: string) => { if (fail === 'read') throw new Error('SecurityError'); return items.get(key) ?? null; },
     setItem: (key: string, value: string) => { if (fail === 'write') throw new Error('QuotaExceededError'); items.set(key, value); },
+    removeItem: (key: string) => { items.delete(key); },
+    key: (index: number) => [...items.keys()][index] ?? null,
+    get length() { return items.size; },
   } };
 }
-const ready: TourLaunch = { eligible: true, scope: 'scopeA', chatStart: true, interactive: true, idle: true, blocked: false };
+const ready: TourLaunch = { scope: 'scopeA', chatStart: true, interactive: true, idle: true, blocked: false };
 
 beforeEach(() => resetTourDocument());
 afterEach(() => vi.unstubAllGlobals());
@@ -38,13 +42,22 @@ describe('eligibility (server)', () => {
     expect(await accountProductTour({ query: async () => { throw new Error('down'); } } as never, 't', 'a', now)).toBe(false);
     expect(await accountProductTour({ query: async () => ({ rows: [] }) } as never, 't', 'a', now)).toBe(false);
   });
+  it('keys the tour record with its own digest: per tenant and account, unlinkable to the chat scope', () => {
+    const key = new Uint8Array(32).fill(7);
+    const tour = productTourScopeOf(key, 'tenant-1', 'acct_1');
+    expect(tour).toMatch(/^[A-Za-z0-9_-]{32}$/);
+    expect(productTourScopeOf(key, 'tenant-1', 'acct_1')).toBe(tour);
+    expect(productTourScopeOf(key, 'tenant-2', 'acct_1')).not.toBe(tour);
+    expect(productTourScopeOf(key, 'tenant-1', 'acct_2')).not.toBe(tour);
+    expect(conversationScopeOf(key, 'tenant-1', 'acct_1')).not.toBe(tour);
+  });
 });
 
 describe('launch and record (browser)', () => {
   it('opens only for an eligible signed-in account on an idle conversation start, with nothing over it', () => {
     vi.stubGlobal('window', storage());
     expect(shouldLaunchTour(ready)).toBe(true);
-    for (const change of [{ eligible: false }, { scope: null }, { chatStart: false }, { interactive: false }, { idle: false }, { blocked: true }])
+    for (const change of [{ scope: null }, { chatStart: false }, { interactive: false }, { idle: false }, { blocked: true }])
       expect(shouldLaunchTour({ ...ready, ...change }), JSON.stringify(change)).toBe(false);
   });
   it('never opens twice in one visit, even before it is answered', () => {
@@ -76,6 +89,21 @@ describe('launch and record (browser)', () => {
     vi.stubGlobal('window', storage('write'));
     expect(recordTour('scopeA', 'COMPLETED')).toBe(false);
     expect(tourRecord('scopeA')).toBe('COMPLETED');
+  });
+  it('removes records whose window has passed, and the deleted account’s own record', () => {
+    const browser = storage();
+    vi.stubGlobal('window', browser);
+    const now = Date.UTC(2027, 1, 1);
+    browser.items.set(tourKey('old'), JSON.stringify({ outcome: 'SKIPPED', at: new Date(now - TOUR_RECORD_RETENTION_MS - 1).toISOString() }));
+    browser.items.set(tourKey('broken'), 'not json');
+    browser.items.set(tourKey('fresh'), JSON.stringify({ outcome: 'COMPLETED', at: new Date(now - 1000).toISOString() }));
+    browser.items.set('flofi.theme', 'dark');
+    pruneTourRecords(now);
+    expect([...browser.items.keys()].sort()).toEqual([tourKey('fresh'), 'flofi.theme'].sort());
+    registerTourScope('fresh');
+    forgetTour();
+    expect([...browser.items.keys()]).toEqual(['flofi.theme']);
+    expect(tourRecord('fresh')).toBeNull();
   });
   it('ignores a malformed record', () => {
     const browser = storage();
@@ -124,13 +152,19 @@ describe('card placement', () => {
 describe('words', () => {
   it('every tour message has its Portuguese', () => {
     for (const text of ['Your *wallets*, in one place', 'Connect and manage your wallets here. Your keys stay with you.', 'See every *step*',
-      'Build and adjust your steps on the canvas. FloFi simulates them before you sign.', 'Set it *once*',
+      'Build and adjust your steps on the canvas. FloFi simulates them before you sign.', 'Automate what you *repeat*', 'Wallets', 'Automations',
       'Recurring purchases, price triggers and daily monitoring. You approve each one.', 'What do you want to do *first*?',
       'Ask FloFi anything to start. Nothing happens until you sign.', 'What can I do with FloFi?', 'Open the menu to find them.', 'Skip', 'Back', 'Next', 'Done', 'Try an example'])
       expect(translateV2('PT', text), text).not.toBe(text);
     // Each title keeps exactly one accented word in both languages.
-    for (const title of ['Your *wallets*, in one place', 'See every *step*', 'Set it *once*', 'What do you want to do *first*?'])
-      for (const language of ['EN', 'PT'] as const) expect(titleParts(translateV2(language, title))[1], `${language} ${title}`).not.toBe('');
+    expect(translateV2('PT', 'Step {0} of {1}', '1', '4')).not.toBe('Step 1 of 4');
+    // Each title keeps exactly one accented word in both languages.
+    for (const title of ['Your *wallets*, in one place', 'See every *step*', 'Automate what you *repeat*', 'What do you want to do *first*?'])
+      for (const language of ['EN', 'PT'] as const) {
+        const accent = titleParts(translateV2(language, title))[1];
+        expect(accent, `${language} ${title}`).not.toBe('');
+        expect(accent.trim().split(/\s+/), `${language} ${title}`).toHaveLength(1);
+      }
     expect(titleParts('See every *step*')).toEqual(['See every ', 'step', '']);
     expect(titleParts('No mark')).toEqual(['No mark', '', '']);
   });

@@ -7,10 +7,22 @@
  * one primary-key read of the account's own row. Presentation only: it grants, opens, signs and executes nothing. Any failure answers false, so
  * the application is never held back by the tour.
  *
- * Whether the person already completed or skipped the tour is recorded per account by the browser (`appv2/tour-state.ts`), under the account's
- * opaque scope, so it is never tied to a wallet. No schema change is needed for this.
+ * Whether the person already completed or skipped the tour is recorded per account in the browser (`appv2/tour-state.ts`), under this file's own
+ * opaque key: a keyed digest of tenant and account for this purpose only (its own HKDF label), so the record can be linked neither to the
+ * chat's scope nor to any other identifier, and it is sent only while the account may be offered the tour. Never tied to a wallet. No schema
+ * change is needed for this.
  */
+import { createHmac, hkdfSync } from 'node:crypto';
 import type { Queryable } from '@defi-workflow-engine/cloud-runtime';
+import { walletSessionKey } from './wallet-session.ts';
+
+type Env = Readonly<Record<string, string | undefined>>;
+/** The tour key's digest key: derived from the deployment's session secret, for this purpose only. */
+export const productTourKey = (env: Env): Buffer => Buffer.from(hkdfSync('sha256', walletSessionKey(env), 'flofi', 'flofi/product-tour/v1', 32));
+/** Same key, tenant and account → same tour key; any other tenant, account, deployment key or purpose → another. */
+export function productTourScopeOf(key: Uint8Array, tenantId: string, accountId: string): string {
+  return createHmac('sha256', key).update(`flofi.product-tour.v1\0${tenantId}\0${accountId}`).digest('base64url').slice(0, 32);
+}
 
 /** The release of the tour (UTC). Accounts created before it are established. */
 export const PRODUCT_TOUR_INTRODUCED = Date.parse('2026-12-20T00:00:00.000Z');

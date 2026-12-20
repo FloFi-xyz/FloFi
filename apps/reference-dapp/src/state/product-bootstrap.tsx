@@ -28,10 +28,11 @@ export type ProductBootstrap = { readonly walletHint: readonly WalletHintEcosyst
    */
   readonly conversationScope?: string | null | undefined;
   /**
-   * BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P01): the signed-in account is new and may be offered the first-access tour once (`server/product-tour.ts`).
-   * Presentation only; absent or false: never offered automatically.
+   * BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P01): present only while the signed-in account is new and may be offered the first-access tour
+   * (`server/product-tour.ts`): the tour's own opaque key for the account, unlinkable to any other identifier. Presentation only; absent or
+   * null: never offered automatically.
    */
-  readonly productTour?: boolean | undefined;
+  readonly productTour?: string | null | undefined;
   /**
    * BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: whether this deployment offers accounts and this browser holds a valid FloFi session, from the
    * same server-verified session read (`currentAccountBootstrap`); null or absent: not known, read by the Settings menu itself. Presentation

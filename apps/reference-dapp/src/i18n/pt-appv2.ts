@@ -239,7 +239,7 @@ export const portugueseAppV2: Readonly<Record<string, string>> = {
   'Connect and manage your wallets here. Your keys stay with you.': 'Conecte e gerencie suas carteiras aqui. Suas chaves ficam com você.',
   'See every *step*': 'Veja cada *passo*',
   'Build and adjust your steps on the canvas. FloFi simulates them before you sign.': 'Monte e ajuste seus passos no canvas. O FloFi simula antes de você assinar.',
-  'Set it *once*': 'Configure *uma vez*',
+  'Automate what you *repeat*': 'Automatize o que você *repete*',
   'Recurring purchases, price triggers and daily monitoring. You approve each one.': 'Compras recorrentes, gatilhos de preço e acompanhamento diário. Você aprova cada uma.',
   'What do you want to do *first*?': 'O que você quer fazer *primeiro*?',
   'Ask FloFi anything to start. Nothing happens until you sign.': 'Pergunte ao FloFi para começar. Nada acontece sem a sua assinatura.',

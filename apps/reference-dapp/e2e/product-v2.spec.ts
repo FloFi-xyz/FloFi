@@ -86,6 +86,12 @@ test('V2 fits phone, tablet and desktop widths: pages, Canvas menu and stages, l
     const box = (await menu.locator('..').boundingBox())!;
     expect(box.x, `Add step menu at ${width}px`).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(width);
+    // Its last row is reached by its own scroll, never cut by the Canvas's edge.
+    expect(await menu.locator('..').evaluate(element => {
+      element.scrollTop = element.scrollHeight;
+      const items = element.querySelectorAll('[role="menuitem"]'), last = items[items.length - 1]!, row = last.getBoundingClientRect();
+      return last.contains(document.elementFromPoint(row.left + 12, row.top + row.height / 2));
+    }), `last Add step row at ${width}px`).toBe(true);
     expect(await fits()).toBe(true);
     await page.keyboard.press('Escape');
   }

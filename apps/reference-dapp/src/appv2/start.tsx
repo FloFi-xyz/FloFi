@@ -76,6 +76,8 @@ export function ChatStart({ view }: { view: ShellView }) {
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.nativeEvent.isComposing || event.key !== 'Enter' || event.shiftKey) return;
     event.preventDefault();
+    // P01: a held Enter (its automatic repeats) never sends; only a deliberate press does.
+    if (event.repeat) return;
     void submit();
   }
   const refusal = refused?.message ? refused.language ? refused.message : tr(refused.message) : null;

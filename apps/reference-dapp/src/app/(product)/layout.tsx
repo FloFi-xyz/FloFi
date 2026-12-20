@@ -71,7 +71,7 @@ export default async function ProductLayout({ children }: { children: ReactNode 
     // HOTFIX-P1-CHAT-RECOVERY: the signed-in account's opaque chat scope (null: memory only), so a reload keeps this account's conversation.
     conversationScope: account.conversationScope,
     // BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P01): a new account may be offered the first-access tour (presentation only).
-    productTour: account.productTour === true,
+    productTour: account.productTour ?? null,
     // BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: the Settings menu's account presence from the same verified-session read (null: unknown).
     accountPresence: account.accountPresence, credentialsAccount: account.credentialsAccount,
     publishedIntegrations: account.publishedIntegrations,
