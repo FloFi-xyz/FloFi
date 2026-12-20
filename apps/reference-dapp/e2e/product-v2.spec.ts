@@ -55,6 +55,55 @@ test('V2 sidebar, portfolio, history, Telegram, privacy and saved preferences', 
   })).toBeNull();
 });
 
+/**
+ * BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P02): representative V2 screens on the reference phone, tablet and desktop widths — no page wider than
+ * its window; on the Canvas at phone width the Create · Simulate · Execute names stay and "Add step" opens inside the screen; a phone held sideways
+ * keeps room for the Canvas; /app declares the resize-on-keyboard viewport (headless Chromium has no on-screen keyboard: the contract only).
+ */
+test('V2 fits phone, tablet and desktop widths: pages, Canvas menu and stages, landscape Canvas and the keyboard viewport contract', async ({ page }) => {
+  // Twenty page loads at five widths, then the Canvas at three sizes: more than the default per-test budget.
+  test.setTimeout(180_000);
+  const app = page.locator('[data-appv2]');
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && (document.querySelector('[data-appv2]')?.scrollWidth ?? 0) <= innerWidth);
+  await page.goto('/app');
+  expect(await page.locator('meta[name="viewport"]').getAttribute('content')).toContain('interactive-widget=resizes-content');
+  for (const [width, height] of [[320, 640], [390, 844], [768, 1024], [1280, 800], [1920, 1080]] as const) {
+    await page.setViewportSize({ width, height });
+    for (const path of ['/app', '/app/dashboard', '/app/automations', '/app/workflows']) {
+      await page.goto(path);
+      await expect(app).toBeVisible();
+      expect(await fits(), `${path} at ${width}px`).toBe(true);
+    }
+  }
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 740 });
+    await openV2Canvas(page);
+    // Every stage keeps its name (V2 draws no stage numbers in their place).
+    const names = await app.locator('.editor-stepper .editor-stepper-label').evaluateAll(labels => labels.map(label => label.getBoundingClientRect().width));
+    expect(names).toHaveLength(3);
+    for (const name of names) expect(name).toBeGreaterThan(20);
+    await app.getByRole('button', { name: 'Add step', exact: true }).click();
+    const menu = app.getByRole('menu', { name: 'Add step' });
+    await expect(menu.getByRole('menuitem', { name: 'Swap' })).toBeVisible();
+    const box = (await menu.locator('..').boundingBox())!;
+    expect(box.x, `Add step menu at ${width}px`).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    // Its last row is reached by its own scroll, never cut by the Canvas's edge.
+    expect(await menu.locator('..').evaluate(element => {
+      element.scrollTop = element.scrollHeight;
+      const items = element.querySelectorAll('[role="menuitem"]'), last = items[items.length - 1]!, row = last.getBoundingClientRect();
+      return last.contains(document.elementFromPoint(row.left + 12, row.top + row.height / 2));
+    }), `last Add step row at ${width}px`).toBe(true);
+    expect(await fits()).toBe(true);
+    await page.keyboard.press('Escape');
+  }
+  await page.setViewportSize({ width: 667, height: 375 });
+  await openV2Canvas(page);
+  const graph = (await app.locator('.react-flow').first().boundingBox())!;
+  expect(graph.height, 'the Canvas keeps room on a phone held sideways').toBeGreaterThanOrEqual(100);
+  expect(await fits()).toBe(true);
+});
+
 test('Base recurring purchase links a Swap, creates once and stays with its wallet', async ({ page, networkGuard }) => {
   const owner = createTestWallet(), other = createTestWallet();
   await installJourneyWallet(page, [owner, other], { chain: '0x2105' });

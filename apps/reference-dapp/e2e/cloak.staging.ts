@@ -11,10 +11,12 @@ import { request as httpRequest } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { createMockedSolanaWallet } from '@defi-workflow-engine/reference-compiler';
 import * as sdk from '@cloak.dev/sdk';
-import { browserWallet, signInMethod, E2E_APP_ORIGIN, E2E_CLOAK_PORT, E2E_CLOAK_ORIGIN as ORIGIN } from './app-origin';
+import { answeredProductTour, browserWallet, signInMethod, E2E_APP_ORIGIN, E2E_CLOAK_PORT, E2E_CLOAK_ORIGIN as ORIGIN } from './app-origin';
 import { chooseWallet } from './fixtures';
 
 const MANAGED_ORIGIN = process.env.VERCEL_ENV === 'production' ? `https://127.0.0.1:${E2E_CLOAK_PORT}` : E2E_APP_ORIGIN;
+// BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P01): these accounts are new; the first-access tour has its own test (auth-wallets.spec.ts).
+test.beforeEach(async ({ context }) => { await answeredProductTour(context); });
 async function managedDriver(page: Page, origin = E2E_APP_ORIGIN) {
   let prompts = 0;
   const ctx = page.context();

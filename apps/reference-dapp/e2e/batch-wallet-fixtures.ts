@@ -16,7 +16,7 @@ import { createAccountStore } from '../src/accounts/account-store';
 import { ACCOUNT_SESSION_COOKIE, sealAccountSession } from '../src/accounts/account-session';
 import { sessionCookieName } from '../src/server/session-cookie';
 import { challengeMessage, issueWalletChallenge, verifyWalletSignIn, WALLET_SESSION_COOKIE } from '../src/server/wallet-session';
-import { APP_ORIGIN } from './app-origin';
+import { APP_ORIGIN, answeredProductTour } from './app-origin';
 import { expect } from './fixtures';
 
 export const BASE = '0x2105';
@@ -49,6 +49,8 @@ export async function signedIn(page: Page, wallet: string, subject = 'wallet-bat
       providerResource: null, label: 'MetaMask' });
     await page.context().addCookies([{ name: ACCOUNT_SESSION_COOKIE, url: APP_ORIGIN, httpOnly: true, sameSite: 'Lax',
       value: sealAccountSession({ FLOFI_SESSION_SECRET: process.env.FLOFI_E2E_SESSION_SECRET! }, session, new URL(APP_ORIGIN).host, new Date()) }]);
+    // P01: a brand-new account; the first-access tour has its own test (auth-wallets.spec.ts).
+    await answeredProductTour(page.context());
   } finally { await db.close(); }
 }
 

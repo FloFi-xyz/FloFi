@@ -7,7 +7,7 @@
  * keeps the release isolated on 3108. The value is strict: decimal digits without sign, spaces or leading zeros, an unprivileged port
  * (1024–65535), and never one of the suites' own loopback harness or fork ports.
  */
-import type { Locator, Page } from '@playwright/test';
+import type { BrowserContext, Locator, Page } from '@playwright/test';
 import { PRIVACY_NOTICE_COOKIE, PRIVACY_NOTICE_VERSION } from '../src/domain/privacy-notice.ts';
 import { COOKIE_CHOICE_COOKIE, COOKIE_CHOICE_VERSION } from '../src/domain/cookie-choice.ts';
 import { LANGUAGE_COOKIE, type Language } from '../src/i18n/language.ts';
@@ -79,6 +79,19 @@ export function answeredCookieNotice(origin: string = E2E_APP_ORIGIN) {
     secure: url.protocol === 'https:', sameSite: 'Lax' as const };
 }
 
+/**
+ * BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P01): a suite that signs NEW FloFi accounts in, written before the first-access tour existed, visits as
+ * someone who already skipped it: the tour's own record (`src/appv2/tour-state.ts`, keyed by the account's opaque scope, which the test cannot
+ * compute) reads as skipped in this browser context. Test-only; the product has no such switch. The tour's own test runs without it.
+ */
+export async function answeredProductTour(context: BrowserContext): Promise<void> {
+  await context.addInitScript(() => {
+    const read = Storage.prototype.getItem;
+    Storage.prototype.getItem = function getItem(this: Storage, key: string) {
+      return key.startsWith('flofi:v2-tour:') ? '{"outcome":"SKIPPED"}' : read.call(this, key);
+    };
+  });
+}
 /**
  * BUILD-FLOFI-SITE-001: a visitor with no saved language gets the product default (`DEFAULT_LANGUAGE`, English since BUILD-FLOFI-LAUNCH-001). The suites, written against the English
  * interface, visit as a returning visitor who saved English: the product's own `flofi_language` preference, exactly what Preferences writes.

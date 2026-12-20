@@ -1,0 +1,92 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/*
+ * BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P01): the first-access tour (tour.tsx), drawn inside the V2 root with its tokens (tokens.css) and theme.
+ * FloFi Design System rules applied: no shadow (the card is separated by a `line` border over the dim), real radii (box 20px), pill buttons with
+ * 44px targets, Outfit for text and IBM Plex Mono for the short label above the title, one title word in the brand accent, a solid 3px `link`
+ * focus ring with a 2px offset, no gradient. Motion is short and ends under Reduce Motion.
+ */
+.layer { position: fixed; inset: 0; z-index: 95; pointer-events: auto; }
+.probe {
+  position: fixed; inset: 0; visibility: hidden; pointer-events: none;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+.dim { position: fixed; inset: 0; width: 100%; height: 100%; display: block; animation: tourFade 200ms ease both; }
+.shade { fill: color-mix(in srgb, var(--v2-navy) 52%, transparent); }
+:root[data-theme="dark"] .shade { fill: color-mix(in srgb, var(--v2-graphite) 78%, transparent); }
+.holeRect { transition: x 240ms var(--v2-ease, ease), y 240ms var(--v2-ease, ease), width 240ms var(--v2-ease, ease), height 240ms var(--v2-ease, ease); }
+
+/* The element's outline: the brand blue (the link blue in dark), with a soft halo of the same family. */
+.ring {
+  position: fixed; box-sizing: border-box; pointer-events: none;
+  border: 2px solid var(--v2-link); border-radius: 14px;
+  outline: 4px solid color-mix(in srgb, var(--v2-blue-light) 55%, transparent); outline-offset: 0;
+  transition: top 240ms var(--v2-ease, ease), left 240ms var(--v2-ease, ease), width 240ms var(--v2-ease, ease), height 240ms var(--v2-ease, ease);
+}
+
+.card {
+  position: fixed; box-sizing: border-box; top: 50%; left: 50%; width: min(360px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px); overflow: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: 8px; padding: 18px 20px 16px;
+  background: var(--v2-paper); color: var(--v2-ink);
+  border: 1px solid var(--v2-line); border-radius: var(--v2-radius-lg);
+  font: var(--v2-text-body);
+  opacity: 0; visibility: hidden;
+}
+.card[data-ready] { opacity: 1; visibility: visible; animation: tourCardIn 220ms var(--v2-ease, ease) both; }
+.card[data-side="above"][data-ready] { animation-name: tourCardInAbove; }
+/* The caret: a small square of the card turned 45°, pointing at the element. */
+.card[data-side="below"]::before, .card[data-side="above"]::before {
+  content: ""; position: absolute; left: var(--tour-caret, 32px); width: 12px; height: 12px; margin-left: -6px;
+  background: var(--v2-paper); border: 1px solid var(--v2-line); transform: rotate(45deg);
+}
+.card[data-side="below"]::before { top: -7px; border-right: 0; border-bottom: 0; }
+.card[data-side="above"]::before { bottom: -7px; border-left: 0; border-top: 0; }
+.card[data-side="below"], .card[data-side="above"] { overflow: visible; }
+
+.head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; }
+.kicker { margin: 0; font: 500 12px/1.4 var(--v2-font-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--v2-link); }
+.skip {
+  min-height: 44px; margin: -8px -10px -8px 0; padding: 0 10px;
+  border: 1px solid transparent; border-radius: var(--v2-radius-pill); background: transparent; color: var(--v2-muted);
+  font: 500 13px/1 var(--v2-font-sans); cursor: pointer;
+}
+.skip:hover { color: var(--v2-blue-ink); }
+.title { margin: 0; font: 600 20px/1.2 var(--v2-font-sans); letter-spacing: -.01em; color: var(--v2-ink); overflow-wrap: anywhere; }
+.accent { color: var(--v2-link); }
+.body { margin: 0; font: var(--v2-text-body); color: var(--v2-muted); overflow-wrap: anywhere; }
+.foot { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; margin-top: 8px; }
+.dots { display: inline-flex; align-items: center; gap: 5px; }
+.dots > span { width: 6px; height: 6px; border-radius: var(--v2-radius-pill); background: var(--v2-line); transition: width 200ms var(--v2-ease, ease), background-color 200ms ease; }
+.dots > span[data-on] { width: 20px; background: var(--v2-link); }
+.actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+.quiet, .primary {
+  min-height: 44px; padding: 0 16px; border-radius: var(--v2-radius-pill);
+  font: 600 14px/1 var(--v2-font-sans); white-space: nowrap; cursor: pointer;
+}
+.quiet { border: 1px solid transparent; background: transparent; color: var(--v2-ink); }
+.quiet:hover { color: var(--v2-blue-ink); background: var(--v2-blue-soft); }
+.primary { border: 1px solid transparent; background: var(--v2-blue); color: var(--v2-on-blue); }
+.primary:hover { background: var(--v2-blue-ink); }
+:root[data-theme="dark"] .primary:hover { background: color-mix(in srgb, var(--v2-blue) 85%, #fff); }
+.layer :is(button):focus-visible { outline: 3px solid var(--v2-link); outline-offset: 2px; }
+.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+@keyframes tourFade { from { opacity: 0; } }
+@keyframes tourCardIn { from { opacity: 0; transform: translateY(6px); } }
+@keyframes tourCardInAbove { from { opacity: 0; transform: translateY(-6px); } }
+
+@media (max-width: 420px) {
+  .card { padding: 16px; }
+  .title { font-size: 18px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dim, .card[data-ready] { animation: none; }
+  .ring, .holeRect, .dots > span { transition: none; }
+}
+@media (forced-colors: active) {
+  .ring { border-color: Highlight; }
+  .card { border-color: CanvasText; }
+  .primary { border-color: ButtonText; }
+  .dots > span { background: GrayText; }
+  .dots > span[data-on] { background: Highlight; }
+}
