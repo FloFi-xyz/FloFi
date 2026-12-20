@@ -159,10 +159,11 @@ function CanvasTools({ head, save }: { head: CanvasHeadView; save(): void }) {
     document.addEventListener('pointerdown', outside);
     return () => document.removeEventListener('pointerdown', outside);
   }, [more]);
-  if (head.privateMode) return <>
+  // Private step names and status stay out of analytics, as on every private surface.
+  if (head.privateMode) return <div className="ph-no-capture" style={{ display: 'contents' }}>
     <span className={styles.paused} role="status">{head.privateCount} · {head.privateStatus}</span>
     <AddStep head={head}/>
-  </>;
+  </div>;
   if (head.runActive) return <span className={styles.paused} role="status">{tr('Editing paused during execution')}</span>;
   // APPV2 (FRONTEND-UX-6a): the menu closes with its item; chosen from the keyboard, focus returns to its button before the action runs (an
   // action may move it on).

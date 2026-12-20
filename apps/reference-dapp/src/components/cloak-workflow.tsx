@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
-import { useContext, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { PrivateChatHost, useCanvasState } from '../appv2/canvas-state';
 import { PrivateChat } from '../appv2/private-entry';
@@ -66,6 +66,8 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
     if (locked.current || saving) return;
     generation.current++;
     if (next.length !== steps.length || next.some((step,i) => step.action !== steps[i]?.action)) setInstance(value => value + 1);
+    // An emptied draft starts over: whatever is built next is not a Chat draft.
+    if (!next.length) conversational.current = false;
     setSteps(next); setRevision(value => value + 1); setMessage(''); }
   const last = steps.length > 0 && cursor >= steps.length;
   const mutable = editable && !cursor && !held && !saving && !running && !claiming;
@@ -167,7 +169,11 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
     } catch { setMessage(pt ? 'Não foi possível verificar.' : 'Could not verify the outcome.'); }
   }
   const context = useContext(PrivateChatHost), chat = context?.host, { open } = useCanvasState();
-  const inline = project && !open;
+  // A step being authorized, held or executed stays where its Review started (Chat or Canvas): moving it would remount the Review
+  // while the operation goes on, and the person would lose its live stage and outcome.
+  const busy = claiming || held || running, [placedOpen, setPlacedOpen] = useState(open);
+  useEffect(() => { if (!busy) setPlacedOpen(open); }, [busy, open]);
+  const inline = project && !(busy ? placedOpen : open);
   function ask(text: string) {
     const at = selected ?? Math.max(0, steps.length - 1);
     const prior = steps[at];
