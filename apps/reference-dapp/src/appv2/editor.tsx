@@ -401,11 +401,11 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
         <div className={styles.headActions} inert={open}>
           {/* The Canvas's own Save, where its result is shown (the Create stage). */}
           {view.tab === 'Build' && <button type="button" className={styles.pill} onClick={save}>{tr('Save plan')}</button>}
-          <button ref={opener} type="button" className={styles.pill} aria-expanded={open} onClick={show}><Icon size={16}>{paths.canvas}</Icon>{tr('Open canvas')}</button>
+          <button ref={opener} type="button" className={styles.pill} aria-expanded={open} data-layout-toggle="" onClick={show}><Icon size={16}>{paths.canvas}</Icon>{tr('Open canvas')}</button>
         </div>
         {/* Beside the Canvas: collapses the conversation (presentation only; it stays mounted, and the Canvas takes the room). */}
         {open && <button ref={hider} type="button" className={`${styles.iconButton} ${styles.hideChat}`} aria-label={tr('Hide conversation')} title={tr('Hide conversation')}
-          aria-expanded={!hidden} aria-controls={chatId} onClick={hideChat}><Icon>{paths.sidebar}</Icon></button>}
+          aria-expanded={!hidden} aria-controls={chatId} data-layout-toggle="" onClick={hideChat}><Icon>{paths.sidebar}</Icon></button>}
       </header>
       {view.saveStatus && <div className={styles.status}>{view.saveStatus}</div>}
       {/* The one conversation panel (the shell's element), in the approved conversation's look; the plan card is its last element. */}

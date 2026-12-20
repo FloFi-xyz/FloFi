@@ -6,7 +6,7 @@ import { productTourEligible, PRODUCT_TOUR_INTRODUCED, PRODUCT_TOUR_WINDOW_MS, a
 import { conversationScopeOf } from '../server/conversation-scope';
 import { canvasReplayOwed, forgetTour, markTourOffered, onProductTourRequest, pruneTourRecords, recordReplay, recordTour, registerTourScope, requestProductTour, resetTourDocument,
   shouldLaunchCanvasTour, shouldLaunchTour, takeCanvasReplay, tourKey, tourRecord, TOUR_RECORD_RETENTION_MS, type TourLaunch } from './tour-state';
-import { placeCard, titleParts, TOURS } from './tour';
+import { blockedNow, placeCard, titleParts, TOURS } from './tour';
 import { translateV2 } from './locale';
 
 function storage(fail: 'read' | 'write' | null = null) {
@@ -180,6 +180,22 @@ describe('Canvas tour and replay from Support (BUILD-FLOFI-UX-POLISH-001)', () =
     registerTourScope('scopeA');
     forgetTour();
     expect([...browser.items.keys()]).toEqual([]);
+  });
+  it('a kept conversation in the address and the layout toggles never hold the Canvas tour back; an open menu does', () => {
+    // A stand-in page: the Canvas is open beside the conversation (both layout toggles expanded), and the conversation is saved (`?c=`).
+    const control = (attributes: Record<string, string>, inert = false) => ({ hasAttribute: (name: string) => name in attributes,
+      getAttribute: (name: string) => attributes[name] ?? null, closest: (selector: string) => inert && selector === '[inert]' ? {} : null });
+    const expanded = [control({ 'aria-expanded': 'true', 'data-layout-toggle': '' }), control({ 'aria-expanded': 'true' }, true),
+      control({ 'aria-expanded': 'true', 'aria-controls': 'sidebar' })];
+    const frame = { hasAttribute: () => false, querySelector: () => ({ id: 'sidebar' }), querySelectorAll: () => expanded } as unknown as HTMLElement;
+    vi.stubGlobal('window', { location: { search: '?c=conversation-1' } });
+    vi.stubGlobal('document', { querySelector: () => null, activeElement: null });
+    expect(blockedNow(frame, false)).toBe(false);
+    // The home tour still waits on an address that names a conversation.
+    expect(blockedNow(frame, true)).toBe(true);
+    // An open menu (the Add step menu, a token picker) holds both back.
+    expanded.push(control({ 'aria-expanded': 'true', 'aria-haspopup': 'menu' }));
+    expect(blockedNow(frame, false)).toBe(true);
   });
 });
 

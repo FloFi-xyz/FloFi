@@ -120,21 +120,21 @@ test.describe('V2 on a touch phone', () => {
     await amount.tap();
     // Focus alone changes nothing: the frame steps aside only once the on-screen keyboard takes the room (simulated: the page resizes for it).
     await page.waitForTimeout(300);
-    await expect(app).not.toHaveAttribute('data-typing', '');
+    await expect(app).not.toHaveAttribute('data-typing');
     await page.setViewportSize({ width: 390, height: 480 });
-    await expect(app).toHaveAttribute('data-typing', '');
+    await expect(app).toHaveAttribute('data-typing');
     await expect(add).toBeHidden();
     await expect(app.getByText(/FloFi Beta Mainnet/)).toBeVisible();
     const typed = (await flow.boundingBox())!.height;
     expect(typed).toBeGreaterThan(240);
     // The keyboard hidden with the field still focused (the system's back gesture): the frame is back.
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(app).not.toHaveAttribute('data-typing', '');
+    await expect(app).not.toHaveAttribute('data-typing');
     await expect(add).toBeVisible();
     await page.setViewportSize({ width: 390, height: 480 });
-    await expect(app).toHaveAttribute('data-typing', '');
+    await expect(app).toHaveAttribute('data-typing');
     await amount.blur();
-    await expect(app).not.toHaveAttribute('data-typing', '');
+    await expect(app).not.toHaveAttribute('data-typing');
     await expect(add).toBeVisible();
   });
 });

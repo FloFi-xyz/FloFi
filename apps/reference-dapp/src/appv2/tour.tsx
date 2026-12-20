@@ -120,16 +120,20 @@ function Title({ text }: { text: string }): ReactNode {
 
 /**
  * The tour waits while anything is in progress on the page: a consent notice (privacy, cookies), a modal dialog, the phone drawer, an open menu
- * or disclosure, focus on a control (the person is about to type or choose), or a conversation still being opened from Recents or the address.
+ * or disclosure, or a conversation still being opened from Recents. `home`: the home tour also waits for focus to rest on no control (the person
+ * is about to type or choose) and for an address that names no conversation (a shared or reopened link). The Canvas tour does not: focus may
+ * rest on the Canvas, and a kept conversation is named in the address (`?c=`) as soon as it is saved.
  */
-export function blockedNow(frame: HTMLElement | null, focus = true): boolean {
+export function blockedNow(frame: HTMLElement | null, home = true): boolean {
   if (frame?.hasAttribute('data-drawer')) return true;
   if (document.querySelector('dialog[open], [aria-modal="true"], [data-cookie-notice="open"]')) return true;
-  // An open menu or disclosure; the sidebar's own collapse control states the sidebar (always expanded beside the page), not a menu.
+  // An open menu or disclosure. The sidebar's own collapse control and the controls marked `data-layout-toggle` (the conversation beside the
+  // Canvas, the Canvas opener, the action rail's names) state the layout, not a menu; a control in an inert region cannot be in use.
   const sidebar = frame?.querySelector('aside')?.id;
-  if ([...frame?.querySelectorAll('[aria-expanded="true"], [data-opening]') ?? []].some(element => !sidebar || element.getAttribute('aria-controls') !== sidebar)) return true;
+  if ([...frame?.querySelectorAll('[aria-expanded="true"], [data-opening]') ?? []].some(element => !element.hasAttribute('data-layout-toggle')
+    && !element.closest('[inert]') && (!sidebar || element.getAttribute('aria-controls') !== sidebar))) return true;
+  if (!home) return false;
   if (new URLSearchParams(window.location.search).has('c')) return true;
-  if (!focus) return false;
   const active = document.activeElement;
   return Boolean(active && active !== document.body && active.id !== 'appv2-main' && active.id !== 'workspace');
 }
@@ -194,7 +198,7 @@ export function ProductTour({ frame, scope, conversation, chatStart, canvasOpen,
       timer = window.setTimeout(() => {
         const quiet = Date.now() - lastInput >= QUIET_AFTER_INPUT;
         if (quiet && shouldLaunchTour({ ...home, blocked: blockedNow(frame) })) { markTourOffered(scope); if (start('home', false)) return; }
-        // On the Canvas, focus may rest on the Canvas itself; only menus, dialogs and the drawer hold the tour back.
+        // On the Canvas, only menus, dialogs, the drawer, a field being edited and an answer in progress hold the tour back.
         else if (quiet && shouldLaunchCanvasTour({ ...canvas, blocked: blockedNow(frame, false) || editingNow() || busy }) && frame && availableSteps('canvas', frame).includes('addStep')) {
           markTourOffered(scope, 'canvas'); if (start('canvas', false)) return;
         }
