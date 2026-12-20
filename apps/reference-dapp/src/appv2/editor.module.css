@@ -890,3 +890,9 @@
   .head, .canvasHead { min-height: 52px; padding-top: 6px; padding-bottom: 6px; }
   .editor .foot > :global(.summary-bar) { min-height: 0; padding: 6px 16px; }
 }
+
+/* BUILD-FLOFI-UX-POLISH-001 (P06): typing in a Canvas field on a touch phone (shell.tsx `data-typing`): the stage header and the footer step
+   aside until the field is left, so the card and its token selector keep the room above the keyboard. Nothing in them changes meanwhile. */
+@media (max-width: 900px) {
+  :global([data-appv2][data-typing]) .canvasHead, :global([data-appv2][data-typing]) .editor .foot { display: none; }
+}

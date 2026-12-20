@@ -21,7 +21,7 @@ import { JUPITER_SOLANA_MAINNET } from '@defi-workflow-engine/action-registry';
 import { createDatabase } from '@defi-workflow-engine/cloud-runtime';
 import { base58Encode } from '@defi-workflow-engine/reference-compiler';
 import { createNativeTransferNode, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
-import { E2E_APP_ORIGIN, answeredProductTour, browserWallet, chooseLanguage, signInChoices, signInMethod } from './app-origin';
+import { E2E_APP_ORIGIN, answeredProductTour, browserWallet, chooseLanguage, revealCanvas, signInChoices, signInMethod } from './app-origin';
 import { openSimulationDetails } from './fixtures';
 import { logOut, ROLLBACK_SHELL } from './build-entry-navigation';
 import { authorSolanaSwap, chooseSolanaWallet, jupiterControl } from './jupiter-fixtures';
@@ -818,6 +818,82 @@ if (process.env.FLOFI_E2E_NETWORK_SCOPE === 'PUBLIC_MAINNET') test('ONBOARDING-R
   await expect(page.locator('[data-tour="chat"] textarea')).toBeFocused();
   await page.reload();
   await expectNoTour(page);
+});
+
+/**
+ * BUILD-FLOFI-UX-POLISH-001: a new account completes the home tour, then meets the contextual Canvas tour once (over the real Add step button; the
+ * private step only where Cloak is offered); Support replays the tour for the account whatever it did before, over what is on screen, Canvas
+ * tour included; Account and sign-in keeps its Log out row whole; Delete account asks in a centred modal dialog that Cancel and Escape dismiss
+ * without deleting anything. V2 only (the public profile).
+ */
+async function walkTour(page: Page) {
+  const card = tourCard(page), seen: string[] = [];
+  await expect(card).toBeVisible({ timeout: 15_000 });
+  for (let i = 0; i < 8 && await card.count(); i++) {
+    seen.push((await card.locator('h2').textContent())!.trim());
+    await card.getByRole('button', { name: /^(Next|Done)$/ }).last().click();
+    await page.waitForTimeout(500);
+  }
+  await expect(card).toHaveCount(0);
+  return seen;
+}
+async function openMyAccount(page: Page, section: 'My account' | 'Support') {
+  await page.getByRole('button', { name: 'Open wallet menu' }).click();
+  await page.getByRole('menuitem', { name: section }).click();
+  await expect(page.locator('dialog[open]')).toHaveCount(1);
+}
+if (process.env.FLOFI_E2E_NETWORK_SCOPE === 'PUBLIC_MAINNET') test('ONBOARDING-RESPONSIVE (UX polish): Support replays the tour, the Canvas tour opens once, Log out stays whole and deletion asks in a dialog', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await newAccountAtApp(page, 'e2e-ux-polish', { theme: 'light' });
+  const app = page.locator('[data-appv2]'), card = tourCard(page);
+  // The home tour, completed (the example is not taken).
+  expect(await walkTour(page)).toEqual(['Your wallets, in one place', 'See every step', 'Automate what you repeat', 'What do you want to do first?']);
+  // The first Canvas: the contextual tour over the real Add step button (its private step only where Cloak is offered), once.
+  await app.getByRole('button', { name: 'Build on the canvas' }).click();
+  await expect(card).toBeVisible({ timeout: 15_000 });
+  await expect(card).toHaveAccessibleName('Build your workflow');
+  await expectSpotlightOn(page, app.locator('[data-tour="add-step"]'));
+  const canvasSteps = await walkTour(page);
+  expect(canvasSteps[0]).toBe('Build your workflow');
+  expect(canvasSteps.slice(1).every(step => step === 'Private workflows')).toBe(true);
+  await page.reload();
+  await revealCanvas(page);
+  await page.waitForTimeout(5000);
+  await expect(card).toHaveCount(0);
+  // Support → Product tour: Minha conta closes, the tour starts at its first step over what is on screen, and the Canvas tour follows.
+  await openMyAccount(page, 'Support');
+  const panel = page.getByRole('tabpanel');
+  await expect(panel.getByText('Learn how to use FloFi.')).toBeVisible();
+  await panel.getByRole('button', { name: 'Start tour' }).click();
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  const replay = await walkTour(page);
+  expect(replay[0]).toBe('Your wallets, in one place');
+  if (await app.locator('[data-tour="add-step"]').count()) expect(replay).toContain('Build your workflow');
+  // Account and sign-in: the Log out row is whole inside its group, above the danger section.
+  await openMyAccount(page, 'My account');
+  await page.getByRole('tab', { name: 'Account and sign-in' }).click();
+  const logout = panel.getByRole('button', { name: 'Log out' });
+  await expect(logout).toBeVisible();
+  expect(await logout.evaluate(button => { const group = button.closest('[class*="group"]')!; const row = button.closest('[class*="row"]')!.getBoundingClientRect(), box = group.getBoundingClientRect();
+    return row.bottom <= box.bottom + 1 && group.scrollHeight <= group.clientHeight + 1; })).toBe(true);
+  // Delete account: a centred modal dialog (focus on Cancel); Escape, then Cancel, dismiss it; the account is untouched.
+  const [before] = await query<{ n: string }>('SELECT count(*)::text AS n FROM flofi_accounts');
+  const remove = panel.getByRole('button', { name: 'Delete account', exact: true });
+  await remove.click();
+  const confirm = page.getByRole('alertdialog', { name: 'Delete your account?' });
+  await expect(confirm).toBeVisible();
+  await expect(confirm.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  const box = (await confirm.boundingBox())!, view = page.viewportSize()!;
+  expect(Math.abs(box.x + box.width / 2 - view.width / 2)).toBeLessThan(4);
+  await page.keyboard.press('Escape');
+  await expect(confirm).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: 'Account and sign-in' })).toBeVisible();
+  await expect(remove).toBeFocused();
+  await remove.click();
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  await expect(confirm).toHaveCount(0);
+  const [after] = await query<{ n: string }>('SELECT count(*)::text AS n FROM flofi_accounts');
+  expect(after?.n).toBe(before?.n);
 });
 
 test('BUILD-FLOFI-UX-FIX-003: Settings opens with its final rows and size — My account when signed in, Sign in otherwise — and never reflows', async ({ page, context }) => {

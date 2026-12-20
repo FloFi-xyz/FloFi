@@ -55,3 +55,16 @@ export const useCanvasState = () => useSyncExternalStore(subscribe, () => state,
 /** For tests. */
 export const resetCanvasState = () => { repeatAt = 0; set(INITIAL); };
 export const canvasState = () => state;
+
+/**
+ * BUILD-FLOFI-UX-POLISH-001 (P05): the home screen's privacy icon asks the Canvas's existing private-workflow panel to open (the one entry to
+ * Cloak). A request only opens that panel: it unlocks, signs, sends and executes nothing, and the panel itself keeps its own eligibility.
+ */
+export const PRIVATE_WORKFLOW_REQUEST = 'flofi:private-workflow-request';
+let privateRequested = false;
+export function requestPrivateWorkflow() {
+  privateRequested = true;
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(PRIVATE_WORKFLOW_REQUEST));
+}
+/** Whether the private-workflow panel was asked to open (taken once, by the panel). */
+export function takePrivateWorkflowRequest() { const asked = privateRequested; privateRequested = false; return asked; }

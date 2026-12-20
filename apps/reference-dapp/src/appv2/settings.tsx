@@ -6,7 +6,8 @@ import { useLocale } from '../i18n/locale';
 import type { ShellView } from '../components/app-shell';
 import type { TopBarWalletView } from '../components/top-bar';
 import type { HeaderSettingsView } from '../components/header-settings';
-import { DeleteAccount, ExportWalletDialog, isPrivyExportPending } from '../components/account/account-wallets';
+import { ExportWalletDialog, isPrivyExportPending, useAccountDeletion } from '../components/account/account-wallets';
+import { accountMessage } from '../components/account/account-messages';
 import { accountState, type AccountState } from '../app/account-action';
 import { exportActions, IDENTITY_LABEL, type AccountWallet } from '../accounts/account-model';
 import { walletInventory } from '../domain/wallet-inventory';
@@ -21,8 +22,10 @@ import { ExecutionHistory } from './history';
 import { useConversations } from './recents';
 import { chooseHistory, deleteAllKept, downloadKept, keepVisit, refreshHistory, visitItems } from './conversation-sync';
 import { Icon, paths } from './icons';
+import { requestProductTour } from './tour-state';
 import { SIGN_IN } from './paths';
 import styles from './settings.module.css';
+import shell from './shell.module.css';
 
 /**
  * APPV2 — "Minha conta": one dialog with the board's seven sections and the execution history (Configurações board), opened from the wallet menu.
@@ -103,7 +106,7 @@ export function SettingsDialog({ tab, setTab, close, settings, wallet, wallets, 
           {shown === 'history' && <div className="app-shell" style={{ display: 'contents' }} onClick={event => { if (event.target instanceof Element && event.target.closest('a[href*="/dashboard/runs/"]')) leave(); }}>
             {page('workflows', { workflows: nav => <ExecutionHistory nav={nav}/> })}</div>}
           {shown === 'notifications' && <Notifications page={page}/>}
-          {shown === 'support' && <Support/>}
+          {shown === 'support' && <Support tour={settings.signedIn ? () => { leave(); requestProductTour(); } : null}/>}
           {/* The existing pages, as they are: their own state, actions and server checks. */}
           {shown === 'privacy' && <ConversationHistory/>}
           {(shown === 'passkeys' || shown === 'privacy') && <div className={`app-shell ${styles.embedded}`}>{page(shown)}</div>}
@@ -179,13 +182,58 @@ function Account({ settings, account, read }: { settings: HeaderSettingsView; ac
       <Row label={tr(signedIn ? 'Log out' : 'Disconnect')} hint={tr(sessionHint)}>
         <button type="button" className={styles.pill} disabled={settings.disconnectDisabled} onClick={settings.disconnect}>{tr(signedIn ? 'Log out' : 'Disconnect')}</button></Row>
     </div>
-    {/* Deleting the account: its own section, apart from the ordinary settings. The control is the existing one, whole — its confirmation,
-        its words about what is and is not deleted, its server checks and the fresh sign-in it may ask for. */}
+    {/* Deleting the account: its own section, apart from the ordinary settings. BUILD-FLOFI-UX-POLISH-001 (P03): it asks in a dialog of its own;
+        the deletion itself is the existing one (`useAccountDeletion`): its server checks and the fresh sign-in it may ask for. */}
     {view && account && <section className={styles.danger} aria-labelledby={dangerId}>
       <div className={styles.dangerText}><h3 id={dangerId} className={styles.dangerTitle}>{tr('Delete account')}</h3>
         <p className={styles.dangerHint}>{tr('Permanent. Your wallets and their funds are not affected.')}</p></div>
-      <div className={`app-shell ${styles.dangerBody}`}><DeleteAccount state={account} actionLabel="Delete account"/></div>
+      <DeleteAccountConfirm/>
     </section>}
+  </>;
+}
+
+/**
+ * BUILD-FLOFI-UX-POLISH-001 (P03): "Delete account" asks in a centred modal dialog over a dim (a native modal dialog above Minha conta: nothing
+ * behind it takes a pointer, a key or focus). Focus starts on Cancel; Cancel, Escape and the dim cancel before the request is sent; only the
+ * destructive button sends it, once. The deletion, its server checks and the fresh sign-in it may ask for are the existing ones.
+ */
+function DeleteAccountConfirm() {
+  const { t: tr } = useLocale();
+  const { remove, busy, error, clearError } = useAccountDeletion();
+  const [open, setOpen] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null), trigger = useRef<HTMLButtonElement>(null), cancel = useRef<HTMLButtonElement>(null);
+  const titleId = useId(), textId = useId();
+  useEffect(() => {
+    const element = dialog.current;
+    if (!open || !element || element.open) return;
+    element.showModal();
+    cancel.current?.focus();
+  }, [open]);
+  const close = () => {
+    if (busy) return;
+    dialog.current?.close();
+    setOpen(false); clearError();
+    requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
+  };
+  return <>
+    <div><button ref={trigger} type="button" className={styles.dangerFill} onClick={() => setOpen(true)}>{tr('Delete account')}</button></div>
+    {open && <dialog ref={dialog} className={styles.confirmDialog} role="alertdialog" aria-labelledby={titleId} aria-describedby={textId} aria-busy={busy || undefined}
+      onCancel={event => { event.preventDefault(); close(); }} onClick={event => { if (event.target === event.currentTarget) close(); }}
+      // Escape cancels this confirmation only: Minha conta, below it, stays open (the key never reaches the platform's dialog stack).
+      onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } }}>
+      <div className={shell.confirm}>
+        <h2 id={titleId}>{tr('Delete your account?')}</h2>
+        <p id={textId}>{tr('This permanently deletes your FloFi account data and revokes your developer credentials. Your wallets, funds and Privy account are not deleted.')}</p>
+        <p><a className={styles.confirmLink} href="/privacy" target="_blank" rel="noopener noreferrer">{tr('How deletion and wallet export work')}</a></p>
+        {error === 'ACCOUNT_REAUTHENTICATION_REQUIRED' ? <p className={styles.confirmError} role="alert">{tr(accountMessage(error))}{' '}
+          <a className={styles.confirmLink} href="/login?returnTo=%2Fapp%2Fcredentials">{tr('Sign in again')}</a></p>
+          : error && <p className={styles.confirmError} role="alert">{tr(accountMessage(error))}</p>}
+        <div className={shell.confirmActions}>
+          <button ref={cancel} type="button" className={shell.confirmCancel} disabled={busy} onClick={close}>{tr('Cancel')}</button>
+          <button type="button" className={shell.confirmDelete} disabled={busy} aria-busy={busy || undefined} onClick={() => void remove()}>{tr('Delete account')}</button>
+        </div>
+      </div>
+    </dialog>}
   </>;
 }
 
@@ -335,7 +383,8 @@ function Notifications({ page }: { page: ShellView['page'] }) {
   </>;
 }
 
-function Support() {
+/** `tour` (BUILD-FLOFI-UX-POLISH-001, P02): replays the product tour, for a signed-in account (null: not offered). */
+function Support({ tour }: { tour: (() => void) | null }) {
   const { t: tr } = useLocale();
   const out = { target: '_blank', rel: 'noopener noreferrer' } as const;
   return <>
@@ -343,6 +392,8 @@ function Support() {
       <Row label={tr('Frequently asked questions')} hint={tr('Answers about wallets, signatures, fees and networks.')}><a className={styles.pill} href="/faq" {...out}>{tr('Open')}</a></Row>
       <Row label={tr('Documentation')} hint={tr('How FloFi builds, simulates and executes.')}><a className={styles.pill} href="/docs" {...out}>{tr('Open')}</a></Row>
       <Row label="Discord" hint={tr('The FloFi community, where the team answers.')}><a className={styles.pill} href={SITE_LINKS.discord} {...out}>{tr('Open')}</a></Row>
+      {/* P02: Minha conta closes and the existing tour starts at its first step, over what is on screen; nothing is navigated or reset. */}
+      {tour && <Row label={tr('Product tour')} hint={tr('Learn how to use FloFi.')}><button type="button" className={styles.pill} onClick={tour}>{tr('Start tour')}</button></Row>}
     </div>
     <p className={styles.note}>{tr('FloFi never asks for your recovery phrase or private key, on any channel.')}</p>
   </>;

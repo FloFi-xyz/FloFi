@@ -124,7 +124,7 @@ function AddStep({ head }: { head: CanvasHeadView }) {
   const item = (entry: CanvasHeadAction, marked = true) => <button key={entry.action} type="button" role="menuitem" className={styles.menuItem} disabled={entry.disabled}
     onClick={event => { close(byKey(event)); entry.add(); }}>{marked && mark(entry.action)}{name(entry.action)}</button>;
   return <div ref={root} className={styles.addStep} onKeyDown={onKey}>
-    <button ref={button} type="button" className={styles.pill} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined} disabled={head.runActive}
+    <button ref={button} type="button" className={styles.pill} data-tour="add-step" aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined} disabled={head.runActive}
       onClick={() => (open ? close(false) : setOpen(true))}><Icon size={16} stroke={1.9}>{paths.plus}</Icon>{tr('Add step')}</button>
     {open && <div ref={menu} id={menuId} className={styles.menu}>
       <label className={styles.menuSearch}><Icon size={16}>{paths.search}</Icon><span className={styles.srOnly}>{tr('Search step')}</span>

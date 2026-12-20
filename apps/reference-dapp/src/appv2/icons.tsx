@@ -38,6 +38,8 @@ export const paths = {
   pencil: <path d="M4 20h4L19 9l-4-4L4 16v4Z"/>,
   pin: <><path d="M9 4h6l-1 6 3 3v2H7v-2l3-3-1-6Z"/><path d="M12 15v5"/></>,
   trash: <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>,
+  // BUILD-FLOFI-UX-POLISH-001 (P05): the private workflow (Cloak) — an original ghost in the library's stroke: rounded head, wavy hem, two eyes.
+  ghost: <><path d="M5.5 21V11a6.5 6.5 0 0 1 13 0v10l-2.17-2-2.16 2L12 19l-2.17 2-2.16-2Z"/><circle cx="9.6" cy="11.2" r="1.25" fill="currentColor" stroke="none"/><circle cx="14.4" cy="11.2" r="1.25" fill="currentColor" stroke="none"/></>,
 } as const;
 
 /** The FloFi droplet of the approved boards (an empty state's mark), in the page's own ink and paper so it reads in both themes. Decorative. */

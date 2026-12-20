@@ -11834,7 +11834,9 @@
         "apps/reference-dapp/src/appv2/market-cards.module.css",
         "apps/reference-dapp/src/appv2/market-preview.tsx",
         "apps/reference-dapp/src/appv2/market-preview.module.css",
-        "apps/reference-dapp/src/appv2/picker-balances.ts"
+        "apps/reference-dapp/src/appv2/picker-balances.ts",
+        "apps/reference-dapp/src/appv2/private-entry.module.css",
+        "apps/reference-dapp/src/appv2/private-entry.tsx"
       ],
       "suites": [
         "app.appv2.agents",
@@ -11893,7 +11895,8 @@
       "gaps": [
         "The first-access tour's completed or skipped outcome is kept per FloFi account in this browser's storage, under the tour's own server-derived key (not on the server): a new account that opens FloFi on a second device within its first 30 days may see the tour there once. No real device, hosted deployment or production account has exercised it.",
         "Browser evidence for the tour is the auth-wallets-public profile only (MOCKED loopback accounts, V2); the rollback auth-wallets profile does not define those tests.",
-        "On-screen keyboard resizing (interactive-widget=resizes-content on V2 /app documents) is unverified: headless Chromium has no virtual keyboard, so product-v2 checks the viewport contract only."
+        "On-screen keyboard resizing (interactive-widget=resizes-content on V2 /app documents) is unverified: headless Chromium has no virtual keyboard, so product-v2 checks the viewport contract only.",
+        "BUILD-FLOFI-UX-POLISH-001: the Canvas tour's private-workflow step and both privacy icons appear only where Cloak is compiled in and the account's Solana wallet is eligible; CI browser profiles run without Cloak, so those are verified by unit tests and the Cloak suite's own Canvas journey, not by the tour's browser test. On-screen keyboard behaviour on real phones is unverified (headless Chromium has no virtual keyboard)."
       ]
     },
     {

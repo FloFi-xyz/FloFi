@@ -26,6 +26,9 @@
 .close:hover { background: var(--v2-blue-soft); color: var(--v2-blue-ink); }
 .panelBody { flex: 1; min-height: 0; overflow: hidden auto; display: flex; flex-direction: column; gap: 18px; padding: 18px 28px 24px; }
 .panelBody:focus { outline: 0; }
+/* BUILD-FLOFI-UX-POLISH-001 (P01): the panel scrolls; its sections never shrink below their content (a clipped group, e.g. its last row
+   Log out cut under the account's danger section). */
+.panelBody > * { flex-shrink: 0; }
 
 .group { border: 1px solid var(--v2-line); border-radius: var(--v2-radius-xl); overflow: hidden; }
 .row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 14px 16px; }
@@ -115,3 +118,15 @@ section.historySection:focus { outline: 0; }
 .dangerFill { border: 0; background: var(--v2-red); color: var(--v2-paper); }
 .dangerOutline:disabled, .dangerFill:disabled { opacity: .5; cursor: default; }
 @media (prefers-reduced-motion: reduce) { .switch, .switch > span { transition: none; } }
+
+/* BUILD-FLOFI-UX-POLISH-001 (P03): the account deletion's confirmation — a modal dialog centred over a dim, drawn by the shell's confirmation
+   (shell.module.css .confirm); the dialog element itself adds nothing but its place and the dim. */
+.confirmDialog { box-sizing: border-box; width: min(440px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 32px); margin: auto; padding: 0; border: 0; background: transparent; color: inherit; overflow: auto; }
+.confirmDialog::backdrop { background: color-mix(in srgb, #041B3D 40%, transparent); }
+:global(:root[data-theme="dark"]) .confirmDialog::backdrop { background: color-mix(in srgb, #000 60%, transparent); }
+.confirmDialog[open] { animation: confirmDialogIn 140ms ease; }
+@keyframes confirmDialogIn { from { opacity: 0; transform: translateY(4px); } }
+.confirmDialog :focus-visible { outline: 3px solid var(--v2-link); outline-offset: 2px; }
+.confirmLink { color: var(--v2-link); font: 500 13px/1.5 var(--v2-font-sans); }
+.confirmError { color: var(--v2-red) !important; }
+@media (prefers-reduced-motion: reduce) { .confirmDialog[open] { animation: none; } }

@@ -107,6 +107,22 @@ export function AppV2Shell({ view }: { view: ShellView }) {
   const [opening, setOpening] = useState<string | null>(null);
   // P01: while the first-access tour is open, the rest of the frame is inert (the tour is a modal layer; this shell owns these elements' `inert`).
   const [tourOpen, setTourOpen] = useState(false);
+  /**
+   * BUILD-FLOFI-UX-POLISH-001 (P06): typing in a Canvas field on a touch phone (an amount, a token search, a private step): the on-screen keyboard
+   * leaves little room, so the frame's chrome around the Canvas steps aside (top bar, stage header, footer; the risk line stays, on one line)
+   * until the field is left. Presentation only: nothing is submitted, closed or changed.
+   */
+  const [typing, setTyping] = useState(false);
+  useEffect(() => {
+    if (!frame) return;
+    const phone = window.matchMedia('(max-width: 900px) and (pointer: coarse)');
+    const editing = (element: Element | null) => element instanceof HTMLElement && Boolean(element.closest('.react-flow'))
+      && (element.isContentEditable || element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement && !/^(checkbox|radio|button|submit|range|color|file)$/.test(element.type));
+    let timer = 0;
+    const update = () => { window.clearTimeout(timer); timer = window.setTimeout(() => setTyping(phone.matches && editing(document.activeElement)), 60); };
+    frame.addEventListener('focusin', update); frame.addEventListener('focusout', update); phone.addEventListener('change', update);
+    return () => { window.clearTimeout(timer); frame.removeEventListener('focusin', update); frame.removeEventListener('focusout', update); phone.removeEventListener('change', update); };
+  }, [frame]);
 
   /**
    * Recentes and the account's history (`recents.ts`, `conversation-sync.ts`): the conversation shown is recorded from the first message the person
@@ -327,7 +343,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
   const title = view.workflowName === 'Your Workflow' ? tr('Your Workflow') : view.workflowName;
   const label = (text: string) => <span className={styles.label}>{text}</span>;
 
-  return <div ref={setFrame} data-appv2="" className={styles.root} data-rail={rail || undefined} data-drawer={overlay || undefined} data-resizing={resizing || undefined} data-area={view.area}
+  return <div ref={setFrame} data-appv2="" className={styles.root} data-rail={rail || undefined} data-drawer={overlay || undefined} data-resizing={resizing || undefined} data-area={view.area} data-typing={typing || undefined}
     style={{ '--v2-sidebar-width': `${sidebarState.width}px` } as CSSProperties} inert={!view.interactive} onClickCapture={keepInV2}>
     {/* APPV2 (FRONTEND-UX-4): to the main column, which every area has (the Editor's own workspace is hidden and inert while the Canvas is closed). */}
     <a className={styles.skip} href="#appv2-main" inert={tourOpen || undefined}>{tr('Skip to workspace')}</a>
@@ -429,6 +445,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
     </div>
     {/* BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P01): the first-access tour, once per new account, over the real elements above (`tour.tsx`). */}
     <ProductTour frame={frame} scope={bootstrap.productTour ?? null} conversation={shown} chatStart={view.area === 'chat'} interactive={view.interactive}
+      canvasOpen={conversing && view.area !== 'chat' && canvasOpen} surface={`${view.pathname}:${view.area}:${canvasOpen ? 'canvas' : ''}`}
       idle={!view.draft.trim() && !hasMessages && !view.conversation.busy && opening === null}
       writeExample={text => { if (view.draft.trim() || view.conversation.busy) return false; view.setDraft(text); return true; }} onOpenChange={setTourOpen}/>
   </div>;
