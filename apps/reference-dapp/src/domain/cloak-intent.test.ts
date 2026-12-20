@@ -263,6 +263,11 @@ describe('BUILD-FLOFI-PRIVATE-EXPERIENCE-002 private balance shares', () => {
     // The same operation without an asset is the step's asset; another operation never inherits the old recipient.
     expect(privateShareTurn('Deposite metade do meu saldo', { kind: 'deposit', asset: 'SOL', amount: '1' })).toEqual({ seed: { kind: 'deposit', asset: 'SOL', amount: '50%' }, correction: false });
     expect(privateShareTurn('Withdraw 25% of my USDC', transfer)).toEqual({ seed: { kind: 'withdraw', asset: 'USDC', amount: '25%', recipient: '' }, correction: false });
+    // The same operation keeps the selected step's destination and output.
+    const withdraw = { kind: 'withdraw', asset: 'SOL', amount: '1', recipient: solana } as const;
+    expect(privateShareTurn('Saque tudo', withdraw)).toEqual({ seed: { ...withdraw, amount: '100%' }, correction: false });
+    expect(privateShareTurn('Transfira 75% do meu USDC privado', transfer)).toEqual({ seed: { ...transfer, amount: '75%' }, correction: false });
+    expect(privateShareTurn('Troque metade do meu SOL', { kind: 'swap', amount: '1', output: 'USDT' })).toEqual({ seed: { kind: 'swap', amount: '50%', output: 'USDT' }, correction: false });
     expect(privateShareTurn('Use half of my SOL', { kind: 'swap', amount: '1', output: 'USDC' })).toEqual({ seed: { kind: 'swap', amount: '50%', output: 'USDC' }, correction: true });
   });
 
@@ -293,6 +298,12 @@ describe('BUILD-FLOFI-PRIVATE-EXPERIENCE-002 private balance shares', () => {
     for (const text of ['Tudo bem', 'Tudo certo', 'ok, tudo certo', 'All good', 'all set', 'Change the recipient, all of it'])
       expect(privateShareTurn(text, transfer), text).toBeUndefined();
     for (const text of ['Set max slippage', 'Use 25% slippage', 'tolerância de 50%']) expect(privateShareTurn(text, swap), text).toBeUndefined();
+    // A share word used in passing beside an operation is not its amount.
+    for (const text of ['Tudo bem, saque USDC', 'Tudo certo, deposite USDC', 'Deposit USDC into my private balance, all set', 'Withdraw USDC with maximum privacy',
+      "Deposit 10 USDC, that's all", 'Swap 1 SOL to USDC with maximum privacy']) expect(privateShareTurn(text, undefined), text).toBeUndefined();
+    // A correction naming a new destination is refused rather than kept on the old one.
+    expect(privateShareTurn('Use half for ' + 'cloak_' + 'D'.repeat(44), transfer)).toBeNull();
+    expect(privateShareTurn('Use 25% to ' + solana, { kind: 'withdraw', asset: 'SOL', amount: '1', recipient: '8'.repeat(43) })).toBeNull();
     for (const text of ['Deposit half of 10 USDC', 'Deposit 50% of my USDC publicly', 'Withdraw 50% of my SOL on Base', 'Não deposite metade do meu USDC',
       'Deposit and withdraw half of my SOL', `Withdraw 50% of my SOL to ${cloak}`, 'Schedule a weekly deposit of half my USDC', 'Withdraw half of my SOL and USDC'])
       expect(privateShareTurn(text, undefined), text).toBeNull();

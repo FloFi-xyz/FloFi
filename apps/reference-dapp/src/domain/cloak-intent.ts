@@ -235,11 +235,14 @@ export type SharePending = { readonly kind?: 'deposit' | 'transfer' | 'withdraw'
 export type ShareTurn = { readonly seed: CloakSeed; readonly correction: boolean } | { readonly question: PrivateQuestion; readonly pending?: SharePending };
 
 const PERCENT = /(?<![\d.,])(\d{1,4}(?:[.,]\d+)?)\s*(?:%|por\s*cento|percent\b)/i;
+// A share word counts only as the amount: followed by what it is a share of ("half of my SOL", "metade do saldo", "tudo USDC") or closing
+// the request ("saque tudo"). "Tudo bem, saque USDC", "maximum privacy", "all set" or "that's all" are not amounts.
+const OF = String.raw`(?=\s+(?:of|do|da|de|dos|das|for|para|pra|to|my|meu|minha|meus|minhas|the|o|a|it|isso|disso|SOL|USDC|USDT|balance|saldo)\b|\s*[.!]?$)`;
 const SHARE_WORDS: readonly [RegExp, PrivateShare][] = [
-  [/\b(?:three[\s-]quarters?|tr[eê]s\s+quartos)\b|(?<![\d/])3\s*\/\s*4(?![\d/])/i, '75%'],
-  [/\b(?:a|one)\s+quarter\b|\bquarter\s+of\b|\bum\s+quarto\b|(?<![\d/])1\s*\/\s*4(?![\d/])/i, '25%'],
-  [/\b(?:half|metade)\b/i, '50%'],
-  [/\b(?:all|everything|tudo|max(?:imum)?|m[aá]ximo|(?:entire|whole|full)\s+(?:balance|amount)|(?:saldo|valor)\s+(?:inteiro|total|todo)|tod[oa]\s+(?:o\s+|a\s+)?(?:meu|minha|saldo))\b/i, '100%'],
+  [new RegExp(String.raw`\b(?:three[\s-]quarters?|tr[eê]s\s+quartos)\b${OF}|(?<![\d/])3\s*\/\s*4(?![\d/])`, 'i'), '75%'],
+  [new RegExp(String.raw`\b(?:(?:a|one)\s+quarter|um\s+quarto)\b${OF}|\bquarter\s+of\b|(?<![\d/])1\s*\/\s*4(?![\d/])`, 'i'), '25%'],
+  [new RegExp(String.raw`\b(?:half|metade)\b${OF}`, 'i'), '50%'],
+  [new RegExp(String.raw`(?<!\b(?:that['’]?s|that\s+is|is|é|só|only)\s)\b(?:all|everything|tudo|max(?:imum)?|m[aá]ximo)\b${OF}|\b(?:entire|whole|full)\s+(?:balance|amount)\b|\b(?:saldo|valor)\s+(?:inteiro|total|todo)\b|\btod[oa]\s+(?:o\s+|a\s+)?(?:meu|minha|saldo)\b`, 'i'), '100%'],
 ];
 const SINGLE: readonly NonNullable<SharePending['kind']>[] = ['deposit', 'transfer', 'withdraw', 'swap'];
 const SHARE_BLOCKED = /\b(?:ethereum|base|arbitrum|polygon|bridge|ponte|borrow|lend|stake|staking|bitcoin|eth|btc|bonk|cancel|cancelar|don['’]t|n[ãa]o|never|nunca|public(?:ly)?|p[úu]blic[oa]|schedule|agend\w*|every|tod[oa]s?\s+(?:os\s+dias|semana|m[eê]s)|daily|weekly|monthly|semanal|mensal|di[aá]ri[oa])\b/i;
@@ -297,6 +300,8 @@ export function privateShareTurn(raw: string, prior: CloakSeed | undefined, pend
   const kind = kinds.size ? [...kinds][0]! : null;
   if (!kind) {
     if (NOT_AMOUNT.test(t) || !CORRECTION.test(t) && !SHARE_ONLY.test(t)) return undefined;
+    // A new destination is never dropped for the old one: an address in a correction is not read as a share.
+    if (CLOAK_ADDRESS.test(t) || SOLANA_ADDRESS.test(t) || /\b0x[0-9a-fA-F]{40}\b/.test(t)) return null;
     // "Na verdade, use 25%", "Mude para 100%", "Use half of my balance": the selected step's amount, nothing else of it.
     if (prior && SINGLE.includes(prior.kind as never)) {
       if (prior.next || prior.scheduled) return null;
@@ -317,13 +322,15 @@ function complete(request: SharePending & { kind: NonNullable<SharePending['kind
   if (kind === 'swap') {
     // Cloak's private swap sells SOL for public USDC or USDT only.
     // A named USDC or USDT that is not the target ("Swap all my USDT", "troque metade do meu USDC") is a source Cloak cannot sell.
-    const target = t.match(/\b(?:por|para|pra|for|to|into|em)\s+(?:(?:my|meu|minha|o|a)\s+)*(USDC|USDT)\b/i)?.[1]?.toUpperCase();
+    const target = t.match(/\b(?:por|para|pra|for|to|into|em)\s+(?:(?:my|meu|minha|o|a)\s+)*(USDC|USDT)\b/i)?.[1]?.toUpperCase() as 'USDC' | 'USDT' | undefined;
     const named = [...assets].filter(asset => asset !== 'SOL');
     if (/\b(?:USDC|USDT)\b.*\b(?:por|para|for|to|into|em)\s+SOL\b/i.test(t) || named.length > 1 || (named.length === 1 && named[0] !== target)) return { question: 'swap-source' };
     // Another target ("for JUP", "por BONK") is never read as USDC.
     if (/\b(?:to|into|for|para|pra|por|em)\s+(?:(?:my|meu|minha|o|a)\s+)*(?!USDC\b|USDT\b|SOL\b|public\b|p[úu]blic[oa]\b|wallet\b|carteira\b|balance\b|saldo\b|cloak\b|privacy\b|privacidade\b)[a-z0-9]{2,}\b/i.test(t)) return null;
     if (cloak.length || solana) return null;
-    return { seed: { kind, amount, output: target === 'USDT' ? 'USDT' : 'USDC' }, correction: false };
+    // The selected swap keeps its output unless another is named.
+    const same = prior?.kind === 'swap' && !prior.next && !prior.scheduled ? prior : undefined;
+    return { seed: { ...same, kind, amount, output: target ?? same?.output ?? 'USDC' }, correction: false };
   }
   if (assets.size > 1) return null;
   if (kind === 'withdraw' && (cloak.length || /\b0x[0-9a-fA-F]{40}\b/.test(t))) return null;
@@ -331,7 +338,10 @@ function complete(request: SharePending & { kind: NonNullable<SharePending['kind
   if (kind !== 'withdraw' && solana) return null;
   const recipient = kind === 'transfer' ? cloak[0] : kind === 'withdraw' ? solana : undefined;
   // The same operation without an asset ("Deposite metade do meu saldo") means the selected step's asset; another asset is never assumed.
-  const asset = request.asset ?? (prior?.kind === kind ? prior.asset : undefined);
+  // The same operation as the selected step changes that step's amount (and what the message names), keeping its destination.
+  const same = prior?.kind === kind && !prior.next && !prior.scheduled ? prior : undefined;
+  const asset = request.asset ?? same?.asset;
   if (!asset) return { question: 'asset', pending: { kind, amount } };
-  return { seed: { kind, asset, amount, ...recipient ? { recipient } : kind === 'withdraw' ? { recipient: '' } : {} }, correction: false };
+  const destination = recipient ?? same?.recipient ?? (kind === 'withdraw' ? '' : undefined);
+  return { seed: { ...same, kind, asset, amount, ...destination !== undefined ? { recipient: destination } : {} }, correction: false };
 }

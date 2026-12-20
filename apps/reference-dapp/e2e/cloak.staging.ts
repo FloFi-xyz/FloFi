@@ -386,6 +386,42 @@ test.describe('phone', () => {
     await page.screenshot({ path: test.info().outputPath('portfolio-phone.png'), fullPage: true });
     expect(stats()).toEqual({ prompts: 2, transactions: 0 });
   });
+
+  // BUILD-FLOFI-PRIVATE-EXPERIENCE-002: the private start, conversation and Canvas on a touch phone (no keyboard opened unasked, no sideways scroll).
+  test('the private Chat and Canvas fit a touch phone', async ({ page }) => {
+    const wallet = createMockedSolanaWallet();
+    const stats = await login(page, wallet);
+    const state = await fixtures(page, wallet);
+    state.fund();
+    await page.goto('/app');
+    await page.getByRole('button', { name: 'Open sidebar', exact: true }).click();
+    await page.getByRole('button', { name: 'Connect Wallet', exact: true }).click();
+    await chooseWallet(page, 'Phantom', 'Solana');
+    const close = page.getByRole('button', { name: /^(Close|Collapse) sidebar$/ });
+    if (await close.isVisible()) await close.click();
+    await page.locator('[data-private-entry]').tap();
+    const mode = page.locator('[data-private-mode]');
+    await expect(mode.getByText('What do you want to do privately?')).toBeVisible();
+    const prompt = mode.getByPlaceholder('Deposit 5 USDC');
+    await expect(prompt).not.toBeFocused();
+    const sideways = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(await sideways()).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: test.info().outputPath('private-landing-phone.png'), animations: 'disabled' });
+    await prompt.fill('Withdraw 50% of my SOL');
+    await prompt.press('Enter');
+    const form = mode.getByRole('log', { name: 'Conversation' }).getByRole('form', { name: 'Private operation' });
+    await expect(form.getByLabel(/Amount/)).toHaveValue('0.0725');
+    expect(await sideways()).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: test.info().outputPath('private-chat-phone.png'), animations: 'disabled' });
+    await mode.getByRole('button', { name: 'Open canvas' }).tap();
+    const cards = mode.locator('.react-flow__node-privateStep .composer-card');
+    await expect(cards).toHaveCount(1);
+    await expect(cards.getByLabel(/Amount/)).toHaveValue('0.0725');
+    await page.screenshot({ path: test.info().outputPath('private-canvas-phone.png'), animations: 'disabled' });
+    await mode.getByRole('button', { name: 'Close canvas' }).tap();
+    await expect(form.getByLabel(/Amount/)).toHaveValue('0.0725');
+    expect(stats()).toEqual({ prompts: 2, transactions: 0 });
+  });
 });
 
 test('Chat: private requests in English and Portuguese, corrections, leaving private mode, and the Canvas private workflow', async ({ page }) => {
@@ -598,7 +634,7 @@ test('Private mode shares one draft across Chat and Canvas and restores public C
   await expect(mode.locator('[data-canvas="open"]')).toHaveCount(0);
   // P03: the same ghost, upper right, now active, leaves private mode.
   const exit = mode.getByRole('button', { name: 'Exit private mode' });
-  await expect(exit).toHaveAttribute('data-active', '');
+  await expect(exit).toHaveAttribute('data-active');
   await expect(mode.getByRole('button', { name: /^(Save|Open|Refresh|Open canvas)$/ })).toHaveCount(0);
   const prompt = mode.getByPlaceholder('Deposit 5 USDC');
   // P05: the public start's composer: no manual resize; P07: "Build on the canvas" directly under it.
