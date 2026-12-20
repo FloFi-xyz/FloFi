@@ -472,6 +472,7 @@ type BuildCanvasProps = { environment?: WalletEnvironment; selectedId: string | 
  */
 export type CanvasHeadAction = { readonly action: string; readonly label: string; readonly disabled: boolean; add(): void };
 export type CanvasHeadView = { readonly privateMode?: boolean; readonly privateCount?: number; readonly privateStatus?: string;
+  readonly privateCommands?: readonly { readonly label: string; readonly disabled: boolean; run(): void }[];
   readonly runActive: boolean; readonly groups: readonly (readonly CanvasHeadAction[])[];
   readonly undo: { readonly disabled: boolean; run(): void }; readonly redo: { readonly disabled: boolean; run(): void };
   readonly automate?: (() => void) | undefined };
@@ -1499,7 +1500,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
     {/* UX-02: the shared Editor header row — identity on the left, the stage indicator centred, the Canvas controls on the right — the same row
         (and height) as on Simulate and Execute; the Create-only toolbar stays in its own row below. */}
     {privateMode ? presentHead?.({
-      privateMode, privateCount: shownCount, privateStatus: privateGraph?.status ?? '', runActive,
+      privateMode, privateCount: shownCount, privateStatus: privateGraph?.status ?? '', privateCommands: privateGraph?.commands ?? [], runActive,
       groups: [privateGraph?.actions ?? []], undo: { disabled: true, run() {} }, redo: { disabled: true, run() {} },
     }) : presentHead ? presentHead({ runActive,
       groups: [...RAIL_GROUPS.map(group => group.filter(action => action !== 'lending' || lendingAllowed)).filter(group => group.length).map(group => group.map(action => ({ action, label: actionLabel(action),
@@ -1562,7 +1563,8 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
         onPaneClick={() => { if (privateMode) { privateGraph?.select(null); return; } if (ignorePaneClick.current) return; selectNodes([], null); }} onConnect={({ source, target, sourceHandle, targetHandle }) => runActive ? undefined : connect(source, target, sourceHandle, targetHandle)}>
         <InsertionViewport workflowId={workflow.workflowId} ids={privateMode ? localSlots.map(node => node.id) : [...composerActions(workflow).map(node => node.nodeId), ...automationNodes.map(node => node.id)]} padding={fitPadding}/><HandleHitArea/>{!privateMode && <><CanvasFocus onFocus={id => selectNodes([id], id)}/><CanvasChatHighlight/></>}
         <Background {...CANVAS_BACKGROUND}/><DarkSpotlight/><CanvasNavigator fitViewOptions={{ padding: fitPadding }} position="bottom-right" onViewportChange={rememberView} onFit={privateMode ? () => {} : forgetCanvasViewport}/><PanelRevealer/>
-        {PrivateEntry && !privateMode && <Panel position="top-right" className="private-workflow-tools ph-no-capture nodrag nowheel nopan">
+        {/* BUILD-FLOFI-PRIVATE-EXPERIENCE-002 (P03): the same ghost enters private mode and, active, leaves it. */}
+        {PrivateEntry && <Panel position="top-right" className="private-workflow-tools ph-no-capture nodrag nowheel nopan">
           <Suspense fallback={null}><PrivateEntry canvas/></Suspense>
         </Panel>}
         {/* BUILD UX POLISH 004 (UXA-02): mouse wheel zooms at the cursor; lists in cards scroll; the page and chat keep their own scrolling. */}
