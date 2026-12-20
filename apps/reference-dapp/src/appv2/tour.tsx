@@ -39,11 +39,15 @@ const GAP = 12, PAD = 6, EDGE = 12, CARD_WIDTH = 360;
 type Rect = { readonly top: number; readonly left: number; readonly width: number; readonly height: number };
 type Placement = { readonly top: number; readonly left: number; readonly width: number; readonly side: 'below' | 'above' | 'center'; readonly caret: number };
 
+/**
+ * Shown: it has a box and is visible. Not "not inert": while the tour is open the shell makes its whole frame inert (the tour is modal), and a
+ * closed phone drawer is already hidden (`visibility: hidden`), so its elements fall back to the menu button anyway.
+ */
 function shown(element: Element): boolean {
   const box = element.getBoundingClientRect();
   if (box.width < 1 || box.height < 1) return false;
   const style = getComputedStyle(element);
-  return style.visibility !== 'hidden' && style.display !== 'none' && !element.closest('[inert]');
+  return style.visibility !== 'hidden' && style.display !== 'none';
 }
 export function findTarget(step: StepId, root: ParentNode = document): { element: HTMLElement; viaMenu: boolean } | null {
   for (const selector of TARGETS[step]) {
