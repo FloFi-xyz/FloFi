@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { test, expect } from './fixtures';
 import { configureCanvasAction } from './composer-authoring-fixtures';
-import { openBuilder } from './build-entry-navigation';
+import { openBuilder, addCanvasStep } from './build-entry-navigation';
 
 /** A passive injected wallet already on `chain`. It records every method and refuses anything but reads. */
 async function walletOn(page: import('@playwright/test').Page, chain: string) {
@@ -34,7 +34,7 @@ test('a wallet on Robinhood mainnet is recognized but never asked to switch, sig
   // Normal Canvas follows the existing mainnet/testnet environment policy.
   // Authoring a Base swap must not switch the Robinhood wallet or request financial authority.
   await expect(page.getByText('Advanced action setup', { exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+  await addCanvasStep(page, 'swap');
   await page.locator('.build-flow-surface .composer-card').getByRole('button', { name: 'Select source token', exact: true }).click();
   const networks = page.getByRole('region', { name: 'Action network picker', exact: true });
   await expect(networks.getByRole('button', { name: 'Base Sepolia', exact: true })).toHaveCount(0);

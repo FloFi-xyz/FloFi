@@ -4,8 +4,9 @@ import { test, expect, chooseWallet, openSimulationDetails, readWorkflowIr } fro
 import { assertSimulationReviewBlocked } from './release-safety-fixtures';
 import { signRequests } from './jupiter-fixtures';
 import { devnetControl, installDevnetWallet, resetDevnetHarness } from './solana-devnet-fixtures';
-import { openBuilder } from './build-entry-navigation';
+import { openV2Canvas as openBuilder } from './app-origin';
 import { replayProviderLogos } from './asset-logo-replay';
+import { addCanvasStep, chooseActionNetwork } from './build-entry-navigation';
 
 /**
  * BUILD-FLOFI-MAINNET-PRODUCT-001 on MOCKED loopback harnesses only, with the app exactly as deployed (no engineering opt-in): FloFi is Mainnet-only.
@@ -26,11 +27,12 @@ const mainnetControl = async (body: Record<string, unknown>) => (await (await fe
 async function connectSolana(page: Page) {
   await page.getByRole('button', { name: 'Connect Wallet', exact: true }).click();
   await chooseWallet(page, 'Gryloo MOCKED Solana wallet', 'Solana');
-  await expect(page.getByRole('group', { name: 'Wallet connection', exact: true })).toContainText(/[1-9A-HJ-NP-Za-km-z]{4}…[1-9A-HJ-NP-Za-km-z]{4}/);
+  const identity = await page.locator('[data-appv2]').count() ? page.locator('[data-menu-trigger]') : page.getByRole('group', { name: 'Wallet connection', exact: true });
+  await expect(identity).toContainText(/[1-9A-HJ-NP-Za-km-z]{4}…[1-9A-HJ-NP-Za-km-z]{4}/);
 }
 async function chooseNetwork(page: Page, card: ReturnType<Page['locator']>, network: string) {
   await card.getByRole('button', { name: 'Select source token', exact: true }).click();
-  await page.getByRole('region', { name: 'Action network picker', exact: true }).getByRole('button', { name: network, exact: true }).click();
+  await chooseActionNetwork(page, network);
   await page.getByRole('region', { name: 'Source asset picker', exact: true }).getByRole('button', { name: 'Hide token picker', exact: true }).click();
 }
 const revision = (page: Page) => page.locator('.summary-bar');
@@ -41,16 +43,19 @@ test('FloFi is Mainnet-only: no environment selector, a Solana wallet connects o
   const wallet = await resetDevnetHarness(); await installDevnetWallet(page, wallet);
   await openBuilder(page);
   await expect(page.getByRole('combobox', { name: 'Environment' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Add Supply → Borrow → Swap' })).toHaveCount(0);
   await connectSolana(page);
-  await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+  await page.getByRole('button', { name: 'Add step', exact: true }).click();
+  await expect(page.getByRole('menuitem', { name: 'Lending', exact: true })).toHaveCount(0);
+  await page.getByRole('menuitem', { name: 'Swap', exact: true }).click();
   const card = page.locator('.build-flow-surface .composer-card');
   await card.getByRole('button', { name: 'Select source token', exact: true }).click();
-  const networks = page.getByRole('region', { name: 'Action network picker', exact: true });
-  for (const name of ['Base', 'Solana', 'Robinhood Chain']) await expect(networks.getByRole('button', { name, exact: true })).toBeVisible();
-  for (const name of TEST_NETWORKS) await expect(networks.getByRole('button', { name, exact: true })).toHaveCount(0);
-  await networks.getByRole('button', { name: 'Solana', exact: true }).click();
-  await page.getByRole('region', { name: 'Source asset picker', exact: true }).getByRole('button', { name: 'Hide token picker', exact: true }).click();
+  const picker = page.getByRole('dialog', { name: 'Select a token' });
+  await picker.getByRole('button', { name: 'Choose network: Base' }).click();
+  const networks = picker.getByRole('menu', { name: 'Choose network' });
+  for (const name of ['Base', 'Solana', 'Robinhood Chain']) await expect(networks.getByRole('menuitemradio', { name, exact: true })).toBeVisible();
+  for (const name of TEST_NETWORKS) await expect(networks.getByRole('menuitemradio', { name, exact: true })).toHaveCount(0);
+  await networks.getByRole('menuitemradio', { name: 'Solana', exact: true }).click();
+  await picker.getByRole('button', { name: 'Hide token picker', exact: true }).click();
   await expect(card.getByRole('button', { name: 'Select destination token', exact: true })).not.toContainText('devUSDC');
   await card.getByRole('textbox').fill('0.5'); await card.getByRole('textbox').press('Enter');
   await expect(revision(page)).toHaveAttribute('data-workflow-revision', '1');
@@ -68,7 +73,7 @@ test('Orca liquidity on Solana Mainnet: authored on the Canvas against the verif
   await installDevnetWallet(page, wallet);
   await page.goto('/__engineering');
   await connectSolana(page);
-  await page.getByRole('button', { name: 'Add pool', exact: true }).click();
+  await addCanvasStep(page, 'pool');
   const card = page.locator('.build-flow-surface .composer-card');
   await chooseNetwork(page, card, 'Solana');
   await expect(card.getByRole('group', { name: 'Liquidity provider', exact: true }).getByRole('button', { name: 'Solana', exact: true })).toHaveAttribute('aria-pressed', 'true');

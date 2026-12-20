@@ -5,7 +5,7 @@ import { replayProviderLogos, expectReviewedImagesOnly } from './asset-logo-repl
 import { ARBITRUM_CERTIFICATION_CASES as cases } from '../src/domain/arbitrum-certification.cases';
 import { composeStrategy, semanticWorkflowHash } from '../src/engine/strategy-engine';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
-import { openBuilder } from './build-entry-navigation';
+import { openBuilder, addCanvasStep, onV2 } from './build-entry-navigation';
 
 function expectWorkspaceMeaning(actual: SemanticWorkflow, before: SemanticWorkflow, canonical: SemanticWorkflow) {
   // Workspace UUIDs are hash-bound product identities. Standalone MCP uses workflow-local; do not claim equal raw hashes.
@@ -81,14 +81,25 @@ for (const [text, explanation] of [
 
 test('the existing generic network picker offers Arbitrum and chain-bound pinned assets with its existing mark', async ({ page, networkGuard }) => {
   await replayProviderLogos(page); await installPassiveWallet(page, '0xa4b1'); await openBuilder(page);
-  await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+  await addCanvasStep(page, 'swap');
   const card = page.locator('.build-flow-surface .composer-card').first();
   await card.getByRole('button', { name: 'Select destination token', exact: true }).click();
-  const networks = page.getByRole('region', { name: 'Action network picker', exact: true });
-  const arbitrum = networks.getByRole('button', { name: 'Arbitrum One', exact: true });
-  await expect(arbitrum).toBeVisible(); await arbitrum.click(); await expect(arbitrum).toHaveAttribute('aria-pressed', 'true');
-  const picker = page.getByRole('region', { name: 'Destination token picker', exact: true });
-  for (const symbol of ['USDC', 'WETH']) await expect(picker.getByRole('radio', { name: symbol, exact: true })).toHaveCount(1);
-  await expect(arbitrum.locator('img')).toHaveAttribute('src', '/brand/crypto/arbitrum.png');
+  if (await onV2(page)) {
+    // V2 draws the same picker as its token dialog: the network is chosen in its "Choose network" menu and then named by its button.
+    const picker = page.getByRole('dialog', { name: 'Select a token', exact: true }), chosen = picker.getByRole('button', { name: /^Choose network: / });
+    await chosen.click();
+    const arbitrum = picker.getByRole('menu', { name: 'Choose network', exact: true }).getByRole('menuitemradio', { name: 'Arbitrum One', exact: true });
+    await expect(arbitrum).toBeVisible(); await expect(arbitrum.locator('img')).toHaveAttribute('src', '/brand/crypto/arbitrum.png');
+    await arbitrum.click(); await expect(chosen).toHaveAttribute('title', 'Arbitrum One');
+    for (const symbol of ['USDC', 'WETH']) await expect(picker.getByRole('group', { name: 'Common tokens', exact: true }).getByRole('button', { name: symbol, exact: true })).toHaveCount(1);
+    await expect(chosen.locator('img')).toHaveAttribute('src', '/brand/crypto/arbitrum.png');
+  } else {
+    const networks = page.getByRole('region', { name: 'Action network picker', exact: true });
+    const arbitrum = networks.getByRole('button', { name: 'Arbitrum One', exact: true });
+    await expect(arbitrum).toBeVisible(); await arbitrum.click(); await expect(arbitrum).toHaveAttribute('aria-pressed', 'true');
+    const picker = page.getByRole('region', { name: 'Destination token picker', exact: true });
+    for (const symbol of ['USDC', 'WETH']) await expect(picker.getByRole('radio', { name: symbol, exact: true })).toHaveCount(1);
+    await expect(arbitrum.locator('img')).toHaveAttribute('src', '/brand/crypto/arbitrum.png');
+  }
   await expectReviewedImagesOnly(page); await assertPassiveWallet(page); networkGuard.assertClean();
 });

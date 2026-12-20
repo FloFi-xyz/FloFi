@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { test, expect } from './fixtures';
 import { installSupplyWallet } from './supply-fixtures';
-import { openBuilder, openDashboard, openEditorSection, useToolbarRail } from './build-entry-navigation';
+import { openBuilder, openDashboard, openEditorSection, useToolbarRail, addCanvasStep } from './build-entry-navigation';
 
 test('workflow naming confirms inline, cancels without clearing selection and survives navigation', async ({ page }) => {
   await installSupplyWallet(page);
@@ -16,7 +16,7 @@ test('workflow naming confirms inline, cancels without clearing selection and su
   await input.press('Enter');
   await expect(canvas.getByRole('heading', { name: 'Rename workflow: ETH Carry Strategy', exact: true })).toBeVisible();
   await expect(page.locator('.summary-bar')).toHaveAttribute('data-workflow-revision', '0');
-  await page.getByRole('button', { name: 'Add supply', exact: true }).click();
+  await addCanvasStep(page, 'supply');
   await expect(canvas.locator('.flow-card.active')).toHaveCount(1);
   await rename.click();
   await input.fill('Cancelled name');

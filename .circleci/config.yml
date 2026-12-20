@@ -93,12 +93,13 @@ commands:
       # fallback) and scoped to this branch: another branch can never supply main's (or this PR's) cache.
       - restore_cache:
           keys:
-            - flofi-circleci-archives-v3-linux-x64-{{ .Branch }}-{{ checksum "scripts/bootstrap-ci.py" }}-{{ checksum "scripts/bootstrap-anvil.py" }}-{{ checksum "scripts/bootstrap-playwright.py" }}-{{ checksum "scripts/ci_archive_cache.py" }}
+            - flofi-archives-v4-linux-x64-ci-{{ .Branch }}-{{ checksum "scripts/bootstrap-ci.py" }}-{{ checksum "scripts/ci_archive_cache.py" }}-{{ checksum ".node-version" }}-{{ checksum "package.json" }}-{{ checksum "pnpm-lock.yaml" }}
       - run:
           name: "Bootstrap exact approved Node and pnpm"
           command: |
             set -euo pipefail
             source scripts/ci-observe.sh 'Toolchain bootstrap'
+            export FLOFI_CI_ARCHIVE_CACHE="$FLOFI_CI_ARCHIVE_CACHE/ci"
             python3 scripts/bootstrap-ci.py
             toolbin="$(tail -n 1 "$GITHUB_PATH")"
             test -x "$toolbin/node"
@@ -154,21 +155,29 @@ commands:
   bootstrap-anvil:
     description: "The exact approved anvil"
     steps:
+      - restore_cache:
+          keys:
+            - flofi-archives-v4-linux-x64-anvil-{{ .Branch }}-{{ checksum "scripts/bootstrap-anvil.py" }}-{{ checksum "scripts/ci_archive_cache.py" }}
       - run:
           name: "Bootstrap exact approved anvil"
           command: |
             set -euo pipefail
             source scripts/ci-observe.sh 'Anvil bootstrap'
+            export FLOFI_CI_ARCHIVE_CACHE="$FLOFI_CI_ARCHIVE_CACHE/anvil"
             python3 scripts/bootstrap-anvil.py "$RUNNER_TEMP/gryloo-anvil/foundry-v1.8.3"
   bootstrap-browser:
     description: "The exact approved headless shell"
     steps:
+      - restore_cache:
+          keys:
+            - flofi-archives-v4-linux-x64-playwright-{{ .Branch }}-{{ checksum "scripts/bootstrap-playwright.py" }}-{{ checksum "scripts/ci_archive_cache.py" }}
       - run:
           name: "Bootstrap exact approved headless shell"
           command: |
             set -euo pipefail
             source scripts/ci-observe.sh 'Browser bootstrap'
             export BUILD002_BROWSER_CACHE="$RUNNER_TEMP/gryloo-playwright/chromium_headless_shell-1243"
+            export FLOFI_CI_ARCHIVE_CACHE="$FLOFI_CI_ARCHIVE_CACHE/playwright"
             python3 scripts/bootstrap-playwright.py "$BUILD002_BROWSER_CACHE"
   prepare-browser:
     description: "This workflow's verified production build and the exact approved anvil and headless shell"
@@ -413,6 +422,18 @@ jobs:
       - prepare-certification
       - wait-for-postgres
       - prepare-browser
+      - save_cache:
+          key: flofi-archives-v4-linux-x64-ci-{{ .Branch }}-{{ checksum "scripts/bootstrap-ci.py" }}-{{ checksum "scripts/ci_archive_cache.py" }}-{{ checksum ".node-version" }}-{{ checksum "package.json" }}-{{ checksum "pnpm-lock.yaml" }}
+          paths:
+            - /tmp/flofi-ci/archives/ci
+      - save_cache:
+          key: flofi-archives-v4-linux-x64-anvil-{{ .Branch }}-{{ checksum "scripts/bootstrap-anvil.py" }}-{{ checksum "scripts/ci_archive_cache.py" }}
+          paths:
+            - /tmp/flofi-ci/archives/anvil
+      - save_cache:
+          key: flofi-archives-v4-linux-x64-playwright-{{ .Branch }}-{{ checksum "scripts/bootstrap-playwright.py" }}-{{ checksum "scripts/ci_archive_cache.py" }}
+          paths:
+            - /tmp/flofi-ci/archives/playwright
       - run:
           name: "Critical browser regressions first (Copilot learning, wallet isolation, Canvas basics, financial Review)"
           no_output_timeout: 30m
@@ -435,12 +456,7 @@ jobs:
             export GRYLOO_MODE_A_RUNTIME="$RUNNER_TEMP/gryloo-mode-a-e2e"
             export GRYLOO_COW_RUNTIME="$RUNNER_TEMP/gryloo-cow-e2e"
             node scripts/guarded-release-browser.mjs extended --shard 1/10
-      # The archive cache before the ledger records: a failed save never leaves records a rerun would persist again.
       - browser-results
-      - save_cache:
-          key: flofi-circleci-archives-v3-linux-x64-{{ .Branch }}-{{ checksum "scripts/bootstrap-ci.py" }}-{{ checksum "scripts/bootstrap-anvil.py" }}-{{ checksum "scripts/bootstrap-playwright.py" }}-{{ checksum "scripts/ci_archive_cache.py" }}
-          paths:
-            - /tmp/flofi-ci/archives
       - record-certification
   certification-browser-2:
     executor: certification-browser
@@ -459,12 +475,7 @@ jobs:
             export GRYLOO_MODE_A_RUNTIME="$RUNNER_TEMP/gryloo-mode-a-e2e"
             export GRYLOO_COW_RUNTIME="$RUNNER_TEMP/gryloo-cow-e2e"
             node scripts/guarded-release-browser.mjs extended --shard 2/10
-      # The archive cache before the ledger records: a failed save never leaves records a rerun would persist again.
       - browser-results
-      - save_cache:
-          key: flofi-circleci-archives-v3-linux-x64-{{ .Branch }}-{{ checksum "scripts/bootstrap-ci.py" }}-{{ checksum "scripts/bootstrap-anvil.py" }}-{{ checksum "scripts/bootstrap-playwright.py" }}-{{ checksum "scripts/ci_archive_cache.py" }}
-          paths:
-            - /tmp/flofi-ci/archives
       - record-certification
   certification-browser-3:
     executor: certification-browser

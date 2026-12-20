@@ -2,12 +2,12 @@
 import { test, expect } from './fixtures';
 import { installSupplyWallet } from './supply-fixtures';
 import { openCanvasSettings } from './composer-authoring-fixtures';
-import { editorSectionAction, expectEditorSection, openBuilder, openEditorSection } from './build-entry-navigation';
+import { editorSectionAction, expectEditorSection, openBuilder, openEditorSection, walletInfo, addCanvasStep } from './build-entry-navigation';
 
 for (const action of ['swap', 'bridge', 'supply', 'borrow', 'repay', 'withdraw'] as const) test(`${action} uses consistent zero replacement, decimal entry and empty-on-blur behavior`, async ({ page }) => {
   await installSupplyWallet(page); await openBuilder(page);
-  await expect(page.locator('.build009-wallet-info')).toBeVisible();
-  await page.getByRole('button', { name: `Add ${action}`, exact: true }).click();
+  await expect(walletInfo(page)).toBeVisible();
+  await addCanvasStep(page, action);
   const card = page.locator('.build-flow-surface .composer-card');
   const source = card.getByRole('textbox', { name: 'Source amount (USDC)', exact: true });
   const panel = page.getByRole('dialog', { name: 'Action settings', exact: true });

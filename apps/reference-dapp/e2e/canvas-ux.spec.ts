@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { test, expect, installPassiveWallet, assertPassiveWallet, sendChatCommand, openSimulationDetails, readWorkflowIr } from './fixtures';
 import type { Page } from '@playwright/test';
-import { chooseWorkflowMenuItem, closeWorkflowMenu, continueToBuilder, openBuilder, openEditorSection, openWorkflowMenu, reloadBuilder, useDockedToolbar, useToolbarRail, workflowMenuItem, workflowMoreOptions } from './build-entry-navigation';
+import { chooseWorkflowMenuItem, closeWorkflowMenu, continueToBuilder, openBuilder, openEditorSection, openWorkflowMenu, reloadBuilder, useDockedToolbar, useToolbarRail, workflowMenuItem, workflowMoreOptions, addCanvasStep } from './build-entry-navigation';
 import { setCanvasSwapSourceToUsdc } from './composer-authoring-fixtures';
 
 /** P0 approved UX (board 04): the zoom slider is gone; the navigator's Zoom out (−) steps the same engine zoom down. */
@@ -20,7 +20,7 @@ async function settledViewport(page: Page) {
 }
 async function addFromToolbox(page: Page, action: string) {
   const before = await page.locator('.build-flow-surface .react-flow__node').count();
-  await page.getByRole('button', { name: `Add ${action}`, exact: true }).click();
+  await addCanvasStep(page, action);
   await expect(page.locator('.build-flow-surface .react-flow__node')).toHaveCount(before + 1);
   const card = page.locator('.build-flow-surface .composer-card').last();
   if (action === 'pool') {

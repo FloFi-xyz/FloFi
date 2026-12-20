@@ -14,7 +14,7 @@ import type { Page } from '@playwright/test';
 import { test, expect, installPassiveWallet, assertPassiveWallet, readWorkflowIr, sendChatCommand } from './fixtures';
 import { replayProviderLogos } from './asset-logo-replay';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
-import { editorSectionAction, openBuilder, reloadBuilder } from './build-entry-navigation';
+import { editorSectionAction, openBuilder, reloadBuilder, addCanvasStep } from './build-entry-navigation';
 import { chooseLanguage } from './app-origin';
 
 const cards = (page: Page) => page.locator('.build-flow-surface .react-flow__node');
@@ -28,7 +28,7 @@ async function open(page: Page) {
 test('the Batch Payment card: add, edit and remove recipients, see the count and the exact total, apply ONE canonical step', async ({ page, networkGuard }) => {
   await page.setViewportSize({ width: 1536, height: 1080 });
   await open(page);
-  await page.getByRole('button', { name: 'Add batch payment', exact: true }).click();
+  await addCanvasStep(page, 'batch');
   const card = cards(page).last();
   await expect(card.locator('.composer-action-name')).toHaveText('Batch Payment');
   const form = card.getByRole('form', { name: 'Batch Payment recipients' });
@@ -76,7 +76,7 @@ test('the Batch Payment card: add, edit and remove recipients, see the count and
 test('a repeated recipient is named and never merged; nothing is applied', async ({ page, networkGuard }) => {
   await page.setViewportSize({ width: 1536, height: 1080 });
   await open(page);
-  await page.getByRole('button', { name: 'Add batch payment', exact: true }).click();
+  await addCanvasStep(page, 'batch');
   const form = cards(page).last().getByRole('form', { name: 'Batch Payment recipients' });
   await form.getByRole('textbox', { name: 'Recipient 1 address' }).fill(A);
   await form.getByRole('textbox', { name: 'Recipient 1 amount (USDC)' }).fill('1');
@@ -96,7 +96,7 @@ test('a repeated recipient is named and never merged; nothing is applied', async
 test('a network without the asset clears it (never ETH); the total ignores a wrong address; Escape keeps an edited new card and cancels an untouched one; the new card\'s Delete removes it', async ({ page, networkGuard }) => {
   await page.setViewportSize({ width: 1536, height: 1080 });
   await open(page);
-  await page.getByRole('button', { name: 'Add batch payment', exact: true }).click();
+  await addCanvasStep(page, 'batch');
   const form = cards(page).last().getByRole('form', { name: 'Batch Payment recipients' });
   await form.getByRole('textbox', { name: 'Recipient 1 address' }).fill('0x1234');
   await form.getByRole('textbox', { name: 'Recipient 1 amount (USDC)' }).fill('0.5');
@@ -122,12 +122,12 @@ test('a network without the asset clears it (never ETH); the total ignores a wro
   await form.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(cards(page)).toHaveCount(0);
   // FE-BATCH-10: a new card nobody has edited yet goes away on Escape, as on the other card editors (nothing typed is lost).
-  await page.getByRole('button', { name: 'Add batch payment', exact: true }).click();
+  await addCanvasStep(page, 'batch');
   await expect(cards(page)).toHaveCount(1);
   await form.getByRole('textbox', { name: 'Recipient 1 address' }).press('Escape');
   await expect(cards(page)).toHaveCount(0);
   // FE-BATCH-05: a new card stays selected, so its toolbar Delete removes it.
-  await page.getByRole('button', { name: 'Add batch payment', exact: true }).click();
+  await addCanvasStep(page, 'batch');
   await expect(cards(page)).toHaveCount(1);
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(cards(page)).toHaveCount(0);
@@ -163,7 +163,7 @@ const SOL_A = '2CERLkG39Jq8zc8FaVkmHjkpsptwQVFMwzvWQgdtmCzb', SOL_B = 'C4o8Dvwfi
 test('KAN-20: Solana in the Batch Payment card: SOL / USDC / USDT, base58 recipients exactly as typed, the exact total, ONE canonical step (also from the chat)', async ({ page, networkGuard }) => {
   await page.setViewportSize({ width: 1536, height: 1080 });
   await open(page);
-  await page.getByRole('button', { name: 'Add batch payment', exact: true }).click();
+  await addCanvasStep(page, 'batch');
   const form = cards(page).last().getByRole('form', { name: 'Batch Payment recipients' });
   const network = form.getByRole('combobox', { name: 'Network' }), asset = form.getByRole('combobox', { name: 'Asset' });
   // Solana is the last network, after the EVM networks; a new card still starts on Base / USDC.

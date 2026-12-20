@@ -6,6 +6,11 @@ submits a source snapshot). This page describes the topology introduced by
 [BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002](../builds/BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002.md)
 (static checks in their own job, ten browser shards), and the rules that keep pipelines from being wasted.
 
+GitHub Actions holds three workflows. `staging-sync.yml` is the only active one: it merges a `main` commit into
+`staging` after both required CircleCI statuses pass on that SHA. `governance.yml` and `contracts.yml` are
+manually disabled backups of the same commands. Keep them disabled while CircleCI certifies, or every
+revision is certified twice. Merging and deploying stay with the owner.
+
 ## Topology
 
 ```
@@ -43,7 +48,11 @@ the PR diff. [Agent Evolution procedure](AGENT-EVOLUTION.md)
 
 On a warm tool archive hit the bootstrap hashes the bounded stream as it copies to a private file.
 A bad size, short copy, growing entry or digest mismatch falls back to the original verified download.
-Keep the exact branch-scoped cache key and the pinned checks on cold downloads.
+CircleCI restores only the raw archives each job uses. Node/pnpm, Anvil and Chromium
+have separate exact Linux x64 keys pinned to the branch, bootstrap and verifier.
+The first also includes Node, package and lockfile inputs. Browser 1 writes each
+set once before the ledger. Keep dependencies installed from the frozen lockfile
+in each job. Never restore an executable store, credentials or a previous build.
 
 ### The build artifact
 
@@ -58,11 +67,38 @@ and no cache is involved. Every browser profile now certifies the same build.
 
 ### Browser shards
 
+For product work, use [V2 at /app](README.md#application-map). Start with
+`node scripts/guarded-release-browser.mjs profile product-v2` in the prepared
+browser environment. It uses public network scope, a loopback Base catalog and
+a disposable embedded database. Automation, Chat and other domain profiles
+can use engineering networks with the same presentation. Cloak has separate
+enabled builds. Neither test funds nor fixtures establish public execution.
+
+Every profile's server draws V2 unless the runner lists the profile under `rollback`
+(`node scripts/guarded-release-browser.mjs list` prints the set). There are three kinds:
+
+- **V2 journeys** open `/app` as deployed: `product-v2`, `default-product-v2`, automations,
+  Chat, market, wallets, network selection and Canvas authoring.
+- **Shell-independent** profiles use `/approve`, `/connections`, `/mcp/approve`, `/admin` or the
+  loopback `/__engineering` diagnostics. They run without the switch but are not V2 evidence.
+  A spec that reads engineering diagnostics opens with `openDiagnosticBuilder`.
+- **Rollback** profiles set `FLOFI_APP_SURFACE=legacy` on their loopback server. Their specs
+  assert the previous shell's own controls: header wallet and Settings, navigation drawer, docked
+  toolbar, Build 0 entry, Dashboard, card pickers and pixel baselines. They certify the shared
+  engine and that the [documented rollback](../deploy/RELEASE-V2-OFFICIAL.md#rollback) still
+  works. The ledger requires them all.
+
+Write specs with the helpers in `apps/reference-dapp/e2e/build-entry-navigation.ts`
+(`openBuilder`, `addCanvasStep`, `walletInfo`, `walletSlot`, `chooseActionNetwork`,
+`switchLanguage`, `chooseWorkflowMenuItem`, `logOut`). Each follows the shell on screen, so a
+profile moves to V2 by rewriting its remaining shell-specific assertions and leaving `rollback`,
+never by keeping a second copy. Never use rollback snapshots as new design baselines.
+
 `scripts/guarded-release-browser.mjs` computes the shards: a deterministic balancer (longest first, then moves and swaps that lower the
 most loaded shard) over the median measured seconds in `scripts/ci-browser-timings.json`. Shard 1 counts the critical tier and the last
 shard the composition step as fixed load. A profile without a measurement counts as the median profile, so adding a profile needs no
 manual placement. Each shard runs shortest first. `node scripts/guarded-release-browser.mjs list` prints the plan with
-`shardSeconds`. GitHub Actions and Cloud Build run all shards in one place.
+`shardSeconds`. Cloud Build and the dormant GitHub Actions backup run all shards in one place.
 
 Profiles longer than a shard's share run as parts with identical settings (`default-product-1..2`, `execution-continuity-1..3`); each
 part starts its own servers and database, and together the parts run exactly the former spec lists (`scripts/test_ci_optimization.py`).

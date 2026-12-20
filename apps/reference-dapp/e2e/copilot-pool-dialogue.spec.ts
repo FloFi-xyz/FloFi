@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Page } from '@playwright/test';
 import { test, expect, CHAT_COMMITTED } from './fixtures';
-import { openBuilder } from './build-entry-navigation';
+import { openV2Canvas as openBuilder } from './app-origin';
 import { installDevnetWallet, resetDevnetHarness } from './solana-devnet-fixtures';
 import { signRequests } from './jupiter-fixtures';
 

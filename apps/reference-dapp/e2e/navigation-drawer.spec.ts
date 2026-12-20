@@ -3,7 +3,7 @@ import { test, expect } from './fixtures';
 import { installSupplyWallet } from './supply-fixtures';
 import { configureCanvasAction } from './composer-authoring-fixtures';
 import type { Page } from '@playwright/test';
-import { expectProductSection, navigationLink, openBuilder, openProductSection, railToggle, type NavigationItem } from './build-entry-navigation';
+import { expectProductSection, navigationLink, openBuilder, openProductSection, railToggle, type NavigationItem, addCanvasStep, walletInfo } from './build-entry-navigation';
 
 /**
  * P0 approved UX (board 03b): the drawer's items, in order — New workflow (the Chat entry), Editor, Dashboard; Library (Your workflows,
@@ -39,7 +39,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.addInitScript(value => localStorage.setItem('flofi.theme', value), theme);
     await page.setViewportSize(PHONE);
     await installSupplyWallet(page); await openBuilder(page);
-    await expect(page.locator('.build009-wallet-info')).toBeVisible();
+    await expect(walletInfo(page)).toBeVisible();
     const trigger = page.locator('.navigation-trigger'), drawer = page.locator('.navigation-drawer'), layer = page.locator('.navigation-layer');
     await expect(railToggle(page)).toHaveCount(0);
     await expect(trigger).toHaveAccessibleName('Open navigation');
@@ -84,9 +84,9 @@ for (const theme of ['light', 'dark'] as const) {
     await page.addInitScript(value => localStorage.setItem('flofi.theme', value), theme);
     await installSupplyWallet(page); await openBuilder(page);
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-    await expect(page.locator('.build009-wallet-info')).toBeVisible();
+    await expect(walletInfo(page)).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
-    await page.getByRole('button', { name: 'Add supply', exact: true }).click();
+    await addCanvasStep(page, 'supply');
     await configureCanvasAction(page, '1');
     const trigger = page.locator('.navigation-trigger');
     const drawer = page.locator('.navigation-drawer');

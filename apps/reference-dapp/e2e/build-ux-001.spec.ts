@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { test, expect } from './fixtures';
 import type { Page } from '@playwright/test';
-import { openBuilder } from './build-entry-navigation';
+import { openBuilder, addCanvasStep } from './build-entry-navigation';
 
 const node = (page: Page, id: string) => page.locator(`.build-flow-surface .react-flow__node[data-id="${id}"]`);
 async function addThree(page: Page) {
-  for (const action of ['pool', 'borrow', 'lending']) await page.getByRole('button', { name: `Add ${action}` }).click();
+  for (const action of ['pool', 'borrow', 'lending']) await addCanvasStep(page, action);
   await expect(page.locator('.build-flow-surface .react-flow__node')).toHaveCount(4);
 }
 async function marquee(page: Page) {
@@ -59,7 +59,7 @@ test('marquee, group drag, multi-delete, undo and redo work as one edit per acti
   await expect(node(page, 'node-002')).toHaveCount(0);
   await page.keyboard.press('Control+z');
   await expect(node(page, 'node-002')).toBeVisible();
-  await page.getByRole('button', { name: 'Add borrow' }).click();
+  await addCanvasStep(page, 'borrow');
   await expect(redo).toBeDisabled();
 });
 

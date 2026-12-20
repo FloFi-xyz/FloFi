@@ -2,7 +2,7 @@
 import { test, expect, assertNoFinancialCanvasAction } from './fixtures';
 import { selectSettingsTheme } from './settings-fixtures';
 import type { Page } from '@playwright/test';
-import { closeNavigation, editorSteps, navigationDrawer, navigationLink, openBuilder, openDashboard, openEditorSection, openNavigation, reloadBuilder } from './build-entry-navigation';
+import { closeNavigation, editorSteps, navigationDrawer, navigationLink, openBuilder, openDashboard, openEditorSection, openNavigation, reloadBuilder, addCanvasStep, walletInfo } from './build-entry-navigation';
 
 const pageErrors = new WeakMap<Page, string[]>();
 test.beforeEach(async ({ page }) => {
@@ -42,8 +42,8 @@ test('Build, Simulate and Execute retain their current workflow through Dashboar
       }, on() {}, removeListener() {} } });
   });
   await openBuilder(page);
-  await expect(page.locator('.build009-wallet-info')).toBeVisible();
-  await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+  await expect(walletInfo(page)).toBeVisible();
+  await addCanvasStep(page, 'swap');
   const amount = page.getByRole('textbox', { name: 'Source amount (USDC)', exact: true });
   await expect(amount).toBeVisible();
   await amount.fill('2.5'); await amount.press('Enter');

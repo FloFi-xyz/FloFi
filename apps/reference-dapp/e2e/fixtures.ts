@@ -2,7 +2,7 @@
 import { test as base, expect, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { returningVisitor, E2E_APP_ORIGIN as APP_ORIGIN, E2E_CARD_ORIGIN } from './app-origin';
 import type { Language } from '../src/i18n/language';
-import { editorSectionWorkspace, openEditorSection, showMobilePane } from './build-entry-navigation';
+import { editorSectionWorkspace, openEditorSection, showMobilePane, walletInfo } from './build-entry-navigation';
 
 export const SYNTHETIC_GUARD_URL = 'https://example.invalid/gryloo-guard-self-test';
 
@@ -189,8 +189,8 @@ export const signingSurface = (page: Page) => page.getByRole('main', { name: 'Au
  * (no Credentials step) and only asks that wallet to sign FloFi's sign-in message.
  */
 export async function proveConnectedEvmWallet(page: Page, region: Locator, account: string): Promise<void> {
-  // BUILD-FLOFI-PRODUCT-UX-001: compact chrome keeps the address (and chain) in the title tooltip.
-  await expect(page.locator('.build009-wallet-info')).toHaveAttribute('title', new RegExp(account, 'i'));
+  // The shell's wallet slot (compact chrome) keeps the address and network in its title.
+  await expect(walletInfo(page)).toHaveAttribute('title', new RegExp(account, 'i'));
   await region.getByRole('button', { name: /^(Connect wallet and prove ownership|Verify wallet)$/ }).click();
   await expect(page.locator('dialog.wallet-selector[open]')).toHaveCount(0);
 }

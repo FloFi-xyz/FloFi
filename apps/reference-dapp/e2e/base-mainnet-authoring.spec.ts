@@ -10,7 +10,7 @@ import { test, expect, readWorkflowIr, sendChatCommand, CHAT_COMMITTED } from '.
 import type { Page } from '@playwright/test';
 import { installSupplyWallet } from './supply-fixtures';
 import { expectReviewedImagesOnly, replayProviderLogos } from './asset-logo-replay';
-import { openBuilder } from './build-entry-navigation';
+import { openBuilder, addCanvasStep, walletInfo } from './build-entry-navigation';
 
 test.skip(process.env.GRYLOO_BASE_MAINNET_E2E !== 'MOCKED_LOOPBACK_ONLY', 'Base authoring requires the isolated loopback token-list harness');
 test.describe.configure({ mode: 'serial' });
@@ -24,8 +24,8 @@ async function openSwapDestination(page: Page) {
   await installSupplyWallet(page, { chain: '0x2105' });
   await openBuilder(page);
   // BUILD-FLOFI-MAINNET-PRODUCT-001: no environment selector; the connected wallet's own network is shown.
-  await expect(page.locator('.build009-wallet-info')).toHaveAttribute('title', /Base \(8453\)/);
-  await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+  await expect(walletInfo(page)).toHaveAttribute('title', /Base \(8453\)/);
+  await addCanvasStep(page, 'swap');
   const card = cards(page).filter({ hasText: 'Swap' }).first();
   const destination = card.getByRole('button', { name: 'Select destination token', exact: true });
   await destination.click();

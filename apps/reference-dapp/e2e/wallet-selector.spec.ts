@@ -3,7 +3,7 @@
 import { test, expect, chooseWallet } from './fixtures';
 import { installMultichainWallets, promptingCalls, WALLET_ACCOUNTS, walletCalls } from './wallet-fixtures';
 import type { Page } from '@playwright/test';
-import { openBuilder, reloadBuilder } from './build-entry-navigation';
+import { openBuilder, reloadBuilder, walletInfo } from './build-entry-navigation';
 
 const selector = (page: Page) => page.locator('dialog.wallet-selector[open]');
 const short = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`;
@@ -39,7 +39,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.mouse.click(8, 8);
     await expect(selector(page)).toHaveCount(0);
     expect(await promptingCalls(page)).toEqual([]);
-    await expect(page.locator('.build009-wallet-info')).toHaveCount(0);
+    await expect(walletInfo(page)).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 }
@@ -84,13 +84,13 @@ test('Phantom on Solana and Phantom on Ethereum are separate choices with separa
 test('a remembered wallet is highlighted first but never opened by Connect Wallet', async ({ page }) => {
   await installMultichainWallets(page); await openBuilder(page);
   await open(page); await chooseWallet(page, 'Rabby Wallet');
-  await expect(page.locator('.build009-wallet-info')).toBeVisible();
+  await expect(walletInfo(page)).toBeVisible();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
   await reloadBuilder(page);
   // After an explicit disconnect, a reload does not silently reconnect the wallet.
   await expect(page.getByRole('button', { name: 'Connect Wallet', exact: true })).toBeVisible();
-  await expect(page.locator('.build009-wallet-info')).toHaveCount(0);
+  await expect(walletInfo(page)).toHaveCount(0);
   await open(page);
   const first = selector(page).locator('[data-wallet-option]').first();
   await expect(first).toHaveAttribute('aria-label', 'Rabby Wallet on Ethereum');
@@ -110,5 +110,5 @@ for (const width of [320, 768]) test(`selector fits and stays usable at ${width}
   await expect(selector(page).getByRole('button', { name: 'MetaMask on Ethereum' })).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await chooseWallet(page, 'MetaMask');
-  await expect(page.locator('.build009-wallet-info')).toBeVisible();
+  await expect(walletInfo(page)).toBeVisible();
 });

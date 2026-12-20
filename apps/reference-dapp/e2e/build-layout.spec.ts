@@ -2,7 +2,7 @@
 import { test, expect } from './fixtures';
 import { installSupplyWallet } from './supply-fixtures';
 import { openCanvasSettings } from './composer-authoring-fixtures';
-import { openBuilder, useToolbarRail } from './build-entry-navigation';
+import { openBuilder, useToolbarRail, addCanvasStep } from './build-entry-navigation';
 
 // BUILD-FLOFI-CONVERSATIONAL-001: no Advanced Settings panel below the canvas; a card's settings open anchored to it, inside the canvas.
 test('Build places the existing assistant beside the canvas and a selected cardâ€™s settings inside the canvas, never below it', async ({ page }) => {
@@ -25,7 +25,7 @@ test('Build places the existing assistant beside the canvas and a selected cardâ
   await assistant.getByRole('button', { name: 'Send message', exact: true }).click();
   await expect(assistant.locator('.message.you')).toHaveText('YOUexplain');
   await expect(page.locator('.summary-bar')).toHaveAttribute('data-workflow-revision', '0');
-  await page.getByRole('button', { name: 'Add supply', exact: true }).click();
+  await addCanvasStep(page, 'supply');
   await expect(inspector).toHaveCount(0);
   await openCanvasSettings(page);
   const settingsBox = (await inspector.boundingBox())!;

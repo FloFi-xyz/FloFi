@@ -4,7 +4,7 @@ import { test, expect } from './fixtures';
 import { installJourneyWallet, walletRequests, setWalletChain } from './journey-fixtures';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
 import { hashArtifactBytes, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
-import { expectEditorSection, openBuilder, openEditorSection, openPublicReviewPanel } from './build-entry-navigation';
+import { expectEditorSection, openBuilder, openEditorSection, openPublicReviewPanel, addCanvasStep, walletInfo, switchLanguage, chooseActionNetwork } from './build-entry-navigation';
 
 for (const [network, chain] of [['Base Sepolia', '0x14a34'], ['Ethereum Sepolia', '0xaa36a7']] as const) {
   test(`${network}: Canvas → real read client estimate → Simulate → Review; locale preserves authority and wallet changes invalidate it`, async ({ page, request, networkGuard }) => {
@@ -15,11 +15,11 @@ for (const [network, chain] of [['Base Sepolia', '0x14a34'], ['Ethereum Sepolia'
     page.on('request', event => { if (event.url().endsWith('/api/build-estimate')) workflows.push(event.postDataJSON().workflow as SemanticWorkflow); });
     await openBuilder(page);
     // BUILD-FLOFI-PRODUCT-UX-001: compact chrome shows the short address; network stays in the title tooltip.
-    await expect(page.getByRole('group', { name: 'Wallet connection' }).locator('.wallet-connection')).toHaveAttribute('title', new RegExp(network));
-    await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+    await expect(walletInfo(page)).toHaveAttribute('title', new RegExp(network));
+    await addCanvasStep(page, 'swap');
     const card = page.locator('.build-flow-surface .composer-card').first();
     await card.getByRole('button', { name: 'Select source token', exact: true }).click();
-    await page.getByRole('region', { name: 'Action network picker', exact: true }).getByRole('button', { name: network, exact: true }).click();
+    await chooseActionNetwork(page, network);
     await page.getByRole('button', { name: 'Hide token picker', exact: true }).click();
     await card.getByRole('textbox', { name: 'Source amount (USDC)', exact: true }).fill('1');
     await card.getByRole('textbox', { name: 'Source amount (USDC)', exact: true }).press('Enter');
@@ -58,8 +58,7 @@ for (const [network, chain] of [['Base Sepolia', '0x14a34'], ['Ethereum Sepolia'
     await expect(page.getByRole('button', { name: 'Execute workflow', exact: true })).toHaveCount(1);
     const before = await walletRequests(page);
     expect(before).not.toContain('eth_sendTransaction');
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await page.getByRole('switch', { name: 'Language', exact: true }).click(); await page.keyboard.press('Escape');
+    await switchLanguage(page, 'PT');
     await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
     await expect(primary.getByRole('button', { name: 'Executar fluxo', exact: true })).toBeEnabled();
     expect(await walletRequests(page)).toEqual(before);

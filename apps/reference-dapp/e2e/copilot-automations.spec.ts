@@ -5,8 +5,7 @@ import { installJourneyWallet, walletRequests } from './journey-fixtures';
 import { assertAutomationHarness, query } from './automation-fixtures';
 import { groundAutomationDraft, type AutomationDraft } from '../src/domain/copilot-automation';
 import { validateAutomationInput } from '../src/automations/definition';
-import { openBuilder } from './build-entry-navigation';
-import { chooseLanguage } from './app-origin';
+import { openV2Canvas, revealCanvas, chooseLanguage } from './app-origin';
 
 // BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: Base Sepolia trades WETH (no native ETH swap there), so the trade requests name the WETH they trade.
 const draft: AutomationDraft = { kind: 'SCHEDULED_DCA', asset: 'WETH', side: 'BUY', network: 'BASE_SEPOLIA', amount: '10', spendAsset: 'USDC', time: '09:00', condition: null, threshold: null, percent: null,
@@ -31,7 +30,7 @@ for (const [text, interpretation, language] of cases) test(`explicit chat confir
   await expect(page.getByRole('heading', { name: 'Create an automation', exact: true })).toBeVisible();
   // P0 hotfix (locale contract): the language cookie is authoritative (storage alone no longer overrides the suite's English cookie).
   if (language === 'PT') await chooseLanguage(page.context(), 'PT');
-  await openBuilder(page);
+  await openV2Canvas(page);
   const beforeAuthoring = (await walletRequests(page)).length;
   const create = language === 'PT' ? 'Criar automação' : 'Create automation';
   async function ask() { await page.locator('#mock-prompt').fill(text); await page.locator('.chat-form button[type=submit]').click(); }
@@ -58,10 +57,24 @@ for (const [text, interpretation, language] of cases) test(`explicit chat confir
   expect(await query('SELECT * FROM execution_runs WHERE owner_account=$1', [owner.address.toLowerCase()])).toEqual([]);
   expect((await walletRequests(page)).slice(beforeAuthoring).filter(method => /sign|send/i.test(method))).toEqual([]);
   await expect(page.locator('.summary-bar')).toHaveAttribute('data-workflow-revision', '0');
+  if (text === cases[0][0]) {
+    await page.getByRole('link', { name: 'Automations', exact: true }).click();
+    const listed = page.getByRole('article', { name: /^Automation / });
+    await expect(listed).toHaveCount(1);
+    await listed.getByText('Details and management', { exact: true }).click();
+    await listed.getByRole('button', { name: 'Open in Canvas' }).click();
+    await revealCanvas(page);
+    const card = page.getByRole('group', { name: 'Automation', exact: true });
+    await expect(card).toHaveAttribute('data-automation-state', 'ACTIVE');
+    await expect(card).toContainText('10 USDC → WETH on Base Sepolia');
+    await expect(card.getByLabel('Time', { exact: true })).toHaveValue('09:00');
+    expect(await rows()).toEqual(rules);
+    expect((await walletRequests(page)).filter(method => /sign|send/i.test(method))).toEqual([]);
+  }
   networkGuard.assertClean();
 });
 for (const text of ['Compre ETH todo dia.', 'Buy 10 USDC of ETH every day at 9:00.', 'Buy 10 USDC of BTC every day at 9:00 on Base Sepolia.']) test(`clarification/refusal cannot silently create: ${text}`, async ({ page }) => {
-  await openBuilder(page); await page.locator('#mock-prompt').fill(text); await page.locator('.chat-form button[type=submit]').click();
+  await openV2Canvas(page); await page.locator('#mock-prompt').fill(text); await page.locator('.chat-form button[type=submit]').click();
   await expect(page.locator('.message.ai')).toHaveCount(1);
   await expect(page.locator('.copilot-automation-proposal')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Create automation', exact: true })).toHaveCount(0);

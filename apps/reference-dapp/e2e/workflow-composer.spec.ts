@@ -2,7 +2,7 @@
 import { test, expect, applyPendingProposal } from './fixtures';
 import type { Page } from '@playwright/test';
 import { configureCanvasAction, configureCanvasPool, openCanvasSettings } from './composer-authoring-fixtures';
-import { openBuilder } from './build-entry-navigation';
+import { openBuilder, addCanvasStep, walletInfo } from './build-entry-navigation';
 const owner = '0x1111111111111111111111111111111111111111';
 const cards = (page: Page) => page.locator('.build-flow-surface .composer-card');
 const step = (page: Page, id: string) => page.locator(`.build-flow-surface .react-flow__node[data-id="${id}"]`);
@@ -30,11 +30,11 @@ test.afterEach(async ({ page }) => {
 });
 async function open(page: Page) {
   await openBuilder(page);
-  await expect(page.locator('.build009-wallet-info')).toBeVisible({ timeout: 15000 });
+  await expect(walletInfo(page)).toBeVisible({ timeout: 15000 });
 }
 async function lending(page: Page) {
   await open(page);
-  await page.getByRole('button', { name: 'Add Supply → Borrow → Swap', exact: true }).click();
+  await addCanvasStep(page, 'lending');
   await expect(cards(page)).toHaveCount(0);
   await applyPendingProposal(page);
   await expect(cards(page)).toHaveCount(3);
@@ -48,7 +48,7 @@ test('supported toolbar actions create real selected nodes and bind their editor
     ['supply', 'Edit Supply'], ['borrow', 'Edit Borrow'], ['repay', 'Edit Repay'], ['withdraw', 'Edit Withdraw'],
   ] as const) {
     await open(page);
-    await page.getByRole('button', { name: `Add ${action}`, exact: true }).click();
+    await addCanvasStep(page, action);
     await expect(cards(page)).toHaveCount(1);
     await expect(cards(page)).toHaveClass(/active/);
     await expect(gear(page)).toHaveAttribute('aria-expanded', 'false');
@@ -160,7 +160,7 @@ test('connected lending steps select one editor, update linked summaries after a
 });
 
 test('accepted settings update the card and existing warnings link to Selected Action', async ({ page }) => {
-  await open(page); await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+  await open(page); await addCanvasStep(page, 'swap');
   await configureCanvasAction(page, '1');
   await openCanvasSettings(page);
   // BUILD-FIX-UX-001: the settings amount is the card's draft; Enter applies it (one revision), and slippage applies directly.
@@ -262,7 +262,7 @@ test('Swap and Bridge source/destination boxes select the existing editor, prese
   for (const width of [1440, 390]) for (const action of ['swap', 'bridge']) {
     await page.setViewportSize({ width, height: 900 });
     await open(page);
-    await page.getByRole('button', { name: `Add ${action}`, exact: true }).click();
+    await addCanvasStep(page, action);
     await configureCanvasAction(page, '1');
     const card = cards(page), amount = card.locator('.composer-amount');
     const destination = card.locator('.composer-destination-box');
@@ -334,7 +334,7 @@ test('a card’s settings open only from its own control while card and keyboard
   const panel = inspector(page);
   await expect(panel).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Action settings', exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Add Supply → Borrow → Swap', exact: true }).click();
+  await addCanvasStep(page, 'lending');
   await applyPendingProposal(page);
   await step(page, 'lending-borrow').locator('.composer-card').click();
   await expect(gear(page)).toHaveAttribute('aria-expanded', 'false');
@@ -375,7 +375,7 @@ test('Delete uses the current selection, honors locks/protected steps and remain
   await open(page);
   const remove = page.getByRole('button', { name: 'Delete', exact: true });
   await expect(remove).toBeDisabled();
-  await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+  await addCanvasStep(page, 'swap');
   await configureCanvasAction(page, '1');
   await openCanvasSettings(page);
   await expect(remove).toBeEnabled();

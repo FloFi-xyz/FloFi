@@ -15,7 +15,7 @@
 import { test, expect } from './fixtures';
 import { selectSettingsTheme } from './settings-fixtures';
 import { configureCanvasAction } from './composer-authoring-fixtures';
-import { expectEditorSection, openBuilder, openEditorSection } from './build-entry-navigation';
+import { expectEditorSection, openBuilder, openEditorSection, addCanvasStep, walletInfo } from './build-entry-navigation';
 import type { Page } from '@playwright/test';
 
 type Box = { readonly left: number; readonly right: number; readonly top: number; readonly bottom: number };
@@ -34,11 +34,11 @@ test.beforeEach(async ({ page }, testInfo) => {
       }, on() {}, removeListener() {} } });
   });
   await openBuilder(page);
-  await expect(page.locator('.build009-wallet-info')).toBeVisible();
-  await page.getByRole('button', { name: 'Add supply', exact: true }).click();
+  await expect(walletInfo(page)).toBeVisible();
+  await addCanvasStep(page, 'supply');
   await configureCanvasAction(page, '1');
   // A multi-step workflow: its simulation describes "Step 1 of 2" (the reported overlap's real-world shape).
-  if (testInfo.title.includes('multi-step')) { await page.getByRole('button', { name: 'Add supply', exact: true }).click(); await configureCanvasAction(page, '2'); }
+  if (testInfo.title.includes('multi-step')) { await addCanvasStep(page, 'supply'); await configureCanvasAction(page, '2'); }
 });
 
 const WIDTHS = [1440, 1280, 1100, 1024, 900, 820, 768, 600, 480, 390, 375, 320];

@@ -14,7 +14,7 @@ import type { Locator, Page } from '@playwright/test';
 import { test, expect, sendChatCommand } from './fixtures';
 import { chooseLanguage, E2E_APP_ORIGIN } from './app-origin';
 import { WALLET_HINT_COOKIE } from '../src/wallet/wallet-hint';
-import { closeNavigation, editorStep, expectChatSection, expectEditorSection, expectProductSection, navigationDrawer, navigationLink, navigationTrigger, openBuilder, openEditorSection, openNavigation, openProductSection, railToggle, useToolbarRail } from './build-entry-navigation';
+import { closeNavigation, editorStep, expectChatSection, expectEditorSection, expectProductSection, navigationDrawer, navigationLink, navigationTrigger, openBuilder, openEditorSection, openNavigation, openProductSection, railToggle, useToolbarRail, addCanvasStep } from './build-entry-navigation';
 
 test.beforeEach(async ({ page }) => {
   // Cards may ask for a display estimate; none is needed here (and none may reach a provider).
@@ -34,7 +34,7 @@ const viewport = (page: Page) => graph(page).locator('.react-flow__viewport').ev
 const cardPositions = (page: Page) => graph(page).locator('.react-flow__node').evaluateAll(nodes => nodes.map(node => `${node.getAttribute('data-id')} ${(node as HTMLElement).style.transform}`));
 const revision = (page: Page) => page.locator('.summary-bar').getAttribute('data-workflow-revision');
 async function addSwapCard(page: Page) {
-  await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+  await addCanvasStep(page, 'swap');
   await expect(graph(page).locator('.react-flow__node')).toHaveCount(1);
 }
 /** The fields of a wheel event that tell its device apart (Chromium accepts the legacy `wheelDeltaY` in the event's init). */

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { test, expect, installPassiveWallet, assertPassiveWallet } from './fixtures';
 import { configureCanvasAction } from './composer-authoring-fixtures';
-import { editorSectionAction, editorSteps, openBuilder, reloadBuilder } from './build-entry-navigation';
+import { editorSectionAction, editorSteps, openBuilder, reloadBuilder, addCanvasStep, walletInfo, chooseActionNetwork } from './build-entry-navigation';
 
 test('normal Build keeps capability details internal and authoring requests no financial wallet authority', async ({ page }) => {
   await openBuilder(page);
@@ -14,10 +14,10 @@ test('normal Build keeps capability details internal and authoring requests no f
   // Reuse a passive testnet identity; authoring must request no connection, signature or transaction.
   await installPassiveWallet(page, '0x14a34');
   await reloadBuilder(page);
-  await expect(page.locator('.build009-wallet-info')).toBeVisible();
-  await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+  await expect(walletInfo(page)).toBeVisible();
+  await addCanvasStep(page, 'swap');
   await page.locator('.build-flow-surface .composer-card').getByRole('button', { name: 'Select source token', exact: true }).click();
-  await page.getByRole('region', { name: 'Action network picker', exact: true }).getByRole('button', { name: 'Base Sepolia', exact: true }).click();
+  await chooseActionNetwork(page, 'Base Sepolia');
   await page.getByRole('button', { name: 'Hide token picker', exact: true }).click();
   await configureCanvasAction(page, '2');
   await expect(page.locator('.summary-bar')).toHaveAttribute('data-workflow-revision', '1');
@@ -26,7 +26,7 @@ test('normal Build keeps capability details internal and authoring requests no f
 
 test('an unprepared liquidity workflow cannot authorize or execute', async ({ page }) => {
   await openBuilder(page);
-  await page.getByRole('button', { name: 'Add pool', exact: true }).click();
+  await addCanvasStep(page, 'pool');
   await expect(page.locator('.build-flow-surface .composer-card')).toHaveCount(1);
   await expect(page.getByRole('region', { name: 'Workflow readiness' })).toHaveCount(0);
   await expect(editorSectionAction(page, 'Simulate')).toBeDisabled();

@@ -4,7 +4,7 @@ import { selectSettingsTheme } from './settings-fixtures';
 import type { Locator } from '@playwright/test';
 import { installSupplyWallet } from './supply-fixtures';
 import { configureCanvasAction } from './composer-authoring-fixtures';
-import { expectEditorSection, openBuilder, openEditorSection, useToolbarRail } from './build-entry-navigation';
+import { expectEditorSection, openBuilder, openEditorSection, useToolbarRail, addCanvasStep, walletInfo } from './build-entry-navigation';
 
 type Box = { x: number; y: number; width: number; height: number };
 const overlap = (a: Box, b: Box) => a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
@@ -23,7 +23,7 @@ for (const theme of ['Light', 'Dark'] as const) {
   test(`${theme} empty Build shows decorative Aceno above copy without overflow or workspace changes`, async ({ page }, testInfo) => {
     const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
     await installSupplyWallet(page); await openBuilder(page);
-    await expect(page.locator('.build009-wallet-info')).toBeVisible();
+    await expect(walletInfo(page)).toBeVisible();
     const settings = page.getByRole('button', { name: 'Settings', exact: true });
     await settings.click(); await selectSettingsTheme(page, theme); await settings.press('Escape');
     const canvas = page.locator('.build-grid>.canvas'), empty = canvas.locator('.canvas-empty');
@@ -81,7 +81,7 @@ for (const theme of ['Light', 'Dark'] as const) {
   });
 
   test(`${theme} Aceno leaves canvas input intact and disappears from authored lifecycle previews`, async ({ page }) => {
-    await installSupplyWallet(page); await openBuilder(page); await expect(page.locator('.build009-wallet-info')).toBeVisible();
+    await installSupplyWallet(page); await openBuilder(page); await expect(walletInfo(page)).toBeVisible();
     const settings = page.getByRole('button', { name: 'Settings', exact: true });
     await settings.click(); await selectSettingsTheme(page, theme); await settings.press('Escape');
     const graph = page.getByRole('region', { name: 'Workflow graph', exact: true });
@@ -100,7 +100,7 @@ for (const theme of ['Light', 'Dark'] as const) {
     await expect(graph.locator('.react-flow__node')).toHaveCount(1);
     await page.getByRole('button', { name: 'Delete', exact: true }).click();
     await expect(graph.locator('.canvas-empty-mascot')).toBeVisible();
-    await page.getByRole('button', { name: 'Add supply', exact: true }).click(); await configureCanvasAction(page, '1');
+    await addCanvasStep(page, 'supply'); await configureCanvasAction(page, '1');
     await expect(graph.locator('.canvas-empty')).toHaveCount(0); await expect(page.locator('.summary-bar')).toHaveAttribute('data-workflow-revision', '1');
     await graph.getByRole('button', { name: 'Simulate workflow', exact: true }).click();
     await expectEditorSection(page, 'Simulate');
@@ -117,7 +117,7 @@ for (const theme of ['Light', 'Dark'] as const) {
   });
 
   test(`${theme} floating empty Build keeps the welcome group clear of toolbar and controls`, async ({ page }) => {
-    await installSupplyWallet(page); await openBuilder(page); await expect(page.locator('.build009-wallet-info')).toBeVisible();
+    await installSupplyWallet(page); await openBuilder(page); await expect(walletInfo(page)).toBeVisible();
     const settings = page.getByRole('button', { name: 'Settings', exact: true });
     await settings.click(); await selectSettingsTheme(page, theme); await settings.press('Escape');
     await useToolbarRail(page);

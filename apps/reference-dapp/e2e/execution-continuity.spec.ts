@@ -8,7 +8,7 @@ import { createDatabase } from '@defi-workflow-engine/cloud-runtime';
 import { hashArtifactBytes } from '@defi-workflow-engine/workflow-contracts';
 import { validateArtifact } from '@defi-workflow-engine/workflow-contracts/schemas';
 import { validatePublicRunLog, type PublicRun } from '../src/server/public-testnet-service';
-import { type EditorSection, openBuilder, openEditorSection, reloadBuilder } from './build-entry-navigation';
+import { type EditorSection, openBuilder, openEditorSection, reloadBuilder, addCanvasStep, chooseActionNetwork } from './build-entry-navigation';
 
 test.skip(process.env.FLOFI_SWAP_EXECUTION_E2E !== 'MOCKED_LOOPBACK_ONLY', 'Requires the opt-in loopback swap execution harness');
 test.setTimeout(90_000);
@@ -68,10 +68,10 @@ async function setup(page: Page, request: APIRequestContext, loseAt = 0) {
   await openBuilder(page);
   await expect(page.getByRole('group', { name: 'Wallet connection' })).toContainText('MetaMask');
   await expect(page.getByRole('group', { name: 'Wallet connection' }).locator('.wallet-connection')).toHaveAttribute('title', /Base Sepolia/);
-  await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+  await addCanvasStep(page, 'swap');
   const card = page.locator('.build-flow-surface .composer-card').first();
   await card.getByRole('button', { name: 'Select source token', exact: true }).click();
-  await page.getByRole('region', { name: 'Action network picker', exact: true }).getByRole('button', { name: 'Base Sepolia', exact: true }).click();
+  await chooseActionNetwork(page, 'Base Sepolia');
   await page.getByRole('button', { name: 'Hide token picker', exact: true }).click();
   await card.getByRole('textbox', { name: 'Source amount (USDC)', exact: true }).fill('1');
   await card.getByRole('textbox', { name: 'Source amount (USDC)', exact: true }).press('Enter');

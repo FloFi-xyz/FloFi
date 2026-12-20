@@ -3,7 +3,7 @@ import { test, expect } from './fixtures';
 import { installSupplyWallet, setSupplyWalletChain } from './supply-fixtures';
 import { configureCanvasAction } from './composer-authoring-fixtures';
 import type { Page } from '@playwright/test';
-import { openBuilder, useToolbarRail } from './build-entry-navigation';
+import { openBuilder, useToolbarRail, addCanvasStep, walletInfo } from './build-entry-navigation';
 
 // BUILD-RH-002: the Stocks amount names the asset it spends (USDG on Robinhood Chain): its field is "Stocks amount (USDG)".
 const cards = (page: Page) => page.locator('.build-flow-surface .composer-card');
@@ -54,11 +54,11 @@ test('floating Stocks action creates a Supply-style editable card without connec
 test('Stocks amount, equities and settings share UI state while canonical workflow and wallet requests stay untouched', async ({ page }) => {
   await installSupplyWallet(page); await openBuilder(page);
   await setSupplyWalletChain(page, '0x2105');
-  await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+  await addCanvasStep(page, 'swap');
   await configureCanvasAction(page, '2');
   const original = await workflowJson(page);
   expect(original).not.toBeNull();
-  await page.getByRole('button', { name: 'Stocks', exact: true }).click();
+  await addCanvasStep(page, 'stocks');
   const card = cards(page).filter({ hasText: 'Robinhood' }), amount = card.getByRole('textbox', { name: 'Stocks amount (USDG)', exact: true });
   await amount.click(); await amount.pressSequentially('25'); await expect(amount).toHaveValue('25');
   const equity = card.getByRole('button', { name: 'Select stock', exact: true });
@@ -99,17 +99,17 @@ test('Stocks amount, equities and settings share UI state while canonical workfl
 // Canvas rule "configure one new action at a time": another action starts once the draft is applied or removed.
 test('Stocks is one unfinished action at a time: Pool waits for it, and removing it leaves the canonical workflow untouched', async ({ page }) => {
   await openBuilder(page);
-  await page.getByRole('button', { name: 'Stocks', exact: true }).click();
+  await addCanvasStep(page, 'stocks');
   const stock = cards(page).filter({ hasText: 'Robinhood' });
   await stock.getByRole('textbox', { name: 'Stocks amount (USDG)', exact: true }).fill('3');
-  await page.getByRole('button', { name: 'Add pool', exact: true }).click();
+  await addCanvasStep(page, 'pool');
   await expect(cards(page)).toHaveCount(1);
   await expect(stock.getByRole('textbox', { name: 'Stocks amount (USDG)', exact: true })).toHaveValue('3');
   await stock.locator('.composer-action-title').click();
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(cards(page)).toHaveCount(0);
   await expect(page.locator('.summary-bar')).toHaveAttribute('data-workflow-revision', '0');
-  await page.getByRole('button', { name: 'Add pool', exact: true }).click();
+  await addCanvasStep(page, 'pool');
   const pool = cards(page).filter({ hasText: 'Pool / Liquidity' });
   await expect(pool.getByRole('textbox', { name: 'First liquidity amount (USDC)', exact: true })).toHaveValue('0');
   await expect(page.locator('.summary-bar')).toHaveAttribute('data-workflow-revision', '0');
@@ -117,7 +117,7 @@ test('Stocks is one unfinished action at a time: Pool waits for it, and removing
 
 test('both Pool contribution fields share the position form and require fresh Review before Apply', async ({ page }) => {
   await installSupplyWallet(page); await openBuilder(page);
-  await page.getByRole('button', { name: 'Add pool', exact: true }).click();
+  await addCanvasStep(page, 'pool');
   const card = cards(page);
   const first = card.getByRole('textbox', { name: 'First liquidity amount (USDC)', exact: true });
   const second = card.getByRole('textbox', { name: 'Second liquidity amount (WETH)', exact: true });
@@ -158,7 +158,7 @@ test('both Pool contribution fields share the position form and require fresh Re
 test('Orca Pool contribution fields use the existing Solana position review and keep both amounts synchronized', async ({ page }) => {
   await installSupplyWallet(page); await openBuilder(page);
   // BUILD-FLOFI-MAINNET-PRODUCT-001: no header network selector; the wallet badge names the wallet's network.
-  await expect(page.locator('.build009-wallet-info')).toHaveAttribute('title', /Base Sepolia/);
+  await expect(walletInfo(page)).toHaveAttribute('title', /Base Sepolia/);
   // Enter authored bounds directly; this check needs no quote or provider calls.
   const prompt = page.locator('#mock-prompt');
   await prompt.fill('Add liquidity 0.01 SOL and 0.30 devUSDC ticks -39104 to -36992 on Solana Devnet');
@@ -183,7 +183,7 @@ test('Stocks pill opens a compact stock list with shared selection and no extra 
   await openBuilder(page);
   await expect(page.locator('.library .action-list, .library-note')).toHaveCount(0);
   await expect(page.getByText('One semantic plan', { exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Stocks', exact: true }).click();
+  await addCanvasStep(page, 'stocks');
   const card = cards(page), equity = card.getByRole('button', { name: 'Select stock', exact: true });
   const amount = card.getByRole('textbox', { name: 'Stocks amount (USDG)', exact: true });
   const panel = page.getByRole('region', { name: 'Stocks configuration', exact: true });

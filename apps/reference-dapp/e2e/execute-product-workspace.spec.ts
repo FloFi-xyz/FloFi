@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { configureCanvasAction } from './composer-authoring-fixtures';
 import type { Page } from '@playwright/test';
 import { reviewNow } from '../src/test-utils/review-fixture';
-import { editorSectionAction, editorSteps, expectEditorSection, openBuilder, openEditorSection, openPublicReviewPanel, reloadBuilder } from './build-entry-navigation';
+import { editorSectionAction, editorSteps, expectEditorSection, openBuilder, openEditorSection, openPublicReviewPanel, reloadBuilder, addCanvasStep, walletInfo } from './build-entry-navigation';
 
 // Mount Execute with a real read-only canvas to verify native clicks, expiry and wallet updates.
 // These normalized fixtures do not claim to exercise RPC or wallet signatures.
@@ -240,8 +240,8 @@ test('the real shell preserves Build and embedded Review while Execute stays rea
   await openBuilder(page);
   // This provider already exposes an account. Wait for the shared wallet's passive reuse;
   // the transient Connect button disappears during hydration.
-  await expect(page.locator('.build009-wallet-info')).toBeVisible();
-  await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+  await expect(walletInfo(page)).toBeVisible();
+  await addCanvasStep(page, 'swap');
   await page.locator('.composer-card').getByRole('button', { name: 'Select source token', exact: true }).click();
   const picker = page.getByRole('region', { name: 'Source asset picker', exact: true });
   await picker.getByRole('button', { name: 'Base Sepolia', exact: true }).click();

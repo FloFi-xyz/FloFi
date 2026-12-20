@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Page } from '@playwright/test';
 import { test, expect, openSimulationDetails } from './fixtures';
-import { logOut, openBuilder } from './build-entry-navigation';
+import { openV2Canvas as openBuilder } from './app-origin';
+import { logOut } from './build-entry-navigation';
 import { chooseSolanaWallet, installSolanaWallet, jupiterControl, resetJupiterHarness, signRequests } from './jupiter-fixtures';
 import { assertSimulationReviewBlocked } from './release-safety-fixtures';
 

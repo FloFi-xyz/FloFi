@@ -3,7 +3,7 @@ import { test, expect } from './fixtures';
 import type { Page } from '@playwright/test';
 import { installSupplyWallet, SUPPLY_OWNER } from './supply-fixtures';
 import { configureCanvasAction } from './composer-authoring-fixtures';
-import { openBuilder, openEditorSection } from './build-entry-navigation';
+import { openBuilder, openEditorSection, addCanvasStep, walletInfo } from './build-entry-navigation';
 
 const artifact = (page: Page) => page.getByRole('button', { name: /^Review proposed change:/ });
 const popover = (page: Page) => page.getByRole('dialog', { name: 'Proposed change' });
@@ -34,7 +34,7 @@ async function fitReview(page: Page) {
 async function boot(page: Page, theme: string) {
   await page.addInitScript(value => localStorage.setItem('flofi.theme', value), theme);
   await installSupplyWallet(page); await openBuilder(page);
-  await expect(page.locator('.build009-wallet-info')).toBeVisible();
+  await expect(walletInfo(page)).toBeVisible();
   await expect(page.locator('.fork-badge')).toHaveCount(1);
   await page.evaluate(() => document.fonts.ready);
 }
@@ -155,7 +155,7 @@ for (const theme of ['light', 'dark']) {
   test(`${theme}: responsive review preserves canvas/Copilot geometry and avoids navigation controls`, async ({ page }, testInfo) => {
     const consoleErrors = errors(page);
     await boot(page, theme);
-    await page.getByRole('button', { name: 'Add supply', exact: true }).click();
+    await addCanvasStep(page, 'supply');
     await configureCanvasAction(page, '1');
     for (const width of [320, 375, 768, 1024, 1440]) {
       await page.setViewportSize({ width, height: 900 });
@@ -164,7 +164,7 @@ for (const theme of ['light', 'dark']) {
       await expect(page.locator('.canvas-navigator')).toHaveAttribute('data-compact', String(paneWidth < 800));
       await expect(page.locator('.canvas-navigator')).toHaveAttribute('data-narrow', String(paneWidth < 400));
       const before = await geometry(page);
-      await page.getByRole('button', { name: 'Add Supply → Borrow → Swap', exact: true }).click();
+      await addCanvasStep(page, 'lending');
       expect(await geometry(page)).toEqual(before);
       await artifact(page).click();
       await expect(popover(page)).toBeVisible();
@@ -187,7 +187,7 @@ for (const theme of ['light', 'dark']) {
   test(`${theme}: Copilot edits to an existing amount card use the same contextual review`, async ({ page }) => {
     const consoleErrors = errors(page);
     await boot(page, theme);
-    await page.getByRole('button', { name: 'Add supply', exact: true }).click();
+    await addCanvasStep(page, 'supply');
     await configureCanvasAction(page, '1');
     const card = page.locator('.composer-card');
     const edit = async () => {

@@ -3,9 +3,9 @@ import {test,expect, openSimulationDetails, acceptProductReview } from './fixtur
 import { configureCanvasAction, openCanvasSettings } from './composer-authoring-fixtures';
 import type {Page} from '@playwright/test';
 import {installSupplyWallet,resetSupplyHarness,supplySendCount,supplyHarnessRpc,SUPPLY_OWNER} from './supply-fixtures';
-import { openBuilder, openEditorSection, reloadBuilder } from './build-entry-navigation';
+import { openDiagnosticBuilder, openEditorSection, reloadBuilder, walletInfo, addCanvasStep } from './build-entry-navigation';
 async function author(page:Page,options:Parameters<typeof installSupplyWallet>[1]={}){
-  await installSupplyWallet(page,options);await openBuilder(page);await page.getByRole('button',{name:'Add borrow',exact:true}).click();
+  await installSupplyWallet(page,options);await openDiagnosticBuilder(page);await addCanvasStep(page, 'borrow');
   await configureCanvasAction(page,'0.01');
   await expect(page.locator('.react-flow__node[data-id="node-002"]')).toContainText('1. Borrow');
   await page.getByRole('button',{name:'Simulate workflow'}).click(); await openSimulationDetails(page);await page.getByRole('button',{name:'Simulate Borrow',exact:true}).click();
@@ -59,9 +59,9 @@ test('semantic amount edits invalidate Borrow Review',async({page})=>{
   await expect(page.getByRole('region',{name:'Aave Borrow'}).getByRole('button',{name:'Execute',exact:true})).toHaveCount(0);expect(await supplySendCount(page)).toBe(0);
 });
 test('read-only simulation blocks unsafe Borrow before Review',async({page})=>{
-  await installSupplyWallet(page);await openBuilder(page);
+  await installSupplyWallet(page);await openDiagnosticBuilder(page);
   // Borrow binds the connected owner: a click before the wallet's passive reconnect is refused ("Connect your wallet…"), so wait for it.
-  await expect(page.locator('.build009-wallet-info')).toHaveAttribute('title',new RegExp(SUPPLY_OWNER,'i'));await page.getByRole('button',{name:'Add borrow',exact:true}).click();await configureCanvasAction(page,'5');await page.getByRole('button',{name:'Simulate workflow'}).click(); await openSimulationDetails(page);await page.getByRole('button',{name:'Simulate Borrow',exact:true}).click();
+  await expect(walletInfo(page)).toHaveAttribute('title',new RegExp(SUPPLY_OWNER,'i'));await addCanvasStep(page, 'borrow');await configureCanvasAction(page,'5');await page.getByRole('button',{name:'Simulate workflow'}).click(); await openSimulationDetails(page);await page.getByRole('button',{name:'Simulate Borrow',exact:true}).click();
   await expect(page.getByRole('region',{name:'Aave Borrow'})).toContainText('minimum of 2.0');
   const details = page.locator('.review-authorization-details');
   await details.locator('summary').click();

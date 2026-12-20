@@ -3,7 +3,7 @@
 import { test, expect, chooseWallet, openProposalReview, openSimulationDetails } from './fixtures';
 import type { Page } from '@playwright/test';
 import { lendingRpc, resetLending, LENDING_OWNER } from './lending-fixtures';
-import { openBuilder, openEditorSection } from './build-entry-navigation';
+import { openBuilder, openEditorSection, addCanvasStep, walletInfo } from './build-entry-navigation';
 
 type Request = { provider: string; method: string; params?: unknown[] };
 type Controls = { requests: Request[]; announceMetaMask(): void; emit(provider: string, event: string, value: unknown): void;
@@ -74,7 +74,7 @@ for (const mode of ['legacy', 'eip6963'] as const) {
   test(`${mode}: top bar and lending execution use MetaMask Base Sepolia instead of aggregate Brave`, async ({ page }) => {
     await install(page, mode); await openBuilder(page);
     await expect(page.getByText(walletLabel, { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Add Supply → Borrow → Swap', exact:true }).click();
+    await addCanvasStep(page, 'lending');
     await openProposalReview(page); await page.getByRole('button', { name: 'Apply proposal' }).click(); await page.getByRole('button', { name: 'Simulate workflow' }).click();
     await approveAndExecutePoolApproval(page);
     const requests = await controls(page);
@@ -105,7 +105,7 @@ test('connect and network switching use the same EIP-6963 MetaMask provider', as
 test('late MetaMask discovery rebinds listeners and ignores the old Brave wallet events', async ({ page }) => {
   await install(page, 'late'); await openBuilder(page);
   await expect(page.getByText('No compatible wallet. Enable MetaMask or Rabby for this site and refresh; Brave Wallet cannot be used.', { exact: true })).toBeVisible();
-  await expect(page.locator('.build009-wallet-info')).toHaveCount(0);
+  await expect(walletInfo(page)).toHaveCount(0);
   expect(await controls(page)).toEqual([]);
   await page.evaluate(() => (window as unknown as { walletProviderTest: Controls }).walletProviderTest.announceMetaMask());
   await expect(page.getByText(walletLabel, { exact: true })).toBeVisible();
@@ -124,7 +124,7 @@ test('without an injected provider, the selector says so truthfully and connects
   await expect(selector.getByRole('listitem', { name: 'Phantom on Solana, not detected' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(selector).toHaveCount(0);
-  await expect(page.locator('.build009-wallet-info')).toHaveCount(0);
+  await expect(walletInfo(page)).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Connect Wallet', exact: true })).toBeFocused();
 });
 
@@ -164,7 +164,7 @@ test('Rabby: EIP-6963 io.rabby announcement drives the wallet, never its window.
   expect((await controls(page)).filter(request => !['eth_accounts', 'eth_chainId'].includes(request.method))).toEqual([]);
   await chooseWallet(page, 'Rabby Wallet');
   await expect(page.getByText(walletLabel, { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Add Supply → Borrow → Swap', exact: true }).click();
+  await addCanvasStep(page, 'lending');
   await openProposalReview(page); await page.getByRole('button', { name: 'Apply proposal' }).click(); await page.getByRole('button', { name: 'Simulate workflow' }).click();
   await approveAndExecutePoolApproval(page);
   const requests = await controls(page);

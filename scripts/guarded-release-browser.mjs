@@ -19,21 +19,23 @@ const boundary = 'release-financial-provenance.spec.ts';
 const executionContinuity = { GRYLOO_CLOUD_RUNTIME_E2E: 'EMBEDDED_LOOPBACK_ONLY', FLOFI_SWAP_READ_E2E: 'MOCKED_LOOPBACK_ONLY', FLOFI_SWAP_EXECUTION_E2E: 'MOCKED_LOOPBACK_ONLY',
   TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' };
 const definitions = [
-  // BUILD-FLOFI-CI-ARCHITECTURE-002: the default product suite (34 specs, ~530 s on CircleCI) runs as two parts of its spec list, in its
-  // order, with the same (empty) settings: each part is its own profile with its own app server and synthetic fork, so CI can place them
-  // in different browser jobs. Together they run exactly the former default-product list (scripts/test_ci_optimization.py checks it).
-  ['default-product-1', ['brand-ux-001.spec.ts', 'base-observation.spec.ts', 'build-roundtrip.spec.ts', 'build009.spec.ts', 'across.spec.ts',
-    'canvas-keyboard.spec.ts', 'canvas-ux.spec.ts', 'contextual-proposals.spec.ts', 'cross-chain-liquidity-recovery.spec.ts',
-    'cross-chain-liquidity.spec.ts', 'execution-capabilities.spec.ts', 'interface-honesty.spec.ts', 'mock-artifact-chain.spec.ts',
-    'network-isolation.spec.ts', 'public-testnet.spec.ts', 'robinhood-network.spec.ts', 'swap-authoring.spec.ts', 'visual-shell.spec.ts', 'credentials.spec.ts',
-    'build-fix-ux.spec.ts', 'beta-ui.spec.ts'], {}],
+  // BUILD-FLOFI-CI-ARCHITECTURE-002: the default product suite runs as parts of its spec list, in its order, with the same (empty)
+  // settings: each part is its own profile with its own app server and synthetic fork, so CI can place them in different browser jobs.
+  // Together they run exactly the former default-product list (scripts/test_ci_optimization.py checks it).
+  ['default-product-1', ['brand-ux-001.spec.ts', 'build009.spec.ts', 'canvas-ux.spec.ts', 'contextual-proposals.spec.ts', 'interface-honesty.spec.ts',
+    'public-testnet.spec.ts', 'robinhood-network.spec.ts', 'swap-authoring.spec.ts', 'visual-shell.spec.ts', 'credentials.spec.ts', 'beta-ui.spec.ts'], {}],
   ['default-product-2', ['site.spec.ts', 'build-entry.spec.ts', 'privacy-notice.spec.ts', 'editor-redesign.spec.ts',
     'portfolio-ux004.spec.ts', 'dashboard-productization.spec.ts', 'dashboard-theme-states.spec.ts', 'dashboard-run-details.spec.ts',
     'simulate-canvas-controls.spec.ts', 'editor-layout-hotfix.spec.ts', 'editor-header-new-workflow.spec.ts', 'ux-polish-004.spec.ts',
     // BUILD-FLOFI-EXECUTION-UX-RELIABILITY-001 (UX-01): the owner's chat bubbles keep short messages on one line at every zoom, width and theme.
     'chat-message-wrapping.spec.ts',
     // BUILD-FLOFI-IDENTITY-RECOVERY-UX-001 (UX-02): 25% · 50% · 75% · Max under FloFi's amount question (real component, fixture balances).
-    'amount-shortcuts.spec.ts',
+    'amount-shortcuts.spec.ts'], {}],
+  // FLOFI-ENGINEERING-MAINTENANCE-001: the default-product specs that need nothing of the previous shell run on V2 (the default), as a
+  // third part with the same settings. The other two parts stay rollback profiles (see `rollback` below).
+  ['default-product-v2', ['base-observation.spec.ts', 'build-roundtrip.spec.ts', 'across.spec.ts', 'canvas-keyboard.spec.ts',
+    'cross-chain-liquidity-recovery.spec.ts', 'cross-chain-liquidity.spec.ts', 'execution-capabilities.spec.ts', 'mock-artifact-chain.spec.ts',
+    'network-isolation.spec.ts', 'build-fix-ux.spec.ts',
     // BUILD-FLOFI-COPILOT-PRESENTATION-001: the compact cookie notice (position, links, both answers kept, phone, Portuguese).
     'cookie-notice.spec.ts'], {}],
   // BUILD-FLOFI-UX-REFINEMENT-HISTORY-001: the Simulate panel's disclosure across its layouts (regression of the main 0ea35d5 post-merge red).
@@ -53,6 +55,11 @@ const definitions = [
   ['execution-continuity-2', ['workflow-ux-execution.spec.ts', 'chat-assistant.spec.ts'], executionContinuity],
   ['execution-continuity-3', ['execution-continuity.spec.ts', 'conversational-workflow.spec.ts', 'locale-journey.spec.ts'], executionContinuity],
   // BUILD-AUTOMATION-001: Automations (fixture price source, test clock) into the owner's /approve → Simulate → Review; never a transaction.
+  // Public product presentation and network catalog. Only a loopback Base catalog and disposable database.
+  ['product-v2', ['product-v2.spec.ts'], { FLOFI_E2E_NETWORK_SCOPE: 'PUBLIC_MAINNET', GRYLOO_BASE_MAINNET_E2E: 'MOCKED_LOOPBACK_ONLY',
+    GRYLOO_CLOUD_RUNTIME_E2E: 'EMBEDDED_LOOPBACK_ONLY', GRYLOO_AUTOMATION_E2E: 'FIXTURE_LOOPBACK_ONLY',
+    FLOFI_AUTOMATION_HANDOFF_MAINNET_NETWORKS: 'base', FLOFI_SWAP_READ_E2E: 'MOCKED_LOOPBACK_ONLY',
+    TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
   ['automations', ['e2e/automations.spec.ts'], { GRYLOO_CLOUD_RUNTIME_E2E: 'EMBEDDED_LOOPBACK_ONLY', FLOFI_SWAP_READ_E2E: 'MOCKED_LOOPBACK_ONLY', GRYLOO_AUTOMATION_E2E: 'FIXTURE_LOOPBACK_ONLY', TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
   ['canvas-automation-ux', ['canvas-automation-ux.spec.ts', 'canvas-cta.spec.ts'], { GRYLOO_SUPPLY_E2E: 'MOCKED_LOOPBACK_ONLY' }],
   ['chat-automations', ['copilot-automations.spec.ts'], { FLOFI_COPILOT: 'replay', GRYLOO_CLOUD_RUNTIME_E2E: 'EMBEDDED_LOOPBACK_ONLY', FLOFI_SWAP_READ_E2E: 'MOCKED_LOOPBACK_ONLY', GRYLOO_AUTOMATION_E2E: 'FIXTURE_LOOPBACK_ONLY', TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
@@ -200,6 +207,17 @@ const definitions = [
   // (no silent duplicate, explicit move, linked Google) are certified here; the closed-beta and team early-access profiles are retired.
   ['flight', ['--config', 'playwright.flight.config.ts'], { TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
 ];
+// Rollback profiles: the only ones whose server draws /app with the previous shell (FLOFI_APP_SURFACE=legacy, the documented rollback of
+// docs/deploy/RELEASE-V2-OFFICIAL.md). Their specs assert that shell's own controls (header wallet and Settings, navigation drawer, docked
+// toolbar, Build 0 entry, Dashboard, card pickers, pixel baselines), so they certify the shared engine and that the rollback still works.
+// Every other profile serves V2, the default. To migrate one: rewrite its assertions for V2, run it without the switch, remove it here.
+const rollback = new Set([
+  'default-product-1', 'default-product-2', 'review-execute-recovery-components', 'workflow-acceptance', 'swap-read-acceptance',
+  'execution-continuity-1', 'execution-continuity-2', 'execution-continuity-3', 'canvas-automation-ux', 'copilot-learning',
+  'robinhood-mainnet-authoring', 'workflow-ux-authoring', 'canvas-workflow-ux', 'base-mainnet-authoring', 'liquidity-position-management',
+  'orca-position-management', 'solana-lending-cards', 'editor-wallet-batch', 'editor-single-card', 'approve-workflow-run', 'owner-history',
+  'auth-wallets',
+]);
 const composition = [['composition-provenance', ['release-composition-provenance.spec.ts'], {}]];
 
 // Critical tier, run before every other browser profile in all CI systems (GitHub Actions: right after the build, before the unit,
@@ -283,7 +301,7 @@ else if (phase === 'list' && !rest.length) {
   const profiles = Object.fromEntries([...byName.values()].map(([name, specs, settings]) => [name, { specs, settings: Object.fromEntries(
     Object.entries(settings).map(([key, value]) => [key, key === 'TEST_DATABASE_URL' ? '<TEST_DATABASE_URL>' : value])) }]));
   const shardSeconds = shards.map((bin, index) => Math.round(fixedLoad[index] + bin.reduce((sum, name) => sum + estimate(name), 0)));
-  console.log(JSON.stringify({ critical, shards, shardSeconds, extended, product: [...critical, ...extended], composition: composition.map(([name]) => name), profiles }, null, 2));
+  console.log(JSON.stringify({ rollback: [...rollback], critical, shards, shardSeconds, extended, product: [...critical, ...extended], composition: composition.map(([name]) => name), profiles }, null, 2));
   process.exit(0);
 } else throw new Error(usage);
 const label = shard ? `${phase}-shard-${shard.replace('/', '-of-')}` : phase === 'profile' ? `profile-${rest[0]}` : phase;
@@ -335,7 +353,8 @@ for (const [index, name] of selection.entries()) {
     'FLOFI_MARKET_E2E',
     // BUILD-FLOFI-UX-REFINEMENT-HISTORY-001: local visual-evidence switches never reach a certifying profile.
     'FLOFI_UX_EVIDENCE_DIR', 'FLOFI_UX_EVIDENCE_LANG', 'FLOFI_UX_EVIDENCE_PREFIX']) delete env[key];
-  Object.assign(env, settings);
+  delete env.FLOFI_AUTOMATION_HANDOFF_MAINNET_NETWORKS;
+  Object.assign(env, settings, { FLOFI_APP_SURFACE: '', FLOFI_E2E_ROLLBACK: rollback.has(name) ? '1' : '' });
   // Each profile keeps its own artifacts (a later profile never wipes them) and its own JUnit file for the CI test report.
   const output = join(results, name), junit = join(results, 'junit', `${name}.xml`);
   console.log(`Guarded release profile: ${name}`);

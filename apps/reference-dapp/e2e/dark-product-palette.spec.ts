@@ -4,7 +4,7 @@ import { selectSettingsTheme } from './settings-fixtures';
 import type { Page, Locator } from '@playwright/test';
 import { installSupplyWallet } from './supply-fixtures';
 import { configureCanvasAction } from './composer-authoring-fixtures';
-import { closeNavigation, editorSteps, navigationDrawer, navigationLink, openBuilder, openEditorSection, openNavigation, openProductSection } from './build-entry-navigation';
+import { closeNavigation, editorSteps, navigationDrawer, navigationLink, openBuilder, openEditorSection, openNavigation, openProductSection, addCanvasStep, walletInfo } from './build-entry-navigation';
 
 const widths = [1440, 1024, 768, 375, 320];
 async function dark(page: Page) {
@@ -55,7 +55,7 @@ test('graphite palette follows the real lifecycle shell, settings and workspace 
   await expect(page.locator('.flofi-logo-dark')).toBeVisible(); await expect(page.locator('.flofi-logo-light')).toBeHidden();
   await expect(page.locator('.flofi-logo-dark .flofi-logo-symbol')).toHaveAttribute('src', '/brand/flofi-symbol-dark.svg');
   await page.screenshot({ style: 'nextjs-portal{display:none}', path: '.tmp/ux007-team3-empty-build-dark.png', fullPage: true });
-  await page.getByRole('button', { name: 'Add supply', exact: true }).click(); await configureCanvasAction(page, '1');
+  await addCanvasStep(page, 'supply'); await configureCanvasAction(page, '1');
   for (const width of widths) {
     await page.setViewportSize({ width, height: 900 });
     for (const stage of ['Build', 'Simulate', 'Execute', 'Dashboard'] as const) {
@@ -113,10 +113,10 @@ test('graphite palette follows the real lifecycle shell, settings and workspace 
 test('all Dark authoring cards and pickers share graphite surfaces with intact asset branding', async ({ page }) => {
   await installSupplyWallet(page, { chain: '0x2105' }); await openBuilder(page); await dark(page);
   // BUILD-FLOFI-MAINNET-PRODUCT-001: no header network selector; the wallet badge names the wallet's network.
-  await expect(page.locator('.build009-wallet-info')).toHaveAttribute('title', /Base \(8453\)/);
+  await expect(walletInfo(page)).toHaveAttribute('title', /Base \(8453\)/);
   for (const action of ['swap', 'bridge', 'pool', 'supply', 'borrow', 'repay', 'withdraw', 'Stocks']) {
     await openBuilder(page);
-    await page.getByRole('button', { name: action === 'Stocks' ? action : `Add ${action}`, exact: true }).click();
+    await addCanvasStep(page, action);
     const card = page.locator('.build-flow-surface .composer-card');
     await expect(card).toHaveCSS('background-color', 'rgb(21, 24, 31)');
     await expect(card.locator('.composer-amount-box').first()).toHaveCSS('background-color', 'rgb(28, 32, 41)');

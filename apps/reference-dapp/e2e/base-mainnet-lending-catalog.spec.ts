@@ -9,7 +9,7 @@
 import { test, expect, readWorkflowIr } from './fixtures';
 import type { Locator, Page } from '@playwright/test';
 import { installSupplyWallet } from './supply-fixtures';
-import { openBuilder, openDashboard, openEditorSection, reloadBuilder } from './build-entry-navigation';
+import { openBuilder, openDashboard, openEditorSection, reloadBuilder, addCanvasStep, chooseActionNetwork } from './build-entry-navigation';
 import { expectReviewedImagesOnly, replayProviderLogos } from './asset-logo-replay';
 
 test.skip(process.env.GRYLOO_BASE_MAINNET_E2E !== 'MOCKED_LOOPBACK_ONLY', 'The Aave card catalog requires the isolated Base loopback harness');
@@ -31,7 +31,7 @@ test.afterEach(async ({ page }) => { await expectReviewedImagesOnly(page); });
 
 const cards = (page: Page) => page.locator('.build-flow-surface .composer-card');
 async function addCard(page: Page, action: 'supply' | 'borrow' | 'repay' | 'withdraw' | 'swap') {
-  await page.getByRole('button', { name: `Add ${action}`, exact: true }).click();
+  await addCanvasStep(page, action);
   return cards(page).last();
 }
 async function openReserves(page: Page, card: Locator) {
@@ -281,7 +281,7 @@ test('the card catalog follows its network: Arbitrum One lists its own reserves 
   const card = await addCard(page, 'supply');
   const picker = await openReserves(page, card);
   await option(picker, 'WETH').click();
-  await page.getByRole('region', { name: 'Action network picker', exact: true }).getByRole('button', { name: 'Arbitrum One', exact: true }).click();
+  await chooseActionNetwork(page, 'Arbitrum One');
   const arbitrum = page.getByRole('region', { name: 'Source token picker', exact: true });
   // No Arbitrum harness here: the live read is unavailable, so every registered Arbitrum reserve is listed, selectable, nothing claimed.
   await expect(arbitrum.locator('.lending-card-picker')).toHaveAttribute('data-live', 'UNAVAILABLE');

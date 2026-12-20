@@ -3,7 +3,7 @@ import { test, expect, sendChatCommand, openProposalReview, readWorkflowIr, open
 import type { Page } from '@playwright/test';
 import { hashArtifactBytes, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { readyForVisualCapture } from './mode-a-fixtures';
-import { openBuilder } from './build-entry-navigation';
+import { openBuilder, addCanvasStep } from './build-entry-navigation';
 
 test.beforeEach(async ({ page }) => { await installPassiveWallet(page); });
 test.afterEach(async ({ page }) => { await assertPassiveWallet(page); });
@@ -23,7 +23,7 @@ const workflow = async (page: Page) => JSON.parse(await readWorkflowIr(page)) as
 const hash = (value: unknown) => hashArtifactBytes('semantic-workflow', new TextEncoder().encode(JSON.stringify(value)));
 const createCanvas = async (page: Page, direction: 'USDC_TO_WETH' | 'WETH_TO_USDC', amount: string, slippage: string) => {
   await expect(page.getByText('Advanced action setup', { exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Add swap', exact: true }).click();
+  await addCanvasStep(page, 'swap');
   const card = page.locator('.build-flow-surface .composer-card');
   if (direction === 'WETH_TO_USDC') {
     // Reverse the default pair on the card without loading the external Base token catalog.

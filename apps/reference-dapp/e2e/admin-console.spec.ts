@@ -684,7 +684,7 @@ test('Studio certification: an independent operator publishes, suspends and revo
     // The product shows it in the Editor as reference information (never on the Chat landing). Same page: the guard allows no popups.
     const openProduct = async () => {
       await page.goto('/app');
-      await expect(page.locator('.app-shell').first()).not.toHaveAttribute('inert', { timeout: 30_000 });
+      await expect(page.locator('.app-shell, [data-appv2]').first()).not.toHaveAttribute('inert', { timeout: 30_000 });
       await expect(page.locator('details.studio-discovery')).toHaveCount(0);
       await openEditorSection(page, 'Build');
     };

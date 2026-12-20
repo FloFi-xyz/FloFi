@@ -41,14 +41,10 @@ export const E2E_CARD_ORIGIN = `http://localhost:${E2E_APP_PORT}`;
 export const APP_PORT = String(E2E_APP_PORT);
 export const APP_ORIGIN = E2E_APP_ORIGIN;
 
-/**
- * V2 official release: FloFi V2 is the application at /app. These browser suites were written against the previous presentation of the same
- * workspace (one engine, wallet layer, orchestration and server for both), which the deployment keeps for rollback behind
- * `FLOFI_APP_SURFACE=legacy` (src/appv2/paths.ts, read by the product layout and src/proxy.ts). Every suite's server sets it, so the suites keep certifying that engine and the
- * rollback surface exactly as before, unchanged; a server without it would answer /app with V2 and these suites would fail, never pass by
- * accident. V2's own presentation is covered by its unit and component suites (src/appv2) and by the release's Staging acceptance.
- */
-export const E2E_APP_SURFACE_ENV: Readonly<Record<string, string>> = { FLOFI_APP_SURFACE: 'legacy' };
+// Never inherit a deployment rollback from the host. Only the runner's explicit rollback profiles opt in.
+export const E2E_APP_SURFACE_ENV: Readonly<Record<string, string>> = {
+  FLOFI_APP_SURFACE: process.env.FLOFI_E2E_ROLLBACK === '1' ? 'legacy' : '',
+};
 
 /**
  * BUILD-FLOFI-MAINNET-PRODUCT-001: the app the browser suites serve. The existing suites certify every engine, test networks included, so they run the
@@ -118,3 +114,24 @@ export async function signInMethod(page: Page, name: 'Google' | 'Apple' | 'Email
 }
 /** The wallet sign-in (the wallet provider's own chooser). */
 export const browserWallet = (page: Page): Locator => page.getByRole('button', { name: /^(Browser wallet|Carteira do navegador)/ });
+
+/** V2 alone. A restored plan may already have the Canvas open. */
+export async function openV2Canvas(page: Page, reload = false) {
+  if (reload) await page.reload();
+  else await page.goto('/app');
+  await revealCanvas(page);
+}
+
+export async function revealCanvas(page: Page) {
+  const app = page.locator('[data-appv2]');
+  const open = app.getByRole('button', { name: /^(Build on the canvas|Montar no canvas|Open canvas|Abrir canvas)$/ });
+  const canvas = app.locator('[data-canvas="open"]');
+  await open.or(canvas).first().waitFor();
+  if (!await canvas.isVisible()) await open.click();
+  await canvas.waitFor();
+}
+
+export async function addStep(page: Page, name: string) {
+  await page.getByRole('button', { name: /^(Add step|Adicionar passo)$/ }).click();
+  await page.getByRole('menuitem', { name, exact: true }).click();
+}

@@ -3,7 +3,7 @@ import { test, expect, chooseWallet } from './fixtures';
 import { installSupplyWallet } from './supply-fixtures';
 import { configureCanvasAction } from './composer-authoring-fixtures';
 import type { Page } from '@playwright/test';
-import { expectEditorSection, openBuilder, openEditorSection } from './build-entry-navigation';
+import { expectEditorSection, openBuilder, openEditorSection, addCanvasStep, walletInfo } from './build-entry-navigation';
 
 function captureErrors(page: Page) {
   const errors: string[] = [];
@@ -27,8 +27,8 @@ for (const theme of ['light', 'dark'] as const) {
     const errors = captureErrors(page);
     await page.addInitScript(value => localStorage.setItem('flofi.theme', value), theme);
     await installSupplyWallet(page); await openBuilder(page);
-    await expect(page.locator('.build009-wallet-info')).toBeVisible();
-    await page.getByRole('button', { name: 'Add supply', exact: true }).click();
+    await expect(walletInfo(page)).toBeVisible();
+    await addCanvasStep(page, 'supply');
     await configureCanvasAction(page, '1');
     const revision = await page.locator('.summary-bar').getAttribute('data-workflow-revision');
     const trigger = page.locator('.navigation-trigger'), drawer = page.locator('.navigation-drawer');
@@ -74,7 +74,7 @@ for (const theme of ['light', 'dark'] as const) {
     await trigger.click(); await expect(logout).toBeDisabled(); await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Connect Wallet', exact: true }).click();
     await chooseWallet(page, 'Browser wallet');
-    await expect(page.locator('.build009-wallet-info')).toBeVisible();
+    await expect(walletInfo(page)).toBeVisible();
     expect(await walletPreference(page)).toEqual({ evm: 'injected', solana: null, evmDisconnected: false });
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const reconnected = await publicSessionSnapshot(page);
@@ -90,7 +90,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.addInitScript(value => localStorage.setItem('flofi.theme', value), theme);
     await installSupplyWallet(page); await page.goto('/app/agents');
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-    await expect(page.locator('.build009-wallet-info')).toBeVisible();
+    await expect(walletInfo(page)).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     const claude = page.getByRole('button', { name: 'Connect with Claude', exact: true });
     const chatgpt = page.getByRole('button', { name: 'Connect with ChatGPT', exact: true });
@@ -161,7 +161,7 @@ for (const theme of ['light', 'dark'] as const) {
     const errors = captureErrors(page);
     await page.addInitScript(value => localStorage.setItem('flofi.theme', value), theme);
     await installSupplyWallet(page); await openBuilder(page);
-    await expect(page.locator('.build009-wallet-info')).toBeVisible();
+    await expect(walletInfo(page)).toBeVisible();
     const settings = page.getByRole('button', { name: 'Settings', exact: true });
     const menu = page.getByRole('group', { name: 'Settings options', exact: true });
     const support = page.getByRole('button', { name: 'Support', exact: true });
@@ -181,7 +181,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(support).toBeFocused(); await expect(support).toHaveCSS('outline-style', 'solid');
       await support.press('Space'); await expect(menu).toHaveCount(0); await expect(settings).toBeFocused();
       expect(await publicSessionSnapshot(page)).toEqual(before);
-      await expect(page.locator('.build009-wallet-info')).toBeVisible(); await expect(page).toHaveURL('/app');
+      await expect(walletInfo(page)).toBeVisible(); await expect(page).toHaveURL('/app');
     }
     await settings.press('Enter'); await settings.press('Tab');
     const language = page.getByRole('switch', { name: 'Language', exact: true });
