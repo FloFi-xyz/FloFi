@@ -598,7 +598,7 @@ test('Private mode shares one draft across Chat and Canvas and restores public C
   await expect(mode.locator('[data-canvas="open"]')).toHaveCount(0);
   // P03: the same ghost, upper right, now active, leaves private mode.
   const exit = mode.getByRole('button', { name: 'Exit private mode' });
-  await expect(exit).toHaveAttribute('aria-pressed', 'true');
+  await expect(exit).toHaveAttribute('data-active', '');
   await expect(mode.getByRole('button', { name: /^(Save|Open|Refresh|Open canvas)$/ })).toHaveCount(0);
   const prompt = mode.getByPlaceholder('Deposit 5 USDC');
   // P05: the public start's composer: no manual resize; P07: "Build on the canvas" directly under it.
@@ -675,6 +675,14 @@ test('Private mode shares one draft across Chat and Canvas and restores public C
   await say('Pay 50% of my USDC as payroll');
   await expect(chat.getByText('Batch payments and payroll have no percentage shortcuts. Enter each amount.')).toBeVisible();
   await expect(chat.getByRole('form', { name: 'Private operation' })).toHaveCount(1);
+  // Acknowledgements are not amounts, and a pasted recovery phrase is neither read nor shown back.
+  await say('Tudo bem');
+  await expect(amount).toHaveValue('0.0725');
+  const phrase = 'abandon ability able about above absent absorb abstract absurd abuse access accident';
+  await say(phrase);
+  await expect(chat.getByText('That looks like a key or recovery phrase. It was not kept or used. Never share it.')).toBeVisible();
+  await expect(chat.getByText(phrase)).toHaveCount(0);
+  await expect(amount).toHaveValue('0.0725');
   for (const [layout, width, height] of [['desktop', 1440, 960], ['mobile', 390, 844]] as const) {
     await page.setViewportSize({ width, height });
     await expect(canvas).toBeVisible();
@@ -699,7 +707,8 @@ test('Private mode shares one draft across Chat and Canvas and restores public C
   await exit.click();
   await expect(mode).toHaveCount(0);
   await expect(publicInput).toHaveValue('keep this public draft');
-  await expect(page.locator('[data-private-entry]')).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('[data-private-entry]')).not.toHaveAttribute('data-active');
+  await expect(page.locator('[data-private-entry]')).toHaveAccessibleName('Private mode by Cloak');
   expect(await page.evaluate(() => [document.documentElement.dataset.theme, localStorage.getItem('flofi.theme')])).toEqual(theme);
   expect(stats()).toEqual({ prompts: 2, transactions: 0 });
 });

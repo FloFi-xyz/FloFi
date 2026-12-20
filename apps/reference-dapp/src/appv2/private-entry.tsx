@@ -18,13 +18,15 @@ import home from './start.module.css';
  * verification step of `unlockCloak` is unchanged. A note opens only for what the wallet cannot answer: a missing step (sign in, a Solana
  * wallet), a page that must reload first, or a failed attempt. Active, the same ghost locks the account, which ends private mode.
  */
+/** Leaving private mode from its ghost returns the keyboard to the public ghost that replaces it. */
+let returnFocus = false;
 export default function PrivateEntry({ canvas, header }: { canvas?: boolean; header?: boolean }) {
   const { t: tr, language } = useLocale(), pt = language === 'PT';
   const address = useJupiter().session?.account.address ?? null;
   const eligible = useCloakEligibility(address), access = useCloakAccess(address), view = useCloak();
   const active = usePrivateMode(), running = usePrivateOperationRunning();
   const [shown, show] = useState(false), [requested, request] = useState<string | null>(null);
-  const tip = useId(), busy = view.status === 'unlocking';
+  const busy = view.status === 'unlocking', button = useRef<HTMLButtonElement>(null);
   const identity = address && eligible ? eligible.scope + ':' + address : null;
   // A connected wallet alone never triggers signing. Only finish the request made for this exact account.
   useEffect(() => {
@@ -35,8 +37,13 @@ export default function PrivateEntry({ canvas, header }: { canvas?: boolean; hea
     request(null); show(false);
     enterPrivateMode(account.expired);
   }, [requested, identity, view.status, access, address]);
+  useEffect(() => {
+    if (!returnFocus || active || canvas) return;
+    returnFocus = false;
+    button.current?.focus({ preventScroll: true });
+  }, [active, canvas]);
   function toggle() {
-    if (active) { if (!running) lockCloak(); return; }
+    if (active) { if (!running) { returnFocus = true; lockCloak(); } return; }
     if (busy) return;
     if (!eligible || !identity || !documentReady()) { show(true); return; }
     show(true);
@@ -51,13 +58,16 @@ export default function PrivateEntry({ canvas, header }: { canvas?: boolean; hea
     : reason === 'reload' && eligible ? <UnlockButton language={language} unlock={eligible.unlock}/>
     : reason === 'failed' ? <CloakFailure code={view.code} language={language}/> : null;
   const label = active ? tr('Exit private mode') : tr('Private mode by Cloak');
-  return <div className={canvas ? styles.access : header ? styles.header : styles.home} data-private-access="">
-    <button type="button" className={styles.icon} data-tour={canvas ? 'private' : undefined} data-private-entry="" aria-pressed={active}
-      aria-busy={busy || undefined} disabled={busy || active && running} aria-label={label} aria-describedby={note ? undefined : tip} onClick={toggle}>
+  // Waiting for the wallet the ghost keeps its focus (aria-disabled, never disabled) and states, in one short line, where to sign.
+  const waiting = pt ? 'Confirme na carteira. Assine só no FloFi.' : 'Confirm in your wallet. Sign only on FloFi.';
+  return <div className={canvas ? styles.access : header ? styles.header : styles.home} data-private-access=""
+    onKeyDown={event => { if (event.key === 'Escape' && note) { event.stopPropagation(); show(false); button.current?.focus(); } }}>
+    <button ref={button} type="button" className={styles.icon} data-tour={canvas ? 'private' : undefined} data-private-entry="" data-active={active || undefined}
+      aria-busy={busy || undefined} aria-disabled={busy || active && running || undefined} aria-label={label} onClick={() => { if (!busy && !(active && running)) toggle(); }}>
       <Icon size={20}>{paths.ghost}</Icon>
     </button>
-    {!note && <span id={tip} className={styles.tip} aria-hidden="true">{label}</span>}
-    {busy && <span className={styles.srOnly} role="status">{pt ? 'Confirme as duas assinaturas na carteira. Nenhum fundo será movimentado.' : 'Confirm the two signatures in your wallet. No funds move.'}</span>}
+    {!note && <span className={styles.tip} data-shown={busy || undefined} aria-hidden="true">{busy ? waiting : label}</span>}
+    <span className={styles.srOnly} role="status">{busy ? waiting + (pt ? ' Nenhum fundo será movimentado.' : ' No funds move.') : ''}</span>
     {note && <div className={styles.notice}>
       {note}
       <button type="button" aria-label={pt ? 'Fechar' : 'Close'} onClick={() => show(false)}><Icon size={16}>{paths.close}</Icon></button>
@@ -66,9 +76,9 @@ export default function PrivateEntry({ canvas, header }: { canvas?: boolean; hea
 }
 
 /** What the private Chat answered: fixed words only, read on this device. Kept in memory with the draft and dropped when the account locks. */
-export type PrivateReply = { readonly kind: 'balance' } | { readonly kind: 'unknown' } | { readonly kind: 'question'; readonly question: PrivateQuestion }
+export type PrivateReply = { readonly kind: 'balance' } | { readonly kind: 'unknown' } | { readonly kind: 'secret' } | { readonly kind: 'question'; readonly question: PrivateQuestion }
   | { readonly kind: 'draft'; readonly step: number; readonly label: string; readonly added: boolean; readonly recipient: boolean };
-export type PrivateMessage = { readonly id: number; readonly you?: string; readonly reply?: PrivateReply };
+export type PrivateMessage = { readonly id: number; readonly you?: string; readonly withheld?: boolean; readonly reply?: PrivateReply };
 
 const QUESTIONS: Record<PrivateQuestion, readonly [string, string]> = {
   operation: ['Which operation: deposit, private transfer, withdrawal or swap?', 'Qual operação: depósito, transferência privada, saque ou troca?'],
@@ -81,6 +91,8 @@ function replyText(reply: PrivateReply, pt: boolean): string {
   if (reply.kind === 'question') return QUESTIONS[reply.question][pt ? 1 : 0];
   if (reply.kind === 'unknown') return pt ? 'O pedido não alterou o rascunho privado. Nenhuma operação pública foi criada.' : 'That did not change the private draft. No public action was created.';
   if (reply.kind === 'balance') return pt ? 'Saldo privado consultado.' : 'Private balance checked.';
+  if (reply.kind === 'secret') return pt ? 'Isso parece uma chave ou frase de recuperação. Não foi guardado nem usado. Nunca compartilhe isso.'
+    : 'That looks like a key or recovery phrase. It was not kept or used. Never share it.';
   const step = pt ? `Etapa ${reply.step} ${reply.added ? 'adicionada' : 'atualizada'}: ${reply.label}.` : `Step ${reply.step} ${reply.added ? 'added' : 'updated'}: ${reply.label}.`;
   return step + (reply.recipient ? pt ? ' Informe o destinatário no cartão.' : ' Enter the recipient on the card.' : '') +
     (pt ? ' Nada é enviado sem a sua revisão e assinatura.' : ' Nothing is sent without your review and signature.');
@@ -128,6 +140,12 @@ export function PrivateChat({ children, messages, send, disabled, landing }: {
     refocus.current = false;
     (landing ? field.current : line.current)?.focus({ preventScroll: true });
   }, [landing, messages.length]);
+  // Entering private mode moves the keyboard from the public ghost, now gone, to the private composer.
+  useEffect(() => {
+    // Not on touch screens, where focusing would open the on-screen keyboard unasked.
+    if (document.activeElement && document.activeElement !== document.body || !matchMedia('(pointer: fine)').matches) return;
+    (field.current ?? line.current)?.focus({ preventScroll: true });
+  }, []);
   // The latest answer, and the draft's cards after it, are brought into view.
   useLayoutEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight; }, [messages.length]);
 
@@ -135,7 +153,7 @@ export function PrivateChat({ children, messages, send, disabled, landing }: {
     <div className={home.root} data-ready="">
       <div className={home.column}>
         <div className={home.heading}>
-          <h1 id={`${fieldId}-title`} className={home.title}>{tr('What do you want to do privately?')}</h1>
+          <h2 id={`${fieldId}-title`} className={home.title}>{tr('What do you want to do privately?')}</h2>
           <p className={home.lede}>{pt ? 'Pedidos interpretados neste dispositivo. Depósitos, saques e trocas são públicos na Solana.'
             : 'Chat is interpreted on this device. Deposits, withdrawals and swaps are public on Solana.'}</p>
         </div>
@@ -151,17 +169,21 @@ export function PrivateChat({ children, messages, send, disabled, landing }: {
         <div className={home.shortcuts}>
           <div className={home.chips} role="group" aria-labelledby={`${fieldId}-title`}>
             {examples.map(text => <button key={text} className={home.chip} type="button" onClick={() => { write(text); field.current?.focus(); }}>{text}</button>)}
-            <button type="button" className={home.chipDashed} disabled={running} onClick={openCanvas}>{tr('Build on the canvas')}</button>
+            <button type="button" className={home.chipDashed} disabled={running} onClick={() => {
+              openCanvas(); requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-canvas-close]')?.focus({ preventScroll: true }));
+            }}>{tr('Build on the canvas')}</button>
           </div>
         </div>
+        {/* Notes the account needs before anything is asked (a failed balance read and its Refresh, session-linked reads). */}
+        {children}
       </div>
     </div>
   </div>;
 
   return <aside className="copilot panel ph-no-capture" aria-label={tr('Private mode')} onKeyDown={event => event.stopPropagation()}>
     <div ref={log} className="chat-messages" role="log" aria-live="polite" aria-label={tr('Conversation')}>
-      {messages.map((message, index) => message.you !== undefined
-        ? <div key={message.id} className="chat-row chat-row-you"><div className="message you"><p>{message.you}</p></div></div>
+      {messages.map((message, index) => message.you !== undefined || message.withheld
+        ? <div key={message.id} className="chat-row chat-row-you"><div className="message you"><p>{message.withheld ? pt ? 'Mensagem não exibida.' : 'Message withheld.' : message.you}</p></div></div>
         : message.reply && <div key={message.id} className="chat-row chat-row-flofi"><div className="message system flofi">
           {message.reply.kind === 'balance' && index === lastBalance
             ? view.scan ? <PrivateHoldings balance={view.scan} language={language}/> : <p role="status">{view.status === 'refreshing' ? pt ? 'Verificando seu saldo privado…' : 'Checking your private balance…' : replyText(message.reply, pt)}</p>

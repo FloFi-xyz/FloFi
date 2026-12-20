@@ -114,7 +114,7 @@
   --v2-amber: #F5B94A;
   --v2-green: #4ADE80;
   --v2-green-soft: #11301F; --v2-amber-soft: #33270F; --v2-red-soft: #3A1614;
-  --v2-blue: #2343D9; --v2-blue-light: #3F4E86; --v2-on-blue: #fff; --v2-graphite: #090C14; --v2-navy: #041B3D;
+  --v2-blue: #2343D9; --v2-blue-light: #C9D2F8; --v2-on-blue: #fff; --v2-graphite: #090C14; --v2-navy: #041B3D;
   /* The Canvas and its cards read the shared product names: each is set here, since names derived at :root do not follow. */
   --surface: #11151F; --surface-raised: #161B27; --border: #262D3D; --text-primary: #F4F5F7; --text-secondary: #A3ABBA;
   --accent: #93A6FF; --accent-soft: #1A2350; --on-accent: #fff; --app-bg: #090C14;

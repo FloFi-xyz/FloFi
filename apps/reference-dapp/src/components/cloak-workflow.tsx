@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { PrivateChatHost, useCanvasState } from '../appv2/canvas-state';
 import { PrivateChat, type PrivateMessage, type PrivateReply } from '../appv2/private-entry';
 import { depositQuestion } from '../state/flofi-conversation';
+import { looksSecret } from '../domain/copilot-conversation';
 import { ActionIcon } from './action-icon';
 import type { CanvasHeadAction } from './workflow-canvas';
 import { useLocale, type Language } from '../i18n/locale';
@@ -193,7 +194,9 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
   const inline = project && !(busy ? placedOpen : open);
   const landing = !open && !messages.length && !steps.length;
   const setLanding = context?.setLanding;
-  useEffect(() => { setLanding?.(landing); return () => setLanding?.(false); }, [setLanding, landing]);
+  useLayoutEffect(() => { setLanding?.(landing); }, [setLanding, landing]);
+  // A share request waiting for its missing fact belongs to the step it was asked about: another selection or edit drops it.
+  useEffect(() => { pending.current = null; }, [selected, steps]);
   function ask(text: string): PrivateReply {
     const at = selected ?? Math.max(0, steps.length - 1);
     const prior = steps[at];
@@ -223,6 +226,11 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
       recipient: (first.fields.kind === 'transfer' || first.fields.kind === 'withdraw') && !first.fields.recipient };
   }
   function send(text: string) {
+    // A key or recovery phrase is never read as a request nor shown back: the log keeps only that something was withheld.
+    if (looksSecret(text)) {
+      setMessages(current => [...current, { id: ++said.current, withheld: true }, { id: ++said.current, reply: { kind: 'secret' as const } }].slice(-200));
+      return;
+    }
     const reply = ask(text);
     setMessages(current => [...current, { id: ++said.current, you: text }, { id: ++said.current, reply }].slice(-200));
   }

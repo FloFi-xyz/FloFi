@@ -244,7 +244,11 @@ const SHARE_WORDS: readonly [RegExp, PrivateShare][] = [
 const SINGLE: readonly NonNullable<SharePending['kind']>[] = ['deposit', 'transfer', 'withdraw', 'swap'];
 const SHARE_BLOCKED = /\b(?:ethereum|base|arbitrum|polygon|bridge|ponte|borrow|lend|stake|staking|bitcoin|eth|btc|bonk|cancel|cancelar|don['’]t|n[ãa]o|never|nunca|public(?:ly)?|p[úu]blic[oa]|schedule|agend\w*|every|tod[oa]s?\s+(?:os\s+dias|semana|m[eê]s)|daily|weekly|monthly|semanal|mensal|di[aá]ri[oa])\b/i;
 const BATCH_WORDS = /\b(?:payroll|batch|lote|folha|suppliers|fornecedores|team|equipe|recipients|destinat[aá]rios)\b/i;
-const CORRECTION = /^(?:(?:ok|okay|então|entao|then|na verdade|actually|instead|em vez disso|melhor|agora|now|please|por favor)[,!.]?\s+)*(?:use|usar|usa|uses|mude|mudar|muda|change|alter[ae]?|make\s+(?:it|that)|set|pode\s+ser|can\s+be|coloque|ponha|faça|faca|deixe|corrij\w*|troque\s+para|switch\s+to)\b|^(?:(?:na verdade|actually|instead|então|entao|ok)[,!.]?\s+)?(?:\d|half|metade|um\s+quarto|a\s+quarter|three|tr[eê]s|tudo|all|everything)/i;
+// A correction names the change: a correction verb first ("use 25%", "mude para 100%"), or the share alone ("metade", "actually 75%").
+// "Tudo bem", "All good" or "set max slippage" are not amounts.
+const CORRECTION = /^(?:(?:ok|okay|então|entao|then|na verdade|actually|instead|em vez disso|melhor|agora|now|please|por favor)[,!.]?\s+)*(?:use|usar|usa|mude|mudar|muda|change|alter[ae]?|make\s+(?:it|that)|set|pode\s+ser|can\s+be|coloque|ponha|deixe|corrij\w*|switch)\b/i;
+const SHARE_ONLY = /^(?:(?:ok|okay|então|entao|then|na verdade|actually|instead|em vez disso)[,!.]?\s+)?(?:(?:25|50|75|100)\s*(?:%|por\s*cento|percent)|half|metade|(?:a|one)\s+quarter|um\s+quarto|three[\s-]quarters?|tr[eê]s\s+quartos|tudo|all|everything|max(?:imum)?|m[aá]ximo)(?:\s+(?:of\s+it|disso|(?:of\s+)?(?:my|the)\s+balance|do\s+(?:meu\s+)?saldo|do\s+valor))?[.!]?$/i;
+const NOT_AMOUNT = /\b(?:recipient|destinat[aá]rio|address|endere[çc]o)\b/i, NOT_SHARE = /\b(?:slippage|toler[aâ]ncia|tolerance|fees?|taxas?|apy|apr|yield|rendimento)\b/i;
 
 function shareOf(t: string): PrivateShare | 'other' | null {
   const percent = t.match(PERCENT);
@@ -281,7 +285,7 @@ export function privateShareTurn(raw: string, prior: CloakSeed | undefined, pend
     if (!pending.kind && kind && words <= 4 && !/\d/.test(t)) return complete({ ...pending, kind, ...assets.size === 1 ? { asset: [...assets][0]! } : {} }, t);
     return undefined;
   }
-  if (!share) return undefined;
+  if (!share || NOT_SHARE.test(t)) return undefined;
   if (share === 'other') return { question: 'share' };
   if (SHARE_BLOCKED.test(t) || GROUPED.test(t) || /[-+]\s*\d/.test(t)) return null;
   // A share is never combined with a token quantity ("half of 10 USDC"): which one was meant is not guessed.
@@ -292,7 +296,7 @@ export function privateShareTurn(raw: string, prior: CloakSeed | undefined, pend
   if (assets.size > 2) return null;
   const kind = kinds.size ? [...kinds][0]! : null;
   if (!kind) {
-    if (!CORRECTION.test(t) && !/^(?:(?:use|usar)\s+)?(?:25|50|75|100)\s*%/i.test(t)) return undefined;
+    if (NOT_AMOUNT.test(t) || !CORRECTION.test(t) && !SHARE_ONLY.test(t)) return undefined;
     // "Na verdade, use 25%", "Mude para 100%", "Use half of my balance": the selected step's amount, nothing else of it.
     if (prior && SINGLE.includes(prior.kind as never)) {
       if (prior.next || prior.scheduled) return null;
@@ -312,9 +316,14 @@ function complete(request: SharePending & { kind: NonNullable<SharePending['kind
   if (cloak.length > 1 || (t.match(/cloak_/gi) ?? []).length !== cloak.length) return null;
   if (kind === 'swap') {
     // Cloak's private swap sells SOL for public USDC or USDT only.
-    if (/\b(?:USDC|USDT)\b.*\b(?:por|para|for|to|into|em)\s+SOL\b/i.test(t) || (assets.has('USDC') && assets.has('USDT'))) return { question: 'swap-source' };
+    // A named USDC or USDT that is not the target ("Swap all my USDT", "troque metade do meu USDC") is a source Cloak cannot sell.
+    const target = t.match(/\b(?:por|para|pra|for|to|into|em)\s+(?:(?:my|meu|minha|o|a)\s+)*(USDC|USDT)\b/i)?.[1]?.toUpperCase();
+    const named = [...assets].filter(asset => asset !== 'SOL');
+    if (/\b(?:USDC|USDT)\b.*\b(?:por|para|for|to|into|em)\s+SOL\b/i.test(t) || named.length > 1 || (named.length === 1 && named[0] !== target)) return { question: 'swap-source' };
+    // Another target ("for JUP", "por BONK") is never read as USDC.
+    if (/\b(?:to|into|for|para|pra|por|em)\s+(?:(?:my|meu|minha|o|a)\s+)*(?!USDC\b|USDT\b|SOL\b|public\b|p[úu]blic[oa]\b|wallet\b|carteira\b|balance\b|saldo\b|cloak\b|privacy\b|privacidade\b)[a-z0-9]{2,}\b/i.test(t)) return null;
     if (cloak.length || solana) return null;
-    return { seed: { kind, amount, output: assets.has('USDT') ? 'USDT' : 'USDC' }, correction: false };
+    return { seed: { kind, amount, output: target === 'USDT' ? 'USDT' : 'USDC' }, correction: false };
   }
   if (assets.size > 1) return null;
   if (kind === 'withdraw' && (cloak.length || /\b0x[0-9a-fA-F]{40}\b/.test(t))) return null;

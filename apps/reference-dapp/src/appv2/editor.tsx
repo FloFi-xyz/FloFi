@@ -306,7 +306,7 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
   const privateRunning = usePrivateOperationRunning();
   const [privateHost, setPrivateHost] = useState<HTMLDivElement | null>(null);
   // P07: on the private start screen "Build on the canvas" is under the composer, so the header offers none.
-  const [privateLanding, setPrivateLanding] = useState(false);
+  const [privateLanding, setPrivateLanding] = useState(true);
   const { open, repeat, chatWidth, chatCollapsed } = useCanvasState();
   const chrome = useEditorChrome();
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
@@ -390,7 +390,8 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
     if (before !== null && before !== planKey) markPlan();
   }, [planKey, markPlan]);
 
-  const close = () => { closeCanvas(); requestAnimationFrame(() => opener.current?.focus({ preventScroll: true })); };
+  // The private start screen has no header button: the keyboard returns to its composer.
+  const close = () => { closeCanvas(); requestAnimationFrame(() => (opener.current ?? root.current?.querySelector<HTMLElement>('[data-private-chat]'))?.focus({ preventScroll: true })); };
   const show = () => { openCanvas(); requestAnimationFrame(() => closer.current?.focus({ preventScroll: true })); };
   /**
    * Without the Canvas the whole workflow is followed in the conversation: the plan card closes it, holding the stage's existing footer and —
@@ -453,7 +454,7 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
           <div className={styles.stages}>{privateMode ? <span>{tr('Private mode')}</span> : chrome.stepper}</div>
           <div className={styles.tools}>
             <div ref={setSlot} className={styles.slot}/>
-            <button ref={closer} type="button" className={styles.round} aria-label={tr('Close canvas')} title={tr('Close canvas')} disabled={privateMode && privateRunning} onClick={close}><Icon size={16} stroke={1.9}>{paths.close}</Icon></button>
+            <button ref={closer} type="button" className={styles.round} data-canvas-close="" aria-label={tr('Close canvas')} title={tr('Close canvas')} disabled={privateMode && privateRunning} onClick={close}><Icon size={16} stroke={1.9}>{paths.close}</Icon></button>
           </div>
         </header>
         {/* The stage shown: the existing one, under the class its stylesheets expect. Its header's controls are drawn above, once. */}

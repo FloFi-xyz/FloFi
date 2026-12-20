@@ -285,7 +285,14 @@ describe('BUILD-FLOFI-PRIVATE-EXPERIENCE-002 private balance shares', () => {
     for (const text of ['Withdraw 30% of my SOL', 'Deposit 120% USDC', 'use 10%']) expect(privateShareTurn(text, undefined)).toEqual({ question: 'share' });
     expect(privateShareTurn('Pay 50% of my USDC as payroll', undefined)).toEqual({ question: 'batch' });
     expect(privateShareTurn('use 25%', { kind: 'batch', asset: 'USDC', lines: cloak })).toEqual({ question: 'batch' });
-    expect(privateShareTurn('Troque 25% do meu USDC por SOL', undefined)).toEqual({ question: 'swap-source' });
+    for (const text of ['Troque 25% do meu USDC por SOL', 'Swap all my USDT', 'Troque metade do meu USDC'])
+      expect(privateShareTurn(text, undefined), text).toEqual({ question: 'swap-source' });
+    expect(privateShareTurn('Swap half my SOL for JUP', undefined)).toBeNull();
+    // Acknowledgements and settings are not amounts: the selected step keeps what the person typed.
+    const transfer = { kind: 'transfer', asset: 'USDC', amount: '10', recipient: cloak } as const, swap = { kind: 'swap', amount: '1', output: 'USDC' } as const;
+    for (const text of ['Tudo bem', 'Tudo certo', 'ok, tudo certo', 'All good', 'all set', 'Change the recipient, all of it'])
+      expect(privateShareTurn(text, transfer), text).toBeUndefined();
+    for (const text of ['Set max slippage', 'Use 25% slippage', 'tolerância de 50%']) expect(privateShareTurn(text, swap), text).toBeUndefined();
     for (const text of ['Deposit half of 10 USDC', 'Deposit 50% of my USDC publicly', 'Withdraw 50% of my SOL on Base', 'Não deposite metade do meu USDC',
       'Deposit and withdraw half of my SOL', `Withdraw 50% of my SOL to ${cloak}`, 'Schedule a weekly deposit of half my USDC', 'Withdraw half of my SOL and USDC'])
       expect(privateShareTurn(text, undefined), text).toBeNull();
