@@ -459,6 +459,52 @@ test('Chat: private requests in English and Portuguese, corrections, leaving pri
   expect(stats()).toEqual({ prompts: 2, transactions: 0 });
 });
 
+// BUILD-FLOFI-CLOAK-ACCESS-CHAT-001: the privacy icon is offered before a wallet is eligible and says what is missing; the owner-reported
+// Portuguese request opens a private deposit in the chat, asks for the asset and amount, and continues there without the Canvas or Portfolio.
+test('Access and chat: the privacy icon guides a wallet-less visit, and "adicionar saldo na minha Solana privada" becomes a private deposit', async ({ page }) => {
+  const wallet = createMockedSolanaWallet();
+  const stats = await login(page, wallet);
+  const state = await fixtures(page, wallet);
+  state.fund();
+  await page.goto('/app');
+  // No Solana wallet is connected yet: the icon is still there, and the panel it opens names that one step.
+  const icon = page.locator('[data-private-entry]');
+  await expect(icon).toBeVisible();
+  await icon.click();
+  const workflow = page.locator('details').filter({ has: page.getByText('Private workflow', { exact: true }) }).last();
+  await expect(workflow.locator('[data-cloak-access="CONNECT_SOLANA"]')).toBeVisible();
+  await expect(workflow.getByText('Connect a Solana wallet to use your private balance.')).toBeVisible();
+  await workflow.getByRole('button', { name: 'Connect Solana wallet', exact: true }).click();
+  await chooseWallet(page, 'Phantom', 'Solana');
+  // Now eligible and locked: the same panel offers the unlock (nothing is signed until the person asks).
+  await expect(workflow.getByRole('button', { name: 'Unlock private account' })).toBeVisible();
+  expect(stats()).toEqual({ prompts: 0, transactions: 0 });
+  await page.screenshot({ path: test.info().outputPath('canvas-private-access.png') });
+
+  await page.getByRole('button', { name: 'Close canvas', exact: true }).click();
+  const prompt = page.getByPlaceholder(/^(e\.g\. swap 50 USDC for ETH on Base|Ask or request a change|ex\.: troque 50 USDC por ETH na Base|Peça ou solicite uma alteração)$/);
+  const say = async (text: string) => { await prompt.fill(text); await prompt.press('Enter'); };
+  const request = 'Você pode adicionar saldo na minha Solana privada?';
+  await say(request);
+  const chat = page.getByRole('log', { name: /Conversation|Conversa/ });
+  await expect(chat.getByText(/Posso ajudar você a depositar fundos da sua carteira no seu saldo privado\. Qual ativo/)).toBeVisible();
+  // Checked once the turn was answered, so a late echo could not slip past it.
+  await expect(chat.getByText(request)).toHaveCount(0);
+  await chat.getByRole('button', { name: /Unlock private account|Desbloquear conta privada/ }).click({ timeout: 15_000 });
+  await say('0.05 SOL');
+  const form = chat.getByRole('form', { name: /Private operation|Operação privada/ });
+  await expect(form).toHaveCount(1);
+  await expect(form.getByLabel(/Amount|Valor/)).toHaveValue('0.05');
+  await expect(chat.getByText('0.05 SOL')).toHaveCount(0);
+  await say('Na verdade, 0.06 SOL');
+  await expect(chat.getByRole('form', { name: /Private operation|Operação privada/ })).toHaveCount(1);
+  await expect(form.getByLabel(/Amount|Valor/)).toHaveValue('0.06');
+  await expect(chat.getByText('Na verdade, 0.06 SOL')).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath('chat-private-deposit.png'), fullPage: true });
+  // Two unlock signatures, no transaction: nothing was reviewed, authorized or sent by the conversation itself.
+  expect(stats()).toEqual({ prompts: 2, transactions: 0 });
+});
+
 // The Privy stand-in can only run on a loopback host, which the pinned SDK refuses for recovery.
 // Exercise the managed-wallet side here and call this build's actual review actions with the browser's
 // authenticated cookies. No production hook, proof, transaction signatures or network activity.

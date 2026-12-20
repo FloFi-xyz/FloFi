@@ -9,7 +9,9 @@ import { SOLANA_MAINNET_CHAIN, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engi
 import { useProductBootstrap } from '../state/product-bootstrap';
 import { useJupiter } from '../state/jupiter-store';
 import { useAccountPresence } from '../state/account-presence';
-import { compatiblePrivacySession } from '../privacy/vault';
+import { compatiblePrivacySession, privacyWalletIssue } from '../privacy/vault';
+import { cloakAccessAction, cloakAccessReason, cloakAccessState, type CloakAccessState } from '../privacy/access';
+import { isV2Path, SIGN_IN } from './paths';
 import { admitCloak, cloakAccountFor, executeCloak, executeCloakBatch, forgetCloakRecords, linkCloakReads, lockCloak, prepareCloak, prepareCloakBatch, refreshCloak, unlockCloak, useCloak } from '../privacy/holder';
 import type { BatchItem, BatchPlan, OperationIntent, OperationPlan, PrivacyAsset, SwapOutput } from '../privacy/operations';
 import type { OperationRecord, OperationState } from '../privacy/journal';
@@ -111,14 +113,68 @@ export function useCloakEligibility(address: string | null) {
   return ready && (!active || active.accountId === conversationScope) ? { unlock: (signal: AbortSignal) => unlockCloak(session!, conversationScope!, signal), scope: conversationScope! } : null;
 }
 
+/**
+ * BUILD-FLOFI-CLOAK-ACCESS-CHAT-001 (P02): where the person stands on the way to their private balance (`privacy/access.ts`), for the wallet
+ * the surface shows. It reads the same facts as `useCloakEligibility` and grants nothing: the private account is still offered only by that hook.
+ */
+export function useCloakAccess(address: string | null): CloakAccessState {
+  const { session, restoring } = useJupiter();
+  const { conversationScope, accountPresence } = useProductBootstrap();
+  const enabled = !!conversationScope && accountPresence?.signedIn === true;
+  const { presence } = useAccountPresence(enabled, accountPresence);
+  const cloak = useCloak(), active = address ? cloakAccountFor(address) : null;
+  const shown = session && (!address || session.account.address === address) ? session : null;
+  return cloakAccessState({
+    signedIn: !enabled ? false : presence ? presence.signedIn : null, scope: conversationScope ?? null, restoring,
+    wallet: shown ? { issue: privacyWalletIssue(shown) } : null,
+    otherProfile: !!active && active.accountId !== conversationScope,
+    cloak: { status: cloak.status, code: cloak.code, mine: !!shown && cloak.address === shown.account.address },
+  });
+}
+/**
+ * The reason a private surface cannot continue, and its one next step. Every step only opens something the person then does (FloFi's sign-in,
+ * the wallet selector, the wallet's own Mainnet connection): nothing here signs, unlocks or moves funds by itself. Shown only while the wallet is
+ * not eligible; once it is, each surface shows its own unlock (or the account), so this component offers no unlock or retry of its own.
+ */
+export function CloakAccessGuide({ state, language, className }: { state: CloakAccessState; language: Language; className?: string | undefined }) {
+  const pt = language === 'PT', jupiter = useJupiter();
+  // Eligibility and access read the same facts; if they ever disagree, offer the wallet step rather than an endless "checking" with no action.
+  const shown: CloakAccessState = state === 'LOCKED' || state === 'UNLOCKED' ? 'RECONNECT_WALLET' : state;
+  const action = cloakAccessAction(shown);
+  const [busy, setBusy] = useState(false), [failed, setFailed] = useState(false);
+  // A failure belongs to the step that failed: another step starts clean.
+  useEffect(() => { setFailed(false); }, [shown]);
+  async function run(work: () => Promise<boolean>) {
+    setBusy(true); setFailed(false);
+    try { if (!await work()) setFailed(true); } catch { setFailed(true); } finally { setBusy(false); }
+  }
+  const label = action === 'SIGN_IN' ? pt ? 'Entrar no FloFi' : 'Sign in to FloFi'
+    : action === 'CONNECT_SOLANA' || action === 'CHOOSE_WALLET' ? pt ? 'Conectar carteira Solana' : 'Connect Solana wallet'
+    : action === 'SWITCH_NETWORK' ? pt ? 'Conectar na Solana Mainnet' : 'Connect on Solana Mainnet'
+    : action === 'RECONNECT_WALLET' ? pt ? 'Conectar carteira de novo' : 'Connect wallet again' : null;
+  // Sign-in returns to the page it started from (Portfolio, the conversation), within the application only.
+  const signIn = typeof location !== 'undefined' && isV2Path(location.pathname) ? `/login?returnTo=${encodeURIComponent(location.pathname)}` : SIGN_IN;
+  // Only the sentences are a live region; the controls are not re-announced with them.
+  return <div className={className} data-cloak-access={shown}>
+    <p className={styles.note} role="status">{cloakAccessReason(shown, pt)}</p>
+    {action === 'SIGN_IN' && <a className={styles.outline} href={signIn}>{label}</a>}
+    {(action === 'CONNECT_SOLANA' || action === 'CHOOSE_WALLET' || action === 'RECONNECT_WALLET') && <button type="button" className={styles.outline} disabled={busy}
+      onClick={() => void run(async () => (await jupiter.connect('solana:mainnet')) !== null)}>{label}</button>}
+    {action === 'SWITCH_NETWORK' && <button type="button" className={styles.outline} disabled={busy}
+      onClick={() => void run(async () => (await jupiter.switchClusterTo('solana:mainnet')).ok)}>{label}</button>}
+    {failed && <p className={styles.note} role="status">{pt ? 'A carteira não conectou. Nada foi assinado. Tente de novo ou escolha outra carteira.' : 'The wallet did not connect. Nothing was signed. Try again or choose another wallet.'}</p>}
+  </div>;
+}
+
 /** Why the private balance is not offered: the same sentence on every surface. */
 export const notEligible = (pt: boolean) => pt ? 'Para usar o saldo privado, entre no FloFi com uma carteira Solana que assine mensagens.'
   : 'To use your private balance, sign in to FloFi with a Solana wallet that can sign messages.';
 export const PRIVATE_VIEW_FLAG = 'flofi.private-view';
 export function PrivateBalancePanel({ address, language, revision, prices = {} }:
   { address: string; language: Language; revision: string; prices?: PrivatePrices }) {
-  const eligible = useCloakEligibility(address);
-  if (!eligible) return <p className={styles.state} role="status">{notEligible(language === 'PT')}</p>;
+  const eligible = useCloakEligibility(address), access = useCloakAccess(address);
+  // P02: the precise reason and its next step, instead of one generic sentence.
+  if (!eligible) return <CloakAccessGuide className={styles.state} state={access} language={language}/>;
   return <CloakPanel key={eligible.scope + address} language={language} revision={revision} prices={prices} unlock={eligible.unlock}/>;
 }
 

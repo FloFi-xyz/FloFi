@@ -125,14 +125,24 @@ export function subscribeSolanaSession(session: SolanaSession, changed: (session
   type Events = { on(event: 'change', listener: (event: { accounts?: readonly SolanaWalletAccount[]; chains?: readonly string[] }) => void): () => void };
   const events = session.wallet.features['standard:events'] as Events | undefined;
   let current: SolanaSession | null = session;
+  // A successor this subscription issued earlier is retired with the session it replaced, on every later change (A → B → A never leaves B live).
+  const retire = () => { invalidatedSessions.add(session); if (current && current !== session) invalidatedSessions.add(current); };
   const unsubscribeEvents = events?.on('change', event => {
-    if (event.chains && !event.chains.includes(session.chain)) { invalidatedSessions.add(session); current = null; changed(null); return; }
+    if (event.chains && !event.chains.includes(session.chain)) { retire(); current = null; changed(null); return; }
     if (!event.accounts) return;
     const compatible = event.accounts.filter(a => a.chains.includes(session.chain) && a.features.includes('solana:signTransaction'));
     const account = compatible.find(a => a.address === current?.account.address) ?? compatible[0];
     if (!account || account.address !== current?.account.address) {
-      invalidatedSessions.add(session);
+      retire();
       current = account ? { ...session, account } : null;
+      // BUILD-FLOFI-CLOAK-ACCESS-CHAT-001 (P01): the account the SAME provider object now reports is issued as this session's successor, as
+      // `connectSolanaWallet` issues one, so `isSolanaSessionActive` (and every capability check built on it, Cloak's included) can recognise it.
+      // Without this the successor was an orphan: public signing worked, while every private surface stayed hidden for it. Wallets that keep one
+      // connected account and re-select it from their own session notifications (MetaMask's Wallet Standard provider) reach this path on an
+      // ordinary account change. The successor is issued only while the provider itself lists that account on this cluster; the previous
+      // session stays retired, and nothing here signs, prompts or widens what the account may do.
+      if (current && session.wallet.accounts.some(item => item.address === account!.address && item.chains.includes(session.chain)))
+        connections.set(current, { ...current, address: account!.address });
       changed(current);
     }
   });
@@ -140,7 +150,7 @@ export function subscribeSolanaSession(session: SolanaSession, changed: (session
   // A new provider with the same display name never inherits this session's permission.
   const unsubscribeDiscovery = subscribeSolanaDiscovery(() => {
     if (registered.includes(session.wallet)) return;
-    invalidatedSessions.add(session);
+    retire();
     if (current) { current = null; changed(null); }
   });
   return () => { unsubscribeEvents?.(); unsubscribeDiscovery(); };

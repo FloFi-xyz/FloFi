@@ -12,7 +12,7 @@ import picker from '../appv2/asset-picker.module.css';
 import styles from '../appv2/page.module.css';
 import { copilotAgent } from '../app/copilot-action';
 import { privateAgentQuestion, type CloakSeed } from '../domain/cloak-intent';
-import { BatchComposer, CloakFailure, OperationComposer, PrivateHoldings, UnlockButton, disclosure, notEligible, useCloakEligibility } from '../appv2/private-balance';
+import { BatchComposer, CloakAccessGuide, CloakFailure, OperationComposer, PrivateHoldings, UnlockButton, disclosure, useCloakAccess, useCloakEligibility } from '../appv2/private-balance';
 import { lockCloak, refreshCloak } from '../privacy/holder';
 
 // The public Send node remains unchanged. Only the supported symbol enters the local card. The modal keeps the public editor inert.
@@ -65,14 +65,16 @@ export function CloakChatCard({ seed, language, transferOnly, edit }: { seed: Cl
     const code = result?.ok && !result.intent && !result.lifecycle ? result.text.trim() : '';
     setQuestion(questions[prompt.missing.includes(code) ? code : prompt.missing[0]!]!);
   }
-  const eligible = useCloakEligibility(address), cloak = useCloak(), running = usePrivateOperationRunning();
+  const eligible = useCloakEligibility(address), access = useCloakAccess(address), cloak = useCloak(), running = usePrivateOperationRunning();
   // A chat can outlive a wallet switch. Do not mount the old recipient or amount for a different account.
   const binding = useRef<string | null>(null);
   const identity = address && eligible ? eligible.scope + ':' + address : null;
   if (binding.current === null && identity) binding.current = identity;
   if (identity && identity !== binding.current || cloak.address && cloak.address !== address) return <p role="status" className="copilot-notes">{pt
     ? 'A carteira mudou. Inicie outro pedido privado.' : 'The wallet changed. Start another private request.'}</p>;
-  if (!eligible) return <p className="copilot-notes">{notEligible(pt)}</p>;
+  // BUILD-FLOFI-CLOAK-ACCESS-CHAT-001 (P02/P04): the chat itself offers the step that is missing (sign in, connect a Solana wallet, Mainnet,
+  // another wallet); the draft stays in the conversation meanwhile and resumes on this card once the wallet is eligible.
+  if (!eligible) return <CloakAccessGuide className="copilot-notes" state={access} language={language}/>;
   const unlocked = cloak.status === 'ready' || cloak.status === 'refreshing';
   return <div className="conversation-review" role="group" aria-label={pt ? 'Operação privada' : 'Private operation'}>
     {prompt && <p className="copilot-notes">{questions[prompt.missing[0]!]}</p>}

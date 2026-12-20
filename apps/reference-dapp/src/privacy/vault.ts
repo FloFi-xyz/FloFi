@@ -40,6 +40,21 @@ export function privacyWalletMode(session: SolanaSession): 'full' | 'messages' |
   return wallet.accounts[0]!.features.includes('solana:signTransaction') && account.features.includes('solana:signTransaction') &&
     typeof transaction?.signTransaction === 'function' && Array.isArray(versions) && versions.includes(0) && versions.includes('legacy') ? 'full' : null;
 }
+/**
+ * BUILD-FLOFI-CLOAK-ACCESS-CHAT-001 (P01/P02): why `privacyWalletMode` refuses this session, in the person's terms. Diagnosis only: it grants
+ * nothing, and every Cloak operation still asks `privacyWalletMode` itself. Null exactly when `privacyWalletMode` is not null.
+ * - NETWORK: the session is not on Solana Mainnet.
+ * - INACTIVE: the wallet no longer reports this account for FloFi (switched, locked, disconnected or replaced): connect it again.
+ * - CAPABILITY: the wallet does not offer what Cloak needs (one connected account, message signing, legacy and v0 transaction signing, change
+ *   events), or it is FloFi Wallet's restricted adapter in a context that cannot hold a private account.
+ */
+export function privacyWalletIssue(session: SolanaSession): 'NETWORK' | 'INACTIVE' | 'CAPABILITY' | null {
+  if (privacyWalletMode(session) !== null) return null;
+  const { wallet, account, chain } = session;
+  if (chain !== SOLANA_WALLET_CHAIN || !Array.isArray(wallet.chains) || !wallet.chains.includes(chain) || !account.chains.includes(chain)) return 'NETWORK';
+  if (!isSolanaSessionActive(session)) return 'INACTIVE';
+  return 'CAPABILITY';
+}
 export function compatiblePrivacySession(session: SolanaSession) {
   return privacyWalletMode(session) !== null;
 }
