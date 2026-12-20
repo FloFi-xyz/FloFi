@@ -277,8 +277,9 @@ export async function showMobilePane(page: Page, pane: 'plan' | 'conversation'):
   // V2 on a phone shows the Canvas or the conversation, one at a time: "Close canvas" returns to the conversation (the Canvas stays
   // mounted), "Open canvas" to the plan. On wider screens both are in view and nothing is pressed, as on the previous shell.
   if (await onV2(page)) {
+    // A fresh /app visit has no Canvas element until the owner opens it.
+    if (pane === 'plan') return revealCanvas(page);
     const canvas = page.locator('[data-appv2] [data-canvas]');
-    if (pane === 'plan') { if (await canvas.getAttribute('data-canvas') !== 'open') await revealCanvas(page); return; }
     if (await canvas.getAttribute('data-canvas') === 'open' && !await page.locator('#mock-prompt').isVisible())
       await page.getByRole('button', { name: /^(Close canvas|Fechar canvas)$/ }).click();
     await expect(page.locator('#mock-prompt')).toBeVisible();
