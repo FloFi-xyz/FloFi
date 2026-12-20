@@ -15,7 +15,7 @@ import { automationSnapshot } from '../app/automation-reads';
 import { ERROR_TEXT } from '../automations/explain';
 import type { OccurrenceView, OverviewView, RuleView } from '../automations/views';
 import { AUTOMATION_CARD_ID, CARD_ISSUE, automationLinkIssue, cardOfRule, cardSchedulePatch, checkAutomationCard, newAutomationCard, projectAutomationCardAction, routeIsRuleAction, validAutomationCard,
-  type AutomationCard, type AutomationCardAction, type CardCheck, type CardRoutes } from '../domain/canvas-automation';
+  type AutomationCard, type AutomationCardAction, type CardCheck, type CardRoutes, cardZone } from '../domain/canvas-automation';
 import type { Workflow } from '../domain/initial-workflow';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 
@@ -245,7 +245,7 @@ export function useCanvasAutomationController({ workflow, owner, enabled, paused
     return null;
   }
   return { available: enabled, card: enabled ? card : null, paused, owner, overview, loading: Boolean(card) && enabled && !current, rule, pending, routes, check, action, linked, busy, message,
-    add: position => { if (!readAutomationCard(workflowId) && !paused) { setMessage(null); writeAutomationCard(workflowId, { ...newAutomationCard(newKey(), browserZone(), overview?.capabilities.observable), position }); } },
+    add: position => { if (!readAutomationCard(workflowId) && !paused) { setMessage(null); writeAutomationCard(workflowId, { ...newAutomationCard(newKey(), cardZone(browserZone()), overview?.capabilities.observable), position }); } },
     edit, remove: () => { setMessage(null); writeAutomationCard(workflowId, null); }, move: position => { const live = readAutomationCard(workflowId); if (live) writeAutomationCard(workflowId, { ...live, position }); },
     link, act, setState, refresh: load };
 }

@@ -4,8 +4,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { productTourEligible, PRODUCT_TOUR_INTRODUCED, PRODUCT_TOUR_WINDOW_MS, accountProductTour, productTourScopeOf } from '../server/product-tour';
 import { conversationScopeOf } from '../server/conversation-scope';
-import { forgetTour, markTourOffered, pruneTourRecords, recordTour, registerTourScope, resetTourDocument, shouldLaunchTour, tourKey, tourRecord, TOUR_RECORD_RETENTION_MS, type TourLaunch } from './tour-state';
-import { placeCard, titleParts } from './tour';
+import { canvasReplayOwed, forgetTour, markTourOffered, onProductTourRequest, pruneTourRecords, recordReplay, recordTour, registerTourScope, requestProductTour, resetTourDocument,
+  shouldLaunchCanvasTour, shouldLaunchTour, takeCanvasReplay, tourKey, tourRecord, TOUR_RECORD_RETENTION_MS, type TourLaunch } from './tour-state';
+import { blockedNow, placeCard, titleParts, TOURS } from './tour';
 import { translateV2 } from './locale';
 
 function storage(fail: 'read' | 'write' | null = null) {
@@ -115,6 +116,89 @@ describe('launch and record (browser)', () => {
   });
 });
 
+describe('Canvas tour and replay from Support (BUILD-FLOFI-UX-POLISH-001)', () => {
+  const canvas = { scope: 'scopeA', canvasOpen: true, interactive: true, blocked: false };
+  it('is its own two-step tour, outside the four home steps', () => {
+    expect(TOURS.home).toEqual(['wallets', 'canvas', 'automations', 'chat']);
+    expect(TOURS.canvas).toEqual(['addStep', 'private']);
+  });
+  it('keeps its own record per account; the home tour keeps its key, so earlier records stay valid', () => {
+    const browser = storage();
+    vi.stubGlobal('window', browser);
+    browser.items.set(tourKey('scopeA'), JSON.stringify({ outcome: 'COMPLETED', at: new Date().toISOString() }));
+    expect(tourKey('scopeA')).toBe('flofi:v2-tour:v1:scopeA');
+    expect(tourKey('scopeA', 'canvas')).toBe('flofi:v2-tour:v1:canvas:scopeA');
+    expect(tourRecord('scopeA')).toBe('COMPLETED');
+    expect(tourRecord('scopeA', 'canvas')).toBeNull();
+    // An eligible account that completed the home tour meets the Canvas tour once, the first time the Canvas is open.
+    expect(shouldLaunchCanvasTour(canvas)).toBe(true);
+    recordTour('scopeA', 'SKIPPED', Date.now(), 'canvas');
+    resetTourDocument();
+    expect(tourRecord('scopeA', 'canvas')).toBe('SKIPPED');
+    expect(tourRecord('scopeA')).toBe('COMPLETED');
+    expect(shouldLaunchCanvasTour(canvas)).toBe(false);
+    expect(shouldLaunchTour({ scope: 'scopeA', chatStart: true, interactive: true, idle: true, blocked: false })).toBe(false);
+  });
+  it('never opens by itself after the home tour was dismissed, for an established account, twice in a visit, or off the Canvas', () => {
+    const browser = storage();
+    vi.stubGlobal('window', browser);
+    browser.items.set(tourKey('dismissed'), JSON.stringify({ outcome: 'SKIPPED', at: new Date().toISOString() }));
+    expect(shouldLaunchCanvasTour({ ...canvas, scope: 'dismissed' })).toBe(false);
+    expect(shouldLaunchCanvasTour({ ...canvas, scope: null })).toBe(false);
+    for (const change of [{ canvasOpen: false }, { interactive: false }, { blocked: true }]) expect(shouldLaunchCanvasTour({ ...canvas, ...change }), JSON.stringify(change)).toBe(false);
+    markTourOffered('scopeA', 'canvas');
+    expect(shouldLaunchCanvasTour(canvas)).toBe(false);
+    vi.stubGlobal('window', storage('read'));
+    expect(shouldLaunchCanvasTour({ ...canvas, scope: 'other' })).toBe(false);
+  });
+  it('a replay from Support reaches the shell, owes the Canvas tour once, and never replaces an existing outcome', () => {
+    const browser = storage();
+    vi.stubGlobal('window', browser);
+    const heard = vi.fn();
+    const stop = onProductTourRequest(heard);
+    requestProductTour();
+    expect(heard).toHaveBeenCalledTimes(1);
+    expect(canvasReplayOwed()).toBe(true);
+    expect(takeCanvasReplay()).toBe(true);
+    expect(takeCanvasReplay()).toBe(false);
+    stop();
+    requestProductTour();
+    expect(heard).toHaveBeenCalledTimes(1);
+    recordTour('scopeA', 'COMPLETED');
+    recordReplay('scopeA', 'SKIPPED', 'home');
+    expect(tourRecord('scopeA')).toBe('COMPLETED');
+    recordReplay('scopeA', 'COMPLETED', 'canvas');
+    expect(tourRecord('scopeA', 'canvas')).toBe('COMPLETED');
+    // An established account (no tour key) replays without any record.
+    expect(() => recordReplay(null, 'COMPLETED', 'home')).not.toThrow();
+  });
+  it('deleting the account removes both of its tour records', () => {
+    const browser = storage();
+    vi.stubGlobal('window', browser);
+    recordTour('scopeA', 'COMPLETED');
+    recordTour('scopeA', 'COMPLETED', Date.now(), 'canvas');
+    registerTourScope('scopeA');
+    forgetTour();
+    expect([...browser.items.keys()]).toEqual([]);
+  });
+  it('a kept conversation in the address and the layout toggles never hold the Canvas tour back; an open menu does', () => {
+    // A stand-in page: the Canvas is open beside the conversation (both layout toggles expanded), and the conversation is saved (`?c=`).
+    const control = (attributes: Record<string, string>, inert = false) => ({ hasAttribute: (name: string) => name in attributes,
+      getAttribute: (name: string) => attributes[name] ?? null, closest: (selector: string) => inert && selector === '[inert]' ? {} : null });
+    const expanded = [control({ 'aria-expanded': 'true', 'data-layout-toggle': '' }), control({ 'aria-expanded': 'true' }, true),
+      control({ 'aria-expanded': 'true', 'aria-controls': 'sidebar' })];
+    const frame = { hasAttribute: () => false, querySelector: () => ({ id: 'sidebar' }), querySelectorAll: () => expanded } as unknown as HTMLElement;
+    vi.stubGlobal('window', { location: { search: '?c=conversation-1' } });
+    vi.stubGlobal('document', { querySelector: () => null, activeElement: null });
+    expect(blockedNow(frame, false)).toBe(false);
+    // The home tour still waits on an address that names a conversation.
+    expect(blockedNow(frame, true)).toBe(true);
+    // An open menu (the Add step menu, a token picker) holds both back.
+    expanded.push(control({ 'aria-expanded': 'true', 'aria-haspopup': 'menu' }));
+    expect(blockedNow(frame, false)).toBe(true);
+  });
+});
+
 describe('card placement', () => {
   const view = (width: number, height: number, insets = { top: 0, right: 0, bottom: 0, left: 0 }) => ({ width, height, offsetTop: 0, offsetLeft: 0, ...insets });
   const card = { width: 360, height: 210 };
@@ -154,12 +238,15 @@ describe('words', () => {
     for (const text of ['Your *wallets*, in one place', 'Connect and manage your wallets here. Your keys stay with you.', 'See every *step*',
       'Build and adjust your steps on the canvas. FloFi simulates them before you sign.', 'Automate what you *repeat*', 'Wallets', 'Automations',
       'Recurring purchases, price triggers and daily monitoring. You approve each one.', 'What do you want to do *first*?',
-      'Ask FloFi anything to start. Nothing happens until you sign.', 'What can I do with FloFi?', 'Open the menu to find them.', 'Skip', 'Back', 'Next', 'Done', 'Try an example'])
+      'Ask FloFi anything to start. Nothing happens until you sign.', 'What can I do with FloFi?', 'Build your *workflow*',
+      'Add and combine available actions to build your workflow.', 'Private *workflows*', 'Access supported private operations powered by Cloak.', 'Product tour',
+      'Learn how to use FloFi.', 'Start tour', 'Delete your account?', 'Private workflow', 'How deletion and wallet export work',
+      'This permanently deletes your FloFi account data and revokes your developer credentials. Your wallets, funds and Privy account are not deleted.', 'Open the menu to find them.', 'Skip', 'Back', 'Next', 'Done', 'Try an example'])
       expect(translateV2('PT', text), text).not.toBe(text);
     // Each title keeps exactly one accented word in both languages.
     expect(translateV2('PT', 'Step {0} of {1}', '1', '4')).not.toBe('Step 1 of 4');
     // Each title keeps exactly one accented word in both languages.
-    for (const title of ['Your *wallets*, in one place', 'See every *step*', 'Automate what you *repeat*', 'What do you want to do *first*?'])
+    for (const title of ['Your *wallets*, in one place', 'See every *step*', 'Automate what you *repeat*', 'What do you want to do *first*?', 'Build your *workflow*', 'Private *workflows*'])
       for (const language of ['EN', 'PT'] as const) {
         const accent = titleParts(translateV2(language, title))[1];
         expect(accent, `${language} ${title}`).not.toBe('');

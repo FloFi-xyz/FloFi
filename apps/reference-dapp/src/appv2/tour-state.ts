@@ -12,23 +12,28 @@
  * when it cannot be written, the outcome still holds for this document, and the application is never held back.
  */
 export type TourOutcome = 'COMPLETED' | 'SKIPPED';
+/**
+ * BUILD-FLOFI-UX-POLISH-001 (P04): the tours — the first-access home tour and the contextual Canvas tour, each with its own record per account
+ * (the home tour's key is unchanged, so its existing records stay valid).
+ */
+export type TourKind = 'home' | 'canvas';
 const PREFIX = 'flofi:v2-tour:v1:';
 /** The server offers the tour for 30 days after the account is created; a record older than that (plus a day) has no purpose left. */
 export const TOUR_RECORD_RETENTION_MS = 31 * 24 * 60 * 60 * 1000;
 /** The tour key this page was loaded with (the shell registers it), so deleting the account removes its record. */
 let current: string | null = null;
-/** Outcomes of this document (also when storage refused the write). */
+/** Outcomes of this document (also when storage refused the write), by record key. */
 const decided = new Map<string, TourOutcome>();
-/** Accounts the tour already opened for in this document: it never opens twice in one visit. */
+/** Tours already opened in this document, by record key: one never opens by itself twice in one visit. */
 const offered = new Set<string>();
 
-export const tourKey = (scope: string) => `${PREFIX}${scope}`;
-/** The account's recorded outcome; 'UNREADABLE' when the browser's storage cannot be read. */
-export function tourRecord(scope: string): TourOutcome | 'UNREADABLE' | null {
-  const known = decided.get(scope);
+export const tourKey = (scope: string, kind: TourKind = 'home') => kind === 'home' ? `${PREFIX}${scope}` : `${PREFIX}${kind}:${scope}`;
+/** The account's recorded outcome for a tour; 'UNREADABLE' when the browser's storage cannot be read. */
+export function tourRecord(scope: string, kind: TourKind = 'home'): TourOutcome | 'UNREADABLE' | null {
+  const known = decided.get(tourKey(scope, kind));
   if (known) return known;
   let raw: string | null;
-  try { raw = window.localStorage.getItem(tourKey(scope)); } catch { return 'UNREADABLE'; }
+  try { raw = window.localStorage.getItem(tourKey(scope, kind)); } catch { return 'UNREADABLE'; }
   if (!raw) return null;
   try {
     const outcome = (JSON.parse(raw) as { outcome?: unknown } | null)?.outcome;
@@ -54,16 +59,35 @@ export function registerTourScope(scope: string | null) { current = scope; }
 export function forgetTour() {
   const scope = current;
   if (!scope) return;
-  decided.delete(scope); offered.delete(scope);
-  try { window.localStorage.removeItem(tourKey(scope)); } catch { /* Storage is optional. */ }
+  for (const kind of ['home', 'canvas'] as const) {
+    const key = tourKey(scope, kind);
+    decided.delete(key); offered.delete(key);
+    try { window.localStorage.removeItem(key); } catch { /* Storage is optional. */ }
+  }
 }
-/** Records the outcome for the account. False when the browser refused the write (the outcome still holds for this document). */
-export function recordTour(scope: string, outcome: TourOutcome, now = Date.now()): boolean {
-  decided.set(scope, outcome);
-  try { window.localStorage.setItem(tourKey(scope), JSON.stringify({ outcome, at: new Date(now).toISOString() })); return true; } catch { return false; }
+/** Records the outcome of a tour for the account. False when the browser refused the write (the outcome still holds for this document). */
+export function recordTour(scope: string, outcome: TourOutcome, now = Date.now(), kind: TourKind = 'home'): boolean {
+  decided.set(tourKey(scope, kind), outcome);
+  try { window.localStorage.setItem(tourKey(scope, kind), JSON.stringify({ outcome, at: new Date(now).toISOString() })); return true; } catch { return false; }
 }
-export const tourOffered = (scope: string) => offered.has(scope);
-export const markTourOffered = (scope: string) => { offered.add(scope); };
+/** A tour run from Support: it never replaces an outcome the account already has (completed or skipped stays as it is). */
+export function recordReplay(scope: string | null, outcome: TourOutcome, kind: TourKind) {
+  if (scope && tourRecord(scope, kind) === null) recordTour(scope, outcome, Date.now(), kind);
+}
+export const tourOffered = (scope: string, kind: TourKind = 'home') => offered.has(tourKey(scope, kind));
+export const markTourOffered = (scope: string, kind: TourKind = 'home') => { offered.add(tourKey(scope, kind)); };
+
+/**
+ * BUILD-FLOFI-UX-POLISH-001 (P02): "Product tour" in Support — any signed-in account replays the tour, whatever its age or earlier outcome. The
+ * request reaches the shell's tour; the Canvas tour is then replayed too (now if the Canvas is open, else the next time it opens in this visit).
+ */
+const requests = new Set<() => void>();
+export function requestProductTour() { canvasReplay = true; for (const listener of requests) listener(); }
+export function onProductTourRequest(listener: () => void) { requests.add(listener); return () => { requests.delete(listener); }; }
+let canvasReplay = false;
+/** Whether a replay asked from Support still owes the Canvas tour (taken once). */
+export function takeCanvasReplay() { const owed = canvasReplay; canvasReplay = false; return owed; }
+export const canvasReplayOwed = () => canvasReplay;
 
 /** What decides whether the tour opens by itself now. Every condition is the person's state; none is a wallet's. */
 export type TourLaunch = {
@@ -79,8 +103,18 @@ export type TourLaunch = {
 };
 export function shouldLaunchTour(state: TourLaunch): boolean {
   if (!state.scope || !state.chatStart || !state.interactive || !state.idle || state.blocked) return false;
-  if (offered.has(state.scope)) return false;
+  if (offered.has(tourKey(state.scope))) return false;
   return tourRecord(state.scope) === null;
 }
+/**
+ * P04: the Canvas tour opens by itself the first time an eligible new account (the same server key as the home tour) opens the Canvas — never
+ * after the person skipped the home tour (an explicit dismissal), never twice in a visit, never once it was completed or skipped.
+ */
+export function shouldLaunchCanvasTour(state: { readonly scope: string | null; readonly canvasOpen: boolean; readonly interactive: boolean; readonly blocked: boolean }): boolean {
+  if (!state.scope || !state.canvasOpen || !state.interactive || state.blocked) return false;
+  if (offered.has(tourKey(state.scope, 'canvas'))) return false;
+  const home = tourRecord(state.scope);
+  return home !== 'SKIPPED' && home !== 'UNREADABLE' && tourRecord(state.scope, 'canvas') === null;
+}
 /** Tests only. */
-export function resetTourDocument() { decided.clear(); offered.clear(); current = null; }
+export function resetTourDocument() { decided.clear(); offered.clear(); current = null; canvasReplay = false; }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Panel, useReactFlow } from '@xyflow/react';
 import { useLocale, type Language } from '../i18n/locale';
@@ -12,6 +12,9 @@ import { samePrefix, type PrivateCanvasProjection, prefixSettled, publicPrefix, 
 import type { CloakSeed } from '../domain/cloak-intent';
 import { BatchComposer, CloakFailure, OperationComposer, UnlockButton, useCloakEligibility } from '../appv2/private-balance';
 import styles from '../appv2/page.module.css';
+import entry from '../appv2/private-entry.module.css';
+import { Icon, paths } from '../appv2/icons';
+import { PRIVATE_WORKFLOW_REQUEST, takePrivateWorkflowRequest } from '../appv2/canvas-state';
 
 const names = { EN: ['Deposit','Private transfer','Public withdrawal','Swap to public balance','Batch payments','Confidential payroll'],
   PT: ['Depósito','Transferência privada','Saque público','Troca para saldo público','Pagamentos em lote','Folha confidencial'] };
@@ -239,16 +242,30 @@ export default function PrivateCanvasTools({ source, execution, project }: { pro
     if (details.current) details.current.open = false;
     void fitView({ nodes: [{ id }], padding: 0.18, minZoom: 0.35, maxZoom: 1.1 });
   }
+  // BUILD-FLOFI-UX-POLISH-001 (P05): the home screen's privacy icon asks for this panel; it opens (nothing else: no unlock, signature or step).
+  const present = Boolean(eligible && wallet);
+  useEffect(() => {
+    if (!present) return;
+    const open = () => { if (takePrivateWorkflowRequest() && details.current && !details.current.open) details.current.open = true; };
+    open();
+    window.addEventListener(PRIVATE_WORKFLOW_REQUEST, open);
+    return () => window.removeEventListener(PRIVATE_WORKFLOW_REQUEST, open);
+  }, [present]);
   if (!eligible || !wallet) return null;
+  const label = pt ? 'Fluxo privado' : 'Private workflow';
+  // P05: a compact privacy icon (its name for assistive technology and as its tooltip); open, the existing private workflow under it.
   return <Panel position="top-right" className="private-workflow-tools ph-no-capture nodrag nowheel nopan">
-    <details ref={details} onToggle={event => { if (event.currentTarget.open) setStarted(true); }} className={styles.panelBody} style={{ maxWidth: 'min(28rem,80vw)', maxHeight: '65vh', overflow: 'auto', background: 'var(--v2-paper, Canvas)', color: 'var(--v2-ink, CanvasText)', border: '1px solid var(--v2-line, GrayText)', borderRadius: 'var(--v2-radius-lg, 12px)' }}>
-      <summary className={styles.panelTitle} style={{ cursor: 'pointer' }}>{pt ? 'Fluxo privado' : 'Private workflow'}</summary>
+    <details ref={details} onToggle={event => { if (event.currentTarget.open) setStarted(true); }} className={entry.tools}>
+      <summary className={entry.icon} data-tour="private" title={label}><Icon size={20}>{paths.ghost}</Icon><span className={entry.srOnly}>{label}</span></summary>
+      <div className={entry.body}>
+      <p className={entry.title} aria-hidden="true">{label}</p>
       {view.address === wallet ? started && <PrivateSteps project={project} reveal={reveal} prefix={publicPrefix(source)} execution={execution} key={wallet} editable language={language} wallet={wallet} seed={{ kind: 'deposit' }}/>
         : <>
           <p className={styles.note}>{pt ? 'Desbloqueie a conta privada: a carteira assina a mesma mensagem duas vezes. Nenhum fundo é movimentado.' : 'Unlock the private account: the wallet signs the same message twice. No funds move.'}</p>
           <UnlockButton language={language} unlock={eligible.unlock}/>
           {view.status === 'failed' && <CloakFailure code={view.code} language={language}/>}
         </>}
+      </div>
     </details>
   </Panel>;
 }

@@ -277,3 +277,9 @@
   .editorNotices :global(.beta-notice) { padding: 4px 16px; }
   .bar { min-height: 48px; padding: 2px 8px; }
 }
+/* BUILD-FLOFI-UX-POLISH-001 (P06): typing in a Canvas field on a touch phone — the on-screen keyboard leaves the Canvas the room above it: the
+   top bar steps aside until the field is left, and the risk line stays, on one tight line. */
+@media (max-width: 900px) {
+  .root[data-typing] .bar { display: none; }
+  .root[data-typing] .editorNotices :global(.beta-notice) { padding: 3px 12px; font-size: 11px; line-height: 1.3; }
+}

@@ -232,6 +232,16 @@
 .automation-card-watch{display:flex;flex-wrap:wrap;gap:4px 12px;margin:2px 0 4px;padding:0;border:0;min-width:0}
 .automation-card-watch legend{padding:0;margin-bottom:3px}
 .automation-card-watch label{display:inline-flex;align-items:center;gap:5px;min-height:24px;color:var(--ink);font-size:11px}
+/* BUILD-FLOFI-UX-POLISH-001 (P07): the card's type and time zone as pills, each option in full (radio buttons; the chosen one filled). */
+.automation-card-choice{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 6px;padding:0;border:0;min-width:0}
+.automation-card-choice legend{padding:0;margin-bottom:4px;color:var(--muted);font-size:11px;font-weight:600}
+.automation-card-choice label{position:relative;display:inline-flex;align-items:center;min-height:28px;padding:0 10px;border:1px solid var(--line);border-radius:999px;background:var(--surface,#fff);color:var(--ink);font-size:11px;font-weight:500;cursor:pointer;white-space:nowrap}
+.automation-card-choice label:hover{border-color:var(--blue-light,#C9D2F8)}
+.automation-card-choice label[data-on]{border-color:var(--link,#2343D9);background:var(--blue-soft,#E9EDFD);color:var(--blue-ink,#1A33B8);font-weight:600}
+.automation-card-choice input{position:absolute;inset:0;margin:0;opacity:0;cursor:pointer}
+.automation-card-choice label:has(input:focus-visible){outline:3px solid var(--link,#2343D9);outline-offset:2px}
+.automation-card-choice:disabled label{opacity:.6;cursor:not-allowed}
+@media (pointer:coarse){.automation-card-choice label{min-height:36px}}
 .automation-card-facts{display:flex;flex-direction:column;gap:4px;margin:0 0 4px}
 .automation-card-facts>div{display:grid;grid-template-columns:96px minmax(0,1fr);gap:8px}
 .automation-card-facts dt{color:var(--muted);font-size:11px;font-weight:600}

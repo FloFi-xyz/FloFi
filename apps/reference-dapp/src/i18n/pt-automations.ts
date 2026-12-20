@@ -77,7 +77,7 @@ export const portugueseAutomations: Readonly<Record<string, string>> = {
   'Create an automation': 'Criar uma automação', 'Type': 'Tipo', 'Name': 'Nome', 'Repeat': 'Repetir', 'Every day': 'Todos os dias', 'Every week': 'Todas as semanas',
   'Day': 'Dia', 'Time': 'Hora', 'Watched asset': 'Ativo observado', 'Price falls below': 'O preço desce abaixo de', 'Price rises above': 'O preço sobe acima de',
   'Price falls by a percentage': 'O preço desce uma percentagem', 'Price rises by a percentage': 'O preço sobe uma percentagem', 'Threshold (USD)': 'Limiar (USD)',
-  'Reference price (USD)': 'Preço de referência (USD)', 'Percentage': 'Percentagem', 'Check every': 'Verificar a cada', '{0} minutes': '{0} minutos', 'Time zone': 'Fuso horário',
+  'Reference price (USD)': 'Preço de referência (USD)', 'Percentage': 'Percentagem', 'Check every': 'Verificar a cada', '{0} minutes': '{0} minutos', 'Time zone': 'Fuso horário', 'Brazil': 'Brasil', 'Lisbon': 'Lisboa',
   'Assets to check': 'Ativos a verificar',
   'Action: notify me. FloFi reports what it observed; you decide to buy, sell or ignore. It is not financial advice.':
     'Ação: avisar-me. O FloFi indica o que observou; decide se compra, vende ou ignora. Não é aconselhamento financeiro.',
