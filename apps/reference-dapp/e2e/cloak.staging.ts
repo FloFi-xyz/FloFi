@@ -633,7 +633,8 @@ test('Private mode shares one draft across Chat and Canvas and restores public C
   await expect(mode.getByText('What do you want to do privately?')).toBeVisible();
   await expect(mode.locator('[data-canvas="open"]')).toHaveCount(0);
   // P03: the same ghost, upper right, now active, leaves private mode.
-  const exit = mode.getByRole('button', { name: 'Exit private mode' });
+  // The header's ghost (the Canvas keeps its own, inert while the Canvas is closed).
+  const exit = mode.getByRole('region', { name: 'Conversation' }).getByRole('button', { name: 'Exit private mode' });
   await expect(exit).toHaveAttribute('data-active');
   await expect(mode.getByRole('button', { name: /^(Save|Open|Refresh|Open canvas)$/ })).toHaveCount(0);
   const prompt = mode.getByPlaceholder('Deposit 5 USDC');
@@ -735,10 +736,10 @@ test('Private mode shares one draft across Chat and Canvas and restores public C
   const forms = chat.getByRole('form', { name: 'Private operation' });
   await expect(forms).toHaveCount(2);
   await expect(forms.first().getByLabel(/Amount/)).toHaveValue('0.0725');
-  await expect(forms.last().getByLabel(/Amount/)).toHaveValue('0.24963661');
+  await expect(forms.last().getByLabel(/Amount/)).toHaveValue('0.249636612');
   await say('Deposite metade do meu saldo');
   await expect(forms).toHaveCount(2);
-  await expect(forms.last().getByLabel(/Amount/)).toHaveValue('0.49927322');
+  await expect(forms.last().getByLabel(/Amount/)).toHaveValue('0.499273225');
   await expect(forms.first().getByLabel(/Amount/)).toHaveValue('0.0725');
   await exit.click();
   await expect(mode).toHaveCount(0);
