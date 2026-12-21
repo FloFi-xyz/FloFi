@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const registered = vi.hoisted(() => ({ log: [] as string[], refuse: new Set<string>() }));
-vi.mock('../domain/asset-catalogs', () => ({ registerNetworkCatalog: (catalog: { network: string }) => {
+vi.mock('../domain/asset-catalogs', () => ({ clearNetworkCatalog: vi.fn(), registerNetworkCatalog: (catalog: { network: string }) => {
   if (registered.refuse.has(catalog.network)) throw new Error('ASSET_CATALOG_INVALID');
   registered.log.push(`register:${catalog.network}`);
 } }));
@@ -25,7 +25,7 @@ function sources(failing: readonly string[] = []) {
   let inFlight = 0, peak = 0;
   const load = (network: string) => async () => {
     startedOrder.push(network); inFlight += 1; peak = Math.max(peak, inFlight);
-    try { await new Promise<void>(resolve => { setTimeout(resolve, 100); }); if (failing.includes(network)) throw new Error('SOURCE_UNAVAILABLE'); return { network } as never; }
+    try { await new Promise<void>(resolve => { setTimeout(resolve, 100); }); if (failing.includes(network)) throw new Error('SOURCE_UNAVAILABLE'); return { network, chain: CATALOG_NETWORK_IDENTITIES.find(n => n.key === network)?.chain } as never; }
     finally { inFlight -= 1; }
   };
   return { loaders: Object.fromEntries(ALL.map(network => [network, load(network)])), startedOrder, peak: () => peak };

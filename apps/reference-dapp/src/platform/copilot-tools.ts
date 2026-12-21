@@ -24,9 +24,11 @@ import { networkAllowed, type NetworkScope } from '../domain/network-scope';
 import { bridgeOffers } from '../domain/authoring-capabilities';
 import { copilotRejection } from '../domain/copilot-authoring';
 import { failureText } from '../domain/copilot-conversation';
-import { STRATEGY_ACTIONS, type StrategyAction } from '../engine/strategy-spec';
-import { composeWorkflow } from '../engine/strategy-engine';
-import { networkCapabilityProfiles, networkCapabilityProfile, type NetworkCapabilityProfile } from '../domain/intelligence/capability-api';
+import { STRATEGY_ACTIONS, type NetworkId, type StrategyAction } from '../engine/strategy-spec';
+import { supportedAssets } from '../engine/capability-catalog';
+import { composeWorkflow, composeStrategy } from '../engine/strategy-engine';
+import type { BuildEstimateResult } from '../domain/build-estimate';
+import { actionAssetList, capabilityGap, networkCapabilityProfiles, networkCapabilityProfile, type NetworkCapabilityProfile } from '../domain/intelligence/capability-api';
 import { lookupAsset } from '../domain/intelligence/asset-resolution';
 import { GOAL_PREFERENCES, GOAL_USES, planGoal, type Goal } from '../domain/intelligence/goal-planner';
 import { goalStrategy } from '../domain/intelligence/goal-strategy';
@@ -54,6 +56,8 @@ export const COPILOT_TOOL_LIMITS = Object.freeze({ maxArgumentBytes: 4_096, maxO
 
 /** Read-only platform ports. Absent: that tool answers with a closed `*_UNAVAILABLE` code (never a substitute). */
 export type CopilotToolPorts = {
+  /** Exact-input catalog swaps only. The same read-only projection used in Build, never a Review. */
+  readonly estimateSwap?: (input: { workflow: unknown; nodeId: string }, signal: AbortSignal) => Promise<BuildEstimateResult>;
   /** The platform's read-only universal route discovery (`readBridgeDiscovery`): public quote subjects, no owner, nothing persisted. */
   readonly discover?: (request: unknown) => Promise<{ readonly ok: true; readonly value: RouteDiscovery } | { readonly ok: false; readonly code: string }>;
   /** Registers the validated official catalogs a request names (`authoringCatalogPreparer`); never throws. */
@@ -94,11 +98,11 @@ const object = (properties: Record<string, unknown>) => ({ type: 'object', addit
 /** The Responses API function tools, strict: every property is required, nullable where optional. */
 export const COPILOT_TOOL_DEFINITIONS: readonly Record<string, unknown>[] = Object.freeze([
   { type: 'function', name: 'get_capabilities', strict: true, description: 'What FloFi can author on a network (or on every network of this deployment): actions, assets, routes, ' +
-    'required parameters, code-level simulation/review/execution support and limitations. Registered functionality is not execution certification.',
+    'Pass network and action=swap for the dynamic token list. Listing does not verify a route.',
     parameters: object({ network: NULLABLE(`${NETWORK_TEXT} Null for every network.`), action: { anyOf: [{ type: 'string', enum: [...STRATEGY_ACTIONS] }, { type: 'null' }], description: 'Filter by action, or null.' } }) },
   { type: 'function', name: 'resolve_asset', strict: true, description: 'Resolve a token exactly as the user wrote it on one network: its canonical symbol and whether it is native, ' +
     'several candidates, a currency (not a token) with that network\'s stablecoins, or a closed failure.',
-    parameters: object({ network: SCHEMA_STRING(NETWORK_TEXT, 60), reference: SCHEMA_STRING('The token symbol or name exactly as written.') }) },
+    parameters: object({ network: SCHEMA_STRING(NETWORK_TEXT, 60), reference: SCHEMA_STRING('The token name, symbol or contract exactly as written.') }) },
   { type: 'function', name: 'find_routes', strict: true, description: 'Read-only live route discovery between two networks for an amount: every provider\'s status, expected and ' +
     'guaranteed amounts, fees and durations, observed now. Also says whether a certified Cross-chain Router route exists. Nothing is reserved or executed. ' +
     'comparison PROVISIONAL means the providers in notCompared had not answered in time: the comparison is incomplete, not a "no route".',
@@ -106,7 +110,7 @@ export const COPILOT_TOOL_DEFINITIONS: readonly Record<string, unknown>[] = Obje
       outputAsset: NULLABLE('Asset received, as written; null for the same asset.'), amount: SCHEMA_STRING('Decimal amount the user wrote ("." separator).', 40) }) },
   { type: 'function', name: 'get_quote', strict: true, description: 'The recommended executable route of a live read-only discovery (the one FloFi would pick by guaranteed amount; beside a LayerZero route, by ' +
     'total cost, fees included; UNIVERSAL_ROUTES_NOT_COMPARABLE when that cannot be compared and the person chooses the provider), ' +
-    'with provider, fees, expected and guaranteed amount and observation time. Swaps are quoted by the fresh simulation at Review, not here. ' +
+    'with provider, fees, expected and guaranteed amount and observation time. For a same-network catalog swap, supply the same network twice and both assets. A live estimate still needs a fresh simulation and Review. ' +
     'comparison PROVISIONAL means the providers in notCompared had not answered in time, so no route was compared against them.',
     parameters: object({ sourceNetwork: SCHEMA_STRING(NETWORK_TEXT, 60), destinationNetwork: SCHEMA_STRING(NETWORK_TEXT, 60), inputAsset: SCHEMA_STRING('Asset spent, as written.'),
       outputAsset: NULLABLE('Asset received, as written; null for the same asset.'), amount: SCHEMA_STRING('Decimal amount the user wrote ("." separator).', 40) }) },
@@ -171,6 +175,35 @@ const profileView = (profile: NetworkCapabilityProfile, action: StrategyAction |
       : { source: 'REGISTRY', symbols: item.assets.symbols.slice(0, 12) }, certifiedRoutes: item.routes.slice(0, 8), requiredParameters: item.requiredParameters,
     supportedByCode: { simulate: item.eligibility.simulate, review: item.eligibility.review, execute: item.eligibility.execute, demonstratedEvidence: item.eligibility.demonstratedEvidence },
     deployment: item.eligibility.deployment, limitations: item.limitations })) });
+
+/** A swap quote is evidence only for this exact input, output and amount, never an alternative payment asset. */
+async function catalogSwapQuote(args: Record<string, unknown>, network: string, ctx: CopilotToolContext) {
+  const identity = networkIdentity(network)!;
+  const amount = str(args.amount, 40), from = str(args.inputAsset), to = str(args.outputAsset);
+  if (!AMOUNT.test(amount)) return { ok: false, code: 'AMOUNT_INVALID' };
+  const gap = capabilityGap(ctx.scope, 'swap', network);
+  if (gap) return { ok: false, code: gap };
+  await ctx.ports.prepareCatalogs?.(identity.name, { network: identity.copilot });
+  const input = lookupAsset(network, from), output = lookupAsset(network, to);
+  if (input.kind !== 'FOUND') return { ok: false, code: `INPUT_ASSET_${input.kind}` };
+  if (output.kind !== 'FOUND') return { ok: false, code: `OUTPUT_ASSET_${output.kind}` };
+  const assets = supportedAssets(ctx.scope, network as NetworkId);
+  if (![input, output].every(({ identity: token }) => assets.some(a => a.address === token.address && a.decimals === token.decimals && a.actions.includes('swap'))))
+    return { ok: false, code: 'ASSET_SWAP_UNSUPPORTED' };
+  const pair = { network, inputAsset: input.identity.symbol, outputAsset: output.identity.symbol, amount };
+  const plan = composeStrategy({ action: 'swap', ...pair });
+  if (!plan.ok) return { ok: false, code: plan.code };
+  if (!ctx.ports.estimateSwap) return { ok: false, code: 'SWAP_QUOTE_UNAVAILABLE' };
+  const { workflow } = plan, nodeId = workflow.nodes[0]!.nodeId;
+  const result = await withTimeout(ctx.ports.estimateSwap({ workflow, nodeId }, AbortSignal.timeout(COPILOT_TOOL_LIMITS.timeoutMs)), COPILOT_TOOL_LIMITS.timeoutMs);
+  if (result === 'TIMEOUT') return { ok: false, code: 'SWAP_QUOTE_TIMEOUT' };
+  if (!result.ok) return { ok: false, code: KNOWN_CODE.test(result.code) ? result.code : 'SWAP_QUOTE_UNAVAILABLE' };
+  const { chain, provider, symbol, expected, minimum, expiresAt, slippageBps } = result.estimate;
+  if (result.estimate.workflowHash !== plan.workflowHash || result.estimate.nodeId !== nodeId ||
+    chain !== identity.chain || symbol !== pair.outputAsset || !(Date.parse(expiresAt) > Date.now()))
+    return { ok: false, code: 'SWAP_QUOTE_UNAVAILABLE' };
+  return { ok: true, ...pair, provenance: 'FLOFI_BUILD_ESTIMATE', route: 'QUOTED_SIMULATION_REQUIRED', provider, expected, minimum, expiresAt, slippageBps };
+}
 
 /** The discovery request for a pair (public quote subjects: no owner), or a closed code. */
 async function discoveryRequest(args: Record<string, unknown>, ctx: CopilotToolContext): Promise<{ ok: true; request: Record<string, unknown>; source: string; destination: string;
@@ -277,8 +310,12 @@ export async function runCopilotTool(name: string, rawArguments: string, ctx: Co
         if (network) {
           const scoped = scopedNetwork(network, ctx.scope);
           if (!scoped.ok) return done({ ok: false, code: scoped.code });
+          const identity = networkIdentity(scoped.key)!;
+          if (identity.catalog) await ctx.ports.prepareCatalogs?.(scoped.name, { network: identity.copilot });
           const profile = networkCapabilityProfile(ctx.scope, scoped.key);
-          return done(profile ? { ok: true, scope: ctx.scope, networks: [profileView(profile, action)] } : { ok: false, code: 'NO_CAPABILITIES_ON_NETWORK' });
+          const list = action && identity.catalog ? actionAssetList(ctx.scope, identity, action) : null;
+          return done(profile ? { ok: true, scope: ctx.scope, networks: [profileView(profile, action)],
+            ...list ? { assets: { ...list, symbols: list.symbols.slice(0, 250), count: list.symbols.length, truncated: list.symbols.length > 250 } } : {} } : { ok: false, code: 'NO_CAPABILITIES_ON_NETWORK' });
         }
         return done({ ok: true, scope: ctx.scope, networks: networkCapabilityProfiles(ctx.scope).map(profile => ({ ...profileView(profile, action),
           actions: profileView(profile, action).actions.map(item => ({ action: item.action, supportedByCode: item.supportedByCode, limitations: item.limitations })) })) });
@@ -288,13 +325,20 @@ export async function runCopilotTool(name: string, rawArguments: string, ctx: Co
         if (!scoped.ok) return done({ ok: false, code: scoped.code });
         await ctx.ports.prepareCatalogs?.(scoped.name, { network: networkIdentity(scoped.key)?.copilot });
         const found = lookupAsset(scoped.key, str(args.reference));
-        if (found.kind === 'FOUND') return done({ ok: true, kind: 'FOUND', network: scoped.name, symbol: found.identity.symbol, native: found.identity.native,
-          decimals: found.identity.decimals, by: found.by, note: found.identity.native ? COPILOT_TOOL_NOTES[ctx.language].native : COPILOT_TOOL_NOTES[ctx.language].token });
+        if (found.kind === 'FOUND') {
+          const actions = supportedAssets(ctx.scope, scoped.key as NetworkId).find(a => a.address === found.identity.address && a.decimals === found.identity.decimals)?.actions ?? [];
+          return done({ ok: true, kind: 'FOUND', network: scoped.name, symbol: found.identity.symbol, native: found.identity.native,
+            actions, route: 'NOT_CHECKED', decimals: found.identity.decimals, by: found.by,
+            note: found.identity.native ? COPILOT_TOOL_NOTES[ctx.language].native : COPILOT_TOOL_NOTES[ctx.language].token });
+        }
         if (found.kind === 'AMBIGUOUS' || found.kind === 'FIAT') return done({ ok: true, ...found, network: scoped.name });
         return done({ ok: false, code: `ASSET_${found.kind}`, network: scoped.name });
       }
       case 'find_routes': case 'get_quote': {
         const args = exactArgs(rawArguments, ['sourceNetwork', 'destinationNetwork', 'inputAsset', 'outputAsset', 'amount']);
+        const source = scopedNetwork(str(args.sourceNetwork, 60), ctx.scope), destination = scopedNetwork(str(args.destinationNetwork, 60), ctx.scope);
+        if (known === 'get_quote' && source.ok && destination.ok && source.key === destination.key && networkIdentity(source.key)?.catalog)
+          return done(await catalogSwapQuote(args, source.key, ctx));
         const prepared = await discoveryRequest(args, ctx);
         if (!prepared.ok) return done({ ok: false, code: prepared.code });
         const certified = certifiedOn(prepared.source, prepared.destination);

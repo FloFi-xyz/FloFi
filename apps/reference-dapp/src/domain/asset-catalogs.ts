@@ -7,7 +7,7 @@
  * only the pinned assets resolve and authoring that needs another asset fails closed. Presentation only: Simulate re-validates every
  * identity against the official source and the chain.
  */
-import { ARBITRUM_BASE_ASSETS, ETHEREUM_BASE_ASSETS, BASE_BASE_ASSETS, BASE_MAINNET, ROBINHOOD_BASE_ASSETS, ROBINHOOD_CHAIN_MAINNET, ROBINHOOD_FEATURED_STOCKS,
+import { aaveMarketReserves, ARBITRUM_BASE_ASSETS, ETHEREUM_BASE_ASSETS, BASE_BASE_ASSETS, BASE_MAINNET, ROBINHOOD_BASE_ASSETS, ROBINHOOD_CHAIN_MAINNET, ROBINHOOD_FEATURED_STOCKS,
   TOKEN_LIST_NETWORKS, UNISWAP_TOKEN_LIST, catalogAsset, catalogAssetsByName, createAssetCatalog, featuredAssets, isTokenListNetworkCatalog, searchAssets, tokenListNetwork,
   type AssetCatalog, type AssetClass, type AssetReference,
   type CanonicalAsset } from '@defi-workflow-engine/action-registry';
@@ -49,9 +49,33 @@ export function networkCatalog(chain: string): AssetCatalog | null {
 }
 /** Whether a network's full catalog is available for authoring (an official-catalog network once registered; a pinned network always). */
 export const officialCatalogLoaded = (chain = ROBINHOOD_CHAIN) => OFFICIAL_CATALOG_CHAINS.includes(chain) ? official.has(chain) : Boolean(pinned[chain]);
+/** A failed refresh must not present an older projection as current. Pins remain usable. */
+export function clearNetworkCatalog(chain: string): void {
+  if (!official.delete(chain)) return;
+  version += 1;
+  for (const listener of listeners) listener();
+}
+
+/** A registry label (e.g. Arbitrum USDT) is an alias only when the official list independently includes
+ * exactly that chain, contract and precision (currently USDT0). Reserve membership never adds an asset. */
+export function catalogReserveAlias(asset: CanonicalAsset): string | null {
+  const reserve = aaveMarketReserves(asset.chain).find(row => row.asset === asset.address && row.decimals === asset.decimals);
+  if (!reserve || reserve.symbol.toUpperCase() === asset.symbol.toUpperCase()) return null;
+  const catalog = networkCatalog(asset.chain);
+  return catalog && !catalogAsset(catalog, { symbol: reserve.symbol }) ? reserve.symbol : null;
+}
+function symbolCandidates(catalog: AssetCatalog, text: string) {
+  const key = text.trim().toUpperCase();
+  const reserve = aaveMarketReserves(catalog.chain).find(row => row.symbol.toUpperCase() === key);
+  return catalog.assets.filter(asset => asset.symbol.toUpperCase() === key ||
+    (reserve && asset.address === reserve.asset && asset.decimals === reserve.decimals));
+}
 export function resolveNetworkAsset(chain: string, reference: AssetReference): CanonicalAsset | null {
   const catalog = networkCatalog(chain);
-  return catalog ? catalogAsset(catalog, reference) : null;
+  if (!catalog) return null;
+  if (!('symbol' in reference)) return catalogAsset(catalog, reference);
+  const candidates = symbolCandidates(catalog, reference.symbol);
+  return candidates.length === 1 ? candidates[0]! : null;
 }
 /** What a written token reference names on one network: one asset (and how), several (ask), none, or the catalog is not loaded. */
 export type AssetResolution = { readonly kind: 'FOUND'; readonly asset: CanonicalAsset; readonly by: 'SYMBOL' | 'NAME' | 'ADDRESS' }
@@ -83,9 +107,9 @@ export function resolveAssetReference(chain: string, reference: string): AssetRe
     const asset = catalogAsset(catalog, { address: text.toLowerCase() });
     return asset ? { kind: 'FOUND', asset, by: 'ADDRESS' } : officialCatalogLoaded(chain) ? { kind: 'UNKNOWN' } : { kind: 'UNAVAILABLE' };
   }
-  const symbols = catalog.assets.filter(asset => asset.symbol.toUpperCase() === text.toUpperCase());
+  const symbols = symbolCandidates(catalog, text);
   if (symbols.length > 1) return { kind: 'AMBIGUOUS', assets: symbols };
-  const symbol = catalogAsset(catalog, { symbol: text });
+  const symbol = symbols[0];
   if (symbol) return { kind: 'FOUND', asset: symbol, by: 'SYMBOL' };
   for (const name of new Set([text, text.replace(NAME_SUFFIX, '')])) {
     const named = catalogAssetsByName(catalog, name);
@@ -140,7 +164,11 @@ export function declaredNetworkSymbols(chain: string): readonly string[] {
 export const canonicalSymbol = (chain: string, symbol: string): string | null => resolveNetworkAsset(chain, { symbol })?.symbol ?? null;
 export function searchNetworkAssets(chain: string, query: string, options: { readonly limit?: number; readonly assetClass?: AssetClass } = {}): readonly CanonicalAsset[] {
   const catalog = networkCatalog(chain);
-  return catalog ? searchAssets(catalog, query, options) : [];
+  if (!catalog) return [];
+  const matches = searchAssets(catalog, query, options);
+  const aliases = symbolCandidates(catalog, query).filter(asset => (!options.assetClass || asset.assetClass === options.assetClass)
+    && asset.symbol.toUpperCase() !== query.trim().toUpperCase());
+  return aliases.length ? [...new Set([...aliases, ...matches])].slice(0, Math.max(1, Math.min(options.limit ?? 20, 200))) : matches;
 }
 /** Test seam: forget the registered catalogs. */
 export function resetNetworkCatalogs(): void { official.clear(); version += 1; for (const listener of listeners) listener(); }

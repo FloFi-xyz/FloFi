@@ -19,7 +19,7 @@ import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
 import { AUTHORING_CAPABILITIES, type AuthoringCapability, lendingOffers, solanaLendingOffers } from '../authoring-capabilities';
 import { declaredNetworkSymbols, officialCatalogLoaded } from '../asset-catalogs';
 import { agentRolloutAllows, pendingAgentCapability } from '../agent-rollout';
-import { NETWORKS, networkIdentity, type NetworkIdentity } from '../network-registry';
+import { NETWORKS, copilotNetworksMentioned, networkOfCopilot, networkIdentity, type NetworkIdentity } from '../network-registry';
 import { networkAllowed, type NetworkScope } from '../network-scope';
 import { codeCapabilities, supportedAssets, type CodeCapability } from '../../engine/capability-catalog';
 import { strategyRequiredFields, type NetworkId, type StrategyAction } from '../../engine/strategy-spec';
@@ -155,3 +155,39 @@ export const networksWith = (scope: NetworkScope, action: StrategyAction): reado
 /** Universal bridge networks of `scope` (mainnets only; engineering keeps the same five). */
 export const universalBridgeNetworks = (scope: NetworkScope): readonly string[] =>
   networkCapabilityProfiles(scope).filter(profile => profile.universalBridge).map(profile => profile.key);
+
+/** Display the same network-scoped asset identities and operation membership as MCP.
+ * An authorable pair still needs a fresh verified route for the exact amount. */
+export function actionAssetList(scope: NetworkScope, network: NetworkIdentity, action: StrategyAction) {
+  const available = networkAllowed(network.key, scope) && agentRolloutAllows(action, network.key);
+  const assets = available ? supportedAssets(scope, network.key as NetworkId).filter(asset => asset.actions.includes(action)) : [];
+  return { symbols: assets.map(asset => asset.catalogSymbol ?? asset.symbol),
+    aliases: assets.flatMap(asset => asset.catalogSymbol ? [{ alias: asset.symbol, symbol: asset.catalogSymbol }] : []),
+    catalog: !network.catalog ? 'REGISTRY' : officialCatalogLoaded(network.chain) ? 'VALIDATED' : 'UNAVAILABLE_PINNED_ONLY',
+    route: 'NOT_CHECKED' };
+}
+
+/** A direct list question, including while a previous proposal or clarification remains open.
+ * Leave compound requests, other operations and specific token questions to the model's tools. */
+export function swapCatalogQuestion(text: string): NetworkIdentity | null {
+  if (!/^(?:which|what|list|show me|quais|liste|mostre)\b/i.test(text.trim()) ||
+      !/\b(?:tokens?|assets?|coins?|ativos?|moedas?)\b/i.test(text) ||
+      !/\b(?:available|supported|dispon[ií]veis|suportad[oa]s|aceit[oa]s|pay|pagar|pagamento|payment|swaps?|trocas?)\b/i.test(text) ||
+      /\d|\b(?:send|transfer|buy|sell|bridge|lend|borrow|supply|pool|liquidity|wallet|balance|enviar|transferir|comprar|vender|ponte|emprestar|empr[eé]stimo|liquidez|carteira|saldo|trending|volume|price|preço)\b/i.test(text)) return null;
+  const networks = copilotNetworksMentioned(text);
+  if (networks.length !== 1) return null;
+  const network = networkOfCopilot(networks[0]!);
+  return network.catalog && network.environment === 'MAINNET' ? network : null;
+}
+
+export function swapCatalogAnswer(scope: NetworkScope, network: NetworkIdentity, language: 'PT' | 'EN'): string {
+  const facts = actionAssetList(scope, network, 'swap'), pt = language === 'PT';
+  const aliases = facts.aliases.map(item => `${item.symbol} (${item.alias})`);
+  const list = [...aliases, ...facts.symbols.filter(symbol => !facts.aliases.some(alias => alias.symbol === symbol))];
+  const visible = list.slice(0, 250);
+  const prefix = facts.catalog === 'UNAVAILABLE_PINNED_ONLY'
+    ? pt ? 'Catálogo indisponível. Só consigo verificar os ativos fixos.' : 'Catalog unavailable. Only pinned assets can be checked.'
+    : visible.length < list.length ? pt ? `Mostrando ${visible.length} de ${list.length}.` : `Showing ${visible.length} of ${list.length}.` : '';
+  return [prefix, pt ? `Ativos para troca na ${network.name} (${list.length})` : `Swap assets on ${network.name} (${list.length})`,
+    visible.join(', '), pt ? 'A simulação verifica a rota para o par e o valor escolhidos.' : 'Simulation checks the route for the selected pair and amount.'].filter(Boolean).join('\n');
+}

@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 /**
- * BUILD-RH-002: loads a catalog network's official catalog once per page (on demand) and registers it for authoring — Robinhood Chain by
+ * BUILD-RH-002: loads a catalog network's official catalog on demand and registers it for authoring — Robinhood Chain by
  * default, and (BUILD-BASE-001) Base. States per network: idle → loading → ready | unavailable (retry allowed). Nothing here authorizes anything.
  */
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { loadNetworkAssetCatalog } from '../app/asset-catalog-action';
-import { networkCatalogsVersion, registerNetworkCatalog, ROBINHOOD_CHAIN, subscribeNetworkCatalogs } from '../domain/asset-catalogs';
+import { clearNetworkCatalog, networkCatalogsVersion, registerNetworkCatalog, ROBINHOOD_CHAIN, subscribeNetworkCatalogs } from '../domain/asset-catalogs';
 import { CATALOG_NETWORK_IDENTITIES } from '../domain/network-registry';
 import { universalBridgeDetails } from '../domain/universal-bridge-authoring';
 
 export type CatalogStatus = 'idle' | 'loading' | 'ready' | 'unavailable';
-type Entry = { status: CatalogStatus; code: string | null; inflight: Promise<void> | null };
+type Entry = { loadedAt?: number; status: CatalogStatus; code: string | null; inflight: Promise<void> | null };
 const entries = new Map<string, Entry>();
 const entry = (chain: string): Entry => { let found = entries.get(chain); if (!found) { found = { status: 'idle', code: null, inflight: null }; entries.set(chain, found); } return found; };
 const listeners = new Set<() => void>();
@@ -24,13 +24,14 @@ function subscribe(listener: () => void) {
 /** Starts (or joins) a network's catalog load; an unavailable catalog can be retried explicitly. */
 export function ensureNetworkCatalog(retry = false, chain: string = ROBINHOOD_CHAIN): Promise<void> {
   const state = entry(chain);
-  if (state.status === 'ready' || (state.status === 'unavailable' && !retry)) return Promise.resolve();
+  if ((state.status === 'ready' && Date.now() - (state.loadedAt ?? 0) < 300_000) || (state.status === 'unavailable' && !retry)) return Promise.resolve();
   if (state.inflight) return state.inflight;
   state.status = 'loading'; state.code = null; emit();
   state.inflight = loadNetworkAssetCatalog(chain).then(result => {
-    if (!result.ok) { state.status = 'unavailable'; state.code = result.code; return; }
-    registerNetworkCatalog(result.catalog); state.status = 'ready';
-  }).catch(() => { state.status = 'unavailable'; state.code = 'ASSET_CATALOG_UNAVAILABLE'; })
+    if (!result.ok) { clearNetworkCatalog(chain); state.status = 'unavailable'; state.code = result.code; return; }
+    if (result.catalog.chain !== chain) throw new Error('CATALOG_NETWORK_MISMATCH');
+    registerNetworkCatalog(result.catalog); state.status = 'ready'; state.loadedAt = Date.now();
+  }).catch(() => { clearNetworkCatalog(chain); state.status = 'unavailable'; state.code = 'ASSET_CATALOG_UNAVAILABLE'; })
     .finally(() => { state.inflight = null; emit(); });
   return state.inflight;
 }

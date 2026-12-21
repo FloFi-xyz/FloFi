@@ -195,3 +195,20 @@ it('respects explicit unsupported networks and reads a budget preceding the desi
 it('uses a named source alias over the selected network and keeps a separately stated budget', () => {
   expect(purchaseBudget('buy 0.003 BTC, I have 50 USDC on ARB network', 'Base')).toMatchObject({ source: 'arbitrum-one', budget: '50' });
 });
+
+it('does not count a structured identifier as a second purchase amount', () => {
+  for (const id of ['0x1234567890abcdef1234567890abcdef12345678', '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU', ADDRESS, '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa']) {
+    expect(purchaseBudget('Quero comprar 100 USDT em ETH na Arbitrum.\nEndereço: ' + id)).toBeNull();
+    expect(purchaseBudget('Buy 0.5 ETH on Base, address: ' + id)).toBeNull();
+    expect(purchaseBudget('buy 0.5 ETH using 50 USDC on Base to ' + id)).toMatchObject({ budget: '50', desired: '0.5', input: 'USDC', output: 'ETH' });
+  }
+});
+
+it('a new ETH purchase never fills the missing BTC network or recipient slot', () => {
+  const now = 1_800_000_000_000;
+  const first = buyBitcoinTurn('Quero comprar 100 USDT em Bitcoin, rede nativa.', null, now);
+  expect(first).toMatchObject({ kind: 'ASK', open: { draft: { asset: 'USDT', recipient: null, amount: { kind: 'EXACT', value: '100' } } } });
+  if (first.kind !== 'ASK') throw new Error('Missing native BTC question');
+  for (const text of ['comprar 0.5 ETH na Arbitrum', 'buy ETH on Arbitrum', 'quero comprar ETH na Arbitrum'])
+    expect(buyBitcoinTurn(text, first.open, now + 1)).toEqual({ kind: 'NONE' });
+});

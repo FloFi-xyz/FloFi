@@ -67,7 +67,8 @@ export function SignInScreen({ state, initialError, returnTo, returningFromOAuth
   returningFromOAuth?: boolean;
   /** `reauth`: confirm the account already signed in (a step-up). `move`: sign in to the account that keeps everything (a duplicate is closing). */
   mode?: 'reauth' | 'move' | null }) {
-  const { t } = useLocale();
+  const { t, language } = useLocale();
+  const [privateComplete, setPrivateComplete] = useState(false);
   const privy = useFloFiPrivy();
   const [open, setOpen] = useState<Method | null>(null);
   const [busy, setBusy] = useState<Method | 'finish' | null>(privy && returningFromOAuth ? 'finish' : null);
@@ -120,7 +121,17 @@ export function SignInScreen({ state, initialError, returnTo, returningFromOAuth
     const result = token ? await privySignIn(token, returnTo, { allowNew, ...mode ? { mode } : {} })
       .catch((cause: unknown) => ({ ok: false as const, code: signInCallFailure(cause) })) : { ok: false as const, code: 'PRIVY_SESSION_REQUIRED' };
     // BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001: the verified sign-in re-allows silent restore of the wallet just used (no prompt, no authority).
-    if (result.ok) { rememberSignIn(result.value.method); invalidateSavedRecipients(); window.location.assign(result.value.next); return; }
+    const privateAccess = mode === 'reauth' && new URLSearchParams(location.search).get('privateAccess') === '1';
+    if (result.ok) {
+      rememberSignIn(result.value.method); invalidateSavedRecipients();
+      if (privateAccess) {
+        // OAuth uses its own redirect context. The original document independently rechecks its account and wallet.
+        window.close();
+        setPrivateComplete(true);
+        return;
+      }
+      window.location.assign(result.value.next); return;
+    }
     // Nothing was created: the person chooses between the account that already has this email and a separate account (the Privy session stays
     // for "Create a separate account"; "Use another method" ends it).
     if (result.code === 'ACCOUNT_EXISTS_FOR_EMAIL' && 'kinds' in result && Array.isArray(result.kinds)) {
@@ -131,7 +142,7 @@ export function SignInScreen({ state, initialError, returnTo, returningFromOAuth
     // would fail forever; the current deployment's page is loaded instead, saying why (nothing was signed in).
     if (result.code === SIGN_IN_PAGE_OUTDATED) {
       await privy.logout();
-      window.location.replace(currentSignInPage(returnTo));
+      window.location.replace(privateAccess ? '/login?reauth=1&privateAccess=1' : currentSignInPage(returnTo));
       return;
     }
     finishing.current = false; started.current = false; setBusy(null); setError(result.code);
@@ -233,6 +244,7 @@ export function SignInScreen({ state, initialError, returnTo, returningFromOAuth
         : busy === method && method !== 'email' ? <small>{t('Opening…')}</small> : null}</span></button>;
   };
 
+  if (privateComplete) return <p role="status">{language === 'PT' ? 'Conta confirmada. Volte à aba original.' : 'Account confirmed. Return to the original tab.'}</p>;
   if (render) return <>{render({ availability: available, configured, prepared, busy, error, notice, mode, existing, returnTo,
     emailOpen: open === 'email', email, code, sent, unavailable,
     google: () => void begin('google', () => privy!.loginWithOAuth('google')), apple: () => void begin('apple', () => privy!.loginWithOAuth('apple')),

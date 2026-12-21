@@ -4,6 +4,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, ty
 import { useLocale } from '../i18n/locale';
 import { useJupiter } from '../state/jupiter-store';
 import { cloakAccountFor, lockCloak, preloadCloak, useCloak } from '../privacy/holder';
+import { PrivateWalletAccess } from './private-deposit-wallet';
+import type { SolanaSession } from '../wallet/solana-wallet';
 import { usePrivateOperationRunning } from '../privacy/activity';
 import type { PrivateQuestion } from '../domain/cloak-intent';
 import { enterPrivateMode, openCanvas, usePrivateMode } from './canvas-state';
@@ -12,20 +14,19 @@ import { Icon, paths } from './icons';
 import styles from './private-entry.module.css';
 import home from './start.module.css';
 
-/**
- * BUILD-FLOFI-PRIVATE-EXPERIENCE-002 (P02, P03): one compact ghost in the upper right enters and leaves private mode. Entering asks the wallet
- * for the existing two Cloak message signatures straight from the click (the wallet's own prompt accepts or declines); every eligibility and
- * verification step of `unlockCloak` is unchanged. A note opens only for what the wallet cannot answer: a missing step (sign in, a Solana
- * wallet), a page that must reload first, or a failed attempt. Active, the same ghost locks the account, which ends private mode.
- */
 /** Leaving private mode from its ghost returns the keyboard to the public ghost that replaces it. */
 let returnFocus = false;
 export default function PrivateEntry({ canvas, header }: { canvas?: boolean; header?: boolean }) {
   const { t: tr, language } = useLocale(), pt = language === 'PT';
-  const address = useJupiter().session?.account.address ?? null;
+  const { session } = useJupiter(), address = session?.account.address ?? null;
   const eligible = useCloakEligibility(address), access = useCloakAccess(address), view = useCloak();
   const active = usePrivateMode(), running = usePrivateOperationRunning();
   const [shown, show] = useState(false), [requested, request] = useState<string | null>(null);
+  const [checking, check] = useState<{ scope: string; session: SolanaSession } | null>(null);
+  // A sign-in completed in place re-reads account presence, so eligibility is briefly unknown. Only a different
+  // wallet session or a known different account is a change; the server still binds every step to `checking.scope`.
+  const changed = checking && (checking.session !== session || eligible !== null && checking.scope !== eligible.scope);
+  function close() { check(null); show(false); button.current?.focus(); }
   const busy = view.status === 'unlocking', button = useRef<HTMLButtonElement>(null);
   const identity = address && eligible ? eligible.scope + ':' + address : null;
   // A connected wallet alone never triggers signing. Only finish the request made for this exact account.
@@ -53,15 +54,23 @@ export default function PrivateEntry({ canvas, header }: { canvas?: boolean; hea
     if (active) { if (!running) { returnFocus = true; lockCloak(); } return; }
     if (busy) return;
     if (!eligible || !identity || !documentReady()) { show(true); return; }
+    if (checking) { close(); return; }
     show(true);
+    if (session) check({ scope: eligible.scope, session });
+  }
+  function unlock() {
+    if (!identity || !eligible || changed || !checking) return;
+    check(null);
     request(identity);
     if (access !== 'UNLOCKED') void eligible.unlock(new AbortController().signal);
   }
   // Only what the wallet prompt cannot show is noted here; while it is open nothing else is drawn.
-  const reason = !shown || active || busy ? null : !eligible ? 'guide' : !documentReady() ? 'reload' : view.status === 'failed' ? 'failed' : null;
+  const reason = !shown || active || busy ? null : changed ? 'changed' : checking ? 'verify' : !eligible ? 'guide' : !documentReady() ? 'reload' : view.status === 'failed' ? 'failed' : null;
   // A step completed from the note (a wallet connected) closes it: the next press of the ghost asks the wallet, nothing asks by itself.
   useEffect(() => { if (shown && !reason && !busy && !requested) show(false); }, [shown, reason, busy, requested]);
-  const note = reason === 'guide' ? <CloakAccessGuide state={access} language={language}/>
+  const note = reason === 'changed' ? <p role="alert">{pt ? 'A conta ou carteira mudou. Abra o modo privado novamente.' : 'Account or wallet changed. Open private mode again.'}</p>
+    : reason === 'verify' && checking ? <PrivateWalletAccess scope={checking.scope} session={checking.session} language={language} onReady={unlock}/>
+    : reason === 'guide' ? <CloakAccessGuide state={access} language={language}/>
     : reason === 'reload' && eligible ? <UnlockButton language={language} unlock={eligible.unlock}/>
     : reason === 'failed' ? <CloakFailure code={view.code} language={language}/> : null;
   const label = active ? tr('Exit private mode') : tr('Private mode by Cloak');
@@ -69,16 +78,16 @@ export default function PrivateEntry({ canvas, header }: { canvas?: boolean; hea
   // BUILD-FLOFI-PRODUCT-POLISH-006 (P02): the one short line while the wallet confirms the private account (the signed message is unchanged).
   const waiting = pt ? 'Confirme carteira privada' : 'Confirm private wallet';
   return <div className={canvas ? styles.access : header ? styles.header : styles.home} data-private-access=""
-    onKeyDown={event => { if (event.key === 'Escape' && note) { event.stopPropagation(); show(false); button.current?.focus(); } }}>
+    onKeyDown={event => { if (event.key === 'Escape' && note) { event.stopPropagation(); close(); } }}>
     <button ref={button} type="button" className={styles.icon} data-tour={canvas ? 'private' : undefined} data-private-entry="" data-active={active || undefined}
       aria-busy={busy || undefined} aria-disabled={busy || active && running || undefined} aria-label={label} onClick={() => { if (!busy && !(active && running)) toggle(); }}>
       <Icon size={20}>{paths.ghost}</Icon>
     </button>
     {!note && <span className={styles.tip} data-shown={busy || undefined} aria-hidden="true">{busy ? waiting : label}</span>}
     <span className={styles.srOnly} role="status">{busy ? waiting : ''}</span>
-    {note && <div className={styles.notice}>
+    {note && <div className={`${styles.notice} ph-no-capture`}>
       {note}
-      <button type="button" aria-label={pt ? 'Fechar' : 'Close'} onClick={() => show(false)}><Icon size={16}>{paths.close}</Icon></button>
+      <button type="button" aria-label={pt ? 'Fechar' : 'Close'} onClick={close}><Icon size={16}>{paths.close}</Icon></button>
     </div>}
   </div>;
 }

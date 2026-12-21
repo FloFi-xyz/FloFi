@@ -10,3 +10,13 @@ Socket.prototype.connect = function (...args) {
   if (host && !['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host)) throw Error('CLOAK_BROWSER_EXTERNAL_HOST_DENIED');
   return connect.apply(this, args);
 };
+
+// Exercise the server's real deposit gate and RPC route. Only the upstream validator is a test double.
+const upstream = globalThis.fetch;
+globalThis.fetch = (input, init) => {
+  const url = input instanceof Request ? input.url : String(input);
+  if (url === 'https://api.mainnet-beta.solana.com' || url === 'https://api.mainnet-beta.solana.com/') {
+    return upstream('http://127.0.0.1:8584/', { ...init, redirect: 'error' });
+  }
+  return upstream(input, init);
+};

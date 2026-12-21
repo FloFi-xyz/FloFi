@@ -67,7 +67,8 @@ function matchesAccounts(ix: SolanaInstruction, keys: string[], readonly: string
 
 /** The RPC also uses this policy for owner-signed deposits. A pre-sign review additionally requires a successful
  * simulation on the configured mainnet RPC, the recipient commitment and the exact wallet debits. */
-export async function validateCloakDeposit(base64: string, payer: string, review?: ManagedDeposit, rpc?: SolanaRpc, external = false): Promise<boolean> {
+export async function validateCloakDeposit(base64: string, payer: string, review?: ManagedDeposit, rpc?: SolanaRpc, external = false,
+  failure?: (code: 'CLOAK_SIMULATION_FAILED' | 'CLOAK_RPC_UNAVAILABLE') => void): Promise<boolean> {
   try {
     const bytes = fromBase64(base64, 1644);
     if (bytes.length > 1232 || bytes[0] !== 1) return false;
@@ -131,5 +132,9 @@ export async function validateCloakDeposit(base64: string, payer: string, review
       if (start === null || end === null || BigInt(start) - BigInt(end) !== amount) return false;
     }
     return true;
-  } catch { return false; }
+  } catch (cause) {
+    if (cause instanceof Error && /^CLOAK_SIMULATION_/.test(cause.message)) failure?.('CLOAK_SIMULATION_FAILED');
+    else if (cause instanceof Error && /^(SOLANA_RPC_|TimeoutError|fetch failed)/.test(cause.message)) failure?.('CLOAK_RPC_UNAVAILABLE');
+    return false;
+  }
 }

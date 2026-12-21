@@ -474,3 +474,87 @@ describe('BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001: one market memory for agent a
     expect(JSON.stringify(s.state.draft?.intent ?? reply?.command ?? null)).toContain(MINT_B);
   });
 });
+
+describe('explicit purchase constraints under a conflicting interpretation', () => {
+  const purchase = (changes = {}) => intent.action(act.swap({ network: 'ARBITRUM', inputAsset: 'USDC', outputAsset: 'ETH', amount: '200', ...changes }));
+  it('does not substitute USDC when a previous plan spent 750 USDC and the request says 200 USDT', () => {
+    const s = session();
+    agentSay(s, 'swap 750 USDC to ETH on Arbitrum One', called(purchase({ amount: '750' })));
+    s.apply();
+    const before = s.workflow;
+    const out = agentSay(s, 'Quero comprar 200 USDT em WBTC, rede da Arbitrum.', called(purchase()));
+    expect(out.reply.command).toBeUndefined();
+    expect(s.workflow).toBe(before);
+    expect(out.feedback).toBeUndefined();
+  });
+  it.each(['buy 0.5 ETH for USDC', 'comprar 0,5 ETH por USDC', 'buy 0.5 ETH on Base', 'Ok, quero comprar 0,5 ETH na rede da Base'])('%s does not spend the desired output', text => {
+    const out = agentSay(session(), text, called(purchase({ amount: '0.5', network: 'BASE' })));
+    expect(out.reply.command).toBeUndefined();
+    expect(out.reply.text).toMatch(/0[.,]5 ETH/);
+  });
+  it('does not drop an explicit distinct recipient or guess an unspecified role', () => {
+    for (const role of ['recipient', 'address']) {
+      const out = agentSay(session(), 'buy ETH with 200 USDC on Arbitrum.\n' + role + ': ' + OTHER_ADDRESS, called(purchase()));
+      expect(out.reply.command).toBeUndefined();
+      expect(out.reply.text).toMatch(role === 'recipient' ? /wallet/i : /contract/i);
+    }
+  });
+});
+
+describe('canonical fixed-input purchases', () => {
+  const valid = intent.action(act.swap({ network: 'ARBITRUM', inputAsset: 'USDC', outputAsset: 'ETH', amount: '200' }));
+  it.each(['Quero comprar 200 USDC em ETH, rede da Arbitrum.', 'buy ETH with 200 USDC on Arbitrum'])('keeps %s in the command, explanation and editor', text => {
+    for (const agent of [false, true]) {
+      const s = session();
+      const reply = agent ? agentSay(s, text, called(valid, '750 USDT on Base')).reply : s.say(text, valid)!;
+      expect(reply.text).toContain('200 USDC to ETH on Arbitrum One');
+      expect(reply.text).not.toContain('750');
+      expect(reply.command).toMatchObject({ type: 'ADD_CRYPTO_ACTION', input: { amount: '200', selection: { network: 'Arbitrum One', from: 'USDC', to: 'ETH' } } });
+      s.apply();
+      expect(JSON.stringify(s.workflow)).toContain('200000000');
+    }
+  });
+  it('does not present a model suggestion as a verified alternative, then accepts an explicit new budget', () => {
+    const s = session();
+    const old = s.workflow;
+    const answer = agentSay(s, 'Quero comprar 200 USDT em WBTC, rede da Arbitrum.', said('Use 750 USDC instead.'));
+    expect(answer.reply.text).toContain('200 USDT');
+    expect(answer.reply.text).not.toContain('750');
+    expect(answer.reply.command).toBeUndefined();
+    expect(s.workflow).toBe(old);
+    expect(agentSay(s, 'Ok, buy ETH with 200 USDC on Arbitrum', called(valid)).reply.command).toMatchObject({ input: { amount: '200', selection: { from: 'USDC' } } });
+  });
+  it('preserves the role of a token contract alongside a recipient, and refuses a different wallet', () => {
+    const token = '0xaf88d065e77c8cC2239327C5EDb3A432268e5831';
+    const request = 'buy ETH with 200 USDC on Arbitrum\ncontract: ' + token;
+    const s = session();
+    expect(agentSay(s, request + '\nrecipient: ' + s.wallet, called(valid)).reply.command).toMatchObject({ input: { amount: '200' } });
+    expect(agentSay(session(), request + '\nrecipient: ' + OTHER_ADDRESS, called(valid)).reply.command).toBeUndefined();
+  });
+});
+
+it('requires a new explicit budget before accepting the payment alternative on the same pair', () => {
+  const s = session();
+  const ask = 'Quero comprar 200 USDT em WBTC, rede da Arbitrum.';
+  const alternative = intent.action(act.swap({ network: 'ARBITRUM', inputAsset: 'USDC', outputAsset: 'WBTC', amount: '200' }));
+  const old = s.workflow;
+  expect(agentSay(s, ask, called(alternative)).reply.command).toBeUndefined();
+  const info = startTurn(s.state, 'Quais tokens estão disponíveis na Arbitrum?', { ...s.env(), agent: true });
+  expect(info).toMatchObject({ kind: 'LOCAL', reply: { kind: 'ANSWER' } });
+  if (info.kind !== 'LOCAL') throw Error('Expected catalog answer');
+  expect(info.reply.command).toBeUndefined();
+  expect(info.next).toBe(s.state);
+  expect(s.workflow).toBe(old);
+  const accepted = agentSay(s, 'Ok, comprar 200 USDC em WBTC na Arbitrum', called(alternative, '750 USDC'));
+  expect(accepted.reply.text).toContain('200 USDC to WBTC on Arbitrum One');
+  expect(accepted.reply.command).toMatchObject({ input: { amount: '200', selection: { network: 'Arbitrum One', from: 'USDC', to: 'WBTC' } } });
+  s.apply();
+  expect(JSON.stringify(s.workflow)).toContain('200000000');
+});
+
+it('reads a contract in the purchase target slot without consuming it as whitespace', () => {
+  const token = '0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f';
+  const swap = intent.action(act.swap({ network: 'ARBITRUM', inputAsset: 'USDC', outputAsset: 'WBTC', amount: '200' }));
+  const answer = agentSay(session(), 'buy ' + token + ' with 200 USDC on Arbitrum', called(swap));
+  expect(answer.reply.command).toMatchObject({ input: { amount: '200', selection: { from: 'USDC', to: 'WBTC' } } });
+});

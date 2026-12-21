@@ -10,7 +10,7 @@
  * pinned assets (USDG/WETH on Robinhood, ETH/USDC/WETH on Base) always resolve. Never a recorded copy.
  */
 import type { AssetCatalog } from '@defi-workflow-engine/action-registry';
-import { registerNetworkCatalog } from '../domain/asset-catalogs';
+import { clearNetworkCatalog, registerNetworkCatalog } from '../domain/asset-catalogs';
 import { registerSolanaDisplayCatalog, clearSolanaDisplayCatalog, type SolanaAssetCatalog } from '../domain/solana-asset-catalog';
 import { CATALOG_NETWORK_IDENTITIES, catalogNetworksNamed } from '../domain/network-registry';
 import { mapBounded, SOURCE_FAN_OUT } from './bounded-reads';
@@ -21,12 +21,15 @@ type CatalogLoaders = Readonly<Partial<Record<CatalogNetworkId, () => Promise<As
 /** One catalog to prepare: its source, and what registering it (or failing to) does. */
 type Preparation = { readonly load: () => Promise<unknown>; readonly register: (catalog: never) => void; readonly unavailable?: () => void };
 const solanaPreparation = (load: () => Promise<SolanaAssetCatalog>): Preparation => ({ load, register: registerSolanaDisplayCatalog, unavailable: clearSolanaDisplayCatalog });
-const networkPreparation = (load: () => Promise<AssetCatalog>): Preparation => ({ load, register: registerNetworkCatalog });
+const networkPreparation = (chain: string, load: () => Promise<AssetCatalog>): Preparation => ({
+  load, register: catalog => {
+    if ((catalog as AssetCatalog).chain !== chain) throw new Error('CATALOG_NETWORK_MISMATCH');
+    registerNetworkCatalog(catalog);
+  }, unavailable: () => clearNetworkCatalog(chain),
+});
 /**
  * BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: the sources are independent, so they are read together, at most `SOURCE_FAN_OUT` at a
- * time (a strategy naming five networks waited for five sources one after another). Each catalog is then registered in the order given, the
- * order the sequential code registered them in, and a source that fails (or a catalog its registry refuses) leaves exactly what it left
- * before: nothing registered for that network (Solana: its catalog cleared), and no other network affected. Never throws.
+ * time. Register in the order given, clearing only a failed source's own prior projection. Never throws.
  */
 async function prepare(preparations: readonly Preparation[]): Promise<boolean> {
   const loaded = await mapBounded(preparations, SOURCE_FAN_OUT, async preparation => {
@@ -48,14 +51,14 @@ export function strategyNamesNetwork(strategy: unknown, network: CatalogNetworkI
 /** Whether a v1 strategy or a v2 step list names Robinhood Chain anywhere (network, bridge source or destination). */
 export const strategyNamesRobinhood = (strategy: unknown) => strategyNamesNetwork(strategy, 'robinhood');
 /** Registers the catalog of every named catalog network that has a loader; true when each one loaded. Never throws: a failure only leaves its
- * listed symbols unresolvable (or an older registration in place). */
+ * listed symbols unresolvable. */
 export async function prepareNetworkCatalogs(strategy: unknown, loaders: CatalogLoaders): Promise<boolean> {
   const preparations: Preparation[] = [];
   if (loaders.solana && strategyNamesNetwork(strategy, 'solana')) preparations.push(solanaPreparation(loaders.solana));
   for (const identity of CATALOG_NETWORK_IDENTITIES) {
     const network = identity.key as CatalogNetworkId;
     const load = loaders[network];
-    if (load && strategyNamesNetwork(strategy, network)) preparations.push(networkPreparation(load));
+    if (load && strategyNamesNetwork(strategy, network)) preparations.push(networkPreparation(identity.chain, load));
   }
   return prepare(preparations);
 }
@@ -68,7 +71,7 @@ export async function prepareCatalogsForText(text: string, loaders: CatalogLoade
   if (loaders.solana && /\bsolana\b/i.test(text)) preparations.push(solanaPreparation(loaders.solana));
   for (const network of catalogNetworksNamed(text, intent)) {
     const load = loaders[network.key as CatalogNetworkId];
-    if (load) preparations.push(networkPreparation(load));
+    if (load) preparations.push(networkPreparation(network.chain, load));
   }
   await prepare(preparations);
 }

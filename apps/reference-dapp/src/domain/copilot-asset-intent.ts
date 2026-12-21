@@ -77,3 +77,45 @@ export function groundExplicitAssets(action: CopilotAction, text: string, aliase
   if (action.type === 'BRIDGE') return { ...action, ...input ? { asset: input } : {}, ...output ? { outputAsset: output } : {} };
   return input ? { ...action, asset: input } : action;
 }
+
+/** Mask whole identifiers *before* folding case or scanning numbers. Keep offsets stable so asset slots
+ * and address roles can always be read from the original text, including a case-sensitive mint. */
+const IDENTIFIER = /(?<![\w])(?:0[xX][a-fA-F0-9]+|(?:bc|tb|bcrt|BC|TB|BCRT)1[a-zA-Z0-9]{6,87}|[13][1-9A-HJ-NP-Za-km-z]{24,34}|[1-9A-HJ-NP-Za-km-z]{32,44})(?:@\d+)?(?![\w])/g;
+export function withoutIdentifiers(text: string): string {
+  return text.replace(IDENTIFIER, id => ' '.repeat(id.length));
+}
+
+type AddressRole = 'TOKEN' | 'RECIPIENT' | 'WALLET' | 'UNKNOWN';
+export function financialIdentifiers(raw: string) {
+  return [...raw.matchAll(IDENTIFIER)].map(match => {
+    const prefix = raw.slice(0, match.index).trimEnd().replace(/[:=]\s*$/, '').trimEnd();
+    const role: AddressRole = /\b(?:contract|contrato|mint|token)(?:\s+address)?$/i.test(prefix) || /@\d+$/.test(match[0]) ? 'TOKEN'
+      : /\b(?:recipient|destinat[aá]rio|destino|receiving address|recipient address|enviar para|send to)$/i.test(prefix) ? 'RECIPIENT'
+      : /\b(?:wallet|carteira)(?:\s+address)?$/i.test(prefix) ? 'WALLET'
+      : 'UNKNOWN';
+    return { value: match[0], role };
+  });
+}
+
+/** Explicit single-purchase slots as evidence for validation. No catalog, routing or transaction decisions here.
+ * "comprar 100 USDT em ETH" gives a spend. "buy 0.5 ETH on Base" gives a target. Other language stays with the model. */
+export function purchaseSlots(raw: string) {
+  const clean = withoutIdentifiers(raw);
+  if (/\b(?:every|each|daily|weekly|todo|toda|cada|when|quando|if|then|depois|bridge|ponte|price|pre[cç]o|how much|quanto)\b/i.test(clean)) return null;
+  const buy = /\b(?:comprar|compre|compra|adquirir|buy|buying|purchase)\s+/i.exec(clean);
+  if (!buy) return null;
+  // Trailing whitespace on the masked text may include the target contract itself.
+  const clause = raw.slice(buy.index + buy[0].trimEnd().length).trimStart();
+  const target = /^(?:(\d+(?:[.,]\d+)?)\s+(?:de\s+)?)?([a-z0-9][\w.@-]*)/i.exec(clause);
+  if (!target) return null;
+  const token = (word: string) => word.replace(/\.+$/, '');
+  const first = token(target[2]!);
+  const tail = clause.slice(target[0].length);
+  const into = /^\s+(?:em|into|to|para|worth of)\s+([a-z0-9][\w.@-]*)/i.exec(tail);
+  const paid = /^\s+(?:with|using|com|usando)\s+(\d+(?:[.,]\d+)?)\s+([a-z0-9][\w.@-]*)/i.exec(tail);
+  if (target[1] && into && !networkIdentity(token(into[1]!))) {
+    return { spend: target[1], input: first, output: token(into[1]!), desired: null };
+  }
+  if (target[1] && !/^\s+(?:of|daquele|daquela|desse|dessa|de|each)\b/i.test(tail)) return { spend: null, input: null, output: first, desired: target[1] };
+  return paid ? { spend: paid[1]!, input: token(paid[2]!), output: first, desired: null } : null;
+}

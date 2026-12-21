@@ -14,7 +14,7 @@ import { compatiblePrivacySession, privacyWalletIssue } from '../privacy/vault';
 import { cloakAccessAction, cloakAccessReason, cloakAccessState, type CloakAccessState } from '../privacy/access';
 import { isV2Path, SIGN_IN } from './paths';
 import { admitCloak, cloakAccountFor, executeCloak, executeCloakBatch, forgetCloakRecords, linkCloakReads, lockCloak, prepareCloak, prepareCloakBatch, refreshCloak, unlockCloak, useCloak } from '../privacy/holder';
-import type { AmountRange, BatchItem, BatchPlan, OperationIntent, OperationPlan, PrivacyAsset, SwapOutput } from '../privacy/operations';
+import type { ExecutionStage, AmountRange, BatchItem, BatchPlan, OperationIntent, OperationPlan, PrivacyAsset, SwapOutput } from '../privacy/operations';
 import type { OperationRecord, OperationState } from '../privacy/journal';
 import { formatTokenAmount, parseTokenAmount } from '../domain/jupiter-authoring';
 import { readCloakHandoff, type CloakHandoff, type CloakSeed } from '../domain/cloak-intent';
@@ -29,7 +29,7 @@ import entryStyles from './private-entry.module.css';
 import { useKeptPortfolio } from './portfolio-store';
 import { holdingsOn } from './picker-balances';
 import { usePrivateOperationRunning } from '../privacy/activity';
-import { DepositWalletStep, useDepositWallet } from './private-deposit-wallet';
+import { useDepositWallet } from './private-deposit-wallet';
 
 type Language = 'EN' | 'PT';
 export type PrivatePrices = Partial<Record<PrivacyAsset, { readonly usd: string; readonly observedAt: string }>>;
@@ -378,29 +378,35 @@ const MESSAGES: Record<string, [string, string]> = {
   CLOAK_SWAP_QUOTE_INVALID: ['The swap quote was not usable. Nothing was swapped.', 'A cotação da troca não pôde ser usada. Nada foi trocado.'],
   CLOAK_SIMILAR_OPERATION_OPEN: ['The same payment is still being confirmed, on this or another device. Wait for its outcome before repeating it.',
     'O mesmo pagamento ainda está em confirmação, neste ou em outro dispositivo. Aguarde o resultado antes de repetir.'],
-  CLOAK_WALLET_DEPOSIT_UNSUPPORTED: ['Could not verify this deposit. Nothing was signed. Refresh and review again.', 'Não foi possível verificar o depósito. Nada foi assinado. Atualize e revise novamente.'],
-  CLOAK_LOOKUP_TABLE_REQUIRED: ['Cloak could not prepare this deposit for FloFi Wallet right now. Nothing was signed. Try again later, or deposit from an external wallet.',
-    'O Cloak não conseguiu preparar este depósito para a FloFi Wallet agora. Nada foi assinado. Tente mais tarde ou deposite de uma carteira externa.'],
+  CLOAK_WALLET_DEPOSIT_UNSUPPORTED: ['Deposit validation failed before transaction approval.', 'A validação do depósito falhou antes da autorização da transação.'],
+  CLOAK_LOOKUP_TABLE_REQUIRED: ['The required lookup table is unavailable. Review again later.',
+    'Tabela de endereços indisponível. Revise mais tarde.'],
   CLOAK_WALLET_CHANGED_TRANSACTION: ['Your wallet changed the transaction before signing it, so it was not sent. Turn off the wallet’s transaction add-ons for this deposit, or use another wallet.',
     'A carteira alterou a transação antes de assinar, e ela não foi enviada. Desative os complementos de transação da carteira para este depósito ou use outra carteira.'],
   CLOAK_TABLE_SIGNED_DEPOSIT_NOT_SENT: ['The deposit was not sent. Your wallet signed a setup transaction for it first, which may have cost a network fee and a small rent.',
     'O depósito não foi enviado. Antes dele a carteira assinou uma transação de preparação, que pode ter custado uma taxa de rede e um pequeno aluguel.'],
   CLOAK_DEPOSIT_RESIGNED: ['Your wallet signed this deposit more than once. FloFi is confirming which one landed; do not repeat it meanwhile.',
     'A carteira assinou este depósito mais de uma vez. O FloFi está confirmando qual foi efetivado; não repita enquanto isso.'],
-  CLOAK_OPERATION_REFUSED: ['Nothing was sent.', 'Nada foi enviado.'],
+  CLOAK_OPERATION_REFUSED: ['Operation could not be prepared.', 'Não foi possível preparar a operação.'],
+  CLOAK_REGISTRATION_FAILED: ['Cloak registration failed.', 'Falha ao registrar a conta no Cloak.'],
+  CLOAK_PROOF_FAILED: ['Could not generate the private proof.', 'Não foi possível gerar a prova privada.'],
+  CLOAK_PREPARATION_FAILED: ['Could not build the transaction.', 'Não foi possível montar a transação.'],
+  CLOAK_QUOTE_FAILED: ['Could not verify the Cloak risk quote.', 'Não foi possível verificar a avaliação de risco do Cloak.'],
+  CLOAK_SIGNED_NOT_SENT: ['Wallet response received. FloFi did not submit the deposit.', 'A carteira respondeu. O FloFi não enviou o depósito.'],
+  CLOAK_SIMULATION_FAILED: ['Solana simulation failed before signing.', 'A simulação na Solana falhou antes da assinatura.'],
   CLOAK_OUTCOME_UNKNOWN: ['FloFi could not confirm the outcome. It checks again on each refresh; do not repeat this operation meanwhile.',
     'O FloFi não conseguiu confirmar o resultado. Ele verifica de novo a cada atualização; não repita esta operação enquanto isso.'],
   CLOAK_RELAY_UNVERIFIED: ['The relay response could not be verified. Check your transaction history before taking any further action. Do not repeat this operation.',
     'Não foi possível verificar a resposta do relay. Confira o histórico de transações antes de prosseguir. Não repita esta operação.'],
   CLOAK_DEPOSIT_EXPIRING: ['Solana has no record of this deposit and its time to be confirmed has passed. Refresh to check for further evidence. Do not repeat this deposit.',
     'A Solana não tem registro deste depósito e o prazo para confirmá-lo passou. Atualize para buscar novas evidências. Não repita o depósito.'],
-  CLOAK_DEPOSIT_EXPIRED: ['This deposit was never confirmed and can no longer be. Nothing moved; you can deposit again.',
-    'Este depósito nunca foi confirmado e não pode mais ser. Nada foi movimentado; você pode depositar de novo.'],
-  CLOAK_NOT_SIGNED: ['This operation was left before your wallet signed it. Nothing was sent.', 'Esta operação foi abandonada antes de a carteira assinar. Nada foi enviado.'],
+  CLOAK_DEPOSIT_EXPIRED: ['This deposit was never confirmed and can no longer be. You can deposit again.',
+    'Este depósito nunca foi confirmado e não pode mais ser. Você pode depositar de novo.'],
+  CLOAK_NOT_SIGNED: ['Your wallet did not sign this operation.', 'A carteira não assinou esta operação.'],
   CLOAK_WALLET_SIGNATURE_INVALID: ['Your wallet returned a signature FloFi could not verify for this account. Nothing was sent. Check which account is active in the wallet.',
     'A carteira devolveu uma assinatura que o FloFi não conseguiu verificar para esta conta. Nada foi enviado. Confira qual conta está ativa na carteira.'],
   CLOAK_FINALITY_PENDING: ['Sent. Waiting for Solana to finalize it; Refresh checks again.', 'Enviada. Aguardando a Solana finalizar; Atualizar verifica de novo.'],
-  CLOAK_TRANSACTION_FAILED: ['Solana rejected the transaction. Nothing moved.', 'A Solana rejeitou a transação. Nada foi movimentado.'],
+  CLOAK_TRANSACTION_FAILED: ['Solana rejected the transaction. Fees may apply.', 'A Solana rejeitou a transação. Pode haver taxas.'],
   CLOAK_SWAP_REFUNDED: ['The swap timed out and the amount returned to your private balance, net of Cloak’s fee.', 'A troca expirou e o valor voltou ao saldo privado, menos a taxa do Cloak.'],
   CLOAK_BATCH_LINE_INVALID: ['Each recipient needs an address and an amount.', 'Cada destinatário precisa de um endereço e um valor.'],
   CLOAK_BATCH_DUPLICATE_RECIPIENT: ['A payee appears twice in this batch.', 'Um destinatário aparece duas vezes neste lote.'],
@@ -675,8 +681,8 @@ function minimumText(kind: OperationIntent['kind'], minimum: bigint, asset: Priv
   return language === 'PT' ? `Depósito mínimo: ${amount}.` : `Minimum deposit: ${amount}.`;
 }
 
-export function OperationComposer({ language, wallet, fixedKind, initial, beforeSign, onChangeSeed, blocked, onSettled, reviewIn, reviewHost }:
-  { language: Language; wallet: string; fixedKind?: boolean; initial?: ComposerSeed; onChangeSeed?: (seed: CloakSeed) => void; blocked?: boolean; beforeSign?: BeforeSign; onSettled?: (record: OperationRecord) => void;
+export function OperationComposer({ language, wallet, fixedKind, initial, beforeSign, onChangeSeed, blocked, onPhase, onSettled, reviewIn, reviewHost }:
+  { language: Language; wallet: string; fixedKind?: boolean; initial?: ComposerSeed; onChangeSeed?: (seed: CloakSeed) => void; blocked?: boolean; onPhase?: (phase: string) => void; beforeSign?: BeforeSign; onSettled?: (record: OperationRecord) => void;
     reviewIn?: ReviewIn | undefined;
     /** P09: where a Canvas card's Review is drawn (the private Canvas's dock); absent, the Review stays under the card's fields (Chat, Portfolio). */
     reviewHost?: HTMLElement | null | undefined }) {
@@ -697,22 +703,13 @@ export function OperationComposer({ language, wallet, fixedKind, initial, before
   const share = kind === 'withdraw' && /^(max|all|tudo)$/i.test(amount.trim()) ? 100
     : kind === 'withdraw' && amount === 'half' ? 50 : percentages.find(value => amount === value + '%');
   const selected = share && ready ? ready.portion(share) : null;
-  const displayed = !share ? amount : selected ? formatTokenAmount(String(selected), decimalsOf(effectiveAsset)) : '';
+  const [authorizing, setAuthorizing] = useState(false);
+  const displayed = plan && authorizing ? formatTokenAmount(String(plan.amount), decimalsOf(effectiveAsset)) : !share ? amount : selected ? formatTokenAmount(String(selected), decimalsOf(effectiveAsset)) : '';
   const [reviewedScan, setReviewedScan] = useState<typeof scan>(null);
   // Once Authorize was pressed the Review owns the operation: preparing another one would unmount its live stage or its outcome.
-  const [authorizing, setAuthorizing] = useState(false);
-  // P01 (BUILD-CLOAK-AUTHORIZATION-HOTFIX-001): a deposit is simulated only from a wallet the FloFi account holds. Until then the missing step
-  // (verify the wallet, or confirm the sign-in first) replaces Review, so Authorize is never offered for a deposit the gate would refuse.
+  // Access owns wallet verification. A direct or stale card still fails closed.
   const depositWallet = useDepositWallet(kind === 'deposit' && !initial?.scheduled && (status === 'ready' || status === 'refreshing') && address === wallet, wallet);
-  const [linkedNow, setLinkedNow] = useState(false);
   const walletBlocked = kind === 'deposit' && depositWallet.status !== 'LINKED';
-  // Once the verified wallet reads as linked, the step that held the focus is gone: the deposit's next action (Review here, or the Canvas
-  // footer's) takes it.
-  useEffect(() => {
-    if (!linkedNow || walletBlocked) return;
-    const frame = requestAnimationFrame(() => document.querySelector<HTMLElement>(`#${CSS.escape(formId)} button[type="submit"], button[form="${CSS.escape(formId)}"]`)?.focus());
-    return () => cancelAnimationFrame(frame);
-  }, [linkedNow, walletBlocked, formId]);
   function changeAmount(next: string) {
     setAmount(next); setPlan(null); setError(null);
     onChangeSeed?.({ ...fields, amount: next });
@@ -804,12 +801,9 @@ export function OperationComposer({ language, wallet, fixedKind, initial, before
         <input className={styles.select} autoComplete="off" spellCheck={false} value={recipient} onChange={event => { setRecipient(event.target.value); setPlan(null); onChangeSeed?.({ ...fields, recipient: event.target.value }); }}/></label>}
       {kind === 'swap' && <label className={styles.headActions}><span>{pt ? 'Tolerância de preço (100 = 1%)' : 'Price tolerance (100 = 1%)'}</span>
         <input className={styles.select} inputMode="numeric" value={slippage} onChange={event => { setSlippage(event.target.value); setPlan(null); onChangeSeed?.({ ...fields, slippage: event.target.value }); }}/></label>}
-      {kind === 'deposit' && <DepositWalletStep status={depositWallet.status} wallet={wallet} walletName={depositWallet.walletName} scope={depositWallet.scope} language={language}
-        check={depositWallet.check} onLinked={() => { setLinkedNow(true); setError(null); }}/>}
-      {kind === 'deposit' && linkedNow && depositWallet.status === 'LINKED' && !plan && <p className={styles.note} role="status" data-deposit-wallet-linked="">{pt
-        ? 'Carteira verificada e vinculada à sua conta FloFi. Agora revise o depósito.' : 'Wallet verified and linked to your FloFi account. Now review the deposit.'}</p>}
-      {/* Shown at composition and at Review, never twice at once. */}
-      {!plan && <p className={styles.note}>{disclosure(kind, pt)}</p>}
+      {walletBlocked && depositWallet.status !== 'CHECKING' && <p className={styles.note} role="status">{pt
+        ? 'Confirme a carteira pelo ícone do modo privado.' : 'Verify your wallet from the private mode icon.'}</p>}
+      {!plan && !reviewIn && <p className={styles.note}>{disclosure(kind, pt)}</p>}
       {/* P03: on a Canvas card the Review is the Canvas footer's one action (it submits this form); in Chat and Portfolio it stays here. */}
       {!initial?.scheduled && !reviewIn && <button type="submit" className={styles.primary} disabled={reviewDisabled}>{preparing ? pt ? 'Preparando…' : 'Preparing…' : pt ? 'Revisar' : 'Review'}</button>}
       {error && <p role="alert" className={styles.note}>{failure(error, pt)}</p>}
@@ -817,11 +811,10 @@ export function OperationComposer({ language, wallet, fixedKind, initial, before
     </form>
     {!beforeSign && <ScheduleButton expanded={!!initial?.scheduled} seed={{ ...initial?.frequency ? { frequency: initial.frequency } : {}, kind, asset: effectiveAsset, amount: displayed, recipient, output, slippage }} language={language}/>}
     {plan && (review => reviewHost ? createPortal(review, reviewHost) : review)(<OperationReview stale={reviewedScan !== scan} key={plan.id} {...beforeSign ? { beforeSign } : {}} plan={plan} language={language} onDone={record => { onSettled?.(record); }}
-      onAuthorizing={setAuthorizing} onReviewAgain={() => void prepare()} onWalletUnlinked={() => {
+      onPhase={onPhase} onAuthorizing={setAuthorizing} onReviewAgain={() => void prepare()} onWalletUnlinked={() => {
         setAuthorizing(false); setPlan(null); setError('CLOAK_WALLET_NOT_LINKED');
-        // The Review that held the focus is gone: the step that is missing takes it once read.
-        void depositWallet.check().then(() => requestAnimationFrame(() =>
-          document.querySelector<HTMLElement>(`#${CSS.escape(formId)} [data-deposit-wallet] :is(button, a)`)?.focus()));
+        void depositWallet.check();
+        document.querySelector<HTMLElement>('[data-private-entry]')?.focus();
       }} onCancel={() => {
         setAuthorizing(false); setPlan(null);
         // In the Canvas dock the Review disappears with its focus: the footer action that opened it takes the focus back.
@@ -850,7 +843,7 @@ export function disclosure(kind: OperationIntent['kind'], pt: boolean) {
   }
 }
 
-export function OperationReview({ plan, language, onDone, beforeSign, onCancel, onReviewAgain, stale, onAuthorizing, onWalletUnlinked }: { stale?: boolean; beforeSign?: BeforeSign; plan: OperationPlan; language: Language;
+export function OperationReview({ plan, language, onDone, beforeSign, onCancel, onReviewAgain, stale, onAuthorizing, onWalletUnlinked, onPhase }: { onPhase?: ((text: string) => void) | undefined; stale?: boolean; beforeSign?: BeforeSign; plan: OperationPlan; language: Language;
   /** P01: the gate refused the deposit's wallet as unlinked (nothing was asked of the wallet): the composer shows the verification step instead. */
   onWalletUnlinked?: () => void;
   /** P05: an expired Review's one action prepares a new Review from the same draft; without it, the Review only closes. */
@@ -858,8 +851,26 @@ export function OperationReview({ plan, language, onDone, beforeSign, onCancel, 
   /** True from Authorize until the Review is closed, or back at Review after a refusal that sent nothing. */
   onAuthorizing?: (authorizing: boolean) => void }) {
   const pt = language === 'PT', title = useId();
-  const stages: Record<string,string> = pt ? { claimed: 'Preparando', proving: 'Protegendo o pagamento', signing: 'Confirme na carteira', submitted: 'Enviado', settling: 'Aguardando confirmação' }
-    : { claimed: 'Preparing', proving: 'Securing payment', signing: 'Confirm in wallet', submitted: 'Submitted', settling: 'Waiting for confirmation' };
+  const prepare = pt ? 'Preparando operação' : 'Preparing operation';
+  const stages: Record<ExecutionStage,string> = {
+    admission: prepare, claimed: prepare, registration: pt ? 'Verificando registro' : 'Checking registration',
+    message: pt ? 'Confirme a mensagem na carteira' : 'Confirm the message in your wallet',
+    registering: pt ? 'Registrando no Cloak' : 'Registering with Cloak',
+    proving: pt ? 'Gerando prova privada' : 'Generating private proof',
+    building: pt ? 'Montando transação' : 'Building transaction',
+    quote: pt ? 'Verificando risco' : 'Checking risk quote',
+    table: pt ? 'Confirme a preparação na carteira' : 'Confirm setup in wallet',
+    setup: pt ? 'Preparando tabela de endereços' : 'Preparing lookup table',
+    validating: pt ? 'Validando e simulando' : 'Validating and simulating',
+    signing: pt ? 'Confirme na carteira' : 'Confirm in wallet',
+    signed: pt ? 'Verificando assinatura' : 'Checking signature',
+    submitting: pt ? 'Enviando à Solana' : 'Submitting to Solana',
+    submitted: pt ? 'Enviado' : 'Submitted',
+    confirming: pt ? 'Confirmando na Solana' : 'Confirming on Solana',
+    settling: pt ? 'Verificando resultado' : 'Checking outcome',
+    syncing: pt ? 'Atualizando saldo' : 'Refreshing balance',
+  };
+  const timings = useRef<Partial<Record<ExecutionStage,number>>>({});
   const [stage, setStage] = useState<'review' | 'running' | 'done'>('review'), [step, setStep] = useState(''), [record, setRecord] = useState<OperationRecord | null>(null);
   const [now, setNow] = useState(() => Date.now()), [error, setError] = useState<string | null>(null);
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1_000); return () => clearInterval(timer); }, []);
@@ -874,12 +885,21 @@ export function OperationReview({ plan, language, onDone, beforeSign, onCancel, 
     if (inFlight.current) return;
     inFlight.current = true;
     let release: void | (() => Promise<void>) | undefined;
+    let previous: ExecutionStage = 'admission', start = performance.now();
+    timings.current = {};
+    function measure(next?: ExecutionStage) {
+      const now = performance.now();
+      timings.current[previous] = (timings.current[previous] ?? 0) + Math.round(now - start);
+      if (next) { previous = next; start = now; setStep(stages[next]); onPhase?.(stages[next]); }
+    }
+    measure('admission');
     setStage('running'); setError(null); onAuthorizing?.(true);
     try {
       // Every refusal that needs no record comes first, so it cannot use up what `beforeSign` claims.
       if (beforeSign) await admitCloak([plan]);
       release = await beforeSign?.([plan.id]);
-      const settled = await executeCloak(plan, (value) => setStep(stages[value] ?? ''));
+      const settled = await executeCloak(plan, measure);
+      measure();
       if (settled.state === 'FAILED') await release?.().catch(() => undefined);
       setRecord(settled); setStage('done'); onDone(settled);
     } catch (cause) {
@@ -889,7 +909,7 @@ export function OperationReview({ plan, language, onDone, beforeSign, onCancel, 
       if (code === 'CLOAK_WALLET_NOT_LINKED' && onWalletUnlinked) { await release?.().catch(() => undefined); onWalletUnlinked(); return; }
       setError(code); setStage('review'); onAuthorizing?.(false);
     }
-    finally { inFlight.current = false; }
+    finally { inFlight.current = false; onPhase?.(''); }
   }
   return <section className={styles.panelBody} aria-labelledby={title}>
     <h3 id={title} ref={heading} tabIndex={-1} className={styles.panelTitle}>{pt ? 'Revisão' : 'Review'}</h3>
@@ -914,10 +934,15 @@ export function OperationReview({ plan, language, onDone, beforeSign, onCancel, 
     {/* P10: a refusal before the wallet was asked is said beside the action it answers, never below the outcome area. */}
     {error && <p role="alert" className={styles.note}>{failure(error, pt)}</p>}
     <div role="status">
-      {stage === 'running' && <p className={styles.note}>{pt ? 'Em andamento' : 'In progress'}{step ? ` · ${step}` : ''}</p>}
+      {stage === 'running' && <p className={styles.note}>{step}</p>}
       {record && <p><span className={styles.pill} data-tone={tone(record.state)}>{stateLabel(record.state, pt)}</span>
         {record.signature && !unconfirmedLink(record) && <> · <a className={styles.link} href={`https://solscan.io/tx/${record.signature}`} target="_blank" rel="noopener noreferrer"
           aria-label={pt ? 'Ver transação no Solscan (nova aba)' : 'View transaction on Solscan (new tab)'}>{record.signature.slice(0, 8)}…</a></>}</p>}
+      {record && record.code !== 'CLOAK_SIGNATURE_REJECTED' && <details className={styles.note} data-private-timings="">
+        <summary>{pt ? 'Detalhes' : 'Details'}</summary>
+        {Object.entries(timings.current).map(([name, ms]) => <div key={name} data-stage={name}>{stages[name as ExecutionStage]} · {ms} ms</div>)}
+        {record.code && <div>{record.code}</div>}
+      </details>}
       {/* Why it ended as it did, in words: a bare "Not executed" leaves the person guessing whether to try again. */}
       {record?.code && record.state !== 'FINALIZED' && <p className={styles.note}>{failure(record.code, pt)}</p>}
     </div>

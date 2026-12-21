@@ -40,32 +40,19 @@ export function useCloak(): CloakView {
 }
 export function cloakAccountFor(address: string) { return account && account.address === address ? account : null; }
 
-/**
- * BUILD-CLOAK-AUTHORIZATION-HOTFIX-001 (P01): whether the unlocked wallet may fund a deposit for the signed-in FloFi account (the server's
- * read of the same rule the execution gate applies). `managed`: FloFi Wallet (provider-held, linked by the provider, never by a proof here).
- * Null while no account is unlocked or after it changed during the read. Reads only: nothing is linked, signed or recorded.
- */
-export async function depositWalletStatus(): Promise<{ readonly address: string; readonly scope: string; readonly status: import('../app/cloak-execution-action').CloakDepositWallet;
+/** Entry checks the connected session before unlocking. Financial cards only read the unlocked account's eligibility. */
+export async function depositWalletStatus(entry?: { scope: string; session: SolanaSession }): Promise<{
+  readonly address: string; readonly scope: string; readonly status: import('../app/cloak-execution-action').CloakDepositWallet;
   readonly managed: boolean; readonly walletName: string } | null> {
   const current = account;
-  if (!current || current.expired.aborted) return null;
+  const session = entry?.session ?? current?.session, scope = entry?.scope ?? current?.accountId;
+  if (!session || !scope || !entry && current?.expired.aborted) return null;
+  const address = session.account.address;
   const { cloakDepositWalletStatus } = await import('../app/cloak-execution-action');
-  const status = await cloakDepositWalletStatus(current.accountId, current.address).catch(() => 'UNAVAILABLE' as const);
-  // FloFi Wallet is told by its own marker, not by whether its session is momentarily active.
-  const managed = (current.session.wallet as { isFloFiWallet?: unknown }).isFloFiWallet === true;
-  return current === account && !current.expired.aborted
-    ? { address: current.address, scope: current.accountId, status, managed, walletName: current.session.wallet.name } : null;
-}
-
-/**
- * P01: whether `address` is still the unlocked account's wallet in the provider itself (the Wallet Standard account list, read now), not in a
- * React state that may not have caught up with a switch made while the wallet was asked something.
- */
-export async function unlockedWalletLive(address: string): Promise<boolean> {
-  const current = cloakAccountFor(address);
-  if (!current || current.expired.aborted) return false;
-  const { isSolanaSessionActive } = await import('../wallet/solana-wallet');
-  return current === account && isSolanaSessionActive(current.session);
+  const status = await cloakDepositWalletStatus(scope, address).catch(() => 'UNAVAILABLE' as const);
+  const managed = (session.wallet as { isFloFiWallet?: unknown }).isFloFiWallet === true;
+  return entry || current && current === account && !current.expired.aborted
+    ? { address, scope, status, managed, walletName: session.wallet.name } : null;
 }
 
 /**
@@ -201,8 +188,14 @@ export async function executeCloak(plan: OperationPlan, progress?: ExecutionProg
   const current = account;
   if (!current) throw new Error('CLOAK_ACCOUNT_LOCKED');
   const { executeOperation } = await import('./operations');
-  try { return await trackPrivateOperation(() => executeOperation(current, plan, progress, batchId)); }
-  finally { if (account === current) void refreshCloak(); }
+  return trackPrivateOperation(async () => {
+    const outcome = await executeOperation(current, plan, progress, batchId);
+    if (account !== current) return outcome;
+    progress?.('syncing');
+    await refreshCloak();
+    // Refresh can settle a previously uncertain broadcast from the verified note.
+    return account === current ? view.records.find(record => record.id === outcome.id) ?? outcome : outcome;
+  });
 }
 
 /**

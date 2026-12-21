@@ -209,3 +209,13 @@ it('allows Cloak index and public RPC reads only on enabled product documents', 
     expect(sources('/app')).not.toContain('api.mainnet-beta.solana.com');
   } finally { vi.unstubAllEnvs(); }
 });
+
+it('allows blob workers only for the enabled Cloak product, never as scripts', () => {
+  const env = { VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_REF: 'staging' };
+  const policy = (privacyReads: boolean, enabled = true) => directives(productPagePolicy(cspNonce(),
+    { frameAncestors: null, privacyReads }, enabled ? env : {}));
+  expect(policy(true).get('worker-src')).toBe("'self' blob:");
+  expect(policy(true).get('script-src')).not.toContain('blob:');
+  expect(policy(false).has('worker-src')).toBe(false);
+  expect(policy(true, false).has('worker-src')).toBe(false);
+});
