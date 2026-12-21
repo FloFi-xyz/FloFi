@@ -166,7 +166,7 @@ describe('BUILD-FLOFI-MAINNET-EXEC-002 compact chat Review', () => {
     expect(MATERIAL_STEP_DETAILS.slice(6, 6 + JUPITER_PERPS_MATERIAL_DETAILS.length)).toEqual(JUPITER_PERPS_MATERIAL_DETAILS);
     // V2 UX cleanup 001 (owner decision): what leaves the wallet, a spend ceiling and the risk after the step stay visible too.
     expect(MATERIAL_STEP_DETAILS.slice(6 + JUPITER_PERPS_MATERIAL_DETAILS.length)).toEqual(['Budget', 'Total from your wallet', 'Spends at most', 'LTV after',
-      'Liquidation LTV', 'Debt ratio after', 'Liquidation threshold', 'FloFi limit (half of the liquidation limit)']);
+      'Liquidation LTV', 'Debt ratio after', 'Liquidation threshold', 'FloFi limit (half of the liquidation limit)', 'Jupiter minimum before network fee', 'Transfer and FloFi fee']);
     const budget = visible(renderToStaticMarkup(createElement(ConversationReviewCard, { review: review({ steps: [step({ details: [
       { label: 'Budget', value: '2.016000000000000001 USDC', amount: 'up' as const }, { label: 'Operation amount', value: '2 USDC', amount: 'down' as const }] })] }), language: 'EN' })));
     expect(budget).toContain('<div data-wrap="true" data-detail="Budget"><dt>Budget</dt><dd title="2.016000000000000001 USDC">2.01601 USDC</dd></div>');

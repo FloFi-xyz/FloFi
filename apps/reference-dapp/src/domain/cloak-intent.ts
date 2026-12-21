@@ -7,7 +7,9 @@
 export type CloakSeed = { readonly kind: 'deposit' | 'transfer' | 'withdraw' | 'swap' | 'balance' | 'batch'; readonly asset?: 'SOL' | 'USDC' | 'USDT' | 'BRS';
   readonly amount?: string; readonly recipient?: string; readonly output?: 'USDC' | 'USDT';
   /** BUILD-PRIVACY-005: a private batch, one "<cloak_ address> <amount>" per line. */
-  readonly lines?: string; readonly slippage?: string; readonly minimum?: string; readonly next?: CloakSeed; readonly scheduled?: boolean; readonly frequency?: 'DAILY' | 'WEEKLY' | 'MONTHLY' };
+  readonly lines?: string; readonly slippage?: string; readonly minimum?: string; readonly next?: CloakSeed; readonly scheduled?: boolean; readonly frequency?: 'DAILY' | 'WEEKLY' | 'MONTHLY';
+  /** BUILD-FLOFI-PRODUCT-EVOLUTION-001 (P07): a withdrawal the person sent "to my public wallet/balance": the card proposes the connected wallet, shown in Review. */
+  readonly ownWallet?: true };
 
 const AMOUNT = String.raw`([0-9]+(?:[.,][0-9]+)?|max|all|tudo)`, ASSET = String.raw`(SOL|USDC|USDT|BRS)`;
 const CLOAK_ADDRESS = /\bcloak_[1-9A-HJ-NP-Za-km-z]{40,120}\b/, SOLANA_ADDRESS = /(?:^|\s)([1-9A-HJ-NP-Za-km-z]{32,44})(?=\s|[.!?]?$)/;
@@ -32,6 +34,9 @@ const DEPOSIT = /\b(?:deposit|shield|add|put|move)\b.*\b(?:private\s+balance|clo
 // Whole verbs only: "vendor", "seller", "retirement" and names are not requests.
 const WITHDRAW = /\b(?:withdraw(?:s|ing|al)?|unshield|cash\s+out)\b|\b(?:sac(?:ar|o|a|ue)|saqu(?:e|ei|em)|retir(?:ar|o|a|e)|resgat(?:ar|o|a|e))\b/i;
 const SWAP = /\b(?:swap\w*|trade\w*|convert\w*|troc\w*|troqu\w*|sell(?:s|ing)?|vend(?:a|e|er|o))\b/i;
+// P07: the person's own public side ("to my public wallet", "para o saldo público"): a withdrawal from the private balance, never a private send.
+const OWN_PUBLIC = /\b(?:to|into)\s+(?:my\s+)?(?:own\s+)?(?:public\s+(?:wallet|balance|address|account|funds)|(?:solana\s+)?wallet)\b|\bpara\s+(?:o\s+|a\s+)?(?:meu\s+|minha\s+)?(?:saldo\s+p[úu]blico|carteira(?:\s+p[úu]blica)?|conta\s+p[úu]blica|endere[çc]o\s+p[úu]blico)\b/i;
+const SOL_TARGET = /\b(?:to|into|for|para|por|em)\s+(?:(?:my|meu|minha|o|a|public|p[úu]blic[oa])\s+)*SOL\b/i;
 const SEND = /\b(?:send|pay|transfer)\b.*\b(?:privately|private(?:ly)?\s+(?:transfer|payment)|using\s+cloak|via\s+cloak)\b|\b(?:envi|pag|transfer)\w*\b.*\b(?:de\s+forma\s+privada|privadamente|com\s+privacidade|usando\s+(?:o\s+)?cloak)\b/i;
 
 // A schedule is asked for with a scheduling verb or an "every …" phrase. "My monthly salary" or "daily expenses" describe a payment.
@@ -44,6 +49,9 @@ function recurrence(text: string): CloakSeed['frequency'] {
   if (/\b(?:monthly|every month|mensal(?:mente)?|todo m[eê]s)\b/i.test(text)) return 'MONTHLY';
   return undefined;
 }
+
+/** P07: the message sends funds to the person's own public wallet or balance (a withdrawal when it starts from the private balance). */
+export const ownPublicDestination = (text: string) => OWN_PUBLIC.test(text.normalize('NFKC'));
 
 export function parseCloakIntent(text: string): CloakSeed | null {
   const seed = localIntent(text), frequency = recurrence(text);
@@ -61,6 +69,18 @@ function localIntent(text: string): CloakSeed | null {
   if (BLOCKED.test(t) || /[-+]\s*\d|\d\s*%|\b\d+[eE][+-]?\d+\b/.test(t.replace(CLOAK_ADDRESS, ''))) return null;
   // "Move 5 USDC from my private balance to my wallet" takes money OUT: never a deposit (asked again rather than guessed).
   const outbound = /\bfrom\s+(?:my\s+|the\s+)?(?:private\s+(?:balance|account|funds)|cloak)\b|\b(?:do|da)\s+(?:meu\s+|minha\s+)?(?:saldo\s+privado|conta\s+privada|cloak)\b/i.test(t);
+  // P07: private funds sent to the person's own public wallet ("transfer/move/send … to my public wallet", or a "swap" of private SOL into
+  // public SOL) is Cloak's public withdrawal of that asset, not a private send and never a swap into another token.
+  const sameAssetSwap = SWAP.test(t) && SOL_TARGET.test(t) && !/\b(?:USDC|USDT|BRS)\b/i.test(t);
+  if ((outbound || PRIVATE.test(t)) && (OWN_PUBLIC.test(t) || sameAssetSwap) && !(t.match(/cloak_/gi) ?? []).length && !/\b0x[0-9a-fA-F]{40}\b/.test(t)
+    && (!SWAP.test(t) || sameAssetSwap) && !/\b(?:payroll|batch|lote|folha)\b/i.test(t) && !/\b(?:deposit\w*|depositar|deposite|dep[óo]sito|shield)\b/i.test(t)) {
+    const recipient = t.match(SOLANA_ADDRESS)?.[1];
+    const named = sameAssetSwap ? 'SOL' : asset;
+    if (new Set((t.match(/\b(?:SOL|USDT|USDC|BRS)\b/gi) ?? []).map(symbol => symbol.toUpperCase())).size > 1) return null;
+    const half = /\b(?:half|metade)\b/i.test(t);
+    return { kind: 'withdraw', ...named ? { asset: named } : {}, ...half ? { amount: 'half' } : amount && !/^(max|all|tudo)$/.test(amount) ? { amount } : {},
+      ...recipient ? { recipient } : { ownWallet: true as const } };
+  }
   if (outbound && !WITHDRAW.test(t) && !SWAP.test(t) && !(SEND.test(t) || PRIVATE.test(t) && TRANSFER.test(t))) return null;
   const deposit = DEPOSIT.test(t) || PRIVATE.test(t) && INBOUND.test(t);
   const transfer = SEND.test(t) || PRIVATE.test(t) && TRANSFER.test(t);
@@ -212,7 +232,7 @@ export function privateAgentQuestion(seed: CloakSeed, language: 'EN' | 'PT') {
   else {
     if (!seed.amount) missing.push('AMOUNT');
     if (seed.kind === 'transfer' && !seed.recipient) missing.push('RECIPIENT');
-    if (seed.kind === 'withdraw' && !seed.recipient) missing.push('PUBLIC_ADDRESS');
+    if (seed.kind === 'withdraw' && !seed.recipient && !seed.ownWallet) missing.push('PUBLIC_ADDRESS');
   }
   if (seed.scheduled) missing.push('SCHEDULE');
   if (seed.next) missing.push('NEXT_STEP');

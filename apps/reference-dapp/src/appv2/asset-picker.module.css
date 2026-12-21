@@ -216,3 +216,6 @@
 .localDialog::backdrop { background: rgba(4, 27, 61, .32); }
 .localDialog:has(> .picker) { width: min(320px, calc(100vw - 24px)); border: 0; padding: 0; }
 .localDialog > .picker { width: 100%; height: clamp(240px, calc(100dvh - 32px), 350px); }
+
+.privatePicker { position: absolute; top: 0; left: calc(100% + 12px); z-index: 1; }
+:global(.react-flow__node-privateStep):has(> .privatePicker) { z-index: 1001 !important; }

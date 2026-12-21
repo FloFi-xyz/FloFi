@@ -62,7 +62,7 @@ import { lintWorkflow } from '@defi-workflow-engine/reference-linter';
 import { workflowSequence } from './workflow-sequence';
 import { networkCapabilityProfile } from './intelligence/capability-api';
 import { lookupAsset } from './intelligence/asset-resolution';
-import { alternativeSource, amountSource, type AwaitingAmount } from './amount-shortcuts';
+import { alternativeSource, amountSource, amountBalance, relativeShortcut, shortcutFigure, workflowTouches, NATIVE_FEE_RESERVE, type AwaitingAmount } from './amount-shortcuts';
 import { intelligenceCopy } from './intelligence/copy';
 import { planGoal, type Goal, type GoalField, type GoalPlan, type GoalStep } from './intelligence/goal-planner';
 import { copilotNetworksFor, lendingOffers, solanaLendingOffers } from './authoring-capabilities';
@@ -1318,12 +1318,44 @@ export function awaitingAmount(state: CopilotConversation): AwaitingAmount | nul
   const carried = new Set<string>(draft.extras?.carried ?? []), validated = draft.validated ?? [];
   const settled = (field: string, value: string) => carried.has(field) || validated.some(entry => entry.step === 0 && entry.field === field && entry.value === value);
   if (!settled(fields.network, spent.network) || !settled(fields.asset, spent.asset)) return null;
-  // Aave: only a reserve this market lists for supplying on that network (FloFi would otherwise refuse after the amount).
-  if (spent.kind === 'SUPPLY' && !lendingOffers('supply').some(offer => offer.network.copilot === spent.network && offer.asset.toLowerCase() === spent.asset!.toLowerCase())) return null;
+  // Only admitted supply assets. Debt and withdrawal shares are always position-specific.
+  if (spent.kind === 'SUPPLY' && !(spent.network === 'SOLANA' ? solanaLendingOffers('supply') : lendingOffers('supply')).some(offer => offer.network.copilot === spent.network && offer.asset.toLowerCase() === spent.asset!.toLowerCase())) return null;
   return { field: 'amount', action: spent.kind, asset: spent.asset, network: spent.network as CopilotNetworkId, question: draft.question,
     ...action.type === 'SWAP' && action.outputAsset && action.outputAsset !== 'OTHER' && settled('outputAsset', action.outputAsset) ? { canBridge: true as const } : {},
     ...draft.relative ? { relative: draft.relative } : {} };
 }
+/** Complete only the engine's grounded wallet amount slot. Never add a fictitious user turn, or give balance data
+ * to the model for clarification. The resulting exact-input proposal takes the normal simulation and review path. */
+export function resolveWalletShare(state: CopilotConversation, env: CopilotEnvironment, portfolio: import('./wallet-portfolio').WalletPortfolio): Result | null {
+  const request = awaitingAmount(state), draft = state.draft;
+  if (!draft || !request?.relative || (env.surface ?? 'WEB') !== 'WEB' || activeNetworkScope() !== 'PUBLIC_MAINNET'
+    || contextChange(draft.snapshot, snapshotOf(env))) return null;
+  const source = amountSource(request);
+  if (!source || workflowTouches(env.workflow, source)) return null;
+  const evm = source.ecosystem === 'evm', signer = evm ? env.wallet : env.verified?.solanaOwner;
+  const accounts = portfolio.accounts.filter(account => account.ecosystem === source.ecosystem);
+  if (!signer || accounts.length !== 1 || (evm ? accounts[0]!.address.toLowerCase() !== signer.toLowerCase() : accounts[0]!.address !== signer)) return null;
+  const read = amountBalance(portfolio, source);
+  if (read.kind !== 'READY' || !read.observedAt) return null;
+  const age = (env.now ?? Date.now()) - Date.parse(read.observedAt);
+  if (!Number.isFinite(age) || age < -30_000 || age > 60_000) return null;
+  const share = relativeShortcut(read.units, source, request.relative);
+  if (!share.amount) return null;
+  const intent = patchIntent(draft.intent, { amount: share.amount });
+  const result = tallied(resolveIntent(intent, { ...state, clarifications: 0,
+    transcript: state.transcript.at(-1)?.role === 'assistant' ? state.transcript.slice(0, -1) : state.transcript }, env, null,
+    { ...draft.extras, carried: [...draft.extras?.carried ?? [], 'amount'] }), env);
+  if (!result.reply.command) return result;
+  const pt = state.language === 'PT', relative = request.relative;
+  const portion = relative.kind === 'ALL' ? (pt ? 'Saldo disponível' : 'Available balance') : relative.kind === 'FRACTION'
+    ? `${relative.numerator}/${relative.denominator}` : `${pt ? relative.percent.replace('.', ',') : relative.percent}%`;
+  const format = (units: bigint) => shortcutFigure(units, source.decimals, source.symbol, pt ? 'PT' : 'EN', false);
+  const reserve = source.native ? NATIVE_FEE_RESERVE[source.chain] : null;
+  const note = [portion, format(share.units), COPILOT_NETWORK_LABEL[request.network], ...reserve
+    ? [pt ? `Reserva para taxas de rede de ${format(reserve)}` : `${format(reserve)} reserved for network costs`] : []].join(' · ');
+  return { ...result, reply: { ...result.reply, notes: [note, ...result.reply.notes] } };
+}
+
 /** A reply that is only a number answers Flofi's amount question, when it has exactly one reading. */
 const BARE_AMOUNT = /^\s*(\d+(?:[.,]\d+)*)\s*(usdc|usdg|weth|eth|sol|usdt|devusdc)?\s*[.!]?\s*$/i;
 function bareAmount(text: string): string | null {
@@ -2338,7 +2370,9 @@ function resolveIntentCore(intent: CopilotIntentV2, state: CopilotConversation, 
       const expected = intent.missing.map(field => field === 'asset' && state.draft?.expected?.length === 1 ? state.draft.expected[0]! : field);
       const amountFill = kept.kind === 'ACTION' && expected.length === 1 && expected[0] === 'amount' && kept.action.type !== 'LIQUIDITY';
       return question(state, m, text, intent.options.flatMap(option => lendingProse(state, option) ?? []),
-        { intent: kept, expected, validated: validatedDraftFields(kept, segmentText(state)), options: [], amountFill, snapshot: snapshotOf(env), ...state.draft?.extras ? { extras: state.draft.extras } : {} });
+        { intent: kept, expected, validated: validatedDraftFields(kept, segmentText(state)), options: [], amountFill, snapshot: snapshotOf(env),
+          ...amountFill && kept.kind === 'ACTION' && newestRelative(state, inputAssetOf(kept.action)) ? { relative: newestRelative(state, inputAssetOf(kept.action))! } : {},
+          ...state.draft?.extras ? { extras: state.draft.extras } : {} });
     }
     case 'QUESTION': {
       let step: WorkflowStep | null = null;
@@ -2434,6 +2468,30 @@ function resolveIntentCore(intent: CopilotIntentV2, state: CopilotConversation, 
         (action.type === 'BRIDGE' ? action.sourceNetwork : action.network) === null))
         return authorSequence(intent, null, actions, state, env, [], extras);
       const carried = new Set<CarriedField>(extras.carried ?? []);
+      // A balance must belong to a user-grounded network, even when the agent supplied a plausible
+      // default. Only infer the unique native home of the person's own asset, never a preferred EVM chain.
+      if (intent.kind === 'ACTION' && !intent.reuse && !extras.target && !extras.planned && !extras.market
+        && (env.surface ?? 'WEB') === 'WEB' && activeNetworkScope() === 'PUBLIC_MAINNET') {
+        const action = intent.action, asset = inputAssetOf(action);
+        if ((action.type === 'SWAP' || action.type === 'TRANSFER' || action.type === 'SUPPLY' || action.type === 'BRIDGE')
+          && asset && asset !== 'OTHER' && !carried.has('amount') && newestRelative(state, asset)) {
+          const field = action.type === 'BRIDGE' ? 'sourceNetwork' : 'network', network = inputNetworkOf(action);
+          const words = maskSavedRecipients(segmentText(state), env.recipients ?? []);
+          const named = mentionedNetworks(words).filter(id => action.type !== 'BRIDGE' || id !== action.destinationNetwork);
+          const native = nativeAssetNetwork(asset);
+          if (!carried.has(field) && !mentionsTestNetwork(words)) {
+            const source = named.length === 1 ? named[0] : !named.length && native && (!network || network === native) ? native : null;
+            if (source && (!network || network === source)) {
+              if (source === native) carried.add(field);
+              actions = [{ ...action, [field]: source }];
+            } else if ((!network || network === 'OTHER' || !named.includes(network)) && !(action.type === 'SUPPLY' && solanaLendingTalk(words))) {
+              const expected = [field] as const;
+              return question(state, m, language === 'PT' ? `Em qual rede está seu saldo de ${asset}?` : `Which network holds your ${asset}?`, [],
+                { intent, expected, validated: validatedDraftFields(intent, words), options: [], amountFill: false, snapshot: snapshotOf(env), extras });
+            }
+          }
+        }
+      }
       let notes: string[] = [];
       if (intent.kind === 'ACTION' && intent.reuse && (env.agent || REUSE_CUE.test(segmentText(state)))) {
         const resolution = target(intent.reuse.from, 'REUSE');

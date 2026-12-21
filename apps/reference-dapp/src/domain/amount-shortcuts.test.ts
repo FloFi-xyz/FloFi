@@ -6,7 +6,7 @@
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { amountBalance, amountShortcuts, amountSource, shortcutAnswer, shortcutFigure, workflowTouches, type AmountSource } from './amount-shortcuts';
-import { awaitingAmount } from './copilot-conversation';
+import { awaitingAmount, finishAgentTurn, resolveWalletShare, startTurn } from './copilot-conversation';
 import { CopilotSession, act, intent } from './copilot-session.test-harness';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from './intelligence/intelligence.test-harness';
 import { setActiveNetworkScope } from './network-scope';
@@ -161,5 +161,48 @@ describe('the structured question a shortcut answers', () => {
     const aave = new CopilotSession();
     aave.say('supply eth on aave on base', intent.action(act.lending('SUPPLY', { network: 'BASE', asset: 'ETH', amount: null })));
     expect(awaitingAmount(aave.state)).toBeNull();
+  });
+});
+
+describe('wallet-relative Copilot proposals on public mainnets', () => {
+  const solana = '7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV';
+  const recipient = '0x3333333333333333333333333333333333333333';
+  const agent = (words: string, action: Record<string, unknown>, units = '2000000003') => {
+    const s = new CopilotSession();
+    s.verified = { orcaPrice: null, solanaOwner: solana, orcaPositions: null, remaining: [] };
+    const env = { ...s.env(), agent: true, canvasDrafts: true, now: Date.parse(network().observedAt!) };
+    const start = startTurn(s.state, words, env);
+    if (start.kind !== 'REMOTE') throw Error(JSON.stringify(start.reply));
+    const { next, reply } = finishAgentTurn(start.turn, { ok: true, text: '', lifecycle: null, intent: intent.action(action) }, env);
+    expect(reply.kind, reply.text).toBe('CLARIFICATION');
+    const request = awaitingAmount(next);
+    expect(request?.relative, reply.text).toBeDefined();
+    const source = amountSource(request!)!;
+    const chain = { chain: source.chain, ecosystem: source.ecosystem };
+    const read = { ...portfolio([network({ ...chain, id: source.networkId })],
+      [holding({ ...source, units, displayUnits: units })]), accounts: [{ ecosystem: source.ecosystem, address: source.ecosystem === 'evm' ? env.wallet! : solana }] };
+    return { env, next, read };
+  };
+  it.each([
+    ['Swap half of my SOL for USDC.', act.swap({ network: 'SOLANA', inputAsset: 'SOL', outputAsset: 'USDC' }), '1.000000001'],
+    ['Troque metade das minhas SOL por USDC.', act.swap({ inputAsset: 'SOL', outputAsset: 'USDC' }), '1.000000001'],
+    [`Send 25% of my ETH on Base to ${recipient}`, act.transfer({ network: 'BASE', asset: 'ETH', recipient, amount: '25' }), '0.500000000000000001'],
+    ['Deposit 50% of my USDC into Aave on Base.', act.lending('SUPPLY', { network: 'BASE', asset: 'USDC' }), '1000.000001'],
+    ['Swap one third of my USDC for ETH on Base.', act.swap({ network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH' }), '666.666667'],
+    ['Bridge all my available BRS from Solana to Base.', act.bridge({ sourceNetwork: 'SOLANA', destinationNetwork: 'BASE', asset: 'BRS' }), '2000.000003'],
+  ] as const)('uses the exact signer balance to propose %s', (words, action, expected) => {
+    const { env, next, read } = agent(words, action, action.type === 'TRANSFER' ? '2000000000000000007' : undefined);
+    const result = resolveWalletShare(next, env, read);
+    expect(result?.reply.kind, JSON.stringify(result?.reply, (_, v) => typeof v === 'bigint' ? String(v) : v)).toBe('PROPOSAL');
+    expect(result?.reply.sentence).toContain(expected);
+    expect(result?.next.transcript.filter(t => t.role === 'user').map(t => t.text)).toEqual([words]);
+  });
+  it('drops stale balances, other signers and superseded requests before preparing a command', () => {
+    const { env, next, read } = agent('Swap half my USDC for ETH on Base', act.swap({ network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH' }));
+    expect(resolveWalletShare(next, { ...env, now: env.now + 60001 }, read)).toBeNull();
+    expect(resolveWalletShare(next, { ...env, wallet: recipient }, read)).toBeNull();
+    expect(resolveWalletShare(next, { ...env, workflow: { ...env.workflow } }, read)).toBeNull();
+    expect(resolveWalletShare(next, env, { ...read, accounts: [{ ecosystem: 'evm', address: recipient }] })).toBeNull();
+    expect(resolveWalletShare(next, env, { ...read, holdings: [holding({ displayBasis: 'SCALED_UI_AMOUNT' })] })).toBeNull();
   });
 });

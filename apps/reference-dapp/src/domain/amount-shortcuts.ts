@@ -22,7 +22,7 @@ import type { PortfolioNetworkId, WalletPortfolio } from './wallet-portfolio';
 import type { Workflow } from './initial-workflow';
 import { canonicalStablecoin, displayPriceAsset } from './price-assets';
 import { stepAssets } from './workflow-sequence';
-import { relativeBasisPoints, type RelativeAmount } from './relative-amount';
+import { relativeUnits, type RelativeAmount } from './relative-amount';
 
 /** What FloFi is waiting for: the amount of one single action that spends a wallet balance (never a cap on a future output). */
 export type AwaitingAmount = { readonly field: 'amount'; readonly action: 'SWAP' | 'BRIDGE' | 'TRANSFER' | 'SUPPLY'; readonly asset: string;
@@ -166,15 +166,11 @@ export function relativeShortcut(units: bigint, source: Pick<AmountSource, 'deci
   { readonly units: bigint; readonly amount: string | null; readonly shortfall: RelativeShortfall | null } {
   const none = (shortfall: RelativeShortfall) => ({ units: 0n, amount: null, shortfall });
   if (units <= 0n) return none('ZERO');
-  const step = source.decimals > SHORTCUT_DECIMALS ? 10n ** BigInt(source.decimals - SHORTCUT_DECIMALS) : 1n;
-  const floor = (value: bigint) => value - value % step;
   const reserve = source.native ? NATIVE_FEE_RESERVE[source.chain] ?? null : 0n;
   if (reserve === null) return none('NO_RESERVE');
   const spendable = units > reserve ? units - reserve : 0n;
-  const share = relativeBasisPoints(relative) === 10_000n && !source.native ? spendable : floor(units * relativeBasisPoints(relative) / 10_000n);
-  // A percentage the fee reserve does not leave room for is not shrunk silently (chat review M3).
-  if (relative.kind === 'PERCENT' && share > spendable || spendable === 0n) return none('RESERVE');
-  const value = share <= spendable ? share : floor(spendable);
+  const value = relative.kind === 'ALL' ? spendable : relativeUnits(units, relative);
+  if (value > spendable || spendable === 0n) return none('RESERVE');
   const amount = shortcutAnswer(value, source.decimals);
   return amount ? { units: value, amount, shortfall: null } : none('UNREPRESENTABLE');
 }

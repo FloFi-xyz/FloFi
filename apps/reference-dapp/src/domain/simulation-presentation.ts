@@ -81,7 +81,7 @@ export type FeeTreatment = 'ADDITIONAL' | 'CEILING' | 'INCLUDED' | 'COMPONENT' |
  * the public UI, a Review shows each one as a plain row when the simulation provides it (labels and values unchanged; display only).
  */
 export const REVIEW_COST_AND_RISK_DETAILS: readonly string[] = Object.freeze(['Budget', 'Total from your wallet', 'Spends at most', 'Health factor after',
-  'LTV after', 'Liquidation LTV', 'Debt ratio after', 'Liquidation threshold', 'FloFi limit (half of the liquidation limit)']);
+  'LTV after', 'Liquidation LTV', 'Debt ratio after', 'Liquidation threshold', 'FloFi limit (half of the liquidation limit)', 'Jupiter minimum before network fee', 'Transfer and FloFi fee']);
 /** V2 UX cleanup 001 (review: wallet-execution): a step's own material facts (the chat Review's `MATERIAL_STEP_DETAILS` shows them too). */
 export const REVIEW_STEP_FACTS: readonly string[] = Object.freeze(['Token mint', 'Step status', 'Funded by', 'Bound amount']);
 /** V2 UX cleanup 001 (owner decision): a new position's price range as the Review binds it (after tick rounding); never on a position-management Review. */
@@ -821,8 +821,21 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       }
       // ADR-0010 §4: with Pimlico's Kora fee payer the owner pays no SOL; the network fee is the exact token amount it repays (its ceiling).
       const kora = q.format === 'gryloo.jupiter-review.v1' ? q.gas : undefined;
-      if (kora) koraFee(s, kora);
-      else {
+      if (kora) {
+        koraFee(s, kora);
+        // Jupiter enforces a gross output floor. Kora then debits a fixed amount, possibly from the same token account.
+        if (s && kora.token.mint === q.output.mint && s.minimum) {
+          const net = BigInt(q.quote.otherAmountThreshold) - BigInt(kora.amount);
+          s.resultLabel = 'Simulated output before network fee';
+          s.details.push({ label: 'Jupiter minimum before network fee', value: s.minimum, amount: 'down' });
+          s.minimum = net < 0n ? null : simulationAmount(net.toString(), q.output.decimals, tokenOut);
+          if (net < 0n) s.details.push({ label: 'Spends at most', value: simulationAmount((-net).toString(), q.output.decimals, tokenOut)!, amount: 'up' });
+        }
+        if (s && kora.token.mint === q.input.mint) {
+          const total = BigInt(q.amount) + BigInt(kora.amount);
+          s.details.push({ label: 'Total from your wallet', value: simulationAmount(total.toString(), q.input.decimals, tokenIn)!, amount: 'up' });
+        }
+      } else {
         fee('Estimated network fee', q.estimatedFeeLamports, 9, 'SOL', undefined, 'ADDITIONAL');
         if (BigInt(q.simulationResult.accountCreationLamports) > 0n) fee('Account deposits', q.simulationResult.accountCreationLamports, 9, 'SOL', 'Account rent, separate from network fees.', 'ADDITIONAL');
       }
@@ -971,8 +984,11 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the FloFi fee is collected in this same transaction, on top: the recipient still receives exactly the
       // amount, and the wallet sends the amount plus the fee (both bound into the reviewed bytes).
       if (s && q.platformFee) {
-        const debit = simulationAmount((BigInt(q.amount) + BigInt(q.platformFee.amount)).toString(), q.asset.decimals, symbol);
-        s.details.push({ label: 'Recipient receives', value: amount ?? '—' }, { label: 'Total from your wallet', value: debit ?? '—', amount: 'up' });
+        const separateToken = q.gas && q.gas.token.mint !== q.asset.mint;
+        const total = BigInt(q.amount) + BigInt(q.platformFee.amount) + (q.gas && !separateToken ? BigInt(q.gas.amount) : 0n);
+        const debit = simulationAmount(total.toString(), q.asset.decimals, symbol);
+        s.details.push({ label: 'Recipient receives', value: amount ?? '—' },
+          { label: separateToken ? 'Transfer and FloFi fee' : 'Total from your wallet', value: debit ?? '—', amount: 'up' });
       }
       // ADR-0010 §4: with Pimlico's Kora fee payer the owner pays no SOL (Kora also advances any recipient account rent, inside the token fee).
       if (q.gas) koraFee(s, q.gas);

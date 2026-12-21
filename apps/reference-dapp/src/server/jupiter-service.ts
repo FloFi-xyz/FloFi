@@ -45,9 +45,9 @@ const reviewOf = <T extends SolanaSwapReview['format']>(review: SolanaSwapReview
  * payer and the owner's token repayment; native stays the default and is built first, exactly as before.
  */
 export const jupiterAdapter = (http: JupiterHttp, kora: KoraGas | null = null): SolanaSwapAdapter => ({ runtime: requireSolanaSwapRuntime(JUPITER_SOLANA_MAINNET.chain),
-  // ADR-0010 Kora mode carries no platform fee leg (its repayment must stay last): such a Review is not charged, and says so.
+  // Both builders receive the same approved budget. The Kora repayment follows the platform leg.
   simulate: (workflow, owner, rpc, now, platformFee) => withKoraFallback(() => simulateJupiterSwap(workflow, owner, http, rpc, now, platformFee ? { platformFee } : {}),
-    kora ? () => simulateKoraJupiterSwap(workflow, owner, http, rpc, kora.port, now) : null),
+    kora ? () => simulateKoraJupiterSwap(workflow, owner, http, rpc, kora.port, now, platformFee ? { platformFee } : {}) : null),
   collectsPlatformFee: true,
   assertReview: (review, workflow, owner, height, now) => assertJupiterReview(reviewOf(review, 'gryloo.jupiter-review.v1', 'JUPITER') as JupiterReview, workflow, owner, height, now),
   verifySigned: (review, signed) => verifySignedJupiterTransaction(reviewOf(review, 'gryloo.jupiter-review.v1', 'JUPITER') as JupiterReview, signed) });

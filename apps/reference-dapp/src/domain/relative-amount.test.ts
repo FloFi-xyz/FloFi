@@ -74,3 +74,21 @@ describe('Build 005 full-balance Send phrasings', () => {
       expect(relativeAmountIn(text, 'USDC')).toBeNull();
   });
 });
+
+describe('PT and EN wallet shares in exact token units', () => {
+  it('keeps decimal percentages beyond basis points and repeating fractions down to the last unit', () => {
+    const token = { decimals: 18, native: false, chain: 'eip155:1' };
+    const parts = relativeAmountIn('Troque 12,3456789012345678% do meu USDC por SOL', 'USDC')!;
+    expect(relativeShortcut(10n ** 18n, token, parts).amount).toBe('0.123456789012345678');
+    expect(relativeShortcut(10n ** 18n, token, relativeAnswerIn('dois terços', 'USDC')!).amount).toBe('0.666666666666666666');
+    expect(relativeAnswerIn('Use um quarto do meu saldo.', 'USDC')).toEqual({ kind: 'PERCENT', percent: '25' });
+    expect(relativeAnswerIn('Transfira tudo que tenho disponível.', 'USDC')).toEqual({ kind: 'ALL' });
+    expect(relativeAmountIn('Bridge all my available BRS to Base.', 'BRS')).toEqual({ kind: 'ALL' });
+    expect(relativeAmountIn('Swap three quarters of my available SOL', 'SOL')).toEqual({ kind: 'PERCENT', percent: '75' });
+  });
+  it('declines invalid and ambiguous shares', () => {
+    for (const words of ['Swap -20% of my USDC', '100.000000000000001% of my USDC', 'Swap 0% of my USDC',
+      'Swap half of my USDC or a quarter of my USDC', 'Troque metade das minhas SOL por USDC'])
+      expect(relativeAmountIn(words, 'USDC')).toBeNull();
+  });
+});

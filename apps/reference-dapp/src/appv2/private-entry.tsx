@@ -3,7 +3,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { useLocale } from '../i18n/locale';
 import { useJupiter } from '../state/jupiter-store';
-import { cloakAccountFor, lockCloak, useCloak } from '../privacy/holder';
+import { cloakAccountFor, lockCloak, preloadCloak, useCloak } from '../privacy/holder';
 import { usePrivateOperationRunning } from '../privacy/activity';
 import type { PrivateQuestion } from '../domain/cloak-intent';
 import { enterPrivateMode, openCanvas, usePrivateMode } from './canvas-state';
@@ -37,6 +37,13 @@ export default function PrivateEntry({ canvas, header }: { canvas?: boolean; hea
     request(null); show(false);
     enterPrivateMode(account.expired);
   }, [requested, identity, view.status, access, address]);
+  // BUILD-FLOFI-PRODUCT-EVOLUTION-001 (P10): once this account could enter, its unlock code loads while the page is idle (code only, nothing signs).
+  const offered = Boolean(identity) && !active;
+  useEffect(() => {
+    if (!offered) return;
+    const idle = window.requestIdleCallback ? window.requestIdleCallback(preloadCloak, { timeout: 2_000 }) : window.setTimeout(preloadCloak, 200);
+    return () => { if (window.cancelIdleCallback) window.cancelIdleCallback(idle); else window.clearTimeout(idle); };
+  }, [offered]);
   useEffect(() => {
     if (!returnFocus || active || canvas) return;
     returnFocus = false;
