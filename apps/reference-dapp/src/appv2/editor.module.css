@@ -313,6 +313,12 @@
 .privateDock { padding: 20px 20px 0; color: var(--v2-ink); }
 .privateDock:empty { display: none; }
 .privateDock > section { padding: 0; }
+/* BUILD-FLOFI-CLOAK-FINAL-POLISH-001 (P03): the Review first, then its result section, whichever was drawn into the dock first. */
+.privateDock:not(:empty) { display: flex; flex-direction: column; }
+.privateDock > * { flex: none; }
+.privateDock > [data-private-outcome] { order: 1; }
+/* With a result section, the Review scrolls inside itself (its actions still at its foot): the outcome and its actions stay in view. */
+.privateDock:has(> [data-private-outcome]) > :not([data-private-outcome]) { flex: 0 1 auto; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }
 /* The Review's action, progress and outcome stay in view at the dock's foot while its figures scroll above them. */
 .privateDock [data-review-actions] {
   position: sticky; bottom: 0; z-index: 1; margin-top: 12px; padding: 12px 0 20px; border-top: 1px solid var(--v2-line); background: var(--v2-paper);

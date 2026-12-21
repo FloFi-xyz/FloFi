@@ -510,6 +510,20 @@ export function sdkStage(text: string): ExecutionStage | undefined {
 }
 
 /**
+ * BUILD-FLOFI-CLOAK-FINAL-POLISH-001 (P01): the prover's two pinned artifacts (23 MB) were first fetched after Authorize, in line before the
+ * proof and the wallet prompt. While a Review is on screen they are fetched once in the background through the SDK's own verifier: the same
+ * pinned base, the same digest check, the same page cache that proving reads (and digest-checks again at use). A failed fetch is forgotten,
+ * so proving fetches them itself as before. Nothing is signed, recorded or sent.
+ */
+let circuitWarmup: Promise<void> | undefined;
+export function warmCircuits(): void {
+  if (circuitWarmup) return;
+  const pending: Promise<void> = Promise.resolve().then(() => sdk.assertTransactionCircuitIntegrity(sdk.DEFAULT_TRANSACTION_CIRCUITS_URL))
+    .catch(() => { if (circuitWarmup === pending) circuitWarmup = undefined; });
+  circuitWarmup = pending;
+}
+
+/**
  * Executes exactly the reviewed plan, once. The digest is recomputed and the journal claims it before any prompt; a
  * second tab or a repeated click is refused. An outcome the SDK cannot confirm becomes UNCERTAIN and is reconciled
  * from chain and the note index, never resubmitted.
@@ -566,6 +580,8 @@ async function admitted(account: CloakAccount, plan: OperationPlan, progress: Ex
       if (next === 'quote' || next === 'registering') signing.messageStage = next;
       if (next && execution.stage !== next) report(next);
     } };
+  // P01: a download the Review started finishes here rather than being repeated beside it by the prover; nothing is recorded yet.
+  if (circuitWarmup) await circuitWarmup;
   const record = await account.journal.prepare({ ...recordOf(plan, expected), ...batchId ? { batchId } : {} });
   progress('claimed');
   let current = await account.journal.transition(record.id, 'AUTHORIZED');

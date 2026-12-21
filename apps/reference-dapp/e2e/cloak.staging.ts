@@ -872,6 +872,25 @@ test('BRS in private mode: balance, a withdrawal share, a structured batch and t
   expect(stats()).toEqual({ prompts: 2, transactions: 0 });
 });
 
+/**
+ * BUILD-FLOFI-CLOAK-FINAL-POLISH-001 (P02): a private card's surface and border in each execution state. The surface stays the private dark
+ * paper (#11151F) in every state; the border carries the public Canvas's state colors in the private palette.
+ */
+const PRIVATE_LOOK = { surface: 'rgb(17, 21, 31)', active: 'rgb(147, 166, 255)', wallet: 'rgb(147, 166, 255)', attention: 'rgb(245, 185, 74)',
+  done: 'rgb(74, 222, 128)', failed: 'rgb(255, 138, 128)' } as const;
+const cardLook = (card: Locator) => card.evaluate(node => { const style = getComputedStyle(node); return [style.backgroundColor, style.borderTopColor]; });
+/** A card and the 16 px around it (its state border, ring and badge sit on and outside its edge). */
+async function shotAround(page: Page, card: Locator, name: string) {
+  const box = (await card.boundingBox())!;
+  await page.screenshot({ path: test.info().outputPath(name), animations: 'disabled',
+    clip: { x: Math.max(0, box.x - 16), y: Math.max(0, box.y - 24), width: box.width + 32, height: box.height + 40 } });
+}
+async function expectPrivateLook(card: Locator, state: Exclude<keyof typeof PRIVATE_LOOK, 'surface'>) {
+  await expect(card).toHaveAttribute('data-execution', state);
+  // The border eases into its state color (220 ms).
+  await expect.poll(() => cardLook(card)).toEqual([PRIVATE_LOOK.surface, PRIVATE_LOOK[state]]);
+}
+
 async function addPrivate(page: Page, name: string) {
   await page.getByRole('button', { name: 'Add step', exact: true }).click();
   await page.getByRole('menuitem', { name, exact: true }).click();
@@ -965,6 +984,19 @@ test('Private mode shares one draft across Chat and Canvas and restores public C
   await cards.nth(1).getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(cards).toHaveCount(2);
   await expect(cards.last()).toContainText('Public withdrawal');
+  // P02: the withdrawal card's cascade in every execution state the private workflow sets (the attribute only: nothing is executed here).
+  // The card is selected, as the current step is while it runs: its state color wins over the selection ring, on the dark surface.
+  const withdrawal = cards.last();
+  await withdrawal.locator('.composer-action-name').click();
+  await expect(withdrawal).toHaveClass(/\bactive\b/);
+  for (const state of ['active', 'wallet', 'attention', 'done', 'failed'] as const) {
+    await withdrawal.evaluate((node, value) => node.setAttribute('data-execution', value), state);
+    await expectPrivateLook(withdrawal, state);
+    await expect(withdrawal.locator('.composer-action-name')).toHaveCSS('color', 'rgb(244, 245, 247)');
+    if (state === 'attention' || state === 'done')
+      await shotAround(page, withdrawal, `withdrawal-${state === 'done' ? 'confirmed' : 'pending'}.png`);
+  }
+  await withdrawal.evaluate(node => node.removeAttribute('data-execution'));
   await cards.first().locator('.composer-action-name').click();
   await page.keyboard.press('Delete');
   await expect(cards).toHaveCount(1);
@@ -1477,9 +1509,14 @@ for (const [walletName, asset, fault] of [
       .observe(status, { subtree: true, childList: true, characterData: true });
   });
   page.on('console', message => { if (message.text().startsWith('Deposit phase ')) console.info(message.text()); });
+  // P01/P02: every execution state the card shows while it runs, in order.
+  await card.evaluate(node => {
+    const seen: (string | null)[] = (window as unknown as { cardStates: (string | null)[] }).cardStates = [];
+    new MutationObserver(() => seen.push(node.getAttribute('data-execution'))).observe(node, { attributes: true, attributeFilter: ['data-execution'] });
+  });
   await dock.getByRole('button', { name: 'Authorize in wallet' }).dblclick();
   try {
-    await expect(dock.getByRole('button', { name: 'Close', exact: true }).or(card.getByText('Deposit confirmed'))).toBeVisible({ timeout: 125_000 });
+    await expect(dock.getByRole('button', { name: 'Close', exact: true }).or(card.getByRole('status').getByText('Deposit confirmed')).first()).toBeVisible({ timeout: 125_000 });
   } finally { console.info('Deposit replay stages', deposit.events.join(' ')); }
   console.info('Stage durations', await dock.locator('[data-private-timings] > div').allTextContents());
   await page.screenshot({ path: test.info().outputPath('private-result.png'), animations: 'disabled' });
@@ -1488,11 +1525,51 @@ for (const [walletName, asset, fault] of [
     preparation: 'CLOAK_PREPARATION_FAILED', lost: 'CLOAK_FINALITY_PENDING' }[fault as string];
   if (code) await expect(dock.locator('[data-private-timings]')).toContainText(code);
   if (fault === 'wallet') await expect(dock).toContainText(/declined|recusou|rejected/i);
+  // P02: confirmed is green, an outcome still to be confirmed amber, a refusal red, each on the private dark surface; it ran blue before that.
+  const final = fault === 'none' ? 'done' : fault === 'lost' ? 'attention' : 'failed';
+  await expectPrivateLook(card, final);
+  expect(await page.evaluate(() => (window as unknown as { cardStates: (string | null)[] }).cardStates)).toContain('active');
+  await expect(card.locator('.canvas-execution-badge')).toHaveAttribute('data-visual', final);
+  if (fault === 'none' || fault === 'lost') await shotAround(page, card, `deposit-${fault === 'none' ? 'confirmed' : 'pending'}.png`);
+  // P03: no execution bar above the Canvas. "Check outcome", "New workflow" and the outcome are the floating Review panel's, drawn once.
+  const bar = mode.locator('.private-workflow-tools'), outcome = dock.locator('[data-private-outcome]');
+  await expect(bar.getByRole('button', { name: /^(Check outcome|New workflow)$/ })).toHaveCount(0);
+  await expect(mode.getByRole('button', { name: 'Check outcome', exact: true })).toHaveCount(fault === 'lost' ? 1 : 0);
+  await expect(mode.getByRole('button', { name: 'New workflow', exact: true })).toHaveCount(fault === 'none' || fault === 'lost' ? 1 : 0);
+  if (fault === 'none') {
+    // The finalized Review stays in the panel (its outcome and stage timings) beside the completion and "New workflow", both in view.
+    await expect(dock.locator('[data-private-timings]')).toHaveCount(1);
+    await expect(outcome).toContainText('Steps finalized.');
+    await expect(outcome.getByRole('button', { name: 'New workflow', exact: true })).toBeEnabled();
+    await expect(outcome.getByRole('button', { name: 'New workflow', exact: true })).toBeInViewport();
+    await expect(dock.getByRole('button', { name: 'Close', exact: true })).toBeInViewport();
+  }
+  if (fault === 'lost') {
+    await expect(outcome.getByRole('button', { name: 'Check outcome', exact: true })).toBeEnabled();
+    await expect(outcome.getByRole('button', { name: 'New workflow', exact: true })).toBeVisible();
+    // Closing the Review keeps the panel and its recovery: the reserved step is still checked from there, never repeated.
+    await dock.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(dock.locator('[data-private-timings]')).toHaveCount(0);
+    await expect(outcome).toBeVisible();
+    await expect(outcome).toContainText('Step reserved until its outcome is confirmed.');
+    await outcome.getByRole('button', { name: 'Check outcome', exact: true }).click();
+    await expect(outcome).toContainText('Still waiting for confirmation.');
+    await expectPrivateLook(card, 'attention');
+    await page.screenshot({ path: test.info().outputPath('private-recovery-panel.png'), animations: 'disabled' });
+  }
   expect(relayPrompts).toBe(1);
   expect(stats().transactions).toBe(['none','wallet','lost'].includes(fault) ? 1 : 0);
   expect(deposit.submitted).toBe(['none','lost'].includes(fault) ? 1 : 0);
   if (fault === 'none') {
     await expect(card).toContainText(/Finalized|Deposit confirmed/);
+    await page.screenshot({ path: test.info().outputPath('private-result-panel.png'), animations: 'disabled' });
+    // The result section stays in view at the panel's foot on a phone too, where the panel stacks under the Canvas.
+    const desktop = page.viewportSize()!;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await outcome.scrollIntoViewIfNeeded();
+    await expect(outcome.getByRole('button', { name: 'New workflow', exact: true })).toBeInViewport();
+    await page.screenshot({ path: test.info().outputPath('private-result-panel-mobile.png'), animations: 'disabled' });
+    await page.setViewportSize(desktop);
     await mode.getByRole('button', { name: 'Close canvas' }).click();
     await prompt.fill('private balance'); await prompt.press('Enter');
     await expect(mode.getByRole('row', { name: new RegExp('^' + asset) }).first()).toContainText(amount);

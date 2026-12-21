@@ -130,7 +130,38 @@
   --canvas-exec-active: var(--v2-link);
   --canvas-exec-done: var(--v2-green);
   --canvas-exec-attention: var(--v2-amber);
+  --canvas-exec-attention-ink: var(--v2-amber);
   --canvas-exec-failed: var(--v2-red);
   background: var(--v2-paper);
   color: var(--v2-ink);
 }
+/*
+ * BUILD-FLOFI-CLOAK-FINAL-POLISH-001 (P02): the card being executed is also the selected one, and the selection ring (above) drew over its
+ * state. While a step has an execution state, its border is that state (the public semantics: executing and wallet blue, an outcome still to
+ * be confirmed amber, confirmed green, failed red) on the unchanged dark surface; selection and keyboard focus become an outline outside it.
+ */
+:global(.build-flow-surface .react-flow__node-privateStep) .card:global(.composer-card):is([data-execution="active"], [data-execution="wallet"]) {
+  border-color: var(--canvas-exec-active); box-shadow: 0 0 0 1px var(--canvas-exec-active);
+}
+:global(.build-flow-surface .react-flow__node-privateStep) .card:global(.composer-card)[data-execution="attention"] {
+  border-color: var(--canvas-exec-attention); box-shadow: 0 0 0 1px var(--canvas-exec-attention);
+}
+:global(.build-flow-surface .react-flow__node-privateStep) .card:global(.composer-card)[data-execution="done"] {
+  border-color: var(--canvas-exec-done); box-shadow: 0 0 0 1px var(--canvas-exec-done);
+}
+:global(.build-flow-surface .react-flow__node-privateStep) .card:global(.composer-card)[data-execution="failed"] {
+  border-color: var(--canvas-exec-failed); box-shadow: 0 0 0 1px var(--canvas-exec-failed);
+}
+:global(.build-flow-surface .react-flow__node-privateStep) .card:global(.composer-card)[data-execution]:global(.active),
+:global(.build-flow-surface .react-flow__node-privateStep):focus-visible .card[data-execution] { outline: 2px solid var(--v2-link); outline-offset: 3px; }
+
+/* The badge's wrapper (hidden from assistive technology, which reads the status line) takes no place in the card: no gap, no size change. */
+.badge { display: contents; }
+
+/* P03: the result section of the floating Review panel (the private Canvas dock): the outcome, "Check outcome" and "New workflow". */
+.outcome { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; margin-top: 12px; padding: 12px 0 20px; border-top: 1px solid var(--v2-line); }
+.outcome:only-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.outcome > div { display: contents; }
+.outcome p { flex: 1 0 100%; margin: 0; font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+.outcome button { min-height: 36px; max-width: 100%; white-space: normal; }
+@media (pointer: coarse) { .outcome button { min-height: 44px; } }
