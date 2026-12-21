@@ -123,3 +123,14 @@
   .batchRow :global(.composer-recipient-input) { height: 36px; font-size: 16px; }
   .batchRow :global(.batch-payment-remove) { min-width: 36px; min-height: 36px; }
 }
+
+/* Keep the public execution border and pulse without mixing in the public paper tint. */
+:global(.build-flow-surface) .card:global(.composer-card)[data-execution] {
+  /* The public aliases resolve at :root, before private mode applies its palette. */
+  --canvas-exec-active: var(--v2-link);
+  --canvas-exec-done: var(--v2-green);
+  --canvas-exec-attention: var(--v2-amber);
+  --canvas-exec-failed: var(--v2-red);
+  background: var(--v2-paper);
+  color: var(--v2-ink);
+}

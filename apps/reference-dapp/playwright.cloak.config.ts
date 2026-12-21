@@ -12,6 +12,7 @@
  * serves. The pinned Cloak SDK refuses a Solana RPC served by this machine, and FloFi treats every name but loopback as https with `Secure`
  * cookies, so a plain loopback origin can neither scan nor stay signed in. Certificate errors are ignored for this context only.
  */
+import { randomBytes } from 'node:crypto';
 import { defineConfig } from '@playwright/test';
 import auth from './playwright.auth-wallets.config';
 import { E2E_APP_ORIGIN, E2E_APP_PORT, E2E_CLOAK_ORIGIN, E2E_CLOAK_PORT, returningVisitor } from './e2e/app-origin';
@@ -23,6 +24,9 @@ process.env.FLOFI_CLOAK_E2E = 'MOCKED_LOOPBACK_ONLY';
 // Sign-in happens under the loopback name (FloFi's Privy stand-in is accepted nowhere else); the journeys run under the mapped name.
 const signIn = returningVisitor(E2E_APP_ORIGIN), journeys = returningVisitor(E2E_CLOAK_ORIGIN);
 const managed = returningVisitor(`https://127.0.0.1:${E2E_CLOAK_PORT}`);
+// Only this disposable harness shares the generated cookie key between the test worker and its loopback app.
+// This lets the test seed a real, sealed >10-minute-old session without changing a production clock or freshness check.
+if (process.env.TEST_WORKER_INDEX === undefined) process.env.FLOFI_CLOAK_TEST_SESSION = randomBytes(32).toString('hex');
 const guard = { NODE_OPTIONS: '--import=' + new URL('./e2e/cloak-loopback.mjs', import.meta.url).href };
 export default defineConfig({ ...auth, testMatch: 'cloak.staging.ts',
   use: { ...auth.use, baseURL: E2E_CLOAK_ORIGIN, ignoreHTTPSErrors: true,
@@ -31,6 +35,7 @@ export default defineConfig({ ...auth, testMatch: 'cloak.staging.ts',
   webServer: [
     ...(Array.isArray(auth.webServer) ? auth.webServer : []).filter(server => server.command !== 'node e2e/account-harness.ts').map(server => ({
       ...server, env: { ...server.env, ...guard,
+        ...server.command.includes('reference-dapp start') ? { FLOFI_SESSION_SECRET: process.env.FLOFI_CLOAK_TEST_SESSION! } : {},
         ...process.env.VERCEL_ENV === 'production' ? { FLOFI_PUBLIC_ORIGIN: 'https://flofi.xyz' } : {}, FLOFI_APP_SURFACE: '', FLOFI_NETWORK_SCOPE: '', FLOFI_ENGINEERING_UI: '' } })),
     { command: 'node e2e/cloak-tls-front.mjs', url: `https://127.0.0.1:${E2E_CLOAK_PORT}/__cloak-tls-front`, ignoreHTTPSErrors: true, reuseExistingServer: false,
       timeout: 30_000, env: { ...guard, FLOFI_CLOAK_TLS_PORT: String(E2E_CLOAK_PORT), FLOFI_CLOAK_TLS_TARGET_PORT: String(E2E_APP_PORT) } },

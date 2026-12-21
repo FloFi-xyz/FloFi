@@ -270,3 +270,12 @@ describe('BUILD-FLOFI-UX-AUTOMATION-001: the plan card stays with the turn that 
     expect(html.match(/plan-card-probe/g)).toHaveLength(1);
   });
 });
+
+it('separates a restored plan without a turn marker from a later suggestion', () => {
+  const messages: ChatMessage[] = [{ id: 1, role: 'you', text: 'Quero comprar 200 USDT em WBTC, rede da Arbitrum.' },
+    { id: 2, role: 'ai', text: 'Would you prefer using 200 USDC?' }];
+  const html = renderToStaticMarkup(createElement(CopilotPresentationContext.Provider, { value: { after: createElement('div', null, '750 USDC → WBTC') } },
+    createElement(CopilotPanel, { conversation: conversation(true, messages) })));
+  expect(html.indexOf('750 USDC')).toBeGreaterThan(-1);
+  expect(html.indexOf('750 USDC')).toBeLessThan(html.indexOf('Quero comprar'));
+});

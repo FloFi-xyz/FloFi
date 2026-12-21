@@ -268,3 +268,70 @@ describe('BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: identical ro
     expect(turnToolkit(null)).toBeNull();
   });
 });
+
+describe('P04 · Arbitrum dynamic discovery and exact-input quotes', () => {
+  const network = 'arbitrum-one', chain = 'eip155:42161';
+  const address = '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9';
+  const quote = JSON.stringify({ sourceNetwork: network, destinationNetwork: network, inputAsset: 'USDT', outputAsset: 'WBTC', amount: '200' });
+  const register = async (decimals = 6) => {
+    const { parseArbitrumTokenList } = await import('@defi-workflow-engine/action-registry');
+    const { readFileSync } = await import('node:fs');
+    const data = JSON.parse(readFileSync(new URL('../../../../packages/action-registry/test/fixtures/arbitrum-token-list-fixture.json', import.meta.url), 'utf8'));
+    data.tokens.push({ chainId: 42161, address, name: 'USDT0', symbol: 'USDT0', decimals });
+    const { registerNetworkCatalog } = await import('../domain/asset-catalogs');
+    registerNetworkCatalog(parseArbitrumTokenList(JSON.stringify(data), '2026-12-17T17:50:40Z'));
+  };
+  it('distinguishes cold pins, loaded token identities, registered labels, unknown tokens and a failed refresh', async () => {
+    const { resolveAssetReference, searchNetworkAssets } = await import('../domain/asset-catalogs');
+    const { prepareNetworkCatalogs } = await import('./catalogs');
+    const { supportedAssets } = await import('../engine/capability-catalog');
+    const list = JSON.stringify({ network, action: 'swap' });
+    resetNetworkCatalogs();
+    try {
+      expect((await runCopilotTool('get_capabilities', list, ctx())).output).toMatchObject({
+        assets: { catalog: 'UNAVAILABLE_PINNED_ONLY', symbols: ['ETH', 'USDC', 'WETH'], route: 'NOT_CHECKED' } });
+      expect((await runCopilotTool('get_quote', quote, ctx())).outcome).toBe('INPUT_ASSET_CATALOG_UNAVAILABLE');
+      const loaded = await runCopilotTool('get_capabilities', list, ctx({ prepareCatalogs: () => register() }));
+      expect(loaded.output).toMatchObject({ assets: { catalog: 'VALIDATED', symbols: expect.arrayContaining(['USDT0', 'WBTC', 'LINK']),
+        aliases: expect.arrayContaining([{ symbol: 'USDT0', alias: 'USDT' }]), route: 'NOT_CHECKED' } });
+      const asset = supportedAssets('PUBLIC_MAINNET', network).find(a => a.address === address.toLowerCase());
+      expect(asset).toMatchObject({ symbol: 'USDT', catalogSymbol: 'USDT0', actions: expect.arrayContaining(['swap', 'supply']) });
+      for (const reference of ['USDT', 'usdt0', address, address + '@6']) {
+        const resolved = await runCopilotTool('resolve_asset', JSON.stringify({ network, reference }), ctx());
+        expect(resolved.output).toMatchObject({ symbol: 'USDT0', decimals: 6, route: 'NOT_CHECKED', actions: expect.arrayContaining(['swap']) });
+        expect(JSON.stringify(resolved.output)).not.toMatch(ADDRESS);
+      }
+      expect(resolveAssetReference(chain, 'Wrapped BTC')).toMatchObject({ asset: { symbol: 'WBTC' } });
+      expect(searchNetworkAssets(chain, 'usdt')[0]?.address).toBe(address.toLowerCase());
+      expect(resolveAssetReference(chain, 'NONEXISTENT').kind).toBe('UNKNOWN');
+      await register(18);
+      expect(resolveAssetReference(chain, 'USDT').kind).toBe('UNKNOWN');
+      expect(await prepareNetworkCatalogs({ network }, { 'arbitrum-one': async () => { throw Error('unavailable'); } })).toBe(false);
+      // A failed refresh reports false and keeps the last validated catalog (shared by every request on this server).
+      expect(resolveAssetReference(chain, 'WBTC').kind).toBe('FOUND');
+    } finally { registerFixtureCatalogs(); }
+  });
+  it('uses the exact canonical swap and separates observation from route absence or temporary failure', async () => {
+    await register();
+    try {
+      const expected = (await import('../engine/strategy-engine')).composeStrategy({ network, action: 'swap', inputAsset: 'USDT0', outputAsset: 'WBTC', amount: '200' });
+      if (!expected.ok) throw Error(expected.code);
+      const estimateSwap: NonNullable<CopilotToolContext['ports']['estimateSwap']> = async ({ workflow, nodeId }) => {
+        expect(workflow).toEqual(expected.workflow);
+        return { ok: true, estimate: { workflowHash: expected.workflowHash, nodeId, chain, provider: 'Uniswap V3', symbol: 'WBTC', expected: '0.0044',
+          minimum: '0.004356', slippageBps: 100, expiresAt: new Date(Date.now() + 30_000).toISOString() } };
+      };
+      expect((await runCopilotTool('get_quote', quote, ctx({ estimateSwap }))).output).toMatchObject({ ok: true, route: 'QUOTED_SIMULATION_REQUIRED',
+        amount: '200', inputAsset: 'USDT0', outputAsset: 'WBTC', expected: '0.0044' });
+      for (const mismatch of [{ workflowHash: 'stale' }, { nodeId: 'stale' }]) {
+        const stale: typeof estimateSwap = async (...args) => {
+          const result = await estimateSwap(...args);
+          return result.ok ? { ...result, estimate: { ...result.estimate, ...mismatch } } : result;
+        };
+        expect((await runCopilotTool('get_quote', quote, ctx({ estimateSwap: stale }))).outcome).toBe('SWAP_QUOTE_UNAVAILABLE');
+      }
+      for (const code of ['NO_LIQUIDITY', 'RPC_TIMEOUT']) expect((await runCopilotTool('get_quote', quote,
+        ctx({ estimateSwap: async () => ({ ok: false, code }) }))).outcome).toBe(code);
+    } finally { registerFixtureCatalogs(); }
+  });
+});

@@ -27,8 +27,8 @@ import { copilotNetworksFor, lendingOffers, routeLabels, type StrategyAction } f
 import { lendingProfileFor, lendingReservesFor } from './supply-authoring';
 import { agentRolloutAllows, type PendingAgentCapability } from './agent-rollout';
 import { solanaDisplayCatalogLoaded } from './solana-asset-catalog';
-import { destinationAmounts, explicitInputAsset, explicitOutputAsset, groundExplicitAssets, withoutDestinationAmounts, type DestinationAmount } from './copilot-asset-intent';
-import { resolveAssetReference } from './asset-catalogs';
+import { withoutIdentifiers, destinationAmounts, explicitInputAsset, explicitOutputAsset, groundExplicitAssets, withoutDestinationAmounts, type DestinationAmount } from './copilot-asset-intent';
+import { catalogReserveAlias, resolveAssetReference } from './asset-catalogs';
 import { COPILOT_NETWORK_IDS, copilotNetworksMentioned, catalogNetworkOfChatName, networkIdentity, networkOfCopilot, type CopilotNetworkId } from './network-registry';
 import { routerNetworksOf } from './router-authoring';
 import { checkRecipient } from './recipient-address';
@@ -386,7 +386,7 @@ const LABEL_BEFORE = /(?:\b(?:option|opcao|step|passo|etapa|number|numero|item|c
  * (NOT_AN_AMOUNT) and a number labelled as something else (LABEL_BEFORE). Number words the engine reads ("ten USDC") count too.
  */
 function writtenAmounts(text: string): string[] {
-  const clean = text.replace(/0x[0-9a-f]*/gi, ' ').replace(/(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/g, ' ').replace(/\b\d{1,2}:\d{2}\b/g, ' ');
+  const clean = withoutIdentifiers(text).replace(/\b\d{1,2}:\d{2}\b/g, ' ');
   const folded = clean.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
   const out = new Set<string>(wordAmounts(clean).map(reading => reading.value));
   for (const match of folded.matchAll(/(?<![\p{L}\d_.,-])(\d(?:[\d.,]*\d)?)(?!\s*(?:%|por\s*cento|percent))(?:\s*(\p{L}[\p{L}\d]*))?/gu)) {
@@ -407,7 +407,7 @@ const GLUED_NAMES = new Set(['usdc', 'usdt', 'eth', 'weth', 'sol', 'wsol', 'btc'
 const gluedIdentifier = (word: string) => { const lower = word.toLowerCase(); return GLUED_NAMES.has(lower) || (lower.endsWith('v') && GLUED_NAMES.has(lower.slice(0, -1))); };
 function numbersIn(text: string): Reading[] {
   // Digits inside addresses and other hex strings are not amounts.
-  const clean = text.replace(/0x[0-9a-f]*/gi, ' ');
+  const clean = withoutIdentifiers(text).replace(/0x[0-9a-f]*/gi, ' ');
   const out: Reading[] = [...wordAmounts(clean)];
   for (const match of clean.matchAll(/(?<![A-Za-z0-9_.,])\d(?:[\d.,]*\d)?/g)) {
     const before = clean[match.index - 1], after = clean.slice(match.index + match[0].length);
@@ -550,6 +550,8 @@ const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\
 const symbolNamed = (text: string, symbol: string) => new RegExp(`(?<![A-Za-z0-9.])${escapeRegExp(symbol)}(?![A-Za-z0-9]|\\s+(?:network|rede)\\b)`, 'i').test(text);
 /** The catalog's display name written in full ("Coinbase Wrapped BTC", "Tesla"); never a fragment of it. */
 const nameNamed = (text: string, asset: CanonicalAsset) => {
+  const alias = catalogReserveAlias(asset);
+  if (alias && symbolNamed(text, alias)) return true;
   const name = assetDisplayName(asset).trim();
   if (name.length < 3) return false;
   const matches = [...text.matchAll(new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(name)}(?![A-Za-z0-9])`, 'gi'))];
@@ -611,7 +613,7 @@ function resolveNetwork(value: CopilotNetwork | null, supported: readonly Networ
  * request writes it in no unambiguous form: FloFi asks instead of choosing. "0,0001" and "1,5" have one reading and never ask.
  */
 export function ambiguousAmount(text: string, value: string): { readonly written: string; readonly readings: readonly string[] } | null {
-  const wanted = canonicalDecimal(value), clean = text.replace(/0x[0-9a-f]*/gi, ' ');
+  const wanted = canonicalDecimal(value), clean = withoutIdentifiers(text).replace(/0x[0-9a-f]*/gi, ' ');
   const tokens = [...clean.matchAll(/(?<![A-Za-z0-9_.,])\d(?:[\d.,]*\d)?/g)].map(match => ({ written: match[0], readings: amountReadings(match[0]) }))
     .filter(token => token.readings.includes(wanted));
   if (!tokens.length || tokens.some(token => token.readings.length === 1)) return null;

@@ -54,7 +54,7 @@ export function supportedNetworks(scope: NetworkScope): readonly NetworkInfo[] {
 
 /** A null address is the chain's native currency, never an ERC-20 identity. */
 export type AssetInfo = { readonly network: DestinationNetworkId; readonly chainId: string; readonly symbol: string; readonly address: string | null; readonly decimals: number;
-  readonly actions: readonly StrategyAction[]; readonly sources: readonly string[] };
+  readonly actions: readonly StrategyAction[]; readonly sources: readonly string[]; readonly catalogSymbol?: string };
 type Entry = { chain: string; symbol: string; address: string | null; decimals: number; action: StrategyAction; source: string };
 /** The catalog tokens discovery offers as Universal Bridge assets (besides the native coin). */
 const UNIVERSAL_BRIDGE_TOKENS: readonly string[] = Object.freeze(['USDC', 'USDG', 'USDT', 'WETH']);
@@ -124,15 +124,15 @@ function assetEntries(): Entry[] {
 }
 /** Every asset a strategy can name, grouped by chain and address (one symbol can be two tokens on one network). */
 export function supportedAssets(scope: NetworkScope, network?: DestinationNetworkId): readonly AssetInfo[] {
-  const merged = new Map<string, { network: NetworkId; chainId: string; symbol: string; address: string | null; decimals: number; actions: Set<StrategyAction>; sources: Set<string> }>();
+  const merged = new Map<string, { network: NetworkId; chainId: string; symbol: string; address: string | null; decimals: number; actions: Set<StrategyAction>; sources: Set<string>; catalogSymbol?: string }>();
   for (const e of assetEntries()) {
     const id = networkOfChain(e.chain);
     if (!id || (network && id !== network) || !networksOf(scope).includes(id)) continue;
-    const key = `${e.chain}\0${e.address}`, item = merged.get(key) ?? { network: id, chainId: e.chain, symbol: e.symbol, address: e.address, decimals: e.decimals, actions: new Set(), sources: new Set() };
+    const key = `${e.chain}\0${e.address}\0${e.decimals}`, item = merged.get(key) ?? { network: id, chainId: e.chain, symbol: e.symbol, address: e.address, decimals: e.decimals, actions: new Set(), sources: new Set() };
+    if (e.symbol !== item.symbol && e.source.includes('-catalog:')) item.catalogSymbol = e.symbol;
     item.actions.add(e.action); item.sources.add(e.source); merged.set(key, item);
   }
-  const assets: AssetInfo[] = [...merged.values()].map(a => ({ network: a.network, chainId: a.chainId, symbol: a.symbol, address: a.address, decimals: a.decimals,
-    actions: [...a.actions].sort(), sources: [...a.sources].sort() })).sort((a, b) => NETWORK_IDS.indexOf(a.network) - NETWORK_IDS.indexOf(b.network) || a.symbol.localeCompare(b.symbol));
+  const assets: AssetInfo[] = [...merged.values()].map(a => ({ ...a, actions: [...a.actions].sort(), sources: [...a.sources].sort() })).sort((a, b) => NETWORK_IDS.indexOf(a.network) - NETWORK_IDS.indexOf(b.network) || a.symbol.localeCompare(b.symbol));
   if (!network || network === 'bitcoin') assets.push({ network: 'bitcoin', chainId: BITCOIN_MAINNET, symbol: 'BTC', address: null,
     decimals: 8, actions: ['bridge', 'transfer'], sources: ['bitcoin-transfer'] });
   return assets;

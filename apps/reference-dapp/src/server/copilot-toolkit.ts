@@ -15,6 +15,7 @@
  */
 import { copilotToolkitOf, copilotToolsEnabled, type CopilotExtraTools, type CopilotToolkit, type CopilotToolPorts } from '../platform/copilot-tools.ts';
 import { networkScope } from './network-scope.ts';
+import { readBuildEstimate } from './build-estimate.ts';
 import { readBridgeDiscovery } from './bridge-discovery.ts';
 import { authoringCatalogPreparer } from './authoring-catalogs.ts';
 import { solanaLendingComparisonRead } from './solana-lending-reads.ts';
@@ -33,5 +34,6 @@ export function copilotToolkit(env: Env, ports?: CopilotToolPorts, market?: Copi
     try { return { ok: true, value: await solanaLendingComparisonRead(env, query) }; }
     catch (cause) { return { ok: false, code: cause instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(cause.message) ? cause.message : 'LENDING_MARKETS_FAILED' }; }
   };
-  return copilotToolkitOf(networkScope(env), { ...ports ?? { discover, prepareCatalogs: authoringCatalogPreparer(env), lendingMarkets }, ...market ? { market } : {} });
+  const estimateSwap: CopilotToolPorts['estimateSwap'] = (input, signal) => readBuildEstimate(input, env, { prices: null, signal });
+  return copilotToolkitOf(networkScope(env), { ...ports ?? { discover, estimateSwap, prepareCatalogs: authoringCatalogPreparer(env), lendingMarkets }, ...market ? { market } : {} });
 }

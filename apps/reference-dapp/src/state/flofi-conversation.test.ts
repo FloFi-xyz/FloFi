@@ -1833,3 +1833,23 @@ describe('authenticated private workspace', () => {
       expect(localPrivateRequest(text)).toBeNull();
   });
 });
+
+it('P04/P06 · a token question receives the live catalog snapshot without reviving or changing the earlier plan', async () => {
+  const { registerFixtureCatalogs, resetNetworkCatalogs } = await import('../domain/intelligence/intelligence.test-harness');
+  registerFixtureCatalogs();
+  try {
+    await say('swap 750 USDC to WETH on Base Sepolia slippage 100 bps');
+    const workflow = editor.workflow, prior = render().messages.filter(m => m.plan).map(m => m.id);
+    expect(prior).toHaveLength(1);
+    f.respond = async () => { throw Error('A catalog question must never ask for a plan'); };
+    for (const question of ['Quais tokens estão disponíveis na Arbitrum?', 'Which payment tokens are available on Arbitrum?']) {
+      const chat = await say(question);
+      expect(last(chat).text).toContain('WBTC');
+      expect(last(chat).text).toContain('LINK');
+      expect(last(chat).text).not.toContain('750');
+      expect(chat.messages.filter(m => m.plan).map(m => m.id)).toEqual(prior);
+      expect(editor.workflow).toBe(workflow);
+      expect(simulate).not.toHaveBeenCalled();
+    }
+  } finally { resetNetworkCatalogs(); }
+});

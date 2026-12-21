@@ -15,6 +15,7 @@ import { platformStateHost } from '../server/platform-state-host';
 import { BITCOIN_WALLET_COOKIE, freshlyAuthenticated, newBitcoinWalletChallenge, readBitcoinWalletChallenge, safeReturnPath, sealBitcoinWalletSession, type AccountSessionToken } from '../accounts/account-session';
 import { externalBitcoinWallet, provenBitcoinWallet } from '../server/bitcoin-wallet/ownership';
 import { parseAccountWalletId, type AccountView, type AccountWallet } from '../accounts/account-model';
+import { privyBotProtection } from '../accounts/privy-hosts';
 import type { PrivyBrowserConfig } from '../accounts/privy-server';
 import type { PrivyWalletSync } from '../accounts/account-service';
 import { currentSolanaSession, currentWalletSession, requestOrigin } from '../server/session-principal';
@@ -96,6 +97,18 @@ export async function accountPresence(): Promise<AccountPresence> {
   return { accounts: true, signedIn: await currentAccountSession(h) !== null };
 }
 
+/** Only this account's existing verified email can receive the in-place step-up. No free-form sign-up. */
+export async function privateReauthEmail(scope: string): Promise<Result<string | null>> {
+  try {
+    const { currentPrivacyScope } = await import('../privacy/session');
+    if (!scope || typeof scope !== 'string' || await currentPrivacyScope() !== scope) fail('CLOAK_SESSION_CHANGED');
+    const { host: h, session } = await signedIn();
+    // Only the login document can load the configured challenge scripts. Keep the product CSP unchanged.
+    if (privyBotProtection(process.env)) return { ok: true, value: null };
+    return { ok: true, value: await h.store.identitySubject(session.accountId, 'email') };
+  } catch (cause) { return failure(cause); }
+}
+
 /**
  * Completes a Privy sign-in (Google, email code or Web3 wallet): the server verifies the access token and reads the Privy user itself,
  * signs in to that person's one FloFi account and sets the session cookie. Returns where to continue.
@@ -107,7 +120,7 @@ export async function accountPresence(): Promise<AccountPresence> {
  *   current session is kept. `mode: 'move'` (proving the account that keeps everything after starting to retire a duplicate): continues to
  *   Sign-in methods, where the move is confirmed. A step-up or a move never detours through wallet onboarding.
  */
-export async function privySignIn(accessToken: string, returnTo = '/app', options: { readonly allowNew?: boolean; readonly mode?: 'reauth' | 'move' } = {}):
+export async function privySignIn(accessToken: string, returnTo = '/app', options: { readonly allowNew?: boolean; readonly mode?: 'reauth' | 'move'; readonly privateScope?: string } = {}):
   Promise<Result<{ next: string; method: AccountSessionToken['method'] }> | { ok: false; code: 'ACCOUNT_EXISTS_FOR_EMAIL'; kinds: readonly IdentityKind[] }> {
   const mode = options?.mode;
   if (!options || typeof options !== 'object' || (mode !== undefined && mode !== 'reauth' && mode !== 'move'))
@@ -115,6 +128,12 @@ export async function privySignIn(accessToken: string, returnTo = '/app', option
   const logMode = mode ?? 'sign-in';
   try {
     const h = await host(), previous = await currentAccountSession(h);
+    if (mode === 'reauth' && !previous) return { ok: false, code: 'ACCOUNT_SESSION_REQUIRED' };
+    if (options.privateScope !== undefined) {
+      const { currentPrivacyScope } = await import('../privacy/session');
+      if (mode !== 'reauth' || !options.privateScope || await currentPrivacyScope() !== options.privateScope)
+        return { ok: false, code: 'CLOAK_SESSION_CHANGED' };
+    }
     // A move sign-in needs this browser's own move intent (checked before anything is consumed).
     const move = mode === 'move' ? await currentMoveIntent().catch(() => null) : null;
     if (mode === 'move' && !move) {

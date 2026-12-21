@@ -11,7 +11,7 @@ import type { AutomationInput } from '../automations/definition';
 import { copilotCopy } from '../domain/copilot-messages';
 import { ownPublicDestination, parseCloakIntent, privateFollowUp, type CloakSeed } from '../domain/cloak-intent';
 import { privateOperationRunning } from '../privacy/activity';
-import { looksSecret, mentionsPrivacyKey, privacyUnavailable, requestsPrivacy, batchPaymentConfirmation, planBinding, type CopilotReply, type PlanBinding } from '../domain/copilot-conversation';
+import { purchaseIssue, looksSecret, mentionsPrivacyKey, privacyUnavailable, requestsPrivacy, batchPaymentConfirmation, planBinding, type CopilotReply, type PlanBinding } from '../domain/copilot-conversation';
 
 /** BUILD-FLOFI-CLOAK-ACCESS-CHAT-001 (P05): an operation verb anywhere in a private-mode message (PT and EN). */
 const PRIVATE_OPERATION_VERB = /\b(?:deposit\w*|withdraw\w*|swap\w*|send|pay|transfer\w*|deposit\w*|depositar|deposite|saqu\w*|sacar|saque|retir(?:ar|e|o)|resgat(?:ar|e)|envi(?:ar|e|o)|mand(?:ar|e)|pag(?:ar|ue)|transfer(?:ir|a)|troc(?:ar|a)|troqu\w*|adicion(?:ar|e)|coloc(?:ar|a))\b/i;
@@ -51,6 +51,8 @@ export function depositQuestion(seed: CloakSeed, language: 'EN' | 'PT'): string 
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { parseLocalCommand, summarize, type Command } from '../domain/commands';
 import { hashArtifactBytes, UNIVERSAL_NETWORKS, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { bitcoinWalletList } from '../app/account-action';
+import { financialIdentifiers, purchaseSlots } from '../domain/copilot-asset-intent';
 import { explainPurchase, purchaseBudget, type PurchaseEstimate } from '../domain/buy-bitcoin';
 import { universalBridgeFields, universalAssetReference, UNIVERSAL_BRIDGE_DEFAULT_SLIPPAGE } from '../domain/universal-bridge-authoring';
 import { parseTokenAmount, formatTokenAmount } from '../domain/jupiter-authoring';
@@ -59,8 +61,9 @@ import { editorReducer, initialEditor } from '../domain/editor';
 import { activeNetworkScope, introducedTestNetworks, testNetworkTemplate } from '../domain/network-scope';
 import { loadSolanaAuthoringAssetCatalog } from '../app/solana-asset-catalog-action';
 import { registerSolanaDisplayCatalog, clearSolanaDisplayCatalog } from '../domain/solana-asset-catalog';
+import { swapCatalogAnswer, swapCatalogQuestion } from '../domain/intelligence/capability-api';
 import { ensureNetworkCatalog } from './asset-catalog-store';
-import { catalogNetworksNamed } from '../domain/network-registry';
+import { catalogNetworkOfChatName, catalogNetworksNamed, networkIdentity } from '../domain/network-registry';
 import { useWorkflow } from './workflow-store';
 import { completeSendDestination, sendDestinationIssue, SEND_DESTINATION_INVALID, SEND_DESTINATION_QUESTION } from '../domain/send-destination';
 import { useBuild009Wallet } from './build009-wallet-store';
@@ -70,7 +73,7 @@ import { canonicalContent } from '../domain/step-content';
 import { jupiterPerpsInfoAnswer, jupiterPerpsPositionsAnswer, jupiterPerpsRefusal, type PerpsPositionEvidence } from '../domain/jupiter-perps-presentation';
 import { isJupiterPerpsNode } from '@defi-workflow-engine/workflow-contracts';
 import type { JupiterPerpsStore } from './jupiter-perps-context';
-import { BUY_BITCOIN_QUESTION_TTL_MS, buyBitcoinCopilotNetwork, buyBitcoinTurn as decideBuyBitcoin, type BuyBitcoinOpen } from '../domain/buy-bitcoin';
+import { savedOption, BUY_BITCOIN_QUESTION_TTL_MS, buyBitcoinCopilotNetwork, buyBitcoinTurn as decideBuyBitcoin, type BuyBitcoinOpen } from '../domain/buy-bitcoin';
 import { bitcoinSendChatTurn } from '../domain/bitcoin-send-chat';
 import { bitcoinBridgeChatTurn, type BitcoinBridgeOpen } from '../domain/bitcoin-bridge-chat';
 import type { AwaitingAmount } from '../domain/amount-shortcuts';
@@ -301,7 +304,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   const [destination, setDestination] = useState<{ request: string; network: string } | null>(null);
   // BTC-NATIVE-001: a Buy Bitcoin request waiting for exactly one field (asset, source network, amount or Bitcoin address).
   const pendingBudget = useRef<ReturnType<typeof purchaseBudget>>(null);
-  const buyBitcoin = useRef<{ open: BuyBitcoinOpen; awaiting: AwaitingAmount | null } | null>(null);
+  const buyBitcoin = useRef<{ open: BuyBitcoinOpen; awaiting: AwaitingAmount | null; connected?: readonly { label: string; address: string }[] } | null>(null);
   // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P01): a Bitcoin-origin conversion waiting for one field (network, amount or receiving wallet), and the
   // message that asked it (answered only while that message is still FloFi's latest).
   const bitcoinBridgeAsk = useRef<{ readonly open: BitcoinBridgeOpen; readonly message: number } | null>(null);
@@ -543,6 +546,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const now = latest.current;
     if (now.workflow.pending) return null;
     const copilotQuestion = copilot.restorable(), buy = buyBitcoin.current;
+    // A verified-wallet option belongs only to the current session. Never restore its old button.
+    if (buy?.connected?.length) return null;
     const perps = perpsQuestion.current && perpsQuestionBinding.current ? { ...perpsQuestionBinding.current, open: perpsQuestion.current } : null;
     if (!copilotQuestion && !buy && !destination && !perps) return null;
     // Review CHAT-3: kept with the person's message it answers (their last one before it). Review CHAT-2: a restored destination or Buy Bitcoin
@@ -1559,7 +1564,16 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     })();
     const turn = replyLanguage(text, interfaceLanguage, spoken.current, exactCommand), chose = !exactCommand && languageRequest(text) !== null;
     spoken.current = turn.state;
-    const language = turn.language, open = questionRef.current;
+    const language = turn.language;
+    const replace = questionRef.current?.open.kind === 'RESOLVE_PROPOSAL' && purchaseSlots(text);
+    if (replace) { dismissProposal(); setQuestion(null); }
+    const open = questionRef.current;
+    const catalogQuestion = swapCatalogQuestion(text);
+    if (catalogQuestion) {
+      await ensureNetworkCatalog(true, catalogQuestion.chain);
+      if (scope === session.current) say(scope, language, shown => swapCatalogAnswer(activeNetworkScope(), catalogQuestion, shown));
+      return;
+    }
     // BUILD-FLOFI-CONVERSATION-HISTORY-001: a restored destination or Buy Bitcoin question answers only in the plan and wallet it was asked in.
     const slotsHold = (() => {
       const bound = restoredSlots.current;
@@ -1704,6 +1718,18 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (scope !== session.current) return;
     // UX-001: a one-word answer completes the pending exact Send with that destination; anything else starts a new request.
     let request = text;
+    // Without a model, never pass a desired output through as an input. An unambiguous fixed input
+    // can still be checked by the ordinary exact grammar. Never discard an address or extra terms.
+    const fixed = !copilot.mayInterpret && !exactCommand ? purchaseSlots(text) : null;
+    if (fixed) {
+      const problem = purchaseIssue(text, language, { wallet: wallet.account });
+      if (problem) { say(scope, language, shown => purchaseIssue(text, shown, { wallet: wallet.account }) ?? problem); return; }
+      const simple = /^(?:(?:quero|i want to)\s+)?(?:comprar|compre|buy)\s+[\w.,]+\s+(?:[\w.]+\s+(?:em|into|to)|(?:with|com)\s+[\d.,]+)\s+[\w.]+,?\s+(?:(?:na\s+)?rede(?:\s+da)?|na|on)\s+([\w ]+)\.?$/i.exec(text);
+      const network = simple && catalogNetworkOfChatName(simple[1]!);
+      if (network && fixed.input && fixed.spend && financialIdentifiers(text).length === 0 && !/^[1-9]\d{0,2}[.,]\d{3}$/.test(fixed.spend)) {
+        request = 'swap ' + fixed.spend.replace(',', '.') + ' ' + fixed.input + ' to ' + fixed.output + ' on ' + network.name;
+      }
+    }
     if (destination && slotsHold && /^\S+$/.test(text)) {
       const completed = completeSendDestination(destination.request, destination.network, text);
       if (!completed) { const before = ids.current; system(scope, language, SEND_DESTINATION_INVALID); markAsked(before); return; }
@@ -2078,21 +2104,42 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     // option or name; never assumed). Chat channels pass none (no verified account link there).
     const savedNow = () => (copilot.savedRecipients?.() ?? []).filter(recipient => recipient.ecosystem === 'BITCOIN').map(recipient => ({ label: recipient.label, address: recipient.address }));
     const decidedAt = Date.now();
-    let saved = savedNow(), turn = decideBuyBitcoin(text, buyBitcoin.current?.open ?? null, decidedAt, { exactCommand, saved });
-    // On a fresh page the account's address book may not be loaded yet: before asking for the Bitcoin address, read it once (bounded, as the
-    // Copilot does) so saved Bitcoin addresses are offered; the same message is then decided again against the same clock.
-    if (turn.kind === 'ASK' && turn.open.field === 'recipient' && saved.length === 0) {
-      await Promise.race([loadSavedRecipients({ ifStale: true }).catch(() => undefined), new Promise(resolve => setTimeout(resolve, 2_500))]);
-      if (scope !== session.current) return true;
-      saved = savedNow();
-      if (saved.length) turn = decideBuyBitcoin(text, buyBitcoin.current?.open ?? null, decidedAt, { exactCommand, saved });
+    const open = buyBitcoin.current;
+    const picked = open?.connected?.find(option => savedOption(option) === text);
+    let saved = savedNow(), turn = decideBuyBitcoin(text, open?.open ?? null, decidedAt, { exactCommand, saved });
+    const connected: { label: string; address: string }[] = [];
+    // The server checks proof against this account session. Re-read it at selection too. A changed
+    // wallet or a failed read cannot turn a previous option into a recipient or an agent request.
+    if (picked || turn.kind === 'ASK' && turn.open.field === 'recipient') {
+      const wallets = async () => {
+        const privy = privyRef.current;
+        const token = privy?.ready && privy.authenticated ? await privy.getAccessToken?.().catch(() => null) : null;
+        const result = await bitcoinWalletList(token ?? null);
+        return result.ok ? result.value : null;
+      };
+      const [verified] = await Promise.all([
+        Promise.race([wallets().catch(() => null), new Promise<null>(resolve => setTimeout(() => resolve(null), 2_500))]),
+        saved.length ? null : Promise.race([loadSavedRecipients({ ifStale: true }).catch(() => undefined), new Promise(resolve => setTimeout(resolve, 2_500))]),
+      ]);
+      if (scope !== session.current || buyBitcoin.current !== open) return true;
+      if (verified?.external) connected.push({ label: 'UniSat', address: verified.external });
+      for (const address of verified?.embedded ?? []) connected.push({ label: 'FloFi Wallet', address });
+      if (picked && (!connected.some(item => item.address === picked.address && item.label === picked.label) ||
+          !open || Date.now() - open.open.openedAt > BUY_BITCOIN_QUESTION_TTL_MS)) {
+        buyBitcoin.current = null;
+        say(scope, language, shown => shown === 'PT' ? 'Verifique sua carteira Bitcoin e repita o pedido.' : 'Verify your Bitcoin wallet and repeat the request.');
+        return true;
+      }
+      saved = [...connected, ...savedNow().filter(item => !connected.some(c => c.address === item.address))];
+      turn = decideBuyBitcoin(picked ? picked.address : text, open?.open ?? null, Date.now(), { exactCommand, saved });
     }
     if (turn.kind === 'NONE') { buyBitcoin.current = null; return false; }
     if (turn.kind === 'CANCELLED') { buyBitcoin.current = null; say(scope, language, shown => turn.text[shown], 'system'); return true; }
     if (turn.kind === 'REFUSED') {
       // A refusal of an answer keeps the same question open (the owner corrects it); a refused request ends it.
       const awaiting = turn.open && buyBitcoin.current?.open.field === turn.open.field ? buyBitcoin.current.awaiting : null;
-      buyBitcoin.current = turn.open ? { open: turn.open, awaiting } : null;
+      const connected = turn.open && buyBitcoin.current?.open.field === turn.open.field ? buyBitcoin.current.connected : undefined;
+      buyBitcoin.current = turn.open ? { open: turn.open, awaiting, ...connected ? { connected } : {} } : null;
       const before = ids.current;
       say(scope, language, shown => turn.text[shown], 'system', awaiting ? { awaitingAmount: awaiting } : {});
       if (turn.open) markAsked(before);
@@ -2103,9 +2150,13 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       const draft = turn.open.draft, network = turn.open.field === 'amount' && draft.source ? buyBitcoinCopilotNetwork(draft.source) : null;
       const awaiting: AwaitingAmount | null = network && draft.asset ? { field: 'amount', action: 'BRIDGE', asset: draft.asset, network, question: turn.text.EN,
         ...draft.amount?.kind === 'RELATIVE' ? { relative: draft.amount.relative } : {} } : null;
-      buyBitcoin.current = { open: turn.open, awaiting };
+      buyBitcoin.current = { open: turn.open, awaiting, connected };
       const before = ids.current;
-      say(scope, language, shown => [turn.text[shown], turn.options.length ? { options: [...turn.options] } : {}], 'flofi', awaiting ? { awaitingAmount: awaiting } : {});
+      // Offer a supported connected source first, without silently choosing the network.
+      const source = selectedWallet === 'solana' ? 'solana' : bridge.walletNetwork ?? (wallet.chainId ? 'eip155:' + Number(wallet.chainId) : null);
+      const preferred = turn.open.field === 'source' ? networkIdentity(source)?.name : null;
+      const options = preferred && turn.options.includes(preferred) ? [preferred, ...turn.options.filter(o => o !== preferred)] : [...turn.options];
+      say(scope, language, shown => [turn.text[shown], options.length ? { options } : {}], 'flofi', awaiting ? { awaitingAmount: awaiting } : {});
       markAsked(before);
       return true;
     }

@@ -9,12 +9,26 @@ app=apps/reference-dapp
 export BUILD002_BROWSER_CACHE="${BUILD002_BROWSER_CACHE:-${RUNNER_TEMP:?RUNNER_TEMP is required}/gryloo-playwright/chromium_headless_shell-1243}"
 test -x "$BUILD002_BROWSER_CACHE/chrome-headless-shell-linux64/chrome-headless-shell" || { echo 'Cloak staging bundle: the approved headless shell is missing' >&2; exit 1; }
 revision="${CIRCLE_SHA1:-${GITHUB_SHA:-${FLOFI_CI_REVISION:-$(git rev-parse HEAD)}}}"
+# Stage the two public, SDK-pinned artifacts before starting closed browser replay.
+export FLOFI_CLOAK_TEST_CIRCUITS="$(mktemp -d)"
+(
+  cd "$FLOFI_CLOAK_TEST_CIRCUITS"
+  mkdir transaction_js
+  for path in transaction_js/transaction.wasm transaction_final.zkey; do
+    curl -fsS --max-time 120 --retry 2 -o "$path" "https://storage.googleapis.com/cloak-circuits/circuits/0.2.0/$path"
+  done
+  sha256sum --check <<'DIGESTS'
+02ec02e954ae3932827ad9de51afa597ca95569aa97fec8410879c937a58aa2b  transaction_js/transaction.wasm
+9da7db8cb1370fc497d36a0365f1f107ab0b0c13ca66fa9f0287e5f96ee68d25  transaction_final.zkey
+DIGESTS
+)
 kept=""
 if [ -d "$app/.next" ]; then
   kept="$(mktemp -d)"
   mv "$app/.next" "$kept/next"
 fi
 restore() {
+  rm -rf "$FLOFI_CLOAK_TEST_CIRCUITS"
   rm -rf "$app/.next"
   if [ -n "$kept" ]; then mv "$kept/next" "$app/.next" && rmdir "$kept"; fi
 }
@@ -36,7 +50,7 @@ export VERCEL_ENV=preview VERCEL_GIT_COMMIT_REF=staging VERCEL_GIT_COMMIT_SHA="$
 pnpm build
 python3 scripts/cloak_bundle_check.py staging "$app"
 # BUILD-PRIVACY-010 P10: exercise this very staging build in a browser before the ordinary build output is restored (apps/reference-dapp/
-# e2e/cloak.staging.ts: loopback fixtures only, a disposable database, a wallet that signs nothing but the account message). The build's
+# e2e/cloak.staging.ts: loopback fixtures only, a disposable database, a disposable wallet bound to fixture bytes). The build's
 # synthetic secret sentinels are not the server's configuration: the journeys run without them, as every other browser suite does.
 export TEST_DATABASE_URL="${TEST_DATABASE_URL:-postgres://flofi@127.0.0.1:5432/postgres}"
 (

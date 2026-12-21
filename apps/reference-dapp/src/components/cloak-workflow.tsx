@@ -45,6 +45,7 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
   const [steps,setSteps] = useState(() => seed ? privateSteps(seed) : []), [revision,setRevision] = useState(1);
   const [id,setId] = useState(() => crypto.randomUUID()), [cursor,setCursor] = useState(0), [message,setMessage] = useState('');
   const generation = useRef(0), locked = useRef(false);
+  const [phase,setPhase] = useState('');
   const [instance,setInstance] = useState(0), [held,setHeld] = useState(false);
   const [required,setRequired] = useState<PublicPrefix | null>(null);
   const view = useCloak(), running = usePrivateOperationRunning();
@@ -109,7 +110,7 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
   }
   const status = !steps.length ? pt ? 'Vazio' : 'Empty'
     : last ? pt ? 'Finalizado' : 'Finalized'
-    : held ? running || claiming ? pt ? 'Em andamento' : 'In progress' : pt ? 'Verifique o resultado' : 'Check outcome'
+    : phase ? phase : held ? running || claiming ? pt ? 'Preparando operação' : 'Preparing operation' : pt ? 'Verifique o resultado' : 'Check outcome'
     : !ready ? pt ? 'Aguarda etapas públicas' : 'Waiting for public steps'
     : !canReview ? pt ? 'Aguarda saldo' : 'Waiting for balance'
     : pt ? 'Rascunho' : 'Draft';
@@ -207,7 +208,6 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
     if (!account || !locked.current) return;
     const token = generation.current;
     try {
-      await refreshCloak();
       const status = await account.journal.stepStatus(id, index);
       account.check();
       if (token !== generation.current || !locked.current || status !== 'retry') return;
@@ -295,8 +295,8 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
       {library.map(draft => <button key={draft.key} type="button" className={styles.link} disabled={saving} onClick={() => void reopen(draft)}>{draft.steps.map(step => label(step.action)).join(' → ')} · {draft.id.slice(0,6)}</button>)}
     </div>}
     {message && <p role="status" className={styles.note}>{message}</p>}
-    {held && <div>
-      <p role="status" className={styles.note}>{pt ? 'Etapa reservada. Se o lote parou, revise apenas os pagamentos restantes no histórico privado e verifique aqui.' : 'Step reserved. If a batch stopped, review only the remaining payments in private history and check here.'}</p>
+    {held && !running && !claiming && !phase && <div>
+      {steps[cursor]?.fields.kind === 'batch' && <p role="status" className={styles.note}>{pt ? 'Etapa reservada. Se o lote parou, revise apenas os pagamentos restantes no histórico privado e verifique aqui.' : 'Step reserved. If a batch stopped, review only the remaining payments in private history and check here.'}</p>}
       <button type="button" className={styles.outline} disabled={running || claiming || view.status === 'refreshing'} onClick={() => void checkStep()}>{pt ? 'Verificar resultado' : 'Check outcome'}</button>
     </div>}
     {editable && (held || last || required || cursor > 0) && <button disabled={running || claiming || saving} type="button" className={styles.outline} onClick={() => {
@@ -350,7 +350,7 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
         {fields.kind === 'batch' ? <BatchComposer language={language} expanded initialAsset={fields.asset ?? 'USDC'} initialEqual={fields.amount ?? ''}
           initialLines={fields.lines ?? ''} onChangeSeed={update} beforeSign={claim} blocked={!active || held || saving || claiming} onFinalized={advance} reviewIn={reviewIn} reviewHost={reviewHost}/>
           : fields.kind !== 'balance' && <OperationComposer fixedKind={!!project} language={language} wallet={wallet} initial={{ ...fields, kind: fields.kind }}
-            onChangeSeed={update} beforeSign={claim} blocked={!active || held || saving || claiming} onSettled={record => { if (record.state === 'FINALIZED') advance(); else if (record.state === 'FAILED') void releaseUnsent(i); }} reviewIn={reviewIn} reviewHost={reviewHost}/>}
+            onChangeSeed={update} beforeSign={claim} onPhase={setPhase} blocked={!active || held || saving || claiming} onSettled={record => { if (record.state === 'FINALIZED') advance(); else if (record.state === 'FAILED') void releaseUnsent(i); }} reviewIn={reviewIn} reviewHost={reviewHost}/>}
       </fieldset>;
       if (!project) return editor;
       if (inline) return <section key={i} className={entry.chatCard} data-selected={selected === i || undefined}
@@ -362,10 +362,11 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
       </section>;
       const host = hosts[i];
       if (!host) return null;
-      const visual = i < cursor ? 'done' : i > cursor ? 'waiting' : held ? running || claiming ? 'active' : 'attention' : active ? 'authorize' : 'waiting';
-      const status = i < cursor ? pt ? 'Finalizada' : 'Finalized'
+      const visual = i < cursor ? 'done' : i > cursor ? 'waiting' : phase ? 'active' : held ? running || claiming ? 'active' : 'attention' : active ? 'authorize' : 'waiting';
+      const status = i < cursor && action === 'deposit' ? pt ? 'Depósito confirmado' : 'Deposit confirmed'
+        : i < cursor ? pt ? 'Finalizada' : 'Finalized'
         : i > cursor ? pt ? 'Aguarda a etapa anterior' : 'Waiting for previous step'
-        : held && (running || claiming) ? pt ? 'Em andamento' : 'In progress'
+        : phase ? phase : held && (running || claiming) ? pt ? 'Preparando operação' : 'Preparing operation'
         : held ? pt ? 'Verifique o resultado' : 'Check outcome'
         : !ready ? pt ? 'Aguarda as etapas públicas' : 'Waiting for public steps'
         : !canReview ? pt ? 'Aguarda a leitura do saldo' : 'Waiting for balance'
@@ -373,7 +374,7 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
       const chosen = selected === i;
       const duplicate = pt ? 'Duplicar seleção' : 'Duplicate selection', remove = pt ? 'Excluir' : 'Delete';
       return createPortal(<article className={`flow-card composer-card ph-no-capture ${entry.card}${chosen ? ' active' : ''}`}
-        data-execution={held || i < cursor ? visual : undefined} aria-current={i === cursor ? 'step' : undefined}
+        data-execution={held || phase || i < cursor ? visual : undefined} aria-current={i === cursor ? 'step' : undefined}
         onFocusCapture={() => setSelected(i)} onPointerDownCapture={() => setSelected(i)}>
         <div className="composer-card-head">
           <strong className="composer-action-title"><span className="composer-step-number">{i+1}</span><span className="composer-step-dot">. </span>
@@ -389,6 +390,7 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
           </div>}
         </div>
         <span role="status" className={styles.note}>{status}</span>
+        {i < cursor && fields.amount && <strong>{fields.amount} {fields.asset}</strong>}
         {i >= cursor && <div className={`nodrag nopan ${entry.fields}`}>{editor}</div>}
       </article>, host, slot + '-' + i);
     })}

@@ -10,7 +10,7 @@ import { createTestDatabase, type TestDatabase } from '../../../../packages/clou
 import { ACCOUNT_SESSION_COOKIE, sealAccountSession, type AccountSessionToken } from '../accounts/account-session';
 import { createAccountStore } from '../accounts/account-store';
 import { cloakDepositWalletStatus, cloakExecutionGate } from '../app/cloak-execution-action';
-import { linkSolanaDepositWallet } from '../app/account-action';
+import { linkSolanaDepositWallet, privateReauthEmail, privySignIn } from '../app/account-action';
 import { issueWalletChallenge, SOLANA_SESSION_COOKIE, verifySolanaSignIn, solanaChallengeMessage } from '../server/wallet-session';
 import { currentPrivacyScope } from './session';
 
@@ -139,6 +139,7 @@ it('never takes a wallet another account holds, needs a recent sign-in, and neve
   const fresh = createMockedSolanaWallet();
   await useSession(await store.signIn({ kind: 'email', subject: 'visitor@example.com', label: null }, new Date(Date.now() - 3_600_000)));
   expect(await cloakDepositWalletStatus(scope, fresh.owner)).toBe('CONFIRM_ACCOUNT');
+  expect(await privateReauthEmail(scope)).toEqual({ ok: true, value: 'visitor@example.com' });
   prove(fresh);
   expect(await linkSolanaDepositWallet(scope, fresh.owner, 'Phantom', 'Phantom')).toEqual({ ok: false, code: 'ACCOUNT_REAUTHENTICATION_REQUIRED' });
   expect(await store.walletAddresses(session.accountId)).toEqual([]);
@@ -146,7 +147,12 @@ it('never takes a wallet another account holds, needs a recent sign-in, and neve
   const other = await store.signIn({ kind: 'email', subject: 'someone@example.com', label: null });
   await useSession(other);
   expect(await cloakDepositWalletStatus(scope, fresh.owner)).toBe('SESSION_CHANGED');
+  expect(await privateReauthEmail(scope)).toEqual({ ok: false, code: 'CLOAK_SESSION_CHANGED' });
+  expect(await privySignIn('', '/app', { mode: 'reauth', privateScope: scope })).toEqual({ ok: false, code: 'CLOAK_SESSION_CHANGED' });
+  expect(await store.verifySession(other)).toBe(true);
+  expect(await store.walletAddresses(other.accountId)).toEqual([]);
   await store.revokeSession(other);
+  expect(await privySignIn('', '/app', { mode: 'reauth', privateScope: scope })).toEqual({ ok: false, code: 'ACCOUNT_SESSION_REQUIRED' });
   expect(await cloakDepositWalletStatus(scope, fresh.owner)).toBe('UNAVAILABLE');
   expect(await cloakDepositWalletStatus(scope, 'not an address')).toBe('UNAVAILABLE');
 });

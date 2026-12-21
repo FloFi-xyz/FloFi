@@ -23,7 +23,7 @@ import { ORCA_WHIRLPOOLS_DEVNET_LIQUIDITY } from '@defi-workflow-engine/action-r
 import { orcaLiquidityAmounts, orcaSqrtPriceAtTick } from '@defi-workflow-engine/reference-compiler';
 import { COPILOT_LIMITS, hasUnsafeCharacters, safeCopilotProse, type CopilotAction, type CopilotFeeTier, type CopilotLendingAction, type CopilotNetwork,
   type CopilotSwapAction, type CopilotTransferAction } from './copilot-intent';
-import { groundExplicitAssets } from './copilot-asset-intent';
+import { explicitInputAsset, explicitOutputAsset, financialIdentifiers, groundExplicitAssets, purchaseSlots, withoutIdentifiers } from './copilot-asset-intent';
 import { answerDraftField, draftSlots, mergeDraftIntent, validatedDraftFields, type DraftField, type ValidatedDraftField } from './copilot-draft';
 import { applyRangeAnswer, readRangeAnswer, type RangeHold } from './copilot-range-dialogue';
 import type { PoolPriceRead, PoolRef } from './pool-range';
@@ -60,7 +60,7 @@ import { lexiconAssets, lexiconNetworks, lexiconSuggestions, LEXICON_LIMITS, mer
 import { learningCopy, MEMORY_NO, MEMORY_YES, refusalFor, suggestionNote, targetLabel, usedNote } from './copilot-learning-copy';
 import { lintWorkflow } from '@defi-workflow-engine/reference-linter';
 import { workflowSequence } from './workflow-sequence';
-import { networkCapabilityProfile } from './intelligence/capability-api';
+import { networkCapabilityProfile, swapCatalogAnswer, swapCatalogQuestion } from './intelligence/capability-api';
 import { lookupAsset } from './intelligence/asset-resolution';
 import { alternativeSource, amountSource, amountBalance, feeOnTopFor, relativeShortcut, shortcutFigure, workflowTouches, NATIVE_FEE_RESERVE, type AwaitingAmount } from './amount-shortcuts';
 import { intelligenceCopy } from './intelligence/copy';
@@ -1885,6 +1885,9 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
     ? copilotCopy('PT').secret : m.secret), next: state };
   // Like the secret refusal above, this reply creates nothing and discards nothing: open questions and drafts stay as they were.
   if (requestsPrivacy(text)) return { kind: 'LOCAL', reply: reply('UNSUPPORTED', privacyUnavailable(messageLanguage(text) ?? language)), next: state };
+  const catalogQuestion = swapCatalogQuestion(text);
+  if (catalogQuestion) return { kind: 'LOCAL', reply: reply('ANSWER',
+    swapCatalogAnswer(activeNetworkScope(), catalogQuestion, preferredLanguage(state, env) ?? messageLanguage(text) ?? language)), next: current };
   // BUILD-CHAT-LEARNING-001: FloFi's memory offer, then statements about the user's own vocabulary — deterministic, local, never sent to the model.
   if (env.learning) {
     // BUILD-CHAT-LEARNING-002: FloFi no longer offers to remember; only its confirmation before erasing everything is still answered.
@@ -1917,6 +1920,8 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
     if (held) return held;
     state = { ...state, batchHold: null };
   }
+  // A fresh purchase cannot answer an older draft's amount or inherit its carried slots.
+  if (state.draft && purchaseSlots(text)) state = closeSegment(state);
   const answered = yesOrNo(state, text, env, m);
   if (answered && !('pick' in answered)) return answered;
   // BUILD-FLOFI-UNIFIED-COPILOT-001: going back to the open request, a DeFi concept and its follow-ups are answered locally (no model, no change).
@@ -2116,6 +2121,106 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
   return { kind: 'REMOTE', request, turn, agentRequest: { version: COPILOT_AGENT_VERSION, messages: masked(next.transcript, true), context: card, contextKey: key,
     ...forced ? { replyLanguage: forced } : {}, ...awaiting ? { awaiting: true as const } : {}, ...market ? { market } : {} } };
 }
+/** Check the explicit terms of a purchase against the proposed action before draft merging,
+ * retrying a model tool call, or interpreting a model-suggested change as consent. */
+export function purchaseIssue(raw: string, language: CopilotLanguage, env: Pick<CopilotEnvironment, 'wallet' | 'verified'>, intent?: CopilotIntentV2): string | null {
+  const request = purchaseSlots(raw);
+  // A question, an honest refusal or a clarification proposes nothing: the model may ask for the missing network or token.
+  // A desired output still gets the fixed-input explanation below.
+  if (intent && request?.desired == null && (intent.kind === 'CLARIFICATION_REQUIRED' || intent.kind === 'UNSUPPORTED' || intent.kind === 'QUESTION')) return null;
+  // A composition is checked through its purchase step (the swap or bridge that spends the stated amount).
+  const steps = intent?.kind === 'ACTION' ? [intent.action] : intent?.kind === 'COMPOSITION' ? intent.actions : [];
+  const trades = steps.filter(step => step.type === 'SWAP' || step.type === 'BRIDGE');
+  // Without purchase wording a composition is not checked here (its own grounding applies).
+  const action = intent?.kind === 'ACTION' ? intent.action : !request ? null :
+    trades.find(step => request.spend && step.amount && amountReadings(request.spend).includes(canonicalDecimal(step.amount))) ?? trades[0] ?? null;
+  if (!request && action?.type !== 'SWAP') return null;
+  const pt = language === 'PT';
+  const askRole = pt ? 'Esse endereço é da carteira de destino ou do contrato do token?' : 'Is this the receiving wallet or the token contract?';
+  const walletOnly = pt ? 'Esta troca entrega apenas à carteira que assina. Não é possível indicar outro destino.' :
+    'This swap delivers only to the signing wallet. It cannot use a different recipient.';
+  const clarify = pt ? 'Os dados da troca não coincidem. Confirme a quantidade, o token de pagamento e o token a receber.' :
+    'The swap details do not match. Confirm the amount, payment token and token to receive.';
+  // Symbols compare case-insensitively ("usdt" is USDT); a hex address by value; a base58 mint exactly.
+  const same = (left: string, right: string) => left.startsWith('0x') ? left.toLowerCase() === right.toLowerCase()
+    : /^[1-9A-HJ-NP-Za-km-z]{32,44}(?:@\d+)?$/.test(left) ? left === right : left.toUpperCase() === right.toUpperCase();
+  const matches = (written: string, interpreted: string | null, network: CopilotNetwork | null) => {
+    if (!interpreted) return false;
+    if (same(written, interpreted)) return true;
+    if (network === 'SOLANA' && interpreted.includes('@') && same(written, interpreted.split('@')[0]!)) return true;
+    if (!network || network === 'OTHER') return false;
+    const key = networkOfCopilot(network).key, a = lookupAsset(key, written), b = lookupAsset(key, interpreted);
+    return a.kind === 'FOUND' && b.kind === 'FOUND' && a.identity.native === b.identity.native && a.identity.address === b.identity.address &&
+      a.identity.decimals === b.identity.decimals && a.identity.symbol === b.identity.symbol;
+  };
+  if (action?.type === 'SWAP' || request) {
+    for (const { role, value } of financialIdentifiers(raw)) {
+      // Only a token position or an explicit token label can turn a pasted address into an asset.
+      const slot = request?.input === value || request?.output === value || explicitInputAsset(raw) === value || explicitOutputAsset(raw) === value;
+      if (role === 'TOKEN' || role === 'UNKNOWN' && slot) {
+        if (action?.type === 'SWAP' && ![action.inputAsset, action.outputAsset].some(asset => matches(value, asset, action.network))) return clarify;
+        if (action?.type === 'BRIDGE' && !matches(value, action.asset, action.sourceNetwork) &&
+          !matches(value, action.outputAsset ?? null, action.destinationNetwork)) return clarify;
+        continue;
+      }
+      if (role === 'UNKNOWN') return askRole;
+      if (action?.type === 'BRIDGE') {
+        if (!action.recipient || !same(value, action.recipient)) return clarify;
+        continue;
+      }
+      const owner = value.startsWith('0x') ? env.wallet : env.verified?.solanaOwner;
+      if (!owner || !same(value, owner)) return walletOnly;
+    }
+  }
+  if (!request) return null;
+  if (request.desired !== null) {
+    const target = request.desired + ' ' + request.output;
+    return pt ? 'Para receber ' + target + ', só posso cotar uma entrada fixa. Qual token e quanto deseja gastar?' :
+      'For ' + target + ', I can only quote a fixed input. Which token and how much would you like to spend?';
+  }
+  if (!intent) return null;
+  // A routine can be described across turns. Keep its own scheduling and grounding checks
+  // when the stated purchase agrees with the routine's payment and target.
+  if (intent.kind === 'AUTOMATION') {
+    const draft = intent.draft;
+    return draft.side === 'BUY' && request.input?.toUpperCase() === draft.spendAsset && request.output.toUpperCase() === draft.asset &&
+      request.spend && draft.amount && amountReadings(request.spend).includes(canonicalDecimal(draft.amount)) ? null : clarify;
+  }
+  const networks = mentionedNetworks(raw);
+  if (action?.type !== 'SWAP' && action?.type !== 'BRIDGE') return clarify;
+  const swap = action.type === 'SWAP';
+  const source = swap ? action.network : action.sourceNetwork, destination = swap ? action.network : action.destinationNetwork;
+  if (!swap && (networks.length < 2 || !source || !destination || source === 'OTHER' || destination === 'OTHER' ||
+    !networks.includes(source) || !networks.includes(destination))) return clarify;
+  if (!swap) {
+    // Both networks being named is not enough: "de/from X" is the source and "na/em/para/to Y" the destination.
+    const marked = (before: RegExp) => copilotNetworksMentioned(raw).filter(id => {
+      const mention = networkOfCopilot(id).mention!;
+      return [...raw.matchAll(new RegExp(mention.source, mention.flags.replace('g', '') + 'g'))]
+        .some(match => before.test(raw.slice(Math.max(0, match.index - 24), match.index)));
+    });
+    const from = marked(/\b(?:da|do|de|from)\s+(?:(?:rede|network)\s+(?:da\s+|do\s+)?)?$/i);
+    const to = marked(/\b(?:na|no|em|para|pra|on|to|into)\s+(?:(?:rede|network)\s+(?:da\s+|do\s+)?)?$/i);
+    if (from.length === 1 && from[0] !== source || to.length === 1 && to[0] !== destination) return clarify;
+  }
+  if (swap && source && (source === 'OTHER' || networks.some(network => network !== source))) return clarify;
+  if (!request.spend || !request.input || !action.amount || !amountReadings(request.spend).includes(canonicalDecimal(action.amount))) return clarify;
+  const input = swap ? action.inputAsset : action.asset;
+  if (!matches(request.input, input, source) || !matches(request.output, action.outputAsset ?? null, destination)) return clarify;
+  return null;
+}
+
+/** Whether prose states any amount of a token other than the request's own spend (e.g. "750 USDC" or "200 USDC" for 200 USDT). */
+export function purchaseProseConflict(text: string, spend: string, input: string): boolean {
+  const wanted = amountReadings(spend);
+  for (const match of withoutIdentifiers(text).matchAll(/(?<![\p{L}\p{N}_.,])(\d+(?:[.,]\d+)?)\s*([A-Z][A-Z0-9.]{1,9})(?![\p{L}\p{N}])/gu)) {
+    const sameAmount = amountReadings(match[1]!).some(reading => wanted.includes(reading));
+    const sameToken = match[2]!.toUpperCase() === input.toUpperCase();
+    if (!sameToken || !sameAmount) return true;
+  }
+  return false;
+}
+
 /** Finishes a model turn against the current state. A changed workflow, proposal or wallet discards the answer. */
 export function finishTurn(turn: PendingTurn, result: CopilotResultV2, env: CopilotEnvironment): Result {
   // BUILD-CHAT-LEARNING-001: a reply language the user chose wins over the language of their message (display copy only).
@@ -2131,6 +2236,8 @@ export function finishTurn(turn: PendingTurn, result: CopilotResultV2, env: Copi
   const discarded = (code: string): Result => tallied({ reply: withDraftReminder(reply('FAILED', failureText(code, language), { code }), rollback, language), next: rollback }, env);
   try { intent = parseCopilotIntentV2(withoutRecipientMarker(result.intent)); }
   catch (cause) { return discarded(isCopilotIntentError(cause) && cause.message === TOO_MANY_ACTIONS ? cause.message : 'COPILOT_INTENT_INVALID'); }
+  const conflict = purchaseIssue(turn.state.segment.at(-1) ?? '', preferred ?? intent.language, env, intent);
+  if (conflict) return terminal(turn.state, reply('CLARIFICATION', conflict, { code: 'COPILOT_PURCHASE_CLARIFICATION' }), conflict);
   const held = turn.before.batchQuestion;
   if (env.agent && held && intent.kind === 'COMPOSITION' && intent.actions.every(action => action.type === 'TRANSFER')
     && !newestNamedBatch(turn.state, env.recipients ?? []) && !newestWrittenPayments(turn.state).length
@@ -2204,14 +2311,23 @@ export function finishAgentTurn(pending: PendingTurn, result: CopilotAgentResult
     // A turn discarded for a changed workflow, proposal or wallet is over: nothing to correct, and its history holds no reply of this turn.
     const stale = contextChange(turn.snapshot, snapshotOf(agentEnv)) !== null || (Boolean(turn.contextKey) && result.contextKey !== undefined && result.contextKey !== turn.contextKey);
     const written = resolved.next.transcript.at(-1)?.role === 'assistant' && resolved.next.transcript.at(-2)?.role === 'user';
-    const feedback = stale || !written ? null : agentFeedbackFor(resolved.reply, result.intent, agentEnv, resolved.next.recipientMasks ?? turn.state.recipientMasks ?? []);
+    const feedback = stale || !written || purchaseSlots(turn.state.segment.at(-1) ?? '') ? null : agentFeedbackFor(resolved.reply, result.intent, agentEnv, resolved.next.recipientMasks ?? turn.state.recipientMasks ?? []);
     return feedback ? { ...resolved, feedback } : resolved;
   }
   const language = preferredLanguage(turn.state, env) ?? turn.state.language, m = copilotCopy(language);
   const change = contextChange(turn.snapshot, snapshotOf(env));
   if (change) return { reply: reply('FAILED', change === 'WORKFLOW' ? m.workflowChanged : change === 'PROPOSAL' ? m.proposalChanged : m.walletChanged), next: closeSegment(turn.before) };
   if (turn.contextKey && result.contextKey !== undefined && result.contextKey !== turn.contextKey) return { reply: reply('FAILED', m.workflowChanged), next: closeSegment(turn.before) };
-  const text = result.text.trim();
+  const latest = turn.state.segment.at(-1) ?? '';
+  const conflict = purchaseIssue(latest, language, env);
+  if (conflict) return terminal(turn.state, reply('CLARIFICATION', conflict, { code: 'COPILOT_PURCHASE_CLARIFICATION' }), conflict);
+  const purchase = purchaseSlots(latest);
+  // A text reply carries no plan. Keep the model's question or explanation ("Em qual rede?"), unless it cites figures the
+  // engine never composed: then only the request's own terms are shown, and nothing was created.
+  const restated = purchase?.spend && purchase.input && purchaseProseConflict(result.text, purchase.spend, purchase.input)
+    ? language === 'PT' ? `Não verifiquei outros valores. Nenhum plano foi criado. Seu pedido continua: ${purchase.spend} ${purchase.input} → ${purchase.output}.`
+      : `I did not verify other figures. No plan was created. Your request stays: ${purchase.spend} ${purchase.input} → ${purchase.output}.` : '';
+  const text = restated || result.text.trim();
   if (!text && !result.lifecycle) return finishTurn(turn, { ok: false, code: 'COPILOT_RESPONSE_INVALID' }, agentEnv);
   const said = result.truncated && text ? `${text}\n\n${m.agentTruncated}` : text;
   // FloFi's open question (a draft) survives a side conversation: the model answered something else, the request is still there to complete, and

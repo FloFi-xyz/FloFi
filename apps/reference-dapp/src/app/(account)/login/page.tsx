@@ -23,7 +23,8 @@ export default async function LoginPage({ searchParams }: { searchParams: Search
   // sealed move intent) asks for a sign-in even with a valid session.
   // The move mode comes from the URL: a Google return to `/login?move=1` is a cross-site navigation that never carries the SameSite=Strict intent
   // cookie, while the sign-in itself (a same-site server action) does, and the server checks the intent there (`privySignIn`).
-  const reauth = one(params.reauth) === '1' && state.account !== null;
+  // A private step-up never falls through to ordinary sign-up if the initiating session expired.
+  const reauth = one(params.reauth) === '1' && (state.account !== null || one(params.privateAccess) === '1');
   const moveAsked = one(params.move) === '1';
   // A returning, still-valid session goes straight on, unless the page shows an error.
   if (state.account && !code && !reauth && !moveAsked) redirect(needsWalletOnboarding(state.account) && returnTo.split('?')[0] !== '/developers/console' ? '/onboarding/wallets' : returnTo);
