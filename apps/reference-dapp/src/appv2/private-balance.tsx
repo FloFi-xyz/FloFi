@@ -17,11 +17,12 @@ import { admitCloak, cloakAccountFor, executeCloak, executeCloakBatch, forgetClo
 import type { AmountRange, BatchItem, BatchPlan, OperationIntent, OperationPlan, PrivacyAsset, SwapOutput } from '../privacy/operations';
 import type { OperationRecord, OperationState } from '../privacy/journal';
 import { formatTokenAmount, parseTokenAmount } from '../domain/jupiter-authoring';
-import { readCloakHandoff, type CloakSeed } from '../domain/cloak-intent';
+import { readCloakHandoff, type CloakHandoff, type CloakSeed } from '../domain/cloak-intent';
 import { exactTokenAmount, shortAddress } from '../domain/wallet-portfolio';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
 import styles from './page.module.css';
 import { AssetPicker } from './asset-picker';
+import { TokenBrandIcon } from '../components/brand-icon';
 import picker from './asset-picker.module.css';
 import entryStyles from './private-entry.module.css';
 import { useKeptPortfolio } from './portfolio-store';
@@ -59,9 +60,23 @@ export function privateTotalUsd(balance: Balance, prices: PrivatePrices): bigint
   return total;
 }
 
+/** P09 (BUILD-FLOFI-PRODUCT-EVOLUTION-001): the sum of the assets with a verified price, and the held assets without one (BRS has none). */
+export function privatePricedSubtotal(balance: Balance, prices: PrivatePrices): { readonly subtotal: bigint; readonly unpriced: readonly PrivacyAsset[] } {
+  let subtotal = 0n;
+  const unpriced: PrivacyAsset[] = [];
+  for (const asset of ASSETS) {
+    const value = privateValueUsd(balance.amounts[asset] + balance.reserved[asset], asset, prices);
+    if (value === null) unpriced.push(asset); else subtotal += value;
+  }
+  return { subtotal, unpriced };
+}
+
 /** Only the local, explicitly authorized scan populates this table. It never feeds shared portfolio state. */
 export function PrivateHoldings({ balance, language, prices = {} }: { balance: Balance; language: Language; prices?: PrivatePrices }) {
-  const pt = language === 'PT', total = privateTotalUsd(balance, prices);
+  const pt = language === 'PT', total = privateTotalUsd(balance, prices), { subtotal, unpriced } = privatePricedSubtotal(balance, prices);
+  // P09: a complete total only when every held asset is priced; otherwise the priced subtotal, named as such, and the unpriced assets.
+  const held = (asset: PrivacyAsset) => balance.amounts[asset] > 0n || balance.reserved[asset] > 0n;
+  const priced = ASSETS.filter(asset => !unpriced.includes(asset) && held(asset)), heldUnpriced = unpriced.filter(held);
   return <>
     {ASSETS.every(asset => !balance.amounts[asset] && !balance.reserved[asset]) && <div className={styles.panelBody}><p role="status" className={styles.note}>
       {pt ? 'Sem saldo privado disponível. Deposite ou receba um pagamento privado.' : 'No private funds available. Deposit or receive a private payment.'}</p></div>}
@@ -71,15 +86,20 @@ export function PrivateHoldings({ balance, language, prices = {} }: { balance: B
           <th scope="col" className={styles.end}>{pt ? 'Em andamento' : 'In progress'}</th><th scope="col" className={styles.end}>{pt ? 'Valor' : 'Value'}</th></tr></thead>
         <tbody>{fundedFirst(balance.amounts).map(asset => {
           const value = privateValueUsd(balance.amounts[asset] + balance.reserved[asset], asset, prices);
-          return <tr key={asset}><th scope="row">{asset}</th>
+          return <tr key={asset}><th scope="row"><span className={styles.privateAsset}><span aria-hidden="true" className={styles.privateAssetIcon}>
+            <TokenBrandIcon symbol={asset} network={SOLANA_MAINNET_CHAIN} address={asset === 'SOL' ? undefined : SOLANA_MAINNET_TOKENS[asset].mint}/></span>{asset}</span></th>
             <td className={styles.end}>{show(balance.amounts[asset], asset, language)}</td>
             <td className={styles.end}>{show(balance.reserved[asset], asset, language)}</td>
-            <td className={styles.end}>{value === null ? pt ? 'Sem preço' : 'Unpriced' : cents(value)}</td></tr>;
+            <td className={styles.end} data-valuation={value === null ? 'unavailable' : undefined}>{value === null ? pt ? 'Valor indisponível' : 'Valuation unavailable' : cents(value)}</td></tr>;
         })}</tbody>
       </table>
     </div>
     <div className={styles.panelFoot}>
-      {total !== null && <p className={styles.monoLine}>{pt ? 'Total privado' : 'Private total'} · {cents(total)}</p>}
+      {total !== null ? <p className={styles.monoLine} data-private-total="">{pt ? 'Total privado' : 'Private total'} · {cents(total)}</p>
+        : priced.length > 0 && <p className={styles.monoLine} data-private-subtotal="">{pt ? 'Subtotal com preço verificado' : 'Subtotal of priced assets'} · {cents(subtotal)}</p>}
+      {total === null && priced.length > 0 && heldUnpriced.length > 0 && <p className={styles.note} data-private-unpriced="">{pt
+        ? `Sem preço verificado: ${heldUnpriced.join(', ')}. ${heldUnpriced.length > 1 ? 'Os saldos aparecem, mas os valores não entram' : 'O saldo aparece, mas o valor não entra'} no subtotal.`
+        : `No verified price: ${heldUnpriced.join(', ')}. ${heldUnpriced.length > 1 ? 'Their balances are shown but not included' : 'Its balance is shown but not included'} in the subtotal.`}</p>}
       {balance.pendingCount > 0 && <p className={styles.note}>{pt ? 'Pagamentos recebidos aguardando confirmação (ainda não incluídos)' : 'Incoming payments awaiting confirmation (not included yet)'} · {balance.pendingCount}</p>}
       <p className={styles.note}>{pt
         ? 'Pagamentos recentes podem demorar a aparecer. Valores em dólar são estimativas com preços públicos.'
@@ -177,9 +197,16 @@ export const PRIVATE_VIEW_FLAG = 'flofi.private-view';
 export function PrivateBalancePanel({ address, language, revision, prices = {} }:
   { address: string; language: Language; revision: string; prices?: PrivatePrices }) {
   const eligible = useCloakEligibility(address), access = useCloakAccess(address);
+  // BUILD-PRIVACY-004: a Telegram or MCP handoff opens here with its request in the fragment. It is read by this panel, which stays mounted
+  // while the wallet connects (the account below mounts only then and again per wallet), and removed from the address bar after the render:
+  // a render React discards or repeats reads the same fragment (BUILD-FLOFI-PRODUCT-EVOLUTION-001: the handoff was lost that way).
+  const [handoff] = useState(() => typeof location === 'undefined' ? null : readCloakHandoff(location.hash));
+  useEffect(() => {
+    if (handoff && readCloakHandoff(location.hash)) history.replaceState(history.state, '', location.pathname + location.search);
+  }, [handoff]);
   // P02: the precise reason and its next step, instead of one generic sentence.
   if (!eligible) return <CloakAccessGuide className={styles.state} state={access} language={language}/>;
-  return <CloakPanel key={eligible.scope + address} language={language} revision={revision} prices={prices} unlock={eligible.unlock}/>;
+  return <CloakPanel key={eligible.scope + address} language={language} revision={revision} prices={prices} unlock={eligible.unlock} handoff={handoff}/>;
 }
 
 export function UnlockButton({ language, unlock }: { language: Language; unlock: (signal: AbortSignal) => Promise<void> }) {
@@ -197,8 +224,11 @@ export function UnlockButton({ language, unlock }: { language: Language; unlock:
     {pt ? 'Desbloquear conta privada' : 'Unlock private account'}</button>;
 }
 
+/** P09: the actual Cloak receiving address, shown only after the authorized unlock, with Copy; the QR is drawn locally on request. */
 function Receive({ address, pt }: { address: string; pt: boolean }) {
-  const [qr, setQr] = useState(''), [status,setStatus] = useState('');
+  const [qr, setQr] = useState(''), [status,setStatus] = useState(''), title = useId();
+  // The confirmation is announced, then cleared, so a second Copy is announced again.
+  useEffect(() => { if (!status) return; const timer = window.setTimeout(() => setStatus(''), 3_000); return () => window.clearTimeout(timer); }, [status]);
   async function copy() {
     try { await navigator.clipboard.writeText(address); setStatus(pt ? 'Copiado' : 'Copied'); }
     catch { setStatus(pt ? 'Copie o endereço manualmente.' : 'Copy the address manually.'); }
@@ -207,39 +237,44 @@ function Receive({ address, pt }: { address: string; pt: boolean }) {
     try { setQr(await (await import('qrcode')).toDataURL(address, { width: 192, margin: 4 })); }
     catch { setStatus(pt ? 'QR indisponível.' : 'QR unavailable.'); }
   }
-  return <details className={styles.privateFields} onToggle={event => { if (event.currentTarget.open && !qr) void generate(); }}>
-    <summary className={styles.link}>{pt ? 'Receber' : 'Receive'}</summary>
+  return <div className={styles.privateReceive} role="group" aria-labelledby={title} data-private-receive="">
+    <span className={styles.statLabel} id={title}>{pt ? 'Endereço privado para receber' : 'Private receiving address'}</span>
+    <p className={styles.privateAddress}>{address}</p>
+    <div className={styles.headActions}>
+      <button type="button" className={styles.outline} onClick={() => void copy()}>{pt ? 'Copiar endereço' : 'Copy address'}</button>
+      <details onToggle={event => { if (event.currentTarget.open && !qr) void generate(); }}>
+        <summary className={styles.link}>{pt ? 'Mostrar QR' : 'Show QR'}</summary>
+        {qr && <img width={192} height={192} src={qr} alt={pt ? 'QR do endereço privado' : 'Private address QR'}/>}
+      </details>
+      <span role="status" className={styles.note}>{status}</span>
+    </div>
     <p className={styles.note}>{pt ? 'Compartilhe este endereço para receber pagamentos privados. Ele só funciona para envios feitos pelo Cloak, não para transferências comuns da Solana.'
       : 'Share this address to receive private payments. It only works for sends made through Cloak, not for ordinary Solana transfers.'}</p>
-    {qr && <img width={192} height={192} src={qr} alt={pt ? 'QR do endereço privado' : 'Private address QR'}/>}
-    <p className={styles.monoLine}>{address}</p>
-    <button type="button" className={styles.outline} onClick={() => void copy()}>{pt ? 'Copiar endereço' : 'Copy address'}</button>
-    <span role="status" className={styles.note}>{status}</span>
-  </details>;
+  </div>;
 }
 
-function CloakPanel({ language, revision, prices, unlock }:
-  { language: Language; revision: string; prices: PrivatePrices; unlock: (signal: AbortSignal) => Promise<void> }) {
+function CloakPanel({ language, revision, prices, unlock, handoff }:
+  { language: Language; revision: string; prices: PrivatePrices; unlock: (signal: AbortSignal) => Promise<void>; handoff: CloakHandoff | null }) {
   const pt = language === 'PT', title = useId(), cloak = useCloak(), [allowed] = useState(documentReady);
   const running = usePrivateOperationRunning();
   const [confirmForget, setConfirmForget] = useState<null | 'closed' | 'open'>(null);
-  // BUILD-PRIVACY-004: a Telegram or MCP handoff opens here with its request in the fragment; read once, then removed from the address bar.
-  const [handoff] = useState(() => {
-    if (typeof location === 'undefined') return null;
-    const seed = readCloakHandoff(location.hash);
-    if (seed) history.replaceState(history.state, '', location.pathname + location.search);
-    return seed;
-  });
   const busy = cloak.status === 'unlocking' || cloak.status === 'refreshing', unlocked = cloak.status === 'ready' || cloak.status === 'refreshing';
   async function forget(includeOpen: boolean) {
     setConfirmForget(null);
     try { await forgetCloakRecords(includeOpen); } catch (cause) { if (cause instanceof Error && cause.message === 'CLOAK_OPERATION_OPEN') setConfirmForget('open'); }
   }
   // Private figures (holdings, totals, availability and its validation text) are never captured by product analytics, as on Chat and Canvas.
-  return <section className={`ph-no-capture ${styles.panel}`} aria-labelledby={title}>
+  // P09 (BUILD-FLOFI-PRODUCT-EVOLUTION-001): an account and balance overview, as the public Portfolio. Deposits, sends, withdrawals, swaps, their
+  // Reviews and authorizations happen in the private Chat and Canvas; only a channel handoff (Telegram, MCP) still opens its own card here.
+  const operational = !!handoff && handoff.kind !== 'balance' && handoff.kind !== 'status';
+  return <section className={`ph-no-capture ${styles.panel}`} aria-labelledby={title} data-private-portfolio="">
     <div className={styles.panelHead}>
       <h2 className={styles.panelTitle} id={title}>{pt ? 'Saldo privado' : 'Private balance'} · Cloak</h2>
-      <span className={styles.monoLine}>Solana{cloak.address ? ` · ${shortAddress(cloak.address)}` : ''}</span>
+      <div className={styles.headActions}>
+        <span className={styles.pill} data-tone={unlocked ? 'success' : cloak.status === 'unlocking' ? 'attention' : 'info'} data-private-status={unlocked ? 'unlocked' : cloak.status === 'unlocking' ? 'unlocking' : 'locked'}>
+          {unlocked ? pt ? 'Desbloqueada' : 'Unlocked' : cloak.status === 'unlocking' ? pt ? 'Desbloqueando' : 'Unlocking' : pt ? 'Bloqueada' : 'Locked'}</span>
+        <span className={styles.monoLine}>Solana{cloak.address ? ` · ${shortAddress(cloak.address)}` : ''}</span>
+      </div>
     </div>
     <div className={styles.panelBody}>
       <p className={styles.note}>{pt ? 'O saldo privado não entra no total público da carteira.' : 'The public wallet total excludes private balances.'}</p>
@@ -257,16 +292,21 @@ function CloakPanel({ language, revision, prices, unlock }:
       <p role="status" className={cloak.status === 'ready' ? styles.srOnly : styles.note}>{cloak.status === 'unlocking' ? pt ? 'Confirme carteira privada' : 'Confirm private wallet' : busy ? pt ? 'Verificando seu saldo privado…' : 'Checking your private balance…' : cloak.status === 'ready' ? pt ? 'Conta privada desbloqueada.' : 'Private account unlocked.' : ''}</p>
       {(cloak.status === 'failed' || cloak.status === 'ready' && !cloak.scan) && <CloakFailure code={cloak.code} language={language}/>}
       {cloak.linkedReads && <p className={styles.note}>{pt ? 'As leituras da Solana usam a sua sessão até você bloquear a conta privada.' : 'Solana reads use your session until you lock the private account.'}</p>}
-      {cloak.receiveAddress && <Receive key={cloak.receiveAddress} address={cloak.receiveAddress} pt={pt}/>}
+      {unlocked && cloak.receiveAddress && <Receive key={cloak.receiveAddress} address={cloak.receiveAddress} pt={pt}/>}
+      {/* Plain words, no link: a new page locks the account, and private mode starts only from the Chat's own Private mode control. */}
+      {!operational && <p className={styles.note} data-private-operations-elsewhere="">{pt
+        ? 'Para depositar, enviar, sacar ou trocar, abra o Chat e escolha o Modo privado. Pagamentos privados agendados ficam em Automações.'
+        : 'To deposit, send, withdraw or swap, open Chat and choose Private mode. Scheduled private payments are in Automations.'}</p>}
       <Boundaries pt={pt}/>
     </div>
-    {cloak.scan && <PrivateHoldings balance={cloak.scan} language={language} prices={prices}/>}
+    {unlocked && cloak.scan && <PrivateHoldings balance={cloak.scan} language={language} prices={prices}/>}
+    {/* A channel handoff (BUILD-PRIVACY-004) still opens the card it was created for, here where its link lands. */}
     {handoff?.kind === 'workflow' && cloak.address && <PrivateSteps editable language={language} wallet={cloak.address} seed={{ kind: 'deposit' }}/>}
     {/* Kept mounted while the balance is read again after an operation, so its Review still shows the outcome; a new Review waits for the read. */}
-    {unlocked && cloak.scan && cloak.address && handoff?.kind !== 'workflow' && handoff?.kind !== 'status' && handoff?.kind !== 'cancel' && <OperationComposer language={language} wallet={cloak.address} blocked={cloak.status === 'refreshing'}
-      {...handoff?.kind === 'schedule' ? { initial: { kind: 'transfer' as const, scheduled: true } } : handoff && handoff.kind !== 'balance' && handoff.kind !== 'batch' ? { initial: { ...handoff, kind: handoff.kind } as ComposerSeed } : {}}/>}
-    {unlocked && cloak.scan && handoff?.kind !== 'cancel' && handoff?.kind !== 'status' && handoff?.kind !== 'workflow' && <BatchComposer language={language} expanded={handoff?.kind === 'batch'} blocked={cloak.status === 'refreshing'}/>}
-    {cloak.address && <PrivateSchedules key={cloak.address} language={language}/>}
+    {operational && unlocked && cloak.scan && cloak.address && handoff.kind !== 'workflow' && handoff.kind !== 'cancel' && handoff.kind !== 'batch' && <OperationComposer language={language} wallet={cloak.address} blocked={cloak.status === 'refreshing'}
+      initial={handoff.kind === 'schedule' ? { kind: 'transfer' as const, scheduled: true } : { ...handoff, kind: handoff.kind } as ComposerSeed}/>}
+    {operational && unlocked && cloak.scan && handoff.kind === 'batch' && <BatchComposer language={language} expanded blocked={cloak.status === 'refreshing'}/>}
+    {operational && (handoff.kind === 'cancel' || handoff.kind === 'schedule') && cloak.address && <PrivateSchedules key={cloak.address} language={language}/>}
     {cloak.records.length > 0 && <OperationHistory records={cloak.records} language={language}/>}
     <div className={styles.panelFoot}>
       {cloak.journalMode && <p className={styles.note}>{cloak.journalMode === 'account' ? language === 'PT'
@@ -314,7 +354,8 @@ const MESSAGES: Record<string, [string, string]> = {
   CLOAK_SCHEDULED_RUN_CLOSED: ['This scheduled payment is no longer waiting for review. Check the schedule for its next date.',
     'Este pagamento agendado não está mais aguardando revisão. Veja a próxima data no agendamento.'],
   CLOAK_REVIEW_CHANGED: ['This Review no longer matches what was prepared.', 'Esta revisão não corresponde mais ao que foi preparado.'],
-  CLOAK_WALLET_NOT_LINKED: ['Link this Solana wallet to your FloFi account before depositing.', 'Vincule esta carteira Solana à conta FloFi antes de depositar.'],
+  CLOAK_WALLET_NOT_LINKED: ['Check your FloFi account and select a Solana wallet linked to it. Then unlock and review the deposit again.',
+    'Confira sua conta FloFi e selecione uma carteira Solana vinculada a ela. Depois, desbloqueie e revise o depósito de novo.'],
   CLOAK_WALLET_CHANGED: ['The wallet changed after this Review.', 'A carteira mudou depois desta revisão.'],
   CLOAK_MINIMUM: ['The fresh quote does not meet the scheduled minimum.', 'A cotação atual não atinge o mínimo agendado.'],
   CLOAK_OPERATION_DUPLICATE: ['This exact operation was already started on this device.', 'Esta mesma operação já foi iniciada neste dispositivo.'],
@@ -445,7 +486,7 @@ export const KIND_LABEL: Record<OperationIntent['kind'], [string, string]> = {
   deposit: ['Deposit into private balance', 'Depositar no saldo privado'], transfer: ['Send privately', 'Enviar de forma privada'],
   withdraw: ['Withdraw to a public address', 'Sacar para um endereço público'], swap: ['Swap private SOL', 'Trocar SOL privado'],
 };
-export type ComposerSeed = Partial<{ kind: OperationIntent['kind']; asset: PrivacyAsset; amount: string; recipient: string; output: SwapOutput; slippage: string; minimum: string; scheduled: boolean; frequency: NonNullable<CloakSeed['frequency']> }>;
+export type ComposerSeed = Partial<{ kind: OperationIntent['kind']; asset: PrivacyAsset; amount: string; recipient: string; output: SwapOutput; slippage: string; minimum: string; scheduled: boolean; frequency: NonNullable<CloakSeed['frequency']>; ownWallet: boolean }>;
 
 /** Composer for one operation. Chat passes a parsed intent as `initial`; nothing is prepared until the person asks for Review. */
 export function fundedFirst(amounts?: Balance['amounts']) {
@@ -457,6 +498,25 @@ function AssetChoice({ language, value, source, onChange }: {
   language: Language; value: PrivacyAsset; source: 'public' | 'private' | 'output'; onChange: (asset: PrivacyAsset) => void;
 }) {
   const id = useId(), dialog = useRef<HTMLDialogElement>(null), [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null);
+  const [node, setNode] = useState<HTMLElement | null>(null);
+  function close() {
+    if (!node) { dialog.current?.close(); return; }
+    setOpen(false);
+    trigger.current?.focus({ preventScroll: true });
+  }
+  useEffect(() => {
+    if (!open || !node) return;
+    const dismiss = (event: Event) => {
+      if (!panel.current?.contains(event.target as Node) && !trigger.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', dismiss, true);
+    document.addEventListener('focusin', dismiss);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss, true);
+      document.removeEventListener('focusin', dismiss);
+    };
+  }, [node, open]);
   const { address, scan } = useCloak(), kept = useKeptPortfolio();
   const pt = language === 'PT', title = source === 'output' ? pt ? 'Você recebe' : 'You receive' : pt ? 'Ativo' : 'Asset';
   const amounts = source === 'private' ? scan?.amounts : undefined;
@@ -470,18 +530,26 @@ function AssetChoice({ language, value, source, onChange }: {
       if (balance && balance.decimals === decimalsOf(asset)) rows.set(asset, show(balance.units, asset, language));
     }
   }
+  // The Canvas portal keeps the picker's React context (including the public viewport revealer)
+  // and inherits the private palette. Chat has no graph to pan and retains its local dialog.
+  const content = open && <AssetPicker id={id + '-picker'} kind="token" symbol={value} network="Solana" networks={['Solana']} unavailable={[]}
+    tokens={tokens} closing={false} localRows={rows} chooseShortcut={symbol => {
+      const selected = tokens.find(token => token === symbol);
+      if (selected) onChange(selected);
+    }} collapse={close}/>;
   return <>
-    <button className={styles.outline} type="button" aria-haspopup="dialog" aria-controls={id} aria-expanded={open} aria-label={title}
-      onClick={() => { dialog.current?.showModal(); setOpen(true); }}>
+    <button ref={trigger} className={styles.outline} type="button" aria-haspopup="dialog" aria-controls={open ? id : undefined} aria-expanded={open} aria-label={title}
+      onClick={event => {
+        if (open) return close();
+        const host = event.currentTarget.closest<HTMLElement>('.react-flow__node-privateStep');
+        setNode(host);
+        if (!host) dialog.current?.showModal();
+        setOpen(true);
+      }}>
       {source === 'output' && title + ' '}{value}{rows.has(value) && ' · ' + rows.get(value)} ▾
     </button>
-    <dialog className={picker.localDialog} data-appv2-layer="" id={id} aria-label={title} ref={dialog} onClose={() => setOpen(false)}>
-      {open && <AssetPicker id={id + '-picker'} kind="token" symbol={value} network="Solana" networks={['Solana']} unavailable={[]}
-        tokens={tokens} closing={false} localRows={rows} chooseShortcut={symbol => {
-          const selected = tokens.find(token => token === symbol);
-          if (selected) onChange(selected);
-        }} collapse={() => dialog.current?.close()}/>}
-    </dialog>
+    {node ? open && createPortal(<div ref={panel} role="dialog" id={id} aria-label={title} className={picker.privatePicker}>{content}</div>, node)
+      : <dialog className={picker.localDialog} id={id} aria-label={title} ref={dialog} onClose={() => setOpen(false)}>{content}</dialog>}
   </>;
 }
 
@@ -593,7 +661,9 @@ export function OperationComposer({ language, wallet, fixedKind, initial, before
   const pt = language === 'PT', id = useId(), formId = id + '-form';
   const [kind, setKind] = useState<OperationIntent['kind']>(initial?.kind ?? 'deposit');
   const [asset, setAsset] = useState<PrivacyAsset>(initial?.asset ?? 'USDC');
-  const [amount, setAmount] = useState(initial?.amount ?? ''), [recipient, setRecipient] = useState(initial?.recipient ?? (initial?.kind === 'withdraw' ? wallet : ''));
+  const [amount, setAmount] = useState(initial?.amount ?? ''), [recipient, setRecipient] = useState(initial?.recipient
+    // P07: "to my public wallet" proposes the connected wallet; Review shows it and the person can change it before authorizing.
+    || (initial?.kind === 'withdraw' && (initial.recipient === undefined || initial.ownWallet) ? wallet : ''));
   const [output, setOutput] = useState<SwapOutput>(initial?.output ?? 'USDC'), [slippage, setSlippage] = useState(initial?.slippage ?? '100');
   const { address, scan, status } = useCloak();
   const running = usePrivateOperationRunning();
@@ -675,6 +745,11 @@ export function OperationComposer({ language, wallet, fixedKind, initial, before
             aria-describedby={id + '-available'} aria-invalid={validity === 'insufficient' || validity === 'below-minimum' || validity === 'invalid' || undefined}
             onChange={event => changeAmount(event.target.value)}/> {effectiveAsset}</label>
       </div>
+      {/* P07: Cloak's swap sells private SOL for public USDC or USDT only (SDK 0.2.26: the swap pool is wSOL-locked; no reverse or BRS swap).
+          SOL itself reaches the public wallet by a withdrawal, a separate operation the person chooses. */}
+      {kind === 'swap' && <p className={styles.note} data-private-swap-scope="">{pt
+        ? 'Troca SOL privado por USDC ou USDT públicos. Para mover SOL ao saldo público, use Saque público.'
+        : 'Swaps private SOL for public USDC or USDT. To move SOL to your public balance, use Public withdrawal.'}</p>}
       <div className={styles.note} id={id + '-available'} data-private-available="" role="status">
         {ready ? validity === 'insufficient' ? <span data-private-validity="insufficient">{insufficientText(kind, ready.range.maximum, effectiveAsset, language)}</span>
           : validity === 'below-minimum' ? <span data-private-validity="below-minimum">{minimumText(kind, ready.range.minimum, effectiveAsset, language)}</span>

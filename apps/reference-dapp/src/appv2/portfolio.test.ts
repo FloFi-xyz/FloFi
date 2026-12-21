@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { cloakSourceRevision, positionScanState } from './portfolio';
-import { cloakReadsAllowed, PrivateHoldings, privateTotalUsd, privateValueUsd } from './private-balance';
+import { cloakReadsAllowed, PrivateHoldings, privatePricedSubtotal, privateTotalUsd, privateValueUsd } from './private-balance';
 import { cloakBuildRevision } from '../privacy/build-gate';
 
 vi.mock('../state/jupiter-store', () => ({ useJupiter: vi.fn() }));
@@ -73,8 +73,34 @@ describe('Cloak portfolio disclosure', () => {
     expect(privateTotalUsd(balance, prices)).toBe(22537n + 250n);
     expect(privateTotalUsd(balance, { SOL: prices.SOL })).toBeNull();
     const en = renderToStaticMarkup(createElement(PrivateHoldings, { language: 'EN', balance, prices: { SOL: prices.SOL } }));
-    expect(en).toContain('Unpriced');
+    expect(en).toContain('Valuation unavailable');
     expect(en).not.toContain('Private total');
+  });
+
+  it('P09: shows BRS without a verified price by its balance, keeps the priced subtotal and never a complete total', () => {
+    const balance = { amounts: { SOL: 1_500_000_000n, USDC: 2_000_000n, USDT: 0n, BRS: 123_456_789n }, reserved: { SOL: 0n, USDC: 0n, USDT: 0n, BRS: 0n }, pendingCount: 0 };
+    const prices = { SOL: { usd: '150.25', observedAt: 'now' }, USDC: { usd: '1', observedAt: 'now' }, USDT: { usd: '1', observedAt: 'now' } };
+    expect(privateTotalUsd(balance, prices)).toBeNull();
+    expect(privatePricedSubtotal(balance, prices)).toEqual({ subtotal: 22537n + 200n, unpriced: ['BRS'] });
+    const en = renderToStaticMarkup(createElement(PrivateHoldings, { language: 'EN', balance, prices }));
+    expect(en).toContain('Subtotal of priced assets · $227.37');
+    expect(en).toContain('No verified price: BRS');
+    expect(en).not.toContain('Private total');
+    expect(en).toMatch(/BRS<\/span><\/th><td[^>]*>[^<]*0\.123456789|BRS/);
+    expect(en).toContain('data-valuation="unavailable"');
+    const pt = renderToStaticMarkup(createElement(PrivateHoldings, { language: 'PT', balance, prices }));
+    expect(pt).toContain('Subtotal com preço verificado · $227.37');
+    expect(pt).toContain('Valor indisponível');
+    // Every held asset priced: the complete total, and no subtotal line.
+    const priced = renderToStaticMarkup(createElement(PrivateHoldings, { language: 'EN', balance: { ...balance, amounts: { ...balance.amounts, BRS: 0n } }, prices }));
+    expect(priced).toContain('Private total · $227.37');
+    expect(priced).not.toContain('Subtotal of priced assets');
+    // The private Chat passes no prices: no subtotal and no note about one (frontend-ux review).
+    const chat = renderToStaticMarkup(createElement(PrivateHoldings, { language: 'EN', balance }));
+    expect(chat).not.toContain('No verified price');
+    expect(chat).not.toContain('Subtotal');
+    const several = renderToStaticMarkup(createElement(PrivateHoldings, { language: 'EN', balance: { ...balance, amounts: { ...balance.amounts, USDT: 5n } }, prices: { SOL: prices.SOL } }));
+    expect(several).toContain('No verified price: USDC, USDT, BRS. Their balances are shown but not included in the subtotal.');
   });
 });
 

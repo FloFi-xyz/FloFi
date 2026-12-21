@@ -253,17 +253,41 @@ function settledValue<T>(result: PromiseSettledResult<T>): T {
   if (result.status === 'rejected') throw result.reason;
   return result.value;
 }
+function swapBudget(intent: JupiterIntent & { nodeId: string }, request: SolanaPlatformFeeRequest | undefined, counterparties: readonly string[]) {
+  // The platform fee is deducted from the gross amount: Jupiter quotes and builds the net amount; the owner's total input debit stays the gross.
+  const platform = request ? solanaPlatformFeeRequest(request, { owner: intent.owner, counterparties }) : null;
+  if (platform && BigInt(platform.amount) >= BigInt(intent.amount)) throw new SolanaPlatformFeeRefusal('PLATFORM_FEE_AMOUNT_INVALID');
+  const swapIntent: JupiterIntent & { nodeId: string } = platform ? { ...intent, amount: (BigInt(intent.amount) - BigInt(platform.amount)).toString() } : intent;
+  const treasuryKey = platform ? intent.input.native ? platform.treasury : associatedTokenAddress(platform.treasury, intent.input.mint, P.token, P.associatedToken) : null;
+  return { swapIntent, platform, treasuryKey };
+}
+function swapFeeLeg(intent: JupiterIntent, platform: SolanaPlatformFeeRequest | null, treasuryKey: string | null, treasury: RawSolanaAccount) {
+  // The treasury must already exist: its System wallet (SOL) or its own classic token account of the input mint (never created at the owner's cost).
+  let leg: SolanaPlatformFeeLeg | null = null;
+  if (platform) {
+    const balance = intent.input.native ? treasury && treasury.owner === P.system && treasury.data.length === 0 ? treasury.lamports : null
+      : feeTokenBalance(treasury, platform.treasury, intent.input.mint);
+    if (balance === null) throw new SolanaPlatformFeeRefusal('PLATFORM_FEE_TREASURY_ACCOUNT_UNAVAILABLE');
+    leg = { policyId: platform.policyId, treasury: platform.treasury, amount: platform.amount, asset: { mint: intent.input.native ? null : intent.input.mint, decimals: intent.input.decimals,
+      program: intent.input.native ? 'native' : 'spl-token' }, treasuryAccount: intent.input.native ? null : treasuryKey, tokenProgramId: intent.input.native ? null : P.token,
+      treasuryBalanceBefore: balance.toString() };
+  }
+  return leg;
+}
+function assertSwapFeeCredit(leg: SolanaPlatformFeeLeg | null, after: RawSolanaAccount) {
+  if (leg) {
+    const credited = leg.asset.program === 'native' ? after?.lamports ?? 0n : feeTokenBalance(after, leg.treasury, leg.asset.mint!) ?? -1n;
+    if (credited - BigInt(leg.treasuryBalanceBefore) !== BigInt(leg.amount)) fail('JUPITER_SIMULATED_PLATFORM_FEE_MISMATCH');
+  }
+}
+
 /** Read-only: Jupiter /build, chain-verified tables, exact v0 message, RPC simulation, review artifacts. Never sends. */
 export async function simulateJupiterSwap(workflow: SemanticWorkflow, ownerInput: string, http: JupiterHttp, rpc: SolanaRpc, now = Date.now(),
   options: { readonly platformFee?: SolanaPlatformFeeRequest } = {}): Promise<JupiterReview> {
   if (isUniversalQuoteSubject(ownerInput)) fail('JUPITER_OWNER_INVALID');
   const intent = jupiterIntent(workflow, ownerInput);
   const fetchedAt = new Date(now).toISOString();
-  // The platform fee is deducted from the gross amount: Jupiter quotes and builds the net amount; the owner's total input debit stays the gross.
-  const platform = options.platformFee ? solanaPlatformFeeRequest(options.platformFee, { owner: intent.owner, counterparties: [] }) : null;
-  if (platform && BigInt(platform.amount) >= BigInt(intent.amount)) throw new SolanaPlatformFeeRefusal('PLATFORM_FEE_AMOUNT_INVALID');
-  const swapIntent: JupiterIntent & { nodeId: string } = platform ? { ...intent, amount: (BigInt(intent.amount) - BigInt(platform.amount)).toString() } : intent;
-  const treasuryKey = platform ? intent.input.native ? platform.treasury : associatedTokenAddress(platform.treasury, intent.input.mint, P.token, P.associatedToken) : null;
+  const { platform, swapIntent, treasuryKey } = swapBudget(intent, options.platformFee, []);
   // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: the cluster check (one RPC read) and Jupiter's /build (one HTTPS read) are independent, so they run
   // together; the cluster verdict is still decided first, and nothing from /build is used unless the cluster is mainnet-beta.
   // The fee leg adds the treasury key (and, for a token, its account): a smaller route account budget keeps the message within the size limit.
@@ -278,17 +302,7 @@ export async function simulateJupiterSwap(workflow: SemanticWorkflow, ownerInput
     readJupiterBalances(rpc, intent, inspection), rpc('getLatestBlockhash', [{ commitment: 'confirmed' }]),
     treasuryKey ? readSolanaAccounts(rpc, [treasuryKey]) : Promise.resolve(null)]);
   const tables = settledValue(tablesRead), pre = settledValue(balancesRead);
-  // The treasury must already exist: its System wallet (SOL) or its own classic token account of the input mint (never created at the owner's cost).
-  let leg: SolanaPlatformFeeLeg | null = null;
-  if (platform) {
-    const treasury = settledValue(treasuryRead)?.accounts[0] ?? null;
-    const balance = intent.input.native ? treasury && treasury.owner === P.system && treasury.data.length === 0 ? treasury.lamports : null
-      : feeTokenBalance(treasury, platform.treasury, intent.input.mint);
-    if (balance === null) throw new SolanaPlatformFeeRefusal('PLATFORM_FEE_TREASURY_ACCOUNT_UNAVAILABLE');
-    leg = { policyId: platform.policyId, treasury: platform.treasury, amount: platform.amount, asset: { mint: intent.input.native ? null : intent.input.mint, decimals: intent.input.decimals,
-      program: intent.input.native ? 'native' : 'spl-token' }, treasuryAccount: intent.input.native ? null : treasuryKey, tokenProgramId: intent.input.native ? null : P.token,
-      treasuryBalanceBefore: balance.toString() };
-  }
+  const leg = swapFeeLeg(intent, platform, treasuryKey, settledValue(treasuryRead)?.accounts[0] ?? null);
   const legInstructions = leg ? solanaPlatformFeeInstructions(leg, intent.owner, inspection.ownerInputAccount, P) : [];
   const allInstructions = (units: number) => [...jupiterInstructions(parsed, units), ...legInstructions];
   if (inspection.wrappedSolAccount && (intent.input.native ? pre.input : pre.output) !== null) fail('JUPITER_WRAPPED_SOL_ACCOUNT_PRESENT');
@@ -307,11 +321,7 @@ export async function simulateJupiterSwap(workflow: SemanticWorkflow, ownerInput
   const messageBytes = compile(units);
   assertMessageRoundTrip(messageBytes, allInstructions(units), intent.owner, tables);
   const final = await simulateMessage(rpc, messageBytes, intent, inspection, watch);
-  if (leg) {
-    const after = final.extra[0] ?? null;
-    const credited = intent.input.native ? after?.lamports ?? 0n : feeTokenBalance(after, leg.treasury, intent.input.mint) ?? -1n;
-    if (credited - BigInt(leg.treasuryBalanceBefore) !== BigInt(leg.amount)) fail('JUPITER_SIMULATED_PLATFORM_FEE_MISMATCH');
-  }
+  assertSwapFeeCredit(leg, final.extra[0] ?? null);
   const fee = BigInt(estimateFee(units, inspection.computeUnitPrice, profile.baseFeeLamports));
   const post: SolanaBalances = { slot: pre.slot, ownerLamports: final.owner?.lamports.toString() ?? '0',
     input: solanaTokenAmount(final.inAccount, intent.owner, intent.input.mint), output: solanaTokenAmount(final.outAccount, intent.owner, intent.output.mint) };
@@ -364,20 +374,23 @@ export async function simulateKoraJupiterSwap(workflow: SemanticWorkflow, ownerI
   options: KoraBuildOptions = {}): Promise<JupiterReview> {
   if (isUniversalQuoteSubject(ownerInput)) fail('JUPITER_OWNER_INVALID');
   const intent = jupiterIntent(workflow, ownerInput), owner = intent.owner;
+  const { platform, swapIntent, treasuryKey } = swapBudget(intent, options.platformFee, [kora.feePayer, kora.paymentAddress]);
   const fetchedAt = new Date(now).toISOString();
   const [cluster, build, tokensRead, mints] = await Promise.allSettled([verifySolanaCluster(rpc, profile.genesisHash),
-    http({ ...jupiterBuildQuery(intent), maxAccounts: KORA_JUPITER_MAX_ACCOUNTS }), kora.tokens(), verifyUnlistedMints(rpc, intent)]);
+    // The platform leg adds the treasury key (and, for a token, its account) as the native path does: the same eight-account smaller route budget.
+    http({ ...jupiterBuildQuery(swapIntent), maxAccounts: platform ? String(Number(KORA_JUPITER_MAX_ACCOUNTS) - 8) : KORA_JUPITER_MAX_ACCOUNTS }), kora.tokens(), verifyUnlistedMints(rpc, intent)]);
   settledValue(cluster);
   settledValue(mints);
-  const parsed = parseJupiterBuild(settledValue(build), intent, fetchedAt);
-  const inspection = inspectJupiterInstructions(parsed, intent);
+  const parsed = parseJupiterBuild(settledValue(build), swapIntent, fetchedAt);
+  const inspection = inspectJupiterInstructions(parsed, swapIntent);
   const tokens = koraFeeTokenOrder(settledValue(tokensRead), intent.input.mint);
   if (!tokens.length) fail('KORA_FEE_TOKEN_UNSUPPORTED');
   const feeKeys = tokens.flatMap(t => [koraAta(owner, t.mint), koraAta(kora.paymentAddress, t.mint)]);
-  const [tablesRead, balancesRead, latestRead, feeRead, rentRead] = await Promise.allSettled([verifyLookupTables(rpc, parsed.lookupTableAddresses),
+  const [tablesRead, balancesRead, latestRead, feeRead, rentRead, treasuryRead] = await Promise.allSettled([verifyLookupTables(rpc, parsed.lookupTableAddresses),
     readJupiterBalances(rpc, intent, inspection), rpc('getLatestBlockhash', [{ commitment: 'confirmed' }]), readSolanaAccounts(rpc, feeKeys),
-    rpc('getMinimumBalanceForRentExemption', [165, { commitment: 'confirmed' }])]);
+    rpc('getMinimumBalanceForRentExemption', [165, { commitment: 'confirmed' }]), treasuryKey ? readSolanaAccounts(rpc, [treasuryKey]) : Promise.resolve(null)]);
   const tables = settledValue(tablesRead), pre = settledValue(balancesRead);
+  const leg = swapFeeLeg(intent, platform, treasuryKey, settledValue(treasuryRead)?.accounts[0] ?? null);
   if (inspection.wrappedSolAccount && (intent.input.native ? pre.input : pre.output) !== null) fail('JUPITER_WRAPPED_SOL_ACCOUNT_PRESENT');
   if (!intent.input.native && BigInt(pre.input ?? '0') < BigInt(intent.amount)) fail(insufficient(intent.input));
   const latest = rpcContextValue(settledValue(latestRead)), feeAccounts = settledValue(feeRead).accounts, rentValue = settledValue(rentRead);
@@ -386,17 +399,28 @@ export async function simulateKoraJupiterSwap(workflow: SemanticWorkflow, ownerI
   const rent = BigInt(rentValue as number), amount = BigInt(intent.amount);
   // Native first: the owner's SOL that would pay the worst-case native cost (fee at the compute ceiling, the account rent it would advance, any SOL
   // input) keeps the native message. Only a provable shortfall continues.
+  // The Kora-funded wrapped-account rent returned on close cannot fund any part of the owner's gross budget.
+  if (intent.input.native && BigInt(pre.ownerLamports) < amount) fail('JUPITER_INSUFFICIENT_SOL');
   const nativeWorstCase = BigInt(estimateFee(profile.maximumComputeUnits, inspection.computeUnitPrice, profile.baseFeeLamports)) +
     (!intent.output.native && pre.output === null ? rent : 0n) + (inspection.wrappedSolAccount ? rent : 0n) + (intent.input.native ? amount : 0n);
   if (!options.groupShortfall && BigInt(pre.ownerLamports) >= nativeWorstCase) fail('KORA_NATIVE_COVERS');
   const price = BigInt(inspection.computeUnitPrice) > KORA_MAX_COMPUTE_UNIT_PRICE ? KORA_MAX_COMPUTE_UNIT_PRICE : BigInt(inspection.computeUnitPrice);
   // Kora pays the rent of the ATAs the owner would have paid (the output account, the temporary wrapped-SOL account): it charges it in the fee.
   const body = [...setComputeUnitPrice(price.toString()), ...parsed.setup.map(ix => koraPaidAccountCreation(ix, owner, kora.feePayer)), parsed.swap,
-    ...parsed.cleanup ? [parsed.cleanup] : []];
+    ...parsed.cleanup ? [parsed.cleanup] : [], ...leg ? solanaPlatformFeeInstructions(leg, owner, inspection.ownerInputAccount, P) : []];
   type Payment = Pick<KoraGasTerms, 'feeAccount' | 'paymentAccount' | 'token'>;
   const instructions = (units: number, payment: Payment, fee: bigint) => [setComputeUnitLimit(units), ...body, koraPaymentInstruction(owner, payment, fee)];
-  const compile = (units: number, payment: Payment, fee: bigint) => serializeMessageV0(compileMessageV0(kora.feePayer, instructions(units, payment, fee), blockhash, tables));
-  const watch = (payment: Payment) => [...new Set([owner, inspection.ownerInputAccount, inspection.ownerOutputAccount, payment.feeAccount, payment.paymentAccount])];
+  const compile = (units: number, payment: Payment, fee: bigint) => {
+    try {
+      const message = serializeMessageV0(compileMessageV0(kora.feePayer, instructions(units, payment, fee), blockhash, tables));
+      if (leg) unsignedTransactionBytes(message); // Check the wire limit with both signature slots before simulation.
+      return message;
+    } catch (cause) {
+      if (leg && cause instanceof Error && cause.message === 'SOLANA_TRANSACTION_TOO_LARGE') throw new SolanaPlatformFeeRefusal('PLATFORM_FEE_TRANSACTION_TOO_LARGE');
+      throw cause;
+    }
+  };
+  const watch = (payment: Payment) => [...new Set([owner, inspection.ownerInputAccount, inspection.ownerOutputAccount, payment.feeAccount, payment.paymentAccount, ...treasuryKey ? [treasuryKey] : []])];
   const simulate = async (message: Uint8Array, payment: Payment) => {
     const addresses = watch(payment), result = await simulateSolanaMessage(rpc, message, addresses, 'JUPITER');
     return { ...result, at: (address: string) => result.accounts[addresses.indexOf(address)] ?? null };
@@ -426,6 +450,7 @@ export async function simulateKoraJupiterSwap(workflow: SemanticWorkflow, ownerI
   assertMessageRoundTrip(messageBytes, instructions(units, terms, fee), owner, tables, 'JUPITER', kora.feePayer);
   const unsigned = unsignedTransactionBytes(messageBytes);
   const final = await simulate(messageBytes, terms);
+  assertSwapFeeCredit(leg, treasuryKey ? final.at(treasuryKey) : null);
   const post: SolanaBalances = { slot: pre.slot, ownerLamports: final.at(owner)?.lamports.toString() ?? '0',
     input: solanaTokenAmount(final.at(inspection.ownerInputAccount), owner, intent.input.mint), output: solanaTokenAmount(final.at(inspection.ownerOutputAccount), owner, intent.output.mint) };
   // The owner pays no SOL: Kora pays the fee and the rent; the temporary wrapped-SOL account it funded is closed to the owner (that rent is
@@ -454,14 +479,14 @@ export async function simulateKoraJupiterSwap(workflow: SemanticWorkflow, ownerI
     nodeId: intent.nodeId, intent, quote: parsed.quote, quoteArtifact: { quote: parsed.quote, routeCommitment, messageHash, tables, gas: terms },
     messageHash, contract: { address: P.jupiter, version: 'jupiter-v6' }, functionId: 'route-v2', maximumNetworkCostLamports: 0n,
     lastValidBlockHeight: lastValidBlockHeight as number, expiresAt, reviewTtlSeconds: profile.reviewTtlSeconds,
-    tokenFee: { mint: terms.token.mint, decimals: terms.token.decimals, amount: terms.amount } });
+    ...leg ? { platformFee: { treasury: leg.treasury, amount: leg.amount } } : {}, tokenFee: { mint: terms.token.mint, decimals: terms.token.decimals, amount: terms.amount } });
   const review: Omit<JupiterReview, 'commitment'> = { format: 'gryloo.jupiter-review.v1', workflow, chain: profile.chain, cluster: 'mainnet-beta', owner,
     input: { symbol: intent.input.symbol, mint: intent.input.mint, decimals: intent.input.decimals },
     output: { symbol: intent.output.symbol, mint: intent.output.mint, decimals: intent.output.decimals },
     amount: intent.amount, slippageBps: intent.slippageBps, quote: parsed.quote, routeCommitment, inspection, lookupTables: tables, blockhash,
     lastValidBlockHeight: lastValidBlockHeight as number, computeUnitLimit: units, computeUnitPrice: price.toString(),
     estimatedFeeLamports: networkFee.toString(), message, messageHash, unsignedTransaction: toBase64(unsigned),
-    simulationResult, expiresAt, artifactSet, simulation, policy, manifest, plan, gas: terms };
+    simulationResult, expiresAt, artifactSet, simulation, policy, manifest, plan, gas: terms, ...leg ? { platformFee: leg } : {} };
   return { ...review, commitment: jupiterHash(review) };
 }
 

@@ -7,7 +7,8 @@
  * shortcut (`amount-shortcuts.ts`) answers it from a fresh, consented read of the exact asset in the wallet that would sign — the same path and
  * the same checks as the person pressing 25% · 50% · 75% · Max. Without an authoritative balance nothing is answered and the person types it.
  */
-export type RelativeAmount = { readonly kind: 'ALL' } | { readonly kind: 'PERCENT'; readonly percent: string };
+export type RelativeAmount = { readonly kind: 'ALL' } | { readonly kind: 'PERCENT'; readonly percent: string }
+  | { readonly kind: 'FRACTION'; readonly numerator: string; readonly denominator: string };
 
 const fold = (text: string) => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
 /** Words after "todo/toda" that make it a schedule or a quantity of time, never a balance ("todo dia", "toda semana", "todo mês"). */
@@ -18,12 +19,26 @@ const TOKEN = String.raw`([a-z$][\w.$]*)`;
 /** "todo o USDC (que tenho)", "toda a minha WETH", "todo meu SOL", "todos os meus USDC" (never a schedule: "todo dia", "toda semana"). */
 const ALL_PT = new RegExp(String.raw`\b(?:todo|toda|todos|todas)\s+(?:(?:o|a|os|as)\s+)?(?:(?:meu|minha|meus|minhas)\s+)?(?!${TIME})` + TOKEN);
 /** "all my USDC", "all of my ETH", "all the USDC I have", "all of the SOL". */
-const ALL_EN = new RegExp(String.raw`\ball\s+(?:of\s+)?(?:my|the)\s+` + TOKEN);
+const ALL_EN = new RegExp(String.raw`\ball\s+(?:of\s+)?(?:my|the)\s+(?:(?:available|spendable)\s+)?` + TOKEN);
 /** "everything I have", "tudo (o) que (eu) tenho", "my entire/whole balance", "meu saldo inteiro": the asset is named elsewhere in the sentence. */
 const ALL_UNNAMED = /\beverything\s+i\s+have\b|\btudo\s+(?:o\s+)?que\s+(?:eu\s+)?tenho\b|\bmy\s+(?:entire|whole|full)\s+(?:balance|stack)\b|\bmeu\s+saldo\s+(?:inteiro|todo|total)\b/;
-const HALF = new RegExp(String.raw`\b(?:half\s+(?:of\s+)?(?:my|the)|metade\s+(?:do|da|dos|das|de)(?:\s+(?:meu|minha|meus|minhas))?)\s+` + TOKEN);
-/** "25% of my SOL", "25 por cento do meu SOL"; never a slippage ("slippage 1%", "1% de slippage"). */
-const PERCENT = new RegExp(String.raw`(?<![\w.,])(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:%|por\s*cento|percent)\s+(?:(?:of|do|da|dos|das|de)\s+)?(?:(?:all|tod[ao])\s+(?:(?:o|a)\s+)?)?(?!(?:slippage|deslizamento|desvio|price|preco|impacto)\b)(?:(?:my|meu|minha|meus|minhas|the|o|a)\s+)?` + TOKEN);
+// Bind a share to its token, not to an amount, price, output, or slippage elsewhere in the message.
+const FRACTIONS = {
+  half: '50', metade: '50', 'a quarter': '25', 'one quarter': '25', 'um quarto': '25', 'three quarters': '75', 'tres quartos': '75',
+  'one fifth': '20', 'a fifth': '20', 'um quinto': '20', 'one eighth': '12.5', 'um oitavo': '12.5',
+  'one third': '1/3', 'a third': '1/3', 'um terco': '1/3', 'two thirds': '2/3', 'dois tercos': '2/3',
+} as const;
+const SHARE = String.raw`(?<![\w.,+/−-])(\d{1,3}(?:[.,]\d+)?\s*(?:%|por\s*cento|percent)|${Object.keys(FRACTIONS).join('|')})(?![\w$])`;
+const POSSESSIVE = String.raw`(?:(?:of|do|da|dos|das|de)\s+)?(?:(?:all|tod[ao])\s+(?:(?:o|a)\s+)?)?(?:(?:my|meu|minha|meus|minhas|the|o|a)\s+)?`;
+const QUALIFIER = String.raw`(?:(?:available|spendable|disponivel)\s+)?(?:(?:balance|saldo)\s+(?:of|in|de|em)\s+)?`;
+const NAMED_SHARE = new RegExp(SHARE + String.raw`\s+` + POSSESSIVE + QUALIFIER + TOKEN);
+const OPEN_SHARE = new RegExp(String.raw`^(?:use\s+)?` + SHARE + String.raw`(?:\s+` + POSSESSIVE
+  + String.raw`(?:(?:available|spendable)\s+)?(?:balance|saldo(?:\s+disponivel)?))?$`);
+function shareOf(value: string): RelativeAmount | null {
+  const part = Object.hasOwn(FRACTIONS, value) ? FRACTIONS[value as keyof typeof FRACTIONS] : value.split(/\s*(?:%|por\s*cento|percent)/)[0]!;
+  const [numerator, denominator] = part.split('/');
+  return denominator ? { kind: 'FRACTION', numerator: numerator!, denominator } : percentageOfBalance(part);
+}
 const SLIPPAGE_NEAR = /\b(?:slippage|deslizamento|price\s+difference|diferenca\s+de\s+preco)\b/;
 /**
  * KAN-40 follow-up (chat "Send all USDC"): words that follow "all"/"max" without being a token ("max slippage", "all networks", "all the way",
@@ -32,7 +47,7 @@ const SLIPPAGE_NEAR = /\b(?:slippage|deslizamento|price\s+difference|diferenca\s
 const NOT_A_TOKEN = new Set(['slippage', 'deslizamento', 'fee', 'fees', 'taxa', 'taxas', 'gas', 'price', 'prices', 'preco', 'precos', 'network', 'networks', 'rede',
   'redes', 'chain', 'chains', 'pool', 'pools', 'position', 'positions', 'posicao', 'posicoes', 'token', 'tokens', 'step', 'steps', 'way', 'time', 'times', 'day', 'days',
   'the', 'my', 'of', 'in', 'on', 'to', 'for', 'and', 'at', 'it', 'that', 'this', 'de', 'do', 'da', 'em', 'na', 'no', 'para', 'por', 'que', 'e', 'o', 'a', 'difference', 'diferenca',
-  'apy', 'apr', 'bem', 'certo', 'balance', 'balances', 'saldo', 'saldos', 'transactions', 'history', 'amount', 'value', 'valor']);
+  'available', 'spendable', 'disponivel', 'apy', 'apr', 'bem', 'certo', 'balance', 'balances', 'saldo', 'saldos', 'transactions', 'history', 'amount', 'value', 'valor']);
 /** "send all USDC", "send max USDC", "maximum USDC" (the token right after; "all my/the USDC" is `ALL_EN`). */
 const ALL_BARE = new RegExp(String.raw`\b(?:all|max|maximum|maximo|tudo|everything)\s+(?:(?:of|de|do|da)\s+)?(?:(?:my|meu|minha)\s+)?` + TOKEN, 'g');
 /** "o máximo de USDC", "o saldo máximo de USDC", "máximo do meu USDC". */
@@ -54,13 +69,14 @@ export function relativeAmountIn(raw: string, asset?: string | null): RelativeAm
   const text = fold(raw);
   if (/\b(?:except|excluding|minus|up to|no more than|excepto|exceto|menos|no maximo|ate o limite)\b/.test(text)) return null;
   const about = (written: string | undefined) => !asset || (written !== undefined && tokenKey(written) === tokenKey(asset));
-  const percent = PERCENT.exec(text);
-  if (percent && !NOT_A_TOKEN.has(percent[2]!) && about(percent[2]) && !SLIPPAGE_NEAR.test(text.slice(Math.max(0, percent.index - 24), percent.index))) {
-    return percentageOfBalance(percent[1]!);
+  const share = NAMED_SHARE.exec(text);
+  if (share) {
+    const token = share[2]!.replace(/[.!?,;:]+$/, '');
+    if (NOT_A_TOKEN.has(token) || !about(token) || SLIPPAGE_NEAR.test(text.slice(Math.max(0, share.index - 24), share.index))) return null;
+    // Do not turn two alternatives into a choice or a share of a share into a single percentage.
+    if (NAMED_SHARE.test(text.slice(share.index + share[0].length)) || new RegExp(SHARE).test(text.slice(0, share.index))) return null;
+    return shareOf(share[1]!);
   }
-  if (percent && /\b(?:all|todo|toda)\b/.test(percent[0])) return null;
-  const half = HALF.exec(text);
-  if (half && about(half[1])) return { kind: 'PERCENT', percent: '50' };
   for (const pattern of [ALL_PT, ALL_EN]) {
     const match = pattern.exec(text);
     if (match && about(match[1])) return { kind: 'ALL' };
@@ -88,27 +104,37 @@ const isTokenSymbolLike = (word: string) => KNOWN_SYMBOLS.has(word.toLowerCase()
 
 function percentageOfBalance(digits: string): RelativeAmount | null {
   const value = digits.replace(',', '.');
-  const number = Number(value);
-  // Only a fraction's trailing zeros go ("12.50" → "12.5"); a whole number keeps its own ("50" stays 50).
-  if (Number.isFinite(number) && number > 0 && number <= 100) return number === 100 ? { kind: 'ALL' }
-    : { kind: 'PERCENT', percent: value.includes('.') ? value.replace(/0+$/, '').replace(/\.$/, '') : value };
-  return null;
+  if (!/^\d{1,3}(?:\.\d+)?$/.test(value)) return null;
+  const [whole, fraction = ''] = value.split('.');
+  const numerator = BigInt(whole + fraction), denominator = 100n * 10n ** BigInt(fraction.length);
+  if (!numerator || numerator > denominator) return null;
+  return numerator === denominator ? { kind: 'ALL' }
+    : { kind: 'PERCENT', percent: value.replace(/^0+(?=\d)/, '').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '') };
 }
 
 /** A stand-alone reply has meaning only inside an already grounded, open amount question. */
 export function relativeAnswerIn(raw: string, asset: string): RelativeAmount | null {
   const text = fold(raw.trim()).replace(/[!?.]+$/, '').trim();
   if (/^(?:all|everything|(?:the )?max(?:imum)?|tudo|(?:o )?maximo)$/.test(text)) return { kind: 'ALL' };
-  const percentage = /^(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:%|percent|por cento)$/.exec(text);
-  if (percentage) return percentageOfBalance(percentage[1]!);
-  const named = /^(?:all|everything|max(?:imum|imo)?|tudo|tod[ao]s?|half|metade|\d+(?:[.,]\d+)?\s*(?:%|percent|por cento))\s+(?:(?:of|de|do|da)\s+)?(?:(?:all|tod[ao])\s+)?(?:(?:the|o|a)\s+)?(?:(?:my|meu|minha)\s+)?([a-z$][\w.$]*)$/.exec(text);
-  if (named && tokenKey(named[1]!) === tokenKey(asset)) return relativeAmountIn(text, asset);
+  if (text.length > 2000) return null;
+  if (/^(?:use |transfira )?tudo (?:o )?que (?:eu )?tenho(?: disponivel)?$/.test(text)) return { kind: 'ALL' };
+  const percentage = OPEN_SHARE.exec(text);
+  if (percentage) return shareOf(percentage[1]!);
+  const named = /^(?:use\s+)?(?:all|everything|max(?:imum|imo)?|tudo|tod[ao]s?)\s+(?:(?:of|de|do|da)\s+)?(?:(?:the|o|a)\s+)?(?:(?:my|meu|minha)\s+)?([a-z$][\w.$]*)$/.exec(text)
+    ?? new RegExp('^(?:use\\s+)?' + NAMED_SHARE.source + '$').exec(text);
+  if (named && tokenKey(named.at(-1)!) === tokenKey(asset)) return relativeAmountIn(text, asset);
   return null;
 }
 
 /** The percentage in basis points of a hundred (12.5% → 1250), for integer math; ALL is 10000. */
 export function relativeBasisPoints(relative: RelativeAmount): bigint {
-  if (relative.kind === 'ALL') return 10_000n;
+  return relativeUnits(10_000n, relative);
+}
+
+/** Floor only once, at the smallest token unit. A third cannot be converted to a finite decimal first. */
+export function relativeUnits(units: bigint, relative: RelativeAmount): bigint {
+  if (relative.kind === 'ALL') return units;
+  if (relative.kind === 'FRACTION') return units * BigInt(relative.numerator) / BigInt(relative.denominator);
   const [whole, fraction = ''] = relative.percent.split('.');
-  return BigInt(whole!) * 100n + BigInt((fraction + '00').slice(0, 2));
+  return units * BigInt(whole + fraction) / (100n * 10n ** BigInt(fraction.length));
 }

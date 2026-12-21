@@ -40,7 +40,7 @@ import { PRODUCT_AREAS, productArea } from '../domain/product-areas';
 import { beginWalletSelection, currentSelectedWallet, walletSwitchStep, isNativeWalletSelection, nativeWalletSelection, privySolanaWalletHint, rememberNativeWalletSelection, rememberPrivySolanaWallet,
   subscribeSelectedWallet } from '../wallet/wallet-hint';
 import { connectSolanaWallet, solanaWallets, subscribeSolanaDiscovery, subscribeSolanaSession, subscribeSolanaWalletAccounts, type SolanaSession } from '../wallet/solana-wallet';
-import { safeWalletIcon, safeWalletName } from '../wallet/wallet-registry';
+import { safeWalletIcon, safeWalletName, walletPreference } from '../wallet/wallet-registry';
 import { WALLET_RESTORE_TIMEOUT_MS } from '../state/wallet-restore';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import Link from 'next/link';
@@ -59,6 +59,8 @@ const sdkProviderKey = (name: string) => `privy:${providerNameKey(name)}`;
 function usePrivySolanaDisplay(address: string | undefined, loginKey: string | null, enabled: boolean) {
   const restore = useMemo(() => ({ address, loginKey, enabled }), [address, loginKey, enabled]);
   const [restored, setRestored] = useState<{ restore: typeof restore; session: SolanaSession } | null>(null);
+  // BUILD-FLOFI-PRODUCT-EVOLUTION-001 (P10): the remembered wallet answered this restore without a session (refused silently, another account).
+  const [answered, setAnswered] = useState<typeof restore | null>(null);
   useEffect(() => {
     const { address, loginKey, enabled } = restore;
     if (!address || !loginKey || !enabled) return;
@@ -100,6 +102,7 @@ function usePrivySolanaDisplay(address: string | undefined, loginKey: string | n
         stopSession = subscribeSolanaSession(session, update);
       }).catch(() => undefined).finally(() => {
         inFlight = false;
+        if (live && !connected) setAnswered(restore);
         // A provider can emit its own account event from connect(). Coalesce at most one follow-up.
         if (allowFollowUp && retry && live && !connected) attempt(false);
       });
@@ -108,7 +111,10 @@ function usePrivySolanaDisplay(address: string | undefined, loginKey: string | n
     attempt();
     return () => { live = false; stopSession?.(); stopAccounts?.(); unsubscribe(); };
   }, [restore]);
-  return enabled && restored?.restore === restore ? restored.session : null;
+  const session = enabled && restored?.restore === restore ? restored.session : null;
+  // Still restoring: a remembered Privy Solana wallet that has not registered or answered yet. Read only to end the header's restore window early.
+  const pending = Boolean(enabled && !session && address && loginKey && answered !== restore && privySolanaWalletHint(address));
+  return { session, pending };
 }
 
 /** `compact` (BUILD-SOLANA-TRANSFER-UX-001, the `/approve` signing surface): brand, wallet and settings only — no stage navigation and no
@@ -257,7 +263,7 @@ export function TopBar({ tab, setTab, pathname, engineering = false, compact = f
   useEffect(() => {
     if (solanaLoginAddress && sdkSolanaName) rememberPrivySolanaWallet(solanaLoginAddress, sdkSolanaName);
   }, [solanaLoginAddress, sdkSolanaName]);
-  const passiveSolana = usePrivySolanaDisplay(solanaLoginAddress, loginKey, Boolean(privy?.ready && privy.authenticated && !activeSession && !sdkWallet));
+  const { session: passiveSolana, pending: passivePending } = usePrivySolanaDisplay(solanaLoginAddress, loginKey, Boolean(privy?.ready && privy.authenticated && !activeSession && !sdkWallet));
   const active = nativeSwitch ? activeSession : sdkWallet ? { ...sdkWallet, provider: { name: sdkWallet.name, icon: sdkWallet.icon } }
     : activeSession ?? (passiveSolana ? { ecosystem: 'solana' as const, address: passiveSolana.account.address, chainId: passiveSolana.chain,
       provider: { name: safeWalletName(passiveSolana.wallet.name, 'Solana wallet'), icon: safeWalletIcon(passiveSolana.wallet.icon) } } : null);
@@ -274,8 +280,18 @@ export function TopBar({ tab, setTab, pathname, engineering = false, compact = f
   const walletError = solanaActive ? connection.error : build009.error ?? connection.error;
   // P0 hotfix (locale contract): the notice as a catalog message and its values, in the current language (never English spliced into Portuguese).
   const walletNotice = solanaActive ? connection.notice : build009.notice ?? connection.notice;
+  // BUILD-FLOFI-PRODUCT-EVOLUTION-001 (P10): an external Solana sign-in wallet's restore window ends as soon as nothing is left that could still
+  // restore it: Privy answered (ready, its Solana wallets read), no native silent reconnect is pending or remembered without the hint that
+  // tracks it, the remembered Privy wallet answered, and FloFi is not reading or connecting the account's wallets. Before, the person always
+  // waited the full WALLET_RESTORE_TIMEOUT_MS for "Connect Wallet" after signing in. Presentation only: nothing connects or is granted here.
+  // Privy is ready only in the browser after hydration, so the server's first frame is unchanged.
+  const nativeRemembered = () => { const preference = walletPreference(); return preference.solana !== null && !preference.solanaDisconnected; };
+  const loginRestoreSettled = Boolean(login?.ecosystem === 'solana' && login.address && !usesFloFiWallet(login.address) &&
+    privy?.ready && (!privy.authenticated || privy.externalWallets?.ready.solana === true) &&
+    !jupiter.restoring && !jupiter.busy && !passivePending && lifecycle.status !== 'initializing' && lifecycle.status !== 'authenticating' &&
+    (bootstrap.walletHint.includes('solana') || !nativeRemembered()));
   const restoreKey = !active && waitingForSigner && candidate && lifecycle.status !== 'failed' && (privy?.authenticated || privy && !privy.ready)
-    ? candidate.ecosystem + ':' + candidate.address : !active ? loginRestoreKey : null;
+    ? candidate.ecosystem + ':' + candidate.address : !active && !loginRestoreSettled ? loginRestoreKey : null;
   useEffect(() => {
     if (!restoreKey) return;
     const timer = window.setTimeout(() => setTimedOut(restoreKey), WALLET_RESTORE_TIMEOUT_MS);

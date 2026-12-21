@@ -490,12 +490,13 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
             {/* A mouse wheel zooms Simulate's and Execute's Canvas at the cursor too, as it does Create's (the existing wheel navigation); their
                 view is fitted once on entry and never written into Create's. */}
             <CanvasWheelZoomContext.Provider value={true}><StageViewportContext.Provider value={stageViewport}>
-              <div className={`app-shell ${styles.stage}`}>{view.body}</div>
+              <div className={privateMode ? styles.privateStage : styles.publicStage}>
+                <div className={`app-shell ${styles.stage}`}>{view.body}</div>
+                {privateMode && <aside ref={setPrivateDock} className={`ph-no-capture ${styles.privateDock}`} data-private-dock="" aria-label={tr('Review')}/>}
+              </div>
             </StageViewportContext.Provider></CanvasWheelZoomContext.Provider>
           </ExecutionDetailsInCardContext.Provider></CardAmountAssistContext.Provider></CompactOptionsContext.Provider></AssetPickerPresentationContext.Provider>
         </EditorChromeProvider></CanvasHeadContext.Provider></PrivateChatHost.Provider>}
-        {/* P09: the current private step's Review, simulation figures and authorization, docked under the Canvas (empty: not drawn). */}
-        {privateMode && <aside ref={setPrivateDock} className={`ph-no-capture ${styles.privateDock}`} data-private-dock="" aria-label={tr('Review')}/>}
       </div>
     </section>
 

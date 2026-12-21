@@ -15,6 +15,7 @@
  */
 import { associatedTokenAddress, base58Encode, decompileMessageV0, fromBase64, parseMessageV0, parseTransaction, readU64, serializeSignedTransaction, toBase64,
   u64Bytes, verifyEd25519, type LookupTables, type MessageV0, type SolanaInstruction } from './solana.js';
+import type { SolanaPlatformFeeRequest } from './solana-platform-fee.js';
 import { LIGHTHOUSE_PROGRAM } from './solana-wallet-change.js';
 import { verifySolanaWalletGuard, type SolanaWalletGuard } from './solana-wallet-guard.js';
 
@@ -60,7 +61,9 @@ export type KoraGasTerms = { readonly mechanism: typeof KORA_MECHANISM; readonly
  * group, ADR-0010 §2: the mechanism is chosen per execution group), so this member is built with Kora even if its own native cost alone fits; the
  * caller proves the group shortfall with the members' `nativeWorstCaseLamports`.
  */
-export type KoraBuildOptions = { readonly groupShortfall?: boolean };
+// A sign-all member cannot collect a fee independently of the rest of the workflow.
+export type KoraBuildOptions = { readonly groupShortfall: true; readonly platformFee?: never } |
+  { readonly groupShortfall?: false; readonly platformFee?: SolanaPlatformFeeRequest };
 const fail = (code: string): never => { throw new Error(code); };
 export const koraAta = (wallet: string, mint: string) => associatedTokenAddress(wallet, mint, KORA_TOKEN_PROGRAM, KORA_ASSOCIATED_TOKEN_PROGRAM);
 

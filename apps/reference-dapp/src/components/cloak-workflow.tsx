@@ -253,7 +253,7 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
     setSelected(index);
     const first = updates[0]!;
     return { kind: 'draft', step: index + 1, label: label(first.action), added: append || !prior,
-      recipient: (first.fields.kind === 'transfer' || first.fields.kind === 'withdraw') && !first.fields.recipient };
+      recipient: (first.fields.kind === 'transfer' || first.fields.kind === 'withdraw' && !first.fields.ownWallet) && !first.fields.recipient };
   }
   function send(text: string) {
     // A key or recovery phrase is never read as a request nor shown back: the log keeps only that something was withheld.

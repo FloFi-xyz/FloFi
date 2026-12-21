@@ -309,14 +309,9 @@
 .slot > .addStep { margin-left: 4px; }
 .paused { font: 400 13px/1.4 var(--v2-font-sans); color: var(--v2-muted); }
 
-/* BUILD-FLOFI-PRODUCT-POLISH-006 (P09): the private Canvas's review dock, under the Canvas as public V2 docks its review panel. It holds the
-   current step's Review, its figures and its authorization, so the Canvas card itself stays compact. Empty, it is not drawn. */
-.privateDock {
-  flex: none; box-sizing: border-box; max-height: min(46%, 440px); overflow: auto; overscroll-behavior: contain;
-  padding: 16px 20px 0; border-top: 1px solid var(--v2-line); background: var(--v2-paper); color: var(--v2-ink);
-}
+.publicStage { display: contents; }
+.privateDock { padding: 18px 18px 0; color: var(--v2-ink); }
 .privateDock:empty { display: none; }
-.privateDock > * { max-width: 760px; }
 .privateDock > section { padding: 0; }
 /* The Review's action, progress and outcome stay in view at the dock's foot while its figures scroll above them. */
 .privateDock [data-review-actions] {
@@ -394,6 +389,7 @@
   flex: 1; min-height: 0; height: auto; display: flex; flex-direction: column; margin: 0; padding: 0; overflow: hidden;
   border: 0; border-radius: 0; box-shadow: none; background: transparent;
 }
+.privateStage,
 .editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body) {
   /* Sizes in the Canvas body's own width (cqw), so the card, the graph's area and the navigator's offset agree to the pixel. */
   container: stage-canvas / inline-size;
@@ -432,6 +428,7 @@
 .editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body) :global(.react-flow__panel.simulation-canvas-controls .canvas-navigator-embedded) {
   align-self: auto; flex: none; width: max-content; max-width: none; margin: 0;
 }
+.privateStage > .privateDock,
 .editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body > .canvas-review-dock) {
   position: absolute; z-index: 6; top: var(--stage-card-gap); right: var(--stage-card-gap); box-sizing: border-box; width: var(--stage-card); height: auto;
   max-height: calc(100% - var(--stage-card-gap) - var(--navigator-room)); min-width: 0; margin: 0; overflow: hidden auto; overscroll-behavior: contain;
@@ -440,6 +437,16 @@
   scrollbar-width: thin; scrollbar-color: var(--v2-line) transparent; scrollbar-gutter: stable;
   animation: stage-card-in 220ms cubic-bezier(.2, .8, .2, 1) 100ms backwards;
 }
+/* BUILD-FLOFI-PRODUCT-EVOLUTION-001 (P06): as public V2 ends the graph's area at its review card, the private Canvas leaves the lateral Review's
+   column free while the Review is open, so no card sits under it (wide layouts; a narrow one stacks the Review under the Canvas). */
+@container editor-frame (min-width: 761px) {
+  .privateStage:has(> .privateDock:not(:empty)) > .stage { margin-right: calc(var(--stage-card) + 2 * var(--stage-card-gap)); }
+}
+/* Where public V2 stacks its review card under the graph (the editor frame's own width, not the viewport), the private Review stacks too. */
+@container editor-frame (max-width: 760px) {
+  .privateStage > .privateDock { position: relative; inset: auto; width: auto; max-height: 55%; padding: 12px 16px 0; margin: 8px; flex: none; }
+}
+:global(:root[data-theme="dark"]) .privateStage > .privateDock,
 :global(:root[data-theme="dark"]) .editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body > .canvas-review-dock) {
   box-shadow: 0 1px 2px rgb(0 0 0 / .3), 0 16px 40px -16px rgb(0 0 0 / .6);
 }
@@ -908,7 +915,6 @@
 /* BUILD-FLOFI-UX-POLISH-001 (P06): typing in a Canvas field on a touch phone with the keyboard open (shell.tsx `data-typing`): the stage header and
    the footer's count and primary action step aside until the field is left, so the card and its token selector keep the room above the keyboard. */
 @media (max-width: 900px) {
-  .privateDock { max-height: 55%; padding: 12px 16px 0; }
   .privateDock [data-review-actions] { padding-bottom: 16px; }
   :global([data-appv2][data-typing]) .canvasHead { display: none; }
   /* The footer's count and primary action step aside; its warnings and status lines stay (compact), as live regions. */

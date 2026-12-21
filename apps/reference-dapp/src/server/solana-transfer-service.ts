@@ -125,11 +125,12 @@ export function createSolanaTransferService(input: { profile: SolanaTransferProf
       // ADR-0010: Kora pays the fee and any deposit; the owner's SOL is not needed (its account may not exist). The token checks stay, plus the
       // policy (no SOL arrived since Review), Kora's payment account and the fee the owner repays.
       if (!kora) throw new Error('KORA_NOT_ENABLED');
-      const facts = await readSolanaTransferFacts(input.rpc, solanaTransferIntent(review.workflow, review.owner), review.token?.sourceAccount, { ownerMayBeAbsent: true });
-      if (!review.token || !facts.token || BigInt(facts.token.sourceAmount) < BigInt(review.amount)) throw new Error(`${X}_INSUFFICIENT_TOKEN_BALANCE`);
-      if (review.platformFee) throw new Error('PLATFORM_FEE_GAS_MODE_UNSUPPORTED');
+      const facts = await readSolanaTransferFacts(input.rpc, solanaTransferIntent(review.workflow, review.owner), review.token?.sourceAccount,
+        { ownerMayBeAbsent: true, ...review.platformFee ? { platformFee: review.platformFee } : {} });
+      const debit = BigInt(review.amount) + BigInt(review.platformFee?.amount ?? '0');
+      if (!review.token || !facts.token || BigInt(facts.token.sourceAmount) < debit) throw new Error(`${X}_INSUFFICIENT_TOKEN_BALANCE`);
       if (!review.token.createDestination && facts.token.createDestination) throw new Error(`${X}_DESTINATION_ACCOUNT_CLOSED_REVIEW_REQUIRED`);
-      await assertKoraStillSelected(input.rpc, review.owner, review.gas, { account: review.token.sourceAccount, amount: BigInt(review.amount) });
+      await assertKoraStillSelected(input.rpc, review.owner, review.gas, { account: review.token.sourceAccount, amount: debit });
       return;
     }
     const facts = await readSolanaTransferFacts(input.rpc, solanaTransferIntent(review.workflow, review.owner), review.token?.sourceAccount);
@@ -159,16 +160,16 @@ export function createSolanaTransferService(input: { profile: SolanaTransferProf
       const request = plan?.kind === 'COLLECT' && plan.namespace === 'solana' && plan.treatment === 'ON_TOP'
         ? { treasury: plan.treasury, amount: plan.line.fee, policyId: plan.policyId } : null;
       if (plan?.kind === 'COLLECT' && !request) notCollected = plan.namespace === 'solana' ? 'PLATFORM_FEE_TREATMENT_UNRESOLVED' : 'PLATFORM_FEE_NETWORK_NOT_COLLECTABLE';
-      const native = async () => {
-        if (request) {
-          try { return await simulateSolanaTransfer(workflow, signer, input.rpc, at, { platformFee: request }); }
-          catch (cause) { if (!(cause instanceof SolanaPlatformFeeRefusal)) throw cause; notCollected = cause.code; }
-        }
-        return simulateSolanaTransfer(workflow, signer, input.rpc, at);
-      };
-      const review = await withKoraFallback(native, kora ? () => simulateKoraSolanaTransfer(workflow, signer, input.rpc, kora.port, at) : null);
-      // ADR-0010 Kora mode carries no leg (its payment must stay last and Kora pays the network fee): not collected, never a hidden charge.
-      if (request && !review.platformFee && notCollected === null) notCollected = 'PLATFORM_FEE_GAS_MODE_UNSUPPORTED';
+      const simulate = (platformFee: typeof request) => withKoraFallback(
+        () => simulateSolanaTransfer(workflow, signer, input.rpc, at, platformFee ? { platformFee } : {}),
+        kora ? () => simulateKoraSolanaTransfer(workflow, signer, input.rpc, kora.port, at, platformFee ? { platformFee } : {}) : null);
+      let review: SolanaTransferReview;
+      try { review = await simulate(request); }
+      catch (cause) {
+        if (!request || !(cause instanceof SolanaPlatformFeeRefusal)) throw cause;
+        notCollected = cause.code;
+        review = await simulate(null);
+      }
       const id = `${profile.idPrefix}-` + randomBytes(16).toString('hex');
       return save({ ...createSolanaTransferRun(id, review, input.provenance), observations: [], evidence: null, error: null, evidenceClass: 'PUBLIC_READ_ONLY',
         ...notCollected ? { platformFeeNotCollected: notCollected } : {} });

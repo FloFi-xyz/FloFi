@@ -41,9 +41,13 @@ export async function syncedJournalStore(local: JournalStore, remoteCall: Return
  * that name (a conflict there means another device's operation owns it), operation records where the server has none.
  */
 export async function uploadDeviceJournal(local: JournalStore, prefix: string, remoteCall: ReturnType<typeof journalRemote>) {
+  // BUILD-FLOFI-PRODUCT-EVOLUTION-001 (P10): nothing kept on this device (every unlock after the first import) needs no server round trip.
+  // Server Actions are dispatched one at a time, so each skipped call shortens the unlock by a full request.
+  const kept = await local.keys(prefix);
+  if (!kept.length) return 0;
   const present = new Set(await remoteCall<string[]>({ op: 'keys', prefix }));
   let uploaded = 0;
-  for (const key of await local.keys(prefix)) {
+  for (const key of kept) {
     if (present.has(key)) { await local.delete([key]); continue; }
     const value = await local.get(key);
     if (value === null) continue;

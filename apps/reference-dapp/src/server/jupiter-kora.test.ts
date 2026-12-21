@@ -15,15 +15,19 @@ import { createKoraGas, koraGasFromEnv } from '../gas-abstraction/kora/runtime';
 import { createKoraClient } from '../gas-abstraction/kora/client';
 import { readKoraGasConfig } from '../gas-abstraction/config';
 import { amountsFromOwnerRecord } from '../workflow-runs/received-amounts';
+import { integratedFeePlan, collectedFeeOf, reviewedFeeLeg } from '../platform-fee/integrated';
 import { startKoraDouble, type KoraDouble } from '../test-utils/kora-double';
 
 const T = SOLANA_MAINNET_TOKENS, RENT = 2_039_280n;
 const workflow = (amount: string, from: 'USDC' | 'USDT' | 'SOL', to: 'SOL' | 'USDC' | 'USDT'): SemanticWorkflow => ({ schemaVersion: '1.0.0', workflowId: 'workflow-kora', revision: 1,
   resourceEdges: [], nodes: [createSolanaSwapNode('node-002', { network: 'Solana', from, to, amount, slippage: '50' })] });
+const feeEnv = (treasury: string) => ({ FLOFI_PLATFORM_FEE_ACCOUNTING_FROM: '2026-11-30T00:00:00Z', FLOFI_PLATFORM_FEE_COLLECTION: 'on',
+  FLOFI_PLATFORM_FEE_POLICY_APPROVAL: 'flofi-finance/2026-11', FLOFI_PLATFORM_FEE_TREASURY_EVM: '0x52908400098527886E0F7030069857D2E4169EE7',
+  FLOFI_PLATFORM_FEE_TREASURY_SOLANA: treasury });
 const doubles: KoraDouble[] = [];
 afterEach(async () => { while (doubles.length) await doubles.pop()!.close(); });
 
-async function setup(owner: { lamports: bigint; USDC?: bigint; USDT?: bigint }, options: { signTimeoutMs?: number; pins?: { signer?: string; payment?: string } } = {}) {
+async function setup(owner: { lamports: bigint; USDC?: bigint; USDT?: bigint }, options: { platform?: boolean; signTimeoutMs?: number; pins?: { signer?: string; payment?: string } } = {}) {
   const env = createMockedSolanaJupiter(), wallet = createMockedSolanaWallet();
   const double = await startKoraDouble({ rpc: env.rpc, tokens: [{ mint: T.USDC.mint, decimals: 6 }, { mint: T.USDT.mint, decimals: 6 }] });
   doubles.push(double);
@@ -37,9 +41,11 @@ async function setup(owner: { lamports: bigint; USDC?: bigint; USDT?: bigint }, 
   if (!config.enabled) throw new Error('test configuration');
   const kora = options.signTimeoutMs ? createKoraGas(config, createKoraClient(config.rpcUrl, { signTimeoutMs: options.signTimeoutMs })) : koraGasFromEnv(configEnv);
   const dir = await mkdtemp(join(tmpdir(), 'flofi-jupiter-kora-'));
-  let clock = Date.parse('2026-11-13T12:00:00.000Z');
-  const make = () => createJupiterService({ rpc: env.rpc, http: env.http, journalDir: dir, provenance: 'MOCKED', executionEnabled: true, now: () => clock, kora });
-  return { env, wallet, double, service: make(), make, tick: (ms: number) => { clock += ms; } };
+  const fees = feeEnv(createMockedSolanaWallet().owner);
+  let clock = Date.parse(options.platform ? '2026-12-10T12:00:00.000Z' : '2026-11-13T12:00:00.000Z');
+  const make = () => createJupiterService({ rpc: env.rpc, http: env.http, journalDir: dir, provenance: 'MOCKED', executionEnabled: true, now: () => clock, kora,
+    feePlan: options.platform ? async wf => integratedFeePlan(fees, wf, { supported: true, now: clock }) : null });
+  return { env, wallet, double, fees, service: make(), make, tick: (ms: number) => { clock += ms; } };
 }
 type Setup = Awaited<ReturnType<typeof setup>>;
 async function signed(s: Setup, wf: SemanticWorkflow) {
@@ -50,6 +56,82 @@ async function signed(s: Setup, wf: SemanticWorkflow) {
 }
 
 describe('Jupiter swap with Pimlico Kora (MOCKED loopback, ADR-0010 §4)', () => {
+  it.each(['USDC', 'USDT'] as const)('deducts the reviewed fee once before the %s repayment with zero SOL', async symbol => {
+    const s = await setup({ lamports: 0n, [symbol]: 100_000_000n }, { platform: true });
+    const treasury = s.fees.FLOFI_PLATFORM_FEE_TREASURY_SOLANA;
+    s.env.fund(treasury, 0n, { [symbol]: 0n });
+    const { id, review, ownerSigned } = await signed(s, workflow('10', symbol, 'SOL'));
+    expect(review.gas?.token.symbol).toBe(symbol);
+    expect(review.quote.inAmount).toBe('9920000');
+    expect(reviewedFeeLeg({ review })).toMatchObject({ treasury, amount: '80000' });
+    s.double.state.gatewayErrorsAfterSign = 1;
+    await s.service.submit(id, ownerSigned);
+    const record = await s.service.observe(id);
+    expect(record.verdict).toBe('RECONCILED');
+    expect(record.observations.at(-1)).toMatchObject({ inputSpent: '10000000', outputReceived: review.quote.outAmount,
+      tokenFee: { amount: review.gas!.amount, payee: s.double.payment }, platformFee: { treasury, amount: '80000', verified: true } });
+    expect(collectedFeeOf(await s.make().load(id))).toMatchObject({ treasury, amount: '80000' });
+    expect([...s.env.state.tokens.values()].find(t => t.owner === treasury)?.amount).toBe(80_000n);
+    expect(s.env.state.tokens.get(review.gas!.feeAccount)?.amount).toBe(90_000_000n - BigInt(review.gas!.amount));
+    expect(s.double.state.unpaid).toBe(0);
+  });
+  it('collects SOL from the gross budget, never from the Kora rent refund', async () => {
+    const s = await setup({ lamports: 10_000_000n, USDC: 10_000_000n }, { platform: true });
+    const treasury = s.fees.FLOFI_PLATFORM_FEE_TREASURY_SOLANA;
+    s.env.fund(treasury, 1_000_000n);
+    const { id, review, ownerSigned } = await signed(s, workflow('0.01', 'SOL', 'USDC'));
+    expect(review.gas?.token.symbol).toBe('USDC');
+    expect(review.quote.inAmount).toBe('9920000');
+    await s.service.submit(id, ownerSigned);
+    expect(collectedFeeOf(await s.service.observe(id))).toMatchObject({ treasury, amount: '80000' });
+    expect(s.env.state.lamports.get(treasury)).toBe(1_080_000n);
+    const short = await setup({ lamports: 9_999_999n, USDC: 10_000_000n }, { platform: true });
+    short.env.fund(short.fees.FLOFI_PLATFORM_FEE_TREASURY_SOLANA, 1_000_000n);
+    await expect(short.service.simulate(workflow('0.01', 'SOL', 'USDC'), short.wallet.owner)).rejects.toThrow(/^JUPITER_(SIMULATION_FAILED|INSUFFICIENT_SOL)/);
+    expect(short.double.state.signed).toEqual([]);
+  });
+  it('requires another review when the platform plan changes before Kora signing', async () => {
+    const s = await setup({ lamports: 0n, USDC: 100_000_000n }, { platform: true });
+    s.env.fund(s.fees.FLOFI_PLATFORM_FEE_TREASURY_SOLANA, 0n, { USDC: 0n });
+    const wf = workflow('10', 'USDC', 'SOL'), rec = await s.service.simulate(wf, s.wallet.owner);
+    await s.service.review(rec.id, rec.review.commitment, wf);
+    s.fees.FLOFI_PLATFORM_FEE_COLLECTION = 'off';
+    await expect(s.service.begin(rec.id, s.wallet.owner, wf)).rejects.toThrow('PLATFORM_FEE_CHANGED_SIMULATE_AGAIN');
+    expect(s.double.state.signed).toEqual([]);
+  });
+  it('refuses to hand a Kora Review to the wallet when the treasury account its leg credits was closed after Review', async () => {
+    const s = await setup({ lamports: 0n, USDC: 100_000_000n }, { platform: true });
+    const treasury = s.fees.FLOFI_PLATFORM_FEE_TREASURY_SOLANA;
+    s.env.fund(treasury, 0n, { USDC: 0n });
+    const wf = workflow('10', 'USDC', 'SOL'), rec = await s.service.simulate(wf, s.wallet.owner);
+    expect(reviewedFeeLeg({ review: rec.review })).toMatchObject({ treasury, amount: '80000' });
+    await s.service.review(rec.id, rec.review.commitment, wf);
+    for (const [key, token] of s.env.state.tokens) if (token.owner === treasury) s.env.state.tokens.delete(key);
+    await expect(s.service.begin(rec.id, s.wallet.owner, wf)).rejects.toThrow('PLATFORM_FEE_CHANGED_SIMULATE_AGAIN');
+    expect(s.double.state.signed).toEqual([]);
+  });
+  it('without the treasury token account, offers a Kora Review that collects nothing and stores why (BUILD-FLOFI-PRODUCT-EVOLUTION-001 P03)', async () => {
+    const s = await setup({ lamports: 0n, USDC: 100_000_000n }, { platform: true });
+    // The treasury wallet has no USDC account: FloFi never creates it at the owner's cost, so the leg is refused, closed, and the swap is
+    // offered at the full budget, still paid through Kora.
+    const simulated = await s.service.simulate(workflow('10', 'USDC', 'SOL'), s.wallet.owner);
+    expect(simulated.review.gas?.token.symbol).toBe('USDC');
+    expect(simulated.review.quote.inAmount).toBe('10000000');
+    expect(reviewedFeeLeg({ review: simulated.review })).toBeFalsy();
+    expect(simulated).toMatchObject({ platformFeeNotCollected: 'PLATFORM_FEE_TREASURY_ACCOUNT_UNAVAILABLE' });
+    expect(s.double.state.signed).toEqual([]);
+  });
+  it('proves the net swap and separate USDT repayment when USDC only covers the gross budget', async () => {
+    const s = await setup({ lamports: 0n, USDC: 10_000_000n, USDT: 2_000_000n }, { platform: true });
+    s.env.fund(s.fees.FLOFI_PLATFORM_FEE_TREASURY_SOLANA, 0n, { USDC: 0n });
+    const { id, review, ownerSigned } = await signed(s, workflow('10', 'USDC', 'USDT'));
+    expect(review.gas?.token.symbol).toBe('USDT');
+    expect(review.quote.inAmount).toBe('9920000');
+    await s.service.submit(id, ownerSigned);
+    const record = await s.service.observe(id);
+    expect(record.observations.at(-1)).toMatchObject({ verdict: 'RECONCILED', outputReceived: review.quote.outAmount,
+      platformFee: { asset: { mint: T.USDC.mint }, amount: '80000' }, tokenFee: { token: { mint: T.USDT.mint } } });
+  });
   it('keeps native gas, unchanged, for an owner whose SOL covers the fee: Kora is never contacted', async () => {
     const s = await setup({ lamports: 3_000_000_000n, USDC: 100_000_000n });
     const { id, review, ownerSigned } = await signed(s, workflow('10', 'USDC', 'SOL'));

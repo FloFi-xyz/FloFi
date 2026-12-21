@@ -9,7 +9,7 @@ import type { ConversationIdentity, RestoredThread } from './conversation-bindin
 export type { ConversationIdentity, RestoredThread } from './conversation-binding';
 import type { AutomationInput } from '../automations/definition';
 import { copilotCopy } from '../domain/copilot-messages';
-import { parseCloakIntent, privateFollowUp, type CloakSeed } from '../domain/cloak-intent';
+import { ownPublicDestination, parseCloakIntent, privateFollowUp, type CloakSeed } from '../domain/cloak-intent';
 import { privateOperationRunning } from '../privacy/activity';
 import { looksSecret, mentionsPrivacyKey, privacyUnavailable, requestsPrivacy, batchPaymentConfirmation, planBinding, type CopilotReply, type PlanBinding } from '../domain/copilot-conversation';
 
@@ -25,7 +25,7 @@ function privateTurn(text: string, prior: CloakSeed | undefined, privacy: boolea
       // BUILD-FLOFI-CLOAK-ACCESS-CHAT-001 (P05): inside private mode a new operation may be asked for in ordinary words ("agora quero retirar",
       // "now I want to send"): it becomes the one private draft. Never a public one: a message that says public stays unapplied below.
       ? privateFollowUp(text, prior ?? { kind: 'balance' }) ?? (PRIVATE_OPERATION_VERB.test(text) && !/\?\s*$/.test(text)
-        && !/\b(?:public(?:ly)?|p[úu]blic[oa]|publicamente)\b/i.test(text) ? parseCloakIntent(text + ' using Cloak') : null) : undefined;
+        && (!/\b(?:public(?:ly)?|p[úu]blic[oa]|publicamente)\b/i.test(text) || ownPublicDestination(text)) ? parseCloakIntent(text + ' using Cloak') : null) : undefined;
 }
 function resolvePrivateRecipient(text: string, seed: CloakSeed | null, contacts: Parameters<typeof matchSavedRecipients>[1]) {
   if (seed?.kind !== 'withdraw' || seed.recipient) return seed;

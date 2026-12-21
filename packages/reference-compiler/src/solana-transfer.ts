@@ -455,7 +455,9 @@ export async function simulateKoraSolanaTransfer(workflow: SemanticWorkflow, own
   const intent = solanaTransferIntent(workflow, ownerInput), { profile, owner, recipient } = intent;
   if (!profile.realFunds || !intent.fields.token) koraFail('KORA_OPERATION_UNSUPPORTED');
   await verifySolanaCluster(rpc, profile.genesisHash).catch((cause: unknown) => fail('WRONG_CLUSTER', cause));
-  const [facts, tokenList] = await Promise.all([readSolanaTransferFacts(rpc, intent, undefined, { ownerMayBeAbsent: true }), kora.tokens()]);
+  const platformFee = options.platformFee && solanaPlatformFeeRequest(options.platformFee, { owner, counterparties: [recipient, kora.feePayer, kora.paymentAddress] });
+  const [facts, tokenList] = await Promise.all([readSolanaTransferFacts(rpc, intent, undefined, { ownerMayBeAbsent: true, ...platformFee ? { platformFee } : {} }), kora.tokens()]);
+  const leg = facts.platformFee, debit = BigInt(intent.amount) + BigInt(leg?.amount ?? '0');
   const token = facts.token!, state = facts.state, amount = BigInt(intent.amount);
   const ordered: KoraFeeToken[] = [...tokenList.filter(t => t.mint === token.mint), ...tokenList.filter(t => t.mint !== token.mint)];
   if (!ordered.length) koraFail('KORA_FEE_TOKEN_UNSUPPORTED');
@@ -473,9 +475,19 @@ export async function simulateKoraSolanaTransfer(workflow: SemanticWorkflow, own
   type Payment = Pick<KoraGasTerms, 'feeAccount' | 'paymentAccount' | 'token'>;
   const body = solanaTransferInstructions(intent, token).map(ix => koraPaidAccountCreation(ix, owner, kora.feePayer));
   const instructions = (units: number, payment: Payment, fee: bigint) => [setComputeUnitLimit(units), ...setComputeUnitPrice(price), ...body,
-    koraPaymentInstruction(owner, payment, fee)];
-  const compile = (units: number, payment: Payment, fee: bigint) => serializeMessageV0(compileMessageV0(kora.feePayer, instructions(units, payment, fee), blockhash, {}));
-  const watch = (payment: Payment) => [...new Set([owner, recipient, token.sourceAccount, token.destinationAccount, payment.feeAccount, payment.paymentAccount])];
+    ...leg ? solanaPlatformFeeInstructions(leg, owner, token.sourceAccount, profile.programs) : [], koraPaymentInstruction(owner, payment, fee)];
+  const compile = (units: number, payment: Payment, fee: bigint) => {
+    try {
+      const message = serializeMessageV0(compileMessageV0(kora.feePayer, instructions(units, payment, fee), blockhash, {}));
+      if (leg) unsignedTransactionBytes(message); // As the Kora swap: the wire limit with both signature slots, before simulation.
+      return message;
+    } catch (cause) {
+      // Only the platform leg can make an otherwise valid Kora transfer too large: a closed refusal, so the service offers a Review without it.
+      if (leg && cause instanceof Error && cause.message === 'SOLANA_TRANSACTION_TOO_LARGE') throw new SolanaPlatformFeeRefusal('PLATFORM_FEE_TRANSACTION_TOO_LARGE');
+      throw cause;
+    }
+  };
+  const watch = (payment: Payment) => [...new Set([owner, recipient, token.sourceAccount, token.destinationAccount, payment.feeAccount, payment.paymentAccount, ...leg ? [leg.treasuryAccount!] : []])];
   const simulate = async (message: Uint8Array, payment: Payment) => {
     const addresses = watch(payment), result = await simulateSolanaMessage(rpc, message, addresses, X);
     return { ...result, at: (address: string) => result.accounts[addresses.indexOf(address)] ?? null };
@@ -490,7 +502,7 @@ export async function simulateKoraSolanaTransfer(workflow: SemanticWorkflow, own
   for (const [index, feeToken] of ordered.entries()) {
     const payment: Payment = { feeAccount: koraAta(owner, feeToken.mint), paymentAccount: koraAta(kora.paymentAddress, feeToken.mint), token: feeToken };
     if (balanceOf(feeRead.accounts[index * 2 + 1], kora.paymentAddress, feeToken.mint) === null) { unavailable.push('KORA_PAYMENT_ACCOUNT_MISSING'); continue; }
-    const available = (balanceOf(feeRead.accounts[index * 2], owner, feeToken.mint) ?? 0n) - (payment.feeAccount === token.sourceAccount ? amount : 0n);
+    const available = (balanceOf(feeRead.accounts[index * 2], owner, feeToken.mint) ?? 0n) - (payment.feeAccount === token.sourceAccount ? debit : 0n);
     if (available <= 0n) { unavailable.push('KORA_FEE_TOKEN_BALANCE_INSUFFICIENT'); continue; }
     const probe = await simulate(compile(profile.maximumComputeUnits, payment, 0n), payment);
     const units = Math.min(profile.maximumComputeUnits, Math.ceil(probe.unitsConsumed * 1.2) + 5_000);
@@ -517,7 +529,9 @@ export async function simulateKoraSolanaTransfer(workflow: SemanticWorkflow, own
   const sourceAfter = tokenAmountAfter(final.at(token.sourceAccount), token, owner) ?? fail('SIMULATED_TRANSFER_MISMATCH');
   const destinationAfter = tokenAmountAfter(final.at(token.destinationAccount), token, recipient) ?? fail('SIMULATED_TRANSFER_MISMATCH');
   const sameAccount = terms.feeAccount === token.sourceAccount;
-  if (BigInt(token.sourceAmount) - sourceAfter !== amount + (sameAccount ? fee : 0n)) fail('SIMULATED_TRANSFER_MISMATCH');
+  if (leg && (tokenAmountAfter(final.at(leg.treasuryAccount!), token, leg.treasury) ?? -1n) - BigInt(leg.treasuryBalanceBefore) !== BigInt(leg.amount))
+    fail('SIMULATED_TRANSFER_MISMATCH', { leg: 'PLATFORM_FEE' });
+  if (BigInt(token.sourceAmount) - sourceAfter !== debit + (sameAccount ? fee : 0n)) fail('SIMULATED_TRANSFER_MISMATCH');
   if (destinationAfter - BigInt(token.destinationAmount ?? '0') !== amount) fail('SIMULATED_TRANSFER_MISMATCH');
   const paidBefore = balanceOf(feeRead.accounts[index * 2 + 1], kora.paymentAddress, terms.token.mint) ?? 0n;
   const paidAfter = balanceOf(final.at(terms.paymentAccount), kora.paymentAddress, terms.token.mint) ?? 0n;
@@ -533,12 +547,12 @@ export async function simulateKoraSolanaTransfer(workflow: SemanticWorkflow, own
   const message = toBase64(messageBytes), messageHash = sha256Hex(messageBytes);
   const asset = { symbol: token.symbol ?? 'SPL token', mint: token.mint, decimals: token.decimals, program: token.program, verified: token.verified };
   const artifacts = buildSolanaTransferArtifacts({ workflow, intent, token, state, messageHash, maximumNetworkCost: 0n, lastValidBlockHeight: lastValidBlockHeight as number, expiresAt,
-    observedAt: new Date(now).toISOString(), tokenFee: { mint: terms.token.mint, decimals: terms.token.decimals, amount: terms.amount } });
+    observedAt: new Date(now).toISOString(), ...leg ? { platformFee: leg } : {}, tokenFee: { mint: terms.token.mint, decimals: terms.token.decimals, amount: terms.amount } });
   // The owner's SOL is never charged: no deposit and no network cost in SOL. The recipient account's rent (when created) is Kora's, inside the fee.
   const review: Omit<SolanaTransferReview, 'commitment'> = { format: 'gryloo.solana-transfer-review.v1', workflow, chain: profile.chain, cluster: profile.cluster,
     network: profile.network, owner, recipient, amount: intent.amount, asset, token, state, blockhash, lastValidBlockHeight: lastValidBlockHeight as number,
     computeUnitLimit: units, computeUnitPrice: price, estimatedFeeLamports: networkFee.toString(), accountCreationLamports: '0',
     maximumAccountCreationLamports: '0', maximumNetworkCostLamports: '0', message, messageHash, unsignedTransaction: toBase64(unsigned),
-    simulationResult, expiresAt, ...artifacts, gas: terms };
+    simulationResult, expiresAt, ...artifacts, gas: terms, ...leg ? { platformFee: leg } : {} };
   return { ...review, commitment: solanaSwapHash(review) };
 }

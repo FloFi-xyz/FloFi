@@ -18,6 +18,8 @@ const gas = { mechanism: 'PIMLICO_KORA_SPL_FEE', feePayer: 'KoraFeePayer11111111
   token: { symbol: 'USDC', mint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', decimals: 6 } };
 const FORBIDDEN = /\b(free|no fees?|gasless|sponsored)\b/i;
 
+// The public Tether (USDT) mint on Solana Mainnet.
+const TETHER_MAINNET_ADDRESS = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB';
 describe('Kora network fee in the Review', () => {
   it('shows the swap\'s network fee as a USDC ceiling paid to Pimlico, with no SOL fee or deposit line', () => {
     const result = projectSimulation(workflow, context, snapshot('solana-swap', { record: { provenance: 'PUBLIC_MAINNET', error: null, verdict: 'PENDING', review: {
@@ -38,6 +40,33 @@ describe('Kora network fee in the Review', () => {
       token: { program: 'spl-token' }, estimatedFeeLamports: '10000', accountCreationLamports: '0', maximumAccountCreationLamports: '0',
       gas: { ...gas, token: { symbol: 'USDT', mint: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB', decimals: 6 } } } } }), now);
     expect(result.fees).toEqual([{ label: 'Network fee', value: '0.0031 USDT', note: 'Paid from your USDT to Pimlico.', treatment: 'CEILING' }]);
+  });
+  it.each(['USDC', 'USDT'] as const)('shows exact transfer amounts with the platform fee and %s reimbursement', symbol => {
+    const payment = { ...gas, token: { ...gas.token, symbol, mint: symbol === 'USDC' ? gas.token.mint : TETHER_MAINNET_ADDRESS } };
+    const result = projectSimulation(workflow, context, snapshot('solana-transfer', { record: { provenance: 'PUBLIC_MAINNET', error: null, verdict: 'PENDING', review: {
+      workflow, expiresAt: expiry, recipient: 'Recipient1111111111111111111111111111111111', amount: '10000000', asset: { ...gas.token, program: 'spl-token', verified: true },
+      token: { program: 'spl-token' }, gas: payment, platformFee: { amount: '80000' } } } }), now);
+    const details = result.steps[0]!.details;
+    expect(details).toContainEqual({ label: 'Recipient receives', value: '10 USDC' });
+    expect(details.filter(d => MATERIAL_STEP_DETAILS.includes(d.label))).toContainEqual(symbol === 'USDC'
+      ? { label: 'Total from your wallet', value: '10.0831 USDC', amount: 'up' }
+      : { label: 'Transfer and FloFi fee', value: '10.08 USDC', amount: 'up' });
+    expect(result.fees).toEqual([expect.objectContaining({ label: 'Network fee', value: '0.0031 ' + symbol })]);
+  });
+  it('shows the wallet minimum after repayment while preserving the Jupiter floor, including a possible net debit', () => {
+    function project(otherAmountThreshold: string) {
+      return projectSimulation(workflow, context, snapshot('solana-swap', { record: { provenance: 'PUBLIC_MAINNET', error: null, verdict: 'PENDING', review: {
+        format: 'gryloo.jupiter-review.v1', workflow, expiresAt: expiry, cluster: 'mainnet-beta', input: { symbol: 'SOL', decimals: 9 }, output: gas.token, slippageBps: 50,
+        quote: { otherAmountThreshold, outAmount: '1000000', priceImpactPct: '0', routePlan: [] },
+        simulationResult: { inputSpent: '10000000', outputReceived: '1000000' }, gas } } }), now).steps[0]!;
+    }
+    const step = project('995000');
+    expect(step.minimum).toBe('0.9919 USDC');
+    expect(step.details).toContainEqual({ label: 'Jupiter minimum before network fee', value: '0.995 USDC', amount: 'down' });
+    expect(project('3100').minimum).toBe('0 USDC');
+    expect(project('3000').minimum).toBeNull();
+    expect(project('3000').details).toContainEqual({ label: 'Spends at most', value: '0.0001 USDC', amount: 'up' });
+    for (const label of ['Jupiter minimum before network fee', 'Transfer and FloFi fee', step.resultLabel]) expect(translate('PT', label)).not.toBe(label);
   });
   it('records the token the owner repaid as the known network cost of a reconciled Kora swap, never Kora\'s SOL fee', () => {
     const fixture = reviewFixture(), current = (state: unknown) => ({ kind: 'solana-swap', state }) as ExecutionLifecycleSource;

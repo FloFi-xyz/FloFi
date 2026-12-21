@@ -31,8 +31,9 @@ export async function currentPrivacyScope() {
 export async function currentPrivacyWallet(address: string): Promise<boolean> {
   if (!await available() ||
       typeof address !== 'string' || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) return false;
-  const { currentAccountBootstrap } = await import('../server/conversation-scope');
-  const account = await currentAccountBootstrap(process.env, false, true);
-  return Boolean(account.conversationScope && (account.loginWallet?.ecosystem === 'solana' && account.loginWallet.address === address ||
-    account.credentialsAccount?.account?.wallets.some(wallet => wallet.ecosystem === 'solana' && wallet.address === address)));
+  // A verified Solana sign-in may be stored only as an identity, even after a later email login.
+  // Read the account store's unambiguous ownership set on every gate and RPC check. A connected
+  // adapter, a device reference or even a standalone wallet proof cannot link a FloFi account.
+  const { accountWalletPrincipals } = await import('../server/history-principals');
+  return (await accountWalletPrincipals()).some(wallet => wallet.namespace === 'solana' && wallet.address === address);
 }

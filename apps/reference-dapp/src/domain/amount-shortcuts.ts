@@ -22,7 +22,8 @@ import type { PortfolioNetworkId, WalletPortfolio } from './wallet-portfolio';
 import type { Workflow } from './initial-workflow';
 import { canonicalStablecoin, displayPriceAsset } from './price-assets';
 import { stepAssets } from './workflow-sequence';
-import { relativeBasisPoints, type RelativeAmount } from './relative-amount';
+import { relativeUnits, type RelativeAmount } from './relative-amount';
+import { PLATFORM_FEE_BPS, PLATFORM_FEE_DENOMINATOR, PLATFORM_FEE_TREATMENT } from '../platform-fee/policy';
 
 /** What FloFi is waiting for: the amount of one single action that spends a wallet balance (never a cap on a future output). */
 export type AwaitingAmount = { readonly field: 'amount'; readonly action: 'SWAP' | 'BRIDGE' | 'TRANSFER' | 'SUPPLY'; readonly asset: string;
@@ -154,27 +155,40 @@ export function amountShortcuts(units: bigint, source: Pick<AmountSource, 'decim
   return out;
 }
 
+/** The largest amount x with x + floor(x × 80 / 10 000) ≤ balance: the estimate is low by at most a unit or two, which the loop adds back. */
+function feeOnTopCapacity(balance: bigint): bigint {
+  const fits = (x: bigint) => x + x * BigInt(PLATFORM_FEE_BPS) / PLATFORM_FEE_DENOMINATOR <= balance;
+  let x = balance * PLATFORM_FEE_DENOMINATOR / (PLATFORM_FEE_DENOMINATOR + BigInt(PLATFORM_FEE_BPS));
+  while (fits(x + 1n)) x += 1n;
+  return x;
+}
+/** P02 review: a transfer carries the FloFi fee on top of the exact amount (`PLATFORM_FEE_TREATMENT`), on Solana and in EVM wallet batches alike. */
+export const feeOnTopFor = (request: Pick<AwaitingAmount, 'action'>) =>
+  PLATFORM_FEE_TREATMENT[request.action === 'TRANSFER' ? 'transfer' : request.action === 'SWAP' ? 'swap' : request.action === 'BRIDGE' ? 'bridge' : 'supply'] === 'ON_TOP';
 /** Why a relative request writes no amount (frontend-ux review M2: never "nothing to use" when the person holds funds). */
-export type RelativeShortfall = 'ZERO' | 'RESERVE' | 'NO_RESERVE' | 'UNREPRESENTABLE';
+export type RelativeShortfall = 'ZERO' | 'RESERVE' | 'FEE' | 'NO_RESERVE' | 'UNREPRESENTABLE';
 /**
  * BUILD-FLOFI-BETA-CRITICAL-RECOVERY-001: the amount a relative request ("all my USDC", "25% of my SOL") writes from a read balance, with exactly
  * the shortcut rules above — rounded down, a native coin keeps its network's fee reserve (no native "all" where no reserve is defined), and a
  * request the balance cannot honour writes nothing (`amount: null`) and says why, so FloFi never proposes an amount the wallet cannot spend and
  * never shrinks the person's share silently.
  */
-export function relativeShortcut(units: bigint, source: Pick<AmountSource, 'decimals' | 'native' | 'chain'>, relative: RelativeAmount):
+export function relativeShortcut(units: bigint, source: Pick<AmountSource, 'decimals' | 'native' | 'chain'>, relative: RelativeAmount,
+  /** BUILD-FLOFI-PRODUCT-EVOLUTION-001 (P02 review): an exact-value operation whose FloFi fee is added on top (a Solana transfer): "all" leaves
+   *  room for it, so the wallet can pay amount + fee; a named share that does not is refused, never shrunk. */
+  options: { readonly feeOnTop?: boolean } = {}):
   { readonly units: bigint; readonly amount: string | null; readonly shortfall: RelativeShortfall | null } {
   const none = (shortfall: RelativeShortfall) => ({ units: 0n, amount: null, shortfall });
   if (units <= 0n) return none('ZERO');
-  const step = source.decimals > SHORTCUT_DECIMALS ? 10n ** BigInt(source.decimals - SHORTCUT_DECIMALS) : 1n;
-  const floor = (value: bigint) => value - value % step;
   const reserve = source.native ? NATIVE_FEE_RESERVE[source.chain] ?? null : 0n;
   if (reserve === null) return none('NO_RESERVE');
-  const spendable = units > reserve ? units - reserve : 0n;
-  const share = relativeBasisPoints(relative) === 10_000n && !source.native ? spendable : floor(units * relativeBasisPoints(relative) / 10_000n);
-  // A percentage the fee reserve does not leave room for is not shrunk silently (chat review M3).
-  if (relative.kind === 'PERCENT' && share > spendable || spendable === 0n) return none('RESERVE');
-  const value = share <= spendable ? share : floor(spendable);
+  const balance = units > reserve ? units - reserve : 0n;
+  // The largest x with x + floor(x × 80 / 10 000) ≤ balance (the policy's own rate; never rounded up).
+  const spendable = options.feeOnTop ? feeOnTopCapacity(balance) : balance;
+  const value = relative.kind === 'ALL' ? spendable : relativeUnits(units, relative);
+  // A share the network reserve leaves room for but the FloFi fee on top does not is said as the fee, not the reserve (chat review).
+  if (value > spendable && value <= balance && options.feeOnTop) return none('FEE');
+  if (value > spendable || spendable === 0n) return none('RESERVE');
   const amount = shortcutAnswer(value, source.decimals);
   return amount ? { units: value, amount, shortfall: null } : none('UNREPRESENTABLE');
 }
