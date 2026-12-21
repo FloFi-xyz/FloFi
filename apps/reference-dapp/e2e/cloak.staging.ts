@@ -13,6 +13,10 @@ import { createMockedSolanaWallet } from '@defi-workflow-engine/reference-compil
 import * as sdk from '@cloak.dev/sdk';
 import { answeredProductTour, browserWallet, signInMethod, E2E_APP_ORIGIN, E2E_CLOAK_PORT, E2E_CLOAK_ORIGIN as ORIGIN } from './app-origin';
 import { chooseWallet } from './fixtures';
+import { createDatabase, ensureTenant } from '@defi-workflow-engine/cloud-runtime';
+import { createAccountStore } from '../src/accounts/account-store';
+import { deploymentTenant } from '../src/server/deployment';
+import { PRIVACY_NOTICE_COOKIE } from '../src/domain/privacy-notice';
 
 const MANAGED_ORIGIN = process.env.VERCEL_ENV === 'production' ? `https://127.0.0.1:${E2E_CLOAK_PORT}` : E2E_APP_ORIGIN;
 // BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P01): these accounts are new; the first-access tour has its own test (auth-wallets.spec.ts).
@@ -33,8 +37,16 @@ async function managedDriver(page: Page, origin = E2E_APP_ORIGIN) {
 
 /** Wallet prompts for Cloak's viewing-key registration message in the current test (each one declined by the fixture wallet). */
 let relayPrompts = 0;
-async function login(page: Page, wallet: ReturnType<typeof createMockedSolanaWallet>, decline = 0) {
-  const identity = { wallet: { address: wallet.owner, chain: 'solana' } };
+/**
+ * BUILD-CLOAK-AUTHORIZATION-HOTFIX-001 (P01): `email` signs in to that email's FloFi account instead of with the wallet, so the wallet the
+ * test then connects is NOT an account principal. `walletName` is the Wallet Standard name the fixture registers (MetaMask's Solana
+ * provider or Phantom). `proof` answers FloFi's Sign-In With Solana ownership message: declined on the listed attempts, never answered on
+ * `hang`. Ownership messages are counted apart from the Cloak account message, and a transaction request still fails the suite.
+ */
+type LoginOptions = { readonly email?: string; readonly walletName?: string; readonly proof?: { readonly decline?: readonly number[]; readonly hang?: number } };
+let proofs = 0;
+async function login(page: Page, wallet: ReturnType<typeof createMockedSolanaWallet>, decline = 0, options: LoginOptions = {}) {
+  const identity = options.email ? { email: options.email } : { wallet: { address: wallet.owner, chain: 'solana' } };
   const ctx = page.context();
   if (process.env.CLOAK_E2E_DEBUG) {
     page.on('console', message => { if (message.type() === 'error' || message.type() === 'warning') console.info('[console]', message.text().slice(0, 400)); });
@@ -50,7 +62,7 @@ async function login(page: Page, wallet: ReturnType<typeof createMockedSolanaWal
   await ctx.routeWebSocket('**', socket => { void socket.close(); });
   const session: { name: string; value: string }[] = [];
   let signedIn = () => {};
-  const opened = new Promise<void>(resolve => { signedIn = resolve; });
+  let opened = new Promise<void>(resolve => { signedIn = resolve; });
   await ctx.route(E2E_APP_ORIGIN + '/login', async route => {
     const request = route.request(), body = request.postDataBuffer();
     if (request.method() === 'POST' && request.headers()['next-action'] && body) {
@@ -74,9 +86,17 @@ async function login(page: Page, wallet: ReturnType<typeof createMockedSolanaWal
   });
   await managedDriver(page);
   let prompts = 0, transactions = 0;
-  relayPrompts = 0;
+  relayPrompts = 0; proofs = 0;
   await page.exposeFunction('signFixture', (message: number[]) => {
     const text = new TextDecoder().decode(Uint8Array.from(message));
+    // FloFi's ownership proof (Sign-In With Solana): a message for exactly this wallet, never a transaction.
+    if (/ wants you to sign in with your Solana account:\n/.test(text)) {
+      if (!text.includes('\n' + wallet.owner + '\n')) throw Error('UNEXPECTED_MESSAGE');
+      proofs++;
+      if (options.proof?.decline?.includes(proofs)) throw Error('User rejected the request');
+      if (options.proof?.hang === proofs) return new Promise<number[]>(() => {});
+      return Array.from(wallet.signMessage(Uint8Array.from(message)));
+    }
     // P10: Cloak's viewing-key registration reaches the wallet as a message; the person declines it here (nothing is ever signed for it).
     if (text.startsWith('CLOAK_VIEWING_KEY_REGISTER\n')) { relayPrompts++; throw Error('User rejected the request'); }
     if (text !== sdk.CLOAK_ACCOUNT_MESSAGE) throw Error('UNEXPECTED_MESSAGE');
@@ -85,43 +105,107 @@ async function login(page: Page, wallet: ReturnType<typeof createMockedSolanaWal
     return Array.from(wallet.signMessage(Uint8Array.from(message)));
   });
   await page.exposeFunction('rejectTransaction', () => { transactions++; throw Error('TRANSACTION_FORBIDDEN'); });
-  await page.addInitScript(identity => {
+  await page.addInitScript(({ identity, address, walletName }) => {
     Object.assign(window, { __FLOFI_PRIVY_E2E_IDENTITY__: identity });
     localStorage.setItem('flofi.language', 'EN');
     const api = window as unknown as { signFixture: (message: number[]) => Promise<number[]>; rejectTransaction: () => never };
-    const chains = ['solana:mainnet'], accounts = [{ address: identity.wallet.address, publicKey: new Uint8Array(32), chains, features: ['solana:signTransaction','solana:signMessage'] }];
+    const chains = ['solana:mainnet'], accounts = [{ address, publicKey: new Uint8Array(32), chains, features: ['solana:signTransaction','solana:signMessage'] }];
     const changes = new Set<(event: { accounts: typeof accounts }) => void>();
-    const provider = { name: 'Phantom', version: '1.0.0', icon: 'data:image/svg+xml;base64,PHN2Zy8+', chains, accounts, features: {
+    const provider = { name: walletName, version: '1.0.0', icon: 'data:image/svg+xml;base64,PHN2Zy8+', chains, accounts, features: {
       'standard:connect': { version: '1.0.0', connect: async () => ({ accounts }) },
       'standard:events': { version: '1.0.0', on(_: string, cb: (event: { accounts: typeof accounts }) => void) { changes.add(cb); return () => changes.delete(cb); } },
       'solana:signTransaction': { version: '1.0.0', supportedTransactionVersions: ['legacy',0], signTransaction: api.rejectTransaction },
       'solana:signMessage': { version: '1.0.0', async signMessage({ message }: { message: Uint8Array }) {
-        return [{ signedMessage: message, signature: Uint8Array.from(await api.signFixture(Array.from(message))) }];
+        const signature = Uint8Array.from(await api.signFixture(Array.from(message)));
+        // P01: the person switches the wallet's account while the ownership message is still open (MetaMask re-selects in place).
+        const next = (window as unknown as { __switchOnProof?: string }).__switchOnProof;
+        if (next && new TextDecoder().decode(message).includes(' wants you to sign in with your Solana account:')) {
+          accounts.splice(0, 1, { ...accounts[0]!, address: next });
+          for (const cb of changes) cb({ accounts });
+        }
+        return [{ signedMessage: message, signature }];
       } },
     } };
     Object.assign(window, { disconnectFixture: () => { for (const cb of changes) cb({ accounts: [] }); } });
     const register = (api: { register: (wallet: unknown) => void }) => api.register(provider);
     window.addEventListener('wallet-standard:app-ready', event => register((event as CustomEvent).detail));
     window.dispatchEvent(new CustomEvent('wallet-standard:register-wallet', { detail: register }));
-  }, identity);
+  }, { identity, address: wallet.owner, walletName: options.walletName ?? 'Phantom' });
   const started = Date.now();
   await page.goto(E2E_APP_ORIGIN + '/login');
   await browserWallet(page).waitFor();
   const ready = Date.now();
-  await browserWallet(page).click();
+  if (options.email) await emailCode(page, options.email);
+  else await browserWallet(page).click();
   await opened;
   console.info('Login fixture ms', { initialize: ready - started, walletAndSession: Date.now() - ready });
   if (process.env.CLOAK_E2E_DEBUG) console.info('[session]', session.map(cookie => [cookie.name, cookie.value.length, /^[\x21-\x7e]*$/.test(cookie.value)]));
   expect(session.some(cookie => cookie.value)).toBe(true);
   await ctx.addCookies(session.filter(cookie => cookie.value).map(cookie => ({ ...cookie, url: ORIGIN, httpOnly: true, secure: true, sameSite: 'Lax' as const })));
-  return () => ({ prompts, transactions });
+  /** P01: a later email sign-in to the same account in this browser (every session and wallet-proof cookie cleared first: a new visit; only
+   * the visitor's answer to the Privacy & Memory notice is kept, as a returning browser keeps it). */
+  const signInAgain = async () => {
+    if (!options.email) throw Error('EMAIL_SIGN_IN_ONLY');
+    const notice = (await ctx.cookies()).filter(cookie => cookie.name === PRIVACY_NOTICE_COOKIE);
+    await ctx.clearCookies();
+    await ctx.addCookies(notice);
+    session.length = 0;
+    opened = new Promise<void>(resolve => { signedIn = resolve; });
+    await page.goto(E2E_APP_ORIGIN + '/login');
+    await emailCode(page, options.email);
+    await opened;
+    await ctx.addCookies(session.filter(cookie => cookie.value).map(cookie => ({ ...cookie, url: ORIGIN, httpOnly: true, secure: true, sameSite: 'Lax' as const })));
+  };
+  return Object.assign(() => ({ prompts, transactions }), { signInAgain });
+}
+/** The email code sign-in through the Privy stand-in (its fixed valid code). */
+async function emailCode(page: Page, email: string) {
+  await (await signInMethod(page, 'Email')).click();
+  await page.getByLabel('Email address').fill(email);
+  await page.getByRole('button', { name: 'Email me a code' }).click();
+  await page.getByLabel(/Enter the 6-digit code/).fill('135790');
+  await page.getByRole('button', { name: 'Verify and continue' }).click();
 }
 /** A document loaded at one of the paths whose policy allows the private reads, with the fixture wallet connected through the product's selector. */
-async function open(page: Page, path: '/app' | '/app/dashboard' | '/app/automations') {
+async function open(page: Page, path: '/app' | '/app/dashboard' | '/app/automations', walletName = 'Phantom') {
   await page.goto(path);
   await page.getByRole('button', { name: 'Connect Wallet', exact: true }).click();
-  await chooseWallet(page, 'Phantom', 'Solana');
+  await chooseWallet(page, walletName, 'Solana');
 }
+/**
+ * P01: an email account has no Solana wallet in the header, so the person connects one where private mode asks for it (the privacy icon's
+ * access step), as in production. Connection only: nothing is signed, proven or linked by it.
+ */
+async function connectForPrivateMode(page: Page, walletName: string) {
+  await page.goto('/app');
+  await page.locator('[data-private-entry]').click();
+  await page.locator('[data-private-access]').getByRole('button', { name: 'Connect Solana wallet', exact: true }).click();
+  await chooseWallet(page, walletName, 'Solana');
+}
+/** The disposable loopback database the sign-in harness uses (P01 reads what an ownership verification persisted, and seeds accounts). */
+async function withAccounts<T>(work: (store: ReturnType<typeof createAccountStore>, query: <R>(sql: string, values?: unknown[]) => Promise<R[]>) => Promise<T>): Promise<T> {
+  const database = createDatabase({ connectionString: process.env.FLOFI_E2E_DATABASE_URL!, maxConnections: 1 });
+  // The app's own tenant for this variant (a staging Preview has its branch tenant), so seeded accounts are the ones its sign-in reaches.
+  try {
+    const tenant = deploymentTenant(process.env);
+    await ensureTenant(database, tenant);
+    return await work(createAccountStore(database, tenant), async (sql, values = []) => (await database.query(sql, values)).rows as never);
+  }
+  finally { await database.close(); }
+}
+/** An existing FloFi account of `email`, from before this visit (onboarding finished, no session left open). */
+async function existingEmailAccount(email: string): Promise<string> {
+  return withAccounts(async store => {
+    const signed = await store.signIn({ kind: 'email', subject: email, label: email });
+    await store.setOnboarding(signed.accountId, 'completed');
+    await store.revokeSession(signed);
+    return signed.accountId;
+  });
+}
+/** Where FloFi keeps `address` for any account: sign-in identities and saved wallets (P01 asserts what verification persisted). */
+const heldBy = (address: string) => withAccounts(async (_, query) => ({
+  identities: await query<{ account_id: string; kind: string }>('SELECT account_id, kind FROM flofi_account_identities WHERE subject=$1 ORDER BY kind', [address]),
+  wallets: await query<{ account_id: string; origin: string }>('SELECT account_id, origin FROM flofi_account_wallets WHERE address=$1', [address]) }));
 const GENESIS = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
 const TREE_BYTES = 40 + (32 + 1 + 100) * 32 + 8, ROOT_OFFSET = 40 + 32 * 32, HISTORY_OFFSET = ROOT_OFFSET + 32;
 const be32 = (value: bigint) => Uint8Array.from(Buffer.from(value.toString(16).padStart(64, '0'), 'hex'));
@@ -280,15 +364,34 @@ test('Portfolio: public and private balances, recovery without new signatures, t
   // a locally drawn QR; no operation composer, Review or authorization (those are the private Chat's and Canvas's).
   await expect(panel.locator('[data-private-status="unlocked"]')).toHaveText('Unlocked');
   const receive = panel.getByRole('group', { name: 'Private receiving address' });
-  await expect(receive.getByText(/^cloak_/)).toBeVisible();
-  await expect(receive.getByRole('button', { name: 'Copy address' })).toBeVisible();
-  await receive.getByText('Show QR', { exact: true }).click();
+  const shown = receive.locator('[data-private-address]');
+  await expect(shown).toHaveText(/^cloak_/);
+  // P03 (BUILD-CLOAK-AUTHORIZATION-HOTFIX-001): no card of its own inside the Portfolio's container, one truncated line, two icon actions.
+  expect(await receive.evaluate(node => { const style = getComputedStyle(node); return [style.borderTopWidth, style.backgroundColor]; }))
+    .toEqual(['0px', 'rgba(0, 0, 0, 0)']);
+  expect(await shown.evaluate(node => [getComputedStyle(node).whiteSpace, node.scrollHeight <= node.clientHeight + 1])).toEqual(['nowrap', true]);
+  const full = (await shown.textContent())!;
+  await page.evaluate(() => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => {
+    (window as unknown as { __copied?: string }).__copied = text; } } }); });
+  await receive.getByRole('button', { name: 'Copy full private address' }).click();
+  expect(await page.evaluate(() => (window as unknown as { __copied?: string }).__copied)).toBe(full);
+  await expect(receive.getByRole('status')).toHaveText('Private address copied');
+  const qr = receive.getByRole('button', { name: 'Show private address QR' });
+  await qr.click();
   await expect(receive.getByRole('img', { name: 'Private address QR' })).toBeVisible();
+  await expect(receive.getByRole('button', { name: 'Hide private address QR' })).toHaveAttribute('aria-expanded', 'true');
+  await expect(panel.getByText(/Share this address to receive private payments/)).toHaveCount(0);
   await expect(panel.getByRole('form', { name: 'Private operation' })).toHaveCount(0);
   await expect(panel.getByRole('button', { name: 'Batch payments', exact: true })).toHaveCount(0);
   await expect(panel.getByRole('button', { name: /Authorize in wallet|^Review$/ })).toHaveCount(0);
   await expect(panel.getByText(/To deposit, send, withdraw or swap, open Chat and choose Private mode/)).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('portfolio-private-overview-desktop.png'), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(shown).toBeVisible();
+  expect(await shown.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  await page.screenshot({ path: test.info().outputPath('portfolio-private-overview-mobile.png'), fullPage: true });
+  await page.setViewportSize({ width: 1280, height: 720 });
 
   // Back to the public view and again to the private one: the same unlocked account, no new prompt.
   await choice.getByRole('button', { name: 'Public balance', exact: true }).click();
@@ -938,6 +1041,13 @@ test('Canvas 0.01 SOL deposit: review dock, authorization reaches the wallet onc
   await expect(assetButton).toBeFocused();
   expect(await palette()).toEqual(colours);
   const before = await height(), cardText = await card.innerText();
+  // P02 (BUILD-CLOAK-AUTHORIZATION-HOTFIX-001): the Canvas as it is before the Review opens: its viewport's size, React Flow's pan and zoom and
+  // the card's place on screen. The floating Review must change none of them, open or closed.
+  const flow = mode.locator('.react-flow').first();
+  const canvasState = async () => ({ size: await flow.evaluate(node => [node.clientWidth, node.clientHeight]),
+    view: await mode.locator('.react-flow__viewport').first().evaluate(node => (node as HTMLElement).style.transform),
+    card: await card.evaluate(node => { const box = node.getBoundingClientRect(); return [Math.round(box.x), Math.round(box.y), Math.round(box.width)]; }) });
+  const closed = await canvasState();
   await simulate.click();
   const review = dock.getByRole('region', { name: 'Review', exact: true });
   const authorize = review.getByRole('button', { name: 'Authorize in wallet' });
@@ -947,10 +1057,14 @@ test('Canvas 0.01 SOL deposit: review dock, authorization reaches the wallet onc
   if (process.env.CLOAK_E2E_DEBUG) console.info('[card]', before, await height(), JSON.stringify(cardText), JSON.stringify(await card.innerText()));
   expect(await height()).toBeLessThanOrEqual(before);
   await expect(review).toContainText('0.01 SOL');
-  // P06 (BUILD-FLOFI-PRODUCT-EVOLUTION-001): on a wide screen the Review is the public V2 lateral panel, beside the Canvas card, never under it.
-  const [laidCard, laidDock] = await Promise.all([card.boundingBox(), dock.boundingBox()]);
-  expect(laidDock!.x).toBeGreaterThanOrEqual(laidCard!.x + laidCard!.width - 1);
-  expect(laidDock!.y).toBeLessThan(laidCard!.y + laidCard!.height);
+  // P02: on a wide screen the Review floats over the Canvas's right edge, inside its viewport, and the Canvas keeps its size, view and card.
+  expect(await canvasState()).toEqual(closed);
+  const [laidFlow, laidDock] = await Promise.all([flow.boundingBox(), dock.boundingBox()]);
+  expect(laidDock!.x).toBeGreaterThanOrEqual(laidFlow!.x);
+  expect(laidDock!.x + laidDock!.width).toBeLessThanOrEqual(laidFlow!.x + laidFlow!.width + 1);
+  expect(laidDock!.y).toBeGreaterThanOrEqual(laidFlow!.y);
+  expect(laidDock!.y + laidDock!.height).toBeLessThanOrEqual(laidFlow!.y + laidFlow!.height + 1);
+  expect(laidFlow!.x + laidFlow!.width - (laidDock!.x + laidDock!.width)).toBeLessThan(40);
   for (const [layout, width, height] of [['desktop', 1440, 960], ['mobile', 390, 844]] as const) {
     await page.setViewportSize({ width, height });
     await expect(authorize).toBeInViewport();
@@ -993,8 +1107,10 @@ test('Canvas 0.01 SOL deposit: review dock, authorization reaches the wallet onc
   // P05: an expired Review says so in one line and offers the new Review it needs, inside the dock, never Authorize. The page's clock is
   // controlled from here on, so the Review's two minutes pass at once.
   await page.clock.install();
+  const reopened = await canvasState();
   await simulate.click();
   await expect(authorize).toBeEnabled({ timeout: 15_000 });
+  expect(await canvasState()).toEqual(reopened);
   await page.clock.fastForward(125_000);
   await expect(review.getByText('Review expired', { exact: true })).toBeVisible();
   await expect(authorize).toHaveCount(0);
@@ -1007,15 +1123,192 @@ test('Canvas 0.01 SOL deposit: review dock, authorization reaches the wallet onc
     expect(inner!.x + inner!.width).toBeLessThanOrEqual(outer!.x + outer!.width + 1);
     await page.screenshot({ path: test.info().outputPath('private-review-expired-' + layout + '.png'), animations: 'disabled' });
   }
+  await page.setViewportSize({ width: 1440, height: 960 });
   await again.click();
   await expect(review.getByText('Review expired', { exact: true })).toHaveCount(0);
   await expect(authorize).toBeEnabled({ timeout: 15_000 });
   await expect(review).toContainText('0.01 SOL');
+  const docked = await canvasState();
   await review.getByRole('button', { name: 'Cancel' }).click();
   await expect(foot.getByRole('button', { name: 'Simulate workflow' })).toBeFocused();
   await expect(card.getByLabel(/Amount/)).toHaveValue('0.01');
   expect(await height()).toBeLessThanOrEqual(before);
+  // Closed again: closing the Review moves nothing on the Canvas either.
+  await expect.poll(canvasState).toEqual(docked);
   expect(stats()).toEqual({ prompts: 2, transactions: 0 });
+});
+
+/** The relay's viewing-key challenge: answered, so a deposit's authorization reaches the wallet (whose fixture declines it: nothing is signed). */
+const relayChallenge = (page: Page) => page.context().route(sdk.CLOAK_PRODUCTION_RELAY_URL + '/viewing-key/challenge', async route => {
+  const { user_pubkey: owner, viewing_key: key } = route.request().postDataJSON() as { user_pubkey: string; viewing_key: string };
+  const nonce = crypto.randomUUID();
+  await route.fulfill({ headers: { 'access-control-allow-origin': '*' },
+    json: { data: { nonce, expires_in_seconds: 120, message: ['CLOAK_VIEWING_KEY_REGISTER', owner, nonce, key.toLowerCase()].join('\n') } } });
+});
+/** Chat with private mode for a deposit: the request, the unlock (two Cloak account messages) and its private operation card. */
+async function privateDeposit(page: Page, request = 'Deposit 0.01 SOL into my private balance') {
+  const prompt = page.getByPlaceholder(/^(e\.g\. swap 50 USDC for ETH on Base|Ask or request a change)$/);
+  await prompt.fill(request); await prompt.press('Enter');
+  const chat = page.getByRole('log', { name: 'Conversation' });
+  const form = chat.getByRole('form', { name: 'Private operation' }), unlock = chat.getByRole('button', { name: 'Unlock private account' });
+  // A returning device may restore the private account without asking the wallet again; otherwise the person unlocks it here.
+  await expect(unlock.or(form.getByLabel(/Amount/))).toBeVisible({ timeout: 15_000 });
+  if (await unlock.isVisible()) await unlock.click();
+  await expect(form.getByLabel(/Amount/)).toHaveValue('0.01', { timeout: 15_000 });
+  return { chat, form, review: chat.getByRole('region', { name: 'Review', exact: true }) };
+}
+const NOTHING_HELD = { identities: [], wallets: [] };
+
+// BUILD-CLOAK-AUTHORIZATION-HOTFIX-001 (P01): the production journey. An existing account signs in by EMAIL, so the Solana wallet connected
+// next is not one of its principals (the earlier suites all signed in with the wallet itself, which links it at sign-in and hid this defect).
+// The deposit offers no Review or Authorize until that wallet proves ownership; the proof is a sign-in message, never a transaction.
+for (const walletName of ['MetaMask', 'Phantom'] as const) test(`P01 ${walletName}: an email account verifies a new Solana wallet once, and the deposit's authorization then reaches the wallet`, async ({ page }) => {
+  const email = `cloak-${walletName.toLowerCase()}-${crypto.randomUUID().slice(0, 8)}@flofi-e2e.test`, accountId = await existingEmailAccount(email);
+  const wallet = createMockedSolanaWallet();
+  const stats = await login(page, wallet, 0, { email, walletName, proof: { decline: [1] } });
+  const state = await fixtures(page, wallet);
+  state.fund();
+  await connectForPrivateMode(page, walletName);
+  // Connected in the browser (and next unlocking the Cloak account) is not linked to the FloFi account.
+  expect(await heldBy(wallet.owner)).toEqual(NOTHING_HELD);
+  const { chat, form, review } = await privateDeposit(page);
+  const step = form.locator('[data-deposit-wallet="verify"]');
+  await expect(step).toBeVisible({ timeout: 15_000 });
+  await expect(form.getByRole('button', { name: 'Review', exact: true })).toBeDisabled();
+  await expect(chat.getByRole('button', { name: 'Authorize in wallet' })).toHaveCount(0);
+  for (const [layout, width, height] of [['desktop', 1440, 960], ['mobile', 390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    await step.scrollIntoViewIfNeeded();
+    await expect(step.getByRole('button', { name: 'Verify wallet' })).toBeInViewport();
+    await page.screenshot({ path: test.info().outputPath(`deposit-wallet-verify-${walletName.toLowerCase()}-${layout}.png`), animations: 'disabled' });
+  }
+  await page.setViewportSize({ width: 1440, height: 960 });
+  const verify = step.getByRole('button', { name: 'Verify wallet' });
+  // A declined ownership signature links nothing and says so.
+  await verify.click();
+  await expect(step.getByText('You declined the verification in your wallet. Nothing was linked or signed.')).toBeVisible({ timeout: 15_000 });
+  expect(proofs).toBe(1);
+  expect(await heldBy(wallet.owner)).toEqual(NOTHING_HELD);
+  // A double click asks the wallet once.
+  await verify.dblclick();
+  await expect(form.locator('[data-deposit-wallet-linked]')).toBeVisible({ timeout: 15_000 });
+  expect(proofs).toBe(2);
+  // Verification alone signed no transaction and asked nothing of Cloak.
+  expect(stats()).toEqual({ prompts: 2, transactions: 0 });
+  expect(relayPrompts).toBe(0);
+  // Persisted to exactly this account: its Solana sign-in identity and an external wallet record (public metadata only).
+  expect(await heldBy(wallet.owner)).toEqual({ identities: [{ account_id: accountId, kind: 'SOLANA' }], wallets: [{ account_id: accountId, origin: 'EXTERNAL' }] });
+  await expect(form.locator('[data-deposit-wallet]')).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath(`deposit-wallet-linked-${walletName.toLowerCase()}.png`), animations: 'disabled' });
+  // Simulate, then the explicit authorization. The gate now accepts the wallet and the wallet is asked (its fixture declines).
+  await relayChallenge(page);
+  await form.getByRole('button', { name: 'Review', exact: true }).click();
+  const authorize = review.getByRole('button', { name: 'Authorize in wallet' });
+  await expect(authorize).toBeEnabled({ timeout: 15_000 });
+  await expect(review).toContainText('0.01 SOL');
+  await authorize.dblclick();
+  await expect(review.getByText("Signature declined. Try again whenever you're ready.")).toBeVisible({ timeout: 15_000 });
+  expect(relayPrompts).toBe(1);
+  await expect(chat.getByText(/not linked to your FloFi account/)).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath(`deposit-authorization-reached-${walletName.toLowerCase()}.png`), animations: 'disabled' });
+  expect(proofs).toBe(2);
+  expect(stats()).toEqual({ prompts: 2, transactions: 0 });
+  // A new visit: every cookie gone, email sign-in again. The wallet stays linked and is never asked to prove ownership again.
+  await stats.signInAgain();
+  await page.goto('/app');
+  // The wallet this browser connected is restored without a prompt; private mode starts from its icon again.
+  await page.locator('[data-private-entry]').click();
+  const again = await privateDeposit(page);
+  await expect(again.form.getByRole('button', { name: 'Review', exact: true })).toBeEnabled({ timeout: 15_000 });
+  await expect(again.form.locator('[data-deposit-wallet]')).toHaveCount(0);
+  await again.form.getByRole('button', { name: 'Review', exact: true }).click();
+  await expect(again.review.getByRole('button', { name: 'Authorize in wallet' })).toBeEnabled({ timeout: 15_000 });
+  expect(proofs).toBe(2);
+  // Two more unlock messages, or none when this device restored the private account: never an ownership proof or a transaction.
+  expect([2, 4]).toContain(stats().prompts);
+  expect(stats().transactions).toBe(0);
+});
+
+test('P01: a wallet another FloFi account holds is never linked here, and a recent proof is reused instead of asking again', async ({ page }) => {
+  const wallet = createMockedSolanaWallet();
+  const other = await existingEmailAccount(`cloak-holder-${crypto.randomUUID().slice(0, 8)}@flofi-e2e.test`);
+  await withAccounts(store => store.linkIdentity(other, { kind: 'solana', subject: wallet.owner, label: null }));
+  const email = `cloak-elsewhere-${crypto.randomUUID().slice(0, 8)}@flofi-e2e.test`;
+  await existingEmailAccount(email);
+  const stats = await login(page, wallet, 0, { email, walletName: 'MetaMask' });
+  const state = await fixtures(page, wallet);
+  state.fund();
+  await connectForPrivateMode(page, 'MetaMask');
+  const { chat, form } = await privateDeposit(page);
+  // Nothing says another account holds the wallet before that wallet's own proof.
+  const step = form.locator('[data-deposit-wallet="verify"]');
+  await expect(step).toBeVisible({ timeout: 15_000 });
+  const verify = step.getByRole('button', { name: 'Verify wallet' });
+  const elsewhere = step.getByText(/This wallet belongs to another FloFi account\. FloFi never moves a wallet between accounts\./);
+  await verify.click();
+  await expect(elsewhere).toBeVisible({ timeout: 15_000 });
+  expect(proofs).toBe(1);
+  expect(await heldBy(wallet.owner)).toEqual({ identities: [{ account_id: other, kind: 'SOLANA' }], wallets: [] });
+  await expect(chat.getByRole('button', { name: 'Authorize in wallet' })).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath('deposit-wallet-elsewhere.png'), animations: 'disabled' });
+  // Asking again within the proof's freshness reuses this browser's server-verified proof: the same refusal, and no new signature.
+  await verify.click();
+  await expect(verify).toBeEnabled({ timeout: 15_000 });
+  await expect(elsewhere).toBeVisible();
+  expect(proofs).toBe(1);
+  expect(await heldBy(wallet.owner)).toEqual({ identities: [{ account_id: other, kind: 'SOLANA' }], wallets: [] });
+  expect(relayPrompts).toBe(0);
+  expect(stats()).toEqual({ prompts: 2, transactions: 0 });
+});
+
+test('P01: a wallet that never answers the ownership request is said so, without a second request', async ({ page }) => {
+  const wallet = createMockedSolanaWallet();
+  const email = `cloak-silent-${crypto.randomUUID().slice(0, 8)}@flofi-e2e.test`;
+  await existingEmailAccount(email);
+  const stats = await login(page, wallet, 0, { email, walletName: 'MetaMask', proof: { hang: 1 } });
+  const state = await fixtures(page, wallet);
+  state.fund();
+  await connectForPrivateMode(page, 'MetaMask');
+  const { chat, form } = await privateDeposit(page);
+  const step = form.locator('[data-deposit-wallet="verify"]');
+  await expect(step).toBeVisible({ timeout: 15_000 });
+  await step.getByRole('button', { name: 'Verify wallet' }).click();
+  // Feedback at once, and the action stays busy: a second click cannot send another request.
+  await expect(step.getByRole('button', { name: 'Confirm in your wallet…' })).toBeDisabled();
+  // After 30 seconds without an answer (real time: the page's own clock is left alone), the step says what to do.
+  await expect(step.getByText('Your wallet has not answered yet. Open it to approve or decline the verification.')).toBeVisible({ timeout: 40_000 });
+  await expect(step.getByRole('button', { name: 'Confirm in your wallet…' })).toBeDisabled();
+  await page.screenshot({ path: test.info().outputPath('deposit-wallet-no-answer.png'), animations: 'disabled' });
+  expect(proofs).toBe(1);
+  expect(await heldBy(wallet.owner)).toEqual(NOTHING_HELD);
+  await expect(chat.getByRole('button', { name: 'Authorize in wallet' })).toHaveCount(0);
+  expect(relayPrompts).toBe(0);
+  expect(stats()).toEqual({ prompts: 2, transactions: 0 });
+});
+
+test('P01: a wallet switched during verification is never linked in its place', async ({ page }) => {
+  const wallet = createMockedSolanaWallet(), next = createMockedSolanaWallet();
+  const email = `cloak-switch-${crypto.randomUUID().slice(0, 8)}@flofi-e2e.test`;
+  await existingEmailAccount(email);
+  const stats = await login(page, wallet, 0, { email, walletName: 'MetaMask' });
+  const state = await fixtures(page, wallet);
+  state.fund();
+  await connectForPrivateMode(page, 'MetaMask');
+  const { chat, form } = await privateDeposit(page);
+  const step = form.locator('[data-deposit-wallet="verify"]');
+  await expect(step).toBeVisible({ timeout: 15_000 });
+  await page.evaluate(address => { Object.assign(window, { __switchOnProof: address }); }, next.owner);
+  await step.getByRole('button', { name: 'Verify wallet' }).click();
+  await expect.poll(() => proofs).toBe(1);
+  // The switched account's verification ends unlinked: said in the card, or the private draft of the wallet that unlocked is closed with it.
+  await expect(chat.getByText(/Your wallet switched accounts during verification\. Nothing was linked\.|The wallet changed\. Start another private request\./))
+    .toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('[data-deposit-wallet-linked]')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Authorize in wallet' })).toHaveCount(0);
+  expect(await heldBy(wallet.owner)).toEqual(NOTHING_HELD);
+  expect(await heldBy(next.owner)).toEqual(NOTHING_HELD);
+  expect(stats().transactions).toBe(0);
+  expect(relayPrompts).toBe(0);
 });
 
 // Loopback only. Record stage durations, never session data, wallet identities or operation content.

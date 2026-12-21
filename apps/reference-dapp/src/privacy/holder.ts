@@ -41,6 +41,32 @@ export function useCloak(): CloakView {
 export function cloakAccountFor(address: string) { return account && account.address === address ? account : null; }
 
 /**
+ * BUILD-CLOAK-AUTHORIZATION-HOTFIX-001 (P01): whether the unlocked wallet may fund a deposit for the signed-in FloFi account (the server's
+ * read of the same rule the execution gate applies). `managed`: FloFi Wallet (provider-held, linked by the provider, never by a proof here).
+ * Null while no account is unlocked or after it changed during the read. Reads only: nothing is linked, signed or recorded.
+ */
+export async function depositWalletStatus(): Promise<{ readonly address: string; readonly status: import('../app/cloak-execution-action').CloakDepositWallet;
+  readonly managed: boolean; readonly walletName: string } | null> {
+  const current = account;
+  if (!current || current.expired.aborted) return null;
+  const [{ cloakDepositWalletStatus }, { privacyWalletMode }] = await Promise.all([import('../app/cloak-execution-action'), import('./vault')]);
+  const status = await cloakDepositWalletStatus(current.accountId, current.address).catch(() => 'UNAVAILABLE' as const);
+  return current === account && !current.expired.aborted
+    ? { address: current.address, status, managed: privacyWalletMode(current.session) === 'messages', walletName: current.session.wallet.name } : null;
+}
+
+/**
+ * P01: whether `address` is still the unlocked account's wallet in the provider itself (the Wallet Standard account list, read now), not in a
+ * React state that may not have caught up with a switch made while the wallet was asked something.
+ */
+export async function unlockedWalletLive(address: string): Promise<boolean> {
+  const current = cloakAccountFor(address);
+  if (!current || current.expired.aborted) return false;
+  const { isSolanaSessionActive } = await import('../wallet/solana-wallet');
+  return current === account && isSolanaSessionActive(current.session);
+}
+
+/**
  * BUILD-FLOFI-PRODUCT-EVOLUTION-001 (P10): fetches the code an unlock and its first balance read run (the account derivation with the SDK, the
  * note recovery, the operations) before the person asks, so the click waits only for the wallet and the reads. Code only: no key, signature,
  * account or network read is involved, and the unlock itself is unchanged. A failed fetch is retried by the unlock's own import.

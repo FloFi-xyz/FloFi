@@ -6,6 +6,10 @@
       "path": "apps/reference-dapp/src/privacy/session.pg.test.ts",
       "stage": "postgres"
     },
+    "app.privacy.deposit-wallet-link.pg": {
+      "path": "apps/reference-dapp/src/privacy/deposit-wallet-link.pg.test.ts",
+      "stage": "postgres"
+    },
     "app.privacy.foundation": {
       "path": "apps/reference-dapp/src/privacy/foundation.test.ts",
       "stage": "unit"
@@ -3854,6 +3858,7 @@
         "apps/reference-dapp/src/privacy/journal-sync.ts",
         "apps/reference-dapp/src/app/cloak-quote-action.ts",
         "apps/reference-dapp/src/appv2/private-balance.tsx",
+        "apps/reference-dapp/src/appv2/private-deposit-wallet.tsx",
         "apps/reference-dapp/src/appv2/private-schedules.tsx",
         "apps/reference-dapp/src/components/cloak-chat-card.tsx",
         "apps/reference-dapp/src/domain/cloak-intent.ts",
@@ -3891,6 +3896,7 @@
         "app.accounts.privacy-journal-store.pg",
         "app.privacy.access",
         "app.privacy.session.pg",
+        "app.privacy.deposit-wallet-link.pg",
         "app.privacy.metamask-wallet-standard",
         "app.domain.cloak-access-chat"
       ],

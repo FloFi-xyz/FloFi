@@ -152,7 +152,8 @@ export function useWalletProof(namespace: Namespace | null, chain: SolanaWalletC
         ++epoch.current;
         setProven(accepted); setProvenNamespace(requestedNamespace); checkedRef.current = scopeRef.current; setChecked(scopeRef.current);
         window.dispatchEvent(new Event(LEARNING_CHANGED));
-        window.dispatchEvent(new CustomEvent(WALLET_PROOF_CHANGED, { detail: { namespace: requestedNamespace, origin: origin.current } }));
+        // BUILD-CLOAK-AUTHORIZATION-HOTFIX-001 (P01): the proven public address, so a listener can tell a wallet proving itself again from another one.
+        window.dispatchEvent(new CustomEvent(WALLET_PROOF_CHANGED, { detail: { namespace: requestedNamespace, origin: origin.current, account: accepted } }));
       }
       return { account: accepted, error: null, wallet: accepted ? walletRef.current : null };
     } catch (cause) {

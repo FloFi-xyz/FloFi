@@ -371,6 +371,22 @@ export async function linkAccountWallet(namespace: 'eip155' | 'solana', provider
     return { ok: true, value: await h.service.linkExternalWallet(session, await freshWalletProof(namespace), { key: providerKey, name: providerName }) };
   } catch (cause) { return failure(cause, 'ACCOUNT_WALLET_LINK_FAILED'); }
 }
+/**
+ * BUILD-CLOAK-AUTHORIZATION-HOTFIX-001 (P01): links the Solana wallet that is about to fund a private deposit, and only that wallet. The
+ * browser names the wallet it expects; the server links it only when this browser's fresh Sign-In With Solana proof is for exactly that
+ * address (a wallet switched during verification is refused, never linked in its place). Ownership linking only: it signs, submits and
+ * authorizes no transaction, the deposit still needs its own simulation and the person's wallet authorization. The account rules are
+ * those of `linkAccountWallet`: a recent sign-in, never another account's wallet, never a merge or a new account.
+ */
+export async function linkSolanaDepositWallet(expected: string, providerKey: string, providerName: string): Promise<Result<null>> {
+  try {
+    const { host: h, session } = await signedIn(), proof = await freshWalletProof('solana');
+    if (!proof) fail('WALLET_SESSION_REQUIRED');
+    if (typeof expected !== 'string' || proof!.address !== expected) fail('WALLET_PROOF_OTHER_WALLET');
+    await h.service.linkExternalWallet(session, proof, { key: providerKey, name: providerName });
+    return { ok: true, value: null };
+  } catch (cause) { return failure(cause, 'ACCOUNT_WALLET_LINK_FAILED'); }
+}
 export async function renameAccountWallet(id: string, label: string): Promise<Result<null>> {
   try {
     const { host: h, session } = await signedIn(), wallet = parseAccountWalletId(id) ?? fail('ACCOUNT_WALLET_INVALID');
