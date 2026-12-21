@@ -553,6 +553,44 @@ describe('BUILD-PRIVACY-009 reconciliation and execution gate', () => {
     vi.unstubAllGlobals();
   });
 
+  it('only exposes fixed SDK stage names and restores the risk quote stage after a message signature', async () => {
+    const { sdkStage, walletSigner } = await import('./operations');
+    expect(sdkStage('Generating ZK proof...')).toBe('proving');
+    expect(sdkStage('Requesting supplemental lookup table from relay...')).toBe('building');
+    expect(sdkStage('Fetching risk quote from backend...')).toBe('quote');
+    expect(sdkStage('Confirming transaction...')).toBe('confirming');
+    expect(sdkStage('Transaction confirmed: sensitive')).toBeUndefined();
+    expect(sdkStage('Relay failed: sensitive')).toBeUndefined();
+    const progress = vi.fn(), signMessage = async () => [{ signature: new Uint8Array(64) }];
+    const owner = { address: base.counterparty, accountId: 'scope', check() {},
+      session: { account: {}, wallet: { features: { 'solana:signMessage': { signMessage } } } } };
+    const state = { deposit: false, table: false, message: false, onDeposit: vi.fn(), onMessage: vi.fn(), progress, messageStage: 'quote' as const };
+    const signer = walletSigner(owner as never, Date.now() + 60_000, state);
+    await signer.signMessage(new Uint8Array());
+    expect(progress.mock.calls).toEqual([['message'], ['quote']]);
+    expect(state.message).toBe(true);
+    expect(state.deposit).toBe(false);
+    expect(state.onDeposit).not.toHaveBeenCalled();
+  });
+
+  it('does not re-prompt on an SDK transport retry after a wallet timeout or after deposit handoff', async () => {
+    const { walletSigner } = await import('./operations');
+    const signTransaction = vi.fn().mockRejectedValue(new Error('request timeout')), signMessage = vi.fn();
+    const owner = { address: base.counterparty, accountId: 'scope', check() {},
+      session: { account: {}, wallet: { features: { 'solana:signTransaction': { signTransaction }, 'solana:signMessage': { signMessage } } } } };
+    const tx = { signatures: { [owner.address]: null }, messageBytes: new Uint8Array([1, 0, 0]) } as never;
+    for (const deposit of [false, true]) {
+      const state = { deposit, table: false, message: true, onDeposit: vi.fn(), onMessage: vi.fn() };
+      const { signer, signMessage: message } = walletSigner(owner as never, Date.now() + 60_000, state);
+      if (!deposit) await expect(signer.modifyAndSignTransactions([tx])).rejects.toThrow('request timeout');
+      await expect(signer.modifyAndSignTransactions([tx])).rejects.toThrow('CLOAK_OUTCOME_UNKNOWN');
+      await expect(message(new Uint8Array())).rejects.toThrow('CLOAK_OUTCOME_UNKNOWN');
+      expect(state.onDeposit).not.toHaveBeenCalled();
+    }
+    expect(signTransaction).toHaveBeenCalledTimes(1);
+    expect(signMessage).not.toHaveBeenCalled();
+  });
+
   it('withholds relay credentials if the operator pauses during a prompt', async () => {
     const { walletSigner } = await import('./operations');
     const onMessage = vi.fn(), signMessage = vi.fn(async () => {

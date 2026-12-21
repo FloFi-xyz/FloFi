@@ -77,6 +77,9 @@ export function productPagePolicy(nonce: string, options: { readonly frameAncest
     ? ' https://api.cloak.ag https://storage.googleapis.com/cloak-circuits/circuits/0.2.0/' + (cloakReadOrigin(env) ? ' ' + cloakReadOrigin(env) : '') : '';
   return [
     ...signerScripts(nonce, env, false, options.evaluation ?? true),
+    // The pinned Cloak prover creates its own ffjavascript workers from blobs.
+    // Keep script-src unchanged and restrict this to Cloak-enabled product documents.
+    ...privacy ? ["worker-src 'self' blob:"] : [],
     `connect-src 'self' ${PRIVY_CONNECT_SOURCES.join(' ')}${privacy}`,
     "form-action 'self'",
     ...options.frameAncestors ? [`frame-ancestors ${options.frameAncestors}`] : [],

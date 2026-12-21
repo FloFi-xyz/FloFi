@@ -47,11 +47,12 @@ export async function cloakDepositWalletStatus(accountId: string, depositor: str
 
 // Only public deposit details leave the browser. This action never signs, returns a reusable credential or submits.
 export async function cloakExternalDepositGate(accountId: string, review: import('../server/cloak-deposit').ManagedDeposit,
-  wire: string, lookup: boolean): Promise<boolean> {
+  wire: string, lookup: boolean): Promise<boolean | 'CLOAK_SIMULATION_FAILED' | 'CLOAK_RPC_UNAVAILABLE'> {
   try {
     if (typeof review.wallet !== 'string' || !(await cloakExecutionGate(accountId, review.wallet)).ok) return false;
     const { presignCloakTransaction, withinBudget } = await import('../server/cloak-rpc');
-    return withinBudget('external-deposit/' + accountId) && await presignCloakTransaction(wire, review, lookup) &&
-      review.expiresAt > Date.now() && !cloakExecutionRefusal();
+    let failure: false | 'CLOAK_SIMULATION_FAILED' | 'CLOAK_RPC_UNAVAILABLE' = false;
+    const allowed = withinBudget('external-deposit/' + accountId) && await presignCloakTransaction(wire, review, lookup, code => { failure = code; });
+    return allowed && review.expiresAt > Date.now() && !cloakExecutionRefusal() || failure;
   } catch { return false; }
 }

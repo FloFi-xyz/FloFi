@@ -9,14 +9,14 @@
  * the owner's words (EN/PT), never from a model: amounts, assets, networks and the address are taken only as written.
  *
  *  - Missing information is asked one field at a time (asset, source network, amount, Bitcoin address); nothing is guessed.
- *  - "my wallet" / "minha carteira" / "para mim" never becomes an address: FloFi connects no Bitcoin wallet, so the owner names the
- *    Bitcoin address (or picks one saved in the account's address book).
+ *  - A connected or saved Bitcoin wallet is offered only for explicit selection by the owner.
  *  - The destination is always native BTC: WBTC, cbBTC, tBTC or any token are never offered as Bitcoin.
  *  - A share of the balance (25%, half, all) is computed from the wallet's balance by the existing amount shortcuts, never here.
  *  - Availability is never hard-coded: native SOL → BTC (Relay answered "route disabled" on 2026-11-30) is authored like any other source and the
  *    live quote at Review decides; FloFi says so when no verified route is offered.
  */
 import { bitcoinAddressRefusal, parseBitcoinAddress, UNIVERSAL_NETWORKS, UNIVERSAL_SOURCE_NETWORK_KEYS, type UniversalSourceNetworkKey } from '@defi-workflow-engine/workflow-contracts';
+import { withoutIdentifiers } from './copilot-asset-intent';
 import { relativeAnswerIn, relativeAmountIn, type RelativeAmount } from './relative-amount';
 import { resolveUniversalAsset, universalAssetReference, universalChatSentence, type UniversalBridgeInput } from './universal-bridge-authoring';
 import { catalogNetworksNamed, networkIdentity } from './network-registry';
@@ -100,7 +100,7 @@ function assetIn(text: string, exact: RegExpExecArray | null): string | null {
  */
 export function readBuyBitcoin(raw: string): BuyBitcoinDraft | null {
   if (typeof raw !== 'string' || raw.length > 600) return null;
-  const text = fold(raw).replace(/\s+/g, ' ').trim();
+  const text = fold(withoutIdentifiers(raw)).replace(/\s+/g, ' ').trim();
   if (!new RegExp(BTC_WORD).test(text) || TOKENIZED_BTC.test(text) || INFORMATIONAL.test(text) || RECURRING.test(text)) return null;
   const target = BUY_TARGET.test(text) || CONVERT_TARGET.test(text);
   if (SELL_BTC.test(text) && !target) return fail('BUY_BITCOIN_SELL_UNSUPPORTED');
@@ -244,7 +244,7 @@ export function buyBitcoinTurn(raw: string, openInput: BuyBitcoinOpen | null, no
     const code = cause instanceof Error ? cause.message : 'BITCOIN_ADDRESS_INVALID';
     return { kind: 'REFUSED', code, text: buyBitcoinRefusal(code), open: null };
   }
-  if (!open || !fragment(text)) return { kind: 'NONE' };
+  if (!open || /\b(?:comprar|compre|compra|adquirir|buy|buying|purchase)\b/.test(text) || !fragment(text)) return { kind: 'NONE' };
   if (CANCEL.test(text)) return { kind: 'CANCELLED', text: both(c => c.cancelled) };
   try {
     const answered = answerBuyBitcoin(open.draft, open.field, raw, saved);
@@ -338,7 +338,10 @@ export function nextBuyBitcoinStep(draft: BuyBitcoinDraft, saved: readonly Saved
   // The amount must fit the asset (positive, at most its decimals) before anything is authored.
   try { checkedAmount(draft.amount.value, draft.amount.kind === 'USD' ? null : decimalsOf(draft)); }
   catch { return ask('amount', { EN: COPY.EN.amountInvalid(asset, decimalsOf(draft)), PT: COPY.PT.amountInvalid(asset, decimalsOf(draft)) }); }
-  if (!draft.recipient) return ask('recipient', both(c => c.recipient), saved.filter(s => parseBitcoinAddress(s.address)).map(savedOption));
+  if (!draft.recipient) {
+    const options = saved.filter(s => parseBitcoinAddress(s.address)).map(savedOption);
+    return ask('recipient', options.length ? { EN: 'Which Bitcoin address should receive the BTC?', PT: 'Qual endereço Bitcoin deve receber o BTC?' } : both(c => c.recipient), options);
+  }
   const value = draft.amount.value;
   const input: UniversalBridgeInput = { source: draft.source, destination: 'bitcoin', inputAsset: universalAssetReference(draft.source, asset), outputAsset: 'BTC', amount: value,
     recipient: draft.recipient, slippage: DEFAULT_SLIPPAGE, routing: 'RELAY' };
@@ -352,7 +355,7 @@ export const buyBitcoinCopilotNetwork = (key: UniversalSourceNetworkKey) => netw
 
 /** Two amounts describe a comparison, never consent to an exact-input order. */
 export function purchaseBudget(raw: string, selected?: string | null) {
-  const text = fold(raw);
+  const text = fold(withoutIdentifiers(raw));
   if (RECURRING.test(text) || INFORMATIONAL.test(text)) return null;
   const buy = /\b(?:compr\w*|adquir\w*|buy(?:ing)?|purchase)\b/.exec(text);
   if (!buy) return null;

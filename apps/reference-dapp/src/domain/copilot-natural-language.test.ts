@@ -69,3 +69,9 @@ describe('P03: an amount written without a space is the amount the person wrote'
       expect(groundedAmount(text, value)).toBe(true);
   });
 });
+
+it('a Solana mint or a Bitcoin address never supplies a number', () => {
+  for (const id of ['7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU', '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa', 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu']) {
+    for (const value of ['1', '7']) expect(groundedAmount('my address: ' + id, value)).toBe(false);
+  }
+});

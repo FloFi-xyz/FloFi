@@ -125,7 +125,7 @@ export function cloakTransactionAllowed(base64: string): boolean {
 }
 
 async function verifiedTransaction(base64: string, deps: Pick<CloakRpcDeps, 'ownsWallet'>,
-  unsigned?: { review: import('./cloak-deposit').ManagedDeposit; lookup: boolean }): Promise<boolean> {
+  unsigned?: { review: import('./cloak-deposit').ManagedDeposit; lookup: boolean; failure?: Parameters<typeof validateCloakDeposit>[5] }): Promise<boolean> {
   try {
     const bytes = Buffer.from(base64, 'base64');
     if (bytes.length > 1232 || bytes.toString('base64') !== base64) return false;
@@ -140,7 +140,7 @@ async function verifiedTransaction(base64: string, deps: Pick<CloakRpcDeps, 'own
     if (unsigned) {
       if (payer !== unsigned.review.wallet || signature || unsigned.lookup !== (message.instructions.length === 2)) return false;
     } else if (!signature || !await verifySignature(await getPublicKeyFromAddress(payer), signature, tx.messageBytes)) return false;
-    if (message.instructions.length !== 2) return await validateCloakDeposit(base64, payer, unsigned?.review, undefined, !!unsigned);
+    if (message.instructions.length !== 2) return await validateCloakDeposit(base64, payer, unsigned?.review, undefined, !!unsigned, unsigned?.failure);
     // SDK fallback: one legacy transaction creates and extends the same PDA.
     // The owner pays and retains authority. Only this wallet and table are writable.
     if (message.version !== 'legacy' || message.staticAccounts.length !== 4 || message.header.numReadonlyNonSignerAccounts !== 2) return false;
@@ -168,11 +168,11 @@ async function verifiedTransaction(base64: string, deps: Pick<CloakRpcDeps, 'own
 }
 
 // The caller first checks the active profile and linked wallet. The route itself always requires a signature.
-export async function presignCloakTransaction(wire: string, review: import('./cloak-deposit').ManagedDeposit, lookup: boolean): Promise<boolean> {
+export async function presignCloakTransaction(wire: string, review: import('./cloak-deposit').ManagedDeposit, lookup: boolean, failure?: Parameters<typeof validateCloakDeposit>[5]): Promise<boolean> {
   if (typeof wire !== 'string' || wire.length > MAX_TRANSACTION_BASE64 || !cloakTransactionAllowed(wire) ||
     !Number.isSafeInteger(review.expiresAt) || review.expiresAt <= Date.now() || review.expiresAt > Date.now() + REVIEW_WINDOW_MS ||
     !['SOL', 'USDC', 'USDT', 'BRS'].includes(review.asset) || !/^[1-9]\d{0,18}$/.test(review.amount) || !/^[0-9a-f]{64}$/.test(review.commitment)) return false;
-  return verifiedTransaction(wire, { ownsWallet: async payer => payer === review.wallet }, { review, lookup });
+  return verifiedTransaction(wire, { ownsWallet: async payer => payer === review.wallet }, { review, lookup, failure });
 }
 
 /** Shape checks per method: bounded, no exotic options the SDK does not send. */

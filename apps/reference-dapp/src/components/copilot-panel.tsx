@@ -77,7 +77,11 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
   const presentation = useContext(CopilotPresentationContext);
   const log = useFollowLatest(copilot.enabled || conversation.direct, messages.length, busy);
   const last = messages.at(-1);
-  const planAt = presentation?.after ? planCardPlace(messages) : null;
+  // A plan opened without a marked turn (e.g. a saved workflow) predates the new conversation.
+  // Leave it above the first request instead of attaching it to each new answer.
+  const unmarked = Boolean(presentation?.after) && !messages.some(message => message.plan);
+  const firstRequest = unmarked ? messages.findIndex(message => message.role === 'you') : -1;
+  const planAt = firstRequest >= 0 ? firstRequest : presentation?.after ? planCardPlace(messages) : null;
   const planCard = presentation?.after ? <div key="plan-card" className="copilot-after" aria-live="off">{presentation.after}</div> : null;
   // UX-02: balance shortcuts only under FloFi's latest message when it is the structured amount question the engine still waits for, unchanged.
   const sameRequest = (request: AwaitingAmount | null | undefined, asked: AwaitingAmount | undefined) => !!request && !!asked && request.question === asked.question

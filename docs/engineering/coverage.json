@@ -481,6 +481,10 @@
       "path": "apps/reference-dapp/src/domain/sequence-presentation.test.ts",
       "stage": "unit"
     },
+    "app.server.rel-catalog-probe": {
+      "path": "apps/reference-dapp/src/server/rel-catalog-probe.test.ts",
+      "stage": "unit"
+    },
     "app.server.catalog-quote-rpc": {
       "path": "apps/reference-dapp/src/server/catalog-quote-rpc.test.ts",
       "stage": "unit"
@@ -3903,7 +3907,7 @@
       "gaps": [
         "Unit suites use isolated doubles: no wallet prompt, proof, relay submission or Mainnet settlement is exercised; owner financial acceptance is separate.",
         "Recovery is exercised through the real SDK against SDK-encoded index pages and synthetic tree accounts; live index evidence comes only from the operator-only recovery.live.test.ts (excluded from CI).",
-        "The staging variant's browser journeys (apps/reference-dapp/e2e/cloak.staging.ts, run by scripts/ci-cloak-bundle.sh inside the 'Cloak staging bundle' stage, not a browser-stage suite) use loopback fixtures for Solana and the Cloak note index and a message-only signer: no transaction is signed, no proof is generated and no relay is contacted.",
+        "Both enabled variants use e2e/cloak.staging.ts and cloak-deposit.ts with SDK proofs, disposable wallet signatures, a fixture relay and loopback validator. Public settlement still requires owner verification.",
         "The deposit layout policy is unit-tested on synthetic layouts; its agreement with finalized Mainnet deposits comes only from the operator-only cloak-deposit.live.test.ts (excluded from CI).",
         "Account journal requires migration 0045 and identical wallet, origin and account key continuity.",
         "Mixed workflows, live wallet acceptance and interrupted batch recovery require additional validation."
@@ -10124,6 +10128,7 @@
         "app.server.defi-positions-cache",
         "app.e2e.orca-position-management",
         "app.server.catalog-quote-rpc",
+        "app.server.rel-catalog-probe",
         "app.server.solana-rpc",
         "app.server.defi-positions-solana-lending",
         "app.server.ordered-reads",

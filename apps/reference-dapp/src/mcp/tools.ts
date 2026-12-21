@@ -31,6 +31,8 @@
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { BATCH_PAYMENT_MAX_RECIPIENTS } from '@defi-workflow-engine/workflow-contracts';
 import { McpServer, type CallToolResult, type StandardSchemaWithJSON, type ToolAnnotations } from '@modelcontextprotocol/server';
+import { CATALOG_NETWORK_IDENTITIES } from '../domain/network-registry';
+import { officialCatalogLoaded } from '../domain/asset-catalogs';
 import { supportedAssets, supportedNetworks } from '../engine/capability-catalog';
 import { compileSchema, DESTINATION_ONLY_NETWORK_IDS, isBitcoinOriginBridge, MAX_WORKFLOW_STEPS, NETWORK_IDS, PUBLIC_NETWORK_IDS, PUBLIC_STRATEGY_ACTIONS, PublicStrategyInputSchema, STRATEGY_ACTIONS, strategyInputIssues,
   StrategyInputSchema } from '../engine/strategy-spec';
@@ -761,7 +763,13 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
   register('get_supported_assets', 'Supported assets', 'Assets a strategy may name, per network, with the exact token address or mint, decimals and the actions that use ' +
     'each, from the currently loaded validated catalog or the pinned registry assets. Native currencies have a null token address. ' +
     'One symbol can be two different tokens on one network (each entry names its exact address).', Schemas.assets, pure,
-  args => ({ ok: true, assets: supportedAssets(scope, args.network) }));
+  async args => {
+    // A cold gateway must not depend on a previous compose_strategy call to populate discovery.
+    const networks = CATALOG_NETWORK_IDENTITIES.filter(n => !args.network || n.key === args.network);
+    if (networks.length) await prepareNetworkCatalogs({ version: 2, steps: networks.map(n => ({ network: n.key })) }, catalogs);
+    return { ok: true, assets: supportedAssets(scope, args.network), route: 'NOT_CHECKED',
+      catalogs: networks.map(n => ({ network: n.key, status: officialCatalogLoaded(n.chain) ? 'VALIDATED' : 'UNAVAILABLE_PINNED_ONLY' })) };
+  });
 
   register('get_capabilities', 'Capabilities', 'For each action × network: what FloFi code supports (from the execution capability registry on the composed IR), the evidence ' +
     'it has actually demonstrated, whether this deployment enables it, whether policy allows handing it to its owner for approval, and what this MCP server can do ' +
