@@ -761,16 +761,11 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (now.bridge.editingPaused) { say(scope, meta.language, language => [translate(language, EDITING_PAUSED), { notes: commitNotes(meta, language) }], meta.role); return; }
     const preview = editorReducer(now.state, command, now.context);
     const lost = preview.error ? [] : lostSteps(before, preview.workflow, command, now.context, meta.language);
-    // A standalone purchase alongside an older plan is an offered addition, never an implicit
-    // edit or authorization to include the previous steps. Reuse the revision-bound decision.
-    const addition = !preview.error && purchaseSlots(latestUserText.current ?? '') && workflowSteps(before, now.context).length > 0 &&
-      ['ADD_SWAP', 'ADD_CRYPTO_ACTION', 'ADD_SOLANA_SWAP', 'ADD_UNIVERSAL_BRIDGE'].includes(command.type);
-    if (lost.length || addition) {
+    if (lost.length) {
       propose(command);
       // CTO decision (2026-11-25, no mandatory Canvas navigation): the proposal is resolved here or on the Canvas, bound to this exact command.
       setQuestion({ open: { kind: 'RESOLVE_PROPOSAL', workflowId: before.workflowId, revision: now.state.workflow.revision, command: JSON.stringify(command) }, language: meta.language });
-      say(scope, meta.language, (language, c) => [lost.length ? c.destructive(lostSteps(before, preview.workflow, command, now.context, language).join(', ')) :
-        language === 'PT' ? 'Adicionar esta compra ao plano existente e manter as etapas anteriores?' : 'Add this purchase to the existing plan and keep its previous steps?',
+      say(scope, meta.language, (language, c) => [c.destructive(lostSteps(before, preview.workflow, command, now.context, language).join(', ')),
         { notes: commitNotes(meta, language), options: [c.applyEdit, c.discardEdit] }], meta.role); return;
     }
     const result = commitChatCommand(command);
