@@ -260,7 +260,17 @@
 .privateAsset { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
 .privateAssetIcon { display: inline-flex; flex: none; width: 24px; height: 24px; }
 .privateAssetIcon > * { width: 100%; height: 100%; }
-.privateReceive { display: grid; gap: 8px; min-width: 0; padding: 16px; border: 1px solid var(--v2-line); border-radius: var(--v2-radius-xl); background: var(--v2-paper); }
-.privateAddress { margin: 0; font: 400 13px/1.5 var(--v2-font-mono); color: var(--v2-ink); overflow-wrap: anywhere; word-break: break-all; }
-.privateReceive details > img { display: block; margin-top: 8px; }
-.privateReceive summary { padding-block: 10px; cursor: pointer; }
+/* BUILD-CLOAK-AUTHORIZATION-HOTFIX-001 (P03): the receiving address sits in the Portfolio container itself, one line with two icon actions. */
+.privateReceive { display: grid; gap: 4px; min-width: 0; }
+.privateReceiveRow { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.privateAddress { flex: 1 1 auto; display: flex; min-width: 0; white-space: nowrap; font: 400 13px/1.5 var(--v2-font-mono); color: var(--v2-ink); }
+.privateAddressHead { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.privateAddressFull { margin: 0; font: 400 13px/1.5 var(--v2-font-mono); color: var(--v2-ink); overflow-wrap: anywhere; user-select: all; }
+.privateIconButton {
+  flex: none; display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--v2-radius-sm);
+  background: transparent; color: var(--v2-muted); cursor: pointer;
+}
+.privateIconButton:hover, .privateIconButton[aria-expanded="true"] { background: var(--v2-blue-soft); color: var(--v2-blue-ink); }
+.privateIconButton:focus-visible { outline: 3px solid var(--v2-link); outline-offset: 2px; }
+.privateQr { display: block; margin-top: 4px; border-radius: var(--v2-radius-sm); }
+@media (pointer: coarse) { .privateIconButton { width: 44px; height: 44px; } }
