@@ -1341,7 +1341,7 @@ export function resolveWalletShare(state: CopilotConversation, env: CopilotEnvir
   if (!Number.isFinite(age) || age < -30_000 || age > 60_000) return null;
   // A first Solana lending deposit may create accounts whose rent the 0.01 SOL reserve was not sized for: native "all" stays the person's choice.
   if (request.action === 'SUPPLY' && source.native && source.ecosystem === 'solana' && request.relative.kind === 'ALL') return null;
-  const feeOnTop = feeOnTopFor(request, source);
+  const feeOnTop = feeOnTopFor(request);
   const share = relativeShortcut(read.units, source, request.relative, { feeOnTop });
   if (!share.amount) return null;
   const intent = patchIntent(draft.intent, { amount: share.amount });
@@ -2488,10 +2488,10 @@ function resolveIntentCore(intent: CopilotIntentV2, state: CopilotConversation, 
             if (source && (!network || network === source)) {
               if (source === native) carried.add(field);
               actions = [{ ...action, [field]: source }];
-            } else if ((!network || network === 'OTHER' || !named.includes(network)) && !(action.type === 'SUPPLY' && solanaLendingTalk(words))) {
-              const expected = [field] as const;
-              return question(state, m, language === 'PT' ? `Em qual rede está seu saldo de ${asset}?` : `Which network holds your ${asset}?`, [],
-                { intent, expected, validated: validatedDraftFields(intent, words), options: [], amountFill: false, snapshot: snapshotOf(env), extras });
+            } else if (network && (network === 'OTHER' || !named.includes(network)) && !(action.type === 'SUPPLY' && solanaLendingTalk(words))) {
+              // A network the person did not state is not theirs to assume for a balance: it is left open, so the engine asks its own network
+              // question with the networks that offer this operation (chat review: never a question without choices).
+              actions = [{ ...action, [field]: null } as typeof action];
             }
           }
         }

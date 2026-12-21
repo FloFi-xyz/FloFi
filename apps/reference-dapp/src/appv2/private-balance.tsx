@@ -75,7 +75,8 @@ export function privatePricedSubtotal(balance: Balance, prices: PrivatePrices): 
 export function PrivateHoldings({ balance, language, prices = {} }: { balance: Balance; language: Language; prices?: PrivatePrices }) {
   const pt = language === 'PT', total = privateTotalUsd(balance, prices), { subtotal, unpriced } = privatePricedSubtotal(balance, prices);
   // P09: a complete total only when every held asset is priced; otherwise the priced subtotal, named as such, and the unpriced assets.
-  const priced = ASSETS.filter(asset => !unpriced.includes(asset) && (balance.amounts[asset] || balance.reserved[asset]));
+  const held = (asset: PrivacyAsset) => balance.amounts[asset] > 0n || balance.reserved[asset] > 0n;
+  const priced = ASSETS.filter(asset => !unpriced.includes(asset) && held(asset)), heldUnpriced = unpriced.filter(held);
   return <>
     {ASSETS.every(asset => !balance.amounts[asset] && !balance.reserved[asset]) && <div className={styles.panelBody}><p role="status" className={styles.note}>
       {pt ? 'Sem saldo privado disponível. Deposite ou receba um pagamento privado.' : 'No private funds available. Deposit or receive a private payment.'}</p></div>}
@@ -96,9 +97,9 @@ export function PrivateHoldings({ balance, language, prices = {} }: { balance: B
     <div className={styles.panelFoot}>
       {total !== null ? <p className={styles.monoLine} data-private-total="">{pt ? 'Total privado' : 'Private total'} · {cents(total)}</p>
         : priced.length > 0 && <p className={styles.monoLine} data-private-subtotal="">{pt ? 'Subtotal com preço verificado' : 'Subtotal of priced assets'} · {cents(subtotal)}</p>}
-      {total === null && unpriced.some(asset => balance.amounts[asset] || balance.reserved[asset]) && <p className={styles.note}>{pt
-        ? `Sem preço verificado: ${unpriced.filter(asset => balance.amounts[asset] || balance.reserved[asset]).join(', ')}. O saldo aparece, mas o valor não entra no subtotal.`
-        : `No verified price: ${unpriced.filter(asset => balance.amounts[asset] || balance.reserved[asset]).join(', ')}. Its balance is shown but not included in the subtotal.`}</p>}
+      {total === null && priced.length > 0 && heldUnpriced.length > 0 && <p className={styles.note} data-private-unpriced="">{pt
+        ? `Sem preço verificado: ${heldUnpriced.join(', ')}. ${heldUnpriced.length > 1 ? 'Os saldos aparecem, mas os valores não entram' : 'O saldo aparece, mas o valor não entra'} no subtotal.`
+        : `No verified price: ${heldUnpriced.join(', ')}. ${heldUnpriced.length > 1 ? 'Their balances are shown but not included' : 'Its balance is shown but not included'} in the subtotal.`}</p>}
       {balance.pendingCount > 0 && <p className={styles.note}>{pt ? 'Pagamentos recebidos aguardando confirmação (ainda não incluídos)' : 'Incoming payments awaiting confirmation (not included yet)'} · {balance.pendingCount}</p>}
       <p className={styles.note}>{pt
         ? 'Pagamentos recentes podem demorar a aparecer. Valores em dólar são estimativas com preços públicos.'
@@ -226,6 +227,8 @@ export function UnlockButton({ language, unlock }: { language: Language; unlock:
 /** P09: the actual Cloak receiving address, shown only after the authorized unlock, with Copy; the QR is drawn locally on request. */
 function Receive({ address, pt }: { address: string; pt: boolean }) {
   const [qr, setQr] = useState(''), [status,setStatus] = useState(''), title = useId();
+  // The confirmation is announced, then cleared, so a second Copy is announced again.
+  useEffect(() => { if (!status) return; const timer = window.setTimeout(() => setStatus(''), 3_000); return () => window.clearTimeout(timer); }, [status]);
   async function copy() {
     try { await navigator.clipboard.writeText(address); setStatus(pt ? 'Copiado' : 'Copied'); }
     catch { setStatus(pt ? 'Copie o endereço manualmente.' : 'Copy the address manually.'); }
@@ -290,9 +293,10 @@ function CloakPanel({ language, revision, prices, unlock, handoff }:
       {(cloak.status === 'failed' || cloak.status === 'ready' && !cloak.scan) && <CloakFailure code={cloak.code} language={language}/>}
       {cloak.linkedReads && <p className={styles.note}>{pt ? 'As leituras da Solana usam a sua sessão até você bloquear a conta privada.' : 'Solana reads use your session until you lock the private account.'}</p>}
       {unlocked && cloak.receiveAddress && <Receive key={cloak.receiveAddress} address={cloak.receiveAddress} pt={pt}/>}
+      {/* Plain words, no link: a new page locks the account, and private mode starts only from the Chat's own Private mode control. */}
       {!operational && <p className={styles.note} data-private-operations-elsewhere="">{pt
-        ? <>Para depositar, enviar, sacar ou trocar, use o <a className={styles.link} href="/app">Chat privado</a>. Pagamentos agendados ficam em <a className={styles.link} href="/app/automations">Automações</a>.</>
-        : <>To deposit, send, withdraw or swap, use the <a className={styles.link} href="/app">private Chat</a>. Scheduled payments are in <a className={styles.link} href="/app/automations">Automations</a>.</>}</p>}
+        ? 'Para depositar, enviar, sacar ou trocar, abra o Chat e escolha o Modo privado. Pagamentos privados agendados ficam em Automações.'
+        : 'To deposit, send, withdraw or swap, open Chat and choose Private mode. Scheduled private payments are in Automations.'}</p>}
       <Boundaries pt={pt}/>
     </div>
     {unlocked && cloak.scan && <PrivateHoldings balance={cloak.scan} language={language} prices={prices}/>}
@@ -534,7 +538,7 @@ function AssetChoice({ language, value, source, onChange }: {
       if (selected) onChange(selected);
     }} collapse={close}/>;
   return <>
-    <button ref={trigger} className={styles.outline} type="button" aria-haspopup="dialog" aria-controls={id} aria-expanded={open} aria-label={title}
+    <button ref={trigger} className={styles.outline} type="button" aria-haspopup="dialog" aria-controls={open ? id : undefined} aria-expanded={open} aria-label={title}
       onClick={event => {
         if (open) return close();
         const host = event.currentTarget.closest<HTMLElement>('.react-flow__node-privateStep');

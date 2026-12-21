@@ -95,6 +95,12 @@ describe('Cloak portfolio disclosure', () => {
     const priced = renderToStaticMarkup(createElement(PrivateHoldings, { language: 'EN', balance: { ...balance, amounts: { ...balance.amounts, BRS: 0n } }, prices }));
     expect(priced).toContain('Private total · $227.37');
     expect(priced).not.toContain('Subtotal of priced assets');
+    // The private Chat passes no prices: no subtotal and no note about one (frontend-ux review).
+    const chat = renderToStaticMarkup(createElement(PrivateHoldings, { language: 'EN', balance }));
+    expect(chat).not.toContain('No verified price');
+    expect(chat).not.toContain('Subtotal');
+    const several = renderToStaticMarkup(createElement(PrivateHoldings, { language: 'EN', balance: { ...balance, amounts: { ...balance.amounts, USDT: 5n } }, prices: { SOL: prices.SOL } }));
+    expect(several).toContain('No verified price: USDC, USDT, BRS. Their balances are shown but not included in the subtotal.');
   });
 });
 

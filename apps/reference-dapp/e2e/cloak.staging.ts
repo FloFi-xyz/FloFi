@@ -287,7 +287,7 @@ test('Portfolio: public and private balances, recovery without new signatures, t
   await expect(panel.getByRole('form', { name: 'Private operation' })).toHaveCount(0);
   await expect(panel.getByRole('button', { name: 'Batch payments', exact: true })).toHaveCount(0);
   await expect(panel.getByRole('button', { name: /Authorize in wallet|^Review$/ })).toHaveCount(0);
-  await expect(panel.getByText(/To deposit, send, withdraw or swap, use the/)).toBeVisible();
+  await expect(panel.getByText(/To deposit, send, withdraw or swap, open Chat and choose Private mode/)).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('portfolio-private-overview-desktop.png'), fullPage: true });
 
   // Back to the public view and again to the private one: the same unlocked account, no new prompt.

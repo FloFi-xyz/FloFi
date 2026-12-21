@@ -439,8 +439,12 @@
 }
 /* BUILD-FLOFI-PRODUCT-EVOLUTION-001 (P06): as public V2 ends the graph's area at its review card, the private Canvas leaves the lateral Review's
    column free while the Review is open, so no card sits under it (wide layouts; a narrow one stacks the Review under the Canvas). */
-@media (min-width: 901px) {
+@container editor-frame (min-width: 761px) {
   .privateStage:has(> .privateDock:not(:empty)) > .stage { margin-right: calc(var(--stage-card) + 2 * var(--stage-card-gap)); }
+}
+/* Where public V2 stacks its review card under the graph (the editor frame's own width, not the viewport), the private Review stacks too. */
+@container editor-frame (max-width: 760px) {
+  .privateStage > .privateDock { position: relative; inset: auto; width: auto; max-height: 55%; padding: 12px 16px 0; margin: 8px; flex: none; }
 }
 :global(:root[data-theme="dark"]) .privateStage > .privateDock,
 :global(:root[data-theme="dark"]) .editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body > .canvas-review-dock) {
@@ -911,7 +915,6 @@
 /* BUILD-FLOFI-UX-POLISH-001 (P06): typing in a Canvas field on a touch phone with the keyboard open (shell.tsx `data-typing`): the stage header and
    the footer's count and primary action step aside until the field is left, so the card and its token selector keep the room above the keyboard. */
 @media (max-width: 900px) {
-  .privateStage > .privateDock { position: relative; inset: auto; width: auto; max-height: 55%; padding: 12px 16px 0; margin: 8px; flex: none; }
   .privateDock [data-review-actions] { padding-bottom: 16px; }
   :global([data-appv2][data-typing]) .canvasHead { display: none; }
   /* The footer's count and primary action step aside; its warnings and status lines stay (compact), as live regions. */

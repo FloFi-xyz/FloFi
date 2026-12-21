@@ -533,14 +533,15 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
         if (!request?.relative || activeNetworkScope() !== 'PUBLIC_MAINNET') return result;
         const source = amountSource(request), original = result.next.draft!.snapshot;
         const unchanged = () => !ended() && !contextChange(original, snapshotOf(environmentNow()));
-        if (!unchanged()) return null;
         const fallback = { reply: result.reply, next: result.next };
+        // A context that changed (another wallet, network or workflow) answers with the engine's own reply; only an ended turn says nothing.
+        if (!unchanged()) return ended() ? null : result;
         const solana = original.solanaOwner ?? null;
         if (!source || workflowTouches(original.workflow, source) || !(source.ecosystem === 'evm' ? original.wallet : solana)) return fallback;
         const { shortcutPortfolio } = await import('../appv2/portfolio-store');
-        if (!unchanged()) return null;
+        if (!unchanged()) return ended() ? null : fallback;
         const portfolio = await shortcutPortfolio(original.wallet, solana, source.ecosystem, 0).catch(() => null);
-        if (!unchanged()) return null;
+        if (!unchanged()) return ended() ? null : fallback;
         return portfolio && resolveWalletShare(result.next, environmentNow(), portfolio) || fallback;
       };
       if (start.kind === 'LOCAL') {

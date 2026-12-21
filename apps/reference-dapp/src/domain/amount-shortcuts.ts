@@ -23,7 +23,7 @@ import type { Workflow } from './initial-workflow';
 import { canonicalStablecoin, displayPriceAsset } from './price-assets';
 import { stepAssets } from './workflow-sequence';
 import { relativeUnits, type RelativeAmount } from './relative-amount';
-import { PLATFORM_FEE_BPS, PLATFORM_FEE_DENOMINATOR } from '../platform-fee/policy';
+import { PLATFORM_FEE_BPS, PLATFORM_FEE_DENOMINATOR, PLATFORM_FEE_TREATMENT } from '../platform-fee/policy';
 
 /** What FloFi is waiting for: the amount of one single action that spends a wallet balance (never a cap on a future output). */
 export type AwaitingAmount = { readonly field: 'amount'; readonly action: 'SWAP' | 'BRIDGE' | 'TRANSFER' | 'SUPPLY'; readonly asset: string;
@@ -162,11 +162,11 @@ function feeOnTopCapacity(balance: bigint): bigint {
   while (fits(x + 1n)) x += 1n;
   return x;
 }
-/** P02 review: a Solana transfer carries the FloFi fee on top of the exact amount (`PLATFORM_FEE_TREATMENT`). */
-export const feeOnTopFor = (request: Pick<AwaitingAmount, 'action'>, source: Pick<AmountSource, 'ecosystem'>) =>
-  request.action === 'TRANSFER' && source.ecosystem === 'solana';
+/** P02 review: a transfer carries the FloFi fee on top of the exact amount (`PLATFORM_FEE_TREATMENT`), on Solana and in EVM wallet batches alike. */
+export const feeOnTopFor = (request: Pick<AwaitingAmount, 'action'>) =>
+  PLATFORM_FEE_TREATMENT[request.action === 'TRANSFER' ? 'transfer' : request.action === 'SWAP' ? 'swap' : request.action === 'BRIDGE' ? 'bridge' : 'supply'] === 'ON_TOP';
 /** Why a relative request writes no amount (frontend-ux review M2: never "nothing to use" when the person holds funds). */
-export type RelativeShortfall = 'ZERO' | 'RESERVE' | 'NO_RESERVE' | 'UNREPRESENTABLE';
+export type RelativeShortfall = 'ZERO' | 'RESERVE' | 'FEE' | 'NO_RESERVE' | 'UNREPRESENTABLE';
 /**
  * BUILD-FLOFI-BETA-CRITICAL-RECOVERY-001: the amount a relative request ("all my USDC", "25% of my SOL") writes from a read balance, with exactly
  * the shortcut rules above — rounded down, a native coin keeps its network's fee reserve (no native "all" where no reserve is defined), and a
@@ -186,6 +186,8 @@ export function relativeShortcut(units: bigint, source: Pick<AmountSource, 'deci
   // The largest x with x + floor(x × 80 / 10 000) ≤ balance (the policy's own rate; never rounded up).
   const spendable = options.feeOnTop ? feeOnTopCapacity(balance) : balance;
   const value = relative.kind === 'ALL' ? spendable : relativeUnits(units, relative);
+  // A share the network reserve leaves room for but the FloFi fee on top does not is said as the fee, not the reserve (chat review).
+  if (value > spendable && value <= balance && options.feeOnTop) return none('FEE');
   if (value > spendable || spendable === 0n) return none('RESERVE');
   const amount = shortcutAnswer(value, source.decimals);
   return amount ? { units: value, amount, shortfall: null } : none('UNREPRESENTABLE');

@@ -110,8 +110,13 @@ describe('BUILD-FLOFI-PRODUCT-EVOLUTION-001 P02 review: a Solana transfer leaves
     expect(solAll.units + fee(solAll.units)).toBeLessThanOrEqual(1_000_000_000n - 10_000_000n);
   });
   it('refuses a named share the fee does not fit instead of shrinking it, and leaves other operations unchanged', () => {
-    expect(relativeShortcut(100_000_000n, usdc, { kind: 'PERCENT', percent: '99.9' }, { feeOnTop: true })).toMatchObject({ amount: null, shortfall: 'RESERVE' });
+    expect(relativeShortcut(100_000_000n, usdc, { kind: 'PERCENT', percent: '99.9' }, { feeOnTop: true })).toMatchObject({ amount: null, shortfall: 'FEE' });
     expect(relativeShortcut(100_000_000n, usdc, { kind: 'PERCENT', percent: '50' }, { feeOnTop: true }).amount).toBe('50');
     expect(relativeShortcut(100_000_000n, usdc, { kind: 'ALL' }).amount).toBe('100');
+  });
+  it('applies to every transfer by the fee policy (Solana and EVM batches), never to deducted swaps, bridges or supplies', async () => {
+    const { feeOnTopFor } = await import('./amount-shortcuts');
+    expect(feeOnTopFor({ action: 'TRANSFER' })).toBe(true);
+    for (const action of ['SWAP', 'BRIDGE', 'SUPPLY'] as const) expect(feeOnTopFor({ action })).toBe(false);
   });
 });

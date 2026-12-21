@@ -13,6 +13,9 @@ export const portugueseAmountShortcuts: Readonly<Record<string, string>> = {
   'The amount you asked for': 'O valor que você pediu',
   'Use all your {0} on {1}: {2}': 'Usar todo o seu {0} na {1}: {2}',
   'Use {0}% of your {1} on {2}: {3}': 'Usar {0}% do seu {1} na {2}: {3}',
+  'Use {0}/{1} of your {2} on {3}: {4}': 'Usar {0}/{1} do seu {2} na {3}: {4}',
+  'The FloFi fee is added on top of a transfer, so that share of your {0} cannot be sent. Type a smaller amount.':
+    'A taxa da FloFi é somada à transferência, então essa parte dos seus {0} não pode ser enviada. Digite um valor menor.',
   'FloFi keeps {0} for network fees, so that share of your {1} cannot be used. Type a smaller amount.':
     'O FloFi reserva {0} para as taxas de rede, então essa parte do seu saldo de {1} não pode ser usada. Digite um valor menor.',
   'FloFi cannot write that share of your balance as an amount here. Type an amount.': 'O FloFi não consegue escrever essa parte do seu saldo como um valor aqui. Digite um valor.',
