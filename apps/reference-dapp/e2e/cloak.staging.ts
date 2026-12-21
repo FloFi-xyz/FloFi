@@ -184,7 +184,10 @@ async function connectForPrivateMode(page: Page, walletName: string) {
 }
 /** The disposable loopback database the sign-in harness uses (P01 reads what an ownership verification persisted, and seeds accounts). */
 async function withAccounts<T>(work: (store: ReturnType<typeof createAccountStore>, query: <R>(sql: string, values?: unknown[]) => Promise<R[]>) => Promise<T>): Promise<T> {
-  const database = createDatabase({ connectionString: process.env.FLOFI_E2E_DATABASE_URL!, maxConnections: 1 });
+  // Seeds only the suite's own disposable loopback database (the web server's loopback guard does not cover this worker process).
+  const url = new URL(process.env.FLOFI_E2E_DATABASE_URL ?? 'invalid:');
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || !/^\/flofi_e2e_/.test(url.pathname)) throw Error('CLOAK_E2E_NEEDS_LOOPBACK_DISPOSABLE_DATABASE');
+  const database = createDatabase({ connectionString: url.href, maxConnections: 1 });
   // The app's own tenant for this variant (a staging Preview has its branch tenant), so seeded accounts are the ones its sign-in reaches.
   try {
     const tenant = deploymentTenant(process.env);
@@ -1169,6 +1172,8 @@ const NOTHING_HELD = { identities: [], wallets: [] };
 // next is not one of its principals (the earlier suites all signed in with the wallet itself, which links it at sign-in and hid this defect).
 // The deposit offers no Review or Authorize until that wallet proves ownership; the proof is a sign-in message, never a transaction.
 for (const walletName of ['MetaMask', 'Phantom'] as const) test(`P01 ${walletName}: an email account verifies a new Solana wallet once, and the deposit's authorization then reaches the wallet`, async ({ page }) => {
+  // Two sign-ins, two private-mode entries and the whole deposit journey in one test: three times the default limit (nothing is waited for).
+  test.slow();
   const email = `cloak-${walletName.toLowerCase()}-${crypto.randomUUID().slice(0, 8)}@flofi-e2e.test`, accountId = await existingEmailAccount(email);
   const wallet = createMockedSolanaWallet();
   const stats = await login(page, wallet, 0, { email, walletName, proof: { decline: [1] } });
@@ -1270,6 +1275,8 @@ test('P01: a wallet another FloFi account holds is never linked here, and a rece
 });
 
 test('P01: a wallet that never answers the ownership request is said so, without a second request', async ({ page }) => {
+  // A real 30-second wait for the wallet (the page clock is left alone) after sign-in and unlock: the longer limit keeps CI load from timing it out.
+  test.slow();
   const wallet = createMockedSolanaWallet();
   const email = `cloak-silent-${crypto.randomUUID().slice(0, 8)}@flofi-e2e.test`;
   await existingEmailAccount(email);

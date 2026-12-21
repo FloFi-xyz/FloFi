@@ -817,7 +817,12 @@ export function OperationComposer({ language, wallet, fixedKind, initial, before
     </form>
     {!beforeSign && <ScheduleButton expanded={!!initial?.scheduled} seed={{ ...initial?.frequency ? { frequency: initial.frequency } : {}, kind, asset: effectiveAsset, amount: displayed, recipient, output, slippage }} language={language}/>}
     {plan && (review => reviewHost ? createPortal(review, reviewHost) : review)(<OperationReview stale={reviewedScan !== scan} key={plan.id} {...beforeSign ? { beforeSign } : {}} plan={plan} language={language} onDone={record => { onSettled?.(record); }}
-      onAuthorizing={setAuthorizing} onReviewAgain={() => void prepare()} onWalletUnlinked={() => { setAuthorizing(false); setPlan(null); setError('CLOAK_WALLET_NOT_LINKED'); void depositWallet.check(); }} onCancel={() => {
+      onAuthorizing={setAuthorizing} onReviewAgain={() => void prepare()} onWalletUnlinked={() => {
+        setAuthorizing(false); setPlan(null); setError('CLOAK_WALLET_NOT_LINKED');
+        // The Review that held the focus is gone: the step that is missing takes it once read.
+        void depositWallet.check().then(() => requestAnimationFrame(() =>
+          document.querySelector<HTMLElement>(`#${CSS.escape(formId)} [data-deposit-wallet] :is(button, a)`)?.focus()));
+      }} onCancel={() => {
         setAuthorizing(false); setPlan(null);
         // In the Canvas dock the Review disappears with its focus: the footer action that opened it takes the focus back.
         if (reviewHost) requestAnimationFrame(() => document.querySelector<HTMLElement>(`button[form="${CSS.escape(formId)}"]`)?.focus());
@@ -868,18 +873,20 @@ export function OperationReview({ plan, language, onDone, beforeSign, onCancel, 
   async function authorize() {
     if (inFlight.current) return;
     inFlight.current = true;
+    let release: void | (() => Promise<void>) | undefined;
     setStage('running'); setError(null); onAuthorizing?.(true);
     try {
       // Every refusal that needs no record comes first, so it cannot use up what `beforeSign` claims.
       if (beforeSign) await admitCloak([plan]);
-      const release = await beforeSign?.([plan.id]);
+      release = await beforeSign?.([plan.id]);
       const settled = await executeCloak(plan, (value) => setStep(stages[value] ?? ''));
       if (settled.state === 'FAILED') await release?.().catch(() => undefined);
       setRecord(settled); setStage('done'); onDone(settled);
     } catch (cause) {
       const code = cause instanceof Error ? cause.message : 'CLOAK_UNAVAILABLE';
-      // Refused before the journal or any wallet prompt: this Review must not offer Authorize again while the wallet is unlinked.
-      if (code === 'CLOAK_WALLET_NOT_LINKED' && onWalletUnlinked) { onWalletUnlinked(); return; }
+      // Refused before the journal or any wallet prompt: this Review must not offer Authorize again while the wallet is unlinked. Nothing was
+      // recorded or sent, so what `beforeSign` claimed (a workflow step, a scheduled run) is given back.
+      if (code === 'CLOAK_WALLET_NOT_LINKED' && onWalletUnlinked) { await release?.().catch(() => undefined); onWalletUnlinked(); return; }
       setError(code); setStage('review'); onAuthorizing?.(false);
     }
     finally { inFlight.current = false; }

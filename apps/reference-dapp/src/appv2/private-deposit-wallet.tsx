@@ -23,6 +23,9 @@ import type { CloakDepositWallet } from '../app/cloak-execution-action';
 import styles from './page.module.css';
 
 type Language = 'EN' | 'PT';
+/** Every deposit card of this page re-reads its prerequisite when one of them links a wallet (one verification serves them all). */
+const DEPOSIT_WALLET_LINKED = 'flofi:deposit-wallet-linked';
+const STATUS_READ_MS = 15_000;
 export type DepositWalletState = CloakDepositWallet | 'CHECKING' | 'MANAGED_UNLINKED';
 
 /** The unlocked wallet's deposit prerequisite. Read when a deposit is composed, on return to the tab while unresolved, and on demand. */
@@ -33,7 +36,9 @@ export function useDepositWallet(active: boolean, wallet: string) {
   const check = useCallback(async () => {
     const mine = ++epoch.current;
     // A read that fails (a server action or code chunk that cannot be reached) is UNAVAILABLE, with "Check again": never a silent wait.
-    const read = await depositWalletStatus().catch(() => 'FAILED' as const);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = await Promise.race([depositWalletStatus(), new Promise<'FAILED'>(resolve => { timer = setTimeout(() => resolve('FAILED'), STATUS_READ_MS); })])
+      .catch(() => 'FAILED' as const).finally(() => clearTimeout(timer));
     if (mine !== epoch.current) return;
     // No unlocked account (locked meanwhile): nothing to answer yet, and nothing is offered. A read answered for another wallet never applies.
     const status: DepositWalletState = read === null ? 'CHECKING' : read === 'FAILED' || read.address !== wallet ? 'UNAVAILABLE'
@@ -48,6 +53,12 @@ export function useDepositWallet(active: boolean, wallet: string) {
     return () => { epoch.current++; };
   }, [active, wallet, check]);
   const current = state.wallet === wallet ? state.status : 'CHECKING';
+  useEffect(() => {
+    if (!active) return;
+    const linked = () => { void check(); };
+    window.addEventListener(DEPOSIT_WALLET_LINKED, linked);
+    return () => window.removeEventListener(DEPOSIT_WALLET_LINKED, linked);
+  }, [active, check]);
   // Back from a sign-in confirmed in another tab, or from the wallet app: read again while the prerequisite is unresolved.
   useEffect(() => {
     if (!active || current === 'LINKED' || current === 'CHECKING') return;
@@ -144,7 +155,7 @@ function VerifyWallet({ confirm, wallet, walletName, scope, pt, onLinked, check 
       }
       if (!linked.ok) throw new Error(linked.code);
       onLinked();
-      await check();
+      window.dispatchEvent(new Event(DEPOSIT_WALLET_LINKED));
     } catch (cause) {
       if (!current()) return;
       const code = cause instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(cause.message) ? cause.message : 'WALLET_REQUEST_FAILED';

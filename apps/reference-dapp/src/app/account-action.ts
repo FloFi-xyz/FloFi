@@ -418,6 +418,9 @@ export async function deleteFloFiAccount(): Promise<Result<null>> {
     await h.service.deleteAccount(session);
     await clearAccountCookie();
     await clearBitcoinWalletCookie().catch(() => undefined);
+    // BUILD-CLOAK-AUTHORIZATION-HOTFIX-001: this browser's wallet proofs go too, as on sign-out (a deposit verification leaves one behind).
+    await walletSignOut().catch(() => undefined);
+    await solanaSignOut().catch(() => undefined);
     return { ok: true, value: null };
   } catch (cause) { return failure(cause); }
 }
