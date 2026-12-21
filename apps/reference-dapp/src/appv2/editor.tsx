@@ -162,7 +162,8 @@ function PrivateFoot({ head }: { head: CanvasHeadView }) {
     <p className="summary-status-line" role="status">{head.privateStatus}</p>
     <div className="summary-primary-action"><div className="canvas-lifecycle-control">
       {review && <button type="submit" form={review.form} className="primary" data-lifecycle-action="private-review" disabled={review.disabled} aria-busy={review.busy || undefined}>
-        {review.busy ? tr('Preparing…') : review.batch ? tr('Review batch (step {0})', review.step + 1) : tr('Review step {0}', review.step + 1)}</button>}
+        {/* P07: the public footer's own Simulate label; it prepares this step's Cloak review (fees, balances, expiry), never an atomic run. */}
+        {review.busy ? tr('Simulating…') : tr('Simulate workflow')}</button>}
     </div></div>
   </div>;
 }
@@ -329,6 +330,8 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
   const chrome = useEditorChrome();
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   const [privateFoot, setPrivateFoot] = useState<HTMLDivElement | null>(null);
+  // P09: the private Canvas's review dock (see `PrivateChatHost.dock`).
+  const [privateDock, setPrivateDock] = useState<HTMLElement | null>(null);
   const [resizing, setResizing] = useState(false);
   const chatId = useId();
   const root = useRef<HTMLDivElement>(null), opener = useRef<HTMLButtonElement>(null), closer = useRef<HTMLButtonElement>(null);
@@ -482,7 +485,7 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
         {/* The stage shown: the existing one, under the class its stylesheets expect. Its header's controls are drawn above, once. */}
         {/* The cards' token, bridge and Stocks panels open as the V2 token and network selector (`asset-picker.tsx`; the same choices); a
             card's settings name long choices briefly, with the selected one's explanation under the field (`compact-options.tsx`). */}
-        {!stagedInChat && <PrivateChatHost.Provider value={{ host: privateHost, interpret: view.conversation?.interpretPrivate, setLanding: setPrivateLanding }}><CanvasHeadContext.Provider value={head}><EditorChromeProvider value={{ ...chrome, stepper: null }}>
+        {!stagedInChat && <PrivateChatHost.Provider value={{ host: privateHost, interpret: view.conversation?.interpretPrivate, setLanding: setPrivateLanding, dock: privateDock }}><CanvasHeadContext.Provider value={head}><EditorChromeProvider value={{ ...chrome, stepper: null }}>
           <AssetPickerPresentationContext.Provider value={assetPickerPresentation}><CompactOptionsContext.Provider value={true}><CardAmountAssistContext.Provider value={AmountAssist}><ExecutionDetailsInCardContext.Provider value={true}>
             {/* A mouse wheel zooms Simulate's and Execute's Canvas at the cursor too, as it does Create's (the existing wheel navigation); their
                 view is fitted once on entry and never written into Create's. */}
@@ -491,6 +494,8 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
             </StageViewportContext.Provider></CanvasWheelZoomContext.Provider>
           </ExecutionDetailsInCardContext.Provider></CardAmountAssistContext.Provider></CompactOptionsContext.Provider></AssetPickerPresentationContext.Provider>
         </EditorChromeProvider></CanvasHeadContext.Provider></PrivateChatHost.Provider>}
+        {/* P09: the current private step's Review, simulation figures and authorization, docked under the Canvas (empty: not drawn). */}
+        {privateMode && <aside ref={setPrivateDock} className={`ph-no-capture ${styles.privateDock}`} data-private-dock="" aria-label={tr('Review')}/>}
       </div>
     </section>
 

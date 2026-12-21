@@ -132,7 +132,8 @@ test('Journey B: a discovered token becomes a Jupiter swap by its exact mint, si
   expect(added).toContain(`Swap added to your workflow: 10 USDC · USDC → ${shown(BONK)} · Solana · Jupiter.`);
   expect(added).toContain(`Bonk · mint ${BONK}: the token with this exact mint on Solana`);
   expect(added).toContain('5 decimals as CoinGecko states them, checked on chain at Simulate');
-  expect(added).toContain('reference data, not a quote');
+  // BUILD-FLOFI-PRODUCT-POLISH-006 (P01, intentional): a swap answer keeps the exact-mint identity, not the general market-data note.
+  expect(added).not.toContain('reference data, not a quote');
   await expect(nodes(page)).toHaveCount(1);
   await expect(nodes(page).first()).toContainText('Jupiter · Solana');
 

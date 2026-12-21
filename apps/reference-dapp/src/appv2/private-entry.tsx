@@ -59,7 +59,8 @@ export default function PrivateEntry({ canvas, header }: { canvas?: boolean; hea
     : reason === 'failed' ? <CloakFailure code={view.code} language={language}/> : null;
   const label = active ? tr('Exit private mode') : tr('Private mode by Cloak');
   // Waiting for the wallet the ghost keeps its focus (aria-disabled, never disabled) and states, in one short line, where to sign.
-  const waiting = pt ? 'Confirme na carteira. Assine só no FloFi.' : 'Confirm in your wallet. Sign only on FloFi.';
+  // BUILD-FLOFI-PRODUCT-POLISH-006 (P02): the one short line while the wallet confirms the private account (the signed message is unchanged).
+  const waiting = pt ? 'Confirme carteira privada' : 'Confirm private wallet';
   return <div className={canvas ? styles.access : header ? styles.header : styles.home} data-private-access=""
     onKeyDown={event => { if (event.key === 'Escape' && note) { event.stopPropagation(); show(false); button.current?.focus(); } }}>
     <button ref={button} type="button" className={styles.icon} data-tour={canvas ? 'private' : undefined} data-private-entry="" data-active={active || undefined}
@@ -67,7 +68,7 @@ export default function PrivateEntry({ canvas, header }: { canvas?: boolean; hea
       <Icon size={20}>{paths.ghost}</Icon>
     </button>
     {!note && <span className={styles.tip} data-shown={busy || undefined} aria-hidden="true">{busy ? waiting : label}</span>}
-    <span className={styles.srOnly} role="status">{busy ? waiting + (pt ? ' Nenhum fundo será movimentado.' : ' No funds move.') : ''}</span>
+    <span className={styles.srOnly} role="status">{busy ? waiting : ''}</span>
     {note && <div className={styles.notice}>
       {note}
       <button type="button" aria-label={pt ? 'Fechar' : 'Close'} onClick={() => show(false)}><Icon size={16}>{paths.close}</Icon></button>
@@ -158,7 +159,7 @@ export function PrivateChat({ children, messages, send, disabled, landing }: {
         </div>
         <form className={home.composer} onSubmit={onSubmit}>
           <label className={home.srOnly} htmlFor={fieldId}>{tr('Describe the operation')}</label>
-          <textarea ref={field} id={fieldId} data-private-chat="" className={home.field} autoComplete="off" spellCheck={false} placeholder={tr('Deposit 5 USDC')}
+          <textarea ref={field} id={fieldId} data-private-chat="" className={home.field} autoComplete="off" spellCheck={false} placeholder={tr('Deposit 5 USDC into my private wallet')}
             rows={2} maxLength={1024} value={input} onChange={event => { fitHeight(event.target); write(event.target.value); }} onKeyDown={onEnter}/>
           <div className={home.toolbar}>
             <div className={home.tools}/>
@@ -194,7 +195,7 @@ export function PrivateChat({ children, messages, send, disabled, landing }: {
       <label htmlFor={fieldId} className="sr-only">{tr('Describe the operation')}</label>
       <div className="chat-input">
         <input ref={line} id={fieldId} data-private-chat="" value={input} onChange={event => write(event.target.value)} onKeyDown={onEnter}
-          placeholder={tr('Deposit 5 USDC')} maxLength={1024} autoComplete="off" spellCheck={false} enterKeyHint="send"/>
+          placeholder={tr('Deposit 5 USDC into my private wallet')} maxLength={1024} autoComplete="off" spellCheck={false} enterKeyHint="send"/>
         <button type="submit" className="chat-send" aria-label={tr('Send')} title={tr('Send')} data-ready={Boolean(input.trim()) && !blocked || undefined}
           disabled={!input.trim() || blocked}>
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>

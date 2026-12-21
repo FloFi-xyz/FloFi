@@ -18,7 +18,7 @@
  * Every image mark has the same deterministic monogram (`AssetIdentity.fallback`) to show if the file cannot be loaded.
  * Presentation only: nothing here enters the workflow IR, a hash, a Manifest, a Review or execution.
  */
-import { AAVE_V3_LENDING_PROFILES, ROBINHOOD_BASE_ASSETS, TOKEN_LIST_NETWORKS, trustedAssetLogo, type AssetCatalog,
+import { AAVE_V3_LENDING_PROFILES, NORA_BRS, ROBINHOOD_BASE_ASSETS, SOLANA_MAINNET_CHAIN, SOLANA_MAINNET_TOKENS, TOKEN_LIST_NETWORKS, trustedAssetLogo, type AssetCatalog,
   type CanonicalAsset } from '@defi-workflow-engine/action-registry';
 import { resolveNetworkAsset } from './asset-catalogs';
 import { BITCOIN_MARK, networkIdentity, type NetworkIdentity } from './network-registry';
@@ -34,6 +34,21 @@ const USDC_MARK = '/brand/crypto/usdc.png', USDT_MARK = '/brand/crypto/usdt.svg'
 const LOCAL_TOKEN_MARKS: Readonly<Record<string, string>> = Object.freeze({
   USDC: USDC_MARK, devUSDC: USDC_MARK, ETH: ETH_TOKEN_MARK, WETH: ETH_TOKEN_MARK, SOL: SOLANA_MARK, WSOL: SOLANA_MARK, USDT: USDT_MARK,
 });
+/**
+ * BUILD-FLOFI-PRODUCT-POLISH-006 (P04): Nora Finance's official BRS SVG (`public/brand/crypto/sources.md`), shown only for BRS at the exact
+ * addresses Nora's own source pins (the Solana mint and the EVM contract on Ethereum and Base): never for another token named "BRS".
+ */
+const BRS_MARK = '/brand/crypto/tokens/brs.svg';
+const REGISTERED_MARKS: ReadonlyMap<string, string> = new Map([[`${NORA_BRS.solana.chain}|${NORA_BRS.solana.mint}`, BRS_MARK],
+  ...Object.entries(NORA_BRS.evm).map(([chain, address]) => [`${chain}|${address}`, BRS_MARK] as const)]);
+/**
+ * Whether FloFi ships a reviewed mark for this exact asset (today Nora's BRS at its pinned addresses): a provider's own logo URL for the same
+ * asset (a Solana token list's) then gives way to it, so the asset looks the same on every surface.
+ */
+export function hasRegisteredMark(chain: string, address: string | null | undefined): boolean {
+  if (!address) return false;
+  return REGISTERED_MARKS.has(`${chain}|${chain.startsWith('eip155:') ? address.trim().toLowerCase() : address.trim()}`);
+}
 /** Reviewed local marks that are a glyph on a transparent background rather than a full disc: drawn inset so a round clip never cuts them. */
 export const GLYPH_MARKS: ReadonlySet<string> = new Set([SOLANA_MARK]);
 /**
@@ -101,7 +116,7 @@ function boundMark(network: NetworkIdentity, label: string, address: string | nu
   const key = assetKey(network.chain, address), fallback = monogram(label, key);
   // Reviewed local marks first (code-pinned assets, then registered Aave reserves by chain + address): crisp, shipped with their sources and
   // stable — a reserve's icon never switches to a remote logo when the token list loads. A provider logo is used only where FloFi has none.
-  const reviewed = PINNED_MARKS.get(key) ?? (address ? RESERVE_MARKS.get(key) : undefined);
+  const reviewed = PINNED_MARKS.get(key) ?? (address ? REGISTERED_MARKS.get(key) ?? RESERVE_MARKS.get(key) : undefined);
   if (reviewed) return { mark: image(reviewed), fallback };
   const logo = asset ? trustedAssetLogo(asset) : null;
   if (logo) return { mark: Object.freeze({ kind: 'logo', src: logo, fallback }), fallback };
@@ -118,12 +133,17 @@ export function assetIdentity(input: AssetIdentityInput): AssetIdentity {
     const address = addressOn(network, input.address);
     return { symbol, network, ...boundMark(network, symbol, address, resolveNetworkAsset(network.chain, { address })) };
   }
+  // P04: on Solana mainnet, a symbol of FloFi's code-pinned Solana token list (USDC, USDT, BRS) is that list's exact mint, never another token.
+  const pinned = network?.chain === SOLANA_MAINNET_CHAIN && Object.hasOwn(SOLANA_MAINNET_TOKENS, symbol)
+    ? SOLANA_MAINNET_TOKENS[symbol as keyof typeof SOLANA_MAINNET_TOKENS] : undefined;
+  if (network && pinned && !pinned.native) return { symbol, network, ...boundMark(network, symbol, pinned.mint, resolveNetworkAsset(network.chain, { address: pinned.mint })) };
   if (network) {
     const asset = resolveNetworkAsset(network.chain, { symbol });
     if (asset) return { symbol, network, ...boundMark(network, asset.symbol, asset.address, asset) };
     // A catalog network shows no local mark for a symbol its catalog does not resolve: a generated monogram.
     if (network.catalog) { const fallback = monogram(symbol, `${network.chain}|${symbol.toUpperCase()}`); return { symbol, network, mark: fallback, fallback }; }
   }
+  // Nora's BRS mark is never given by symbol alone: without chain + address a token that calls itself BRS keeps its monogram.
   const local = LOCAL_TOKEN_MARKS[symbol], fallback = monogram(symbol, `${network?.chain ?? ''}|${symbol.toUpperCase()}`);
   return { symbol, network, mark: local ? image(local) : fallback, fallback };
 }

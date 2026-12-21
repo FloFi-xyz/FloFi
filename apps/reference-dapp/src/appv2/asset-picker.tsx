@@ -13,6 +13,7 @@
  */
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { assetDisplayName, SOLANA_MAINNET_CHAIN, type CanonicalAsset } from '@defi-workflow-engine/action-registry';
+import { hasRegisteredMark } from '../domain/asset-identity';
 import { useLocale } from '../i18n/locale';
 import type { AssetPickerView } from '../components/composer-card';
 import { NetworkBrandIcon, ProviderLogo, TokenBrandIcon } from '../components/brand-icon';
@@ -149,7 +150,7 @@ function SolanaList({ view, query, choose, tr, balances }: { view: AssetPickerVi
       symbol: token.symbol, name: token.name, address: token.native ? null : token.mint, selected: selected === solanaReference(token), choose: () => choose(solanaReference(token)),
       balance: rowBalance(held(token), balances),
       identity: previewIdentity(view.network, token.native ? null : token.mint, token.decimals, token.native),
-      mark: token.logoUrl ? <ProviderLogo mark={{ kind: 'logo', src: token.logoUrl, fallback: { kind: 'monogram', text: token.symbol.slice(0, 2), hue: 160 } }}/>
+      mark: token.logoUrl && !hasRegisteredMark(SOLANA_MAINNET_CHAIN, token.native ? null : token.mint) ? <ProviderLogo mark={{ kind: 'logo', src: token.logoUrl, fallback: { kind: 'monogram', text: token.symbol.slice(0, 2), hue: 160 } }}/>
         : <TokenBrandIcon symbol={token.symbol} network={SOLANA_MAINNET_CHAIN} address={token.native ? undefined : token.mint}/> }))}/>
       : <Status>{tr('No token matches this search.')}</Status>}
     {catalog && catalog.excludedRecords > 0 && <p className={styles.note}>{tr('{0} entries excluded because display metadata is incomplete.', catalog.excludedRecords)}</p>}

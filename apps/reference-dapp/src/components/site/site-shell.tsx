@@ -7,7 +7,7 @@ import type { SiteLanguage } from './site-language';
 import { SitePreferences } from './site-preferences';
 import styles from './site.module.css';
 
-export type SitePage = 'home' | 'how' | 'developers' | 'docs' | 'faq';
+export type SitePage = 'home' | 'how' | 'developers' | 'docs' | 'faq' | 'news';
 /** The sign-in entry every "Entrar / Open" control leads to (the builder stays reachable from sign-in without an account). */
 export const SIGN_IN = '/login';
 
@@ -37,6 +37,8 @@ export function SiteShell({ language, page, guide = false, skipTo = 'conteudo', 
       <nav aria-label={t.header.nav} className={styles.nav}>
         <Link href="/how-it-works" aria-current={page === 'how' ? 'page' : undefined}>{t.header.how}</Link>
         <Link href="/docs" aria-current={page === 'docs' ? (guide ? 'true' : 'page') : undefined}>{t.header.docs}</Link>
+        {/* BUILD-FLOFI-PRODUCT-POLISH-006 (P11): News, between Docs and the preferences menu; the header wraps, so phones keep it too. */}
+        <Link href="/news" aria-current={page === 'news' ? (guide ? 'true' : 'page') : undefined}>{t.header.news}</Link>
         <SitePreferences language={language} labels={t.header}/>
         <a href={SIGN_IN} className={styles.pillBlue}>{t.header.open}</a>
       </nav>

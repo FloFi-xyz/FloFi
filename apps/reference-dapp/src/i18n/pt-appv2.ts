@@ -264,6 +264,8 @@ export const portugueseAppV2: Readonly<Record<string, string>> = {
   'Exit private mode': 'Sair do modo privado',
   'What do you want to do privately?': 'O que você quer fazer em privado?',
   'Deposit 5 USDC': 'Depositar 5 USDC',
+  // BUILD-FLOFI-PRODUCT-POLISH-006 (P03): the private Chat's example placeholder (never prefilled or sent).
+  'Deposit 5 USDC into my private wallet': 'Depositar 5 USDC na minha carteira privada',
   'Private mode by Cloak': 'Modo privado by Cloak',
   'Private workflow': 'Fluxo privado',
   'Review step {0}': 'Revisar passo {0}',

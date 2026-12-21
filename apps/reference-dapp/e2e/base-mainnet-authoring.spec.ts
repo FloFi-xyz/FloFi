@@ -123,8 +123,9 @@ test('the Copilot authors Base actions from normal language: a list token by nam
     await ask(page, 'Please swap 100 USDC for Coinbase Wrapped BTC on Base');
     await expectProposal(page, 'Interpreted as “swap 100 USDC to cbBTC on Base slippage 100 bps”', 'cbBTC');
     await expect(copilotSays(page)).toContainText('“Coinbase Wrapped BTC” is cbBTC (Coinbase Wrapped BTC) in the official Base catalog.');
-    // BUILD-FLOFI-BETA-REGRESSION-FIX-001 (FIX-02): routine authoring keeps the wallet-signing boundary and no longer repeats "Real funds on {network}".
-    await expect(copilotSays(page)).toContainText('Your wallet signs every transaction on Base after your Review; Flofi never signs.');
+    // BUILD-FLOFI-PRODUCT-POLISH-006 (P01, intentional): a swap answer keeps only its operation, the catalog identity and the slippage; the
+    // wallet-signing boundary is stated by the Review and the wallet itself (FIX-02 still keeps it on transfers, lending and liquidity).
+    await expect(copilotSays(page)).not.toContainText('Your wallet signs every transaction on Base after your Review; Flofi never signs.');
     await expect(copilotSays(page)).not.toContainText('Real funds on Base');
     await ask(page, 'Quero colocar 100 USDC e 50 Aerodrome num pool da Uniswap na Base com taxa de 0,3%');
     // A09 (intentional): FloFi answers in the language the request is written in (Portuguese here), whatever the interface language.
