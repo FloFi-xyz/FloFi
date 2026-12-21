@@ -176,6 +176,12 @@ export async function prepareCloak(intent: OperationIntent, source: { scan: Acco
   return { prepared, reviewedScan: scan };
 }
 
+/** P01: a Review is on screen: fetch and verify the prover's pinned artifacts now, off the path between Authorize and the wallet. */
+export function warmCloakCircuits(): void {
+  if (!account) return;
+  void import('./operations').then(({ warmCircuits }) => warmCircuits(), () => undefined);
+}
+
 /** Asks every pre-journal refusal of these plans (expiry, pause, a reserved input, the same payment still open) without recording anything. */
 export async function admitCloak(plans: readonly OperationPlan[]): Promise<void> {
   const current = account;
