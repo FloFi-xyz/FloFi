@@ -73,6 +73,19 @@ const TOKEN_PROGRAM = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', ATA_PROGRAM
 const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 export class CloakOperationError extends Error {}
+/**
+ * BUILD-FLOFI-PRODUCT-POLISH-006 (P10): why an operation stopped before anything left the wallet, in the person's terms. Before, every such stop
+ * that was not one of FloFi's own refusals read "Nothing was sent", so a declined wallet prompt and a Cloak service FloFi could not reach (the
+ * SDK's requests before the first signature, such as the viewing-key challenge) looked the same, and neither said what to do. Only used where
+ * `failedBeforeSubmission` already proved that nothing was sent; it never changes whether a record ends FAILED or UNCERTAIN.
+ */
+export function preSignatureCode(cause: unknown, messageSigned = false): string {
+  const message = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : '';
+  if (sdk.isWalletRejection(cause) || /^FLOFI_WALLET_REJECTED\b|\buser (?:rejected|denied|cancell?ed)\b/i.test(message)) return 'CLOAK_SIGNATURE_REJECTED';
+  // "Nothing was signed" holds only while no message signature left the wallet (a deposit's viewing-key or risk-quote message may have).
+  if (!messageSigned && /\b(?:failed to fetch|networkerror|network request failed|load failed)\b/i.test(message)) return 'CLOAK_RELAY_UNREACHABLE';
+  return 'CLOAK_OPERATION_REFUSED';
+}
 /** Journal code of a deposit whose wallet signed it more than once (see reconcileOperation). */
 const RESIGNED = 'CLOAK_DEPOSIT_RESIGNED';
 /** A deposit settled from its note in a verified scan, not from a transaction status. */
@@ -578,7 +591,7 @@ async function admitted(account: CloakAccount, plan: OperationPlan, progress: Ex
     // Relay error text alone cannot establish a finalized refund.
     // The code explains the state it is stored with. An unknown outcome is never explained by the refusal that interrupted it ("this
     // Review expired", "the wallet changed the transaction"); a lookup table that was signed for is mentioned, never "nothing happened".
-    const refusal = cause instanceof CloakOperationError && cause.message !== 'CLOAK_OUTCOME_UNKNOWN' ? cause.message : 'CLOAK_OPERATION_REFUSED';
+    const refusal = cause instanceof CloakOperationError && cause.message !== 'CLOAK_OUTCOME_UNKNOWN' ? cause.message : preSignatureCode(cause, signing.message);
     const code = !before ? current.resigned ? RESIGNED : 'CLOAK_OUTCOME_UNKNOWN'
       : signing.table ? 'CLOAK_TABLE_SIGNED_DEPOSIT_NOT_SENT' : refusal;
     return settle(before ? 'FAILED' : 'UNCERTAIN', { code });

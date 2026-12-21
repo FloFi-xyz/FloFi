@@ -31,6 +31,8 @@ async function managedDriver(page: Page, origin = E2E_APP_ORIGIN) {
   return () => prompts;
 }
 
+/** Wallet prompts for Cloak's viewing-key registration message in the current test (each one declined by the fixture wallet). */
+let relayPrompts = 0;
 async function login(page: Page, wallet: ReturnType<typeof createMockedSolanaWallet>, decline = 0) {
   const identity = { wallet: { address: wallet.owner, chain: 'solana' } };
   const ctx = page.context();
@@ -72,8 +74,12 @@ async function login(page: Page, wallet: ReturnType<typeof createMockedSolanaWal
   });
   await managedDriver(page);
   let prompts = 0, transactions = 0;
+  relayPrompts = 0;
   await page.exposeFunction('signFixture', (message: number[]) => {
-    if (new TextDecoder().decode(Uint8Array.from(message)) !== sdk.CLOAK_ACCOUNT_MESSAGE) throw Error('UNEXPECTED_MESSAGE');
+    const text = new TextDecoder().decode(Uint8Array.from(message));
+    // P10: Cloak's viewing-key registration reaches the wallet as a message; the person declines it here (nothing is ever signed for it).
+    if (text.startsWith('CLOAK_VIEWING_KEY_REGISTER\n')) { relayPrompts++; throw Error('User rejected the request'); }
+    if (text !== sdk.CLOAK_ACCOUNT_MESSAGE) throw Error('UNEXPECTED_MESSAGE');
     prompts++;
     if (prompts === decline) throw Error('User rejected the request');
     return Array.from(wallet.signMessage(Uint8Array.from(message)));
@@ -162,7 +168,8 @@ async function fixtures(page: Page, wallet: ReturnType<typeof createMockedSolana
   const secondRecipient = sdk.encodeCloakAddress({ version: 2, utxoPubkey: second.owner.publicKey, viewingPubkey: sdk.deriveViewingKeyFromNk(second.nk).publicKey });
   const items = [a.item], leaves = [a.commitment];
   // `fail`: Solana answers 403. `wall`: a sign-in wall in front of FloFi answers every cookie-free read itself (a protected Preview).
-  const state = { mode: 'ok' as 'ok' | 'fail' | 'wall', reads: { pass: 0, linked: 0 }, recipient, secondRecipient,
+  // `lamports`: the connected wallet's public SOL, changed by a test to stand for funding from outside FloFi.
+  const state = { mode: 'ok' as 'ok' | 'fail' | 'wall', reads: { pass: 0, linked: 0 }, recipient, secondRecipient, lamports: 1_000_000_000,
     fund() { items.push(b.item, c.item); leaves.push(b.commitment, c.commitment); },
     fundBrs() { items.push({ ...brs.item, slot: 480_000_100n, signature: new Uint8Array(64).fill(101) }); brsLeaves.push(brs.commitment); } };
   const ctx = page.context();
@@ -189,7 +196,7 @@ async function fixtures(page: Page, wallet: ReturnType<typeof createMockedSolana
     if (method === 'getGenesisHash') return reply(GENESIS);
     if (method === 'getSlot') return reply(context.slot);
     if (method === 'getTokenAccountsByOwner') return reply({ context, value: [] });
-    if (method === 'getBalance') return reply({ context, value: 1_000_000_000 });
+    if (method === 'getBalance') return reply({ context, value: state.lamports });
     if (method === 'getMinimumBalanceForRentExemption') return reply((128 + params[0]) * 2_575);
     const account = (data: string) => ({ data: [data,'base64'], executable: false, lamports: 1, owner: sdk.CLOAK_PROGRAM_ID, rentEpoch: 0, space: Buffer.from(data, 'base64').length });
     if (method === 'getAccountInfo') {
@@ -415,7 +422,7 @@ test.describe('phone', () => {
     await page.locator('[data-private-entry]').tap();
     const mode = page.locator('[data-private-mode]');
     await expect(mode.getByText('What do you want to do privately?')).toBeVisible();
-    const prompt = mode.getByPlaceholder('Deposit 5 USDC');
+    const prompt = mode.getByPlaceholder('Deposit 5 USDC into my private wallet');
     await expect(prompt).not.toBeFocused();
     const sideways = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(await sideways()).toBeLessThanOrEqual(0);
@@ -508,15 +515,20 @@ test('Chat: private requests in English and Portuguese, corrections, leaving pri
   // P03: no card carries its own Review; the footer reviews the current step only (one Cloak operation, never the workflow at once).
   await expect(privateCards.getByRole('button', { name: /^(Review|Review batch)$/ })).toHaveCount(0);
   // The footer keeps the card's own validation: a USDC deposit the wallet cannot fund has nothing to review until SOL is chosen.
-  await expect(foot.getByRole('button', { name: 'Review step 1' })).toBeDisabled();
+  await expect(foot.getByRole('button', { name: 'Simulate workflow' })).toBeDisabled();
   await selectSol(page, privateCards.first(), false);
-  await expect(foot.getByRole('button', { name: 'Review step 1' })).toBeEnabled();
+  // P08: more SOL than the wallet holds is named as such (never as a minimum) and still has nothing to simulate; an amount it can fund does.
+  await expect(privateCards.first().locator('[data-private-validity="insufficient"]')).toHaveText(/^Insufficient balance\. Available: 0\.99854645 SOL/);
+  await expect(foot.getByRole('button', { name: 'Simulate workflow' })).toBeDisabled();
+  await depositAmount.fill('0.314159');
+  await expect(privateCards.first().locator('[data-private-validity]')).toHaveCount(0);
+  await expect(foot.getByRole('button', { name: 'Simulate workflow' })).toBeEnabled();
   await privateCommand(page, 'Save private workflow');
   await expect(workflow.getByText('Saved encrypted.')).toBeVisible();
   await depositAmount.fill('5');
   await privateCommand(page, 'Open saved workflow');
   await workflow.getByRole('button', { name: /Deposit → Private transfer/ }).click();
-  await expect(depositAmount).toHaveValue('3.141592');
+  await expect(depositAmount).toHaveValue('0.314159');
   await expect(privateCards.last().getByLabel(/Amount/)).toHaveValue('1.5');
   await page.screenshot({ path: test.info().outputPath('canvas-private-workflow.png') });
   expect(stats()).toEqual({ prompts: 2, transactions: 0 });
@@ -619,14 +631,14 @@ async function privateCommand(page: Page, name: string) {
 }
 
 // BUILD-FLOFI-SOLANA-PRIVACY-001: Nora's BRS in private mode (P02), the structured private batch card (P04) and the Canvas footer's Review (P03).
-test('BRS in private mode: balance, a withdrawal share, a structured batch and the Canvas footer Review', async ({ page }) => {
+test('BRS in private mode: balance, a withdrawal share, a structured batch and the Canvas footer simulation', async ({ page }) => {
   const wallet = createMockedSolanaWallet(), stats = await login(page, wallet);
   const state = await fixtures(page, wallet);
   state.fund(); state.fundBrs();
   await open(page, '/app');
   await page.locator('[data-private-entry]').click();
   const mode = page.locator('[data-private-mode]');
-  const prompt = mode.getByPlaceholder('Deposit 5 USDC');
+  const prompt = mode.getByPlaceholder('Deposit 5 USDC into my private wallet');
   const say = async (text: string) => { await prompt.fill(text); await prompt.press('Enter'); };
   const chat = mode.getByRole('log', { name: 'Conversation' });
   await say('Quanto BRS tenho na minha conta privada?');
@@ -636,6 +648,11 @@ test('BRS in private mode: balance, a withdrawal share, a structured batch and t
   await say('Sacar metade do meu BRS.');
   const form = chat.getByRole('form', { name: 'Private operation' });
   await expect(form.getByRole('button', { name: 'Asset', exact: true })).toContainText('BRS');
+  // P04: Nora's official BRS mark, bound to the canonical mint, in the private asset picker.
+  await form.getByRole('button', { name: 'Asset', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Asset', exact: true }).locator('[data-picker-row]').filter({ hasText: /BRS/ }).first()
+    .locator('img[src="/brand/crypto/tokens/brs.svg"]')).toHaveCount(1);
+  await page.keyboard.press('Escape');
   await expect(form.getByLabel(/Amount/)).toHaveValue('57.75');
   await expect(form.getByRole('button', { name: '50%', exact: true })).toHaveAttribute('aria-pressed', 'true');
   // Chat-only: the card keeps its own Review without the Canvas.
@@ -674,7 +691,7 @@ test('BRS in private mode: balance, a withdrawal share, a structured batch and t
   await expect(cards.getByRole('button', { name: /^(Review|Review batch)$/ })).toHaveCount(0);
   const foot = mode.locator('[data-private-foot]');
   await expect(foot).toContainText('2 steps');
-  const review = foot.getByRole('button', { name: 'Review step 1' });
+  const review = foot.getByRole('button', { name: 'Simulate workflow' });
   await expect(review).toBeEnabled();
   for (const [layout, width, height] of [['desktop', 1440, 960], ['mobile', 390, 844]] as const) {
     await page.setViewportSize({ width, height });
@@ -692,7 +709,9 @@ test('BRS in private mode: balance, a withdrawal share, a structured batch and t
   await page.setViewportSize({ width: 1440, height: 960 });
   await cards.first().getByLabel(/Public Solana address/).fill(publicPayee);
   await review.click();
-  const reviewed = cards.first().getByRole('region', { name: 'Review', exact: true });
+  // P09: the Review opens in the Canvas review dock, never inside the card.
+  const reviewed = mode.locator('[data-private-dock]').getByRole('region', { name: 'Review', exact: true });
+  await expect(cards.first().getByRole('region', { name: 'Review', exact: true })).toHaveCount(0);
   await expect(reviewed.getByRole('button', { name: 'Authorize in wallet' })).toBeVisible();
   await expect(reviewed).toContainText('57.75 BRS');
   await reviewed.getByRole('button', { name: 'Cancel' }).click();
@@ -738,7 +757,7 @@ test('Private mode shares one draft across Chat and Canvas and restores public C
   const exit = mode.getByRole('region', { name: 'Conversation' }).getByRole('button', { name: 'Exit private mode' });
   await expect(exit).toHaveAttribute('data-active');
   await expect(mode.getByRole('button', { name: /^(Save|Open|Refresh|Open canvas)$/ })).toHaveCount(0);
-  const prompt = mode.getByPlaceholder('Deposit 5 USDC');
+  const prompt = mode.getByPlaceholder('Deposit 5 USDC into my private wallet');
   // P05: the public start's composer: no manual resize; P07: "Build on the canvas" directly under it.
   expect(await prompt.evaluate(element => getComputedStyle(element).resize)).toBe('none');
   const build = mode.getByRole('button', { name: 'Build on the canvas' });
@@ -851,5 +870,114 @@ test('Private mode shares one draft across Chat and Canvas and restores public C
   await expect(page.locator('[data-private-entry]')).not.toHaveAttribute('data-active');
   await expect(page.locator('[data-private-entry]')).toHaveAccessibleName('Private mode by Cloak');
   expect(await page.evaluate(() => [document.documentElement.dataset.theme, localStorage.getItem('flofi.theme')])).toEqual(theme);
+  expect(stats()).toEqual({ prompts: 2, transactions: 0 });
+});
+
+// BUILD-FLOFI-PRODUCT-POLISH-006 P05, P09, P10: the owner-reported 0.01 SOL deposit from the private Canvas. The Review opens in the Canvas
+// review dock (the card keeps its size); Authorize reaches the wallet once however often it is clicked; a refusal before the wallet and a
+// declined signature are each said beside the action, in view; an expired Review asks for a new one; the draft survives all of it.
+test('Canvas 0.01 SOL deposit: review dock, authorization reaches the wallet once, refusals in view, expiry and the kept draft', async ({ page }) => {
+  const wallet = createMockedSolanaWallet(), stats = await login(page, wallet);
+  const state = await fixtures(page, wallet);
+  state.fund();
+  await open(page, '/app');
+  await page.locator('[data-private-entry]').click();
+  const mode = page.locator('[data-private-mode]');
+  const prompt = mode.getByPlaceholder('Deposit 5 USDC into my private wallet');
+  await expect(prompt).toHaveValue('');
+  await prompt.fill('Deposit 0.01 SOL'); await prompt.press('Enter');
+  await mode.getByRole('button', { name: 'Open canvas' }).click();
+  const card = mode.locator('.react-flow__node-privateStep .composer-card').first();
+  await expect(card.getByLabel(/Amount/)).toHaveValue('0.01', { timeout: 15_000 });
+  const foot = mode.locator('[data-private-foot]'), dock = mode.locator('[data-private-dock]');
+  // P07: the public V2 action, never a numbered "Review step".
+  await expect(foot.getByRole('button', { name: /Review step/ })).toHaveCount(0);
+  const simulate = foot.getByRole('button', { name: 'Simulate workflow' });
+  // Layout height (unaffected by the Canvas zoom): the card never grows while its Review is open in the dock (its deposit disclosure moves
+  // into the Review).
+  const height = () => card.evaluate(node => (node as HTMLElement).offsetHeight);
+  await expect(card.getByText('Available in wallet · 0.99854645 SOL')).toBeVisible({ timeout: 15_000 });
+  // P06: the wallet is funded outside FloFi; on return to the tab the mounted card reads its balance again and keeps the amount entered.
+  state.lamports = 3_000_000_000;
+  // Returns are throttled (a few seconds apart): the person comes back until the card has read the new balance.
+  await expect(async () => {
+    await page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('focus')); });
+    await expect(card.getByText('Available in wallet · 2.99854645 SOL')).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 30_000, intervals: [1_000] });
+  await expect(card.getByLabel(/Amount/)).toHaveValue('0.01');
+  const before = await height(), cardText = await card.innerText();
+  await simulate.click();
+  const review = dock.getByRole('region', { name: 'Review', exact: true });
+  const authorize = review.getByRole('button', { name: 'Authorize in wallet' });
+  await expect(authorize).toBeEnabled({ timeout: 15_000 });
+  // P09: nothing of the Review is drawn inside the card, and the card keeps its size.
+  await expect(card.getByRole('region', { name: 'Review', exact: true })).toHaveCount(0);
+  if (process.env.CLOAK_E2E_DEBUG) console.info('[card]', before, await height(), JSON.stringify(cardText), JSON.stringify(await card.innerText()));
+  expect(await height()).toBeLessThanOrEqual(before);
+  await expect(review).toContainText('0.01 SOL');
+  for (const [layout, width, height] of [['desktop', 1440, 960], ['mobile', 390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(authorize).toBeInViewport();
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: test.info().outputPath('private-simulation-' + layout + '.png'), animations: 'disabled' });
+  }
+  await page.setViewportSize({ width: 1440, height: 960 });
+  // P10, first attempt: Cloak's relay cannot be reached (the harness aborts it). The refusal is named beside the action, in view, and says
+  // that nothing was signed or sent; the wallet was never asked.
+  await authorize.click();
+  const failure = review.getByText(/FloFi could not reach Cloak or the Solana network before asking your wallet/);
+  await expect(failure).toBeInViewport({ timeout: 15_000 });
+  expect(relayPrompts).toBe(0);
+  await page.screenshot({ path: test.info().outputPath('private-execution-refused-desktop.png'), animations: 'disabled' });
+  await review.getByRole('button', { name: 'Close' }).click();
+  await expect(card.getByLabel(/Amount/)).toHaveValue('0.01');
+  // Second attempt: the relay answers its viewing-key challenge, so the wallet is asked. A double click asks it once.
+  await page.context().route(sdk.CLOAK_PRODUCTION_RELAY_URL + '/viewing-key/challenge', async route => {
+    const { user_pubkey: owner, viewing_key: key } = route.request().postDataJSON() as { user_pubkey: string; viewing_key: string };
+    const nonce = crypto.randomUUID();
+    await route.fulfill({ headers: { 'access-control-allow-origin': '*' },
+      json: { data: { nonce, expires_in_seconds: 120, message: ['CLOAK_VIEWING_KEY_REGISTER', owner, nonce, key.toLowerCase()].join('\n') } } });
+  });
+  await simulate.click();
+  await expect(authorize).toBeEnabled({ timeout: 15_000 });
+  await authorize.dblclick();
+  const declined = review.getByText("Signature declined. Try again whenever you're ready.");
+  await expect(declined).toBeInViewport({ timeout: 15_000 });
+  expect(relayPrompts).toBe(1);
+  // The second click started nothing: no refusal of a competing authorization is shown beside the outcome.
+  await expect(review.getByRole('alert')).toHaveCount(0);
+  for (const [layout, width, height] of [['desktop', 1440, 960], ['mobile', 390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(declined).toBeInViewport();
+    await page.screenshot({ path: test.info().outputPath('private-execution-declined-' + layout + '.png'), animations: 'disabled' });
+  }
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await review.getByRole('button', { name: 'Close' }).click();
+  await expect(card.getByLabel(/Amount/)).toHaveValue('0.01');
+  // P05: an expired Review says so in one line and offers the new Review it needs, inside the dock, never Authorize. The page's clock is
+  // controlled from here on, so the Review's two minutes pass at once.
+  await page.clock.install();
+  await simulate.click();
+  await expect(authorize).toBeEnabled({ timeout: 15_000 });
+  await page.clock.fastForward(125_000);
+  await expect(review.getByText('Review expired', { exact: true })).toBeVisible();
+  await expect(authorize).toHaveCount(0);
+  // The re-simulation is offered where the Review is, and prepares a new Review from the same draft.
+  const again = review.getByRole('button', { name: 'Simulate again' });
+  for (const [layout, width, height] of [['desktop', 1440, 960], ['mobile', 390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(again).toBeInViewport();
+    const [outer, inner] = await Promise.all([dock.boundingBox(), review.boundingBox()]);
+    expect(inner!.x + inner!.width).toBeLessThanOrEqual(outer!.x + outer!.width + 1);
+    await page.screenshot({ path: test.info().outputPath('private-review-expired-' + layout + '.png'), animations: 'disabled' });
+  }
+  await again.click();
+  await expect(review.getByText('Review expired', { exact: true })).toHaveCount(0);
+  await expect(authorize).toBeEnabled({ timeout: 15_000 });
+  await expect(review).toContainText('0.01 SOL');
+  await review.getByRole('button', { name: 'Cancel' }).click();
+  await expect(foot.getByRole('button', { name: 'Simulate workflow' })).toBeFocused();
+  await expect(card.getByLabel(/Amount/)).toHaveValue('0.01');
+  expect(await height()).toBeLessThanOrEqual(before);
   expect(stats()).toEqual({ prompts: 2, transactions: 0 });
 });

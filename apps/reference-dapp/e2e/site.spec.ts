@@ -9,6 +9,7 @@ import { test as base, expect, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { DOCS } from '../src/components/site/docs-content';
+import { NEWS } from '../src/components/site/news-content';
 import { answeredPrivacyNotice } from './app-origin';
 import { DEVELOPER_ENDPOINTS } from '../src/components/site/site-copy';
 
@@ -75,6 +76,11 @@ for (const width of [320, 390, 768, 1024, 1440, 1920]) test(`Home in English by 
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
   await expect(nav.getByRole('link', { name: 'How it works' })).toHaveAttribute('href', '/how-it-works');
   await expect(nav.getByRole('link', { name: 'Docs', exact: true })).toHaveAttribute('href', '/docs');
+  // BUILD-FLOFI-PRODUCT-POLISH-006 (P11): News sits between Docs and the preferences menu, on every width.
+  await expect(nav.getByRole('link', { name: 'News', exact: true })).toHaveAttribute('href', '/news');
+  await expect(nav.getByRole('link', { name: 'News', exact: true })).toBeVisible();
+  expect(await nav.locator(':scope > a, :scope > div > button').evaluateAll(items => items.map(item => item.textContent?.trim() || item.getAttribute('aria-label'))))
+    .toEqual(['How it works', 'Docs', 'News', 'Preferences', 'Open']);
   await expect(nav.getByRole('link', { name: 'Open' })).toHaveAttribute('href', '/login');
   // Both "Try it" boxes open the real sign-in entry (sign in, create an account, connect a wallet or explore without an account).
   const tryIt = page.getByRole('link', { name: 'Try it in the app', exact: true });
@@ -290,7 +296,7 @@ test('a new visitor gets English on the site, sign-in and /app; saved Portuguese
 
 test('the document language is right from the first byte; the embedded MCP surface keeps English', async ({ page }) => {
   // A new visitor's documents: English on the landing, the FAQ, the rest of the site, sign-in and the product, and on the MCP surface a chat host embeds.
-  for (const path of ['/', '/faq', '/docs/simulation', '/how-it-works', '/developers', '/login', '/app', '/approve', '/mcp/approve']) {
+  for (const path of ['/', '/faq', '/docs/simulation', '/how-it-works', '/developers', '/news', '/news/building-flofi-on-solana', '/login', '/app', '/approve', '/mcp/approve']) {
     const response = await page.request.get(path);
     expect(response.status(), path).toBe(200);
     expect(await response.text(), path).toContain('<html lang="en"');
@@ -427,4 +433,52 @@ test('the artwork is served byte for byte from the approved artifact', async ({ 
     expect(createHash('sha256').update(body).digest('hex'), file).toBe(digest);
     if (file.endsWith('.svg')) expect(body.toString('utf8')).not.toMatch(/<script|foreignObject|href=|<image|on[a-z]+=/i);
   }
+});
+
+// BUILD-FLOFI-PRODUCT-POLISH-006 (P11): the public News listing and its first article, from the landing, without signing in, in both languages.
+for (const width of [320, 390, 1440]) test(`News at ${width}px: the listing, the first article, its metadata and the sitemap`, async ({ page, request }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await page.goto('/');
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'News', exact: true }).click();
+  await expect(page).toHaveURL('/news');
+  await expect(page).toHaveTitle('News · FloFi');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('News from the FloFi team');
+  await expect(page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'News', exact: true })).toHaveAttribute('aria-current', 'page');
+  const cards = page.getByRole('list', { name: 'Announcements' }).getByRole('article');
+  await expect(cards).toHaveCount(NEWS.length);
+  const first = cards.first(), article = NEWS[0]!;
+  await expect(first.getByRole('heading', { level: 2 })).toHaveText(article.EN.title);
+  await expect(first.locator('time')).toHaveAttribute('datetime', article.date);
+  await expect(first).toContainText(article.EN.category);
+  await expect(first).toContainText(article.EN.description);
+  await noOverflow(page);
+  await first.getByRole('link', { name: `Read article: ${article.EN.title}` }).click();
+  await expect(page).toHaveURL(`/news/${article.slug}`);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(article.EN.title);
+  await expect(page.locator('main')).toContainText('By FloFi Team');
+  await expect(page.locator('main h2')).toHaveText([...article.EN.sections.map(section => section.title), 'Sources']);
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', `https://flofi.xyz/news/${article.slug}`);
+  await expect(page.locator('meta[property="og:type"]')).toHaveAttribute('content', 'article');
+  await expect(page.locator('meta[property="og:title"]')).toHaveAttribute('content', article.EN.title);
+  await expect(page.locator('meta[property="article:published_time"]')).toHaveAttribute('content', article.date);
+  // Every source opens in a new tab at its official https address; none is fetched by the page.
+  for (const link of await page.locator('main a[target="_blank"]').all()) {
+    await expect(link).toHaveAttribute('href', /^https:\/\//);
+    await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  }
+  await noOverflow(page);
+  await chooseLanguage(page, 'Preferences', 'Português');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(article.PT.title);
+  await expect(page.locator('main')).toContainText('Por FloFi Team');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+  await noOverflow(page);
+  const response = await request.get('/sitemap.xml');
+  expect(response.status()).toBe(200);
+  expect(response.headers()['content-type']).toContain('xml');
+  const sitemap = await response.text();
+  expect(sitemap).toContain('<loc>https://flofi.xyz/news</loc>');
+  expect(sitemap).toContain(`<loc>https://flofi.xyz/news/${article.slug}</loc>`);
+  expect(sitemap).not.toMatch(/\/app\b|\/login|\/admin/);
+  expect((await request.get('/news/not-an-article')).status()).toBe(404);
+  if (width === 1440 || width === 390) await page.screenshot({ path: test.info().outputPath(`news-article-${width}.png`), fullPage: false });
 });

@@ -375,6 +375,43 @@ describe('BUILD-PRIVACY-009 reconciliation and execution gate', () => {
     expect(failedBeforeSubmission('swap', true, 'CLOAK_REVIEW_EXPIRED')).toBe(false);
   });
 
+  // BUILD-FLOFI-PRODUCT-POLISH-006 (P10): a run that stopped before anything was signed says why, so the person knows what to do next.
+  it('names a refusal before any signature: declined in the wallet, Cloak unreachable, or refused', async () => {
+    const { preSignatureCode } = await import('./operations');
+    for (const cause of [new Error('User rejected the request'), new Error('FLOFI_WALLET_REJECTED'), new Error('User cancelled the request'), 'user denied message signature'])
+      expect(preSignatureCode(cause)).toBe('CLOAK_SIGNATURE_REJECTED');
+    for (const cause of [new TypeError('Failed to fetch'), new TypeError('Load failed'), new Error('NetworkError when attempting to fetch resource.')])
+      expect(preSignatureCode(cause)).toBe('CLOAK_RELAY_UNREACHABLE');
+    // Anything else keeps the generic refusal (never a guess at the cause).
+    for (const cause of [new Error('Relay returned an unsafe viewing-key challenge'), new Error('proof generation failed'), new Error('Proof cancelled'),
+      new TypeError("Cannot read properties of undefined (reading 'network')"), undefined, null])
+      expect(preSignatureCode(cause)).toBe('CLOAK_OPERATION_REFUSED');
+    // Once the wallet signed a message (a deposit's viewing-key registration), a failed fetch is never told as "nothing was signed".
+    expect(preSignatureCode(new TypeError('Failed to fetch'), true)).toBe('CLOAK_OPERATION_REFUSED');
+    expect(preSignatureCode(new Error('User rejected the request'), true)).toBe('CLOAK_SIGNATURE_REJECTED');
+  });
+
+  // BUILD-FLOFI-PRODUCT-POLISH-006 (P08): one validation state at a time, from the verified range only.
+  it('tells below the minimum from more than is available, and allows a Review only for an amount in range', async () => {
+    const { amountValidity } = await import('../appv2/private-balance');
+    const usdc = { minimum: 1_000_000n, maximum: 522_336n };
+    // The owner-reported case: 1.1 USDC with 0.522336 USDC in the wallet is insufficient, not "below the minimum".
+    expect(amountValidity('deposit', 1_100_000n, usdc)).toBe('insufficient');
+    expect(amountValidity('deposit', 500_000n, { minimum: 1_000_000n, maximum: 5_000_000n })).toBe('below-minimum');
+    expect(amountValidity('deposit', 1_000_000n, { minimum: 1_000_000n, maximum: 5_000_000n })).toBe('ready');
+    expect(amountValidity('deposit', 5_000_000n, { minimum: 1_000_000n, maximum: 5_000_000n })).toBe('ready');
+    expect(amountValidity('deposit', 10_000_000n, { minimum: 10_000_000n, maximum: 998_546_450n })).toBe('ready');
+    expect(amountValidity('deposit', 9_999_999n, { minimum: 10_000_000n, maximum: 998_546_450n })).toBe('below-minimum');
+    expect(amountValidity('deposit', null, usdc)).toBe('empty');
+    expect(amountValidity('deposit', undefined, usdc)).toBe('invalid');
+    expect(amountValidity('deposit', 0n, usdc)).toBe('invalid');
+    // No verified range yet (reading, or unreadable): no state, so nothing can be reviewed.
+    expect(amountValidity('deposit', 1_000_000n, null)).toBeNull();
+    // A spend under its minimum is not a valid amount (the minimum wording is a deposit's).
+    expect(amountValidity('withdraw', 1n, { minimum: 10n, maximum: 100n })).toBe('invalid');
+    expect(amountValidity('transfer', 101n, { minimum: 10n, maximum: 100n })).toBe('insufficient');
+  });
+
   it('records a deposit signature again when its wallet re-signs, and settles it from the note when that signature never appears', async () => {
     vi.stubGlobal('location', { origin: 'https://staging.flofi.test' });
     rpcReplies(null);

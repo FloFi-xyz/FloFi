@@ -5,6 +5,7 @@
 import { PrivateSteps } from '../components/cloak-workflow';
 import { PrivateSchedules, ScheduleButton } from './private-schedules';
 import { useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { SOLANA_MAINNET_CHAIN, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import { useProductBootstrap } from '../state/product-bootstrap';
 import { useJupiter } from '../state/jupiter-store';
@@ -234,7 +235,8 @@ function CloakPanel({ language, revision, prices, unlock }:
     setConfirmForget(null);
     try { await forgetCloakRecords(includeOpen); } catch (cause) { if (cause instanceof Error && cause.message === 'CLOAK_OPERATION_OPEN') setConfirmForget('open'); }
   }
-  return <section className={styles.panel} aria-labelledby={title}>
+  // Private figures (holdings, totals, availability and its validation text) are never captured by product analytics, as on Chat and Canvas.
+  return <section className={`ph-no-capture ${styles.panel}`} aria-labelledby={title}>
     <div className={styles.panelHead}>
       <h2 className={styles.panelTitle} id={title}>{pt ? 'Saldo privado' : 'Private balance'} · Cloak</h2>
       <span className={styles.monoLine}>Solana{cloak.address ? ` · ${shortAddress(cloak.address)}` : ''}</span>
@@ -252,7 +254,7 @@ function CloakPanel({ language, revision, prices, unlock }:
       </div>
       {running && <p role="status" className={styles.note}>{pt ? 'Aguarde o resultado antes de bloquear ou atualizar.' : 'Wait for the result before locking or refreshing.'}</p>}
       {/* Announced, not kept on screen: once unlocked, the Refresh and Lock buttons already say so. */}
-      <p role="status" className={cloak.status === 'ready' ? styles.srOnly : styles.note}>{cloak.status === 'unlocking' ? pt ? 'Confirme as duas mensagens na carteira e volte ao FloFi.' : 'Confirm both messages in your wallet and return to FloFi.' : busy ? pt ? 'Verificando seu saldo privado…' : 'Checking your private balance…' : cloak.status === 'ready' ? pt ? 'Conta privada desbloqueada.' : 'Private account unlocked.' : ''}</p>
+      <p role="status" className={cloak.status === 'ready' ? styles.srOnly : styles.note}>{cloak.status === 'unlocking' ? pt ? 'Confirme carteira privada' : 'Confirm private wallet' : busy ? pt ? 'Verificando seu saldo privado…' : 'Checking your private balance…' : cloak.status === 'ready' ? pt ? 'Conta privada desbloqueada.' : 'Private account unlocked.' : ''}</p>
       {(cloak.status === 'failed' || cloak.status === 'ready' && !cloak.scan) && <CloakFailure code={cloak.code} language={language}/>}
       {cloak.linkedReads && <p className={styles.note}>{pt ? 'As leituras da Solana usam a sua sessão até você bloquear a conta privada.' : 'Solana reads use your session until you lock the private account.'}</p>}
       {cloak.receiveAddress && <Receive key={cloak.receiveAddress} address={cloak.receiveAddress} pt={pt}/>}
@@ -350,6 +352,8 @@ const MESSAGES: Record<string, [string, string]> = {
   CLOAK_BATCH_SIZE_INVALID: ['A batch has between 1 and 50 payees.', 'Um lote tem de 1 a 50 destinatários.'],
   // BUILD-PRIVACY-009 P01: each stage of unlock and recovery says what stopped, without technical detail beyond the code line.
   CLOAK_SIGNATURE_REJECTED: ["Signature declined. Try again whenever you're ready.", 'Assinatura recusada. Tente novamente quando quiser.'],
+  // P10: Cloak's service did not answer before the wallet was asked (nothing was signed or sent).
+  CLOAK_RELAY_UNREACHABLE: ['FloFi could not reach Cloak or the Solana network before asking your wallet. Nothing was signed or sent. Close and simulate again to retry.', 'A FloFi não conseguiu falar com o Cloak ou com a rede Solana antes de pedir a assinatura. Nada foi assinado nem enviado. Feche e simule de novo para tentar.'],
   CLOAK_SIGNATURE_FAILED: ['The wallet did not return a signature. Try again.', 'A carteira não devolveu uma assinatura. Tente de novo.'],
   CLOAK_WALLET_RESPONSE_INVALID: ['The wallet returned a signature for a different message. This wallet cannot unlock a Cloak account.',
     'A carteira devolveu uma assinatura de outra mensagem. Esta carteira não consegue desbloquear uma conta Cloak.'],
@@ -507,9 +511,31 @@ type Share = typeof percentages[number];
 type AmountSource = { scan: ReturnType<typeof useCloak>['scan']; wallet: string; kind: OperationIntent['kind']; asset: PrivacyAsset };
 type Available = AmountSource & ({ code: string } | { range: AmountRange; portion: (share: Share) => bigint | null });
 
+/**
+ * BUILD-FLOFI-PRODUCT-POLISH-006 (P06): a mounted card reads its balances again when the person comes back to the page (another tab, the wallet
+ * extension, an app switch on a phone): funds added to the public wallet elsewhere then show without recreating the card. At most once per
+ * `RETURN_MIN_MS`, and only on return, never on a timer: no polling and no read while the page stays out of view.
+ */
+const RETURN_MIN_MS = 5_000;
+function useReturnTick() {
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    let last = Date.now();
+    const back = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - last < RETURN_MIN_MS) return;
+      last = Date.now(); setTick(value => value + 1);
+    };
+    window.addEventListener('focus', back); document.addEventListener('visibilitychange', back);
+    return () => { window.removeEventListener('focus', back); document.removeEventListener('visibilitychange', back); };
+  }, []);
+  return tick;
+}
+
 // Keep the selection, never an old derived quantity, across a refreshed scan or an encrypted reopen.
 function useAvailable({ scan, wallet, kind, asset }: AmountSource) {
   const [result, setResult] = useState<Available | null>(null);
+  // P06: a public source balance (a deposit) is read again on return to the page; a private balance follows the account's own refresh (scan).
+  const tick = useReturnTick(), returned = kind === 'deposit' ? tick : 0;
   useEffect(() => {
     const account = cloakAccountFor(wallet);
     if (!account || !scan) return;
@@ -524,14 +550,46 @@ function useAvailable({ scan, wallet, kind, asset }: AmountSource) {
       if (!controller.signal.aborted) setResult({ ...source, code: cause instanceof Error ? cause.message : 'CLOAK_UNAVAILABLE' });
     });
     return () => controller.abort();
-  }, [wallet, scan, kind, asset]);
+  }, [wallet, scan, kind, asset, returned]);
+  // The figures shown meanwhile are the last ones read for this card: a re-read never blanks them into "Checking balance…".
   const current = result && result.wallet === wallet && result.scan === scan && result.kind === kind && result.asset === asset ? result : null;
   return { current, invalidate: (code: string) => setResult(previous => previous === current ? { scan, wallet, kind, asset, code } : previous) };
 }
 
-export function OperationComposer({ language, wallet, fixedKind, initial, beforeSign, onChangeSeed, blocked, onSettled, reviewIn }:
+/**
+ * BUILD-FLOFI-PRODUCT-POLISH-006 (P08): where an entered amount stands against the verified range of its card, one state at a time.
+ * - `empty`: nothing entered yet; `invalid`: not an amount; `below-minimum`: under Cloak's minimum (deposits: 0.01 SOL, 1 USDC, USDT or BRS);
+ * - `insufficient`: more than is available (a deposit's maximum is the public balance, less the network fees and rent its SOL must keep);
+ * - `ready`: within the range, so the Review may be asked for. Without a range (still reading, or unreadable) there is no state.
+ * An amount over the maximum is "insufficient" even when the maximum is itself under the minimum: the person is told what they have.
+ */
+export type AmountValidity = 'empty' | 'invalid' | 'below-minimum' | 'insufficient' | 'ready';
+export function amountValidity(kind: OperationIntent['kind'], entered: bigint | null | undefined, range: AmountRange | null): AmountValidity | null {
+  if (!range) return null;
+  if (entered === null) return 'empty';
+  if (entered === undefined || entered <= 0n) return 'invalid';
+  if (entered > range.maximum) return 'insufficient';
+  if (entered < range.minimum) return kind === 'deposit' ? 'below-minimum' : 'invalid';
+  return 'ready';
+}
+function insufficientText(kind: OperationIntent['kind'], maximum: bigint, asset: PrivacyAsset, language: Language) {
+  const pt = language === 'PT', amount = `${show(maximum, asset, language)} ${asset}`;
+  if (kind === 'deposit') return asset === 'SOL'
+    ? pt ? `Saldo insuficiente. Disponível: ${amount} (após taxas de rede e aluguel).` : `Insufficient balance. Available: ${amount} (after network fees and rent).`
+    : pt ? `Saldo insuficiente. Disponível: ${amount}.` : `Insufficient balance. Available: ${amount}.`;
+  return pt ? `Saldo privado insuficiente. Disponível: ${amount}.` : `Insufficient private balance. Available: ${amount}.`;
+}
+function minimumText(kind: OperationIntent['kind'], minimum: bigint, asset: PrivacyAsset, language: Language) {
+  const amount = `${show(minimum, asset, language)} ${asset}`;
+  if (kind !== 'deposit') return language === 'PT' ? `Valor mínimo: ${amount}.` : `Minimum amount: ${amount}.`;
+  return language === 'PT' ? `Depósito mínimo: ${amount}.` : `Minimum deposit: ${amount}.`;
+}
+
+export function OperationComposer({ language, wallet, fixedKind, initial, beforeSign, onChangeSeed, blocked, onSettled, reviewIn, reviewHost }:
   { language: Language; wallet: string; fixedKind?: boolean; initial?: ComposerSeed; onChangeSeed?: (seed: CloakSeed) => void; blocked?: boolean; beforeSign?: BeforeSign; onSettled?: (record: OperationRecord) => void;
-    reviewIn?: ReviewIn | undefined }) {
+    reviewIn?: ReviewIn | undefined;
+    /** P09: where a Canvas card's Review is drawn (the private Canvas's dock); absent, the Review stays under the card's fields (Chat, Portfolio). */
+    reviewHost?: HTMLElement | null | undefined }) {
   const pt = language === 'PT', id = useId(), formId = id + '-form';
   const [kind, setKind] = useState<OperationIntent['kind']>(initial?.kind ?? 'deposit');
   const [asset, setAsset] = useState<PrivacyAsset>(initial?.asset ?? 'USDC');
@@ -580,7 +638,22 @@ export function OperationComposer({ language, wallet, fixedKind, initial, before
     }
     finally { setPreparing(false); }
   }
-  const reviewDisabled = !!blocked || !!plan || preparing || running || authorizing || status !== 'ready' || !ready || ready.range.maximum < ready.range.minimum || !displayed.trim();
+  // P08: the one state the entered amount is in, from verified figures only (the range read for this card), so the message and the action agree.
+  const entered = (() => {
+    if (selected !== null) return selected;
+    const text = displayed.trim().replace(',', '.');
+    if (!text) return null;
+    try { return BigInt(parseTokenAmount(text, decimalsOf(effectiveAsset))); } catch { return undefined; }
+  })();
+  const validity = amountValidity(kind, entered, ready?.range ?? null);
+  // A Review whose amount no longer fits what the wallet or the account now holds (read again on return) is withdrawn, never authorized.
+  useEffect(() => {
+    if (plan && !authorizing && ready && plan.kind === 'deposit' && plan.amount > ready.range.maximum) { setPlan(null); setError('CLOAK_REVIEW_CHANGED'); }
+  }, [plan, ready, authorizing]);
+  // A Review that is gone (closed, or withdrawn by an edit once its step was released) no longer holds the card: the next Review can start.
+  // A live run is still held by `running`, by the journal's claim and by the workflow step, never by this flag alone.
+  useEffect(() => { if (!plan) setAuthorizing(false); }, [plan]);
+  const reviewDisabled = !!blocked || !!plan || preparing || running || authorizing || status !== 'ready' || !ready || validity !== 'ready';
   useReviewIn(reviewIn, initial?.scheduled ? null : { form: formId, batch: false, disabled: reviewDisabled, busy: preparing });
   return <div className={styles.panelBody}>
     <form id={formId} className={styles.privateFields} aria-labelledby={id} onSubmit={event => { event.preventDefault(); void prepare(); }}>
@@ -599,13 +672,16 @@ export function OperationComposer({ language, wallet, fixedKind, initial, before
           }}/>}
         <label><span className={styles.srOnly}>{pt ? 'Valor' : 'Amount'}</span>
           <input className={styles.select} inputMode="decimal" autoComplete="off" value={displayed} placeholder={kind === 'withdraw' ? pt ? 'Valor ou tudo' : 'Amount or max' : pt ? 'Valor' : 'Amount'}
+            aria-describedby={id + '-available'} aria-invalid={validity === 'insufficient' || validity === 'below-minimum' || validity === 'invalid' || undefined}
             onChange={event => changeAmount(event.target.value)}/> {effectiveAsset}</label>
       </div>
-      <div className={styles.note} data-private-available="" role="status">
-        {ready ? <>
+      <div className={styles.note} id={id + '-available'} data-private-available="" role="status">
+        {ready ? validity === 'insufficient' ? <span data-private-validity="insufficient">{insufficientText(kind, ready.range.maximum, effectiveAsset, language)}</span>
+          : validity === 'below-minimum' ? <span data-private-validity="below-minimum">{minimumText(kind, ready.range.minimum, effectiveAsset, language)}</span>
+          : <>
           {kind === 'deposit' ? pt ? 'Disponível na carteira' : 'Available in wallet' : kind === 'withdraw' ? pt ? 'Saque líquido disponível' : 'Available after fees' : pt ? 'Saldo privado disponível' : 'Available privately'}
           {' · '}{show(ready.range.maximum, effectiveAsset, language)} {effectiveAsset}
-          {kind === 'deposit' && ready.range.maximum < ready.range.minimum && ' · ' + failure('CLOAK_DEPOSIT_BELOW_MINIMUM', pt)}
+          {validity === 'invalid' && ' · ' + failure('CLOAK_AMOUNT_INVALID', pt)}
         </> : available && 'code' in available ? <>
           {failure(available.code, pt)} {pt ? 'Atualize o saldo para tentar de novo.' : 'Refresh the balance to try again.'}
         </> : pt ? 'Verificando saldo…' : 'Checking balance…'}
@@ -627,8 +703,12 @@ export function OperationComposer({ language, wallet, fixedKind, initial, before
       </fieldset>
     </form>
     {!beforeSign && <ScheduleButton expanded={!!initial?.scheduled} seed={{ ...initial?.frequency ? { frequency: initial.frequency } : {}, kind, asset: effectiveAsset, amount: displayed, recipient, output, slippage }} language={language}/>}
-    {plan && <OperationReview stale={reviewedScan !== scan} key={plan.id} {...beforeSign ? { beforeSign } : {}} plan={plan} language={language} onDone={record => { onSettled?.(record); }}
-      onAuthorizing={setAuthorizing} onCancel={() => { setAuthorizing(false); setPlan(null); }}/>}
+    {plan && (review => reviewHost ? createPortal(review, reviewHost) : review)(<OperationReview stale={reviewedScan !== scan} key={plan.id} {...beforeSign ? { beforeSign } : {}} plan={plan} language={language} onDone={record => { onSettled?.(record); }}
+      onAuthorizing={setAuthorizing} onReviewAgain={() => void prepare()} onCancel={() => {
+        setAuthorizing(false); setPlan(null);
+        // In the Canvas dock the Review disappears with its focus: the footer action that opened it takes the focus back.
+        if (reviewHost) requestAnimationFrame(() => document.querySelector<HTMLElement>(`button[form="${CSS.escape(formId)}"]`)?.focus());
+      }}/>)}
   </div>;
 }
 
@@ -652,7 +732,9 @@ export function disclosure(kind: OperationIntent['kind'], pt: boolean) {
   }
 }
 
-export function OperationReview({ plan, language, onDone, beforeSign, onCancel, stale, onAuthorizing }: { stale?: boolean; beforeSign?: BeforeSign; plan: OperationPlan; language: Language; onDone: (record: OperationRecord) => void; onCancel: () => void;
+export function OperationReview({ plan, language, onDone, beforeSign, onCancel, onReviewAgain, stale, onAuthorizing }: { stale?: boolean; beforeSign?: BeforeSign; plan: OperationPlan; language: Language;
+  /** P05: an expired Review's one action prepares a new Review from the same draft; without it, the Review only closes. */
+  onReviewAgain?: () => void; onDone: (record: OperationRecord) => void; onCancel: () => void;
   /** True from Authorize until the Review is closed, or back at Review after a refusal that sent nothing. */
   onAuthorizing?: (authorizing: boolean) => void }) {
   const pt = language === 'PT', title = useId();
@@ -666,7 +748,11 @@ export function OperationReview({ plan, language, onDone, beforeSign, onCancel, 
   // The Review appears below the form: focus goes to it once, so keyboard and screen-reader users land on what they asked for.
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { heading.current?.focus(); }, []);
+  // P10: one authorization at a time, decided synchronously at the click (a second click before React re-renders starts nothing).
+  const inFlight = useRef(false);
   async function authorize() {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setStage('running'); setError(null); onAuthorizing?.(true);
     try {
       // Every refusal that needs no record comes first, so it cannot use up what `beforeSign` claims.
@@ -676,6 +762,7 @@ export function OperationReview({ plan, language, onDone, beforeSign, onCancel, 
       if (settled.state === 'FAILED') await release?.().catch(() => undefined);
       setRecord(settled); setStage('done'); onDone(settled);
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'CLOAK_UNAVAILABLE'); setStage('review'); onAuthorizing?.(false); }
+    finally { inFlight.current = false; }
   }
   return <section className={styles.panelBody} aria-labelledby={title}>
     <h3 id={title} ref={heading} tabIndex={-1} className={styles.panelTitle}>{pt ? 'Revisão' : 'Review'}</h3>
@@ -686,13 +773,19 @@ export function OperationReview({ plan, language, onDone, beforeSign, onCancel, 
       : 'Your wallet signs the deposit and a message that registers your account with Cloak.' : pt
       ? 'A carteira assina uma mensagem para confirmar este pedido ao Cloak. Na primeira vez, o Cloak também pode pedir uma assinatura para registrar a sua conta.'
       : 'Your wallet signs a message to confirm this request to Cloak. The first time, Cloak may also ask for a signature to register your account.'}</p>}
+    {/* P09/P10: the action, its progress and its outcome stay together; in the Canvas review dock this group stays in view at its foot. */}
+    <div className={styles.reviewActions} data-review-actions="">
     {stage === 'review' && <div className={styles.headActions}>
-      <button type="button" className={styles.primary} disabled={expired || running || status !== 'ready'} onClick={() => void authorize()}>{pt ? 'Autorizar na carteira' : 'Authorize in wallet'}</button>
-      <button type="button" className={styles.outline} onClick={onCancel}>{pt ? 'Cancelar' : 'Cancel'}</button>
+      {/* An expired Review offers the new Review it needs (the draft and its values are kept); it never authorizes the old one. */}
+      {expired ? <button type="button" className={styles.primary} onClick={onReviewAgain ?? onCancel}>{onReviewAgain ? pt ? 'Simular de novo' : 'Simulate again' : pt ? 'Revisar de novo' : 'Review again'}</button>
+        : <button type="button" className={styles.primary} disabled={running || status !== 'ready'} aria-busy={running || undefined} onClick={() => void authorize()}>{pt ? 'Autorizar na carteira' : 'Authorize in wallet'}</button>}
+      {!expired && <button type="button" className={styles.outline} onClick={onCancel}>{pt ? 'Cancelar' : 'Cancel'}</button>}
       {/* The ticking number is for the eyes only; a screen reader hears the expiry once, when it happens. */}
       <span className={styles.monoLine} aria-hidden="true">{expired ? pt ? 'Revisão expirada' : 'Review expired' : `${pt ? 'Expira em' : 'Expires in'} ${Math.max(0, Math.ceil((plan.expiresAt - now) / 1000))} s`}</span>
       <span role="status" className={styles.srOnly}>{expired ? pt ? 'Revisão expirada. Revise de novo.' : 'Review expired. Review again.' : ''}</span>
     </div>}
+    {/* P10: a refusal before the wallet was asked is said beside the action it answers, never below the outcome area. */}
+    {error && <p role="alert" className={styles.note}>{failure(error, pt)}</p>}
     <div role="status">
       {stage === 'running' && <p className={styles.note}>{pt ? 'Em andamento' : 'In progress'}{step ? ` · ${step}` : ''}</p>}
       {record && <p><span className={styles.pill} data-tone={tone(record.state)}>{stateLabel(record.state, pt)}</span>
@@ -702,7 +795,7 @@ export function OperationReview({ plan, language, onDone, beforeSign, onCancel, 
       {record?.code && record.state !== 'FINALIZED' && <p className={styles.note}>{failure(record.code, pt)}</p>}
     </div>
     {record && <button type="button" className={styles.outline} onClick={onCancel}>{pt ? 'Fechar' : 'Close'}</button>}
-    {error && <p role="alert" className={styles.note}>{failure(error, pt)}</p>}
+    </div>
   </section>;
 }
 
@@ -828,9 +921,9 @@ export function batchDestination(recipient: string): 'private' | 'public' | 'inv
   return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(text) ? 'public' : 'invalid';
 }
 
-export function BatchComposer({ language, initialLines = '', initialAsset = 'USDC', expanded = false, beforeSign, blocked, onChangeSeed, onFinalized, initialEqual = '', scheduleOnly = false, frequency, reviewIn }:
+export function BatchComposer({ language, initialLines = '', initialAsset = 'USDC', expanded = false, beforeSign, blocked, onChangeSeed, onFinalized, initialEqual = '', scheduleOnly = false, frequency, reviewIn, reviewHost }:
   { language: Language; initialLines?: string; initialAsset?: PrivacyAsset; expanded?: boolean; beforeSign?: BeforeSign; blocked?: boolean; onChangeSeed?: (seed: CloakSeed) => void; onFinalized?: () => void; initialEqual?: string; scheduleOnly?: boolean; frequency?: CloakSeed['frequency'];
-    reviewIn?: ReviewIn | undefined }) {
+    reviewIn?: ReviewIn | undefined; reviewHost?: HTMLElement | null | undefined }) {
   const pt = language === 'PT', id = useId(), formId = id + '-form';
   const [open, setOpen] = useState(expanded || Boolean(initialLines)), [asset, setAsset] = useState<PrivacyAsset>(initialAsset);
   const [rows, setRows] = useState<BatchRow[]>(() => batchRows(initialLines, initialEqual)), [batch, setBatch] = useState<BatchPlan | null>(null);
@@ -951,11 +1044,11 @@ export function BatchComposer({ language, initialLines = '', initialAsset = 'USD
         ? 'Pagamentos para endereços cloak_ são privados. Pagamentos para endereços Solana comuns são saques públicos: o destino e o valor ficam visíveis na rede. Os pagamentos são enviados um por vez, cada um com sua aprovação na carteira; se um não for finalizado, os seguintes não começam.'
         : 'Payments to cloak_ addresses are private. Payments to ordinary Solana addresses are public withdrawals: the destination and the amount are visible on chain. Payments are sent one at a time, each with its own wallet approval; if one is not finalized, the ones after it do not start.'}</p>
       {!scheduleOnly && !reviewIn && <button type="submit" className={styles.primary} disabled={reviewDisabled}>{busy && !batch ? pt ? 'Preparando…' : 'Preparing…' : pt ? 'Revisar lote' : 'Review batch'}</button>}
-      {error && <p role="alert" className={styles.note}>{failure(error, pt)}</p>}
+      {error && !(reviewHost && batch) && <p role="alert" className={styles.note}>{failure(error, pt)}</p>}
       </fieldset>
     </form>
     {!beforeSign && <ScheduleButton expanded={scheduleOnly} seed={{ ...frequency ? { frequency } : {}, kind: 'batch', asset, lines, amount: '' }} language={language}/>}
-    {batch && <section aria-label={pt ? 'Revisão do lote' : 'Batch review'}>
+    {batch && (review => reviewHost ? createPortal(review, reviewHost) : review)(<section aria-label={pt ? 'Revisão do lote' : 'Batch review'}>
       <h4 ref={heading} tabIndex={-1} className={styles.panelTitle}>{pt ? 'Revisão do lote' : 'Batch review'}</h4>
       <div className={styles.tableWrap} role="region" aria-label={pt ? 'Pagamentos do lote' : 'Batch payments table'} tabIndex={0}><table className={styles.table}><thead><tr><th scope="col">{pt ? 'Destinatário' : 'Payee'}</th><th scope="col">{pt ? 'Tipo' : 'Type'}</th>
         <th scope="col" className={styles.end}>{pt ? 'Recebe' : 'Receives'}</th><th scope="col" className={styles.end}>{pt ? 'Taxa' : 'Fee'}</th><th scope="col">{pt ? 'Status' : 'Status'}</th></tr></thead>
@@ -966,6 +1059,7 @@ export function BatchComposer({ language, initialLines = '', initialAsset = 'USD
           <td>{outcomes[i] ? <span className={styles.pill} data-tone={tone(outcomes[i]!.state)}>{stateLabel(outcomes[i]!.state, pt)}</span> : running === i ? pt ? 'Em andamento' : 'In progress' : pt ? 'Não iniciado' : 'Not started'}</td>
         </tr>)}</tbody></table></div>
       <p className={styles.monoLine}>{pt ? 'Total aos destinatários' : 'Total to payees'} · {show(batch.principal, batch.asset, language)} {batch.asset} · {pt ? 'Taxas do Cloak' : 'Cloak fees'} · {show(batch.fees, batch.asset, language)} {batch.asset}</p>
+      <div className={styles.reviewActions} data-review-actions="">
       <div className={styles.headActions}>
         <button type="button" className={styles.primary} disabled={blocked || busy || runningOperation || status !== 'ready' || expired || outcomes.length > 0} onClick={() => void run()}>{pt ? 'Autorizar pagamentos' : 'Authorize payments'}</button>
         <button type="button" className={styles.outline} disabled={busy} onClick={() => { setBatch(null); setOutcomes([]); }}>{pt ? 'Cancelar' : 'Cancel'}</button>
@@ -976,6 +1070,9 @@ export function BatchComposer({ language, initialLines = '', initialAsset = 'USD
         ? `${paid} de ${batch.plans.length} pagamentos finalizados. Confira o Histórico para recuperar os pagamentos restantes. Não repita o lote.`
         : `${paid} of ${batch.plans.length} payments finalized. Check History to recover outstanding payments. Do not repeat this batch.`}</p>}
       {paid !== null && paid === batch.plans.length && <p role="status" className={styles.note}>{pt ? 'Todos os pagamentos foram finalizados.' : 'Every payment was finalized.'}</p>}
-    </section>}
+      {/* In the dock the batch's own error is shown with its Review (the form it belongs to is on the Canvas card). */}
+      {reviewHost && error && <p role="alert" className={styles.note}>{failure(error, pt)}</p>}
+      </div>
+    </section>)}
   </div>;
 }

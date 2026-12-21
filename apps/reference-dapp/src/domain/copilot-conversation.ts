@@ -2963,7 +2963,7 @@ function authorSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kind:
   const saved = named ? { actions: sequenceActions, addresses: named, notes: [] as readonly string[], id: null }
     : savedRecipientFor(sequenceActions, state, env, language, intent, extras, segmentText(state), new Set(), masked(segmentText(state)));
   if ('result' in saved) return saved.result;
-  const actions = saved.actions, notes = [...notesIn, ...saved.notes, ...extras.market ? marketExecutionNotes(extras.market.tokens, extras.market.kept, language) : []];
+  const actions = saved.actions, notes = [...notesIn, ...saved.notes, ...extras.market ? marketExecutionNotes(extras.market.tokens, extras.market.kept, language, sequenceActions.every(action => action.type === 'SWAP')) : []];
   const final = [...actions].reverse().find(action => action.type === 'TRANSFER' || action.type === 'BRIDGE');
   if (saved.id && final && final.recipient === null)
     return refused(state, m, ASSIST_COPY[language].recipientNotUsed(recipients.find(recipient => recipient.id === saved.id)?.label ?? ''));
@@ -3753,7 +3753,8 @@ function author(intent: CopilotIntentV2, actions: readonly CopilotAction[], comp
   // CG-005: the fields FloFi set from its market data (exact mints, the Solana side) are its own provenance, and the proposal says which token it uses.
   if (extras.market) {
     carriedIn = new Set([...carriedIn, ...extras.market.carried]);
-    notes = [...notes, ...marketExecutionNotes(extras.market.tokens, extras.market.kept, language)];
+    // P01: a swap's answer keeps each token's identity line, not the general market-data disclaimer (as `authorSequence` does).
+    notes = [...notes, ...marketExecutionNotes(extras.market.tokens, extras.market.kept, language, actions.length > 0 && actions.every(action => action.type === 'SWAP'))];
   }
   // BUILD-BASE-001: the conversation (CopilotIntentV2) authors on the catalog networks too. PR B: with the verified Orca price and the funding swap.
   // BUILD-CHAT-LEARNING-001: learned vocabulary may only widen which networks/tokens the user named (see `Grounding.lexicon`).

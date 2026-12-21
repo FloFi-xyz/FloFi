@@ -60,7 +60,7 @@ describe('BUILD-BASE-001 Base asset catalog (Uniswap Labs Default Token List pol
     // BUILD-BASE-001 (intentional change, owner addendum): a reviewed-prefix `logoURI` is kept as presentation metadata; pinned assets keep none,
     // except BUILD-NORA-001's BRS, which carries Nora's own published logo under Nora's own rule.
     expect(Object.fromEntries(catalog.assets.filter(asset => asset.logoUrl !== null).map(asset => [asset.symbol, asset.logoUrl]))).toEqual({
-      BRS: 'https://static.nora.finance/brs/icon.png', cbBTC: 'https://assets.coingecko.com/coins/images/40143/standard/cbbtc.webp', AERO: 'https://basescan.org/token/images/aerodrome_32.png',
+      BRS: 'https://static.nora.finance/brs/icon.svg', cbBTC: 'https://assets.coingecko.com/coins/images/40143/standard/cbbtc.webp', AERO: 'https://basescan.org/token/images/aerodrome_32.png',
       DEGEN: 'https://assets.coingecko.com/coins/images/34515/large/android-chrome-512x512.png?1706198225',
       ZORA: 'https://coin-images.coingecko.com/coins/images/54693/large/zora.jpg?1741094751' });
     expect(catalog.assets.slice(4).every(asset => asset.assetClass === 'TOKEN' && asset.kind === 'ERC20' && asset.stock === null &&

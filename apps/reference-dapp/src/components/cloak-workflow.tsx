@@ -197,7 +197,26 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
       } else setMessage(pt ? 'A confirmação ainda não chegou.' : 'Still waiting for confirmation.');
     } catch { setMessage(pt ? 'Não foi possível verificar.' : 'Could not verify the outcome.'); }
   }
-  const context = useContext(PrivateChatHost), chat = context?.host, { open } = useCanvasState();
+  /**
+   * BUILD-FLOFI-PRODUCT-POLISH-006 (P10): an operation that ended FAILED is final (refused before submission, or reconciled as failed). The step
+   * it reserved is released by the same rule as "Check outcome": the journal's own `stepStatus` 'retry' (one non-batch record, FAILED or
+   * CANCELLED), after the same balance refresh, so its draft can be reviewed again at once. An open outcome (AUTHORIZED, SUBMITTED, UNCERTAIN)
+   * is never released here and stays with reconciliation. The outcome stays on screen until it is closed.
+   */
+  async function releaseUnsent(index: number) {
+    if (!account || !locked.current) return;
+    const token = generation.current;
+    try {
+      await refreshCloak();
+      const status = await account.journal.stepStatus(id, index);
+      account.check();
+      if (token !== generation.current || !locked.current || status !== 'retry') return;
+      generation.current++;
+      locked.current = false;
+      setHeld(false);
+    } catch { /* "Check outcome" remains available. */ }
+  }
+  const context = useContext(PrivateChatHost), chat = context?.host, dock = context?.dock ?? null, { open } = useCanvasState();
   // A step being authorized, held or executed stays where its Review started (Chat or Canvas): moving it would remount the Review
   // while the operation goes on, and the person would lose its live stage and outcome.
   const busy = claiming || held || running, [placedOpen, setPlacedOpen] = useState(open);
@@ -323,13 +342,15 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
       // step's fieldset, so a held, saving or claiming step is blocked explicitly (the fieldset alone would not stop a form-attribute submit).
       // Every Canvas card hides its own Review; only the current step's card reports to the footer.
       const reviewIn = !project || inline ? undefined : i === cursor ? (control: ReviewControl | null) => reportReview(i, control) : HIDDEN_REVIEW;
+      // P09: on the Canvas the current step's Review, figures and authorization are drawn in the dock under the Canvas, never inside the card.
+      const reviewHost = !project || inline || i !== cursor ? undefined : dock;
       const editor = <fieldset key={instance + ':' + id + ':' + i + action} disabled={held || saving} className={styles.panelBody}
         style={{ minWidth: 0, border: 0, padding: 0, margin: 0 }}>
         {!project && <legend>{i+1} · {label(action)}</legend>}
         {fields.kind === 'batch' ? <BatchComposer language={language} expanded initialAsset={fields.asset ?? 'USDC'} initialEqual={fields.amount ?? ''}
-          initialLines={fields.lines ?? ''} onChangeSeed={update} beforeSign={claim} blocked={!active || held || saving || claiming} onFinalized={advance} reviewIn={reviewIn}/>
+          initialLines={fields.lines ?? ''} onChangeSeed={update} beforeSign={claim} blocked={!active || held || saving || claiming} onFinalized={advance} reviewIn={reviewIn} reviewHost={reviewHost}/>
           : fields.kind !== 'balance' && <OperationComposer fixedKind={!!project} language={language} wallet={wallet} initial={{ ...fields, kind: fields.kind }}
-            onChangeSeed={update} beforeSign={claim} blocked={!active || held || saving || claiming} onSettled={record => { if (record.state === 'FINALIZED') advance(); }} reviewIn={reviewIn}/>}
+            onChangeSeed={update} beforeSign={claim} blocked={!active || held || saving || claiming} onSettled={record => { if (record.state === 'FINALIZED') advance(); else if (record.state === 'FAILED') void releaseUnsent(i); }} reviewIn={reviewIn} reviewHost={reviewHost}/>}
       </fieldset>;
       if (!project) return editor;
       if (inline) return <section key={i} className={entry.chatCard} data-selected={selected === i || undefined}

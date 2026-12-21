@@ -211,7 +211,9 @@ describe('native Solana swaps (Jupiter) of discovered tokens, by exact mint', ()
     expect(jupiter(researched.say('Swap 2 SOL into the token we just analyzed'))).toMatchObject({ from: 'SOL', to: `${WIF}@6`, amount: '2' });
     const pt = listed().say('Troque 10 USDC pelo segundo token')!;
     expect(jupiter(pt)).toMatchObject({ from: 'USDC', to: `${BONK}@5`, amount: '10' });
-    expect(pt.notes.join(' ')).toContain('dados de referência, não uma cotação');
+    // BUILD-FLOFI-PRODUCT-POLISH-006 (P01, intentional): a swap's answer keeps the token's identity line and drops the general market-data note.
+    expect(pt.notes.join(' ')).not.toContain('dados de referência, não uma cotação');
+    expect(pt.notes.join(' ')).toContain(BONK);
   });
 
   it('composes several discovered tokens as one existing sequence of Solana swaps (EN/PT)', () => {

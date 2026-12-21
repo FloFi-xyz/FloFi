@@ -15,6 +15,8 @@
 .title { margin: 0; font: 600 28px/1.2 var(--v2-font-sans); letter-spacing: -0.02em; color: var(--v2-ink); }
 .lede { margin: 6px 0 0; font: 400 14px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
 .headActions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* A Review's action, progress and outcome, kept together (the Canvas review dock keeps this group in view). */
+.reviewActions { display: grid; gap: 8px; justify-items: start; }
 .search {
   display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 14px;
   border: 1px solid var(--v2-line); border-radius: var(--v2-radius-sm); background: var(--v2-paper); color: var(--v2-muted);

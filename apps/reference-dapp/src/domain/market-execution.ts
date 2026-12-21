@@ -438,8 +438,12 @@ export const marketSellText = (language: Language): string => translate(language
 export const marketDecimalsText = (token: MarketTokenRef, language: Language): string => translate(language,
   'CoinGecko did not state the decimals of {0}, so FloFi cannot write an exact reference for it. Research it again, or write it as mint@decimals. Nothing was prepared.', mintLine(token, language));
 const KEPT: Readonly<Record<string, string>> = { amount: 'the amount', asset: 'the asset', network: 'the network' };
-/** What a proposal says about the token(s) it uses and about market data: identity by mint, decimals as stated, and no market figure as a quote. */
-export function marketExecutionNotes(tokens: readonly MarketTokenRef[], kept: readonly string[], language: Language): string[] {
+/**
+ * What a proposal says about the token(s) it uses and about market data: identity by mint, decimals as stated, and no market figure as a quote.
+ * `swap` (BUILD-FLOFI-PRODUCT-POLISH-006, P01): a swap's answer keeps each token's identity line but not the general market-data disclaimer
+ * (Simulate's quote and the Review state the transaction's own figures); a bridge or any other action keeps it.
+ */
+export function marketExecutionNotes(tokens: readonly MarketTokenRef[], kept: readonly string[], language: Language, swap = false): string[] {
   return [...tokens.map(token => chainOf(token) !== SOLANA_MAINNET_CHAIN
     ? token.address !== 'native' && verifiedSymbol(token) === null
       // Outside the official catalog (a bridge leg only): the contract address is the identity; a symbol a route provider shows is not verified.
@@ -450,7 +454,7 @@ export function marketExecutionNotes(tokens: readonly MarketTokenRef[], kept: re
       ? translate(language, '{0}: the token with this exact mint on Solana, from the market data in this conversation; {1} decimals as CoinGecko states them, checked on chain at Simulate.', mintLine(token, language), String(token.decimals))
       : translate(language, '{0}: the token with this exact mint on Solana, from the market data in this conversation.', mintLine(token, language))),
   ...kept.length ? [translate(language, 'Kept from your previous request: {0}.', kept.map(field => translate(language, KEPT[field] ?? field)).join(', '))] : [],
-  translate(language, 'Market figures shown in this conversation (CoinGecko prices, liquidity, volume) are reference data, not a quote: what this route delivers is set by its quote at Simulate and confirmed only by the executed result.')];
+  ...swap ? [] : [translate(language, 'Market figures shown in this conversation (CoinGecko prices, liquidity, volume) are reference data, not a quote: what this route delivers is set by its quote at Simulate and confirmed only by the executed result.')]];
 }
 /** The token label shown in replies, bounded (CoinGecko's text is data). */
 export const marketTokenText = (token: MarketTokenRef, language: Language): string => shownText(tokenLabel(token, language), 64) ?? token.address;

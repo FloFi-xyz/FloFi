@@ -801,7 +801,8 @@ function planSwap(a: CopilotSwapAction, g: Grounding): Plan {
     if (from === 'ETH' || to === 'ETH') notes.push([from, to].includes('WETH') ? m.wrapNote : m.nativeEthNote);
     if (network === 'BASE' && [from, to].every(symbol => symbol === 'USDC' || symbol === 'WETH'))
       return { sentence: `swap ${amount} ${from} to ${to} on Base slippage ${slippage} bps`, expect: 'ADD_SWAP', notes };
-    notes.push(m.catalogFundsNote(label));
+    // BUILD-FLOFI-PRODUCT-POLISH-006 (P01): a swap's answer no longer repeats who signs (the Review and the wallet request say it, for this
+    // transaction); it keeps the interpreted operation, its slippage and any note about an asset or network FloFi resolved for the person.
     return { sentence: `swap ${amount} ${from} to ${to} on ${label} slippage ${slippage} bps`, expect: 'ADD_CRYPTO_ACTION', notes };
   }
   const input = needAsset(a.inputAsset, g, 'swap', 'inputAsset'), output = needAsset(a.outputAsset, g, 'swap', 'outputAsset');

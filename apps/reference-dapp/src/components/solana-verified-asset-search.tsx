@@ -3,6 +3,7 @@
 /** Search the current Jupiter verified catalog; pinned shortcuts never masquerade as a full catalog. */
 import { useEffect, useState, type ReactNode } from 'react';
 import { SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
+import { hasRegisteredMark } from '../domain/asset-identity';
 import { loadSolanaAssetCatalog } from '../app/solana-asset-catalog-action';
 import { searchSolanaCatalog, registerSolanaDisplayCatalog, type SolanaAssetCatalog, type SolanaCatalogAsset } from '../domain/solana-asset-catalog';
 import { ProviderLogo, TokenBrandIcon } from './brand-icon';
@@ -43,7 +44,7 @@ export function SolanaVerifiedAssetSearch({ selected, onSelect, copy, accept }: 
       : <ul className="composer-stock-results" aria-label={copy.results}>
         {results.map(token => <li key={token.native ? 'native' : token.mint}><button type="button" className="composer-stock-option" aria-pressed={(token.native ? selected === 'SOL' : selected === `${token.mint}@${token.decimals}`)}
           data-selected={(token.native ? selected === 'SOL' : selected === `${token.mint}@${token.decimals}`) || undefined} onClick={() => onSelect(token.native ? 'SOL' : `${token.mint}@${token.decimals}`)}>
-          <span className="composer-stock-mark" aria-hidden="true">{token.logoUrl ? <ProviderLogo mark={{ kind: 'logo', src: token.logoUrl, fallback: { kind: 'monogram', text: token.symbol.slice(0, 2), hue: 160 } }}/> : <TokenBrandIcon symbol={token.symbol} network={SOLANA_MAINNET_CHAIN} address={token.native ? undefined : token.mint}/>}</span>
+          <span className="composer-stock-mark" aria-hidden="true">{token.logoUrl && !hasRegisteredMark(SOLANA_MAINNET_CHAIN, token.native ? null : token.mint) ? <ProviderLogo mark={{ kind: 'logo', src: token.logoUrl, fallback: { kind: 'monogram', text: token.symbol.slice(0, 2), hue: 160 } }}/> : <TokenBrandIcon symbol={token.symbol} network={SOLANA_MAINNET_CHAIN} address={token.native ? undefined : token.mint}/>}</span>
           <span>{token.symbol}</span>
           <span className="composer-stock-name numeric">{token.native ? 'Native SOL' : `${token.mint.slice(0, 4)}…${token.mint.slice(-4)}`}</span>
         </button></li>)}

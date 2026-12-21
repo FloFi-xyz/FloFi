@@ -290,7 +290,8 @@ const EN = {
   catalogUnavailable: (network: string) => `The official ${network} asset catalog is unavailable right now, so Flofi cannot check that token. Try again shortly.`,
   catalogTokenAmbiguous: (token: string, network: string) => `“${token}” names more than one token in the official ${network} catalog. Which one do you mean?`,
   catalogNameNote: (written: string, symbol: string, name: string, network: string) => `“${written}” is ${symbol} (${name}) in the official ${network} catalog.`,
-  // FIX-02: the signing boundary stays; the Mainnet-only product no longer repeats "real funds" on every authored step (Review discloses risk).
+  // FIX-02: the signing boundary stays on transfers, lending and liquidity; the Mainnet-only product no longer repeats "real funds" on every
+  // authored step (Review discloses risk). BUILD-FLOFI-PRODUCT-POLISH-006 (P01): a swap answer keeps only its operation and slippage.
   catalogFundsNote: (network: string) => `Your wallet signs every transaction on ${network} after your Review; Flofi never signs.`,
   catalogLiquidityNeeds: (network: string) => `To prepare this ${network} liquidity position, Flofi still needs both tokens and their maximum amounts (0 for none).`,
   catalogFeeUnsupported: (tiers: readonly string[]) => `This pool accepts the registered fee tiers ${tiers.join(', ')} percent only.`,

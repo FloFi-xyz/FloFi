@@ -29,6 +29,9 @@
 .prefsButton{width:44px;height:44px;border:0;border-radius:999px;background:transparent;color:var(--muted);display:flex;align-items:center;justify-content:center;cursor:pointer}
 .prefsButton:hover,.prefsButton[aria-expanded="true"]{background:var(--soft);color:var(--ink)}
 .prefsMenu{position:absolute;right:0;top:calc(100% + 8px);z-index:30;min-width:220px;padding:14px;border:1px solid var(--line);border-radius:20px;background:var(--paper);box-shadow:0 16px 40px rgba(4,27,61,.12)}
+/* BUILD-FLOFI-PRODUCT-POLISH-006 (P11): on a phone the header wraps (News joined it), so the menu spans the viewport under its button instead of
+   hanging off its right edge, wherever the button lands in the wrapped row. */
+@media(max-width:480px){.prefsMenu{position:fixed;top:auto;left:16px;right:16px;min-width:0;margin-top:8px}}
 .prefsMenu fieldset{margin:0;padding:0;border:0;display:grid;gap:6px}
 .prefsMenu legend{padding:0 4px 8px;font-family:var(--mono);font-size:12px;color:var(--muted)}
 .prefsOption{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 12px;border-radius:12px;font-size:16px;cursor:pointer}
@@ -467,3 +470,18 @@
   .studioNav{grid-template-columns:repeat(auto-fit,minmax(min(100%,138px),1fr));padding:10px}
   .studioPane{border-left:0;min-height:0}
 }
+/* BUILD-FLOFI-PRODUCT-POLISH-006 (P11): News. The listing reuses the Docs head, the guide cards' border and radius and the status pill; an
+   article reuses the Docs article column. */
+.newsPage{max-width:1240px;margin:0 auto;padding:32px var(--gutter) 96px;display:flex;flex-direction:column;gap:48px;box-sizing:content-box}
+.newsGrid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr));gap:20px}
+.newsCard{height:100%;border:1px solid var(--line);border-radius:24px;padding:28px;display:flex;flex-direction:column;align-items:flex-start;gap:14px}
+.newsCard h2{font-size:clamp(22px,2.2vw,28px);line-height:1.15;letter-spacing:-.025em}
+.newsCard>p:not(.newsMeta){font-size:16px;line-height:1.5;color:var(--muted);flex:1}
+.newsMeta{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;font-family:var(--mono);font-size:13px;color:var(--muted)}
+.newsTitle{font-size:clamp(36px,4.6vw,54px);line-height:1.04;letter-spacing:-.04em;overflow-wrap:anywhere}
+.newsByline{font-family:var(--mono);font-size:13px!important;color:var(--muted)}
+.newsList{margin:0;padding-left:22px;display:flex;flex-direction:column;gap:10px;font-size:17px;line-height:1.6}
+.newsList code{font-family:var(--mono);font-size:.88em;background:var(--soft);padding:2px 6px;border-radius:6px;overflow-wrap:anywhere}
+.newsList a{overflow-wrap:anywhere}
+.newsPage .article{max-width:760px}
+@media(max-width:700px){.newsPage{padding-top:16px;gap:32px}.newsCard{padding:22px}}
