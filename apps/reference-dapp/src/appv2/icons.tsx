@@ -12,6 +12,8 @@ export const paths = {
   sidebar: <><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></>,
   send: <path d="M12 19V5M6 11l6-6 6 6"/>,
   copy: <><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></>,
+  // BUILD-CLOAK-AUTHORIZATION-HOTFIX-001 (P03): a QR code (three finder squares and a few modules), for "show the QR" controls.
+  qr: <><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2v2h-2zM18 18h2v2h-2zM14 18h.01M18 14h2"/></>,
   check: <path d="M5 12.5l4.5 4.5L19 7.5"/>,
   updown: <path d="m7 10 5-5 5 5M7 14l5 5 5-5"/>,
   wallet: <><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18M16 14.5h2"/></>,

@@ -517,6 +517,11 @@ export function createAccountStore(db: Database, tenantId: string) {
       if (!current || current.organization !== organization.organization || current.user !== organization.user) return fail('ACCOUNT_WALLET_ORGANIZATION_CONFLICT');
       return current;
     },
+    /** BUILD-CLOAK-AUTHORIZATION-HOTFIX-001 (P01): the account whose wallet sign-in identity is this address in this tenant, or null. */
+    async walletIdentityHolder(kind: 'eip155' | 'solana', subject: string): Promise<string | null> {
+      return (await db.query<{ account_id: string }>('SELECT account_id FROM flofi_account_identities WHERE tenant_id=$1 AND kind=$2 AND subject=$3',
+        [tenantId, KIND_SQL[kind], subject])).rows[0]?.account_id ?? null;
+    },
     /** The account that holds a wallet address in this tenant, or null. */
     async walletHolder(ecosystem: WalletEcosystem, address: string): Promise<string | null> {
       return (await db.query<{ account_id: string }>('SELECT account_id FROM flofi_account_wallets WHERE tenant_id=$1 AND ecosystem=$2 AND address=$3',

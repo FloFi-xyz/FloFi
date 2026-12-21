@@ -22,12 +22,14 @@ import { exactTokenAmount, shortAddress } from '../domain/wallet-portfolio';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
 import styles from './page.module.css';
 import { AssetPicker } from './asset-picker';
+import { Icon, paths } from './icons';
 import { TokenBrandIcon } from '../components/brand-icon';
 import picker from './asset-picker.module.css';
 import entryStyles from './private-entry.module.css';
 import { useKeptPortfolio } from './portfolio-store';
 import { holdingsOn } from './picker-balances';
 import { usePrivateOperationRunning } from '../privacy/activity';
+import { DepositWalletStep, useDepositWallet } from './private-deposit-wallet';
 
 type Language = 'EN' | 'PT';
 export type PrivatePrices = Partial<Record<PrivacyAsset, { readonly usd: string; readonly observedAt: string }>>;
@@ -130,9 +132,17 @@ export function useCloakEligibility(address: string | null) {
     if (!ready || (address && cloakAccountFor(address) && cloakAccountFor(address)?.accountId !== conversationScope)) lockCloak();
   }, [ready, conversationScope, address]);
   useEffect(() => {
+    // Another wallet's proof locks the private account. BUILD-CLOAK-AUTHORIZATION-HOTFIX-001 (P01): the unlocked wallet proving itself (the deposit's
+    // ownership verification) changes no authority, since the keys are that wallet's: it keeps the account unlocked. A proof that names no
+    // address still locks.
+    const proofChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ namespace?: unknown; account?: unknown } | null>).detail;
+      if (detail?.namespace === 'solana' && typeof detail.account === 'string' && cloakAccountFor(detail.account)) return;
+      lockCloak();
+    };
     window.addEventListener('pagehide', lockCloak);
-    window.addEventListener(WALLET_PROOF_CHANGED, lockCloak);
-    return () => { window.removeEventListener('pagehide', lockCloak); window.removeEventListener(WALLET_PROOF_CHANGED, lockCloak); };
+    window.addEventListener(WALLET_PROOF_CHANGED, proofChanged);
+    return () => { window.removeEventListener('pagehide', lockCloak); window.removeEventListener(WALLET_PROOF_CHANGED, proofChanged); };
   }, []);
   return ready && (!active || active.accountId === conversationScope) ? { unlock: (signal: AbortSignal) => unlockCloak(session!, conversationScope!, signal), scope: conversationScope! } : null;
 }
@@ -224,32 +234,42 @@ export function UnlockButton({ language, unlock }: { language: Language; unlock:
     {pt ? 'Desbloquear conta privada' : 'Unlock private account'}</button>;
 }
 
-/** P09: the actual Cloak receiving address, shown only after the authorized unlock, with Copy; the QR is drawn locally on request. */
+/**
+ * P09: the actual Cloak receiving address, shown only after the authorized unlock. BUILD-CLOAK-AUTHORIZATION-HOTFIX-001 (P03): directly in the
+ * Portfolio's own container (no card of its own), one line truncated to fit, with compact icon actions: Copy (always the complete address) and
+ * the QR, drawn locally on request. What the address is for is said in the panel's "What stays private" disclosure.
+ */
 function Receive({ address, pt }: { address: string; pt: boolean }) {
-  const [qr, setQr] = useState(''), [status,setStatus] = useState(''), title = useId();
+  const [qr, setQr] = useState(''), [shown, setShown] = useState(false), [status, setStatus] = useState(''), [failed, setFailed] = useState(false), title = useId(), qrId = useId();
   // The confirmation is announced, then cleared, so a second Copy is announced again.
   useEffect(() => { if (!status) return; const timer = window.setTimeout(() => setStatus(''), 3_000); return () => window.clearTimeout(timer); }, [status]);
   async function copy() {
-    try { await navigator.clipboard.writeText(address); setStatus(pt ? 'Copiado' : 'Copied'); }
-    catch { setStatus(pt ? 'Copie o endereço manualmente.' : 'Copy the address manually.'); }
+    try { await navigator.clipboard.writeText(address); setFailed(false); setStatus(pt ? 'Endereço privado copiado' : 'Private address copied'); }
+    // Said on screen too, with the whole address shown wrapped to select by hand: nobody pastes an older clipboard believing it is this one.
+    catch { setFailed(true); setStatus(pt ? 'Não foi possível copiar. Selecione o endereço completo abaixo e copie manualmente.' : 'Copy failed. Select the full address below and copy it manually.'); }
   }
-  async function generate() {
+  async function toggleQr() {
+    const next = !shown;
+    setShown(next);
+    if (!next || qr) return;
     try { setQr(await (await import('qrcode')).toDataURL(address, { width: 192, margin: 4 })); }
-    catch { setStatus(pt ? 'QR indisponível.' : 'QR unavailable.'); }
+    catch { setShown(false); setFailed(false); setStatus(pt ? 'QR indisponível.' : 'QR unavailable.'); }
   }
+  const copyLabel = pt ? 'Copiar endereço privado completo' : 'Copy full private address', qrLabel = shown ? pt ? 'Ocultar QR do endereço privado' : 'Hide private address QR' : pt ? 'Mostrar QR do endereço privado' : 'Show private address QR';
   return <div className={styles.privateReceive} role="group" aria-labelledby={title} data-private-receive="">
     <span className={styles.statLabel} id={title}>{pt ? 'Endereço privado para receber' : 'Private receiving address'}</span>
-    <p className={styles.privateAddress}>{address}</p>
-    <div className={styles.headActions}>
-      <button type="button" className={styles.outline} onClick={() => void copy()}>{pt ? 'Copiar endereço' : 'Copy address'}</button>
-      <details onToggle={event => { if (event.currentTarget.open && !qr) void generate(); }}>
-        <summary className={styles.link}>{pt ? 'Mostrar QR' : 'Show QR'}</summary>
-        {qr && <img width={192} height={192} src={qr} alt={pt ? 'QR do endereço privado' : 'Private address QR'}/>}
-      </details>
-      <span role="status" className={styles.note}>{status}</span>
+    <div className={styles.privateReceiveRow}>
+      {/* One line: the start shrinks with an ellipsis and the last characters stay in view, so both ends can be checked. The text is the
+          whole address (start + end), for copying by hand and for screen readers. */}
+      <span className={styles.privateAddress} title={address} data-private-address=""><span className={styles.privateAddressHead}>{address.slice(0, -8)}</span><span>{address.slice(-8)}</span></span>
+      <button type="button" className={styles.privateIconButton} aria-label={copyLabel} title={copyLabel} data-private-copy="" onClick={() => void copy()}>
+        <Icon size={16}>{status === (pt ? 'Endereço privado copiado' : 'Private address copied') ? paths.check : paths.copy}</Icon></button>
+      <button type="button" className={styles.privateIconButton} aria-label={qrLabel} title={qrLabel} aria-expanded={shown} aria-controls={shown ? qrId : undefined}
+        data-private-qr="" onClick={() => void toggleQr()}><Icon size={16}>{paths.qr}</Icon></button>
     </div>
-    <p className={styles.note}>{pt ? 'Compartilhe este endereço para receber pagamentos privados. Ele só funciona para envios feitos pelo Cloak, não para transferências comuns da Solana.'
-      : 'Share this address to receive private payments. It only works for sends made through Cloak, not for ordinary Solana transfers.'}</p>
+    <span role="status" className={failed || status === (pt ? 'QR indisponível.' : 'QR unavailable.') ? styles.note : styles.srOnly}>{status}</span>
+    {failed && <p className={styles.privateAddressFull} data-private-address-full="">{address}</p>}
+    {shown && qr && <img id={qrId} className={styles.privateQr} width={192} height={192} src={qr} alt={pt ? 'QR do endereço privado' : 'Private address QR'}/>}
   </div>;
 }
 
@@ -274,30 +294,24 @@ function CloakPanel({ language, revision, prices, unlock, handoff }:
         <span className={styles.pill} data-tone={unlocked ? 'success' : cloak.status === 'unlocking' ? 'attention' : 'info'} data-private-status={unlocked ? 'unlocked' : cloak.status === 'unlocking' ? 'unlocking' : 'locked'}>
           {unlocked ? pt ? 'Desbloqueada' : 'Unlocked' : cloak.status === 'unlocking' ? pt ? 'Desbloqueando' : 'Unlocking' : pt ? 'Bloqueada' : 'Locked'}</span>
         <span className={styles.monoLine}>Solana{cloak.address ? ` · ${shortAddress(cloak.address)}` : ''}</span>
-      </div>
-    </div>
-    <div className={styles.panelBody}>
-      <p className={styles.note}>{pt ? 'O saldo privado não entra no total público da carteira.' : 'The public wallet total excludes private balances.'}</p>
-      {!unlocked && <p className={styles.note}>{!allowed ? pt ? 'Recarregue esta página para usar o saldo privado.' : 'Reload this page to use your private balance.' : pt
-        ? 'Assine a mesma mensagem duas vezes para desbloquear sua conta privada neste dispositivo. Nenhum fundo será movimentado. Assine somente no FloFi: outro site que obtiver essas assinaturas poderia abrir sua conta privada.'
-        : 'Sign the same message twice to unlock your private account on this device. No funds will move. Sign this only on FloFi: another site that gets these signatures could open your private account.'}</p>}
-      <div className={styles.headActions}>
-        {!unlocked ? <UnlockButton language={language} unlock={unlock}/> : <>
+        {unlocked && <>
           <button type="button" className={styles.outline} disabled={busy || running} onClick={() => void refreshCloak()}>{pt ? 'Atualizar' : 'Refresh'}</button>
           <button type="button" className={styles.outline} disabled={running} onClick={lockCloak}>{pt ? 'Bloquear' : 'Lock'}</button>
         </>}
       </div>
+    </div>
+    <div className={styles.panelBody}>
+      {!unlocked && <p className={styles.note}>{!allowed ? pt ? 'Recarregue esta página para usar o saldo privado.' : 'Reload this page to use your private balance.' : pt
+        ? 'Assine a mesma mensagem duas vezes para desbloquear sua conta privada neste dispositivo. Nenhum fundo será movimentado. Assine somente no FloFi: outro site que obtiver essas assinaturas poderia abrir sua conta privada.'
+        : 'Sign the same message twice to unlock your private account on this device. No funds will move. Sign this only on FloFi: another site that gets these signatures could open your private account.'}</p>}
+      {!unlocked && <div className={styles.headActions}><UnlockButton language={language} unlock={unlock}/></div>}
       {running && <p role="status" className={styles.note}>{pt ? 'Aguarde o resultado antes de bloquear ou atualizar.' : 'Wait for the result before locking or refreshing.'}</p>}
       {/* Announced, not kept on screen: once unlocked, the Refresh and Lock buttons already say so. */}
       <p role="status" className={cloak.status === 'ready' ? styles.srOnly : styles.note}>{cloak.status === 'unlocking' ? pt ? 'Confirme carteira privada' : 'Confirm private wallet' : busy ? pt ? 'Verificando seu saldo privado…' : 'Checking your private balance…' : cloak.status === 'ready' ? pt ? 'Conta privada desbloqueada.' : 'Private account unlocked.' : ''}</p>
       {(cloak.status === 'failed' || cloak.status === 'ready' && !cloak.scan) && <CloakFailure code={cloak.code} language={language}/>}
       {cloak.linkedReads && <p className={styles.note}>{pt ? 'As leituras da Solana usam a sua sessão até você bloquear a conta privada.' : 'Solana reads use your session until you lock the private account.'}</p>}
       {unlocked && cloak.receiveAddress && <Receive key={cloak.receiveAddress} address={cloak.receiveAddress} pt={pt}/>}
-      {/* Plain words, no link: a new page locks the account, and private mode starts only from the Chat's own Private mode control. */}
-      {!operational && <p className={styles.note} data-private-operations-elsewhere="">{pt
-        ? 'Para depositar, enviar, sacar ou trocar, abra o Chat e escolha o Modo privado. Pagamentos privados agendados ficam em Automações.'
-        : 'To deposit, send, withdraw or swap, open Chat and choose Private mode. Scheduled private payments are in Automations.'}</p>}
-      <Boundaries pt={pt}/>
+      <Boundaries pt={pt} overview={!operational}/>
     </div>
     {unlocked && cloak.scan && <PrivateHoldings balance={cloak.scan} language={language} prices={prices}/>}
     {/* A channel handoff (BUILD-PRIVACY-004) still opens the card it was created for, here where its link lands. */}
@@ -354,8 +368,8 @@ const MESSAGES: Record<string, [string, string]> = {
   CLOAK_SCHEDULED_RUN_CLOSED: ['This scheduled payment is no longer waiting for review. Check the schedule for its next date.',
     'Este pagamento agendado não está mais aguardando revisão. Veja a próxima data no agendamento.'],
   CLOAK_REVIEW_CHANGED: ['This Review no longer matches what was prepared.', 'Esta revisão não corresponde mais ao que foi preparado.'],
-  CLOAK_WALLET_NOT_LINKED: ['Check your FloFi account and select a Solana wallet linked to it. Then unlock and review the deposit again.',
-    'Confira sua conta FloFi e selecione uma carteira Solana vinculada a ela. Depois, desbloqueie e revise o depósito de novo.'],
+  CLOAK_WALLET_NOT_LINKED: ['This wallet is not linked to your FloFi account yet. Nothing was signed. Verify the wallet, then review the deposit again.',
+    'Esta carteira ainda não está vinculada à sua conta FloFi. Nada foi assinado. Verifique a carteira e depois revise o depósito de novo.'],
   CLOAK_WALLET_CHANGED: ['The wallet changed after this Review.', 'A carteira mudou depois desta revisão.'],
   CLOAK_MINIMUM: ['The fresh quote does not meet the scheduled minimum.', 'A cotação atual não atinge o mínimo agendado.'],
   CLOAK_OPERATION_DUPLICATE: ['This exact operation was already started on this device.', 'Esta mesma operação já foi iniciada neste dispositivo.'],
@@ -463,10 +477,18 @@ function LinkedRetry({ pt }: { pt: boolean }) {
   </>;
 }
 /** What Cloak hides and what FloFi and the chain still see, in one place the person can open at any time. */
-function Boundaries({ pt }: { pt: boolean }) {
+function Boundaries({ pt, overview = false }: { pt: boolean; overview?: boolean }) {
   return <details className={styles.privateFields}>
     <summary className={styles.link}>{pt ? 'O que fica privado' : 'What stays private'}</summary>
     <ul className={styles.note}>
+      {/* P03: the Portfolio's essentials, kept here instead of as paragraphs around the address (plain words, no link: a new page locks the
+          account, and private mode starts only from the Chat's own Private mode control). */}
+      <li>{pt ? 'O endereço privado recebe apenas envios feitos pelo Cloak, não transferências comuns da Solana.' : 'The private address receives only sends made through Cloak, not ordinary Solana transfers.'}</li>
+      {overview && <>
+        <li>{pt ? 'O saldo privado não entra no total público da carteira.' : 'The public wallet total excludes private balances.'}</li>
+        <li data-private-operations-elsewhere="">{pt ? 'Para depositar, enviar, sacar ou trocar, abra o Chat e escolha o Modo privado. Pagamentos privados agendados ficam em Automações.'
+          : 'To deposit, send, withdraw or swap, open Chat and choose Private mode. Scheduled private payments are in Automations.'}</li>
+      </>}
       <li>{pt ? 'Envios privados: o valor e o destinatário não aparecem na rede. O FloFi nunca os recebe de forma legível: o histórico sincronizado e os agendamentos são criptografados com chaves que só a sua carteira desbloqueia.'
         : 'Private sends: the amount and the recipient are not shown on chain. FloFi never receives them in readable form: synced history and schedules are encrypted with keys only your wallet can unlock.'}</li>
       <li>{pt ? 'Depósitos, saques e trocas são públicos na Solana: carteira, ativo e valor ficam visíveis.' : 'Deposits, withdrawals and swaps are public on Solana: the wallet, asset and amount are visible.'}</li>
@@ -679,12 +701,24 @@ export function OperationComposer({ language, wallet, fixedKind, initial, before
   const [reviewedScan, setReviewedScan] = useState<typeof scan>(null);
   // Once Authorize was pressed the Review owns the operation: preparing another one would unmount its live stage or its outcome.
   const [authorizing, setAuthorizing] = useState(false);
+  // P01 (BUILD-CLOAK-AUTHORIZATION-HOTFIX-001): a deposit is simulated only from a wallet the FloFi account holds. Until then the missing step
+  // (verify the wallet, or confirm the sign-in first) replaces Review, so Authorize is never offered for a deposit the gate would refuse.
+  const depositWallet = useDepositWallet(kind === 'deposit' && !initial?.scheduled && (status === 'ready' || status === 'refreshing') && address === wallet, wallet);
+  const [linkedNow, setLinkedNow] = useState(false);
+  const walletBlocked = kind === 'deposit' && depositWallet.status !== 'LINKED';
+  // Once the verified wallet reads as linked, the step that held the focus is gone: the deposit's next action (Review here, or the Canvas
+  // footer's) takes it.
+  useEffect(() => {
+    if (!linkedNow || walletBlocked) return;
+    const frame = requestAnimationFrame(() => document.querySelector<HTMLElement>(`#${CSS.escape(formId)} button[type="submit"], button[form="${CSS.escape(formId)}"]`)?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [linkedNow, walletBlocked, formId]);
   function changeAmount(next: string) {
     setAmount(next); setPlan(null); setError(null);
     onChangeSeed?.({ ...fields, amount: next });
   }
   async function prepare() {
-    if (blocked || running || authorizing || status !== 'ready' || !scan || !ready || !displayed.trim() || initial?.scheduled) return;
+    if (blocked || running || authorizing || status !== 'ready' || !scan || !ready || !displayed.trim() || initial?.scheduled || walletBlocked) return;
     setError(null); setPlan(null);
     // Basis points: "1" would be 0.01%, and "0.5" or "1%" is not a number of them. Asked for plainly instead of failing as an amount.
     if (kind === 'swap' && !/^(?:[1-9]\d{0,2}|1000)$/.test(slippage.trim())) { setError('CLOAK_SLIPPAGE_INVALID'); return; }
@@ -723,7 +757,7 @@ export function OperationComposer({ language, wallet, fixedKind, initial, before
   // A Review that is gone (closed, or withdrawn by an edit once its step was released) no longer holds the card: the next Review can start.
   // A live run is still held by `running`, by the journal's claim and by the workflow step, never by this flag alone.
   useEffect(() => { if (!plan) setAuthorizing(false); }, [plan]);
-  const reviewDisabled = !!blocked || !!plan || preparing || running || authorizing || status !== 'ready' || !ready || validity !== 'ready';
+  const reviewDisabled = !!blocked || !!plan || preparing || running || authorizing || status !== 'ready' || !ready || validity !== 'ready' || walletBlocked;
   useReviewIn(reviewIn, initial?.scheduled ? null : { form: formId, batch: false, disabled: reviewDisabled, busy: preparing });
   return <div className={styles.panelBody}>
     <form id={formId} className={styles.privateFields} aria-labelledby={id} onSubmit={event => { event.preventDefault(); void prepare(); }}>
@@ -770,6 +804,10 @@ export function OperationComposer({ language, wallet, fixedKind, initial, before
         <input className={styles.select} autoComplete="off" spellCheck={false} value={recipient} onChange={event => { setRecipient(event.target.value); setPlan(null); onChangeSeed?.({ ...fields, recipient: event.target.value }); }}/></label>}
       {kind === 'swap' && <label className={styles.headActions}><span>{pt ? 'Tolerância de preço (100 = 1%)' : 'Price tolerance (100 = 1%)'}</span>
         <input className={styles.select} inputMode="numeric" value={slippage} onChange={event => { setSlippage(event.target.value); setPlan(null); onChangeSeed?.({ ...fields, slippage: event.target.value }); }}/></label>}
+      {kind === 'deposit' && <DepositWalletStep status={depositWallet.status} wallet={wallet} walletName={depositWallet.walletName} scope={depositWallet.scope} language={language}
+        check={depositWallet.check} onLinked={() => { setLinkedNow(true); setError(null); }}/>}
+      {kind === 'deposit' && linkedNow && depositWallet.status === 'LINKED' && !plan && <p className={styles.note} role="status" data-deposit-wallet-linked="">{pt
+        ? 'Carteira verificada e vinculada à sua conta FloFi. Agora revise o depósito.' : 'Wallet verified and linked to your FloFi account. Now review the deposit.'}</p>}
       {/* Shown at composition and at Review, never twice at once. */}
       {!plan && <p className={styles.note}>{disclosure(kind, pt)}</p>}
       {/* P03: on a Canvas card the Review is the Canvas footer's one action (it submits this form); in Chat and Portfolio it stays here. */}
@@ -779,7 +817,12 @@ export function OperationComposer({ language, wallet, fixedKind, initial, before
     </form>
     {!beforeSign && <ScheduleButton expanded={!!initial?.scheduled} seed={{ ...initial?.frequency ? { frequency: initial.frequency } : {}, kind, asset: effectiveAsset, amount: displayed, recipient, output, slippage }} language={language}/>}
     {plan && (review => reviewHost ? createPortal(review, reviewHost) : review)(<OperationReview stale={reviewedScan !== scan} key={plan.id} {...beforeSign ? { beforeSign } : {}} plan={plan} language={language} onDone={record => { onSettled?.(record); }}
-      onAuthorizing={setAuthorizing} onReviewAgain={() => void prepare()} onCancel={() => {
+      onAuthorizing={setAuthorizing} onReviewAgain={() => void prepare()} onWalletUnlinked={() => {
+        setAuthorizing(false); setPlan(null); setError('CLOAK_WALLET_NOT_LINKED');
+        // The Review that held the focus is gone: the step that is missing takes it once read.
+        void depositWallet.check().then(() => requestAnimationFrame(() =>
+          document.querySelector<HTMLElement>(`#${CSS.escape(formId)} [data-deposit-wallet] :is(button, a)`)?.focus()));
+      }} onCancel={() => {
         setAuthorizing(false); setPlan(null);
         // In the Canvas dock the Review disappears with its focus: the footer action that opened it takes the focus back.
         if (reviewHost) requestAnimationFrame(() => document.querySelector<HTMLElement>(`button[form="${CSS.escape(formId)}"]`)?.focus());
@@ -807,7 +850,9 @@ export function disclosure(kind: OperationIntent['kind'], pt: boolean) {
   }
 }
 
-export function OperationReview({ plan, language, onDone, beforeSign, onCancel, onReviewAgain, stale, onAuthorizing }: { stale?: boolean; beforeSign?: BeforeSign; plan: OperationPlan; language: Language;
+export function OperationReview({ plan, language, onDone, beforeSign, onCancel, onReviewAgain, stale, onAuthorizing, onWalletUnlinked }: { stale?: boolean; beforeSign?: BeforeSign; plan: OperationPlan; language: Language;
+  /** P01: the gate refused the deposit's wallet as unlinked (nothing was asked of the wallet): the composer shows the verification step instead. */
+  onWalletUnlinked?: () => void;
   /** P05: an expired Review's one action prepares a new Review from the same draft; without it, the Review only closes. */
   onReviewAgain?: () => void; onDone: (record: OperationRecord) => void; onCancel: () => void;
   /** True from Authorize until the Review is closed, or back at Review after a refusal that sent nothing. */
@@ -828,15 +873,22 @@ export function OperationReview({ plan, language, onDone, beforeSign, onCancel, 
   async function authorize() {
     if (inFlight.current) return;
     inFlight.current = true;
+    let release: void | (() => Promise<void>) | undefined;
     setStage('running'); setError(null); onAuthorizing?.(true);
     try {
       // Every refusal that needs no record comes first, so it cannot use up what `beforeSign` claims.
       if (beforeSign) await admitCloak([plan]);
-      const release = await beforeSign?.([plan.id]);
+      release = await beforeSign?.([plan.id]);
       const settled = await executeCloak(plan, (value) => setStep(stages[value] ?? ''));
       if (settled.state === 'FAILED') await release?.().catch(() => undefined);
       setRecord(settled); setStage('done'); onDone(settled);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'CLOAK_UNAVAILABLE'); setStage('review'); onAuthorizing?.(false); }
+    } catch (cause) {
+      const code = cause instanceof Error ? cause.message : 'CLOAK_UNAVAILABLE';
+      // Refused before the journal or any wallet prompt: this Review must not offer Authorize again while the wallet is unlinked. Nothing was
+      // recorded or sent, so what `beforeSign` claimed (a workflow step, a scheduled run) is given back.
+      if (code === 'CLOAK_WALLET_NOT_LINKED' && onWalletUnlinked) { await release?.().catch(() => undefined); onWalletUnlinked(); return; }
+      setError(code); setStage('review'); onAuthorizing?.(false);
+    }
     finally { inFlight.current = false; }
   }
   return <section className={styles.panelBody} aria-labelledby={title}>
