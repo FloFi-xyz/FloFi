@@ -445,6 +445,7 @@
   .privateStage > .privateDock { position: relative; inset: auto; width: auto; max-height: 55%; padding: 12px 16px 0; margin: 8px; flex: none; }
 }
 :global(:root[data-theme="dark"]) .privateStage > .privateDock,
+:global([data-appv2][data-private-mode]) .privateStage > .privateDock,
 :global(:root[data-theme="dark"]) .editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body > .canvas-review-dock) {
   box-shadow: 0 1px 2px rgb(0 0 0 / .3), 0 16px 40px -16px rgb(0 0 0 / .6);
 }
@@ -491,6 +492,7 @@
 .editor .stage :global(.workflow-workspace .execute-workspace):has(> :global(.execution-status-panel)) > :global(.execute-workspace-grid) { flex: none; min-height: auto; }
 .editor .stage :global(.workflow-workspace .execute-workspace) :is(:global(.execution-plan), :global(.execution-status-panel)) { box-sizing: border-box; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) {
+  .privateStage > .privateDock,
   .editor .stage :global(.workflow-workspace .simulation-workflow-canvas .simulate-canvas-body > .canvas-review-dock),
   .editor .stage :global(.workflow-workspace .execute-workspace) > :global(.execution-status-panel) { animation: none; }
 }

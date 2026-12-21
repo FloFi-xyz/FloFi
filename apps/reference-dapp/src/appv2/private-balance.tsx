@@ -240,31 +240,35 @@ export function UnlockButton({ language, unlock }: { language: Language; unlock:
  * the QR, drawn locally on request. What the address is for is said in the panel's "What stays private" disclosure.
  */
 function Receive({ address, pt }: { address: string; pt: boolean }) {
-  const [qr, setQr] = useState(''), [shown, setShown] = useState(false), [status, setStatus] = useState(''), title = useId(), qrId = useId();
+  const [qr, setQr] = useState(''), [shown, setShown] = useState(false), [status, setStatus] = useState(''), [failed, setFailed] = useState(false), title = useId(), qrId = useId();
   // The confirmation is announced, then cleared, so a second Copy is announced again.
   useEffect(() => { if (!status) return; const timer = window.setTimeout(() => setStatus(''), 3_000); return () => window.clearTimeout(timer); }, [status]);
   async function copy() {
-    try { await navigator.clipboard.writeText(address); setStatus(pt ? 'Endereço privado copiado' : 'Private address copied'); }
-    catch { setStatus(pt ? 'Copie o endereço manualmente.' : 'Copy the address manually.'); }
+    try { await navigator.clipboard.writeText(address); setFailed(false); setStatus(pt ? 'Endereço privado copiado' : 'Private address copied'); }
+    // Said on screen too, with the whole address shown wrapped to select by hand: nobody pastes an older clipboard believing it is this one.
+    catch { setFailed(true); setStatus(pt ? 'Não foi possível copiar. Selecione o endereço completo abaixo e copie manualmente.' : 'Copy failed. Select the full address below and copy it manually.'); }
   }
   async function toggleQr() {
     const next = !shown;
     setShown(next);
     if (!next || qr) return;
     try { setQr(await (await import('qrcode')).toDataURL(address, { width: 192, margin: 4 })); }
-    catch { setShown(false); setStatus(pt ? 'QR indisponível.' : 'QR unavailable.'); }
+    catch { setShown(false); setFailed(false); setStatus(pt ? 'QR indisponível.' : 'QR unavailable.'); }
   }
   const copyLabel = pt ? 'Copiar endereço privado completo' : 'Copy full private address', qrLabel = shown ? pt ? 'Ocultar QR do endereço privado' : 'Hide private address QR' : pt ? 'Mostrar QR do endereço privado' : 'Show private address QR';
   return <div className={styles.privateReceive} role="group" aria-labelledby={title} data-private-receive="">
     <span className={styles.statLabel} id={title}>{pt ? 'Endereço privado para receber' : 'Private receiving address'}</span>
     <div className={styles.privateReceiveRow}>
-      <span className={styles.privateAddress} title={address} data-private-address="">{address}</span>
+      {/* One line: the start shrinks with an ellipsis and the last characters stay in view, so both ends can be checked. The text is the
+          whole address (start + end), for copying by hand and for screen readers. */}
+      <span className={styles.privateAddress} title={address} data-private-address=""><span className={styles.privateAddressHead}>{address.slice(0, -8)}</span><span>{address.slice(-8)}</span></span>
       <button type="button" className={styles.privateIconButton} aria-label={copyLabel} title={copyLabel} data-private-copy="" onClick={() => void copy()}>
         <Icon size={16}>{status === (pt ? 'Endereço privado copiado' : 'Private address copied') ? paths.check : paths.copy}</Icon></button>
       <button type="button" className={styles.privateIconButton} aria-label={qrLabel} title={qrLabel} aria-expanded={shown} aria-controls={shown ? qrId : undefined}
         data-private-qr="" onClick={() => void toggleQr()}><Icon size={16}>{paths.qr}</Icon></button>
     </div>
-    <span role="status" className={styles.srOnly}>{status}</span>
+    <span role="status" className={failed || status === (pt ? 'QR indisponível.' : 'QR unavailable.') ? styles.note : styles.srOnly}>{status}</span>
+    {failed && <p className={styles.privateAddressFull} data-private-address-full="">{address}</p>}
     {shown && qr && <img id={qrId} className={styles.privateQr} width={192} height={192} src={qr} alt={pt ? 'QR do endereço privado' : 'Private address QR'}/>}
   </div>;
 }
@@ -479,8 +483,8 @@ function Boundaries({ pt, overview = false }: { pt: boolean; overview?: boolean 
     <ul className={styles.note}>
       {/* P03: the Portfolio's essentials, kept here instead of as paragraphs around the address (plain words, no link: a new page locks the
           account, and private mode starts only from the Chat's own Private mode control). */}
+      <li>{pt ? 'O endereço privado recebe apenas envios feitos pelo Cloak, não transferências comuns da Solana.' : 'The private address receives only sends made through Cloak, not ordinary Solana transfers.'}</li>
       {overview && <>
-        <li>{pt ? 'O endereço privado recebe apenas envios feitos pelo Cloak, não transferências comuns da Solana.' : 'The private address receives only sends made through Cloak, not ordinary Solana transfers.'}</li>
         <li>{pt ? 'O saldo privado não entra no total público da carteira.' : 'The public wallet total excludes private balances.'}</li>
         <li data-private-operations-elsewhere="">{pt ? 'Para depositar, enviar, sacar ou trocar, abra o Chat e escolha o Modo privado. Pagamentos privados agendados ficam em Automações.'
           : 'To deposit, send, withdraw or swap, open Chat and choose Private mode. Scheduled private payments are in Automations.'}</li>
@@ -702,6 +706,13 @@ export function OperationComposer({ language, wallet, fixedKind, initial, before
   const depositWallet = useDepositWallet(kind === 'deposit' && !initial?.scheduled && (status === 'ready' || status === 'refreshing') && address === wallet, wallet);
   const [linkedNow, setLinkedNow] = useState(false);
   const walletBlocked = kind === 'deposit' && depositWallet.status !== 'LINKED';
+  // Once the verified wallet reads as linked, the step that held the focus is gone: the deposit's next action (Review here, or the Canvas
+  // footer's) takes it.
+  useEffect(() => {
+    if (!linkedNow || walletBlocked) return;
+    const frame = requestAnimationFrame(() => document.querySelector<HTMLElement>(`#${CSS.escape(formId)} button[type="submit"], button[form="${CSS.escape(formId)}"]`)?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [linkedNow, walletBlocked, formId]);
   function changeAmount(next: string) {
     setAmount(next); setPlan(null); setError(null);
     onChangeSeed?.({ ...fields, amount: next });
@@ -793,8 +804,8 @@ export function OperationComposer({ language, wallet, fixedKind, initial, before
         <input className={styles.select} autoComplete="off" spellCheck={false} value={recipient} onChange={event => { setRecipient(event.target.value); setPlan(null); onChangeSeed?.({ ...fields, recipient: event.target.value }); }}/></label>}
       {kind === 'swap' && <label className={styles.headActions}><span>{pt ? 'Tolerância de preço (100 = 1%)' : 'Price tolerance (100 = 1%)'}</span>
         <input className={styles.select} inputMode="numeric" value={slippage} onChange={event => { setSlippage(event.target.value); setPlan(null); onChangeSeed?.({ ...fields, slippage: event.target.value }); }}/></label>}
-      {kind === 'deposit' && <DepositWalletStep status={depositWallet.status} wallet={wallet} walletName={depositWallet.walletName} language={language} check={depositWallet.check}
-        onLinked={() => { setLinkedNow(true); setError(null); }}/>}
+      {kind === 'deposit' && <DepositWalletStep status={depositWallet.status} wallet={wallet} walletName={depositWallet.walletName} scope={depositWallet.scope} language={language}
+        check={depositWallet.check} onLinked={() => { setLinkedNow(true); setError(null); }}/>}
       {kind === 'deposit' && linkedNow && depositWallet.status === 'LINKED' && !plan && <p className={styles.note} role="status" data-deposit-wallet-linked="">{pt
         ? 'Carteira verificada e vinculada à sua conta FloFi. Agora revise o depósito.' : 'Wallet verified and linked to your FloFi account. Now review the deposit.'}</p>}
       {/* Shown at composition and at Review, never twice at once. */}

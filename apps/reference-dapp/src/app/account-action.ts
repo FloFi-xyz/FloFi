@@ -52,11 +52,11 @@ async function host(): Promise<AccountHost> {
   try { return await accountHost() ?? fail('ACCOUNTS_NOT_CONFIGURED'); } catch (error) { throw new Error(failure(error, 'ACCOUNTS_UNAVAILABLE').code, { cause: error }); }
 }
 /** The wallet proven in this browser within the last few minutes (a new EIP-4361 / SIWS signature), or null. */
-async function freshWalletProof(namespace: 'eip155' | 'solana'): Promise<{ namespace: 'eip155' | 'solana'; address: string } | null> {
+async function freshWalletProof(namespace: 'eip155' | 'solana'): Promise<{ namespace: 'eip155' | 'solana'; address: string; issued: number } | null> {
   const proof = namespace === 'eip155' ? await currentWalletSession() : namespace === 'solana' ? await currentSolanaSession() : fail('WALLET_NAMESPACE_INVALID');
   if (!proof) return null;
   const issued = Date.parse(proof.expiresAt) / 1000 - WALLET_SESSION_TTL_SECONDS;
-  return Date.now() / 1000 - issued <= ACCOUNT_REAUTH_SECONDS ? { namespace, address: proof.account } : fail('WALLET_PROOF_STALE');
+  return Date.now() / 1000 - issued <= ACCOUNT_REAUTH_SECONDS ? { namespace, address: proof.account, issued } : fail('WALLET_PROOF_STALE');
 }
 async function signedIn(): Promise<{ host: AccountHost; session: AccountSessionToken }> {
   const h = await host(), session = await currentAccountSession(h);
@@ -372,18 +372,24 @@ export async function linkAccountWallet(namespace: 'eip155' | 'solana', provider
   } catch (cause) { return failure(cause, 'ACCOUNT_WALLET_LINK_FAILED'); }
 }
 /**
- * BUILD-CLOAK-AUTHORIZATION-HOTFIX-001 (P01): links the Solana wallet that is about to fund a private deposit, and only that wallet. The
- * browser names the wallet it expects; the server links it only when this browser's fresh Sign-In With Solana proof is for exactly that
- * address (a wallet switched during verification is refused, never linked in its place). Ownership linking only: it signs, submits and
- * authorizes no transaction, the deposit still needs its own simulation and the person's wallet authorization. The account rules are
- * those of `linkAccountWallet`: a recent sign-in, never another account's wallet, never a merge or a new account.
+ * BUILD-CLOAK-AUTHORIZATION-HOTFIX-001 (P01): links the Solana wallet that is about to fund a private deposit, and only that wallet, to the
+ * account that deposit was checked for. The browser names the wallet it expects; the server links it only when this browser's Sign-In With
+ * Solana proof, made during the current sign-in and within the step-up window, is for exactly that address (a wallet switched during
+ * verification is refused, never linked in its place). It is saved as an external wallet of the account, not a sign-in identity, so it can
+ * be removed again. Ownership linking only: it signs, submits and authorizes no transaction; the deposit still needs its own simulation and
+ * the person's wallet authorization. Never another account's wallet, never a merge or a new account.
  */
-export async function linkSolanaDepositWallet(expected: string, providerKey: string, providerName: string): Promise<Result<null>> {
+export async function linkSolanaDepositWallet(scope: string, expected: string, providerKey: string, providerName: string): Promise<Result<null>> {
   try {
+    // Bound to the account the private deposit was checked for (its Cloak scope): a sign-in to another account in another tab never receives it.
+    const { currentPrivacyScope } = await import('../privacy/session');
+    if (typeof scope !== 'string' || !scope || await currentPrivacyScope() !== scope) fail('CLOAK_SESSION_CHANGED');
     const { host: h, session } = await signedIn(), proof = await freshWalletProof('solana');
     if (!proof) fail('WALLET_SESSION_REQUIRED');
+    // The proof must have been made during this sign-in: one made before (for example while another account was signed in here) is stale.
+    if (proof!.issued < session.authenticatedAt) fail('WALLET_PROOF_STALE');
     if (typeof expected !== 'string' || proof!.address !== expected) fail('WALLET_PROOF_OTHER_WALLET');
-    await h.service.linkExternalWallet(session, proof, { key: providerKey, name: providerName });
+    await h.service.saveProvenExternalWallet(session, proof, { key: providerKey, name: providerName });
     return { ok: true, value: null };
   } catch (cause) { return failure(cause, 'ACCOUNT_WALLET_LINK_FAILED'); }
 }

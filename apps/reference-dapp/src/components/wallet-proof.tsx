@@ -138,13 +138,16 @@ export function useWalletProof(namespace: Namespace | null, chain: SolanaWalletC
    * BUILD-FLOFI-AUTH-WALLETS-001: resolves with this attempt's outcome (the proven account, or the error / null when the owner closed the
    * chooser), so a caller acts on exactly this proof and never on an earlier session. Existing callers ignore the value.
    */
+  const attempt = useRef(0);
   async function run(action: () => Promise<string | null>): Promise<ProofOutcome> {
     if (requestLock.current) return { account: null, error: null, wallet: null }; requestLock.current = true; setBusy(true); setError(null);
-    const requestedNamespace = namespace, requestedAccount = accountRef.current;
+    const requestedNamespace = namespace, requestedAccount = accountRef.current, mine = ++attempt.current;
     ++epoch.current;
     walletRef.current = null;
     try {
       const account = await action();
+      // BUILD-CLOAK-AUTHORIZATION-HOTFIX-001 (P01): an attempt the person abandoned (`abandon`) is ignored when its wallet answers late.
+      if (mine !== attempt.current) return { account: null, error: null, wallet: null };
       // A proof finished after the FloFi account changed in this page is not shown for the new account (the server still decides every action).
       const accepted = account && namespaceRef.current === requestedNamespace && accountRef.current === requestedAccount && matches(account, connectedRef.current) ? account : null;
       // BUILD-CHAT-LEARNING-002: a newly proven wallet changes whose Copilot memory applies; the Copilot reloads its learning context.
@@ -158,10 +161,11 @@ export function useWalletProof(namespace: Namespace | null, chain: SolanaWalletC
       return { account: accepted, error: null, wallet: accepted ? walletRef.current : null };
     } catch (cause) {
       const code = codeOf(cause);
+      if (mine !== attempt.current) return { account: null, error: null, wallet: null };
       if (namespaceRef.current === requestedNamespace) setError(code);
       return { account: null, error: code, wallet: null };
     } finally {
-      requestLock.current = false; setBusy(false);
+      if (mine === attempt.current) { requestLock.current = false; setBusy(false); }
       // This attempt superseded a first session read still in flight (or the scope moved meanwhile): read again, so no scope stays `checking`.
       if (checkedRef.current !== scopeRef.current) void refreshRef.current();
     }
@@ -221,7 +225,12 @@ export function useWalletProof(namespace: Namespace | null, chain: SolanaWalletC
   /** `checking`: the server-verified session of the current wallet and account has not answered yet (show neither the proof nor what it unlocks). */
   // BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: the signed-in FloFi account this page observes ('' signed out, null while unknown), so a page can keep what
   // the person typed through a change of wallet and drop it only when the account changes. Display state only: it authorizes nothing.
-  return { proven: valid, checking, busy, error, connected, wallet, proveEvm, proveSolana, refresh, accountKey };
+  /**
+   * BUILD-CLOAK-AUTHORIZATION-HOTFIX-001 (P01): stop waiting for a wallet that never answers. The open request cannot be withdrawn from the wallet;
+   * its late answer is ignored (nothing is accepted or announced from it), and a new proof may be asked. The server still decides every action.
+   */
+  const abandon = () => { ++attempt.current; ++epoch.current; requestLock.current = false; setBusy(false); };
+  return { proven: valid, checking, busy, error, connected, wallet, proveEvm, proveSolana, refresh, accountKey, abandon };
 }
 
 /** The proof buttons for one namespace, or the proven account. */

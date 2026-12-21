@@ -45,14 +45,16 @@ export function cloakAccountFor(address: string) { return account && account.add
  * read of the same rule the execution gate applies). `managed`: FloFi Wallet (provider-held, linked by the provider, never by a proof here).
  * Null while no account is unlocked or after it changed during the read. Reads only: nothing is linked, signed or recorded.
  */
-export async function depositWalletStatus(): Promise<{ readonly address: string; readonly status: import('../app/cloak-execution-action').CloakDepositWallet;
+export async function depositWalletStatus(): Promise<{ readonly address: string; readonly scope: string; readonly status: import('../app/cloak-execution-action').CloakDepositWallet;
   readonly managed: boolean; readonly walletName: string } | null> {
   const current = account;
   if (!current || current.expired.aborted) return null;
-  const [{ cloakDepositWalletStatus }, { privacyWalletMode }] = await Promise.all([import('../app/cloak-execution-action'), import('./vault')]);
+  const { cloakDepositWalletStatus } = await import('../app/cloak-execution-action');
   const status = await cloakDepositWalletStatus(current.accountId, current.address).catch(() => 'UNAVAILABLE' as const);
+  // FloFi Wallet is told by its own marker, not by whether its session is momentarily active.
+  const managed = (current.session.wallet as { isFloFiWallet?: unknown }).isFloFiWallet === true;
   return current === account && !current.expired.aborted
-    ? { address: current.address, status, managed: privacyWalletMode(current.session) === 'messages', walletName: current.session.wallet.name } : null;
+    ? { address: current.address, scope: current.accountId, status, managed, walletName: current.session.wallet.name } : null;
 }
 
 /**

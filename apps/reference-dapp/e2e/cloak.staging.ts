@@ -388,7 +388,10 @@ test('Portfolio: public and private balances, recovery without new signatures, t
   await page.screenshot({ path: test.info().outputPath('portfolio-private-overview-desktop.png'), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(shown).toBeVisible();
-  expect(await shown.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+  // A phone truncates the start only: the address's last characters stay in view.
+  expect(await shown.locator('span').first().evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+  await expect(shown.locator('span').last()).toHaveText(full.slice(-8));
+  await expect(shown.locator('span').last()).toBeInViewport();
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   await page.screenshot({ path: test.info().outputPath('portfolio-private-overview-mobile.png'), fullPage: true });
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -1048,6 +1051,9 @@ test('Canvas 0.01 SOL deposit: review dock, authorization reaches the wallet onc
     view: await mode.locator('.react-flow__viewport').first().evaluate(node => (node as HTMLElement).style.transform),
     card: await card.evaluate(node => { const box = node.getBoundingClientRect(); return [Math.round(box.x), Math.round(box.y), Math.round(box.width)]; }) });
   const closed = await canvasState();
+  // Later in the test the footer's own status lines come and go by timer (under the page clock), which changes the Canvas's height on their
+  // own; there the comparison keeps what a floating Review could change: the width, React Flow's view and the card's horizontal place.
+  const across = async () => { const { size, view, card } = await canvasState(); return { width: size[0], view, x: card[0], cardWidth: card[2] }; };
   await simulate.click();
   const review = dock.getByRole('region', { name: 'Review', exact: true });
   const authorize = review.getByRole('button', { name: 'Authorize in wallet' });
@@ -1107,10 +1113,10 @@ test('Canvas 0.01 SOL deposit: review dock, authorization reaches the wallet onc
   // P05: an expired Review says so in one line and offers the new Review it needs, inside the dock, never Authorize. The page's clock is
   // controlled from here on, so the Review's two minutes pass at once.
   await page.clock.install();
-  const reopened = await canvasState();
+  const reopened = await across();
   await simulate.click();
   await expect(authorize).toBeEnabled({ timeout: 15_000 });
-  expect(await canvasState()).toEqual(reopened);
+  expect(await across()).toEqual(reopened);
   await page.clock.fastForward(125_000);
   await expect(review.getByText('Review expired', { exact: true })).toBeVisible();
   await expect(authorize).toHaveCount(0);
@@ -1128,13 +1134,13 @@ test('Canvas 0.01 SOL deposit: review dock, authorization reaches the wallet onc
   await expect(review.getByText('Review expired', { exact: true })).toHaveCount(0);
   await expect(authorize).toBeEnabled({ timeout: 15_000 });
   await expect(review).toContainText('0.01 SOL');
-  const docked = await canvasState();
+  const docked = await across();
   await review.getByRole('button', { name: 'Cancel' }).click();
   await expect(foot.getByRole('button', { name: 'Simulate workflow' })).toBeFocused();
   await expect(card.getByLabel(/Amount/)).toHaveValue('0.01');
   expect(await height()).toBeLessThanOrEqual(before);
   // Closed again: closing the Review moves nothing on the Canvas either.
-  await expect.poll(canvasState).toEqual(docked);
+  await expect.poll(across).toEqual(docked);
   expect(stats()).toEqual({ prompts: 2, transactions: 0 });
 });
 
@@ -1196,8 +1202,10 @@ for (const walletName of ['MetaMask', 'Phantom'] as const) test(`P01 ${walletNam
   // Verification alone signed no transaction and asked nothing of Cloak.
   expect(stats()).toEqual({ prompts: 2, transactions: 0 });
   expect(relayPrompts).toBe(0);
-  // Persisted to exactly this account: its Solana sign-in identity and an external wallet record (public metadata only).
-  expect(await heldBy(wallet.owner)).toEqual({ identities: [{ account_id: accountId, kind: 'SOLANA' }], wallets: [{ account_id: accountId, origin: 'EXTERNAL' }] });
+  // Persisted to exactly this account as an external wallet record (public metadata only): not a sign-in identity, removable from its wallets.
+  expect(await heldBy(wallet.owner)).toEqual({ identities: [], wallets: [{ account_id: accountId, origin: 'EXTERNAL' }] });
+  // The deposit's next action takes the focus from the step that is gone.
+  await expect(form.getByRole('button', { name: 'Review', exact: true })).toBeFocused();
   await expect(form.locator('[data-deposit-wallet]')).toHaveCount(0);
   await page.screenshot({ path: test.info().outputPath(`deposit-wallet-linked-${walletName.toLowerCase()}.png`), animations: 'disabled' });
   // Simulate, then the explicit authorization. The gate now accepts the wallet and the wallet is asked (its fixture declines).
@@ -1276,10 +1284,14 @@ test('P01: a wallet that never answers the ownership request is said so, without
   // Feedback at once, and the action stays busy: a second click cannot send another request.
   await expect(step.getByRole('button', { name: 'Confirm in your wallet…' })).toBeDisabled();
   // After 30 seconds without an answer (real time: the page's own clock is left alone), the step says what to do.
-  await expect(step.getByText('Your wallet has not answered yet. Open it to approve or decline the verification.')).toBeVisible({ timeout: 40_000 });
+  await expect(step.getByText(/^Your wallet has not answered yet\. Open it to approve or decline the verification/)).toBeVisible({ timeout: 40_000 });
   await expect(step.getByRole('button', { name: 'Confirm in your wallet…' })).toBeDisabled();
   await page.screenshot({ path: test.info().outputPath('deposit-wallet-no-answer.png'), animations: 'disabled' });
   expect(proofs).toBe(1);
+  // Stop waiting: no dead end and no reload. The late answer would be ignored; Verify is offered again.
+  await step.getByRole('button', { name: 'Stop waiting' }).click();
+  await expect(step.getByText('Verification did not finish. Nothing was linked or signed. Verify again.')).toBeVisible();
+  await expect(step.getByRole('button', { name: 'Verify wallet' })).toBeEnabled();
   expect(await heldBy(wallet.owner)).toEqual(NOTHING_HELD);
   await expect(chat.getByRole('button', { name: 'Authorize in wallet' })).toHaveCount(0);
   expect(relayPrompts).toBe(0);

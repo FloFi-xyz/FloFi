@@ -306,6 +306,30 @@ export function createAccountService(input: { readonly store: AccountStore; read
       if (!holder) await store.saveWallet(session.accountId, { ecosystem, address: address!, origin: 'external', provider: key, providerName: name, providerResource: null, label: name }, now());
       return (await store.wallets(session.accountId)).find(wallet => wallet.id === accountWalletId(ecosystem, address!)) ?? fail('ACCOUNT_WALLET_NOT_FOUND');
     },
+    /**
+     * BUILD-CLOAK-AUTHORIZATION-HOTFIX-001 (P01): saves an external wallet proven in this browser (a fresh Sign-In With Solana / EIP-4361 wallet
+     * session) as one of the signed-in account's wallets, so it may fund that account's private deposits. Unlike `linkExternalWallet` it adds no
+     * sign-in identity: the wallet does not become a way into the account, and "Remove wallet" removes it entirely (an identity of a Privy
+     * account is kept on removal). The account rules are the same: a recent sign-in, never a wallet another account holds as a wallet or as a
+     * sign-in identity (nothing is moved or merged, no account is created), never a wallet FloFi's provider keeps for this account.
+     */
+    async saveProvenExternalWallet(session: AccountSessionToken, proof: { readonly namespace: 'eip155' | 'solana'; readonly address: string } | null,
+      provider: { readonly key: unknown; readonly name: unknown }): Promise<AccountWallet> {
+      if (!proof) fail('WALLET_SESSION_REQUIRED');
+      const ecosystem: WalletEcosystem = proof!.namespace === 'eip155' ? 'evm' : 'solana', address = canonicalAddress(ecosystem, proof!.address) ?? fail('WALLET_ADDRESS_INVALID');
+      if (!freshlyAuthenticated(session, now())) fail('ACCOUNT_REAUTHENTICATION_REQUIRED');
+      const holder = await store.walletHolder(ecosystem, address!);
+      if (holder && holder !== session.accountId) fail('ACCOUNT_WALLET_LINKED_ELSEWHERE');
+      const signsIn = await store.walletIdentityHolder(proof!.namespace, address!);
+      if (signsIn && signsIn !== session.accountId) fail('ACCOUNT_IDENTITY_LINKED_ELSEWHERE');
+      const existing = (await store.wallets(session.accountId)).find(wallet => wallet.ecosystem === ecosystem && wallet.address === address);
+      if (existing) return existing;
+      const key = validProvider(provider.key) && provider.key !== MANAGED_PROVIDER && provider.key !== 'turnkey' ? provider.key : 'injected';
+      const name = writableWalletLabel(provider.name) ?? ECOSYSTEM_LABEL[ecosystem];
+      // A concurrent save by another account fails closed here (ACCOUNT_WALLET_LINKED_ELSEWHERE); a concurrent identity elsewhere makes the
+      // address ambiguous, and the account store's ownership set then excludes it for both accounts.
+      return store.saveWallet(session.accountId, { ecosystem, address: address!, origin: 'external', provider: key, providerName: name, providerResource: null, label: name }, now());
+    },
     async view(session: AccountSessionToken): Promise<AccountView | null> {
       const account = await store.account(session.accountId);
       if (!account) return null;

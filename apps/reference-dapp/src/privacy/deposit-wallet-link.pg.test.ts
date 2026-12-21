@@ -59,15 +59,19 @@ it('links the email account\'s new Solana wallet only by that wallet\'s fresh pr
   expect(await cloakExecutionGate(scope, wallet.owner)).toEqual(unlinked);
   expect(await cloakDepositWalletStatus(scope, wallet.owner)).toBe('VERIFY');
   // No proof in this browser, or a proof of another wallet (switched during verification): nothing is linked.
-  expect(await linkSolanaDepositWallet(wallet.owner, 'MetaMask', 'MetaMask')).toEqual({ ok: false, code: 'WALLET_SESSION_REQUIRED' });
+  expect(await linkSolanaDepositWallet(scope, wallet.owner, 'MetaMask', 'MetaMask')).toEqual({ ok: false, code: 'WALLET_SESSION_REQUIRED' });
   prove(other);
-  expect(await linkSolanaDepositWallet(wallet.owner, 'MetaMask', 'MetaMask')).toEqual({ ok: false, code: 'WALLET_PROOF_OTHER_WALLET' });
+  expect(await linkSolanaDepositWallet(scope, wallet.owner, 'MetaMask', 'MetaMask')).toEqual({ ok: false, code: 'WALLET_PROOF_OTHER_WALLET' });
   expect(await store.walletAddresses(session.accountId)).toEqual([]);
-  // The wallet's own proof links it to this account: its sign-in identity and an external wallet record (public metadata, never exportable).
+  // The wallet's own proof saves it as an external wallet of this account (public metadata, never exportable). It does not become a sign-in
+  // identity: it is no way into the account, and removing it removes it.
   prove(wallet);
-  expect(await linkSolanaDepositWallet(wallet.owner, 'MetaMask', 'MetaMask')).toEqual({ ok: true, value: null });
+  expect(await linkSolanaDepositWallet(scope, wallet.owner, 'MetaMask', 'MetaMask')).toEqual({ ok: true, value: null });
   expect(await store.walletAddresses(session.accountId)).toEqual([{ namespace: 'solana', address: wallet.owner }]);
   expect((await store.wallets(session.accountId)).map(item => [item.address, item.origin, item.providerName])).toEqual([[wallet.owner, 'external', 'MetaMask']]);
+  expect((await database.db.query('SELECT kind FROM flofi_account_identities WHERE subject=$1', [wallet.owner])).rows).toEqual([]);
+  // Linking again is idempotent.
+  expect(await linkSolanaDepositWallet(scope, wallet.owner, 'MetaMask', 'MetaMask')).toEqual({ ok: true, value: null });
   expect(await cloakDepositWalletStatus(scope, wallet.owner)).toBe('LINKED');
   expect(await cloakExecutionGate(scope, wallet.owner)).toEqual({ ok: true });
   // A later email sign-in, with no wallet proof in the browser any more: still the same account, still linked, no new proof needed.
@@ -80,6 +84,36 @@ it('links the email account\'s new Solana wallet only by that wallet\'s fresh pr
   expect(await cloakExecutionGate(scope, wallet.owner)).toEqual({ ok: true });
   // The other wallet was never linked by its proof for a different expected address.
   expect(await cloakExecutionGate(scope, other.owner)).toEqual(unlinked);
+  // Removed from the account's wallets: the gate refuses it again, and nothing of it is left behind.
+  await store.removeWallet(returning.accountId, 'solana', wallet.owner);
+  expect(await store.walletAddresses(returning.accountId)).toEqual([]);
+  expect(await cloakExecutionGate(scope, wallet.owner)).toEqual(unlinked);
+  expect(await cloakDepositWalletStatus(scope, wallet.owner)).toBe('VERIFY');
+});
+
+it('links only to the account the deposit was checked for, and only with a proof made during this sign-in', async () => {
+  const store = createAccountStore(database.db, 'default'), wallet = createMockedSolanaWallet();
+  const first = await store.signIn({ kind: 'email', subject: 'first@example.com', label: null });
+  const scope = await useSession(first);
+  expect(await cloakDepositWalletStatus(scope, wallet.owner)).toBe('VERIFY');
+  // The wallet is proven while this account is signed in; then another account signs in in this browser (another tab).
+  prove(wallet);
+  const second = await store.signIn({ kind: 'email', subject: 'second@example.com', label: null }, new Date(Date.now() + 2_000));
+  await useSession(second);
+  // The deposit was checked for the first account: the link never reaches the second one.
+  expect(await linkSolanaDepositWallet(scope, wallet.owner, 'Phantom', 'Phantom')).toEqual({ ok: false, code: 'CLOAK_SESSION_CHANGED' });
+  // Even for the second account's own scope, the proof predates its sign-in: stale, nothing linked.
+  const secondScope = await currentPrivacyScope();
+  expect(await linkSolanaDepositWallet(secondScope!, wallet.owner, 'Phantom', 'Phantom')).toEqual({ ok: false, code: 'WALLET_PROOF_STALE' });
+  expect(await store.walletAddresses(first.accountId)).toEqual([]);
+  expect(await store.walletAddresses(second.accountId)).toEqual([]);
+  // A saved FloFi Wallet of the account is never relinked as an external wallet.
+  const managed = createMockedSolanaWallet();
+  await store.saveWallet(first.accountId, { address: managed.owner, ecosystem: 'solana', origin: 'generated', provider: 'privy', providerName: 'FloFi Wallet', providerResource: null, label: 'FloFi Wallet' });
+  await useSession(first);
+  prove(managed);
+  expect(await linkSolanaDepositWallet(scope, managed.owner, 'Phantom', 'Phantom')).toEqual({ ok: true, value: null });
+  expect((await store.wallets(first.accountId)).map(item => [item.address, item.origin])).toEqual([[managed.owner, 'generated']]);
 });
 
 it('never takes a wallet another account holds, needs a recent sign-in, and never answers for another session', async () => {
@@ -91,7 +125,7 @@ it('never takes a wallet another account holds, needs a recent sign-in, and neve
   // Before the wallet's own proof, nothing says another account holds it.
   expect(await cloakDepositWalletStatus(scope, wallet.owner)).toBe('VERIFY');
   prove(wallet);
-  expect(await linkSolanaDepositWallet(wallet.owner, 'Phantom', 'Phantom')).toEqual({ ok: false, code: 'ACCOUNT_IDENTITY_LINKED_ELSEWHERE' });
+  expect(await linkSolanaDepositWallet(scope, wallet.owner, 'Phantom', 'Phantom')).toEqual({ ok: false, code: 'ACCOUNT_IDENTITY_LINKED_ELSEWHERE' });
   expect(await store.walletAddresses(session.accountId)).toEqual([]);
   expect(await store.walletAddresses(holder.accountId)).toEqual([{ namespace: 'solana', address: wallet.owner }]);
   expect(await cloakExecutionGate(scope, wallet.owner)).toEqual(unlinked);
@@ -99,14 +133,14 @@ it('never takes a wallet another account holds, needs a recent sign-in, and neve
   const saved = createMockedSolanaWallet();
   await store.saveWallet(holder.accountId, { address: saved.owner, ecosystem: 'solana', origin: 'external', provider: 'phantom', providerName: 'Phantom', providerResource: null, label: 'Phantom' });
   prove(saved);
-  expect(await linkSolanaDepositWallet(saved.owner, 'Phantom', 'Phantom')).toEqual({ ok: false, code: 'ACCOUNT_WALLET_LINKED_ELSEWHERE' });
+  expect(await linkSolanaDepositWallet(scope, saved.owner, 'Phantom', 'Phantom')).toEqual({ ok: false, code: 'ACCOUNT_WALLET_LINKED_ELSEWHERE' });
   expect(await store.walletAddresses(session.accountId)).toEqual([]);
   // A sign-in older than the account's step-up window: confirm the account first; linking is refused until then.
   const fresh = createMockedSolanaWallet();
   await useSession(await store.signIn({ kind: 'email', subject: 'visitor@example.com', label: null }, new Date(Date.now() - 3_600_000)));
   expect(await cloakDepositWalletStatus(scope, fresh.owner)).toBe('CONFIRM_ACCOUNT');
   prove(fresh);
-  expect(await linkSolanaDepositWallet(fresh.owner, 'Phantom', 'Phantom')).toEqual({ ok: false, code: 'ACCOUNT_REAUTHENTICATION_REQUIRED' });
+  expect(await linkSolanaDepositWallet(scope, fresh.owner, 'Phantom', 'Phantom')).toEqual({ ok: false, code: 'ACCOUNT_REAUTHENTICATION_REQUIRED' });
   expect(await store.walletAddresses(session.accountId)).toEqual([]);
   // Another account's session, or no session at all: never an answer about this account.
   const other = await store.signIn({ kind: 'email', subject: 'someone@example.com', label: null });
