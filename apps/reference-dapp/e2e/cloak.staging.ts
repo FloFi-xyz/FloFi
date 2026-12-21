@@ -996,6 +996,11 @@ test('Private mode shares one draft across Chat and Canvas and restores public C
     if (state === 'attention' || state === 'done')
       await shotAround(page, withdrawal, `withdrawal-${state === 'done' ? 'confirmed' : 'pending'}.png`);
   }
+  // Hovering an executing card that is not selected keeps its state border (the Canvas's hover border is for idle cards).
+  await cards.first().locator('.composer-action-name').click();
+  await expect(withdrawal).not.toHaveClass(/\bactive\b/);
+  await withdrawal.hover();
+  await expectPrivateLook(withdrawal, 'failed');
   await withdrawal.evaluate(node => node.removeAttribute('data-execution'));
   await cards.first().locator('.composer-action-name').click();
   await page.keyboard.press('Delete');
@@ -1529,7 +1534,11 @@ for (const [walletName, asset, fault] of [
   const final = fault === 'none' ? 'done' : fault === 'lost' ? 'attention' : 'failed';
   await expectPrivateLook(card, final);
   expect(await page.evaluate(() => (window as unknown as { cardStates: (string | null)[] }).cardStates)).toContain('active');
-  await expect(card.locator('.canvas-execution-badge')).toHaveAttribute('data-visual', final);
+  // The public badge in the private palette: the state's color on the dark paper, never a light status fill.
+  const badge = card.locator('.canvas-execution-badge');
+  await expect(badge).toHaveAttribute('data-visual', final);
+  expect(await badge.evaluate(node => { const style = getComputedStyle(node); return [style.backgroundColor, style.color]; }))
+    .toEqual([PRIVATE_LOOK.surface, PRIVATE_LOOK[final]]);
   if (fault === 'none' || fault === 'lost') await shotAround(page, card, `deposit-${fault === 'none' ? 'confirmed' : 'pending'}.png`);
   // P03: no execution bar above the Canvas. "Check outcome", "New workflow" and the outcome are the floating Review panel's, drawn once.
   const bar = mode.locator('.private-workflow-tools'), outcome = dock.locator('[data-private-outcome]');

@@ -515,11 +515,11 @@ export function sdkStage(text: string): ExecutionStage | undefined {
  * pinned base, the same digest check, the same page cache that proving reads (and digest-checks again at use). A failed fetch is forgotten,
  * so proving fetches them itself as before. Nothing is signed, recorded or sent.
  */
-let circuitWarmup: Promise<void> | undefined;
+let circuitWarmup: Promise<void> | undefined, circuitsReady = false;
 export function warmCircuits(): void {
   if (circuitWarmup) return;
   const pending: Promise<void> = Promise.resolve().then(() => sdk.assertTransactionCircuitIntegrity(sdk.DEFAULT_TRANSACTION_CIRCUITS_URL))
-    .catch(() => { if (circuitWarmup === pending) circuitWarmup = undefined; });
+    .then(() => { circuitsReady = true; }, () => { if (circuitWarmup === pending) circuitWarmup = undefined; });
   circuitWarmup = pending;
 }
 
@@ -580,8 +580,19 @@ async function admitted(account: CloakAccount, plan: OperationPlan, progress: Ex
       if (next === 'quote' || next === 'registering') signing.messageStage = next;
       if (next && execution.stage !== next) report(next);
     } };
-  // P01: a download the Review started finishes here rather than being repeated beside it by the prover; nothing is recorded yet.
-  if (circuitWarmup) await circuitWarmup;
+  // P01: a download the Review started finishes here rather than being repeated beside it by the prover; nothing is recorded yet. It is
+  // the proof's download, so it is shown and timed as that stage. The wait is bounded by the SDK's own per-attempt idle timeout (a stalled
+  // connection aborts and retries, as proving's own download does) and ends at once if the account locks, which then refuses here.
+  if (circuitWarmup && !circuitsReady) {
+    const warming = circuitWarmup;
+    progress('proving');
+    if (!account.expired.aborted) await new Promise<void>(resolve => {
+      const stop = () => resolve();
+      account.expired.addEventListener('abort', stop, { once: true });
+      void warming.then(() => { account.expired.removeEventListener('abort', stop); resolve(); });
+    });
+    account.check();
+  }
   const record = await account.journal.prepare({ ...recordOf(plan, expected), ...batchId ? { batchId } : {} });
   progress('claimed');
   let current = await account.journal.transition(record.id, 'AUTHORIZED');

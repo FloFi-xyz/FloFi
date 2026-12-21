@@ -312,7 +312,7 @@
 .publicStage { display: contents; }
 .privateDock { padding: 20px 20px 0; color: var(--v2-ink); }
 .privateDock:empty { display: none; }
-.privateDock > section { padding: 0; }
+.privateDock > section:not([data-private-outcome]) { padding: 0; }
 /* BUILD-FLOFI-CLOAK-FINAL-POLISH-001 (P03): the Review first, then its result section, whichever was drawn into the dock first. */
 .privateDock:not(:empty) { display: flex; flex-direction: column; }
 .privateDock > * { flex: none; }

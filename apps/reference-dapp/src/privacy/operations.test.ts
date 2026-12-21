@@ -11,6 +11,9 @@ vi.mock('../app/cloak-quote-action', () => ({ cloakSwapQuote: vi.fn() }));
 vi.mock('./session', () => ({ currentPrivacyScope: vi.fn() }));
 vi.mock('../state/jupiter-store', () => ({ useJupiter: vi.fn() }));
 const gate = vi.hoisted(() => ({ result: { ok: true } as { ok: true } | { ok: false; code: string } }));
+// BUILD-FLOFI-CLOAK-FINAL-POLISH-001 (P01): the prover-artifact check is observed; every other SDK export is the real one.
+const circuits = vi.hoisted(() => ({ check: vi.fn(async (...base: [string | null]) => void base) }));
+vi.mock('@cloak.dev/sdk', async importOriginal => ({ ...await importOriginal<typeof import('@cloak.dev/sdk')>(), assertTransactionCircuitIntegrity: circuits.check }));
 vi.mock('../app/cloak-execution-action', () => ({ cloakExecutionGate: async () => gate.result }));
 
 function memoryStore(): JournalStore & { data: Map<string, string> } {
@@ -606,6 +609,48 @@ describe('BUILD-PRIVACY-009 reconciliation and execution gate', () => {
       expect(signMessage).toHaveBeenCalledTimes(1);
       expect(onMessage).not.toHaveBeenCalled();
     } finally { gate.result = { ok: true }; }
+  });
+
+  it('P01: fetches the prover artifacts once per page while a Review is read, through the pinned base, and forgets a failed fetch', async () => {
+    vi.resetModules();
+    const { warmCircuits } = await import('./operations'), { DEFAULT_TRANSACTION_CIRCUITS_URL } = await import('@cloak.dev/sdk');
+    circuits.check.mockClear();
+    circuits.check.mockRejectedValueOnce(new Error('offline'));
+    warmCircuits(); warmCircuits();
+    await vi.waitFor(() => expect(circuits.check).toHaveBeenCalledTimes(1));
+    expect(circuits.check).toHaveBeenCalledWith(DEFAULT_TRANSACTION_CIRCUITS_URL);
+    // The failure is forgotten (proving would fetch them itself): the next Review tries again, and a verified fetch is kept.
+    await vi.waitFor(() => { warmCircuits(); expect(circuits.check).toHaveBeenCalledTimes(2); });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    warmCircuits();
+    expect(circuits.check).toHaveBeenCalledTimes(2);
+  });
+
+  it('P01: records nothing while the Review\'s artifact fetch finishes, and a lock during it refuses before the journal', async () => {
+    const plan = { id: 'd'.repeat(32), kind: 'withdraw' as const, asset: 'USDC' as const, amount: 1n, gross: 1n, protocolFee: 0n, networkFee: 0n, change: 0n,
+      inputs: [], recipient: base.counterparty, wallet: 'W'.repeat(43), expiresAt: Date.now() + 60_000 };
+    // The execution path builds its (lazy) RPC client from the page origin; nothing is fetched before the journal in this test.
+    vi.stubGlobal('location', { origin: 'https://flofi.test' });
+    try { for (const lock of [false, true]) {
+      vi.resetModules();
+      const { executeOperation, planDigest, warmCircuits } = await import('./operations');
+      let finish!: () => void;
+      circuits.check.mockImplementationOnce(() => new Promise<undefined>(resolve => { finish = () => resolve(undefined); }));
+      warmCircuits();
+      const inner = bindJournal(memoryStore(), await key());
+      const prepare = vi.fn(async () => { throw new Error('PREPARED'); });
+      const lifetime = new AbortController();
+      let locked = false;
+      const owner = { address: 'W'.repeat(43), expired: lifetime.signal, touch() {}, journal: { ...inner, prepare },
+        check() { if (locked) throw new Error('CLOAK_ACCOUNT_LOCKED'); }, keys: () => ({ owner: { publicKey: 1n }, nk: new Uint8Array(32) }),
+        session: { account: {}, chain: 'solana:mainnet', wallet: { features: {} } } } as never;
+      const stages: string[] = [];
+      const run = executeOperation(owner, { ...plan, digest: await planDigest(plan) }, stage => stages.push(stage));
+      await vi.waitFor(() => expect(stages).toContain('proving'));
+      expect(prepare).not.toHaveBeenCalled();
+      if (lock) { locked = true; lifetime.abort(); await expect(run).rejects.toThrow('CLOAK_ACCOUNT_LOCKED'); expect(prepare).not.toHaveBeenCalled(); }
+      else { finish(); await expect(run).rejects.toThrow('PREPARED'); expect(prepare).toHaveBeenCalledTimes(1); }
+    } } finally { vi.unstubAllGlobals(); }
   });
 
   it('refuses before recording anything or prompting the wallet while the operator pause is on', async () => {
