@@ -46,7 +46,9 @@ describe('private requests are recognised before any public agent sees them (PT 
   it('money taken OUT of the private balance is never read as a deposit', () => {
     // P07 (BUILD-FLOFI-PRODUCT-EVOLUTION-001): to the person's own wallet it is the public withdrawal, proposing that wallet in Review.
     expect(parseCloakIntent('Move 5 USDC from my private balance to my wallet')).toEqual({ kind: 'withdraw', asset: 'USDC', amount: '5', ownWallet: true });
-    expect(parseCloakIntent('Tire 5 USDC do meu saldo privado para a carteira')).toEqual({ kind: 'withdraw', asset: 'USDC', amount: '5', ownWallet: true });
+    expect(parseCloakIntent('Tire 5 USDC do meu saldo privado para a minha carteira')).toEqual({ kind: 'withdraw', asset: 'USDC', amount: '5', ownWallet: true });
+    // Someone else's wallet is never read as the person's own (transfer-payments review).
+    expect(parseCloakIntent('Tire 5 USDC do meu saldo privado para a carteira')).toBeNull();
     expect(parseCloakIntent('Move 5 USDC from my private balance')).toBeNull();
     expect(parseCloakIntent('Withdraw 5 USDC from my private balance')).toMatchObject({ kind: 'withdraw', asset: 'USDC', amount: '5' });
   });

@@ -62,7 +62,7 @@ import { lintWorkflow } from '@defi-workflow-engine/reference-linter';
 import { workflowSequence } from './workflow-sequence';
 import { networkCapabilityProfile } from './intelligence/capability-api';
 import { lookupAsset } from './intelligence/asset-resolution';
-import { alternativeSource, amountSource, amountBalance, relativeShortcut, shortcutFigure, workflowTouches, NATIVE_FEE_RESERVE, type AwaitingAmount } from './amount-shortcuts';
+import { alternativeSource, amountSource, amountBalance, feeOnTopFor, relativeShortcut, shortcutFigure, workflowTouches, NATIVE_FEE_RESERVE, type AwaitingAmount } from './amount-shortcuts';
 import { intelligenceCopy } from './intelligence/copy';
 import { planGoal, type Goal, type GoalField, type GoalPlan, type GoalStep } from './intelligence/goal-planner';
 import { copilotNetworksFor, lendingOffers, solanaLendingOffers } from './authoring-capabilities';
@@ -1339,7 +1339,10 @@ export function resolveWalletShare(state: CopilotConversation, env: CopilotEnvir
   if (read.kind !== 'READY' || !read.observedAt) return null;
   const age = (env.now ?? Date.now()) - Date.parse(read.observedAt);
   if (!Number.isFinite(age) || age < -30_000 || age > 60_000) return null;
-  const share = relativeShortcut(read.units, source, request.relative);
+  // A first Solana lending deposit may create accounts whose rent the 0.01 SOL reserve was not sized for: native "all" stays the person's choice.
+  if (request.action === 'SUPPLY' && source.native && source.ecosystem === 'solana' && request.relative.kind === 'ALL') return null;
+  const feeOnTop = feeOnTopFor(request, source);
+  const share = relativeShortcut(read.units, source, request.relative, { feeOnTop });
   if (!share.amount) return null;
   const intent = patchIntent(draft.intent, { amount: share.amount });
   const result = tallied(resolveIntent(intent, { ...state, clarifications: 0,
@@ -1352,7 +1355,8 @@ export function resolveWalletShare(state: CopilotConversation, env: CopilotEnvir
   const format = (units: bigint) => shortcutFigure(units, source.decimals, source.symbol, pt ? 'PT' : 'EN', false);
   const reserve = source.native ? NATIVE_FEE_RESERVE[source.chain] : null;
   const note = [portion, format(share.units), COPILOT_NETWORK_LABEL[request.network], ...reserve
-    ? [pt ? `Reserva para taxas de rede de ${format(reserve)}` : `${format(reserve)} reserved for network costs`] : []].join(' · ');
+    ? [pt ? `Reserva para taxas de rede de ${format(reserve)}` : `${format(reserve)} reserved for network costs`] : [],
+    ...feeOnTop && relative.kind === 'ALL' ? [pt ? 'Espaço para a taxa da FloFi' : 'Room left for the FloFi fee'] : []].join(' · ');
   return { ...result, reply: { ...result.reply, notes: [note, ...result.reply.notes] } };
 }
 

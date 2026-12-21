@@ -15,7 +15,7 @@ import { isUniversalQuoteSubject, type SemanticWorkflow } from '@defi-workflow-e
 import { solanaTransactionClaim } from './solana-transaction-claim.ts';
 import { submissionCheckFailure } from './solana-submit-checks.ts';
 import { assertKoraStillSelected, withKoraFallback, type KoraGas, type KoraRelayOutcome } from '../gas-abstraction/kora/runtime.ts';
-import { SolanaPlatformFeeRefusal, type SolanaPlatformFeeRequest } from '@defi-workflow-engine/reference-compiler';
+import { SolanaPlatformFeeRefusal, decodeTokenAccount, readSolanaAccounts, SOLANA_SYSTEM_PROGRAM_ID, type SolanaPlatformFeeRequest } from '@defi-workflow-engine/reference-compiler';
 import { legStillAuthorized, reviewedFeeLeg, type IntegratedFeePlan } from '../platform-fee/integrated-leg.ts';
 import { rebroadcastSolanaTransaction, solanaHandoffWindowOpen } from './solana-landing.ts';
 
@@ -189,6 +189,18 @@ export function createSolanaSwapService(input: { adapter: SolanaSwapAdapter; rpc
         if (!input.kora) throw new Error('KORA_NOT_ENABLED');
         await assertKoraStillSelected(input.rpc, record.review.owner, gas, record.review.input.mint === gas.token.mint
           ? { account: record.review.inspection.ownerInputAccount, amount: BigInt(record.review.amount) } : null);
+        // BUILD-FLOFI-PRODUCT-EVOLUTION-001 (P03 review): as the Kora transfer does, the treasury account the reviewed leg credits must still exist
+        // before Kora's fee payer fronts the network fee; a closed one would fail the whole transaction on chain at the payer's cost.
+        const fee = record.review.format === 'gryloo.jupiter-review.v1' ? record.review.platformFee : undefined;
+        if (fee) {
+          const account = (await readSolanaAccounts(input.rpc, [fee.treasuryAccount ?? fee.treasury])).accounts[0] ?? null;
+          const intact = fee.asset.program === 'native' ? account !== null && account.owner === SOLANA_SYSTEM_PROGRAM_ID && account.data.length === 0
+            : account !== null && account.owner === fee.tokenProgramId && account.data.length >= 165 && (() => {
+              const decoded = decodeTokenAccount(account.data);
+              return decoded.owner === fee.treasury && decoded.mint === fee.asset.mint;
+            })();
+          if (!intact) throw new Error('PLATFORM_FEE_CHANGED_SIMULATE_AGAIN');
+        }
       }
       // The window again, after the checks above spent their reads: what the wallet gets is measured last (BUILD-FLOFI-RELIABILITY-FIX-001).
       const handoff = await blockHeight('confirmed');

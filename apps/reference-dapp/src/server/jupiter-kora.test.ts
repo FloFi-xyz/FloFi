@@ -99,6 +99,17 @@ describe('Jupiter swap with Pimlico Kora (MOCKED loopback, ADR-0010 §4)', () =>
     await expect(s.service.begin(rec.id, s.wallet.owner, wf)).rejects.toThrow('PLATFORM_FEE_CHANGED_SIMULATE_AGAIN');
     expect(s.double.state.signed).toEqual([]);
   });
+  it('refuses to hand a Kora Review to the wallet when the treasury account its leg credits was closed after Review', async () => {
+    const s = await setup({ lamports: 0n, USDC: 100_000_000n }, { platform: true });
+    const treasury = s.fees.FLOFI_PLATFORM_FEE_TREASURY_SOLANA;
+    s.env.fund(treasury, 0n, { USDC: 0n });
+    const wf = workflow('10', 'USDC', 'SOL'), rec = await s.service.simulate(wf, s.wallet.owner);
+    expect(reviewedFeeLeg({ review: rec.review })).toMatchObject({ treasury, amount: '80000' });
+    await s.service.review(rec.id, rec.review.commitment, wf);
+    for (const [key, token] of s.env.state.tokens) if (token.owner === treasury) s.env.state.tokens.delete(key);
+    await expect(s.service.begin(rec.id, s.wallet.owner, wf)).rejects.toThrow('PLATFORM_FEE_CHANGED_SIMULATE_AGAIN');
+    expect(s.double.state.signed).toEqual([]);
+  });
   it('without the treasury token account, offers a Kora Review that collects nothing and stores why (BUILD-FLOFI-PRODUCT-EVOLUTION-001 P03)', async () => {
     const s = await setup({ lamports: 0n, USDC: 100_000_000n }, { platform: true });
     // The treasury wallet has no USDC account: FloFi never creates it at the owner's cost, so the leg is refused, closed, and the swap is

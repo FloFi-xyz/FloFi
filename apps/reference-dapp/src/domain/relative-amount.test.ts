@@ -92,3 +92,26 @@ describe('PT and EN wallet shares in exact token units', () => {
       expect(relativeAmountIn(words, 'USDC')).toBeNull();
   });
 });
+
+describe('BUILD-FLOFI-PRODUCT-EVOLUTION-001 P02 review: a Solana transfer leaves room for the FloFi fee added on top', () => {
+  const usdc = { decimals: 6, native: false, chain: 'solana:mainnet' };
+  const sol = { decimals: 9, native: true, chain: 'solana:mainnet' };
+  const fee = (amount: bigint) => amount * 80n / 10_000n;
+  it('writes the largest "all" whose amount plus the 0.80% fee fits, and never more', () => {
+    for (const balance of [100_000_000n, 12_345_678n, 1n, 1_008n, 999_999_999_999n]) {
+      const all = relativeShortcut(balance, usdc, { kind: 'ALL' }, { feeOnTop: true });
+      if (all.amount === null) { expect(all.units).toBe(0n); continue; }
+      expect(all.units + fee(all.units)).toBeLessThanOrEqual(balance);
+      expect(all.units + 1n + fee(all.units + 1n)).toBeGreaterThan(balance);
+    }
+    expect(relativeShortcut(100_000_000n, usdc, { kind: 'ALL' }, { feeOnTop: true }).amount).toBe('99.20635');
+    // Native SOL keeps the network reserve first, then the fee room.
+    const solAll = relativeShortcut(1_000_000_000n, sol, { kind: 'ALL' }, { feeOnTop: true });
+    expect(solAll.units + fee(solAll.units)).toBeLessThanOrEqual(1_000_000_000n - 10_000_000n);
+  });
+  it('refuses a named share the fee does not fit instead of shrinking it, and leaves other operations unchanged', () => {
+    expect(relativeShortcut(100_000_000n, usdc, { kind: 'PERCENT', percent: '99.9' }, { feeOnTop: true })).toMatchObject({ amount: null, shortfall: 'RESERVE' });
+    expect(relativeShortcut(100_000_000n, usdc, { kind: 'PERCENT', percent: '50' }, { feeOnTop: true }).amount).toBe('50');
+    expect(relativeShortcut(100_000_000n, usdc, { kind: 'ALL' }).amount).toBe('100');
+  });
+});

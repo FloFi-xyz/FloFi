@@ -9,7 +9,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { samePortfolioWallet, shortcutPortfolio } from '../appv2/portfolio-store';
-import { amountBalance, amountShortcuts, amountSource, NATIVE_FEE_RESERVE, relativeShortcut, shortcutFigure, workflowTouches, type AmountShortcut, type AmountShortcutKey,
+import { amountBalance, amountShortcuts, amountSource, feeOnTopFor, NATIVE_FEE_RESERVE, relativeShortcut, shortcutFigure, workflowTouches, type AmountShortcut, type AmountShortcutKey,
   type AwaitingAmount } from '../domain/amount-shortcuts';
 import { networkCatalogsVersion, subscribeNetworkCatalogs } from '../domain/asset-catalogs';
 import type { Workflow } from '../domain/initial-workflow';
@@ -64,12 +64,12 @@ export function AmountShortcuts({ request, evm, solana, workflow, disabled, stil
   // figure this read gives; one click sends it through the same fresh-read checks as any shortcut (specialist review: never sent by itself, so the
   // answer is always the person's own action and can never be sent twice).
   const relative = request.relative ?? null;
-  const relativeAnswer = source && relative && read.status === 'ready' ? relativeShortcut(read.units, source, relative) : null;
+  const relativeAnswer = source && relative && read.status === 'ready' ? relativeShortcut(read.units, source, relative, { feeOnTop: feeOnTopFor(request, source) }) : null;
   if (!source || follows) return null;
   const shortcuts: readonly AmountShortcut[] = read.status === 'ready' ? amountShortcuts(read.units, source) : [];
   /** The amount one choice writes from a read (a shortcut key, or the share the person named). */
   const amountOf = (key: AmountShortcutKey | 'RELATIVE', units: bigint): string | null => !source ? null : key === 'RELATIVE'
-    ? relative ? relativeShortcut(units, source, relative).amount : null : amountShortcuts(units, source).find(item => item.key === key)?.amount ?? null;
+    ? relative ? relativeShortcut(units, source, relative, { feeOnTop: feeOnTopFor(request, source) }).amount : null : amountShortcuts(units, source).find(item => item.key === key)?.amount ?? null;
   async function pick(key: AmountShortcutKey | 'RELATIVE') {
     if (!source || read.status !== 'ready' || working) return;
     const shown = amountOf(key, read.units);

@@ -35,7 +35,8 @@ const DEPOSIT = /\b(?:deposit|shield|add|put|move)\b.*\b(?:private\s+balance|clo
 const WITHDRAW = /\b(?:withdraw(?:s|ing|al)?|unshield|cash\s+out)\b|\b(?:sac(?:ar|o|a|ue)|saqu(?:e|ei|em)|retir(?:ar|o|a|e)|resgat(?:ar|o|a|e))\b/i;
 const SWAP = /\b(?:swap\w*|trade\w*|convert\w*|troc\w*|troqu\w*|sell(?:s|ing)?|vend(?:a|e|er|o))\b/i;
 // P07: the person's own public side ("to my public wallet", "para o saldo público"): a withdrawal from the private balance, never a private send.
-const OWN_PUBLIC = /\b(?:to|into)\s+(?:my\s+)?(?:own\s+)?(?:public\s+(?:wallet|balance|address|account|funds)|(?:solana\s+)?wallet)\b|\bpara\s+(?:o\s+|a\s+)?(?:meu\s+|minha\s+)?(?:saldo\s+p[úu]blico|carteira(?:\s+p[úu]blica)?|conta\s+p[úu]blica|endere[çc]o\s+p[úu]blico)\b/i;
+// Only the person's own: "my"/"meu"/"minha" or the public balance; "para a carteira do João" names someone else and is not read as this.
+const OWN_PUBLIC = /\b(?:to|into)\s+my\s+(?:own\s+)?(?:public\s+(?:wallet|balance|address|account|funds)|(?:solana\s+)?wallet)\b(?!\s*['’]s)|\b(?:to|into)\s+(?:the\s+|my\s+)?public\s+balance\b|\bpara\s+(?:o\s+)?(?:meu\s+)?saldo\s+p[úu]blico\b|\bpara\s+(?:a\s+|o\s+)?(?:minha|meu)\s+(?:carteira(?:\s+p[úu]blica)?|conta\s+p[úu]blica|endere[çc]o\s+p[úu]blico)\b/i;
 const SOL_TARGET = /\b(?:to|into|for|para|por|em)\s+(?:(?:my|meu|minha|o|a|public|p[úu]blic[oa])\s+)*SOL\b/i;
 const SEND = /\b(?:send|pay|transfer)\b.*\b(?:privately|private(?:ly)?\s+(?:transfer|payment)|using\s+cloak|via\s+cloak)\b|\b(?:envi|pag|transfer)\w*\b.*\b(?:de\s+forma\s+privada|privadamente|com\s+privacidade|usando\s+(?:o\s+)?cloak)\b/i;
 

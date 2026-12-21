@@ -377,7 +377,8 @@ export async function simulateKoraJupiterSwap(workflow: SemanticWorkflow, ownerI
   const { platform, swapIntent, treasuryKey } = swapBudget(intent, options.platformFee, [kora.feePayer, kora.paymentAddress]);
   const fetchedAt = new Date(now).toISOString();
   const [cluster, build, tokensRead, mints] = await Promise.allSettled([verifySolanaCluster(rpc, profile.genesisHash),
-    http({ ...jupiterBuildQuery(swapIntent), maxAccounts: KORA_JUPITER_MAX_ACCOUNTS }), kora.tokens(), verifyUnlistedMints(rpc, intent)]);
+    // The platform leg adds the treasury key (and, for a token, its account) as the native path does: the same eight-account smaller route budget.
+    http({ ...jupiterBuildQuery(swapIntent), maxAccounts: platform ? String(Number(KORA_JUPITER_MAX_ACCOUNTS) - 8) : KORA_JUPITER_MAX_ACCOUNTS }), kora.tokens(), verifyUnlistedMints(rpc, intent)]);
   settledValue(cluster);
   settledValue(mints);
   const parsed = parseJupiterBuild(settledValue(build), swapIntent, fetchedAt);

@@ -364,5 +364,8 @@ describe('BUILD-FLOFI-PRODUCT-EVOLUTION-001 P07 withdrawals to the own public wa
     expect(privateAgentQuestion({ kind: 'withdraw', asset: 'SOL', amount: '1' }, 'EN')!.missing).toEqual(['PUBLIC_ADDRESS']);
     expect(ownPublicDestination('mande para o meu saldo público')).toBe(true);
     expect(ownPublicDestination('send to my private balance')).toBe(false);
+    expect(parseCloakIntent('pagar 5 USDC de forma privada para a carteira do João')).not.toMatchObject({ ownWallet: true });
+    expect(ownPublicDestination('send it to my wallet')).toBe(true);
+    expect(ownPublicDestination("send it to my friend's wallet")).toBe(false);
   });
 });
