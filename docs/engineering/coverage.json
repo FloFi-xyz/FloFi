@@ -330,6 +330,10 @@
       "path": "apps/reference-dapp/src/components/site/typing-text.test.ts",
       "stage": "unit"
     },
+    "app.components.site.news-content": {
+      "path": "apps/reference-dapp/src/components/site/news-content.test.ts",
+      "stage": "unit"
+    },
     "app.components.user-funded-browser": {
       "path": "apps/reference-dapp/src/components/user-funded-browser.test.ts",
       "stage": "unit"
@@ -4874,6 +4878,9 @@
         "apps/reference-dapp/src/app/developers/console/page.tsx",
         "apps/reference-dapp/src/app/developers/page.tsx",
         "apps/reference-dapp/src/app/faq/page.tsx",
+        "apps/reference-dapp/src/app/news/page.tsx",
+        "apps/reference-dapp/src/app/news/[slug]/page.tsx",
+        "apps/reference-dapp/src/app/sitemap.ts",
         "apps/reference-dapp/src/app/editor.css",
         "apps/reference-dapp/src/app/terms/page.tsx",
         "apps/reference-dapp/src/app/editor-workspace.css",
@@ -6129,6 +6136,8 @@
         "apps/reference-dapp/src/components/site/docs-pages.tsx",
         "apps/reference-dapp/src/components/site/docs-sidebar.tsx",
         "apps/reference-dapp/src/components/site/faq-page.tsx",
+        "apps/reference-dapp/src/components/site/news-content.ts",
+        "apps/reference-dapp/src/components/site/news-pages.tsx",
         "apps/reference-dapp/src/components/site/home-page.tsx",
         "apps/reference-dapp/src/components/site/how-it-works-page.tsx",
         "apps/reference-dapp/src/components/site/site-copy.ts",
@@ -6178,6 +6187,7 @@
         "app.components.dashboard.portfolio-widget",
         "app.e2e.site",
         "app.components.site.typing-text",
+        "app.components.site.news-content",
         "app.components.editor-stepper",
         "app.domain.editor-overview",
         "app.e2e.editor-redesign",
@@ -8415,6 +8425,7 @@
         "apps/reference-dapp/public/brand/crypto/tokens/1inch.svg",
         "apps/reference-dapp/public/brand/crypto/tokens/aave.svg",
         "apps/reference-dapp/public/brand/crypto/tokens/bal.svg",
+        "apps/reference-dapp/public/brand/crypto/tokens/brs.svg",
         "apps/reference-dapp/public/brand/crypto/tokens/crv.svg",
         "apps/reference-dapp/public/brand/crypto/tokens/dai.svg",
         "apps/reference-dapp/public/brand/crypto/tokens/eth.svg",

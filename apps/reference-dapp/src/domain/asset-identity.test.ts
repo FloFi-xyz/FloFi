@@ -13,7 +13,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { AAVE_V3_LENDING_PROFILES, AAVE_V3_MARKETS, BASE_BASE_ASSETS, type AssetCatalog } from '@defi-workflow-engine/action-registry';
 import { networkCatalog, registerNetworkCatalog, resetNetworkCatalogs } from './asset-catalogs';
-import { ETH_TOKEN_MARK, GLYPH_MARKS, PINNED_ASSET_CATALOGS, assetIdentity, monogramText, networkFallback, networkMark, type MonogramMark,
+import { ETH_TOKEN_MARK, GLYPH_MARKS, PINNED_ASSET_CATALOGS, assetIdentity, hasRegisteredMark, monogramText, networkFallback, networkMark, type MonogramMark,
   type VisualMark } from './asset-identity';
 import { LocalMark, NetworkBrandIcon, ProviderLogo, TokenBrandIcon } from '../components/brand-icon';
 import { HookHarness } from '../test-utils/hook-harness';
@@ -285,7 +285,7 @@ describe('AAVE-V3-CARD-CATALOG-FIX-001 token marks in Canvas cards and catalogs'
     }
     // Every reviewed CC0 mark and the Ethereum network badge: square, with explicit equal width and height, recorded with its served SHA-256.
     const reviewed = files.filter(file => file.includes('/tokens/') || file.endsWith('/ethereum-network.svg') || file.endsWith('/usdt.svg'));
-    expect(reviewed.map(file => file.slice(CRYPTO.length)).sort()).toEqual(['ethereum-network.svg', 'tokens/1inch.svg', 'tokens/aave.svg', 'tokens/bal.svg', 'tokens/crv.svg',
+    expect(reviewed.map(file => file.slice(CRYPTO.length)).sort()).toEqual(['ethereum-network.svg', 'tokens/1inch.svg', 'tokens/aave.svg', 'tokens/bal.svg', 'tokens/brs.svg', 'tokens/crv.svg',
       'tokens/dai.svg', 'tokens/eth.svg', 'tokens/knc.svg', 'tokens/link.svg', 'tokens/mkr.svg', 'tokens/snx.svg', 'tokens/uni.svg', 'tokens/wbtc.svg', 'usdt.svg']);
     for (const file of reviewed) {
       const svg = readFileSync(file, 'utf8'), name = file.slice(CRYPTO.length), [x, y, width, height] = viewBox(svg);
@@ -307,5 +307,29 @@ describe('AAVE-V3-CARD-CATALOG-FIX-001 token marks in Canvas cards and catalogs'
       const [, , width, height] = viewBox(readFileSync(`${PUBLIC}${src.slice(1)}`, 'utf8'));
       expect(width, src).toBe(height);
     }
+  });
+  // BUILD-FLOFI-PRODUCT-POLISH-006 (P04): Nora's official BRS SVG, bound to the canonical BRS addresses only, never to the symbol.
+  it('shows Nora\'s BRS SVG for the canonical Solana mint and EVM contract only, never by symbol alone', () => {
+    const brs = { kind: 'image', src: '/brand/crypto/tokens/brs.svg' };
+    expect(mark('BRS', 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', 'BRSxQRUaGswjLs7ewcH7uXj3r7SgmfKSSLLXyCKHZtUo')).toEqual(brs);
+    expect(mark('BRS', 'Solana', 'BRSxQRUaGswjLs7ewcH7uXj3r7SgmfKSSLLXyCKHZtUo')).toEqual(brs);
+    expect(mark('BRS', 'eip155:8453', '0x0000006238E3C7797ae71827da303560bae1b125')).toEqual(brs);
+    expect(mark('BRS', 'eip155:1', '0x0000006238e3c7797ae71827da303560bae1b125')).toEqual(brs);
+    // Another mint or contract that calls itself BRS gets its monogram; so does a bare symbol on a network.
+    expect(mark('BRS', 'Solana', 'So11111111111111111111111111111111111111112').kind).toBe('monogram');
+    expect(mark('BRS', 'eip155:8453', '0x' + '1'.repeat(40)).kind).not.toBe('image');
+    // FloFi's pinned Solana list names BRS by its mint, so the symbol on Solana mainnet is that mint (a private card's asset choice).
+    expect(mark('BRS', 'Solana')).toEqual(brs);
+    expect(mark('USDC', 'Solana')).toEqual({ kind: 'image', src: '/brand/crypto/usdc.png' });
+    expect(mark('BRS', 'Solana Devnet').kind).toBe('monogram');
+    expect(hasRegisteredMark('solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', 'BRSxQRUaGswjLs7ewcH7uXj3r7SgmfKSSLLXyCKHZtUo')).toBe(true);
+    expect(hasRegisteredMark('eip155:8453', '0x0000006238E3C7797AE71827DA303560BAE1B125')).toBe(true);
+    expect(hasRegisteredMark('solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v')).toBe(false);
+    // Never by symbol alone (no network, or a network FloFi does not register): a counterfeit "BRS" never borrows Nora's mark.
+    expect(mark('BRS').kind).toBe('monogram');
+    expect(mark('BRS', 'eip155:137', '0x0000006238e3c7797ae71827da303560bae1b125').kind).toBe('monogram');
+    const svg = readFileSync(`${PUBLIC}brand/crypto/tokens/brs.svg`, 'utf8');
+    expect(createHash('sha256').update(svg).digest('hex')).toBe('a4e95556ac93c02e3eded07230aa5edd36871eb4871836394096512b821e4ced');
+    expect(svg).not.toMatch(/<script|\son[a-z]+=|href=|foreignObject|<image/i);
   });
 });

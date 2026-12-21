@@ -88,4 +88,9 @@ export const PrivateChatHost = createContext<{
   interpret?: ((text: string, prior?: CloakSeed) => CloakSeed | null) | undefined;
   /** Whether the private Chat shows its start screen (the conversation header then offers no Canvas button: it is under the composer). */
   setLanding?: ((landing: boolean) => void) | undefined;
+  /**
+   * BUILD-FLOFI-PRODUCT-POLISH-006 (P09): where the private Canvas shows the current step's Review and its authorization: a dock under the
+   * Canvas, as public V2 shows its review panel, so a Canvas card stays compact. Null in Chat, where each card keeps its own Review.
+   */
+  dock?: HTMLElement | null;
 } | null>(null);

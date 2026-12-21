@@ -39,11 +39,13 @@ function expectParity(session: CopilotSession, command: Command, sentence: strin
 }
 
 describe('BUILD-BASE-001 Copilot parity on catalog networks', () => {
-  it('swaps any Base catalog token the user names (cbbtc → cbBTC) through the same exact grammar, with a signing-boundary note', () => {
+  // BUILD-FLOFI-PRODUCT-POLISH-006 (P01, intentional change): a swap's answer keeps the interpreted operation and its slippage; who signs is said by
+  // the Review and the wallet request for the transaction itself, so the chat no longer repeats it for swaps (other actions keep it).
+  it('swaps any Base catalog token the user names (cbbtc → cbBTC) through the same exact grammar, answering with its slippage only', () => {
     const s = new CopilotSession();
     const reply = s.say('Please swap 100 USDC for some cbbtc on Base', intent.action(act.swap({ network: 'BASE', inputAsset: 'USDC', outputAsset: 'cbbtc', amount: '100' })))!;
     expect(reply).toMatchObject({ kind: 'PROPOSAL', sentence: 'swap 100 USDC to cbBTC on Base slippage 100 bps', command: { type: 'ADD_CRYPTO_ACTION' } });
-    expect(reply.notes.join(' ')).toContain("Your wallet signs every transaction on Base");
+    expect(reply.notes).toEqual([expect.stringMatching(/^Slippage /)]);
     expectParity(s, reply.command!, reply.sentence!);
     const node = editorReducer({ workflow: s.workflow, error: null }, reply.command!, s.context).workflow.nodes.at(-1)!;
     expect(JSON.stringify(node)).toContain(baseAsset(baseCatalog(), 'cbBTC').address!);
@@ -229,6 +231,6 @@ describe('BUILD-BASE-001 Copilot parity on catalog networks', () => {
   it('answers in Portuguese with the same proposal', () => {
     const reply = new CopilotSession().say('Quero trocar 100 USDC por cbBTC na Base', intent.action(act.swap({ network: 'BASE', inputAsset: 'USDC', outputAsset: 'cbBTC', amount: '100' }), 'PT'))!;
     expect(reply).toMatchObject({ kind: 'PROPOSAL', sentence: 'swap 100 USDC to cbBTC on Base slippage 100 bps' });
-    expect(reply.notes.join(' ')).toContain("Sua carteira assina cada transação na Base");
+    expect(reply.notes).toEqual([expect.stringMatching(/^Slippage de /)]);
   });
 });

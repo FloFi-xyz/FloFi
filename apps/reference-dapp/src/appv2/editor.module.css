@@ -309,6 +309,20 @@
 .slot > .addStep { margin-left: 4px; }
 .paused { font: 400 13px/1.4 var(--v2-font-sans); color: var(--v2-muted); }
 
+/* BUILD-FLOFI-PRODUCT-POLISH-006 (P09): the private Canvas's review dock, under the Canvas as public V2 docks its review panel. It holds the
+   current step's Review, its figures and its authorization, so the Canvas card itself stays compact. Empty, it is not drawn. */
+.privateDock {
+  flex: none; box-sizing: border-box; max-height: min(46%, 440px); overflow: auto; overscroll-behavior: contain;
+  padding: 16px 20px 0; border-top: 1px solid var(--v2-line); background: var(--v2-paper); color: var(--v2-ink);
+}
+.privateDock:empty { display: none; }
+.privateDock > * { max-width: 760px; }
+.privateDock > section { padding: 0; }
+/* The Review's action, progress and outcome stay in view at the dock's foot while its figures scroll above them. */
+.privateDock [data-review-actions] {
+  position: sticky; bottom: 0; z-index: 1; margin-top: 12px; padding: 12px 0 20px; border-top: 1px solid var(--v2-line); background: var(--v2-paper);
+}
+
 /* The existing Create → Simulate → Execute indicator (its own targets, reasons and refusals), drawn as the board's pills. */
 .stages { min-width: 0; }
 .stages :global(.editor-stepper) { position: relative; }
@@ -894,6 +908,8 @@
 /* BUILD-FLOFI-UX-POLISH-001 (P06): typing in a Canvas field on a touch phone with the keyboard open (shell.tsx `data-typing`): the stage header and
    the footer's count and primary action step aside until the field is left, so the card and its token selector keep the room above the keyboard. */
 @media (max-width: 900px) {
+  .privateDock { max-height: 55%; padding: 12px 16px 0; }
+  .privateDock [data-review-actions] { padding-bottom: 16px; }
   :global([data-appv2][data-typing]) .canvasHead { display: none; }
   /* The footer's count and primary action step aside; its warnings and status lines stay (compact), as live regions. */
   :global([data-appv2][data-typing]) .editor .foot > :global(.summary-bar) { min-height: 0; padding: 4px 12px; }

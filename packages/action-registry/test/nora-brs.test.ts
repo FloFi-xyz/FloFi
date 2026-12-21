@@ -52,12 +52,12 @@ describe('BUILD-NORA-001 BRS in the existing registries (no new registry)', () =
     for (const catalog of [BASE_BASE_ASSETS, ETHEREUM_BASE_ASSETS]) {
       const brs = catalogAsset(catalog, { symbol: 'brs' })!;
       expect(brs).toMatchObject({ id: `${catalog.chain}/erc20:${EVM}`, kind: 'ERC20', assetClass: 'STABLECOIN', symbol: 'BRS', name: 'Brazilian Real Stablecoin',
-        address: EVM, decimals: 6, logoUrl: 'https://static.nora.finance/brs/icon.png', stock: null,
+        address: EVM, decimals: 6, logoUrl: 'https://static.nora.finance/brs/icon.svg', stock: null,
         source: { provider: 'nora.addresses', url: 'https://docs.nora.finance/integrate/addresses', officialId: null } });
       expect(catalogAsset(catalog, { address: EVM.toUpperCase().replace('0X', '0x') })?.symbol).toBe('BRS');
       expect(catalogAssetsByName(catalog, 'brazilian real stablecoin').map(asset => asset.symbol)).toEqual(['BRS']);
       expect(searchAssets(catalog, 'brazilian').map(asset => asset.symbol)).toEqual(['BRS']);
-      expect(trustedAssetLogo(brs)).toBe('https://static.nora.finance/brs/icon.png');
+      expect(trustedAssetLogo(brs)).toBe('https://static.nora.finance/brs/icon.svg');
       // Nora's logo rule is Nora's: transplanted onto another asset, or another URL on BRS, it is never trusted.
       expect(trustedAssetLogo({ ...catalogAsset(catalog, { symbol: 'USDC' })!, logoUrl: brs.logoUrl })).toBeNull();
       expect(trustedAssetLogo({ ...brs, logoUrl: 'https://static.nora.finance/other/icon.png' })).toBeNull();

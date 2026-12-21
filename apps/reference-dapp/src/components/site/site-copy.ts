@@ -20,7 +20,7 @@ export const SITE_LINKS = {
 const PT = {
   lang: 'pt-BR',
   skip: 'Ir para o conteúdo',
-  header: { home: 'FloFi, início', nav: 'Navegação principal', how: 'Como funciona', docs: 'Docs', developers: 'Para desenvolvedores', preferences: 'Preferências',
+  header: { home: 'FloFi, início', nav: 'Navegação principal', how: 'Como funciona', docs: 'Docs', news: 'Notícias', developers: 'Para desenvolvedores', preferences: 'Preferências',
     language: 'Idioma', portuguese: 'Português', english: 'English', open: 'Entrar' },
   footer: { nav: 'Navegação do rodapé', tagline: 'Seu caminho em DeFi, com clareza e controle.', faq: 'Perguntas frequentes', legal: '© 2026 FloFi · DeFi envolve riscos. Simulação não garante preço nem resultado. Revise antes de assinar.',
     on: (network: string) => `FloFi no ${network}` },
@@ -185,7 +185,7 @@ type Copy = Widen<typeof PT>;
 const EN: Copy = {
   lang: 'en',
   skip: 'Skip to content',
-  header: { home: 'FloFi, home', nav: 'Main navigation', how: 'How it works', docs: 'Docs', developers: 'For developers', preferences: 'Preferences',
+  header: { home: 'FloFi, home', nav: 'Main navigation', how: 'How it works', docs: 'Docs', news: 'News', developers: 'For developers', preferences: 'Preferences',
     language: 'Language', portuguese: 'Português', english: 'English', open: 'Open' },
   footer: { nav: 'Footer navigation', tagline: 'Your path through DeFi, with clarity and control.', faq: 'FAQ', legal: '© 2026 FloFi · DeFi involves risk. Simulation does not guarantee price or outcome. Review before you sign.',
     on: (network: string) => `FloFi on ${network}` },

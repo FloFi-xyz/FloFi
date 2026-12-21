@@ -28,7 +28,7 @@ export const NORA_BRS = Object.freeze({
   /** Upgradeable ERC-20 proxy, the same address on Ethereum and Base mainnet (lower-case, as every FloFi catalog stores it). */
   evm: Object.freeze({ 'eip155:1': '0x0000006238e3c7797ae71827da303560bae1b125', 'eip155:8453': '0x0000006238e3c7797ae71827da303560bae1b125' } as Readonly<Record<string, string>>),
   /** Display metadata Nora publishes; not identity evidence. */
-  logo: 'https://static.nora.finance/brs/icon.png',
+  logo: 'https://static.nora.finance/brs/icon.svg',
 });
 /** The networks FloFi registers BRS on. */
 export const NORA_BRS_CHAINS: readonly string[] = Object.freeze([NORA_BRS.solana.chain, ...Object.keys(NORA_BRS.evm)]);
