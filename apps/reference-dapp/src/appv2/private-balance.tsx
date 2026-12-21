@@ -405,7 +405,8 @@ const MESSAGES: Record<string, [string, string]> = {
   CLOAK_NOT_SIGNED: ['Your wallet did not sign this operation.', 'A carteira não assinou esta operação.'],
   CLOAK_WALLET_SIGNATURE_INVALID: ['Your wallet returned a signature FloFi could not verify for this account. Nothing was sent. Check which account is active in the wallet.',
     'A carteira devolveu uma assinatura que o FloFi não conseguiu verificar para esta conta. Nada foi enviado. Confira qual conta está ativa na carteira.'],
-  CLOAK_FINALITY_PENDING: ['Sent. Waiting for Solana to finalize it; Refresh checks again.', 'Enviada. Aguardando a Solana finalizar; Atualizar verifica de novo.'],
+  // A signed deposit whose send may not have reached Solana lands here too: never claim it was sent.
+  CLOAK_FINALITY_PENDING: ['Solana has not confirmed it yet. Refresh checks again; do not repeat it.', 'A Solana ainda não confirmou. Atualizar verifica de novo; não repita.'],
   CLOAK_TRANSACTION_FAILED: ['Solana rejected the transaction. Fees may apply.', 'A Solana rejeitou a transação. Pode haver taxas.'],
   CLOAK_SWAP_REFUNDED: ['The swap timed out and the amount returned to your private balance, net of Cloak’s fee.', 'A troca expirou e o valor voltou ao saldo privado, menos a taxa do Cloak.'],
   CLOAK_BATCH_LINE_INVALID: ['Each recipient needs an address and an amount.', 'Cada destinatário precisa de um endereço e um valor.'],

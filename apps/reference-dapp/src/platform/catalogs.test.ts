@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const registered = vi.hoisted(() => ({ log: [] as string[], refuse: new Set<string>() }));
-vi.mock('../domain/asset-catalogs', () => ({ clearNetworkCatalog: vi.fn(), registerNetworkCatalog: (catalog: { network: string }) => {
+vi.mock('../domain/asset-catalogs', () => ({ registerNetworkCatalog: (catalog: { network: string }) => {
   if (registered.refuse.has(catalog.network)) throw new Error('ASSET_CATALOG_INVALID');
   registered.log.push(`register:${catalog.network}`);
 } }));

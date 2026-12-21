@@ -173,7 +173,9 @@ export function swapCatalogQuestion(text: string): NetworkIdentity | null {
   if (!/^(?:which|what|list|show me|quais|liste|mostre)\b/i.test(text.trim()) ||
       !/\b(?:tokens?|assets?|coins?|ativos?|moedas?)\b/i.test(text) ||
       !/\b(?:available|supported|dispon[ií]veis|suportad[oa]s|aceit[oa]s|pay|pagar|pagamento|payment|swaps?|trocas?)\b/i.test(text) ||
-      /\d|\b(?:send|transfer|buy|sell|bridge|lend|borrow|supply|pool|liquidity|wallet|balance|enviar|transferir|comprar|vender|ponte|emprestar|empr[eé]stimo|liquidez|carteira|saldo|trending|volume|price|preço)\b/i.test(text)) return null;
+      /\d|\b(?:send|transfer|buy|sell|bridge|lend|borrow|supply|pool|liquidity|wallet|balance|enviar|transferir|comprar|vender|ponte|emprestar|empr[eé]stimo|liquidez|carteira|saldo|trending|volume|price|preço)\b/i.test(text) ||
+      // Another operation's assets differ from swap membership: inflected forms go to the model and get_capabilities.
+      /\b(?:lend|borrow|suppl|transfer|send|sending|bridg|stak|withdraw|repay|deposit|empr[eé]st|transfer[eê]nc|envi|dep[oó]sit|sac|saque|pool|liquid)\w*/i.test(text)) return null;
   const networks = copilotNetworksMentioned(text);
   if (networks.length !== 1) return null;
   const network = networkOfCopilot(networks[0]!);

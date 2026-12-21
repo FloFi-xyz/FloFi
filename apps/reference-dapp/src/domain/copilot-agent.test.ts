@@ -13,6 +13,7 @@ import { OTHER_ADDRESS } from './copilot-test-fixtures';
 import { registerFixtureCatalogs } from './intelligence/intelligence.test-harness';
 import { resetNetworkCatalogs } from './asset-catalogs';
 import { setActiveNetworkScope } from './network-scope';
+import { swapCatalogQuestion } from './intelligence/capability-api';
 
 beforeAll(() => { registerFixtureCatalogs(); setActiveNetworkScope('PUBLIC_MAINNET'); });
 afterAll(() => { resetNetworkCatalogs(); setActiveNetworkScope(null); });
@@ -498,6 +499,44 @@ describe('explicit purchase constraints under a conflicting interpretation', () 
       expect(out.reply.command).toBeUndefined();
       expect(out.reply.text).toMatch(role === 'recipient' ? /wallet/i : /contract/i);
     }
+  });
+});
+
+describe('purchase checks keep the model-led conversation', () => {
+  const swap = (fields = {}) => intent.action(act.swap({ network: 'ARBITRUM', inputAsset: 'USDT', outputAsset: 'ETH', amount: '100', ...fields }), 'PT');
+  it.each([['Quero comprar 100 USDT em ETH', 'Em qual rede?'], ['buy ETH with 100 USDT', 'Which network?']])('keeps the model question for %s', (text, question) => {
+    const out = agentSay(session(), text, said(question));
+    expect(out.reply.text).toContain(question);
+    expect(out.reply.command).toBeUndefined();
+  });
+  it('lets a clarification or an honest refusal through for a spend without a network', () => {
+    const asked = agentSay(session(), 'Quero comprar 100 USDT em ETH', called(intent.clarify(['network'], 'Em qual rede?', ['Arbitrum One', 'Base'], 'PT')));
+    expect(asked.reply.text).not.toMatch(/não coincidem|do not match/);
+    const refused = agentSay(session(), 'buy ETH with 100 USDT on Arbitrum', called(intent.unsupported('ROUTE_UNAVAILABLE')));
+    expect(refused.reply.text).not.toMatch(/não coincidem|do not match/);
+  });
+  it('matches lowercase symbols against the proposal', () => {
+    const out = agentSay(session(), 'comprar 100 usdt em eth na arbitrum', called(swap()));
+    expect(out.reply.text).not.toMatch(/não coincidem|do not match/);
+  });
+  it.each(['Quero comprar 100 dólares em ETH na Base', 'comprar 100 reais em ETH', 'buy $100 of ETH on Base'])('leaves the fiat budget %s to the existing USD handling', text => {
+    const out = agentSay(session(), text, said('Ok.'));
+    expect(out.reply.text).not.toMatch(/só posso cotar|only quote a fixed input|não coincidem|do not match/);
+  });
+  it.each(['buy 0.5 ETH to ' + OTHER_ADDRESS, 'comprar 0,5 ETH para minha carteira'])('%s keeps 0.5 ETH as the desired output', text => {
+    const out = agentSay(session(), text, called(intent.action(act.swap({ network: 'BASE', inputAsset: 'ETH', outputAsset: 'USDC', amount: '0.5' }))));
+    expect(out.reply.command).toBeUndefined();
+  });
+  it('answers only swap catalog questions locally', () => {
+    for (const text of ['Quais tokens estão disponíveis na Arbitrum?', 'Which tokens can I pay with on Arbitrum?']) expect(swapCatalogQuestion(text)?.key).toBe('arbitrum-one');
+    for (const text of ['Which tokens are supported for lending on Arbitrum?', 'Which assets are available for transfers on Base?',
+      'What tokens are supported for bridging on Arbitrum?', 'Quais tokens estão disponíveis para depósito na Base?']) expect(swapCatalogQuestion(text)).toBeNull();
+  });
+  it('refuses a bridge proposal whose networks are reversed', () => {
+    const reversed = intent.action(act.bridge({ sourceNetwork: 'BASE', destinationNetwork: 'ARBITRUM', asset: 'USDC', outputAsset: 'ETH', amount: '100' }), 'PT');
+    const out = agentSay(session(), 'comprar ETH com 100 USDC da Arbitrum na Base', called(reversed));
+    expect(out.reply.command).toBeUndefined();
+    expect(out.reply.text).toMatch(/não coincidem/);
   });
 });
 

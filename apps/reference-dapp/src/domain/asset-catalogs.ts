@@ -49,12 +49,6 @@ export function networkCatalog(chain: string): AssetCatalog | null {
 }
 /** Whether a network's full catalog is available for authoring (an official-catalog network once registered; a pinned network always). */
 export const officialCatalogLoaded = (chain = ROBINHOOD_CHAIN) => OFFICIAL_CATALOG_CHAINS.includes(chain) ? official.has(chain) : Boolean(pinned[chain]);
-/** A failed refresh must not present an older projection as current. Pins remain usable. */
-export function clearNetworkCatalog(chain: string): void {
-  if (!official.delete(chain)) return;
-  version += 1;
-  for (const listener of listeners) listener();
-}
 
 /** A registry label (e.g. Arbitrum USDT) is an alias only when the official list independently includes
  * exactly that chain, contract and precision (currently USDT0). Reserve membership never adds an asset. */

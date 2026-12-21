@@ -106,14 +106,18 @@ export function purchaseSlots(raw: string) {
   if (!buy) return null;
   // Trailing whitespace on the masked text may include the target contract itself.
   const clause = raw.slice(buy.index + buy[0].trimEnd().length).trimStart();
-  const target = /^(?:(\d+(?:[.,]\d+)?)\s+(?:de\s+)?)?([a-z0-9][\w.@-]*)/i.exec(clause);
+  const target = /^(?:(\d+(?:[.,]\d+)?)\s+(?:de\s+)?)?([\p{L}\p{N}][\p{L}\p{N}_.@-]*)/iu.exec(clause);
   if (!target) return null;
+  // A fiat budget ("100 dólares", "100 reais", "$100") is not a token slot.
+  if (/^(?:d[oó]lar(?:es)?|dollars?|usd|reais|real|brl|euros?|eur)$/i.test(target[2]!) || /^\$/.test(clause)) return null;
   const token = (word: string) => word.replace(/\.+$/, '');
   const first = token(target[2]!);
   const tail = clause.slice(target[0].length);
-  const into = /^\s+(?:em|into|to|para|worth of)\s+([a-z0-9][\w.@-]*)/i.exec(tail);
-  const paid = /^\s+(?:with|using|com|usando)\s+(\d+(?:[.,]\d+)?)\s+([a-z0-9][\w.@-]*)/i.exec(tail);
-  if (target[1] && into && !networkIdentity(token(into[1]!))) {
+  const into = /^\s+(?:em|into|to|para|worth of)\s+([\p{L}\p{N}][\p{L}\p{N}_.@-]*)/iu.exec(tail);
+  const paid = /^\s+(?:with|using|com|usando)\s+(\d+(?:[.,]\d+)?)\s+([\p{L}\p{N}][\p{L}\p{N}_.@-]*)/iu.exec(tail);
+  // "to 0x…" / "para minha carteira" names a destination, not the asset received.
+  const destination = into && (withoutIdentifiers(into[1]!).trim() === '' || /^(?:minha|meu|my|mine|the|a|o)$/i.test(into[1]!));
+  if (target[1] && into && !destination && !networkIdentity(token(into[1]!))) {
     return { spend: target[1], input: first, output: token(into[1]!), desired: null };
   }
   if (target[1] && !/^\s+(?:of|daquele|daquela|desse|dessa|de|each)\b/i.test(tail)) return { spend: null, input: null, output: first, desired: target[1] };

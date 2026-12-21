@@ -1483,6 +1483,11 @@ for (const [walletName, asset, fault] of [
   } finally { console.info('Deposit replay stages', deposit.events.join(' ')); }
   console.info('Stage durations', await dock.locator('[data-private-timings] > div').allTextContents());
   await page.screenshot({ path: test.info().outputPath('private-result.png'), animations: 'disabled' });
+  // Each failing stage keeps its own code instead of one generic "nothing was sent".
+  const code = { simulation: 'CLOAK_SIMULATION_FAILED', registration: 'CLOAK_REGISTRATION_FAILED', relay: 'CLOAK_QUOTE_FAILED',
+    preparation: 'CLOAK_PREPARATION_FAILED', lost: 'CLOAK_FINALITY_PENDING' }[fault as string];
+  if (code) await expect(dock.locator('[data-private-timings]')).toContainText(code);
+  if (fault === 'wallet') await expect(dock).toContainText(/declined|recusou|rejected/i);
   expect(relayPrompts).toBe(1);
   expect(stats().transactions).toBe(['none','wallet','lost'].includes(fault) ? 1 : 0);
   expect(deposit.submitted).toBe(['none','lost'].includes(fault) ? 1 : 0);

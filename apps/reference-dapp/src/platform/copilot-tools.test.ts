@@ -307,7 +307,8 @@ describe('P04 · Arbitrum dynamic discovery and exact-input quotes', () => {
       await register(18);
       expect(resolveAssetReference(chain, 'USDT').kind).toBe('UNKNOWN');
       expect(await prepareNetworkCatalogs({ network }, { 'arbitrum-one': async () => { throw Error('unavailable'); } })).toBe(false);
-      expect(resolveAssetReference(chain, 'WBTC').kind).toBe('UNAVAILABLE');
+      // A failed refresh reports false and keeps the last validated catalog (shared by every request on this server).
+      expect(resolveAssetReference(chain, 'WBTC').kind).toBe('FOUND');
     } finally { registerFixtureCatalogs(); }
   });
   it('uses the exact canonical swap and separates observation from route absence or temporary failure', async () => {

@@ -2143,7 +2143,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (turn.kind === 'REFUSED') {
       // A refusal of an answer keeps the same question open (the owner corrects it); a refused request ends it.
       const awaiting = turn.open && buyBitcoin.current?.open.field === turn.open.field ? buyBitcoin.current.awaiting : null;
-      buyBitcoin.current = turn.open ? { open: turn.open, awaiting } : null;
+      const connected = turn.open && buyBitcoin.current?.open.field === turn.open.field ? buyBitcoin.current.connected : undefined;
+      buyBitcoin.current = turn.open ? { open: turn.open, awaiting, ...connected ? { connected } : {} } : null;
       const before = ids.current;
       say(scope, language, shown => turn.text[shown], 'system', awaiting ? { awaitingAmount: awaiting } : {});
       if (turn.open) markAsked(before);

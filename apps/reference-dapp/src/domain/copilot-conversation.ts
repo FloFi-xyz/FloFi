@@ -23,7 +23,7 @@ import { ORCA_WHIRLPOOLS_DEVNET_LIQUIDITY } from '@defi-workflow-engine/action-r
 import { orcaLiquidityAmounts, orcaSqrtPriceAtTick } from '@defi-workflow-engine/reference-compiler';
 import { COPILOT_LIMITS, hasUnsafeCharacters, safeCopilotProse, type CopilotAction, type CopilotFeeTier, type CopilotLendingAction, type CopilotNetwork,
   type CopilotSwapAction, type CopilotTransferAction } from './copilot-intent';
-import { explicitInputAsset, explicitOutputAsset, financialIdentifiers, groundExplicitAssets, purchaseSlots } from './copilot-asset-intent';
+import { explicitInputAsset, explicitOutputAsset, financialIdentifiers, groundExplicitAssets, purchaseSlots, withoutIdentifiers } from './copilot-asset-intent';
 import { answerDraftField, draftSlots, mergeDraftIntent, validatedDraftFields, type DraftField, type ValidatedDraftField } from './copilot-draft';
 import { applyRangeAnswer, readRangeAnswer, type RangeHold } from './copilot-range-dialogue';
 import type { PoolPriceRead, PoolRef } from './pool-range';
@@ -2125,7 +2125,15 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
  * retrying a model tool call, or interpreting a model-suggested change as consent. */
 export function purchaseIssue(raw: string, language: CopilotLanguage, env: Pick<CopilotEnvironment, 'wallet' | 'verified'>, intent?: CopilotIntentV2): string | null {
   const request = purchaseSlots(raw);
-  const action = intent?.kind === 'ACTION' ? intent.action : null;
+  // A question, an honest refusal or a clarification proposes nothing: the model may ask for the missing network or token.
+  // A desired output still gets the fixed-input explanation below.
+  if (intent && request?.desired == null && (intent.kind === 'CLARIFICATION_REQUIRED' || intent.kind === 'UNSUPPORTED' || intent.kind === 'QUESTION')) return null;
+  // A composition is checked through its purchase step (the swap or bridge that spends the stated amount).
+  const steps = intent?.kind === 'ACTION' ? [intent.action] : intent?.kind === 'COMPOSITION' ? intent.actions : [];
+  const trades = steps.filter(step => step.type === 'SWAP' || step.type === 'BRIDGE');
+  // Without purchase wording a composition is not checked here (its own grounding applies).
+  const action = intent?.kind === 'ACTION' ? intent.action : !request ? null :
+    trades.find(step => request.spend && step.amount && amountReadings(request.spend).includes(canonicalDecimal(step.amount))) ?? trades[0] ?? null;
   if (!request && action?.type !== 'SWAP') return null;
   const pt = language === 'PT';
   const askRole = pt ? 'Esse endereço é da carteira de destino ou do contrato do token?' : 'Is this the receiving wallet or the token contract?';
@@ -2133,7 +2141,9 @@ export function purchaseIssue(raw: string, language: CopilotLanguage, env: Pick<
     'This swap delivers only to the signing wallet. It cannot use a different recipient.';
   const clarify = pt ? 'Os dados da troca não coincidem. Confirme a quantidade, o token de pagamento e o token a receber.' :
     'The swap details do not match. Confirm the amount, payment token and token to receive.';
-  const same = (left: string, right: string) => left.startsWith('0x') ? left.toLowerCase() === right.toLowerCase() : left === right;
+  // Symbols compare case-insensitively ("usdt" is USDT); a hex address by value; a base58 mint exactly.
+  const same = (left: string, right: string) => left.startsWith('0x') ? left.toLowerCase() === right.toLowerCase()
+    : /^[1-9A-HJ-NP-Za-km-z]{32,44}(?:@\d+)?$/.test(left) ? left === right : left.toUpperCase() === right.toUpperCase();
   const matches = (written: string, interpreted: string | null, network: CopilotNetwork | null) => {
     if (!interpreted) return false;
     if (same(written, interpreted)) return true;
@@ -2182,11 +2192,33 @@ export function purchaseIssue(raw: string, language: CopilotLanguage, env: Pick<
   const source = swap ? action.network : action.sourceNetwork, destination = swap ? action.network : action.destinationNetwork;
   if (!swap && (networks.length < 2 || !source || !destination || source === 'OTHER' || destination === 'OTHER' ||
     !networks.includes(source) || !networks.includes(destination))) return clarify;
+  if (!swap) {
+    // Both networks being named is not enough: "de/from X" is the source and "na/em/para/to Y" the destination.
+    const marked = (before: RegExp) => copilotNetworksMentioned(raw).filter(id => {
+      const mention = networkOfCopilot(id).mention!;
+      return [...raw.matchAll(new RegExp(mention.source, mention.flags.replace('g', '') + 'g'))]
+        .some(match => before.test(raw.slice(Math.max(0, match.index - 24), match.index)));
+    });
+    const from = marked(/\b(?:da|do|de|from)\s+(?:(?:rede|network)\s+(?:da\s+|do\s+)?)?$/i);
+    const to = marked(/\b(?:na|no|em|para|pra|on|to|into)\s+(?:(?:rede|network)\s+(?:da\s+|do\s+)?)?$/i);
+    if (from.length === 1 && from[0] !== source || to.length === 1 && to[0] !== destination) return clarify;
+  }
   if (swap && source && (source === 'OTHER' || networks.some(network => network !== source))) return clarify;
   if (!request.spend || !request.input || !action.amount || !amountReadings(request.spend).includes(canonicalDecimal(action.amount))) return clarify;
   const input = swap ? action.inputAsset : action.asset;
   if (!matches(request.input, input, source) || !matches(request.output, action.outputAsset ?? null, destination)) return clarify;
   return null;
+}
+
+/** Whether prose states any amount of a token other than the request's own spend (e.g. "750 USDC" or "200 USDC" for 200 USDT). */
+export function purchaseProseConflict(text: string, spend: string, input: string): boolean {
+  const wanted = amountReadings(spend);
+  for (const match of withoutIdentifiers(text).matchAll(/(?<![\p{L}\p{N}_.,])(\d+(?:[.,]\d+)?)\s*([A-Z][A-Z0-9.]{1,9})(?![\p{L}\p{N}])/gu)) {
+    const sameAmount = amountReadings(match[1]!).some(reading => wanted.includes(reading));
+    const sameToken = match[2]!.toUpperCase() === input.toUpperCase();
+    if (!sameToken || !sameAmount) return true;
+  }
+  return false;
 }
 
 /** Finishes a model turn against the current state. A changed workflow, proposal or wallet discards the answer. */
@@ -2290,14 +2322,12 @@ export function finishAgentTurn(pending: PendingTurn, result: CopilotAgentResult
   const conflict = purchaseIssue(latest, language, env);
   if (conflict) return terminal(turn.state, reply('CLARIFICATION', conflict, { code: 'COPILOT_PURCHASE_CLARIFICATION' }), conflict);
   const purchase = purchaseSlots(latest);
-  if (purchase?.spend && purchase.input) {
-    // No action means no engine-backed proposal. A standalone text answer may not invent one.
-    const pair = purchase.spend + ' ' + purchase.input + ' → ' + purchase.output;
-    const message = language === 'PT' ? 'Não consegui verificar uma rota para ' + pair + '. Nenhum plano foi criado.' :
-      'I could not verify a route for ' + pair + '. No plan was created.';
-    return terminal(turn.state, reply('ANSWER', message), message);
-  }
-  const text = result.text.trim();
+  // A text reply carries no plan. Keep the model's question or explanation ("Em qual rede?"), unless it cites figures the
+  // engine never composed: then only the request's own terms are shown, and nothing was created.
+  const restated = purchase?.spend && purchase.input && purchaseProseConflict(result.text, purchase.spend, purchase.input)
+    ? language === 'PT' ? `Não verifiquei outros valores. Nenhum plano foi criado. Seu pedido continua: ${purchase.spend} ${purchase.input} → ${purchase.output}.`
+      : `I did not verify other figures. No plan was created. Your request stays: ${purchase.spend} ${purchase.input} → ${purchase.output}.` : '';
+  const text = restated || result.text.trim();
   if (!text && !result.lifecycle) return finishTurn(turn, { ok: false, code: 'COPILOT_RESPONSE_INVALID' }, agentEnv);
   const said = result.truncated && text ? `${text}\n\n${m.agentTruncated}` : text;
   // FloFi's open question (a draft) survives a side conversation: the model answered something else, the request is still there to complete, and

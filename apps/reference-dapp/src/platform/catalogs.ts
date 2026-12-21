@@ -10,7 +10,7 @@
  * pinned assets (USDG/WETH on Robinhood, ETH/USDC/WETH on Base) always resolve. Never a recorded copy.
  */
 import type { AssetCatalog } from '@defi-workflow-engine/action-registry';
-import { clearNetworkCatalog, registerNetworkCatalog } from '../domain/asset-catalogs';
+import { registerNetworkCatalog } from '../domain/asset-catalogs';
 import { registerSolanaDisplayCatalog, clearSolanaDisplayCatalog, type SolanaAssetCatalog } from '../domain/solana-asset-catalog';
 import { CATALOG_NETWORK_IDENTITIES, catalogNetworksNamed } from '../domain/network-registry';
 import { mapBounded, SOURCE_FAN_OUT } from './bounded-reads';
@@ -25,11 +25,12 @@ const networkPreparation = (chain: string, load: () => Promise<AssetCatalog>): P
   load, register: catalog => {
     if ((catalog as AssetCatalog).chain !== chain) throw new Error('CATALOG_NETWORK_MISMATCH');
     registerNetworkCatalog(catalog);
-  }, unavailable: () => clearNetworkCatalog(chain),
+  },
 });
 /**
  * BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: the sources are independent, so they are read together, at most `SOURCE_FAN_OUT` at a
- * time. Register in the order given, clearing only a failed source's own prior projection. Never throws.
+ * time. Register in the order given. A failed source (or a refused catalog) leaves exactly what it left before: the last validated
+ * registration of that network stays (Solana: its display catalog is cleared), and no other network is affected. Never throws.
  */
 async function prepare(preparations: readonly Preparation[]): Promise<boolean> {
   const loaded = await mapBounded(preparations, SOURCE_FAN_OUT, async preparation => {
@@ -51,7 +52,7 @@ export function strategyNamesNetwork(strategy: unknown, network: CatalogNetworkI
 /** Whether a v1 strategy or a v2 step list names Robinhood Chain anywhere (network, bridge source or destination). */
 export const strategyNamesRobinhood = (strategy: unknown) => strategyNamesNetwork(strategy, 'robinhood');
 /** Registers the catalog of every named catalog network that has a loader; true when each one loaded. Never throws: a failure only leaves its
- * listed symbols unresolvable. */
+ * listed symbols unresolvable (or an older registration in place). */
 export async function prepareNetworkCatalogs(strategy: unknown, loaders: CatalogLoaders): Promise<boolean> {
   const preparations: Preparation[] = [];
   if (loaders.solana && strategyNamesNetwork(strategy, 'solana')) preparations.push(solanaPreparation(loaders.solana));

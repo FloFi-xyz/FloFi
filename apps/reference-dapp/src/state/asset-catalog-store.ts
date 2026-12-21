@@ -6,7 +6,7 @@
  */
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { loadNetworkAssetCatalog } from '../app/asset-catalog-action';
-import { clearNetworkCatalog, networkCatalogsVersion, registerNetworkCatalog, ROBINHOOD_CHAIN, subscribeNetworkCatalogs } from '../domain/asset-catalogs';
+import { networkCatalogsVersion, registerNetworkCatalog, ROBINHOOD_CHAIN, subscribeNetworkCatalogs } from '../domain/asset-catalogs';
 import { CATALOG_NETWORK_IDENTITIES } from '../domain/network-registry';
 import { universalBridgeDetails } from '../domain/universal-bridge-authoring';
 
@@ -28,10 +28,11 @@ export function ensureNetworkCatalog(retry = false, chain: string = ROBINHOOD_CH
   if (state.inflight) return state.inflight;
   state.status = 'loading'; state.code = null; emit();
   state.inflight = loadNetworkAssetCatalog(chain).then(result => {
-    if (!result.ok) { clearNetworkCatalog(chain); state.status = 'unavailable'; state.code = result.code; return; }
+    // A failed re-read keeps the last validated catalog: only a network that never loaded is unavailable.
+    if (!result.ok) { if (!state.loadedAt) { state.status = 'unavailable'; state.code = result.code; } else state.status = 'ready'; return; }
     if (result.catalog.chain !== chain) throw new Error('CATALOG_NETWORK_MISMATCH');
     registerNetworkCatalog(result.catalog); state.status = 'ready'; state.loadedAt = Date.now();
-  }).catch(() => { clearNetworkCatalog(chain); state.status = 'unavailable'; state.code = 'ASSET_CATALOG_UNAVAILABLE'; })
+  }).catch(() => { if (!state.loadedAt) { state.status = 'unavailable'; state.code = 'ASSET_CATALOG_UNAVAILABLE'; } else state.status = 'ready'; })
     .finally(() => { state.inflight = null; emit(); });
   return state.inflight;
 }
