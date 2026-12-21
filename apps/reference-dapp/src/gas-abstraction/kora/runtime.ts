@@ -14,7 +14,7 @@
  *
  * FloFi never pays: a Review without a positive token payment never reaches Kora, and Kora's own refusal of the first call is final for those bytes.
  */
-import { isSolanaNativeFeeShortfall, readSolanaAccounts, verifyKoraAnswer, verifyKoraOwnerSigned, parseMessageV0, parseTransaction, fromBase64, decodeTokenAccount,
+import { SolanaPlatformFeeRefusal, isSolanaNativeFeeShortfall, readSolanaAccounts, verifyKoraAnswer, verifyKoraOwnerSigned, parseMessageV0, parseTransaction, fromBase64, decodeTokenAccount,
   KORA_MECHANISM, KORA_TOKEN_PROGRAM, type KoraFeeToken, type KoraGasTerms, type KoraPort, type LookupTables, type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
 import { assertReviewedMechanism, selectGasMechanism, SOLANA_MAINNET } from '../mechanism.ts';
 import { readKoraGasConfig, type KoraGasConfig } from '../config.ts';
@@ -109,7 +109,8 @@ export function koraGasForFlow(env: Env, harness: boolean, options: { readonly t
 /**
  * ADR-0010 §2 for one Solana operation: the native build exactly as before; only when it failed for lack of SOL, the Kora build; the policy
  * (`selectGasMechanism`) decides. A Kora refusal surfaces its own closed `KORA_*` code (what is missing); `KORA_NATIVE_COVERS` or any other
- * failure of the Kora build keeps the native error.
+ * failure of the Kora build keeps the native error. A closed platform-leg refusal returns to the same coordinator as in native mode,
+ * which may offer a fresh review without collection. Kora validation failures never take this path.
  */
 export async function withKoraFallback<T>(native: () => Promise<T>, kora: (() => Promise<T>) | null): Promise<T> {
   try { return await native(); }
@@ -118,6 +119,7 @@ export async function withKoraFallback<T>(native: () => Promise<T>, kora: (() =>
     let review: T;
     try { review = await kora(); }
     catch (koraCause) {
+      if (koraCause instanceof SolanaPlatformFeeRefusal) throw koraCause;
       const code = codeOf(koraCause);
       if (!code.startsWith('KORA_') || code === 'KORA_NATIVE_COVERS') throw cause;
       const selection = selectGasMechanism({ chain: SOLANA_MAINNET, nativeCovers: false, candidate: { mechanism: KORA_MECHANISM, eligible: false, code } });

@@ -9,7 +9,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { samePortfolioWallet, shortcutPortfolio } from '../appv2/portfolio-store';
-import { amountBalance, amountShortcuts, amountSource, NATIVE_FEE_RESERVE, relativeShortcut, shortcutFigure, workflowTouches, type AmountShortcut, type AmountShortcutKey,
+import { amountBalance, amountShortcuts, amountSource, feeOnTopFor, NATIVE_FEE_RESERVE, relativeShortcut, shortcutFigure, workflowTouches, type AmountShortcut, type AmountShortcutKey,
   type AwaitingAmount } from '../domain/amount-shortcuts';
 import { networkCatalogsVersion, subscribeNetworkCatalogs } from '../domain/asset-catalogs';
 import type { Workflow } from '../domain/initial-workflow';
@@ -64,12 +64,12 @@ export function AmountShortcuts({ request, evm, solana, workflow, disabled, stil
   // figure this read gives; one click sends it through the same fresh-read checks as any shortcut (specialist review: never sent by itself, so the
   // answer is always the person's own action and can never be sent twice).
   const relative = request.relative ?? null;
-  const relativeAnswer = source && relative && read.status === 'ready' ? relativeShortcut(read.units, source, relative) : null;
+  const relativeAnswer = source && relative && read.status === 'ready' ? relativeShortcut(read.units, source, relative, { feeOnTop: feeOnTopFor(request) }) : null;
   if (!source || follows) return null;
   const shortcuts: readonly AmountShortcut[] = read.status === 'ready' ? amountShortcuts(read.units, source) : [];
   /** The amount one choice writes from a read (a shortcut key, or the share the person named). */
   const amountOf = (key: AmountShortcutKey | 'RELATIVE', units: bigint): string | null => !source ? null : key === 'RELATIVE'
-    ? relative ? relativeShortcut(units, source, relative).amount : null : amountShortcuts(units, source).find(item => item.key === key)?.amount ?? null;
+    ? relative ? relativeShortcut(units, source, relative, { feeOnTop: feeOnTopFor(request) }).amount : null : amountShortcuts(units, source).find(item => item.key === key)?.amount ?? null;
   async function pick(key: AmountShortcutKey | 'RELATIVE') {
     if (!source || read.status !== 'ready' || working) return;
     const shown = amountOf(key, read.units);
@@ -98,11 +98,13 @@ export function AmountShortcuts({ request, evm, solana, workflow, disabled, stil
   const busy = disabled || working || read.status === 'loading';
   const relativeFigure = relativeAnswer?.amount ? shortcutFigure(relativeAnswer.units, source.decimals, symbol, lang, false) : null;
   const relativeLabel = relative && relativeFigure ? relative.kind === 'ALL' ? tr('Use all your {0} on {1}: {2}', symbol, networkName, relativeFigure)
+    : relative.kind === 'FRACTION' ? tr('Use {0}/{1} of your {2} on {3}: {4}', relative.numerator, relative.denominator, symbol, networkName, relativeFigure)
     : tr('Use {0}% of your {1} on {2}: {3}', lang === 'PT' ? relative.percent.replace('.', ',') : relative.percent, symbol, networkName, relativeFigure) : null;
   const balanceFigure = read.status === 'ready' ? shortcutFigure(read.units, source.decimals, symbol, lang) : '';
   const shortfall = relativeAnswer?.shortfall === 'ZERO' ? tr('Your {0} balance on {1} is {2}, so there is nothing to use for this request. Add funds or type an amount.', symbol, networkName, balanceFigure)
     : relativeAnswer?.shortfall === 'RESERVE' ? tr('FloFi keeps {0} for network fees, so that share of your {1} cannot be used. Type a smaller amount.',
       shortcutFigure(reserve ?? 0n, source.decimals, symbol, lang), balanceFigure)
+    : relativeAnswer?.shortfall === 'FEE' ? tr('The FloFi fee is added on top of a transfer, so that share of your {0} cannot be sent. Type a smaller amount.', balanceFigure)
     : relativeAnswer?.shortfall ? tr('FloFi cannot write that share of your balance as an amount here. Type an amount.') : null;
   // BUILD-FLOFI-PRODUCT-FIX-003 (P04): a verified zero (every listed token of this network was read for this wallet) disabled all four buttons with no
   // reason. It now says so, naming the wallet that was read, so a balance held in another wallet or on another network is recognisable. A read that

@@ -10,6 +10,8 @@ import { registerNetworkCatalog } from '../domain/asset-catalogs';
 import { deferred, HookHarness } from '../test-utils/hook-harness';
 import { CopilotSession, act, intent } from '../domain/copilot-session.test-harness';
 import { contextFor } from '../domain/copilot-test-fixtures';
+import { amountSource } from '../domain/amount-shortcuts';
+import { setActiveNetworkScope } from '../domain/network-scope';
 import { awaitingAmount, restorableCopilot, type RestorableCopilot } from '../domain/copilot-conversation';
 import { parseLocalCommand } from '../domain/commands';
 import { validateSavedWorkflow } from '../domain/saved-workflow';
@@ -21,7 +23,9 @@ import type { SavedRecipient } from '../domain/saved-recipients';
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 const f = vi.hoisted(() => ({ store: null as unknown as Record<string, unknown>, wallet: { account: null as string | null, chainId: null as string | null },
   status: null as unknown as Promise<{ mode: string }>, configured: undefined as string | undefined, catalogs: null as Promise<void> | null,
-  recipients: [] as unknown[], recipientStatus: 'READY' as string, interpret: vi.fn() }));
+  recipients: [] as unknown[], recipientStatus: 'READY' as string, interpret: vi.fn(), readBalance: vi.fn(), agent: vi.fn() }));
+vi.mock('../appv2/portfolio-store', () => ({ shortcutPortfolio: f.readBalance }));
+vi.mock('../state/copilot-agent-stream', () => ({ streamCopilotAgent: f.agent }));
 vi.mock('../app/copilot-action', () => ({ copilotStatus: () => f.status, copilotInterpret: (...args: unknown[]) => f.interpret(...args), copilotTurnReport: async () => undefined }));
 vi.mock('../app/learning-action', () => ({ learningStatus: async () => null, learningFeedback: async () => undefined, learningObserve: async () => undefined,
   learningApply: async () => ({ ok: false, code: 'LEARNING_UNAVAILABLE' }) }));
@@ -293,5 +297,42 @@ describe('useCopilotInterpreter: Send again after a timeout', () => {
     // Nothing is held after that: the label alone is just a message.
     await copilot.respond('Send again');
     expect(sent(f.interpret.mock.calls.at(-1)!)).toContain('Send again');
+  });
+});
+
+describe('wallet-relative Copilot in Chat and Canvas', () => {
+  beforeEach(() => {
+    setActiveNetworkScope('PUBLIC_MAINNET');
+    f.status = Promise.resolve({ mode: 'live', agent: true });
+    f.agent.mockReset();
+    f.readBalance.mockReset();
+    const session = new CopilotSession();
+    page(session, { workflow: session.workflow, chainId: 'eip155:42161' });
+  });
+  afterEach(() => setActiveNetworkScope(null));
+  const setup = async () => {
+    const copilot = await opened();
+    const source = amountSource({ network: 'ARBITRUM', asset: 'USDC' })!;
+    const balance = { accounts: [{ ecosystem: 'evm', address: f.wallet.account }],
+      networks: [{ ...source, id: source.networkId, status: 'READ', observedAt: new Date().toISOString() }],
+      holdings: [{ ...source, units: '123456789', displayUnits: '123456789', displayBasis: 'RAW', unavailableCode: null }] };
+    f.agent.mockResolvedValueOnce({ ok: true, text: '', lifecycle: null, intent: intent.action(act.transfer({ network: 'ARBITRUM', asset: 'USDC', recipient: MIXED })) });
+    return { copilot, balance };
+  };
+  it('uses the connected signer once before feedback, keeping the portfolio read out of model requests', async () => {
+    const { copilot, balance } = await setup();
+    f.readBalance.mockResolvedValueOnce(balance);
+    const reply = await copilot.respond(`Send 12.5% of my USDC on Arbitrum to ${MIXED}`);
+    expect(reply).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_RH_TRANSFER', input: { recipient: MIXED.toLowerCase(), amount: '15.432098' } } });
+    expect(f.readBalance).toHaveBeenCalledWith(f.wallet.account, null, 'evm', 0);
+    expect(f.agent).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(f.agent.mock.calls[0]![0])).not.toContain('123456789');
+  });
+  it('never applies a late result after the conversation ends', async () => {
+    const { copilot, balance } = await setup();
+    f.readBalance.mockImplementationOnce(async () => { copilot.clear(); return balance; });
+    const reply = await copilot.respond(`Send half my USDC on Arbitrum to ${MIXED}`);
+    expect(f.readBalance).toHaveBeenCalledTimes(1);
+    expect(reply?.command).toBeUndefined();
   });
 });

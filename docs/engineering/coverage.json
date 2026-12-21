@@ -2,6 +2,10 @@
   "version": 1,
   "basis": "Explicit maintained source inventory. Suite references are representative. Runtime support remains in action-registry execution-capabilities.",
   "suites": {
+    "app.privacy.session.pg": {
+      "path": "apps/reference-dapp/src/privacy/session.pg.test.ts",
+      "stage": "postgres"
+    },
     "app.privacy.foundation": {
       "path": "apps/reference-dapp/src/privacy/foundation.test.ts",
       "stage": "unit"
@@ -3886,6 +3890,7 @@
         "app.server.cloak-deposit",
         "app.accounts.privacy-journal-store.pg",
         "app.privacy.access",
+        "app.privacy.session.pg",
         "app.privacy.metamask-wallet-standard",
         "app.domain.cloak-access-chat"
       ],

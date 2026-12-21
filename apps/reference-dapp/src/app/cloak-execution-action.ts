@@ -12,7 +12,11 @@ export async function cloakExecutionGate(accountId: string, depositor?: string):
   const scope = await currentPrivacyScope();
   if (!scope) return { ok: false, code: 'CLOAK_UNAVAILABLE' };
   if (scope !== accountId) return { ok: false, code: 'CLOAK_SESSION_CHANGED' };
-  if (depositor !== undefined && !await currentPrivacyWallet(depositor)) return { ok: false, code: 'CLOAK_WALLET_NOT_LINKED' };
+  if (depositor !== undefined) {
+    const linked = await currentPrivacyWallet(depositor).catch(() => null);
+    if (linked === null) return { ok: false, code: 'CLOAK_UNAVAILABLE' };
+    if (!linked) return { ok: false, code: 'CLOAK_WALLET_NOT_LINKED' };
+  }
   const paused = cloakExecutionRefusal();
   return paused ? { ok: false, code: paused } : { ok: true };
 }

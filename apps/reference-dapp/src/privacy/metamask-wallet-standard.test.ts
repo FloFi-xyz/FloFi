@@ -44,7 +44,11 @@ class MetaMaskShapedWallet {
 }
 
 beforeEach(() => { vi.resetModules(); vi.stubGlobal('window', new EventTarget()); });
-afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
+afterEach(() => {
+  vi.doUnmock('../server/conversation-scope');
+  vi.doUnmock('../server/history-principals');
+  vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.resetModules();
+});
 async function connected(options?: ConstructorParameters<typeof MetaMaskShapedWallet>[0]) {
   const wallet = await import('../wallet/solana-wallet'), vault = await import('./vault');
   const provider = new MetaMaskShapedWallet(options);
@@ -85,6 +89,31 @@ describe('MetaMask on Solana: Cloak eligibility through the existing Wallet Stan
     expect(wallet.isSolanaSessionActive(seen[0]!)).toBe(false);
     await expect(wallet.signWithSolanaWallet(seen[0]!, btoa('\x01'), 'CLOAK')).rejects.toThrow('CLOAK_WALLET_CHANGED');
     expect(vault.privacyWalletMode(seen[1]!)).toBe('full');
+  });
+  it('checks the exact newly selected MetaMask account at deposit time, independently of adapter eligibility', async () => {
+    const scope = 's'.repeat(32), linked = 'So11111111111111111111111111111111111111112';
+    const other = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB';
+    vi.stubEnv('VERCEL_ENV', 'preview');
+    vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'staging');
+    vi.stubEnv('VERCEL_GIT_COMMIT_SHA', 'a'.repeat(40));
+    vi.stubEnv('FLOFI_CLOAK_REVISION', 'a'.repeat(40));
+    vi.doMock('../server/conversation-scope', () => ({ currentConversationScope: async () => scope }));
+    const ownership = vi.fn().mockResolvedValue([{ namespace: 'solana', address: linked }]);
+    vi.doMock('../server/history-principals', () => ({ accountWalletPrincipals: ownership }));
+    const { cloakExecutionGate } = await import('../app/cloak-execution-action');
+    const { wallet, vault, provider, session } = await connected();
+    const seen: typeof session[] = [];
+    wallet.subscribeSolanaSession(session, next => { if (next) seen.push(next); });
+    provider.select(linked);
+    expect(await cloakExecutionGate(scope, seen[0]!.account.address)).toEqual({ ok: true });
+    provider.select(other);
+    expect(vault.privacyWalletMode(seen[0]!)).toBeNull();
+    expect(vault.privacyWalletMode(seen[1]!)).toBe('full');
+    expect(await cloakExecutionGate(scope, seen[1]!.account.address)).toEqual({ ok: false, code: 'CLOAK_WALLET_NOT_LINKED' });
+    provider.select(linked);
+    ownership.mockRejectedValueOnce(Error('read failed'));
+    expect(await cloakExecutionGate(scope, seen[2]!.account.address)).toEqual({ ok: false, code: 'CLOAK_UNAVAILABLE' });
+    expect(await cloakExecutionGate(scope, seen[2]!.account.address)).toEqual({ ok: true });
   });
   it('a re-selection of the same address (a new account object, no change event) keeps the session as it was', async () => {
     const { wallet, vault, provider, session } = await connected();

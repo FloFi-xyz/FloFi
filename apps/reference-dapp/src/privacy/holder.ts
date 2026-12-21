@@ -40,6 +40,18 @@ export function useCloak(): CloakView {
 }
 export function cloakAccountFor(address: string) { return account && account.address === address ? account : null; }
 
+/**
+ * BUILD-FLOFI-PRODUCT-EVOLUTION-001 (P10): fetches the code an unlock and its first balance read run (the account derivation with the SDK, the
+ * note recovery, the operations) before the person asks, so the click waits only for the wallet and the reads. Code only: no key, signature,
+ * account or network read is involved, and the unlock itself is unchanged. A failed fetch is retried by the unlock's own import.
+ */
+let preloaded = false;
+export function preloadCloak() {
+  if (preloaded) return;
+  preloaded = true;
+  void Promise.all([import('./account'), import('./recovery'), import('./operations')]).catch(() => { preloaded = false; });
+}
+
 let unlockEpoch = 0;
 let pendingUnlock: AbortController | null = null;
 export function lockCloak() {

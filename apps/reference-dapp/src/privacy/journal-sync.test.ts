@@ -94,6 +94,20 @@ describe('BUILD-PRIVACY-008 account journal across devices', () => {
     expect(await uploadDeviceJournal(local, (await sealing.name('journal')) + ':', remote.call)).toBe(0);
   });
 
+  it('BUILD-FLOFI-PRODUCT-EVOLUTION-001 (P10): asks the server nothing when this device keeps no records, and still uploads one it does', async () => {
+    const remote = server(), calls: string[] = [], sealing = journalCrypto(await keys(), ['w']);
+    const counted = (async (request: { op: string }) => { calls.push(request.op); return (remote.call as (r: unknown) => Promise<unknown>)(request); }) as never;
+    const local = memory(), prefix = (await sealing.name('journal')) + ':';
+    expect(await uploadDeviceJournal(local, prefix, counted)).toBe(0);
+    expect(calls).toEqual([]);
+    await local.put(prefix + 'kept', 'sealed');
+    remote.rows.set(prefix + 'other', 'sealed elsewhere');
+    expect(await uploadDeviceJournal(local, prefix, counted)).toBe(1);
+    expect(calls).toEqual(['keys', 'add']);
+    expect(local.data.size).toBe(0);
+    expect(remote.rows.get(prefix + 'kept')).toBe('sealed');
+  });
+
   it('deletes records on every device and does not bring them back from a stale copy', async () => {
     const remote = server(), wallet = await keys(), sealing = journalCrypto(wallet, ['w']);
     const local = memory(), a = bindJournal((await syncedJournalStore(local, remote.call)).store, sealing);

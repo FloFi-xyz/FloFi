@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { parseCloakIntent, privateAgentQuestion, privateFollowUp, privateShareTurn, type SharePending } from './cloak-intent';
+import { ownPublicDestination, parseCloakIntent, privateAgentQuestion, privateFollowUp, privateShareTurn, type SharePending } from './cloak-intent';
 import { requestsPrivacy } from './copilot-conversation';
 
 describe('BUILD-PRIVACY-004 local Cloak intent', () => {
@@ -334,5 +334,38 @@ describe('BUILD-FLOFI-SOLANA-PRIVACY-001 BRS shares and requests', () => {
     expect(parseCloakIntent('Send 10 BRS and 5 USDC privately to cloak_' + '4'.repeat(60))).toBeNull();
     expect(parseCloakIntent('Pay three recipients in BRS privately')).toEqual({ kind: 'batch', asset: 'BRS' });
     expect(privateFollowUp('actually BRS', { kind: 'deposit', asset: 'USDC', amount: '5' })).toEqual({ kind: 'deposit', asset: 'BRS', amount: '5' });
+  });
+});
+
+describe('BUILD-FLOFI-PRODUCT-EVOLUTION-001 P07 withdrawals to the own public wallet', () => {
+  it('reads private funds sent to the own public wallet or balance as a withdrawal of that asset, never a private send', () => {
+    for (const text of ['transfer 0.1 SOL from my private balance to my public wallet', 'Transferir 0,1 SOL do saldo privado para o saldo público',
+      'move 0.1 SOL from private balance to my public balance', 'transfira 0.1 SOL da conta privada para minha carteira'])
+      expect(parseCloakIntent(text)).toEqual({ kind: 'withdraw', asset: 'SOL', amount: '0.1', ownWallet: true });
+    expect(parseCloakIntent('send my private SOL to my public wallet')).toEqual({ kind: 'withdraw', asset: 'SOL', ownWallet: true });
+    expect(parseCloakIntent('withdraw half my private USDC to my wallet')).toEqual({ kind: 'withdraw', asset: 'USDC', amount: 'half', ownWallet: true });
+    for (const asset of ['USDT', 'BRS']) expect(parseCloakIntent(`move 2 ${asset} from my private balance to my public wallet`)).toMatchObject({ kind: 'withdraw', asset });
+    // An explicit public address is kept exactly; the own-wallet proposal is only for "my wallet".
+    const address = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
+    expect(parseCloakIntent(`withdraw 1 USDC from my private balance to my public wallet ${address}`)).toEqual({ kind: 'withdraw', asset: 'USDC', amount: '1', recipient: address });
+  });
+  it('never turns a private SOL to public SOL request into a swap for another token', () => {
+    expect(parseCloakIntent('swap private SOL to public SOL')).toEqual({ kind: 'withdraw', asset: 'SOL', ownWallet: true });
+    expect(parseCloakIntent('swap 0.1 SOL privately to USDC')).toEqual({ kind: 'swap', amount: '0.1', output: 'USDC' });
+    // Cloak's swap only sells SOL: no reverse direction is offered.
+    expect(parseCloakIntent('swap my private USDC to SOL')).toBeNull();
+  });
+  it('keeps deposits, private sends and the address question unchanged', () => {
+    expect(parseCloakIntent('move 1 SOL from my wallet to my private balance')).toEqual({ kind: 'deposit', asset: 'SOL', amount: '1' });
+    expect(parseCloakIntent('coloque 1 SOL no saldo privado')).toEqual({ kind: 'deposit', asset: 'SOL', amount: '1' });
+    const cloak = 'cloak_2bDkFVRmxqmN7bZ7s4yxGkDnN6LzRkJcwuAzPP8i6HJTPvmJjoWz';
+    expect(parseCloakIntent(`send 5 USDC privately to ${cloak}`)).toEqual({ kind: 'transfer', asset: 'USDC', amount: '5', recipient: cloak });
+    expect(privateAgentQuestion({ kind: 'withdraw', asset: 'SOL', amount: '1', ownWallet: true }, 'EN')).toBeNull();
+    expect(privateAgentQuestion({ kind: 'withdraw', asset: 'SOL', amount: '1' }, 'EN')!.missing).toEqual(['PUBLIC_ADDRESS']);
+    expect(ownPublicDestination('mande para o meu saldo público')).toBe(true);
+    expect(ownPublicDestination('send to my private balance')).toBe(false);
+    expect(parseCloakIntent('pagar 5 USDC de forma privada para a carteira do João')).not.toMatchObject({ ownWallet: true });
+    expect(ownPublicDestination('send it to my wallet')).toBe(true);
+    expect(ownPublicDestination("send it to my friend's wallet")).toBe(false);
   });
 });

@@ -15,7 +15,7 @@ import { learningCopy } from '../domain/copilot-learning-copy';
 import type { LearningStatusView } from '../learning/web-actions';
 import { LEARNING_CHANGED } from './wallet-proof';
 import type { Command } from '../domain/commands';
-import type { AwaitingAmount } from '../domain/amount-shortcuts';
+import { amountSource, workflowTouches, type AwaitingAmount } from '../domain/amount-shortcuts';
 import type { Workflow } from '../domain/initial-workflow';
 import { chainStatus } from '../domain/artifact-chain';
 import { buildCopilotFacts, simulationFlowOf, type CopilotFacts, type SimulationFlow } from '../domain/copilot-answers';
@@ -26,7 +26,7 @@ import { bestHoldingSequence } from '../domain/intelligence/goal-routing';
 import { visualPlaceholders } from '../domain/copilot-visuals';
 import { applyMarketPatch, marketPatchOf } from '../domain/market-agent-context';
 import { openAutomationCard, type ChatMessage } from '../domain/chat-message';
-import { bounded, proposeHoldingSequence, automationCreated, awaitingAmount as engineAwaitingAmount, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn,
+import { bounded, resolveWalletShare, proposeHoldingSequence, automationCreated, awaitingAmount as engineAwaitingAmount, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn,
   type AgentTurnResult, type CopilotConversation, type CopilotEnvironment, type CopilotReply, type CopilotResultV2, type CopilotVerified, type ReplyLearning } from '../domain/copilot-conversation';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult } from '../domain/copilot-agent';
 import { namesSavedRecipient, rebindCopilot, restorableCopilot, restoredCopilot, snapshotOf, UNBOUND_SNAPSHOT, type ContextSnapshot, type CopilotBinding,
@@ -525,9 +525,29 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       // BUILD-FLOFI-INTELLIGENCE-001: one content-free turn record (counters and codes only), best effort and never awaited by the chat.
       const measure = (reply: CopilotReply, next: CopilotConversation, interpreted: string | null) =>
         void copilotTurnReport(turnMetrics(before, reply, next, interpreted, 'WEB')).catch(() => undefined);
+      // Both a local answer and the agent's typed workflow call can leave a single amount open.
+      // Resolve it once, before model feedback. A failed read leaves the existing balance controls available.
+      const fillShare = async (result: AgentTurnResult): Promise<AgentTurnResult | null> => {
+        if (ended()) return null;
+        const request = result.reply.kind === 'CLARIFICATION' ? engineAwaitingAmount(result.next) : null;
+        if (!request?.relative || activeNetworkScope() !== 'PUBLIC_MAINNET') return result;
+        const source = amountSource(request), original = result.next.draft!.snapshot;
+        const unchanged = () => !ended() && !contextChange(original, snapshotOf(environmentNow()));
+        const fallback = { reply: result.reply, next: result.next };
+        // A context that changed (another wallet, network or workflow) answers with the engine's own reply; only an ended turn says nothing.
+        if (!unchanged()) return ended() ? null : result;
+        const solana = original.solanaOwner ?? null;
+        if (!source || workflowTouches(original.workflow, source) || !(source.ecosystem === 'evm' ? original.wallet : solana)) return fallback;
+        const { shortcutPortfolio } = await import('../appv2/portfolio-store');
+        if (!unchanged()) return ended() ? null : fallback;
+        const portfolio = await shortcutPortfolio(original.wallet, solana, source.ecosystem, 0).catch(() => null);
+        if (!unchanged()) return ended() ? null : fallback;
+        return portfolio && resolveWalletShare(result.next, environmentNow(), portfolio) || fallback;
+      };
       if (start.kind === 'LOCAL') {
         if (ended()) return dropped;
-        const local = await route(start);
+        const resolved = await fillShare(start);
+        const local = resolved && await route(resolved);
         if (!local || ended()) return dropped;
         conversation.current = local.next;
         measure(local.reply, local.next, 'LOCAL');
@@ -580,7 +600,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
           if (ended()) return null;
           finished = finish(withLendingReads(withPoolReads(environmentNow(), later), lendingLater));
         }
-        return finished;
+        return fillShare(finished);
       };
       let finished = await resolve();
       // FloFi's engine stopped the capability the agent called (something is missing, or FloFi cannot do it): the model hears it once or twice, so it

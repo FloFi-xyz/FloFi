@@ -1529,6 +1529,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
         </>}
       </div></div>
       {toolboxMode === 'top' && <div className="canvas-toolbar-row">{toolbox}</div>}</div>}
+    <PanelRevealProvider>
     {PrivateCanvasTools && privateMode && <Suspense fallback={null}><PrivateCanvasTools source={workflow} execution={execution} project={setPrivateGraph}/></Suspense>}
     {!privateMode && (feedback || actionSetup?.action === 'pool' && actionSetup.followOnIssue) && <p className="canvas-feedback" role="status">{tr(feedback || FOLLOW_ON_SELECTION_MESSAGES[actionSetup!.followOnIssue!])}</p>}
     {!privateMode && legacyNetworks.length > 0 && <div className="canvas-legacy-network" role="status" data-legacy-network={legacyNetworks.map(network => network.key).join(' ')}>
@@ -1541,7 +1542,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
       {/* Focus order (board 16 §8): header → rail → canvas → assistant, so the rail precedes the graph in the document. */}
       {!privateMode && rail && <ActionRail id={railId} expanded={railWide} onToggle={toggleRail} onScroll={hideTip}>{toolbox}</ActionRail>}
       {tip && railTips && <span className="canvas-rail-tooltip" aria-hidden="true" style={{ top: tip.top, left: tip.left }}>{tip.label}</span>}
-      <CardHeadToolsContext.Provider value={headTools}><PanelRevealProvider><ReactFlow key={privateMode ? 'private' : isLendingComposition(workflow)?'lending':'general'} nodes={nodes} edges={graphEdges} nodeTypes={nodeTypes} onNodesChange={(changes: NodeChange<Node>[]) => onNodesChange(changes.filter(change => change.type !== 'select'))} fitViewOptions={{ padding: fitPadding }} minZoom={0.35} maxZoom={1.4}
+      <CardHeadToolsContext.Provider value={headTools}><ReactFlow key={privateMode ? 'private' : isLendingComposition(workflow)?'lending':'general'} nodes={nodes} edges={graphEdges} nodeTypes={nodeTypes} onNodesChange={(changes: NodeChange<Node>[]) => onNodesChange(changes.filter(change => change.type !== 'select'))} fitViewOptions={{ padding: fitPadding }} minZoom={0.35} maxZoom={1.4}
         nodesDraggable={!runActive} nodesConnectable={!privateMode && !runActive} deleteKeyCode={null} selectNodesOnDrag={false} panOnDrag={[1, 2]} {...CANVAS_GESTURES} proOptions={CANVAS_PRO_OPTIONS}
         onMoveEnd={(event, view) => { if (event) rememberView(view); }}
         // BUILD-FIX-UX-001: an ordinary click never connects; a drag snaps to a nearby input; only a connection the workflow accepts is shown as valid.
@@ -1572,7 +1573,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
         {/* BUILD UX POLISH 004 (UXA-02): mouse wheel zooms at the cursor; lists in cards scroll; the page and chat keep their own scrolling. */}
         <CanvasWheelNavigation onViewportChange={rememberView}/>
         <SelectionToolbar ids={privateMode || toolsInCard ? NO_TOOLBAR : toolbarIds}>{selectionTools}</SelectionToolbar>
-      </ReactFlow></PanelRevealProvider></CardHeadToolsContext.Provider>
+      </ReactFlow></CardHeadToolsContext.Provider>
       {/* UX-006: an empty Canvas shows the uncommitted proposal confirmation in the empty state's place; Apply/Dismiss are unchanged. */}
       {!privateMode && <WorkflowEditReview centered={emptyProposal}/>}
       {(privateMode ? !localSlots.length : projectedNodes.length === 0 && !automationNodes.length && !emptyProposal) && <div className="canvas-empty">
@@ -1584,6 +1585,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
       </div>}
       {marquee && marquee.width >= 4 && marquee.height >= 4 && <div className="canvas-marquee" aria-hidden="true" style={marquee}/>}
     </div>
+    </PanelRevealProvider>
     {/* P0 approved UX (board 04): one footer line — the step count and the review's warnings (no usage hints). */}
     <div className="canvas-foot"><span>{canvasFootLine(shownCount, privateMode ? undefined : overview, tr)}</span>{!privateMode && isLendingComposition(workflow) && <span>{tr('Supply → Borrow → Swap · HF ≥ 2 policy checkpoint')}</span>}</div>
   </section>;

@@ -104,9 +104,13 @@ async function login(page: Page, wallet: ReturnType<typeof createMockedSolanaWal
     window.addEventListener('wallet-standard:app-ready', event => register((event as CustomEvent).detail));
     window.dispatchEvent(new CustomEvent('wallet-standard:register-wallet', { detail: register }));
   }, identity);
+  const started = Date.now();
   await page.goto(E2E_APP_ORIGIN + '/login');
+  await browserWallet(page).waitFor();
+  const ready = Date.now();
   await browserWallet(page).click();
   await opened;
+  console.info('Login fixture ms', { initialize: ready - started, walletAndSession: Date.now() - ready });
   if (process.env.CLOAK_E2E_DEBUG) console.info('[session]', session.map(cookie => [cookie.name, cookie.value.length, /^[\x21-\x7e]*$/.test(cookie.value)]));
   expect(session.some(cookie => cookie.value)).toBe(true);
   await ctx.addCookies(session.filter(cookie => cookie.value).map(cookie => ({ ...cookie, url: ORIGIN, httpOnly: true, secure: true, sameSite: 'Lax' as const })));
@@ -226,7 +230,7 @@ async function selectSol(page: Page, form: Locator, privateFunds: boolean) {
   await sol.click();
 }
 
-test('Portfolio: public and private balances, recovery without new signatures, reviews and schedules', async ({ page }) => {
+test('Portfolio: public and private balances, recovery without new signatures, the private overview, handoff reviews and schedules', async ({ page }) => {
   const wallet = createMockedSolanaWallet();
   const stats = await login(page, wallet);
   const state = await fixtures(page, wallet);
@@ -271,20 +275,59 @@ test('Portfolio: public and private balances, recovery without new signatures, r
   await panel.getByText('What stays private', { exact: true }).click();
   await expect(panel.getByText(/Deposits, withdrawals and swaps are public on Solana/)).toBeVisible();
   await expect(panel.getByText(/could link activity to your account/)).toBeVisible();
-  // Receive: the private address with a locally generated QR.
-  await panel.getByText('Receive', { exact: true }).click();
-  await expect(panel.getByRole('img', { name: 'Private address QR' })).toBeVisible();
-  await expect(panel.getByText(/^cloak_/)).toBeVisible();
 
-  // Review of each single operation: verified figures, the privacy boundary in words, and no wallet prompt until Authorize.
-  const form = panel.getByRole('form', { name: 'Private operation' });
+  // BUILD-FLOFI-PRODUCT-EVOLUTION-001 (P09): an account and balance overview. The unlocked status, the actual receiving address with Copy and
+  // a locally drawn QR; no operation composer, Review or authorization (those are the private Chat's and Canvas's).
+  await expect(panel.locator('[data-private-status="unlocked"]')).toHaveText('Unlocked');
+  const receive = panel.getByRole('group', { name: 'Private receiving address' });
+  await expect(receive.getByText(/^cloak_/)).toBeVisible();
+  await expect(receive.getByRole('button', { name: 'Copy address' })).toBeVisible();
+  await receive.getByText('Show QR', { exact: true }).click();
+  await expect(receive.getByRole('img', { name: 'Private address QR' })).toBeVisible();
+  await expect(panel.getByRole('form', { name: 'Private operation' })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'Batch payments', exact: true })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: /Authorize in wallet|^Review$/ })).toHaveCount(0);
+  await expect(panel.getByText(/To deposit, send, withdraw or swap, open Chat and choose Private mode/)).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('portfolio-private-overview-desktop.png'), fullPage: true });
+
+  // Back to the public view and again to the private one: the same unlocked account, no new prompt.
+  await choice.getByRole('button', { name: 'Public balance', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Assets', exact: true })).toBeVisible();
+  await choice.getByRole('button', { name: 'Private balance', exact: true }).click();
+  await expect(privatePanel(page).getByRole('row', { name: /^SOL/ })).toContainText('0.15');
+
+  // Lock hides the balance and the receiving address.
+  await privatePanel(page).getByRole('button', { name: 'Lock', exact: true }).click();
+  await expect(privatePanel(page).getByRole('table')).toHaveCount(0);
+  await expect(privatePanel(page).getByText(/^cloak_/)).toHaveCount(0);
+  const warm = Date.now();
+  await privatePanel(page).getByRole('button', { name: 'Unlock private account' }).click();
+  await expect(privatePanel(page).getByRole('row', { name: /^SOL/ })).toContainText('0.15');
+  console.info('Cloak fixture warm unlock to funded balance (ms)', Date.now() - warm);
+  expect(stats()).toEqual({ prompts: 4, transactions: 0 });
+
+  // A channel handoff (Telegram, MCP: BUILD-PRIVACY-004) still opens the card it was made for where its link lands. Review of each single
+  // operation: verified figures, the privacy boundary in words, and no wallet prompt until Authorize.
+  const handoff = async (kind: string) => {
+    // A channel link opens a new document (a hash change alone is not a handoff).
+    await page.goto('about:blank');
+    await page.goto('/app/dashboard#cloak=' + Buffer.from(JSON.stringify({ kind })).toString('base64url'));
+    const connect = page.getByRole('button', { name: 'Connect Wallet', exact: true }), unlock = privatePanel(page).getByRole('button', { name: 'Unlock private account' });
+    await expect(connect.or(unlock)).toBeVisible();
+    if (await connect.isVisible()) { await connect.click(); await chooseWallet(page, 'Phantom', 'Solana'); }
+    await unlock.click();
+    await expect(privatePanel(page).getByRole('row', { name: /^SOL/ })).toContainText('0.15');
+    return privatePanel(page);
+  };
+  const handed = await handoff('withdraw');
+  const form = handed.getByRole('form', { name: 'Private operation' });
   for (const [kind, boundary] of [['deposit', /public deposit/i], ['transfer', /not shown on chain/i], ['withdraw', /public withdrawal/i]] as const) {
     await form.getByRole('combobox', { name: 'Operation', exact: true }).selectOption(kind);
     await selectSol(page, form, kind !== 'deposit');
     await form.getByLabel(/Amount/).fill('0.01');
     if (kind === 'transfer') await form.getByLabel(/Private address/).fill(state.recipient);
     await form.getByRole('button', { name: 'Review', exact: true }).click();
-    const review = panel.getByRole('region', { name: 'Review', exact: true });
+    const review = handed.getByRole('region', { name: 'Review', exact: true });
     await expect(review.getByRole('button', { name: 'Authorize in wallet' })).toBeVisible();
     await expect(review).toContainText('0.01 SOL');
     await expect(review).toContainText(boundary);
@@ -293,17 +336,23 @@ test('Portfolio: public and private balances, recovery without new signatures, r
     if (kind === 'withdraw') await page.screenshot({ path: test.info().outputPath('review-withdraw.png'), fullPage: true });
     await review.getByRole('button', { name: 'Cancel' }).click();
   }
+  // P07: the swap says what it sells and where SOL itself goes instead.
+  await form.getByRole('combobox', { name: 'Operation', exact: true }).selectOption('swap');
+  await expect(form.locator('[data-private-swap-scope]')).toHaveText(/To move SOL to your public balance, use Public withdrawal/);
 
-  // A recurring private payment: saved sealed, listed, rescheduled, paused and cancelled. Each run still needs its own review and signature.
-  await form.getByRole('combobox', { name: 'Operation', exact: true }).selectOption('transfer');
-  await form.getByLabel(/Amount/).fill('0.01');
-  await form.getByLabel(/Private address/).fill(state.recipient);
-  const schedule = panel.locator('details').filter({ hasText: 'Schedule for approval' }).first();
-  await schedule.locator('summary').click();
+  // A recurring private payment (schedule handoff): saved sealed, listed, rescheduled, paused and cancelled. Each run still needs its own review
+  // and signature.
+  const scheduling = await handoff('schedule');
+  const scheduleForm = scheduling.getByRole('form', { name: 'Private operation' });
+  await selectSol(page, scheduleForm, true);
+  await scheduleForm.getByLabel(/Amount/).fill('0.01');
+  await scheduleForm.getByLabel(/Private address/).fill(state.recipient);
+  const schedule = scheduling.locator('details').filter({ hasText: 'Schedule for approval' }).first();
+  if (!await schedule.getByRole('button', { name: 'Schedule', exact: true }).isVisible()) await schedule.locator('summary').click();
   await schedule.getByLabel('Frequency').selectOption('WEEKLY');
   await schedule.getByRole('button', { name: 'Schedule', exact: true }).click();
   await expect(schedule.getByText('Schedule saved.')).toBeVisible();
-  const scheduled = panel.getByRole('heading', { name: 'Scheduled payments' }).locator('..');
+  const scheduled = scheduling.getByRole('heading', { name: 'Scheduled payments' }).locator('..');
   await expect(scheduled).toContainText(/Transfer · 0\.01 SOL · Weekly · Monday/);
   await scheduled.getByText('Edit schedule', { exact: true }).click();
   await scheduled.getByLabel('Frequency').selectOption('DAILY');
@@ -314,40 +363,10 @@ test('Portfolio: public and private balances, recovery without new signatures, r
   await scheduled.getByRole('button', { name: 'Cancel schedule', exact: true }).click();
   await expect(scheduled).toContainText('Cancelled');
 
-  // Batch: one row per payee (P04: the public card's structured rows), the same amount for all, a review per payment.
-  await panel.getByRole('button', { name: 'Batch payments', exact: true }).click();
-  const batch = panel.getByRole('form', { name: 'Batch payments' });
-  await expect(batch.locator('textarea')).toHaveCount(0);
-  await selectSol(page, batch, true);
-  await batch.getByLabel('Recipient 1 address').fill(state.recipient);
-  await batch.getByLabel('Recipient 1 amount (SOL)').fill('0.01');
-  await batch.getByRole('button', { name: 'Add recipient' }).click();
-  await batch.getByLabel('Recipient 2 address').fill(state.secondRecipient);
-  await batch.getByRole('button', { name: 'Same amount for all' }).click();
-  await expect(batch.getByLabel('Recipient 2 amount (SOL)')).toHaveValue('0.01');
-  await expect(batch.locator('[data-batch-kind="private"]')).toHaveCount(2);
-  await expect(batch.locator('.batch-payment-summary')).toHaveText('2 recipients · Total: 0.02 SOL');
-  await batch.getByRole('button', { name: 'Review batch' }).click();
-  await expect(panel.getByRole('region', { name: 'Batch review' })).toContainText('0.02 SOL');
-  await expect(panel.getByRole('region', { name: 'Batch review' }).getByRole('row')).toHaveCount(3);
-  await expect(batch).toContainText('Payments to ordinary Solana addresses are public withdrawals');
-
-  // Back to the public view and again to the private one: the same unlocked account, no new prompt.
-  await choice.getByRole('button', { name: 'Public balance', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Assets', exact: true })).toBeVisible();
-  await choice.getByRole('button', { name: 'Private balance', exact: true }).click();
-  await expect(privatePanel(page).getByRole('row', { name: /^SOL/ })).toContainText('0.15');
-
-  // Lock hides the balance; the wallet going away locks too.
-  await privatePanel(page).getByRole('button', { name: 'Lock', exact: true }).click();
-  await expect(privatePanel(page).getByRole('table')).toHaveCount(0);
-  const warm = Date.now();
-  await privatePanel(page).getByRole('button', { name: 'Unlock private account' }).click();
-  await expect(privatePanel(page).getByRole('row', { name: /^SOL/ })).toContainText('0.15');
-  console.info('Cloak fixture warm unlock to funded balance (ms)', Date.now() - warm);
+  // The wallet going away locks too.
   await page.evaluate(() => (window as unknown as { disconnectFixture: () => void }).disconnectFixture());
   await expect(page.getByText('0.15', { exact: true })).toHaveCount(0);
-  expect(stats()).toEqual({ prompts: 4, transactions: 0 });
+  expect(stats()).toEqual({ prompts: 8, transactions: 0 });
 });
 
 test('a sign-in wall on cookie-free reads is named, and session-linked reads start only on the person\'s choice', async ({ page }) => {
@@ -396,12 +415,9 @@ test.describe('phone', () => {
     const panel = privatePanel(page);
     await panel.getByRole('button', { name: 'Unlock private account' }).click();
     await expect(panel.getByRole('row', { name: /^SOL/ })).toContainText('0.15');
-    const form = panel.getByRole('form', { name: 'Private operation' });
-    await form.getByRole('combobox', { name: 'Operation', exact: true }).selectOption('withdraw');
-    await selectSol(page, form, true);
-    await form.getByLabel(/Amount/).fill('0.01');
-    await form.getByRole('button', { name: 'Review', exact: true }).click();
-    await expect(panel.getByRole('region', { name: 'Review', exact: true }).getByRole('button', { name: 'Authorize in wallet' })).toBeVisible();
+    // P09: the overview on a phone: the receiving address wraps inside the card, and no operation form is embedded.
+    await expect(panel.getByRole('group', { name: 'Private receiving address' }).getByText(/^cloak_/)).toBeVisible();
+    await expect(panel.getByRole('form', { name: 'Private operation' })).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
     await page.screenshot({ path: test.info().outputPath('portfolio-phone.png'), fullPage: true });
     expect(stats()).toEqual({ prompts: 2, transactions: 0 });
@@ -905,6 +921,22 @@ test('Canvas 0.01 SOL deposit: review dock, authorization reaches the wallet onc
     await expect(card.getByText('Available in wallet · 2.99854645 SOL')).toBeVisible({ timeout: 1_000 });
   }).toPass({ timeout: 30_000, intervals: [1_000] });
   await expect(card.getByLabel(/Amount/)).toHaveValue('0.01');
+  // BUILD-FLOFI-PRODUCT-EVOLUTION-001 (P05): the token selector opens beside the selected card (public V2 placement), inside the private mode's
+  // own palette: neither the page theme nor the private surface's colours change while it is open or after it closes.
+  const palette = () => mode.evaluate(node => [document.documentElement.dataset.theme, getComputedStyle(node).backgroundColor, getComputedStyle(node).color]);
+  const colours = await palette();
+  const assetButton = card.getByRole('button', { name: 'Asset', exact: true });
+  await assetButton.click();
+  const selector = mode.getByRole('dialog', { name: 'Asset', exact: true });
+  await expect(selector.locator('[data-picker-row]').filter({ hasText: /SOL/ }).first()).toBeVisible();
+  const [cardBox, selectorBox] = await Promise.all([card.boundingBox(), selector.boundingBox()]);
+  expect(selectorBox!.x).toBeGreaterThanOrEqual(cardBox!.x + cardBox!.width - 1);
+  expect(await palette()).toEqual(colours);
+  await page.screenshot({ path: test.info().outputPath('private-token-selector-desktop.png'), animations: 'disabled' });
+  await assetButton.click();
+  await expect(selector).toHaveCount(0);
+  await expect(assetButton).toBeFocused();
+  expect(await palette()).toEqual(colours);
   const before = await height(), cardText = await card.innerText();
   await simulate.click();
   const review = dock.getByRole('region', { name: 'Review', exact: true });
@@ -915,6 +947,10 @@ test('Canvas 0.01 SOL deposit: review dock, authorization reaches the wallet onc
   if (process.env.CLOAK_E2E_DEBUG) console.info('[card]', before, await height(), JSON.stringify(cardText), JSON.stringify(await card.innerText()));
   expect(await height()).toBeLessThanOrEqual(before);
   await expect(review).toContainText('0.01 SOL');
+  // P06 (BUILD-FLOFI-PRODUCT-EVOLUTION-001): on a wide screen the Review is the public V2 lateral panel, beside the Canvas card, never under it.
+  const [laidCard, laidDock] = await Promise.all([card.boundingBox(), dock.boundingBox()]);
+  expect(laidDock!.x).toBeGreaterThanOrEqual(laidCard!.x + laidCard!.width - 1);
+  expect(laidDock!.y).toBeLessThan(laidCard!.y + laidCard!.height);
   for (const [layout, width, height] of [['desktop', 1440, 960], ['mobile', 390, 844]] as const) {
     await page.setViewportSize({ width, height });
     await expect(authorize).toBeInViewport();
@@ -980,4 +1016,35 @@ test('Canvas 0.01 SOL deposit: review dock, authorization reaches the wallet onc
   await expect(card.getByLabel(/Amount/)).toHaveValue('0.01');
   expect(await height()).toBeLessThanOrEqual(before);
   expect(stats()).toEqual({ prompts: 2, transactions: 0 });
+});
+
+// Loopback only. Record stage durations, never session data, wallet identities or operation content.
+test('Access timing with a fresh session and two local wallet confirmations', async ({ page }) => {
+  const wallet = createMockedSolanaWallet(), stats = await login(page, wallet);
+  const state = await fixtures(page, wallet);
+  state.fund();
+  const navigation = Date.now();
+  await page.goto('/app');
+  const connect = page.getByRole('button', { name: 'Connect Wallet', exact: true });
+  await connect.waitFor();
+  const ready = Date.now();
+  await connect.click();
+  await chooseWallet(page, 'Phantom', 'Solana');
+  const entry = page.locator('[data-private-entry]');
+  await entry.waitFor();
+  let firstRead = 0, lastRead = 0;
+  const read = (url: string) => url.includes('/note-index/') || url.endsWith('/api/privacy/solana-rpc');
+  page.on('request', request => { if (read(request.url())) firstRead ||= Date.now(); });
+  page.on('requestfinished', request => { if (read(request.url())) lastRead = Date.now(); });
+  const click = Date.now();
+  await entry.click();
+  const chat = page.locator('[data-private-mode] [data-private-chat]').first();
+  await chat.waitFor();
+  const visible = Date.now();
+  await chat.fill('private balance');
+  await chat.press('Enter');
+  await page.locator('[data-private-mode]').getByRole('row', { name: /^SOL/ }).first().waitFor();
+  expect(stats()).toEqual({ prompts: 2, transactions: 0 });
+  console.info('Access fixture ms', { app: ready - navigation, adapter: click - ready, entry: visible - click,
+    firstRead: firstRead - click, lastRead: lastRead - click, balanceInChat: Date.now() - click });
 });

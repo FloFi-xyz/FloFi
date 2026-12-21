@@ -4,6 +4,9 @@
  * wallet's SOL cannot pay it. PT-BR: "taxa de rede", "paga em USDC"; never "grátis", "sem taxas" or "patrocinado" (the owner pays).
  */
 export const portugueseGasKora: Readonly<Record<string, string>> = {
+  'Transfer and FloFi fee': 'Transferência e taxa da FloFi',
+  'Jupiter minimum before network fee': 'Mínimo da Jupiter antes da taxa de rede',
+  'Simulated output before network fee': 'Saída simulada antes da taxa de rede',
   // Review fee line (note) and the swap/transfer panels.
   'Paid from your {0} to Pimlico.': 'Paga com os seus {0} à Pimlico.',
   'Paid from your USDC to Pimlico.': 'Paga com os seus USDC à Pimlico.',

@@ -23,7 +23,7 @@ describe('News content', () => {
       }
       for (const source of entry.sources) { expect(source.href).toMatch(/^https:\/\//); expect(source.label.EN && source.label.PT).toBeTruthy(); }
     }
-    expect(newsArticle('building-flofi-on-solana')?.EN.title).toBe('Building FloFi: From Solana Market Intelligence to On-Chain Execution');
+    expect(newsArticle('building-flofi-on-solana')?.EN.title).toBe('Building FloFi: Bringing AI, Market Intelligence and DeFi Execution Together');
     expect(newsArticle('missing')).toBeUndefined();
   });
   it('formats the publication date in each language from UTC', () => {
