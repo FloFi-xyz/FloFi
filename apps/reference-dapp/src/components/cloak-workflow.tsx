@@ -7,12 +7,13 @@ import { PrivateChat, type PrivateMessage, type PrivateReply } from '../appv2/pr
 import { depositQuestion } from '../state/flofi-conversation';
 import { looksSecret } from '../domain/copilot-conversation';
 import { ActionIcon } from './action-icon';
+import { CanvasExecutionBadge } from './canvas-execution-badge';
 import type { CanvasHeadAction } from './workflow-canvas';
 import { useLocale, type Language } from '../i18n/locale';
 import { useJupiter } from '../state/jupiter-store';
 import { usePrivateOperationRunning } from '../privacy/activity';
 import { cloakAccountFor, refreshCloak, useCloak } from '../privacy/holder';
-import type { CanvasExecution } from '../domain/canvas-execution';
+import type { CanvasExecution, CanvasExecutionVisual } from '../domain/canvas-execution';
 import { samePrefix, type PrivateCanvasProjection, prefixSettled, publicPrefix, type PublicPrefix, privateActions, privateSteps, privateWorkflow, type PrivateAction, type PrivateStep } from '../domain/cloak-workflow';
 import { privateShareTurn, type CloakSeed, type SharePending } from '../domain/cloak-intent';
 import { BatchComposer, CloakFailure, HIDDEN_REVIEW, OperationComposer, useCloakEligibility, type ReviewControl } from '../appv2/private-balance';
@@ -46,6 +47,16 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
   const [id,setId] = useState(() => crypto.randomUUID()), [cursor,setCursor] = useState(0), [message,setMessage] = useState('');
   const generation = useRef(0), locked = useRef(false);
   const [phase,setPhase] = useState('');
+  // P01: the running stage waits on the wallet (a message, the transaction or its lookup table): the card says so, as public cards do.
+  const [walletAsked,setWalletAsked] = useState(false);
+  const onPhase = useCallback((text: string, stage?: string) => { setPhase(text); setWalletAsked(stage === 'message' || stage === 'signing' || stage === 'table'); }, []);
+  // P02: the step whose last operation ended FAILED (released for a new Review): its card shows the failure until it is reviewed again.
+  const [failed,setFailed] = useState<number | null>(null);
+  // P03: what "Check outcome" learned, said in the result panel beside it (authoring messages stay in `message`).
+  const [checked,setChecked] = useState('');
+  // P03: the step that finalized on this page. Once every step has, its Review (outcome, transaction link, stage timings) stays in the
+  // result panel until the person closes it or starts over, instead of vanishing with the card's form.
+  const [finished,setFinished] = useState<number | null>(null);
   const [instance,setInstance] = useState(0), [held,setHeld] = useState(false);
   const [required,setRequired] = useState<PublicPrefix | null>(null);
   const view = useCloak(), running = usePrivateOperationRunning();
@@ -86,8 +97,9 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
     if (next.length !== steps.length || next.some((step,i) => step.action !== steps[i]?.action)) setInstance(value => value + 1);
     // An emptied draft starts over: whatever is built next is not a Chat draft.
     if (!next.length) conversational.current = false;
-    setSteps(next); setRevision(value => value + 1); setMessage(''); }
+    setSteps(next); setRevision(value => value + 1); setMessage(''); setChecked(''); setFailed(null); setFinished(null); }
   const last = steps.length > 0 && cursor >= steps.length;
+  const kept = last && finished === steps.length - 1 ? finished : null;
   const mutable = editable && !cursor && !held && !saving && !running && !claiming;
   const canAdd = mutable && steps.length < 1024;
   function insert(step: PrivateStep, index: number) {
@@ -176,7 +188,7 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
       setRequired(draft.required ?? null); setId(draft.id); setRevision(draft.revision); setSteps(draft.steps); setLibrary([]); setCursor(at);
       setInstance(value => value + 1);
       setHeld(pending); locked.current = pending;
-      setMessage('');
+      setMessage(''); setChecked(''); setFailed(null); setFinished(null);
     } catch { setMessage(pt ? 'Não foi possível abrir os fluxos salvos.' : 'Could not open saved workflows.'); }
   }
   async function checkStep() {
@@ -194,9 +206,9 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
         setHeld(false);
         if (status === 'settled') setCursor(cursor + 1);
         setInstance(v => v + 1);
-        setMessage(status === 'retry' ? pt ? 'A etapa não foi executada. Revise novamente.' : 'The step did not execute. Review it again.' : '');
-      } else setMessage(pt ? 'A confirmação ainda não chegou.' : 'Still waiting for confirmation.');
-    } catch { setMessage(pt ? 'Não foi possível verificar.' : 'Could not verify the outcome.'); }
+        setChecked(status === 'retry' ? pt ? 'A etapa não foi executada. Revise novamente.' : 'The step did not execute. Review it again.' : '');
+      } else setChecked(pt ? 'A confirmação ainda não chegou.' : 'Still waiting for confirmation.');
+    } catch { setChecked(pt ? 'Não foi possível verificar.' : 'Could not verify the outcome.'); }
   }
   /**
    * BUILD-FLOFI-PRODUCT-POLISH-006 (P10): an operation that ended FAILED is final (refused before submission, or reconciled as failed). The step
@@ -264,6 +276,24 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
     const reply = ask(text);
     setMessages(current => [...current, { id: ++said.current, you: text }, { id: ++said.current, reply }].slice(-200));
   }
+  const startOver = () => {
+    generation.current++; conversational.current = false; snapshot.current = null; locked.current = false; setHeld(false); setCursor(0); setId(crypto.randomUUID());
+    setInstance(v => v + 1); setRevision(1); setSteps(seed ? privateSteps(seed) : []); setSelected(null); setRequired(null); setLibrary([]); setMessage('');
+    setChecked(''); setFailed(null); setFinished(null);
+  };
+  // Unchanged conditions: "Check outcome" while a reserved step waits for its outcome, "New workflow" once anything is bound or ran.
+  const recovering = held && !running && !claiming && !phase, renew = editable && (held || last || !!required || cursor > 0);
+  const docked = !!project && !inline && !!dock && (held || last || cursor > 0 || !!checked);
+  const outcome = <>
+    {checked && <p role="status" className={styles.note}>{checked}</p>}
+    {recovering && <div>
+      <p role="status" className={styles.note}>{steps[cursor]?.fields.kind === 'batch' ? pt ? 'Etapa reservada. Se o lote parou, revise apenas os pagamentos restantes no histórico privado e verifique aqui.' : 'Step reserved. If a batch stopped, review only the remaining payments in private history and check here.'
+        : pt ? 'Etapa reservada até o resultado ser confirmado. Verifique antes de repetir.' : 'Step reserved until its outcome is confirmed. Check it before repeating it.'}</p>
+      <button type="button" className={styles.outline} disabled={running || claiming || view.status === 'refreshing'} onClick={() => void checkStep()}>{pt ? 'Verificar resultado' : 'Check outcome'}</button>
+    </div>}
+    {renew && <button disabled={running || claiming || saving} type="button" className={styles.outline} onClick={startOver}>{pt ? 'Novo fluxo' : 'New workflow'}</button>}
+    {last && <p role="status" className={styles.note}>{pt ? 'Etapas finalizadas.' : 'Steps finalized.'}</p>}
+  </>;
   const controls = <div className={project ? `${entry.controls} private-workflow-tools ph-no-capture` : undefined}>
     {project && <>
       {view.status === 'ready' && !view.scan && <CloakFailure code={view.code} language={language}/>}
@@ -295,15 +325,9 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
       {library.map(draft => <button key={draft.key} type="button" className={styles.link} disabled={saving} onClick={() => void reopen(draft)}>{draft.steps.map(step => label(step.action)).join(' → ')} · {draft.id.slice(0,6)}</button>)}
     </div>}
     {message && <p role="status" className={styles.note}>{message}</p>}
-    {held && !running && !claiming && !phase && <div>
-      {steps[cursor]?.fields.kind === 'batch' && <p role="status" className={styles.note}>{pt ? 'Etapa reservada. Se o lote parou, revise apenas os pagamentos restantes no histórico privado e verifique aqui.' : 'Step reserved. If a batch stopped, review only the remaining payments in private history and check here.'}</p>}
-      <button type="button" className={styles.outline} disabled={running || claiming || view.status === 'refreshing'} onClick={() => void checkStep()}>{pt ? 'Verificar resultado' : 'Check outcome'}</button>
-    </div>}
-    {editable && (held || last || required || cursor > 0) && <button disabled={running || claiming || saving} type="button" className={styles.outline} onClick={() => {
-      generation.current++; conversational.current = false; snapshot.current = null; locked.current = false; setHeld(false); setCursor(0); setId(crypto.randomUUID());
-      setInstance(v => v + 1); setRevision(1); setSteps(seed ? privateSteps(seed) : []); setSelected(null); setRequired(null); setLibrary([]); setMessage('');
-    }}>{pt ? 'Novo fluxo' : 'New workflow'}</button>}
-    {last && <p role="status" className={styles.note}>{pt ? 'Etapas finalizadas.' : 'Steps finalized.'}</p>}
+    {/* P03: on the Canvas, once a step was authorized, its outcome and its actions are the result panel's (the floating dock), never a bar above
+        the Canvas. Before that ("New workflow" for a deposit bound to the public steps) and in Chat they stay here. Each is drawn in one place. */}
+    {docked ? createPortal(<section className={`ph-no-capture ${entry.outcome}`} data-private-outcome="" aria-label={pt ? 'Resultado' : 'Result'}>{outcome}</section>, dock) : outcome}
     {steps.map(({ fields,action }, i) => {
       if (!project && (i < cursor || (!editable && i !== cursor))) return null;
       const active = canReview && cursor === i && nodes[i]!.dependencies.every(dep => nodes.slice(0,cursor).some(n => n.nodeId === dep));
@@ -311,7 +335,7 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
       const token = generation.current;
       const claim = async (ids: string[]) => {
         if (!account || locked.current || !active || !reviewAllowed.current || token !== generation.current) throw new Error('CLOAK_REVIEW_CHANGED');
-        locked.current = true; setHeld(true);
+        locked.current = true; setHeld(true); setFailed(null); setChecked('');
         setClaiming(true);
         try {
           // Unsaved Chat drafts stay local, as in the original conversational composer.
@@ -336,21 +360,22 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
       const advance = () => {
         if (token !== generation.current) return;
         locked.current = false; setHeld(false);
-        setCursor(c => c === i ? c + 1 : c);
+        setCursor(c => c === i ? c + 1 : c); setFinished(i);
       };
       // P03: on the Canvas the current step's Review is the footer's one action; in Chat each card keeps its own. The footer sits outside this
       // step's fieldset, so a held, saving or claiming step is blocked explicitly (the fieldset alone would not stop a form-attribute submit).
       // Every Canvas card hides its own Review; only the current step's card reports to the footer.
       const reviewIn = !project || inline ? undefined : i === cursor ? (control: ReviewControl | null) => reportReview(i, control) : HIDDEN_REVIEW;
       // P09: on the Canvas the current step's Review, figures and authorization are drawn in the dock under the Canvas, never inside the card.
-      const reviewHost = !project || inline || i !== cursor ? undefined : dock;
+      // P03: the last step's Review stays in the dock after it finalized (same host: a new host would remount it and lose its outcome).
+      const reviewHost = !project || inline || (i !== cursor && i !== kept) ? undefined : dock;
       const editor = <fieldset key={instance + ':' + id + ':' + i + action} disabled={held || saving} className={styles.panelBody}
         style={{ minWidth: 0, border: 0, padding: 0, margin: 0 }}>
         {!project && <legend>{i+1} · {label(action)}</legend>}
         {fields.kind === 'batch' ? <BatchComposer language={language} expanded initialAsset={fields.asset ?? 'USDC'} initialEqual={fields.amount ?? ''}
           initialLines={fields.lines ?? ''} onChangeSeed={update} beforeSign={claim} blocked={!active || held || saving || claiming} onFinalized={advance} reviewIn={reviewIn} reviewHost={reviewHost}/>
           : fields.kind !== 'balance' && <OperationComposer fixedKind={!!project} language={language} wallet={wallet} initial={{ ...fields, kind: fields.kind }}
-            onChangeSeed={update} beforeSign={claim} onPhase={setPhase} blocked={!active || held || saving || claiming} onSettled={record => { if (record.state === 'FINALIZED') advance(); else if (record.state === 'FAILED') void releaseUnsent(i); }} reviewIn={reviewIn} reviewHost={reviewHost}/>}
+            onChangeSeed={update} beforeSign={claim} onPhase={onPhase} blocked={!active || held || saving || claiming} onSettled={record => { if (record.state === 'FINALIZED') advance(); else if (record.state === 'FAILED') { setFailed(i); void releaseUnsent(i); } }} reviewIn={reviewIn} reviewHost={reviewHost}/>}
       </fieldset>;
       if (!project) return editor;
       if (inline) return <section key={i} className={entry.chatCard} data-selected={selected === i || undefined}
@@ -362,20 +387,27 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
       </section>;
       const host = hosts[i];
       if (!host) return null;
-      const visual = i < cursor ? 'done' : i > cursor ? 'waiting' : phase ? 'active' : held ? running || claiming ? 'active' : 'attention' : active ? 'authorize' : 'waiting';
+      // P01/P02: the public Canvas's states and their words (CanvasExecutionBadge): executing, the wallet asked, an outcome still to be
+      // confirmed (amber), confirmed (green) and failed (red), drawn on the private card's own dark surface.
+      const visual: CanvasExecutionVisual = i < cursor ? 'done' : i > cursor ? 'waiting' : phase ? walletAsked ? 'wallet' : 'active'
+        : held ? running || claiming ? 'active' : 'attention' : failed === i ? 'failed' : active ? 'authorize' : 'waiting';
+      const executing = held || !!phase || i < cursor || failed === i;
       const status = i < cursor && action === 'deposit' ? pt ? 'Depósito confirmado' : 'Deposit confirmed'
         : i < cursor ? pt ? 'Finalizada' : 'Finalized'
         : i > cursor ? pt ? 'Aguarda a etapa anterior' : 'Waiting for previous step'
         : phase ? phase : held && (running || claiming) ? pt ? 'Preparando operação' : 'Preparing operation'
         : held ? pt ? 'Verifique o resultado' : 'Check outcome'
+        : failed === i ? pt ? 'Não executada' : 'Not executed'
         : !ready ? pt ? 'Aguarda as etapas públicas' : 'Waiting for public steps'
         : !canReview ? pt ? 'Aguarda a leitura do saldo' : 'Waiting for balance'
         : pt ? 'Revisão necessária' : 'Review required';
       const chosen = selected === i;
       const duplicate = pt ? 'Duplicar seleção' : 'Duplicate selection', remove = pt ? 'Excluir' : 'Delete';
       return createPortal(<article className={`flow-card composer-card ph-no-capture ${entry.card}${chosen ? ' active' : ''}`}
-        data-execution={held || phase || i < cursor ? visual : undefined} aria-current={i === cursor ? 'step' : undefined}
+        data-execution={executing ? visual : undefined} aria-current={i === cursor ? 'step' : undefined}
         onFocusCapture={() => setSelected(i)} onPointerDownCapture={() => setSelected(i)}>
+        {/* The badge repeats the status line below for the eyes; that line is what assistive technology reads. */}
+        {executing && <span className={entry.badge} aria-hidden="true"><CanvasExecutionBadge execution={{ visual, phase: null, text: { key: status, args: [] } }}/></span>}
         <div className="composer-card-head">
           <strong className="composer-action-title"><span className="composer-step-number">{i+1}</span><span className="composer-step-dot">. </span>
             <span className="composer-action-name">{label(action)}</span><ActionIcon action={action === 'deposit' ? 'supply' : action === 'payroll' ? 'batch' : action}/></strong>
@@ -391,7 +423,7 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
         </div>
         <span role="status" className={styles.note}>{status}</span>
         {i < cursor && fields.amount && <strong>{fields.amount} {fields.asset}</strong>}
-        {i >= cursor && <div className={`nodrag nopan ${entry.fields}`}>{editor}</div>}
+        {(i >= cursor || i === kept) && <div className={`nodrag nopan ${entry.fields}`} hidden={i < cursor || undefined}>{editor}</div>}
       </article>, host, slot + '-' + i);
     })}
   </div>;

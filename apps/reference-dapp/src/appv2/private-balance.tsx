@@ -13,7 +13,7 @@ import { useAccountPresence } from '../state/account-presence';
 import { compatiblePrivacySession, privacyWalletIssue } from '../privacy/vault';
 import { cloakAccessAction, cloakAccessReason, cloakAccessState, type CloakAccessState } from '../privacy/access';
 import { isV2Path, SIGN_IN } from './paths';
-import { admitCloak, cloakAccountFor, executeCloak, executeCloakBatch, forgetCloakRecords, linkCloakReads, lockCloak, prepareCloak, prepareCloakBatch, refreshCloak, unlockCloak, useCloak } from '../privacy/holder';
+import { admitCloak, cloakAccountFor, executeCloak, executeCloakBatch, forgetCloakRecords, linkCloakReads, lockCloak, prepareCloak, prepareCloakBatch, refreshCloak, unlockCloak, useCloak, warmCloakCircuits } from '../privacy/holder';
 import type { ExecutionStage, AmountRange, BatchItem, BatchPlan, OperationIntent, OperationPlan, PrivacyAsset, SwapOutput } from '../privacy/operations';
 import type { OperationRecord, OperationState } from '../privacy/journal';
 import { formatTokenAmount, parseTokenAmount } from '../domain/jupiter-authoring';
@@ -683,7 +683,7 @@ function minimumText(kind: OperationIntent['kind'], minimum: bigint, asset: Priv
 }
 
 export function OperationComposer({ language, wallet, fixedKind, initial, beforeSign, onChangeSeed, blocked, onPhase, onSettled, reviewIn, reviewHost }:
-  { language: Language; wallet: string; fixedKind?: boolean; initial?: ComposerSeed; onChangeSeed?: (seed: CloakSeed) => void; blocked?: boolean; onPhase?: (phase: string) => void; beforeSign?: BeforeSign; onSettled?: (record: OperationRecord) => void;
+  { language: Language; wallet: string; fixedKind?: boolean; initial?: ComposerSeed; onChangeSeed?: (seed: CloakSeed) => void; blocked?: boolean; onPhase?: OnPhase; beforeSign?: BeforeSign; onSettled?: (record: OperationRecord) => void;
     reviewIn?: ReviewIn | undefined;
     /** P09: where a Canvas card's Review is drawn (the private Canvas's dock); absent, the Review stays under the card's fields (Chat, Portfolio). */
     reviewHost?: HTMLElement | null | undefined }) {
@@ -844,7 +844,10 @@ export function disclosure(kind: OperationIntent['kind'], pt: boolean) {
   }
 }
 
-export function OperationReview({ plan, language, onDone, beforeSign, onCancel, onReviewAgain, stale, onAuthorizing, onWalletUnlinked, onPhase }: { onPhase?: ((text: string) => void) | undefined; stale?: boolean; beforeSign?: BeforeSign; plan: OperationPlan; language: Language;
+/** The running stage's words, and (P01) the stage itself, so a Canvas card can say when the wallet is the one being waited for. */
+export type OnPhase = (text: string, stage?: ExecutionStage) => void;
+
+export function OperationReview({ plan, language, onDone, beforeSign, onCancel, onReviewAgain, stale, onAuthorizing, onWalletUnlinked, onPhase }: { onPhase?: OnPhase | undefined; stale?: boolean; beforeSign?: BeforeSign; plan: OperationPlan; language: Language;
   /** P01: the gate refused the deposit's wallet as unlinked (nothing was asked of the wallet): the composer shows the verification step instead. */
   onWalletUnlinked?: () => void;
   /** P05: an expired Review's one action prepares a new Review from the same draft; without it, the Review only closes. */
@@ -879,7 +882,8 @@ export function OperationReview({ plan, language, onDone, beforeSign, onCancel, 
   const expired = (stale || now > plan.expiresAt) && stage === 'review';
   // The Review appears below the form: focus goes to it once, so keyboard and screen-reader users land on what they asked for.
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => { heading.current?.focus(); }, []);
+  // P01: the prover's pinned artifacts are fetched while this Review is read, not after Authorize (verified again when proving uses them).
+  useEffect(() => { heading.current?.focus(); warmCloakCircuits(); }, []);
   // P10: one authorization at a time, decided synchronously at the click (a second click before React re-renders starts nothing).
   const inFlight = useRef(false);
   async function authorize() {
@@ -891,7 +895,7 @@ export function OperationReview({ plan, language, onDone, beforeSign, onCancel, 
     function measure(next?: ExecutionStage) {
       const now = performance.now();
       timings.current[previous] = (timings.current[previous] ?? 0) + Math.round(now - start);
-      if (next) { previous = next; start = now; setStep(stages[next]); onPhase?.(stages[next]); }
+      if (next) { previous = next; start = now; setStep(stages[next]); onPhase?.(stages[next], next); }
     }
     measure('admission');
     setStage('running'); setError(null); onAuthorizing?.(true);
@@ -1105,7 +1109,8 @@ export function BatchComposer({ language, initialLines = '', initialAsset = 'USD
     setFocusRow(null);
   }, [focusRow, rows.length]);
   // The batch Review appears below the rows (on the Canvas, away from the footer that asked for it): focus moves to it once.
-  useEffect(() => { if (batch) heading.current?.focus(); }, [batch]);
+  // P01: the batch's proofs need the prover's artifacts: they are fetched while the Review is read, not after Authorize.
+  useEffect(() => { if (batch) { heading.current?.focus(); warmCloakCircuits(); } }, [batch]);
   const reviewDisabled = !!blocked || busy || runningOperation || status !== 'ready' || !complete || !!batch;
   useReviewIn(reviewIn, open && !scheduleOnly ? { form: formId, batch: true, disabled: reviewDisabled, busy: busy && !batch } : null);
   if (!open) return <div className={styles.panelBody}><button type="button" className={styles.link} onClick={() => setOpen(true)}>{pt ? 'Pagamentos em lote' : 'Batch payments'}</button></div>;
