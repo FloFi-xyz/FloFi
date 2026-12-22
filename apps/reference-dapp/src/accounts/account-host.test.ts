@@ -43,12 +43,12 @@ describe('account cookie host isolation', () => {
 });
 
 describe('BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001 where a completed sign-in continues (P1-05, T05)', () => {
-  it('a wallet sign-in with a pending onboarding enters the app directly; an account without a wallet adds wallets first', () => {
+  it('a wallet sign-in with a pending onboarding enters the app directly; an account without a wallet also enters directly', () => {
     expect(nextPath({ session, onboarding: 'pending', walletOnboarding: false }, 'sign-in', '/app')).toBe('/app');
-    expect(nextPath({ session, onboarding: 'pending', walletOnboarding: true }, 'sign-in', '/app')).toBe('/onboarding/wallets');
+    expect(nextPath({ session, onboarding: 'pending', walletOnboarding: true }, 'sign-in', '/app')).toBe('/app');
   });
   it('keeps the earlier rule when the outcome carries no wallet decision, and never redirects a link', () => {
-    expect(nextPath({ session, onboarding: 'pending' }, 'sign-in', '/app')).toBe('/onboarding/wallets');
+    expect(nextPath({ session, onboarding: 'pending' }, 'sign-in', '/app')).toBe('/app');
     expect(nextPath({ session, onboarding: 'completed' }, 'sign-in', '/app/credentials')).toBe('/app/credentials');
     expect(nextPath({ session, onboarding: 'pending', walletOnboarding: true }, 'link', '/app/credentials')).toBe('/app/credentials');
   });

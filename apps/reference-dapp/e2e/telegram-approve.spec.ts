@@ -4,7 +4,7 @@
  * loopback testnet router and the loopback Bot API double (127.0.0.1:8559; nothing reaches Telegram, never a public network or a real
  * transaction):
  *
- *   the real webhook route under `next start` (a delivery without the secret token refused; /start greets with the first-contact notice)
+ *   the real webhook route under `next start` (a delivery without the secret token refused; /start introduces FloFi with its three buttons)
  *   → an exact bridge command becomes a CHANNEL_CONVERSATION approval after the response, its link sent once in a URL button (read from
  *   the double the way the user's phone shows it) → /approve: "FROM TELEGRAM", nothing authorized, sharing off by default; the owner
  *   proves a wallet, opts in, loads and adds the proposal → the product's own simulation and Strategy Manifest Review, where current
@@ -35,7 +35,8 @@ const user = () => channelE2eUsers(test.info().repeatEachIndex).telegram;
 const calls = async (): Promise<BotCall[]> => ((await (await fetch(`${TELEGRAM_DOUBLE}/__flofi/calls`)).json()) as BotCall[])
   .filter(c => String(c.params.chat_id) === String(user()));
 /** What the user reads: text messages, and photo captions (BUILD-WORKFLOW-VISUAL-PRESENTATION-001: a proposal is a photo with its text). */
-const texts = async () => (await calls()).filter(c => c.method === 'sendMessage' || c.method === 'sendPhoto').map(c => c.params.text ?? c.params.caption ?? '');
+const shown = (c: BotCall) => (c.params.text ?? c.params.caption ?? '').replace(/<\/?(?:b|code)>/g, '');
+const texts = async () => (await calls()).filter(c => c.method === 'sendMessage' || c.method === 'sendPhoto').map(shown);
 let updateId = Math.floor(Date.now() / 1000);
 const update = (text: string, from = user()) => ({ update_id: ++updateId, message: { message_id: updateId, date: Math.floor(Date.now() / 1000), text,
   from: { id: from, is_bot: false, first_name: 'Owner' }, chat: { id: from, type: 'private', first_name: 'Owner' } } });
@@ -56,12 +57,14 @@ test.describe('BUILD-CHANNELS-001 Telegram → /approve (loopback Bot API double
     const deliver = (text: string, secret = process.env.FLOFI_E2E_TELEGRAM_WEBHOOK_SECRET!) =>
       request.post(ROUTE, { headers: { 'content-type': 'application/json', connection: 'close', 'x-telegram-bot-api-secret-token': secret }, data: update(text) });
 
-    // 1. The real route under Next: the secret token is required; /start greets with the first-contact notice.
+    // 1. The real route under Next: the secret token is required; /start introduces FloFi once, with its three buttons.
     expect((await request.post(ROUTE, { headers: { 'content-type': 'application/json' }, data: update('/start') })).status()).toBe(401);
     expect((await request.get(ROUTE)).status()).toBe(405);
     const started = await deliver('/start');
     expect([started.status(), await started.json()]).toEqual([200, { ok: true, code: 'ACCEPTED' }]);
-    await expect.poll(texts, { timeout: 30_000 }).toEqual([expect.stringMatching(/^FloFi \(automated assistant\)/), expect.stringMatching(/^What I can do/)]);
+    await expect.poll(texts, { timeout: 30_000 }).toEqual([expect.stringMatching(/^Hi! I set up swaps, transfers and alerts on 5 networks\.\nYou review and sign in FloFi, never here\./)]);
+    expect((await calls()).find(c => c.method === 'sendMessage')!.params.reply_markup!.inline_keyboard.map(row => row.map(button => button.text)))
+      .toEqual([['Swap', 'Trending', 'Create alert']]);
 
     // 2. An exact command: a channel approval after the response, its link once in a URL button; "yes" authorizes nothing.
     expect((await deliver(BRIDGE)).status()).toBe(200);
@@ -73,7 +76,8 @@ test.describe('BUILD-CHANNELS-001 Telegram → /approve (loopback Bot API double
     expect(linkCall.method).toBe('sendPhoto');
     expect(linkCall.params.photo).toMatchObject({ mimeType: 'image/png', png: true });
     // BUILD-FLOFI-PRODUCT-FIX-002 (P07): a short caption beside the picture; the full proposal text stays in FloFi.
-    expect(linkCall.params.caption).toMatch(/^Workflow ready\. Review and sign in FloFi\.\nNo funds have moved; nothing is authorized\./);
+    expect(shown(linkCall)).toMatch(/^Bridge ready\. Review and sign in FloFi\. The link is valid for 15 minutes\./);
+    expect(linkCall.params.reply_markup!.inline_keyboard.map(row => row.map(button => button.text))).toEqual([['Review and sign'], ['Add step', 'Cancel']]);
     // The handoff is the one this link belongs to (never "the latest Telegram one": other specs and runs share the database).
     const handoff = await handoffOfLink(url);
     expect(handoff).toMatchObject({ requester_kind: 'CHANNEL_CONVERSATION', account_id: null, grant_id: null, client_name: 'Telegram', status: 'PENDING' });

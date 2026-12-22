@@ -18,6 +18,9 @@ export type ObservationView = { readonly asset: string; readonly priceUsd: strin
   readonly token?: MarketTokenView; readonly provider?: string; readonly lastTradeAt?: string | null }
   | { readonly asset: string; readonly code: string; readonly token?: MarketTokenView };
 export type RuleView = {
+  /** Absent until the versioned edit migration has been applied. */
+  readonly telegramEnabled?: boolean;
+  readonly editRoute?: Extract<import('./definition').ActionRequest, { kind: 'ROUTE' }>;
   readonly proposalId?: string;
   readonly ruleId: string; readonly name: string; readonly kind: 'SCHEDULED_DCA' | 'PRICE_TRIGGER' | 'DAILY_WATCH'; readonly state: 'ACTIVE' | 'PAUSED' | 'EXPIRED' | 'ARCHIVED';
   readonly executionMode: 'CONFIRM_EACH_TIME' | 'DELEGATED_WITH_LIMITS'; readonly authorizationId: string | null; readonly version: number; readonly timezone: string;

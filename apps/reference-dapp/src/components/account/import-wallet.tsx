@@ -12,7 +12,7 @@
  */
 import { useEffect, useId, useRef, useState } from 'react';
 import { useLocale } from '../../i18n/locale';
-import { savePrivyWallet, type AccountState } from '../../app/account-action';
+import { savePrivyWallet, syncPrivyWallets, type AccountState } from '../../app/account-action';
 import { keyShapedText, WALLET_LABEL_MAX, walletLabel } from '../../accounts/account-model';
 import { useFloFiPrivy } from '../../accounts/privy-client';
 import type { WalletEcosystem } from '../../wallet/wallet-registry';
@@ -34,6 +34,8 @@ export function maskedTextSupported(css: { supports(property: string, value: str
 export function ImportWallet({ state, ecosystem }: { state: AccountState; ecosystem: WalletEcosystem }) {
   const { t } = useLocale();
   const privy = useFloFiPrivy();
+  const active = useRef(privy);
+  useEffect(() => { active.current = privy; return () => { active.current = null; }; }, [privy]);
   const keyField = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(() => t('Imported {0} wallet', NAME[ecosystem]));
   const [busy, setBusy] = useState(false);
@@ -49,7 +51,7 @@ export function ImportWallet({ state, ecosystem }: { state: AccountState; ecosys
 
   async function submit(event: { preventDefault(): void }) {
     event.preventDefault();
-    if (!privy || busy) return;
+    if (!privy || !ready || !privy.userId || !state.account || busy) return;
     const field = keyField.current, label = walletLabel(name);
     // Read once, then clear the field immediately: from here the key exists only inside this call to Privy.
     const key = (field?.value ?? '').trim();
@@ -60,23 +62,28 @@ export function ImportWallet({ state, ecosystem }: { state: AccountState; ecosys
     if (keyShapedText(label)) { setError('ACCOUNT_WALLET_LABEL_KEY_SHAPED'); return; }
     if (!privateKeyShapeValid(ecosystem, key)) { setError('PRIVY_PRIVATE_KEY_INVALID'); return; }
     setBusy(true);
+    const sessionToken = await privy.getAccessToken().catch(() => null);
+    const verified = sessionToken && await syncPrivyWallets(sessionToken, state.account.accountId).catch(() => null);
+    if (!verified || !verified.ok || !active.current?.authenticated || active.current.userId !== privy.userId) {
+      setBusy(false); setError(verified && !verified.ok ? verified.code : 'PRIVY_ACCOUNT_MISMATCH'); return;
+    }
     let address: string;
-    try { address = (await privy.importWallet(ecosystem, ecosystem === 'evm' && !key.startsWith('0x') ? `0x${key}` : key)).address; }
+    try { address = (await active.current.importWallet(ecosystem, ecosystem === 'evm' && !key.startsWith('0x') ? `0x${key}` : key)).address; }
     catch (cause) { setBusy(false); setError(cause instanceof Error ? cause.message : 'PRIVY_WALLET_IMPORT_FAILED'); return; }
-    const token = await privy.getAccessToken();
+    const token = await privy.getAccessToken().catch(() => null);
     const saved = token ? await savePrivyWallet(token, ecosystem, address, label).catch(() => ({ ok: false as const, code: 'ACCOUNT_WALLET_SAVE_FAILED' }))
       : { ok: false as const, code: 'PRIVY_SESSION_REQUIRED' };
-    // Back to onboarding, where the new address shows in its card. A save that did not finish is completed there (wallet recovery).
-    if (saved.ok) { window.location.replace('/onboarding/wallets'); return; }
+    // Reload the verified account inventory in the product document.
+    if (saved.ok) { window.location.replace('/app/credentials'); return; }
     setBusy(false); setError(saved.code);
   }
 
   return <AccountShell showcase="wallets" start>
-    <p className={styles.crumbs}><a href="/onboarding/wallets">{t('Add wallets')}</a> / <span aria-current="page">{t('Import {0} wallet', NAME[ecosystem])}</span></p>
+    <p className={styles.crumbs}><a href="/app/credentials">{t('Credentials')}</a> / <span aria-current="page">{t('Import {0} wallet', NAME[ecosystem])}</span></p>
     <h1 className={styles.heading} style={{ marginTop: 28 }}>{t('Import your {0} wallet', NAME[ecosystem])}</h1>
     <p className={styles.lead}>{t('Your private key is handed, in this browser, straight to our wallet provider Privy, which takes it into its own secure frame. It passes briefly through this page’s code on the way and is never sent to FloFi’s servers, stored or logged.')}</p>
     {!ready && <div className={styles.banner} role="status"><strong>{t('Importing isn’t available right now.')}</strong>
-      <p>{t('Go back to Add wallets and sign in again if it asks you to.')}</p><a className={styles.primary} href="/onboarding/wallets">{t('Back to Add wallets')}</a></div>}
+      <p>{t('Sign in again')}</p><a className={styles.primary} href="/app/credentials">{t('Credentials')}</a></div>}
     <form className={styles.form} onSubmit={event => void submit(event)} aria-label={t('Import {0} wallet', NAME[ecosystem])} autoComplete="off" data-import-ecosystem={ecosystem}>
       <label htmlFor={nameId}>{t('Wallet name')}</label>
       <input id={nameId} className={styles.input} type="text" required maxLength={WALLET_LABEL_MAX} value={name} disabled={!ready || busy}
@@ -90,7 +97,7 @@ export function ImportWallet({ state, ecosystem }: { state: AccountState; ecosys
         <AccountIcon name="shield" size={14}/> {t(ecosystem === 'evm' ? 'Paste the 64-character hexadecimal private key of the EVM wallet.' : 'Paste the base58 private key of the Solana wallet.')}
         {' '}{t('Never share it with anyone else.')}</p>
       <button type="submit" className={styles.primary} disabled={!ready || busy}>{t(busy ? 'Importing…' : 'Import wallet')}</button>
-      <a className={styles.textLink} href="/onboarding/wallets">{t('Cancel')}</a>
+      <a className={styles.textLink} href="/app/credentials">{t('Cancel')}</a>
     </form>
     {error && <p className={styles.error} role="alert">{t(accountMessage(error))}</p>}
     <p className={styles.small}>{t('Importing a wallet authorizes nothing. Every transaction is still simulated, reviewed and signed by you.')}</p>

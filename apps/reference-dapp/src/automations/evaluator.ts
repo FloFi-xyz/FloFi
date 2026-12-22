@@ -187,7 +187,7 @@ export async function evaluateRule(deps: EvaluatorDeps, ruleId: string): Promise
   const catalog = rule.kind !== 'SCHEDULED_DCA' || !due || await prepareBoundCatalog(rule.binding?.strategy ?? null);
   // Phase 2: the locked decision and its atomic commit.
   const result = await deps.store.evaluate(ruleId, now, async (locked, reads) => locked.kind === 'PRICE_TRIGGER' ? priced(deps, locked, reads, now, price)
-    : scheduled(deps, locked, reads, now, watch, catalog));
+    : scheduled(deps, locked, reads, now, watch, catalog), rule.version);
   const duration_ms = Math.round(performance.now() - started);
   if (result.kind === 'SKIPPED') { deps.log.info('automation.evaluated', { rule: ruleId, outcome: `SKIPPED_${result.reason}`, duration_ms }); return result; }
   deps.log.info('automation.evaluated', { rule: ruleId, kind: rule.kind, outcome: result.rule.lastOutcome, duration_ms, duplicate: result.duplicate,

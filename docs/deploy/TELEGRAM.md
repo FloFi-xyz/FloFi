@@ -42,6 +42,7 @@ read -rs TELEGRAM_WEBHOOK_SECRET && export TELEGRAM_WEBHOOK_SECRET
 export FLOFI_PUBLIC_ORIGIN=https://<deployment host>
 $CLI telegram-set-webhook              # registers <origin>/api/channels/telegram, secret token, message/callback_query/my_chat_member, drops pending updates
 $CLI telegram-webhook-info             # url, pending updates, Telegram's last delivery error (if any)
+$CLI telegram-set-commands             # the bot's command menu in private chats (/start, /new, /status, /help), in English and Portuguese
 $CLI telegram-delete-webhook           # unregister
 $CLI dispatch-token --token-file ~/.flofi-cron-secret   # scheduler token in a new mode-0600 file; prints only its SHA-256
 ```
@@ -55,9 +56,10 @@ $CLI dispatch-token --token-file ~/.flofi-cron-secret   # scheduler token in a n
 | Inbound | text → TEXT (bot commands keep their word: `/start`, `/help`, `/status`, `/link`, `/new`, `/stop`; a `/start` payload is never read); photos, voice, documents… → "I can only read text"; a tap on FloFi's button → CHOICE, acknowledged with `answerCallbackQuery`; blocking the bot → opt-out (the live link is withdrawn, nothing is sent) |
 | Identity | the numeric user id (private chat id = user id), stored only as a keyed digest plus an encrypted chat id |
 | Deduplication | `update_id` (keyed digest): Telegram's redeliveries never repeat a turn |
-| Outbound | `sendMessage`, plain text (no `parse_mode`), link previews off; the approval link as one URL button; up to 4 short choices as callback buttons |
-| One-tap actions | BUILD-FLOFI-UNIVERSAL-CHANNELS-001: under an approval message, after its URL button, callback buttons **Check status / Add another action / Show steps (multi-step only) / Cancel request** (PT: Ver status / Adicionar ação / Ver etapas / Cancelar pedido). Each runs exactly its typed command (STATUS, ADD STEP, STEPS, CANCEL) in the conversation's language; none authorizes anything. A proposal already in the owner's signing flow (APPLIED, or a claimed multi-step run) is never re-proposed, edited, re-linked or reported cancelled from the chat; a later request is a new, separate proposal and says so |
-| Workflow picture | a proposal is one `sendPhoto` (BUILD-WORKFLOW-VISUAL-PRESENTATION-001): FloFi's workflow PNG uploaded as bytes (multipart, never a URL), the whole proposal text as caption (≤ 1024 characters, else text only), the same URL button. A photo Telegram itself rejects (400 other than an unknown chat, 413) is replaced by the text message in the same attempt; every other answer keeps its class below. The picture is presentation only; the link is the handoff |
+| First contact | `/start` answers with a two-sentence introduction, the support contact (`FLOFI_CHANNEL_SUPPORT_CONTACT`) and three buttons: **Swap / Trending / Create alert** (PT: Trocar / Em alta / Criar alerta). It is sent only for `/start`; every other message is answered with its answer. A new conversation starts in the language of the person's Telegram app when that is Portuguese or English |
+| Outbound | `sendMessage`, link previews off; the approval link as one URL button (**Review and sign** / Revisar e assinar); up to 6 short choices as callback buttons, so "which network?" is answered with a tap. Plain text, or Telegram HTML when FloFi sets a bold heading or monospaced price lines: only FloFi writes the tags, and every character of the text is escaped |
+| One-tap actions | BUILD-FLOFI-UNIVERSAL-CHANNELS-001: under an approval message, after its URL button, callback buttons **Add step / Cancel** (PT: Adicionar passo / Cancelar). **Check status** (Ver status) comes with the status messages of an operation that was signed and is not over, and names that approval. Each runs exactly its typed command (ADD STEP, CANCEL, STATUS; STEPS stays a typed command) in the conversation's language; none authorizes anything. A proposal already in the owner's signing flow (APPLIED, or a claimed multi-step run) is never re-proposed, edited, re-linked or reported cancelled from the chat; a later request is a new, separate proposal and says so |
+| Workflow picture | a proposal is one `sendPhoto` (BUILD-WORKFLOW-VISUAL-PRESENTATION-001): FloFi's workflow PNG uploaded as bytes (multipart, never a URL), a short caption (what is ready, the link's validity, and only what cannot wait for FloFi's review), the complete proposal text when there is no picture, the same URL button. A photo Telegram itself rejects (400 other than an unknown chat, 413) is replaced by the text message in the same attempt; every other answer keeps its class below. The picture is presentation only; the link is the handoff |
 | Window | none: a bot may write to a user who started it, until the user blocks it; the user must send `/start` first (Telegram's rule) |
 | Delivery status | the Bot API reports nothing after accepting a message: SENT means accepted; there are no delivered/read receipts |
 | Failures | 429 → retried after `retry_after`; 403 (blocked/deactivated) → final; 401/404 (bad token) → final; 400 (chat not found, invalid button) → final; 5xx with the API's error body → retried; a timeout, lost connection or 5xx without body → **never resent** (Telegram cannot confirm it), an approval link then withdrawn with "send LINK" |
@@ -105,8 +107,8 @@ Duplicate deliveries never run a second turn. Logs are content-free (`channel.pu
    `/api/channels/telegram`.
 2. In your shell: `$CLI telegram-me` (token OK), then `$CLI telegram-set-webhook` and `$CLI telegram-webhook-info` (no delivery error).
 3. Acceptance with **two Telegram accounts**, at least one never used with FloFi before. For each, in a private chat with the bot:
-   `/start` (greeting and capabilities), then a natural request (e.g. "I want to earn yield on 5 USDC on Base Sepolia"), then the guided
-   answers until "Strategy ready". Open the button on the device, connect **that person's own** wallet, and confirm that FloFi
+   `/start` (introduction and three buttons), then a natural request (e.g. "I want to earn yield on 5 USDC on Base Sepolia"), then the guided
+   answers until the proposal ("… ready"). Open the button on the device, connect **that person's own** wallet, and confirm that FloFi
    simulates, shows the Strategy Manifest and asks for the wallet signature. Confirm each account sees only its own conversation and
    that "yes" in the chat authorizes nothing.
 4. Watch `telegram-webhook-info` (no `last_error_message`) and the logs for `channel.public_rate_limited`.

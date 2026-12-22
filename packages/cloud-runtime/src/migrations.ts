@@ -129,7 +129,8 @@ export const CERTIFIED_FORWARD_MIGRATIONS: readonly ForwardCompatibilityCertific
       { version: 44, name: 'account_notification_links', sha256: '8fdb3cb9e644b4de69ea05ded3562529f84118ffcc5877caeca254096c3544c9' },
       { version: 45, name: 'privacy_journal', sha256: 'af881d90a1b57c34c9087eddb9fe220916323b1d8fc9e5f0b79899e871f7821a' },
       { version: 46, name: 'flight_followups', sha256: 'f3546f1736f729e26caa173ff51d76b94945103bc15dc3d1d358e582d288d539' },
-      { version: 47, name: 'telegram_portfolio_grants', sha256: '401854c14573dd546aac69e62774e3b6da31aa50f2945f973d39478563640ef9' }],
+      { version: 47, name: 'telegram_portfolio_grants', sha256: '401854c14573dd546aac69e62774e3b6da31aa50f2945f973d39478563640ef9' },
+      { version: 48, name: 'automation_edits', sha256: '623424b2ffd49a3b04010c9ed9fda64f771b2d10309dab73fcd93a5c318dd877' }],
     assessment: 'docs/deploy/SCHEMA-COMPATIBILITY.md#39-certificate-0046-convergence',
   },
   {

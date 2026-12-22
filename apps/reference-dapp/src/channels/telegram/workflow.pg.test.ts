@@ -32,6 +32,7 @@ const evm = (address: string): WalletRef => ({ namespace: 'eip155', address });
 
 async function deployment(options: { interpreter?: ChannelInterpreter; flows?: readonly FlowName[]; env?: Record<string, string | undefined>;
   preview?: EngineRuntime['preview'];
+  /** No picture: the complete text is sent, not the caption under the picture. */ textOnly?: true;
   /** The deployment's user-funded execution facts (none: user-funded groups are not enabled here). */ userFunded?: UserFundedFacts } = {}) {
   const tenantId = `wf-${randomBytes(6).toString('hex')}`;
   await t.db.query('INSERT INTO tenants (tenant_id) VALUES ($1)', [tenantId]);
@@ -44,7 +45,7 @@ async function deployment(options: { interpreter?: ChannelInterpreter; flows?: r
   const sequences = { enabled: true, delegation: null, ...options.userFunded ? { userFunded: options.userFunded } : {} };
   const flows = ownerFlowRuntime(options.flows ?? ['base-sepolia-swap', 'crosschain-router-testnet'], sequences, now);
   const runtime = options.preview ? { ...flows.runtime, preview: options.preview } : flows.runtime;
-  const common = { env, host, runtime, interpreter: options.interpreter ?? null, now, sleep: async () => undefined, random: () => 0.5 };
+  const common = { env, host, runtime, interpreter: options.interpreter ?? null, ...options.textOnly ? { visuals: async () => null } : {}, now, sleep: async () => undefined, random: () => 0.5 };
   const say = async (text: string) => { const r = await handleTelegramWebhook(telegramRequest(textUpdate(text), tg.webhookSecret), { ...common, fetch: api.fetch }); expect(r.status).toBe(200); };
   const sweep = async () => { const r = await handleChannelDispatch(new Request('http://127.0.0.1:3100/api/channels/dispatch', { headers: { authorization: `Bearer ${token}` } }),
     { ...common, seams: { telegramFetch: api.fetch } }); expect(r.status).toBe(200); };
@@ -62,7 +63,7 @@ describe('BUILD-CHAT-E2E-001 Telegram multi-step workflow (PostgreSQL, Bot API d
       input: { symbol: 'USDC', decimals: 6 }, output: { symbol: 'SOL', decimals: 9 },
       expiresAt: new Date(Date.now() + 30_000).toISOString(), provenance: 'MOCKED',
     } });
-    const d = await deployment({ flows: ['jupiter-swap'], preview, env: { FLOFI_NETWORK_SCOPE: undefined,
+    const d = await deployment({ textOnly: true, flows: ['jupiter-swap'], preview, env: { FLOFI_NETWORK_SCOPE: undefined,
       FLOFI_MCP_HANDOFF_MAINNET_NETWORKS: 'solana', FLOFI_TELEGRAM_ACCESS_MODE: undefined } });
     await d.say('swap 5 USDC to SOL on Solana slippage 50 bps');
     expect(preview).toHaveBeenCalledExactlyOnceWith('jupiter-swap', [expect.any(Object), UNIVERSAL_QUOTE_SUBJECTS.SOLANA], 'QUOTE', expect.any(AbortSignal));
@@ -88,19 +89,19 @@ describe('BUILD-CHAT-E2E-001 Telegram multi-step workflow (PostgreSQL, Bot API d
     for (const row of rows) expect(row.strategy).toMatchObject({ version: 2, steps: [{ action: 'bridge' }, { action: 'supply' }], bindings: [{ step: 1, amountFrom: 0 }] });
   });
   it('BUILD-FLOFI-UNIVERSAL-WORKFLOW-002: where user-funded groups are offered, the ready reply counts their wallet interactions (at least), paid by the owner\'s wallet', async () => {
-    const d = await deployment({ userFunded: { enabled: true, code: null, chains: ['eip155:84532'], bundlerChains: [], solanaNonceAccounts: true } });
+    const d = await deployment({ textOnly: true, userFunded: { enabled: true, code: null, chains: ['eip155:84532'], bundlerChains: [], solanaNonceAccounts: true } });
     await d.say(SWAP);
     await d.say('add step');
     await d.say('swap 0.001 WETH to USDC on Base Sepolia slippage 50 bps');
     const ready = d.api.texts().at(-1)!;
-    expect(ready).toMatch(/^Workflow ready\./);
+    expect(ready).toMatch(/^Strategy ready:/);
     expect(ready).toContain('Authorizations: at least 2 wallet confirmations in FloFi — one per step, each after a fresh simulation.');
     expect(ready).toContain('Or, in groups of same-network steps: at least 1 wallet interaction in FloFi. Either way your own wallet pays every network fee; FloFi never pays gas.');
     // Never the retired executor-funded single authorization.
     expect(ready).not.toMatch(/ONCE in your wallet|one exact signature per network/);
   });
   it('authors steps in chat, hands ONE approval to the owner, follows each step to completion and never restarts a running workflow', async () => {
-    const d = await deployment();
+    const d = await deployment({ textOnly: true });
     await d.say(SWAP);
     const singleLink = d.api.lastLink()!;
     await d.say('add step');
@@ -108,7 +109,7 @@ describe('BUILD-CHAT-E2E-001 Telegram multi-step workflow (PostgreSQL, Bot API d
     await d.say(BRIDGE);
     const ready = d.api.texts().at(-1)!, link = d.api.lastLink()!;
     expect(link).not.toBe(singleLink);
-    expect(ready).toMatch(/^Workflow ready\./);
+    expect(ready).toMatch(/^Strategy ready:/);
     expect(ready).toContain('Authorizations: at least 2 wallet confirmations in FloFi — one per step');
     expect(ready).toContain('One authorization is not one transaction');
     // The one-step link sent before ADD STEP no longer works: the first step can never run alone and then again in the workflow.

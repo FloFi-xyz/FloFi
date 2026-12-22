@@ -70,6 +70,7 @@ export type AutomationCard = {
   /** The connected operation card (a workflow node id), or null. */
   readonly target: string | null;
   /** The canonical automation this card shows once created or opened, and the wallet (`namespace:address`) it belongs to. */
+  readonly editVersion?: number;
   readonly ruleId: string | null; readonly owner: string | null;
   readonly position: { readonly x: number; readonly y: number } | null;
 };
@@ -118,6 +119,7 @@ export function validAutomationCard(value: unknown): AutomationCard | null {
   return { version: 1, key: c.key, kind: c.kind as AutomationKind, name: c.name, frequency: c.frequency, weekday: c.weekday, time: c.time, timezone: c.timezone, asset: c.asset as CardAsset,
     condition: c.condition as CardCondition, threshold: c.threshold, reference: c.reference, percent: c.percent, every: c.every, watch: c.watch as CardAsset[],
     ...purchase ? { purchase } : {}, ...token !== undefined ? { token } : {}, ...tokens?.length ? { tokens: tokens as AutomationToken[] } : {}, target: c.target as string | null,
+    ...typeof c.editVersion === 'number' && Number.isSafeInteger(c.editVersion) && c.editVersion > 0 ? { editVersion: c.editVersion } : {},
     ruleId: c.ruleId as string | null, owner: c.owner as string | null, position: position ? { x: position.x as number, y: position.y as number } : null };
 }
 

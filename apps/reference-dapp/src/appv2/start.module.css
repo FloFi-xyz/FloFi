@@ -117,3 +117,8 @@
 }
 /* BUILD-FLOFI-PRODUCT-FIX-009 (P06): on a phone the title starts under the ghost at the top right, never behind it. */
 @media (max-width: 900px) { .root:has(> [data-private-access]) .column { padding-top: 56px; } }
+
+.chipDashed[data-tour="canvas"], .chipDashed[data-tour="canvas"]:disabled { border: 1px solid var(--v2-blue); background: var(--v2-blue); color: var(--v2-on-blue); }
+.chipDashed[data-tour="canvas"]:hover:not(:disabled) { background: var(--v2-blue-ink); border-color: var(--v2-blue-ink); color: var(--v2-on-blue); }
+/* On a dark page `blue-ink` is a light blue: the shortcuts' own lighter brand blue keeps the white text readable on hover. */
+:global(:root[data-theme="dark"]) .chipDashed[data-tour="canvas"]:hover:not(:disabled) { background: #3553E6; border-color: #3553E6; }

@@ -72,7 +72,7 @@ const GUIDE: Readonly<Record<PlatformTopic, Entry>> = {
       /(?:rejeit|reject|recus|declin)\w*\s+(?:\w+\s+){0,3}(?:na|no|in|on)\s+(?:minha\s+|meu\s+|my\s+|the\s+|a\s+|o\s+)?(?:carteira|wallet)/,
       /(?:speed up|acelerar|substituir|replace)\w*\s+(?:a\s+|uma\s+|my\s+|minha\s+|the\s+)?(?:transac|transaction)/],
     copy: { EN: { label: 'Connections', text: 'Before you sign, you can withdraw an approval request that has not reached your FloFi signing flow yet: ask your assistant to ' +
-      'cancel it, tap Cancel request in Telegram, or withdraw it on the Connections page. Once it is in your signing flow, reject the request in your wallet: ' +
+      'cancel it, tap Cancel in Telegram, or withdraw it on the Connections page. Once it is in your signing flow, reject the request in your wallet: ' +
       'nothing is sent while you have not signed. Withdrawing or rejecting signs, sends and refunds nothing. Once a transaction has been sent, FloFi cannot ' +
       'cancel it, and withdrawing the approval does not undo it. While it waits for confirmation, FloFi keeps checking its status. On EVM networks some wallets ' +
       'offer to speed up or cancel a pending transaction by replacing it at the same nonce; FloFi never does that for you. It recognizes a speed-up of the same ' +
@@ -80,7 +80,7 @@ const GUIDE: Readonly<Record<PlatformTopic, Entry>> = {
       'expires, and FloFi reports it as not executed only when it can prove that. If FloFi cannot tell whether a transaction was sent, its status is unknown ' +
       'and FloFi never sends it again on its own. A confirmed transaction is final; undoing it would be a new transaction that you review and sign.' },
       PT: { label: 'Ligações', text: 'Antes de assinar, você pode retirar uma solicitação de aprovação que ainda não chegou ao seu fluxo de assinatura na FloFi: peça ao seu ' +
-      'assistente para cancelá-la, toque em Cancelar pedido no Telegram ou retire-a na página Ligações (Connections). Depois que ela estiver no seu fluxo de assinatura, ' +
+      'assistente para cancelá-la, toque em Cancelar no Telegram ou retire-a na página Ligações (Connections). Depois que ela estiver no seu fluxo de assinatura, ' +
       'rejeite o pedido na sua carteira: nada é enviado enquanto você não assina. Retirar ou rejeitar não assina, não envia e não reembolsa nada. Depois que uma ' +
       'transação foi enviada, a FloFi não consegue cancelá-la, e retirar a aprovação não a desfaz. Enquanto ela aguarda confirmação, a FloFi continua ' +
       'acompanhando o status. Em redes EVM, algumas carteiras oferecem acelerar ou cancelar uma transação pendente substituindo-a no mesmo nonce; a FloFi ' +
@@ -115,8 +115,8 @@ const GUIDE: Readonly<Record<PlatformTopic, Entry>> = {
       PT: { label: 'Credentials', text: 'A FloFi pede approvals de token exatos, nunca ilimitados; um approval que você deu continua até você mudá-lo na sua carteira ou com uma ferramenta de revoke. Credenciais de execução (autoridade delegada, onde habilitada) são revogadas em Credentials → Credenciais de execução, seguidas da revogação on-chain que sua carteira assina. Conexões com agentes de IA terminam na página Conexões, e passkeys em Passkeys.' } } },
   NOTIFICATIONS: { modes: ['EXPLAIN', 'NAVIGATE', 'APPLY_CHANGE'], path: 'automations', requires: 'WALLET_PROOF', surfaces: ALL,
     keywords: [/(?:notifica|notification|alerta|alert|aviso|mensagens? da flofi)/],
-    copy: { EN: { label: 'Automations', text: 'Notifications come from your automations. In FloFi they are always shown on the Automations page. Telegram notifications can be unlinked there (Notification settings), or stopped from Telegram by sending STOP. There is no e-mail notification.' },
-      PT: { label: 'Automações', text: 'As notificações vêm das suas automações. Na FloFi elas sempre aparecem na página Automações. As notificações no Telegram podem ser desvinculadas lá (Configurações de notificação), ou paradas pelo Telegram enviando STOP. Não há notificação por e-mail.' } } },
+    copy: { EN: { label: 'Automations', text: 'Notifications come from your automations. In FloFi they are always shown on the Automations page. Telegram notifications can be unlinked there (Notifications), or stopped from Telegram by sending STOP. There is no e-mail notification.' },
+      PT: { label: 'Automações', text: 'As notificações vêm das suas automações. Na FloFi elas sempre aparecem na página Automações. As notificações no Telegram podem ser desvinculadas lá (Notificações), ou paradas pelo Telegram enviando STOP. Não há notificação por e-mail.' } } },
   ACCOUNT_SETTINGS: { modes: ['EXPLAIN'], path: null, requires: 'NONE', surfaces: ALL,
     keywords: [/(?:configurac|settings|preferenc|idioma|language|tema|theme|dark mode|modo escuro)/],
     copy: { EN: { label: 'Settings', text: 'Settings is the menu in FloFi\'s top bar: language, light or dark theme, your account (which opens Credentials), Privacy & memory, and Disconnect.' },

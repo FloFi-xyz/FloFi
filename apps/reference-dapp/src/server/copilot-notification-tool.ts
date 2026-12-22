@@ -29,7 +29,7 @@ export type CopilotNotificationDeps = {
   /** The Automations overview for one verified owner (server-side, owner-scoped). */
   readonly overview: (owner: WorkflowOwner) => Promise<Result<{ readonly telegram?: TelegramView }>>;
 };
-const HOW_TO_CONNECT = 'Open Automations in FloFi, then Notification settings, and choose Link Telegram: FloFi shows a one-time code; send "automations <code>" to ' +
+const HOW_TO_CONNECT = 'Open Automations in FloFi, then Notifications, and choose Connect Telegram: FloFi shows a one-time code; send "automations <code>" to ' +
   '@FloFiAppBot on Telegram. Signed in with a FloFi account, one link covers every wallet the account holds. Sending STOP in the chat ends it.';
 
 /** The Telegram line of the agent's instructions, from the channel capability registry (repository truth), never a hardcoded answer. */
@@ -40,7 +40,7 @@ export function telegramCapabilityNote(): string {
     'When someone asks to be told something on Telegram, check get_notification_status when it is among your tools: linked, prepare the automation they described ' +
     'with propose_automation (its notifications reach that chat; nothing is scheduled until they confirm); not linked, say how to link it and offer to prepare ' +
     'the automation meanwhile; if the status cannot be read right now, say exactly that. Without that tool you cannot see their link state: never claim it, ' +
-    'and say they can check or link Telegram on the Automations page (Notification settings). Delivery depends on Telegram running on this FloFi deployment. ' +
+    'and say they can check or link Telegram on the Automations page (Notifications). Delivery depends on Telegram running on this FloFi deployment. ' +
     'Never say FloFi has no Telegram integration.';
 }
 

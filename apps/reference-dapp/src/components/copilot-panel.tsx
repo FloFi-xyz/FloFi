@@ -9,6 +9,7 @@ import { createContext, lazy, Suspense, useContext, type FormEvent, type ReactNo
 import type { FlofiConversation } from '../state/flofi-conversation';
 import { shownMessage, type ChatMessage } from '../domain/chat-message';
 import { ConversationReviewCard, NetworkChoices, networkChoiceOptions } from './conversation-cards';
+import { ASSIST_COPY } from '../domain/copilot-assist';
 import { ChatActions, CopilotMessage, copilotIntro, copilotLabel, useFollowLatest } from './copilot-ai';
 import { RichReply } from './copilot-rich-text';
 import { streamProgressLabel } from '../state/copilot-agent-stream';
@@ -77,6 +78,7 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
   const presentation = useContext(CopilotPresentationContext);
   const log = useFollowLatest(copilot.enabled || conversation.direct, messages.length, busy);
   const last = messages.at(-1);
+  const resume = ASSIST_COPY[language === 'PT' ? 'PT' : 'EN'].resumeOption;
   // A plan opened without a marked turn (e.g. a saved workflow) predates the new conversation.
   // Leave it above the first request instead of attaching it to each new answer.
   const unmarked = Boolean(presentation?.after) && !messages.some(message => message.plan);
@@ -112,7 +114,8 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
     <div ref={log} className="chat-messages" role="log" aria-live="polite" aria-label={tr("Conversation")}>{[...messages.flatMap((written, index) => {
       // P0 hotfix (locale contract): FloFi's deterministic messages follow the CURRENT interface language (rendered in both when written).
       const message = shownMessage(written, language === 'PT' ? 'PT' : 'EN');
-      const offered = written === last && message.role !== 'you' ? message.options : undefined;
+      const offered = written === last && message.role !== 'you' ? message.options?.filter(option =>
+        option !== ASSIST_COPY.EN.resumeOption && option !== ASSIST_COPY.PT.resumeOption) : undefined;
       // P0 approved UX (board 05): answers that are all networks become a list of network buttons; any other answers stay suggestion chips.
       const networks = networkChoiceOptions(offered), options = networks ? undefined : offered;
       return [...index === planAt && planCard ? [planCard] : [], row(message.role === 'you', message.id, <div className={`message ${message.role === 'flofi' ? 'system flofi' : message.role}`}>
@@ -152,6 +155,7 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
         dismiss={conversation.dismissManage}/>,
       ...planAt === null && planCard ? [planCard] : []]}
     </div>
+    {!busy && copilot.pendingAside?.() && <ChatActions options={[resume, language === 'PT' ? 'Descartar pedido' : 'Discard request']} busy={!interactive} onPick={send}/>}
     {stageNote && <div className="chat-row chat-row-flofi copilot-stage-note" role="note"><FloFiAvatar/><div className="message system flofi"><p>{tr(stageNote)}</p></div></div>}
     {/* P0 approved UX (board 04): the label stays for assistive technology (visually hidden); Send is an icon inside the field, neutral until
         there is text, and shows a spinner while FloFi is answering. Submitting is unchanged. */}

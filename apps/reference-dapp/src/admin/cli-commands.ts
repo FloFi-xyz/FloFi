@@ -38,7 +38,7 @@ export const ADMIN_COMMANDS = ['grant', 'revoke', 'list', 'end-sessions', 'audit
   // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): 0044 (automation notifications linked once per FloFi account).
   'account-notifications-migrate',
   'privacy-journal-migrate',
-  'flight-followups-migrate', 'telegram-portfolio-migrate',
+  'flight-followups-migrate', 'telegram-portfolio-migrate', 'automation-edits-migrate',
   // BUILD-FLOFI-EXECUTION-RECONCILIATION-002: release attention flags whose only stopped tasks were evidence archives now archived (dry run unless --apply).
   'release-attention'] as const;
 /** What the privacy commands need from the process, injected so tests never touch stdin or the environment. */
@@ -98,8 +98,10 @@ export async function runAdminCommand(command: AdminCommand, values: Readonly<Re
     case 'transfer-messages-migrate':
     case 'account-notifications-migrate':
     case 'privacy-journal-migrate':
+    case 'automation-edits-migrate':
     case 'telegram-portfolio-migrate':
     case 'flight-followups-migrate': {
+      const edits = command === 'automation-edits-migrate';
       const portfolio = command === 'telegram-portfolio-migrate';
       const activateSync = command === 'finops-sync-migrate', positionPurge = command === 'position-purge-migrate', singleStep = command === 'single-step-runs-migrate';
       const runPurge = command === 'workflow-run-purge-migrate';
@@ -113,10 +115,11 @@ export async function runAdminCommand(command: AdminCommand, values: Readonly<Re
       const privacyJournal = command === 'privacy-journal-migrate';
       const followups = command === 'flight-followups-migrate';
       // Reuse the untouched 0045 SQL. Either feature can be installed first on 44.
-      const current = (portfolio || privacyJournal || followups) ? (await db.query<{ name: string }>('SELECT name FROM schema_migrations WHERE version=45')).rows[0]?.name : undefined;
+      const current = (edits || portfolio || privacyJournal || followups) ? (await db.query<{ name: string }>('SELECT name FROM schema_migrations WHERE version=45')).rows[0]?.name : undefined;
       const flightFirst = current ? current === 'flight_followups' : followups;
-      const count = portfolio ? 19 : (privacyJournal || followups) ? (flightFirst === followups ? 17 : 18) : accountNotifications ? 16 : transferMessages ? 15 : conversations ? 14 : walletLinks ? 13 : bitcoinRecipients ? 12 : lendingPurge ? 11 : collection ? 10 : revenue ? 9 : studioCertification ? 8 : studio ? 7 : projects ? 6 : runPurge ? 5 : singleStep ? 4 : positionPurge ? 3 : activateSync ? 2 : 1;
+      const count = edits ? 20 : portfolio ? 19 : (privacyJournal || followups) ? (flightFirst === followups ? 17 : 18) : accountNotifications ? 16 : transferMessages ? 15 : conversations ? 14 : walletLinks ? 13 : bitcoinRecipients ? 12 : lendingPurge ? 11 : collection ? 10 : revenue ? 9 : studioCertification ? 8 : studio ? 7 : projects ? 6 : runPurge ? 5 : singleStep ? 4 : positionPurge ? 3 : activateSync ? 2 : 1;
       const target = await db.query<{ version: number }>('SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1');
+      if (edits && (target.rows[0]?.version ?? 0) < 47) throw new Error('AUTOMATION_EDITS_REQUIRES_SCHEMA_47');
       if (portfolio && (target.rows[0]?.version ?? 0) < 46) throw new Error('TELEGRAM_PORTFOLIO_REQUIRES_SCHEMA_46');
       if (activateSync && (target.rows[0]?.version ?? 0) < 29) throw new Error('FINOPS_LEDGER_NOT_MIGRATED');
       // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: 0031 follows the optional FinOps 0029/0030, which keep their own owner-run procedures; this
@@ -164,6 +167,7 @@ export async function runAdminCommand(command: AdminCommand, values: Readonly<Re
       // certificate) and leaves it alone: e.g. `finops-sync-migrate` on schema 31, or `single-step-runs-migrate` on schema 33.
       if ((target.rows[0]?.version ?? 0) > 28 + count) return { applied: await migrate(db, migrations) };
       const identities = certifiedForwardHistory(flightFirst).slice(0, count);
+      if (edits && identities.at(-1)?.name !== 'automation_edits') throw new Error('AUTOMATION_EDITS_MIGRATION_NOT_CERTIFIED');
       if (portfolio && identities.at(-1)?.name !== 'telegram_portfolio_grants') throw new Error('TELEGRAM_PORTFOLIO_MIGRATION_NOT_CERTIFIED');
       if (identities?.length !== count || (singleStep && identities[3]?.name !== 'single_step_runs') || (runPurge && identities[4]?.name !== 'workflow_run_purge')
         || (projects && identities[5]?.name !== 'developer_project_ownership') || (studio && identities[6]?.name !== 'studio_integrations')
@@ -179,7 +183,7 @@ export async function runAdminCommand(command: AdminCommand, values: Readonly<Re
       const migrationsToApply = await Promise.all(identities.filter(identity => !migrations.some(shipped => shipped.version === identity.version)).map(async identity => {
         const sql = await readFile(forwardMigrationSqlUrl(identity), 'utf8');
         if (createHash('sha256').update(sql).digest('hex') !== identity.sha256)
-          throw new Error(identity.version === 47 ? 'TELEGRAM_PORTFOLIO_MIGRATION_DIGEST_MISMATCH' : identity.name === 'flight_followups' ? 'FLIGHT_FOLLOWUPS_MIGRATION_DIGEST_MISMATCH' : identity.name === 'privacy_journal' ? 'PRIVACY_JOURNAL_MIGRATION_DIGEST_MISMATCH' : identity.version === 44 ? 'ACCOUNT_NOTIFICATIONS_MIGRATION_DIGEST_MISMATCH' : identity.version === 43 ? 'TRANSFER_MESSAGES_MIGRATION_DIGEST_MISMATCH' : identity.version === 42 ? 'CONVERSATION_HISTORY_MIGRATION_DIGEST_MISMATCH' : identity.version === 41 ? 'BITCOIN_WALLET_LINKS_MIGRATION_DIGEST_MISMATCH' : identity.version === 40 ? 'BITCOIN_RECIPIENTS_MIGRATION_DIGEST_MISMATCH' : identity.version === 39 ? 'LENDING_PURGE_MIGRATION_DIGEST_MISMATCH' : identity.version === 38 ? 'REVENUE_COLLECTION_MIGRATION_DIGEST_MISMATCH' : identity.version === 37 ? 'REVENUE_ORIGINS_MIGRATION_DIGEST_MISMATCH' : identity.version === 36 ? 'STUDIO_CERTIFICATION_MIGRATION_DIGEST_MISMATCH' : identity.version === 35 ? 'STUDIO_MIGRATION_DIGEST_MISMATCH' : identity.version === 34 ? 'DEVELOPER_PROJECTS_MIGRATION_DIGEST_MISMATCH' : identity.version === 33 ? 'WORKFLOW_RUN_PURGE_MIGRATION_DIGEST_MISMATCH' : identity.version === 32 ? 'SINGLE_STEP_RUNS_MIGRATION_DIGEST_MISMATCH'
+          throw new Error(identity.version === 48 ? 'AUTOMATION_EDITS_MIGRATION_DIGEST_MISMATCH' : identity.version === 47 ? 'TELEGRAM_PORTFOLIO_MIGRATION_DIGEST_MISMATCH' : identity.name === 'flight_followups' ? 'FLIGHT_FOLLOWUPS_MIGRATION_DIGEST_MISMATCH' : identity.name === 'privacy_journal' ? 'PRIVACY_JOURNAL_MIGRATION_DIGEST_MISMATCH' : identity.version === 44 ? 'ACCOUNT_NOTIFICATIONS_MIGRATION_DIGEST_MISMATCH' : identity.version === 43 ? 'TRANSFER_MESSAGES_MIGRATION_DIGEST_MISMATCH' : identity.version === 42 ? 'CONVERSATION_HISTORY_MIGRATION_DIGEST_MISMATCH' : identity.version === 41 ? 'BITCOIN_WALLET_LINKS_MIGRATION_DIGEST_MISMATCH' : identity.version === 40 ? 'BITCOIN_RECIPIENTS_MIGRATION_DIGEST_MISMATCH' : identity.version === 39 ? 'LENDING_PURGE_MIGRATION_DIGEST_MISMATCH' : identity.version === 38 ? 'REVENUE_COLLECTION_MIGRATION_DIGEST_MISMATCH' : identity.version === 37 ? 'REVENUE_ORIGINS_MIGRATION_DIGEST_MISMATCH' : identity.version === 36 ? 'STUDIO_CERTIFICATION_MIGRATION_DIGEST_MISMATCH' : identity.version === 35 ? 'STUDIO_MIGRATION_DIGEST_MISMATCH' : identity.version === 34 ? 'DEVELOPER_PROJECTS_MIGRATION_DIGEST_MISMATCH' : identity.version === 33 ? 'WORKFLOW_RUN_PURGE_MIGRATION_DIGEST_MISMATCH' : identity.version === 32 ? 'SINGLE_STEP_RUNS_MIGRATION_DIGEST_MISMATCH'
             : identity.version === 31 ? 'POSITION_PURGE_MIGRATION_DIGEST_MISMATCH' : 'FINOPS_MIGRATION_DIGEST_MISMATCH');
         return { ...identity, sql };
       }));

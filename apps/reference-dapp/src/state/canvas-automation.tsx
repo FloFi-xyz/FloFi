@@ -10,7 +10,7 @@
  * keeps only the draft's fields and, once created, the rule's id: never a status of its own.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { automationHistory, canvasAutomationSteps, changeAutomationState, createAutomation, openAutomationOccurrence, replaceAutomationSchedule } from '../app/automation-action';
+import { automationHistory, canvasAutomationSteps, changeAutomationState, createAutomation, openAutomationOccurrence, editAutomationSchedule, replaceAutomationSchedule } from '../app/automation-action';
 import { automationSnapshot } from '../app/automation-reads';
 import { observedOf } from '../automations/assets';
 import { ERROR_TEXT } from '../automations/explain';
@@ -78,7 +78,7 @@ export type CanvasAutomationController = {
   /** Whether the card's link to its operation card is drawn: a draft's link, or a rule whose action is still exactly that card. */
   readonly linked: boolean;
   readonly busy: boolean; readonly message: { readonly tone: 'error' | 'status'; readonly text: string; readonly code?: string } | null;
-  add(position: { readonly x: number; readonly y: number }): void; edit(patch: Partial<AutomationCard>): void; remove(): void; move(position: { readonly x: number; readonly y: number }): void;
+  add(position: { readonly x: number; readonly y: number } | null): void; edit(patch: Partial<AutomationCard>): void; remove(): void; move(position: { readonly x: number; readonly y: number }): void;
   /** Links the card to an operation card; the refusal in plain words when the engine cannot run it. */
   choosePurchase(pick: PurchaseAsset): void;
   link(nodeId: string | null): string | null;
@@ -187,6 +187,15 @@ export function useCanvasAutomationController({ session, checking = false, dispa
     return () => { live = false; };
   }, [unlisted, card?.ruleId, ownerKey]);
   const rule = listed ?? (unlisted && archived?.ruleId === card?.ruleId ? archived!.rule : null);
+  // Reload saved fields after an edit elsewhere, without overwriting an in-progress schedule change.
+  useEffect(() => {
+    if (!rule?.schedule || rule.telegramEnabled === undefined || !ownerKey) return;
+    const live = readAutomationCard(workflowId);
+    if (!live || live.ruleId !== rule.ruleId || live.owner !== ownerKey || live.editVersion !== undefined) return;
+    if (cardSchedulePatch(live, rule) || live.timezone !== rule.timezone)
+      writeAutomationCard(workflowId, { ...live, frequency: rule.schedule.frequency, weekday: String(rule.schedule.weekday ?? 1),
+        time: rule.schedule.time, timezone: rule.timezone });
+  }, [workflowId, rule?.ruleId, rule?.version, ownerKey]);
   const missing = unlisted && archived?.ruleId === card?.ruleId && archived!.rule === null;
   const pending = useMemo(() => rule && overview ? overview.pending.filter(o => o.ruleId === rule.ruleId) : [], [rule, overview]);
 
@@ -225,7 +234,17 @@ export function useCanvasAutomationController({ session, checking = false, dispa
       setMutation(value => value + 1);
     }
   }
-  const edit = (patch: Partial<AutomationCard>) => { const live = readAutomationCard(workflowId); if (live && !paused) { setMessage(null); writeAutomationCard(workflowId, { ...live, ...patch }); } };
+  const edit = (patch: Partial<AutomationCard>) => {
+    const live = readAutomationCard(workflowId);
+    if (!live || paused) return;
+    setMessage(null);
+    const updated = { ...live, ...patch };
+    if (rule && rule.telegramEnabled !== undefined && live.ruleId === rule.ruleId) {
+      if (cardSchedulePatch(updated, rule)) updated.editVersion ??= rule.version;
+      else delete updated.editVersion;
+    }
+    writeAutomationCard(workflowId, updated);
+  };
 
   function act() {
     const live = readAutomationCard(workflowId);
@@ -246,6 +265,11 @@ export function useCanvasAutomationController({ session, checking = false, dispa
     const patch = cardSchedulePatch(live, rule);
     if (patch) {
       void run(async () => {
+        if (rule.telegramEnabled !== undefined) {
+          const result = await editAutomationSchedule(owner, rule.ruleId, live.editVersion ?? rule.version, patch);
+          if (result.ok) { const saved = { ...live }; delete saved.editVersion; writeAutomationCard(workflowId, saved); }
+          return result;
+        }
         // The engine's own schedule change: the rule is replaced in one transaction (same action, limits and mode; the old one archived).
         const result = await replaceAutomationSchedule(owner, rule.ruleId, rule.version, patch);
         if (result.ok) writeAutomationCard(workflowId, { ...live, ruleId: result.value.created.ruleId });

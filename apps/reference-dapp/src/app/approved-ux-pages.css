@@ -172,7 +172,6 @@
 .ux-page .automation-choice-icon{width:36px;height:36px;border-radius:10px;background:var(--blue-soft);color:var(--accent);font-size:20px}
 .ux-page .automation-chat-entry{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;margin-top:14px}
 .ux-page .automation-chat-entry .muted{font-size:14px}
-.ux-page .automation-availability{margin-top:10px}
 .ux-page .automation-advanced{margin-top:6px}
 .ux-page .automation-waiting .automation-list{display:grid;gap:12px}
 
@@ -228,3 +227,5 @@
 .ux-page .wallet-activity-coverage{margin:0;padding-left:18px;color:var(--muted);font-size:12px;display:grid;gap:4px}
 @media(max-width:560px){.ux-page .wallet-activity-row{grid-template-columns:28px minmax(0,1fr)}.ux-page .wallet-activity-icon{width:28px;height:28px}
   .ux-page .wallet-activity-amount{grid-column:2;white-space:normal;overflow-wrap:anywhere}}
+
+.ux-page #import-wallet .ux-menu-list { left: 0; right: auto; }

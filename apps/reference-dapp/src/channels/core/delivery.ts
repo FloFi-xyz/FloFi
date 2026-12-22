@@ -103,6 +103,9 @@ export function conversationAddress(ctx: Pick<DeliveryContext, 'tenantId' | 'key
   return address ? { address, code: null } : { address: null, code: 'ADDRESS_UNREADABLE' };
 }
 
+/** The approval button's words: a provider that shows its buttons beside the link says both parts of what it opens; the others keep their one word. */
+export const approvalLinkLabel = (adapter: Pick<ChannelAdapter, 'linkWithChoices'>, language: ChannelLanguage) =>
+  adapter.linkWithChoices ? channelCopy(language).reviewLabel : channelCopy(language).linkLabel;
 /** A sealed body stays well inside the outbox's 16 KiB ciphertext bound; a visual that would not fit is left out (the text never is). */
 export const MAX_SEALED_BODY_BYTES = 12_288;
 /**
@@ -219,7 +222,7 @@ export async function deliverConversation(ctx: DeliveryContext, conversationId: 
       if (o.kind === 'APPROVAL') {
         const url = options.links?.get(o.outboxId);
         if (!url) { await lostLink(ctx, conversationId, o, language, now); await end('SKIPPED', 'APPROVAL_LINK_LOST'); continue; }
-        reply = { ...reply, link: { label: channelCopy(language).linkLabel, url } };
+        reply = { ...reply, link: { label: approvalLinkLabel(ctx.adapter, language), url } };
         // BUILD-FLOFI-NATIVE-CHANNEL-SIGNING-001: the native signing buttons of this approval, computed now (never stored); none on any failure.
         // A button that is not exactly a native start link (or whose label fails the guard) is dropped: the approval message itself still goes out.
         const native = safeWalletLinks(ctx.nativeLinks && o.handoffId ? await ctx.nativeLinks(o.handoffId, conversationId, language).catch(() => []) : [], ctx.origin);

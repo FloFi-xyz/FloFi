@@ -7,7 +7,6 @@ import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { accountState } from '../../account-action';
 import { safeReturnPath } from '../../../accounts/account-session';
-import { needsWalletOnboarding } from '../../../accounts/account-model';
 import { SignInV2 } from '../../../appv2/login';
 
 export const dynamic = 'force-dynamic';
@@ -27,7 +26,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Search
   const reauth = one(params.reauth) === '1' && (state.account !== null || one(params.privateAccess) === '1');
   const moveAsked = one(params.move) === '1';
   // A returning, still-valid session goes straight on, unless the page shows an error.
-  if (state.account && !code && !reauth && !moveAsked) redirect(needsWalletOnboarding(state.account) && returnTo.split('?')[0] !== '/developers/console' ? '/onboarding/wallets' : returnTo);
+  if (state.account && !code && !reauth && !moveAsked) redirect(returnTo);
   const returningFromOAuth = params.privy_oauth_code !== undefined || params.privy_oauth_state !== undefined;
   const mode = reauth ? 'reauth' : moveAsked ? 'move' : null;
   // The approved Login design is the presentation of this page (owner authorization of 2026-12-05): the same sign-in screen — its state, its
