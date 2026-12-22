@@ -212,6 +212,24 @@ describe('Canvas Automation card: one canonical automation, never a duplicate', 
     expect((await settled(renewed)).rule?.state).toBe('ACTIVE');
     expect(f.create).toHaveBeenCalledTimes(1);
   });
+  it('keeps daily watch search available during proof renewal without carrying over the private overview', async () => {
+    const supported: OverviewView = { ...overview([rule()]), capabilities: { ...capabilities,
+      tokenPrices: { source: 'coingecko', maxAgeSeconds: 300, minCheckEveryMinutes: 5 } } };
+    f.overview.mockResolvedValueOnce({ ok: true, value: supported });
+    const empty = await settled();
+    expect(empty.watchTokenSearch).toBe(false);
+    empty.add({ x: 10, y: 20 });
+    (await settled()).edit({ kind: 'DAILY_WATCH', name: 'Canvas tokens', watch: ['ETH', 'BTC'] });
+    expect((await settled()).watchTokenSearch).toBe(true);
+
+    const renewed = { session: 'renewed' };
+    const loading = controller(renewed);
+    expect(loading).toMatchObject({ watchTokenSearch: true, overview: null, loading: true, action: { disabled: true } });
+    loading.act();
+    expect(f.create).not.toHaveBeenCalled();
+    // The next successful response is authoritative if discovery has been disabled.
+    expect((await settled(renewed)).watchTokenSearch).toBe(false);
+  });
   it('reloads both refused reads when the same wallet renews its proof without replaying creation', async () => {
     await draft();
     f.overview.mockResolvedValueOnce({ ok: false, code: 'WALLET_SESSION_REQUIRED' });

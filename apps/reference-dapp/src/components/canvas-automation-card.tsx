@@ -184,7 +184,7 @@ function DraftFields({ automation, card, picker }: { picker: ReturnType<typeof u
     {card.kind === 'DAILY_WATCH' ? <fieldset className="automation-card-watch"><legend>{tr('Assets')}</legend>
       {observable.map(asset => <label key={asset}><input type="checkbox" checked={card.watch.includes(asset as CardAsset)} disabled={paused || !card.watch.includes(asset as CardAsset) && card.watch.length + tokens.length >= WATCH_MAX}
         onChange={event => edit({ watch: event.target.checked ? [...card.watch, asset as CardAsset] : card.watch.filter(item => item !== asset) })}/> {asset}</label>)}
-      {(watchesTokens || tokens.length > 0) && <WatchTokens tokens={tokens} listed={card.watch.length} disabled={paused} onChange={next => edit({ tokens: next.length ? next : undefined })}/>}
+      {(automation.watchTokenSearch || tokens.length > 0) && <WatchTokens tokens={tokens} listed={card.watch.length} disabled={paused} onChange={next => edit({ tokens: next.length ? next : undefined })}/>}
     </fieldset> : <><p className="composer-quote-note automation-card-operation" data-linked={route ? 'true' : 'false'}>
       <span>{tr('Operation')}</span>{' '}
       {route ? <>{routeLabel(route, tr)} <button type="button" className="composer-amount-cancel" disabled={paused} onClick={() => automation.link(null)}>{tr('Disconnect')}</button></>

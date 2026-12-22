@@ -68,6 +68,8 @@ export function openRuleInCanvas(workflow: Pick<Workflow, 'workflowId' | 'nodes'
 export type CanvasAutomationController = {
   readonly available: boolean; readonly card: AutomationCard | null; readonly paused: boolean;
   readonly owner: WorkflowOwner | null; readonly overview: OverviewView | null; readonly loading: boolean;
+  /** Public token discovery for the daily watch draft. Creation always checks the current owner's overview. */
+  readonly watchTokenSearch: boolean;
   /** The canonical rule of a bound card, as the server last answered. */
   readonly rule: RuleView | null; readonly pending: readonly OccurrenceView[];
   readonly routes: CardRoutes | null; readonly check: CardCheck | null; readonly action: AutomationCardAction;
@@ -113,6 +115,7 @@ export function useCanvasAutomationController({ session, dispatch, editing, work
   }, [workflow.workflowId, workflowId]);
   const ownerKey = owner ? `${owner.namespace}:${owner.address}` : null;
   const readKey = JSON.stringify([ownerKey, session]);
+  const [watchTokenSearch, setWatchTokenSearch] = useState(false);
   const [read, setRead] = useState<{ readonly owner: string; readonly overview: OverviewView | null; readonly code: string | null } | null>(null);
   const [steps, setSteps] = useState<{ readonly key: string; readonly routes: CardRoutes | null; readonly code: string | null } | null>(null);
   const [archived, setArchived] = useState<{ readonly ruleId: string; readonly rule: RuleView | null } | null>(null);
@@ -131,6 +134,9 @@ export function useCanvasAutomationController({ session, dispatch, editing, work
     void automationSnapshot(owner, 'overview', pendingRead.current.signal).then(snapshot => {
       if (epoch.current !== current) return;
       const result = snapshot.overview;
+      // Token price support is a deployment setting. Keep an open search mounted
+      // while wallet proof refreshes and the private overview is unavailable.
+      if (result?.ok) setWatchTokenSearch(Boolean(result.value.capabilities.tokenPrices));
       setRead({ owner: readKey, overview: result?.ok ? result.value : null, code: result && !result.ok ? result.code : result ? null : 'AUTOMATION_UNAVAILABLE' });
     }, (cause: unknown) => {
       if (epoch.current === current) setRead({ owner: readKey, overview: null, code: cause instanceof Error && CODE.test(cause.message) ? cause.message : 'AUTOMATION_UNAVAILABLE' });
@@ -270,7 +276,7 @@ export function useCanvasAutomationController({ session, dispatch, editing, work
     edit({ target: nodeId, purchase: undefined, ...live.kind === 'PRICE_TRIGGER' ? follows : {} });
     return null;
   }
-  return { available: enabled, card: enabled ? card : null, paused, owner, overview, loading: Boolean(card) && enabled && !current, rule, pending, routes, check, action, tokenRoute, linked, busy, message,
+  return { available: enabled, card: enabled ? card : null, paused, owner, overview, watchTokenSearch, loading: Boolean(card) && enabled && !current, rule, pending, routes, check, action, tokenRoute, linked, busy, message,
     add: position => { if (!readAutomationCard(workflowId) && !paused) { setMessage(null); writeAutomationCard(workflowId, { ...newAutomationCard(newKey(), cardZone(browserZone()), overview?.capabilities.observable), position }); } },
     edit, remove: () => { setMessage(null); writeAutomationCard(workflowId, null); }, move: position => { const live = readAutomationCard(workflowId); if (live) writeAutomationCard(workflowId, { ...live, position }); },
     choosePurchase(pick) {
