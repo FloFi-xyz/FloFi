@@ -3,7 +3,7 @@
 import { WalletPendingNotice } from '../components/wallet-pending-notice';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
-import { lendingProfileOfChain, supplyWalletNonce, supplyWalletTransaction, assertSupplyWalletTransaction } from '../domain/supply-authoring';
+import { lendingProfileOfChain, supplyFloFiWalletTransaction, supplyWalletNonce, supplyWalletTransaction, assertSupplyWalletTransaction } from '../domain/supply-authoring';
 import { lendingProtocolOf } from '../domain/solana-lending-authoring';
 import { useWorkflow } from './workflow-store';
 import { injected, useBuild009Wallet } from './build009-wallet-store';
@@ -11,7 +11,13 @@ import { supplySimulate, supplyReview, supplyBegin, supplyReport, supplyObserve,
 import type { SupplyRecord, SupplyWalletDiagnostic } from '../server/supply-service';
 import { isPristineDraft } from '../domain/initial-workflow';
 import { observeWalletNonce, reviewNonceRefusal } from '../domain/wallet-nonce';
+import { bindFloFiSigning, isFloFiSigningTarget } from '../wallet/flofi-wallet-channel';
+import { floFiRefusalCode, signingContextOf } from '../wallet/flofi-signing';
 import { OBSERVATION_TIMEOUT_MS, observeUntilSettled } from '../domain/observation-schedule';
+/** The refused request can no longer be continued as it was reviewed: the wallet's nonce, the allowance or the reserve changed since. */
+const RECOVERY_MOVED_ON=/_RECOVERY_(?:STATE_CHANGED|NOT_AVAILABLE)/;
+/** FloFi Wallet needs its own signing window after the hand-off (`PRIVY_EVM_SIGNING_WINDOW_MS`, 20 s); this leaves time for the reads before it. */
+const FLOFI_REVIEW_LEFT_MS=30_000;
 type Step='APPROVAL'|'SUPPLY'|'BORROW'|'REPAY'|'WITHDRAW';
 /** A request that may have reached the network and has no final outcome yet: `supply-service.ts` `observe` keeps resolving it (read-only). */
 const UNSETTLED=['SUBMITTING','SUBMISSION_RESULT_UNKNOWN','PENDING'];
@@ -123,7 +129,12 @@ export function SupplyProvider({children}:{children:ReactNode}){
     const node=authored.nodes.find(n=>['supply','borrow','repay','withdraw'].includes(n.actionType)&&lendingProtocolOf(n)==='aave-v3'),beneficiary=node?.inputs.find(p=>p.name==='beneficiary');
     if(node?.actionType!=='withdraw'&&beneficiary?.kind!=='ACCOUNT')throw new Error('SUPPLY_BENEFICIARY_REQUIRED');
     const snapshot=latest.current;
-    const result=record?.recoveryOf&&!retired&&!record.attempts.length?await supplyRecoverReview(record.recoveryOf):await supplySimulate(authored,wallet.account??(beneficiary?.kind==='ACCOUNT'?beneficiary.value.address:''));if(!result.ok)throw new Error(result.code);
+    // P05: after a request the wallet provably never sent (declined or refused), Simulate continues that same request at its reserved nonce, as
+    // "Prepare fresh review" does; a separate run could never begin there. When the chain has moved on, it is an ordinary new simulation.
+    const account=wallet.account??(beneficiary?.kind==='ACCOUNT'?beneficiary.value.address:'');
+    const unsent=record&&!retired&&record.verdict==='PENDING'&&(!wallet.account||wallet.account===record.review.account)?record.notSubmitted?record.id:!record.attempts.length?record.recoveryOf:undefined:undefined;
+    const continued=unsent?await supplyRecoverReview(unsent):null;
+    const result=continued&&(continued.ok||!RECOVERY_MOVED_ON.test(continued.code))?continued:await supplySimulate(authored,account);if(!result.ok)throw new Error(result.code);
     if(latest.current!==snapshot)throw new Error('SUPPLY_SEMANTIC_REVISION_CHANGED');accept(result.value);setRecovered(pristineRecovery);
   });}
   async function review(){await operation(async()=>{if(!record||retired)throw new Error('SUPPLY_SIMULATION_REQUIRED');
@@ -173,11 +184,14 @@ export function SupplyProvider({children}:{children:ReactNode}){
     try{
       const expectedNonce=(BigInt(record.review.state.nonce)+(record.attempts.some(a=>a.step==='APPROVAL'&&a.reconciled)?1n:0n)).toString();
       await validateSession(expectedNonce); // Read-only provider failures never create an economic attempt.
+      // P05: too little of the Review left to confirm in FloFi Wallet. Said here, before the nonce is reserved, instead of after the hand-off.
+      if(isFloFiSigningTarget(provider)&&Date.parse(record.review.expiresAt)-Date.now()<FLOFI_REVIEW_LEFT_MS)throw Object.assign(new Error('FLOFI_WALLET_REVIEW_EXPIRING'),{code:4100});
       const begin=await supplyBegin(record.id,session.account,executionWorkflow);if(!begin.ok)throw new Error(begin.code);
       accept(begin.value.record);step=begin.value.step;
       if(begin.value.record.review.commitment!==record.review.commitment)throw new Error('SUPPLY_AUTHORIZATION_REPLACED');
       assertSupplyWalletTransaction(begin.value.transaction,record.review,step);
-      const transaction=supplyWalletTransaction(begin.value.transaction);diagnostic.transaction=transaction;
+      // P05: FloFi Wallet signs EIP-1559 only: the same reviewed request, capped at the reviewed gas price. Every other wallet keeps its request.
+      const transaction=isFloFiSigningTarget(provider)?supplyFloFiWalletTransaction(begin.value.transaction):supplyWalletTransaction(begin.value.transaction);diagnostic.transaction=transaction;
       await validateSession(begin.value.record.attempts.at(-1)!.nonce); // Fail closed if session changes during durable preparation.
       const handoff=await supplyHandoff(record.id,step,true);if(!handoff.ok)throw new Error(handoff.code);
       if(latestWallet.current.account!==session.account)throw new Error('SUPPLY_WRONG_ACCOUNT');
@@ -187,6 +201,8 @@ export function SupplyProvider({children}:{children:ReactNode}){
       // This is the sole submission point, reachable only from the owner's Execute click.
       setSigning(true);busyRef.current=false;setBusy(false);
       diagnostic.invoked=true;
+      // FloFi Wallet signs only for the reviewed run it is told about (no effect on any other wallet).
+      bindFloFiSigning(provider,signingContextOf(record.id,'aave-supply'));
       let hash:unknown;try{hash=await request('eth_sendTransaction',[transaction]);}finally{setSigning(false);}
       if(typeof hash!=='string'||!/^0x[0-9a-fA-F]{64}$/.test(hash))throw new Error('SUPPLY_SUBMISSION_UNKNOWN');
       window.localStorage.setItem(key,JSON.stringify({id:record.id,step,hash:hash.toLowerCase()}));
@@ -203,7 +219,7 @@ export function SupplyProvider({children}:{children:ReactNode}){
       if(!diagnostic.invoked||refused){
         if(refused)diagnostic.code=rejected?(step==='APPROVAL'?'SUPPLY_APPROVAL_REJECTED':'SUPPLY_REJECTED'):'SUPPLY_WALLET_REQUEST_REFUSED';
         const failure=await supplyWalletFailure(record.id,diagnostic);if(failure.ok)accept(failure.value);
-        throw new Error(diagnostic.code,{cause});
+        throw new Error(floFiRefusalCode(cause)??diagnostic.code,{cause});
       }
       await supplyWalletTrace(record.id,diagnostic);
       if(step){const report=await supplyReport(record.id,step,{kind:rejected?'REJECTED':'UNKNOWN',code:diagnostic.code});if(report.ok)accept(report.value);}

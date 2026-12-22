@@ -11,7 +11,7 @@
  * signs and sends nothing itself: `onAnswer` does, after the owner's click.
  */
 import { useEffect, useId, useRef } from 'react';
-import { CIRCLE_CONSENT_DECLINE, CIRCLE_FEE_CONSENT, CIRCLE_UPGRADE_CONSENT, feeAmountText } from '../domain/token-fee';
+import { CIRCLE_CONSENT_DECLINE, CIRCLE_FEE_CONSENT, CIRCLE_PAYMENT_CONSENT, CIRCLE_UPGRADE_CONSENT, feeAmountText } from '../domain/token-fee';
 import { useLocale } from '../i18n/locale';
 import type { CircleConsentOffer } from './flofi-wallet-circle-flow';
 
@@ -25,7 +25,9 @@ export function CircleConsentCard({ offer, network, onAnswer }: { offer: CircleC
     return () => { if (previous?.isConnected) previous.focus(); };
   }, []);
   const fee = feeAmountText(offer.maxFee, 'token', { symbol: 'USDC', decimals: 6 }, 'up');
-  const words = offer.upgrade ? CIRCLE_UPGRADE_CONSENT : CIRCLE_FEE_CONSENT;
+  const own = offer.upgrade ? CIRCLE_UPGRADE_CONSENT : CIRCLE_FEE_CONSENT;
+  // P05: a Batch Payment says why it runs this way (all payments or none), never that the owner's ETH is short.
+  const words = !offer.payment ? own : offer.upgrade ? { ...own, TITLE: CIRCLE_PAYMENT_CONSENT.UPGRADE_TITLE, WHAT: CIRCLE_PAYMENT_CONSENT.UPGRADE_WHAT } : { ...own, WHAT: CIRCLE_PAYMENT_CONSENT.WHAT };
   const described = offer.upgrade ? `${id}-what ${id}-unchanged ${id}-stays ${id}-signatures` : `${id}-what ${id}-signatures`;
   return <div ref={card} className="workflow-run-choice circle-consent" role="dialog" aria-labelledby={`${id}-title`} aria-describedby={described} tabIndex={-1}
     data-circle-consent={offer.upgrade ? 'upgrade' : 'fee'}>
@@ -39,6 +41,6 @@ export function CircleConsentCard({ offer, network, onAnswer }: { offer: CircleC
       <button type="button" onClick={() => onAnswer(true)}>{tr(words.AGREE)}</button>
       <button type="button" className="secondary" aria-describedby={`${id}-not-now`} onClick={() => onAnswer(false)}>{tr(CIRCLE_CONSENT_DECLINE.ACTION)}</button>
     </div>
-    <p className="muted" id={`${id}-not-now`}>{tr(CIRCLE_CONSENT_DECLINE.NOTE)}</p>
+    <p className="muted" id={`${id}-not-now`}>{tr(offer.payment ? CIRCLE_PAYMENT_CONSENT.NOTE : CIRCLE_CONSENT_DECLINE.NOTE)}</p>
   </div>;
 }

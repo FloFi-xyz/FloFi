@@ -54,6 +54,11 @@ export type CircleFacts = {
    * preparation stored before it.
    */
   readonly preparationId?: string;
+  /**
+   * P05 (FloFi Wallet, Batch Payment): this wallet has no other way to pay every recipient in one atomic authorization (Privy offers no EIP-5792
+   * batch), so ETH that could pay the fee is no alternative to this operation: it is never re-decided for ETH, and declining it splits nothing.
+   */
+  readonly atomicOnly?: true;
 };
 const DECIMAL = /^(0|[1-9][0-9]{0,77})$/;
 /** A preparation's identity (`CircleFacts.preparationId`). */
@@ -70,6 +75,7 @@ export function circleFactsOf(prepared: Readonly<Record<string, unknown>> | null
   if (![c.permitCap, c.permitNonce, c.nonce, c.nativeRequired, c.usdcSpend].every(v => DECIMAL.test(String(v)))) return null;
   if (c.deadline !== undefined && (typeof c.deadline !== 'string' || !/^[1-9][0-9]{0,15}$/.test(c.deadline))) return null;
   if (c.preparationId !== undefined && (typeof c.preparationId !== 'string' || !CIRCLE_PREPARATION_ID.test(c.preparationId))) return null;
+  if (c.atomicOnly !== undefined && c.atomicOnly !== true) return null;
   // An upgrade only ever designates the pinned Simple7702Account v0.8, on a specific chain, for that account kind; its stage order is enforced.
   const u = c.upgrade === undefined ? null : c.upgrade && typeof c.upgrade === 'object' ? c.upgrade as Record<string, unknown> : 'invalid';
   if (u === 'invalid' || (u && (u.delegate !== erc4337.SIMPLE_7702_ACCOUNT_V0_8 || c.accountKind !== 'SIMPLE_7702_V0_8' || typeof u.chainId !== 'number'

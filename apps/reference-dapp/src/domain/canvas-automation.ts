@@ -13,11 +13,12 @@
  * Nothing here signs, simulates, executes or grants authority: creating an automation prepares no transaction, and every proposal it later makes
  * goes through the owner's own review and wallet signature on /approve, as before.
  */
-import { observedOf, type AssetRouteAction } from '../automations/assets.ts';
+import { observedOf, type RouteAction } from '../automations/assets.ts';
 import { validateAutomationInput, type AutomationInput, type AutomationKind } from '../automations/definition.ts';
 import { ERROR_TEXT } from '../automations/explain.ts';
 import { bindingViolation } from '../automations/limits.ts';
 import type { CapabilityView, OccurrenceView, RuleView, SchedulePatchView } from '../automations/views.ts';
+import { routeOfToken, TOKEN_SALE_UNAVAILABLE, sameToken, storedAutomationToken, tokenRouteOf, tokenSaleIssue, tokenSwapAsset, WATCH_MAX, type AutomationToken } from './automation-token.ts';
 import { automationCapabilityIssue } from './copilot-automation.ts';
 import type { Workflow } from './initial-workflow';
 
@@ -39,13 +40,17 @@ export type AutomationCard = {
   readonly frequency: 'DAILY' | 'WEEKLY'; readonly weekday: string; readonly time: string; readonly timezone: string;
   readonly asset: CardAsset; readonly condition: CardCondition; readonly threshold: string; readonly reference: string; readonly percent: string; readonly every: string;
   readonly watch: readonly CardAsset[];
+  /** The exact token a price trigger watches instead of `asset`; null while the person is still choosing it. Absent on a card of a listed asset. */
+  readonly token?: AutomationToken | null | undefined;
+  /** The exact tokens a daily watch reports with `watch` (3 in all). Absent on a card of listed assets. */
+  readonly tokens?: readonly AutomationToken[] | undefined;
   /** The connected operation card (a workflow node id), or null. */
   readonly target: string | null;
   /** The canonical automation this card shows once created or opened, and the wallet (`namespace:address`) it belongs to. */
   readonly ruleId: string | null; readonly owner: string | null;
   readonly position: { readonly x: number; readonly y: number } | null;
 };
-export type CardRoutes = ReadonlyMap<string, AssetRouteAction | null>;
+export type CardRoutes = ReadonlyMap<string, RouteAction | null>;
 
 const KEY = /^[A-Za-z0-9]{8,64}$/, RULE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/, OWNER = /^(eip155|solana):[A-Za-z0-9]{32,64}$/, TIME = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 const text = (value: unknown, max: number): value is string => typeof value === 'string' && value.length <= max;
@@ -73,12 +78,17 @@ export function validAutomationCard(value: unknown): AutomationCard | null {
   if ((c.frequency !== 'DAILY' && c.frequency !== 'WEEKLY') || typeof c.weekday !== 'string' || !/^[1-7]$/.test(c.weekday) || typeof c.time !== 'string' || !TIME.test(c.time) || !text(c.timezone, 64)) return null;
   if (!OBSERVED.includes(c.asset as CardAsset) || !CONDITIONS.includes(c.condition as CardCondition) || !text(c.threshold, 32) || !text(c.reference, 32) || !text(c.percent, 8) || !text(c.every, 4)) return null;
   if (!Array.isArray(c.watch) || c.watch.length > 3 || new Set(c.watch).size !== c.watch.length || !c.watch.every(asset => OBSERVED.includes(asset as CardAsset))) return null;
+  // A card stored before tokens were offered has neither field; a token that does not read back exactly drops the card, like any other field.
+  const token = c.token === undefined || c.token === null ? c.token : storedAutomationToken(c.token);
+  const tokens = c.tokens === undefined ? undefined : Array.isArray(c.tokens) ? c.tokens.map(storedAutomationToken) : [null];
+  if (c.token && !token || tokens && (tokens.some((item, i) => !item || tokens.slice(0, i).some(other => sameToken(other, item))) || tokens.length + c.watch.length > WATCH_MAX)) return null;
   if (!(c.target === null || text(c.target, 128)) || !(c.ruleId === null || typeof c.ruleId === 'string' && RULE_ID.test(c.ruleId)) || !(c.owner === null || typeof c.owner === 'string' && OWNER.test(c.owner))) return null;
   if (position !== null && (!position || typeof position !== 'object' || !Number.isFinite(position.x) || !Number.isFinite(position.y))) return null;
   // A bound card always names its owner; a draft names neither.
   if ((c.ruleId === null) !== (c.owner === null)) return null;
   return { version: 1, key: c.key, kind: c.kind as AutomationKind, name: c.name, frequency: c.frequency, weekday: c.weekday, time: c.time, timezone: c.timezone, asset: c.asset as CardAsset,
-    condition: c.condition as CardCondition, threshold: c.threshold, reference: c.reference, percent: c.percent, every: c.every, watch: c.watch as CardAsset[], target: c.target as string | null,
+    condition: c.condition as CardCondition, threshold: c.threshold, reference: c.reference, percent: c.percent, every: c.every, watch: c.watch as CardAsset[],
+    ...token !== undefined ? { token } : {}, ...tokens?.length ? { tokens: tokens as AutomationToken[] } : {}, target: c.target as string | null,
     ruleId: c.ruleId as string | null, owner: c.owner as string | null, position: position ? { x: position.x as number, y: position.y as number } : null };
 }
 
@@ -93,11 +103,13 @@ export const CARD_ISSUE = {
   BOUND: 'This automation already exists. Its operation cannot be changed here.',
   NAME_REQUIRED: 'Name this automation.',
   WATCH_REQUIRED: 'Choose at least one asset to watch.',
+  TOKEN_REQUIRED: 'Choose the token to watch.',
   ROUTES_LOADING: 'Checking the connected operation…',
   PAUSED_RUN: 'Editing is paused during execution.',
   TEST_NETWORK: 'This step uses a test network. Automations run on mainnets only.',
   SESSION_REQUIRED: 'Verify wallet ownership to create an automation.',
   ROUTES_UNAVAILABLE: 'FloFi could not check this operation. Try again.',
+  ROUTE_CHECKING: 'Checking a live route…',
 } as const;
 /** Why the engine gave no routes for this Canvas (its refusal code), in plain words; null while it has not answered. */
 export const routesRefusal = (code: string | null | undefined): string | null => !code ? null
@@ -123,22 +135,26 @@ export function automationLinkIssue(card: AutomationCard, workflow: Workflow, no
 
 const schedule = (card: AutomationCard) => ({ frequency: card.frequency, weekday: card.frequency === 'WEEKLY' ? Number(card.weekday) : null, time: card.time, timezone: card.timezone });
 /** The engine's own input for this card and its connected route (the Automations page's defaults: each proposal is capped at the route's amount). */
-export function automationCardInput(card: AutomationCard, route: AssetRouteAction | null, bitcoinSource?: string): AutomationInput {
+export function automationCardInput(card: AutomationCard, route: RouteAction | null, bitcoinSource?: string): AutomationInput {
   const name = card.name.trim();
-  if (card.kind === 'DAILY_WATCH') return { version: 1, kind: 'DAILY_WATCH', name, schedule: schedule(card), watch: { assets: [...card.watch] }, expiresAt: null };
-  const action = route ? { kind: 'ROUTE' as const, asset: route.asset, side: route.side, network: route.network as never, amount: route.amount, slippageBps: route.slippageBps,
-    ...route.quote !== undefined ? { quote: route.quote } : {}, ...route.recipient !== undefined ? { recipient: route.recipient } : {}, ...bitcoinSource ? { bitcoinSource } : {} } : null;
+  if (card.kind === 'DAILY_WATCH') return { version: 1, kind: 'DAILY_WATCH', name, schedule: schedule(card), watch: card.tokens?.length ? { assets: [...card.watch], tokens: [...card.tokens] } : { assets: [...card.watch] }, expiresAt: null };
+  const action = !route ? null : route.asset === 'TOKEN' ? { kind: 'ROUTE' as const, asset: route.asset, token: route.token, side: route.side, network: route.token.network, amount: route.amount, slippageBps: route.slippageBps } : { kind: 'ROUTE' as const, asset: route.asset, side: route.side, network: route.network as never, amount: route.amount, slippageBps: route.slippageBps,
+    ...route.quote !== undefined ? { quote: route.quote } : {}, ...route.recipient !== undefined ? { recipient: route.recipient } : {}, ...bitcoinSource ? { bitcoinSource } : {} };
   const limits = { maxAmountPerExecution: route?.amount ?? null, maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null };
   if (card.kind === 'SCHEDULED_DCA') {
     if (!action) throw new Error('OPERATION_REQUIRED');
     return { version: 1, kind: 'SCHEDULED_DCA', name, schedule: schedule(card), action, limits, expiresAt: null };
   }
-  const condition = card.condition === 'PRICE_BELOW' || card.condition === 'PRICE_ABOVE' ? { type: card.condition, asset: card.asset, threshold: card.threshold, checkEveryMinutes: Number(card.every) }
-    : { type: card.condition, asset: card.asset, reference: card.reference, percent: card.percent, checkEveryMinutes: Number(card.every) };
+  if (card.token === null) throw new Error('TOKEN_REQUIRED');
+  const every = Number(card.every), subject = card.token ? { asset: 'TOKEN' as const, token: card.token } : { asset: card.asset };
+  const condition = card.condition === 'PRICE_BELOW' || card.condition === 'PRICE_ABOVE' ? { type: card.condition, ...subject, threshold: card.threshold, checkEveryMinutes: every }
+    : { type: card.condition, ...subject, reference: card.reference, percent: card.percent, checkEveryMinutes: every };
   return { version: 1, kind: 'PRICE_TRIGGER', name, timezone: card.timezone, condition, action, limits, expiresAt: null };
 }
 
-export type CardCheck = { readonly ok: true; readonly input: AutomationInput; readonly route: AssetRouteAction | null } | { readonly ok: false; readonly issue: string };
+/** The connected step as this card prepares it: a trigger on an exact token prepares a swap of that token, also when the step is a listed asset's. */
+export const operationOfCard = (card: AutomationCard, route: RouteAction): RouteAction => card.kind === 'PRICE_TRIGGER' && card.token ? routeOfToken(route, card.token) ?? route : route;
+export type CardCheck = { readonly ok: true; readonly input: AutomationInput; readonly route: RouteAction | null } | { readonly ok: false; readonly issue: string };
 /**
  * A draft card checked exactly as the Automations page checks its form: the card's own link rules, the engine's validator, the binding limits and
  * this deployment's capabilities (the server checks all of it again on create). The issue is a catalog message.
@@ -146,23 +162,28 @@ export type CardCheck = { readonly ok: true; readonly input: AutomationInput; re
 export function checkAutomationCard(card: AutomationCard, workflow: Workflow, routes: CardRoutes | null, capabilities: CapabilityView | null, now: number, refusal: string | null = null): CardCheck {
   const issue = (code: string): CardCheck => ({ ok: false, issue: ERROR_TEXT[code] ?? 'Check the automation’s settings.' });
   if (!card.name.trim()) return { ok: false, issue: CARD_ISSUE.NAME_REQUIRED };
-  if (card.kind === 'DAILY_WATCH' && !card.watch.length) return { ok: false, issue: CARD_ISSUE.WATCH_REQUIRED };
-  let route: AssetRouteAction | null = null;
+  if (card.kind === 'DAILY_WATCH' && !card.watch.length && !card.tokens?.length) return { ok: false, issue: CARD_ISSUE.WATCH_REQUIRED };
+  if (card.kind === 'PRICE_TRIGGER' && card.token === null) return { ok: false, issue: CARD_ISSUE.TOKEN_REQUIRED };
+  let route: RouteAction | null = null;
   if (card.kind !== 'DAILY_WATCH' && card.target !== null) {
     const link = automationLinkIssue(card, workflow, card.target, routes, refusal);
     if (link) return { ok: false, issue: link };
-    route = routes!.get(card.target)!;
+    route = operationOfCard(card, routes!.get(card.target)!);
   }
   if (card.kind === 'SCHEDULED_DCA' && !route) return { ok: false, issue: CARD_ISSUE.OPERATION_REQUIRED };
-  if (card.kind === 'PRICE_TRIGGER' && route && observedOf(route.asset) !== card.asset) return issue('AUTOMATION_ACTION_ASSET_MISMATCH');
+  // A trigger's operation trades exactly what it watches: the same token, or an asset that follows the watched price.
+  if (card.kind === 'PRICE_TRIGGER' && route && (route.asset === 'TOKEN' ? !sameToken(route.token, card.token) : Boolean(card.token) || observedOf(route.asset) !== card.asset)) return issue('AUTOMATION_ACTION_ASSET_MISMATCH');
+  const sale = route?.asset === 'TOKEN' && route.side === 'SELL' ? card.kind === 'SCHEDULED_DCA' ? TOKEN_SALE_UNAVAILABLE : tokenSaleIssue(route.token) : null;
+  if (sale) return { ok: false, issue: sale };
   // A sale of native BTC names the owner's verified Bitcoin wallet, exactly as the Automations page does (the server refuses any other).
-  const capability = route ? capabilities?.routes.find(r => r.asset === route!.asset && r.network === route!.network && (route!.asset !== 'BTC' || r.quote === route!.quote && r.side === route!.side)) : undefined;
+  const listed = route?.asset === 'TOKEN' ? null : route, token = route?.asset === 'TOKEN' ? route.token : null;
+  const capability = listed ? capabilities?.routes.find(r => r.asset === listed.asset && r.network === listed.network && (listed.asset !== 'BTC' || r.quote === listed.quote && r.side === listed.side)) : undefined;
   let input: AutomationInput;
   try { input = automationCardInput(card, route, route?.asset === 'BTC' && route.side === 'SELL' ? capability?.bitcoinSource : undefined); } catch { return issue('AUTOMATION_INPUT_INVALID'); }
   const valid = validateAutomationInput(input, now);
   if (!valid.ok) return issue(valid.code);
   if (route && valid.value.action?.kind === 'ROUTE') {
-    const spent = route.side === 'BUY' ? capability?.quote ?? '' : capability?.base ?? '';
+    const spent = token ? route.side === 'BUY' ? (capabilities && tokenRouteOf(capabilities, token.network)?.quote) ?? '' : tokenSwapAsset(token) ?? '' : route.side === 'BUY' ? capability?.quote ?? '' : capability?.base ?? '';
     const limit = bindingViolation(valid.value.definition.limits, { asset: spent, amount: route.amount }, route.slippageBps);
     if (limit) return issue(limit);
   }
@@ -177,19 +198,20 @@ export function checkAutomationCard(card: AutomationCard, workflow: Workflow, ro
  */
 export function canvasUnsupported(rule: RuleView): string | null {
   if (rule.executionMode !== 'CONFIRM_EACH_TIME') return 'Automatic within limits is managed in Automations.';
-  if (rule.condition?.token || rule.watch?.tokens?.length) return 'This automation watches a token by address. The Canvas shows it as it is.';
   if (rule.source) return 'This automation runs a saved workflow. The Canvas shows it as it is.';
   if (rule.kind !== 'DAILY_WATCH' && rule.kind !== 'PRICE_TRIGGER' && !rule.action) return 'The Canvas cannot show this automation’s operation.';
   return null;
 }
+/** A rule's own token on its card; a symbol an older rule stored that the card would not keep is left out, never the token. */
+const cardToken = (token: AutomationToken) => storedAutomationToken(token) ?? storedAutomationToken({ ...token, symbol: null });
 const cardAsset = (value: string | undefined): CardAsset | null => OBSERVED.includes(value as CardAsset) ? value as CardAsset : null;
 /** The card of an existing rule: it names the rule; the fields mirror the server's view (the schedule is what a Canvas edit can change). */
 export function cardOfRule(rule: RuleView, owner: string, key: string, position: AutomationCard['position'] = null): AutomationCard {
-  const c = rule.condition;
+  const c = rule.condition, token = c?.token ? cardToken(c.token) : null, tokens = (rule.watch?.tokens ?? []).flatMap(item => cardToken(item) ?? []);
   return { version: 1, key, kind: rule.kind, name: rule.name, frequency: rule.schedule?.frequency ?? 'WEEKLY', weekday: String(rule.schedule?.weekday ?? 1), time: rule.schedule?.time ?? '09:00',
     timezone: rule.timezone, asset: cardAsset(c?.asset) ?? 'ETH', condition: CONDITIONS.includes(c?.type as CardCondition) ? c!.type as CardCondition : 'PRICE_BELOW',
     threshold: c?.threshold ?? '', reference: c?.reference ?? '', percent: c?.percent ?? '', every: String(c?.checkEveryMinutes ?? 15),
-    watch: (rule.watch?.assets ?? []).flatMap(asset => cardAsset(asset) ?? []), target: null, ruleId: rule.ruleId, owner, position };
+    watch: (rule.watch?.assets ?? []).flatMap(asset => cardAsset(asset) ?? []), ...token ? { token } : {}, ...tokens.length ? { tokens } : {}, target: null, ruleId: rule.ruleId, owner, position };
 }
 /** The schedule change a bound card asks for (the engine's replacement), or null while the card shows the rule's own schedule. */
 export function cardSchedulePatch(card: AutomationCard, rule: RuleView): SchedulePatchView | null {
@@ -198,8 +220,10 @@ export function cardSchedulePatch(card: AutomationCard, rule: RuleView): Schedul
   return next.frequency === rule.schedule.frequency && next.weekday === rule.schedule.weekday && next.time === rule.schedule.time ? null : next;
 }
 /** Whether a Canvas route step is exactly the rule's bound action (so the Canvas link to that card still says what the rule prepares). */
-export function routeIsRuleAction(route: AssetRouteAction | null | undefined, action: RuleView['action']): boolean {
+export function routeIsRuleAction(route: RouteAction | null | undefined, action: RuleView['action']): boolean {
   if (!route || !action || route.amount !== action.amount || route.side !== action.side || (action.slippageBps !== null && route.slippageBps !== action.slippageBps)) return false;
+  if (action.token && route.asset !== 'TOKEN') return routeOfToken(route, action.token) !== null;
+  if (route.asset === 'TOKEN') return route.network === action.network && action.token?.network === route.token.network && action.token.mint === route.token.mint;
   if (route.asset === 'BTC') return route.network === action.network || route.network === action.destinationNetwork;
   return route.network === action.network && [action.inputAsset, action.outputAsset].includes(route.asset);
 }

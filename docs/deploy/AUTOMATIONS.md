@@ -88,9 +88,9 @@ closed).
 
 | Kind | Example | Action |
 | --- | --- | --- |
-| Scheduled DCA | Every Monday 09:00 Europe/Lisbon | a bound swap (USDC → ETH on Base, …) proposed each time, or from a saved single-swap workflow |
-| Price trigger | If ETH falls below $3,000 / BTC falls 5 % from $100,000 | a bound swap of the observed asset, or "notify me only" |
-| Daily watch | Every day 09:00, check BTC / ETH / SOL | a report only; Ignore, or Buy / Sell (below) |
+| Scheduled DCA | Every Monday 09:00 Europe/Lisbon | a bound swap (USDC → ETH on Base, USDC → any token with a route, …) proposed each time, or from a saved single-swap workflow |
+| Price trigger | If ETH falls below $3,000 / BTC falls 5 % from $100,000 / any token by its exact address | a bound swap of the observed asset, or "notify me only" |
+| Daily watch | Every day 09:00, check BTC / ETH / SOL or other tokens (3 in all) | a report only; Ignore, or Buy / Sell of a listed asset (below) |
 
 **Daily watch Buy / Sell is the owner's own new trade, not automation execution.** A watch has no action and no limits. Buy / Sell
 puts FloFi's ordinary authoring proposal for the amount the owner types into the owner's Build draft — exactly as if they had composed
@@ -99,7 +99,16 @@ approval is created, and automation limits do not apply to it; the owner applies
 workflow. Likewise, after the owner adds an automation proposal to their workflow, any edit they make there is their own workflow:
 automation limits bound what FloFi proposes, not what the owner later chooses to sign.
 
-**Assets, honestly.** Observation: ETH, BTC, SOL (when the price source serves them). Execution: FloFi is a Mainnet-only product
+**Any token.** Besides ETH, BTC and SOL (Chainlink), a rule may name any token with CoinGecko market data on Solana, Base, Ethereum,
+Arbitrum One or Robinhood Chain, found by name, symbol, contract address or mint on the Automations page, in the chat and in the Canvas
+card. The rule stores its network, address and decimals; a name or symbol that several tokens share is asked about, never guessed. Watching
+needs `COINGECKO_API_KEY` on the API and the worker, and no wallet of the token's network. A recurring purchase or a price-triggered swap
+also needs a route: on EVM the network's official swap catalog lists that exact contract, on Solana Jupiter swaps that classic SPL mint
+(Token-2022 mints are refused). The web asks for a live quote before it offers creation and offers the price alert when there is none; each
+proposal is quoted again. Recurring rules only buy. The API and the worker read a network's catalog when a rule needs it; while it cannot be
+read, a due rule is retried every 5 minutes within its 6-hour grace and proposes nothing.
+
+**Assets, honestly.** Observation: ETH, BTC, SOL (when the price source serves them) and the tokens above. Execution: FloFi is a Mainnet-only product
 (BUILD-FLOFI-MAINNET-PRODUCT-001), so the workspace offers mainnet routes only — USDC ⇄ ETH and USDC ⇄ WETH on Base, Ethereum and
 Arbitrum One, USDG ⇄ ETH and USDG ⇄ WETH on Robinhood Chain (BUILD-FLOFI-AUTOMATION-MULTICHAIN-001; each through its network's existing
 catalog swap flow), USDC ⇄ SOL on Solana (a Solana route needs a Solana wallet session). A route trades exactly the asset the owner named:

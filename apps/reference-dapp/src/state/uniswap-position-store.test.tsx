@@ -27,6 +27,8 @@ import { baseAsset, baseCatalog } from '../server/base-mainnet.test-harness';
 import { createUniswapLiquidityService, type UniswapLiquidityService } from '../server/uniswap-liquidity-service';
 import type { Rpc } from '../server/public-testnet-service';
 import { OBSERVATION_DELAYS_MS } from '../domain/observation-schedule';
+import { registerFloFiSigningTarget, takeFloFiSigning } from '../wallet/flofi-wallet-channel';
+import type { SigningContext } from '../wallet/flofi-signing';
 
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 const f = vi.hoisted(() => ({ workflow: null as unknown, staged: null as unknown, service: null as unknown, provider: null as unknown, restore: vi.fn(),
@@ -100,7 +102,9 @@ function stage(choice: LiquidityPositionChoice) {
 
 let host: HookHarness, store: ReturnType<typeof useUniswapPosition>, chain: UniswapLiquidityChain;
 const sent: { to: string; data: string; gas: string }[] = [];
-const wallet = { mode: 'SEND' as 'SEND' | 'SEND_THEN_UNKNOWN' | 'REJECT' };
+const wallet = { mode: 'SEND' as 'SEND' | 'SEND_THEN_UNKNOWN' | 'REJECT', refusal: null as null | { code: number; message: string } };
+/** P05: the signing context bound to the provider at each wallet request (consumed there), for a FloFi Wallet provider. */
+const bound: { method: string; context: SigningContext | null }[] = [];
 function Probe() { store = useUniswapPosition(); return null; }
 const read = () => host.render(() => renderToStaticMarkup(<UniswapPositionProvider><Probe/></UniswapPositionProvider>));
 async function settle() { for (let i = 0; i < 20; i++) { await new Promise(resolve => setTimeout(resolve, 0)); read(); } }
@@ -109,7 +113,7 @@ async function act(action: () => Promise<void>) { const done = action(); await s
 beforeAll(() => registerNetworkCatalog(catalog));
 afterAll(() => resetNetworkCatalogs());
 beforeEach(async () => {
-  host = new HookHarness(); sent.length = 0; f.refreshes = 0; f.failures = []; f.begin = null; wallet.mode = 'SEND';
+  host = new HookHarness(); sent.length = 0; bound.length = 0; f.refreshes = 0; f.failures = []; f.begin = null; wallet.mode = 'SEND'; wallet.refusal = null;
   f.observes = 0; f.pendingObservations = 0; f.sleeps = [];
   chain = createUniswapLiquidityChain({ profile: PROFILE, tick: TICK, usdc: USDC_IS_0 ? 1_000_000_000n : 10_000_000n, weth: USDC_IS_0 ? 10_000_000n : 1_000_000_000n });
   const dir = await mkdtemp(join(tmpdir(), 'flofi-unipm-store-'));
@@ -117,11 +121,13 @@ beforeEach(async () => {
   f.service = createUniswapLiquidityService({ storage: createFileExecutionStorage(dir, 'UNISWAP_LIQUIDITY_BUSY'), rpc: sepolia, rpcs: { 'eip155:8453': chain.rpc },
     provenance: 'MOCKED', now: chain.clock, mockedCodePins: UNI_MOCK_CODE_PINS, executionEnabled: true,
     catalog: { chain: 'eip155:8453', catalogFor: async () => catalog, codePins: chain.catalogPins } });
-  f.provider = { request: async ({ method, params = [] }: { method: string; params?: unknown[] }) => {
+  const provider = { request: async ({ method, params = [] }: { method: string; params?: unknown[] }) => {
+    bound.push({ method, context: takeFloFiSigning(provider) });
     if (method === 'eth_accounts') return [UNI_OWNER];
     if (method === 'eth_chainId') return '0x2105';
     if (method === 'eth_getTransactionCount') return chain.rpc('eth_getTransactionCount', params);
     if (method === 'eth_sendTransaction') {
+      if (wallet.refusal) throw Object.assign(new Error(wallet.refusal.message), { code: wallet.refusal.code });
       if (wallet.mode === 'REJECT') throw Object.assign(new Error('User rejected the request.'), { code: 4001 });
       const tx = params[0] as { to: string; data: string; gas: string }; sent.push(tx);
       const hash = chain.wallet.send(params[0] as Parameters<typeof chain.wallet.send>[0]);
@@ -131,6 +137,7 @@ beforeEach(async () => {
     }
     throw new Error('MOCK_WALLET_METHOD_DENIED');
   } };
+  f.provider = provider;
   const values = new Map<string, string>();
   vi.stubGlobal('window', { localStorage: { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value) } });
 });
@@ -280,6 +287,40 @@ describe('BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: the Uniswap position store (MOCKE
     // The deposit runtime refuses the same workflow outright.
     await expect((f.service as UniswapLiquidityService).simulate(f.workflow as SemanticWorkflow, UNI_OWNER)).rejects.toThrow(/UNISWAP_LIQUIDITY_WORKFLOW_MANAGES_POSITION|UNISWAP_LIQUIDITY_DECLARATION_INVALID/);
     expect(sent).toHaveLength(0);
+  });
+});
+
+describe('P05: FloFi Wallet signs a position operation for its reviewed run', () => {
+  const reviewed = async (patch: Parameters<typeof choiceOf>[1]) => {
+    const tokenId = chain.seedPosition({ tickLower: LOWER, tickUpper: UPPER, liquidity: 5_000_000_000n });
+    chain.accrueFees(tokenId, 10n, 20n);
+    stage(choiceOf(tokenId, patch)); read(); await settle();
+    await act(() => store.simulate()); await act(() => store.review());
+  };
+  const contexts = () => bound.filter(entry => entry.context);
+  it.each([[{ operation: 'COLLECT' }], [{ operation: 'DECREASE', partBps: 5_000 }], [{ operation: 'EXIT' }], [{ operation: 'EXIT', close: true }]] as const)('%o: the run is named at the one request, as a position operation of its network', async patch => {
+    registerFloFiSigningTarget(f.provider as object);
+    await reviewed(patch); await act(() => store.execute());
+    expect(store.error).toBeNull(); expect(sent).toHaveLength(1);
+    expect(contexts()).toEqual([{ method: 'eth_sendTransaction', context: { flow: 'base-liquidity-position', runId: store.record!.id } }]);
+    expect(store.record?.verdict).toBe('RECONCILED');
+  });
+  it('another wallet is told nothing about the run', async () => {
+    await reviewed({ operation: 'COLLECT' }); await act(() => store.execute());
+    expect(sent).toHaveLength(1); expect(contexts()).toEqual([]);
+  });
+  it.each([[4100, 'FLOFI_WALLET_NO_MATCHING_REVIEW', 'UNISWAP_WALLET_UNAUTHORIZED'], [4200, 'FLOFI_WALLET_FLOW_NOT_SUPPORTED', 'UNISWAP_WALLET_METHOD_UNSUPPORTED']] as const)(
+    'a FloFi Wallet refusal (%i %s) keeps its own code and is recorded as the wallet\'s refusal, never as "you declined"', async (code, message, note) => {
+      registerFloFiSigningTarget(f.provider as object); wallet.refusal = { code, message };
+      await reviewed({ operation: 'EXIT' }); await act(() => store.execute());
+      expect(store.error).toBe(message); expect(f.failures).toEqual([note]); expect(sent).toHaveLength(0);
+      expect(store.record?.attempts.map(a => [a.state, a.note])).toEqual([['CANCELLED', note]]);
+    });
+  it('another wallet\'s own 4100 is that wallet\'s refusal too', async () => {
+    wallet.refusal = { code: 4100, message: 'The requested account has not been authorized by the user.' };
+    await reviewed({ operation: 'EXIT' }); await act(() => store.execute());
+    expect(store.error).toBe('UNISWAP_WALLET_UNAUTHORIZED');
+    expect(store.record?.attempts.map(a => [a.state, a.note])).toEqual([['CANCELLED', 'UNISWAP_WALLET_UNAUTHORIZED']]);
   });
 });
 

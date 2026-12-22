@@ -226,7 +226,8 @@ async function confirmPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
         // BUILD-FLOFI-EXECUTION-RECONCILIATION-002: production observed an expired confirm-mode step (loaded on /approve, never prepared) every minute
         // for weeks. Past its run's expiry (plus a margin), a step whose own flow recorded NO run for it was never prepared, so no wallet request for
         // it exists: it is blocked like an unsigned READY step. Any recorded flow run (prepared, refused, failed before sending) keeps it observed.
-        if (run.mode === 'CONFIRM_EACH_STEP' && step.state === 'AWAITING_OWNER' && verdict.runs === 0 && !verdict.truncated
+        // BUILD-FLOFI-PRODUCT-FIX-006 (P02): the same for an owner step of a user-funded run, which is how one transfer runs now.
+        if ((run.mode === 'CONFIRM_EACH_STEP' || run.mode === 'USER_FUNDED') && step.state === 'AWAITING_OWNER' && verdict.runs === 0 && !verdict.truncated
             && now.getTime() >= run.expiresAt.getTime() + OWNER_STEP_EXPIRY_GRACE_MS) return expireUnpreparedOwnerStep(deps, run, steps, k);
         return settled(run, OPEN_RECHECK_MS);
       }

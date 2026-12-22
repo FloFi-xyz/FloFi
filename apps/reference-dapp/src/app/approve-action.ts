@@ -160,26 +160,26 @@ export async function prepareUserFundedGroup(approvalId: string, groupIndex: num
  * ADR-0010: the owner's USDC permit for a group whose network fee Circle fronts and the owner pays in USDC; returns the operation the owner's wallet
  * signs next. Gated exactly as a preparation (the permit authorizes nothing to be sent by itself).
  */
-export async function permitUserFundedGroup(approvalId: string, groupIndex: number, permitSignature: string): Promise<Result<PreparedGroupView>> {
-  return runAction((s, w) => workflowRunUserFundedPermit(s, approvalId, w, groupIndex, permitSignature));
+export async function permitUserFundedGroup(approvalId: string, groupIndex: number, permitSignature: string, preparationId: string | null): Promise<Result<PreparedGroupView>> {
+  return runAction((s, w) => workflowRunUserFundedPermit(s, approvalId, w, groupIndex, permitSignature, preparationId));
 }
 /**
  * Owner requirement (FloFi Wallet + Circle): the owner agreed, in FloFi's own Review, to upgrade this FloFi Wallet address to a smart account inside
  * the group's Circle-paid operation. Recorded before FloFi Wallet is asked anything (its signing gate refuses the authorization without it).
  */
-export async function consentUserFundedGroupUpgrade(approvalId: string, groupIndex: number): Promise<Result<PreparedGroupView>> {
-  return runAction((s, w) => workflowRunUserFundedConsent(s, approvalId, w, groupIndex));
+export async function consentUserFundedGroupUpgrade(approvalId: string, groupIndex: number, preparationId: string | null): Promise<Result<PreparedGroupView>> {
+  return runAction((s, w) => workflowRunUserFundedConsent(s, approvalId, w, groupIndex, preparationId));
 }
 /**
  * Owner requirement (FloFi Wallet + Circle): the owner answered "Not now" on FloFi's consent card. The group's Circle preparation (nothing of it signed)
  * is withdrawn and its first owner step is loaded into its own flow, which pays its network fee in ETH exactly as before. Nothing is signed or sent.
  */
-export async function declineUserFundedGroupCircle(approvalId: string, groupIndex: number): Promise<Result<ClaimedProposal>> {
-  return runAction((s, w) => workflowRunUserFundedDecline(s, approvalId, w, groupIndex));
+export async function declineUserFundedGroupCircle(approvalId: string, groupIndex: number, preparationId: string | null): Promise<Result<ClaimedProposal>> {
+  return runAction((s, w) => workflowRunUserFundedDecline(s, approvalId, w, groupIndex, preparationId));
 }
 /** Owner requirement (FloFi Wallet + Circle): the owner's EIP-7702 upgrade authorization; returns the group at its USDC permit stage. */
-export async function upgradeUserFundedGroup(approvalId: string, groupIndex: number, signature: string): Promise<Result<PreparedGroupView>> {
-  return runAction((s, w) => workflowRunUserFundedUpgrade(s, approvalId, w, groupIndex, signature));
+export async function upgradeUserFundedGroup(approvalId: string, groupIndex: number, signature: string, preparationId: string | null): Promise<Result<PreparedGroupView>> {
+  return runAction((s, w) => workflowRunUserFundedUpgrade(s, approvalId, w, groupIndex, signature, preparationId));
 }
 /** The owner's wallet answer for one prepared group (batch id, user-operation signature or signed Solana transactions). */
 export async function authorizeUserFundedGroup(approvalId: string, groupIndex: number, answer: unknown): Promise<Result<ClaimedProposal>> {

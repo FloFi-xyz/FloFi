@@ -11,13 +11,14 @@ const fixtureKey=new Uint8Array(32).fill(0x43),fixturePublic=secp256k1.getPublic
 export function mockAllowanceSlot(owner,p=AAVE_V3_BASE_SEPOLIA){const h=v=>toHex(keccak_256(fromHex(v)));return h('0x'+supplyWord(p.pool)+h('0x'+supplyWord(owner)+supplyWord(1n)).slice(2));}
 export const REPAY_OWNER=toHex(keccak_256(fixturePublic.slice(1)).slice(12));
 export function signMockTransaction(tx){
-  const priority=BigInt(tx.chainId)===42161n?0n:1000000n;
-  const fields=[rlpInteger(BigInt(tx.chainId)),rlpInteger(BigInt(tx.nonce)),rlpInteger(priority),rlpInteger(BigInt(tx.gasPrice)),rlpInteger(BigInt(tx.gas)),fromHex(tx.to),rlpInteger(0n),fromHex(tx.data),[]];
+  // A wallet's own EIP-1559 fees are signed as given; a legacy request (gasPrice only) is signed the way an injected wallet fills it.
+  const priority=tx.maxPriorityFeePerGas!==undefined?BigInt(tx.maxPriorityFeePerGas):BigInt(tx.chainId)===42161n?0n:1000000n,maxFee=BigInt(tx.maxFeePerGas??tx.gasPrice);
+  const fields=[rlpInteger(BigInt(tx.chainId)),rlpInteger(BigInt(tx.nonce)),rlpInteger(priority),rlpInteger(maxFee),rlpInteger(BigInt(tx.gas)),fromHex(tx.to),rlpInteger(0n),fromHex(tx.data),[]];
   const digest=keccak_256(fromHex('0x02'+toHex(rlpEncode(fields)).slice(2))),sig=secp256k1.sign(digest,fixtureKey,{prehash:false});
   const parity=[0,1].find(i=>toHex(secp256k1.Signature.fromBytes(sig).addRecoveryBit(i).recoverPublicKey(digest).toBytes(false))===toHex(fixturePublic));
   if(parity===undefined)throw Error('MOCK_SIGNATURE_FAILED');
   const r=BigInt(toHex(sig.slice(0,32))),s=BigInt(toHex(sig.slice(32)));
-  return {type:'0x2',maxFeePerGas:tx.gasPrice,maxPriorityFeePerGas:supplyHex(priority),accessList:[],yParity:supplyHex(parity),r:supplyHex(r),s:supplyHex(s),hash:toHex(keccak_256(fromHex('0x02'+toHex(rlpEncode([...fields,rlpInteger(BigInt(parity)),rlpInteger(r),rlpInteger(s)])).slice(2))))};
+  return {type:'0x2',maxFeePerGas:supplyHex(maxFee),maxPriorityFeePerGas:supplyHex(priority),accessList:[],yParity:supplyHex(parity),r:supplyHex(r),s:supplyHex(s),hash:toHex(keccak_256(fromHex('0x02'+toHex(rlpEncode([...fields,rlpInteger(BigInt(parity)),rlpInteger(r),rlpInteger(s)])).slice(2))))};
 }
 const hash=n=>'0x'+BigInt(n).toString(16).padStart(64,'0');
 const word=n=>'0x'+supplyWord(BigInt(n));

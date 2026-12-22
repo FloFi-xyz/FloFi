@@ -179,12 +179,22 @@ function partition(steps: readonly StepRequirement[], buildable: (s: StepRequire
 }
 
 /**
+ * A workflow that is exactly ONE EVM transfer (never a Batch Payment, whose legs are atomic whatever their number): one plain transaction of the
+ * owner's own wallet, which needs nothing from EIP-5792 or EIP-7702.
+ */
+export const isSingleEvmTransfer = (requirement: WorkflowRequirement): boolean => requirement.steps.length === 1 && requirement.steps[0]!.action === 'transfer'
+  && requirement.steps[0]!.namespace === 'eip155' && !(requirement.atomic ?? []).length;
+/**
  * The execution groups of a workflow for these wallets on this deployment. Without a wallet profile (before `/approve`) the plan assumes the
  * capable wallet families FloFi supports report their documented capabilities, and says so (`assumed`) — the binding plan is the one made
  * with the owner's real wallet.
+ *
+ * A single EVM transfer (`isSingleEvmTransfer`) for a reported wallet runs through its own flow whatever that wallet can batch: a batch would only
+ * add a way to fail. `batchSingleTransfer` keeps it one wallet batch where the batch carries what a plain transaction cannot
+ * (`user-funded/single-transfer.ts`: a FloFi fee leg, a fee paid in USDC through Circle, a sponsorship it needs).
  */
 export function planExecutionGroups(requirement: WorkflowRequirement, facts: UserFundedFacts, wallets?: WalletProfile,
-  isBuildable: (s: StepRequirement) => boolean | string = defaultBuildable): GroupPlan {
+  isBuildable: (s: StepRequirement) => boolean | string = defaultBuildable, options: { readonly batchSingleTransfer?: boolean } = {}): GroupPlan {
   /**
    * P0 universal execution: why a step cannot join a batch, as the builder's own closed code (slippage above the batch limit, an Aave beneficiary
    * that is not the owner, native ETH, ...) instead of one generic code on every surface. Null when it can.
@@ -204,6 +214,7 @@ export function planExecutionGroups(requirement: WorkflowRequirement, facts: Use
     eip155: { wallet: 'INJECTED', atomic: Object.fromEntries(facts.chains.filter(c => c.startsWith('eip155:')).map(c => [c, 'supported' as const])), typedData: true },
     solana: { wallet: 'WALLET_STANDARD', signMultiple: true, nonceAccounts: 0 },
   };
+  const ownTransfer = !assumed && options.batchSingleTransfer !== true && isSingleEvmTransfer(requirement);
   const bindingOf = (index: number) => requirement.bindings.find(b => b.step === index) ?? null;
   const groups: ExecutionGroup[] = [];
   let stepCursor = 0;
@@ -238,7 +249,12 @@ export function planExecutionGroups(requirement: WorkflowRequirement, facts: Use
       const spentSwap = members.some(m => m.action === 'swap' && requirement.bindings.some(b => b.amountFrom === m.index && members.some(c => c.index === b.step)));
       // P0 hotfix (E1): a bridge's Across quote and fill deadline are fixed when it is signed: never a user operation signed upfront and relayed later.
       const bridge = members.some(m => m.action === 'bridge');
-      if (awaitsDelivery !== null) {
+      // P05: FloFi Wallet has no EIP-5792 atomic batch, and a Batch Payment is never split into owner steps: on a chain where Circle may pay the fee,
+      // the group that holds one runs as ONE atomic operation of the owner's own (EIP-7702) account, prepared, simulated and signed when due.
+      const payment = !canBatch && evm?.wallet === 'FLOFI_WALLET' && chainEnabled && allBuildable && (facts.tokenGasChains ?? []).includes(chain)
+        && (requirement.atomic ?? []).some(a => first.index <= a.from && a.to <= members.at(-1)!.index);
+      if (payment) { strategy = 'EVM_USER_OPERATION'; signing = 'WHEN_DUE'; }
+      else if (awaitsDelivery !== null) {
         if (canUserOp && !aave && !spentSwap && !bridge) strategy = 'EVM_USER_OPERATION';
         else {
           if (chainEnabled && allBuildable) downgrades.push(...canUserOp ? [...aave ? ['USER_OPERATION_AAVE_SIGNED_WHEN_DUE'] : [],
@@ -246,23 +262,24 @@ export function planExecutionGroups(requirement: WorkflowRequirement, facts: Use
             : evm?.wallet !== 'INJECTED' || !evm.typedData ? 'WALLET_TYPED_DATA_USER_OPERATION_UNSUPPORTED' : 'EVM_SMART_ACCOUNT_REQUIRED']);
           strategy = canBatch ? 'EVM_WALLET_BATCH' : 'EVM_OWNER_STEP'; signing = 'WHEN_DUE';
         }
-      } else if (canBatch) strategy = 'EVM_WALLET_BATCH';
+      } else if (ownTransfer) strategy = 'EVM_OWNER_STEP';
+      else if (canBatch) strategy = 'EVM_WALLET_BATCH';
       else { if (chainEnabled && allBuildable) downgrades.push(atomic === 'unsupported' ? 'WALLET_ATOMIC_BATCH_UNSUPPORTED' : 'WALLET_ATOMIC_BATCH_UNKNOWN'); strategy = 'EVM_OWNER_STEP'; }
       if (strategy === 'EVM_WALLET_BATCH' && atomic === 'ready') setup.push('EVM_SMART_ACCOUNT_UPGRADE');
     } else {
       const sol = profile.solana;
-      // KAN-20: a Solana Batch Payment group (exactly its legs) is ONE transaction signed through a Wallet Standard wallet (Phantom, Solflare). FloFi
-      // Wallet has no signing binding for a workflow run's Solana group: it is refused for it, never offered one prompt per leg.
+      // KAN-20: a Solana Batch Payment group (exactly its legs) is ONE transaction. P05: FloFi Wallet, which signs one transaction per request, signs it
+      // bound to the workflow run (`solana-batch-payment`); any other group of several transactions stays one prompt per step for it, as before.
       const solanaBatch = (requirement.atomic ?? []).some(a => a.from === first.index && a.to === members.at(-1)!.index);
       const flofiBatch = solanaBatch && sol?.wallet === 'FLOFI_WALLET';
-      const canSignAll = chainEnabled && allBuildable && sol?.signMultiple === true && !flofiBatch;
+      const canSignAll = chainEnabled && allBuildable && (sol?.signMultiple === true || flofiBatch);
       // Durable nonces (SOLANA_DURABLE_NONCE) are not offered in this build (ADR-0008): FloFi's Solana builders need the input balance to
       // simulate the exact message, which a post-delivery group does not have yet. Such a group is signed when due (one more interaction).
       if (awaitsDelivery !== null) {
         if (canSignAll) downgrades.push('SOLANA_DURABLE_NONCE_NOT_OFFERED');
         strategy = canSignAll ? 'SOLANA_SIGN_ALL' : 'SOLANA_OWNER_STEP'; signing = 'WHEN_DUE';
       } else strategy = canSignAll ? 'SOLANA_SIGN_ALL' : 'SOLANA_OWNER_STEP';
-      if (chainEnabled && allBuildable && !canSignAll) downgrades.push(flofiBatch ? 'FLOFI_WALLET_SOLANA_BATCH_PAYMENT_UNSUPPORTED' : 'SOLANA_MULTI_SIGN_UNSUPPORTED');
+      if (chainEnabled && allBuildable && !canSignAll) downgrades.push('SOLANA_MULTI_SIGN_UNSUPPORTED');
       // A sign-all group cut from the previous one because its first step spends an output of that group (not on chain when the owner signs, so
       // it could not be simulated): signed when that output landed, one more wallet prompt. Owner steps prompt per step anyway: nothing is added.
       if (dependent && strategy === 'SOLANA_SIGN_ALL') downgrades.push('SOLANA_GROUP_STEP_DEPENDENT');
@@ -292,8 +309,9 @@ export function planExecutionGroups(requirement: WorkflowRequirement, facts: Use
     // Owner requirement (FloFi Wallet + Circle): a FloFi Wallet group of buildable steps on such a chain stays owner steps (its own flows, the owner's
     // ETH paying, exactly as before) — and, when due, ONLY if the owner's ETH cannot pay it, may run as one Circle-paid operation of the owner's own
     // address instead (three signatures the first time, after the owner agrees to the EIP-7702 upgrade; two afterwards): decided when prepared.
+    // P05: a FloFi Wallet user operation is only ever its Batch Payment group (above), whose fee Circle always pays.
     const tokenGas = (facts.tokenGasChains ?? []).includes(chain) && ((strategy === 'EVM_WALLET_BATCH' || strategy === 'EVM_USER_OPERATION')
-      && profile.eip155?.wallet === 'INJECTED' || strategy === 'EVM_OWNER_STEP' && profile.eip155?.wallet === 'FLOFI_WALLET' && chainEnabled && allBuildable);
+      && (profile.eip155?.wallet === 'INJECTED' || strategy === 'EVM_USER_OPERATION') || strategy === 'EVM_OWNER_STEP' && profile.eip155?.wallet === 'FLOFI_WALLET' && chainEnabled && allBuildable);
     groups.push({ index: groups.length, namespace, chain, steps, stepFrom: first.index, stepTo: members.at(-1)!.index, strategy, signing, awaitsDelivery,
       interactions, setup: [...new Set(setup)], downgrades: assumed ? [...downgrades, 'WALLET_CAPABILITIES_ASSUMED'] : downgrades, feePayer: 'OWNER_WALLET',
       ...tokenGas ? { tokenGas: 'CIRCLE_USDC_PAYMASTER' as const } : {} });
@@ -338,6 +356,9 @@ export function describeGroup(g: ExecutionGroup): string {
     SOLANA_DURABLE_NONCE: 'one Solana wallet prompt now (durable nonces); FloFi submits when the delivery lands', SOLANA_OWNER_STEP: 'one Solana wallet prompt per step',
   };
   // ADR-0010 review (C5): the fee of such a group may be paid from the owner's USDC through Circle — then two signatures, said in words.
+  // P05: an operation signed when due is a FloFi Wallet Batch Payment's (any other wallet's is signed upfront): its fee is always paid in USDC.
+  if (g.tokenGas && g.strategy === 'EVM_USER_OPERATION' && g.signing === 'WHEN_DUE')
+    return `${steps} on ${g.chain}: one atomic operation signed in FloFi Wallet${g.awaitsDelivery !== null ? ', when the delivery lands' : ''}: every payment, or none; its network fee is paid from your USDC through Circle (three signatures the first time (a smart-account upgrade you agree to first, a USDC permit, then the operation), two afterwards).`;
   const tokenGas = !g.tokenGas ? '' : g.strategy === 'EVM_OWNER_STEP'
     ? ' (when your ETH cannot pay them, FloFi Wallet can pay them in USDC through Circle as one operation instead: three signatures the first time (a smart-account upgrade you agree to first, a USDC permit, then the operation), two afterwards)'
     : ' (in USDC through Circle when your ETH cannot pay them: then two signatures (a USDC permit, then the operation) instead of one)';

@@ -97,9 +97,11 @@ describe('monitoring: the token, the condition and the swap a person wrote', () 
       // The immediate order path (CG-005) never takes a request that carries a price condition.
       expect(marketExecutionRead(text, LIST), text).toBeNull();
     }
-    expect(proposal(marketMonitorTurn('Sell 1000000 of it once it rises above $0.00003', LIST))).toMatchObject({ mint: BONK, direction: 'ABOVE', action: { side: 'SELL', amount: '1000000' } });
+    // A sale of a Solana token is no order either: no automation can record it yet, so it is refused with that reason (BUILD-FLOFI-PRODUCT-FIX-006, P04).
+    expect(marketMonitorTurn('Sell 1000000 of it once it rises above $0.00003', LIST)).toEqual({ kind: 'UNSUPPORTED', reason: 'SALE' });
     expect(marketExecutionRead('Se esse token cair 10%, venda 1000 dele', LIST)).toBeNull();
-    expect(marketMonitorTurn('Se esse token cair 10%, venda 1000 dele', LIST)).toMatchObject({ kind: 'ASK', reason: 'REFERENCE' });
+    expect(marketMonitorTurn('Se esse token cair 10%, venda 1000 dele', LIST)).toEqual({ kind: 'UNSUPPORTED', reason: 'SALE' });
+    expect(marketMonitorTurn('Se esse token cair 10%, compre 25 USDC dele', LIST)).toMatchObject({ kind: 'ASK', reason: 'REFERENCE' });
     // An order with no condition is still an order (CG-005), and never a monitoring request.
     expect(marketExecutionRead('Buy 25 USDC of the second token', LIST)).toMatchObject({ kind: 'ORDER', order: { direction: 'BUY', amount: '25' } });
     expect(marketMonitorTurn('Buy 25 USDC of the second token', LIST)).toBeNull();
@@ -181,8 +183,9 @@ describe('what the broader wording must not capture', () => {
     expect(order('Troque 20 dólares pelo token que se chama Bonk')).toMatchObject({ direction: 'BUY', amount: '20', mints: [BONK] });
   });
   it('asks instead of guessing an amount, a direction or a thousands separator in a condition', () => {
-    for (const text of ['When it reaches $0.05, sell 25% of it', 'When it reaches $0.05, buy 1,000 USDC of it'])
+    for (const text of ['When it reaches $0.05, buy it', 'When it reaches $0.05, buy 1,000 USDC of it'])
       expect(marketMonitorTurn(text, LIST), text).toMatchObject({ kind: 'ASK', reason: 'AMOUNT' });
+    expect(marketMonitorTurn('When it reaches $0.05, sell 25% of it', LIST)).toEqual({ kind: 'UNSUPPORTED', reason: 'SALE' });
     expect(marketMonitorTurn('Notify me when it goes above $0.05, it is under that now', LIST)).toMatchObject({ kind: 'ASK', reason: 'THRESHOLD' });
     expect(proposal(marketMonitorTurn('Let me know when Bonk goes above 0.00002 USD', LIST))).toMatchObject({ mint: BONK, direction: 'ABOVE', threshold: '0.00002' });
   });

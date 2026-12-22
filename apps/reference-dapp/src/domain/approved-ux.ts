@@ -185,11 +185,18 @@ export function walletRequestView(review: ReviewShape, run: RunShape | null): Wa
  * Review UX4 (ADR-0010 §3): what the wallet shows while a Circle-paid request is signed — never the batch calls of `walletRequestView` (the wallet
  * shows no batch): first the USDC permit (spender Circle's paymaster, value the cap), then the operation as typed data. `stage` follows the
  * request itself: 1 while its permit is unsigned, 2 once FloFi's permit step answered with the OPERATION stage. Neither signature sends a
- * transaction from the wallet. `cap`: the permit's cap as the owner reads it (e.g. "0.21 USDC").
+ * transaction from the wallet. `cap`: the permit's cap as the owner reads it (e.g. "0.21 USDC"). `of` 3 (P05): a FloFi Wallet address upgraded inside
+ * this operation signs the upgrade it agreed to first, then the same two.
  */
 export type CircleSignatureView = { readonly eyebrow: { readonly text: string; readonly parameters: readonly string[] };
   readonly detail: { readonly text: string; readonly parameters: readonly string[] }; readonly status: string };
-export function circleSignatureView(stage: 1 | 2, cap: string): CircleSignatureView {
+export function circleSignatureView(stage: 1 | 2 | 3, cap: string, of: 2 | 3 = 2): CircleSignatureView {
+  if (of === 3) return { eyebrow: { text: 'EXECUTION · SIGNATURE {0} OF {1}', parameters: [String(stage), '3'] },
+    detail: stage === 1 ? { text: 'Signature 1 of 3: the smart-account upgrade you agreed to. It is used only inside this operation.', parameters: [] }
+      : stage === 2 ? { text: 'Signature 2 of 3: USDC permit, at most {0}. It lets Circle\'s paymaster take the network fee from your USDC.', parameters: [cap] }
+      : { text: 'Signature 3 of 3: the operation. FloFi relays it, and Circle\'s paymaster takes the network fee from your USDC.', parameters: [] },
+    status: stage === 1 ? 'Sign the smart-account upgrade in FloFi Wallet. It sends no transaction.' : stage === 2 ? 'Sign the USDC permit in your wallet. It sends no transaction.'
+      : 'Sign the operation in your wallet. It sends no transaction: FloFi relays it.' };
   return { eyebrow: { text: 'EXECUTION · SIGNATURE {0} OF {1}', parameters: [String(stage), '2'] },
     detail: stage === 1 ? { text: 'Signature 1 of 2: USDC permit, at most {0}. It lets Circle\'s paymaster take the network fee from your USDC.', parameters: [cap] }
       : { text: 'Signature 2 of 2: the operation. Your wallet shows it as typed data; FloFi relays it, and Circle\'s paymaster takes the network fee from your USDC.', parameters: [] },
@@ -211,7 +218,7 @@ export const withoutChainId = (label: string): string => label.replace(/ \((?:\d
  * KAN-20: a Solana Batch Payment's refusals in plain words, shared by the Editor's run (`EXECUTION_REFUSAL`) and /approve (`CLAIM_TEXT`), so each
  * has one translation: the core's refusal families (one transaction too large to carry every payment, a recipient that is not an ordinary
  * wallet, the paying wallet as a recipient, too little SOL or token balance, a new account below Solana's minimum, a signed transaction that is
- * not the reviewed one), FloFi Wallet (which cannot sign it), and C.4's earlier request: still able to land for a short time (retryable: try again
+ * not the reviewed one), and C.4's earlier request: still able to land for a short time (retryable: try again
  * in a minute), or landed outside FloFi (never asked again). Each says nothing was signed or sent, or what may have happened.
  */
 const TOO_LARGE = 'This Batch Payment does not fit in one Solana transaction, so FloFi does not split it. Nothing was signed or sent. Pay fewer recipients.';
@@ -227,7 +234,6 @@ export const SOLANA_BATCH_REFUSAL: Readonly<Record<string, string>> = Object.fre
   SOLANA_BATCH_PAYMENT_INSUFFICIENT_TOKEN_BALANCE: 'Your wallet does not hold the whole total of this Batch Payment in one token account. Nothing was signed or sent.',
   SOLANA_BATCH_PAYMENT_AMOUNT_BELOW_RENT_EXEMPT: 'A SOL payment to a wallet that does not exist on Solana yet must be at least the minimum balance Solana requires for a new account. Nothing was signed or sent.',
   SOLANA_BATCH_PAYMENT_TRANSACTION_CHANGED: NOT_REVIEWED, SOLANA_BATCH_PAYMENT_ANSWER_MISMATCH: NOT_REVIEWED, SOLANA_BATCH_PAYMENT_MANIFEST_MISMATCH: NOT_REVIEWED,
-  FLOFI_WALLET_SOLANA_BATCH_PAYMENT_UNSUPPORTED: 'FloFi Wallet cannot sign a Solana Batch Payment yet. Connect Phantom or Solflare to sign it. Nothing was signed or sent.',
   // C.4 (H1): retryable — the Editor treats it as transient, never as a Review refusal: FloFi asks the wallet again only once it can no longer land.
   SOLANA_BATCH_PAYMENT_EARLIER_REQUEST_LIVE: 'Nothing was sent. The request FloFi prepared earlier for this Batch Payment can still land on Solana for a short time; FloFi asks your wallet again only once it can no longer land. Try again in a minute.',
   // C.4 (H3): the run is halted for good; the existing UNPROVEN / UNPROVABLE words are unchanged (platform/conversation-state.ts).

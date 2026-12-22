@@ -123,6 +123,14 @@ describe('BUILD-FLOFI-EXECUTION-PERFORMANCE-001 Privy confirmation text', () => 
     expect(privyReview(deadline, -330).description).toMatch(/· Confirm before 18:04:56 UTC\+05:30 ·/);
     expect(privyReview(SUMMARY as Parameters<typeof privyReview>[0]).description).not.toMatch(/Confirm before/);
   });
+  it('a summary longer than the prompt keeps whole facts and says how many more FloFi shows', async () => {
+    const { privyReview } = await import('./flofi-privy-signer');
+    const long = { ...SUMMARY, lines: Array.from({ length: 30 }, (_, i) => ({ label: `Payment ${i + 1}`, value: '1.25 USDC to 0x1111…2222' })) } as Parameters<typeof privyReview>[0];
+    const { description } = privyReview(long, 0), shown = description.match(/Payment \d+: 1\.25 USDC to 0x1111…2222/g)!.length;
+    expect(description.length).toBeLessThanOrEqual(600);
+    expect(shown).toBeGreaterThan(5);
+    expect(description.endsWith(` · and ${30 - shown} more in FloFi · FloFi run ${SUMMARY.runId}`)).toBe(true);
+  });
 });
 
 describe('typed data (BUILD-FLOFI-GAS-ABSTRACTION-MULTICHAIN-003: a reviewed 0x Gasless trade or approval)', async () => {

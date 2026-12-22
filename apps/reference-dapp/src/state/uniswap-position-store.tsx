@@ -26,7 +26,9 @@ import { uniswapPositionBegin, uniswapPositionHandoff, uniswapPositionInvalidate
   uniswapPositionWalletFailure } from '../app/uniswap-liquidity-action';
 import type { UniswapWalletDiagnostic } from '../server/uniswap-liquidity-service';
 import type { UniswapPositionRecord, UniswapPositionRequest } from '../server/uniswap-position-service';
-import { observeWalletNonce, walletNonceRefusal } from '../domain/wallet-nonce';
+import { observeWalletNonce, refusalNote, walletNonceRefusal } from '../domain/wallet-nonce';
+import { bindFloFiSigning } from '../wallet/flofi-wallet-channel';
+import { floFiRefusalCode, liquiditySigningContext } from '../wallet/flofi-signing';
 import { UNISWAP_POSITION_REFRESH_IN_PLACE, uniswapPositionRunResumable } from '../domain/uniswap-liquidity-continuation';
 import { uniswapPositionRequestOf, uniswapPositionRequestOfMarker, workflowPositionManagement } from '../domain/liquidity-positions';
 import { projectExecutionLifecycle, type ExecutionLifecycleSource } from '../domain/execution-lifecycle';
@@ -233,6 +235,8 @@ export function UniswapPositionProvider({ children }: { children: ReactNode }) {
       // The sole submission point, reachable only from the owner's Execute click. The wallet assigns the reviewed nonce.
       setSigning(true); diagnostic.invoked = true; busyRef.current = false; setBusy(false);
       let hash: unknown;
+      // P05: FloFi Wallet signs only for the reviewed run it is told about (no effect on any other wallet).
+      bindFloFiSigning(provider, liquiditySigningContext(id, reviewedRecord.review.chainId, 'position'));
       try { hash = await call('eth_sendTransaction', [tx]); } finally { setSigning(false); }
       if (typeof hash !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(hash)) throw new Error('UNISWAP_SUBMISSION_UNKNOWN');
       try { window.localStorage.setItem(UNISWAP_POSITION_RUN_KEY, JSON.stringify({ id, hash: hash.toLowerCase() })); } catch { /* Reported to the server next. */ }
@@ -241,7 +245,8 @@ export function UniswapPositionProvider({ children }: { children: ReactNode }) {
       const send = diagnostic.calls.find(c => c.submission), sendError = send?.error as { code?: unknown } | undefined;
       const refused = Boolean(send) && send!.result === undefined && typeof sendError?.code === 'number' && REFUSALS.includes(sendError.code);
       if (refused) diagnostic.rejectionCode = sendError!.code as number;
-      diagnostic.code = refused ? 'UNISWAP_REJECTED' : !diagnostic.invoked ? (cause instanceof Error && /^UNISWAP_[A-Z0-9_]+$/.test(cause.message) ? cause.message : 'UNISWAP_RPC_ERROR_BEFORE_WALLET_SUBMISSION') : 'UNISWAP_SUBMISSION_UNKNOWN';
+      // P05: only 4001 is the owner declining; a wallet that refuses the request itself (4100, 4200) is named as that.
+      diagnostic.code = refused ? refusalNote('UNISWAP', sendError!.code as number) : !diagnostic.invoked ? (cause instanceof Error && /^UNISWAP_[A-Z0-9_]+$/.test(cause.message) ? cause.message : 'UNISWAP_RPC_ERROR_BEFORE_WALLET_SUBMISSION') : 'UNISWAP_SUBMISSION_UNKNOWN';
       if (prepared && (!diagnostic.invoked || refused)) {
         // BUILD-FLOFI-LIQUIDITY-RELIABILITY-GLOBAL-PRECISION-001: a hand-off refusal is concluded by the server itself (its attempt is provably
         // unsent), so the report is then refused; the run's current record (CANCELLED, authorization cleared) replaces the stale PREPARED one.
@@ -250,7 +255,7 @@ export function UniswapPositionProvider({ children }: { children: ReactNode }) {
         // A refusal that execute() refreshes in place hands its record over instead of showing it.
         if (!diagnostic.invoked && UNISWAP_POSITION_REFRESH_IN_PLACE.test(diagnostic.code)) throw Object.assign(new Error(diagnostic.code, { cause }), { interim: failure.ok ? failure.value : null });
         if (failure.ok) accept(failure.value);
-        throw new Error(diagnostic.code, { cause });
+        throw new Error(floFiRefusalCode(cause) ?? diagnostic.code, { cause });
       }
       if (diagnostic.invoked) {
         // The request may have reached the network: never resend, only observe (read-only).

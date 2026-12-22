@@ -3520,6 +3520,86 @@
     "app.domain.cloak-access-chat": {
       "path": "apps/reference-dapp/src/domain/cloak-access-chat.test.ts",
       "stage": "unit"
+    },
+    "app.user-funded.single-transfer": {
+      "path": "apps/reference-dapp/src/user-funded/single-transfer.test.ts",
+      "stage": "unit"
+    },
+    "app.user-funded.flofi-batch-payment": {
+      "path": "apps/reference-dapp/src/user-funded/flofi-batch-payment.test.ts",
+      "stage": "unit"
+    },
+    "app.workflow-runs.native-transfer-run.pg": {
+      "path": "apps/reference-dapp/src/workflow-runs/native-transfer-run.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.workflow-runs.flofi-batch-payment-run.pg": {
+      "path": "apps/reference-dapp/src/workflow-runs/flofi-batch-payment-run.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.server.managed-signing-workflow-groups": {
+      "path": "apps/reference-dapp/src/server/managed-signing-workflow-groups.test.ts",
+      "stage": "unit"
+    },
+    "app.server.managed-signing-flows": {
+      "path": "apps/reference-dapp/src/server/managed-signing-flows.test.ts",
+      "stage": "unit"
+    },
+    "app.app.flofi-wallet-delivery": {
+      "path": "apps/reference-dapp/src/app/flofi-wallet-delivery.test.ts",
+      "stage": "unit"
+    },
+    "app.wallet.flofi-lending-transaction": {
+      "path": "apps/reference-dapp/src/wallet/flofi-lending-transaction.test.ts",
+      "stage": "unit"
+    },
+    "app.state.flofi-wallet-evm-stores": {
+      "path": "apps/reference-dapp/src/state/flofi-wallet-evm-stores.test.tsx",
+      "stage": "unit"
+    },
+    "app.state.automation-tokens": {
+      "path": "apps/reference-dapp/src/state/automation-tokens.test.ts",
+      "stage": "unit"
+    },
+    "app.components.automation-token-picker": {
+      "path": "apps/reference-dapp/src/components/automation-token-picker.test.tsx",
+      "stage": "unit"
+    },
+    "app.domain.automation-token": {
+      "path": "apps/reference-dapp/src/domain/automation-token.test.ts",
+      "stage": "unit"
+    },
+    "app.components.canvas-lifecycle-draft": {
+      "path": "apps/reference-dapp/src/components/canvas-lifecycle-draft.test.tsx",
+      "stage": "unit"
+    },
+    "app.components.flofi-wallet-refusal-panels": {
+      "path": "apps/reference-dapp/src/components/flofi-wallet-refusal-panels.test.tsx",
+      "stage": "unit"
+    },
+    "app.components.pool-live-draft": {
+      "path": "apps/reference-dapp/src/components/pool-live-draft.test.tsx",
+      "stage": "unit"
+    },
+    "app.components.lending-settings-amount": {
+      "path": "apps/reference-dapp/src/components/lending-settings-amount.test.tsx",
+      "stage": "unit"
+    },
+    "app.components.jupiter-live-amount": {
+      "path": "apps/reference-dapp/src/components/jupiter-live-amount.test.tsx",
+      "stage": "unit"
+    },
+    "app.components.typed-amount-plan": {
+      "path": "apps/reference-dapp/src/components/typed-amount-plan.test.tsx",
+      "stage": "unit"
+    },
+    "app.channels.core.conversation-market-monitoring": {
+      "path": "apps/reference-dapp/src/channels/core/conversation-market-monitoring.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.typing-hold": {
+      "path": "apps/reference-dapp/src/domain/typing-hold.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -3836,7 +3916,25 @@
     "app.domain.bitcoin-transfer-status",
     "app.domain.bitcoin-send-chat",
     "workflow-contracts.bitcoin-transfer",
-    "reference-linter.bitcoin-transfer"
+    "reference-linter.bitcoin-transfer",
+    "app.user-funded.single-transfer",
+    "app.user-funded.flofi-batch-payment",
+    "app.server.managed-signing-workflow-groups",
+    "app.server.managed-signing-flows",
+    "app.app.flofi-wallet-delivery",
+    "app.wallet.flofi-lending-transaction",
+    "app.state.flofi-wallet-evm-stores",
+    "app.state.automation-tokens",
+    "app.components.automation-token-picker",
+    "app.domain.automation-token",
+    "app.components.canvas-lifecycle-draft",
+    "app.components.flofi-wallet-refusal-panels",
+    "app.components.pool-live-draft",
+    "app.components.lending-settings-amount",
+    "app.components.jupiter-live-amount",
+    "app.components.typed-amount-plan",
+    "app.channels.core.conversation-market-monitoring",
+    "app.domain.typing-hold"
   ],
   "modules": [
     {
@@ -4072,7 +4170,9 @@
         "apps/reference-dapp/src/server/bitcoin-wallet/bridge-service.ts",
         "apps/reference-dapp/src/components/dashboard/bitcoin-bridge.tsx",
         "apps/reference-dapp/src/domain/bitcoin-bridge-status.ts",
-        "apps/reference-dapp/src/components/dashboard/bitcoin-bridge-chat-card.tsx"
+        "apps/reference-dapp/src/components/dashboard/bitcoin-bridge-chat-card.tsx",
+        "apps/reference-dapp/src/wallet/flofi-lending-transaction.ts",
+        "apps/reference-dapp/src/server/managed-evm-transaction.ts"
       ],
       "suites": [
         "app.accounts.account-csp",
@@ -4152,7 +4252,13 @@
         "app.domain.bitcoin-amount",
         "app.domain.bitcoin-transfer-status",
         "app.server.bitcoin-wallet.bridge-service",
-        "app.components.dashboard.bitcoin-bridge-chat-card"
+        "app.components.dashboard.bitcoin-bridge-chat-card",
+        "app.server.managed-signing-workflow-groups",
+        "app.server.managed-signing-flows",
+        "app.app.flofi-wallet-delivery",
+        "app.wallet.flofi-lending-transaction",
+        "app.state.flofi-wallet-evm-stores",
+        "app.components.flofi-wallet-refusal-panels"
       ],
       "gaps": [
         "Live Privy is unverified: the suites verify real ES256 access tokens with the official @privy-io/node SDK against a local key, and the browser suite uses the MOCKED loopback Privy stand-in (e2e/privy-emulator.ts). They certify FloFi's verification, linking, isolation and signing-gate rules, not Privy itself; docs/deploy/LIVE-VERIFICATION-PRIVY.md is the owner's live check.",
@@ -5613,7 +5719,8 @@
         "app.channels.core.working",
         "app.automations.notify-address",
         "app.channels.ready-caption",
-        "app.channels.core.conversation-bitcoin-origin"
+        "app.channels.core.conversation-bitcoin-origin",
+        "app.channels.core.conversation-market-monitoring"
       ],
       "gaps": [
         "WhatsApp is fixture-only; Telegram provider delivery needs configured acceptance; no cross-provider live guarantee."
@@ -5915,7 +6022,10 @@
         "apps/reference-dapp/src/components/canvas-automation.tsx",
         "apps/reference-dapp/src/components/copilot-automation-proposal.tsx",
         "apps/reference-dapp/src/components/delegated-automations.tsx",
-        "apps/reference-dapp/src/state/canvas-automation.tsx"
+        "apps/reference-dapp/src/state/canvas-automation.tsx",
+        "apps/reference-dapp/src/components/automation-token-picker.tsx",
+        "apps/reference-dapp/src/components/automation-token-picker.module.css",
+        "apps/reference-dapp/src/state/automation-tokens.ts"
       ],
       "suites": [
         "app.automations.boundaries",
@@ -5928,7 +6038,9 @@
         "app.components.automations-workspace",
         "app.components.copilot-automation-proposal",
         "app.domain.canvas-automation",
-        "app.state.canvas-automation"
+        "app.state.canvas-automation",
+        "app.state.automation-tokens",
+        "app.components.automation-token-picker"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
@@ -6188,7 +6300,11 @@
         "apps/reference-dapp/src/components/wallet-address.tsx",
         "apps/reference-dapp/src/components/batch-payment-fields.tsx",
         "apps/reference-dapp/src/state/dashboard-overview.ts",
-        "apps/reference-dapp/src/components/approval-bitcoin-bridge.tsx"
+        "apps/reference-dapp/src/components/approval-bitcoin-bridge.tsx",
+        "apps/reference-dapp/src/state/live-field.tsx",
+        "apps/reference-dapp/src/state/settings-amount.ts",
+        "apps/reference-dapp/src/domain/direct-edit.ts",
+        "apps/reference-dapp/src/domain/typing-hold.ts"
       ],
       "suites": [
         "app.components.canvas-panel-reveal",
@@ -6246,7 +6362,13 @@
         "app.components.compact-slippage",
         "app.components.editor-run-action",
         "app.components.compact-slippage-escape",
-        "app.components.site.site-networks"
+        "app.components.site.site-networks",
+        "app.components.canvas-lifecycle-draft",
+        "app.components.pool-live-draft",
+        "app.components.lending-settings-amount",
+        "app.components.jupiter-live-amount",
+        "app.components.typed-amount-plan",
+        "app.domain.typing-hold"
       ],
       "gaps": [
         "Browser profiles cover selected journeys; full accessibility audit, device matrix and language completeness remain acceptance gaps."
@@ -6752,7 +6874,8 @@
       "sharedFinancialCore": false,
       "sources": [
         "apps/reference-dapp/src/domain/canvas-automation.ts",
-        "apps/reference-dapp/src/domain/copilot-automation.ts"
+        "apps/reference-dapp/src/domain/copilot-automation.ts",
+        "apps/reference-dapp/src/domain/automation-token.ts"
       ],
       "suites": [
         "app.automations.boundaries",
@@ -6762,7 +6885,8 @@
         "app.automations.scheduler.pg",
         "app.backend.automation-production.pg",
         "app.domain.canvas-automation",
-        "app.state.canvas-automation"
+        "app.state.canvas-automation",
+        "app.domain.automation-token"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
@@ -10949,7 +11073,8 @@
         "apps/reference-dapp/src/user-funded/gasless-groups.ts",
         "apps/reference-dapp/src/workflow-runs/owner-step-circle.ts",
         "apps/reference-dapp/src/user-funded/decline-proof.ts",
-        "apps/reference-dapp/src/user-funded/wallet-batch-investigation.ts"
+        "apps/reference-dapp/src/user-funded/wallet-batch-investigation.ts",
+        "apps/reference-dapp/src/user-funded/single-transfer.ts"
       ],
       "suites": [
         "app.user-funded.groups",
@@ -10988,7 +11113,11 @@
         "app.workflow-runs.solana-batch-payment-run.pg",
         "app.editor.editor-solana-batch-run.pg",
         "app.components.editor-workflow-run-solana-batch",
-        "app.workflow-runs.bridge-batch-run.pg"
+        "app.workflow-runs.bridge-batch-run.pg",
+        "app.user-funded.single-transfer",
+        "app.user-funded.flofi-batch-payment",
+        "app.workflow-runs.native-transfer-run.pg",
+        "app.workflow-runs.flofi-batch-payment-run.pg"
       ],
       "gaps": [
         "MOCKED loopback chain doubles and fakes only: no owner-signed mainnet user-funded execution recorded. The browser suite (app.e2e.editor-wallet-batch) proves the Editor sends ONE EIP-5792 wallet_sendCalls batch to a scripted wallet double on the MOCKED Base chain; real wallet behaviour (MetaMask EIP-5792 atomic batches and 7702 upgrade prompts, Phantom/Solflare multi-input solana:signTransaction prompts) and real bundlers are not exercised in CI."
@@ -12539,6 +12668,8 @@
     "app.admin.support.execution-reconciliation.pg",
     "app.workflow-runs.expiry-observation.pg",
     "app.backend.bitcoin-transfer-cloud.pg",
-    "app.mcp.account-binding.pg"
+    "app.mcp.account-binding.pg",
+    "app.workflow-runs.native-transfer-run.pg",
+    "app.workflow-runs.flofi-batch-payment-run.pg"
   ]
 }

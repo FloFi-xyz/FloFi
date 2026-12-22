@@ -2,20 +2,27 @@
 'use client';
 import { useLocale } from '../i18n/locale';
 
-import {useState,type FormEvent} from 'react';
+import {useContext,useEffect,useState,type FormEvent} from 'react';
 import {AAVE_V3_BASE_SEPOLIA as p,LENDING_BASE_SEPOLIA as u} from '@defi-workflow-engine/action-registry';
 import {lendingDetails,lendingNodeInput} from '../domain/lending-authoring';
 import {useWorkflow} from '../state/workflow-store';
+import {LiveField,SettingsCardContext} from '../state/live-field';
 import {TokenAmountInput} from './token-amount-input';
 
 /** Three inspectors, one canonical IR and the existing AUTHOR_LENDING command. */
 export function LendingNodeEditor({nodeId,reviewFormId}:{nodeId:string;reviewFormId?:string}) {
   const { t: tr } = useLocale();
-  const {state,propose,amountInputs={},editCanvasAmount,commitCanvasAmount}=useWorkflow(),input=lendingDetails(state.workflow)!;
+  const {state,dispatch,propose,amountInputs={},editCanvasAmount,commitCanvasAmount}=useWorkflow(),input=lendingDetails(state.workflow)!;
   const supply=nodeId==='lending-supply',borrow=nodeId==='lending-borrow';
   const title=supply?'Aave Supply':borrow?'Aave Borrow':'Uniswap Swap';
   const initial=supply?input.supply:borrow?input.borrow:input.slippage;
   const [localValue,setValue]=useState(initial),[error,setError]=useState('');
+  const settings=useContext(SettingsCardContext);
+  // The field follows the applied value (an undo, a chat edit), also while it stays mounted.
+  useEffect(()=>setValue(initial),[initial]);
+  /** P03: the swap's slippage applies as it is typed; the two amounts do so from the card. */
+  const author=()=>({type:'AUTHOR_LENDING' as const,input:lendingNodeInput(state.workflow,nodeId,localValue),source:'CANVAS' as const,baseRevision:state.workflow.revision});
+  const authored=(()=>{try{author();return true;}catch{return false;}})();
   const value = reviewFormId && (supply || borrow) ? amountInputs[nodeId] ?? initial : localValue;
   function submit(event:FormEvent) {
     event.preventDefault();
@@ -36,6 +43,7 @@ export function LendingNodeEditor({nodeId,reviewFormId}:{nodeId:string;reviewFor
     <label>{tr(supply?'Supply amount (USDC)':borrow?'Borrow amount (USDC)':'Swap slippage (bps)')}
       {supply||borrow ? <TokenAmountInput aria-label={tr(supply?'Supply amount USDC':'Borrow amount USDC')} value={value} maxLength={80} onValueChange={value=>{setError('');if(reviewFormId&&(supply||borrow))editCanvasAmount(nodeId,value);else setValue(value);}}/>
         : <input aria-label={tr("Swap slippage bps")} value={value} inputMode="numeric" maxLength={3} onChange={e=>{setError('');setValue(e.target.value);}}/>}
+      {!supply&&!borrow&&<LiveField card={nodeId} draft={localValue===initial?null:localValue} valid={authored} auto={settings?.auto??true} open={settings?.open} commit={()=>{dispatch(author());return true;}} discard={()=>setValue(initial)}/>}
     </label>
     <p>{tr("USDC: ")}{tr(p.asset)}{!supply&&!borrow&&<>{tr(" · WETH: ")}{tr(u.weth)}</>}{tr(" · Owner: ")}{tr(input.owner)}</p>
     {error&&<p role="alert">{tr(error)}</p>}

@@ -370,7 +370,7 @@ describe('T5: a Solana Batch Payment group on /approve is ONE transaction, signe
       transactions: [{ kind: 'BATCH_PAYMENT', stepIndex: 0, unsignedTransaction: UNSIGNED, legs: [{ stepIndex: 0 }, { stepIndex: 1 }] }] } } });
     browser.signSolana.mockResolvedValue([SIGNED]);
     expect(await click(claim({ groups: [solanaGroup({ state: 'PLANNED' })] }), AUTHORIZE)).toEqual({ proposal: { authorized: true }, error: null });
-    expect(browser.signSolana).toHaveBeenCalledExactlyOnceWith(SOL_OWNER, [UNSIGNED]);
+    expect(browser.signSolana).toHaveBeenCalledExactlyOnceWith(SOL_OWNER, [UNSIGNED], 'wfr_' + 'a'.repeat(26));
     expect(server.authorize).toHaveBeenCalledExactlyOnceWith(APPROVAL, 0, { kind: 'SOLANA_SIGN_ALL', transactions: [SIGNED] });
     expect(browser.send).not.toHaveBeenCalled();
     expect(attempts()).toEqual({});

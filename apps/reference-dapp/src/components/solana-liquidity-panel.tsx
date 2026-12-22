@@ -3,16 +3,17 @@
 import { useLocale } from '../i18n/locale';
 import { formatDisplayTokenAmount, type DisplayLanguage, type DisplayRounding } from '../domain/token-amount-display';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createSolanaLiquidityNode, solanaLiquidityDetails, solanaLiquidityInputOf, SOLANA_LIQUIDITY_DEFAULT_SLIPPAGE, type SolanaLiquidityInput } from '../domain/solana-liquidity-authoring';
 import { poolPriceBounds, usePoolPriceRange } from './pool-price-range';
 import { usePoolContributionInputs } from './canvas-card-inputs';
-import { TokenAmountInput } from './token-amount-input';
+import { decimalSeparatorEntry, TokenAmountInput } from './token-amount-input';
 import { useWorkflow } from '../state/workflow-store';
 import { liquidityPositionOperationPhrase } from '../domain/simulation-presentation';
 import { useJupiter } from '../state/jupiter-store';
 import { useSolanaLiquidity, type LiquidityOperation } from '../state/solana-liquidity-store';
 import { PendingExecutionNote, SolanaWalletGuardNote } from './execution-concurrency-notes';
+import { floFiWalletMessage } from '../wallet/flofi-signing';
 
 /**
  * Canvas form for the canonical concentrated-liquidity node on Orca Whirlpools: Solana Devnet (SOL / devUSDC test pool) or, BUILD-SOLANA-MAINNET-001,
@@ -26,9 +27,12 @@ export function SolanaLiquidityForm({ nodeId, onDone, reviewFormId }: { nodeId?:
   const contributions = usePoolContributionInputs(nodeId);
 
   const existing = node ? solanaLiquidityDetails(node) : null;
-  const [input, setInput] = useState<SolanaLiquidityInput>(existing ? solanaLiquidityInputOf(existing)
+  const [created, setInput] = useState<SolanaLiquidityInput>(existing ? solanaLiquidityInputOf(existing)
     : { network: 'Solana Devnet', maxSol: '', maxDevUsdc: '', rangeUnit: 'PRICE', lower: '', upper: '', slippage: SOLANA_LIQUIDITY_DEFAULT_SLIPPAGE });
   const [error, setError] = useState('');
+  // P03: on a saved position the card and this form type into one draft, applied to the step as it is typed (`PoolLiveDraft`).
+  const saved = existing && contributions.values ? solanaLiquidityInputOf(existing) : null, typed = contributions.draft;
+  const input: SolanaLiquidityInput = saved ? { ...saved, rangeUnit: typed?.rangeUnit ?? saved.rangeUnit, lower: typed?.lower ?? saved.lower, upper: typed?.upper ?? saved.upper, slippage: typed?.slippage ?? saved.slippage } : created;
   const devnet = input.network === 'Solana Devnet';
   const contributionInput = contributions.values ? { ...input, maxSol: contributions.values[0]!.amount, maxDevUsdc: contributions.values[1]!.amount } : input;
   const set = (patch: Partial<SolanaLiquidityInput>) => {
@@ -36,11 +40,16 @@ export function SolanaLiquidityForm({ nodeId, onDone, reviewFormId }: { nodeId?:
     if (patch.maxDevUsdc !== undefined) contributions.edit(1, patch.maxDevUsdc);
     const editsRange = patch.lower !== undefined || patch.upper !== undefined || patch.rangeUnit !== undefined;
     if (editsRange) range.reset();
-    setInput({ ...(editsRange ? effectiveInput : contributionInput), ...patch });
+    const next = { ...(editsRange ? effectiveInput : contributionInput), ...patch };
+    if (!saved) { setInput(next); return; }
+    const { maxSol: _sol, maxDevUsdc: _usdc, ...fields } = patch; void _sol; void _usdc;
+    if (Object.keys(fields).length) contributions.set({ ...(editsRange ? { rangeUnit: next.rangeUnit, lower: next.lower, upper: next.upper } : {}), ...(fields.slippage === undefined ? {} : { slippage: fields.slippage }) });
   };
+  /** The current price arrives after more was typed: it fills the range in over the fields as they are then. */
+  const latestSet = useRef(set); latestSet.current = set;
   async function band() {
     const price = await liquidity.fetchPrice(input.network);
-    if (price) set({ rangeUnit: 'PRICE', lower: price.lowerPrice, upper: price.upperPrice });
+    if (price) latestSet.current({ rangeUnit: 'PRICE', lower: price.lowerPrice, upper: price.upperPrice });
   }
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -64,8 +73,8 @@ export function SolanaLiquidityForm({ nodeId, onDone, reviewFormId }: { nodeId?:
       : "Orca Whirlpools · SOL / USDC · fee 0.30% · tick spacing 64. Maxima are limits, not amounts to spend.")}</p>
     <label>{tr(devnet ? "Maximum Devnet SOL" : "Maximum SOL")}<TokenAmountInput aria-label={tr("Maximum SOL")} maxLength={40} value={contributionInput.maxSol} onValueChange={maxSol => set({ maxSol })}/></label>
     <label>{tr(devnet ? "Maximum devUSDC (test)" : "Maximum USDC")}<TokenAmountInput aria-label={tr(devnet ? "Maximum devUSDC" : "Maximum USDC")} maxLength={40} value={contributionInput.maxDevUsdc} onValueChange={maxDevUsdc => set({ maxDevUsdc })}/></label>
-    <label>{tr("Lower ")}{tr(unit)}<input aria-label={tr("Lower bound")} inputMode="decimal" autoComplete="off" maxLength={40} value={effectiveInput.lower} onChange={e => set({ lower: e.target.value })}/></label>
-    <label>{tr("Upper ")}{tr(unit)}<input aria-label={tr("Upper bound")} inputMode="decimal" autoComplete="off" maxLength={40} value={effectiveInput.upper} onChange={e => set({ upper: e.target.value })}/></label>
+    <label>{tr("Lower ")}{tr(unit)}<input aria-label={tr("Lower bound")} inputMode="decimal" autoComplete="off" maxLength={40} value={effectiveInput.lower} onChange={e => set({ lower: decimalSeparatorEntry(e.target.value) })}/></label>
+    <label>{tr("Upper ")}{tr(unit)}<input aria-label={tr("Upper bound")} inputMode="decimal" autoComplete="off" maxLength={40} value={effectiveInput.upper} onChange={e => set({ upper: decimalSeparatorEntry(e.target.value) })}/></label>
     <button type="button" className="quiet" disabled={liquidity.busy} onClick={() => void band()}>{tr(devnet ? "Use ±10% around the current Devnet price" : "Use ±10% around the current pool price")}</button>
     {liquidity.price && (liquidity.price.network ?? 'Solana Devnet') === input.network && <small>{tr("Current pool price ")}{tr(liquidity.price.price)}{tr(devnet ? " devUSDC per SOL (tick " : " USDC per SOL (tick ")}{tr(liquidity.price.tickCurrentIndex)}{tr(", slot ")}{tr(liquidity.price.slot)}{tr("). The range is aligned outward to usable ticks.")}</small>}
     <label>{tr("Slippage (bps)")}<input aria-label={tr("Liquidity slippage (bps)")} inputMode="numeric" autoComplete="off" maxLength={4} value={input.slippage} onChange={e => set({ slippage: e.target.value })}/></label>
@@ -119,7 +128,7 @@ const mainnetMessages: Record<string, string> = {
   SOLANA_WRONG_CLUSTER: 'The Solana network provider is not on Solana Mainnet. Nothing was simulated or sent.',
 };
 const message = (code: string | null | undefined, devnet = true) => !code ? null : (devnet ? undefined : mainnetMessages[code.replace(/^ORCA_LIQUIDITY_/, '')] ?? mainnetMessages[code])
-  ?? messages[code.replace(/^ORCA_LIQUIDITY_/, '')] ?? messages[code] ?? null;
+  ?? messages[code.replace(/^ORCA_LIQUIDITY_/, '')] ?? messages[code] ?? floFiWalletMessage(code);
 // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (R06/R07): amounts at six significant digits in the reader's separators, rounded by purpose
 // (a minimum down, a fee or a maximum up, anything else to the nearest, marked "≈"). Presentation only: the record keeps base units.
 const amounts = (devnet: boolean, language: DisplayLanguage) => {

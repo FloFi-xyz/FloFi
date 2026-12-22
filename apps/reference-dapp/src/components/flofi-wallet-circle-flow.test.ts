@@ -151,3 +151,16 @@ describe('which current group is asked about before its first step loads', () =>
     expect(floFiWalletCircleGroup(run({ state: 'HALTED' }), 'FLOFI_WALLET')).toBeNull();
   });
 });
+
+describe('P05: a FloFi Wallet Batch Payment asks on the same card, said as a payment', () => {
+  it('offers the card for it while nothing is signed, marked as a payment; never once a signature exists', () => {
+    const payment = (patch: Partial<CircleFacts> = {}, upgraded = false) => stage(facts({ plannedStrategy: 'EVM_USER_OPERATION', atomicOnly: true, ...patch }, upgraded));
+    expect(circleConsentOffer(payment())).toEqual({ chainId: 8453, upgrade: true, maxFee: '420000', payment: true });
+    expect(circleConsentOffer(payment({}, true))).toEqual({ chainId: 8453, upgrade: false, maxFee: '420000', payment: true });
+    expect(circleConsentOffer(payment({ upgrade: { ...facts().upgrade!, signature: SIGNATURE } }))).toBeNull();
+    expect(circleConsentOffer(payment({ stage: 'OPERATION', permitSignature: SIGNATURE }))).toBeNull();
+    // The owner-step group's own card is unchanged, and another wallet's Circle-paid operation still has none.
+    expect(circleConsentOffer(stage(facts()))).toEqual({ chainId: 8453, upgrade: true, maxFee: '420000' });
+    expect(circleConsentOffer(stage(facts({ plannedStrategy: 'EVM_USER_OPERATION' })))).toBeNull();
+  });
+});

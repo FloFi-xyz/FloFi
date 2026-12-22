@@ -97,6 +97,23 @@ describe('BUILD-CHAT-E2E-001 workflow run panel', () => {
     expect(render(c, 'PT')).toContain('Ela pode ter sido executada.');
   });
 
+  it('P01: a Batch Payment the wallet refused is said so, with when the workflow can be ended, and never as waiting for the wallet or split', () => {
+    type Group = WorkflowRunClaim['run']['groups'][number];
+    const refused = (validUntil: string) => claim({ state: 'RUNNING', mode: 'USER_FUNDED', nextAction: 'OWNER_DECIDES', steps: [step(0, 'DELEGATED'), step(1, 'DELEGATED')],
+      groups: [{ index: 0, chain: 'eip155:8453', strategy: 'EVM_WALLET_BATCH', signing: 'UPFRONT', steps: [0, 1], state: 'PREPARED', awaitsDelivery: null,
+        code: 'WALLET_BATCH_REFUSAL_RECORDED', validUntil, feePayer: '0x' + 'ab'.repeat(20), maxFee: null, gasPaid: null, submissions: [], batchId: '0x' + '12'.repeat(32),
+        signed: false, planned: null, batches: [{ payments: [] }] } as unknown as Group] });
+    const open = render(refused(new Date(Date.now() + 600_000).toISOString()));
+    expect(open).toContain('Your wallet refused this Batch Payment. FloFi never splits it into separate transfers. Check your wallet activity. You can end this workflow after');
+    expect(open).toContain('Refused in your wallet');
+    expect(open).not.toContain('Waiting for your wallet');
+    expect(open).not.toContain('End workflow');
+    const past = render(refused('2026-10-22T00:00:00.000Z'));
+    expect(past).toContain('Check your wallet activity, then end this workflow and review it again.');
+    expect(past).toContain('End workflow');
+    expect(past).not.toContain('Confirm the batch steps separately');
+    expect(render(refused('2026-10-22T00:00:00.000Z'), 'PT')).toContain('Sua carteira recusou este pagamento em lote.');
+  });
   it('a run halted before anything was sent (its first group refused for good when due) is never called partially completed', () => {
     type Group = WorkflowRunClaim['run']['groups'][number];
     const group = (patch: Partial<Group>): Group => ({ index: 0, chain: 'eip155:8453', strategy: 'EVM_WALLET_BATCH', signing: 'UPFRONT', steps: [0, 1], state: 'BLOCKED',

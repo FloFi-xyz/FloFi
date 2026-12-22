@@ -19,7 +19,14 @@ vi.mock('../wallet/evm-discovery', () => {
   return { chosenEvmProvider: () => provider, injected: () => provider, evmWalletIdentity: () => ({ key: wallet.flofi ? 'flofi' : 'io.metamask' }),
     isFloFiWalletKey: () => wallet.flofi };
 });
-const { isCirclePaid, signCirclePaidGroup, signCirclePermit, signCircleOperation, entryPointOfGroup } = await import('./user-funded-browser');
+// P05: the bindings the page hands FloFi Wallet (that wallet's channel keeps them for its own targets only), and the chosen Solana wallet.
+const bound = vi.hoisted(() => ({ log: [] as unknown[], solana: null as string | null, session: null as unknown }));
+vi.mock('../wallet/flofi-wallet-channel', async original => ({ ...await original<object>(), bindFloFiSigning: (target: unknown, context: unknown) => void bound.log.push([target, context]) }));
+vi.mock('../wallet/wallet-registry', async original => ({ ...await original<object>(), walletPreference: () => ({ solana: bound.solana, evm: null }) }));
+vi.mock('../wallet/solana-wallet', async original => ({ ...await original<object>(), connectSolanaWallet: async () => bound.session,
+  signAllWithSolanaWallet: async (_session: unknown, txs: readonly string[]) => { bound.log.push(['sign', txs]); return txs.map(tx => `signed:${tx}`); } }));
+const { isCirclePaid, signCirclePaidGroup, signCirclePermit, signCircleOperation, entryPointOfGroup, revokeUserOperation, signSolanaGroup, walletProfile } = await import('./user-funded-browser');
+const { OPERATION_REVOKE_GAS } = await import('../wallet/flofi-signing');
 const { createTestWallet } = await import('../../../../packages/reference-reconciler/test/test-wallet.ts');
 
 const OWNER = '0x' + '1a'.repeat(20), SIGNATURE = '0x' + '5c'.repeat(64) + '1b', USDC = C.circlePinsOf(8453)!.usdc;
@@ -37,7 +44,7 @@ const operationStage = () => {
 const signed = () => wallet.log.filter(e => e.method === 'eth_signTypedData_v4');
 
 beforeEach(() => {
-  wallet.log.length = 0; wallet.flofi = false;
+  wallet.log.length = 0; wallet.flofi = false; bound.log.length = 0; bound.solana = null;
   wallet.answers = { eth_chainId: () => '0x2105', eth_signTypedData_v4: () => SIGNATURE };
 });
 
@@ -83,6 +90,13 @@ describe('ADR-0010 Circle-paid group in the owner\'s browser', () => {
     wallet.log.length = 0;
     await expect(signCirclePaidGroup(OWNER, permitStage(), async () => ({ ok: false, code: 'CIRCLE_PERMIT_EXPIRED' }))).rejects.toThrow('CIRCLE_PERMIT_EXPIRED');
     expect(signed()).toHaveLength(1);
+    // The server answered with another preparation, or another fee cap, than the owner read: nothing more is signed.
+    const answered = operationStage();
+    for (const circle of [{ ...answered.circle, preparationId: 'e'.repeat(32) }, { ...answered.circle, permitCap: '420001' }]) {
+      wallet.log.length = 0;
+      await expect(signCirclePaidGroup(OWNER, permitStage(), async () => ({ ok: true, value: { prepared: { ...answered, circle } } }))).rejects.toThrow('CIRCLE_CONSENT_OUTDATED');
+      expect(signed()).toHaveLength(1);
+    }
     // An operation whose typed data differs from the facts is never signed.
     const op = operationStage();
     await expect(signCircleOperation(OWNER, { ...op, typedData: { ...op.typedData, message: { ...op.typedData.message, callData: '0x00' } } }))
@@ -118,10 +132,13 @@ describe('owner requirement: FloFi Wallet\'s first Circle-paid group (consent, u
       signature: SIGNATURE } });
     const opFacts: CircleFacts = { ...(permitStageAfter.circle as CircleFacts), stage: 'OPERATION', permitSignature: SIGNATURE };
     const opStage = { ...stage(opFacts), typedData: circleOperationTypedData(opFacts, 8453, circleOperationOf(opFacts, owner.address)) };
-    const signature = await signCirclePaidGroup(owner.address, stage(upgradeFacts()), async () => ({ ok: true, value: { prepared: opStage } }),
-      { runId: RUN, consent: async u => { shownTo.push(u); return true; }, recordConsent: async () => ({ ok: true, value: { prepared: consented } }),
-        upgrade: async () => ({ ok: true, value: { prepared: permitStageAfter } }) });
+    const permitted = vi.fn(async () => ({ ok: true as const, value: { prepared: opStage } })), upgraded = vi.fn(async () => ({ ok: true as const, value: { prepared: permitStageAfter } }));
+    const signature = await signCirclePaidGroup(owner.address, stage(upgradeFacts()), permitted,
+      { runId: RUN, consent: async u => { shownTo.push(u); return true; }, recordConsent: async () => ({ ok: true, value: { prepared: consented } }), upgrade: upgraded });
     expect(signature).toBe(SIGNATURE);
+    // Each signature names the preparation the owner read: the server takes it for no other one.
+    const read = upgradeFacts().preparationId ?? null;
+    expect(upgraded).toHaveBeenCalledExactlyOnceWith(expect.any(String), read); expect(permitted).toHaveBeenCalledExactlyOnceWith(SIGNATURE, read);
     expect(shownTo).toEqual([{ chainId: 8453, delegate: erc4337.SIMPLE_7702_ACCOUNT_V0_8 }]);
     const auth = wallet.log.filter(e => e.method === 'flofi_signAuthorization');
     expect(auth).toHaveLength(1);
@@ -140,5 +157,34 @@ describe('owner requirement: FloFi Wallet\'s first Circle-paid group (consent, u
     wallet.flofi = false;
     await expect(signCirclePaidGroup(owner.address, consented, async () => { throw new Error('UNEXPECTED'); },
       { runId: RUN, consent: async () => true, recordConsent: vi.fn(), upgrade: upgraded })).rejects.toThrow('CIRCLE_PERMIT_MISMATCH');
+  });
+});
+
+describe('P05: what the page hands FloFi Wallet for a workflow run\'s own groups', () => {
+  const RUN = 'wfr_' + 'a'.repeat(26), TX = '0x' + 'cd'.repeat(32), SOLANA_OWNER = '2CERLkG39Jq8zc8FaVkmHjkpsptwQVFMwzvWQgdtmCzb';
+  it('cancelling a signed operation: bound to its run and with the gas FloFi Wallet never fills itself; any other wallet is asked as before', async () => {
+    wallet.answers.eth_sendTransaction = () => TX;
+    const sent = () => wallet.log.find(e => e.method === 'eth_sendTransaction')!.params[0] as Record<string, unknown>;
+    await expect(revokeUserOperation(OWNER, 8453, RUN, 0)).resolves.toBe(TX);
+    expect(sent()).not.toHaveProperty('gas');
+    expect(bound.log).toEqual([]);
+    wallet.flofi = true; wallet.log.length = 0;
+    await expect(revokeUserOperation(OWNER, 8453, RUN, 0, erc4337.ENTRY_POINT_V0_8)).resolves.toBe(TX);
+    expect(sent()).toMatchObject({ from: OWNER, to: erc4337.ENTRY_POINT_V0_8, gas: '0x' + OPERATION_REVOKE_GAS[8453]!.toString(16) });
+    expect(bound.log).toEqual([[expect.anything(), { flow: 'base-operation-revoke', runId: RUN }]]);
+  });
+  it('a Solana Batch Payment: bound to its run right before the one signing request; another account signs nothing', async () => {
+    const target = { name: 'wallet' };
+    bound.solana = 'FloFi Wallet'; bound.session = { account: { address: SOLANA_OWNER }, wallet: target };
+    expect(await signSolanaGroup(SOLANA_OWNER, ['AQID'], RUN)).toEqual(['signed:AQID']);
+    expect(bound.log).toEqual([[target, { flow: 'solana-batch-payment', runId: RUN }], ['sign', ['AQID']]]);
+    bound.log.length = 0;
+    await expect(signSolanaGroup('C4o8DvwfiPWCQPPH4AfDLBtG7vbCixVKYdwj1S4pDrty', ['AQID'], RUN)).rejects.toThrow('SOLANA_WALLET_SESSION_REQUIRED');
+    expect(bound.log).toEqual([]);
+  });
+  it('FloFi Wallet is recognized by every name it lists (an account with several Solana addresses names each one)', async () => {
+    const profileOf = async (name: string | null) => { bound.solana = name; return (await walletProfile(null, [], true)).solana; };
+    for (const name of ['FloFi Wallet', 'FloFi Wallet 2CER…mCzb']) expect(await profileOf(name), name).toEqual({ wallet: 'FLOFI_WALLET', signMultiple: false, nonceAccounts: 0 });
+    for (const name of ['Phantom', 'FloFi Walletish']) expect(await profileOf(name), name).toEqual({ wallet: 'WALLET_STANDARD', signMultiple: true, nonceAccounts: 0 });
   });
 });

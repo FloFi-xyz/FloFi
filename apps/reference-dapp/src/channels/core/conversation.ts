@@ -35,7 +35,8 @@ import { parseLexicon, type LexiconEntry } from '../../domain/copilot-lexicon';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult } from '../../domain/copilot-agent';
 import { detectLanguage } from '../../domain/conversation-language';
 import { cloakHandoffUrl, parseCloakIntent } from '../../domain/cloak-intent';
-import { inertText, type CopilotMarketFacts, type CopilotMarketRead } from '../../domain/market-intelligence-chat';
+import { inertText, MARKET_READS_PER_TURN, type CopilotMarketFacts, type CopilotMarketRead } from '../../domain/market-intelligence-chat';
+import { monitorNetworkNames } from '../../domain/market-monitoring-chat';
 import { networkIdentity } from '../../domain/network-registry';
 import { solanaLendingExactNotes, type CopilotLendingFacts, type CopilotLendingRead } from '../../domain/solana-lending-copilot';
 import { CONCEPT_IDS, CONCEPT_LEVELS, CONCEPT_PROTOCOLS } from '../../domain/intelligence/concepts';
@@ -141,7 +142,8 @@ export type TurnInput = { readonly content: TurnContent; readonly state: Channel
   readonly lending?: ChannelLendingReads | null;
   /** Telegram can request public market facts. A conversation identity never supplies a wallet. */
   readonly market?: ChannelMarketRead | null };
-export type ChannelMarketRead = (request: Exclude<CopilotMarketRead, { kind: 'PORTFOLIO' }>) => Promise<CopilotMarketFacts>;
+/** One public market read, merged into the facts already read for this message. */
+export type ChannelMarketRead = (request: Exclude<CopilotMarketRead, { kind: 'PORTFOLIO' }>, previous?: CopilotMarketFacts) => Promise<CopilotMarketFacts>;
 /** `read`: one public market read FloFi asked for, merged into the facts already read this turn. No owner, no positions; read-only. */
 export type ChannelLendingReads = { readonly read: (request: CopilotLendingRead, previous?: CopilotLendingFacts) => Promise<CopilotLendingFacts> };
 /** Reads one message may make before it is answered, counted once across the local answer and the interpreted one (the web chat's bound). */
@@ -268,6 +270,8 @@ function withCopilot(state: ChannelState, conversation: CopilotConversation, env
   }
   return { ...next, copilot: null, choices: [] };
 }
+/** An approval link sent again is what the next "yes" is about: FloFi's earlier question about a token no longer takes it. */
+const withoutTokenQuestion = (copilot: unknown): unknown => copilot && typeof copilot === 'object' && 'marketMonitor' in copilot ? { ...copilot, marketMonitor: null } : copilot;
 const choicesOf = (options: readonly string[]): ReplyChoice[] => options.slice(0, 4).map((label, i) => ({ id: `c${i + 1}`, label }));
 
 /**
@@ -354,7 +358,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     if (kind === 'SUBSCRIBE') return decision('SUBSCRIBE', 'SUBSCRIBE', greet([]), greeted, { subscribeCode: local[1].exec(normalized)![1]!.toUpperCase() });
     // BUILD-FLOFI-UNIVERSAL-CHANNELS-001: STATUS is read-only, so FloFi's open question keeps its choices (a later tap still answers it).
     // BTC-NATIVE-001: except a Buy Bitcoin question's choices — that question lives one turn, so its buttons go with it.
-    return decision(kind, kind === 'STATUS' ? 'STATUS' : 'LINK', greet([]), kind === 'STATUS' ? { ...greeted, choices: keptChoices } : greeted);
+    return decision(kind, kind === 'STATUS' ? 'STATUS' : 'LINK', greet([]), kind === 'STATUS' ? { ...greeted, choices: keptChoices } : { ...greeted, copilot: withoutTokenQuestion(greeted.copilot) });
   }
   if (memoryCommand) return decision('MEMORY', `MEMORY_${memoryCommand[0]}`, greet([]), greeted, { memoryCommand: memoryCommand[0] });
   if (stepCommand) {
@@ -382,7 +386,8 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   const turnEnvironment = (): CopilotEnvironment => ({ ...environment(pending, learning, surface, lending, agentic), ...market ? { marketReads: true } : {} });
   let env = turnEnvironment();
   const conversation = decodeCopilot(state.copilot, env);
-  const openQuestion = conversation.draft !== null || state.choices.length > 0;
+  // "Is this the one? Answer yes": the one token FloFi listed for an alert or a recurring purchase. The yes only names it; it authorizes nothing.
+  const openQuestion = conversation.draft !== null || state.choices.length > 0 || (/^(?:yes|sim)$/.test(normalized) && conversation.marketMonitor?.choice?.candidates.length === 1);
   if (!openQuestion && AUTHORIZATION.test(normalized)) return decision('REPLY', 'AUTHORIZATION_REFUSED', greet([text(m.authority)]), greeted);
   // Catalog-network symbols resolve only in validated catalogs, registered for the networks this request names (where the deployment enables them).
   // A follow-up may omit the network, and another instance may receive it. Load only registry names, never provider labels.
@@ -485,10 +490,12 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   };
   let start = startTurn(before, raw, env);
   while (start.kind === 'LOCAL' && await readLending(start.reply.lendingRead)) start = startTurn(before, raw, env);
-  if (start.kind === 'LOCAL' && start.reply.marketRead && market) {
-    const read = start.reply.marketRead;
-    // The same single bounded read as the web chat. Even a failed read is final for this message.
-    const marketFacts = read.kind === 'PORTFOLIO' ? {} : await market(read).catch(() => ({}));
+  // The same bounded reads as the web chat (a token named by its symbol is searched, then its exact token is read). Even a failed read is final.
+  let marketFacts: CopilotMarketFacts | undefined;
+  for (let reads = 0; start.kind === 'LOCAL' && start.reply.marketRead && market && reads < MARKET_READS_PER_TURN; reads++) {
+    const read = start.reply.marketRead, previous: CopilotMarketFacts = marketFacts ?? {};
+    marketFacts = read.kind === 'PORTFOLIO' ? previous : await market(read, previous).catch(() => previous);
+    if (read.kind === 'DISCOVER' && read.catalogs) await input.catalogs?.(monitorNetworkNames((marketFacts.discoveries ?? []).flatMap(item => item.view?.rows.map(row => row.token) ?? [])));
     env = { ...env, marketFacts };
     start = startTurn(before, raw, env);
   }

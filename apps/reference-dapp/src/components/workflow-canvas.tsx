@@ -72,6 +72,7 @@ import { canvasMarquee, marqueeIntersects } from '../domain/canvas-marquee';
 import { planCanvasDuplicate } from '../domain/editor-history';
 import { EditorNetworkChips, useEditorStepper } from './editor-chrome';
 import type { Workflow } from '../domain/initial-workflow';
+import { holdTyping, type TypingHold } from '../domain/typing-hold';
 import { canvasViewportFor, canvasViewportSignature, SIMULATION_VIEWPORT, type CanvasViewportInputs } from '../domain/mode-a';
 
 export type CrossChainRuntimeStatus = 'Completed' | 'Failed' | 'Recovery required' | 'Pending';
@@ -188,6 +189,11 @@ export const CANVAS_STEP_ACTIONS: readonly RailAction[] = Object.freeze([...CANV
 /** BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (WS02): `batch` is the Batch Payment card (one network, one asset, 2..8 recipients). */
 type RailAction = CanvasAction | 'stocks' | 'batch';
 /** BUILD-SOLANA-MAINNET-001: the owner is told about every linked step a deletion also removed; undo restores them. */
+/** Whether the owner is in a field or control outside the card `id` (nothing focused, or that card, is not elsewhere). */
+const focusElsewhere = (id: string): boolean => {
+  const active = document.activeElement;
+  return Boolean(active && active !== document.body && active.closest('.react-flow__node')?.getAttribute('data-id') !== id);
+};
 const removalFeedback = (count: number) => count === 1 ? 'Also removed 1 linked step that cannot run without the deleted one. Undo restores it.'
   : 'Also removed the linked steps that cannot run without the deleted one. Undo restores them.';
 // UX-005: the canonical transfer action is presented as Send; its action id and IR stay `transfer` / `asset.transfer`.
@@ -492,7 +498,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
   const { t: tr } = useLocale();
   const { state, dispatch, context, canvasLayout, rememberCanvasViewport, forgetCanvasViewport, canUndo, canRedo, undo, redo, moveCanvasNodes, addCanvasCommand, duplicateCanvasNodes, propose, review,
     sequence = null, actionSetup = null, queuedSetups = NO_QUEUED, amountInputs = {}, bridgeNetworkInputs = {}, cryptoSelections = {}, recipientInputs = {}, editCanvasRecipient, editCryptoSelection, startActionSetup, startStocksSetup, editCanvasAmount, editSwapSetupDirection, editBridgeNetworks, cancelCanvasAmount, reviewCanvasAmount, commitCanvasAmount, removeActionSetup, pending, applyProposal, dismissProposal,
-    batchSetup = null, batchDrafts = {}, startBatchSetup, editBatchDraft, discardBatchDraft, applyBatchDraft } = useWorkflow();
+    batchSetup = null, batchDrafts = {}, startBatchSetup, editBatchDraft, discardBatchDraft, applyBatchDraft, draftReady = false } = useWorkflow();
   const workflow: Workflow = state.workflow;
   const wallet=useBuild009Wallet();
   // BUILD-FLOFI-MAINNET-EXEC-002: the owner's wallets a bridge can deliver to (session, account, Credentials), for each card's destination wallet.
@@ -575,7 +581,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
       onAdd: () => editBatchDraft?.(id, d => d.payments.length >= BATCH_PAYMENT_MAX_RECIPIENTS ? d : { ...d, payments: [...d.payments, { recipient: '', amount: '' }] }),
       onRemove: index => editBatchDraft?.(id, d => d.payments.length <= BATCH_PAYMENT_MIN_RECIPIENTS ? d : { ...d, payments: d.payments.filter((_, i) => i !== index) }),
       onSameAmount: () => editBatchDraft?.(id, d => ({ ...d, payments: d.payments.map(p => ({ ...p, amount: d.payments[0]?.amount ?? p.amount })) })),
-      onApply: () => applyBatchDraft ? applyBatchDraft(id) : 'Check the recipients and amounts.',
+      onApply: (pause = false) => applyBatchDraft ? applyBatchDraft(id, pause) : 'Check the recipients and amounts.',
       onCancel: () => discardBatchDraft?.(id) };
   }
   const [tip, setTip] = useState<{ label: string; top: number; left: number } | null>(null);
@@ -636,6 +642,40 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
     if (selectedId && !setupCard(selectedId) && !workflow.nodes.some(node => node.nodeId === selectedId) &&
       !composerActions(workflow).some(node => !previousNodeIds.current.has(node.nodeId))) select(null);
   }, [workflow, actionSetup, queuedSetups, batchSetup?.id, selectedId, select]);
+  /**
+   * P03: a drafted card applied by a typing pause becomes a step, which the Canvas draws as another node. An owner still in its amount field goes on
+   * typing in the step's own field, with the caret at the end: "1", a pause, then "5" is 15 on that step. What they type before it is there is kept.
+   */
+  const typingOver = useRef<{ readonly from: string; readonly before: ReadonlySet<string>; readonly hold: TypingHold } | null>(null);
+  useEffect(() => () => typingOver.current?.hold.drop(), []);
+  function commitSetup(id: string, pause: boolean): string | null {
+    const field = pause && typeof document !== 'undefined' ? document.activeElement : null;
+    const typing = field instanceof HTMLInputElement && field.inputMode === 'decimal' && field.closest('.react-flow__node')?.getAttribute('data-id') === id;
+    const error = commitCanvasAmount(id);
+    typingOver.current?.hold.drop();
+    typingOver.current = typing && error === null ? { from: id, before: new Set(workflow.nodes.map(node => node.nodeId)),
+      hold: holdTyping(() => !focusElsewhere(id)) } : null;
+    return error;
+  }
+  useEffect(() => {
+    const typing = typingOver.current, added = typing && workflow.nodes.find(node => !typing.before.has(node.nodeId));
+    if (!added) return;
+    let frame = 0, tries = 0;
+    const end = () => { if (typingOver.current === typing) typingOver.current = null; typing.hold.drop(); };
+    // React Flow shows a new node once it is measured, a frame or two later. Focus taken elsewhere meanwhile is never pulled back.
+    const follow = () => {
+      const field = document.querySelector<HTMLInputElement>(`.build-flow-surface .react-flow__node[data-id="${CSS.escape(added.nodeId)}"] input[inputmode="decimal"]`);
+      if (focusElsewhere(typing.from)) { end(); return; }
+      field?.focus({ preventScroll: true });
+      if (field && document.activeElement === field) {
+        typing.hold.release(field); end();
+        field.setSelectionRange(field.value.length, field.value.length);
+      } else if (++tries < 30) frame = requestAnimationFrame(follow);
+      else end();
+    };
+    follow();
+    return () => { cancelAnimationFrame(frame); if (typingOver.current === typing) end(); };
+  }, [workflow]);
   const previousSetupId = useRef(actionSetup?.id);
   useEffect(() => {
     if (actionSetup && previousSetupId.current !== actionSetup.id) selectNodes([actionSetup.id], actionSetup.id);
@@ -1109,12 +1149,12 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
       ...(canEditCanvasAmount(node, context, workflow) ? { amountEditor: {
         ...(['supply', 'borrow', 'repay', 'withdraw', 'asset.transfer'].includes(node.actionType) && reviewedAmountEdit(node) ? { formId: supplyReviewFormId(node.nodeId) } : {}),
         value: amountInputs[node.nodeId] ?? composerSummary(workflow, node, context).amount.split(' ')[0]!,
-        changed: amountInputs[node.nodeId] !== undefined,
+        changed: amountInputs[node.nodeId] !== undefined, simulates: draftReady,
         ...((composerSummary(workflow, node, context).action === 'Stocks' && cryptoSelections[node.nodeId]) || proposedDrafts.has(node.nodeId) ? { autoApply: false } : {}),
         canApply: Boolean((!cryptoSelectionOf(node) || actionSelection(node.nodeId, cryptoSelections[node.nodeId] ?? cryptoSelectionOf(node)!).valid) && (!routerDetails(node) || bridgeSelection(node.nodeId, bridgeNetworkInputs[node.nodeId] ?? routerDetails(node)!, true).valid) && pending?.valid && pending.authoringId === node.nodeId && pending.authoringAmount === actionReviewValue(null, node.nodeId, amountInputs[node.nodeId], bridgeNetworkInputs[node.nodeId], cryptoSelections[node.nodeId], recipientInputs[node.nodeId]) && pending.command.baseRevision === workflow.revision),
         onChange: (value: string) => editCanvasAmount(node.nodeId, value),
         onReview: () => reviewCanvasAmount(node.nodeId), onCancel: () => cancelCanvasAmount(node.nodeId),
-        onApply: applyProposal, onCommit: () => commitCanvasAmount(node.nodeId),
+        onApply: applyProposal, onCommit: (pause = false) => commitCanvasAmount(node.nodeId, { pause }),
         blocked: cryptoSelectionOf(node) && !actionSelection(node.nodeId, cryptoSelections[node.nodeId] ?? cryptoSelectionOf(node)!).valid ? 'Choose a network available for the connected wallet.'
           : // BUILD-FLOFI-MAINNET-EXEC-002: a bridge first applied as a Base → Arbitrum USDC Router step and then re-pointed on its card (e.g.
           // Arbitrum WETH → Solana USDC after a swap) is a valid universal pair on mainnet: judged as the pickers offer it, never "Choose matching networks".
@@ -1144,12 +1184,13 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
           canReview: selectedId === actionSetup.id && !actionSetup.followOnIssue,
           canApply: Boolean(Boolean(actionSetup.cryptoSelection && actionSelection(actionSetup.id, actionSetup.cryptoSelection).valid) && pending?.valid && pending.authoringId === actionSetup.id && pending.authoringAmount === actionReviewValue(actionSetup, actionSetup.id, undefined) && pending.command.baseRevision === workflow.revision), onApply: applyProposal } } : {}),
         ...(setupRecipient ? { recipient: setupRecipient } : {}),
-        // P0 workflow execution: a Supply, Borrow, Repay, Withdraw or Send card just added from the toolbox applies like Swap and Bridge — Enter or
-        // leaving the card — with no Review/Apply proposal (nothing is signed or sent by an edit). Not the typing pause: applying turns the draft
-        // into a new step (a new node), which must not happen while the owner is still typing.
-        ...(actionSetup.action !== 'pool' ? { amountEditor: { value: actionSetup.amount, changed: true, autoApply: false, onChange: (value: string) => editCanvasAmount(actionSetup.id, value),
+        // P0 workflow execution: a Supply, Borrow, Repay, Withdraw or Send card just added from the toolbox applies like Swap and Bridge — Enter,
+        // leaving the card or Simulate — with no Review/Apply proposal (nothing is signed or sent by an edit). Not the typing pause: applying turns the draft
+        // into a new step (a new node), which must not happen while the owner is still typing. While more drafted cards wait behind it the pause does
+        // apply it (P03): nothing else would open the next one, and the typing goes on in the step's own field (`commitSetup`).
+        ...(actionSetup.action !== 'pool' ? { amountEditor: { value: actionSetup.amount, changed: true, autoApply: false, newStep: true, ...(queuedSetups.length ? { queued: true } : {}), onChange: (value: string) => editCanvasAmount(actionSetup.id, value),
           canApply: Boolean((actionSetup.action === 'bridge' || Boolean(actionSetup.cryptoSelection && actionSelection(actionSetup.id, actionSetup.cryptoSelection).valid)) && (actionSetup.action !== 'bridge' || bridgeSelection(actionSetup.id, bridgeSetupNetworks(actionSetup), true).valid) && pending?.valid && pending.authoringId === actionSetup.id && pending.authoringAmount === actionReviewValue(actionSetup, actionSetup.id, undefined) && pending.command.baseRevision === workflow.revision),
-          onReview: () => reviewCanvasAmount(actionSetup.id), onApply: applyProposal, onCommit: () => commitCanvasAmount(actionSetup.id),
+          onReview: () => reviewCanvasAmount(actionSetup.id), onApply: applyProposal, onCommit: (pause = false) => commitSetup(actionSetup.id, pause),
           blocked: actionSetup.followOnIssue ? FOLLOW_ON_SELECTION_MESSAGES[actionSetup.followOnIssue] : actionSetup.action === 'bridge' ? bridgeSelection(actionSetup.id, bridgeSetupNetworks(actionSetup), true).valid ? null : 'Choose matching networks.'
             : actionSetup.cryptoSelection && actionSelection(actionSetup.id, actionSetup.cryptoSelection).valid ? null : 'Choose a network available for the connected wallet.' } } : {}),
       } });
@@ -1180,7 +1221,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
           cardStatus: canvasCardStatus({ status: 'Draft', tone: 'neutral' }, true), batchPayment: batchCardData(batchSetup.id, draft, null, !batchSetup.edited) } });
     }
     return projected;
-  }, [environment, state, workflow, sequence, actionSetup, queuedSetups, proposedDrafts, amountInputs, bridgeNetworkInputs, cryptoSelections, recipientInputs, messageDrafts, messagesAvailable, editCanvasRecipient, editCryptoSelection, wallet.account, wallet.connect, solanaWallets, estimateOwner, destinations, selectedId, selectedIds, context, canvasLayout, review, editCanvasAmount, editSwapSetupDirection, editBridgeNetworks, reviewCanvasAmount, commitCanvasAmount, cancelCanvasAmount, openSettings, settingsId, pending, applyProposal, catalog.version, tr, batchSetup, batchDrafts, editBatchDraft, discardBatchDraft, applyBatchDraft]);
+  }, [environment, state, workflow, sequence, actionSetup, queuedSetups, proposedDrafts, draftReady, amountInputs, bridgeNetworkInputs, cryptoSelections, recipientInputs, messageDrafts, messagesAvailable, editCanvasRecipient, editCryptoSelection, wallet.account, wallet.connect, solanaWallets, estimateOwner, destinations, selectedId, selectedIds, context, canvasLayout, review, editCanvasAmount, editSwapSetupDirection, editBridgeNetworks, reviewCanvasAmount, commitCanvasAmount, cancelCanvasAmount, openSettings, settingsId, pending, applyProposal, catalog.version, tr, batchSetup, batchDrafts, editBatchDraft, discardBatchDraft, applyBatchDraft]);
   // Live pointer positions stay in React Flow state; layout is committed on release.
   // BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: the execution state joins each card's data (no position, size or content change). A card whose
   // step has started executing keeps the estimate it shows and asks for no new one (`useLiveQuote` frozen); a waiting step keeps its live estimate.

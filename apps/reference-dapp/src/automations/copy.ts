@@ -9,7 +9,7 @@ import { NETWORKS } from '../engine/strategy-engine';
 import type { StrategySpec } from '../engine/strategy-spec';
 import type { OccurrenceRecord, RuleRecord } from './store.ts';
 import { isPercentCondition } from './trigger.ts';
-import { tokenLabel, usd as explainUsd } from './explain.ts';
+import { swapAssetLabel, tokenLabel, usd as explainUsd } from './explain.ts';
 
 export type Language = 'EN' | 'PT';
 type Observed = { readonly asset?: string; readonly priceUsd?: string; readonly source?: string; readonly evidence?: string; readonly previousPriceUsd?: string | null;
@@ -27,9 +27,10 @@ const change = (now: string, before: string | null | undefined) => {
   const pct = (a - b) / b * 100;
   return ` (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)`;
 };
-const action = (s: StrategySpec | null, pt: boolean) => s?.action === 'bridge'
+type Traded = { readonly mint: string; readonly symbol: string | null } | null;
+const action = (s: StrategySpec | null, pt: boolean, token: Traded) => s?.action === 'bridge'
   ? `${s.amount} ${s.asset} (${s.sourceNetwork}) → ${s.outputAsset} (${s.destinationNetwork}) ${pt ? '(FUNDOS REAIS)' : '(REAL FUNDS)'}` : !s || s.action !== 'swap' ? null
-  : `${s.amount} ${s.inputAsset} → ${s.outputAsset} ${pt ? 'na' : 'on'} ${NETWORKS[s.network].label}${NETWORKS[s.network].class === 'MAINNET' ? (pt ? ' (FUNDOS REAIS)' : ' (REAL FUNDS)') : ''}`;
+  : `${s.amount} ${swapAssetLabel(s.inputAsset, token, false)} → ${swapAssetLabel(s.outputAsset, token, false)} ${pt ? 'na' : 'on'} ${NETWORKS[s.network].label}${NETWORKS[s.network].class === 'MAINNET' ? (pt ? ' (FUNDOS REAIS)' : ' (REAL FUNDS)') : ''}`;
 const conditionText = (rule: RuleRecord, pt: boolean) => {
   const c = rule.definition.condition;
   if (!c) return '';
@@ -49,7 +50,7 @@ const walletLine = (rule: RuleRecord, strategy: StrategySpec | null, pt: boolean
   return `${pt ? 'Carteira' : 'Wallet'}: ${rule.owner.namespace === 'solana' ? 'Solana' : 'EVM'} ${short}${network ? ` · ${pt ? 'Rede' : 'Network'}: ${network}` : ''}`;
 };
 export function notificationText(language: Language, rule: RuleRecord, occurrence: OccurrenceRecord): string {
-  const pt = language === 'PT', name = shorten(rule.name), strategy = singleStrategy(occurrence.strategy), act = action(strategy, pt);
+  const pt = language === 'PT', name = shorten(rule.name), strategy = singleStrategy(occurrence.strategy), act = action(strategy, pt, rule.definition.condition?.asset === 'TOKEN' ? rule.definition.condition.token : rule.definition.token ?? null);
   const footer = pt ? 'Nada está autorizado: abra o FloFi, rode uma nova simulação, revise o Strategy Manifest e assine com a sua própria carteira.'
     : 'Nothing is authorized: open FloFi, run a fresh simulation, review the Strategy Manifest and sign with your own wallet.';
   if (occurrence.kind === 'WATCH') {

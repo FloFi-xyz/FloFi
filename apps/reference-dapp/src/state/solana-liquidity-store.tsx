@@ -17,6 +17,8 @@ import { solanaMainnetLiquidityBegin, solanaMainnetLiquidityInvalidate, solanaMa
   solanaMainnetLiquidityWalletFailure } from '../app/solana-mainnet-liquidity-action';
 import { JUPITER_SOLANA_MAINNET } from '@defi-workflow-engine/action-registry';
 import type { SolanaWalletChain } from '../wallet/solana-wallet';
+import { bindFloFiSigning } from '../wallet/flofi-wallet-channel';
+import { explicitSigningContext, floFiWalletMessage } from '../wallet/flofi-signing';
 import type { OrcaLiquidityRecord, OrcaPositionEntry } from '../server/orca-liquidity-service';
 import { deploymentCapability } from './capability-snapshot';
 
@@ -66,6 +68,8 @@ export function orcaRunMatchesChoice(record: Pick<OrcaLiquidityRecord, 'position
 /** The staged operation an Orca runtime serves (the Devnet engineering command, or an Orca mainnet choice); never a Uniswap choice. */
 const orcaStaged = (staged: StagedPosition | null | undefined) => staged && (!staged.choice || staged.choice.position.protocol === 'ORCA') ? staged : null;
 const unresolved = (r: OrcaLiquidityRecord | null) => Boolean(r?.attempt && r.verdict === 'PENDING' && ['SUBMITTING', 'SUBMISSION_RESULT_UNKNOWN', 'PENDING'].includes(r.attempt.state));
+/** FloFi Wallet's own refusal code (`FLOFI_WALLET_*` with an owner-facing sentence), kept as it is for the panel, or null. */
+const floFiCode = (cause: unknown): string | null => cause instanceof Error && floFiWalletMessage(cause.message) ? cause.message : null;
 function walletCode(cause: unknown): string {
   const value = cause as { code?: unknown; name?: unknown; message?: unknown } | null;
   return value && (value.code === 4001 || /reject|declin|denied|cancel/i.test(String(value.name ?? '') + String(value.message ?? ''))) ? 'ORCA_LIQUIDITY_WALLET_REJECTED' : 'ORCA_LIQUIDITY_WALLET_SIGN_FAILED';
@@ -194,12 +198,15 @@ export function SolanaLiquidityProvider({ children }: { children: ReactNode }) {
       if (begin.value.walletChain !== session.chain) throw new Error('ORCA_LIQUIDITY_WRONG_CLUSTER');
       if (JSON.stringify(latest.current) !== JSON.stringify(snapshot)) throw new Error('ORCA_LIQUIDITY_SEMANTIC_REVISION_CHANGED');
       // The sole owner-signature request, reachable only from the owner's Execute click; the mint key signs only afterwards.
+      // P05: FloFi Wallet signs only for the reviewed run it is told about (no effect on any other wallet); a Devnet run has no binding.
+      bindFloFiSigning(session.wallet, networkOfRecord(record) === 'Solana' ? explicitSigningContext('orca-liquidity-mainnet', record.id) : null);
       signed = await signOrcaLiquidityTransaction(session, begin.value.unsignedTransaction, record.review.message, begin.value.signers, needsKey ? mintSigner.current : null);
     } catch (cause) {
       const failure = cause instanceof Error && /^ORCA_LIQUIDITY_[A-Z_]+$/.test(cause.message) ? cause.message : walletCode(cause);
       const recorded = await api.walletFailure(record.id, { stage: 'SIGN', code: failure, error: bounded(cause), ...walletChange(cause) });
       if (recorded.ok) accept(recorded.value);
-      throw new Error(failure, { cause });
+      // A FloFi Wallet refusal keeps its own code (its own sentence) for the owner; the run records this flow's closed wallet code.
+      throw new Error(floFiCode(cause) ?? failure, { cause });
     } finally { setSigning(false); if (needsKey) mintSigner.current = null; }
     const submitted = await api.submit(record.id, signed); if (!submitted.ok) throw new Error(submitted.code);
     accept(submitted.value);

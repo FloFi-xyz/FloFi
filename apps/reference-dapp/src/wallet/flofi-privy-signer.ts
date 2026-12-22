@@ -28,13 +28,18 @@ export function localDeadline(iso: string, offsetMinutes = new Date(iso).getTime
   const pad = (n: number) => String(n).padStart(2, '0'), abs = Math.abs(east);
   return east === 0 ? `${local} UTC` : `${local} UTC${east > 0 ? '+' : '-'}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
 }
+const PRIVY_DESCRIPTION_MAX = 600;
 export function privyReview(summary: SigningSummary, offsetMinutes?: number): PrivyReview {
   // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: the Review's own deadline, so the person knows how long the confirmation stays valid (a confirmation
   // after it is refused at broadcast and reconciled, never sent), in their own clock with its offset.
   const expires = summary.expiresAt && Number.isFinite(Date.parse(summary.expiresAt)) ? `Confirm before ${localDeadline(summary.expiresAt, offsetMinutes)}` : null;
-  const lines = [`${summary.network}${summary.realFunds ? ' (real funds)' : ''}`, ...expires ? [expires] : [], ...summary.lines.map(line => `${line.label}: ${line.value}`),
-    `FloFi run ${summary.runId}`];
-  return { title: 'FloFi reviewed strategy', action: summary.action.slice(0, 80), description: lines.join(' · ').slice(0, 600) };
+  const head = [`${summary.network}${summary.realFunds ? ' (real funds)' : ''}`, ...expires ? [expires] : []], run = `FloFi run ${summary.runId}`;
+  const lines = summary.lines.map(line => `${line.label}: ${line.value}`);
+  // P05 (flofi-security review): a fact that does not fit is never cut in half or dropped in silence: the confirmation says how many more FloFi shows.
+  const text = (shown: number) => [...head, ...lines.slice(0, shown), ...shown < lines.length ? [`and ${lines.length - shown} more in FloFi`] : [], run].join(' · ');
+  let shown = lines.length;
+  while (shown > 0 && text(shown).length > PRIVY_DESCRIPTION_MAX) shown--;
+  return { title: 'FloFi reviewed strategy', action: summary.action.slice(0, 80), description: text(shown).slice(0, PRIVY_DESCRIPTION_MAX) };
 }
 /** After Privy was asked: a cancel there signed nothing; anything else may have signed. */
 const afterPrivy = (cause: unknown, unknown: string) => new Error(privyErrorCode(cause) === 'PRIVY_USER_CANCELLED' ? 'FLOFI_WALLET_REJECTED' : unknown);

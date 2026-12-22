@@ -40,10 +40,18 @@ export type MarketTokenRef = { readonly chain?: string; readonly address: string
   readonly program?: MintProgram | null };
 export type MarketDiscoveryAsk = { readonly chain?: string; readonly chains?: readonly string[]; readonly stocks?: true; readonly mode: DiscoveryMode; readonly query?: string; readonly criteria?: DiscoveryCriteria; readonly sort?: DiscoverySort };
 /**
+ * The reads one message may make. One answers a market message; an automation that names its token by name or symbol needs two: the search, then the
+ * current price of the exact token found. FloFi never asks for the same read twice.
+ */
+export const MARKET_READS_PER_TURN = 2;
+/**
  * A read FloFi asks the surface to make (read-only) before it answers the same message again. CG-006: `PORTFOLIO`, the connected Solana wallet's
  * Portfolio Intelligence over a period of `days` (`domain/portfolio-intelligence-chat.ts`).
  */
-export type CopilotMarketRead = { readonly kind: 'DISCOVER'; readonly ask: MarketDiscoveryAsk } | { readonly kind: 'RESEARCH'; readonly chains?: readonly string[]; readonly days?: number; readonly addresses: readonly string[] }
+export type CopilotMarketRead =
+  /** `catalogs`: an automation names one of the tokens found, so the surface also loads the official swap catalogs of their networks. */
+  | { readonly kind: 'DISCOVER'; readonly ask: MarketDiscoveryAsk; readonly catalogs?: true }
+  | { readonly kind: 'RESEARCH'; readonly chains?: readonly string[]; readonly days?: number; readonly addresses: readonly string[] }
   | { readonly kind: 'PORTFOLIO'; readonly scope?: import('./portfolio-intelligence').PortfolioScope; readonly owner: string; readonly days: number };
 /**
  * The tokens FloFi listed last (what ordinals refer to), the discovery that listed them, and the token(s) it researched or compared last. CG-006:
@@ -102,6 +110,14 @@ export function discoveryView(result: DiscoveryResult, outcome: 'OK' | 'EMPTY', 
       volume24hUsd: pool.volumeUsd.h24, priceChange24h: pool.priceChangePercentage.h24, fdvUsd: pool.fdvUsd, marketCapUsd: pool.marketCapUsd, ageHours: pool.ageHours });
   }
   return { mode: result.mode, outcome, rows, coverage: stocks ? { ...result.coverage, comprehensive: false, kind: 'LOCAL_SAMPLE' } : result.coverage, counts: result.counts, retrievedAt: result.retrievedAt, stale: result.stale, degraded: result.degraded };
+}
+/**
+ * Why a token's price, name or decimals could not be read (`MARKET_DATA_<reason>`), or null when CoinGecko answered for them: "not stated" and "not
+ * found" are said only of an answer, never of a read that failed while another part of the same research answered.
+ */
+export function unreadIdentity(research: Pick<TokenResearch, 'sections'>): string | null {
+  const failed = research.sections.find(section => (section.section === 'market' || section.section === 'metadata') && section.outcome === 'UNAVAILABLE');
+  return !failed ? null : /^[A-Z][A-Z0-9_]{0,60}$/.test(failed.reason ?? '') ? `MARKET_DATA_${failed.reason}` : 'MARKET_DATA_UNAVAILABLE';
 }
 /** The research without what the chat never shows (candles, the trade list, holders past the first), so the answer stays small. */
 export function researchView(kind: 'OK' | 'PARTIAL', research: TokenResearch): MarketResearchView {

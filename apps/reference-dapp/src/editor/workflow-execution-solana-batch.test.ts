@@ -4,7 +4,7 @@
  * for the owner's Solana wallet — read-only: its ONE atomic transaction is prepared exactly as the run will prepare it (a simulation; nothing is stored,
  * signed or sent), counted as one wallet confirmation, one signature and one transaction for every leg, valid about 50 s (its blockhash budget), with
  * its network fee and token-account deposits, now and at most. An underfunded owner gets the shortfall in lamports. The in-place Solana path is only
- * for Solana Batch Payments on Solana mainnet, only with a Solana owner, and FloFi Wallet is refused for it (Phantom or Solflare sign it).
+ * for Solana Batch Payments on Solana mainnet and only with a Solana owner. P05: FloFi Wallet reviews it too (its one transaction is signed in that wallet).
  *
  * MOCKED loopback cluster only (the compiler's MOCKED Solana transfer chain): FloFi's logic, never a public execution.
  */
@@ -91,7 +91,7 @@ describe('KAN-20: the Editor Review of a lone Solana Batch Payment card (read-on
     expect(s.chain.state.sent).toHaveLength(0);
   });
 
-  it('only Solana Batch Payments run in place with a Solana owner; never for an EVM owner; FloFi Wallet is refused for it in its own words', async () => {
+  it('only Solana Batch Payments run in place with a Solana owner; never for an EVM owner; P05: FloFi Wallet reviews it as one request', async () => {
     const s = setup();
     const batch = s.canvas(s.batch('SOL'));
     // An EVM owner never reviews a Solana Batch Payment (its one transaction is the Solana wallet's).
@@ -105,8 +105,11 @@ describe('KAN-20: the Editor Review of a lone Solana Batch Payment card (read-on
     expect(await s.review(batchThenSend, s.owner)).toEqual({ ok: false, code: 'EDITOR_WORKFLOW_SOLANA_BATCH_ONLY' });
     // A malformed or case-insensitive-looking owner is neither form: refused before anything is read.
     expect(await s.review(batch, s.owner.replace(/[1-9A-HJ-NP-Za-km-z]$/, '0'))).toEqual({ ok: false, code: 'EVM_WALLET_REQUIRED' });
-    // FloFi Wallet has no signing binding for the batch's one transaction: refused as such, never split into prompts.
-    expect(await s.review(batch, s.owner, FLOFI)).toEqual({ ok: false, code: 'FLOFI_WALLET_SOLANA_BATCH_PAYMENT_UNSUPPORTED' });
+    // P05: FloFi Wallet signs one transaction per request, and the batch is one: the same Review as any Solana wallet, one confirmation, never split.
+    const flofi = await s.review(batch, s.owner, FLOFI);
+    if (!flofi.ok) throw new Error(flofi.code);
+    expect(flofi.value).toMatchObject({ refusal: null, mode: 'ONE_WALLET_CONFIRMATION', counts: { walletPrompts: 1, signatures: 1, transactions: 1 },
+      groups: [{ strategy: 'SOLANA_SIGN_ALL', steps: [0, 2], signing: 'UPFRONT' }] });
     expect(s.chain.state.sent).toHaveLength(0);
   });
 

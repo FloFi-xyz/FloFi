@@ -80,6 +80,7 @@ const CLAIM_TEXT: Record<string, string> = {
   WALLET_BATCH_NOT_SENT: 'Your wallet refused this batch before sending anything (it may not support it on this network). Nothing was sent; you can try again.',
   WALLET_BATCH_REFUSAL_RECORDED: 'FloFi recorded the refusal. It needs to check the network before you can confirm the steps separately.',
   WORKFLOW_RUN_FALLBACK_UNAVAILABLE: 'This batch cannot switch to separate confirmations. Check your wallet activity before trying again.',
+  BATCH_PAYMENT_WALLET_REFUSED: 'Your wallet refused this Batch Payment. FloFi never splits it into separate transfers. Check your wallet activity before trying again.',
   WORKFLOW_RUN_FALLBACK_NOT_READY: 'FloFi is still waiting for the network to confirm the wallet request expired. Try again in a minute.',
   WORKFLOW_RUN_FALLBACK_UNPROVEN: 'FloFi could not verify that the batch stayed off-chain. Check your wallet activity before continuing.',
   WORKFLOW_RUN_FALLBACK_NOT_THIS_REQUEST: 'The workflow changed while FloFi checked the batch. Check its latest status.',
@@ -118,7 +119,7 @@ const CLAIM_TEXT: Record<string, string> = {
   WORKFLOW_RUN_EXPIRED: 'This workflow\'s time window has ended, or ends too soon for a new wallet request, so FloFi does not prepare another one for it. If a request is still open in your wallet, check your wallet\'s activity; you can end the workflow once no request of it can still execute.',
   // ADR-0010: a network fee paid from the owner's USDC through Circle — refusals before anything is relayed (the Editor's words).
   ...CIRCLE_REFUSAL,
-  // KAN-20: a Solana Batch Payment's refusals (its core's families, FloFi Wallet, C.4's earlier request): the Editor's words, one translation each.
+  // KAN-20: a Solana Batch Payment's refusals (its core's families, C.4's earlier request): the Editor's words, one translation each.
   ...SOLANA_BATCH_REFUSAL,
 };
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; code: string }): T { if (!result.ok) throw new Error(result.code); return result.value; }

@@ -20,12 +20,12 @@ import { authorizeUserFundedGroup, authorizeWorkflowRunHandoff, cancelWorkflowRu
 import type { eip5792 } from '@defi-workflow-engine/reference-compiler';
 import { batchHandout, batchSponsorshipOf, entryPointOfGroup, evmWalletKind, isCirclePaid, keepBatchHandout, revokeUserOperation, sendWalletBatch, signCirclePaidGroup,
   signSolanaGroup, signUserOperation, walletBatchHashes, walletProfile } from './user-funded-browser';
-import { CIRCLE_CONSENT_DECLINE, CIRCLE_NOTHING_SENT, feeAmountText, KORA_RECOVERY_INCOMPLETE, KORA_RECOVERY_INCOMPLETE_TEXT, nativeLaterMessage } from '../domain/token-fee';
+import { CIRCLE_CONSENT_DECLINE, CIRCLE_NOTHING_SENT, CIRCLE_PAYMENT_CONSENT, feeAmountText, FLOFI_PAYMENT_HOW, KORA_RECOVERY_INCOMPLETE, KORA_RECOVERY_INCOMPLETE_TEXT, nativeLaterMessage } from '../domain/token-fee';
 import { askCircleFirst, circlePaidGroup, floFiWalletCircleGroup, type CircleConsentOffer, type OwnerStepCircleSteps, type PreparedCircleGroup } from './flofi-wallet-circle-flow';
 import { CircleConsentCard } from './circle-consent-card';
 import { chosenEvmProvider, injected } from '../wallet/evm-discovery';
 import type { WalletWorkflowReviewView } from '../delegation/views';
-import { WALLET_BATCH_OUTCOME_UNKNOWN, canEndWorkflow, haltedAs, walletBatchRefusalCode } from '../workflow-runs/state-machine';
+import { WALLET_BATCH_OUTCOME_UNKNOWN, canEndWorkflow, haltedAs, refusedInWallet, refusedPaymentEndsAt, walletBatchRefusalCode } from '../workflow-runs/state-machine';
 import { EXECUTION_PHASE_LABEL } from '../domain/execution-phase';
 import { awaitedDelivery, runProgress, runStepPhase } from '../workflow-runs/run-step-phase';
 import { useLocale } from '../i18n/locale';
@@ -66,6 +66,8 @@ const GROUP_HOW: Readonly<Record<string, string>> = { EVM_WALLET_BATCH: 'One wal
   SOLANA_OWNER_STEP: 'One Solana prompt per step',
   // KAN-20: a prepared Solana Batch Payment group (`solanaBatch`): every payment in ONE transaction, signed once.
   SOLANA_BATCH: 'One Solana signing request for one atomic transaction' };
+/** P05: an operation signed only when due is a FloFi Wallet Batch Payment's (any other wallet's user operation is signed upfront). */
+const flofiPaymentGroup = (g: { readonly strategy: string; readonly signing: string }) => g.strategy === 'EVM_USER_OPERATION' && g.signing === 'WHEN_DUE';
 const GROUP_STATE: Readonly<Record<string, string>> = { PLANNED: 'Not signed yet', PREPARED: 'Waiting for your wallet', AUTHORIZED: 'Authorized', SUBMITTED: 'Sent to the network', RECONCILED: 'Reconciled',
   FAILED: 'Failed', UNCERTAIN: 'Outcome pending', BLOCKED: 'Stopped before submission', SKIPPED: 'Not run', EXPIRED: 'Expired' };
 const NETWORK: Readonly<Record<string, string>> = { 'eip155:1': 'Ethereum', 'eip155:8453': 'Base', 'eip155:42161': 'Arbitrum One', 'eip155:4663': 'Robinhood Chain',
@@ -152,7 +154,7 @@ const stateText = (labels: Readonly<Record<string, string>>, item: { readonly st
 const stepText = (run: WorkflowRunClaim['run'], step: WorkflowRunClaim['run']['steps'][number]) => {
   if (batchUnanswered(step) || run.mode !== 'USER_FUNDED' || step.state !== 'DELEGATED') return stateText(STEP_STATE, step);
   const group = (run.groups ?? []).find(g => g.steps[0] <= step.index && step.index <= g.steps[1]);
-  return group?.signed ? 'Signed in your wallet' : ['RUNNING', 'ATTENTION'].includes(run.state) ? 'Waiting for your wallet' : 'Not signed';
+  return group && refusedInWallet(group) ? 'Refused in your wallet' : group?.signed ? 'Signed in your wallet' : ['RUNNING', 'ATTENTION'].includes(run.state) ? 'Waiting for your wallet' : 'Not signed';
 };
 
 export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = false, onProposal, onError }: { claim: WorkflowRunClaim; approvalId: string; secret: string | null; statusShared?: boolean;
@@ -178,7 +180,7 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
   });
   // Owner requirement (FloFi Wallet + Circle): FloFi's consent card while it waits for the owner's answer (the action in flight awaits it), and the
   // step a "Not now" sent to its own flow (said once, until the next action).
-  const [consentOffer, setConsentOffer] = useState<CircleConsentOffer | null>(null), [declinedStep, setDeclinedStep] = useState<number | null>(null);
+  const [consentOffer, setConsentOffer] = useState<CircleConsentOffer | null>(null), [declinedStep, setDeclinedStep] = useState<number | 'payment' | null>(null);
   const consentAnswer = useRef<((agreed: boolean) => void) | null>(null);
   const askConsent = (offer: CircleConsentOffer) => new Promise<boolean>(resolve => { consentAnswer.current = resolve; setConsentOffer(offer); });
   const answerConsent = (agreed: boolean) => { const resolve = consentAnswer.current; consentAnswer.current = null; setConsentOffer(null); resolve?.(agreed); };
@@ -255,21 +257,29 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
    * FloFi's consent card, "Not now" (withdrawn, the step loaded into its own flow), or the signatures — the upgrade authorization on first use (FloFi
    * Wallet bound to this run, after the consent was recorded), the USDC permit, then the operation, each checked by this page first.
    */
-  const circleSteps = (index: number, step: number) => ({
-    consent: askConsent,
-    decline: async () => {
-      const declined = await declineUserFundedGroupCircle(approvalId, index);
-      if (declined.ok) setDeclinedStep(step + 1);
-      return declined;
-    },
-    authorize: async (group: PreparedCircleGroup, agreed: boolean) => {
-      const p = group.prepared as Record<string, unknown>;
-      const signature = await signCirclePaidGroup(group.feePayer, p, permit => permitUserFundedGroup(approvalId, index, permit),
-        { runId: run.workflowRunId, consent: async () => agreed, recordConsent: () => consentUserFundedGroupUpgrade(approvalId, index),
-          upgrade: signed => upgradeUserFundedGroup(approvalId, index, signed) }, { runId: run.workflowRunId });
-      return authorizeUserFundedGroup(approvalId, index, { kind: 'EVM_USER_OPERATION', signature });
-    },
-  });
+  const circleSteps = (index: number, step: number) => {
+    // Which card the owner answered: a stored Circle preparation makes an ordinary step's group an EVM_USER_OPERATION too, so the group cannot tell.
+    // Its answer names the preparation the card showed: one prepared again meanwhile (another tab) is neither agreed to nor withdrawn by it.
+    let payment = false, shown: string | null = null;
+    return {
+      consent: (offer: CircleConsentOffer) => { payment = offer.payment === true; shown = offer.preparationId ?? null; return askConsent(offer); },
+      decline: async () => {
+        let declined = await declineUserFundedGroupCircle(approvalId, index, shown);
+        // The unsigned preparation expired while the card was open: already withdrawn, exactly what the owner asked for.
+        if (!declined.ok && declined.code === 'WORKFLOW_RUN_GROUP_PLANNED') declined = await workflowRunStatusHandoff(approvalId);
+        // P05: a Batch Payment has no single steps to continue with: it stays unsent, to authorize again or end.
+        if (declined.ok) setDeclinedStep(payment ? 'payment' : step + 1);
+        return declined;
+      },
+      authorize: async (group: PreparedCircleGroup, agreed: boolean) => {
+        const p = group.prepared as Record<string, unknown>;
+        const signature = await signCirclePaidGroup(group.feePayer, p, (permit, preparationId) => permitUserFundedGroup(approvalId, index, permit, preparationId),
+          { runId: run.workflowRunId, consent: async () => agreed, recordConsent: () => consentUserFundedGroupUpgrade(approvalId, index, shown),
+            upgrade: (signed, preparationId) => upgradeUserFundedGroup(approvalId, index, signed, preparationId) }, { runId: run.workflowRunId });
+        return authorizeUserFundedGroup(approvalId, index, { kind: 'EVM_USER_OPERATION', signature });
+      },
+    };
+  };
   const ownerStepCircle = (index: number, step: number): OwnerStepCircleSteps<ClaimedProposal> => ({ ...circleSteps(index, step),
     prepare: () => prepareUserFundedGroup(approvalId, index, undefined, 'FLOFI_WALLET'), loadStep: () => continueWorkflowRunHandoff(approvalId) });
   /** Prepares one group on the server, asks the owner's wallet for exactly that, and relays the answer (verified by the server). */
@@ -326,7 +336,7 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
           const refusal = walletBatchRefusalCode(cause);
           if (refusal !== null && ownsAttempt && prepared.value.handout && request.id && typeof p.preparedAt === 'string') {
             const result = await reportUserFundedRefusal(approvalId, index, request.id, p.preparedAt, prepared.value.handout, refusal).catch(() => null);
-            if (result?.ok || result?.code === 'WORKFLOW_RUN_FALLBACK_UNAVAILABLE') return result;
+            if (result?.ok || result?.code === 'WORKFLOW_RUN_FALLBACK_UNAVAILABLE' || result?.code === 'BATCH_PAYMENT_WALLET_REFUSED') return result;
           }
           throw cause;
         }
@@ -347,7 +357,7 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
     }
     if (p.kind === 'SOLANA_SIGN_ALL') {
       const txs = (p.transactions as { unsignedTransaction: string }[]).map(t => t.unsignedTransaction);
-      return authorizeUserFundedGroup(approvalId, index, { kind: 'SOLANA_SIGN_ALL', transactions: await signSolanaGroup(prepared.value.feePayer, txs) });
+      return authorizeUserFundedGroup(approvalId, index, { kind: 'SOLANA_SIGN_ALL', transactions: await signSolanaGroup(prepared.value.feePayer, txs, run.workflowRunId) });
     }
     return { ok: false as const, code: 'USER_FUNDED_GROUP_NOT_PREPARABLE' };
   });
@@ -384,6 +394,7 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
   });
   const currentGroup = run.groups?.find(g => g.steps[0] <= run.currentStep && run.currentStep <= g.steps[1]) ?? null;
   const fallbackAt = currentGroup?.batchFallbackAt, fallbackReady = fallbackAt !== undefined && Date.parse(fallbackAt) <= Date.now();
+  const refusedEndsAt = refusedPaymentEndsAt(currentGroup);
   // "Try this step again" is offered exactly when the server would accept it (`run.resumable`, its own `resumeRefusal`: inside the run's
   // window, a confirm-mode or owner-step group's step only while BLOCKED, any other group only while BLOCKED and unsigned). Only a view without
   // that field falls back to this page's own reading: a confirm-mode step, an owner-step group's step, or a group stopped before anything was signed.
@@ -465,7 +476,7 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
       </div>
       {plan.userFunded?.available && <ol className="workflow-run-groups" aria-label={tr('Execution groups')}>
         {plan.userFunded.groups.map(g => <li key={g.index}>{tr('{0} on {1}', stepsOf(tr, g.stepFrom, g.stepTo), NETWORK[g.chain] ?? g.chain)}
-          {' · '}{tr(GROUP_HOW[g.strategy] ?? g.strategy)}{' · '}{tr(g.signing === 'UPFRONT' ? 'signed now' : 'signed when it becomes due')}
+          {' · '}{tr(flofiPaymentGroup(g) ? FLOFI_PAYMENT_HOW : GROUP_HOW[g.strategy] ?? g.strategy)}{' · '}{tr(g.signing === 'UPFRONT' ? 'signed now' : 'signed when it becomes due')}
           {g.awaitsDelivery !== null && <> · {tr('waits for the delivery of step {0}', String(g.awaitsDelivery + 1))}</>}
           {g.setup.includes('EVM_SMART_ACCOUNT_UPGRADE') && <> · {tr('your wallet upgrades this account inside the same confirmation (one time)')}</>}
           {/* ADR-0010 review C5: whether ETH or USDC pays this group's fee is decided when it is prepared; Circle then needs two signatures. */}
@@ -501,10 +512,10 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
       {(run.groups ?? []).map(g => <li key={g.index} data-group-state={g.state}>
         <span>{tr('{0} on {1}', stepsOf(tr, g.steps[0], g.steps[1]), NETWORK[g.chain] ?? g.chain)} · {tr(g.gasPayment?.upgrade
           ? 'Three signatures: the smart-account upgrade, a USDC permit for the fee, then the operation'
-          : g.gasPayment ? 'Two signatures: a USDC permit for the fee, then the operation' : g.solanaBatch ? GROUP_HOW.SOLANA_BATCH! : GROUP_HOW[g.strategy] ?? g.strategy)}</span>
+          : g.gasPayment ? 'Two signatures: a USDC permit for the fee, then the operation' : g.solanaBatch ? GROUP_HOW.SOLANA_BATCH! : flofiPaymentGroup(g) ? FLOFI_PAYMENT_HOW : GROUP_HOW[g.strategy] ?? g.strategy)}</span>
         <span className="workflow-run-state">{g.delivery?.state === 'AWAITING_DESTINATION' && (g.state === 'SUBMITTED' || g.state === 'UNCERTAIN') && awaited
           ? `${tr(EXECUTION_PHASE_LABEL.CONFIRMED_AT_SOURCE, tr(awaited.source))} · ${tr(EXECUTION_PHASE_LABEL.AWAITING_DESTINATION, tr(awaited.destination))}`
-          : tr(stateText(GROUP_STATE, g))}</span>
+          : tr(refusedInWallet(g) ? 'Refused in your wallet' : stateText(GROUP_STATE, g))}</span>
         {g.gasPaid?.sponsored || g.maxFee?.sponsorship === 'REQUIRED' && !g.gasPaid ? null : <span className="muted">{tr('Fees paid by {0}', short(g.feePayer))}</span>}
         {g.maxFee?.sponsorship === 'REQUIRED' && !g.gasPaid && <span className="muted">{tr('Sponsored network fee: FloFi offers to pay it (your wallet must support sponsored fees on this network)')}</span>}
         {/* ADR-0010: a fee the owner pays in a token names the token and who receives it — Circle (USDC permit cap) on EVM, Pimlico's Kora fee payer on Solana. */}
@@ -532,7 +543,11 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
     </ol>}
     {/* Owner requirement (FloFi Wallet + Circle): FloFi's own consent card, before FloFi Wallet is asked anything for a Circle-paid group. */}
     {consentOffer && <CircleConsentCard offer={consentOffer} network={NETWORK[`eip155:${consentOffer.chainId}`] ?? `eip155:${consentOffer.chainId}`} onAnswer={answerConsent}/>}
-    {declinedStep !== null && <p role="status">{tr(CIRCLE_CONSENT_DECLINE.DONE, String(declinedStep))}</p>}
+    {declinedStep !== null && <p role="status">{declinedStep === 'payment' ? tr(CIRCLE_PAYMENT_CONSENT.DONE) : tr(CIRCLE_CONSENT_DECLINE.DONE, String(declinedStep))}</p>}
+    {refusedEndsAt !== null && <p role="status" data-payment-refused="">{refusedEndsAt > Date.now()
+      ? tr('Your wallet refused this Batch Payment. FloFi never splits it into separate transfers. Check your wallet activity. You can end this workflow after {0}.',
+        new Date(refusedEndsAt).toLocaleTimeString(language, { hour: 'numeric', minute: '2-digit' }))
+      : tr('Your wallet refused this Batch Payment. FloFi never splits it into separate transfers. Check your wallet activity, then end this workflow and review it again.')}</p>}
     {fallbackAt && <div className="workflow-run-choice">
       <p role="status">{fallbackReady ? tr('Your wallet refused the batch. FloFi will check the network before you review and confirm each step separately.')
         : tr('Your wallet refused the batch. FloFi can check the network for separate confirmations after {0}.',
@@ -554,7 +569,8 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
       </div>)}
     {/* A user operation the owner signed that FloFi never relayed stays valid on chain (its delegator has no expiry) until the owner uses its nonce key. */}
     {/* Shown once the run can no longer relay it: ended, or halted AT that group (a halted run that may still resume would relay a later one when due). */}
-    {run.mode === 'USER_FUNDED' && !['RUNNING', 'ATTENTION'].includes(run.state) && (run.groups ?? []).filter(g => g.strategy === 'EVM_USER_OPERATION' && g.signed
+    {/* One that reached the chain (its transaction is listed) spent its nonce there, whatever its result: there is nothing left to cancel. */}
+    {run.mode === 'USER_FUNDED' && !['RUNNING', 'ATTENTION'].includes(run.state) && (run.groups ?? []).filter(g => g.strategy === 'EVM_USER_OPERATION' && g.signed && !g.submissions?.length
       && !['SUBMITTED', 'UNCERTAIN', 'RECONCILED'].includes(g.state) && (run.state !== 'HALTED' || g.index === currentGroup?.index)).map(g => {
       const label = stepsOf(tr, g.steps[0], g.steps[1]), sent = revocations[g.index];
       return <div key={`revoke-${g.index}`} className="workflow-run-choice">

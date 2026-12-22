@@ -435,9 +435,11 @@ test('PR #254 follow-up: a universal bridge applies a max price difference prese
   await expect(page.locator('.proposal-artifact')).toHaveCount(0);
   await expect(field).toHaveValue('2.5');
   await expect(form.getByRole('button', { name: '2.5%', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  // A typed value applies on Enter (never per keystroke); an invalid one is refused with its reason and never applied.
+  // BUILD-FLOFI-PRODUCT-FIX-006 (P03): a typed value applies after a pause, with no Enter or blur, once (never per keystroke); Enter on the applied
+  // value changes nothing; an invalid one is refused with its reason and never applied.
   await field.fill('3');
-  await expect(revision).toHaveAttribute('data-workflow-revision', '2');
+  await expect(revision).toHaveAttribute('data-workflow-revision', '3');
+  await expect(field).toBeFocused();
   await field.press('Enter');
   await expect(revision).toHaveAttribute('data-workflow-revision', '3');
   expect(await slippageBps()).toBe(300);

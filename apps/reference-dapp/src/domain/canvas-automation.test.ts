@@ -2,12 +2,18 @@
 // BUILD-FLOFI-AUTOMATION-CANVAS-001: the Automation card's rules — what it can prepare (from the engine's own routes), the input it submits
 // (the engine's own, valid by the engine's validator) and its one primary action (always an automation lifecycle operation).
 import { describe, expect, it } from 'vitest';
-import type { AssetRouteAction } from '../automations/assets';
+import { routeStrategy, type AssetRouteAction, type RouteAction } from '../automations/assets';
+import { nodeSemantics } from '../automations/binding';
 import { validateAutomationInput } from '../automations/definition';
 import type { CapabilityView, OccurrenceView, RuleView } from '../automations/views';
 import { CARD_ISSUE, CARD_TIME_ZONES, cardZone, automationCardInput, automationLinkIssue, canvasUnsupported, cardOfRule, cardSchedulePatch, checkAutomationCard, newAutomationCard, projectAutomationCardAction,
   routeIsRuleAction, validAutomationCard, type AutomationCard, type CardRoutes } from './canvas-automation';
+import { composeWorkflowBound } from '../engine/strategy-engine';
+import { routeOfToken, TOKEN_SALE_UNAVAILABLE, type AutomationToken } from './automation-token';
 import type { Workflow } from './initial-workflow';
+
+const BONK: AutomationToken = { network: 'solana', mint: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', decimals: 5, symbol: 'Bonk' };
+const CBBTC: AutomationToken = { network: 'base', mint: '0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf', decimals: 8, symbol: 'cbBTC' };
 
 const NOW = Date.UTC(2026, 0, 5, 12);
 const node = (nodeId: string, dependencies: string[] = []) => ({ nodeId, dependencies, actionType: 'asset.swap.exact-input' });
@@ -96,7 +102,8 @@ describe('Automation card: an existing automation is shown as it is', () => {
     expect(canvasUnsupported(rule())).toBeNull();
     expect(canvasUnsupported(rule({ executionMode: 'DELEGATED_WITH_LIMITS' }))).toMatch(/Automatic within limits/);
     expect(canvasUnsupported(rule({ source: { workflowId: 'w', version: 2 } }))).toMatch(/saved workflow/);
-    expect(canvasUnsupported(rule({ kind: 'DAILY_WATCH', action: null as unknown as RuleView['action'], watch: { assets: [], tokens: [{ mint: 'm', symbol: 'X' }] as never } }))).toMatch(/token by address/);
+    // A token by its network and address is a subject of the card like any other: only its own fields decide what it shows.
+    expect(canvasUnsupported(rule({ kind: 'DAILY_WATCH', action: null as unknown as RuleView['action'], watch: { assets: [], tokens: [BONK] } }))).toBeNull();
   });
   it('asks only for the schedule change the engine supports, and for none on a rule it cannot change', () => {
     const shown = cardOfRule(rule(), owner, 'abcdef0123456789');
@@ -117,6 +124,70 @@ describe('Automation card: an existing automation is shown as it is', () => {
     expect(validAutomationCard(good)).toEqual(good);
     for (const bad of [null, [], { ...good, version: 2 }, { ...good, kind: 'DELEGATED' }, { ...good, time: '25:00' }, { ...good, watch: ['ETH', 'ETH'] }, { ...good, ruleId: 'rule-1' }, { ...good, owner }, { ...good, key: 'x' }, { ...good, position: { x: 'a', y: 1 } }])
       expect(validAutomationCard(bad)).toBeNull();
+  });
+});
+
+describe('Automation card: any token by its network and address', () => {
+  const workflow = flow([node('swap')]), owner = 'eip155:' + 'a'.repeat(40);
+  const unobserved: CapabilityView = { ...capabilities, tokenRoute: { network: 'solana', networkLabel: 'Solana', executable: true, reason: null, fundsClass: 'REAL_FUNDS' } };
+  const caps: CapabilityView = { ...unobserved, tokenPrices: { source: 'coingecko', maxAgeSeconds: 900, minCheckEveryMinutes: 5 } };
+  const buyOf = (token: AutomationToken, patch: object = {}): RouteAction => ({ asset: 'TOKEN', token, side: 'BUY', network: token.network, amount: '10', slippageBps: 50, ...patch });
+  const checked = (patch: Partial<AutomationCard>, step: RouteAction | null = null, c = caps) => checkAutomationCard(card(patch), workflow, new Map([['swap', step]]), c, NOW);
+  it.each([['Base', CBBTC], ['Solana', BONK]])('a recurring purchase of a %s token carries its exact network and address', (_network, token) => {
+    const result = checked({ target: 'swap' }, buyOf(token));
+    expect(result).toMatchObject({ ok: true, input: { kind: 'SCHEDULED_DCA', action: { kind: 'ROUTE', asset: 'TOKEN', token, side: 'BUY', network: token.network, amount: '10', slippageBps: 50 } } });
+    if (result.ok) expect(validateAutomationInput(result.input, NOW).ok).toBe(true);
+  });
+  it('a trigger on a token prepares that token or nothing; another token, or the listed asset beside it, is refused', () => {
+    const trigger = { kind: 'PRICE_TRIGGER' as const, threshold: '0.00001' };
+    expect(checked({ ...trigger, token: BONK })).toMatchObject({ ok: true, input: { action: null, condition: { asset: 'TOKEN', token: BONK, threshold: '0.00001' } } });
+    expect(checked({ ...trigger, token: BONK, target: 'swap' }, buyOf(BONK))).toMatchObject({ ok: true, input: { action: { asset: 'TOKEN', token: BONK } } });
+    for (const [token, step] of [[BONK, buyOf(CBBTC)], [{ ...CBBTC, network: 'ethereum' as const }, buyOf(CBBTC)], [undefined, buyOf(BONK)], [BONK, route]] as const)
+      expect(checked({ ...trigger, token, target: 'swap' }, step).ok).toBe(false);
+    expect(checked({ ...trigger, token: null })).toEqual({ ok: false, issue: CARD_ISSUE.TOKEN_REQUIRED });
+  });
+  it('an exact token that is also a listed asset is prepared by that listed step, as that token; another network or token is refused', () => {
+    const weth = { network: 'base' as const, mint: '0x4200000000000000000000000000000000000006', decimals: 18, symbol: 'WETH' };
+    const sol = { network: 'solana' as const, mint: 'So11111111111111111111111111111111111111112', decimals: 9, symbol: 'SOL' };
+    const listed = (asset: 'WETH' | 'SOL', network: 'base' | 'solana', side: 'BUY' | 'SELL' = 'BUY') => ({ asset, side, network, amount: '10', slippageBps: 50 }) as RouteAction;
+    for (const [token, step] of [[weth, listed('WETH', 'base')], [sol, listed('SOL', 'solana')], [weth, listed('WETH', 'base', 'SELL')]] as const) {
+      const result = checked({ kind: 'PRICE_TRIGGER', threshold: '1', token, target: 'swap' }, step);
+      expect(result, token.symbol).toMatchObject({ ok: true, input: { condition: { asset: 'TOKEN', token }, action: { asset: 'TOKEN', token, side: step.side, network: token.network, amount: '10' } } });
+      if (result.ok) expect(validateAutomationInput(result.input, NOW).ok).toBe(true);
+      // The very same Canvas step: the engine composes one identical node from the listed asset and from the token's address.
+      const own = routeOfToken(step, token)!, node = (action: RouteAction) => { const strategy = routeStrategy(action); const composed = strategy.ok ? composeWorkflowBound(strategy.strategy, undefined) : null;
+        return composed?.ok ? nodeSemantics(composed.steps[0]!.workflow.nodes.find(item => !item.actionType.startsWith('mock-'))!) : null; };
+      expect(node(own)).toBe(node(step)); expect(node(own)).not.toBeNull();
+    }
+    for (const [token, step] of [[{ ...weth, network: 'arbitrum-one' as const }, listed('WETH', 'base')], [CBBTC, listed('WETH', 'base')], [BONK, listed('SOL', 'solana')], [{ ...sol, decimals: 8 }, listed('SOL', 'solana')]] as const)
+      expect(checked({ kind: 'PRICE_TRIGGER', threshold: '1', token, target: 'swap' }, step).ok).toBe(false);
+  });
+  it('a daily watch reports listed assets and tokens together, three at most', () => {
+    const watch = { kind: 'DAILY_WATCH' as const, frequency: 'DAILY' as const };
+    expect(checked({ ...watch, watch: ['ETH'], tokens: [BONK, CBBTC] })).toMatchObject({ ok: true, input: { watch: { assets: ['ETH'], tokens: [BONK, CBBTC] } } });
+    expect(checked({ ...watch, watch: [], tokens: [BONK] })).toMatchObject({ ok: true, input: { watch: { assets: [], tokens: [BONK] } } });
+    expect(checked({ ...watch, watch: ['ETH', 'BTC'], tokens: [BONK, CBBTC] }).ok).toBe(false);
+  });
+  it('refuses what this deployment cannot observe or hand over, and a sale the engine cannot store', () => {
+    expect(checked({ kind: 'PRICE_TRIGGER', threshold: '1', token: BONK }, null, unobserved).ok).toBe(false);
+    expect(checked({ target: 'swap' }, buyOf(BONK), { ...caps, tokenRoute: { ...caps.tokenRoute!, executable: false, reason: 'AUTOMATION_WALLET_NAMESPACE_MISMATCH' } }).ok).toBe(false);
+    expect(checked({ kind: 'PRICE_TRIGGER', threshold: '1', token: BONK, target: 'swap' }, buyOf(BONK, { side: 'SELL' }))).toEqual({ ok: false, issue: TOKEN_SALE_UNAVAILABLE });
+    expect(checked({ target: 'swap' }, buyOf(BONK, { side: 'SELL' }))).toEqual({ ok: false, issue: TOKEN_SALE_UNAVAILABLE });
+  });
+  it('shows a rule’s own token, and restores it exactly; a card stored before tokens keeps its former shape', () => {
+    const trigger = cardOfRule(rule({ kind: 'PRICE_TRIGGER', schedule: null, condition: { type: 'PRICE_BELOW', asset: 'TOKEN', token: CBBTC, threshold: '90000', reference: null, percent: null, effectiveThreshold: '90000', checkEveryMinutes: 15 } }), owner, 'abcdef0123456789');
+    expect(trigger.token).toEqual(CBBTC); expect(validAutomationCard(JSON.parse(JSON.stringify(trigger)))).toEqual(trigger);
+    const watch = cardOfRule(rule({ kind: 'DAILY_WATCH', watch: { assets: ['ETH'], tokens: [BONK] } }), owner, 'abcdef0123456789');
+    expect(watch).toMatchObject({ watch: ['ETH'], tokens: [BONK] }); expect(validAutomationCard(JSON.parse(JSON.stringify(watch)))).toEqual(watch);
+    expect(validAutomationCard(card())).not.toHaveProperty('token'); expect(validAutomationCard({ ...card(), token: null })).toMatchObject({ token: null });
+    for (const bad of [{ ...BONK, mint: 'nope' }, { ...CBBTC, mint: CBBTC.mint.toUpperCase() }, { ...BONK, network: 'polygon' }, { ...BONK, decimals: 1.5 }, { ...BONK, symbol: 'a\u202Eb' }, 'BONK'])
+      expect(validAutomationCard({ ...card(), token: bad })).toBeNull();
+    for (const tokens of [[BONK], [BONK, BONK], 'BONK']) expect(validAutomationCard({ ...card({ watch: ['ETH', 'BTC', 'SOL'] }), tokens })).toBeNull();
+  });
+  it('draws the link of a token rule only to a swap of the same token on the same network', () => {
+    const action = { network: 'base', side: 'BUY', amount: '10', inputAsset: 'USDC', outputAsset: 'cbBTC', slippageBps: 50, token: CBBTC } as unknown as RuleView['action'];
+    expect(routeIsRuleAction(buyOf(CBBTC), action)).toBe(true);
+    for (const other of [buyOf(BONK), buyOf({ ...CBBTC, network: 'ethereum' }), buyOf(CBBTC, { side: 'SELL' }), buyOf(CBBTC, { amount: '11' })]) expect(routeIsRuleAction(other, action)).toBe(false);
   });
 });
 

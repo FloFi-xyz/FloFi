@@ -24,6 +24,8 @@ export type FloFiSolanaWallet = StandardWallet & { readonly version: '1.0.0'; re
 /** Solana mainnet only: FloFi Wallet never advertises or signs for Devnet or Testnet (refused as FLOFI_WALLET_NETWORK_UNSUPPORTED). */
 export const FLOFI_SOLANA_CHAINS: readonly SolanaWalletChain[] = Object.freeze(['solana:mainnet']);
 export const FLOFI_WALLET_NAME = 'FloFi Wallet';
+/** Whether a chosen Solana wallet's name is one of FloFi Wallet's entries ("FloFi Wallet", or "FloFi Wallet <address>" when the account has several). */
+export const isFloFiSolanaWalletName = (name: string | null | undefined): boolean => name === FLOFI_WALLET_NAME || Boolean(name?.startsWith(`${FLOFI_WALLET_NAME} `));
 const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const FEATURES = ['solana:signTransaction', 'solana:signMessage'] as const;
 

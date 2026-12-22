@@ -2,21 +2,24 @@
 import { describe, expect, it } from 'vitest';
 import { FLOFI_WALLET_BRIDGE_ISSUE, floFiWalletBridgeIssue } from './flofi-wallet-bridge';
 import { translate } from '../i18n/translate';
+import { routerNetworksOf } from './router-authoring';
 import { SIGNING_FLOWS } from '../wallet/flofi-signing';
 
 const base = { kind: 'router', signerIsFloFiWallet: true, groupedRun: false, executing: false, ecosystem: 'evm' } as const;
 
 describe('FloFi Wallet and bridges (BUILD-FLOFI-BETA-CRITICAL-RECOVERY-001, incident 9)', () => {
-  it('names the limitation before Simulate for a Router or universal bridge FloFi Wallet would sign', () => {
-    expect(floFiWalletBridgeIssue(base)).toBe(FLOFI_WALLET_BRIDGE_ISSUE.evm);
-    expect(floFiWalletBridgeIssue({ ...base, kind: 'universal' })).toBe(FLOFI_WALLET_BRIDGE_ISSUE.evm);
+  it('P05: a Router or universal bridge from an EVM network is signed by FloFi Wallet; a Solana step on the EVM-only Router is named before Simulate', () => {
+    expect(floFiWalletBridgeIssue(base)).toBeNull();
+    expect(floFiWalletBridgeIssue({ ...base, kind: 'universal' })).toBeNull();
     // BUILD-FLOFI-MULTICHAIN-COVERAGE-001 (P03): a Solana-source universal bridge (Relay or Mayan) is a flow FloFi Wallet binds.
     expect(floFiWalletBridgeIssue({ ...base, kind: 'universal', ecosystem: 'solana' })).toBeNull();
     expect(floFiWalletBridgeIssue({ ...base, kind: 'router', ecosystem: 'solana' })).toBe(FLOFI_WALLET_BRIDGE_ISSUE.solana);
   });
-  it('names a later bridge of a step-by-step workflow before its first step (wallet-execution review)', () => {
+  it('names a later bridge FloFi Wallet cannot sign before the first step of a step-by-step workflow (wallet-execution review)', () => {
     const later = [{ kind: 'public', chainId: 'eip155:8453' }, { kind: 'router', chainId: 'eip155:8453' }];
-    expect(floFiWalletBridgeIssue({ ...base, kind: 'public', laterSteps: later })).toBe(FLOFI_WALLET_BRIDGE_ISSUE.laterEvm);
+    const laterSolana = [{ kind: 'router', chainId: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp' }];
+    // P05: a later bridge from an EVM network is signed by the same FloFi Wallet.
+    expect(floFiWalletBridgeIssue({ ...base, kind: 'public', laterSteps: later })).toBeNull();
     // A later Solana-source universal bridge is signable by FloFi Wallet (P03); a later Solana Router step would not be.
     expect(floFiWalletBridgeIssue({ ...base, kind: 'solana-swap', ecosystem: 'solana', laterSteps: [{ kind: 'universal', chainId: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp' }] }))
       .toBeNull();
@@ -25,11 +28,16 @@ describe('FloFi Wallet and bridges (BUILD-FLOFI-BETA-CRITICAL-RECOVERY-001, inci
     // A bridge signed from the other ecosystem is not signed by this FloFi Wallet; unknown kinds and grouped runs stay silent.
     expect(floFiWalletBridgeIssue({ ...base, kind: 'public', laterSteps: [{ kind: 'universal', chainId: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp' }] })).toBeNull();
     expect(floFiWalletBridgeIssue({ ...base, kind: 'public', laterSteps: [{ kind: null, chainId: 'eip155:8453' }] })).toBeNull();
-    expect(floFiWalletBridgeIssue({ ...base, kind: 'public', groupedRun: true, laterSteps: later })).toBeNull();
+    expect(floFiWalletBridgeIssue({ ...base, kind: 'solana-swap', ecosystem: 'solana', groupedRun: true, laterSteps: laterSolana })).toBeNull();
   });
-  it('mirrors the server: the universal Solana-source bridge is the only bridge flow FloFi Wallet can bind', () => {
-    expect(Object.keys(SIGNING_FLOWS).filter(flow => /router|bridge|universal|across|relay/i.test(flow))).toEqual(['universal-solana-bridge']);
-    expect(SIGNING_FLOWS['universal-solana-bridge'].ecosystem).toBe('solana');
+  it('mirrors the server: FloFi Wallet binds the universal router from both ecosystems and the certified Router on every mainnet route, never a testnet one', () => {
+    const flows = Object.keys(SIGNING_FLOWS).filter(flow => /router|bridge|universal|across|relay/i.test(flow));
+    expect(flows.sort()).toEqual(['universal-evm-bridge', 'universal-solana-bridge',
+      ...routerNetworksOf('mainnet').map(network => network === 'mainnet' ? 'crosschain-router' : `crosschain-router-${network}`)].sort());
+    expect(flows.filter(flow => SIGNING_FLOWS[flow as keyof typeof SIGNING_FLOWS].ecosystem === 'solana')).toEqual(['universal-solana-bridge']);
+  });
+  it('still names Jupiter Perps, which FloFi Wallet cannot sign', () => {
+    expect(floFiWalletBridgeIssue({ ...base, kind: 'solana-perps', ecosystem: 'solana' })).toBe(FLOFI_WALLET_BRIDGE_ISSUE.perps);
   });
   it.each([
     ['another wallet signs', { signerIsFloFiWallet: false }],
@@ -48,12 +56,12 @@ describe('FloFi Wallet and bridges (BUILD-FLOFI-BETA-CRITICAL-RECOVERY-001, inci
       expect(pt).toContain('FloFi Wallet');
     }
   });
-  it('BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: names a current or later Kamino Lend / Jupiter Lend step before step 1 when FloFi Wallet would sign', () => {
+  it('P05: a current or later Kamino Lend / Jupiter Lend step is signed by FloFi Wallet', () => {
     const lending = { kind: 'solana-lending', signerIsFloFiWallet: true, groupedRun: false, executing: false, ecosystem: 'solana' as const };
-    expect(floFiWalletBridgeIssue(lending)).toBe(FLOFI_WALLET_BRIDGE_ISSUE.lending);
-    // Swap (Jupiter, signable by FloFi Wallet) → Supply (Kamino Lend): named on the swap, before anything is signed.
+    expect(floFiWalletBridgeIssue(lending)).toBeNull();
+    // Swap (Jupiter) → Supply (Kamino Lend): both signed by the same FloFi Wallet.
     expect(floFiWalletBridgeIssue({ ...lending, kind: 'solana-swap', laterSteps: [{ kind: 'solana-lending', chainId: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp' }] }))
-      .toBe(FLOFI_WALLET_BRIDGE_ISSUE.laterLending);
+      .toBeNull();
     expect(floFiWalletBridgeIssue({ ...lending, kind: 'solana-swap' })).toBeNull();
     // Another wallet, a grouped run or a step already executing: never.
     expect(floFiWalletBridgeIssue({ ...lending, signerIsFloFiWallet: false })).toBeNull();

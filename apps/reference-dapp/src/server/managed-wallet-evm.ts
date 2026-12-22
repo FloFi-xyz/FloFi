@@ -18,7 +18,7 @@ import { arbitrumRpcUrl } from './arbitrum-mainnet.ts';
 import { ethereumRpcUrl } from './ethereum-mainnet.ts';
 import { ROBINHOOD_MAINNET_HARNESS, robinhoodRpcUrl } from './robinhood-mainnet.ts';
 import { catalogNetworkOfChain, type CatalogNetworkId, type CatalogNetworkMode, type CatalogNetworkRuntime } from './catalog-networks.ts';
-import { decodeSignedEip1559, type ManagedEvmTransaction } from './managed-signing.ts';
+import { decodeSignedEip1559, type ManagedEvmTransaction } from './managed-evm-transaction.ts';
 import type { Rpc } from './public-testnet-service.ts';
 import { assertExecutionEnabled } from './execution-guard.ts';
 
@@ -102,6 +102,17 @@ export function createManagedWalletEvm(input: { readonly env: Env; readonly mode
         const priority = quantity(await rpc('eth_maxPriorityFeePerGas', []), 'FLOFI_WALLET_NETWORK_READ_FAILED');
         return { maxFeePerGas: hex(base * 2n + priority), maxPriorityFeePerGas: hex(priority) };
       } catch (cause) { throw new Error('FLOFI_WALLET_NETWORK_READ_FAILED', { cause }); }
+    },
+    /**
+     * Whether `broadcast` may send on this network at all: the same gates it checks first, read before the owner is asked to sign. A bridge or a
+     * swap can be open under its own flow's gate while its source network's owner execution is off; without this the owner would confirm a
+     * transaction FloFi then refuses to send. It sends nothing and `broadcast` keeps its own check.
+     */
+    async broadcastReady(chainId: unknown): Promise<true> {
+      assertExecutionEnabled(input.env);
+      const { network: n, mode } = network(chainId);
+      if (!n.ownerExecutionEnabled(mode, input.env)) fail('OWNER_EXECUTION_NOT_ENABLED');
+      return true;
     },
     /**
      * Broadcasts `raw` once if it is exactly `expected` (the re-resolved attempt), signed by its owner, on an owner-enabled network.

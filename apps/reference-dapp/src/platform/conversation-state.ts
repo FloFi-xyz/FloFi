@@ -378,9 +378,6 @@ const FAMILIES: readonly (readonly [RegExp, Plain])[] = [
   [/^SOLANA_BATCH_PAYMENT_(?:TRANSACTION_CHANGED|ANSWER_MISMATCH|MANIFEST_MISMATCH)$/, { EN: 'The transaction your wallet signed is not exactly the one FloFi reviewed, ' +
       'so nothing was sent. Review again.',
     PT: 'A transação que a sua carteira assinou não é exatamente a que o FloFi revisou, então nada foi enviado. Revise de novo.' }],
-  [/^FLOFI_WALLET_SOLANA_BATCH_PAYMENT_UNSUPPORTED$/, { EN: 'FloFi Wallet cannot sign a Solana Batch Payment yet. Connect Phantom or Solflare to sign it. Nothing was ' +
-      'signed or sent.',
-    PT: 'A FloFi Wallet ainda não assina um pagamento em lote na Solana. Conecte a Phantom ou a Solflare para assinar. Nada foi assinado nem enviado.' }],
   [/^SOLANA_BATCH_PAYMENT_[A-Z_]+$/, { EN: 'FloFi could not prepare this Solana Batch Payment. Nothing was signed or sent.',
     PT: 'O FloFi não conseguiu preparar este Pagamento em lote na Solana. Nada foi assinado nem enviado.' }],
   [/^WALLET_BATCH_PARTIALLY_EXECUTED$/, { EN: 'Your wallet sent this batch as several transactions and only some of them succeeded, so part of it executed. FloFi records '

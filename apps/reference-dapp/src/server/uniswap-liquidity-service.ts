@@ -38,6 +38,7 @@ import { validateArtifact } from '@defi-workflow-engine/workflow-contracts/schem
 import { utf8, type ExecutionStorage } from '@defi-workflow-engine/reference-executor';
 import { catalogTokenPolicy, verifyCatalogToken, verifyOwnerSubmission, type Rpc, type StockQuoteState } from './public-testnet-service.ts';
 import { swapProfile, type CatalogSwapProfile } from '../domain/public-testnet-swap.ts';
+import { refusalNote } from '../domain/wallet-nonce.ts';
 import { nitroGasLimit, nitroMaxFeePerGas, nitroPostingGas } from './arbitrum-fees.ts';
 import { createUniswapPositionRuntime, isUniswapPositionLog, uniswapPositionNeedsObservation, validateUniswapPositionLog, type UniswapPositionPoolRuntime,
   type UniswapPositionRecord, type UniswapPositionReview } from './uniswap-position-service.ts';
@@ -981,7 +982,7 @@ export function createUniswapLiquidityService(input: { readonly storage: Executi
       // BUILD-P0-MAINNET-EXECUTION-RELIABILITY (security review): after an unknown wallet outcome only a proven refusal concludes the attempt, and a
       // refusal is named by the server, never by a client label.
       if (!diagnostic.invoked && attempt.state === 'SUBMISSION_RESULT_UNKNOWN') fail('UNISWAP_DIAGNOSTIC_NOT_PRE_SUBMISSION');
-      const note = refused ? 'UNISWAP_REJECTED' : diagnostic.code;
+      const note = refused ? refusalNote('UNISWAP', error!.code as number) : diagnostic.code;
       return save(replaceAttempt({ ...record, authorization: null, error: note }, { ...attempt, state: 'CANCELLED', note }));
     }); },
     /** Read-only observation and reconciliation (API and worker). There is no send path here. */

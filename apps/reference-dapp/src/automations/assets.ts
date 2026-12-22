@@ -19,9 +19,9 @@
  *
  * The stablecoin network funds a purchase and receives a sale. Both sides use native Bitcoin only.
  *
- * CG-008: a Solana token named by its exact mint (`asset: 'TOKEN'`) trades through CG-005's native Jupiter swap: BUY spends USDC for
- * `mint@decimals`, SELL spends `mint@decimals` for USDC, on Solana mainnet only. The mint, its token program and its decimals are verified on chain
- * at Simulate, before the owner signs; nothing here is a quote.
+ * CG-008: a token named by its exact network and address (`asset: 'TOKEN'`). On Solana it trades through CG-005's native Jupiter swap: BUY spends USDC
+ * for `mint@decimals`, SELL spends `mint@decimals` for USDC. On an EVM network it trades against that network's stablecoin only when the official
+ * catalog lists exactly that contract and decimals. Its identity is verified on chain at Simulate, before the owner signs; nothing here is a quote.
  */
 import { BITCOIN_ORIGIN_RELAY_OUTPUTS, UNIVERSAL_SOURCE_NETWORK_KEYS, isUniversalAccountSource } from '@defi-workflow-engine/workflow-contracts';
 import { exactCatalogSymbol } from '../domain/asset-catalogs.ts';
@@ -119,6 +119,8 @@ export function spendOf(strategy: StrategySpec): { readonly asset: string; reado
   if (strategy.action === 'bridge' && bitcoinRoute(strategy)) return { asset: strategy.asset === 'BTC' ? 'BTC' : bitcoinRoute(strategy)!.quote, amount: strategy.amount };
   return strategy.action === 'swap' ? { asset: strategy.inputAsset, amount: strategy.amount } : null;
 }
+/** The spent asset a proposal can record (the store's own rule, migration 0010): a plain letter symbol. A token bound by its mint is not one. */
+export const recordableSpend = (asset: string): boolean => /^[A-Za-z]{2,10}$/.test(asset);
 /** The asset a swap trades against its quote (ETH, WETH or SOL), whichever side it is on, or null for another swap. */
 export function tradedAssetOf(strategy: StrategySpec): TradedAsset | null {
   if (bitcoinRoute(strategy)) return 'BTC';

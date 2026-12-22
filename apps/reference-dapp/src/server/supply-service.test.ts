@@ -152,6 +152,57 @@ describe('Supply service lifecycle',()=>{
    const failed=await service.walletFailure(run.id,refused);expect(failed.notSubmitted).toBe(true);expect(failed.attempts[0]?.state).toBe('NOT_FOUND');expect(failed.evidence).toBeNull();
  }));
 
+ /** The owner declined exactly the request the wallet was handed (EIP-1193 4001): the wallet itself says nothing was sent. */
+ const declined=(service:ReturnType<typeof createSupplyService>,id:string,transaction:unknown)=>service.walletFailure(id,{invoked:true,transaction,code:'SUPPLY_WALLET_REQUEST_REFUSED',rejectionCode:4001,error:{code:4001},
+   calls:[{method:'WALLET_SUBMISSION',submission:true,params:[transaction],error:{code:4001,message:'User rejected'}}]} as never);
+ it('P05: a declined Supply (allowance in place) is prepared again at its own nonce and sent once; it never ends the wallet\'s later requests',async()=>fixture(async({model,dir,service})=>{
+   model.state.allowance=10000000n;const run=await service.simulate(workflow,SUPPLY_OWNER);await service.review(run.id,run.review.commitment,workflow);
+   const begin=await service.begin(run.id,SUPPLY_OWNER,workflow);expect(begin.step).toBe('SUPPLY');await service.handoff(run.id,'SUPPLY');
+   expect((await declined(service,run.id,begin.transaction)).notSubmitted).toBe(true);
+   // A Review that names no recovery still cannot take the reserved nonce.
+   const other=await service.simulate(workflow,SUPPLY_OWNER);await service.review(other.id,other.review.commitment,workflow);
+   await expect(service.begin(other.id,SUPPLY_OWNER,workflow)).rejects.toThrow('NONCE_ALREADY_RESERVED');
+   const restarted=createSupplyService({rpc:model.rpc,journalDir:dir,provenance:'MOCKED'}),fresh=await restarted.recoverReview(run.id);
+   expect(fresh).toMatchObject({recoveryOf:run.id,attempts:[]});await expect(restarted.begin(fresh.id,SUPPLY_OWNER,workflow)).rejects.toThrow('REVIEW_REQUIRED');
+   await restarted.review(fresh.id,fresh.review.commitment,workflow);const retry=await restarted.begin(fresh.id,SUPPLY_OWNER,workflow);
+   expect(retry.step).toBe('SUPPLY');expect(retry.transaction).toEqual(begin.transaction);expect(model.transactions).toHaveLength(0);
+   await restarted.handoff(fresh.id,'SUPPLY');const hash=await model.rpc('MOCK_submit',[retry.transaction]) as string;await restarted.report(fresh.id,'SUPPLY',{kind:'HASH',hash});
+   expect((await restarted.observe(fresh.id)).verdict).toBe('RECONCILED');expect(model.transactions).toHaveLength(1);
+   await expect(restarted.recoverReview(run.id)).rejects.toThrow();
+ }));
+ it('P05: a Supply declined after its approval confirmed is prepared again alone; the confirmed approval is never repeated',async()=>fixture(async({model,service})=>{
+   const run=await service.simulate(workflow,SUPPLY_OWNER);await service.review(run.id,run.review.commitment,workflow);
+   const approval=await service.begin(run.id,SUPPLY_OWNER,workflow);await service.handoff(run.id,'APPROVAL');
+   await service.report(run.id,'APPROVAL',{kind:'HASH',hash:await model.rpc('MOCK_submit',[approval.transaction]) as string});await service.observe(run.id);
+   const supply=await service.begin(run.id,SUPPLY_OWNER,workflow);expect(supply.step).toBe('SUPPLY');await service.handoff(run.id,'SUPPLY');await declined(service,run.id,supply.transaction);
+   const fresh=await service.recoverReview(run.id);expect(fresh.review.approvalRequired).toBe(false);expect(fresh.review.transactions).toHaveLength(1);
+   await service.review(fresh.id,fresh.review.commitment,workflow);const retry=await service.begin(fresh.id,SUPPLY_OWNER,workflow);
+   expect(retry.step).toBe('SUPPLY');expect(retry.transaction).toEqual(supply.transaction);expect(model.transactions).toHaveLength(1);
+ }));
+ it('P05: an approval declined once, then confirmed in the continued run, is followed by its Supply at the next nonce',async()=>fixture(async({model,service})=>{
+   const run=await service.simulate(workflow,SUPPLY_OWNER);await service.review(run.id,run.review.commitment,workflow);
+   const first=await service.begin(run.id,SUPPLY_OWNER,workflow);await service.handoff(run.id,'APPROVAL');await declined(service,run.id,first.transaction);
+   const fresh=await service.recoverReview(run.id);await service.review(fresh.id,fresh.review.commitment,workflow);
+   for(const step of ['APPROVAL','SUPPLY'] as const){
+     const begin=await service.begin(fresh.id,SUPPLY_OWNER,workflow);expect(begin.step).toBe(step);await service.handoff(fresh.id,step);
+     await service.report(fresh.id,step,{kind:'HASH',hash:await model.rpc('MOCK_submit',[begin.transaction]) as string});await service.observe(fresh.id);
+   }
+   expect((await service.load(fresh.id)).verdict).toBe('RECONCILED');expect(model.transactions).toHaveLength(2);
+ }));
+ it('P05: the declined Supply is not taken over once the wallet used its nonce or the allowance is gone',async()=>fixture(async({model,service})=>{
+   model.state.allowance=10000000n;const run=await service.simulate(workflow,SUPPLY_OWNER);await service.review(run.id,run.review.commitment,workflow);
+   const begin=await service.begin(run.id,SUPPLY_OWNER,workflow);await service.handoff(run.id,'SUPPLY');await declined(service,run.id,begin.transaction);
+   model.state.nonce=1;await expect(service.recoverReview(run.id)).rejects.toThrow('STATE_CHANGED');
+   model.state.nonce=0;model.state.allowance=0n;await expect(service.recoverReview(run.id)).rejects.toThrow('STATE_CHANGED');expect(model.transactions).toHaveLength(0);
+ }));
+ it('P05: an approval declined over a smaller earlier allowance is prepared again too',async()=>fixture(async({model,service})=>{
+   model.state.allowance=4000000n;const run=await service.simulate(workflow,SUPPLY_OWNER);expect(run.review.approvalRequired).toBe(true);await service.review(run.id,run.review.commitment,workflow);
+   const begin=await service.begin(run.id,SUPPLY_OWNER,workflow);expect(begin.step).toBe('APPROVAL');await service.handoff(run.id,'APPROVAL');await declined(service,run.id,begin.transaction);
+   const fresh=await service.recoverReview(run.id);await service.review(fresh.id,fresh.review.commitment,workflow);
+   expect((await service.begin(fresh.id,SUPPLY_OWNER,workflow)).transaction).toEqual(begin.transaction);
+   model.state.allowance=5000000n;await expect(service.recoverReview(run.id)).rejects.toThrow('STATE_CHANGED');expect(model.transactions).toHaveLength(0);
+ }));
+
  it('bounds public read throttling retries without releasing a wallet request',async()=>{
    const dir=await mkdtemp(join(tmpdir(),'build012a-rpc-')),priorJournal=process.env.GRYLOO_SUPPLY_JOURNAL,priorHarness=process.env.GRYLOO_SUPPLY_HARNESS;
    const methods:string[]=[];process.env.GRYLOO_SUPPLY_JOURNAL=dir;delete process.env.GRYLOO_SUPPLY_HARNESS;

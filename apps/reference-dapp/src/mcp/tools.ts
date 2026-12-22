@@ -154,7 +154,7 @@ export const MCP_INSTRUCTIONS = `FloFi's official production website is ${FLOFI_
   'Each recipient counts as one step of the 8-step budget: a result\'s stepCount counts these payments (its legs), and `batchPayments` names each ' +
   'batch as the one step it is. It executes only as one atomic authorization of the owner\'s own wallet (every payment, or none), never step by ' +
   'step; a wallet or deployment that cannot do that refuses it (BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE). On Solana the batch is one transaction the ' +
-  'owner signs in Phantom or Solflare on the FloFi approval page. ' +
+  'owner signs in FloFi Wallet, Phantom or Solflare on the FloFi approval page. ' +
   'When a result carries `display` lines, show those amounts verbatim in the person\'s language; never re-round or convert those amounts yourself. ' +
   // CG-007: Market Intelligence over CoinGecko's onchain data (read only).
   'For market questions use discover_tokens, research_token, compare_tokens (2 to 4, including across networks) and analyze_portfolio for linked wallets. ' +
@@ -505,7 +505,7 @@ const BATCH_EXECUTION_NOTE = 'A Batch Payment runs only as ONE atomic authorizat
   'operation): every payment settles, or none does. It is never confirmed payment by payment and never split into separate transfers; the owner\'s wallet ' +
   'pays every fee. Any other step runs in order, each group after the previous one reconciled.';
 /** KAN-20: the same rule for a Solana Batch Payment: one owner-signed Solana transaction. */
-const SOLANA_BATCH_EXECUTION_NOTE = 'A Solana Batch Payment runs only as ONE Solana transaction signed by the owner\'s own wallet (Phantom or Solflare): every ' +
+const SOLANA_BATCH_EXECUTION_NOTE = 'A Solana Batch Payment runs only as ONE Solana transaction signed by the owner\'s own wallet (FloFi Wallet, Phantom or Solflare): every ' +
   'payment settles, or none does. It is never confirmed payment by payment and never split into separate transfers; the owner\'s wallet pays the network fee ' +
   'and any token-account deposit in SOL. Any other step runs in order, each group after the previous one reconciled.';
 /** The execution notes of a workflow's batches: the EVM note for an EVM batch, the Solana note for a Solana batch (EVM-only results keep their text). */

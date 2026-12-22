@@ -30,13 +30,14 @@ import { networkScope } from '../server/network-scope.ts';
 import type { GrantView } from '../delegation/authority.ts';
 import { authorizationPlan, type AuthorizationPlan, type DelegationFacts } from './authorization-plan.ts';
 import type { RunRecord, RunStepRecord, VerifiedDecline, WorkflowRunStore } from './pg-store.ts';
-import { declineProofFacts, proveDeclinedBatchUnsent } from '../user-funded/decline-proof.ts';
+import { declineProofFacts, proveDeclinedBatchUnsent, sendsNativeValue } from '../user-funded/decline-proof.ts';
 import { advanceRun, type RunnerDeps } from './runner.ts';
 import { amountsAvailable, boundDeliveryRefusal } from './received-amounts.ts';
 import { preparedGroupDeliveryRefusal, stopRunFromCurrent } from './user-funded-pass.ts';
 import { CONFIRM_RUN_SECONDS, isWalletBatchFallbackCode, MAYBE_SUBMITTED, WALLET_BATCH_FALLBACK_VERIFIED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_REFUSAL_RECORDED,
   WALLET_BATCH_SETTLE_MS, WALLET_REQUEST_REJECTED, walletBatchUnanswered } from './state-machine.ts';
-import { planExecutionGroups, type UserFundedFacts, type WalletProfile } from './execution-groups.ts';
+import { isSingleEvmTransfer, planExecutionGroups, type UserFundedFacts, type WalletProfile } from './execution-groups.ts';
+import { singleTransferBatch } from '../user-funded/single-transfer.ts';
 import { requirementOf, assetKey } from '../delegation/steps.ts';
 import { evmStepBuildable, MAX_BATCH_SLIPPAGE_BPS, type AssetAmountFact, type EvmGroupCalls } from '../user-funded/evm-calls.ts';
 import { paymentSummaries, plannedSteps, type PlannedStep } from '../user-funded/planned.ts';
@@ -259,7 +260,8 @@ async function verifiedDeclinesOf(deps: WorkflowRunDeps, run: RunRecord, options
     // Security review: one chain proof per preparation per minute and process; a repeat within it is simply not proven (nothing changes).
     const key = `${run.runId}:${g.groupIndex}:${preparedAt}`, last = recentUnproven.get(key), now = deps.now().getTime();
     if (last !== undefined && now - last < DECLINE_PROOF_RETRY_MS) continue;
-    const proof = await proveDeclinedBatchUnsent(deps.userFunded.evm(g.chain), g.prepared, settledAt, deps.now());
+    // Native value leaves no log to scan: such a batch is proven only against a canonical preparation block and the safe head, as the fallback is.
+    const proof = await proveDeclinedBatchUnsent(deps.userFunded.evm(g.chain), g.prepared, settledAt, deps.now(), sendsNativeValue(g.prepared));
     if (proof.proven) verified.set(g.groupIndex, { requestId, preparedAt, ownerNonce: proof.ownerNonce, fromBlock: proof.fromBlock, toBlock: proof.toBlock });
     else {
       if (recentUnproven.size >= 1_000) recentUnproven.clear();
@@ -354,11 +356,12 @@ function holdsBatchPayment(run: RunRecord, g: Pick<GroupRecord, 'stepFrom' | 'st
 /**
  * BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (review SEC-3): why the chain can never prove that the wallet batch prepared for this group was not
  * sent (`declineProofFacts`, anchored exactly as the re-preparation proof reads it), or null when a proof may still succeed later. Structural only:
- * no chain read, and the answer never changes for the same preparation.
+ * no chain read, and the answer never changes for the same preparation. A Batch Payment that sends ETH stays in that class: its refusal can be proven
+ * (to end the run as not sent), but a payment of ETH is never handed to the wallet a second time.
  */
 function batchRequestUnprovable(g: Pick<GroupRecord, 'prepared'>): string | null {
   const facts = declineProofFacts(g.prepared, true);
-  return 'reason' in facts ? facts.reason : null;
+  return 'reason' in facts ? facts.reason : facts.native ? 'DECLINE_PROOF_NATIVE_VALUE' : null;
 }
 /**
  * Review SEC-3: a Batch Payment request handed to the owner's wallet, never answered, past its on-chain deadline and settle margin, that the chain
@@ -382,8 +385,10 @@ async function resumeUserFunded(deps: WorkflowRunDeps, run: RunRecord, g: GroupR
   // that batch could still execute and the steps would run twice.
   // Owner requirement (FloFi Wallet + Circle): an unsigned Circle preparation of a FloFi Wallet owner-step group goes back to its owner steps.
   const ownerSteps = !atomicOnly && (g.code !== null && PERMANENT_DUE_REFUSALS.has(g.code) || plannedStrategyOf(g.prepared) === 'EVM_OWNER_STEP') && history.length === 0;
+  // P05: a FloFi Wallet Batch Payment's operation (the only one planned to be signed when due) stays one: that wallet has no atomic batch.
+  const flofiPayment = atomicOnly && g.strategy === 'EVM_USER_OPERATION' && g.signing === 'WHEN_DUE' && (circleFactsOf(g.prepared)?.atomicOnly === true || g.prepared === null);
   const strategy = ownerSteps ? g.namespace === 'solana' ? 'SOLANA_OWNER_STEP' as const : 'EVM_OWNER_STEP' as const
-    : g.strategy === 'EVM_USER_OPERATION' ? 'EVM_WALLET_BATCH' as const : g.strategy === 'SOLANA_DURABLE_NONCE' ? 'SOLANA_SIGN_ALL' as const : g.strategy;
+    : g.strategy === 'EVM_USER_OPERATION' && !flofiPayment ? 'EVM_WALLET_BATCH' as const : g.strategy === 'SOLANA_DURABLE_NONCE' ? 'SOLANA_SIGN_ALL' as const : g.strategy;
   await deps.store.groupTransition(run.runId, g.groupIndex, ['BLOCKED'], 'PLANNED', { strategy, signing: 'WHEN_DUE',
     prepared: history.length ? { kind: 'EVM_WALLET_BATCH', superseded: history } : null, authorization: null, validUntil: null, code: null }, 'GROUP_RESUMED');
   for (let i = g.stepFrom; i <= g.stepTo; i++) {
@@ -486,7 +491,16 @@ export async function startUserFunded(deps: WorkflowRunDeps, run: RunRecord, wal
   if (!composed.ok) return refuse('WORKFLOW_RUN_STALE');
   const req = requirementOf(composed);
   if (!req.ok) return refuse(req.code);
-  const grouped = planExecutionGroups(req.value, facts, profile, userFundedBuildable(facts, run.wallets.eip155));
+  const planOf = (batchSingleTransfer: boolean) => planExecutionGroups(req.value, facts, profile, userFundedBuildable(facts, run.wallets.eip155), { batchSingleTransfer });
+  // P02: the same rule as the Editor's Review. Only the Editor's Authorize binds a reviewed platform fee, so no other requester's batch carries one.
+  const batched = isSingleEvmTransfer(req.value) ? planOf(true) : null;
+  const transferBatch = batched?.ok && deps.userFunded && run.wallets.eip155 ? await singleTransferBatch(deps.userFunded, composed, req.value, batched.groups[0] ?? null,
+    { runId: run.runId, feePayer: run.wallets.eip155, ...profile.eip155 ? { wallet: profile.eip155.wallet } : {},
+      ...run.requester.kind === 'EDITOR_SESSION' ? {} : { feeAuthorization: null } }) : null;
+  // The Editor starts a run for one transfer only when its Review kept the batch. Its reason for one gone since (ETH arrived, a read failed), nothing
+  // starts: the run stays PENDING, so the Editor ends it and reviews again, instead of a transfer loaded into a flow it did not review.
+  if (batched?.ok && !transferBatch && run.requester.kind === 'EDITOR_SESSION') refuse('EDITOR_EXECUTION_PLAN_CHANGED');
+  const grouped = planOf(transferBatch !== null);
   if (!grouped.ok) return refuse(grouped.code);
   await deps.store.startUserFunded(run.runId, grouped.groups, deps.now());
   await advanceRun(runnerDeps(deps), run.runId);
@@ -556,7 +570,9 @@ export async function recordWalletBatchRefusal(deps: WorkflowRunDeps, run: RunRe
     if (!preparation || preparation.requestId !== requestId || preparation.preparedAt !== preparedAt || typeof g.prepared?.handoutHash !== 'string'
       || !handedTo(g, handout) || !dueUnansweredBatch(scope.run, g, deps.now())) return refuse('WORKFLOW_RUN_FALLBACK_NOT_THIS_REQUEST');
     if (!deps.userFunded || !g.validUntil || g.validUntil.getTime() + WALLET_BATCH_SETTLE_MS >= scope.run.expiresAt.getTime()
-      || 'reason' in declineProofFacts(g.prepared, true)) return refuse('WORKFLOW_RUN_FALLBACK_UNAVAILABLE');
+      || 'reason' in declineProofFacts(g.prepared, true))
+      // A Batch Payment never had separate confirmations to switch to: its owner is told that, not that a fallback is missing.
+      return refuse(holdsBatchPayment(scope.run, g) ? 'BATCH_PAYMENT_WALLET_REFUSED' : 'WORKFLOW_RUN_FALLBACK_UNAVAILABLE');
     if (g.code === WALLET_BATCH_REFUSAL_RECORDED) return g;
     const marked = await scope.groupTransition(run.runId, g.groupIndex, ['PREPARED'], 'PREPARED', { code: WALLET_BATCH_REFUSAL_RECORDED }, 'GROUP_STATE', g.version);
     if (!marked) return null;
@@ -872,11 +888,19 @@ async function expireTokenGasPreparation(deps: WorkflowRunDeps, runId: string, g
   await expireTokenGas(deps.store, runId, g, code);
 }
 /**
+ * P05 (flofi-security review): an answer on FloFi's consent card belongs to the one preparation the card showed (its fee cap, its upgrade). A card left
+ * open in another tab while the group was prepared again neither authorizes nor withdraws the newer preparation: the owner reads that one first.
+ */
+function assertAnsweredPreparation(g: GroupRecord, answered: string | null): void {
+  if ((circleFactsOf(g.prepared)?.preparationId ?? null) !== answered) refuse('CIRCLE_CONSENT_OUTDATED');
+}
+/**
  * Owner requirement (FloFi Wallet + Circle): the owner AGREED, in FloFi's own Review, to upgrade this FloFi Wallet address to the pinned
  * Simple7702Account v0.8 inside the group's Circle-paid operation. Recorded on the prepared group (the signing gate refuses the authorization
  * without it: Privy shows no confirmation screen for an EIP-7702 authorization). Nothing is signed or sent here.
  */
-export async function consentUserFundedGroupUpgrade(deps: WorkflowRunDeps, run: RunRecord, wallets: readonly WalletRef[], groupIndex: number): Promise<PreparedGroupView> {
+export async function consentUserFundedGroupUpgrade(deps: WorkflowRunDeps, run: RunRecord, wallets: readonly WalletRef[], groupIndex: number,
+  preparationId: string | null): Promise<PreparedGroupView> {
   assertRunWallets(run, wallets);
   if (run.mode !== 'USER_FUNDED' || !['RUNNING', 'ATTENTION'].includes(run.state)) refuse(`WORKFLOW_RUN_${run.mode !== 'USER_FUNDED' ? 'NOT_USER_FUNDED' : run.state}`);
   const paused = executionRefusal();
@@ -886,6 +910,7 @@ export async function consentUserFundedGroupUpgrade(deps: WorkflowRunDeps, run: 
   if (!g.validUntil || g.validUntil <= deps.now()) refuse('USER_FUNDED_PREPARED_EXPIRED');
   const deliveryRefusal = preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId));
   if (deliveryRefusal) return refuse(deliveryRefusal);
+  assertAnsweredPreparation(g, preparationId);
   const consented = consentCircleUpgrade(g.prepared as Prepared, deps.now());
   if (!consented.ok) return refuse(consented.code);
   const view = (prepared: Prepared, validUntil: Date): PreparedGroupView => ({ groupIndex, strategy: g.strategy, chain: g.chain, feePayer: g.feePayer,
@@ -903,18 +928,22 @@ export async function consentUserFundedGroupUpgrade(deps: WorkflowRunDeps, run: 
  * preparation's authorization or permit (the owner agreed earlier, then cancelled in Privy or the answer was lost): such a signature never
  * reached FloFi and, the preparation withdrawn, is never sent or used — /approve says exactly that (never "nothing was signed"). A preparation of
  * any other wallet or plan, or one FloFi recorded as signed in part, is refused unchanged.
+ * P05: a FloFi Wallet Batch Payment (`atomicOnly`) is withdrawn the same way and stays one unsigned operation to prepare again: it has no owner
+ * steps to go back to, and is never split into separate payments. The owner asks again, or ends the workflow.
  */
-export async function declineUserFundedGroupCircle(deps: WorkflowRunDeps, run: RunRecord, wallets: readonly WalletRef[], groupIndex: number): Promise<RunRecord> {
+export async function declineUserFundedGroupCircle(deps: WorkflowRunDeps, run: RunRecord, wallets: readonly WalletRef[], groupIndex: number,
+  preparationId: string | null): Promise<RunRecord> {
   assertRunWallets(run, wallets);
   if (run.mode !== 'USER_FUNDED' || !['RUNNING', 'ATTENTION'].includes(run.state)) refuse(`WORKFLOW_RUN_${run.mode !== 'USER_FUNDED' ? 'NOT_USER_FUNDED' : run.state}`);
   const g = (await deps.store.groups(run.runId))[groupIndex] ?? refuse('WORKFLOW_RUN_GROUP_NOT_FOUND');
   const c = circleFactsOf(g.prepared);
   if (g.state !== 'PREPARED') refuse(`WORKFLOW_RUN_GROUP_${g.state}`);
-  if (!c || c.plannedStrategy !== 'EVM_OWNER_STEP') refuse('CIRCLE_DECLINE_NOT_APPLICABLE');
+  if (!c || c.plannedStrategy !== 'EVM_OWNER_STEP' && !c.atomicOnly) refuse('CIRCLE_DECLINE_NOT_APPLICABLE');
+  assertAnsweredPreparation(g, preparationId);
   if (g.authorization !== null || c!.stage === 'OPERATION' || c!.permitSignature || c!.upgrade?.signature) refuse('CIRCLE_DECLINE_ALREADY_SIGNED');
   await expireTokenGasPreparation(deps, run.runId, g, CIRCLE_FEE_DECLINED);
   const back = (await deps.store.groups(run.runId))[groupIndex];
-  if (!back || back.state !== 'PLANNED' || back.strategy !== 'EVM_OWNER_STEP') refuse('WORKFLOW_RUN_CHANGED');
+  if (!back || back.state !== 'PLANNED' || back.strategy !== c!.plannedStrategy) refuse('WORKFLOW_RUN_CHANGED');
   deps.log('workflow_run.circle_declined', { run: run.runId, group: groupIndex, upgrade: Boolean(c!.upgrade) });
   await advanceRun(runnerDeps(deps), run.runId);
   return (await deps.store.byId(run.runId))!;
@@ -931,7 +960,7 @@ const CIRCLE_AUTHORIZATION_RETRYABLE: ReadonlySet<string> = new Set(['CIRCLE_AUT
  * replace a delegation). A retry with the same signature after its answer was lost returns the same artifact.
  */
 export async function authorizeUserFundedGroupUpgrade(deps: WorkflowRunDeps, run: RunRecord, wallets: readonly WalletRef[], groupIndex: number,
-  signature: string): Promise<PreparedGroupView> {
+  signature: string, preparationId: string | null): Promise<PreparedGroupView> {
   assertRunWallets(run, wallets);
   if (run.mode !== 'USER_FUNDED' || !['RUNNING', 'ATTENTION'].includes(run.state)) refuse(`WORKFLOW_RUN_${run.mode !== 'USER_FUNDED' ? 'NOT_USER_FUNDED' : run.state}`);
   const userFunded = deps.userFunded ?? refuse('USER_FUNDED_NOT_ENABLED');
@@ -940,6 +969,7 @@ export async function authorizeUserFundedGroupUpgrade(deps: WorkflowRunDeps, run
   const g = (await deps.store.groups(run.runId))[groupIndex] ?? refuse('WORKFLOW_RUN_GROUP_NOT_FOUND');
   const c = circleFactsOf(g.prepared);
   if (g.state !== 'PREPARED' || !c?.upgrade) refuse(g.state !== 'PREPARED' ? `WORKFLOW_RUN_GROUP_${g.state}` : 'CIRCLE_UPGRADE_NOT_PREPARED');
+  assertAnsweredPreparation(g, preparationId);
   if (!g.validUntil || g.validUntil <= deps.now()) refuse('USER_FUNDED_PREPARED_EXPIRED');
   const deliveryRefusal = preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId));
   if (deliveryRefusal) return refuse(deliveryRefusal);
@@ -965,7 +995,7 @@ export async function authorizeUserFundedGroupUpgrade(deps: WorkflowRunDeps, run
  * operation.
  */
 export async function permitUserFundedGroup(deps: WorkflowRunDeps, run: RunRecord, wallets: readonly WalletRef[], groupIndex: number,
-  permitSignature: string): Promise<PreparedGroupView> {
+  permitSignature: string, preparationId: string | null): Promise<PreparedGroupView> {
   assertRunWallets(run, wallets);
   if (run.mode !== 'USER_FUNDED' || !['RUNNING', 'ATTENTION'].includes(run.state)) refuse(`WORKFLOW_RUN_${run.mode !== 'USER_FUNDED' ? 'NOT_USER_FUNDED' : run.state}`);
   const userFunded = deps.userFunded ?? refuse('USER_FUNDED_NOT_ENABLED');
@@ -974,6 +1004,8 @@ export async function permitUserFundedGroup(deps: WorkflowRunDeps, run: RunRecor
   const g = (await deps.store.groups(run.runId))[groupIndex] ?? refuse('WORKFLOW_RUN_GROUP_NOT_FOUND');
   const c = circleFactsOf(g.prepared);
   if (g.state !== 'PREPARED' || !c) refuse(g.state !== 'PREPARED' ? `WORKFLOW_RUN_GROUP_${g.state}` : 'CIRCLE_PERMIT_STAGE_INVALID');
+  // The same permit can fit a later preparation byte for byte (same cap, same permit nonce): it is taken only for the one on the owner's screen.
+  assertAnsweredPreparation(g, preparationId);
   if (!g.validUntil || g.validUntil <= deps.now()) refuse('USER_FUNDED_PREPARED_EXPIRED');
   const deliveryRefusal = preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId));
   if (deliveryRefusal) return refuse(deliveryRefusal);

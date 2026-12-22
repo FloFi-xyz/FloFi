@@ -74,12 +74,12 @@ describe('ADR-0010: a user-funded run whose fee is paid in the owner\'s USDC thr
       // Phase 2 is the only way to the operation: an authorization before it is refused.
       await expect(workflowRunUserFundedAuthorize(h.surface, approval.approvalId, wallets, 0, { kind: 'EVM_USER_OPERATION', signature: '0x' + '11'.repeat(65) }))
         .rejects.toThrow('CIRCLE_PERMIT_REQUIRED');
-      await expect(workflowRunUserFundedPermit(h.surface, approval.approvalId, wallets, 0, '0x12')).rejects.toThrow('CIRCLE_PERMIT_INVALID');
+      await expect(workflowRunUserFundedPermit(h.surface, approval.approvalId, wallets, 0, '0x12', circleFactsOf(p1.prepared)!.preparationId)).rejects.toThrow('CIRCLE_PERMIT_INVALID');
       const signedPermit = await permitSignature(p1.prepared);
-      const p2 = await workflowRunUserFundedPermit(h.surface, approval.approvalId, wallets, 0, signedPermit);
+      const p2 = await workflowRunUserFundedPermit(h.surface, approval.approvalId, wallets, 0, signedPermit, circleFactsOf(p1.prepared)!.preparationId);
       expect(p2.prepared).toMatchObject({ circle: { stage: 'OPERATION' }, typedData: { domain: { name: 'EIP7702StatelessDeleGator', verifyingContract: owner } } });
       // A retried permit (its answer lost) returns the same operation; another permit for the same group is refused.
-      expect((await workflowRunUserFundedPermit(h.surface, approval.approvalId, wallets, 0, signedPermit)).prepared).toEqual(p2.prepared);
+      expect((await workflowRunUserFundedPermit(h.surface, approval.approvalId, wallets, 0, signedPermit, circleFactsOf(p1.prepared)!.preparationId)).prepared).toEqual(p2.prepared);
       // A reload hands out the same artifact at its stage.
       expect((await prepare()).prepared).toEqual(p2.prepared);
       // Authorized: the run relays exactly the signed operation once, and reconciles it from the chain.
@@ -127,7 +127,7 @@ describe('ADR-0010: a user-funded run whose fee is paid in the owner\'s USDC thr
     const { t, chain, circle, h, owner, wallets, approval, run, permitSignature, operationSignature, prepare } = await setup();
     try {
       const p1 = await prepare();
-      const p2 = await workflowRunUserFundedPermit(h.surface, approval.approvalId, wallets, 0, await permitSignature(p1.prepared));
+      const p2 = await workflowRunUserFundedPermit(h.surface, approval.approvalId, wallets, 0, await permitSignature(p1.prepared), circleFactsOf(p1.prepared)!.preparationId);
       chain.control.fundNative(owner, 10n ** 17n);
       await expect(workflowRunUserFundedAuthorize(h.surface, approval.approvalId, wallets, 0, { kind: 'EVM_USER_OPERATION', signature: await operationSignature(p2.prepared) }))
         .rejects.toThrow('GAS_MECHANISM_CHANGED_REVIEW_REQUIRED');
@@ -146,7 +146,7 @@ describe('ADR-0010: a user-funded run whose fee is paid in the owner\'s USDC thr
       const p1 = await prepare();
       h.d.advance(9 * 60_000);
       // Past its validity: the permit step is refused, and the worker's pass expires the preparation.
-      await expect(workflowRunUserFundedPermit(h.surface, approval.approvalId, wallets, 0, await permitSignature(p1.prepared))).rejects.toThrow('USER_FUNDED_PREPARED_EXPIRED');
+      await expect(workflowRunUserFundedPermit(h.surface, approval.approvalId, wallets, 0, await permitSignature(p1.prepared), circleFactsOf(p1.prepared)!.preparationId)).rejects.toThrow('USER_FUNDED_PREPARED_EXPIRED');
       await h.drain(run.runId);
       expect((await h.store.groups(run.runId))[0]).toMatchObject({ state: 'PLANNED', strategy: 'EVM_WALLET_BATCH', prepared: null });
       const fresh = await prepare();
@@ -174,7 +174,7 @@ describe('ADR-0010: a user-funded run whose fee is paid in the owner\'s USDC thr
       const p1 = await prepare();
       // Another process, configured with a bundler that serves only EntryPoint v0.8: MetaMask's DeleGator validates for v0.7 only.
       setBundler(createBundlerClient(8453, async (method, params) => method === 'eth_supportedEntryPoints' ? [erc4337.ENTRY_POINT_V0_8] : circle.bundlerRpc(method, params)));
-      await expect(workflowRunUserFundedPermit(h.surface, approval.approvalId, wallets, 0, await permitSignature(p1.prepared))).rejects.toThrow('USER_OPERATION_ENTRY_POINT_UNSUPPORTED');
+      await expect(workflowRunUserFundedPermit(h.surface, approval.approvalId, wallets, 0, await permitSignature(p1.prepared), circleFactsOf(p1.prepared)!.preparationId)).rejects.toThrow('USER_OPERATION_ENTRY_POINT_UNSUPPORTED');
       // Never left waiting for a permit that can never be used: the preparation expired and the group is planned again with its own strategy.
       expect((await h.store.groups(run.runId))[0]).toMatchObject({ state: 'PLANNED', strategy: 'EVM_WALLET_BATCH', prepared: null });
       // Prepared again: Circle is not offered with this bundler (CIRCLE_BUNDLER_ENTRY_POINT_UNSUPPORTED), so the owner sees the native shortfall.

@@ -168,3 +168,37 @@ describe('F4 (WS02 review): one card is set up at a time', () => {
     expect(store.actionSetup).toBeNull();
   });
 });
+
+describe('BUILD-FLOFI-PRODUCT-FIX-006 (P03): Batch Payment rows are recognized as they are typed', () => {
+  it('a new card: Simulate stays held until every row is valid, then applies the card as ONE step', () => {
+    const id = store.startBatchSetup!({ x: 10, y: 20 }); render();
+    expect(store.draftReady).toBe(false);
+    fill(id, [PAYMENTS[0]!, { recipient: B, amount: '' }]); expect(store.draftReady).toBe(false);
+    fill(id, [PAYMENTS[0]!, { recipient: '0x12', amount: '50' }]); expect(store.draftReady).toBe(false);
+    fill(id, [PAYMENTS[0]!, { recipient: B, amount: '0' }]); expect(store.draftReady).toBe(false);
+    expect(store.applyReadyDraft!()).toBe(false); render();
+    expect(batchNodes()).toHaveLength(0);
+    fill(id, PAYMENTS); expect(store.draftReady).toBe(true);
+    expect(store.applyReadyDraft!()).toBe(true); render();
+    expect(batchNodes()).toHaveLength(1);
+    expect(store.authoringIncomplete).toBe(false);
+  });
+
+  it('a saved step: typing pauses are one undo, and an unfinished row holds Simulate and applies nothing', () => {
+    const nodeId = savedStep(), before = JSON.stringify(batchNodes()[0]!.inputs);
+    for (const amount of ['6', '60', '60.5']) {
+      fill(nodeId, [PAYMENTS[0]!, { recipient: B, amount }]); expect(store.draftReady).toBe(true);
+      expect(store.applyBatchDraft!(nodeId, true)).toBeNull(); render();
+      expect(store.authoringIncomplete).toBe(false);
+    }
+    expect(JSON.stringify(batchNodes()[0]!.inputs)).not.toBe(before);
+    const applied = JSON.stringify(batchNodes()[0]!.inputs);
+    fill(nodeId, [PAYMENTS[0]!, { recipient: B, amount: '' }]);
+    expect(store.authoringIncomplete).toBe(true); expect(store.draftReady).toBe(false);
+    expect(store.applyBatchDraft!(nodeId, true)).not.toBeNull(); render();
+    expect(JSON.stringify(batchNodes()[0]!.inputs)).toBe(applied);
+    store.discardBatchDraft!(nodeId); render();
+    store.undo(); render();
+    expect(JSON.stringify(batchNodes()[0]!.inputs)).toBe(before);
+  });
+});

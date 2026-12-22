@@ -18,6 +18,7 @@ import { ownedRun } from '../platform/workflow-run-approvals.ts';
 import { BASE_MAINNET_SWAP } from '../domain/public-testnet-swap.ts';
 import { createEvmDouble } from '../delegation/harness/evm-double.ts';
 import { evmCallsOf, type EvmGroupCalls } from '../user-funded/evm-calls.ts';
+import { EVM_PREPARED_TTL_MS } from '../user-funded/groups.ts';
 import type { GroupRecord, RunRecord, RunStepRecord } from './pg-store.ts';
 import { runView } from './service.ts';
 import { workflowRunHarness } from './workflow-run.test-harness.ts';
@@ -123,6 +124,21 @@ describe('BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 Batch Payment run (Pos
       expect(run).toMatchObject({ state: 'PENDING', mode: null });
       expect(await h.store.groups(run.runId)).toEqual([]);
       expect(base.control.sends()).toBe(0);
+    } finally { await t.drop(); }
+  });
+
+  it('a refusal FloFi can never prove unsent is answered as a refused Batch Payment, never as a missing switch to separate confirmations', async () => {
+    const t = await createTestDatabase();
+    try {
+      const { h, wallets, approval } = await start(t.db);
+      await workflowRunUserFundedStart(h.surface, approval.approvalId, wallets, ATOMIC);
+      const { runId, expiresAt } = await ownedRun(h.runs, approval.approvalId, wallets);
+      // Prepared so late that the run's window closes before the chain could prove the refused request never ran.
+      h.d.advance(expiresAt.getTime() - EVM_PREPARED_TTL_MS - 60_000 - h.d.now().getTime());
+      const { prepared, handout } = await workflowRunUserFundedPrepare(h.surface, approval.approvalId, wallets, 0);
+      await expect(workflowRunUserFundedWalletRefused(h.surface, approval.approvalId, wallets, 0, (prepared.request as { id: string }).id, prepared.preparedAt, handout, 5760))
+        .rejects.toThrow('BATCH_PAYMENT_WALLET_REFUSED');
+      expect((await h.store.groups(runId))[0]).toMatchObject({ strategy: 'EVM_WALLET_BATCH', state: 'PREPARED', code: null });
     } finally { await t.drop(); }
   });
 

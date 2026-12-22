@@ -38,9 +38,8 @@ for (const [action, prompt, from, to, units] of [
   const before = JSON.parse(await readWorkflowIr(page)) as Ir;
   await noProposal(page);
   await amount.fill(to);
-  // A draft is not the workflow until it is applied.
-  await expect(revision(page)).toHaveAttribute('data-workflow-revision', '1');
-  await expect(card.locator('.composer-amount-hint')).toHaveText('Press Enter to apply');
+  // BUILD-FLOFI-PRODUCT-FIX-006 (P03): the amount applies by itself after a pause, so nothing asks for Enter; Enter still applies it at once.
+  await expect(card.locator('.composer-amount-hint')).toHaveCount(0);
   await amount.press('Enter');
   await expect(revision(page)).toHaveAttribute('data-workflow-revision', '2');
   await expect(amount).toHaveValue(to);

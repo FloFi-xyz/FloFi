@@ -68,7 +68,7 @@ import { SimulatePanel } from './simulate-panel';
 import { ObservationPanel } from './observation-panel';
 import { ForkSimulationPanel } from './fork-simulation-panel';
 import { useExecutionControls } from '../state/execution-controls';
-import { CanvasLifecycleAction } from './canvas-lifecycle-action';
+import { CanvasLifecycleAction, keepField } from './canvas-lifecycle-action';
 import { ActionSettingsPopover } from './artifact-inspector';
 import { CopilotPanel } from './copilot-panel';
 import { useFlofiConversation, type FlofiConversation } from '../state/flofi-conversation';
@@ -327,10 +327,13 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const { state, context, reviewError, authoringIncomplete, restoreWorkflow, restorationEpoch, browserCanvasId, propose, createNewWorkflow, adoptDraftIdentity, newWorkflow, runtimeWorkflow, sequence, sequenceRestore, completeSequenceStep,
     recordExecutedAction, executedActions, amountInputs, actionSetup, queuedSetups = [], commitCanvasAmount, cancelCanvasAmount, removeActionSetup, pending: proposal, canvasRestoring,
     review: workflowReview, cryptoSelections = {}, bridgeNetworkInputs = {}, recipientInputs = {}, stagedPosition = null, clearStagedPosition, stageLiquidityPosition, stageLendingPosition,
-    batchSetup = null, batchDrafts = {}, applyBatchDraft, discardBatchDraft, draftReady = false, applyReadyDraft } = useWorkflow();
+    batchSetup = null, batchDrafts = {}, applyBatchDraft, discardBatchDraft, draftReady = false, draftIssue = null, applyReadyDraft } = useWorkflow();
   // BUILD-FLOFI-RELIABILITY-FIX-001 (P03): Simulate is held only while a draft is incomplete or invalid. A valid amount typed on the one card being
   // edited is recognized at once (no Enter, Tab or leaving the field): Simulate is available and applies it first (`applyReadyDraft`).
   const simulateHeld = Boolean(authoringIncomplete && !draftReady);
+  const heldReason = draftIssue ?? 'Configure the action amount on the Canvas first';
+  // BUILD-FLOFI-PRODUCT-FIX-006 (P03): Simulate has a draft to apply first. True for the first card of an empty Canvas too.
+  const draftToSimulate = Boolean(authoringIncomplete && draftReady && !approvalGate);
   // BUILD-FLOFI-CHAT-E2E-FIX-002: every runtime path below serves `runtimeWorkflow` — the canonical workflow, or the current step of a sequence of
   // independent owner-wallet actions (Swap → Bridge). The Canvas, chat and saving keep the canonical `state.workflow`.
   // UX-004: a run recovered (or just finished) into the visit's initial draft is not re-attached to a workflow the owner created afresh.
@@ -857,7 +860,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const batchPaymentHere = batchPaymentRun && !approvalSlot && !autoPrepare && surface === 'workspace';
   const batchRunBlocked = batchPaymentHere ? batchPaymentRunBlocked(workflowRunHere) : null;
   const groupedPrimary = workflowRunHere.started || batchPaymentHere || workflowRunHere.available && !workflowRunHere.stepByStep && !singleCardFallback;
-  // Incident 9 (`domain/flofi-wallet-bridge.ts`): a bridge on its own flow is never handed to FloFi Wallet, which cannot sign it yet.
+  // Incident 9 (`domain/flofi-wallet-bridge.ts`): a bridge FloFi Wallet cannot bind to a reviewed run is named before Simulate, never at its request.
   const floFiBridgeIssue = floFiWalletBridgeIssue({ kind: simulationSource.kind, signerIsFloFiWallet: Boolean(signer && usesFloFiWallet(signer)),
     groupedRun: groupedPrimary, executing: Boolean(currentExecution(executionProgress)), ecosystem: networkTarget?.ecosystem,
     laterSteps: sequence && !sequence.finished ? sequence.steps.slice(sequence.cursor + 1).map((step, index) => ({ kind: sequenceKinds[sequence.cursor + 1 + index] ?? null, chainId: step.chainId })) : [] });
@@ -1068,14 +1071,41 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // signed or sent). "Simulate workflow" on Create opens Simulate and runs it there (the same `startReview`), where the owner reads the result
   // before "Review operation" opens Execute; no authorization language on Create. A started run keeps "Open workflow progress" (Execute).
   const groupedReviewExpired = Boolean(workflowRunHere.review?.validUntil && Date.parse(workflowRunHere.review.validUntil) <= Date.now());
-  // P03: "Simulate workflow" with a ready Canvas draft: the draft was applied by that click; the simulation starts once the workflow contains it.
+  // P03: "Simulate workflow" with a ready Canvas draft: the draft was applied by that click; the simulation starts once the workflow contains it,
+  // exactly as the Simulate stage's own control would start it (the whole-workflow Review, or this step's simulation), with no second click.
   const [simulateAfterDraft, setSimulateAfterDraft] = useState(false);
-  useEffect(() => {
-    if (!simulateAfterDraft || authoringIncomplete) return;
-    setSimulateAfterDraft(false);
-    if (workflowRunHere.canReview && (!workflowRunHere.review || groupedReviewExpired)) void workflowRunHere.startReview();
-  }, [simulateAfterDraft, authoringIncomplete, workflowRunHere, groupedReviewExpired]);
   const groupedRunOpen = Boolean(workflowRunHere.started);
+  // A completed run stays this workflow's result until the owner drafts something new on it: then the draft is what Simulate is for.
+  const groupedRunFollowed = groupedRunOpen && !(draftToSimulate && workflowRunHere.run?.state === 'COMPLETED');
+  // Base's reference swap (USDC and WETH) is served by the owner-wallet runtime or, where one runs, by the local engine: two answers of this deployment
+  // choose. Until both are here another runtime stands in, and a simulation started on it is left behind, unsaid, when the choice arrives: the press waits.
+  const referenceUnanswered = !publicTestnet.availabilityKnown || publicTestnet.catalogAvailable(BASE_MAINNET.chain) && info === null && modeA.infoError === null;
+  const runtimeUndecided = referenceUnanswered
+    && selectOwnerRuntime(runtimeWorkflow, { ...runtimeSignals, baseReferenceServed: !runtimeSignals.baseReferenceServed }).kind !== runtime.kind;
+  const checkingSimulation = runtimeUndecided || workflowRunHere.availability?.known === false || 'availabilityKnown' in simulationSource.state && simulationSource.state.availabilityKnown === false;
+  const startSimulation = authoringIncomplete || checkingSimulation ? null
+    : groupedPrimary ? workflowRunHere.canReview && !groupedRunOpen && !batchRunBlocked ? () => workflowRunHere.startReview() : null
+    : sequenceRestore || walletIssue || networkAction || simulationDisabled || !actionable || sequenceDone || lifecycleState.invalidWorkflow || simulationSource.state.busy
+      || canvasAction.kind !== 'simulate' || canvasAction.disabled ? null : () => simulateAgain();
+  const simulationStart = useRef(startSimulation); simulationStart.current = startSimulation;
+  const canStartSimulation = startSimulation !== null;
+  useEffect(() => {
+    if (!simulateAfterDraft || !canStartSimulation) return;
+    // Only after every runtime has retired what it held for the workflow before the draft.
+    const timer = setTimeout(() => { const start = simulationStart.current; if (start) { setSimulateAfterDraft(false); void start(); } }, 50);
+    return () => clearTimeout(timer);
+  }, [simulateAfterDraft, canStartSimulation, state.workflow]);
+  const asksFirst = !authoringIncomplete && !checkingSimulation && !canStartSimulation && Boolean(walletIssue || networkAction || !signer && !simulationSource.state.busy);
+  // The click asks for this simulation only: leaving the stage, or anything the stage asks for first (a wallet, a network), ends it.
+  useEffect(() => {
+    if (!simulateAfterDraft) return;
+    if (tab !== 'Simulate' || asksFirst) { setSimulateAfterDraft(false); return; }
+    // While the page still asks whether this network can simulate, the click waits for that answer, however slow it is: it is never dropped unsaid.
+    if (checkingSimulation) return;
+    const timer = setTimeout(() => setSimulateAfterDraft(false), 5_000);
+    return () => clearTimeout(timer);
+  }, [simulateAfterDraft, tab, asksFirst, checkingSimulation]);
+  const simulateDraft = () => { setTab('Simulate'); setSimulateAfterDraft(true); };
   const stepSwap = simulationSource.kind === 'public' ? swapProfile(stepChain) : null;
   const stepNeedsWallet = !engineering && sequence && !signer && networkTarget && actionable && !simulationDisabled && !sequenceDone && !currentExecution(executionProgress)
     && (simulationSource.kind !== 'public' || authorization.key || stepSwap && ownerBoundSwapReview(stepSwap));
@@ -1088,20 +1118,19 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const executeWalletAction = canvasAction.kind === 'simulate' && !simulationSource.state.busy ? stepWalletAction(true) : null;
   const groupedAction = <div className="canvas-lifecycle-control editor-run-control">
     {/* A single card shows no workflow-run note (final frontend-ux review): its one action is followed like the card's own flow. */}
-    {workflowRunHere.started && !singleCardRun && <p className="canvas-sequence-note" role="note">{tr('This workflow runs as one workflow run: follow it in Execute.')}</p>}
+    {groupedRunFollowed && !singleCardRun && <p className="canvas-sequence-note" role="note">{tr('This workflow runs as one workflow run: follow it in Execute.')}</p>}
     <button type="button" className="primary" data-lifecycle-action="workflow-run"
-      disabled={(!groupedRunOpen && Boolean(simulateHeld || batchRunBlocked)) || ['reviewing', 'authorizing', 'proving', 'wallet', 'confirming'].includes(workflowRunHere.phase)}
+      onMouseDown={draftToSimulate ? keepField : undefined}
+      disabled={(!groupedRunFollowed && Boolean(simulateHeld || batchRunBlocked || simulateAfterDraft)) || ['reviewing', 'authorizing', 'proving', 'wallet', 'confirming'].includes(workflowRunHere.phase)}
       onClick={() => {
-        if (groupedRunOpen) { setTab('Execute'); return; }
-        // P03: a ready draft is applied by `setTab`; the simulation then starts on the next render, from the workflow that contains it.
-        const drafted = authoringIncomplete;
+        if (groupedRunFollowed) { setTab('Execute'); return; }
+        if (authoringIncomplete) { simulateDraft(); return; }
         setTab('Simulate');
-        if (drafted) setSimulateAfterDraft(true);
-        else if (workflowRunHere.canReview && (!workflowRunHere.review || groupedReviewExpired)) void workflowRunHere.startReview();
+        if (workflowRunHere.canReview && (!workflowRunHere.review || groupedReviewExpired)) void workflowRunHere.startReview();
       }}>
-      {tr(groupedRunOpen ? 'Open workflow progress' : workflowRunHere.phase === 'reviewing' ? 'Simulating workflow…' : 'Simulate workflow')}</button>
-    {!groupedRunOpen && simulateHeld && <p role="status">{tr('Configure the action amount on the Canvas first')}</p>}
-    {!groupedRunOpen && !simulateHeld && batchRunBlocked && <p role="status">{tr(batchRunBlocked)}</p>}
+      {tr(groupedRunFollowed ? 'Open workflow progress' : workflowRunHere.phase === 'reviewing' || simulateAfterDraft ? 'Simulating workflow…' : 'Simulate workflow')}</button>
+    {!groupedRunFollowed && simulateHeld && <p role="status">{tr(heldReason)}</p>}
+    {!groupedRunFollowed && !simulateHeld && batchRunBlocked && <p role="status">{tr(batchRunBlocked)}</p>}
   </div>;
   const simulateActionFor = (note: string | null, options: { readonly stay?: boolean; readonly inExecute?: boolean; readonly labelFor?: (action: CanvasAction) => string } = {}) => groupedPrimary ? groupedAction : sequenceRestore ? <div className="canvas-lifecycle-control sequence-restore-control">
       <p role="status">{sequenceIssue}</p>
@@ -1116,7 +1145,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     : options.inExecute && executeWalletAction ? executeWalletAction : <>
       <CanvasLifecycleAction {...lifecycleState} controls={lifecycleControls} workflowName={workflowName}
         simulationDisabled={simulationDisabled || !actionable || sequenceDone} simulationReason={sequenceDoneReason ?? simulationReason} sequenceNote={note}
-        simulate={() => { if (!options.stay) setTab('Simulate'); return simulateAgain(); }} onExecute={() => setTab('Execute')} labelFor={options.labelFor}/>
+        simulate={() => { if (runtimeUndecided && !options.stay) { simulateDraft(); return; } if (!options.stay) setTab('Simulate'); return simulateAgain(); }} onExecute={() => setTab('Execute')} labelFor={options.labelFor}
+        draft={draftToSimulate ? simulateDraft : undefined} starting={simulateAfterDraft}/>
       {!options.inExecute && stepWalletAction(false)}
     </>;
   const simulateAction = simulateActionFor(sequenceNote);
@@ -1445,15 +1475,15 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // The Bitcoin coordinator owns estimation, review, authorization and progress for one isolated send.
   const bitcoin = !approvalSlot && !approvalGate && !autoPrepare ? bitcoinTransfer : null;
   const bitcoinOrigin = !approvalSlot && !approvalGate && !autoPrepare ? bitcoinBridge : null;
-  const stageReasons = chatFirst && !bitcoin && !bitcoinOrigin ? editorStageReasons({ actionable, reviewed: stageSignals.reviewed || stageSignals.run, lifecycleBeyondSimulation: stageSignals.beyond,
+  const stageReasons = chatFirst && !bitcoin && !bitcoinOrigin ? editorStageReasons({ actionable: actionable || draftToSimulate, reviewed: stageSignals.reviewed || stageSignals.run, lifecycleBeyondSimulation: stageSignals.beyond,
     executionEvidence: stageSignals.started || stageSignals.sequence || stageSignals.recovery || stageSignals.cow || stageSignals.live || stageSignals.recoveryRecord
       || stageSignals.attention }) : undefined;
-  const editorStepper = <EditorStepper tab={tab} setTab={setTab} disabled={Boolean(simulateHeld || approvalGate || networkQuestion && !actionable)} incomplete={simulateHeld}
-    closedReason={networkQuestion && !actionable ? 'Choose the network in the chat first' : null} stageReasons={stageReasons}/>;
+  const editorStepper = <EditorStepper tab={tab} setTab={setTab} disabled={Boolean(simulateHeld || approvalGate || networkQuestion && !actionable && !draftToSimulate)} incomplete={simulateHeld}
+    closedReason={networkQuestion && !actionable && !draftToSimulate ? 'Choose the network in the chat first' : simulateHeld ? draftIssue : null} stageReasons={stageReasons}/>;
   // BUILD-FLOFI-UX-EDITOR-FINOPS-001: the stage indicator lives in the Editor's own header (`editor-chrome.tsx`), never in the global top bar.
-  if (authoringIncomplete && tab !== 'Build') { const body = <main className="main"><EditorChromeProvider value={{ stepper: <EditorStepper tab={tab} setTab={setTab} disabled incomplete/>, networks: headNetworks, rename: setWorkflowName }}>
+  if (authoringIncomplete && tab !== 'Build') { const body = <main className="main"><EditorChromeProvider value={{ stepper: <EditorStepper tab={tab} setTab={setTab} disabled incomplete closedReason={draftIssue}/>, networks: headNetworks, rename: setWorkflowName }}>
       <EditorStageHead workflowName={workflowName} steps={orderedActions.length}/></EditorChromeProvider>
-    <section className="panel stage-empty"><p>{tr("Configure the action amount on the Canvas first.")}</p><button type="button" onClick={() => setTab('Build')}>{tr("Return to the Canvas")}</button></section></main>;
+    <section className="panel stage-empty"><p>{tr(draftIssue ?? 'Configure the action amount on the Canvas first.')}</p><button type="button" onClick={() => setTab('Build')}>{tr("Return to the Canvas")}</button></section></main>;
   return present ? present(shellView('incomplete', body, { chat })) : <div className="app-shell" inert={!interactive}><TopBar tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering} entry={entry}
     newWorkflow={startNewChatWorkflow}/>{betaNotice}{body}</div>; }
   // P0 approved UX (board 08): while this workflow's execution is live (not final), the Canvas shows "Editing paused during execution" (the shell
@@ -1502,7 +1532,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // B2: Simulate's ONE primary action is inside its panel until the simulation is valid; then the footer's "Review operation" opens Execute (no
   // authorization from Simulate). A wallet, network or restore control the lifecycle needs first stays in the panel too.
   const simulatePanelAction = groupedPrimary ? <EditorWorkflowSimulateAction state={workflowRunHere} disabled={Boolean(authoringIncomplete || networkQuestion && !actionable || batchRunBlocked)}
-      reason={authoringIncomplete ? 'Configure the action amount on the Canvas first' : batchRunBlocked}/>
+      reason={authoringIncomplete ? heldReason : batchRunBlocked}/>
     : sequenceRestore || walletIssue || networkAction || canvasAction.kind === 'simulate' || simulationSource.state.busy ? simulateActionFor(null) : null;
   const simulationReady = groupedPrimary ? Boolean(runReviewed && workflowRunHere.grouped && !groupedReviewExpired && workflowRunHere.phase !== 'reviewing')
     : !simulationSource.state.busy && (canvasAction.kind === 'approve' || canvasAction.kind === 'execute');
@@ -1539,7 +1569,9 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // Create never hosts an authorization (no authorization language there): once this step's simulation is valid, or a run is in progress, its one
   // action opens Execute instead; Simulate, its processing state and every prerequisite control stay as before.
   const createNavigation = chatFirst && !groupedPrimary && !simulationSource.state.busy && !sequenceRestore && !walletIssue && !networkAction
-    && ['approve', 'execute', 'continue', 'recover'].includes(canvasAction.kind);
+    && ['approve', 'execute', 'continue', 'recover'].includes(canvasAction.kind)
+    // P03: a Review made before what is typed now is not reviewed again: the draft is simulated.
+    && !(draftToSimulate && ['approve', 'execute'].includes(canvasAction.kind));
   // A step of a confirm-each-step workflow keeps its note beside the action (as on main): a step's result never reads as the whole workflow's.
   const createAction = createNavigation ? <div className="canvas-lifecycle-control">
       {sequenceNote && <p className="canvas-sequence-note" role="note">{sequenceNote}</p>}

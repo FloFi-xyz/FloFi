@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { CROSSCHAIN_ROUTER_ARBITRUM_BASE as P } from '@defi-workflow-engine/action-registry';
+import { erc4337 } from '@defi-workflow-engine/reference-compiler';
 import type { Command } from '../domain/commands';
 import { editorReducer, initialEditor } from '../domain/editor';
 import type { Workflow } from '../domain/initial-workflow';
@@ -124,23 +125,31 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: every eligible single ca
     expect(kinds(withdraw)).toEqual(['DEADLINE_GUARD', 'AAVE_V3_WITHDRAW']);
   });
 
-  it('Transfer of a catalog ERC-20 and of native ETH to an EOA: ONE confirmation each (no approval)', async () => {
-    const c = chainOf(42161);
-    const usdc = await review(c, { version: 1, action: 'transfer', network: 'arbitrum-one', asset: 'USDC', amount: '3', recipient: FRIEND });
-    expect(usdc).toMatchObject(ONE);
-    expect(kinds(usdc)).toEqual(['DEADLINE_GUARD', 'ERC20_TRANSFER']);
-    expect(usdc.steps[0]!.recipient).toBe(FRIEND);
-    // A native transfer to an EOA is built the same way: ONE batch of [deadline guard, value transfer]. (The MOCKED double models no value-carrying
-    // call, so its whole-batch simulation is not run here; `groups.test.ts` covers native transfers end to end on its own loopback transport.)
-    const composed = composeWorkflow({ version: 1, action: 'transfer', network: 'arbitrum-one', asset: 'ETH', amount: '0.001', recipient: FRIEND });
-    if (!composed.ok) throw new Error(composed.code);
-    const req = requirementOf(composed);
-    if (!req.ok) throw new Error(req.code);
-    const built = await buildEvmGroupCalls(req.value, 0, 0, { chains: [ARB], owner: OWNER, deadline: NOW_S + 600,
-      transport: chain => chain === ARB ? guarded(chain, 'read', 'MOCKED', c.double.rpc) : null });
-    if (!built.ok) throw new Error(built.code);
-    expect(built.value.calls).toEqual([{ kind: 'DEADLINE_GUARD', router: ARBITRUM_MAINNET_SWAP.router.toLowerCase(), deadline: String(NOW_S + 600) },
-      { kind: 'NATIVE_TRANSFER', to: FRIEND, amount: '1000000000000000' }]);
+  it('P02: a Transfer runs through its own flow as ONE plain transaction, whatever batching the wallet reports; no batch is prepared for it', async () => {
+    const c = chainOf(8453);
+    for (const asset of ['ETH', 'USDC']) for (const atomic of ['supported', 'ready', 'unsupported'] as const) {
+      const r = await review(c, { version: 1, action: 'transfer', network: 'base', asset, amount: '0.001', recipient: FRIEND }, metamask(BASE, atomic));
+      expect(r).toMatchObject({ mode: 'STEP_BY_STEP', stepCount: 1, refusal: null, reasons: [], counts: { walletPrompts: 1 }, groups: [{ strategy: 'EVM_OWNER_STEP', calls: null, setup: [] }] });
+      expect(r.steps[0]!.recipient).toBe(FRIEND);
+    }
+  });
+
+  it('P02: a Transfer whose batch carries the FloFi fee, on the owner\'s own MetaMask smart account, keeps its ONE batch and its fee', async () => {
+    const c = chainOf(42161), treasury = '0x' + '7e'.repeat(20);
+    const send = { version: 1, action: 'transfer', network: 'arbitrum-one', asset: 'USDC', amount: '3', recipient: FRIEND };
+    const withFee = async (code: string) => {
+      const { deps, facts } = depsOf(c), read = deps.evm(ARB)!;
+      const evm = () => ({ ...read, rpc: async (method: string, params: readonly unknown[]) => method === 'eth_getCode' && String(params[0]).toLowerCase() === OWNER ? code : read.rpc(method, params) });
+      const platformFee: UserFundedDeps['platformFee'] = async () => ({ kind: 'COLLECT', policyId: 'test-policy', treasury, legs: [{ token: A_USDC, decimals: 6, amount: 24_000n, deductFrom: null }] });
+      const r = await reviewEditorExecution({ workflow: canvasOf(send), owner: OWNER, profile: metamask(ARB), facts, deps: { ...deps, evm, platformFee }, now: NOW, singleStep: true });
+      if (!r.ok) throw new Error(r.code);
+      return r.value;
+    };
+    const smart = await withFee('0xef0100' + erc4337.DELEGATOR_IMPLEMENTATION.slice(2).toLowerCase());
+    expect(smart).toMatchObject({ ...ONE, groups: [{ strategy: 'EVM_WALLET_BATCH', platformFee: { legs: [{ token: A_USDC, amount: '24000' }] } }] });
+    expect(kinds(smart)).toEqual(['DEADLINE_GUARD', 'ERC20_TRANSFER', 'PLATFORM_FEE']);
+    // A plain account's batch would carry no fee leg: nothing is gained, so it is one plain transaction again.
+    expect(await withFee('0x')).toMatchObject({ mode: 'STEP_BY_STEP', groups: [{ strategy: 'EVM_OWNER_STEP', calls: null }] });
   });
 
   it('Certified Router bridge Arbitrum One → Base (Across, to the owner): ONE confirmation [exact approval to the SpokePool, deposit]', async () => {

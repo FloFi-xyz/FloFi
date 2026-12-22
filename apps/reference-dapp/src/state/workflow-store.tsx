@@ -2,10 +2,11 @@
 'use client';
 import { forgetAaveReserves } from './aave-reserve-reads';
 import { ConversationBindingContext } from './conversation-binding';
+import { LiveFieldsContext, type HeldField } from './live-field';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useReducer, useRef, useState, useMemo, type Dispatch, type ReactNode } from 'react';
 import { BaseObservationError, createReviewContext, lintWorkflow, reviewContextForChain, type ReviewContext, type ReviewResult } from '@defi-workflow-engine/reference-linter';
 import { editorReducer, type EditorState } from '../domain/editor';
-import { chatStepOutOfOrder, editorHistoryReducer, initialEditorHistory } from '../domain/editor-history';
+import { chatStepOutOfOrder, editorHistoryReducer, initialEditorHistory, type TypedCommit } from '../domain/editor-history';
 import { readCanvasLayout, saveCanvasLayout, viewportAtCenter, viewportCenter, type CanvasLayout, type CanvasViewport } from '../domain/canvas-layout';
 import { describeProposal } from '../domain/proposal';
 import { activeNetworkScope, introducedTestNetworks, testNetworkMessage } from '../domain/network-scope';
@@ -60,8 +61,11 @@ type Store = { restorationEpoch: number;
   /**
    * BUILD-FLOFI-RELIABILITY-FIX-001 (P03): the only thing holding Simulate back is the one Canvas card being edited, and its draft is a complete,
    * valid direct edit (the same edit Enter would apply). Simulate is then available at once; it applies that draft first (`applyReadyDraft`).
+   * BUILD-FLOFI-PRODUCT-FIX-006 (P03): whatever that card is: an amount, a Send, a Batch Payment, a new or saved pool, or a settings field being typed.
    */
   draftReady?: boolean;
+  /** Why Simulate waits when what it waits for is not a card's amount (a settings field, a range, a Batch Payment); else null (an EN catalog message). */
+  draftIssue?: string | null;
   /** Applies the ready draft (exactly what Enter on that card applies); true once applied. Nothing is simulated, signed or sent by it. */
   applyReadyDraft?(): boolean;
   bridgeNetworkInputs: CanvasBridgeNetworkInputs; editBridgeNetworks(id: string, patch: Partial<CanvasBridgeNetworks>): void;
@@ -82,10 +86,10 @@ type Store = { restorationEpoch: number;
   editBatchDraft?(id: string, change: (draft: BatchPaymentInput) => BatchPaymentInput): void;
   discardBatchDraft?(id: string): void;
   /** Applies a card's draft; the plain-words problem when it is refused (nothing changes then), null once applied. */
-  applyBatchDraft?(id: string): string | null;
+  applyBatchDraft?(id: string, /** P03: a typing pause applied it. */ pause?: boolean): string | null;
   /** UX-001: the Send card's "To" draft; Apply commits it to the transfer's canonical `recipient`. */
   recipientInputs: CanvasRecipientInputs; editCanvasRecipient(id: string, recipient: string): void;
-  editPoolSetup(id: string, input: UniswapLiquidityInput): void;
+  editPoolSetup(id: string, input: UniswapLiquidityInput, fee?: number): void;
   editSwapSetupDirection(id: string, direction: Direction): void;
   reviewCanvasAmount(id: string, poolInput?: UniswapLiquidityInput): string | null; removeActionSetup(id?: string): void;
   /**
@@ -93,8 +97,11 @@ type Store = { restorationEpoch: number;
    * command and validation as `reviewCanvasAmount`, without a proposal step. Editing the draft is not authorization: the new revision
    * retires any simulation and Review, and execution still needs a fresh simulation, Strategy Manifest acceptance and wallet signature.
    * Returns the validation message, or null once applied.
+   * `pause` (P03): a typing pause applied it, so the owner is still in the field. `poolInput`: the new pool card's fields as shown, applied with it.
    */
-  commitCanvasAmount(id: string): string | null;
+  commitCanvasAmount(id: string, options?: { readonly pause?: boolean; readonly poolInput?: UniswapLiquidityInput }): string | null;
+  /** P03: applies a saved pool step's typed fields (`poolEditCommand`) at once, together with a pair or network picked on its card. Null once applied. */
+  commitPoolEdit?(id: string, command: Command): string | null;
   restoreLendingCanvas(workflow:SemanticWorkflow):void; restoreSolanaCompositionCanvas(workflow: SemanticWorkflow): void; restoreLiquidityCanvas(workflow: SemanticWorkflow): void; restoreWorkflow(workflow: SemanticWorkflow): void; adoptDraftIdentity(workflowId: string): void;
   /**
    * BUILD-FLOFI-PRODUCT-UX-001: a run persisted in this browser that may put its workflow back on the untouched Canvas is being read. Until it
@@ -178,6 +185,9 @@ type Store = { restorationEpoch: number;
   /** PR #254 follow-up: the steps of this workflow that this visit executed (a sequence's steps, or a single action's run), still exactly as executed. */
   executedNodeIds: readonly string[];
   chain: ChainState; eligibility: Eligibility; generateArtifacts(): void; refreshArtifacts(): void; accessCheck(): void };
+/** One card's own complete change: the command it makes, and the draft it belongs to (the history guard applies exactly that draft). */
+type CardEdit = { readonly id: string; readonly amount: string; readonly command: Command };
+type HeldFieldState = Pick<HeldField, 'card' | 'valid' | 'covers' | 'why'>;
 /** WS02: the Batch Payment card being set up: its id, where it sits, the workflow it belongs to and whether the person edited it yet (FE-BATCH-10). */
 export type BatchSetup = { readonly id: string; readonly position: { readonly x: number; readonly y: number }; readonly workflowId: string; readonly edited: boolean };
 /** One Batch Payment draft and what it edits: `base` is the saved step's declaration (`savedBatchPayment` key), null for the card being set up. */
@@ -320,16 +330,35 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
   }, [batchSetupRaw, batchSetup, batchEntries, batchDrafts]);
   const batchRef = useRef({ setup: batchSetup, entries: batchEntries }); batchRef.current = { setup: batchSetup, entries: batchEntries };
   const clearBatchDrafts = useCallback(() => { setBatchSetupRaw(null); setBatchEntries({}); }, []);
+  // P03: the fields whose typed value the workflow does not have yet (`useLiveField`). Their commits stay in a ref; what decides Simulate is state.
+  const heldCommits = useRef(new Map<string, HeldField>());
+  const [heldFields, setHeldFields] = useState<Readonly<Record<string, HeldFieldState>>>({});
+  const holdField = useCallback((key: string, field: HeldField | null) => {
+    if (field) heldCommits.current.set(key, field); else heldCommits.current.delete(key);
+    setHeldFields(current => {
+      const held = current[key];
+      if (!field) { if (!held) return current; const next = { ...current }; delete next[key]; return next; }
+      return held && held.card === field.card && held.valid === field.valid && Boolean(held.covers) === Boolean(field.covers) && held.why === field.why ? current
+        : { ...current, [key]: { card: field.card, valid: field.valid, ...(field.covers ? { covers: true } : {}), ...(field.why ? { why: field.why } : {}) } };
+    });
+  }, []);
   // The same gate every other unapplied Canvas draft uses: Simulate, Execute and saving wait while a Batch Payment draft exists.
-  const draftsIncomplete = canvasAuthoringIncomplete(history.actionSetup, history.amountInputs) || batchSetup !== null || Object.keys(batchDrafts).length > 0;
+  const draftsIncomplete = canvasAuthoringIncomplete(history.actionSetup, history.amountInputs) || batchSetup !== null || Object.keys(batchDrafts).length > 0
+    || Object.keys(heldFields).length > 0;
   // A public testnet swap's own chain selects the trusted context (Base Sepolia or Ethereum Sepolia); anything else keeps the initial one.
   const contextOf = useCallback((workflow: Workflow) => {
     const swapChain = workflow.nodes.find(n => n.actionType === 'asset.swap.exact-input' && (n.chainId === 'eip155:84532' || n.chainId === 'eip155:11155111'))?.chainId;
     return swapChain ? reviewContextForChain(swapChain, createReviewContext(initialContext)) : createReviewContext(initialContext);
   }, [initialContext]);
   const context = useMemo(() => contextOf(state.workflow), [state.workflow, contextOf]);
+  // P03: an edit made while a field's own typed value is being applied (`LiveFields.typed`) belongs to that field's typing, for undo.
+  const typingRef = useRef<TypedCommit | null>(null);
+  const typed = useCallback((key: string, pause: boolean, commit: () => boolean) => {
+    typingRef.current = { id: key, pause, at: Date.now() };
+    try { return commit(); } finally { typingRef.current = null; }
+  }, []);
   const dispatch = useCallback((command: Command) => {
-    dispatchHistory({ type: 'COMMAND', command, context });
+    dispatchHistory({ type: 'COMMAND', command, context, ...(typingRef.current ? { typed: typingRef.current } : {}) });
   }, [context]);
   // A recovered run's own workflow replaces the Canvas: no Batch Payment draft of the Canvas it replaced survives it (WS02, FE-BATCH-01).
   // The account's runtimes keep observing recovered runs. A conversation gets
@@ -469,29 +498,64 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
   const authoringIncomplete = draftsIncomplete || dependencyIssue !== null;
   // BUILD-FLOFI-RELIABILITY-FIX-001 (P03): the one card being edited whose draft is already a valid direct edit (what Enter applies). Its amount is
   // recognized as it is typed: Simulate does not wait for Enter, Tab or leaving the field, and applies this draft first. An empty, zero or invalid
-  // amount, a second draft, a Batch Payment draft, a dependency issue or an edit that needs its own Review keeps Simulate held, as before.
-  const readyDraftId = useMemo(() => {
+  // amount, a dependency issue or an edit that needs its own Review keeps Simulate held, as before.
+  // BUILD-FLOFI-PRODUCT-FIX-006 (P03): the same for every kind of card, a Batch Payment, a pool and a settings field being typed included.
+  const readyDraft = useMemo((): { readonly kind: 'card' | 'batch' | 'field'; readonly id: string } | { readonly kind: 'cards'; readonly edits: readonly CardEdit[] } | null => {
     // P04: while the chat's drafted cards wait behind the one being set up, the plan is incomplete: Simulate applies nothing and stays held.
-    if (!draftsIncomplete || dependencyIssue !== null || batchSetup !== null || Object.keys(batchDrafts).length > 0 || history.queuedSetups?.length) return null;
-    const setup = history.actionSetup, drafted = Object.keys(history.amountInputs);
-    if (setup ? setup.action === 'pool' || setup.followOnIssue || drafted.some(id => id !== setup.id) : drafted.length !== 1) return null;
-    const id = setup ? setup.id : drafted[0]!;
-    const authored = state.workflow.nodes.find(node => node.nodeId === id);
-    if (authored && DIRECT_EDIT_ACTIONS.includes(authored.actionType) && amountEditNeedsReview(authored.actionType, {
-      proposalPending: Boolean(pending && !pending.authoringId && singleAmountProposalTarget(state.workflow, pending.command) === id) })) return null;
-    try {
-      if (actionReviewValue(setup, id, history.amountInputs[id], history.bridgeNetworkInputs[id], history.cryptoSelections[id], history.recipientInputs[id]) === undefined) return null;
-      const command = canvasAmountCommand(state, setup, history.amountInputs, id, context, history.bridgeNetworkInputs, history.cryptoSelections, history.recipientInputs);
+    if (!draftsIncomplete || dependencyIssue !== null || history.queuedSetups?.length) return null;
+    const setup = history.actionSetup, fields = Object.entries(heldFields);
+    const batches = [...new Set([...batchSetup ? [batchSetup.id] : [], ...Object.keys(batchDrafts)])], cards = [...new Set([...setup ? [setup.id] : [], ...Object.keys(history.amountInputs)])];
+    const drafted = new Set([...batches, ...cards, ...fields.map(([, field]) => field.card)]);
+    if (setup?.followOnIssue) return null;
+    const waits = (id: string) => { const authored = state.workflow.nodes.find(node => node.nodeId === id); return Boolean(authored && DIRECT_EDIT_ACTIONS.includes(authored.actionType) && amountEditNeedsReview(authored.actionType, {
+      proposalPending: Boolean(pending && !pending.authoringId && singleAmountProposalTarget(state.workflow, pending.command) === id) })); };
+    if (drafted.size !== 1) {
+      // Several cards, each with a complete change (two exchanged swaps): Simulate applies every one, in the order of the steps, or none.
+      if (batches.length || fields.length || !cards.length) return null;
+      try {
+        const edits: CardEdit[] = [];
+        let current = state;
+        for (const id of [...state.workflow.nodes.map(node => node.nodeId).filter(id => cards.includes(id) && id !== setup?.id), ...setup ? [setup.id] : []]) {
+          const amount = actionReviewValue(setup, id, history.amountInputs[id], history.bridgeNetworkInputs[id], history.cryptoSelections[id], history.recipientInputs[id]);
+          if (waits(id) || amount === undefined) return null;
+          const command = canvasAmountCommand(current, setup, history.amountInputs, id, context, history.bridgeNetworkInputs, history.cryptoSelections, history.recipientInputs), preview = editorReducer(current, command, context);
+          if (preview.error || testNetworksIntroduced(state.workflow, preview.workflow).length) return null;
+          edits.push({ id, amount, command }); current = preview;
+        }
+        return edits.length === cards.length ? { kind: 'cards', edits } : null;
+      } catch { return null; }
+    }
+    const id = [...drafted][0]!;
+    // Only an external proposal (the chat's) has no authoring card: while it waits for this card, it is reviewed or dismissed first.
+    const proposed = Boolean(pending && !pending.authoringId && (singleAmountProposalTarget(state.workflow, pending.command) === id || 'nodeId' in pending.command && pending.command.nodeId === id));
+    if (fields.length) {
+      const [key, field] = fields[0]!;
+      return fields.length === 1 && field.valid && (field.covers || !proposed && !batches.length && !cards.length) ? { kind: 'field', id: key } : null;
+    }
+    const applies = (command: Command) => {
       const preview = editorReducer(state, command, context);
-      return preview.error || preview.workflow === state.workflow || testNetworksIntroduced(state.workflow, preview.workflow).length ? null : id;
+      return !preview.error && !testNetworksIntroduced(state.workflow, preview.workflow).length;
+    };
+    try {
+      if (batches.length) {
+        const draft = batchDrafts[id];
+        if (!draft) return null;
+        const input = normalizeBatchPaymentDraft(draft), base = { input, source: 'CANVAS', baseRevision: state.workflow.revision };
+        return checkBatchPaymentDraft(input).valid && applies((batchSetup?.id === id ? { ...base, type: 'ADD_BATCH_PAYMENT' } : { ...base, type: 'SET_BATCH_PAYMENT', nodeId: id }) as Command) ? { kind: 'batch', id } : null;
+      }
+      if (waits(id)) return null;
+      if (actionReviewValue(setup, id, history.amountInputs[id], history.bridgeNetworkInputs[id], history.cryptoSelections[id], history.recipientInputs[id]) === undefined) return null;
+      return applies(canvasAmountCommand(state, setup, history.amountInputs, id, context, history.bridgeNetworkInputs, history.cryptoSelections, history.recipientInputs)) ? { kind: 'card', id } : null;
     } catch { return null; }
-  }, [draftsIncomplete, dependencyIssue, batchSetup, batchDrafts, history.actionSetup, history.queuedSetups, history.amountInputs, history.bridgeNetworkInputs, history.cryptoSelections,
+  }, [draftsIncomplete, dependencyIssue, batchSetup, batchDrafts, heldFields, history.actionSetup, history.queuedSetups, history.amountInputs, history.bridgeNetworkInputs, history.cryptoSelections,
     history.recipientInputs, state, context, pending]);
+  const invalidField = Object.values(heldFields).find(field => !field.valid);
+  const draftIssue = readyDraft ? null : invalidField || Object.keys(batchDrafts).length || batchSetup ? invalidField?.why ?? 'Finish the card you are editing first' : null;
   const incompleteRef = useRef(authoringIncomplete);
   incompleteRef.current = authoringIncomplete;
   // One stable function (consumers keep it in their callbacks' dependencies): it applies whatever draft is ready at the moment it is called.
-  const readyDraftRef = useRef<{ id: string | null; commit: (id: string) => string | null }>({ id: null, commit: () => null });
-  const applyReadyDraft = useCallback(() => { const { id, commit } = readyDraftRef.current; return id !== null && commit(id) === null; }, []);
+  const readyDraftRef = useRef<() => boolean>(() => false);
+  const applyReadyDraft = useCallback(() => readyDraftRef.current(), []);
   // P0 hotfix (execution continuity): the cursor step is bound by the completions BEFORE it only, so a finished sequence keeps its last step exactly
   // as it executed (its reconciled record stays this workflow's final result instead of being retired as "Workflow changed").
   const position = useMemo(() => sequence ? sequenceCursor(sequence, completed) : null, [sequence, completed]);
@@ -730,8 +794,8 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     dispatchHistory({ type: 'EDIT_CANVAS_AMOUNT', id, amount, context });
     setPending(current => current?.authoringId === id ? null : current);
   }
-  function editPoolSetup(id: string, input: UniswapLiquidityInput) {
-    dispatchHistory({ type: 'EDIT_POOL_SETUP', id, input });
+  function editPoolSetup(id: string, input: UniswapLiquidityInput, fee?: number) {
+    dispatchHistory({ type: 'EDIT_POOL_SETUP', id, input, ...(fee === undefined ? {} : { fee }) });
     setPending(current => current?.authoringId === id ? null : current);
   }
   function editSwapSetupDirection(id: string, direction: Direction) {
@@ -758,8 +822,8 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
       createCryptoActionNode('node-preview', input);
       const setup = history.actionSetup?.id === id && history.actionSetup.action === 'pool' ? { ...history.actionSetup, input: {
         network: 'Base Sepolia' as const, maxUsdc: input.amount, maxWeth: input.secondAmount ?? '0', rangeUnit: input.rangeUnit ?? 'TICK', lower: input.lower!, upper: input.upper!, slippage: input.slippage,
-      } } : null;
-      if (setup) dispatchHistory({ type: 'EDIT_POOL_SETUP', id, input: setup.input });
+      }, ...(input.fee === undefined ? {} : { fee: input.fee }) } : null;
+      if (setup) dispatchHistory({ type: 'EDIT_POOL_SETUP', id, input: setup.input, ...(input.fee === undefined ? {} : { fee: input.fee }) });
       const command: Command = setup ? canvasAmountCommand(state, setup, history.amountInputs, id, context, history.bridgeNetworkInputs, history.cryptoSelections) : { type: 'SET_CRYPTO_ACTION', nodeId: id, input, source: 'CANVAS', baseRevision: state.workflow.revision };
       const amount = actionReviewValue(setup, id, input.amount, undefined, history.cryptoSelections[id]);
       propose(command, { authoringId: id, authoringAmount: amount! });
@@ -781,24 +845,41 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
       return null;
     } catch (cause) { return canvasAmountMessage(cause, (history.cryptoSelections[id] ?? history.actionSetup?.cryptoSelection)?.network); }
   }
-  function commitCanvasAmount(id: string) {
+  function commitCanvasAmount(id: string, options: { readonly pause?: boolean; readonly poolInput?: UniswapLiquidityInput } = {}) {
     // P0 workflow execution: the owner's own edit of a card — amount, reserve/network pick, a Send's recipient — applies directly. Only an EXTERNAL
     // proposal already waiting for this card (the chat's, which has no authoring card) keeps its own Review/Apply.
     const authored = state.workflow.nodes.find(node => node.nodeId === id);
     if (authored && DIRECT_EDIT_ACTIONS.includes(authored.actionType) && amountEditNeedsReview(authored.actionType, {
       proposalPending: Boolean(pending && !pending.authoringId && singleAmountProposalTarget(state.workflow, pending.command) === id) })) return reviewCanvasAmount(id);
     try {
-      const command = canvasAmountCommand(state, history.actionSetup, history.amountInputs, id, context, history.bridgeNetworkInputs, history.cryptoSelections, history.recipientInputs);
-      const amount = actionReviewValue(history.actionSetup, id, history.amountInputs[id], history.bridgeNetworkInputs[id], history.cryptoSelections[id], history.recipientInputs[id]);
+      const shown = options.poolInput && history.actionSetup?.id === id && history.actionSetup.action === 'pool' ? options.poolInput : null;
+      const setup = shown && history.actionSetup?.action === 'pool' ? { ...history.actionSetup, input: shown } : history.actionSetup;
+      const command = canvasAmountCommand(state, setup, history.amountInputs, id, context, history.bridgeNetworkInputs, history.cryptoSelections, history.recipientInputs);
+      const amount = actionReviewValue(setup, id, history.amountInputs[id], history.bridgeNetworkInputs[id], history.cryptoSelections[id], history.recipientInputs[id]);
       if (amount === undefined) return null;
+      if (shown) dispatchHistory({ type: 'EDIT_POOL_SETUP', id, input: shown });
       // BUILD-FLOFI-MAINNET-EXEC-002: re-pointing a Router bridge card to another pair (it becomes a universal bridge) is the owner's own card edit
       // and applies directly, like every other card edit (nothing is simulated, signed or sent). It used to wait for a proposal tagged with this
       // card, which no control on screen could apply, so the card stayed a draft.
       // The history guard re-checks that the draft is still exactly this one, so a repeated commit of the same draft is a no-op.
-      dispatchHistory({ type: 'COMMAND', command, context, authoringId: id, authoringAmount: amount });
+      dispatchHistory({ type: 'COMMAND', command, context, authoringId: id, authoringAmount: amount, ...(setup?.id === id ? {} : { typed: { id, pause: Boolean(options.pause), at: Date.now() } }) });
       setPending(current => current?.authoringId === id ? null : current);
       return null;
     } catch (cause) { return canvasAmountMessage(cause, (history.cryptoSelections[id] ?? history.actionSetup?.cryptoSelection)?.network); }
+  }
+  function commitPoolEdit(id: string, command: Command) {
+    const preview = editorReducer(state, command, context);
+    if (preview.error) return canvasAmountMessage(new Error(preview.error), history.cryptoSelections[id]?.network);
+    const introduced = testNetworksIntroduced(state.workflow, preview.workflow);
+    if (introduced.length) return testNetworkMessage(introduced);
+    // A pair picked on the card drafted the saved first amount beside it: the edit's own typed amount is that draft now, or the history guard (which
+    // applies only what is drafted) would refuse the edit in silence.
+    const drafted = history.amountInputs[id], target = amountCommandTarget(command, state.workflow, id), value = drafted !== undefined && target?.id === id ? target.amount : drafted;
+    if (value !== undefined && value !== drafted) dispatchHistory({ type: 'EDIT_CANVAS_AMOUNT', id, amount: value, context });
+    const amount = actionReviewValue(null, id, value, undefined, history.cryptoSelections[id]);
+    dispatchHistory({ type: 'COMMAND', command, context, ...(typingRef.current ? { typed: typingRef.current } : {}), ...(amount === undefined ? {} : { authoringId: id, authoringAmount: amount }) });
+    setPending(current => current && (current.authoringId === id || 'nodeId' in current.command && current.command.nodeId === id) ? null : current);
+    return null;
   }
   // WS02: the Batch Payment card's drafts (see the Store type). A new card is placed where the Canvas put it (or where it was dragged).
   const batchSerial = useRef(0);
@@ -829,7 +910,7 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     setBatchEntries(current => { if (!(id in current)) return current; const next = { ...current }; delete next[id]; return next; });
     setBatchSetupRaw(current => current?.id === id ? null : current);
   }, []);
-  const applyBatchDraft = useCallback((id: string): string | null => {
+  const applyBatchDraft = useCallback((id: string, pause = false): string | null => {
     const setup = batchRef.current.setup, current = editorRef.current, entry = batchRef.current.entries[id];
     const saved = setup?.id === id ? null : savedBatchPayment(current.workflow.nodes.find(node => node.nodeId === id) as SemanticWorkflow['nodes'][number] | undefined);
     if (setup?.id !== id && !saved) return 'This edit is no longer pending.';
@@ -844,7 +925,7 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     if (preview.error) return 'Check the recipients and amounts.';
     const introduced = testNetworksIntroduced(current.workflow, preview.workflow);
     if (introduced.length) return testNetworkMessage(introduced);
-    if (saved) dispatchHistory({ type: 'COMMAND', command, context });
+    if (saved) dispatchHistory({ type: 'COMMAND', command, context, typed: { id, pause, at: Date.now() } });
     else dispatchHistory({ type: 'COMMAND', command, position: historyRef.current.layout[id] ?? setup!.position, context });
     discardBatchDraft(id);
     return null;
@@ -886,20 +967,33 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     const saved = viewportMemory.current;
     if (saved?.id === canvasId) delete saved[stacked ? 'stacked' : 'standard'];
   }, [canvasId]);
-  readyDraftRef.current = { id: readyDraftId, commit: commitCanvasAmount };
+  const liveFields = useMemo(() => ({ hold: holdField, typed, revision: state.workflow }), [holdField, typed, state.workflow]);
+  readyDraftRef.current = () => {
+    if (!readyDraft) return false;
+    if (readyDraft.kind === 'cards') {
+      const ids = readyDraft.edits.map(edit => edit.id);
+      for (const { id, amount, command } of readyDraft.edits) dispatchHistory({ type: 'COMMAND', command, context, authoringId: id, authoringAmount: amount });
+      setPending(current => current?.authoringId && ids.includes(current.authoringId) ? null : current);
+      return true;
+    }
+    if (readyDraft.kind !== 'field') return (readyDraft.kind === 'batch' ? applyBatchDraft(readyDraft.id) : commitCanvasAmount(readyDraft.id)) === null;
+    if (heldCommits.current.get(readyDraft.id)?.commit(false) !== true) return false;
+    holdField(readyDraft.id, null); // applied: the next render already has nothing drafted
+    return true;
+  };
   return <Context.Provider value={{ restorationEpoch, browserCanvasId, state, dispatch, context, restoreLendingCanvas, restoreSolanaCompositionCanvas, restoreLiquidityCanvas, adoptDraftIdentity: workflowId => dispatchHistory({ type: 'ADOPT_DRAFT_IDENTITY', workflowId }), restoreWorkflow: workflow => { setRestorationEpoch(n => n + 1); setPending(null); setStagedPosition(null); clearBatchDrafts(); dispatchHistory({ type: 'RESTORE_WORKFLOW', workflow }); },
     canvasRestoring: pendingRestorations > 0, trackCanvasRestoration,
     createNewWorkflow: () => { setRestorationEpoch(n => n + 1); setNewWorkflow(true); setPending(null); setStagedPosition(null); clearBatchDrafts(); dispatchHistory({ type: 'NEW_WORKFLOW', workflowId: `workflow-${crypto.randomUUID()}` }); }, newWorkflow, canvasLayout: history.layout, canUndo: history.past.length > 0,
     actionSetup: history.actionSetup, amountInputs: history.amountInputs, authoringIncomplete,
-    draftReady: readyDraftId !== null, applyReadyDraft,
+    draftReady: readyDraft !== null, draftIssue, applyReadyDraft,
     bridgeNetworkInputs: history.bridgeNetworkInputs, editBridgeNetworks, cryptoSelections: history.cryptoSelections, editCryptoSelection, reviewCryptoPool,
-    startActionSetup, startStocksSetup, editCanvasAmount, editPoolSetup, editSwapSetupDirection, cancelCanvasAmount, reviewCanvasAmount, commitCanvasAmount, removeActionSetup,
+    startActionSetup, startStocksSetup, editCanvasAmount, editPoolSetup, editSwapSetupDirection, cancelCanvasAmount, reviewCanvasAmount, commitCanvasAmount, commitPoolEdit, removeActionSetup,
     batchSetup, batchDrafts, startBatchSetup, editBatchDraft, discardBatchDraft, applyBatchDraft,
     recipientInputs: history.recipientInputs, editCanvasRecipient,
     canRedo: history.future.length > 0, undo, redo, moveCanvasNodes, addCanvasCommand, duplicateCanvasNodes, readCanvasViewport, rememberCanvasViewport, forgetCanvasViewport,
     pending, propose, applyProposal, dismissProposal: () => setPending(null), commitChatCommand, draftChatSteps, queuedSetups: history.queuedSetups ?? NO_QUEUED_SETUPS, undoChatCommit, stagedPosition, clearStagedPosition, stageLiquidityPosition, stageLendingPosition, ...reviewState, runtimeWorkflow, selectBridgeRuntime, sequence: sequenceView, sequenceRestore, completeSequenceStep, recordExecutedAction, executedActions, executedNodeIds,
     chain, eligibility, generateArtifacts, refreshArtifacts, accessCheck }}>
-    <BaseObservationProvider>{children}</BaseObservationProvider>
+    <LiveFieldsContext.Provider value={liveFields}><BaseObservationProvider>{children}</BaseObservationProvider></LiveFieldsContext.Provider>
   </Context.Provider>;
 }
 

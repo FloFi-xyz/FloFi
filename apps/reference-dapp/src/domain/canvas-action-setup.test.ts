@@ -3,7 +3,7 @@ import { editorReducer } from './editor';
 import { describe, expect, it } from 'vitest';
 import { createBaseSepoliaReviewContext, validateAuthoringWorkflow } from '@defi-workflow-engine/reference-linter';
 import { canvasAddCommand } from './canvas-authoring';
-import { canvasAmountCommand, canvasAmountMessage, canvasAuthoringIncomplete, amountCommandTarget, setupReviewValue, canvasAmountReviewValue, bridgeSetupNetworks, bridgePairLabel, CANVAS_BRIDGE_NETWORK_OPTIONS } from './canvas-action-setup';
+import { canvasAmountCommand, canvasAmountMessage, canvasAuthoringIncomplete, amountCommandTarget, setupReviewValue, canvasAmountReviewValue, bridgeSetupNetworks, bridgePairLabel, CANVAS_BRIDGE_NETWORK_OPTIONS, otherUnitBounds, poolEditCommand } from './canvas-action-setup';
 import { ROUTER_NETWORK_OPTIONS, routerDetails, createRouterNode } from './router-authoring';
 import { editorHistoryReducer, initialEditorHistory, type EditorHistory } from './editor-history';
 import { isBitcoinOriginBridgeNode, readBitcoinOriginBridge, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
@@ -415,5 +415,37 @@ describe('Bridge card networks use existing router authoring capabilities', () =
     expect(choose(locked, { source: 'Base Sepolia' }, 'locked')).toBe(locked);
     const legacy = editorHistoryReducer(initialEditorHistory(), { type: 'COMMAND', context, command: { type: 'ADD_BRIDGE', input: { amount: '2', slippageBps: '50' }, source: 'CANVAS', baseRevision: 0 } });
     expect(choose(legacy, { source: 'Base Sepolia' }, financial(legacy)[0]!.nodeId)).toBe(legacy);
+  });
+});
+
+describe('BUILD-FLOFI-PRODUCT-FIX-006 (P03): the one edit that makes a saved pool what its card shows', () => {
+  const add = (command: object) => {
+    const state = editorHistoryReducer(initialEditorHistory(), { type: 'COMMAND', context, command: { source: 'CANVAS', baseRevision: 0, ...command } as never });
+    expect(state.editor.error).toBeNull();
+    return state;
+  };
+  const uniswap = () => add({ type: 'ADD_UNISWAP_LIQUIDITY', input: { network: 'Base Sepolia', maxUsdc: '10', maxWeth: '0.005', rangeUnit: 'PRICE', lower: '140', upper: '180', slippage: '100' } });
+  it('a Uniswap position: only what was typed changes, the range and slippage stay the saved ones, and an invalid field throws', () => {
+    const state = uniswap(), workflow = state.editor.workflow, id = financial(state)[0]!.nodeId;
+    const command = poolEditCommand(workflow, id, { amount: '12' }, context);
+    expect(command).toMatchObject({ type: 'SET_UNISWAP_LIQUIDITY', nodeId: id, baseRevision: workflow.revision, input: { maxUsdc: '12', maxWeth: '0.005', slippage: '100', rangeUnit: 'TICK' } });
+    const next = editorReducer(state.editor, command, context);
+    expect(next.error).toBeNull(); expect(next.workflow.revision).toBeGreaterThan(workflow.revision);
+    expect(poolEditCommand(workflow, id, { secondAmount: '0.01', slippage: '50' }, context)).toMatchObject({ input: { maxUsdc: '10', maxWeth: '0.01', slippage: '50' } });
+    for (const edit of [{ amount: '' }, { amount: '1e2' }, { secondAmount: '0.' }, { slippage: '0' }, { rangeUnit: 'TICK' as const, lower: '10', upper: '-10' }])
+      expect(() => poolEditCommand(workflow, id, edit, context), JSON.stringify(edit)).toThrow();
+    expect(() => poolEditCommand(workflow, 'node-missing', { amount: '1' }, context)).toThrow();
+  });
+  it('a catalog pool keeps its pair and takes the chosen fee tier with the amounts', () => {
+    const range = { rangeUnit: 'TICK', lower: '-887220', upper: '887220', slippage: '50' };
+    const state = add({ type: 'ADD_CRYPTO_ACTION', input: { selection: { action: 'pool', network: 'Base', from: 'USDC', to: 'WETH' }, amount: '10', secondAmount: '0.005', fee: 3000, ...range } });
+    const id = financial(state)[0]!.nodeId, command = poolEditCommand(state.editor.workflow, id, { amount: '11', fee: 500, lower: '-887270', upper: '887270' }, context);
+    expect(command).toMatchObject({ type: 'SET_CRYPTO_ACTION', input: { selection: { action: 'pool', network: 'Base', from: 'USDC', to: 'WETH' }, amount: '11', secondAmount: '0.005', fee: 500 } });
+    expect(editorReducer(state.editor, command, context).error).toBeNull();
+  });
+  it('a saved bound is never read again in the other unit: a tick is not a price', () => {
+    const saved = { rangeUnit: 'TICK', lower: '-100', upper: '100' };
+    expect(otherUnitBounds(saved, 'TICK')).toEqual({ lower: '-100', upper: '100' });
+    expect(otherUnitBounds(saved, 'PRICE')).toEqual({ lower: '', upper: '' });
   });
 });

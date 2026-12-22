@@ -81,6 +81,17 @@ describe('attempt-bound broadcast', () => {
     await expect(s.broadcast('0x2105', tx.raw.slice(0, -2), expected)).rejects.toThrow('FLOFI_WALLET_SIGNED_TRANSACTION_INVALID');
     expect(send).not.toHaveBeenCalled();
   });
+  it('answers before a signature whether it may send on a network, by the same gates, and sends or reads nothing', async () => {
+    const send = vi.fn(async () => ({ ok: true as const, result: '0x' })), read = vi.fn(chain().read);
+    await expect(service({ read, send }).broadcastReady('0x2105')).resolves.toBe(true);
+    await expect(service({ read, send }).broadcastReady('0xa4b1')).rejects.toThrow('OWNER_EXECUTION_NOT_ENABLED');
+    await expect(service({ read, send, env: {} }).broadcastReady('0x2105')).rejects.toThrow('OWNER_EXECUTION_NOT_ENABLED');
+    await expect(service({ read, send, mode: 'off' }).broadcastReady('0x2105')).rejects.toThrow('BASE_MAINNET_NOT_ENABLED');
+    await expect(service({ read, send, env: { GRYLOO_BASE_OWNER_EXECUTION: 'MAINNET_OWNER_APPROVED', FLOFI_EXECUTION_PAUSED: 'true' } }).broadcastReady('0x2105')).rejects.toThrow('EXECUTION_PAUSED');
+    await expect(service({ read, send }).broadcastReady('0x1')).rejects.toThrow('OWNER_EXECUTION_NOT_ENABLED');
+    await expect(service({ read, send }).broadcastReady('0x89')).rejects.toThrow('FLOFI_WALLET_NETWORK_UNSUPPORTED');
+    expect(send).not.toHaveBeenCalled(); expect(read).not.toHaveBeenCalled();
+  });
   it('decides an unclear send by the network, never by a second send', async () => {
     const tx = await signed(), expected = expectedBroadcast(tx.decoded.tx, tx.decoded.hash);
     const lost = vi.fn(async () => ({ ok: false as const, definite: false }));
@@ -113,6 +124,9 @@ describe('the managed-wallet-evm cloud flow', () => {
     expect(flow.methods.pendingNonce!.validate(['0x2105', '0x' + '1'.repeat(40)])).toBe(true);
     expect(flow.methods.pendingNonce!.validate(['8453', '0x' + '1'.repeat(40)])).toBe(false);
     expect(flow.methods.fees!.validate(['0x2105'])).toBe(true);
+    expect(flow.methods.broadcastReady).toMatchObject({ mutates: false });
+    expect(flow.methods.broadcastReady!.validate(['0x2105'])).toBe(true);
+    expect(flow.methods.broadcastReady!.validate(['0x2105', 'extra'])).toBe(false);
     expect(flow.methods.broadcast!.validate(['0x2105', tx.raw, expected])).toBe(true);
     expect(flow.methods.broadcast!.validate(['0x2105', tx.raw, { ...expected, extra: '1' }])).toBe(false);
     expect(flow.methods.broadcast!.validate(['0x2105', '0x01aa', expected])).toBe(false);
