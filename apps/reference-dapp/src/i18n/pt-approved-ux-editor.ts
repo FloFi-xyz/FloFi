@@ -27,7 +27,7 @@ export const portugueseApprovedUxEditor: Readonly<Record<string, string>> = {
   'You send': 'Você envia', 'You receive': 'Você recebe', 'You receive, approximately': 'Você recebe, aproximadamente',
   'calculated after the network': 'calculado depois da rede', 'Choose the network in the chat': 'Escolha a rede no chat',
   'Max price difference: {0}': 'Diferença máxima de preço: {0}', 'Adjust': 'Ajustar', 'Adjust max price difference': 'Ajustar a diferença máxima de preço',
-  'Settings': 'Configurações', 'Simulate applies this change': 'Simular aplica esta alteração', 
+  'Settings': 'Configurações', 'Simulate applies this change': 'Simular aplica esta alteração',
   // BUILD-FLOFI-PRODUCT-FIX-006 (P03): why Simulate waits, when it is not for an amount.
   'Finish the card you are editing first': 'Termine primeiro o cartão que está editando',
   'The pool price is not available yet. Wait for it, or choose Tick to keep the range in ticks.': 'O preço do pool ainda não está disponível. Aguarde ou escolha Tick para manter a faixa em ticks.',
