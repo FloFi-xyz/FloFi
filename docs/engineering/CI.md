@@ -110,10 +110,10 @@ Every profile's server draws V2 unless the runner lists the profile under `rollb
   A spec that reads engineering diagnostics opens with `openDiagnosticBuilder`. A component
   harness mounts on V2 through `openHarnessHost`.
 - **Rollback** profiles set `FLOFI_APP_SURFACE=legacy` on their loopback server and certify that the
-  [documented rollback](../deploy/RELEASE-V2-OFFICIAL.md#rollback) still works. Six run only the tests tagged
+  [documented rollback](../deploy/RELEASE-V2-OFFICIAL.md#rollback) still works. The six run only the tests tagged
   `@rollback`: the previous shell's rail, drawer, header, docked toolbar, Build 0 entry, Dashboard
-  pages and pixel baselines. `execution-continuity-new-visit` checks the Canvas that shell restores
-  for a new visit; `execution-continuity-3` checks V2's wallet history for the same two scenarios.
+  pages and pixel baselines. No customer journey runs on that shell: `execution-continuity-new-visit`
+  checks on V2 the Canvas and run a new browser visit gets back.
 
 A test tagged `{ tag: '@rollback' }` asserts something only the previous shell draws. The V2 profile
 of its spec ends with `--grep-invert @rollback` and one rollback profile with `--grep @rollback`;

@@ -61,6 +61,10 @@ describe('board 06: the Review before authorization', () => {
     expect(shown).toContain('<div class="review-access-row" data-review-access="USDC"><dt>Access to USDC</dt><dd><span class="numeric">Up to 2 USDC</span><small class="review-block-qualifier">Uniswap can use it</small></dd></div>');
     expect(shown).toContain('<div class="review-access-row" data-review-access="WETH"><dt>Access to WETH</dt><dd><span class="numeric" title="0.000796123456789123 WETH">Up to 0.000796124 WETH</span><small class="review-block-qualifier">Across can use it</small></dd></div>');
     expect(shown).toContain('<dt>Expected wallet confirmations</dt><dd><span><span class="numeric">1</span></span></dd>');
+    // BUILD-FLOFI-PRODUCT-FIX-009 (P02): what the wallet will be asked for is read first, right under the title, before the steps and the costs.
+    const order = ['<h3>Check your operation</h3><div class="review-wallet-asks" role="group" aria-label="What your wallet will ask">', '<dt>Access to USDC</dt>', '<dt>Access to WETH</dt>', '<dt>Expected wallet confirmations</dt>',
+      'data-variant="numbered"', '<dt>Minimum you receive</dt>', '<dt>Max network fee</dt>'].map(part => shown.indexOf(part));
+    expect(order).toEqual([...order].sort((a, b) => a - b)); expect(Math.min(...order)).toBeGreaterThan(-1);
     // The repeated "your wallet pays… FloFi never signs" paragraph is not in the summary.
     expect(shown).not.toContain('FloFi never signs or sends for you.');
     // No chain ids, internal codes, group breakdown, route notes, deadlines or prices.

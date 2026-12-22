@@ -14,6 +14,7 @@ export const portugueseAutomationCanvas: Readonly<Record<string, string>> = {
   'Target change (%)': 'Variação alvo (%)',
   '{0}: no price source': '{0}: sem fonte de preço',
   'Add automation': 'Adicionar automação',
+  'Show the automation card': 'Mostrar o card de Automação',
   'The Automation card is already on the Canvas': 'O card de Automação já está no Canvas',
   'Automation settings': 'Configurações da automação',
   'Remove the Automation card': 'Remover o card de Automação',

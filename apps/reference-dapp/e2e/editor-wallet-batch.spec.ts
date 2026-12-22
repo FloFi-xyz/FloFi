@@ -109,7 +109,7 @@ test('Swap → Supply → Borrow on Base: the Editor asks the wallet for ONE wal
   // batch and its floor are a visible row before signing, and the batch's calls are checked exactly on the wallet request below.
   await expect(panel(page).getByRole('heading', { name: 'Check your operation', exact: true })).toBeVisible({ timeout: 60_000 });
   await expect(panel(page).getByRole('list', { name: 'Steps', exact: true }).first()).toContainText(/Swap\s*3 USDC → (≈ )?[\d.,]+ WETH/, { timeout: 60_000 });
-  await expect(panel(page).locator('.review-block-rows')).toContainText('Expected wallet confirmations1');
+  await expect(panel(page).locator('.review-wallet-asks')).toContainText('Expected wallet confirmations1');
   await expect(panel(page).locator('.editor-run-mechanism')).toHaveCount(0);
   await expect(panel(page)).not.toContainText('Technical details');
   await expect(panel(page).locator('.review-block-rows')).toContainText('(FloFi requires at least 2.00)');

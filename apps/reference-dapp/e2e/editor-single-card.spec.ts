@@ -133,7 +133,7 @@ async function simulateAndReview(page: Page, log: WalletRecorder) {
   await continueToAuthorization(page).click();
   await expect(panel(page).getByRole('heading', { name: 'Check your operation', exact: true })).toBeVisible({ timeout: 60_000 });
   await expect(panel(page).getByRole('list', { name: 'Steps', exact: true }).first()).toContainText(/Swap\s*0\.0006 WETH → (≈ )?[\d.,]+ USDC/, { timeout: 60_000 });
-  await expect(panel(page).locator('.review-block-rows')).toContainText('Expected wallet confirmations1');
+  await expect(panel(page).locator('.review-wallet-asks')).toContainText('Expected wallet confirmations1');
   await expect(page.locator('main, .summary-bar').getByRole('button', { name: 'Execute workflow', exact: true })).toHaveCount(1);
   expect(log.methods).toContain('wallet_getCapabilities');
   expect(log.asking()).toEqual([]);
@@ -157,7 +157,7 @@ test('insufficient allowance: one Authorize asks the wallet for ONE wallet_sendC
   await simulateAndReview(page, log);
   // V2 UX cleanup 001 (owner-authorized): the Review has no Technical details; the batch's calls are checked exactly on the wallet request below.
   await expect(panel(page)).not.toContainText('Technical details');
-  await expect(panel(page).locator('.review-block-rows')).toContainText('Expected wallet confirmations1');
+  await expect(panel(page).locator('.review-wallet-asks')).toContainText('Expected wallet confirmations1');
 
   // The Authorize window: ONE click, then nothing but the wallet's batch and its status reads until the run completed.
   const authorizeFrom = log.mark();

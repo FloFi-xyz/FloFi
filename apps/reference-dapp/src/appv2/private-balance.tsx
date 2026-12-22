@@ -12,7 +12,7 @@ import { useJupiter } from '../state/jupiter-store';
 import { useAccountPresence } from '../state/account-presence';
 import { compatiblePrivacySession, privacyWalletIssue } from '../privacy/vault';
 import { cloakAccessAction, cloakAccessReason, cloakAccessState, type CloakAccessState } from '../privacy/access';
-import { isV2Path, SIGN_IN } from './paths';
+import { signInHere } from './paths';
 import { admitCloak, cloakAccountFor, executeCloak, executeCloakBatch, forgetCloakRecords, linkCloakReads, lockCloak, prepareCloak, prepareCloakBatch, refreshCloak, unlockCloak, useCloak, warmCloakCircuits } from '../privacy/holder';
 import type { ExecutionStage, AmountRange, BatchItem, BatchPlan, OperationIntent, OperationPlan, PrivacyAsset, SwapOutput } from '../privacy/operations';
 import type { OperationRecord, OperationState } from '../privacy/journal';
@@ -186,12 +186,10 @@ export function CloakAccessGuide({ state, language, className }: { state: CloakA
     : action === 'CONNECT_SOLANA' || action === 'CHOOSE_WALLET' ? pt ? 'Conectar carteira Solana' : 'Connect Solana wallet'
     : action === 'SWITCH_NETWORK' ? pt ? 'Conectar na Solana Mainnet' : 'Connect on Solana Mainnet'
     : action === 'RECONNECT_WALLET' ? pt ? 'Conectar carteira de novo' : 'Connect wallet again' : null;
-  // Sign-in returns to the page it started from (Portfolio, the conversation), within the application only.
-  const signIn = typeof location !== 'undefined' && isV2Path(location.pathname) ? `/login?returnTo=${encodeURIComponent(location.pathname)}` : SIGN_IN;
   // Only the sentences are a live region; the controls are not re-announced with them.
   return <div className={className} data-cloak-access={shown}>
     <p className={styles.note} role="status">{cloakAccessReason(shown, pt)}</p>
-    {action === 'SIGN_IN' && <a className={styles.outline} href={signIn}>{label}</a>}
+    {action === 'SIGN_IN' && <a className={styles.outline} href={signInHere()}>{label}</a>}
     {(action === 'CONNECT_SOLANA' || action === 'CHOOSE_WALLET' || action === 'RECONNECT_WALLET') && <button type="button" className={styles.outline} disabled={busy}
       onClick={() => void run(async () => (await jupiter.connect('solana:mainnet')) !== null)}>{label}</button>}
     {action === 'SWITCH_NETWORK' && <button type="button" className={styles.outline} disabled={busy}

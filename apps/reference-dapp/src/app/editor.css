@@ -142,6 +142,9 @@
 .summary-bar .summary-primary-action .canvas-lifecycle-control{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:12px;row-gap:2px;max-width:min(640px,52vw)}
 .summary-bar .summary-primary-action .canvas-lifecycle-control>*{grid-column:1;min-width:0}
 .summary-bar .summary-primary-action .canvas-lifecycle-control>button{grid-column:2;grid-row:1 / span 4}
+/* BUILD-FLOFI-PRODUCT-FIX-009 (P01): a withheld step is one line with its two answers beside it (they were drawn one over the other). */
+.summary-bar .summary-primary-action .sequence-restore-control{display:flex;flex-flow:row wrap;justify-content:flex-end;gap:8px}
+.summary-bar .summary-primary-action .sequence-restore-control>p{flex:0 1 auto;margin-right:4px}
 .summary-bar .summary-primary-action .canvas-lifecycle-control :is(p,[role="status"]){max-width:none;margin:0;padding:0;color:var(--fx-muted);font-size:12px;line-height:1.4;text-align:right;overflow-wrap:anywhere}
 .summary-bar .summary-primary-action .canvas-sequence-note{border:0;background:none}
 .summary-bar .summary-primary-action button[data-lifecycle-action]{min-height:46px;padding:0 24px;border-radius:999px;font-size:15px}
@@ -178,6 +181,8 @@ html{scroll-padding-bottom:var(--editor-bar-height,0px)}
   .summary-bar.editor-bar .summary-notice{order:3;flex:1 1 100%;font-size:12px}
   .summary-bar .canvas-primary-action.summary-primary-action{flex:1 1 100%;min-width:0;margin-left:0}
   .summary-bar .summary-primary-action .canvas-lifecycle-control{max-width:none;width:100%}
+  .summary-bar .summary-primary-action .sequence-restore-control>p{flex-basis:100%;margin-right:0;text-align:left}
+  .summary-bar .summary-primary-action .sequence-restore-control>button{flex:1 1 auto}
   .summary-bar .summary-primary-action .canvas-lifecycle-control :is(p,[role="status"]){max-width:100%;overflow-wrap:anywhere}
   .summary-bar .summary-primary-action button[data-lifecycle-action]{min-height:44px;padding:0 18px;font-size:14px}
   .summary-bar.editor-bar .summary-notice{max-height:3.6em;overflow:hidden}

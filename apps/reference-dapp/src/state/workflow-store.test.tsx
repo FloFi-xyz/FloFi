@@ -19,6 +19,10 @@ import type { LiquidityPositionPoolInput } from '../domain/commands';
 import { STAGED_POSITION_KEY } from './workflow-store';
 import { solanaLendingDetails } from '../domain/solana-lending-authoring';
 
+const universalRecord = vi.hoisted(() => ({ read: async (): Promise<unknown> => ({ ok: false, code: 'WALLET_SESSION_REQUIRED' }) }));
+vi.mock('../app/universal-router-action', () => ({ universalStatus: () => universalRecord.read() }));
+const orcaRecord = vi.hoisted(() => ({ read: async (): Promise<unknown> => ({ ok: false, code: 'SOLANA_LIQUIDITY_RUN_NOT_FOUND' }) }));
+vi.mock('../app/solana-mainnet-liquidity-action', async original => ({ ...await original<object>(), solanaMainnetLiquidityStatus: () => orcaRecord.read() }));
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 const initialContext = { registryId: referenceRegistry.registryId, capabilityId: referenceRegistry.capabilities[0]!.id, actionId: referenceRegistry.actions[0]!.id,
   assets: baseAssetRegistry };
@@ -124,6 +128,114 @@ describe('P0 hotfix (execution continuity): WorkflowProvider', () => {
   });
 });
 
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-009 (P01): a one-action workflow comes back days later, when its run may not be readable (a bridge's record answers only to its
+ * wallet's 8 h session). It already ran, or may have: it is withheld as a sequence's step is, never offered as new.
+ */
+describe('BUILD-FLOFI-PRODUCT-FIX-009 (P01): one action that already ran', () => {
+  const settle = async () => { for (let turn = 0; turn < 6; turn++) { await Promise.resolve(); render(true); } };
+  /** An earlier visit started this workflow's one run; this is the next one. */
+  const nextVisit = async (workflow: Workflow, record: unknown, before?: () => void) => {
+    host.unmount(); host = new HookHarness();
+    persistEditor({ setItem: (key, value) => storage.set(key, value) }, workflow);
+    render(true);
+    store.followSoleRun('universal', bridgeRun, true); render(true);
+    before?.();
+    host.unmount(); host = new HookHarness();
+    universalRecord.read = async () => record;
+    render(true);
+    expect(store.state.workflow.workflowId).toBe(workflow.workflowId);
+    await settle();
+  };
+  const swap = (id: string) => author(id, 'swap 0.001 ETH to USDC on Base slippage 100 bps');
+  const reconciled = (workflow: Workflow) => ({ ok: true, value: { verdict: 'RECONCILED', owner: OWNER, workflow } });
+
+  it('is withheld while its record cannot be read, until this visit shows its run or the owner discards the record', async () => {
+    const workflow = swap('workflow-alone-1');
+    await nextVisit(workflow, { ok: false, code: 'WALLET_SESSION_REQUIRED' });
+    expect(store.sequence).toBeNull();
+    expect(store.sequenceRestore).toMatchObject({ status: 'UNVERIFIED', step: 1, runKey: bridgeRun });
+    // Checked again after the wallet signed in: still running, so still withheld.
+    universalRecord.read = async () => ({ ok: true, value: { verdict: 'PENDING', workflow } });
+    store.sequenceRestore!.retry(); await settle();
+    expect(store.sequenceRestore?.status).toBe('UNVERIFIED');
+    // Its runtime shows the run: from here the run itself says where it stands, also when it is simulated again after failing.
+    store.followSoleRun('universal', bridgeRun, true); await settle();
+    expect(store.sequenceRestore).toBeNull();
+    store.followSoleRun('universal', bridgeRun, false); await settle();
+    expect(store.sequenceRestore).toBeNull();
+    expect(storage.has(SEQUENCE_RUN_STORAGE_KEY + 'workflow-alone-1')).toBe(false);
+
+    await nextVisit(swap('workflow-alone-2'), { ok: false, code: 'WALLET_SESSION_REQUIRED' });
+    store.sequenceRestore!.discard(); await settle();
+    expect(store.sequenceRestore).toBeNull();
+    host.unmount(); host = new HookHarness(); render(true); await settle();
+    expect(store.sequenceRestore).toBeNull();
+  });
+  it('is completed, and not offered again, when its record proves it although its runtime shows another run; a step added then is its own next step', async () => {
+    const workflow = swap('workflow-alone-3');
+    await nextVisit(workflow, reconciled(workflow));
+    expect(store.sequenceRestore).toMatchObject({ status: 'COMPLETED', step: 1 });
+    expect(store.executedActions.executed).toBe(1);
+    store.dispatch(parseLocalCommand('bridge 2 USDC from Base to Arbitrum', store.state.workflow, context, OWNER)); await settle();
+    expect(store.sequenceRestore).toBeNull();
+    expect(store.sequence).toMatchObject({ cursor: 1, finished: false });
+    expect(store.sequence!.completed).toMatchObject([{ kind: 'universal', runKey: bridgeRun }]);
+    // The completion of the added step is remembered too: the finished check never freezes what storage holds.
+    store.completeSequenceStep(1, { received: '1990000', runKey: routerRun, kind: 'router', owner: OWNER }); await settle();
+    expect(JSON.parse(storage.get(SEQUENCE_RUN_STORAGE_KEY + 'workflow-alone-3')!).completed).toHaveLength(2);
+  });
+  it('a saved plan opened again, or a position operation prepared again, is offered again after its run completed; one that may still be running is not', async () => {
+    const workflow = swap('workflow-again-1');
+    await nextVisit(workflow, reconciled(workflow));
+    expect(store.sequenceRestore?.status).toBe('COMPLETED');
+    // Opened on the same page that brought it back, and from another workflow.
+    store.restoreWorkflow(workflow as never, true); await settle();
+    expect(store.sequenceRestore).toBeNull(); expect(store.executedActions.executed).toBe(0);
+    store.restoreWorkflow(swap('workflow-elsewhere') as never); await settle();
+    store.restoreWorkflow(workflow as never, true); await settle();
+    expect(store.sequenceRestore).toBeNull(); expect(store.executedActions.executed).toBe(0);
+    // A step added to it continues after the run it already had.
+    store.dispatch(parseLocalCommand('bridge 2 USDC from Base to Arbitrum', store.state.workflow, context, OWNER)); await settle();
+    expect(store.sequence).toMatchObject({ cursor: 1, finished: false });
+
+    await nextVisit(swap('workflow-again-2'), { ok: false, code: 'WALLET_SESSION_REQUIRED' });
+    store.restoreWorkflow(swap('workflow-again-2') as never, true); await settle();
+    expect(store.sequenceRestore?.status).toBe('UNVERIFIED');
+  });
+  it('is checked again when its conversation is opened again, although this visit showed its run before', async () => {
+    const workflow = swap('workflow-back-1');
+    await nextVisit(workflow, { ok: false, code: 'WALLET_SESSION_REQUIRED' });
+    store.followSoleRun('universal', bridgeRun, true); await settle();
+    expect(store.sequenceRestore).toBeNull();
+    // Another conversation takes the Canvas, and the runtime follows that one's run by now.
+    store.restoreWorkflow(swap('workflow-elsewhere') as never); await settle();
+    expect(store.sequenceRestore).toBeNull();
+    store.restoreWorkflow(workflow as never); await settle();
+    expect(store.sequenceRestore).toMatchObject({ status: 'UNVERIFIED', kind: 'universal', runKey: bridgeRun });
+  });
+  it('an edited action is a new one, a run that ended without completing leaves nothing to withhold, and only the product Canvas checks', async () => {
+    const workflow = swap('workflow-alone-4');
+    await nextVisit(workflow, { ok: false, code: 'WALLET_SESSION_REQUIRED' });
+    expect(store.sequenceRestore?.status).toBe('UNVERIFIED');
+    const edited = author('workflow-alone-4', 'swap 0.002 ETH to USDC on Base slippage 100 bps');
+    expect(edited.nodes[0]!.nodeId).toBe(workflow.nodes[0]!.nodeId);
+    store.restoreWorkflow(edited as never); await settle();
+    expect(amountOf(store.state.workflow)).toBe('2000000000000000');
+    expect(store.sequenceRestore).toBeNull();
+
+    await nextVisit(swap('workflow-alone-5'), { ok: false, code: 'WALLET_SESSION_REQUIRED' }, () => store.followSoleRun('universal', bridgeRun, false));
+    expect(store.sequenceRestore).toBeNull();
+
+    // A single card run as a workflow run is followed from that run's own record.
+    storage.set(SEQUENCE_RUN_STORAGE_KEY + 'workflow-alone-6', JSON.stringify({ workflowId: 'workflow-alone-6', completed: [{ nodeId: workflow.nodes[0]!.nodeId, node: JSON.stringify(workflow.nodes[0]), kind: 'workflow-run', runKey: bridgeRun, received: null }] }));
+    persistEditor({ setItem: (key, value) => storage.set(key, value) }, { ...workflow, workflowId: 'workflow-alone-6' });
+    host.unmount(); host = new HookHarness(); render(true); await settle();
+    expect(store.state.workflow.workflowId).toBe('workflow-alone-6');
+    expect(store.sequenceRestore).toBeNull();
+  });
+});
+
 /** BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: the staged choice of MANAGE_LIQUIDITY_POSITION (chat or Dashboard), and what clears it. */
 describe('BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: staged position choice', () => {
   const OWNER_SOLANA = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU', MINT = 'Fm7mfcbKeHsUo2u8nDWjpcAfNudKk7XqzGu1QW8k6PJx';
@@ -134,6 +246,24 @@ describe('BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: staged position choice', () => {
     feeTier: 3000, tickLower: -19_200, tickUpper: -18_560, amount0: '1000000', amount1: '150000', slippageBps: 100 };
   const manage = (c: LiquidityPositionChoice) => ({ type: 'MANAGE_LIQUIDITY_POSITION' as const, choice: c, pool, source: 'CHAT' as const, baseRevision: store.state.workflow.revision });
 
+  it('BUILD-FLOFI-PRODUCT-FIX-009 (P01): a completed operation reads as completed in a later visit, and is offered again only when its owner prepares it again', async () => {
+    const settle = async () => { for (let turn = 0; turn < 6; turn++) { await Promise.resolve(); render(true); } };
+    const visit = async () => { host.unmount(); host = new HookHarness(); render(true); await settle(); };
+    render(true);
+    expect(store.commitChatCommand(manage(choice('DECREASE', 2_500)))).toMatchObject({ ok: true }); render(true);
+    const workflow = { ...store.state.workflow, workflowId: 'workflow-position-1' };
+    persistEditor({ setItem: (key, value) => storage.set(key, value) }, workflow);
+    await visit();
+    store.followSoleRun('solana-pool', 'orcalp-' + fixtureHex.repeat(2), true); render(true);
+    orcaRecord.read = async () => ({ ok: true, value: { format: 'gryloo.orca-liquidity-run.v1', verdict: 'RECONCILED', owner: OWNER_SOLANA, workflow } });
+    await visit();
+    expect(store.state.workflow).toEqual(workflow);
+    expect(store.sequenceRestore).toMatchObject({ status: 'COMPLETED', step: 1, kind: 'solana-pool' });
+    // The very same operation prepared again (Dashboard or chat): the owner's own request for another one.
+    expect(store.commitChatCommand(manage(choice('DECREASE', 2_500)))).toMatchObject({ ok: true }); await settle();
+    expect(store.sequenceRestore).toBeNull();
+    expect(store.executedActions.executed).toBe(0);
+  });
   it('a chat MANAGE_LIQUIDITY_POSITION stages its exact choice; re-staging the same node is not NO_CHANGE; any other command, undo or new workflow clears it', () => {
     render(true);
     expect(store.commitChatCommand(manage(choice('DECREASE', 2_500)))).toMatchObject({ ok: true }); render(true);

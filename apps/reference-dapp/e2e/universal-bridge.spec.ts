@@ -18,6 +18,11 @@ import { createTestWallet, personalSignText, type TestWallet } from '../../../pa
 import type { BuildEstimateResult } from '../src/domain/build-estimate';
 import { replayProviderLogos } from './asset-logo-replay';
 import { openDiagnosticBuilder, openEditorSection, reloadBuilder, addCanvasStep } from './build-entry-navigation';
+import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { newConversationId } from '../src/domain/conversation-history';
+import { EDITOR_WORKFLOW_STORAGE_KEY, persistEditor } from '../src/domain/editor-persistence';
+import { writeLastWorkflow } from '../src/domain/last-workflow';
+import { SEQUENCE_RUN_STORAGE_KEY } from '../src/domain/sequence-restore';
 
 const copilotSays = (page: Page) => page.getByRole('log', { name: 'Conversation' }).locator('.message.ai').last();
 async function ask(page: Page, text: string) {
@@ -45,6 +50,12 @@ async function control(method: string, params: unknown[] = []): Promise<unknown>
   const value = await response.json() as { result?: unknown; error?: { message: string } };
   if (value.error) throw new Error(value.error.message);
   return value.result;
+}
+/** A browser storage of this test's own. */
+function memory() {
+  const data = new Map<string, string>();
+  return { data, get length() { return data.size; }, key: (index: number) => [...data.keys()][index] ?? null, getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => { data.set(key, value); }, removeItem: (key: string) => { data.delete(key); } };
 }
 const counters = async () => await control('MOCK_counters') as { solanaSends: number; evmSends: number };
 /** A fresh run journal and harness, funded for this test's own fresh wallets. */
@@ -506,5 +517,46 @@ test('Incident A/D: a wallet reporting another transaction number sends nothing,
   await control('MOCK_mine', [{ blocks: 3 }]);
   await expect(panel(page).getByRole('list', { name: 'Source transactions' })).toContainText('Approval: confirmed', { timeout: 30_000 });
   expect(await counters()).toEqual({ solanaSends: 0, evmSends: 1 });
+  networkGuard.assertClean();
+});
+
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-009 (P01): V2 continues the last workflow in a later visit, and a bridge's record answers only to its wallet's session, which ends in
+ * hours. The bridge is sent on the diagnostic page (this harness executes one only there); then the browser holds what the product Canvas remembers of
+ * that workflow and of its run, written by the product's own functions, and no wallet session.
+ */
+test('a bridge already sent is never offered as a plan to run in a later visit: its wallet signs in, and its own run is shown', async ({ page, networkGuard }) => {
+  await installEvmWallet(page, wallets.evm);
+  await authorByChat(page, 'bridge 1 USDC from Base to Arbitrum receive WETH');
+  const workflow = JSON.parse(await readWorkflowIr(page)) as SemanticWorkflow;
+  await page.getByRole('button', { name: 'Simulate workflow' }).click(); await openSimulationDetails(page);
+  await expect(panel(page)).toContainText('Guaranteed minimum');
+  await acceptAndExecute(page);
+  await control('MOCK_mine', [{ blocks: 3 }]);
+  const sent = panel(page).getByRole('list', { name: 'Source transactions' });
+  await expect(sent).toContainText('Approval: confirmed', { timeout: 30_000 });
+  await panel(page).getByRole('button', { name: 'Execute with your wallet', exact: true }).click();
+  await expect(sent).toContainText(/Bridge deposit: (pending|confirmed)/, { timeout: 30_000 });
+  expect(await counters()).toEqual({ solanaSends: 0, evmSends: 2 });
+  const runKey = await page.evaluate(() => (JSON.parse(localStorage.getItem('flofi:crosschain-universal:run')!) as { id: string }).id);
+
+  const conversation = newConversationId(), node = workflow.nodes[0]!, tab = memory(), browser = memory();
+  persistEditor(tab, workflow as never, true, undefined, `guest|${conversation}`);
+  expect(writeLastWorkflow(browser, 'guest', { conversation, kept: false, editor: tab.getItem(EDITOR_WORKFLOW_STORAGE_KEY) }, Date.now())).toBe(true);
+  browser.setItem(SEQUENCE_RUN_STORAGE_KEY + workflow.workflowId, JSON.stringify({ workflowId: workflow.workflowId, completed: [{ nodeId: node.nodeId, node: JSON.stringify(node), kind: 'universal', runKey, received: null }] }));
+  await page.goto('/flofi-logo.png');
+  await page.evaluate(entries => { sessionStorage.clear(); for (const [key, value] of entries) localStorage.setItem(key, value); }, [...browser.data]);
+  await page.context().clearCookies({ name: /session/ });
+  await page.goto('/app');
+
+  const app = page.locator('[data-appv2]'), unread = app.getByText('Step 1 not confirmed', { exact: true });
+  await expect(unread.first()).toBeVisible({ timeout: 30_000 });
+  await expect(app.getByRole('button', { name: /^Simulate (workflow|again)$/ })).toHaveCount(0);
+  await app.getByRole('button', { name: 'Check status', exact: true }).first().click();
+  // The wallet signed its message, and the run speaks for itself: sent, and followed. Nothing was sent again.
+  await expect(unread).toHaveCount(0, { timeout: 30_000 });
+  await expect(app.getByRole('button', { name: /^Simulate (workflow|again)$/ })).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { evmSends: unknown[] }).evmSends.length)).toBe(0);
+  expect(await counters()).toEqual({ solanaSends: 0, evmSends: 2 });
   networkGuard.assertClean();
 });

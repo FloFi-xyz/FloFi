@@ -467,6 +467,12 @@
     position: relative; top: auto; right: auto; flex: none; width: auto; max-height: none; margin: var(--stage-card-gap); overflow: visible;
   }
 }
+/* BUILD-FLOFI-PRODUCT-FIX-009 (P02): on Execute a narrow column opens on the card, and stays on it once the run starts: with the graph first, "Execute workflow"
+   was on screen and none of what it authorizes was, nor then the wallet's own request and its answer. The graph follows it. */
+@container editor-frame (max-width: 760px) {
+  .editor .stage :global(.workflow-workspace .execute-workspace .simulation-workflow-canvas .simulate-canvas-body):has(> :global(.canvas-review-dock)) { reading-flow: flex-visual; }
+  .editor .stage :global(.workflow-workspace .execute-workspace .simulation-workflow-canvas .simulate-canvas-body > .canvas-review-dock) { order: -1; }
+}
 /* Execute's panel where no Canvas is drawn (an execution's own timeline, a step continuing in place): the same card surface, in the column. */
 .editor .stage :global(.workflow-workspace .execute-workspace) > :global(.execution-status-panel) {
   box-sizing: border-box; flex: none; margin: var(--stage-card-gap, 12px); padding: 20px; border: 1px solid var(--v2-line); border-radius: var(--v2-radius-xl);
@@ -482,6 +488,16 @@
 .editor .stage :global(.canvas-review-dock > .review-block-host > .editor-workflow-run.panel:not(.editor-review-block)) {
   margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none;
 }
+/* BUILD-FLOFI-PRODUCT-FIX-009 (P02): a Review row keeps its label and its figure whole. Where both do not fit on one line the value goes under the label
+   (they overlapped, or the label broke inside a word); who may spend a token, or who pays, is words and reads in the sans. */
+.editor :is(:global(.review-decision-rows), :global(.review-expired-card .review-panel-rows)) > div { flex-wrap: wrap; gap: 2px 12px; }
+.editor :is(:global(.review-decision-rows), :global(.review-expired-card .review-panel-rows)) > div > dt { flex: 1 0 auto; max-width: 100%; }
+.editor :is(:global(.review-decision-rows), :global(.review-expired-card .review-panel-rows)) > div > dd { max-width: 100%; margin-left: auto; }
+.editor .stage :global(.canvas-review-dock .review-decision-rows dd .review-block-qualifier), .editor .stage :global(.canvas-review-dock .review-refresh-badge) { font-family: var(--v2-font-sans); }
+.editor :global(.review-expired-card .review-refresh-badge) { white-space: normal; }
+/* The whole-workflow Review is the docked card's content too: its own frame inside the card cost it 40px of width and
+   of height (a label broken inside a word, the status on two lines) and pushed what the wallet asks for further down. */
+.editor .stage :global(.canvas-review-dock > .review-block-host > .editor-workflow-run.editor-review-block) { padding: 0; border: 0; border-radius: 0; background: transparent; }
 .editor .stage :global(.canvas-review-dock .editor-workflow-run .editor-run-facts dd) { min-width: 0; font-family: var(--v2-font-sans); overflow-wrap: anywhere; }
 .editor .stage :global(.canvas-review-dock .editor-workflow-run :is(code, .numeric, [title^="0x"])) { overflow-wrap: anywhere; }
 .editor .stage :global(.canvas-review-dock > .review-block-host > .execution-status-actions) {

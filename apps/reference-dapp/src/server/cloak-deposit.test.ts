@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Layout fixtures only. A disposable key attests a synthetic risk test vector. Transactions have an empty
 // signature slot, no valid blockhash and no proof. Simulation and lookup data are local test doubles.
+import { certifiedForwardHistory, SHIPPED_MIGRATIONS } from '@defi-workflow-engine/cloud-runtime';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as sdk from '@cloak.dev/sdk';
@@ -172,11 +173,16 @@ describe('FloFi Wallet single-use Cloak deposit authorization', () => {
     vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'main');
     vi.stubEnv('FLOFI_PUBLIC_ORIGIN', 'https://flofi.xyz');
     vi.stubEnv('FLOFI_CLOAK_PRODUCTION', 'enabled');
-    ledger.mockResolvedValue({ rows: [{ version: 46 }] });
+    // The gate checks the whole certified history (BUILD-FLOFI-PRODUCT-FIX-009, P05): its real rows up to a version, and the private store's own table.
+    const history = [...SHIPPED_MIGRATIONS, ...certifiedForwardHistory(true)];
+    const schema = (upTo: number) => async (sql: string) => ({ rows: sql.includes('to_regclass') ? [{ present: true }] : history.slice(0, upTo) });
+    ledger.mockImplementation(schema(46));
     expect(await floFiDepositReview(review)).toBeNull();
     request.requestOrigin.mockResolvedValue({ uri: 'https://flofi.xyz' });
-    ledger.mockResolvedValueOnce({ rows: [{ version: 45 }] });
+    ledger.mockImplementationOnce(schema(45));
     expect(await floFiDepositReview(review)).toBeNull();
+    expect(await floFiDepositReview(review)).toBeTruthy();
+    ledger.mockImplementation(schema(47));
     expect(await floFiDepositReview(review)).toBeTruthy();
     vi.stubEnv('VERCEL_GIT_COMMIT_SHA', 'b'.repeat(40));
     expect(await floFiDepositReview(review)).toBeNull();

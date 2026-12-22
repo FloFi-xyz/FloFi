@@ -8,7 +8,7 @@ import { createDatabase } from '@defi-workflow-engine/cloud-runtime';
 import { hashArtifactBytes } from '@defi-workflow-engine/workflow-contracts';
 import { validateArtifact } from '@defi-workflow-engine/workflow-contracts/schemas';
 import { validatePublicRunLog, type PublicRun } from '../src/server/public-testnet-service';
-import { type EditorSection, openBuilder, openEditorSection, reloadBuilder, addCanvasStep, chooseActionNetwork, expectWalletProvider, walletInfo, ROLLBACK_SHELL } from './build-entry-navigation';
+import { type EditorSection, openBuilder, openEditorSection, reloadBuilder, addCanvasStep, chooseActionNetwork, expectWalletProvider, walletInfo, continueToBuilder, newVisit } from './build-entry-navigation';
 
 test.skip(process.env.FLOFI_SWAP_EXECUTION_E2E !== 'MOCKED_LOOPBACK_ONLY', 'Requires the opt-in loopback swap execution harness');
 test.setTimeout(90_000);
@@ -17,14 +17,10 @@ const summary = (page: Page) => page.locator('.execution-summary');
 const falseWalletChange = 'Wallet changed. Simulate and review this workflow again with the connected wallet.';
 const pointer = (page: Page) => page.evaluate(() => localStorage.getItem('gryloo:public-testnet-execution-id'));
 /**
- * A new tab session on V2. V2 keys the Canvas to the conversation, and a new session starts a new conversation, so the visit opens the
- * start page: an earlier run is not put back on a Canvas as the previous shell does (the rollback profile `execution-continuity-new-visit`
- * keeps that coverage). The run stays the wallet's: Execution history lists it once the wallet is verified, which signs a message only.
+ * BUILD-FLOFI-PRODUCT-FIX-009 (P01): the run of a new visit is also the wallet's own record: Execution history lists it once the wallet is verified,
+ * which signs a message only. The Canvas itself is checked before this, on the page the visit opened.
  */
 async function expectNewVisitHistory(page: Page, view: 'Executed' | 'Needs attention', status?: string) {
-  await page.reload();
-  await expect(page.locator('[data-appv2]')).toHaveAttribute('data-area', 'chat');
-  await expect(page.locator('[data-appv2] main#workspace[data-ready]')).toBeVisible();
   await page.getByRole('button', { name: 'Open wallet menu', exact: true }).click();
   await page.getByRole('menuitem', { name: 'My account', exact: true }).click();
   await page.getByRole('tab', { name: 'Execution history', exact: true }).click();
@@ -163,19 +159,45 @@ test('production regression: same MetaMask/account/Base Sepolia → approval CON
   // gone) keeps the Editor's Canvas this browser remembered — never an empty Editor after a run — and, the Canvas being exactly that run's
   // workflow, its final result (observation only). Before the hotfix (BUILD-SOLANA-MAINNET-001 requirement E) a new visit started empty; this
   // assertion pinned that behaviour, which is the defect fixed here. Its durable record and pointer are untouched and nothing is resent.
-  await page.evaluate(() => sessionStorage.clear());
-  if (ROLLBACK_SHELL) {
-    await reloadBuilder(page);
-    await stage(page, 'Build');
-    await expect(page.locator('.build-flow-surface .composer-card')).toHaveCount(1);
-    await expect(page.locator('.build-flow-surface .canvas-empty')).toHaveCount(0);
-    await stage(page, 'Execute');
-    await expect(summary(page)).toContainText('Execution completed', { timeout: 30_000 });
-    await expect(page.getByRole('main', { name: 'Execution workspace', exact: true })).not.toContainText(/Review required|Simulate again/);
-  } else await expectNewVisitHistory(page, 'Executed');
+  // BUILD-FLOFI-PRODUCT-FIX-009 (P01): V2 does the same, in the workflow's own conversation: its plan says it completed, and its Canvas is one press away.
+  const canvas = await page.evaluate(() => sessionStorage.getItem('flofi:editor-workflow:v1'));
+  await newVisit(page);
+  await expect(page.getByRole('region', { name: 'PLAN · 1 step · Base Sepolia', exact: true })).toContainText('Completed', { timeout: 30_000 });
+  await continueToBuilder(page);
+  await stage(page, 'Build');
+  await expect(page.locator('.build-flow-surface .composer-card')).toHaveCount(1);
+  await expect(page.locator('.build-flow-surface .canvas-empty')).toHaveCount(0);
+  await stage(page, 'Execute');
+  await expect(summary(page)).toContainText('Execution completed', { timeout: 30_000 });
+  await expect(page.getByRole('main', { name: 'Execution workspace', exact: true })).not.toContainText(/Review required|Simulate again/);
+  // The same workflow in the same conversation: the tab's Canvas record (its account, conversation, identity and steps) is what the last visit left.
+  expect(await page.evaluate(() => sessionStorage.getItem('flofi:editor-workflow:v1'))).toBe(canvas);
+  await expectNewVisitHistory(page, 'Executed');
   await page.waitForTimeout(2_000);
   expect(await pointer(page)).toBe(id); expect(await owner.sends()).toBe(2); expect(owner.requested()).toBe(2);
   expect((await durable(id!)).runs).toEqual([{ status: 'RECONCILED', has_evidence: true }]);
+  // A later visit whose runtime follows another run by then (it keeps one pointer: a swap made on an approval page moves it). The workflow's own record of
+  // its run still says it completed: it is not offered again.
+  const app = page.locator('[data-appv2]'), simulate = app.getByRole('button', { name: /^Simulate (workflow|again)$/ });
+  await newVisit(page, () => localStorage.removeItem('gryloo:public-testnet-execution-id'));
+  await expect(page.getByText('Your last workflow has ended and is still on the canvas. A new request starts its own.', { exact: true })).toBeVisible({ timeout: 30_000 });
+  await continueToBuilder(page); await stage(page, 'Build');
+  await expect(page.locator('.build-flow-surface .composer-card')).toHaveCount(1);
+  await expect(app.getByText('Execution completed', { exact: true }).first()).toBeVisible();
+  await expect(simulate).toHaveCount(0);
+  // Its record cannot be read: said, and withheld until it can be (never offered as if it had not run).
+  await newVisit(page, () => { const key = Object.keys(localStorage).find(item => item.startsWith('flofi:sequence-run:v1:'))!, value = JSON.parse(localStorage.getItem(key)!) as { completed: { runKey: string }[] };
+    value.completed[0]!.runKey = value.completed[0]!.runKey.replace(/.{8}$/, '00000000'); localStorage.setItem(key, JSON.stringify(value)); });
+  const unread = app.getByText('Step 1 not confirmed', { exact: true });
+  await expect(unread.first()).toBeVisible({ timeout: 30_000 });
+  await expect(simulate).toHaveCount(0);
+  await continueToBuilder(page); await stage(page, 'Build');
+  await app.getByRole('button', { name: 'Check status', exact: true }).first().click();
+  await expect(unread.first()).toBeVisible();
+  await expect(simulate).toHaveCount(0);
+  // One action has no "It did not run": nothing on this page offers that action again.
+  await expect(app.getByRole('button', { name: 'It did not run', exact: true })).toHaveCount(0);
+  expect(await owner.sends()).toBe(2); expect(owner.requested()).toBe(2);
   expect(errors).toEqual([]); networkGuard.assertClean();
 });
 
@@ -215,11 +237,13 @@ test('lost second wallet response stays uncertain across sync and reload and nev
   expect((await durable(id!)).attempts).toMatchObject([{ step: 'APPROVAL', state: 'CONFIRMED' }, { step: 'SWAP', state: 'UNKNOWN' }]);
   expect(await owner.sends()).toBe(2); expect(owner.requested()).toBe(2);
   // BUILD-SOLANA-MAINNET-001 (requirement E): even on a new visit (no tab session), an execution that still needs the owner is brought back to observe.
-  await page.evaluate(() => sessionStorage.clear());
-  if (ROLLBACK_SHELL) {
-    await reloadBuilder(page); await stage(page, 'Execute');
-    await expect(summary(page)).toContainText('Execution status unresolved');
-  } else await expectNewVisitHistory(page, 'Needs attention', 'Unresolved');
+  // Its workflow opens by itself: a run that needs attention is never left behind the start page.
+  await newVisit(page);
+  await expect(page.locator('[data-appv2]')).toHaveAttribute('data-area', 'editor', { timeout: 30_000 });
+  await continueToBuilder(page); await stage(page, 'Execute');
+  await expect(summary(page)).toContainText('Execution status unresolved');
+  await expect(page.locator('.canvas-primary-action').getByRole('button', { name: /Continue to|Authorize in wallet|Authorize workflow|Execute workflow|Retry|Try again/ })).toHaveCount(0);
+  await expectNewVisitHistory(page, 'Needs attention', 'Unresolved');
   expect(await pointer(page)).toBe(id); expect(await owner.sends()).toBe(2); expect(owner.requested()).toBe(2);
   await expect(page.locator('.canvas-primary-action').getByRole('button', { name: /Continue to|Authorize in wallet|Authorize workflow|Execute workflow|Retry|Try again/ })).toHaveCount(0);
 });

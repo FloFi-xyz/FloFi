@@ -144,8 +144,9 @@ export async function revealCanvas(page: Page) {
   await open.or(canvas).first().waitFor();
   if (!await canvas.isVisible()) {
     // The start page counts a press only once the shell is interactive, as the previous shell is inert until then: by that time a
-    // Canvas this browser remembered is back, so "Build on the canvas" opens it instead of an empty plan.
-    if (await page.locator('[data-appv2][data-area="chat"]').count()) await page.locator('[data-appv2][data-area="chat"] main#workspace[data-ready]').waitFor();
+    // Canvas this browser remembered is back, so "Build on the canvas" opens it instead of an empty plan. A workflow with a run to show leaves
+    // the start page by itself meanwhile.
+    await page.locator('[data-appv2][data-area="chat"] main#workspace[data-ready], [data-appv2]:not([data-area="chat"])').first().waitFor();
     await open.click();
   }
   await canvas.waitFor();

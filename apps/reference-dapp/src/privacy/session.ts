@@ -3,8 +3,14 @@
 import { cloakBuildRevision, cloakWebEnabled } from './build-gate';
 import { currentConversationScope } from '../server/conversation-scope';
 
-// The platform pool verifies the full certified history on open. Production also requires convergence
-// before unlocking, even if an operator enables the switch on a still-compatible schema 45.
+/**
+ * The schema private mode needs: its own account store (`privacy_journal`) and the flight follow-ups it converged with, whichever of the two the owner
+ * applied first (docs/deploy/SCHEMA-COMPATIBILITY.md, section 39). BUILD-FLOFI-PRODUCT-FIX-009 (P05): the gate asked for "the newest migration is 46",
+ * so applying the unrelated certified 0047 closed private mode for every account and wallet, and no retry could reopen it.
+ */
+const CONVERGED = 46;
+
+// Production requires convergence before unlocking, even if an operator enables the switch on a still-compatible schema 45.
 async function available() {
   const env = process.env;
   if (!cloakWebEnabled(env) || !process.env.FLOFI_CLOAK_REVISION ||
@@ -13,11 +19,13 @@ async function available() {
   try {
     const { requestOrigin } = await import('../server/session-principal');
     if ((await requestOrigin()).uri !== env.FLOFI_PUBLIC_ORIGIN) return false;
-    const { platformStateHost } = await import('../server/platform-state-host');
+    const [{ platformStateHost }, { assertSchemaCompatible, SHIPPED_MIGRATIONS }] = await Promise.all([import('../server/platform-state-host'), import('@defi-workflow-engine/cloud-runtime')]);
     const { db } = await platformStateHost();
-    const { rows } = await db.query<{ version: number }>(`SELECT version FROM schema_migrations
-      WHERE to_regclass('flofi_account_privacy_records') IS NOT NULL ORDER BY version DESC LIMIT 1`);
-    return rows[0]?.version === 46;
+    // The pool checks the whole history once, when it opens, and is then kept: checked here on every request, one this build does not certify closes
+    // private mode at once. A certified history that long holds both migrations.
+    if ((await assertSchemaCompatible(db, SHIPPED_MIGRATIONS)).version < CONVERGED) return false;
+    const { rows } = await db.query<{ present: boolean }>(`SELECT to_regclass('flofi_account_privacy_records') IS NOT NULL AS present`);
+    return rows[0]?.present === true;
   } catch { return false; }
 }
 

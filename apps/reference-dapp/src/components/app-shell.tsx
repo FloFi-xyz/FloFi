@@ -161,6 +161,7 @@ import { CanvasAutomationAction } from './canvas-automation-card';
 import { CanvasAutomationContext, openRuleInCanvas, useCanvasAutomationController } from '../state/canvas-automation';
 import { BuildEntry } from './build-entry';
 import { usePrivateMode } from '../appv2/canvas-state';
+import { beginAnew } from '../appv2/visit-recovery';
 import { BUILD_ENTRY, buildEntryFresh, buildEntryLanding } from '../domain/build-entry';
 import { editorOverview, EMPTY_EDITOR_OVERVIEW, type EditorOverview } from '../domain/editor-overview';
 import { EditorOverviewPanel, focusCanvasStep } from './editor-overview-panel';
@@ -171,7 +172,7 @@ import { conversationStorage, forgetConversations } from '../domain/conversation
 import { editorStageReasons } from '../domain/editor-stages';
 import { useProductBootstrap } from '../state/product-bootstrap';
 import { chatInitiated, ensureChatInitiation, forgetChatInitiation } from '../state/chat-initiation';
-import { ConversationBindingContext } from '../state/conversation-binding';
+import { ConversationBindingContext, HYDRATING_CONVERSATION } from '../state/conversation-binding';
 import { automationWalletKind } from '../domain/copilot-automation';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { deploymentCapability } from '../state/capability-snapshot';
@@ -201,6 +202,10 @@ export type ShellArea = 'secondary' | 'dashboard' | 'chat' | 'incomplete' | 'edi
 export type ShellView = {
   readonly pendingSignatures?: number;
   readonly observingExecution?: boolean;
+  /** BUILD-FLOFI-PRODUCT-FIX-008 (P06): where the workflow shown stands (`workflowStanding`): ended, or with an execution that is not. */
+  readonly standing?: 'ENDED' | 'SETTLING' | 'WALLET' | 'OPEN' | null;
+  /** BUILD-FLOFI-PRODUCT-FIX-009 (P01): one native Bitcoin step alone: its own card sends it, and nothing here can tell whether it already did. */
+  readonly bitcoinStep?: boolean;
   readonly area: ShellArea; readonly interactive: boolean; readonly pathname: string | null; readonly tab: ProductSection;
   readonly workflowName: string; readonly steps: number;
   /** The workflow's steps in order, each as its Canvas card states it (`composerSummary`): the action, its provider and network, the amount and the pair. */
@@ -325,8 +330,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // Server HTML is visible before handlers and initial canvas preferences are ready.
   const [interactive, setInteractive] = useState(false);
   useEffect(() => { setInteractive(true); }, []);
-  const { state, context, dispatch: dispatchCardEdit, reviewError, authoringIncomplete, restoreWorkflow, restorationEpoch, browserCanvasId, propose, createNewWorkflow, adoptDraftIdentity, newWorkflow, runtimeWorkflow, sequence, sequenceRestore, completeSequenceStep,
-    recordExecutedAction, executedActions, amountInputs, actionSetup, queuedSetups = [], commitCanvasAmount, cancelCanvasAmount, removeActionSetup, pending: proposal, canvasRestoring,
+  const { state, context, dispatch: dispatchCardEdit, reviewError, authoringIncomplete, restoreWorkflow, restorationEpoch, browserCanvasId, propose, createNewWorkflow, adoptDraftIdentity, newWorkflow, runtimeWorkflow, sequence, sequenceRestore: storedRestore, completeSequenceStep,
+    recordExecutedAction, followSoleRun, executedActions, amountInputs, actionSetup, queuedSetups = [], commitCanvasAmount, cancelCanvasAmount, removeActionSetup, pending: proposal, canvasRestoring,
     review: workflowReview, cryptoSelections = {}, bridgeNetworkInputs = {}, recipientInputs = {}, stagedPosition = null, clearStagedPosition, stageLiquidityPosition, stageLendingPosition,
     batchSetup = null, batchDrafts = {}, applyBatchDraft, discardBatchDraft, draftReady = false, draftIssue = null, applyReadyDraft } = useWorkflow();
   // BUILD-FLOFI-RELIABILITY-FIX-001 (P03): Simulate is held only while a draft is incomplete or invalid. A valid amount typed on the one card being
@@ -437,7 +442,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     // APPV2 (review CHAT-1): a conversation the presentation gave its own identity outlives the plan it is about, so another plan put in the
     // Editor first ends the previous plan's chat follow-ups (on /app the chat's thread changes with the workflow; there this does nothing).
     conversation.endFollowUps(document.workflow.workflowId);
-    restoreWorkflow(document.workflow); setWorkflowName(document.name ?? 'Your Workflow');
+    // BUILD-FLOFI-PRODUCT-FIX-009 (P01): a saved plan is opened to be run, again when it already ran.
+    restoreWorkflow(document.workflow, true); setWorkflowName(document.name ?? 'Your Workflow');
     setSaveNotice({ owner: ownerKey, message: 'Workflow restored. Simulate again before reviewing.' });
     setTab('Build');
     return true;
@@ -530,9 +536,10 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     const node = state.workflow.nodes.find(entry => entry.nodeId === step.nodeId);
     return translate(shown, node ? composerSummary(state.workflow, node, context).action : 'Action');
   };
-  const sequenceIssueIn = (shown: 'EN' | 'PT'): string | null => !sequence ? null : sequenceRestore ? sequenceRestore.status === 'CHECKING'
-      ? translate(shown, 'Checking which steps of this workflow already ran before continuing. Nothing can be simulated or signed until this finishes.')
-      : translate(shown, 'Step {0} may already have run: FloFi could not read its execution record to confirm it. It is not offered again until it is confirmed.', sequenceRestore.step)
+  const restoreIssueIn = (shown: 'EN' | 'PT'): string | null => !storedRestore ? null : storedRestore.status === 'CHECKING' ? translate(shown, 'Checking status…')
+    : storedRestore.status === 'COMPLETED' ? translate(shown, 'Step {0} is completed and reconciled.', storedRestore.step)
+      : translate(shown, 'Step {0} may already have run. Check its status first.', storedRestore.step);
+  const sequenceIssueIn = (shown: 'EN' | 'PT'): string | null => !sequence ? null : storedRestore ? restoreIssueIn(shown)
     : fundingOwner && continuingWallet && continuingWallet !== fundingOwner
       ? translate(shown, 'Step {0} spends what an earlier step delivered to wallet {1}. Connect that wallet to continue; nothing was simulated or sent.', sequence.cursor + 1, shortAddress(fundingOwner))
     : unsupportedStep ? presented ? translate(shown, "Step {0} ({1}) can't run in a multi-step workflow yet. Nothing was sent.", unsupportedStep.index + 1, stepAction(unsupportedStep, shown))
@@ -610,6 +617,10 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const recordedStart = useExecutionStart(simulationSource.kind, reviewBinding.wallet);
   // BUILD-FIX-UX-001: a final run of another (new or edited) workflow has not started this workflow's execution; its record is unchanged.
   const executionStart = executionProgress.started && !currentExecution(executionProgress) ? { ...recordedStart, started: false } : recordedStart;
+  // BUILD-FLOFI-PRODUCT-FIX-009 (P01): the action of a one-action workflow that already ran, or may have, is withheld as a step of a sequence is: nothing of
+  // it can be simulated, reviewed or signed until its own runtime shows its run (a bridge's record answers only to its wallet's session).
+  const sequenceRestore = sequence || !currentExecution(executionProgress) ? storedRestore : null, soleRestore = sequence ? null : sequenceRestore;
+  if (soleRestore) simulationSource = { kind: 'unavailable', state: { error: null, busy: false, retired: true } } as SimulationSource;
   const sourceState = simulationSource.state as { readonly record?: unknown; readonly run?: unknown; readonly recoveryOnly?: boolean; readonly retired?: boolean; readonly busy?: boolean };
   const [restoredBinding, setRestoredBinding] = useState({ epoch: restorationEpoch, key: null as string | null });
   if (restoredBinding.epoch !== restorationEpoch) setRestoredBinding({ epoch: restorationEpoch, key: reviewBinding.authorization.key });
@@ -658,6 +669,10 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const actionDone = Boolean(!sequence && soleAction.length === 1 && SEQUENCE_RUNTIMES.includes(simulationSource.kind) && liveStep && liveStep.matchesWorkflow !== false &&
     runReconciled(liveStep));
   const actionDelivered = actionDone ? deliveredByRecord(simulationSource.kind, stepRecord, stepAssets(soleAction[0]!).output) : null;
+  // BUILD-FLOFI-PRODUCT-FIX-009 (P01): the run it shows is remembered until it ends without completing, so a later visit can tell it already ran.
+  const soleRun = !sequence && soleAction.length === 1 && SEQUENCE_RUNTIMES.includes(simulationSource.kind) && liveStep && liveStep.matchesWorkflow !== false ? stepRunKey : null;
+  const soleRunOpen = !isFinalExecutionResult(liveStep) || liveStep?.state === 'complete';
+  useEffect(() => { if (soleRun) followSoleRun(simulationSource.kind, soleRun, soleRunOpen); }, [soleRun, soleRunOpen, simulationSource.kind, followSoleRun]);
   useEffect(() => {
     if (actionDone) recordExecutedAction({ received: actionDelivered, runKey: stepRunKey, kind: simulationSource.kind, owner: stepOwner });
   }, [actionDone, actionDelivered, stepRunKey, recordExecutedAction, simulationSource.kind, stepOwner]);
@@ -1074,9 +1089,10 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     providerUnavailable: 'available' in simulationSource.state && simulationSource.state.available === false || 'info' in simulationSource.state && simulationSource.state.info?.available === false,
     availabilityChecking: 'availabilityKnown' in simulationSource.state && simulationSource.state.availabilityKnown === false,
     error: simulationSource.state.error, staleQuote: lifecycleControls.view.expiresAt !== null && Date.now() >= lifecycleControls.view.expiresAt }) : null;
-  const simulationReason = sequenceIssue ?? destinationBlocked ?? unavailableReason;
+  const soleRestoreIssue = soleRestore ? restoreIssueIn(language === 'PT' ? 'PT' : 'EN') : null;
+  const simulationReason = sequenceIssue ?? soleRestoreIssue ?? destinationBlocked ?? unavailableReason;
   /** The same reason in a given language (the chat's messages follow the interface language; `unavailableReason` is a catalog key). */
-  const simulationReasonIn = (shown: 'EN' | 'PT') => sequenceIssueIn(shown) ?? destinationIssueIn(shown) ?? (unavailableReason ? translate(shown, unavailableReason) : null);
+  const simulationReasonIn = (shown: 'EN' | 'PT') => sequenceIssueIn(shown) ?? (soleRestore ? restoreIssueIn(shown) : null) ?? destinationIssueIn(shown) ?? (unavailableReason ? translate(shown, unavailableReason) : null);
   // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (Caio, A2/B2): the whole-workflow Review is this workflow's simulation (read-only: every step together, nothing
   // signed or sent). "Simulate workflow" on Create opens Simulate and runs it there (the same `startReview`), where the owner reads the result
   // before "Review operation" opens Execute; no authorization language on Create. A started run keeps "Open workflow progress" (Execute).
@@ -1142,12 +1158,23 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     {!groupedRunFollowed && simulateHeld && <p role="status">{tr(heldReason)}</p>}
     {!groupedRunFollowed && !simulateHeld && batchRunBlocked && <p role="status">{tr(batchRunBlocked)}</p>}
   </div>;
+  // A bridge's record opens only with its own wallet's session: the owner's press connects that wallet, then asks for its sign-in (a message, never a
+  // transaction) and shows the run itself. Every other record is read without one.
+  const soleBridge = soleRestore?.status !== 'UNVERIFIED' ? null : soleRestore.kind === 'universal' ? { connected: Boolean(universal.owner), signedIn: universal.signedIn, connect: universal.connect, signIn: universal.signIn, open: universal.open }
+    : soleRestore.kind === 'router' ? { connected: true, signedIn: Boolean(routerState.session), connect: routerState.signIn, signIn: routerState.signIn, open: routerState.open } : null;
+  const recheckRun = async (restore: NonNullable<typeof sequenceRestore>) => {
+    if (soleBridge && !soleBridge.connected) return soleBridge.connect();
+    if (soleBridge && !soleBridge.signedIn) await soleBridge.signIn();
+    if (soleBridge) await soleBridge.open(restore.runKey);
+    restore.retry();
+  };
   const simulateActionFor = (note: string | null, options: { readonly stay?: boolean; readonly inExecute?: boolean; readonly labelFor?: (action: CanvasAction) => string } = {}) => groupedPrimary ? groupedAction : sequenceRestore ? <div className="canvas-lifecycle-control sequence-restore-control">
-      <p role="status">{sequenceIssue}</p>
+      {/* The state and its answer, nothing else (owner, 2026-12-22). */}
+      <p role="status">{sequenceRestore.status === 'CHECKING' ? tr('Checking status…') : sequenceRestore.status === 'COMPLETED' ? tr('Execution completed') : tr('Step {0} not confirmed', sequenceRestore.step)}</p>
       {sequenceRestore.status === 'UNVERIFIED' && <>
-        <button type="button" onClick={sequenceRestore.retry}>{tr('Check again')}</button>
-        <p className="sequence-restore-warning">{tr('Only if your wallet history shows that step {0} did not run:', sequenceRestore.step)}</p>
-        <button type="button" className="secondary" onClick={sequenceRestore.discard}>{tr('Forget this record and offer step {0} again', sequenceRestore.step)}</button>
+        <button type="button" onClick={() => void recheckRun(sequenceRestore)}>{tr('Check status')}</button>
+        {/* Only a step in the middle of a sequence needs it to go on; a one-action workflow starts again as a new conversation. */}
+        {!soleRestore && <button type="button" className="secondary" title={tr('Only if your wallet history shows that step {0} did not run. It is then offered again.', sequenceRestore.step)} onClick={sequenceRestore.discard}>{tr('It did not run')}</button>}
       </>}
     </div>
     : walletIssue ? <div className="canvas-lifecycle-control"><p role="status">{walletIssue}</p><button type="button" onClick={() => void walletConnection.connect()}>{tr('Use another wallet')}</button></div>
@@ -1208,7 +1235,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // APPV2 (re-review flofi-workflow 1): what Repeat reads — only this workflow's own evidence. A runtime store keeps the finished run of ANOTHER
   // workflow (`executionProgress.started`, and the local-sequence hold built on it), which must not stop Repeat from simulating a plan that never
   // ran; `currentExecution` and `executionStart` already set such a run aside.
-  const repeatStarted = Boolean(currentExecution(executionProgress)) || executionStart.started || Boolean(sequenceRestore)
+  // While a stored run is still being checked nothing is known yet: Repeat waits for the answer (nothing can be simulated meanwhile).
+  const repeatStarted = Boolean(currentExecution(executionProgress)) || executionStart.started || Boolean(sequenceRestore && sequenceRestore.status !== 'CHECKING')
     || Boolean(sequence && (sequence.completed.length > 0 || sequence.finished)) || Boolean(workflowRunHere.run || workflowRunHere.started) || executedActions.executed > 0;
   // P0 approved UX (board 07): the blocker the chat explains on "explain / why? / não entendi" — the same projection the blocker panel shows.
   const blockerView = (() => {
@@ -1261,7 +1289,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     paused: editingPaused, runState: workflowRunHere.run?.state ?? null, runSigned: Boolean(workflowRunHere.run?.steps.some(step => step.state === 'RECONCILED') || workflowRunHere.run?.groups.some(group => group.signed || ['AUTHORIZED', 'SUBMITTED', 'UNCERTAIN', 'RECONCILED'].includes(group.state))
       || [workflowRunHere.run, ...workflowRunHere.run?.steps ?? [], ...workflowRunHere.run?.groups ?? []].some(item => item?.code === 'WALLET_BATCH_OUTCOME_UNKNOWN')),
     stepsLeft: sequence ? !sequence.finished && sequence.cursor < sequence.steps.length - 1 : state.workflow.nodes.length > 1 && !workflowRunHere.run,
-    finished: Boolean(sequence?.finished) || actionDone || groupedSingleDone, continuing: Boolean(sequence && sequence.completed.length > 0) });
+    finished: Boolean(sequence?.finished) || actionDone || groupedSingleDone || soleRestore?.status === 'COMPLETED', continuing: Boolean(sequence && sequence.completed.length > 0) || sequenceRestore?.status === 'UNVERIFIED' });
   /** The only wallet this workflow was shown with on this page (null once there were two): who ran it, where no record of its execution names the wallet. */
   const shownWith = useRef<{ readonly id: string; readonly owners: ReadonlySet<string> }>({ id: '', owners: new Set() });
   if (shownWith.current.id !== state.workflow.workflowId) shownWith.current = { id: state.workflow.workflowId, owners: new Set(owner ? [owner.address] : []) };
@@ -1324,7 +1352,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
         : 'This workflow runs as one workflow run: choose Simulate workflow, then Continue to authorization and Execute workflow.')
         : simulationDisabled || !actionable || lifecycleState.invalidWorkflow ? destinationIssueIn(shown, 'approve-embedded')
           ?? simulationReasonIn(shown) ?? translate(shown, 'Simulation is not available for this workflow.') : null),
-      connectWallet: () => void walletConnection.connect(), startNewWorkflow, standing, ...conversationBinding ? { keepWorkflow, leaveWorkflow } : {}, perps: solanaPerps, executedActions, continuable: Boolean(sequence?.finished) || actionDone || groupedSingleDone, blocker: blockerView, editingPaused,
+      connectWallet: () => void walletConnection.connect(), startNewWorkflow, standing, ...conversationBinding ? { keepWorkflow, leaveWorkflow } : {}, perps: solanaPerps, executedActions, continuable: Boolean(sequence?.finished) || actionDone || groupedSingleDone || soleRestore?.status === 'COMPLETED', blocker: blockerView, editingPaused,
       workflowProgress,
       // BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: this workflow's own whole-workflow run, so the chat confirms its outcome once from the run's record.
       workflowRun: { run: ownWorkflowRun, phase: workflowRunHere.phase, error: workflowRunHere.error, owner: workflowRunHere.review?.owner ?? ownWorkflowRun?.groups[0]?.feePayer ?? null } } });
@@ -1402,9 +1430,11 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // is never held behind the entry the visit landed on: once the persisted-run read settles, the shell opens Build 1 (the stages keep their own
   // records and gates). A request the owner is typing in Build 0 is never discarded: the entry stays, naming the workflow it would add to.
   const entryFresh = buildEntryFresh({ workflow: state.workflow, restorationEpoch, authoringIncomplete, executionSurface: Boolean(executionSurface),
-    execution: Boolean(currentExecution(executionProgress)) || executionProgress.started || executionStart.started, proposal: Boolean(proposal),
+    // BUILD-FLOFI-PRODUCT-FIX-009 (P01): in V2 also this workflow's own run or step that still waits for its owner, whichever path executes it.
+    execution: Boolean(currentExecution(executionProgress)) || executionProgress.started || executionStart.started || Boolean(conversationBinding && standing && standing !== 'ENDED'), proposal: Boolean(proposal),
     browserCanvas: browserCanvasId !== null && browserCanvasId === state.workflow.workflowId, recovery: recoveryPath });
-  const canvasReady = !isPristineDraft(state.workflow) || !canvasRestoring;
+  // A stored run being checked decides too: a finished workflow never replaces the home, one that may still need its owner does.
+  const canvasReady = (!isPristineDraft(state.workflow) || !canvasRestoring) && sequenceRestore?.status !== 'CHECKING' && !(conversationBinding && runUnloaded && !workflowRunHere.error);
   if (tab === BUILD_ENTRY && section === null && !entryFresh && canvasReady && !entryDraft.trim() && !conversation.busy) setSection('Build');
   // Every shell that calls `simulateAgain` (the workspace and the /approve signing surface) states a Flight refusal the run keeps its words over.
   const entry = chatFirst;
@@ -1419,7 +1449,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
         openInCanvas: pageOwner ? rule => { openRuleInCanvas(state.workflow, rule, pageOwner); setTab('Build'); navigate?.('/app'); } : undefined,
         canvas: automateCanvas ? { workflow: state.workflow, name: workflowName, dismiss: () => setAutomateCanvas(false) } : null }}/>;
   // APPV2: what an optional presentation receives (see `ShellView`). Built only when one is given; nothing below changes without it.
-  const shellView = (area: ShellArea, body: ReactNode, parts: Pick<ShellView, 'footer' | 'mobilePane' | 'portfolio' | 'chat' | 'saveStatus'> = {}): ShellView => ({ area, interactive, pathname: pathname ?? null, tab,
+  const shellView = (area: ShellArea, body: ReactNode, parts: Pick<ShellView, 'footer' | 'mobilePane' | 'portfolio' | 'chat' | 'saveStatus'> = {}): ShellView => ({ area, interactive: interactive && conversationBinding?.id !== HYDRATING_CONVERSATION, pathname: pathname ?? null, tab,
     manualSimulation: simulationSource.kind === 'universal' || (simulationSource.kind === 'router' && !routerState.session), workflowStarted: repeatStarted,
     workflowName, steps: orderedActions.length,
     plan: orderedActions.map(node => { const card = composerSummary(state.workflow, node, context);
@@ -1431,7 +1461,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     pendingSignatures: signatures.count,
     notices: <>{betaNotice}{(area === 'chat' || area === 'editor') &&
       <AutomationInbox owner={pageOwner} proven={Boolean(pageOwner && pageProof.proven === pageOwner.address)} sharedCount={signatures.proposals} open={() => navigate?.('/app/automations')}/>}</>,
-    observingExecution: Boolean(executionProgress.started || workflowRunHere.started || sequenceRestore || sequence?.completed.length),
+    standing, bitcoinStep: Boolean(bitcoinTransfer || bitcoinBridge), observingExecution: Boolean(executionProgress.started || workflowRunHere.started || sequenceRestore || sequence?.completed.length),
     body, page: secondaryPage, conversation, workflow: state.workflow, proposal, draft: entryDraft, setDraft: setEntryDraft,
     walletNetwork: reviewBinding.wallet.chain ? shellChainLabel(reviewBinding.wallet.chain) : null,
     wallets: { evm: connectedWallet.account, solana: solanaSession?.account.address ?? null },
@@ -1460,7 +1490,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
       : <SigningSurface {...lifecycleState} controls={lifecycleControls} workflowName={workflowName} simulate={simulateAgain} simulationDisabled={simulationDisabled || !actionable}
       simulationReason={simulationReason} destinationIssue={destinationBlocked} destinationLoading={Boolean(destinationLoading)} destinationActions={destinationActions}
       gated={approvalGate} walletIssue={walletIssue} networkAction={networkAction} walletRequestError={walletConnection.notice ? tr(...walletConnection.notice) : null} connectWallet={() => void walletConnection.connect()} approvalSlot={approvalSlot} request={approvalCard} onViewInFloFi={onViewInFloFi}
-      startNewWorkflow={navigate ? () => { startNewWorkflow(); navigate('/app'); } : undefined}/>}
+      startNewWorkflow={navigate ? () => { startNewWorkflow(); beginAnew(); navigate('/app'); } : undefined}/>}
   </div>;
   if (secondaryRoute) { const body = <main id="workspace" className="main secondary-workspace" tabIndex={-1} aria-label={tr('{0} workspace', tr(secondaryRoute.label))}>{secondaryPage(secondaryRoute.id)}
 </main>;

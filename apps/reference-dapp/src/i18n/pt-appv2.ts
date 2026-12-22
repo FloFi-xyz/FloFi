@@ -155,6 +155,8 @@ export const portugueseAppV2: Readonly<Record<string, string>> = {
   'Repeat a plan from here. You sign every time.': 'Repita um plano daqui. Você assina cada vez.',
   'After you sign, tap “Save plan” and give it a name.': 'Depois de assinar, toque em “Salvar plano” e dê um nome.',
   'Automation': 'Automação',
+  'Your last workflow has ended and is still on the canvas. A new request starts its own.': 'Seu último fluxo terminou e continua no canvas. Um novo pedido começa outro fluxo.',
+  'Your workflow on the canvas is not finished. FloFi asks before starting another one.': 'O fluxo no canvas não terminou. O FloFi pergunta antes de começar outro.',
   'Next': 'Próxima',
   'Last time': 'Última vez',
   'Not run yet': 'Ainda não executado',
