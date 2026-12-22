@@ -22,9 +22,10 @@
  */
 import type { Page } from '@playwright/test';
 import { createTestWallet, type TestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
+import { uniswapPositionReviewLines } from '../src/domain/simulation-presentation';
 import { chooseLanguage } from './app-origin';
-import { expectEditorSection, openEditorSection } from './build-entry-navigation';
-import { assertNoFinancialCanvasAction, expect, openSimulationDetails, test, continueToAuthorization } from './fixtures';
+import { continueToBuilder, expectEditorSection, openEditorSection, openPortfolioPositions, reloadBuilder } from './build-entry-navigation';
+import { assertNoFinancialCanvasAction, expect, test, continueToAuthorization } from './fixtures';
 import { installJourneyWallet, walletRequests } from './journey-fixtures';
 import { advanceBasePositions, BASE_CHAIN_HEX, harnessBalances, harnessPosition, harnessSends, ownerManages, ownerRuntime, POSITION_RUN_KEY,
   resetBasePositions } from './liquidity-position-fixtures';
@@ -53,14 +54,14 @@ const ASKING = /^(eth_sendTransaction|eth_sendRawTransaction|eth_signTypedData.*
 
 /** The few visible words this proof reads, in the interface language it runs in. */
 const WORDS = {
-  EN: { verify: 'Verify wallet for history', history: 'Saved history is unavailable in this environment', positions: 'My DeFi Positions', actions: 'Position actions', collect: 'Collect fees', remove: 'Remove liquidity',
+  EN: { actions: 'Position actions', collect: 'Collect fees', remove: 'Remove liquidity',
     close: 'Close position', share: 'Share of liquidity to remove', shareLabel: 'Share to remove', prepare: 'Prepare removal', mocked: 'Test data (MOCKED)',
     range: 'Range', price: 'Current price', liquidity: 'Liquidity', principal: 'Principal', owed: 'Owed tokens and fees (recorded)', collectable: 'Collectable now',
     verified: 'Last verified', open: 'Open (has liquidity)', inRange: 'In range', aboveRange: 'Out of range (above)', unit: 'WETH per USDC', simulate: 'Simulate workflow',
     review: 'Continue to authorization', authorize: 'Execute workflow', completed: 'Execution completed', reconciled: 'Reconciled', notSent: 'Transaction not submitted',
     declined: 'You declined this request in your wallet.', local: 'Local execution · no public-chain transactions', stays: 'Stays in your wallet',
     note: 'These actions prepare the workflow only. You review it and confirm in your wallet; nothing is executed here.' },
-  PT: { verify: 'Verificar carteira para consultar o histórico', history: 'O histórico salvo está indisponível neste ambiente', positions: 'Minhas posições DeFi', actions: 'Ações da posição', collect: 'Coletar taxas',
+  PT: { actions: 'Ações da posição', collect: 'Coletar taxas',
     remove: 'Remover liquidez', close: 'Fechar posição', share: 'Parte da liquidez a remover', shareLabel: 'Parte a remover', prepare: 'Preparar remoção',
     mocked: 'Dados de teste (MOCKED)', range: 'Intervalo', price: 'Preço atual', liquidity: 'Liquidez', principal: 'Capital', owed: 'Tokens devidos e taxas (registrados)',
     collectable: 'Coletável agora', verified: 'Última verificação', open: 'Aberta (com liquidez)', inRange: 'Dentro da faixa', aboveRange: 'Fora da faixa (acima)',
@@ -87,50 +88,42 @@ async function setup(page: Page, language: Language = 'EN'): Promise<{ wallet: T
   return { wallet, owner };
 }
 /**
- * Dashboard → the wallet's one sign-in message (asked once per browser session; a wallet already verified here is not asked again) → "My DeFi
- * Positions" → the Base Uniswap scan.
+ * Portfolio → the wallet's one sign-in message (asked once per browser session; a wallet already verified here is not asked again) → "DeFi
+ * positions" → the Base Uniswap scan of position 9001 (V2 draws each position on its own card).
  */
-async function openPositions(page: Page, language: Language = 'EN') {
-  const W = WORDS[language];
+async function openPositions(page: Page) {
   await page.goto('/app/dashboard');
-  const verify = page.getByRole('button', { name: W.verify, exact: true });
-  await expect(verify.or(page.getByText(W.history, { exact: true }))).toBeVisible({ timeout: 30_000 });
-  if (await verify.count()) {
-    await verify.click();
-    await expect(verify).toHaveCount(0);
-  }
-  const disclosure = page.getByRole('button', { name: W.positions, exact: true });
-  await disclosure.click();
-  await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+  await openPortfolioPositions(page);
   const scan = page.getByRole('region', { name: 'Uniswap V3 · Base', exact: true });
   await expect(scan.locator('[data-liquidity-position]').first()).toBeVisible({ timeout: 30_000 });
-  return scan;
+  return scan.filter({ has: position(page, '9001') });
 }
 const position = (page: Page, id: string) => page.locator(`[data-liquidity-position="${id}"]`);
 const fact = (page: Page, id: string, term: string) => position(page, id).locator('dl > div').filter({ has: page.locator('dt', { hasText: new RegExp(`^${term.replace(/[()]/g, '\\$&')}$`) }) }).locator('dd');
 /**
- * An action PREPARES the workflow and opens the Editor on Create (Operate): one pool card, no new run (the run pointer is still `run`), nothing sent
+ * An action PREPARES the workflow and opens it (its plan, then the Canvas on Create): one pool card, no new run (the run pointer is still `run`), nothing sent
  * by the harness wallet and nothing asked of the browser wallet.
  */
-async function prepared(page: Page, language: Language = 'EN', run: string | null = null) {
+async function prepared(page: Page, run: string | null = null) {
+  // V2 opens the conversation with the prepared plan; the owner opens the Canvas beside it.
+  await expect(page.getByRole('region', { name: /^(PLAN|PLANO) · 1 / })).toContainText('Uniswap');
+  await continueToBuilder(page);
   await expectEditorSection(page, 'Build');
-  await expect(page.getByRole('navigation', { name: language === 'PT' ? 'Áreas do produto' : 'Product areas', exact: true })
-    .getByRole('link', { name: language === 'PT' ? 'Operar' : 'Operate', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('.build-flow-surface .composer-card')).toHaveCount(1);
   await expect(page.locator('.build-flow-surface .composer-card')).toContainText('Uniswap');
   expect(await positionRun(page)).toBe(run);
   await expectNothingAsked(page);
 }
-/** Dashboard → Remove liquidity → a share → Prepare removal (prepares only; the Editor opens on Create). */
+/** Portfolio → Remove liquidity → a share → Prepare removal (prepares only; the Editor opens on Create). */
 async function prepareShare(page: Page, share: '2500' | '5000' | '7500', language: Language = 'EN') {
   const W = WORDS[language];
-  await openPositions(page, language);
+  await openPositions(page);
   const run = await positionRun(page), sends = await harnessSends();
   await position(page, '9001').getByRole('group', { name: W.actions, exact: true }).getByRole('button', { name: W.remove, exact: true }).click();
   const group = position(page, '9001').getByRole('group', { name: W.share, exact: true });
   await group.getByLabel(W.shareLabel).selectOption(share);
   await group.getByRole('button', { name: W.prepare, exact: true }).click();
-  await prepared(page, language, run);
+  await prepared(page, run);
   expect(await harnessSends()).toBe(sends);
 }
 /** Create's ONE action simulates the staged operation (read-only): Simulate opens with a fresh `balp-` run of the in-process MOCKED runtime. */
@@ -157,7 +150,7 @@ async function mockedBoundary(page: Page, language: Language = 'EN') {
 }
 /** After a new page load of the Editor the browser recovers the run from FloFi (its pointer) and Execute shows it; nothing is sent again. */
 async function recoveredExecute(page: Page) {
-  await page.goto('/app');
+  await reloadBuilder(page);
   await openEditorSection(page, 'Execute');
   return page.locator('#workspace');
 }
@@ -171,6 +164,8 @@ test('Dashboard → 50% withdrawal: discovered facts and capability-driven actio
     const W = WORDS.EN;
     const { owner } = await setup(page);
     const scan = await openPositions(page);
+    // The scan needed the wallet's proof: exactly one sign-in message, and nothing else, was asked of it.
+    expect((await walletRequests(page)).filter(method => /sign|send/i.test(method))).toEqual(['personal_sign']);
     await expect(scan).toContainText(W.mocked);
     await expect(scan).toContainText('Liquidity position · 9001');
     // The position's facts, read at one block: never "yield", never a zero for what could not be read.
@@ -235,16 +230,16 @@ test('Collect fees only: Simulate states the fees-only collection; the owner\'s 
     await position(page, '9001').getByRole('group', { name: W.actions, exact: true }).getByRole('button', { name: W.collect, exact: true }).click();
     await prepared(page);
     const id = await simulate(page);
-    // The opted-in loopback diagnostics show the simulation's own result for the position (read-only; MOCKED offers no acceptance there either).
-    await openSimulationDetails(page);
-    const details = page.getByRole('region', { name: 'Uniswap position', exact: true });
-    await expect(details).toContainText('Collect fees · #9001');
-    await expect(details).toContainText('Collect owed tokens and fees (liquidity unchanged)');
-    await expect(details).toContainText('Collected, at least0.0031 WETH + 9.5 USDC');
-    await expect(details).toContainText('Wallet requests1');
-    await expect(details.getByRole('button', { name: /^(Accept position review|Execute in wallet)$/ })).toHaveCount(0);
+    // Simulate names the fees-only collection of this position, never a withdrawal.
+    const panel = page.locator('.simulation-context-panel');
+    await expect(panel).toHaveAttribute('data-position-operation', 'COLLECT');
+    await expect(panel).toContainText('Uniswap v3 position #9001');
+    await mockedBoundary(page);
     const before = await harnessBalances(), runtime = ownerRuntime(), run = await runtime.positionStatus(id);
     expect(run.request).toEqual({ operation: 'COLLECT', tokenId: '9001', partBps: null, close: false });
+    // The simulation's own result for the position, in the words every FloFi surface gives it: fees only, one request, a floor for what arrives.
+    const lines = uniswapPositionReviewLines(run.review), detail = Object.fromEntries(lines.details.map(line => [line.label, line.value]));
+    expect(detail).toMatchObject({ Position: '#9001', Liquidity: '1000000000000000 (unchanged)', 'Collected, at least': '0.0031 WETH + 9.5 USDC', 'Wallet requests': '1' });
     const { record } = await ownerManages(runtime, id, run.workflow, owner);
     expect(record).toMatchObject({ verdict: 'RECONCILED', result: { operation: 'COLLECT', collected0: '3100000000000000', collected1: '9500000',
       liquidityAfter: '1000000000000000', burned: false } });
@@ -296,7 +291,7 @@ test('PT-BR: a declined wallet request is recorded as not sent; an expired Revie
   async ({ page, networkGuard }) => {
     const W = WORDS.PT;
     const { owner } = await setup(page, 'PT');
-    await openPositions(page, 'PT');
+    await openPositions(page);
     // Read in Portuguese: the price unit says "por" (never "per") and the status is the adjective "Aberta" (never the verb "Abrir").
     await expect(fact(page, '9001', W.range)).toHaveText(`0,000309053 – 0,000359065 WETH por USDC · ${W.inRange}`);
     await expect(fact(page, '9001', W.price)).toHaveText('0,000333122 WETH por USDC');
@@ -311,7 +306,7 @@ test('PT-BR: a declined wallet request is recorded as not sent; an expired Revie
     const share = position(page, '9001').getByRole('group', { name: W.share, exact: true });
     await share.getByLabel(W.shareLabel).selectOption('2500');
     await share.getByRole('button', { name: W.prepare, exact: true }).click();
-    await prepared(page, 'PT');
+    await prepared(page);
     const first = await simulate(page, 'PT');
     await mockedBoundary(page, 'PT');
     const runtime = ownerRuntime(), run = await runtime.positionStatus(first);

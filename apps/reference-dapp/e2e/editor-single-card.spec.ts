@@ -23,7 +23,7 @@ import { BASE_MAINNET_SWAP } from '../src/domain/public-testnet-swap';
 import { BASE, chainControl as control, disposeChainControl, installBatchWallet, signedIn, walletSignedIn, type BatchWalletOptions, type SentBatch,
   type WalletRecorder } from './batch-wallet-fixtures';
 import { openBuilder, openEditorSection } from './build-entry-navigation';
-import { expect, test } from './fixtures';
+import { continueToAuthorization, expect, simulateStageAction, test } from './fixtures';
 import { installJourneyWallet } from './journey-fixtures';
 
 /**
@@ -44,7 +44,7 @@ const WETH = BASE_MAINNET_SWAP.weth.toLowerCase(), ROUTER = BASE_MAINNET_SWAP.ro
 const AMOUNT_IN = 600_000_000_000_000n;
 const APPROVE = '0x095ea7b3', MULTICALL = '0x5ae401dc', EXACT_INPUT_SINGLE = '0x04e45aaf';
 /** Words of the card's own flows that must never appear on the one-confirmation path (a second step or a manual status check). */
-// UX-05: "Continue to authorization" is the Simulate panel's navigation to Execute (no step, no wallet request), not a card flow's own step.
+// UX-05: "Continue to authorization" is Simulate's navigation to Execute (no step, no wallet request), not a card flow's own step.
 const MANUAL = /^(Continue to swap|Continue(?! to authorization\b)\b.*|Check confirmation|Check status)$/;
 
 test.afterAll(disposeChainControl);
@@ -127,10 +127,10 @@ async function begin(page: Page, options: BatchWalletOptions & { readonly allowa
 /** Simulate → Continue to authorization: the read-only whole-workflow Review of the one card, ready to authorize in Execute. Nothing prompts. */
 async function simulateAndReview(page: Page, log: WalletRecorder) {
   await openEditorSection(page, 'Simulate');
-  await page.locator('.simulation-panel-action').getByRole('button', { name: 'Simulate workflow', exact: true }).click();
+  await simulateStageAction(page).getByRole('button', { name: 'Simulate workflow', exact: true }).click();
   await expect(page.locator('.simulation-context-panel')).toHaveAttribute('data-review-state', 'ready', { timeout: 60_000 });
-  // UX-05: the Simulate panel's "Continue to authorization" (navigation to Execute only; the footer states the status).
-  await page.locator('.simulation-panel-action').getByRole('button', { name: 'Continue to authorization', exact: true }).click();
+  // UX-05: Simulate's "Continue to authorization", in V2's footer (navigation to Execute only).
+  await continueToAuthorization(page).click();
   await expect(panel(page).getByRole('heading', { name: 'Check your operation', exact: true })).toBeVisible({ timeout: 60_000 });
   await expect(panel(page).getByRole('list', { name: 'Steps', exact: true }).first()).toContainText(/Swap\s*0\.0006 WETH → (≈ )?[\d.,]+ USDC/, { timeout: 60_000 });
   await expect(panel(page).locator('.review-block-rows')).toContainText('Expected wallet confirmations1');
@@ -323,11 +323,11 @@ test('a wallet without atomic batching on Base: no wallet_sendCalls; the card ke
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   const { owner, log } = await begin(page, { capabilities: { [BASE]: { atomic: { status: 'unsupported' } } } });
   await openEditorSection(page, 'Simulate');
-  await page.locator('.simulation-panel-action').getByRole('button', { name: 'Simulate workflow', exact: true }).click();
+  await simulateStageAction(page).getByRole('button', { name: 'Simulate workflow', exact: true }).click();
   // The whole-workflow Review plans the card step by step (the wallet reports no atomic batching on Base): the Editor goes back to the card's own
   // flow, whose own read-only simulation runs; the grouped one-confirmation path is not offered.
   await expect.poll(() => log.count('wallet_getCapabilities'), { timeout: 60_000 }).toBeGreaterThan(0);
-  await expect(page.locator('.simulation-panel-action').getByRole('button', { name: 'Simulate workflow', exact: true })).toHaveCount(0, { timeout: 60_000 });
+  await expect(simulateStageAction(page).getByRole('button', { name: 'Simulate workflow', exact: true })).toHaveCount(0, { timeout: 60_000 });
   // The card's own simulation panel (its own words), not the whole-workflow Review: nothing to authorize as one confirmation, nothing sent.
   // (Its own read-only simulation does not complete on this harness — the Base authoring harness's quote is refused — so the per-flow path is
   // not executed here; only that nothing prompts by itself and that the grouped path is not used.)

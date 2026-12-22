@@ -18,21 +18,22 @@ if (phase === 'list' && collectFailures) throw new Error(usage);
 const boundary = 'release-financial-provenance.spec.ts';
 const executionContinuity = { GRYLOO_CLOUD_RUNTIME_E2E: 'EMBEDDED_LOOPBACK_ONLY', FLOFI_SWAP_READ_E2E: 'MOCKED_LOOPBACK_ONLY', FLOFI_SWAP_EXECUTION_E2E: 'MOCKED_LOOPBACK_ONLY',
   TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' };
+// BUILD-FLOFI-ENGINEERING-EFFICIENCY-002: a test tagged @rollback asserts the previous shell's own presentation. A V2 profile whose specs hold
+// such tests leaves them out; the rollback profile of the same specs runs exactly them (scripts/test_ci_optimization.py checks both sides).
+const v2Only = ['--grep-invert', '@rollback'], rollbackOnly = ['--grep', '@rollback'];
 const definitions = [
   // BUILD-FLOFI-CI-ARCHITECTURE-002: the default product suite runs as parts of its spec list, in its order, with the same (empty)
   // settings: each part is its own profile with its own app server and synthetic fork, so CI can place them in different browser jobs.
-  // Together they run exactly the former default-product list (scripts/test_ci_optimization.py checks it).
+  // Together with the two rollback parts of the same specs they run exactly the former default-product tests (scripts/test_ci_optimization.py checks it).
   ['default-product-1', ['brand-ux-001.spec.ts', 'build009.spec.ts', 'canvas-ux.spec.ts', 'contextual-proposals.spec.ts', 'interface-honesty.spec.ts',
-    'public-testnet.spec.ts', 'robinhood-network.spec.ts', 'swap-authoring.spec.ts', 'visual-shell.spec.ts', 'credentials.spec.ts', 'beta-ui.spec.ts'], {}],
+    'public-testnet.spec.ts', 'robinhood-network.spec.ts', 'swap-authoring.spec.ts', 'visual-shell.spec.ts', 'credentials.spec.ts', 'beta-ui.spec.ts', ...v2Only], {}],
   ['default-product-2', ['site.spec.ts', 'build-entry.spec.ts', 'privacy-notice.spec.ts', 'editor-redesign.spec.ts',
-    'portfolio-ux004.spec.ts', 'dashboard-productization.spec.ts', 'dashboard-theme-states.spec.ts', 'dashboard-run-details.spec.ts',
-    'simulate-canvas-controls.spec.ts', 'editor-layout-hotfix.spec.ts', 'editor-header-new-workflow.spec.ts', 'ux-polish-004.spec.ts',
+    'dashboard-run-details.spec.ts', 'editor-header-new-workflow.spec.ts', 'ux-polish-004.spec.ts',
     // BUILD-FLOFI-EXECUTION-UX-RELIABILITY-001 (UX-01): the owner's chat bubbles keep short messages on one line at every zoom, width and theme.
     'chat-message-wrapping.spec.ts',
     // BUILD-FLOFI-IDENTITY-RECOVERY-UX-001 (UX-02): 25% · 50% · 75% · Max under FloFi's amount question (real component, fixture balances).
-    'amount-shortcuts.spec.ts'], {}],
-  // FLOFI-ENGINEERING-MAINTENANCE-001: the default-product specs that need nothing of the previous shell run on V2 (the default), as a
-  // third part with the same settings. The other two parts stay rollback profiles (see `rollback` below).
+    'amount-shortcuts.spec.ts', ...v2Only], {}],
+  // FLOFI-ENGINEERING-MAINTENANCE-001: the default-product specs that never needed anything of the previous shell, as a third part.
   ['default-product-v2', ['base-observation.spec.ts', 'build-roundtrip.spec.ts', 'across.spec.ts', 'canvas-keyboard.spec.ts',
     'cross-chain-liquidity-recovery.spec.ts', 'cross-chain-liquidity.spec.ts', 'execution-capabilities.spec.ts', 'mock-artifact-chain.spec.ts',
     'network-isolation.spec.ts', 'build-fix-ux.spec.ts',
@@ -63,7 +64,7 @@ const definitions = [
     FLOFI_AUTOMATION_HANDOFF_MAINNET_NETWORKS: 'base', FLOFI_SWAP_READ_E2E: 'MOCKED_LOOPBACK_ONLY',
     TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
   ['automations', ['e2e/automations.spec.ts'], { GRYLOO_CLOUD_RUNTIME_E2E: 'EMBEDDED_LOOPBACK_ONLY', FLOFI_SWAP_READ_E2E: 'MOCKED_LOOPBACK_ONLY', GRYLOO_AUTOMATION_E2E: 'FIXTURE_LOOPBACK_ONLY', TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
-  ['canvas-automation-ux', ['canvas-automation-ux.spec.ts', 'canvas-cta.spec.ts'], { GRYLOO_SUPPLY_E2E: 'MOCKED_LOOPBACK_ONLY' }],
+  ['canvas-automation-ux', ['canvas-automation-ux.spec.ts', 'canvas-cta.spec.ts', ...v2Only], { GRYLOO_SUPPLY_E2E: 'MOCKED_LOOPBACK_ONLY' }],
   ['chat-automations', ['copilot-automations.spec.ts'], { FLOFI_COPILOT: 'replay', GRYLOO_CLOUD_RUNTIME_E2E: 'EMBEDDED_LOOPBACK_ONLY', FLOFI_SWAP_READ_E2E: 'MOCKED_LOOPBACK_ONLY', GRYLOO_AUTOMATION_E2E: 'FIXTURE_LOOPBACK_ONLY', TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
   // BUILD-AUTOMATION-002: "Automatic within limits" — MOCKED loopback chain doubles, virtual passkey, disposable signers under /tmp; MOCKED evidence only.
   ['delegated-execution', ['e2e/delegated-execution.spec.ts'], { FLOFI_COPILOT: 'replay', GRYLOO_CLOUD_RUNTIME_E2E: 'EMBEDDED_LOOPBACK_ONLY', FLOFI_SWAP_READ_E2E: 'MOCKED_LOOPBACK_ONLY', GRYLOO_AUTOMATION_E2E: 'FIXTURE_LOOPBACK_ONLY', GRYLOO_DELEGATION_E2E: 'MOCKED_LOOPBACK_ONLY', TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
@@ -115,7 +116,7 @@ const definitions = [
   ['workflow-ux-authoring', ['--config', 'playwright.workflow-ux.config.ts'], {}],
   // Phase 7B: toolbar geometry, insertion viewport and canonical connections use the same passive-wallet profile.
   // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: the same passive-wallet profile also certifies the Batch Payment card (authoring only).
-  ['canvas-workflow-ux', ['--config', 'playwright.canvas-workflow-ux.config.ts', 'canvas-workflow-ux.spec.ts', 'batch-payment-card.spec.ts'], {}],
+  ['canvas-workflow-ux', ['--config', 'playwright.canvas-workflow-ux.config.ts', 'canvas-workflow-ux.spec.ts', 'batch-payment-card.spec.ts', ...v2Only], {}],
   // BUILD AAVE-V3-CARD-CATALOG-FIX-001: the lending card's own Aave reserve catalog on the MOCKED Base Aave market of the same harness. It sorts
   // after base-mainnet-authoring.spec.ts on purpose (one worker, file order): that spec's unavailable-list case must be the server's first read.
   ['base-mainnet-authoring', ['base-mainnet-authoring.spec.ts', 'base-mainnet-lending-catalog.spec.ts'], { GRYLOO_BASE_MAINNET_E2E: 'MOCKED_LOOPBACK_ONLY', FLOFI_COPILOT: 'replay' }],
@@ -197,29 +198,32 @@ const definitions = [
   // BUILD-CROSSCHAIN-UNIVERSAL-001: the universal Cross-chain Router (Solana ⇄ EVM mainnets, Canvas card, chat, Review, one owner signature, verified
   // delivery and evidence) on its MOCKED loopback chains and Relay double; the wallets are the test's own disposable in-memory keys.
   ['universal-bridge', ['universal-bridge.spec.ts'], { GRYLOO_UNIVERSAL_E2E: 'MOCKED_LOOPBACK_ONLY', FLOFI_COPILOT: 'replay' }],
-  ['owner-history', ['--config', 'playwright.owner-history.config.ts'], { TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
+  ['owner-history', ['--config', 'playwright.owner-history.config.ts', ...v2Only], { TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
   // BUILD-FLOFI-AUTH-WALLETS-001: FloFi accounts and FloFi Wallet on its own origin (sign-in, encrypted email codes, unlock, create, import,
   // export) against the MOCKED loopback identity and wallet provider (e2e/account-harness.ts) on a disposable PostgreSQL database.
-  ['auth-wallets', ['--config', 'playwright.auth-wallets.config.ts'], { TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
+  ['auth-wallets', ['--config', 'playwright.auth-wallets.config.ts', ...v2Only], { TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
   // BUILD-FLOFI-BETA-UX-INTELLIGENCE-001 (WS01): the same suite in the public product's scope, where the account wallet lifecycle runs: a Google
   // user who skips Add wallets gets both wallets in /app, connected and copyable, without Credentials (MOCKED loopback Privy and database).
   // BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P01): and a new account's first-access V2 tour (desktop and phone), which needs V2 and a real account.
   ['auth-wallets-public', ['--config', 'playwright.auth-wallets.config.ts', '--grep', 'BETA-UX-INTELLIGENCE|ONBOARDING-RESPONSIVE'], { TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres', FLOFI_E2E_NETWORK_SCOPE: 'PUBLIC_MAINNET' }],
+  // BUILD-FLOFI-ENGINEERING-EFFICIENCY-002: the previous shell's own presentation, on the harness of each suite it belongs to.
+  ['rollback-default-product', ['brand-ux-001.spec.ts', 'canvas-ux.spec.ts', 'swap-authoring.spec.ts', 'visual-shell.spec.ts', 'beta-ui.spec.ts',
+    'build-entry.spec.ts', 'editor-redesign.spec.ts', 'editor-header-new-workflow.spec.ts', ...rollbackOnly], {}],
+  ['rollback-pages', ['portfolio-ux004.spec.ts', 'dashboard-productization.spec.ts', 'dashboard-theme-states.spec.ts', 'simulate-canvas-controls.spec.ts',
+    'editor-layout-hotfix.spec.ts', 'ux-polish-004.spec.ts', ...rollbackOnly], {}],
+  ['rollback-canvas-cta', ['canvas-cta.spec.ts', ...rollbackOnly], { GRYLOO_SUPPLY_E2E: 'MOCKED_LOOPBACK_ONLY' }],
+  ['rollback-canvas-tools', ['--config', 'playwright.canvas-workflow-ux.config.ts', 'canvas-workflow-ux.spec.ts', ...rollbackOnly], {}],
+  ['rollback-owner-history', ['--config', 'playwright.owner-history.config.ts', ...rollbackOnly], { TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
+  ['rollback-auth-wallets', ['--config', 'playwright.auth-wallets.config.ts', ...rollbackOnly], { TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
   // BUILD-FLOFI-FLIGHT-001: /board end to end (beta list, five states, invites, Founding seats, a pass from a real simulation) on the embedded runtime.
   // BUILD-POST-LAUNCH-CLEANUP-001: the public product (no closed-beta gate) — /app without boarding and one account across sign-in methods
   // (no silent duplicate, explicit move, linked Google) are certified here; the closed-beta and team early-access profiles are retired.
   ['flight', ['--config', 'playwright.flight.config.ts'], { TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
 ];
 // Rollback profiles: the only ones whose server draws /app with the previous shell (FLOFI_APP_SURFACE=legacy, the documented rollback of
-// docs/deploy/RELEASE-V2-OFFICIAL.md). Their specs assert that shell's own controls (header wallet and Settings, navigation drawer, docked
-// toolbar, Build 0 entry, Dashboard, card pickers, pixel baselines), so they certify the shared engine and that the rollback still works.
-// Every other profile serves V2, the default. To migrate one: rewrite its assertions for V2, run it without the switch, remove it here.
-const rollback = new Set([
-  'default-product-1', 'default-product-2', 'workflow-acceptance', 'swap-read-acceptance', 'canvas-automation-ux',
-  'robinhood-mainnet-authoring', 'workflow-ux-authoring', 'canvas-workflow-ux', 'base-mainnet-authoring', 'liquidity-position-management',
-  'orca-position-management', 'solana-lending-cards', 'editor-wallet-batch', 'editor-single-card', 'execution-continuity-new-visit',
-  'approve-workflow-run', 'owner-history', 'auth-wallets',
-]);
+// docs/deploy/RELEASE-V2-OFFICIAL.md). They run the tests tagged @rollback, which assert that shell's own controls and geometry, and the
+// Canvas it restores for a new visit, so they certify that the rollback still works. Every customer journey runs on V2, the default.
+const rollback = new Set(['rollback-default-product', 'rollback-pages', 'rollback-canvas-cta', 'rollback-canvas-tools', 'rollback-owner-history', 'rollback-auth-wallets', 'execution-continuity-new-visit']);
 const composition = [['composition-provenance', ['release-composition-provenance.spec.ts'], {}]];
 
 // Critical tier, run before every other browser profile in all CI systems (GitHub Actions: right after the build, before the unit,
@@ -232,7 +236,7 @@ const critical = ['copilot-learning', 'canvas-corrections', 'solana-wallet-refus
 // first) and the last shard the composition step, so both count as fixed load there. A profile without a measurement counts as the
 // median measured profile, so a new profile needs no manual placement. Every extended profile lands in exactly one shard, and each
 // shard runs shortest first, so fast financial boundaries report before long suites. GitHub Actions and Cloud Build run every shard.
-const BROWSER_SHARDS = 10;
+const BROWSER_SHARDS = 12;
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const timings = JSON.parse(readFileSync(join(root, 'scripts/ci-browser-timings.json'), 'utf8'));
 if (timings.kind !== 'flofi-browser-profile-timings' || timings.version !== 1 || !timings.profiles || typeof timings.profiles !== 'object'

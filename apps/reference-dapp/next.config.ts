@@ -23,6 +23,10 @@ const config: NextConfig = {
   images: { unoptimized: true },
   // CI containers can expose the host CPU count. Bound page-generation workers to keep the build and PostgreSQL inside the runner's memory budget.
   ...(process.env.CI ? { experimental: { cpus: 2 } } : {}),
+  // BUILD-FLOFI-ENGINEERING-EFFICIENCY-002: `next build` repeats the whole-project type check (118 of the CI build's 234 seconds, three builds per
+  // pipeline). CircleCI's builds leave it to certification-static, which checks the same tsconfig with the generated route types and which the
+  // certification requires. The switch never reaches a hosted deployment, and every other build still checks types itself.
+  ...(process.env.FLOFI_CI_TYPECHECK === 'certification-static' && process.env.CIRCLECI === 'true' && !process.env.VERCEL ? { typescript: { ignoreBuildErrors: true } } : {}),
   // Optional isolated preview output: keep the owner's existing .next/dev server running.
   distDir: process.env.FLOFI_DOCS_PREVIEW === 'true' ? '.next-docs' : process.env.FLOFI_MOTION_PREVIEW === 'true' ? '.next-motion' : '.next',
   ...(process.env.FLOFI_DOCS_PREVIEW === 'true' ? { typescript: { tsconfigPath: 'tsconfig.docs-preview.json' } } : {}),

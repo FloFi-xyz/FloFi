@@ -527,11 +527,29 @@ MAIN_SEPARATE_SUITES = {
 # settings, so CI can place them in different browser jobs. Together the parts run exactly the former spec list, each spec once, in its order.
 SPLIT_PROFILES = {'default-product': ['default-product-1', 'default-product-2', 'default-product-v2'],
                   'execution-continuity': ['execution-continuity-1', 'execution-continuity-2', 'execution-continuity-3']}
+# BUILD-FLOFI-ENGINEERING-EFFICIENCY-002 (intentional change): customer journeys run on V2. A test tagged @rollback asserts the previous shell's
+# own presentation: the V2 profile of its spec leaves it out and one rollback profile runs exactly the tagged tests of that spec.
+V2_ONLY, ROLLBACK_ONLY = ['--grep-invert', '@rollback'], ['--grep', '@rollback']
+TAGGED_TEST = re.compile(r"(?<![\w.])test\((['`])(.*?)\1,\s*\{ tag: '@rollback' \}")
 CRITICAL = ['copilot-learning', 'canvas-corrections', 'solana-wallet-refusal', 'supply-provenance', 'review-execute-recovery-components', 'solana-transfer-ux']
 
 
 def browser_plan():
     return json.loads(subprocess.run([NODE, RUNNER, 'list'], cwd=ROOT, check=True, capture_output=True, text=True).stdout)
+
+
+def without_tag(specs):
+    return specs[:-2] if specs[-2:] in (V2_ONLY, ROLLBACK_ONLY) else specs
+
+
+def spec_files(profile):
+    """The spec files a profile runs: the ones it names, or its configuration's own list."""
+    specs, app = without_tag(profile['specs']), ROOT / 'apps/reference-dapp'
+    named = [spec.removeprefix('e2e/') for spec in specs if spec.endswith('.spec.ts')]
+    if named or '--config' not in specs:
+        return named
+    match = re.search(r'testMatch: (\[[^\]]*\]|\'[^\']+\')', (app / specs[specs.index('--config') + 1]).read_text())
+    return [Path(name).name for name in re.findall(r"'([^']+)'", match.group(1))]
 
 
 def actions_steps():
@@ -581,14 +599,17 @@ class BrowserPlan(unittest.TestCase):
                 if name in SPLIT_PROFILES:
                     self.assertNotIn(name, profiles)
                     parts = [profiles[part] for part in SPLIT_PROFILES[name]]
-                    joined = [spec for part in parts for spec in part['specs']]
-                    self.assertEqual(sorted(joined), sorted(specs))  # every former spec, exactly once
+                    joined = [spec for part in parts for spec in without_tag(part['specs'])]
+                    self.assertEqual(len(joined), len(set(joined)))
+                    # Every former spec: once in these parts, or whole on the previous shell (each of its tests is tagged).
+                    previous = {spec for rollback in self.plan['rollback'] for spec in spec_files(profiles[rollback])}
+                    self.assertLessEqual(set(specs) - set(joined), previous)
+                    self.assertEqual(sorted(joined), sorted(spec for spec in specs if spec in joined))
                     for part in parts:
                         self.assertEqual(part['settings'], settings)
-                        self.assertEqual(part['specs'], [spec for spec in specs if spec in part['specs']])  # the former order
                     continue
                 self.assertIn(name, profiles)
-                self.assertEqual(profiles[name]['specs'], specs)
+                self.assertEqual(without_tag(profiles[name]['specs']), specs)
                 self.assertEqual(profiles[name]['settings'], settings)
         planned = {name for names in SPLIT_PROFILES.values() for name in names} | set(MAIN_PROFILES) | set(MAIN_SEPARATE_SUITES)
         # Profiles added after main 65c929e are listed in their own builds; nothing of main disappears.
@@ -596,16 +617,51 @@ class BrowserPlan(unittest.TestCase):
         # The OAuth-disabled route presentation is a distinct mode of the same spec, not a duplicate run.
         self.assertNotIn('GRYLOO_MCP_E2E', profiles['mcp-routes-oauth-disabled']['settings'])
 
-    def test_v2_journeys_and_rollback_new_visits(self):
+    def test_customer_journeys_run_on_v2_and_rollback_keeps_only_the_previous_shell(self):
         plan = self.plan
-        migrated = {'copilot-learning', 'review-execute-recovery-components', *SPLIT_PROFILES['execution-continuity']}
-        self.assertTrue(migrated.issubset(plan['product']))
-        self.assertTrue(migrated.isdisjoint(plan['rollback']))
-        self.assertTrue({'editor-wallet-batch', 'editor-single-card', 'execution-continuity-new-visit'}.issubset(plan['rollback']))
+        self.assertEqual(plan['rollback'], ['rollback-default-product', 'rollback-pages', 'rollback-canvas-cta', 'rollback-canvas-tools',
+                                            'rollback-owner-history', 'rollback-auth-wallets', 'execution-continuity-new-visit'])
+        self.assertTrue((set(MAIN_PROFILES) - set(SPLIT_PROFILES)).isdisjoint(plan['rollback']))
+        self.assertTrue({part for parts in SPLIT_PROFILES.values() for part in parts}.isdisjoint(plan['rollback']))
+        # The one rollback journey: a new visit gets the Canvas back only on the previous shell (V2 keeps the run in the wallet's history).
         visit = plan['profiles']['execution-continuity-new-visit']
         self.assertEqual(visit['settings'], plan['profiles']['execution-continuity-3']['settings'])
         self.assertEqual(visit['specs'], ['execution-continuity.spec.ts', '--grep',
                                           'production regression: same MetaMask|lost second wallet response'])
+
+    def test_every_rollback_test_runs_once_and_never_on_v2(self):
+        e2e, profiles = ROOT / 'apps/reference-dapp/e2e', self.plan['profiles']
+        tagged = {path.name: [title for _, title in TAGGED_TEST.findall(path.read_text())] for path in e2e.rglob('*.spec.ts')
+                  if '@rollback' in path.read_text()}
+        self.assertTrue(tagged)
+        owners = {}
+        for name, profile in profiles.items():
+            files, specs = spec_files(profile), profile['specs']
+            with self.subTest(profile=name):
+                if specs[-2:] == ROLLBACK_ONLY:
+                    self.assertIn(name, self.plan['rollback'])
+                    held = [file for file in files if tagged.get(file)]
+                    # A spec named here without a tagged test would certify nothing (a configuration's own list may name others).
+                    self.assertTrue(held if '--config' in specs else held == files, files)
+                    for file in held:
+                        owners.setdefault(file, []).append(name)
+                    continue
+                self.assertTrue(name not in self.plan['rollback'] or name == 'execution-continuity-new-visit')
+                held = [title for file in files for title in tagged.get(file, [])]
+                if held and specs[-2:] != V2_ONLY:
+                    # Only a profile that names its tests may leave the tag out, and none of its names selects a tagged test.
+                    pattern = specs[specs.index('--grep') + 1]
+                    self.assertFalse([title for title in held if re.search(pattern, title)])
+                if specs[-2:] == V2_ONLY:
+                    self.assertTrue(held)
+        self.assertEqual({file: len(names) for file, names in owners.items()}, {file: 1 for file in tagged})
+        # A spec no V2 profile runs must be tagged whole: an untagged test there would run nowhere.
+        on_v2 = {file for profile in profiles.values() if profile['specs'][-2:] != ROLLBACK_ONLY for file in spec_files(profile)}
+        for file in set(tagged) - on_v2:
+            self.assertEqual(len(re.findall(r"(?<![\w.])test\((?=['\"`])", (e2e / file).read_text())), len(tagged[file]), file)
+        # A tag this check cannot read (another quoting or layout) must not hide a test from it.
+        for file, titles in tagged.items():
+            self.assertEqual(len(titles), (e2e / file).read_text().count("tag: '@rollback'"), file)
 
     def test_each_profile_runs_exactly_once_in_every_ci_plan(self):
         plan = self.plan
@@ -645,19 +701,18 @@ class CiParity(unittest.TestCase):
     MANDATORY = ['python3 scripts/bootstrap-ci.py', 'pnpm install --frozen-lockfile --ignore-scripts', 'python3 scripts/dependency_security.py verify',
                  'pnpm audit --prod --audit-level low', 'pnpm typecheck', 'pnpm lint', 'pnpm exec eslint scripts/guarded-release-browser.mjs', 'pnpm build',
                  'python3 scripts/function_traces.py apps/reference-dapp', 'python3 scripts/client_artifact_scan.py apps/reference-dapp',
-                 'python3 scripts/cloak_bundle_check.py absent apps/reference-dapp', 'bash scripts/ci-cloak-bundle.sh',
+                 'python3 scripts/cloak_bundle_check.py absent apps/reference-dapp', 'bash scripts/ci-cloak-bundle.sh production',
+                 'bash scripts/ci-cloak-bundle.sh staging',
                  'source scripts/ci-build-sentinels.sh',
                  'pnpm schemas:check', 'python3 scripts/agent_guard.py check',
-                 'pnpm test --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/flofi-agent-unit.json"',
-                 'python3 scripts/agent_guard.py verify-results "$RUNNER_TEMP/flofi-agent-unit.json"',
                  'python3 scripts/summarize-screenshot-diffs.py --self-test',
-                 'pnpm test:postgres --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/flofi-agent-postgres.json"',
-                 'python3 scripts/agent_guard.py verify-results --stage postgres "$RUNNER_TEMP/flofi-agent-postgres.json"',
                  'python3 scripts/bootstrap-anvil.py "$RUNNER_TEMP/gryloo-anvil/foundry-v1.8.3"', 'pnpm test:anvil', 'pnpm test:fork --testTimeout=30000',
                  'node apps/reference-dapp/e2e/fork/offline-rehearsal.mjs > "$RUNNER_TEMP/build-003f-f1.json"',
                  'python3 scripts/bootstrap-playwright.py "$BUILD002_BROWSER_CACHE"', 'node scripts/guarded-release-browser.mjs critical',
                  'node scripts/guarded-release-browser.mjs composition', 'node apps/reference-dapp/e2e/fork/composition-harness.mjs serve > "$RUNNER_TEMP/gryloo-b007-harness.log" 2>&1 &',
                  'bash scripts/ci-sbom.sh']
+    # The two Vitest suites: one run in GitHub Actions, two shards on CircleCI whose reports the fan-in verifies together.
+    SHARDED = {'certification-unit': ('pnpm test', '', 'unit'), 'certification-checks': ('pnpm test:postgres', '--stage postgres ', 'postgres')}
     CONDITIONAL = {'Summarize screenshot differences after a browser failure', 'CI timing summary after failure', 'CI timing summary after success'}
 
     @classmethod
@@ -684,6 +739,39 @@ class CiParity(unittest.TestCase):
                     self.assertFalse([line for line in lines if command in line and re.search(r'\|\|\s*(true|exit 0)', line)])
                     self.assertNotIn('set +e', lines)
         self.assertEqual(len([1 for _, _, _, lines in self.circle_lines() if 'node scripts/guarded-release-browser.mjs critical' in lines]), 1)
+
+    def test_vitest_suites_run_whole_in_actions_and_as_two_complete_shards_on_circleci(self):
+        # The same command and required-suite verification in both systems. On CircleCI each of the job's two containers runs one of the two
+        # shards, a different parallelism stops the job, and the fan-in needs both reports.
+        fan_in = [line for _, _, lines in self.jobs['certification'] for line in lines]
+        for job, (command, stage, name) in self.SHARDED.items():
+            with self.subTest(job=job):
+                reporters = command + ' --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/'
+                actions = [run_body(step, 10) for _, step in self.actions if f'{reporters}flofi-agent-{name}.json"' in run_body(step, 10)]
+                self.assertEqual(len(actions), 1)
+                self.assertIn(f'python3 scripts/agent_guard.py verify-results {stage}"$RUNNER_TEMP/flofi-agent-{name}.json"', actions[0])
+                body = re.search(r'(?m)^  ' + job + r':\n((?:    .*\n)+)', self.circle).group(1)
+                self.assertIn('\n    parallelism: 2\n', body)
+                lines = next(lines for _, _, lines in self.jobs[job] if any(line.startswith(command + ' ') for line in lines))
+                self.assertEqual(lines[0], 'set -euo pipefail')
+                start = lines.index('shard="$((CIRCLE_NODE_INDEX + 1))"')
+                self.assertEqual(lines[start + 1:start + 3], ['test "$CIRCLE_NODE_TOTAL" = 2',
+                                 f'{reporters}flofi-ci-metrics/{name}/shard-$shard-of-2.json" --shard="$shard/2"'])
+                self.assertIn(f'python3 scripts/agent_guard.py verify-results {stage}' + ' '.join(
+                    f'--shard-report "$RUNNER_TEMP/flofi-ci-metrics/{name}/shard-{index}-of-2.json"' for index in (1, 2)), fan_in)
+        self.assertEqual(self.circle.count('parallelism:'), len(self.SHARDED))
+
+    def test_only_circleci_builds_leave_the_type_check_to_the_static_job(self):
+        # `next build` repeats `pnpm typecheck`. CircleCI skips the copy; the job that runs the check is one the fan-in requires.
+        self.assertEqual(self.circle.count('FLOFI_CI_TYPECHECK: certification-static\n'), 1)
+        self.assertIn('pnpm typecheck', [line for _, _, lines in self.jobs['certification-static'] for line in lines])
+        config = (ROOT / 'apps/reference-dapp/next.config.ts').read_text()
+        self.assertEqual(config.count('ignoreBuildErrors'), 1)
+        self.assertIn("...(process.env.FLOFI_CI_TYPECHECK === 'certification-static' && process.env.CIRCLECI === 'true' && !process.env.VERCEL"
+                      " ? { typescript: { ignoreBuildErrors: true } } : {}),", config)
+        self.assertTrue({'CIRCLECI', 'FLOFI_CI_TYPECHECK'} <= set(json.loads((ROOT / 'turbo.json').read_text())['globalEnv']))
+        for path in ('.github/workflows/contracts.yml', 'scripts/gcp-ci-full.sh', 'deploy/vercel/build.sh'):
+            self.assertNotIn('FLOFI_CI_TYPECHECK', (ROOT / path).read_text(), path)
 
     def test_governance_checks_whitespace_over_every_commit_the_branch_adds(self):
         # CircleCI builds a branch push, where HEAD^1 HEAD is only the last commit: a whitespace error made earlier in
@@ -717,18 +805,21 @@ class CiParity(unittest.TestCase):
                     for match in re.finditer(r'(?m)^      - ([\w-]+)(?::\n((?:        .*\n)*))?', workflow)}
         browsers = [f'certification-browser-{index}' for index in range(1, len(self.plan['shards']) + 1)]
         self.assertEqual(set(requires), {'governance', 'certification', *self.certification})
-        self.assertEqual(set(self.certification), {'certification-build', 'certification-static', 'certification-checks', 'certification-unit',
+        self.assertEqual(set(self.certification), {'certification-build', 'certification-static', 'certification-cloak-production',
+                                                   'certification-cloak-staging', 'certification-checks', 'certification-unit',
                                                    'certification-supply-chain', *browsers})
         # BUILD-FLOFI-CI-ARCHITECTURE-002: the build starts with governance (when governance fails, only the build's own minutes are
         # spent); every other job waits for governance, and each browser job also for the build whose artifact it verifies.
         self.assertEqual(requires['certification-build'], [])
-        for job in ('certification-static', 'certification-checks', 'certification-unit', 'certification-supply-chain'):
+        for job in ('certification-static', 'certification-cloak-production', 'certification-cloak-staging', 'certification-checks',
+                    'certification-unit', 'certification-supply-chain'):
             self.assertEqual(requires[job], ['governance'])
         for job in browsers:
             self.assertEqual(requires[job], ['governance', 'certification-build'])
         self.assertEqual(sorted(requires['certification']), sorted(self.certification))
         verify = [lines for _, _, lines in self.jobs['certification'] if 'python3 scripts/ci-observe.py verify' in lines]
-        self.assertEqual(verify, [['set -euo pipefail', 'test "$(node --version)" = "v24.21.0"', 'python3 scripts/ci-observe.py verify']])
+        self.assertEqual([lines[:3] for lines in verify], [['set -euo pipefail', 'test "$(node --version)" = "v24.21.0"', 'python3 scripts/ci-observe.py verify']])
+        self.assertTrue(all(line.startswith('python3 scripts/agent_guard.py verify-results ') for line in verify[0][3:]))
         self.assertIn('python3 scripts/ci-observe.py verify', [line for _, step in self.actions for line in run_body(step, 10)])
         for job, steps in self.certification.items():
             names = [name for name, _, _ in steps]
@@ -784,8 +875,8 @@ class CiParity(unittest.TestCase):
         for job, steps in self.certification.items():
             restored = [step for name, step, _ in steps if name == 'restore_cache']
             for tool in tools:
-                needed = tool == 'ci' or job.startswith('certification-browser-') or job == (
-                    'certification-static' if tool == 'playwright' else 'certification-checks')
+                needed = tool == 'ci' or job.startswith('certification-browser-') or job in (
+                    ('certification-cloak-production', 'certification-cloak-staging') if tool == 'playwright' else ('certification-static',))
                 self.assertEqual(sum('linux-x64-' + tool + '-' in step for step in restored), int(needed), (job, tool))
         self.assertNotRegex(self.circle, r'node_modules|\.next/cache|\.turbo|pnpm-store')
         # The workspace carries each job's ledger records and, from certification-build only, this revision's build artifact
@@ -821,7 +912,7 @@ class CiParity(unittest.TestCase):
         # The packages export only their built `dist` (gitignored). Typecheck builds it through turbo `^build`; a job without typecheck
         # (unit, and the PostgreSQL and fork job since BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002) must build it itself.
         build, typecheck = "pnpm exec turbo run build --filter='./packages/*'", 'pnpm typecheck'
-        suites = ('pnpm test --reporter=default', 'pnpm test:postgres --reporter=default', 'bash .circleci/scripts/ci-fork.sh')
+        suites = ('pnpm test --reporter=default', 'pnpm test:postgres --reporter=default', 'pnpm test:fork ')
         seen = 0
         for job, steps in self.certification.items():
             lines = [line for _, step, body in steps for line in (body or [step.strip()])]
@@ -830,7 +921,7 @@ class CiParity(unittest.TestCase):
                 continue
             seen += 1
             self.assertTrue(any(line in (build, typecheck) for line in lines[:first]), job)
-        self.assertEqual(seen, 2)
+        self.assertEqual(seen, 3)
         static = [line for _, _, body in self.jobs['certification-static'] for line in body]
         for command in ('pnpm typecheck', 'pnpm lint', 'pnpm exec eslint scripts/guarded-release-browser.mjs', 'pnpm schemas:check'):
             self.assertEqual(static.count(command), 1, command)
@@ -856,7 +947,7 @@ class CiParity(unittest.TestCase):
         for index in range(2, total + 1):
             self.assertEqual(runner_lines(f'certification-browser-{index}'), [f'node scripts/guarded-release-browser.mjs extended --shard {index}/{total}']
                              + (['node scripts/guarded-release-browser.mjs composition'] if index == total else []))
-        for job in ('certification-build', 'certification-static', 'certification-checks', 'certification-unit', 'certification-supply-chain'):
+        for job in [name for name in self.certification if not name.startswith('certification-browser-')]:
             self.assertEqual(runner_lines(job), [], job)
 
     def test_failure_artifacts_test_reports_and_timings_are_kept(self):
@@ -934,11 +1025,11 @@ class GuardedRunner(unittest.TestCase):
 
     def test_product_surface_does_not_inherit_rollback_or_handoff_policy(self):
         log = self.root / 'surfaces'
-        for profile in ('product-v2', 'automations', 'chat-automations', 'auth-wallets-public', 'default-product-1'):
+        for profile in ('product-v2', 'automations', 'chat-automations', 'auth-wallets-public', 'default-product-1', 'rollback-default-product'):
             result = self.run_phase('profile', profile, FAKE_SURFACE_LOG=str(log), FLOFI_APP_SURFACE='legacy',
                                     FLOFI_E2E_ROLLBACK='1', FLOFI_AUTOMATION_HANDOFF_MAINNET_NETWORKS='ethereum')
             self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(log.read_text().splitlines(), ['//base', '//', '//', '//', '/1/'])
+        self.assertEqual(log.read_text().splitlines(), ['//base', '//', '//', '//', '//', '/1/'])
 
     def test_passing_phase_records_timings_junit_and_isolated_artifacts(self):
         result = self.run_phase('critical')

@@ -8,7 +8,7 @@ import { hashArtifactBytes, readCatalogSwapNode, type SemanticWorkflow } from '@
 import { test, expect, assertPassiveWallet, installPassiveWallet, readWorkflowIr, sendChatCommand, CHAT_COMMITTED } from './fixtures';
 import { replayProviderLogos } from './asset-logo-replay';
 import { composeStrategy } from '../src/engine/strategy-engine';
-import { expectEditorSection, openBuilder, openWorkflowMenu, workflowMenuItem, addCanvasStep } from './build-entry-navigation';
+import { expectEditorSection, openBuilder, addCanvasStep, chooseActionNetwork, showMobilePane, tokenPicker, workflowStepCount } from './build-entry-navigation';
 
 test.skip(process.env.FLOFI_WORKFLOW_UX_AUTHORING_E2E !== 'MOCKED_LOOPBACK_ONLY', 'Runs under playwright.workflow-ux.config.ts');
 // The EIP-55 reference vector (mixed case) and the same address with one letter's case flipped (checksum fails).
@@ -16,8 +16,8 @@ const MIXED = '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed', BAD = '0x5aaeb6053F3
 const cards = (page: Page) => page.locator('.build-flow-surface .composer-card');
 const conversation = (page: Page) => page.getByRole('log', { name: 'Conversation' });
 const revision = (page: Page) => page.locator('.summary-bar');
-/** P0 approved UX (board 04): the Canvas header counts steps ("1 step", "2 steps"). */
-const actionsCount = (page: Page) => page.locator('.build-canvas-head .revision');
+/** The Editor counts steps ("1 step", "2 steps"): V2 in the footer under the Canvas. */
+const actionsCount = workflowStepCount;
 async function open(page: Page) {
   await replayProviderLogos(page); await installPassiveWallet(page, '0xa4b1'); await openBuilder(page);
   await expect(conversation(page)).toContainText('Hi FloFier!');
@@ -27,8 +27,8 @@ async function say(page: Page, text: string) {
 }
 async function chooseNetwork(page: Page, card: Locator, network: string) {
   await card.getByRole('button', { name: 'Select source token', exact: true }).click();
-  await page.getByRole('region', { name: 'Source asset picker', exact: true }).getByRole('button', { name: network, exact: true }).click();
-  await page.getByRole('button', { name: 'Hide token picker', exact: true }).click();
+  await chooseActionNetwork(page, network);
+  await tokenPicker(page).getByRole('button', { name: 'Hide token picker', exact: true }).click();
 }
 /** The canonical Send for this workspace identity (MCP composes the same meaning at `workflow-local`). */
 async function expectCanonicalSend(page: Page, recipient: string) {
@@ -39,11 +39,13 @@ async function expectCanonicalSend(page: Page, recipient: string) {
 }
 
 test.describe('UX-001 / UX-005 Send card and destination', () => {
-  test('the toolbar and card say Send; the To field is network-aware and its address becomes the canonical recipient', async ({ page, networkGuard }) => {
+  test('the Add step menu and card say Send; the To field is network-aware and its address becomes the canonical recipient', async ({ page, networkGuard }) => {
     await open(page);
-    const add = page.getByRole('button', { name: 'Add send', exact: true });
-    // P0 approved UX (board 04): the rail button's visible name is "Send" (its accessible name stays "Add send"; the rail shows its own tooltip).
-    await expect(add.locator('.canvas-rail-label')).toHaveText('Send'); await expect(add).toContainText('Send');
+    // UX-001: the action's owner-facing name is "Send" in V2's Add step menu; no control calls it a transfer.
+    await page.getByRole('button', { name: 'Add step', exact: true }).click();
+    const add = page.getByRole('menuitem', { name: 'Send', exact: true });
+    await expect(add).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: /transfer/i })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /transfer/i })).toHaveCount(0);
     await add.click();
     const card = cards(page).first(), to = card.getByRole('textbox', { name: 'To', exact: true });
@@ -54,10 +56,9 @@ test.describe('UX-001 / UX-005 Send card and destination', () => {
     await expect(card.getByRole('button', { name: 'Review Send change', exact: true })).toHaveCount(0);
     await chooseNetwork(page, card, 'Arbitrum One');
     await card.getByRole('button', { name: 'Select source token', exact: true }).click();
-    const tokens = page.getByRole('region', { name: 'Source token picker', exact: true });
-    await tokens.locator('label:has(input[aria-label="USDC"])').click();
-    await expect(tokens.getByRole('radio', { name: 'USDC', exact: true })).toBeChecked();
-    await page.getByRole('button', { name: 'Hide token picker', exact: true }).click();
+    await tokenPicker(page).getByRole('group', { name: 'Common tokens', exact: true }).getByRole('button', { name: 'USDC', exact: true }).click();
+    await expect(tokenPicker(page)).toHaveCount(0);
+    await expect(card.getByRole('button', { name: 'Select source token', exact: true })).toHaveAttribute('title', 'USDC on Arbitrum One');
     await card.getByRole('textbox', { name: 'Source amount (USDC)', exact: true }).fill('5');
     await expect(to).not.toHaveAttribute('readonly', ''); await expect(to).toHaveValue(''); await expect(to).toHaveAttribute('placeholder', '0x…');
     for (const invalid of ['0x1234', BAD]) {
@@ -129,20 +130,18 @@ test.describe('UX-001 / UX-005 Send card and destination', () => {
   });
 });
 
-test('UX-002 the existing Automate action is a clock icon beside rename/save, and the old Canvas control is gone', async ({ page, networkGuard }) => {
+test('UX-002 the plan menu offers Automate beside Save only once a real step exists, and the old Canvas control is gone', async ({ page, networkGuard }) => {
   await open(page);
-  // P0 approved UX (board 04): the name is the rename control; Save and Automate (with its clock icon) are the first items of the header's ···
-  // (More options) menu, Automate only where a real step exists, followed by the toolbar layout choice.
-  const header = page.locator('.build-canvas-head'), automate = workflowMenuItem(page, 'Automate this workflow');
-  await expect(header.locator('.canvas-name').getByRole('button', { name: /^Rename workflow: / })).toBeVisible();
-  await expect(header.locator('.workflow-more-menu .workflow-automate')).toHaveCount(0);
+  // The name is the rename control; Save and Automate are the plan menu's items in the V2 Canvas header.
+  await expect(page.getByRole('button', { name: /^Rename workflow: / })).toBeVisible();
+  const opener = page.getByRole('button', { name: 'More plan actions', exact: true }), menu = page.getByRole('menu', { name: 'More plan actions', exact: true });
+  const automate = menu.getByRole('menuitem', { name: 'Automate this workflow', exact: true });
+  await opener.click();
+  await expect(menu.getByRole('menuitem')).toHaveText(['Save plan']);
+  await page.keyboard.press('Escape'); await expect(menu).toHaveCount(0);
   await sendChatCommand(page, 'send 5 USDC on Arbitrum to 0x3333333333333333333333333333333333333333');
-  await expect(header.locator('.workflow-more-menu .workflow-automate')).toHaveCount(1);
-  const menu = await openWorkflowMenu(page);
-  await expect(automate).toBeVisible();
-  const order = await menu.getByRole('menuitem').evaluateAll(items => items.map(item => item.className));
-  expect(order).toEqual(['workflow-save', 'workflow-automate', 'toolbox-mode-toggle']);
-  await expect(automate.locator('svg')).toHaveCount(1);
+  await opener.click();
+  await expect(menu.getByRole('menuitem')).toHaveText(['Save plan', 'Automate this workflow']);
   await expect(page.locator('.canvas-automate-action')).toHaveCount(0);
   await automate.focus(); await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/\/app\/automations$/);
@@ -286,11 +285,14 @@ test.describe('UX-007 fast live quote feedback', () => {
       await page.setViewportSize({ width: 390, height: 844 });
       // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (E11, intentional): a phone-width screen shows Plan or Conversation, never both stacked.
       await replayProviderLogos(page); await installPassiveWallet(page, '0xa4b1'); await openBuilder(page);
-      await page.getByRole('tab', { name: /^Conversation/ }).click();
+      await showMobilePane(page, 'conversation');
       await expect(conversation(page)).toContainText('Hi FloFier!');
-      await page.getByRole('tab', { name: 'Plan', exact: true }).click();
+      await showMobilePane(page, 'plan');
       await addCanvasStep(page, 'swap');
       const card = cards(page).first(); await chooseNetwork(page, card, 'Arbitrum One');
+      // The selector moves the Canvas on a phone and leaves it there, so the owner brings the card back with the Canvas's own Fit.
+      await page.getByRole('button', { name: 'Fit workflow', exact: true }).click();
+      await expect(card).toBeInViewport({ ratio: 1 });
       await card.getByRole('textbox', { name: 'Source amount (USDC)', exact: true }).fill('250');
       const destination = card.getByRole('group', { name: 'Destination amount (unquoted placeholder)', exact: true });
       // P0 approved UX (board 04): shown with six significant digits on one line, so it is a disclosure; the whole, unrounded value is its title

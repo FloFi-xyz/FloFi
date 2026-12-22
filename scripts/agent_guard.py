@@ -51,6 +51,7 @@ CLAUDE_SETTINGS_CONTENT = {"hooks": {
                                                "timeout": 10, "onFailure": "block"}]}],
     "PostToolUse": _RECORD_BASH, "PostToolUseFailure": _RECORD_BASH,
 }}
+FINANCIAL_ACTIONS = frozenset({"flofi-swap", "flofi-bridge", "flofi-lending", "flofi-liquidity", "flofi-transfer-payments"})
 SHARED_CORE_DOMAINS = frozenset({
     "flofi-workflow", "flofi-security", "flofi-swap", "flofi-bridge", "flofi-lending", "flofi-liquidity",
     "flofi-transfer-payments", "flofi-wallet-execution", "flofi-mcp", "flofi-developers", "flofi-chat",
@@ -63,12 +64,15 @@ BOUNDARIES = frozenset({"flofi-security", "flofi-workflow", "flofi-wallet-execut
 TEST_PATH = re.compile(r"(?:\.(?:test|spec|test-harness)\.[^/]+$|^scripts/test_.*\.py$|^tests/|/(?:test|e2e|test-utils)/)")
 MAX_CONCURRENT_REVIEWS = 3
 LEDGER_LIMIT = 1 << 20  # the hook stops appending at this size
-# Instruction files: any edit selects every module. The manifest is compared with its base revision instead.
+# Instruction files change how work is done, not a product domain: their owner and security review the edit. An earlier review never survives
+# one (`unchanged_review`). The manifest is compared with its base revision instead.
 GOVERNANCE_PATHS = frozenset({"AGENTS.md", "CLAUDE.md", "docs/SCOPE_GUARD.md"})
+GOVERNANCE_REVIEWERS = ("flofi-infrastructure-ci", "flofi-security")
 MANIFEST_DIFF_KEYS = frozenset({"modules", "suites", "requiredUnitSuites", "requiredPostgresSuites"})
 MANIFEST_OWNER = "flofi-infrastructure-ci"
-# A domain selected only for these reasons is a dependency-only reviewer; any other reason makes it must-review.
-# Both tiers stay expected by `review`; the tier only orders the batches.
+# A domain selected only for these reasons is a dependency-only reviewer; any other reason makes it must-review. `review` expects every
+# must-review domain, every selected boundary (BOUNDARIES: security, workflow, wallet, privacy, billing) and, for a shared financial source, the
+# financial actions; another dependency-only domain is asked only when the diff changes something it uses.
 DEPENDENCY_ONLY_REASONS = frozenset({"dependency", "shared financial core"})
 
 
@@ -463,7 +467,7 @@ def _selection(data, changed, previous=None):
         if path.endswith(("/AGENTS.md", "/CLAUDE.md")):
             blanket.append("nested governance change")
         if path in GOVERNANCE_PATHS:
-            blanket.append("governance change")
+            mark(GOVERNANCE_REVIEWERS, "governance change")
         elif path == MANIFEST:
             delta, fallback = manifest_delta(previous, data)
             if delta is None:
@@ -528,8 +532,10 @@ def _selection(data, changed, previous=None):
             "reasons": {name: sorted(items) for name, items in sorted(reasons.items())},
             "gaps": {name: row["gaps"] for name, row in sorted(modules.items()) if row.get("gaps")},
             **({"manifest": manifest} if manifest else {}),
-            "note": "Review selection only. Existing full CI coverage is never filtered by this plan. Batch must-review "
-                    "specialists first; dependency-only ones are selected through a dependency or shared financial core."}
+            # A shared financial source concerns every action it computes: each of them is reviewed or skipped with a reason.
+            "optional": sorted(set(tiers["dependency-only"]) - BOUNDARIES - (FINANCIAL_ACTIONS if core else frozenset())),
+            "note": "Review selection only. Existing full CI coverage is never filtered by this plan. One round: must-review "
+                    "specialists, the required boundaries and, for shared financial sources, the actions. Ask an optional one only when the diff changes something it uses."}
     return plan, {"touched": touched, "blanket": list(dict.fromkeys(blanket))}
 
 
@@ -909,7 +915,7 @@ def review_summary(data, plan, runs, skips=None, reports=(), root=ROOT, streams=
         failed = sorted({a["error"] for a in seen if a["status"] == "failed"})
         reviews = [a["review"] for a in done if isinstance(a["review"], dict)]
         status = ("completed" if done else "failed" if failed else "incomplete" if seen
-                  else "skipped" if domain in skips else "not-invoked")
+                  else "skipped" if domain in skips else "optional" if domain in plan.get("optional", []) else "not-invoked")
         reviewed = sorted({commit_label(a) for a in done})
         clean = [a for a in done if a.get("start") and a.get("start") == a.get("stop")
                  and a.get("startDirty") is False and a.get("stopDirty") is False
@@ -1029,7 +1035,8 @@ def review_markdown(summary):
         lines += ["No maintained source, suite or governance contract changed: documentation-only, "
                   "specialist review not required.", ""]
     lines += ["## Changed domains and specialists", "",
-              "Every listed specialist is expected, whatever its tier: review it or skip it with a reason.", "",
+              "Must-review specialists and required boundaries are expected: review them or skip them with a reason. "
+              "`optional` ones are selected only through a dependency.", "",
               "| Domain | Tier | Selected because | Defined | Discovered | Status | Result |",
               "| --- | --- | --- | --- | --- | --- | --- |"]
     for row in summary["specialists"]:
@@ -1137,6 +1144,15 @@ def changed_paths(base, root=ROOT, *, include_renamed_sources=False):
     return merge_base, sorted(set(filter(None, changed)))
 
 
+def merge_shards(reports):
+    """One report from every Vitest shard of a run; a test file that two shards ran is a broken partition."""
+    rows = [row for report in reports for row in report.get("testResults", [])]
+    names = [row.get("name") for row in rows]
+    if not all(report.get("testResults") for report in reports) or len(set(names)) != len(names):
+        raise ValueError("shard reports must be non-empty and disjoint")
+    return {"success": all(report.get("success") is True for report in reports), "testResults": rows}
+
+
 def verify_results(data, report, root=ROOT, stage="unit"):
     """Reject absent, zero-test, skipped, failed or duplicate required suites."""
     errors = []
@@ -1187,6 +1203,8 @@ def main():
     parser.add_argument("--full", action="store_true",
                         help="domain --base: print the complete contract instead of the modules this change touches")
     parser.add_argument("--stage", choices=["unit", "postgres"], default="unit", help="Test report's existing certification stage")
+    parser.add_argument("--shard-report", action="append", default=[], metavar="JSON",
+                        help="verify-results: one Vitest JSON report per shard of the run, instead of the single report")
     parser.add_argument("--session", action="append", help="review: Claude session ID (default $CLAUDE_CODE_SESSION_ID)")
     parser.add_argument("--skip", action="append", default=[], metavar="DOMAIN=REASON", help="review: justified skipped specialist")
     parser.add_argument("--unit-report", help="review: fresh Vitest JSON report to verify for required unit suites")
@@ -1209,9 +1227,10 @@ def main():
         return int(drift)
     data = load()
     if args.command == "verify-results":
-        if not args.result_file:
-            parser.error("verify-results requires the fresh Vitest JSON report path")
-        errors = verify_results(data, json.loads(Path(args.result_file).read_text()), stage=args.stage)
+        if bool(args.result_file) == bool(args.shard_report):
+            parser.error("verify-results requires the fresh Vitest JSON report path, or one --shard-report per shard")
+        reports = [json.loads(Path(path).read_text()) for path in args.shard_report or [args.result_file]]
+        errors = verify_results(data, merge_shards(reports) if args.shard_report else reports[0], stage=args.stage)
     elif args.command in {"impact", "domain", "review", "handoff"}:
         if args.command != "domain" and not args.base:
             parser.error(f"{args.command} requires an explicit --base ref")

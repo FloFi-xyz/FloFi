@@ -6,6 +6,7 @@
  * an unknown balance or a missing wallet disables every shortcut with its reason; a stale balance is read again and never sent unchecked.
  */
 import { test, expect } from './fixtures';
+import { openHarnessHost } from './build-entry-navigation';
 import { build } from 'vite';
 import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
@@ -41,16 +42,17 @@ test.beforeAll(async () => {
 test.beforeEach(async ({ page }) => {
   const found: string[] = []; errors.set(page, found); page.on('pageerror', error => found.push(error.message));
   await page.clock.install({ time: new Date('2026-11-17T12:00:05.000Z') });
-  await page.goto('/app/dashboard');
-  await expect(page.getByRole('heading', { name: 'Dashboard', level: 1, exact: true })).toBeVisible();
+  await openHarnessHost(page);
   await page.route('**/__amount-shortcuts.js', route => route.fulfill({ contentType: 'application/javascript', body: bundle }));
   await page.addStyleTag({ content: css }); await page.addScriptTag({ url: '/__amount-shortcuts.js' });
   await page.evaluate(() => {
-    const main = document.querySelector<HTMLElement>('.main')!;
+    const main = document.querySelector<HTMLElement>('.app-shell > .main')!;
     for (const child of Array.from(main.children)) (child as HTMLElement).style.display = 'none';
     const root = document.createElement('div'); root.id = 'amount-shortcuts-root'; root.style.maxWidth = '420px'; main.append(root);
     (window as unknown as { FloFiAmountShortcuts: { mount(element: HTMLElement): void } }).FloFiAmountShortcuts.mount(root);
   });
+  // React renders after `mount` returns: the harness's controls exist from its first render.
+  await page.waitForFunction(() => Boolean(window.flofiAmountShortcuts));
 });
 test.afterEach(({ page }) => { expect(errors.get(page)).toEqual([]); });
 const group = (page: Page) => page.getByRole('group', { name: 'Amount shortcuts' });
@@ -109,7 +111,8 @@ test('an unknown balance or a missing wallet disables every shortcut with its re
 // BUILD-FLOFI-PRODUCT-FIX-003 (P04): a VERIFIED zero (the network and every listed token were read) says why the shortcuts are disabled and names the
 // wallet read; an unreadable balance (above) is never shown as zero.
 test('a verified zero balance disables the shortcuts and says why, naming the wallet that was read', async ({ page }) => {
-  await set(page, { units: '0' });
+  // A new read (the harness reads again when the network's state changes), so the zero is never raced by the first balance.
+  await set(page, { status: 'UNAVAILABLE' }); await set(page, { status: 'READ', units: '0' });
   await expect(note(page)).toContainText('0 USDC');
   await expect(note(page)).toContainText('Wallet 7xKXtg…gAsU has no USDC on Solana, so the shortcuts cannot be used. You can still type an amount.');
   for (const key of ['25', '50', '75', 'MAX']) await expect(shortcut(page, key)).toBeDisabled();

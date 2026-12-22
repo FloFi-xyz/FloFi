@@ -12,7 +12,7 @@ import { test, expect, readWorkflowIr, CHAT_COMMITTED } from './fixtures';
 import type { Page } from '@playwright/test';
 import { installSupplyWallet } from './supply-fixtures';
 import { expectReviewedImagesOnly, replayProviderLogos } from './asset-logo-replay';
-import { openBuilder, addCanvasStep, walletInfo } from './build-entry-navigation';
+import { openBuilder, addCanvasStep, walletInfo, openPickerNetworks, stockPicker, tokenPicker } from './build-entry-navigation';
 
 test.skip(process.env.GRYLOO_ROBINHOOD_MAINNET_E2E !== 'MOCKED_LOOPBACK_ONLY', 'Robinhood Chain authoring requires the isolated loopback registry harness');
 test.describe.configure({ mode: 'serial' });
@@ -29,7 +29,7 @@ async function openStocks(page: Page) {
   await addCanvasStep(page, 'stocks');
   const card = cards(page).filter({ hasText: 'Robinhood' });
   await card.getByRole('button', { name: 'Select stock', exact: true }).click();
-  return { card, panel: page.getByRole('region', { name: 'Stocks configuration', exact: true }) };
+  return { card, panel: stockPicker(page) };
 }
 
 test('the Stocks card shows the registry unavailable, then loading, then the full official catalog behind its featured shortcuts', async ({ page, networkGuard }) => {
@@ -40,7 +40,8 @@ test('the Stocks card shows the registry unavailable, then loading, then the ful
   await expect(panel.getByText('Robinhood Stock Tokens are unavailable right now.')).toBeVisible();
   await expect(panel.getByRole('list', { name: 'Stock Token results', exact: true })).toHaveCount(0);
   // The featured five stay shortcuts; they are never the catalog.
-  for (const symbol of ['AAPL', 'TSLA', 'NVDA', 'MSFT', 'AMZN']) await expect(panel.getByRole('radio', { name: symbol, exact: true })).toHaveCount(1);
+  const featured = panel.getByRole('group', { name: 'Common tokens', exact: true });
+  for (const symbol of ['AAPL', 'TSLA', 'NVDA', 'MSFT', 'AMZN']) await expect(featured.getByRole('button', { name: symbol, exact: true })).toHaveCount(1);
   await registry('slow');
   await panel.getByRole('button', { name: 'Try again', exact: true }).click();
   await expect(panel.getByText('Loading Robinhood Stock Tokens…')).toBeVisible();
@@ -59,11 +60,16 @@ test('search reaches a non-featured Stock Token (PLTR), selects it on the same c
   const search = panel.getByRole('searchbox', { name: 'Search Stock Tokens', exact: true });
   await search.fill('palantir');
   const results = panel.getByRole('list', { name: 'Stock Token results', exact: true });
-  const pltr = results.getByRole('button', { name: /^PLTR\b/ });
+  // V2 names a row by its company, then its symbol and contract; a choice closes the selector, which opens again on that choice.
+  const pltr = results.getByRole('button', { name: /\bPLTR\b/ });
   await expect(pltr).toBeVisible();
   await pltr.click();
+  await expect(panel).toHaveCount(0);
+  await card.getByRole('button', { name: 'Select stock', exact: true }).click();
+  const featured = panel.getByRole('group', { name: 'Common tokens', exact: true });
+  for (const symbol of ['AAPL', 'TSLA', 'NVDA', 'MSFT', 'AMZN']) await expect(featured.getByRole('button', { name: symbol, exact: true })).toHaveAttribute('aria-pressed', 'false');
+  await search.fill('palantir');
   await expect(pltr).toHaveAttribute('aria-pressed', 'true');
-  for (const symbol of ['AAPL', 'TSLA', 'NVDA', 'MSFT', 'AMZN']) await expect(panel.getByRole('radio', { name: symbol, exact: true })).not.toBeChecked();
   // The card pays USDG and receives the chosen Stock Token.
   await expect(card.getByRole('button', { name: 'Select stock', exact: true })).toHaveText('PLTR');
   await expect(card.locator('.composer-token-chip .composer-amount-token').first()).toHaveText('USDG');
@@ -83,24 +89,24 @@ test('on mainnet the existing Bridge card offers the Robinhood Chain routes and 
   await installSupplyWallet(page, { chain: '0x2105' });
   await openBuilder(page);
   // BUILD-FLOFI-MAINNET-PRODUCT-001: no environment selector; the connected wallet's own network is shown.
-  await expect(walletInfo(page)).toHaveAttribute('title', /Base \(8453\)/);
+  await expect(walletInfo(page)).toHaveAttribute('title', / · Base$/);
   await addCanvasStep(page, 'bridge');
   const card = cards(page).filter({ hasText: 'Router' });
   const source = card.getByRole('button', { name: 'Configure source asset', exact: true });
   const destination = card.getByRole('button', { name: 'Configure destination asset', exact: true });
   await expect(source).toHaveAttribute('title', 'USDC on Base');
   await destination.click();
-  const destinations = page.getByRole('region', { name: 'Destination network picker', exact: true });
+  const picker = tokenPicker(page), destinations = await openPickerNetworks(picker);
   // Base → Arbitrum One, and now Base → Robinhood Chain: the supported destinations of the chosen source.
-  await expect(destinations.getByRole('button', { name: 'Robinhood Chain', exact: true })).toHaveCount(1);
-  await destinations.getByRole('button', { name: 'Robinhood Chain', exact: true }).click();
+  await expect(destinations.getByRole('menuitemradio', { name: 'Robinhood Chain', exact: true })).toHaveCount(1);
+  await destinations.getByRole('menuitemradio', { name: 'Robinhood Chain', exact: true }).click();
   await expect(destination).toHaveAttribute('title', 'USDG on Robinhood Chain');
   await expect(source).toHaveAttribute('title', 'USDC on Base');
   await page.getByRole('button', { name: 'Hide bridge picker', exact: true }).click();
   await source.click();
-  const sources = page.getByRole('region', { name: 'Source network picker', exact: true });
-  for (const network of ['Base', 'Arbitrum', 'Robinhood Chain']) await expect(sources.getByRole('button', { name: network, exact: true })).toHaveCount(1);
-  await sources.getByRole('button', { name: 'Robinhood Chain', exact: true }).click();
+  const sources = await openPickerNetworks(picker);
+  for (const network of ['Base', 'Arbitrum', 'Robinhood Chain']) await expect(sources.getByRole('menuitemradio', { name: network, exact: true })).toHaveCount(1);
+  await sources.getByRole('menuitemradio', { name: 'Robinhood Chain', exact: true }).click();
   // Out of Robinhood Chain the source is USDG and the destination follows a supported pair (USDG → USDC on Base).
   await expect(source).toHaveAttribute('title', 'USDG on Robinhood Chain');
   await expect(destination).toHaveAttribute('title', 'USDC on Base');

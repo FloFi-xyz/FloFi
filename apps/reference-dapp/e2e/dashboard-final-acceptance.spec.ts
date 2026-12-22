@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { test, expect } from './fixtures';
-import { selectSettingsTheme } from './settings-fixtures';
+import { chooseTheme as theme, openHarnessHost, expectNoSidewaysScroll } from './build-entry-navigation';
 import { build } from 'vite';
 import { transferMessagesUnavailable } from './transfer-messages-unavailable';
 import { fileURLToPath } from 'node:url';
@@ -39,20 +39,16 @@ test.beforeAll(async () => {
   if (!entry || entry.type !== 'chunk') throw new Error('Final Dashboard acceptance bundle missing');
   bundle = entry.code;
 });
-async function theme(page: Page, value: 'light' | 'dark') {
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await selectSettingsTheme(page, value === 'light' ? 'Light' : 'Dark');
-  await expect(page.locator('html')).toHaveAttribute('data-theme', value);
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
-}
 async function mount(page: Page, details = false) {
   await page.evaluate(value => {
-    const main = document.querySelector<HTMLElement>('.main')!;
+    const main = document.querySelector<HTMLElement>('.app-shell > .main')!;
     for (const child of Array.from(main.children)) (child as HTMLElement).style.display = 'none';
     const root = document.createElement('div'); main.append(root);
     const acceptance = (window as unknown as { FloFiFinalDashboardAcceptance: { mount(element: HTMLElement): void; mountDetails(element: HTMLElement): void } }).FloFiFinalDashboardAcceptance;
     acceptance[value ? 'mountDetails' : 'mount'](root);
   }, details);
+  // React renders after `mount` returns, and the harness offers its controls from its first render: nothing reads them before that.
+  await page.waitForFunction(value => Boolean(value ? window.flofiRunDetailAcceptance : window.flofiWorkspaceAcceptance), details);
 }
 const workspace = (page: Page) => page.locator('.main > div:visible .dashboard-workspace');
 /** BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001: the history list (paging, refresh, wallet changes) now renders in Your workflows. */
@@ -62,7 +58,7 @@ async function reads(page: Page, count: number) {
 }
 test.beforeEach(async ({ page }) => {
   const found: string[] = []; errors.set(page, found); page.on('pageerror', error => found.push(error.message));
-  await page.goto('/app/dashboard'); await theme(page, 'light');
+  await openHarnessHost(page); await theme(page, 'light');
   await page.route('**/__ux006e-acceptance.js', route => route.fulfill({ contentType: 'application/javascript', body: bundle }));
   await page.addStyleTag({ content: bundleCss });
   await page.addScriptTag({ url: '/__ux006e-acceptance.js' }); await mount(page); await reads(page, 1);
@@ -197,11 +193,11 @@ for (const value of ['light', 'dark'] as const) test(`${value} long recorded amo
     expect((await short.getAttribute('title'))!.replace(/\D/g, '')).toContain('9'.repeat(60));
     for (const width of [320, 375, 768, 1024, 1440]) {
       await page.setViewportSize({ width, height: 1000 });
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await expectNoSidewaysScroll(page, detail);
       await expect(detail.getByRole('button', { name: 'Back to Dashboard' })).toBeVisible();
     }
     await page.setViewportSize({ width: 320, height: 1000 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await expectNoSidewaysScroll(page, detail);
     await expect(detail.getByRole('button', { name: /^(Authorize in wallet|Retry|Continue execution)$/ })).toHaveCount(0);
     await page.screenshot({ style: 'nextjs-portal{display:none}', path: `.tmp/ux006e-long-${mode}-${value}-320.png`, fullPage: true });
   }

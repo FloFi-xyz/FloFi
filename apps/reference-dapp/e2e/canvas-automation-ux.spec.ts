@@ -2,8 +2,8 @@
 import { test, expect, readWorkflowIr, applyPendingProposal } from './fixtures';
 import { installSupplyWallet, supplySendCount, SUPPLY_OWNER } from './supply-fixtures';
 import { configureCanvasAction, configureCanvasPool } from './composer-authoring-fixtures';
-import { openBuilder, openEditorSection, openPublicReviewPanel, simulationReviewPanel, addCanvasStep, walletInfo } from './build-entry-navigation';
-import { chooseLanguage } from './app-origin';
+import { openBuilder, openEditorSection, openPublicReviewPanel, simulationReviewPanel, addCanvasStep, walletInfo, chooseActionNetwork, expectNoSidewaysScroll, tokenPicker } from './build-entry-navigation';
+import { chooseLanguage, addStep } from './app-origin';
 
 for (const action of ['swap', 'bridge', 'supply', 'borrow', 'repay', 'withdraw', 'pool', 'lending', 'transfer']) test(`Canvas parity without Advanced action setup: ${action}`, async ({ page }) => {
   // The wallet accepts an explicit network switch (only the Robinhood Chain Testnet Send asks for one).
@@ -61,25 +61,26 @@ test('normal Simulate has concise safety details and no engineering or duplicate
   await expect(panel.getByRole('button', { name: /^Authorize/ })).toHaveCount(0);
   for (const width of [1440, 768, 390]) {
     await page.setViewportSize({ width, height: 900 });
-    // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (Caio, B2) / UX-05: Simulate's ONE primary action (Simulate workflow) is in its contextual panel; the
-    // footer states the status only (no action of its own); the simulated canvas carries no action.
-    const graph = page.locator('.simulate-flow-surface'), footer = page.locator('footer.summary-bar'), action = simulationReviewPanel(page).locator('.simulation-panel-action');
+    // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (Caio, B2) / UX-05: Simulate's ONE primary action (Simulate workflow) is the footer's under the V2 Canvas;
+    // neither the simulated canvas nor the result panel carries one.
+    const graph = page.locator('.simulate-flow-surface'), footer = page.locator('[data-v2-foot]'), action = footer.locator('button[data-lifecycle-action]');
     await expect(graph.locator('.canvas-primary-action')).toHaveCount(0);
-    await expect(simulationReviewPanel(page).getByRole('button', { name: 'Simulate workflow', exact: true })).toBeVisible();
+    await expect(simulationReviewPanel(page).locator('button[data-lifecycle-action]')).toHaveCount(0);
+    await expect(footer.getByRole('button', { name: 'Simulate workflow', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Simulate workflow', exact: true })).toHaveCount(1);
-    await expect(footer.locator('button[data-lifecycle-action]')).toHaveCount(0);
+    await expect(action).toHaveCount(1);
     await expect(page.getByRole('button', { name: /^(Review operation|Continue to authorization)$/ })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /^Authorize (in wallet|workflow)$/ })).toHaveCount(0);
-    // The panel re-lays itself out after a resize (beside the graph, then under it): the geometry is read once it is laid out, and every
+    // The Canvas column re-lays itself out after a resize: the geometry is read once it is laid out, and every
     // bound must hold on one and the same reading (a box read mid-remount is null, never a pass).
     await expect(action).toBeVisible();
     await expect(async () => {
-      const surface = await simulationReviewPanel(page).boundingBox(), button = await action.boundingBox();
+      const surface = await footer.boundingBox(), button = await action.boundingBox();
       expect(surface).not.toBeNull(); expect(button).not.toBeNull();
       expect(button!.x).toBeGreaterThanOrEqual(surface!.x - 1); expect(button!.x + button!.width).toBeLessThanOrEqual(surface!.x + surface!.width + 1);
       expect(button!.y + button!.height).toBeLessThanOrEqual(surface!.y + surface!.height + 1);
     }).toPass({ timeout: 10_000 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
+    await expectNoSidewaysScroll(page, footer);
     await page.screenshot({ path: `.tmp/canvas-automation-simulate-${width}.png`, fullPage: true });
   }
 });
@@ -99,8 +100,8 @@ for (const network of ['Robinhood Chain Testnet', 'Ethereum Sepolia']) test(`Can
   await addCanvasStep(page, 'transfer');
   const card = page.locator('.build-flow-surface .composer-card');
   await card.getByRole('button', { name: 'Select source token', exact: true }).click();
-  const picker = page.getByRole('region', { name: 'Source asset picker', exact: true });
-  await picker.getByRole('button', { name: network, exact: true }).click();
+  const picker = tokenPicker(page);
+  await chooseActionNetwork(page, network);
   await picker.getByRole('button', { name: 'Hide token picker', exact: true }).click();
   const amount = card.getByRole('textbox', { name: 'Source amount (ETH)', exact: true });
   for (const [index, value] of ['0.000001', '0.000002'].entries()) {
@@ -124,8 +125,8 @@ for (const action of ['swap', 'pool']) test(`Solana Devnet ${action} remains aut
   await addCanvasStep(page, action);
   const card = page.locator('.build-flow-surface .composer-card');
   await card.getByRole('button', { name: 'Select source token', exact: true }).click();
-  const picker = page.getByRole('region', { name: 'Source asset picker', exact: true });
-  await picker.getByRole('button', { name: 'Solana Devnet', exact: true }).click();
+  const picker = tokenPicker(page);
+  await chooseActionNetwork(page, 'Solana Devnet');
   await picker.getByRole('button', { name: 'Hide token picker', exact: true }).click();
   await card.getByRole('textbox').first().fill('0.1');
   if (action === 'pool') await card.getByRole('textbox').nth(1).fill('2');
@@ -147,7 +148,7 @@ test('new Send authoring controls and lifecycle copy use Portuguese', async ({ p
   // P0 hotfix (locale contract): the language cookie is authoritative (storage alone no longer overrides the suite's English cookie).
   await chooseLanguage(page.context(), 'PT');
   await openBuilder(page);
-  await page.getByRole('button', { name: 'Adicionar envio', exact: true }).click();
+  await addStep(page, 'Enviar');
   const card = page.locator('.build-flow-surface .composer-card');
   // P0 workflow execution: the Send applies directly on Enter, in Portuguese too (no "Rever alteração" / "Aplicar proposta").
   await card.getByRole('textbox', { name: 'Valor de origem (ETH)', exact: true }).fill('0.000001');

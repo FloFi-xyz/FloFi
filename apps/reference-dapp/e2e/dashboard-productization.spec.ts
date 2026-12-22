@@ -47,7 +47,7 @@ async function filterRecords(page: Page, chip: 'All' | 'Needs attention' | 'Save
   return page.locator('.ux-workflow-list');
 }
 
-test('current execution and saved cards retain status, evidence and distinct review actions', async ({ page }) => {
+test('current execution and saved cards retain status, evidence and distinct review actions', { tag: '@rollback' }, async ({ page }) => {
   const current = page.getByRole('region', { name: 'Current execution', exact: true });
   await expect(current).toContainText('Unresolved');
   await expect(current.locator('.dashboard-run-message')).toBeHidden();
@@ -89,7 +89,7 @@ test('current execution and saved cards retain status, evidence and distinct rev
   await expect(page.getByRole('button', { name: 'Authorize in wallet', exact: true })).toHaveCount(0);
 });
 
-test('loading, verification and unavailable history preserve the current execution and its attention', async ({ page }) => {
+test('loading, verification and unavailable history preserve the current execution and its attention', { tag: '@rollback' }, async ({ page }) => {
   for (const mode of ['loading', 'verify', 'unavailable', 'not-configured', 'current-only'] as const) {
     await page.evaluate(value => window.flofiDashboardAcceptance.mode(value), mode);
     await expect(page.locator('.dashboard-current')).toBeVisible();
@@ -121,7 +121,7 @@ test('loading, verification and unavailable history preserve the current executi
   expect(await page.evaluate(() => window.flofiDashboardAcceptance.counts().executed)).toBe(0);
 });
 
-test('verified empty and disconnected states have no fabricated history or financial values', async ({ page }) => {
+test('verified empty and disconnected states have no fabricated history or financial values', { tag: '@rollback' }, async ({ page }) => {
   await page.evaluate(() => { window.flofiDashboardAcceptance.mode('empty'); window.flofiDashboardAcceptance.view('records'); });
   await expect(page.locator('.ux-list-empty')).toHaveText('No workflows executed yet');
   await expect(page.locator('.ux-record')).toHaveCount(0);
@@ -138,7 +138,7 @@ test('verified empty and disconnected states have no fabricated history or finan
   expect(await page.locator('.dashboard-workspace').innerText()).not.toMatch(/\$|APY|PnL|0 ETH|0 USDC/);
 });
 
-for (const theme of ['light', 'dark'] as const) test(`${theme} Dashboard cards, attention, details and long titles fit wide and narrow widths`, async ({ page }) => {
+for (const theme of ['light', 'dark'] as const) test(`${theme} Dashboard cards, attention, details and long titles fit wide and narrow widths`, { tag: '@rollback' }, async ({ page }) => {
   await page.evaluate(value => document.documentElement.dataset.theme = value, theme);
   // The in-progress record is listed under Needs attention in Your workflows.
   await page.evaluate(() => window.flofiDashboardAcceptance.view('records'));
@@ -186,7 +186,7 @@ for (const theme of ['light', 'dark'] as const) test(`${theme} Dashboard cards, 
  * line while the name took what was left, down to a one-character column (narrow card in the split layout, browser zoom). Browser zoom is
  * modelled as the CSS viewport it leaves (width ÷ zoom).
  */
-test('the Current execution card keeps its name and network readable and its actions beside or below them at every width and zoom', async ({ page }) => {
+test('the Current execution card keeps its name and network readable and its actions beside or below them at every width and zoom', { tag: '@rollback' }, async ({ page }) => {
   await page.evaluate(() => window.flofiDashboardAcceptance.mode('partial-current'));
   const card = page.locator('.dashboard-current .ux-record-current');
   await expect(card.getByRole('button', { name: /^Show details for Add liquidity: WETH\/USDC/ })).toBeVisible();
@@ -226,7 +226,7 @@ test('the Current execution card keeps its name and network readable and its act
 });
 
 /** UX-01: no row label spills out of its button or tag, on the Dashboard ("Needs you" and Current execution) and in Your workflows. */
-test('row buttons and status tags keep their text inside at every width and zoom, on the Dashboard and in Your workflows', async ({ page }) => {
+test('row buttons and status tags keep their text inside at every width and zoom, on the Dashboard and in Your workflows', { tag: '@rollback' }, async ({ page }) => {
   await page.evaluate(() => window.flofiDashboardAcceptance.mode('partial-current'));
   for (const view of ['dashboard', 'records'] as const) {
     await page.evaluate(value => window.flofiDashboardAcceptance.view(value), view);
@@ -253,7 +253,7 @@ test('row buttons and status tags keep their text inside at every width and zoom
 });
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`My DeFi Positions loads only on disclosure and distinguishes a disconnected wallet in ${theme} mode`, async ({ page }) => {
+  test(`My DeFi Positions loads only on disclosure and distinguishes a disconnected wallet in ${theme} mode`, { tag: '@rollback' }, async ({ page }) => {
     const requests: string[] = [];
     page.on('request', request => { if (request.url().endsWith('/api/dashboard/positions')) requests.push(request.url()); });
     await page.addInitScript(value => localStorage.setItem('flofi.theme', value), theme);
