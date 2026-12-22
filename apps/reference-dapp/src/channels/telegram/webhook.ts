@@ -33,13 +33,18 @@ export function secretTokenValid(header: string | null, secret: string): boolean
 const COMMAND = /^\/([A-Za-z][A-Za-z0-9_]{0,31})(?:@[A-Za-z0-9_]{1,64})?(?:\s+[\s\S]*)?$/;
 const UNSUPPORTED_KINDS = ['photo', 'video', 'animation', 'audio', 'voice', 'video_note', 'document', 'sticker', 'location', 'venue', 'contact', 'poll', 'dice', 'story',
   'game', 'invoice'];
+/** The language of the person's Telegram app, when FloFi speaks it (`from.language_code`, an IETF tag). */
+const locale = (from: unknown): { readonly locale?: 'EN' | 'PT' } => {
+  const code = plain(from) && typeof from.language_code === 'string' ? /^(pt|en)(?:-|$)/i.exec(from.language_code)?.[1]?.toLowerCase() : undefined;
+  return code ? { locale: code === 'pt' ? 'PT' : 'EN' } : {};
+};
 function messageContent(message: Record<string, unknown>): InboundContent {
   if (typeof message.text === 'string') {
     const command = COMMAND.exec(message.text.trim());
     // Only this exact Start payload enters Channel Core's existing one-time subscription path.
     const link = /^\/start(?:@FloFiAppBot)? (auto_[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4})$/i.exec(message.text.trim());
     if (link) return { kind: 'TEXT', text: `automations ${link[1]!.slice(5)}`, telegramStart: true };
-    return { kind: 'TEXT', text: command ? command[1]!.toLowerCase() : message.text.slice(0, 4_096) };
+    return command ? { kind: 'TEXT', text: command[1]!.toLowerCase(), command: true, ...locale(message.from) } : { kind: 'TEXT', text: message.text.slice(0, 4_096) };
   }
   return { kind: 'UNSUPPORTED', type: UNSUPPORTED_KINDS.find(kind => kind in message) ?? 'unknown' };
 }
@@ -69,7 +74,7 @@ export function parseUpdate(body: unknown, config: Pick<TelegramConfig, 'botId' 
     const data = typeof q.data === 'string' && /^[A-Za-z0-9_.:-]{1,64}$/.test(q.data) ? q.data : null;
     const ack = typeof q.id === 'string' && /^[0-9]{1,32}$/.test(q.id) ? [q.id] : [];
     if (!who || !data) return { ...none, acknowledgements: ack };
-    return { messages: [event(who, { kind: 'CHOICE', id: data, label: data }, receivedAt)], deliveries: [], ignored: 0, acknowledgements: ack };
+    return { messages: [event(who, { kind: 'CHOICE', id: data, label: data, ...locale(q.from) }, receivedAt)], deliveries: [], ignored: 0, acknowledgements: ack };
   }
   if (plain(body.my_chat_member)) {
     const m = body.my_chat_member, who = person(m.from, m.chat), at = sent(m.date);

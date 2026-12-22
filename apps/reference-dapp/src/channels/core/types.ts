@@ -26,9 +26,13 @@ export type ChannelSubject = { readonly business: string; readonly user: string 
 export type ChannelAddress = { readonly kind: string; readonly value: string };
 
 export type InboundContent =
-  | { readonly kind: 'TEXT'; readonly text: string; readonly telegramStart?: true }
+  /**
+   * `command`: the provider's own command (Telegram's `/start`): its English word says nothing about the person's language. `locale`: the language the
+   * provider reports for the person's app, used only while a conversation has no language of its own.
+   */
+  | { readonly kind: 'TEXT'; readonly text: string; readonly telegramStart?: true; readonly command?: true; readonly locale?: 'EN' | 'PT' }
   /** The user tapped one of FloFi's own choices: its id and visible label. */
-  | { readonly kind: 'CHOICE'; readonly id: string; readonly label: string }
+  | { readonly kind: 'CHOICE'; readonly id: string; readonly label: string; readonly locale?: 'EN' | 'PT' }
   /** Media, voice, location, contacts…: never interpreted. `type` is the provider's closed type name. */
   | { readonly kind: 'UNSUPPORTED'; readonly type: string }
   /** The provider reports that the user stopped the conversation on their side (e.g. blocked the bot): an opt-out, never answered. */
@@ -68,10 +72,16 @@ export type ChannelReply = {
   readonly visual?: ChannelVisual | null;
   /**
    * BUILD-FLOFI-PRODUCT-FIX-002 (P07): the shorter text sent as the caption when the workflow picture is shown: it leaves out what the picture
-   * already states (steps, amounts, networks) and keeps readiness, whether funds moved, the next action, the link's validity and material warnings.
-   * Without the picture (no renderer, a refused photo, a closed window) the complete `text` is sent, as before.
+   * already states (steps, amounts, networks, real or test funds) and keeps what is ready, the next action, the link's validity and what cannot wait
+   * for FloFi's review. Without the picture (no renderer, a refused photo, a closed window) the complete `text` is sent, as before.
    */
   readonly caption?: string;
+  /**
+   * How a provider with text formatting (Telegram) sets this reply: `title` and `captionTitle` are the exact beginning of `text` and `caption`, shown
+   * bold; `mono` are whole lines of `text`, shown monospaced. Presentation only: anything that is not found there is ignored, and a provider without
+   * formatting sends the same words plain.
+   */
+  readonly format?: { readonly title?: string; readonly captionTitle?: string; readonly mono?: readonly string[] };
   /**
    * BUILD-FLOFI-NATIVE-CHANNEL-SIGNING-001: an approval message's "Sign with Phantom / Solflare" buttons (FloFi's native signing start for this
    * conversation's approval). Attached in memory at send time, like the approval link, and never stored; providers without link buttons omit them.

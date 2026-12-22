@@ -24,19 +24,19 @@ function chat(language: 'EN' | 'PT') {
 }
 
 describe('BUILD-FLOFI-UNIVERSAL-CHANNELS-001 Telegram one-tap actions', () => {
-  it('renders the URL button first, then the actions two per row; without a link the choices are unchanged', () => {
+  it('renders the URL button first, then its actions in one row when they fit; without a link the choices are unchanged', () => {
     const a = channelCopy('EN').actions;
     const reply = { text: 'Strategy ready', link: { label: 'Authorize', url: LINK }, choices: [{ id: 'act:status', label: a.status }, { id: 'act:add', label: a.add },
       { id: 'act:cancel', label: a.cancel }] };
     expect(renderSendMessage(to, reply)).toMatchObject({ reply_markup: { inline_keyboard: [[{ text: 'Authorize', url: LINK }],
-      [{ text: 'Check status', callback_data: 'act:status' }, { text: 'Add another action', callback_data: 'act:add' }], [{ text: 'Cancel request', callback_data: 'act:cancel' }]] } });
+      [{ text: 'Check status', callback_data: 'act:status' }, { text: 'Add step', callback_data: 'act:add' }, { text: 'Cancel', callback_data: 'act:cancel' }]] } });
     // A link alone is exactly as before.
     expect(renderSendMessage(to, { text: 'x', choices: [], link: { label: 'Authorize', url: LINK } })).toMatchObject({ reply_markup: { inline_keyboard: [[{ text: 'Authorize', url: LINK }]] } });
     expect(createTelegramAdapter('1', async () => ({ ok: true, result: {} }) as never).linkWithChoices).toBe(true);
-    // All four actions (status, add, steps, cancel) still fit Telegram's callback keyboard in both languages, so none is silently dropped.
+    // Every action (status, add, cancel) is answered and fits Telegram's callback keyboard in both languages, so none is silently dropped.
     for (const language of ['EN', 'PT'] as const) {
-      const all = Object.keys(APPROVAL_ACTIONS).map(id => ({ id, label: channelCopy(language).actions[id.slice(4) as keyof ReturnType<typeof channelCopy>['actions']] }));
-      expect(all.every(c => typeof c.label === 'string'), language).toBe(true);
+      const all = Object.entries(channelCopy(language).actions).map(([name, label]) => ({ id: `act:${name}`, label }));
+      expect(all.every(c => c.id in APPROVAL_ACTIONS), language).toBe(true);
       expect(choicesFitKeyboard(all), language).toBe(true);
     }
   });

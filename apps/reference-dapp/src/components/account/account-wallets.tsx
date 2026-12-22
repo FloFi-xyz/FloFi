@@ -8,7 +8,7 @@
  * - a Privy wallet opens Privy's own export screen (the key is shown inside Privy's isolated frame, never to FloFi);
  * - a legacy FloFi Wallet (Turnkey) wallet, created before Privy, keeps its export in FloFi Wallet on its own origin (fresh unlock,
  *   explicit confirmation, the secret shown only inside Turnkey's frame). That is its migration path: export it, then import the key
- *   with Privy (Add wallets → Import key). FloFi never moves funds or replaces an address by itself.
+ *   with Privy (Credentials → Wallets → Import wallet). FloFi never moves funds or replaces an address by itself.
  * MetaMask, Phantom and other external wallets never offer key export: FloFi never held their keys.
  */
 import { useEffect, useId, useRef, useState } from 'react';

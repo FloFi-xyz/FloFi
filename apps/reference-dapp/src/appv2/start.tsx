@@ -13,6 +13,7 @@ import { hasPlan } from './recents';
 import { MarketCards } from './market-cards';
 import { noteActivity } from './visit-recovery';
 import styles from './start.module.css';
+import shortcut from './private-entry.module.css';
 
 /** BUILD-FLOFI-UX-POLISH-001 (P05): the privacy icon (the way to the existing private workflow), only where Cloak is compiled in. */
 const PrivateEntry = process.env.FLOFI_CLOAK_REVISION ? lazy(() => import('./private-entry')) : null;
@@ -145,7 +146,14 @@ export function ChatStart({ view }: { view: ShellView }) {
       {/* Build 10: information only (market cap, BTC/ETH/SOL, Fear & Greed); it starts nothing and the page does not wait for it. */}
       <MarketCards/>
     </div>
-    {PrivateEntry && <Suspense fallback={null}><PrivateEntry/></Suspense>}
+    <div className={shortcut.home}>
+      {view.addAutomation && <div className={shortcut.access}>
+        <button type="button" className={`${shortcut.icon} ${shortcut.clock}`} data-home-automation="" aria-label={tr('Add automation')}
+          disabled={busy} onClick={view.addAutomation}><Icon size={20}>{paths.automations}</Icon></button>
+        <span className={shortcut.tip} aria-hidden="true">{tr('Add automation')}</span>
+      </div>}
+      {PrivateEntry && <Suspense fallback={null}><PrivateEntry/></Suspense>}
+    </div>
     <p className={styles.disclaimer}>{tr('Public beta on mainnet. Start small. DeFi involves risk. A simulation does not guarantee price or result. Review before you sign.')}</p>
   </main>;
 }

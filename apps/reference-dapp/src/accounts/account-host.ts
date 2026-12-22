@@ -87,12 +87,9 @@ export async function currentAccountSession(host: AccountHost | null, env: Env =
   try { return await host.store.verifySession(token) ? token : null; } catch (cause) { if (unread === 'throw') throw cause; return null; }
 }
 
-/** Where a successful sign-in continues: an account that has not finished onboarding adds its wallets first; everyone else returns. */
-export function nextPath(outcome: Pick<SignInOutcome, 'onboarding' | 'session' | 'walletOnboarding'>, intent: AccountIntent, returnTo: string): string {
-  const destination = safeReturnPath(returnTo);
-  if (intent === 'link' || destination.split('?')[0] === '/developers/console') return destination;
-  // BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001 (P1-05): onboarding only when the account has no usable wallet yet.
-  return (outcome.walletOnboarding ?? outcome.onboarding === 'pending') ? '/onboarding/wallets' : safeReturnPath(returnTo);
+// Wallet recovery and provisioning run inside the product, including for a first sign-in.
+export function nextPath(_outcome: Pick<SignInOutcome, 'onboarding' | 'session' | 'walletOnboarding'>, _intent: AccountIntent, returnTo: string): string {
+  return safeReturnPath(returnTo);
 }
 /** A new sign-in in this browser supersedes the previous one: its server-side record is revoked (linking keeps the same session). */
 export async function supersede(host: AccountHost, previous: AccountSessionToken | null, next: AccountSessionToken): Promise<boolean> {

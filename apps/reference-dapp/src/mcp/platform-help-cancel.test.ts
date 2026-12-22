@@ -36,7 +36,7 @@ describe('BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 P2: cancelling a reque
     const en = platformAnswer('CANCEL_AND_SENT_TRANSACTIONS', 'EN', 'MCP').text, pt = platformAnswer('CANCEL_AND_SENT_TRANSACTIONS', 'PT', 'MCP').text;
     // Pending approval withdrawal, and its three real places.
     expect(en).toMatch(/withdraw an approval request that has not reached your FloFi signing flow/);
-    expect(en).toMatch(/Cancel request in Telegram/);
+    expect(en).toMatch(/tap Cancel in Telegram/);
     expect(en).toMatch(/Connections page/);
     // Wallet rejection.
     expect(en).toMatch(/reject the request in your wallet: nothing is sent while you have not signed/);
@@ -50,8 +50,8 @@ describe('BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 P2: cancelling a reque
     // Confirmed: final.
     expect(en).toMatch(/A confirmed transaction is final/);
     expect(en).not.toMatch(/(?:was|is|has been) cancelled because/i);
-    // PT says the same, with the PT labels the product uses (Telegram "Cancelar pedido", "Ligações").
-    expect(pt).toMatch(/Cancelar pedido no Telegram/);
+    // PT says the same, with the PT labels the product uses (Telegram "Cancelar", "Ligações").
+    expect(pt).toMatch(/toque em Cancelar no Telegram/);
     expect(pt).toMatch(/Ligações/);
     expect(pt).toMatch(/retirar a aprovação não a desfaz/);
     expect(pt).toMatch(/Uma transação na Solana não pode ser cancelada/);

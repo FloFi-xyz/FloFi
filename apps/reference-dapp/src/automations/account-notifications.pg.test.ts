@@ -12,7 +12,7 @@ import { CERTIFIED_FORWARD_MIGRATIONS, createLogger, createPostgresWorkQueue, fo
 import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
-import { botApi, textUpdate, telegramEnv, telegramRequest, TELEGRAM_USER } from '../channels/telegram/fixtures.test-harness.ts';
+import { botApi, textUpdate, telegramEnv, telegramRequest, TELEGRAM_USER, visibleText } from '../channels/telegram/fixtures.test-harness.ts';
 import { handleTelegramWebhook } from '../channels/telegram/handler.ts';
 import { applyApproval, claimApproval, resumeApproval, createPgHandoffStore, fixedWindow } from '../platform/index.ts';
 import { automationHarness, enabledRuntime, OWNER_A, OWNER_B, scriptedPrices, weeklyDca } from './automation.test-harness.ts';
@@ -110,12 +110,12 @@ describe('P06 account-level Telegram notifications (schema 44)', () => {
     d.set('2026-10-12T08:00:30Z');
     await d.dispatch();
     const occurrence = (await d.service.overview(OWNER_B, ACCOUNT)).pending[0]!;
-    const sent = d.api.delivered().filter(call => String(call.params.text).startsWith('FloFi automation'));
+    const sent = d.api.delivered().filter(call => visibleText(call)!.startsWith('FloFi automation'));
     expect(sent).toHaveLength(1);
-    expect(String(sent[0]!.params.text)).toContain('\nWallet: EVM 0xb2b2…b2b2 · Network: Base Sepolia\n');
+    expect(visibleText(sent[0]!)).toContain('\nWallet: EVM 0xb2b2…b2b2 · Network: Base Sepolia\n');
     expect(d.api.linkOf(sent[0]!)).toBe(`http://127.0.0.1:3100/app/automations?occurrence=${occurrence.occurrenceId}`);
     await d.dispatch();
-    expect(d.api.delivered().filter(call => String(call.params.text).startsWith('FloFi automation'))).toHaveLength(1);
+    expect(d.api.delivered().filter(call => visibleText(call)!.startsWith('FloFi automation'))).toHaveLength(1);
 
     // Removed from the account: that wallet stops notifying through the account's chat; the other one stays covered.
     await t.db.query(`DELETE FROM flofi_account_wallets WHERE address = $1`, [OWNER_B.address]);
@@ -140,7 +140,7 @@ describe('P06 account-level Telegram notifications (schema 44)', () => {
     await d.service.create(OWNER_B, weeklyDca());
     d.set('2026-10-12T08:00:30Z');
     await d.dispatch(); await d.dispatch();
-    expect(d.api.delivered().filter(call => String(call.params.text).startsWith('FloFi automation'))).toHaveLength(1);
+    expect(d.api.delivered().filter(call => visibleText(call)!.startsWith('FloFi automation'))).toHaveLength(1);
 
     // Another account also claiming the address (either table) makes it neither account's: fail closed.
     await t.db.query(`INSERT INTO flofi_accounts (tenant_id, account_id) VALUES ('default', $1)`, [OTHER]);
@@ -173,7 +173,7 @@ describe('BUILD-FLOFI-PRODUCT-FIX-003 (P01): Disconnect ends the link the page s
   // Each test issues codes for the same synthetic account: start every test with a fresh code budget.
   beforeEach(async () => { await t.db.query('TRUNCATE mcp_rate_limits'); });
   const linkedRows = async () => (await t.db.query('SELECT account_id FROM automation_account_notification_targets ORDER BY account_id')).rows.map(r => r.account_id);
-  const notifications = (d: ReturnType<typeof deployment>) => d.api.delivered().filter(call => String(call.params.text).startsWith('FloFi automation'));
+  const notifications = (d: ReturnType<typeof deployment>) => d.api.delivered().filter(call => visibleText(call)!.startsWith('FloFi automation'));
 
   it('without the account session (lapsed), Disconnect still ends the held account\'s link, reports it, and a new code links a fresh chat that receives the scheduled notification', async () => {
     const before = deployment();
@@ -230,7 +230,7 @@ describe('BUILD-FLOFI-PRODUCT-FIX-004 (P01): reconnecting a chat that sent STOP,
   beforeEach(async () => { await t.db.query('TRUNCATE mcp_rate_limits'); });
   const linkedRows = async () => (await t.db.query('SELECT account_id FROM automation_account_notification_targets ORDER BY account_id')).rows.map(r => r.account_id);
   const status = async () => (await t.db.query(`SELECT status FROM channel_conversations`)).rows.map(r => r.status);
-  const notifications = (d: ReturnType<typeof deployment>) => d.api.delivered().filter(call => String(call.params.text).startsWith('FloFi automation'));
+  const notifications = (d: ReturnType<typeof deployment>) => d.api.delivered().filter(call => visibleText(call)!.startsWith('FloFi automation'));
 
   it.each([
     ['the typed command', (code: string) => `automations ${code}`],

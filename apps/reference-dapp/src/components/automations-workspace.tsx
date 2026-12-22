@@ -11,7 +11,7 @@ import { loadSavedRecipients, useSavedRecipients } from '../state/saved-recipien
 import { useSearchParams } from 'next/navigation';
 import { COINGECKO_API_URL } from '../domain/market-overview';
 import { cloneElement, isValidElement, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { automationHistory, automationOverview, changeAutomationState, createAutomation, createTelegramLinkCode, setTelegramPortfolio, dismissAutomationOccurrence,
+import { automationHistory, automationOverview, changeAutomationState, editAutomation, createAutomation, createTelegramLinkCode, setTelegramPortfolio, dismissAutomationOccurrence,
   openAutomationOccurrence, prepareWatchProposal, rebindAutomation, unlinkTelegram } from '../app/automation-action';
 import { AUTOMATIONS_OFF, automationSnapshot } from '../app/automation-reads';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
@@ -39,7 +39,7 @@ import { actionText, conditionText, ERROR_TEXT, KIND_LABEL, OCCURRENCE_LABEL, OU
 
 export type AutomationNavigation = { readonly onOverview?: (value: OverviewView | null) => void; readonly owner: WorkflowOwner | null; readonly proof: ReturnType<typeof useWalletProof>; readonly onPropose: (command: Command) => void;
   /** BUILD-AUTOMATION-002: "Automate this workflow" — the exact Canvas workflow, when the owner came from the Canvas. */
-  readonly openChat?: () => void; readonly canvas?: CanvasAutomationDraft | null; readonly restoring?: boolean;
+  readonly addAutomation?: (() => void) | undefined; readonly openChat?: () => void; readonly canvas?: CanvasAutomationDraft | null; readonly restoring?: boolean;
   /** BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: the person's wallet of the other kind (connected in this page, or none) and its proof (see `RouteWallet`). */
   readonly otherWallet?: RouteWallet | null;
   /** BUILD-FLOFI-AUTOMATION-CANVAS-001: shows this automation (of the page's wallet) as the Canvas's Automation card. It changes nothing on the server. */
@@ -195,14 +195,20 @@ function PendingCard({ alternate, o, rule, highlighted, capabilities, busy, run,
 }
 
 // ── Rules ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-function RuleCard({ rule, busy, run, owner, onHistory, onCanvas }: { rule: RuleView; busy: boolean; run: (work: () => Promise<{ ok: boolean; code?: string }>, done?: Done) => Promise<boolean>;
+function RuleCard({ capabilities, rule, busy, run, owner, onHistory, onCanvas }: { capabilities?: CapabilityView; rule: RuleView; busy: boolean; run: (work: () => Promise<{ ok: boolean; code?: string }>, done?: Done) => Promise<boolean>;
   owner: WorkflowOwner; onHistory: () => void; onCanvas?: (() => void) | undefined }) {
   const { t } = useLocale(), text = useAutomationText();
+  const [editing, setEditing] = useState<RuleView | null>(null);
+  const editable = capabilities && rule.telegramEnabled !== undefined && !rule.attention &&
+    (!rule.action || rule.editRoute) && rule.executionMode === 'CONFIRM_EACH_TIME' && (rule.state === 'ACTIVE' || rule.state === 'PAUSED');
   const state = (action: 'PAUSE' | 'RESUME' | 'ARCHIVE', done: string) => void run(() => changeAutomationState(owner, rule.ruleId, rule.version, action), done);
   return <article className="automation-card automation-record" aria-label={t('Automation {0}', rule.name)}>
     <header className="automation-card-head"><div><h3>{rule.name}</h3><p>{t(KIND_LABEL[rule.kind])}{(rule.action || rule.executionMode === 'DELEGATED_WITH_LIMITS') && <> · {t(rule.executionMode === 'DELEGATED_WITH_LIMITS' ? 'Automatic within limits' : 'Ask me before every execution')}</>}</p></div>
       <span className="automation-badge" data-state={rule.state}>{t(STATE_LABEL[rule.state] ?? rule.state)}</span></header>
     <div className="automation-record-summary"><p>{rule.action ? text.action(rule.action) : rule.watch ? watched(rule.watch) : t('Notify me only')}</p><span>{t('Next evaluation')}: <When iso={rule.nextEvaluationAt} zone={rule.timezone}/></span>{rule.pending > 0 && <span className="automation-badge">{t('{0} pending proposal(s)', String(rule.pending))}</span>}</div>
+    {editable && (editing ? <CreateForm editing={editing} initial={draftOfRule(editing)} capabilities={capabilities} owner={owner}
+      busy={busy} run={run} onCreated={() => setEditing(null)}/>
+      : <button type="button" className="workspace-action" disabled={busy} onClick={() => setEditing(rule)}>{t('Edit')}</button>)}
     <details className="automation-record-details"><summary>{t('Details and management')}</summary>
     <dl className="automation-facts">
       {rule.schedule && <div><dt>{t('When')}</dt><dd>{text.schedule(rule)}</dd></div>}
@@ -296,13 +302,27 @@ function tokenFormRoute(capabilities: CapabilityView | null, token: AutomationTo
 export const draftOfRoute = (route: RouteAction): Partial<Draft> => ({ source: 'ROUTE', asset: route.asset, side: route.side, network: route.network, amount: route.amount, slippageBps: String(route.slippageBps),
   ...route.asset === 'TOKEN' ? { token: route.token, ...route.side === 'SELL' ? { kind: 'PRICE_TRIGGER' as const } : {} } : route.quote ? { quote: route.quote, recipient: route.recipient ?? '' } : {} });
 
-export function CreateForm({ capabilities, owner, busy, run, initial, onCreated, initialStep = 1, onDraftChange, onStepChange, otherWallet = null }: { capabilities: CapabilityView; owner: WorkflowOwner; busy: boolean;
+export function draftOfRule(rule: RuleView): Partial<Draft> {
+  const c = rule.condition, l = rule.limits, s = rule.schedule;
+  return { kind: rule.kind, name: rule.name, timezone: rule.timezone, expires: rule.expiresAt?.slice(0, 10) ?? '',
+    ...s ? { frequency: s.frequency, time: s.time, weekday: String(s.weekday ?? 1) } : {},
+    watch: [...rule.watch?.assets ?? []] as Asset[], tokens: rule.watch?.tokens ?? [],
+    ...c ? { asset: c.asset as Draft['asset'], token: c.token ?? null, condition: c.type as Draft['condition'], threshold: c.threshold ?? '',
+      reference: c.reference ?? '', percent: c.percent ?? '', every: String(c.checkEveryMinutes) } : {},
+    ...rule.editRoute ? draftOfRoute(rule.editRoute) : { source: 'NONE' as const },
+    maxPerExecution: l.maxAmountPerExecution ?? '', periodAmount: l.maxAmountPerPeriod?.amount ?? '', periodAmountPeriod: l.maxAmountPerPeriod?.period ?? 'WEEK',
+    periodCount: String(l.maxOccurrencesPerPeriod?.count ?? ''), periodCountPeriod: l.maxOccurrencesPerPeriod?.period ?? 'DAY',
+    cooldown: String(l.cooldownMinutes), maxSlippage: String(l.maxSlippageBps ?? '') };
+}
+
+export function CreateForm({ editing, capabilities, owner, busy, run, initial, onCreated, initialStep = 1, onDraftChange, onStepChange, otherWallet = null }: { editing?: RuleView; capabilities: CapabilityView; owner: WorkflowOwner; busy: boolean;
   run: (work: () => Promise<{ ok: boolean; code?: string }>, done?: Done) => Promise<boolean>; initial?: Partial<Draft>; onCreated?: () => void; initialStep?: number; onDraftChange?: (draft: Draft) => void; onStepChange?: (step: number) => void;
   otherWallet?: RouteWallet | null }) {
   const { t } = useLocale(), text = useAutomationText();
+  const [telegram, setTelegram] = useState(editing?.telegramEnabled ?? true);
   const [d, setD] = useState<Draft>(() => {
     const base = { ...initialDraft(), ...initial };
-    return { ...base, watch: base.watch.filter(a => capabilities.observable.includes(a)),
+    return { ...base, watch: editing ? base.watch : base.watch.filter(a => capabilities.observable.includes(a)),
       asset: initial?.asset ?? (base.kind === 'SCHEDULED_DCA' ? capabilities.routes.find(r => r.executable)?.asset : capabilities.observable[0] ?? (capabilities.tokenPrices ? 'TOKEN' : undefined)) ?? base.asset };
   });
   const [step, setStep] = useState(initialStep), [issue, setIssue] = useState<string | null>(null);
@@ -326,7 +346,7 @@ export function CreateForm({ capabilities, owner, busy, run, initial, onCreated,
   // The network follows the asset: it is kept while the chosen asset has a usable route there, otherwise the first usable route is chosen
   // (BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: native ETH has no test-network route, so ETH → WETH must not stay on a mainnet the deployment gates off).
   useEffect(() => {
-    if (d.asset === 'BTC' || d.asset === 'TOKEN') return;
+    if ((editing && d.network && d.asset === initial?.asset) || d.asset === 'BTC' || d.asset === 'TOKEN') return;
     const usable = (r: RouteCapability) => r.executable || mayOwn(r, otherWallet);
     const current = routes.find(r => r.network === d.network && (d.asset !== 'BTC' || r.quote === d.quote));
     if (current && usable(current)) return;
@@ -371,7 +391,15 @@ export function CreateForm({ capabilities, owner, busy, run, initial, onCreated,
     if (tokenTrade && live.status !== 'ready' && step !== 2) { setIssue('AUTOMATION_AMOUNT_INVALID'); return; }
     if (step === 1) { if (!actionIssue) move(2); return; }
     let input: AutomationInput;
-    try { input = inputOf(d); } catch { setIssue('AUTOMATION_EXPIRY_INVALID'); return; }
+    try {
+      input = inputOf(d);
+      if (editing) {
+        input = { ...input, expiresAt: editing.expiresAt };
+        if (editing.source && 'action' in input) input = { ...input, action: { kind: 'SAVED_WORKFLOW', workflowId: editing.source.workflowId } };
+        if ('limits' in input && !d.maxPerExecution && editing.limits.maxAmountPerExecution === null)
+          input = { ...input, limits: { ...input.limits, maxAmountPerExecution: null } };
+      }
+    } catch { setIssue('AUTOMATION_EXPIRY_INVALID'); return; }
     const valid = validateAutomationInput(input, Date.now());
     if (!valid.ok) { setIssue(valid.code); return; }
     const boundAction = valid.value.action;
@@ -385,15 +413,16 @@ export function CreateForm({ capabilities, owner, busy, run, initial, onCreated,
     if (needsOther && !routeOwner) { setIssue('ROUTE_WALLET_SESSION_REQUIRED'); return; }
     const target = routeOwner ?? owner, elsewhere = target !== owner;
     const created = await run(async () => {
-      const result = await createAutomation(target, 'action' in input && input.action?.kind === 'ROUTE' && input.action.asset === 'BTC' && input.action.side === 'SELL'
-        ? { ...input, action: { ...input.action, bitcoinSource: effectiveRoute?.bitcoinSource } } : input);
+      const submitted = 'action' in input && input.action?.kind === 'ROUTE' && input.action.asset === 'BTC' && input.action.side === 'SELL'
+        ? { ...input, action: { ...input.action, bitcoinSource: effectiveRoute?.bitcoinSource } } : input;
+      const result = editing ? await editAutomation(owner, editing.ruleId, editing.version, submitted, telegram) : await createAutomation(target, submitted);
       // The wallet the route uses lost its session: it is asked for again here; the shown wallet's own access is not affected.
       if (elsewhere && !result.ok && result.code === 'WALLET_SESSION_REQUIRED') {
         setOther(current => current && { ...current, capabilities: null, required: true });
         return { ok: false, code: 'ROUTE_WALLET_SESSION_REQUIRED' };
       }
       return result;
-    }, notifyOnly ? 'Automation created' : !elsewhere ? 'Automation created. FloFi will ask you before every execution.' : target.namespace === 'solana'
+    }, editing ? 'Automation updated.' : notifyOnly ? 'Automation created' : !elsewhere ? 'Automation created. FloFi will ask you before every execution.' : target.namespace === 'solana'
       ? 'Automation created for your Solana wallet. Select that wallet in the wallet selector to see and manage it.'
       : 'Automation created for your EVM wallet. Select that wallet in the wallet selector to see and manage it.');
     if (created) onCreated?.();
@@ -401,7 +430,7 @@ export function CreateForm({ capabilities, owner, busy, run, initial, onCreated,
   const named = (control: ReactNode, label: string) => isValidElement<{ 'aria-label'?: string }>(control) && (control.type === 'input' || control.type === 'select') ? cloneElement(control, { 'aria-label': label }) : control;
   const field = (label: string, control: ReactNode, wide = false) => <label className={wide ? 'automation-field automation-field-wide' : 'automation-field'}>{label}{named(control, label)}</label>;
   const periodSelect = (value: string, onChange: (v: string) => void, label: string) => <select aria-label={t(label)} value={value} onChange={e => onChange(e.currentTarget.value)}>{['DAY', 'WEEK', 'MONTH'].map(p => <option key={p} value={p}>{t(p.toLowerCase())}</option>)}</select>;
-  return <form className="automation-form automation-guided" aria-label={t('Create an automation')} onSubmit={event => void submit(event)}>
+  return <form className="automation-form automation-guided" aria-label={t(editing ? 'Edit automation' : 'Create an automation')} onSubmit={event => void submit(event)}>
     <ol className="automation-stepper" aria-label={t('Creation steps')}>{['What', 'When', 'Review'].map((label, i) => <li key={label} aria-current={step === i + 1 ? 'step' : undefined}><span>{i + 1}</span>{t(label)}</li>)}</ol>
     <h3 ref={heading} tabIndex={-1}>{t(step === 1 ? 'What do you want to do?' : step === 2 ? 'When should it happen?' : notifyOnly ? 'Review' : 'Review and authorize')}</h3>
     {/* BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: the wallet that will own an automation of the other kind is said before it is created. */}
@@ -411,7 +440,7 @@ export function CreateForm({ capabilities, owner, busy, run, initial, onCreated,
       <p className="muted">{t(KIND_LABEL[d.kind])}</p>
       <div className="automation-grid">
         {field(t('Name'), <input value={d.name} maxLength={80} onChange={e => set('name', e.currentTarget.value)} required/>, true)}
-        {d.kind === 'DAILY_WATCH' ? <fieldset className="automation-assets automation-field-wide"><legend>{t('Assets to check')}</legend>{(['BTC', 'ETH', 'SOL'] as const).map(a => <label key={a}><input type="checkbox" checked={d.watch.includes(a)} disabled={!capabilities.observable.includes(a) || !d.watch.includes(a) && d.watch.length + d.tokens.length >= WATCH_MAX} onChange={e => set('watch', e.currentTarget.checked ? [...d.watch, a] : d.watch.filter(x => x !== a))}/>{a}</label>)}
+        {editing?.source ? <p>{text.action(editing.action)}</p> : d.kind === 'DAILY_WATCH' ? <fieldset className="automation-assets automation-field-wide"><legend>{t('Assets to check')}</legend>{(['BTC', 'ETH', 'SOL'] as const).map(a => <label key={a}><input type="checkbox" checked={d.watch.includes(a)} disabled={!capabilities.observable.includes(a) || !d.watch.includes(a) && d.watch.length + d.tokens.length >= WATCH_MAX} onChange={e => set('watch', e.currentTarget.checked ? [...d.watch, a] : d.watch.filter(x => x !== a))}/>{a}</label>)}
           {(capabilities.tokenPrices || d.tokens.length > 0) && <WatchTokens tokens={d.tokens} listed={d.watch.length} disabled={busy} onChange={tokens => set('tokens', tokens)}/>}</fieldset> : <>
           {field(t(d.kind === 'PRICE_TRIGGER' ? 'Watched asset' : 'Asset'), <select value={d.asset} onChange={e => set('asset', e.currentTarget.value as Draft['asset'])}>{TRADED_CHOICES.map(a => <option key={a} value={a} disabled={d.kind === 'PRICE_TRIGGER' && !capabilities.observable.includes(observedOf(a))}>{a}</option>)}
             {(capabilities.tokenPrices || d.asset === 'TOKEN') && <option value="TOKEN">{t('Another token')}</option>}</select>)}
@@ -459,20 +488,20 @@ export function CreateForm({ capabilities, owner, busy, run, initial, onCreated,
       </> : <>
         {field(t('Condition'), <select value={d.condition} onChange={e => set('condition', e.currentTarget.value as Draft['condition'])}><option value="PRICE_BELOW">{t('Price falls below')}</option><option value="PRICE_ABOVE">{t('Price rises above')}</option><option value="PERCENT_DROP">{t('Price falls by a percentage')}</option><option value="PERCENT_RISE">{t('Price rises by a percentage')}</option></select>)}
         {d.condition === 'PRICE_BELOW' || d.condition === 'PRICE_ABOVE' ? field(t('Threshold (USD)'), <input inputMode="decimal" value={d.threshold} onChange={e => set('threshold', e.currentTarget.value.trim())} required/>) : <>{field(t('Reference price (USD)'), <input inputMode="decimal" value={d.reference} onChange={e => set('reference', e.currentTarget.value.trim())} required/>)}{field(t('Percentage'), <input inputMode="decimal" value={d.percent} onChange={e => set('percent', e.currentTarget.value.trim())} required/>)}</>}
-        {field(t('Check every'), <select value={d.every} onChange={e => set('every', e.currentTarget.value)}>{['5', '15', '30', '60', '240', '1440'].map(m => <option key={m} value={m}>{t('{0} minutes', m)}</option>)}</select>)}
+        {field(t('Check every'), <select value={d.every} onChange={e => set('every', e.currentTarget.value)}>{Array.from(new Set(['5', '15', '30', '60', '240', '1440', d.every])).map(m => <option key={m} value={m}>{t('{0} minutes', m)}</option>)}</select>)}
       </>}
       {field(t('Time zone'), <><input list="automation-zones" aria-label={t('Time zone')} value={d.timezone} onChange={e => set('timezone', e.currentTarget.value.trim())} required/><datalist id="automation-zones">{zones().map(z => <option key={z} value={z}/>)}</datalist></>)}
     </div>
     <details className="automation-advanced"><summary>{t('Advanced settings')}</summary><div className="automation-grid">
       {d.kind !== 'DAILY_WATCH' && <>
-        {d.source === 'ROUTE' && field(t('Max price difference (%)'), <input inputMode="decimal" value={percent.slippageBps} onChange={e => setPercentField('slippageBps', e.currentTarget.value.trim())} required/>)}
+        {!editing?.source && d.source === 'ROUTE' && field(t('Max price difference (%)'), <input inputMode="decimal" value={percent.slippageBps} onChange={e => setPercentField('slippageBps', e.currentTarget.value.trim())} required/>)}
         {!notifyOnly && field(t('Max per execution'), <input inputMode="decimal" value={d.maxPerExecution} placeholder={d.amount} onChange={e => set('maxPerExecution', e.currentTarget.value.trim())}/>)}
         {!notifyOnly && field(t('Max amount per period'), <span className="automation-pair"><input inputMode="decimal" aria-label={t('Max amount per period')} value={d.periodAmount} onChange={e => set('periodAmount', e.currentTarget.value.trim())}/>{periodSelect(d.periodAmountPeriod, v => set('periodAmountPeriod', v), 'Amount period')}</span>)}
         {field(t('Max proposals per period'), <span className="automation-pair"><input inputMode="numeric" aria-label={t('Max proposals per period')} value={d.periodCount} onChange={e => set('periodCount', e.currentTarget.value.trim())}/>{periodSelect(d.periodCountPeriod, v => set('periodCountPeriod', v), 'Proposal period')}</span>)}
         {field(t('Cooldown (minutes)'), <input inputMode="numeric" value={d.cooldown} onChange={e => set('cooldown', e.currentTarget.value.trim())}/>)}
         {!notifyOnly && field(t('Max price difference limit (%)'), <input inputMode="decimal" value={percent.maxSlippage} onChange={e => setPercentField('maxSlippage', e.currentTarget.value.trim())}/>)}
       </>}
-      {field(t('Expires on'), <input type="date" value={d.expires} onChange={e => set('expires', e.currentTarget.value)}/>)}
+      {field(t('Expires on'), <input type="date" disabled={Boolean(editing)} value={d.expires} onChange={e => set('expires', e.currentTarget.value)}/>)}
     </div></details></>}
     {step >= 2 && <div className="automation-review-summary"><strong>{d.name}</strong><p>{summary}</p>
       {d.asset === 'BTC' && d.source === 'ROUTE' && d.kind !== 'DAILY_WATCH' && <p>{d.side === 'BUY' ? 'Bitcoin' : `UniSat ${effectiveRoute?.bitcoinSource} → ${d.quote}`} · {d.recipient}</p>}
@@ -480,7 +509,9 @@ export function CreateForm({ capabilities, owner, busy, run, initial, onCreated,
       {/* P04: the last look before Create names each exact token: a symbol alone cannot tell two tokens apart. */}
       {(d.kind === 'DAILY_WATCH' ? d.tokens : d.asset === 'TOKEN' && d.token ? [d.token] : []).map(token => <TokenIdentity key={`${token.network}:${token.mint}`} token={token}/>)}
     </div>}
+    {editing && step === 2 && <label><input type="checkbox" checked={telegram} onChange={event => setTelegram(event.currentTarget.checked)}/> {t('Telegram')}</label>}
     {step === 3 && <>
+      {editing && <p>{t(telegram ? 'Telegram when connected' : 'Notifications: FloFi')}</p>}
       {!notifyOnly && <><p className="automation-execution"><strong>{t('Execution')}:</strong> {t('Ask me before every execution')}</p>
       <p>{t('Limits bound what FloFi proposes. They are not on-chain spending limits: every execution still needs your review and your wallet signature.')}</p></>}
       <dl className="automation-facts">
@@ -497,7 +528,7 @@ export function CreateForm({ capabilities, owner, busy, run, initial, onCreated,
       {!notifyOnly && <p className="muted">{t('Creation saves the automation. Proposals still require a fresh simulation, manifest review and your wallet authorization.')}</p>}
     </>}
     {issue && <p role="alert">{ERROR_TEXT[issue] ? text.error(issue) : t(issue)}</p>}
-    <div className="automation-row-actions">{step > 1 && <button type="button" className="workspace-action" disabled={busy} onClick={() => move(step - 1)}>{t('Back')}</button>}<button type="submit" className="workspace-action primary-action" disabled={busy || Boolean(actionIssue) || subjectMissing || routeRefused}>{t(busy ? 'Creating automation…' : step === 3 ? 'Create automation' : 'Continue')}</button></div>
+    <div className="automation-row-actions">{editing && <button type="button" className="workspace-action" disabled={busy} onClick={onCreated}>{t('Cancel')}</button>}{step > 1 && <button type="button" className="workspace-action" disabled={busy} onClick={() => move(step - 1)}>{t('Back')}</button>}<button type="submit" className="workspace-action primary-action" disabled={busy || Boolean(actionIssue) || subjectMissing || routeRefused}>{t(busy ? editing ? 'Saving…' : 'Creating automation…' : step === 3 ? editing ? 'Save changes' : 'Create automation' : 'Continue')}</button></div>
   </form>;
 }
 
@@ -638,7 +669,7 @@ function Notifications({ overview, owner, busy, run, wallet, reload }: { reload?
         : overview.telegram.linked ? <p><strong>{t('Telegram')}</strong>{' '}<button type="button" className="workspace-action" disabled={busy} onClick={link.disconnect}>{t('Disconnect Telegram')}</button></p>
           // P06: the account's chat covers only the wallets the account verifiably holds; this one is not among them (nothing to connect here).
           : overview.telegram.account?.linked && !overview.telegram.account.holdsWallet ? <p><strong>{t('Telegram')}:</strong> {t('your FloFi account has a linked chat, but this wallet is not linked to your account, so its automations do not notify there. Link this wallet to your FloFi account to include it.')}</p>
-          : <><p><strong>{t('Telegram')}</strong>{' '}<button type="button" className="workspace-action" disabled={busy} onClick={link.connect}>{t('Connect Telegram')}</button></p>
+          : <><p><strong>{t('Telegram')}</strong>{' '}<button type="button" className="workspace-action primary-action telegram-connect" disabled={busy} onClick={link.connect}>{t('Connect Telegram')}</button></p>
             {telegramCode(link, Boolean(overview.telegram.heldByAccount), t)}</>}
       {link.portfolio?.(busy)}
     </div>
@@ -836,7 +867,7 @@ export function usePendingSignatures(ownerProp: WorkflowOwner | null, proof: Pic
   return { count: current?.count ?? 0, proposals: current?.proposals ?? 0, publish, rules: current?.rules };
 }
 
-export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPropose, openChat, canvas = null, restoring = false, otherWallet = null, openInCanvas }: Partial<AutomationNavigation>) {
+export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPropose, openChat, addAutomation, canvas = null, restoring = false, otherWallet = null, openInCanvas }: Partial<AutomationNavigation>) {
   const { t, language } = useLocale(), text = useAutomationText();
   const owner = useStableOwner(ownerProp);
   const ownerKey = owner ? `${owner.namespace}:${owner.address}` : null;
@@ -1094,12 +1125,16 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
   const routines = (capabilities: CapabilityView | null) => <><div className="automation-choices">{(['SCHEDULED_DCA', 'PRICE_TRIGGER', 'DAILY_WATCH'] as const).map(kind => {
     const available = routineAvailable(capabilities, kind, otherWallet);
     return <button key={kind} type="button" className="automation-choice" disabled={!available} onClick={() => choose(kind, !capabilities)}><span className="automation-choice-icon" aria-hidden="true">{kind === 'SCHEDULED_DCA' ? '↻' : kind === 'PRICE_TRIGGER' ? '↗' : '◎'}</span><strong>{t(KIND_LABEL[kind])}</strong><span>{t(available ? kind === 'SCHEDULED_DCA' ? 'Prepares a buy of a fixed amount every week or every day.' : kind === 'PRICE_TRIGGER' ? 'Prepares a buy or a sell when the price reaches the value you chose.' : 'Tells you regularly how the assets you choose are doing.' : kind === 'SCHEDULED_DCA' ? 'Trade proposals are unavailable under this deployment’s policy.' : 'A verified price source is required on this deployment.')}</span></button>;
-  })}</div>{openChat && <div className="automation-chat-entry"><span className="muted">{t('Prefer to describe?')}</span><button type="button" className="ux-link" onClick={openChat}>{t('Create with chat')}</button></div>}</>;
+  })}</div>{openChat && <div className="automation-chat-entry"><span className="muted">{t('Prefer to describe?')}</span><button type="button" className="ux-link" onClick={openChat}>{t('Create with chat')}</button>
+    {addAutomation && <button type="button" className="ux-link" onClick={addAutomation}>{t('Create in Canvas')}</button>}</div>}</>;
   const verify = proof && owner ? <WalletProof namespace={owner.namespace} proof={proof} automationOwner={owner.address} onDemand={!creating && !canvas}/> : null;
   return <section className="ux-page automations" aria-label={t('Automations')}>
     <header className="ux-page-head"><div><h1>{t('Automations')}</h1>
       <p>{t('Routines that prepare proposals. You review and sign each one.')}</p></div>
       {overview && owner && <span className="automation-session">{t('Wallet session verified')} · <code>{owner.address.slice(0, 6)}…{owner.address.slice(-4)}</code></span>}</header>
+    {enabled && owner && overview && !verificationRequired && <div className="ux-panel"><Notifications key={`${ownerKey}:${accountKey}`} overview={overview} owner={owner} busy={busy} run={run} reload={reloadPrimary}
+                {...perWalletLinks && ownerWallet ? { wallet: t('Notifications for your {0} wallet {1}', ...ownerWallet) } : {}}/>{perWalletLinks && otherKind_ && <Notifications key={`${other!.namespace}:${other!.address}`} reload={reloadOther} overview={otherOverview!} owner={other!} busy={busy} run={runOther}
+                  wallet={t('Notifications for your {0} wallet {1}', ...otherKind_)}/>}</div>}
     {PrivateAutomationPanel && enabled && <details className="ux-panel" onToggle={event => setPrivateOpen(event.currentTarget.open)}>
       <summary className="ux-link">{language === 'PT' ? 'Pagamentos privados' : 'Private payments'}</summary>
       {privateOpen && <Suspense fallback={<p role="status">{language === 'PT' ? 'Carregando…' : 'Loading…'}</p>}>
@@ -1150,24 +1185,19 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
                       : <><div className="delegation-mode" role="radiogroup" aria-label={t('Execution')}>
                         <label><input type="radio" name="automation-mode" checked={mode === 'CONFIRM'} onChange={() => setMode('CONFIRM')}/> {t('Ask every time')}</label>
                         <label><input type="radio" name="automation-mode" checked={mode === 'DELEGATED'} disabled={!proven || !delegationReady || Boolean(delegationBlocked) || creating === 'DAILY_WATCH'} onChange={() => setMode('DELEGATED')}/> {t('Automatic within limits')}</label>
-                      </div><p className="muted">{t(DELEGATION_ERROR_TEXT.EXECUTOR_FUNDED_GAS_RETIRED!)}</p>
+                      </div><p className="muted">{t('Your wallet confirms and pays network fees.')}</p>
                         {mode === 'DELEGATED' && proven && delegationReady && !delegationBlocked ? <DelegatedCreate owner={owner} busy={busy} run={run} onReview={setReview}/>
                           : <CreateForm key={`${ownerKey}:${creating}`} capabilities={overview.capabilities} owner={owner} busy={busy} run={run} onCreated={() => setCreating(null)} initialStep={creationStep} onStepChange={setCreationStep} onDraftChange={setCreationDraft} otherWallet={otherWallet} initial={{ kind: creating, ...(creating === 'PRICE_TRIGGER' && !overview.capabilities.routes.some(r => r.executable || mayOwn(r, otherWallet)) ? { source: 'NONE' as const } : {}), ...creationDraft }}/>}</>}
                   </>}
-                <details className="ux-details automation-availability"><summary>{t('Availability and prices')}</summary><p>{t('Prices: {0}.', overview.capabilities.priceSource === 'chainlink' ? t('Chainlink feeds on Base (read-only)') : overview.capabilities.priceSource === 'fixture' ? t('test fixture (MOCKED)') : t('no price source on this deployment'))}</p>
-                  {overview.capabilities.referencePrices?.length ? <p>{t('{0}: CoinGecko reference price.', overview.capabilities.referencePrices.join(', '))}</p> : null}
-                  {overview.capabilities.tokenPrices && <p>{t('Other tokens: CoinGecko reference price on Solana, Base, Ethereum, Arbitrum One and Robinhood Chain.')}</p>}
-                  {Array.from(new Set(overview.capabilities.routes.filter(r => !r.executable).map(r => r.reason).filter((reason): reason is string => Boolean(reason)))).map(reason => <p key={reason}>{text.error(reason)}</p>)}
-                </details>
               </section>
               <section className="ux-panel" aria-labelledby="automation-rules">
                 <div className="ux-panel-head"><div><h2 id="automation-rules">{t('Your automations')}</h2><span className="ux-count">{live.length + otherLive.length}</span></div>
                   {overview.pending.length + otherPending.length === 0 && <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={() => void refreshAll()}>{t('Refresh')}</button>}</div>
                 {live.length > 0 && otherLive.length > 0 && <p className="muted">{ownerLabel}</p>}
-                {live.length ? <div className="automation-list">{live.map(rule => <RuleCard key={rule.ruleId} rule={rule} busy={busy} run={run} owner={owner}
+                {live.length ? <div className="automation-list">{live.map(rule => <RuleCard capabilities={overview.capabilities} key={rule.ruleId} rule={rule} busy={busy} run={run} owner={owner}
                   onCanvas={openInCanvas && (() => openInCanvas(rule))} onHistory={() => void loadHistory(rule.ruleId)}/>)}</div>
                   : !otherLive.length && !otherNotice && <p className="ux-panel-text">{t('No automations yet. Choose a routine above.')}</p>}
-                {other && otherLive.length > 0 && <><p className="muted">{otherLabel}</p><div className="automation-list">{otherLive.map(rule => <RuleCard key={rule.ruleId} rule={rule} busy={busy} run={runOther} owner={other}
+                {other && otherLive.length > 0 && <><p className="muted">{otherLabel}</p><div className="automation-list">{otherLive.map(rule => <RuleCard capabilities={otherOverview!.capabilities} key={rule.ruleId} rule={rule} busy={busy} run={runOther} owner={other}
                   onHistory={() => void loadHistory(rule.ruleId, other)}/>)}</div></>}
                 {otherNotice}
                 {archived.length + otherArchived.length > 0 && <details className="ux-details automation-archived"><summary>{t('Archived ({0})', String(archived.length + otherArchived.length))}</summary>
@@ -1185,9 +1215,6 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
                 <DelegatedAuthorizations overview={delegation.overview!} owner={owner} busy={busy} run={run} onReview={setReview}/>
               </section>}
               {!showSignatures && recentPanel}
-              <details className="ux-details automation-notification-settings"><summary>{t('Notification settings')}</summary><Notifications key={`${ownerKey}:${accountKey}`} overview={overview} owner={owner} busy={busy} run={run} reload={reloadPrimary}
-                {...perWalletLinks && ownerWallet ? { wallet: t('Notifications for your {0} wallet {1}', ...ownerWallet) } : {}}/>{perWalletLinks && otherKind_ && <Notifications key={`${other!.namespace}:${other!.address}`} reload={reloadOther} overview={otherOverview!} owner={other!} busy={busy} run={runOther}
-                  wallet={t('Notifications for your {0} wallet {1}', ...otherKind_)}/>}</details>
             </>}
   </section>;
 }

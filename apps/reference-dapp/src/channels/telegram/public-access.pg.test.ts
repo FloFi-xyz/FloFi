@@ -14,7 +14,7 @@ import { claimApproval, PlatformRefusal, type WalletRef } from '../../platform/i
 import { approvalSurface } from '../../server/approval-surface.ts';
 import { recordingRuntime } from '../core/engine.test-harness.ts';
 import type { ChannelInterpreter } from '../core/conversation.ts';
-import { botApi, telegramEnv, telegramRequest, textUpdate } from './fixtures.test-harness.ts';
+import { botApi, telegramEnv, telegramRequest, textUpdate, visibleText } from './fixtures.test-harness.ts';
 import { handleTelegramWebhook } from './handler.ts';
 
 const OWNER = '0x1111111111111111111111111111111111111111', STRANGER_WALLET = '0x3333333333333333333333333333333333333333';
@@ -36,7 +36,7 @@ function deployment(overrides: Record<string, string | undefined> = {}, interpre
     return { status: response.status, code: (await response.json() as { code: string }).code };
   };
   const to = (user: number) => api.delivered().filter(call => Number(call.params.chat_id) === user)
-    .map(call => String(call.method === 'sendPhoto' ? call.params.caption : call.params.text));
+    .map(call => visibleText(call)!);
   const surface = () => approvalSurface(f.env, () => undefined, { host, runtime });
   return { ...f, api, calls, logs, say, to, surface };
 }
@@ -48,9 +48,9 @@ describe('BUILD-TELEGRAM-PUBLIC-001 public Telegram access (PostgreSQL, Bot API 
   it('a person nobody authorized starts with /start, gets a proposal and continues in FloFi with their own wallet only', async () => {
     const d = deployment();
     expect(await d.say('/start', STRANGER)).toEqual({ status: 200, code: 'ACCEPTED' });
-    expect(d.to(STRANGER)).toEqual([expect.stringMatching(/^FloFi \(automated assistant\)/), expect.stringMatching(/^What I can do/)]);
+    expect(d.to(STRANGER)).toEqual([expect.stringMatching(/^Hi! I set up swaps, transfers and alerts on 5 networks\.\nYou review and sign in FloFi, never here\. .*\nSupport: support@flofi\.test$/)]);
     await d.say(`supply 100 USDC to Aave on Base Sepolia beneficiary ${STRANGER_WALLET}`, STRANGER);
-    expect(d.to(STRANGER).at(-1)).toMatch(/^Workflow ready\.[\s\S]*nothing is authorized/);
+    expect(d.to(STRANGER).at(-1)).toMatch(/^Supply ready\. Review and sign in FloFi\./);
     const url = d.api.lastLink()!;
     expect(url).toMatch(/^http:\/\/127\.0\.0\.1:3100\/approve#flofi_chs_[A-Za-z0-9_-]{43}$/);
     const secret = decodeURIComponent(new URL(url).hash.slice(1));
@@ -64,8 +64,8 @@ describe('BUILD-TELEGRAM-PUBLIC-001 public Telegram access (PostgreSQL, Bot API 
     expect(d.calls).not.toContain('EXECUTION_PATH');
     // A second stranger is an independent conversation that receives only its own replies.
     await d.say('/start', SECOND_STRANGER);
-    expect(d.to(SECOND_STRANGER)).toEqual([expect.stringMatching(/^FloFi \(automated assistant\)/), expect.stringMatching(/^What I can do/)]);
-    expect(d.to(SECOND_STRANGER).join('\n')).not.toContain('Workflow ready');
+    expect(d.to(SECOND_STRANGER)).toEqual([expect.stringMatching(/^Hi! I set up swaps, transfers and alerts on 5 networks\.\nYou review and sign in FloFi, never here\. .*\nSupport: support@flofi\.test$/)]);
+    expect(d.to(SECOND_STRANGER).join('\n')).not.toContain('Supply ready');
     // Logs never carry a user id, a wallet, message text or the link.
     expect(d.logs.join('\n')).not.toMatch(new RegExp(`${STRANGER}|${STRANGER_WALLET}|flofi_chs_|supply 100`));
   });
@@ -73,7 +73,7 @@ describe('BUILD-TELEGRAM-PUBLIC-001 public Telegram access (PostgreSQL, Bot API 
   it('admits an unlisted stranger without a public-mode override', async () => {
     const d = deployment({ FLOFI_TELEGRAM_ACCESS_MODE: undefined });
     expect(await d.say('/start', STRANGER)).toEqual({ status: 200, code: 'ACCEPTED' });
-    expect(d.to(STRANGER)).toEqual([expect.stringMatching(/^FloFi \(automated assistant\)/), expect.stringMatching(/^What I can do/)]);
+    expect(d.to(STRANGER)).toEqual([expect.stringMatching(/^Hi! I set up swaps, transfers and alerts on 5 networks\.\nYou review and sign in FloFi, never here\. .*\nSupport: support@flofi\.test$/)]);
   });
 
   it('bounds admission per sender first, then globally, before anything is stored, and says nothing about who was limited', async () => {
@@ -107,7 +107,7 @@ describe('BUILD-TELEGRAM-PUBLIC-001 public Telegram access (PostgreSQL, Bot API 
     expect(modelCalls).toBe(1);
     expect(d.to(SECOND_STRANGER).at(-1)).toMatch(/handling too many requests/);
     await d.say(`supply 100 USDC to Aave on Base Sepolia beneficiary ${STRANGER_WALLET}`, SECOND_STRANGER);
-    expect(d.to(SECOND_STRANGER).at(-1)).toMatch(/^Workflow ready\./);
+    expect(d.to(SECOND_STRANGER).at(-1)).toMatch(/^Supply ready\./);
     expect(modelCalls).toBe(1);
   });
 });

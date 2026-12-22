@@ -1557,7 +1557,7 @@ export const DOCS: Readonly<Record<SiteLanguage, { readonly pages: readonly DocP
           "Peça com as suas palavras. O FloFi monta e confere o fluxo (com uma prévia somente leitura quando disponível) e envia um único link de aprovação. Abra-o, conecte a mesma carteira, confira a simulação nova e confirme na carteira. Nada mais assina por você."
          ],
          [
-          "Acompanhe pela mesma conversa: pergunte “concluiu?” ou toque em Ver status no Telegram. Os detalhes aparecem depois que você compartilhar o status no FloFi (desligado por padrão). Só um resultado reconciliado conta como concluído; um status pendente ou desconhecido nunca é dado como concluído."
+          "Acompanhe pela mesma conversa: pergunte “concluiu?” ou, depois de assinar, toque em Ver status no Telegram. Os detalhes aparecem depois que você compartilhar o status no FloFi (desligado por padrão). Só um resultado reconciliado conta como concluído; um status pendente ou desconhecido nunca é dado como concluído."
          ]
         ]
        },
@@ -1566,7 +1566,7 @@ export const DOCS: Readonly<Record<SiteLanguage, { readonly pages: readonly DocP
         "tone": "info",
         "title": "Taxas, cancelamento e revogação de acesso",
         "text": [
-         "A mesma política de taxas do FloFi vale em todos os canais: a revisão na página de assinatura mostra os custos de rede e a taxa do FloFi, indicando se é cobrada, antes de você confirmar; os canais não cobram taxa extra. Cancele um pedido que ainda não chegou ao fluxo de assinatura do FloFi (peça ao assistente para cancelar, ou toque em Cancelar pedido no Telegram); depois disso, rejeite o pedido na carteira. Remova uma carteira vinculada ou retire pedidos na página Ligações (Connections), desconecte o conector no ChatGPT ou Claude e envie PARAR ao bot do Telegram."
+         "A mesma política de taxas do FloFi vale em todos os canais: a revisão na página de assinatura mostra os custos de rede e a taxa do FloFi, indicando se é cobrada, antes de você confirmar; os canais não cobram taxa extra. Cancele um pedido que ainda não chegou ao fluxo de assinatura do FloFi (peça ao assistente para cancelar, ou toque em Cancelar no Telegram); depois disso, rejeite o pedido na carteira. Remova uma carteira vinculada ou retire pedidos na página Ligações (Connections), desconecte o conector no ChatGPT ou Claude e envie PARAR ao bot do Telegram."
         ]
        }
       ]
@@ -3623,7 +3623,7 @@ export const DOCS: Readonly<Record<SiteLanguage, { readonly pages: readonly DocP
           "Ask in your own words. FloFi composes and checks the workflow (with a read-only preview where available), then sends one approval link. Open it, connect the same wallet, check the fresh simulation and confirm in your wallet. Nothing else signs for you."
          ],
          [
-          "Track it from the same chat: ask “did it complete?” or tap Check status in Telegram. Run details appear after you share run status in FloFi (off by default). Only a reconciled result counts as done; a pending or unknown status is never reported as complete."
+          "Track it from the same chat: ask “did it complete?” or, once it is signed, tap Check status in Telegram. Run details appear after you share run status in FloFi (off by default). Only a reconciled result counts as done; a pending or unknown status is never reported as complete."
          ]
         ]
        },
@@ -3632,7 +3632,7 @@ export const DOCS: Readonly<Record<SiteLanguage, { readonly pages: readonly DocP
         "tone": "info",
         "title": "Fees, cancelling and revoking access",
         "text": [
-         "The same FloFi fee policy applies in every channel: the review in the signing page shows the network costs and the FloFi fee with whether it is charged, before you confirm; channels add no fee. Cancel a request that has not reached your FloFi signing flow yet (ask your assistant to cancel it, or tap Cancel request in Telegram); after that, reject the wallet prompt. Remove a linked wallet or withdraw requests on the Connections page, disconnect the connector in ChatGPT or Claude, and send STOP to the Telegram bot."
+         "The same FloFi fee policy applies in every channel: the review in the signing page shows the network costs and the FloFi fee with whether it is charged, before you confirm; channels add no fee. Cancel a request that has not reached your FloFi signing flow yet (ask your assistant to cancel it, or tap Cancel in Telegram); after that, reject the wallet prompt. Remove a linked wallet or withdraw requests on the Connections page, disconnect the connector in ChatGPT or Claude, and send STOP to the Telegram bot."
         ]
        }
       ]

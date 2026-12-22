@@ -8,7 +8,7 @@ import { resetNetworkCatalogs } from '../domain/asset-catalogs.ts';
 import { baseCatalog } from '../server/base-mainnet.test-harness.ts';
 import { routeStrategy, tradedMintOf } from './assets.ts';
 import { bindStrategy, prepareBoundCatalog, prepareTokenCatalog } from './binding.ts';
-import { notificationText } from './copy.ts';
+import { notificationReply, notificationText } from './copy.ts';
 import { validateAutomationInput } from './definition.ts';
 import { evaluateRule } from './evaluator.ts';
 import { actionText, usd } from './explain.ts';
@@ -275,6 +275,21 @@ describe('what a person reads', () => {
     expect(en).toContain('\nWallet: Solana So1a…1111\n');
     expect(pt).toContain('\nCarteira: Solana So1a…1111\n');
     expect(pt).toContain('preço de referência da CoinGecko');
+  });
+});
+
+describe('the daily watch in a chat', () => {
+  const rule = { name: 'Ronda', owner: { namespace: 'eip155', address: '0x90f5' + 'a'.repeat(32) + 'd303' }, definition: {} } as unknown as RuleRecord;
+  const asset = (name: string, priceUsd: string | null, previousPriceUsd: string | null) => ({ asset: name, priceUsd, previousPriceUsd, ...priceUsd ? { source: 'CHAINLINK', evidence: 'PUBLIC_READ_ONLY' } : { code: 'UNAVAILABLE' } });
+  const occurrence = { kind: 'WATCH', strategy: null, observation: { assets: [asset('ETH', '1469.55', '1482.3'), asset('SOL', '57.5', '60.15')] } } as unknown as OccurrenceRecord;
+  it('is a bold heading with the wallet, one monospaced price per line in the conversation\'s separators, and the source once', () => {
+    expect(notificationReply('PT', rule, occurrence)).toEqual({ text: 'Ronda de hoje · 0x90f5…d303\nETH $1.469,55 (−0,86%)\nSOL $57,50 (−4,41%)\nPreços: Chainlink',
+      format: { title: 'Ronda de hoje · 0x90f5…d303', mono: ['ETH $1.469,55 (−0,86%)', 'SOL $57,50 (−4,41%)'] } });
+    expect(notificationText('EN', rule, occurrence)).toBe('Today’s watch · 0x90f5…d303\nETH $1,469.55 (−0.86%)\nSOL $57.50 (−4.41%)\nPrices: Chainlink');
+  });
+  it('says when a price could not be read, and names no source for it', () => {
+    const none = { ...occurrence, observation: { assets: [asset('ETH', null, '1482.3')] } } as unknown as OccurrenceRecord;
+    expect(notificationText('PT', rule, none)).toBe('Ronda de hoje · 0x90f5…d303\nETH: sem preço agora');
   });
 });
 

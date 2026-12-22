@@ -753,7 +753,7 @@ async function managedAccount(page: Page, google: string) {
   await page.goto(MANAGED_ORIGIN + '/login');
   await (await signInMethod(page, 'Google')).click();
   await expect(page).toHaveURL(/\/(app|onboarding\/wallets)$/);
-  await page.goto(MANAGED_ORIGIN + '/onboarding/wallets');
+  await page.goto(MANAGED_ORIGIN + '/onboarding/wallets?create=1');
   const card = page.locator('section[data-ecosystem="solana"]');
   const create = card.getByRole('button', { name: /Create wallet/ });
   const owner = card.locator('[data-wallet-address]').first();

@@ -32,7 +32,7 @@
 .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* The start of a conversation: the same icon, at the top right of the workspace. */
-.home { position: absolute; top: 16px; right: 16px; z-index: 2; }
+.home { display: flex; gap: 8px; position: absolute; top: 16px; right: 16px; z-index: 2; }
 @media (max-width: 900px) { .home { top: 12px; right: 12px; } }
 @media (prefers-reduced-motion: reduce) { .icon { transition: none; } }
 @media (forced-colors: active) { :global([data-appv2]) .icon { border-color: ButtonText; } }

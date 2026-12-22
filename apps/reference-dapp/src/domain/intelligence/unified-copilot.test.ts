@@ -11,7 +11,7 @@ import { setActiveNetworkScope } from '../network-scope';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from './intelligence.test-harness';
 import { SAVED_RECIPIENT_MARKER, savedRecipientLabel, type SavedRecipient } from '../saved-recipients';
 import { FIXTURE } from '../copilot-test-fixtures';
-import { automationCreated } from '../copilot-conversation';
+import { automationCreated, restorableCopilot, restoredCopilot, startTurn } from '../copilot-conversation';
 
 beforeAll(registerFixtureCatalogs);
 afterAll(() => { resetNetworkCatalogs(); setActiveNetworkScope(null); });
@@ -66,6 +66,61 @@ describe('Journey A — conversational swap with typos', () => {
 });
 
 describe('Journey B — DeFi education during authoring', () => {
+  it.each(['não quero mais a pool', 'cancel the pool', 'discard my request', 'deixa pra lá'])('closes the pending request locally on %s', words => {
+    const s = mainnet('PT');
+    s.say('quero trocar ETH por USDC para a pool', intent.action(act.swap({ network: 'ARBITRUM', inputAsset: 'ETH', outputAsset: 'USDC' }), 'PT'));
+    expect(s.state.draft).toBeTruthy();
+    expect(s.say(words)!.options).toEqual([]);
+    expect(s.state).toMatchObject({ draft: null, segment: [], transcript: [] });
+    expect(s.say('O que é slippage?')!.options).not.toContain('Continuar meu pedido');
+  });
+  it.each(['não quero mais a pool de USDG/NVDA', 'não quero mais essa pool de liquidez', 'pode cancelar o pedido, por favor', 'quero cancelar', 'não quero mais fazer a pool',
+    'I don’t want the USDG/NVDA pool anymore', 'I want to cancel this request', 'please cancel the NVDA liquidity request'])('reads the everyday cancellation “%s” of a pool request', words => {
+    const s = mainnet('PT');
+    s.say('quero colocar liquidez na pool USDG/NVDA trocando ETH por USDC', intent.action(act.swap({ network: 'ARBITRUM', inputAsset: 'ETH', outputAsset: 'USDC' }), 'PT'));
+    expect(s.state.draft).toBeTruthy();
+    s.say(words);
+    expect(s.state).toMatchObject({ draft: null, segment: [], transcript: [] });
+  });
+  it.each(['não quero mais a pool de ETH quero de SOL', 'não cancela', 'don’t cancel', 'cancela minha automação', 'cancel my SOL transfer', 'não quero mais a pool de BONK', 'cancel the transaction'])(
+    'keeps the open request on “%s”: a new wish, a refusal to cancel or another subject is never read as its cancellation', words => {
+      const s = mainnet('PT');
+      s.say('quero colocar liquidez na pool USDG/NVDA trocando ETH por USDC', intent.action(act.swap({ network: 'ARBITRUM', inputAsset: 'ETH', outputAsset: 'USDC' }), 'PT'));
+      const started = startTurn(s.state, words, { ...s.env(), agent: true });
+      expect(started.kind === 'LOCAL' ? started.next.draft : s.state.draft).toBeTruthy();
+      expect(started.kind === 'LOCAL' && /Descartei|dismissed/.test(started.reply.text)).toBe(false);
+    });
+  it.each(['cancela, troca ETH por USDC', 'cancel, swap ETH for USDC', 'esquece a troca, compra ETH', 'esquece a troca compra ETH', 'cancela a troca de USDC por ETH e troca ETH por USDC'])(
+    'never drops the new request in “%s” with the old one', words => {
+      const s = mainnet('PT');
+      s.say('trocar 0.1 USDC por ETH', intent.action(act.swap({ inputAsset: 'USDC', outputAsset: 'ETH', amount: '0.1' }), 'PT'));
+      expect(s.state.draft).toBeTruthy();
+      const started = startTurn(s.state, words, { ...s.env(), agent: true });
+      expect(started.kind === 'LOCAL' && /Descartei|dismissed/.test(started.reply.text)).toBe(false);
+    });
+  it('closes a swap on its own words, and leaves a request of several steps open when only one step is named', () => {
+    for (const words of ['cancela a troca de USDC por ETH', 'ok, cancela a troca, por favor', 'cancela, não quero mais']) {
+      const s = mainnet('PT');
+      s.say('trocar 0.1 USDC por ETH', intent.action(act.swap({ inputAsset: 'USDC', outputAsset: 'ETH', amount: '0.1' }), 'PT'));
+      expect(s.say(words)!.text, words).toBe('Descartei o pedido pendente.');
+    }
+    const steps = mainnet('PT');
+    steps.say('trocar 1 USDC por ETH e depois enviar para meu amigo', intent.action(act.swap({ inputAsset: 'USDC', outputAsset: 'ETH', amount: '1' }), 'PT'));
+    const one = startTurn(steps.state, 'cancela o envio', { ...steps.env(), agent: true });
+    expect(one.kind === 'LOCAL' && /Descartei/.test(one.reply.text)).toBe(false);
+    expect(steps.say('pode cancelar o pedido')!.text).toBe('Descartei o pedido pendente.');
+  });
+  it('reopens an aside with one draft and drops its restore payload on agent cancellation', () => {
+    const s = mainnet('EN');
+    s.say('swap ETH to USDC on Arbitrum One', intent.action(act.swap({ network: 'ARBITRUM', inputAsset: 'ETH', outputAsset: 'USDC' })));
+    s.say('What is slippage?');
+    const saved = restoredCopilot(restorableCopilot(s.state));
+    expect(saved).not.toBeNull();
+    const cancelled = startTurn(saved!.state, 'I don’t want the swap anymore', { ...s.env(), agent: true });
+    if (cancelled.kind !== 'LOCAL') throw new Error('cancellation left the client');
+    expect(restorableCopilot(cancelled.next)).toBeNull();
+    expect(cancelled.next.marketOrder).toBeNull();
+  });
   it('explains slippage, then more simply, keeps the open swap, and "agora continua o swap" resumes it with every value kept', () => {
     const s = mainnet('PT');
     const asked = s.say('quero trocar ETH por USDC na Arbitrum One', intent.action(act.swap({ network: 'ARBITRUM', inputAsset: 'ETH', outputAsset: 'USDC' }), 'PT'))!;
@@ -77,6 +132,8 @@ describe('Journey B — DeFi education during authoring', () => {
     expect(explained.notes).toContain(`Seu pedido continua aberto — ${question}`);
     expect(explained.options).toContain('Continuar meu pedido');
     const simpler = s.say('Não entendi.')!;
+    expect(simpler.options).not.toContain('Continuar meu pedido');
+    expect(simpler.notes).not.toContain(`Seu pedido continua aberto — ${question}`);
     expect(simpler.text).toMatch(/^Slippage é o quanto o preço pode mudar/);
     expect(s.say('Me dá um exemplo')!.text).toMatch(/^Exemplo ilustrativo/);
     // No model was called for any of these, and the draft is exactly the one FloFi asked about.

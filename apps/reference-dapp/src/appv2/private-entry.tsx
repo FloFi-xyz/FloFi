@@ -85,7 +85,7 @@ export default function PrivateEntry({ canvas, header }: { canvas?: boolean; hea
   // Waiting for the wallet the ghost keeps its focus (aria-disabled, never disabled) and states, in one short line, where to sign.
   // BUILD-FLOFI-PRODUCT-POLISH-006 (P02): the one short line while the wallet confirms the private account (the signed message is unchanged).
   const waiting = busy ? pt ? 'Confirme carteira privada' : 'Confirm private wallet' : reason === 'verify' ? answering : null;
-  return <div className={canvas ? styles.access : header ? styles.header : styles.home} data-private-access=""
+  return <div className={canvas ? styles.access : header ? styles.header : styles.access} data-private-access=""
     onKeyDown={event => { if (event.key === 'Escape' && note) { event.stopPropagation(); close(); } }}>
     <button ref={button} type="button" className={`${styles.icon} ${styles.ghost}`} data-tour={canvas ? 'private' : undefined} data-private-entry="" data-active={active || undefined}
       aria-expanded={active ? undefined : Boolean(note) && !waiting} aria-controls={note && !waiting ? panel : undefined}

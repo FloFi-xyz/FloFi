@@ -71,7 +71,7 @@ describe('channel run notices (P0 universal execution)', () => {
       const notice = (language: 'EN' | 'PT') => notices(waiting, language).filter(n => n.key.includes(':step:1:'));
       for (const [language, words] of [['EN', en], ['PT', pt]] as const) {
         expect(status(waiting, language)).toContain(words);
-        expect(notice(language)).toEqual([{ key: expect.stringMatching(OUTBOX_KEY), text: expect.stringContaining(words) }]);
+        expect(notice(language)).toEqual([{ key: expect.stringMatching(OUTBOX_KEY), text: expect.stringContaining(words), status: true }]);
         expect(notice(language)[0]!.text).not.toMatch(/Receipt:|Recibo:|✅/);
         expect(status({ ...waiting, stepsVisible: false }, language)).not.toContain(words);
       }
@@ -156,7 +156,7 @@ describe('channel run notices (P0 universal execution)', () => {
     const waiting = runOf({ currentStep: 0, nextAction: 'OWNER_CONFIRMS_BATCH', groups: [group(0, [0, 1], 'AUTHORIZED'), group(1, [2, 2], 'PLANNED')] });
     const due = notices(waiting).filter(n => n.key.includes(':batch-answered:'));
     expect(due).toEqual([{ key: `notify:${handoff.handoffId}:wfr:batch-answered:0`, text: 'Your wallet answered the batch request for steps 1–2; FloFi has not recorded its '
-      + `transactions yet. If FloFi is not open, open it so your wallet can report them and FloFi can reconcile them: ${CONTINUE}\nDo not send the batch again: it may already have executed.` }]);
+      + `transactions yet. If FloFi is not open, open it so your wallet can report them and FloFi can reconcile them: ${CONTINUE}\nDo not send the batch again: it may already have executed.`, status: true }]);
     expect(due[0]!.key).toMatch(OUTBOX_KEY);
     const pt = notices(waiting, 'PT').find(n => n.key.includes(':batch-answered:'))!.text;
     expect(pt).toContain('A sua carteira respondeu ao pedido do lote das etapas 1–2');
@@ -269,7 +269,7 @@ describe('channel run notices (P0 universal execution)', () => {
     const sent = new Set<string>(), deliver = (at: string) => answered(waiting(validUntil), at).filter(n => !sent.has(n.key) && (sent.add(n.key), true));
     expect(deliver('2026-11-09T10:10:00.000Z')).toEqual([{ key: `notify:${handoff.handoffId}:wfr:batch-answered:0`, text: 'Your wallet answered the batch request for '
       + `steps 1–2; FloFi has not recorded its transactions yet. If FloFi is not open, open it so your wallet can report them and FloFi can reconcile them: ${CONTINUE}\n`
-      + 'Do not send the batch again: it may already have executed.' }]);
+      + 'Do not send the batch again: it may already have executed.', status: true }]);
     expect(deliver('2026-11-09T10:10:20.000Z')).toEqual([]);
     expect(deliver('2026-11-09T11:00:00.000Z')).toEqual([]);
     expect(answered(waiting(validUntil), '2026-11-09T10:12:00.000Z', 'PT')[0]!.text).toContain(CONTINUE);

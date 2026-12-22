@@ -160,7 +160,7 @@ import { WorkflowVerification } from './saved-workflows';
 import { CanvasAutomationAction } from './canvas-automation-card';
 import { CanvasAutomationContext, openRuleInCanvas, useCanvasAutomationController } from '../state/canvas-automation';
 import { BuildEntry } from './build-entry';
-import { usePrivateMode } from '../appv2/canvas-state';
+import { openCanvas, usePrivateMode } from '../appv2/canvas-state';
 import { beginAnew } from '../appv2/visit-recovery';
 import { BUILD_ENTRY, buildEntryFresh, buildEntryLanding } from '../domain/build-entry';
 import { editorOverview, EMPTY_EDITOR_OVERVIEW, type EditorOverview } from '../domain/editor-overview';
@@ -216,6 +216,7 @@ export type ShellView = {
    */
   readonly drafts?: readonly { readonly id: string; readonly action: string; readonly provider: string; readonly chain: string; readonly amount: string | null; readonly pair: string | undefined }[];
   /** The existing actions, unchanged: the sidebar's and Dashboard's "New workflow", the Canvas's "Save", and the sections of the workspace. */
+  readonly addAutomation?: (() => void) | undefined;
   newConversation(): void; saveWorkflow(): void; navigate(path: string): void; setTab(section: ProductSection): void;
   /** The existing header (wallet identity, network attention, Settings) with a wallet presentation, the notices above the page, and the page's own content. */
   topBar(wallet: (view: TopBarWalletView) => ReactNode): ReactNode; readonly notices: ReactNode; readonly body: ReactNode;
@@ -1310,6 +1311,11 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     editing: id => amountInputs[id] !== undefined || Boolean(cryptoSelections[id] || proposal?.authoringId === id || (proposal && 'nodeId' in proposal.command && proposal.command.nodeId === id)),
     owner: pageOwner, enabled: automationsReady && surface === 'workspace', paused: editingPaused,
     visible: tab === 'Build' && !secondaryRoute && !dashboardRoute });
+  const addAutomation = canvasAutomation.available && !canvasAutomation.paused ? () => {
+    canvasAutomation.add(null);
+    openCanvas();
+    setTab('Build');
+  } : undefined;
   // BUILD-FLOFI-EXECUTION-UX-RELIABILITY-001 (EXEC-02): while editing is paused, the Canvas header states the execution's own status (from the same
   // authoritative lifecycle Execute and the Assistant read), never the authoring state that invites a new simulation.
   const canvasRunStatus = !editingPaused ? null : liveExecution && !isFinalExecutionResult(liveExecution) ? liveExecution.label
@@ -1445,11 +1451,11 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
         wallet={{ ...reviewBinding.wallet, account: pageOwner.address }} context={context} runId={null} build={() => setTab('Build')} execute={() => setTab('Execute')} navigate={navigate ?? (() => undefined)}
         openWorkflow={{ names: new Map(pageLibrary.list?.items.map(item => [item.workflowId, item.name] as const) ?? []), open: id => { void reopenWorkflow(id, pageLibrary); } }} signInPrompt={pageLibrary.error === 'WALLET_SESSION_REQUIRED'}/> : undefined }}
       automations={{ onOverview: signatures.publish, owner: pageOwner, restoring: pageRestoring, proof: pageProof, otherWallet: { kind: otherKind, owner: otherOwner, proof: otherProof },
-        openChat: () => setTab(BUILD_ENTRY), onPropose: command => { propose({ ...command, baseRevision: state.workflow.revision }); setTab('Build'); },
+        addAutomation, openChat: () => setTab(BUILD_ENTRY), onPropose: command => { propose({ ...command, baseRevision: state.workflow.revision }); setTab('Build'); },
         openInCanvas: pageOwner ? rule => { openRuleInCanvas(state.workflow, rule, pageOwner); setTab('Build'); navigate?.('/app'); } : undefined,
         canvas: automateCanvas ? { workflow: state.workflow, name: workflowName, dismiss: () => setAutomateCanvas(false) } : null }}/>;
   // APPV2: what an optional presentation receives (see `ShellView`). Built only when one is given; nothing below changes without it.
-  const shellView = (area: ShellArea, body: ReactNode, parts: Pick<ShellView, 'footer' | 'mobilePane' | 'portfolio' | 'chat' | 'saveStatus'> = {}): ShellView => ({ area, interactive: interactive && conversationBinding?.id !== HYDRATING_CONVERSATION, pathname: pathname ?? null, tab,
+  const shellView = (area: ShellArea, body: ReactNode, parts: Pick<ShellView, 'footer' | 'mobilePane' | 'portfolio' | 'chat' | 'saveStatus'> = {}): ShellView => ({ area, addAutomation, interactive: interactive && conversationBinding?.id !== HYDRATING_CONVERSATION, pathname: pathname ?? null, tab,
     manualSimulation: simulationSource.kind === 'universal' || (simulationSource.kind === 'router' && !routerState.session), workflowStarted: repeatStarted,
     workflowName, steps: orderedActions.length,
     plan: orderedActions.map(node => { const card = composerSummary(state.workflow, node, context);

@@ -89,9 +89,10 @@ async function emailSignIn(page: Page, email: string) {
   await page.getByLabel(/Enter the 6-digit code/).fill(EMAIL_CODE);
   await page.getByRole('button', { name: 'Verify and continue' }).click();
 }
-/** A new account's wallet onboarding: create its Solana wallet, then continue (back to /board after "Board now"). */
+/** Sign-in goes straight to the requested page; the account then creates its Solana wallet on the page Credentials links, and continues. */
 async function createSolanaWalletAndContinue(page: Page) {
-  await expect(page).toHaveURL(/\/onboarding\/wallets$/);
+  await expect(page).toHaveURL(/\/board/);
+  await page.goto('/onboarding/wallets?create=1');
   const card = page.locator('section[data-ecosystem="solana"]'), create = card.getByRole('button', { name: /Create wallet/ });
   await expect.poll(async () => await card.getByRole('group', { name: /Wallet created/ }).count() > 0 || await create.isEnabled()).toBe(true);
   if (await card.getByRole('group', { name: /Wallet created/ }).count() === 0) await create.click();
@@ -106,7 +107,7 @@ async function createSolanaWalletAndContinue(page: Page) {
 async function signInFromBoard(page: Page, email: string) {
   await page.goto('/login?returnTo=%2Fboard');
   await emailSignIn(page, email);
-  // Signed in only once FloFi has left sign-in (to /board, or wallet onboarding for a new account).
+  // Signed in only once FloFi has left sign-in (straight to /board, for a new account too).
   await expect(page).not.toHaveURL(/\/login/);
   await page.waitForLoadState('load');
 }
@@ -336,8 +337,8 @@ test('Now boarding: an example route fills the request; "Board now" signs a list
   await page.getByRole('button', { name: 'Board now' }).click();
   await expect(page).toHaveURL(/\/login\?returnTo=%2Fboard%3Fboard%3D1$/);
   await emailSignIn(page, ANA);
-  // A new account adds its wallet first, then comes back to /board, which checks the list and opens /app.
-  await createSolanaWalletAndContinue(page);
+  // A new account goes directly back to the requested board without wallet setup.
+  await expect(page.getByRole('heading', { name: 'Add your wallets' })).toHaveCount(0);
   await expect(page).toHaveURL(/\/app$/);
   await expect(page.locator('[data-appv2][data-area="chat"] textarea')).toHaveValue(ETH_SOL);
   expect(await events('board_click')).toBe(1);
@@ -438,8 +439,9 @@ test('a real simulation issues the boarding pass: Founding seat #001, the real r
   await privy(page, { email: ANA });
   await signInFromBoard(page, ANA);
   await expect(page).toHaveURL(/\/board$/);
-  const owner = (await query<{ address: string }>(`SELECT w.address FROM flofi_account_wallets w JOIN flofi_account_identities i ON i.account_id = w.account_id
-    AND i.tenant_id = w.tenant_id WHERE i.subject = $1 AND w.ecosystem = 'SOLANA'`, [ANA]))[0]!.address;
+  // Sign-in no longer stops at wallet setup, and this engineering scope does not provision in /app: the account creates its wallet from Credentials' page.
+  const owner = await createSolanaWalletAndContinue(page);
+  await page.goto('/board');
   // No pass without the server's own record of a simulation: a request naming any workflow (or carrying a route) is refused.
   const forged = await page.evaluate(async () => (await fetch('/api/board/pass', { method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ workflowId: 'forged' }) })).json());

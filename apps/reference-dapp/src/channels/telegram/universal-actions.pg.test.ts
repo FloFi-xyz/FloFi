@@ -52,14 +52,13 @@ const keyboardOf = (call: { params: Record<string, unknown> }) => {
 const actions = (strategy: unknown) => JSON.stringify(strategy).match(/"action":"[a-z_]+"/g) ?? [];
 
 describe('BUILD-FLOFI-UNIVERSAL-CHANNELS-001 Telegram approval actions (PostgreSQL, Bot API double, MOCKED owner flows)', () => {
-  it('the approval message has the URL button first, then status / add another action / cancel; taps run the typed commands', async () => {
+  it('the approval message has the URL button first, then add step / cancel; taps, an older message\'s Check status included, run the typed commands', async () => {
     const d = await deployment();
     await d.say(SWAP);
     const approval = [...d.api.delivered()].reverse().find(call => keyboardOf(call)?.inline_keyboard[0]?.[0]?.url)!;
     const keyboard = keyboardOf(approval)!;
-    expect(keyboard.inline_keyboard[0]).toEqual([{ text: 'Authorize', url: expect.stringMatching(/\/approve#flofi_chs_/) }]);
-    expect(keyboard.inline_keyboard.slice(1).flat().map(b => [b.text, b.callback_data])).toEqual([['Check status', 'act:status'], ['Add another action', 'act:add'],
-      ['Cancel request', 'act:cancel']]);
+    expect(keyboard.inline_keyboard[0]).toEqual([{ text: 'Review and sign', url: expect.stringMatching(/\/approve#flofi_chs_/) }]);
+    expect(keyboard.inline_keyboard.slice(1).flat().map(b => [b.text, b.callback_data])).toEqual([['Add step', 'act:add'], ['Cancel', 'act:cancel']]);
     const replies = d.api.texts().length;
     await d.tap('act:status');
     expect(d.api.texts().length).toBeGreaterThan(replies);

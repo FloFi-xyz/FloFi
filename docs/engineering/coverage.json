@@ -5901,7 +5901,8 @@
         "packages/cloud-runtime/optional-migrations/0044_account_notification_links.sql",
         "packages/cloud-runtime/optional-migrations/0045_privacy_journal.sql",
         "packages/cloud-runtime/optional-migrations/0045_flight_followups.sql",
-        "packages/cloud-runtime/optional-migrations/0047_telegram_portfolio_grants.sql"
+        "packages/cloud-runtime/optional-migrations/0047_telegram_portfolio_grants.sql",
+        "packages/cloud-runtime/optional-migrations/0048_automation_edits.sql"
       ],
       "suites": [
         "app.learning.automatic",

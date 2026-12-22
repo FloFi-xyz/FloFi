@@ -228,7 +228,10 @@ export function statusReplies(language: ChannelLanguage, found: { readonly hando
   return [text(lines.join('\n'))];
 }
 
-export type PlannedNotification = { readonly key: string; readonly text: string };
+/** A status button names the approval it is about, so it still answers after an idle conversation's state was erased (read only for its own conversation). */
+export const statusAction = (approvalId: string) => `act:status:${approvalId}`;
+/** `status`: something was signed and is not over, so the notice offers "Check status" (where the provider has buttons). */
+export type PlannedNotification = { readonly key: string; readonly text: string; readonly status?: true };
 /**
  * Notifications due for a handoff's progress, each with a stable key (so a repeated check never sends twice): "loaded in FloFi" once
  * the owner claimed it and shares status, then each recorded lifecycle state once and its terminal outcome once. `done` once nothing more can
@@ -245,7 +248,10 @@ export function plannedNotifications(language: ChannelLanguage, handoff: Handoff
   { readonly due: readonly PlannedNotification[]; readonly done: boolean } {
   const m = channelCopy(language), due: PlannedNotification[] = [];
   // BUILD-CHAT-E2E-001: a running workflow outlives its approval link's own window, so its run decides (not the link's expiry).
-  if (progress.workflowRun) return workflowNotifications(language, handoff, progress.workflowRun, now, origin);
+  if (progress.workflowRun) {
+    const planned = workflowNotifications(language, handoff, progress.workflowRun, now, origin);
+    return planned.done || progress.workflowRun.state === 'PENDING' ? planned : { ...planned, due: planned.due.map(n => ({ ...n, status: true as const })) };
+  }
   if (ENDED.has(progress.status)) return { due, done: true };
   if (!handoff.shareStatus || (progress.status !== 'CLAIMED' && progress.status !== 'APPLIED')) return { due, done: false };
   if (!native) due.push({ key: `notify:${handoff.handoffId}:loaded`, text: m.loaded });
@@ -257,7 +263,8 @@ export function plannedNotifications(language: ChannelLanguage, handoff: Handoff
     // status (e.g. Uniswap falling back to AUTHORIZED after a reverted mint) is still sent once, and never shadowed by an earlier notice.
     const landed = runLandedKind(run);
     const observation = runObservationCode(run);
-    if (!run.terminal) due.push({ key: `notify:${handoff.handoffId}:run:${id}:state:${run.status.toLowerCase()}${observation ? `:${keyPart(observation)}` : landed ? `:landed:${landed}` : ''}`, text: shorten(m.run(runLine(handoff, run))) });
+    if (!run.terminal) due.push({ key: `notify:${handoff.handoffId}:run:${id}:state:${run.status.toLowerCase()}${observation ? `:${keyPart(observation)}` : landed ? `:landed:${landed}` : ''}`, text: shorten(m.run(runLine(handoff, run))),
+      ...BEFORE_SUBMISSION.has(run.status) && !run.landed ? {} : { status: true as const } });
     else due.push({ key: `notify:${handoff.handoffId}:run:${id}:${run.reconciled ? 'reconciled' : run.status === 'REFUNDED' && !run.refundVerified ? 'ended:refund_unverified' : 'ended'}`,
       text: shorten(m.run(runLine(handoff, run))) });
   }

@@ -12,7 +12,7 @@ import { createLogger, createPostgresWorkQueue } from '@defi-workflow-engine/clo
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
 import { createPgChannelStore } from '../channels/core/pg-store.ts';
-import { botApi, botError, textUpdate, telegramEnv, telegramRequest, TELEGRAM_USER, type BotScript } from '../channels/telegram/fixtures.test-harness.ts';
+import { botApi, botError, textUpdate, telegramEnv, telegramRequest, TELEGRAM_USER, type BotScript, visibleText } from '../channels/telegram/fixtures.test-harness.ts';
 import { handleTelegramWebhook } from '../channels/telegram/handler.ts';
 import { createPgHandoffStore, fixedWindow } from '../platform/index.ts';
 import { enabledRuntime, OWNER_A, scriptedPrices, weeklyDca } from './automation.test-harness.ts';
@@ -73,7 +73,8 @@ describe('BUILD-AUTOMATION-001 Telegram notifications through Channel Core', () 
     await d.dispatch();
     const occurrence = (await d.service.overview(OWNER_A)).pending[0]!;
     const sent = d.api.delivered().at(-1)!;
-    expect(String(sent.params.text)).toBe(['FloFi automation “Weekly ETH” is due.', 'Wallet: EVM 0xa1a1…a1a1 · Network: Base Sepolia', 'Prepare 50 USDC → WETH on Base Sepolia?',
+    expect(sent.params).toMatchObject({ parse_mode: 'HTML', text: expect.stringMatching(/^<b>FloFi automation “Weekly ETH”<\/b> is due\.\n/) });
+    expect(visibleText(sent)).toBe(['FloFi automation “Weekly ETH” is due.', 'Wallet: EVM 0xa1a1…a1a1 · Network: Base Sepolia', 'Prepare 50 USDC → WETH on Base Sepolia?',
       'Nothing is authorized: open FloFi, run a fresh simulation, review the Strategy Manifest and sign with your own wallet.'].join('\n'));
     expect(d.api.linkOf(sent)).toBe(`http://127.0.0.1:3100/app/automations?occurrence=${occurrence.occurrenceId}`);
     expect((await d.service.overview(OWNER_A)).pending[0]!.notifications).toEqual([{ channel: 'TELEGRAM', status: 'QUEUED', code: null }]);
@@ -97,7 +98,7 @@ describe('BUILD-AUTOMATION-001 Telegram notifications through Channel Core', () 
   });
 
   it('a refused delivery is only a failed message: the occurrence stays pending for the owner', async () => {
-    const d = deployment(call => call.method === 'sendMessage' && String(call.params.text).startsWith('FloFi automation') ? botError(403, 'Forbidden: bot was blocked by the user') : null);
+    const d = deployment(call => call.method === 'sendMessage' && visibleText(call)!.startsWith('FloFi automation') ? botError(403, 'Forbidden: bot was blocked by the user') : null);
     const { command } = await d.service.telegramLinkCode(OWNER_A);
     await d.say(command);
     d.set('2026-10-08T10:00:00Z');

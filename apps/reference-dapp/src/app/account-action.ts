@@ -278,9 +278,10 @@ export async function savePrivyWallet(accessToken: string, ecosystem: 'evm' | 's
   } catch (cause) { return failure(cause, 'ACCOUNT_WALLET_SAVE_FAILED'); }
 }
 /** Saves every Privy wallet of this account's Privy user that the account does not list yet (after a refresh, a timeout or a closed tab). */
-export async function syncPrivyWallets(accessToken: string): Promise<Result<PrivyWalletSync>> {
+export async function syncPrivyWallets(accessToken: string, expectedAccount?: string): Promise<Result<PrivyWalletSync>> {
   try {
     const { host: h, session } = await signedIn();
+    if (expectedAccount !== undefined && expectedAccount !== session.accountId) return { ok: false, code: 'PRIVY_ACCOUNT_MISMATCH' };
     return { ok: true, value: await h.service.syncPrivyWallets(session, accessToken) };
   } catch (cause) { return failure(cause, 'ACCOUNT_WALLET_SAVE_FAILED'); }
 }

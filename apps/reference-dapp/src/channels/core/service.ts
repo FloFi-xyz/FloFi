@@ -52,9 +52,9 @@ import { decideTurn, freshState, parseState, type ChannelAgent, type ChannelInte
 import { learningCopy } from '../../domain/copilot-learning-copy.ts';
 import type { ChannelLearning, ChannelLearningPrincipal, ChannelLearningSession } from './learning.ts';
 import { channelLearningCopy } from './learning-copy.ts';
-import { channelCopy, readyText, readyCaption, shorten, type AuthorizationFacts, type MarketQuoteNote, type PreviewNote } from './copy.ts';
+import { channelCopy, readyText, readyCaption, readyTitle, shorten, type AuthorizationFacts, type MarketQuoteNote, type PreviewNote } from './copy.ts';
 import { channelRowId, keyedDigest, leaseToken, open, seal, sealContext } from './crypto.ts';
-import { addressContext, deliverConversation, newOutboxId, sealReply, textSafe, type DeliveryContext } from './delivery.ts';
+import { addressContext, approvalLinkLabel, deliverConversation, newOutboxId, sealReply, textSafe, type DeliveryContext } from './delivery.ts';
 import type { ChannelLogger } from './log.ts';
 import { parseStateLanguage } from './state-language.ts';
 import { continuationUrl, OPEN_RUN, statusReplies } from './status.ts';
@@ -110,12 +110,12 @@ export function showWorking(adapter: ChannelAdapter, to: ChannelAddress | null |
 const text = (value: string): ChannelReply => ({ text: shorten(value), choices: [], link: null });
 /**
  * BUILD-FLOFI-UNIVERSAL-CHANNELS-001: the one-tap actions under an approval message (only for providers that show buttons beside the link). Each
- * id is answered exactly like its typed command (`conversation.ts` APPROVAL_ACTIONS): status, add a step, the step list, cancel. None authorizes.
+ * id is answered exactly like its typed command (`conversation.ts` APPROVAL_ACTIONS): add a step, cancel. Status is offered only once something was
+ * signed (`status.ts`); the ids of messages sent before still answer. None authorizes.
  */
-function approvalActions(language: ChannelLanguage, multiStep: boolean): ChannelReply['choices'] {
+function approvalActions(language: ChannelLanguage): ChannelReply['choices'] {
   const a = channelCopy(language).actions;
-  return [{ id: 'act:status', label: a.status }, { id: 'act:add', label: a.add }, ...multiStep ? [{ id: 'act:steps', label: a.steps }] : [],
-    { id: 'act:cancel', label: a.cancel }];
+  return [{ id: 'act:add', label: a.add }, { id: 'act:cancel', label: a.cancel }];
 }
 const PORTUGUESE_SECRET = /chaves?\s+privad|chaves?\s+de\s+(?:visualiza[çc][ãa]o|gasto)|frases?\s+(?:semente|secreta|de\s+recupera)|palavras\s+secretas/i;
 
@@ -298,7 +298,9 @@ export function createChannelService(ctx: ChannelContext) {
     } : null;
     // BUILD-CHAT-LEARNING-002: a new conversation starts in the language this sender usually writes in (learned only where permitted).
     const hint = session?.learning.languageHint;
-    if (hint && !state.greeted && state.copilot === null && state.language !== hint) state = { ...state, language: hint };
+    // Without one, a command or a tap starts in the language the provider reports for the person's app (words are read for their own language).
+    const spoken = hint ?? ('locale' in payload.content ? payload.content.locale : undefined);
+    if (spoken && !state.greeted && state.copilot === null && state.language !== spoken) state = { ...state, language: spoken };
     const prior = state;
     const lendingPort = ctx.lending ?? null;
     const lending = lendingPort ? { read: lendingPort.read } : null;
@@ -343,7 +345,8 @@ export function createChannelService(ctx: ChannelContext) {
         return { address: payload.sendTo, language: state.language };
       }
       case 'STATUS': {
-        const found = state.lastApprovalId ? await channelApprovalProgress(ctx.platform, conversationId, state.lastApprovalId, now) : null;
+        const subject = decision.statusOf ?? state.lastApprovalId;
+        const found = subject ? await channelApprovalProgress(ctx.platform, conversationId, subject, now) : null;
         await commit(decision.outcome, [...decision.replies, ...statusReplies(state.language, found)], state); return { address: null, language: state.language };
       }
       case 'CANCEL': {
@@ -503,11 +506,12 @@ export function createChannelService(ctx: ChannelContext) {
         ...plan ? m.authorizations(authorizationFacts(plan)) : [], ...notes.slice(0, 2)], preview, native,
       intendedWallet: intendedWallet ? shorten(intendedWallet.address) : null, aiInterpreted,
       expiresMinutes: Math.round((approval.expiresAt.getTime() - now.getTime()) / 60_000) } as const;
-    // P07 (BUILD-FLOFI-PRODUCT-FIX-002): beside the picture, a short caption: no step list, networks or long preview; the material notes stay.
-    const reply: ChannelReply = { text: readyText(state.language, facts), caption: readyCaption(state.language, { ...facts,
-      // Any earlier proposal of this conversation may have run (an applied one clears the current approval): then only this proposal is said unmoved.
-      earlierMayHaveRun: inSigningFlow(ended) || Boolean(state.lastApprovalId) }),
-    choices: adapter.linkWithChoices ? approvalActions(state.language, specs.length > 1) : [], link: { label: m.linkLabel, url: approval.approvalUrl },
+    // Beside the picture, a short caption: what is ready, the next action and the link's validity, then only what cannot wait for FloFi's review.
+    const actions = strategy.visual.steps.map(step => step.action);
+    const reply: ChannelReply = { text: readyText(state.language, facts), caption: readyCaption(state.language, { ...facts, actions,
+      earlier: dropped ? m.earlierApplied : inSigningFlow(ended) ? m.separateProposal : null }),
+    format: { title: m.ready, captionTitle: readyTitle(state.language, actions) },
+    choices: adapter.linkWithChoices ? approvalActions(state.language) : [], link: { label: approvalLinkLabel(adapter, state.language), url: approval.approvalUrl },
     visual: { model: strategy.visual, language: state.language } };
     return { outcome: 'APPROVAL_CREATED', replies: [reply], handoffId: approval.approvalId, approvalReply: { reply, handoffId: approval.approvalId },
       state: { ...state, pending: command.type === 'ADD_SEQUENCE' ? command : strategy.command,

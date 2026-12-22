@@ -24,7 +24,7 @@ import type { SchedulePatchView } from './views.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 export const AUTOMATION_OPERATIONS = Object.freeze(['overview', 'create', 'setState', 'rebind', 'history', 'open', 'dismiss', 'prepareWatch', 'telegramLinkCode',
-  'telegramUnlink', 'telegramPortfolio', 'replace'] as const);
+  'telegramUnlink', 'telegramPortfolio', 'replace', 'edit', 'editSchedule'] as const);
 export type AutomationOperation = (typeof AUTOMATION_OPERATIONS)[number];
 export const isAutomationOperation = (value: unknown): value is AutomationOperation => typeof value === 'string' && (AUTOMATION_OPERATIONS as readonly string[]).includes(value);
 /**
@@ -82,6 +82,8 @@ export async function runAutomationOperation(service: AutomationService, owner: 
       return service.setState(owner, id(args[0]), version(args[1]), action);
     }
     case 'rebind': arity(2); return service.rebind(owner, id(args[0]), version(args[1]));
+    case 'editSchedule': arity(3); return service.editSchedule(owner, id(args[0]), version(args[1]), schedulePatch(args[2]), account);
+    case 'edit': arity(4); return service.edit(owner, id(args[0]), version(args[1]), args[2], typeof args[3] === 'boolean' ? args[3] : invalid(), account);
     case 'replace': arity(3); return service.replace(owner, id(args[0]), version(args[1]), schedulePatch(args[2]));
     case 'history': arity(1); return service.history(owner, id(args[0]));
     case 'open': arity(1); return service.open(owner, id(args[0]), account);

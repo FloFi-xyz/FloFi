@@ -105,12 +105,15 @@ The registration drops pending updates, so the `/start` from step 2 is never pro
 
 ### 6.1 First contact
 
-Send **`/start`** to your bot. Expected, within a few seconds, two messages:
+Send **`/start`** to your bot. Expected, within a few seconds, one message with the buttons **Swap · Trending · Create alert**:
 
-1. `FloFi (automated assistant). I compose DeFi strategies for you to review and sign in FloFi. I can't sign, execute or move funds,
-   and nothing you write here authorizes anything. Never send a private key or seed phrase. Human support: … Privacy: … Reply STOP
-   to stop messages.`
-2. `What I can do: compose a strategy from your message (…) …`
+```
+Hi! I set up swaps, transfers and alerts on 5 networks.
+You review and sign in FloFi, never here. Never send your private key or seed phrase.
+Support: …
+```
+
+It comes in Portuguese when your Telegram app is in Portuguese. `/help` shows everything the bot can do.
 
 Nothing at all? Run `$CLI telegram-webhook-info`: `lastError` shows Telegram's view (e.g. `Wrong response from the webhook: 401`
 = the secret differs; `404` = `FLOFI_TELEGRAM` not enabled on that deployment; `403` = Vercel Authentication still on).
@@ -123,14 +126,11 @@ Send exactly:
 bridge 1 USDC from Base Sepolia to Arbitrum Sepolia via auto slippage 50 bps
 ```
 
-Expected reply, with one button **Open FloFi**:
+Expected reply: one picture (title `1 USDC`, the networks, the app and `Test funds`) with this caption, and the buttons
+**Review and sign**, **Add step** and **Cancel**:
 
 ```
-Strategy ready:
-1. Bridge 1 USDC · Base Sepolia → Arbitrum Sepolia
-Network: Base Sepolia → Arbitrum Sepolia (test funds)
-FloFi runs the simulation when you open it.
-Nothing is authorized yet: open FloFi, connect your wallet, review the Strategy Manifest and sign there. The link works once and expires in 15 minutes.
+Bridge ready. Review and sign in FloFi. The link is valid for 15 minutes.
 ```
 
 Optional checks: send `yes, execute it` → `Nothing can be authorized here — …` (and nothing changes). `LINK` → a fresh button; the
@@ -138,7 +138,7 @@ previous link stops working. `STATUS` → `Proposal waiting for you to open it i
 
 ### 6.3 Approve in FloFi (your browser and wallet)
 
-1. Open the **Open FloFi** link **in the desktop browser that has your wallet** (on a phone, copy it into the wallet's in-app
+1. Open the **Review and sign** link **in the desktop browser that has your wallet** (on a phone, copy it into the wallet's in-app
    browser). It works once, for 15 minutes; `LINK` gives a fresh one.
 2. FloFi's normal Canvas opens with the proposal's action card already on it, and a compact notice shows `From Telegram` and
    `Nothing is authorized yet.` Simulate stays closed. The link's secret leaves the address bar.

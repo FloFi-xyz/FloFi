@@ -49,6 +49,7 @@ beforeAll(async () => {
       if (method === 'getWebhookInfo') return reply(200, { ok: true, result: { url: webhookSet ? 'https://flofi.example/api/channels/telegram' : '', has_custom_certificate: false,
         pending_update_count: 0, last_error_date: 1_790_000_000, last_error_message: 'Wrong response from the webhook: 503 Service Unavailable', max_connections: 10,
         allowed_updates: ['message', 'callback_query', 'my_chat_member'] } });
+      if (method === 'setMyCommands') return reply(200, { ok: true, result: true });
       if (method === 'deleteWebhook') { webhookSet = false; return reply(200, { ok: true, result: true }); }
       return reply(404, { ok: false, error_code: 404, description: 'Not Found' });
     });
@@ -111,7 +112,12 @@ describe('BUILD-CHANNELS-001 channels operator CLI', () => {
     expect(conflict.code).toBe(1);
     expect(JSON.parse(conflict.stdout)).toMatchObject({ ok: false, code: 'TELEGRAM_409' });
     expect(JSON.parse((await cli(['telegram-delete-webhook'], env)).stdout)).toEqual({ ok: true, value: true });
-    const wrong = await cli(['telegram-me'], { ...env, TELEGRAM_BOT_TOKEN: '7000000001:BBEhBP0av28fGkHMxdkpHfaW7ZvBm9Ozf6s' });
+    // The command menu, English first (Telegram's fallback for every other language), then Portuguese; private chats only.
+    expect(JSON.parse((await cli(['telegram-set-commands'], env)).stdout)).toEqual({ ok: true, value: true });
+    const menus = calls.filter(c => c.path.endsWith('/setMyCommands')).map(c => c.body as { commands: { command: string }[]; language_code?: string; scope: unknown });
+    expect(menus.map(menu => [menu.language_code ?? null, menu.scope, menu.commands.map(c => c.command)])).toEqual([null, 'pt'].map(language =>
+      [language, { type: 'all_private_chats' }, ['start', 'new', 'status', 'help']]));
+    const wrong = await cli(['telegram-me'], { ...env, TELEGRAM_BOT_TOKEN: `7000000001:${'B'.repeat(35)}` });
     expect(JSON.parse(wrong.stdout)).toEqual({ ok: false, code: 'TELEGRAM_401', description: 'Unauthorized' });
     for (const result of [me, whoami, conflict, wrong]) for (const secret of [TOKEN, SECRET, TOKEN.split(':')[1]!]) expect(result.stdout + result.stderr).not.toContain(secret);
   });

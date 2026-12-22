@@ -22,6 +22,8 @@ import { assertDelegationHarness, chainControl, createDelegationOwner, evmWallet
 import { sendChatCommand, proveConnectedEvmWallet } from './fixtures';
 import { chooseWorkflowMenuItem, openBuilder } from './build-entry-navigation';
 
+/** P09: automation creation says this in one short line; the mode itself stays disabled. */
+const OWN_WALLET_PAYS = 'Your wallet confirms and pays network fees.';
 type Sends = { evm: number; solana: number };
 const RETIRED = 'Automatic execution is retired: it ran from FloFi\'s account, and FloFi never pays your network fees. Choose "Ask every time": your own wallet confirms and pays.';
 /** This owner's executor-funded records: none may exist (rules other than owner-confirmed, Credentials, delegated authority, executions). */
@@ -51,7 +53,7 @@ async function provenOwner(page: Page) {
 test.describe('BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 retired executor-funded automation (MOCKED loopback chains, delegation configured)', () => {
   test.beforeAll(() => assertDelegationHarness());
 
-  test('Credentials and Automations: no enrollment and no "Automatic within limits"; the reason is shown; nothing is signed, sent or stored', async ({ page }) => {
+  test('Credentials and Automations: no enrollment and no "Automatic within limits"; the connected wallet confirms and pays; nothing is signed, sent or stored', async ({ page }) => {
     test.setTimeout(120_000);
     const errors: string[] = [];
     page.on('pageerror', e => errors.push(e.message));
@@ -69,14 +71,15 @@ test.describe('BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 retired executor-funded automa
     await expect(page.getByRole('button', { name: 'Enroll with my wallet', exact: true })).toHaveCount(0);
     expect(await signing()).toEqual([]);
 
-    // Automations: "Automatic within limits" is visible, disabled, and says why; "Ask every time" is the choice.
+    // Automations: "Automatic within limits" is visible, disabled, and one line says who confirms and pays; "Ask every time" is the choice.
     await page.goto('/app/automations');
     const workspace = page.getByRole('region', { name: 'Automations', exact: true });
     await workspace.getByRole('button', { name: /Recurring buy/ }).click();
     const mode = workspace.getByRole('radiogroup', { name: 'Execution', exact: true });
     await expect(mode.getByRole('radio', { name: 'Ask every time', exact: true })).toBeChecked();
     await expect(mode.getByRole('radio', { name: 'Automatic within limits', exact: true })).toBeDisabled();
-    await expect(workspace).toContainText(RETIRED);
+    await expect(workspace).toContainText(OWN_WALLET_PAYS);
+    await expect(workspace).not.toContainText(RETIRED);
     await expect(workspace.getByRole('form', { name: 'Create an automatic workflow', exact: true })).toHaveCount(0);
 
     expect(await signing()).toEqual([]);
@@ -110,7 +113,7 @@ test.describe('BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 retired executor-funded automa
     expect(errors).toEqual([]);
   });
 
-  test('Canvas: "Automate this workflow" disables automatic execution with the reason and points a two-step workflow to the Canvas run', async ({ page }) => {
+  test('Canvas: "Automate this workflow" disables automatic execution, says who pays and points a two-step workflow to the Canvas run', async ({ page }) => {
     test.setTimeout(120_000);
     const errors: string[] = [];
     page.on('pageerror', e => errors.push(e.message));
@@ -130,7 +133,8 @@ test.describe('BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 retired executor-funded automa
     const mode = panel.getByRole('radiogroup', { name: 'Execution', exact: true });
     await expect(mode.getByRole('radio', { name: 'Ask every time', exact: true })).toBeChecked();
     await expect(mode.getByRole('radio', { name: 'Automatic within limits', exact: true })).toBeDisabled();
-    await expect(mode).toContainText(RETIRED);
+    await expect(mode).toContainText(OWN_WALLET_PAYS);
+    await expect(mode).not.toContainText(RETIRED);
     await expect(panel).toContainText('Ask every time runs one-step workflows. This workflow has 2 steps: run it from the Canvas, where your own wallet confirms and pays for each step.');
     await expect(panel.getByRole('button', { name: 'Check credentials and limits', exact: true })).toHaveCount(0);
 

@@ -20,6 +20,7 @@ import { NETWORKS } from '../engine/strategy-engine';
 import { useLocale } from '../i18n/locale';
 import { ActionIcon } from './action-icon';
 import { TokenIdentity, TokenRouteNote } from './automation-token-picker';
+import { AccountTelegram } from './automations-workspace';
 import { useCanvasAutomation, type CanvasAutomationController } from '../state/canvas-automation';
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import { MARKET_ASSETS } from '../domain/market-overview';
@@ -239,11 +240,10 @@ function DraftFields({ automation, card, picker, watch }: { picker: ReturnType<t
           ? route.asset === 'TOKEN' ? { token: route.token } : { token: undefined, asset: observedOf(route.asset) } : {} })}/>
     <div className="batch-payment-selects automation-card-grid">
       <Field label={tr('Name')}>{id => <input id={id} className="composer-recipient-input" value={card.name} maxLength={80} autoComplete="off" disabled={paused} onChange={event => edit({ name: event.target.value })}/>}</Field>
-      {card.kind === 'SCHEDULED_DCA' && picker.field}
     </div>
+    {card.kind === 'DAILY_WATCH' ? watch : picker.field}
     {card.kind !== 'DAILY_WATCH' && picker.token && <TokenIdentity token={picker.token}/>}
     {card.kind === 'PRICE_TRIGGER' ? <><div className="batch-payment-selects automation-card-grid">
-      {picker.field}
       <Choices label={tr('Condition')} value={card.condition} disabled={paused} onChange={condition => edit({ condition: condition as CardCondition })}
         options={CONDITIONS.map(condition => ({ value: condition, label: tr(CARD_CONDITION_LABEL[condition]), mark: <ConditionMark condition={condition}/> }))}/>
       {percent ? <>
@@ -257,7 +257,7 @@ function DraftFields({ automation, card, picker, watch }: { picker: ReturnType<t
         onChange={event => edit({ every: event.target.value.replace(/\D/g, '') })}/>}</Field>
     </div>
     <ZoneChoice value={card.timezone} disabled={paused} edit={edit}/></> : <ScheduleInputs card={card} edit={edit} disabled={paused} zoneLocked={false}/>}
-    {card.kind === 'DAILY_WATCH' ? watch : <><p className="composer-quote-note automation-card-operation" data-linked={route ? 'true' : 'false'}>
+    {card.kind !== 'DAILY_WATCH' && <><p className="composer-quote-note automation-card-operation" data-linked={route ? 'true' : 'false'}>
       <span>{tr('Operation')}</span>{' '}
       {route ? <>{routeLabel(route, tr)} <button type="button" className="composer-amount-cancel" disabled={paused} onClick={() => automation.link(null)}>{tr('Disconnect')}</button></>
         : tr(card.kind === 'PRICE_TRIGGER' ? 'Notify me only' : 'Not connected')}
@@ -323,7 +323,12 @@ function Card({ automation, card, connecting }: { automation: CanvasAutomationCo
     <form className="composer-amount-form automation-card-fields nodrag nopan" aria-label={tr('Automation settings')} onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}
       onSubmit={event => { event.preventDefault(); if (!action.disabled && action.kind !== 'status' && action.kind !== 'verify') automation.act(); }}>
       {bound ? <RuleFields automation={automation} card={card}/> : <DraftFields automation={automation} card={card} picker={picker} watch={watch.node}/>}
-      {telegram?.available && <p className="composer-quote-note">{tr(telegram.linked || telegram.account?.linked && telegram.account.holdsWallet ? 'Notifications: FloFi and Telegram' : 'Notifications: FloFi')}</p>}
+      {telegram?.available && automation.owner ? <AccountTelegram key={automation.owner.namespace + automation.owner.address} owner={automation.owner} render={view =>
+        <div className="automation-card-notifications">
+          <span>{tr(view.state === 'linked' && rule?.telegramEnabled !== false ? 'Notifications: FloFi and Telegram' : 'Notifications: FloFi')}</span>
+          {view.state === 'unlinked' && <button type="button" className="telegram-connect" disabled={view.busy} onClick={view.connect}>{tr('Connect Telegram')}</button>}
+          {view.state !== 'linked' && view.detail}
+        </div>}/> : <span className="composer-quote-note">{tr('Notifications: FloFi')}</span>}
       {action.note && <span className="composer-amount-error" role="status">{tr(action.note)}</span>}
       {message && <span className={message.tone === 'error' ? 'composer-amount-error' : 'composer-quote-note'} role={message.tone === 'error' ? 'alert' : 'status'}>{tr(message.text, message.code ?? '')}</span>}
     </form>

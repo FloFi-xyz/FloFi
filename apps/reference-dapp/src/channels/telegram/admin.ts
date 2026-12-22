@@ -9,6 +9,7 @@
  *                   updates dropped (nothing older than the registration is processed)
  *   webhookInfo     getWebhookInfo: the registered URL, pending updates, the last delivery error (Telegram's own words)
  *   deleteWebhook   deleteWebhook (keeps nothing pending)
+ *   setCommands     setMyCommands: the bot's command menu in private chats (/start, /new, /status, /help), in English and in Portuguese
  *
  * Every function returns closed results; nothing here logs, and no result carries the token.
  */
@@ -52,6 +53,17 @@ export function webhookUrl(origin: string): string {
 export const setWebhook = (api: TelegramApi, origin: string, secret: string) => call<boolean>(api, 'setWebhook', { url: webhookUrl(origin), secret_token: secret,
   allowed_updates: TELEGRAM_ALLOWED_UPDATES, drop_pending_updates: true, max_connections: 10 });
 export const deleteWebhook = (api: TelegramApi) => call<boolean>(api, 'deleteWebhook', { drop_pending_updates: true });
+
+/** The bot's menu: only commands the conversation already answers. English is what Telegram shows for any language without its own list. */
+export const TELEGRAM_COMMANDS = Object.freeze({
+  en: [{ command: 'start', description: 'Start' }, { command: 'new', description: 'New request' }, { command: 'status', description: 'Check status' },
+    { command: 'help', description: 'Help' }],
+  pt: [{ command: 'start', description: 'Começar' }, { command: 'new', description: 'Novo pedido' }, { command: 'status', description: 'Ver status' },
+    { command: 'help', description: 'Ajuda' }] });
+export async function setCommands(api: TelegramApi): Promise<AdminResult<boolean>> {
+  const scope = { type: 'all_private_chats' }, base = await call<boolean>(api, 'setMyCommands', { commands: TELEGRAM_COMMANDS.en, scope });
+  return base.ok ? call<boolean>(api, 'setMyCommands', { commands: TELEGRAM_COMMANDS.pt, scope, language_code: 'pt' }) : base;
+}
 
 export async function webhookInfo(api: TelegramApi): Promise<AdminResult<Record<string, unknown>>> {
   const r = await call<Record<string, unknown>>(api, 'getWebhookInfo', {});

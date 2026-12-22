@@ -197,10 +197,10 @@ export function ProductTour({ frame, scope, conversation, chatStart, canvasOpen,
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         const quiet = Date.now() - lastInput >= QUIET_AFTER_INPUT;
-        if (quiet && shouldLaunchTour({ ...home, blocked: blockedNow(frame) })) { markTourOffered(scope); if (start('home', false)) return; }
+        if (quiet && shouldLaunchTour({ ...home, blocked: blockedNow(frame) }) && start('home', false)) { markTourOffered(scope); return; }
         // On the Canvas, only menus, dialogs, the drawer, a field being edited and an answer in progress hold the tour back.
         else if (quiet && shouldLaunchCanvasTour({ ...canvas, blocked: blockedNow(frame, false) || editingNow() || busy }) && frame && availableSteps('canvas', frame).includes('addStep')) {
-          markTourOffered(scope, 'canvas'); if (start('canvas', false)) return;
+          if (start('canvas', false)) { markTourOffered(scope, 'canvas'); return; }
         }
         check();
       }, LAUNCH_DELAY);

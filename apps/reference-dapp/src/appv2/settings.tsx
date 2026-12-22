@@ -294,7 +294,7 @@ function Wallets({ wallet, wallets, account, leave }: { wallet: TopBarWalletView
       <button type="button" className={styles.primary} disabled={wallet.connectBusy} onClick={() => { leave(); wallet.connect(); }}>{tr(connected ? 'Connect another wallet' : 'Connect Wallet')}</button>
       {/* The existing page that imports a wallet into the account (its own page and policy, built for typing a key: a full load; it asks
           for sign-in itself). Where the deployment has no account wallets, the action is there and closed, with its reason. */}
-      {canImport ? <a className={styles.pill} href="/onboarding/wallets">{tr('Import wallet')}</a>
+      {canImport ? <a className={styles.pill} href="/app/credentials#import-wallet">{tr('Import wallet')}</a>
         : <button type="button" className={styles.pill} disabled title={tr("Wallet import isn't available on this deployment yet.")}>{tr('Import wallet')}</button>}
       {/* The existing export, started here: its own dialog, and the key shown only in the wallet provider's own screen. */}
       <button type="button" className={styles.pill} disabled={!exportable.length} aria-expanded={exportable.length > 1 ? choosing : undefined}

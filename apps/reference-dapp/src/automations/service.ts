@@ -85,7 +85,7 @@ function actionView(strategy: StrategySpec | null, token: MarketToken | null = n
   return { network: strategy.network, networkLabel: NETWORKS[strategy.network].label, inputAsset: strategy.inputAsset, outputAsset: strategy.outputAsset,
     amount: strategy.amount, slippageBps: strategy.slippageBps ?? null, side: sideOf(strategy), fundsClass: NETWORKS[strategy.network].class === 'MAINNET' ? 'REAL_FUNDS' : 'TEST_FUNDS',
     // The binding was checked against this exact token when it was made (`bindingAllowed`); the view only names it.
-    ...token && token.network === strategy.network ? { token: { ...token } } : {} };
+    ...token && token.network === strategy.network && tradesToken(strategy, token) ? { token: { ...token } } : {} };
 }
 function observations(raw: Readonly<Record<string, unknown>> | null): ObservationView[] {
   if (!raw) return [];
@@ -94,7 +94,14 @@ function observations(raw: Readonly<Record<string, unknown>> | null): Observatio
 }
 export function ruleView(rule: RuleRecord, pending = 0): RuleView {
   const d = rule.definition, c = d.condition;
-  return { ...rule.proposal ? { proposalId: rule.proposal.id } : {}, ruleId: rule.ruleId, name: rule.name, kind: rule.kind, state: rule.state, executionMode: rule.executionMode, authorizationId: rule.authorizationId,
+  let editRoute;
+  if (rule.telegramEnabled !== undefined && rule.binding && rule.executionMode === 'CONFIRM_EACH_TIME') {
+    try {
+      const route = actionRequestOf({ ...rule.binding, source: null }, actionToken(d));
+      if (route.kind === 'ROUTE') editRoute = route;
+    } catch { /* Older bindings remain readable. */ }
+  }
+  return { ...editRoute ? { editRoute } : {}, ...rule.telegramEnabled !== undefined ? { telegramEnabled: rule.telegramEnabled } : {}, ...rule.proposal ? { proposalId: rule.proposal.id } : {}, ruleId: rule.ruleId, name: rule.name, kind: rule.kind, state: rule.state, executionMode: rule.executionMode, authorizationId: rule.authorizationId,
     version: rule.version, timezone: rule.timezone,
     schedule: d.schedule ? { frequency: d.schedule.frequency, weekday: d.schedule.weekday, time: d.schedule.time } : null,
     condition: c ? { type: c.type, asset: c.asset, threshold: 'threshold' in c ? c.threshold : null, reference: 'reference' in c ? c.reference : null,
@@ -150,7 +157,8 @@ function replacementInput(rule: RuleRecord, schedule: Schedule): unknown {
     ...rule.definition.watch?.tokens ? { tokens: rule.definition.watch.tokens.map(token => ({ ...token })) } : {} } };
   if (rule.kind !== 'SCHEDULED_DCA' || !rule.binding) return refuse('AUTOMATION_REPLACE_UNSUPPORTED');
   const l = rule.definition.limits;
-  return { ...base, kind: 'SCHEDULED_DCA', action: actionRequestOf(rule.binding, rule.definition.token ?? null), limits: { maxAmountPerExecution: l.maxAmountPerExecution,
+  const action = actionRequestOf(rule.binding, rule.definition.token ?? null);
+  return { ...base, kind: 'SCHEDULED_DCA', action: rule.definition.bitcoinSource ? { ...action, bitcoinSource: rule.definition.bitcoinSource } : action, limits: { maxAmountPerExecution: l.maxAmountPerExecution,
     maxAmountPerPeriod: l.maxAmountPerPeriod, maxOccurrencesPerPeriod: l.maxOccurrencesPerPeriod, cooldownMinutes: l.cooldownMinutes, maxSlippageBps: l.maxSlippageBps } };
 }
 
@@ -317,7 +325,54 @@ export function createAutomationService(deps: ServiceDeps) {
     return map;
   }
 
+  async function prepareRule(owner: Owner, input: unknown, account: string | null) {
+    const now = deps.now(), validated = validateAutomationInput(input, now.getTime());
+    if (!validated.ok) refuse(validated.code);
+    const v = validated.ok ? validated.value : refuse('AUTOMATION_INPUT_INVALID');
+    const traded = actionToken(v.definition);
+    if (v.action && traded && !await prepareTokenCatalog(traded)) refuse('AUTOMATION_TOKEN_ROUTE_UNAVAILABLE');
+    const binding = v.action ? await bind(owner, v.action) : null;
+    // Only the owner's own wallet can claim a proposal: its namespace must be the action's.
+    const single = binding ? singleStrategy(binding.strategy) ?? refuse('AUTOMATION_ACTION_UNSUPPORTED') : null;
+    if (single && namespaceOf(single) !== owner.namespace) refuse('AUTOMATION_WALLET_NAMESPACE_MISMATCH');
+    const bitcoinSource = single?.action === 'bridge' && single.sourceNetwork === 'bitcoin'
+      ? await linkedBitcoin(owner, account) ?? refuse('BITCOIN_WALLET_PROOF_REQUIRED') : null;
+    if (bitcoinSource && (v.action?.kind !== 'ROUTE' || v.action.asset !== 'BTC' || v.action.bitcoinSource !== bitcoinSource)) refuse('BITCOIN_WALLET_PROOF_REQUIRED');
+    if (binding) await bindingAllowed({ definition: v.definition }, binding);
+    const condition = v.definition.condition;
+    if (condition && binding && condition.asset !== 'TOKEN' && observedAssetOf(single!) !== condition.asset) refuse('AUTOMATION_ACTION_ASSET_MISMATCH');
+    for (const asset of condition ? condition.asset === 'TOKEN' ? [] : [condition.asset] : v.definition.watch?.assets ?? [])
+      if (!deps.price.assets.includes(asset)) refuse('PRICE_ASSET_NOT_OBSERVABLE');
+    // CG-008: a token is observable only where this deployment reads CoinGecko.
+    if ((condition?.asset === 'TOKEN' || v.definition.watch?.tokens?.length) && !deps.tokens) refuse('PRICE_ASSET_NOT_OBSERVABLE');
+    await priced(owner, condition?.asset === 'TOKEN' ? [condition.token] : v.definition.watch?.tokens ?? [], now);
+    const schedule = v.definition.schedule;
+    // Slots before creation never count as missed; a price rule observes at once (arming on its first fresh observation).
+    const nextEvaluationAt = schedule ? new Date(nextSlotAfter(schedule, now.getTime()).at) : now;
+    return { now, v, bitcoinSource, binding, nextEvaluationAt, schedule };
+  }
+
   return {
+    async editSchedule(owner: Owner, ruleId: string, version: number, patch: { readonly schedule: SchedulePatchView }, account: string | null): Promise<RuleView> {
+      const current = await store.getRule(owner, ruleId) ?? refuse('AUTOMATION_NOT_FOUND');
+      if (current.version !== version) refuse('AUTOMATION_VERSION_CONFLICT');
+      const input = replacementInput(current, { ...patch.schedule, timezone: current.timezone });
+      return this.edit(owner, ruleId, version, input, current.telegramEnabled ?? true, account);
+    },
+    async edit(owner: Owner, ruleId: string, version: number, input: unknown, telegramEnabled: boolean, account: string | null = null): Promise<RuleView> {
+      const current = await store.getRule(owner, ruleId) ?? refuse('AUTOMATION_NOT_FOUND');
+      if (current.version !== version) refuse('AUTOMATION_VERSION_CONFLICT');
+      if (typeof telegramEnabled !== 'boolean' || current.executionMode !== 'CONFIRM_EACH_TIME' || current.telegramEnabled === undefined)
+        refuse('AUTOMATION_REPLACE_UNSUPPORTED');
+      const { now, v, bitcoinSource, binding, nextEvaluationAt, schedule } = await prepareRule(owner, input, account);
+      if (v.kind !== current.kind || v.expiresAt?.getTime() !== current.expiresAt?.getTime() ||
+          canonical(binding?.source) !== canonical(current.binding?.source)) refuse('AUTOMATION_REPLACE_UNSUPPORTED');
+      const definition = bitcoinSource ? { ...v.definition, bitcoinSource, bitcoinAccount: account! } : v.definition;
+      const changed = canonical(definition) !== canonical(current.definition) || current.timezone !== v.timezone ||
+        canonical(binding) !== canonical(current.binding);
+      return ruleView(await store.editRule({ ruleId, owner, name: v.name, kind: v.kind, definition, binding, timezone: v.timezone,
+        expiresAt: v.expiresAt, nextEvaluationAt, scheduleCursor: schedule ? now : null }, version, telegramEnabled, changed, now));
+    },
     async overview(owner: Owner, account: string | null = null): Promise<OverviewView> {
       const now = deps.now(), rules = await store.listRules(owner), owned = new Map(rules.map(r => [r.ruleId, r]));
       // Applied proposals leave the open list before a wallet request exists. Read the still-live
@@ -348,29 +403,7 @@ export function createAutomationService(deps: ServiceDeps) {
 
     async create(owner: Owner, input: unknown, proposalId?: string, account: string | null = null): Promise<RuleView> {
       if (proposalId !== undefined && !/^[a-zA-Z0-9._:-]{1,256}$/.test(proposalId)) refuse('AUTOMATION_INPUT_INVALID');
-      const now = deps.now(), validated = validateAutomationInput(input, now.getTime());
-      if (!validated.ok) refuse(validated.code);
-      const v = validated.ok ? validated.value : refuse('AUTOMATION_INPUT_INVALID');
-      const traded = actionToken(v.definition);
-      if (v.action && traded && !await prepareTokenCatalog(traded)) refuse('AUTOMATION_TOKEN_ROUTE_UNAVAILABLE');
-      const binding = v.action ? await bind(owner, v.action) : null;
-      // Only the owner's own wallet can claim a proposal: its namespace must be the action's.
-      const single = binding ? singleStrategy(binding.strategy) ?? refuse('AUTOMATION_ACTION_UNSUPPORTED') : null;
-      if (single && namespaceOf(single) !== owner.namespace) refuse('AUTOMATION_WALLET_NAMESPACE_MISMATCH');
-      const bitcoinSource = single?.action === 'bridge' && single.sourceNetwork === 'bitcoin'
-        ? await linkedBitcoin(owner, account) ?? refuse('BITCOIN_WALLET_PROOF_REQUIRED') : null;
-      if (bitcoinSource && (v.action?.kind !== 'ROUTE' || v.action.asset !== 'BTC' || v.action.bitcoinSource !== bitcoinSource)) refuse('BITCOIN_WALLET_PROOF_REQUIRED');
-      if (binding) await bindingAllowed({ definition: v.definition }, binding);
-      const condition = v.definition.condition;
-      if (condition && binding && condition.asset !== 'TOKEN' && observedAssetOf(single!) !== condition.asset) refuse('AUTOMATION_ACTION_ASSET_MISMATCH');
-      for (const asset of condition ? condition.asset === 'TOKEN' ? [] : [condition.asset] : v.definition.watch?.assets ?? [])
-        if (!deps.price.assets.includes(asset)) refuse('PRICE_ASSET_NOT_OBSERVABLE');
-      // CG-008: a token is observable only where this deployment reads CoinGecko.
-      if ((condition?.asset === 'TOKEN' || v.definition.watch?.tokens?.length) && !deps.tokens) refuse('PRICE_ASSET_NOT_OBSERVABLE');
-      await priced(owner, condition?.asset === 'TOKEN' ? [condition.token] : v.definition.watch?.tokens ?? [], now);
-      const schedule = v.definition.schedule;
-      // Slots before creation never count as missed; a price rule observes at once (arming on its first fresh observation).
-      const nextEvaluationAt = schedule ? new Date(nextSlotAfter(schedule, now.getTime()).at) : now;
+      const { now, v, bitcoinSource, binding, nextEvaluationAt, schedule } = await prepareRule(owner, input, account);
       const rule = await store.createRule({ ruleId: deps.newId('aut'), owner, name: v.name, kind: v.kind, definition: bitcoinSource ? { ...v.definition, bitcoinSource, bitcoinAccount: account! } : v.definition, binding, timezone: v.timezone,
         ...proposalId ? { proposal: { id: proposalId, digest: requestHash('automation-proposal', canonical(input)) } } : {},
         expiresAt: v.expiresAt, nextEvaluationAt, scheduleCursor: schedule ? now : null }, now, MAX_RULES_PER_OWNER);

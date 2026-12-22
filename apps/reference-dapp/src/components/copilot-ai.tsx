@@ -26,7 +26,8 @@ import { bestHoldingSequence } from '../domain/intelligence/goal-routing';
 import { visualPlaceholders } from '../domain/copilot-visuals';
 import { applyMarketPatch, marketPatchOf } from '../domain/market-agent-context';
 import { openAutomationCard, type ChatMessage } from '../domain/chat-message';
-import { bounded, resolveWalletShare, proposeHoldingSequence, automationCreated, awaitingAmount as engineAwaitingAmount, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn,
+import { COPILOT_TRANSCRIPT } from '../domain/copilot-intent-v2';
+import { DRAFT_DISMISSED, bounded, resolveWalletShare, proposeHoldingSequence, automationCreated, awaitingAmount as engineAwaitingAmount, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn,
   type AgentTurnResult, type CopilotConversation, type CopilotEnvironment, type CopilotReply, type CopilotResultV2, type CopilotVerified, type ReplyLearning } from '../domain/copilot-conversation';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult } from '../domain/copilot-agent';
 import { namesSavedRecipient, rebindCopilot, restorableCopilot, restoredCopilot, snapshotOf, UNBOUND_SNAPSHOT, type ContextSnapshot, type CopilotBinding,
@@ -561,6 +562,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
         const local = resolved && await route(resolved);
         if (!local || ended()) return dropped;
         conversation.current = local.next;
+        if (!local.next.draft && !local.next.batchQuestion) restored.current = null;
         measure(local.reply, local.next, 'LOCAL');
         return show(await settle(local.reply));
       }
@@ -663,6 +665,10 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   const proposalSentence = useCallback((command: Command | undefined) => command ? proposals.current.get(command) ?? null : null, []);
   return { mode, enabled: mode === 'live' || mode === 'replay', mayInterpret: mode === 'loading' || mode === 'live' || mode === 'replay', busy, respond, streamed, stop, stoppable,
     reset, proposalSentence, learning, refreshLearning, committed, clear, language, drafting, explaining, automationCreated: automationCreatedNow,
+    pendingAside: () => {
+      const current = conversation.current;
+      return Boolean(current.draft?.question && current.transcript.at(-1)?.text !== COPILOT_TRANSCRIPT.asked + current.draft.question);
+    },
     awaitingAmount: awaitingAmountNow, restorable, restore, holdsRequest,
     routeExact: async (command: Command, language: 'EN' | 'PT') => {
       const result = await route({ reply: { kind: 'PROPOSAL', command, text: '', notes: [], options: [] },
@@ -676,7 +682,8 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     recall: (messages: readonly ChatMessage[]) => {
       const patch = marketPatchOf(messages.findLast(message => message.marketMemory !== undefined)?.marketMemory);
       const card = openAutomationCard(messages);
-      const transcript = bounded(messages.slice(-24).flatMap((message): import('../domain/copilot-conversation').TranscriptEntry[] => {
+      const boundary = messages.findLastIndex(message => message.role !== 'you' && (message.text === DRAFT_DISMISSED.EN || message.text === DRAFT_DISMISSED.PT));
+      const transcript = bounded(messages.slice(boundary + 1).slice(-24).flatMap((message): import('../domain/copilot-conversation').TranscriptEntry[] => {
         if (message.role === 'you') return [{ role: 'user', text: message.text, agent: true }];
         if (message.role !== 'ai') return [];
         return [{ role: 'assistant', text: visualPlaceholders(message.text), agent: true }];
