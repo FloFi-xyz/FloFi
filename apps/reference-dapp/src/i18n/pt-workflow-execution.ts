@@ -31,10 +31,10 @@ export const portugueseWorkflowExecution: Readonly<Record<string, string>> = {
   'Open the workflow review': 'Abrir a revisão do fluxo',
   'Review whole workflow': 'Revisar o fluxo inteiro',
   'Apply {0} change': 'Aplicar alteração de {0}',
-  '{0} on {1}: enter the amount in {0} on the card and press Enter. A new Simulation and Review follow.':
-    '{0} em {1}: informe o valor em {0} no card e pressione Enter. Uma nova Simulação e Revisão vêm em seguida.',
-  'Step {0} delivers {1} on {2}: this step will no longer be funded by it. Press Enter to apply the change.':
-    'A etapa {0} entrega {1} em {2}: esta etapa deixará de ser financiada por ela. Pressione Enter para aplicar a alteração.',
+  '{0} on {1}: enter the amount in {0} on the card. A new Simulation and Review follow.':
+    '{0} em {1}: informe o valor em {0} no card. Uma nova Simulação e Revisão vêm em seguida.',
+  'Step {0} delivers {1} on {2}: this step will no longer be funded by it.':
+    'A etapa {0} entrega {1} em {2}: esta etapa deixará de ser financiada por ela.',
   'Whole workflow': 'Fluxo inteiro',
   'Workflow progress': 'Progresso do fluxo',
   'Review the whole workflow': 'Revise o fluxo inteiro',
@@ -201,6 +201,13 @@ export const portugueseWorkflowExecution: Readonly<Record<string, string>> = {
     'A FloFi registrou a recusa. Ela precisa verificar a rede antes que você possa confirmar as etapas separadamente.',
   'This batch cannot switch to separate confirmations. Check your wallet activity before trying again.':
     'Este lote não pode passar para confirmações separadas. Confira a atividade da sua carteira antes de tentar novamente.',
+  'Your wallet refused this Batch Payment. FloFi never splits it into separate transfers. Check your wallet activity before trying again.':
+    'Sua carteira recusou este pagamento em lote. A FloFi nunca o divide em transferências separadas. Confira a atividade da sua carteira antes de tentar novamente.',
+  'Your wallet refused this Batch Payment. FloFi never splits it into separate transfers. Check your wallet activity. You can end this workflow after {0}.':
+    'Sua carteira recusou este pagamento em lote. A FloFi nunca o divide em transferências separadas. Confira a atividade da sua carteira. Você pode encerrar este fluxo após {0}.',
+  'Your wallet refused this Batch Payment. FloFi never splits it into separate transfers. Check your wallet activity, then end this workflow and review it again.':
+    'Sua carteira recusou este pagamento em lote. A FloFi nunca o divide em transferências separadas. Confira a atividade da sua carteira, depois encerre este fluxo e revise de novo.',
+  'Refused in your wallet': 'Recusado na sua carteira',
   'FloFi is still waiting for the network to confirm the wallet request expired. Try again in a minute.':
     'A FloFi ainda aguarda a confirmação da rede de que a solicitação da carteira expirou. Tente de novo em um minuto.',
   'FloFi could not verify that the batch stayed off-chain. Check your wallet activity before continuing.':

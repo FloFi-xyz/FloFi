@@ -46,6 +46,9 @@ test('the Batch Payment card: add, edit and remove recipients, see the count and
   await form.getByRole('textbox', { name: 'Recipient 3 address' }).fill(C);
   await form.getByRole('textbox', { name: 'Recipient 3 amount (USDC)' }).fill('75');
   await expect(form.locator('.batch-payment-summary')).toHaveText('3 recipients · Total: 150 USDC');
+  // BUILD-FLOFI-PRODUCT-FIX-006 (P03): with every field valid Simulate is available at once, with no Enter, blur or Apply click.
+  await expect(form.getByRole('textbox', { name: 'Recipient 3 amount (USDC)' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Simulate workflow', exact: true })).toBeEnabled();
   // A fourth row added and removed again changes nothing.
   await form.getByRole('button', { name: 'Add recipient', exact: true }).click();
   await expect(form.locator('[data-batch-row]')).toHaveCount(4);
@@ -63,12 +66,19 @@ test('the Batch Payment card: add, edit and remove recipients, see the count and
   await expect(applied.locator('.batch-payment-summary')).toHaveText('3 recipients · Total: 150 USDC');
   await applied.getByRole('textbox', { name: 'Recipient 2 amount (USDC)' }).fill('60');
   await expect(applied.locator('.batch-payment-summary')).toHaveText('3 recipients · Total: 160 USDC');
-  // FE-BATCH-01: an unapplied edit of the saved step is a draft like any other: Simulate waits until it is applied (or cancelled).
-  await expect(editorSectionAction(page, 'Simulate')).toBeDisabled();
-  await applied.getByRole('button', { name: 'Apply changes', exact: true }).click();
+  // BUILD-FLOFI-PRODUCT-FIX-006 (P03): a valid edit of the saved step applies itself after a typing pause, keeping the field focused.
+  const amounts = async () => (await financial(page))[0]!.inputs.filter(input => input.kind === 'QUANTITY').map(input => (input.value as { amount: string }).amount);
+  await expect.poll(amounts).toEqual(['25000000', '60000000', '75000000']);
+  await expect(applied.getByRole('textbox', { name: 'Recipient 2 amount (USDC)' })).toBeFocused();
   await expect(cards(page)).toHaveCount(1);
   await expect(editorSectionAction(page, 'Simulate')).toBeEnabled();
-  expect((await financial(page))[0]!.inputs.filter(input => input.kind === 'QUANTITY').map(input => (input.value as { amount: string }).amount)).toEqual(['25000000', '60000000', '75000000']);
+  // FE-BATCH-01: an incomplete edit is a draft like any other: Simulate waits, and the step keeps its last valid amounts, until it is valid again.
+  await applied.getByRole('textbox', { name: 'Recipient 2 amount (USDC)' }).fill('');
+  await expect(editorSectionAction(page, 'Simulate')).toBeDisabled();
+  expect(await amounts()).toEqual(['25000000', '60000000', '75000000']);
+  await applied.getByRole('textbox', { name: 'Recipient 2 amount (USDC)' }).fill('65');
+  await expect.poll(amounts).toEqual(['25000000', '65000000', '75000000']);
+  await expect(editorSectionAction(page, 'Simulate')).toBeEnabled();
   await assertPassiveWallet(page);
   networkGuard.assertClean();
 });

@@ -45,7 +45,9 @@ function answer(url, state) {
   const path = url.pathname.replace(/^\/api\/v3/, ''), query = url.searchParams;
   if (path === '/onchain/networks/solana/trending_pools' || path === '/onchain/networks/solana/new_pools') return poolList(query.get('page') === '1' ? TOKENS : [], state);
   if (path === '/onchain/search/pools') {
-    const text = (query.get('query') ?? '').toLowerCase();
+    const text = (query.get('query') ?? '').toLowerCase(), network = query.get('network');
+    // The harness knows Solana tokens only: a search of another network finds nothing there, never a Solana mint.
+    if (network && network !== 'solana') return { data: [], included: [] };
     return poolList(query.get('page') === '1' ? TOKENS.filter(token => [token.name, token.symbol, token.mint, token.pool].some(value => value.toLowerCase().includes(text))) : [], state);
   }
   if (path === '/onchain/pools/megafilter') {

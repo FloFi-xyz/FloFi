@@ -92,6 +92,23 @@ describe('BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 execution groups', () => {
     expect(arbitrum.interactions).toMatchObject({ single: true, oneTimeSetup: ['EVM_SMART_ACCOUNT_UPGRADE'] });
   });
 
+  it('P02: ONE EVM transfer never depends on batching: its own flow for every reported wallet, with no wallet limitation named', () => {
+    for (const network of ['base', 'arbitrum-one', 'ethereum', 'robinhood'])
+      for (const asset of network === 'robinhood' ? ['ETH'] : ['ETH', 'USDC']) {
+        // MetaMask reports `supported` on Base, `ready` (an EIP-7702 upgrade first) on Arbitrum One, `unsupported` on Ethereum, nothing on Robinhood Chain.
+        const p = plan({ version: 1, action: 'transfer', network, asset, amount: '0.001', recipient: '0x' + '2'.repeat(40) }, METAMASK);
+        expect(p.groups).toMatchObject([{ strategy: 'EVM_OWNER_STEP', interactions: 1, setup: [], downgrades: [], feePayer: 'OWNER_WALLET' }]);
+      }
+    expect(plan({ version: 1, ...SEND_BASE }, FLOFI).groups[0]).toMatchObject({ strategy: 'EVM_OWNER_STEP', downgrades: [] });
+    // Kept as one batch only when the caller found something a plain transaction cannot carry, and only for a wallet that can batch.
+    const batched = (wallets: WalletProfile) => planExecutionGroups(req({ version: 1, ...SEND_BASE }), ALL, wallets, buildable(ALL), { batchSingleTransfer: true });
+    expect(batched(METAMASK)).toMatchObject({ ok: true, groups: [{ strategy: 'EVM_WALLET_BATCH' }] });
+    expect(batched(FLOFI)).toMatchObject({ ok: true, groups: [{ strategy: 'EVM_OWNER_STEP', downgrades: ['WALLET_ATOMIC_BATCH_UNKNOWN'] }] });
+    // Several transfers, and one other action, are planned as before.
+    expect(plan({ version: 2, steps: [SEND_BASE, SEND_BASE] }, METAMASK).groups).toMatchObject([{ strategy: 'EVM_WALLET_BATCH', interactions: 1 }]);
+    expect(plan({ version: 1, ...SWAP_BASE }, METAMASK).groups).toMatchObject([{ strategy: 'EVM_WALLET_BATCH' }]);
+  });
+
   it('a step FloFi cannot build exactly stands alone through its own flow; a disabled chain is never batched', () => {
     const liquidity = { action: 'add_liquidity', network: 'base', maxAmounts: { USDC: '2', WETH: '0.001' }, range: { unit: 'full' } };
     const p = plan({ version: 2, steps: [SWAP_BASE, SEND_BASE, liquidity] }, METAMASK);
@@ -241,12 +258,23 @@ describe('KAN-20: a Solana Batch Payment is ONE sign-all group of exactly its le
     expect(p.groups[1]!.steps.every(s => s.amount === 'RECONCILED_ACTUAL' && s.boundTo === 0)).toBe(true);
   });
 
-  it('FloFi Wallet, a disabled chain, or no Solana wallet that signs: BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE with the reason, never owner steps', () => {
+  it('P05: FloFi Wallet, which signs one transaction per request, signs the batch\'s ONE transaction: the same single group as any Solana wallet', () => {
     const flofi = { ...METAMASK, solana: { wallet: 'FLOFI_WALLET' as const, signMultiple: false, nonceAccounts: 0 } };
-    expect(refused(SOL_BATCH, flofi)).toEqual({ ok: false, code: 'BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE', because: ['FLOFI_WALLET_SOLANA_BATCH_PAYMENT_UNSUPPORTED'] });
-    // Even a FloFi Wallet profile that claims to sign several transactions: it has no signing binding for a workflow run's Solana group.
-    expect(refused(SOL_BATCH, { ...flofi, solana: { ...flofi.solana, signMultiple: true } }))
-      .toEqual({ ok: false, code: 'BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE', because: ['FLOFI_WALLET_SOLANA_BATCH_PAYMENT_UNSUPPORTED'] });
+    for (const batch of [SOL_BATCH, USDC_BATCH]) {
+      const p = plan(batch, flofi);
+      expect(p.groups).toEqual(plan(batch, METAMASK).groups);
+      expect(p.groups.map(g => [g.strategy, g.stepFrom, g.stepTo, g.signing, g.downgrades])).toEqual([['SOLANA_SIGN_ALL', 0, 2, 'UPFRONT', []]]);
+      expect(p.interactions).toMatchObject({ upfront: 1, whenDue: 0, single: true });
+    }
+    // Beside another Solana step: that step keeps its own prompt (two transactions are never one FloFi Wallet request), the batch stays whole.
+    expect(plan({ version: 2, steps: [OTHER, SOL_BATCH] }, flofi).groups.map(g => [g.strategy, g.stepFrom, g.stepTo, g.signing])).toEqual([['SOLANA_OWNER_STEP', 0, 0, 'WHEN_DUE'],
+      ['SOLANA_SIGN_ALL', 1, 3, 'WHEN_DUE']]);
+  });
+
+  it('a disabled chain, or no Solana wallet that signs: BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE with the reason, never owner steps', () => {
+    const flofi = { ...METAMASK, solana: { wallet: 'FLOFI_WALLET' as const, signMultiple: false, nonceAccounts: 0 } };
+    expect(refused(SOL_BATCH, flofi, { ...ALL, chains: ALL.chains.filter(c => !c.startsWith('solana:')) }))
+      .toEqual({ ok: false, code: 'BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE', because: ['USER_FUNDED_CHAIN_DISABLED'] });
     expect(refused(SOL_BATCH, METAMASK, { ...ALL, chains: ALL.chains.filter(c => !c.startsWith('solana:')) }))
       .toEqual({ ok: false, code: 'BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE', because: ['USER_FUNDED_CHAIN_DISABLED'] });
     for (const solana of [undefined, { wallet: 'WALLET_STANDARD' as const, signMultiple: false, nonceAccounts: 0 }])
@@ -300,6 +328,35 @@ describe('KAN-20: a Solana Batch Payment is ONE sign-all group of exactly its le
         }
     }
     expect(Object.keys(plans)).toHaveLength(60);
+    // P05 changed exactly one family: FloFi Wallet where Circle may pay the fee (refused before; its own test below). Every other plan is unchanged.
+    const changed = Object.keys(plans).filter(key => key.endsWith('|flofi|tokenGas'));
+    expect(changed).toHaveLength(5);
+    for (const key of changed) {
+      expect(baseline[key]).toMatchObject({ ok: false, code: 'BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE' });
+      expect(plans[key]).toMatchObject({ ok: true, groups: [{ strategy: 'EVM_USER_OPERATION', signing: 'WHEN_DUE', tokenGas: 'CIRCLE_USDC_PAYMASTER' }] });
+      delete baseline[key]; delete plans[key];
+    }
     expect(plans).toEqual(baseline);
+  });
+
+  it('P05: a FloFi Wallet Batch Payment on EVM is ONE operation signed when due, only where Circle pays the fee; never owner steps, never a wallet batch', () => {
+    const circle: UserFundedFacts = { ...ALL, tokenGasChains: ['eip155:8453'] };
+    const batch = (network: string) => ({ action: 'batch_payment', network, asset: 'USDC', recipients: ['a1', 'b2', 'c3'].map((x, i) => ({ recipient: '0x' + x.repeat(20), amount: String(i + 1) })) });
+    const p = plan(batch('base'), FLOFI, circle);
+    expect(p.groups).toHaveLength(1);
+    expect(p.groups[0]).toMatchObject({ strategy: 'EVM_USER_OPERATION', signing: 'WHEN_DUE', stepFrom: 0, stepTo: 2, tokenGas: 'CIRCLE_USDC_PAYMASTER', downgrades: [], setup: [] });
+    expect(p.interactions).toMatchObject({ upfront: 0, single: false, atLeast: true });
+    expect(describeGroup(p.groups[0]!)).toMatch(/one atomic operation signed in FloFi Wallet: every payment, or none; its network fee is paid from your USDC through Circle/);
+    // The steps on the same chain around it are in the same operation (their output is proven by its whole simulation), as in a wallet batch.
+    const swap = { action: 'swap', network: 'base', inputAsset: 'WETH', outputAsset: 'USDC', amount: '0.01' };
+    expect(plan({ version: 2, steps: [swap, batch('base')], bindings: [{ step: 1, amountFrom: 0 }] }, FLOFI, circle).groups.map(g => [g.strategy, g.stepFrom, g.stepTo, g.signing]))
+      .toEqual([['EVM_USER_OPERATION', 0, 3, 'WHEN_DUE']]);
+    // A group without a Batch Payment keeps FloFi Wallet's own per-step flows.
+    expect(plan({ version: 2, steps: [SWAP_BASE, SEND_BASE] }, FLOFI, circle).groups.map(g => g.strategy)).toEqual(['EVM_OWNER_STEP']);
+    // Without Circle on the chain (Robinhood Chain never has it), or a deployment without it: refused, never split.
+    for (const [input, facts] of [[batch('arbitrum-one'), circle], [batch('base'), ALL]] as const)
+      expect(refused(input, FLOFI, facts)).toMatchObject({ ok: false, code: 'BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE' });
+    // Any other wallet without atomic batching is still refused: the operation is FloFi Wallet's own path.
+    expect(refused(batch('base'), { eip155: { wallet: 'INJECTED', atomic: {}, typedData: true } }, circle)).toMatchObject({ ok: false, code: 'BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE' });
   });
 });

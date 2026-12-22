@@ -43,12 +43,78 @@ export const SIGNING_FLOWS = Object.freeze({
    * second slot (it is compared byte for byte, never re-signed); the owner's slot is the only one FloFi Wallet fills.
    */
   'universal-solana-bridge': { ecosystem: 'solana', run: /^xuni-[a-f0-9]{32}$/ },
+  /**
+   * P05 (the owner's functional-parity requirement for FloFi Wallet): the owner requests of the flows below are the ones each flow's own service
+   * already prepares, hands off and reconciles; no new transaction shape is signed. Every one of them binds the whole transaction, its nonce and
+   * its fees included. Public testnets, Devnet and Sepolia routes have no entry: they stay refused by name.
+   */
+  // The universal router's EVM-source bridge: its approval, its WETH unwrap and its deposit (the same `xuni-` runs: named by the store, never guessed).
+  'universal-evm-bridge': { ecosystem: 'evm', run: /^xuni-[a-f0-9]{32}$/ },
+  // The certified Router, one flow per mainnet route (every route shares the `xroute-` namespace): its approval and its deposit.
+  'crosschain-router': { ecosystem: 'evm', run: /^xroute-[a-f0-9]{32}$/ },
+  'crosschain-router-base-to-robinhood': { ecosystem: 'evm', run: /^xroute-[a-f0-9]{32}$/ },
+  'crosschain-router-robinhood-to-base': { ecosystem: 'evm', run: /^xroute-[a-f0-9]{32}$/ },
+  'crosschain-router-arbitrum-to-robinhood': { ecosystem: 'evm', run: /^xroute-[a-f0-9]{32}$/ },
+  'crosschain-router-robinhood-to-arbitrum': { ecosystem: 'evm', run: /^xroute-[a-f0-9]{32}$/ },
+  'crosschain-router-arbitrum-to-base': { ecosystem: 'evm', run: /^xroute-[a-f0-9]{32}$/ },
+  'crosschain-router-ethereum-to-base': { ecosystem: 'evm', run: /^xroute-[a-f0-9]{32}$/ },
+  'crosschain-router-base-to-ethereum': { ecosystem: 'evm', run: /^xroute-[a-f0-9]{32}$/ },
+  'crosschain-router-ethereum-to-arbitrum': { ecosystem: 'evm', run: /^xroute-[a-f0-9]{32}$/ },
+  'crosschain-router-arbitrum-to-ethereum': { ecosystem: 'evm', run: /^xroute-[a-f0-9]{32}$/ },
+  'crosschain-router-ethereum-to-robinhood': { ecosystem: 'evm', run: /^xroute-[a-f0-9]{32}$/ },
+  'crosschain-router-robinhood-to-ethereum': { ecosystem: 'evm', run: /^xroute-[a-f0-9]{32}$/ },
+  // Aave V3 supply, borrow, repay and withdraw, with their exact approvals. Aave is not deployed on Robinhood Chain.
+  'base-aave': { ecosystem: 'evm', run: /^baave-[a-f0-9]{32}$/ },
+  'arbitrum-aave': { ecosystem: 'evm', run: /^araave-[a-f0-9]{32}$/ },
+  'ethereum-aave': { ecosystem: 'evm', run: /^etaave-[a-f0-9]{32}$/ },
+  // Uniswap v3: opening a position, and managing one (collect, partial withdrawal, exit, close). Both kinds share one run namespace per network.
+  'robinhood-liquidity': { ecosystem: 'evm', run: /^rhlp-[a-f0-9]{32}$/ },
+  'base-liquidity': { ecosystem: 'evm', run: /^balp-[a-f0-9]{32}$/ },
+  'arbitrum-liquidity': { ecosystem: 'evm', run: /^arlp-[a-f0-9]{32}$/ },
+  'ethereum-liquidity': { ecosystem: 'evm', run: /^etlp-[a-f0-9]{32}$/ },
+  'robinhood-liquidity-position': { ecosystem: 'evm', run: /^rhlp-[a-f0-9]{32}$/ },
+  'base-liquidity-position': { ecosystem: 'evm', run: /^balp-[a-f0-9]{32}$/ },
+  'arbitrum-liquidity-position': { ecosystem: 'evm', run: /^arlp-[a-f0-9]{32}$/ },
+  'ethereum-liquidity-position': { ecosystem: 'evm', run: /^etlp-[a-f0-9]{32}$/ },
+  // Solana mainnet lending and Orca Whirlpools liquidity: one v0 transaction each. Orca's Devnet runs share `orcalp-`, so its flow is explicit too.
+  'kamino-lending': { ecosystem: 'solana', run: /^kamino-[a-f0-9]{32}$/ },
+  'jupiter-lend': { ecosystem: 'solana', run: /^jlend-[a-f0-9]{32}$/ },
+  'orca-liquidity-mainnet': { ecosystem: 'solana', run: /^orcalp-[a-f0-9]{32}$/ },
   'base-circle-gas': { ecosystem: 'evm', run: /^wfr_[a-z2-7]{26}$/ },
   'arbitrum-circle-gas': { ecosystem: 'evm', run: /^wfr_[a-z2-7]{26}$/ },
   'ethereum-circle-gas': { ecosystem: 'evm', run: /^wfr_[a-z2-7]{26}$/ },
+  // P05: the due Solana Batch Payment of a user-funded workflow run: its ONE atomic transaction, exactly the bytes the run prepared.
+  'solana-batch-payment': { ecosystem: 'solana', run: /^wfr_[a-z2-7]{26}$/ },
+  // P05: the owner's own `EntryPoint.incrementNonce`, which cancels a signed operation FloFi never relayed (nothing else, never a value).
+  'base-operation-revoke': { ecosystem: 'evm', run: /^wfr_[a-z2-7]{26}$/ },
+  'arbitrum-operation-revoke': { ecosystem: 'evm', run: /^wfr_[a-z2-7]{26}$/ },
+  'ethereum-operation-revoke': { ecosystem: 'evm', run: /^wfr_[a-z2-7]{26}$/ },
 } satisfies Readonly<Record<string, { readonly ecosystem: WalletEcosystem; readonly run: RegExp }>>);
 export type SigningFlow = keyof typeof SIGNING_FLOWS;
 export const isSigningFlow = (flow: unknown): flow is SigningFlow => typeof flow === 'string' && Object.hasOwn(SIGNING_FLOWS, flow);
+/** The flows of a workflow run's own group (`wfr_…`): each is named by the page that asks for it, never inferred from the run id. */
+export const isWorkflowGroupFlow = (flow: string): boolean => flow === 'solana-batch-payment' || flow.endsWith('-circle-gas') || flow.endsWith('-operation-revoke');
+/**
+ * P05: the flows whose run namespace another flow shares (or may share). Their store names the flow with `explicitSigningContext`; it is never
+ * inferred from the run id.
+ */
+export const isExplicitSigningFlow = (flow: SigningFlow): boolean => flow === 'universal-evm-bridge' || flow === 'orca-liquidity-mainnet'
+  || flow.startsWith('crosschain-router') || /-liquidity(?:-position)?$/.test(flow);
+/**
+ * P05: the durable execution flow (`execution_runs.flow`, `backend/flows.ts`) a signing flow's runs are recorded under. The universal router
+ * records both of its sources under one flow, and a Uniswap position operation is a run of its network's liquidity flow.
+ */
+export function backendFlowOf(flow: string): string {
+  if (flow === 'universal-evm-bridge' || flow === 'universal-solana-bridge') return 'crosschain-universal';
+  return flow.endsWith('-liquidity-position') ? flow.slice(0, -'-position'.length) : flow;
+}
+/**
+ * P05: flows whose signature needs FloFi's own durable row of the run for its step-delivery check: with no row, or one of another owner, nothing is
+ * signed. The flows supported before P05 keep their rule (the check applies whenever the row exists).
+ * A workflow run's own group (`isWorkflowGroupFlow`) has no such row: it is read from the tenant's run store and signed only as that run prepared it.
+ */
+export const requiresDeliveryRow = (flow: string): boolean => isSigningFlow(flow) && (isExplicitSigningFlow(flow) || flow.endsWith('-aave')
+  || flow === 'kamino-lending' || flow === 'jupiter-lend');
 
 /** Which reviewed FloFi run a signing request belongs to. Carries no authority: the server resolves and checks it. */
 export type SigningContext = { readonly flow: string; readonly runId: string };
@@ -63,13 +129,40 @@ export function parseSigningContext(value: unknown): SigningContext | null {
  * Wallet then refuses by name as not supported yet).
  */
 export function signingContextOf(runId: string, fallback: string): SigningContext {
-  // A workflow run's Circle flows name their network: never guessed from the run id (`circleSigningContext`).
-  const flow = (Object.keys(SIGNING_FLOWS) as SigningFlow[]).find(name => !name.endsWith('-circle-gas') && SIGNING_FLOWS[name].run.test(runId));
+  // A workflow run's group flows are named by what is signed: never guessed from the run id (`circleSigningContext`). Nor is a flow whose namespace is shared.
+  const flow = (Object.keys(SIGNING_FLOWS) as SigningFlow[]).find(name => !isWorkflowGroupFlow(name) && !isExplicitSigningFlow(name) && SIGNING_FLOWS[name].run.test(runId));
   return { flow: flow ?? fallback, runId };
 }
+/**
+ * The binding of a run whose store names its flow (see `isExplicitSigningFlow`), or null when `flow` is not one FloFi Wallet signs or the run is not
+ * in its namespace: with a null binding FloFi Wallet refuses the request by name and signs nothing.
+ */
+export function explicitSigningContext(flow: string, runId: string): SigningContext | null {
+  return isSigningFlow(flow) && !isWorkflowGroupFlow(flow) && SIGNING_FLOWS[flow].run.test(runId) ? { flow, runId } : null;
+}
+const EVM_FLOW_NETWORK: Readonly<Record<number, string>> = Object.freeze({ 4663: 'robinhood', 8453: 'base', 42161: 'arbitrum', 1: 'ethereum' });
+/** P05: a Uniswap v3 run on its reviewed network, opening a position or managing one (both share one run namespace); null on any other network. */
+export const liquiditySigningContext = (runId: string, chainId: number, kind: 'open' | 'position'): SigningContext | null =>
+  explicitSigningContext(`${EVM_FLOW_NETWORK[chainId] ?? ''}-liquidity${kind === 'position' ? '-position' : ''}`, runId);
+/** P05: a certified Router run on its own route (`RouterNetwork`); null for the testnet route. */
+export const routerSigningContext = (runId: string, network: string): SigningContext | null =>
+  explicitSigningContext(network === 'mainnet' ? 'crosschain-router' : `crosschain-router-${network}`, runId);
 /** The binding of a user-funded workflow run's due Circle-paid group on `chainId` (Base, Arbitrum One, Ethereum), or null elsewhere. */
 export function circleSigningContext(runId: string, chainId: number): SigningContext | null {
   const flow = chainId === 8453 ? 'base-circle-gas' : chainId === 42161 ? 'arbitrum-circle-gas' : chainId === 1 ? 'ethereum-circle-gas' : null;
+  return flow && SIGNING_FLOWS[flow].run.test(runId) ? { flow, runId } : null;
+}
+/** P05: the binding of a workflow run's due Solana Batch Payment, or null for a run id of another namespace. */
+export const solanaBatchSigningContext = (runId: string): SigningContext | null =>
+  SIGNING_FLOWS['solana-batch-payment'].run.test(runId) ? { flow: 'solana-batch-payment', runId } : null;
+/**
+ * P05: the gas limit of the owner's `EntryPoint.incrementNonce` from FloFi Wallet (which fills none itself): one storage write and one event, plus
+ * Arbitrum's L1 data component, which Arbitrum charges as gas. Only the gas used is paid. The server requires exactly this limit.
+ */
+export const OPERATION_REVOKE_GAS: Readonly<Record<number, bigint>> = Object.freeze({ 1: 100_000n, 8453: 100_000n, 42161: 2_000_000n });
+/** P05: the binding of the cancellation of a workflow run's signed operation on `chainId` (Base, Arbitrum One, Ethereum), or null elsewhere. */
+export function operationRevokeSigningContext(runId: string, chainId: number): SigningContext | null {
+  const flow = chainId === 8453 ? 'base-operation-revoke' : chainId === 42161 ? 'arbitrum-operation-revoke' : chainId === 1 ? 'ethereum-operation-revoke' : null;
   return flow && SIGNING_FLOWS[flow].run.test(runId) ? { flow, runId } : null;
 }
 /** The relay header value: `<flow>:<runId>`. */
@@ -115,6 +208,7 @@ export const FLOFI_WALLET_MESSAGES = Object.freeze({
   FLOFI_WALLET_FLOW_NOT_SUPPORTED: 'FloFi Wallet can\'t sign this action yet — use MetaMask, Phantom or Solflare.',
   FLOFI_WALLET_REVIEW_EXPIRED: 'This Review has expired. Simulate again before you sign.',
   FLOFI_WALLET_REVIEW_EXPIRING: 'This Review expires in a few seconds, too soon to confirm it in your wallet. Simulate again, then Authorize. Nothing was signed.',
+  FLOFI_WALLET_EXECUTION_NOT_ENABLED: 'FloFi does not send real transactions on this network right now, so FloFi Wallet signed nothing.',
   FLOFI_WALLET_REVIEW_UNAVAILABLE: 'FloFi Wallet could not load the Review right now. Nothing was signed. Try again shortly.',
   FLOFI_WALLET_SIGNING_CONTEXT_REQUIRED: 'FloFi Wallet signs only actions you reviewed and authorized in FloFi.',
   FLOFI_WALLET_LEGACY_GAS_UNSUPPORTED: 'FloFi Wallet signs only EIP-1559 transactions. Use another wallet for this action.',
@@ -153,6 +247,7 @@ export const floFiWalletMessage = (code: string): string | null => Object.hasOwn
 export const PRE_SIGNATURE_CODES: ReadonlySet<string> = new Set([
   'FLOFI_WALLET_NOT_OPEN', 'FLOFI_WALLET_UNAVAILABLE', 'FLOFI_WALLET_POPUP_BLOCKED', 'FLOFI_WALLET_BUSY', 'FLOFI_WALLET_LOCKED',
   'FLOFI_WALLET_NO_MATCHING_REVIEW', 'FLOFI_WALLET_FLOW_NOT_SUPPORTED', 'FLOFI_WALLET_REVIEW_EXPIRED', 'FLOFI_WALLET_REVIEW_EXPIRING', 'FLOFI_WALLET_REVIEW_UNAVAILABLE',
+  'FLOFI_WALLET_EXECUTION_NOT_ENABLED',
   'FLOFI_WALLET_SIGNING_CONTEXT_REQUIRED',
   'FLOFI_WALLET_LEGACY_GAS_UNSUPPORTED', 'FLOFI_WALLET_NETWORK_UNSUPPORTED', 'FLOFI_WALLET_METHOD_UNSUPPORTED', 'FLOFI_WALLET_MESSAGE_UNSUPPORTED',
   // Not FLOFI_WALLET_ALREADY_SIGNED: this request reached nothing, but the attempt's single signature already exists somewhere, so its
@@ -168,6 +263,14 @@ export const PRE_SIGNATURE_CODES: ReadonlySet<string> = new Set([
   // A live developer step's approval re-check (workflow-runs/external-step.ts) refuses before the attempt is claimed or signed.
   'LIVE_MODE_DISABLED', 'HANDOFF_WORKFLOW_MISMATCH', 'DEVELOPER_PROJECT_DISABLED', 'WORKFLOW_RUN_EXPIRED', 'WORKFLOW_RUN_NO_STEP',
 ]);
+/**
+ * P05: the FloFi code a store shows when FloFi Wallet itself refused its request (EIP-1193 4100 or 4200) before anything was signed, or null: the
+ * owner reads FloFi Wallet's own sentence (an expired Review, an unsupported action), never that another wallet did not authorize the account.
+ */
+export function floFiRefusalCode(cause: unknown): FloFiWalletCode | null {
+  const error = cause as { code?: unknown; message?: unknown } | null | undefined, code = error?.message;
+  return (error?.code === 4100 || error?.code === 4200) && typeof code === 'string' && PRE_SIGNATURE_CODES.has(code) && floFiWalletMessage(code) ? code as FloFiWalletCode : null;
+}
 /** The person declined in FloFi Wallet before pressing Sign (the only failure that maps to EIP-1193 4001). */
 export const REJECTED_CODE = 'FLOFI_WALLET_REJECTED';
 export type SigningFailure = 'rejected' | 'refused' | 'unknown';

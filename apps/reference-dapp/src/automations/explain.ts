@@ -41,7 +41,7 @@ export const OUTCOME_LABEL: Readonly<Record<string, string>> = {
   PRICE_STALE: 'Price observation too old — ignored', PRICE_SOURCE_OFF: 'No price source on this deployment', PRICE_SOURCE_TIMEOUT: 'Price source timed out — ignored',
   PRICE_SOURCE_UNREACHABLE: 'Price source unreachable — ignored', PRICE_SOURCE_ERROR: 'Price source error — ignored', PRICE_FEED_MISMATCH: 'Price feed failed verification — ignored',
   OCCURRENCE_EXPIRED: 'Expired', AUTOMATION_REBOUND_WITHDRAWN: 'Withdrawn by a rebind',
-  ASSET_CATALOG_UNAVAILABLE: 'Token swap catalog unavailable — ignored',
+  ASSET_CATALOG_UNAVAILABLE: 'Token swap catalog unavailable — FloFi will try again',
   // Schedule change by replacement (the old rule's history and withdrawn proposals; the new rule's history).
   AUTOMATION_REPLACED: 'Replaced by a new automation with a changed schedule', AUTOMATION_REPLACEMENT: 'Created to replace an earlier automation (schedule changed)' };
 export const ERROR_TEXT: Readonly<Record<string, string>> = {
@@ -51,6 +51,9 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   BTC_EXECUTION_ROUTE_UNAVAILABLE: 'Bitcoin automation requires an enabled Relay route, a stablecoin and a recipient.',
   BITCOIN_WALLET_PROOF_REQUIRED: 'Link and verify your UniSat wallet to sell BTC.',
   AUTOMATION_TOKEN_ROUTE_UNAVAILABLE: 'FloFi cannot prepare a swap of this token on its network right now: its official swap catalog does not list it or cannot be read. Alerts still work.',
+  AUTOMATION_TOKEN_SALE_UNAVAILABLE: 'FloFi cannot prepare a sale of this token from an automation yet.',
+  AUTOMATION_ACTION_UNSUPPORTED: 'FloFi cannot automate this action. A recurring purchase only buys a token.',
+  AUTOMATION_TOKEN_INVALID: 'Check the token address and its network.',
   AUTOMATION_ROUTE_NETWORK_UNSUPPORTED: 'A token is swapped only on its own network. Choose that network for the action.',
   OWNER_EXECUTION_NOT_IMPLEMENTED: 'FloFi cannot execute this action with your wallet yet.', MAINNET_HANDOFF_DISABLED_BY_POLICY: 'Real-funds automations are disabled on this deployment.',
   FLOW_NOT_ENABLED_IN_DEPLOYMENT: 'This action is not enabled on this deployment.', PUBLIC_RECORDING_OFF: 'This action is not enabled on this deployment.',
@@ -83,8 +86,21 @@ export const usd = (value: string) => {
   if (whole === '0' && lead >= 2 && lead < fraction.length) return `$0.${fraction.slice(0, lead + 6).replace(/0+$/, '')}`;
   return `$${whole!.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${fraction ? `.${fraction.slice(0, 2).padEnd(2, '0')}` : ''}`;
 };
-/** CG-008: a Solana token by exact mint, as a person reads it: its display symbol and its mint, shortened (the full mint is in the rule). */
+/** CG-008: a token by exact network and address, as a person reads it: its display symbol and its address, shortened (the full one is in the rule). */
 export const tokenLabel = (token: { readonly network?: string; readonly mint: string; readonly symbol: string | null }) => `${token.symbol ?? 'Token'} (${token.mint.slice(0, 4)}…${token.mint.slice(-4)})${token.network && token.network !== 'solana' ? ' · ' + token.network : ''}`;
+type TradedToken = { readonly mint: string; readonly symbol: string | null };
+/**
+ * One leg of a bound swap as a person reads it. A Solana token is bound as `mint@decimals`: its symbol when the rule knows it and its shortened mint, never
+ * the raw identity string. An EVM leg is the official catalog symbol, with the address of the exact token when it is the leg the rule trades.
+ */
+export function swapAssetLabel(asset: string, token?: TradedToken | null, traded = true): string {
+  const mint = /^([1-9A-HJ-NP-Za-km-z]{32,44})@[0-9]{1,3}$/.exec(asset)?.[1];
+  if (mint) return tokenLabel({ mint, symbol: token?.mint === mint ? token.symbol : null });
+  return traded && token?.mint.startsWith('0x') ? tokenLabel({ mint: token.mint, symbol: asset }) : asset;
+}
+/** Both legs of an action view (what it spends → what it receives). */
+export const actionAssets = (a: NonNullable<RuleView['action']>): { readonly input: string; readonly output: string } => ({
+  input: swapAssetLabel(a.inputAsset, a.token, a.side === 'SELL'), output: swapAssetLabel(a.outputAsset, a.token, a.side !== 'SELL') });
 /** What a condition or an observation watches: an asset symbol, or a token by mint. */
 const subjectOf = (value: { readonly asset: string; readonly token?: { readonly mint: string; readonly symbol: string | null } }) =>
   value.asset === 'TOKEN' && value.token ? tokenLabel(value.token) : value.asset;
@@ -103,7 +119,7 @@ export const conditionText = (c: NonNullable<RuleView['condition']>, language: L
     : c.type === 'PERCENT_DROP' ? translate(language, 'If {0} falls {1}% from {2} (at or below {3})', subjectOf(c), c.percent!, usd(c.reference!), usd(c.effectiveThreshold))
       : translate(language, 'If {0} rises {1}% from {2} (at or above {3})', subjectOf(c), c.percent!, usd(c.reference!), usd(c.effectiveThreshold));
 export const actionText = (a: RuleView['action'], language: Language): string => a
-  ? translate(language, 'Prepare {0} {1} → {2} on {3}', a.amount, a.inputAsset, a.outputAsset, translate(language, a.networkLabel)) : translate(language, 'Notify me only');
+  ? translate(language, 'Prepare {0} {1} → {2} on {3}', a.amount, actionAssets(a).input, actionAssets(a).output, translate(language, a.networkLabel)) : translate(language, 'Notify me only');
 
 /** One FloFi-authored line: kind and name, then what it prepares, when, its state and its execution mode. */
 export function ruleSummary(rule: RuleView, language: Language): string {

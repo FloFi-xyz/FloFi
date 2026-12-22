@@ -117,14 +117,14 @@ describe('owner requirement: a FloFi Wallet workflow run whose network fee is pa
       expect(owned.groups[0]!.gasPayment).toMatchObject({ stage: 'AUTHORIZATION', signatures: 3, upgrade: { delegate: erc4337.SIMPLE_7702_ACCOUNT_V0_8, consented: false } });
       const tuple = circleUpgradeAuthorization(facts(p1.prepared)), authorization = await sign(erc4337.eip7702AuthorizationHash(tuple));
       // No authorization before the owner's consent.
-      await expect(workflowRunUserFundedUpgrade(h.surface, approval.approvalId, wallets, 0, authorization)).rejects.toThrow('CIRCLE_UPGRADE_CONSENT_REQUIRED');
-      const consented = await workflowRunUserFundedConsent(h.surface, approval.approvalId, wallets, 0);
+      await expect(workflowRunUserFundedUpgrade(h.surface, approval.approvalId, wallets, 0, authorization, facts(p1.prepared).preparationId)).rejects.toThrow('CIRCLE_UPGRADE_CONSENT_REQUIRED');
+      const consented = await workflowRunUserFundedConsent(h.surface, approval.approvalId, wallets, 0, facts(p1.prepared).preparationId);
       expect(facts(consented.prepared).upgrade?.consentedAt).toBeTruthy();
-      const p2 = await workflowRunUserFundedUpgrade(h.surface, approval.approvalId, wallets, 0, authorization);
+      const p2 = await workflowRunUserFundedUpgrade(h.surface, approval.approvalId, wallets, 0, authorization, facts(p1.prepared).preparationId);
       expect(facts(p2.prepared).stage).toBe('PERMIT');
       // A retry of the same authorization (its answer lost) returns the same artifact.
-      expect((await workflowRunUserFundedUpgrade(h.surface, approval.approvalId, wallets, 0, authorization)).prepared).toEqual(p2.prepared);
-      const p3 = await workflowRunUserFundedPermit(h.surface, approval.approvalId, wallets, 0, await sign(C.permitDigest(circlePermitOf(facts(p2.prepared), 8453, owner))));
+      expect((await workflowRunUserFundedUpgrade(h.surface, approval.approvalId, wallets, 0, authorization, facts(p1.prepared).preparationId)).prepared).toEqual(p2.prepared);
+      const p3 = await workflowRunUserFundedPermit(h.surface, approval.approvalId, wallets, 0, await sign(C.permitDigest(circlePermitOf(facts(p2.prepared), 8453, owner))), facts(p2.prepared).preparationId);
       const c3 = facts(p3.prepared);
       expect(c3.stage).toBe('OPERATION');
       await workflowRunUserFundedAuthorize(h.surface, approval.approvalId, wallets, 0,
@@ -239,7 +239,7 @@ describe('owner requirement: a FloFi Wallet workflow run whose network fee is pa
       const p1 = await s.prepare();
       expect(facts(p1.prepared)).toMatchObject({ stage: 'AUTHORIZATION', plannedStrategy: 'EVM_OWNER_STEP' });
       expect((await s.h.store.steps(s.runId)).map(x => x.state)).toEqual(['DELEGATED', 'DELEGATED']);
-      const declined = await workflowRunUserFundedDecline(s.h.surface, s.approval.approvalId, s.wallets, 0);
+      const declined = await workflowRunUserFundedDecline(s.h.surface, s.approval.approvalId, s.wallets, 0, facts(p1.prepared).preparationId);
       expect(declined.view.workflowRun?.step).toMatchObject({ index: 0 });
       expect((await s.h.store.groups(s.runId))[0]).toMatchObject({ strategy: 'EVM_OWNER_STEP', state: 'PLANNED', prepared: null, authorization: null });
       expect((await s.h.store.steps(s.runId)).map(x => x.state)).toEqual(['AWAITING_OWNER', 'PENDING']);
@@ -247,15 +247,15 @@ describe('owner requirement: a FloFi Wallet workflow run whose network fee is pa
       expect(s.circle.control.sends()).toBe(0);
       // Once the step is in its own flow the group is never prepared as a Circle operation any more, and there is nothing left to decline.
       await expect(s.prepare()).rejects.toThrow('WORKFLOW_RUN_GROUP_OWNER_STEP');
-      await expect(workflowRunUserFundedDecline(s.h.surface, s.approval.approvalId, s.wallets, 0)).rejects.toThrow('WORKFLOW_RUN_GROUP_PLANNED');
+      await expect(workflowRunUserFundedDecline(s.h.surface, s.approval.approvalId, s.wallets, 0, facts(p1.prepared).preparationId)).rejects.toThrow('WORKFLOW_RUN_GROUP_PLANNED');
     } finally { await s.t.drop(); }
     const signed = await approveStart(0n);
     try {
       const p1 = await signed.prepare();
-      await workflowRunUserFundedConsent(signed.h.surface, signed.approval.approvalId, signed.wallets, 0);
+      await workflowRunUserFundedConsent(signed.h.surface, signed.approval.approvalId, signed.wallets, 0, facts(p1.prepared).preparationId);
       await workflowRunUserFundedUpgrade(signed.h.surface, signed.approval.approvalId, signed.wallets, 0,
-        await signed.h.d.evmOwner.signDigest(erc4337.eip7702AuthorizationHash(circleUpgradeAuthorization(facts(p1.prepared)))));
-      await expect(workflowRunUserFundedDecline(signed.h.surface, signed.approval.approvalId, signed.wallets, 0)).rejects.toThrow('CIRCLE_DECLINE_ALREADY_SIGNED');
+        await signed.h.d.evmOwner.signDigest(erc4337.eip7702AuthorizationHash(circleUpgradeAuthorization(facts(p1.prepared)))), facts(p1.prepared).preparationId);
+      await expect(workflowRunUserFundedDecline(signed.h.surface, signed.approval.approvalId, signed.wallets, 0, facts(p1.prepared).preparationId)).rejects.toThrow('CIRCLE_DECLINE_ALREADY_SIGNED');
       expect((await signed.h.store.groups(signed.runId))[0]).toMatchObject({ strategy: 'EVM_USER_OPERATION', state: 'PREPARED' });
     } finally { await signed.t.drop(); }
   });
@@ -265,9 +265,9 @@ describe('owner requirement: a FloFi Wallet workflow run whose network fee is pa
     try {
       await ready(h, run.runId);
       const p1 = await prepare();
-      await workflowRunUserFundedConsent(h.surface, approval.approvalId, wallets, 0);
-      const p2 = await workflowRunUserFundedUpgrade(h.surface, approval.approvalId, wallets, 0, await sign(erc4337.eip7702AuthorizationHash(circleUpgradeAuthorization(facts(p1.prepared)))));
-      const p3 = await workflowRunUserFundedPermit(h.surface, approval.approvalId, wallets, 0, await sign(C.permitDigest(circlePermitOf(facts(p2.prepared), 8453, owner))));
+      await workflowRunUserFundedConsent(h.surface, approval.approvalId, wallets, 0, facts(p1.prepared).preparationId);
+      const p2 = await workflowRunUserFundedUpgrade(h.surface, approval.approvalId, wallets, 0, await sign(erc4337.eip7702AuthorizationHash(circleUpgradeAuthorization(facts(p1.prepared)))), facts(p1.prepared).preparationId);
+      const p3 = await workflowRunUserFundedPermit(h.surface, approval.approvalId, wallets, 0, await sign(C.permitDigest(circlePermitOf(facts(p2.prepared), 8453, owner))), facts(p2.prepared).preparationId);
       const c3 = facts(p3.prepared);
       // A transaction of the account (its nonce moved; its code still empty): the recorded authorization can never apply.
       chain.control.setNonce(owner, 5n);
@@ -286,9 +286,9 @@ describe('owner requirement: a FloFi Wallet workflow run whose network fee is pa
     try {
       await ready(h, run.runId);
       const p1 = await prepare();
-      await workflowRunUserFundedConsent(h.surface, approval.approvalId, wallets, 0);
-      const p2 = await workflowRunUserFundedUpgrade(h.surface, approval.approvalId, wallets, 0, await sign(erc4337.eip7702AuthorizationHash(circleUpgradeAuthorization(facts(p1.prepared)))));
-      const p3 = await workflowRunUserFundedPermit(h.surface, approval.approvalId, wallets, 0, await sign(C.permitDigest(circlePermitOf(facts(p2.prepared), 8453, owner))));
+      await workflowRunUserFundedConsent(h.surface, approval.approvalId, wallets, 0, facts(p1.prepared).preparationId);
+      const p2 = await workflowRunUserFundedUpgrade(h.surface, approval.approvalId, wallets, 0, await sign(erc4337.eip7702AuthorizationHash(circleUpgradeAuthorization(facts(p1.prepared)))), facts(p1.prepared).preparationId);
+      const p3 = await workflowRunUserFundedPermit(h.surface, approval.approvalId, wallets, 0, await sign(C.permitDigest(circlePermitOf(facts(p2.prepared), 8453, owner))), facts(p2.prepared).preparationId);
       const c3 = facts(p3.prepared);
       chain.control.setCode(owner, '0xef0100' + erc4337.SIMPLE_7702_ACCOUNT_V0_8.slice(2));
       chain.control.setNonce(owner, 5n);
@@ -319,13 +319,13 @@ describe('owner requirement: a FloFi Wallet workflow run whose network fee is pa
   it('final review (P3): giving the steps back ("Not now", an expiry) is one transaction: a failure in between keeps the preparation whole', async () => {
     const s = await approveStart(0n);
     try {
-      await s.prepare();
+      const p1 = await s.prepare();
       const owned = await ownedRun(s.h.runs, s.approval.approvalId, s.wallets);
-      await expect(declineUserFundedGroupCircle({ ...s.h.runs, store: failingStepMove(s.h.store) }, owned, s.wallets, 0)).rejects.toThrow('connection terminated unexpectedly');
+      await expect(declineUserFundedGroupCircle({ ...s.h.runs, store: failingStepMove(s.h.store) }, owned, s.wallets, 0, facts(p1.prepared).preparationId!)).rejects.toThrow('connection terminated unexpectedly');
       // Never a group planned as owner steps whose steps are still the operation's (nor an EXPIRED group nobody plans again).
       expect((await s.h.store.groups(s.runId))[0]).toMatchObject({ strategy: 'EVM_USER_OPERATION', state: 'PREPARED' });
       expect((await s.h.store.steps(s.runId)).map(x => x.state)).toEqual(['DELEGATED', 'DELEGATED']);
-      const declined = await workflowRunUserFundedDecline(s.h.surface, s.approval.approvalId, s.wallets, 0);
+      const declined = await workflowRunUserFundedDecline(s.h.surface, s.approval.approvalId, s.wallets, 0, facts(p1.prepared).preparationId);
       expect(declined.view.workflowRun?.step).toMatchObject({ index: 0 });
       expect((await s.h.store.groups(s.runId))[0]).toMatchObject({ strategy: 'EVM_OWNER_STEP', state: 'PLANNED', prepared: null, code: null });
     } finally { await s.t.drop(); }

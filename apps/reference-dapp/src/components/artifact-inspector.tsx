@@ -20,14 +20,15 @@ import { proposalReviewPosition } from './proposal-review-position';
 import { liquidityDetails, validateCrossChainLiquidityWorkflow } from '@defi-workflow-engine/reference-linter';
 import { createCrossChainLiquidityWorkflow, type CrossChainLiquidityInput } from '../domain/cross-chain-liquidity';
 import { amountOf } from '../domain/commands';
-import { TokenAmountInput } from './token-amount-input';
-import { bridgeDetails, createBridgeNode, type BridgeInput } from '../domain/bridge-authoring';
+import { normalizeAmountEntry, sameDecimal, TokenAmountInput } from './token-amount-input';
+import { bridgeDetails, createBridgeNode } from '../domain/bridge-authoring';
 import { canDeleteCanvasNode } from '../domain/canvas-keyboard';
-import { createLiquidityNode, type LiquidityInput } from '../domain/liquidity-authoring';
-import { inputSymbol, formatHumanAmount, parseHumanAmount, parseSwapSlippageEdit, swapDetails, SWAP_SLIPPAGE_RANGE } from '../domain/swap-authoring';
+import { createLiquidityNode } from '../domain/liquidity-authoring';
+import { inputSymbol, parseHumanAmount, parseSwapSlippageEdit, swapDetails, SWAP_SLIPPAGE_RANGE } from '../domain/swap-authoring';
 import { editorReducer } from '../domain/editor';
 import type { Command } from '../domain/commands';
 import { useWorkflow } from '../state/workflow-store';
+import { LiveField, SettingsCardContext, type SettingsCard } from '../state/live-field';
 import { composerSummary, composerNodeState } from '../domain/composer-presentation';
 
 import { RepayAuthoringForm } from './repay-panel';
@@ -43,14 +44,14 @@ import { RouterForm } from './router-panel';
 import { UniversalBridgeForm } from './universal-bridge-panel';
 import { universalBridgeDetails } from '../domain/universal-bridge-authoring';
 import { routerDetails } from '../domain/router-authoring';
-import { canEditCanvasAmount, canvasAmountMessage, setupSummary, solanaLendingSettingsInput } from '../domain/canvas-action-setup';
+import { canEditCanvasAmount, canvasAmountMessage, savedLiquidityInput, setupSummary, solanaLendingSettingsInput } from '../domain/canvas-action-setup';
 import { supplyReviewFormId, poolReviewFormId } from './composer-card';
 import { usePoolContributionInputs } from './canvas-card-inputs';
 import { StocksConfiguration } from './stocks-settings';
 import { DEFAULT_SLIPPAGE, bpsToPercent, priceDifferenceLabel } from '../domain/slippage-policy';
-import { CompactSlippage, priceDifferenceBps, SlippageChoices } from './price-difference-input';
+import { CompactSlippage, LivePriceDifference, priceDifferenceBps, SlippageChoices } from './price-difference-input';
 import { CompactOptionsContext } from './compact-options';
-import { settingsKeyOf } from '../domain/applied-slippage';
+import { appliedSlippageCommand, settingsKeyOf } from '../domain/applied-slippage';
 import { plainFinding } from '../domain/editor-overview';
 import { withoutChainId } from '../domain/approved-ux';
 import { workflowPositionManagement } from '../domain/liquidity-positions';
@@ -58,8 +59,19 @@ import { liquidityPositionOperationPhrase } from '../domain/simulation-presentat
 
 
 const emptyCrossChain: CrossChainLiquidityInput = { amount: '100', bridgeSlippageBps: '50', swapSlippageBps: '50', tickLower: '-200100', tickUpper: '-199900', recipient: '0x1111111111111111111111111111111111111111', provider: 'lifi.rest', noSwap: false };
-const emptyLiquidity: LiquidityInput = { weth: '', usdc: '', minimumWeth: '', minimumUsdc: '', tickLower: '', tickUpper: '', recipient: '' };
-type InspectorProps = { selectedId: string | null; select: (id: string | null) => void };
+/**
+ * P03: a step's settings form stays mounted while the step's amount is typed (focus, caret and the other fields stay). Any other change of the step
+ * opens the form afresh from the applied step, as every change did.
+ */
+const amountFreeKey = (node: { readonly nodeId: string }) => `${node.nodeId}:${JSON.stringify(node, (key, value: unknown) => key === 'amount' && typeof value === 'string' ? undefined : value)}`;
+/** The same for a form whose slippage applies on its own too (`settingsKeyOf`). */
+const amountAndSlippageFreeKey = (node: Parameters<typeof settingsKeyOf>[0]) =>
+  settingsKeyOf(JSON.parse(JSON.stringify(node, (key, value: unknown) => key === 'amount' && typeof value === 'string' ? undefined : value)) as typeof node);
+/** Whether the typed composition is the applied one ("1.50" is 1.5). */
+const sameCross = (typed: CrossChainLiquidityInput, applied: CrossChainLiquidityInput) => (Object.keys(applied) as (keyof CrossChainLiquidityInput)[])
+  .every(key => key === 'amount' ? sameDecimal(typed.amount, applied.amount) : typed[key] === applied[key]);
+/** `open` is false while the settings popover is closed (it stays mounted). */
+type InspectorProps = { selectedId: string | null; select: (id: string | null) => void; open?: boolean };
 const SELF_TRANSFER_NOTE = 'Recipient: your connected owner wallet (a self-transfer), bound at Review. Only the network fee is spent. A chain execution proof, not a DeFi action.';
 // UX-001: on a recipient-capable network the destination is the card's "To" address, committed with the proposal and bound at Review.
 const SEND_RECIPIENT_NOTE = 'Recipient: the address in the card\'s To field, bound at Review. Only the reviewed amount moves; the network fee is paid in ETH.';
@@ -74,25 +86,25 @@ function slippageMessage(cause: unknown) {
  * BUILD-FIX-UX-001: the swap's maximum slippage, edited like any other parameter. It always shows the applied value.
  * P0 approved UX (boards 04, 16): it is the card's "Max price difference", typed in percent; the command still carries exact basis points.
  * Execution UX regression fixes: there is no separate Apply button. A preset (1%, 2,5%/2.5%, 5%, or Auto) is populated and applied in one click;
- * a typed value is applied once committed (Enter, or leaving the field), when it is valid and differs from the applied limit. An invalid value
- * is refused with its reason and never applied. Each applied change is one ordinary edit, so earlier simulations and Reviews are retired.
+ * a typed value is applied after a typing pause (P03), on Enter or on leaving the field, when it is valid and differs from the applied limit. An
+ * invalid value is refused with its reason (once Enter is pressed or the field is left) and never applied. Each applied change is one ordinary edit, so earlier simulations and Reviews are retired.
  */
-type SlippageFieldProps = { value: string; current: number | null; error: string;
+type SlippageFieldProps = { live: SettingsCard; value: string; current: number | null; error: string;
   onChange(value: string): void; onCommit(value: string): void; auto?: ReturnType<typeof useJupiterSlippageChoices> };
 function SlippageField(props: SlippageFieldProps) {
   const { t: tr } = useLocale();
   // APPV2: in V2's compact settings the same commit drives one "Automatic | %" control (Automatic only where Jupiter recommends a value); the
   // applied limit is the field's value, so the "Applied limit" note is not repeated. Without V2, exactly as before.
   if (!useContext(CompactOptionsContext)) return <ExistingSlippageField {...props}/>;
-  const { current, error, onChange, onCommit, auto } = props;
+  const { live, current, error, onChange, onCommit, auto } = props;
   const applied = current === null ? '' : String(current);
   return <form className="inspector-form" aria-label={tr('Max price difference')} onSubmit={event => event.preventDefault()}>
     <CompactSlippage applied={current === null ? null : applied} maximumBps={SWAP_SLIPPAGE_RANGE.maximum} maxLength={6} error={error || null} notice={auto?.autoError ?? null}
-      autoBps={auto?.autoBps ?? null} onRequestAuto={auto?.onRequestAuto} autoPending={auto?.autoPending ?? false} onDraft={onChange}
+      autoBps={auto?.autoBps ?? null} onRequestAuto={auto?.onRequestAuto} autoPending={auto?.autoPending ?? false} onDraft={onChange} live={live}
       commit={text => { if (priceDifferenceBps(text) !== applied) onCommit(text); return null; }}/>
   </form>;
 }
-function ExistingSlippageField({ value, current, error, onChange, onCommit, auto }: SlippageFieldProps) {
+function ExistingSlippageField({ live, value, current, error, onChange, onCommit, auto }: SlippageFieldProps) {
   const { t: tr } = useLocale();
   const id = useId();
   // The latest draft (a blur can follow a keystroke before the next render). Escape in the field discards it: the settings popover closes on
@@ -100,11 +112,11 @@ function ExistingSlippageField({ value, current, error, onChange, onCommit, auto
   // the field loses focus, and nothing typed is applied by closing.
   const draft = useRef(value); draft.current = value;
   const field = useRef<HTMLInputElement>(null), latest = useRef({ current, onChange }); latest.current = { current, onChange };
+  const discard = () => { draft.current = latest.current.current === null ? '' : bpsToPercent(String(latest.current.current)); latest.current.onChange(draft.current); };
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.target !== field.current) return;
-      const applied = latest.current.current === null ? '' : bpsToPercent(String(latest.current.current));
-      draft.current = applied; latest.current.onChange(applied);
+      discard();
     };
     window.addEventListener('keydown', escape, true);
     return () => window.removeEventListener('keydown', escape, true);
@@ -112,10 +124,13 @@ function ExistingSlippageField({ value, current, error, onChange, onCommit, auto
   // Compared in exact basis points: "2,5" and "2.5" are the applied 2.5%, never a second edit.
   const commit = (next: string) => { if (priceDifferenceBps(next) !== (current === null ? '' : String(current))) onCommit(next); };
   const choose = (bps: string) => { const next = bpsToPercent(bps); draft.current = next; onChange(next); commit(next); };
+  // Left as applied: the field shows the limit in use ("2.5%" for a typed "2.50").
+  const leave = () => { if (priceDifferenceBps(draft.current) === String(current)) { if (draft.current !== bpsToPercent(String(current))) discard(); } else commit(draft.current); };
   // Focus leaving the whole form commits the typed draft (mouse, Tab past the presets, a closed popover); moving between the field and the
   // presets does not (a preset applies its own value).
   return <form onSubmit={event => { event.preventDefault(); commit(draft.current); }} className="inspector-form" aria-label={tr("Max price difference")}
-    onBlur={event => { if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) commit(draft.current); }}>
+    onBlur={event => { if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) leave(); }}>
+    <LivePriceDifference live={live} text={value} applied={current === null ? null : String(current)} commit={() => commit(draft.current)} discard={discard}/>
     <label htmlFor={`${id}-slippage`}>{tr("Max price difference (%)")}</label>
     <input ref={field} id={`${id}-slippage`} type="text" value={value} onChange={event => onChange(event.target.value)} inputMode="decimal" autoComplete="off" spellCheck={false} maxLength={6}
       aria-invalid={Boolean(error) || undefined} aria-describedby={`${id}-slippage-note`}/>
@@ -190,7 +205,7 @@ export function ActionSettingsPopover({ selectedId, select, open, close }: { sel
     <button type="button" className="action-settings-close quiet" aria-label={tr('Close action settings')} title={tr('Close action settings')} onClick={() => { close(); }}>
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
     </button>
-    <ActionSettingsContent selectedId={selectedId} select={id => { select(id); if (!id) close(); }}/>
+    <ActionSettingsContent selectedId={selectedId} open={open} select={id => { select(id); if (!id) close(); }}/>
   </div>;
   return <><span ref={marker} hidden/>{target && createPortal(content, target)}</>;
 }
@@ -213,9 +228,9 @@ export function ActionSettingsContent(props: InspectorProps) {
       onEquityChange={symbol => { try { editCryptoSelection(id, selectCryptoToken(selection, stockSide, symbol)); } catch { /* not in the current catalog */ } }}/>
   </section>;
 }
-function CanonicalArtifactInspector({ selectedId, select }: InspectorProps) {
+function CanonicalArtifactInspector({ selectedId, select, open = true }: InspectorProps) {
   const { t: tr } = useLocale();
-  const { state, dispatch, context, propose, review, actionSetup = null, amountInputs = {}, bridgeNetworkInputs = {}, cryptoSelections = {}, dismissProposal, editCanvasAmount, commitCanvasAmount, removeActionSetup } = useWorkflow();
+  const { state, dispatch, context, propose, pending = null, executedNodeIds = [], review, actionSetup = null, amountInputs = {}, bridgeNetworkInputs = {}, cryptoSelections = {}, dismissProposal, editCanvasAmount, commitCanvasAmount, removeActionSetup } = useWorkflow();
   const lending=isLendingComposition(state.workflow);
   const node = state.workflow.nodes.find(item => item.nodeId === selectedId && !item.actionType.startsWith('mock-'));
   const setup = actionSetup?.id === selectedId ? actionSetup : null;
@@ -232,25 +247,23 @@ function CanonicalArtifactInspector({ selectedId, select }: InspectorProps) {
   const [amount, setAmount] = useState('');
   const [slippage, setSlippage] = useState('');
   const [slippageError, setSlippageError] = useState('');
-  const [bridgeInput, setBridgeInput] = useState<BridgeInput>({ amount: '', slippageBps: DEFAULT_SLIPPAGE });
-  const [liquidityInput, setLiquidityInput] = useState<LiquidityInput>(emptyLiquidity);
-  const effectiveLiquidityInput = liquidity && contributions.values ? { ...liquidityInput, weth: contributions.values[0]!.amount, usdc: contributions.values[1]!.amount } : liquidityInput;
+  const [bridgeSlippage, setBridgeSlippage] = useState('');
+  // P03: the card and this form type into one draft over the saved position, applied to the step as it is typed (`PoolLiveDraft`).
+  const savedLiquidity = liquidity && node ? savedLiquidityInput(node, context) : null;
+  const liquidityInput = savedLiquidity && { ...savedLiquidity, ...contributions.draft?.position,
+    ...contributions.values ? { weth: contributions.values[0]!.amount, usdc: contributions.values[1]!.amount } : {} };
   const [error, setError] = useState('');
   const cryptoInput = node && canSelectCryptoAssets(node, state.workflow) ? cryptoInputOf(node) : null;
-  useEffect(() => {
-    setAmount(swap ? swap.amount : template && node ? amountOf(node) : '');
-    setSlippage(bpsToPercent(swap?.slippage?.toString() ?? cryptoInput?.slippage ?? ''));
-    setBridgeInput(bridge ? { amount: bridge.amount, slippageBps: String(bridge.slippageBps) } : { amount: '', slippageBps: DEFAULT_SLIPPAGE });
-    setLiquidityInput(liquidity ? {
-      weth: formatHumanAmount(liquidity.amountWeth, 'WETH', context), usdc: formatHumanAmount(liquidity.amountUsdc, 'USDC', context),
-      minimumWeth: formatHumanAmount(liquidity.minimumWeth, 'WETH', context), minimumUsdc: formatHumanAmount(liquidity.minimumUsdc, 'USDC', context),
-      tickLower: String(liquidity.tickLower), tickUpper: String(liquidity.tickUpper), recipient: liquidity.recipient,
-    } : emptyLiquidity);
-    if (cross) setCrossInput({ amount: (Number(cross.bridgeAmount) / 1e6).toString(), bridgeSlippageBps: String(cross.bridgeSlippageBps),
-      swapSlippageBps: String(cross.swapSlippageBps || 50), tickLower: String(cross.tickLower), tickUpper: String(cross.tickUpper),
-      recipient: cross.recipient, provider: cross.bridgeProvider, noSwap: cross.noSwap });
-    setError(''); setSlippageError('');
-  }, [cross, node, swap?.amount, swap?.slippage, cryptoInput?.slippage, bridge?.amount, bridge?.slippageBps, liquidity, context, template]);
+  const crossApplied = useMemo((): CrossChainLiquidityInput | null => cross && { amount: (Number(cross.bridgeAmount) / 1e6).toString(), bridgeSlippageBps: String(cross.bridgeSlippageBps),
+    swapSlippageBps: String(cross.swapSlippageBps || 50), tickLower: String(cross.tickLower), tickUpper: String(cross.tickUpper),
+    recipient: cross.recipient, provider: cross.bridgeProvider, noSwap: cross.noSwap }, [cross]);
+  // Each field follows its own applied value only, so an edit applied elsewhere on the step never rewrites what is being typed here.
+  const appliedSlippage = swap?.slippage?.toString() ?? cryptoInput?.slippage ?? '', appliedBridgeSlippage = bridge ? String(bridge.slippageBps) : DEFAULT_SLIPPAGE, nodeId = node?.nodeId;
+  useEffect(() => { setAmount(swap ? swap.amount : template && node ? amountOf(node) : ''); setError(''); }, [node, swap?.amount, template]);
+  useEffect(() => { setSlippage(current => current.trim() && priceDifferenceBps(current) === appliedSlippage ? current : bpsToPercent(appliedSlippage)); setSlippageError(''); }, [nodeId, appliedSlippage]);
+  useEffect(() => { setBridgeSlippage(appliedBridgeSlippage); }, [nodeId, appliedBridgeSlippage]);
+  const crossKey = JSON.stringify(crossApplied);
+  useEffect(() => { if (crossApplied) setCrossInput(current => sameCross(current, crossApplied) ? current : crossApplied); }, [crossKey]);
   const selection = node ? cryptoSelections[node.nodeId] ?? cryptoInput?.selection : undefined;
   const cryptoSwap = cryptoInput?.selection.action === 'swap' ? cryptoInput : null;
   const locked = Boolean(node?.lockedParameters.length);
@@ -274,25 +287,41 @@ function CanonicalArtifactInspector({ selectedId, select }: InspectorProps) {
       dismissProposal(); dispatch(next); setSlippage(bpsToPercent(bps)); setSlippageError('');
     } catch (cause) { setSlippageError(slippageMessage(cause)); }
   }
-  function saveSlippage(value: string) {
-    if (!node || !swap) return;
-    applySlippage(value, bps => ({ type: 'SET_SLIPPAGE', nodeId: node.nodeId, slippage: bps, source: 'CANVAS', baseRevision: state.workflow.revision }));
-  }
+  /** Whether the editor accepts a complete edit as it is. */
+  const accepted = (author: () => Command) => { try { return !editorReducer(state, author(), context).error; } catch { return false; } };
+  // P03: what is typed in these settings applies by itself (`LiveField`). A pause never dismisses a proposal waiting for the owner.
+  const settingsCard: SettingsCard = { card: node?.nodeId ?? selectedId ?? '', open, auto: pending === null, accepts: bps => {
+    const result = appliedSlippageCommand(state, node?.nodeId ?? '', bps, context, { executed: Boolean(node && executedNodeIds.includes(node.nodeId)) });
+    return 'exact' in result && result.exact;
+  } };
+  const slippageCard = (command: (bps: string) => Command): SettingsCard => ({ ...settingsCard, accepts: bps => accepted(() => command(String(parseSwapSlippageEdit(bps)))) });
+  const applyTyped = (author: () => Command) => { const command = author(); dismissProposal(); dispatch(command); setError(''); return true; };
+  const swapSlippage = (bps: string): Command => ({ type: 'SET_SLIPPAGE', nodeId: node!.nodeId, slippage: bps, source: 'CANVAS', baseRevision: state.workflow.revision });
+  const cryptoSlippage = (bps: string): Command => ({ type: 'SET_CRYPTO_ACTION', nodeId: node!.nodeId, input: { ...cryptoSwap!, slippage: bps }, source: 'CANVAS', baseRevision: state.workflow.revision });
+  /** Only the slippage: an amount typed on the card applies as the card's own edit. */
+  const bridgeCommand = (): Command => {
+    const input = { amount: bridge!.amount, slippageBps: bridgeSlippage };
+    createBridgeNode(node!.nodeId, input);
+    return { type: 'SET_BRIDGE', nodeId: node!.nodeId, input, source: 'CANVAS', baseRevision: state.workflow.revision };
+  };
+  const crossCommand = (): Command => {
+    createCrossChainLiquidityWorkflow(state.workflow.workflowId, state.workflow.revision + 1, crossInput);
+    return { type: 'AUTHOR_CROSS_CHAIN_LIQUIDITY', input: crossInput, source: 'CANVAS', baseRevision: state.workflow.revision };
+  };
   function saveBridge(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (!node || !bridge) return;
-    const input = { ...bridgeInput, amount: amountInputs[node.nodeId] ?? bridgeInput.amount };
+    const input = { slippageBps: bridgeSlippage, amount: amountInputs[node.nodeId] ?? bridge.amount };
     try { createBridgeNode(node.nodeId, input); setError(''); propose({ type: 'SET_BRIDGE', nodeId: node.nodeId, input, source: 'CANVAS', baseRevision: state.workflow.revision }); }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Invalid bridge parameters'); }
   }
   function saveLiquidity(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); if (!node || !liquidity) return;
-    try { createLiquidityNode(node.nodeId, effectiveLiquidityInput, context); setError(''); propose({ type: 'SET_LIQUIDITY', nodeId: node.nodeId, input: effectiveLiquidityInput, source: 'CANVAS', baseRevision: state.workflow.revision }); }
+    event.preventDefault(); if (!node || !liquidityInput) return;
+    try { createLiquidityNode(node.nodeId, liquidityInput, context); setError(''); propose({ type: 'SET_LIQUIDITY', nodeId: node.nodeId, input: liquidityInput, source: 'CANVAS', baseRevision: state.workflow.revision }); }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Invalid pool parameters'); }
   }
   function saveCross(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    try { createCrossChainLiquidityWorkflow(state.workflow.workflowId, state.workflow.revision + 1, crossInput);
-      setError(''); propose({ type: 'AUTHOR_CROSS_CHAIN_LIQUIDITY', input: crossInput, source: 'CANVAS', baseRevision: state.workflow.revision }); }
+    try { propose(crossCommand()); setError(''); }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Invalid composition'); }
   }
   const supply = node?.actionType === 'supply';
@@ -320,7 +349,7 @@ function CanonicalArtifactInspector({ selectedId, select }: InspectorProps) {
   // quoted outputs, a required simulation — `composerNodeState`'s own split) are the stages' to state. Without V2, every finding as before.
   const findings = !validation ? [] : compactSettings ? validation.findings.filter(finding => finding.field !== 'expectedOutputs' && !/SIMULATION_REQUIRED$/.test(finding.code)) : validation.findings;
   if (!node && !setup) return null;
-  return <section className="inspector-body" aria-label={tr(setup ? `${setupSummary(setup, context).action} settings` : `${label} settings`)}>
+  return <SettingsCardContext.Provider value={settingsCard}><section className="inspector-body" aria-label={tr(setup ? `${setupSummary(setup, context).action} settings` : `${label} settings`)}>
     <h2>{tr(setup ? `${setupSummary(setup, context).action} settings` : node ? `${label} settings` : 'Settings')}</h2>
     {summary && !routed && !universalBridge && <p className="composer-editor-context">{tr(summary.action)} · {tr(summary.provider)} · {tr(withoutChainId(summary.chain))} · {tr(displayAmount)}</p>}
     {findings.length > 0 && <div className="composer-findings" aria-label={tr("Selected action checks")}>
@@ -331,45 +360,43 @@ function CanonicalArtifactInspector({ selectedId, select }: InspectorProps) {
     {/* P0 workflow execution: a Send's amount and recipient apply directly from its card (Enter or leaving it); no Review/Apply proposal. */}
     {node?.actionType === 'asset.transfer' && selection && <form id={supplyReviewFormId(node.nodeId)} onSubmit={event => { event.preventDefault(); setError(commitCanvasAmount(node.nodeId) ?? ''); }}><p>{tr(recipientPolicy(selection.network).kind === 'ADDRESS' ? SEND_RECIPIENT_NOTE : SELF_TRANSFER_NOTE)}</p>{error && <p role="alert">{tr(error)}</p>}</form>}
     {setup?.action === 'transfer' && <p>{tr(setup.cryptoSelection && recipientPolicy(setup.cryptoSelection.network).kind === 'ADDRESS' ? SEND_RECIPIENT_NOTE : SELF_TRANSFER_NOTE)}</p>}
-    {/* P0 workflow execution: every new card (Swap, Bridge, Supply, Borrow, Repay, Withdraw, Send) applies its amount directly on Enter. */}
+    {/* P0 workflow execution: every new card (Swap, Bridge, Supply, Borrow, Repay, Withdraw, Send) applies its amount directly (Enter, or Simulate). */}
     {setup && setup.action !== 'pool' && <form className="inspector-form" aria-label={tr(`Configure ${setupSummary(setup, context).action}`)} onSubmit={event => { event.preventDefault(); setError(commitCanvasAmount(setup.id) ?? ''); }}>
       <label htmlFor="configure-action-amount">{tr("Source amount (")}{tr(setup.cryptoSelection?.from ?? (setup.action === 'swap' ? inputSymbol(setup.direction ?? 'USDC_TO_WETH') : 'USDC'))})</label>
       <TokenAmountInput id="configure-action-amount" value={setup.amount} maxLength={80} onValueChange={value => { setError(''); editCanvasAmount(setup.id, value); }}/>
       <p className="muted">{tr("Enter an amount greater than 0 to configure this action.")}</p>
       {error && <p className="form-error" role="alert">{tr(error)}</p>}
-      <p className="muted">{tr('Press Enter to apply the amount.')}</p>
       <button type="button" className="quiet" onClick={() => { removeActionSetup(); select(null); }}>{tr("Remove step")}</button>
     </form>}
     {node ? <>
-      {node.actionType==='asset.transfer'&&!selection&&<RobinhoodTransferAuthoringForm key={node.nodeId+':'+state.workflow.revision} nodeId={node.nodeId}/>}
+      {node.actionType==='asset.transfer'&&!selection&&<RobinhoodTransferAuthoringForm key={amountFreeKey(node)} nodeId={node.nodeId}/>}
       {/* BUILD AAVE-V3-CARD-CATALOG-FIX-001: a reserve or network chosen in the card's own picker is a Canvas draft. The card's Review submits it
           as one SET_CRYPTO_ACTION proposal (the new reserve's registry identity and the amount typed for it); the settings forms below edit
           the saved reserve and would propose the old one. */}
       {lendingDraft && <form id={supplyReviewFormId(node.nodeId)} className="inspector-form" aria-label={tr(`Apply ${label} change`)} onSubmit={event => { event.preventDefault(); setError(commitCanvasAmount(node.nodeId) ?? ''); }}>
-        <p className="muted">{tr('{0} on {1}: enter the amount in {0} on the card and press Enter. A new Simulation and Review follow.', lendingDraft.from, lendingDraft.network)}</p>
+        <p className="muted">{tr('{0} on {1}: enter the amount in {0} on the card. A new Simulation and Review follow.', lendingDraft.from, lendingDraft.network)}</p>
         {error && <p role="alert">{tr(error)}</p>}
       </form>}
-      {solanaLending && <SolanaLendingSettings key={`${node.nodeId}:${state.workflow.revision}`} nodeId={node.nodeId}/>}
-      {!lendingDraft&&aave&&node.actionType==='withdraw'&&<WithdrawAuthoringForm key={node.nodeId+':'+state.workflow.revision} nodeId={node.nodeId} reviewFormId={supplyReviewFormId(node.nodeId)}/>}
-      {!lendingDraft&&aave&&node.actionType==='repay'&&<RepayAuthoringForm key={node.nodeId+':'+state.workflow.revision} nodeId={node.nodeId} reviewFormId={supplyReviewFormId(node.nodeId)}/>}
-      {lending&&<LendingNodeEditor key={`${node.nodeId}:${state.workflow.revision}`} nodeId={node.nodeId} {...(supply || node.actionType === 'borrow' ? { reviewFormId: supplyReviewFormId(node.nodeId) } : {})}/>}
-      {!lending&&!lendingDraft&&aave&&node.actionType==='borrow'&&<BorrowAuthoringForm key={node.nodeId+':'+state.workflow.revision} nodeId={node.nodeId} reviewFormId={supplyReviewFormId(node.nodeId)}/>}
-      {!lending && !lendingDraft && aave && supply && <SupplyAuthoringForm key={node.nodeId + ':' + state.workflow.revision} nodeId={node.nodeId} reviewFormId={supplyReviewFormId(node.nodeId)}/>}
-      {solana && !cryptoSwap && <><p className="muted">{tr(solana.network)} {tr(solanaSideShown(solana.from))} → {tr(solanaSideShown(solana.to))}{tr(" via ")}{tr(solanaSwapLabels(solana.network).provider)}{tr(solanaSwapLabels(solana.network).testTokens ? ' · valueless test tokens' : '')}{tr(" · simulate for a live quote. Changes require review.")}</p><SolanaSwapForm key={settingsKeyOf(node)} nodeId={node.nodeId}/></>}
+      {solanaLending && <SolanaLendingSettings key={amountFreeKey(node)} nodeId={node.nodeId}/>}
+      {!lendingDraft&&aave&&node.actionType==='withdraw'&&<WithdrawAuthoringForm key={amountFreeKey(node)} nodeId={node.nodeId} reviewFormId={supplyReviewFormId(node.nodeId)}/>}
+      {!lendingDraft&&aave&&node.actionType==='repay'&&<RepayAuthoringForm key={amountFreeKey(node)} nodeId={node.nodeId} reviewFormId={supplyReviewFormId(node.nodeId)}/>}
+      {lending&&<LendingNodeEditor key={node.nodeId} nodeId={node.nodeId} {...(supply || node.actionType === 'borrow' ? { reviewFormId: supplyReviewFormId(node.nodeId) } : {})}/>}
+      {!lending&&!lendingDraft&&aave&&node.actionType==='borrow'&&<BorrowAuthoringForm key={amountFreeKey(node)} nodeId={node.nodeId} reviewFormId={supplyReviewFormId(node.nodeId)}/>}
+      {!lending && !lendingDraft && aave && supply && <SupplyAuthoringForm key={amountFreeKey(node)} nodeId={node.nodeId} reviewFormId={supplyReviewFormId(node.nodeId)}/>}
+      {solana && !cryptoSwap && <><p className="muted">{tr(solana.network)} {tr(solanaSideShown(solana.from))} → {tr(solanaSideShown(solana.to))}{tr(" via ")}{tr(solanaSwapLabels(solana.network).provider)}{tr(solanaSwapLabels(solana.network).testTokens ? ' · valueless test tokens' : '')}{tr(" · simulate for a live quote. Changes require review.")}</p><SolanaSwapForm key={amountAndSlippageFreeKey(node)} nodeId={node.nodeId}/></>}
       {cryptoSwap && selection && <form className="inspector-form" aria-label={tr("Swap amount")} onSubmit={event => { event.preventDefault(); setError(commitCanvasAmount(node.nodeId) ?? ''); }}>
         <label>{tr("Input amount (")}{tr(selection.from)})<TokenAmountInput value={amountInputs[node.nodeId] ?? cryptoSwap.amount} aria-invalid={Boolean(error) || undefined} onValueChange={value => { setError(''); editCanvasAmount(node.nodeId, value); }}/></label>
-        {amountInputs[node.nodeId] !== undefined && <p className="muted">{tr("Press Enter to apply the amount.")}</p>}
       </form>}
-      {cryptoSwap && selection && node.userConstraints.some(constraint => constraint.kind === 'MAXIMUM_SLIPPAGE_BPS') && <SlippageField auto={jupiterSlippage} value={slippage} current={Number(cryptoSwap.slippage)} error={slippageError} onChange={value => { setSlippageError(''); setSlippage(value); }}
-        onCommit={value => applySlippage(value, bps => ({ type: 'SET_CRYPTO_ACTION', nodeId: node.nodeId, input: { ...cryptoSwap, slippage: bps }, source: 'CANVAS', baseRevision: state.workflow.revision }))}/>}
+      {cryptoSwap && selection && node.userConstraints.some(constraint => constraint.kind === 'MAXIMUM_SLIPPAGE_BPS') && <SlippageField live={slippageCard(cryptoSlippage)} auto={jupiterSlippage} value={slippage} current={Number(cryptoSwap.slippage)} error={slippageError} onChange={value => { setSlippageError(''); setSlippage(value); }}
+        onCommit={value => applySlippage(value, cryptoSlippage)}/>}
       {/* BUILD-FLOFI-UX-FIX-003: a bridge's settings are only what its card does not edit (recipient, routing, slippage), without protocol text. */}
       {/* PR #254 follow-up: keyed by the step apart from its slippage, which these settings apply at once (`settingsKeyOf`). */}
       {/* APPV2: in V2 these settings apply as they change (no "Review bridge change"); `compactSettings` is V2's own context. */}
       {universalBridge && <UniversalBridgeForm options direct={compactSettings} key={settingsKeyOf(node!)} nodeId={node!.nodeId}/>}
       {routed && <RouterForm options direct={compactSettings} key={settingsKeyOf(node)} nodeId={node.nodeId}/>}
-      {uniPosition && !cryptoSelections[node.nodeId] && <><p className="muted">{tr(uniPosition.network)}{tr(" USDC / WETH via ")}{tr(uniPosition.provider)}{tr(" · fee 0.05% · test tokens · simulate against the live pool. Changes require review.")}</p><UniswapLiquidityForm key={node.nodeId + ':' + state.workflow.revision} nodeId={node.nodeId} reviewFormId={poolReviewFormId(node.nodeId)}/></>}
+      {uniPosition && !cryptoSelections[node.nodeId] && <><p className="muted">{tr(uniPosition.network)}{tr(" USDC / WETH via ")}{tr(uniPosition.provider)}{tr(" · fee 0.05% · test tokens · simulate against the live pool. Changes require review.")}</p><UniswapLiquidityForm key={node.nodeId} nodeId={node.nodeId} reviewFormId={poolReviewFormId(node.nodeId)}/></>}
       {managed && <p className="muted">{tr(liquidityPositionOperationPhrase(managed.protocol, managed.management.operation, managed.management.close))}{managed.management.partBps !== null ? ` · ${managed.management.partBps / 100}%` : ''}{' · '}{tr("Prepared from your position. Change it from the Dashboard or in chat; Simulate shows the exact Review.")}</p>}
-      {orcaPosition && !managed && !cryptoSelections[node.nodeId] && <><p className="muted">{tr(orcaPosition.network)}{tr(orcaPosition.network === 'Solana Devnet' ? " SOL / devUSDC via " : " SOL / USDC via ")}{tr(orcaPosition.provider)}{tr(orcaPosition.network === 'Solana Devnet' ? " · valueless test tokens · simulate against the live pool. Changes require review." : " · real funds · simulate against the live pool. Changes require review.")}</p><SolanaLiquidityForm key={node.nodeId + ':' + state.workflow.revision} nodeId={node.nodeId} reviewFormId={poolReviewFormId(node.nodeId)}/></>}
+      {orcaPosition && !managed && !cryptoSelections[node.nodeId] && <><p className="muted">{tr(orcaPosition.network)}{tr(orcaPosition.network === 'Solana Devnet' ? " SOL / devUSDC via " : " SOL / USDC via ")}{tr(orcaPosition.provider)}{tr(orcaPosition.network === 'Solana Devnet' ? " · valueless test tokens · simulate against the live pool. Changes require review." : " · real funds · simulate against the live pool. Changes require review.")}</p><SolanaLiquidityForm key={node.nodeId} nodeId={node.nodeId} reviewFormId={poolReviewFormId(node.nodeId)}/></>}
       {cross && <p className="muted">{tr("Base USDC → Arbitrum USDC → ")}{tr(cross.noSwap ? 'one-sided' : 'calculated partial swap →')}{tr(" Uniswap v3 position. Each boundary requires fresh review and reconciliation.")}</p>}
       {template && <p className="muted">{tr("Template only. No provider quote or financial execution is available for this action.")}</p>}
       {swap && !cryptoSwap && <p className="muted">{tr(node.chainId === 'eip155:84532' ? 'Base Sepolia' : node.chainId === 'eip155:11155111' ? 'Ethereum Sepolia' : 'Base')} {tr(swap.from)} → {tr(swap.to)}{tr(" · simulate for a quote. Changes require review.")}</p>}
@@ -377,17 +404,18 @@ function CanonicalArtifactInspector({ selectedId, select }: InspectorProps) {
       {liquidity && <p className="muted">{tr("Base WETH/USDC position. Pool conditions require separate simulation.")}</p>}
       {(swap && !cryptoSwap || template) && <form onSubmit={saveAmount} className="inspector-form"><label htmlFor="sample-amount">{tr(swap ? `Input amount (${swap.from})` : 'Sample amount')}</label>
         <TokenAmountInput id="sample-amount" value={node ? amountInputs[node.nodeId] ?? amount : amount} onValueChange={value => swap && node ? editCanvasAmount(node.nodeId, value) : setAmount(value)} inputMode={swap ? 'decimal' : 'numeric'} maxLength={swap ? 80 : 78} disabled={locked} aria-invalid={Boolean(error)}/>
-        {node && canEditCanvasAmount(node, context, state.workflow) ? <p className="muted">{tr("Press Enter to apply the amount.")}</p>
+        {node && canEditCanvasAmount(node, context, state.workflow) ? null
           : <button type="submit" disabled={locked || (node ? amountInputs[node.nodeId] ?? amount : amount) === (swap ? swap.amount : node ? amountOf(node) : '')}>{tr(swap ? 'Review amount change' : 'Save parameter')}</button>}</form>}
-      {swap && !cryptoSwap && <SlippageField value={slippage} current={swap.slippage} error={slippageError} onChange={value => { setSlippageError(''); setSlippage(value); }} onCommit={saveSlippage}/>}
-      {bridge && <form onSubmit={saveBridge} className="inspector-fields"><label>{tr("USDC amount")}<TokenAmountInput value={amountInputs[node.nodeId] ?? bridgeInput.amount} onValueChange={value => editCanvasAmount(node.nodeId, value)}/></label>
-        <label>{tr("Maximum slippage (bps)")}<input type="text" inputMode="numeric" value={bridgeInput.slippageBps} onChange={event => setBridgeInput(current => ({ ...current, slippageBps: event.target.value }))}/></label><button type="submit">{tr("Review bridge change")}</button></form>}
-      {liquidity && !cryptoSelections[node.nodeId] && <form id={poolReviewFormId(node.nodeId)} onSubmit={saveLiquidity} className="inspector-fields">{([
+      {swap && !cryptoSwap && <SlippageField live={slippageCard(swapSlippage)} value={slippage} current={swap.slippage} error={slippageError} onChange={value => { setSlippageError(''); setSlippage(value); }} onCommit={value => applySlippage(value, swapSlippage)}/>}
+      {bridge && <form onSubmit={saveBridge} className="inspector-fields"><label>{tr("USDC amount")}<TokenAmountInput value={amountInputs[node.nodeId] ?? bridge.amount} onValueChange={value => editCanvasAmount(node.nodeId, value)}/></label>
+        <label>{tr("Maximum slippage (bps)")}<input type="text" inputMode="numeric" value={bridgeSlippage} onChange={event => setBridgeSlippage(event.target.value)}/></label>
+        <LiveField card={node.nodeId} draft={bridgeSlippage === appliedBridgeSlippage ? null : bridgeSlippage} valid={accepted(bridgeCommand)} auto={settingsCard.auto} open={open} commit={() => applyTyped(bridgeCommand)} discard={() => setBridgeSlippage(appliedBridgeSlippage)}/><button type="submit">{tr("Review bridge change")}</button></form>}
+      {liquidityInput && !cryptoSelections[node.nodeId] && <form id={poolReviewFormId(node.nodeId)} onSubmit={saveLiquidity} className="inspector-fields">{([
         ['weth', 'Maximum WETH'], ['usdc', 'Maximum USDC'], ['minimumWeth', 'Minimum WETH'], ['minimumUsdc', 'Minimum USDC'],
         ['tickLower', 'Lower tick'], ['tickUpper', 'Upper tick'], ['recipient', 'Recipient'],
-      ] as const).map(([key, title]) => <label key={key}>{tr(title)}<input type="text" value={effectiveLiquidityInput[key]} onChange={event => {
+      ] as const).map(([key, title]) => <label key={key}>{tr(title)}<input type="text" value={liquidityInput[key]} onChange={event => {
         if (key === 'weth' || key === 'usdc') contributions.edit(key === 'weth' ? 0 : 1, event.target.value);
-        setLiquidityInput(current => ({ ...current, [key]: event.target.value }));
+        else contributions.set({ position: { ...contributions.draft?.position, [key]: event.target.value } });
       }}/></label>)}</form>}
       {!lending && !cross && !swap && !bridge && !liquidity && !template && !supply && !solana && !uniPosition && !routed && !universalBridge && !solanaLending && !compactSettings && <p className="muted">{tr("This step is configured through its workflow review.")}</p>}
       {error && <p role="alert" className="form-error">{tr(error)}{tr(". Check the parameters and try again.")}</p>}
@@ -396,7 +424,10 @@ function CanonicalArtifactInspector({ selectedId, select }: InspectorProps) {
     </> : null}
     {cross && node && <form className="inspector-fields" onSubmit={saveCross} aria-label={tr("Compose cross-chain liquidity")}>
       <p className="eyebrow">{tr("BASE → ARBITRUM · UNISWAP V3")}</p>
-      <label>{tr("Source USDC amount")}<input value={crossInput.amount} onChange={e => setCrossInput(v => ({ ...v, amount: e.target.value }))} inputMode="decimal" /></label>
+      {/* A new LP recipient never applies on a pause: it waits for the form's own Review, or for Simulate. */}
+      <LiveField card={node.nodeId} draft={!crossApplied || sameCross(crossInput, crossApplied) ? null : JSON.stringify(crossInput)} valid={accepted(crossCommand)} auto={settingsCard.auto && crossInput.recipient === crossApplied?.recipient}
+        open={open} commit={() => applyTyped(crossCommand)} discard={() => { if (crossApplied) setCrossInput(crossApplied); }}/>
+      <label>{tr("Source USDC amount")}<input value={crossInput.amount} onChange={e => setCrossInput(v => ({ ...v, amount: normalizeAmountEntry(e.target.value) }))} inputMode="decimal" /></label>
       <label>{tr("Bridge provider")}<select value={crossInput.provider} onChange={e => setCrossInput(v => ({ ...v, provider: e.target.value as CrossChainLiquidityInput['provider'] }))}><option value="lifi.rest">{tr("LI.FI")}</option><option value="across.direct">{tr("Across direct")}</option></select></label>
       <label>{tr("Bridge slippage (bps)")}<input value={crossInput.bridgeSlippageBps} onChange={e => setCrossInput(v => ({ ...v, bridgeSlippageBps: e.target.value }))} inputMode="numeric" /></label>
       <label>{tr("Destination swap slippage (bps)")}<input value={crossInput.swapSlippageBps} onChange={e => setCrossInput(v => ({ ...v, swapSlippageBps: e.target.value }))} inputMode="numeric" /></label>
@@ -407,7 +438,7 @@ function CanonicalArtifactInspector({ selectedId, select }: InspectorProps) {
       <button type="submit">{tr("Review ")}{tr(cross ? 'composition change' : 'cross-chain composition')}</button>
       <p className="muted">{tr("A destination ETH balance is required for gas. Split amounts are computed from the reconciled bridge output and observed pool state.")}</p>
     </form>}
-  </section>;
+  </section></SettingsCardContext.Provider>;
 }
 
 /**
@@ -468,7 +499,6 @@ function SolanaLendingSettings({ nodeId }: { nodeId: string }) {
         : tr('Amount ({0})', selection.from)}</label>
       <TokenAmountInput id={`${nodeId}-solana-lending-amount`} value={amountInputs[nodeId] ?? input.amount} maxLength={80} disabled={!editable} {...invalid('amount')}
         onValueChange={value => { setError(''); editCanvasAmount(nodeId, value); }}/>
-      {drafted && <p className="muted">{tr('Press Enter to apply the change.')}</p>}
     </form>
     {(action === 'repay' || action === 'withdraw') && <label className="inspector-check">
       <input type="checkbox" checked={full} disabled={!editable || drafted} onChange={event => apply({ amountMode: event.target.checked ? 'FULL' : null })}/>

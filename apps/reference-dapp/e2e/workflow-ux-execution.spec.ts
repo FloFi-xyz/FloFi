@@ -379,6 +379,12 @@ test('BUILD-FIX-UX-001: a new swap starts at 100 bps; slippage and amount apply 
     await expect(field).toHaveValue(bad); await expect(field).toHaveAttribute('aria-invalid', 'true');
     expect(await slippageOf(page)).toBe(100);
   }
+  // BUILD-FLOFI-PRODUCT-FIX-006 (P03): while the card shows a value the step does not have, Simulate waits, so it never runs with another number than
+  // the one on screen. A valid value opens it again.
+  await expect(editorSectionAction(page, 'Simulate')).toBeDisabled();
+  await choose('1');
+  await expectApplied('1');
+  await expect(editorSectionAction(page, 'Simulate')).toBeEnabled();
   const first = await simulateAndReadLimits(page);
   expect(first.slippage).toBe('1.00%');
   // A slippage edit is one ordinary edit: it applies to the workflow and retires the earlier simulation and Review.

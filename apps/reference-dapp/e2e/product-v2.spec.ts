@@ -138,6 +138,100 @@ test.describe('V2 on a touch phone', () => {
     await expect(add).toBeVisible();
   });
 });
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-006 (P03): every numeric field of a card reaches the workflow as it is typed, on desktop and on a touch phone. Nothing in this
+ * test presses Enter, leaves a field or uses a card's own Apply before Simulate.
+ */
+for (const touchPhone of [false, true]) test.describe(`P03 on ${touchPhone ? 'a touch phone' : 'desktop'}`, () => {
+  test.use({ touchPhone });
+  const quantity = async (page: import('@playwright/test').Page) => (JSON.parse(await readWorkflowIr(page)) as { nodes: { actionType: string; inputs: { kind: string; value: { amount?: string } }[] }[] }).nodes
+    .filter(node => !node.actionType.startsWith('mock-')).map(node => node.inputs.filter(input => input.kind === 'QUANTITY').map(input => input.value.amount));
+  test('a typed amount enables Simulate with no Enter; Simulate runs exactly what is on screen; a saved step follows the typing', async ({ page, networkGuard }) => {
+    await installJourneyWallet(page, [createTestWallet()], { chain: '0x2105' });
+    await openV2Canvas(page);
+    await addStep(page, 'Swap');
+    const app = page.locator('[data-appv2]'), card = page.locator('.react-flow__node-workflow').first();
+    const amount = card.getByRole('textbox', { name: /^Source amount/ }), simulate = app.getByRole('button', { name: 'Simulate workflow', exact: true });
+    // An empty, zero or unfinished amount keeps Simulate closed.
+    for (const unfinished of ['0', '0.']) {
+      await amount.fill(unfinished);
+      await expect(simulate.and(page.locator(':enabled'))).toHaveCount(0);
+    }
+    await amount.fill('');
+    await amount.pressSequentially('1.50');
+    await expect(simulate).toBeEnabled();
+    // The text stays exactly as typed, the field keeps the focus, and nothing asks for Enter.
+    await expect(amount).toHaveValue('1.50');
+    await expect(amount).toBeFocused();
+    await expect(card.locator('.composer-amount-hint')).toHaveCount(0);
+    expect(await quantity(page)).toEqual([]);
+    // One click: the typed amount becomes the step, Simulate opens on it and the simulation of exactly that amount runs, with no second click. Its
+    // requests wait here, so the running simulation is seen.
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/app', async route => { if (route.request().method() === 'POST' && route.request().postData()?.includes('1500000')) await held; await route.fallback(); });
+    await simulate.click();
+    await expect(app.locator('.editor-stepper [aria-current="step"]')).toContainText('Simulate');
+    await expect.poll(() => quantity(page)).toEqual([['1500000']]);
+    await expect(app.locator('[data-lifecycle-action="processing"]')).toHaveText('Simulating workflow…');
+    release();
+    await expect(app.locator('[data-lifecycle-action="processing"]')).toHaveCount(0);
+    // The saved step: typing alone changes it, and Simulate stays available.
+    await app.locator('.editor-stepper button').first().click();
+    await amount.fill('');
+    await expect(simulate.and(page.locator(':enabled'))).toHaveCount(0);
+    await amount.pressSequentially('2.25');
+    await expect.poll(() => quantity(page)).toEqual([['2250000']]);
+    await expect(amount).toBeFocused();
+    await expect(amount).toHaveValue('2.25');
+    await expect(simulate).toBeEnabled();
+    expect((await walletRequests(page)).filter(method => /send|sign/i.test(method))).toEqual([]);
+    networkGuard.assertClean();
+  });
+  test('the cards of a plan drafted by the chat open one after another as their amounts are typed', async ({ page, networkGuard }) => {
+    await installJourneyWallet(page, [createTestWallet()], { chain: '0x2105' });
+    await openV2Canvas(page);
+    // What this tab keeps of such a plan: two swaps on Base whose amounts the person sets.
+    await page.evaluate(() => {
+      const key = 'flofi:editor-workflow:v1', storage = [sessionStorage, localStorage].find(store => store.getItem(key))!;
+      const swap = (from: string, to: string) => ({ action: 'swap', amount: '0', cryptoSelection: { action: 'swap', network: 'Base', from, to } });
+      storage.setItem(key, JSON.stringify({ ...JSON.parse(storage.getItem(key)!), workflow: null, drafts: [swap('USDC', 'ETH'), swap('ETH', 'USDC')] }));
+    });
+    await page.reload();
+    const app = page.locator('[data-appv2]'), cards = page.locator('.react-flow__node-workflow'), amount = (index: number) => cards.nth(index).getByRole('textbox', { name: /^Source amount/ });
+    const simulate = app.getByRole('button', { name: 'Simulate workflow', exact: true });
+    await app.getByRole('button', { name: 'Open canvas', exact: true }).click();
+    await expect(cards).toHaveCount(2);
+    await expect(amount(1)).toHaveCount(0);
+    // "1", a pause that applies it, then ".5" in the instant the card is drawn again as a step: those keys are kept, so the step has 1.5, never 15.
+    await amount(0).click();
+    await page.evaluate(() => {
+      const field = document.activeElement!, seen = new MutationObserver(() => {
+        if (field.isConnected) return;
+        seen.disconnect();
+        for (const key of ['.', '5']) (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      });
+      seen.observe(document.body, { childList: true, subtree: true });
+    });
+    await page.keyboard.type('1');
+    await expect.poll(() => quantity(page)).toEqual([['1500000']]);
+    // The typing goes on in the same card.
+    await expect(amount(0)).toBeFocused();
+    await page.keyboard.type('5');
+    await expect.poll(() => quantity(page)).toEqual([['1550000']]);
+    await expect(amount(0)).toHaveValue('1.55');
+    // The next card is open now. A decimal comma, as a Portuguese keypad types it, is the decimal separator.
+    await expect(simulate.and(page.locator(':enabled'))).toHaveCount(0);
+    await amount(1).click();
+    await page.keyboard.type('0,01');
+    await expect(amount(1)).toHaveValue('0.01');
+    await expect(simulate).toBeEnabled();
+    await expect(page.getByText(/Press Enter/)).toHaveCount(0);
+    expect((await walletRequests(page)).filter(method => /send|sign/i.test(method))).toEqual([]);
+    networkGuard.assertClean();
+  });
+});
+
 test('Account and sign-in keeps its last row whole in a short window', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 560 });
   await page.goto('/app');

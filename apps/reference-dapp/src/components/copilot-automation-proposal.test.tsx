@@ -3,15 +3,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { deferred, HookHarness } from '../test-utils/hook-harness';
 import { CopilotAutomationProposal } from './copilot-automation-proposal';
+import { TokenRouteNote } from './automation-token-picker';
 import type { AutomationInput } from '../automations/definition';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import type { CapabilityView } from '../automations/views';
 
-const f = vi.hoisted(() => ({ overview: vi.fn(), create: vi.fn(), delegation: vi.fn() }));
+const f = vi.hoisted(() => ({ overview: vi.fn(), create: vi.fn(), delegation: vi.fn(), route: vi.fn() }));
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks, useId: () => 'mode' }));
 vi.mock('../app/automation-action', () => ({ automationOverview: f.overview, createAutomation: f.create }));
 vi.mock('../i18n/locale', () => ({ useLocale: () => ({ t: (value: string, ...args: unknown[]) => value.replace(/\{(\d+)\}/g, (_, index) => String(args[Number(index)])) }) }));
 vi.mock('./wallet-proof', () => ({ WalletProof: () => null }));
+vi.mock('../state/automation-tokens', () => ({ useTokenRoute: f.route }));
+vi.mock('./automation-token-picker', () => ({ TokenRouteNote: () => null }));
 vi.mock('./delegated-automations', () => ({ DELEGATION_ERROR_TEXT: {}, DelegatedLimitsFlow: () => null,
   useDelegationEnabled: () => true, useDelegation: f.delegation, useDelegationRunner: () => ({ busy: false, messages: null, run: vi.fn() }) }));
 
@@ -39,7 +42,7 @@ const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve();
 let host: HookHarness;
 beforeEach(() => {
   host = new HookHarness(); vi.resetAllMocks(); f.overview.mockResolvedValue({ ok: true, value: { capabilities } });
-  f.create.mockResolvedValue({ ok: true, value: { ruleId: 'persisted-rule' } }); f.delegation.mockReturnValue({ overview: null });
+  f.route.mockReturnValue({ status: 'idle', retry: vi.fn() }); f.create.mockResolvedValue({ ok: true, value: { ruleId: 'persisted-rule' } }); f.delegation.mockReturnValue({ overview: null });
 });
 afterEach(() => host.unmount());
 const read = (owner: WorkflowOwner = wallet, proof?: Parameters<typeof CopilotAutomationProposal>[0]['proof']) =>
@@ -113,6 +116,7 @@ describe('CG-008 a market monitoring proposal from the chat', () => {
   const render = (input: AutomationInput) => host.render(() => CopilotAutomationProposal({ input, owner: solana, dismiss: vi.fn() }));
   it('shows the token by symbol and exact mint, says the price is a periodic reference read, and submits the unchanged input', async () => {
     f.overview.mockResolvedValue({ ok: true, value: { capabilities: tokenCapabilities } });
+    f.route.mockReturnValue({ status: 'ready', expected: '650000', symbol: 'Bonk (DezX…B263)', retry: vi.fn() });
     render(alert); await flush();
     const tree = render(alert), text = textOf(tree);
     expect(text).toContain(`BONK · ${BONK.mint}`);
@@ -121,6 +125,35 @@ describe('CG-008 a market monitoring proposal from the chat', () => {
     expect(button(tree).props.disabled).toBe(false);
     await button(tree).props.onClick?.(); await flush();
     expect(f.create).toHaveBeenCalledExactlyOnceWith(solana, alert);
+  });
+  it('offers the swap of any token only with a live route now; without one it says so and still offers the alert', async () => {
+    const ask = vi.fn(), retry = vi.fn(), show = (input: AutomationInput = alert, send: typeof ask | undefined = ask) =>
+      host.render(() => CopilotAutomationProposal({ input, owner: solana, dismiss: vi.fn(), ask: send }));
+    f.overview.mockResolvedValue({ ok: true, value: { capabilities: tokenCapabilities } });
+    // No route is asked for before this wallet's capabilities are known.
+    show(); expect(f.route).toHaveBeenLastCalledWith(null);
+    await flush(); show();
+    expect(f.route).toHaveBeenLastCalledWith(alert.kind === 'PRICE_TRIGGER' ? alert.action : null);
+    const note = (tree: ReactNode) => nodes(tree).find(node => node.type === TokenRouteNote)!.props as { route: unknown; onAlert?: () => void };
+    for (const route of [{ status: 'idle' }, { status: 'checking' }, { status: 'unavailable', code: 'JUPITER_NO_ROUTE', text: 'No route.', temporary: false }]) {
+      f.route.mockReturnValue({ ...route, retry });
+      const tree = show(); expect(button(tree).props.disabled, route.status).toBe(true);
+      await button(tree).props.onClick?.(); expect(note(tree).route).toMatchObject(route);
+    }
+    expect(f.create).not.toHaveBeenCalled();
+    note(show()).onAlert?.(); expect(ask).toHaveBeenCalledExactlyOnceWith(`Notify me when ${BONK.mint} on Solana rises above $0.05`);
+    f.route.mockReturnValue({ status: 'ready', expected: '1', symbol: 'BONK', retry }); expect(button(show()).props.disabled).toBe(false);
+    // A sale the engine cannot store, or a route this deployment does not hand off, is refused before any quote; the alert stays one step away.
+    const sale = { ...alert, action: { ...(alert as { action: object }).action, side: 'SELL' } } as AutomationInput;
+    show(sale); await flush(); const refused = show(sale);
+    expect(textOf(refused)).toContain('FloFi cannot prepare a sale of this token from an automation yet.'); expect(button(refused).props.disabled).toBe(true);
+    expect(f.route).toHaveBeenLastCalledWith(null);
+    nodes(refused).filter(node => node.type === 'button').find(node => textOf(node).includes('Create a price alert instead'))!.props.onClick?.(); expect(ask).toHaveBeenCalledTimes(2);
+  });
+  it('an alert never waits for a route', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: { capabilities: tokenCapabilities } });
+    const notify: AutomationInput = { ...alert, action: null, limits: { ...alert.limits, maxAmountPerExecution: null } };
+    render(notify); await flush(); expect(button(render(notify)).props.disabled).toBe(false); expect(f.route).toHaveBeenLastCalledWith(null);
   });
   it('styles both actions, locks during submission and restores the server identity after a lost response', async () => {
     const proposalId = 'chat-proposal-1', ruleId = 'persisted-rule', onCreated = vi.fn();

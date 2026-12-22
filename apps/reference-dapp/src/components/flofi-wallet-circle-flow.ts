@@ -20,8 +20,13 @@ import { circleFactsOf } from '../user-funded/circle-facts';
 export type Answer<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly code: string };
 /** What the server's preparation of a group returns (`PreparedGroupView`): the artifact and the run's wallet that signs it. */
 export type PreparedCircleGroup = { readonly prepared: unknown; readonly feePayer: string };
-/** What FloFi's consent card asks about: the network, whether the address is upgraded this time, and the fee's USDC cap (base units). */
-export type CircleConsentOffer = { readonly chainId: number; readonly upgrade: boolean; readonly maxFee: string };
+/**
+ * What FloFi's consent card asks about: the network, whether the address is upgraded this time, and the fee's USDC cap (base units). `payment` (P05):
+ * a FloFi Wallet Batch Payment, whose only atomic path is this operation: "Not now" leaves every payment unsent (there are no single steps instead).
+ */
+export type CircleConsentOffer = { readonly chainId: number; readonly upgrade: boolean; readonly maxFee: string; readonly payment?: true;
+  /** The preparation this card shows; the owner's answer names it (`CircleFacts.preparationId`; absent only on one stored before identities). */
+  readonly preparationId?: string };
 
 /** The networks where Circle's paymaster is pinned (Ethereum, Base, Arbitrum One): only there may a group's fee be paid in USDC through Circle. */
 const circleChain = (chain: string) => /^eip155:[1-9][0-9]{0,18}$/.test(chain) && circlePaymaster.circlePinsOf(Number(chain.slice('eip155:'.length))) !== null;
@@ -42,14 +47,16 @@ export function floFiWalletCircleGroup(run: RunLike, wallet: string | null | und
 }
 /**
  * The consent a Circle preparation needs before anything of it is signed — only one planned from a FloFi Wallet group's owner steps whose upgrade
- * authorization, permit and operation are all still unsigned; null for any other artifact (another wallet's Circle fee is confirmed in that wallet).
+ * authorization, permit and operation are all still unsigned, or a FloFi Wallet Batch Payment's; null for any other artifact (another wallet's Circle
+ * fee is confirmed in that wallet).
  */
 export function circleConsentOffer(prepared: unknown): CircleConsentOffer | null {
   const p = prepared && typeof prepared === 'object' ? prepared as Readonly<Record<string, unknown>> : null;
   const c = p?.kind === 'EVM_USER_OPERATION' ? circleFactsOf(p) : null;
-  if (!c || c.plannedStrategy !== 'EVM_OWNER_STEP' || c.stage === 'OPERATION' || c.permitSignature || c.upgrade?.signature) return null;
+  if (!c || c.plannedStrategy !== 'EVM_OWNER_STEP' && !c.atomicOnly || c.stage === 'OPERATION' || c.permitSignature || c.upgrade?.signature) return null;
   const chainId = Number(p!.chainId);
-  return Number.isSafeInteger(chainId) && chainId > 0 ? { chainId, upgrade: Boolean(c.upgrade), maxFee: c.permitCap } : null;
+  return Number.isSafeInteger(chainId) && chainId > 0 ? { chainId, upgrade: Boolean(c.upgrade), maxFee: c.permitCap, ...c.atomicOnly ? { payment: true as const } : {},
+    ...c.preparationId ? { preparationId: c.preparationId } : {} } : null;
 }
 /**
  * Answers of the server's preparation after which asking again may still find Circle: shown, and nothing is loaded (the owner asks again).

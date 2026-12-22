@@ -4,10 +4,11 @@
 // pending) does not leave Automatic shown as chosen.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HookHarness } from '../test-utils/hook-harness';
+import type { SettingsCard } from '../state/live-field';
 
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks, useId: () => 'cs' }));
 vi.mock('../i18n/locale', () => ({ useLocale: () => ({ t: (text: string) => text, language: 'EN' }) }));
-const { CompactSlippage } = await import('./price-difference-input');
+const { CompactSlippage, LivePriceDifference } = await import('./price-difference-input');
 const { bpsToPercent } = await import('../domain/slippage-policy');
 
 const listeners = new Map<string, (event: unknown) => void>();
@@ -72,5 +73,48 @@ describe('APPV2 max price difference control (final review)', () => {
     press(element)!();
     element = render(host, { onRequestAuto, notice: null, autoPending: true });
     expect(pressed(element)).toBe(true);
+  });
+});
+
+describe('BUILD-FLOFI-PRODUCT-FIX-006 (P03): a typed max price difference applies by itself', () => {
+  type Live = Parameters<typeof LivePriceDifference>[0];
+  const live = (open = true): SettingsCard => ({ card: 'node-1', open, auto: true, accepts: bps => /^[1-9][0-9]*$/.test(bps) && Number(bps) <= 500 });
+  const find = (node: unknown, match: (element: { type: unknown; props: Record<string, unknown> }) => boolean): { type: unknown; props: Record<string, unknown> } | undefined => {
+    if (!node || typeof node !== 'object') return undefined;
+    if (Array.isArray(node)) { for (const child of node) { const found = find(child, match); if (found) return found; } return undefined; }
+    const element = node as { type: unknown; props?: Record<string, unknown> };
+    return element.props ? match(element as never) ? element as never : find(element.props.children, match) : undefined;
+  };
+  const input = (element: unknown) => find(element, item => item.type === 'input')!.props as { value: string; onChange(event: unknown): void };
+  const field = (element: unknown) => LivePriceDifference(find(element, item => item.type === LivePriceDifference)!.props as Live)?.props as
+    { card: string; draft: string | null; valid: boolean; auto: boolean; open: boolean; commit(pause: boolean): boolean; discard(): void } | undefined;
+  it('is held from the first keystroke, applies as the exact limit, and the text stays as typed until the owner leaves', () => {
+    const host = new HookHarness(), commit = vi.fn(() => null);
+    let applied = '100';
+    const show = () => render(host, { applied, commit, live: live() });
+    let element = show();
+    expect(field(element)!.draft).toBeNull();
+    input(element).onChange({ target: { value: '2.50' } }); element = show();
+    expect(field(element)).toMatchObject({ card: 'node-1', draft: '2.50', valid: true, auto: true, open: true });
+    expect(commit).not.toHaveBeenCalled();
+    field(element)!.commit(true);
+    expect(commit).toHaveBeenCalledExactlyOnceWith('2.50');
+    applied = '250'; element = show();
+    expect(input(element).value).toBe('2.50');
+    expect(field(element)!.draft).toBeNull(); // the workflow has it: Simulate is free
+  });
+  it.each(['', '0.', '0.125', 'abc', '6'])('an unfinished or refused value (%j) is held, never valid, and closing the settings restores the applied limit', text => {
+    const host = new HookHarness(), commit = vi.fn(() => null);
+    let element = render(host, { commit, live: live() });
+    input(element).onChange({ target: { value: text } }); element = render(host, { commit, live: live(false) });
+    expect(field(element)).toMatchObject({ draft: text, valid: false, open: false });
+    field(element)!.discard(); element = render(host, { commit, live: live(false) });
+    expect(input(element).value).toBe('1'); expect(field(element)!.draft).toBeNull();
+    expect(commit).not.toHaveBeenCalled();
+  });
+  it('without a card (the form on its own) nothing is held and nothing applies by itself', () => {
+    const host = new HookHarness();
+    const element = render(host, {});
+    expect(LivePriceDifference(find(element, item => item.type === LivePriceDifference)!.props as Live)).toBeNull();
   });
 });

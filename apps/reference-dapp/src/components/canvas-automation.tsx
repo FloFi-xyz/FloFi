@@ -11,7 +11,8 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { canvasAutomationSteps } from '../app/automation-action';
-import { EXECUTION_ROUTES, type AssetRouteAction as RouteAction } from '../automations/assets';
+import { EXECUTION_ROUTES, quoteOfNetwork, type RouteAction } from '../automations/assets';
+import { tokenLabel } from '../automations/explain';
 import type { AutomationStep, AutomationSteps } from '../automations/automation-steps';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { useLocale } from '../i18n/locale';
@@ -25,9 +26,14 @@ const REFUSAL_TEXT: Readonly<Record<string, string>> = {
   AUTOMATION_WORKFLOW_NOT_REPRESENTABLE: 'Some steps cannot run as an automation yet.', AUTOMATION_WORKFLOW_EMPTY: 'Add an action to the Canvas first.',
   AUTOMATION_WORKFLOW_TOO_LONG: 'An automation can have at most four steps.', AUTOMATION_WORKFLOW_ORDER_UNSUPPORTED: 'A step depends on a later step; reorder the Canvas first.',
   AUTOMATION_WORKFLOW_INVALID: 'The Canvas workflow could not be read.', WALLET_SESSION_REQUIRED: 'Verify wallet ownership to automate this workflow.',
+  ASSET_CATALOG_UNAVAILABLE: 'FloFi could not read this network\'s swap catalog. Try again.',
   TEST_NETWORK_NOT_AVAILABLE: 'This workflow uses a test network. FloFi runs on mainnets only: rebuild it on its mainnet in the Canvas first.',
 };
 const labelOf = (r: RouteAction) => {
+  if (r.asset === 'TOKEN') {
+    const token = tokenLabel({ mint: r.token.mint, symbol: r.token.symbol }), quote = quoteOfNetwork(r.network) ?? '';
+    return `${r.amount} ${r.side === 'BUY' ? `${quote} → ${token}` : `${token} → ${quote}`} · ${NETWORK_LABEL[r.network] ?? r.network}`;
+  }
   const route = EXECUTION_ROUTES[r.asset].find(x => x.network === r.network && (r.asset !== 'BTC' || x.quote === r.quote));
   if (!route) return `${r.amount} · ${NETWORK_LABEL[r.network] ?? r.network}${r.recipient ? ' · ' + r.recipient : ''}`;
   const [from, to] = r.side === 'BUY' ? [route.quote, route.base] : [route.base, route.quote];

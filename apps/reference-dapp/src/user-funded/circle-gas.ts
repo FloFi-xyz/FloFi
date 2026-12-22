@@ -244,6 +244,7 @@ export type CircleAttemptInput = {
   readonly fees: { readonly priority: bigint; readonly gasPrice: bigint; readonly balance: bigint }; readonly l1FeeUpperBound: bigint;
   /** The native path's fee ceiling + native value: what the owner's balance did not cover. */ readonly nativeRequired: bigint;
   readonly nativeSpend: bigint; readonly now: Date;
+  /** P05: a FloFi Wallet Batch Payment, whose only atomic path is this operation (`CircleFacts.atomicOnly`). */ readonly atomicOnly?: boolean;
   /** Review C2: the unix second the calls are refused on chain after (the deadline the batch was built with). */ readonly deadline: number };
 export type CircleAttempt = { readonly considered: false } | { readonly considered: true; readonly candidate: MechanismCandidate; readonly prepared: Readonly<Record<string, unknown>> | null };
 type CircleRuntimeDeps = { readonly evm: (chain: string) => ChainTransport | null; readonly bundler: (chain: string) => BundlerClient | null;
@@ -324,7 +325,7 @@ export async function circleAttempt(deps: CircleRuntimeDeps, input: CircleAttemp
       maxFeePerGas: gas.maxFeePerGas.toString(), maxPriorityFeePerGas: gas.maxPriorityFeePerGas.toString(), paymasterVerificationGasLimit: pmGas.verificationGasLimit.toString(),
       paymasterPostOpGasLimit: pmGas.postOpGasLimit.toString() },
     nativeRequired: input.nativeRequired.toString(), usdcSpend: usdcSpend.toString(), plannedStrategy: input.strategy, deadline: String(input.deadline),
-    ...upgrade ? { upgrade } : {}, preparationId: newCirclePreparationId() };
+    ...upgrade ? { upgrade } : {}, preparationId: newCirclePreparationId(), ...input.atomicOnly ? { atomicOnly: true as const } : {} };
   const permit = circlePermitOf(facts, chainId, owner);
   return { considered: true, candidate: { mechanism: 'CIRCLE_USDC_PAYMASTER', eligible: true }, prepared: {
     kind: 'EVM_USER_OPERATION', chainId, owner, group, upgraded: true, simulation: input.simulation, circle: facts, gasPayment: circleGasPayment(facts),
@@ -502,10 +503,14 @@ export function circleDeadlinePassed(prepared: Readonly<Record<string, unknown>>
   const deadline = circleCallsDeadline(prepared);
   return deadline === null || Math.floor(now.getTime() / 1000) >= deadline + CIRCLE_RELAY_MARGIN_SECONDS;
 }
-/** Whether the owner's native balance now covers what native gas needed when the group was prepared (ADR-0010 §2: never switched silently). */
+/**
+ * Whether the owner's native balance now covers what native gas needed when the group was prepared (ADR-0010 §2: never switched silently). Never for
+ * an operation that is the wallet's only atomic path (`atomicOnly`): no ETH-paid request could replace it, so the owner's review still stands.
+ */
 export async function nativeNowCovers(deps: CircleRuntimeDeps, prepared: Readonly<Record<string, unknown>>): Promise<boolean | null> {
   const c = circleFactsOf(prepared), t = deps.evm(`eip155:${String(prepared.chainId)}`);
   if (!c || !t) return null;
+  if (c.atomicOnly) return false;
   try { return big(await t.rpc('eth_getBalance', [String(prepared.owner), 'latest'])) >= BigInt(c.nativeRequired); } catch { return null; }
 }
 /** Test seam: forgets every cached contract verification (a process restart does the same). */

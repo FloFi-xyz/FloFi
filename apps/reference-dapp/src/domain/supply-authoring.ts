@@ -6,6 +6,7 @@ import type { SupplyReview } from '@defi-workflow-engine/reference-compiler';
 import { resolveAssetReference } from './asset-catalogs';
 import { networkIdentity } from './network-registry';
 import { lendingProtocolOf } from './solana-lending-authoring';
+import { lendingEip1559Transaction } from '../wallet/flofi-lending-transaction';
 /**
  * Aave V3 authoring for each registered lending profile: Base Sepolia USDC, Ethereum Sepolia WBTC and (BUILD AAVE-V3-EXPANSION-001) every
  * listed reserve of the Ethereum, Base and Arbitrum One mainnet markets. The named network selects the market; the asset selects one of
@@ -103,6 +104,18 @@ export function supplyWalletTransaction(prepared:Record<string,string>):Record<s
     if(transaction[field]!==undefined&&!/^0x(?:0|[1-9a-f][0-9a-f]*)$/i.test(transaction[field]))throw new Error('SUPPLY_WALLET_QUANTITY_INVALID');
   }
   return transaction;
+}
+/**
+ * P05: the same request for FloFi Wallet, which signs EIP-1559 transactions only: the reviewed call, nonce and gas, capped at the reviewed gas price.
+ * Built only from a transaction `assertSupplyWalletTransaction` accepted; FloFi Wallet's server derives the same form again from the stored attempt.
+ */
+export function supplyFloFiWalletTransaction(prepared:Record<string,string>):Record<string,string> {
+  const {from,to,data,value,chainId,nonce,gas,gasPrice}=supplyWalletTransactionFields(prepared);
+  return {...lendingEip1559Transaction({from,to,data,value,chainId,nonce,gas,gasPrice})};
+}
+function supplyWalletTransactionFields(prepared:Record<string,string>) {
+  const field=(name:string)=>{const value=prepared[name];if(typeof value!=='string')throw new Error('SUPPLY_WALLET_QUANTITY_INVALID');return value;};
+  return {from:field('from'),to:field('to'),data:field('data'),value:field('value'),chainId:field('chainId'),nonce:field('nonce'),gas:field('gas'),gasPrice:field('gasPrice')};
 }
 /** The connected owner submits only the exact reviewed call and frozen fee envelope. */
 export function assertSupplyWalletTransaction(prepared:Record<string,string>,review:SupplyReview,step:string):void {

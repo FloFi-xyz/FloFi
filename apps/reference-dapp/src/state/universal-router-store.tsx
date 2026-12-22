@@ -9,7 +9,7 @@ import { injected, useBuild009Wallet } from './build009-wallet-store';
 import { useJupiter } from './jupiter-store';
 import { signSolanaMessage, signWithSolanaWallet } from '../wallet/solana-wallet';
 import { bindFloFiSigning } from '../wallet/flofi-wallet-channel';
-import { signingContextOf } from '../wallet/flofi-signing';
+import { explicitSigningContext, floFiRefusalCode, signingContextOf } from '../wallet/flofi-signing';
 import { prepareEvmBridge, universalBegin, universalDiscover, universalHandoff, universalInvalidate, universalObserve, universalRefresh, universalReport, universalReview,
   universalRuns, universalSimulate, universalStatus, universalSubmit, universalWalletFailure, type UniversalEcosystem,
   type UniversalRunSummary } from '../app/universal-router-action';
@@ -364,6 +364,8 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
       let hash: unknown;
       // Release only the local operation latch. The durable attempt and nonce fence forbid a duplicate send.
       busyRef.current = false; setBusy(false);
+      // P05: FloFi Wallet signs only for the reviewed run it is told about (no effect on any other wallet).
+      bindFloFiSigning(provider, explicitSigningContext('universal-evm-bridge', id));
       try { hash = await watchWalletResponse(provider, () => request('eth_sendTransaction', [tx]), () => {
         setSigning(false);
         void universalReport(id, { kind: 'UNKNOWN', attemptId }).then(r => { if (r.ok) acceptCurrent(r.value); }).catch(() => undefined);
@@ -400,7 +402,7 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
         // attention" while the fresh quote is fetched); execute() accepts the refreshed run, or this record when no re-quote happens.
         if (failure.ok && !diagnostic.invoked && REQUOTE_IN_PLACE.test(diagnostic.code)) throw Object.assign(new Error(diagnostic.code, { cause }), { interim: failure.value });
         if (failure.ok) acceptCurrent(failure.value);
-        throw new Error(diagnostic.code, { cause });
+        throw new Error(floFiRefusalCode(cause) ?? diagnostic.code, { cause });
       }
       if (diagnostic.invoked) {
         // The request may have reached the network: never resend, only observe.

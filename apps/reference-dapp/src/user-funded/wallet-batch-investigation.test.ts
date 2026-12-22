@@ -29,7 +29,7 @@ function mock(prepared = fixture(), options: { status?: string; omitTrace?: bool
   const status = options.status ?? '0x1';
   const event = { address: entryPoint, topics: [erc4337.USER_OPERATION_EVENT_TOPIC, hashOf('dd'), '0x' + owner.slice(2).padStart(64, '0'), '0x' + word(0n)],
     data: '0x' + word(0n) + word(options.opReverted || options.outerReverted ? 0n : 1n) + word(1n) + word(1n) };
-  const calls = prepared.request.calls.map((c, i) => ({ type: 'CALL', from: owner, to: c.to, input: c.data,
+  const calls = prepared.request.calls.map((c, i) => ({ type: 'CALL', from: owner, to: c.to, input: c.data ?? '0x',
     value: options.otherTransfer && i === 1 ? '0x1' : c.value }));
   const rpc = vi.fn(async (method: string, params: readonly unknown[]) => {
     switch (method) {

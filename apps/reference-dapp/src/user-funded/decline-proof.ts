@@ -9,8 +9,8 @@
  * on-chain deadline (every wallet batch expires on chain at its preparation's validity: SwapRouter02's deadline or a leading DEADLINE_GUARD —
  * evm-calls.ts — so nothing of it can execute afterwards; FloFi waits the settle margin as for every unanswered batch). It is proven only when
  * ALL of these hold:
- *   - an unsponsored EIP-5792 wallet batch with no native value (every call value 0), prepared once, whose preparation recorded the owner's
- *     pending nonce (`ownerNonce`) and block (`fromBlock`) BEFORE the request left FloFi;
+ *   - an unsponsored EIP-5792 wallet batch, prepared once, whose preparation recorded the owner's pending nonce (`ownerNonce`) and block
+ *     (`fromBlock`) BEFORE the request left FloFi;
  *   - the owner's latest AND pending transaction count still equal that nonce: no transaction of the owner's account (this batch, a type-4
  *     upgrade, a reverted attempt) was mined or is waiting in the node's mempool since the preparation;
  *   - since the preparation block, no ERC-20 Transfer or Approval log names the owner as sender/owner (topic 1), no Transfer names the owner as
@@ -21,7 +21,13 @@
  *     `CHAIN_DEADLINE_MARGIN_S`: the head block's own timestamp, never FloFi's clock (an RPC that lags, or an L2 catching up after a sequencer
  *     halt, can still produce blocks timestamped before the deadline). The scan ends at that block, which must still be there afterwards;
  *   - the batch is atomic (`atomicRequired`) and made only of call kinds whose execution emits a Transfer or Approval naming the owner
- *     (approvals, swaps, Aave supply / borrow / repay / withdraw, ERC-20 transfers, Across deposits, the deadline guard);
+ *     (approvals, swaps, Aave supply / borrow / repay / withdraw, ERC-20 transfers, the ERC-20 platform fee leg, Across deposits, the deadline guard);
+ *   - a batch that sends native value (a native transfer or fee leg moves ETH without any log) is held to three MORE facts, all needed: the
+ *     preparation recorded the owner's native balance and account code at its block (`ownerNative`); that code is empty or exactly MetaMask's pinned
+ *     EIP-7702 delegator, and is unchanged at the head; and since that block no DelegationManager redemption names the owner and the balance at the
+ *     head is not below the recorded one. An account without code can send value only through its own transaction (its nonce moves; a type-4 upgrade moves
+ *     it too), and the pinned delegator executes only for the account itself (nonce), the EntryPoint (UserOperationEvent) or the
+ *     DelegationManager (RedeemedDelegation): with none of the three, no value of the batch can have left the account;
  *   - every read answered; the scanned range stays within `MAX_SCAN_BLOCKS` (else unproven).
  * What remains outside any server's reach is a transaction the wallet signed in contradiction to its own rejection and never broadcast: after
  * the deadline it can only revert (no transfer, approval or call of the batch can take effect).
@@ -35,10 +41,15 @@ export const APPROVAL_TOPIC = erc7710.keccakHex('Approval(address,address,uint25
 export const CHAIN_DEADLINE_MARGIN_S = 60n;
 /**
  * The call kinds a proof accepts: each one's execution moves or approves a token of the owner, so it emits a Transfer or Approval naming the owner
- * (DEADLINE_GUARD moves nothing and reverts after the deadline). Anything else — native value, a future kind — is never proven.
+ * (DEADLINE_GUARD moves nothing and reverts after the deadline). NATIVE_TRANSFER and a native PLATFORM_FEE emit nothing: every call with native value
+ * also needs the recorded native facts (`ownerNative`). Anything else — a future kind — is never proven.
  */
 const PROVABLE_CALLS: ReadonlySet<string> = new Set(['ERC20_APPROVE', 'UNISWAP_V3_EXACT_INPUT_SINGLE', 'AAVE_V3_SUPPLY', 'AAVE_V3_BORROW', 'AAVE_V3_REPAY',
-  'AAVE_V3_WITHDRAW', 'ERC20_TRANSFER', 'ACROSS_DEPOSIT', 'DEADLINE_GUARD']);
+  'AAVE_V3_WITHDRAW', 'ERC20_TRANSFER', 'NATIVE_TRANSFER', 'PLATFORM_FEE', 'ACROSS_DEPOSIT', 'DEADLINE_GUARD']);
+/** The account code whose every way of sending value this proof can observe: none (a plain EOA), or MetaMask's pinned EIP-7702 delegator. */
+const OBSERVABLE_CODE: ReadonlySet<string> = new Set(['0x', '0xef0100' + erc4337.DELEGATOR_IMPLEMENTATION.slice(2).toLowerCase()]);
+/** What a preparation that sends native value records of the owner's account at its own block (`groups.ts`). */
+export type OwnerNative = { readonly balance: string; readonly code: string };
 /** The widest block range scanned (in `SCAN_CHUNK_BLOCKS` steps); a longer range is never claimed as proven. */
 export const MAX_SCAN_BLOCKS = 20_000n;
 export const SCAN_CHUNK_BLOCKS = 2_000n;
@@ -47,7 +58,7 @@ export type DeclineProof =
   | { readonly proven: true; readonly ownerNonce: string; readonly fromBlock: string; readonly toBlock: string }
   | { readonly proven: false; readonly reason: string };
 
-type PreparedBatch = { readonly kind?: unknown; readonly owner?: unknown; readonly fromBlock?: unknown; readonly fromBlockHash?: unknown; readonly ownerNonce?: unknown; readonly sponsorship?: unknown;
+type PreparedBatch = { readonly kind?: unknown; readonly owner?: unknown; readonly fromBlock?: unknown; readonly fromBlockHash?: unknown; readonly ownerNonce?: unknown; readonly ownerNative?: unknown; readonly sponsorship?: unknown;
   readonly superseded?: unknown; readonly group?: { readonly calls?: readonly { readonly kind?: unknown; readonly deadline?: unknown }[] };
   readonly request?: { readonly id?: unknown; readonly atomicRequired?: unknown; readonly calls?: readonly { readonly value?: unknown }[] } };
 
@@ -57,9 +68,15 @@ const topicOf = (address: string) => '0x' + address.slice(2).padStart(64, '0');
 const hex = (n: bigint) => '0x' + n.toString(16);
 const no = (reason: string): DeclineProof => ({ proven: false, reason });
 
+/** Whether a prepared batch sends native value, which moves without any log (an unreadable value counts as some). */
+export function sendsNativeValue(prepared: unknown): boolean {
+  const calls = ((prepared ?? {}) as PreparedBatch).request?.calls;
+  return Array.isArray(calls) && calls.some(c => { try { return BigInt(String(c.value ?? '0x0')) !== 0n; } catch { return true; } });
+}
+
 /** The facts of a prepared wallet batch this proof needs, or the reason it can never be proven. */
 export function declineProofFacts(prepared: unknown, anchored = false): { readonly owner: string; readonly fromBlock: bigint; readonly fromBlockHash: string | null;
-  readonly ownerNonce: bigint; readonly deadline: bigint }
+  readonly ownerNonce: bigint; readonly deadline: bigint; /** Only for a batch that sends native value. */ readonly native: { readonly balance: bigint; readonly code: string } | null }
   | { readonly reason: string } {
   const p = (prepared ?? {}) as PreparedBatch;
   if (p.kind !== 'EVM_WALLET_BATCH') return { reason: 'DECLINE_PROOF_NOT_A_WALLET_BATCH' };
@@ -77,8 +94,13 @@ export function declineProofFacts(prepared: unknown, anchored = false): { readon
   if (anchored && !fromBlockHash) return { reason: 'DECLINE_PROOF_NOT_RECORDED' };
   const calls = p.request?.calls;
   if (!Array.isArray(calls) || calls.length === 0) return { reason: 'DECLINE_PROOF_NOT_A_WALLET_BATCH' };
-  // Native value moves without any log: a batch that sends any is never proven.
-  if (calls.some(c => { try { return BigInt(String(c.value ?? '0x0')) !== 0n; } catch { return true; } })) return { reason: 'DECLINE_PROOF_NATIVE_VALUE' };
+  // Native value moves without any log: a batch that sends any is proven only against the owner's native balance and account code its preparation
+  // recorded (an older preparation, or a read that failed then, recorded neither: never proven).
+  const sendsNative = sendsNativeValue(p);
+  const recorded = p.ownerNative as Partial<Record<keyof OwnerNative, unknown>> | null | undefined;
+  if (sendsNative && (typeof recorded?.balance !== 'string' || !DECIMAL.test(recorded.balance) || typeof recorded.code !== 'string' || !OBSERVABLE_CODE.has(recorded.code)))
+    return { reason: 'DECLINE_PROOF_NATIVE_VALUE' };
+  const native = sendsNative ? { balance: BigInt(recorded!.balance as string), code: recorded!.code as string } : null;
   // All or nothing: a reverting deadline undoes every call of the batch only when the wallet executes it atomically.
   if (p.request?.atomicRequired !== true) return { reason: 'DECLINE_PROOF_NOT_ATOMIC' };
   const built = p.group?.calls;
@@ -88,7 +110,7 @@ export function declineProofFacts(prepared: unknown, anchored = false): { readon
   const deadlines = built.filter(c => c.kind === 'UNISWAP_V3_EXACT_INPUT_SINGLE' || c.kind === 'DEADLINE_GUARD').map(c => c.deadline);
   if (!deadlines.length || deadlines.some(d => typeof d !== 'string' || !DECIMAL.test(d))) return { reason: 'DECLINE_PROOF_NO_DEADLINE' };
   const deadline = deadlines.map(d => BigInt(d as string)).reduce((a, b) => b < a ? b : a);
-  return { owner, fromBlock: BigInt(p.fromBlock), fromBlockHash, ownerNonce: BigInt(p.ownerNonce), deadline };
+  return { owner, fromBlock: BigInt(p.fromBlock), fromBlockHash, ownerNonce: BigInt(p.ownerNonce), deadline, native };
 }
 type Block = { readonly number: bigint; readonly hash: string; readonly timestamp: bigint };
 async function blockOf(t: ChainTransport, tag: string): Promise<Block> {
@@ -131,7 +153,8 @@ async function checkDecline(t: ChainTransport, facts: Exclude<ReturnType<typeof 
   if (toBlock - facts.fromBlock > MAX_SCAN_BLOCKS) return no('DECLINE_PROOF_RANGE_TOO_WIDE');
   const owner = topicOf(facts.owner);
   const filters: readonly (readonly (string | null)[])[] = [
-    [TRANSFER_TOPIC, owner], [APPROVAL_TOPIC, owner], [TRANSFER_TOPIC, null, owner], [erc4337.USER_OPERATION_EVENT_TOPIC, null, owner]];
+    [TRANSFER_TOPIC, owner], [APPROVAL_TOPIC, owner], [TRANSFER_TOPIC, null, owner], [erc4337.USER_OPERATION_EVENT_TOPIC, null, owner],
+    ...facts.native ? [[erc7710.REDEEMED_DELEGATION_TOPIC, owner]] : []];
   for (let from = first; from <= toBlock; from += SCAN_CHUNK_BLOCKS) {
     const to = from + SCAN_CHUNK_BLOCKS - 1n < toBlock ? from + SCAN_CHUNK_BLOCKS - 1n : toBlock;
     for (const topics of filters) {
@@ -139,6 +162,12 @@ async function checkDecline(t: ChainTransport, facts: Exclude<ReturnType<typeof 
       if (!Array.isArray(logs)) return no('DECLINE_PROOF_RPC_UNAVAILABLE');
       if (logs.length > 0) return no('DECLINE_PROOF_OWNER_ACTIVITY');
     }
+  }
+  // Every block able to execute the batch is at or below the scanned head (its deadline passed there), so the account's state read now includes it.
+  if (facts.native) {
+    const [balance, code] = await Promise.all([t.rpc('eth_getBalance', [facts.owner, 'latest']), t.rpc('eth_getCode', [facts.owner, 'latest'])]);
+    if (typeof code !== 'string' || typeof balance !== 'string') return no('DECLINE_PROOF_RPC_UNAVAILABLE');
+    if (code.toLowerCase() !== facts.native.code || BigInt(balance) < facts.native.balance) return no('DECLINE_PROOF_OWNER_ACTIVITY');
   }
   // Read again at the end: a transaction mined or broadcast while the range was scanned is never missed, and the scanned head is still the chain's.
   const [after, afterPending, scanned, anchor] = await Promise.all([t.rpc('eth_getTransactionCount', [facts.owner, 'latest']),

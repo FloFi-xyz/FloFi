@@ -188,7 +188,6 @@ export const productPortuguese: Readonly<Record<string, string>> = {
   'Good for volatile pairs': 'Bom para pares voláteis', 'Provide liquidity if the price falls': 'Fornecer liquidez se o preço descer',
   'Provide liquidity if the price rises': 'Fornecer liquidez se o preço subir',
   // BUILD-FIX-UX-001: direct amount and slippage edits, USD estimates.
-  'Press Enter to apply': 'Prima Enter para aplicar', 'Press Enter to apply the amount.': 'Prima Enter para aplicar o valor.',
   'Swap amount': 'Valor da troca', 'Swap slippage': 'Desvio da troca', 'Apply slippage': 'Aplicar desvio',
   'No slippage limit is set for this step.': 'Este passo não tem limite de desvio definido.',
   'Applied limit: {0} bps ({1}). A fresh simulation and Review use it.': 'Limite aplicado: {0} bps ({1}). Uma nova simulação e a Revisão usam-no.',

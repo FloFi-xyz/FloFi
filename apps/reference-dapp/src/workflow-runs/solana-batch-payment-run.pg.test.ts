@@ -153,11 +153,25 @@ describe('KAN-20 Solana Batch Payment run (PostgreSQL, MOCKED Solana mainnet)', 
     } finally { await s.t.drop(); }
   });
 
-  it('never runs payment by payment: confirm-each-step is refused, and FloFi Wallet cannot start it (nothing stored, nothing sent)', async () => {
+  it('P05: a FloFi Wallet owner signs the same ONE transaction (that wallet signs one per request); every recipient is paid and FloFi sends it once', async () => {
+    const s = await setup();
+    try {
+      await workflowRunUserFundedStart(s.surface, s.approval.approvalId, s.wallets, FLOFI);
+      expect(await s.h.store.groups((await s.run()).runId)).toMatchObject([{ strategy: 'SOLANA_SIGN_ALL', stepFrom: 0, stepTo: 2 }]);
+      const { transactions } = await s.prepare();
+      expect(transactions).toHaveLength(1);
+      await s.authorize([await s.sign(transactions[0]!)]);
+      await s.drain();
+      expect(await s.run()).toMatchObject({ state: 'COMPLETED' });
+      expect(s.recipients.map(r => s.chain.lamports(r))).toEqual([10_000_000n, 20_000_000n, 30_000_000n]);
+      expect(s.chain.state.sent).toHaveLength(1);
+    } finally { await s.t.drop(); }
+  });
+
+  it('never runs payment by payment: confirm-each-step is refused (nothing stored, nothing sent)', async () => {
     const s = await setup();
     try {
       expect(await refusal(workflowRunStart(s.surface, s.approval.approvalId, s.wallets))).toBe('BATCH_PAYMENT_REQUIRES_ATOMIC_EXECUTION');
-      expect(await refusal(workflowRunUserFundedStart(s.surface, s.approval.approvalId, s.wallets, FLOFI))).toBe('BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE');
       const run = await s.run();
       expect(run).toMatchObject({ state: 'PENDING', mode: null });
       expect(await s.h.store.groups(run.runId)).toEqual([]);

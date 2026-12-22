@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
  * BUILD-FLOFI-MAINNET-EXEC-002 review round 2: a Bridge card's "Destination wallet". With several wallets of the destination ecosystem (CHOOSE)
- * each one is a visible button that fills the field (the datalist stays); a destination drafted on its own says "Press Enter to apply" and offers
+ * each one is a visible button that fills the field (the datalist stays); a destination drafted on its own says that Simulate applies it and offers
  * Cancel, which clears the recipient draft through the card's existing cancel; `aria-describedby` only names elements that are rendered.
  */
 import { describe, expect, it, vi } from 'vitest';
@@ -60,17 +60,20 @@ describe('BUILD-FLOFI-MAINNET-EXEC-002 Bridge card destination wallet', () => {
     expect(render({ destination: destination({ status: 'valid', auto: 'Solana · Phantom · 8xY…k2P1', autoAddress: PHANTOM, candidates: [] }) })).not.toContain('composer-destination-choices');
     expect(render(props, 'PT')).toContain('aria-label="Suas carteiras"');
   });
-  it('a destination drafted alone shows "Press Enter to apply" and Cancel; Cancel is the card\'s own cancel', () => {
+  it('a destination drafted alone says that Simulate applies it (never Enter) and shows Cancel; Cancel is the card\'s own cancel', () => {
     const onCancel = vi.fn(), onCommit = vi.fn();
     const props = { destination: destination({ value: PHANTOM, status: 'valid', changed: true }), onCommit, onCancel, pending: true };
     const html = render(props);
-    expect(html).toMatch(/<div class="composer-amount-actions composer-amount-direct"><span id="[^"]+-hint" class="composer-amount-hint">Press Enter to apply<\/span><button type="button" class="composer-amount-cancel">Cancel<\/button><\/div>/);
+    expect(html).toMatch(/<div class="composer-amount-actions composer-amount-direct"><span id="[^"]+-hint" class="composer-amount-hint">Simulate applies this change<\/span><button type="button" class="composer-amount-cancel">Cancel<\/button><\/div>/);
     const cancel = fieldButtons(props).find(button => button.props.children === 'Cancel');
     cancel!.props.onClick(); expect(onCancel).toHaveBeenCalledTimes(1); expect(onCommit).not.toHaveBeenCalled();
-    expect(render(props, 'PT')).toContain('Pressione Enter para aplicar</span><button type="button" class="composer-amount-cancel">Cancelar</button>');
-    // Not drafted, or Enter does not apply here (a reviewed proposal): no hint.
-    expect(render({ ...props, pending: false })).not.toContain('Press Enter to apply');
-    expect(render({ ...props, onCommit: undefined })).not.toContain('Press Enter to apply');
+    expect(render(props, 'PT')).toContain('Simular aplica esta alteração</span><button type="button" class="composer-amount-cancel">Cancelar</button>');
+    // An address that is not valid yet says what is wrong with it: Simulate waits for it, so nothing says that it applies.
+    const unfinished = render({ ...props, destination: destination({ value: '0x12', status: 'wrong-ecosystem', changed: true }) });
+    expect(unfinished).not.toContain('Simulate applies this change'); expect(unfinished).toContain('>Cancel</button>');
+    // Not drafted, or this field does not apply here (a reviewed proposal): no hint.
+    expect(render({ ...props, pending: false })).not.toContain('Simulate applies this change');
+    expect(render({ ...props, onCommit: undefined })).not.toContain('Simulate applies this change');
   });
   it('aria-describedby names only rendered elements', () => {
     const cases: FieldProps[] = [
@@ -99,11 +102,11 @@ describe('BUILD-FLOFI-MAINNET-EXEC-002 Bridge card destination wallet', () => {
       destination: destination({ value: PHANTOM, status: 'valid', changed: true }),
     } as unknown as ComposerCardData);
     const alone = renderToStaticMarkup(createElement(ComposerCard, { data: card(false) }));
-    expect(alone.match(/Press Enter to apply/g)).toHaveLength(1);
-    expect(alone.slice(alone.indexOf('composer-recipient composer-destination'))).toMatch(/Press Enter to apply<\/span><button type="button" class="composer-amount-cancel">Cancel<\/button>/);
+    expect(alone.match(/Simulate applies this change/g)).toHaveLength(1);
+    expect(alone.slice(alone.indexOf('composer-recipient composer-destination'))).toMatch(/Simulate applies this change<\/span><button type="button" class="composer-amount-cancel">Cancel<\/button>/);
     const both = renderToStaticMarkup(createElement(ComposerCard, { data: card(true) }));
-    expect(both.match(/Press Enter to apply/g)).toHaveLength(1);
-    expect(both.slice(both.indexOf('composer-recipient composer-destination'))).not.toContain('Press Enter to apply');
+    expect(both.match(/Simulate applies this change/g)).toHaveLength(1);
+    expect(both.slice(both.indexOf('composer-recipient composer-destination'))).not.toContain('Simulate applies this change');
     // The card hands its existing cancel to the field: Cancel clears the drafts (the recipient's included) through it.
     let rendered: ReactNode = null;
     function Capture() { rendered = ComposerCard({ data: card(false) }); return null; }

@@ -63,7 +63,7 @@ describe('BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 Batch Payment over MCP
     expect((await client.callTool('validate_strategy', { strategy: out.strategy, workflowHash: out.workflowHash })).output).toMatchObject({ ok: true, valid: true, stepCount: 3 });
     // A Solana-only workflow gets the Solana execution note, never the EVM smart-account wording.
     const notes = (await client.callTool('review_strategy', { strategy: out.strategy, workflowHash: out.workflowHash })).output.nextSteps as string[];
-    expect(notes.join('\n')).toMatch(/A Solana Batch Payment runs only as ONE Solana transaction signed by the owner's own wallet \(Phantom or Solflare\)/);
+    expect(notes.join('\n')).toMatch(/A Solana Batch Payment runs only as ONE Solana transaction signed by the owner's own wallet \(FloFi Wallet, Phantom or Solflare\)/);
     expect(notes.join('\n')).not.toMatch(/smart-account/);
     // Letter case is part of a base58 key: two spellings are two recipients; an exact repeat is refused, never merged.
     const variant = '2CErLkG39Jq8zc8FaVkmHjkpsptwQVFMwzvWQgdtmCzb';

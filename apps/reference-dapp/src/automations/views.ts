@@ -7,8 +7,10 @@ export type ObservedAssetView = 'ETH' | 'BTC' | 'SOL';
 /** BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: the asset a route trades; native ETH and WETH are distinct (WETH follows ETH's price). */
 export type TradedAssetView = 'ETH' | 'WETH' | 'BTC' | 'SOL';
 export type ActionView = { readonly destinationNetwork?: string; readonly recipient?: string; readonly network: string; readonly networkLabel: string; readonly inputAsset: string; readonly outputAsset: string; readonly amount: string;
-  readonly slippageBps: number | null; readonly side: 'BUY' | 'SELL' | null; readonly fundsClass: 'TEST_FUNDS' | 'REAL_FUNDS' } | null;
-/** CG-008: a Solana token by exact mint (display symbol only). */
+  readonly slippageBps: number | null; readonly side: 'BUY' | 'SELL' | null; readonly fundsClass: 'TEST_FUNDS' | 'REAL_FUNDS';
+  /** The exact token the swap trades, when the owner chose one by network and address (its symbol is display only). */
+  readonly token?: MarketTokenView } | null;
+/** CG-008: a token by exact network and address (display symbol only). */
 export type MarketTokenView = import('./trigger').MarketToken;
 export type ObservationView = { readonly asset: string; readonly priceUsd: string; readonly observedAt: string; readonly source: string; readonly evidence: string;
   readonly previousPriceUsd?: string | null; readonly previousObservedAt?: string | null;

@@ -153,24 +153,26 @@ export async function userFundedPrepareSequential(deps: WorkflowRunSurface, run:
 }
 /** ADR-0010: the owner's USDC permit for a Circle-paid group; returns the operation's typed data the owner's wallet signs next. */
 export async function userFundedPermitSequential(deps: WorkflowRunSurface, run: RunRecord, wallets: readonly WalletRef[], groupIndex: number,
-  permitSignature: string): Promise<PreparedGroupView> {
-  return permitUserFundedGroup(deps, run, wallets, groupIndex, permitSignature);
+  permitSignature: string, preparationId: string | null): Promise<PreparedGroupView> {
+  return permitUserFundedGroup(deps, run, wallets, groupIndex, permitSignature, preparationId);
 }
 /** Owner requirement (FloFi Wallet + Circle): the owner agreed in FloFi to the group's EIP-7702 upgrade (recorded before the wallet is asked). */
-export async function userFundedConsentSequential(deps: WorkflowRunSurface, run: RunRecord, wallets: readonly WalletRef[], groupIndex: number): Promise<PreparedGroupView> {
-  return consentUserFundedGroupUpgrade(deps, run, wallets, groupIndex);
+export async function userFundedConsentSequential(deps: WorkflowRunSurface, run: RunRecord, wallets: readonly WalletRef[], groupIndex: number,
+  preparationId: string | null): Promise<PreparedGroupView> {
+  return consentUserFundedGroupUpgrade(deps, run, wallets, groupIndex, preparationId);
 }
 /** Owner requirement (FloFi Wallet + Circle): the owner's EIP-7702 upgrade authorization; returns the group at its permit stage. */
 export async function userFundedUpgradeSequential(deps: WorkflowRunSurface, run: RunRecord, wallets: readonly WalletRef[], groupIndex: number,
-  signature: string): Promise<PreparedGroupView> {
-  return authorizeUserFundedGroupUpgrade(deps, run, wallets, groupIndex, signature);
+  signature: string, preparationId: string | null): Promise<PreparedGroupView> {
+  return authorizeUserFundedGroupUpgrade(deps, run, wallets, groupIndex, signature, preparationId);
 }
 /**
  * Owner requirement (FloFi Wallet + Circle): "Not now" on FloFi's consent card — the unsigned Circle preparation is withdrawn and the group's first
  * owner step is loaded into its own flow, exactly as when the owner's ETH pays (its own Review then shows its native fee, or its shortfall).
  */
-export async function userFundedDeclineSequential(deps: WorkflowRunSurface, run: RunRecord, wallets: readonly WalletRef[], groupIndex: number, base: ApprovalView) {
-  const moved = await declineUserFundedGroupCircle(deps, run, wallets, groupIndex);
+export async function userFundedDeclineSequential(deps: WorkflowRunSurface, run: RunRecord, wallets: readonly WalletRef[], groupIndex: number,
+  preparationId: string | null, base: ApprovalView) {
+  const moved = await declineUserFundedGroupCircle(deps, run, wallets, groupIndex, preparationId);
   return proposalOf(deps, moved, await currentStep(deps, moved, wallets), base);
 }
 export async function userFundedAuthorizeSequential(deps: WorkflowRunSurface, run: RunRecord, wallets: readonly WalletRef[], groupIndex: number, answer: OwnerAnswer, base: ApprovalView) {

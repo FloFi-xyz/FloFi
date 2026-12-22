@@ -21,6 +21,8 @@ import { uniswapBandInput } from '../domain/uniswap-liquidity-authoring';
 import { createUniswapLiquidityChain, UNI_MOCK_CODE_PINS, UNI_OWNER, type UniswapLiquidityChain } from '../../e2e/uniswap-liquidity-harness';
 import { createUniswapLiquidityService, type UniswapLiquidityService } from '../server/uniswap-liquidity-service';
 import { OBSERVATION_DELAYS_MS } from '../domain/observation-schedule';
+import { bindFloFiSigning, registerFloFiSigningTarget, takeFloFiSigning } from '../wallet/flofi-wallet-channel';
+import type { SigningContext } from '../wallet/flofi-signing';
 
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 const f = vi.hoisted(() => ({
@@ -92,6 +94,8 @@ function workflow2(): SemanticWorkflow {
 }
 let host: HookHarness, store: ReturnType<typeof useUniswapLiquidity>, chain: UniswapLiquidityChain;
 const sent: { to: string; data: string }[] = [];
+/** P05: the signing context bound to the provider at each wallet request (consumed there). */
+const bound: (SigningContext | null)[] = [];
 /** `slowSessionRead`: seconds the owner's wallet takes to answer its nonce read between the prepare and the hand-off (once). */
 const wallet = { slowSessionRead: 0 };
 /** Every record the store presented, in order (to prove no interim record is shown while a run is refreshed in place). */
@@ -115,7 +119,9 @@ beforeEach(async () => {
   f.service = createUniswapLiquidityService({ storage: createFileExecutionStorage(dir, 'UNISWAP_LIQUIDITY_BUSY'), rpc: chain.rpc, provenance: 'MOCKED',
     mockedCodePins: UNI_MOCK_CODE_PINS, now: chain.clock });
   f.workflow = workflow();
-  f.provider = { request: async ({ method, params = [] }: { method: string; params?: unknown[] }) => {
+  bound.length = 0;
+  const provider = { request: async ({ method, params = [] }: { method: string; params?: unknown[] }) => {
+    bound.push(takeFloFiSigning(provider));
     if (method === 'eth_accounts') return [UNI_OWNER];
     if (method === 'eth_chainId') return '0x14a34';
     if (method === 'eth_getTransactionCount') {
@@ -125,11 +131,24 @@ beforeEach(async () => {
     if (method === 'eth_sendTransaction') { const tx = params[0] as { to: string; data: string }; sent.push(tx); return chain.wallet.send(params[0] as Parameters<typeof chain.wallet.send>[0]); }
     throw new Error('MOCK_WALLET_METHOD_DENIED');
   } };
+  f.provider = provider;
   const values = new Map<string, string>();
   vi.stubGlobal('window', { localStorage: { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value) } });
   read(); await settle();
 });
 afterEach(() => { host.unmount(); vi.unstubAllGlobals(); });
+
+describe('P05: a testnet liquidity run is never named to FloFi Wallet', () => {
+  it('Base Sepolia: the request reaches FloFi Wallet with no reviewed run, which it refuses by name; an earlier binding is cleared', async () => {
+    registerFloFiSigningTarget(f.provider as object);
+    await act(() => store.simulate()); await act(() => store.review());
+    // A context another flow left behind never travels with this request.
+    const session = f.onSession; f.onSession = () => { session?.(); bindFloFiSigning(f.provider, { flow: 'base-liquidity', runId: 'balp-' + 'a'.repeat(32) }); };
+    await act(() => store.execute());
+    expect(sent).toHaveLength(1);
+    expect(bound.at(-1)).toBeNull();
+  });
+});
 
 /** Simulate → Review → the USDC approval (the first wallet request), confirmed and reconciled. */
 async function approveUsdc() {

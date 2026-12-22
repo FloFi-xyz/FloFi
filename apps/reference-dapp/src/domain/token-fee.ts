@@ -49,7 +49,7 @@ export const CIRCLE_REFUSAL: Readonly<Record<string, string>> = {
   CIRCLE_PERMIT_STAGE_INVALID: 'This request already moved on. Nothing was sent; load it again.',
   CIRCLE_PERMIT_MISMATCH: 'What your wallet would sign did not match the network fee FloFi showed, so your wallet was not asked. Nothing was sent.',
   CIRCLE_WALLET_UNSUPPORTED: 'FloFi Wallet pays network fees in USDC only in a workflow authorized in groups through a FloFi approval link (/approve), after its one-time smart-account upgrade. Here, add ETH on this network to this wallet to pay the network fee. Nothing was sent.',
-  CIRCLE_PAYMASTER_REFUSED: 'Circle declined to take this network fee in USDC just now. Nothing was sent; try again later, or add ETH on this network.',
+  CIRCLE_PAYMASTER_REFUSED: 'Circle declined to take this network fee in USDC just now. Nothing was sent; try again later. ETH on this network can pay it instead, except for a Batch Payment with FloFi Wallet.',
   CIRCLE_INSUFFICIENT_USDC: 'This wallet does not hold enough USDC for the steps and the network fee. Nothing was sent.',
   CIRCLE_PAYMASTER_GAS_INVALID: 'The network fee of this request could not be bounded, so nothing was sent. Try again.',
   CIRCLE_OPERATION_INVALID: 'The prepared request did not match what you approved, so nothing was sent.',
@@ -66,12 +66,23 @@ export const CIRCLE_REFUSAL: Readonly<Record<string, string>> = {
   CIRCLE_AUTHORIZATION_STALE: 'This wallet changed since your review (another transaction or upgrade), so the upgrade was not used and nothing was sent. Load the request again.',
   CIRCLE_AUTHORIZATION_STAGE_INVALID: 'This request already moved on. Nothing was sent; load it again.',
   CIRCLE_UPGRADE_NOT_PREPARED: 'This request has no smart-account upgrade to agree to. Nothing was signed or sent.',
+  // P05: the answer named another preparation than the group's current one (prepared again in another tab, or after an expiry).
+  CIRCLE_CONSENT_OUTDATED: 'This request was prepared again after you read it, so your answer was not used and nothing was sent. Read the new request, then answer again.',
   // "Not now" on the consent card: refused for a request already signed in part, or one that is not a FloFi Wallet group's Circle fee.
   CIRCLE_DECLINE_ALREADY_SIGNED: 'You already signed part of this request, so FloFi keeps it as it is. Nothing more was signed or sent.',
   CIRCLE_DECLINE_NOT_APPLICABLE: 'This request has no network fee in USDC to decline. Nothing was signed or sent.',
   // Final review (P1): FloFi Wallet is asked once per signature of a prepared request (the single-use claim); a cancel there, or an answer that
   // never arrived, spends it. A new preparation is a new request (its own claim): the way forward is to let this one expire and continue.
   FLOFI_WALLET_ALREADY_SIGNED: 'FloFi Wallet was already asked for this signature once (if you cancelled it there, nothing was signed), so FloFi does not ask it again for this request. Nothing was sent. This request expires within a few minutes; then continue, and FloFi prepares a new one for you to sign.',
+  // P05: why a FloFi Wallet Batch Payment cannot be prepared (its one atomic path is a Circle-paid operation). For any other group these reasons are
+  // shown beside the native-fee shortfall instead (CIRCLE_UNAVAILABLE_REASON), never as a refusal of their own.
+  CIRCLE_ACCOUNT_UNSUPPORTED: 'This address already uses another smart-account contract on this network, which FloFi Wallet cannot use for a Batch Payment. Nothing was signed or sent.',
+  CIRCLE_ACCOUNT_ENTRYPOINT_UNSUPPORTED: 'Circle does not support this smart account on this network, so FloFi Wallet cannot send this Batch Payment here. Nothing was signed or sent.',
+  CIRCLE_ACCOUNT_NONCE_PENDING: 'This wallet has a transaction still pending on this network. Wait until it is confirmed, then try again. Nothing was signed or sent.',
+  CIRCLE_BUNDLER_ENTRY_POINT_UNSUPPORTED: 'The service that relays this request does not support this smart-account version on this network. Nothing was signed or sent.',
+  CIRCLE_PRICE_UNAVAILABLE: 'No verified ETH price is available right now, so the network fee in USDC could not be fixed. Nothing was signed or sent. Try again in a moment.',
+  CIRCLE_PAYMASTER_UNVERIFIED: 'Circle\'s contract could not be verified on this network, so nothing was signed or sent. Try again in a moment.',
+  CIRCLE_NATIVE_VALUE_UNCOVERED: 'This wallet does not hold enough ETH for these payments. Nothing was signed or sent.',
   FLOFI_WALLET_SIGNATURE_UNKNOWN: 'FloFi Wallet may have signed, but FloFi did not receive the signature, so nothing was sent. This request expires within a few minutes; then continue, and FloFi prepares a new one for you to sign.',
 };
 /**
@@ -143,6 +154,19 @@ export const CIRCLE_FEE_CONSENT: Readonly<Record<'TITLE' | 'WHAT' | 'SIGNATURES'
   SIGNATURES: 'Two signatures follow: a USDC permit, then the operation.',
   AGREE: 'Pay in USDC and continue',
 };
+/**
+ * P05: the same card for a FloFi Wallet Batch Payment. This wallet has no atomic batch, so its one way to pay every recipient together is this
+ * operation, whatever ETH it holds; declining it sends no payment (never one by one).
+ */
+export const CIRCLE_PAYMENT_CONSENT: Readonly<Record<'UPGRADE_TITLE' | 'UPGRADE_WHAT' | 'WHAT' | 'NOTE' | 'DONE', string>> = {
+  UPGRADE_TITLE: 'Upgrade this FloFi Wallet address to send this Batch Payment',
+  UPGRADE_WHAT: 'The upgrade is an EIP-7702 delegation of this FloFi Wallet address on {0} to the open-source Simple7702Account contract, so every payment runs in one operation (all of them or none) with its network fee paid in USDC.',
+  WHAT: 'FloFi Wallet sends this Batch Payment on {0} as one operation: all of the payments or none. Its network fee is paid from your USDC through Circle.',
+  NOTE: 'Choosing Not now signs nothing and sends no payment. FloFi never splits a Batch Payment into separate transfers.',
+  DONE: 'FloFi withdrew the request: nothing of it is sent or used, and no payment is made one by one. Authorize it again when you are ready, or end the workflow.',
+};
+/** P05: how a FloFi Wallet Batch Payment group is authorized, before it is prepared (its signatures are then counted: two, or three the first time). */
+export const FLOFI_PAYMENT_HOW = 'One operation signed in FloFi Wallet (all payments or none); its network fee is paid from your USDC through Circle';
 /**
  * Owner requirement (FloFi Wallet + Circle), the Editor's step-by-step Review (`EditorExecutionReview.circleOnApproval`): where paying the fee in USDC
  * with FloFi Wallet is really available (a user-funded run approved on /approve), and that every step run here pays its network fee in ETH.

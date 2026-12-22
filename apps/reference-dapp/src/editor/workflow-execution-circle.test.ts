@@ -20,10 +20,11 @@ const transfers = (network: string) => ({ version: 2, steps: [
   { action: 'transfer', network, asset: 'USDC', amount: '2', recipient: '0x' + '3'.repeat(40) }] });
 
 async function reviewOn(chainId: 1 | 8453, eth: bigint, options: { readonly tokenGasChains?: readonly string[]; readonly strategy?: unknown; readonly chains?: readonly string[];
-  readonly wallet?: 'INJECTED' | 'FLOFI_WALLET' } = {}) {
+  readonly wallet?: 'INJECTED' | 'FLOFI_WALLET'; /** Absent: MetaMask's DeleGator; NONE: a plain address (what FloFi Wallet creates). */ readonly account?: 'NONE' } = {}) {
   const chain = `eip155:${chainId}`, profile = chainId === 1 ? ETHEREUM_MAINNET_SWAP : BASE_MAINNET_SWAP;
   const evm = createEvmDouble(chainId, () => Math.floor(NOW.getTime() / 1000), { profile }), circle = createCircleDouble(evm, { chainId });
-  evm.control.upgrade(OWNER); evm.control.fundToken(OWNER, profile.usdc, 50_000_000n); evm.control.fundNative(OWNER, eth);
+  if (options.account !== 'NONE') evm.control.upgrade(OWNER);
+  evm.control.fundToken(OWNER, profile.usdc, 50_000_000n); evm.control.fundNative(OWNER, eth);
   const transport = guarded(chain, 'read', 'MOCKED', circle.rpc);
   const deps: UserFundedDeps = { chains: [chain], evm: c => c === chain ? transport : null, bundler: c => c === chain ? circle.bundler : null, solana: null, jupiter: null,
     now: () => NOW, circle: { chains: [chain], price: async () => ({ ethUsd: 3_000n * 10n ** 8n, usdcUsd: null, observedAt: NOW.toISOString() }) } };
@@ -117,5 +118,33 @@ describe('owner requirement: FloFi Wallet in the Editor runs step by step; its U
   it('not for another wallet, nor where this deployment offers no Circle', async () => {
     expect((await reviewOn(8453, 0n, { tokenGasChains: ['eip155:8453'] })).review).not.toHaveProperty('circleOnApproval');
     expect((await reviewOn(8453, 0n, { wallet: 'FLOFI_WALLET' })).review).not.toHaveProperty('circleOnApproval');
+  });
+});
+
+describe('P05: the Editor\'s Review of a Batch Payment with FloFi Wallet', () => {
+  const BATCH = { action: 'batch_payment', network: 'base', asset: 'USDC', recipients: ['2', '3', '4'].map((x, i) => ({ recipient: '0x' + x.repeat(40), amount: String(i + 1) })) };
+  const circleBase = { strategy: BATCH, wallet: 'FLOFI_WALLET' as const, tokenGasChains: ['eip155:8453'] };
+  it('it runs in place as one operation prepared now, with its USDC fee and its signatures counted, whatever ETH the address holds; read-only', async () => {
+    for (const eth of [0n, 10n ** 18n]) {
+      const { review, circle } = await reviewOn(8453, eth, { ...circleBase, account: 'NONE' });
+      expect(review.refusal).toBeNull();
+      expect(review.mode).toBe('GROUPED');
+      expect(review.groups).toHaveLength(1);
+      expect(review.groups[0]).toMatchObject({ strategy: 'EVM_USER_OPERATION', signing: 'WHEN_DUE', steps: [0, 2], interactions: 3, fee: null,
+        gasPayment: { mechanism: 'CIRCLE_USDC_PAYMASTER', signatures: 3, maxFee: { symbol: 'USDC' } } });
+      expect(review.groups[0]!.calls!.filter(c => c.kind === 'ERC20_TRANSFER').map(c => c.step)).toEqual([0, 1, 2]);
+      expect(review.counts).toMatchObject({ walletPrompts: 3, signatures: 3, transactions: 1, atLeast: false });
+      expect(review.validUntil).not.toBeNull();
+      expect(circle.control.sends()).toBe(0);
+    }
+  });
+  it('an address whose delegate FloFi Wallet cannot use is refused in that reason\'s words, with nothing offered', async () => {
+    const { review } = await reviewOn(8453, 10n ** 18n, circleBase); // The double's account is MetaMask's DeleGator.
+    expect(review.refusal).toMatchObject({ code: 'CIRCLE_ACCOUNT_UNSUPPORTED' });
+    expect(review.validUntil).toBeNull();
+    expect(review.groups[0]).not.toHaveProperty('gasPayment');
+  });
+  it('without Circle on the network it is refused as a payment that cannot run atomically here, never offered step by step', async () => {
+    await expect(reviewOn(8453, 10n ** 18n, { strategy: BATCH, wallet: 'FLOFI_WALLET' })).rejects.toThrow('BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE');
   });
 });

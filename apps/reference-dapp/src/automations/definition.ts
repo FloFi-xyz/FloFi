@@ -10,7 +10,8 @@
  *
  * CG-008 (additive; every stored definition stays valid): a PRICE_TRIGGER condition or a DAILY_WATCH may observe a mainnet token by network and address
  * (`asset: 'TOKEN'`, `token`) through CoinGecko, with prices and thresholds at 18 decimals; a price trigger on a token may prepare a supported swap of
- * that exact token (`ROUTE` with `asset: 'TOKEN'`), quoted, simulated and verified on chain again before its owner signs.
+ * that exact token (`ROUTE` with `asset: 'TOKEN'`), quoted, simulated and verified on chain again before its owner signs. A SCHEDULED_DCA buys any such
+ * token (BUY only: a recurring purchase), and its stored definition keeps the exact token (`token`) beside the action bound by value.
  */
 import { Type, type Static } from '@sinclair/typebox';
 import { compileSchema } from '../engine/strategy-spec';
@@ -92,6 +93,8 @@ export type Definition = {
   readonly schedule: Schedule | null;
   readonly condition: (PriceCondition & { readonly checkEveryMinutes: number }) | null;
   readonly watch: { readonly assets: readonly (typeof OBSERVED_ASSETS)[number][]; readonly tokens?: readonly MarketToken[] } | null;
+  /** The exact token a SCHEDULED_DCA buys, by network and address (absent for a listed asset or a saved workflow). */
+  readonly token?: MarketToken;
   readonly limits: Limits;
 };
 export type ValidatedInput = { readonly kind: AutomationKind; readonly name: string; readonly timezone: string; readonly definition: Definition;
@@ -137,14 +140,18 @@ export function validateAutomationInput(input: unknown, now: number): { readonly
       maxSlippageBps: input.limits.maxSlippageBps };
     assertLimits(limits);
     if (input.action?.kind === 'ROUTE' && parseScaled(input.action.amount, AMOUNT_SCALE)! <= 0n) return { ok: false, code: 'AUTOMATION_AMOUNT_INVALID' };
-    if (input.action?.kind === 'ROUTE' && input.action.asset === 'TOKEN') tokenOf(input.action.token);
+    const action: ActionRequest | null = input.action?.kind === 'ROUTE' && input.action.asset === 'TOKEN' ? { ...input.action, token: tokenOf(input.action.token) } : input.action;
     if (input.kind === 'SCHEDULED_DCA') {
-      // CG-008: a token swap is prepared by a price trigger on that token only (no recurring buy of a token by mint).
-      if (input.action.kind === 'ROUTE' && input.action.asset === 'TOKEN') return { ok: false, code: 'AUTOMATION_ACTION_UNSUPPORTED' };
+      const token = action?.kind === 'ROUTE' && action.asset === 'TOKEN' ? action.token : null;
+      if (token && action?.kind === 'ROUTE') {
+        // A recurring purchase: it buys the exact token, on that token's own network.
+        if (action.side !== 'BUY') return { ok: false, code: 'AUTOMATION_ACTION_UNSUPPORTED' };
+        if (action.network !== token.network) return { ok: false, code: 'AUTOMATION_ROUTE_NETWORK_UNSUPPORTED' };
+      }
       const schedule = { ...input.schedule };
       assertSchedule(schedule);
-      return { ok: true, value: { kind: input.kind, name, timezone: schedule.timezone, action: input.action, expiresAt,
-        definition: { schedule, condition: null, watch: null, limits } } };
+      return { ok: true, value: { kind: input.kind, name, timezone: schedule.timezone, action, expiresAt,
+        definition: { schedule, condition: null, watch: null, ...token ? { token } : {}, limits } } };
     }
     if (!validTimeZone(input.timezone)) return { ok: false, code: 'AUTOMATION_SCHEDULE_INVALID' };
     const condition = (input.condition.asset === 'TOKEN' ? { ...input.condition, token: tokenOf(input.condition.token) } : { ...input.condition }) as PriceCondition & { checkEveryMinutes: number };
@@ -155,8 +162,7 @@ export function validateAutomationInput(input: unknown, now: number): { readonly
       || (condition.asset === 'TOKEN' && input.action.asset === 'TOKEN' && (input.action.network !== condition.token.network
         || marketTokenKey(input.action.token) !== marketTokenKey(condition.token) || input.action.token.decimals !== condition.token.decimals))))
       return { ok: false, code: 'AUTOMATION_ACTION_ASSET_MISMATCH' };
-    return { ok: true, value: { kind: input.kind, name, timezone: input.timezone, action: input.action?.kind === 'ROUTE' && input.action.asset === 'TOKEN'
-      ? { ...input.action, token: tokenOf(input.action.token) } : input.action, expiresAt,
+    return { ok: true, value: { kind: input.kind, name, timezone: input.timezone, action, expiresAt,
       definition: { schedule: null, condition, watch: null, limits } } };
   } catch (cause) {
     return { ok: false, code: cause instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(cause.message) ? cause.message : 'AUTOMATION_INPUT_INVALID' };

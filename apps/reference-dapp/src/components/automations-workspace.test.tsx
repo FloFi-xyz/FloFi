@@ -5,10 +5,15 @@ import { HookHarness, deferred } from '../test-utils/hook-harness';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
 import { usePendingSignatures, AutomationInbox, AutomationsWorkspace, CreateForm, bpsToPercent, percentToBps, type RouteWallet } from './automations-workspace';
 import { createTelegramLinkCode, unlinkTelegram } from '../app/automation-action';
+import { AutomationTokenPicker, TokenIdentity, TokenRouteNote, WatchTokens } from './automation-token-picker';
 import { WalletProof } from './wallet-proof';
 import type { CapabilityView, OverviewView } from '../automations/views';
 const f = vi.hoisted(() => ({ overview: vi.fn(), create: vi.fn(), history: vi.fn(), enabled: true, availability: null as null | { enabled: boolean; code: string | null } | Error,
-  reads: [] as string[], signals: [] as (AbortSignal | undefined)[] }));
+  reads: [] as string[], signals: [] as (AbortSignal | undefined)[],
+  asked: [] as unknown[], live: { status: 'checking' } as { status: string; text?: string; temporary?: boolean; expected?: string; symbol?: string } }));
+// The live quote of a token's swap (`state/automation-tokens.ts`, tested there): here only its answer matters.
+vi.mock('../state/automation-tokens', () => ({ useTokenRoute: (action: { token: unknown } | null) => { if (action) f.asked.push(action); return action ? { ...f.live, retry() {} } : { status: 'idle', retry() {} }; } }));
+vi.mock('./automation-token-picker', () => ({ AutomationTokenPicker: () => null, WatchTokens: () => null, TokenRouteNote: () => null, TokenIdentity: () => null }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(window.location.search) }));
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 // BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: the reads go through ONE GET (`app/automation-reads.ts`): availability (first read only) and the
@@ -46,7 +51,7 @@ let host: HookHarness;
 let tab: EventTarget & { visibilityState: 'visible' | 'hidden' };
 let browser: EventTarget;
 beforeEach(() => {
-  vi.clearAllMocks(); host = new HookHarness(); f.enabled = true; f.availability = null; f.reads = []; f.signals = [];
+  vi.clearAllMocks(); host = new HookHarness(); f.enabled = true; f.availability = null; f.reads = []; f.signals = []; f.asked.length = 0; f.live = { status: 'checking' };
   tab = Object.assign(new EventTarget(), { visibilityState: 'visible' as const });
   browser = Object.assign(new EventTarget(), { location: { search: '' } });
   vi.spyOn(browser, 'addEventListener'); vi.spyOn(browser, 'removeEventListener');
@@ -139,6 +144,66 @@ describe('Guided automation creation', () => {
       action: { kind: 'ROUTE', asset: 'WETH', side: 'BUY', network: 'base', amount: '10', slippageBps: 100 } }));
   });
   it('blocks a disabled route before persistence', () => { const tree = form(undefined, { ...capabilities, routes: capabilities.routes.map(r => ({ ...r, executable: false, reason: 'MAINNET_HANDOFF_DISABLED_BY_POLICY' })) }); expect(find(tree, e => e.type === 'button' && textOf(e) === 'Continue').disabled).toBe(true); expect(textOf(tree)).toContain('Real-funds automations are disabled on this deployment.'); expect(f.create).not.toHaveBeenCalled(); });
+});
+
+describe('Creating an automation of any token by its network and address', () => {
+  const BONK = { network: 'solana', mint: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', decimals: 5, symbol: 'Bonk' } as const, CBBTC = { network: 'base', mint: '0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf', decimals: 8, symbol: 'cbBTC' } as const;
+  const caps: CapabilityView = { ...capabilities, tokenPrices: { source: 'coingecko', maxAgeSeconds: 900, minCheckEveryMinutes: 5 },
+    tokenRoute: { network: 'solana', networkLabel: 'Solana', executable: false, reason: 'AUTOMATION_WALLET_NAMESPACE_MISMATCH', fundsClass: 'REAL_FUNDS' } };
+  const button = (tree: ReactNode, text: string) => nodes(tree).find(e => e.type === 'button' && textOf(e) === text)?.props;
+  const pick = (tree: ReactNode, token: object) => (find(tree, e => e.type === AutomationTokenPicker).onChange as (token: object) => void)(token);
+  it('a recurring purchase continues only while a live route answers, and buys exactly the chosen token', async () => {
+    const initial = { name: 'Weekly cbBTC', amount: '10' };
+    let tree = form(initial, caps);
+    change(tree, 'Asset', 'TOKEN'); tree = form(initial, caps);
+    expect(button(tree, 'Continue')!.disabled).toBe(true); expect(nodes(tree).some(e => e.type === TokenRouteNote)).toBe(false);
+    pick(tree, CBBTC); tree = form(initial, caps);
+    expect(f.asked.at(-1)).toEqual({ asset: 'TOKEN', token: CBBTC, side: 'BUY', network: 'base', amount: '10', slippageBps: 100 });
+    // Only a purchase repeats, and the network is the token's own.
+    expect(nodes(tree).filter(e => e.type === 'option').map(e => e.props.value)).not.toContain('SELL'); expect(nodes(tree).some(e => e.props['aria-label'] === 'Network')).toBe(false);
+    expect(textOf(tree)).toContain('Amount (USDC)'); expect(button(tree, 'Continue')!.disabled).toBe(true);
+    f.live = { status: 'unavailable', text: 'No liquid pool is available for this pair and amount.', temporary: false };
+    expect(button(form(initial, caps), 'Continue')!.disabled).toBe(true); await submit(form(initial, caps)); expect(textOf(form(initial, caps))).toContain('What do you want to do?');
+    f.live = { status: 'ready', expected: '0.0001', symbol: 'cbBTC' };
+    await submit(form(initial, caps)); change(form(initial, caps), 'Time zone', 'Europe/Lisbon'); await submit(form(initial, caps)); tree = form(initial, caps);
+    expect(textOf(tree)).toContain('Review and authorize'); expect(textOf(tree)).toContain('Prepare 10 USDC → cbBTC on Base');
+    // The last look before Create names the exact token, by its network and whole address: a symbol alone cannot tell two apart.
+    expect(nodes(tree).filter(e => e.type === TokenIdentity).map(e => e.props.token)).toEqual([CBBTC]);
+    await submit(tree);
+    expect(f.create).toHaveBeenCalledExactlyOnceWith(owner, expect.objectContaining({ kind: 'SCHEDULED_DCA', action: { kind: 'ROUTE', asset: 'TOKEN', token: CBBTC, side: 'BUY', network: 'base', amount: '10', slippageBps: 100 } }));
+  });
+  it('with no route or no wallet of the token’s network, offers the price alert, which needs neither', async () => {
+    const initial = { name: 'Bonk', amount: '10', asset: 'TOKEN' as const, token: BONK, threshold: '0.00001' };
+    let tree = form(initial, caps);
+    expect(textOf(tree)).toContain('This network needs a wallet of another kind'); expect(button(tree, 'Continue')!.disabled).toBe(true);
+    (button(tree, 'Create a price alert instead')!.onClick as () => void)(); tree = form(initial, caps);
+    expect(textOf(tree)).not.toContain('This network needs a wallet'); expect(button(tree, 'Continue')!.disabled).toBe(false);
+    await submit(tree); await submit(form(initial, caps)); expect(textOf(form(initial, caps))).toContain('Notify me only');
+    expect(nodes(form(initial, caps)).filter(e => e.type === TokenIdentity).map(e => e.props.token)).toEqual([BONK]); await submit(form(initial, caps));
+    expect(f.create).toHaveBeenCalledExactlyOnceWith(owner, expect.objectContaining({ kind: 'PRICE_TRIGGER', action: null, condition: { type: 'PRICE_BELOW', asset: 'TOKEN', token: BONK, threshold: '0.00001', checkEveryMinutes: 15 } }));
+  });
+  it('a daily watch reports tokens of any supported network beside the listed assets, with no wallet of that network', async () => {
+    const initial = { kind: 'DAILY_WATCH' as const, name: 'My round', watch: ['ETH' as const] };
+    const change3 = (tree: ReactNode, tokens: object[]) => (find(tree, e => e.type === WatchTokens).onChange as (tokens: object[]) => void)(tokens);
+    change3(form(initial, caps), [BONK, CBBTC]);
+    await submit(form(initial, caps)); change(form(initial, caps), 'Time zone', 'Europe/Lisbon'); await submit(form(initial, caps));
+    expect(nodes(form(initial, caps)).filter(e => e.type === TokenIdentity).map(e => e.props.token)).toEqual([BONK, CBBTC]); await submit(form(initial, caps));
+    expect(f.create).toHaveBeenCalledExactlyOnceWith(owner, expect.objectContaining({ kind: 'DAILY_WATCH', watch: { assets: ['ETH'], tokens: [BONK, CBBTC] } }));
+  });
+  it('is not offered where this deployment reads no token prices, and never offers a sale it could not store', () => {
+    expect(nodes(form()).filter(e => e.type === 'option').map(e => e.props.value)).not.toContain('TOKEN');
+    host.unmount(); host = new HookHarness();
+    const trigger = { kind: 'PRICE_TRIGGER' as const, name: 'Dip', amount: '10', asset: 'TOKEN' as const, side: 'SELL' as const, token: BONK };
+    expect(textOf(form(trigger, { ...caps, tokenRoute: { ...caps.tokenRoute!, executable: true, reason: null } }))).toContain('cannot prepare a sale of this token'); expect(button(form(trigger, caps), 'Continue')!.disabled).toBe(true);
+  });
+  it('a token in a round is reported by name and address, with no Buy or Sell and no misleading wallet message', async () => {
+    const token = { asset: 'TOKEN', token: BONK, priceUsd: '0.0000123', observedAt: '2026-12-10T12:00:00.000Z', source: 'COINGECKO', evidence: 'PUBLIC_READ_ONLY' };
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, capabilities: caps, pending: [{ occurrenceId: 'occ-1', ruleId: 'rule-1', ruleName: 'My round', kind: 'WATCH', state: 'PENDING_OWNER', dueAt: '2026-12-10T12:00:00.000Z', expiresAt: '2026-12-11T12:00:00.000Z', action: null, observations: [token], notifications: [] }] } });
+    work(); await flush(); work(); await flush();
+    const props = nodes(work()).find(e => typeof e.type === 'function' && e.type.name === 'PendingCard')!;
+    const card = new HookHarness().render(() => (props.type as unknown as (p: Props) => ReactNode)(props.props));
+    expect(button(card, 'Buy')).toBeUndefined(); expect(textOf(card)).not.toContain('This network needs a wallet');
+  });
 });
 
 describe('Automation management server authorization', () => {

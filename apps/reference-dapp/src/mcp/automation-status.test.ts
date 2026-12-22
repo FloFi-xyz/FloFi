@@ -246,10 +246,15 @@ describe('CG-008 market monitoring rules in the MCP status (read only, unchanged
     expect(market!.summary).toContain('CoinGecko reference price, read at each check (not real-time)');
     expect(result.output).toMatchObject({ readOnly: true, authority: expect.stringMatching(/^NONE/), management: expect.stringMatching(/only by its owner in the FloFi app/) });
   });
+  it('a recurring purchase of a token states the exact token it buys, and no price source: it reads none', async () => {
+    const { port } = store({ [`eip155:${A}`]: [rule({ action: { ...ACTION, token: BONK } } as Partial<RuleView>)] });
+    const [bought] = (await session({ env, token: alice.token, automations: port }).callTool('get_automation_status', {})).output.rules as Record<string, unknown>[];
+    expect(bought!.market).toEqual({ tokens: [{ network: 'solana', mint: BONK.mint, decimals: 5, symbol: 'BONK', strategyAsset: `${BONK.mint}@5` }] });
+  });
   it('list_automation_types says how tokens are monitored: periodic CoinGecko reference reads, never real-time and never an authorization', async () => {
     const { port } = store({});
     const types = (await session({ env, token: alice.token, automations: port }).callTool('list_automation_types', {})).output;
     expect(types).toMatchObject({ marketMonitoring: { priceSource: { provider: 'coingecko', referencePrice: true, realTime: false, maxAgeSeconds: 300 },
-      frequency: expect.stringMatching(/not real-time/), action: expect.stringMatching(/never authorizes/) } });
+      frequency: expect.stringMatching(/recurring purchase at its scheduled time.*not real-time/), action: expect.stringMatching(/never authorizes/) } });
   });
 });

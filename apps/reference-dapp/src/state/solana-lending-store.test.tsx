@@ -27,11 +27,13 @@ const f = vi.hoisted(() => ({ workflow: null as unknown, session: null as unknow
   /** Protocols whose flow is off on this deployment (`info` refused with the DISABLED code). */ off: [] as string[],
   signed: [] as { prefix: string; unsigned: string }[], wallet: null as unknown, reject: false, forgotten: 0,
   /** `lost`: the server processed the submit but its answer never arrived; `unreached`: the call failed before the server saw it. */
-  submit: 'normal' as 'normal' | 'lost' | 'unreached', signError: null as Error | null, gate: null as Promise<void> | null, floFi: null as unknown }));
+  submit: 'normal' as 'normal' | 'lost' | 'unreached', signError: null as Error | null, gate: null as Promise<void> | null, floFi: null as unknown,
+  /** Every signing context the store named, and how many signatures had been asked for by then. */ bound: [] as { target: unknown; context: unknown; signed: number }[] }));
 vi.mock('./workflow-store', () => ({ useWorkflow: () => ({ runtimeWorkflow: f.workflow, state: { workflow: f.workflow } }) }));
 vi.mock('./jupiter-store', () => ({ useJupiter: () => ({ session: f.session, connect: async () => f.session }) }));
 vi.mock('./solana-lending-reads', () => ({ forgetSolanaLendingMarkets: () => { f.forgotten += 1; } }));
-vi.mock('../wallet/flofi-wallet-channel', () => ({ bindFloFiSigning: () => undefined, isFloFiSigningTarget: (target: unknown) => target !== null && target === f.floFi }));
+vi.mock('../wallet/flofi-wallet-channel', () => ({ bindFloFiSigning: (target: unknown, context: unknown) => { f.bound.push({ target, context, signed: f.signed.length }); },
+  isFloFiSigningTarget: (target: unknown) => target !== null && target === f.floFi }));
 vi.mock('../wallet/solana-wallet', () => ({
   signWithSolanaWallet: async (_session: unknown, unsigned: string, prefix: string, assertCurrent?: () => void) => {
     f.signed.push({ prefix, unsigned }); assertCurrent?.();
@@ -91,7 +93,7 @@ const sessionOf = (wallet: Wallet, chain = 'solana:mainnet') => ({ chain, wallet
 
 beforeEach(() => {
   host = new HookHarness(); storage = new Map(); f.services = {}; f.calls = []; f.signed = []; f.reject = false; f.enabled = true; f.forgotten = 0; f.off = [];
-  f.submit = 'normal'; f.signError = null; f.gate = null; f.floFi = null;
+  f.submit = 'normal'; f.signError = null; f.gate = null; f.floFi = null; f.bound = [];
   vi.stubGlobal('window', { localStorage: { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => { storage.set(k, v); } } });
 });
 afterEach(() => { host.unmount(); vi.unstubAllGlobals(); });
@@ -266,21 +268,26 @@ describe('Solana lending store (MOCKED closed replay)', () => {
     expect(chain.state.sent).toHaveLength(0);
   });
 
-  it('FloFi Wallet is refused by name before any attempt exists; a FloFi Wallet refusal while signing keeps its own code', async () => {
+  it('P05: FloFi Wallet signs the reviewed run it is told about, right before its one request; a FloFi Wallet refusal while signing keeps its own code', async () => {
     const { chain, wallet } = await kamino();
     f.wallet = wallet; f.session = sessionOf(wallet); f.floFi = (f.session as { wallet: unknown }).wallet;
     f.workflow = workflowOf({ protocol: 'kamino-lend', action: 'supply', marketId: 'kamino-main-usdc', amount: '5' });
     read(); await settle();
     await act(() => store.simulate()); await act(() => store.review()); await act(() => store.execute());
-    expect(store.error).toBe('FLOFI_WALLET_FLOW_NOT_SUPPORTED');
-    expect(f.calls.some(([, method]) => method === 'begin')).toBe(false);
-    expect(f.signed).toHaveLength(0); expect(store.record!.attempt).toBeNull();
-    // Another wallet that answers with a FloFi Wallet code: the owner sees that code's sentence; the flow records its own closed wallet code.
-    f.floFi = null; f.signError = new Error('FLOFI_WALLET_LOCKED');
-    await act(() => store.execute());
+    await until(() => store.record?.verdict === 'RECONCILED');
+    expect(store.error).toBeNull();
+    // One context, named before the one signature, for this wallet and this run; the signed run is submitted and reconciled as for any wallet.
+    expect(f.bound).toEqual([{ target: f.floFi, context: { flow: 'kamino-lending', runId: store.record!.id }, signed: 0 }]);
+    expect(f.signed).toEqual([{ prefix: 'KAMINO_LEND', unsigned: store.record!.review.unsignedTransaction }]);
+    expect(store.record).toMatchObject({ verdict: 'RECONCILED', attempt: { state: 'CONFIRMED' } });
+    expect(chain.state.sent).toHaveLength(1);
+    // A refusal of FloFi Wallet itself: the owner sees that code's sentence; the flow records its own closed wallet code and nothing is sent.
+    f.signError = new Error('FLOFI_WALLET_LOCKED');
+    await act(() => store.simulate()); await act(() => store.review()); await act(() => store.execute());
+    expect(f.bound).toHaveLength(2);
     expect(store.error).toBe('FLOFI_WALLET_LOCKED');
     expect(store.record).toMatchObject({ notSubmitted: true, attempt: { state: 'CANCELLED' }, walletDiagnostic: { code: 'KAMINO_LEND_WALLET_SIGN_FAILED' } });
-    expect(chain.state.sent).toHaveLength(0);
+    expect(chain.state.sent).toHaveLength(1);
   });
 
   it('nothing financial starts while the wallet is asked to sign (Simulate, Review and Execute wait); a reconciled run is never invalidated', async () => {

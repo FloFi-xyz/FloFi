@@ -27,7 +27,7 @@ const DIAGNOSTIC: Record<string, string> = {
   WALLET_BATCH_EVIDENCE_ALREADY_ASSOCIATED: 'The candidate overlaps evidence for another execution. Investigate both records before attributing it.',
   WALLET_BATCH_LATE_ANSWER_UNVERIFIED: 'Late wallet answers cannot be read with this deployment\'s database access. Apply the reviewed privilege policy before relying on a decline proof.',
   WALLET_BATCH_LATE_ANSWER_REPORTED: 'The wallet reported a batch ID or transaction after the workflow stopped. Obtain the original wallet status before deciding the outcome.',
-  DECLINE_PROOF_NATIVE_VALUE: 'Native value leaves no ERC-20 transfer log. A decline cannot be proven from missing logs and nonce alone.',
+  DECLINE_PROOF_NATIVE_VALUE: 'Native value leaves no ERC-20 transfer log, and this preparation has no usable record of the account\'s balance and code. A decline cannot be proven from missing logs and nonce alone.',
 };
 
 export function WalletBatchCheck({ csrf, runId, groups, history, canCheck }: BatchCheckPanel & {

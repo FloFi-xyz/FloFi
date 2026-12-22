@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
+import { liquidityDetails, type ReviewContext } from '@defi-workflow-engine/reference-linter';
 import type { Workflow } from './initial-workflow';
 import type { Command } from './commands';
-import { createUniswapLiquidityNode, type UniswapLiquidityInput } from './uniswap-liquidity-authoring';
+import { createUniswapLiquidityNode, uniswapLiquidityDetails, uniswapLiquidityInputOf, type UniswapLiquidityInput, type UniswapLiquidityNetwork } from './uniswap-liquidity-authoring';
+import { createSolanaLiquidityNode, solanaLiquidityDetails, solanaLiquidityInputOf } from './solana-liquidity-authoring';
 import { canvasAddCommand } from './canvas-authoring';
-import { swapDetails, inputSymbol, directionLabel, SWAP_DEFAULT_SLIPPAGE_BPS, type Direction } from './swap-authoring';
+import { createLiquidityNode, type LiquidityInput } from './liquidity-authoring';
+import { formatHumanAmount, swapDetails, inputSymbol, directionLabel, SWAP_DEFAULT_SLIPPAGE_BPS, type Direction } from './swap-authoring';
 import { ROBINHOOD_NETWORK } from './asset-catalogs';
 import { networkIdentity } from './network-registry';
 import { createRouterNode, routerDetails, routerInputForNetworks, routerInputOf, routerTokensOf, ROUTER_NETWORK_OPTIONS, type RouterBridgeInput } from './router-authoring';
@@ -28,7 +30,8 @@ import { abbreviatedAssetReference, createUniversalBridgeFromInput, universalBri
 /** `cryptoRecipient` (UX-001): the Send card's typed "To" text, committed only as the transfer's canonical `recipient` on Apply. */
 /** `chat` (BUILD-FLOFI-PRODUCT-FIX-004): the card was drafted by the chat's plan (`EditorHistory.queuedSetups`); authoring only, like every other field. */
 export type CanvasActionSetup = { readonly id: string; readonly amount: string; readonly chat?: true; readonly cryptoSelection?: CryptoSelection; readonly cryptoBeneficiary?: string; readonly cryptoRecipient?: string; readonly followOnIssue?: FollowOnSelection['issue'] } &
-  ({ readonly action: 'pool'; readonly input: UniswapLiquidityInput } |
+  /** `fee` (BUILD-FLOFI-PRODUCT-FIX-006, P03): the Uniswap v3 fee tier chosen for a catalog-network pool (the default tier when absent). */
+  ({ readonly action: 'pool'; readonly input: UniswapLiquidityInput; readonly fee?: number } |
   /** `stocks`: a Robinhood Chain catalog swap between a Stock Token and USDG. */
   { readonly action: 'swap'; readonly direction?: Direction; readonly stocks?: true } | { readonly action: 'bridge'; readonly networks?: CanvasBridgeNetworks } | { readonly action: 'withdraw' | 'transfer' } | { readonly action: 'supply' | 'borrow' | 'repay'; readonly beneficiary: string });
 /**
@@ -94,13 +97,14 @@ export function bridgeSetupNetworks(setup: Extract<CanvasActionSetup, { action: 
 export function canvasAmountReviewValue(amount: string | undefined, networks?: CanvasBridgeNetworks) {
   return networks && amount !== undefined ? JSON.stringify([amount, networks.source, networks.destination, networks.inputAsset, networks.outputAsset]) : amount;
 }
-export function setupReviewValue(setup: CanvasActionSetup) { return setup.action === 'pool' ? JSON.stringify(setup.input) : setup.action === 'swap' && setup.direction ? JSON.stringify([setup.amount, setup.direction]) : setup.action === 'bridge' ? canvasAmountReviewValue(setup.amount, setup.networks)! : setup.amount; }
+export function setupReviewValue(setup: CanvasActionSetup) { return setup.action === 'pool' ? JSON.stringify(setup.fee === undefined ? setup.input : { ...setup.input, fee: setup.fee }) : setup.action === 'swap' && setup.direction ? JSON.stringify([setup.amount, setup.direction]) : setup.action === 'bridge' ? canvasAmountReviewValue(setup.amount, setup.networks)! : setup.amount; }
 export function cryptoSetupInput(setup: CanvasActionSetup): CryptoActionInput {
   if (!setup.cryptoSelection) throw new Error('ACTION_SELECTION_REQUIRED');
   return { selection: setup.cryptoSelection, amount: setup.action === 'pool' ? setup.input.maxUsdc : setup.amount,
     slippage: setup.action === 'pool' ? setup.input.slippage : setup.action === 'swap' ? String(SWAP_DEFAULT_SLIPPAGE_BPS) : DEFAULT_SLIPPAGE, ...(setup.cryptoBeneficiary ? { beneficiary: setup.cryptoBeneficiary } : 'beneficiary' in setup ? { beneficiary: setup.beneficiary } : {}),
     ...(setup.cryptoSelection.action === 'transfer' && setup.cryptoRecipient !== undefined ? { recipient: setup.cryptoRecipient } : {}),
-    ...(setup.action === 'pool' ? { secondAmount: setup.input.maxWeth, rangeUnit: setup.input.rangeUnit, lower: setup.input.lower, upper: setup.input.upper } : {}) };
+    ...(setup.action === 'pool' ? { secondAmount: setup.input.maxWeth, rangeUnit: setup.input.rangeUnit, lower: setup.input.lower, upper: setup.input.upper,
+      ...(setup.fee !== undefined && networkIdentity(setup.cryptoSelection.network)?.catalog ? { fee: setup.fee } : {}) } : {}) };
 }
 export function actionReviewValue(setup: CanvasActionSetup | null, id: string, amount: string | undefined, bridge?: CanvasBridgeNetworks, selection?: CryptoSelection, recipient?: string) {
   if (setup?.id === id) return setup.cryptoSelection ? JSON.stringify(cryptoSetupInput(setup)) : setupReviewValue(setup);
@@ -250,11 +254,62 @@ export function amountEditNeedsReview(_actionType: string, edit: { readonly rese
   return edit.proposalPending;
 }
 /**
- * P0 workflow execution: a typed amount is applied automatically after a pause only when what the owner sees would not change when it is applied
- * (no leading or trailing zeros, no trailing dot): the field keeps exactly the owner's text and caret. Anything else waits for Enter or leaving
- * the card. Invalid amounts are never applied (the card shows why).
+ * BUILD-FLOFI-PRODUCT-FIX-006 (P03): a typed amount that is complete, so it is applied automatically after a pause (Enter is never required). An
+ * unfinished text ("", "1.", "1,234") waits for the rest of it, and an invalid one is never applied (the card shows why). The field keeps the
+ * owner's own text while they are in it ("1.50" stays "1.50" after it is applied as 1.5).
  */
-export const CANONICAL_TYPED_AMOUNT = /^(?:0|[1-9][0-9]*)(?:\.[0-9]*[1-9])?$/;
+export const COMPLETE_TYPED_AMOUNT = /^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/;
+
+/** What the owner typed or chose on a saved pool card and its settings, over the saved step (absent: as saved). Authoring text only. */
+export type PoolEdit = { readonly amount?: string; readonly secondAmount?: string; readonly network?: UniswapLiquidityNetwork; readonly rangeUnit?: 'PRICE' | 'TICK';
+  readonly lower?: string; readonly upper?: string; readonly slippage?: string; readonly fee?: number;
+  /** The BUILD-006 Base position's own fields (minimums, ticks, recipient). */ readonly position?: Partial<LiquidityInput> };
+/** P03: a saved position's bounds are never read again in the other unit (a tick is not a price): they are typed anew, or the saved ones return. */
+export const otherUnitBounds = (saved: { readonly rangeUnit?: string | undefined; readonly lower?: string | undefined; readonly upper?: string | undefined }, rangeUnit: string) =>
+  rangeUnit === (saved.rangeUnit ?? 'TICK') ? { lower: saved.lower ?? '', upper: saved.upper ?? '' } : { lower: '', upper: '' };
+/** A saved Base position (`asset.liquidity.uniswap-v3`) as its settings form edits it, or null for any other step. */
+export function savedLiquidityInput(node: Workflow['nodes'][number], context: ReviewContext): LiquidityInput | null {
+  const saved = liquidityDetails(node, context);
+  return saved && { weth: formatHumanAmount(saved.amountWeth, 'WETH', context), usdc: formatHumanAmount(saved.amountUsdc, 'USDC', context),
+    minimumWeth: formatHumanAmount(saved.minimumWeth, 'WETH', context), minimumUsdc: formatHumanAmount(saved.minimumUsdc, 'USDC', context),
+    tickLower: String(saved.tickLower), tickUpper: String(saved.tickUpper), recipient: saved.recipient };
+}
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-006 (P03): the one edit that makes a saved pool step exactly what its card and settings show: both maxima, the range, the
+ * slippage, the fee tier and (`selection`) a pair or network picked on the card. Built from the saved step, so whatever was not touched stays as it
+ * is; the position's own constructor validates it here and the editor validates it again. Throws the constructor's code when a field is not valid yet.
+ */
+export function poolEditCommand(workflow: Workflow, id: string, edit: PoolEdit, context: ReviewContext, selection?: CryptoSelection): Command {
+  const node = workflow.nodes.find(item => item.nodeId === id);
+  if (!node) throw new Error('Select an editable action.');
+  const { amount, secondAmount, network, fee, position, ...settings } = edit;
+  const base = { nodeId: id, source: 'CANVAS' as const, baseRevision: workflow.revision };
+  const uniswap = selection ? null : uniswapLiquidityDetails(node), orca = selection || uniswap ? null : solanaLiquidityDetails(node);
+  if (uniswap) {
+    const input = { ...uniswapLiquidityInputOf(uniswap), ...settings, ...network ? { network } : {}, ...amount !== undefined ? { maxUsdc: amount } : {}, ...secondAmount !== undefined ? { maxWeth: secondAmount } : {} };
+    createUniswapLiquidityNode('node-preview', input);
+    return { ...base, type: 'SET_UNISWAP_LIQUIDITY', input };
+  }
+  if (orca) {
+    const input = { ...solanaLiquidityInputOf(orca), ...settings, ...amount !== undefined ? { maxSol: amount } : {}, ...secondAmount !== undefined ? { maxDevUsdc: secondAmount } : {} };
+    createSolanaLiquidityNode('node-preview', input);
+    return { ...base, type: 'SET_SOLANA_LIQUIDITY', input };
+  }
+  const base006 = selection ? null : savedLiquidityInput(node, context);
+  if (base006) {
+    const input = { ...base006, ...position, ...amount !== undefined ? { weth: amount } : {}, ...secondAmount !== undefined ? { usdc: secondAmount } : {} };
+    createLiquidityNode('node-preview', input, context);
+    return { ...base, type: 'SET_LIQUIDITY', input };
+  }
+  const saved = cryptoInputOf(node);
+  if (!saved || saved.selection.action !== 'pool') throw new Error('Select an editable action.');
+  const next = selection ?? saved.selection, { fee: savedFee, ...kept } = saved, moved = next.network !== saved.selection.network;
+  const tier = fee ?? (moved ? undefined : savedFee);
+  const input: CryptoActionInput = { ...kept, ...moved ? defaultPoolRange(next.network) : {}, ...settings, selection: next, amount: amount ?? kept.amount,
+    ...secondAmount !== undefined ? { secondAmount } : {}, ...tier !== undefined && networkIdentity(next.network)?.catalog ? { fee: tier } : {} };
+  createCryptoActionNode('node-preview', input);
+  return { ...base, type: 'SET_CRYPTO_ACTION', input };
+}
 
 export function canEditCanvasAmount(node: Workflow['nodes'][number], context: ReviewContext, workflow?: Workflow) {
   if (node.lockedParameters.length) return false;

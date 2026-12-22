@@ -373,32 +373,38 @@ export async function workflowRunUserFundedPrepare(surface: ApprovalSurface, app
  * prepared; returns the group with the operation's typed data the owner's wallet signs next. Owner-gated exactly as prepare/authorize.
  */
 export async function workflowRunUserFundedPermit(surface: ApprovalSurface, approvalId: unknown, wallets: readonly WalletRef[], groupIndex: unknown,
-  permitSignature: unknown) {
+  permitSignature: unknown, preparationId: unknown) {
   const c = await runContext(surface, approvalId, wallets);
   if (typeof permitSignature !== 'string' || !/^0x[0-9a-fA-F]{130}$/.test(permitSignature)) return refuse('CIRCLE_PERMIT_INVALID');
-  return userFundedPermitSequential(c.runs, c.run, wallets, groupIndexOf(groupIndex), permitSignature);
+  return userFundedPermitSequential(c.runs, c.run, wallets, groupIndexOf(groupIndex), permitSignature, preparationOf(preparationId));
 }
+/** The preparation an owner's answer names (`CircleFacts.preparationId`), or null for one stored before identities; anything else never matches. */
+const preparationOf = (value: unknown): string | null => value === null || value === undefined ? null
+  : typeof value === 'string' && /^[0-9a-f]{32}$/.test(value) ? value : refuse('CIRCLE_CONSENT_OUTDATED');
 /**
  * Owner requirement (FloFi Wallet + Circle): the owner's explicit consent, in FloFi, to upgrade this FloFi Wallet address to the pinned
  * Simple7702Account v0.8 inside the group's Circle-paid operation (recorded before the wallet is asked; nothing is signed or sent).
  */
-export async function workflowRunUserFundedConsent(surface: ApprovalSurface, approvalId: unknown, wallets: readonly WalletRef[], groupIndex: unknown) {
+export async function workflowRunUserFundedConsent(surface: ApprovalSurface, approvalId: unknown, wallets: readonly WalletRef[], groupIndex: unknown,
+  preparationId: unknown) {
   const c = await runContext(surface, approvalId, wallets);
-  return userFundedConsentSequential(c.runs, c.run, wallets, groupIndexOf(groupIndex));
+  return userFundedConsentSequential(c.runs, c.run, wallets, groupIndexOf(groupIndex), preparationOf(preparationId));
 }
 /** Owner requirement (FloFi Wallet + Circle): the owner's EIP-7702 upgrade authorization, verified against what FloFi prepared. */
-export async function workflowRunUserFundedUpgrade(surface: ApprovalSurface, approvalId: unknown, wallets: readonly WalletRef[], groupIndex: unknown, signature: unknown) {
+export async function workflowRunUserFundedUpgrade(surface: ApprovalSurface, approvalId: unknown, wallets: readonly WalletRef[], groupIndex: unknown, signature: unknown,
+  preparationId: unknown) {
   const c = await runContext(surface, approvalId, wallets);
   if (typeof signature !== 'string' || !/^0x[0-9a-fA-F]{130}$/.test(signature)) return refuse('CIRCLE_AUTHORIZATION_INVALID');
-  return userFundedUpgradeSequential(c.runs, c.run, wallets, groupIndexOf(groupIndex), signature);
+  return userFundedUpgradeSequential(c.runs, c.run, wallets, groupIndexOf(groupIndex), signature, preparationOf(preparationId));
 }
 /**
  * Owner requirement (FloFi Wallet + Circle): "Not now" on FloFi's consent card — a Circle preparation planned from owner steps, nothing of which was
  * signed, is withdrawn and the group's first step is loaded into its own flow (native gas), exactly as when the owner's ETH pays.
  */
-export async function workflowRunUserFundedDecline(surface: ApprovalSurface, approvalId: unknown, wallets: readonly WalletRef[], groupIndex: unknown): Promise<ClaimedProposal> {
+export async function workflowRunUserFundedDecline(surface: ApprovalSurface, approvalId: unknown, wallets: readonly WalletRef[], groupIndex: unknown,
+  preparationId: unknown): Promise<ClaimedProposal> {
   const c = await runContext(surface, approvalId, wallets);
-  return userFundedDeclineSequential(c.runs, c.run, wallets, groupIndexOf(groupIndex), c.base);
+  return userFundedDeclineSequential(c.runs, c.run, wallets, groupIndexOf(groupIndex), preparationOf(preparationId), c.base);
 }
 /** The owner's wallet answer for one prepared group, verified against what FloFi prepared. */
 export async function workflowRunUserFundedAuthorize(surface: ApprovalSurface, approvalId: unknown, wallets: readonly WalletRef[], groupIndex: unknown, answer: unknown): Promise<ClaimedProposal> {

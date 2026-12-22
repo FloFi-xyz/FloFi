@@ -130,6 +130,15 @@ steps back, an account meanwhile delegated to exactly the pinned delegate still 
 one database transaction; an upgrade operation reconciles without archive state (the delegation is read at the latest block when the node no
 longer serves the operation's block). Not covered: *Confirm each step* mode (no groups).
 
+**FloFi Wallet Batch Payments (2026-12-21, one exception to "native first").** A Batch Payment is all or nothing, and FloFi Wallet answers no
+EIP-5792 batch, so on EVM it had no way to send one at all. On Ethereum, Base and Arbitrum One the group is now planned as ONE Circle-paid
+operation of the owner's own address (`plannedStrategy: EVM_USER_OPERATION`, `atomicOnly`), whatever ETH the address holds: here the operation
+is what makes the payment atomic, and Circle is how its fee is paid. The rules above hold unchanged: explicit consent before anything is signed,
+the same pinned delegate, cap and signatures, native value covered by the owner's own ETH. *Not now*, an expired preparation or a refusal
+(`CIRCLE_ACCOUNT_UNSUPPORTED`, `CIRCLE_INSUFFICIENT_USDC`, …) leaves the payment unsent and never falls back to separate transfers. Where Circle is
+not configured, and on Robinhood Chain, it is refused as `BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE` before anything is signed. The Editor reviews
+and authorizes this group in place; any other FloFi Wallet workflow keeps the paths above.
+
 **MetaMask on Ethereum: native ETH (provider/wallet limit, with evidence).** MetaMask's `EIP7702StatelessDeleGator` v1.3.0 takes its EntryPoint as
 an immutable constructor argument, includes it in its user-operation typehash and accepts `validateUserOp` only from it (`EIP7702DeleGatorCore.sol`
 l.50-57, l.116, l.147-162); the deployed implementation `0x63c0…e32b` is built for v0.7. Circle has no v0.7 paymaster on Ethereum. MetaMask exposes

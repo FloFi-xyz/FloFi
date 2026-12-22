@@ -199,7 +199,7 @@ describe('ADR-0010 review C1: Swap → Bridge paid in the owner\'s USDC through 
       expect(p1).toMatchObject({ strategy: 'EVM_USER_OPERATION', prepared: { circle: { stage: 'PERMIT' } } });
       const facts = circleFactsOf(p1.prepared)!;
       const p2 = await workflowRunUserFundedPermit(s.h.surface, s.approval.approvalId, s.wallets, 0,
-        await s.h.d.evmOwner.signDigest(C.permitDigest(circlePermitOf(facts, 42161, s.owner))));
+        await s.h.d.evmOwner.signDigest(C.permitDigest(circlePermitOf(facts, 42161, s.owner))), facts.preparationId);
       const final = p2.prepared as Prepared, group = final.group as EvmGroupCalls;
       expect(group.calls.map(c => c.kind)).toEqual(['ERC20_APPROVE', 'UNISWAP_V3_EXACT_INPUT_SINGLE', 'ERC20_APPROVE', 'ACROSS_DEPOSIT']);
       const deposit = group.calls.find(c => c.kind === 'ACROSS_DEPOSIT') as AcrossDepositUserCall;

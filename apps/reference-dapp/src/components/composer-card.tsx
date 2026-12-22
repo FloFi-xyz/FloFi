@@ -15,9 +15,10 @@ import { ActionIcon } from './action-icon';
 import { TRANSFER_MESSAGE_MAX, TRANSFER_MESSAGE_PROBLEM_TEXT, transferMessageProblem } from '../domain/transfer-message';
 import { TokenBrandIcon, NetworkBrandIcon } from './brand-icon';
 import { lazy, Suspense, cloneElement, createContext, isValidElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type FocusEvent, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
-import { PoolPriceRange, usePoolPriceRange, type PoolPricePreset } from './pool-price-range';
+import { PoolPriceRange, usablePercent, usePoolPriceRange, type PoolPricePreset } from './pool-price-range';
 import { TokenAmountInput } from './token-amount-input';
 import { usePoolContributionInputs } from './canvas-card-inputs';
+import { LiveField } from '../state/live-field';
 import { SOLANA_MAINNET_CHAIN, type AssetClass, type CanonicalAsset } from '@defi-workflow-engine/action-registry';
 import type { SolanaCatalogAsset } from '../domain/solana-asset-catalog';
 import { featuredStockSymbols, ROBINHOOD_CHAIN, ROBINHOOD_NETWORK } from '../domain/asset-catalogs';
@@ -26,7 +27,7 @@ import { operationWalletAddress, operationWalletEcosystem } from '../domain/wall
 import type { CryptoSelection } from '../domain/crypto-action-picker';
 import { SolanaVerifiedAssetSearch } from './solana-verified-asset-search';
 import { universalKeyOfCanvasLabel } from '../domain/universal-bridge-authoring';
-import { CANONICAL_TYPED_AMOUNT } from '../domain/canvas-action-setup';
+import { COMPLETE_TYPED_AMOUNT } from '../domain/canvas-action-setup';
 /** How long a valid typed amount rests before it applies by itself (Enter or leaving the card applies at once). BUILD-FLOFI-RELIABILITY-FIX-001 (P03): 300 ms (was 1.2 s), and Simulate applies a ready draft at once. */
 export const AUTO_APPLY_PAUSE_MS = 300;
 import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
@@ -45,14 +46,21 @@ import { CanvasExecutionBadge } from './canvas-execution-badge';
 export type CanvasAmountEditor = { value: string; changed: boolean; canApply: boolean; formId?: string; onChange(value: string): void; onReview(): string | null; onApply(): void; onCancel?: () => void;
   /**
    * P0 workflow execution: false for a card just added from the toolbox. Applying it turns the draft card into a new step (a new Canvas node),
-   * which would move focus away while the owner is still typing, so only Enter or leaving the card applies it (never the typing pause).
+   * which would move focus away while the owner is still typing, so only Enter, leaving the card or Simulate applies it (never the typing pause).
    */
   autoApply?: boolean;
+  /** P03: that card is a new step which is not in the workflow yet. Once it is complete Simulate is available and adds it, so nothing asks for Enter. */
+  newStep?: boolean;
+  /** P03: a new card the chat drafted while more of its cards wait behind it: once complete it applies like a saved one, so the next card opens. */
+  queued?: boolean;
+  /** P03: false while Simulate is held, whatever this card's own edit is: the card then does not say that Simulate applies it. */
+  simulates?: boolean;
   /**
    * BUILD-FIX-UX-001: Enter (or leaving the card) applies a valid draft to the editable workflow — no Review/Apply step for an ordinary
    * amount. Returns the validation message; an invalid draft never changes the workflow. Not authorization (see `commitCanvasAmount`).
+   * `pause` (P03): the typing pause applied it and the owner is still in the field, so its repeated commits stay one undo.
    */
-  onCommit?: () => string | null;
+  onCommit?: (pause?: boolean) => string | null;
   /** Why the draft cannot apply yet (an unavailable network or bridge pair), or null. */
   blocked?: string | null };
 export function supplyReviewFormId(nodeId: string) { return `composer-supply-review-${nodeId}`; }
@@ -198,10 +206,10 @@ export const destinationFieldState = (status: CardDestination['status']): 'norma
     : status === 'loading' ? 'loading' : 'normal';
 /**
  * Review round 2: with several wallets to choose from (`choose`) each one is a visible button that fills the field (the datalist stays as a
- * typing convenience). A destination drafted on its own (no amount draft, whose own form already says so) shows "Press Enter to apply" and
+ * typing convenience). A destination drafted on its own (no amount draft, whose own form already says so) says that Simulate applies it, with
  * Cancel (`onCancel`: the card's existing cancel, which clears the recipient draft). `aria-describedby` names only elements that are rendered.
  */
-export function DestinationField({ destination, onCommit, onLeave, onCancel, pending = false }: { destination: CardDestination; onCommit?: (() => void) | undefined;
+export function DestinationField({ destination, onCommit, onLeave, onCancel, pending = false, simulates = true }: { destination: CardDestination; /** False while Simulate is held. */ simulates?: boolean | undefined; onCommit?: (() => void) | undefined;
   onLeave?: ((event: FocusEvent<HTMLElement>) => void) | undefined; onCancel?: (() => void) | undefined; pending?: boolean | undefined }) {
   const { t: tr } = useLocale();
   const id = useId(), list = `${id}-wallets`, note = `${id}-note`, hint = `${id}-hint`;
@@ -223,10 +231,10 @@ export function DestinationField({ destination, onCommit, onLeave, onCancel, pen
       : tr('FloFi could not read which {1} wallets your account has for {0}. Try again, or enter its public address.', destination.network, ecosystem ?? '')
     : destination.status === 'loading' ? tr('Checking your wallets for {0}…', destination.network) : null;
   const automatic = !message && !destination.value && destination.auto ? destination.auto : null;
-  const applying = pending && Boolean(onCommit);
-  const describedBy = [message || automatic ? note : null, applying ? hint : null].filter(Boolean).join(' ') || undefined;
+  const applying = pending && Boolean(onCommit), hinted = applying && state === 'normal' && simulates;
+  const describedBy = [message || automatic ? note : null, hinted ? hint : null].filter(Boolean).join(' ') || undefined;
   // Enter applies only from the field itself: on a wallet button or on Cancel it keeps that button's own action. A chosen wallet fills the field
-  // and returns focus to it (focus stays on the card, so leaving does not apply it before the owner presses Enter or leaves the card).
+  // and returns focus to it (focus stays on the card, so choosing it does not leave the card).
   return <div className="composer-recipient composer-destination nodrag nopan" data-destination-state={state} onClick={event => event.stopPropagation()} onBlur={onLeave}
     onKeyDown={event => { event.stopPropagation(); if (event.key === 'Enter' && onCommit && event.target === field.current) { event.preventDefault(); onCommit(); } }}>
     <label htmlFor={id}>{tr(destination.label ?? 'Destination wallet')}</label>
@@ -252,7 +260,7 @@ export function DestinationField({ destination, onCommit, onLeave, onCancel, pen
     {(destination.status === 'required' || destination.status === 'unavailable') && destination.onConnect && <button type="button" className="composer-destination-choice composer-destination-connect"
       onClick={connect}>{ecosystem === 'Solana' ? tr('Connect a Solana wallet') : tr('Connect an EVM wallet')}</button>}
     {applying && <div className="composer-amount-actions composer-amount-direct">
-      <span id={hint} className="composer-amount-hint">{tr('Press Enter to apply')}</span>
+      {hinted && <span id={hint} className="composer-amount-hint">{tr('Simulate applies this change')}</span>}
       {onCancel && <button type="button" className="composer-amount-cancel" onClick={onCancel}>{tr('Cancel')}</button>}
     </div>}
   </div>;
@@ -492,22 +500,50 @@ function LendingMarketSelector({ markets, selected, onSelect }: { markets: reado
   </div>;
 }
 
+/**
+ * P03: what a card's unapplied edit does by itself. `autoValue`: the amount a typing pause applies, or null while nothing does. `simulateHint`: the edit
+ * waits for Simulate, and the card says so. `typedHere`: the owner typed the amount for exactly the networks and assets the card shows.
+ */
+export function typedAmountPlan(card: Pick<ComposerCardData, 'amountEditor' | 'recipient' | 'destination' | 'funding'>, { typedHere, directCommit }: { readonly typedHere: boolean; readonly directCommit: boolean }) {
+  const editor = card.amountEditor;
+  if (!editor?.changed || !directCommit) return { autoValue: null, simulateHint: false };
+  const picked = Boolean(card.destination?.changed || card.funding?.changed || card.funding?.protocolChanged || editor.autoApply === false);
+  const applies = editor.newStep ? Boolean(editor.queued) && (typedHere || !editor.blocked) : typedHere || !picked;
+  const addressed = (changed: boolean | undefined, valid: boolean) => !changed && !editor.newStep || valid;
+  const ready = applies && (!card.recipient || addressed(card.recipient.changed, card.recipient.status === 'valid'))
+    && (!card.destination || addressed(card.destination.changed, destinationFieldState(card.destination.status) === 'normal'));
+  const complete = COMPLETE_TYPED_AMOUNT.test(editor.value) && Number(editor.value) > 0;
+  return { autoValue: ready && complete ? editor.value : null, simulateHint: !editor.newStep && !applies && complete && editor.simulates !== false };
+}
+
 /** Shared editable percentage; acceptance still belongs to the position form. */
-function PoolCustomRange({ value, onChange }: { value: number; onChange(value: number): void }) {
+export function PoolCustomRange({ card, value, onChange }: { card: string | undefined; value: number; onChange(value: number): void }) {
   const { t: tr } = useLocale();
+  // P03: the text stays as it is being typed ("", "0.0", "12.50"); the range follows every usable number in it, and leaving the field shows the range in use.
+  const [typed, setTyped] = useState<{ readonly text: string; readonly value: number } | null>(null);
+  const text = typed && typed.value === value ? typed.text : String(value);
+  function type(next: string) {
+    const percent = Number(next), usable = usablePercent(percent);
+    if (!percent) { setTyped({ text: next, value }); return; }
+    setTyped(usable === percent ? { text: next, value: usable } : null);
+    onChange(percent);
+  }
   return <div className="composer-pool-custom nodrag nopan" onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
+    {/* A cleared or zero percentage is no range: Simulate waits for it instead of using the one before it. Leaving the field shows that one again. */}
+    <LiveField card={card} draft={typed && !Number(typed.text) ? typed.text : null} valid={false} commit={() => false}/>
     <label className="composer-pool-custom-box"><span>{tr("Custom")}</span>
-      <span className="composer-pool-custom-value"><span>±</span><input type="number" aria-label={tr("Custom range percentage")} inputMode="decimal" min="0.01" max="90" step="0.01" value={value} style={{ width: `${String(value).length}ch` }} onChange={event => { if (event.target.value !== '') onChange(Number(event.target.value)); }}/><span>%</span></span>
+      <span className="composer-pool-custom-value"><span>±</span><input type="number" aria-label={tr("Custom range percentage")} inputMode="decimal" min="0.01" max="90" step="0.01" value={text} style={{ width: `${Math.max(text.length, 1)}ch` }} onChange={event => type(event.target.value)} onBlur={() => setTyped(null)}/><span>%</span></span>
     </label>
   </div>;
 }
 
 /** Product presentation only; authored ranges still use the existing position editor. */
-function PoolRangeSelector({ mode, onChange }: { mode: 'Tick' | 'Price'; onChange(mode: 'Tick' | 'Price'): void }) {
+function PoolRangeSelector({ mode, priced, onChange }: { mode: 'Tick' | 'Price'; /** P03: false where no reference price exists to show a range around. */ priced: boolean; onChange(mode: 'Tick' | 'Price'): void }) {
   const { t: tr } = useLocale();
   return <div className="composer-pool-range nodrag nopan" onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
       <div className="composer-pool-mode" role="group" aria-label={tr("Liquidity range view")}>
-        {(['Tick', 'Price'] as const).map(option => <button key={option} type="button" aria-pressed={mode === option} onClick={() => {
+        {(['Tick', 'Price'] as const).map(option => <button key={option} type="button" aria-pressed={mode === option} disabled={option === 'Price' && !priced}
+          title={option === 'Price' && !priced ? tr('There is no live price for this pool here. Set its range in the card settings.') : undefined} onClick={() => {
           onChange(option);
         }}>{tr(option)}</button>)}
       </div>
@@ -816,7 +852,7 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
   const amountBox = !card.inspection && (card.summary.action === 'Swap' || card.summary.action === 'Bridge' || stocksCard);
   const bridgeCard = !card.inspection && card.summary.action === 'Bridge';
   const poolCard = !card.inspection && card.summary.action === 'Pool / Liquidity';
-  const [poolMode, setPoolMode] = useState<'Tick' | 'Price'>('Tick');
+  const [chosenPoolMode, setPoolMode] = useState<'Tick' | 'Price'>('Tick');
   const [poolPanelOpen, setPoolPanelOpen] = useState(false);
   const [stocksPanelOpen, setStocksPanelOpen] = useState(false);
   const stocksPanelId = useId();
@@ -829,16 +865,16 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
   const bridgePanelId = useId();
   const bridgeTrigger = useRef<HTMLButtonElement | null>(null);
   const poolRange = usePoolPriceRange(card.poolProposal?.nodeId);
+  // A network without a reference price picked while the Price view is open closes it: the card never shows a range the step does not have.
+  const poolMode = poolRange.priced ? chosenPoolMode : 'Tick', unpriced = chosenPoolMode === 'Price' && Boolean(card.poolProposal) && !poolRange.priced;
+  useEffect(() => { if (unpriced) changePoolMode('Tick'); }, [unpriced]);
   const poolContributions = usePoolContributionInputs(card.poolProposal?.nodeId);
   function changePoolMode(mode: 'Tick' | 'Price') {
     setTokenPanel(null);
     setPoolMode(mode); setPoolPanelOpen(mode === 'Price');
     if (mode === 'Price') {
       // Review validates the same visible Custom or preset range.
-      if (poolMode !== 'Price') {
-        if (poolRange.preset) poolRange.selectPreset(poolRange.preset);
-        else poolRange.edit(poolRange.percent);
-      }
+      if (poolMode !== 'Price') poolRange.show();
       void poolRange.refresh();
     }
     else if (poolRange.edited) poolRange.reset();
@@ -863,18 +899,20 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
     onInvert?.();
   }
   const [sourceNetwork = 'Network not specified', destinationNetwork = sourceNetwork] = card.summary.chain.split(' → ');
-  const editor = card.amountEditor ? { ...card.amountEditor, onChange: (value: string) => { setAmountError(null); card.amountEditor!.onChange(value); } } : undefined;
+  // P03: the owner typed this amount for exactly the networks and assets the card shows. An exchanged direction or another pick asks for it again.
+  const shownAs = JSON.stringify([card.summary.chain, pair, card.actionSelection?.selection]), [typedFor, setTypedFor] = useState<string | null>(null);
+  const editor = card.amountEditor ? { ...card.amountEditor, onChange: (value: string) => { setAmountError(null); setTypedFor(shownAs); card.amountEditor!.onChange(value); } } : undefined;
   // BUILD-FIX-UX-001: an ordinary amount edit applies directly to the editable workflow. A chat (Copilot) proposal keeps its own review.
   // BUILD-FLOFI-SINGLE-AUTH-WORKFLOW-UX-001: an amount bound to the card's external review form (a Send, an Aave reserve picked on the card, or
-  // a proposal already waiting) is reviewed by the card's own Review button: Enter submits that form, so the card never says "Press Enter to apply".
+  // a proposal already waiting) is reviewed by the card's own Review button: Enter submits that form.
   const reviewedByForm = Boolean(editor?.formId && card.supplyProposal);
   const directCommit = Boolean(editor?.onCommit && !reviewedByForm && !card.contextualProposal);
   // P0 workflow execution: a Send's typed recipient is part of the same direct edit as its amount.
   const drafted = Boolean(editor?.changed || card.recipient?.changed || card.destination?.changed);
-  function commitAmount() {
+  function commitAmount(pause = false) {
     if (!editor || !drafted) return;
     if (!directCommit) { setAmountError(editor.onReview()); return; }
-    setAmountError(editor.blocked ?? editor.onCommit!());
+    setAmountError(editor.blocked ?? editor.onCommit!(pause));
   }
   // Leaving this step (pointer or touch: a decimal keypad may have no Enter key) applies a valid draft too; focus within the step,
   // its pickers or its Canvas node (selecting the card) does not.
@@ -882,17 +920,20 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
     const next = event.relatedTarget, node = event.currentTarget.closest('.react-flow__node');
     if (directCommit && drafted && !(next instanceof Node && (poolNodeRef.current?.contains(next) || node?.contains(next)))) commitAmount();
   }
-  // P0 workflow execution: a valid amount the owner stopped typing applies by itself after a short pause (no Enter needed), but only when
-  // applying it cannot change what the field shows (`CANONICAL_TYPED_AMOUNT`): the owner's text and caret are kept and focus stays in place.
-  // Never an edit that drops an earlier step's funding of this one (the card asks for Enter for that change, and says so).
-  const autoValue = directCommit && editor?.changed && editor.autoApply !== false && !card.recipient && !card.destination?.changed && !card.funding?.changed && !card.funding?.protocolChanged
-    && CANONICAL_TYPED_AMOUNT.test(editor.value) ? editor.value : null;
+  // P0 workflow execution: a valid amount the owner stopped typing applies by itself after a short pause (no Enter needed). The field keeps the
+  // owner's text, caret and focus (`TokenAmountInput` keeps "1.50" while the step holds 1.5); an unfinished number ("0.", "1.") never applies.
+  // BUILD-FLOFI-PRODUCT-FIX-006 (P03): that is every card, once the owner types its number: a Send, an exchanged swap, another stock, a changed
+  // destination or funding included, as soon as its address is valid. A change without a typed number (the arrow, a connection's proposal, a
+  // destination or another funding alone) never applies on a timer: Simulate, available at once, applies it, and the card says so.
+  const queued = Boolean(editor?.queued), { autoValue, simulateHint } = typedAmountPlan(card, { typedHere: typedFor === shownAs, directCommit });
   const commitRef = useRef(commitAmount); commitRef.current = commitAmount;
   useEffect(() => {
     if (autoValue === null) return;
-    const timer = setTimeout(() => { if (Number(autoValue) > 0) commitRef.current(); }, AUTO_APPLY_PAUSE_MS);
+    // A drafted card's settings close with it, once it becomes a step: while its amount is typed there, it waits for the typing to end there.
+    const apply = () => { if (queued && document.activeElement?.closest('[role="dialog"]')) timer = setTimeout(apply, AUTO_APPLY_PAUSE_MS); else commitRef.current(true); };
+    let timer = setTimeout(apply, AUTO_APPLY_PAUSE_MS);
     return () => clearTimeout(timer);
-  }, [autoValue]);
+  }, [autoValue, queued]);
   // Titles name networks without chain numbers (board 16 §9).
   const plainNetwork = (network: string) => network.replace(/ \(\d+\)$/, '');
   function picker(side: 'source' | 'destination'): TokenPickerControl {
@@ -998,8 +1039,8 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
         {received ? <span className="composer-quote-note composer-received-note" role="status" data-received="true">{tr(received.label)}</span>
           : expiredEstimate && <span className="composer-quote-note composer-quote-expired" role="status" data-quote-expired="true">{tr(quoteFrozen ? 'Estimate from before execution' : 'Quote expired: updating')}</span>}
         {!amountParts && card.networkSelection?.valid !== false && quote.status !== 'unavailable' && card.summary.amount && <span className="composer-quote-note">{tr(card.summary.amount)}</span>}
-        {editor?.changed && (directCommit ? <div className="composer-amount-actions composer-amount-direct">
-          <span className="composer-amount-hint">{tr("Press Enter to apply")}</span>
+        {editor?.changed && (directCommit ? (simulateHint || editor.onCancel) && <div className="composer-amount-actions composer-amount-direct">
+          {simulateHint && <span className="composer-amount-hint">{tr("Simulate applies this change")}</span>}
           {editor.onCancel && <button type="button" className="composer-amount-cancel" onClick={() => { setAmountError(null); editor.onCancel!(); }}>{tr("Cancel")}</button>}
         </div> : reviewedByForm && !card.contextualProposal ? editor.onCancel ? <div className="composer-amount-actions">
           <button type="button" className="composer-amount-cancel" onClick={() => { setAmountError(null); editor.onCancel!(); }}>{tr("Cancel")}</button>
@@ -1023,8 +1064,8 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
             assist={assistFor(sourceNetwork, amountParts?.[2], card.actionSelection?.assetAddress)}
             editor={editor && directCommit && editor.changed && editor.onCancel ? { ...editor, onEscape: () => { setAmountError(null); editor.onCancel!(); } } : editor} invalid={directCommit && Boolean(amountError)} hint={editor ? 'Enter the source amount' : card.summary.amount}/>
           {card.funding && <span className="composer-quote-note composer-funding-note" role="status" data-changed={card.funding.changed || card.funding.protocolChanged ? true : undefined}>{card.funding.changed
-            ? tr('Step {0} delivers {1} on {2}: this step will no longer be funded by it. Press Enter to apply the change.', card.funding.step, card.funding.symbol, card.funding.network)
-            : card.funding.protocolChanged ? tr('Funded by step {0}: still spends the {1} it delivers, now on {2}. Press Enter to apply the change.', card.funding.step, card.funding.symbol, card.funding.protocolChanged)
+            ? tr('Step {0} delivers {1} on {2}: this step will no longer be funded by it.', card.funding.step, card.funding.symbol, card.funding.network)
+            : card.funding.protocolChanged ? tr('Funded by step {0}: still spends the {1} it delivers, now on {2}.', card.funding.step, card.funding.symbol, card.funding.protocolChanged)
             : tr('Funded by step {0}: spends the {1} it delivers.', card.funding.step, card.funding.symbol)}</span>}</>;
           // BUILD-FLOFI-SINGLE-AUTH-WORKFLOW-UX-001: an ordinary Aave amount edit has the card's own form, exactly like Swap and Bridge: Enter (or
           // leaving the step) applies it directly; a reviewed edit keeps the external review form and its Review button.
@@ -1032,8 +1073,8 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
           return <form className="composer-amount-form composer-lending-amount-form nodrag nopan" onKeyDown={event => event.stopPropagation()}
             onSubmit={event => { event.preventDefault(); commitAmount(); }} onBlur={commitOnLeave}>
             {fields}
-            {editor.changed && <div className="composer-amount-actions composer-amount-direct">
-              <span className="composer-amount-hint">{tr("Press Enter to apply")}</span>
+            {editor.changed && (simulateHint || editor.onCancel) && <div className="composer-amount-actions composer-amount-direct">
+              {simulateHint && <span className="composer-amount-hint">{tr("Simulate applies this change")}</span>}
               {editor.onCancel && <button type="button" className="composer-amount-cancel" onClick={() => { setAmountError(null); editor.onCancel!(); }}>{tr("Cancel")}</button>}
             </div>}
             {amountError && <span className="composer-amount-error" role="alert">{tr(amountError)}</span>}
@@ -1055,11 +1096,11 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
           </Suspense>}
         </div>}
       {!card.inspection && card.message && <MessageField message={card.message}/>}
-      {/* Review round 2: a destination drafted alone says how it applies (Enter) and can be cancelled with the card's own cancel, which clears the
+      {/* Review round 2: a destination drafted alone says how it applies (Simulate) and can be cancelled with the card's own cancel, which clears the
           recipient draft; with an amount draft the amount form already says both. */}
       {!card.inspection && card.destination && <DestinationField destination={card.destination}
         onCommit={directCommit ? commitAmount : undefined} onLeave={directCommit ? commitOnLeave : undefined}
-        pending={Boolean(card.destination.changed && !editor?.changed)} onCancel={editor?.onCancel ? () => { setAmountError(null); editor.onCancel!(); } : undefined}/>}
+        simulates={editor?.simulates} pending={Boolean(card.destination.changed && !editor?.changed)} onCancel={editor?.onCancel ? () => { setAmountError(null); editor.onCancel!(); } : undefined}/>}
       {!card.inspection && card.supplyProposal && <div className="composer-amount-actions composer-supply-actions nodrag nopan" onClick={event => event.stopPropagation()}>
         <button type="submit" form={card.supplyProposal.formId} className="composer-amount-review" title={card.recipient && card.recipient.status !== 'valid' ? tr('Enter the recipient address.') : undefined}
           disabled={!card.supplyProposal.canReview || card.actionSelection?.valid === false || Boolean(card.recipient && card.recipient.status !== 'valid')}>{tr(card.supplyProposal.reviewLabel ?? 'Review Supply change')}</button>
@@ -1071,7 +1112,7 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
         {poolMode === 'Price' && <PoolPriceRange percent={poolRange.percent} preset={poolRange.preset} extent={poolRange.extent} reference={poolRange.reference} onChange={poolRange.edit}/>}
         <div className="composer-pool-control-row">{poolMode === 'Price' && (poolRange.preset && poolRange.preset !== 'Estável'
           ? <button type="button" className="composer-pool-custom-box composer-pool-preset-summary nodrag nopan" aria-label={tr("Edit custom range")} onClick={event => { event.stopPropagation(); poolRange.edit(poolRange.percent); }}><span>{tr("Custom")}</span><span>{tr(priceStrategies.find(preset => preset.title === poolRange.preset)!.range)}</span></button>
-          : <PoolCustomRange value={poolRange.percent} onChange={poolRange.edit}/>)}<PoolRangeSelector mode={poolMode} onChange={changePoolMode}/></div>
+          : <PoolCustomRange card={card.poolProposal?.nodeId} value={poolRange.percent} onChange={poolRange.edit}/>)}<PoolRangeSelector mode={poolMode} priced={poolRange.priced} onChange={changePoolMode}/></div>
         {card.poolProposal && <div className="composer-amount-actions nodrag nopan" onClick={event => event.stopPropagation()}>
           <button type="submit" form={card.poolProposal.formId} className="composer-amount-review" disabled={!card.poolProposal.canReview || card.actionSelection?.valid === false || (poolRange.edited && !poolRange.reference)}>{tr("Review")}</button>
           {card.contextualProposal ? <ProposalReviewArtifact portalFromCard canApply={card.poolProposal.canApply && (!poolRange.edited || poolRange.reviewCurrent)} onApply={() => { card.poolProposal!.onApply(); poolRange.reset(); }}/>
@@ -1136,7 +1177,7 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
   // APPV2: with a presentation that animates its panels, a closed panel stays for its closing animation (otherwise each goes at once, as before).
   const tokensShown = useClosingPanel(tokens, pickerPresentation?.exitMs), bridgeShown = useClosingPanel(bridge, pickerPresentation?.exitMs);
   const stocksShown = useClosingPanel(stocks, pickerPresentation?.exitMs);
-  return poolCard ? <div ref={poolNodeRef} className="composer-pool-node">{tr(content)}{tr(tokensShown)}{poolPanelOpen && <PoolPricePanel strategy={poolRange.preset} onSelect={poolRange.selectPreset} onCollapse={() => setPoolPanelOpen(false)}/>}</div> : card.stocks ? <div ref={poolNodeRef} className="composer-stocks-node">{tr(content)}
+  return poolCard ? <div ref={poolNodeRef} className="composer-pool-node">{tr(content)}{tr(tokensShown)}{poolPanelOpen && poolMode === 'Price' && <PoolPricePanel strategy={poolRange.preset} onSelect={poolRange.selectPreset} onCollapse={() => setPoolPanelOpen(false)}/>}</div> : card.stocks ? <div ref={poolNodeRef} className="composer-stocks-node">{tr(content)}
     {stocksShown}
   </div> : !card.inspection && (amountBox || ['Supply', 'Borrow', 'Repay', 'Withdraw', 'Send'].includes(card.summary.action)) ? <div ref={poolNodeRef} className="composer-token-node">{tr(content)}{tr(tokensShown)}{tr(bridgeShown)}</div> : content;
 }

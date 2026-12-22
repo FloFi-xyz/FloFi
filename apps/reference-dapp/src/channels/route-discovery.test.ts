@@ -179,6 +179,23 @@ describe('Telegram public Market Intelligence', () => {
     expect((await c.say('cancel')).state.copilot).toBeNull();
     expect(c.interpret).not.toHaveBeenCalled();
   });
+  it('finds a token named by its symbol, loads its network catalog, reads its price, and proposes the exact token on Telegram too', async () => {
+    const cbbtc = { chain, address: '0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf', name: 'Coinbase Wrapped BTC', symbol: 'cbBTC', decimals: 8 };
+    const discovery = vi.fn(async (ask: { chain?: string }) => ({ ok: true as const, value: { ...discover(chain), mode: 'search', rows: ask.chain === chain ? [{ ...discover(chain).rows[0]!, token: cbbtc }] : [] } }));
+    const research = vi.fn(async (at: string) => ({ ok: true as const, value: { kind: 'PARTIAL', research: { identity: { chain, network: 'base', address: at }, token: { ...cbbtc, network: 'base', coinGeckoCoinId: null },
+      metadata: null, market: { priceUsd: 60000, totalReserveUsd: null, fdvUsd: null, marketCapUsd: null, volume24hUsd: null }, holders: null, pools: null, history: null, trades: null,
+      observations: [], limitations: [], notices: [], sections: [], retrievedAt, stale: false, source: { provider: 'coingecko', api: 'onchain' } } } }));
+    const interpret = vi.fn(async () => ({ ok: false as const, code: 'COPILOT_UNAVAILABLE' as const })), catalogs = vi.fn(async () => undefined);
+    const say = (text: string) => decideTurn({ state: { ...freshState('EN'), greeted: true }, content: { kind: 'TEXT', text }, optedOut: false, interpret, agent: interpret, catalogs,
+      market: marketReader({ discover: discovery, research }), support: 's', privacy: 'p', surface: 'TELEGRAM' });
+    const alert = await say('Notify me when cbBTC drops 10% from now');
+    expect(alert).toMatchObject({ outcome: 'COPILOT_AUTOMATION_PROPOSAL', command: null });
+    expect(alert.state.copilot).toMatchObject({ automation: { input: { kind: 'PRICE_TRIGGER', action: null, condition: { type: 'PERCENT_DROP', reference: '60000', token: { network: 'base', mint: cbbtc.address, decimals: 8 } } } } });
+    expect(catalogs).toHaveBeenCalledWith('Base'); expect(discovery).toHaveBeenCalledTimes(5); expect(research).toHaveBeenCalledTimes(1);
+    const purchase = await say('Buy 10 USDC of cbBTC on Base every Monday at 9am');
+    expect(purchase.state.copilot).toMatchObject({ automation: { created: false, input: { kind: 'SCHEDULED_DCA', action: { side: 'BUY', network: 'base', amount: '10', token: { mint: cbbtc.address } } } } });
+    expect(purchase.state.approvalId).toBeNull(); expect(interpret).not.toHaveBeenCalled();
+  });
   it('charges the conversation before provider access and honors the operator switch', async () => {
     const allow = vi.fn(async () => false), host = { tenantId: 'test', db: {} as never }, now = () => new Date(retrievedAt);
     expect(channelMarketReads({ FLOFI_COPILOT_TOOLS: 'off' }, host, { allow }, now)).toBeNull();

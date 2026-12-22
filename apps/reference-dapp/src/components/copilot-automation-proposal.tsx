@@ -10,6 +10,9 @@ import { automationCapabilityIssue } from '../domain/copilot-automation';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { useLocale } from '../i18n/locale';
 import { priceDifferenceLabel } from '../domain/slippage-policy';
+import { alertRequest } from '../domain/market-monitoring-chat';
+import { useTokenRoute } from '../state/automation-tokens';
+import { TokenRouteNote } from './automation-token-picker';
 import { DELEGATION_ERROR_TEXT, DelegatedLimitsFlow, useDelegation, useDelegationEnabled, useDelegationRunner } from './delegated-automations';
 import { WalletProof, type useWalletProof } from './wallet-proof';
 
@@ -19,8 +22,10 @@ import { WalletProof, type useWalletProof } from './wallet-proof';
  * carries no mode, limit, expiry or Credential: the owner enters the limits, FloFi resolves every step's Credential, and nothing is created
  * before "Create and review authorization" or activated before the owner's passkey signs the one workflow authorization.
  */
-export function CopilotAutomationProposal({ input, owner, proof, walletKind = null, dismiss, onCreated, proposalId, createdRuleId }: {
+export function CopilotAutomationProposal({ input, owner, proof, walletKind = null, dismiss, ask, onCreated, proposalId, createdRuleId }: {
   input: AutomationInput; owner: WorkflowOwner | null; proof?: ReturnType<typeof useWalletProof>; dismiss(): void;
+  /** Sends a message of this conversation: a token whose swap has no route can still be asked for as a price alert. */
+  ask?: ((text: string) => void) | undefined;
   /** BUILD-FLOFI-UX-AUTOMATION-001: the kind of wallet this proposal's route needs; with no owner, the proposal names it. */
   walletKind?: 'solana' | 'eip155' | null;
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: tells the conversation the owner created it (a later "muda para segunda" is then a confirmed replacement). */
@@ -28,7 +33,7 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
   createdRuleId?: string | null | undefined;
   onCreated?: (ruleId: string) => void;
 }) {
-  const { t } = useLocale();
+  const { t, language } = useLocale();
   const [access, setAccess] = useState<{ owner: string; input: AutomationInput; capabilities: CapabilityView } | null>(null);
   const [verification, setVerification] = useState<string | null>(null);
   const [busy, setBusy] = useState(false), [receipt, setReceipt] = useState<{ proposalId?: string | undefined; owner: string; input: AutomationInput; ruleId: string } | null>(null), [error, setError] = useState<string | null>(null);
@@ -63,8 +68,12 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
     return () => { generation.current++; };
   }, [ownerKey, proven, input, proposalId, created]);
   const issue = capabilities ? automationCapabilityIssue(input, capabilities) : null;
+  const action = 'action' in input ? input.action : null, tokenAction = action?.kind === 'ROUTE' && action.asset === 'TOKEN' ? action : null;
+  // The swap of any token is offered only with a live route now, as on the Automations page and the Canvas card; an alert needs none.
+  const live = useTokenRoute(capabilities && !created && !issue ? tokenAction : null), routed = !tokenAction || live.status === 'ready';
+  const alertText = tokenAction && ask ? alertRequest(input, language === 'PT' ? 'PT' : 'EN') : null, toAlert = alertText ? () => ask!(alertText) : undefined;
   async function confirm() {
-    if (lock.current || !owner || !ownerKey || !capabilities || issue || created) return;
+    if (lock.current || !owner || !ownerKey || !capabilities || issue || !routed || created) return;
     lock.current = true; setBusy(true); setError(null);
     const current = generation.current;
     try {
@@ -79,7 +88,6 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
     } catch { if (current === generation.current) setError('Automations are unavailable on this deployment right now.'); }
     finally { lock.current = false; if (current === generation.current) setBusy(false); }
   }
-  const action = 'action' in input ? input.action : null;
   const notifyOnly = !action;
   const route = action?.kind === 'ROUTE' ? capabilities?.routes.find(r => r.network === action.network && r.asset === action.asset && (action.asset !== 'BTC' || r.quote === action.quote && r.side === action.side)) : null;
   const kind = input.kind === 'SCHEDULED_DCA' ? 'Scheduled DCA' : input.kind === 'PRICE_TRIGGER' ? 'Price trigger' : 'Daily watch';
@@ -139,6 +147,8 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
       ? <WalletProof namespace={owner.namespace} proof={{ ...proof, proven: null }}/>
       : !capabilities && !error ? <p role="status">{t('Loading automations…')}</p> : null}
     {(issue ?? error) && <p role="alert">{t(issue ?? error)}</p>}
+    {!created && tokenAction && (!issue ? <TokenRouteNote route={live} onAlert={toAlert}/> : toAlert && <div className="automation-row-actions copilot-options">
+      <button type="button" className="chat-action" data-variant="secondary" disabled={busy} onClick={toAlert}>{t('Create a price alert instead')}</button></div>)}
     {!created && mode === 'DELEGATED' && canDelegate && !delegationBlocked && owner && proven && action?.kind === 'ROUTE' ? <>
       {delegated.messages}
       <DelegatedLimitsFlow owner={owner} busy={delegated.busy} run={delegated.run} prefill={false} slippageBps={action.slippageBps} disabled={!capabilities || Boolean(issue)}
@@ -146,7 +156,7 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
       <div className="automation-row-actions copilot-options"><button type="button" className="chat-action" data-variant="secondary" disabled={delegated.busy} onClick={dismiss}>{t('Dismiss proposal')}</button></div>
     </> : created ? <p role="status">{t(notifyOnly ? 'Automation created' : 'Automation created. FloFi will ask you before every execution.')}{walletKind && <> {t(walletKind === 'solana'
       ? 'It is listed on the Automations page with your Solana wallet selected.' : 'It is listed on the Automations page with your EVM wallet selected.')}</>}</p> : <div className="automation-row-actions copilot-options">
-      <button type="button" className="chat-action" data-variant="primary" aria-busy={busy || undefined} disabled={busy || !capabilities || Boolean(issue)} onClick={() => void confirm()}>{t(busy ? 'Creating automation…' : 'Create automation')}</button>
+      <button type="button" className="chat-action" data-variant="primary" aria-busy={busy || undefined} disabled={busy || !capabilities || Boolean(issue) || !routed} onClick={() => void confirm()}>{t(busy ? 'Creating automation…' : 'Create automation')}</button>
       <button type="button" className="chat-action" data-variant="secondary" disabled={busy} onClick={dismiss}>{t('Dismiss proposal')}</button>
     </div>}
   </section>;

@@ -2,15 +2,31 @@
 // CG-008: CoinGecko-backed observations of Solana tokens for automations. CoinGecko is a mocked HTTP fixture read through the real CG-001 provider
 // (its cache, pauses and dating); the trigger, the definition, the route binding and the notification copy are the real ones. No network, no
 // signature: a swap action is a canonical strategy the owner would still quote, simulate, review and sign.
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createCoinGeckoOnchainProvider } from '../server/coingecko-onchain';
+import { resetNetworkCatalogs } from '../domain/asset-catalogs.ts';
+import { baseCatalog } from '../server/base-mainnet.test-harness.ts';
 import { routeStrategy, tradedMintOf } from './assets.ts';
+import { bindStrategy, prepareBoundCatalog, prepareTokenCatalog } from './binding.ts';
 import { notificationText } from './copy.ts';
 import { validateAutomationInput } from './definition.ts';
-import { usd } from './explain.ts';
+import { evaluateRule } from './evaluator.ts';
+import { actionText, usd } from './explain.ts';
+import { routeStrategyLabel } from './labels.ts';
 import { coinGeckoTokenSource, tokenSourceOf, TOKEN_PRICE_MAX_AGE_MS } from './market-source.ts';
-import type { OccurrenceRecord, RuleRecord } from './store.ts';
+import type { EvaluationCommit, OccurrenceRecord, RuleRecord } from './store.ts';
 import { conditionMet, conditionThreshold, INITIAL_TRIGGER_STATE, stepTrigger, type MarketToken, type PriceCondition, type TriggerState } from './trigger.ts';
+
+// The official Base token list as this deployment would read it: available, or temporarily unreadable (never the network).
+const official = vi.hoisted(() => ({ available: true, loads: 0 }));
+vi.mock('../server/catalog-networks.ts', async original => {
+  const actual = await original<typeof import('../server/catalog-networks.ts')>();
+  return { ...actual, CATALOG_NETWORKS: { ...actual.CATALOG_NETWORKS, base: { ...actual.CATALOG_NETWORKS.base, mode: () => 'live' as const, catalogFor: () => async () => {
+    official.loads += 1;
+    if (!official.available) throw new Error('BASE_TOKEN_LIST_UNAVAILABLE');
+    return baseCatalog();
+  } } } };
+});
 
 const KEY = 'CG-monitoring-test-key-0123456789';
 const BONK = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', WIF = 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm';
@@ -139,6 +155,8 @@ const tokenAlert = (patch: Record<string, unknown> = {}) => ({ version: 1, kind:
   condition: { type: 'PRICE_ABOVE', asset: 'TOKEN', token: BONK_TOKEN, threshold: '0.00002', checkEveryMinutes: 15 }, action: null,
   limits: { maxAmountPerExecution: null, maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null }, expiresAt: null, ...patch });
 const tokenSwap = (patch: Record<string, unknown> = {}) => ({ kind: 'ROUTE', asset: 'TOKEN', token: BONK_TOKEN, side: 'BUY', network: 'solana', amount: '10', slippageBps: 50, ...patch });
+const tokenDca = (action: Record<string, unknown>) => ({ version: 1, kind: 'SCHEDULED_DCA', name: 'Daily buy', schedule: { frequency: 'DAILY', weekday: null, time: '09:00', timezone: 'UTC' }, action,
+  limits: { maxAmountPerExecution: '10', maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null }, expiresAt: null });
 const watch = (watched: Record<string, unknown>) => ({ version: 1, kind: 'DAILY_WATCH', name: 'Watch', schedule: { frequency: 'DAILY', weekday: null, time: '09:00', timezone: 'UTC' },
   watch: watched, expiresAt: null });
 
@@ -152,16 +170,28 @@ describe('the automation definition, extended backward-compatibly', () => {
     expect(validateAutomationInput(tokenAlert({ condition: { type: 'PRICE_ABOVE', asset: 'TOKEN', token: { ...BONK_TOKEN, symbol: 'BO\u202eNK' }, threshold: '1', checkEveryMinutes: 15 } }), START))
       .toEqual({ ok: false, code: 'AUTOMATION_INPUT_INVALID' });
   });
-  it('a swap action must trade the exact mint the condition watches; a recurring buy of a token is not offered', () => {
+  it('a swap action must trade the exact mint the condition watches', () => {
     expect(validateAutomationInput(tokenAlert({ action: tokenSwap(), limits: { maxAmountPerExecution: '10', maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null,
       cooldownMinutes: 0, maxSlippageBps: null } }), START).ok).toBe(true);
     expect(validateAutomationInput(tokenAlert({ action: tokenSwap({ token: WIF_TOKEN }) }), START)).toEqual({ ok: false, code: 'AUTOMATION_ACTION_ASSET_MISMATCH' });
     expect(validateAutomationInput(tokenAlert({ action: tokenSwap({ token: { ...BONK_TOKEN, decimals: 6 } }) }), START)).toEqual({ ok: false, code: 'AUTOMATION_ACTION_ASSET_MISMATCH' });
     expect(validateAutomationInput(tokenAlert({ action: { kind: 'ROUTE', asset: 'SOL', side: 'BUY', network: 'solana', amount: '10', slippageBps: 50 } }), START))
       .toEqual({ ok: false, code: 'AUTOMATION_ACTION_ASSET_MISMATCH' });
-    expect(validateAutomationInput({ version: 1, kind: 'SCHEDULED_DCA', name: 'x', schedule: { frequency: 'DAILY', weekday: null, time: '09:00', timezone: 'UTC' }, action: tokenSwap(),
-      limits: { maxAmountPerExecution: '10', maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null }, expiresAt: null }, START))
-      .toEqual({ ok: false, code: 'AUTOMATION_ACTION_UNSUPPORTED' });
+  });
+  it('a recurring purchase buys any exact token on its own network: BUY only, and the stored definition keeps the normalized token', () => {
+    const solana = validateAutomationInput(tokenDca(tokenSwap()), START);
+    expect(solana).toMatchObject({ ok: true, value: { kind: 'SCHEDULED_DCA', definition: { condition: null, watch: null, token: BONK_TOKEN }, action: { asset: 'TOKEN', token: BONK_TOKEN, side: 'BUY' } } });
+    const checksummed = { network: 'base', mint: '0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf', decimals: 8, symbol: ' cbBTC ' };
+    const evm = validateAutomationInput(tokenDca(tokenSwap({ network: 'base', token: checksummed })), START), exact = { ...checksummed, mint: checksummed.mint.toLowerCase(), symbol: 'cbBTC' };
+    expect(evm.ok && [evm.value.definition.token, evm.value.action]).toEqual([exact, { ...tokenSwap({ network: 'base' }), token: exact }]);
+    expect(validateAutomationInput(tokenDca(tokenSwap({ side: 'SELL' })), START)).toEqual({ ok: false, code: 'AUTOMATION_ACTION_UNSUPPORTED' });
+    expect(validateAutomationInput(tokenDca(tokenSwap({ network: 'base' })), START)).toEqual({ ok: false, code: 'AUTOMATION_ROUTE_NETWORK_UNSUPPORTED' });
+    // An address of another network's format is refused, never re-networked.
+    expect(validateAutomationInput(tokenDca(tokenSwap({ token: { ...checksummed, network: 'solana' } })), START)).toEqual({ ok: false, code: 'AUTOMATION_TOKEN_INVALID' });
+    expect(validateAutomationInput(tokenDca(tokenSwap({ amount: '0' })), START)).toEqual({ ok: false, code: 'AUTOMATION_AMOUNT_INVALID' });
+    // A listed asset's recurring buy keeps exactly its former stored shape.
+    const listed = validateAutomationInput(tokenDca({ kind: 'ROUTE', asset: 'ETH', side: 'BUY', network: 'base', amount: '10', slippageBps: 50 }), START);
+    expect(listed.ok && Object.keys(listed.value.definition).sort()).toEqual(['condition', 'limits', 'schedule', 'watch']);
   });
   it('a watch of tokens is at most three subjects with distinct mints; a stored watch of assets keeps exactly its shape', () => {
     expect(validateAutomationInput(watch({ assets: ['SOL'], tokens: [BONK_TOKEN, WIF_TOKEN] }), START)).toMatchObject({ ok: true,
@@ -227,5 +257,81 @@ describe('mainnet token monitoring', () => {
     expect(routeStrategy({ ...buy, side: 'SELL' })).toMatchObject({ strategy: { network: 'base', inputAsset: 'WETH', outputAsset: 'USDC' } });
     expect(routeStrategy({ ...buy, token: { ...base, decimals: 6 } })).toEqual({ ok: false, code: 'AUTOMATION_TOKEN_ROUTE_UNAVAILABLE' });
     expect(routeStrategy({ ...buy, network: 'ethereum', token: eth })).toEqual({ ok: false, code: 'AUTOMATION_TOKEN_ROUTE_UNAVAILABLE' });
+  });
+});
+
+describe('a recurring buy of an exact token', () => {
+  const CBBTC: MarketToken = { network: 'base', mint: '0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf', decimals: 8, symbol: 'cbBTC' };
+  const buy = { asset: 'TOKEN', token: CBBTC, side: 'BUY', network: 'base', amount: '25', slippageBps: 50 } as const;
+  beforeEach(() => { official.available = true; official.loads = 0; resetNetworkCatalogs(); });
+
+  async function boundRule(): Promise<RuleRecord> {
+    expect(await prepareTokenCatalog(CBBTC)).toBe(true);
+    const route = routeStrategy(buy), bound = bindStrategy(route.ok ? route.strategy : null);
+    if (!bound.ok) throw new Error(bound.code);
+    expect(bound.binding.strategy).toMatchObject({ action: 'swap', network: 'base', inputAsset: 'USDC', outputAsset: 'cbBTC', amount: '25' });
+    resetNetworkCatalogs(); official.loads = 0;      // another process: only the pinned assets are registered
+    return { ruleId: 'aut_1', owner: { namespace: 'eip155', address: '0x' + 'a1'.repeat(20) }, name: 'cbBTC', kind: 'SCHEDULED_DCA', state: 'ACTIVE', executionMode: 'CONFIRM_EACH_TIME', timezone: 'UTC',
+      definition: { schedule: { frequency: 'DAILY', weekday: null, time: '09:00', timezone: 'UTC' }, condition: null, watch: null, token: CBBTC,
+        limits: { maxAmountPerExecution: null, maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null } },
+      binding: bound.binding, triggerState: INITIAL_TRIGGER_STATE, scheduleCursor: new Date('2026-12-10T10:00:00Z'), createdAt: new Date('2026-12-10T10:00:00Z'),
+      nextEvaluationAt: new Date('2026-12-11T09:00:00Z'), lastOutcome: null, attention: null } as unknown as RuleRecord;
+  }
+  async function evaluate(rule: RuleRecord, at: string) {
+    const commits: EvaluationCommit[] = [];
+    const store = { ruleById: async () => rule, evaluate: async (_id: string, _now: Date, decide: (locked: RuleRecord, reads: unknown) => Promise<EvaluationCommit>) => {
+      const commit = await decide(rule, { usage: async () => ({ amountPeriod: null, countPeriod: null, lastOccurrenceAt: null }), source: async () => null });
+      commits.push(commit);
+      return { kind: 'COMMITTED' as const, rule: { ...rule, lastOutcome: commit.lastOutcome }, occurrence: null, duplicate: false };
+    } };
+    await evaluateRule({ store, price: { id: 'off' }, tokens: null, log: { info() {}, warn() {} }, now: () => new Date(at), newId: () => 'occ_1' } as unknown as Parameters<typeof evaluateRule>[0], rule.ruleId);
+    return commits[0]!;
+  }
+
+  it('a cold worker reads the official catalog once the slot is due and proposes the exact bound swap', async () => {
+    const rule = await boundRule(), commit = await evaluate(rule, '2026-12-11T09:01:00Z');
+    expect(official.loads).toBe(1);
+    expect(commit).toMatchObject({ lastOutcome: 'TRIGGERED', scheduleCursor: new Date('2026-12-11T09:00:00Z'), occurrence: { kind: 'SCHEDULE', triggerKey: 'slot:2026-12-11T09:00', workflowHash: rule.binding!.workflowHash,
+      strategy: rule.binding!.strategy, spend: { asset: 'USDC', amount: '25' } } });
+    expect(commit.attention).toBeUndefined();
+  });
+  it('an unreadable catalog is retried: the slot stays due, nothing is proposed and the rule is never marked stale; past the grace window it is missed', async () => {
+    const rule = await boundRule();
+    official.available = false;
+    const waiting = await evaluate(rule, '2026-12-11T09:01:00Z');
+    expect(waiting).toEqual({ nextEvaluationAt: new Date('2026-12-11T09:05:00Z'), lastOutcome: 'ASSET_CATALOG_UNAVAILABLE',
+      evaluations: [{ at: new Date('2026-12-11T09:01:00Z'), outcome: 'ASSET_CATALOG_UNAVAILABLE', triggerKey: null, occurrenceId: null, observation: null, detail: null }] });
+    // The same failure again is not history, and the catalog coming back proposes the same slot.
+    const failed = { ...rule, lastOutcome: 'ASSET_CATALOG_UNAVAILABLE' } as RuleRecord;
+    expect((await evaluate(failed, '2026-12-11T09:06:00Z')).evaluations).toEqual([]);
+    official.available = true;
+    expect(await evaluate(failed, '2026-12-11T09:11:00Z')).toMatchObject({ lastOutcome: 'TRIGGERED', occurrence: { triggerKey: 'slot:2026-12-11T09:00' } });
+    official.available = false; resetNetworkCatalogs();
+    expect(await evaluate(failed, '2026-12-11T15:30:00Z')).toMatchObject({ lastOutcome: 'MISSED', nextEvaluationAt: new Date('2026-12-12T09:00:00Z') });
+  });
+  it('a swap of pinned assets, a Solana mint and a step list never load a catalog', async () => {
+    official.available = false;
+    expect(await prepareBoundCatalog({ version: 1, action: 'swap', network: 'base', inputAsset: 'USDC', outputAsset: 'ETH', amount: '1', slippageBps: 50 })).toBe(true);
+    expect(await prepareBoundCatalog({ version: 1, action: 'swap', network: 'solana', inputAsset: 'USDC', outputAsset: `${BONK}@5`, amount: '1', slippageBps: 50 })).toBe(true);
+    expect(await prepareBoundCatalog(null)).toBe(true);
+    expect(official.loads).toBe(0);
+    expect(await prepareBoundCatalog({ version: 1, action: 'swap', network: 'base', inputAsset: 'USDC', outputAsset: 'cbBTC', amount: '1', slippageBps: 50 })).toBe(false);
+  });
+  it('is never bound for a token the official catalog does not list, for the stablecoin it spends, or for other decimals', async () => {
+    await prepareTokenCatalog(CBBTC);
+    for (const token of [{ ...CBBTC, mint: '0x' + 'ab'.repeat(20) }, { ...CBBTC, decimals: 18 }, { ...CBBTC, mint: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', decimals: 6 }])
+      expect(routeStrategy({ ...buy, token })).toEqual({ ok: false, code: 'AUTOMATION_TOKEN_ROUTE_UNAVAILABLE' });
+  });
+  it('reads as a symbol and a shortened address, never a raw mint@decimals', () => {
+    const unnamed = { network: 'solana', networkLabel: 'Solana', inputAsset: 'USDC', outputAsset: `${BONK}@5`, amount: '10', slippageBps: 50, side: 'BUY', fundsClass: 'REAL_FUNDS' } as const;
+    const view = { ...unnamed, token: BONK_TOKEN } as const;
+    expect(actionText(view, 'EN')).toBe('Prepare 10 USDC → BONK (DezX…B263) on Solana');
+    expect(actionText(unnamed, 'EN')).toBe('Prepare 10 USDC → Token (DezX…B263) on Solana');
+    expect(actionText({ ...view, network: 'base', networkLabel: 'Base', outputAsset: 'cbBTC', token: CBBTC }, 'EN')).toBe('Prepare 10 USDC → cbBTC (0xcb…33bf) on Base');
+    expect(actionText({ ...unnamed, network: 'base', networkLabel: 'Base', outputAsset: 'ETH' }, 'EN')).toBe('Prepare 10 USDC → ETH on Base');
+    expect(routeStrategyLabel({ version: 1, action: 'swap', network: 'solana', inputAsset: 'USDC', outputAsset: `${BONK}@5`, amount: '10', slippageBps: 50 })).not.toContain('@5');
+    const rule = { name: 'BONK', owner: { namespace: 'solana', address: 'So1anaWa11et' + '1'.repeat(30) }, definition: { condition: null, token: BONK_TOKEN } } as unknown as RuleRecord;
+    const due = { kind: 'SCHEDULE', strategy: { version: 1, action: 'swap', network: 'solana', inputAsset: 'USDC', outputAsset: `${BONK}@5`, amount: '10', slippageBps: 50 }, observation: null } as unknown as OccurrenceRecord;
+    expect(notificationText('EN', rule, due)).toContain('Prepare 10 USDC → BONK (DezX…B263) on Solana (REAL FUNDS)?');
   });
 });

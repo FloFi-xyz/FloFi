@@ -20,7 +20,8 @@ import { platformStateHost } from '../server/platform-state-host';
 import { createPgWorkflowRunStore } from '../workflow-runs/pg-store';
 import { externalStepWorkflow, externalWalletRequestRefusal, loadedOwnerStepDeliveryRefusal } from '../workflow-runs/external-step';
 import { preparedGroupDeliveryRefusal } from '../workflow-runs/user-funded-pass';
-import type { SigningContext, SigningFlow } from '../wallet/flofi-signing';
+import { backendFlowOf, requiresDeliveryRow, type SigningContext, type SigningFlow } from '../wallet/flofi-signing';
+import type { RouterNetwork } from '../domain/router-authoring';
 import { jupiterStatus } from './jupiter-action';
 import { solanaTransferStatus } from './solana-transfer-action';
 import { transferStatus } from './robinhood-transfer-action';
@@ -44,35 +45,89 @@ export async function loadSigningRun(flow: SigningFlow, runId: string): Promise<
       const { universalStatus } = await import('./universal-router-action');
       return unwrap(await universalStatus('SOLANA', runId));
     }
+    // P05: each flow's own status, loaded on use. The wallet-owned ones read their session from the request, as the universal router does above.
+    case 'universal-evm-bridge': {
+      const { universalStatus } = await import('./universal-router-action');
+      return unwrap(await universalStatus('EVM', runId));
+    }
+    case 'crosschain-router': case 'crosschain-router-base-to-robinhood': case 'crosschain-router-robinhood-to-base': case 'crosschain-router-arbitrum-to-robinhood':
+    case 'crosschain-router-robinhood-to-arbitrum': case 'crosschain-router-arbitrum-to-base': case 'crosschain-router-ethereum-to-base':
+    case 'crosschain-router-base-to-ethereum': case 'crosschain-router-ethereum-to-arbitrum': case 'crosschain-router-arbitrum-to-ethereum':
+    case 'crosschain-router-ethereum-to-robinhood': case 'crosschain-router-robinhood-to-ethereum': {
+      const { routerStatus } = await import('./router-action');
+      return unwrap(await routerStatus(ROUTER_NETWORK[flow], runId));
+    }
+    case 'base-aave': case 'arbitrum-aave': case 'ethereum-aave': {
+      const { supplyStatus } = await import('./supply-action');
+      return unwrap(await supplyStatus(runId));
+    }
+    case 'robinhood-liquidity': case 'base-liquidity': case 'arbitrum-liquidity': case 'ethereum-liquidity': {
+      const { uniswapLiquidityStatus } = await import('./uniswap-liquidity-action');
+      return unwrap(await uniswapLiquidityStatus(runId));
+    }
+    case 'robinhood-liquidity-position': case 'base-liquidity-position': case 'arbitrum-liquidity-position': case 'ethereum-liquidity-position': {
+      const { uniswapPositionStatus } = await import('./uniswap-liquidity-action');
+      return unwrap(await uniswapPositionStatus(runId));
+    }
+    case 'kamino-lending': case 'jupiter-lend': {
+      const { solanaLendingCall } = await import('./solana-lending-action');
+      return unwrap(await solanaLendingCall(flow === 'kamino-lending' ? 'kamino-lend' : 'jupiter-lend', 'status', [runId]) as Result<unknown>);
+    }
+    case 'orca-liquidity-mainnet': {
+      const { solanaMainnetLiquidityStatus } = await import('./solana-mainnet-liquidity-action');
+      return unwrap(await solanaMainnetLiquidityStatus(runId));
+    }
     // Owner requirement (FloFi Wallet + Circle): the user-funded workflow run and its groups, exactly as the run store holds them.
     case 'base-circle-gas': case 'arbitrum-circle-gas': case 'ethereum-circle-gas': return loadCircleSigningRun(runId);
+    // P05: the same run and groups, for its due Solana Batch Payment or the cancellation of an operation it can no longer relay. Neither needs the
+    // delivery re-check of a Circle-paid group: only an EVM token received from a universal route carries a delivery proof (`proofRequired`), a Solana
+    // preparation read its deliveries when it was made and lives only as long as its blockhash, and a cancellation moves nothing.
+    case 'solana-batch-payment': case 'base-operation-revoke': case 'arbitrum-operation-revoke': case 'ethereum-operation-revoke':
+      return (await loadGroupRun(runId)).loaded;
   }
 }
-async function loadCircleSigningRun(runId: string): Promise<CircleSigningRun> {
+/** P05: the Router network whose own service holds each certified mainnet route's runs (`app/router-action.ts`); the testnet route has no flow here. */
+const ROUTER_NETWORK: Readonly<Record<Extract<SigningFlow, `crosschain-router${string}`>, RouterNetwork>> = {
+  'crosschain-router': 'mainnet', 'crosschain-router-base-to-robinhood': 'base-to-robinhood', 'crosschain-router-robinhood-to-base': 'robinhood-to-base',
+  'crosschain-router-arbitrum-to-robinhood': 'arbitrum-to-robinhood', 'crosschain-router-robinhood-to-arbitrum': 'robinhood-to-arbitrum',
+  'crosschain-router-arbitrum-to-base': 'arbitrum-to-base', 'crosschain-router-ethereum-to-base': 'ethereum-to-base',
+  'crosschain-router-base-to-ethereum': 'base-to-ethereum', 'crosschain-router-ethereum-to-arbitrum': 'ethereum-to-arbitrum',
+  'crosschain-router-arbitrum-to-ethereum': 'arbitrum-to-ethereum', 'crosschain-router-ethereum-to-robinhood': 'ethereum-to-robinhood',
+  'crosschain-router-robinhood-to-ethereum': 'robinhood-to-ethereum' };
+async function loadGroupRun(runId: string) {
   const host = await platformStateHost(process.env), store = createPgWorkflowRunStore(host.db, host.tenantId);
   const run = await store.byId(runId);
   if (!run) throw new Error('WORKFLOW_RUN_NOT_FOUND');
-  const groups = await store.groups(runId);
+  return { store, loaded: { run, groups: await store.groups(runId) } satisfies CircleSigningRun };
+}
+async function loadCircleSigningRun(runId: string): Promise<CircleSigningRun> {
+  const { store, loaded: { run, groups } } = await loadGroupRun(runId);
   const group = groups.find(g => g.state === 'PREPARED' && g.strategy === 'EVM_USER_OPERATION' && g.stepFrom <= run.currentStep && run.currentStep <= g.stepTo);
   const refusal = group ? preparedGroupDeliveryRefusal(run, group, await store.steps(runId)) : null;
   if (refusal) throw new Error(refusal);
   return { run, groups };
 }
 
-/** An already handed-out managed-wallet request still passes FloFi before signing or broadcast. */
+/**
+ * An already handed-out managed-wallet request still passes FloFi before signing or broadcast. The run's durable row is found under its backend flow
+ * (`backendFlowOf`: a signing flow's name may differ). P05: for a flow that requires the row (`requiresDeliveryRow`), a Solana owner included, no
+ * matching row is a refusal; the earlier flows keep their rule (EVM owners, the check applies whenever the row exists).
+ */
 export async function managedOwnerDeliveryRefusal(context: SigningContext, owner: string, record: unknown): Promise<string | null> {
-  if (!owner.startsWith('0x') || flowRuntimeKind(process.env) === 'local') return null;
+  const required = requiresDeliveryRow(context.flow), flow = backendFlowOf(context.flow);
+  if (flowRuntimeKind(process.env) === 'local' || !required && !owner.startsWith('0x')) return null;
   const host = await platformStateHost(process.env);
   const { rows: [run] } = await host.db.query<{ workflow_id: string; created_at: Date }>(`SELECT workflow_id, created_at FROM execution_runs
-    WHERE tenant_id = $1 AND run_id = $2 AND flow = $3 AND owner_account = $4`, [host.tenantId, context.runId, context.flow, owner]);
-  return run ? loadedOwnerStepDeliveryRefusal(host.db, { tenantId: host.tenantId, flow: context.flow, owner,
-    workflowId: run.workflow_id, createdAt: run.created_at, load: async () => record }) : null;
+    WHERE tenant_id = $1 AND run_id = $2 AND flow = $3 AND owner_account = $4`, [host.tenantId, context.runId, flow, owner]);
+  if (!run) return required ? 'EXECUTION_RUN_NOT_FOUND' : null;
+  return loadedOwnerStepDeliveryRefusal(host.db, { tenantId: host.tenantId, flow, owner,
+    workflowId: run.workflow_id, createdAt: run.created_at, load: async () => record });
 }
 
 let local: ManagedWalletEvm | null = null;
 /** Local development and the MOCKED harness only (`localCatalogNetworkMode` never allows live reads on a deployed server). */
 const localEvm = () => local ??= createManagedWalletEvm({ env: process.env, mode: network => localCatalogNetworkMode(network, process.env) });
-async function evm<T>(method: 'pendingNonce' | 'fees' | 'broadcast', args: readonly unknown[], run: (s: ManagedWalletEvm) => Promise<T>): Promise<T> {
+async function evm<T>(method: 'pendingNonce' | 'fees' | 'broadcastReady' | 'broadcast', args: readonly unknown[], run: (s: ManagedWalletEvm) => Promise<T>): Promise<T> {
   const cloud = await cloudFlow<T>('managed-wallet-evm', method, args);
   if (cloud) return unwrap(cloud);
   return run(localEvm());
@@ -83,6 +138,16 @@ export const managedEvmPendingNonce = (chainId: number, address: string) =>
 export const managedEvmFees = (chainId: number) => evm<ManagedEvmFees>('fees', [chainHex(chainId)], s => s.fees(chainHex(chainId)));
 export const managedEvmBroadcast = (chainId: number, raw: string, expected: ManagedEvmExpected) =>
   evm<ManagedEvmBroadcast>('broadcast', [chainHex(chainId), raw, expected], s => s.broadcast(chainHex(chainId), raw, expected));
+/** The answers that say FloFi does not send on this network now (`createManagedWalletEvm().broadcastReady`), as a store reads them. */
+const BROADCAST_CLOSED = /^(?:OWNER_EXECUTION_NOT_ENABLED|EXECUTION_[A-Z_]+|[A-Z]+_MAINNET_NOT_ENABLED|FLOFI_WALLET_NETWORK_UNSUPPORTED)$/;
+/**
+ * Asked before the owner signs, so a closed network costs no signature. Only a definite answer refuses: when the question itself fails (no answer,
+ * an API that does not know it yet), signing goes on as before and `broadcast` still refuses a closed network by its own check.
+ */
+export const managedEvmBroadcastRefusal = async (chainId: number): Promise<string | null> => {
+  try { await evm<true>('broadcastReady', [chainHex(chainId)], s => s.broadcastReady(chainHex(chainId))); return null; }
+  catch (cause) { return cause instanceof Error && BROADCAST_CLOSED.test(cause.message) ? 'FLOFI_WALLET_EXECUTION_NOT_ENABLED' : null; }
+};
 
 /**
  * The managed wallets FloFi signs with among an account's saved wallets: its Privy wallets (BUILD-FLOFI-PRIVY-UX-001). Legacy FloFi Wallet
@@ -97,6 +162,7 @@ export function signingDeps(wallets: readonly AccountWallet[]): ManagedSigningDe
     managed: (ecosystem, address) => managed.some(wallet => wallet.ecosystem === ecosystem && wallet.address === canonicalAddress(ecosystem, address)),
     pendingNonce: async (chainId, address) => BigInt(await managedEvmPendingNonce(chainId, address)),
     fees: async chainId => { const fees = await managedEvmFees(chainId); return { maxFeePerGas: BigInt(fees.maxFeePerGas), maxPriorityFeePerGas: BigInt(fees.maxPriorityFeePerGas) }; },
+    broadcastRefusal: managedEvmBroadcastRefusal,
   };
 }
 export const claimDigest = (purpose: 'signature' | 'broadcast', attempt: string) => createHash('sha256').update(`flofi-wallet-${purpose}:${attempt}`).digest('hex');
@@ -138,6 +204,9 @@ export function signingGate(store: Pick<AccountStore, 'consumeProof'>, wallets: 
     // BUILD-FLOFI-GAS-ABSTRACTION-MULTICHAIN-003: a typed-data signature must also reach FloFi's relay before its Review closes.
     // Owner requirement: so must a Circle upgrade's EIP-7702 authorization.
     if ((resolved.value.evm || resolved.value.typedData || resolved.value.authorization) && resolved.value.expiresAtMs - (deps.now ?? Date.now)() < PRIVY_EVM_SIGNING_WINDOW_MS) return { ok: false, code: 'FLOFI_WALLET_REVIEW_EXPIRING' };
+    // P05 (flofi-bridge review): a flow's own gate can be open while its source network's owner execution is off. Never sign what FloFi won't send.
+    const closed = resolved.value.evm ? await deps.broadcastRefusal?.(resolved.value.evm.chainId) : null;
+    if (closed) return { ok: false, code: closed };
     let claimed: boolean;
     try {
       const workflow = externalStepWorkflow(record);
@@ -151,7 +220,7 @@ export function signingGate(store: Pick<AccountStore, 'consumeProof'>, wallets: 
         if (session?.account !== resolved.value.owner) return { ok: false, code: 'WALLET_SESSION_REQUIRED' };
         const host = await platformStateHost(process.env);
         const code = await externalWalletRequestRefusal(host.db, { tenantId: host.tenantId, workflowId: workflow.workflowId,
-          flow: context.flow, executionId: context.runId, principal: session.account, live: true, record });
+          flow: backendFlowOf(context.flow), executionId: context.runId, principal: session.account, live: true, record });
         if (code) return { ok: false, code };
       }
       const deliveryRefusal = await managedOwnerDeliveryRefusal(context, resolved.value.owner, record);

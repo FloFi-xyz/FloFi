@@ -10,6 +10,7 @@ import { portugueseAutomations } from '../i18n/pt-automations';
 import { DEFAULT_SLIPPAGE_BPS } from './slippage-policy';
 import { ERROR_TEXT, parseScheduleChange } from '../automations/explain';
 import { validTimeZone } from '../automations/schedule';
+import { tokenRouteOf, tokenSaleIssue } from './automation-token';
 
 import { MARKET_NETWORKS } from '../automations/trigger';
 
@@ -165,7 +166,9 @@ export function groundAutomationDraft(raw: AutomationDraft, text: string, timezo
   const ask = (message: string, ...missing: import('./copilot-draft').DraftField[]): AutomationGrounding => ({ kind: 'CLARIFICATION', message, missing });
   const refuse = (message: string): AutomationGrounding => ({ kind: 'UNSUPPORTED', message });
   if (raw.asset === 'BTC') request = request.replace(/\bbitcoin\b/gi, 'BTC');
-  if (!raw.asset || raw.asset === 'OTHER' || !new RegExp(`\\b${raw.asset}\\b`, 'i').test(request)) return ask('Which asset should this automation watch or trade?', 'asset');
+  // Any other token is read by its exact network and address (`market-monitoring-chat.ts`), from one complete request.
+  if (raw.asset === 'OTHER') return ask('Which exact token? Write the whole request with its symbol or address and its network, for example "Buy 10 USDC of BONK on Solana every Monday at 9:00".', 'asset');
+  if (!raw.asset || !new RegExp(`\\b${raw.asset}\\b`, 'i').test(request)) return ask('Which asset should this automation watch or trade?', 'asset');
   const traded = raw.asset;
   // The frequency and weekday the model read must be the person's: a daily schedule needs their "every day"; a weekly one needs the weekday
   // they named and their own sign that it repeats (a weekly word, "every/toda/cada Saturday", a plural, "recorrente"): a one-time date or
@@ -282,7 +285,7 @@ export function automationCapabilityIssue(input: AutomationInput, capabilities: 
   const condition = input.kind === 'PRICE_TRIGGER' ? input.condition : null;
   const assets = input.kind === 'DAILY_WATCH' ? input.watch.assets : condition && condition.asset !== 'TOKEN' ? [condition.asset] : [];
   if (assets.some(a => !capabilities.observable.includes(a))) return 'FloFi cannot observe this asset’s price on this deployment.';
-  // CG-008: a Solana token by exact mint is observable only where this deployment reads CoinGecko.
+  // CG-008: a token by exact network and address is observable only where this deployment reads CoinGecko.
   const tokens = condition?.asset === 'TOKEN' || (input.kind === 'DAILY_WATCH' && 'tokens' in input.watch);
   if (tokens && !capabilities.tokenPrices) return 'FloFi cannot observe this asset’s price on this deployment.';
   const action = 'action' in input ? input.action : null;
@@ -290,9 +293,9 @@ export function automationCapabilityIssue(input: AutomationInput, capabilities: 
   // policy, a wallet of the other kind, a flow not enabled), instead of one sentence for every cause.
   const blocked = (reason: string | null | undefined) => reason && Object.hasOwn(ERROR_TEXT, reason) && ERROR_TEXT[reason] || 'This action is not enabled on this deployment.';
   if (action?.kind === 'ROUTE' && action.asset === 'TOKEN') {
-    // All EVM token swaps use the same gated catalog flow, rechecked for this exact pair at creation.
-    const route = action.network === 'solana' ? capabilities.tokenRoute : capabilities.routes.find(r => r.network === action.network && r.asset === 'ETH');
-    return route?.executable ? null : blocked(route?.reason);
+    const route = tokenRouteOf(capabilities, action.network);
+    if (!route?.executable) return blocked(route?.reason);
+    return action.side === 'SELL' ? tokenSaleIssue(action.token) : null;
   }
   const route = action?.kind === 'ROUTE' ? capabilities.routes.find(r => r.asset === action.asset && r.network === action.network && (action.asset !== 'BTC' || r.quote === action.quote && r.side === action.side)) : null;
   if (action?.kind === 'ROUTE' && !route?.executable) return blocked(route?.reason);

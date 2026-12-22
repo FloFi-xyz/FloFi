@@ -10,7 +10,10 @@ import type { Workflow } from '../domain/initial-workflow';
 import { HookHarness, deferred } from '../test-utils/hook-harness';
 import { EMPTY_CANVAS_SCOPE, automationCardKey, cardProposalId, openRuleInCanvas, readAutomationCard, resetAutomationCards, useCanvasAutomationController, writeAutomationCard } from './canvas-automation';
 
-const f = vi.hoisted(() => ({ overview: vi.fn(), steps: vi.fn(), create: vi.fn(), state: vi.fn(), replace: vi.fn(), open: vi.fn(), history: vi.fn() }));
+const f = vi.hoisted(() => ({ overview: vi.fn(), steps: vi.fn(), create: vi.fn(), state: vi.fn(), replace: vi.fn(), open: vi.fn(), history: vi.fn(),
+  asked: [] as unknown[], live: { status: 'checking' } as { status: string; text?: string; temporary?: boolean } }));
+// The live quote of a token's swap (`state/automation-tokens.ts`, tested there): here only its answer matters.
+vi.mock('./automation-tokens', () => ({ useTokenRoute: (action: unknown) => { if (action) f.asked.push(action); return action ? { ...f.live, retry() {} } : { status: 'idle', retry() {} }; } }));
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks,
   useSyncExternalStore: (_subscribe: unknown, read: () => unknown) => read() }));
 vi.mock('../app/automation-reads', () => ({ automationSnapshot: async (owner: unknown) => ({ availability: null, overview: await f.overview(owner) }) }));
@@ -35,7 +38,7 @@ const controller = (props: Partial<Parameters<typeof useCanvasAutomationControll
 /** Renders until the pending reads have settled into state. */
 const settled = async (props: Partial<Parameters<typeof useCanvasAutomationController>[0]> = {}) => { controller(props); await flush(); controller(props); await flush(); return controller(props); };
 beforeEach(() => {
-  vi.clearAllMocks(); host = new HookHarness(); storage = new Map(); assign = vi.fn();
+  vi.clearAllMocks(); f.asked.length = 0; f.live = { status: 'checking' }; host = new HookHarness(); storage = new Map(); assign = vi.fn();
   vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { assign },
     localStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => void storage.set(key, value), removeItem: (key: string) => void storage.delete(key) } }));
   resetAutomationCards();
@@ -100,6 +103,57 @@ describe('Canvas Automation card: a native card of the existing engine', () => {
     expect(readAutomationCard('w1')?.target).toBe('swap');
     c.edit({ kind: 'DAILY_WATCH', target: null });
     expect((await settled()).link('swap')).toBe(CARD_ISSUE.WATCH_NO_OPERATION);
+  });
+});
+
+describe('Canvas Automation card: a swap of any token by its network and address', () => {
+  const token = { network: 'base', mint: '0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf', decimals: 8, symbol: 'cbBTC' } as const;
+  const tokenRoute = { asset: 'TOKEN', token, side: 'BUY', network: 'base', amount: '10', slippageBps: 50 } as const;
+  const tokenCapabilities: CapabilityView = { ...capabilities, tokenPrices: { source: 'coingecko', maxAgeSeconds: 900, minCheckEveryMinutes: 5 } };
+  beforeEach(() => {
+    f.steps.mockResolvedValue({ ok: true, value: { steps: [{ nodeId: 'swap', route: tokenRoute }, { nodeId: 'lend', route }] } });
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview(), capabilities: tokenCapabilities } });
+  });
+  it('is created only while a live route answers for exactly that operation', async () => {
+    (await settled()).add({ x: 0, y: 0 }); (await settled()).edit({ name: 'Weekly cbBTC' });
+    expect((await settled()).link('swap')).toBeNull();
+    let c = await settled();
+    expect(f.asked.at(-1)).toEqual(tokenRoute); expect(c.action).toMatchObject({ kind: 'create', disabled: true, note: CARD_ISSUE.ROUTE_CHECKING });
+    c.act(); await flush(); expect(f.create).not.toHaveBeenCalled();
+    f.live = { status: 'unavailable', text: 'No liquid pool is available for this pair and amount.', temporary: false };
+    c = await settled(); expect(c.action).toMatchObject({ disabled: true, note: 'No liquid pool is available for this pair and amount.' });
+    c.act(); await flush(); expect(f.create).not.toHaveBeenCalled();
+    f.live = { status: 'ready' };
+    c = await settled(); expect(c.action).toMatchObject({ kind: 'create', disabled: false });
+    c.act(); await flush();
+    expect(f.create).toHaveBeenCalledExactlyOnceWith(owner, expect.objectContaining({ kind: 'SCHEDULED_DCA', action: { kind: 'ROUTE', ...tokenRoute } }), expect.any(String));
+  });
+  it('a price trigger watches the token its operation trades, and a listed asset again when it is linked to one', async () => {
+    (await settled()).add({ x: 0, y: 0 }); (await settled()).edit({ name: 'Dip', kind: 'PRICE_TRIGGER', threshold: '90000' });
+    expect((await settled()).link('swap')).toBeNull(); expect((await settled()).card).toMatchObject({ target: 'swap', token });
+    expect((await settled()).link('lend')).toBeNull();
+    const c = await settled(); expect(c.card).toMatchObject({ target: 'lend', asset: 'ETH' }); expect(c.card!.token).toBeUndefined();
+  });
+  it('the exact token chosen before linking stays the one watched when the operation trades it, listed asset or not', async () => {
+    const weth = { network: 'base', mint: '0x4200000000000000000000000000000000000006', decimals: 18, symbol: 'WETH' } as const;
+    f.steps.mockResolvedValue({ ok: true, value: { steps: [{ nodeId: 'swap', route: { asset: 'WETH', side: 'BUY', network: 'base', amount: '10', slippageBps: 100 } }, { nodeId: 'lend', route }] } });
+    f.live = { status: 'ready' };
+    (await settled()).add({ x: 0, y: 0 }); (await settled()).edit({ name: 'WETH dip', kind: 'PRICE_TRIGGER', threshold: '3000', token: weth });
+    expect((await settled()).link('swap')).toBeNull();
+    let c = await settled(); expect(c.card).toMatchObject({ target: 'swap', token: weth });
+    // The other order, linked first and chosen by address after: the same card. The live route is asked for that exact token.
+    c.edit({ token: undefined }); (await settled()).edit({ token: weth });
+    c = await settled(); expect(c.action).toMatchObject({ kind: 'create', disabled: false });
+    expect(f.asked.at(-1)).toMatchObject({ asset: 'TOKEN', token: weth, side: 'BUY', network: 'base', amount: '10' });
+    c.act(); await flush();
+    expect(f.create).toHaveBeenCalledExactlyOnceWith(owner, expect.objectContaining({ condition: expect.objectContaining({ asset: 'TOKEN', token: weth }), action: expect.objectContaining({ asset: 'TOKEN', token: weth }) }), expect.any(String));
+  });
+  it('an alert on a token needs no route, whatever wallet is connected', async () => {
+    const solana = { network: 'solana', mint: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', decimals: 5, symbol: 'Bonk' } as const;
+    (await settled()).add({ x: 0, y: 0 }); (await settled()).edit({ name: 'Bonk dip', kind: 'PRICE_TRIGGER', threshold: '0.00001', token: solana });
+    const c = await settled(); expect(c.action).toMatchObject({ kind: 'create', disabled: false }); expect(f.asked).toEqual([]);
+    c.act(); await flush();
+    expect(f.create).toHaveBeenCalledExactlyOnceWith(owner, expect.objectContaining({ action: null, condition: expect.objectContaining({ asset: 'TOKEN', token: solana }) }), expect.any(String));
   });
 });
 

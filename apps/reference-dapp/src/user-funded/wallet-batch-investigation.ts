@@ -91,7 +91,7 @@ export async function inspectWalletBatch(t: ChainTransport | null, input: {
     const rebuilt = eip5792.sendCallsRequest(group.chainId, owner, calls, input.batchId);
     if (request.atomicRequired !== true || lower(request.from) !== owner || !Array.isArray(request.calls) ||
         rebuilt.calls.length !== request.calls.length || !rebuilt.calls.every((c, i) => c.to === request.calls[i]!.to &&
-          c.value === request.calls[i]!.value && c.data === request.calls[i]!.data))
+          c.value === request.calls[i]!.value && (c.data ?? '0x') === (request.calls[i]!.data ?? '0x')))
       return unresolved('WALLET_BATCH_PREPARATION_UNBOUND');
     if (!input.walletStatus && input.declined) {
       const proof = await proveDeclinedBatchUnsent({ ...t, rpc: bounded(t.rpc) }, p, input.settledAt, input.now, true, { signal });

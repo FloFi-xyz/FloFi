@@ -9,6 +9,12 @@ import { useSolanaLiquidity } from '../state/solana-liquidity-store';
 import { uniswapBandInput, uniswapLiquidityDetails, uniswapLiquidityProfileFor, type UniswapLiquidityNetwork } from '../domain/uniswap-liquidity-authoring';
 import { solanaLiquidityDetails } from '../domain/solana-liquidity-authoring';
 import { priceBoundsAround, validPoolPrice } from '../domain/pool-price-bounds';
+import { canvasAmountCommand, poolEditCommand, type PoolEdit } from '../domain/canvas-action-setup';
+import { editorReducer } from '../domain/editor';
+import type { Workflow } from '../domain/initial-workflow';
+import { cryptoSelectionOf } from '../domain/crypto-action-picker';
+import { useLiveField } from '../state/live-field';
+import { usePoolContributionInputs, usePoolDraftIds } from './canvas-card-inputs';
 
 export const poolPricePresets = {
   'Estável': { lower: -0.03, upper: 0.03, extent: 0.15 },
@@ -22,25 +28,40 @@ export function poolRangeOffsets(percent: number, preset: PoolPricePreset | null
 }
 
 export type RangeReference = { price: string; quoteToken?: string; sqrtPriceX96?: string; network?: UniswapLiquidityNetwork };
-type RangeEdit = { percent: number; preset: PoolPricePreset | null; extent: number; edited: boolean; reference: RangeReference | null; reviewedKey: string | null };
-const initialRange: RangeEdit = { percent: 10, preset: null, extent: 100, edited: false, reference: null, reviewedKey: null };
+/**
+ * `edited`: the card shows this range instead of the step's own. `chosen` (P03): the owner typed, dragged or picked it; opening the Price view alone
+ * shows one without choosing it. `base`: the saved step it was shown over (null for a new pool card); any other change of that step drops it.
+ */
+type RangeEdit = { percent: number; preset: PoolPricePreset | null; extent: number; edited: boolean; chosen: boolean; base: string | null; reference: RangeReference | null; reviewedKey: string | null };
+const initialRange: RangeEdit = { percent: 10, preset: null, extent: 100, edited: false, chosen: false, base: null, reference: null, reviewedKey: null };
 type RangeContext = {
   entries: Record<string, RangeEdit>;
   reference(nodeId: string): RangeReference | null;
+  /** Whether this pool's range can be shown around a price at all: a catalog network's pool is set in ticks. */
+  priced(nodeId: string): boolean;
   refresh(nodeId: string): Promise<void>;
   edit(nodeId: string, percent: number, extent?: number): void;
   selectPreset(nodeId: string, preset: PoolPricePreset): void;
+  /** Opens the Price view on the range it last showed: nothing is chosen by it. */
+  show(nodeId: string): void;
+  /** P03: the shown range was applied with this reference price and `node` is the step it made. */
+  applied(nodeId: string, node: unknown, reference: RangeReference | null): void;
   reviewed(nodeId: string, key: string): void;
   reset(nodeId: string): void;
 };
 const Context = createContext<RangeContext | null>(null);
 const validPrice = validPoolPrice;
+/** The nearest range FloFi offers: 0.01% to 90%, in steps of 0.01%. */
+export const usablePercent = (percent: number) => Math.round(Math.min(90, Math.max(0.01, percent)) * 100) / 100;
 
 /** A shared UI editing buffer, never a second workflow or an executable range. */
 export function PoolPriceRangeProvider({ children }: { children: ReactNode }) {
   const { state, pending, dismissProposal, actionSetup, cryptoSelections } = useWorkflow();
   const uniswap = useUniswapLiquidity(), solana = useSolanaLiquidity();
-  const [entries, setEntries] = useState<Record<string, RangeEdit>>({});
+  const [stored, setEntries] = useState<Record<string, RangeEdit>>({});
+  const saved = (nodeId: string) => { const node = state.workflow.nodes.find(item => item.nodeId === nodeId); return node ? JSON.stringify(node) : null; };
+  // P03: a range shown over a step that changed since (an undo, a chat edit) is not this step's range any more, so it is never applied to it.
+  const entries = Object.fromEntries(Object.entries(stored).map(([id, entry]) => [id, entry.edited && entry.base !== saved(id) ? { ...entry, edited: false, chosen: false, reference: null, reviewedKey: null } : entry]));
   function protocol(nodeId: string) {
     const selected = actionSetup?.id === nodeId ? actionSetup.cryptoSelection : cryptoSelections[nodeId];
     if (selected?.action === 'pool') return selected.network === 'Solana Devnet' || selected.network === 'Solana' ? 'solana' : ['Base Sepolia', 'Ethereum Sepolia'].includes(selected.network) ? 'uniswap' : null;
@@ -71,7 +92,18 @@ export function PoolPriceRangeProvider({ children }: { children: ReactNode }) {
     const quoteToken = protocol(nodeId) === 'uniswap' || orca === 'Solana' ? 'USDC' : 'devUSDC';
     return price && validPrice(price.price) ? { ...(selectedNetwork ? { network: selectedNetwork } : {}), price: price.price, quoteToken, ...('sqrtPriceX96' in price ? { sqrtPriceX96: price.sqrtPriceX96 } : {}) } : null;
   }
-  return <Context.Provider value={{ entries, reference,
+  /** The reference price this edit started from, while it still belongs to this step; otherwise the current one. */
+  const held = (entry: RangeEdit, nodeId: string) => (entry.edited && entry.base === saved(nodeId) ? entry.reference : null) ?? reference(nodeId);
+  const setup = actionSetup?.action === 'pool' ? actionSetup.id : null, draftIds = usePoolDraftIds();
+  const live = [...new Set([...Object.keys(entries).filter(id => entries[id]!.edited), ...draftIds, ...Object.keys(cryptoSelections ?? {}).filter(id => cryptoSelections[id]!.action === 'pool')])]
+    .filter(id => id === setup || state.workflow.nodes.some(node => node.nodeId === id));
+  return <Context.Provider value={{ entries, reference, priced: nodeId => protocol(nodeId) !== null,
+    show(nodeId) {
+      setEntries(current => { const entry = current[nodeId] ?? initialRange; return { ...current, [nodeId]: { ...entry, extent: entry.preset ? poolPricePresets[entry.preset].extent : 100, edited: true, chosen: false,
+        base: saved(nodeId), reference: held(entry, nodeId), reviewedKey: null } }; });
+      if (pending && (pending.authoringId === nodeId || ('nodeId' in pending.command && pending.command.nodeId === nodeId))) dismissProposal();
+    },
+    applied(nodeId, node, used) { setEntries(current => current[nodeId]?.edited ? { ...current, [nodeId]: { ...current[nodeId]!, base: JSON.stringify(node), reference: used } } : current); },
     async refresh(nodeId) {
       if (reference(nodeId)) return;
       if (protocol(nodeId) === 'uniswap' && !uniswap.busy) await uniswap.fetchPrice(uniswapLiquidityProfileFor(network(nodeId) ?? 'Base Sepolia').chain);
@@ -79,18 +111,62 @@ export function PoolPriceRangeProvider({ children }: { children: ReactNode }) {
     },
     edit(nodeId, percent, extent = 100) {
       if (!Number.isFinite(percent)) return;
-      const value = Math.round(Math.min(90, Math.max(0.01, percent)) * 100) / 100;
-      setEntries(current => { const entry = current[nodeId] ?? initialRange; return { ...current, [nodeId]: { percent: value, preset: null, extent, edited: true, reference: entry.reference ?? reference(nodeId), reviewedKey: null } }; });
+      const value = usablePercent(percent);
+      setEntries(current => { const entry = current[nodeId] ?? initialRange; return { ...current, [nodeId]: { percent: value, preset: null, extent, edited: true, chosen: true, base: saved(nodeId), reference: held(entry, nodeId), reviewedKey: null } }; });
       if (pending && (pending.authoringId === nodeId || ('nodeId' in pending.command && pending.command.nodeId === nodeId))) dismissProposal();
     },
     selectPreset(nodeId, preset) {
       setEntries(current => { const entry = current[nodeId] ?? initialRange; return { ...current, [nodeId]: { ...entry, preset, extent: poolPricePresets[preset].extent,
-        percent: preset === 'Estável' ? 0.03 : entry.percent, edited: true, reference: entry.reference ?? reference(nodeId), reviewedKey: null } }; });
+        percent: preset === 'Estável' ? 0.03 : entry.percent, edited: true, chosen: true, base: saved(nodeId), reference: held(entry, nodeId), reviewedKey: null } }; });
       if (pending && (pending.authoringId === nodeId || ('nodeId' in pending.command && pending.command.nodeId === nodeId))) dismissProposal();
     },
     reviewed(nodeId, key) { setEntries(current => ({ ...current, [nodeId]: { ...(current[nodeId] ?? initialRange), reviewedKey: key } })); },
-    reset(nodeId) { if (pending && (pending.authoringId === nodeId || ('nodeId' in pending.command && pending.command.nodeId === nodeId))) dismissProposal(); setEntries(current => ({ ...current, [nodeId]: { ...(current[nodeId] ?? initialRange), edited: false, reference: null, reviewedKey: null } })); },
-  }}>{children}</Context.Provider>;
+    reset(nodeId) { if (pending && (pending.authoringId === nodeId || ('nodeId' in pending.command && pending.command.nodeId === nodeId))) dismissProposal(); setEntries(current => ({ ...current, [nodeId]: { ...(current[nodeId] ?? initialRange), edited: false, chosen: false, reference: null, reviewedKey: null } })); },
+  }}>{children}{live.map(id => <PoolLiveDraft key={id} nodeId={id}/>)}</Context.Provider>;
+}
+
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-006 (P03): what a pool card and its settings show is what the step gets. On a saved pool, the typed maxima, range, slippage
+ * and fee tier apply as one edit after a typing pause. A new pool card, a pair picked on the card and a range only shown by the Price view stay
+ * drafts that Simulate applies first; so does a pair picked in the other order than the saved step shows, whose boxes would change places under
+ * the owner's typing. While a proposal for this pool waits, nothing applies by itself. An incomplete or invalid field, a price range
+ * shown before its reference price is known, and a staged withdrawal of the position keep Simulate held. Nothing here simulates, signs or sends.
+ */
+function PoolLiveDraft({ nodeId }: { nodeId: string }) {
+  const { state, context, pending, actionSetup, amountInputs = {}, bridgeNetworkInputs = {}, cryptoSelections = {}, recipientInputs = {}, commitCanvasAmount, commitPoolEdit, stagedPosition = null } = useWorkflow();
+  const typed = usePoolContributionInputs(nodeId), range = usePoolPriceRange(nodeId);
+  const setup = actionSetup?.id === nodeId && actionSetup.action === 'pool' ? actionSetup : null, selection = setup ? undefined : cryptoSelections[nodeId];
+  const edit = typed.draft ?? {}, shown = range.edited;
+  const after = (build: () => Parameters<typeof editorReducer>[1]) => {
+    try { const command = build(), result = editorReducer(state, command, context); return result.error ? null : { command, changes: result.workflow !== state.workflow, node: result.workflow.nodes.find(node => node.nodeId === nodeId) }; }
+    catch { return null; }
+  };
+  const bounds = (() => { if (!shown) return {}; try { return poolPriceBounds(range.reference, range.percent, range.preset); } catch { return null; } })();
+  const card = bounds && setup ? { ...setup.input, ...bounds } : null;
+  const onScreen: PoolEdit = { ...edit, ...bounds };
+  const result = !bounds ? null : setup ? after(() => canvasAmountCommand(state, { ...setup, input: card! }, amountInputs, nodeId, context, bridgeNetworkInputs, cryptoSelections, recipientInputs))
+    : after(() => poolEditCommand(state.workflow, nodeId, onScreen, context, selection));
+  // What a typing pause applies: everything the owner typed or chose, never a range the Price view merely shows.
+  const chosen = setup ? null : !shown || range.chosen ? result : after(() => poolEditCommand(state.workflow, nodeId, edit, context, selection));
+  const proposed = Boolean(pending && (pending.authoringId === nodeId || 'nodeId' in pending.command && pending.command.nodeId === nodeId));
+  // The Review of exactly these fields (Enter or the card's Review) is this same edit; any other proposal for this pool is reviewed or dismissed first.
+  const own = proposed && (pending!.authoringId === nodeId || Boolean(result) && 'input' in pending!.command && 'input' in result!.command && JSON.stringify(pending!.command.input) === JSON.stringify(result!.command.input));
+  // Typed on the saved step and not applied yet: what an earlier pause already applied is not a new edit when another pair is picked.
+  const { amount: _first, secondAmount: _second, ...settings } = edit; void _first; void _second;
+  const touched = typed.typed || Object.keys(settings).length > 0 && (() => { const own = after(() => poolEditCommand(state.workflow, nodeId, settings, context)); return !own || own.changes; })();
+  const reordered = Boolean(selection && result?.node && cryptoSelectionOf(result.node)?.from !== selection.from);
+  const drafted = setup ? range.edited : Boolean(selection) || (touched || shown) && (!result || result.changes);
+  useLiveField({ card: nodeId, covers: true, draft: drafted ? JSON.stringify([setup ? card : onScreen, selection, range.chosen]) : null, valid: Boolean(result) && !stagedPosition && (!proposed || own),
+    ...!bounds && !range.reference ? { why: 'The pool price is not available yet. Wait for it, or choose Tick to keep the range in ticks.' } : {},
+    auto: !proposed && !reordered && Boolean(chosen?.changes) && (range.chosen || touched),
+    commit(pause) {
+      if (setup) return card !== null && commitCanvasAmount(nodeId, { poolInput: card }) === null;
+      const next = pause ? chosen : result;
+      if (!next?.node || !commitPoolEdit || commitPoolEdit(nodeId, next.command) !== null) return false;
+      typed.applied(next.node); range.applied(next.node);
+      return true;
+    } });
+  return null;
 }
 
 export function usePoolPriceRange(nodeId?: string) {
@@ -98,10 +174,12 @@ export function usePoolPriceRange(nodeId?: string) {
   const entry = nodeId ? context?.entries[nodeId] ?? initialRange : initialRange;
   const reference = entry.reference ?? (nodeId ? context?.reference(nodeId) ?? null : null);
   const key = JSON.stringify([entry.percent, entry.preset, reference]);
-  return { ...entry, reference, reviewCurrent: entry.reviewedKey === key,
+  return { ...entry, reference, priced: Boolean(nodeId && context?.priced(nodeId)), reviewCurrent: entry.reviewedKey === key,
     edit: (percent: number, extent?: number) => { if (nodeId) context?.edit(nodeId, percent, extent); },
     selectPreset: (preset: PoolPricePreset) => { if (nodeId) context?.selectPreset(nodeId, preset); },
     markReviewed: () => { if (nodeId) context?.reviewed(nodeId, key); },
+    show: () => { if (nodeId) context?.show(nodeId); },
+    applied: (node: Workflow['nodes'][number]) => { if (nodeId) context?.applied(nodeId, node, reference); },
     reset: () => { if (nodeId) context?.reset(nodeId); },
     refresh: async () => { if (nodeId) await context?.refresh(nodeId); },
   };

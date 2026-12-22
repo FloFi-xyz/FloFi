@@ -3,7 +3,7 @@
 import { useLocale } from '../i18n/locale';
 import { formatDisplayTokenAmount, type DisplayLanguage, type DisplayRounding } from '../domain/token-amount-display';
 
-import { useState, type FormEvent } from 'react';
+import { useContext, useEffect, useState, type FormEvent } from 'react';
 import { formatAssetAmount } from '@defi-workflow-engine/action-registry';
 import { createAuthoredTransfer, formatEth, isSolanaTransferNetwork, SOLANA_TRANSFER_NETWORKS, transferDetails, transferProfileFor, TRANSFER_NETWORKS, type RobinhoodTransferInput,
   type TransferNetwork } from '../domain/robinhood-transfer-authoring';
@@ -11,6 +11,9 @@ import { solanaTransferSymbols } from '../domain/solana-transfer-authoring';
 import { BASE_CHAIN, featuredNetworkSymbols, featuredStockSymbols, resolveNetworkAsset } from '../domain/asset-catalogs';
 import { networkIdentity } from '../domain/network-registry';
 import { useWorkflow } from '../state/workflow-store';
+import { LiveField, SettingsCardContext } from '../state/live-field';
+import { directEdit } from '../domain/direct-edit';
+import { normalizeAmountEntry, sameDecimal } from './token-amount-input';
 import { useRobinhoodTransfer } from '../state/robinhood-transfer-store';
 import { useBuild009Wallet } from '../state/build009-wallet-store';
 import { PendingExecutionNote } from './execution-concurrency-notes';
@@ -22,9 +25,20 @@ function transferCopy(text: string, network: TransferNetwork): string {
   return network === 'Robinhood Chain Testnet' ? text : text.replaceAll('Robinhood Chain Testnet', network).replaceAll('Robinhood Testnet', network).replaceAll('Robinhood', network);
 }
 
+type TransferFields = { network: TransferNetwork; asset: string; amount: string; customToken: boolean; mint: string; decimals: string; program: 'spl-token' | 'token-2022'; recipient: string };
+/** The form's fields for a saved transfer, or for a new one. */
+const fieldsOf = (existing: RobinhoodTransferInput | null): TransferFields => ({ network: existing?.network ?? 'Robinhood Chain Testnet', amount: existing?.amount ?? '0.000001',
+  asset: existing?.asset ?? 'ETH', customToken: existing?.decimals !== undefined, mint: existing?.decimals !== undefined ? existing.asset : '', decimals: existing?.decimals ?? '6',
+  program: existing?.program ?? 'spl-token', recipient: existing && existing.recipient !== 'CONNECTED_OWNER' ? existing.recipient : '' });
+function inputOf({ network, asset, amount, customToken, mint, decimals, program, recipient }: TransferFields): RobinhoodTransferInput {
+  const solana = isSolanaTransferNetwork(network), mainnet = solana || networkIdentity(network)?.catalog === true;
+  return solana ? { network, asset: customToken ? mint.trim() : asset, amount, recipient: recipient.trim(), ...customToken ? { decimals, program } : {} }
+    : { network, asset: mainnet ? asset : 'ETH', amount, recipient: mainnet && recipient.trim() ? recipient.trim() : 'CONNECTED_OWNER' };
+}
+
 export function RobinhoodTransferAuthoringForm({ nodeId, onDone, direct = false }: { nodeId?: string; onDone?: () => void; direct?: boolean }) {
   const { t: tr } = useLocale();
-  const { state, propose, dispatch } = useWorkflow(), node = state.workflow.nodes.find(n => n.nodeId === nodeId);
+  const { state, context, propose, dispatch } = useWorkflow(), node = state.workflow.nodes.find(n => n.nodeId === nodeId);
   const existing = node ? transferDetails(node as Parameters<typeof transferDetails>[0]) : null;
   const [amount, setAmount] = useState(existing?.amount ?? '0.000001'), [error, setError] = useState('');
   const [network, setNetwork] = useState<TransferNetwork>(existing?.network ?? 'Robinhood Chain Testnet');
@@ -39,10 +53,21 @@ export function RobinhoodTransferAuthoringForm({ nodeId, onDone, direct = false 
   const [recipient, setRecipient] = useState(existing && existing.recipient !== 'CONNECTED_OWNER' ? existing.recipient : '');
   const assets = solana ? [...new Set([...solanaTransferSymbols(network), asset])] : network === 'Base' ? [...new Set(['ETH', ...featuredNetworkSymbols(BASE_CHAIN), asset])]
     : mainnet ? [...new Set(['ETH', 'USDG', 'WETH', ...featuredStockSymbols(), asset])] : ['ETH'];
+  const input = inputOf({ network, asset, amount, customToken, mint, decimals, program, recipient });
+  // P03 (BUILD-FLOFI-PRODUCT-FIX-006): a saved transfer's amount applies as it is typed. Another network, asset or recipient keeps this form's own Review;
+  // Simulate then applies the whole form first, so it never runs an older transfer than the one on screen.
+  const settings = useContext(SettingsCardContext), sameTransfer = Boolean(existing) && JSON.stringify(inputOf({ ...fieldsOf(existing), amount })) === JSON.stringify(input);
+  const typed = existing && !(sameTransfer && sameDecimal(amount, existing.amount));
+  const authored = () => ({ type: 'SET_RH_TRANSFER' as const, nodeId: nodeId!, input, source: 'CANVAS' as const, baseRevision: state.workflow.revision });
+  const edit = typed ? directEdit(state, context, () => { createAuthoredTransfer(nodeId!, input); return authored(); }) : { valid: false };
+  // The amount follows the applied step (an undo, a chat edit); text that already is that amount stays as typed.
+  useEffect(() => { if (existing) setAmount(current => sameDecimal(current, existing.amount) ? current : existing.amount); }, [existing?.amount]);
+  const restore = () => {
+    const fields = fieldsOf(existing);
+    setAmount(fields.amount); setNetwork(fields.network); setAsset(fields.asset); setCustomToken(fields.customToken); setMint(fields.mint);
+    setDecimals(fields.decimals); setProgram(fields.program); setRecipient(fields.recipient); setError('');
+  };
   function submit(event: FormEvent) { event.preventDefault(); try {
-    const input: RobinhoodTransferInput = solana ? { network, asset: customToken ? mint.trim() : asset, amount, recipient: recipient.trim(),
-      ...customToken ? { decimals, program } : {} }
-      : { network, asset: mainnet ? asset : 'ETH', amount, recipient: mainnet && recipient.trim() ? recipient.trim() : 'CONNECTED_OWNER' };
     createAuthoredTransfer(nodeId ?? 'node-preview', input);
     const command = nodeId ? { type: 'SET_RH_TRANSFER' as const, nodeId, input, source: 'CANVAS' as const, baseRevision: state.workflow.revision }
       : { type: 'ADD_RH_TRANSFER' as const, input, source: 'CANVAS' as const, baseRevision: state.workflow.revision };
@@ -52,6 +77,8 @@ export function RobinhoodTransferAuthoringForm({ nodeId, onDone, direct = false 
     : solana ? 'Enter an exact positive amount and the recipient\'s Solana wallet address.'
     : mainnet ? 'Enter an exact positive amount for the selected asset and, optionally, a valid recipient address.' : 'Enter an exact positive test-ETH amount up to 0.001 with at most 18 decimal places.'); } }
   return <form className="inspector-fields" aria-label={tr(nodeId ? 'Edit Robinhood transfer' : 'Create Robinhood transfer')} onSubmit={submit}>
+    <LiveField card={nodeId} draft={typed ? JSON.stringify(input) : null} {...edit} auto={sameTransfer && (settings?.auto ?? true)} discards={settings?.auto} open={settings?.open} discard={restore}
+      commit={() => { dispatch(authored()); return true; }}/>
     <strong>{tr(mainnet ? `${network} transfer` : transferCopy('Robinhood Testnet test-ETH self-transfer', network))}</strong>
     <label>{tr("Transfer network")}<select aria-label={tr("Transfer network")} value={network} onChange={e => { const next = e.target.value as TransferNetwork; setNetwork(next);
       if (isSolanaTransferNetwork(next) !== solana) setAsset(isSolanaTransferNetwork(next) ? 'SOL' : 'ETH'); }}>
@@ -66,7 +93,7 @@ export function RobinhoodTransferAuthoringForm({ nodeId, onDone, direct = false 
       <label>{tr('Token program')}<select aria-label={tr('Token program')} value={program} onChange={event => setProgram(event.target.value as typeof program)}><option value="spl-token">SPL Token</option><option value="token-2022">Token-2022</option></select></label>
       <p>{tr('FloFi verifies the mint, decimals, token program and supported extensions on chain before signing.')}</p>
     </>}
-    <label>{tr(mainnet ? 'Transfer amount' : 'Transfer amount (test ETH)')}<input aria-label={tr(mainnet ? 'Transfer amount' : 'Transfer amount (test ETH)')} inputMode="decimal" value={amount} maxLength={40} onChange={e => setAmount(e.target.value)}/></label>
+    <label>{tr(mainnet ? 'Transfer amount' : 'Transfer amount (test ETH)')}<input aria-label={tr(mainnet ? 'Transfer amount' : 'Transfer amount (test ETH)')} inputMode="decimal" value={amount} maxLength={40} onChange={e => setAmount(normalizeAmountEntry(e.target.value))}/></label>
     {solana ? <label>{tr("Recipient")}<input aria-label={tr("Transfer recipient")} placeholder={tr("Solana address")} autoComplete="off" spellCheck={false} required value={recipient} maxLength={44} onChange={e => setRecipient(e.target.value)}/></label>
       : mainnet ? <label>{tr("Recipient (optional)")}<input aria-label={tr("Transfer recipient")} placeholder={tr("Your connected wallet")} autoComplete="off" spellCheck={false} value={recipient} maxLength={42} onChange={e => setRecipient(e.target.value)}/></label>
       : <p>{tr("Recipient: your connected owner wallet (a self-transfer), bound at Review. Only the network fee is spent. A chain execution proof, not a DeFi action.")}</p>}

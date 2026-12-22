@@ -110,6 +110,13 @@ export function groupInFlight(g: { readonly state: string; readonly strategy: st
  * clock; inside this margin a late confirmation could still execute.
  */
 export const WALLET_BATCH_SETTLE_MS = 2 * 60_000;
+/** Whether the owner's wallet refused this group's batch (a recorded fact): it no longer waits for that wallet. */
+export const refusedInWallet = (g: { readonly state: string; readonly code: string | null }) => g.state === 'PREPARED' && g.code === WALLET_BATCH_REFUSAL_RECORDED;
+/** When the run of a refused Batch Payment can be ended (its request can no longer execute), in ms; null for any other group. It is never split. */
+export function refusedPaymentEndsAt(g: { readonly state: string; readonly code: string | null; readonly validUntil: Date | string | null;
+  readonly batches?: readonly unknown[] } | null | undefined): number | null {
+  return g && refusedInWallet(g) && g.batches?.length && g.validUntil !== null ? new Date(g.validUntil).getTime() + WALLET_BATCH_SETTLE_MS : null;
+}
 /** The code an ended run's wallet batch group and its steps carry when the batch's outcome cannot be known (`walletBatchUnanswered`). */
 export const WALLET_BATCH_OUTCOME_UNKNOWN = 'WALLET_BATCH_OUTCOME_UNKNOWN';
 /**

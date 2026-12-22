@@ -40,14 +40,50 @@ import { EXECUTION_ROUTES } from './assets.ts';
  * catalog used at authoring before binding or reproducing an exact token swap. Never load for an alert or watch. */
 export async function prepareTokenCatalog(token: MarketToken): Promise<boolean> {
   if (token.network === 'solana') return true;
-  const chain = networkIdentity(token.network)?.chain;
-  const pinned = token.network === 'robinhood' ? ROBINHOOD_BASE_ASSETS : chain ? tokenListNetwork(chain)?.pinned : undefined;
-  if (pinned && catalogAsset(pinned, { address: token.mint })) return true;
-  // Only the official loader can reuse an unexpired catalog. A prior registration alone may be stale.
+  const pinned = pinnedCatalog(token.network);
+  return pinned && catalogAsset(pinned, { address: token.mint }) ? true : registerOfficialCatalog(token.network);
+}
+/** The code-pinned base assets of a catalog network: always resolvable, without a load. */
+function pinnedCatalog(network: CatalogNetworkId): AssetCatalog | null {
+  const chain = networkIdentity(network)?.chain;
+  return network === 'robinhood' ? ROBINHOOD_BASE_ASSETS : chain ? tokenListNetwork(chain)?.pinned ?? null : null;
+}
+/** Only the official loader can reuse an unexpired catalog. A prior registration alone may be stale. */
+async function registerOfficialCatalog(network: CatalogNetworkId): Promise<boolean> {
   try {
-    registerNetworkCatalog(await officialCatalog(token.network));
+    registerNetworkCatalog(await officialCatalog(network));
     return true;
   } catch { return false; }
+}
+/** The catalog networks a bound swap can name (Solana assets are bound by mint and need no catalog). */
+const CATALOG_SWAPS: readonly string[] = ['robinhood', 'base', 'arbitrum-one', 'ethereum'] satisfies CatalogNetworkId[];
+/**
+ * The same preparation for a bound action, whatever its rule observes (a recurring buy observes nothing). An EVM swap is bound by the symbol its official
+ * catalog gives the exact contract, so an instance that holds only the pinned assets could not reproduce it and would call a valid rule stale. False
+ * is a temporary catalog failure, never drift; the bound workflow hash still decides whether the action is the same one.
+ */
+export async function prepareBoundCatalog(strategy: StrategyInput | null): Promise<boolean> {
+  const single = singleStrategy(strategy);
+  if (single?.action !== 'swap' || !CATALOG_SWAPS.includes(single.network)) return true;
+  const network = single.network as CatalogNetworkId, pinned = pinnedCatalog(network);
+  return pinned && [single.inputAsset, single.outputAsset].every(symbol => catalogAsset(pinned, { symbol })) ? true : registerOfficialCatalog(network);
+}
+/**
+ * The same preparation for a Canvas workflow, before its swap nodes are read as automation steps (`automation-steps.ts`). Only a network whose swap names
+ * an asset outside the pinned ones is loaded, each once. False: a catalog could not be read, so a refusal of such a swap says nothing about it.
+ */
+export async function prepareWorkflowCatalogs(workflow: unknown): Promise<boolean> {
+  const nodes = (workflow as { nodes?: unknown } | null)?.nodes, networks = new Set<CatalogNetworkId>();
+  if (!Array.isArray(nodes) || nodes.length > 64) return true;
+  for (const node of nodes as readonly { actionType?: unknown; chainId?: unknown; inputs?: unknown }[]) {
+    const network = node?.actionType === 'asset.swap.exact-input' && typeof node.chainId === 'string' ? networkIdentity(node.chainId)?.key : undefined;
+    if (!network || !CATALOG_SWAPS.includes(network) || !Array.isArray(node.inputs)) continue;
+    const pinned = pinnedCatalog(network as CatalogNetworkId);
+    const addresses = (node.inputs as readonly { value?: { address?: unknown; asset?: { address?: unknown } } }[]).map(input => input?.value?.asset?.address ?? input?.value?.address)
+      .filter((address): address is string => typeof address === 'string');
+    if (!pinned || !addresses.every(address => catalogAsset(pinned, { address }))) networks.add(network as CatalogNetworkId);
+  }
+  return (await Promise.all([...networks].map(registerOfficialCatalog))).every(Boolean);
 }
 /** A catalog network's verified official catalog, through its gated read-only loader only (never the network's RPC or swap runtime). */
 function officialCatalog(network: CatalogNetworkId): Promise<AssetCatalog> {

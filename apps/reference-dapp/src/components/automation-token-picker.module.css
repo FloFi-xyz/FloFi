@@ -1,0 +1,53 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* The token field of an automation (automation-token-picker.tsx): Design System tokens only (light and dark from tokens.css), 44px targets on touch. */
+.picker { display: grid; gap: var(--v2-space-2); min-width: 0; color: var(--v2-ink); font: var(--v2-text-body); text-align: left; }
+.picker :is(button, input, select):focus-visible, .watch button:focus-visible, .refusal button:focus-visible { outline: 3px solid var(--v2-link); outline-offset: 2px; }
+
+.controls { display: flex; flex-wrap: wrap; gap: var(--v2-space-2); }
+.picker .control {
+  box-sizing: border-box; min-width: 0; height: 40px; padding: 0 var(--v2-space-3); appearance: auto;
+  border: 1px solid var(--v2-line); border-radius: var(--v2-radius-sm); background: var(--v2-paper); color: var(--v2-ink); font: var(--v2-text-body);
+}
+.controls select { flex: 1 1 130px; }
+.controls input { flex: 3 1 200px; appearance: none; }
+.controls input::placeholder { color: var(--v2-muted); opacity: 1; }
+
+.results { display: grid; gap: var(--v2-space-1); max-height: 264px; margin: 0; padding: 0; overflow-y: auto; overscroll-behavior: contain; list-style: none; }
+.picker .option, .chosen, .chip {
+  box-sizing: border-box; display: flex; align-items: center; gap: var(--v2-space-3); min-width: 0; min-height: 48px; padding: var(--v2-space-1) var(--v2-space-2);
+  border: 1px solid transparent; border-radius: var(--v2-radius-sm); background: transparent; color: var(--v2-ink); font: var(--v2-text-body); text-align: left;
+}
+.picker .option { width: 100%; cursor: pointer; }
+.picker .option:hover:enabled { background: var(--v2-soft); }
+.picker .option:disabled { cursor: default; color: var(--v2-muted); }
+.chosen, .chip { border-color: var(--v2-line); background: var(--v2-soft); }
+.chosen { padding: var(--v2-space-2) var(--v2-space-3); }
+.chip { max-width: 100%; }
+
+.text { flex: 1; min-width: 0; display: grid; }
+.text strong { font-weight: 600; overflow-wrap: anywhere; }
+.meta { color: var(--v2-muted); font: var(--v2-text-label); overflow-wrap: anywhere; }
+.address { color: var(--v2-muted); font: 400 12px/1.4 var(--v2-font-mono); overflow-wrap: anywhere; }
+.mark { position: relative; flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--v2-paper); font-size: 10px; }
+.mark > :global(.brand-icon) { width: 100%; height: 100%; border-radius: 50%; }
+.badge { position: absolute; right: -4px; bottom: -4px; display: grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; overflow: hidden; background: var(--v2-paper); font-size: 7px; }
+
+.watch { display: flex; flex-wrap: wrap; align-items: center; gap: var(--v2-space-2); min-width: 0; width: 100%; }
+.watch > .picker { flex: 1 1 100%; }
+.watch .add { min-height: 40px; padding: 0 var(--v2-space-4); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-pill); background: var(--v2-paper); color: var(--v2-link); font: 500 13px/1.3 var(--v2-font-sans); cursor: pointer; }
+.watch .add:hover:enabled { background: var(--v2-soft); }
+.change { flex: none; min-height: 32px; padding: 0 var(--v2-space-2); border: 0; border-radius: var(--v2-radius-pill); background: transparent; color: var(--v2-link); font: 500 13px/1.3 var(--v2-font-sans); cursor: pointer; }
+.change:hover:enabled { background: var(--v2-blue-soft); }
+.change:disabled { color: var(--v2-muted); cursor: default; }
+.note { margin: 0; color: var(--v2-muted); font: 400 13px/1.5 var(--v2-font-sans); }
+/* Always rendered, so a screen reader hears its first message; empty, it takes no room (its own height and the grid's gap). */
+.note:empty { margin-top: calc(-1 * var(--v2-space-2)); }
+.identity { margin: 0; color: var(--v2-ink); font: 400 13px/1.5 var(--v2-font-sans); overflow-wrap: anywhere; }
+.refusal { display: grid; gap: var(--v2-space-1); padding: var(--v2-space-2) var(--v2-space-3); border-radius: var(--v2-radius-sm); background: var(--v2-amber-soft); color: var(--v2-ink); font: 400 13px/1.5 var(--v2-font-sans); }
+.refusal p { margin: 0; }
+.actions { display: flex; flex-wrap: wrap; gap: var(--v2-space-1); }
+
+@media (max-width: 800px) {
+  .picker .control { height: var(--v2-target); font-size: 16px; }
+  .change, .watch .add { min-height: var(--v2-target); }
+}

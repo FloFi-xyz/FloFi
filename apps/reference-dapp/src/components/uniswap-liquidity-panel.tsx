@@ -10,7 +10,8 @@ import { createUniswapLiquidityNode, uniswapBandInput, uniswapLiquidityDetails, 
   UNISWAP_LIQUIDITY_NETWORKS, type UniswapLiquidityInput, type UniswapLiquidityNetwork } from '../domain/uniswap-liquidity-authoring';
 import { poolPriceBounds, usePoolPriceRange } from './pool-price-range';
 import { usePoolContributionInputs } from './canvas-card-inputs';
-import { TokenAmountInput } from './token-amount-input';
+import { otherUnitBounds } from '../domain/canvas-action-setup';
+import { decimalSeparatorEntry, TokenAmountInput } from './token-amount-input';
 import { formatTokenAmount } from '../domain/jupiter-authoring';
 import { useWorkflow } from '../state/workflow-store';
 import { useUniswapLiquidity } from '../state/uniswap-liquidity-store';
@@ -20,6 +21,7 @@ import { catalogLiquidityCopy, liquidityRunNetwork, robinhoodLiquidityDetails } 
 import { StockFacts } from './stock-facts';
 import { PendingExecutionNote } from './execution-concurrency-notes';
 import { walletNonceMessage } from '../domain/wallet-nonce';
+import { floFiWalletMessage } from '../wallet/flofi-signing';
 
 /** Canvas form for the canonical concentrated-liquidity node: Uniswap v3 USDC / WETH on Base Sepolia (0.05%) or Ethereum Sepolia (0.3%). */
 /** Copy is written for Base Sepolia; another network's name is substituted. Display text only. */
@@ -38,7 +40,10 @@ export function UniswapLiquidityForm({ nodeId, onDone, reviewFormId }: { nodeId?
   const [band, setBand] = useState<string | null>(null), [error, setError] = useState('');
   const bandRequest = useRef(false);
   const [bandPending, setBandPending] = useState(false);
-  const formInput = setup?.input ?? input;
+  // P03: on a saved position the card and this form type into one draft, applied to the step as it is typed (`PoolLiveDraft`).
+  const saved = existing && contributions.values ? uniswapLiquidityInputOf(existing) : null, typed = contributions.draft;
+  const formInput = setup?.input ?? (saved ? { ...saved, network: typed?.network ?? saved.network, rangeUnit: typed?.rangeUnit ?? saved.rangeUnit, lower: typed?.lower ?? saved.lower,
+    upper: typed?.upper ?? saved.upper, slippage: typed?.slippage ?? saved.slippage } : input);
   const contributionInput = contributions.values ? { ...formInput, maxUsdc: contributions.values[0]!.amount, maxWeth: contributions.values[1]!.amount } : formInput;
   const set = (patch: Partial<UniswapLiquidityInput>) => {
     if (patch.maxUsdc !== undefined) contributions.edit(0, patch.maxUsdc);
@@ -47,9 +52,13 @@ export function UniswapLiquidityForm({ nodeId, onDone, reviewFormId }: { nodeId?
     if (editsRange) range.reset();
     const next = { ...(editsRange ? effectiveInput : contributionInput), ...patch };
     if (setup) editPoolSetup(setup.id, next);
+    else if (saved) { const { maxUsdc: _usdc, maxWeth: _weth, ...fields } = patch; void _usdc; void _weth;
+      if (Object.keys(fields).length) contributions.set({ ...(editsRange ? { rangeUnit: next.rangeUnit, lower: next.lower, upper: next.upper } : {}), ...fields }); }
     else setInput(next);
     if (editsRange) setBand(null);
   };
+  /** The current price arrives after more was typed: it fills the range in over the fields as they are then. */
+  const latestSet = useRef(set); latestSet.current = set;
   async function aroundCurrent() {
     if (bandRequest.current || liquidity.busy) return;
     bandRequest.current = true; setBandPending(true);
@@ -58,7 +67,7 @@ export function UniswapLiquidityForm({ nodeId, onDone, reviewFormId }: { nodeId?
       if (!price) return;
       const derived = uniswapBandInput(price.sqrtPriceX96, 1_000, contributionInput.network);
       range.reset();
-      set({ rangeUnit: derived.rangeUnit, lower: derived.lower, upper: derived.upper });
+      latestSet.current({ rangeUnit: derived.rangeUnit, lower: derived.lower, upper: derived.upper });
       setBand(`±10% around ${price.price} USDC per WETH (block ${price.blockNumber}) → ticks ${derived.lower} to ${derived.upper} = ${derived.lowerPrice}–${derived.upperPrice} USDC per WETH.`);
     } finally { bandRequest.current = false; setBandPending(false); }
   }
@@ -90,10 +99,10 @@ export function UniswapLiquidityForm({ nodeId, onDone, reviewFormId }: { nodeId?
     <p className="muted">{tr("Uniswap v3 · ")}{tr(contributionInput.network)}{tr(" test USDC / WETH · fee ")}{tr(selected.feeTier / 10_000)}{tr("% · tick spacing ")}{tr(selected.tickSpacing)}{tr(". Maxima are limits, not amounts to spend.")}</p>
     <label>{tr("Maximum USDC (test)")}<TokenAmountInput aria-label={tr("Maximum USDC")} maxLength={40} value={contributionInput.maxUsdc} onValueChange={maxUsdc => set({ maxUsdc })}/></label>
     <label>{tr("Maximum WETH (test)")}<TokenAmountInput aria-label={tr("Maximum WETH")} maxLength={40} value={contributionInput.maxWeth} onValueChange={maxWeth => set({ maxWeth })}/></label>
-    <label>{tr("Range unit")}<select aria-label={tr("Range unit")} value={effectiveInput.rangeUnit} onChange={e => set({ rangeUnit: e.target.value as 'PRICE' | 'TICK' })}>
+    <label>{tr("Range unit")}<select aria-label={tr("Range unit")} value={effectiveInput.rangeUnit} onChange={e => { const rangeUnit = e.target.value as 'PRICE' | 'TICK'; set({ rangeUnit, ...saved ? otherUnitBounds(saved, rangeUnit) : {} }); }}>
       <option value="PRICE">{tr("Price (USDC per WETH)")}</option><option value="TICK">{tr("Tick")}</option></select></label>
-    <label>{tr("Lower ")}{tr(unit)}<input aria-label={tr("Lower bound")} inputMode="decimal" autoComplete="off" maxLength={40} value={effectiveInput.lower} onChange={e => set({ lower: e.target.value })}/></label>
-    <label>{tr("Upper ")}{tr(unit)}<input aria-label={tr("Upper bound")} inputMode="decimal" autoComplete="off" maxLength={40} value={effectiveInput.upper} onChange={e => set({ upper: e.target.value })}/></label>
+    <label>{tr("Lower ")}{tr(unit)}<input aria-label={tr("Lower bound")} inputMode="decimal" autoComplete="off" maxLength={40} value={effectiveInput.lower} onChange={e => set({ lower: decimalSeparatorEntry(e.target.value) })}/></label>
+    <label>{tr("Upper ")}{tr(unit)}<input aria-label={tr("Upper bound")} inputMode="decimal" autoComplete="off" maxLength={40} value={effectiveInput.upper} onChange={e => set({ upper: decimalSeparatorEntry(e.target.value) })}/></label>
     <button type="button" className="quiet" disabled={bandPending || liquidity.busy || !liquidity.available} onClick={() => void aroundCurrent()}>{tr(networkCopy('Use ±10% around the current Base Sepolia price', contributionInput.network))}</button>
     {band && <small role="status">{tr(band)}</small>}
     <small>{tr("Prices are aligned outward to usable ticks; the exact ticks are stored and shown again at Review.")}</small>
@@ -125,6 +134,9 @@ const messages: Record<string, string> = {
   UNISWAP_ATTEMPT_ACTIVE_OBSERVE_EXISTING: 'A transaction is still being observed. Check it before continuing.',
   UNISWAP_SUBMISSION_UNKNOWN_OBSERVE_EXISTING: 'The wallet result is unknown. Flofi is observing the network and will not send another request.',
   UNISWAP_REJECTED: 'You declined the request in your wallet. Nothing was sent.',
+  // P05: a wallet that refused the request itself (4100, 4200) is not the owner declining it.
+  UNISWAP_WALLET_UNAUTHORIZED: 'Your wallet did not authorize FloFi for this account. Reconnect the wallet, then try again.',
+  UNISWAP_WALLET_METHOD_UNSUPPORTED: 'This wallet cannot send this kind of request. Use another wallet, then try again.',
   UNISWAP_TRANSACTION_PENDING: 'The transaction is pending on Base Sepolia.', UNISWAP_TRANSACTION_NOT_OBSERVED: 'No transaction is visible yet. Observe again; nothing will be resent.',
   UNISWAP_TRANSACTION_REVERTED: 'The transaction reverted on chain; only the network fee was charged. Refresh and review before trying again.',
   // BUILD-FLOFI-FINOPS-AUTOMATED-SYNC-002: a healthy wait for finality is not a problem the owner must act on.
@@ -157,7 +169,7 @@ const messages: Record<string, string> = {
   STOCK_MULTIPLIER_CHANGED_REVIEW_REQUIRED: 'A Stock Token multiplier changed since Review. Your authorization was cleared; simulate and review again.',
   STOCK_TOKEN_NOT_DISPOSABLE: 'The official registry does not allow depositing this Stock Token right now. Nothing was signed.',
 };
-const message = (code: string | null | undefined) => !code ? null : walletNonceMessage(code) ?? messages[code] ?? null;
+const message = (code: string | null | undefined) => !code ? null : walletNonceMessage(code) ?? messages[code] ?? floFiWalletMessage(code);
 /** An amount of one pool token in its own decimals (USDC and WETH on the testnet profiles; any catalog token on Robinhood Chain). */
 // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (R06/R07): amounts at six significant digits in the reader's separators, rounded by purpose
 // (a minimum down, a fee or a maximum up, anything else to the nearest, marked "≈"). Presentation only: the record keeps base units.

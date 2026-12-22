@@ -44,7 +44,7 @@ const facts: CircleFacts = { stage: 'AUTHORIZATION', accountKind: 'SIMPLE_7702_V
   permitCap: '420000', permitNonce: '3', price: { ethUsd: '300000000000', usdcUsd: null, observedAt: '2026-11-13T12:00:00.000Z' }, surchargeBps: '1000', marginBps: '2000',
   nonce: '7', callData: erc4337.simple7702CallData([{ target: USDC, value: 0n, data: '0xa9059cbb' + '00'.repeat(64) }]),
   gas: { verificationGasLimit: '250000', callGasLimit: '200000', preVerificationGas: '150000', maxFeePerGas: '2100000000', maxPriorityFeePerGas: '100000000',
-    paymasterVerificationGasLimit: '200000', paymasterPostOpGasLimit: '40000' }, nativeRequired: '1', usdcSpend: '0', plannedStrategy: 'EVM_OWNER_STEP',
+    paymasterVerificationGasLimit: '200000', paymasterPostOpGasLimit: '40000' }, nativeRequired: '1', usdcSpend: '0', plannedStrategy: 'EVM_OWNER_STEP', preparationId: 'c'.repeat(32),
   upgrade: { delegate: erc4337.SIMPLE_7702_ACCOUNT_V0_8, chainId: 8453, nonce: '4' } };
 const CIRCLE = { ok: true, value: { groupIndex: 0, strategy: 'EVM_USER_OPERATION', chain: 'eip155:8453', feePayer: OWNER, validUntil: null, handout: null,
   prepared: { kind: 'EVM_USER_OPERATION', chainId: 8453, owner: OWNER, circle: facts, gasPayment: circleGasPayment(facts) } } };
@@ -125,8 +125,8 @@ describe('owner requirement: "Continue to step 1" for a FloFi Wallet owner-step 
     const r = click(claim(run()), 'Continue to step 1');
     await answerCard(false);
     await settled(r);
-    expect(hooks.sets).toContainEqual({ chainId: 8453, upgrade: true, maxFee: '420000' });
-    expect(server.decline).toHaveBeenCalledWith(APPROVAL, 0);
+    expect(hooks.sets).toContainEqual({ chainId: 8453, upgrade: true, maxFee: '420000', preparationId: facts.preparationId });
+    expect(server.decline).toHaveBeenCalledWith(APPROVAL, 0, facts.preparationId);
     expect(r.onProposal).toHaveBeenCalledWith(proposalOf('declined; step loaded'));
     expect(hooks.sets).toContain(1);
     expect(browser.sign).not.toHaveBeenCalled();
@@ -201,5 +201,45 @@ describe('owner requirement: "Authorize in groups" with FloFi Wallet', () => {
     await settled(r);
     expect(server.prepare).not.toHaveBeenCalled();
     expect(server.continue).not.toHaveBeenCalled();
+  });
+});
+
+describe('P05: authorizing a Batch Payment group (one operation) with FloFi Wallet', () => {
+  /** The group as planned for FloFi Wallet: one operation signed when due. */
+  const payment = () => run({ nextAction: 'OWNER_SIGNS_GROUP', groups: [{ ...run().groups[0]!, strategy: 'EVM_USER_OPERATION', signing: 'WHEN_DUE' }] as Run['groups'] });
+  const paymentFacts: CircleFacts = { ...facts, plannedStrategy: 'EVM_USER_OPERATION', atomicOnly: true };
+  const PREPARED = { ok: true, value: { ...CIRCLE.value, prepared: { ...CIRCLE.value.prepared, circle: paymentFacts } } };
+  it('"Not now": the card is the payment\'s, the server withdraws it, and no step is loaded, signed or authorized', async () => {
+    server.prepare.mockResolvedValue(PREPARED);
+    const r = click(claim(payment()), 'Authorize');
+    await answerCard(false);
+    await settled(r);
+    expect(hooks.sets).toContainEqual({ chainId: 8453, upgrade: true, maxFee: '420000', payment: true, preparationId: facts.preparationId });
+    expect(server.decline).toHaveBeenCalledExactlyOnceWith(APPROVAL, 0, facts.preparationId);
+    // The page says the payment stays unsent, never that "step 1" goes on with ETH.
+    expect(hooks.sets).toContain('payment');
+    expect(hooks.sets).not.toContain(1);
+    expect(browser.sign).not.toHaveBeenCalled();
+    expect(server.authorize).not.toHaveBeenCalled();
+    expect(server.continue).not.toHaveBeenCalled();
+  });
+  it('"Not now" for an ordinary step whose stored Circle preparation already made its group one operation: that step goes on in ETH, as its card said', async () => {
+    server.prepare.mockResolvedValue(CIRCLE);
+    const r = click(claim(payment()), 'Authorize');
+    await answerCard(false);
+    await settled(r);
+    expect(server.decline).toHaveBeenCalledExactlyOnceWith(APPROVAL, 0, facts.preparationId);
+    expect(hooks.sets).toContain(1);
+    expect(hooks.sets).not.toContain('payment');
+  });
+  it('agreed: the signatures are asked for exactly this run, then the group is authorized once', async () => {
+    server.prepare.mockResolvedValue(PREPARED);
+    const r = click(claim(payment()), 'Authorize');
+    await answerCard(true);
+    await settled(r);
+    expect(browser.sign).toHaveBeenCalledTimes(1);
+    expect(browser.sign.mock.calls[0]!.at(-1)).toEqual({ runId: RUN });
+    expect(server.authorize).toHaveBeenCalledExactlyOnceWith(APPROVAL, 0, { kind: 'EVM_USER_OPERATION', signature: SIGNATURE });
+    expect(server.decline).not.toHaveBeenCalled();
   });
 });

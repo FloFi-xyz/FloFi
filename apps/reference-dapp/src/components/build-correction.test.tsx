@@ -256,7 +256,8 @@ describe('UX-002 canonical composer projections', () => {
       expect(canvas).toContain(`aria-label="First liquidity amount (${values[0]!.token})"`);
       expect(canvas).toContain(`aria-label="Second liquidity amount (${values[1]!.token})"`);
       expect(canvas).toContain('aria-label="Liquidity range view"');
-      expect(canvas).toContain('<button type="button" aria-pressed="true">Tick</button><button type="button" aria-pressed="false">Price</button>');
+      // BUILD-FLOFI-PRODUCT-FIX-006 (P03): with no live price to show a range around, Price says why instead of taking values nothing could apply.
+      expect(canvas).toMatch(/<button type="button" aria-pressed="true">Tick<\/button><button type="button" aria-pressed="false" disabled="" title="There is no live price for this pool here[^"]*">Price<\/button>/);
       expect(canvas).not.toContain('Price strategies');
       expect(canvas).not.toMatch(/<form|Review amount|Apply amount|unquoted placeholder/);
       expect(JSON.stringify(fixture.store.state.workflow)).toBe(before);

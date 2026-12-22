@@ -135,7 +135,7 @@ export function copilotSupportsSection(scope: NetworkScope = networkScope()): st
     // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: managing the owner's existing positions, from the runtime registries (catalog Uniswap v3 deployments, the Orca pool).
     `- POSITION (the user's existing liquidity positions, read and selected by FloFi from the connected wallets): list or inspect them, collect fees and owed tokens, ` +
       `remove part of the liquidity, exit (remove all) or close: ${positionNetworksText('EN')}. Each operation is only prepared for the owner's Review and wallet signature.`,
-    '- AUTOMATION: SCHEDULED_DCA, PRICE_TRIGGER (USD below/above), DAILY_WATCH using the existing owner-confirmed Automation domain.',
+    '- AUTOMATION: SCHEDULED_DCA, PRICE_TRIGGER (USD below/above), DAILY_WATCH using the existing owner-confirmed Automation domain, for ETH, SOL, BTC or any token named by its exact network and address.',
     '- COMPOSITION: ordered sequences of the registered actions, including swaps, bridges, lending, transfers and liquidity. Each step uses its own verified runtime and fresh review; an earlier delivered token can fund a later step.',
     ...composition.length ? [`- Atomic engineering composition: ${join(composition, 'or')}.`] : [],
   ].join('\n');

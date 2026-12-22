@@ -166,6 +166,15 @@ describe('Editor batch send: the attempt is kept only once the wallet is asked t
     expect(render().run?.nextAction).toBe('OWNER_SIGNS_STEP');
     expect(walletSent).toBe(1);
   });
+  it('a refusal the server cannot continue is said in the words of what was refused', async () => {
+    for (const code of ['BATCH_PAYMENT_WALLET_REFUSED', 'WORKFLOW_RUN_FALLBACK_UNAVAILABLE']) {
+      hooks.slots = []; storage.clear();
+      browser.handout.mockReturnValue(HANDOUT);
+      browser.send.mockImplementationOnce(sendThen(async onSending => { asked(onSending); throw Object.assign(new Error('WALLET_BATCH_NOT_SENT'), { walletCode: 5760 }); }));
+      server.refusal.mockResolvedValue({ ok: false, code });
+      expect((await authorizeOnce()).error).toBe(code);
+    }
+  });
   it('a failure before wallet_sendCalls keeps nothing: the group can be authorized again and is sent then', async () => {
     for (const code of ['WALLET_WRONG_NETWORK', 'WALLET_ACCOUNT_MISMATCH']) {
       hooks.slots = []; storage.clear();

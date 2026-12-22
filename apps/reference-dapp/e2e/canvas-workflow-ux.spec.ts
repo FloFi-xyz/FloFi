@@ -233,9 +233,10 @@ test('UX-009/010 repeated Send cards retain links and the manual viewport throug
   await card.locator('.composer-action-title').click();
   await card.getByRole('textbox', { name: 'To', exact: true }).fill('0x4444444444444444444444444444444444444444');
   await card.getByRole('textbox', { name: /Source amount/ }).fill('7');
-  // A typed draft is not the workflow until it is applied (P0 workflow execution: Enter applies it directly, no Review/Apply proposal).
-  expect((await ir(page)).nodes.filter(n => n.actionType === 'asset.transfer').map(n => ({ ...n, dependencies: [] }))).toEqual(nodes);
-  await card.getByRole('textbox', { name: /Source amount/ }).press('Enter');
+  // BUILD-FLOFI-PRODUCT-FIX-006 (P03): the saved Send applies what was typed after a pause: no Enter, no blur, no Review/Apply proposal.
+  await expect.poll(async () => { const saved = (await ir(page)).nodes.find(n => n.nodeId === a!.nodeId)!;
+    return [JSON.stringify(saved.inputs).includes('"7000000"'), JSON.stringify(saved.inputs).includes('0x4444444444444444444444444444444444444444')]; }).toEqual([true, true]);
+  await expect(card.getByRole('textbox', { name: /Source amount/ })).toBeFocused();
   const changed = await ir(page); expect(changed.nodes.find(n => n.nodeId === a!.nodeId)!.dependencies).toEqual([b!.nodeId]);
   expect(changed.nodes.find(n => n.nodeId === b!.nodeId)).toEqual(b);
   await expect(page.locator(`.react-flow__edge[data-id="${b!.nodeId}-${a!.nodeId}"]`)).toBeVisible();

@@ -15,6 +15,8 @@ import { bridgeReviewChanges, REQUOTE_IN_PLACE, requotableInPlace, type BridgeRe
 import type { RouterRecord, RouterWalletDiagnostic } from '../server/router-service';
 import type { WalletSession } from '../server/wallet-session';
 import { observeWalletNonce, walletNonceRefusal } from '../domain/wallet-nonce';
+import { bindFloFiSigning } from '../wallet/flofi-wallet-channel';
+import { floFiRefusalCode, routerSigningContext } from '../wallet/flofi-signing';
 import { useSettlementSync } from './settlement-sync';
 import { okResult, probeOnce } from './capability-probe';
 import { sharedWalletSession } from './session-status';
@@ -342,6 +344,8 @@ export function RouterProvider({ children }: { children: ReactNode }) {
       setSigning(true); diagnostic.invoked = true;
       let hash: unknown;
       busyRef.current = false; setBusy(false);
+      // P05: FloFi Wallet signs only for the reviewed run it is told about (no effect on any other wallet); the testnet route has no binding.
+      bindFloFiSigning(provider, routerSigningContext(id, net));
       try { hash = await watchWalletResponse(provider, () => request('eth_sendTransaction', [tx]), () => {
         setSigning(false);
         void routerReport(net, id, { kind: 'UNKNOWN', attemptId }).then(r => { if (r.ok) acceptCurrent(r.value); }).catch(() => undefined);
@@ -380,7 +384,7 @@ export function RouterProvider({ children }: { children: ReactNode }) {
         // Review P2: a refusal at the hand-off (the wallet was never asked) is re-quoted in place too, exactly as one at begin.
         if (!diagnostic.invoked) await requoteInPlace(diagnostic.code, failure.ok ? failure.value : null);
         else if (failure.ok) acceptCurrent(failure.value);
-        throw new Error(diagnostic.code, { cause });
+        throw new Error(floFiRefusalCode(cause) ?? diagnostic.code, { cause });
       }
       if (diagnostic.invoked) {
         // The request may have reached the network: never resend, only observe.
