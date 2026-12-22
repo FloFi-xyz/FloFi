@@ -10,7 +10,7 @@ import { FloFiLogo } from '../components/flofi-logo';
 import { Icon, paths } from './icons';
 import { routePath, signInPath } from './paths';
 import { RecentRow } from './recent-row';
-import { addressConversationTaken, chooseConversation, conversationsState as conversationsStateNow, latestConversationChoice, localMatches, rememberConversation, showConversation,
+import { ACTIVE_CONVERSATION_KEY, addressConversationTaken, chooseConversation, hasPlan, conversationsState as conversationsStateNow, latestConversationChoice, localMatches, rememberConversation, showConversation,
   takeAddressConversation, useConversations, type RecentConversation } from './recents';
 import { bindConversationScope, chooseHistory, deleteRecent, dropStashedVisit, expireStashedVisit, flushConversationSync, keepVisit, loadMoreConversations, readKept,
   refreshHistory, scheduleConversationSync, searchKept, stashedVisit, stashVisitForSignIn, syncConversation, type VisitConversation } from './conversation-sync';
@@ -28,6 +28,8 @@ import { ChatStart } from './start';
 import { ProductTour } from './tour';
 import { WalletCard } from './wallet-card';
 import { ConversationHistory } from './settings';
+import { beginAnew, noteActivity, rememberWorkflow, takeArriving, visitActive } from './visit-recovery';
+import { accountScopeOf, type LastWorkflow } from '../domain/last-workflow';
 import styles from './shell.module.css';
 import pages from './pages.module.css';
 
@@ -158,8 +160,8 @@ export function AppV2Shell({ view }: { view: ShellView }) {
     if (threadId !== shown) return;
     try {
       if (hasMessages && !view.observingExecution || new URLSearchParams(location.search).has('c'))
-        sessionStorage.removeItem('flofi:active-conversation');
-      else sessionStorage.setItem('flofi:active-conversation', shown);
+        sessionStorage.removeItem(ACTIVE_CONVERSATION_KEY);
+      else sessionStorage.setItem(ACTIVE_CONVERSATION_KEY, shown);
     } catch { /* Tab storage is optional. */ }
   }, [threadId, shown, hasMessages, view.observingExecution]);
   useEffect(() => {
@@ -194,11 +196,33 @@ export function AppV2Shell({ view }: { view: ShellView }) {
       // and the address may still name a conversation the person has left since.
       if (view.pathname === '/approve') return;
       const wanted = new URLSearchParams(window.location.search).get('c');
-      if (!takeAddressConversation() || !wanted) return;
+      if (!takeAddressConversation()) return;
+      if (!wanted) { const arriving = await takeArriving(); if (arriving && status.available && status.signedIn) await comeBack(arriving); return; }
       if (status.available && CONVERSATION_ID.test(wanted)) await reopen(wanted, null); else stripAddress();
     });
   }, [pageScope]);
   const kept = conversations.entries.find(item => item.id === shown)?.persisted ?? false;
+  /**
+   * BUILD-FLOFI-PRODUCT-FIX-009 (P01): the workflow a new visit continues (`visit-recovery.ts`), under the rule a reload has above: a conversation with
+   * messages that nothing keeps is forgotten when the person leaves, unless one of its executions is followed; one the history keeps is read back
+   * from it. Written after the workspace stored this tab's Canvas in the same commit.
+   */
+  const accountScope = accountScopeOf(bootstrap), planned = hasPlan(view.workflow) || Boolean(view.drafts?.length);
+  // Turning the history off stops writing this conversation to it: from then on what this browser holds is the plan as it is now.
+  const keeping = kept && conversations.status.enabled, started = Boolean(view.workflowStarted);
+  // A lone native Bitcoin step runs on its own card, which cannot tell that it was already sent: it never comes back as one to send.
+  const resumable = planned && !view.bitcoinStep && (keeping || !hasMessages || started);
+  useEffect(() => {
+    if (threadId !== shown) return;
+    const { workflowId, revision } = view.workflow;
+    const note = () => rememberWorkflow(accountScope, { conversation: shown, workflowId, revision, kept: keeping, resumable, started });
+    const timer = window.setTimeout(note, 0);
+    window.addEventListener('pagehide', note);
+    return () => { window.clearTimeout(timer); window.removeEventListener('pagehide', note); };
+  // Every render of the workspace: a draft card's own fields (a Send's recipient) are not in the view, only in the record it stored.
+  }, [accountScope, threadId, shown, keeping, resumable, started, view]);
+  const began = planned || hasMessages || view.area !== 'chat' || Boolean(view.draft.trim()) || view.conversation.busy;
+  useEffect(() => { if (began) noteActivity(); }, [began]);
   useEffect(() => {
     if (view.pathname !== '/app' || typeof window === 'undefined') return;
     const url = new URL(window.location.href), named = url.searchParams.get('c');
@@ -304,7 +328,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
    */
   // Re-review F3: a new conversation is the person's later choice too: a reopen still reading (from a pristine conversation, whose identity a new
   // conversation keeps) then shows nothing when its read lands, and the address no longer names the conversation left (a reload starts here).
-  const newConversation = () => { if (view.pathname === '/approve') { router.push('/app'); return; } flushConversationSync(); chooseConversation(); settleRepeat(); closeCanvas(); stripAddress(); view.newConversation(); };
+  const newConversation = () => { if (view.pathname === '/approve') { beginAnew(); router.push('/app'); return; } flushConversationSync(); chooseConversation(); settleRepeat(); closeCanvas(); stripAddress(); view.newConversation(); };
   // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P03): the logo is the way home — the start of the conversation (Build 0), never the Editor the
   // workspace last showed. Nothing is reset, deleted or ended: the conversation, its plan and its Canvas stay (Recents, "Build on the canvas").
   const goHome = () => { if (view.tab !== BUILD_ENTRY) view.setTab(BUILD_ENTRY); };
@@ -333,6 +357,17 @@ export function AppV2Shell({ view }: { view: ShellView }) {
     showConversation(id);
     view.openConversation(workflow ?? ({ workflowId: workflowId ?? `workflow-${crypto.randomUUID()}`, revision: 0, nodes: [], resourceEdges: [] } as unknown as SemanticWorkflow), name);
     if (open) openCanvas(); else closeCanvas();
+  }
+  /** BUILD-FLOFI-PRODUCT-FIX-009 (P01): the kept conversation of the last visit, read back as a reload of it is, only while the person has done nothing in this one. */
+  async function comeBack({ conversation: id }: LastWorkflow) {
+    if (visitActive()) return;
+    const request = chooseConversation(), current = () => latestConversationChoice(request) && !visitActive();
+    setOpening(id);
+    const state = await readKept(id, current).finally(() => { if (latestConversationChoice(request)) setOpening(null); });
+    if (!current() || state === 'MISSING' || !state?.workflow) return;
+    showConversation(id);
+    view.openConversation(state.workflow, state.name);
+    if (state.canvas.open) openCanvas();
   }
   function openRecent(item: RecentConversation) {
     closeDrawer();

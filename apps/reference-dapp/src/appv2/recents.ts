@@ -44,11 +44,13 @@ type State = {
   readonly next: string | null;
 };
 const OFF: HistoryStatus = { available: false, erasable: false, signedIn: false, enabled: false, kept: null };
-// A reload can resume this tab's draft. A new visit and a named history
-// reopen start independently, even when localStorage holds another tab's Canvas.
+/** This tab's pointer to the conversation a reload continues. */
+export const ACTIVE_CONVERSATION_KEY = 'flofi:active-conversation';
+// A reload can resume this tab's draft. A named history reopen starts independently, and so does a new visit, unless it continues the account's
+// last workflow (`visit-recovery.ts`), never one another tab shows.
 function initialConversation() {
   try {
-    const id = sessionStorage.getItem('flofi:active-conversation');
+    const id = sessionStorage.getItem(ACTIVE_CONVERSATION_KEY);
     if (id && CONVERSATION_ID.test(id) && !new URLSearchParams(location.search).has('c') &&
         performance.getEntriesByType('navigation').some(entry => (entry as PerformanceNavigationTiming).type === 'reload')) return id;
   } catch { /* storage optional */ }

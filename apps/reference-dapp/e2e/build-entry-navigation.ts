@@ -133,6 +133,17 @@ export async function openPortfolioPositions(page: Page): Promise<Locator> {
   return section;
 }
 /**
+ * BUILD-FLOFI-PRODUCT-FIX-009 (P01): the next visit of this browser, a page of a tab without a session of its own (the last tab closed). The page shown
+ * leaves first, since it writes its tab's storage as it goes; then that storage is gone, and /app is opened by its address, never as a reload.
+ * `change` runs in between, on what the browser itself keeps.
+ */
+export async function newVisit(page: Page, change?: () => void): Promise<void> {
+  await page.goto('/flofi-logo.png');
+  if (change) await page.evaluate(change);
+  await page.evaluate(() => sessionStorage.clear());
+  await page.goto('/app');
+}
+/**
  * Hosts a component harness (the real components with explicit fixtures) on V2's Portfolio page: the page's own content is hidden and an empty
  * container, in the scope the shared component styles expect (`.app-shell .main`), takes its place.
  */

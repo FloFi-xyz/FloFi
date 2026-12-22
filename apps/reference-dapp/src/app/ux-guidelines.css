@@ -120,6 +120,10 @@
 .canvas-review-dock .review-decision-rows{display:flex;flex-direction:column}
 .canvas-review-dock .review-decision-rows>div{border-top:0;border-bottom:1px solid var(--line)}
 .canvas-review-dock .review-decision-rows>div:last-child{border-bottom:0}
+/* BUILD-FLOFI-PRODUCT-FIX-009 (P02): what the wallet will be asked for, set apart under the Review's title (the Review's own row style). */
+.review-wallet-asks{padding:0 14px;border:1px solid var(--line);border-radius:14px;background:var(--surface-raised)}
+.review-wallet-asks>.review-panel-rows>div{padding:10px 0}
+.editor-review-block .review-wallet-asks dt{font-size:14px}
 .review-ready-status{display:inline-flex;align-self:flex-start;padding:4px 12px 4px 10px;border-radius:999px;background:var(--success-surface,var(--surface-raised));color:var(--ink);font-weight:500}
 .info-hint{position:relative;display:inline-flex;align-items:center}
 .info-hint-button{display:inline-grid;place-items:center;width:24px;height:24px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--muted);cursor:pointer}

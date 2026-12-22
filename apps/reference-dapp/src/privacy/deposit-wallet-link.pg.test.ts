@@ -153,6 +153,11 @@ it('never takes a wallet another account holds, needs a recent sign-in, and neve
   expect(await store.walletAddresses(other.accountId)).toEqual([]);
   await store.revokeSession(other);
   expect(await privySignIn('', '/app', { mode: 'reauth', privateScope: scope })).toEqual({ ok: false, code: 'ACCOUNT_SESSION_REQUIRED' });
-  expect(await cloakDepositWalletStatus(scope, fresh.owner)).toBe('UNAVAILABLE');
+  // BUILD-FLOFI-PRODUCT-FIX-009 (P05): a session that ended says so (signing in is the step), never "unavailable", which a retry cannot change.
+  expect(await cloakDepositWalletStatus(scope, fresh.owner)).toBe('SIGNED_OUT');
+  await useSession(session);
   expect(await cloakDepositWalletStatus(scope, 'not an address')).toBe('UNAVAILABLE');
+  vi.stubEnv('FLOFI_CLOAK_REVISION', '');
+  expect(await cloakDepositWalletStatus(scope, fresh.owner)).toBe('UNAVAILABLE');
+  vi.stubEnv('FLOFI_CLOAK_REVISION', 'a'.repeat(40));
 });

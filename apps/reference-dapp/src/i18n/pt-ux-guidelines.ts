@@ -7,7 +7,7 @@ export const portugueseUxGuidelines: Readonly<Record<string, string>> = {
   // UX-05: the Simulate panel's next action (navigation to Execute only)
   'Continue to authorization': 'Continuar para autorização',
   // UX-03: the valid Review
-  'Review ready · valid until {0}': 'Revisão pronta · válida até {0}', 'Check your operation': 'Confira sua operação',
+  'Review ready · valid until {0}': 'Revisão pronta · válida até {0}', 'Check your operation': 'Confira sua operação', 'What your wallet will ask': 'O que sua carteira vai pedir',
   'At today\'s prices; your wallet sets the final fee.': 'Nos preços de agora; sua carteira define a taxa final.',
   'Paid by your wallet': 'Paga pela sua carteira', 'More information: {0}': 'Mais informações: {0}',
   'Access to {0}': 'Acesso ao {0}', '{0} can use it': '{0} pode usar', 'Other permissions': 'Outras permissões', 'Token access': 'Acesso a tokens',

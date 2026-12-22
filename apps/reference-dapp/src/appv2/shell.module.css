@@ -69,9 +69,14 @@
   font: var(--v2-text-body); text-align: left; text-decoration: none; white-space: nowrap; overflow: hidden; cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease, padding var(--v2-slide) var(--v2-ease);
 }
-.navItem:hover, .newConversation:hover { color: var(--v2-blue-ink); }
-.navItem[aria-current="page"], .newConversation[data-active] { background: var(--v2-blue-soft); border-color: transparent; color: var(--v2-blue-ink); font-weight: 600; }
-.newConversation { min-height: var(--v2-target); background: var(--v2-paper); border-color: var(--v2-line); font-size: 15px; font-weight: 600; }
+.navItem:hover { color: var(--v2-blue-ink); }
+.navItem[aria-current="page"] { background: var(--v2-blue-soft); border-color: transparent; color: var(--v2-blue-ink); font-weight: 600; }
+/* BUILD-FLOFI-PRODUCT-FIX-009 (P03): the sidebar's one primary action, in the primary blue (the same hover the other primary buttons have). */
+.newConversation { min-height: var(--v2-target); background: var(--v2-blue); border-color: transparent; color: var(--v2-on-blue); font-size: 15px; font-weight: 600; }
+.newConversation:hover { background: var(--v2-blue-ink); color: var(--v2-on-blue); }
+:global(:root[data-theme="dark"]) .newConversation:hover, :global([data-appv2][data-private-mode]) .newConversation:hover { background: #3553E6; }
+/* Pressed, in either theme, clearly deeper than hovered. */
+.newConversation.newConversation:active:active { background: color-mix(in srgb, var(--v2-blue) 50%, var(--v2-navy)); }
 .navItem svg, .newConversation svg { flex: none; }
 .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; transition: opacity 140ms ease; }
 /* The rail keeps every destination, by its icon (each control keeps its name). */

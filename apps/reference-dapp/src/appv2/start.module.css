@@ -115,3 +115,5 @@
 @media (max-height: 620px) {
   .column { justify-content: flex-start; padding: 16px 0; }
 }
+/* BUILD-FLOFI-PRODUCT-FIX-009 (P06): on a phone the title starts under the ghost at the top right, never behind it. */
+@media (max-width: 900px) { .root:has(> [data-private-access]) .column { padding-top: 56px; } }

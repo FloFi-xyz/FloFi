@@ -3612,6 +3612,14 @@
     "app.appv2.settings-select": {
       "path": "apps/reference-dapp/src/appv2/settings-select.test.tsx",
       "stage": "unit"
+    },
+    "app.domain.last-workflow": {
+      "path": "apps/reference-dapp/src/domain/last-workflow.test.ts",
+      "stage": "unit"
+    },
+    "app.appv2.visit-recovery": {
+      "path": "apps/reference-dapp/src/appv2/visit-recovery.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -6319,7 +6327,8 @@
         "apps/reference-dapp/src/state/live-field.tsx",
         "apps/reference-dapp/src/state/settings-amount.ts",
         "apps/reference-dapp/src/domain/direct-edit.ts",
-        "apps/reference-dapp/src/domain/typing-hold.ts"
+        "apps/reference-dapp/src/domain/typing-hold.ts",
+        "apps/reference-dapp/src/components/review-wallet-asks.tsx"
       ],
       "suites": [
         "app.components.canvas-panel-reveal",
@@ -7458,7 +7467,8 @@
         "apps/reference-dapp/src/domain/dependency-consistency.ts",
         "apps/reference-dapp/src/i18n/pt-dependency-modes.ts",
         "apps/reference-dapp/src/domain/step-content.ts",
-        "apps/reference-dapp/src/domain/execution-explanation.ts"
+        "apps/reference-dapp/src/domain/execution-explanation.ts",
+        "apps/reference-dapp/src/domain/last-workflow.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
@@ -7500,7 +7510,8 @@
         "app.server.agentic-performance",
         "app.lib.dashboard.terminal-outcomes",
         "app.domain.execution-explanation",
-        "app.domain.copilot-workflow-draft"
+        "app.domain.copilot-workflow-draft",
+        "app.domain.last-workflow"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -12026,7 +12037,9 @@
         "apps/reference-dapp/src/appv2/market-preview.module.css",
         "apps/reference-dapp/src/appv2/picker-balances.ts",
         "apps/reference-dapp/src/appv2/private-entry.module.css",
-        "apps/reference-dapp/src/appv2/private-entry.tsx"
+        "apps/reference-dapp/src/appv2/private-entry.tsx",
+        "apps/reference-dapp/src/appv2/visit-recovery.ts",
+        "apps/reference-dapp/src/appv2/automation-shortcut.tsx"
       ],
       "suites": [
         "app.appv2.agents",
@@ -12055,7 +12068,8 @@
         "app.appv2.market-preview",
         "app.appv2.processing-shimmer",
         "app.appv2.picker-balances",
-        "app.appv2.settings-select"
+        "app.appv2.settings-select",
+        "app.appv2.visit-recovery"
       ],
       "gaps": [
         "V2 browser coverage at /app includes every customer journey: network selection, wallet isolation, Chat, Automation, Canvas authoring, swap, lending, liquidity positions, batch signing, execution history, portfolio and preferences. Tests tagged @rollback exercise only the previous shell's header, drawer, toolbar, Build 0 entry, Dashboard pages and pixel baselines; they are not V2 evidence, and neither are the /approve, /admin and /__engineering profiles. V2 has no pixel baselines, and its Portfolio page has unit suites and one browser journey, not the previous Dashboard's component harness.",

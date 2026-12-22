@@ -397,6 +397,51 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     networkGuard.assertClean();
   });
 
+  /** BUILD-FLOFI-PRODUCT-FIX-009 (P04): the clock on the Canvas is a second way to the one card "Add step" adds, never a second card. */
+  test('Canvas Automation card: the clock shortcut opens the one card and brings it into view, on a desktop and on a phone', async ({ page, networkGuard }) => {
+    const owner = createTestWallet();
+    await installJourneyWallet(page, [owner], { chain: '0x14a34' });
+    await openV2Canvas(page);
+    const card = page.locator('.react-flow__node-automation');
+    const clock = page.locator('[data-automation-shortcut]');
+    const inView = () => card.evaluate(node => { const box = node.getBoundingClientRect(), canvas = node.closest('.build-flow-surface')!.getBoundingClientRect();
+      return box.top >= canvas.top - 1 && box.bottom <= canvas.bottom + 1 && box.left >= canvas.left - 1 && box.right <= canvas.right + 1; });
+    await expect(clock).toHaveAccessibleName('Add automation');
+    // The design system's round control in the primary blue, at the Canvas's top right, inside it; its tooltip says the same words.
+    expect(await clock.evaluate(button => { const style = getComputedStyle(button), box = button.getBoundingClientRect(); return [box.width, box.height, parseFloat(style.borderTopLeftRadius) >= 20, style.backgroundColor, style.color]; }))
+      .toEqual([40, 40, true, 'rgb(35, 67, 217)', 'rgb(255, 255, 255)']);
+    await clock.hover();
+    await expect(page.locator('[data-automation-shortcut] + [aria-hidden]')).toHaveText('Add automation');
+    await expect(page.locator('[data-automation-shortcut] + [aria-hidden]')).toHaveCSS('visibility', 'visible');
+    await clock.click();
+    await expect(card).toHaveCount(1);
+    await expect.poll(inView).toBe(true);
+    // The same option stays in "Add step", which adds no second one; the clock now shows the card.
+    await page.getByRole('button', { name: 'Add step', exact: true }).click();
+    await expect(page.getByRole('menuitem', { name: 'Automation', exact: true })).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(clock).toHaveAccessibleName('Show the automation card');
+    // Out of view (the Canvas dragged away), one press brings it back; repeated presses never add another.
+    const canvas = (await page.locator('.build-flow-surface').boundingBox())!;
+    await page.mouse.move(canvas.x + canvas.width - 80, canvas.y + 300);
+    await page.mouse.down({ button: 'middle' });
+    await page.mouse.move(canvas.x + 20, canvas.y + 320, { steps: 8 });
+    await page.mouse.up({ button: 'middle' });
+    await expect.poll(inView).toBe(false);
+    await clock.dblclick();
+    await expect.poll(inView).toBe(true);
+    await expect(card).toHaveCount(1);
+    // On a phone it keeps its place and size of touch, whole on screen.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await clock.click();
+    await expect.poll(inView).toBe(true);
+    expect(await clock.evaluate(button => { const box = button.getBoundingClientRect(); return box.left >= 0 && box.right <= innerWidth && box.width === box.height; })).toBe(true);
+    await expect(card).toHaveCount(1);
+    // The card's own sign-in message (no authority over funds) is all the wallet may be asked, as for the card "Add step" opens.
+    expect((await walletRequests(page)).filter(method => SIGNING.includes(method))).toEqual([]);
+    networkGuard.assertClean();
+  });
+
   test('Canvas Automation card: opens an automation made on the Automations page and reviews its proposal through /approve', async ({ page, networkGuard }) => {
     test.setTimeout(120_000);
     const owner = createTestWallet();

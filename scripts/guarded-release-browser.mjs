@@ -55,8 +55,9 @@ const definitions = [
   ['execution-continuity-1', ['chat-sequence.spec.ts'], executionContinuity],
   ['execution-continuity-2', ['workflow-ux-execution.spec.ts', 'chat-assistant.spec.ts'], executionContinuity],
   ['execution-continuity-3', ['execution-continuity.spec.ts', 'conversational-workflow.spec.ts', 'locale-journey.spec.ts'], executionContinuity],
-  // With tab storage cleared the rollback shell restores the Canvas. V2 checks wallet history in execution-continuity-3.
-  ['execution-continuity-new-visit', ['execution-continuity.spec.ts', '--grep', 'production regression: same MetaMask|lost second wallet response'], executionContinuity],
+  // BUILD-FLOFI-PRODUCT-FIX-009 (P01): a new browser visit (tab storage gone) gets its workflow back on V2's Canvas, with its run's status, and never one
+  // another tab, account or later conversation superseded.
+  ['execution-continuity-new-visit', ['execution-continuity.spec.ts', 'visit-recovery.spec.ts', '--grep', 'production regression: same MetaMask|lost second wallet response|new visit'], executionContinuity],
   // BUILD-AUTOMATION-001: Automations (fixture price source, test clock) into the owner's /approve → Simulate → Review; never a transaction.
   // Public product presentation and network catalog. Only a loopback Base catalog and disposable database.
   ['product-v2', ['product-v2.spec.ts'], { FLOFI_E2E_NETWORK_SCOPE: 'PUBLIC_MAINNET', GRYLOO_BASE_MAINNET_E2E: 'MOCKED_LOOPBACK_ONLY',
@@ -221,9 +222,9 @@ const definitions = [
   ['flight', ['--config', 'playwright.flight.config.ts'], { TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
 ];
 // Rollback profiles: the only ones whose server draws /app with the previous shell (FLOFI_APP_SURFACE=legacy, the documented rollback of
-// docs/deploy/RELEASE-V2-OFFICIAL.md). They run the tests tagged @rollback, which assert that shell's own controls and geometry, and the
-// Canvas it restores for a new visit, so they certify that the rollback still works. Every customer journey runs on V2, the default.
-const rollback = new Set(['rollback-default-product', 'rollback-pages', 'rollback-canvas-cta', 'rollback-canvas-tools', 'rollback-owner-history', 'rollback-auth-wallets', 'execution-continuity-new-visit']);
+// docs/deploy/RELEASE-V2-OFFICIAL.md). They run the tests tagged @rollback, which assert that shell's own controls and geometry, so they
+// certify that the rollback still works. Every customer journey runs on V2, the default.
+const rollback = new Set(['rollback-default-product', 'rollback-pages', 'rollback-canvas-cta', 'rollback-canvas-tools', 'rollback-owner-history', 'rollback-auth-wallets']);
 const composition = [['composition-provenance', ['release-composition-provenance.spec.ts'], {}]];
 
 // Critical tier, run before every other browser profile in all CI systems (GitHub Actions: right after the build, before the unit,

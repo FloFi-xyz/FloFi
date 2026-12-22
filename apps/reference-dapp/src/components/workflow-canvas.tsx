@@ -31,6 +31,7 @@ import { editorReducer, resolveCanvasRemoval } from '../domain/editor';
 import { checkConnection, connectionEnd, handleHitScale } from '../domain/canvas-connect';
 import { AUTOMATION_CARD_ID, useCanvasAutomation } from '../state/canvas-automation';
 import { AutomationCardNode } from './canvas-automation-card';
+import { AutomationShortcut } from '../appv2/automation-shortcut';
 import { CANVAS_ACTIONS, canvasAddCommand, type CanvasAction } from '../domain/canvas-authoring';
 import { BATCH_PAYMENT_MAX_RECIPIENTS, BATCH_PAYMENT_MIN_RECIPIENTS, BATCH_PAYMENT_NETWORKS, BATCH_PAYMENT_SOLANA_NETWORK, batchPaymentAssetChoices, batchPaymentChain,
   batchPaymentNetworkChange, batchDraftWithSavedAsset, checkBatchPaymentDraft, defaultBatchPaymentDraft, savedBatchPayment, type BatchPaymentInput } from '../domain/batch-payment-authoring';
@@ -1526,6 +1527,8 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
   const networkPending = Boolean(overview && overview.count > 0 && overview.networks.length === 0);
   const stepper = useEditorStepper();
   const presentHead = useContext(CanvasHeadContext);
+  // V2's Canvas only (the previous shell keeps its own rail), and never in private mode, whose steps cannot be automated.
+  const automationShortcut = Boolean(presentHead && !privateMode && automation?.available);
   // APPV2: with a header presentation, the selection tools are drawn in the header of the selected step card (`CardHeadToolsContext`, the card
   // marked `selected`); a selection without such a card (several cards and none of them the selected one, or another kind of card) keeps them
   // in the toolbar above it.
@@ -1608,8 +1611,10 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
         <InsertionViewport workflowId={workflow.workflowId} ids={privateMode ? localSlots.map(node => node.id) : [...composerActions(workflow).map(node => node.nodeId), ...automationNodes.map(node => node.id)]} padding={fitPadding}/><HandleHitArea/>{!privateMode && <><CanvasFocus onFocus={id => selectNodes([id], id)}/><CanvasChatHighlight/></>}
         <Background {...CANVAS_BACKGROUND}/><DarkSpotlight/><CanvasNavigator fitViewOptions={{ padding: fitPadding }} position="bottom-right" onViewportChange={rememberView} onFit={privateMode ? () => {} : forgetCanvasViewport}/><PanelRevealer/>
         {/* BUILD-FLOFI-PRIVATE-EXPERIENCE-002 (P03): the same ghost enters private mode and, active, leaves it. */}
-        {PrivateEntry && <Panel position="top-right" className="private-workflow-tools ph-no-capture nodrag nowheel nopan">
-          <Suspense fallback={null}><PrivateEntry canvas/></Suspense>
+        {/* BUILD-FLOFI-PRODUCT-FIX-009 (P04): beside it, on V2's Canvas, the clock opens the same Automation card as "Add step". */}
+        {(PrivateEntry || automationShortcut) && <Panel position="top-right" className="private-workflow-tools canvas-shortcuts ph-no-capture nodrag nowheel nopan">
+          {automationShortcut && <AutomationShortcut present={Boolean(automation?.card)} disabled={runActive} add={addAutomationCard}/>}
+          {PrivateEntry && <Suspense fallback={null}><PrivateEntry canvas/></Suspense>}
         </Panel>}
         {/* BUILD UX POLISH 004 (UXA-02): mouse wheel zooms at the cursor; lists in cards scroll; the page and chat keep their own scrolling. */}
         <CanvasWheelNavigation onViewportChange={rememberView}/>

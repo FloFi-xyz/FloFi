@@ -18,6 +18,7 @@ import { forgetPrivySolanaWallet, forgetWalletSelection } from '../wallet/wallet
 import { beginPageExit } from './page-exit';
 import { invalidateSavedRecipients } from '../state/saved-recipients-store';
 import { conversationStorage, forgetConversations } from '../domain/conversation-persistence';
+import { forgetLastWorkflows, visitStorage } from '../domain/last-workflow';
 import type { FloFiPrivy } from './privy-context';
 
 /** How long Disconnect waits for each browser-side step (wallet close, Privy logout) before moving on. */
@@ -38,6 +39,8 @@ export async function disconnectToLogin(privy: Pick<FloFiPrivy, 'logout'> | null
   // HOTFIX-P1-CHAT-RECOVERY: this tab's kept FloFi conversations belong to the account that is signing out: removed, never shown to the next
   // one. The leaving page writes none again (`writeConversation` stops once `beginPageExit` ran).
   forgetConversations(conversationStorage());
+  // BUILD-FLOFI-PRODUCT-FIX-009 (P01): and the last workflow a new visit would continue.
+  forgetLastWorkflows(visitStorage());
   await bounded(() => closeWallet?.());
   // BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001: a remembered FloFi wallet (this account's) is forgotten too, so the next person never inherits it.
   const remembered = walletPreference();

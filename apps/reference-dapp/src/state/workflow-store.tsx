@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 import { forgetAaveReserves } from './aave-reserve-reads';
-import { ConversationBindingContext } from './conversation-binding';
+import { ConversationBindingContext, HYDRATING_CONVERSATION } from './conversation-binding';
 import { LiveFieldsContext, type HeldField } from './live-field';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useReducer, useRef, useState, useMemo, type Dispatch, type ReactNode } from 'react';
 import { BaseObservationError, createReviewContext, lintWorkflow, reviewContextForChain, type ReviewContext, type ReviewResult } from '@defi-workflow-engine/reference-linter';
@@ -26,7 +26,7 @@ import { actionReviewValue, amountEditNeedsReview, DIRECT_EDIT_ACTIONS } from '.
 import { singleAmountProposalTarget } from '../domain/composer-presentation';
 import { createCryptoActionNode, type CryptoActionInput, type CryptoSelection, type CryptoSelections } from '../domain/crypto-action-picker';
 import { isPristineDraft } from '../domain/initial-workflow';
-import { compositionWorkflow, fundingAllocations, sameStepKeys, sameStepNode, sequenceCursor, sequenceOrder, stepNodeKey, stepRuntimeWorkflow, validCompletions, workflowSequence, type CompletedStep, type SequenceStep, type WorkflowSequence } from '../domain/workflow-sequence';
+import { compositionWorkflow, fundingAllocations, sameStepKeys, sameStepNode, sequenceCursor, sequenceOrder, stepAssets, stepNodeKey, stepRuntimeWorkflow, validCompletions, workflowSequence, type CompletedStep, type SequenceStep, type WorkflowSequence } from '../domain/workflow-sequence';
 import { proveCompletions, SEQUENCE_RUN_STORAGE_KEY, storedCompletions, type StoredCompletion } from '../domain/sequence-restore';
 import { editorStorage, persistEditor, readPersistedEditor } from '../domain/editor-persistence';
 import { dependencyStates, heldDependencyIssue } from '../domain/dependency-consistency';
@@ -103,7 +103,7 @@ type Store = { restorationEpoch: number;
   commitCanvasAmount(id: string, options?: { readonly pause?: boolean; readonly poolInput?: UniswapLiquidityInput }): string | null;
   /** P03: applies a saved pool step's typed fields (`poolEditCommand`) at once, together with a pair or network picked on its card. Null once applied. */
   commitPoolEdit?(id: string, command: Command): string | null;
-  restoreLendingCanvas(workflow:SemanticWorkflow):void; restoreSolanaCompositionCanvas(workflow: SemanticWorkflow): void; restoreLiquidityCanvas(workflow: SemanticWorkflow): void; restoreWorkflow(workflow: SemanticWorkflow): void; adoptDraftIdentity(workflowId: string): void;
+  restoreLendingCanvas(workflow:SemanticWorkflow):void; restoreSolanaCompositionCanvas(workflow: SemanticWorkflow): void; restoreLiquidityCanvas(workflow: SemanticWorkflow): void; restoreWorkflow(workflow: SemanticWorkflow, again?: boolean): void; adoptDraftIdentity(workflowId: string): void;
   /**
    * BUILD-FLOFI-PRODUCT-UX-001: a run persisted in this browser that may put its workflow back on the untouched Canvas is being read. Until it
    * settles the Canvas shows a neutral surface, never the empty "Start your workflow" state it would replace a moment later.
@@ -175,8 +175,17 @@ type Store = { restorationEpoch: number;
    * BUILD AAVE-V3-EXPANSION-001: after a refresh the sequence's completed steps are re-proven from their runtimes' records. While that check runs,
    * or when a record could not be read, the next step is withheld (`status`, 1-based `step`): it may already have run. `retry` checks again;
    * `discard` drops the unverifiable record on the owner's explicit choice, after which that step is offered as not yet run.
+   * BUILD-FLOFI-PRODUCT-FIX-009 (P01): on the product Canvas also the action of a one-action workflow, until this visit shows its run (`followSoleRun`);
+   * COMPLETED: its record proves it, and it is not offered again until the owner asks for it again (a saved plan opened, `restoreWorkflow` with `again`; a
+   * position operation prepared). `kind` and `runKey`: the run in question.
    */
   sequenceRestore: SequenceRestore | null;
+  /**
+   * BUILD-FLOFI-PRODUCT-FIX-009 (P01): the run a one-action workflow shows (its runtime and run id), remembered from its first wallet request as its
+   * completion already is: a later visit that cannot read that run withholds the action instead of offering it as new. `open` false: it ended without
+   * completing, so nothing is left to withhold.
+   */
+  followSoleRun(kind: string, runKey: string, open: boolean): void;
   /**
    * BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001: records that a one-action workflow's own run is final and every action of it reconciled (its durable
    * record). An action the owner adds afterwards makes the workflow a sequence whose first step is this executed action: only the new step is
@@ -209,8 +218,14 @@ export function batchDraftHolds(id: string, entry: BatchDraftEntry, setup: Batch
 const sameBatchInput = (a: BatchPaymentInput, b: BatchPaymentInput) => JSON.stringify(normalizeBatchPaymentDraft(a)) === JSON.stringify(normalizeBatchPaymentDraft(b));
 /** A step's own reconciled run: delivered amount, durable run id, runtime and the wallet that executed it (from its record). */
 export type StepCompletion = { readonly received: string | null; readonly runKey: string | null; readonly kind?: string; readonly owner?: string | null };
-export type SequenceRestore = { readonly status: 'CHECKING' | 'UNVERIFIED'; readonly step: number; retry(): void; discard(): void };
-type RestoreState = { readonly workflowId: string; readonly status: 'CHECKING' | 'UNVERIFIED'; readonly pointers: readonly StoredCompletion[]; readonly proven: number };
+export type SequenceRestore = { readonly status: 'CHECKING' | 'UNVERIFIED' | 'COMPLETED'; readonly step: number; readonly kind: string; readonly runKey: string; retry(): void; discard(): void };
+type RestoreState = { readonly workflowId: string; readonly status: SequenceRestore['status']; readonly pointers: readonly StoredCompletion[]; readonly proven: number };
+/** The action of a one-action workflow as the single step its own run is proven for. Only to read that run back: it is never a sequence to execute. */
+function soleStep(workflow: Workflow): WorkflowSequence | null {
+  const actions = sequenceOrder(workflow), node = actions[0];
+  if (actions.length !== 1 || !node || compositionWorkflow(workflow)) return null;
+  return { steps: [{ index: 0, nodeId: node.nodeId, chainId: node.chainId, ...stepAssets(node), fundedBy: null, funding: [], projection: workflow }] };
+}
 /** The sequence as the shell, chat and Review present it. `cursor` is the step its runtime serves now; `finished` once every step reconciled. */
 export type SequenceView = { readonly steps: WorkflowSequence['steps']; readonly cursor: number; readonly current: SequenceStep; readonly completed: readonly CompletedStep[];
   /** The amount a funded current step spends (native units), or null when it spends its authored amount. */ readonly bound: string | null;
@@ -395,7 +410,7 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
   const persistenceRead = useRef(false);
   const [persistenceReady, setPersistenceReady] = useState(false);
   useEffect(() => {
-    if (!persistCanvas || persistenceRead.current || binding?.id === 'cnv-hydrating') return;
+    if (!persistCanvas || persistenceRead.current || binding?.id === HYDRATING_CONVERSATION) return;
     persistenceRead.current = true;
     const stored = conversationBound && !thread ? null : readPersistedEditor(editorStorage(conversationBound), thread);
     if (stored?.workflow) { dispatchHistory({ type: 'RESTORE_PERSISTED_CANVAS', workflowId: stored.workflowId, workflow: stored.workflow,
@@ -591,39 +606,54 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
   useEffect(() => {
     if (!sequenceRun.workflowId || !sequenceRun.completed.some(done => done.kind && done.runKey)) return;
     // Pointers still being re-proven are kept as they are: a partial proof never shortens what storage remembers.
-    if (restoreRef.current?.workflowId === sequenceRun.workflowId) return;
+    if (restoreRef.current?.workflowId === sequenceRun.workflowId && restoreRef.current.status !== 'COMPLETED') return;
     const stored = { workflowId: sequenceRun.workflowId, completed: sequenceRun.completed.filter(done => done.kind && done.runKey)
       .map(done => ({ nodeId: done.nodeId, node: done.node, kind: done.kind, runKey: done.runKey, received: done.received })) };
     try { localStorage.setItem(SEQUENCE_RUN_STORAGE_KEY + sequenceRun.workflowId, JSON.stringify(stored)); } catch { /* storage is optional; the step stays done this visit */ }
   }, [sequenceRun]);
+  /** The one-action workflow whose own run this visit has shown: while it stays on the Canvas its runtime presents it, never a check of the stored pointer. */
+  const soleRunShown = useRef<string | null>(null);
+  /** The one-action workflow its owner asked to run again: a run its record proves completed does not withhold it (one that cannot be read still does). */
+  const askedAgain = useRef<string | null>(null);
+  const offerAgain = useCallback((workflowId: string) => {
+    askedAgain.current = workflowId;
+    setRestore(current => current?.workflowId === workflowId && current.status === 'COMPLETED' ? null : current);
+    // Offered as not yet run. A step added to it instead continues after the stored run, proven again then.
+    if (!sequenceRef.current.sequence) setSequenceRun(run => run.workflowId === workflowId && run.completed.length ? { workflowId, completed: [] } : run);
+  }, []);
   const proveStored = useCallback((workflowId: string, pointers: readonly StoredCompletion[], isCancelled: () => boolean) => {
-    const { sequence: current, workflow } = sequenceRef.current;
+    const { sequence, workflow } = sequenceRef.current, current = sequence ?? soleStep(workflow);
     if (!current || workflow.workflowId !== workflowId) return;
     setRestore({ workflowId, status: 'CHECKING', pointers, proven: 0 });
     const settle = (proven: readonly CompletedStep[], unreadable: boolean) => {
       // A check that outlived its workflow (another one is open now) changes nothing.
-      if (isCancelled() || sequenceRef.current.workflow.workflowId !== workflowId) return;
+      if (isCancelled() || sequenceRef.current.workflow.workflowId !== workflowId || !sequence && soleRunShown.current === workflowId) return;
+      // Completed, and its owner asked for it again (a saved plan, a position operation): nothing to withhold.
+      if (!sequence && !unreadable && askedAgain.current === workflowId) { setRestore(null); return; }
       if (proven.length) setSequenceRun(run => run.workflowId === workflowId && run.completed.length > proven.length ? run : { workflowId, completed: proven });
-      setRestore(unreadable ? { workflowId, status: 'UNVERIFIED', pointers, proven: proven.length } : null);
+      setRestore(unreadable || !sequence && proven.length ? { workflowId, status: unreadable ? 'UNVERIFIED' : 'COMPLETED', pointers, proven: proven.length } : null);
     };
     void proveCompletions(pointers, workflow, current, readSequenceRecord).then(({ proven, unreadable }) => settle(proven, unreadable), () => settle([], true));
   }, []);
   useEffect(() => {
-    const workflowId = state.workflow.workflowId;
-    if (!sequenceRef.current.sequence || sequenceRef.current.completed.length) return;
+    const workflowId = state.workflow.workflowId, alone = !sequenceRef.current.sequence;
+    if (soleRunShown.current !== workflowId) soleRunShown.current = null;
+    if (alone && (!persistCanvas || soleRunShown.current === workflowId) || sequenceRef.current.completed.length) return;
     let pointers: ReturnType<typeof storedCompletions>;
     try { pointers = storedCompletions(JSON.parse(localStorage.getItem(SEQUENCE_RUN_STORAGE_KEY + workflowId) ?? 'null'), workflowId); } catch { return; }
-    if (!pointers.length) return;
+    // A single card run as a workflow run is followed from that run's own record, whatever can be read here.
+    if (!pointers.length || alone && pointers[0]!.kind === 'workflow-run') return;
     let cancelled = false;
     proveStored(workflowId, pointers, () => cancelled);
     return () => { cancelled = true; setRestore(current => current?.workflowId === workflowId && current.status === 'CHECKING' ? null : current); };
-  }, [state.workflow.workflowId, sequence === null, proveStored]);
+  }, [state.workflow.workflowId, sequence === null, proveStored, persistCanvas]);
   const sequenceRestore = useMemo((): SequenceRestore | null => {
-    if (!restore || restore.workflowId !== state.workflow.workflowId || !sequence) return null;
+    const steps = (sequence ?? soleStep(state.workflow))?.steps;
+    if (!restore || restore.workflowId !== state.workflow.workflowId || !steps || sequence && restore.status === 'COMPLETED') return null;
     // The step the unproven pointer covers is withheld only while it still describes that step (an edited step is a new action).
-    const index = completed.length, pointer = restore.pointers[index], step = sequence.steps[index], node = step && state.workflow.nodes.find(item => item.nodeId === step.nodeId);
+    const index = completed.length, pointer = restore.pointers[index], step = steps[index], node = step && state.workflow.nodes.find(item => item.nodeId === step.nodeId);
     if (!pointer || !step || !node || pointer.nodeId !== step.nodeId || !sameStepNode(pointer.node, node)) return null;
-    return { status: restore.status, step: index + 1,
+    return { status: restore.status, step: index + 1, kind: pointer.kind, runKey: pointer.runKey,
       retry: () => { if (restoreRef.current?.status === 'UNVERIFIED') proveStored(restore.workflowId, restore.pointers, () => false); },
       discard: () => {
         const current = restoreRef.current;
@@ -655,6 +685,17 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
         return kept.received === done.received || done.received === null ? run : { ...run, completed: [{ ...kept, received: done.received }, ...run.completed.slice(1)] };
       return { workflowId: workflow.workflowId, completed: [done] };
     });
+  }, []);
+  const followSoleRun = useCallback((kind: string, runKey: string, open: boolean) => {
+    const { workflow } = sequenceRef.current, { workflowId } = workflow, step = soleStep(workflow)?.steps[0], node = step && workflow.nodes.find(item => item.nodeId === step.nodeId);
+    if (!node) return;
+    soleRunShown.current = workflowId;
+    setRestore(current => current?.workflowId === workflowId ? null : current);
+    try {
+      const key = SEQUENCE_RUN_STORAGE_KEY + workflowId, same = storedCompletions(JSON.parse(localStorage.getItem(key) ?? 'null'), workflowId)[0]?.runKey === runKey;
+      if (open && !same) localStorage.setItem(key, JSON.stringify({ workflowId, completed: [{ nodeId: node.nodeId, node: stepNodeKey(node), kind, runKey, received: null }] }));
+      else if (!open && same) localStorage.removeItem(key);
+    } catch { /* storage is optional: the runtime's own pointer still names the run */ }
   }, []);
   const executedNodeIds = useMemo(() => sequenceRun.workflowId !== state.workflow.workflowId ? []
     : sequenceRun.completed.filter(done => state.workflow.nodes.some(node => node.nodeId === done.nodeId && sameStepNode(done.node, node))).map(done => done.nodeId),
@@ -737,8 +778,9 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     dispatchHistory({ type: 'COMMAND', command, context });
     setPending(null);
     setStagedPosition(staged => stagedPositionOf(command, preview.workflow, (staged?.serial ?? 0) + 1));
+    if (staging) offerAgain(preview.workflow.workflowId);
     return { ok: true, before: current.workflow, expected: preview.workflow };
-  }, [context, setStagedPosition]);
+  }, [context, setStagedPosition, offerAgain]);
   const commitChatCommand = useCallback((command: Command): ChatCommit => command.source !== 'CHAT' ? { ok: false, error: 'CHAT_COMMAND_REQUIRED' }
     // P04: a drafted step is added in the draft's order; the earlier card's amount comes first (on the Canvas or here).
     : chatStepOutOfOrder(historyRef.current, command) ? { ok: false, error: CHAT_DRAFT_ORDER } : commitCommand(command), [commitCommand]);
@@ -1002,7 +1044,7 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     holdField(readyDraft.id, null); // applied: the next render already has nothing drafted
     return true;
   };
-  return <Context.Provider value={{ restorationEpoch, browserCanvasId, state, dispatch, context, restoreLendingCanvas, restoreSolanaCompositionCanvas, restoreLiquidityCanvas, adoptDraftIdentity: workflowId => dispatchHistory({ type: 'ADOPT_DRAFT_IDENTITY', workflowId }), restoreWorkflow: workflow => { setRestorationEpoch(n => n + 1); setPending(null); setStagedPosition(null); clearBatchDrafts(); dispatchHistory({ type: 'RESTORE_WORKFLOW', workflow }); },
+  return <Context.Provider value={{ restorationEpoch, browserCanvasId, state, dispatch, context, restoreLendingCanvas, restoreSolanaCompositionCanvas, restoreLiquidityCanvas, adoptDraftIdentity: workflowId => dispatchHistory({ type: 'ADOPT_DRAFT_IDENTITY', workflowId }), restoreWorkflow: (workflow, again = false) => { if (again) offerAgain(workflow.workflowId); setRestorationEpoch(n => n + 1); setPending(null); setStagedPosition(null); clearBatchDrafts(); dispatchHistory({ type: 'RESTORE_WORKFLOW', workflow }); },
     canvasRestoring: pendingRestorations > 0, trackCanvasRestoration,
     createNewWorkflow: () => { setRestorationEpoch(n => n + 1); setNewWorkflow(true); setPending(null); setStagedPosition(null); clearBatchDrafts(); dispatchHistory({ type: 'NEW_WORKFLOW', workflowId: `workflow-${crypto.randomUUID()}` }); }, newWorkflow, canvasLayout: history.layout, canUndo: history.past.length > 0,
     actionSetup: history.actionSetup, amountInputs: history.amountInputs, authoringIncomplete,
@@ -1012,7 +1054,7 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     batchSetup, batchDrafts, startBatchSetup, editBatchDraft, discardBatchDraft, applyBatchDraft,
     recipientInputs: history.recipientInputs, editCanvasRecipient,
     canRedo: history.future.length > 0, undo, redo, moveCanvasNodes, addCanvasCommand, duplicateCanvasNodes, readCanvasViewport, rememberCanvasViewport, forgetCanvasViewport,
-    pending, propose, applyProposal, dismissProposal: () => setPending(null), commitChatCommand, draftChatSteps, startChatWorkflow, queuedSetups: history.queuedSetups ?? NO_QUEUED_SETUPS, undoChatCommit, stagedPosition, clearStagedPosition, stageLiquidityPosition, stageLendingPosition, ...reviewState, runtimeWorkflow, selectBridgeRuntime, sequence: sequenceView, sequenceRestore, completeSequenceStep, recordExecutedAction, executedActions, executedNodeIds,
+    pending, propose, applyProposal, dismissProposal: () => setPending(null), commitChatCommand, draftChatSteps, startChatWorkflow, queuedSetups: history.queuedSetups ?? NO_QUEUED_SETUPS, undoChatCommit, stagedPosition, clearStagedPosition, stageLiquidityPosition, stageLendingPosition, ...reviewState, runtimeWorkflow, selectBridgeRuntime, sequence: sequenceView, sequenceRestore, completeSequenceStep, recordExecutedAction, followSoleRun, executedActions, executedNodeIds,
     chain, eligibility, generateArtifacts, refreshArtifacts, accessCheck }}>
     <LiveFieldsContext.Provider value={liveFields}><BaseObservationProvider>{children}</BaseObservationProvider></LiveFieldsContext.Provider>
   </Context.Provider>;

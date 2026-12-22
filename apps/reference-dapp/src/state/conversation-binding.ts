@@ -18,4 +18,6 @@ export type RestoredThread = { readonly messages: readonly ChatMessage[]; readon
  * new workflow from scratch (its existing "new" actions), so the conversation that follows is a new one too; nothing else is reset by it.
  */
 export type ConversationBinding = ConversationIdentity & { readonly renew: () => void };
+/** The placeholder identity while the page does not know yet which conversation it shows (hydration, a returning visit): never a real one. */
+export const HYDRATING_CONVERSATION = 'cnv-hydrating';
 export const ConversationBindingContext = createContext<ConversationBinding | null>(null);

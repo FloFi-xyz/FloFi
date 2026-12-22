@@ -11,6 +11,7 @@ import { Icon, paths } from './icons';
 import { routePath } from './paths';
 import { hasPlan } from './recents';
 import { MarketCards } from './market-cards';
+import { noteActivity } from './visit-recovery';
 import styles from './start.module.css';
 
 /** BUILD-FLOFI-UX-POLISH-001 (P05): the privacy icon (the way to the existing private workflow), only where Cloak is compiled in. */
@@ -87,7 +88,7 @@ export function ChatStart({ view }: { view: ShellView }) {
   const plans = savedPlans.items?.filter(item => item.name?.trim()) ?? [];
   const steps = hasPlan(workflow) ? workflow.nodes.filter(node => !node.actionType.startsWith('mock-')).length : 0;
   // A saved plan picked here is repeated (as "Repetir" on its card): restored, then simulated by the Editor's own Simulate.
-  const openPlan = (workflowId: string) => { setPlansOpen(false); void repeatPlan(savedPlans.reopen, workflowId); };
+  const openPlan = (workflowId: string) => { setPlansOpen(false); noteActivity(); void repeatPlan(savedPlans.reopen, workflowId); };
 
   return <main id="workspace" className={styles.root} tabIndex={-1} aria-labelledby={`${fieldId}-title`} data-ready={ready || undefined}>
     <div className={styles.column}>
@@ -126,7 +127,9 @@ export function ChatStart({ view }: { view: ShellView }) {
         <p>{refusal ?? tr('FloFi could not build this strategy yet. Try describing it differently or start manually.')}</p>
         <p>{tr('Your text was kept. Edit it and try again, or open the editor.')}</p>
       </div>}
-      {steps > 0 && !refused && !busy && <p className={styles.status} role="note">{tr(steps === 1 ? 'Your workflow already has 1 step. A new request is added to it.' : 'Your workflow already has {0} steps. A new request is added to it.', steps)}</p>}
+      {steps > 0 && !refused && !busy && view.standing !== 'SETTLING' && <p className={styles.status} role="note">{view.standing === 'ENDED' ? tr('Your last workflow has ended and is still on the canvas. A new request starts its own.')
+        : view.standing ? tr('Your workflow on the canvas is not finished. FloFi asks before starting another one.')
+        : tr(steps === 1 ? 'Your workflow already has 1 step. A new request is added to it.' : 'Your workflow already has {0} steps. A new request is added to it.', steps)}</p>}
 
       <div className={styles.shortcuts}>
         {plans.length > 0 && <p className={styles.shortcutsLabel} id={`${fieldId}-plans`}>{tr('Repeat a saved plan')}</p>}

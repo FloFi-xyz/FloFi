@@ -1,36 +1,50 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useFloFiPrivy } from '../accounts/privy-context';
 import { linkSolanaDepositWallet, privateReauthEmail, privySignIn } from '../app/account-action';
+import { usePanelFocus } from '../components/review-summary-panel';
 import { useWalletProof, walletProofMessage } from '../components/wallet-proof';
 import { depositWalletStatus } from '../privacy/holder';
 import { isSolanaSessionActive, SOLANA_WALLET_CHAIN, type SolanaSession } from '../wallet/solana-wallet';
 import type { CloakDepositWallet } from '../app/cloak-execution-action';
+import { signInHere } from './paths';
 import styles from './page.module.css';
 
 type Language = 'EN' | 'PT';
 /** After explicit linking, the ghost and any open draft independently re-read the server's association. */
 const DEPOSIT_WALLET_LINKED = 'flofi:deposit-wallet-linked';
 const STATUS_READ_MS = 15_000;
-export type DepositWalletState = CloakDepositWallet | 'CHECKING' | 'MANAGED_UNLINKED';
+export type DepositWalletState = CloakDepositWallet | 'CHECKING' | 'MANAGED_UNLINKED' | 'UNREACHABLE';
+/** Answers that are not about the wallet's link to the account: a FloFi Wallet reads them as they are, never as "not linked". */
+const UNANSWERED: ReadonlySet<DepositWalletState> = new Set(['SESSION_CHANGED', 'SIGNED_OUT', 'UNAVAILABLE', 'UNREACHABLE']);
 
 /** The unlocked wallet's deposit prerequisite. Read when a deposit is composed, on return to the tab while unresolved, and on demand. */
 export function useDepositWallet(active: boolean, wallet: string, session?: SolanaSession, scope?: string) {
   const [state, setState] = useState<{ readonly wallet: string; readonly status: DepositWalletState; readonly walletName: string }>(
     { wallet, status: 'CHECKING', walletName: '' });
+  const [checking, setChecking] = useState(false);
   const epoch = useRef(0);
   const check = useCallback(async () => {
     const mine = ++epoch.current;
-    // A read that fails (a server action or code chunk that cannot be reached) is UNAVAILABLE, with "Check again": never a silent wait.
+    setChecking(true);
+    type Read = Awaited<ReturnType<typeof depositWalletStatus>> | 'FAILED';
+    const apply = (read: Read) => {
+      if (mine !== epoch.current) return;
+      // No unlocked account (locked meanwhile): nothing to answer yet, and nothing is offered. A read answered for another wallet never applies.
+      const status: DepositWalletState = read === null ? 'CHECKING' : read === 'FAILED' ? 'UNREACHABLE' : read.address !== wallet ? 'UNAVAILABLE'
+        : read.status !== 'LINKED' && read.managed && !UNANSWERED.has(read.status) ? 'MANAGED_UNLINKED' : read.status;
+      setState({ wallet, status, walletName: read && read !== 'FAILED' ? read.walletName : '' });
+      setChecking(false);
+    };
+    // A read that fails (a server action or code chunk that cannot be reached) is said, with "Check again": never a silent wait. One that is only
+    // slow is said too, and its answer still applies when it lands, unless a newer check was asked for.
+    const answer = depositWalletStatus(session && scope ? { session, scope } : undefined).catch(() => 'FAILED' as const);
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const read = await Promise.race([depositWalletStatus(session && scope ? { session, scope } : undefined), new Promise<'FAILED'>(resolve => { timer = setTimeout(() => resolve('FAILED'), STATUS_READ_MS); })])
-      .catch(() => 'FAILED' as const).finally(() => clearTimeout(timer));
-    if (mine !== epoch.current) return;
-    // No unlocked account (locked meanwhile): nothing to answer yet, and nothing is offered. A read answered for another wallet never applies.
-    const status: DepositWalletState = read === null ? 'CHECKING' : read === 'FAILED' || read.address !== wallet ? 'UNAVAILABLE'
-      : read.status !== 'LINKED' && read.managed && read.status !== 'SESSION_CHANGED' && read.status !== 'UNAVAILABLE' ? 'MANAGED_UNLINKED' : read.status;
-    setState({ wallet, status, walletName: read && read !== 'FAILED' ? read.walletName : '' });
+    const first = await Promise.race([answer.then(() => 'ANSWERED' as const), new Promise<'SLOW'>(resolve => { timer = setTimeout(() => resolve('SLOW'), STATUS_READ_MS); })]);
+    clearTimeout(timer);
+    if (first === 'SLOW') { apply('FAILED'); void answer.then(apply); return; }
+    apply(await answer);
   }, [wallet, session, scope]);
   useEffect(() => {
     if (!active) return;
@@ -53,7 +67,7 @@ export function useDepositWallet(active: boolean, wallet: string, session?: Sola
     window.addEventListener('focus', again);
     return () => window.removeEventListener('focus', again);
   }, [active, current, check, session]);
-  return { status: active ? current : 'LINKED' as DepositWalletState, walletName: state.walletName, check };
+  return { status: active ? current : 'LINKED' as DepositWalletState, walletName: state.walletName, check, checking };
 }
 
 const SLOW_WALLET_MS = 30_000;
@@ -66,8 +80,7 @@ export function verificationMessage(code: string, pt: boolean): string {
   if (code === 'WALLET_PROOF_OTHER_WALLET') return pt
     ? 'A carteira mudou de conta durante a verificação. Nada foi vinculado. Selecione na carteira a conta original e verifique de novo.'
     : 'Your wallet switched accounts during verification. Nothing was linked. Select the original account in your wallet and verify again.';
-  if (code === 'WALLET_PROOF_INCOMPLETE') return pt ? 'A verificação não terminou. Nada foi vinculado nem assinado. Verifique de novo.'
-    : 'Verification did not finish. Nothing was linked or signed. Verify again.';
+  if (code === 'WALLET_PROOF_INCOMPLETE') return pt ? 'A verificação não terminou.' : 'Verification did not finish.';
   if (code === 'ACCOUNT_WALLET_LINKED_ELSEWHERE' || code === 'ACCOUNT_IDENTITY_LINKED_ELSEWHERE') return pt
     ? 'Esta carteira pertence a outra conta FloFi. O FloFi nunca move uma carteira entre contas. Escolha outra carteira.'
     : 'This wallet belongs to another FloFi account. FloFi never moves a wallet between accounts. Choose another wallet.';
@@ -82,22 +95,44 @@ export function verificationMessage(code: string, pt: boolean): string {
   return pt ? 'A verificação não foi concluída. Nada foi vinculado nem assinado. Confira a carteira e tente de novo.' : walletProofMessage(code, 'solana');
 }
 
-/** Called only by the ghost for the exact account and Wallet Standard session selected at the click. */
-export function PrivateWalletAccess({ scope, session, language, onReady }: { scope: string; session: SolanaSession; language: Language; onReady(): void }) {
+/**
+ * Called only by the ghost for the exact account and Wallet Standard session selected at the click.
+ *
+ * BUILD-FLOFI-PRODUCT-FIX-009 (P05; owner, 2026-12-22): the press goes straight to the wallet. While FloFi checks the wallet's link, and while the wallet is
+ * asked to prove it is this person's (its own prompt: a message, never a transaction; approving it links the wallet, declining links nothing), only the
+ * ghost speaks, in one short line (`onWait`). The panel opens for what the wallet cannot answer: one short line and the one step it asks for. "Check
+ * again" asks the server again: the FloFi session, private mode's own availability and this wallet's link, one check at a time. A control that goes
+ * with its step hands the keyboard to the panel, never to the page.
+ */
+export function PrivateWalletAccess({ scope, session, language, onReady, onWait }: { scope: string; session: SolanaSession; language: Language; onReady(): void; onWait(words: string | null): void }) {
   const pt = language === 'PT', wallet = session.account.address;
-  const { status, check, walletName } = useDepositWallet(true, wallet, session, scope);
-  const live = isSolanaSessionActive(session);
+  const { status, check, walletName, checking } = useDepositWallet(true, wallet, session, scope);
+  const live = isSolanaSessionActive(session), root = usePanelFocus();
+  // The same answer twice changes no other word on screen, so it is said when it arrives.
+  const [again, setAgain] = useState(false), [asking, setAsking] = useState(false);
   useEffect(() => {
     if (status === 'LINKED' && isSolanaSessionActive(session)) onReady();
   }, [status, session, onReady]);
-  return <div className={styles.privateFields} data-deposit-wallet={status.toLowerCase()}>
-    {!live || status === 'SESSION_CHANGED' ? <p role="alert">{pt ? 'A conta ou carteira mudou. Abra o modo privado novamente.' : 'Account or wallet changed. Open private mode again.'}</p>
-      : status === 'VERIFY' ? <VerifyWallet wallet={wallet} session={session} walletName={walletName} scope={scope} pt={pt} check={check}/>
-      : status === 'CONFIRM_ACCOUNT' ? <ConfirmAccount scope={scope} pt={pt} check={check}/>
-      : status === 'MANAGED_UNLINKED' ? <p role="alert">{pt ? 'Sincronize a FloFi Wallet em Configurações → Carteiras.' : 'Sync FloFi Wallet in Settings → Wallets.'}</p>
-      : status === 'UNAVAILABLE' ? <button type="button" className={styles.outline} onClick={() => void check()}>{pt ? 'Verificar de novo' : 'Check again'}</button>
-      : <p className={styles.note} role="status">{pt ? 'Verificando a carteira…' : 'Checking wallet…'}</p>}
-  </div>;
+  const unanswered = status === 'UNAVAILABLE' || status === 'UNREACHABLE', checkingWallet = pt ? 'Verificando a carteira…' : 'Checking wallet…';
+  const alert = !live || status === 'SESSION_CHANGED' ? pt ? 'A conta ou carteira mudou. Abra o modo privado novamente.' : 'Account or wallet changed. Open private mode again.'
+    : status === 'MANAGED_UNLINKED' ? pt ? 'Sincronize a FloFi Wallet em Configurações → Carteiras.' : 'Sync FloFi Wallet in Settings → Wallets.' : null;
+  const wait = alert ? null : status === 'CHECKING' || status === 'LINKED' ? checkingWallet
+    : status === 'VERIFY' && asking ? pt ? `Confirme para vincular ${walletName}` : `Confirm to link ${walletName}` : null;
+  useLayoutEffect(() => { onWait(wait); }, [wait, onWait]);
+  const said = unanswered && checking ? checkingWallet
+    : status === 'UNREACHABLE' ? pt ? 'O FloFi não respondeu.' : 'FloFi did not answer.'
+    : status === 'UNAVAILABLE' ? again ? pt ? 'Ainda indisponível.' : 'Still unavailable.' : pt ? 'O modo privado está indisponível no momento.' : 'Private mode is unavailable right now.'
+    : status === 'SIGNED_OUT' ? pt ? 'Sua sessão FloFi terminou.' : 'Your FloFi session ended.' : null;
+  return <section {...root} className={styles.privateFields} data-deposit-wallet={status.toLowerCase()}>
+    {alert ? <p role="alert">{alert}</p> : <>
+      <p className={styles.note} role="status">{said}</p>
+      {status === 'VERIFY' ? <VerifyWallet wallet={wallet} session={session} walletName={walletName} scope={scope} pt={pt} check={check} onAsk={setAsking}/>
+        : status === 'CONFIRM_ACCOUNT' ? <ConfirmAccount scope={scope} pt={pt} check={check}/>
+        : status === 'SIGNED_OUT' ? <a className={styles.primary} href={signInHere()}>{pt ? 'Entrar no FloFi' : 'Sign in to FloFi'}</a>
+        : unanswered ? <button type="button" className={styles.outline} aria-disabled={checking || undefined} aria-busy={checking || undefined}
+          onClick={() => { if (checking) return; setAgain(true); void check(); }}>{pt ? 'Verificar de novo' : 'Check again'}</button> : null}
+    </>}
+  </section>;
 }
 
 /** Renew only the account session. No redirect, draft serialization or wallet signature on the email path. */
@@ -149,7 +184,6 @@ function ConfirmAccount({ scope, pt, check }: { scope: string; pt: boolean; chec
     finally { pending.current = false; setBusy(false); setCode(''); }
   }
   return <fieldset disabled={busy}>
-    <p className={styles.note}>{pt ? 'Confirme sua conta antes de vincular a carteira.' : 'Confirm your account before linking the wallet.'}</p>
     {phase === 'provider' ? <>
       <a className={styles.primary} href="/login?reauth=1&privateAccess=1" target="_blank" rel="noopener noreferrer">
         {pt ? 'Confirmar com o provedor (nova janela)' : 'Confirm with provider (new window)'}</a>
@@ -168,14 +202,15 @@ function ConfirmAccount({ scope, pt, check }: { scope: string; pt: boolean; chec
   </fieldset>;
 }
 
-function VerifyWallet({ wallet, session, walletName, scope, pt, check }: { wallet: string; session: SolanaSession; walletName: string; scope: string; pt: boolean;
-  check: () => Promise<void> }) {
+function VerifyWallet({ wallet, session, walletName, scope, pt, check, onAsk }: { wallet: string; session: SolanaSession; walletName: string; scope: string; pt: boolean;
+  check: () => Promise<void>; onAsk(asking: boolean): void }) {
   // The Cloak account is always on Solana Mainnet: the proof is asked there (never another cluster, which would move the wallet off it).
   const proof = useWalletProof('solana', SOLANA_WALLET_CHAIN);
-  const [phase, setPhase] = useState<'idle' | 'signing' | 'linking'>('idle'), [error, setError] = useState<string | null>(null), [slow, setSlow] = useState(false);
+  const [phase, setPhase] = useState<'start' | 'idle' | 'signing' | 'linking'>('start'), [error, setError] = useState<string | null>(null), [slow, setSlow] = useState(false);
   const inFlight = useRef(0);
   useEffect(() => () => { inFlight.current = 0; }, []);
-  async function verify() {
+  /** `ask`: the ghost's own press, which showed nothing to confirm: the wallet's prompt is the authorization, so it is always asked. */
+  async function verify(ask = false) {
     // One verification at a time, decided at the click: a second click before React re-renders asks the wallet nothing.
     if (inFlight.current) return;
     const mine = inFlight.current = Date.now();
@@ -190,9 +225,9 @@ function VerifyWallet({ wallet, session, walletName, scope, pt, check }: { walle
         if (!current() || !isSolanaSessionActive(session)) throw new Error('WALLET_PROOF_OTHER_WALLET');
         return linkSolanaDepositWallet(scope, wallet, key, name).catch(() => ({ ok: false as const, code: 'ACCOUNT_WALLET_LINK_FAILED' }));
       };
-      // This browser may already hold a recent server-verified proof of exactly this wallet: it is used without a second signature. The server
+      // This browser may already hold a recent server-verified proof of exactly this wallet: it is used without a second signature on "Verify and link". The server
       // decides whether it is still good (made during this sign-in, within the step-up window, for this wallet); otherwise the wallet signs anew.
-      let linked = proof.proven === wallet ? (setPhase('linking'), await link(walletName || 'Solana', walletName || 'Solana')) : null;
+      let linked = !ask && proof.proven === wallet ? (setPhase('linking'), await link(walletName || 'Solana', walletName || 'Solana')) : null;
       if (!current()) return;
       if (!linked || (!linked.ok && ['WALLET_PROOF_STALE', 'WALLET_SESSION_REQUIRED', 'WALLET_PROOF_OTHER_WALLET'].includes(linked.code))) {
         setPhase('signing');
@@ -221,18 +256,22 @@ function VerifyWallet({ wallet, session, walletName, scope, pt, check }: { walle
     inFlight.current = 0; proof.abandon(); setPhase('idle'); setSlow(false);
     setError('WALLET_PROOF_INCOMPLETE');
   }
-  const busy = phase !== 'idle' || proof.busy || proof.checking;
+  // The press on the ghost already asked for this: the wallet is asked once, as soon as what this browser already proved is known.
+  const ready = !proof.busy && !proof.checking, begun = useRef(false);
+  useEffect(() => {
+    if (!ready || begun.current) return;
+    const start = setTimeout(() => { begun.current = true; void verify(true); }, 0);
+    return () => clearTimeout(start);
+  }, [ready]);
+  const asking = phase !== 'idle' && !slow;
+  useLayoutEffect(() => { onAsk(asking); }, [asking, onAsk]);
   return <fieldset>
-    <p className={styles.note}>{pt
-      ? `Vincular ${walletName} (${wallet.slice(0, 4)}…${wallet.slice(-4)}) à conta FloFi? A mensagem comprova a titularidade e não autoriza transações. Remova a carteira em Configurações.`
-      : `Link ${walletName} (${wallet.slice(0, 4)}…${wallet.slice(-4)}) to your FloFi account? The message proves ownership and authorizes no transaction. You can unlink in Settings.`}</p>
-    <div className={styles.headActions}>
-      <button type="button" className={styles.primary} disabled={busy} aria-busy={phase !== 'idle' || undefined} data-deposit-wallet-verify="" onClick={() => void verify()}>
-        {phase === 'signing' ? pt ? 'Confirme na carteira…' : 'Confirm in your wallet…' : phase === 'linking' ? pt ? 'Vinculando…' : 'Linking…' : pt ? 'Verificar e vincular' : 'Verify and link'}</button>
-      {slow && phase === 'signing' && <button type="button" className={styles.outline} onClick={cancel}>{pt ? 'Parar de esperar' : 'Stop waiting'}</button>}
-    </div>
-    <div role="status" className={styles.note}>{slow ? pt ? 'Sua carteira ainda não respondeu. Abra a carteira para aprovar ou recusar a verificação, ou pare de esperar e verifique de novo.'
-      : 'Your wallet has not answered yet. Open it to approve or decline the verification, or stop waiting and verify again.' : ''}</div>
-    {error && <p role="alert" className={styles.note} data-deposit-wallet-error="">{verificationMessage(error, pt)}</p>}
+    {slow ? <>
+      <p role="status" className={styles.note}>{pt ? 'Sua carteira ainda não respondeu.' : 'Your wallet has not answered yet.'}</p>
+      <button type="button" className={styles.outline} onClick={cancel}>{pt ? 'Parar de esperar' : 'Stop waiting'}</button>
+    </> : <>
+      {error && <p role="alert" className={styles.note} data-deposit-wallet-error="">{verificationMessage(error, pt)}</p>}
+      <button type="button" className={styles.primary} disabled={!ready || asking} data-deposit-wallet-verify="" onClick={() => void verify()}>{pt ? 'Verificar e vincular' : 'Verify and link'}</button>
+    </>}
   </fieldset>;
 }

@@ -23,6 +23,7 @@ import { circleUnavailableReason } from '../domain/token-fee';
 import { isIncludedNetworkFee, paidToPimlicoNote, SIGNATURES_LABEL } from '../domain/gas-payment';
 import type { NativeFeeShortfall } from '../user-funded/groups';
 import { OperationSummary, StepSummaryCard } from './operation-summary';
+import { ReviewWalletAsks } from './review-wallet-asks';
 import { liquidityPositionResultRows, positionWorkflowOf } from '../domain/liquidity-position-summary';
 import { JUPITER_PERPS_MATERIAL_DETAILS } from '../domain/jupiter-perps-presentation';
 
@@ -193,6 +194,8 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
       <p className="review-panel-status" role="status">{t(busy ? 'Simulating workflow…' : props.unavailableReason ?? 'Simulation checks expected outcomes and costs before anything is signed or sent.')}</p>
       <OperationSummary workflow={canvas} context={context}/>
     </section>;
+    const signatures = step?.details.filter(line => line.label === SIGNATURES_LABEL) ?? [];
+    const asks = review.approvals.length > 0 || signatures.length > 0 || !position && typeof props.walletRequests === 'number';
     // C1: the valid Review — what the owner authorizes, its costs and permissions, before any wallet request. The ONE action is the footer's.
     return <section {...root} className="review-panel-approved review-panel-execute" aria-label={t('Review')} data-review-state="ready" data-position-operation={position?.management.operation}>
       {props.sequenceNote && <p className="review-panel-sequence" role="note">{props.sequenceNote}</p>}
@@ -200,17 +203,20 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
       {until && <p className="review-panel-validity review-ready-status" data-tone="ready"><span className="simulation-status-dot" aria-hidden="true"/>{t('Review ready · valid until {0}', until)}</p>}
       {/* BUILD-FLOFI-EDITOR-VISUAL-FIDELITY-002 (EXE-01): a valid Review before any wallet request is reviewed, not yet being authorized. */}
       <h2>{t('Check your operation')}</h2>
-      {!position && stepCard('numbered')}
-      <dl className="review-panel-rows review-decision-rows">
-        {resultRows}
-        {step?.details.filter(line => line.label === SIGNATURES_LABEL).map(line => <div key={line.label}><dt>{t(line.label)}</dt><dd>{t(line.value)}</dd></div>)}
+      {/* P02: what the wallet will be asked for is read first. A position operation asks for no token access and states its one request in its rows. */}
+      {asks && <ReviewWalletAsks>
         {/* UX-03: each token approval as "Access to <token>" — its limit and who may spend it — visible before anything is signed. */}
         {review.approvals.map((approval, index) => <div key={`${index}:${approval.symbol}:${approval.address}`} className="review-access-row" data-review-access={approval.symbol}><dt>{t('Access to {0}', approval.symbol)}</dt>
           <dd>{approval.unlimited ? t('This allowance has no spending cap. It remains available to the spender until changed or revoked.')
             : <span className="numeric">{t(approval.value)}</span>}<small className="review-block-qualifier">{t('{0} can use it', t(approval.spender))}</small></dd></div>)}
+        {signatures.map(line => <div key={line.label}><dt>{t(line.label)}</dt><dd>{t(line.value)}</dd></div>)}
+        {!position && typeof props.walletRequests === 'number' && <div><dt>{t('Expected wallet confirmations')}</dt><dd>{props.walletRequests}</dd></div>}
+      </ReviewWalletAsks>}
+      {!position && stepCard('numbered')}
+      <dl className="review-panel-rows review-decision-rows">
+        {resultRows}
         {/* A position operation asks for no token permission (its rows already state its one wallet request). */}
         {position && !review.approvals.length && <div data-position-row="Token permission"><dt>{t('Token permission')}</dt><dd>{t('None — this operation needs no token permission')}</dd></div>}
-        {!position && typeof props.walletRequests === 'number' && <div><dt>{t('Expected wallet confirmations')}</dt><dd>{props.walletRequests}</dd></div>}
       </dl>
       {/* UX-03: "Paid by your wallet" sits beside the fee; only 0x's included fee keeps its own sentence (it changes who sends and pays). */}
       {!walletPays && <p className="review-panel-note">{t('You sign; 0x sends the swap and takes the network fee out of it. FloFi never signs or pays for you.')}</p>}
