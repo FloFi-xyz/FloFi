@@ -229,15 +229,38 @@
 .automation-card-watch legend,.automation-card-operation>span:first-child{color:var(--muted);font-size:11px;font-weight:600}
 .automation-card-fields{display:flex;flex-direction:column;gap:4px}
 .automation-card-grid .composer-recipient{margin:0}
-.automation-card-watch{display:flex;flex-wrap:wrap;gap:4px 12px;margin:2px 0 4px;padding:0;border:0;min-width:0}
+/* BUILD-FLOFI-PRODUCT-FIX-008: one control height for every field of the card (the V2 settings' own), its token pills drawn as the other cards' are. */
+.automation-card-grid{align-items:end;gap:8px 6px}
+.automation-card-label{color:var(--muted);font-size:11px;font-weight:600}
+.automation-card-fields .composer-recipient-input{height:36px;padding:0 12px;border-color:var(--v2-line,var(--line));border-radius:999px;background:var(--v2-paper,var(--paper));font-size:13px;font-weight:500}
+.automation-card-fields .composer-recipient-input:hover:not(:focus):not(:disabled){border-color:var(--v2-blue-light,var(--accent-border))}
+.automation-card-fields .composer-token-pill{align-self:flex-start;max-width:100%;min-height:36px;margin-left:0;border-color:var(--v2-line,var(--line));font-size:12px;line-height:1.2}
+.automation-card-fields .composer-token-pill .composer-token-chip{min-width:0}
+.automation-card-fields .composer-token-pill .composer-amount-token{font-size:12px;font-weight:600;color:var(--ink)}
+.automation-card-fields .composer-token-chip[data-empty]{gap:4px;padding-left:6px}
+.automation-card-fields .composer-token-chip[data-empty] .composer-amount-token{color:var(--blue)}
+.automation-card-time{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:2px;color:var(--muted)}
+.automation-card-time button{padding:0 6px 0 9px;gap:2px}
+.automation-condition-mark{display:inline-flex;align-items:center;gap:3px}
+.automation-condition-mark b{font-weight:600}
+.automation-condition-mark[data-direction="down"] svg{transform:rotate(180deg)}
+.automation-card-watch{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:2px 0 4px;padding:0;border:0;min-width:0}
 .automation-card-watch legend{padding:0;margin-bottom:3px}
-.automation-card-watch label{display:inline-flex;align-items:center;gap:5px;min-height:24px;color:var(--ink);font-size:11px}
+.automation-watch-asset{position:relative;display:inline-flex;min-width:0;max-width:100%}
+.automation-watch-asset .composer-token-pill{padding-right:30px}
+.automation-watch-asset[data-watch-asset-state="unpriced"] .composer-token-pill{border-color:var(--red)}
+.automation-watch-remove{position:absolute;top:50%;right:4px;display:grid;place-items:center;width:24px;height:24px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--muted);transform:translateY(-50%);cursor:pointer}
+.automation-watch-remove:hover:not(:disabled){background:var(--v2-soft,var(--soft));color:var(--ink)}
+.automation-watch-remove:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+.automation-watch-count{color:var(--muted);font-size:11px}
+.automation-watch-missing{flex-basis:100%;color:var(--red);font-size:11px}
+@media (pointer:coarse){.automation-card-fields :is(.composer-recipient-input,.composer-token-pill){min-height:44px}.automation-watch-asset .composer-token-pill{padding-right:42px}.automation-watch-remove{right:0;width:42px;height:44px}}
 /* BUILD-FLOFI-UX-POLISH-001 (P07): the card's type and time zone as pills, each option in full (radio buttons; the chosen one filled). */
 .automation-card-choice{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 6px;padding:0;border:0;min-width:0}
 .automation-card-choice legend{padding:0;margin-bottom:4px;color:var(--muted);font-size:11px;font-weight:600}
 .automation-card-choice label{position:relative;display:inline-flex;align-items:center;min-height:28px;padding:0 10px;border:1px solid var(--line);border-radius:999px;background:var(--surface,#fff);color:var(--ink);font-size:11px;font-weight:500;cursor:pointer;white-space:nowrap}
 .automation-card-choice label:hover{border-color:var(--blue-light,#C9D2F8)}
-.automation-card-choice label[data-on]{border-color:var(--link,#2343D9);background:var(--blue-soft,#E9EDFD);color:var(--blue-ink,#1A33B8);font-weight:600}
+.automation-card-choice label[data-on]{border-color:var(--v2-link,var(--blue));background:var(--v2-blue-soft,var(--blue-soft));color:var(--v2-blue-ink,var(--accent-ink));font-weight:600}
 .automation-card-choice input{position:absolute;inset:0;margin:0;opacity:0;cursor:pointer}
 .automation-card-choice label:has(input:focus-visible){outline:3px solid var(--link,#2343D9);outline-offset:2px}
 .automation-card-choice:disabled label{opacity:.6;cursor:not-allowed}

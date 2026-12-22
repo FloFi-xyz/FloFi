@@ -8,6 +8,7 @@
  *               a configured RPC endpoint. Feed addresses are CONFIGURATION, never unverified pins in code; before any answer is used,
  *               the endpoint must report chain 8453 and the feed must describe itself as "<ASSET> / USD" with sane decimals. The
  *               answer's own `updatedAt` is the observation time. Evidence: PUBLIC_READ_ONLY.
+ *               An observed asset (ETH, BTC, SOL) without a configured feed is read from CoinGecko where its key is set (`completedPriceSource`).
  *   fixture     a JSON file under /tmp for tests and local rehearsals (refused on hosted deployments). Evidence: MOCKED.
  *   off         every observation is PRICE_SOURCE_OFF.
  *
@@ -29,8 +30,8 @@ export type PriceFeedAsset = (typeof PRICE_FEED_ASSETS)[number];
 export type PriceEvidence = 'PUBLIC_READ_ONLY' | 'MOCKED';
 export type PriceObservation = {
   readonly asset: PriceFeedAsset; readonly priceUsd: string; readonly observedAt: string; readonly receivedAt: string;
-  readonly source: 'CHAINLINK' | 'FIXTURE'; readonly evidence: PriceEvidence;
-  readonly provenance: { readonly network?: 'base'; readonly chainId?: number; readonly feed?: string; readonly roundId?: string; readonly description?: string };
+  readonly source: 'CHAINLINK' | 'COINGECKO' | 'FIXTURE'; readonly evidence: PriceEvidence;
+  readonly provenance: { readonly provider?: 'coingecko'; readonly network?: 'base'; readonly chainId?: number; readonly feed?: string; readonly roundId?: string; readonly description?: string };
 };
 export type PriceResult = { readonly ok: true; readonly observation: PriceObservation } | { readonly ok: false; readonly code: string };
 export interface PriceSource {
@@ -39,6 +40,8 @@ export interface PriceSource {
   readonly maxAgeMs: number;
   /** The assets this source can observe on this deployment. */
   readonly assets: readonly PriceFeedAsset[];
+  /** Those of `assets` that have no configured feed and are read from CoinGecko (`market-source.ts` `completedPriceSource`). */
+  readonly reference?: readonly PriceFeedAsset[];
   readonly observe: (asset: PriceFeedAsset, now: Date) => Promise<PriceResult>;
 }
 /**

@@ -18,7 +18,7 @@ export type ConversationCopy = {
   /** R09–R12: the Batch Payment confirmation's answer that adds a recipient, and what FloFi asks then. */
   readonly addRecipient: string; readonly addRecipientPrompt: string;
   /** BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001: after a final completed result, the next steps the side chat offers to keep building. */
-  readonly afterExecution: string; readonly afterExecutionWhole: string; readonly modify: string; readonly modifyPrompt: string;
+  readonly afterExecution: string; readonly afterExecutionWhole: string; /** P06: the same, where the conversation starts its next workflow by itself. */ readonly afterEnded: string; readonly afterEndedWhole: string; readonly modify: string; readonly modifyPrompt: string;
   /** Without the Copilot: the Canvas card is how a step changes. After a completed run, a "no" closes the question without claims about funds. */
   readonly modifyOnCanvas: string; readonly closedAfterExecution: string;
   /** A committed change after an execution: executed actions kept as completed steps, or an executed action the next Review covers again. */
@@ -31,7 +31,9 @@ export type ConversationCopy = {
   readonly unclear: string; readonly invalidated: Readonly<Record<BindingIssue, string>>; readonly executeNeedsReview: string; readonly executeConfirmedFirst: string;
   readonly restored: string; readonly statusChecking: string; readonly statusUnavailable: string; readonly executionStartFailed: string; readonly checkStatus: string;
   readonly destructive: (steps: string) => string; readonly busy: string; readonly connectWallet: string; readonly switchNetwork: (network: string) => string;
-  readonly approvalContext: string; readonly finished: string; readonly startNew: string; readonly positionPrepared: string; readonly noChange: string; readonly locked: string;
+  readonly approvalContext: string; readonly finished: string; readonly startNew: string;
+  /** P06: a new operation beside a workflow that ended, settles or is left open; and the choice offered for one that still needs its owner. */
+  readonly apart: Readonly<Record<'ENDED' | 'SETTLING' | 'OPEN', string>>; readonly newWorkflowReady: string; readonly walletFirst: string; readonly unfinishedFirst: string; readonly startSeparate: string; readonly addToThis: string; readonly notKept: string; readonly positionPrepared: string; readonly noChange: string; readonly locked: string;
   // BUILD-FLOFI-CHAT-E2E-FIX-002: sequences of independent steps, unapplied Canvas edits and the wallet network switch.
   readonly sequenceReviewReady: (current: number, total: number) => string; readonly confirmStep: (current: number, total: number) => string;
   readonly executeStepQuestion: (current: number, total: number) => string;
@@ -106,6 +108,8 @@ const en: ConversationCopy = {
   addRecipientPrompt: 'Tell me who to add and how much, for example “add 10 USDC for Pedro”.',
   afterExecution: 'What would you like to do next? Add another action to keep building this workflow (what already executed is not sent again), change it, or create a new workflow.',
   afterExecutionWhole: 'What would you like to do next? You can change this workflow, add an action or create a new workflow. This workflow runs as a whole, so after a change the next review covers everything in it again, including what already executed; nothing is sent until you confirm it in your wallet.',
+  afterEnded: 'What would you like to do next? A new operation starts its own workflow. You can also add an action to this one (what already executed is not sent again) or change it.',
+  afterEndedWhole: 'What would you like to do next? A new operation starts its own workflow. If you change this one, its next review covers everything in it again, including what already executed.',
   modify: 'Modify this workflow',
   modifyOnCanvas: 'To change a step, open its card on the Canvas and edit its amount or settings; to add a step, describe the action here, for example “bridge 5 USDC from Base to Arbitrum”. Any change gets a fresh simulation and review before your wallet is asked to sign.',
   closedAfterExecution: 'Okay. The completed run stays in your history; add an action or create a new workflow whenever you like.',
@@ -156,6 +160,13 @@ const en: ConversationCopy = {
   switchNetwork: network => `Switch your wallet to ${network}, then ask me to review the workflow again.`,
   approvalContext: 'This proposal came from an approval link. Review and authorize it with the controls on this page.',
   finished: 'This run has a final result. Its record stays in your history.', startNew: 'Create new workflow',
+  apart: { ENDED: 'This is a new workflow. The previous one stays in Execution history, and its plan in Saved plans if this wallet is verified.', SETTLING: 'This is a new workflow. The previous one was already sent: FloFi keeps following its delivery in Execution history.',
+    OPEN: 'This is a new workflow. The previous one is not finished: open it from Saved plans to continue.' },
+  newWorkflowReady: 'New workflow ready. The previous one stays in Execution history. What would you like to do?',
+  walletFirst: 'This workflow has a request open in your wallet or on its way. Confirm or reject it first, then ask again. Nothing was changed.',
+  unfinishedFirst: 'This workflow is not finished, so I kept it as it is. I can start a separate one for this request; I save the unfinished one in Saved plans, where you can open it and continue.',
+  startSeparate: 'Start a separate workflow', addToThis: 'Add to this workflow',
+  notKept: 'I could not save this unfinished workflow to open it again later, so I left it in place. Try again, or open a new conversation for this request.',
   positionPrepared: 'Prepared for simulation. Nothing is removed or collected until you review, confirm and sign in your wallet.',
   noChange: 'That step already has these values. Nothing changed.',
   locked: 'That step’s amount is locked. Unlock it in the step’s settings first. Nothing changed.',
@@ -244,6 +255,8 @@ const pt: ConversationCopy = {
   addRecipientPrompt: 'Diga quem adicionar e quanto, por exemplo “adicione 10 USDC para Pedro”.',
   afterExecution: 'O que quer fazer agora? Adicione outra ação para continuar este fluxo (o que já foi executado não é reenviado), altere-o ou crie um novo fluxo.',
   afterExecutionWhole: 'O que quer fazer agora? Você pode alterar este fluxo, adicionar uma ação ou criar um novo fluxo. Este fluxo é executado como um todo, então depois de uma alteração a próxima revisão volta a incluir tudo, até o que já foi executado; nada é enviado sem a sua confirmação na carteira.',
+  afterEnded: 'O que quer fazer agora? Uma nova operação começa em um fluxo próprio. Você também pode adicionar uma ação a este (o que já foi executado não é reenviado) ou alterá-lo.',
+  afterEndedWhole: 'O que quer fazer agora? Uma nova operação começa em um fluxo próprio. Se você alterar este, a próxima revisão volta a incluir tudo, até o que já foi executado.',
   modify: 'Modificar este fluxo',
   modifyOnCanvas: 'Para alterar uma etapa, abra o card dela no Canvas e edite o montante ou as configurações; para adicionar uma etapa, descreva a ação aqui, por exemplo “bridge 5 USDC from Base to Arbitrum”. Qualquer alteração recebe uma nova simulação e revisão antes de a carteira pedir a sua assinatura.',
   closedAfterExecution: 'Certo. A execução concluída fica no seu histórico; adicione uma ação ou crie um novo fluxo quando quiser.',
@@ -293,6 +306,13 @@ const pt: ConversationCopy = {
   switchNetwork: network => `Mude a sua carteira para ${network} e depois peça para eu revisar o fluxo novamente.`,
   approvalContext: 'Esta proposta veio de um link de aprovação. Revise e autorize-a com os controles desta página.',
   finished: 'Esta execução tem um resultado final. O registro fica no seu histórico.', startNew: 'Criar novo fluxo',
+  apart: { ENDED: 'Este é um novo fluxo. O anterior fica no Histórico de execuções, e o plano dele em Planos salvos se esta carteira estiver verificada.', SETTLING: 'Este é um novo fluxo. O anterior já foi enviado: o FloFi continua acompanhando a entrega no Histórico de execuções.',
+    OPEN: 'Este é um novo fluxo. O anterior não terminou: abra-o em Planos salvos para continuar.' },
+  newWorkflowReady: 'Novo fluxo pronto. O anterior fica no Histórico de execuções. O que você quer fazer?',
+  walletFirst: 'Este fluxo tem um pedido aberto na sua carteira ou a caminho. Confirme ou recuse esse pedido antes e peça de novo. Nada foi alterado.',
+  unfinishedFirst: 'Este fluxo não terminou, então ficou como está. Posso começar um fluxo separado para este pedido; o que não terminou fica salvo em Planos salvos, onde você pode abri-lo e continuar.',
+  startSeparate: 'Começar um fluxo separado', addToThis: 'Adicionar a este fluxo',
+  notKept: 'Não consegui salvar este fluxo não terminado para abri-lo depois, então ele ficou como está. Tente de novo ou abra uma nova conversa para este pedido.',
   positionPrepared: 'Preparado para a simulação. Nada é removido nem coletado até você revisar, confirmar e assinar na sua carteira.',
   noChange: 'Essa etapa já tem esses valores. Nada mudou.',
   locked: 'O montante dessa etapa está travado. Destrave-o nas configurações da etapa primeiro. Nada mudou.',

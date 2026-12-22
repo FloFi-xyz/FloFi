@@ -20,8 +20,9 @@ import { networkIdentity } from '../domain/network-registry.ts';
 import { onchainNetwork } from '../domain/onchain-market.ts';
 import { createCoinGeckoOnchainProvider, TOKEN_PRICE_BATCH, type CoinGeckoOnchainProvider, type OnchainRead } from '../server/coingecko-onchain.ts';
 import type { OnchainTokenPrices } from '../domain/onchain-portfolio.ts';
-import { parseScaled, TOKEN_PRICE_SCALE, truncateDecimal } from './decimal.ts';
-import { marketTokenKey, type MarketToken } from './trigger.ts';
+import { parseScaled, priceFromNumber, TOKEN_PRICE_SCALE, truncateDecimal } from './decimal.ts';
+import { observationFresh, type PriceFeedAsset, type PriceObservation, type PriceResult, type PriceSource } from './price-source.ts';
+import { marketTokenKey, OBSERVED_ASSETS, type MarketToken } from './trigger.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 /** A token observation is used for at most this long after CoinGecko produced it (CoinGecko refreshes token prices every 60 s on Demo). */
@@ -91,13 +92,50 @@ export function coinGeckoTokenSource(provider: Pick<CoinGeckoOnchainProvider, 't
   } });
 }
 /**
+ * BUILD-FLOFI-PRODUCT-FIX-008 (P05): the deployment's price source with every observed asset (ETH, BTC, SOL) it has no Chainlink feed for read from
+ * CoinGecko, as the Copilot's price answers already do. Before this, an asset missing from FLOFI_AUTOMATION_CHAINLINK_FEEDS could not be monitored at
+ * all, although CoinGecko was configured. One asset has one source: a configured feed is never replaced by CoinGecko when it fails, so a condition is
+ * always compared with the same source. `off` and the test fixture stay exactly what they are, and without a usable key nothing is added.
+ */
+export function completedPriceSource(base: PriceSource, provider: Pick<CoinGeckoOnchainProvider, 'coinPrices' | 'plan' | 'mocked'>): PriceSource {
+  const reference: readonly PriceFeedAsset[] = base.id === 'chainlink' && provider.plan() ? OBSERVED_ASSETS.filter(asset => !base.assets.includes(asset)) : [];
+  if (!reference.length) return base;
+  const refuse = (code: string): PriceResult => ({ ok: false, code });
+  return Object.freeze({ id: base.id, maxAgeMs: base.maxAgeMs, assets: Object.freeze([...base.assets, ...reference]), reference: Object.freeze(reference),
+    async observe(asset: PriceFeedAsset, now: Date): Promise<PriceResult> {
+      if (!reference.includes(asset)) return base.observe(asset, now);
+      const read = await provider.coinPrices().catch(() => null);
+      if (!read) return refuse('PRICE_SOURCE_ERROR');
+      if (read.kind === 'UNAVAILABLE') return refuse(CODE.test(read.reason) ? `PRICE_SOURCE_${read.reason}` : 'PRICE_SOURCE_ERROR');
+      if (read.kind !== 'OK') return refuse('PRICE_NOT_STATED');
+      if (read.stale) return refuse('PRICE_STALE');
+      const price = read.data.find(item => item.symbol === asset), priceUsd = price ? priceFromNumber(price.usd) : null;
+      if (!price || !priceUsd) return refuse('PRICE_NOT_STATED');
+      // The price's own time, as CoinGecko states it; a price without one is not used.
+      if (!price.updatedAt) return refuse('PRICE_OBSERVATION_TIME_UNAVAILABLE');
+      const observation: PriceObservation = { asset, priceUsd, observedAt: price.updatedAt, receivedAt: now.toISOString(), source: 'COINGECKO',
+        evidence: provider.mocked() ? 'MOCKED' : 'PUBLIC_READ_ONLY', provenance: { provider: 'coingecko' } };
+      return observationFresh(observation, now, base.maxAgeMs) ? { ok: true, observation } : refuse('PRICE_STALE');
+    } });
+}
+/**
  * The deployment's token source: CoinGecko, wherever the server-side CoinGecko configuration is usable (the web deployment and the Railway worker
  * read the same CoinGecko key and plan variables, docs/deploy/ENVIRONMENT.md); otherwise none, and a token rule cannot be created (PRICE_ASSET_NOT_OBSERVABLE).
  */
-export function tokenSourceOf(env: Env, fetchImpl?: typeof fetch): TokenPriceSource | null {
+export function tokenSourceOf(env: Env, fetchImpl?: typeof fetch): TokenPriceSource | null { return marketSourcesOf(env, null, fetchImpl).tokens; }
+const providers = new WeakMap<object, CoinGeckoOnchainProvider>();
+/** One provider for a deployment's environment: every request and sweep of this process shares its cache and its rate-limit pauses. */
+function providerOf(env: Env): CoinGeckoOnchainProvider {
+  const held = providers.get(env) ?? createCoinGeckoOnchainProvider({ env, sharedCache: false });
+  providers.set(env, held);
+  return held;
+}
+/** Both automation sources over one provider, so they share its key, requests and rate-limit pauses. */
+export function marketSourcesOf<Base extends PriceSource | null>(env: Env, base: Base, fetchImpl?: typeof fetch): { readonly price: Base; readonly tokens: TokenPriceSource | null } {
   // CG-009: a check needs the price as of now, so it does not read through Next's shared Data Cache (which answers with the previous check's
   // response while it refreshes); the provider's own one-minute cache still shares a request among the rules of one sweep.
-  const provider = createCoinGeckoOnchainProvider({ env, sharedCache: false, ...fetchImpl ? { fetcher: fetchImpl } : {} });
+  const provider = fetchImpl ? createCoinGeckoOnchainProvider({ env, sharedCache: false, fetcher: fetchImpl }) : providerOf(env);
   // CG-009: an observation read from the browser tests' loopback fixture server is MOCKED evidence, never a public read.
-  return provider.plan() ? coinGeckoTokenSource(provider, provider.mocked() ? 'MOCKED' : 'PUBLIC_READ_ONLY') : null;
+  return { price: (base && completedPriceSource(base, provider)) as Base,
+    tokens: provider.plan() ? coinGeckoTokenSource(provider, provider.mocked() ? 'MOCKED' : 'PUBLIC_READ_ONLY') : null };
 }

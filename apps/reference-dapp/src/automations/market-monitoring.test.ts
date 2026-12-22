@@ -13,7 +13,8 @@ import { validateAutomationInput } from './definition.ts';
 import { evaluateRule } from './evaluator.ts';
 import { actionText, usd } from './explain.ts';
 import { routeStrategyLabel } from './labels.ts';
-import { coinGeckoTokenSource, tokenSourceOf, TOKEN_PRICE_MAX_AGE_MS } from './market-source.ts';
+import { coinGeckoTokenSource, marketSourcesOf, tokenSourceOf, TOKEN_PRICE_MAX_AGE_MS } from './market-source.ts';
+import { OFF_SOURCE, type PriceFeedAsset, type PriceSource } from './price-source.ts';
 import type { EvaluationCommit, OccurrenceRecord, RuleRecord } from './store.ts';
 import { conditionMet, conditionThreshold, INITIAL_TRIGGER_STATE, stepTrigger, type MarketToken, type PriceCondition, type TriggerState } from './trigger.ts';
 
@@ -115,6 +116,40 @@ describe('CoinGecko observations of Solana tokens by exact mint', () => {
     // A rule's check is never handed the copy an earlier check left in a shared cache.
     expect(fetcher.mock.calls[0]![1]).toMatchObject({ cache: 'no-store' });
     expect(tokenSourceOf({ FLOFI_COINGECKO_HARNESS: 'MOCKED_LOOPBACK_ONLY', RAILWAY_PROJECT_ID: 'p' })).toBeNull();
+  });
+});
+
+describe('BUILD-FLOFI-PRODUCT-FIX-008 (P05): an observed asset without a Chainlink feed is read from CoinGecko', () => {
+  const NOW = new Date('2026-12-22T12:00:00Z'), SECOND = Math.floor(NOW.getTime() / 1000);
+  const feeds = (...assets: PriceFeedAsset[]): PriceSource => ({ id: 'chainlink', maxAgeMs: 3_600_000, assets, observe: async (asset, now) => assets.includes(asset)
+    ? { ok: true, observation: { asset, priceUsd: '3000', observedAt: now.toISOString(), receivedAt: now.toISOString(), source: 'CHAINLINK', evidence: 'PUBLIC_READ_ONLY', provenance: {} } }
+    : { ok: false, code: 'PRICE_ASSET_UNSUPPORTED' } });
+  const coins = (body: unknown, status = 200) => vi.fn(async (url: string | URL | Request) => { void url; return new Response(JSON.stringify(body), { status, headers: { date: NOW.toUTCString() } }); });
+  const sourceOf = (base: PriceSource, fetcher: ReturnType<typeof coins>, env: Record<string, string> = { COINGECKO_API_KEY: KEY }) => marketSourcesOf(env, base, fetcher as unknown as typeof fetch).price;
+
+  it('monitors Bitcoin by its own coin price and time when only ETH and SOL have feeds, and leaves the configured feeds alone', async () => {
+    const fetcher = coins({ bitcoin: { usd: 97123.45, last_updated_at: SECOND - 40 }, ethereum: { usd: 1, last_updated_at: SECOND } }), source = sourceOf(feeds('ETH', 'SOL', 'USDC'), fetcher);
+    expect(source.assets).toEqual(['ETH', 'SOL', 'USDC', 'BTC']);
+    expect(source.reference).toEqual(['BTC']);
+    expect(await source.observe('BTC', NOW)).toEqual({ ok: true, observation: { asset: 'BTC', priceUsd: '97123.45', observedAt: new Date((SECOND - 40) * 1000).toISOString(), receivedAt: NOW.toISOString(),
+      source: 'COINGECKO', evidence: 'PUBLIC_READ_ONLY', provenance: { provider: 'coingecko' } } });
+    expect(String(fetcher.mock.calls[0]![0])).toContain('/simple/price?ids=bitcoin,ethereum,solana&');
+    expect(await source.observe('ETH', NOW)).toMatchObject({ ok: true, observation: { source: 'CHAINLINK', priceUsd: '3000' } });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it('adds nothing without a usable key, with every feed configured, or where the price source is off', () => {
+    const all = feeds('ETH', 'BTC', 'SOL'), some = feeds('ETH');
+    expect(sourceOf(all, coins({}))).toBe(all);
+    expect(sourceOf(some, coins({}), {})).toBe(some);
+    expect(sourceOf(OFF_SOURCE, coins({}))).toBe(OFF_SOURCE);
+  });
+  it('never states a price CoinGecko did not state, did not date or gave too long ago, and answers a refusal with a closed code', async () => {
+    const read = (body: unknown, status = 200) => sourceOf(feeds('ETH'), coins(body, status)).observe('BTC', NOW);
+    expect(await read({ bitcoin: { usd: null } })).toMatchObject({ ok: false });
+    expect(await read({ ethereum: { usd: 3000, last_updated_at: SECOND } })).toEqual({ ok: false, code: 'PRICE_NOT_STATED' });
+    expect(await read({ bitcoin: { usd: 97000 } })).toEqual({ ok: false, code: 'PRICE_OBSERVATION_TIME_UNAVAILABLE' });
+    expect(await read({ bitcoin: { usd: 97000, last_updated_at: SECOND - 3_601 } })).toEqual({ ok: false, code: 'PRICE_STALE' });
+    expect(await read({}, 429)).toEqual({ ok: false, code: 'PRICE_SOURCE_RATE_LIMITED' });
   });
 });
 

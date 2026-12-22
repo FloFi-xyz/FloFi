@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { pendingChatMessage, setPendingChatMessage } from './transfer-message-draft';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hashArtifactBytes } from '@defi-workflow-engine/workflow-contracts';
 import { deferred, HookHarness } from '../test-utils/hook-harness';
 import { reviewFixture, reviewNow, reviewOwner } from '../test-utils/review-fixture';
+import { emptyWorkflow } from '../domain/initial-workflow';
 import { editorReducer, initialEditor, type EditorState } from '../domain/editor';
-import type { Command } from '../domain/commands';
+import { parseLocalCommand, type Command } from '../domain/commands';
 import type { SimulationSource } from '../domain/simulation-presentation';
 import type { ConversationBridge, FlofiConversation } from './flofi-conversation';
 import { shownMessage } from '../domain/chat-message';
@@ -19,7 +21,7 @@ import { conversationCopy } from '../domain/conversation-copy';
  */
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 const f = vi.hoisted(() => ({ solanaOwner: null as string | null, store: null as unknown as Record<string, unknown>, propose: [] as unknown[], respond: null as null | ((text: string) => Promise<unknown>),
-  floFi: false, canSign: true, clears: 0, recipients: [] as unknown[] }));
+  floFi: false, canSign: true, clears: 0, drafting: false, recipients: [] as unknown[] }));
 // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: the person's FloFi wallet (Privy) readiness, as the Canvas Authorize reads it.
 vi.mock('../wallet/flofi-wallet-channel', () => ({ usesFloFiWallet: () => f.floFi }));
 vi.mock('../accounts/privy-context', () => ({ useFloFiPrivy: () => ({ ready: true, authenticated: true, embedded: [], canSign: () => f.canSign }),
@@ -32,7 +34,7 @@ vi.mock('../app/universal-router-action', () => ({ universalDiscover: discovery 
 vi.mock('../app/solana-asset-catalog-action', () => ({ loadSolanaAuthoringAssetCatalog: async () => ({ ok: false }) }));
 vi.mock('../components/copilot-ai', () => ({ copilotHelp: () => null,
   useCopilotInterpreter: () => ({ mode: f.respond ? 'replay' : 'off', enabled: Boolean(f.respond), busy: false, mayInterpret: Boolean(f.respond), reset: () => undefined, clear: () => { f.clears += 1; },
-    committed: () => undefined, language: () => 'EN', drafting: () => false, respond: (text: string) => f.respond!(text), savedRecipients: () => f.recipients, solanaOwner: () => f.solanaOwner }) }));
+    committed: () => undefined, language: () => 'EN', drafting: () => f.drafting, respond: (text: string, language?: unknown, base?: unknown) => (f.respond as unknown as (...args: unknown[]) => Promise<unknown>)(text, language, base), savedRecipients: () => f.recipients, solanaOwner: () => f.solanaOwner }) }));
 const { useFlofiConversation, localPrivateRequest } = await import('./flofi-conversation');
 
 const fixture = reviewFixture(), context = fixture.context;
@@ -46,6 +48,14 @@ function store() {
       past.push(editor); editor = next; store();
       return { ok: true, before, expected: next.workflow };
     },
+    // P06: the store's own atomic start of the conversation's next workflow (`editor-history.ts` proves the reducer).
+    startChatWorkflow: (base: EditorState['workflow'], command: Command) => {
+      const next = editorReducer({ workflow: base, error: null }, { ...command, baseRevision: base.revision } as Command, context);
+      if (next.error) return { ok: false, error: next.error };
+      past.push(editor); editor = next; store();
+      return { ok: true, before: base, expected: next.workflow };
+    },
+    createNewWorkflow: () => { past.push(editor); editor = { ...initialEditor(), workflow: emptyWorkflow('workflow-renewed') }; store(); },
     undoChatCommit: () => false };
 }
 /** A fresh, approvable public-swap Review bound to the current workflow (the shape the real runtime records). */
@@ -70,7 +80,9 @@ function lifecycle(patch: Partial<ConversationBridge> = {}) {
 const simulate = vi.fn(() => { reviewedPatch = { ...reviewedPatch, source: { ...bridge.source, state: { ...bridge.source.state, busy: true } } as SimulationSource }; lifecycle(reviewedPatch); });
 const harness = new HookHarness();
 let direct = true;
-const render = () => harness.render(() => useFlofiConversation({ owner: { namespace: 'eip155', address: reviewOwner }, epoch: 0, bridge, direct, interfaceLanguage: 'EN' }));
+/** V2 gives the conversation an identity of its own: it is the same thread whatever workflow is on the Canvas. */
+let conversationId: string | null = null;
+const render = () => harness.render(() => useFlofiConversation({ owner: { namespace: 'eip155', address: reviewOwner }, epoch: 0, bridge, direct, interfaceLanguage: 'EN', ...conversationId ? { conversation: { id: conversationId } } : {} }));
 const flush = async () => { for (let i = 0; i < 6; i++) await new Promise(resolve => setTimeout(resolve, 0)); };
 async function say(text: string): Promise<FlofiConversation> {
   render().send(text); await flush(); store(); lifecycle(reviewedPatch); return render();
@@ -1852,4 +1864,166 @@ it('P04/P06 · a token question receives the live catalog snapshot without reviv
       expect(simulate).not.toHaveBeenCalled();
     }
   } finally { resetNetworkCatalogs(); }
+});
+
+describe('BUILD-FLOFI-PRODUCT-FIX-008 (P06): one conversation, several independent workflows', () => {
+  const FIRST = 'swap 10 USDC to WETH on Base Sepolia slippage 100 bps', SECOND = 'swap 2 USDC to WETH on Base Sepolia slippage 100 bps', leaveWorkflow = vi.fn(), keepWorkflow = vi.fn(async () => true);
+  /** What the shell reports about the workflow shown. */
+  const stands = (standing: NonNullable<ConversationBridge['standing']> | null, patch: Partial<ConversationBridge> = {}) => { reviewedPatch = { leaveWorkflow, keepWorkflow, standing, continuable: true, startNewWorkflow: vi.fn(), ...patch }; lifecycle(reviewedPatch); };
+  beforeEach(() => { leaveWorkflow.mockClear(); keepWorkflow.mockReset().mockResolvedValue(true); conversationId = 'conversation-1'; });
+  afterEach(() => { conversationId = null; f.drafting = false; setPendingChatMessage(null); });
+
+  it('after a completed workflow each new operation starts its own: new identity, one step, nothing carried, and the conversation goes on', async () => {
+    await say(FIRST);
+    const ids = [editor.workflow.workflowId];
+    for (const amount of ['2', '3', '4']) {
+      stands('ENDED', { executedActions: { executed: 1, carried: 1 } }); leaveWorkflow.mockClear();
+      const before = editor.workflow, chat = await say(`swap ${amount} USDC to WETH on Base Sepolia slippage 100 bps`);
+      expect(leaveWorkflow).toHaveBeenCalledTimes(1);
+      expect(editor.workflow).toMatchObject({ revision: 1 }); expect(editor.workflow.nodes).toHaveLength(1); expect(editor.workflow.nodes[0]!.dependencies).toEqual([]);
+      expect(ids).not.toContain(editor.workflow.workflowId); ids.push(editor.workflow.workflowId);
+      // The workflow it left was not edited.
+      expect(past.at(-1)!.workflow).toBe(before); expect(before.nodes).toHaveLength(1);
+      expect(last(chat).text).toMatch(new RegExp(`^Swap added to your workflow: ${amount} USDC`));
+      expect(last(chat).notes).toContain('This is a new workflow. The previous one stays in Execution history, and its plan in Saved plans if this wallet is verified.');
+      expect(last(chat).notes?.some(note => /already executed/.test(note))).toBe(false);
+    }
+    expect(render().messages.filter(message => message.role === 'you')).toHaveLength(4);
+    expect(simulate).not.toHaveBeenCalled(); expect(controls.authorize).not.toHaveBeenCalled();
+  });
+  it('a question or a comment after a completed workflow leaves the Canvas as it is', async () => {
+    await say(FIRST); stands('ENDED'); const shown = editor.workflow;
+    f.respond = async () => ({ kind: 'ANSWER', text: 'A swap exchanges one token for another.', notes: [], options: [], sentence: null, command: null });
+    for (const text of ['how does a swap work?', 'thanks', 'what is slippage?']) await say(text);
+    expect(editor.workflow).toBe(shown); expect(leaveWorkflow).not.toHaveBeenCalled();
+  });
+  it('"Add another action" extends a workflow that continues as steps; one that runs as a whole is not repeated for it', async () => {
+    await say(FIRST); stands('ENDED'); const id = editor.workflow.workflowId;
+    await say('Add another action'); await say(SECOND);
+    expect(editor.workflow.workflowId).toBe(id); expect(editor.workflow.nodes).toHaveLength(2);
+    // Its last step is not executed yet: the plan is still being built, so a further step asked for the same way stays in it.
+    stands('OPEN'); await say('swap 1 USDC to WETH on Base Sepolia slippage 100 bps');
+    expect(editor.workflow.workflowId).toBe(id); expect(editor.workflow.nodes).toHaveLength(3); expect(leaveWorkflow).not.toHaveBeenCalled();
+    stands('ENDED', { continuable: false }); await say('Add another action'); await say(SECOND);
+    expect(editor.workflow.workflowId).not.toBe(id); expect(editor.workflow.nodes).toHaveLength(1);
+  });
+  it('a question asked about the new operation is answered on the same empty workflow, whatever the words of the answer', async () => {
+    await say(FIRST); stands('ENDED'); const shown = editor.workflow, bases: EditorState['workflow'][] = [];
+    f.respond = (async (text: string, _language: unknown, base: EditorState['workflow']) => {
+      bases.push(base); f.drafting = text !== '0.01';
+      return f.drafting ? { kind: 'CLARIFICATION', text: 'How much?', notes: [], options: [], sentence: null, command: null }
+        : { kind: 'PROPOSAL', text: 'Interpreted.', notes: [], options: [], sentence: SECOND, command: { ...parseLocalCommand(SECOND, base, context, null), source: 'CHAT' } };
+    }) as never;
+    await say('swap USDC to WETH please'); expect(editor.workflow).toBe(shown);
+    await say('0.01');
+    expect(bases).toHaveLength(2); expect(bases[1]).toBe(bases[0]); expect(bases[0]).toMatchObject({ revision: 0, nodes: [] });
+    expect(editor.workflow.workflowId).toBe(bases[0]!.workflowId); expect(editor.workflow.nodes).toHaveLength(1);
+  });
+  it('an operation completed by several answers waits whole beside an unfinished workflow, and starts apart without being asked again', async () => {
+    await say(FIRST); stands('OPEN', { editingPaused: true }); const shown = editor.workflow, asked: string[] = [];
+    f.respond = (async (text: string, _language: unknown, base: EditorState['workflow']) => {
+      asked.push(text); f.drafting = asked.length === 1;
+      return f.drafting ? { kind: 'CLARIFICATION', text: 'How much?', notes: [], options: [], sentence: null, command: null }
+        : { kind: 'PROPOSAL', text: 'Interpreted.', notes: [], options: [], sentence: SECOND, command: { ...parseLocalCommand(SECOND, base, context, null), source: 'CHAT' } };
+    }) as never;
+    await say('swap USDC to WETH please'); const chat = await say('2'); expect(last(chat).options).toEqual(['Start a separate workflow']); expect(editor.workflow).toBe(shown);
+    await say('Start a separate workflow');
+    expect(asked).toEqual(['swap USDC to WETH please', '2']); expect(editor.workflow.workflowId).not.toBe(shown.workflowId); expect(editor.workflow.nodes).toHaveLength(1);
+  });
+  it('"Add another action" chosen for one operation does not carry over once the workflow ended again', async () => {
+    await say(FIRST); await say('Add another action'); await say(SECOND); expect(editor.workflow.nodes).toHaveLength(2); const id = editor.workflow.workflowId;
+    stands('OPEN'); render(); stands('ENDED'); render();
+    await say('swap 3 USDC to WETH on Base Sepolia slippage 100 bps');
+    expect(editor.workflow.workflowId).not.toBe(id); expect(editor.workflow.nodes).toHaveLength(1);
+  });
+  it('a private message waits with the request it was written in, and is dropped with it', async () => {
+    await say(FIRST); stands('OPEN', { editingPaused: true });
+    setPendingChatMessage('for Ana'); await say(SECOND); expect(pendingChatMessage()).toBeNull();
+    await say('Start a separate workflow'); expect(pendingChatMessage()).toBe('for Ana');
+    setPendingChatMessage(null); stands('OPEN', { editingPaused: true }); render(); setPendingChatMessage('for Ana'); await say(SECOND);
+    f.respond = async () => ({ kind: 'ANSWER', text: 'Fine.', notes: [], options: [], sentence: null, command: null }); await say('never mind'); await say('Start a separate workflow');
+    expect(pendingChatMessage()).toBeNull();
+  });
+  it('an edit of a completed workflow stays an edit', async () => {
+    await say(FIRST); stands('ENDED'); const { workflowId, revision, nodes } = editor.workflow;
+    f.respond = async () => ({ kind: 'PROPOSAL', text: 'Interpreted.', notes: [], options: [], sentence: 'set', command: { type: 'SET_SWAP_AMOUNT', nodeId: nodes[0]!.nodeId, amount: '5', source: 'CHAT', baseRevision: revision } });
+    await say('make it 5');
+    expect(editor.workflow).toMatchObject({ workflowId, revision: revision + 1 }); expect(editor.workflow.nodes).toHaveLength(1); expect(leaveWorkflow).not.toHaveBeenCalled();
+  });
+  it('a workflow already sent and only settling is left to its observation, and the person is told so', async () => {
+    await say(FIRST); stands('SETTLING', { editingPaused: true }); const shown = editor.workflow;
+    const chat = await say(SECOND);
+    expect(editor.workflow.workflowId).not.toBe(shown.workflowId); expect(past.at(-1)!.workflow).toBe(shown);
+    expect(last(chat).notes).toContain('This is a new workflow. The previous one was already sent: FloFi keeps following its delivery in Execution history.');
+  });
+  it('while the wallet is being asked nothing is replaced, queued or offered', async () => {
+    await say(FIRST); stands('WALLET', { editingPaused: true }); const shown = editor.workflow;
+    const chat = await say(SECOND);
+    expect(editor.workflow).toBe(shown); expect(last(chat).text).toMatch(/^This workflow has a request open in your wallet or on its way\./); expect(last(chat).options ?? []).toEqual([]);
+    await say('Start a separate workflow'); expect(editor.workflow).toBe(shown); expect(leaveWorkflow).not.toHaveBeenCalled();
+  });
+  it('an unfinished workflow is never replaced silently: the request waits for the person\'s choice and then starts apart', async () => {
+    await say(FIRST); stands('OPEN', { editingPaused: true }); const shown = editor.workflow;
+    let chat = await say(SECOND);
+    expect(editor.workflow).toBe(shown); expect(last(chat).text).toMatch(/^This workflow is not finished, so I kept it as it is\./); expect(last(chat).options).toEqual(['Start a separate workflow']);
+    chat = await say('Start a separate workflow');
+    expect(editor.workflow.workflowId).not.toBe(shown.workflowId); expect(editor.workflow.nodes).toHaveLength(1); expect(past.at(-1)!.workflow).toBe(shown); expect(leaveWorkflow).toHaveBeenCalledTimes(1);
+    expect(last(chat).text).toMatch(/^Swap added to your workflow: 2 USDC/); expect(last(chat).notes?.[0]).toMatch(/^This is a new workflow\. The previous one is not finished/);
+  });
+  it('a "yes" after that offer never confirms or executes the workflow it was made about', async () => {
+    await say(FIRST); await say('Review workflow'); reviewedPatch = reviewed(); lifecycle(reviewedPatch); render();
+    const asked = await say('Yes, I confirm'); expect(last(asked).question).toBe('Would you like to execute this workflow now?');
+    reviewedPatch = { ...reviewedPatch, leaveWorkflow, keepWorkflow, standing: 'OPEN' }; lifecycle(reviewedPatch); render(); const shown = editor.workflow;
+    expect(last(await say(SECOND)).options).toContain('Start a separate workflow');
+    await say('yes'); await say('Yes, execute');
+    expect(controls.authorize).not.toHaveBeenCalled(); expect(controls.request).not.toHaveBeenCalled(); expect(editor.workflow).toBe(shown);
+  });
+  it('nor does a "yes" to what the assistant asked about the new operation', async () => {
+    await say(FIRST); await say('Review workflow'); reviewedPatch = reviewed(); lifecycle(reviewedPatch); render();
+    expect(last(await say('Yes, I confirm')).question).toBe('Would you like to execute this workflow now?');
+    reviewedPatch = { ...reviewedPatch, leaveWorkflow, keepWorkflow, standing: 'OPEN' }; lifecycle(reviewedPatch); render();
+    f.respond = async () => ({ kind: 'ANSWER', text: 'On Base Sepolia, is that right?', notes: [], options: [], sentence: null, command: null });
+    await say('please send some USDC to a friend'); await say('yes');
+    expect(controls.authorize).not.toHaveBeenCalled(); expect(controls.request).not.toHaveBeenCalled();
+  });
+  it('an unfinished workflow that could not be kept stays on the Canvas, and the request can be tried again', async () => {
+    await say(FIRST); stands('OPEN', { editingPaused: true }); const shown = editor.workflow; await say(SECOND);
+    keepWorkflow.mockResolvedValue(false);
+    let chat = await say('Start a separate workflow');
+    expect(editor.workflow).toBe(shown); expect(leaveWorkflow).not.toHaveBeenCalled(); expect(last(chat).text).toMatch(/^I could not save this unfinished workflow/); expect(last(chat).options).toEqual(['Start a separate workflow']);
+    keepWorkflow.mockResolvedValue(true); chat = await say('Start a separate workflow');
+    expect(editor.workflow.workflowId).not.toBe(shown.workflowId); expect(editor.workflow.nodes).toHaveLength(1); expect(last(chat).text).toMatch(/^Swap added to your workflow: 2 USDC/);
+  });
+  it('between the steps of a workflow the person says whether the operation joins it', async () => {
+    await say(FIRST); stands('OPEN'); const shown = editor.workflow;
+    const chat = await say(SECOND);
+    expect(editor.workflow).toBe(shown); expect(last(chat).options).toEqual(['Start a separate workflow', 'Add to this workflow']);
+    await say('Add to this workflow');
+    expect(editor.workflow.workflowId).toBe(shown.workflowId); expect(editor.workflow.nodes).toHaveLength(2); expect(leaveWorkflow).not.toHaveBeenCalled();
+  });
+  it('a draft keeps growing as before', async () => {
+    await say(FIRST); stands(null); const id = editor.workflow.workflowId;
+    await say(SECOND);
+    expect(editor.workflow.workflowId).toBe(id); expect(editor.workflow.nodes).toHaveLength(2); expect(leaveWorkflow).not.toHaveBeenCalled();
+  });
+  it('a question left open about the completed workflow does not swallow the next operation, and is not answered by it', async () => {
+    await say(FIRST); await say('Review workflow');
+    reviewedPatch = { ...reviewed(), leaveWorkflow, standing: null }; lifecycle(reviewedPatch); render();
+    // The owner finished it from the Canvas while the chat still asked for its confirmation.
+    reviewedPatch = { ...reviewedPatch, standing: 'ENDED', continuable: true }; lifecycle(reviewedPatch); const shown = editor.workflow.workflowId;
+    await say(SECOND);
+    expect(editor.workflow.workflowId).not.toBe(shown); expect(editor.workflow.nodes).toHaveLength(1); expect(controls.authorize).not.toHaveBeenCalled();
+  });
+  it('the assistant reads a new operation against an empty workflow, and any other message against the one shown', async () => {
+    await say(FIRST); stands('ENDED'); const read: unknown[] = [];
+    f.respond = async (_text: string, _language?: unknown, base?: unknown) => { read.push(base); return { kind: 'ANSWER', text: 'Which token?', notes: [], options: [], sentence: null, command: null }; };
+    await say('please send some USDC to a friend'); await say('was that expensive?');
+    expect(read[0]).toMatchObject({ revision: 0, nodes: [] }); expect((read[0] as { workflowId: string }).workflowId).not.toBe(editor.workflow.workflowId); expect(read[1]).toBeUndefined();
+  });
+  it('"Create new workflow" clears the Canvas in the same conversation', async () => {
+    await say(FIRST); stands('ENDED'); const startNewWorkflow = reviewedPatch.startNewWorkflow;
+    const chat = await say('Create new workflow');
+    expect(editor.workflow).toMatchObject({ workflowId: 'workflow-renewed', nodes: [] }); expect(startNewWorkflow).not.toHaveBeenCalled(); expect(leaveWorkflow).toHaveBeenCalledTimes(1);
+    expect(last(chat).text).toMatch(/^New workflow ready\./); expect(chat.messages.filter(message => message.role === 'you')).toHaveLength(2);
+  });
 });

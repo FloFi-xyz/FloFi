@@ -25,6 +25,8 @@ export function initialWorkflow(): Workflow {
     nodes: [] as unknown as SemanticWorkflow['nodes'], resourceEdges: [],
   });
 }
+/** The same empty draft under a new identity (P06: the chat's next independent workflow). */
+export const emptyWorkflow = (workflowId: string): Workflow => freeze<SemanticWorkflow>({ ...structuredClone(initialWorkflow()) as SemanticWorkflow, workflowId });
 /** Engineering / unit-test starting graph: one non-executing mock read at `node-001`. Not the product's empty canvas. */
 export function templateWorkflow(): Workflow {
   return freeze<SemanticWorkflow>({

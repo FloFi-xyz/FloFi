@@ -40,6 +40,7 @@ export const OUTCOME_LABEL: Readonly<Record<string, string>> = {
   OWNER_DISMISSED: 'Dismissed', OWNER_PREPARED_BUY: 'You started your own buy in the Editor', OWNER_PREPARED_SELL: 'You started your own sell in the Editor', DUPLICATE_TRIGGER: 'Duplicate trigger ignored',
   PRICE_STALE: 'Price observation too old — ignored', PRICE_SOURCE_OFF: 'No price source on this deployment', PRICE_SOURCE_TIMEOUT: 'Price source timed out — ignored',
   PRICE_SOURCE_UNREACHABLE: 'Price source unreachable — ignored', PRICE_SOURCE_ERROR: 'Price source error — ignored', PRICE_FEED_MISMATCH: 'Price feed failed verification — ignored',
+  PRICE_NOT_STATED: 'No market price for this asset — ignored', PRICE_ASSET_UNSUPPORTED: 'No price source for this asset right now — FloFi will try again',
   OCCURRENCE_EXPIRED: 'Expired', AUTOMATION_REBOUND_WITHDRAWN: 'Withdrawn by a rebind',
   ASSET_CATALOG_UNAVAILABLE: 'Token swap catalog unavailable — FloFi will try again',
   // Schedule change by replacement (the old rule's history and withdrawn proposals; the new rule's history).
@@ -59,7 +60,8 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   FLOW_NOT_ENABLED_IN_DEPLOYMENT: 'This action is not enabled on this deployment.', PUBLIC_RECORDING_OFF: 'This action is not enabled on this deployment.',
   LIMIT_AMOUNT_PER_EXECUTION: 'The amount is above your maximum per execution.', LIMIT_SLIPPAGE: 'The max price difference is above your limit.',
   LIMIT_PERIOD_AMOUNT: 'This would exceed your maximum amount for the period.', LIMIT_PERIOD_COUNT: 'This would exceed your maximum number of proposals for the period.',
-  PRICE_ASSET_NOT_OBSERVABLE: 'FloFi cannot observe this asset’s price on this deployment.', AUTOMATION_INPUT_INVALID: 'Check the fields and try again.',
+  PRICE_ASSET_NOT_OBSERVABLE: 'FloFi has no price source for this asset. Choose another asset.', PRICE_NOT_STATED: 'CoinGecko has no price for this token, so FloFi cannot monitor it. Choose another asset.', AUTOMATION_PRICE_CHECK_LIMITED: 'Too many price checks for new automations. Try again in an hour.',
+  AUTOMATION_INPUT_INVALID: 'Check the fields and try again.',
   AUTOMATION_SCHEDULE_INVALID: 'Check the schedule and the time zone.', AUTOMATION_CONDITION_INVALID: 'Check the price condition.', AUTOMATION_AMOUNT_INVALID: 'Enter an amount above zero.',
   AUTOMATION_EXPIRY_INVALID: 'The expiry must be in the future (at most two years).', AUTOMATION_NAME_INVALID: 'Use 1–80 characters for the name.',
   AUTOMATION_WORKFLOW_NOT_REPRESENTABLE: 'Choose a saved workflow with exactly one supported EVM swap to automate.',

@@ -48,7 +48,7 @@ export function scriptedTokens(maxAgeMs = 5 * 60_000) {
   const values = new Map<string, TokenPriceResult>(), calls: string[][] = [];
   const source: TokenPriceSource = { id: 'fixture', maxAgeMs, observe: async (tokens: readonly MarketToken[]) => {
     calls.push(tokens.map(marketTokenKey));
-    return new Map(tokens.map(token => [marketTokenKey(token), values.get(marketTokenKey(token)) ?? { ok: false, code: 'PRICE_NOT_STATED' }] as const));
+    return new Map(tokens.map(token => [marketTokenKey(token), values.get(marketTokenKey(token)) ?? { ok: false, code: 'PRICE_SOURCE_UNREACHABLE' }] as const));
   } };
   return { source, calls,
     set(token: MarketToken, priceUsd: string, observedAt: Date) {

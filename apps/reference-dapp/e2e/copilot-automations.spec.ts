@@ -2,7 +2,7 @@
 import { test, expect, expectAutomationSession } from './fixtures';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
 import { installJourneyWallet, walletRequests } from './journey-fixtures';
-import { assertAutomationHarness, query } from './automation-fixtures';
+import { assertAutomationHarness, expectCardTime, query } from './automation-fixtures';
 import { groundAutomationDraft, type AutomationDraft } from '../src/domain/copilot-automation';
 import { validateAutomationInput } from '../src/automations/definition';
 import { openV2Canvas, revealCanvas, chooseLanguage } from './app-origin';
@@ -67,7 +67,7 @@ for (const [text, interpretation, language] of cases) test(`explicit chat confir
     const card = page.getByRole('group', { name: 'Automation', exact: true });
     await expect(card).toHaveAttribute('data-automation-state', 'ACTIVE');
     await expect(card).toContainText('10 USDC → WETH on Base Sepolia');
-    await expect(card.getByLabel('Time', { exact: true })).toHaveValue('09:00');
+    await expectCardTime(card, '09:00');
     expect(await rows()).toEqual(rules);
     expect((await walletRequests(page)).filter(method => /sign|send/i.test(method))).toEqual([]);
   }

@@ -37,6 +37,12 @@ export function truncateDecimal(value: string, scale: number): string | null {
   const fraction = (match[2] ?? '').slice(0, scale).replace(/0+$/, '');
   return fraction ? `${match[1]}.${fraction}` : match[1]!;
 }
+/** A provider's JSON number as an exact USD decimal at PRICE_SCALE (its shortest text, cut and never rounded up), or null when it is not positive there. */
+export function priceFromNumber(value: number): string | null {
+  const match = /^(\d+)\.(\d+)$/.exec(value.toFixed(PRICE_SCALE + 2));
+  const units = match ? BigInt(match[1]! + match[2]!.slice(0, PRICE_SCALE)) : 0n;
+  return units > 0n ? formatScaled(units, PRICE_SCALE) : null;
+}
 /** Token amounts carry up to 18 decimals (the StrategySpec decimal grammar). */
 export const AMOUNT_SCALE = 18;
 /** Percentages carry 2 decimals ("5", "2.5", "12.75"). */

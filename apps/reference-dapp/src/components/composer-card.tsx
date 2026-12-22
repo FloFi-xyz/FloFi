@@ -303,6 +303,8 @@ export type AssetNetworkPickerProps = {
 export type AssetPickerSearch = { readonly source: 'catalog'; readonly chain: string; readonly accept?: ((asset: CanonicalAsset) => boolean) | undefined; readonly assetClass?: AssetClass | undefined }
   | { readonly source: 'solana'; readonly accept?: ((asset: SolanaCatalogAsset) => boolean) | undefined };
 export type AssetPickerView = {
+  /** Coins named by themselves and not by a network's contract (a watched price: BTC, ETH, SOL), listed above whichever network is browsed. */
+  readonly coins?: readonly { readonly symbol: string; readonly name: string; readonly network: string; readonly selected: boolean; choose(): void }[] | undefined;
   /** Automation cards can additionally find exact contracts and mints outside a network's catalog. */
   readonly discovery?: {
     readonly network: import('../domain/automation-token').TokenNetwork;

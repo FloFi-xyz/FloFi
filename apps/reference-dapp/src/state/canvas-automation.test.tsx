@@ -141,6 +141,14 @@ describe('Canvas Automation card: a swap of any token by its network and address
     c.act(); await flush();
     expect(f.create).toHaveBeenCalledExactlyOnceWith(owner, expect.objectContaining({ kind: 'SCHEDULED_DCA', action: { kind: 'ROUTE', ...tokenRoute } }), expect.any(String));
   });
+  it('a new card watches nothing by itself, and is created only once the person chose an asset', async () => {
+    (await settled()).add({ x: 0, y: 0 });
+    expect((await settled()).card!.watch).toEqual([]);
+    (await settled()).edit({ kind: 'DAILY_WATCH', name: 'Round' });
+    expect((await settled()).action).toMatchObject({ disabled: true, note: CARD_ISSUE.WATCH_REQUIRED });
+    (await settled()).edit({ watch: ['ETH'] });
+    expect((await settled()).action).toMatchObject({ kind: 'create', disabled: false });
+  });
   it('a price trigger watches the token its operation trades, and a listed asset again when it is linked to one', async () => {
     (await settled()).add({ x: 0, y: 0 }); (await settled()).edit({ name: 'Dip', kind: 'PRICE_TRIGGER', threshold: '90000' });
     expect((await settled()).link('swap')).toBeNull(); expect((await settled()).card).toMatchObject({ target: 'swap', token });

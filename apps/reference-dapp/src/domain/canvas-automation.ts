@@ -88,10 +88,11 @@ export function cardZone(browser: string): string {
   if (CARD_TIME_ZONES.some(zone => zone.value === browser)) return browser;
   return /^(Europe|Atlantic|Africa)\//.test(browser) ? 'Europe/Lisbon' : 'America/Sao_Paulo';
 }
+/** A new card watches nothing until the person chooses: an asset chosen for them could be one this deployment has no price for. */
 export function newAutomationCard(key: string, timezone: string, observable: readonly string[] = OBSERVED): AutomationCard {
-  const watch = OBSERVED.filter(asset => observable.includes(asset));
-  return { version: 1, key, kind: 'SCHEDULED_DCA', name: '', frequency: 'WEEKLY', weekday: '1', time: '09:00', timezone, asset: watch[0] ?? 'ETH', condition: 'PRICE_BELOW',
-    threshold: '', reference: '', percent: '', every: '15', watch, target: null, ruleId: null, owner: null, position: null };
+  const asset = OBSERVED.find(item => observable.includes(item)) ?? 'ETH';
+  return { version: 1, key, kind: 'SCHEDULED_DCA', name: '', frequency: 'WEEKLY', weekday: '1', time: '09:00', timezone, asset, condition: 'PRICE_BELOW',
+    threshold: '', reference: '', percent: '', every: '15', watch: [], target: null, ruleId: null, owner: null, position: null };
 }
 /** A stored card, only when every field is one the Canvas holds today (an unreadable card is dropped whole, never partly restored). */
 export function validAutomationCard(value: unknown): AutomationCard | null {

@@ -189,3 +189,14 @@ it('uses only supplied wallet-local rows with balances, including verified zeroe
   expect(html).toContain('>0</span>');
   expect(html).not.toMatch(/data-picker-tile|Choose network|BRS/);
 });
+
+describe('BUILD-FLOFI-PRODUCT-FIX-008 (P02): coins watched by their own price', () => {
+  const coins = [['BTC', 'Bitcoin'], ['ETH', 'Ethereum'], ['SOL', 'Solana']].map(([symbol, name]) => ({ symbol: symbol!, name: name!, network: name!, selected: symbol === 'ETH', choose: vi.fn() }));
+  it('are listed above whichever network is browsed, each with its own network and selection', () => {
+    const html = render({ ...assetPickerView(props({ network: 'Base', tokens: [] })), coins });
+    expect([...html.matchAll(/data-picker-row=""[^>]*/g)]).toHaveLength(3);
+    for (const name of ['Bitcoin', 'Ethereum', 'Solana']) expect(html).toContain(`>${name}<`);
+    expect(count(html, /aria-pressed="true"/g)).toBe(1);
+  });
+  it('no other selector has them', () => expect(render(assetPickerView(props({ tokens: ['USDC'] })))).not.toContain('>Bitcoin<'));
+});

@@ -23,7 +23,7 @@ import type { AutomationLogger } from './log.ts';
 import { notifyOccurrence, type ChannelNotifier } from './notify.ts';
 import { createPgAutomationStore } from './pg-store.ts';
 import type { PriceSource } from './price-source.ts';
-import { tokenSourceOf, type TokenPriceSource } from './market-source.ts';
+import { marketSourcesOf, type TokenPriceSource } from './market-source.ts';
 import type { AutomationStore } from './store.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -99,9 +99,10 @@ export type AutomationWorkRuntime = { readonly privateSchedules?: boolean; reado
 export type AutomationRuntime = AutomationWorkRuntime & { readonly config: AutomationConfig; readonly allow: WindowLimit; readonly engine: EngineRuntime };
 export function automationWorkRuntime(env: Env, settings: Pick<AutomationConfig, 'origin' | 'price'>, host: AutomationHost, log: AutomationLogger, now: () => Date,
   seams: AutomationSeams = {}): AutomationWorkRuntime {
+  const market = marketSourcesOf(env, priceSourceOf(settings.price, seams.fetch), seams.fetch);
   return { privateSchedules: cloakHandoffOrigin(env) === settings.origin, origin: settings.origin, host, store: createPgAutomationStore(host.db, host.tenantId), handoffs: createPgHandoffStore(host.db, host.tenantId),
-    price: seams.price ?? priceSourceOf(settings.price, seams.fetch), notifier: channelNotifier(env, host, now, seams), log, now,
-    tokens: seams.tokens !== undefined ? seams.tokens : tokenSourceOf(env, seams.fetch) };
+    price: seams.price ?? market.price, notifier: channelNotifier(env, host, now, seams), log, now,
+    tokens: seams.tokens !== undefined ? seams.tokens : market.tokens };
 }
 export function automationRuntime(env: Env, config: AutomationConfig, host: AutomationHost, log: AutomationLogger, now: () => Date, seams: AutomationSeams = {}): AutomationRuntime {
   return { ...automationWorkRuntime(env, config, host, log, now, seams), config, allow: fixedWindow(host.db, host.tenantId).allow,

@@ -236,7 +236,7 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
     journey.mark('review_requested');
     const approval = run?.attempts.at(-1);
     const resumeApproval = Boolean(run && !run.outcome && approval?.step === 'approval' &&
-      approval.state === 'CONFIRMED' && (recoveryOnly || source === workflow));
+      approval.state === 'CONFIRMED' && (recoveryOnly && run.workflow.workflowId === workflow.workflowId || source === workflow));
     const owner = profile && ownerBoundSwapReview(profile) ? await wallet.session() : null;
     if (profile && ownerBoundSwapReview(profile) && !owner) throw new Error('WALLET_NOT_CONNECTED');
     // BUILD-FLOFI-GAS-ABSTRACTION-MULTICHAIN-003: on Robinhood Chain a connected wallet lets the quote decide how the network fee is paid

@@ -221,6 +221,57 @@ test('P0 hotfix: a completed run keeps its Canvas and result across a reload; on
   expect(errors).toEqual([]); networkGuard.assertClean();
 });
 
+test('BUILD-FLOFI-PRODUCT-FIX-008 (P06): the next operation asked for in the same conversation is its own workflow, executed once, kept across a reload', async ({ page, request, networkGuard }) => {
+  test.setTimeout(150_000);
+  const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
+  const owner = await setup(page, request), chat = page.getByRole('log', { name: 'Conversation' });
+  const send = async (text: string) => { await page.locator('#mock-prompt').fill(text); await page.getByRole('button', { name: 'Send message', exact: true }).click(); };
+  const shown = async () => JSON.parse(await readWorkflowIr(page)) as { workflowId: string; revision: number; nodes: unknown[] };
+  await simulateAndExecute(page, owner);
+  await confirmApprovalAndSwap(page, owner, 1);
+  const first = await shown(), firstRun = await pointer(page), said = chat.locator('.message');
+  // A question about the finished workflow leaves it on the Canvas.
+  await send('Did it work?'); await expect(said.last()).toContainText('confirmed and reconciled on-chain');
+  expect((await shown()).workflowId).toBe(first.workflowId);
+
+  // A new operation: a fresh workflow with this one step, in the same conversation. Nothing was cleared by hand and nothing asked for.
+  await send('swap 2 USDC to WETH on Base Sepolia slippage 100 bps');
+  await expect(said.last()).toContainText('Swap added to your workflow: 2 USDC');
+  await expect(said.last()).toContainText('This is a new workflow. The previous one stays in Execution history, and its plan in Saved plans if this wallet is verified.');
+  await expect(chat).toContainText('Did it work?');
+  await expect(workflowStepCount(page)).toHaveText('1 step');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const second = await shown();
+  expect(second.workflowId).not.toBe(first.workflowId); expect(second).toMatchObject({ revision: 1 }); expect(second.nodes).toHaveLength(1);
+  await expect(page.locator('.build-flow-surface .composer-card')).toHaveCount(1);
+  // None of the first run's state is its own: it is not simulated, reviewed, authorized or completed, and no request was made for it.
+  await expect(cta(page).getByRole('button', { name: /^Simulate (workflow|again)$/ })).toBeEnabled({ timeout: 30_000 });
+  await expect(page.getByText('Execution completed', { exact: true })).toHaveCount(0);
+  expect(owner.requested()).toBe(2); expect(await owner.sends()).toBe(2);
+
+  // The current workflow survives a reload (a signed-in account's thread does too: conversation-sync.test.ts); the first run's result does not come back onto it.
+  await reloadBuilder(page);
+  expect(await shown()).toEqual(second);
+  await expectWalletProvider(page, 'MetaMask');
+  await openEditorSection(page, 'Simulate');
+
+  // It runs by its own simulation, Review and wallet confirmations: exactly two more requests, and the first run's record is untouched.
+  await simulateReviewExecute(page, owner, 3);
+  await confirmApprovalAndSwap(page, owner, 3);
+  expect(owner.requested()).toBe(4); expect(await owner.sends()).toBe(4);
+  const secondRun = await pointer(page);
+  expect(secondRun).not.toBe(firstRun);
+  for (const run of [firstRun!, secondRun!]) expect((await durableAttempts(run)).map(attempt => attempt.state)).toEqual(['CONFIRMED', 'CONFIRMED']);
+
+  // And a third, right after the second.
+  await send('swap 3 USDC to WETH on Base Sepolia slippage 100 bps');
+  await expect(said.last()).toContainText('Swap added to your workflow: 3 USDC');
+  const third = await shown();
+  expect([first.workflowId, second.workflowId]).not.toContain(third.workflowId); expect(third.nodes).toHaveLength(1);
+  expect(owner.requested()).toBe(4);
+  expect(errors).toEqual([]); networkGuard.assertClean();
+});
+
 test('UX-003/UX-004: a declined wallet request resolves the locked CTA and offers Create new workflow', async ({ page, request, networkGuard }) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   const owner = await setup(page, request, { decline: 1 });

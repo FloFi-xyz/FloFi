@@ -38,13 +38,14 @@ import {
 } from '../domain/onchain-market';
 import { ohlcvFrom, ohlcvRequest, topHoldersFrom, tradesFrom, type OhlcvRequest, type OhlcvSeries, type TopHolders, type TradeList } from '../domain/onchain-activity';
 import { tokenPricesFrom, walletPnlFrom, type OnchainTokenPrices, type OnchainWalletPnl } from '../domain/onchain-portfolio';
+import { MARKET_ASSETS, pricesFromSimplePrice, type MarketOverview } from '../domain/market-overview';
 import { coinGeckoConfig, coinGeckoHarness, MARKET_RETRY_MS, refusalPause, type CoinGeckoConfig } from './market-overview';
 
 type Env = Readonly<Record<string, string | undefined>>;
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
 export type OnchainEndpoint = 'trending_pools' | 'token' | 'token_info' | 'new_pools' | 'search_pools' | 'megafilter'
-  | 'token_pools' | 'pool_ohlcv' | 'token_ohlcv' | 'pool_trades' | 'token_trades' | 'top_holders' | 'token_price' | 'wallet_pnl';
+  | 'token_pools' | 'pool_ohlcv' | 'token_ohlcv' | 'pool_trades' | 'token_trades' | 'top_holders' | 'token_price' | 'coin_price' | 'wallet_pnl';
 /** Endpoints CoinGecko serves only to its Analyst plan and above: never requested on the Demo plan. */
 export const ANALYST_ENDPOINTS: readonly OnchainEndpoint[] = ['megafilter', 'token_ohlcv', 'token_trades', 'top_holders', 'wallet_pnl'];
 export type OnchainCachePolicy = {
@@ -73,6 +74,8 @@ export const ONCHAIN_CACHE_POLICIES: Readonly<Record<OnchainEndpoint, OnchainCac
   top_holders: { freshMs: 10 * 60_000, sharedRevalidateS: 600, maxStaleMs: 60 * 60_000, notFoundMs: 60 * 60_000 },
   // CG-006: token prices refresh every 60 s on Demo (real time on paid plans); wallet PnL every 60 s.
   token_price: { freshMs: 60_000, sharedRevalidateS: 60, maxStaleMs: 5 * 60_000, notFoundMs: 10 * 60_000 },
+  // The listed coins (BTC, ETH, SOL) by CoinGecko id: refreshed every 60 s on Demo.
+  coin_price: { freshMs: 60_000, sharedRevalidateS: 60, maxStaleMs: 5 * 60_000, notFoundMs: 10 * 60_000 },
   wallet_pnl: { freshMs: 60_000, sharedRevalidateS: 60, maxStaleMs: 10 * 60_000, notFoundMs: 10 * 60_000 },
 });
 /** CoinGecko returns at most 40 top holders on Solana (50 elsewhere). */
@@ -109,7 +112,7 @@ export type OnchainUnavailableReason =
   | 'NOT_CONFIGURED' | 'UNSUPPORTED_PLAN' | 'PLAN_MISMATCH' | 'PLAN_REQUIRED' | 'UNAUTHORIZED' | 'FORBIDDEN' | 'RATE_LIMITED'
   | 'UPSTREAM_ERROR' | 'REJECTED' | 'TIMEOUT' | 'NETWORK_ERROR' | 'INVALID_RESPONSE';
 export type OnchainUnsupportedReason = 'UNSUPPORTED_NETWORK' | 'INVALID_ADDRESS' | 'INVALID_PARAMETER';
-export type OnchainSource = { readonly provider: 'coingecko'; readonly api: 'onchain'; readonly endpoint: OnchainEndpoint; readonly network: string };
+export type OnchainSource = { readonly provider: 'coingecko'; readonly api: 'onchain' | 'coins'; readonly endpoint: OnchainEndpoint; readonly network: string };
 export type OnchainRead<T> =
   | {
     readonly kind: 'OK'; readonly data: T; readonly source: OnchainSource;
@@ -277,7 +280,7 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
   /** The held answer while fresh, else one shared request (unless paused or recently failed: then the stale answer or the failure). */
   async function read<T>(endpoint: OnchainEndpoint, network: string, path: string, parse: (body: unknown) => T | null | typeof NOT_FOUND):
     Promise<OnchainRead<T>> {
-    const source: OnchainSource = { provider: 'coingecko', api: 'onchain', endpoint, network };
+    const source: OnchainSource = { provider: 'coingecko', api: endpoint === 'coin_price' ? 'coins' : 'onchain', endpoint, network };
     const config = coinGeckoConfig(env);
     if (!config) return { kind: 'UNAVAILABLE', reason: configurationProblem(env), status: null, retryAfterMs: null, source };
     if (ANALYST_ENDPOINTS.includes(endpoint) && plan() === 'demo') return { kind: 'UNAVAILABLE', reason: 'PLAN_REQUIRED', status: null, retryAfterMs: null, source };
@@ -430,6 +433,12 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
       return read('token_price', network.network, `/onchain/simple/networks/${network.network}/token_price/${asked.join(',')}?include_market_cap=true`
         + '&include_24hr_vol=true&include_24hr_price_change=true&include_total_reserve_in_usd=true', body => tokenPricesFrom(body, network, asked));
     },
+    /**
+     * The USD prices of the home cards' coins (BTC, ETH, SOL) with CoinGecko's own update time, for automation checks: the coin itself, never a wrapped
+     * token's price. The key, pauses, retries and shared requests are this provider's.
+     */
+    coinPrices: (): Promise<OnchainRead<NonNullable<MarketOverview['prices']>>> => read('coin_price', 'coins',
+      `/simple/price?ids=${MARKET_ASSETS.map(asset => asset.id).join(',')}&vs_currencies=usd&include_last_updated_at=true`, pricesFromSimplePrice),
     /**
      * CG-006: CoinGecko's realized and unrealized PnL of one wallet on this network (all-time, with per-token statistics; the first
      * WALLET_PNL_PER_PAGE tokens). Analyst plan and above: on the Demo plan nothing is asked and the answer is `PLAN_REQUIRED`.
