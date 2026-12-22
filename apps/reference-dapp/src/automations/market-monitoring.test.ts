@@ -13,7 +13,7 @@ import { validateAutomationInput } from './definition.ts';
 import { evaluateRule } from './evaluator.ts';
 import { actionText, usd } from './explain.ts';
 import { routeStrategyLabel } from './labels.ts';
-import { coinGeckoTokenSource, marketSourcesOf, tokenSourceOf, TOKEN_PRICE_MAX_AGE_MS } from './market-source.ts';
+import { coinGeckoTokenSource, creationPriceCheck, marketSourcesOf, tokenSourceOf, TOKEN_PRICE_MAX_AGE_MS } from './market-source.ts';
 import { OFF_SOURCE, type PriceFeedAsset, type PriceSource } from './price-source.ts';
 import type { EvaluationCommit, OccurrenceRecord, RuleRecord } from './store.ts';
 import { conditionMet, conditionThreshold, INITIAL_TRIGGER_STATE, stepTrigger, type MarketToken, type PriceCondition, type TriggerState } from './trigger.ts';
@@ -136,6 +136,16 @@ describe('BUILD-FLOFI-PRODUCT-FIX-008 (P05): an observed asset without a Chainli
     expect(String(fetcher.mock.calls[0]![0])).toContain('/simple/price?ids=bitcoin,ethereum,solana&');
     expect(await source.observe('ETH', NOW)).toMatchObject({ ok: true, observation: { source: 'CHAINLINK', priceUsd: '3000' } });
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it('every evaluation reads the price as of now; only the check made when a rule is created shares its provider among requests', async () => {
+    const fetcher = vi.fn(async () => new Response(JSON.stringify(priceBody({ [BONK]: '0.00001' })), { headers: { date: new Date().toUTCString() } })), env = { COINGECKO_API_KEY: KEY };
+    vi.stubGlobal('fetch', fetcher);
+    try {
+      for (let sweep = 0; sweep < 2; sweep++) await marketSourcesOf(env, null).tokens!.observe([BONK_TOKEN], new Date());
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      for (let request = 0; request < 3; request++) expect((await creationPriceCheck(env)!.observe([BONK_TOKEN], new Date())).get(BONK)).toMatchObject({ ok: true });
+      expect(fetcher).toHaveBeenCalledTimes(3); expect(creationPriceCheck({})).toBeNull();
+    } finally { vi.unstubAllGlobals(); }
   });
   it('adds nothing without a usable key, with every feed configured, or where the price source is off', () => {
     const all = feeds('ETH', 'BTC', 'SOL'), some = feeds('ETH');

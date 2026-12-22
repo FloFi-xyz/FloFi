@@ -56,6 +56,7 @@ export type ServiceDeps = {
   readonly runtime: EngineRuntime; readonly price: PriceSource; readonly log: AutomationLogger; readonly now: () => Date; readonly newId: (prefix: 'aut' | 'occ') => string;
   /** CG-008: CoinGecko observations of Solana tokens by exact mint (null or absent: token conditions and watches cannot be created here). */
   readonly tokens?: TokenPriceSource | null;
+  /** Where a token's price is asked for at creation (`runtime.ts`); absent: `tokens`. */ readonly tokenCheck?: TokenPriceSource | null;
   /** Whether a channel that can carry automation notifications (Telegram) is enabled on this deployment. */
   readonly telegramAvailable: boolean;
   /**
@@ -187,7 +188,7 @@ export function createAutomationService(deps: ServiceDeps) {
     // The read uses the deployment's shared CoinGecko key: never for an owner who cannot create the rule, and bounded for the others.
     if ((await store.listRules(owner)).filter(rule => rule.state !== 'ARCHIVED').length >= MAX_RULES_PER_OWNER) refuse('AUTOMATION_RULE_LIMIT');
     if (!await deps.allow(priceCheckBucket(config.keys, owner), PRICE_CHECKS_PER_HOUR, 3_600, now)) refuse('AUTOMATION_PRICE_CHECK_LIMITED');
-    const read = await deps.tokens.observe(tokens, now).catch(() => null);
+    const read = await (deps.tokenCheck ?? deps.tokens).observe(tokens, now).catch(() => null);
     for (const result of read?.values() ?? []) {
       if (result.ok) continue;
       if (result.code === 'PRICE_ASSET_UNSUPPORTED') refuse('PRICE_ASSET_NOT_OBSERVABLE');

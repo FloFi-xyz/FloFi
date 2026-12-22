@@ -123,18 +123,21 @@ export function completedPriceSource(base: PriceSource, provider: Pick<CoinGecko
  * read the same CoinGecko key and plan variables, docs/deploy/ENVIRONMENT.md); otherwise none, and a token rule cannot be created (PRICE_ASSET_NOT_OBSERVABLE).
  */
 export function tokenSourceOf(env: Env, fetchImpl?: typeof fetch): TokenPriceSource | null { return marketSourcesOf(env, null, fetchImpl).tokens; }
-const providers = new WeakMap<object, CoinGeckoOnchainProvider>();
-/** One provider for a deployment's environment: every request and sweep of this process shares its cache and its rate-limit pauses. */
-function providerOf(env: Env): CoinGeckoOnchainProvider {
-  const held = providers.get(env) ?? createCoinGeckoOnchainProvider({ env, sharedCache: false });
-  providers.set(env, held);
+const creationChecks = new WeakMap<object, TokenPriceSource>();
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-008 (P05): whether a token has a price at all, asked when its rule is created. One provider for all of this process's requests, so
+ * they share its one-minute cache and its rate-limit pauses. Never used to evaluate a rule: a check needs the price as of now (`marketSourcesOf`).
+ */
+export function creationPriceCheck(env: Env): TokenPriceSource | null {
+  const held = creationChecks.get(env) ?? tokenSourceOf(env);
+  if (held) creationChecks.set(env, held);
   return held;
 }
 /** Both automation sources over one provider, so they share its key, requests and rate-limit pauses. */
 export function marketSourcesOf<Base extends PriceSource | null>(env: Env, base: Base, fetchImpl?: typeof fetch): { readonly price: Base; readonly tokens: TokenPriceSource | null } {
   // CG-009: a check needs the price as of now, so it does not read through Next's shared Data Cache (which answers with the previous check's
   // response while it refreshes); the provider's own one-minute cache still shares a request among the rules of one sweep.
-  const provider = fetchImpl ? createCoinGeckoOnchainProvider({ env, sharedCache: false, fetcher: fetchImpl }) : providerOf(env);
+  const provider = createCoinGeckoOnchainProvider({ env, sharedCache: false, ...fetchImpl ? { fetcher: fetchImpl } : {} });
   // CG-009: an observation read from the browser tests' loopback fixture server is MOCKED evidence, never a public read.
   return { price: (base && completedPriceSource(base, provider)) as Base,
     tokens: provider.plan() ? coinGeckoTokenSource(provider, provider.mocked() ? 'MOCKED' : 'PUBLIC_READ_ONLY') : null };
