@@ -17,7 +17,7 @@
 import { replayProviderLogos } from './asset-logo-replay';
 import { hashArtifactBytes } from '@defi-workflow-engine/workflow-contracts';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet.ts';
-import { assertAutomationHarness, dispatch, occurrencesOf, query, ruleOf, setPrices } from './automation-fixtures';
+import { assertAutomationHarness, dispatch, occurrencesOf, query, ruleOf, setPrices, chooseCardOption, chooseCardTime, expectCardTime } from './automation-fixtures';
 import { test, expect, expectAutomationSession, readWorkflowIr } from './fixtures';
 import { installJourneyWallet, walletRequests } from './journey-fixtures';
 import type { Page } from '@playwright/test';
@@ -291,9 +291,48 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     await expect(picker).toHaveCount(0);
     await expect(asset).toContainText('BTC');
     expect(await rules()).toHaveLength(0);
+    // P03: each condition as its direction and unit, named in full; the target follows it (a price, or a change from a reference price).
+    const condition = card.getByRole('combobox', { name: /^Condition: / });
+    await expect(condition).toHaveText('$'); await expect(condition).toHaveAccessibleName('Condition: Price falls below');
+    // A description typed with its spaces reaches its own option, never the first one.
+    await condition.focus(); await page.keyboard.type('price rises a'); await page.keyboard.press('Enter');
+    await expect(condition).toHaveAccessibleName('Condition: Price rises above');
+    await condition.click();
+    await expect(card.getByRole('option')).toHaveText([/\$/, /\$/, /%/, /%/]);
+    await card.getByRole('option', { name: 'Price rises by a percentage', exact: true }).hover();
+    await expect(card.getByText('Price rises by a percentage', { exact: true })).toBeVisible();
+    await expect(card.getByLabel('Target price (USD)', { exact: true })).toBeVisible();
+    await card.getByRole('option', { name: 'Price rises by a percentage', exact: true }).click();
+    await expect(condition).toHaveAccessibleName('Condition: Price rises by a percentage');
+    await expect(card.getByLabel('Target price (USD)', { exact: true })).toHaveCount(0);
+    for (const label of ['Reference price (USD)', 'Target change (%)']) await expect(card.getByLabel(label, { exact: true })).toBeVisible();
     await card.getByRole('radio', { name: 'Daily watch', exact: true }).check();
-    await card.getByLabel('Frequency', { exact: true }).selectOption('DAILY');
-    await card.getByLabel('Time', { exact: true }).fill('08:30');
+    await chooseCardOption(card, 'Frequency', 'Daily');
+    await chooseCardTime(card, '08:30');
+    // BUILD-FLOFI-PRODUCT-FIX-008 (P02): a watch starts empty and takes up to three assets from the Canvas's own token selector, Bitcoin among them.
+    const watched = card.locator('[data-watch-asset]'), add = card.getByRole('button', { name: 'Add asset', exact: true });
+    await expect(card).toContainText('Choose at least one asset to watch.');
+    await expect(card.getByRole('checkbox')).toHaveCount(0);
+    await expect(create).toBeDisabled();
+    for (const [symbol, name] of [['BTC', 'Bitcoin'], ['SOL', 'Solana'], ['ETH', 'Ethereum']]) {
+      await add.click();
+      await picker.getByRole('searchbox').fill(symbol!);
+      await picker.locator('[data-picker-row]').filter({ hasText: name! }).first().click();
+      await expect(picker).toHaveCount(0);
+    }
+    // Three at most: the next one replaces or follows a removal.
+    await expect(watched).toHaveText(['BTC', 'SOL', 'ETH']);
+    await expect(add).toHaveCount(0);
+    // The keyboard returns to the asset whose replacement was cancelled, never to another one.
+    await card.getByRole('button', { name: 'Replace SOL', exact: true }).click(); await page.keyboard.press('Escape');
+    await expect(card.getByRole('button', { name: 'Replace SOL', exact: true })).toBeFocused();
+    await card.getByRole('button', { name: 'Remove SOL', exact: true }).click();
+    await expect(watched).toHaveText(['BTC', 'ETH']);
+    await card.getByRole('button', { name: 'Replace ETH', exact: true }).click();
+    // An asset already watched is not offered again.
+    await expect(picker.locator('[data-picker-row]').filter({ hasText: 'Bitcoin' })).toHaveCount(0);
+    await picker.locator('[data-picker-row]').filter({ hasText: 'Solana' }).first().click();
+    await expect(watched).toHaveText(['BTC', 'SOL']);
     // P07: Brazil or Lisbon.
     await expect(card.getByRole('group', { name: 'Time zone', exact: true }).locator('label')).toHaveText(['Brazil', 'Lisbon']);
     await card.getByRole('radio', { name: 'Lisbon', exact: true }).check();
@@ -304,6 +343,7 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     await expect(card.getByLabel('Name', { exact: true })).toHaveValue('Canvas watch');
     await expect(card.getByRole('radio', { name: 'Daily watch', exact: true })).toBeChecked();
     await expect(card.getByRole('radio', { name: 'Lisbon', exact: true })).toBeChecked();
+    await expect(watched).toHaveText(['BTC', 'SOL']); await expectCardTime(card, '08:30');
     expect(await rules()).toEqual([]);
 
     // 4. Create: ONE rule in the engine's own table, under the card's key. It is the Automations page's rule.
@@ -312,6 +352,7 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     await expect(page.locator('[data-automation-action="status"]')).toContainText('Automation active');
     const [rule] = await rules();
     expect(await rules()).toEqual([{ rule_id: expect.any(String), state: 'ACTIVE', kind: 'DAILY_WATCH', proposal_id: expect.stringMatching(/^canvas\.[a-f0-9]{24}$/) }]);
+    expect(await query('SELECT definition->\'watch\' AS watch FROM automation_rules WHERE rule_id = $1', [rule!.rule_id])).toEqual([{ watch: { assets: ['BTC', 'SOL'] } }]);
     await openV2Canvas(page, true);
     await expect(card).toHaveAttribute('data-automation-state', 'ACTIVE');
     await expect(card).toContainText('Canvas watch');
@@ -319,7 +360,7 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     expect(await rules()).toHaveLength(1);
 
     // 5. A schedule change is the engine's own replacement of that rule (the old one archived): still one live automation.
-    await card.getByLabel('Time', { exact: true }).fill('10:15');
+    await chooseCardTime(card, '10:15');
     await page.getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect(card).toContainText('Schedule updated.');
     const after = await rules();
@@ -338,7 +379,7 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     await listed.getByRole('button', { name: 'Open in Canvas', exact: true }).click();
     await revealCanvas(page);
     await expect(card).toHaveAttribute('data-automation-state', 'PAUSED');
-    await expect(card.getByLabel('Time', { exact: true })).toHaveValue('10:15');
+    await expectCardTime(card, '10:15');
     await expect(card.getByRole('radio', { name: 'Lisbon', exact: true })).toBeDisabled();
     expect((await rules()).map(r => r.state)).toEqual(['ARCHIVED', 'PAUSED']);
 
@@ -388,8 +429,8 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     await expect(card).toContainText('Page DCA');
     await expect(card).toContainText('Prepare 50 USDC → WETH on Base Sepolia');
     await expect(card).toContainText('1 pending proposal(s)');
-    await expect(card.getByLabel('Day', { exact: true })).toHaveValue('1');
-    await expect(card.getByLabel('Time', { exact: true })).toHaveValue('09:00');
+    await expect(card.getByRole('combobox', { name: 'Day: Monday', exact: true })).toBeVisible();
+    await expectCardTime(card, '09:00');
     await expect(card.getByRole('radio', { name: 'Lisbon', exact: true })).toBeChecked();
     expect(JSON.parse(await readWorkflowIr(page)).nodes).toEqual([]);
     expect(await query<{ n: number }>('SELECT count(*)::int AS n FROM automation_rules WHERE owner_account = $1', [owner.address.toLowerCase()])).toEqual([{ n: 1 }]);

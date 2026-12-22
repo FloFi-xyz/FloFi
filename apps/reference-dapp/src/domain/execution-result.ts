@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Result presentation only. Completion and uncertainty come from the existing lifecycle. */
-import type { ExecutionLifecycle } from './execution-lifecycle';
+import type { ExecutionLifecycle, LifecycleOperation } from './execution-lifecycle';
 import { shellChainLabel } from './product-shell';
 import { walletNonceMessage } from './wallet-nonce';
 import { EXECUTION_EXPLANATIONS, executionOutcome } from './execution-explanation';
@@ -86,6 +86,26 @@ export function isFinalExecutionResult(progress: ExecutionLifecycle | null | und
 export function ownerRequestInFlight(progress: ExecutionLifecycle | null | undefined): boolean {
   // An operation not explicitly marked as FloFi's own observation (`wallet: false`) counts as the owner's request (fail closed).
   return Boolean(progress?.started && progress.steps.some(step => step.operations.some(operation => (operation.wallet !== false || operation.intent) && IN_FLIGHT.includes(operation.state))));
+}
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-008 (P06): where a workflow stands for the next independent operation of its conversation (`ConversationBridge.standing`).
+ * `live`: its own current execution. `run`: its own whole-workflow run, `open` while that run is moving or resumable (or not loaded yet), and `asking` while
+ * its wallet is being asked or its answer is not known. SETTLING needs every request of the owner's confirmed and no further
+ * step (`stepsLeft`): an approval that landed before a swap that was never requested, or a bridge a later step waits for, is OPEN. `runSigned`: the owner signed something of the run, a step of it
+ * reconciled, or its wallet's answer to a batch was never known. Such a run that stopped is OPEN, since what was signed may
+ * still land; one with nothing signed never ran. `finished` / `continuing`: a step-by-step workflow whose steps all completed, or that still has steps left.
+ */
+export function workflowStanding(input: { readonly live: ExecutionLifecycle | null | undefined; readonly asking: boolean; readonly open: boolean; readonly paused: boolean;
+  readonly runState: string | null; readonly runSigned: boolean; readonly stepsLeft: boolean; readonly finished: boolean; readonly continuing: boolean }): 'ENDED' | 'SETTLING' | 'WALLET' | 'OPEN' | null {
+  const { live } = input, final = isFinalExecutionResult(live), moving = live?.started && !final;
+  if (input.asking || moving && live!.steps.some(step => step.operations.some(operation => ['wallet', 'signed', 'preparing', 'submitting'].includes(operation.state)))) return 'WALLET';
+  const operations = moving ? live!.steps.flatMap(step => step.operations) : [], observed = (operation: LifecycleOperation) => operation.wallet === false && !operation.intent;
+  if (input.paused) return !input.open && !input.stepsLeft && moving && live!.state !== 'uncertain' && operations.every(operation => operation.state === 'confirmed' || observed(operation) && IN_FLIGHT.includes(operation.state))
+    && operations.some(operation => operation.state !== 'confirmed') ? 'SETTLING' : 'OPEN';
+  if (input.finished || input.runState === 'COMPLETED') return 'ENDED';
+  if (input.runState !== null && input.runSigned) return 'OPEN';
+  if (input.continuing) return 'OPEN';
+  return final && !nothingSubmitted(live) ? 'ENDED' : null;
 }
 /**
  * Whether a run the per-card runtime holds still holds a single card back from its one-confirmation path (`localExecutionHolds` `unfinished`):

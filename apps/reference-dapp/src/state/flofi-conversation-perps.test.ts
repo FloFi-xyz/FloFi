@@ -284,6 +284,21 @@ describe('positions and closing from the chat', () => {
     expect(last(chat).text).toBe('Jupiter Perps did not answer in time. Nothing was prepared; try again shortly.');
     expect(perpsNode()).toBeUndefined();
   });
+  it('BUILD-FLOFI-PRODUCT-FIX-008 (P06): after a completed workflow a close and a question about a new position are answered, each on its own workflow', async () => {
+    const start = (base: EditorState['workflow'], command: Command) => { const next = editorReducer({ workflow: base, error: null }, { ...command, baseRevision: base.revision } as Command, context);
+      if (next.error) return { ok: false, error: next.error }; editor = next; store(); return { ok: true, before: base, expected: next.workflow }; };
+    const ended = async (text: string) => { store(); f.store.startChatWorkflow = start; lifecycle(); bridge = { ...bridge, standing: 'ENDED', leaveWorkflow: () => undefined }; render().send(text); await flush(); return render(); };
+    await say('Open a BTC short with 20 USDC and 3x leverage'); const first = editor.workflow;
+    await ended('Close my SOL long position');
+    expect(reads).toBe(1); expect(editor.workflow.workflowId).not.toBe(first.workflowId);
+    expect(jupiterPerpsDetails(perpsNode()!)).toMatchObject({ operation: 'close', market: 'SOL', side: 'long', position: SOL_LONG.position });
+    await ended('Show my SOL long positions'); const closed = editor.workflow; await ended('Close it');
+    expect(editor.workflow.workflowId).not.toBe(closed.workflowId); expect(jupiterPerpsDetails(perpsNode()!)).toMatchObject({ operation: 'close', position: SOL_LONG.position });
+    const second = editor.workflow, chat = await ended('Open a BTC short with 20 USDC');
+    expect(last(chat).text).toMatch(/What leverage\?/); expect(editor.workflow).toBe(second);
+    await ended('3x');
+    expect(editor.workflow.workflowId).not.toBe(second.workflowId); expect(jupiterPerpsDetails(perpsNode()!)).toMatchObject({ operation: 'open', market: 'BTC', side: 'short', leverage: '3' });
+  });
   it('prepares the full close of the one position the request names, by the protocol\'s own position account', async () => {
     const chat = await say('Close my SOL long position.');
     expect(reads).toBe(1);

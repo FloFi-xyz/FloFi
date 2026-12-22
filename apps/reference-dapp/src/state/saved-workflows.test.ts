@@ -75,4 +75,19 @@ describe('V2-QA-013 refused list re-check', () => {
       expect(listWorkflows).toHaveBeenCalledTimes(2);
     } finally { host.unmount(); vi.unstubAllGlobals(); }
   });
+  it('BUILD-FLOFI-PRODUCT-FIX-008 (P06): keeps a plan once, never over the person\'s own saved version, and updates only an unfinished one they left', async () => {
+    const changed = { ...workflow, revision: workflow.revision + 1 } as typeof workflow;
+    vi.mocked(openWorkflow).mockResolvedValue({ ok: false, code: 'WORKFLOW_NOT_FOUND' });
+    expect(await read().keep(workflow, 'Your Workflow', false)).toBe(true); expect(saveWorkflow).toHaveBeenLastCalledWith(owner, workflow, 'Your Workflow', 0);
+    vi.mocked(saveWorkflow).mockClear(); vi.mocked(openWorkflow).mockResolvedValue({ ok: true, value: saved(3) });
+    expect(await read().keep(workflow, 'Your Workflow', true)).toBe(true); expect(await read().keep(changed, 'Your Workflow', false)).toBe(true); expect(saveWorkflow).not.toHaveBeenCalled();
+    vi.mocked(saveWorkflow).mockResolvedValue({ ok: true, value: saved(4) });
+    expect(await read().keep(changed, 'Your Workflow', true)).toBe(true); expect(saveWorkflow).toHaveBeenLastCalledWith(owner, changed, 'My workflow', 3);
+    // The version it returned is the one the next explicit save uses.
+    await read().save(changed, 'Mine'); expect(saveWorkflow).toHaveBeenLastCalledWith(owner, changed, 'Mine', 4);
+    // Without a saved plan the server can answer with what one run executed (no version): the whole plan is still saved.
+    vi.mocked(openWorkflow).mockResolvedValue({ ok: true, value: { ...saved(1), version: null } as never });
+    expect(await read().keep(changed, 'Whole plan', false)).toBe(true); expect(saveWorkflow).toHaveBeenLastCalledWith(owner, changed, 'Whole plan', 0);
+    vi.mocked(openWorkflow).mockResolvedValue({ ok: false, code: 'WALLET_SESSION_REQUIRED' }); expect(await read().keep(workflow, 'x', true)).toBe(false);
+  });
 });

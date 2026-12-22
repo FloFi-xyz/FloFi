@@ -11,7 +11,7 @@
  */
 import type { Page } from '@playwright/test';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet.ts';
-import { assertAutomationHarness, dispatch, occurrencesOf, query, ruleOf } from './automation-fixtures';
+import { assetPicker, assertAutomationHarness, dispatch, occurrencesOf, query, ruleOf } from './automation-fixtures';
 import { test, expect, expectAutomationSession } from './fixtures';
 import { installJourneyWallet, walletRequests } from './journey-fixtures';
 import { addStep, openV2Canvas as openBuilder } from './app-origin';
@@ -194,16 +194,19 @@ test.describe('CG-009 Market Monitoring (MOCKED CoinGecko prices, loopback; no t
     const card = page.getByRole('group', { name: 'Automation', exact: true });
     await card.getByLabel('Name', { exact: true }).fill('Canvas tokens');
     await card.getByRole('radio', { name: 'Daily watch', exact: true }).check();
-    // A new watch already reports its three assets, the most a watch can: one leaves before a token joins.
-    await expect(card).toContainText('A watch reports up to 3 assets. Remove one to add another.');
-    await card.getByRole('checkbox', { name: 'SOL', exact: true }).uncheck();
-    await card.getByRole('button', { name: 'Add another token', exact: true }).click();
-    await card.getByRole('searchbox', { name: 'Search by name, symbol or address', exact: true }).fill(BONK);
-    await card.locator(`button[data-token="${BONK}"]`).click();
-    await expect(card).toContainText('Bonk');
+    // The Canvas's token selector: a coin by its own price, then an exact token of the network it is on, found by its mint.
+    const picker = assetPicker(page), add = card.getByRole('button', { name: 'Add asset', exact: true });
+    await add.click(); await picker.locator('[data-picker-row]').filter({ hasText: 'Bitcoin' }).first().click();
+    await add.click();
+    await picker.getByRole('button', { name: /^Choose network: / }).click();
+    await picker.getByRole('menuitemradio', { name: 'Solana', exact: true }).click();
+    await picker.getByRole('searchbox', { name: 'Search Solana tokens', exact: true }).fill(BONK);
+    await picker.locator('[data-picker-row]').filter({ hasText: /Bonk/i }).first().click();
+    await expect(card.locator('[data-watch-asset]')).toHaveText(['BTC', /Bonk/i]);
+    await expect(card.locator(`[data-watch-asset="${BONK}"]`)).toHaveAttribute('title', BONK);
     await page.getByRole('button', { name: 'Create automation', exact: true }).click();
     await expect(card).toHaveAttribute('data-automation-state', 'ACTIVE');
-    expect((await rules())[1]).toMatchObject({ kind: 'DAILY_WATCH', namespace: 'eip155', binding: null, definition: { watch: { tokens: [{ network: 'solana', mint: BONK, decimals: 5 }] } } });
+    expect((await rules())[1]).toMatchObject({ kind: 'DAILY_WATCH', namespace: 'eip155', binding: null, definition: { watch: { assets: ['BTC'], tokens: [{ network: 'solana', mint: BONK, decimals: 5 }] } } });
     expect((await walletRequests(page)).filter(method => SIGNING.includes(method))).toEqual([]);
     networkGuard.assertClean();
   });

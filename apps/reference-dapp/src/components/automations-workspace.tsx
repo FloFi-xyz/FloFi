@@ -1155,6 +1155,7 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
                           : <CreateForm key={`${ownerKey}:${creating}`} capabilities={overview.capabilities} owner={owner} busy={busy} run={run} onCreated={() => setCreating(null)} initialStep={creationStep} onStepChange={setCreationStep} onDraftChange={setCreationDraft} otherWallet={otherWallet} initial={{ kind: creating, ...(creating === 'PRICE_TRIGGER' && !overview.capabilities.routes.some(r => r.executable || mayOwn(r, otherWallet)) ? { source: 'NONE' as const } : {}), ...creationDraft }}/>}</>}
                   </>}
                 <details className="ux-details automation-availability"><summary>{t('Availability and prices')}</summary><p>{t('Prices: {0}.', overview.capabilities.priceSource === 'chainlink' ? t('Chainlink feeds on Base (read-only)') : overview.capabilities.priceSource === 'fixture' ? t('test fixture (MOCKED)') : t('no price source on this deployment'))}</p>
+                  {overview.capabilities.referencePrices?.length ? <p>{t('{0}: CoinGecko reference price.', overview.capabilities.referencePrices.join(', '))}</p> : null}
                   {overview.capabilities.tokenPrices && <p>{t('Other tokens: CoinGecko reference price on Solana, Base, Ethereum, Arbitrum One and Robinhood Chain.')}</p>}
                   {Array.from(new Set(overview.capabilities.routes.filter(r => !r.executable).map(r => r.reason).filter((reason): reason is string => Boolean(reason)))).map(reason => <p key={reason}>{text.error(reason)}</p>)}
                 </details>

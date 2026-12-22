@@ -108,6 +108,10 @@ function Rows({ rows, label, network }: { rows: readonly Row[]; label: string; n
 }
 function Status({ children }: { children: ReactNode }) { return <p className={styles.status} role="status">{children}</p>; }
 
+const coinsMatching = (view: AssetPickerView, query: string) => { const wanted = fold(query.trim());
+  return (view.coins ?? []).filter(coin => !wanted || fold(coin.symbol).includes(wanted) || fold(coin.name).includes(wanted)); };
+/** Nothing in the network's own list; said only when no coin above it matched either. */
+const noMatch = (view: AssetPickerView, query: string, tr: Translate) => coinsMatching(view, query).length ? null : <Status>{tr('No token matches this search.')}</Status>;
 function DiscoveryRows({ view, query, balances, shown, tr }: { view: AssetPickerView; query: string; balances: Balances; shown: readonly (string | null)[]; tr: Translate }) {
   const discovery = view.discovery!;
   const search = useTokenSearch(discovery.network, query);
@@ -116,7 +120,7 @@ function DiscoveryRows({ view, query, balances, shown, tr }: { view: AssetPicker
     <button type="button" className={styles.retry} onClick={search.retry}>{tr('Try again')}</button></Status>;
   const known = new Set(shown.map(address => discovery.network === 'solana' ? address : address?.toLowerCase()));
   const matches = search.matches.filter(({ token }) => !known.has(token.mint) && discovery.accept(token));
-  if (!matches.length) return shown.length ? null : <Status>{tr('No token matches this search.')}</Status>;
+  if (!matches.length) return shown.length ? null : noMatch(view, query, tr);
   const held = ({ token }: (typeof matches)[number]) => heldOf(balances, token.mint, false);
   return <Rows network={view.network} label={tr('Tokens found')} rows={orderByBalance(matches, held).map(match => {
     const { token, name } = match, symbol = token.symbol ?? tr('Token');
@@ -146,7 +150,7 @@ function CatalogList({ view, chain, query, choose, tr, balances }: { view: Asset
   if (status === 'loading' || status === 'idle') return <Status>{stocks ? tr('Loading Robinhood Stock Tokens…') : tr('Loading {0} tokens…', plain)}</Status>;
   if (status === 'unavailable') return <Status>{stocks ? tr('Robinhood Stock Tokens are unavailable right now.') : tr('{0} tokens are unavailable right now.', plain)}{' '}
     <button type="button" className={styles.retry} onClick={event => { retrySearchField(null, event.currentTarget)?.focus(); retry(); }}>{tr('Try again')}</button></Status>;
-  if (!results.length) return <Status>{stocks ? tr('No Stock Token matches this search.') : tr('No token matches this search.')}</Status>;
+  if (!results.length) return stocks ? <Status>{tr('No Stock Token matches this search.')}</Status> : noMatch(view, query, tr);
   return <>
     <Rows network={view.network} label={stocks ? tr('Stock Token results') : tr('{0} token results', plain)} rows={results.map(asset => ({ key: asset.id, symbol: asset.symbol,
       name: assetDisplayName(asset), address: asset.address, selected: assetSelected(asset, selected), choose: () => choose(asset),
@@ -178,11 +182,16 @@ function SolanaList({ view, query, choose, tr, balances }: { view: AssetPickerVi
       identity: previewIdentity(view.network, token.native ? null : token.mint, token.decimals, token.native),
       mark: token.logoUrl && !hasRegisteredMark(SOLANA_MAINNET_CHAIN, token.native ? null : token.mint) ? <ProviderLogo mark={{ kind: 'logo', src: token.logoUrl, fallback: { kind: 'monogram', text: token.symbol.slice(0, 2), hue: 160 } }}/>
         : <TokenBrandIcon symbol={token.symbol} network={SOLANA_MAINNET_CHAIN} address={token.native ? undefined : token.mint}/> }))}/>
-      : <Status>{tr('No token matches this search.')}</Status>}
+      : noMatch(view, query, tr)}
     {discovery}
     {catalog && catalog.excludedRecords > 0 && <p className={styles.note}>{tr('{0} entries excluded because display metadata is incomplete.', catalog.excludedRecords)}</p>}
     {catalog && !query.trim() && <p className={styles.note}>{tr('{0} tokens · type to search', catalog.assets.length)}</p>}
   </>;
+}
+/** The coins offered above any network's list, each with its own network's badge. */
+function CoinRows({ view, query, tr, done }: { view: AssetPickerView; query: string; tr: Translate; done(): void }) {
+  return <>{coinsMatching(view, query).map(coin => <Rows key={coin.symbol} network={coin.network} label={tr(coin.name)} rows={[{ key: coin.symbol, symbol: coin.symbol, name: coin.name, address: null, selected: coin.selected,
+    identity: previewIdentity(coin.network, null, null, true), mark: <TokenBrandIcon symbol={coin.symbol} network={coin.network}/>, choose: () => { coin.choose(); done(); } }]}/>)}</>;
 }
 /** Where the network has no catalog search: the shortcuts themselves, narrowed by symbol or catalog name. */
 function ShortcutList({ view, query, tr, balances }: { view: AssetPickerView; query: string; tr: Translate; balances: Balances }) {
@@ -191,7 +200,7 @@ function ShortcutList({ view, query, tr, balances }: { view: AssetPickerView; qu
   const choices = view.tokens.map(symbol => ({ symbol, asset: shortcutAsset(view.network, symbol) }))
     .filter(({ symbol, asset }) => !wanted || fold(symbol).includes(wanted) || (asset ? fold(assetDisplayName(asset)).includes(wanted) : false));
   const rows = view.localRows ? choices : orderByBalance(choices, held);
-  if (!rows.length) return <Status>{tr('No token matches this search.')}</Status>;
+  if (!rows.length) return noMatch(view, query, tr);
   return <Rows network={view.network} label={tr('Tokens')} rows={rows.map(({ symbol, asset }) => ({ key: symbol, symbol, name: asset ? assetDisplayName(asset) : null,
     address: asset?.address ?? null, selected: symbol === view.symbol, choose: () => { view.chooseShortcut(symbol); view.collapse(); },
     identity: view.localRows ? null : previewIdentity(view.network, asset?.address ?? null, asset?.decimals ?? null, asset?.kind === 'NATIVE'),
@@ -423,6 +432,7 @@ export function AssetPicker(view: AssetPickerView) {
       </div>}
       <div className={styles.list} data-picker-list="">
         {view.kind !== 'stocks' && <p className={styles.listTitle} aria-hidden="true">{tr('Tokens')}</p>}
+        {view.coins && <CoinRows view={view} query={query} tr={tr} done={done}/>}
         {lending ? <div className={styles.lending}><LendingReservePicker selected={view.symbol} data={lending} onSelect={view.chooseShortcut} onSelectMarket={view.chooseMarket} query={query}/></div>
           : view.search?.source === 'catalog' && chooseAsset ? <CatalogList view={view} chain={view.search.chain} query={query} choose={chooseAsset} tr={tr} balances={balances}/>
           : view.search?.source === 'solana' && chooseReference ? <SolanaList view={view} query={query} choose={chooseReference} tr={tr} balances={balances}/>

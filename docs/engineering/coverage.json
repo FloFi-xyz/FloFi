@@ -3604,6 +3604,14 @@
     "app.domain.typing-hold": {
       "path": "apps/reference-dapp/src/domain/typing-hold.test.ts",
       "stage": "unit"
+    },
+    "app.domain.workflow-renewal": {
+      "path": "apps/reference-dapp/src/domain/workflow-renewal.test.ts",
+      "stage": "unit"
+    },
+    "app.appv2.settings-select": {
+      "path": "apps/reference-dapp/src/appv2/settings-select.test.tsx",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -7021,7 +7029,8 @@
         "apps/reference-dapp/src/domain/token-amount-display.ts",
         "apps/reference-dapp/src/domain/token-fee.ts",
         "apps/reference-dapp/src/domain/written-number.ts",
-        "apps/reference-dapp/src/domain/copilot-visuals.ts"
+        "apps/reference-dapp/src/domain/copilot-visuals.ts",
+        "apps/reference-dapp/src/domain/workflow-renewal.ts"
       ],
       "suites": [
         "app.domain.copilot-assist",
@@ -7082,7 +7091,8 @@
         "app.channels.core.conversation-agent",
         "app.domain.copilot-visuals",
         "app.domain.step-ordinals-eight",
-        "app.domain.copilot-natural-language"
+        "app.domain.copilot-natural-language",
+        "app.domain.workflow-renewal"
       ],
       "gaps": [
         "Goal plans compose certified sequence steps including funded liquidity after a conversion when the position and range are stated; Channel Core uses the public-quote discovery adapter.",
@@ -12044,7 +12054,8 @@
         "app.appv2.market-cards",
         "app.appv2.market-preview",
         "app.appv2.processing-shimmer",
-        "app.appv2.picker-balances"
+        "app.appv2.picker-balances",
+        "app.appv2.settings-select"
       ],
       "gaps": [
         "V2 browser coverage at /app includes every customer journey: network selection, wallet isolation, Chat, Automation, Canvas authoring, swap, lending, liquidity positions, batch signing, execution history, portfolio and preferences. Tests tagged @rollback exercise only the previous shell's header, drawer, toolbar, Build 0 entry, Dashboard pages and pixel baselines; they are not V2 evidence, and neither are the /approve, /admin and /__engineering profiles. V2 has no pixel baselines, and its Portfolio page has unit suites and one browser journey, not the previous Dashboard's component harness.",

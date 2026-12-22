@@ -280,14 +280,18 @@ export function automationWalletKind(input: AutomationInput | null | undefined):
   if (action?.kind !== 'ROUTE') return null;
   return action.network.startsWith('solana') ? 'solana' : 'eip155';
 }
+/** An asset without a price source, by name (catalog messages): the others can still be watched. */
+const NO_PRICE_SOURCE = { BTC: 'FloFi has no price source for Bitcoin right now. Choose another asset.', ETH: 'FloFi has no price source for Ethereum right now. Choose another asset.',
+  SOL: 'FloFi has no price source for Solana right now. Choose another asset.', TOKEN: 'FloFi has no price source for this token right now. Choose another asset.' } as const;
 /** Same deployment capabilities shown in the Automations workspace; the server rechecks on create. */
 export function automationCapabilityIssue(input: AutomationInput, capabilities: CapabilityView): string | null {
   const condition = input.kind === 'PRICE_TRIGGER' ? input.condition : null;
   const assets = input.kind === 'DAILY_WATCH' ? input.watch.assets : condition && condition.asset !== 'TOKEN' ? [condition.asset] : [];
-  if (assets.some(a => !capabilities.observable.includes(a))) return 'FloFi cannot observe this asset’s price on this deployment.';
+  const unread = assets.find(a => !capabilities.observable.includes(a));
+  if (unread) return NO_PRICE_SOURCE[unread];
   // CG-008: a token by exact network and address is observable only where this deployment reads CoinGecko.
   const tokens = condition?.asset === 'TOKEN' || (input.kind === 'DAILY_WATCH' && 'tokens' in input.watch);
-  if (tokens && !capabilities.tokenPrices) return 'FloFi cannot observe this asset’s price on this deployment.';
+  if (tokens && !capabilities.tokenPrices) return NO_PRICE_SOURCE.TOKEN;
   const action = 'action' in input ? input.action : null;
   // BUILD-FLOFI-UX-AUTOMATION-001: a route this deployment does not hand off says why, from the server's own closed reason (real funds off by
   // policy, a wallet of the other kind, a flow not enabled), instead of one sentence for every cause.
