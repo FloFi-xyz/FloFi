@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Integrated acceptance on disposable PostgreSQL and MOCKED loopback chains. No public broadcasts. */
-import { test, expect, sendChatCommand, openSimulationDetails, proveConnectedEvmWallet, readWorkflowIr } from './fixtures';
+import { test, expect, sendChatCommand, openSimulationDetails, proveConnectedEvmWallet, readWorkflowIr, simulateStageAction } from './fixtures';
 import { CROSSCHAIN_ROUTER_BASE_SEPOLIA_ARBITRUM_SEPOLIA as TESTNET } from '@defi-workflow-engine/action-registry';
 import { createRouterHarness } from './router-harness';
 import type { Locator, Page } from '@playwright/test';
@@ -10,7 +10,7 @@ import { createBackend, type FlowResult } from '../backend/app';
 import type { RouterBegin, RouterRecord } from '../src/server/router-service';
 import { createTestWallet, type TestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
 import { installJourneyWallet, resetJourneyHarness, journeySends, switchAccount, walletRequests, setWalletChain } from './journey-fixtures';
-import { chooseWorkflowMenuItem, continueToBuilder, type EditorSection, openBuilder, openDashboard, openEditorSection, openNavigation, openPublicReviewPanel, reloadBuilder, simulationReviewPanel, walletInfo } from './build-entry-navigation';
+import { chooseWorkflowMenuItem, continueToBuilder, type EditorSection, expectDashboardPage, openBuilder, openDashboard, openDiagnosticBuilder, openEditorSection, openExecutionHistory, openPublicReviewPanel, reloadBuilder, switchLanguage, walletInfo, workflowNameHeading } from './build-entry-navigation';
 
 const stage = (page: Page, name: EditorSection) => openEditorSection(page, name);
 async function author(page: Page) {
@@ -23,18 +23,14 @@ async function savedCanonical(owner: string) {
   try { return (await db.query<{ semantic_workflow: SemanticWorkflow }>('SELECT semantic_workflow FROM saved_workflows WHERE owner_account=$1', [owner])).rows[0]!.semantic_workflow; }
   finally { await db.close(); }
 }
-async function libraryWorkspace(page: Page, language: 'EN' | 'PT' = 'EN') {
-  const label = language === 'PT' ? 'Seus fluxos' : 'Your workflows';
-  // BUILD UX POLISH 004 (UX-01): on a desktop the navigation is a persistent rail (nothing to open); a phone opens the ☰ drawer first.
-  await openNavigation(page);
-  const sidebar = page.getByRole('complementary', { name: language === 'PT' ? 'Navegação da FloFi' : 'FloFi navigation' });
-  await expect(sidebar.getByRole('link', { name: label, exact: true })).toBeVisible();
-  for (const text of ['Refresh', 'Loading', 'temporarily unavailable', 'Save workflow', 'No workflows yet.', 'Ainda não há workflows.']) await expect(sidebar).not.toContainText(text);
-  await expect(sidebar.locator('.saved-workflows, .navigation-workflows')).toHaveCount(0);
-  await sidebar.getByRole('link', { name: label, exact: true }).click();
+/** V2's Saved plans page, opened from the sidebar. */
+async function savedPlans(page: Page) {
+  const sidebar = page.locator('[data-appv2] aside');
+  await sidebar.getByRole('link', { name: 'Saved plans', exact: true }).click();
   await expect(page).toHaveURL('/app/workflows');
-  await expect(page.locator('main').getByRole('heading', { name: label, exact: true })).toBeVisible();
-  return page.locator('main').getByRole('region', { name: label, exact: true });
+  await expect(page.getByRole('heading', { name: 'Saved plans', level: 1, exact: true })).toBeVisible();
+  for (const text of ['Loading', 'temporarily unavailable']) await expect(sidebar).not.toContainText(text);
+  return page.getByRole('main', { name: 'Saved plans', exact: true });
 }
 /** Compact execution rows disclose their existing workflow/reconciliation metadata on request (P0 approved UX, board 11: rows of one list). */
 async function expandRecordedWorkflows(library: Locator, language: 'EN' | 'PT' = 'EN') {
@@ -50,8 +46,7 @@ async function expandRecordedWorkflows(library: Locator, language: 'EN' | 'PT' =
   }
 }
 const ok = <T,>(result: FlowResult): T => { if (!result.ok) throw Error(result.code); return result.value as T; };
-const workflowSaved = (page: Page) => page.getByRole('main', { name: 'Workflow workspace', exact: true })
-  .getByRole('status').filter({ hasText: /^Workflow saved\.$/ });
+const workflowSaved = (page: Page) => page.getByRole('status').filter({ hasText: /^Workflow saved\.$/ });
 /** Existing owner runtime creates the durable execution fixtures; the only sends go to the MOCKED loopback chain. */
 let fixtureNonce = 3n;
 async function executeFixture(workflow: SemanticWorkflow, owner: TestWallet) {
@@ -105,17 +100,16 @@ test('new workflow identity is unique per load and matches the serialized server
   networkGuard.assertClean();
 });
 
-test('normal Build removes the entire QA panel, keeps the header wallet and authors/simulates the permissionless bridge', async ({ page, networkGuard }) => {
+test('normal Build removes the entire QA panel, keeps the wallet and authors/simulates the permissionless bridge', async ({ page, networkGuard }) => {
   const owner = createTestWallet(); await resetJourneyHarness([owner]); await installJourneyWallet(page, [owner]); await openBuilder(page);
-  await expect(page.getByRole('group', { name: 'Wallet connection' })).toBeVisible();
-  await expect(page.getByRole('group', { name: 'Wallet connection' })).toContainText(owner.address.slice(0, 6));
+  await expect(walletInfo(page)).toHaveAttribute('title', new RegExp(owner.address, 'i'));
   for (const text of ['PERMISSIONLESS TESTNET JOURNEY', 'Bridge test USDC from Base Sepolia to Arbitrum Sepolia with your own wallet',
     'Connect your wallet', 'Create the bridge workflow', 'Refresh runs']) await expect(page.locator('main')).not.toContainText(text);
   await expect(page.getByRole('region', { name: 'Testnet journey' })).toHaveCount(0);
   await expect(page.getByRole('list', { name: 'Journey steps' })).toHaveCount(0);
-  expect(await page.locator('main').evaluate(element => element.firstElementChild?.classList.contains('build-grid'))).toBe(true);
-  const layout = await page.locator('main').evaluate(element => ({ main: element.getBoundingClientRect().top, build: element.querySelector('.build-grid')!.getBoundingClientRect().top, padding: parseFloat(getComputedStyle(element).paddingTop) }));
-  expect(layout.build - layout.main).toBeCloseTo(layout.padding, 1);
+  await expect(page.locator('[data-appv2] [data-canvas="open"] .build-flow-surface')).toBeVisible();
+  // The simulation's engineering details are read on the opted-in loopback route: V2 draws none on /app.
+  await openDiagnosticBuilder(page);
   await author(page);
   const card = page.locator('.build-flow-surface .composer-card').first();
   await expect(card.getByRole('button', { name: 'Configure source asset', exact: true })).toHaveAttribute('title', 'USDC on Base Sepolia');
@@ -132,7 +126,7 @@ test('normal Build removes the entire QA panel, keeps the header wallet and auth
   networkGuard.assertClean();
 });
 
-test('Save → Your workflows → exact Canvas restoration; grouped executions, ownership, EN/PT and Dashboard evidence stay separate', async ({ page, networkGuard }) => {
+test('Save → Saved plans → Execution history → exact Canvas restoration; grouped executions, ownership, EN/PT and Portfolio evidence stay separate', async ({ page, networkGuard }) => {
   test.setTimeout(90_000);
   const A = createTestWallet(), B = createTestWallet(); await resetJourneyHarness([A, B]); await installJourneyWallet(page, [A, B]); await openBuilder(page);
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
@@ -141,93 +135,99 @@ test('Save → Your workflows → exact Canvas restoration; grouped executions, 
   await page.getByRole('button', { name: /^Rename workflow: / }).click();
   await page.getByRole('textbox', { name: 'Workflow name', exact: true }).fill(name);
   await page.getByRole('textbox', { name: 'Workflow name', exact: true }).press('Enter');
-  // P0 approved UX (board 04): Save is an item of the Canvas header's ··· menu.
-  await chooseWorkflowMenuItem(page, 'Save workflow');
+  await chooseWorkflowMenuItem(page, 'Save plan');
   // BUILD-SOLANA-TRANSFER-UX-001: the proof reuses the wallet already connected (A); no selector opens and the wallet signs the sign-in message.
   await proveConnectedEvmWallet(page, page.locator('body'), A.address);
   await expect(page.getByRole('button', { name: /^(Connect wallet and prove ownership|Verify wallet)$/ })).toHaveCount(0);
-  await chooseWorkflowMenuItem(page, 'Save workflow');
+  await chooseWorkflowMenuItem(page, 'Save plan');
   await expect(workflowSaved(page)).toBeVisible();
   const workflow = await savedCanonical(A.address);
   expect(workflow.nodes.some(n => n.actionType === 'asset.bridge' && n.chainId === 'eip155:84532')).toBe(true);
-  // P0 approved UX (board 11): a saved workflow is a row named by its (untranslated) name, opened by its row's Open.
-  let library = await libraryWorkspace(page); await expect(library.getByRole('heading', { name, exact: true })).toHaveCount(1);
-  await expect(library.getByRole('button', { name: `Open workflow: ${name}`, exact: true })).toHaveCount(1);
-  await stage(page, 'Build');
-  const card = page.locator('.build-flow-surface .composer-card').first();
-  await card.getByRole('textbox', { name: 'Source amount (USDC)', exact: true }).fill('2');
-  await card.getByRole('textbox', { name: 'Source amount (USDC)', exact: true }).press('Enter');
+  // A saved plan is a card named by its (untranslated) name, reopened by its own Edit.
+  const plans = await savedPlans(page); await expect(plans.getByRole('heading', { name, exact: true })).toHaveCount(1);
+  await expect(plans.getByRole('button', { name: `Edit plan: ${name}`, exact: true })).toHaveCount(1);
+  await expect(plans.getByRole('article')).toContainText('Not run yet');
+  await plans.getByRole('button', { name: `Edit plan: ${name}`, exact: true }).click();
+  await expect(page).toHaveURL('/app'); await continueToBuilder(page);
+  const amount = (label = 'Source amount (USDC)') => page.locator('.build-flow-surface .composer-card').first().getByRole('textbox', { name: label, exact: true });
+  await expect(amount()).toHaveValue('1');
+  await amount().fill('2'); await amount().press('Enter');
   const run1 = await executeFixture(workflow, A), run2 = await executeFixture(workflow, A);
   const executed = { ...workflow, workflowId: 'executed-only-' + crypto.randomUUID() };
   await executeFixture(executed, A);
-  await openDashboard(page);
-  await expect(page.getByRole('heading', { name: 'Dashboard', level: 1, exact: true })).toBeVisible();
-  await expect(page.locator('main .navigation-workflows, main .saved-workflows')).toHaveCount(0);
-  await expect(page.locator('main').getByRole('heading', { name: 'Workflows', exact: true })).toHaveCount(0);
+  // Portfolio counts the executions and lists none of them; the records are in Execution history.
+  await openDashboard(page); await expectDashboardPage(page);
+  await expect(page.locator('main .navigation-workflows, main .saved-workflows, main .dashboard-run-list')).toHaveCount(0);
   await expect(page.locator('main')).not.toContainText('Workflows are temporarily unavailable. Try again.');
-  // BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001: the Dashboard summarizes the records; the executed history is in Your workflows. P0 approved UX
-  // (board 10): the Dashboard's History is one line.
-  await expect(page.getByRole('region', { name: 'History', exact: true })).toContainText('3 workflows executed');
-  await expect(page.locator('.dashboard-run-list')).toHaveCount(0);
-  library = await libraryWorkspace(page);
-  // Board 11: one list behind filter chips; the three runs are the Executed records.
-  const chips = library.getByRole('group', { name: 'Filter workflows', exact: true });
-  await chips.getByRole('button', { name: /^Executed/ }).click();
-  await expect(library.getByRole('list', { name: 'Executed', exact: true }).locator('.ux-record')).toHaveCount(3);
-  // The saved workflow ran, so it is listed with its records (reopenable there), not under Saved.
-  await chips.getByRole('button', { name: /^Saved/ }).click();
-  await expect(library.locator('.ux-workflow-list')).not.toContainText(name);
-  await chips.getByRole('button', { name: /^All/ }).click();
-  await expandRecordedWorkflows(library);
-  await expect(library.getByRole('button', { name: `Open workflow: ${name}`, exact: true })).toHaveCount(2);
+  await expect(page.getByRole('main', { name: 'Portfolio', exact: true })).toContainText('3 workflows executed');
+  let history = await openExecutionHistory(page);
+  await history.getByRole('group', { name: 'History view', exact: true }).getByRole('button', { name: /^Executed/ }).click();
+  await expect(history.locator('.ux-workflow-rows .ux-record')).toHaveCount(3);
+  await expandRecordedWorkflows(history);
+  await expect(history.getByRole('button', { name: `Open workflow: ${name}`, exact: true })).toHaveCount(2);
   await page.locator(`a[href="/app/dashboard/runs/${run1}#from-workflows"]`).click();
   // V2 UX cleanup 001: the record opens on its receipt (the run identifier and evidence stay in the record); its provenance is stated.
   await expect(page).toHaveURL(new RegExp(`/app/dashboard/runs/${run1}`));
   await expect(page.locator('main .execution-receipt')).toContainText('Bridge — Completed');
   await expect(page.locator('main .execution-receipt')).toContainText('Local execution · no public-chain transactions');
   expect(run1).not.toBe(run2);
-  await reloadBuilder(page);
-  library = await libraryWorkspace(page);
-  await expandRecordedWorkflows(library);
-  await expect(library.getByRole('button', { name: `Open workflow: ${name}`, exact: true })).toHaveCount(2);
-  await expect(library.getByRole('button', { name: 'Open workflow', exact: true })).toHaveCount(1);
-  expect(await library.innerText()).not.toMatch(/RECONCILED|0x[0-9a-f]{40}|crx-/);
-  await library.getByRole('button', { name: `Open workflow: ${name}`, exact: true }).first().click();
-  await expect(page).toHaveURL('/app');
-  await expect(page.locator('.build-flow-surface .composer-card').first().getByRole('textbox', { name: 'Source amount (USDC)', exact: true })).toHaveValue('1');
-  await chooseWorkflowMenuItem(page, 'Save workflow');
+  // The plan ran, so its card says so and it stays reopenable there.
+  await expect((await savedPlans(page)).getByRole('article')).toContainText('completed');
+  await page.goto('/app'); history = await openExecutionHistory(page);
+  await expandRecordedWorkflows(history);
+  await expect(history.getByRole('button', { name: `Open workflow: ${name}`, exact: true })).toHaveCount(2);
+  await expect(history.getByRole('button', { name: 'Open workflow', exact: true })).toHaveCount(1);
+  expect(await history.locator('.ux-workflow-rows').innerText()).not.toMatch(/RECONCILED|0x[0-9a-f]{40}|crx-/);
+  await history.getByRole('button', { name: `Open workflow: ${name}`, exact: true }).first().click();
+  await expect(page).toHaveURL('/app'); await continueToBuilder(page);
+  await expect(amount()).toHaveValue('1');
+  await chooseWorkflowMenuItem(page, 'Save plan');
   await expect.poll(() => savedCanonical(A.address)).toEqual(workflow);
-  await expect(page.locator('.canvas-name h2')).toHaveText(name);
+  await expect(workflowNameHeading(page)).toHaveText(name);
   await stage(page, 'Simulate');
   // V2 UX cleanup 001 (owner-authorized): the public Review panel has no Technical details (nor the Review & Authorization summary it held).
   const panel = await openPublicReviewPanel(page);
-  // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (Caio, B2): Simulate's one action is in its panel; nothing is authorized from Simulate.
-  await expect(simulationReviewPanel(page).getByRole('button', { name: 'Simulate workflow', exact: true })).toBeVisible();
+  // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (B2): Simulate has one action, in V2's footer; nothing is authorized from Simulate.
+  await expect(simulateStageAction(page).getByRole('button', { name: 'Simulate workflow', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Authorize (in wallet|workflow)$/ })).toHaveCount(0);
   await expect(panel).not.toContainText('Review approved');
   // Changing locale is presentation only; wallet identity and canonical IR remain unchanged.
   await stage(page, 'Build');
+  // The Canvas moves on from the saved workflow, so reopening it below has to restore it.
+  await amount().fill('2'); await amount().press('Enter');
   const requests = await walletRequests(page);
-  await page.getByRole('button', { name: 'Settings', exact: true }).click(); await page.getByRole('switch', { name: 'Language', exact: true }).click();
-  await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR'); await page.keyboard.press('Escape');
-  library = await libraryWorkspace(page, 'PT');
-  await expandRecordedWorkflows(library, 'PT');
-  await expect(library.getByRole('button', { name: `Abrir fluxo: ${name}`, exact: true })).toHaveCount(2);
-  await expect(page.getByRole('group', { name: 'Conexão da carteira' })).toContainText(A.address.slice(0, 6));
-  await library.getByRole('button', { name: `Abrir fluxo: ${name}`, exact: true }).first().click();
-  await expect(page.locator('.build-flow-surface .composer-card').first().getByRole('textbox', { name: 'Valor de origem (USDC)', exact: true })).toHaveValue('1');
-  await chooseWorkflowMenuItem(page, 'Salvar fluxo');
+  await switchLanguage(page, 'PT');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+  history = await openExecutionHistory(page);
+  await expandRecordedWorkflows(history, 'PT');
+  await expect(history.getByRole('button', { name: `Abrir fluxo: ${name}`, exact: true })).toHaveCount(2);
+  await expect(walletInfo(page)).toHaveAttribute('title', new RegExp(A.address, 'i'));
+  await history.getByRole('button', { name: `Abrir fluxo: ${name}`, exact: true }).first().click();
+  // With the Canvas already open behind it, My account stays open over the reopened workflow until the owner closes it.
+  if (await history.isVisible()) await page.keyboard.press('Escape');
+  await expect(history).toHaveCount(0);
+  await expect(amount('Valor de origem (USDC)')).toHaveValue('1');
+  await chooseWorkflowMenuItem(page, 'Salvar plano');
   await expect.poll(() => savedCanonical(A.address)).toEqual(workflow);
   expect((await walletRequests(page)).filter(method => method !== 'eth_accounts' && method !== 'eth_chainId')).toEqual(requests.filter(method => method !== 'eth_accounts' && method !== 'eth_chainId'));
   await switchAccount(page, B.address);
-  library = await libraryWorkspace(page, 'PT');
-  await expect(library.getByRole('button', { name: `Abrir fluxo: ${name}`, exact: true })).toHaveCount(0);
   // The proof reuses the account the wallet now exposes (B), never A's earlier session; no selector opens.
   await expect(walletInfo(page)).toHaveAttribute('title', new RegExp(B.address, 'i'));
-  await library.getByRole('button', { name: /^(Conectar carteira e verificar titularidade|Verificar carteira)$/ }).click();
+  history = await openExecutionHistory(page);
+  await expect(history.getByRole('button', { name: `Abrir fluxo: ${name}`, exact: true })).toHaveCount(0);
+  await history.getByRole('button', { name: /^(Conectar carteira e verificar titularidade|Verificar carteira)$/ }).click();
   await expect(page.locator('dialog.wallet-selector[open]')).toHaveCount(0);
-  await expect(library).toContainText('Nenhum fluxo salvo aguardando.');
-  await expect(library.locator('.ux-record')).toHaveCount(0);
+  await expect(history).toContainText('Ainda não foram executados fluxos');
+  await expect(history.locator('.ux-record')).toHaveCount(0);
+  // Nor does B, verified, get A's saved plan: the page has read B's own list (nothing is loading) and shows no plan.
+  await page.keyboard.press('Escape');
+  await page.locator('[data-appv2] aside a[href="/app/workflows"]').click();
+  const others = page.getByRole('main', { name: 'Planos salvos', exact: true });
+  await expect(others.getByRole('button', { name: /^Salve uma operação que você repete/ })).toBeVisible();
+  await expect(others.getByRole('status')).toHaveCount(0);
+  await expect(others.getByRole('button', { name: /^(Conectar carteira e verificar titularidade|Verificar carteira)$/ })).toHaveCount(0);
+  await expect(others.getByRole('article')).toHaveCount(0);
+  await expect(others.getByRole('heading', { name, exact: true })).toHaveCount(0);
   expect(errors).toEqual([]); networkGuard.assertClean();
 });
 
@@ -242,9 +242,9 @@ test('an owned execution record opens while every Server Action of the page is s
   const A = createTestWallet(); await resetJourneyHarness([A]); await installJourneyWallet(page, [A]); await openBuilder(page);
   await author(page);
   // Saving asks this browser to prove the connected wallet first (one sign-in signature), exactly as in the test above.
-  await chooseWorkflowMenuItem(page, 'Save workflow');
+  await chooseWorkflowMenuItem(page, 'Save plan');
   await proveConnectedEvmWallet(page, page.locator('body'), A.address);
-  await chooseWorkflowMenuItem(page, 'Save workflow');
+  await chooseWorkflowMenuItem(page, 'Save plan');
   await expect(workflowSaved(page)).toBeVisible();
   const runId = await executeFixture(await savedCanonical(A.address), A);
   const held: string[] = [];
@@ -268,24 +268,25 @@ test('an owned execution record opens while every Server Action of the page is s
   await expect(page.locator('main')).not.toContainText('Loading execution');
   // The history list is read the same way: this wallet's executed record is listed while every action is still held.
   const listed = Date.now();
-  await page.goto('/app/workflows');
+  await page.goto('/app'); await openExecutionHistory(page);
   await expect(page.locator(`a[href="/app/dashboard/runs/${runId}#from-workflows"]`)).toHaveCount(1, { timeout: 8_000 });
   test.info().annotations.push({ type: 'perf-01', description: `history list visible after ${Date.now() - listed} ms; list reads: ${reads.filter(view => view === 'list').length}` });
   expect(reads.filter(view => view === 'list')).toHaveLength(1);
 });
 
-for (const [initialChain, initialLabel] of [['0x1', 'Ethereum (1)'], ['0xaa36a7', 'Ethereum Sepolia']] as const) {
-test(`header tracks external chain changes and reloads the actual provider on ${initialLabel}`, async ({ page, networkGuard }) => {
+/** The network named last in the wallet card's title ("provider · address · network"). */
+const network = (label: string) => new RegExp(` · ${label.replace(/[()]/g, '\\$&')}$`);
+for (const [initialChain, initialLabel] of [['0x1', 'Ethereum'], ['0xaa36a7', 'Ethereum Sepolia']] as const) {
+test(`the wallet card tracks external chain changes and reloads the actual provider on ${initialLabel}`, async ({ page, networkGuard }) => {
   const owner = createTestWallet(); await resetJourneyHarness([owner]); await installJourneyWallet(page, [owner], { chain: initialChain }); await openBuilder(page);
-  const header = page.getByRole('group', { name: 'Wallet connection' });
-  const walletSlot = header.locator('.wallet-connection');
-  await expect(header).toContainText(owner.address.slice(0, 6));
-  await expect(walletSlot).toHaveAttribute('title', new RegExp(initialLabel.replace(/[()]/g, '\\$&')));
-  await reloadBuilder(page); await expect(walletSlot).toHaveAttribute('title', new RegExp(initialLabel.replace(/[()]/g, '\\$&')));
-  for (const [chain, label] of [['0x2105', 'Base (8453)'], ['0x1', 'Ethereum (1)'], ['0xa4b1', 'Arbitrum (42161)'], ['0x14a34', 'Base Sepolia'], ['0xaa36a7', 'Ethereum Sepolia'], ['0xdeadbeef', 'Other chain (0xdeadbeef)']]) {
+  const walletSlot = walletInfo(page);
+  await expect(walletSlot).toHaveAttribute('title', new RegExp(owner.address, 'i'));
+  await expect(walletSlot).toHaveAttribute('title', network(initialLabel));
+  await reloadBuilder(page); await expect(walletSlot).toHaveAttribute('title', network(initialLabel));
+  for (const [chain, label] of [['0x2105', 'Base'], ['0x1', 'Ethereum'], ['0xa4b1', 'Arbitrum'], ['0x14a34', 'Base Sepolia'], ['0xaa36a7', 'Ethereum Sepolia'], ['0xdeadbeef', 'Other chain']]) {
     await setWalletChain(page, chain!);
-    await expect(header).toContainText(owner.address.slice(0, 6));
-    await expect(walletSlot).toHaveAttribute('title', new RegExp(label!.replace(/[()]/g, '\\$&')));
+    await expect(walletSlot).toHaveAttribute('title', new RegExp(owner.address, 'i'));
+    await expect(walletSlot).toHaveAttribute('title', network(label!));
   }
   // A new browser load must read eth_chainId; it never infers chain from the selected product environment.
   expect(await walletRequests(page)).not.toContain('eth_sendTransaction'); networkGuard.assertClean();

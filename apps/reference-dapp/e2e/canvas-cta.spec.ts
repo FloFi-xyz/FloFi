@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { test, expect } from './fixtures';
+import { test, expect, continueToAuthorization } from './fixtures';
 import { installSupplyWallet, SUPPLY_OWNER } from './supply-fixtures';
 import { configureCanvasAction } from './composer-authoring-fixtures';
-import { expectEditorSection, openBuilder, openEditorSection, useDockedToolbar, useToolbarRail, addCanvasStep, walletInfo } from './build-entry-navigation';
+import { expectEditorSection, openBuilder, openEditorSection, useDockedToolbar, useToolbarRail, addCanvasStep, walletInfo, expectNoSidewaysScroll } from './build-entry-navigation';
 
 // BUILD-FLOFI-BUILDER-UX-002 (owner-approved Editor brief): the Canvas takes the space, the FloFi panel is compact, and the Canvas lifecycle control
 // (Simulate) moved from the Canvas corner to the Editor footer, rendered once with its own handler; Simulate and Execute open from the stepper.
-test('the Build CTA lives once in the Editor footer, beside the real notices, and the Canvas takes the space', async ({ page }) => {
+test('the Build CTA lives once in the Editor footer, beside the real notices, and the Canvas takes the space', { tag: '@rollback' }, async ({ page }) => {
   await installSupplyWallet(page);
   await openBuilder(page);
   // Supply binds the connected owner as beneficiary: wait for the wallet's passive reconnect before adding it.
@@ -78,6 +78,42 @@ test('the Build CTA lives once in the Editor footer, beside the real notices, an
   await expect.poll(() => cta.evaluate(element => getComputedStyle(element).animationName)).toBe('none');
 });
 
+test('the V2 Canvas has one Build CTA, in its footer and inside it at every width, with a calm pulse that focus and reduced motion stop', async ({ page }) => {
+  await installSupplyWallet(page);
+  await openBuilder(page);
+  await expect(walletInfo(page)).toHaveAttribute('title', new RegExp(SUPPLY_OWNER, 'i'));
+  await addCanvasStep(page, 'supply');
+  const foot = page.locator('[data-v2-foot]'), graph = page.getByRole('region', { name: 'Workflow graph', exact: true });
+  const cta = foot.locator('.canvas-primary-action').getByRole('button', { name: 'Simulate workflow', exact: true });
+  await expect(page.getByRole('button', { name: 'Continue to Simulate', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Simulate workflow', exact: true })).toHaveCount(1);
+  await expect(graph.locator('.canvas-primary-action')).toHaveCount(0);
+  await expect(foot.locator('button[data-lifecycle-action]')).toHaveCount(1);
+  await expect(page.getByRole('navigation', { name: 'Editor steps', exact: true }).getByRole('button')).toHaveCount(3);
+  for (const width of [1920, 1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(cta).toBeVisible();
+    await expect(async () => {
+      const footBox = (await foot.boundingBox())!, ctaBox = (await cta.boundingBox())!, graphBox = (await graph.boundingBox())!;
+      expect(ctaBox.y).toBeGreaterThanOrEqual(footBox.y); expect(ctaBox.y + ctaBox.height).toBeLessThanOrEqual(footBox.y + footBox.height + 1);
+      expect(ctaBox.x + ctaBox.width).toBeLessThanOrEqual(width);
+      expect(graphBox.y + graphBox.height).toBeLessThanOrEqual(footBox.y + 1);
+    }).toPass({ timeout: 10_000 });
+    await expect(page.getByRole('dialog', { name: 'Action settings', exact: true })).toHaveCount(0);
+    await expectNoSidewaysScroll(page, foot);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await configureCanvasAction(page, '1');
+  const animation = () => cta.evaluate(element => getComputedStyle(element).animationName);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect.poll(animation).toBe('build-cta-pulse');
+  await cta.focus();
+  await expect.poll(animation).toBe('none');
+  await cta.evaluate(element => element.blur());
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect.poll(animation).toBe('none');
+});
+
 test('Canvas simulation runs the shared Supply lifecycle with one guarded Review action', async ({ page }) => {
   await installSupplyWallet(page);
   await openBuilder(page);
@@ -88,14 +124,14 @@ test('Canvas simulation runs the shared Supply lifecycle with one guarded Review
   await page.locator('footer.summary-bar').getByRole('button', { name: 'Simulate workflow', exact: true }).click();
   await expectEditorSection(page, 'Simulate');
   // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (Caio, B2) / UX-05: Simulate states the result with no authorization (the simulated canvas carries no action);
-  // its panel's one next action, "Continue to authorization", opens Execute; the footer states the status only.
+  // the V2 footer's one next action, "Continue to authorization", opens Execute.
   await expect(page.getByRole('region', { name: 'Simulation workflow graph', exact: true }).locator('.canvas-primary-action')).toHaveCount(0);
   const primary = page.locator('footer.summary-bar .canvas-primary-action');
-  const reviewOperation = page.locator('.simulation-panel-action').getByRole('button', { name: 'Continue to authorization', exact: true });
+  const reviewOperation = continueToAuthorization(page);
   await expect(reviewOperation).toBeEnabled();
   await expect(page.getByRole('button', { name: /^Authorize (in wallet|workflow)$/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Simulate Supply', exact: true })).toHaveCount(0);
-  await expect(page.locator('.summary-bar button[data-lifecycle-action]')).toHaveCount(0);
+  await expect(page.locator('.summary-bar button[data-lifecycle-action]')).toHaveCount(1);
   await expect(page.locator('button[data-lifecycle-action="review-operation"]')).toHaveCount(1);
   await expect(page.locator('.summary-bar')).toHaveAttribute('data-workflow-revision', '1');
   await expect(page.getByRole('button', { name: 'Simulate workflow', exact: true })).toHaveCount(0);

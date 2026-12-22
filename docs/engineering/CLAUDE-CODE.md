@@ -17,6 +17,10 @@ transaction agents. They are generated twins of the Codex roles in
 No Claude file lists owned paths. The main session runs
 `python3 scripts/agent_guard.py domain <name> --base origin/main` and hands the live
 report to the specialist, which can also Read `docs/engineering/coverage.json`.
+The read guard refuses paths outside the repository and Git-ignored ones. Write the
+focused diff (`git diff -U2 origin/main -- <paths>`) to an untracked folder in the
+repository, name the files in the prompt and delete the folder before staging. A
+specialist without a readable diff reads whole specs instead, at many times the cost.
 
 With `--base` the report is focused on the change: `selectedBecause`, `tier`, the
 changed paths in the domain's scope, the touched modules (owned ones with their
@@ -27,8 +31,9 @@ the command prints the whole inventory, as before.
 
 `impact` reports `tiers`: `must-review` domains own a changed path, a changed mapped
 suite, an explicit suite boundary, a changed manifest record or an agent definition; `dependency-only` domains
-are selected only through a module dependency or shared financial core. Both tiers
-are expected by `review`; the tier orders batches and never excuses a review.
+are selected only through a module dependency or shared financial core. `review` expects every must-review
+domain and every selected boundary (`requiredBoundaries`: security, workflow, wallet execution, data privacy and
+billing), plus the financial actions when a shared financial source changed. The other dependency-only domains are listed as `optional`: ask one when the diff changes something it uses.
 
 A `docs/engineering/coverage.json` edit is compared with the base revision's manifest
 (`manifest.mode: diff`): only modules whose record, suite contract or required-set
@@ -36,7 +41,7 @@ membership changed are selected, through their previous and current owner and
 dependencies, plus flofi-infrastructure-ci. When the base manifest is unreadable or
 malformed, or another top-level field changed, every module is selected and each
 reason starts with `manifest fallback:`. AGENTS.md, CLAUDE.md and
-docs/SCOPE_GUARD.md always select every module (`governance change`). Editing an existing
+docs/SCOPE_GUARD.md select flofi-infrastructure-ci and flofi-security (`governance change`). Editing an existing
 textual `basis` description alone reaches infrastructure. Changing only suite reviewers selects
 the previous and new reviewers plus infrastructure. Nested instruction changes remain conservative.
 See [selection and handoffs](README.md#ownership-and-review).
@@ -82,15 +87,14 @@ python3 scripts/agent_guard.py impact --base origin/main
 ```
 
 Ask the main session, for example: "Review this branch against origin/main with
-the specialists selected by the impact report, must-review tier first. Include
-flofi-workflow for shared core and flofi-security for authorization, wallet or
-identity boundaries; keep at most three running. Give each the base, the changed
+the must-review specialists and required boundaries of the impact report, in one
+round, in parallel, at most three running. Give each the base, the changed
 paths, the relevant diff and the output of
 `agent_guard.py domain <name> --base origin/main`." The domain report includes a `skills` list (BUILD-FLOFI-EXECUTION-PERFORMANCE-001):
 hand those `SKILL.md` paths to the specialist as well. Specialists Read the
 files they need and return any search, diff or test they want as a request. The main
-session runs those, the focused tests and the normal gates (`pnpm check`, the
-governance suites, applicable PostgreSQL/fork/browser runners), then:
+session answers those and runs the tests the change directly affects. CircleCI runs the
+complete gates. A later round covers only confirmed findings and the code changed for them. Then:
 
 ```sh
 python3 scripts/agent_guard.py review --base origin/main \

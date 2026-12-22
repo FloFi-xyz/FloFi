@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { test, expect, installPassiveWallet, assertPassiveWallet, sendChatCommand, openSimulationDetails, readWorkflowIr } from './fixtures';
 import type { Page } from '@playwright/test';
-import { chooseWorkflowMenuItem, closeWorkflowMenu, continueToBuilder, openBuilder, openEditorSection, openWorkflowMenu, reloadBuilder, useDockedToolbar, useToolbarRail, workflowMenuItem, workflowMoreOptions, addCanvasStep } from './build-entry-navigation';
+import { chooseWorkflowMenuItem, closeWorkflowMenu, continueToBuilder, openBuilder, openEditorSection, openWorkflowMenu, reloadBuilder, useDockedToolbar, useToolbarRail, workflowMenuItem, workflowMoreOptions, addCanvasStep, workflowStepCount, openDiagnosticBuilder } from './build-entry-navigation';
 import { setCanvasSwapSourceToUsdc } from './composer-authoring-fixtures';
 
 /** P0 approved UX (board 04): the zoom slider is gone; the navigator's Zoom out (−) steps the same engine zoom down. */
@@ -63,7 +63,7 @@ test('toolbox creates typed actions, selects them, and keeps setup below the can
     await expect(node).toContainText(action === 'bridge' ? 'Router' : 'Uniswap');
     await expect(page.locator('.summary-bar')).toHaveAttribute('data-workflow-revision', '1');
     await expect(page.getByRole('region', { name: 'Workflow graph' })).not.toContainText('BUILD /');
-    await expect(page.locator('.top-bar')).not.toContainText('Base authoring · mock examples');
+    await expect(page.locator('[data-appv2]')).not.toContainText('Base authoring · mock examples');
   }
 });
 test('dragging updates stored layout, survives editor changes and Build navigation', async ({ page }) => {
@@ -172,7 +172,7 @@ test('selected action parameters edit shared IR', async ({ page }) => {
   await expect(page.locator('.simulation-workflow-canvas')).toContainText('2.5');
 });
 
-test('toolbox mode is presentation-only and persists across Build navigation', async ({ page }) => {
+test('toolbox mode is presentation-only and persists across Build navigation', { tag: '@rollback' }, async ({ page }) => {
   await openBuilder(page);
   const graph = page.getByRole('region', { name: 'Workflow graph' });
   const original = await graph.locator('.react-flow__node').count();
@@ -224,7 +224,7 @@ test('duplicate selection copies independent swaps in one undoable edit', async 
   await expect(page.getByRole('region', { name: 'Workflow graph' }).locator('.react-flow__node')).toHaveCount(5);
 });
 
-test('floating toolbox keeps a clickable gutter from viewport controls', async ({ page }) => {
+test('floating toolbox keeps a clickable gutter from viewport controls', { tag: '@rollback' }, async ({ page }) => {
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await openBuilder(page);
@@ -318,7 +318,8 @@ test('drag keeps node mounted and cyclic connections leave semantic edges unchan
   await expect(page.locator('.summary-bar')).toHaveAttribute('data-workflow-revision', String(Number(revision) + 1));
   const connectedIr = await readWorkflowIr(page);
   await connect(page, 'node-003', 'node-002');
-  await chooseWorkflowMenuItem(page, 'Undock toolbar');
+  // A presentation-only change (the Canvas's own zoom) leaves the semantic edges alone.
+  await zoomOut(page.getByRole('region', { name: 'Workflow graph' }));
   await expect(page.locator('.react-flow__edge')).toHaveCount(1);
   expect(await readWorkflowIr(page)).toBe(connectedIr);
   await expect(page.locator('.summary-bar')).toHaveAttribute('data-workflow-revision', String(Number(revision) + 1));
@@ -340,8 +341,8 @@ test('text controls guard deletion and approved workflow edges stay protected', 
   await page.getByLabel('Describe your flow').focus();
   await page.keyboard.press('Backspace');
   await expect(page.locator('.build-flow-surface .react-flow__edge')).toHaveCount(2);
-  // P0 approved UX (board 04): the header's name is now its rename control, so focus leaves the text controls through the header's step count.
-  await page.locator('.build-canvas-head .revision').click();
+  // Focus leaves the text controls through the footer's step count.
+  await workflowStepCount(page).click();
   await page.keyboard.press('Delete');
   await expect(page.getByText('This connection is required by the workflow.')).toBeVisible();
   await expect(page.locator('.build-flow-surface .react-flow__edge')).toHaveCount(2);
@@ -351,7 +352,26 @@ test('text controls guard deletion and approved workflow edges stay protected', 
 });
 
 
-test('the first toolbar action waits for initialization and survives preference restoration', async ({ page }) => {
+test('the start page is marked ready only once its scripts ran, and its first Canvas action then works on an empty workflow', async ({ page }) => {
+  let release!: () => void;
+  const scripts = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/_next/static/**/*.js', async route => { await scripts; await route.fallback(); });
+  const start = page.locator('[data-appv2][data-area="chat"] main#workspace');
+  try {
+    await page.goto('/app', { waitUntil: 'commit' });
+    await expect(start).toBeVisible();
+    await expect(start).not.toHaveAttribute('data-ready');
+  } finally { release(); }
+  await page.waitForLoadState('load');
+  await expect(start).toHaveAttribute('data-ready');
+  await continueToBuilder(page);
+  await expect(page.getByLabel('Describe your flow')).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Add step', exact: true })).toBeEnabled();
+  await expect(page.locator('.summary-bar')).toHaveAttribute('data-workflow-revision', '0');
+  await expect(page.locator('.react-flow__node')).toHaveCount(0);
+});
+
+test('the first toolbar action waits for initialization and survives preference restoration', { tag: '@rollback' }, async ({ page }) => {
   let release!: () => void;
   const scripts = new Promise<void>(resolve => { release = resolve; });
   await page.route('**/_next/static/**/*.js', async route => { await scripts; await route.fallback(); });
@@ -386,7 +406,7 @@ test('the first toolbar action waits for initialization and survives preference 
   await expect(page.locator('.react-flow__node')).toHaveCount(0);
 });
 
-test('floating toolbox stays inside a narrow editor without page overflow', async ({ page }) => {
+test('floating toolbox stays inside a narrow editor without page overflow', { tag: '@rollback' }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openBuilder(page);
   await useToolbarRail(page);
@@ -416,7 +436,7 @@ test('floating toolbox stays inside a narrow editor without page overflow', asyn
 
 
 test('dragging a swap preserves current mocked artifacts', async ({ page }) => {
-  await openBuilder(page);
+  await openDiagnosticBuilder(page);
   await addFromToolbox(page, 'swap');
   await openEditorSection(page, 'Simulate');
   await openSimulationDetails(page);

@@ -60,7 +60,7 @@ async function chooseNetwork(page: Page, name: string) {
   await expect(filterButton(page)).toHaveAccessibleName(`Network filter ${name}`);
 }
 
-test('real presentation shows partial pricing, all represented networks, exact allocation and a complete assets breakdown', async ({ page }) => {
+test('real presentation shows partial pricing, all represented networks, exact allocation and a complete assets breakdown', { tag: '@rollback' }, async ({ page }) => {
   const root = portfolio(page);
   await expect(root).toContainText('≈ $9,600.00'); await expect(root).toContainText('4 of 5 holdings priced');
   await expect(root).toContainText('1 holding has no available valuation.');
@@ -88,7 +88,7 @@ test('real presentation shows partial pricing, all represented networks, exact a
   await expect(root).toContainText('1 of 1 holdings priced');
 });
 
-test('empty, unavailable, single-network and all-unpriced states never fabricate values', async ({ page }) => {
+test('empty, unavailable, single-network and all-unpriced states never fabricate values', { tag: '@rollback' }, async ({ page }) => {
   const root = portfolio(page);
   await page.evaluate(() => window.flofiPortfolioAcceptance.mode('empty'));
   await expect(root).toContainText('No balances found on the networks read.'); await expect(root.getByRole('table')).toHaveCount(0);
@@ -104,7 +104,7 @@ test('empty, unavailable, single-network and all-unpriced states never fabricate
   await expect(root.getByRole('button', { name: 'Retry' })).toBeVisible();
 });
 
-test('the network filter follows the FloFi controls and works by keyboard, outside click and Escape', async ({ page }) => {
+test('the network filter follows the FloFi controls and works by keyboard, outside click and Escape', { tag: '@rollback' }, async ({ page }) => {
   const root = portfolio(page), button = filterButton(page);
   await expect(root.locator('select')).toHaveCount(0);
   await expect(button).toHaveAttribute('aria-haspopup', 'listbox');
@@ -146,7 +146,7 @@ test('the network filter follows the FloFi controls and works by keyboard, outsi
   await page.keyboard.press('Escape');
 });
 
-test('refresh calls the provider, reports stale data honestly and recovers', async ({ page }) => {
+test('refresh calls the provider, reports stale data honestly and recovers', { tag: '@rollback' }, async ({ page }) => {
   const root = portfolio(page), before = await page.evaluate(() => window.flofiPortfolioAcceptance.requests());
   await page.evaluate(() => window.flofiPortfolioAcceptance.failNext());
   await root.getByRole('button', { name: 'Refresh', exact: true }).click();
@@ -156,7 +156,7 @@ test('refresh calls the provider, reports stale data honestly and recovers', asy
   expect(await page.evaluate(() => window.flofiPortfolioAcceptance.requests())).toBe(before + 2);
 });
 
-test('portfolio fits desktop and mobile, retains themes, and localizes Portuguese', async ({ page }) => {
+test('portfolio fits desktop and mobile, retains themes, and localizes Portuguese', { tag: '@rollback' }, async ({ page }) => {
   const root = portfolio(page);
   for (const theme of ['light', 'dark']) {
     await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);

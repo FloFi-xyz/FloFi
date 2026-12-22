@@ -715,7 +715,7 @@ test('BETA-UX-INTELLIGENCE: Privy Solana login keeps the header on the verified 
  * BUILD-FLOFI-ONBOARDING-RESPONSIVE-001 (P01): a NEW account's first access opens the four-step tour over the real V2 elements, once consent was
  * answered; Back, Next and Try an example work (the example is written, never sent); completed and skipped are kept for the account across a
  * reload; at phone width the sidebar's steps point at the menu button, and the card stays on screen. V2 only: defined in the public-scope
- * profile (auth-wallets-public), which serves V2; the rollback profile neither runs nor skips it. Each journey is its own test on the suite's
+ * profile (auth-wallets-public), which serves the public network scope; the auth-wallets profile neither runs nor skips it. Each journey is its own test on the suite's
  * guarded browser context (loopback only).
  */
 const tourCard = (page: Page) => page.locator('[data-tour-layer] [role="dialog"]');
@@ -903,7 +903,38 @@ if (process.env.FLOFI_E2E_NETWORK_SCOPE === 'PUBLIC_MAINNET') test('ONBOARDING-R
   expect(await accountCookie(page.context())).toBeTruthy();
 });
 
-test('BUILD-FLOFI-UX-FIX-003: Settings opens with its final rows and size — My account when signed in, Sign in otherwise — and never reflows', async ({ page, context }) => {
+test('BUILD-FLOFI-UX-FIX-003: the wallet menu and My account open at their final size, signed in or not, and never reflow', async ({ page, context }) => {
+  await setup(page, { google: 'e2e-menu' });
+  await googleSignIn(page);
+  await expect(page).toHaveURL(/\/(app|onboarding\/wallets)$/);
+  await page.goto('/app');
+  const menu = page.getByRole('menu', { name: 'Wallet menu', exact: true }), dialog = page.locator('dialog[open]').filter({ has: page.getByRole('tab', { name: 'Account and sign-in' }) });
+  const settled = async (surface: Locator) => {
+    await expect(surface).toBeVisible();
+    const opened = (await surface.boundingBox())!;
+    await page.waitForTimeout(1500);
+    expect((await surface.boundingBox())!).toEqual(opened);
+    return opened;
+  };
+  const openAndMeasure = async () => {
+    await page.getByRole('button', { name: 'Open wallet menu', exact: true }).click();
+    const opened = await settled(menu);
+    await menu.getByRole('menuitem', { name: 'My account', exact: true }).click();
+    const account = await settled(dialog);
+    await dialog.getByRole('tab', { name: 'Account and sign-in' }).click();
+    return { menu: opened, account };
+  };
+  const signedIn = await openAndMeasure();
+  await expect(dialog.getByRole('tabpanel').getByRole('link', { name: 'Sign in', exact: true })).toHaveCount(0);
+  // Signed out (cookie gone): the same menu and dialog at the same size, and the account section offers Sign in.
+  await context.clearCookies({ name: 'flofi_account_session' });
+  await page.reload();
+  const signedOut = await openAndMeasure();
+  await expect(dialog.getByRole('tabpanel').getByRole('link', { name: 'Sign in', exact: true })).toBeVisible();
+  expect(signedOut.menu.width).toBe(signedIn.menu.width); expect(signedOut.account).toEqual(signedIn.account);
+});
+
+test('BUILD-FLOFI-UX-FIX-003: Settings opens with its final rows and size — My account when signed in, Sign in otherwise — and never reflows', { tag: '@rollback' }, async ({ page, context }) => {
   await setup(page, { google: 'e2e-menu' });
   await googleSignIn(page);
   await expect(page).toHaveURL(/\/(app|onboarding\/wallets)$/);
@@ -946,12 +977,12 @@ test('Disconnect revokes the session, logs out of Privy and lands on /login; Bac
   await page.goto('/app/credentials');
   await expect(page.getByRole('region', { name: 'Wallets', exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: 'My wallets' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Open wallet menu', exact: true }).click();
   // BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001 (P1-04): one session action, no separate Sign out. BUILD-P0-MAINNET-EXECUTION-RELIABILITY (Incident F):
-  // signed in, Settings offers it again as "Log out" (the same flow as the ☰ drawer's Log out); a wallet-only "Disconnect" is never shown instead.
-  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Disconnect', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('group', { name: 'Settings options', exact: true }).getByRole('button', { name: 'Log out', exact: true })).toBeEnabled();
+  // signed in, the wallet menu offers it as "Log out"; a wallet-only "Disconnect" is never shown instead.
+  const walletMenu = page.getByRole('menu', { name: 'Wallet menu', exact: true });
+  await expect(walletMenu.getByRole('menuitem', { name: 'Log out', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: /^(Sign out|Disconnect)$/ }).or(page.getByRole('menuitem', { name: /^(Sign out|Disconnect)$/ }))).toHaveCount(0);
   await page.keyboard.press('Escape');
   await logOut(page);
   await expect(page).toHaveURL('/login');

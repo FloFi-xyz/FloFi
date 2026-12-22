@@ -64,7 +64,7 @@ test.beforeEach(async ({ page }) => {
 });
 test.afterEach(({ page }) => { expect(errors.get(page)).toEqual([]); });
 
-test('shared theme switching preserves runs, read state, navigation and the single wallet model', async ({ page }) => {
+test('shared theme switching preserves runs, read state, navigation and the single wallet model', { tag: '@rollback' }, async ({ page }) => {
   // BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001: the run history is in Your workflows (the records view).
   await page.evaluate(() => window.flofiDashboardAcceptance.view('records'));
   const index = workspace(page);
@@ -91,7 +91,7 @@ test('shared theme switching preserves runs, read state, navigation and the sing
 });
 
 for (const value of ['light', 'dark'] as const) {
-  test(`${value} product states distinguish empty, disconnected, verification, loading and unavailable history`, async ({ page }) => {
+  test(`${value} product states distinguish empty, disconnected, verification, loading and unavailable history`, { tag: '@rollback' }, async ({ page }) => {
     await theme(page, value);
     const index = workspace(page);
     await page.evaluate(() => { window.flofiDashboardAcceptance.mode('empty'); window.flofiDashboardAcceptance.view('records'); });
@@ -129,7 +129,7 @@ for (const value of ['light', 'dark'] as const) {
     expect(await index.innerText()).not.toMatch(/\$|APY|PnL|owner-scope|session mismatch|read-model/i);
   });
 
-  test(`${value} status hierarchy, contrast, hover and keyboard focus remain calm and readable`, async ({ page }) => {
+  test(`${value} status hierarchy, contrast, hover and keyboard focus remain calm and readable`, { tag: '@rollback' }, async ({ page }) => {
     await theme(page, value);
     const index = workspace(page);
     await page.evaluate(() => window.flofiDashboardAcceptance.view('records'));
@@ -183,7 +183,7 @@ for (const value of ['light', 'dark'] as const) {
     }
   });
 
-  test(`${value} Run Details preserves brand colors, evidence and disclosure state during theme changes`, async ({ page }) => {
+  test(`${value} Run Details preserves brand colors, evidence and disclosure state during theme changes`, { tag: '@rollback' }, async ({ page }) => {
     await fixture(page, 'Details'); await theme(page, value);
     const detail = workspace(page);
     for (const mode of ['completed', 'bridge-completed'] as const) {
@@ -222,7 +222,7 @@ for (const value of ['light', 'dark'] as const) {
     await expect(detail.locator('.execution-timeline, .dashboard-recorded-requests')).toHaveCount(0);
   });
 
-  test(`${value} common widths preserve cards, attention, long values and evidence without overflow`, async ({ page }) => {
+  test(`${value} common widths preserve cards, attention, long values and evidence without overflow`, { tag: '@rollback' }, async ({ page }) => {
     await theme(page, value);
     for (const surface of ['dashboard', 'records'] as const) for (const mode of ['history', 'verify', 'unavailable', 'empty', 'disconnected'] as const) {
       await page.evaluate(([value, view]) => { window.flofiDashboardAcceptance.mode(value); window.flofiDashboardAcceptance.view(view); }, [mode, surface] as const);
@@ -248,7 +248,7 @@ for (const value of ['light', 'dark'] as const) {
   });
 }
 
-test('canonical Dashboard and Run Details routes retain the shell and privacy-safe states in both themes', async ({ page }) => {
+test('canonical Dashboard and Run Details routes retain the shell and privacy-safe states in both themes', { tag: '@rollback' }, async ({ page }) => {
   for (const value of ['light', 'dark'] as const) {
     await page.goto('/app/dashboard'); await theme(page, value);
     await expect(page.getByRole('status')).toContainText('Connect your wallet');

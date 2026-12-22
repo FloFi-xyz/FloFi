@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { test, expect } from './fixtures';
-import { openBuilder } from './build-entry-navigation';
+import { openBuilder, switchLanguage, expectNoSidewaysScroll, canvasColumn } from './build-entry-navigation';
 
 // BUILD-BETA-UI-001: copy and colour only. The header CTA keeps its destination.
 const retiredNotice = "FloFi is currently in beta testing. Do not use real funds until the official launch announcement is published in the app and on FloFi's official social media channels.";
@@ -28,10 +28,30 @@ test('the landing header CTA opens sign-in and the builder stays reachable witho
 });
 });
 
+// V2 states the beta on its start page in that screen's own words, and the Beta Mainnet notice (real funds enabled, review before signing) beside
+// the open Canvas: once, whole and in view.
+for (const width of [320, 1440]) {
+  test(`/app says it is a beta on the start page and keeps the Beta Mainnet notice in view with the Canvas open at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/app');
+    await expect(page.getByText(/^Public beta on mainnet\. Start small\. DeFi involves risk\./).filter({ visible: true })).toHaveCount(1);
+    await openBuilder(page);
+    await expect(page.getByText(retiredNotice)).toHaveCount(0);
+    const notice = page.getByRole('note').filter({ hasText: betaNotice });
+    await expect(notice).toHaveCount(1);
+    await expect(notice).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    const banner = (await notice.boundingBox())!, canvas = (await page.locator('.build-flow-surface').boundingBox())!;
+    expect(banner.y + banner.height <= canvas.y + 1 || banner.y >= canvas.y + canvas.height - 1).toBe(true);
+    await expectNoSidewaysScroll(page, canvasColumn(page));
+    await expect(page.getByRole('button', { name: 'Add step', exact: true })).toBeEnabled();
+  });
+}
+
 // BUILD-FLOFI-PRODUCT-UX-001: the Beta Mainnet notice under the header (real funds enabled, review before signing). P0 approved UX (board 16 §5):
 // it uses the Design System attention pair of the theme — light #8A5A00 on #FFF4E0 (was the older yellow #fde68a / #14233a).
 for (const width of [320, 1440]) {
-  test(`/app shows the Beta Mainnet notice between the header and the workflow canvas at ${width}px`, async ({ page }) => {
+  test(`/app shows the Beta Mainnet notice between the header and the workflow canvas at ${width}px`, { tag: '@rollback' }, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await openBuilder(page);
     await expect(page.getByText(retiredNotice)).toHaveCount(0);
@@ -57,10 +77,8 @@ for (const width of [320, 1440]) {
 test('/app Beta Mainnet notice follows the language preference', async ({ page }) => {
   await openBuilder(page);
   await expect(page.locator('.beta-notice')).toHaveText(betaNotice);
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  // Settings exposes one Language switch (PT/EN are visual labels). The accessible name translates with the locale.
-  await page.getByRole('switch', { name: /^(Language|Idioma)$/ }).click();
+  await switchLanguage(page, 'PT');
   await expect(page.locator('.beta-notice')).toHaveText(betaNoticePt);
-  await page.getByRole('switch', { name: /^(Language|Idioma)$/ }).click();
+  await switchLanguage(page, 'EN');
   await expect(page.locator('.beta-notice')).toHaveText(betaNotice);
 });

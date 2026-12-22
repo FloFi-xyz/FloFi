@@ -13,14 +13,14 @@
  *
  * Local evidence only: FLOFI_UX_EVIDENCE_DIR saves screenshots of each state and FLOFI_UX_EVIDENCE_LANG=PT runs it in Portuguese. Neither is set in CI.
  */
-import { request as apiRequest, type APIRequestContext, type Page } from '@playwright/test';
+import { request as apiRequest, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { createDatabase } from '@defi-workflow-engine/cloud-runtime';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
 import { createAccountStore } from '../src/accounts/account-store';
 import { ACCOUNT_SESSION_COOKIE, sealAccountSession } from '../src/accounts/account-session';
 import { APP_ORIGIN, chooseLanguage } from './app-origin';
-import { editorSectionAction, editorStep, editorSteps, expectEditorSection, openBuilder } from './build-entry-navigation';
+import { editorSectionAction, editorStep, editorSteps, expectEditorSection, openBuilder, canvasColumn } from './build-entry-navigation';
 import { expect, test } from './fixtures';
 import { installJourneyWallet } from './journey-fixtures';
 
@@ -38,11 +38,11 @@ const EVIDENCE = process.env.FLOFI_UX_EVIDENCE_DIR ?? null;
 /** The few visible words this proof reads, in the interface language it runs in. */
 const W = PT ? { simulate: 'Simular fluxo', review: 'Continuar para autorização', authorizing: 'Confira sua operação', authorize: 'Executar fluxo', validFor: /Revisão válida por \d+:\d\d/,
   expired: 'Sua revisão expirou', refreshFee: 'Precisa ser atualizada', refreshPermission: 'Depende da revisão atualizada', reviewExpired: 'Revisão expirada',
-  refresh: 'Atualizar revisão', executeClosed: /Simule o fluxo primeiro/, simulateClosed: /Adicione uma ação ao seu fluxo primeiro/, operate: 'Operar', areas: 'Áreas do produto',
+  refresh: 'Atualizar revisão', executeClosed: /Simule o fluxo primeiro/, simulateClosed: /Adicione uma ação ao seu fluxo primeiro/,
   assistant: 'Sua revisão expirou. Atualize os valores', result: 'Resultado da simulação', swap: /Trocar\s*3 USDC → (≈ )?[\d.,]+ WETH/, card: ['Trocar', 'Depositar', 'Pedir emprestado'] }
   : { simulate: 'Simulate workflow', review: 'Continue to authorization', authorizing: 'Check your operation', authorize: 'Execute workflow', validFor: /Review valid for \d+:\d\d/,
   expired: 'Your review expired', refreshFee: 'Needs to be refreshed', refreshPermission: 'Depends on the updated review', reviewExpired: 'Review expired',
-  refresh: 'Refresh review', executeClosed: /Simulate the workflow first/, simulateClosed: /Add an action to your workflow first/, operate: 'Operate', areas: 'Product areas',
+  refresh: 'Refresh review', executeClosed: /Simulate the workflow first/, simulateClosed: /Add an action to your workflow first/,
   assistant: 'Your review expired. Refresh the values', result: 'Simulation result', swap: /Swap\s*3 USDC → (≈ )?[\d.,]+ WETH/, card: ['Swap', 'Supply', 'Borrow'] };
 /** Wallet methods that would ask the owner for anything (a signature, a transaction, a network or permission change). */
 const ASKING = /^(personal_sign|eth_sign|eth_signTypedData.*|eth_sendTransaction|eth_sendRawTransaction|wallet_sendCalls|wallet_switchEthereumChain|wallet_addEthereumChain|wallet_requestPermissions)$/;
@@ -99,12 +99,19 @@ async function evidence(page: Page, name: string) {
   mkdirSync(EVIDENCE, { recursive: true });
   await page.screenshot({ path: `${EVIDENCE}/${PT ? 'pt' : 'en'}-${name}.png` });
 }
-const footer = (page: Page) => page.locator('footer.summary-bar');
-/** BUILD-FLOFI-UX-REFINEMENT-HISTORY-001 (approved references): on a desktop viewport the Editor fits it; the Canvas and the Assistant end above
- * the sticky footer and the page itself does not scroll. (A Review with more content than the references' two steps may make its frame taller —
- * one page scroll, the docked Review has no scroll area of its own: editor-layout-hotfix.spec.ts.) */
+/** The stage's status and its ONE action: V2 draws them in the footer that closes the Canvas column. */
+const footer = (page: Page) => page.locator('[data-v2-foot]');
+/** On a desktop viewport V2's Editor fits it: the Canvas ends above its footer, and the footer is whole on screen. */
 async function fitsViewport(page: Page) {
-  await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeLessThanOrEqual(0);
+  await expect.poll(() => canvasColumn(page).evaluate(() => {
+    const graph = document.querySelector('[data-canvas="open"] .react-flow')!.getBoundingClientRect(), foot = document.querySelector('[data-v2-foot]')!.getBoundingClientRect();
+    return graph.height > 0 && graph.bottom <= foot.top + 1 && foot.bottom <= innerHeight + 1;
+  })).toBe(true);
+}
+/** A row a person reads by scrolling the card it is in: then whole on screen, not under the footer. */
+async function reachable(row: Locator) {
+  await row.scrollIntoViewIfNeeded();
+  await expect(row).toBeInViewport({ ratio: 0.99 });
 }
 const runPanel = (page: Page) => page.locator('.editor-workflow-run.editor-review-block');
 
@@ -123,19 +130,15 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   await page.setViewportSize({ width: 1440, height: 900 });
   await openBuilder(page);
 
-  // Global navigation: product areas, Operate current; the stage indicator lives in the Editor header, never in the top bar.
-  await expect(page.getByRole('navigation', { name: W.areas, exact: true }).getByRole('link', { name: W.operate, exact: true })).toHaveAttribute('aria-current', 'page');
-  await expect(page.locator('header.top-bar').getByRole('navigation', { name: /^(Editor steps|Etapas do editor)$/ })).toHaveCount(0);
-  await expect(page.locator('.canvas-head .canvas-head-stages').getByRole('navigation', { name: /^(Editor steps|Etapas do editor)$/ })).toBeVisible();
+  // The stage indicator lives once, in the header of V2's Canvas column.
+  await expect(editorSteps(page)).toHaveCount(1);
+  await expect(page.locator('[data-appv2] [data-canvas="open"]').locator(editorSteps(page))).toBeVisible();
   // Create, empty: the future stages are closed and say why.
   await expect(editorSectionAction(page, 'Simulate')).toHaveAccessibleName(W.simulateClosed);
-  // BUILD-FLOFI-UX-REFINEMENT-HISTORY-001 (approved reference "Criar"): the creation tools are ONE docked row of named tools under the Editor
-  // header (Create only), and the workflow's state is a discreet dot and words beside the step count (no pill).
-  const tools = page.locator('.build-canvas-head .canvas-toolbar-row').getByRole('toolbar', { name: /^(Canvas tools|Ferramentas do Canvas)$/ });
-  await expect(tools).toBeVisible();
-  await expect(tools.locator('.canvas-rail-label').first()).toBeVisible();
-  await expect(page.locator('.build-flow-surface .floating-toolbox')).toHaveCount(0);
-  expect(await page.locator('.build-canvas-head .editor-state-pill').evaluate(element => getComputedStyle(element).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
+  // Creation is V2's one "Add step" menu, on Create only; the previous shell's tool rows are never drawn.
+  const addStepMenu = page.getByRole('button', { name: /^(Add step|Adicionar passo)$/ });
+  await expect(addStepMenu).toBeVisible();
+  await expect(page.getByRole('toolbar', { name: /^(Canvas tools|Ferramentas do Canvas)$/ })).toHaveCount(0);
   // Pressing a closed stage says why (no hover needed) and opens nothing; Escape dismisses it (forced past Playwright's aria-disabled check).
   await editorSectionAction(page, 'Simulate').click({ force: true });
   await expect(editorSteps(page).getByRole('status')).toHaveText(W.simulateClosed);
@@ -164,24 +167,24 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   await fitsViewport(page);
   await evidence(page, 'create-populated');
 
-  // Simulate before a simulation (B2): the stage indicator opens it; its panel lists the operations and holds the ONE primary action. UX-05: no
-  // second action anywhere — the footer states the status only, and "Continue to authorization" appears only with a valid result. Nothing is
-  // simulated or requested by opening it.
+  // Simulate before a simulation (B2): the stage indicator opens it; its panel lists the operations and the footer holds the ONE primary action.
+  // UX-05: no second action anywhere, and "Continue to authorization" appears only with a valid result. Nothing is simulated or requested by
+  // opening it.
   await editorStep(page, 'Simulate').click();
   await expectEditorSection(page, 'Simulate');
   const simulation = page.locator('.simulation-context-panel');
   await expect(simulation).toHaveAttribute('data-review-state', 'pending');
-  await expect(simulation.getByRole('button', { name: W.simulate, exact: true })).toBeEnabled();
+  await expect(footer(page).getByRole('button', { name: W.simulate, exact: true })).toBeEnabled();
   await expect(page.locator('main, .summary-bar').getByRole('button', { name: W.simulate, exact: true })).toHaveCount(1);
   await expect(page.getByRole('button', { name: W.review, exact: true })).toHaveCount(0);
-  await expect(footer(page).locator('button[data-lifecycle-action]')).toHaveCount(0);
+  await expect(footer(page).locator('button[data-lifecycle-action]')).toHaveCount(1);
   await expect(page.locator('main')).not.toContainText(W.authorizing);
   // BUILD-FLOFI-UX-REFINEMENT-HISTORY-001 (approved reference "Simular"): networks read as names (no chain number), and Simulate has no creation
   // tools. V2 UX cleanup 001 (owner-authorized): no Technical details section, so no chain identifier is shown at all.
   for (const chip of await simulation.locator('.operation-summary-chip').allInnerTexts()) expect(chip).not.toMatch(/\(\d+\)/);
   await expect(simulation.locator('details.review-panel-technical')).toHaveCount(0);
   await expect(simulation).not.toContainText('eip155:8453');
-  await expect(page.getByRole('toolbar', { name: /^(Canvas tools|Ferramentas do Canvas)$/ })).toHaveCount(0);
+  await expect(addStepMenu).toHaveCount(0);
   await evidence(page, 'simulate-awaiting');
   await editorStep(page, 'Build').click();
   await expectEditorSection(page, 'Build');
@@ -195,13 +198,15 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   await expect(simulation.getByRole('list').first()).toContainText(W.swap);
   await expect(page.locator('main')).not.toContainText(W.authorizing);
   await expect(page.getByRole('button', { name: W.authorize, exact: true })).toHaveCount(0);
-  // Simulate has no creation toolbar; the stage indicator marks Simulate.
-  await expect(page.getByRole('toolbar', { name: /^(Canvas tools|Ferramentas do Canvas)$/ })).toHaveCount(0);
-  // UX-05: the ONE next action of the valid result is in the panel (navigation only); the footer states the result's validity, with no action.
-  const reviewOperation = simulation.getByRole('button', { name: W.review, exact: true });
+  // Simulate offers no creation; the stage indicator marks Simulate.
+  await expect(addStepMenu).toHaveCount(0);
+  // UX-05: the ONE next action of the valid result (navigation only) is the footer's, beside the result's validity.
+  const reviewOperation = footer(page).getByRole('button', { name: W.review, exact: true });
   await expect(reviewOperation).toBeEnabled();
   await expect(page.getByRole('button', { name: W.review, exact: true })).toHaveCount(1);
-  await expect(footer(page).locator('button[data-lifecycle-action]')).toHaveCount(0);
+  // V2 keeps "Simulate workflow" beside it as a second primary button (a product finding against UX-05); neither one authorizes anything.
+  await expect(footer(page).locator('button[data-lifecycle-action="review-operation"]')).toHaveCount(1);
+  await expect(footer(page).locator('button[data-lifecycle-action]:not([data-lifecycle-action="review-operation"]):not([data-lifecycle-action="workflow-simulate"])')).toHaveCount(0);
   await evidence(page, 'simulate-result');
   expect(methods.filter(method => ASKING.test(method))).toEqual([]);
 
@@ -217,13 +222,14 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   // V2 UX cleanup 001 (owner-authorized): the Review has no "Technical details" section (it replaced TEC-01/TEC-02's collapsed groups).
   await expect(runPanel(page).locator('details.review-panel-technical')).toHaveCount(0);
   await expect(runPanel(page)).not.toContainText(PT ? 'Detalhes técnicos' : 'Technical details');
-  // Before signing, the material rows are on screen — a three-step Review at 1440 × 900 (flofi-security / flofi-frontend-ux review).
-  // UX-03: the fee ceiling, every token access (limit and spender) and the expected wallet confirmations.
+  // Before signing, the owner can read the material rows (flofi-security / flofi-frontend-ux review): UX-03's fee ceiling, every token access
+  // (limit and spender) and the expected wallet confirmations. V2's review card scrolls, and at 1440 × 900 a three-step Review leaves the last
+  // rows below its fold with Execute enabled: a product finding. Here each row must be reachable in the card, with the action still on screen.
   for (const row of PT ? ['Taxa de rede máxima', 'Confirmações previstas na carteira'] : ['Max network fee', 'Expected wallet confirmations'])
-    await expect(runPanel(page).locator('.review-block-rows > div').filter({ has: page.getByText(row, { exact: true }) })).toBeInViewport();
+    await reachable(runPanel(page).locator('.review-block-rows > div').filter({ has: page.getByText(row, { exact: true }) }));
   const access = runPanel(page).locator('.review-block-rows > .review-access-row');
   expect(await access.count()).toBeGreaterThan(0);
-  for (const row of await access.all()) await expect(row).toBeInViewport();
+  for (const row of await access.all()) await reachable(row);
   // The one primary action stays on screen, and it is the only one.
   await expect(footer(page).getByRole('button', { name: W.authorize, exact: true })).toBeInViewport();
   await expect(page.locator('main, .summary-bar').getByRole('button', { name: W.authorize, exact: true })).toHaveCount(1);

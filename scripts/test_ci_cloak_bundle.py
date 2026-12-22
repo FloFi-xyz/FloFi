@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """BUILD-PRIVACY-007: the Cloak bundle gate refuses a leaked non-staging build and an incomplete staging build."""
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -54,12 +55,13 @@ class CloakBrowserStage(unittest.TestCase):
 
     def test_the_stage_script_builds_gates_runs_the_journeys_and_restores_the_ordinary_build(self):
         script = (self.ROOT / "scripts/ci-cloak-bundle.sh").read_text()
-        browser = "pnpm --filter @defi-workflow-engine/reference-dapp exec playwright test --config playwright.cloak.config.ts --forbid-only --output test-results/cloak"
-        ordered = ["set -euo pipefail", "chrome-headless-shell", "trap restore EXIT",
-                   "VERCEL_ENV=production VERCEL_GIT_COMMIT_REF=main", "FLOFI_CLOAK_PRODUCTION=enabled",
-                   "pnpm build", "python3 scripts/cloak_bundle_check.py production", "unset FLOFI_CLIENT_SCAN_SENTINELS", browser + "-production",
-                   "VERCEL_ENV=preview VERCEL_GIT_COMMIT_REF=staging", "pnpm build", "python3 scripts/cloak_bundle_check.py staging",
-                   "unset FLOFI_CLIENT_SCAN_SENTINELS", browser]
+        ordered = ["set -euo pipefail", "production) output=cloak-production ;;", "staging) output=cloak ;;", "exit 64", "chrome-headless-shell",
+                   "trap restore EXIT", "unset FLOFI_CLOAK_PRODUCTION",
+                   "VERCEL_ENV=production VERCEL_GIT_COMMIT_REF=main", "FLOFI_CLOAK_PRODUCTION=enabled", "else",
+                   "VERCEL_ENV=preview VERCEL_GIT_COMMIT_REF=staging", "source scripts/ci-build-sentinels.sh", "pnpm build",
+                   'python3 scripts/cloak_bundle_check.py "$variant" "$app"', "unset FLOFI_CLIENT_SCAN_SENTINELS",
+                   "pnpm --filter @defi-workflow-engine/reference-dapp exec playwright test --config playwright.cloak.config.ts --forbid-only"
+                   ' --output "test-results/$output"']
         cursor = 0
         for line in ordered:
             cursor = script.index(line, cursor) + len(line)
@@ -72,17 +74,30 @@ class CloakBrowserStage(unittest.TestCase):
         self.assertNotIn("test.fixme", spec)
         self.assertEqual(spec.count("transactions: 0"), spec.count("expect(stats())"))
 
-    def test_every_ci_definition_prepares_the_database_and_the_browser_before_the_stage(self):
+    def test_an_unknown_or_missing_variant_stops_before_anything_runs(self):
+        for args in ([], ["both"], ["Production"]):
+            with self.subTest(args=args):
+                result = subprocess.run(["bash", "scripts/ci-cloak-bundle.sh", *args], cwd=self.ROOT, capture_output=True, text=True, timeout=30)
+                self.assertEqual((result.returncode, result.stdout), (64, ""))
+                self.assertIn("Usage: ci-cloak-bundle.sh production|staging", result.stderr)
+
+    def test_every_ci_definition_prepares_the_database_and_the_browser_before_both_stages(self):
         circle = (self.ROOT / ".circleci/config.yml").read_text()
-        job = circle[circle.index("\n  certification-static:"):circle.index("\n  certification-checks:")]
-        self.assertIn("executor: certification\n", job)
-        self.assertLess(job.index("- wait-for-postgres"), job.index("bash scripts/ci-cloak-bundle.sh"))
-        self.assertLess(job.index("- bootstrap-browser"), job.index("bash scripts/ci-cloak-bundle.sh"))
-        self.assertIn("path: apps/reference-dapp/test-results/cloak", job)
-        for name in (".github/workflows/contracts.yml", "scripts/gcp-ci-full.sh"):
-            text = (self.ROOT / name).read_text()
-            with self.subTest(name=name):
-                self.assertLess(text.index("bootstrap-playwright.py"), text.index("bash scripts/ci-cloak-bundle.sh"))
+        for variant, after, artifacts in (("production", "certification-cloak-staging", "cloak-production"),
+                                          ("staging", "certification-checks", "cloak")):
+            with self.subTest(variant=variant):
+                job = circle[circle.index(f"\n  certification-cloak-{variant}:"):circle.index(f"\n  {after}:")]
+                call = f"bash scripts/ci-cloak-bundle.sh {variant}\n"
+                self.assertIn("executor: certification\n", job)
+                self.assertEqual(circle.count(call), 1)
+                self.assertLess(job.index("- wait-for-postgres"), job.index(call))
+                self.assertLess(job.index("- bootstrap-browser"), job.index(call))
+                self.assertLess(job.index(f"source scripts/ci-observe.sh 'Cloak {variant} bundle'"), job.index(call))
+                self.assertIn(f"path: apps/reference-dapp/test-results/{artifacts}\n", job)
+                for name in (".github/workflows/contracts.yml", "scripts/gcp-ci-full.sh"):
+                    text = (self.ROOT / name).read_text()
+                    self.assertEqual(text.count(call), 1, name)
+                    self.assertLess(text.index("bootstrap-playwright.py"), text.index(call), name)
 
     def test_the_journeys_can_only_run_on_enabled_variants_and_never_as_a_guarded_browser_profile(self):
         config = (self.ROOT / "apps/reference-dapp/playwright.cloak.config.ts").read_text()

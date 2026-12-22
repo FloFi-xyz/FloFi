@@ -26,10 +26,10 @@ import type { Locator, Page } from '@playwright/test';
 import { solanaLendingProfile } from '@defi-workflow-engine/action-registry';
 import { createMockedSolanaWallet } from '@defi-workflow-engine/reference-compiler';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { solanaLendingReviewView } from '../src/domain/solana-lending-review';
 import { createSolanaLendingService, solanaLendingTransport, type SolanaLendingRecord } from '../src/server/solana-lending-service';
-import { openBuilder, openEditorSection, walletSlot, addCanvasStep, chooseActionNetwork } from './build-entry-navigation';
-import { assertNoFinancialCanvasAction, assertPassiveWallet, chooseWallet, continueToAuthorization, expect, installPassiveWallet, openSimulationDetails,
-  readWorkflowIr, test } from './fixtures';
+import { openBuilder, openEditorSection, walletSlot, addCanvasStep, chooseActionNetwork, tokenPicker, reloadBuilder } from './build-entry-navigation';
+import { assertNoFinancialCanvasAction, assertPassiveWallet, chooseWallet, continueToAuthorization, expect, installPassiveWallet, readWorkflowIr, test, simulateStageAction } from './fixtures';
 import { installSolanaWallet, MOCKED_SOLANA_WALLET, signRequests } from './jupiter-fixtures';
 
 /**
@@ -84,10 +84,10 @@ async function ownerExecutes(protocol: Protocol, id: string, wallet: Wallet): Pr
   return record;
 }
 
+const PERCENT = /^\d+\.\d{2}%$/;
 const RUN_KEY = 'flofi:solana-lending';
 const lendingRun = (page: Page) => page.evaluate(key => (JSON.parse(window.localStorage.getItem(key) ?? 'null') as { id?: string } | null)?.id ?? null, RUN_KEY);
 const cards = (page: Page) => page.locator('.build-flow-surface .composer-card');
-const panel = (page: Page) => page.getByRole('region', { name: 'Solana lending', exact: true });
 async function addCard(page: Page, action: 'supply' | 'borrow') {
   await addCanvasStep(page, action);
   return cards(page).last();
@@ -102,9 +102,8 @@ async function chooseLendingMarket(page: Page, card: Locator, protocol: 'Kamino 
   if (await choice.getAttribute('aria-pressed') !== 'true') await choice.click();
   await expect(choice).toHaveAttribute('aria-pressed', 'true');
   await expect(card.locator('.composer-provider')).toHaveText(protocol);
-  if (!(await page.getByRole('region', { name: 'Source token picker', exact: true }).count()))
-    await card.getByRole('button', { name: 'Select source token', exact: true }).click();
-  const picker = page.getByRole('region', { name: 'Source token picker', exact: true });
+  const picker = tokenPicker(page);
+  if (!(await picker.count())) await card.getByRole('button', { name: 'Select source token', exact: true }).click();
   const list = picker.locator('.solana-lending-picker');
   await expect(list).toHaveAttribute('data-live', 'LIVE', { timeout: 30_000 });
   // The market read is the MOCKED loopback chain, labelled as such; nothing is presented as a live market, nothing as an Aave health factor.
@@ -114,7 +113,7 @@ async function chooseLendingMarket(page: Page, card: Locator, protocol: 'Kamino 
   const option = picker.getByRole('radio', { name: market, exact: true });
   if (!(await option.isChecked())) await picker.locator('label.lending-card-option').filter({ has: option }).click();
   await expect(option).toBeChecked();
-  await page.getByRole('region', { name: 'Source asset picker', exact: true }).getByRole('button', { name: 'Hide token picker', exact: true }).click();
+  await picker.getByRole('button', { name: 'Hide token picker', exact: true }).click();
 }
 async function enterAmount(page: Page, card: Locator, symbol: string, amount: string) {
   const field = card.getByRole('textbox', { name: `Source amount (${symbol})`, exact: true });
@@ -139,8 +138,10 @@ async function simulateInProduct(page: Page, protocol: Protocol, summary: RegExp
   await walletSlot(page).getByRole('button', { name: 'Connect Wallet', exact: true }).click();
   await chooseWallet(page, MOCKED_SOLANA_WALLET, 'Solana');
   const simulation = page.getByRole('region', { name: 'Simulation', exact: true });
-  await simulation.getByRole('button', { name: 'Simulate workflow', exact: true }).click();
+  await simulateStageAction(page).getByRole('button', { name: 'Simulate workflow', exact: true }).click();
   await expect(simulation.getByRole('region', { name: 'Workflow actions', exact: true })).toContainText(summary, { timeout: 60_000 });
+  // Protocol-native words on Simulate too: a Solana run is never described with Aave's health factor.
+  await expect(page.locator('body')).not.toContainText(/health factor/i);
   const pattern = protocol === 'kamino-lend' ? /^kamino-[a-f0-9]{32}$/ : /^jlend-[a-f0-9]{32}$/;
   await expect.poll(async () => pattern.test(await lendingRun(page) ?? ''), { timeout: 30_000 }).toBe(true);
   expect(await lendingControl<number>(protocol, { action: 'sent' })).toBe(0);
@@ -152,34 +153,31 @@ async function mockedBoundary(page: Page, protocol: Protocol) {
   await continueToAuthorization(page).click();
   await expect(page.getByRole('main', { name: 'Execution workspace', exact: true })).toBeVisible();
   await assertNoFinancialCanvasAction(page);
+  await expect(page.locator('[data-v2-foot]').getByRole('button', { name: 'Execute workflow', exact: true })).toBeDisabled();
   expect(await lendingControl<number>(protocol, { action: 'sent' })).toBe(0);
   expect(await signRequests(page)).toBe(0);
 }
 /**
- * The opted-in loopback diagnostics (the same workspace, no reload) show the run's own Review in the Solana lending panel: MOCKED-labelled,
- * protocol-native, never an Aave health factor, never "safe"; MOCKED offers no acceptance there either.
+ * The run's own Review, read from FloFi's runtime and worded by the view every lending surface draws (its panel is rendered in
+ * solana-lending-panel.test.tsx; V2's customer page shows no engineering panel). MOCKED-labelled, protocol-native, never an Aave health
+ * factor, never "safe" — in the Review or on the page.
  */
-async function lendingReview(page: Page) {
-  await openEditorSection(page, 'Simulate');
-  await openSimulationDetails(page);
-  const review = panel(page).getByLabel('Lending review', { exact: true });
-  await expect(review).toBeVisible({ timeout: 30_000 });
-  await expect(panel(page).locator('[data-provenance="MOCKED"]')).toHaveText('MOCKED: a closed-replay test run on a simulated chain. Nothing here is a public Solana execution.');
+async function lendingReview(page: Page, protocol: Protocol, id: string) {
+  const run = await ownerRuntime(protocol).load(id), view = solanaLendingReviewView(run.review, run.provenance, 'EN');
+  expect(run.provenance).toBe('MOCKED'); expect(view.mocked).toBe(true);
+  expect(JSON.stringify(view)).not.toMatch(/health factor|\bsafe\b|guaranteed/i);
   await expect(page.locator('body')).not.toContainText(/health factor/i);
-  await expect(panel(page)).not.toContainText(/\bsafe\b|guaranteed/i);
-  await expect(panel(page).getByRole('button', { name: /^(Accept .* review|Execute)$/ })).toHaveCount(0);
-  return review;
+  await expect(page.locator('#workspace')).not.toContainText(/\bsafe\b|guaranteed/i);
+  const values = (rows: readonly { readonly label: string; readonly value: string }[]) => Object.fromEntries(rows.map(row => [row.label, row.value]));
+  return { summary: values(view.summary), limits: values(view.risk.limits), policy: view.risk.policy, note: view.risk.note, position: view.position };
 }
-/** The value of one term of a description list: only the list's own term/value pairs (direct children), never a nested list's row. */
-const exactText = (label: string) => new RegExp('^' + label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$');
-const row = (list: Locator, label: string) => list.locator(':scope > div').filter({ has: list.page().locator(':scope > dt', { hasText: exactText(label) }) }).locator(':scope > dd');
 /**
  * After a new page load the browser recovers the run from FloFi (its pointer): Execute shows it completed and reconciled as a local (MOCKED
  * loopback) execution with what the wallet actually moved, and the opted-in diagnostics show the run's recorded evidence (protocol and market).
  * Nothing is asked of the wallet or sent again.
  */
 async function recoveredResult(page: Page, protocol: Protocol, id: string, provider: 'Kamino Lend' | 'Jupiter Lend', moved: RegExp, market: string) {
-  await page.goto('/app');
+  await reloadBuilder(page);
   await openEditorSection(page, 'Execute');
   await expect(page.locator('#workspace')).toContainText('Execution status: Reconciled', { timeout: 30_000 });
   const shown = page.locator('body');
@@ -188,16 +186,8 @@ async function recoveredResult(page: Page, protocol: Protocol, id: string, provi
   await expect(shown).toContainText(moved);
   await expect(shown).toContainText('Local execution · no public-chain transactions');
   await expect(shown).not.toContainText(/health factor/i);
-  await page.evaluate(() => {
-    if (!(window as unknown as { __flofiEngineeringWorkflow?: string }).__flofiEngineeringWorkflow) throw Error('ENGINEERING_HARNESS_REQUIRED');
-    window.history.pushState(null, '', '/__engineering');
-  });
-  const technical = page.locator('.execute-technical');
-  await expect(technical).toBeVisible();
-  if (!(await technical.evaluate(element => (element as HTMLDetailsElement).open))) await technical.locator('> summary').click();
-  const record = technical.locator('.execution-evidence-details > dl');
-  await expect(row(record, 'Protocol')).toHaveText(provider);
-  await expect(row(record, 'Market')).toHaveText(market);
+  const record = await ownerRuntime(protocol).load(id);
+  expect(record).toMatchObject({ verdict: 'RECONCILED', review: { providerLabel: provider, marketLabel: market } });
   expect(await lendingRun(page)).toBe(id);
   expect(await lendingControl<number>(protocol, { action: 'sent' })).toBe(1);
   expect(await signRequests(page)).toBe(0);
@@ -232,23 +222,18 @@ test('Kamino Lend: a USDC supply on the Supply card — Solana, protocol, market
   expect(await lendingNode(page)).toMatchObject({ actionType: 'supply', protocol: 'kamino-lend', amount: { amount: '10000000', asset: { decimals: 6 } } });
   const id = await simulateInProduct(page, 'kamino-lend', /Supply\s*10 USDC · Kamino Main Market · USDC/);
   await mockedBoundary(page, 'kamino-lend');
-  const review = await lendingReview(page);
-  await expect(row(review, 'Operation')).toHaveText('Supply');
-  await expect(row(review, 'Protocol')).toHaveText('Kamino Lend');
-  await expect(row(review, 'Amount')).toHaveText('10 USDC');
+  const review = await lendingReview(page, 'kamino-lend', id);
   // Authorization never exceeds the owner's amount.
-  await expect(row(review, 'Spends at most')).toHaveText('10 USDC');
-  await expect(row(review, 'Position')).toHaveText('Kamino Lend obligation');
+  expect(review.summary).toMatchObject({ Operation: 'Supply', Protocol: 'Kamino Lend', Amount: '10 USDC', 'Spends at most': '10 USDC', Position: 'Kamino Lend obligation' });
   // Kamino's own limits (max LTV, liquidation LTV); a supply adds no debt, so FloFi's margin does not apply.
-  const limits = panel(page).getByLabel('Protocol limits', { exact: true });
-  await expect(row(limits, 'Max LTV')).toHaveText(/^\d+\.\d{2}%$/);
-  await expect(row(limits, 'Liquidation LTV')).toHaveText(/^\d+\.\d{2}%$/);
-  await expect(panel(page)).toContainText('This operation adds no debt; the protocol re-checks its own limits on chain.');
+  expect(review.limits).toMatchObject({ 'Max LTV': expect.stringMatching(PERCENT), 'Liquidation LTV': expect.stringMatching(PERCENT) });
+  expect(review.policy).toBeNull();
+  expect(review.note?.key).toBe('This operation adds no debt; the protocol re-checks its own limits on chain.');
 
   const record = await ownerExecutes('kamino-lend', id, wallet);
   expect(record).toMatchObject({ provenance: 'MOCKED', verdict: 'RECONCILED', evidenceClass: 'MOCKED', review: { owner: wallet.owner, maximumSpend: '10000000' } });
   expect((await lendingControl<Balances>('kamino-lend', { action: 'balances', owner: wallet.owner })).usdc).toBe('40000000');
-  await recoveredResult(page, 'kamino-lend', id, 'Kamino Lend', /Actually spent\s*10 USDC/, record.review.marketLabel);
+  await recoveredResult(page, 'kamino-lend', id, 'Kamino Lend', /Actually spent\s*10 USDC/, 'Kamino Main Market · USDC');
   await assertPassiveWallet(page);
 });
 
@@ -262,24 +247,21 @@ test('Jupiter Lend: a USDC borrow from the SOL/USDC Borrow vault against SOL col
   expect(await lendingNode(page)).toMatchObject({ actionType: 'borrow', protocol: 'jupiter-lend', amount: { amount: '5000000', asset: { decimals: 6 } } });
   const id = await simulateInProduct(page, 'jupiter-lend', /Borrow\s*5 USDC · Jupiter Lend/);
   await mockedBoundary(page, 'jupiter-lend');
-  const review = await lendingReview(page);
-  await expect(row(review, 'Operation')).toHaveText('Borrow');
-  await expect(row(review, 'Protocol')).toHaveText('Jupiter Lend');
-  await expect(row(review, 'Receives at least')).toHaveText('5 USDC');
-  await expect(row(review, 'Position')).toHaveText('Jupiter Lend vault position');
-  await expect(row(review, 'Existing position')).toHaveText(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/);
+  const review = await lendingReview(page, 'jupiter-lend', id);
+  expect(review.summary).toMatchObject({ Operation: 'Borrow', Protocol: 'Jupiter Lend', 'Receives at least': '5 USDC', Position: 'Jupiter Lend vault position',
+    'Existing position': expect.stringMatching(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/) });
   // The vault's own limits and its debt ratio before → after; FloFi keeps the debt at or below half of the liquidation limit.
-  const limits = panel(page).getByLabel('Protocol limits', { exact: true });
-  await expect(row(limits, 'Max LTV (collateral factor)')).toHaveText(/^\d+\.\d{2}%$/);
-  await expect(row(limits, 'Liquidation threshold')).toHaveText(/^\d+\.\d{2}%$/);
-  await expect(row(limits, 'Liquidation max limit')).toHaveText(/^\d+\.\d{2}%$/);
-  await expect(panel(page).getByRole('table', { name: 'Position before and after', exact: true }).getByRole('row', { name: /^Debt ratio/ })).toBeVisible();
-  await expect(panel(page).locator('[data-lending-policy="FLOFI_LIQUIDATION_MULTIPLE_2"]'))
-    .toHaveText(/^FloFi keeps debt at or below half of the liquidation limit: Debt ratio \d+\.\d{2}% · FloFi limit \d+\.\d{2}% · liquidation \d+\.\d{2}%$/);
+  expect(review.limits).toMatchObject({ 'Max LTV (collateral factor)': expect.stringMatching(PERCENT), 'Liquidation threshold': expect.stringMatching(PERCENT),
+    'Liquidation max limit': expect.stringMatching(PERCENT) });
+  expect(review.position.map(change => change.label)).toContain('Debt ratio');
+  expect(review.policy?.key).toMatch(/^FloFi keeps debt at or below half of the liquidation limit: /);
+  const [measure, debt, limit, liquidation] = review.policy!.params, percent = (text: string) => Number(text.replace('%', ''));
+  expect(measure).toBe('Debt ratio'); for (const value of [debt!, limit!, liquidation!]) expect(value).toMatch(PERCENT);
+  expect(percent(debt!)).toBeLessThanOrEqual(percent(limit!)); expect(percent(limit!) * 2).toBeLessThanOrEqual(percent(liquidation!) + 0.01);
 
   const record = await ownerExecutes('jupiter-lend', id, wallet);
   expect(record).toMatchObject({ provenance: 'MOCKED', verdict: 'RECONCILED', evidenceClass: 'MOCKED', review: { owner: wallet.owner, minimumReceive: '5000000' } });
   expect((await lendingControl<Balances>('jupiter-lend', { action: 'balances', owner: wallet.owner })).usdc).toBe('5000000');
-  await recoveredResult(page, 'jupiter-lend', id, 'Jupiter Lend', /Actually received\s*5 USDC/, record.review.marketLabel);
+  await recoveredResult(page, 'jupiter-lend', id, 'Jupiter Lend', /Actually received\s*5 USDC/, 'Jupiter Lend Borrow · SOL/USDC');
   await assertPassiveWallet(page);
 });

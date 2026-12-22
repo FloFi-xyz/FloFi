@@ -7,7 +7,7 @@
  */
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
-import { openBuilder } from './build-entry-navigation';
+import { openBuilder, chooseTheme, switchLanguage, addCanvasStep, continueToBuilder, workflowStepCount } from './build-entry-navigation';
 
 const nameText = (page: Page) => page.locator('.build-canvas-head .workflow-name-text');
 /** The rendered name is not cut: its text fits its own box (an ellipsis means scrollWidth > clientWidth). */
@@ -18,8 +18,40 @@ async function chooseFromSettings(page: Page, control: RegExp) {
   await page.keyboard.press('Escape');
 }
 
+test('V2: New conversation empties the Canvas, the proposal and the conversation and keeps language and theme; the default name is whole in both languages', async ({ page }) => {
+  await openBuilder(page);
+  await chooseTheme(page, 'dark'); await switchLanguage(page, 'PT');
+  const name = page.getByRole('button', { name: /^Renomear fluxo: / });
+  await expect(name).toHaveText('Meu fluxo');
+  expect(await name.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  await switchLanguage(page, 'EN');
+  await addCanvasStep(page, 'swap');
+  await expect(page.locator('.build-flow-surface .composer-card')).toHaveCount(1);
+  const rename = page.getByRole('button', { name: /^Rename workflow: / });
+  await expect(rename).toHaveText('Your Workflow');
+  await rename.click();
+  await page.getByRole('textbox', { name: 'Workflow name' }).fill('Weekly rebalance');
+  await page.keyboard.press('Enter');
+  await expect(rename).toHaveText('Weekly rebalance');
+  const messages = page.getByRole('log', { name: 'Conversation' }).locator('.message');
+  await page.getByLabel('Describe your flow').fill('swap 1 USDC to WETH on Base');
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await expect(messages.filter({ hasText: 'swap 1 USDC to WETH on Base' })).toHaveCount(1);
+  // By keyboard, as an owner without a mouse does.
+  await page.getByRole('button', { name: 'New conversation', exact: true }).first().focus();
+  await page.keyboard.press('Enter');
+  await continueToBuilder(page);
+  await expect(page.locator('.build-flow-surface .composer-card')).toHaveCount(0);
+  await expect(workflowStepCount(page)).toHaveText('0 steps');
+  await expect(rename).toHaveText('Your Workflow');
+  await expect(page.getByRole('button', { name: /^Review proposed change:/ })).toHaveCount(0);
+  await expect(page.getByRole('log', { name: 'Conversation' })).not.toContainText('swap 1 USDC to WETH on Base');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+});
+
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }] as const) {
-  test(`the default name is whole in English and Portuguese, light and dark, at ${viewport.width}px`, async ({ page }) => {
+  test(`the default name is whole in English and Portuguese, light and dark, at ${viewport.width}px`, { tag: '@rollback' }, async ({ page }) => {
     await page.setViewportSize(viewport);
     await openBuilder(page);
     await expect(nameText(page)).toHaveText('Your Workflow');
@@ -40,7 +72,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
   });
 }
 
-test('New workflow (keyboard and mouse) empties the Canvas, the proposal and the conversation and keeps Create, language and theme', async ({ page }) => {
+test('New workflow (keyboard and mouse) empties the Canvas, the proposal and the conversation and keeps Create, language and theme', { tag: '@rollback' }, async ({ page }) => {
   await openBuilder(page);
   const toolbar = page.getByRole('toolbar', { name: 'Canvas tools' });
   await toolbar.getByRole('button', { name: 'Add swap', exact: true }).click();

@@ -86,7 +86,7 @@ async function expectFooterAction(page: Page, context: string) {
     { left: navigator!.x, right: navigator!.x + navigator!.width, top: navigator!.y, bottom: navigator!.y + navigator!.height }), context).toBe(false);
 }
 
-for (const theme of ['Light', 'Dark'] as const) test(`${theme}: Back sits immediately left of Simulate, bottom-right, and the navigator never overlaps either`, async ({ page }, testInfo) => {
+for (const theme of ['Light', 'Dark'] as const) test(`${theme}: Back sits immediately left of Simulate, bottom-right, and the navigator never overlaps either`, { tag: '@rollback' }, async ({ page }, testInfo) => {
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await selectSettingsTheme(page, theme); await page.keyboard.press('Escape');
   await openEditorSection(page, 'Simulate'); await expectEditorSection(page, 'Simulate');
@@ -127,7 +127,7 @@ for (const theme of ['Light', 'Dark'] as const) test(`${theme}: Back sits immedi
   await expectEditorSection(page, 'Build');
 });
 
-test('multi-step: the "Step 1 of 2" note takes its own line, Back stays beside Simulate and nothing overlaps (PT and EN)', async ({ page }) => {
+test('multi-step: the "Step 1 of 2" note takes its own line, Back stays beside Simulate and nothing overlaps (PT and EN)', { tag: '@rollback' }, async ({ page }) => {
   await openEditorSection(page, 'Simulate'); await expectEditorSection(page, 'Simulate');
   // The simulation states which step it describes (in the Review panel beside the canvas at this width).
   await expect(page.locator('.simulate-workspace')).toContainText('Step 1 of 2');

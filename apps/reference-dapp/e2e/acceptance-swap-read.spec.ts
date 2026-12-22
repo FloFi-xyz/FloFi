@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Real product/API/service code; synthetic loopback read responses. No financial execution claim. */
-import { test, expect } from './fixtures';
+import { test, expect, continueToAuthorization } from './fixtures';
 import { installJourneyWallet, walletRequests, setWalletChain } from './journey-fixtures';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
 import { hashArtifactBytes, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
@@ -38,13 +38,14 @@ for (const [network, chain] of [['Base Sepolia', '0x14a34'], ['Ethereum Sepolia'
     await page.getByRole('button', { name: 'Simulate workflow', exact: true }).click();
     await expect(panel).toContainText('0.0005 WETH');
     await expect(panel).not.toContainText('The workflow has changed.');
-    // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (Caio, B2) / UX-05: Simulate states the result with no authorization; its panel's "Continue to authorization" opens
-    // Execute (C1), where the one owner action, "Execute workflow" (Review acceptance, then the wallet request), is offered. This read-only
+    // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (Caio, B2) / UX-05: Simulate states the result with no authorization; its one next action, "Continue to
+    // authorization" (in V2 the footer's, under the Canvas), opens Execute (C1), where the one owner action, "Execute workflow" (Review acceptance, then the wallet request), is offered. This read-only
     // acceptance never clicks it: nothing is accepted or requested, and locale and wallet changes act on the fresh Review's authority.
     await expect(page.getByRole('button', { name: /^Authorize (in wallet|workflow)$/ })).toHaveCount(0);
-    const reviewOperation = page.locator('.simulation-panel-action').getByRole('button', { name: 'Continue to authorization', exact: true });
+    const reviewOperation = continueToAuthorization(page);
     await expect(reviewOperation).toBeEnabled();
-    await expect(page.locator('footer.summary-bar button[data-lifecycle-action]')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Continue to authorization', exact: true })).toHaveCount(1);
+    await expect(page.getByRole('button', { name: 'Execute workflow', exact: true })).toHaveCount(0);
     // The decision row the panel states for a swap (its minimum); the manifest's limits are no longer shown publicly, and no engineering surface is.
     await expect(panel).toContainText(/Minimum you receive|Estimated minimum/);
     await expect(panel.getByRole('button', { name: /^Authorize/ })).toHaveCount(0);

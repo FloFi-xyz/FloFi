@@ -10,8 +10,7 @@
  */
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
-import { openBuilder, showMobilePane } from './build-entry-navigation';
-import { selectSettingsTheme } from './settings-fixtures';
+import { openBuilder, showMobilePane, chooseTheme, expectNoSidewaysScroll } from './build-entry-navigation';
 
 const SHORT = ['Continuar', 'Deu certo?', '123456789', '0.990877', '100 USDC'];
 const LONG = ['Quero transferir 100 USDC da rede Base para a Arbitrum e depois trocar metade por ETH com slippage de meio por cento, por favor.',
@@ -53,12 +52,10 @@ test('short owner messages never wrap a character; long sentences and addresses 
   await page.setViewportSize({ width: 1440, height: 1000 });
   await openBuilder(page);
   for (const text of [...SHORT, ...LONG, ...ADDRESSES]) await say(page, text);
-  for (const theme of ['Light', 'Dark'] as const) {
-    // The real Settings control (desktop header), as the owner switches it.
+  for (const theme of ['light', 'dark'] as const) {
+    // The wallet menu's theme choice (desktop sidebar), as the owner switches it.
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await selectSettingsTheme(page, theme);
-    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await chooseTheme(page, theme);
     for (const [width, height] of [[1440, 1000], [1280, 900], [390, 844]] as const) {
       await page.setViewportSize({ width, height });
       // E11 (A10, intentional): on a phone the chat is the Conversation pane (the Plan is shown first).
@@ -71,11 +68,12 @@ test('short owner messages never wrap a character; long sentences and addresses 
       await page.evaluate(() => { document.documentElement.style.zoom = ''; });
     }
   }
-  // The row and avatar layout is unchanged: the owner's avatar sits beside (right of) its own bubble, and nothing scrolls the page sideways.
+  // The owner's bubble stays inside the phone's width, and nothing scrolls the page sideways (V2 draws no avatar beside it).
   await page.setViewportSize({ width: 390, height: 844 });
   await showMobilePane(page, 'conversation');
   const row = log(page).locator('.chat-row-you').first();
-  const [bubble, avatar] = [await row.locator('.message.you').boundingBox(), await row.locator('.user-avatar').boundingBox()];
-  expect(avatar!.x).toBeGreaterThanOrEqual(bubble!.x + bubble!.width - 1);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  await row.scrollIntoViewIfNeeded();
+  const bubble = (await row.locator('.message.you').boundingBox())!;
+  expect(bubble.x).toBeGreaterThanOrEqual(0); expect(bubble.x + bubble.width).toBeLessThanOrEqual(390);
+  await expectNoSidewaysScroll(page, log(page));
 });

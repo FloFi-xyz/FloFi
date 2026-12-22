@@ -10,7 +10,7 @@ import { test, expect, readWorkflowIr, sendChatCommand, CHAT_COMMITTED } from '.
 import type { Page } from '@playwright/test';
 import { installSupplyWallet } from './supply-fixtures';
 import { expectReviewedImagesOnly, replayProviderLogos } from './asset-logo-replay';
-import { openBuilder, addCanvasStep, walletInfo } from './build-entry-navigation';
+import { openBuilder, addCanvasStep, walletInfo, openPickerNetworks, tokenPicker } from './build-entry-navigation';
 
 test.skip(process.env.GRYLOO_BASE_MAINNET_E2E !== 'MOCKED_LOOPBACK_ONLY', 'Base authoring requires the isolated loopback token-list harness');
 test.describe.configure({ mode: 'serial' });
@@ -24,13 +24,12 @@ async function openSwapDestination(page: Page) {
   await installSupplyWallet(page, { chain: '0x2105' });
   await openBuilder(page);
   // BUILD-FLOFI-MAINNET-PRODUCT-001: no environment selector; the connected wallet's own network is shown.
-  await expect(walletInfo(page)).toHaveAttribute('title', /Base \(8453\)/);
+  await expect(walletInfo(page)).toHaveAttribute('title', / · Base$/);
   await addCanvasStep(page, 'swap');
   const card = cards(page).filter({ hasText: 'Swap' }).first();
   const destination = card.getByRole('button', { name: 'Select destination token', exact: true });
   await destination.click();
-  return { card, destination, picker: page.getByRole('region', { name: 'Destination token picker', exact: true }),
-    networks: page.getByRole('region', { name: 'Action network picker', exact: true }) };
+  return { card, destination, picker: tokenPicker(page) };
 }
 const CBBTC_LOGO = 'https://assets.coingecko.com/coins/images/40143/standard/cbbtc.webp';
 const AERO_LOGO = 'https://basescan.org/token/images/aerodrome_32.png';
@@ -44,7 +43,8 @@ test('an unavailable token list is shown as unavailable, never replaced; retry l
   await expect(picker.getByText('Base tokens are unavailable right now.')).toBeVisible();
   await expect(picker.getByRole('list', { name: 'Base token results', exact: true })).toHaveCount(0);
   // Pinned shortcuts stay available; nothing else resolves without the validated list.
-  for (const symbol of ['USDC', 'WETH']) await expect(picker.getByRole('radio', { name: symbol, exact: true })).toHaveCount(1);
+  const shortcuts = picker.getByRole('group', { name: 'Common tokens', exact: true });
+  for (const symbol of ['USDC', 'WETH']) await expect(shortcuts.getByRole('button', { name: symbol, exact: true })).toHaveCount(1);
   await tokenList('slow');
   await picker.getByRole('button', { name: 'Try again', exact: true }).click();
   await expect(picker.getByText('Loading Base tokens…')).toBeVisible();
@@ -54,15 +54,19 @@ test('an unavailable token list is shown as unavailable, never replaced; retry l
 
 test('the Swap card offers Base with its shortcuts and finds a non-featured token (cbBTC) in the validated list', async ({ page, networkGuard }) => {
   await tokenList('ok');
-  const { card, destination, picker, networks } = await openSwapDestination(page);
-  await expect(networks.getByRole('button', { name: 'Base', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect(networks.getByRole('button', { name: 'Robinhood Chain', exact: true })).toHaveCount(1);
-  for (const symbol of ['USDC', 'WETH']) await expect(picker.getByRole('radio', { name: symbol, exact: true })).toHaveCount(1);
+  const { card, destination, picker } = await openSwapDestination(page);
+  const networks = await openPickerNetworks(picker);
+  await expect(networks.getByRole('menuitemradio', { name: 'Base', exact: true })).toHaveAttribute('aria-checked', 'true');
+  await expect(networks.getByRole('menuitemradio', { name: 'Robinhood Chain', exact: true })).toHaveCount(1);
+  await networks.getByRole('menuitemradio', { name: 'Base', exact: true }).click();
+  for (const symbol of ['USDC', 'WETH']) await expect(picker.getByRole('group', { name: 'Common tokens', exact: true }).getByRole('button', { name: symbol, exact: true })).toHaveCount(1);
   const search = picker.getByRole('searchbox', { name: 'Search Base tokens', exact: true });
   await search.fill('coinbase wrapped');
   const results = picker.getByRole('list', { name: 'Base token results', exact: true });
   await expect(results).toBeVisible();
-  await results.getByRole('button', { name: /^cbBTC\b/ }).click();
+  // A V2 row reads name, symbol and contract; choosing one closes the selector.
+  await results.getByRole('button', { name: /\bcbBTC\b/ }).click();
+  await expect(picker).toHaveCount(0);
   await expect(destination).toHaveAttribute('title', 'cbBTC on Base');
   // Generic identity: the pinned USDC keeps its reviewed local mark; a listed token shows the logo its provider rule accepted (answered here
   // by the closed replay), and a logo that cannot be loaded falls back to the token's generated monogram.
@@ -71,12 +75,13 @@ test('the Swap card offers Base with its shortcuts and finds a non-featured toke
   await expect(cbbtc).toHaveAttribute('referrerpolicy', 'no-referrer');
   await expect.poll(() => cbbtc.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
   await expect(card.locator('.composer-token-avatar[data-token="USDC"] img').first()).toHaveAttribute('src', '/brand/crypto/usdc.png');
+  await destination.click();
   await search.fill('aerodrome');
-  const aero = results.getByRole('button', { name: /^AERO\b/ });
+  const aero = results.getByRole('button', { name: /\bAERO\b/ });
   await expect(aero.locator('[data-mark="monogram"]')).toHaveText('AE');
   await expect(aero.locator('img[data-mark="logo"]')).toHaveCount(0);
   await search.fill('toshi');
-  await expect(results.getByRole('button', { name: /^TOSHI\b/ }).locator('[data-mark="monogram"]')).toHaveText('TO');
+  await expect(results.getByRole('button', { name: /\bTOSHI\b/ }).locator('[data-mark="monogram"]')).toHaveText('TO');
   expect(logos).toEqual(expect.arrayContaining([CBBTC_LOGO, AERO_LOGO]));
   await expectReviewedImagesOnly(page);
   await search.fill('zzzz-no-such-token');

@@ -34,7 +34,7 @@ test('first access to /app: a centered notice over a dimmed page; Continue needs
   await expect(dialog).toHaveCount(0);
   await expect.poll(() => answer(context)).toBe(`${PRIVACY_NOTICE_VERSION}.AGREED`);
   for (const path of ['/app', '/app/dashboard', '/app/workflows']) {
-    await page.goto(path); await expect(page.locator('.top-bar')).toBeVisible();
+    await page.goto(path); await expect(page.locator('[data-appv2]')).toBeVisible();
     await expect(notice(page)).toHaveCount(0);
   }
   networkGuard.assertClean();
@@ -45,7 +45,7 @@ test('"Not now" and Escape close the notice without any agreement, and it does n
   await notice(page).getByRole('button', { name: 'Not now', exact: true }).click();
   await expect(notice(page)).toHaveCount(0);
   await expect.poll(() => answer(context)).toBe(`${PRIVACY_NOTICE_VERSION}.NOT_NOW`);
-  await page.reload(); await expect(page.locator('.top-bar')).toBeVisible(); await expect(notice(page)).toHaveCount(0);
+  await page.reload(); await expect(page.locator('[data-appv2]')).toBeVisible(); await expect(notice(page)).toHaveCount(0);
   await context.clearCookies({ name: PRIVACY_NOTICE_COOKIE });
   await page.goto('/app'); await expect(notice(page)).toBeVisible();
   await page.keyboard.press('Escape');

@@ -15,7 +15,7 @@ import { test, expect, installPassiveWallet, assertPassiveWallet, readWorkflowIr
 import { replayProviderLogos } from './asset-logo-replay';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { editorSectionAction, openBuilder, reloadBuilder, addCanvasStep } from './build-entry-navigation';
-import { chooseLanguage } from './app-origin';
+import { chooseLanguage, addStep } from './app-origin';
 
 const cards = (page: Page) => page.locator('.build-flow-surface .react-flow__node');
 const financial = async (page: Page) => (JSON.parse(await readWorkflowIr(page)) as SemanticWorkflow).nodes.filter(node => !node.actionType.startsWith('mock-'));
@@ -156,7 +156,7 @@ test('the chat\'s batch sentence authors ONE Batch Payment card; Portuguese name
   await chooseLanguage(page.context(), 'PT');
   // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P03): a reload of /app opens its home; the remembered Canvas is reached through the Editor.
   await reloadBuilder(page);
-  await page.getByRole('button', { name: 'Adicionar pagamento em lote', exact: true }).click();
+  await addStep(page, 'Enviar para várias carteiras');
   const card = cards(page).last();
   await expect(card.locator('.composer-action-name')).toHaveText('Pagamento em lote');
   await expect(card.getByRole('form', { name: 'Destinatários do pagamento em lote' }).locator('.batch-payment-summary')).toHaveText('2 destinatários · Total: informe todos os valores');
@@ -231,7 +231,7 @@ test('KAN-20: Solana in the Batch Payment card: SOL / USDC / USDT, base58 recipi
   await chooseLanguage(page.context(), 'PT');
   // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P03): a reload of /app opens its home; the remembered Canvas is reached through the Editor.
   await reloadBuilder(page);
-  await page.getByRole('button', { name: 'Adicionar pagamento em lote', exact: true }).click();
+  await addStep(page, 'Enviar para várias carteiras');
   const pt = cards(page).last();
   await expect(pt.locator('.composer-action-name')).toHaveText('Pagamento em lote');
   const ptForm = pt.getByRole('form', { name: 'Destinatários do pagamento em lote' });

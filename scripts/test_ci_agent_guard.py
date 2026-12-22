@@ -181,9 +181,8 @@ class EngineeringGuard(unittest.TestCase):
         plan = guard.impact(self.data, [self.data["suites"]["boundary"]["path"]])
         self.assertEqual(set(plan["domains"]), set(guard.DOMAINS))
 
-    def test_manifest_or_governance_change_requires_all_ownership_review(self):
-        for path in [guard.MANIFEST, "AGENTS.md", "CLAUDE.md", "docs/SCOPE_GUARD.md"]:
-            self.assertEqual(set(guard.impact(self.data, [path])["domains"]), set(guard.DOMAINS))
+    def test_an_unreadable_manifest_revision_requires_all_ownership_review(self):
+        self.assertEqual(set(guard.impact(self.data, [guard.MANIFEST])["domains"]), set(guard.DOMAINS))
 
     def test_agent_instruction_change_selects_domain_and_infrastructure_review(self):
         plan = guard.impact(self.data, [".codex/agents/flofi-mcp.toml"])
@@ -270,7 +269,8 @@ class EngineeringGuard(unittest.TestCase):
         plan = guard.impact(self.data, core["sources"])
         self.assertIn("shared financial core", plan["reasons"]["flofi-security"])
         self.assertIn("primary owner", plan["reasons"]["flofi-workflow"])
-        self.assertEqual(guard.impact(self.data, ["CLAUDE.md"])["reasons"]["flofi-swap"], ["governance change"])
+        self.assertEqual(guard.impact(self.data, ["CLAUDE.md"])["reasons"],
+                         {"flofi-infrastructure-ci": ["governance change"], "flofi-security": ["governance change"]})
 
     def test_domain_contract_is_a_live_view_of_the_manifest(self):
         changed = self.data["modules"][0]["sources"][:1] + self.data["modules"][1]["sources"]
@@ -387,14 +387,16 @@ class EngineeringGuard(unittest.TestCase):
         reordered(data)
         self.assertEqual(guard.impact(data, [guard.MANIFEST], current)["domains"], ["flofi-infrastructure-ci"])
 
-    def test_instruction_files_stay_blanket_even_with_a_readable_previous_manifest(self):
+    def test_instruction_files_go_to_their_owner_and_security_and_never_hide_other_changes(self):
         for path in ["AGENTS.md", "CLAUDE.md", "docs/SCOPE_GUARD.md"]:
             with self.subTest(path=path):
                 plan = guard.impact(self.data, [path, guard.MANIFEST], copy.deepcopy(self.data))
-                self.assertEqual(set(plan["domains"]), set(guard.DOMAINS))
-                self.assertEqual(plan["reasons"]["flofi-swap"], ["governance change"])
-                self.assertEqual(plan["tiers"]["dependency-only"], [])
+                self.assertEqual(plan["tiers"], {"must-review": ["flofi-infrastructure-ci", "flofi-security"], "dependency-only": []})
                 self.assertEqual(plan["manifest"]["mode"], "diff")
+                mixed = guard.impact(self.data, [path, self.data["modules"][0]["sources"][0]])
+                self.assertEqual(mixed["tiers"]["must-review"], ["flofi-infrastructure-ci", "flofi-security", "flofi-swap"])
+        nested = guard.impact(self.data, ["apps/reference-dapp/AGENTS.md"])  # an application's own rules still reach every module
+        self.assertEqual(set(nested["domains"]), set(guard.DOMAINS))
 
     def test_tiers_partition_the_selected_domains_by_reason(self):
         direct = guard.impact(self.data, self.data["modules"][0]["sources"][:1])
@@ -414,7 +416,7 @@ class EngineeringGuard(unittest.TestCase):
             for domain in plan["tiers"]["dependency-only"]:
                 self.assertTrue(set(plan["reasons"][domain]) <= guard.DEPENDENCY_ONLY_REASONS)
 
-    def test_review_still_expects_dependency_only_specialists(self):
+    def test_review_expects_boundaries_and_must_review_and_leaves_other_dependencies_optional(self):
         plan = {**guard.impact(self.data, self.data["modules"][0]["sources"][:1]), "base": "origin/main"}
         done = {"result": "no-findings", "findings": 0, "highest": "none"}
         run = self.runs({"event": "subagent_start", "agent": "flofi-swap", "agentId": "s1"},
@@ -422,7 +424,15 @@ class EngineeringGuard(unittest.TestCase):
         summary = guard.review_summary(self.data, plan, [run], root=self.root)
         self.assertEqual({row["domain"]: row["tier"] for row in summary["specialists"]},
                          {"flofi-bridge": "dependency-only", "flofi-swap": "must-review"})
-        self.assertIn("flofi-bridge: expected specialist not invoked and no skip justification", summary["problems"])
+        self.assertEqual({row["domain"]: row["status"] for row in summary["specialists"]}, {"flofi-bridge": "optional", "flofi-swap": "completed"})
+        self.assertFalse(any(problem.startswith("flofi-bridge:") for problem in summary["problems"]))
+        # A shared financial source reaches the boundaries and the financial actions through the core alone: each of them stays expected.
+        core = {**guard.impact(self.data, next(m for m in self.data["modules"] if m.get("sharedFinancialCore"))["sources"]), "base": "origin/main"}
+        problems = guard.review_summary(self.data, core, [run], root=self.root)["problems"]
+        for domain in guard.SHARED_CORE_DOMAINS & (guard.BOUNDARIES | guard.FINANCIAL_ACTIONS) - {"flofi-swap"}:  # swap was asked (`run`)
+            self.assertIn(f"{domain}: expected specialist not invoked and no skip justification", problems)
+        for domain in guard.SHARED_CORE_DOMAINS - guard.BOUNDARIES - guard.FINANCIAL_ACTIONS:
+            self.assertNotIn(f"{domain}: expected specialist not invoked and no skip justification", problems)
         markdown = guard.review_markdown(summary)
         self.assertIn("| flofi-bridge | dependency-only | dependency |", markdown)
         self.assertIn("| flofi-swap | must-review | primary owner |", markdown)
@@ -484,7 +494,7 @@ class EngineeringGuard(unittest.TestCase):
         self.assertEqual(owned["selectedBecause"], ["dependency", "manifest record changed", "primary owner"])
         # Without the previous manifest, or for an instruction file, every module is selected and none is enumerated.
         for paths, reason in [(changed[:1], "manifest fallback: the base revision's manifest is unreadable"),
-                              (["CLAUDE.md"], "governance change")]:
+                              (["apps/reference-dapp/CLAUDE.md"], "nested governance change")]:
             blanket = guard.domain_contract(self.data, "flofi-swap", paths, focused=True)
             self.assertEqual((blanket["allModulesSelected"], blanket["selectedBecause"]), ([reason], [reason]))
             self.assertEqual(blanket["touchedModules"], {"owned": [], "dependencyByPrimaryOwner": {}, "sharedFinancialCore": []})
@@ -494,7 +504,7 @@ class EngineeringGuard(unittest.TestCase):
         return {"session": session, "found": True, "events": list(events), "malformed": 0, "full": False}
 
     def test_review_summary_distinguishes_defined_completed_failed_skipped_and_missing_reviews(self):
-        plan = {**guard.impact(self.data, self.data["modules"][1]["sources"]), "base": "origin/main"}
+        plan = {**guard.impact(self.data, [*self.data["modules"][1]["sources"], *self.data["modules"][2]["sources"]]), "base": "origin/main"}
         digest = guard.hashlib.sha256((self.root / ".claude/agents/flofi-bridge.md").read_bytes()).hexdigest()[:16]
         run = self.runs(
             {"event": "session_start", "definitions": {"flofi-bridge": digest, "flofi-lending": "stale"}},
@@ -1073,6 +1083,28 @@ class EngineeringGuardCLI(unittest.TestCase):
         result = self.run_cli("verify-results", self.report("unit"))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Engineering unit results: PASS", result.stdout)
+
+    def test_shard_reports_verify_together_and_fail_when_one_is_missing_failed_empty_or_overlapping(self):
+        def shard(name, rows, success=True):
+            path = self.root / f"shard-{name}.json"
+            path.write_text(json.dumps({"success": success, "testResults": rows}))
+            return ["--shard-report", str(path)]
+        row = {"status": "passed", "assertionResults": [{"status": "passed", "fullName": "case"}]}
+        for stage in ("unit", "postgres"):
+            command = ("verify-results", "--stage", stage)
+            required = shard("required", [{**row, "name": str(self.root / self.suites[stage]["path"])}])
+            other = shard("other", [{**row, "name": str(self.root / "other.test.ts")}])
+            with self.subTest(stage=stage):
+                result = self.run_cli(*command, *other, *required)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"Engineering {stage} results: PASS", result.stdout)
+                for refused in (other, other + required + required, required + shard("empty", []),
+                                required + shard("failed", [{**row, "name": "failed.test.ts"}], success=False),
+                                required + ["--shard-report", str(self.root / "absent.json")]):
+                    result = self.run_cli(*command, *refused)
+                    self.assertEqual(result.returncode, 1, refused)
+                    self.assertNotIn("PASS", result.stdout)
+                self.assertEqual(self.run_cli(*command, self.report(stage), *required).returncode, 2)  # one report or the shards, never both
 
     def test_postgres_stage_and_report_can_be_interspersed_as_in_ci(self):
         report = self.report("postgres")

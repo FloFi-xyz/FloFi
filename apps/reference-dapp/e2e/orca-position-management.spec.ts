@@ -24,8 +24,8 @@
 import type { Page } from '@playwright/test';
 import { createMockedSolanaWallet } from '@defi-workflow-engine/reference-compiler';
 import { chooseLanguage } from './app-origin';
-import { expectEditorSection, navigateTo, openEditorSection } from './build-entry-navigation';
-import { assertNoFinancialCanvasAction, chooseWallet, expect, openSimulationDetails, test, continueToAuthorization } from './fixtures';
+import { continueToBuilder, expectEditorSection, openDashboard, openEditorSection, openPortfolioPositions, portfolioPositions, reloadBuilder } from './build-entry-navigation';
+import { assertNoFinancialCanvasAction, chooseWallet, expect, test, continueToAuthorization } from './fixtures';
 import { installSolanaWallet, MOCKED_SOLANA_WALLET, signMessageRequests, signRequests } from './jupiter-fixtures';
 import { ORCA_RUN_KEY, orcaBalances, orcaOwnerRuntime, orcaPosition, orcaSent, orcaTrade, ownerManagesOrca, resetOrcaPositions, type OrcaOwnerWallet,
   type SeededOrcaPosition } from './orca-position-fixtures';
@@ -103,26 +103,24 @@ async function connectAndProve(page: Page, language: Language = 'EN') {
   expect(await signMessageRequests(page)).toBe(1);
   await expectNothingAsked(page);
 }
-/** Dashboard (in-app navigation; the wallet session stays) → "My DeFi Positions" → the Orca scan on Solana. */
-async function openPositions(page: Page, language: Language = 'EN') {
-  const W = WORDS[language];
-  await navigateTo(page, 'Dashboard');
-  const disclosure = page.getByRole('button', { name: W.positions, exact: true });
-  await disclosure.click();
-  await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+/** Portfolio (in-app navigation; the wallet session stays) → "DeFi positions" → the first Orca scan on Solana (one card per position). */
+async function openPositions(page: Page) {
+  await openDashboard(page);
+  await openPortfolioPositions(page);
   const scan = page.getByRole('region', { name: 'Orca Whirlpools · Solana', exact: true });
   await expect(scan.locator('[data-liquidity-position]').first()).toBeVisible({ timeout: 30_000 });
   return scan;
 }
 /**
- * The Dashboard's "Refresh" until `check` holds. The server keeps a wallet's complete scan for 30 s (`src/server/defi-positions.ts`), so a read
+ * The Portfolio's "Refresh" of the positions until `check` holds. The server keeps a wallet's complete scan for 30 s (`src/server/defi-positions.ts`), so a read
  * right after the owner's own operation can still be the earlier scan; it is never presented as newer than its "Last verified" time.
  */
 async function rescanUntil(page: Page, check: () => Promise<unknown>, language: Language = 'EN') {
-  const panel = page.getByRole('region', { name: WORDS[language].positions, exact: true });
+  const panel = portfolioPositions(page);
   await expect(async () => {
     await panel.getByRole('button', { name: WORDS[language].refresh, exact: true }).click();
-    await expect(panel.locator('[aria-busy="true"]')).toHaveCount(0, { timeout: 15_000 });
+    await expect(panel).toHaveAttribute('aria-busy', 'false', { timeout: 15_000 });
+    await openPortfolioPositions(page);
     await check();
   }).toPass({ timeout: 75_000, intervals: [5_000] });
 }
@@ -133,13 +131,13 @@ const actions = (page: Page, id: string, language: Language = 'EN') => position(
 const card = (page: Page) => page.locator('.build-flow-surface .composer-card');
 const short = (mint: string) => `${mint.slice(0, 4)}…${mint.slice(-4)}`;
 /**
- * An action PREPARES the workflow and opens the Editor on Create (Operate): one pool card naming the operation, no new run (the run pointer is
+ * An action PREPARES the workflow and opens it (its plan, then the Canvas on Create): one pool card naming the operation, no new run (the run pointer is
  * still `run`), nothing sent by the harness and nothing asked of the browser wallet.
  */
-async function prepared(page: Page, operation: Operation, language: Language = 'EN', run: string | null = null) {
-  const W = WORDS[language];
+async function prepared(page: Page, operation: Operation, run: string | null = null) {
+  // V2 opens the conversation with the prepared plan; the owner opens the Canvas beside it (a Canvas already open stays open).
+  await continueToBuilder(page);
   await expectEditorSection(page, 'Build');
-  await expect(page.getByRole('navigation', { name: W.areas, exact: true }).getByRole('link', { name: W.operate, exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(card(page)).toHaveCount(1);
   await expect(card(page)).toHaveAttribute('data-position-operation', operation);
   expect(await orcaRun(page)).toBe(run);
@@ -186,7 +184,7 @@ async function mockedBoundary(page: Page, operation: Operation, subject: string,
 }
 /** After a new page load of the Editor the browser recovers the run from FloFi (its pointer) and Execute shows it; nothing is sent again. */
 async function recoveredExecute(page: Page) {
-  await page.goto('/app');
+  await reloadBuilder(page);
   await openEditorSection(page, 'Execute');
   return page.locator('#workspace');
 }
@@ -200,7 +198,7 @@ test('Dashboard → 50% withdrawal, then Close position: verified Orca facts, a 
     const W = WORDS.EN;
     const { wallet, owner, managed, delegated: held } = await setup(page);
     await connectAndProve(page);
-    const scan = await openPositions(page);
+    const scan = (await openPositions(page)).filter({ has: position(page, managed) });
     await expect(scan).toContainText(W.mocked);
     await expect(scan).toContainText(`Liquidity position · ${short(managed)}`);
     // The position's facts, read at one slot: what a collect pays now is unavailable (fees accrued since the last checkpoint are credited only on
@@ -244,14 +242,8 @@ test('Dashboard → 50% withdrawal, then Close position: verified Orca facts, a 
         expected: { positionLiquidityAfter: '5000000000' } } });
     expect(run.review.instructionSummary.map(i => i.name)).not.toContain('open_position_with_token_extensions');
     await mockedBoundary(page, 'DECREASE', subject);
-    // The opted-in loopback diagnostics show the simulation's own result for this position (read-only; MOCKED offers no acceptance there).
-    await openEditorSection(page, 'Simulate');
-    await openSimulationDetails(page);
-    const details = page.getByRole('region', { name: 'Solana liquidity', exact: true });
-    await expect(details).toContainText('Partially remove liquidity and collect fees');
-    await expect(details).toContainText(`existing position mint ${managed}`);
-    await expect(details).not.toContainText('Expected contribution');
-    await expect(details.getByRole('button', { name: /^(Accept liquidity review|Execute )/ })).toHaveCount(0);
+    // The Review is of the existing position (its mint, asserted above): Execute shows no contribution of a new one.
+    await expect(page.locator('#workspace')).not.toContainText(/Expected (pool )?contribution/);
 
     // The owner's explicit authorization, then the run's ONE signed transaction, submitted once and reconciled.
     const before = await orcaBalances(owner);
@@ -288,7 +280,7 @@ test('Dashboard → 50% withdrawal, then Close position: verified Orca facts, a 
     await orcaTrade({ a: '500000', b: '120000' });
     expect(await orcaPosition(managed)).toMatchObject({ liquidity: '5000000000', feeOwedA: '0', feeOwedB: '0' });
     await actions(page, managed).getByRole('button', { name: W.close, exact: true }).click();
-    await prepared(page, 'EXIT', 'EN', id);
+    await prepared(page, 'EXIT', id);
     await expect(card(page)).toContainText('Close position');
     const exit = await simulate(page, 'EXIT', subject, 'EN', id);
     const closing = await runtime.load(exit);
@@ -325,7 +317,7 @@ test('PT-BR: Coletar taxas — Simulate runs the fees-only collection; the owner
     const W = WORDS.PT;
     const { wallet, owner, managed, delegated: held } = await setup(page, 'PT');
     await connectAndProve(page, 'PT');
-    const scan = await openPositions(page, 'PT');
+    const scan = (await openPositions(page)).filter({ has: position(page, managed) });
     await expect(scan).toContainText(W.mocked);
     await expect(fact(page, managed, W.range)).toContainText(W.inRange);
     await expect(fact(page, managed, W.principal)).toHaveText('3,31031 SOL + 79,7778 USDC');
@@ -339,7 +331,7 @@ test('PT-BR: Coletar taxas — Simulate runs the fees-only collection; the owner
     await expect(position(page, held).getByRole('button', { name: /^(Collect|Remove|Close|Coletar|Remover|Fechar)/ })).toHaveCount(0);
 
     await actions(page, managed, 'PT').getByRole('button', { name: W.collect, exact: true }).click();
-    await prepared(page, 'COLLECT', 'PT');
+    await prepared(page, 'COLLECT');
     await expect(card(page)).toContainText(W.collect);
     await expect(card(page)).toContainText(`Posição Orca ${short(managed)}`);
     await expect(card(page)).not.toContainText('Remover');
@@ -366,7 +358,7 @@ test('PT-BR: Coletar taxas — Simulate runs the fees-only collection; the owner
     await expect(workspace).toContainText(W.local);
 
     // The Dashboard reads the position again: still open with the same principal; nothing recorded as owed (a read zero, not an unavailable one).
-    await openPositions(page, 'PT');
+    await openPositions(page);
     await rescanUntil(page, () => expect(fact(page, managed, W.owed)).toHaveText('0 SOL + 0 USDC', { timeout: 2_000 }), 'PT');
     await expect(fact(page, managed, W.principal)).toHaveText('3,31031 SOL + 79,7778 USDC');
     await expect(fact(page, managed, W.collectable)).toHaveText(W.unavailable);
