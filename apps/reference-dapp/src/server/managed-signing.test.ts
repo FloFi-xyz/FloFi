@@ -2,14 +2,15 @@
 // BUILD-FLOFI-AUTH-WALLETS-001: FloFi Wallet signs only the exact bytes of a reviewed, pre-wallet attempt of a supported flow whose owner is a
 // managed wallet of the account; everything else is refused by name or as "no matching review".
 import { describe, expect, it } from 'vitest';
-import { erc7710 } from '@defi-workflow-engine/reference-compiler';
+import { createMockedSolanaWallet, erc7710 } from '@defi-workflow-engine/reference-compiler';
 import { JUPITER_SOLANA_MAINNET, ORCA_WHIRLPOOLS_DEVNET, SOLANA_DEVNET_TRANSFER, SOLANA_MAINNET_TRANSFER } from '@defi-workflow-engine/action-registry';
 import { decodeUnsignedEip1559, FILLED_FEE_BOUND, parseSigningRequest, resolveManagedSigning, unsignedSolanaMessage, units, type ManagedEvmTransaction,
   type ManagedSigningDeps, type ManagedSigningRequest } from './managed-signing';
+import { solanaWire } from '../test-utils/solana-wire';
 
 const NOW = Date.parse('2026-10-31T12:00:00.000Z'), LATER = '2026-10-31T12:01:00.000Z', EARLIER = '2026-10-31T11:59:00.000Z';
 const OWNER = '0x' + '1'.repeat(40), RECIPIENT = '0x' + '2'.repeat(40), TOKEN = '0x' + '3'.repeat(40), ROUTER = '0x' + '4'.repeat(40);
-const SOL_OWNER = '7'.repeat(32) + 'abcd', SOL_RECIPIENT = '8'.repeat(32) + 'efgh';
+const SOL_OWNER = createMockedSolanaWallet().owner, SOL_RECIPIENT = createMockedSolanaWallet().owner;
 const deps = (record: unknown, patch: { [K in keyof ManagedSigningDeps]?: ManagedSigningDeps[K] | undefined } = {}): ManagedSigningDeps => ({
   load: async () => structuredClone(record), managed: (ecosystem, address) => ecosystem === 'evm' ? address === OWNER : address === SOL_OWNER,
   pendingNonce: async () => 7n, fees: async () => ({ maxFeePerGas: 1_000_000_000n, maxPriorityFeePerGas: 1_000_000n }), now: () => NOW, ...patch } as ManagedSigningDeps);
@@ -39,22 +40,23 @@ const signedSwap: ManagedEvmTransaction = { from: OWNER, to: ROUTER, value: 0n, 
   maxFeePerGas: 2_000_000_000n, maxPriorityFeePerGas: 1_000_000n };
 
 // ── Solana mainnet (Jupiter `jupiter-` run and transfer `soltx-` run, attempt PREPARED) ────────────────────────────────────
-const MESSAGE = Uint8Array.from([0x80, 1, 0, 1, 2, ...new Array(64).fill(9)]);
+const { message: MESSAGE, wire: WIRE } = solanaWire([SOL_OWNER]);
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
+const solanaRequest = { ecosystem: 'solana' as const, chain: 'solana:mainnet' as const, address: SOL_OWNER, message: MESSAGE, wire: WIRE };
 const JUPITER_ID = 'jupiter-' + 'c'.repeat(32), SOLTX_ID = 'soltx-' + 'd'.repeat(32), SOLTD_ID = 'soltd-' + 'd'.repeat(32), ORCA_ID = 'orca-' + 'e'.repeat(32);
 const jupiterRecord = (attempt: Record<string, unknown> = {}, review: Record<string, unknown> = {}) => ({ id: JUPITER_ID, verdict: 'PENDING', authorization: '0xr',
-  review: { format: 'gryloo.jupiter-review.v1', chain: JUPITER_SOLANA_MAINNET.chain, cluster: 'mainnet-beta', owner: SOL_OWNER, message: b64(MESSAGE), messageHash: '0xh',
+  review: { format: 'gryloo.jupiter-review.v1', chain: JUPITER_SOLANA_MAINNET.chain, cluster: 'mainnet-beta', owner: SOL_OWNER, message: b64(MESSAGE), unsignedTransaction: b64(WIRE), messageHash: '0xh',
     amount: '1500000', input: { symbol: 'USDC', decimals: 6 }, output: { symbol: 'SOL', decimals: 9 }, quote: { outAmount: '10000000', otherAmountThreshold: '9950000' },
     slippageBps: 50, estimatedFeeLamports: '5000', expiresAt: LATER, commitment: '0xr', ...review },
   attempt: { state: 'PREPARED', messageHash: '0xh', signature: null, transaction: null, ...attempt } });
 const solanaTransferRecord = (review: Record<string, unknown> = {}, id = SOLTX_ID) => ({ id, verdict: 'PENDING', authorization: '0xs',
   review: { format: 'gryloo.solana-transfer-review.v1', chain: SOLANA_MAINNET_TRANSFER.chain, cluster: SOLANA_MAINNET_TRANSFER.cluster, owner: SOL_OWNER, recipient: SOL_RECIPIENT, amount: '250000000',
-    asset: { symbol: 'SOL', mint: null, decimals: 9 }, maximumNetworkCostLamports: '2044280', message: b64(MESSAGE), messageHash: '0xh', expiresAt: LATER, commitment: '0xs', ...review },
+    asset: { symbol: 'SOL', mint: null, decimals: 9 }, maximumNetworkCostLamports: '2044280', message: b64(MESSAGE), unsignedTransaction: b64(WIRE), messageHash: '0xh', expiresAt: LATER, commitment: '0xs', ...review },
   attempt: { state: 'PREPARED', messageHash: '0xh', signature: null, transaction: null } });
 
 describe('the signing binding refuses what it cannot bind', () => {
   it.each(['robinhood-transfer', 'base-sepolia-swap', 'aave-supply', 'crosschain-router-testnet', 'crosschain-universal', 'orca-liquidity', 'uniswap-liquidity', 'base-sepolia-liquidity',
-    'robinhood-aave', 'solana-devnet-swap', 'solana-devnet-transfer', 'jupiter-perps', 'solana-perps', 'nonsense'])(
+    'robinhood-aave', 'solana-devnet-swap', 'solana-devnet-transfer', 'solana-perps', 'nonsense'])(
     'refuses %s by name before reading anything', async flow => {
       let read = false;
       const result = await resolveManagedSigning({ flow, runId: TRANSFER_ID }, evm(signedTransfer), deps(null, { load: async () => { read = true; return null; } }));
@@ -63,7 +65,7 @@ describe('the signing binding refuses what it cannot bind', () => {
     });
   it('refuses a run id outside the flow’s namespace, the wrong ecosystem and an unreadable run', async () => {
     expect(await resolveManagedSigning({ flow: 'robinhood-mainnet-transfer', runId: TRANSFER_ID }, evm(signedTransfer), deps(transferRecord()))).toEqual({ ok: false, code: 'FLOFI_WALLET_NO_MATCHING_REVIEW' });
-    expect(await resolveManagedSigning({ flow: 'base-mainnet-transfer', runId: TRANSFER_ID }, { ecosystem: 'solana', message: MESSAGE }, deps(transferRecord()))).toEqual({ ok: false, code: 'FLOFI_WALLET_NO_MATCHING_REVIEW' });
+    expect(await resolveManagedSigning({ flow: 'base-mainnet-transfer', runId: TRANSFER_ID }, solanaRequest, deps(transferRecord()))).toEqual({ ok: false, code: 'FLOFI_WALLET_NO_MATCHING_REVIEW' });
     expect(await resolveManagedSigning({ flow: 'base-mainnet-transfer', runId: TRANSFER_ID }, evm(signedTransfer), deps(null, { load: async () => { throw new Error('BASE_MAINNET_NOT_ENABLED'); } })))
       .toEqual({ ok: false, code: 'FLOFI_WALLET_REVIEW_UNAVAILABLE' });
   });
@@ -145,27 +147,53 @@ describe('catalog swap attempts', () => {
 
 describe('Solana attempts', () => {
   it('matches the exact reviewed v0 message of a Jupiter attempt and summarizes it', async () => {
-    const result = await resolveManagedSigning({ flow: 'jupiter-swap', runId: JUPITER_ID }, { ecosystem: 'solana', chain: 'solana:mainnet', address: SOL_OWNER, message: MESSAGE },
-      deps(jupiterRecord()));
+    const result = await resolveManagedSigning({ flow: 'jupiter-swap', runId: JUPITER_ID }, solanaRequest, deps(jupiterRecord()));
     expect(result.ok && result.value).toMatchObject({ attempt: `jupiter-swap:${JUPITER_ID}:0xh`, owner: SOL_OWNER, summary: { network: 'Solana', chain: 'solana:mainnet',
       realFunds: true, action: 'Swap', lines: [{ label: 'You pay', value: '1.5 USDC' }, { label: 'Expected to receive', value: '0.01 SOL' },
         { label: 'Minimum received', value: '0.00995 SOL' }, { label: 'Max slippage', value: '0.50%' }, { label: 'Network fee (estimate)', value: '0.000005 SOL' },
         { label: 'Provider', value: 'Jupiter' }] } });
   });
   it.each([
-    ['another message', { message: Uint8Array.from([...MESSAGE.slice(0, -1), 1]) }, {}, {}],
+    ['another message', { message: Uint8Array.from([...MESSAGE.slice(0, -1), 1]) }, {}, {}], ['another wire of the same message', { wire: Uint8Array.from([...WIRE, 0]) }, {}, {}],
+    ['a filled signature slot', { presigned: true }, {}, {}],
     ['another signer', { address: SOL_RECIPIENT }, {}, {}], ['a signed attempt', {}, { signature: 'sig' }, {}], ['a submitted attempt', {}, { state: 'SUBMITTING' }, {}],
     ['a Devnet review', {}, {}, { chain: ORCA_WHIRLPOOLS_DEVNET.chain, cluster: 'devnet' }],
   ] as const)('refuses %s', async (_name, request, attempt, review) => {
-    const base = { ecosystem: 'solana' as const, chain: 'solana:mainnet' as const, address: SOL_OWNER, message: MESSAGE };
-    expect(await resolveManagedSigning({ flow: 'jupiter-swap', runId: JUPITER_ID }, { ...base, ...request }, deps(jupiterRecord(attempt, review))))
+    expect(await resolveManagedSigning({ flow: 'jupiter-swap', runId: JUPITER_ID }, { ...solanaRequest, ...request }, deps(jupiterRecord(attempt, review))))
       .toEqual({ ok: false, code: 'FLOFI_WALLET_NO_MATCHING_REVIEW' });
   });
   it('matches a Solana mainnet transfer with real funds', async () => {
-    const result = await resolveManagedSigning({ flow: 'solana-transfer', runId: SOLTX_ID }, { ecosystem: 'solana', chain: 'solana:mainnet', message: MESSAGE },
-      deps(solanaTransferRecord()));
+    const result = await resolveManagedSigning({ flow: 'solana-transfer', runId: SOLTX_ID }, solanaRequest, deps(solanaTransferRecord()));
     expect(result.ok && result.value.summary).toMatchObject({ network: 'Solana', chain: 'solana:mainnet', realFunds: true, action: 'Transfer', lines: [{ label: 'You send', value: '0.25 SOL' },
       { label: 'Recipient', value: SOL_RECIPIENT }, { label: 'Max network cost', value: '0.00204428 SOL' }] });
+  });
+  it('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P05): the format, the fee payer and every signature slot are the Review\'s own, legacy or v0', async () => {
+    const other = createMockedSolanaWallet(), context = { flow: 'solana-transfer', runId: SOLTX_ID }, NO_MATCH = { ok: false, code: 'FLOFI_WALLET_NO_MATCHING_REVIEW' };
+    const at = async (reviewed: { message: Uint8Array; wire: Uint8Array }, asked = reviewed, review: Record<string, unknown> = {}) => {
+      const parsed = parseSigningRequest({ op: 'solana_sign_transaction', address: SOL_OWNER, chain: 'solana:mainnet', transaction: b64(asked.wire), signing: context });
+      return parsed ? resolveManagedSigning(parsed.context, parsed.request, deps(solanaTransferRecord({ message: b64(reviewed.message), unsignedTransaction: b64(reviewed.wire), ...review }))) : 'UNREADABLE';
+    };
+    const v0 = solanaWire([SOL_OWNER]), legacy = solanaWire([SOL_OWNER], { version: 'legacy' });
+    expect(await at(v0)).toMatchObject({ ok: true }); expect(await at(legacy)).toMatchObject({ ok: true });
+    // One form never stands for the other.
+    expect(await at(v0, legacy)).toEqual(NO_MATCH); expect(await at(legacy, v0)).toEqual(NO_MATCH);
+    for (const version of ['legacy', 0] as const) {
+      // Another fee payer only when the Review names it; the owner must be a required signer of the message.
+      const paid = solanaWire([other.owner, SOL_OWNER], { version }), foreign = solanaWire([other.owner], { version });
+      expect(await at(paid)).toEqual(NO_MATCH); expect(await at(foreign)).toEqual(NO_MATCH); expect(await at(foreign, foreign, { gas: { feePayer: other.owner } })).toEqual(NO_MATCH);
+      const gas = { feePayer: other.owner, amount: '3100', token: { symbol: 'USDC', decimals: 6 } };
+      expect(await at(paid, paid, { gas })).toMatchObject({ ok: true, value: { summary: { lines: expect.arrayContaining([{ label: 'Network fee', value: '0.0031 USDC (paid to Pimlico)' }]) } } });
+      expect(await at(paid, paid, { gas: { ...gas, feePayer: SOL_RECIPIENT } })).toEqual(NO_MATCH);
+      // A slot that already holds a signature, the owner's or the fee payer's, is not what these flows reviewed.
+      for (const signatures of [[new Uint8Array(64).fill(5), null], [null, new Uint8Array(64).fill(5)]]) {
+        const signed = solanaWire([other.owner, SOL_OWNER], { version, signatures });
+        expect(await at(signed, signed, { gas })).toEqual(NO_MATCH);
+      }
+      // Bytes that are not exactly one transaction never become a request: a later version, a byte after it, another number of slots.
+      const { wire, message } = solanaWire([SOL_OWNER], { version });
+      for (const bytes of [[...wire, 0], [2, ...new Array<number>(128).fill(0), ...message], [...wire.slice(0, 65), 0x81, ...message.slice(1)], [...wire.slice(0, -1)]])
+        expect(await at({ wire, message }, { wire: Uint8Array.from(bytes), message })).toBe('UNREADABLE');
+    }
   });
 });
 
@@ -206,7 +234,7 @@ describe('request decoding', () => {
 
 describe('mainnet only (owner requirement): Devnet and testnets are refused at the signing boundary', () => {
   it('refuses the former Devnet flows by name, and Devnet records under mainnet flows', async () => {
-    const request = { ecosystem: 'solana' as const, chain: 'solana:mainnet' as const, address: SOL_OWNER, message: MESSAGE };
+    const request = solanaRequest;
     for (const [flow, runId] of [['solana-devnet-swap', ORCA_ID], ['solana-devnet-transfer', SOLTD_ID]] as const)
       expect(await resolveManagedSigning({ flow, runId }, request, deps(solanaTransferRecord()))).toEqual({ ok: false, code: 'FLOFI_WALLET_FLOW_NOT_SUPPORTED' });
     // A Devnet record (chain/cluster) never matches, even behind a mainnet flow name and a mainnet-shaped run id.

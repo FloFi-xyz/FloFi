@@ -11,8 +11,10 @@ import { signWithSolanaWallet, type SolanaWalletChain } from '../wallet/solana-w
 import { jupiterPerpsCall, readJupiterPerpsPositionsAction, type JupiterPerpsActionResult } from '../app/jupiter-perps-action';
 import { isJupiterPerpsWorkflow } from '../domain/jupiter-perps-authoring';
 import type { JupiterPerpsBegin, JupiterPerpsPositionsRead, JupiterPerpsRecord, JupiterPerpsWalletDiagnostic } from '../server/jupiter-perps-service';
-import { isFloFiSigningTarget } from '../wallet/flofi-wallet-channel';
-import { OBSERVATION_TIMEOUT_MS, observeUntilSettled } from '../domain/observation-schedule';
+import { bindFloFiSigning } from '../wallet/flofi-wallet-channel';
+import { floFiWalletMessage, signingContextOf } from '../wallet/flofi-signing';
+import { OBSERVATION_TIMEOUT_MS, observationTransient, observeUntilSettled } from '../domain/observation-schedule';
+import { useRunRecordSync } from './settlement-sync';
 import { deploymentCapability } from './capability-snapshot';
 
 /**
@@ -39,6 +41,8 @@ function walletCode(cause: unknown): string {
   const value = cause as { code?: unknown; name?: unknown; message?: unknown } | null;
   return value && (value.code === 4001 || /reject|declin|denied|cancel/i.test(String(value.name ?? '') + String(value.message ?? ''))) ? `${X}_WALLET_REJECTED` : `${X}_WALLET_SIGN_FAILED`;
 }
+/** FloFi Wallet's own refusal code (`FLOFI_WALLET_*` with an owner-facing sentence), kept as it is for the panel, or null. */
+const floFiCode = (cause: unknown) => cause instanceof Error && cause.message.startsWith('FLOFI_WALLET_') && floFiWalletMessage(cause.message) ? cause.message : null;
 const bounded = (cause: unknown) => { try { const v = cause as Record<string, unknown>; return { name: String(v?.name ?? ''), code: typeof v?.code === 'number' ? v.code : null, message: String(v?.message ?? cause).slice(0, 500) }; } catch { return { message: 'unreadable' }; } };
 /** The flow's answer, or its closed refusal code thrown. */
 function unwrap<T>(result: JupiterPerpsActionResult): T { if (!result.ok) throw new Error(result.code); return result.value as T; }
@@ -106,8 +110,12 @@ export function JupiterPerpsProvider({ children }: { children: ReactNode }) {
       const observed = unwrap<JupiterPerpsRecord>(await jupiterPerpsCall('observe', [id]));
       if (mounted.current) accept(observed);
       return observed;
-    }, value => !jupiterPerpsUnresolved(value), { active: () => mounted.current && followToken.current === token, timeoutMs: OBSERVATION_TIMEOUT_MS });
+    }, value => !jupiterPerpsUnresolved(value), { active: () => mounted.current && followToken.current === token, timeoutMs: OBSERVATION_TIMEOUT_MS, transient: observationTransient });
   }
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): once the page's own follow ended (or after a reload), the durable record the worker keeps settling is re-read until it is final.
+  useRunRecordSync<JupiterPerpsRecord>({ record, busy: () => busyRef.current || signingRef.current, epoch: () => operationEpoch.current, visible: () => record?.id ?? null,
+    read: async shown => await jupiterPerpsCall('status', [shown.id]) as { ok: true; value: JupiterPerpsRecord } | { ok: false },
+    accept: value => { accept(value); if (!jupiterPerpsUnresolved(value)) setError(null); } });
   // A new Simulate ends any older run's follow poll, so its observations never overwrite the new run.
   async function simulate() { ++followToken.current; await operation(async () => {
     const snapshot = latest.current;
@@ -129,9 +137,6 @@ export function JupiterPerpsProvider({ children }: { children: ReactNode }) {
     if (!current || current.chain !== WALLET_CHAIN) throw new Error(`${X}_WRONG_CLUSTER`);
     // A different connected account is never substituted for the reviewed owner: its own fresh simulation and Review are required.
     if (current.account.address !== record.review.owner) throw new Error(`${X}_WRONG_OWNER`);
-    // FloFi Wallet signs only the flows it can bind; Jupiter Perps is not one, so it is refused by name before any attempt exists (its own
-    // sentence: use Phantom or Solflare), never after a durable PREPARED attempt and a wallet prompt it would refuse.
-    if (isFloFiSigningTarget(current.wallet)) throw new Error('FLOFI_WALLET_FLOW_NOT_SUPPORTED');
     const snapshot = latest.current;
     // `begin` builds a fresh transaction (the reviewed one's blockhash is long gone), verifies and simulates it again inside the accepted bounds.
     const begin = unwrap<JupiterPerpsBegin>(await jupiterPerpsCall('begin', [record.id, current.account.address, snapshot]));
@@ -142,6 +147,8 @@ export function JupiterPerpsProvider({ children }: { children: ReactNode }) {
       if (begin.walletChain !== current.chain) throw new Error(`${X}_WRONG_CLUSTER`);
       if (JSON.stringify(latest.current) !== JSON.stringify(snapshot)) throw new Error(`${X}_SEMANTIC_REVISION_CHANGED`);
       // The sole owner-signature request, reachable only from the owner's Authorize / Execute action.
+      // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P02): FloFi Wallet binds it to this run; its server signs only the transaction this run prepared.
+      bindFloFiSigning(current.wallet, signingContextOf(record.id, P.flow));
       signed = await signWithSolanaWallet(current, begin.unsignedTransaction, X, () => {
         if (latestSession.current !== current) throw new Error(`${X}_WALLET_CHANGED`);
         if (JSON.stringify(latest.current) !== JSON.stringify(snapshot)) throw new Error(`${X}_SEMANTIC_REVISION_CHANGED`);
@@ -149,12 +156,14 @@ export function JupiterPerpsProvider({ children }: { children: ReactNode }) {
       // The transaction lives about half a minute: a signature returned after its window is never sent (the server refuses it too).
       if (Date.now() >= Date.parse(begin.signBy)) throw new Error(`${X}_SIGN_WINDOW_EXPIRED`);
     } catch (cause) {
-      // No signed bytes were sent: no transaction can exist. The refusal is recorded (the attempt becomes CANCELLED, nothing was sent).
+      // No signed bytes were sent: no transaction can exist. The refusal is recorded (the attempt becomes CANCELLED, nothing was sent). A FloFi
+      // Wallet refusal keeps its own code for the owner (its own sentence); the flow records it under this protocol's closed wallet code.
+      const floFi = floFiCode(cause);
       const failure = cause instanceof Error && new RegExp(`^${X}_[A-Z0-9_]{2,70}$`).test(cause.message) ? cause.message : walletCode(cause);
       const diagnostic: JupiterPerpsWalletDiagnostic = { stage: 'SIGN', code: failure, error: bounded(cause) };
       const recorded = await jupiterPerpsCall('walletFailure', [record.id, diagnostic]).catch(() => null);
       if (recorded?.ok) accept(recorded.value as JupiterPerpsRecord);
-      throw new Error(failure, { cause });
+      throw new Error(floFi ?? failure, { cause });
     } finally { signingRef.current = false; setSigning(false); }
     // Busy again until the submit answers and the follow starts: no other action may start between the signature and its durable submission.
     busyRef.current = true; setBusy(true);

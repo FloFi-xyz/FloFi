@@ -92,8 +92,8 @@ describe('authoring a perps step', () => {
     expect(composerSummary(workflow, node, context)).toMatchObject({ action: 'Open Long', provider: 'Jupiter Perps', amount: '20 USDC', detail: 'SOL-PERP · 2x', risk: 'Liquidation risk' });
     // No FloFi fee applies to a perpetual: the workflow fee is never charged on leveraged notional (or on the collateral).
     expect(nodeFeeAction(node.actionType)).toBe('NOT_APPLICABLE');
-    expect(floFiWalletBridgeIssue({ kind: 'solana-perps', signerIsFloFiWallet: true, groupedRun: false, executing: false, ecosystem: 'solana' })).toMatch(/can’t sign Jupiter Perps yet/);
-    expect(floFiWalletBridgeIssue({ kind: 'solana-perps', signerIsFloFiWallet: false, groupedRun: false, executing: false, ecosystem: 'solana' })).toBeNull();
+    // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P02): FloFi Wallet signs it like any other Solana wallet; none is asked to be another one.
+    for (const signerIsFloFiWallet of [true, false]) expect(floFiWalletBridgeIssue({ kind: 'solana-perps', signerIsFloFiWallet, groupedRun: false, executing: false, ecosystem: 'solana' })).toBeNull();
   });
 });
 

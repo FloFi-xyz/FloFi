@@ -16,7 +16,7 @@ import { BitcoinBridge } from './dashboard/bitcoin-bridge';
 import { connectExternal, matchesUniSat, uniSat, walletError } from './dashboard/bitcoin-wallet';
 import styles from './dashboard/portfolio-widget.module.css';
 
-type Owner = { readonly kind: 'LOADING' } | { readonly kind: 'READY'; readonly owner: string } | { readonly kind: 'CONNECT' }
+type Owner = { readonly kind: 'LOADING' } | { readonly kind: 'READY'; readonly owner: string } | { readonly kind: 'CONNECT'; readonly embeddedOnly: boolean }
   | { readonly kind: 'UNAVAILABLE'; readonly message: string };
 
 /** The recipient of the locked run: the node's explicit address, or the proven wallet of the destination network (never guessed). */
@@ -43,7 +43,8 @@ export function ApprovalBitcoinBridge({ approvalId, bridge, wallets }: { approva
       const result = await bitcoinWalletList(await token());
       if (!result.ok) return { kind: 'UNAVAILABLE', message: walletError(new Error(result.code)) };
       const external = result.value.external;
-      return external && await matchesUniSat(uniSat(), external).catch(() => false) ? { kind: 'READY', owner: external } : { kind: 'CONNECT' };
+      return external && await matchesUniSat(uniSat(), external).catch(() => false) ? { kind: 'READY', owner: external }
+        : { kind: 'CONNECT', embeddedOnly: result.value.embedded.length > 0 && !external };
     })().then(next => { if (active) setOwner(next); }, cause => { if (active) setOwner({ kind: 'UNAVAILABLE', message: walletError(cause) }); });
     return () => { active = false; };
   }, []);
@@ -51,8 +52,11 @@ export function ApprovalBitcoinBridge({ approvalId, bridge, wallets }: { approva
   const network = universalNetworkOfChain(bridge.destinationChain), recipient = approvalBitcoinBridgeRecipient(bridge, wallets);
   if (owner.kind === 'LOADING') return <p className={styles.note} role="status">{t('Reading your Bitcoin wallet…')}</p>;
   if (owner.kind === 'UNAVAILABLE') return <p className={styles.note} role="alert">{t(owner.message)}</p>;
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P04): with only the FloFi Bitcoin wallet, the card says why it cannot approve this, as the chat's card does.
   if (owner.kind === 'CONNECT') return <div className={styles.bitcoinReview}>
-    <p className={styles.note}>{t('Connect your UniSat wallet (a Native SegWit bc1q address on Bitcoin Mainnet) to convert bitcoin.')}</p>
+    <p className={styles.note}>{t(owner.embeddedOnly
+      ? 'Bridging from the FloFi embedded Bitcoin wallet is not available yet. Use UniSat to bridge from Bitcoin.'
+      : 'Connect your UniSat wallet (a Native SegWit bc1q address on Bitcoin Mainnet) to convert bitcoin.')}</p>
     <div className={styles.controls}><button type="button" className="ux-button ux-button-small" disabled={busy} onClick={() => {
       setBusy(true);
       void connectExternal().then(address => setOwner({ kind: 'READY', owner: address }),

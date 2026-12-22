@@ -896,6 +896,9 @@ export function reviewPublicRun(run: PublicRun, manifestHash: string, now: Date)
 /** Pure wallet-result transition, shared by the local and the durable service. */
 export function reportPublicRun(run: PublicRun, attemptId: string, result: { kind: 'HASH'; txHash: string } | { kind: 'REJECTED' | 'UNKNOWN' }, now: Date): PublicRun {
   const target = run.attempts.find(a => a.attemptId === attemptId);
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): the hash this attempt already holds, reported again (the first answer was lost, or FloFi's server recorded it
+  // when it broadcast for FloFi Wallet). Nothing changes; another hash for the attempt is still refused.
+  if (target && result.kind === 'HASH' && target.txHash !== null && target.txHash === result.txHash) return run;
   if (!target || !['PREPARED', 'UNKNOWN'].includes(target.state) || target.state === 'UNKNOWN' && result.kind !== 'HASH') fail('ATTEMPT_STATE_INVALID');
   if (result.kind === 'HASH' && !HASH.test(result.txHash)) fail('TX_HASH_INVALID');
   const changed: PublicAttempt = { ...target, state: result.kind === 'HASH' ? 'HASH' : result.kind,
@@ -942,8 +945,10 @@ export function createPublicTestnetService(config: { readonly rpc: Rpc; readonly
   const core = createPublicTestnetCore(rpcRouter(config), now, { save, load, locked,
     reserveNonce: nonceReservation(storage), claims: transactionClaims(storage) }, config.catalog, config.idPrefix ?? 'pub', config.feePlan ?? null);
   const review = (id: string, manifestHash: string): PublicRun => save(reviewPublicRun(load(id), manifestHash, now()));
-  const report = (id: string, attemptId: string, result: { kind: 'HASH'; txHash: string } | { kind: 'REJECTED' | 'UNKNOWN' }): PublicRun =>
-    save(reportPublicRun(load(id), attemptId, result, now()));
+  const report = (id: string, attemptId: string, result: { kind: 'HASH'; txHash: string } | { kind: 'REJECTED' | 'UNKNOWN' }): PublicRun => {
+    const run = load(id), next = reportPublicRun(run, attemptId, result, now());
+    return next === run ? run : save(next);
+  };
   return { ...core, review, report, load,
     list: () => readdirSync(journalDir).filter(file => file.endsWith('.json') && idPattern.test(file.slice(0, -5))).map(file => file.slice(0, -5)) };
 }
@@ -979,7 +984,7 @@ export function createDurablePublicTestnetService(config: { readonly rpc: Rpc; r
   return { ...core, load,
     review: (id: string, manifestHash: string) => locked(id, async () => save(reviewPublicRun(await load(id), manifestHash, now()))),
     report: (id: string, attemptId: string, result: { kind: 'HASH'; txHash: string } | { kind: 'REJECTED' | 'UNKNOWN' }) =>
-      locked(id, async () => save(reportPublicRun(await load(id), attemptId, result, now()))) };
+      locked(id, async () => { const run = await load(id), next = reportPublicRun(run, attemptId, result, now()); return next === run ? run : save(next); }) };
 }
 export type DurablePublicTestnetService = ReturnType<typeof createDurablePublicTestnetService>;
 
@@ -2069,10 +2074,14 @@ function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () 
       let run = await load(id);
       try {
         let attempt = run.attempts.at(-1);
-        if (run.divergence) return run;
+        // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): the durable worker and every open page observe the same run, and whichever reads the receipt first
+        // records the result. A later observation answers that final record, unchanged, as every other flow does: an error here left the page that lost
+        // the race with "Execution in progress" for a swap Telegram already reported as executed.
+        if (run.divergence || run.outcome) return run;
         // ADR-0010: a submitted 0x Gasless trade is observed by its trade hash and reconciled from chain (never submitted again).
         const gasless = run.gasless?.at(-1);
-        if (!run.outcome && gasless && gaslessNeedsObservation(gasless)) return await observeGasless(run, gasless);
+        if (gasless && gaslessNeedsObservation(gasless)) return await observeGasless(run, gasless);
+        if (attempt?.state === 'REVERTED' || gasless?.state === 'FAILED' && (!attempt || attempt.state === 'REJECTED')) return run;
         if (attempt && !attempt.txHash && run.quote.ownerReview && ['PREPARED', 'UNKNOWN'].includes(attempt.state)) {
           const pending = attempt, profile = profileOf(run.quote.chainId);
           const found = await discoverTransferByNonce({ nonce: run.quote.ownerReview.nonce, transaction: { ...attempt.tx, maxFeePerGas: attempt.tx.maxFeePerGas!, maxPriorityFeePerGas: attempt.tx.maxPriorityFeePerGas! }, preparedAtBlock: attempt.preBlock, transactionHash: null }, rpcFor(profile));

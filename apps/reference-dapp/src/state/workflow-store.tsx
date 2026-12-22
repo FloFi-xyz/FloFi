@@ -28,6 +28,8 @@ import { createCryptoActionNode, type CryptoActionInput, type CryptoSelection, t
 import { isPristineDraft } from '../domain/initial-workflow';
 import { compositionWorkflow, fundingAllocations, sameStepKeys, sameStepNode, sequenceCursor, sequenceOrder, stepAssets, stepNodeKey, stepRuntimeWorkflow, validCompletions, workflowSequence, type CompletedStep, type SequenceStep, type WorkflowSequence } from '../domain/workflow-sequence';
 import { proveCompletions, SEQUENCE_RUN_STORAGE_KEY, storedCompletions, type StoredCompletion } from '../domain/sequence-restore';
+import { SETTLEMENT_SYNC_MS } from '../domain/settlement-sync';
+import { useVisiblePoll } from './settlement-sync';
 import { editorStorage, persistEditor, readPersistedEditor } from '../domain/editor-persistence';
 import { dependencyStates, heldDependencyIssue } from '../domain/dependency-consistency';
 import { knownLiveEstimate, useKnownEstimateVersion } from './build-estimate';
@@ -625,16 +627,28 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     const { sequence, workflow } = sequenceRef.current, current = sequence ?? soleStep(workflow);
     if (!current || workflow.workflowId !== workflowId) return;
     setRestore({ workflowId, status: 'CHECKING', pointers, proven: 0 });
-    const settle = (proven: readonly CompletedStep[], unreadable: boolean) => {
-      // A check that outlived its workflow (another one is open now) changes nothing.
-      if (isCancelled() || sequenceRef.current.workflow.workflowId !== workflowId || !sequence && soleRunShown.current === workflowId) return;
-      // Completed, and its owner asked for it again (a saved plan, a position operation): nothing to withhold.
-      if (!sequence && !unreadable && askedAgain.current === workflowId) { setRestore(null); return; }
-      if (proven.length) setSequenceRun(run => run.workflowId === workflowId && run.completed.length > proven.length ? run : { workflowId, completed: proven });
-      setRestore(unreadable || !sequence && proven.length ? { workflowId, status: unreadable ? 'UNVERIFIED' : 'COMPLETED', pointers, proven: proven.length } : null);
-    };
+    const settle = (proven: readonly CompletedStep[], unreadable: boolean) => { if (!isCancelled()) settleStored(workflowId, pointers, !sequence, proven, unreadable); };
     void proveCompletions(pointers, workflow, current, readSequenceRecord).then(({ proven, unreadable }) => settle(proven, unreadable), () => settle([], true));
   }, []);
+  const settleStored = useCallback((workflowId: string, pointers: readonly StoredCompletion[], alone: boolean, proven: readonly CompletedStep[], unreadable: boolean) => {
+    // A check that outlived its workflow (another one is open now) changes nothing.
+    if (sequenceRef.current.workflow.workflowId !== workflowId || alone && soleRunShown.current === workflowId) return;
+    // Completed, and its owner asked for it again (a saved plan, a position operation): nothing to withhold.
+    if (alone && !unreadable && askedAgain.current === workflowId) { setRestore(null); return; }
+    if (proven.length) setSequenceRun(run => run.workflowId === workflowId && run.completed.length > proven.length ? run : { workflowId, completed: proven });
+    setRestore(unreadable || alone && proven.length ? { workflowId, status: unreadable ? 'UNVERIFIED' : 'COMPLETED', pointers, proven: proven.length } : null);
+  }, []);
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): a stored step whose run was still settling when it was read ("Step N not confirmed": a conversation opened again
+  // after another swap) was read once, and only "Check status" read it again. The same records are read again while the page is visible, without showing a
+  // check, and an answer counts only when it proves more than before. Reads only: a step stays withheld until its own record proves it, also when it was edited
+  // meanwhile (an edited step is a new action, and undoing the edit brings back the one that may have run).
+  useVisiblePoll({ due: restore?.status === 'UNVERIFIED' && restore.workflowId === state.workflow.workflowId, id: restore?.workflowId ?? null, everyMs: SETTLEMENT_SYNC_MS, read: async stopped => {
+    const shown = restoreRef.current, { sequence, workflow } = sequenceRef.current, current = sequence ?? soleStep(workflow);
+    if (!current || shown?.status !== 'UNVERIFIED' || workflow.workflowId !== shown.workflowId) return;
+    const { proven, unreadable } = await proveCompletions(shown.pointers, workflow, current, readSequenceRecord);
+    if (stopped() || restoreRef.current !== shown || proven.length <= shown.proven) return;
+    settleStored(shown.workflowId, shown.pointers, !sequence, proven, unreadable || Boolean(sequence) && proven.length < shown.pointers.length);
+  } });
   useEffect(() => {
     const workflowId = state.workflow.workflowId, alone = !sequenceRef.current.sequence;
     if (soleRunShown.current !== workflowId) soleRunShown.current = null;

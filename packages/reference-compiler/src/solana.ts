@@ -90,7 +90,7 @@ class Reader {
     let value = 0;
     for (let shift = 0; shift < 21; shift += 7) {
       const byte = this.byte(); value |= (byte & 0x7f) << shift;
-      if (!(byte & 0x80)) { if (shift > 0 && byte === 0) throw new Error('SOLANA_LENGTH_INVALID'); return value; }
+      if (!(byte & 0x80)) { if (shift > 0 && byte === 0 || value > 0xffff) throw new Error('SOLANA_LENGTH_INVALID'); return value; }
     }
     throw new Error('SOLANA_LENGTH_INVALID');
   }
@@ -160,18 +160,53 @@ export function serializeMessageV0(message: MessageV0): Uint8Array {
   if (bytes.length > 1_232 - 65) throw new Error('SOLANA_TRANSACTION_TOO_LARGE');
   return bytes;
 }
-export function parseMessageV0(bytes: Uint8Array): MessageV0 {
-  const r = new Reader(bytes);
-  if (r.byte() !== 0x80) throw new Error('SOLANA_MESSAGE_VERSION_UNSUPPORTED');
-  const header: [number, number, number] = [r.byte(), r.byte(), r.byte()];
+/** What a legacy and a v0 message share after the signer count; only v0 ends with a list of lookup tables. Nothing may follow it. */
+function readMessageBody(r: Reader, signers: number, lookupList: boolean): MessageV0 {
+  const header: [number, number, number] = [signers, r.byte(), r.byte()];
   const staticKeys = Array.from({ length: r.compact() }, () => base58Encode(r.take(32)));
   const blockhash = base58Encode(r.take(32));
   const instructions = Array.from({ length: r.compact() }, () => ({ programIdIndex: r.byte(),
     accounts: [...r.take(r.compact())], data: r.take(r.compact()) }));
-  const lookups = Array.from({ length: r.compact() }, () => ({ table: base58Encode(r.take(32)), writable: [...r.take(r.compact())], readonly: [...r.take(r.compact())] }));
-  if (r.offset !== bytes.length || header[0] < 1 || header[0] > staticKeys.length || header[1] >= header[0] ||
+  const lookups = lookupList ? Array.from({ length: r.compact() }, () => ({ table: base58Encode(r.take(32)), writable: [...r.take(r.compact())], readonly: [...r.take(r.compact())] })) : [];
+  if (r.offset !== r.bytes.length || header[0] < 1 || header[0] > staticKeys.length || header[1] >= header[0] ||
       header[2] > staticKeys.length - header[0]) throw new Error('SOLANA_MESSAGE_INVALID');
   return { header, staticKeys, blockhash, instructions, lookups };
+}
+export function parseMessageV0(bytes: Uint8Array): MessageV0 {
+  const r = new Reader(bytes);
+  if (r.byte() !== 0x80) throw new Error('SOLANA_MESSAGE_VERSION_UNSUPPORTED');
+  return readMessageBody(r, r.byte(), true);
+}
+/**
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P05): the two message formats a wallet may be handed. FloFi compiles v0 only; the legacy form (no version byte, no
+ * lookup tables) comes from a protocol's own SDK. Any later version is refused, and FloFi never converts one form into the other.
+ */
+export type SolanaMessageVersion = 'legacy' | 0;
+export type SolanaMessage = MessageV0 & { readonly version: SolanaMessageVersion };
+/** A legacy or v0 message, read strictly: nothing after it, every index in range, no key twice, no empty lookup, no program in the fee payer's place. */
+export function parseSolanaMessage(bytes: Uint8Array): SolanaMessage {
+  const r = new Reader(bytes), first = r.byte();
+  if (first > 0x80) throw new Error('SOLANA_MESSAGE_VERSION_UNSUPPORTED');
+  const version: SolanaMessageVersion = first === 0x80 ? 0 : 'legacy';
+  const message = readMessageBody(r, version === 0 ? r.byte() : first, version === 0), keys = message.staticKeys.length;
+  const total = keys + message.lookups.reduce((n, l) => n + l.writable.length + l.readonly.length, 0);
+  if (new Set(message.staticKeys).size !== keys || total > 256 || message.lookups.some(l => l.writable.length + l.readonly.length === 0)
+      || message.instructions.some(ix => ix.programIdIndex < 1 || ix.programIdIndex >= keys || ix.accounts.some(index => index >= total))) throw new Error('SOLANA_MESSAGE_INVALID');
+  return { version, ...message };
+}
+/** A whole wire transaction. `signers[i]` is the required signer of `signatures[i]`; `signers[0]` pays the network fee. */
+export type SolanaWire = { readonly version: SolanaMessageVersion; readonly signatures: readonly Uint8Array[]; readonly message: Uint8Array;
+  readonly signers: readonly string[]; readonly parsed: SolanaMessage };
+export function parseSolanaWire(bytes: Uint8Array): SolanaWire {
+  if (bytes.length > 1_232) throw new Error('SOLANA_TRANSACTION_TOO_LARGE');
+  const { signatures, message } = parseTransaction(bytes), parsed = parseSolanaMessage(message);
+  if (signatures.length !== parsed.header[0]) throw new Error('SOLANA_SIGNATURE_COUNT_INVALID');
+  return { version: parsed.version, signatures, message, signers: parsed.staticKeys.slice(0, parsed.header[0]), parsed };
+}
+/** The empty slot `owner` has to fill, or null: it is not a required signer, or its slot already holds a signature. */
+export function solanaSignerSlot(wire: SolanaWire, owner: string): number | null {
+  const slot = wire.signers.indexOf(owner);
+  return slot >= 0 && wire.signatures[slot]!.every(byte => byte === 0) ? slot : null;
 }
 /** Resolve every instruction against verified lookup-table contents; flags follow the runtime's message rules. */
 export function decompileMessageV0(message: MessageV0, tables: LookupTables): SolanaInstruction[] {

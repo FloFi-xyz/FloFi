@@ -62,9 +62,28 @@ export const walletError = (error: unknown) => {
     case 'PRIVY_ACCOUNT_MISMATCH': case 'PRIVY_ACCOUNT_NOT_LINKED': return 'Sign in to the FloFi account that owns this wallet.';
     case 'ACCOUNT_SESSION_REQUIRED': return 'Sign in to manage your Bitcoin wallets.';
     case 'ACCOUNT_REAUTHENTICATION_REQUIRED': return 'For your security, confirm it’s you by signing in again.';
+    // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P03): the person closed Privy's window during creation or export; nothing failed.
+    case 'PRIVY_USER_CANCELLED': return 'You closed the window before it finished. Nothing changed.';
     default: return 'The Bitcoin wallet request could not finish. Try again.';
   }
 };
+
+/** How long the panel waits for Privy to create the wallet (as for an EVM or Solana wallet). */
+const CREATE_TIMEOUT_MS = 60_000;
+/**
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P03): the Privy users whose Bitcoin wallet was already asked for on this page. Kept outside React: opening
+ * another page of the app unmounts the panel while Privy may still be answering, and a late answer must never meet a second request.
+ */
+const requested = new Set<string>();
+/** Asks Privy once: true when it created the wallet, false when it has not answered in time. A refusal in time throws and may be tried again. */
+async function requestWallet(person: string, create: () => Promise<void>): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  requested.add(person);
+  try {
+    return await Promise.race([create().then(() => true), new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), CREATE_TIMEOUT_MS); })]);
+  } catch (cause) { requested.delete(person); throw cause; }
+  finally { clearTimeout(timer); }
+}
 
 function bitcoinAmount(sats: string): string {
   const amount = BigInt(sats), magnitude = amount < 0n ? -amount : amount;
@@ -93,7 +112,8 @@ function BitcoinWalletControls({ privy, open }: { privy: FloFiPrivy | null; open
   const [wallets, setWallets] = useState<Wallets | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [created, setCreated] = useState(false);
+  const person = privy?.userId ?? '', receiveOnlyId = useId();
+  const [created, setCreated] = useState(() => requested.has(person));
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [connected, setConnected] = useState<string | null>(null);
@@ -151,19 +171,23 @@ function BitcoinWalletControls({ privy, open }: { privy: FloFiPrivy | null; open
   const addresses = [...new Set([...(wallets?.embedded ?? []), ...(external && connected === external ? [external] : [])])];
   const address = selected && addresses.includes(selected) ? selected : addresses[0];
   const canCreate = privy?.ready && privy.authenticated && privy.createBitcoinWallet && privy.exportBitcoinWallet;
+  const offered = canCreate && !created && wallets?.embedded.length === 0;
+  // The wallet was asked for and is not listed yet: said for as long as that is why Create is not offered.
+  const notice = error ?? (created && !busy && wallets?.embedded.length === 0 ? walletError(new Error('BITCOIN_WALLET_PROVISIONING')) : null);
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P03): the same sentence before the wallet is created and before its address is shown for funding.
+  const receiveOnly = t('This wallet receives bitcoin. FloFi cannot send or bridge from it yet: to spend, export its key or use UniSat.');
   return open && <>
+      {offered && <p id={receiveOnlyId} className={styles.note}>{receiveOnly}</p>}
       <div className={styles.controls}>
-        {canCreate && !created && wallets?.embedded.length === 0 && <button type="button" className="ux-button ux-button-small" disabled={busy}
+        {offered && <button type="button" className="ux-button ux-button-small" disabled={busy} aria-describedby={receiveOnlyId}
           onClick={() => void act(async () => {
             const token = await currentPrivyToken();
             if (!token) return code('ACCOUNT_SESSION_REQUIRED');
             const current = valueOf(await bitcoinWalletList(token));
             if (current.embedded.length) { setWallets(current); return; }
-            await privy.createBitcoinWallet!();
+            const answered = await requestWallet(person, () => privy.createBitcoinWallet!());
             setCreated(true);
-            const verified = valueOf(await bitcoinWalletList(token));
-            if (!verified.embedded.length) return code('BITCOIN_WALLET_PROVISIONING');
-            setWallets(verified);
+            if (answered) setWallets(valueOf(await bitcoinWalletList(token)));
           })}>{t('Create Bitcoin wallet')}</button>}
         {wallets?.externalLinked ? <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={() => void act(async () => {
           valueOf(await disconnectBitcoinWallet());
@@ -181,13 +205,13 @@ function BitcoinWalletControls({ privy, open }: { privy: FloFiPrivy | null; open
           setRefresh(current => current + 1);
         })}>{t('Refresh')}</button>
       </div>
-      {error && <p className={styles.note} role="alert">{t(error)}</p>}
+      {notice && <p className={styles.note} role="alert">{t(notice)}</p>}
       {busy && <p className={styles.note} role="status">{t('Waiting for your Bitcoin wallet…')}</p>}
       {addresses.length > 1 && <label>{t('Bitcoin address')} <select value={address} onChange={event => setSelected(event.currentTarget.value)}>
         {addresses.map(item => <option key={item} value={item}>{item.slice(0, 9)}…{item.slice(-6)}</option>)}
       </select></label>}
       {address && <BitcoinWalletAddress key={`${address}:${refresh}`} address={address} currentPrivyToken={currentPrivyToken}
-        canSend={!wallets?.embedded.includes(address) && connected === address}
+        canSend={connected === address} receiveOnly={connected !== address && wallets?.embedded.includes(address) ? receiveOnly : null}
         checkConnection={!wallets?.embedded.includes(address) ? async () => {
           if (!await matchesUniSat(uniSat(), address)) return code('BITCOIN_CONNECTOR_CHANGED');
         } : undefined}
@@ -199,10 +223,14 @@ function BitcoinWalletControls({ privy, open }: { privy: FloFiPrivy | null; open
   </>;
 }
 
-function BitcoinWalletAddress({ address, currentPrivyToken, exportWallet, checkConnection, canSend }: { address: string;
+function BitcoinWalletAddress({ address, currentPrivyToken, exportWallet, checkConnection, canSend, receiveOnly }: { address: string;
   currentPrivyToken(): Promise<string | null>; exportWallet?: (() => Promise<void>) | undefined; checkConnection?: (() => Promise<void>) | undefined;
-  /** BUILD-BITCOIN-WALLET-003: only a connected, proven UniSat address can sign a transfer (the embedded wallet has no safe signing path). */
-  canSend: boolean }) {
+  /**
+   * BUILD-BITCOIN-WALLET-003: only a connected, proven UniSat address can sign a transfer (the embedded wallet has no safe signing path).
+   * BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P03): also when the same address is embedded, its key exported into UniSat (the server then proves it as UniSat's).
+   */
+  canSend: boolean;
+  /** What an embedded address that UniSat does not hold cannot do, said before the address. */ receiveOnly: string | null }) {
   const { t } = useLocale();
   const [snapshot, setSnapshot] = useState<BitcoinWalletSnapshot | null>(null);
   const [qr, setQr] = useState<string | null>(null);
@@ -281,6 +309,7 @@ function BitcoinWalletAddress({ address, currentPrivyToken, exportWallet, checkC
     <section>
       <h3>{t('Receive Bitcoin')}</h3>
       <p className={styles.note}>{t('Use this address for native BTC on Bitcoin.')}</p>
+      {receiveOnly && <p className={styles.note}>{receiveOnly}</p>}
       <code className={styles.bitcoinAddress}>{address}</code>
       <div className={styles.controls}>
         <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={() => void action(async () => {
@@ -303,8 +332,7 @@ function BitcoinWalletAddress({ address, currentPrivyToken, exportWallet, checkC
       {qr && <img className={styles.bitcoinQr} src={qr} width={176} height={176} alt={t('QR code for the Bitcoin receiving address')}/>}
     </section>
     {canSend && <BitcoinBridge owner={address} currentPrivyToken={currentPrivyToken}/>}
-    {canSend ? <BitcoinSend owner={address} currentPrivyToken={currentPrivyToken}/>
-      : <p className={styles.note}>{t('Sending from the FloFi embedded Bitcoin wallet is not available yet. Export it or use UniSat to send.')}</p>}
+    {canSend && <BitcoinSend owner={address} currentPrivyToken={currentPrivyToken}/>}
     <section aria-busy={busy}>
       <div className={styles.head}><h3>{t('Bitcoin balance and history')}</h3>
         <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={() => void action(() => read())}>{t('Refresh balances')}</button></div>

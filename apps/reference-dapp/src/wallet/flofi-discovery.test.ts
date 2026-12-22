@@ -54,7 +54,27 @@ describe('FloFi Wallet in EVM discovery', () => {
     expect(chosenEvmProvider()).toBeNull();
     // The remembered choice was FloFi Wallet: another wallet is not silently read in its place.
     expect(injected()).toBeNull();
+    // A new page after that choice was forgotten reads the authorized wallet, as for anyone.
     updateWalletPreference({ evm: null });
+    browser(legacy);
+    expect(injected()).toBe(legacy);
+  });
+  it('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P09): FloFi Wallet connected by FloFi (no remembered choice) and then retired is never replaced silently; only a choice brings a wallet back', () => {
+    const legacy = provider(), floFi = provider(), again = provider();
+    browser(legacy);
+    const unregister = registerManagedEvmProvider(floFi, { address: ADDRESS, name: 'FloFi Wallet' });
+    chooseEvmWallet(`evm:flofi:${ADDRESS}`); updateWalletPreference({ evm: null });
+    unregister();
+    expect(injected()).toBeNull(); expect(legacy.request).not.toHaveBeenCalled();
+    // Its session came back: listed again, still not used by itself.
+    registerManagedEvmProvider(again, { address: ADDRESS, name: 'FloFi Wallet' });
+    expect(injected()).toBeNull();
+    expect(chooseEvmWallet('evm:injected#0')).toBe(legacy); expect(injected()).toBe(legacy);
+  });
+  it('a FloFi Wallet that was listed but not in use changes nothing when it goes', () => {
+    const legacy = provider();
+    browser(legacy);
+    registerManagedEvmProvider(provider(), { address: ADDRESS, name: 'FloFi Wallet' })();
     expect(injected()).toBe(legacy);
   });
 });

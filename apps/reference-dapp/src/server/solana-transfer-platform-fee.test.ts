@@ -14,6 +14,7 @@ import { SOLANA_MAINNET_TOKENS, SOLANA_MAINNET_TRANSFER } from '@defi-workflow-e
 import { createSolanaTransferNode, type SemanticWorkflow, type SolanaTransferToken } from '@defi-workflow-engine/workflow-contracts';
 import { createSolanaTransferService } from './solana-transfer-service';
 import { collectedFeeOf, integratedFeePlan, reviewedFeeLeg } from '../platform-fee/integrated';
+import { parseSigningRequest, resolveManagedSigning } from './managed-signing';
 
 const USDC = SOLANA_MAINNET_TOKENS.USDC, usdc: SolanaTransferToken = { mint: USDC.mint, decimals: 6, program: 'spl-token' };
 const NOW = Date.parse('2026-12-01T12:00:00.000Z');
@@ -40,6 +41,12 @@ async function reviewed(s: Setup, wf: SemanticWorkflow) {
   const simulated = await s.service.simulate(wf, s.wallet.owner);
   return s.service.review(simulated.id, simulated.review.commitment, wf);
 }
+/** BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P08): what FloFi Wallet's confirmation says for the run's prepared transaction, from its server gate. */
+async function floFiWallet(s: Setup, id: string, transaction: string) {
+  const parsed = parseSigningRequest({ op: 'solana_sign_transaction', address: s.wallet.owner, chain: 'solana:mainnet', transaction, signing: { flow: 'solana-transfer', runId: id } })!;
+  const result = await resolveManagedSigning(parsed.context, parsed.request, { load: async () => s.service.load(id), managed: (_ecosystem, address) => address === s.wallet.owner, now: () => NOW });
+  return result.ok ? Object.fromEntries(result.value.summary.lines.map(line => [line.label, line.value])) : result.code;
+}
 async function execute(s: Setup, id: string, wf: SemanticWorkflow) {
   const begun = await s.service.begin(id, s.wallet.owner, wf);
   await s.service.submit(id, s.wallet.sign(begun.unsignedTransaction));
@@ -52,7 +59,10 @@ describe('Solana transfer with the integrated FloFi platform fee (server plan, o
     const record = await reviewed(s, wf);
     expect(record.review.platformFee).toMatchObject({ treasury: s.treasury, amount: '800000', policyId: 'flofi-platform-fee/v3-80bps-integrated' });
     expect(record.platformFeeNotCollected).toBeUndefined();
-    const done = await execute(s, record.id, wf);
+    const begun = await s.service.begin(record.id, s.wallet.owner, wf);
+    expect(await floFiWallet(s, record.id, begun.unsignedTransaction)).toMatchObject({ 'You send': '100 USDC', 'FloFi fee': '0.8 USDC', Recipient: s.recipient });
+    await s.service.submit(record.id, s.wallet.sign(begun.unsignedTransaction));
+    const done = await s.service.observe(record.id);
     expect([done.verdict, done.error]).toEqual(['RECONCILED', null]);
     expect(reviewedFeeLeg(done)).toEqual({ policyId: 'flofi-platform-fee/v3-80bps-integrated', treasury: s.treasury, amount: '800000' });
     expect(collectedFeeOf(done)).toEqual({ treasury: s.treasury, amount: '800000', transaction: done.attempt!.signature });

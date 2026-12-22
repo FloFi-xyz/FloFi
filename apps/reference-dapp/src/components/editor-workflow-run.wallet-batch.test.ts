@@ -79,6 +79,8 @@ afterEach(() => { expect(onEntry.filter(m => m !== null), 'an attempt was stored
 beforeEach(() => {
   hooks.slots = []; hooks.effects = []; storage.clear(); onEntry.length = 0; walletSent = 0;
   vi.stubGlobal('localStorage', { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => void storage.set(k, v) });
+  // The status poll reads while the page is visible (`useVisiblePoll`).
+  vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }));
   for (const f of [...Object.values(server), ...Object.values(browser)]) f.mockReset();
   server.review.mockResolvedValue({ ok: true, value: review });
   server.authorize.mockResolvedValue({ ok: true, value: { approvalId: APPROVAL, proposal, prepared } });
@@ -570,6 +572,33 @@ describe('round 5: a USER_FUNDED_PREPARED_STILL_VALID refusal names its group an
     server.status.mockResolvedValue(withGroup({ state: 'AUTHORIZED', signed: true }));
     await poll();
     expect(render().error).toBe('SIMULATION_REVERTED');
+  });
+});
+
+describe('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): a followed run never freezes in silence', () => {
+  /** A followed run with nothing handed to the wallet: only the status poll reads it. */
+  const quiet = withGroup({ batchId: null });
+  const started = async () => { server.status.mockResolvedValue(quiet); storage.set(STORAGE_KEY, JSON.stringify([{ workflowId: workflow.workflowId, approvalId: APPROVAL, workflowHash: '0x' + '2'.repeat(64), owner: OWNER, revision: workflow.revision, at: '2026-11-25T15:00:00.000Z', sent: null }]));
+    render(); await poll(0); await vi.waitFor(() => expect(render().run).not.toBeNull()); server.status.mockClear(); };
+  it('an ended wallet sign-in is said by the next status read, a read that did not answer is not, and the notice ends with the next answer', async () => {
+    await started();
+    for (const code of ['CLOUD_API_UNAVAILABLE', 'WORKFLOW_RUN_BUSY']) { server.status.mockResolvedValue({ ok: false, code }); render(); await poll(); expect(render().error, code).toBeNull(); }
+    for (const code of ['EVM_WALLET_PROOF_REQUIRED', 'APPROVAL_NOT_FOUND']) {
+      server.status.mockResolvedValue({ ok: false, code }); render(); await poll();
+      expect(render().error, code).toBe('EDITOR_RUN_SIGN_IN_REQUIRED');
+      server.status.mockResolvedValue(quiet); render(); await poll();
+      expect(render().error, code).toBeNull();
+    }
+    expect(walletSent).toBe(0);
+  });
+  it('nothing is read while the page is hidden; coming back reads at once', async () => {
+    await started();
+    const page = (globalThis as unknown as { document: EventTarget & { visibilityState: string } }).document;
+    page.visibilityState = 'hidden'; render(); await poll(12_000); expect(server.status).not.toHaveBeenCalled();
+    render(); const cleanups = hooks.effects.map(effect => effect?.());
+    page.visibilityState = 'visible'; page.dispatchEvent(new Event('visibilitychange'));
+    expect(server.status).toHaveBeenCalledTimes(1);
+    for (const cleanup of cleanups) if (typeof cleanup === 'function') cleanup();
   });
 });
 

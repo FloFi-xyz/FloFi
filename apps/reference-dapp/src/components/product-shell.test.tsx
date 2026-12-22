@@ -17,6 +17,9 @@ import { FloFiAccountsContext, FloFiPrivyContext, type FloFiPrivy } from '../acc
 import type { SolanaSession } from '../wallet/solana-wallet';
 import { currentSelectedWallet, forgetWalletSelection } from '../wallet/wallet-hint';
 import { resetWalletLifecycleForTests, runWalletLifecycle, type SavedWallet } from '../state/account-wallet-lifecycle';
+import { markFloFiAccount } from '../wallet/flofi-wallet-channel';
+import { safeReturnPath } from '../accounts/account-session';
+import { LocaleProvider } from '../i18n/locale';
 
 const fixture = vi.hoisted(() => ({ workflow: null as unknown as Workflow, diagnosticsAvailable: false }));
 const wallet = vi.hoisted(() => ({ account: null as string | null, chainId: null as string | null,
@@ -494,5 +497,60 @@ describe('KAN-40 sidebar wallet menu view', () => {
     expect(both.wallets).toEqual([{ ecosystem: 'evm', address: EVM, selected: false }, { ecosystem: 'solana', address: SOL, selected: true }]);
     expect(both.networks).toBeNull();
     expect(view({ copilotMode: null, walletHint: [], selectedWallet: 'evm' }).networks?.options.find(option => option.current)?.label).toBe('Arbitrum');
+  });
+});
+
+// BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): the FloFi session and Privy's end separately. When Privy's ends first, the page still holds the account's wallet but
+// nothing can sign with it: the slot says what to do instead of "not connected" with a Connect that changes nothing.
+describe('P10 the header when Privy\'s session ended before FloFi\'s', () => {
+  const EVM = '0x2222222222222222222222222222222222222222', SOL = '8'.repeat(32) + 'dcba';
+  const chains = ['solana:mainnet'], features = ['solana:signTransaction'];
+  const privy = (state: Partial<FloFiPrivy>) => ({ ready: true, authenticated: false, userId: null, embedded: [], canSign: () => false, ...state }) as unknown as FloFiPrivy;
+  const page = (state: Partial<FloFiPrivy> | null, props: Partial<Parameters<typeof TopBar>[0]> = {}, language: 'EN' | 'PT' = 'EN') => renderToStaticMarkup(createElement(LocaleProvider, { initialLanguage: language,
+    children: createElement(FloFiAccountsContext.Provider, { value: true, children: createElement(FloFiPrivyContext.Provider, { value: state && privy(state), children: createElement(ProductBootstrapProvider,
+      { value: { copilotMode: null, walletHint: [], accountPresence: { accounts: true, signedIn: true } }, children: createElement(TopBar, { tab: 'Dashboard', setTab: vi.fn(), ...props }) }) }) }) }));
+  const slot = (html: string) => html.slice(html.indexOf('class="header-wallet"'), html.indexOf('class="header-settings-control"')).replace(/<svg[\s\S]*?<\/svg>/g, '');
+  const view = (state: Partial<FloFiPrivy>) => { let shown: TopBarWalletView | null = null; page(state, { wallet: value => { shown = value; return null; } }); return shown! as TopBarWalletView; };
+  beforeEach(() => { markFloFiAccount(EVM, true); markFloFiAccount(SOL, true); wallet.account = EVM; wallet.chainId = '0x2105'; });
+  afterEach(() => { markFloFiAccount(EVM, false); markFloFiAccount(SOL, false); vi.unstubAllGlobals(); });
+
+  it.each([{}, { compact: true }])('says to sign in again, with the existing action, in English and Portuguese (%o)', props => {
+    const html = slot(page({}, props));
+    expect(html).toContain('role="status" data-wallet-lifecycle="failed">Sign in again to use your FloFi wallet.</span>');
+    expect(html).toContain('<button type="button">Sign in again</button>');
+    // Another wallet can still be connected.
+    expect(html).toContain('>Connect Wallet</button>');
+    expect(html).not.toContain('Wallet not connected');
+    const pt = slot(page({}, props, 'PT'));
+    expect(pt).toContain('>Entre novamente para usar sua carteira FloFi.</span>');
+    expect(pt).toContain('<button type="button">Entrar novamente</button>');
+  });
+  it('says it for the Solana wallet too, and hands the same state to the V2 card', () => {
+    wallet.account = null; wallet.chainId = null;
+    solana.session = { wallet: { name: 'FloFi Wallet', chains, accounts: [], features: {} }, account: { address: SOL, chains, features }, chain: 'solana:mainnet' };
+    expect(slot(page({}))).toContain('Sign in again to use your FloFi wallet.');
+    expect(view({})).toMatchObject({ state: 'failed', failureCode: 'FLOFI_WALLET_SIGN_IN_REQUIRED', active: null });
+  });
+  it('confirms the same account on the sign-in page and comes back to this page, where sign-in accepts it', () => {
+    const assign = vi.fn();
+    for (const [path, back] of [['/app/workflows', '/app/workflows'], ['/approve', '/approve'], ['/__engineering', '/app']] as const) {
+      vi.stubGlobal('window', { location: { pathname: path, search: '?view=canvas', hash: '#flofi_hs_x', assign } });
+      view({}).retry();
+      const target = new URL(assign.mock.lastCall![0], 'https://flofi.test');
+      expect([target.pathname, target.searchParams.get('reauth'), safeReturnPath(target.searchParams.get('returnTo'))]).toEqual(['/login', '1', back]);
+      expect(target.href).not.toMatch(/flofi_hs_|canvas/);
+    }
+    expect(wallet.connect).not.toHaveBeenCalled();
+  });
+  it('says nothing of it while Privy loads, once it can sign, without Privy, or for another wallet', () => {
+    expect(slot(page({ ready: false }))).toContain('Restoring wallet…');
+    // Nor when that wait ends without an answer: a slow Privy is not an ended session.
+    expect(view({ ready: false }).failureCode).toBeNull();
+    expect(slot(page({ authenticated: true, userId: 'did:privy:x', canSign: () => true }))).toContain(`data-wallet-address="${EVM}"`);
+    for (const html of [page(null), page({ authenticated: true, userId: 'did:privy:x' })]) expect(slot(html)).not.toContain('Sign in again');
+    wallet.account = '0x3333333333333333333333333333333333333333';
+    const external = slot(page({}));
+    expect(external).toContain('data-wallet-address="0x3333333333333333333333333333333333333333"');
+    expect(external).not.toContain('Sign in again');
   });
 });

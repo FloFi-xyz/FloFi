@@ -8,8 +8,8 @@ import { useWorkflow } from './workflow-store';
 import { injected, useBuild009Wallet } from './build009-wallet-store';
 import { useJupiter } from './jupiter-store';
 import { signSolanaMessage, signWithSolanaWallet } from '../wallet/solana-wallet';
-import { bindFloFiSigning } from '../wallet/flofi-wallet-channel';
-import { explicitSigningContext, floFiRefusalCode, signingContextOf } from '../wallet/flofi-signing';
+import { assertFloFiReviewTime, bindFloFiSigning } from '../wallet/flofi-wallet-channel';
+import { explicitSigningContext, floFiRefusalCode, floFiWalletCodeOf, signingContextOf } from '../wallet/flofi-signing';
 import { prepareEvmBridge, universalBegin, universalDiscover, universalHandoff, universalInvalidate, universalObserve, universalRefresh, universalReport, universalReview,
   universalRuns, universalSimulate, universalStatus, universalSubmit, universalWalletFailure, type UniversalEcosystem,
   type UniversalRunSummary } from '../app/universal-router-action';
@@ -21,6 +21,7 @@ import { bridgeReviewChanges, REQUOTE_IN_PLACE, requotableInPlace, type BridgeRe
 import { isBitcoinQuotePolicyRefusal } from '../domain/bridge-failure';
 import { observeWalletNonce, walletNonceRefusal } from '../domain/wallet-nonce';
 import { useSettlementSync } from './settlement-sync';
+import { HELD_FOLLOW_MS, OBSERVATION_TIMEOUT_MS, observationTransient, observeUntilSettled } from '../domain/observation-schedule';
 import type { useRouter } from './router-store';
 import type { DiscoveryResult } from '../server/universal-router/discovery';
 import type { UniversalRecord, UniversalWalletDiagnostic } from '../server/universal-router/types';
@@ -130,7 +131,8 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
   const latestDiscoveryScope = useRef(discoveryScope); latestDiscoveryScope.current = discoveryScope;
   useEffect(() => { setDiscovery(null); }, [workflow, owner, destinationWallet]);
   const latestSolana = useRef(solana.session); latestSolana.current = solana.session;
-  const busyRef = useRef(false), operationEpoch = useRef(0);
+  const busyRef = useRef(false), operationEpoch = useRef(0), following = useRef(0), mountedRef = useRef(true);
+  useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
   const visibleRun = useRef(record?.id); visibleRun.current = record?.id;
   const semanticRetired = Boolean(record && JSON.stringify(record.workflow) !== JSON.stringify(workflow) &&
     !(recovered && workflow.revision === 0 && workflow.nodes.every(n => n.actionType.startsWith('mock-'))));
@@ -289,15 +291,19 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
     // The owner authorized the re-quoted Review: what changed since the earlier one is no longer news.
     setRequoted(null);
   }); }
+  /**
+   * BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): the shared schedule, which outlasts a read that did not answer. It stops once the wallet request itself has a
+   * final result (the bridge then settles through the durable record below), when another run is shown or when the page unmounts.
+   */
   async function poll(eco: UniversalEcosystem, id: string) {
-    for (let i = 0; i < 20; i++) {
-      const observed = await universalObserve(eco, id);
-      if (!observed.ok) break;
-      if (visibleRun.current === id) accept(observed.value);
-      const last = observed.value.attempts.at(-1);
-      if (observed.value.verdict !== 'PENDING' || !last || !OBSERVABLE.includes(last.state)) break;
-      await new Promise(resolve => setTimeout(resolve, 2_000));
-    }
+    const shown = () => mountedRef.current && visibleRun.current === id, until = Date.now() + HELD_FOLLOW_MS;
+    following.current++;
+    await observeUntilSettled(async () => {
+      const observed = await universalObserve(eco, id); if (!observed.ok) throw new Error(observed.code);
+      if (shown()) accept(observed.value);
+      return observed.value;
+    }, value => value.verdict !== 'PENDING' || !OBSERVABLE.includes(value.attempts.at(-1)?.state ?? ''),
+    { active: () => shown() && Date.now() < until, timeoutMs: OBSERVATION_TIMEOUT_MS, transient: observationTransient }).catch(() => undefined).finally(() => { following.current--; });
   }
   async function observe() { await operation(async () => {
     if (!record) throw new Error('UNIVERSAL_RUN_MISSING');
@@ -339,6 +345,7 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
     let prepared = false, handedOff = false, attemptId = '';
     try {
       await validateSession();
+      assertFloFiReviewTime(provider, current.review.expiresAt, current.review.deadlines.quoteExpiresAt);
       const begun = unwrap(await universalBegin('EVM', id, connected.account, snapshot, current.review.commitment, automationId));
       acceptCurrent(begun.record); prepared = true; attemptId = begun.attempt.attemptId; diagnostic.attemptId = attemptId;
       if (begun.ecosystem !== 'EVM') throw new Error('UNIVERSAL_TRANSACTION_ARTIFACT_CHANGED');
@@ -441,7 +448,8 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
       const recorded = await universalWalletFailure('SOLANA', current.id, { attemptId: begun.attempt.attemptId, invoked: true,
         calls: [{ method: 'solana:signTransaction', error: errorValue(cause) }], code });
       if (recorded.ok) accept(recorded.value);
-      throw new Error(code, { cause });
+      // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): FloFi Wallet's own reason is shown as it is; the run records this flow's closed wallet code.
+      throw new Error(floFiWalletCodeOf(cause) ?? code, { cause });
     } finally { setSigning(false); }
     accept(unwrap(await universalSubmit(current.id, signed)));
     await poll('SOLANA', current.id);
@@ -481,7 +489,7 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
     void refreshRuns(eco);
   }); }
   // BUILD-FLOFI-EXECUTION-UX-RELIABILITY-001 (EXEC-02): a settling run follows the worker's reconciliation from its durable record (no chain read).
-  useSettlementSync({ record, busy: () => busyRef.current, epoch: () => operationEpoch.current, visible: () => visibleRun.current,
+  useSettlementSync({ record, busy: () => busyRef.current || following.current > 0, epoch: () => operationEpoch.current, visible: () => visibleRun.current,
     read: shown => universalStatus(ecosystemOfRecord(shown), shown.id), accept });
   return <Context.Provider value={{ available, availabilityKnown, executionEnabled, details, ecosystem, owner, destinationWallet, record, discovery, busy, signing, error, correlationId, retired, destinationRetired, recovered, runs,
     signedIn, connect, signIn, discover, simulate, refresh, review, execute, observe, open, loadRuns, switchNetwork,

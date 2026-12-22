@@ -12,9 +12,10 @@ import { swapWalletRequestMatches, ownerBoundSwapReview, swapProfile } from '../
 import { injected, useBuild009Wallet } from './build009-wallet-store';
 import { useWorkflow } from './workflow-store';
 import { watchWalletResponse } from './wallet-request-lifecycle';
-import { bindFloFiSigning, usesFloFiWallet } from '../wallet/flofi-wallet-channel';
+import { assertFloFiReviewTime, bindFloFiSigning, usesFloFiWallet } from '../wallet/flofi-wallet-channel';
 import { floFiWalletMessage, PRE_SIGNATURE_CODES, signingContextOf } from '../wallet/flofi-signing';
-import { OBSERVATION_TIMEOUT_MS, observeUntilSettled } from '../domain/observation-schedule';
+import { OBSERVATION_TIMEOUT_MS, observationTransient, observeUntilSettled } from '../domain/observation-schedule';
+import { useDurableRecordSync } from './settlement-sync';
 import { gaslessUnsettled } from '../domain/gas-payment';
 import { createJourney, reportJourney, type Journey } from '../domain/journey-metrics';
 import { editorStorage, readPersistedEditor } from '../domain/editor-persistence';
@@ -38,6 +39,46 @@ export const publicRunInProgress = (run: Pick<PublicRun, 'outcome' | 'attempts'>
  * FAILED attempt that is not final (0x said "failed" before the signed deadline) is still followed until the server makes it final.
  */
 const gaslessSettled = (run: PublicRun) => Boolean(run.divergence || run.outcome) || !gaslessUnsettled(run.gasless?.at(-1));
+/**
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): whether following the run's latest request can stop. A swap whose receipt confirmed is not finished: FloFi
+ * still records what it spent and received (until then an owner-bound network's card reads "in progress"). The follow used to stop there, and was never
+ * resumed after a reload, so a swap the worker then reconciled, and Telegram reported, stayed as it was on the page. A confirmed approval does end its own
+ * follow: the swap after it is a separate wallet request the owner starts.
+ */
+export const publicFollowSettled = (run: PublicRun): boolean => {
+  const last = run.attempts.at(-1);
+  return gaslessSettled(run) && (Boolean(run.divergence || run.outcome) || !last || !(['HASH', 'PENDING'].includes(last.state) || last.step === 'swap' && last.state === 'CONFIRMED'));
+};
+/**
+ * Whether the durable record can still change without a new wallet request: the worker keeps observing the submitted ones (`swapNeedsObservation` in
+ * backend/flows.ts), and a request whose hash the record does not have yet gets it from this browser, another tab or FloFi's own broadcast.
+ */
+export const publicSyncDue = (run: PublicRun): boolean => !publicFollowSettled(run)
+  || !run.divergence && !run.outcome && ['PREPARED', 'UNKNOWN'].includes(run.attempts.at(-1)?.state ?? '');
+/** The hash the wallet gave this browser for the run's latest request, when the record shown or read does not have it yet. */
+export function savedPublicHash(run: PublicRun): string | null {
+  const last = run.attempts.at(-1);
+  if (!last || !['PREPARED', 'UNKNOWN'].includes(last.state)) return null;
+  try { const hash = localStorage.getItem(KEY + ':' + last.attemptId); return hash && /^0x[0-9a-f]{64}$/.test(hash) ? hash : null; } catch { return null; }
+}
+/**
+ * The durable record, after recording a saved hash it lacks (the answer of its first report was lost: the tab was suspended, the network dropped). It reads
+ * and records what the wallet already returned; nothing is signed or sent, and the record accepts the same hash twice.
+ */
+async function recordedRun(id: string) {
+  const result = await publicStatus(id), hash = result.ok ? savedPublicHash(result.value) : null;
+  if (!result.ok || !hash) return result;
+  const reported = await publicReport(id, result.value.attempts.at(-1)!.attemptId, { kind: 'HASH', txHash: hash });
+  return reported.ok ? reported : result;
+}
+const REQUEST_RANK: Readonly<Record<string, number>> = { PREPARED: 0, UNKNOWN: 1, HASH: 2, PENDING: 2 };
+/** Whether `incoming` is an older record of the run already shown (an answer that arrived late): it never replaces the newer one. */
+export function publicRunRegresses(shown: PublicRun, incoming: PublicRun): boolean {
+  if (shown.outcome && !incoming.outcome || shown.divergence && !incoming.divergence) return true;
+  if (incoming.attempts.length !== shown.attempts.length) return incoming.attempts.length < shown.attempts.length;
+  const rank = (run: PublicRun) => { const last = run.attempts.at(-1); return last ? REQUEST_RANK[last.state] ?? 3 : -1; };
+  return rank(incoming) < rank(shown) || (incoming.gasless?.length ?? 0) < (shown.gasless?.length ?? 0);
+}
 const sameWorkflow = (a: unknown, b: unknown) => { try { return JSON.stringify(a) === JSON.stringify(b); } catch { return false; } };
 type Store = { readonly available: boolean;
   /** BUILD-BASE-001: whether this instance serves a catalog network's mainnet swaps (live or the MOCKED loopback harness). */
@@ -182,17 +223,9 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
       if (!cancelled) setAvailability({ ...result, known: true });
     }).catch(() => { if (!cancelled) setAvailability(value => ({ ...value, known: true })); });
     const id = localStorage.getItem(KEY);
-    if (id) publicStatus(id).then(async result => {
+    if (id) recordedRun(id).then(result => {
       if (cancelled || !result.ok) return;
-      let recovered = result.value;
-      const last = recovered.attempts.at(-1);
-      if (last && ['PREPARED', 'UNKNOWN'].includes(last.state)) {
-        const hash = localStorage.getItem(KEY + ':' + last.attemptId);
-        if (hash && /^0x[0-9a-f]{64}$/.test(hash)) {
-          const reported = await publicReport(id, last.attemptId, { kind: 'HASH', txHash: hash });
-          if (reported.ok) recovered = reported.value;
-        }
-      }
+      const recovered = result.value;
       if (!cancelled) {
         // A finished or never-executed run stays in the Dashboard; a new visit does not put it back on the Canvas. P0 hotfix (execution
         // continuity): when the Canvas this browser remembered is exactly that run's workflow, its final result is shown again (observation only).
@@ -208,8 +241,7 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
         setRun(recovered); setRecoveryOnly(true);
         // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: a run that came back with a submitted transaction keeps being followed (read-only observe; nothing
         // is signed, submitted or retried), instead of waiting for "Check result" or the worker's backoff.
-        const gaslessFollowed = gaslessUnsettled(recovered.gasless?.at(-1));
-        if (gaslessFollowed || ['HASH', 'PENDING'].includes(recovered.attempts.at(-1)?.state ?? '')) {
+        if (!publicFollowSettled(recovered)) {
           // Applied only while that run is still the page's run: a newer simulation is never replaced by an older run's observation.
           const sameRun = (current: PublicRun | null) => current?.quote.executionId === id;
           let following = true;
@@ -217,8 +249,7 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
             const observed = unwrap(await publicObserve(id));
             if (!cancelled) setRun(current => { following = sameRun(current); return following ? observed : current; });
             return observed;
-          }, observed => gaslessFollowed ? gaslessSettled(observed) : Boolean(observed.divergence || observed.outcome) || (observed.attempts.at(-1)?.state !== 'PENDING' && observed.attempts.at(-1)?.state !== 'HASH'),
-          { active: () => !cancelled && following, timeoutMs: OBSERVATION_TIMEOUT_MS })).catch(() => undefined);
+          }, publicFollowSettled, { active: () => !cancelled && following, timeoutMs: OBSERVATION_TIMEOUT_MS, transient: observationTransient })).catch(() => undefined);
         }
       }
     }).catch(() => undefined);
@@ -266,6 +297,8 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
   }), [guarded, run, retired]);
   const observe = useCallback(() => guarded('Checking transaction', async () => {
     if (!run) throw new Error('EXECUTION_NOT_FOUND');
+    // A request whose hash only this browser holds is recorded first: without it there is nothing to observe.
+    if (savedPublicHash(run)) setRun(unwrap(await recordedRun(run.quote.executionId)));
     setRun(unwrap(await publicObserve(run.quote.executionId)));
   }), [guarded, run]);
   // Switching only asks the wallet to move to the quoted (else the authored) swap's chain; it never signs or sends.
@@ -293,7 +326,7 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
     journey.mark('authorize_clicked', startedAt);
     journey.describe({ wallet: usesFloFiWallet(account) ? 'privy-embedded' : 'external' });
     const finish = (outcome: Parameters<typeof journey.event>[0]) => reportJourney(journey.event(outcome));
-    const acceptCurrent = (value: PublicRun) => setRun(shown => shown?.quote.executionId === id ? value : shown);
+    const acceptCurrent = (value: PublicRun) => setRun(shown => shown?.quote.executionId === id && !publicRunRegresses(shown, value) ? value : shown);
     const report = async (kind: 'REJECTED' | 'ABANDONED') => {
       try { const result = await publicReportGasless(id, attempt.attemptId, { kind }); if (result.ok) acceptCurrent(result.value); } catch { /* nothing was submitted either way */ }
     };
@@ -337,7 +370,7 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
         const observed = unwrap(await publicObserve(id)); acceptCurrent(observed);
         if (observed.outcome) { journey.mark('confirmation'); journey.mark('reconciliation'); }
         return observed;
-      }, gaslessSettled, { active: () => mountedRef.current, timeoutMs: OBSERVATION_TIMEOUT_MS }));
+      }, gaslessSettled, { active: () => mountedRef.current, timeoutMs: OBSERVATION_TIMEOUT_MS, transient: observationTransient }));
       finish(followed.value?.outcome ? 'reconciled' : followed.value?.gasless?.at(-1)?.state === 'FAILED' ? 'failed' : 'in_progress');
     } catch (cause) { finish('in_progress'); throw new Error('SUBMISSION_RESULT_UNKNOWN', { cause }); }
   }, []);
@@ -354,6 +387,7 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
     if (!session) session = await wallet.connect();
     if (!session) throw new Error('WALLET_CONNECTION_REJECTED');
     if (session.chainId !== profile.chainHex) throw new Error('WRONG_WALLET_CHAIN');
+    assertFloFiReviewTime(provider, run.quote.expiresAt);
     if (run.quote.gas?.mechanism === 'ZEROX_GASLESS_SWAP') return executeGasless(run, provider, session.account, startedAt);
     const begun = await publicBegin(run.quote.executionId, session.account);
     if (!begun.ok) {
@@ -367,7 +401,7 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
     journey.mark('authorize_clicked', startedAt);
     journey.describe({ wallet: usesFloFiWallet(session.account) ? 'privy-embedded' : 'external' });
     const finish = (outcome: Parameters<typeof journey.event>[0]) => reportJourney(journey.event(outcome));
-    const acceptCurrent = (value: PublicRun) => setRun(current => current?.quote.executionId === run.quote.executionId ? value : current);
+    const acceptCurrent = (value: PublicRun) => setRun(current => current?.quote.executionId === run.quote.executionId && !publicRunRegresses(current, value) ? value : current);
     const clearSigning = () => setSigningAttempt(current => current === attempt.attemptId ? null : current);
     // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: `begin` saved exactly this run plus its new attempt, so the page shows it at once instead of a
     // status round trip (server actions run one at a time) before the wallet request. The next report returns the durable record.
@@ -436,13 +470,22 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
         if (state === 'CONFIRMED' || state === 'REVERTED') journey.mark('confirmation');
         if (observed.outcome) journey.mark('reconciliation');
         return observed;
-      // The same stopping rule as the follow after a reload: a hash without a receipt yet (HASH) keeps being followed.
-      }, observed => Boolean(observed.divergence || observed.outcome) || !['PENDING', 'HASH'].includes(observed.attempts.at(-1)?.state ?? ''),
-      { active: () => mountedRef.current, timeoutMs: OBSERVATION_TIMEOUT_MS }));
+      // The same stopping rule as the follow after a reload: a hash without a receipt yet (HASH) keeps being followed, and so does a confirmed swap
+      // until its result is recorded. A read that did not answer (the network, or the run held by the worker's own observation) does not end it.
+      }, publicFollowSettled, { active: () => mountedRef.current, timeoutMs: OBSERVATION_TIMEOUT_MS, transient: observationTransient }));
       const state = followed.value?.attempts.at(-1)?.state;
       finish(state === 'REVERTED' ? 'failed' : state === 'UNKNOWN' ? 'inconclusive' : followed.value?.outcome ? 'reconciled' : 'in_progress');
     } catch (cause) { finish('in_progress'); throw afterHash(cause); }
   }), [guarded, run, retired, wallet, executeGasless]);
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): the page's own follow is bounded, and one that ended (or never started: the tab was suspended while the wallet
+  // was open) left the last state on screen while the worker went on. The run's DURABLE record (`status`: no chain read, no observation) is re-read while
+  // the page is visible until it is final, so the card, the chat, progress and history show the result every other surface shows, without a manual check.
+  // A final answer also clears the notice of a request that could not complete. Nothing is observed, signed or submitted.
+  useDurableRecordSync<{ readonly id: string; readonly run: PublicRun }>({ record: run ? { id: run.quote.executionId, run } : null, busy: () => busyRef.current || signingAttempt !== null,
+    epoch: () => operationEpoch.current, visible: () => run?.quote.executionId ?? null, due: shown => Boolean(shown && followingRun !== shown.id && publicSyncDue(shown.run)),
+    adopt: (shown, incoming) => Boolean(shown && shown.id === incoming.id && publicSyncDue(shown.run) && !publicRunRegresses(shown.run, incoming.run)),
+    read: async shown => { const result = await recordedRun(shown.id); return result.ok ? { ok: true, value: { id: result.value.quote.executionId, run: result.value } } : { ok: false }; },
+    accept: ({ run: value }) => { setRun(value); if (!publicSyncDue(value)) setError(null); } });
   const signing = Boolean(signingAttempt && (run?.attempts.some(attempt => attempt.attemptId === signingAttempt) || run?.gasless?.some(attempt => attempt.attemptId === signingAttempt)));
   return <Context.Provider value={{ available, catalogAvailable, chainAvailable, availabilityKnown: availability.known, run, recoveryOnly, retired, busy, signing, error, following: Boolean(followingRun && followingRun === run?.quote.executionId),
     simulate, review, execute, observe, switchNetwork }}>{children}</Context.Provider>;

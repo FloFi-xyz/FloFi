@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** BUILD-FLOFI-MULTICHAIN-COVERAGE-001 (P03): FloFi Wallet (Privy) binds a universal router Solana-source bridge — Relay and Mayan. */
 import { describe, expect, it } from 'vitest';
+import { createMockedSolanaWallet } from '@defi-workflow-engine/reference-compiler';
 import { SOLANA_MAINNET } from '@defi-workflow-engine/workflow-contracts';
+import { solanaWire } from '../test-utils/solana-wire';
 import { parseSigningRequest, resolveManagedSigning, type ManagedSigningDeps } from './managed-signing';
 import { signingContextOf } from '../wallet/flofi-signing';
 
 const NOW = Date.parse('2026-12-15T12:00:00.000Z'), LATER = '2026-12-15T12:01:00.000Z', EARLIER = '2026-12-15T11:59:00.000Z';
-const OWNER = '7'.repeat(32) + 'abcd', OTHER = '8'.repeat(32) + 'efgh';
+const OWNER = createMockedSolanaWallet().owner, OTHER = createMockedSolanaWallet().owner, ACCOUNT = createMockedSolanaWallet();
 const RUN = 'xuni-' + 'a'.repeat(32);
-const MESSAGE = Uint8Array.from([0x80, 2, 0, 1, 3, ...new Array(96).fill(9)]);
+/** Mayan's message: the owner pays the fee, the one-use message account co-signs. Relay's has the owner alone. */
+const { message: MESSAGE } = solanaWire([OWNER, ACCOUNT.owner]), RELAY = solanaWire([OWNER]);
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
-/** A wire transaction: two signature slots (the owner's first), then the message. */
-const wire = (owner: number, cosigner: number) => Uint8Array.from([2, ...new Array(64).fill(owner), ...new Array(64).fill(cosigner), ...MESSAGE]);
-const RELAY_WIRE = wire(0, 0), MAYAN_WIRE = wire(0, 5);
+/** Mayan's wire transaction: two signature slots (the owner's first), then the message. */
+const wire = (owner: number, cosigner: number | Uint8Array) => Uint8Array.from([2, ...new Array(64).fill(owner), ...typeof cosigner === 'number' ? new Array<number>(64).fill(cosigner) : cosigner, ...MESSAGE]);
+const RELAY_WIRE = RELAY.wire, MAYAN_WIRE = wire(0, ACCOUNT.signMessage(MESSAGE));
 
 function record(provider: 'relay' | 'mayan', patch: Record<string, unknown> = {}, attempt: Record<string, unknown> = {}, reviewPatch: Record<string, unknown> = {}) {
   const unsigned = provider === 'mayan' ? MAYAN_WIRE : RELAY_WIRE;
@@ -20,7 +23,8 @@ function record(provider: 'relay' | 'mayan', patch: Record<string, unknown> = {}
     intent: { sourceChain: SOLANA_MAINNET, destinationChain: 'eip155:8453', slippageBps: 100 },
     route: { provider, sourceChain: SOLANA_MAINNET, depositor: OWNER, inputAmount: '100000000', expectedOutput: '99900000', minimumOutput: '98900000' },
     tokens: { input: { decimals: 6, symbol: 'USDC' }, output: { decimals: 6, symbol: 'USDC' } },
-    source: { ecosystem: 'SOLANA', message: b64(MESSAGE), messageHash: '0xm', unsignedTransaction: b64(unsigned) },
+    source: { ecosystem: 'SOLANA', message: b64(provider === 'mayan' ? MESSAGE : RELAY.message), messageHash: '0xm', unsignedTransaction: b64(unsigned),
+      ...provider === 'mayan' ? { mayan: { messageAccount: ACCOUNT.owner } } : {} },
     deadlines: { quoteExpiresAt: LATER }, feePolicy: { networkFeeUpperBound: '20000', networkFeeDecimals: 9, networkFeeSymbol: 'SOL' }, ...reviewPatch };
   return { id: RUN, owner: OWNER, verdict: 'PENDING', phase: 'AUTHORIZED', authorization: '0xc', review,
     attempts: [{ ecosystem: 'SOLANA', attemptId: `${RUN}.deposit.1`, state: 'PREPARED', reviewCommitment: '0xc', messageHash: '0xm', transactionHash: null, transaction: null, ...attempt }],
@@ -57,6 +61,15 @@ describe('FloFi Wallet signs universal Solana bridges (P03)', () => {
     // A dropped, altered or replaced co-signer signature is not the reviewed transaction.
     expect(await resolve(record('mayan'), wire(0, 0))).toEqual({ ok: false, code: 'FLOFI_WALLET_NO_MATCHING_REVIEW' });
     expect(await resolve(record('mayan'), wire(0, 6))).toEqual({ ok: false, code: 'FLOFI_WALLET_NO_MATCHING_REVIEW' });
+    // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P05): even a stored Review is not enough: the filled slot must be the named message account's valid signature.
+    for (const [signature, messageAccount] of [[new Uint8Array(64).fill(5), ACCOUNT.owner], [createMockedSolanaWallet().signMessage(MESSAGE), ACCOUNT.owner], [ACCOUNT.signMessage(MESSAGE), OTHER],
+      [ACCOUNT.signMessage(MESSAGE), OWNER], [new Uint8Array(64), ACCOUNT.owner]] as const) {
+      const bytes = wire(0, signature), source = { ecosystem: 'SOLANA', message: b64(MESSAGE), messageHash: '0xm', unsignedTransaction: b64(bytes), mayan: { messageAccount } };
+      expect(await resolve(record('mayan', {}, {}, { source }), bytes)).toEqual({ ok: false, code: 'FLOFI_WALLET_NO_MATCHING_REVIEW' });
+    }
+    // A co-signer the Review does not name never signs along.
+    expect(await resolve(record('mayan', {}, {}, { source: { ecosystem: 'SOLANA', message: b64(MESSAGE), messageHash: '0xm', unsignedTransaction: b64(MAYAN_WIRE) } }), MAYAN_WIRE))
+      .toEqual({ ok: false, code: 'FLOFI_WALLET_NO_MATCHING_REVIEW' });
   });
   it('shows the signed auction deadline and destination USDC refund terms', async () => {
     const { review } = record('mayan');
@@ -67,11 +80,12 @@ describe('FloFi Wallet signs universal Solana bridges (P03)', () => {
       { label: 'Refund network', value: 'Base' }, { label: 'Refund fee', value: '0.261922 USDC' }]));
   });
   it('refuses altered transactions: another message, or an owner slot already filled', async () => {
-    const altered = Uint8Array.from(MAYAN_WIRE); altered[altered.length - 1] = 1;
+    const altered = Uint8Array.from(MAYAN_WIRE); altered[altered.length - 2]! ^= 1;
     expect(await resolve(record('mayan'), altered)).toEqual({ ok: false, code: 'FLOFI_WALLET_NO_MATCHING_REVIEW' });
-    expect(await resolve(record('mayan'), wire(3, 5))).toEqual({ ok: false, code: 'FLOFI_WALLET_NO_MATCHING_REVIEW' });
+    expect(await resolve(record('mayan'), wire(3, ACCOUNT.signMessage(MESSAGE)))).toEqual({ ok: false, code: 'FLOFI_WALLET_NO_MATCHING_REVIEW' });
     // A Review whose own owner slot is not empty is never signable (the owner is the fee payer, slot 0).
-    expect(await resolve(record('relay', {}, {}, { source: { ecosystem: 'SOLANA', message: b64(MESSAGE), messageHash: '0xm', unsignedTransaction: b64(wire(3, 0)) } }), wire(3, 0)))
+    const filled = solanaWire([OWNER], { signatures: [new Uint8Array(64).fill(3)] }).wire;
+    expect(await resolve(record('relay', {}, {}, { source: { ecosystem: 'SOLANA', message: b64(RELAY.message), messageHash: '0xm', unsignedTransaction: b64(filled) } }), filled))
       .toEqual({ ok: false, code: 'FLOFI_WALLET_NO_MATCHING_REVIEW' });
   });
   it('refuses the wrong owner and wallets that are not this account\'s managed wallet', async () => {

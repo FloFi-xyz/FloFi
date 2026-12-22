@@ -15,6 +15,7 @@ import { HookHarness } from '../test-utils/hook-harness';
 import { createRobinhoodTransferChain, TRANSFER_OWNER, type TransferChain } from '../../e2e/robinhood-transfer-harness.mjs';
 import { createRobinhoodTransferService, type RobinhoodTransferService, type TransferRecord } from '../server/robinhood-transfer-service';
 import { OBSERVATION_DELAYS_MS } from '../domain/observation-schedule';
+import { registerFloFiSigningTarget } from '../wallet/flofi-wallet-channel';
 
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 type Observed = { ok: true; value: TransferRecord } | { ok: false; code: string };
@@ -244,6 +245,38 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: the transfer is followed
   });
 });
 
+describe('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): a transfer FloFi Wallet did not sign says that wallet\'s reason', () => {
+  /** The same MOCKED provider, whose one send is refused as an EIP-1193 wallet refuses it. */
+  const refusing = (code: number, message: string, floFi = true) => {
+    const { request } = f.provider as { request: (input: { method: string }) => Promise<unknown> };
+    const provider = { request: async (input: { method: string }) => { if (input.method !== 'eth_sendTransaction') return request(input); requests.push(input.method); throw Object.assign(new Error(message), { code }); } };
+    if (floFi) registerFloFiSigningTarget(provider);
+    f.provider = provider;
+  };
+  it.each([
+    ['confirmed too late', 4100, 'FLOFI_WALLET_REVIEW_EXPIRED', true, 'FLOFI_WALLET_REVIEW_EXPIRED'], ['its sign-in ended', 4100, 'FLOFI_WALLET_SIGN_IN_REQUIRED', true, 'FLOFI_WALLET_SIGN_IN_REQUIRED'],
+    ['the person cancelled', 4001, 'FLOFI_WALLET_REJECTED', true, 'TRANSFER_REJECTED'], ['another wallet refused', 4100, 'The requested account has not been authorized by the user.', false, 'TRANSFER_REJECTED'],
+  ] as const)('%s: nothing was sent, the run records it, and the same transfer can be prepared again', async (_name, code, message, floFi, shownCode) => {
+    refusing(code, message, floFi); await authorized(); await act(() => store.execute());
+    expect(store.error).toBe(shownCode);
+    // The run keeps its own closed code: the server accepts no other.
+    expect(store.record).toMatchObject({ notSubmitted: true, verdict: 'PENDING', error: 'TRANSFER_REJECTED', walletDiagnostic: { rejectionCode: code }, attempt: { transactionHash: null } });
+    expect(sends()).toBe(1); const refused = store.record!.id, nonce = store.record!.attempt!.nonce;
+    await act(() => store.recoverReview());
+    expect(store.error).toBeNull(); expect(store.record).toMatchObject({ recoveryOf: refused, attempt: null }); expect(store.record!.review.nonce).toBe(nonce);
+  });
+  it('too little of the Review left: said before the transfer reserves its transaction number; another wallet is not held to it', async () => {
+    for (const floFi of [true, false]) {
+      host.unmount(); host = new HookHarness(); values.clear(); f.calls.begin = 0;
+      if (floFi) registerFloFiSigningTarget(f.provider as object); else f.provider = { request: (f.provider as { request: unknown }).request };
+      await authorized();
+      vi.spyOn(Date, 'now').mockReturnValue(Date.parse(store.record!.review.expiresAt) - 25_000);
+      try { await act(() => store.execute()); } finally { vi.mocked(Date.now).mockRestore(); }
+      if (floFi) { expect(store.error).toBe('FLOFI_WALLET_REVIEW_EXPIRING'); expect(f.calls.begin).toBe(0); expect(store.record!.attempt).toBeNull(); } else expect(f.calls.begin).toBe(1);
+    }
+  });
+});
+
 describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: a reload with a submitted transfer resumes the follow', () => {
   it('reports the saved hash once, then follows read-only until reconciled; nothing is begun, handed off or sent', async () => {
     const { id, hash } = await sentBeforeReload();
@@ -334,6 +367,29 @@ describe('BUILD-V2-002: a confirmed transfer reaches the card without "Check sta
     expect(f.calls.observe).toBe(observed);
     expect(sends()).toBe(1);
     expect(f.calls).toMatchObject({ begin: 1, handoff: 1 });
+  });
+  it('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): sent, but its hash never reached this page: the worker finds it by its number and the page shows it by itself', async () => {
+    visiblePage(); await authorized();
+    // The wallet (or FloFi, for FloFi Wallet) sent it; only the answer was lost.
+    const { request } = f.provider as { request: (input: { method: string }) => Promise<unknown> };
+    f.provider = { request: async (input: { method: string }) => { const answer = await request(input); if (input.method === 'eth_sendTransaction') throw new Error('The connection was closed'); return answer; } };
+    await act(() => store.execute());
+    expect(store.error).toBe('TRANSFER_SUBMISSION_UNKNOWN_OBSERVE_EXISTING'); expect(store.record?.attempt).toMatchObject({ state: 'SUBMISSION_RESULT_UNKNOWN', transactionHash: null });
+    const id = store.record!.id, observed = f.calls.observe;
+    expect((await (f.service as RobinhoodTransferService).observe(id)).verdict).toBe('RECONCILED');
+    await until(() => store.record?.verdict === 'RECONCILED');
+    expect(store.record).toMatchObject({ id, verdict: 'RECONCILED' }); expect(store.error).toBeNull();
+    expect(f.calls.observe).toBe(observed); expect(sends()).toBe(1);
+  });
+  it('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): a hash whose report never arrived stays in this browser through every re-read', async () => {
+    visiblePage(); await authorized();
+    const service = f.service as RobinhoodTransferService, load = vi.fn(service.load);
+    f.service = { ...service, load, report: async () => { throw new Error('TRANSFER_SERVICE_UNAVAILABLE'); } };
+    await act(() => store.execute());
+    expect(store.error).toBe('TRANSFER_SUBMISSION_UNKNOWN_OBSERVE_EXISTING'); expect(store.record?.attempt?.transactionHash).toBeNull();
+    const saved = JSON.parse(values.get(POINTER)!) as { hash?: string }; expect(saved.hash).toMatch(/^0x[0-9a-f]{64}$/);
+    await until(() => load.mock.calls.length > 2);
+    expect(JSON.parse(values.get(POINTER)!)).toEqual({ id: store.record!.id, hash: saved.hash }); expect(sends()).toBe(1);
   });
   it('a hidden page does not read; it adopts the reconciled record once visible again', async () => {
     visiblePage();

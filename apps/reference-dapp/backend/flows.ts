@@ -350,10 +350,14 @@ const swapNeedsObservation = (value: unknown) => {
   const run = value as PublicRun, last = run.attempts.at(-1);
   // ADR-0010: a submitted 0x Gasless trade (or a failure not yet final) is observed by trade hash; a SIGNING attempt never is.
   if (!run.divergence && !run.outcome && gaslessNeedsObservation(run.gasless?.at(-1))) return true;
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): a swap whose receipt confirmed is observed until what it spent and received is recorded, on every network. The
+  // balance read after the receipt can fail once; the worker then never looked again on Base and Robinhood Chain, and the swap stayed unreconciled.
   return !run.divergence && !run.outcome && !!last && ((!!last.txHash && (last.state === 'HASH' || last.state === 'PENDING' ||
-    !!run.quote.ownerReview && last.state === 'CONFIRMED' && (last.step === 'swap' || last.nativeAfter === null))) ||
+    last.state === 'CONFIRMED' && (last.step === 'swap' || !!run.quote.ownerReview && last.nativeAfter === null))) ||
     !!run.quote.ownerReview && ['PREPARED', 'UNKNOWN'].includes(last.state));
 };
+/** BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): a reverted swap is final for its run, so its row names the failure (Telegram and a workflow run end on it). A reverted approval can be asked for again. */
+const swapReverted = (last: PublicRun['attempts'][number] | undefined) => last?.step === 'swap' && last.state === 'REVERTED' ? 'SUBMISSION_REVERTED' : null;
 /** ADR-0010: a 0x Gasless run's projected rows — its gasless attempts after the wallet-sent ones; the settlement hash once proven on chain. */
 const gaslessRows = (run: PublicRun) => (run.gasless ?? []).map(a => ({ attemptId: a.attemptId, step: 'SWAP', state: a.state, nonce: null, transactionHash: a.txHash,
   preparedAtBlock: a.preBlock, reconciled: !run.divergence && a.state === 'CONFIRMED' && run.outcome !== null }));
@@ -482,7 +486,7 @@ function catalogSwapFlow(network: CatalogNetworkRuntime): FlowDefinition {
       status: run.divergence ? 'DIVERGENT' : run.outcome ? 'RECONCILED' : gaslessLast ? gaslessLast.state : last ? last.state : run.reviewedManifestHash ? 'AUTHORIZED' : 'SIMULATED',
       provenance: run.quote.provenance === 'MOCKED' ? 'MOCKED' : 'PUBLIC_MAINNET',
       ownerAccount: last?.account ?? gaslessLast?.account ?? run.quote.ownerReview?.account ?? run.quote.gas?.owner ?? null, recoveryOf: null,
-      errorCode: run.divergence ?? gaslessFailure ?? null,
+      errorCode: run.divergence ?? gaslessFailure ?? swapReverted(last),
       needsObservation: observe, hasEvidence: evidence !== null,
       attempts: [...run.attempts.map(a => ({ attemptId: a.attemptId, step: a.step.toUpperCase(), state: a.state, nonce: a.tx.nonce ? BigInt(a.tx.nonce).toString() : null, transactionHash: a.txHash,
         preparedAtBlock: a.preBlock, reconciled: !run.divergence && a.state === 'CONFIRMED' &&

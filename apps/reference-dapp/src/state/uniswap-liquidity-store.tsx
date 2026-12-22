@@ -11,10 +11,12 @@ import { uniswapLiquidityBegin, uniswapLiquidityHandoff, uniswapLiquidityInvalid
 import { networkIdentity } from '../domain/network-registry';
 import type { UniswapLiquidityPrice, UniswapLiquidityRecord, UniswapWalletDiagnostic } from '../server/uniswap-liquidity-service';
 import { observeWalletNonce, refusalNote, walletNonceRefusal } from '../domain/wallet-nonce';
-import { bindFloFiSigning } from '../wallet/flofi-wallet-channel';
+import { assertFloFiReviewTime, bindFloFiSigning } from '../wallet/flofi-wallet-channel';
 import { floFiRefusalCode, liquiditySigningContext } from '../wallet/flofi-signing';
 import { UNISWAP_REFRESH_IN_PLACE, uniswapRunResumable } from '../domain/uniswap-liquidity-continuation';
-import { OBSERVATION_TIMEOUT_MS, observeUntilSettled } from '../domain/observation-schedule';
+import { OBSERVATION_TIMEOUT_MS, observationTransient, observeUntilSettled } from '../domain/observation-schedule';
+import { runSyncDue, SETTLING_ATTEMPT_STATES } from '../domain/settlement-sync';
+import { useRunRecordSync } from './settlement-sync';
 import { catalogLiquidity } from './capability-probe';
 import { deploymentCapability } from './capability-snapshot';
 
@@ -70,16 +72,18 @@ export function UniswapLiquidityProvider({ children }: { children: ReactNode }) 
   const { available, executionEnabled } = (servedCatalog?.catalog ? networks[servedCatalog.chain] : networks.testnet) ?? { available: false, executionEnabled: false };
   const latest = useRef(workflow); latest.current = workflow;
   const latestWallet = useRef(wallet); latestWallet.current = wallet;
-  const busyRef = useRef(false), operationEpoch = useRef(0);
+  const busyRef = useRef(false), operationEpoch = useRef(0), following = useRef(0);
   // The run currently shown (set with every record the store shows) and whether the provider is mounted: a follow applies only to its own run.
   const shownRun = useRef<string | null>(null), mountedRef = useRef(true);
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
   // A recovered run stays visible on the untouched template; any other workflow change retires its Review.
   const retired = Boolean(record && JSON.stringify(record.workflow) !== JSON.stringify(workflow) &&
     !(recovered && workflow.revision === 0 && workflow.nodes.every(n => n.actionType.startsWith('mock-'))));
-  function accept(value: UniswapLiquidityRecord) {
+  /** `reread`: the durable record read again (P11). Without a hash of its own it never erases the one only this browser holds. */
+  function accept(value: UniswapLiquidityRecord, reread = false) {
     shownRun.current = value.id; setRecord(value);
     const hash = value.attempts.at(-1)?.transactionHash;
+    if (reread && !hash) return;
     try { window.localStorage.setItem(KEY, JSON.stringify({ id: value.id, ...hash ? { hash } : {} })); } catch { /* The server run remains authoritative. */ }
   }
   useEffect(() => {
@@ -243,6 +247,7 @@ export function UniswapLiquidityProvider({ children }: { children: ReactNode }) 
     let prepared = false;
     try {
       await validateSession(null);
+      assertFloFiReviewTime(provider, record.review.expiresAt);
       const begun = unwrap(await uniswapLiquidityBegin(id, session.account, snapshot)); accept(begun.record); prepared = true;
       const tx = begun.transaction;
       if (!uniswapLiquidityWalletTransactionMatches(record.review, begun.attempt.step, tx)) throw new Error('UNISWAP_TRANSACTION_ARTIFACT_CHANGED');
@@ -290,19 +295,22 @@ export function UniswapLiquidityProvider({ children }: { children: ReactNode }) 
     }
     // BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: the shared observation schedule (domain/observation-schedule.ts: about four and a half minutes
     // instead of 20 × 2 s) with the same stopping rule, so a slow confirmation no longer ends in a manual check. Read-only (observe only); a result
-    // is applied only while this run is still the one shown (a newer run is never replaced) and the follow stops on unmount. As before, an
-    // unanswered observation ends it quietly and the manual check stays.
+    // is applied only while this run is still the one shown (a newer run is never replaced) and the follow stops on unmount.
+    // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): a read that did not answer no longer ends it.
     const shown = () => mountedRef.current && shownRun.current === id;
     // A thrown observation (a lost response, a network failure) ends the follow quietly too: the submitted request is never called "not sent"
     // and the manual check stays; each observation is bounded (`OBSERVATION_TIMEOUT_MS`).
+    following.current++;
     await observeUntilSettled(async () => {
-      const observed = await uniswapLiquidityObserve(id).catch(() => null);
-      if (!observed?.ok) return null;
+      const observed = await uniswapLiquidityObserve(id); if (!observed.ok) throw new Error(observed.code);
       if (shown()) accept(observed.value);
       return observed.value;
-    }, value => { const last = value?.attempts.at(-1); return !value || !last || !['SUBMITTING', 'SUBMISSION_RESULT_UNKNOWN', 'PENDING'].includes(last.state) || value.verdict !== 'PENDING'; },
-    { active: shown, timeoutMs: OBSERVATION_TIMEOUT_MS }).catch(() => undefined);
+    }, value => value.verdict !== 'PENDING' || !SETTLING_ATTEMPT_STATES.includes(value.attempts.at(-1)?.state ?? ''),
+    { active: shown, timeoutMs: OBSERVATION_TIMEOUT_MS, transient: observationTransient }).catch(() => undefined).finally(() => { following.current--; });
   }
+  // Once the page's own follow ended (or after a reload), the durable record the worker keeps settling is re-read until it is final.
+  useRunRecordSync<UniswapLiquidityRecord>({ record, busy: () => busyRef.current || following.current > 0, epoch: () => operationEpoch.current, visible: () => shownRun.current,
+    read: shown => uniswapLiquidityStatus(shown.id), accept: value => { accept(value, true); if (!runSyncDue(value)) setError(null); } });
   return <Context.Provider value={{ available, executionEnabled, record, busy, signing, error, retired, recovered, price, priceChain,
     requoted: requoted && requoted.runId === record?.id ? requoted : null, simulate, refresh, review, execute, observe, switchNetwork, fetchPrice }}>
     {signing && <WalletPendingNotice/>}

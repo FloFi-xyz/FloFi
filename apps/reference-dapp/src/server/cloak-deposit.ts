@@ -27,6 +27,9 @@ const ata = (owner: string, mint: string) => associatedTokenAddress(owner, mint,
 const minimum = (asset: ManagedDeposit['asset']) => asset === 'SOL' ? 10_000_000n : 1_000_000n;
 export type ManagedDeposit = {
   id: string; wallet: string; asset: typeof assets[number]; amount: string; commitment: string; expiresAt: number; feeLimit?: string;
+  /** BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P07): this Review counted what a token deposit costs when Cloak's relay cannot supply its lookup table: the SDK's own
+   * table (`LOOKUP_TABLE_COST`) and the pool's token account (`VAULT_RENT`). `feeLimit` stays the ceiling of the deposit transaction alone. */
+  setup?: true;
 };
 type Env = Readonly<Record<string, string | undefined>>;
 /** The browser sets a Review's deadline with its own clock (two minutes ahead). The server accepts a deadline up to one more minute away,
@@ -35,6 +38,10 @@ export const REVIEW_WINDOW_MS = 180_000;
 
 // A cheaper rent quote at Review must also lower the maximum debit permitted by simulation.
 const MAX_FEES = 2_816_560n;
+/** The rent of the pool's token account, which a token's first deposit creates. */
+export const VAULT_RENT = 2_039_280n;
+/** The most the SDK's own lookup table costs: the rent of its 56-byte header and 20 addresses, and the fee of its one signature. */
+export const LOOKUP_TABLE_COST = 5_735_040n + 5_000n;
 export function depositFeeLimit({ feeLimit }: ManagedDeposit) {
   if (feeLimit === undefined) return MAX_FEES;
   if (typeof feeLimit !== 'string' || !/^[1-9]\d{0,7}$/.test(feeLimit)) throw new Error('CLOAK_REVIEW_CHANGED');
@@ -44,18 +51,27 @@ export function depositFeeLimit({ feeLimit }: ManagedDeposit) {
 // A server review issued before the person clicks Authorize. The wallet session, tenant and origin are bound
 // without writing an account identifier or the wire transaction into the browser's review receipt.
 export function depositReceipt(review: ManagedDeposit, scope: readonly string[], env: Env, now = Date.now()): string {
-  const { id, wallet, asset, amount, commitment, expiresAt } = review;
+  const { id, wallet, asset, amount, commitment, expiresAt, setup } = review;
   if (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id) || !isStrictSolanaSigner(wallet) || !assets.includes(asset)
     || typeof amount !== 'string' || !/^[1-9]\d{0,18}$/.test(amount) || BigInt(amount) < minimum(asset) || BigInt(amount) >= 1n << 63n
     || typeof commitment !== 'string' || !/^[0-9a-f]{64}$/.test(commitment) || !BigInt('0x' + commitment) || BigInt('0x' + commitment) >= FIELD
-    || !Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt > now + REVIEW_WINDOW_MS)
+    || !Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt > now + REVIEW_WINDOW_MS
+    || setup !== undefined && (setup !== true || asset === 'SOL'))
     throw new Error('CLOAK_REVIEW_CHANGED');
   const key = Buffer.from(hkdfSync('sha256', walletSessionKey(env), 'flofi', 'flofi/cloak-deposit/v1', 32));
-  return createHmac('sha256', key).update(JSON.stringify([deploymentTenant(env), ...scope, PROGRAM, id, wallet, asset, amount, commitment, expiresAt, String(depositFeeLimit(review))])).digest('hex');
+  // Appended only when it was counted, so a receipt issued before this field existed stays valid.
+  return createHmac('sha256', key).update(JSON.stringify([deploymentTenant(env), ...scope, PROGRAM, id, wallet, asset, amount, commitment, expiresAt, String(depositFeeLimit(review)),
+    ...setup ? ['setup'] : []])).digest('hex');
 }
 export function matchesDepositReceipt(receipt: unknown, review: ManagedDeposit, scope: readonly string[], env: Env): boolean {
   return typeof receipt === 'string' && /^[a-f0-9]{64}$/.test(receipt) &&
     timingSafeEqual(Buffer.from(receipt), Buffer.from(depositReceipt(review, scope, env)));
+}
+
+/** Whether a deposit `validateCloakDeposit` accepted also creates the pool's token account, so its ceiling includes `VAULT_RENT`. */
+export function createsVault(base64: string): boolean {
+  const { staticKeys, instructions } = parseMessageV0(parseTransaction(fromBase64(base64, 1644)).message);
+  return staticKeys[instructions[1]!.programIdIndex] === ATA;
 }
 
 const isBudget = (actual: SolanaInstruction, expected: SolanaInstruction) =>
@@ -114,7 +130,7 @@ export async function validateCloakDeposit(base64: string, payer: string, review
         const create = instructions.shift()!;
         if ((review && !external) || create.data.length !== 1 || create.data[0] !== 0 ||
           !matchesAccounts(create, [payer, vault, authority, mint, SYSTEM, TOKEN_PROGRAM], [...readonly, mint])) return false;
-        vaultRent = 2_039_280n;
+        vaultRent = VAULT_RENT;
       }
     }
     if (!matchesAccounts(deposit, keys, readonly) || !isBudget(instructions.shift()!, setComputeUnitLimit(1_200_000))

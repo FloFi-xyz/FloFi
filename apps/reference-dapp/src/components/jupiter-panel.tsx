@@ -17,6 +17,7 @@ import { PendingExecutionNote, SolanaWalletGuardNote } from './execution-concurr
 import { DEFAULT_SLIPPAGE, slippageRangeMessage } from '../domain/slippage-policy';
 import { AppliedSlippageControls, appliedSlippageMessage, PriceDifferenceInput, SlippageChoices } from './price-difference-input';
 import { appliedSlippageCommand } from '../domain/applied-slippage';
+import { floFiWalletMessage } from '../wallet/flofi-signing';
 
 export function useJupiterSlippageChoices(input: SolanaSwapInput | null, scope: string) {
   const key = input?.network === 'Solana' ? JSON.stringify([scope, input.from, input.to, input.amount]) : null;
@@ -161,7 +162,7 @@ const mainnetMessages: Record<string, string> = { INSUFFICIENT_SOL: 'Your wallet
 function message(code: string | null | undefined, devnet: boolean): string | null {
   if (!code) return null;
   const suffix = code.replace(/^(JUPITER|DEVNET_SWAP)_/, '');
-  return (devnet ? devnetMessages : mainnetMessages)[suffix] ?? (devnet ? devnetMessages[code] : undefined) ?? shared[suffix] ?? shared[code] ?? null;
+  return (devnet ? devnetMessages : mainnetMessages)[suffix] ?? (devnet ? devnetMessages[code] : undefined) ?? shared[suffix] ?? shared[code] ?? floFiWalletMessage(code);
 }
 export function JupiterPanel({ view }: { view: 'simulate' | 'execute' }) {
   const { t: tr, language } = useLocale();

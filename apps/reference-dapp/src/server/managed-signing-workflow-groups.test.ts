@@ -37,7 +37,7 @@ async function solana(asset: 'SOL' | 'USDC' = 'USDC') {
     load: async (_flow, id) => id === RUN ? { run: { ...run, ...patch.run }, groups: [{ ...group, ...patch.group }] } : (() => { throw new Error('WORKFLOW_RUN_NOT_FOUND'); })(),
     managed: (ecosystem, address) => patch.managed !== false && ecosystem === 'solana' && address === owner, now: () => patch.now ?? NOW.getTime() });
   const request = (patch: Partial<Extract<ManagedSigningRequest, { ecosystem: 'solana' }>> = {}): ManagedSigningRequest =>
-    ({ ecosystem: 'solana', chain: 'solana:mainnet', address: owner, message: fromBase64(tx.message), ...patch });
+    ({ ecosystem: 'solana', chain: 'solana:mainnet', address: owner, message: fromBase64(tx.message), wire: fromBase64(tx.unsignedTransaction), ...patch });
   return { owner, recipients, tx, prepared: r.prepared as Prepared, validUntil: r.validUntil.getTime(), gate, request, context: solanaBatchSigningContext(RUN)! };
 }
 

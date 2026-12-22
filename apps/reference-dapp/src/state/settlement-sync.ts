@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 import { useEffect, useRef } from 'react';
-import { adoptSettlementRead, SETTLEMENT_SYNC_MS, settlementSyncDue, type SettlementRecord } from '../domain/settlement-sync';
+import { adoptRunRead, adoptSettlementRead, runSyncDue, SETTLEMENT_SYNC_MS, settlementSyncDue, type RunRecord, type SettlementRecord } from '../domain/settlement-sync';
 
 /**
  * BUILD-FLOFI-EXECUTION-UX-RELIABILITY-001 (EXEC-02): while the shown bridge run settles, re-read its DURABLE record (`read`: the store's status
@@ -16,6 +16,14 @@ import { adoptSettlementRead, SETTLEMENT_SYNC_MS, settlementSyncDue, type Settle
 export function useSettlementSync<T extends SettlementRecord>(input: DurableSyncInput<T>): void {
   useDurableRecordSync({ ...input, due: settlementSyncDue, adopt: adoptSettlementRead });
 }
+/**
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): the same durable re-read for a run whose submitted request the worker still settles. A page that stopped
+ * following it (its schedule ended, a read failed, the tab was suspended while the wallet was open, the page was reloaded) then shows the result Telegram
+ * and the history already show, without "Check status". `busy` also covers the page's own follow, which needs no second reader.
+ */
+export function useRunRecordSync<T extends RunRecord>(input: DurableSyncInput<T>): void {
+  useDurableRecordSync({ ...input, due: runSyncDue, adopt: adoptRunRead });
+}
 type DurableSyncInput<T extends { readonly id: string }> = {
   readonly record: T | null; readonly busy: () => boolean; readonly epoch: () => number; readonly visible: () => string | null | undefined;
   readonly read: (record: T) => Promise<{ readonly ok: true; readonly value: T } | { readonly ok: false } | null>; readonly accept: (value: T) => void;
@@ -29,25 +37,33 @@ export function useDurableRecordSync<T extends { readonly id: string }>(input: D
   readonly due: (record: T | null) => boolean; readonly adopt: (shown: T | null, incoming: T) => boolean;
 }): void {
   const latest = useRef(input); latest.current = input;
-  const due = input.due(input.record), id = input.record?.id ?? null;
+  const id = input.record?.id ?? null;
+  useVisiblePoll({ due: input.due(input.record), id, everyMs: SETTLEMENT_SYNC_MS, read: async stopped => {
+    const now = latest.current, shown = now.record;
+    if (now.busy() || !shown || shown.id !== id) return;
+    const epoch = now.epoch(), result = await now.read(shown).catch(() => null), current = latest.current;
+    if (stopped() || !result?.ok || current.epoch() !== epoch || current.visible() !== id || current.busy()) return;
+    if (current.adopt(current.record, result.value)) current.accept(result.value);
+  } });
+}
+/**
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): one read of what the page shows about `id`, every `everyMs` while the page is visible and at once when it
+ * comes back to the front (a phone suspends the page while the wallet or Telegram is open), never two at a time, and none once `due` ends.
+ */
+export function useVisiblePoll(input: { readonly due: boolean; readonly id: string | null; readonly everyMs: number; readonly read: (stopped: () => boolean) => Promise<void> }): void {
+  const latest = useRef(input.read); latest.current = input.read;
+  const { due, id, everyMs } = input;
   useEffect(() => {
     if (!due || !id || typeof document === 'undefined') return;
     let stopped = false, reading = false;
     const tick = async () => {
-      const now = latest.current, shown = now.record;
-      if (stopped || reading || document.visibilityState !== 'visible' || now.busy() || !shown || shown.id !== id) return;
+      if (stopped || reading || document.visibilityState !== 'visible') return;
       reading = true;
-      const epoch = now.epoch();
-      try {
-        const result = await now.read(shown).catch(() => null);
-        const current = latest.current;
-        if (stopped || !result?.ok || current.epoch() !== epoch || current.visible() !== id || current.busy()) return;
-        if (current.adopt(current.record, result.value)) current.accept(result.value);
-      } finally { reading = false; }
+      try { await latest.current(() => stopped); } catch { /* the next read decides */ } finally { reading = false; }
     };
-    const timer = window.setInterval(() => { void tick(); }, SETTLEMENT_SYNC_MS);
+    const timer = setInterval(() => { void tick(); }, everyMs);
     const visible = () => { if (document.visibilityState === 'visible') void tick(); };
     document.addEventListener('visibilitychange', visible);
-    return () => { stopped = true; window.clearInterval(timer); document.removeEventListener('visibilitychange', visible); };
-  }, [due, id]);
+    return () => { stopped = true; clearInterval(timer); document.removeEventListener('visibilitychange', visible); };
+  }, [due, id, everyMs]);
 }

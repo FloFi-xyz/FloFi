@@ -21,6 +21,8 @@ import { bindFloFiSigning } from '../wallet/flofi-wallet-channel';
 import { explicitSigningContext, floFiWalletMessage } from '../wallet/flofi-signing';
 import type { OrcaLiquidityRecord, OrcaPositionEntry } from '../server/orca-liquidity-service';
 import { deploymentCapability } from './capability-snapshot';
+import { HELD_FOLLOW_MS, OBSERVATION_TIMEOUT_MS, observationTransient, observeUntilSettled } from '../domain/observation-schedule';
+import { useRunRecordSync } from './settlement-sync';
 
 /**
  * BUILD-015 Orca liquidity on Solana Devnet; BUILD-SOLANA-MAINNET-001: the same flow on Solana mainnet-beta (real funds). The authored position's
@@ -87,7 +89,10 @@ export function SolanaLiquidityProvider({ children }: { children: ReactNode }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null), [recovered, setRecovered] = useState(false);
   const [enabled, setEnabled] = useState<Record<SolanaLiquidityNetwork, boolean>>({ 'Solana Devnet': false, Solana: false });
   const [signing, setSigning] = useState(false), [price, setPrice] = useState<PoolPrice | null>(null);
-  const mintSigner = useRef<PositionMintSigner | null>(null), busyRef = useRef(false), operationEpoch = useRef(0);
+  const mintSigner = useRef<PositionMintSigner | null>(null), busyRef = useRef(false), operationEpoch = useRef(0), following = useRef(0);
+  /** The run shown (a follow applies only to its own run) and whether the provider is mounted. */
+  const shownRun = useRef<string | null>(null), mountedRef = useRef(true);
+  useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
   // Post-#254 hotfix (the Uniswap pool's PR #254 fix, applied to Orca): an Orca pool step of a step-by-step sequence (Swap → Bridge → Orca Pool,
   // Bridge to Solana → Orca Pool) is simulated, reviewed and executed ALONE, like every other sequence runtime (`SEQUENCE_RUNTIMES`): the store's
   // `runtimeWorkflow` is that step (its amount bound to what the earlier step delivered) and, outside a sequence, the canonical workflow itself.
@@ -109,7 +114,7 @@ export function SolanaLiquidityProvider({ children }: { children: ReactNode }) {
   const pristineRecovery = recovered && workflow.revision === 0;
   const retired = Boolean(record && (JSON.stringify(record.review.workflow) !== JSON.stringify(workflow) && !pristineRecovery
     || bound && !orcaRunMatchesChoice(record, bound)));
-  function accept(value: OrcaLiquidityRecord) { setRecord(value); try { window.localStorage.setItem(key, JSON.stringify({ id: value.id, network: networkOfRecord(value) })); } catch { /* the server journal is authoritative */ } }
+  function accept(value: OrcaLiquidityRecord) { shownRun.current = value.id; setRecord(value); try { window.localStorage.setItem(key, JSON.stringify({ id: value.id, network: networkOfRecord(value) })); } catch { /* the server journal is authoritative */ } }
   useEffect(() => {
     let mounted = true;
     for (const name of ['Solana Devnet', 'Solana'] as const)
@@ -119,7 +124,7 @@ export function SolanaLiquidityProvider({ children }: { children: ReactNode }) {
       // A pointer written before BUILD-SOLANA-MAINNET-001 has no network: it is a Devnet run.
       const pointed: SolanaLiquidityNetwork = pointer?.network === 'Solana' ? 'Solana' : 'Solana Devnet';
       if (pointer && typeof pointer.id === 'string' && /^orcalp-[a-f0-9]{32}$/.test(pointer.id))
-        runtimes[pointed].status(pointer.id).then(result => { if (mounted && result.ok) { setRecord(result.value); setRecovered(true); } }).catch(() => undefined);
+        runtimes[pointed].status(pointer.id).then(result => { if (mounted && result.ok) { shownRun.current = result.value.id; setRecord(result.value); setRecovered(true); } }).catch(() => undefined);
     } catch { setError('ORCA_LIQUIDITY_RECOVERY_POINTER_INVALID'); }
     return () => { mounted = false; };
   }, []);
@@ -139,13 +144,20 @@ export function SolanaLiquidityProvider({ children }: { children: ReactNode }) {
   // The owner's positions are read for an authored position, and for a staged mainnet choice (its position must be found for this wallet).
   useEffect(() => { if (owner && (authored || stagedChoice)) refresh(owner).catch(() => undefined); }, [owner, authored, Boolean(stagedChoice), refresh]);
   async function poll(id: string, api: (typeof runtimes)[SolanaLiquidityNetwork]) {
-    for (let i = 0; i < 30; i++) {
-      const observed = await api.observe(id); if (!observed.ok) throw new Error(observed.code);
-      accept(observed.value);
-      if (!unresolved(observed.value)) return;
-      await new Promise(resolve => setTimeout(resolve, 2000));
-    }
+    // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): the shared schedule. It outlasts a read that did not answer and stops when another run is shown or the page unmounts.
+    const shown = () => mountedRef.current && shownRun.current === id, until = Date.now() + HELD_FOLLOW_MS;
+    following.current++;
+    try {
+      await observeUntilSettled(async () => {
+        const observed = await api.observe(id); if (!observed.ok) throw new Error(observed.code);
+        if (shown()) accept(observed.value);
+        return observed.value;
+      }, value => !unresolved(value), { active: () => shown() && Date.now() < until, timeoutMs: OBSERVATION_TIMEOUT_MS, transient: observationTransient });
+    } finally { following.current--; }
   }
+  // Once the page's own follow ended (or after a reload), the durable record the worker keeps settling is re-read until it is final.
+  useRunRecordSync<OrcaLiquidityRecord>({ record, busy: () => busyRef.current || following.current > 0, epoch: () => operationEpoch.current, visible: () => shownRun.current,
+    read: shown => runtimes[networkOfRecord(shown)].status(shown.id), accept: value => { accept(value); if (!unresolved(value)) { setError(null); if (owner) void refresh(owner).catch(() => undefined); } } });
   async function refreshPositions() { await operation(async () => { if (!owner) throw new Error('ORCA_LIQUIDITY_SOLANA_WALLET_SELECTION_REQUIRED'); await refresh(owner); }); }
   /** The current price of a cluster's pool (by default the authored position's): a draft on another cluster asks for its own. */
   async function fetchPrice(of: SolanaLiquidityNetwork = network): Promise<PoolPrice | null> {

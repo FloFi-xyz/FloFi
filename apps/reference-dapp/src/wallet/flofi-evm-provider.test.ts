@@ -134,6 +134,15 @@ describe('eth_sendTransaction', () => {
     expect(error).toMatchObject({ message: 'FLOFI_WALLET_SUBMISSION_UNKNOWN' });
     expect(error.code).toBeUndefined();
   });
+  it('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P08): confirmed after the Review\'s time: FloFi sent nothing and never will, so the attempt ends; only that exact answer says so', async () => {
+    const { provider, deps } = await connected({ broadcast: vi.fn(async () => ({ ok: false as const, code: 'FLOFI_WALLET_REVIEW_EXPIRED' })) as never });
+    expect(await failure(send(provider, {}))).toMatchObject({ code: 4100, message: 'FLOFI_WALLET_REVIEW_EXPIRED' });
+    expect(deps.broadcast).toHaveBeenCalledTimes(1);
+    for (const code of ['FLOFI_WALLET_REVIEW_EXPIRING', 'FLOFI_WALLET_ALREADY_SIGNED', 'FLOFI_WALLET_ACCOUNT_REQUIRED', 'FLOFI_WALLET_SUBMISSION_UNKNOWN', 'FLOFI_WALLET_SIGNER_MISMATCH']) {
+      const other = await connected({ broadcast: vi.fn(async () => ({ ok: false as const, code })) as never }), error = await failure(send(other.provider, {}));
+      expect(error.code, code).toBeUndefined(); expect(error.message, code).toBe('FLOFI_WALLET_SUBMISSION_UNKNOWN');
+    }
+  });
   it('refuses a read failure before signing as a refusal (nothing was signed)', async () => {
     const { provider, deps } = await connected({ pendingNonce: vi.fn(async () => ({ ok: false as const, code: 'FLOFI_WALLET_NETWORK_READ_FAILED' })) });
     expect(await failure(send(provider, {}))).toMatchObject({ code: 4100, message: 'FLOFI_WALLET_NETWORK_READ_FAILED' });

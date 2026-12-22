@@ -7,12 +7,14 @@
  * - `standard:connect` (silent included) returns the account's own managed address: connecting shares a public address the account
  *   already holds; nothing is signed.
  * - `solana:signTransaction` needs the reviewed run the store bound right before its single sign call (`bindFloFiSigning`). FloFi Wallet
- *   signs the exact v0 message after its server matched it to that run's PREPARED attempt; the result must be the same message with the
- *   owner's signature in the owner's own slot (slot 0, or slot 1 behind Pimlico's Kora fee payer, ADR-0010) and every other slot unchanged,
- *   or it is refused here. FloFi's own `submit` stays the only broadcaster and verifies it again.
+ *   signs the exact message, legacy or v0 as the Review holds it (BUILD-FLOFI-WALLET-PARITY-MASTER-001 P05), after its server matched it to
+ *   that run's PREPARED attempt; the result must be the same message with the owner's signature in the owner's own slot (slot 0, or slot 1
+ *   behind Pimlico's Kora fee payer, ADR-0010) and every other slot unchanged, or it is refused here. FloFi's own `submit` stays the only
+ *   broadcaster and verifies it again.
  * - `solana:signMessage`: FloFi's own Sign-In With Solana text only (FloFi Wallet and its relay refuse anything else).
  * - Errors: a cancel before Sign carries code 4001; a failure once FloFi Wallet may have signed never reads as a rejection.
  */
+import { parseSolanaWire, solanaSignerSlot } from '@defi-workflow-engine/reference-compiler';
 import { classifySigningFailure, FLOFI_WALLET_SOLANA_CHAIN } from './flofi-signing';
 import { registerFloFiSigningTarget, takeFloFiSigning, type FloFiWalletRequest } from './flofi-wallet-channel';
 import type { SolanaWalletAccount, SolanaWalletChain, StandardWallet } from './solana-wallet';
@@ -62,34 +64,12 @@ export function signedSameTransaction(unsigned: Uint8Array, signed: Uint8Array, 
   for (let i = 1; i < signed.length; i++) if ((i < start || i >= start + 64) && signed[i] !== unsigned[i]) return false;
   return true;
 }
-const ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
-/** A base58 public key's 32 bytes, or null (browser-safe: no Buffer). */
-function keyBytes(address: string): Uint8Array | null {
-  let n = 0n;
-  for (const char of address) { const digit = ALPHABET.indexOf(char); if (digit < 0) return null; n = n * 58n + BigInt(digit); }
-  const out = new Uint8Array(32);
-  for (let i = 31; i >= 0; i--) { out[i] = Number(n & 0xffn); n >>= 8n; }
-  return n === 0n ? out : null;
-}
 /**
- * The owner's signature slot in an unsigned v0 wire transaction: its index among the message's required signers (static keys come first in
- * signer order), or null when the owner is not a required signer of this message.
+ * The owner's own empty signature slot in an unsigned legacy or v0 wire transaction, or null: unreadable bytes, an unknown version, an owner that is not
+ * a required signer, or a slot that already holds a signature.
  */
 export function ownerSignerSlot(unsigned: Uint8Array, owner: string): number | null {
-  const count = slots(unsigned), key = keyBytes(owner);
-  if (count === null || !key) return null;
-  let at = 1 + 64 * count;
-  if (unsigned[at] !== 0x80) return null;
-  const required = unsigned[at + 1] ?? 0;
-  at += 4;
-  let keys = 0;
-  for (let shift = 0; shift < 21; shift += 7) { const byte = unsigned[at++]; if (byte === undefined) return null; keys |= (byte & 0x7f) << shift; if (!(byte & 0x80)) break; }
-  for (let i = 0; i < Math.min(required, keys, count); i++) {
-    const offset = at + 32 * i;
-    if (offset + 32 > unsigned.length) return null;
-    if (key.every((byte, k) => unsigned[offset + k] === byte)) return i;
-  }
-  return null;
+  try { return solanaSignerSlot(parseSolanaWire(unsigned), owner); } catch { return null; }
 }
 
 export function createFloFiSolanaWallet(address: string, name: string, deps: FloFiSolanaDeps): FloFiSolanaWallet {
@@ -118,7 +98,7 @@ export function createFloFiSolanaWallet(address: string, name: string, deps: Flo
         listeners.add(listener);
         return () => { listeners.delete(listener); };
       } },
-      'solana:signTransaction': { version: '1.0.0', supportedTransactionVersions: [0],
+      'solana:signTransaction': { version: '1.0.0', supportedTransactionVersions: ['legacy', 0],
         async signTransaction(...inputs: { account: SolanaWalletAccount; transaction: Uint8Array; chain?: string }[]) {
           // One transaction per request, bound to the reviewed run the store named right before this call.
           const signing = takeFloFiSigning(wallet);
@@ -129,10 +109,10 @@ export function createFloFiSolanaWallet(address: string, name: string, deps: Flo
           const chain = input.chain ?? 'solana:mainnet', unsigned = copy(input.transaction);
           // Solana mainnet only: a Devnet or Testnet transaction is refused before FloFi Wallet is asked anything.
           if (chain !== FLOFI_WALLET_SOLANA_CHAIN) throw new FloFiWalletStandardError('FLOFI_WALLET_NETWORK_UNSUPPORTED');
-          if (!unsigned || unsigned.length > 1_232 || slots(unsigned) === null) throw new FloFiWalletStandardError('FLOFI_WALLET_REQUEST_INVALID');
-          // The owner's own slot: the second behind Pimlico's Kora fee payer (ADR-0010), otherwise the first (the owner pays the fee), as before.
-          // FloFi Wallet's server already matched these exact bytes to the run's reviewed message for this owner.
-          const slot = ownerSignerSlot(unsigned, address) ?? 0;
+          // The owner's own slot: the second behind Pimlico's Kora fee payer (ADR-0010), otherwise the first (the owner pays the fee). A transaction
+          // that cannot be read, or that this owner does not sign, is refused here, before the run's single signature is claimed.
+          const slot = unsigned ? ownerSignerSlot(unsigned, address) : null;
+          if (!unsigned || slot === null) throw new FloFiWalletStandardError('FLOFI_WALLET_REQUEST_INVALID');
           let result: { signedTransaction?: unknown };
           try {
             result = await deps.request({ op: 'solana_sign_transaction', address, chain: FLOFI_WALLET_SOLANA_CHAIN, transaction: toBase64(unsigned), signing }) as typeof result;

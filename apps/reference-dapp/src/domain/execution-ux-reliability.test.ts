@@ -10,7 +10,7 @@ import { initialEditor } from './editor';
 import { createRouterNode } from './router-authoring';
 import { workflowProgressView } from './workflow-progress';
 import { EXECUTION_PHASE_LABEL, phaseCompletesStep, phaseLocksResubmission } from './execution-phase';
-import { adoptSettlementRead, settlementSyncDue, type SettlementRecord } from './settlement-sync';
+import { adoptRunRead, adoptSettlementRead, runSyncDue, settlementSyncDue, type RunRecord, type SettlementRecord } from './settlement-sync';
 import { executionQuestion, executionStatusAnswer, lifecycleRequest, type LifecycleView } from './conversation-lifecycle';
 import { translate } from '../i18n/translate';
 import { bounded, universalSimulationWalletsCurrent } from '../state/universal-router-store';
@@ -128,6 +128,25 @@ describe('EXEC-02: settlement sync re-reads only a settling run and never adopts
     const universal = { ...base, phase: 'DESTINATION_OBSERVED', source: { final: true }, destination: { final: false } };
     expect(adoptSettlementRead(universal, { ...universal, destination: { final: true } })).toBe(true);
     expect(adoptSettlementRead(universal, { ...universal, source: { final: false } })).toBe(false);
+  });
+  it('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): also while a request of its own (an approval, the deposit) was submitted without a result, never back to an earlier one', () => {
+    const at = (...states: string[]) => ({ ...base, phase: 'AUTHORIZED', source: null, attempts: states.map(state => ({ state })) });
+    for (const state of ['SUBMITTING', 'SUBMISSION_RESULT_UNKNOWN', 'PENDING']) expect(settlementSyncDue(at(state)), state).toBe(true);
+    for (const state of ['PREPARED', 'CONFIRMED', 'REVERTED', 'CANCELLED']) expect(settlementSyncDue(at(state)), state).toBe(false);
+    expect(settlementSyncDue({ ...at('PENDING'), verdict: 'NOT_EXECUTED' })).toBe(false); expect(settlementSyncDue(at('PENDING', 'CONFIRMED'))).toBe(false);
+    for (const [before, after] of [[['SUBMITTING'], ['PENDING']], [['PENDING'], ['SUBMISSION_RESULT_UNKNOWN']], [['PENDING'], ['CONFIRMED']], [['CONFIRMED'], ['CONFIRMED', 'PREPARED']]] as const) expect(adoptSettlementRead(at(...before), at(...after)), `${before} > ${after}`).toBe(true);
+    for (const [before, after] of [[['PENDING'], ['SUBMITTING']], [['CONFIRMED'], ['PENDING']], [['CONFIRMED', 'PENDING'], ['CONFIRMED']]] as const) expect(adoptSettlementRead(at(...before), at(...after)), `${before} > ${after}`).toBe(false);
+  });
+  it('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): a single-network run is re-read only while a submitted request has no result, and never replaced by an older record of it', () => {
+    const run = (state: string | null, over: Partial<RunRecord> = {}): RunRecord => ({ id: 'soltx-1', verdict: 'PENDING', attempt: state ? { state } : null, journal: { entries: [1, 2] }, observations: [1], ...over });
+    for (const state of ['SUBMITTING', 'SUBMISSION_RESULT_UNKNOWN', 'PENDING']) expect(runSyncDue(run(state)), state).toBe(true);
+    for (const idle of [null, undefined, run(null), run('PREPARED'), run('CANCELLED'), run('CONFIRMED'), run('PENDING', { verdict: 'RECONCILED' }), run('PENDING', { notSubmitted: true })]) expect(runSyncDue(idle)).toBe(false);
+    expect(runSyncDue({ id: 'baave-1', verdict: 'PENDING', attempts: [{ state: 'CONFIRMED' }, { state: 'PENDING' }] })).toBe(true);
+    const shown = run('PENDING');
+    for (const newer of [shown, run('CONFIRMED', { verdict: 'RECONCILED' }), run('PENDING', { journal: { entries: [1, 2, 3] } }), run('SUBMISSION_RESULT_UNKNOWN')]) expect(adoptRunRead(shown, newer)).toBe(true);
+    for (const older of [run('PENDING', { journal: { entries: [1] } }), run('PENDING', { observations: [] }), run('SUBMITTING'), run('PREPARED'), run('CONFIRMED', { id: 'soltx-2' })]) expect(adoptRunRead(shown, older)).toBe(false);
+    // Nothing replaces a final record.
+    expect(adoptRunRead(run('CONFIRMED', { verdict: 'RECONCILED' }), run('PENDING'))).toBe(false); expect(adoptRunRead(null, shown)).toBe(false);
   });
   it('never adopts a read of another owner, even for the same run id', () => {
     expect(adoptSettlementRead({ ...base, owner: '0xAa' }, { ...base, phase: 'DESTINATION_OBSERVED', owner: '0xbb' })).toBe(false);

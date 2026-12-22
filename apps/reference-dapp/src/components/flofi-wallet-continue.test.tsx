@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
+const nav = vi.hoisted(() => ({ pathname: null as string | null }));
+vi.mock('next/navigation', () => ({ usePathname: () => nav.pathname }));
 const ADDRESS = '0x' + '1'.repeat(40);
 async function load() {
   vi.resetModules();
@@ -43,5 +45,36 @@ describe('FloFi Wallet hint next to Authorize', () => {
     const locked = renderToStaticMarkup(createElement(FloFiWalletLockHint, { account: ADDRESS, issue: 'FLOFI_WALLET_LOCKED' }));
     expect(locked).toContain('role="status"');
     expect(locked).toContain('Unlock FloFi Wallet first, then authorize again.');
+  });
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): a stopped Authorize whose only way forward is signing in again carries that way.
+  it('offers "Sign in again" when Authorize stopped because Privy\'s session ended, and only then', async () => {
+    const { channel, FloFiWalletLockHint } = await load();
+    const { FloFiPrivyContext } = await import('../accounts/privy-context'), { LocaleProvider } = await import('../i18n/locale');
+    channel.markFloFiAccount(ADDRESS, true);
+    const hint = (privy: { ready: boolean; authenticated: boolean } | null, issue: string | null = 'FLOFI_WALLET_SIGN_IN_REQUIRED', path = '/app', language: 'EN' | 'PT' = 'EN') => { nav.pathname = path;
+      return renderToStaticMarkup(createElement(LocaleProvider, { initialLanguage: language, children: createElement(FloFiPrivyContext.Provider, { value: privy as never, children: createElement(FloFiWalletLockHint, { account: ADDRESS, issue }) }) })); };
+    const ended = { ready: true, authenticated: false }, link = '<a class="secondary" href="/login?reauth=1&amp;returnTo=';
+    expect(hint(ended)).toBe(`<p role="status" data-flofi-wallet-hint="issue">Sign in to FloFi again in this browser to use your FloFi wallet. Nothing was signed. ${link}%2Fapp">Sign in again</a></p>`);
+    expect(hint(ended, undefined, '/approve', 'PT')).toBe(`<p role="status" data-flofi-wallet-hint="issue">Entre no FloFi de novo neste navegador para usar sua carteira FloFi. Nada foi assinado. ${link}%2Fapprove">Entrar novamente</a></p>`);
+    // Privy only loading, signed in, absent, another reason or no stopped Authorize: today's hint, with no way out it does not need.
+    for (const [privy, issue] of [[{ ready: false, authenticated: false }, 'FLOFI_WALLET_SIGN_IN_REQUIRED'], [{ ready: true, authenticated: true }, 'FLOFI_WALLET_SIGN_IN_REQUIRED'], [null, 'FLOFI_WALLET_SIGN_IN_REQUIRED'],
+      [ended, 'FLOFI_WALLET_NOT_READY'], [ended, null]] as const) {
+      expect(hint(privy, issue)).toContain('<p class="canvas-sequence-note" role="status"');
+      expect(hint(privy, issue)).not.toContain('<a');
+    }
+    // Never for a wallet that is not FloFi's.
+    channel.markFloFiAccount(ADDRESS, false);
+    expect(hint(ended)).toBe('');
+  });
+});
+
+describe('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P09): the sign-in page, coming back', () => {
+  it('names a page this browser is on, and the server alone decides whether sign-in returns to it', async () => {
+    const { signInHref } = await load(), { safeReturnPath } = await import('../accounts/account-session');
+    expect(signInHref('/approve')).toBe('/login?returnTo=%2Fapprove');
+    expect(signInHref('/connections', true)).toBe('/login?reauth=1&returnTo=%2Fconnections');
+    const back = (path: string | null) => safeReturnPath(new URL(signInHref(path), 'https://flofi.test').searchParams.get('returnTo'));
+    for (const path of ['/app', '/app/dashboard/runs/base-swap-1', '/app/dashboard/runs/a%3Ab', '/approve', '/connections']) expect(back(path)).toBe(path);
+    for (const path of [null, '/mcp/approve', '/__engineering', '//evil.example', '/docs']) expect(back(path)).toBe('/app');
   });
 });

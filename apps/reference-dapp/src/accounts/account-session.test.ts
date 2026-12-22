@@ -86,4 +86,18 @@ describe('sign-in flow cookies', () => {
       .map(safeReturnPath)).toEqual(Array(7).fill('/app'));
     expect(['/app/x.y', '/board?next=a.b', '/app/v1.2/x'].map(safeReturnPath)).toEqual(['/app/x.y', '/board?next=a.b', '/app/v1.2/x']);
   });
+  it('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P09): returns to /approve and /connections as exact values only, through every way a sign-in carries its return', () => {
+    for (const page of ['/approve', '/connections']) {
+      expect(safeReturnPath(page)).toBe(page);
+      // Nothing under them, no query, no fragment, no look-alike, no other origin and no encoded spelling.
+      const refused = [`${page}/x`, `${page}/`, `${page}?x=1`, `${page}?`, `${page}#x`, `${page}#flofi_hs_${'A'.repeat(43)}`, `${page}d`, `/${page}`, `${page}/..`, `/x/..${page}`, `/.${page}`,
+        `/mcp${page}`, `${page} `, ` ${page}`, `${page}\n`, page.toUpperCase(), page.slice(1), `https://evil.example${page}`, `//evil.example${page}`, `/\\evil.example${page}`,
+        encodeURIComponent(page), `/%${page.charCodeAt(1).toString(16)}${page.slice(2)}`, `${page}%2Fx`, `${page}%3Fx=1`, `${page}%23x`, `${page}%00`, `/%2F${page.slice(1)}`, `/%2e${page}`, [page], { toString: () => page }];
+      expect(refused.map(safeReturnPath)).toEqual(refused.map(() => '/app'));
+      const oidc = newOidcFlow('google', null, 'sign-in', page);
+      expect(readOidcFlow(env, sealOidcFlow(env, oidc, 'flofi.xyz', now), now, 'flofi.xyz')?.returnTo).toBe(page);
+      const email = (returnTo: string) => readEmailFlow(env, sealEmailFlow(env, { challengeId: 'c'.repeat(32), intent: 'sign-in', returnTo }, 'flofi.xyz', now), now, 'flofi.xyz')?.returnTo;
+      expect([email(page), email(`${page}?x=1`)]).toEqual([page, '/app']);
+    }
+  });
 });

@@ -42,6 +42,11 @@ export const portuguesePrivy: Readonly<Record<string, string>> = {
   'Wallets created or imported in FloFi are not deleted: they stay with their provider and their funds are unchanged. Export them first if you want to keep using them elsewhere.':
     'As carteiras criadas ou importadas no FloFi não são apagadas: continuam no provedor e os fundos não mudam. Exporte-as antes se quiser continuar a usá-las em outro lugar.',
   'Authorize opens your FloFi wallet, where you confirm the exact transaction.': 'Autorizar abre sua carteira FloFi, onde você confirma a transação exata.',
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P09, P10): the way back to a FloFi wallet (/approve, /connections, the wallet selector, the header)
+  'Sign in to use your FloFi wallet': 'Entrar para usar sua carteira FloFi',
+  'Sign in again to use your FloFi wallet.': 'Entre novamente para usar sua carteira FloFi.',
+  'No browser wallet found. Sign in to use your FloFi wallet, or install a wallet extension and refresh.':
+    'Nenhuma carteira encontrada no navegador. Entre para usar sua carteira FloFi ou instale uma extensão de carteira e atualize a página.',
   // Messages (account-messages.ts, flofi-signing.ts, wallet-messages.ts)
   'This address is already one of your FloFi wallets, so it is not added again as an external wallet.': 'Este endereço já é uma das suas carteiras FloFi, por isso não é adicionado de novo como carteira externa.',
   'That name looks like part of a key. Choose a different name; nothing was saved.': 'Esse nome parece parte de uma chave. Escolha outro nome; nada foi salvo.',

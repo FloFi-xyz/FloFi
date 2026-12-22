@@ -5,21 +5,22 @@
  * the account host, the resolver (its matchers: `server/managed-signing-flows.test.ts`), the database and the network flow are doubles.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { erc7710 } from '@defi-workflow-engine/reference-compiler';
+import { createMockedSolanaWallet, erc7710 } from '@defi-workflow-engine/reference-compiler';
 import { memorySignerProvider } from '@defi-workflow-engine/reference-executor';
 import { ROUTER_NETWORK_OPTIONS, routerNetworksOf } from '../domain/router-authoring';
+import { solanaWire } from '../test-utils/solana-wire';
 import { backendFlowOf, classifySigningFailure, isWorkflowGroupFlow, requiresDeliveryRow, SIGNING_FLOWS, type SigningFlow } from '../wallet/flofi-signing';
 
 const f = vi.hoisted(() => ({ kind: 'embedded', rows: [] as { tenant: string; run: string; flow: string; owner: string }[], queries: [] as unknown[][], deliveries: [] as Record<string, unknown>[],
   delivery: null as string | null, wallets: [] as unknown[], claims: new Set<string>(), broadcasts: [] as unknown[][], order: [] as string[], owner: '',
-  ready: { ok: true, value: true } as unknown, asked: [] as unknown[][],
-  status: { universal: vi.fn(), router: vi.fn(), supply: vi.fn(), open: vi.fn(), position: vi.fn(), lending: vi.fn(), orca: vi.fn() } }));
+  ready: { ok: true, value: true } as unknown, asked: [] as unknown[][], sent: { kind: 'HASH' } as unknown, swapRun: 'earlier' as unknown, report: vi.fn(),
+  status: { universal: vi.fn(), router: vi.fn(), supply: vi.fn(), open: vi.fn(), position: vi.fn(), lending: vi.fn(), orca: vi.fn(), perps: vi.fn() } }));
 vi.mock('../server/conversation-scope', () => ({ currentConversationScope: async () => 's'.repeat(32) }));
 vi.mock('../server/session-principal', () => ({ requestOrigin: vi.fn(), currentSolanaSession: vi.fn(), currentWalletSession: vi.fn() }));
 vi.mock('../accounts/account-host', () => ({ currentAccountSession: async () => ({ accountId: 'account', sessionId: 'session' }),
   accountHost: async () => ({ privy: {}, store: { wallets: async () => f.wallets, consumeProof: async (digest: string) => { f.order.push('claim'); return !f.claims.has(digest) && Boolean(f.claims.add(digest)); } } }) }));
 vi.mock('../server/flow-runtime', async original => ({ ...await original<typeof import('../server/flow-runtime')>(), flowRuntimeKind: () => f.kind,
-  cloudFlow: async (flow: string, method: string, args: unknown[]) => { if (method === 'broadcastReady') { f.asked.push([flow, args]); return f.ready; } f.order.push('broadcast'); f.broadcasts.push([flow, method, args]); return { ok: true, value: { kind: 'HASH' } }; } }));
+  cloudFlow: async (flow: string, method: string, args: unknown[]) => { if (method === 'broadcastReady') { f.asked.push([flow, args]); return f.ready; } f.order.push('broadcast'); f.broadcasts.push([flow, method, args]); return { ok: true, value: f.sent }; } }));
 vi.mock('../server/platform-state-host', () => ({ platformStateHost: async () => ({ tenantId: 'tenant', db: { query: async (_sql: string, values: [string, string, string, string]) => {
   f.queries.push(values);
   const [tenant, run, flow, owner] = values;
@@ -39,32 +40,34 @@ vi.mock('./supply-action', () => ({ supplyStatus: f.status.supply }));
 vi.mock('./uniswap-liquidity-action', () => ({ uniswapLiquidityStatus: f.status.open, uniswapPositionStatus: f.status.position }));
 vi.mock('./solana-lending-action', () => ({ solanaLendingCall: f.status.lending }));
 vi.mock('./solana-mainnet-liquidity-action', () => ({ solanaMainnetLiquidityStatus: f.status.orca }));
+vi.mock('./jupiter-perps-action', () => ({ jupiterPerpsCall: f.status.perps }));
 vi.mock('./jupiter-action', () => ({ jupiterStatus: async () => ({ ok: true, value: 'earlier' }) }));
 vi.mock('./solana-transfer-action', () => ({ solanaTransferStatus: async () => ({ ok: true, value: 'earlier' }) }));
 vi.mock('./robinhood-transfer-action', () => ({ transferStatus: async () => ({ ok: true, value: 'earlier' }) }));
-vi.mock('./public-testnet-action', () => ({ publicStatus: async () => ({ ok: true, value: 'earlier' }) }));
+vi.mock('./public-testnet-action', () => ({ publicStatus: async () => ({ ok: true, value: f.swapRun }), publicReport: f.report }));
 const { floFiEvmBroadcast, floFiSigningGate } = await import('./flofi-wallet-action');
 const { loadSigningRun, managedOwnerDeliveryRefusal } = await import('./flofi-wallet-signing');
 
-const SOLANA = '7'.repeat(32) + 'abcd', keys = memorySignerProvider(), key = await keys.create('eip155');
+const SOLANA = createMockedSolanaWallet().owner, keys = memorySignerProvider(), key = await keys.create('eip155');
 const tx: erc7710.Eip1559 = { chainId: 8453n, nonce: 7n, maxPriorityFeePerGas: 1n, maxFeePerGas: 2n, gasLimit: 21_000n, to: '0x' + '2'.repeat(40), value: 1n, data: '0x' };
 const signature = await keys.signEvmDigest(key.ref, erc7710.bytesOf(erc7710.eip1559SigningHash(tx))), { raw } = erc7710.signedEip1559(tx, signature.yParity, signature.r, signature.s);
 const EVM = key.address.toLowerCase();
 const required = (Object.keys(SIGNING_FLOWS) as SigningFlow[]).filter(requiresDeliveryRow);
 const evmFlows = required.filter(flow => SIGNING_FLOWS[flow].ecosystem === 'evm');
-const runOf = (flow: SigningFlow) => SIGNING_FLOWS[flow].run.source.slice(1, -1).replace('[a-f0-9]{32}', 'a'.repeat(32));
+const runOf = (flow: SigningFlow) => SIGNING_FLOWS[flow].run.source.slice(1, -1).replace('[a-f0-9]{32}', 'a'.repeat(32)).replace('[0-9a-f]{24}', 'a'.repeat(24));
 const own = (flow: SigningFlow) => ({ tenant: 'tenant', run: runOf(flow), flow: backendFlowOf(flow), owner: f.owner });
 const use = (flow: SigningFlow) => { f.owner = SIGNING_FLOWS[flow].ecosystem === 'evm' ? EVM : SOLANA; };
 const request = (flow: SigningFlow) => SIGNING_FLOWS[flow].ecosystem === 'evm'
   ? { op: 'evm_sign_transaction', address: EVM, signing: { flow, runId: runOf(flow) }, tx: { from: EVM, to: '0x' + '2'.repeat(40), value: '0x1', data: '0x', chainId: '0x2105', nonce: '0x7', gas: '0x5208',
     maxFeePerGas: '0x2', maxPriorityFeePerGas: '0x1' } }
-  : { op: 'solana_sign_transaction', address: SOLANA, chain: 'solana:mainnet', signing: { flow, runId: runOf(flow) }, transaction: Buffer.from([1, ...new Array<number>(64).fill(0), 0x80, 1, 2, 3]).toString('base64') };
+  : { op: 'solana_sign_transaction', address: SOLANA, chain: 'solana:mainnet', signing: { flow, runId: runOf(flow) }, transaction: Buffer.from(solanaWire([SOLANA]).wire).toString('base64') };
 
 beforeEach(() => {
   vi.stubEnv('FLOFI_EXECUTION_PAUSED', 'false');
   f.kind = 'embedded'; f.rows = []; f.queries = []; f.deliveries = []; f.delivery = null; f.claims.clear(); f.broadcasts = []; f.order = []; f.ready = { ok: true, value: true }; f.asked = [];
   f.wallets = [{ id: 'evm', ecosystem: 'evm', address: EVM, origin: 'generated', provider: 'privy' }, { id: 'solana', ecosystem: 'solana', address: SOLANA, origin: 'generated', provider: 'privy' }];
   for (const status of Object.values(f.status)) status.mockReset().mockResolvedValue({ ok: true, value: 'record' });
+  f.sent = { kind: 'HASH' }; f.swapRun = 'earlier'; f.report.mockReset().mockImplementation(async () => { f.order.push('record'); return { ok: true, value: null }; });
 });
 afterEach(() => { vi.unstubAllEnvs(); });
 
@@ -76,6 +79,7 @@ describe('P05: the run of each flow is read through its own status action', () =
       : flow.startsWith('crosschain-router') ? ['router', [flow === 'crosschain-router' ? 'mainnet' : flow.slice('crosschain-router-'.length), id]] as const
       : flow.endsWith('-aave') ? ['supply', [id]] as const : flow.endsWith('-position') ? ['position', [id]] as const
       : flow === 'kamino-lending' ? ['lending', ['kamino-lend', 'status', [id]]] as const : flow === 'jupiter-lend' ? ['lending', ['jupiter-lend', 'status', [id]]] as const
+      : flow === 'jupiter-perps' ? ['perps', ['status', [id]]] as const
       : flow === 'orca-liquidity-mainnet' ? ['orca', [id]] as const : ['open', [id]] as const;
     expect(f.status[name].mock.calls).toEqual([args]);
     // No other flow's status is read, and the flow's own refusal is surfaced.
@@ -153,6 +157,31 @@ describe('P05: the broadcast of the signed bytes passes the same check again', (
     expect(f.order).toEqual(['delivery', 'claim', 'broadcast']);
     expect(await floFiEvmBroadcast(signing, raw)).toEqual({ ok: false, code: 'FLOFI_WALLET_ALREADY_SIGNED' });
     expect(f.broadcasts).toHaveLength(1);
+  });
+});
+
+describe('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): FloFi records the hash of a swap it sent for FloFi Wallet', () => {
+  const HASH = '0x' + 'c'.repeat(64), swapRun = { attempts: [{ attemptId: 'first' }, { attemptId: 'latest' }] };
+  it.each(['base-swap', 'arbitrum-swap', 'ethereum-swap', 'robinhood-swap'] as const)('%s: once, on the resolved attempt, after the single broadcast; a page that loses this answer still gets its result', async flow => {
+    use(flow); f.sent = { kind: 'HASH', hash: HASH }; f.swapRun = swapRun; const signing = { flow, runId: runOf(flow) };
+    expect(await floFiEvmBroadcast(signing, raw)).toEqual({ ok: true, value: { kind: 'HASH', hash: HASH } });
+    expect(f.report.mock.calls).toEqual([[runOf(flow), 'latest', { kind: 'HASH', txHash: HASH }]]); expect(f.order).toEqual(['claim', 'broadcast', 'record']);
+    // Refused the second time: neither sent nor recorded again.
+    expect(await floFiEvmBroadcast(signing, raw)).toEqual({ ok: false, code: 'FLOFI_WALLET_ALREADY_SIGNED' }); expect(f.report).toHaveBeenCalledTimes(1);
+  });
+  it('an unclear broadcast stays unknown, and a recording that fails never changes the answer', async () => {
+    use('base-swap'); f.swapRun = swapRun; f.sent = { kind: 'UNKNOWN', code: 'FLOFI_WALLET_BROADCAST_UNCONFIRMED' };
+    expect(await floFiEvmBroadcast({ flow: 'base-swap', runId: runOf('base-swap') }, raw)).toEqual({ ok: true, value: f.sent }); expect(f.report).not.toHaveBeenCalled();
+    for (const fail of [() => { throw new Error('EXECUTION_BUSY'); }, async () => ({ ok: false, code: 'ATTEMPT_STATE_INVALID' })]) {
+      f.claims.clear(); f.sent = { kind: 'HASH', hash: HASH }; f.report.mockImplementation(fail as never);
+      expect(await floFiEvmBroadcast({ flow: 'base-swap', runId: runOf('base-swap') }, raw)).toEqual({ ok: true, value: f.sent });
+    }
+    // Not even a record without attempts can.
+    f.claims.clear(); f.swapRun = 'unreadable'; expect(await floFiEvmBroadcast({ flow: 'base-swap', runId: runOf('base-swap') }, raw)).toEqual({ ok: true, value: f.sent });
+  });
+  it('a flow whose Review binds the nonce is observed by it, and is not recorded here', async () => {
+    use('base-mainnet-transfer'); f.sent = { kind: 'HASH', hash: HASH };
+    expect(await floFiEvmBroadcast({ flow: 'base-mainnet-transfer', runId: runOf('base-mainnet-transfer') }, raw)).toMatchObject({ ok: true }); expect(f.report).not.toHaveBeenCalled();
   });
 });
 

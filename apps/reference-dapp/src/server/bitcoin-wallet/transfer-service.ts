@@ -387,8 +387,9 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
       accountCheck(account);
       if (request.handoffId !== undefined && !/^apr_[a-z2-7]{26}$/.test(request.handoffId)) fail('HANDOFF_NOT_FOUND');
       if (request.wallet !== 'UNISAT' && request.wallet !== 'FLOFI_EMBEDDED') fail(`${X}_WALLET_UNSUPPORTED`);
-      // The FloFi (Privy) embedded Bitcoin wallet exposes only blind raw-hash signing in the pinned SDK: no transaction-level wallet confirmation and
-      // no documented signature encoding. Its spending path stays unavailable rather than being simulated as if it could execute.
+      // For the FloFi (Privy) embedded Bitcoin wallet the provider signs only an opaque 32-byte hash: it neither decodes the transaction nor shows its
+      // recipient, amount and fee, and its PSBT method refuses TEE wallets, which these are (checked with @privy-io/react-auth 3.54.0 and js-sdk-core
+      // 0.83.0 on 2026-12-22). Spending from it would be blind signing, so it stays unavailable rather than being simulated as if it could execute.
       if (request.wallet === 'FLOFI_EMBEDDED') fail('BITCOIN_WALLET_SIGNING_UNAVAILABLE');
       const owner = ownerAddress(request.owner);
       const recipient = parseBitcoinAddress(request.recipient) ?? fail('BITCOIN_ADDRESS_INVALID');

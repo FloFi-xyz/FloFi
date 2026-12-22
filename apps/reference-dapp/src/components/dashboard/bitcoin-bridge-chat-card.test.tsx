@@ -21,7 +21,7 @@ vi.mock('../../app/bitcoin-transfer-action', () => actions);
 const wallets = vi.hoisted(() => ({ bitcoinWalletList: vi.fn(), matchesUniSat: vi.fn(), signer: vi.fn() }));
 vi.mock('../../app/account-action', () => ({ bitcoinWalletList: wallets.bitcoinWalletList }));
 vi.mock('./bitcoin-wallet', () => ({ connectExternal: vi.fn(), matchesUniSat: wallets.matchesUniSat, uniSat: () => ({}), walletError: (cause: Error) => cause.message }));
-vi.mock('./bitcoin-send', () => ({ signer: wallets.signer, walletCode: () => 'BITCOIN_WALLET_REJECTED' }));
+vi.mock('./bitcoin-send', () => ({ signer: wallets.signer, walletCode: (cause: Error) => cause.message.startsWith('BITCOIN_') ? cause.message : 'BITCOIN_WALLET_REJECTED' }));
 
 const { BitcoinBridgeChatCard } = await import('./bitcoin-bridge-chat-card');
 const { BitcoinBridge } = await import('./bitcoin-bridge');
@@ -97,6 +97,40 @@ describe('Bitcoin-origin chat and Canvas card', () => {
     expect(textOf(tree)).toContain('Minimum to receive891 USDC');
     expect(button(tree, 'Approve and sign in UniSat')).toBeDefined();
     expect(wallets.signer).not.toHaveBeenCalled();
+  });
+
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P04): refusals that used to read "The bridge could not continue. Nothing new was signed."
+  it.each([
+    ['BITCOIN_WALLET_SIGNING_UNAVAILABLE', 'Bridging from the FloFi embedded Bitcoin wallet is not available yet. Use UniSat to bridge from Bitcoin.'],
+    ['BITCOIN_WALLET_PROOF_REQUIRED', 'Reconnect your Bitcoin wallet to use this address.'],
+  ])('a quote refused with %s says why', async (code, sentence) => {
+    const panel = () => BitcoinBridge({ owner: OWNER, currentPrivyToken: async () => 'token', request });
+    actions.bitcoinBridgeSimulate.mockResolvedValue({ ok: false, code });
+    host.render(panel); await settle();
+    (button(host.render(panel), 'Get quote')!.props.onClick as () => void)(); await settle();
+    expect(textOf(host.render(panel))).toContain(sentence);
+    expect(textOf(host.render(panel))).not.toContain('The bridge could not continue.');
+  });
+
+  it('says so when UniSat returned no signature, and when the deployment is paused at the send', async () => {
+    const panel = () => BitcoinBridge({ owner: OWNER, currentPrivyToken: async () => 'token', request });
+    const signPsbt = vi.fn<() => Promise<string>>();
+    wallets.signer.mockResolvedValue({ signPsbt });
+    actions.bitcoinBridgeSimulate.mockResolvedValue({ ok: true, value: record() });
+    actions.bitcoinBridgeReview.mockResolvedValue({ ok: true, value: record('AUTHORIZED') });
+    actions.bitcoinBridgeBegin.mockResolvedValue({ ok: true, value: { record: record('AWAITING_SIGNATURE'), psbtHex: '70736274ff', toSignInputs: [{ index: 0, address: OWNER }] } });
+    actions.bitcoinBridgeWalletFailure.mockResolvedValue({ ok: true, value: record() });
+    actions.bitcoinBridgeStatus.mockResolvedValue({ ok: true, value: record() });
+    const approve = async () => { (button(host.render(panel), 'Approve and sign in UniSat')!.props.onClick as () => void)(); await settle(); return textOf(host.render(panel)); };
+    host.render(panel); await settle();
+    (button(host.render(panel), 'Get quote')!.props.onClick as () => void)(); await settle();
+    signPsbt.mockResolvedValue('');
+    expect(await approve()).toContain('UniSat did not return a signed transaction. Nothing was sent.');
+    expect(actions.bitcoinBridgeWalletFailure).toHaveBeenCalledWith(record().id, 'BITCOIN_WALLET_SIGNING_FAILED');
+    expect(actions.bitcoinBridgeSubmit).not.toHaveBeenCalled();
+    signPsbt.mockResolvedValue('70736274ff00');
+    actions.bitcoinBridgeSubmit.mockResolvedValue({ ok: false, code: 'EXECUTION_PAUSED' });
+    expect(await approve()).toContain('New transactions are paused on FloFi right now. Nothing was sent.');
   });
 
   it('on the Canvas Simulate stage the Review continues to authorization instead of signing', async () => {
