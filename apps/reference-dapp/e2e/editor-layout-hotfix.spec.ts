@@ -111,7 +111,7 @@ async function assertSection(page: Page, section: EditorSection, width: number, 
 }
 
 for (const language of ['EN', 'PT'] as const) for (const viewport of VIEWPORTS) {
-  test(`Editor layout ${language} ${viewport.width}px light and dark: Review inside the Canvas frame, Assistant beside or below, readable cards, no broken titles`,
+  test(`Editor layout ${language} ${viewport.width}px light and dark: Review inside the Canvas frame, Assistant beside or below, readable cards, no broken titles`, { tag: '@rollback' },
     async ({ page }, testInfo) => {
       test.setTimeout(180_000);
       await page.setViewportSize(viewport);

@@ -68,8 +68,8 @@ paths and diff, and `python3 scripts/agent_guard.py domain <domain> --base origi
 That report is focused on the change (why the domain is selected, its tier, the
 touched modules with their suites and gaps, and totals for the rest); `--full`
 adds the complete contract. `impact` splits the selected domains into `must-review`
-and `dependency-only` tiers: batch the first tier first, and review or explicitly
-skip every listed specialist whatever its tier. A coverage.json edit selects only
+and `dependency-only` tiers. One round reviews the first tier and the `requiredBoundaries`
+in parallel; the `optional` ones join only when the diff changes something they use. A coverage.json edit selects only
 the module records that differ from the base revision's manifest; when that
 cannot be bounded every module is selected and the reasons say
 `manifest fallback:`. Details: [Claude Code guide](CLAUDE-CODE.md).
@@ -180,19 +180,12 @@ python3 -m unittest discover -s scripts -p 'test_governance_lite.py'
 python3 scripts/governance_lite.py
 ```
 
-Run focused Vitest suites during development. The normal workspace gates remain
-typecheck, lint, build, schema drift and unit tests. After building package exports:
-
-```sh
-pnpm test --reporter=default --reporter=json --outputFile=/tmp/flofi-agent-unit.json
-python3 scripts/agent_guard.py verify-results /tmp/flofi-agent-unit.json
-```
-
-Use disposable loopback PostgreSQL for `pnpm test:postgres` and the existing
-closed replay/fork and guarded browser runners for relevant integration changes.
-Never substitute public providers or wallet funds for a missing local fixture.
-The existing PostgreSQL CI run also emits JSON and runs
-`python3 scripts/agent_guard.py verify-results --stage postgres <report.json>`.
+Run only the Vitest suites and browser specs the change affects during development.
+CircleCI runs typecheck, lint, build, schema drift and the complete suites on every
+PR and verifies the required ones over their shard reports (`verify-results
+--shard-report`). Use disposable loopback PostgreSQL and the closed replay, fork and
+guarded browser runners to diagnose a concrete failure. Never substitute public
+providers or wallet funds for a missing local fixture.
 
 ## Automatic protection and evidence limits
 

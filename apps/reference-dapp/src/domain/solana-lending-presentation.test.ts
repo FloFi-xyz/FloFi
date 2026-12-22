@@ -172,6 +172,7 @@ describe('execution lifecycle, recovery, evidence and Dashboard mapping of a len
     expect(supply.operations.transaction!.values).toContainEqual({ label: 'Actually spent', value: '9.999999 USDC' });
     expect(supply.operations.transaction!.comparisons).toContainEqual({ label: 'Actually spent', planned: '10 USDC', actual: '9.999999 USDC' });
     expect(supply.details).toContainEqual({ label: 'Protocol', value: 'Kamino Lend', copy: false });
+    expect(supply.details).toContainEqual({ label: 'Market', value: 'Kamino Main Market · USDC', copy: false });
     const residual = settled('RESIDUAL_DEBT');
     const repay = projectExecutionEvidence(source(residual), projectExecutionLifecycle(residual.review.workflow as unknown as Workflow, context, source(residual)));
     expect(repay.operations.transaction).toMatchObject({ note: 'Not fully repaid: {0} {1} still owed', noteArgs: ['1', 'USDC'] });

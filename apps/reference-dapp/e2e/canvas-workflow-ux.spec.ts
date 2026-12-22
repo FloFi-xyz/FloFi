@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test';
 import { test, expect, installPassiveWallet, assertPassiveWallet, readWorkflowIr, sendChatCommand } from './fixtures';
 import { replayProviderLogos } from './asset-logo-replay';
 import { workflowOrder, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
-import { continueToBuilder, openBuilder, openEditorSection, useDockedToolbar, useToolbarRail, addCanvasStep } from './build-entry-navigation';
+import { continueToBuilder, openBuilder, openEditorSection, useDockedToolbar, useToolbarRail, addCanvasStep, openPickerNetworks, tokenPicker } from './build-entry-navigation';
 import { chooseLanguage } from './app-origin';
 const cards = (page: Page) => page.locator('.build-flow-surface .react-flow__node');
 const viewport = (page: Page) => page.locator('.build-flow-surface .react-flow__viewport');
@@ -114,7 +114,7 @@ async function toolbarGeometry(page: Page, name: string) {
 // the Canvas header and Duplicate / Delete float above the selected card (no separate utilities toolbar).
 // BUILD-FLOFI-UX-REFINEMENT-HISTORY-001 (intentional change): the docked row is now the default; the rail pass selects the rail explicitly (the same
 // geometry is checked in both layouts).
-for (const width of [1440, 1536, 1920]) test(`UX-008 every Canvas tool fits — rail by default, docked row in EN and PT — at ${width}px`, async ({ page, networkGuard }, testInfo) => {
+for (const width of [1440, 1536, 1920]) test(`UX-008 every Canvas tool fits — rail by default, docked row in EN and PT — at ${width}px`, { tag: '@rollback' }, async ({ page, networkGuard }, testInfo) => {
   await page.setViewportSize({ width, height: 1080 }); await open(page);
   await useToolbarRail(page);
   // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: Batch Payment joins the first group, after Send (authorized catalog entry).
@@ -179,8 +179,8 @@ test('UX-009 fits committed insertions 1–5; proposals and ordinary edits do no
   await expect(quoteNote).toHaveAttribute('title', /^CLOUD_RUNTIME_NOT_CONFIGURED · [a-f0-9-]{36}$/);
   expect(await viewport(page).getAttribute('style')).toBe(after);
   await cards(page).first().getByRole('button', { name: 'Select source token', exact: true }).click();
-  await page.getByRole('region', { name: 'Source token picker', exact: true }).locator('label:has(input[aria-label="WETH"])').click();
-  await page.getByRole('button', { name: 'Hide token picker', exact: true }).click();
+  await tokenPicker(page).getByRole('group', { name: 'Common tokens', exact: true }).getByRole('button', { name: 'WETH', exact: true }).click();
+  await expect(tokenPicker(page)).toHaveCount(0);
   expect(await viewport(page).getAttribute('style')).toBe(after);
   // P0 approved UX (board 04): the zoom slider is gone; Zoom in (+) still stops at the engine's maximum, 1.4.
   const zoomIn = page.locator('.build-flow-surface .canvas-navigator').getByRole('button', { name: 'Zoom in', exact: true });
@@ -250,30 +250,29 @@ test('Bridge picker searches independent Arbitrum and Robinhood catalogs and aut
   await addCanvasStep(page, 'bridge');
   const card = cards(page).last();
   await card.getByRole('button', { name: 'Configure source asset', exact: true }).click();
-  let picker = page.getByRole('region', { name: 'Source bridge picker', exact: true });
-  await picker.getByRole('button', { name: 'Arbitrum', exact: true }).click();
+  const picker = tokenPicker(page);
+  await (await openPickerNetworks(picker)).getByRole('menuitemradio', { name: 'Arbitrum', exact: true }).click();
   await expect(picker.getByRole('searchbox', { name: 'Search Arbitrum tokens', exact: true })).toBeVisible();
-  await expect(picker.getByRole('button', { name: 'Arbitrum', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  const columns = await picker.locator('.composer-bridge-picker-column').evaluateAll(nodes => nodes.map(n => { const r = n.getBoundingClientRect(); return { x: r.x, y: r.y, right: r.right, width: r.width }; }));
-  expect(columns).toHaveLength(2); expect(columns[1]!.x).toBeGreaterThanOrEqual(columns[0]!.right); expect(columns[0]!.y).toBeCloseTo(columns[1]!.y, 0);
-  expect(columns.every(column => column.width > 100)).toBe(true);
-  expect((await picker.boundingBox())!.height).toBeLessThan(350);
+  await expect(picker.getByRole('button', { name: 'Source network picker: Arbitrum', exact: true })).toBeVisible();
+  // The selector stays inside the Canvas it opened over.
+  const canvas = (await page.locator('.build-flow-surface').boundingBox())!, bounds = (await picker.boundingBox())!;
+  expect(bounds.x).toBeGreaterThanOrEqual(canvas.x - 1); expect(bounds.x + bounds.width).toBeLessThanOrEqual(canvas.x + canvas.width + 1);
+  expect(bounds.y).toBeGreaterThanOrEqual(canvas.y - 1); expect(bounds.y + bounds.height).toBeLessThanOrEqual(canvas.y + canvas.height + 1);
   await expect(picker.locator('.brand-icon').first()).toBeVisible();
-  await picker.locator('label:has(input[aria-label="WETH"])').click();
+  await picker.getByRole('button', { name: 'WETH', exact: true }).first().click();
   await page.screenshot({ path: testInfo.outputPath('bridge-arbitrum-source.png') });
   await card.getByRole('button', { name: 'Configure destination asset', exact: true }).click();
-  picker = page.getByRole('region', { name: 'Destination bridge picker', exact: true });
-  await picker.getByRole('button', { name: 'Robinhood Chain', exact: true }).click();
+  await (await openPickerNetworks(picker)).getByRole('menuitemradio', { name: 'Robinhood Chain', exact: true }).click();
   const search = picker.getByRole('searchbox', { name: 'Search Robinhood Chain tokens', exact: true });
   await expect(search).toBeVisible();
   await search.fill('Tesla');
   await expect(picker.getByRole('list', { name: 'Robinhood Chain token results', exact: true })).toContainText('TSLA');
-  await expect(picker.getByRole('radio', { checked: true })).toHaveCount(0);
+  await expect(picker.getByRole('list', { name: 'Robinhood Chain token results', exact: true }).getByRole('button', { pressed: true })).toHaveCount(0);
   await search.fill('');
-  await picker.locator('label:has(input[aria-label="ETH"])').click();
+  await picker.getByRole('button', { name: 'ETH', exact: true }).first().click();
   await expect(card.getByRole('button', { name: 'Configure source asset', exact: true })).toContainText('WETH');
   await page.screenshot({ path: testInfo.outputPath('bridge-robinhood-destination.png') });
-  await card.getByRole('button', { name: 'Hide bridge picker', exact: true }).click();
+  await expect(picker).toHaveCount(0);
   const amount = card.getByRole('textbox', { name: /amount/i }).first();
   await amount.fill('0.01'); await amount.press('Enter');
   await expect.poll(async () => (await ir(page)).nodes.some(n => n.adapterConstraints.adapters.some(a => a.id === 'flofi.router.universal'))).toBe(true);
@@ -292,11 +291,11 @@ test('Bridge picker offers searchable metadata on all five mainnets and refuses 
   await addCanvasStep(page, 'bridge');
   const card = cards(page).last();
   await card.getByRole('button', { name: 'Configure source asset', exact: true }).click();
-  const picker = page.getByRole('region', { name: 'Source bridge picker', exact: true });
+  const picker = tokenPicker(page);
   for (const network of ['Ethereum', 'Base', 'Arbitrum', 'Robinhood Chain', 'Solana']) {
-    await picker.getByRole('button', { name: network, exact: true }).click();
+    await (await openPickerNetworks(picker)).getByRole('menuitemradio', { name: network, exact: true }).click();
     await expect(picker.getByRole('searchbox', { name: `Search ${network} tokens`, exact: true })).toBeVisible();
-    await expect(picker.getByRole('button', { name: network, exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(picker.getByRole('button', { name: `Source network picker: ${network}`, exact: true })).toBeVisible();
   }
   await expect(card).not.toContainText('Executable'); await assertPassiveWallet(page); networkGuard.assertClean();
 });

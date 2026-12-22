@@ -12,7 +12,7 @@
  */
 import type { Page } from '@playwright/test';
 import { test, expect, readWorkflowIr, sendChatCommand } from './fixtures';
-import { continueToBuilder, editorSectionAction, editorSteps, expectChatSection, expectEditorSection, navigationDrawer, navigationLink, navigationTrigger, openChat, openEditorSection, openNavigation, addCanvasStep } from './build-entry-navigation';
+import { continueToBuilder, editorSectionAction, editorSteps, expectChatSection, expectEditorSection, navigationDrawer, navigationLink, navigationTrigger, openChat, openEditorSection, openNavigation, addCanvasStep, walletSlot } from './build-entry-navigation';
 import { chooseLanguage } from './app-origin';
 import { EDITOR_WORKFLOW_STORAGE_KEY } from '../src/domain/editor-persistence';
 
@@ -33,7 +33,56 @@ test.beforeEach(async ({ page }) => {
 
 // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P03, owner decision): a reload of /app with a remembered Canvas opens the home again; the Canvas is
 // kept exactly (same workflow) and the Editor shows it when the owner opens it. Before hydration nothing of a half-restored page is shown.
-test('a remembered Canvas reload opens the home, keeping the Canvas for the Editor', async ({ page, networkGuard }, testInfo) => {
+/** V2's start page (the fresh /app visit) and its one request field. */
+const start = (page: Page) => page.locator('[data-appv2][data-area="chat"] main#workspace[data-ready]');
+const operation = (page: Page) => start(page).getByRole('textbox', { name: 'Describe the operation', exact: true });
+
+test('V2: a fresh visit opens the start page; a request runs the existing interpreter and opens its plan in the same conversation, without a wallet', async ({ page, networkGuard }) => {
+  const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
+  await page.goto('/app');
+  await expect(start(page)).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Editor steps', exact: true })).toHaveCount(0);
+  await operation(page).fill('Swap 1 USDC to WETH on Base slippage 50 bps');
+  await operation(page).press('Enter');
+  await continueToBuilder(page);
+  await expect(page.locator('.build-flow-surface .composer-card')).toHaveCount(1);
+  const workflow = JSON.parse(await readWorkflowIr(page)) as { workflowId: string; revision: number; nodes: { actionType: string; chainId: string }[] };
+  expect(workflow.revision).toBe(1);
+  expect(workflow.nodes.filter(node => node.actionType === 'asset.swap.exact-input').map(node => node.chainId)).toEqual(['eip155:8453']);
+  await expect(chat(page).locator('.message.you > p')).toHaveText(['Swap 1 USDC to WETH on Base slippage 50 bps']);
+  await expect(chat(page)).toContainText('Swap added to your workflow: 1 USDC');
+  await expect(walletSlot(page)).toHaveAttribute('data-state', 'disconnected');
+  // New conversation starts a genuinely new workflow: a new identity, an empty Canvas and a fresh conversation (Incident F).
+  await page.getByRole('button', { name: 'New conversation', exact: true }).first().click();
+  await expect(operation(page)).toHaveValue('');
+  await expect(start(page)).not.toContainText('Your workflow already has');
+  await start(page).getByRole('button', { name: 'Build on the canvas', exact: true }).click();
+  await expectEditorSection(page, 'Build');
+  await expect(page.locator('.build-flow-surface .composer-card')).toHaveCount(0);
+  await expect(chat(page).locator('.message.you')).toHaveCount(0);
+  const fresh = JSON.parse(await readWorkflowIr(page)) as { workflowId: string; revision: number };
+  expect(fresh.workflowId).not.toBe(workflow.workflowId); expect(fresh.revision).toBe(0);
+  expect(errors).toEqual([]); networkGuard.assertClean();
+});
+
+test('V2: an unsupported request keeps its text and says why; Build on the canvas opens the empty Canvas and creates nothing', async ({ page, networkGuard }) => {
+  await page.goto('/app');
+  const text = 'I want to put 2,000 USDC to work on Solana with low risk.';
+  await operation(page).fill(text);
+  await start(page).getByRole('button', { name: 'Send', exact: true }).click();
+  const alert = start(page).getByRole('alert');
+  await expect(alert).toContainText('This request could not be understood. Check the action, amount, asset and chain, then try again.');
+  await expect(alert).toContainText('Your text was kept.');
+  await expect(operation(page)).toHaveValue(text);
+  await expect(operation(page)).toBeFocused();
+  await start(page).getByRole('button', { name: 'Build on the canvas', exact: true }).click();
+  await expectEditorSection(page, 'Build');
+  await expect(page.locator('.build-flow-surface .canvas-empty')).toContainText('Start your workflow');
+  expect(JSON.parse(await readWorkflowIr(page)).revision).toBe(0);
+  networkGuard.assertClean();
+});
+
+test('a remembered Canvas reload opens the home, keeping the Canvas for the Editor', { tag: '@rollback' }, async ({ page, networkGuard }, testInfo) => {
   await open(page);
   await request(page).fill('Swap 1 USDC to WETH on Base slippage 50 bps');
   await request(page).press('Enter');
@@ -63,7 +112,7 @@ test('a remembered Canvas reload opens the home, keeping the Canvas for the Edit
 });
 
 for (const width of [1440, 390]) {
-  test(`the ${width}px Editor switches its palette in one frame and restores it before hydration`, async ({ page, networkGuard }, testInfo) => {
+  test(`the ${width}px Editor switches its palette in one frame and restores it before hydration`, { tag: '@rollback' }, async ({ page, networkGuard }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await open(page);
@@ -108,7 +157,7 @@ for (const width of [1440, 390]) {
   });
 }
 
-test('a fresh visit opens on Build 0 without a wallet, with the reference composition and no network selector', async ({ page, networkGuard }) => {
+test('a fresh visit opens on Build 0 without a wallet, with the reference composition and no network selector', { tag: '@rollback' }, async ({ page, networkGuard }) => {
   await page.setViewportSize({ width: 1240, height: 871 });
   await open(page);
   await expectChatSection(page);
@@ -146,7 +195,7 @@ test('a fresh visit opens on Build 0 without a wallet, with the reference compos
   networkGuard.assertClean();
 });
 
-test('suggestion chips only fill editable text; nothing is authored until the owner submits', async ({ page, networkGuard }) => {
+test('suggestion chips only fill editable text; nothing is authored until the owner submits', { tag: '@rollback' }, async ({ page, networkGuard }) => {
   await open(page);
   // Board 03: a chip fills an editable sentence template and selects its first bracketed part, so typing replaces it.
   const selection = () => request(page).evaluate(field => { const input = field as HTMLTextAreaElement; return input.value.slice(input.selectionStart, input.selectionEnd); });
@@ -170,7 +219,7 @@ test('suggestion chips only fill editable text; nothing is authored until the ow
   networkGuard.assertClean();
 });
 
-test('CI 2026-11-13 ("Supply Supply 250 USDC … [token] …"): a chip selects its first bracketed part with the text, never a frame later', async ({ page, networkGuard }) => {
+test('CI 2026-11-13 ("Supply Supply 250 USDC … [token] …"): a chip selects its first bracketed part with the text, never a frame later', { tag: '@rollback' }, async ({ page, networkGuard }) => {
   // A loaded runner: every animation frame arrives 400 ms late. A selection applied in a frame could land between a select-all and the typed
   // text (Playwright's fill, or a fast person), so only "[amount]" would be replaced; it must already be in place when the click returns.
   await page.addInitScript(() => {
@@ -195,7 +244,7 @@ test('CI 2026-11-13 ("Supply Supply 250 USDC … [token] …"): a chip selects i
   networkGuard.assertClean();
 });
 
-test('the request field grows with its text, has no resize handle, scrolls inside at its limit and still submits', async ({ page, networkGuard }) => {
+test('the request field grows with its text, has no resize handle, scrolls inside at its limit and still submits', { tag: '@rollback' }, async ({ page, networkGuard }) => {
   for (const width of [1240, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await open(page);
@@ -236,7 +285,7 @@ test('the request field grows with its text, has no resize handle, scrolls insid
 /** The text currently selected in the request field (what typing replaces). */
 const selected = (page: Page) => request(page).evaluate(field => { const input = field as HTMLTextAreaElement; return input.value.slice(input.selectionStart, input.selectionEnd); });
 
-test('PR #254 follow-up: a template is filled part by part in the same field (Enter, Tab, Shift+Tab, a choice, a click), and never submits by itself', async ({ page, networkGuard }) => {
+test('PR #254 follow-up: a template is filled part by part in the same field (Enter, Tab, Shift+Tab, a choice, a click), and never submits by itself', { tag: '@rollback' }, async ({ page, networkGuard }) => {
   await open(page);
   await entry(page).getByRole('button', { name: 'Swap tokens', exact: true }).click();
   await expect.poll(() => selected(page)).toBe('[amount]');
@@ -293,7 +342,7 @@ test('PR #254 follow-up: a template is filled part by part in the same field (En
   networkGuard.assertClean();
 });
 
-test('PR #254 follow-up: Portuguese templates fill part by part too', async ({ page, networkGuard }) => {
+test('PR #254 follow-up: Portuguese templates fill part by part too', { tag: '@rollback' }, async ({ page, networkGuard }) => {
   await chooseLanguage(page.context(), 'PT');
   await open(page);
   await entry(page).getByRole('button', { name: 'Trocar moedas', exact: true }).click();
@@ -309,7 +358,7 @@ test('PR #254 follow-up: Portuguese templates fill part by part too', async ({ p
   networkGuard.assertClean();
 });
 
-test('PR #254 follow-up: the Create workflow button is vertically centred in the request field and the editor link sits further below the chips', async ({ page, networkGuard }) => {
+test('PR #254 follow-up: the Create workflow button is vertically centred in the request field and the editor link sits further below the chips', { tag: '@rollback' }, async ({ page, networkGuard }) => {
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await open(page);
@@ -337,7 +386,7 @@ test('PR #254 follow-up: the Create workflow button is vertically centred in the
   networkGuard.assertClean();
 });
 
-test('every Build 0 control is reachable with the keyboard and shows its focus', async ({ page, networkGuard }) => {
+test('every Build 0 control is reachable with the keyboard and shows its focus', { tag: '@rollback' }, async ({ page, networkGuard }) => {
   await open(page);
   await expect(entry(page)).toBeVisible();
   await request(page).click();
@@ -359,7 +408,7 @@ test('every Build 0 control is reachable with the keyboard and shows its focus',
   networkGuard.assertClean();
 });
 
-test('Create strategy runs the existing interpreter and opens Build 1 with the workflow and the same conversation, without a wallet', async ({ page, networkGuard }) => {
+test('Create strategy runs the existing interpreter and opens Build 1 with the workflow and the same conversation, without a wallet', { tag: '@rollback' }, async ({ page, networkGuard }) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   await open(page);
   await request(page).fill('Swap 1 USDC to WETH on Base slippage 50 bps');
@@ -391,7 +440,7 @@ test('Create strategy runs the existing interpreter and opens Build 1 with the w
   expect(errors).toEqual([]); networkGuard.assertClean();
 });
 
-test('an unsupported request keeps its text and says why; Build manually opens Build 1', async ({ page, networkGuard }) => {
+test('an unsupported request keeps its text and says why; Build manually opens Build 1', { tag: '@rollback' }, async ({ page, networkGuard }) => {
   await open(page);
   const text = 'I want to put 2,000 USDC to work on Solana with low risk.';
   await request(page).fill(text);
@@ -409,7 +458,7 @@ test('an unsupported request keeps its text and says why; Build manually opens B
   networkGuard.assertClean();
 });
 
-test('Build manually opens Build 1 directly, and the stages keep working from there', async ({ page, networkGuard }) => {
+test('Build manually opens Build 1 directly, and the stages keep working from there', { tag: '@rollback' }, async ({ page, networkGuard }) => {
   await open(page);
   await continueToBuilder(page);
   await expect(page.locator('.build-flow-surface .canvas-empty')).toContainText('Start your workflow');
@@ -433,7 +482,7 @@ test('Build manually opens Build 1 directly, and the stages keep working from th
   networkGuard.assertClean();
 });
 
-test('Portuguese, dark theme and phone widths keep the composition', async ({ page, networkGuard }) => {
+test('Portuguese, dark theme and phone widths keep the composition', { tag: '@rollback' }, async ({ page, networkGuard }) => {
   // P0 hotfix (locale contract): the language cookie is authoritative (storage alone no longer overrides the suite's English cookie).
   await chooseLanguage(page.context(), 'PT');
   await page.addInitScript(() => { localStorage.setItem('flofi.theme', 'dark'); });

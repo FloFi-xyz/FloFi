@@ -8,23 +8,17 @@
  * "Plan · n steps", shown from two steps on.
  */
 import { test, expect, sendChatCommand, readWorkflowIr } from './fixtures';
-import { closeNavigation, openBuilder, editorSectionAction, editorSteps, expectEditorSection, navigationDrawer, navigationLink, openNavigation, showMobilePane } from './build-entry-navigation';
+import { openBuilder, editorSectionAction, editorSteps, expectEditorSection, showMobilePane, canvasColumn, chooseTheme, switchLanguage, openEditorSection, expectNoSidewaysScroll } from './build-entry-navigation';
 import { chooseLanguage } from './app-origin';
 
-test('the stepper opens the Editor sections in order, marks only where the owner is, and keeps the global navigation', async ({ page }) => {
+test('the stepper opens the Editor sections in order, and marks only where the owner is', async ({ page }) => {
   await openBuilder(page);
   const steps = editorSteps(page);
   // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (Caio, section 03, intentional change): a future stage is closed until it is eligible, and says why.
-  await expect(steps.getByRole('button')).toHaveText(['1Create', '2Simulate: Add an action to your workflow first', '3Execute: Simulate the workflow first']);
+  await expect(steps.getByRole('button')).toHaveCount(3);
+  await expect(editorSectionAction(page, 'Simulate')).toHaveAccessibleName(/^Simulate ?: Add an action to your workflow first$/);
+  await expect(editorSectionAction(page, 'Execute')).toHaveAccessibleName(/^Execute ?: Simulate the workflow first$/);
   await expect(steps.getByRole('button', { name: 'Create', exact: true })).toHaveAttribute('aria-current', 'step');
-  // The global navigation is the drawer's: New workflow (Chat), Editor (current) and Dashboard come first.
-  await openNavigation(page);
-  await expect(navigationDrawer(page).getByRole('link').first()).toHaveText('New workflow');
-  await expect(navigationLink(page, 'Editor')).toHaveAttribute('aria-current', 'page');
-  await expect(navigationLink(page, 'Dashboard')).toBeVisible();
-  // BUILD UX POLISH 004 (UX-01): on this desktop viewport the navigation is the persistent rail (no overlay to close); a phone closes its drawer.
-  await closeNavigation(page);
-  await expect(navigationDrawer(page)).toBeVisible();
   await sendChatCommand(page, 'Swap 2 USDC to WETH on Base Sepolia slippage 50 bps');
   await steps.getByRole('button', { name: 'Simulate', exact: true }).click();
   await expectEditorSection(page, 'Simulate');
@@ -55,7 +49,52 @@ test('the stepper opens the Editor sections in order, marks only where the owner
   await expectEditorSection(page, 'Simulate');
 });
 
-test('header, cards, FloFi summary and footer state only the real workflow; Show step selects the step that needs attention', async ({ page }) => {
+test('V2: a step whose slippage needs a look says so on its card and in the footer; Show step selects and focuses it, and nothing in the workflow changes', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openBuilder(page);
+  const footer = page.locator('[data-v2-foot]');
+  await sendChatCommand(page, 'Swap 2 USDC to WETH on Base Sepolia slippage 50 bps');
+  await expect(page.locator('.build-flow-surface .composer-card')).toHaveCount(1);
+  await expect(footer).not.toContainText('needs attention');
+  // Above 3% the workflow's review warns (CTO decision of 2026-11-25).
+  await sendChatCommand(page, 'Swap 1 USDC to WETH on Base Sepolia slippage 400 bps');
+  const before = await readWorkflowIr(page), warned = (JSON.parse(before) as { nodes: { nodeId: string }[] }).nodes.at(-1)!.nodeId;
+  const node = page.locator(`.build-flow-surface .react-flow__node[data-id="${warned}"]`);
+  await expect(node.locator('.composer-status')).toHaveAttribute('data-card-status', 'attention');
+  await expect(footer).toContainText('1 step needs attention');
+  await page.locator('.react-flow__pane').click({ position: { x: 20, y: 200 } });
+  await footer.getByRole('button', { name: 'Show step', exact: true }).click();
+  await expect(node.locator('.composer-card')).toHaveClass(/active/);
+  await expect(node).toBeFocused();
+  await expect(node.locator('.composer-card')).toBeInViewport();
+  expect(await readWorkflowIr(page)).toBe(before);
+  // Nothing claims a simulation, an approval or an executable transaction.
+  await expect(canvasColumn(page)).not.toContainText(/Simulated|Approved|Ready to execute/);
+});
+
+for (const [theme, language] of [['light', 'EN'], ['dark', 'PT']] as const)
+  test(`V2: Simulate keeps its panel, the step, the navigator and its one action apart at every width (${theme}, ${language})`, async ({ page }) => {
+    await openBuilder(page);
+    await sendChatCommand(page, 'Swap 2 USDC to WETH on Base Sepolia slippage 50 bps');
+    await chooseTheme(page, theme); await switchLanguage(page, language);
+    await openEditorSection(page, 'Simulate');
+    for (const width of [1440, 1024, 768, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      const panel = canvasColumn(page).getByRole('complementary').first(), navigator = canvasColumn(page).locator('.canvas-navigator').filter({ visible: true });
+      const action = page.locator('[data-v2-foot]').getByRole('button', { name: language === 'PT' ? 'Simular fluxo' : 'Simulate workflow', exact: true });
+      await expect(panel).toBeVisible();
+      await expect(action).toBeInViewport({ ratio: 1 });
+      await expectNoSidewaysScroll(page, panel);
+      const boxes = async () => ({ panel: (await panel.boundingBox())!, action: (await action.boundingBox())!, navigator: await navigator.count() ? (await navigator.first().boundingBox())! : null });
+      const apart = (a: { x: number; y: number; width: number; height: number }, b: typeof a) => a.x + a.width <= b.x + 1 || b.x + b.width <= a.x + 1 || a.y + a.height <= b.y + 1 || b.y + b.height <= a.y + 1;
+      await expect.poll(async () => { const { panel: review, action: button, navigator: controls } = await boxes(); return !controls || apart(controls, review) && apart(controls, button); },
+        { message: `${width}px ${theme} ${language}` }).toBe(true);
+      // Every navigator control a person sees answers a press (nothing lies over it).
+      for (const control of await navigator.getByRole('button').all()) if (await control.isEnabled()) await control.click({ trial: true });
+    }
+  });
+
+test('header, cards, FloFi summary and footer state only the real workflow; Show step selects the step that needs attention', { tag: '@rollback' }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openBuilder(page);
   const canvas = page.getByRole('region', { name: 'Workflow canvas', exact: true });
@@ -106,7 +145,7 @@ test('header, cards, FloFi summary and footer state only the real workflow; Show
   await expect(page.locator('.editor-overview, .summary-notice, .composer-status, .editor-state-pill')).not.toContainText([/Simulated|Approved|Ready to execute/]);
 });
 
-test('Portuguese and phone widths: the same truthful labels, no horizontal overflow, 44 px tools by default on a phone', async ({ page }) => {
+test('Portuguese and phone widths: the same truthful labels, no horizontal overflow, 44 px tools by default on a phone', { tag: '@rollback' }, async ({ page }) => {
   // P0 hotfix (locale contract): the language cookie is authoritative (storage alone no longer overrides the suite's English cookie).
   await chooseLanguage(page.context(), 'PT');
   for (const width of [390, 320]) {

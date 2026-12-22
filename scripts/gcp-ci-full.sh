@@ -122,10 +122,14 @@ bash scripts/ci-sbom.sh
   export BUILD002_BROWSER_CACHE="$RUNNER_TEMP/gryloo-playwright/chromium_headless_shell-1243"
   python3 scripts/bootstrap-playwright.py "$BUILD002_BROWSER_CACHE"
 )
-# The staging variant's browser journeys need the headless shell: this stage follows its bootstrap.
+# The enabled variants' browser journeys need the headless shell: these stages follow its bootstrap.
+(
+  source scripts/ci-observe.sh 'Cloak production bundle'
+  bash scripts/ci-cloak-bundle.sh production
+)
 (
   source scripts/ci-observe.sh 'Cloak staging bundle'
-  bash scripts/ci-cloak-bundle.sh
+  bash scripts/ci-cloak-bundle.sh staging
 )
 export BUILD002_BROWSER_CACHE="$RUNNER_TEMP/gryloo-playwright/chromium_headless_shell-1243"
 export GRYLOO_ANVIL_BIN="$RUNNER_TEMP/gryloo-anvil/foundry-v1.8.3/anvil"

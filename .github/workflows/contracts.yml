@@ -178,12 +178,19 @@ jobs:
           export BUILD002_BROWSER_CACHE="$RUNNER_TEMP/gryloo-playwright/chromium_headless_shell-1243"
           python3 scripts/bootstrap-playwright.py "$BUILD002_BROWSER_CACHE"
 
+      - name: Cloak production bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/ci-observe.sh 'Cloak production bundle'
+          bash scripts/ci-cloak-bundle.sh production
+
       - name: Cloak staging bundle
         shell: bash
         run: |
           set -euo pipefail
           source scripts/ci-observe.sh 'Cloak staging bundle'
-          bash scripts/ci-cloak-bundle.sh
+          bash scripts/ci-cloak-bundle.sh staging
 
       - name: Schema drift
         shell: bash

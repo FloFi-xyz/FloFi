@@ -20,7 +20,8 @@ from ci_supersede import SUPERSEDED
 REQUIRED_STAGES = ('Toolchain bootstrap', 'Toolchain identity', 'Frozen dependency install', 'Dependency security policy',
                    'Dependency audit', 'Typecheck', 'Lint', 'Production build', 'Schema drift', 'Unit and contract tests', 'PostgreSQL',
                    'Anvil bootstrap', 'Anvil and offline forks', 'Browser bootstrap', 'Critical browser regressions',
-                   'Guarded browser suites', 'Composition fork and browser', 'SBOM', 'Cloak staging bundle')
+                   'Guarded browser suites', 'Composition fork and browser', 'SBOM', 'Cloak production bundle',
+                   'Cloak staging bundle')
 
 
 def revision():

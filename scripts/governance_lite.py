@@ -114,9 +114,25 @@ def release_age_errors(files):
     return errors
 
 
+# A text every match of the pattern contains (lower case for the case-insensitive ones). The regular expressions start at a word boundary, so
+# Python tries each one at every position of 71 MB; a file without the text cannot match and is skipped (23 s of this gate became 5 s).
+# scripts/test_governance_lite.py checks that every pattern has its texts and that skipping changes no result.
+SECRET_LITERALS = {
+    "credential assignment": ("key", "secret"), "private key PEM": ("PRIVATE KEY-----",), "GitHub token": ("gh",), "AWS access key": ("AKIA",),
+    "Slack token": ("xox",), "API token": ("sk-",), "seed phrase": ("mnemon", "phrase"), "Anthropic API key": ("sk-ant-",),
+    "Stripe secret key": ("_live_",), "Mercado Pago access token": ("APP_USR-", "TEST-"), "Resend API key": ("re_",),
+    "Telegram bot token": (":AA",), "Google API key": ("AIza",), "database URL with password": ("postgres",),
+    "keyed RPC URL": ("alchemy.com/v2/", "infura.io/v3/", "quiknode.pro/", "helius-rpc.com"),
+}
+
+
 def secret_errors(path, body):
     errors = []
+    # `re.IGNORECASE` also matches the long s and the Kelvin sign (casefold maps both) and a dotless or dotted i (it does not: no text holds an i).
+    lowered = body.casefold()
     for label, pattern in SECRET_PATTERNS.items():
+        if not any(text in (lowered if pattern.startswith("(?i") else body) for text in SECRET_LITERALS[label]):
+            continue
         for match in re.finditer(pattern, body):
             value = next(group for group in match.groups() if group is not None) if match.lastindex else match.group()
             if PLACEHOLDER.fullmatch(value):

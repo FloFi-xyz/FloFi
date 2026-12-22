@@ -3,7 +3,7 @@ import { test, expect, sendChatCommand, openProposalReview, readWorkflowIr, open
 import type { Page } from '@playwright/test';
 import { hashArtifactBytes, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { readyForVisualCapture } from './mode-a-fixtures';
-import { openBuilder, addCanvasStep } from './build-entry-navigation';
+import { openBuilder, addCanvasStep, expectNoSidewaysScroll, canvasColumn } from './build-entry-navigation';
 
 test.beforeEach(async ({ page }) => { await installPassiveWallet(page); });
 test.afterEach(async ({ page }) => { await assertPassiveWallet(page); });
@@ -17,6 +17,8 @@ const send = async (page: Page, text: string) => {
 const commit = sendChatCommand;
 const selectSwap = openFirstActionSettings;
 const settings = (page: Page) => page.getByRole('dialog', { name: 'Action settings', exact: true });
+/** V2's compact field: a value applies on Enter, and the field itself shows the applied limit. */
+const priceDifference = (page: Page) => settings(page).getByRole('textbox', { name: 'Max price difference', exact: true });
 /** A composition that would replace the workflow (dropping its Swap): the chat keeps that change a Canvas proposal. */
 const REPLACING = 'compose supply 0.1 USDC to Aave then borrow 0.01 USDC then swap borrowed USDC to WETH on Base Sepolia slippage 50 bps owner 0x1111111111111111111111111111111111111111';
 const workflow = async (page: Page) => JSON.parse(await readWorkflowIr(page)) as SemanticWorkflow;
@@ -35,8 +37,8 @@ const createCanvas = async (page: Page, direction: 'USDC_TO_WETH' | 'WETH_TO_USD
   if (slippage !== '100') {
     await selectSwap(page);
     // Board 16: the limit is typed as "Max price difference" in percent (50 bps = 0.5%); the workflow still records basis points.
-    await settings(page).getByLabel('Max price difference (%)', { exact: true }).fill(String(Number(slippage) / 100));
-    await settings(page).getByLabel('Max price difference (%)', { exact: true }).press('Enter');
+    await priceDifference(page).fill(String(Number(slippage) / 100));
+    await priceDifference(page).press('Enter');
   }
 };
 
@@ -82,9 +84,9 @@ test('mixed surface edits, dismissal, locks and stale proposals preserve revisio
   await commit(page, 'set node-002 amount 3');
   await selectSwap(page);
   // BUILD-FIX-UX-001: a slippage edit applies directly (no proposal and no unrelated "Apply amount"), and the card's settings show it.
-  await settings(page).getByLabel('Max price difference (%)', { exact: true }).fill('0.75');
-  await settings(page).getByLabel('Max price difference (%)', { exact: true }).press('Enter');
-  await expect(settings(page)).toContainText('Applied limit: 0.75%');
+  await priceDifference(page).fill('0.75');
+  await priceDifference(page).press('Enter');
+  await expect(priceDifference(page)).toHaveValue('0.75');
   await expect(card.getByRole('button', { name: /^(Review|Apply) amount$/ })).toHaveCount(0);
   const canvasChatCanvas = await workflow(page);
   expect(canvasChatCanvas.workflowId).not.toBe(chatCanvasChat.workflowId);
@@ -111,7 +113,36 @@ test('mixed surface edits, dismissal, locks and stale proposals preserve revisio
   await expect(page.locator('.summary-bar[data-workflow-revision="5"]')).toBeVisible();
 });
 
-test('chat-committed and blocked review snapshots show unquoted unavailable state', async ({ page }) => {
+test('a chat-committed swap and its blocked review show the unquoted unavailable state', async ({ page }) => {
+  await openBuilder(page);
+  // BUILD-FLOFI-CONVERSATIONAL-001: the chat commits the request at once and says what it added; nothing is quoted, approved or signed.
+  await commit(page, 'swap 0.125 WETH to USDC on Base slippage 501 bps');
+  await expect(page.getByRole('log', { name: 'Conversation' }).locator('.message').last()).toContainText('Swap added to your workflow: 0.125 WETH');
+  await expect(page.getByRole('log', { name: 'Conversation' }).locator('.message').last()).toContainText('WETH → USDC');
+  // This profile has no cloud runtime: the card's debounced quote read ends in a specific configuration diagnosis.
+  const quoteNote = page.locator('.build-flow-surface .composer-quote-note');
+  await expect(quoteNote).toHaveText('Quote service is not configured. Contact support.');
+  await selectSwap(page);
+  // The displayed IR carries this visit's own draft identity.
+  expect((JSON.parse(await readWorkflowIr(page)) as SemanticWorkflow).workflowId).toMatch(/^workflow-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  await expect(page.getByRole('region', { name: 'Deterministic review findings' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Authorize in wallet', exact: true })).toHaveCount(0);
+  await page.locator('.build-flow-surface .composer-card').first().scrollIntoViewIfNeeded();
+  // IntersectionObserver rounds a fully visible transformed card to 0.99999994.
+  // Check its actual CSS bounds instead of comparing that floating-point ratio to 1.
+  const bounds = await page.locator('.build-flow-surface .composer-card').first().boundingBox();
+  expect(bounds).not.toBeNull();
+  expect(bounds!.x).toBeGreaterThanOrEqual(0);
+  expect(bounds!.y).toBeGreaterThanOrEqual(0);
+  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+  await expect(page.getByRole('button', { name: 'Simulate workflow' })).toBeEnabled();
+  await expect(quoteNote).toHaveText('Quote service is not configured. Contact support.');
+  await expect(quoteNote).toHaveAttribute('title', /^CLOUD_RUNTIME_NOT_CONFIGURED · [a-f0-9-]{36}$/);
+});
+
+// The committed images are the previous shell's.
+test('chat-committed and blocked review snapshots show unquoted unavailable state', { tag: '@rollback' }, async ({ page }) => {
   await openBuilder(page);
   // BUILD-FLOFI-CONVERSATIONAL-001: the chat commits the request at once and says what it added; nothing is quoted, approved or signed.
   await commit(page, 'swap 0.125 WETH to USDC on Base slippage 501 bps');
@@ -157,7 +188,6 @@ test('Base authoring and review fit mobile, tablet and desktop widths', async ({
     await expect(page.getByRole('region', { name: 'Deterministic review findings' })).toHaveCount(0);
     await expect(page.locator('.build-flow-surface .composer-card')).toBeVisible();
     await expect(page.locator('.canvas-primary-action').getByRole('button', { name: 'Simulate workflow', exact: true })).toBeVisible();
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
-    expect(overflow, `horizontal overflow at ${width}px`).toBe(false);
+    await expectNoSidewaysScroll(page, canvasColumn(page));
   }
 });

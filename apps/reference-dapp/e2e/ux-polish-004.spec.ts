@@ -11,10 +11,10 @@
  *   moving cards, card drags move only the card, and neither the page nor the chat scrolls because of the Canvas (nor the Canvas because of them).
  */
 import type { Locator, Page } from '@playwright/test';
-import { test, expect, sendChatCommand } from './fixtures';
+import { test, expect, sendChatCommand, readWorkflowIr } from './fixtures';
 import { chooseLanguage, E2E_APP_ORIGIN } from './app-origin';
 import { WALLET_HINT_COOKIE } from '../src/wallet/wallet-hint';
-import { closeNavigation, editorStep, expectChatSection, expectEditorSection, expectProductSection, navigationDrawer, navigationLink, navigationTrigger, openBuilder, openEditorSection, openNavigation, openProductSection, railToggle, useToolbarRail, addCanvasStep } from './build-entry-navigation';
+import { closeNavigation, editorStep, expectChatSection, expectEditorSection, expectProductSection, navigationDrawer, navigationLink, navigationTrigger, openBuilder, openEditorSection, openNavigation, openProductSection, railToggle, useToolbarRail, addCanvasStep, walletSlot, walletInfo, expectNoSidewaysScroll, openDashboard, expectDashboardPage, continueToBuilder } from './build-entry-navigation';
 
 test.beforeEach(async ({ page }) => {
   // Cards may ask for a display estimate; none is needed here (and none may reach a provider).
@@ -51,7 +51,7 @@ async function wheelAt(page: Page, point: { x: number; y: number }, init: WheelI
 const pause = (page: Page) => page.waitForTimeout(260); // longer than one wheel gesture (WHEEL_GESTURE_GAP_MS)
 
 test.describe('UX-01 collapsible navigation rail', () => {
-  test('desktop starts collapsed; the chevron expands and collapses it smoothly; icons navigate in both states', async ({ page, networkGuard }) => {
+  test('desktop starts collapsed; the chevron expands and collapses it smoothly; icons navigate in both states', { tag: '@rollback' }, async ({ page, networkGuard }) => {
     const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
     await page.setViewportSize({ width: 1440, height: 900 });
     await open(page);
@@ -131,7 +131,7 @@ test.describe('UX-01 collapsible navigation rail', () => {
   // every item and Log out in view and the current one marked. From 1360 px the expanded rail moves the workspace aside; below, it floats over
   // it (the workspace keeps the width it was designed for, giving up only the collapsed 64 px).
   for (const theme of ['light', 'dark'] as const) {
-    test(`${theme} desktop rail keeps Build, Simulate and the Dashboard usable (Execute closed until simulated) at 1024, 1280 and 1440 px`, async ({ page, networkGuard }) => {
+    test(`${theme} desktop rail keeps Build, Simulate and the Dashboard usable (Execute closed until simulated) at 1024, 1280 and 1440 px`, { tag: '@rollback' }, async ({ page, networkGuard }) => {
       test.setTimeout(240_000);
       await page.addInitScript(value => localStorage.setItem('flofi.theme', value), theme);
       // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (Caio, section 03, intentional change): a stage opens only once it is eligible. A configured swap opens
@@ -186,7 +186,7 @@ test.describe('UX-01 collapsible navigation rail', () => {
     });
   }
 
-  test('below 1360 px the expanded rail floats over the Canvas and gets out of the way; from 1360 px it sits beside the workspace', async ({ page, networkGuard }) => {
+  test('below 1360 px the expanded rail floats over the Canvas and gets out of the way; from 1360 px it sits beside the workspace', { tag: '@rollback' }, async ({ page, networkGuard }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await openBuilder(page);
     // BUILD-FLOFI-UX-REFINEMENT-HISTORY-001: the docked tool row is now the default; this checks a tool of the Canvas rail under the navigation.
@@ -226,7 +226,7 @@ test.describe('UX-01 collapsible navigation rail', () => {
     networkGuard.assertClean();
   });
 
-  test('the docked Canvas toolbar keeps every action inside the Canvas at 1101–1280 px beside the collapsed rail', async ({ page, networkGuard }) => {
+  test('the docked Canvas toolbar keeps every action inside the Canvas at 1101–1280 px beside the collapsed rail', { tag: '@rollback' }, async ({ page, networkGuard }) => {
     await page.addInitScript(() => localStorage.setItem('gryloo:toolbox-mode', 'top'));
     await page.setViewportSize({ width: 1440, height: 900 });
     await openBuilder(page);
@@ -245,7 +245,7 @@ test.describe('UX-01 collapsible navigation rail', () => {
     networkGuard.assertClean();
   });
 
-  test('the transition is a short ease-out slide and reduced motion removes it', async ({ page }) => {
+  test('the transition is a short ease-out slide and reduced motion removes it', { tag: '@rollback' }, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await open(page);
@@ -269,7 +269,7 @@ test.describe('UX-01 collapsible navigation rail', () => {
     await expect.poll(async () => (await box(page.locator('.navigation-drawer'))).width).toBe(64);
   });
 
-  test('collapsed items name themselves on hover and keyboard focus; the rail is keyboard reachable without a trap', async ({ page, networkGuard }) => {
+  test('collapsed items name themselves on hover and keyboard focus; the rail is keyboard reachable without a trap', { tag: '@rollback' }, async ({ page, networkGuard }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await chooseLanguage(page.context(), 'PT');
     await open(page);
@@ -338,7 +338,7 @@ test.describe('UX-01 collapsible navigation rail', () => {
     networkGuard.assertClean();
   });
 
-  test('expanding and collapsing never touches the Canvas, its workflow, viewport or chat', async ({ page, networkGuard }) => {
+  test('expanding and collapsing never touches the Canvas, its workflow, viewport or chat', { tag: '@rollback' }, async ({ page, networkGuard }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openBuilder(page);
     await addSwapCard(page);
@@ -359,7 +359,7 @@ test.describe('UX-01 collapsible navigation rail', () => {
     networkGuard.assertClean();
   });
 
-  test('phones keep the ☰ drawer: no rail, no chevron, the workspace keeps its full width', async ({ page, networkGuard }) => {
+  test('phones keep the ☰ drawer: no rail, no chevron, the workspace keeps its full width', { tag: '@rollback' }, async ({ page, networkGuard }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await open(page);
     await expect(railToggle(page)).toHaveCount(0);
@@ -380,11 +380,35 @@ test.describe('UX-01 collapsible navigation rail', () => {
   });
 });
 
+test('V2: Portfolio, Back, the logo and a record keep the same open workflow; a record opened from the history goes back to it', async ({ page, networkGuard }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openBuilder(page);
+  await sendChatCommand(page, 'Swap 1 USDC to WETH on Base slippage 50 bps');
+  await expect(graph(page).locator('.react-flow__node')).toHaveCount(1);
+  const before = await readWorkflowIr(page);
+  await openDashboard(page); await expectDashboardPage(page);
+  await page.goBack();
+  await expect(page).toHaveURL('/app'); await continueToBuilder(page);
+  expect(await readWorkflowIr(page)).toBe(before);
+  // By keyboard, the logo goes to the start of the conversation; the Canvas opens on the same workflow.
+  await openDashboard(page); await expectDashboardPage(page);
+  await page.getByRole('link', { name: 'FloFi — go to the conversation', exact: true }).first().focus();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL('/app'); await continueToBuilder(page);
+  expect(await readWorkflowIr(page)).toBe(before);
+  await expect(graph(page).locator('.react-flow__node')).toHaveCount(1);
+  // A record's way back is the history it was opened from, a section of My account.
+  await page.goto('/app/dashboard/runs/history-origin#from-workflows');
+  await page.getByRole('button', { name: /^Back to / }).click();
+  await expect(page.getByRole('tabpanel', { name: 'Execution history', exact: true })).toBeVisible();
+  networkGuard.assertClean();
+});
+
 // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (Caio, A2/B2/C2, intentional change): the logo opens Operate (/app) — the workspace with the open workflow —
 // and the global navigation beside it names the product areas (Operate | Dashboard | My Workflows). Both are client navigations inside the same
 // persistent workspace: the session, the wallet and the Canvas stay.
 test.describe('UX-02 the logo opens Operate', () => {
-  test('from the Dashboard and a secondary page, by mouse and keyboard, back to the same open workflow', async ({ page, networkGuard }) => {
+  test('from the Dashboard and a secondary page, by mouse and keyboard, back to the same open workflow', { tag: '@rollback' }, async ({ page, networkGuard }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openBuilder(page);
     await addSwapCard(page);
@@ -429,7 +453,7 @@ test.describe('UX-02 the logo opens Operate', () => {
     networkGuard.assertClean();
   });
 
-  test('on a phone too, and the compact /approve signing header keeps an inert logo', async ({ page, networkGuard }) => {
+  test('on a phone too, and the compact /approve signing header keeps an inert logo', { tag: '@rollback' }, async ({ page, networkGuard }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await chooseLanguage(page.context(), 'PT');
     await open(page);
@@ -448,7 +472,7 @@ test.describe('UX-02 the logo opens Operate', () => {
   });
 });
 
-test('direct Dashboard and history visits open Chat without an Editor frame, and Back preserves a chosen Editor', async ({ page, networkGuard }, testInfo) => {
+test('direct Dashboard and history visits open Chat without an Editor frame, and Back preserves a chosen Editor', { tag: '@rollback' }, async ({ page, networkGuard }, testInfo) => {
   const areas = page.getByRole('navigation', { name: 'Product areas', exact: true });
   const area = (name: string) => areas.getByRole('link', { name, exact: true });
   for (const [path, label] of [['/app/dashboard', 'Dashboard'], ['/app/workflows', 'Your workflows workspace']] as const) {
@@ -529,9 +553,9 @@ test('remembered wallet restoration does not show disconnected history before th
   });
 
   const routes = [
-    ['/app/dashboard', 'Connect your wallet to view your execution history.'],
+    ['/app/dashboard', 'Connect a wallet to see its balances.'],
     ['/app/dashboard/runs/wallet-restoration-record', 'Connect the wallet used for this execution'],
-    ['/app/workflows', 'Connect a wallet from the header to see your workflows.'],
+    ['/app/workflows', 'Connect a wallet to see your saved plans.'],
     ['/app/credentials', 'Add a wallet to save its public address here. FloFi never holds your keys.'],
   ] as const;
   for (const [path, disconnected] of routes) {
@@ -539,7 +563,7 @@ test('remembered wallet restoration does not show disconnected history before th
     expect(response?.ok()).toBe(true);
     const disconnectedInDocument = (await response!.text()).includes(disconnected);
     await expect(main(page)).toBeVisible();
-    await expect(page.locator('.header-wallet')).toContainText('Restoring wallet…');
+    await expect(walletSlot(page)).toContainText('Restoring wallet…');
     await expect.poll(() => page.evaluate(() => (window as unknown as { __walletRestore: { calls: string[] } }).__walletRestore.calls)).toContain('eth_accounts');
     const restored = path.includes('/runs/');
     const evidence = await page.evaluate(accounts => new Promise<{ frames: string[]; calls: string[] }>(resolve => requestAnimationFrame(() => {
@@ -554,7 +578,7 @@ test('remembered wallet restoration does not show disconnected history before th
     expect(evidence.frames.every(frame => !frame.includes(disconnected))).toBe(true);
     expect(evidence.calls.every(method => method === 'eth_accounts' || method === 'eth_chainId')).toBe(true);
     if (restored) {
-      await expect(page.locator('.header-wallet')).toContainText('0x1111…1111');
+      await expect(walletInfo(page)).toHaveAttribute('title', new RegExp(account));
       await expect(main(page).getByRole('heading', { name: 'Run not found', exact: true })).toBeVisible();
     } else {
       await expect(main(page)).toContainText(disconnected);
@@ -564,7 +588,7 @@ test('remembered wallet restoration does not show disconnected history before th
   networkGuard.assertClean();
 });
 
-test('a run detail opened from Workflows never shows a Dashboard back action', async ({ page, networkGuard }, testInfo) => {
+test('a run detail opened from Workflows never shows a Dashboard back action', { tag: '@rollback' }, async ({ page, networkGuard }, testInfo) => {
   let release!: () => void;
   const hydration = new Promise<void>(resolve => { release = resolve; });
   await page.route('**/_next/static/**', async route => {
@@ -586,7 +610,7 @@ test('a run detail opened from Workflows never shows a Dashboard back action', a
 
 test.describe('UX-03 direct access to the manual Editor', () => {
   const entry = (page: Page) => page.locator('main.build-entry-workspace');
-  test('"Prefere o editor? Construa manualmente" opens the empty Editor in one click and creates nothing', async ({ page, networkGuard }) => {
+  test('"Prefere o editor? Construa manualmente" opens the empty Editor in one click and creates nothing', { tag: '@rollback' }, async ({ page, networkGuard }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await chooseLanguage(page.context(), 'PT');
     await open(page);
@@ -630,7 +654,7 @@ test.describe('UX-03 direct access to the manual Editor', () => {
     networkGuard.assertClean();
   });
 
-  test('the natural-language request still creates the workflow and the keyboard reaches the link after the suggestions', async ({ page, networkGuard }) => {
+  test('the natural-language request still creates the workflow and the keyboard reaches the link after the suggestions', { tag: '@rollback' }, async ({ page, networkGuard }) => {
     await page.setViewportSize({ width: 1240, height: 871 });
     await open(page);
     const request = entry(page).getByRole('textbox', { name: 'Describe what you want to do' });
@@ -655,7 +679,51 @@ async function addSwapCardPt(page: Page) {
 }
 
 test.describe('post-#254 hotfix: Agents connects Claude and ChatGPT', () => {
-  test('each assistant offers Connect with its own steps and the FloFi MCP address to copy; nothing is assumed connected (EN, PT, phone)', async ({ page, context, networkGuard }) => {
+  test('V2: each assistant shows its own steps and the FloFi MCP address to copy; nothing is assumed connected (EN, PT, phone)', async ({ page, context, networkGuard }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: E2E_APP_ORIGIN });
+    await page.goto('/app/agents');
+    const agents = main(page), card = (provider: string) => agents.locator('div, li, article').filter({ has: page.locator('strong', { hasText: new RegExp(`^${provider}$`) }) }).filter({ has: page.getByRole('button', { name: /^(See|Hide) the steps$/ }) }).last();
+    const claude = card('Claude').getByRole('button'), chatgpt = card('ChatGPT').getByRole('button');
+    await expect(claude).toHaveText('See the steps'); await expect(chatgpt).toHaveText('See the steps');
+    // This loopback deployment has no live assistant connection: none is claimed.
+    await expect(agents.getByText('Agent connected', { exact: true })).toHaveCount(0);
+    await expect(agents.getByText(/^(Agent connections are not enabled on this deployment\.|No agent connected yet\..*)$/)).toBeVisible();
+    await claude.click();
+    await expect(claude).toHaveAttribute('aria-expanded', 'true');
+    const setup = agents.getByRole('region', { name: 'Connect Claude to FloFi', exact: true });
+    await expect(setup).toContainText('In Claude, open Settings › Connectors and choose Add custom connector.');
+    const endpoint = (await setup.locator('span[title^="https://"]').innerText()).trim();
+    expect(endpoint).toMatch(/^https:\/\/[^/]+\/api\/mcp$/);
+    const openClaude = setup.getByRole('link', { name: 'Open Claude', exact: true });
+    await expect(openClaude).toHaveAttribute('href', 'https://claude.ai/settings/connectors');
+    await expect(openClaude).toHaveAttribute('target', '_blank'); await expect(openClaude).toHaveAttribute('rel', 'noopener noreferrer');
+    await setup.getByRole('button', { name: 'Copy FloFi MCP server URL', exact: true }).click();
+    await expect(agents.getByRole('status').filter({ hasText: 'FloFi MCP server URL copied.' })).toHaveCount(1);
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(endpoint);
+    await expect(setup).toContainText('Nothing runs until you review it in FloFi and sign with your own wallet.');
+    // One assistant's steps at a time; ChatGPT names its own setup.
+    await chatgpt.click();
+    await expect(setup).toHaveCount(0);
+    const chatgptSetup = agents.getByRole('region', { name: 'Connect ChatGPT to FloFi', exact: true });
+    await expect(chatgptSetup).toContainText('turn on Developer mode');
+    await expect(chatgptSetup.getByRole('link', { name: 'Open ChatGPT', exact: true })).toHaveAttribute('href', 'https://chatgpt.com/');
+    // A phone keeps every control on screen with no sideways scrolling (the address wraps).
+    await page.setViewportSize({ width: 320, height: 800 });
+    const copyOnPhone = chatgptSetup.getByRole('button', { name: 'Copy FloFi MCP server URL', exact: true });
+    await copyOnPhone.scrollIntoViewIfNeeded();
+    await expect(copyOnPhone).toBeInViewport({ ratio: 1 });
+    await expectNoSidewaysScroll(page, chatgptSetup);
+    // Portuguese.
+    await chooseLanguage(context, 'PT');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.reload();
+    await agents.getByRole('button', { name: 'Ver o passo a passo', exact: true }).nth(1).click();
+    const ptSetup = agents.getByRole('region', { name: 'Conectar o ChatGPT à FloFi', exact: true });
+    await expect(ptSetup).toContainText('ative o Modo de desenvolvedor');
+    await expect(ptSetup.getByRole('button', { name: 'Copiar a URL do servidor MCP da FloFi', exact: true })).toBeVisible();
+    networkGuard.assertClean();
+  });
+  test('each assistant offers Connect with its own steps and the FloFi MCP address to copy; nothing is assumed connected (EN, PT, phone)', { tag: '@rollback' }, async ({ page, context, networkGuard }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: E2E_APP_ORIGIN });
     await page.goto('/app/agents');
     const agents = main(page), claude = agents.getByRole('button', { name: 'Connect Claude', exact: true }), chatgpt = agents.getByRole('button', { name: 'Connect ChatGPT', exact: true });
@@ -812,7 +880,7 @@ test.describe('UXA-02 Canvas zoom, pan and independent scrolling', () => {
     networkGuard.assertClean();
   });
 
-  test('the page and the chat keep their own scrolling: the Canvas never scrolls the page, and outside it the wheel is untouched', async ({ page, networkGuard }) => {
+  test('the page and the chat keep their own scrolling: the Canvas never scrolls the page, and outside it the wheel is untouched', { tag: '@rollback' }, async ({ page, networkGuard }) => {
     // A short laptop window: the document is taller than the viewport.
     await page.setViewportSize({ width: 1280, height: 640 });
     await openBuilder(page);

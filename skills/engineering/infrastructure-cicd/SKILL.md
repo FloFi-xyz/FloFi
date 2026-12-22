@@ -13,7 +13,8 @@ Choose only the boundary that changed.
   `node scripts/guarded-release-browser.mjs list` names the `rollback` profiles.
   Move one to V2 by rewriting its shell-specific assertions, never by copying it.
   `/approve`, `/admin` and `/__engineering` profiles are not V2 evidence. Keep
-  rollback snapshots separate. Test network scope and shell choice independently.
+  rollback snapshots separate. Tag a test `@rollback` only when it asserts
+  something V2 does not have. Test network scope and shell choice independently.
   Use loopback fixtures only.
 - **Certification** — Follow the [ledger and lifecycle](../../../docs/engineering/CI.md).
   Verify every required stage and profile on the same SHA, including both

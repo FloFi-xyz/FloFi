@@ -8,7 +8,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { createDatabase, createLogger } from '@defi-workflow-engine/cloud-runtime';
 import { parseArbitrumTokenList } from '@defi-workflow-engine/action-registry';
 import { createTestWallet, type TestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
@@ -24,6 +24,7 @@ import { ACCOUNT_SESSION_COOKIE, sealAccountSession, type AccountSessionToken } 
 import { APP_ORIGIN, chooseLanguage } from './app-origin';
 import { guardedContext, installJourneyWallet, switchAccount, walletRequests } from './journey-fixtures';
 import { test, expect } from './fixtures';
+import { openExecutionHistory, expectNoSidewaysScroll } from './build-entry-navigation';
 
 const db = () => {
   const connectionString = process.env.FLOFI_E2E_DATABASE_URL!;
@@ -67,24 +68,26 @@ async function inspect(id: string) {
     (SELECT count(*)::int FROM owner_history_visibility WHERE record_id=$1) AS archives`, [id])).rows[0]!; }
   finally { await database.close(); }
 }
-// P0 approved UX (board 11): each execution record is a row of Your workflows' one list.
+// Each execution record is a row of the wallet's Execution history (V2: a section of My account).
+const refreshHistory = (history: Locator) => history.getByRole('button', { name: /^(Refresh|Atualizar)$/ }).first();
 const card = (page: Page, id: string) => page.locator('.ux-record').filter({ has: page.locator(`a[href="/app/dashboard/runs/${id}#from-workflows"]`) });
 /**
- * BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001: the execution history lives in Your workflows. A wallet that no signed-in FloFi account holds (these
- * test wallets have no account) proves itself once there — one sign-in signature for the saved workflows and the history together.
+ * A wallet that no signed-in FloFi account holds (these test wallets have no account) proves itself once in Execution history: one sign-in
+ * signature for the saved workflows and the history together.
  */
 async function signIn(page: Page) {
-  const prove = page.getByRole('button', { name: /^(Connect wallet and prove ownership|Verify wallet)$/ });
+  const history = await openExecutionHistory(page);
+  const prove = proveButton(page);
   await expect(prove).toBeVisible();
   await expect(page.getByRole('button', { name: 'Verify wallet for history', exact: true })).toHaveCount(0);
   await prove.click();
   await expect(prove).toHaveCount(0);
-  // P0 approved UX (board 11): Your workflows has one Refresh, which re-reads the workflows and their execution records together.
-  await expect(page.getByRole('button', { name: 'Refresh workflows', exact: true })).toBeVisible();
+  // One Refresh re-reads the workflows and their execution records together.
+  await expect(refreshHistory(history)).toBeVisible();
 }
 async function open(page: Page, wallets: TestWallet[]) {
   await installJourneyWallet(page, wallets, { chain: '0xa4b1', transactionControl: async () => { throw Error('FINANCIAL_REQUEST_FORBIDDEN'); } });
-  await page.goto('/app/workflows'); await signIn(page);
+  await page.goto('/app'); await signIn(page);
 }
 
 test('permanent deletion removes real bytes and stays deleted after refresh, a new session, and wallet changes', async ({ page, browser }) => {
@@ -103,7 +106,7 @@ test('permanent deletion removes real bytes and stays deleted after refresh, a n
   await dialog.getByRole('button', { name: 'Delete permanently', exact: true }).click();
   await expect.poll(async () => (await inspect(id)).runs).toBe(0);
   expect(await inspect(id)).toEqual({ runs: 0, segments: 0, purges: 1, archives: 0 });
-  await page.goto('/app/workflows'); await page.getByRole('button', { name: 'Refresh workflows', exact: true }).click(); await expect(card(page, id)).toHaveCount(0);
+  await page.goto('/app'); await refreshHistory(await openExecutionHistory(page)).click(); await expect(card(page, id)).toHaveCount(0);
   await switchAccount(page, other.address); await signIn(page); await expect(card(page, id)).toHaveCount(0);
   expect((await walletRequests(page)).filter(m => m !== 'personal_sign' && /send|sign/i.test(m))).toEqual([]);
   const fresh = await guardedContext(browser);
@@ -134,7 +137,7 @@ test('compact rows expose metadata on demand, support keyboard actions and archi
   await expect(more).toBeFocused();
   await expect(row.getByRole('button', { name: 'Delete execution', exact: true })).toBeHidden();
   await page.setViewportSize({ width: 375, height: 844 });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expectNoSidewaysScroll(page, row);
   await expect(row.getByRole('link', { name: /^Open record: / })).toBeVisible();
   const before = await inspect(id);
   await more.click(); await row.getByRole('button', { name: 'Archive execution', exact: true }).click();
@@ -156,7 +159,8 @@ test('financial authorization refuses deletion, offers Archive, and preserves th
   await expect(dialog.getByRole('alert')).toContainText('execution activity or evidence');
   expect(await inspect(id)).toEqual(before);
   await dialog.getByRole('button', { name: 'Archive instead', exact: true }).click(); await expect(card(page, id)).toHaveCount(0);
-  await page.reload(); await expect(card(page, id)).toHaveCount(0);
+  await page.reload(); await expect(refreshHistory(await openExecutionHistory(page))).toBeEnabled();
+  await expect(card(page, id)).toHaveCount(0);
   expect(await inspect(id)).toEqual({ ...before, archives: 1 });
   const fresh = await guardedContext(browser);
   try {
@@ -183,7 +187,7 @@ test('dismissed history actions release focus and clear refusal messages across 
   };
   await more(first).click();
   await expect(more(first)).toHaveAttribute('aria-expanded', 'true');
-  await page.getByRole('heading', { name: 'Your workflows', exact: true }).click();
+  await page.getByRole('heading', { name: 'Execution history', exact: true }).click();
   await expect(more(first)).toHaveAttribute('aria-expanded', 'false');
   await refuse(first);
   await page.mouse.click(5, 5);
@@ -212,7 +216,7 @@ test('dismissed history actions release focus and clear refusal messages across 
   let finish!: () => void, started!: () => void;
   const pending = new Promise<void>(resolve => { started = resolve; });
   const release = new Promise<void>(resolve => { finish = resolve; });
-  await page.route('**/app/workflows', async route => {
+  await page.route('**/app', async route => {
     if (route.request().method() !== 'POST' || !route.request().headers()['next-action']) return route.continue();
     started();
     await release;
@@ -229,7 +233,7 @@ test('dismissed history actions release focus and clear refusal messages across 
   await expect(more(first)).toBeEnabled();
   await more(first).click();
   await expect(card(page, first).getByRole('alert')).toContainText('The result could not be confirmed');
-  await page.getByRole('heading', { name: 'Your workflows', exact: true }).click();
+  await page.getByRole('heading', { name: 'Execution history', exact: true }).click();
   await expect(alerts).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('history-after-outside.png') });
   expect(await walletActions()).toEqual(signedIn);
@@ -238,8 +242,8 @@ test('dismissed history actions release focus and clear refusal messages across 
 test('Portuguese confirmation remains usable on a narrow screen and keeps the cancel action safe', async ({ page }, info) => {
   const owner = createTestWallet(), id = await seed(owner); await open(page, [owner]);
   // P0 hotfix (locale contract): the language cookie is authoritative (storage alone no longer overrides the suite's English cookie).
-  await chooseLanguage(page.context(), 'PT'); await page.reload();
-  await page.setViewportSize({ width: 390, height: 844 });
+  await chooseLanguage(page.context(), 'PT'); await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload(); await openExecutionHistory(page);
   await card(page, id).getByRole('button', { name: 'Mais ações da execução', exact: true }).click();
   await card(page, id).getByRole('button', { name: 'Excluir execução', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Excluir definitivamente?', exact: true });
@@ -253,7 +257,7 @@ test('Portuguese confirmation remains usable on a narrow screen and keeps the ca
 
 /**
  * BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001 (owner decision on PR #155): signed in with a FloFi email account, the history of a wallet that account
- * holds opens in Your workflows with no wallet-proof signature. The account session is created by the account store exactly as an email
+ * holds opens in Execution history with no wallet-proof signature. The account session is created by the account store exactly as an email
  * sign-in creates it, and its cookie is sealed with this run's deployment secret exactly as the sign-in route seals it (the email-code
  * screens themselves are covered by auth-wallets.spec.ts). Another account, or the same browser after sign-out, never sees that history.
  */
@@ -278,6 +282,12 @@ async function signedInAs(page: Page, session: AccountSessionToken) {
   await page.context().addCookies([{ name: ACCOUNT_SESSION_COOKIE, url: APP_ORIGIN, httpOnly: true, sameSite: 'Lax',
     value: sealAccountSession({ FLOFI_SESSION_SECRET: secret }, session, new URL(APP_ORIGIN).host, new Date()) }]);
 }
+/** The status of every answer the page got from the wallet activity route, from now on. */
+const activityAnswers = (page: Page) => {
+  const statuses: number[] = [];
+  page.on('response', response => { if (new URL(response.url()).pathname === '/api/dashboard/activity') statuses.push(response.status()); });
+  return statuses;
+};
 const proveButton = (page: Page) => page.getByRole('button', { name: /^(Connect wallet and prove ownership|Verify wallet)$/ });
 
 test('a signed-in email account sees its own wallet history without a wallet proof; another account and a signed-out browser do not', async ({ page, browser }) => {
@@ -285,13 +295,13 @@ test('a signed-in email account sees its own wallet history without a wallet pro
   const erin = await emailAccount(`erin-${Date.now()}@flofi-e2e.test`, owner.address);
   await installJourneyWallet(page, [owner], { chain: '0xa4b1', transactionControl: async () => { throw Error('FINANCIAL_REQUEST_FORBIDDEN'); } });
   await signedInAs(page, erin);
-  await page.goto('/app/workflows');
+  await page.goto('/app'); await openExecutionHistory(page);
   await expect(card(page, id)).toBeVisible();
   await expect(proveButton(page)).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Verify wallet for history', exact: true })).toHaveCount(0);
   // The account opened it: no message or transaction was ever asked of the wallet.
   expect((await walletRequests(page)).filter(method => /sign|send/i.test(method))).toEqual([]);
-  // Its record opens too (the detail read takes the same account path), with the way back to Your workflows.
+  // Its record opens too (the detail read takes the same account path).
   await card(page, id).getByRole('link', { name: /^Open record:/ }).click();
   await expect(page).toHaveURL(new RegExp(`/app/dashboard/runs/${id}`));
   await expect(page.locator('.dashboard-run-detail')).toBeVisible();
@@ -302,21 +312,28 @@ test('a signed-in email account sees its own wallet history without a wallet pro
   try {
     const second = await other.context.newPage();
     await installJourneyWallet(second, [owner], { chain: '0xa4b1', transactionControl: async () => { throw Error('FINANCIAL_REQUEST_FORBIDDEN'); } });
+    const strangerReads = activityAnswers(second);
     await signedInAs(second, await emailAccount(`finn-${Date.now()}@flofi-e2e.test`, null));
-    await second.goto('/app/workflows');
+    await second.goto('/app'); await openExecutionHistory(second);
     await expect(proveButton(second)).toBeVisible();
     await expect(card(second, id)).toHaveCount(0);
+    // Nor does V2's history show that account the wallet's own token movements.
+    await expect.poll(() => [...new Set(strangerReads)]).toEqual([403]);
     expect(other.unexpected).toEqual([]);
   } finally { await other.context.close(); }
 
   // Signed out (the server-side session revoked): the same browser no longer reads that history.
   await revoke(erin);
-  await page.goto('/app/workflows');
+  const signedOutReads = activityAnswers(page);
+  await page.goto('/app'); await openExecutionHistory(page);
   await expect(proveButton(page)).toBeVisible();
   await expect(card(page, id)).toHaveCount(0);
+  await expect.poll(() => [...new Set(signedOutReads)]).toEqual([403]);
 });
 
-test('workflow and operation rows share compact alignment in both themes, with no wallet activity request', async ({ page }, info) => {
+// The previous shell lists saved workflows and executions as rows of one page; V2 keeps them apart (Saved plans, Execution history)
+// and its history reads the wallet's own activity beside the records.
+test('workflow and operation rows share compact alignment in both themes, with no wallet activity request', { tag: '@rollback' }, async ({ page }, info) => {
   const owner = createTestWallet(), id = await seed(owner);
   const flowName = 'My named workflow';
   const database = db();
@@ -329,7 +346,8 @@ test('workflow and operation rows share compact alignment in both themes, with n
 
   const activityRequests: string[] = [];
   await page.route('**/api/dashboard/activity**', route => { activityRequests.push(route.request().url()); return route.abort(); });
-  await open(page, [owner]);
+  await installJourneyWallet(page, [owner], { chain: '0xa4b1', transactionControl: async () => { throw Error('FINANCIAL_REQUEST_FORBIDDEN'); } });
+  await page.goto('/app/workflows'); await proveButton(page).click(); await expect(proveButton(page)).toHaveCount(0);
   const hub = page.getByRole('region', { name: 'Your workflows', exact: true });
   const flow = hub.locator('.ux-row').filter({ has: page.getByRole('heading', { name: flowName, exact: true }) });
   const operation = card(page, id).locator('.ux-row');
@@ -396,16 +414,17 @@ test('workflow and operation rows share compact alignment in both themes, with n
   expect((await walletRequests(page)).filter(method => /send|signTransaction/i.test(method))).toEqual([]);
 });
 
-test('Portuguese history on mobile keeps the primary refresh and workflow filters', async ({ page, context }) => {
+test('Portuguese history on mobile keeps its refresh and its one row of views', async ({ page, context }) => {
   await chooseLanguage(context, 'PT');
   await page.setViewportSize({ width: 390, height: 844 });
   const owner = createTestWallet(), id = await seed(owner);
   await installJourneyWallet(page, [owner], { chain: '0xa4b1', transactionControl: async () => { throw Error('FINANCIAL_REQUEST_FORBIDDEN'); } });
-  await page.goto('/app/workflows');
+  await page.goto('/app');
+  const history = await openExecutionHistory(page);
   const prove = page.getByRole('button', { name: /^(Conectar carteira e verificar titularidade|Verificar carteira)$/ });
   await prove.click(); await expect(prove).toHaveCount(0);
   await expect(card(page, id)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Atualizar fluxos', exact: true })).toBeVisible();
-  await expect(page.getByRole('group', { name: 'Visualização do histórico', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'Atividade da carteira', exact: true })).toHaveCount(0);
+  await expect(refreshHistory(history)).toBeVisible();
+  await expect(history.getByRole('group', { name: 'Visualização do histórico', exact: true })).toHaveCount(1);
+  await expectNoSidewaysScroll(page, history);
 });

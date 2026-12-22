@@ -144,7 +144,7 @@ pnpm --filter @defi-workflow-engine/reference-dapp dev
 Open `http://127.0.0.1:3000` for the landing page, `/app` for [V2 Chat and the optional Canvas](docs/engineering/README.md#application-map) and `/docs` for the documentation. A plain local run lets you author workflows without a wallet, with every execution flow off: quotes, simulation, accounts, channels and execution each need their documented configuration ([environment reference](docs/deploy/ENVIRONMENT.md)). Test networks are available only on a local engineering server (`FLOFI_NETWORK_SCOPE=ENGINEERING_TESTNETS`). Some runtime settings keep their legacy `GRYLOO_*` names for compatibility.
 
 ```bash
-pnpm check                              # typecheck, lint, build, schema drift, unit tests
+pnpm check                              # typecheck, lint, build, schema drift, unit tests (CircleCI runs them on every PR)
 python3 scripts/governance_lite.py      # repository safety checks
 ```
 

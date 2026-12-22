@@ -8,8 +8,8 @@ import sys
 import tempfile
 import unittest
 
-from governance_lite import (STAGING_SYNC, CIRCLECI, CONTRACTS, DEPENDENCY_POLICY, GOVERNANCE, SBOM_SCRIPT, SECRET_SCAN_FILES, control_errors,
-                             release_age_errors, secret_errors, secret_scan_control_errors, validate)
+from governance_lite import (STAGING_SYNC, CIRCLECI, CONTRACTS, DEPENDENCY_POLICY, GOVERNANCE, SBOM_SCRIPT, SECRET_LITERALS, SECRET_PATTERNS, SECRET_SCAN_FILES,
+                             control_errors, release_age_errors, secret_errors, secret_scan_control_errors, validate)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -105,6 +105,30 @@ class GovernanceLite(unittest.TestCase):
                 errors = validate(self.files, "codex/product")
                 self.assertTrue(any("possible" in error for error in errors))
                 self.assertFalse(any(value in error for error in errors))
+
+    def test_files_skipped_by_literal_text_could_never_match_their_pattern(self):
+        # Every pattern names the texts its matches must contain; the samples cover each family, in other letter cases where the pattern ignores case.
+        self.assertEqual(set(SECRET_LITERALS), set(SECRET_PATTERNS))
+        self.assertFalse([text for family, texts in SECRET_LITERALS.items() if SECRET_PATTERNS[family].startswith("(?i") for text in texts if "i" in text])
+        samples = {
+            "credential assignment": ["PRIVATE_KEY = '" + "zQ7mP9vX2tK5nL8" * 2 + "'", "\u017fecret: '" + "aB4cD7eF9" * 3 + "'"],
+            "private key PEM": ["-----BEGIN " + "PRIVATE KEY-----", "-----BEGIN " + "EC PRIVATE KEY-----"],
+            "GitHub token": ["gh" + kind + "_" + "aB4cD7eF9" * 4 for kind in "pousr"], "AWS access key": ["AK" + "IA" + "9AB3CD5EF7GH2JK4"],
+            "Slack token": ["xo" + "xp-" + "9876543210-abcd"], "API token": ["s" + "k-" + "aB4cD7eF9" * 3],
+            "seed phrase": [name + " = '" + " ".join("word" + letter for letter in "abcdefghijkl") + "'" for name in ("Mnemonic", "SEED-PHRASE", "mnemon\u0131c", "MNEMON\u0130C")],
+            "Anthropic API key": ["sk" + "-ant-admin01-" + "Q" * 24], "Stripe secret key": [kind + "k" + "_live_" + "Q" * 24 for kind in "sr"],
+            "Mercado Pago access token": [kind + "-1234567890123456-123456-" + "a" * 32 + "-1234567890" for kind in ("APP" + "_USR", "TE" + "ST")],
+            "Resend API key": ["re" + "_Abcdefgh12_" + "Q" * 24], "Telegram bot token": ["123456789" + ":AA" + "Q" * 33],
+            "Google API key": ["AI" + "za" + "Q" * 35],
+            "database URL with password": ["postgres" + kind + "://app:" + "Q" * 20 + "@ep-x.neon.tech/db" for kind in ("", "ql")],
+            "keyed RPC URL": [host + "Q" * 32 for host in ("alchemy" + ".com/v2/", "infura" + ".io/v3/", "quiknode" + ".pro/", "helius-rpc" + ".com/?api-key=",
+                                                          "helius-rpc" + ".com?api-key=")]}
+        self.assertEqual(set(samples), set(SECRET_PATTERNS))
+        for family, values in samples.items():
+            for index, value in enumerate(values):
+                with self.subTest(family=family, index=index):
+                    self.assertRegex(value, SECRET_PATTERNS[family])
+                    self.assertTrue(any(error.endswith("possible " + family) for error in secret_errors("src/config.ts", value)))
 
     def test_documented_placeholders_and_generated_fixtures_pass(self):
         for value in ("YOUR_API_KEY_HERE", "REPLACE_ME_WITH_A_KEY", "EXAMPLE_NOT_A_CREDENTIAL", "<private-key>"):

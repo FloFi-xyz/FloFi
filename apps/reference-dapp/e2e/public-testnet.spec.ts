@@ -2,10 +2,9 @@
 import { test, expect, openSimulationDetails, installPassiveWallet, assertPassiveWallet } from './fixtures';
 import type { Page } from '@playwright/test';
 import { configureCanvasAction } from './composer-authoring-fixtures';
-import { openBuilder, openEditorSection, addCanvasStep, chooseActionNetwork } from './build-entry-navigation';
+import { openBuilder, openEditorSection, addCanvasStep, chooseActionNetwork, openDiagnosticBuilder } from './build-entry-navigation';
 
 async function authorSwap(page: Page) {
-  await expect(page.getByText('Advanced action setup', { exact: true })).toHaveCount(0);
   await addCanvasStep(page, 'swap');
   await page.locator('.build-flow-surface .composer-card').getByRole('button', { name: 'Select source token', exact: true }).click();
   await chooseActionNetwork(page, 'Base Sepolia');
@@ -15,7 +14,7 @@ async function authorSwap(page: Page) {
 
 test('public recording remains off in standard browser CI', async ({ page }) => {
   await installPassiveWallet(page, '0x14a34');
-  await openBuilder(page);
+  await openDiagnosticBuilder(page);
   await authorSwap(page);
   await openEditorSection(page, 'Simulate');
   await openSimulationDetails(page);
@@ -38,6 +37,7 @@ test('an existing injected session is reused without a new connection prompt', a
   });
   await openBuilder(page);
   await expect(page.getByText('0x1111…1111')).toBeVisible();
+  await expect(page.getByText('Advanced action setup', { exact: true })).toHaveCount(0);
   await authorSwap(page);
   expect(await page.evaluate(() => (window as Window & { __publicWalletPrompts?: number }).__publicWalletPrompts)).toBe(0);
 });

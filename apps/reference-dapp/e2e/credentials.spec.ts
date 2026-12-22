@@ -3,7 +3,7 @@
 import { test, expect, chooseWallet } from './fixtures';
 import { installMultichainWallets, promptingCalls, WALLET_ACCOUNTS } from './wallet-fixtures';
 import type { Locator, Page } from '@playwright/test';
-import { walletInfo } from './build-entry-navigation';
+import { walletInfo, walletSlot } from './build-entry-navigation';
 
 const STORAGE = 'flofi.credentials.v1';
 /** P0 approved UX (board 13): each wallet is a row of the Wallets list. */
@@ -37,7 +37,7 @@ for (const theme of ['light', 'dark'] as const) {
     // Opening Add wallet never launches a wallet; Escape returns focus to the button.
     const add = page.getByRole('button', { name: 'Add wallet', exact: true });
     // focus() does not wait for the server-rendered shell to become interactive.
-    await expect(page.locator('.app-shell')).not.toHaveAttribute('inert', '');
+    await expect(page.locator('.app-shell').first()).not.toHaveAttribute('inert', '');
     await add.focus(); await page.keyboard.press('Enter');
     await expect(page.locator('dialog.wallet-selector[open]')).toBeVisible();
     expect(await promptingCalls(page)).toEqual([]);
@@ -97,9 +97,14 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(trading.getByRole('group', { name: 'Remove Trading' })).toContainText('the wallet and its assets are not affected');
     await trading.getByRole('button', { name: 'Remove', exact: true }).click();
     await expect(cards(page)).toHaveCount(2);
-    await expect(walletInfo(page)).toHaveCount(0);
+    // V2's card then names the other connected wallet (Solana), never the removed one.
+    await expect(walletInfo(page)).toHaveAttribute('title', /^Phantom · /);
+    await expect(walletInfo(page)).not.toHaveAttribute('title', new RegExp(WALLET_ACCOUNTS.rabby, 'i'));
     await expect(notice).toHaveText('Trading removed from FloFi. Your wallet and its funds are unchanged.');
     expect(JSON.parse(await stored(page)).wallets).toHaveLength(2);
+    // No EVM session is left behind the Solana one: once that is disconnected too, no wallet is connected.
+    await walletAction(phantom, 'Phantom', 'Disconnect Phantom');
+    await expect(walletSlot(page)).toHaveAttribute('data-state', 'disconnected');
     expect(errors).toEqual([]);
   });
 }

@@ -4,7 +4,8 @@ CircleCI is the certification authority (only [staging sync](../deploy/CLOUD.md#
 submits a source snapshot). This page describes the topology introduced by
 [BUILD-FLOFI-CI-ARCHITECTURE-002](../builds/BUILD-FLOFI-CI-ARCHITECTURE-002.md), as adjusted by
 [BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002](../builds/BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002.md)
-(static checks in their own job, ten browser shards), and the rules that keep pipelines from being wasted.
+(static checks in their own job) and BUILD-FLOFI-ENGINEERING-EFFICIENCY-002 ([critical path](#critical-path)), and the rules that keep
+pipelines from being wasted.
 
 GitHub Actions holds three workflows. `staging-sync.yml` is the only active one: it merges a `main` commit into
 `staging` after both required CircleCI statuses pass on that SHA. `governance.yml` and `contracts.yml` are
@@ -17,13 +18,14 @@ revision is certified twice. Merging and deploying stay with the owner.
 t=0      governance (small) ─────────┐            certification-build (large: install, pnpm build, function traces, client artifact scan, pack)
                                      │                         │  workspace: build.tar + manifest (this revision only)
 after governance:                    ├─ certification-supply-chain (small): dependency security, production audit, SBOM
-                                     ├─ certification-static (large + PostgreSQL): typecheck, lint, schema drift, Cloak staging and enabled production bundles and browser journeys
-                                     ├─ certification-checks (large + PostgreSQL): PostgreSQL suites, anvil + fork suite
-                                     ├─ certification-unit (large): package build, unit and contract suites, exported API
-after governance + build:            └─ certification-browser-1 … -10 (medium + PostgreSQL): verify and unpack the build,
-                                           anvil, headless shell; job 1 runs the critical tier first; job k runs shard k/10;
-                                           job 10 then runs the composition fork and browser step
-fan-in:  certification (small): `python3 scripts/ci-observe.py verify` (the ledger)
+                                     ├─ certification-static (large): typecheck, lint, schema drift, anvil + fork suite
+                                     ├─ certification-cloak-production, -staging (large + PostgreSQL): one enabled Cloak build each, gates and browser journeys
+                                     ├─ certification-checks (2 × large + PostgreSQL): package build, PostgreSQL suites, one Vitest shard each
+                                     ├─ certification-unit (2 × large): package build, unit and contract suites, one Vitest shard each, exported API
+after governance + build:            └─ certification-browser-1 … -12 (medium + PostgreSQL): verify and unpack the build,
+                                           anvil, headless shell; job 1 runs the critical tier first; job k runs shard k/12;
+                                           job 12 then runs the composition fork and browser step
+fan-in:  certification (small): `python3 scripts/ci-observe.py verify` (the ledger), then the required suites over the Vitest shard reports
 ```
 
 | Job | Runner | Work |
@@ -31,15 +33,31 @@ fan-in:  certification (small): `python3 scripts/ci-observe.py verify` (the ledg
 | `governance` | small | governance unit tests, CI tests, `governance_lite.py`, whitespace over every commit the branch adds and the advisory engineering knowledge report |
 | `certification-build` | large, no database | the one production build of the revision (with synthetic server-secret sentinels, `scripts/ci-build-sentinels.sh`), its function-trace gate (which also re-proves that contained advisories do not ship), the client artifact credential gate (`scripts/client_artifact_scan.py`: credential formats, source maps and the sentinels in every client-delivered file; it never prints a value); `scripts/ci_build_artifact.py pack` |
 | `certification-supply-chain` | small | dependency security policy (whole graph; DEC-0058 containment), `pnpm audit --prod --audit-level low`, SBOM: a new upstream advisory blocks certification without hiding any other job's results |
-| `certification-static` | large + PostgreSQL | typecheck, lint, schema drift, then the enabled production and staging Preview variants (`scripts/ci-cloak-bundle.sh`): their builds, artifact gates and the Cloak browser journeys (`playwright.cloak.config.ts`, loopback fixtures only), after which the job's production-equivalent build output is restored |
-| `certification-checks` | large + PostgreSQL | PostgreSQL suites, fork suite |
-| `certification-unit` | large, no database | `turbo run build` of the packages, then the unit and contract suites with their result guard |
-| `certification-browser-1..10` | medium + PostgreSQL | `ci_build_artifact.py unpack`, then the browser shards (critical tier first in job 1, composition last in job 10) |
-| `certification` | small | the ledger: every required stage and exactly one passing record per planned browser profile, all for this revision |
+| `certification-static` | large, no database | typecheck, lint, schema drift, then the fork suite (typecheck already built the packages it imports) |
+| `certification-cloak-production`, `certification-cloak-staging` | large + PostgreSQL | `scripts/ci-cloak-bundle.sh production` or `staging`: that enabled variant's own build, artifact gates and Cloak browser journeys (`playwright.cloak.config.ts`, loopback fixtures only). Neither build leaves its job |
+| `certification-checks` | 2 × large + PostgreSQL | `turbo run build` of the packages, then one of two shards of the PostgreSQL suites, each container with its own database |
+| `certification-unit` | 2 × large, no database | `turbo run build` of the packages, then one of two shards of the unit and contract suites |
+| `certification-browser-1..12` | medium + PostgreSQL | `ci_build_artifact.py unpack`, then the browser shards (critical tier first in job 1, composition last in job 12) |
+| `certification` | small | the ledger: every required stage and exactly one passing record per planned browser profile, all for this revision; then `agent_guard.py verify-results --shard-report …`: every required unit and PostgreSQL suite exactly once over both shards |
 
 Every job keeps its own loopback ports and disposable PostgreSQL. Status contexts keep their names
 (`ci/circleci: governance`, `certification-checks`, `certification-browser-1`, `certification-browser-2`, `certification`); the
 new jobs add their own contexts. `certification` stays the gate: it only runs when every job passed, and it fails closed.
+
+### Critical path
+
+Measured on `1e5174d7` (26m11s): `certification-static` ended the workflow alone, 9m42s after the next job. 1,132 of its 1,401 seconds were the
+two Cloak builds and their journeys, one after the other. The jobs above remove these waits without removing a command:
+
+- Each Cloak variant has its own job. The two builds share nothing, so nothing is reused between them.
+- `next build` repeats the whole-project type check (118 of the 234 seconds of the production build, in three builds per pipeline).
+  `FLOFI_CI_TYPECHECK=certification-static` skips that copy in CircleCI's builds only: `certification-static` runs `pnpm typecheck` on the same
+  tsconfig and generated route types, and `certification` cannot run without it. Vercel, Railway, Cloud Build and local builds check types themselves.
+- The unit and PostgreSQL suites run as two Vitest shards each (`parallelism: 2`). `vitest.config.ts` starts the one unit file that runs for
+  minutes first; Vitest's size order started it last, with three workers idle.
+- `governance_lite.py` skips a secret pattern on a file that lacks a text every match needs (23 to 5 seconds, in governance and in the build).
+- Browser job 1 carries the critical tier (398 seconds measured), so no shard count makes the browser jobs shorter than that plus setup.
+  Twelve shards bring the average job to the same length. More shards would only add setup time.
 
 After the governance gate, the engineering knowledge report uses the existing
 `origin/main` fetch on PR branches and the first parent on `main`. The report
@@ -85,24 +103,27 @@ enabled builds. Neither test funds nor fixtures establish public execution.
 Every profile's server draws V2 unless the runner lists the profile under `rollback`
 (`node scripts/guarded-release-browser.mjs list` prints the set). There are three kinds:
 
-- **V2 journeys** open `/app` as deployed: `product-v2`, `default-product-v2`, automations,
-  Chat, market, wallets, network selection and Canvas authoring.
+- **V2 journeys** open `/app` as deployed. Every customer journey is one: authoring, swap,
+  transfer, bridge, lending, liquidity, automations, Chat, MCP approval, wallets and history.
 - **Shell-independent** profiles use `/approve`, `/connections`, `/mcp/approve`, `/admin` or the
   loopback `/__engineering` diagnostics. They run without the switch but are not V2 evidence.
-  A spec that reads engineering diagnostics opens with `openDiagnosticBuilder`.
-- **Rollback** profiles set `FLOFI_APP_SURFACE=legacy` on their loopback server. Their specs
-  assert the previous shell's own controls: header wallet and Settings, navigation drawer, docked
-  toolbar, Build 0 entry, Dashboard, card pickers and pixel baselines. They certify the shared
-  engine and that the [documented rollback](../deploy/RELEASE-V2-OFFICIAL.md#rollback) still
-  works. The ledger requires them all. After a new tab loses its session, `execution-continuity-new-visit`
-  checks restored Canvas state for completed and unresolved runs. The same two scenarios in
-  `execution-continuity-3` check V2 wallet history after verification.
+  A spec that reads engineering diagnostics opens with `openDiagnosticBuilder`. A component
+  harness mounts on V2 through `openHarnessHost`.
+- **Rollback** profiles set `FLOFI_APP_SURFACE=legacy` on their loopback server and certify that the
+  [documented rollback](../deploy/RELEASE-V2-OFFICIAL.md#rollback) still works. Six run only the tests tagged
+  `@rollback`: the previous shell's rail, drawer, header, docked toolbar, Build 0 entry, Dashboard
+  pages and pixel baselines. `execution-continuity-new-visit` checks the Canvas that shell restores
+  for a new visit; `execution-continuity-3` checks V2's wallet history for the same two scenarios.
+
+A test tagged `{ tag: '@rollback' }` asserts something only the previous shell draws. The V2 profile
+of its spec ends with `--grep-invert @rollback` and one rollback profile with `--grep @rollback`;
+`scripts/test_ci_optimization.py` fails when a tagged test runs on V2, twice or nowhere. Never tag a
+test to avoid a V2 failure: a journey a customer can do on V2 is tested there.
 
 Write specs with the helpers in `apps/reference-dapp/e2e/build-entry-navigation.ts`
-(`openBuilder`, `addCanvasStep`, `walletInfo`, `walletSlot`, `chooseActionNetwork`,
-`switchLanguage`, `chooseWorkflowMenuItem`, `logOut`). Each follows the shell on screen, so a
-profile moves to V2 by rewriting its remaining shell-specific assertions and leaving `rollback`,
-never by keeping a second copy. Never use rollback snapshots as new design baselines.
+(`openBuilder`, `addCanvasStep`, `walletInfo`, `tokenPicker`, `openPortfolioPositions`,
+`openExecutionHistory`, `switchLanguage`, `chooseWorkflowMenuItem`). Never use rollback snapshots as
+new design baselines.
 
 `scripts/guarded-release-browser.mjs` computes the shards: a deterministic balancer (longest first, then moves and swaps that lower the
 most loaded shard) over the median measured seconds in `scripts/ci-browser-timings.json`. Shard 1 counts the critical tier and the last
@@ -112,7 +133,7 @@ manual placement. Each shard runs shortest first. `node scripts/guarded-release-
 
 Profiles longer than a shard's share run as parts with identical settings (`default-product-1`, `-2` and `-v2`,
 `execution-continuity-1..3`); each part starts its own servers and database, and together the parts run exactly the former spec
-lists (`scripts/test_ci_optimization.py`). `default-product-v2` serves V2; the other default-product parts are rollback profiles.
+lists, with the `@rollback` tests of those specs in `rollback-default-product` and `rollback-pages` (`scripts/test_ci_optimization.py`).
 
 The ledger checks each result against its exit code and requires finite, nonnegative timings. Browser
 spec arguments must match the current plan in order. Refresh fixtures when the runner report schema
@@ -130,7 +151,7 @@ in 60 consecutive pipelines). Every `main` revision is certified; nothing cancel
    `superseded` and is never a pass. It never acts on `main`, on other branches or on other pipelines, and any read error lets the job
    continue.
 2. **Consolidate before pushing.** All jobs of a failing certification run to completion, so one run shows every failing job. Read all
-   of them, fix everything, run the focused local gates, then push once. A push while a needed certification runs supersedes it.
+   of them, fix everything, run only the affected tests locally, then push once. A push while a needed certification runs supersedes it.
 3. **No manual pipelines** for a revision that already has one (no API trigger, no "Rerun workflow from start").
 4. **Reruns: at most one, same revision, failed jobs only**, and only for a failure shown to be transient: an infrastructure error
    (download, spin-up, out of memory, agent), or a test in CircleCI's flaky-test list failing on timing, unrelated to the diff. Use
@@ -160,8 +181,10 @@ in 60 consecutive pipelines). Every `main` revision is certified; nothing cancel
 | Medium browser runners | `resource_class: large` in the `certification-browser` executor (one line). |
 | Supersede guard | `FLOFI_CI_SUPERSEDE_CHECK: "0"` in the shared executor environment (one line). |
 | Shared build | In `prepare-browser`, replace the attach/unpack steps with `production-build` and drop `certification-build` from the browser jobs' `requires` (the CI tests document the expected shape). |
-| Shard count | Change `BROWSER_SHARDS` and the browser jobs together (eight until BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002). |
-| Static checks job | Move the typecheck, lint, schema drift and Cloak staging bundle steps (with `bootstrap-browser` before the last one; `certification-checks` already waits for PostgreSQL) back to the head of `certification-checks` and drop `certification-static` from the workflow and the fan-in. |
+| Shard count | Change `BROWSER_SHARDS` and the browser jobs together (ten until BUILD-FLOFI-ENGINEERING-EFFICIENCY-002). |
+| Vitest shards | Remove `parallelism: 2`, restore the unsharded commands of `.github/workflows/contracts.yml` in the two jobs and drop the shard reports from the fan-in. |
+| Build type check | Remove `FLOFI_CI_TYPECHECK` from the shared executor environment (one line): every build checks types again. |
+| Cloak jobs | Run `ci-cloak-bundle.sh production` and `staging` one after the other in one job with PostgreSQL and `bootstrap-browser`. |
 | Advisory containment (DEC-0058) | Revert its commit (the whole-graph audit step and BLOCK-only advisories return); removing one `contained_advisories` record makes that advisory BLOCK again. |
 ## Local credential scanning
 

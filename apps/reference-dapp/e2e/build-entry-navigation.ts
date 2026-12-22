@@ -88,6 +88,71 @@ export async function expectDashboardPage(page: Page): Promise<void> {
   if (await onV2(page)) await expect(page.locator('[data-appv2]').getByRole('heading', { name: /^(Portfolio|Portfólio)$/, level: 1 })).toBeVisible();
   else await expect(dashboardWorkspace(page)).toBeVisible();
 }
+/** Opens V2's My account on its Execution history, as an owner does (the sidebar's wallet menu); returns the section. Nothing is signed. */
+export async function openExecutionHistory(page: Page): Promise<Locator> {
+  const history = page.getByRole('tabpanel', { name: /^(Execution history|Histórico de execuções)$/ });
+  if (await history.isVisible()) return history;
+  const opener = page.getByRole('button', { name: /^(Open wallet menu|Abrir menu da carteira)$/ }), drawer = page.getByRole('button', { name: /^(Open sidebar|Abrir barra lateral)$/ });
+  await expect(opener.or(drawer).filter({ visible: true }).first()).toBeVisible();
+  if (!await opener.isVisible()) await drawer.click();
+  await opener.click();
+  await page.getByRole('menuitem', { name: /^(My account|Minha conta)$/ }).click();
+  await page.getByRole('tab', { name: /^(Execution history|Histórico de execuções)$/ }).click();
+  await expect(history).toBeVisible();
+  return history;
+}
+/** Chooses the theme in V2's wallet menu and closes it. */
+export async function chooseTheme(page: Page, theme: 'light' | 'dark'): Promise<void> {
+  await page.getByRole('button', { name: /^(Open wallet menu|Abrir menu da carteira)$/ }).click();
+  const choice = page.getByRole('menuitemradio', { name: theme === 'light' ? /^(Light|Claro)$/ : /^(Dark|Escuro)$/ });
+  if (await choice.getAttribute('aria-checked') !== 'true') await choice.click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+  await page.keyboard.press('Escape');
+}
+/** V2's Portfolio section with the DeFi positions FloFi scanned for the wallet. */
+export const portfolioPositions = (page: Page) => page.getByRole('region', { name: /^(DeFi positions|Posições DeFi)$/ });
+/**
+ * Portfolio's positions once their scan answered, each with its "Details and actions" open (its facts and the actions that only prepare a
+ * step). A wallet FloFi has not verified in this browser session is verified first, as an owner does: Execution history's "Verify wallet"
+ * (one sign-in message, never a transaction). A verified wallet is not asked again.
+ */
+export async function openPortfolioPositions(page: Page): Promise<Locator> {
+  const section = portfolioPositions(page), closed = section.getByRole('button', { name: /^(Details and actions|Detalhes e ações)$/ });
+  const unverified = section.getByText(/^(Verify or link this wallet to scan its DeFi positions\.|Verifique ou vincule esta carteira para consultar suas posições DeFi\.)$/);
+  await expect(closed.first().or(unverified)).toBeVisible({ timeout: 30_000 });
+  if (await unverified.isVisible()) {
+    await page.getByRole('button', { name: /^(View execution history|Ver histórico de execuções)$/ }).last().click();
+    const verify = page.getByRole('tabpanel').getByRole('button', { name: /^(Verify wallet|Verificar carteira)$/ });
+    await verify.click();
+    await expect(verify).toHaveCount(0, { timeout: 30_000 });
+    await page.keyboard.press('Escape');
+    await expect(closed.first()).toBeVisible({ timeout: 30_000 });
+  }
+  while (await closed.count()) await closed.first().click();
+  return section;
+}
+/**
+ * Hosts a component harness (the real components with explicit fixtures) on V2's Portfolio page: the page's own content is hidden and an empty
+ * container, in the scope the shared component styles expect (`.app-shell .main`), takes its place.
+ */
+export async function openHarnessHost(page: Page): Promise<void> {
+  await page.goto('/app/dashboard');
+  await expectDashboardPage(page);
+  // Only a hydrated page may be changed from outside (hydration would replace the container): its own menu answers a press only then.
+  const menu = page.getByRole('menu', { name: 'Wallet menu', exact: true });
+  await expect(async () => {
+    if (!await menu.isVisible()) await page.getByRole('button', { name: 'Open wallet menu', exact: true }).click();
+    await expect(menu).toBeVisible({ timeout: 1_000 });
+  }).toPass();
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await page.evaluate(() => {
+    const workspace = document.querySelector<HTMLElement>('[data-appv2] main#workspace')!;
+    for (const child of Array.from(workspace.children)) (child as HTMLElement).style.display = 'none';
+    const scope = document.createElement('div'), main = document.createElement('div');
+    scope.className = 'app-shell'; scope.style.display = 'block'; main.className = 'main'; scope.append(main); workspace.append(scope);
+  });
+}
 /** Chat (the intent entry) is the place in view: its workspace is shown, the Editor stepper is not, and the drawer marks New workflow current. */
 export async function expectChatSection(page: Page): Promise<void> {
   await expect(chatWorkspace(page)).toBeVisible();
@@ -138,7 +203,9 @@ export const walletSlot = (page: Page) => page.getByRole('group', { name: 'Walle
 export async function switchLanguage(page: Page, to: 'PT' | 'EN'): Promise<void> {
   if (await onV2(page)) {
     await page.getByRole('button', { name: /^(Open wallet menu|Abrir menu da carteira)$/ }).click();
-    await page.getByRole('menuitemradio', { name: to, exact: true }).click();
+    // Each pair is one toggle: pressing the language already chosen would switch away from it.
+    const choice = page.getByRole('menuitemradio', { name: to, exact: true });
+    if (await choice.getAttribute('aria-checked') !== 'true') await choice.click();
   } else {
     await page.getByRole('button', { name: /^(Settings|Configurações)$/ }).click();
     await page.getByRole('switch', { name: /^(Language|Idioma)$/ }).click();
@@ -200,6 +267,8 @@ export async function expectNoSidewaysScroll(page: Page, within: Locator): Promi
     return null;
   })).toBeNull();
 }
+/** V2's Canvas column (its header, the Canvas and the footer), while it is open. */
+export const canvasColumn = (page: Page) => page.locator('[data-appv2] [data-canvas="open"]');
 /** The workflow's step count as the shell states it ("1 step"): the previous Canvas header's counter, V2's footer under the Canvas. */
 export const workflowStepCount = (page: Page) => page.locator('.build-canvas-head .revision, [data-appv2] [data-v2-foot] .summary-bar strong').first();
 /** The workflow's name as the shell shows it: the previous Canvas header's title, V2's conversation header beside the Canvas. */
@@ -229,6 +298,17 @@ export async function chooseActionNetwork(page: Page, network: string): Promise<
     await picker.getByRole('button', { name: /^Choose network: / }).click();
     await picker.getByRole('menu', { name: 'Choose network', exact: true }).getByRole('menuitemradio', { name: network, exact: true }).click();
   } else await page.getByRole('region', { name: 'Action network picker', exact: true }).getByRole('button', { name: network, exact: true }).click();
+}
+/** V2's token selector beside a card, and the Stocks card's own ("Select stock"): the search, the network control, the tiles and the results. */
+export const tokenPicker = (page: Page) => page.getByRole('dialog', { name: 'Select a token', exact: true });
+export const stockPicker = (page: Page) => page.getByRole('dialog', { name: 'Select stock', exact: true });
+/** The networks a V2 selector offers, opened from its network control; returns the menu (one `menuitemradio` per network). */
+export async function openPickerNetworks(picker: Locator): Promise<Locator> {
+  const control = picker.getByRole('button', { name: /^(Choose network|Source network picker|Destination network picker): / });
+  if (await control.getAttribute('aria-expanded') !== 'true') await control.click();
+  const menu = picker.getByRole('menu', { name: 'Choose network', exact: true });
+  await expect(menu).toBeVisible();
+  return menu;
 }
 /**
  * For a spec that goes on to read engineering diagnostics (`openSimulationDetails`). The previous shell reaches them from /app inside the

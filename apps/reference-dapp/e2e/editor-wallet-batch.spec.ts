@@ -18,7 +18,7 @@ import { createDatabase } from '@defi-workflow-engine/cloud-runtime';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
 import { BASE, chainControl as control, disposeChainControl, installBatchWallet, signedIn, type SentBatch } from './batch-wallet-fixtures';
 import { openBuilder, openEditorSection } from './build-entry-navigation';
-import { expect, test } from './fixtures';
+import { continueToAuthorization, expect, simulateStageAction, test } from './fixtures';
 import { installJourneyWallet } from './journey-fixtures';
 
 /**
@@ -99,10 +99,10 @@ test('Swap → Supply → Borrow on Base: the Editor asks the wallet for ONE wal
   // change): the whole-workflow Review is this workflow's simulation and runs from Simulate (its panel's one action); "Continue to authorization" (UX-05) opens
   // Execute, where it is authorized. Execute stays closed until then.
   await openEditorSection(page, 'Simulate');
-  await page.locator('.simulation-panel-action').getByRole('button', { name: 'Simulate workflow', exact: true }).click();
+  await simulateStageAction(page).getByRole('button', { name: 'Simulate workflow', exact: true }).click();
   await expect(page.locator('.simulation-context-panel')).toHaveAttribute('data-review-state', 'ready', { timeout: 60_000 });
-  // UX-05: the Simulate panel's "Continue to authorization" (navigation to Execute only; the footer states the status).
-  await page.locator('.simulation-panel-action').getByRole('button', { name: 'Continue to authorization', exact: true }).click();
+  // UX-05: Simulate's "Continue to authorization", in V2's footer (navigation to Execute only).
+  await continueToAuthorization(page).click();
   // No action in the Review panel (the footer hosts Authorize); only disclosures (an exact value, a hint, a recipient) may be buttons here.
   await expect(panel(page).locator('button:not([aria-expanded]):visible')).toHaveCount(0);
   // Board 06: what is being authorized in plain words. V2 UX cleanup 001 (owner-authorized): no Technical details; the Aave health factor after the
@@ -177,9 +177,9 @@ test('Batch Payment reviews two 0.1 USDC legs, sends one atomic batch and restor
   await openBuilder(page);
   await say(page, `pay 0.1 USDC to ${recipients[0]} and 0.1 USDC to ${recipients[1]} on Base`, 'Batch Payment');
   await openEditorSection(page, 'Simulate');
-  await page.locator('.simulation-panel-action').getByRole('button', { name: 'Simulate workflow', exact: true }).click();
+  await simulateStageAction(page).getByRole('button', { name: 'Simulate workflow', exact: true }).click();
   await expect(page.locator('.simulation-context-panel')).toHaveAttribute('data-review-state', 'ready', { timeout: 60_000 });
-  await page.locator('.simulation-panel-action').getByRole('button', { name: 'Continue to authorization', exact: true }).click();
+  await continueToAuthorization(page).click();
   await expect(panel(page)).toContainText(/Planned total\s*0\.2 USDC/);
   expect(log.sent).toHaveLength(0);
   await footerAction(page).getByRole('button', { name: 'Execute workflow', exact: true }).click();

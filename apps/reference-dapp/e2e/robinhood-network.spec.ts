@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { test, expect } from './fixtures';
 import { configureCanvasAction } from './composer-authoring-fixtures';
-import { openBuilder, addCanvasStep } from './build-entry-navigation';
+import { openBuilder, addCanvasStep, openPickerNetworks, tokenPicker } from './build-entry-navigation';
 
 /** A passive injected wallet already on `chain`. It records every method and refuses anything but reads. */
 async function walletOn(page: import('@playwright/test').Page, chain: string) {
@@ -36,9 +36,9 @@ test('a wallet on Robinhood mainnet is recognized but never asked to switch, sig
   await expect(page.getByText('Advanced action setup', { exact: true })).toHaveCount(0);
   await addCanvasStep(page, 'swap');
   await page.locator('.build-flow-surface .composer-card').getByRole('button', { name: 'Select source token', exact: true }).click();
-  const networks = page.getByRole('region', { name: 'Action network picker', exact: true });
-  await expect(networks.getByRole('button', { name: 'Base Sepolia', exact: true })).toHaveCount(0);
-  await networks.getByRole('button', { name: 'Base', exact: true }).click();
+  const networks = await openPickerNetworks(tokenPicker(page));
+  await expect(networks.getByRole('menuitemradio', { name: 'Base Sepolia', exact: true })).toHaveCount(0);
+  await networks.getByRole('menuitemradio', { name: 'Base', exact: true }).click();
   await page.getByRole('button', { name: 'Hide token picker', exact: true }).click();
   await configureCanvasAction(page, '2');
   await expect(page.locator('.summary-bar')).toHaveAttribute('data-workflow-revision', '1');

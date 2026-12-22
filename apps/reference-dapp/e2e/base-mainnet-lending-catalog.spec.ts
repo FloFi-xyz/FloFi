@@ -9,7 +9,7 @@
 import { test, expect, readWorkflowIr } from './fixtures';
 import type { Locator, Page } from '@playwright/test';
 import { installSupplyWallet } from './supply-fixtures';
-import { openBuilder, openDashboard, openEditorSection, reloadBuilder, addCanvasStep, chooseActionNetwork } from './build-entry-navigation';
+import { openBuilder, openDashboard, reloadBuilder, addCanvasStep, chooseActionNetwork, tokenPicker, expectDashboardPage, continueToBuilder, expectEditorSection } from './build-entry-navigation';
 import { expectReviewedImagesOnly, replayProviderLogos } from './asset-logo-replay';
 
 test.skip(process.env.GRYLOO_BASE_MAINNET_E2E !== 'MOCKED_LOOPBACK_ONLY', 'The Aave card catalog requires the isolated Base loopback harness');
@@ -36,14 +36,14 @@ async function addCard(page: Page, action: 'supply' | 'borrow' | 'repay' | 'with
 }
 async function openReserves(page: Page, card: Locator) {
   await card.getByRole('button', { name: 'Select source token', exact: true }).click();
-  const picker = page.getByRole('region', { name: 'Source token picker', exact: true });
+  const picker = tokenPicker(page);
   await expect(picker.locator('.lending-card-picker')).toHaveAttribute('data-live', 'LIVE');
   return picker;
 }
 const option = (picker: Locator, symbol: string) => picker.locator('label.lending-card-option').filter({ has: picker.page().getByRole('radio', { name: symbol, exact: true }) });
 const shownSymbols = (picker: Locator) => picker.getByRole('radio').evaluateAll(elements => elements.map(element => (element as HTMLInputElement).value));
 async function closePicker(page: Page) {
-  await page.getByRole('region', { name: 'Source asset picker', exact: true }).getByRole('button', { name: 'Hide token picker', exact: true }).click();
+  await tokenPicker(page).getByRole('button', { name: 'Hide token picker', exact: true }).click();
 }
 /** Every image in the picker loaded (no broken icon), and every generated mark has text. */
 async function expectIconsRendered(picker: Locator) {
@@ -77,10 +77,10 @@ test('Supply on Base: the card picker lists the live Base catalog, held assets f
   const picker = await openReserves(page, card);
   await expect(picker.locator('.lending-card-picker')).toHaveAttribute('data-provenance', 'MOCKED');
   await expect(picker).toContainText('Test fixture data (MOCKED): not a live market read.');
-  // The wallet's assets first (250 USDC, 0.4 WETH); the current reserve is focused.
+  // The wallet's assets first (250 USDC, 0.4 WETH); the current reserve is chosen and typing starts in the search field.
   expect((await shownSymbols(picker)).sort()).toEqual(['USDC', 'WETH']);
   await expect(picker.getByRole('radio', { name: 'USDC', exact: true })).toBeChecked();
-  await expect(picker.getByRole('radio', { name: 'USDC', exact: true })).toBeFocused();
+  await expect(picker.getByRole('searchbox', { name: 'Search Base Aave reserves', exact: true })).toBeFocused();
   await expect(option(picker, 'WETH')).toContainText('Wallet 0.4 WETH');
   await expect(option(picker, 'USDC')).toContainText('Wallet 250 USDC');
   await expectIconsRendered(picker);
@@ -128,7 +128,10 @@ test('Supply on Base: the card picker lists the live Base catalog, held assets f
   await closePicker(page);
   // Leaving Build and coming back keeps the exact reserve (this session's workflow; saving requires a signed-in account).
   await openDashboard(page);
-  await openEditorSection(page, 'Build');
+  await expectDashboardPage(page);
+  await page.getByRole('link', { name: 'FloFi — go to the conversation', exact: true }).first().click();
+  await continueToBuilder(page);
+  await expectEditorSection(page, 'Build');
   expect((await nodeAsset(page, 'supply')).amount).toEqual(applied.amount);
   expect(await page.evaluate(() => (window as unknown as { supplyWalletRequests: { method: string }[] }).supplyWalletRequests.filter(request => /sign|send|switch/i.test(request.method)))).toEqual([]);
 });
@@ -252,13 +255,12 @@ test('Swap USDC → WETH → Supply WETH: auto-connected, funded by the swap, an
   const again = await openReserves(page, supply);
   await expect(again.locator('.lending-card-picker-funding')).toHaveText('This step spends the WETH delivered by step 1.');
   // The same label on another network is another asset: Arbitrum One WETH is not what the Base swap delivers.
-  const networks = page.getByRole('region', { name: 'Action network picker', exact: true });
-  await networks.getByRole('button', { name: 'Arbitrum One', exact: true }).click();
-  const moved = page.getByRole('region', { name: 'Source token picker', exact: true });
+  await chooseActionNetwork(page, 'Arbitrum One');
+  const moved = tokenPicker(page);
   await expect(moved.locator('.lending-card-picker-funding')).toContainText('Step 1 delivers WETH on Base: with WETH on Arbitrum One this step is no longer funded by it');
   await expect(supply.locator('.composer-funding-note')).toContainText('Step 1 delivers WETH on Base: this step will no longer be funded by it.');
-  await networks.getByRole('button', { name: 'Base', exact: true }).click();
-  const back = page.getByRole('region', { name: 'Source token picker', exact: true });
+  await chooseActionNetwork(page, 'Base');
+  const back = tokenPicker(page);
   await expect(back.locator('.lending-card-picker-funding')).toHaveText('This step spends the WETH delivered by step 1.');
   await expect(supply.locator('.composer-funding-note')).toHaveText('Funded by step 1: spends the WETH it delivers.');
   await option(back, 'USDC').click();
@@ -282,7 +284,7 @@ test('the card catalog follows its network: Arbitrum One lists its own reserves 
   const picker = await openReserves(page, card);
   await option(picker, 'WETH').click();
   await chooseActionNetwork(page, 'Arbitrum One');
-  const arbitrum = page.getByRole('region', { name: 'Source token picker', exact: true });
+  const arbitrum = tokenPicker(page);
   // No Arbitrum harness here: the live read is unavailable, so every registered Arbitrum reserve is listed, selectable, nothing claimed.
   await expect(arbitrum.locator('.lending-card-picker')).toHaveAttribute('data-live', 'UNAVAILABLE');
   await expect(arbitrum.getByRole('radio')).toHaveCount(20);
