@@ -172,7 +172,6 @@
 .ux-page .automation-choice-icon{width:36px;height:36px;border-radius:10px;background:var(--blue-soft);color:var(--accent);font-size:20px}
 .ux-page .automation-chat-entry{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;margin-top:14px}
 .ux-page .automation-chat-entry .muted{font-size:14px}
-.ux-page .automation-availability{margin-top:10px}
 .ux-page .automation-advanced{margin-top:6px}
 .ux-page .automation-waiting .automation-list{display:grid;gap:12px}
 

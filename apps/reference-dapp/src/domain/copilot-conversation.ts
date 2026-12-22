@@ -1296,6 +1296,18 @@ function actionFills(intent: CopilotIntentV2, missing: readonly string[], option
   return out;
 }
 /**
+ * The swap whose network is FloFi's only open question, in the person's own terms (the exact amount and both assets as they wrote them), so a chat can
+ * restate it in one line. Null when anything else is missing or a value is only the model's.
+ */
+export function awaitingSwapNetwork(state: CopilotConversation): { readonly amount: string; readonly input: string; readonly output: string } | null {
+  const draft = state.draft;
+  if (!draft || draft.intent.kind !== 'ACTION' || draft.intent.action.type !== 'SWAP' || draft.expected?.length !== 1 || draft.expected[0] !== 'network') return null;
+  const { amount, inputAsset, outputAsset, network } = draft.intent.action, words = state.segment.join('\n');
+  if (network !== null || !amount || !inputAsset || !outputAsset || !(draft.validated ?? []).some(entry => entry.field === 'amount' && entry.value === amount)) return null;
+  const written = (asset: string) => /^[a-z][a-z0-9]{1,11}$/i.test(asset) && new RegExp(`(?<![a-z0-9])${asset}(?![a-z0-9])`, 'i').test(words);
+  return written(inputAsset) && written(outputAsset) ? { amount, input: inputAsset.toUpperCase(), output: outputAsset.toUpperCase() } : null;
+}
+/**
  * BUILD-FLOFI-IDENTITY-RECOVERY-UX-001 (UX-02): FloFi's own open question when, and only when, it waits for the AMOUNT of one single action
  * that spends a wallet balance (swap input, bridge, transfer, Aave supply) on a named network and asset, and nothing else is missing. Read from
  * the structured draft (never from the question's wording). Null for a goal plan's amount or cap (a future output), a composition or sequence,
@@ -1893,15 +1905,53 @@ class TrustedFields extends Set<CarriedField> {
 /** Starts a user turn: a local answer (input refused, secret, or a reply to Flofi's own question) or a request for the model. */
 export const DRAFT_DISMISSED = { PT: 'Descartei o pedido pendente.', EN: 'I dismissed the pending request.' } as const;
 
+/** What a cancellation may name, and the words of the open request that make it that request (a pool, a swap…), never another one. */
+const DISMISSED_SUBJECTS: readonly (readonly [RegExp, RegExp])[] = [
+  [/^(?:pools?|liquidity|liquidez|lp)$/, /\b(?:pools?|liquidity|liquidez|lp)\b/],
+  [/^(?:swap|troca|compra|venda|purchase|sale)$/, /\b(?:swap|troca|trocar|compra|comprar|venda|vender|buy|sell)\b/],
+  [/^(?:bridge|ponte)$/, /\b(?:bridge|ponte)\b/],
+  [/^(?:transfer|transferencia|envio|payment|pagamento)$/, /\b(?:transfer|transferencia|transferir|envio|enviar|envia|send|pay|payment|pagamento|pagar)\b/],
+  [/^(?:deposit|deposito|supply|emprestimo|lending)$/, /\b(?:deposit|deposito|depositar|supply|emprestimo|lend|lending)\b/]];
+const DISMISS_LEAD = '(?:(?:ok|okay|please|por favor|na verdade|actually|pode|quero|gostaria de|vamos|you can|can you|i want to|i would like to|i d like to|let s|lets) )*';
+const DISMISS_VERB = new RegExp(`^${DISMISS_LEAD}(?:cancel|discard|dismiss|drop|forget|stop|never mind|nevermind|cancela(?:r)?|cancele|descarta(?:r)?|descarte|esquece(?:r)?|esqueca|desisti|desistir|deixa (?:pra|para) la)(?: (.+))?$`);
+const DISMISS_WISH = /^(?:(?:please|por favor|ok|okay|na verdade|actually) )*(?:i (?:don t|dont|do not|no longer) want|nao quero mais)(?: (.+))?$/;
+/**
+ * P04: the person's own words that end FloFi's open question ("não quero mais a pool de NVDA", "pode cancelar o pedido"). It closes only an unfinished
+ * request, so every word must be the request itself: anything else (another subject, an automation, a transaction, a new wish) is left to be read as usual.
+ */
+const DISMISS_COURTESY = /^(?:please|por favor|now|agora|anymore|any more|thanks|thank you|obrigad[oa]|ok|okay)$/;
+/** A request of several steps ("troque … e depois envie …"): naming one of them does not end the others. */
+const DISMISS_SEQUENCE = /\b(?:depois|then|em seguida|after that|afterwards)\b/;
+const DISMISS_PAIR = /\b([a-z0-9.]+) (?:por|para|pra|em|for|to|into) ([a-z0-9.]+)\b/;
 function dismissesDraft(text: string, state: CopilotConversation): boolean {
-  const words = foldText(text).replace(/[.]+$/, '').trim();
-  const match = /^(?:(?:please|por favor) )?(?:cancel|discard|dismiss|drop|forget|stop|never mind|nevermind|i (?:don t|dont|do not|no longer) want|cancela(?:r)?|cancele|descarta(?:r)?|esquece|desisti|deixa (?:pra|para) la|nao quero mais)(?: (?:the |my |this |that |a |o |meu |essa |esse )?(request|draft|it|that|pedido|rascunho|isso|pool|liquidity|liquidez|swap|troca))?(?: anymore)?(?: please| por favor)?$/.exec(words);
+  // What follows the cancellation in the same message is a new request ("cancela, troca ETH por USDC") unless it is a courtesy or cancels too.
+  const clauses = text.split(/[,;:.!?\n]+(?=\s|$)/).map(foldText).filter(Boolean), dismisses = (clause: string) => DISMISS_VERB.test(clause) || DISMISS_WISH.test(clause);
+  const at = clauses.findIndex(dismisses);
+  if (at >= 0 && clauses.slice(at + 1).some(clause => !DISMISS_COURTESY.test(clause) && !(dismisses(clause) && dismissesDraft(clause, state)))) return false;
+  const words = at >= 0 ? clauses.slice(0, at + 1).join(' ') : foldText(text), verb = DISMISS_VERB.exec(words), match = verb ?? DISMISS_WISH.exec(words);
   if (!match) return false;
-  const target = match[1] ?? '';
-  const subject = foldText([...state.segment, state.draft?.question ?? ''].join(' '));
-  if (/^(pool|liquidity|liquidez)$/.test(target)) return /\b(pool|liquidity|liquidez|lp)\b/.test(subject);
-  if (/^(swap|troca)$/.test(target)) return /\b(swap|troca|trocar)\b/.test(subject);
-  return true;
+  const rest = (match[1] ?? '').replace(/(?:^| )(?:anymore|any more|please|por favor|agora|now)(?= |$)/g, '').trim();
+  if (!rest || /^(?:it|that|this|isso|isto|tudo|everything)$/.test(rest)) return true;
+  const subject = foldText([...state.segment, state.draft?.grounding ?? '', state.draft?.question ?? '', state.batchQuestion ? 'transfer' : ''].join(' '));
+  const said = new Set(subject.split(' ')), own = foldText(state.segment.join(' '));
+  // The same tokens the other way round are another swap, never the open one.
+  const pair = DISMISS_PAIR.exec(rest);
+  if (pair && new RegExp(`\\b${pair[2]!.replaceAll('.', '\\.')} (?:por|para|pra|em|for|to|into) ${pair[1]!.replaceAll('.', '\\.')}\\b`).test(own)) return false;
+  let named = false, swaps = 0;
+  for (const word of rest.split(' ')) {
+    if (/^(?:request|draft|pedido|rascunho)$/.test(word)) { named = true; continue; }
+    const kind = DISMISSED_SUBJECTS.find(([noun]) => noun.test(word));
+    if (kind) {
+      if (!kind[1].test(subject)) return false;
+      if (kind === DISMISSED_SUBJECTS[1] && ++swaps > 1) return false; // "esquece a troca compra ETH": the second one is a new request.
+      if (DISMISS_SEQUENCE.test(own) && DISMISSED_SUBJECTS.some(other => other !== kind && other[1].test(own))) return false;
+      named = true; continue;
+    }
+    if (/^(?:the|my|this|that|a|o|meu|minha|esse|essa|este|esta|de|da|do|of|for|with|com|fazer|criar)$/.test(word) || verb && /^(?:to|para)$/.test(word)) continue;
+    // A token or network of the request ("a pool de USDG/NVDA"). A new wish in the same message is never dropped with it.
+    if (/^(?:quero|want|mas|but|prefiro|e|and)$/.test(word) || !said.has(word)) return false;
+  }
+  return named;
 }
 
 export function startTurn(current: CopilotConversation, raw: string, env: CopilotEnvironment): TurnStart {
@@ -1931,7 +1981,7 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
   // Like the secret refusal above, this reply creates nothing and discards nothing: open questions and drafts stay as they were.
   if (requestsPrivacy(text)) return { kind: 'LOCAL', reply: reply('UNSUPPORTED', privacyUnavailable(messageLanguage(text) ?? language)), next: state };
   if ((state.draft || state.batchQuestion) && dismissesDraft(text, state)) {
-    const said = DRAFT_DISMISSED[messageLanguage(text) ?? language];
+    const said = DRAFT_DISMISSED[state.languageSet ?? messageLanguage(text) ?? language];
     // Keep the visible log. End the clarification and its model context before any remote interpretation.
     return { kind: 'LOCAL', reply: reply('ANSWER', said), next: { ...closeSegment(state), marketOrder: null, transcript: [] } };
   }

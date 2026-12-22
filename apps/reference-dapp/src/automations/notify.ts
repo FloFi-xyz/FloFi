@@ -13,7 +13,7 @@
 import type { Database } from '@defi-workflow-engine/cloud-runtime';
 import type { ChannelReply } from '../channels/core/types.ts';
 import type { SubscriberResult } from '../channels/core/subscriber.ts';
-import { notificationLinkLabel, notificationText, type Language } from './copy.ts';
+import { notificationLinkLabel, notificationReply, type Language } from './copy.ts';
 import type { AutomationLogger } from './log.ts';
 import { OPEN_OCCURRENCE, type AutomationStore } from './store.ts';
 import { targetsOf } from './subscriptions.ts';
@@ -55,7 +55,7 @@ export async function notifyOccurrence(deps: NotifyDeps, occurrenceId: string): 
       deps.log.info('automation.notification_attempted', { occurrence: o.occurrenceId, channel: 'telegram', status: 'SKIPPED', code: 'CHANNEL_NOT_ENABLED' });
       continue;
     }
-    const result = await deps.notifier.send(target.conversationId, `automation:${o.occurrenceId}`, language => ({ text: notificationText(language, rule, o), choices: [],
+    const result = await deps.notifier.send(target.conversationId, `automation:${o.occurrenceId}`, language => ({ ...notificationReply(language, rule, o), choices: [],
       link: { label: notificationLinkLabel(language), url: occurrenceLink(deps.origin, o.occurrenceId) } }));
     const unreadable = result.code === 'SUBSCRIBER_ADDRESS_UNREADABLE';
     const status = result.queued ? 'QUEUED' : unreadable ? 'FAILED' : 'SKIPPED';

@@ -36,8 +36,8 @@ describe('BUILD-FLOFI-UX-FIX-003 channel conversation (public, mainnet-only)', (
     const c = chat([intent.action(act.bridge({ asset: 'ETH', outputAsset: null, amount: '1' }))]);
     const decisions = [await c.say('i want to do a bridge of eth to 1 usd')];
     decisions.push(await c.say('usdc'));
-    // A channel shows at most four buttons; every one is a mainnet (Robinhood Chain can still be typed).
-    expect(labels(decisions.at(-1)!)).toEqual(['Solana', 'Base', 'Arbitrum One', 'Ethereum']);
+    // Telegram shows every network as a button; each one is a mainnet.
+    expect(labels(decisions.at(-1)!)).toEqual(['Solana', 'Base', 'Arbitrum One', 'Ethereum', 'Robinhood Chain']);
     decisions.push(await c.say('Base'));
     decisions.push(await c.say('Arbitrum One'));
     expect(decisions.at(-1)!.replies.at(-1)!.text).toContain('How much ETH would you like to send?');

@@ -22,8 +22,7 @@ export const portuguesePrivy: Readonly<Record<string, string>> = {
   'Import {0} wallet': 'Importar carteira {0}', 'Import your {0} wallet': 'Importe sua carteira {0}',
   'Your private key is handed, in this browser, straight to our wallet provider Privy, which takes it into its own secure frame. It passes briefly through this page’s code on the way and is never sent to FloFi’s servers, stored or logged.':
     'Sua chave privada é entregue, neste navegador, diretamente ao nosso provedor de carteiras, a Privy, que a leva para o próprio quadro seguro. Ela passa rapidamente pelo código desta página no caminho e nunca é enviada aos servidores do FloFi, armazenada ou registrada.',
-  'Importing isn’t available right now.': 'A importação não está disponível agora.', 'Go back to Add wallets and sign in again if it asks you to.':
-    'Volte para Adicionar carteiras e entre de novo se for pedido.', 'Back to Add wallets': 'Voltar para Adicionar carteiras', 'Private key': 'Chave privada',
+  'Importing isn’t available right now.': 'A importação não está disponível agora.', 'Private key': 'Chave privada',
   'Base58 private key': 'Chave privada em base58', 'Paste the 64-character hexadecimal private key of the EVM wallet.': 'Cole a chave privada hexadecimal de 64 caracteres da carteira EVM.',
   'Paste the base58 private key of the Solana wallet.': 'Cole a chave privada em base58 da carteira Solana.', 'Never share it with anyone else.': 'Nunca a compartilhe com mais ninguém.',
   'Importing a wallet authorizes nothing. Every transaction is still simulated, reviewed and signed by you.':

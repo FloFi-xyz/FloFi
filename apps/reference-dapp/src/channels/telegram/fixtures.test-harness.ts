@@ -70,6 +70,14 @@ export function multipartParams(body: Uint8Array, contentType: string): Record<s
 }
 const MESSAGE_METHODS = new Set(['sendMessage', 'sendPhoto']);
 /** A Bot API double: records every call; answers `ok` with an increasing message id unless `script` decides otherwise. */
+/** What the chat shows: with Telegram HTML, the text without its tags and with its entities read; null when Telegram would refuse the markup. */
+export function visibleText(call: Pick<BotCall, 'params'>): string | null {
+  const text = String(call.params.text ?? call.params.caption ?? '');
+  if (call.params.parse_mode === undefined) return text;
+  const bare = text.replace(/<(b|code)>([^<>]*)<\/\1>/g, '$2');
+  if (call.params.parse_mode !== 'HTML' || /[<>]/.test(bare) || /&(?!(?:amp|lt|gt);)/.test(bare)) return null;
+  return bare.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+}
 export function botApi(script: BotScript = () => null) {
   const calls: BotCall[] = [];
   let messageId = 100;
@@ -83,6 +91,7 @@ export function botApi(script: BotScript = () => null) {
     if (scripted === 'TIMEOUT') throw Object.assign(new Error('timed out'), { name: 'TimeoutError' });
     if (scripted === 'REFUSED') throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('connect'), { code: 'ECONNREFUSED' }) });
     if (scripted) return scripted;
+    if (visibleText(call) === null) return botError(400, "Bad Request: can't parse entities");
     call.ok = true;
     const chat = { id: Number(params.chat_id), type: 'private' }, date = Math.floor(Date.now() / 1000);
     const result = method === 'sendMessage' ? { message_id: ++messageId, date, chat, text: params.text }
@@ -92,7 +101,7 @@ export function botApi(script: BotScript = () => null) {
   /** Every message attempt — sendMessage or sendPhoto, delivered or not; `delivered` and `texts` (a photo's caption): only the accepted ones. */
   const sent = () => calls.filter(c => MESSAGE_METHODS.has(c.method));
   const delivered = () => sent().filter(c => c.ok);
-  const texts = () => delivered().map(c => String(c.method === 'sendPhoto' ? c.params.caption : c.params.text));
+  const texts = () => delivered().map(c => visibleText(c)!);
   const linkOf = (call: BotCall) => ((call.params.reply_markup as { inline_keyboard?: { url?: string }[][] } | undefined)?.inline_keyboard?.[0]?.[0]?.url) ?? null;
   const lastLink = () => [...delivered()].reverse().map(linkOf).find(Boolean) ?? null;
   return { fetch: fetchImpl, calls, sent, delivered, texts, lastLink, linkOf };

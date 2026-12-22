@@ -14,6 +14,7 @@
  *   telegram-set-webhook      registers <FLOFI_PUBLIC_ORIGIN>/api/channels/telegram with TELEGRAM_WEBHOOK_SECRET
  *   telegram-webhook-info     the registered webhook, pending updates and Telegram's last delivery error
  *   telegram-delete-webhook   unregisters the webhook
+ *   telegram-set-commands     sets the bot's command menu (/start, /new, /status, /help) in private chats, in English and Portuguese
  *
  * Environment (only what a command needs): TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET, FLOFI_PUBLIC_ORIGIN; FLOFI_TELEGRAM_API_BASE
  * only as a loopback test double. Secrets are read from the environment and never printed; nothing here touches the database, signs
@@ -22,11 +23,11 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { deleteWebhook, me, recentSenders, setWebhook, webhookInfo, type AdminResult } from '../src/channels/telegram/admin.ts';
+import { deleteWebhook, me, recentSenders, setCommands, setWebhook, webhookInfo, type AdminResult } from '../src/channels/telegram/admin.ts';
 import { telegramApi } from '../src/channels/telegram/transport.ts';
 
 const COMMANDS = ['allowlist-digest', 'dispatch-token', 'telegram-me', 'telegram-whoami', 'telegram-set-webhook', 'telegram-webhook-info',
-  'telegram-delete-webhook'] as const;
+  'telegram-delete-webhook', 'telegram-set-commands'] as const;
 const TOKEN = /^[1-9][0-9]{4,15}:[A-Za-z0-9_-]{30,64}$/, SECRET = /^[A-Za-z0-9_-]{32,256}$/;
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const out = (value: unknown): void => { process.stdout.write(JSON.stringify(value, null, 2) + '\n'); };
@@ -80,6 +81,7 @@ async function main(): Promise<void> {
     }
     case 'telegram-webhook-info': return report(webhookInfo(api()));
     case 'telegram-delete-webhook': return report(deleteWebhook(api()));
+    case 'telegram-set-commands': return report(setCommands(api()));
   }
 }
 

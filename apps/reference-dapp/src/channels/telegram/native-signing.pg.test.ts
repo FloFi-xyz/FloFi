@@ -16,7 +16,7 @@ import { embeddedMcpRuntime } from '../../mcp/runtime.ts';
 import { nativeSigningService, startFromChannelToken } from '../../server/native-signing/runtime.ts';
 import { callbackParts, deeplinkTestWallet } from '../../server/native-signing/deeplink/test-wallet.test-harness.ts';
 import { handleChannelDispatch } from '../dispatch-http.ts';
-import { botApi, telegramEnv, telegramRequest, textUpdate } from './fixtures.test-harness.ts';
+import { botApi, telegramEnv, telegramRequest, textUpdate, visibleText } from './fixtures.test-harness.ts';
 import { handleTelegramWebhook } from './handler.ts';
 import { ownerFlowRuntime } from '../../workflow-runs/workflow-run.test-harness.ts';
 
@@ -28,7 +28,7 @@ const keyboardOf = (call: { params: Record<string, unknown> }) => {
   const markup = call.params.reply_markup;
   return (typeof markup === 'string' ? JSON.parse(markup) : markup) as Keyboard | undefined;
 };
-const textOf = (call: { params: Record<string, unknown> }) => String(call.params.text ?? call.params.caption ?? '');
+const textOf = (call: { params: Record<string, unknown> }) => visibleText(call) ?? '';
 
 describe('BUILD-FLOFI-NATIVE-CHANNEL-SIGNING-001 Telegram native wallet signing (PostgreSQL, Bot API double, MOCKED flow)', () => {
   it('Sign with Phantom → proof → Review in the chat → Confirm → exact signature → one broadcast → sent and status in the chat', async () => {
@@ -56,10 +56,9 @@ describe('BUILD-FLOFI-NATIVE-CHANNEL-SIGNING-001 Telegram native wallet signing 
       const keyboard = keyboardOf(approval)!;
       expect(keyboard.inline_keyboard[1]).toEqual([{ text: 'Sign with Phantom', url: expect.stringMatching(/^https:\/\/flofi\.test\/api\/native-signing\/start#ns1\./) },
         { text: 'Sign with Solflare', url: expect.stringMatching(/^https:\/\/flofi\.test\/api\/native-signing\/start#ns1\./) }]);
-      expect(textOf(approval)).toContain('sign in your wallet app with the Phantom or Solflare button');
-      // The note follows the authorization line (and says the status is shared with this conversation when signed that way).
-      expect(textOf(approval).indexOf('Nothing is authorized yet')).toBeLessThan(textOf(approval).indexOf('Or sign in your wallet app'));
-      expect(textOf(approval)).toContain('shares this operation\'s status and receipt with this conversation');
+      // The caption is what is ready, the next action, and what signing in the wallet app shares with this conversation.
+      expect(textOf(approval)).toBe(['Transfer ready. Review and sign in FloFi. The link is valid for 15 minutes.',
+        'Signing with Phantom or Solflare shares the status and receipt with this conversation.'].join('\n'));
       const token = new URL(keyboard.inline_keyboard[1]![0]!.url!).hash.slice(1);
 
       const startedAt = api.delivered().length;
@@ -134,9 +133,9 @@ describe('KAN-20: a Solana Batch Payment from Telegram keeps the /approve link',
     await say(`send 0.01 SOL to ${A} and 0.02 SOL to ${B}`);
     const batch = approvalMessage();
     expect(batch, api.texts().join('\n---\n')).toBeTruthy();
-    expect(keyboardOf(batch!)!.inline_keyboard[0]).toEqual([{ text: 'Authorize', url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:3100\/approve#flofi_chs_/) }]);
+    expect(keyboardOf(batch!)!.inline_keyboard[0]).toEqual([{ text: 'Review and sign', url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:3100\/approve#flofi_chs_/) }]);
     expect(nativeRow(batch!)).toEqual([]);
-    expect(textOf(batch!)).not.toContain('sign in your wallet app with the Phantom or Solflare button');
+    expect(textOf(batch!)).not.toContain('Signing with Phantom or Solflare');
     // The stored approval is the batch, planned SEQUENTIAL, with its recipients exactly as written.
     const { rows } = await t.db.query(`SELECT plan, strategy FROM mcp_handoffs WHERE tenant_id = $1 ORDER BY created_at`, [tenantId]);
     expect(rows).toHaveLength(1);

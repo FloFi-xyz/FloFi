@@ -73,7 +73,7 @@ describe('BUILD-WORKFLOW-VISUAL-PRESENTATION-001 channel workflow picture (Postg
     expect(photo.method).toBe('sendPhoto');
     expect(isPng(new Uint8Array((photo.params.photo as BotFile).bytes))).toBe(true);
     // BUILD-FLOFI-PRODUCT-FIX-002 (P07): the picture states the steps; its caption is short and never repeats them.
-    expect(String(photo.params.caption)).toMatch(/^Workflow ready\.[\s\S]*nothing is authorized/);
+    expect(String(photo.params.caption)).toBe('<b>Supply ready.</b> Review and sign in FloFi. The link is valid for 15 minutes.');
     expect(String(photo.params.caption)).not.toContain('Supply 3 USDC');
     expect(seen.map(v => [v.language, v.model.steps.map(s => `${s.action} ${s.amounts[0]!.amount} ${s.amounts[0]!.asset} ${s.network}`).join()]))
       .toEqual([['EN', 'SUPPLY 3 USDC Base Sepolia']]);
@@ -88,7 +88,7 @@ describe('BUILD-WORKFLOW-VISUAL-PRESENTATION-001 channel workflow picture (Postg
       host: { db: t.db, tenantId: 'default' }, runtime: recordingRuntime(calls), fetch: api.fetch, interpreter, visuals: renderer });
     const photo = api.delivered().find(c => api.linkOf(c))!;
     expect([photo.method, seen.map(v => v.language)]).toEqual(['sendPhoto', ['PT']]);
-    expect(String(photo.params.caption)).toMatch(/^Fluxo pronto\. Revise e assine na FloFi[\s\S]*nada está autorizado\.\nLink válido por \d+ minutos/);
+    expect(String(photo.params.caption)).toBe('<b>Depósito pronto.</b> Revise e assine no FloFi. O link vale 15 minutos.');
     await openInFloFi(f.env, api.linkOf(photo)!, 'Telegram', seen[0]!.model.workflowHash, calls);
   });
 
@@ -99,7 +99,7 @@ describe('BUILD-WORKFLOW-VISUAL-PRESENTATION-001 channel workflow picture (Postg
         fetch: api.fetch, interpreter: null, visuals: renderer });
       const message = api.delivered().find(c => api.linkOf(c))!;
       expect([message.method, seen.length, api.calls.filter(c => c.method === 'sendPhoto').length]).toEqual(['sendMessage', 1, 0]);
-      expect(String(message.params.text)).toMatch(/^Strategy ready:[\s\S]*Nothing is authorized yet/);
+      expect(String(message.params.text)).toMatch(/^<b>Strategy ready:<\/b>[\s\S]*Nothing is authorized yet/);
       await openInFloFi(f.env, api.linkOf(message)!, 'Telegram', seen[0]!.model.workflowHash, calls);
     }
   });

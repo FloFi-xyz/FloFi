@@ -95,12 +95,17 @@ describe('BUILD-CHANNELS-001 Telegram webhook', () => {
       subject: { business: BOT_ID, user: String(TELEGRAM_USER) }, sendTo: { kind: 'chat', value: String(TELEGRAM_USER) }, sentAt: new Date(text.message.date * 1000),
       content: { kind: 'TEXT', text: 'bridge 1 USDC from Base Sepolia to Arbitrum Sepolia' }, allowed: true }] });
     const content = (update: unknown) => parseUpdate(update, c, NOW)!.messages[0]?.content;
-    expect(content(textUpdate('/start'))).toEqual({ kind: 'TEXT', text: 'start' });
+    expect(content(textUpdate('/start'))).toEqual({ kind: 'TEXT', text: 'start', command: true, locale: 'EN' });
     expect(content(textUpdate('/start auto_ABCD-EFGH-JKLM'))).toEqual({ kind: 'TEXT', text: 'automations ABCD-EFGH-JKLM', telegramStart: true });
-    expect(content(textUpdate('/start auto_ABCD-EFGH-JKLM extra'))).toEqual({ kind: 'TEXT', text: 'start' });
-    expect(content(textUpdate('/start deep-link-payload-never-read'))).toEqual({ kind: 'TEXT', text: 'start' });
-    expect(content(textUpdate('/STOP@FloFiBot'))).toEqual({ kind: 'TEXT', text: 'stop' });
-    expect(content(textUpdate('/help'))).toEqual({ kind: 'TEXT', text: 'help' });
+    expect(content(textUpdate('/start auto_ABCD-EFGH-JKLM extra'))).toEqual({ kind: 'TEXT', text: 'start', command: true, locale: 'EN' });
+    expect(content(textUpdate('/start deep-link-payload-never-read'))).toEqual({ kind: 'TEXT', text: 'start', command: true, locale: 'EN' });
+    expect(content(textUpdate('/STOP@FloFiBot'))).toEqual({ kind: 'TEXT', text: 'stop', command: true, locale: 'EN' });
+    expect(content(textUpdate('/help'))).toEqual({ kind: 'TEXT', text: 'help', command: true, locale: 'EN' });
+    // The app's language travels only with a command or a tap, and only when FloFi speaks it: written words are read for their own language.
+    const from = (language_code: unknown) => ({ from: { id: TELEGRAM_USER, is_bot: false, first_name: 'Test', language_code } });
+    expect(content(textUpdate('/start', from('pt-br')))).toEqual({ kind: 'TEXT', text: 'start', command: true, locale: 'PT' });
+    for (const other of ['es', 'ptx', 7, undefined]) expect(content(textUpdate('/start', from(other)))).toEqual({ kind: 'TEXT', text: 'start', command: true });
+    expect(content(textUpdate('oi', from('pt-br')))).toEqual({ kind: 'TEXT', text: 'oi' });
     const photo = textUpdate('x') as { message: Record<string, unknown> }; delete photo.message.text; photo.message.photo = [{ file_id: 'f' }];
     expect(content(photo)).toEqual({ kind: 'UNSUPPORTED', type: 'photo' });
     const tap = callbackUpdate('c2');
@@ -130,12 +135,30 @@ describe('BUILD-CHANNELS-001 Telegram outbound', () => {
     expect(renderSendMessage(to, { text: 'Strategy ready', choices: [], link: { label: 'Open FloFi', url: LINK } })).toEqual({ chat_id: String(TELEGRAM_USER),
       text: 'Strategy ready', link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: [[{ text: 'Open FloFi', url: LINK }]] } });
     expect(renderSendMessage(to, { text: 'Which network?', choices: [{ id: 'c1', label: 'Base Sepolia' }, { id: 'c2', label: 'Arbitrum Sepolia' }], link: null }))
-      .toMatchObject({ reply_markup: { inline_keyboard: [[{ text: 'Base Sepolia', callback_data: 'c1' }], [{ text: 'Arbitrum Sepolia', callback_data: 'c2' }]] } });
-    expect(choicesFitKeyboard(['a', 'b', 'c', 'd', 'e'].map(id => ({ id, label: id })))).toBe(false);
+      .toMatchObject({ reply_markup: { inline_keyboard: [[{ text: 'Base Sepolia', callback_data: 'c1' }, { text: 'Arbitrum Sepolia', callback_data: 'c2' }]] } });
+    expect(choicesFitKeyboard(['a', 'b', 'c', 'd', 'e', 'f', 'g'].map(id => ({ id, label: id })))).toBe(false);
     expect(choicesFitKeyboard([{ id: 'c1', label: 'x'.repeat(65) }])).toBe(false);
+    // Rows: three short buttons together, short ones two by two, one per row when a label needs the width.
+    const rows = (labels: string[]) => (renderSendMessage(to, { text: 'x', choices: labels.map((label, i) => ({ id: `c${i}`, label })), link: null }) as
+      { reply_markup: { inline_keyboard: unknown[][] } }).reply_markup.inline_keyboard.map(row => row.length);
+    expect(rows(['Trocar', 'Em alta', 'Criar alerta'])).toEqual([3]);
+    expect(rows(['Base', 'Arbitrum One', 'Ethereum', 'Robinhood Chain'])).toEqual([2, 2]);
+    expect(rows(['Base', 'Arbitrum One', 'Ethereum', 'Solana', 'Robinhood Chain'])).toEqual([2, 2, 1]);
+    expect(rows(['Use the wallet connected in FloFi', 'Base'])).toEqual([1, 1]);
     const long = renderSendMessage(to, { text: 'x'.repeat(5_000), choices: [], link: null }) as { text: string; parse_mode?: string };
     expect(long.text.length).toBe(4_096);
     expect(long.parse_mode).toBeUndefined();
+  });
+
+  it('a formatted reply is Telegram HTML with every character of its text escaped; words are never markup, and a title that is not there is ignored', () => {
+    const to = { kind: 'chat', value: String(TELEGRAM_USER) }, base = { choices: [], link: null };
+    expect(renderSendMessage(to, { ...base, text: 'A & B <b>x</b>\nETH $1 <0>\nETH', format: { title: 'A & B', mono: ['ETH $1 <0>'] } }))
+      .toMatchObject({ parse_mode: 'HTML', text: '<b>A &amp; B</b> &lt;b&gt;x&lt;/b&gt;\n<code>ETH $1 &lt;0&gt;</code>\nETH' });
+    const absent = renderSendMessage(to, { ...base, text: 'A <b>', format: { title: 'Z', mono: ['nowhere'] } });
+    expect([absent.text, absent.parse_mode]).toEqual(['A <b>', undefined]);
+    // The limit is the text's own: escaping and tags never cut it, nor are cut.
+    const long = renderSendMessage(to, { ...base, text: `T${'&'.repeat(5_000)}`, format: { title: 'T' } }) as { text: string };
+    expect(long.text).toBe(`<b>T</b>${'&amp;'.repeat(4_094)}…`);
   });
 
   it('classifies Bot API answers into closed failure classes, with retry_after', () => {

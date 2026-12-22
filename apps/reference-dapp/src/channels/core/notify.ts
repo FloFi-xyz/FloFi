@@ -12,11 +12,12 @@
 import { approvalProgress, nativeSigningEligible, type HandoffRecord } from '../../platform/index.ts';
 import type { ChannelPlatform } from './approval.ts';
 import type { ChannelCoreConfig } from './config.ts';
+import { channelCopy } from './copy.ts';
 import { parseStateLanguage } from './state-language.ts';
 import { open, sealContext } from './crypto.ts';
 import { deliverConversation, newOutboxId, sealReply } from './delivery.ts';
 import type { ChannelLogger } from './log.ts';
-import { plannedNotifications } from './status.ts';
+import { plannedNotifications, statusAction } from './status.ts';
 import type { ChannelStore } from './store.ts';
 import type { ChannelAdapter, ChannelId } from './types.ts';
 
@@ -39,7 +40,8 @@ export async function notifyChannelHandoff(ctx: NotifyContext, handoff: HandoffR
   const deliveryCtx = { tenantId: ctx.core.tenantId, origin: ctx.core.origin, keys: ctx.core.keys, store: ctx.store, adapter,
     handoffs: ctx.platform.handoffs, log: ctx.log, now: ctx.now };
   const rows = due.map((n, sequence) => { const outboxId = newOutboxId();
-    return { outboxId, dedupeKey: n.key, kind: 'NOTIFICATION' as const, sequence, bodySealed: sealReply(deliveryCtx, outboxId, { text: n.text, choices: [], link: null }),
+    return { outboxId, dedupeKey: n.key, kind: 'NOTIFICATION' as const, sequence, bodySealed: sealReply(deliveryCtx, outboxId, { text: n.text, link: null,
+      choices: n.status && adapter.linkWithChoices ? [{ id: statusAction(handoff.handoffId), label: channelCopy(language).actions.status }] : [] }),
       handoffId: handoff.handoffId }; });
   const inserted = rows.length ? await ctx.store.enqueue(conversation.conversationId, rows, ctx.now()) : [];
   if (inserted.length) {

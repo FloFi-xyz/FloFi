@@ -43,8 +43,8 @@ export function nativeRefusalText(code: string, wallet: string): Both {
       PT: 'Outro pedido à carteira para esta proposta ainda está aberto. Responda ou recuse na sua carteira primeiro. Nada foi enviado por este.' },
   };
   if (known[code]) return known[code]!;
-  if (/^BETA_/.test(code)) return { EN: 'Signing from this conversation is not open to your account in this beta yet. Use the Authorize button to finish in FloFi. Nothing was sent.',
-    PT: 'Assinar por esta conversa ainda não está aberto para a sua conta nesta fase beta. Use o botão Autorizar para concluir na FloFi. Nada foi enviado.' };
+  if (/^BETA_/.test(code)) return { EN: 'Signing from this conversation is not open to your account in this beta yet. Use the Review and sign button to finish in FloFi. Nothing was sent.',
+    PT: 'Assinar por esta conversa ainda não está aberto para a sua conta nesta fase beta. Use o botão Revisar e assinar para concluir na FloFi. Nada foi enviado.' };
   const plain = userFacingError(code);
   const sent = /nothing was (?:signed or )?sent/i.test(plain.EN);
   return { EN: `${plain.EN}${sent ? '' : ' Nothing was sent.'}`, PT: `${plain.PT}${sent ? '' : ' Nada foi enviado.'}` };

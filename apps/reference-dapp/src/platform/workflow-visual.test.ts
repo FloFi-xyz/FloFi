@@ -224,7 +224,7 @@ describe('BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (review MCP-2): a Batc
       expect(texts, language).toContain(language === 'EN' ? 'All or nothing: one wallet authorization' : 'Tudo ou nada: uma só autorização da carteira');
       // Compact cards draw no payment (nor any other step's facts); the text alternative carries every one.
       expect(texts.some(t => t.includes('→ 0x0101')), language).toBe(false);
-      expect(texts.some(t => /^(Max slippage|Desvio máximo)/.test(t)), language).toBe(false);
+      expect(texts.some(t => /^(Max slippage|Diferença máx\.)/.test(t)), language).toBe(false);
       for (const payment of ['1.5 USDC → 0x0101…0101', '2.5 USDC → 0x0202…0202']) expect(text.alt, `${language} ${payment}`).toContain(payment);
     }
     // The compact card is taller only by its own two facts.
@@ -235,8 +235,10 @@ describe('BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (review MCP-2): a Batc
     const model = visualOf({ action: 'batch_payment', network: 'base', asset: 'USDC', recipients: payees(8) });
     for (const language of ['EN', 'PT'] as const) {
       const texts = textsOf(workflowVisualLayout(model, language).tree);
-      for (let i = 1; i <= 8; i++) expect(texts.some(t => t.includes(`${i}.5 USDC → 0x${i.toString(16).padStart(2, '0').repeat(2)}`)), `${language} ${i}`).toBe(true);
-      expect(texts).toContain(language === 'EN' ? '8 recipients' : '8 destinatários');
+      // Each payment is one row: its recipient, then its amount.
+      for (let i = 1; i <= 8; i++) { const row = texts.findIndex(t => t.startsWith(`0x${i.toString(16).padStart(2, '0').repeat(2)}`));
+        expect(texts[row + 1], `${language} ${i}`).toBe(`${i}${language === 'EN' ? '.' : ','}5 USDC`); }
+      expect(texts[texts.indexOf(language === 'EN' ? 'Recipients' : 'Destinatários') + 1]).toBe('8');
     }
     expect(only(model).payments).toHaveLength(8);
   });
@@ -247,24 +249,35 @@ describe('BUILD-WORKFLOW-VISUAL-PRESENTATION-001 visual layout and text (EN/PT)'
     const lending = visualOf(example('lending-composition-base-sepolia')), bridge = visualOf({ ...BRIDGE, recipient: RECIPIENT });
     expect(workflowVisualText(lending, 'EN').title).toBe('Supply → Borrow → Swap');
     expect(workflowVisualText(lending, 'PT').title).toBe('Depositar → Pedir emprestado → Trocar');
-    expect(workflowVisualText(bridge, 'PT').lines[0]).toBe('1. Transferir entre redes (LI.FI / Across) · 5 USDC · Base Sepolia → Arbitrum Sepolia · Desvio máximo 1% · ' +
+    expect(workflowVisualText(bridge, 'PT').lines[0]).toBe('1. Transferir entre redes (LI.FI / Across) · 5 USDC · Base Sepolia → Arbitrum Sepolia · Diferença máx. 1% · ' +
       'Destinatário 0xabcd…ef01');
     expect(workflowVisualText(bridge, 'EN').summary).toBe('Bridge · Test funds · 1 step · Base Sepolia · Arbitrum Sepolia');
     expect(workflowVisualText(lending, 'PT').alt).toMatch(/^Fluxo FloFi: .*Fundos de teste · 3 etapas\..*A dívida continua após a troca\..*Revise e assine no FloFi · nada está autorizado ainda\./);
     const pt = textsOf(workflowVisualLayout(lending, 'PT').tree), en = textsOf(workflowVisualLayout(lending, 'EN').tree);
-    expect(pt).toEqual(expect.arrayContaining(['FLOFI · FLUXO', 'Fundos de teste', 'A dívida continua após a troca', 'Revise e assine no FloFi · nada está autorizado ainda']));
-    expect(en).toEqual(expect.arrayContaining(['FLOFI · WORKFLOW', 'Test funds', 'Debt remains after the swap', 'Review and sign in FloFi · nothing is authorized yet']));
-    expect(textsOf(workflowVisualLayout(visualOf(example('swap-base')), 'PT').tree)).toEqual(expect.arrayContaining(['Fundos reais', 'Fundos reais: este fluxo usa uma mainnet']));
+    expect(pt).toEqual(expect.arrayContaining(['FLOFI · FLUXO', 'Fundos de teste', 'A dívida continua após a troca']));
+    expect(en).toEqual(expect.arrayContaining(['FLOFI · WORKFLOW', 'Test funds', 'Debt remains after the swap']));
+    // One action is a short table: its amount as the title, and real money said once. The full sentence stays in the text alternative.
+    const swap = visualOf({ action: 'swap', network: 'arbitrum-one', inputAsset: 'USDC', outputAsset: 'WETH', amount: '0.1', slippageBps: 50 });
+    expect(textsOf(workflowVisualLayout(swap, 'PT').tree)).toEqual(['FLOFI · TROCA', '0,1 USDC → WETH', 'Rede', 'Arbitrum One', 'App', 'Uniswap v3', 'Diferença máx.', '0,5%',
+      'Recebe em', 'Sua carteira', 'Dinheiro real']);
+    expect(textsOf(workflowVisualLayout(swap, 'EN').tree)).toEqual(expect.arrayContaining(['FLOFI · SWAP', '0.1 USDC → WETH', 'Network', 'Max slippage', '0.5%', 'Real money']));
+    expect(workflowVisualText(swap, 'PT').alt).toMatch(/0\.1 USDC → WETH.*Fundos reais: este fluxo usa uma mainnet\./);
+    // A deposit or a repayment is paid by the wallet: the table never says the wallet receives it. A withdrawal is received.
+    for (const [action, row] of [['SUPPLY', 'Carteira'], ['REPAY', 'Carteira'], ['WITHDRAW', 'Recebe em']] as const) {
+      const lend: WorkflowVisualModel = { ...swap, steps: [{ ...swap.steps[0]!, action, toAsset: null, slippageBps: null }] };
+      expect(textsOf(workflowVisualLayout(lend, 'PT').tree).slice(-3), action).toEqual([row, 'Sua carteira', 'Dinheiro real']);
+    }
     expect([percentOfBps(50), percentOfBps(5), percentOfBps(100), percentOfBps(125), percentOfBps(0)]).toEqual(['0.5', '0.05', '1', '1.25', '0']);
   });
 
-  it('has a fixed size known before rendering, scaled uniformly, with a short reference to the canonical hash', () => {
+  it('has a fixed size known before rendering, scaled uniformly; the short reference to the canonical hash is in the text alternative only', () => {
     for (const { id, strategy } of STRATEGY_EXAMPLES) {
       const model = visualOf(strategy), base = workflowVisualLayout(model, 'EN'), png = workflowVisualLayout(model, 'EN', 1080 / VISUAL_BASE_WIDTH);
       expect([base.width, png.width], id).toEqual([480, 1080]);
       expect(Math.abs(png.height - base.height * 1080 / 480), id).toBeLessThanOrEqual(1);
       expect([base.tree.props.style.width, base.tree.props.style.height], id).toEqual([`${base.width}px`, `${base.height}px`]);
-      expect(textsOf(base.tree), id).toContain(`Workflow ${model.workflowHash.slice(0, 6)}…${model.workflowHash.slice(-4)}`);
+      expect(base.alt, id).toContain(`Workflow ${model.workflowHash.slice(0, 6)}…${model.workflowHash.slice(-4)}`);
+      expect(textsOf(base.tree).join(), id).not.toContain(`${model.workflowHash.slice(0, 6)}…`);
       expect(JSON.stringify(base.tree), id).not.toContain(model.workflowHash);
     }
   });

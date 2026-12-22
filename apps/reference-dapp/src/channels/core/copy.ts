@@ -10,6 +10,11 @@ import type { ChannelLanguage } from './config.ts';
 import { LANDED_LABELS_PT, landedKind, type LandedKind } from '../../domain/landed-attempts.ts';
 import { formatDisplayTokenAmount } from '../../domain/token-amount-display.ts';
 import type { BitcoinBridgeReceipt } from '../../platform/bitcoin-bridge-receipt.ts';
+import type { VisualAction } from '../../platform/workflow-visual.ts';
+import { NETWORKS } from '../../domain/network-registry.ts';
+
+/** The public networks a conversation can author on, from the registry: never a number written by hand. */
+const MAINNET_COUNT = NETWORKS.filter(network => network.environment === 'MAINNET').length;
 
 /** `0x1234…abcd` for every address or hash in a channel text. */
 export const shorten = (text: string) => text.replace(/0x([0-9a-fA-F]{4})[0-9a-fA-F]{32,60}([0-9a-fA-F]{4})(?![0-9a-fA-F])/g, '0x$1…$2');
@@ -234,11 +239,20 @@ const EN = {
   authorize: (wallet: string | null, minutes: number) => `Nothing is authorized yet: open FloFi${wallet ? `, connect the wallet ${wallet}` : ', connect your wallet'}, review the Strategy Manifest and sign there. The link works once and expires in ${minutes} minutes.`,
   ai: 'Interpreted from your message with an AI assistant. It is not financial advice; you decide.',
   linkLabel: 'Authorize',
+  // BUILD-FLOFI-PRODUCT-CORRECTIONS (Telegram): the button of a channel that shows buttons beside the link, and Telegram's own /start message.
+  reviewLabel: 'Review and sign',
+  start: (support: string) => ({ title: `Hi! I set up swaps, transfers and alerts on ${MAINNET_COUNT} networks.`,
+    body: `You review and sign in FloFi, never here. Never send your private key or seed phrase.\nSupport: ${support}` }),
+  startActions: { swap: 'Swap', trending: 'Trending', alert: 'Create alert' },
+  startSwap: 'How much, and which tokens? For example: “swap 0.1 USDC for ETH”.',
+  startAlert: 'Which token, and at what price? For example: “alert me when ETH falls below $2,000”.',
+  swapNetwork: (amount: string, input: string, output: string) => `Swap ${amount} ${input} for ${output}. On which network?`,
   /** BUILD-FLOFI-NATIVE-CHANNEL-SIGNING-001: under an approval that offers native signing. */
   nativeNote: 'Or sign in your wallet app with the Phantom or Solflare button: FloFi shows the Review here first, then your wallet asks you to confirm the exact transaction. Signing this way shares this operation\'s status and receipt with this conversation.',
   authority: 'Nothing can be authorized here — not with "yes", "confirm" or any other message. To execute, open FloFi with the approval link, connect your wallet, check the fresh simulation and the Strategy Manifest, and sign there (or, where a proposal offers it, use its Phantom or Solflare button: your wallet app asks you to confirm the exact transaction). Send LINK for a fresh link.',
   // BUILD-FLOFI-UNIVERSAL-CHANNELS-001: an unmapped refusal is explained in plain words (`platform/conversation-state.ts`), never by its closed code.
   refused: (code: string) => REFUSALS_EN[code] ?? `FloFi couldn't prepare an approval link. ${userFacingError(code).EN} Nothing was proposed.`,
+  proposalKept: 'The proposal I had already prepared did not change. To cancel it, reply CANCEL.',
   noPending: 'There is no pending strategy. Tell me what you want to do.',
   cancelled: 'Cancelled. The previous approval link no longer works.',
   replaced: 'The previous approval link no longer works.',
@@ -274,7 +288,7 @@ const EN = {
   stepsFull: (max: number) => `A workflow has at most ${max} steps.`,
   stepUnknown: (count: number) => count ? `There is no such step. This workflow has ${count} step${count === 1 ? '' : 's'}.` : 'There are no steps yet. Tell me what you want to do.',
   // BUILD-FLOFI-UNIVERSAL-CHANNELS-001: one-tap actions under an approval message, and the guards that never carry an applied workflow's steps forward.
-  actions: { status: 'Check status', add: 'Add another action', steps: 'Show steps', cancel: 'Cancel request' },
+  actions: { status: 'Check status', add: 'Add step', cancel: 'Cancel' },
   stepAfterApplied: 'Your previous workflow is already in your FloFi signing flow, so it may have run. Its steps will not be added again: describe the next action and it becomes a new, separate workflow.',
   workflowApplied: 'That workflow is already in your FloFi signing flow, so it cannot be edited here. Describe a new action to start a separate workflow.',
   earlierApplied: 'Your earlier workflow is already in your FloFi signing flow; its steps are not included again.',
@@ -284,7 +298,7 @@ const EN = {
   stepKept: (n: number) => `Step ${n} kept. Describe step ${n + 1}: it runs only after step ${n} is reconciled. STEPS shows the workflow; NEW starts over.`,
   stepsList: (lines: readonly string[]) => lines.length ? `Workflow (${lines.length} step${lines.length === 1 ? '' : 's'}):\n${lines.map((line, i) => `${i + 1}. ${line}`).join('\n')}`
     : 'There are no steps yet. Tell me what you want to do.',
-  authorizations: (a: AuthorizationFacts) => [...a.confirm !== null ? [`Authorizations: at least ${a.confirm} wallet confirmations in FloFi — one per step, each after a fresh simulation.`] : [],
+  authorizations: (a: AuthorizationFacts) => [...a.confirm !== null ? [`Authorizations: at least ${a.confirm} wallet ${a.confirm === 1 ? 'confirmation' : 'confirmations'} in FloFi — one per step, each after a fresh simulation.`] : [],
     // User-funded groups: one line with the count and who pays (it replaces the per-step fee line: a batch runs several steps in one transaction).
     ...a.groups ? [`${a.confirm !== null ? 'Or, in groups' : 'Authorizations, in groups'} of same-network steps: ${a.groups.atLeast ? 'at least ' : ''}${a.groups.interactions} wallet `
       + `interaction${a.groups.interactions === 1 ? '' : 's'} in FloFi. ${a.confirm !== null ? 'Either way your' : 'Your'} own wallet pays every network fee; FloFi never pays gas.`]
@@ -373,9 +387,17 @@ const PT: Copy = {
   authorize: (wallet, minutes) => `Nada está autorizado ainda: abra o FloFi${wallet ? `, conecte a carteira ${wallet}` : ', conecte sua carteira'}, revise o Strategy Manifest e assine lá. O link funciona uma vez e expira em ${minutes} minutos.`,
   ai: 'Interpretado da sua mensagem com um assistente de IA. Não é recomendação financeira; a decisão é sua.',
   linkLabel: 'Autorizar',
+  reviewLabel: 'Revisar e assinar',
+  start: support => ({ title: `Oi! Eu monto trocas, envios e alertas em ${MAINNET_COUNT} redes.`,
+    body: `Você revisa e assina no FloFi, nunca aqui. Nunca envie sua chave ou frase-semente.\nSuporte: ${support}` }),
+  startActions: { swap: 'Trocar', trending: 'Em alta', alert: 'Criar alerta' },
+  startSwap: 'Quanto e quais tokens? Por exemplo: “trocar 0,1 USDC por ETH”.',
+  startAlert: 'Qual token e a que preço? Por exemplo: “me avise quando ETH cair abaixo de $2.000”.',
+  swapNetwork: (amount, input, output) => `Trocar ${amount} ${input} por ${output}. Em qual rede?`,
   nativeNote: 'Ou assine no app da sua carteira pelo botão Phantom ou Solflare: a FloFi mostra a Revisão aqui primeiro, depois a sua carteira pede a confirmação da transação exata. Assinando assim, o status e o recibo desta operação são compartilhados com esta conversa.',
   authority: 'Nada pode ser autorizado aqui — nem com "sim", "confirmo" ou qualquer outra mensagem. Para executar, abra o FloFi pelo link de aprovação, conecte sua carteira, confira a nova simulação e o Strategy Manifest e assine lá (ou, quando a proposta oferecer, use o botão Phantom ou Solflare: o app da sua carteira pede a confirmação da transação exata). Envie LINK para um novo link.',
   refused: code => REFUSALS_PT[code] ?? `O FloFi não conseguiu preparar um link de aprovação. ${userFacingError(code).PT} Nada foi proposto.`,
+  proposalKept: 'A proposta que eu já tinha preparado não mudou. Para cancelá-la, responda CANCELAR.',
   noPending: 'Não há estratégia pendente. Diga o que você quer fazer.',
   cancelled: 'Cancelado. O link de aprovação anterior não funciona mais.',
   replaced: 'O link de aprovação anterior não funciona mais.',
@@ -407,7 +429,7 @@ const PT: Copy = {
   error: 'Algo deu errado do lado do FloFi. Nada foi proposto nem autorizado. Tente de novo.',
   stepsFull: max => `Um fluxo tem no máximo ${max} etapas.`,
   stepUnknown: count => count ? `Essa etapa não existe. Este fluxo tem ${count} etapa${count === 1 ? '' : 's'}.` : 'Ainda não há etapas. Diga o que você quer fazer.',
-  actions: { status: 'Ver status', add: 'Adicionar outra ação', steps: 'Ver etapas', cancel: 'Cancelar pedido' },
+  actions: { status: 'Ver status', add: 'Adicionar passo', cancel: 'Cancelar' },
   stepAfterApplied: 'O seu fluxo anterior já foi aberto para assinatura no FloFi, então pode ter sido executado. As etapas dele não serão adicionadas de novo: descreva a próxima ação e ela vira um fluxo novo e separado.',
   workflowApplied: 'Esse fluxo já foi aberto para assinatura no FloFi, então não pode ser editado aqui. Descreva uma nova ação para começar um fluxo separado.',
   earlierApplied: 'O seu fluxo anterior já foi aberto para assinatura no FloFi; as etapas dele não são incluídas de novo.',
@@ -417,7 +439,7 @@ const PT: Copy = {
   stepKept: n => `Etapa ${n} mantida. Descreva a etapa ${n + 1}: ela só roda depois que a etapa ${n} for reconciliada. ETAPAS mostra o fluxo; NOVO recomeça.`,
   stepsList: lines => lines.length ? `Fluxo (${lines.length} etapa${lines.length === 1 ? '' : 's'}):\n${lines.map((line, i) => `${i + 1}. ${line}`).join('\n')}`
     : 'Ainda não há etapas. Diga o que você quer fazer.',
-  authorizations: a => [...a.confirm !== null ? [`Autorizações: pelo menos ${a.confirm} confirmações na carteira no FloFi — uma por etapa, cada uma depois de uma nova simulação.`] : [],
+  authorizations: a => [...a.confirm !== null ? [`Autorizações: pelo menos ${a.confirm} ${a.confirm === 1 ? 'confirmação' : 'confirmações'} na carteira no FloFi — uma por etapa, cada uma depois de uma nova simulação.`] : [],
     ...a.groups ? [`${a.confirm !== null ? 'Ou, em grupos' : 'Autorizações, em grupos'} de etapas na mesma rede: ${a.groups.atLeast ? 'pelo menos ' : ''}${a.groups.interactions} `
       + `interaç${a.groups.interactions === 1 ? 'ão' : 'ões'} na carteira no FloFi. ${a.confirm !== null ? 'Em qualquer caso, a' : 'A'} sua própria carteira paga todas as taxas `
       + 'de rede; o FloFi nunca paga gas.']
@@ -474,31 +496,30 @@ const APPROVAL_PT: Readonly<Record<string, (expires: string) => string>> = {
 export const channelCopy = (language: ChannelLanguage): Copy => language === 'PT' ? PT : EN;
 
 const BITCOIN_ADDRESS = /(?<![A-Za-z0-9])(?:bc1[02-9ac-hj-np-z]{11,71}|[13][1-9A-HJ-NP-Za-km-z]{25,34})(?![A-Za-z0-9])/;
+/** What a proposal is, as the first words of its caption: one action by its own name, several as a workflow. */
+const READY_TITLE: Readonly<Record<ChannelLanguage, Readonly<Record<VisualAction | 'WORKFLOW', string>>>> = {
+  EN: { SWAP: 'Swap ready.', BRIDGE: 'Bridge ready.', SUPPLY: 'Supply ready.', BORROW: 'Borrow ready.', REPAY: 'Repayment ready.', WITHDRAW: 'Withdrawal ready.',
+    ADD_LIQUIDITY: 'Liquidity ready.', TRANSFER: 'Transfer ready.', BATCH_PAYMENT: 'Batch Payment ready.', OTHER: 'Workflow ready.', WORKFLOW: 'Workflow ready.' },
+  PT: { SWAP: 'Troca pronta.', BRIDGE: 'Ponte pronta.', SUPPLY: 'Depósito pronto.', BORROW: 'Empréstimo pronto.', REPAY: 'Pagamento de dívida pronto.', WITHDRAW: 'Saque pronto.',
+    ADD_LIQUIDITY: 'Liquidez pronta.', TRANSFER: 'Envio pronto.', BATCH_PAYMENT: 'Pagamento em lote pronto.', OTHER: 'Fluxo pronto.', WORKFLOW: 'Fluxo pronto.' },
+};
+export const readyTitle = (language: ChannelLanguage, actions: readonly VisualAction[]): string => READY_TITLE[language][actions.length === 1 ? actions[0]! : 'WORKFLOW'];
 /**
- * BUILD-FLOFI-PRODUCT-FIX-002 (P07): the caption under the workflow picture. The picture already shows every step, amount, network and the funds class,
- * so the caption keeps only readiness, the next action, whether funds moved (said only of this proposal when an earlier one may have run), the link's
- * validity and what is material: real funds, a replaced or separate proposal, a failed preview, an AI interpretation and the native signing option.
+ * BUILD-FLOFI-PRODUCT-CORRECTIONS (Telegram): the caption under the workflow picture is what is ready, the next action and the link's validity. The
+ * picture shows the amounts, network, app and that the money is real; FloFi's review shows the rest. Only what the person must know before opening it
+ * follows, one line each: an earlier proposal that may have run, a preview that failed, a whole Bitcoin destination (the
+ * picture shortens it, and a Bitcoin transfer cannot be undone) and what signing in the wallet app shares with this conversation.
  */
-export function readyCaption(language: ChannelLanguage, facts: ReadyFacts & { readonly earlierMayHaveRun: boolean }): string {
-  const pt = language === 'PT', m = channelCopy(language);
+export function readyCaption(language: ChannelLanguage, facts: ReadyFacts & { readonly actions: readonly VisualAction[]; readonly earlier: string | null }): string {
+  const pt = language === 'PT', m = channelCopy(language), { preview } = facts,
+    // A preview that only waits for the wallet says nothing new: connecting it is the review's first step.
+    codes = preview.kind === 'FAILED' ? [preview.code] : preview.kind === 'WORKFLOW' ? preview.codes : [], failed = codes.filter(code => !previewWalletMessage[code]);
   const lines = [
-    pt ? `Fluxo pronto. Revise e assine na FloFi${facts.intendedWallet ? ` com a carteira ${facts.intendedWallet}` : ''}.`
-      : `Workflow ready. Review and sign in FloFi${facts.intendedWallet ? ` with the wallet ${facts.intendedWallet}` : ''}.`,
-    facts.earlierMayHaveRun ? (pt ? 'Esta proposta ainda não moveu fundos; nada está autorizado.' : 'This proposal has not moved any funds; nothing is authorized.')
-      : (pt ? 'Nenhum fundo foi movimentado; nada está autorizado.' : 'No funds have moved; nothing is authorized.'),
-    pt ? `Link válido por ${facts.expiresMinutes} minutos, uma única vez.` : `Link valid for ${facts.expiresMinutes} minutes, once.`,
-    ...facts.fundsClass === 'REAL_FUNDS' ? [pt ? 'Usa fundos reais (mainnet).' : 'Uses real funds (mainnet).'] : [],
-    // An irreversible Bitcoin destination is never left to the picture (which shortens it): its whole step line stays, address included.
+    `${readyTitle(language, facts.actions)} ${pt ? `Revise e assine no FloFi. O link vale ${facts.expiresMinutes} minutos.` : `Review and sign in FloFi. The link is valid for ${facts.expiresMinutes} minutes.`}`,
     ...facts.lines.filter(line => BITCOIN_ADDRESS.test(line)),
-    ...facts.notes.slice(0, 3),
-    // A failed preview and a market quote (the estimate the picture does not show) are said as before; a passed preview in one line.
-    ...facts.preview.kind === 'FAILED' || facts.preview.kind === 'MARKET_QUOTE' ? [m.preview(facts.preview)] : facts.preview.kind === 'PASSED'
-      ? [pt ? 'Prévia da simulação aprovada; a FloFi simula de novo antes da sua assinatura.' : 'Simulation preview passed; FloFi simulates again before you sign.']
-      // A workflow preview keeps its estimates, waiting steps and the reasons a step could not be simulated (with what to do).
-      : facts.preview.kind === 'WORKFLOW' ? [m.preview(facts.preview)] : [],
-    // Native signing shares this operation's status with the conversation: its consent note is kept whole.
-    ...facts.native ? [m.nativeNote] : [],
-    ...facts.aiInterpreted ? [pt ? 'Interpretado por IA; não é recomendação financeira.' : 'Interpreted by AI; not financial advice.'] : []];
+    ...facts.earlier ? [facts.earlier] : [],
+    ...!failed.length ? [] : preview.kind === 'FAILED' ? [m.preview(preview)] : [`${previewDetails(failed, language)}.`],
+    ...facts.native ? [pt ? 'Assinar com Phantom ou Solflare compartilha o status e o recibo com esta conversa.' : 'Signing with Phantom or Solflare shares the status and receipt with this conversation.'] : []];
   return shorten(lines.join('\n'));
 }
 /** The "Strategy ready" text (the approval link travels separately, as the reply's one link). */

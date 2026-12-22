@@ -120,3 +120,5 @@
 
 .chipDashed[data-tour="canvas"], .chipDashed[data-tour="canvas"]:disabled { border: 1px solid var(--v2-blue); background: var(--v2-blue); color: var(--v2-on-blue); }
 .chipDashed[data-tour="canvas"]:hover:not(:disabled) { background: var(--v2-blue-ink); border-color: var(--v2-blue-ink); color: var(--v2-on-blue); }
+/* On a dark page `blue-ink` is a light blue: the shortcuts' own lighter brand blue keeps the white text readable on hover. */
+:global(:root[data-theme="dark"]) .chipDashed[data-tour="canvas"]:hover:not(:disabled) { background: #3553E6; border-color: #3553E6; }

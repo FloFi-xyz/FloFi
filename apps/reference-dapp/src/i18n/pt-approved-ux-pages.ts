@@ -79,7 +79,7 @@ export const portugueseApprovedUxPages: Readonly<Record<string, string>> = {
   // Credentials (board 13).
   'Wallets and payment methods you use with FloFi. Saving here never approves anything.': 'Carteiras e meios de pagamento que você usa com a FloFi. Salvar aqui nunca aprova nada.',
   '{0} wallet': 'Carteira {0}', 'in use on {0}': 'em uso na {0}', 'last used on {0}': 'usada por último na {0}', 'More actions for {0}': 'Mais ações de {0}',
-  'Connect a wallet you already have': 'Conectar uma carteira que você já tem', 'Create or import a FloFi wallet': 'Criar ou importar uma carteira FloFi',
+  'Connect a wallet you already have': 'Conectar uma carteira que você já tem',
   'Pix and boleto': 'Pix e boleto', 'Payments through a connected provider': 'Pagamentos por um provedor conectado',
   'Danger zone · delete FloFi account': 'Zona de risco · excluir conta FloFi',
   'Add a wallet to save its public address here. FloFi never holds your keys.': 'Adicione uma carteira para salvar aqui o endereço público dela. A FloFi nunca guarda suas chaves.',

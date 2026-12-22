@@ -2107,8 +2107,8 @@ button.wallet-option .wallet-option-status{border-color:var(--accent-line);backg
 .automation-guided h3{margin:0;font-size:21px;font-weight:500}
 .automation-guided h3:focus{outline:none}
 .automation-guided .automation-row-actions{justify-content:flex-end;margin-top:0}
-.automation-advanced,.automation-availability,.automation-notification-settings{font-size:13px;color:var(--muted)}
-:is(.automation-advanced,.automation-availability,.automation-record-details,.automation-notification-settings)>summary{cursor:pointer;padding:12px 0;color:var(--ink)}
+.automation-advanced{font-size:13px;color:var(--muted)}
+:is(.automation-advanced,.automation-record-details)>summary{cursor:pointer;padding:12px 0;color:var(--ink)}
 .automation-advanced .automation-grid{padding:12px 0}
 .automation-review-summary{border:1px solid var(--line);border-radius:12px;background:var(--soft);padding:16px;font-size:14px}
 .automation-review-summary p{margin:8px 0 0;line-height:1.5;overflow-wrap:anywhere}
@@ -2118,7 +2118,6 @@ button.wallet-option .wallet-option-status{border-color:var(--accent-line);backg
 .automation-record-details{border-top:1px solid var(--line);font-size:13px}
 .automation-record-details .automation-facts{margin-top:8px}
 .automation-list{gap:10px}
-.automation-notification-settings{border-top:1px solid var(--line)}
 @media(max-width:700px){.automation-choices{grid-template-columns:1fr}.automation-choice{min-height:0;padding:18px}.automation-stepper{gap:16px}.automation-stepper li{gap:5px}.automation-record{padding:14px}.automation-record-summary{gap:6px}}
 
 /* BUILD-FLOFI-SINGLE-AUTH-WORKFLOW-UX-001: the Simulate/Execute plan's bottom controls are one group laid out by the flow — the Canvas navigator

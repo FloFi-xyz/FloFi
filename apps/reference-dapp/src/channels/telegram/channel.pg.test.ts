@@ -64,9 +64,9 @@ describe('BUILD-CHANNELS-001 Telegram channel (PostgreSQL, Bot API double, MOCKE
     const d = deployment(), start = textUpdate('/start');
     expect((await d.post(start)).status).toBe(200);
     expect((await d.post(start)).status).toBe(200);
-    expect(d.api.texts()).toEqual([expect.stringMatching(/^FloFi \(automated assistant\)/), expect.stringMatching(/^What I can do/)]);
+    expect(d.api.texts()).toEqual([expect.stringMatching(/^Hi! I set up swaps, transfers and alerts on 5 networks\.\nYou review and sign in FloFi, never here\. .*\nSupport: support@flofi\.test$/)]);
     expect((await d.say('help', TELEGRAM_OTHER_USER)).status).toBe(200);
-    expect(d.api.sent()).toHaveLength(2);
+    expect(d.api.sent()).toHaveLength(1);
     const ignored = (await t.db.query(`SELECT count(*)::int AS n FROM channel_events WHERE channel = 'TELEGRAM' AND outcome = 'IGNORED_NOT_ALLOWLISTED'`)).rows[0]!.n;
     expect(ignored).toBeGreaterThanOrEqual(1);
   });
@@ -76,9 +76,9 @@ describe('BUILD-CHANNELS-001 Telegram channel (PostgreSQL, Bot API double, MOCKE
     await d.say(SUPPLY());
     const url = d.api.lastLink()!;
     expect(url).toMatch(/^http:\/\/127\.0\.0\.1:3100\/approve#flofi_chs_[A-Za-z0-9_-]{43}$/);
-    // BUILD-FLOFI-PRODUCT-FIX-002 (P07): beside the picture, a short caption: readiness, no funds moved, nothing authorized, the link's validity; the
+    // BUILD-FLOFI-PRODUCT-FIX-002 (P07): beside the picture, a short caption: what is ready, the next action and the link's validity; the
     // steps are in the picture, never repeated in the caption.
-    expect(d.api.texts().at(-1)).toMatch(/^Workflow ready\. Review and sign in FloFi[\s\S]*No funds have moved; nothing is authorized\.\nLink valid for \d+ minutes, once\./);
+    expect(d.api.texts().at(-1)).toBe('Supply ready. Review and sign in FloFi. The link is valid for 15 minutes.');
     expect(d.api.texts().at(-1)).not.toMatch(/^1\. /m);
     // BUILD-WORKFLOW-VISUAL-PRESENTATION-001: one photo message — the workflow picture, its caption, the same URL button.
     const proposal = d.api.delivered().find(c => d.api.linkOf(c))!;
@@ -116,7 +116,7 @@ describe('BUILD-CHANNELS-001 Telegram channel (PostgreSQL, Bot API double, MOCKE
     await d.say('help');
     expect(d.api.sent()).toHaveLength(before);
     await d.say('/start');
-    expect(d.api.texts().slice(before)).toEqual(['Messages resumed.', expect.stringMatching(/^What I can do/)]);
+    expect(d.api.texts().slice(before)).toEqual(['Messages resumed.', expect.stringMatching(/^Hi! I set up swaps, transfers and alerts on 5 networks\.\nYou review and sign in FloFi, never here\. .*\nSupport: support@flofi\.test$/)]);
   });
 
   it('follows the Bot API\'s failure classes: blocked is final, throttled waits for retry_after, an unknown outcome is never resent', async () => {

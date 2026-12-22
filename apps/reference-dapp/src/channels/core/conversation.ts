@@ -30,15 +30,16 @@ import { buildCopilotFacts } from '../../domain/copilot-answers';
 import { COPILOT_AUTHORING_COMMANDS, copilotRejection } from '../../domain/copilot-authoring';
 import { turnMetrics, type TurnMetrics } from '../../domain/intelligence/turn-metrics';
 import { portfolioAnswer, portfolioRequest, shareBalance, type PortfolioRequest, type TelegramPortfolio } from './portfolio.ts';
-import { awaitingAmount, resolveWalletShare, PRIVACY_PT, privacyUnavailable, requestsPrivacy, closeSegment, emptyConversation, failureText, finishAgentTurn, finishTurn, phraseAgentOutcome, recordProposal, startTurn, type AgentTurnResult, type CopilotConversation, type CopilotEnvironment,
-  type CopilotLearning, type CopilotReply, type CopilotRequestV2, type CopilotResultV2, type MemoryAction } from '../../domain/copilot-conversation';
+import { awaitingAmount, awaitingSwapNetwork, bounded, resolveWalletShare, PRIVACY_PT, privacyUnavailable, requestsPrivacy, closeSegment, emptyConversation, failureText, finishAgentTurn, finishTurn, phraseAgentOutcome, recordProposal, startTurn, type AgentTurnResult, type CopilotConversation, type CopilotEnvironment,
+  DRAFT_DISMISSED, type CopilotLearning, type CopilotReply, type CopilotRequestV2, type CopilotResultV2, type MemoryAction } from '../../domain/copilot-conversation';
 import { parseLexicon, type LexiconEntry } from '../../domain/copilot-lexicon';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult } from '../../domain/copilot-agent';
 import { detectLanguage } from '../../domain/conversation-language';
 import { cloakHandoffUrl, parseCloakIntent } from '../../domain/cloak-intent';
 import { inertText, MARKET_READS_PER_TURN, type CopilotMarketFacts, type CopilotMarketRead } from '../../domain/market-intelligence-chat';
 import { monitorNetworkNames } from '../../domain/market-monitoring-chat';
-import { networkIdentity } from '../../domain/network-registry';
+import { copilotNetworksMentioned, networkIdentity, networkOfCopilot, type CopilotNetworkId } from '../../domain/network-registry';
+import { copilotNetworksFor } from '../../domain/authoring-capabilities';
 import { solanaLendingExactNotes, type CopilotLendingFacts, type CopilotLendingRead } from '../../domain/solana-lending-copilot';
 import { CONCEPT_IDS, CONCEPT_LEVELS, CONCEPT_PROTOCOLS } from '../../domain/intelligence/concepts';
 import { editorReducer, initialEditor } from '../../domain/editor';
@@ -117,6 +118,7 @@ export type TurnDecision = { readonly action: TurnAction; readonly command: Comm
   readonly notes: readonly string[]; readonly outcome: string; readonly state: ChannelState;
   /** BUILD-AUTOMATION-001: the one-time code of a SUBSCRIBE turn (`automations ABCD-EFGH-JKLM`), handed to the subscription hook. */
   readonly subscribeCode?: string;
+  /** The approval a status button names; absent: the conversation's most recent one. */ readonly statusOf?: string;
   /** BUILD-CHAT-LEARNING-001: a memory action the user confirmed (performed by the service on the sender's own identity), a MEMORY command,
    *  and the learned entries / content-free signals of the reply. */
   readonly memory?: MemoryAction; readonly memoryCommand?: 'SHOW' | 'OFF' | 'ON'; readonly learning?: CopilotReply['learning'];
@@ -191,7 +193,7 @@ const MEMORY_COMMANDS: readonly (readonly ['SHOW' | 'OFF' | 'ON', RegExp, Channe
  * correction afterwards revises only the new step. REMOVE / MOVE edit the list (the workflow is proposed again as one approval).
  */
 const STEP_COMMANDS: readonly (readonly ['ADD' | 'LIST' | 'REMOVE' | 'MOVE', RegExp, ChannelLanguage])[] = [
-  ['ADD', /^(?:add step|add another step|add a step|next step|and then|then)$/, 'EN'], ['ADD', /^(?:adicionar etapa|nova etapa|pr[oó]xima etapa|e depois|depois)$/, 'PT'],
+  ['ADD', /^(?:add step|add another step|add a step|next step|and then|then)$/, 'EN'], ['ADD', /^(?:adicionar (?:etapa|passo)|nova etapa|novo passo|pr[oó]xim[ao] (?:etapa|passo)|e depois|depois)$/, 'PT'],
   ['LIST', /^(?:steps|show steps|workflow)$/, 'EN'], ['LIST', /^(?:etapas|ver etapas|fluxo)$/, 'PT'],
   ['REMOVE', /^(?:remove|delete) step ([1-8])$/, 'EN'], ['REMOVE', /^(?:remover|apagar|tirar) (?:a )?etapa ([1-8])$/, 'PT'],
   ['MOVE', /^move step ([1-8]) to ([1-8])$/, 'EN'], ['MOVE', /^mover (?:a )?etapa ([1-8]) para (?:a )?([1-8])$/, 'PT'],
@@ -200,6 +202,20 @@ const STEP_COMMANDS: readonly (readonly ['ADD' | 'LIST' | 'REMOVE' | 'MOVE', Reg
 export const APPROVAL_ACTIONS: Readonly<Record<string, Readonly<Record<ChannelLanguage, string>>>> = Object.freeze({
   'act:status': { EN: 'status', PT: 'estado' }, 'act:add': { EN: 'add step', PT: 'adicionar etapa' }, 'act:steps': { EN: 'steps', PT: 'etapas' },
   'act:cancel': { EN: 'cancel', PT: 'cancelar' } });
+/** A status button's id (`status.ts` statusAction): the approval it is about. */
+const STATUS_ACTION = /^act:status:(apr_[a-z2-7]{26})$/;
+/**
+ * BUILD-FLOFI-PRODUCT-CORRECTIONS (Telegram): the three buttons under /start. The id carries the language, so a tap long after the message (an idle
+ * conversation's state is erased) is answered as it was written. "Trending" is FloFi's own market question; the other two ask for what is missing.
+ */
+const START_ACTION = /^start:(swap|trending|alert):(en|pt)$/;
+const TRENDING: Readonly<Record<ChannelLanguage, string>> = { EN: 'trending tokens', PT: 'tokens em alta' };
+function startReply(language: ChannelLanguage, support: string): ChannelReply {
+  const m = channelCopy(language), { title, body } = m.start(support), suffix = language.toLowerCase();
+  return { text: `${title}\n${body}`, link: null, format: { title },
+    choices: [{ id: `start:swap:${suffix}`, label: m.startActions.swap }, { id: `start:trending:${suffix}`, label: m.startActions.trending },
+      { id: `start:alert:${suffix}`, label: m.startActions.alert }] };
+}
 const PORTUGUESE = /\b(?:coloca|quero|faz|fazer|empresta|emprestar|troca|trocar|muda|mudar|na|no|para|com|de|da|do|em|sim|não|nao)\b/i;
 
 // ── The Copilot conversation, persisted ────────────────────────────────────────────────────────────────────────────────
@@ -277,7 +293,10 @@ function withCopilot(state: ChannelState, conversation: CopilotConversation, env
 }
 /** An approval link sent again is what the next "yes" is about: FloFi's earlier question about a token no longer takes it. */
 const withoutTokenQuestion = (copilot: unknown): unknown => copilot && typeof copilot === 'object' && 'marketMonitor' in copilot ? { ...copilot, marketMonitor: null } : copilot;
-const choicesOf = (options: readonly string[]): ReplyChoice[] => options.slice(0, 4).map((label, i) => ({ id: `c${i + 1}`, label }));
+/** The most answers FloFi offers at once: Telegram shows them all as buttons (five networks fit); other channels keep four. */
+const MAX_CHOICES = { TELEGRAM: 6, WHATSAPP: 4 } as const;
+const choicesOf = (options: readonly string[], surface: 'TELEGRAM' | 'WHATSAPP'): ReplyChoice[] =>
+  options.slice(0, MAX_CHOICES[surface]).map((label, i) => ({ id: `c${i + 1}`, label }));
 
 /**
  * Telegram renders plain text and turns domains, URLs, @handles and /commands into entities by itself: a CoinGecko name or label must never
@@ -299,6 +318,30 @@ function marketMessages(body: string, choices: ReplyChoice[], link: ChannelReply
   return last ? [...messages, { ...last, choices, link }] : messages;
 }
 
+/** FloFi's own question and the button that asked for it, in the conversation's history. */
+const recordExchange = (conversation: CopilotConversation, asked: string, answered: string): CopilotConversation =>
+  ({ ...conversation, transcript: bounded([...conversation.transcript, { role: 'user', text: asked }, { role: 'assistant', text: answered }]) });
+/** ETH is on every EVM network and not on Solana: a request that names it (and no SOL) is never offered Solana. */
+const withoutSolana = (options: readonly string[], request: string) => /\bw?eth\b|\bether\b/i.test(request) && !/\bsol\b/i.test(request) ? options.filter(option => option !== SOLANA_LABEL) : options;
+const SOLANA_LABEL = networkOfCopilot('SOLANA').name;
+const NETWORK_QUESTION = /(?:^|[.!?:;\n])[^.!?\n]*\b(?:rede|redes|network|networks|chain|blockchain)\b[^.!?\n]*\?\s*$/i;
+const SWAP_REQUEST = /\b(?:swap|trade|exchange|convert|buy|sell|troc\w*|compr\w*|vend\w*|convert\w*)\b|\d\s*[a-z][a-z0-9]{1,11}\s+(?:to|for|into|para|pra|por|em)\s+[a-z]/i;
+const SEND_REQUEST = /\b(?:send|transfer|pay|envi\w*|mand\w*|transfer\w*|pag\w*)\b/i;
+/**
+ * The networks to offer when the model itself asked "which network?" in its own words (it holds no answers of FloFi's): the ones it named, or the ones
+ * FloFi can author the request on. A tap sends the network's name, exactly as if it had been typed; nothing is chosen here.
+ */
+function networkOptions(question: string, request: string): readonly string[] {
+  if (!NETWORK_QUESTION.test(question.trim())) return [];
+  const mainnets = (ids: readonly CopilotNetworkId[]) => ids.map(networkOfCopilot).filter(network => network.environment === 'MAINNET').map(network => network.name);
+  const named = mainnets(copilotNetworksMentioned(question));
+  if (named.length === 1) return []; // "… na rede Base?" is a yes or no question.
+  const payable = (options: readonly string[]) => /\b0x[0-9a-f]{40}\b/i.test(request) ? options.filter(option => option !== SOLANA_LABEL) : withoutSolana(options, request);
+  if (named.length > 1) return payable(named);
+  const action = SWAP_REQUEST.test(request) ? 'swap' : SEND_REQUEST.test(request) ? 'transfer' : null;
+  return action ? payable(mainnets(copilotNetworksFor(action))) : [];
+}
+
 /** One turn. `interpret` is called at most once, only when the engine asks for the model, and never for a local or exact command. */
 export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   const { content, optedOut } = input;
@@ -312,7 +355,10 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   // BUILD-FLOFI-UNIVERSAL-CHANNELS-001: a one-tap action under an approval message is exactly its typed command in the conversation's language.
   const action = content.kind === 'CHOICE' && Object.hasOwn(APPROVAL_ACTIONS, content.id) ? APPROVAL_ACTIONS[content.id]![state.language] : null;
   // A tapped choice or a bare number answers FloFi's own last question with the label FloFi offered.
-  let raw = action ?? (content.kind === 'CHOICE' ? state.choices.find(c => c.id === content.id)?.label ?? content.label : content.text);
+  const startTap = content.kind === 'CHOICE' ? START_ACTION.exec(content.id) : null;
+  // One of /start's own buttons is an explicit request for something else: it leaves a private (Cloak) context, as "exit" does.
+  if (startTap) state = { ...state, language: startTap[2] === 'pt' ? 'PT' : 'EN', privateContext: false };
+  let raw = action ?? (startTap?.[1] === 'trending' ? TRENDING[state.language] : content.kind === 'CHOICE' ? state.choices.find(c => c.id === content.id)?.label ?? content.label : content.text);
   const numbered = /^\s*([1-9])\s*$/.exec(raw);
   if (numbered && state.choices[Number(numbered[1]) - 1]) raw = state.choices[Number(numbered[1]) - 1]!.label;
   const normalized = words(raw), local = COMMANDS.find(([, pattern]) => pattern.test(normalized));
@@ -320,18 +366,33 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   const storable = !!input.learning && input.learning.memory !== 'SESSION';
   const memoryCommand = storable && !local ? MEMORY_COMMANDS.find(([, pattern]) => pattern.test(normalized)) : undefined;
   const stepCommand = !local ? STEP_COMMANDS.find(([, pattern]) => pattern.test(normalized)) : undefined;
-  if (local?.[2]) state = { ...state, language: local[2] };
-  if (stepCommand) state = { ...state, language: stepCommand[2] };
-  if (memoryCommand) state = { ...state, language: memoryCommand[2] };
-  const m = channelCopy(state.language), greet = (replies: ChannelReply[]) => state.greeted ? replies : [text(m.firstContact(input.support, input.privacy)), ...replies];
+  // The provider's own command (/start, /new, /help) is the same English word in every language: it never changes the conversation's.
+  const slash = content.kind === 'TEXT' && content.command === true;
+  if (local?.[2] && !slash) state = { ...state, language: local[2] };
+  if (stepCommand && !slash) state = { ...state, language: stepCommand[2] };
+  if (memoryCommand && !slash) state = { ...state, language: memoryCommand[2] };
+  // Telegram introduces FloFi once, on /start: any other message is answered with its answer. Channels without that command greet the first exchange.
+  const telegram = (input.surface ?? 'TELEGRAM') === 'TELEGRAM', introduced = telegram || state.greeted;
+  const m = channelCopy(state.language), greet = (replies: ChannelReply[]) => introduced ? replies : [text(m.firstContact(input.support, input.privacy)), ...replies];
   // BUILD-FLOFI-PRODUCT-FIX-004 (P01): a one-time code the person sends — through Telegram's Start payload, the typed command or the code alone — is
   // their explicit request to reconnect, so it reaches the subscription path even after STOP (only a code FloFi issued and nobody used links).
   // Anything else from an opted-out chat stays ignored, as before.
   const startingSubscription = content.kind === 'TEXT' && local?.[0] === 'SUBSCRIBE';
-  if (optedOut && !startingSubscription) return local?.[0] === 'OPT_IN' ? decision('OPT_IN', 'OPTED_IN', [text(m.optedIn), text(m.help(input.support, input.privacy))], { ...freshState(state.language), greeted: true })
+  if (optedOut && !startingSubscription) return local?.[0] === 'OPT_IN' ? decision('OPT_IN', 'OPTED_IN', [text(m.optedIn), telegram ? startReply(state.language, input.support) : text(m.help(input.support, input.privacy))], { ...freshState(state.language), greeted: true })
     : decision('IGNORE', 'IGNORED_OPTED_OUT', []);
   // BTC-NATIVE-001 (security review): an open Buy Bitcoin question lives for exactly one turn; any other turn (CANCEL, a new request…) drops it.
   const greeted = { ...state, greeted: true, choices: [], buyBitcoin: null };
+  if (startTap && startTap[1] !== 'trending') {
+    // FloFi's own question, kept in the conversation so the answer is read as the answer to it.
+    const env = environment(state.pending, input.learning ?? null, input.surface ?? 'TELEGRAM', null, Boolean(input.agent && input.interpret));
+    const label = startTap[1] === 'swap' ? m.startActions.swap : m.startActions.alert, question = startTap[1] === 'swap' ? m.startSwap : m.startAlert;
+    return decision('REPLY', startTap[1] === 'swap' ? 'START_SWAP' : 'START_ALERT', [text(question)],
+      { ...withCopilot(greeted, { ...recordExchange(closeSegment(decodeCopilot(state.copilot, env)), label, question), language: state.language }, env) });
+  }
+  // STATUS is read-only: FloFi's open question keeps its choices, except a Buy Bitcoin question's (it lives one turn).
+  const keptChoices = state.choices.filter(choice => !choice.id.startsWith('btc-'));
+  const statusOf = content.kind === 'CHOICE' ? STATUS_ACTION.exec(content.id)?.[1] : undefined;
+  if (statusOf) return decision('STATUS', 'STATUS', [], { ...greeted, choices: keptChoices }, { statusOf });
   if (state.privateContext && /^(exit|sair)$/i.test(raw.trim())) return decision('REPLY','PRIVACY_EXIT',
     [text(state.language === 'PT' ? 'Contexto privado encerrado.' : 'Private context closed.')], { ...greeted, privateContext: false });
   if (!local && (requestsPrivacy(raw) || state.privateContext)) {
@@ -350,11 +411,11 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     choices: [], link: { label: language === 'PT' ? 'Abrir no FloFi' : 'Open in FloFi', url: cloakHandoffUrl('', seed) } }]), { ...greeted, language, privateContext: true });
     return decision('REPLY', 'PRIVACY_UNAVAILABLE', greet([text(privacyUnavailable(language) + (language === 'PT' ? ' Digite “sair” para encerrar o contexto privado.' : ' Type “exit” to leave private context.'))]), { ...greeted, language, privateContext: true });
   }
-  const keptChoices = state.choices.filter(choice => !choice.id.startsWith('btc-'));
   if (local) {
     const [kind] = local;
     // HELP and START answer with the help text, preceded by the first-contact notice when this is the conversation's first exchange
     // (Telegram's /start is how every Telegram conversation begins).
+    if (kind === 'OPT_IN' && telegram) return decision('REPLY', 'START', [startReply(state.language, input.support)], greeted);
     if (kind === 'HELP' || kind === 'OPT_IN') return decision('REPLY', 'HELP', greet([text(storable
       ? `${m.help(input.support, input.privacy)}\n${channelLearningCopy(state.language).help}` : m.help(input.support, input.privacy))]), greeted);
     if (kind === 'OPT_OUT') return decision('OPT_OUT', 'OPTED_OUT', [text(m.optedOut)], freshState(state.language));
@@ -537,7 +598,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
       return out;
     };
     let out = await resolve();
-    for (let round = 1; out.feedback && !(portfolio && awaitingAmount(out.next)?.relative) && round <= COPILOT_AGENT_LIMITS.maxFeedbackRounds && leftMs() >= CHANNEL_AGENT_FEEDBACK_MIN_MS; round++) {
+    for (let round = 1; out.feedback && !(telegram && awaitingSwapNetwork(out.next)) && !(portfolio && awaitingAmount(out.next)?.relative) && round <= COPILOT_AGENT_LIMITS.maxFeedbackRounds && leftMs() >= CHANNEL_AGENT_FEEDBACK_MIN_MS; round++) {
       const again = await ask({ ...request, engine: { ...out.feedback, final: round === COPILOT_AGENT_LIMITS.maxFeedbackRounds } });
       if (!again.ok || again.intent === null) { out = phraseAgentOutcome(out, again); break; }
       answer = again;
@@ -568,6 +629,10 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
       reply = { ...filled.reply, notes: [read.label, ...filled.reply.notes] };
     } else reply = { ...reply, text: (next.language === 'PT' ? 'Não consegui confirmar o saldo disponível. ' : 'I could not confirm the available balance. ') + amount.question };
   }
+  // The swap is complete but for its network: Telegram restates it in one line above the network buttons.
+  const swap = telegram && reply.kind === 'CLARIFICATION' ? awaitingSwapNetwork(next) : null;
+  if (swap) reply = { ...reply, options: withoutSolana(reply.options, `${swap.input} ${swap.output}`), notes: [],
+    text: channelCopy(next.language).swapNetwork(next.language === 'PT' ? swap.amount.replace('.', ',') : swap.amount, swap.input, swap.output) };
   const metrics = turnMetrics(conversation, reply, next, interpreted, 'CHANNEL');
   const lm = channelCopy(next.language), learned = reply.learning ? { learning: reply.learning } : {}, requests = (state.requests ?? 0) + 1;
   if (reply.command && AUTHORING.has(reply.command.type)) {
@@ -577,17 +642,20 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   }
   // BUILD-CHAT-LEARNING-001: FloFi's memory offer is answered like its questions (buttons, or the number of the choice). BUILD-FLOFI-UNIFIED-COPILOT-001:
   // an explanation's follow-ups ("Explica mais simples", "Me dá um exemplo") are offered the same way.
-  const choices = reply.kind === 'CLARIFICATION' || reply.kind === 'MEMORY' || reply.kind === 'ANSWER' ? choicesOf(reply.options) : [];
+  const asksNetwork = telegram && reply.kind === 'ANSWER' && reply.agent && !reply.options.length ? networkOptions(reply.text, raw) : [];
+  const choices = reply.kind === 'CLARIFICATION' || reply.kind === 'MEMORY' || reply.kind === 'ANSWER' ? choicesOf(asksNetwork.length ? asksNetwork : reply.options, surface) : [];
   // Automations are created and changed only in the FloFi app (owner wallet proof); the chat says so and links there, never a dead-end button.
   const handoff = HANDOFF[next.language === 'PT' ? 'PT' : 'EN'];
   const shown = reply.kind === 'AUTOMATION_PROPOSAL' ? handoff.automationProposal : reply.kind === 'AUTOMATION_MANAGE' ? handoff.manage : reply.text;
   const page = reply.kind === 'AUTOMATION_PROPOSAL' || reply.kind === 'AUTOMATION_MANAGE' ? { label: handoff.automations, url: '/app/automations' }
     : reply.link && CHANNEL_PAGES.has(reply.link.path) ? { label: reply.link.label, url: reply.link.path } : null;
-  const body = [shown, ...reply.notes].filter(Boolean).join('\n') || failureText('COPILOT_UNAVAILABLE', next.language);
+  // Closing an unfinished request never touches a proposal that is already waiting to be signed: say so, with the word that withdraws it.
+  const waiting = pending && Object.values(DRAFT_DISMISSED).some(dismissed => dismissed === reply.text) ? [lm.proposalKept] : [];
+  const body = [shown, ...reply.notes, ...waiting].filter(Boolean).join('\n') || failureText('COPILOT_UNAVAILABLE', next.language);
   const after = withCopilot({ ...greeted, language: next.language, choices, requests,
     ...shareWallet && portfolio ? { shareWallet, portfolioTag: portfolio.tag, choosingWallet: false } : {} }, next, env);
   const replies = market && reply.markdown && reply.topic === 'MARKET_DATA' ? marketMessages(body, choices, page) : [{ text: body, choices, link: page }];
-  return decision('REPLY', `COPILOT_${reply.kind}`, state.greeted ? replies : [text(lm.firstContact(input.support, input.privacy)), ...replies], after,
+  return decision('REPLY', `COPILOT_${reply.kind}`, introduced ? replies : [text(lm.firstContact(input.support, input.privacy)), ...replies], after,
     { ...reply.memory ? { memory: reply.memory } : {}, ...learned, metrics });
 }
 

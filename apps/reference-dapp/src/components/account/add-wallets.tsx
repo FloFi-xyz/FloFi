@@ -5,7 +5,7 @@
  *
  * One click creates a real Privy embedded wallet for the chosen ecosystem, in the session the person just signed in with: no second
  * Google sign-in, no unlock screen, no extra pop-up. The new address is saved to the account only after FloFi's server confirms with
- * Privy that this account's own Privy user holds it, and it appears at once in its card. "Import key" opens the dedicated import screen.
+ * Privy that this account's own Privy user holds it, and it appears at once in its card. Importing a key starts in Credentials (Wallets → Import wallet).
  * Each button is disabled while its operation runs; a refresh, a timeout or a closed tab is recovered on the next visit (the server saves
  * any Privy wallet the account does not list yet). Creating or importing a wallet authorizes no transaction and delegates no permission.
  */

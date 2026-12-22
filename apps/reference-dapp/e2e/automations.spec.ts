@@ -14,6 +14,7 @@
  * And a price trigger ("If ETH falls below $3,000, ask me to buy 100 USDC") fires once on the crossing, never again while the price stays
  * below; a BTC purchase shows FloFi's honest capability blocker.
  */
+import { readFile } from 'node:fs/promises';
 import { replayProviderLogos } from './asset-logo-replay';
 import { hashArtifactBytes } from '@defi-workflow-engine/workflow-contracts';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet.ts';
@@ -529,20 +530,93 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     await addStep(page, 'Automation');
     const card = page.getByRole('group', { name: 'Automation', exact: true });
     await card.getByLabel('Name', { exact: true }).fill('Not a route');
-    const from = (await page.locator('.react-flow__node-automation .react-flow__handle.source').boundingBox())!, to = (await send.locator('.composer-action-title').boundingBox())!;
-    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2); await page.mouse.down();
-    await page.mouse.move(to.x + 10, to.y + 10, { steps: 14 }); await page.mouse.up();
+    // Adding a card moves the camera: the drag starts where the handle is once it has stopped.
+    const handle = page.locator('.react-flow__node-automation .react-flow__handle.source');
+    const connect = async () => {
+      let last = '';
+      await expect.poll(async () => { const now = JSON.stringify([await handle.boundingBox(), await send.boundingBox()]), still = now === last; last = now; return still; }, { intervals: [250] }).toBe(true);
+      const from = (await handle.boundingBox())!, to = (await send.locator('.composer-action-title').boundingBox())!;
+      await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2); await page.mouse.down();
+      await page.mouse.move(to.x + 10, to.y + 10, { steps: 14 }); await page.mouse.up();
+    };
+    await connect();
     await expect(page.locator('.canvas-feedback')).toHaveText('This operation cannot run as an automation.');
     await expect(page.locator('.react-flow__edge.automation-link')).toHaveCount(0);
     await expect(card).toContainText('Not connected');
     await expect(page.getByRole('button', { name: 'Create automation', exact: true })).toBeDisabled();
     // A daily watch prepares no operation at all.
     await card.getByRole('radio', { name: 'Daily watch', exact: true }).check();
-    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2); await page.mouse.down();
-    await page.mouse.move(to.x + 10, to.y + 10, { steps: 14 }); await page.mouse.up();
+    await connect();
     await expect(page.locator('.react-flow__edge.automation-link')).toHaveCount(0);
     expect(await query<{ n: number }>('SELECT count(*)::int AS n FROM automation_rules WHERE owner_account = $1', [owner.address.toLowerCase()])).toEqual([{ n: 0 }]);
     networkGuard.assertClean();
   });
 
+  /** P06. Last on purpose: the owner-applied optional 0048 stays in this file's disposable database once a test adds it. */
+  test('Edit changes the same automation in place: saved fields, Cancel, a new amount and schedule, history kept, nothing signed', async ({ page, networkGuard }) => {
+    test.setTimeout(120_000);
+    const owner = createTestWallet();
+    await installJourneyWallet(page, [owner], { chain: '0x14a34' });
+    const workspace = await proveOwner(page, owner.address);
+    await workspace.getByRole('button', { name: /Recurring buy/ }).click();
+    const f = form(page);
+    await f.getByRole('textbox', { name: 'Name', exact: true }).fill('Edit me');
+    await f.getByLabel('Network', { exact: true }).selectOption('base-sepolia');
+    await f.getByRole('textbox', { name: 'Amount (USDC)', exact: true }).fill('50');
+    await f.getByRole('button', { name: 'Continue', exact: true }).click();
+    await f.getByLabel('Day', { exact: true }).selectOption('1');
+    await f.getByLabel('Time', { exact: true }).fill('09:00');
+    await f.getByRole('combobox', { name: 'Time zone', exact: true }).fill('Europe/Lisbon');
+    await f.getByRole('button', { name: 'Continue', exact: true }).click();
+    await f.getByRole('button', { name: 'Create automation', exact: true }).click();
+    const listed = workspace.getByRole('article', { name: 'Automation Edit me', exact: true });
+    await expect(listed).toContainText('Active');
+    // Before the owner applies 0048 the page never offers an edit the server would refuse.
+    await expect(listed.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+    const before = await ruleOf(owner.address, 'Edit me');
+    await query(await readFile(new URL('../../../packages/cloud-runtime/optional-migrations/0048_automation_edits.sql', import.meta.url), 'utf8'));
+    await page.reload();
+    await expect(workspace).toContainText('Wallet session verified');
+
+    const editor = page.getByRole('form', { name: 'Edit automation', exact: true });
+    await listed.getByRole('button', { name: 'Edit', exact: true }).click();
+    await expect(editor.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('Edit me');
+    await expect(editor.getByRole('textbox', { name: 'Amount (USDC)', exact: true })).toHaveValue('50');
+    await editor.getByRole('textbox', { name: 'Name', exact: true }).fill('Never saved');
+    await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(editor).toHaveCount(0);
+    await expect(listed).toBeVisible();
+
+    await listed.getByRole('button', { name: 'Edit', exact: true }).click();
+    await editor.getByRole('textbox', { name: 'Name', exact: true }).fill('Edited');
+    await editor.getByRole('textbox', { name: 'Amount (USDC)', exact: true }).fill('25');
+    await editor.getByRole('button', { name: 'Continue', exact: true }).click();
+    await expect(editor.getByLabel('Day', { exact: true })).toHaveValue('1');
+    await expect(editor.getByLabel('Time', { exact: true })).toHaveValue('09:00');
+    await expect(editor.getByRole('combobox', { name: 'Time zone', exact: true })).toHaveValue('Europe/Lisbon');
+    await editor.getByLabel('Time', { exact: true }).fill('10:30');
+    await editor.getByRole('button', { name: 'Continue', exact: true }).click();
+    await editor.getByRole('button', { name: 'Save changes', exact: true }).click();
+    const edited = workspace.getByRole('article', { name: 'Automation Edited', exact: true });
+    await expect(edited).toContainText('Active');
+    await expect(edited).toContainText('25 USDC');
+    await expect(editor).toHaveCount(0);
+    const after = await ruleOf(owner.address, 'Edited');
+    expect(after.rule_id).toBe(before.rule_id);
+    expect(await query('SELECT count(*)::int AS n, max(version)::int AS version FROM automation_rules WHERE owner_account = $1', [owner.address.toLowerCase()])).toEqual([{ n: 1, version: 2 }]);
+    expect(await query<{ n: number }>("SELECT count(*)::int AS n FROM automation_evaluations WHERE rule_id = $1 AND outcome = 'AUTOMATION_EDITED'", [before.rule_id])).toEqual([{ n: 1 }]);
+
+    // A paused automation is edited too, and stays paused.
+    await edited.getByText('Details and management', { exact: true }).click();
+    await edited.getByRole('button', { name: 'Pause', exact: true }).click();
+    await expect(edited).toContainText('Paused');
+    await edited.getByRole('button', { name: 'Edit', exact: true }).click();
+    await editor.getByRole('textbox', { name: 'Name', exact: true }).fill('Edited while paused');
+    await editor.getByRole('button', { name: 'Continue', exact: true }).click();
+    await editor.getByRole('button', { name: 'Continue', exact: true }).click();
+    await editor.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await expect(workspace.getByRole('article', { name: 'Automation Edited while paused', exact: true })).toContainText('Paused');
+    expect((await walletRequests(page)).filter(m => SIGNING.includes(m))).toEqual([]);
+    networkGuard.assertClean();
+  });
 });

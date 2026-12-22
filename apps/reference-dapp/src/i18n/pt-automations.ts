@@ -9,7 +9,7 @@ export const portugueseAutomations: Readonly<Record<string, string>> = {
   'Link and verify your UniSat wallet to sell BTC.': 'Vincule e verifique a sua carteira UniSat para vender BTC.',
   'Connect the wallet for the stablecoin network. BTC sales also require your verified UniSat wallet.': 'Conecte a carteira da rede da stablecoin. A venda de BTC também exige a sua carteira UniSat verificada.',
   // Workspace
-  'Automations': 'Automações', 'Open Automations': 'Abrir Automações', 'Loading automations…': 'Carregando as automações…',
+  'Edit': 'Editar', 'Automations': 'Automações', 'Open Automations': 'Abrir Automações', 'Loading automations…': 'Carregando as automações…',
   'FloFi evaluates the schedules and price conditions you set, and asks you before every execution. Nothing runs or signs on its own: each proposal goes through a fresh simulation, your Strategy Manifest review and your own wallet signature.':
     'O FloFi avalia os agendamentos e as condições de preço que definir e pergunta-lhe antes de cada execução. Nada corre nem assina sozinho: cada proposta passa por uma nova simulação, pela sua revisão do Strategy Manifest e pela assinatura da sua própria carteira.',
   'Automations are not enabled on this deployment.': 'As automações não estão ativas neste ambiente.',
@@ -184,7 +184,6 @@ export const portugueseAutomations: Readonly<Record<string, string>> = {
   "A verified price source is required on this deployment.": "Este ambiente precisa de uma fonte de preços verificada.",
   "Create with FloFi Chat": "Criar com o FloFi Chat",
   "Describe your routine. Review it before saving.": "Descreva sua rotina. Revise antes de salvar.",
-  "Availability and prices": "Disponibilidade e preços",
   "Creation steps": "Etapas de criação",
   "What": "O quê",
   "Review": "Revisar",
@@ -202,7 +201,6 @@ export const portugueseAutomations: Readonly<Record<string, string>> = {
   "Edit automation": "Editar automação",
   "Automation updated.": "Automação atualizada.",
   "Create in Canvas": "Criar pelo Canvas",
-  "Notification settings": "Configurações de notificações",
   "Details and management": "Detalhes e gerenciamento",
   "Automations could not be loaded. Try again.": "Não foi possível carregar as automações. Tente novamente.",
   'Should this automation repeat daily or on which weekday?': 'Esta automação deve se repetir diariamente ou em qual dia da semana?',

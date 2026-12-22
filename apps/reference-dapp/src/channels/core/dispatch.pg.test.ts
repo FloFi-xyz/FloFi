@@ -78,13 +78,14 @@ describe('BUILD-CHANNELS-001 scheduled dispatch (PostgreSQL, both providers, MOC
     const d = await deployment();
     // The function died after acknowledging: the turn never ran.
     expect((await d.telegram('/start', () => undefined)).status).toBe(200);
+    d.advance(0.001);
     expect((await d.telegram('help', () => undefined)).status).toBe(200);
     expect(d.api.sent()).toHaveLength(0);
     d.advance(30);
     expect(await d.sweep()).toMatchObject({ stranded: 1, turns: 2 });
-    expect(d.api.texts()).toEqual([expect.stringMatching(/^FloFi \(automated assistant\)/), expect.stringMatching(/^What I can do/), expect.stringMatching(/^What I can do/)]);
+    expect(d.api.texts()).toEqual([expect.stringMatching(/^Hi! I set up/), expect.stringMatching(/^What I can do/)]);
     expect(await d.sweep()).toMatchObject({ stranded: 0, turns: 0, sent: 0 });
-    expect(d.api.sent()).toHaveLength(3);
+    expect(d.api.sent()).toHaveLength(2);
     // Too old to act on: answered "late", never executed late.
     await d.telegram(SUPPLY('3'), () => undefined);
     d.advance(16 * 60);
@@ -98,13 +99,15 @@ describe('BUILD-CHANNELS-001 scheduled dispatch (PostgreSQL, both providers, MOC
     let failing = true;
     const d = await deployment(call => call.method === 'sendMessage' && failing ? botError(500, 'Internal Server Error') : null);
     await d.telegram('/start');
+    d.advance(0.001);
+    await d.telegram('help');
     expect(await outbox(d.tenantId, 'TELEGRAM')).toEqual(expect.arrayContaining([expect.objectContaining({ status: 'PENDING', error_code: 'PROVIDER_UNAVAILABLE' })]));
     // Not yet due: nothing is attempted.
     expect(await d.sweep()).toMatchObject({ conversations: 0, sent: 0 });
     failing = false;
     d.advance(10);
     expect(await d.sweep()).toMatchObject({ conversations: 1, sent: 2 });
-    expect(d.api.texts()).toEqual([expect.stringMatching(/^FloFi \(automated assistant\)/), expect.stringMatching(/^What I can do/)]);
+    expect(d.api.texts()).toEqual([expect.stringMatching(/^Hi! I set up/), expect.stringMatching(/^What I can do/)]);
   });
 
   // The documented policy: a once-a-minute scheduler gives a transiently failing message exactly six provider attempts inside its
@@ -137,7 +140,7 @@ describe('BUILD-CHANNELS-001 scheduled dispatch (PostgreSQL, both providers, MOC
   // A message held behind an earlier one that is retrying waits in order and consumes none of its own attempts: `attempts` equals the
   // provider calls made for it, whether the head recovers or ends DEAD (before this, every hold counted as an attempt, and a head backing
   // off past the next sweep let a later message overtake it).
-  const GREETING = /^FloFi \(automated assistant\)/, HELP = /^What I can do/;
+  const GREETING = /^(?:<b>)?Hi! I set up/, HELP = /^What I can do/;
   async function heldBehind(greetingFailures: number, helpFailures: number) {
     const calls: { text: string; at: number; ok: boolean }[] = [];
     let clock = () => 0;
@@ -151,6 +154,8 @@ describe('BUILD-CHANNELS-001 scheduled dispatch (PostgreSQL, both providers, MOC
     clock = () => d.now().getTime();
     const t0 = d.now().getTime();
     await d.telegram('/start');
+    d.advance(0.001); // The person's next message, a moment later.
+    await d.telegram('help');
     const rows = async () => (await t.db.query(`SELECT o.status, o.attempts, o.error_code FROM channel_outbox o JOIN channel_conversations c
       ON c.tenant_id = o.tenant_id AND c.conversation_id = o.conversation_id WHERE o.tenant_id = $1 AND c.channel = 'TELEGRAM' ORDER BY o.created_at, o.sequence`,
       [d.tenantId])).rows;
@@ -167,18 +172,18 @@ describe('BUILD-CHANNELS-001 scheduled dispatch (PostgreSQL, both providers, MOC
   it('holds a message behind a retrying one in order, without consuming its attempts, until the head is delivered', async () => {
     const { d, rows, greeting, help, t0 } = await heldBehind(4, 1);
     // The greeting's backoff (5, 15, 45, 120 s) outlasts a sweep at +240 s: the help text waits there too instead of overtaking it.
-    expect(greeting.map(c => [(c.at - t0) / 1000, c.ok])).toEqual([[0, false], [60, false], [120, false], [180, false], [300, true]]);
-    expect(help.map(c => [(c.at - t0) / 1000, c.ok])).toEqual([[300, false], [360, true]]);
+    expect(greeting.map(c => [Math.round((c.at - t0) / 1000), c.ok])).toEqual([[0, false], [60, false], [120, false], [180, false], [300, true]]);
+    expect(help.map(c => [Math.round((c.at - t0) / 1000), c.ok])).toEqual([[300, false], [360, true]]);
     expect(rows).toEqual([{ status: 'SENT', attempts: 5, error_code: null }, { status: 'SENT', attempts: 2, error_code: null }]);
     expect(d.api.texts()).toEqual([expect.stringMatching(GREETING), expect.stringMatching(HELP)]);
   });
 
   it('keeps a held message\'s attempts its own when the head dead-letters: it is sent next, and retried with its own budget', async () => {
     const { d, rows, greeting, help, t0 } = await heldBehind(6, 1);
-    expect(greeting.map(c => (c.at - t0) / 1000)).toEqual([0, 60, 120, 180, 300, 600]);
+    expect(greeting.map(c => Math.round((c.at - t0) / 1000))).toEqual([0, 60, 120, 180, 300, 600]);
     expect(greeting.every(c => !c.ok)).toBe(true);
     // Held behind the greeting at every sweep for ten minutes, yet its first provider call is its first attempt.
-    expect(help.map(c => [(c.at - t0) / 1000, c.ok])).toEqual([[600, false], [660, true]]);
+    expect(help.map(c => [Math.round((c.at - t0) / 1000), c.ok])).toEqual([[600, false], [660, true]]);
     expect(rows).toEqual([{ status: 'DEAD', attempts: 6, error_code: 'PROVIDER_UNAVAILABLE' }, { status: 'SENT', attempts: 2, error_code: null }]);
     expect(d.api.texts()).toEqual([expect.stringMatching(HELP)]);
     const holds = (await t.db.query(`SELECT count(*)::int AS n FROM channel_audit WHERE tenant_id = $1 AND kind = 'OUTBOUND_RETRY' AND code = 'ORDER_HELD'`,
@@ -191,6 +196,8 @@ describe('BUILD-CHANNELS-001 scheduled dispatch (PostgreSQL, both providers, MOC
     const d = await deployment(call => { if (call.method !== 'sendMessage') return null; calls++; return botError(500, 'Internal Server Error'); }, () => 1);
     // First contact: the greeting fails once; the help text behind it is held, never sent to the provider.
     await d.telegram('/start');
+    d.advance(0.001);
+    await d.telegram('help');
     expect(calls).toBe(1);
     // The scheduler stops for 16 minutes; the next sweep finds both bodies past their lifetime.
     d.advance(16 * 60);
@@ -269,13 +276,15 @@ describe('BUILD-CHANNELS-001 scheduled dispatch (PostgreSQL, both providers, MOC
     let failing = true;
     const d = await deployment(call => call.method === 'sendMessage' && failing ? botError(500, 'Internal Server Error') : null);
     await d.telegram('/start');
+    d.advance(0.001);
+    await d.telegram('help');
     await d.whatsapp('help');
     const waBefore = d.waSent.length;
     failing = false;
     d.advance(10);
     const results = await Promise.all([d.sweep(), d.sweep(), d.sweep()]);
     expect(results.reduce((n, r) => n + (r.sent as number), 0)).toBe(2);
-    expect(d.api.texts()).toEqual([expect.stringMatching(/^FloFi \(automated assistant\)/), expect.stringMatching(/^What I can do/)]);
+    expect(d.api.texts()).toEqual([expect.stringMatching(/^Hi! I set up/), expect.stringMatching(/^What I can do/)]);
     expect(d.waSent.length).toBe(waBefore);
     const tg = d.api.sent().map(c => c.params.chat_id);
     expect(new Set(tg)).toEqual(new Set([String(TELEGRAM_USER)]));

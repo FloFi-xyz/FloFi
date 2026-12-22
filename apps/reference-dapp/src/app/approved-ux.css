@@ -286,3 +286,5 @@
 :is(.automations,.automation-canvas-card) button.telegram-connect { border:1px solid var(--v2-blue, var(--accent)); background:var(--v2-blue, var(--accent)); color:var(--v2-on-blue, white); padding:7px 12px; border-radius:100px; cursor:pointer; }
 :is(.automations,.automation-canvas-card) button.telegram-connect:hover:not(:disabled) { background:var(--v2-blue-ink, var(--accent)); color:white; }
 :is(.automations,.automation-canvas-card) button.telegram-connect:disabled { opacity:.6; cursor:default; }
+/* On a dark page `blue-ink` is a light blue: the shortcuts' own lighter brand blue keeps the white text readable on hover. */
+:is(:root[data-theme="dark"], [data-private-mode]) :is(.automations,.automation-canvas-card) button.telegram-connect:hover:not(:disabled) { background:#3553E6; border-color:#3553E6; color:white; }

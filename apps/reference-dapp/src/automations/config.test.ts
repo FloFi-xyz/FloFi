@@ -132,7 +132,7 @@ describe('BUILD-AUTOMATION-001 notification copy', () => {
     expect(notificationText('EN', rule, occurrence)).toBe(['FloFi automation “ETH dip”: ETH observed at $2,950.12 (Chainlink) — your condition “ETH below $3,000” is met.',
       'Wallet: EVM 0xa1a1…a1a1 · Network: Base Sepolia', 'Prepare 100 USDC → WETH on Base Sepolia?', 'Nothing is authorized: open FloFi, run a fresh simulation, review the Strategy Manifest and sign with your own wallet.'].join('\n'));
     expect(notificationText('PT', rule, occurrence)).toContain('\nCarteira: EVM 0xa1a1…a1a1 · Rede: Base Sepolia\n');
-    expect(notificationText('PT', rule, occurrence)).toMatch(/^Automação do FloFi “ETH dip”: ETH observado em \$2,950\.12 \(Chainlink\)[\s\S]*Preparar 100 USDC → WETH na Base Sepolia\?\nNada está autorizado/);
+    expect(notificationText('PT', rule, occurrence)).toMatch(/^Automação do FloFi “ETH dip”: ETH observado em \$2\.950,12 \(Chainlink\)[\s\S]*Preparar 100 USDC → WETH na Base Sepolia\?\nNada está autorizado/);
     expect(notificationText('EN', rule, { ...occurrence, strategy: null } as OccurrenceRecord)).toMatch(/This automation only notifies you\.$/);
   });
   it('passes the channel output guard with its workspace link, which carries no secret; an approval-looking link does not', () => {
