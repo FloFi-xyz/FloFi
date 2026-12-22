@@ -11,13 +11,12 @@ import { supplySimulate, supplyReview, supplyBegin, supplyReport, supplyObserve,
 import type { SupplyRecord, SupplyWalletDiagnostic } from '../server/supply-service';
 import { isPristineDraft } from '../domain/initial-workflow';
 import { observeWalletNonce, reviewNonceRefusal } from '../domain/wallet-nonce';
-import { bindFloFiSigning, isFloFiSigningTarget } from '../wallet/flofi-wallet-channel';
+import { bindFloFiSigning, FLOFI_REVIEW_LEFT_MS, isFloFiSigningTarget } from '../wallet/flofi-wallet-channel';
 import { floFiRefusalCode, signingContextOf } from '../wallet/flofi-signing';
-import { OBSERVATION_TIMEOUT_MS, observeUntilSettled } from '../domain/observation-schedule';
+import { OBSERVATION_TIMEOUT_MS, observationTransient, observeUntilSettled } from '../domain/observation-schedule';
+import { useRunRecordSync } from './settlement-sync';
 /** The refused request can no longer be continued as it was reviewed: the wallet's nonce, the allowance or the reserve changed since. */
 const RECOVERY_MOVED_ON=/_RECOVERY_(?:STATE_CHANGED|NOT_AVAILABLE)/;
-/** FloFi Wallet needs its own signing window after the hand-off (`PRIVY_EVM_SIGNING_WINDOW_MS`, 20 s); this leaves time for the reads before it. */
-const FLOFI_REVIEW_LEFT_MS=30_000;
 type Step='APPROVAL'|'SUPPLY'|'BORROW'|'REPAY'|'WITHDRAW';
 /** A request that may have reached the network and has no final outcome yet: `supply-service.ts` `observe` keeps resolving it (read-only). */
 const UNSETTLED=['SUBMITTING','SUBMISSION_RESULT_UNKNOWN','PENDING'];
@@ -98,8 +97,11 @@ export function SupplyProvider({children}:{children:ReactNode}){
       const observed=await supplyObserve(id);if(!observed.ok)throw new Error(observed.code);
       if(shown())accept(observed.value);
       return observed.value;
-    },value=>supplyFollowSettled(value,step),{active:shown,timeoutMs:OBSERVATION_TIMEOUT_MS}).finally(()=>setFollowing(current=>current===id?null:current));
+    },value=>supplyFollowSettled(value,step),{active:shown,timeoutMs:OBSERVATION_TIMEOUT_MS,transient:observationTransient}).finally(()=>setFollowing(current=>current===id?null:current));
   }
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): once the page's own follow ended, the durable record the worker keeps settling is re-read until it is final.
+  useRunRecordSync<SupplyRecord>({record,busy:()=>busyRef.current||following!==null&&following===record?.id,epoch:()=>operationEpoch.current,visible:()=>shownRun.current,
+    read:shown=>supplyStatus(shown.id),accept:value=>{accept(value);if(supplyFollowSettled(value))setError(null);}});
   useEffect(()=>{
     let mounted=true;
     try{const pointer=JSON.parse(window.localStorage.getItem(key)??'null') as {id?:unknown;step?:unknown;hash?:unknown}|null;

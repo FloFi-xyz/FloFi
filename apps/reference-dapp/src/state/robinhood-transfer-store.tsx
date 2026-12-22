@@ -12,10 +12,10 @@ import { transferMessageKey } from '../domain/transfer-message';
 import { transferBegin, transferHandoff, transferInvalidate, transferObserve, transferRecoverReview, transferReport, transferReview,
   transferSimulate, transferStatus, transferWalletFailure } from '../app/robinhood-transfer-action';
 import type { TransferRecord, TransferWalletDiagnostic } from '../server/robinhood-transfer-service';
-import { bindFloFiSigning } from '../wallet/flofi-wallet-channel';
-import { signingContextOf } from '../wallet/flofi-signing';
+import { assertFloFiReviewTime, bindFloFiSigning } from '../wallet/flofi-wallet-channel';
+import { floFiRefusalCode, signingContextOf } from '../wallet/flofi-signing';
 import { observeWalletNonce, reviewNonceRefusal } from '../domain/wallet-nonce';
-import { OBSERVATION_TIMEOUT_MS, observeUntilSettled } from '../domain/observation-schedule';
+import { OBSERVATION_TIMEOUT_MS, observationTransient, observeUntilSettled } from '../domain/observation-schedule';
 import { useDurableRecordSync } from './settlement-sync';
 
 const key = 'gryloo:rh-demo-001:transfer';
@@ -33,17 +33,8 @@ export function transferFollowSettled(value: TransferRecord): boolean {
 }
 /** A recovered run whose submitted attempt (its hash is known) has no final outcome yet keeps being followed after a reload. */
 export function transferFollowable(value: TransferRecord): boolean { return Boolean(value.attempt?.transactionHash) && !transferFollowSettled(value); }
-/**
- * BUILD-V2-002 (production 2026-12-09: a confirmed Base Send stayed "0 of 1 actions completed"): an observation failure that says nothing about
- * the transfer itself — a read the network or FloFi did not answer, the run lease held by the worker's own observation, an observation past its
- * bound, or an unclassified browser/network failure. The page keeps following through it on the same schedule instead of stopping with "The
- * last request could not complete". A classified transfer code (a mismatch, a missing run) still ends the follow as before.
- */
-export function transferObservationTransient(cause: unknown): boolean {
-  const code = cause instanceof Error ? cause.message : '';
-  return !/^[A-Z][A-Z0-9_]{2,80}$/.test(code) || ['OBSERVATION_TIMEOUT', 'TRANSFER_BUSY', 'EXECUTION_LEASE_LOST', 'RPC_READ_ABANDONED'].includes(code)
-    || /^PUBLIC_RPC_|_UNAVAILABLE$|_TIMEOUT$|_RATE_LIMITED$/.test(code);
-}
+/** BUILD-V2-002: the observation failures a transfer's follow outlasts. BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): the one rule every flow shares. */
+export const transferObservationTransient = observationTransient;
 /**
  * BUILD-V2-002: whether a durable read of the shown run (the worker may have reconciled it after the page stopped following) may replace it:
  * the same run of the same owner, while the shown one has no final outcome, and never an older record (the journal and the observations are
@@ -87,9 +78,11 @@ export function RobinhoodTransferProvider({ children }: { children: ReactNode })
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
   const retired = Boolean(record && JSON.stringify(record.review.workflow) !== JSON.stringify(workflow) &&
     !(workflow.revision === 0 && workflow.nodes.every(n => n.actionType.startsWith('mock-'))));
-  function accept(value: TransferRecord) {
+  /** `reread`: the durable record read again (P11). Without a hash of its own it never erases the one only this browser holds. */
+  function accept(value: TransferRecord, reread = false) {
     shownRun.current = value.id; setRecord(value);
     const hash = value.attempt?.transactionHash;
+    if (reread && !hash) return;
     try { window.localStorage.setItem(key, JSON.stringify({ id: value.id, ...hash ? { hash } : {} })); } catch { /* The server journal remains authoritative. */ }
   }
   /**
@@ -195,6 +188,7 @@ export function RobinhoodTransferProvider({ children }: { children: ReactNode })
     const message = transferNode ? transferMessageFor(transferMessageKey(snapshot.workflowId, transferNode.nodeId)) : null;
     try {
       await validateSession();
+      assertFloFiReviewTime(provider, record.review.expiresAt);
       // Kept with this run before anything is prepared or the wallet opens: a refusal (not available here, invalid, …) stops this transfer with
       // nothing sent. A transfer without a message never reaches this.
       if (message) unwrap(await attachTransferMessage({ runId: record.id, sender: session.account, recipient: record.review.recipient, chain: record.review.chain, text: message }));
@@ -220,7 +214,8 @@ export function RobinhoodTransferProvider({ children }: { children: ReactNode })
       diagnostic.code = refused ? 'TRANSFER_REJECTED' : !diagnostic.invoked ? (cause instanceof Error && /^TRANSFER_[A-Z0-9_]+$/.test(cause.message) ? cause.message : 'TRANSFER_RPC_ERROR_BEFORE_WALLET_SUBMISSION') : 'TRANSFER_SUBMISSION_UNKNOWN';
       if (prepared && (!diagnostic.invoked || refused)) {
         const failure = await transferWalletFailure(record.id, diagnostic); if (failure.ok) accept(failure.value);
-        throw new Error(diagnostic.code, { cause });
+        // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): FloFi Wallet's own reason (an expired Review, a sign-in that ended) is not the person declining.
+        throw new Error(floFiRefusalCode(cause) ?? diagnostic.code, { cause });
       }
       if (diagnostic.invoked) {
         // The request may have reached the network: never resend, only observe.
@@ -241,10 +236,11 @@ export function RobinhoodTransferProvider({ children }: { children: ReactNode })
   // worker keeps reconciling the submitted transfer. The page re-reads the run's DURABLE record (`status`: no chain read, no observation) while it
   // is visible, so a reconciliation that lands later reaches the execution card, progress and history without "Check status" (the manual check
   // stays). A final answer also clears the notice of a request that could not complete: the recorded outcome now answers it.
-  useDurableRecordSync<TransferRecord>({ record, busy: () => busyRef.current, epoch: () => operationEpoch.current, visible: () => shownRun.current,
-    due: shown => Boolean(shown && following !== shown.id && transferFollowable(shown)),
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): also while its hash is unknown to this page: the worker finds a transfer FloFi or the wallet sent by its nonce.
+  useDurableRecordSync<TransferRecord>({ record, busy: () => busyRef.current || signing, epoch: () => operationEpoch.current, visible: () => shownRun.current,
+    due: shown => Boolean(shown && following !== shown.id && !transferFollowSettled(shown)),
     adopt: adoptTransferRead, read: shown => transferStatus(shown.id),
-    accept: value => { accept(value); if (transferFollowSettled(value)) setError(null); } });
+    accept: value => { accept(value, true); if (transferFollowSettled(value)) setError(null); } });
   return <Context.Provider value={{ record, busy, error, retired, signing, following: following !== null && following === record?.id, simulate, review, execute, observe, recoverReview, switchNetwork }}>
     {signing && <WalletPendingNotice/>}
     <div data-transfer-wallet-pending={signing ? 'true' : undefined}>{children}</div></Context.Provider>;

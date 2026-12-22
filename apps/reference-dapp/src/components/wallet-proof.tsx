@@ -30,6 +30,7 @@ import { useWalletSelector } from './wallet-selector';
 import { useLocale } from '../i18n/locale';
 import { activeNetworkScope } from '../domain/network-scope';
 import { solanaWalletErrorMessage } from '../wallet/wallet-errors';
+import { floFiWalletMessage } from '../wallet/flofi-signing';
 
 export type Namespace = 'eip155' | 'solana';
 /** One proof attempt: the account the server verified (null when cancelled or failed), the error code, and the wallet chosen. */
@@ -42,6 +43,9 @@ export const defaultProofChain = (): SolanaWalletChain => activeNetworkScope() =
 export function walletProofMessage(code: string, namespace: Namespace | null): string {
   if (code === 'EMBEDDED_WALLET_SESSION_UNAVAILABLE') return 'This browser or host could not keep the isolated wallet session inside the chat. Nothing was authorized. Opening FloFi is an optional external fallback.';
   if (/_WALLET_REJECTED$|^WALLET_REQUEST_REJECTED$/.test(code)) return 'You declined the request in your wallet. Nothing was signed. Choose the button again when you are ready.';
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): FloFi Wallet names its own reason (sign in again, still loading); the sentences below are for wallets that do not.
+  const floFi = floFiWalletMessage(code);
+  if (floFi) return floFi;
   if (code === 'EVM_WALLET_NOT_FOUND') return 'No wallet answered. Unlock your wallet (for example MetaMask), make sure it is enabled for this site, and try again.';
   if (code === 'WALLET_SIGNATURE_INVALID' || code === 'WALLET_RESPONSE_INVALID') return 'Your wallet returned an invalid signature. Nothing was signed in. Try again.';
   if (code === 'WALLET_SIGN_IN_FAILED' || /CHALLENGE/.test(code)) return 'FloFi could not verify the sign-in. Try again.';

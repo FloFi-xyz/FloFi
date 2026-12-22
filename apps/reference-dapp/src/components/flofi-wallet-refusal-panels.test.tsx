@@ -15,8 +15,11 @@ vi.mock('../state/build009-wallet-store', () => ({ useBuild009Wallet: () => ({ a
 vi.mock('../state/supply-store', () => ({ useSupply: () => ({ record: null, retired: false, busy: false, error: f.error }) }));
 vi.mock('../state/router-store', () => ({ useRouter: () => ({ record: null, retired: false, busy: false, error: f.error, notice: null, network: 'mainnet', available: true, runs: [], recovered: false,
   requoted: null, executionEnabled: true }) }));
-vi.mock('./execution-concurrency-notes', () => ({ PendingExecutionNote: () => null }));
-const PANELS = { supply: (await import('./supply-panel')).SupplyPanel, borrow: (await import('./borrow-panel')).BorrowPanel, repay: (await import('./repay-panel')).RepayPanel,
+vi.mock('./execution-concurrency-notes', () => ({ PendingExecutionNote: () => null, SolanaWalletGuardNote: () => null }));
+// BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): a transfer FloFi Wallet refused read "declined in the wallet", and a Jupiter swap "did not return a signed transaction".
+vi.mock('../state/robinhood-transfer-store', () => ({ useRobinhoodTransfer: () => ({ record: null, retired: false, busy: false, error: f.error, following: false }) }));
+vi.mock('../state/jupiter-store', () => ({ useJupiter: () => ({ record: null, retired: false, busy: false, error: f.error, network: 'Solana', owner: null, executionEnabled: true }) }));
+const PANELS = { transfer: (await import('./robinhood-transfer-panel')).RobinhoodTransferPanel, jupiter: (await import('./jupiter-panel')).JupiterPanel, supply: (await import('./supply-panel')).SupplyPanel, borrow: (await import('./borrow-panel')).BorrowPanel, repay: (await import('./repay-panel')).RepayPanel,
   withdraw: (await import('./withdraw-panel')).WithdrawPanel, router: (await import('./router-panel')).RouterPanel };
 const text = (Panel: (typeof PANELS)[keyof typeof PANELS]) => renderToStaticMarkup(<Panel view="execute"/>).replace(/&#x27;/g, '\'').replace(/&quot;/g, '"');
 

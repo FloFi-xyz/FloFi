@@ -40,6 +40,11 @@ const MESSAGES: Readonly<Record<string, string>> = {
   BITCOIN_TRANSFER_INSUFFICIENT_SPENDABLE: 'Not enough spendable bitcoin for this amount and its network fee.',
   BITCOIN_TRANSFER_NO_SPENDABLE_BITCOIN: 'No spendable bitcoin at this address.',
   BITCOIN_WALLET_REJECTED: 'You declined in UniSat. Nothing was sent.',
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P04): refusals the generic sentence hid.
+  BITCOIN_WALLET_SIGNING_UNAVAILABLE: 'Bridging from the FloFi embedded Bitcoin wallet is not available yet. Use UniSat to bridge from Bitcoin.',
+  BITCOIN_WALLET_SIGNING_FAILED: 'UniSat did not return a signed transaction. Nothing was sent.',
+  BITCOIN_WALLET_PROOF_REQUIRED: 'Reconnect your Bitcoin wallet to use this address.',
+  EXECUTION_PAUSED: 'New transactions are paused on FloFi right now. Nothing was sent.',
   BITCOIN_CONNECTOR_MISSING: 'Open UniSat to sign.',
   BITCOIN_WALLET_NETWORK_CHANGED: 'UniSat is not on Bitcoin Mainnet. Nothing was signed.',
   BITCOIN_WALLET_ACCOUNT_CHANGED: 'UniSat switched to another address. Nothing was signed.',

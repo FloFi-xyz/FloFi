@@ -35,8 +35,11 @@ vi.mock('./user-funded-browser', () => ({ evmWalletKind: () => null, batchHandou
   isCirclePaid: () => false, signCirclePaidGroup: vi.fn() }));
 const proof = vi.hoisted(() => ({ hook: vi.fn(), proveEvm: vi.fn(), proveSolana: vi.fn() }));
 vi.mock('./wallet-proof', () => ({ useWalletProof: proof.hook }));
+const signer = vi.hoisted(() => ({ issue: vi.fn((): string | null => null) }));
+vi.mock('../accounts/privy-context', async original => ({ ...await original<object>(), floFiSignerIssue: signer.issue }));
 const { useEditorWorkflowRun, batchPaymentRunBlocked, executedRunOwner, solanaBatchWorkflow, workflowRunErrorText, EXECUTION_REFUSAL } = await import('./editor-workflow-run');
 const { translate } = await import('../i18n/locale');
+const { FLOFI_WALLET_MESSAGES } = await import('../wallet/flofi-signing');
 
 const SOLANA = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
 // Seed-derived, on-curve keys (A and its valid case variant A' are two different wallets).
@@ -89,7 +92,7 @@ async function authorizeOnce() {
 }
 
 beforeEach(() => {
-  hooks.slots = []; hooks.effects = []; storage.clear(); solanaAccount = OWNER;
+  hooks.slots = []; hooks.effects = []; storage.clear(); solanaAccount = OWNER; signer.issue.mockReset().mockReturnValue(null);
   vi.stubGlobal('localStorage', { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => void storage.set(k, v) });
   for (const f of [...Object.values(server), ...Object.values(browser), proof.proveEvm, proof.proveSolana]) f.mockReset();
   proof.hook.mockReset().mockImplementation(() => ({ proveEvm: proof.proveEvm, proveSolana: proof.proveSolana }));
@@ -111,7 +114,7 @@ describe('KAN-20: the Editor reviews a lone Solana Batch Payment with the owner\
     expect(proof.hook).toHaveBeenCalledWith('solana', 'solana:mainnet');
     await state.startReview();
     expect(server.review).toHaveBeenCalledExactlyOnceWith(workflow, OWNER, PHANTOM);
-    expect(browser.profile).toHaveBeenCalledWith(null, [SOLANA], true);
+    expect(browser.profile).toHaveBeenCalledWith(null, [SOLANA], true, undefined);
     expect(render()).toMatchObject({ phase: 'reviewed', grouped: true, error: null });
     expect(batchPaymentRunBlocked(render())).toBeNull();
   });
@@ -133,12 +136,31 @@ describe('KAN-20: Authorize hands ONE transaction of exactly the reviewed legs t
     const state = await authorizeOnce();
     expect(server.authorize).toHaveBeenCalledExactlyOnceWith(workflow, PHANTOM, { owner: OWNER, workflowHash: HASH,
       groups: [{ strategy: 'SOLANA_SIGN_ALL', steps: [0, 2] }], firstGroupGas: 'NATIVE_WALLET_GAS' });
-    expect(browser.signSolana).toHaveBeenCalledExactlyOnceWith(OWNER, [UNSIGNED], 'wfr_' + 'c'.repeat(26));
+    expect(browser.signSolana).toHaveBeenCalledExactlyOnceWith(OWNER, [UNSIGNED], 'wfr_' + 'c'.repeat(26), undefined);
     expect(server.authorizeGroup).toHaveBeenCalledExactlyOnceWith(APPROVAL, 0, { kind: 'SOLANA_SIGN_ALL', transactions: [SIGNED] });
     expect(state).toMatchObject({ phase: 'running', error: null, started: true });
     expect(stored()).toMatchObject({ approvalId: APPROVAL, owner: OWNER, workflowHash: HASH });
     expect(proof.proveEvm).not.toHaveBeenCalled();
     expect(browser.send).not.toHaveBeenCalled();
+  });
+  it('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P09): the connected wallet is reviewed and asked by its own name, also when FloFi connected it and this browser remembers no choice', async () => {
+    const input = { solanaWallet: 'FloFi Wallet' };
+    await render(input).startReview(); await render(input).authorize();
+    expect(browser.profile).toHaveBeenLastCalledWith(null, [SOLANA], true, 'FloFi Wallet');
+    expect(browser.signSolana).toHaveBeenCalledExactlyOnceWith(OWNER, [UNSIGNED], 'wfr_' + 'c'.repeat(26), 'FloFi Wallet');
+    expect(readFileSync(new URL('./app-shell.tsx', import.meta.url), 'utf8')).toContain('solanaWallet: solanaSession?.wallet.name ?? null');
+  });
+  it('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): FloFi Wallet that cannot sign here yet stops Authorize before a run exists, in its own words; the Review stays', async () => {
+    signer.issue.mockReturnValue('FLOFI_WALLET_NOT_READY');
+    const state = await authorizeOnce();
+    expect(signer.issue).toHaveBeenCalledWith('solana', OWNER);
+    expect(state).toMatchObject({ phase: 'reviewed', error: 'FLOFI_WALLET_NOT_READY', started: false });
+    expect(server.authorize).not.toHaveBeenCalled(); expect(browser.signSolana).not.toHaveBeenCalled();
+    for (const code of ['FLOFI_WALLET_NOT_READY', 'FLOFI_WALLET_REJECTED', 'FLOFI_WALLET_SIGN_IN_REQUIRED'] as const) {
+      expect(workflowRunErrorText(code)).toBe(FLOFI_WALLET_MESSAGES[code]); expect(translate('PT', workflowRunErrorText(code))).not.toBe(FLOFI_WALLET_MESSAGES[code]);
+    }
+    signer.issue.mockReturnValue(null); await render().authorize();
+    expect(server.authorize).toHaveBeenCalledOnce();
   });
   it('the server asks for the Solana sign-in: proveSolana once, then the same Authorize; proveEvm never', async () => {
     server.authorize.mockResolvedValueOnce({ ok: false, code: 'SOLANA_WALLET_PROOF_REQUIRED' });
@@ -193,7 +215,7 @@ describe('KAN-20: Authorize hands ONE transaction of exactly the reviewed legs t
     expect(asking.updated).toEqual(RECIPIENTS.map((recipient, index) => ({ index, kind: 'recipient', reviewed: null, now: recipient })));
     expect(browser.signSolana).not.toHaveBeenCalled();
     await asking.confirmUpdate();
-    expect(browser.signSolana).toHaveBeenCalledExactlyOnceWith(OWNER, [UNSIGNED], 'wfr_' + 'c'.repeat(26));
+    expect(browser.signSolana).toHaveBeenCalledExactlyOnceWith(OWNER, [UNSIGNED], 'wfr_' + 'c'.repeat(26), undefined);
     expect(server.authorizeGroup).toHaveBeenCalledExactlyOnceWith(APPROVAL, 0, { kind: 'SOLANA_SIGN_ALL', transactions: [SIGNED] });
   });
 });

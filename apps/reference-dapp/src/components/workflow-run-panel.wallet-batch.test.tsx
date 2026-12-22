@@ -39,6 +39,10 @@ vi.mock('../wallet/evm-discovery', () => {
   return { chosenEvmProvider: () => provider, injected: () => provider };
 });
 vi.mock('./delegation-browser', () => ({ signWorkflowGrant: vi.fn() }));
+/** BUILD-FLOFI-WALLET-PARITY-MASTER-001: the connected Solana session, and why FloFi Wallet cannot sign here (null: it can, or another wallet signs). */
+const signer = vi.hoisted(() => ({ session: null as unknown, issue: vi.fn((): string | null => null) }));
+vi.mock('../state/jupiter-store', () => ({ useOptionalJupiter: () => signer.session ? { session: signer.session } : null }));
+vi.mock('../accounts/privy-context', async original => ({ ...await original<object>(), floFiSignerIssue: signer.issue }));
 const { WorkflowRunPanel } = await import('./workflow-run-panel');
 import type { WorkflowRunClaim } from '../platform/workflow-run-approvals';
 
@@ -106,6 +110,7 @@ beforeEach(() => {
   storage.clear();
   vi.stubGlobal('localStorage', { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => void storage.set(k, v) });
   for (const f of [...Object.values(server), ...Object.values(browser)]) f.mockReset();
+  signer.session = null; signer.issue.mockReset().mockReturnValue(null);
   server.prepare.mockResolvedValue(PREPARED);
   server.authorize.mockResolvedValue({ ok: true, value: { authorized: true } });
   server.report.mockResolvedValue({ ok: true, value: PROPOSAL });
@@ -353,7 +358,7 @@ describe('B2: capabilities are read for the wallet\'s selected account', () => {
   it('eth_accounts[0], lower-cased (the batch send checks it is the run\'s account before the wallet is asked)', async () => {
     browser.accounts.mockResolvedValue([OWNER, '0x' + '99'.repeat(20)]);
     expect(await click(claim(choosing), 'Authorize in groups')).toEqual({ proposal: PROPOSAL, error: null });
-    expect(browser.profile).toHaveBeenCalledWith(OWNER.toLowerCase(), ['eip155:8453'], false);
+    expect(browser.profile).toHaveBeenCalledWith(OWNER.toLowerCase(), ['eip155:8453'], false, undefined);
     expect(server.start).toHaveBeenCalledWith(APPROVAL, {});
   });
 });
@@ -370,10 +375,20 @@ describe('T5: a Solana Batch Payment group on /approve is ONE transaction, signe
       transactions: [{ kind: 'BATCH_PAYMENT', stepIndex: 0, unsignedTransaction: UNSIGNED, legs: [{ stepIndex: 0 }, { stepIndex: 1 }] }] } } });
     browser.signSolana.mockResolvedValue([SIGNED]);
     expect(await click(claim({ groups: [solanaGroup({ state: 'PLANNED' })] }), AUTHORIZE)).toEqual({ proposal: { authorized: true }, error: null });
-    expect(browser.signSolana).toHaveBeenCalledExactlyOnceWith(SOL_OWNER, [UNSIGNED], 'wfr_' + 'a'.repeat(26));
+    expect(browser.signSolana).toHaveBeenCalledExactlyOnceWith(SOL_OWNER, [UNSIGNED], 'wfr_' + 'a'.repeat(26), undefined);
     expect(server.authorize).toHaveBeenCalledExactlyOnceWith(APPROVAL, 0, { kind: 'SOLANA_SIGN_ALL', transactions: [SIGNED] });
     expect(browser.send).not.toHaveBeenCalled();
     expect(attempts()).toEqual({});
+  });
+  it('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P09): the connected wallet itself is asked, whether or not this browser remembers a choice; and one that cannot sign yet is said before anything is prepared', async () => {
+    signer.session = { account: { address: SOL_OWNER }, wallet: { name: 'FloFi Wallet' } };
+    server.prepare.mockResolvedValue({ ok: true, value: { feePayer: SOL_OWNER, prepared: { kind: 'SOLANA_SIGN_ALL', transactions: [{ unsignedTransaction: UNSIGNED }] } } });
+    browser.signSolana.mockResolvedValue([SIGNED]);
+    await click(claim({ groups: [solanaGroup({ state: 'PLANNED' })] }), AUTHORIZE);
+    expect(browser.signSolana).toHaveBeenCalledExactlyOnceWith(SOL_OWNER, [UNSIGNED], 'wfr_' + 'a'.repeat(26), 'FloFi Wallet');
+    server.prepare.mockClear(); signer.issue.mockReturnValue('FLOFI_WALLET_NOT_READY');
+    expect(await click(claim({ groups: [solanaGroup({ state: 'PLANNED' })] }), AUTHORIZE)).toEqual({ proposal: null, error: 'FLOFI_WALLET_NOT_READY' });
+    expect(signer.issue).toHaveBeenLastCalledWith('solana', SOL_OWNER); expect(server.prepare).not.toHaveBeenCalled();
   });
   it('a prepared batch group reads "One Solana signing request for one atomic transaction" with its fee in SOL; any other group keeps its words', () => {
     const text = (node: ReactNode): string => typeof node === 'string' || typeof node === 'number' ? String(node) : Array.isArray(node) ? node.map(text).join('')

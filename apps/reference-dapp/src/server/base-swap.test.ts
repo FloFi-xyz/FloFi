@@ -17,6 +17,13 @@ import { createRobinhoodMockChain, mockCatalogRuntime, officialCatalog, asset as
 import { baseAsset, baseCatalog } from './base-mainnet.test-harness';
 import { createSwapNode } from '../domain/swap-authoring';
 import { cryptoReviewContext } from '../domain/crypto-action-picker';
+import { FLOWS } from '../../backend/flows';
+import { observeOwnerStep } from '../workflow-runs/observe';
+import { sharedRunsRead } from '../platform/approvals';
+import { plannedNotifications } from '../channels/core/status';
+import { semanticWorkflowHash } from '../engine/strategy-engine';
+import type { McpRuntime as EngineRuntime } from '../mcp/runtime';
+import type { PublicRun } from './public-testnet-service';
 
 const owner = '0x1111111111111111111111111111111111111111';
 const T0 = Date.parse('2026-10-11T03:00:00.000Z');
@@ -143,6 +150,83 @@ describe('BUILD-BASE-001 Base mainnet swap: owner execution, L1 fee and reconcil
     expect(shallow.attempts.at(-1)).toMatchObject({ state: 'HASH', txHash: expect.any(String) });
     chain.mine();
     expect((await s.observe(id)).outcome).toMatchObject({ inputSpent: '100000000', outputReceived: '100000', evidence: { outcome: 'RECONCILED' } });
+  });
+  /**
+   * BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): the worker and every open page observe the same run. Whoever reads the receipt first records the result;
+   * the other's observation must then answer that result. It used to answer NO_SUBMITTED_ATTEMPT, so a page whose worker had reconciled first ended its
+   * follow on an error and kept "Execution in progress" beside a Telegram notice that said the swap was executed.
+   */
+  it.each([['a reconciled swap', 1], ['a reverted swap', 0]] as const)('%s answers its final record to every later observation, never an error, and changes nothing', async (_name, status) => {
+    chain.state.allowances.set(`${usdc.address}:${owner}:${UNI.router}`, 10n ** 12n);
+    const s = service(), id = (await s.prepare(catalogSwapWorkflow(usdc, cbbtc, '100000000'))).quote.executionId;
+    s.review(id, s.load(id).quote.manifestHash);
+    const swap = await s.begin(id, owner);
+    const txHash = wallet(swap.tx);
+    if (!status) chain.state.receipts.set(txHash, { ...chain.state.receipts.get(txHash)!, status: '0x0', logs: [] });
+    s.report(id, swap.attempt.attemptId, { kind: 'HASH', txHash });
+    // The worker's observation.
+    const settled = await s.observe(id);
+    expect(settled.attempts.at(-1)?.state).toBe(status ? 'CONFIRMED' : 'REVERTED');
+    expect(settled.outcome === null).toBe(!status);
+    // The page's next observation, and a manual check after it.
+    for (let i = 0; i < 2; i++) expect(await s.observe(id)).toEqual(settled);
+    expect(s.load(id)).toEqual(settled);
+  });
+  it('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): a hash reported again is the same record; another one is refused; an unanswered request settles once its hash is known', async () => {
+    chain.state.allowances.set(`${usdc.address}:${owner}:${UNI.router}`, 10n ** 12n);
+    const s = service(), id = (await s.prepare(catalogSwapWorkflow(usdc, cbbtc, '100000000'))).quote.executionId;
+    s.review(id, s.load(id).quote.manifestHash);
+    const { attempt, tx } = await s.begin(id, owner), txHash = wallet(tx);
+    // The page never received the wallet's answer; FloFi's own broadcast then records the hash, and the page's late report repeats it.
+    s.report(id, attempt.attemptId, { kind: 'UNKNOWN' });
+    const recorded = s.report(id, attempt.attemptId, { kind: 'HASH', txHash });
+    expect(s.report(id, attempt.attemptId, { kind: 'HASH', txHash })).toEqual(recorded); expect(s.load(id)).toEqual(recorded);
+    expect(() => s.report(id, attempt.attemptId, { kind: 'HASH', txHash: '0x' + 'a'.repeat(64) })).toThrow('ATTEMPT_STATE_INVALID');
+    expect((await s.observe(id)).outcome).not.toBeNull();
+    // Also once settled: the answer is the settled record, never an error and never a step back.
+    expect(s.report(id, attempt.attemptId, { kind: 'HASH', txHash })).toEqual(s.load(id));
+  });
+  it('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): the worker keeps observing a confirmed swap until its result is recorded, and a reverted one ends Telegram and the workflow step', async () => {
+    chain.state.allowances.set(`${usdc.address}:${owner}:${UNI.router}`, 10n ** 12n);
+    const row = (run: PublicRun) => FLOWS['base-swap'].projector(run.quote.executionId + '.jsonl', new TextEncoder().encode(JSON.stringify(run) + '\n'))!;
+    /** What Telegram's follow-up and a workflow run conclude from the run's durable row and record, through their own readers. */
+    const surfaces = async (run: PublicRun) => {
+      const at = new Date(T0).toISOString(), projected = { ...row(run).run, createdAt: at, updatedAt: at, attentionRequired: false }, runId = run.quote.executionId, workflowHash = semanticWorkflowHash(run.workflow as never);
+      const runtime = { runs: async () => ({ ok: true, value: [projected] }), run: async () => ({ ok: true, value: projected }), record: async () => ({ ok: true, value: run }), evidence: async () => ({ ok: true, value: run.outcome
+        ? { environment: 'MOCKED', outcome: 'RECONCILED', bundleHash: run.outcome.evidenceBundleHash } : null }) } as unknown as EngineRuntime;
+      const handoff = { handoffId: 'apr_' + 'a'.repeat(26), status: 'APPLIED', shareStatus: true, claimed: { namespace: 'eip155', address: owner }, claimedAt: new Date(T0), expiresAt: new Date(T0 + 3_600_000),
+        plan: { flow: 'base-swap', steps: [] }, runIds: [runId], workflowHash };
+      const step = await observeOwnerStep(runtime, { flow: 'base-swap', wallet: owner, workflowHash, claimedAt: new Date(T0), chain: 'eip155:8453', now: new Date(T0) });
+      const shared = await sharedRunsRead(handoff as never, runtime, { bindRuns: async () => undefined } as never);
+      const planned = plannedNotifications('EN', handoff as never, { status: 'APPLIED', runs: shared!.runs, runsComplete: shared!.complete } as never);
+      return { step: step.verdict, code: 'code' in step ? step.code : null, done: planned.done, said: planned.due.at(-1)!.text };
+    };
+    const swap = async (s: PublicTestnetService) => {
+      const id = (await s.prepare(catalogSwapWorkflow(usdc, cbbtc, '100000000'))).quote.executionId; s.review(id, s.load(id).quote.manifestHash);
+      const { attempt, tx } = await s.begin(id, owner), txHash = wallet(tx); s.report(id, attempt.attemptId, { kind: 'HASH', txHash }); return { id, txHash };
+    };
+    // The receipt was read; the balances after it were not. The worker must come back (it used to stop here for good on this network).
+    const s = service(), { id } = await swap(s), read = chain.rpc;
+    let refused = 0; const flaky = createPublicTestnetService({ rpc: async () => { throw new Error('PUBLIC_NETWORK_UNAVAILABLE'); }, rpcs: { 'eip155:8453': async (method, params) => {
+      if (method === 'eth_call' && s.load(id).attempts.at(-1)?.state === 'CONFIRMED') { refused++; throw new Error('PUBLIC_RPC_UNAVAILABLE'); } return read(method, params); } },
+      journalDir: dirs.at(-1)!, idPrefix: 'bas', now: () => new Date(clock), catalog: mockCatalogRuntime(catalog) });
+    await expect(flaky.observe(id)).rejects.toThrow('PUBLIC_RPC_UNAVAILABLE'); expect(refused).toBeGreaterThan(0);
+    expect(s.load(id)).toMatchObject({ outcome: null, attempts: [{ state: 'CONFIRMED' }] });
+    expect(row(s.load(id))).toMatchObject({ run: { status: 'CONFIRMED', needsObservation: true, errorCode: null }, work: [{ kind: 'reconcile' }] });
+    expect(await surfaces(s.load(id))).toMatchObject({ step: 'UNCERTAIN', done: false });
+    const done = await s.observe(id);
+    expect(row(done)).toMatchObject({ run: { status: 'RECONCILED', needsObservation: false, errorCode: null } }); expect(await surfaces(done)).toMatchObject({ step: 'RECONCILED', done: true });
+    // A reverted swap is over: every reader is told so, once, and nothing keeps following it.
+    const t = service(), reverted = await swap(t); chain.state.receipts.set(reverted.txHash, { ...chain.state.receipts.get(reverted.txHash)!, status: '0x0', logs: [] });
+    const failed = await t.observe(reverted.id);
+    expect(row(failed)).toMatchObject({ run: { status: 'REVERTED', needsObservation: false, errorCode: 'SUBMISSION_REVERTED' } });
+    expect(await surfaces(failed)).toMatchObject({ step: 'FAILED', code: 'SUBMISSION_REVERTED', done: true, said: expect.stringContaining('SUBMISSION_REVERTED') });
+    // A reverted approval may be asked for again: it names no failure and its step stays open.
+    chain.state.allowances.clear();
+    const u = service(), { id: approvalRun, txHash: approvalHash } = await swap(u); chain.state.receipts.set(approvalHash, { ...chain.state.receipts.get(approvalHash)!, status: '0x0', logs: [] });
+    const approval = await u.observe(approvalRun);
+    expect(approval.attempts).toMatchObject([{ step: 'approval', state: 'REVERTED' }]); expect(row(approval)).toMatchObject({ run: { needsObservation: false, errorCode: null } });
+    expect(await surfaces(approval)).toMatchObject({ step: 'OPEN', done: false });
   });
   it('keeps an uncertain wallet result observation-only', async () => {
     chain.state.allowances.set(`${usdc.address}:${owner}:${UNI.router}`, 10n ** 12n);

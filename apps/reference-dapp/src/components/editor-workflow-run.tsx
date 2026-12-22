@@ -21,6 +21,7 @@ import { displaySymbolFor } from '../domain/token-display';
 import { platformFeeDisclosure } from '../platform-fee/disclosure';
 import { TokenAmountText } from './token-amount-text';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useVisiblePoll } from '../state/settlement-sync';
 import type { eip5792 } from '@defi-workflow-engine/reference-compiler';
 import { SOLANA_MAINNET_TRANSFER } from '@defi-workflow-engine/action-registry';
 import { BATCH_PAYMENT_ACTION } from '@defi-workflow-engine/workflow-contracts';
@@ -50,6 +51,8 @@ import { revalidatePortfolio } from '../appv2/portfolio-store';
 import { batchHandout, batchSponsorshipOf, evmWalletKind, isCirclePaid, keepBatchHandout, sendWalletBatch, signCirclePaidGroup, signSolanaGroup, signUserOperation,
   walletBatchHashes, walletProfile } from './user-funded-browser';
 import { useWalletProof } from './wallet-proof';
+import { floFiSignerIssue } from '../accounts/privy-context';
+import { floFiWalletMessage } from '../wallet/flofi-signing';
 import { OBSERVATION_TIMEOUT_MS } from '../domain/observation-schedule';
 import { EXECUTION_PHASE_LABEL } from '../domain/execution-phase';
 import { awaitedDelivery, networkLabel, runProgress, runStepPhase } from '../workflow-runs/run-step-phase';
@@ -323,6 +326,8 @@ export type EditorWorkflowRunState = {
 export function useEditorWorkflowRun(input: { readonly conversationId?: string | undefined; readonly workflow: { readonly workflowId: string; readonly revision: number }; readonly evmAccount: string | null;
   /** KAN-20: the connected Solana wallet on Solana mainnet (Phantom or Solflare), exactly as the wallet reports it; null or absent: none. */
   readonly solanaAccount?: string | null;
+  /** The same connected wallet's name (`walletProfile`): what it can sign. Absent: the remembered choice, as before. */
+  readonly solanaWallet?: string | null;
   readonly enabled: boolean; readonly single?: boolean }): EditorWorkflowRunState {
   const { workflow, evmAccount } = input;
   // KAN-20: a Solana Batch Payment workflow is reviewed and authorized with the owner's Solana wallet; every other workflow exactly as before.
@@ -474,14 +479,15 @@ export function useEditorWorkflowRun(input: { readonly conversationId?: string |
     }).catch(() => undefined);
   }, [followable, workflow.workflowId, input.conversationId, approvalId, adopt, actingNow]);
   // Status poll while the run is open (the server observes the chain exactly as its worker does; nothing is resolved or sent by a poll).
-  useEffect(() => {
-    if (!approvalId || !run || !OPEN_RUN.includes(run.state)) return;
-    let stopped = false;
-    const timer = setInterval(() => {
-      void workflowRunStatusHandoff(approvalId).then(result => { if (!stopped && result.ok) adopt(result.value); }).catch(() => undefined);
-    }, 4_000);
-    return () => { stopped = true; clearInterval(timer); };
-  }, [approvalId, run?.state, adopt]);
+  useVisiblePoll({ due: Boolean(approvalId && run && OPEN_RUN.includes(run.state)), id: approvalId, everyMs: 4_000, read: async stopped => {
+    if (!approvalId) return;
+    const result = await workflowRunStatusHandoff(approvalId);
+    if (stopped()) return;
+    // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): an ended wallet sign-in is said, as on the first load, instead of leaving the run frozen on its last state; the
+    // notice ends with the next answer. Any other refusal is a read that did not answer.
+    if (result.ok) { adopt(result.value); setError(shown => shown === 'EDITOR_RUN_SIGN_IN_REQUIRED' ? null : shown); }
+    else if (FORGOTTEN.test(result.code) || result.code === PROOF_REQUIRED) setError('EDITOR_RUN_SIGN_IN_REQUIRED');
+  } });
 
   async function guard(work: () => Promise<void>) {
     if (acting.current) return; acting.current = true; setActingNow(true); setError(null); refusedFor(null);
@@ -489,7 +495,9 @@ export function useEditorWorkflowRun(input: { readonly conversationId?: string |
     finally { acting.current = false; setActingNow(false); }
   }
   // KAN-20: a Solana Batch Payment reports only the chosen Solana wallet (FloFi Wallet, Phantom or Solflare signs its ONE transaction).
-  const profileFor = async (chains: readonly string[]) => namespace === 'solana' ? walletProfile(null, [SOLANA_MAINNET], true) : walletProfile(evmAccount, chains, false);
+  const profileFor = async (chains: readonly string[]) => namespace === 'solana' ? walletProfile(null, [SOLANA_MAINNET], true, input.solanaWallet ?? undefined) : walletProfile(evmAccount, chains, false);
+  /** P10: FloFi Wallet not ready here (Privy still loading, or its session ended) is said before a run or a prepared group exists. */
+  const assertSigner = () => { const issue = floFiSignerIssue(namespace === 'solana' ? 'solana' : 'evm', owner); if (issue) throw new Error(issue); };
 
   const runReview = () => guard(async () => {
     // Never while a run is shown: the Review would be read against another run's facts.
@@ -625,7 +633,7 @@ export function useEditorWorkflowRun(input: { readonly conversationId?: string |
     }
     if (p.kind === 'SOLANA_SIGN_ALL') {
       const txs = (p.transactions as { unsignedTransaction: string }[]).map(t => t.unsignedTransaction);
-      const authorized = await authorizeUserFundedGroup(id, index, { kind: 'SOLANA_SIGN_ALL', transactions: await signSolanaGroup(feePayer, txs, runRef.current?.workflowRunId) });
+      const authorized = await authorizeUserFundedGroup(id, index, { kind: 'SOLANA_SIGN_ALL', transactions: await signSolanaGroup(feePayer, txs, runRef.current?.workflowRunId, input.solanaWallet ?? undefined) });
       if (!authorized.ok) throw new Error(authorized.code);
       adopt(authorized.value); setPhase('running'); return;
     }
@@ -798,6 +806,7 @@ export function useEditorWorkflowRun(input: { readonly conversationId?: string |
   const authorize = () => guard(async () => {
     if (!review || !owner || reviewedFor.current !== reviewKey || currentKey.current !== reviewKey) throw new Error('REVIEW_REQUIRED');
     if (review.validUntil && Date.parse(review.validUntil) <= Date.now()) throw new Error('REVIEW_EXPIRED');
+    assertSigner();
     setPhase('authorizing');
     const profile = await profileFor([...new Set(review.groups.map(g => g.chain))]);
     // Authorize is bound to this Review: the reviewed wallet, workflow and plan of groups (the server refuses anything else).
@@ -840,6 +849,7 @@ export function useEditorWorkflowRun(input: { readonly conversationId?: string |
   const confirmUpdate = () => guard(async () => {
     const pending = pendingSend.current;
     if (!pending || !owner) throw new Error('REVIEW_REQUIRED');
+    assertSigner();
     // The owner accepted exactly the minimums shown; anything lower after a new quote is shown again before the wallet is asked.
     for (const [index, amount] of offered.current) accepted.current.set(index, amount);
     for (const [index, recipient] of offeredRecipients.current) acceptedRecipients.current.set(index, recipient);
@@ -852,6 +862,7 @@ export function useEditorWorkflowRun(input: { readonly conversationId?: string |
     if (!approvalId || !run) throw new Error('WORKFLOW_RUN_NOT_FOUND');
     const group = run.groups.find(g => g.steps[0] <= run.currentStep && run.currentStep <= g.steps[1]);
     if (!group) throw new Error('WORKFLOW_RUN_GROUP_NOT_FOUND');
+    assertSigner();
     setPhase('authorizing');
     await continueGroup(approvalId, group.index);
   });
@@ -1143,7 +1154,7 @@ export const EXECUTION_REFUSAL: Readonly<Record<string, string>> = {
   ...SOLANA_BATCH_RUN_REFUSAL,
 };
 /** The words the Review panel uses for a refusal or an action's error (BUILD-FLOFI-UX-EDITOR-FINOPS-001: also said by the Simulate panel). */
-export const workflowRunErrorText = (error: string) => EXECUTION_REFUSAL[error]
+export const workflowRunErrorText = (error: string) => EXECUTION_REFUSAL[error] ?? floFiWalletMessage(error)
   ?? (error.startsWith('SOLANA_BATCH_PAYMENT_') ? SOLANA_BATCH_FALLBACK : 'FloFi could not complete this request ({0}). Nothing was sent.');
 /** A Review refusal that names the step it is about (`refusal.step`, shown as {0}): only then is a step number written. */
 export const STEP_REFUSAL: Readonly<Record<string, string>> = {
@@ -1358,7 +1369,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
   };
   const errorText = !error ? null : error === PREPARED_STILL_VALID_CODE ? stillValidText()
     : error === 'WALLET_REQUEST_REJECTED' && windowClosed ? tr(EXECUTION_REFUSAL.WALLET_REQUEST_REJECTED_WINDOW_CLOSED!)
-    : tr(EXECUTION_REFUSAL[error] ?? (mayHold
+    : tr(EXECUTION_REFUSAL[error] ?? floFiWalletMessage(error) ?? (mayHold
       ? 'FloFi could not complete this request ({0}). What your wallet already has stands: FloFi keeps following it and never sends it again.'
       : error.startsWith('SOLANA_BATCH_PAYMENT_') ? SOLANA_BATCH_FALLBACK : 'FloFi could not complete this request ({0}). Nothing was sent.'), error);
   // "End workflow" follows the server's own rule (`canEndWorkflow`, the one /approve and the store's cancellation use): e.g. a group whose batch

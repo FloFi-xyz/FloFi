@@ -35,8 +35,11 @@ describe('reverted main action after a confirmed approval', () => {
     expect(['Completed', 'Completed with attention', 'Partially completed', 'In progress']).not.toContain(view.status);
   });
   it('a reverted transaction with nothing before it is the same terminal failure', () => {
-    const view = projectDashboardRun(run('base-swap', 'REVERTED', [attempt('SWAP', 'REVERTED', { transactionHash: hash('c') })]));
+    const reverted = run('base-swap', 'REVERTED', [attempt('SWAP', 'REVERTED', { transactionHash: hash('c') })]), view = projectDashboardRun(reverted);
     expect(view).toMatchObject({ status: 'Failed', attention: [] });
+    // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): the row now names the failure for Telegram and workflow runs; history reads exactly the same.
+    const named = { ...reverted, errorCode: 'SUBMISSION_REVERTED' };
+    expect(projectDashboardRun(named)).toEqual({ ...view, run: named }); expect(canonicalRunLifecycle(named)).toEqual(canonicalRunLifecycle(reverted));
   });
 });
 

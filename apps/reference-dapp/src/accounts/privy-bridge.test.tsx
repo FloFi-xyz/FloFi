@@ -12,7 +12,7 @@ import type { FloFiPrivy } from './privy-context';
 const EVM = '0xABCDEF0123456789ABCDEF0123456789ABCDEF01', SOLANA = '7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV';
 const sdk = vi.hoisted(() => ({ ready: true, authenticated: true, evmWalletsReady: false, solanaReady: false,
   evmWallets: [] as { address: string; chainId: string; connectorType: string; meta: { name: string } }[],
-  solanaWallets: [] as { address: string; standardWallet: unknown }[] }));
+  solanaWallets: [] as { address: string; standardWallet: unknown }[], signedSolana: [] as Record<string, unknown>[] }));
 const unused = () => { throw new Error('not used by this test'); };
 vi.mock('@privy-io/react-auth', () => ({
   PrivyProvider: ({ children }: { children: unknown }) => children,
@@ -31,7 +31,7 @@ vi.mock('@privy-io/react-auth', () => ({
 vi.mock('@privy-io/react-auth/solana', () => ({
   defaultSolanaRpcsPlugin: () => ({}), toSolanaWalletConnectors: () => ({}),
   useCreateWallet: () => ({ createWallet: unused }), useImportWallet: () => ({ importWallet: unused }), useExportWallet: () => ({ exportWallet: unused }),
-  useSignTransaction: () => ({ signTransaction: unused }), useSignMessage: () => ({ signMessage: unused }),
+  useSignTransaction: () => ({ signTransaction: async (input: Record<string, unknown>) => { sdk.signedSolana.push(input); return { signedTransaction: Uint8Array.of(9) }; } }), useSignMessage: () => ({ signMessage: unused }),
   useWallets: () => ({ wallets: sdk.solanaWallets, ready: sdk.solanaReady }),
 }));
 vi.mock('next/navigation', () => ({ usePathname: () => '/app' }));
@@ -73,6 +73,13 @@ describe('Privy bridge signing readiness (issue #149)', () => {
     expect((await bridge()).canSign('solana', SOLANA)).toBe(true);
     sdk.solanaReady = false;
     expect((await bridge()).canSign('solana', SOLANA)).toBe(false);
+  });
+  it('BUILD-FLOFI-WALLET-PARITY-MASTER-001: a Solana signature always shows Privy’s screen with the Review, and says it is sent only once that screen is closed', async () => {
+    sdk.solanaReady = true; sdk.solanaWallets = [{ address: SOLANA, standardWallet: { name: 'Privy', isPrivyWallet: true } }]; sdk.signedSolana = [];
+    const transaction = Uint8Array.of(1, 2, 3), review = { title: 'FloFi reviewed strategy', action: 'Open long position', description: 'Solana (real funds) · You pay: 20 USDC' };
+    expect(await (await bridge()).signSolanaTransaction(SOLANA, transaction, review)).toEqual(Uint8Array.of(9));
+    expect(sdk.signedSolana).toEqual([{ transaction, wallet: sdk.solanaWallets[0], chain: 'solana:mainnet', options: { uiOptions: { showWalletUIs: true, buttonText: 'Sign', description: review.description,
+      transactionInfo: { title: review.title, action: review.action }, successHeader: 'Signed. Close this window to send it', successDescription: 'FloFi sends nothing until you close this window.' } } }]);
   });
   it('publishes the connected external wallets for display as their ecosystems become ready', async () => {
     sdk.evmWallets = [{ address: EVM, chainId: 'eip155:42161', connectorType: 'injected', meta: { name: 'MetaMask' } }];

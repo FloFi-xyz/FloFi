@@ -15,8 +15,10 @@ import { solanaTransferDetails } from '../domain/solana-transfer-authoring';
 import type { SolanaNetwork } from '../domain/jupiter-authoring';
 import type { SolanaTransferRecord } from '../server/solana-transfer-service';
 import { bindFloFiSigning } from '../wallet/flofi-wallet-channel';
-import { signingContextOf } from '../wallet/flofi-signing';
+import { floFiWalletCodeOf, signingContextOf } from '../wallet/flofi-signing';
 import { deploymentCapability } from './capability-snapshot';
+import { HELD_FOLLOW_MS, OBSERVATION_TIMEOUT_MS, observationTransient, observeUntilSettled } from '../domain/observation-schedule';
+import { useRunRecordSync } from './settlement-sync';
 
 /**
  * BUILD-SOLANA-TRANSFER-UX-001: the Solana transfer runtime in the browser. It signs with the product's one Solana wallet session (the shared
@@ -49,13 +51,16 @@ export function SolanaTransferProvider({ children }: { children: ReactNode }) {
   const workflow = runtimeWorkflow as unknown as SemanticWorkflow;
   const latest = useRef(workflow); latest.current = workflow;
   const latestSession = useRef(solana.session); latestSession.current = solana.session;
-  const busyRef = useRef(false), operationEpoch = useRef(0);
+  const busyRef = useRef(false), operationEpoch = useRef(0), following = useRef(0);
+  /** The run shown (a follow applies only to its own run) and whether the provider is mounted. */
+  const shownRun = useRef<string | null>(null), mountedRef = useRef(true);
+  useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
   const authored = workflow.nodes.map(node => solanaTransferDetails(node)).find(Boolean) ?? null;
   const recordCluster = record ? clusterOfId(record.id) : null;
   const network: SolanaNetwork = authored?.network ?? (recordCluster ? networkOfCluster(recordCluster) : 'Solana');
   const cluster = clusterOfNetwork(network), walletChain = walletChainOf(network);
   const retired = Boolean(record && JSON.stringify(record.review.workflow) !== JSON.stringify(workflow) && !(recovered && workflow.revision === 0 && workflow.nodes.every(n => n.actionType.startsWith('mock-'))));
-  function accept(value: SolanaTransferRecord) { setRecord(value); try { window.localStorage.setItem(key, JSON.stringify({ id: value.id })); } catch { /* the server journal remains authoritative */ } }
+  function accept(value: SolanaTransferRecord) { shownRun.current = value.id; setRecord(value); try { window.localStorage.setItem(key, JSON.stringify({ id: value.id })); } catch { /* the server journal remains authoritative */ } }
   useEffect(() => {
     let mounted = true;
     let recovery: Promise<void> = Promise.resolve();
@@ -65,7 +70,7 @@ export function SolanaTransferProvider({ children }: { children: ReactNode }) {
       const pointer = JSON.parse(window.localStorage.getItem(key) ?? 'null') as { id?: unknown } | null;
       const recoveredCluster = pointer && typeof pointer.id === 'string' ? clusterOfId(pointer.id) : null;
       if (recoveredCluster && typeof pointer?.id === 'string')
-        recovery = solanaTransferStatus(recoveredCluster, pointer.id).then(result => { if (mounted && result.ok) { setRecord(result.value); setRecovered(true); } }).catch(() => undefined);
+        recovery = solanaTransferStatus(recoveredCluster, pointer.id).then(result => { if (mounted && result.ok) { shownRun.current = result.value.id; setRecord(result.value); setRecovered(true); } }).catch(() => undefined);
     } catch { setError(`${X}_RECOVERY_POINTER_INVALID`); }
     void recovery.finally(() => { if (mounted) setRecovering(false); });
     return () => { mounted = false; };
@@ -85,13 +90,20 @@ export function SolanaTransferProvider({ children }: { children: ReactNode }) {
   const session = solana.session?.chain === walletChain ? solana.session : null;
   async function poll(id: string) {
     const own = clusterOfId(id) ?? cluster;
-    for (let i = 0; i < 30; i++) {
-      const observed = await solanaTransferObserve(own, id); if (!observed.ok) throw new Error(observed.code);
-      accept(observed.value);
-      if (!unresolved(observed.value)) return;
-      await new Promise(resolve => setTimeout(resolve, 2000));
-    }
+    // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): the shared schedule. It outlasts a read that did not answer and stops when another run is shown or the page unmounts.
+    const shown = () => mountedRef.current && shownRun.current === id, until = Date.now() + HELD_FOLLOW_MS;
+    following.current++;
+    try {
+      await observeUntilSettled(async () => {
+        const observed = await solanaTransferObserve(own, id); if (!observed.ok) throw new Error(observed.code);
+        if (shown()) accept(observed.value);
+        return observed.value;
+      }, value => !unresolved(value), { active: () => shown() && Date.now() < until, timeoutMs: OBSERVATION_TIMEOUT_MS, transient: observationTransient });
+    } finally { following.current--; }
   }
+  // Once the page's own follow ended (or after a reload), the durable record the worker keeps settling is re-read until it is final.
+  useRunRecordSync<SolanaTransferRecord>({ record, busy: () => busyRef.current || following.current > 0, epoch: () => operationEpoch.current, visible: () => shownRun.current,
+    read: shown => solanaTransferStatus(clusterOfId(shown.id) ?? cluster, shown.id), accept: value => { accept(value); if (!unresolved(value)) setError(null); } });
   async function simulate() { await operation(async () => {
     // HOTFIX-WORKFLOW-CONCURRENCY-001: a pending transaction never blocks a new, separate simulation; the earlier run keeps being observed
     // server-side and stays listed in Dashboard.
@@ -140,7 +152,8 @@ export function SolanaTransferProvider({ children }: { children: ReactNode }) {
       const failure = cause instanceof Error && new RegExp(`^${X}_[A-Z_]+$`).test(cause.message) ? cause.message : walletCode(cause);
       const recorded = await solanaTransferWalletFailure(own, record.id, { stage: 'SIGN', code: failure, error: bounded(cause) });
       if (recorded.ok) accept(recorded.value);
-      throw new Error(failure, { cause });
+      // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): FloFi Wallet's own reason is shown as it is; the run records this flow's closed wallet code.
+      throw new Error(floFiWalletCodeOf(cause) ?? failure, { cause });
     } finally { setSigning(false); }
     const submitted = await solanaTransferSubmit(own, record.id, signed); if (!submitted.ok) throw new Error(submitted.code);
     accept(submitted.value);

@@ -113,6 +113,9 @@ export function createFloFiEvmProvider(address: string, deps: FloFiEvmDeps): Flo
     // From here a signature exists: FloFi broadcasts it once, bound to the same attempt; any doubt is UNKNOWN and the bytes are dropped.
     const sent = await deps.broadcast(signing, raw).catch(() => null);
     if (sent?.ok && sent.value.kind === 'HASH' && /^0x[0-9a-f]{64}$/.test(sent.value.hash)) return sent.value.hash;
+    // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P08): confirmed after the Review's time. The server answers this for exactly the reviewed attempt, before it claims or
+    // sends anything, and an expired Review never opens again: nothing was sent or will be. As unknown it kept the transaction number for good.
+    if (sent && !sent.ok && sent.code === 'FLOFI_WALLET_REVIEW_EXPIRED') throw refused(sent.code);
     throw unknown();
   }
 

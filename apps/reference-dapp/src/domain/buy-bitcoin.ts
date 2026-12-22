@@ -28,7 +28,8 @@ export type BuyBitcoinAmount = { readonly kind: 'EXACT'; readonly value: string 
   | { readonly kind: 'RELATIVE'; readonly relative: RelativeAmount };
 export type BuyBitcoinDraft = { readonly source: UniversalSourceNetworkKey | null; readonly asset: string | null; readonly amount: BuyBitcoinAmount | null;
   readonly recipient: string | null; readonly language: BuyBitcoinLanguage };
-export type SavedBitcoinAddress = { readonly label: string; readonly address: string };
+/** BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P03): `receiveOnly` marks a wallet FloFi cannot spend from yet (its own embedded one, unless UniSat holds the key). */
+export type SavedBitcoinAddress = { readonly label: string; readonly address: string; readonly receiveOnly?: boolean };
 export type BuyBitcoinField = 'asset' | 'source' | 'amount' | 'recipient';
 export type BuyBitcoinStep =
   | { readonly kind: 'ASK'; readonly field: BuyBitcoinField; readonly draft: BuyBitcoinDraft; readonly text: Readonly<Record<BuyBitcoinLanguage, string>>;
@@ -283,6 +284,7 @@ const COPY = {
     noteUsd: (value: string, asset: string) => `US$${value} is read as ${value} ${asset} (a dollar stablecoin; its price can differ slightly from US$1).`,
     noteNative: 'You receive native BTC on the Bitcoin network — never a token such as WBTC or cbBTC. Your wallet signs; the route provider sends the BTC directly to the address, and the purchase completes after 6 Bitcoin network confirmations.',
     noteAddress: (address: string) => `BTC will be sent to the Bitcoin address ${address}. Check it: a Bitcoin payment cannot be reversed.`,
+    noteReceiveOnly: 'FloFi cannot send or bridge from this Bitcoin wallet yet: to spend, export its key or use UniSat.',
     relativeUnavailable: 'A share of your balance cannot be computed in this chat (no wallet is connected here). Send the exact amount, e.g. 100.',
     noteReview: 'The estimated BTC, the minimum received, fees and the quote expiry are shown at Review, from a live quote.',
   },
@@ -309,6 +311,7 @@ const COPY = {
     noteUsd: (value: string, asset: string) => `US$${value} foi lido como ${value} ${asset} (uma stablecoin de dólar; o preço pode diferir levemente de US$1).`,
     noteNative: 'Você recebe BTC nativo na rede Bitcoin — nunca um token como WBTC ou cbBTC. Sua carteira assina; o provedor de rotas envia o BTC direto ao endereço, e a compra é concluída após 6 confirmações da rede Bitcoin.',
     noteAddress: (address: string) => `O BTC será enviado ao endereço Bitcoin ${address}. Confira: um pagamento em Bitcoin não pode ser revertido.`,
+    noteReceiveOnly: 'A FloFi ainda não consegue enviar nem fazer bridge a partir desta carteira Bitcoin: para gastar, exporte a chave ou use a UniSat.',
     relativeUnavailable: 'Uma parte do seu saldo não pode ser calculada neste chat (nenhuma carteira está conectada aqui). Envie o valor exato, ex.: 100.',
     noteReview: 'O BTC estimado, o mínimo recebido, as taxas e a validade da cotação aparecem na Revisão, a partir de uma cotação real.',
   },
@@ -345,8 +348,11 @@ export function nextBuyBitcoinStep(draft: BuyBitcoinDraft, saved: readonly Saved
   const value = draft.amount.value;
   const input: UniversalBridgeInput = { source: draft.source, destination: 'bitcoin', inputAsset: universalAssetReference(draft.source, asset), outputAsset: 'BTC', amount: value,
     recipient: draft.recipient, slippage: DEFAULT_SLIPPAGE, routing: 'RELAY' };
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P03): said after the choice, before anything is bought: FloFi cannot spend what this wallet will receive.
+  const receiveOnly = saved.some(s => s.receiveOnly && parseBitcoinAddress(s.address)?.address === draft.recipient);
   // The irreversible destination comes first: every surface shows it even when it shortens the notes.
-  const notes = (c: (typeof COPY)['EN'] | (typeof COPY)['PT']) => [c.noteAddress(draft.recipient!), ...draft.amount!.kind === 'USD' ? [c.noteUsd(value, asset)] : [], c.noteNative,
+  const notes = (c: (typeof COPY)['EN'] | (typeof COPY)['PT']) => [c.noteAddress(draft.recipient!), ...receiveOnly ? [c.noteReceiveOnly] : [],
+    ...draft.amount!.kind === 'USD' ? [c.noteUsd(value, asset)] : [], c.noteNative,
     ...asset === 'SOL' ? [c.noteSol] : [], c.noteReview];
   return { kind: 'READY', draft, input, sentence: universalChatSentence(input), notes: { EN: notes(COPY.EN), PT: notes(COPY.PT) } };
 }

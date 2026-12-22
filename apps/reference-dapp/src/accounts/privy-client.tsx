@@ -73,6 +73,13 @@ const fail = (code: string): never => { throw new Error(code); };
 const uiOptions = (review?: PrivyReview) => ({ showWalletUIs: true, buttonText: 'Sign',
   ...review ? { description: review.description, transactionInfo: { title: review.title, action: review.action } } : {} });
 
+/**
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P02): after a Solana signature, @privy-io/react-auth 3.51.0 shows "Transaction signed! You're all set." and gives
+ * the signature back only when the person closes that screen (its EVM screen closes by itself). A person who stops there leaves FloFi without the signature
+ * until the transaction expires (25 seconds for Jupiter Perps), so the screen says what is left to do. FloFi sends a transaction only after Privy answers.
+ */
+const SOLANA_SIGNED = Object.freeze({ successHeader: 'Signed. Close this window to send it', successDescription: 'FloFi sends nothing until you close this window.' });
+
 /** Embedded wallets of a Privy user (client view). */
 export function embeddedWallets(user: User | null): PrivyEmbedded[] {
   return (user?.linkedAccounts ?? []).flatMap(account => {
@@ -332,7 +339,7 @@ function PrivyBridge({ children, page }: { children: ReactNode; page: string }) 
       }, 'FLOFI_WALLET_SIGNATURE_UNKNOWN'),
       signSolanaTransaction: (address, transaction, review) => wrap(async () => {
         own('solana', address);
-        return (await signSolana({ transaction, wallet: solanaWallet(address), chain: 'solana:mainnet', options: { uiOptions: uiOptions(review) } })).signedTransaction;
+        return (await signSolana({ transaction, wallet: solanaWallet(address), chain: 'solana:mainnet', options: { uiOptions: { ...uiOptions(review), ...SOLANA_SIGNED } } })).signedTransaction;
       }, 'FLOFI_WALLET_SIGNATURE_UNKNOWN'),
       signSolanaMessage: (address, message) => wrap(async () => { own('solana', address); return (await signSolanaText({ message, wallet: solanaWallet(address) })).signature; },
         'FLOFI_WALLET_SIGNATURE_UNKNOWN'),

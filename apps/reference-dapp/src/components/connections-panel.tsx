@@ -10,7 +10,8 @@ import { useLocale } from '../i18n/locale';
  */
 import { useEffect, useState } from 'react';
 import { connectionsView, linkProvenWallet, revokeWalletLink, withdrawApproval, type ConnectionsView } from '../app/connections-action';
-import { useWalletProof, WalletProof, type Namespace } from './wallet-proof';
+import { useWalletProof, WalletProof, walletProofMessage, type Namespace } from './wallet-proof';
+import { useFloFiSignInOffered } from './flofi-wallet-continue';
 import { McpRoutePage, McpRouteState } from './mcp-route-state';
 import { WalletSelectorProvider } from './wallet-selector';
 
@@ -23,6 +24,8 @@ function ConnectionsContent() {
   const [error, setError] = useState<string | null>(null);
   const [namespace, setNamespace] = useState<Namespace>('eip155');
   const proof = useWalletProof(namespace);
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P09): nobody is signed in to FloFi here (the server's answer), so the selector lists no FloFi wallet.
+  const signInOffered = useFloFiSignInOffered();
   const apply = (result: { ok: true; value: ConnectionsView } | { ok: false; code: string }) => { if (result.ok) { setView(result.value); setError(null); } else setError(result.code); };
   useEffect(() => { void connectionsView().then(apply).catch(() => setError('CONNECTIONS_UNAVAILABLE')); }, [proof.proven]);
   if (!view && !error) return <McpRouteState label="Connections" title={tr("Opening Connections")} description="Checking your assistant connection…" loading/>;
@@ -41,11 +44,12 @@ function ConnectionsContent() {
       <button type="button" className={namespace === 'eip155' ? 'primary' : 'quiet'} onClick={() => setNamespace('eip155')}>{tr("Ethereum wallet")}</button>
       <button type="button" className={namespace === 'solana' ? 'primary' : 'quiet'} onClick={() => setNamespace('solana')}>{tr("Solana wallet")}</button></div>
     <WalletProof namespace={namespace} proof={proof}/>
+    {signInOffered && !proof.proven && <div className="approval-actions"><a className="secondary" href="/login?returnTo=%2Fconnections">{tr('Sign in to use your FloFi wallet')}</a></div>}
     {proven && <div className="approval-actions"><button type="button" className="primary" onClick={() => void linkProvenWallet(namespace).then(apply)}>{tr("Link ")}{proven.address.slice(0, 10)}{tr("… to my FloFi account")}</button></div>}
     <h3>{tr("Approval requests")}</h3>
     {view.approvals.length === 0 ? <p className="muted">{tr("None yet.")}</p> : <ul className="approval-explanation">{view.approvals.map(a => <li key={a.approvalId}>
       {tr(a.client)} · {tr(a.status)} · {tr(a.fundsClass === 'REAL_FUNDS' ? 'real funds' : 'test funds')} · {tr(new Date(a.createdAt).toLocaleString())}{tr(' ')}
       {(a.status === 'PENDING' || a.status === 'CLAIMED') && <button type="button" className="quiet" onClick={() => void withdrawApproval(a.approvalId).then(apply)}>{tr("Withdraw")}</button>}</li>)}</ul>}
-    {(error ?? proof.error) && <p className="error-banner" role="alert">{tr(error === 'MCP_OAUTH_NOT_ENABLED' ? 'Connections are unavailable right now. Return to your assistant and try again later.' : error ?? proof.error)}</p>}
+    {(error ?? proof.error) && <p className="error-banner" role="alert">{tr(error === 'MCP_OAUTH_NOT_ENABLED' ? 'Connections are unavailable right now. Return to your assistant and try again later.' : error ?? walletProofMessage(proof.error!, namespace))}</p>}
   </section></McpRoutePage>;
 }

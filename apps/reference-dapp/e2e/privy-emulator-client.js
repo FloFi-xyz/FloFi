@@ -46,6 +46,13 @@
     window.__FLOFI_PRIVY_E2E_IGNORED_LOGINS__ = (window.__FLOFI_PRIVY_E2E_IGNORED_LOGINS__ || 0) + 1;
     return true;
   };
+  /**
+   * What the real SDK (@privy-io/react-auth 3.51.0) reports when the person closes the screen without signing. Its Solana transaction screen wraps every
+   * failure, a plain cancel included, in one coded client error: only the cause says that the person closed it.
+   */
+  const exited = kind => kind === 'solana-transaction'
+    ? Object.assign(new Error('Failed to connect to wallet', { cause: new Error('User exited the modal before submitting the transaction') }), { privyErrorCode: 'transaction_failure', type: 'client_error' })
+    : new Error('User exited the modal');
   /** Privy's own confirmation screen, played by a dialog the test answers. */
   function confirm(kind, title, detail) {
     return new Promise((resolve, reject) => {
@@ -58,7 +65,7 @@
       approve.type = cancel.type = 'button'; approve.textContent = 'Approve'; cancel.textContent = 'Cancel';
       const close = () => dialog.remove();
       approve.onclick = () => { close(); resolve(); };
-      cancel.onclick = () => { close(); reject(new Error('User exited the modal')); };
+      cancel.onclick = () => { close(); reject(exited(kind)); };
       dialog.append(heading, text, approve, cancel);
       document.body.append(dialog);
     });

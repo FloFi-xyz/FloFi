@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // BUILD-PRIVACY-003: the operation journal's guarantees (one execution per Review, reserved inputs, reconciliation states,
 // retention and deletion) and the planning rules (two-input selection, review digest binding). No network, wallet or relay.
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { bindJournal, JOURNAL_RETENTION_MS, type JournalStore } from './journal';
 import { journalCrypto } from './account';
 import { batchDestination, batchLines, batchRows, parseBatchLines } from '../appv2/private-balance';
@@ -13,8 +13,12 @@ vi.mock('../state/jupiter-store', () => ({ useJupiter: vi.fn() }));
 const gate = vi.hoisted(() => ({ result: { ok: true } as { ok: true } | { ok: false; code: string } }));
 // BUILD-FLOFI-CLOAK-FINAL-POLISH-001 (P01): the prover-artifact check is observed; every other SDK export is the real one.
 const circuits = vi.hoisted(() => ({ check: vi.fn(async (...base: [string | null]) => void base) }));
-vi.mock('@cloak.dev/sdk', async importOriginal => ({ ...await importOriginal<typeof import('@cloak.dev/sdk')>(), assertTransactionCircuitIntegrity: circuits.check }));
+// BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P07): a FloFi Wallet deposit's submission, server review and Privy signer are doubles; its note, bytes and journal are real.
+const managed = vi.hoisted(() => ({ transact: vi.fn(), review: vi.fn(), sign: vi.fn() }));
+vi.mock('@cloak.dev/sdk', async importOriginal => ({ ...await importOriginal<typeof import('@cloak.dev/sdk')>(), assertTransactionCircuitIntegrity: circuits.check, transact: managed.transact }));
 vi.mock('../app/cloak-execution-action', () => ({ cloakExecutionGate: async () => gate.result }));
+vi.mock('../app/flofi-wallet-action', async importOriginal => ({ ...await importOriginal<object>(), floFiDepositReview: managed.review }));
+vi.mock('../wallet/flofi-privy-signer', async importOriginal => ({ ...await importOriginal<object>(), signReviewedDeposit: managed.sign }));
 
 function memoryStore(): JournalStore & { data: Map<string, string> } {
   const data = new Map<string, string>();
@@ -381,8 +385,12 @@ describe('BUILD-PRIVACY-009 reconciliation and execution gate', () => {
   // BUILD-FLOFI-PRODUCT-POLISH-006 (P10): a run that stopped before anything was signed says why, so the person knows what to do next.
   it('names a refusal before any signature: declined in the wallet, Cloak unreachable, or refused', async () => {
     const { preSignatureCode } = await import('./operations');
-    for (const cause of [new Error('User rejected the request'), new Error('FLOFI_WALLET_REJECTED'), new Error('User cancelled the request'), 'user denied message signature'])
+    // The SDK rethrows what a deposit's signer threw inside its own sentence: FloFi Wallet's cancel is still a cancel there.
+    const { classifyRelayError } = await import('@cloak.dev/sdk'), rethrown = classifyRelayError('FLOFI_WALLET_REJECTED');
+    expect(rethrown.message).toBe('Relay returned an error: FLOFI_WALLET_REJECTED');
+    for (const cause of [new Error('User rejected the request'), new Error('FLOFI_WALLET_REJECTED'), rethrown, new Error('User cancelled the request'), 'user denied message signature'])
       expect(preSignatureCode(cause)).toBe('CLOAK_SIGNATURE_REJECTED');
+    for (const code of ['FLOFI_WALLET_SIGNATURE_UNKNOWN', 'FLOFI_WALLET_REJECTED_ELSEWHERE']) expect(preSignatureCode(classifyRelayError(code))).toBe('CLOAK_OPERATION_REFUSED');
     for (const cause of [new TypeError('Failed to fetch'), new TypeError('Load failed'), new Error('NetworkError when attempting to fetch resource.')])
       expect(preSignatureCode(cause)).toBe('CLOAK_RELAY_UNREACHABLE');
     // Anything else keeps the generic refusal (never a guess at the cause).
@@ -594,6 +602,21 @@ describe('BUILD-PRIVACY-009 reconciliation and execution gate', () => {
     expect(signMessage).not.toHaveBeenCalled();
   });
 
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P07): what FloFi Wallet refuses before Privy is asked keeps its meaning; a cancel and an unknown outcome stay the wallet's.
+  it('keeps FloFi Wallet\'s own refusal of a message as the reason, and leaves a cancel and an unknown outcome as they were', async () => {
+    const { walletSigner } = await import('./operations');
+    const signMessage = vi.fn(), owner = { address: base.counterparty, accountId: 'scope', check() {}, session: { account: {}, wallet: { features: { 'solana:signMessage': { signMessage } } } } };
+    for (const [code, refusal] of [['FLOFI_WALLET_NOT_READY', 'FLOFI_WALLET_NOT_READY'], ['FLOFI_WALLET_SIGN_IN_REQUIRED', 'FLOFI_WALLET_SIGN_IN_REQUIRED'], ['FLOFI_WALLET_ACCOUNT_MISMATCH', 'FLOFI_WALLET_ACCOUNT_MISMATCH'],
+      ['FLOFI_WALLET_REJECTED', undefined], ['FLOFI_WALLET_SIGNATURE_UNKNOWN', undefined], ['User rejected the request.', undefined]] as const) {
+      const state: Parameters<typeof walletSigner>[2] = { deposit: false, table: false, message: false, onDeposit: vi.fn(), onMessage: vi.fn() };
+      signMessage.mockRejectedValueOnce(new Error(code));
+      await expect(walletSigner(owner as never, Date.now() + 60_000, state).signMessage(new Uint8Array())).rejects.toThrow(code);
+      expect(state.refusal).toBe(refusal);
+      expect(state.message).toBe(false);
+      expect(state.onMessage).not.toHaveBeenCalled();
+    }
+  });
+
   it('withholds relay credentials if the operator pauses during a prompt', async () => {
     const { walletSigner } = await import('./operations');
     const onMessage = vi.fn(), signMessage = vi.fn(async () => {
@@ -665,5 +688,138 @@ describe('BUILD-PRIVACY-009 reconciliation and execution gate', () => {
       expect(prepare).not.toHaveBeenCalled();
       expect(await journal.list()).toEqual([]);
     } finally { gate.result = { ok: true }; }
+  });
+});
+
+/**
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P07): a FloFi Wallet deposit from its Review to its record. The rent is the cheaper one of the tests above, so the amounts are
+ * 1,123,950 lamports for the deposit, 4,166,080 for the fallback (the pool's token account, the table and its fee) and 329,600 the wallet must keep.
+ */
+describe('FloFi Wallet deposits', () => {
+  const DEPOSIT = 1_123_950n, FALLBACK = 4_166_080n, KEEP = 329_600n;
+  // A module of its own: the artifact fetch an earlier test leaves unfinished would hold every execution here.
+  beforeAll(() => { vi.resetModules(); });
+  async function wallet(lamports = 1_000_000_000n) {
+    const sdk = await import('@cloak.dev/sdk'), { createMockedSolanaWallet, associatedTokenAddress, TOKEN_PROGRAM } = await import('@defi-workflow-engine/reference-compiler');
+    const signer = createMockedSolanaWallet(), usdc = SOLANA_MAINNET_TOKENS.USDC.mint, funds = { lamports };
+    const owner = await sdk.deriveUtxoKeypairFromSpendKey(sdk.spendKeyFromSignature('solana', crypto.getRandomValues(new Uint8Array(64))));
+    const raw = crypto.getRandomValues(new Uint8Array(32)), { cacheKeys } = await import('./account');
+    const journal = bindJournal(memoryStore(), journalCrypto(await cacheKeys(raw, 'scope'), ['test']));
+    const account = { address: signer.owner, accountId: 'scope', session: { account: {}, wallet: { features: {} } }, expired: new AbortController().signal, check() {}, touch() {}, journal,
+      keys: () => ({ owner, nk: sdk.getNkFromUtxoPrivateKey(owner.privateKey) }) } as never;
+    vi.stubGlobal('location', { origin: 'https://flofi.test' });
+    vi.spyOn(await import('./vault'), 'privacyWalletMode').mockReturnValue('messages');
+    vi.spyOn(await import('./rpc'), 'cloakRpc').mockReturnValue({
+      getBalance: () => ({ send: async () => ({ value: funds.lamports }) }), getBlockHeight: () => ({ send: async () => 100n }),
+      getMinimumBalanceForRentExemption: (size: bigint) => ({ send: async () => (128n + size) * 2_575n }),
+      getTokenAccountsByOwner: () => ({ send: async () => ({ value: [{ pubkey: associatedTokenAddress(signer.owner, usdc, TOKEN_PROGRAM, 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'),
+        account: { data: { parsed: { info: { mint: usdc, owner: signer.owner, state: 'initialized', tokenAmount: { amount: '50000000', decimals: 6 } } } } } }] }) }),
+    } as never);
+    managed.review.mockResolvedValue('receipt');
+    const { prepareOperation, executeOperation } = await import('./operations');
+    const review = (asset: 'SOL' | 'USDC' = 'USDC', amount = 10_000_000n) => prepareOperation(account, { notes: [] } as never, { kind: 'deposit', asset, amount });
+    /** The transactions the pinned SDK asks its signer for: its own lookup tables first, then the deposit with the recovery note. It rethrows a signer's error in its own words. */
+    type Options = { chainNoteViewingKeyNk: Uint8Array; chainNoteSalt: bigint; signer: { modifyAndSignTransactions(input: unknown[]): Promise<unknown> } };
+    const submit = (tables = 0) => managed.transact.mockImplementation(async (params: { outputUtxos: Parameters<typeof sdk.computeUtxoCommitment>[0][] }, options: Options) => {
+      const { compileMessageV0, serializeMessageV0, serializeTransaction } = await import('@defi-workflow-engine/reference-compiler'), { solanaWire } = await import('../test-utils/solana-wire');
+      const commitment = (await sdk.computeUtxoCommitment(params.outputUtxos[0]!)).toString(16).padStart(64, '0'), data = new Uint8Array(581);
+      data.set([1], 392); data.set([2], 424);
+      data.set(await sdk.encryptCompactChainNote(1_766_000_000n, options.chainNoteViewingKeyNk, commitment, options.chainNoteSalt), 524);
+      const deposit = serializeTransaction(null, serializeMessageV0(compileMessageV0(signer.owner, [{ programId: sdk.CLOAK_PROGRAM_ID, accounts: [], data }], '1'.repeat(32), {})));
+      try {
+        for (const wire of [...Array.from({ length: tables }, (_, i) => solanaWire([signer.owner], { version: 'legacy', memo: 'table ' + i }).wire), deposit])
+          await options.signer.modifyAndSignTransactions([sdk.transactionFromBytes(wire)]);
+      } catch (cause) { throw sdk.classifyRelayError((cause as Error).message); }
+      throw new Error('socket hang up');
+    });
+    /** Privy's signature on exactly the bytes asked for, after the server gate and the prompt. */
+    const approve = async (_review: unknown, _receipt: unknown, transaction: Uint8Array, _check: unknown, prompting: () => void) => {
+      prompting();
+      const signed = transaction.slice();
+      signed.set(signer.signMessage(transaction.slice(65)), 1);
+      return signed;
+    };
+    return { account, funds, review, submit, approve, async run(plan: Awaited<ReturnType<typeof review>>) {
+      const stages: string[] = [], record = await executeOperation(account, plan, stage => stages.push(stage));
+      return { record, stages };
+    } };
+  }
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); for (const mock of Object.values(managed)) mock.mockReset(); gate.result = { ok: true }; });
+
+  it('counts the lookup table and the pool\'s token account only when the wallet can pay them, never for SOL, and keeps the deposit\'s own ceiling', async () => {
+    const { funds, review } = await wallet();
+    const bound = () => managed.review.mock.lastCall![0] as { feeLimit: string; setup?: true };
+    expect((await review()).networkFee).toBe(DEPOSIT + FALLBACK);
+    expect(bound()).toMatchObject({ feeLimit: String(DEPOSIT), setup: true });
+    funds.lamports = DEPOSIT + FALLBACK + KEEP;
+    expect((await review()).networkFee).toBe(DEPOSIT + FALLBACK);
+    // One lamport less: the ordinary route only, as before this fallback existed.
+    funds.lamports--;
+    expect((await review()).networkFee).toBe(DEPOSIT);
+    expect(bound()).toMatchObject({ feeLimit: String(DEPOSIT) });
+    expect(bound()).not.toHaveProperty('setup');
+    funds.lamports = DEPOSIT + KEEP;
+    expect((await review()).networkFee).toBe(DEPOSIT);
+    funds.lamports--;
+    await expect(review()).rejects.toThrow('CLOAK_NETWORK_FEE_UNAVAILABLE');
+    funds.lamports = 1_000_000_000n;
+    expect((await review('SOL')).networkFee).toBe(DEPOSIT);
+    expect(bound()).not.toHaveProperty('setup');
+  });
+
+  it('says why no deposit can be reviewed: a pause or an ended session by its own code, anything else as a validation failure', async () => {
+    const { review } = await wallet();
+    managed.review.mockResolvedValue(null);
+    await expect(review()).rejects.toThrow('CLOAK_WALLET_DEPOSIT_UNSUPPORTED');
+    for (const code of ['EXECUTION_PAUSED', 'CLOAK_SESSION_CHANGED']) {
+      gate.result = { ok: false, code };
+      await expect(review()).rejects.toThrow(code);
+    }
+  });
+
+  it('ends a cancelled or refused deposit "Not executed" with its own reason, and says the wallet is asked only when it is', async () => {
+    const { review, submit, approve, run } = await wallet();
+    submit();
+    for (const [thrown, code, asked] of [['FLOFI_WALLET_REJECTED', 'CLOAK_SIGNATURE_REJECTED', true], ['FLOFI_WALLET_SIGNATURE_UNKNOWN', 'CLOAK_SIGNATURE_FAILED', true],
+      ['CLOAK_SIMULATION_FAILED', 'CLOAK_SIMULATION_FAILED', false], ['CLOAK_RPC_UNAVAILABLE', 'CLOAK_RPC_UNAVAILABLE', false], ['EXECUTION_PAUSED', 'EXECUTION_PAUSED', false],
+      ['FLOFI_WALLET_RATE_LIMITED', 'FLOFI_WALLET_RATE_LIMITED', false], ['CLOAK_OPERATION_DUPLICATE', 'CLOAK_OPERATION_DUPLICATE', false], ['unexpected: detail', 'CLOAK_WALLET_DEPOSIT_UNSUPPORTED', false]] as const) {
+      managed.sign.mockImplementationOnce(async (...args: Parameters<typeof approve>) => { if (asked) args[4](); throw new Error(thrown); });
+      const { record, stages } = await run(await review());
+      expect(record).toMatchObject({ state: 'FAILED', code });
+      expect(record.signature).toBeUndefined();
+      expect(stages.slice(stages.indexOf('validating'))).toEqual(asked ? ['validating', 'signing'] : ['validating']);
+    }
+    // Once signed bytes left the signer nothing proves that nothing was sent: the outcome is confirmed, never refused.
+    managed.sign.mockImplementationOnce(approve);
+    const { record, stages } = await run(await review());
+    expect(record).toMatchObject({ state: 'UNCERTAIN', code: 'CLOAK_OUTCOME_UNKNOWN' });
+    expect(record.signature).toMatch(/^[1-9A-HJ-NP-Za-km-z]{64,90}$/);
+    expect(stages.slice(stages.indexOf('validating'))).toEqual(['validating', 'signing', 'signed', 'submitting']);
+  });
+
+  it('signs the SDK\'s one lookup table when the Review counted it, then the deposit, and never a second table', async () => {
+    const { review, submit, approve, run } = await wallet();
+    managed.sign.mockImplementation(approve);
+    submit(1);
+    const { record, stages } = await run(await review());
+    expect(managed.sign.mock.calls.map(call => call[5])).toEqual([true, false]);
+    expect(managed.sign.mock.calls.every(call => call[0].setup === true && call[1] === 'receipt')).toBe(true);
+    expect(stages.slice(stages.indexOf('validating'))).toEqual(['validating', 'table', 'signed', 'setup', 'validating', 'signing', 'signed', 'submitting']);
+    expect(record).toMatchObject({ state: 'UNCERTAIN' });
+    // The deposit is declined, or the SDK asks for another table: the setup already moved SOL, and the record says so.
+    for (const [tables, calls] of [[1, 2], [2, 1]] as const) {
+      submit(tables);
+      managed.sign.mockReset().mockImplementationOnce(approve).mockRejectedValueOnce(new Error('FLOFI_WALLET_REJECTED'));
+      expect((await run(await review('USDC', 20_000_000n))).record).toMatchObject({ state: 'FAILED', code: 'CLOAK_TABLE_SIGNED_DEPOSIT_NOT_SENT' });
+      expect(managed.sign).toHaveBeenCalledTimes(calls);
+    }
+  });
+
+  it('refuses the lookup table without asking the wallet when the Review did not count it, as before', async () => {
+    const { funds, review, submit, run } = await wallet();
+    funds.lamports = DEPOSIT + KEEP;
+    submit(1);
+    expect((await run(await review())).record).toMatchObject({ state: 'FAILED', code: 'CLOAK_LOOKUP_TABLE_REQUIRED' });
+    expect(managed.sign).not.toHaveBeenCalled();
   });
 });

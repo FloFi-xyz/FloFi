@@ -2,8 +2,9 @@
 import { describe, expect, it } from 'vitest';
 import { UNIVERSAL_QUOTE_SUBJECTS } from '@defi-workflow-engine/workflow-contracts';
 import { STRATEGY_EXAMPLES } from '../engine/strategy-examples';
+import { translate } from '../i18n/translate';
 import { createUniversalBridgeFromInput, parseUniversalChat } from './universal-bridge-authoring';
-import { purchaseBudget, explainPurchase, answerBuyBitcoin, buyBitcoinTurn, BUY_BITCOIN_QUESTION_TTL_MS, nextBuyBitcoinStep, readBuyBitcoin, savedOption, type BuyBitcoinDraft, type BuyBitcoinOpen } from './buy-bitcoin';
+import { purchaseBudget, explainPurchase, answerBuyBitcoin, buyBitcoinTurn, BUY_BITCOIN_QUESTION_TTL_MS, nextBuyBitcoinStep, readBuyBitcoin, savedOption, type BuyBitcoinDraft, type BuyBitcoinOpen, type SavedBitcoinAddress } from './buy-bitcoin';
 
 const ADDRESS = 'bc1p2zffkaxp5py4fdutfdsrt6t6tcrc5ks09rkfd428hlhf4n5q8tqqwv7ahk';
 const step = (draft: BuyBitcoinDraft | null) => nextBuyBitcoinStep(draft!);
@@ -167,6 +168,27 @@ describe('BTC-NATIVE-001 Bitcoin Address Book in the web chat (saved Bitcoin add
     const asked: BuyBitcoinOpen = { draft: { source: 'base', asset: 'USDC', amount: { kind: 'EXACT', value: '50' }, recipient: null, language: 'EN' }, field: 'recipient', openedAt: T };
     for (const reply of [savedOption(saved[0]!), 'ana e joao conta conjunta btc cold storage'])
       expect(buyBitcoinTurn(reply, asked, T + 1_000, { saved }), reply).toMatchObject({ kind: 'READY', input: { recipient: ADDRESS } });
+  });
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P03): `receiveOnly` is the FloFi embedded Bitcoin wallet, whose spending has no safe signature yet.
+  it('choosing a wallet FloFi cannot spend from adds one note after its address, in both languages; the question and every other choice stay as they were', () => {
+    const EN = 'FloFi cannot send or bridge from this Bitcoin wallet yet: to spend, export its key or use UniSat.';
+    const PT = 'A FloFi ainda não consegue enviar nem fazer bridge a partir desta carteira Bitcoin: para gastar, exporte a chave ou use a UniSat.';
+    const connected = [{ label: 'UniSat', address: LEGACY }, { label: 'FloFi Wallet', address: ADDRESS, receiveOnly: true }];
+    const asked = buyBitcoinTurn('Buy Bitcoin with 50 USDC on Base', null, T, { saved: connected });
+    expect(asked).toMatchObject({ kind: 'ASK', options: connected.map(savedOption), text: { EN: 'Which Bitcoin address should receive the BTC?', PT: 'Qual endereço Bitcoin deve receber o BTC?' } });
+    const open = asked.kind === 'ASK' ? asked.open : null;
+    const notes = (reply: string, saved: readonly SavedBitcoinAddress[]) => {
+      const turn = buyBitcoinTurn(reply, open, T + 1_000, { saved });
+      return turn.kind === 'READY' ? turn.notes : null;
+    };
+    const plain = notes(savedOption(connected[0]!), connected)!, told = notes(savedOption(connected[1]!), connected)!;
+    expect(plain.EN.join(' ')).not.toContain('cannot send or bridge');
+    expect(told.EN).toEqual([`BTC will be sent to the Bitcoin address ${ADDRESS}. Check it: a Bitcoin payment cannot be reversed.`, EN, ...plain.EN.slice(1)]);
+    expect(told.PT).toEqual([`O BTC será enviado ao endereço Bitcoin ${ADDRESS}. Confira: um pagamento em Bitcoin não pode ser revertido.`, PT, ...plain.PT.slice(1)]);
+    // The web chat answers with the address of the option picked, not its label.
+    expect(notes(ADDRESS, connected)).toEqual(told);
+    // The interface passes notes through its own translator: this one keeps the conversation's language on a Portuguese page, as the other notes do.
+    expect(translate('PT', EN)).toBe(EN);
   });
 });
 

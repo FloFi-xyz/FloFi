@@ -166,6 +166,8 @@ export function safeReturnPath(value: unknown): string {
   if (path.includes('//') || /%2e/i.test(path) || /(?:^|\/)\.{1,2}(?:\/|$)/.test(path)) return '/app';
   // BUILD-FLOFI-IDENTITY-RECOVERY-UX-001: the account's Sign-in methods page, exactly (a step-up returns there).
   if (path === '/account/sign-in-methods' || path === '/developers/console') return value;
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P09): the two pages outside /app that ask for a wallet, as exact values: no query, no fragment, nothing under them.
+  if (value === '/approve' || value === '/connections') return value;
   return /^\/(?:app|onboarding|board)(?:[/?]|$)/.test(value) ? value : '/app';
 }
 

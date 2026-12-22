@@ -81,7 +81,8 @@ export class CloakOperationError extends Error {}
  */
 export function preSignatureCode(cause: unknown, messageSigned = false): string {
   const message = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : '';
-  if (sdk.isWalletRejection(cause) || /^FLOFI_WALLET_REJECTED\b|\buser (?:rejected|denied|cancell?ed)\b/i.test(message)) return 'CLOAK_SIGNATURE_REJECTED';
+  // The SDK rethrows a deposit signer's error inside its own sentence ("Relay returned an error: …"), so the code is matched wherever it stands.
+  if (sdk.isWalletRejection(cause) || /\bFLOFI_WALLET_REJECTED\b|\buser (?:rejected|denied|cancell?ed)\b/i.test(message)) return 'CLOAK_SIGNATURE_REJECTED';
   // "Nothing was signed" holds only while no message signature left the wallet (a deposit's viewing-key or risk-quote message may have).
   if (!messageSigned && /\b(?:failed to fetch|networkerror|network request failed|load failed)\b/i.test(message)) return 'CLOAK_RELAY_UNREACHABLE';
   return 'CLOAK_OPERATION_REFUSED';
@@ -151,7 +152,7 @@ async function publicBalance(rpc: sdk.CloakRpc, owner: string, asset: PrivacyAss
 }
 
 // Both the picker and Review use the connected account's native balance or its exact source ATA.
-// The wallet must also keep Solana's minimum. External SPL deposits can require a lookup table and vault ATA.
+// The wallet must also keep Solana's minimum. SPL deposits can require a lookup table and vault ATA.
 async function depositFunding(account: CloakAccount, asset: PrivacyAsset, rpc: sdk.CloakRpc, signal: AbortSignal) {
   const mode = privacyWalletMode(account.session) ?? refuse('CLOAK_WALLET_DEPOSIT_UNSUPPORTED');
   const [balance, rent] = await Promise.all([
@@ -159,10 +160,14 @@ async function depositFunding(account: CloakAccount, asset: PrivacyAsset, rpc: s
     retryRead(() => depositRent(rpc, signal), signal),
   ]).catch(() => refuse('CLOAK_PUBLIC_BALANCE_UNAVAILABLE'));
   const externalFee = DEPOSIT_FEES_LAMPORTS + rent.accounts;
-  const networkFee = externalFee + (asset !== 'SOL' && mode === 'full' ? 2_039_280n + 5_000n + rent.table : 0n);
+  const fallback = asset === 'SOL' ? 0n : 2_039_280n + 5_000n + rent.table;
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P07): FloFi Wallet's Review counts the fallback when the wallet can pay it, and only then may the table be signed.
+  // With less SOL it keeps the ordinary route, which needs none of it.
+  const setup = mode === 'messages' && fallback > 0n && balance.lamports >= externalFee + fallback + rent.keep;
+  const networkFee = externalFee + (mode === 'full' || setup ? fallback : 0n);
   const remaining = balance.lamports - networkFee - rent.keep;
   if (remaining < 0n) refuse('CLOAK_NETWORK_FEE_UNAVAILABLE');
-  return { mode, balance, networkFee, externalFee, maximum: asset === 'SOL' ? remaining : balance.asset };
+  return { mode, balance, networkFee, externalFee, setup, maximum: asset === 'SOL' ? remaining : balance.asset };
 }
 
 const readFee = (rpc: sdk.CloakRpc, asset: PrivacyAsset, signal: AbortSignal) =>
@@ -208,7 +213,7 @@ export async function prepareOperation(account: CloakAccount, scan: AccountScan,
     case 'deposit': {
       if (intent.amount < MINIMUM_DEPOSIT[intent.asset]) refuse('CLOAK_DEPOSIT_BELOW_MINIMUM');
       const funding = await depositFunding(account, intent.asset, rpc(), signal);
-      const { mode, balance, networkFee, maximum } = funding;
+      const { mode, balance, networkFee, setup, maximum } = funding;
       externalFee = funding.externalFee;
       if (expectedMaximum !== undefined && expectedMaximum !== maximum) refuse('CLOAK_REVIEW_CHANGED');
       if (balance.asset < intent.amount) refuse('CLOAK_PUBLIC_BALANCE_INSUFFICIENT');
@@ -218,11 +223,15 @@ export async function prepareOperation(account: CloakAccount, scan: AccountScan,
         const { utxo, noteSalt } = await sdk.createRecoverableDepositUtxo({ amount: intent.amount, viewingKeyNk: nk, ownerUtxoKeypair: owner,
           mintAddress: sdk.toAddress(privacyMint(intent.asset)) });
         const commitment = (await sdk.computeUtxoCommitment(utxo)).toString(16).padStart(64, '0');
-        const review = { ...base, asset: intent.asset, amount: String(intent.amount), feeLimit: String(networkFee), commitment };
+        const review: ManagedDeposit = { ...base, asset: intent.asset, amount: String(intent.amount), feeLimit: String(externalFee), commitment, ...setup ? { setup } : {} };
         account.check();
         const { floFiDepositReview } = await import('../app/flofi-wallet-action');
         const receipt = await floFiDepositReview(review).catch(() => null);
-        if (!receipt) return refuse('CLOAK_WALLET_DEPOSIT_UNSUPPORTED');
+        if (!receipt) {
+          // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P07): a pause or an ended session is said as such, by the gate every other wallet's deposit asks.
+          const gate = await cloakExecutionGate(account.accountId, account.address).catch(() => null);
+          return refuse(gate && !gate.ok ? gate.code : 'CLOAK_WALLET_DEPOSIT_UNSUPPORTED');
+        }
         managed = { review, receipt, noteSalt };
       }
       plan = { ...base, kind: 'deposit', asset: intent.asset, amount: intent.amount, gross: intent.amount, protocolFee: 0n, networkFee, change: 0n,
@@ -397,7 +406,14 @@ export function walletSigner(account: CloakAccount, expiresAt: number, signing: 
     if (signing.deposit || depositPrompted) return deny('CLOAK_OUTCOME_UNKNOWN');
     await checkGate();
     signing.progress?.('message');
-    const [result] = await features['solana:signMessage'].signMessage({ account: session.account, message });
+    let result: { signedMessage?: Uint8Array; signature: Uint8Array } | undefined;
+    try { [result] = await features['solana:signMessage'].signMessage({ account: session.account, message }); }
+    catch (cause) {
+      // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P07): what FloFi Wallet refused before Privy was asked (still loading, sign in again) keeps its own code. A cancel
+      // and an unknown outcome are told by `preSignatureCode` and the journal, as for any wallet.
+      if (cause instanceof Error && /^FLOFI_WALLET_(?!REJECTED$|SIGNATURE_UNKNOWN$)[A-Z_]+$/.test(cause.message)) return deny(cause.message);
+      throw cause;
+    }
     signing.progress?.(signing.messageStage ?? 'registering');
     await checkGate();
     const signature = result?.signature;
@@ -420,7 +436,6 @@ export function walletSigner(account: CloakAccount, expiresAt: number, signing: 
       if (managed) {
         // Check the encrypted recovery note locally. The server independently checks its envelope, owner,
         // amount, output commitment and simulation, but deliberately cannot decrypt it.
-        // A lookup-table transaction (the SDK's self-funded fallback) is not a reviewed deposit: FloFi Wallet never signs it.
         const { parseTransaction, parseMessageV0 } = await import('@defi-workflow-engine/reference-compiler');
         let data: Uint8Array | undefined, legacy = false;
         try {
@@ -428,15 +443,35 @@ export function walletSigner(account: CloakAccount, expiresAt: number, signing: 
           legacy = (message[0]! & 0x80) === 0;
           data = legacy ? undefined : parseMessageV0(message).instructions.at(-1)?.data;
         } catch { data = undefined; }
-        if (legacy) return deny('CLOAK_LOOKUP_TABLE_REQUIRED');
+        const { signReviewedDeposit } = await import('../wallet/flofi-privy-signer');
+        // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P07): the server's refusal keeps its own code (the SDK would rethrow it as a relay error), a cancel is a cancel, and
+        // the wallet is said to be asked only when it is. Nothing signed left this signer, so the record ends "Not executed".
+        const sign = (stage: 'signing' | 'table') => signReviewedDeposit(managed.review, managed.receipt, transaction, checkPrompt,
+          () => signing.progress?.(stage), stage === 'table').catch((cause: unknown) => {
+          const code = cause instanceof Error ? cause.message : '';
+          if (code === 'FLOFI_WALLET_REJECTED') return deny('CLOAK_SIGNATURE_REJECTED');
+          if (code === 'FLOFI_WALLET_SIGNATURE_UNKNOWN') return deny('CLOAK_SIGNATURE_FAILED');
+          if (/^[A-Z][A-Z0-9_]{2,80}$/.test(code)) return deny(code);
+          throw cause;
+        });
+        if (legacy) {
+          // The SDK's own lookup table (its fallback when Cloak's relay cannot supply one), as other wallets sign it: once, only when this Review counted its cost.
+          if (!managed.review.setup || signing.table) return deny('CLOAK_LOOKUP_TABLE_REQUIRED');
+          claimPrompt(true);
+          const signed = await sign('table');
+          signing.returned = true;
+          signing.progress?.('signed');
+          await checkGate(account.address);
+          signing.table = true;
+          signing.progress?.('setup');
+          return signed;
+        }
         if (!data || data.length !== 581) return deny('CLOAK_WALLET_DEPOSIT_UNSUPPORTED');
         const note = await sdk.decryptCompactChainNote(data.slice(524), account.keys().nk, [managed.review.commitment]).catch(() => null);
         if (note?.noteSalt !== managed.noteSalt) return deny('CLOAK_WALLET_DEPOSIT_UNSUPPORTED');
-        const { signReviewedDeposit } = await import('../wallet/flofi-privy-signer');
         claimPrompt(false);
         const bound = depositBound();
-        signing.progress?.('signing');
-        const signed = await signReviewedDeposit(managed.review, managed.receipt, transaction, checkPrompt);
+        const signed = await sign('signing');
         signing.returned = true;
         signing.progress?.('signed');
         const validUntil = await bound;

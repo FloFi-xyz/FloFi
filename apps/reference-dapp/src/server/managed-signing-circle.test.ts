@@ -30,7 +30,7 @@ const { signingGate } = await import('../app/flofi-wallet-signing');
 const NOW = new Date('2026-11-13T12:00:00Z'), RUN = 'wfr_' + 'a'.repeat(26), CHAIN = 'eip155:8453';
 const value = <T,>(r: { ok: true; value: T } | { ok: false; code: string }): T => { if (!r.ok) throw new Error(r.code); return r.value; };
 
-async function setup() {
+async function setup(strategy: unknown = { version: 2, steps: [{ action: 'transfer', network: 'base', asset: 'USDC', amount: '1', recipient: '0x' + '2'.repeat(40) }] }) {
   const evm = createEvmDouble(8453, () => Math.floor(NOW.getTime() / 1000), { profile: BASE_MAINNET_SWAP });
   const circle = createCircleDouble(evm, { chainId: 8453 });
   const owner = await evmWallet(), address = owner.address.toLowerCase();
@@ -39,16 +39,16 @@ async function setup() {
   const transport: ChainTransport = guarded(CHAIN, 'read', 'MOCKED', circle.rpc);
   const deps: UserFundedDeps = { chains: [CHAIN], evm: c => c === CHAIN ? transport : null, bundler: c => c === CHAIN ? circle.bundler : null, solana: null, jupiter: null,
     now: () => NOW, circle: { chains: [CHAIN], price: async () => ({ ethUsd: 3_000n * 10n ** 8n, usdcUsd: null, observedAt: NOW.toISOString() }) } };
-  const c = composeWorkflow({ version: 2, steps: [{ action: 'transfer', network: 'base', asset: 'USDC', amount: '1', recipient: '0x' + '2'.repeat(40) }] });
+  const c = composeWorkflow(strategy as never);
   if (!c.ok) throw new Error(c.code);
   const req = requirementOf(c);
   if (!req.ok) throw new Error(req.code);
   const prepare = async () => value(await prepareGroup(deps, c, req.value, { runId: RUN, groupIndex: 0, strategy: 'EVM_OWNER_STEP', chain: CHAIN, feePayer: address, stepFrom: 0,
-    stepTo: 0, tokenGas: true, wallet: 'FLOFI_WALLET' })).prepared;
+    stepTo: c.steps.length - 1, tokenGas: true, wallet: 'FLOFI_WALLET' })).prepared;
   const prepared = await prepare();
   let stored: Prepared = prepared;
-  const loaded = (): CircleSigningRun => ({ run: { runId: RUN, mode: 'USER_FUNDED', state: 'RUNNING', currentStep: 0 },
-    groups: [{ groupIndex: 0, chain: CHAIN, feePayer: address, strategy: 'EVM_USER_OPERATION', state: 'PREPARED', stepFrom: 0, stepTo: 0,
+  const loaded = (): CircleSigningRun => ({ run: { runId: RUN, mode: 'USER_FUNDED', state: 'RUNNING', currentStep: 0, strategy: c.strategy, workflowHash: c.workflowHash },
+    groups: [{ groupIndex: 0, chain: CHAIN, feePayer: address, strategy: 'EVM_USER_OPERATION', state: 'PREPARED', stepFrom: 0, stepTo: c.steps.length - 1,
       validUntil: new Date(NOW.getTime() + 300_000), prepared: stored }] });
   const gateDeps: ManagedSigningDeps = { load: async () => loaded(), managed: (_e, a) => a.toLowerCase() === address,
     pendingNonce: async (_chain, a) => BigInt(String(await circle.rpc('eth_getTransactionCount', [a, 'pending']))), now: () => NOW.getTime() };
@@ -135,10 +135,32 @@ describe('FloFi Wallet + Circle: the gate re-derives every signature from the pr
     const c = facts(ctx.stored), typed = circleOperationTypedData(c, 8453, circleOperationOf(c, ctx.address));
     const operation = value(await resolve(ctx, { op: 'evm_sign_typed_data', address: ctx.address, typedData: typed, signing: ctx.context }));
     expect(operation).toMatchObject({ typedData: { kind: 'operation' } });
+    // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P08): the confirmation says what the operation moves, not only that it is one.
+    expect(operation.summary.lines).toEqual(expect.arrayContaining([{ label: 'You send', value: '1 USDC' }, { label: 'Payment 1', value: '1 USDC to 0x2222…2222' }]));
     expect(operation.attempt).toBe(`base-circle-gas:${RUN}:g0:${facts(ctx.stored).preparationId}:operation:${String(ctx.stored.userOpHash)}`);
     // The operation typed WITHOUT the upgrade's delegate (the bare marker, or no initCode) is another operation.
     expect(await resolve(ctx, { op: 'evm_sign_typed_data', address: ctx.address, typedData: { ...typed, message: { ...typed.message, initCode: '0x' } }, signing: ctx.context }))
       .toEqual({ ok: false, code: 'FLOFI_WALLET_NO_MATCHING_REVIEW' });
+  });
+  it('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P08): an operation of several steps states each one; one whose calls or workflow do not agree is never signed', async () => {
+    const recipient = '0x' + '2'.repeat(40);
+    const ctx = await setup({ version: 2, steps: [{ action: 'swap', network: 'base', inputAsset: 'USDC', outputAsset: 'WETH', amount: '3', slippageBps: 50 }, { action: 'transfer', network: 'base', asset: 'USDC', amount: '1', recipient }] });
+    ctx.set(value(consentCircleUpgrade(ctx.stored, NOW)) as Prepared);
+    ctx.set(value(await finalizeCircleAuthorization(ctx.deps, ctx.stored, await ctx.owner.signDigest(erc4337.eip7702AuthorizationHash(circleUpgradeAuthorization(facts(ctx.stored)))))) as Prepared);
+    ctx.set(value(await finalizeCirclePermit(ctx.deps, ctx.stored, await ctx.owner.signDigest(C.permitDigest(circlePermitOf(facts(ctx.stored), 8453, ctx.address))))) as Prepared);
+    const c = facts(ctx.stored), body = { op: 'evm_sign_typed_data', address: ctx.address, typedData: circleOperationTypedData(c, 8453, circleOperationOf(c, ctx.address)), signing: ctx.context };
+    const { summary } = value(await resolve(ctx, body)), shown = new Map(summary.lines.map(line => [line.label, line.value]));
+    expect(shown.get('Step 1')).toMatch(/^swap 3 USDC for at least 0\.\d+ WETH$/); expect(shown.get('You send')).toBe('1 USDC'); expect(shown.get('Payment 1')).toBe('1 USDC to 0x2222…2222');
+    // Every other part of the prepared group must say the same as the operation's own bytes, or nothing is signed.
+    const group = ctx.stored.group as { calls: Record<string, unknown>[]; steps: Record<string, unknown>[] }, stored = ctx.stored;
+    for (const changed of [{ ...group, calls: group.calls.map(call => call.kind === 'ERC20_TRANSFER' ? { ...call, amount: '2000000' } : call) }, { ...group, calls: group.calls.slice(0, -1) },
+      { ...group, steps: group.steps.slice(0, 1) }]) {
+      ctx.set({ ...stored, group: changed } as Prepared);
+      expect(await resolve(ctx, body)).toEqual({ ok: false, code: 'FLOFI_WALLET_NO_MATCHING_REVIEW' });
+    }
+    ctx.set(stored);
+    const parsed = parseSigningRequest(body)!, unnamed = { ...ctx.gateDeps, load: async (flow: never, id: string) => { const loaded = await ctx.gateDeps.load(flow, id) as CircleSigningRun; return { ...loaded, run: { ...loaded.run, workflowHash: '0x' + '0'.repeat(64) } }; } };
+    expect(await resolveManagedSigning(parsed.context, parsed.request, unnamed as ManagedSigningDeps)).toEqual({ ok: false, code: 'FLOFI_WALLET_NO_MATCHING_REVIEW' });
   });
   it('an expired preparation, a run that is not running, or a group not due is never signed', async () => {
     const ctx = await setup();

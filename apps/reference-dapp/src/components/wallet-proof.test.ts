@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deferred, HookHarness } from '../test-utils/hook-harness';
 import { AutomationOwnership, PROOF_CHECK_TIMEOUT_MS, sameWallet, useWalletProof, walletProofMessage } from './wallet-proof';
 import type { SolanaSession } from '../wallet/solana-wallet';
+import { translate } from '../i18n/translate';
+import { FLOFI_WALLET_MESSAGES } from '../wallet/flofi-signing';
 
 const f = vi.hoisted(() => ({ session: null as SolanaSession | null, connectWith: vi.fn(), choose: vi.fn(), signMessage: vi.fn(),
   challenge: vi.fn(), signIn: vi.fn(), status: vi.fn(), evmConnect: vi.fn(), evmStatus: vi.fn(), evmAccount: null as string | null,
@@ -136,6 +138,20 @@ describe('approval proof shares the operational wallet session', () => {
     expect(walletProofMessage('WALLET_SOLANA_SIGN_MESSAGE_UNSUPPORTED', 'solana')).toBe('Your Solana wallet cannot sign FloFi\'s sign-in message. Choose another Solana wallet.');
     for (const code of ['WALLET_REQUEST_FAILED', 'WALLET_SIGN_IN_FAILED', 'EVM_WALLET_NOT_FOUND', 'JUPITER_SOLANA_WALLET_REQUIRED'])
       expect(walletProofMessage(code, null)).not.toMatch(/[A-Z]{3,}_[A-Z]/);
+  });
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): the general sentences told a FloFi Wallet user to check or unlock a wallet that had said exactly what it needs.
+  it('says FloFi Wallet\'s own reason for its codes, whatever the network, in English and Portuguese', () => {
+    for (const namespace of ['eip155', 'solana', null] as const) for (const [code, message] of Object.entries(FLOFI_WALLET_MESSAGES)) {
+      if (code === 'FLOFI_WALLET_REJECTED') continue;
+      expect(walletProofMessage(code, namespace)).toBe(message);
+      expect(translate('PT', message), code).not.toBe(message);
+    }
+    expect(walletProofMessage('FLOFI_WALLET_SIGN_IN_REQUIRED', 'eip155')).toBe('Sign in to FloFi again in this browser to use your FloFi wallet. Nothing was signed.');
+    expect(translate('PT', walletProofMessage('FLOFI_WALLET_SIGN_IN_REQUIRED', 'solana'))).toBe('Entre no FloFi de novo neste navegador para usar sua carteira FloFi. Nada foi assinado.');
+    expect(translate('PT', walletProofMessage('FLOFI_WALLET_NOT_READY', 'solana'))).toContain('Sua carteira FloFi ainda está carregando nesta página.');
+    // A cancel is worded as for every wallet, and another wallet's failure keeps its own sentence.
+    expect(walletProofMessage('FLOFI_WALLET_REJECTED', 'eip155')).toBe(walletProofMessage('WALLET_REQUEST_REJECTED', 'eip155'));
+    expect(walletProofMessage('WALLET_REQUEST_FAILED', 'eip155')).toBe('The wallet request did not complete. Check your wallet and try again.');
   });
   it('does not treat a saved authenticated address as an operational signing permission', async () => {
     f.status.mockResolvedValue({ account: owner });

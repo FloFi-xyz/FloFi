@@ -16,6 +16,7 @@ import { AAVE_V3_BASE_SEPOLIA as p } from '@defi-workflow-engine/action-registry
 import { HookHarness } from '../test-utils/hook-harness';
 import { supplyModel, SUPPLY_OWNER } from '../../e2e/supply-fixtures';
 import { createSupplyService, type SupplyRecord, type SupplyService } from '../server/supply-service';
+import { OBSERVATION_DELAYS_MS } from '../domain/observation-schedule';
 
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 type Observed = { ok: true; value: SupplyRecord } | { ok: false; code: string };
@@ -190,9 +191,10 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: the lending request is f
     model.state.allowance = 10_000_000n;
     await authorized();
     wallet.awaiting = true;
-    f.nextObserve = [{ ok: false, code: 'SUPPLY_SERVICE_UNAVAILABLE' }];
+    // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): no read of the whole schedule answered (a single lost one no longer ends the follow, below).
+    f.nextObserve = Array.from({ length: OBSERVATION_DELAYS_MS.length + 1 }, () => ({ ok: false as const, code: 'SUPPLY_SERVICE_UNAVAILABLE' }));
     await act(() => store.execute());
-    expect(f.calls.observe).toBe(1);
+    expect(f.calls.observe).toBe(OBSERVATION_DELAYS_MS.length + 1);
     expect(store.error).toBe('SUPPLY_SUBMISSION_UNKNOWN_OBSERVE_EXISTING');
     expect(store.record?.attempts[0]).toMatchObject({ step: 'SUPPLY', state: 'PENDING', reconciled: false });
     expect(store.record?.attempts[0]?.transactionHash).toMatch(/^0x[0-9a-f]{64}$/);
@@ -209,10 +211,29 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: the lending request is f
     model.state.allowance = 10_000_000n;
     await authorized();
     wallet.awaiting = true;
-    f.nextObserve = [{ ok: false, code: 'SUPPLY_RPC_RATE_LIMITED' }];
+    f.nextObserve = Array.from({ length: OBSERVATION_DELAYS_MS.length + 1 }, () => ({ ok: false as const, code: 'SUPPLY_RPC_RATE_LIMITED' }));
     await act(() => store.execute());
     expect(store.error).toBe('SUPPLY_RPC_RATE_LIMITED');
     expect(store.record?.attempts[0]?.state).toBe('PENDING');
+  });
+
+  it('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): lost reads and a run the worker holds do not end the follow; an answer about the run does', async () => {
+    model.state.allowance = 10_000_000n;
+    await authorized();
+    wallet.awaiting = true; mineOnObserve();
+    f.nextObserve = [{ ok: false, code: 'SUPPLY_SERVICE_UNAVAILABLE' }, { ok: false, code: 'EXECUTION_BUSY' }];
+    await act(() => store.execute());
+    expect(store.record).toMatchObject({ verdict: 'RECONCILED', attempts: [{ step: 'SUPPLY', state: 'CONFIRMED', reconciled: true }] });
+    expect(store.error).toBeNull(); expect(sends()).toBe(1); expect(f.calls).toMatchObject({ begin: 1, handoff: 1, report: ['HASH'], failure: 0 });
+  });
+
+  it('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): an answer about the run itself still ends the follow at once', async () => {
+    model.state.allowance = 10_000_000n;
+    await authorized();
+    wallet.awaiting = true;
+    f.nextObserve = [{ ok: false, code: 'SUPPLY_TRANSACTION_MISMATCH' }];
+    await act(() => store.execute());
+    expect(f.calls.observe).toBe(1); expect(store.error).toBe('SUPPLY_TRANSACTION_MISMATCH');
   });
 });
 

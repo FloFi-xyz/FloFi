@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HookHarness, deferred } from '../test-utils/hook-harness';
-import { useSettlementSync } from './settlement-sync';
+import { useRunRecordSync, useSettlementSync, useVisiblePoll } from './settlement-sync';
 import { SETTLEMENT_SYNC_MS, type SettlementRecord } from '../domain/settlement-sync';
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 
@@ -59,5 +59,26 @@ describe('settlement sync', () => {
     read.mockResolvedValueOnce({ ok: true, value: run({ phase: 'IN_FLIGHT' }) });
     await tick(); expect(state.accepted).toEqual([]);
     read.mockResolvedValueOnce({ ok: false }); await tick(); expect(state.accepted).toEqual([]);
+  });
+});
+describe('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): one visible poll for every followed run', () => {
+  it('never reads twice at once, survives a read that throws, and ends with `due`', async () => {
+    let due = true; const pending = deferred<void>(), reads = vi.fn<(stopped: () => boolean) => Promise<void>>().mockReturnValueOnce(pending.promise).mockRejectedValueOnce(new Error('Failed to fetch')).mockResolvedValue(undefined);
+    const show = () => host.render(() => useVisiblePoll({ due, id: 'run-1', everyMs: 4_000, read: reads }));
+    show(); await vi.advanceTimersByTimeAsync(12_000); expect(reads).toHaveBeenCalledTimes(1); expect(reads.mock.calls[0]![0]()).toBe(false);
+    pending.resolve(); await vi.advanceTimersByTimeAsync(4_000); expect(reads).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(4_000); expect(reads).toHaveBeenCalledTimes(3);
+    // Another run, or none due: the read in flight is told, and nothing is read any more.
+    due = false; show(); expect(reads.mock.calls[2]![0]()).toBe(true); await vi.advanceTimersByTimeAsync(20_000); expect(reads).toHaveBeenCalledTimes(3);
+  });
+  it('a submitted request is re-read until its own record is final; a prepared, declined or finished one is not', async () => {
+    type Single = { id: string; verdict: string; attempt: { state: string } | null; journal: { entries: unknown[] } };
+    const single = (state: string, entries: number, verdict = 'PENDING'): Single => ({ id: 'jperp-1', verdict, attempt: { state }, journal: { entries: Array(entries).fill({}) } });
+    let shown = single('PENDING', 3); const answers = vi.fn(async () => ({ ok: true as const, value: single('CONFIRMED', 5, 'RECONCILED') }));
+    const show = () => host.render(() => useRunRecordSync<Single>({ record: shown, busy: () => false, epoch: () => 0, visible: () => shown.id, read: answers, accept: value => { shown = value; } }));
+    show(); await vi.advanceTimersByTimeAsync(SETTLEMENT_SYNC_MS); expect(shown).toMatchObject({ verdict: 'RECONCILED' });
+    show(); await vi.advanceTimersByTimeAsync(3 * SETTLEMENT_SYNC_MS); expect(answers).toHaveBeenCalledTimes(1);
+    for (const idle of [single('PREPARED', 2), single('CANCELLED', 3), single('EXPIRED', 4)]) { shown = idle; show(); await vi.advanceTimersByTimeAsync(2 * SETTLEMENT_SYNC_MS); }
+    expect(answers).toHaveBeenCalledTimes(1);
   });
 });

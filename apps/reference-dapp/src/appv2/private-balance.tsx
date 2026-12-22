@@ -24,6 +24,8 @@ import styles from './page.module.css';
 import { AssetPicker } from './asset-picker';
 import { Icon, paths } from './icons';
 import { TokenBrandIcon } from '../components/brand-icon';
+import { FLOFI_WALLET_MESSAGES } from '../wallet/flofi-signing';
+import { translate } from '../i18n/translate';
 import picker from './asset-picker.module.css';
 import entryStyles from './private-entry.module.css';
 import { revalidatePortfolio, useKeptPortfolio } from './portfolio-store';
@@ -345,6 +347,8 @@ function CloakPanel({ language, revision, prices, unlock, handoff }:
   </section>;
 }
 
+/** A sentence the product already says elsewhere, with the translation it already has. */
+const known = (text: string): [string, string] => [text, translate('PT', text)];
 const MESSAGES: Record<string, [string, string]> = {
   CLOAK_ACCOUNT_LOCKED: ['The private account is locked. Unlock it and try again.', 'A conta privada está bloqueada. Desbloqueie e tente de novo.'],
   CLOAK_BALANCE_UNAVAILABLE: ['The private balance is unavailable right now.', 'O saldo privado está indisponível agora.'],
@@ -448,11 +452,17 @@ const MESSAGES: Record<string, [string, string]> = {
   EXECUTION_PAUSE_CONFIGURATION_INVALID: ['New private operations are unavailable. Check History before trying again.', 'Novas operações privadas estão indisponíveis. Consulte o histórico antes de tentar novamente.'],
   CLOAK_UNAVAILABLE: ['Private operations are unavailable in this session. Sign in again.', 'Operações privadas indisponíveis nesta sessão. Entre de novo.'],
   CLOAK_FEE_UNAVAILABLE: ['Cloak’s current fee could not be read. Nothing was prepared.', 'Não foi possível ler a taxa atual do Cloak. Nada foi preparado.'],
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P07): what FloFi Wallet itself refused before it asked for a signature.
+  FLOFI_WALLET_NOT_READY: known('Your FloFi wallet is still loading in this page. Try again in a moment.'),
+  FLOFI_WALLET_SIGN_IN_REQUIRED: known(FLOFI_WALLET_MESSAGES.FLOFI_WALLET_SIGN_IN_REQUIRED),
+  FLOFI_WALLET_ACCOUNT_REQUIRED: known(FLOFI_WALLET_MESSAGES.FLOFI_WALLET_ACCOUNT_REQUIRED),
+  FLOFI_WALLET_ACCOUNT_MISMATCH: known(FLOFI_WALLET_MESSAGES.FLOFI_WALLET_ACCOUNT_MISMATCH),
+  FLOFI_WALLET_RATE_LIMITED: known('Too many reviews in a short time. Wait a few minutes and review again.'),
 };
 /** The stage a code belongs to, for the diagnostic line. Codes only: never values. */
 export function failureStage(code: string | null): [string, string] | null {
   if (!code) return null;
-  if (/^CLOAK_(SIGNATURE|WALLET_RESPONSE)/.test(code)) return ['Wallet signature', 'Assinatura da carteira'];
+  if (/^(?:CLOAK_(SIGNATURE|WALLET_RESPONSE)|FLOFI_WALLET_)/.test(code)) return ['Wallet signature', 'Assinatura da carteira'];
   if (/^CLOAK_(STORAGE|JOURNAL|ACCOUNT_CONTINUITY)/.test(code)) return ['This device', 'Este dispositivo'];
   if (/^CLOAK_(RPC|READS|TREE_UNAVAILABLE|NETWORK|POOL|SDK)/.test(code)) return ['Solana network read', 'Leitura da rede Solana'];
   if (/^CLOAK_(INDEX|SCAN)/.test(code)) return ['Cloak service', 'Serviço do Cloak'];
@@ -505,8 +515,9 @@ function Boundaries({ pt, overview = false }: { pt: boolean; overview?: boolean 
   </details>;
 }
 export function failure(code: string | null, pt: boolean) {
-  const known = code ? MESSAGES[code] : undefined;
-  return known ? known[pt ? 1 : 0] : pt ? 'Operação privada indisponível.' : 'Private operation unavailable.';
+  // FloFi Wallet signs Cloak's messages only where private mode is served for this session: its refusal of one means what CLOAK_UNAVAILABLE says.
+  const text = code ? MESSAGES[code === 'FLOFI_WALLET_MESSAGE_UNSUPPORTED' ? 'CLOAK_UNAVAILABLE' : code] : undefined;
+  return text ? text[pt ? 1 : 0] : pt ? 'Operação privada indisponível.' : 'Private operation unavailable.';
 }
 
 export const KIND_LABEL: Record<OperationIntent['kind'], [string, string]> = {

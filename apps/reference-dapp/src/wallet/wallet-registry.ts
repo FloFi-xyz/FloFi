@@ -66,7 +66,8 @@ export function orderWalletChoices(choices: readonly WalletChoice[], preference:
 export type WalletPreference = { readonly evm: string | null; readonly solana: string | null; readonly evmDisconnected: boolean; readonly solanaDisconnected: boolean };
 const PREFERENCE_KEY = 'flofi.wallet.preference.v1';
 const EMPTY: WalletPreference = Object.freeze({ evm: null, solana: null, evmDisconnected: false, solanaDisconnected: false });
-const KEY = /^[A-Za-z0-9][A-Za-z0-9 ._:-]{0,63}$/;
+// BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P09): "…" is in the name of one FloFi Solana wallet among several (flofi-wallet-sync.ts); without it that choice was forgotten at once.
+const KEY = /^[A-Za-z0-9][A-Za-z0-9 ._:…-]{0,63}$/;
 function storage(): Storage | null {
   try { return typeof window === 'undefined' ? null : window.localStorage ?? null; } catch { return null; }
 }

@@ -11,6 +11,8 @@ const provider = privacyProviders.cloak;
 const bytes = (value: string) => new TextEncoder().encode(value);
 const locked = (): never => { throw new Error('CLOAK_ACCOUNT_LOCKED'); };
 const stage = (code: string): never => { throw new Error(code); };
+/** The codes that name what stopped an unlock: Cloak's stages, and (BUILD-FLOFI-WALLET-PARITY-MASTER-001, P07) FloFi Wallet's own refusals. */
+const named = (cause: unknown): cause is Error => cause instanceof Error && /^(?:CLOAK|FLOFI_WALLET)_[A-Z_]+$/.test(cause.message);
 /** An unlocked account forgets its keys after this long without an operation. */
 export const UNLOCK_IDLE_MS = 10 * 60 * 1000;
 
@@ -27,7 +29,7 @@ async function walletKey(session: SolanaSession, check: () => void) {
       check();
       // FloFi Wallet reports a refusal as FLOFI_WALLET_REJECTED, which the SDK's classifier may not know.
       const rejected = sdk.isWalletRejection(cause) || cause instanceof Error && /^FLOFI_WALLET_REJECTED\b|user rejected|user denied/i.test(cause.message);
-      return stage(rejected ? 'CLOAK_SIGNATURE_REJECTED' : cause instanceof Error && /^CLOAK_[A-Z_]+$/.test(cause.message) ? cause.message : 'CLOAK_SIGNATURE_FAILED');
+      return stage(rejected ? 'CLOAK_SIGNATURE_REJECTED' : named(cause) && cause.message !== 'FLOFI_WALLET_SIGNATURE_UNKNOWN' ? cause.message : 'CLOAK_SIGNATURE_FAILED');
     }
     const decoded = base64ToBytes(encoded);
     const signature = decoded.slice();
@@ -193,6 +195,6 @@ export async function unlockCloakAccount(session: SolanaSession, accountId: stri
       lock: () => controller.abort() });
   } catch (cause) {
     controller.abort();
-    throw cause instanceof Error && /^CLOAK_[A-Z_]+$/.test(cause.message) ? cause : new Error('CLOAK_ACCOUNT_LOCKED');
+    throw named(cause) ? cause : new Error('CLOAK_ACCOUNT_LOCKED');
   } finally { secret?.fill(0); }
 }

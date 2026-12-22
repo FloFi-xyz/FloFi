@@ -3620,6 +3620,70 @@
     "app.appv2.visit-recovery": {
       "path": "apps/reference-dapp/src/appv2/visit-recovery.test.ts",
       "stage": "unit"
+    },
+    "app.appv2.wallet-card": {
+      "path": "apps/reference-dapp/src/appv2/wallet-card.test.tsx",
+      "stage": "unit"
+    },
+    "app.components.approval-bitcoin-bridge": {
+      "path": "apps/reference-dapp/src/components/approval-bitcoin-bridge.test.tsx",
+      "stage": "unit"
+    },
+    "app.components.approval-sign-in": {
+      "path": "apps/reference-dapp/src/components/approval-sign-in.test.tsx",
+      "stage": "unit"
+    },
+    "app.components.connections-panel": {
+      "path": "apps/reference-dapp/src/components/connections-panel.test.tsx",
+      "stage": "unit"
+    },
+    "app.components.dashboard.bitcoin-wallet": {
+      "path": "apps/reference-dapp/src/components/dashboard/bitcoin-wallet.test.tsx",
+      "stage": "unit"
+    },
+    "app.components.header-settings": {
+      "path": "apps/reference-dapp/src/components/header-settings.test.tsx",
+      "stage": "unit"
+    },
+    "app.components.product-workspace": {
+      "path": "apps/reference-dapp/src/components/product-workspace.test.tsx",
+      "stage": "unit"
+    },
+    "app.components.wallet-selector": {
+      "path": "apps/reference-dapp/src/components/wallet-selector.test.tsx",
+      "stage": "unit"
+    },
+    "app.privacy.flofi-wallet-standard": {
+      "path": "apps/reference-dapp/src/privacy/flofi-wallet-standard.test.ts",
+      "stage": "unit"
+    },
+    "app.server.managed-signing-perps": {
+      "path": "apps/reference-dapp/src/server/managed-signing-perps.test.ts",
+      "stage": "unit"
+    },
+    "app.state.account-wallet-restore": {
+      "path": "apps/reference-dapp/src/state/account-wallet-restore.test.tsx",
+      "stage": "unit"
+    },
+    "app.state.flofi-conversation-bitcoin": {
+      "path": "apps/reference-dapp/src/state/flofi-conversation-bitcoin.test.ts",
+      "stage": "unit"
+    },
+    "app.state.flofi-wallet-solana-stores": {
+      "path": "apps/reference-dapp/src/state/flofi-wallet-solana-stores.test.tsx",
+      "stage": "unit"
+    },
+    "app.state.public-swap-follow": {
+      "path": "apps/reference-dapp/src/state/public-swap-follow.test.tsx",
+      "stage": "unit"
+    },
+    "app.state.run-record-follow": {
+      "path": "apps/reference-dapp/src/state/run-record-follow.test.tsx",
+      "stage": "unit"
+    },
+    "reference-compiler.solana-message": {
+      "path": "packages/reference-compiler/test/solana-message.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -4020,7 +4084,8 @@
         "app.privacy.session.pg",
         "app.privacy.deposit-wallet-link.pg",
         "app.privacy.metamask-wallet-standard",
-        "app.domain.cloak-access-chat"
+        "app.domain.cloak-access-chat",
+        "app.privacy.flofi-wallet-standard"
       ],
       "gaps": [
         "Unit suites use isolated doubles: no wallet prompt, proof, relay submission or Mainnet settlement is exercised; owner financial acceptance is separate.",
@@ -4278,7 +4343,11 @@
         "app.app.flofi-wallet-delivery",
         "app.wallet.flofi-lending-transaction",
         "app.state.flofi-wallet-evm-stores",
-        "app.components.flofi-wallet-refusal-panels"
+        "app.components.flofi-wallet-refusal-panels",
+        "app.components.approval-sign-in",
+        "app.components.dashboard.bitcoin-wallet",
+        "app.server.managed-signing-perps",
+        "app.state.flofi-wallet-solana-stores"
       ],
       "gaps": [
         "Live Privy is unverified: the suites verify real ES256 access tokens with the official @privy-io/node SDK against a local key, and the browser suite uses the MOCKED loopback Privy stand-in (e2e/privy-emulator.ts). They certify FloFi's verification, linking, isolation and signing-gate rules, not Privy itself; docs/deploy/LIVE-VERIFICATION-PRIVY.md is the owner's live check.",
@@ -6392,7 +6461,14 @@
         "app.components.lending-settings-amount",
         "app.components.jupiter-live-amount",
         "app.components.typed-amount-plan",
-        "app.domain.typing-hold"
+        "app.domain.typing-hold",
+        "app.appv2.wallet-card",
+        "app.components.approval-bitcoin-bridge",
+        "app.components.approval-sign-in",
+        "app.components.connections-panel",
+        "app.components.header-settings",
+        "app.components.product-workspace",
+        "app.components.wallet-selector"
       ],
       "gaps": [
         "Browser profiles cover selected journeys; full accessibility audit, device matrix and language completeness remain acceptance gaps."
@@ -8994,7 +9070,8 @@
         "app.wallet.solana-wallet",
         "reference-executor.recovery",
         "reference-executor.restart.fork",
-        "reference-reconciler.evidence"
+        "reference-reconciler.evidence",
+        "reference-compiler.solana-message"
       ],
       "gaps": [
         "Injected test wallets do not certify browser extension hardware/user ceremonies or real signatures; production delegated signing is unavailable.",
@@ -10777,7 +10854,8 @@
         "app.state.router-store",
         "app.state.destination-wallets",
         "app.state.capability-probe",
-        "app.state.capability-snapshot"
+        "app.state.capability-snapshot",
+        "app.state.run-record-follow"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."
@@ -10817,7 +10895,8 @@
         "app.appv2.conversation-sync",
         "app.server.copilot-stream",
         "app.domain.bitcoin-send-chat",
-        "app.domain.bitcoin-bridge-chat"
+        "app.domain.bitcoin-bridge-chat",
+        "app.state.flofi-conversation-bitcoin"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity."
@@ -10946,7 +11025,9 @@
         "reference-compiler.compile.fork",
         "reference-compiler.jupiter",
         "reference-compiler.native-eth",
-        "reference-compiler.orca-mainnet-liquidity"
+        "reference-compiler.orca-mainnet-liquidity",
+        "app.state.flofi-wallet-solana-stores",
+        "app.state.public-swap-follow"
       ],
       "gaps": [
         "Public-wallet execution and live price/provider changes need separate acceptance; execution-boundary quote movement within the reviewed bounds is covered offline by BUILD-FLOFI-E2E-RELIABILITY-001 (superseding draft PR #137), not by mainnet evidence.",
@@ -10973,7 +11054,8 @@
         "app.server.solana-transfer-service",
         "reference-compiler.solana-transfer",
         "workflow-contracts.native-transfer",
-        "app.state.robinhood-transfer-store"
+        "app.state.robinhood-transfer-store",
+        "app.state.flofi-wallet-solana-stores"
       ],
       "gaps": [
         "Real recipient settlement and provider availability require separate acceptance; draft contracts do not establish executable destinations."
@@ -11008,7 +11090,9 @@
         "app.wallet.solana-wallet",
         "reference-executor.recovery",
         "reference-executor.restart.fork",
-        "reference-reconciler.evidence"
+        "reference-reconciler.evidence",
+        "app.components.product-workspace",
+        "app.state.account-wallet-restore"
       ],
       "gaps": [
         "Injected test wallets do not certify browser extension hardware/user ceremonies or real signatures; production delegated signing is unavailable.",
@@ -11067,7 +11151,9 @@
         "workflow-contracts.revision-state",
         "app.state.build-estimate",
         "app.state.workflow-store-batch-payment",
-        "app.state.workflow-store-amount-ready"
+        "app.state.workflow-store-amount-ready",
+        "app.state.public-swap-follow",
+        "app.state.run-record-follow"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",

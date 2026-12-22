@@ -11,7 +11,8 @@ import { dirname, join } from 'node:path';
 import { ARBITRUM_ONE, ETHEREUM_MAINNET, ROBINHOOD_CHAIN_MAINNET } from '@defi-workflow-engine/action-registry';
 import { embeddedWallets, floFiPrivyConfig, PRIVY_EVM_CHAINS, privyErrorCode, privyOwnSolanaWallets, signerDocument } from './privy-client';
 import { signerPolicy } from './signer-pages';
-import { createExportSession, floFiPrivyWalletIssue, privyCanSign, privyExportErrorCode, type FloFiPrivy, type PrivySigningReadiness } from './privy-context';
+import { createExportSession, floFiPrivyWalletIssue, floFiSignerIssue, privyCanSign, privyExportErrorCode, type FloFiPrivy, type PrivySigningReadiness } from './privy-context';
+import { markFloFiAccount } from '../wallet/flofi-wallet-channel';
 import { PRIVY_CONNECT_SOURCES } from './privy-hosts';
 
 describe('FloFi’s Privy configuration', () => {
@@ -92,6 +93,13 @@ describe('Privy errors and wallets', () => {
     expect(privyErrorCode(new Error('something odd 0xabc'))).toBe('PRIVY_REQUEST_FAILED');
     expect(privyErrorCode('weird', 'PRIVY_SIGN_IN_FAILED')).toBe('PRIVY_SIGN_IN_FAILED');
   });
+  it('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P05): reads a cancel through the error Privy wraps its Solana transaction screen in, and nothing else', () => {
+    const wrapped = (cause: unknown) => Object.assign(new Error('Failed to connect to wallet', { cause }), { privyErrorCode: 'transaction_failure' });
+    expect(privyErrorCode(wrapped(new Error('User exited the modal before submitting the transaction')))).toBe('PRIVY_USER_CANCELLED');
+    // Anything else may have signed: never a cancel, even with a word that means one elsewhere.
+    for (const cause of [new Error('transport'), new Error('The request was cancelled by the network'), new Error('User exited the modal before submitting the transaction twice'), 'User exited the modal before submitting the transaction', undefined])
+      expect(privyErrorCode(wrapped(cause)), String(cause)).not.toBe('PRIVY_USER_CANCELLED');
+  });
   it('names a login Privy refused because a session was still open (the real SDK’s own texts), never the generic failure', () => {
     // Texts of @privy-io/react-auth 3.51.0 (login, loginWithSiwe, the OAuth completion step).
     for (const text of ['Attempted to log in, but user is already logged in. Use a `link` helper instead.', 'User already authenticated',
@@ -158,6 +166,17 @@ describe('When FloFi may ask Privy to sign (issue #149)', () => {
     // EVM readiness never stands in for Solana's, nor the reverse.
     expect(privyCanSign(state({ evmWalletsReady: false }), 'solana', solana)).toBe(true);
     expect(privyCanSign(state({ solanaWalletsReady: false }), 'evm', evm)).toBe(true);
+  });
+  it('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): says why it cannot sign: Privy still loading, its session ended, or not this person’s wallet', () => {
+    const issue = (privy: FloFiPrivy | null) => floFiPrivyWalletIssue(privy, 'evm', evm), of = (patch: Partial<PrivySigningReadiness>) => ({ ...state(patch) } as unknown as FloFiPrivy);
+    expect(issue(of({ ready: false, authenticated: false, embedded: [] }))).toBe('FLOFI_WALLET_NOT_READY');
+    expect(issue(of({ authenticated: false, embedded: [] }))).toBe('FLOFI_WALLET_SIGN_IN_REQUIRED');
+    expect(issue(null)).toBe('FLOFI_WALLET_SIGN_IN_REQUIRED');
+    expect(issue(of({ embedded: [] }))).toBe('FLOFI_WALLET_ACCOUNT_MISMATCH');
+    // A wallet that is not a connected FloFi Wallet is never held by any of it.
+    expect(floFiSignerIssue('evm', evm)).toBeNull(); expect(floFiSignerIssue('solana', null)).toBeNull();
+    markFloFiAccount(evm.toLowerCase(), true);
+    try { expect(floFiSignerIssue('evm', evm)).toBe('FLOFI_WALLET_SIGN_IN_REQUIRED'); } finally { markFloFiAccount(evm.toLowerCase(), false); }
   });
   it('still needs the session, a wallet of the person’s own and, for Solana, Privy’s wallet object', () => {
     for (const patch of [{ ready: false }, { authenticated: false }, { embedded: [] }] as const) {

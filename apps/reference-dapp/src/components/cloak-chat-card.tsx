@@ -5,7 +5,7 @@
 import { PrivateSteps } from './cloak-workflow';
 import { useJupiter } from '../state/jupiter-store';
 import { useCloak } from '../privacy/holder';
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { usePrivateOperationRunning } from '../privacy/activity';
 import picker from '../appv2/asset-picker.module.css';
@@ -15,19 +15,59 @@ import { privateAgentQuestion, type CloakSeed } from '../domain/cloak-intent';
 import { BatchComposer, CloakAccessGuide, CloakFailure, OperationComposer, PrivateHoldings, UnlockButton, disclosure, useCloakAccess, useCloakEligibility } from '../appv2/private-balance';
 import { lockCloak, refreshCloak } from '../privacy/holder';
 
-// The public Send node remains unchanged. Only the supported symbol enters the local card. The modal keeps the public editor inert.
+/**
+ * Each time the browser would close a modal dialog (Escape, Android's back gesture) and no window above `element` takes the key: its close watchers where it has
+ * them, and Escape alone elsewhere. The asset selector inside is a dialog of its own, and FloFi Wallet's window prevents the key it handles.
+ */
+function onCloseRequest(element: HTMLDialogElement, ask: () => void): () => void {
+  const Watcher = (window as { CloseWatcher?: new () => EventTarget & { destroy(): void } }).CloseWatcher;
+  if (Watcher) {
+    let watcher = new Watcher();
+    // One watcher serves one request: the next is ready before this one is answered.
+    const answer = () => { watcher = new Watcher(); watcher.addEventListener('close', answer); ask(); };
+    watcher.addEventListener('close', answer);
+    return () => watcher.destroy();
+  }
+  const escape = (event: KeyboardEvent) => {
+    const target = event.target as Element | null, here = target === document.body ? !element.querySelector('dialog[open]') : target?.closest('dialog') === element;
+    if (event.key === 'Escape' && here) setTimeout(() => { if (!event.defaultPrevented) ask(); });
+  };
+  document.addEventListener('keydown', escape, true);
+  return () => document.removeEventListener('keydown', escape, true);
+}
+
+// The public Send node remains unchanged. Only the supported symbol enters the local card, and the public editor is inert meanwhile.
+// BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P07): a native modal covers FloFi Wallet's own window, which Privy draws in the page: from this card nothing could be
+// confirmed with it. The card is a non-modal dialog that keeps what a modal gives: its backdrop, the app behind inert, the focus inside and then given back.
 export function PrivateTransferDialog({ host, asset, language, close }: {
   host: HTMLElement; asset: NonNullable<CloakSeed['asset']>; language: 'EN' | 'PT'; close(): void;
 }) {
-  const pt = language === 'PT', dialog = useRef<HTMLDialogElement>(null), running = usePrivateOperationRunning();
-  const title = pt ? 'Enviar de forma privada' : 'Send privately';
-  useEffect(() => {
-    const element = dialog.current;
-    element?.showModal();
-    return () => { element?.close(); };
-  }, []);
-  return createPortal(<dialog data-appv2-layer="" ref={dialog} aria-label={title} className={picker.localDialog}
-    onKeyDown={event => event.stopPropagation()} onCancel={event => { event.preventDefault(); if (!running) close(); }}>
+  const pt = language === 'PT', dialog = useRef<HTMLDialogElement>(null), layer = useRef<HTMLDivElement>(null), running = usePrivateOperationRunning();
+  const title = pt ? 'Enviar de forma privada' : 'Send privately', leave = useRef(() => {});
+  leave.current = () => { if (!running) close(); };
+  useLayoutEffect(() => {
+    const element = dialog.current!, opener = document.activeElement;
+    element.show();
+    // Only what this card made inert is given back: the shell keeps parts of the app inert for its own reasons.
+    const behind = [...host.children].filter((child): child is HTMLElement => child instanceof HTMLElement && child !== layer.current && !child.inert);
+    for (const child of behind) child.inert = true;
+    const stop = onCloseRequest(element, () => leave.current());
+    // With the focus nowhere (FloFi Wallet's window just closed, or the dim was pressed) the editor behind still hears the page's keys, Delete and Escape included.
+    // They stop here, except while a window outside the app is open over the card: FloFi Wallet's hears them the same way.
+    const quiet = (event: KeyboardEvent) => {
+      if (event.target === document.body && ![...document.querySelectorAll('[role="dialog"]')].some(other => !host.contains(other))) event.stopPropagation();
+    };
+    document.addEventListener('keydown', quiet, true);
+    return () => {
+      stop();
+      document.removeEventListener('keydown', quiet, true);
+      for (const child of behind) child.inert = false;
+      element.close();
+      if (document.activeElement === document.body && opener instanceof HTMLElement) opener.focus({ preventScroll: true });
+    };
+  }, [host]);
+  return createPortal(<div ref={layer} className={picker.overApp}><dialog data-appv2-layer="" ref={dialog} aria-modal="true" aria-label={title} className={picker.localDialog}
+    onKeyDown={event => event.stopPropagation()}>
     <h2 className={styles.panelTitle}>{title}</h2>
     <p className={styles.note}>{pt
       ? 'Este envio usa seu saldo privado. O cartão público permanece no fluxo e pode ser executado separadamente. Remova-o se quiser apenas o envio privado.'
@@ -35,7 +75,7 @@ export function PrivateTransferDialog({ host, asset, language, close }: {
     <CloakChatCard seed={{ kind: 'transfer', asset }} language={language} transferOnly/>
     <button className={styles.outline} type="button" disabled={running} onClick={close}>
       {pt ? 'Voltar ao cartão público' : 'Back to public card'}</button>
-  </dialog>, host);
+  </dialog></div>, host);
 }
 
 export function CloakChatCard({ seed, language, transferOnly, edit }: { seed: CloakSeed; language: 'EN' | 'PT'; transferOnly?: boolean;

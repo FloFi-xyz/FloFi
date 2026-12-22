@@ -15,6 +15,7 @@ import { createPublicTestnetService, NATIVE_ETH, type PublicTestnetService } fro
 import { createRobinhoodMockChain, mockCatalogRuntime, type RobinhoodMockChain } from './robinhood-mainnet.test-harness';
 import { baseAsset, baseCatalog } from './base-mainnet.test-harness';
 import { integratedFeePlan, collectedFeeOf, reviewedFeeLeg } from '../platform-fee/integrated';
+import { resolveManagedSigning } from './managed-signing';
 
 const owner = '0x1111111111111111111111111111111111111111';
 const TREASURY = '0x52908400098527886E0F7030069857D2E4169EE7', treasury = TREASURY.toLowerCase();
@@ -39,6 +40,13 @@ function service(): PublicTestnetService {
     feePlan: async workflow => integratedFeePlan(ENV, workflow as never, { supported: true, now: clock }) });
 }
 const wallet = (tx: { from: string; to: string; data: string; value: string }) => chain.apply(tx);
+/** BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P08): FloFi Wallet's server gate for the run's current request (`patch`: another call), and what its confirmation says. */
+async function floFiWallet(s: PublicTestnetService, id: string, tx: { from: string; to: string; data: string; value: string; gas: string }, patch: { data?: string; value?: bigint } = {}) {
+  const result = await resolveManagedSigning({ flow: 'base-swap', runId: id }, { ecosystem: 'evm', tx: { from: tx.from, to: tx.to, data: patch.data ?? tx.data, value: patch.value ?? BigInt(tx.value), gas: BigInt(tx.gas),
+    chainId: 8453n, nonce: 0n, maxFeePerGas: 1n, maxPriorityFeePerGas: 1n } }, { load: async () => s.load(id), managed: (_ecosystem, address) => address === owner, pendingNonce: async () => 0n,
+    fees: async () => ({ maxFeePerGas: 1n, maxPriorityFeePerGas: 1n }), now: () => clock });
+  return result.ok ? Object.fromEntries(result.value.summary.lines.map(line => [line.label, line.value])) : result.code;
+}
 beforeEach(() => {
   clock = T0; resetEnv();
   catalog = baseCatalog();
@@ -60,6 +68,9 @@ describe('EVM (EOA) swap with the integrated FloFi platform fee', () => {
     // The allowance covers the swap and the fee: exactly the gross budget, never unlimited.
     expect(approval.tx.data).toBe('0x095ea7b3' + UNI.router.slice(2).padStart(64, '0') + (100_000_000n).toString(16).padStart(64, '0'));
     expect(approval.attempt.authorizedInput).toBe('100000000');
+    // FloFi Wallet signs that same approval; one of the net amount, or of a unit more, is not the reviewed request.
+    expect(await floFiWallet(s, id, approval.tx)).toMatchObject({ Approve: '100 USDC', Spender: UNI.router, For: 'Swap USDC → cbBTC' });
+    for (const amount of [99_200_000n, 100_000_001n]) expect(await floFiWallet(s, id, approval.tx, { data: approval.tx.data.slice(0, -64) + amount.toString(16).padStart(64, '0') })).toBe('FLOFI_WALLET_NO_MATCHING_REVIEW');
     s.report(id, approval.attempt.attemptId, { kind: 'HASH', txHash: wallet(approval.tx) });
     expect((await s.observe(id)).attempts.at(-1)?.state).toBe('CONFIRMED');
     clock += 5_000;
@@ -68,6 +79,8 @@ describe('EVM (EOA) swap with the integrated FloFi platform fee', () => {
     expect(swap.tx).toMatchObject({ to: UNI.router, value: '0x0' });
     // multicall(deadline, [exactInputSingle(net), pull(USDC, fee), sweepToken(USDC, fee, treasury)])
     expect(swap.tx.data).toContain('f2d5d56b'); expect(swap.tx.data).toContain('df2ab5bb'); expect(swap.tx.data).toContain(treasury.slice(2));
+    // Its confirmation states the whole debit, with FloFi's fee named inside it: what the owner's balance then loses.
+    expect(await floFiWallet(s, id, swap.tx)).toMatchObject({ 'You pay': '100 USDC', 'FloFi fee (included)': '0.8 USDC' });
     s.report(id, swap.attempt.attemptId, { kind: 'HASH', txHash: wallet(swap.tx) });
     const done = await s.observe(id);
     expect(done.divergence).toBeUndefined();
@@ -85,6 +98,8 @@ describe('EVM (EOA) swap with the integrated FloFi platform fee', () => {
     s.review(id, q.manifestHash);
     const begun = await s.begin(id, owner);
     expect(begun.tx).toMatchObject({ to: UNI.router, value: '0x' + (10n ** 15n).toString(16) });
+    expect(await floFiWallet(s, id, begun.tx)).toMatchObject({ 'You pay': '0.001 ETH', 'FloFi fee (included)': '0.000008 ETH' });
+    expect(await floFiWallet(s, id, begun.tx, { value: 992_000_000_000_000n })).toBe('FLOFI_WALLET_NO_MATCHING_REVIEW');
     const before = chain.state.native.get(owner)!, treasuryBefore = chain.state.native.get(treasury) ?? 0n;
     s.report(id, begun.attempt.attemptId, { kind: 'HASH', txHash: wallet(begun.tx) });
     const done = await s.observe(id);
@@ -103,6 +118,10 @@ describe('EVM (EOA) swap with the integrated FloFi platform fee', () => {
     // The new quote has no leg: the whole amount goes to the swap and the fee is not charged.
     expect(s.load(id).quote).toMatchObject({ amountIn: '1000000000000000' });
     expect(s.load(id).quote.platformFee).toBeUndefined();
+    // Without a fee the confirmation names none, and the amount paid is the amount swapped.
+    s.review(id, s.load(id).quote.manifestHash);
+    const free = await floFiWallet(s, id, (await s.begin(id, owner)).tx) as Record<string, string>;
+    expect(free['You pay']).toBe('0.001 ETH'); expect(free).not.toHaveProperty('FloFi fee (included)');
     resetEnv();
     const t = service(), other = (await t.prepare(swapWorkflow(ETH, ref(usdc), '1000000000000000'))).quote.executionId;
     t.review(other, t.load(other).quote.manifestHash);

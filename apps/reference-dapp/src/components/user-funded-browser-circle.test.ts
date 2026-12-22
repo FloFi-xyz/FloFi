@@ -182,6 +182,16 @@ describe('P05: what the page hands FloFi Wallet for a workflow run\'s own groups
     await expect(signSolanaGroup('C4o8DvwfiPWCQPPH4AfDLBtG7vbCixVKYdwj1S4pDrty', ['AQID'], RUN)).rejects.toThrow('SOLANA_WALLET_SESSION_REQUIRED');
     expect(bound.log).toEqual([]);
   });
+  it('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P09): the connected wallet is used by its name when this browser remembers no choice; without either nothing is asked', async () => {
+    const target = { name: 'wallet' };
+    bound.solana = null; bound.session = { account: { address: SOLANA_OWNER }, wallet: target };
+    expect((await walletProfile(null, [], true, 'FloFi Wallet')).solana).toEqual({ wallet: 'FLOFI_WALLET', signMultiple: false, nonceAccounts: 0 });
+    expect(await signSolanaGroup(SOLANA_OWNER, ['AQID'], RUN, 'FloFi Wallet')).toEqual(['signed:AQID']);
+    expect(bound.log).toEqual([[target, { flow: 'solana-batch-payment', runId: RUN }], ['sign', ['AQID']]]);
+    // An unknown wallet promises nothing, exactly as before.
+    expect((await walletProfile(null, [], true)).solana).toEqual({ wallet: 'WALLET_STANDARD', signMultiple: false, nonceAccounts: 0 });
+    await expect(signSolanaGroup(SOLANA_OWNER, ['AQID'], RUN)).rejects.toThrow('SOLANA_WALLET_SESSION_REQUIRED');
+  });
   it('FloFi Wallet is recognized by every name it lists (an account with several Solana addresses names each one)', async () => {
     const profileOf = async (name: string | null) => { bound.solana = name; return (await walletProfile(null, [], true)).solana; };
     for (const name of ['FloFi Wallet', 'FloFi Wallet 2CER…mCzb']) expect(await profileOf(name), name).toEqual({ wallet: 'FLOFI_WALLET', signMultiple: false, nonceAccounts: 0 });

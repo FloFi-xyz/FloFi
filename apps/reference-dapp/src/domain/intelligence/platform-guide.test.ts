@@ -41,6 +41,16 @@ describe('platform guide', () => {
     expect(matchPlatformTopic('envia 10 USDC para 0x1111111111111111111111111111111111111111')).toBeNull();
     expect(matchPlatformTopic('quero mandar 5 USDC para minha carteira')).toBeNull();
   });
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): the signed-in account's own wallet is a wallet too, asked for by its name.
+  it('names FloFi Wallet first when asked how to connect a wallet, and recognizes its name, in both languages and on every surface', () => {
+    for (const question of ['how do I connect my FloFi Wallet?', 'can I use FloFi Wallet?', 'I want to link my FloFi wallet', 'Como conecto a FloFi Wallet?', 'Quero usar minha FloFi Wallet', 'posso usar a FloFi Wallet?'])
+      expect([question, matchPlatformTopic(question)]).toEqual([question, 'CONNECT_WALLET']);
+    expect(matchPlatformTopic('envia 5 USDC para minha FloFi Wallet')).toBeNull();
+    for (const surface of ['WEB', 'TELEGRAM', 'WHATSAPP', 'MCP'] as const) {
+      expect(platformAnswer('CONNECT_WALLET', 'EN', surface).text).toMatch(/^Use Connect wallet in FloFi and choose your wallet: FloFi Wallet \(yours when you sign in to a FloFi account\), Phantom \(Solana or EVM\), MetaMask, /);
+      expect(platformAnswer('CONNECT_WALLET', 'PT', surface).text).toMatch(/^Use Conectar carteira na FloFi e escolha sua carteira: FloFi Wallet \(a sua, quando você entra em uma conta FloFi\), Phantom \(Solana ou EVM\), MetaMask, /);
+    }
+  });
   it('never applies a change outside the web app, and every answer is complete in both languages', () => {
     for (const topic of PLATFORM_TOPICS) for (const language of ['EN', 'PT'] as const) {
       const answer = platformAnswer(topic, language, 'TELEGRAM');

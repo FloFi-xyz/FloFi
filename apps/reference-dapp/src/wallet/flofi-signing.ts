@@ -79,6 +79,12 @@ export const SIGNING_FLOWS = Object.freeze({
   // Solana mainnet lending and Orca Whirlpools liquidity: one v0 transaction each. Orca's Devnet runs share `orcalp-`, so its flow is explicit too.
   'kamino-lending': { ecosystem: 'solana', run: /^kamino-[a-f0-9]{32}$/ },
   'jupiter-lend': { ecosystem: 'solana', run: /^jlend-[a-f0-9]{32}$/ },
+  /**
+   * BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P02): Jupiter Perps, opening (or adding to) a position and closing one in full. Jupiter builds the
+   * transaction and its API signer signs it first: the request carries the prepared wire bytes with that signature in the third slot (compared byte for
+   * byte, never re-signed). The owner's slot is the only one FloFi Wallet fills; the keeper's stays empty for Jupiter's execute endpoint.
+   */
+  'jupiter-perps': { ecosystem: 'solana', run: /^jperp-[a-f0-9]{32}$/ },
   'orca-liquidity-mainnet': { ecosystem: 'solana', run: /^orcalp-[a-f0-9]{32}$/ },
   'base-circle-gas': { ecosystem: 'evm', run: /^wfr_[a-z2-7]{26}$/ },
   'arbitrum-circle-gas': { ecosystem: 'evm', run: /^wfr_[a-z2-7]{26}$/ },
@@ -114,7 +120,7 @@ export function backendFlowOf(flow: string): string {
  * A workflow run's own group (`isWorkflowGroupFlow`) has no such row: it is read from the tenant's run store and signed only as that run prepared it.
  */
 export const requiresDeliveryRow = (flow: string): boolean => isSigningFlow(flow) && (isExplicitSigningFlow(flow) || flow.endsWith('-aave')
-  || flow === 'kamino-lending' || flow === 'jupiter-lend');
+  || flow === 'kamino-lending' || flow === 'jupiter-lend' || flow === 'jupiter-perps');
 
 /** Which reviewed FloFi run a signing request belongs to. Carries no authority: the server resolves and checks it. */
 export type SigningContext = { readonly flow: string; readonly runId: string };
@@ -206,7 +212,7 @@ export const FLOFI_WALLET_MESSAGES = Object.freeze({
   FLOFI_WALLET_REJECTED: 'You cancelled the request in FloFi Wallet. Nothing was signed.',
   FLOFI_WALLET_NO_MATCHING_REVIEW: 'FloFi Wallet found no reviewed FloFi strategy that matches this request, so it signed nothing.',
   FLOFI_WALLET_FLOW_NOT_SUPPORTED: 'FloFi Wallet can\'t sign this action yet — use MetaMask, Phantom or Solflare.',
-  FLOFI_WALLET_REVIEW_EXPIRED: 'This Review has expired. Simulate again before you sign.',
+  FLOFI_WALLET_REVIEW_EXPIRED: 'This Review has expired, so nothing was sent. Simulate again before you sign.',
   FLOFI_WALLET_REVIEW_EXPIRING: 'This Review expires in a few seconds, too soon to confirm it in your wallet. Simulate again, then Authorize. Nothing was signed.',
   FLOFI_WALLET_EXECUTION_NOT_ENABLED: 'FloFi does not send real transactions on this network right now, so FloFi Wallet signed nothing.',
   FLOFI_WALLET_REVIEW_UNAVAILABLE: 'FloFi Wallet could not load the Review right now. Nothing was signed. Try again shortly.',
@@ -271,6 +277,9 @@ export function floFiRefusalCode(cause: unknown): FloFiWalletCode | null {
   const error = cause as { code?: unknown; message?: unknown } | null | undefined, code = error?.message;
   return (error?.code === 4100 || error?.code === 4200) && typeof code === 'string' && PRE_SIGNATURE_CODES.has(code) && floFiWalletMessage(code) ? code as FloFiWalletCode : null;
 }
+/** The code a Solana store shows when FloFi Wallet returned no signature: that wallet's own sentence, never the general one. Null for any other failure. */
+export const floFiWalletCodeOf = (cause: unknown): FloFiWalletCode | null =>
+  cause instanceof Error && cause.message.startsWith('FLOFI_WALLET_') && floFiWalletMessage(cause.message) ? cause.message as FloFiWalletCode : null;
 /** The person declined in FloFi Wallet before pressing Sign (the only failure that maps to EIP-1193 4001). */
 export const REJECTED_CODE = 'FLOFI_WALLET_REJECTED';
 export type SigningFailure = 'rejected' | 'refused' | 'unknown';

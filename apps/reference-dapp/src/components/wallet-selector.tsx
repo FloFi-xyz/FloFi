@@ -7,16 +7,17 @@
  * the chosen wallet after this resolves.
  *
  * BUILD-FLOFI-AUTH-WALLETS-001: when the signed-in FloFi account holds managed wallets, FloFi Wallet is listed next to the detected wallets
- * (one entry per address, with its lock state) and the provider keeps those entries in step with the account. Choosing it is as explicit as
- * choosing any other wallet. The provider also mounts the "Continue in FloFi Wallet" prompt. Never inside an embedding frame.
+ * (one entry per address, with the same status as any other) and the provider keeps those entries in step with the account. Choosing it is as
+ * explicit as choosing any other wallet. The provider also mounts the "Continue in FloFi Wallet" prompt. Never inside an embedding frame.
  */
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { usePathname } from 'next/navigation';
 import { evmWalletEntries, incompatibleWalletMessage, requestEvmAnnouncements, subscribeEvmDiscovery } from '../wallet/evm-discovery';
 import { solanaWalletChoices, subscribeSolanaDiscovery, type SolanaWalletChain } from '../wallet/solana-wallet';
 import { useLocale } from '../i18n/locale';
 import { ECOSYSTEM_LABEL, orderWalletChoices, undetectedWallets, walletPreference, WALLET_ECOSYSTEMS, type WalletChoice, type WalletEcosystem } from '../wallet/wallet-registry';
 import { isFloFiWalletChoice, syncFloFiWallets } from '../wallet/flofi-wallet-sync';
-import { FloFiWalletContinue, useFloFiWallet } from './flofi-wallet-continue';
+import { FloFiWalletContinue, signInHref, useFloFiSignInOffered } from './flofi-wallet-continue';
 
 export type WalletSelectorRequest = { readonly ecosystems?: readonly WalletEcosystem[]; readonly title?: string;
   /** The Solana cluster the caller will connect on; only wallets that can connect and sign there are offered. */
@@ -87,9 +88,8 @@ function WalletSelectorDialog({ request, onSettle, embedded }: { request: Pendin
   const [detected, setDetected] = useState<WalletChoice[]>(() => detectedWalletChoices(request.ecosystems, request.solanaChain));
   const [incompatible, setIncompatible] = useState<string | null>(null);
   const remembered = walletPreference();
-  const floFi = useFloFiWallet();
-  /** FloFi Wallet's state as the selector shows it: unlocked or locked when its window reported it, else that it opens on Authorize. */
-  const floFiStatus = floFi.lock === 'unlocked' ? 'Unlocked' : floFi.lock === 'locked' ? 'Locked' : 'Opens on Authorize';
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): with no wallet here and nobody signed in (the server's answer), signing in is also a way to have one.
+  const signInOffered = useFloFiSignInOffered(!embedded), pathname = usePathname();
   useEffect(() => {
     const refresh = () => {
       setDetected(previous => {
@@ -143,17 +143,18 @@ function WalletSelectorDialog({ request, onSettle, embedded }: { request: Pendin
         <h3 id={detectedId} className="wallet-selector-group">{tr("Detected")}</h3>
         {detected.length ? <ul ref={list} className="wallet-selector-list" onKeyDown={move}>
           {detected.map(choice => { const managed = isFloFiWalletChoice(choice); return <li key={choice.id}>
-            <button type="button" className="wallet-option" data-wallet-option="" data-ecosystem={choice.ecosystem} data-flofi-wallet={managed ? floFi.lock : undefined}
+            <button type="button" className="wallet-option" data-wallet-option="" data-ecosystem={choice.ecosystem}
               aria-label={tr('{0} on {1}', choice.name, ECOSYSTEM_LABEL[choice.ecosystem])}
-              aria-description={managed ? tr('Your FloFi account wallet. You confirm every signature in the FloFi Wallet window.') : undefined} onClick={() => onSettle(choice)}>
+              aria-description={managed ? tr('Your FloFi account wallet. You confirm each request on its own screen before it is signed.') : undefined} onClick={() => onSettle(choice)}>
               <WalletMark icon={choice.icon}/>
               <span className="wallet-option-text"><strong>{choice.name}</strong><small>{ECOSYSTEM_LABEL[choice.ecosystem]}</small></span>
-              <span className="wallet-option-status">{tr(managed ? floFiStatus : remembered[choice.ecosystem] === choice.key ? 'Last used' : 'Detected')}</span>
+              <span className="wallet-option-status">{tr(remembered[choice.ecosystem] === choice.key ? 'Last used' : 'Detected')}</span>
             </button>
           </li>; })}
         </ul> : <p className="wallet-selector-empty" role="status">{tr(incompatible ?? (embedded
           ? 'No compatible wallet is available inside this chat. This host or wallet does not expose a signer here. Nothing was authorized. Opening FloFi is an optional external fallback.'
-          : 'No wallet detected in this browser. Install or enable a wallet extension, then refresh.'))}</p>}
+          : signInOffered ? 'No browser wallet found. Sign in to use your FloFi wallet, or install a wallet extension and refresh.'
+          : 'No wallet detected in this browser. Install or enable a wallet extension, then refresh.'))}{signInOffered && !incompatible && <> <a className="secondary" href={signInHref(pathname)}>{tr('Sign in')}</a></>}</p>}
       </section>
       {others.length > 0 && <section aria-labelledby={otherId}>
         <h3 id={otherId} className="wallet-selector-group">{tr("Other wallets")}</h3>

@@ -100,7 +100,7 @@ async function certify(context: SigningContext, run: Run, tx: EvmTx, now: number
   // No other kind of request is ever signed for these flows.
   for (const ecosystem of ['evm-typed-data', 'evm-authorization'] as const)
     expect(await resolveManagedSigning(context, { ecosystem, address: owner, typedData: {}, authorization: {} } as never, dep(run, owner, now))).toEqual(NO_MATCH);
-  expect(await resolveManagedSigning(context, { ecosystem: 'solana', message: Uint8Array.from([1]) }, dep(run, owner, now))).toEqual(NO_MATCH);
+  expect(await resolveManagedSigning(context, { ecosystem: 'solana', message: Uint8Array.from([1]), wire: Uint8Array.from([1]) }, dep(run, owner, now))).toEqual(NO_MATCH);
   return { lines: Object.fromEntries(summary.lines.map(line => [line.label, line.value])), action: summary.action, attempt };
 }
 
