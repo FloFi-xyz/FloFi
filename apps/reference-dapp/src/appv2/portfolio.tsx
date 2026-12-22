@@ -9,7 +9,7 @@ import type { ShellView } from '../components/app-shell';
 import type { DashboardOverview } from '../components/dashboard/dashboard-view';
 import { PositionResults, read as readPositions } from '../components/dashboard/defi-positions';
 import { openAccount } from './account-dialog';
-import { formatUsd, useSharedPortfolio } from './portfolio-store';
+import { formatUsd, useSharedPortfolio, watchPortfolio } from './portfolio-store';
 import { formatObservedAt, formatTokenAmount, holdingKey, partialValuation, portfolioSummary, priceObservedAt, shortAddress, sumUsd, type PortfolioHolding } from '../domain/wallet-portfolio';
 import { positionsWalletKey, type DefiPosition, type PositionScan, type PositionWallet } from '../domain/defi-positions';
 import { lendingPositionKey } from '../domain/solana-lending-positions';
@@ -45,7 +45,8 @@ function usePositions(evm: string | null, solana: string | null, chosen: string 
   useEffect(() => {
     const changed = () => setVersion(value => value + 1);
     window.addEventListener(WALLET_PROOF_CHANGED, changed);
-    return () => window.removeEventListener(WALLET_PROOF_CHANGED, changed);
+    const stop = watchPortfolio(settled => { if (settled) changed(); });
+    return () => { stop(); window.removeEventListener(WALLET_PROOF_CHANGED, changed); };
   }, []);
   // Wait for connector restoration before starting a scan. Discard both reads on wallet or session changes.
   const { conversationScope } = useProductBootstrap();

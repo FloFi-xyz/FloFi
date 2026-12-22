@@ -8,10 +8,11 @@
  * the buttons stay visible but disabled, with the reason; nothing is estimated.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { samePortfolioWallet, shortcutPortfolio } from '../appv2/portfolio-store';
+import { samePortfolioWallet, shortcutPortfolio, useKeptPortfolio } from '../appv2/portfolio-store';
 import { amountBalance, amountShortcuts, amountSource, feeOnTopFor, NATIVE_FEE_RESERVE, relativeShortcut, shortcutFigure, workflowTouches, type AmountShortcut, type AmountShortcutKey,
   type AwaitingAmount } from '../domain/amount-shortcuts';
 import { networkCatalogsVersion, subscribeNetworkCatalogs } from '../domain/asset-catalogs';
+import type { WalletPortfolio } from '../domain/wallet-portfolio';
 import type { Workflow } from '../domain/initial-workflow';
 import { networkOfCopilot } from '../domain/network-registry';
 import { ensureNetworkCatalog } from '../state/asset-catalog-store';
@@ -40,26 +41,38 @@ export function AmountShortcuts({ request, evm, solana, workflow, disabled, stil
   const owner = source ? source.ecosystem === 'evm' ? evm : solana : null;
   // A step already in the workflow spends or delivers this asset here: today's balance says nothing about this step (no shortcut at all).
   const follows = useMemo(() => source ? workflowTouches(workflow, source) : true, [source, workflow]);
-  const [read, setRead] = useState<Read>({ status: 'loading' });
+  // Follow the same wallet snapshot as an open Canvas card. A change of snapshot
+  // reuses the already completed read, never a request per question.
+  const kept = useKeptPortfolio();
+  const snapshot = source && owner && kept.portfolio && samePortfolioWallet(kept.portfolio, source.ecosystem, owner)
+    ? kept.portfolio : null;
+  const scope = JSON.stringify([owner, asset, network]);
+  const currentScope = useRef(scope); currentScope.current = scope;
+  const [answer, setAnswer] = useState<{ scope: string; value: Read } | null>(null);
   const [changed, setChanged] = useState(false), [working, setWorking] = useState(false);
   const readAt = useRef(0), alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const interpret = useCallback((portfolio: WalletPortfolio | null): Read => {
+    if (!source || !owner) return { status: 'unavailable', reason: 'wallet' };
+    if (!portfolio || !samePortfolioWallet(portfolio, source.ecosystem, owner)) return { status: 'unavailable', reason: 'balance' };
+    const balance = amountBalance(portfolio, source);
+    return balance.kind === 'READY' ? { status: 'ready', units: balance.units, observedAt: balance.observedAt }
+      : { status: 'unavailable', reason: 'balance' };
+  }, [source, owner]);
+  const read: Read = snapshot ? interpret(kept.failed ? null : snapshot) : answer?.scope === scope ? answer.value : { status: 'loading' };
   const load = useCallback(async (fresh: number): Promise<Read> => {
     if (!source || !owner) return { status: 'unavailable', reason: 'wallet' };
     const portfolio = await shortcutPortfolio(evm, solana, source.ecosystem, fresh).catch(() => null);
-    if (!portfolio || !samePortfolioWallet(portfolio, source.ecosystem, owner)) return { status: 'unavailable', reason: 'balance' };
-    const balance = amountBalance(portfolio, source);
     readAt.current = Date.now();
-    return balance.kind === 'READY' ? { status: 'ready', units: balance.units, observedAt: balance.observedAt }
-      : { status: 'unavailable', reason: 'balance' };
-  }, [source, owner, evm, solana]);
+    return interpret(portfolio);
+  }, [source, owner, evm, solana, interpret]);
   useEffect(() => {
     if (follows) return;
     let live = true;
-    setRead({ status: 'loading' }); setChanged(false);
-    void load(FRESH_MS).then(next => { if (live) setRead(next); });
+    setAnswer(null); setChanged(false);
+    void load(FRESH_MS).then(next => { if (live) setAnswer({ scope, value: next }); });
     return () => { live = false; };
-  }, [load, follows]);
+  }, [load, follows, scope]);
   // BUILD-FLOFI-BETA-CRITICAL-RECOVERY-001: "todo o USDC que tenho", "half my ETH": the share the person already named is offered first, with the exact
   // figure this read gives; one click sends it through the same fresh-read checks as any shortcut (specialist review: never sent by itself, so the
   // answer is always the person's own action and can never be sent twice).
@@ -80,10 +93,11 @@ export function AmountShortcuts({ request, evm, solana, workflow, disabled, stil
       // Age from when the balance was observed (the server may answer from a recent snapshot), else from when this browser received it.
       let current: Read = read;
       const observed = read.observedAt ? Date.parse(read.observedAt) : NaN;
-      if (Date.now() - (Number.isFinite(observed) ? Math.min(observed, readAt.current) : readAt.current) > FRESH_MS) {
+      const at = snapshot ? kept.at : readAt.current;
+      if ((snapshot && kept.loading) || Date.now() - (Number.isFinite(observed) ? Math.min(observed, at) : at) > FRESH_MS) {
         current = await load(0);
-        if (!alive.current) return;
-        setRead(current);
+        if (!alive.current || currentScope.current !== scope) return;
+        setAnswer({ scope, value: current });
       }
       const now = current.status === 'ready' ? amountOf(key, current.units) : null;
       if (now !== shown) { if (alive.current) setChanged(true); return; }

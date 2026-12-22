@@ -16,7 +16,7 @@ import { observedOf } from '../automations/assets';
 import { ERROR_TEXT } from '../automations/explain';
 import type { OccurrenceView, OverviewView, RuleView } from '../automations/views';
 import { routeOfToken } from '../domain/automation-token';
-import { AUTOMATION_CARD_ID, CARD_ISSUE, automationLinkIssue, cardOfRule, cardSchedulePatch, checkAutomationCard, newAutomationCard, operationOfCard, projectAutomationCardAction, routeIsRuleAction, validAutomationCard,
+import { purchaseSwapEdit, type PurchaseAsset, AUTOMATION_CARD_ID, CARD_ISSUE, automationLinkIssue, cardOfRule, cardSchedulePatch, checkAutomationCard, newAutomationCard, operationOfCard, projectAutomationCardAction, routeIsRuleAction, validAutomationCard,
   type AutomationCard, type AutomationCardAction, type CardCheck, type CardRoutes, cardZone } from '../domain/canvas-automation';
 import type { Workflow } from '../domain/initial-workflow';
 import type { WorkflowOwner } from '../domain/saved-workflow';
@@ -68,6 +68,8 @@ export function openRuleInCanvas(workflow: Pick<Workflow, 'workflowId' | 'nodes'
 export type CanvasAutomationController = {
   readonly available: boolean; readonly card: AutomationCard | null; readonly paused: boolean;
   readonly owner: WorkflowOwner | null; readonly overview: OverviewView | null; readonly loading: boolean;
+  /** Public token discovery for the daily watch draft. Creation always checks the current owner's overview. */
+  readonly watchTokenSearch: boolean;
   /** The canonical rule of a bound card, as the server last answered. */
   readonly rule: RuleView | null; readonly pending: readonly OccurrenceView[];
   readonly routes: CardRoutes | null; readonly check: CardCheck | null; readonly action: AutomationCardAction;
@@ -78,6 +80,7 @@ export type CanvasAutomationController = {
   readonly busy: boolean; readonly message: { readonly tone: 'error' | 'status'; readonly text: string; readonly code?: string } | null;
   add(position: { readonly x: number; readonly y: number }): void; edit(patch: Partial<AutomationCard>): void; remove(): void; move(position: { readonly x: number; readonly y: number }): void;
   /** Links the card to an operation card; the refusal in plain words when the engine cannot run it. */
+  choosePurchase(pick: PurchaseAsset): void;
   link(nodeId: string | null): string | null;
   /** Runs the primary action. */ act(): void;
   setState(action: 'PAUSE' | 'RESUME' | 'ARCHIVE'): void; refresh(): void;
@@ -92,7 +95,9 @@ const REFRESH_MS = 60_000;
  * `owner` is the connected wallet (a selection hint: the server verifies the session on every call) and `enabled` whether this deployment serves
  * automations. `paused`: an execution of this workflow is live, so the card is read-only like the rest of the Canvas.
  */
-export function useCanvasAutomationController({ workflow, owner, enabled, paused = false, visible = true }: { readonly workflow: Workflow; readonly owner: WorkflowOwner | null; readonly enabled: boolean;
+export function useCanvasAutomationController({ session, dispatch, editing, workflow, owner, enabled, paused = false, visible = true }: { readonly session?: string; readonly workflow: Workflow; readonly owner: WorkflowOwner | null; readonly enabled: boolean;
+  readonly dispatch?: (edit: NonNullable<ReturnType<typeof purchaseSwapEdit>>) => void;
+  readonly editing?: (nodeId: string) => boolean;
   readonly paused?: boolean;
   /** Whether the Canvas is on screen. Returning to it reads the server's view again (the automation may have changed on another page). */
   readonly visible?: boolean }): CanvasAutomationController {
@@ -109,6 +114,8 @@ export function useCanvasAutomationController({ workflow, owner, enabled, paused
     writeAutomationCard(before.scope, null); writeAutomationCard(workflowId, moving);
   }, [workflow.workflowId, workflowId]);
   const ownerKey = owner ? `${owner.namespace}:${owner.address}` : null;
+  const readKey = JSON.stringify([ownerKey, session]);
+  const [watchTokenSearch, setWatchTokenSearch] = useState(false);
   const [read, setRead] = useState<{ readonly owner: string; readonly overview: OverviewView | null; readonly code: string | null } | null>(null);
   const [steps, setSteps] = useState<{ readonly key: string; readonly routes: CardRoutes | null; readonly code: string | null } | null>(null);
   const [archived, setArchived] = useState<{ readonly ruleId: string; readonly rule: RuleView | null } | null>(null);
@@ -117,18 +124,25 @@ export function useCanvasAutomationController({ workflow, owner, enabled, paused
   const lock = useRef(false), epoch = useRef(0);
   const shown = Boolean(card) && enabled && visible;
 
+  const [mutation, setMutation] = useState(0);
+  const pendingRead = useRef<AbortController | null>(null);
   const load = useCallback(() => {
     if (!owner || !ownerKey) return;
     const current = ++epoch.current;
-    void automationSnapshot(owner, 'overview').then(snapshot => {
+    pendingRead.current?.abort();
+    pendingRead.current = new AbortController();
+    void automationSnapshot(owner, 'overview', pendingRead.current.signal).then(snapshot => {
       if (epoch.current !== current) return;
       const result = snapshot.overview;
-      setRead({ owner: ownerKey, overview: result?.ok ? result.value : null, code: result && !result.ok ? result.code : result ? null : 'AUTOMATION_UNAVAILABLE' });
+      // Token price support is a deployment setting. Keep an open search mounted
+      // while wallet proof refreshes and the private overview is unavailable.
+      if (result?.ok) setWatchTokenSearch(Boolean(result.value.capabilities.tokenPrices));
+      setRead({ owner: readKey, overview: result?.ok ? result.value : null, code: result && !result.ok ? result.code : result ? null : 'AUTOMATION_UNAVAILABLE' });
     }, (cause: unknown) => {
-      if (epoch.current === current) setRead({ owner: ownerKey, overview: null, code: cause instanceof Error && CODE.test(cause.message) ? cause.message : 'AUTOMATION_UNAVAILABLE' });
+      if (epoch.current === current) setRead({ owner: readKey, overview: null, code: cause instanceof Error && CODE.test(cause.message) ? cause.message : 'AUTOMATION_UNAVAILABLE' });
     });
     // The owner object is rebuilt on every render: the read keys on its identity.
-  }, [ownerKey]);
+  }, [readKey]);
   // The server's view is read while a card is shown, again when the page regains focus and on a slow interval, so a change made in the chat, in
   // Telegram or on the Automations page shows here without a reload. The card never keeps a status of its own.
   useEffect(() => {
@@ -137,15 +151,15 @@ export function useCanvasAutomationController({ workflow, owner, enabled, paused
     const focused = () => { setNow(Date.now()); load(); };
     const timer = setInterval(focused, REFRESH_MS);
     window.addEventListener('focus', focused);
-    return () => { clearInterval(timer); window.removeEventListener('focus', focused); epoch.current++; };
-  }, [shown, ownerKey, load, card?.ruleId, card?.key]);
-  const current = read && read.owner === ownerKey ? read : null;
+    return () => { clearInterval(timer); window.removeEventListener('focus', focused); epoch.current++; pendingRead.current?.abort(); };
+  }, [shown, ownerKey, load, card?.ruleId, card?.key, mutation]);
+  const current = read && read.owner === readKey ? read : null;
   const overview = current?.overview ?? null;
   const sessionRequired = shown && (!owner || current?.code === 'WALLET_SESSION_REQUIRED');
   const wrongWallet = Boolean(card?.ruleId && ownerKey && card.owner !== ownerKey);
 
   // The route step of each Canvas card, from the engine's own exact reproduction (read-only; the server requires a proven wallet).
-  const stepsKey = `${workflow.workflowId}:${workflow.revision}:${ownerKey ?? ''}`, needsRoutes = shown && Boolean(ownerKey) && Boolean(card && (!card.ruleId || card.target));
+  const stepsKey = `${workflow.workflowId}:${workflow.revision}:${readKey}`, needsRoutes = shown && Boolean(ownerKey) && Boolean(card && (!card.ruleId || card.target));
   useEffect(() => {
     if (!needsRoutes) return;
     let live = true;
@@ -155,7 +169,9 @@ export function useCanvasAutomationController({ workflow, owner, enabled, paused
     }, () => { if (live) setSteps({ key: stepsKey, routes: null, code: 'AUTOMATIONS_UNAVAILABLE' }); });
     return () => { live = false; };
   }, [needsRoutes, stepsKey]);
-  const routes = steps?.key === stepsKey ? steps.routes : null, refusal = steps?.key === stepsKey ? steps.code : null;
+  // A swap with an unapplied draft cannot authorize creation from its previous revision.
+  const changing = card?.target && editing?.(card.target);
+  const routes = !changing && steps?.key === stepsKey ? steps.routes : null, refusal = steps?.key === stepsKey ? steps.code : null;
 
   // A rule the overview no longer lists (archived) is read by its id; one the server does not know is reported as such, never guessed.
   const listed = card?.ruleId && !wrongWallet ? overview?.rules.find(rule => rule.ruleId === card.ruleId) ?? null : null;
@@ -199,7 +215,12 @@ export function useCanvasAutomationController({ workflow, owner, enabled, paused
     try {
       const result = await work();
       if (result.ok) { if (done) setMessage({ tone: 'status', text: done }); } else fail(result.code);
-    } catch { fail(undefined); } finally { lock.current = false; setBusy(false); load(); }
+    } catch { fail(undefined); } finally {
+      lock.current = false; setBusy(false);
+      // Refresh from the current session's effect. A late mutation must never abort
+      // the new session's overview and replace it with a read keyed to the old proof.
+      setMutation(value => value + 1);
+    }
   }
   const edit = (patch: Partial<AutomationCard>) => { const live = readAutomationCard(workflowId); if (live && !paused) { setMessage(null); writeAutomationCard(workflowId, { ...live, ...patch }); } };
 
@@ -252,12 +273,22 @@ export function useCanvasAutomationController({ workflow, owner, enabled, paused
     // A price trigger watches the price its operation's asset follows (WETH: ETH's), as the engine requires. The exact token the owner already chose
     // stays the one watched when this operation trades it.
     const follows = live.token && routeOfToken(route, live.token) ? {} : route.asset === 'TOKEN' ? { token: route.token } : { asset: observedOf(route.asset), token: undefined };
-    edit({ target: nodeId, ...live.kind === 'PRICE_TRIGGER' ? follows : {} });
+    edit({ target: nodeId, purchase: undefined, ...live.kind === 'PRICE_TRIGGER' ? follows : {} });
     return null;
   }
-  return { available: enabled, card: enabled ? card : null, paused, owner, overview, loading: Boolean(card) && enabled && !current, rule, pending, routes, check, action, tokenRoute, linked, busy, message,
+  return { available: enabled, card: enabled ? card : null, paused, owner, overview, watchTokenSearch, loading: Boolean(card) && enabled && !current, rule, pending, routes, check, action, tokenRoute, linked, busy, message,
     add: position => { if (!readAutomationCard(workflowId) && !paused) { setMessage(null); writeAutomationCard(workflowId, { ...newAutomationCard(newKey(), cardZone(browserZone()), overview?.capabilities.observable), position }); } },
     edit, remove: () => { setMessage(null); writeAutomationCard(workflowId, null); }, move: position => { const live = readAutomationCard(workflowId); if (live) writeAutomationCard(workflowId, { ...live, position }); },
+    choosePurchase(pick) {
+      const live = readAutomationCard(workflowId);
+      if (!live || live.ruleId || live.kind !== 'SCHEDULED_DCA' || paused || lock.current) return;
+      if (!live.target) { edit({ purchase: pick }); return; }
+      const route = routes?.get(live.target);
+      const change = route && purchaseSwapEdit(workflow, live.target, route, pick);
+      if (!change || !dispatch) { setMessage({ tone: 'error', text: CARD_ISSUE.PURCHASE_MISMATCH }); return; }
+      setMessage(null);
+      dispatch(change);
+    },
     link, act, setState, refresh: load };
 }
 export { AUTOMATION_CARD_ID };

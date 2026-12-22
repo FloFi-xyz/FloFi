@@ -71,7 +71,7 @@ export type CapabilityView = {
  * 0044 is applied; null otherwise): whether it has linked a chat, and whether it holds this wallet (a wallet it does not hold is not covered).
  */
 export type TelegramView = { readonly available: boolean; readonly linked: { readonly expiresAt: string; readonly scope?: 'WALLET' | 'ACCOUNT' } | null;
-  readonly account?: { readonly linked: boolean; readonly holdsWallet: boolean } | null;
+  readonly account?: { readonly linked: boolean; readonly holdsWallet: boolean; readonly portfolio?: { readonly enabled: boolean; readonly revision: string } } | null;
   /** P01 (BUILD-FLOFI-PRODUCT-FIX-004): without an account session, whether this verified wallet belongs to a FloFi account (its code would link
    *  this wallet only; signing in links every wallet of the account). Absent with a session. */
   readonly heldByAccount?: boolean };

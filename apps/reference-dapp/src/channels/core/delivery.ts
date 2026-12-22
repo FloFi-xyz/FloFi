@@ -37,7 +37,9 @@ import { RETENTION, type ChannelStore, type OutboxKind, type OutboxRecord } from
 import { visualModelStrings } from '../../platform/workflow-visual.ts';
 import type { ChannelAdapter, ChannelAddress, ChannelImage, ChannelReply, ChannelVisual, ChannelVisualRenderer, SendResult } from './types.ts';
 
-export type DeliveryContext = { readonly tenantId: string; readonly origin: string; readonly keys: ChannelKeys; readonly store: ChannelStore; readonly adapter: ChannelAdapter;
+export type DeliveryContext = {
+  readonly portfolioTag?: (conversation: string) => Promise<string | null>;
+  readonly tenantId: string; readonly origin: string; readonly keys: ChannelKeys; readonly store: ChannelStore; readonly adapter: ChannelAdapter;
   readonly handoffs: Pick<HandoffStore, 'revokeForRequester'>; readonly log: ChannelLogger; readonly now: () => Date;
   /** BUILD-WORKFLOW-VISUAL-PRESENTATION-001: the shared workflow renderer; none = replies are sent as text only. */
   readonly visuals?: ChannelVisualRenderer | null;
@@ -258,7 +260,11 @@ async function send(ctx: DeliveryContext, address: ChannelAddress, reply: Channe
   const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
   for (let attempt = 0; ; attempt++) {
     let result: SendResult;
-    try { result = await ctx.adapter.send(address, reply, o.outboxId, { kind: o.kind, windowOpen, ...image ? { image } : {} }); }
+    if (reply.portfolioTag && await ctx.portfolioTag?.(o.conversationId).catch(() => null) !== reply.portfolioTag)
+      return { result: { ok: false, code: 'PORTFOLIO_ACCESS_CHANGED', failure: 'PERMANENT', retryAfterMs: null }, sends: attempt };
+    const outgoing = { ...reply };
+    delete outgoing.portfolioTag;
+    try { result = await ctx.adapter.send(address, outgoing, o.outboxId, { kind: o.kind, windowOpen, ...image ? { image } : {} }); }
     catch { result = { ok: false, code: 'PROVIDER_SEND_FAILED', failure: 'UNCERTAIN', retryAfterMs: null }; }
     const done = { result, sends: attempt + 1 };
     if (result.ok || o.kind !== 'APPROVAL' || attempt >= APPROVAL_INLINE_RETRIES || (result.failure !== 'TRANSIENT' && result.failure !== 'RATE_LIMITED')) return done;

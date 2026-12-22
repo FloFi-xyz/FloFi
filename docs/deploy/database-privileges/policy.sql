@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- BUILD-FLOFI-DATABASE-LEAST-PRIVILEGE-001. Transaction-local policy for the version 46 schema (BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 adds 0037
+-- BUILD-FLOFI-DATABASE-LEAST-PRIVILEGE-001. Transaction-local policy for the version 47 schema (BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 adds 0037
 -- and, in its completion, 0038: the runtime records authorized fee bases and drives fee collection on the ledger's checked transitions;
 -- BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 adds 0039, which redefines only the non-SECURITY-DEFINER snapshot predicate: no privilege changes;
 -- BTC-NATIVE-001 adds 0040, which widens only two CHECK constraints of flofi_account_recipients: no table, column or privilege changes;
@@ -41,6 +41,7 @@ SELECT pg_catalog.set_config('flofi_acl.policy', (
       ('api_idempotency',                               'SIUD', '',     '',     ''),
       ('automation_evaluations',                        'SID',  'S',    '',     ''),
       ('automation_account_link_codes',                 'SIUD', '',     '',     ''),
+      ('telegram_portfolio_grants',                    'SID',  '',     '',     ''),
       ('automation_account_notification_targets',       'SID',  '',     '',     ''),
       ('automation_link_codes',                         'SIUD', '',     '',     ''),
       ('automation_notification_targets',               'SID',  '',     '',     ''),
@@ -220,7 +221,7 @@ SELECT pg_catalog.set_config('flofi_acl.policy', (
       ('runtime', 'platform_fee_ledger', 'UPDATE', 'state collection version'),
       ('runtime', 'workflows', 'UPDATE', 'last_seen_at')
     ) AS acl(role_key, table_name, privilege, columns)),
-    'ledger_sha256', jsonb_build_array('71871ba88aa019b02953f66873baf3ad968ebdc15b503dbb17804d66ea38bd48', 'cf6e7518321286da4ce64f9b3dabae866db15e97cba37292bdc522d213c2ad91'),
+    'ledger_sha256', jsonb_build_array('ec13998509fbc28f84e47faaeda8526a82c4c2ae672bde576e02b02d951749ad', 'aa1f4e70d68ea68ffcf55cf4f14f70aa4aaa72f9e2b1f0ecf72b6a7ece514b56'),
     'purges', jsonb_build_array('purge_unstarted_execution(text,text,text)', 'purge_unsubmitted_workflow_run(text,text,text)'),
     -- PostgreSQL 18 catalog fingerprints. Role names are normalized to their keys before hashing.
     'history_guard_sha256', 'ad86c7e2322fc22248d4a79acbd52f9c3064fc88e2962552eb313e699a7be552',

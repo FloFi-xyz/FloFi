@@ -2,6 +2,14 @@
 import type { LiquidityPositionView } from './liquidity-positions';
 import type { LendingPositionView } from './solana-lending-positions';
 
+import type { WalletPortfolio } from './wallet-portfolio';
+
+/** The read-only portfolio port (the gateway injects the deployment's; tests inject a double). */
+export type PortfolioReadPort = {
+  readonly balances: (wallet: PositionWallet) => Promise<WalletPortfolio>;
+  readonly positions?: (wallet: PositionWallet) => Promise<readonly PositionScan[]>;
+};
+
 export type PositionWallet = { readonly namespace: 'eip155' | 'solana'; readonly address: string };
 /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: 'Kamino Lend' and 'Jupiter Lend' are Solana lending scans (one per protocol, each position's own view). */
 export type PositionProtocol = 'Aave V3' | 'Uniswap V3' | 'Orca Whirlpools' | 'Kamino Lend' | 'Jupiter Lend';

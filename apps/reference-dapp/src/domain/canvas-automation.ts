@@ -20,6 +20,9 @@ import { bindingViolation } from '../automations/limits.ts';
 import type { CapabilityView, OccurrenceView, RuleView, SchedulePatchView } from '../automations/views.ts';
 import { routeOfToken, TOKEN_SALE_UNAVAILABLE, sameToken, storedAutomationToken, tokenRouteOf, tokenSaleIssue, tokenSwapAsset, WATCH_MAX, type AutomationToken } from './automation-token.ts';
 import { automationCapabilityIssue } from './copilot-automation.ts';
+import { canSelectCryptoAssets, cryptoInputOf, selectCryptoToken, validCryptoSelection } from './crypto-action-picker.ts';
+import { networkIdentity } from './network-registry.ts';
+import { tokenNetwork, type TokenNetwork } from './automation-token.ts';
 import type { Workflow } from './initial-workflow';
 
 /** The card's node id on the Canvas (never a workflow node: the workflow, its hash and its Review are unchanged by it). */
@@ -32,7 +35,27 @@ export type CardCondition = (typeof CONDITIONS)[number];
 export const CARD_CONDITION_LABEL: Readonly<Record<CardCondition, string>> = { PRICE_BELOW: 'Price falls below', PRICE_ABOVE: 'Price rises above',
   PERCENT_DROP: 'Price falls by a percentage', PERCENT_RISE: 'Price rises by a percentage' };
 
+export type PurchaseAsset = AutomationToken | { readonly network: TokenNetwork; readonly native: 'ETH' | 'SOL' };
+/** A choice on a disconnected card constrains the link. Once linked the swap is the only source of truth. */
+export function matchesPurchase(route: RouteAction, pick: PurchaseAsset): boolean {
+  return route.side === 'BUY' && route.network === pick.network && ('native' in pick ? route.asset === pick.native : Boolean(routeOfToken(route, pick)));
+}
+/** Only the acquired leg of an editable independent purchase may change. The normal editor retires prior simulation and review. */
+export function purchaseSwapEdit(workflow: Workflow, nodeId: string, route: RouteAction, pick: PurchaseAsset) {
+  const node = workflow.nodes.find(n => n.nodeId === nodeId);
+  if (!node || route.side !== 'BUY' || route.network !== pick.network || route.asset === 'BTC' || networkIdentity(node.chainId)?.key !== pick.network
+    || node.dependencies.length || workflow.nodes.some(n => n.dependencies.includes(nodeId)) || !canSelectCryptoAssets(node, workflow)) return null;
+  const input = cryptoInputOf(node), asset = 'native' in pick ? pick.native : tokenSwapAsset(pick);
+  if (input?.selection.action !== 'swap' || !asset) return null;
+  try {
+    const selection = selectCryptoToken(input.selection, 'destination', asset);
+    if (!validCryptoSelection(selection) || selection.from !== input.selection.from) return null;
+    return { type: 'SET_CRYPTO_ACTION' as const, nodeId, input: { ...input, selection }, source: 'CANVAS' as const, baseRevision: workflow.revision };
+  } catch { return null; }
+}
+
 export type AutomationCard = {
+  readonly purchase?: PurchaseAsset | undefined;
   readonly version: 1;
   /** This card's own creation key (`create`'s proposal id): a repeated submission resolves to the same rule, never a second one. */
   readonly key: string;
@@ -80,6 +103,11 @@ export function validAutomationCard(value: unknown): AutomationCard | null {
   if (!Array.isArray(c.watch) || c.watch.length > 3 || new Set(c.watch).size !== c.watch.length || !c.watch.every(asset => OBSERVED.includes(asset as CardAsset))) return null;
   // A card stored before tokens were offered has neither field; a token that does not read back exactly drops the card, like any other field.
   const token = c.token === undefined || c.token === null ? c.token : storedAutomationToken(c.token);
+  const pick = c.purchase as Partial<{ network: string; native: string }> | undefined;
+  const market = tokenNetwork(pick?.network);
+  const purchase = market && pick?.native === (market.key === 'solana' ? 'SOL' : 'ETH')
+    ? { network: market.key, native: pick.native as 'SOL' | 'ETH' } : storedAutomationToken(pick);
+  if (pick !== undefined && !purchase) return null;
   const tokens = c.tokens === undefined ? undefined : Array.isArray(c.tokens) ? c.tokens.map(storedAutomationToken) : [null];
   if (c.token && !token || tokens && (tokens.some((item, i) => !item || tokens.slice(0, i).some(other => sameToken(other, item))) || tokens.length + c.watch.length > WATCH_MAX)) return null;
   if (!(c.target === null || text(c.target, 128)) || !(c.ruleId === null || typeof c.ruleId === 'string' && RULE_ID.test(c.ruleId)) || !(c.owner === null || typeof c.owner === 'string' && OWNER.test(c.owner))) return null;
@@ -88,12 +116,13 @@ export function validAutomationCard(value: unknown): AutomationCard | null {
   if ((c.ruleId === null) !== (c.owner === null)) return null;
   return { version: 1, key: c.key, kind: c.kind as AutomationKind, name: c.name, frequency: c.frequency, weekday: c.weekday, time: c.time, timezone: c.timezone, asset: c.asset as CardAsset,
     condition: c.condition as CardCondition, threshold: c.threshold, reference: c.reference, percent: c.percent, every: c.every, watch: c.watch as CardAsset[],
-    ...token !== undefined ? { token } : {}, ...tokens?.length ? { tokens: tokens as AutomationToken[] } : {}, target: c.target as string | null,
+    ...purchase ? { purchase } : {}, ...token !== undefined ? { token } : {}, ...tokens?.length ? { tokens: tokens as AutomationToken[] } : {}, target: c.target as string | null,
     ruleId: c.ruleId as string | null, owner: c.owner as string | null, position: position ? { x: position.x as number, y: position.y as number } : null };
 }
 
 /** The plain-words refusals of the card (each key is also a catalog message). */
 export const CARD_ISSUE = {
+  PURCHASE_MISMATCH: 'Choose a swap that buys this token on the same network.',
   OPERATION_REQUIRED: 'Connect the Automation card to the operation it should prepare.',
   OPERATION_UNSUPPORTED: 'This operation cannot run as an automation.',
   OPERATION_LINKED: 'An automation prepares one operation: this card is linked to other steps.',
@@ -130,6 +159,7 @@ export function automationLinkIssue(card: AutomationCard, workflow: Workflow, no
   if (!routes) return routesRefusal(refusal) ?? CARD_ISSUE.ROUTES_LOADING;
   const route = routes.get(nodeId);
   if (!route) return CARD_ISSUE.OPERATION_UNSUPPORTED;
+  if (card.kind === 'SCHEDULED_DCA' && card.purchase && !matchesPurchase(route, card.purchase)) return CARD_ISSUE.PURCHASE_MISMATCH;
   return null;
 }
 
@@ -236,12 +266,12 @@ export type AutomationCardAction = { readonly kind: 'create' | 'save' | 'review'
 export function projectAutomationCardAction(card: AutomationCard, facts: { readonly sessionRequired: boolean; readonly wrongWallet: boolean; readonly busy: boolean; readonly loading: boolean;
   readonly rule: RuleView | null; readonly missing: boolean; readonly pending: readonly OccurrenceView[]; readonly check: CardCheck | null; readonly paused: boolean }): AutomationCardAction {
   if (facts.paused) return { kind: 'status', label: CARD_ISSUE.PAUSED_RUN, disabled: true, note: null };
+  if (facts.wrongWallet) return { kind: 'status', label: 'Connect the wallet that owns this automation.', disabled: true, note: null };
   if (facts.sessionRequired) return { kind: 'verify', label: card.ruleId ? 'Verify wallet ownership to manage this automation.' : 'Verify wallet ownership to create an automation.', disabled: false, note: null };
   if (!card.ruleId) {
     const check = facts.check;
     return { kind: 'create', label: facts.busy ? 'Creating automation…' : 'Create automation', disabled: facts.busy || !check?.ok, note: check && !check.ok ? check.issue : null };
   }
-  if (facts.wrongWallet) return { kind: 'status', label: 'Connect the wallet that owns this automation.', disabled: true, note: null };
   if (facts.missing) return { kind: 'status', label: 'This automation is no longer available.', disabled: true, note: null };
   const rule = facts.rule;
   if (!rule) return { kind: 'status', label: facts.loading ? 'Loading automations…' : 'Automations are unavailable right now.', disabled: true, note: null };

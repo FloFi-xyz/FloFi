@@ -77,10 +77,14 @@ it.each([true, false])('converges without replacing historical rows (Flight firs
     await db.query("INSERT INTO flofi_accounts (tenant_id,account_id) VALUES ('default',$1)", [id]);
     await db.query("INSERT INTO flofi_account_privacy_records VALUES ('default',$1,$2,$3,now(),now())", [id, 'A'.repeat(43) + ':op:' + 'B'.repeat(43), 'QUJD'.repeat(20)]);
   }
+  await expect(run('telegram-portfolio-migrate')).rejects.toThrow('TELEGRAM_PORTFOLIO_REQUIRES_SCHEMA_46');
   const upgrades = await Promise.all([run(missing), run(missing)]);
   expect(upgrades).toEqual(expect.arrayContaining([{ applied: [46] }, { applied: [] }]));
   expect(await historical()).toEqual(original);
   expect(await assertSchemaCompatible(db)).toMatchObject({ version: 46 });
+  expect(await run('telegram-portfolio-migrate')).toEqual({ applied: [47] });
+  expect(await run('telegram-portfolio-migrate')).toEqual({ applied: [] });
+  expect(await assertSchemaCompatible(db)).toMatchObject({ version: 47 });
   expect(await run(privacy)).toEqual({ applied: [] });
   expect(await run(flight)).toEqual({ applied: [] });
   expect((await db.query('SELECT message FROM flight_followups')).rows).toEqual(flightFirst ? [{ message: 'preserved' }] : []);

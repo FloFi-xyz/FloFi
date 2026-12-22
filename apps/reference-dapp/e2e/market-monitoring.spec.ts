@@ -12,7 +12,7 @@
 import type { Page } from '@playwright/test';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet.ts';
 import { assertAutomationHarness, dispatch, occurrencesOf, query, ruleOf } from './automation-fixtures';
-import { test, expect, proveConnectedEvmWallet } from './fixtures';
+import { test, expect, expectAutomationSession } from './fixtures';
 import { installJourneyWallet, walletRequests } from './journey-fixtures';
 import { addStep, openV2Canvas as openBuilder } from './app-origin';
 
@@ -55,7 +55,7 @@ test.describe('CG-009 Market Monitoring (MOCKED CoinGecko prices, loopback; no t
     const owner = createTestWallet();
     await installJourneyWallet(page, [owner], { chain: '0x14a34' });
     await page.goto('/app/automations');
-    await proveConnectedEvmWallet(page, page.locator('body'), owner.address);
+    await expectAutomationSession(page, page.locator('body'), owner.address);
     await expect(page.getByRole('region', { name: 'Automations', exact: true })).toContainText('Wallet session verified');
     await openBuilder(page);
     const beforeAuthoring = (await walletRequests(page)).length;
@@ -137,7 +137,7 @@ test.describe('CG-009 Market Monitoring (MOCKED CoinGecko prices, loopback; no t
     const estimates = await noRoute(page), owner = createTestWallet();
     await installJourneyWallet(page, [owner], { chain: '0x14a34' });
     await page.goto('/app/automations');
-    await proveConnectedEvmWallet(page, page.locator('body'), owner.address);
+    await expectAutomationSession(page, page.locator('body'), owner.address);
     const workspace = page.getByRole('region', { name: 'Automations', exact: true });
     await expect(workspace).toContainText('Wallet session verified');
     const rules = () => query<{ kind: string; namespace: string; definition: { condition?: Record<string, unknown>; watch?: Record<string, unknown> }; binding: unknown }>(

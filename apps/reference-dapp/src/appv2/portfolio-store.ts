@@ -4,16 +4,36 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { walletPortfolio } from '../app/portfolio-action';
 import { formatUsdValue, holdingKey, sumUsd, type WalletPortfolioResult, type PortfolioEcosystem, type WalletPortfolio } from '../domain/wallet-portfolio';
 
-/**
- * APPV2 — the connected wallets' balances, read once and shared by everything in V2 that shows them (the sidebar's wallet card and the
- * Portfolio page). The read is the existing one (`walletPortfolio`, the Dashboard's): this file only keeps its answer for the page visit, so
- * two places never ask twice. One request per set of wallets; nothing polls. It is asked again only on an explicit Refresh, or when the
- * Portfolio page is opened with an answer older than a minute. A refresh keeps the last answer of the same wallets on screen; other wallets
- * never show the previous wallets' figures. Nothing is priced, converted or assumed here: without an answer there is no value.
- */
+/** One visible-page refresh cycle for all wallet surfaces. Refreshes replace the entire snapshot
+ * (including holdings that disappeared), never a union with last cycle's positive balances. */
+const POLL_MS = 35_000; // Longer than the server's 30 s cache.
+const watchers = new Set<(settled: boolean) => void>();
+let stopWatching: (() => void) | null = null;
+export function watchPortfolio(refresh: (settled: boolean) => void) {
+  watchers.add(refresh);
+  if (!stopWatching) {
+    const poll = () => {
+      if (!document.hidden && navigator.onLine !== false) for (const watcher of watchers) watcher(false);
+    };
+    const timer = setInterval(poll, POLL_MS);
+    document.addEventListener('visibilitychange', poll);
+    window.addEventListener('focus', poll);
+    window.addEventListener('online', poll);
+    stopWatching = () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', poll);
+      window.removeEventListener('focus', poll);
+      window.removeEventListener('online', poll);
+      stopWatching = null;
+    };
+  }
+  return () => { watchers.delete(refresh); if (!watchers.size) stopWatching?.(); };
+}
+
 type Entry = { readonly key: string; readonly snapshot: WalletPortfolio | null; readonly loading: boolean; readonly failed: boolean; readonly at: number };
 const EMPTY: Entry = { key: '', snapshot: null, loading: false, failed: false, at: 0 };
 let entry: Entry = EMPTY;
+let lastRead = 0;
 let pending: Promise<WalletPortfolio | null> | null = null;
 const listeners = new Set<() => void>();
 const publish = (next: Entry) => { entry = next; for (const listener of listeners) listener(); };
@@ -27,22 +47,28 @@ export function samePortfolioWallet(portfolio: WalletPortfolio, ecosystem: Portf
   return accounts.length === 1 && (ecosystem === 'evm' ? accounts[0]!.address.toLowerCase() === address.toLowerCase() : accounts[0]!.address === address);
 }
 
-async function fetchPortfolio(evm: string | null, solana: string | null) {
+async function fetchPortfolio(evm: string | null, solana: string | null, settled: boolean) {
   const response = await fetch('/api/dashboard/portfolio', { cache: 'no-store', credentials: 'same-origin',
-    headers: { ...evm ? { 'x-flofi-evm': evm } : {}, ...solana ? { 'x-flofi-solana': solana } : {} } });
+    headers: { ...settled ? { 'x-flofi-refresh': 'settled' } : {}, ...evm ? { 'x-flofi-evm': evm } : {}, ...solana ? { 'x-flofi-solana': solana } : {} } });
   if (!response.ok) return null;
   const result = await response.json() as WalletPortfolioResult;
-  if (!result.ok || (evm && !samePortfolioWallet(result.portfolio, 'evm', evm)) || (solana && !samePortfolioWallet(result.portfolio, 'solana', solana))) return null;
+  if (!result.ok || result.portfolio.accounts.length !== Number(Boolean(evm)) + Number(Boolean(solana)) || (evm && !samePortfolioWallet(result.portfolio, 'evm', evm)) || (solana && !samePortfolioWallet(result.portfolio, 'solana', solana))) return null;
   return result.portfolio;
 }
 
 // The SDK may restore the displayed wallet before its native connector. Join identical reads during that transition.
 const inFlight = new Map<string, Promise<WalletPortfolio | null>>();
-function readPortfolio(evm: string | null, solana: string | null) {
+function readPortfolio(evm: string | null, solana: string | null, settled = false) {
   const key = keyOf(evm, solana);
   const existing = inFlight.get(key);
-  if (existing) return existing;
-  const work = fetchPortfolio(evm, solana).catch(() => null).finally(() => inFlight.delete(key));
+  if (existing && !settled) return existing;
+  // A pre-confirmation read can never satisfy a settlement. Queue the replacement behind
+  // it to free the server admission slot first. Drop superseded queued reads.
+  const work: Promise<WalletPortfolio | null> = Promise.resolve(existing).then(async () => {
+    if (inFlight.get(key) !== work) return null;
+    const answer = await fetchPortfolio(evm, solana, settled);
+    return inFlight.get(key) === work ? answer : null;
+  }).catch(() => null).finally(() => { if (inFlight.get(key) === work) inFlight.delete(key); });
   inFlight.set(key, work);
   return work;
 }
@@ -56,20 +82,31 @@ export function useDisplayedPortfolio(evm: string | null, solana: string | null,
   const key = otherEvm || otherSolana ? keyOf(otherEvm, otherSolana) : null;
   useEffect(() => {
     if (!key) return;
-    let live = true;
-    void readPortfolio(otherEvm, otherSolana).then(portfolio => { if (live) setSeparate({ key, portfolio }); });
-    return () => { live = false; };
+    let generation = 0, last = 0;
+    const refresh = (settled: boolean) => {
+      if (!settled && generation && Date.now() - last < 30_000) return;
+      last = Date.now();
+      const request = ++generation;
+      if (settled) setSeparate(null);
+      void readPortfolio(otherEvm, otherSolana, settled).then(portfolio => {
+        if (generation === request) setSeparate({ key, portfolio });
+      });
+    };
+    refresh(false);
+    const stop = watchPortfolio(refresh);
+    return () => { generation++; stop(); };
   }, [key, otherEvm, otherSolana]);
   if (!key) return shared;
   return { portfolio: separate?.key === key ? separate.portfolio : null, loading: separate?.key !== key };
 }
 
-function load(evm: string | null, solana: string | null) {
+function load(evm: string | null, solana: string | null, settled = false) {
   const key = keyOf(evm, solana);
-  if (entry.key === key && pending) return pending;
-  const work = readPortfolio(evm, solana);
+  if (entry.key === key && pending && !settled) return pending;
+  lastRead = Date.now();
+  const work = readPortfolio(evm, solana, settled);
   pending = work;
-  publish({ key, snapshot: entry.key === key ? entry.snapshot : null, loading: true, failed: false, at: entry.key === key ? entry.at : 0 });
+  publish({ key, snapshot: !settled && entry.key === key ? entry.snapshot : null, loading: true, failed: false, at: entry.key === key ? entry.at : 0 });
   void work.then(snapshot => {
     if (pending !== work) return;
     pending = null;
@@ -78,14 +115,9 @@ function load(evm: string | null, solana: string | null) {
   return work;
 }
 
-/**
- * BUILD-FLOFI-PRODUCT-FIX-004 (P02/P03): after a run that may have moved funds settles, the kept answer of the connected wallets is read again once (in
- * the background; the figures on screen stay until the new answer arrives). Display only: execution always validates balances on its own.
- */
+/** Execution only signals invalidation. The current subscribers supply their own wallet identities. */
 export function revalidatePortfolio(): void {
-  if (!entry.key) return;
-  const [evm, solana] = JSON.parse(entry.key) as [string | null, string | null];
-  if (evm || solana) load(evm, solana);
+  for (const watcher of watchers) watcher(true);
 }
 
 /** Join the sidebar's read for the same connected wallets. A legacy surface without that store reads only the signer. */
@@ -104,10 +136,17 @@ export function useSharedPortfolio(evm: string | null, solana: string | null, fr
   const key = keyOf(evm, solana);
   const current = useSyncExternalStore(subscribe, getEntry, serverEntry);
   useEffect(() => {
-    if (!evm && !solana) return;
+    if (!evm && !solana) {
+      pending = null;
+      if (entry !== EMPTY) publish(EMPTY);
+      return;
+    }
     const own = entry.key === key ? entry : null;
-    if (own?.loading) return;
-    if (!own || (!own.snapshot && !own.failed) || (fresh !== undefined && Date.now() - own.at > fresh)) load(evm, solana);
+    if (!own || own.failed || Date.now() - own.at >= (fresh ?? POLL_MS)) load(evm, solana);
+    return watchPortfolio(settled => {
+      if (entry.key !== key) return;
+      if (settled || Date.now() - lastRead >= 30_000) load(evm, solana, settled);
+    });
   }, [evm, solana, key, fresh]);
   const own = current.key === key && (evm || solana) ? current : null;
   return { portfolio: own?.snapshot ?? null, loading: Boolean((evm || solana) && (!own || own.loading)), failed: Boolean(own?.failed), refresh: () => { if (evm || solana) load(evm, solana); } };
@@ -115,7 +154,7 @@ export function useSharedPortfolio(evm: string | null, solana: string | null, fr
 
 /**
  * The answer kept for the connected wallets (whichever wallets the sidebar's card read), without ever asking for other wallets: a Canvas card
- * uses it only when its own signing wallet is one of these. `refresh` asks again for the same wallets (the same single request); nothing polls.
+ * uses it only when its own signing wallet is one of these. `refresh` asks again for the same wallets (the same single request).
  */
 export function useKeptPortfolio() {
   const current = useSyncExternalStore(subscribe, getEntry, serverEntry);

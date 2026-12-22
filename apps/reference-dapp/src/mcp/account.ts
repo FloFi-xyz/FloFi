@@ -18,41 +18,13 @@ import type { LendingPositionAmount, LendingPositionView } from '../domain/solan
 import { shortAddress, type WalletPortfolio } from '../domain/wallet-portfolio.ts';
 import { conversationState, executionState } from '../platform/conversation-state.ts';
 import { principalOwners, principalScopes, type McpPrincipal, type McpWalletOwner } from './config.ts';
-import { createAdmissionLimiter, type AdmissionLimiter } from '../server/admission-limiter.ts';
+export { deploymentPortfolioPort } from '../server/portfolio-reads.ts';
+export type { PortfolioReadPort } from '../domain/defi-positions.ts';
 import type { McpRuntime } from './runtime.ts';
 
-type Env = Readonly<Record<string, string | undefined>>;
 /** At most this many linked wallets are read per call (each read touches several public networks). */
 export const MAX_ACCOUNT_WALLETS = 4;
 export const MAX_PORTFOLIO_HOLDINGS = 40;
-
-/** The read-only portfolio port (the gateway injects the deployment's; tests inject a double). */
-export type PortfolioReadPort = {
-  readonly balances: (wallet: McpWalletOwner) => Promise<WalletPortfolio>;
-  readonly positions?: (wallet: McpWalletOwner) => Promise<readonly PositionScan[]>;
-};
-/** The deployment's portfolio reads: the same modules as the Dashboard's widgets (loaded only when a portfolio is asked for). */
-/** The Dashboard's per-process portfolio limiter (`app/portfolio-action.ts`, same global key and limits): MCP and the Dashboard share it. */
-function sharedPortfolioLimiter(): AdmissionLimiter {
-  const key = Symbol.for('flofi.portfolio.limiter'), holder = globalThis as unknown as Record<symbol, AdmissionLimiter | undefined>;
-  holder[key] ??= createAdmissionLimiter({ windowMs: 60_000, maxConcurrent: 2, maxPerWindow: 60 });
-  return holder[key];
-}
-export function deploymentPortfolioPort(env: Env = process.env): PortfolioReadPort {
-  return {
-    // A recent snapshot of the same wallet is served from the shared cache; an uncached read takes a slot of the shared limiter (busy: UNKNOWN).
-    balances: async wallet => {
-      const reader = await import('../server/wallet-portfolio.ts');
-      const input = wallet.namespace === 'eip155' ? { evm: wallet.address, solana: null } : { evm: null, solana: wallet.address };
-      const cached = reader.cachedWalletPortfolio(input);
-      if (cached) return cached;
-      const release = sharedPortfolioLimiter().acquire();
-      if (!release) throw new Error('PORTFOLIO_BUSY');
-      try { return await (env === process.env ? reader.readWalletPortfolio(input) : reader.readWalletPortfolio(input, env)); } finally { release(); }
-    },
-    positions: async wallet => (await import('../server/defi-positions.ts')).readWalletPositions(wallet),
-  };
-}
 
 const label = (wallet: McpWalletOwner) => { try { return shortAddress(wallet.address); } catch { return `${wallet.address.slice(0, 6)}…${wallet.address.slice(-4)}`; } };
 /** The linked wallets a call reads: the account's own links only (never an address a request names), at most MAX_ACCOUNT_WALLETS. */

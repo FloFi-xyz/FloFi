@@ -463,6 +463,21 @@ describe('wallet portfolio: input, enablement and cache', () => {
     expect(await network({ GRYLOO_BASE_MAINNET_HARNESS: 'MOCKED_LOOPBACK_ONLY' })).toMatchObject({ status: 'READ', provenance: 'MOCKED' });
     expect(await network({ GRYLOO_BASE_MAINNET_HARNESS: 'MOCKED_LOOPBACK_ONLY', FLOFI_DEPLOYMENT: 'hosted', DATABASE_URL: '' })).toMatchObject({ status: 'NOT_ENABLED' });
   });
+  it('invalidates overlapping portfolio and chat snapshots on settlement without flushing other wallets', async () => {
+    const cache: PortfolioCache = new Map(), solo = { evm: OWNER, solana: null }, both = { evm: OWNER, solana: SOL_OWNER };
+    const other = { evm: address(5), solana: null };
+    const before = seams({ modes: { base: 'live' }, cache, chains: { base: base({ [USDC]: 100n }) } });
+    const after = seams({ modes: { base: 'live' }, cache, chains: { base: base({ [USDC]: 0n }) } });
+    const first = await readWalletPortfolio(solo, {}, before);
+    expect(first.holdings.some(h => h.address === USDC)).toBe(true);
+    await readWalletPortfolio(both, {}, before);
+    const unaffected = await readWalletPortfolio(other, {}, before);
+    const settled = await readWalletPortfolio(both, {}, { ...after, settled: true });
+    expect(settled.holdings.some(h => h.address === USDC)).toBe(false);
+    expect(await readWalletPortfolio(both, {}, before)).toBe(settled);
+    expect((await readWalletPortfolio(solo, {}, after)).holdings.some(h => h.address === USDC)).toBe(false);
+    expect(await readWalletPortfolio(other, {}, after)).toBe(unaffected);
+  });
   it('coalesces repeated reads of the same wallet through the cache', async () => {
     const log: { method: string; params: readonly unknown[] }[] = [], cache: PortfolioCache = new Map();
     const options = seams({ modes: { base: 'live' }, log, cache, chains: { base: base({}, 1n) } });
@@ -487,6 +502,8 @@ it('shares the guarded Portfolio reader on same-origin requests without caching 
     expect(walletPortfolio).toHaveBeenCalledWith({ evm: OWNER, solana: SOL_OWNER });
     expect(response.headers.get('cache-control')).toBe('private, no-store');
     expect(await response.json()).toEqual({ ok: false, code: 'PORTFOLIO_BUSY' });
+    await GET(new Request(url, { headers: { 'x-flofi-evm': OWNER, 'x-flofi-refresh': 'settled' } }));
+    expect(walletPortfolio).toHaveBeenLastCalledWith({ evm: OWNER, solana: null, settled: true });
   } finally { vi.doUnmock('../app/portfolio-action'); }
 });
 

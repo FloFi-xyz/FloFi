@@ -112,7 +112,7 @@ const WEB_PRESENTATION = 'This chat renders Markdown: use headings, bold, lists,
 const SURFACE_NOTE: Readonly<Record<CopilotAgentSurface, string>> = Object.freeze({
   WEB: 'You are talking in FloFi\'s web app. The user sees a proposal card for every workflow change you request, next to a visual canvas they never have to open. ' +
     'When they ask to simulate, review, run, execute or send the workflow, start that journey with workflow_lifecycle. ' + WEB_PRESENTATION,
-  TELEGRAM: 'You are talking in a Telegram chat. There is no canvas and no connected wallet here: FloFi sends a secure link where the user reviews and signs. ' +
+  TELEGRAM: 'You are talking in a Telegram chat. There is no canvas or signing wallet here. Use get_telegram_portfolio for private account reads when offered. For a relative amount, call the workflow with amount null. FloFi sends a secure link where the user reviews and signs. ' +
     'Keep replies short and in plain text: no Markdown at all (no bold, lists, tables, headings or code marks), because this chat shows the characters as written. ' +
     'FloFi answers a bare "yes", "ok" or "go" itself as a request to authorize, which a chat can never do. So do not end with a yes-or-no question: act on a sensible reading, or ask an open question that names the choices.',
   WHATSAPP: 'You are talking in a WhatsApp chat. There is no canvas and no connected wallet here: FloFi sends a secure link where the user reviews and signs. ' +
@@ -592,7 +592,13 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   const toolkit = deps.toolkit ?? null, budget = { ...COPILOT_AGENT_BUDGET, ...deps.budget }, language = forced ?? deps.toolLanguage ?? 'EN';
   // An engine result, or FloFi state showing workflow work in progress, offers the workflow capabilities at once; otherwise the model opens them.
   let opened = deps.leanStart !== true || Boolean(feedback) || workflowInProgress(context.card, (input as { awaiting?: unknown }).awaiting === true);
-  const toolsFor = (open: boolean) => [...toolkit?.definitions ?? [], ...agentToolDefinitions({ surface, workflow: !feedback?.final, open })];
+  // The provider can request a private report, never receive it. The
+  // Telegram conversation handles consent and all figures locally.
+  const offerPortfolio = surface === 'TELEGRAM' && !!toolkit && !feedback;
+  const portfolioTool = { type: 'function', name: 'get_telegram_portfolio',
+    description: 'Ask FloFi to show the linked wallets, balances and DeFi positions directly to the user. For read-only questions only. No inputs.',
+    parameters: object({}) };
+  const toolsFor = (open: boolean) => [...toolkit?.definitions ?? [], ...offerPortfolio ? [portfolioTool] : [], ...agentToolDefinitions({ surface, workflow: !feedback?.final, open })];
   let tools = toolsFor(opened);
   const ownNames = new Set([...agentToolDefinitions({ surface, workflow: !feedback?.final }), ...agentToolDefinitions({ surface, workflow: !feedback?.final, open: false })]
     .map(tool => String(tool.name)));
@@ -680,6 +686,10 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
       }
       // A capability call hands over to the engine ("Preparing the proposal…"); a journey step is started by the chat itself, with its own words.
       if (terminal) { if (terminal.kind === 'INTENT') deps.onEvent?.({ type: 'progress', step: 'WORKFLOW' }); return done(read.text, terminal, false); }
+      if (offerPortfolio && read.calls.some(call => call.name === portfolioTool.name && /^\s*\{\s*\}\s*$/.test(call.arguments))) {
+        trace.calls++; trace.categories.add('REFERENCE'); report('OK', 'TEXT');
+        return { ok: true, telegramRead: 'portfolio', text: '', intent: null, lifecycle: null };
+      }
       if (opening && !opened) { opened = true; tools = toolsFor(true); }
       const reads = read.calls.filter(call => !outputs.has(call.call_id));
       const admitted = reads.slice(0, Math.max(0, Math.min(budget.maxCallsPerRound, budget.maxToolCalls - trace.calls)));

@@ -66,7 +66,7 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
       else setError('Automations are unavailable on this deployment right now.');
     }).catch(() => { if (current === generation.current) setError('Automations are unavailable on this deployment right now.'); });
     return () => { generation.current++; };
-  }, [ownerKey, proven, input, proposalId, created]);
+  }, [ownerKey, proof?.accountKey, proof?.proofRevision, proven, input, proposalId, created]);
   const issue = capabilities ? automationCapabilityIssue(input, capabilities) : null;
   const action = 'action' in input ? input.action : null, tokenAction = action?.kind === 'ROUTE' && action.asset === 'TOKEN' ? action : null;
   // The swap of any token is offered only with a live route now, as on the Automations page and the Canvas card; an alert needs none.
@@ -144,7 +144,7 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
       : walletKind === 'solana' ? 'Connect your Solana wallet to create this automation: each execution is a Solana swap that your Solana wallet signs.'
       : walletKind === 'eip155' ? 'Connect your EVM wallet to create this automation: each execution is a swap that your EVM wallet signs.'
       : 'Connect a wallet in the wallet selector to use automations.')}</p> : verification === ownerKey && proof
-      ? <WalletProof namespace={owner.namespace} proof={{ ...proof, proven: null }}/>
+      ? <WalletProof namespace={owner.namespace} proof={proof} automationOwner={owner.address}/>
       : !capabilities && !error ? <p role="status">{t('Loading automations…')}</p> : null}
     {(issue ?? error) && <p role="alert">{t(issue ?? error)}</p>}
     {!created && tokenAction && (!issue ? <TokenRouteNote route={live} onAlert={toAlert}/> : toAlert && <div className="automation-row-actions copilot-options">

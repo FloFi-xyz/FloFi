@@ -48,7 +48,7 @@ import { nativeSigningEligible, PlatformRefusal, previewPlan, simulatePreview, s
 import { channelRequester, conversationScope, createChannelApproval, endChannelApproval, inSigningFlow, revokeChannelApproval, channelApprovalProgress, type ChannelPlatform } from './approval.ts';
 import { nativeStartLinks } from './native-start.ts';
 import type { ChannelCoreConfig, ChannelLanguage } from './config.ts';
-import { decideTurn, parseState, type ChannelAgent, type ChannelInterpreter, type ChannelLendingReads, type ChannelMarketRead, type ChannelState, type TurnContent, type TurnDecision, type TurnInterpreter } from './conversation.ts';
+import { decideTurn, freshState, parseState, type ChannelAgent, type ChannelInterpreter, type ChannelLendingReads, type ChannelMarketRead, type ChannelState, type TurnContent, type TurnDecision, type TurnInterpreter } from './conversation.ts';
 import { learningCopy } from '../../domain/copilot-learning-copy.ts';
 import type { ChannelLearning, ChannelLearningPrincipal, ChannelLearningSession } from './learning.ts';
 import { channelLearningCopy } from './learning-copy.ts';
@@ -153,7 +153,10 @@ export function createChannelService(ctx: ChannelContext) {
     const h = await ctx.platform.handoffs.forRequester(handoffId, conversationScope(conversationId), ctx.now());
     return h && h.status === 'PENDING' && nativeSigningEligible(h) ? nativeStartLinks(core.origin, keys, { handoffId, conversationId, expiresAt: h.expiresAt }, language) : [];
   } : null;
-  const delivery: DeliveryContext = { tenantId: tenant, origin: core.origin, keys, store, adapter, handoffs: ctx.platform.handoffs, log, now: ctx.now,
+  const portfolio = async (id: string) => adapter.channel === 'TELEGRAM'
+    ? await ctx.subscriptions?.portfolio?.(id, ctx.now()).catch(() => null) ?? null : null;
+  const portfolioTag = async (id: string) => (await portfolio(id))?.tag ?? null;
+  const delivery: DeliveryContext = { portfolioTag, tenantId: tenant, origin: core.origin, keys, store, adapter, handoffs: ctx.platform.handoffs, log, now: ctx.now,
     ...ctx.sleep ? { sleep: ctx.sleep } : {}, ...ctx.random ? { random: ctx.random } : {}, ...ctx.visuals ? { visuals: ctx.visuals } : {}, ...nativeLinks ? { nativeLinks } : {} };
   const subjectKey = (m: InboundMessage) => `${m.channel}:${m.subject.business}:${m.subject.user}`;
   /** Choices the provider cannot show as buttons are listed as numbers (answerable by number), in the reply's language. */
@@ -231,13 +234,14 @@ export function createChannelService(ctx: ChannelContext) {
     let payload: Payload | null;
     try { payload = JSON.parse(open(keys.seal, event.payloadSealed, payloadContext(event.eventDigest)) ?? 'null') as Payload | null; } catch { payload = null; }
     let state = parseState(conversation.status === 'ACTIVE' ? open(keys.seal, conversation.stateSealed, stateContext(conversationId)) : null, core.language);
+    let reportTag: string | undefined;
     const commit = async (outcome: string, replies: readonly ChannelReply[], next: ChannelState | null | undefined, extra: { handoffId?: string | null;
       conversationStatus?: 'ACTIVE' | 'OPTED_OUT'; status?: 'DONE' | 'FAILED'; approvalReply?: { reply: ChannelReply; handoffId: string } | null } = {}) => {
       const outbox: NewOutbox[] = [];
       for (const [i, original] of replies.entries()) {
         const outboxId = newOutboxId(), approval = extra.approvalReply?.reply === original, reply = fitted(original, state.language);
         outbox.push({ outboxId, dedupeKey: `reply:${event.eventDigest.toString('hex').slice(0, 32)}:${i}`, kind: approval ? 'APPROVAL' : 'REPLY', sequence: i,
-          bodySealed: sealReply(delivery, outboxId, reply), handoffId: approval ? extra.approvalReply!.handoffId : null });
+          bodySealed: sealReply(delivery, outboxId, reportTag ? { ...reply, portfolioTag: reportTag } : reply), handoffId: approval ? extra.approvalReply!.handoffId : null });
         if (approval && reply.link) links.set(outboxId, reply.link.url);
       }
       const stateSealed = next === undefined ? undefined : next === null ? null : seal(keys.seal, JSON.stringify(next), stateContext(conversationId));
@@ -255,6 +259,11 @@ export function createChannelService(ctx: ChannelContext) {
     if (active && !await store.allow(`channel:inbound:${conversationId}`, LIMITS.inbound[0], LIMITS.inbound[1], now)) {
       const notice = await store.allow(`channel:busy:${conversationId}`, 1, LIMITS.inbound[1], now);
       await commit('RATE_LIMITED', notice ? [text(m.busy)] : [], undefined); return { address: null, language: state.language };
+    }
+    const access = active && adapter.channel === 'TELEGRAM' && ctx.subscriptions?.portfolio ? await portfolio(conversationId) : undefined;
+    if (state.portfolioTag && state.portfolioTag !== access?.tag) {
+      await revokeChannelApproval(ctx.platform, conversationId, state.approvalId, now).catch(() => false);
+      state = freshState(state.language);
     }
     // BUILD-CHAT-LEARNING-001: the sender's own learning identity and context (only for an ACTIVE conversation; never fails the turn).
     const principal: ChannelLearningPrincipal | null = ctx.learning && conversation.subjectDigest.length === 32
@@ -293,7 +302,7 @@ export function createChannelService(ctx: ChannelContext) {
     const prior = state;
     const lendingPort = ctx.lending ?? null;
     const lending = lendingPort ? { read: lendingPort.read } : null;
-    let decision = await decideTurn({ content: payload.content, state, optedOut: !active, interpret, agent, ...ctx.agentTurnMs !== undefined ? { agentTurnMs: ctx.agentTurnMs } : {}, support: core.supportContact, privacy: core.privacyUrl, cloakHandoff: adapter.channel === 'TELEGRAM' ? cloakHandoffOrigin() : null,
+    let decision = await decideTurn({ ...access !== undefined ? { portfolio: access } : {}, content: payload.content, state, optedOut: !active, interpret, agent, ...ctx.agentTurnMs !== undefined ? { agentTurnMs: ctx.agentTurnMs } : {}, support: core.supportContact, privacy: core.privacyUrl, cloakHandoff: adapter.channel === 'TELEGRAM' ? cloakHandoffOrigin() : null,
       catalogs: ctx.catalogs ?? null, surface: ctx.adapter.channel === 'WHATSAPP' ? 'WHATSAPP' : 'TELEGRAM', ...lending ? { lending } : {},
       market: interpret && adapter.channel === 'TELEGRAM' ? ctx.market?.(conversationId) ?? null : null,
       ...session && session.learning.memory !== 'UNAVAILABLE' ? { learning: session.learning } : {} });
@@ -301,6 +310,13 @@ export function createChannelService(ctx: ChannelContext) {
     // phrase) are replaced here, so the user gets FloFi's failure text instead of silence.
     if (decision.action === 'REPLY' && decision.outcome.startsWith('COPILOT_') && decision.replies.some(reply => !textSafe(reply.text)))
       decision = { ...decision, replies: decision.replies.map(reply => textSafe(reply.text) ? reply : { ...reply, text: failureText('COPILOT_UNAVAILABLE', decision.state.language), choices: [] }) };
+    if (decision.outcome === 'PORTFOLIO_READ') reportTag = access?.tag;
+    else if (!['OPT_OUT', 'SUBSCRIBE', 'CANCEL'].includes(decision.action)) reportTag = decision.state.portfolioTag;
+    if (reportTag && await portfolioTag(conversationId) !== reportTag) {
+      reportTag = undefined;
+      await commit('PORTFOLIO_ACCESS_CHANGED', [text(failureText('COPILOT_UNAVAILABLE', state.language))], freshState(state.language));
+      return { address: null, language: state.language };
+    }
     if (session) decision = await learn(decision, principal!, session, conversationId);
     // BUILD-FLOFI-INTELLIGENCE-001: the turn's content-free record, under the Copilot's own telemetry switch.
     if (decision.metrics) {
@@ -467,7 +483,12 @@ export function createChannelService(ctx: ChannelContext) {
     const dropped = inSigningFlow(ended) && (state.steps?.length ?? 0) > 0, kept = dropped ? [] : state.steps ?? [], strategy = canonicalWorkflow([...kept, command]);
     if (!strategy.ok) return { outcome: 'PROPOSAL_NOT_CANONICAL', replies: [text(m.refused(strategy.code))], state: { ...state, ...dropped ? { steps: [] } : {}, pending: null, approvalId: null },
       handoffId: null, approvalReply: null };
-    const approval = await createChannelApproval(ctx.platform, channelRequester(adapter, conversationId, strategy.intendedWallet), strategy, now);
+    const intendedWallet = state.shareWallet ?? strategy.intendedWallet;
+    if (state.shareWallet && strategy.intendedWallet && (strategy.intendedWallet.namespace !== state.shareWallet.namespace ||
+        strategy.intendedWallet.address !== state.shareWallet.address))
+      return { outcome: 'CHANNEL_INTENDED_WALLET_MISMATCH', replies: [text(m.refused('CHANNEL_INTENDED_WALLET_MISMATCH'))],
+        state: freshState(state.language), handoffId: null, approvalReply: null };
+    const approval = await createChannelApproval(ctx.platform, channelRequester(adapter, conversationId, intendedWallet), strategy, now);
     if (!approval.ok) return { outcome: `APPROVAL_REFUSED`, replies: [text([m.refused(approval.code), ...approval.blockers].join('\n'))],
       state: { ...state, ...dropped ? { steps: [] } : {}, pending: strategy.command, approvalId: null }, handoffId: null, approvalReply: null };
     const preview = core.simulation ? await previewOf(conversationId, strategy, now) : { kind: 'DISABLED' } as const;
@@ -480,7 +501,7 @@ export function createChannelService(ctx: ChannelContext) {
       // The previous proposal already in the owner's signing flow may have run: this one never replaces it (a correction is a new, separate proposal).
       notes: [...revoked ? [m.replaced] : [], ...dropped ? [m.earlierApplied] : inSigningFlow(ended) ? [m.separateProposal] : [],
         ...plan ? m.authorizations(authorizationFacts(plan)) : [], ...notes.slice(0, 2)], preview, native,
-      intendedWallet: strategy.intendedWallet ? shorten(strategy.intendedWallet.address) : null, aiInterpreted,
+      intendedWallet: intendedWallet ? shorten(intendedWallet.address) : null, aiInterpreted,
       expiresMinutes: Math.round((approval.expiresAt.getTime() - now.getTime()) / 60_000) } as const;
     // P07 (BUILD-FLOFI-PRODUCT-FIX-002): beside the picture, a short caption: no step list, networks or long preview; the material notes stay.
     const reply: ChannelReply = { text: readyText(state.language, facts), caption: readyCaption(state.language, { ...facts,
@@ -546,6 +567,6 @@ export function createChannelService(ctx: ChannelContext) {
     const state = conversation.status === 'ACTIVE' ? open(keys.seal, conversation.stateSealed, stateContext(conversationId)) : null;
     return deliverConversation(delivery, conversationId, { kinds: ['REPLY', 'APPROVAL', 'NOTIFICATION'], language: parseStateLanguage(state, core.language) });
   };
-  return { ingest, drain, deliver };
+  return { ingest, drain, deliver, portfolioTag };
 }
 export type ChannelService = ReturnType<typeof createChannelService>;

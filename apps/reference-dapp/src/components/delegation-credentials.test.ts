@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * Passkeys and Credentials → Automatic execution reuse the connected wallet's server-verified session (the shell's `useWalletProof`, real here):
+ * Passkeys and grant revocation on Passkeys reuse the connected wallet's server-verified session (the shell's `useWalletProof`, real here):
  * a valid, unexpired session of exactly that wallet opens the manager without a click or any wallet request; otherwise the explicit proof stays.
  * While the session is read, the page is neutral (neither the proof button nor the manager). Passkey registration and revocation stay explicit.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { deferred, HookHarness } from '../test-utils/hook-harness';
-import { ExecutionCredentials, PasskeysPanel } from './delegation-credentials';
+import { PasskeysPanel } from './delegation-credentials';
 import { WalletProof, useWalletProof } from './wallet-proof';
 import type { DelegationOverviewView } from '../delegation/views';
 
@@ -53,12 +53,12 @@ const overview: DelegationOverviewView = { passkeys: [{ passkeyId: 'pk-1', label
 
 let host: HookHarness;
 /** The product shell's wiring (app-shell.tsx): the owner is the connected EVM wallet, the proof is the shell's `useWalletProof` of its namespace. */
-function page(workspace: 'passkeys' | 'credentials'): { tree: ReactNode; text: string; proof: ReturnType<typeof useWalletProof> } {
+function page(): { tree: ReactNode; text: string; proof: ReturnType<typeof useWalletProof> } {
   let proof!: ReturnType<typeof useWalletProof>;
   const tree = host.render(() => {
     const owner = w.evm.account ? { namespace: 'eip155' as const, address: w.evm.account } : null;
     proof = useWalletProof(owner?.namespace ?? null);
-    const outer = (workspace === 'passkeys' ? PasskeysPanel({ access: { owner, proof }, placeholder: 'Coming soon' }) : ExecutionCredentials({ access: { owner, proof } })) as Element;
+    const outer = PasskeysPanel({ access: { owner, proof }, placeholder: 'Coming soon' }) as Element;
     return (outer.type as (props: Props) => ReactNode)(outer.props);
   });
   return { tree, text: textOf(tree), proof };
@@ -81,70 +81,70 @@ afterEach(() => { host.unmount(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 describe('Passkeys reuses the connected wallet\'s server-verified session', () => {
   it('opens the manager with a valid session: no proof button, no click, no signature; neutral while the session is read', async () => {
     const read = deferred<Session>(); w.evmStatus.mockReturnValueOnce(read.promise);
-    page('passkeys'); await flush(); let view = page('passkeys');
+    page(); await flush(); let view = page();
     expect(view.text).toContain('Checking passkeys…'); expect(proveButton(view.tree)).toBe(false); expect(manager(view.tree)).toBe(false);
     // The session answers; the manager then reads its overview (one render each).
-    read.resolve({ account: A, expiresAt: later() }); await flush(); page('passkeys'); await flush(); view = page('passkeys');
+    read.resolve({ account: A, expiresAt: later() }); await flush(); page(); await flush(); view = page();
     expect(manager(view.tree)).toBe(true); expect(proveButton(view.tree)).toBe(false); expect(view.text).toContain('Laptop');
     expect(view.text).not.toContain('Verify wallet ownership to manage passkeys.');
     expect(w.overview).toHaveBeenCalledWith({ namespace: 'eip155', address: A });
     nothingAsked();
   });
   it('keeps the explicit proof when no server-verified session exists (connection alone is never proof)', async () => {
-    page('passkeys'); await flush(); const view = page('passkeys');
+    page(); await flush(); const view = page();
     expect(proveButton(view.tree)).toBe(true); expect(view.text).toContain('Verify wallet ownership to manage passkeys.'); expect(manager(view.tree)).toBe(false);
     expect(w.overview).not.toHaveBeenCalled(); nothingAsked();
   });
   it('keeps the proof button for an expired session and returns to it when a valid session expires', async () => {
     w.evmStatus.mockResolvedValue({ account: A, expiresAt: new Date(Date.now() - 1).toISOString() });
-    page('passkeys'); await flush(); expect(proveButton(page('passkeys').tree)).toBe(true);
+    page(); await flush(); expect(proveButton(page().tree)).toBe(true);
     host.unmount(); host = new HookHarness(); vi.useFakeTimers();
-    w.evmStatus.mockResolvedValue({ account: A, expiresAt: later(1_000) }); page('passkeys'); await flush(); expect(manager(page('passkeys').tree)).toBe(true);
+    w.evmStatus.mockResolvedValue({ account: A, expiresAt: later(1_000) }); page(); await flush(); expect(manager(page().tree)).toBe(true);
     w.evmStatus.mockResolvedValue(null); await vi.advanceTimersByTimeAsync(1_000);
-    const view = page('passkeys'); expect(manager(view.tree)).toBe(false); expect(proveButton(view.tree)).toBe(true); nothingAsked();
+    const view = page(); expect(manager(view.tree)).toBe(false); expect(proveButton(view.tree)).toBe(true); nothingAsked();
   });
   it('matches a checksummed wallet to its lowercase session, but never a session of another address', async () => {
     w.evm.account = CHECKSUMMED; w.evmStatus.mockResolvedValue({ account: A, expiresAt: later() });
-    page('passkeys'); await flush(); expect(manager(page('passkeys').tree)).toBe(true);
+    page(); await flush(); expect(manager(page().tree)).toBe(true);
     host.unmount(); host = new HookHarness(); w.evm.account = B;
-    page('passkeys'); await flush(); const view = page('passkeys'); expect(manager(view.tree)).toBe(false); expect(proveButton(view.tree)).toBe(true); nothingAsked();
+    page(); await flush(); const view = page(); expect(manager(view.tree)).toBe(false); expect(proveButton(view.tree)).toBe(true); nothingAsked();
   });
   it('a FloFi account switch hides the manager at once and reads the session again', async () => {
     w.privy = { ready: true, userId: 'did:privy:alice' }; w.evmStatus.mockResolvedValue({ account: A, expiresAt: later() });
-    page('passkeys'); await flush(); expect(manager(page('passkeys').tree)).toBe(true);
+    page(); await flush(); expect(manager(page().tree)).toBe(true);
     const again = deferred<Session>(); w.evmStatus.mockReturnValueOnce(again.promise); w.privy = { ready: true, userId: 'did:privy:bob' };
-    let view = page('passkeys'); expect(manager(view.tree)).toBe(false); expect(proveButton(view.tree)).toBe(false); expect(view.text).toContain('Checking passkeys…');
-    again.resolve(null); await flush(); view = page('passkeys'); expect(proveButton(view.tree)).toBe(true); nothingAsked();
+    let view = page(); expect(manager(view.tree)).toBe(false); expect(proveButton(view.tree)).toBe(false); expect(view.text).toContain('Checking passkeys…');
+    again.resolve(null); await flush(); view = page(); expect(proveButton(view.tree)).toBe(true); nothingAsked();
   });
   it('a slow session read for wallet A that answers after the switch to wallet B never unlocks B', async () => {
     const forA = deferred<Session>(), forB = deferred<Session>(); w.evmStatus.mockReturnValueOnce(forA.promise).mockReturnValueOnce(forB.promise);
-    page('passkeys'); await flush(); w.evm.account = B; page('passkeys');
+    page(); await flush(); w.evm.account = B; page();
     forA.resolve({ account: B, expiresAt: later() }); await flush();
-    let view = page('passkeys'); expect(manager(view.tree)).toBe(false); expect(proveButton(view.tree)).toBe(false); expect(view.text).toContain('Checking passkeys…');
-    forB.resolve(null); await flush(); view = page('passkeys'); expect(manager(view.tree)).toBe(false); expect(proveButton(view.tree)).toBe(true); nothingAsked();
+    let view = page(); expect(manager(view.tree)).toBe(false); expect(proveButton(view.tree)).toBe(false); expect(view.text).toContain('Checking passkeys…');
+    forB.resolve(null); await flush(); view = page(); expect(manager(view.tree)).toBe(false); expect(proveButton(view.tree)).toBe(true); nothingAsked();
   });
   it('a disconnect closes the manager (no wallet: the workspace placeholder)', async () => {
-    w.evmStatus.mockResolvedValue({ account: A, expiresAt: later() }); page('passkeys'); await flush(); expect(manager(page('passkeys').tree)).toBe(true);
-    w.evm.account = null; const view = page('passkeys'); expect(manager(view.tree)).toBe(false); expect(view.text).toBe('Coming soon'); nothingAsked();
+    w.evmStatus.mockResolvedValue({ account: A, expiresAt: later() }); page(); await flush(); expect(manager(page().tree)).toBe(true);
+    w.evm.account = null; const view = page(); expect(manager(view.tree)).toBe(false); expect(view.text).toBe('Coming soon'); nothingAsked();
   });
   it('waits for a remembered wallet being read back instead of claiming "Coming soon"', async () => {
-    Object.assign(w.evm, { account: null, restoring: true }); page('passkeys'); await flush();
-    expect(page('passkeys').text).toContain('Checking passkeys…');
-    w.evm.restoring = false; expect(page('passkeys').text).toBe('Coming soon');
+    Object.assign(w.evm, { account: null, restoring: true }); page(); await flush();
+    expect(page().text).toContain('Checking passkeys…');
+    w.evm.restoring = false; expect(page().text).toBe('Coming soon');
     expect(w.evmStatus).not.toHaveBeenCalled(); nothingAsked();
   });
 });
 
-describe('Credentials → Automatic execution reuses the same session', () => {
+describe('grant revocation on Passkeys reuses the same session', () => {
   it('opens with a valid session (no click, no signature), is neutral while it is read, and keeps the explicit proof without one', async () => {
     const read = deferred<Session>(); w.evmStatus.mockReturnValueOnce(read.promise);
-    page('credentials'); await flush(); let view = page('credentials');
-    expect(view.text).toContain('Checking wallet ownership…'); expect(proveButton(view.tree)).toBe(false); expect(view.text).not.toContain('Enrollment is retired');
-    read.resolve({ account: A, expiresAt: later() }); await flush(); view = page('credentials');
+    page(); await flush(); let view = page();
+    expect(view.text).toContain('Checking passkeys…'); expect(proveButton(view.tree)).toBe(false); expect(view.text).not.toContain('Enrollment is retired');
+    read.resolve({ account: A, expiresAt: later() }); await flush(); page(); await flush(); view = page();
     expect(view.text).toContain('Enrollment is retired'); expect(proveButton(view.tree)).toBe(false); expect(view.text).not.toContain('Verify wallet ownership');
     host.unmount(); host = new HookHarness(); w.evmStatus.mockResolvedValue(null);
-    page('credentials'); await flush(); view = page('credentials');
-    expect(proveButton(view.tree)).toBe(true); expect(view.text).toContain('Verify wallet ownership to manage automatic execution.'); expect(view.text).not.toContain('Enrollment is retired');
+    page(); await flush(); view = page();
+    expect(proveButton(view.tree)).toBe(true); expect(view.text).toContain('Verify wallet ownership to manage passkeys.'); expect(view.text).not.toContain('Enrollment is retired');
     nothingAsked();
   });
 });
@@ -160,50 +160,50 @@ describe('the passkeys and Credentials read is explicit about loading and failur
   const count = (tree: ReactNode) => nodes(tree).find(e => e.props.className === 'ux-count');
   type Read = { ok: true; value: DelegationOverviewView } | { ok: false; code: string };
   /** The session answers, then the overview read it starts answers (one render each). */
-  const settle = async (workspace: 'passkeys' | 'credentials') => { page(workspace); await flush(); page(workspace); await flush(); return page(workspace); };
+  const settle = async () => { page(); await flush(); page(); await flush(); return page(); };
   beforeEach(() => { w.evmStatus.mockResolvedValue({ account: A, expiresAt: later() }); });
 
   it('Passkeys: while the read is pending it says so, never "No passkeys yet", and Add a passkey stays disabled', async () => {
     const read = deferred<Read>(); w.overview.mockReturnValueOnce(read.promise);
-    page('passkeys'); await flush(); let view = page('passkeys');
+    page(); await flush(); let view = page();
     expect(manager(view.tree)).toBe(true); expect(view.text).toContain('Checking passkeys…');
     expect(view.text).not.toContain('No passkeys yet'); expect(button(view.tree, 'Add a passkey')?.props.disabled).toBe(true);
-    read.resolve({ ok: true, value: { ...overview, passkeys: [] } }); await flush(); view = page('passkeys');
+    read.resolve({ ok: true, value: { ...overview, passkeys: [] } }); await flush(); view = page();
     expect(view.text).not.toContain('Checking passkeys…'); expect(view.text).toContain('No passkeys yet. Add one to get started.');
     expect(button(view.tree, 'Add a passkey')?.props.disabled).toBe(false); nothingAsked();
   });
   it('Passkeys: a failed read shows the error with Try again (no empty state, Add disabled); Try again reads again', async () => {
     w.overview.mockResolvedValueOnce({ ok: false, code: 'DELEGATION_UNAVAILABLE' });
-    let view = await settle('passkeys');
+    let view = await settle();
     expect(view.text).toContain('FloFi could not load your passkeys and Credentials (DELEGATION_UNAVAILABLE). Nothing was changed.');
     expect(view.text).not.toContain('No passkeys yet'); expect(button(view.tree, 'Add a passkey')?.props.disabled).toBe(true);
     const again = deferred<Read>(); w.overview.mockReturnValueOnce(again.promise);
-    (button(view.tree, 'Try again')!.props.onClick as () => void)(); view = page('passkeys');
+    (button(view.tree, 'Try again')!.props.onClick as () => void)(); view = page();
     expect(w.overview).toHaveBeenCalledTimes(2); expect(view.text).toContain('Checking passkeys…'); expect(button(view.tree, 'Try again')).toBeUndefined();
-    again.resolve({ ok: true, value: overview }); await flush(); view = page('passkeys');
+    again.resolve({ ok: true, value: overview }); await flush(); view = page();
     expect(view.text).toContain('Laptop'); expect(view.text).not.toContain('could not load'); expect(button(view.tree, 'Add a passkey')?.props.disabled).toBe(false);
     nothingAsked();
   });
   it('a missing server session (WALLET_SESSION_REQUIRED) re-reads the proof, so the explicit proof returns', async () => {
     w.overview.mockResolvedValueOnce({ ok: false, code: 'WALLET_SESSION_REQUIRED' });
-    page('passkeys'); await flush(); page('passkeys'); const reads = w.evmStatus.mock.calls.length;
+    page(); await flush(); page(); const reads = w.evmStatus.mock.calls.length;
     // The server no longer holds the session: the proof's own session read now finds none.
     w.evmStatus.mockResolvedValue(null); await flush(); expect(w.evmStatus.mock.calls.length).toBe(reads + 1);
-    page('passkeys'); await flush(); const view = page('passkeys'); expect(proveButton(view.tree)).toBe(true); expect(manager(view.tree)).toBe(false);
+    page(); await flush(); const view = page(); expect(proveButton(view.tree)).toBe(true); expect(manager(view.tree)).toBe(false);
     expect(view.text).toContain('Verify wallet ownership to manage passkeys.'); nothingAsked();
   });
   it('an older read for the same wallet (FloFi account switched meanwhile) answering last is ignored', async () => {
     w.privy = { ready: true, userId: 'did:privy:alice' }; w.evmStatus.mockResolvedValue({ account: A, expiresAt: later() });
     const first = deferred<Read>(); w.overview.mockReturnValueOnce(first.promise);
-    page('passkeys'); await flush(); page('passkeys'); await flush(); expect(page('passkeys').text).toContain('Checking passkeys…');
-    w.privy = { ready: true, userId: 'did:privy:bob' }; page('passkeys'); await flush(); page('passkeys'); await flush();
-    let view = page('passkeys'); expect(w.overview).toHaveBeenCalledTimes(2); expect(view.text).toContain('Laptop');
-    first.resolve({ ok: false, code: 'DELEGATION_UNAVAILABLE' }); await flush(); view = page('passkeys');
+    page(); await flush(); page(); await flush(); expect(page().text).toContain('Checking passkeys…');
+    w.privy = { ready: true, userId: 'did:privy:bob' }; page(); await flush(); page(); await flush();
+    let view = page(); expect(w.overview).toHaveBeenCalledTimes(2); expect(view.text).toContain('Laptop');
+    first.resolve({ ok: false, code: 'DELEGATION_UNAVAILABLE' }); await flush(); view = page();
     expect(view.text).toContain('Laptop'); expect(view.text).not.toContain('could not load'); nothingAsked();
   });
   it('a server that refuses the session while the client still holds one offers the explicit proof, never a "Try again" dead end', async () => {
     w.overview.mockResolvedValue({ ok: false, code: 'WALLET_SESSION_REQUIRED' });
-    const view = await settle('passkeys');
+    const view = await settle();
     expect(manager(view.tree)).toBe(true); expect(proveButton(view.tree)).toBe(true); expect(button(view.tree, 'Try again')).toBeDefined();
     expect(button(view.tree, 'Add a passkey')?.props.disabled).toBe(true); nothingAsked();
     // The overview read asks the server with the canonical (lowercase) EVM address the session is matched on.
@@ -211,20 +211,20 @@ describe('the passkeys and Credentials read is explicit about loading and failur
   });
   it('Credentials: pending and failed reads show no count and no empty list; Try again reads again; no Solana session read while enrollment is retired', async () => {
     const read = deferred<Read>(); w.overview.mockReturnValueOnce(read.promise);
-    page('credentials'); await flush(); let view = page('credentials');
-    expect(view.text).toContain('Checking your Credentials…'); expect(count(view.tree)).toBeUndefined();
+    page(); await flush(); let view = page();
+    expect(view.text).toContain('Checking passkeys…'); expect(count(view.tree)).toBeUndefined();
     expect(nodes(view.tree).some(e => e.props.className === 'automation-list')).toBe(false);
-    read.resolve({ ok: false, code: 'DELEGATION_UNAVAILABLE' }); await flush(); view = page('credentials');
+    read.resolve({ ok: false, code: 'DELEGATION_UNAVAILABLE' }); await flush(); view = page();
     expect(view.text).toContain('FloFi could not load your passkeys and Credentials (DELEGATION_UNAVAILABLE). Nothing was changed.');
     expect(count(view.tree)).toBeUndefined(); expect(nodes(view.tree).some(e => e.props.className === 'automation-list')).toBe(false);
-    (button(view.tree, 'Try again')!.props.onClick as () => void)(); await flush(); view = page('credentials');
+    (button(view.tree, 'Try again')!.props.onClick as () => void)(); await flush(); view = page();
     expect(w.overview).toHaveBeenCalledTimes(2); expect(textOf(count(view.tree)?.props.children)).toBe('0');
     expect(nodes(view.tree).some(e => e.props.className === 'automation-list')).toBe(true);
     expect(w.solanaStatus).not.toHaveBeenCalled(); nothingAsked();
   });
   it('a case-only change of the owner\'s EVM address does not read the overview again', async () => {
-    expect(manager((await settle('passkeys')).tree)).toBe(true); expect(w.overview).toHaveBeenCalledOnce();
-    w.evm.account = CHECKSUMMED; await flush(); const view = page('passkeys');
+    expect(manager((await settle()).tree)).toBe(true); expect(w.overview).toHaveBeenCalledOnce();
+    w.evm.account = CHECKSUMMED; await flush(); const view = page();
     expect(manager(view.tree)).toBe(true); expect(view.text).toContain('Laptop'); expect(w.overview).toHaveBeenCalledOnce(); nothingAsked();
   });
 });

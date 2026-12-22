@@ -22,7 +22,7 @@ import { automationLogger } from './log.ts';
 import { automationRuntime, newAutomationId } from './runtime.ts';
 import { createPgAutomationStore } from './pg-store.ts';
 import { createAutomationService } from './service.ts';
-import { accountLinksAvailable, targetsOf } from './subscriptions.ts';
+import { accountLinksAvailable, targetsOf, telegramPortfolioAccess } from './subscriptions.ts';
 
 const ACCOUNT = 'acct_' + '1'.repeat(32);
 const silent = createLogger({ service: 'test', sink: () => undefined });
@@ -60,10 +60,33 @@ function deployment() {
   const say = (text: string) => handleTelegramWebhook(telegramRequest(textUpdate(text, { user: TELEGRAM_USER }), f.webhookSecret), { env: f.env, host, runtime: enabledRuntime,
     fetch: api.fetch, interpreter: null, logger: sink, sleep: async () => undefined });
   const dispatch = () => dispatchAutomations(rt(), createPostgresWorkQueue({ db: t.db, ownerId: 'w', tenantId: 'default' }), silent, 'w');
-  return { api, service, say, dispatch, set(at: string) { clock = new Date(at); } };
+  return { api, service, say, dispatch, keys: config.keys, set(at: string) { clock = new Date(at); } };
 }
 
 describe('P06 account-level Telegram notifications (schema 44)', () => {
+  it('requires explicit account consent, rejects stale grants and revokes on STOP', async () => {
+    const d = deployment();
+    await holdWallet(OWNER_A.address);
+    await d.say((await d.service.telegramLinkCode(OWNER_A, ACCOUNT)).command);
+    const chat = (await t.db.query<{ conversation_id: string }>('SELECT conversation_id FROM automation_account_notification_targets')).rows[0]!.conversation_id;
+    const access = () => telegramPortfolioAccess(t.db, 'default', d.keys, chat, new Date());
+    const view = async () => (await d.service.overview(OWNER_A, ACCOUNT)).telegram.account!.portfolio!;
+    const grant = (revision: string, enabled: boolean) => d.service.telegramPortfolio(OWNER_A, ACCOUNT, revision, enabled);
+    expect(await access()).toBeNull();
+    const original = await view();
+    expect(original.enabled).toBe(false);
+    await expect(d.service.telegramPortfolio(OWNER_A, null, original.revision, true)).rejects.toThrow('ACCOUNT_SESSION_REQUIRED');
+    await grant(original.revision, true);
+    expect((await access())?.wallets).toEqual([OWNER_A]);
+    await grant((await view()).revision, false);
+    await expect(grant(original.revision, true)).rejects.toThrow('AUTOMATION_INPUT_INVALID');
+    expect(await access()).toBeNull();
+    await grant((await view()).revision, true);
+    await d.say('STOP');
+    expect(await access()).toBeNull();
+    expect((await t.db.query('SELECT 1 FROM telegram_portfolio_grants')).rows).toEqual([]);
+  });
+
   it('links once for the account; every held wallet is covered, a newly held one without reconnecting, and a removed one no longer notifies', async () => {
     expect(await accountLinksAvailable(t.db)).toBe(true);
     const d = deployment();

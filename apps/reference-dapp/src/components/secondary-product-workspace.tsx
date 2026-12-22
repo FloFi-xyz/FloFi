@@ -12,7 +12,7 @@ import type { SecondaryWorkspace } from '../domain/secondary-workspaces';
 import { useBuild009Wallet } from '../state/build009-wallet-store';
 import { YourWorkflows, type WorkflowNavigation } from './saved-workflows';
 import { AccountTelegram, AutomationsWorkspace, type AccountTelegramView, type AutomationNavigation } from './automations-workspace';
-import { ExecutionCredentials, PasskeysPanel, type DelegationAccess } from './delegation-credentials';
+import { PasskeysPanel, type DelegationAccess } from './delegation-credentials';
 import { PrivacyControls } from './privacy-controls';
 import { useJupiter } from '../state/jupiter-store';
 import { brandLabel, LABEL_MAX, networkLabel, type SavedCard } from '../domain/credentials';
@@ -489,9 +489,9 @@ function SavedRecipientRow({ recipient, onStatus }: { recipient: SavedRecipientV
   </article>;
 }
 
-function ScopedCredentials({ access }: { access?: DelegationAccess | undefined }) {
+function ScopedCredentials() {
   const { conversationScope } = useProductBootstrap();
-  return <CredentialsWorkspace key={conversationScope} access={access}/>;
+  return <CredentialsWorkspace key={conversationScope}/>;
 }
 const noChanges = () => () => undefined;
 /**
@@ -500,7 +500,7 @@ const noChanges = () => () => undefined;
  * inserting the signed-in sections when the read answers. Memory only; another session never sees it.
  */
 let accountMemory: { readonly key: string; readonly value: AccountState } | null = null;
-function CredentialsWorkspace({ access }: { access?: DelegationAccess | undefined }) {
+function CredentialsWorkspace() {
   const { t: tr } = useLocale();
   const evm = useBuild009Wallet();
   const solana = useJupiter();
@@ -630,8 +630,6 @@ function CredentialsWorkspace({ access }: { access?: DelegationAccess | undefine
         <div className="ux-row-main"><h2 id="credentials-payments" className="ux-row-name">{tr("Pix and boleto")}</h2><p className="ux-row-meta">{tr("Payments through a connected provider")}</p></div>
         <StatusTag tone="soon">{tr("Coming soon")}</StatusTag></div>
     </section>
-    {/* BUILD-AUTOMATION-002: execution Credentials (only where delegated execution is enabled; otherwise nothing renders). */}
-    <ExecutionCredentials access={access}/>
     {/* Board 13: deleting the account sits last, collapsed; its own confirmation and protections are unchanged. */}
     {signedIn && confirmed && <DangerZone state={account!}/>}
     {cardEntry && <CardEntryDialog onClose={() => setCardEntry(false)} onAdded={label => { setCardEntry(false); setStatus(`${label} added to Credentials.`); }}/>}
@@ -732,7 +730,7 @@ export function SecondaryProductWorkspace({ workspace, workflows, automations, p
     owner={automations?.owner} proof={automations?.proof} restoring={automations?.restoring} render={presentation.notifications}/>;
   // Board 11: Your workflows' "Create workflow" opens the Chat entry (the shell's own open-chat callback, also used by Automations).
   return workspace === 'workflows' ? <YourWorkflows {...workflows} create={workflows?.create ?? automations?.openChat}/> : workspace === 'automations' ? <AutomationsWorkspace {...automations}/>
-    : workspace === 'credentials' ? <ScopedCredentials access={access}/> : workspace === 'agents' ? <AgentsWorkspace/>
+    : workspace === 'credentials' ? <ScopedCredentials/> : workspace === 'agents' ? <AgentsWorkspace/>
       // BUILD-CHAT-LEARNING-002: the Copilot's privacy controls, reached from Settings.
       : workspace === 'privacy' ? <PrivacyControls proof={automations?.proof}/> : <PasskeysWorkspace access={access}/>;
 }

@@ -69,21 +69,24 @@ export function AmountAssist({ network, token, tokenAddress, owner, evmOwner, so
   // Funded by an earlier step, or the same asset is spent or delivered by another step: no balance and no share of it.
   const others = useMemo(() => ({ ...state.workflow, nodes: state.workflow.nodes.filter(node => node.nodeId !== nodeId) }), [state.workflow, nodeId]);
   const follows = !source || dependent || workflowTouches(others, source);
-  const balance = source && ours && !follows && kept.portfolio ? amountBalance(kept.portfolio, source) : null;
+  const balance = source && ours && !follows && !kept.failed && kept.portfolio ? amountBalance(kept.portfolio, source) : null;
   const ready = balance?.kind === 'READY' ? balance : null;
   const shortcuts = ready && source ? amountShortcuts(ready.units, source) : [];
   // A pick waiting for a fresh read of the same wallets: written only if its figure is still the same.
-  const [pending, setPending] = useState<{ readonly key: AmountShortcutKey; readonly amount: string; readonly since: number } | null>(null);
+  const scope = JSON.stringify([nodeId, signer, source?.chain, source?.address, source?.decimals]);
+  const [pending, setPending] = useState<{ readonly scope: string; readonly key: AmountShortcutKey; readonly amount: string; readonly since: number } | null>(null);
   const pick = useRef(onPick); pick.current = onPick;
   useEffect(() => {
-    if (!pending || kept.loading) return;
+    if (!pending) return;
+    if (pending.scope !== scope || !ours || follows) { setPending(null); return; }
+    if (kept.loading) return;
     if (kept.at > pending.since && ready && source) {
       const now = amountShortcuts(ready.units, source).find(item => item.key === pending.key);
       const again = now ? amountText(now.units, source.decimals) : null;
       if (again === pending.amount) pick.current(again);
     }
     if (kept.at > pending.since || kept.failed) setPending(null);
-  }, [pending, kept.loading, kept.at, kept.failed, ready, source]);
+  }, [pending, scope, ours, follows, kept.loading, kept.at, kept.failed, ready, source]);
   if (!source || !ready) return null;
   const figure = (units: bigint, short = true) => shortcutFigure(units, source.decimals, source.symbol, lang, short);
   const networkName = identity?.name ?? network;
@@ -92,8 +95,8 @@ export function AmountAssist({ network, token, tokenAddress, owner, evmOwner, so
     if (!amount || !ready || pending) return;
     const observed = ready.observedAt ? Date.parse(ready.observedAt) : NaN;
     const age = Date.now() - (Number.isFinite(observed) ? Math.min(observed, kept.at) : kept.at);
-    if (age <= FRESH_MS) { onPick(amount); return; }
-    setPending({ key, amount, since: kept.at });
+    if (!kept.loading && age <= FRESH_MS) { onPick(amount); return; }
+    setPending({ scope, key, amount, since: kept.at });
     kept.refresh();
   }
   const offered = ready.units > 0n && shortcuts.some(item => item.amount !== null);
