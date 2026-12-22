@@ -12,9 +12,11 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR
 const PREFIXES = ASSET_LOGO_RULES.flatMap(rule => rule.kind === 'ADDRESS_DERIVED' ? [rule.prefix] : rule.prefixes);
 export const isProviderLogo = (url: string) => PREFIXES.some(prefix => url.startsWith(prefix));
 
+const replayed = new WeakSet<Page>();
 /** Installs the replay before navigation; returns the logo URLs the page asked for, in order. */
 export async function replayProviderLogos(page: Page, options: { readonly broken?: readonly string[] } = {}): Promise<string[]> {
   const requested: string[] = [];
+  replayed.add(page);
   await page.route(url => isProviderLogo(url.href), async route => {
     const url = route.request().url();
     requested.push(url);
@@ -22,6 +24,11 @@ export async function replayProviderLogos(page: Page, options: { readonly broken
   });
   return requested;
 }
+/**
+ * The replay for a page that opens the Canvas without its own: V2's cards and token selector show the network's catalog, and outside the MOCKED
+ * Base harness that list is read live, so whether a logo appeared depended on when it answered. A spec's own replay is kept.
+ */
+export const ensureProviderLogoReplay = async (page: Page): Promise<void> => { if (!replayed.has(page)) await replayProviderLogos(page); };
 /** Every image on the page is FloFi's own (`/brand/…`, data URIs) or a provider logo answered by the replay. */
 export async function expectReviewedImagesOnly(page: Page): Promise<void> {
   const sources = await page.locator('img').evaluateAll(images => images.map(image => image.getAttribute('src') ?? ''));

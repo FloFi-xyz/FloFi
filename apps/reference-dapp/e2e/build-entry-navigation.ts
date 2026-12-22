@@ -2,6 +2,7 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { EDITOR_WORKFLOW_STORAGE_KEY } from '../src/domain/editor-persistence';
 import { addStep, revealCanvas } from './app-origin';
+import { ensureProviderLogoReplay } from './asset-logo-replay';
 
 /**
  * Which shell the profile's server draws at /app. V2 unless the runner marked the profile as a rollback one
@@ -185,6 +186,7 @@ export async function continueToBuilder(page: Page): Promise<void> {
   await expect(entry).toHaveCount(0);
 }
 export async function openBuilder(page: Page, options?: Parameters<Page['goto']>[1]): Promise<void> {
+  await ensureProviderLogoReplay(page);
   // P0 hotfix (execution continuity): this browser remembers the Editor's Canvas across visits (`domain/editor-persistence.ts`); opening the
   // builder is a new visit that starts from an empty draft, as in a browser without that remembered Canvas. A reload (`reloadBuilder`) keeps it.
   if (/^https?:/.test(page.url())) await page.evaluate(key => { try { window.localStorage.removeItem(key); } catch { /* storage blocked */ } }, EDITOR_WORKFLOW_STORAGE_KEY);
@@ -316,6 +318,7 @@ export async function openPickerNetworks(picker: Locator): Promise<Locator> {
  */
 export async function openDiagnosticBuilder(page: Page, options?: Parameters<Page['goto']>[1]): Promise<void> {
   if (ROLLBACK_SHELL) return openBuilder(page, options);
+  await ensureProviderLogoReplay(page);
   if (/^https?:/.test(page.url())) await page.evaluate(key => { try { window.localStorage.removeItem(key); } catch { /* storage blocked */ } }, EDITOR_WORKFLOW_STORAGE_KEY);
   await page.goto('/__engineering', options);
   await continueToBuilder(page);
