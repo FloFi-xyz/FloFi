@@ -160,6 +160,12 @@ Aave, bridges, swaps and transfers keep their existing deployment gates. What is
 - After FloFi Wallet's session ends, the page never falls back to another wallet by itself.
 - `safeReturnPath` accepts two more exact paths, `/approve` and `/connections`, without query or fragment.
 
+## Fixed on the owner's request while certifying
+
+The Canvas Automation card read its rules before the page knew whether the wallet was proven, then threw that answer away and read again. Right after a
+reload the card emptied and closed a list the person had just opened (`automations.spec.ts` failed on it, also before this build). It now waits for that
+check and reads once (`state/canvas-automation.tsx`). What it may show, and to whom, is unchanged.
+
 ## Pending, not in this build
 
 - **A tab closed on Privy's screen keeps the transaction number reserved.** Affects FloFi Wallet transfers, bridges, Aave and Uniswap liquidity: a new

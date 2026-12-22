@@ -95,7 +95,10 @@ const REFRESH_MS = 60_000;
  * `owner` is the connected wallet (a selection hint: the server verifies the session on every call) and `enabled` whether this deployment serves
  * automations. `paused`: an execution of this workflow is live, so the card is read-only like the rest of the Canvas.
  */
-export function useCanvasAutomationController({ session, dispatch, editing, workflow, owner, enabled, paused = false, visible = true }: { readonly session?: string; readonly workflow: Workflow; readonly owner: WorkflowOwner | null; readonly enabled: boolean;
+export function useCanvasAutomationController({ session, checking = false, dispatch, editing, workflow, owner, enabled, paused = false, visible = true }: { readonly session?: string;
+  /** The page does not know yet whether this wallet is proven (its first read after a load). Reading before that answer was thrown away with it: the card emptied and
+   * closed a list the person had just opened. */
+  readonly checking?: boolean; readonly workflow: Workflow; readonly owner: WorkflowOwner | null; readonly enabled: boolean;
   readonly dispatch?: (edit: NonNullable<ReturnType<typeof purchaseSwapEdit>>) => void;
   readonly editing?: (nodeId: string) => boolean;
   readonly paused?: boolean;
@@ -122,7 +125,7 @@ export function useCanvasAutomationController({ session, dispatch, editing, work
   const [busy, setBusy] = useState(false), [message, setMessage] = useState<CanvasAutomationController['message']>(null);
   const [now, setNow] = useState(() => Date.now());
   const lock = useRef(false), epoch = useRef(0);
-  const shown = Boolean(card) && enabled && visible;
+  const shown = Boolean(card) && enabled && visible && !checking;
 
   const [mutation, setMutation] = useState(0);
   const pendingRead = useRef<AbortController | null>(null);

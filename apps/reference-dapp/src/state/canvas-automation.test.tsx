@@ -276,6 +276,17 @@ describe('Canvas Automation card: the same automation in every interface', () =>
     window.dispatchEvent(new Event('focus'));
     expect((await settled()).action.label).toBe('Automation paused');
   });
+  it('after a reload, waits for the page to know whether the wallet is proven: one read, and the card never empties under an open list', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: overview([rule()]) });
+    openRuleInCanvas(workflow, rule(), owner);
+    const unknown = { session: 'unknown', checking: true };
+    expect(await settled(unknown)).toMatchObject({ rule: null, loading: true, action: { disabled: true } });
+    expect(f.overview).not.toHaveBeenCalled();
+    const proven = { session: 'proven', checking: false };
+    expect((await settled(proven)).rule?.state).toBe('ACTIVE');
+    for (let render = 0; render < 3; render++) expect((await settled(proven)).rule?.state).toBe('ACTIVE');
+    expect(f.overview).toHaveBeenCalledTimes(1);
+  });
   it('reads the server again when the Canvas comes back on screen (after the Automations page changed the rule)', async () => {
     f.overview.mockResolvedValue({ ok: true, value: overview([rule()]) });
     openRuleInCanvas(workflow, rule(), owner);

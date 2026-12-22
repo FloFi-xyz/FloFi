@@ -1306,7 +1306,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   }
   // BUILD-FLOFI-AUTOMATION-CANVAS-001: the Canvas's Automation card acts for the wallet the Automations page acts for (`pageOwner`), through the
   // same server operations; it reads nothing until a card is on the Canvas.
-  const canvasAutomation = useCanvasAutomationController({ session: JSON.stringify([pageProof.accountKey, pageProof.proven, pageProof.proofRevision]), workflow: state.workflow, dispatch: dispatchCardEdit,
+  const canvasAutomation = useCanvasAutomationController({ session: JSON.stringify([pageProof.accountKey, pageProof.proven, pageProof.proofRevision]), checking: pageProof.checking, workflow: state.workflow, dispatch: dispatchCardEdit,
     editing: id => amountInputs[id] !== undefined || Boolean(cryptoSelections[id] || proposal?.authoringId === id || (proposal && 'nodeId' in proposal.command && proposal.command.nodeId === id)),
     owner: pageOwner, enabled: automationsReady && surface === 'workspace', paused: editingPaused,
     visible: tab === 'Build' && !secondaryRoute && !dashboardRoute });
