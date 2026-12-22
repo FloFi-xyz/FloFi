@@ -27,8 +27,9 @@ const tabStorage = () => { try { return window.sessionStorage; } catch { return 
 const parsed = <T extends object>(text: string | null): Partial<T> => { try { const value = JSON.parse(text ?? 'null') as unknown; return value && typeof value === 'object' ? value as Partial<T> : {}; } catch { return {}; } };
 /** A short fingerprint of a Canvas record, only to tell whether it is still the same one. */
 const mark = (text: string) => { let sum = 5381; for (let at = 0; at < text.length; at++) sum = (sum * 33 ^ text.charCodeAt(at)) >>> 0; return `${text.length}:${sum}`; };
-const seenAt = (tab: Storage, scope: string, now: number) => { const at = parsed<Record<string, number>>(tab.getItem(VISITED_KEY))[scope]; return typeof at === 'number' && at <= now ? at : null; };
-const see = (tab: Storage, scope: string) => tab.setItem(VISITED_KEY, JSON.stringify({ ...parsed<Record<string, number>>(tab.getItem(VISITED_KEY)), [scope]: Date.now() }));
+/** When this tab last saw the account, kept in whole seconds: no number in the browser's storage may look like a card's (e2e/credentials.spec.ts). */
+const seenAt = (tab: Storage, scope: string, now: number) => { const at = parsed<Record<string, number>>(tab.getItem(VISITED_KEY))[scope]; return typeof at === 'number' && at * 1_000 <= now ? at * 1_000 : null; };
+const see = (tab: Storage, scope: string) => tab.setItem(VISITED_KEY, JSON.stringify({ ...parsed<Record<string, number>>(tab.getItem(VISITED_KEY)), [scope]: Math.floor(Date.now() / 1_000) }));
 /** Whether this tab's own Canvas record holds a plan or a draft card of someone else than `scope`, other than one a visit brought back and nobody touched. */
 function othersWork(tab: Storage, scope: string): boolean {
   const raw = tab.getItem(EDITOR_WORKFLOW_STORAGE_KEY);

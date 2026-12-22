@@ -468,10 +468,11 @@
   }
 }
 /* BUILD-FLOFI-PRODUCT-FIX-009 (P02): on Execute a narrow column opens on the card, and stays on it once the run starts: with the graph first, "Execute workflow"
-   was on screen and none of what it authorizes was, nor then the wallet's own request and its answer. The graph follows it. */
+   was on screen and none of what it authorizes was, nor then the wallet's own request and its answer. The graph follows it. With nothing to authorize yet
+   (no simulation), the graph stays first. */
 @container editor-frame (max-width: 760px) {
-  .editor .stage :global(.workflow-workspace .execute-workspace .simulation-workflow-canvas .simulate-canvas-body):has(> :global(.canvas-review-dock)) { reading-flow: flex-visual; }
-  .editor .stage :global(.workflow-workspace .execute-workspace .simulation-workflow-canvas .simulate-canvas-body > .canvas-review-dock) { order: -1; }
+  .editor .stage :global(.workflow-workspace .execute-workspace .simulation-workflow-canvas .simulate-canvas-body):has(> :global(.canvas-review-dock)):not(:has(> :global(.canvas-review-dock [data-review-state="pending"]))) { reading-flow: flex-visual; }
+  .editor .stage :global(.workflow-workspace .execute-workspace .simulation-workflow-canvas .simulate-canvas-body > .canvas-review-dock):not(:has(:global([data-review-state="pending"]))) { order: -1; }
 }
 /* Execute's panel where no Canvas is drawn (an execution's own timeline, a step continuing in place): the same card surface, in the column. */
 .editor .stage :global(.workflow-workspace .execute-workspace) > :global(.execution-status-panel) {
