@@ -95,6 +95,8 @@ export const portugueseAutomations: Readonly<Record<string, string>> = {
   // Notifications
   'Notifications': 'Notificações', 'In FloFi': 'No FloFi', 'always on — proposals wait for you in this workspace.': 'sempre ativas — as propostas esperam por si nesta área.',
   'not available on this deployment.': 'indisponível neste ambiente.', 'linked to your chat until': 'conectado à sua conversa até', 'Unlink': 'Desconectar',
+  'The linked private Telegram chat can read balances, tokens and DeFi positions for all current and future wallets on this account until disconnected or revoked. Each transaction still needs your approval.': 'A conversa privada vinculada no Telegram pode consultar saldos, tokens e posições DeFi de todas as carteiras atuais e futuras desta conta até você desconectar ou revogar o acesso. Cada transação ainda exige sua aprovação.',
+  'Allow read-only portfolio access': 'Permitir consulta ao portfólio', 'Revoke portfolio access': 'Revogar acesso ao portfólio',
   'not linked.': 'não conectado.', 'Connect Telegram': 'Conectar Telegram', 'Disconnect Telegram': 'Desconectar Telegram', 'Send this message to the FloFi bot within 10 minutes:': 'Envie esta mensagem ao bot do FloFi nos próximos 10 minutos:',
   'A notification never authorizes anything. It only brings you back here, where your own wallet decides.':
     'Uma notificação nunca autoriza nada. Só o traz de volta aqui, onde decide a sua própria carteira.',

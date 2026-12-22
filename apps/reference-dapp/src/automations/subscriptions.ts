@@ -248,3 +248,68 @@ export async function ownersOfConversation(db: Database, tenantId: string, conve
   }
   return owners;
 }
+
+// A notification link alone never authorizes a portfolio read. The account
+// session grants it explicitly for this generation of the Telegram link.
+const PORTFOLIO = KNOWN_MIGRATIONS.find(m => m.version === 47 && m.name === 'telegram_portfolio_grants');
+async function portfolioAvailable(db: Queryable) {
+  return PORTFOLIO && (await db.query(`SELECT 1 FROM schema_migrations WHERE version=47 AND name=$1 AND sha256=$2
+    AND has_table_privilege(to_regclass('public.telegram_portfolio_grants')::oid, 'SELECT')
+    AND has_table_privilege(to_regclass('public.telegram_portfolio_grants')::oid, 'INSERT')
+    AND has_table_privilege(to_regclass('public.telegram_portfolio_grants')::oid, 'DELETE')`,
+  [PORTFOLIO.name, PORTFOLIO.sha256])).rowCount === 1;
+}
+const grantTag = (keys: AutomationKeys, fields: unknown[]) =>
+  createHmac('sha256', keys.linkCode).update(JSON.stringify(['telegram-portfolio-v1', ...fields])).digest('hex');
+const GRANT_LINK = `FROM automation_account_notification_targets t
+  JOIN channel_conversations c USING (tenant_id, conversation_id)
+  LEFT JOIN telegram_portfolio_grants g USING (tenant_id, conversation_id)
+  WHERE t.tenant_id=$1 AND t.channel='TELEGRAM' AND c.channel='TELEGRAM' AND t.expires_at>$3 AND c.status='ACTIVE'`;
+
+async function portfolioLink(db: Queryable, tenant: string, keys: AutomationKeys, account: string, now: Date) {
+  if (!await portfolioAvailable(db)) return null;
+  const row = (await db.query<{ conversation_id: string; linked_at: string; grant_id: string | null; enabled: boolean }>(
+    `SELECT t.conversation_id, extract(epoch from t.linked_at)::text AS linked_at, g.grant_id, g.granted_at IS NOT NULL AS enabled ${GRANT_LINK}
+      AND t.account_id=$2`, [tenant, account, now])).rows[0];
+  return row ? { conversation: row.conversation_id, id: row.grant_id, linked: row.linked_at, enabled: row.enabled,
+    revision: grantTag(keys, [tenant, account, row.conversation_id, row.linked_at, row.grant_id]) } : null;
+}
+export async function telegramConsent(db: Queryable, tenant: string, keys: AutomationKeys, account: string, now: Date) {
+  const view = await portfolioLink(db, tenant, keys, account, now);
+  return view ? { enabled: view.enabled, revision: view.revision } : undefined;
+}
+export async function setTelegramConsent(db: Database, tenant: string, keys: AutomationKeys, account: string, now: Date, revision: string, enabled: boolean) {
+  await db.transaction(async tx => {
+    const link = await portfolioLink(tx, tenant, keys, account, now);
+    if (!link || link.revision !== revision || link.enabled === enabled) throw new Error('AUTOMATION_INPUT_INVALID');
+    // Compare-and-swap under the existing SID privileges. A disabled
+    // tombstone rotates the revision, so replaying a previous grant fails.
+    if (link.id && !(await tx.query('DELETE FROM telegram_portfolio_grants WHERE tenant_id=$1 AND conversation_id=$2 AND grant_id=$3',
+      [tenant, link.conversation, link.id])).rowCount) throw new Error('AUTOMATION_INPUT_INVALID');
+    await tx.query(`INSERT INTO telegram_portfolio_grants (tenant_id,conversation_id,grant_id,granted_at)
+      VALUES ($1,$2,gen_random_uuid(),$3)`, [tenant, link.conversation, enabled ? now : null]);
+    // The FK now holds the target against deletion for this transaction.
+    // Check that no link replacement raced the initial read.
+    const current = await portfolioLink(tx, tenant, keys, account, now);
+    if (!current || current.conversation !== link.conversation || current.linked !== link.linked)
+      throw new Error('AUTOMATION_INPUT_INVALID');
+  });
+  return { enabled };
+}
+
+/** No wallet or account can be named by a message. Re-check the link, grant
+ * and current exclusive ownership again at delivery, including on retries. */
+export async function telegramPortfolioAccess(db: Queryable, tenant: string, keys: AutomationKeys, conversation: string, now: Date) {
+  if (!await portfolioAvailable(db)) return null;
+  const rows = (await db.query<{ grant_id: string; ecosystem: string; address: string }>(
+    `WITH ${HELD_WALLETS} SELECT g.grant_id,w.ecosystem,w.address FROM automation_account_notification_targets t
+      JOIN channel_conversations c USING (tenant_id,conversation_id)
+      JOIN telegram_portfolio_grants g USING (tenant_id,conversation_id)
+      JOIN held_wallets w ON w.account_id=t.account_id
+      WHERE t.tenant_id=$1 AND t.conversation_id=$2 AND t.channel='TELEGRAM' AND c.channel='TELEGRAM'
+        AND c.status='ACTIVE' AND t.expires_at>$3 AND g.granted_at<=$3 ORDER BY w.ecosystem,w.address`,
+    [tenant, conversation, now])).rows;
+  if (!rows.length) return null;
+  const wallets: Owner[] = rows.map(r => ({ namespace: r.ecosystem === 'EVM' ? 'eip155' : 'solana', address: r.address }));
+  return { wallets, tag: grantTag(keys, [tenant, conversation, rows[0]!.grant_id, wallets]) };
+}

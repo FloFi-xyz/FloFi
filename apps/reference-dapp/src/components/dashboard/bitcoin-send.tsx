@@ -8,6 +8,7 @@
  * signed bytes against the Review and broadcasts them once → confirmations are read from the server's durable record, which the worker keeps
  * reconciling with this page closed. Nothing here holds a key, builds a transaction or decides a status.
  */
+import { revalidatePortfolio, watchPortfolio } from '../../appv2/portfolio-store';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { bitcoinTransferBegin, bitcoinTransferList, bitcoinTransferObserve, bitcoinTransferRebroadcast, bitcoinTransferReview, bitcoinTransferSimulate,
   bitcoinTransferSpendable, bitcoinTransferStatus, bitcoinTransferSubmit, bitcoinTransferWalletFailure, bitcoinUsdPrice } from '../../app/bitcoin-transfer-action';
@@ -115,9 +116,14 @@ export function BitcoinSend({ locked = false, onContinue, handoffId, owner, curr
   const token = useRef(currentPrivyToken);
   useEffect(() => { token.current = currentPrivyToken; }, [currentPrivyToken]);
 
+  const lastSpendable = useRef(0), spendableRead = useRef(0);
   const loadSpendable = useCallback(async () => {
-    try { setSpendable(valueOf(await bitcoinTransferSpendable(await token.current(), owner))); }
-    catch (cause) { setSpendable(null); setNotice(message(cause)); }
+    lastSpendable.current = Date.now();
+    const read = ++spendableRead.current;
+    try {
+      const balance = valueOf(await bitcoinTransferSpendable(await token.current(), owner));
+      if (read === spendableRead.current) setSpendable(balance);
+    } catch (cause) { if (read === spendableRead.current) { setSpendable(null); setNotice(message(cause)); } }
   }, [owner]);
   /** Read-only observation of one of the owner's transfers (never a resend). */
   const refreshOne = useCallback(async (id: string) => {
@@ -146,6 +152,10 @@ export function BitcoinSend({ locked = false, onContinue, handoffId, owner, curr
 
   const finalDepth = spendable?.finalConfirmations ?? 6;
   const view = record ? bitcoinTransferView(record, finalDepth) : null;
+  useEffect(() => watchPortfolio(settled => {
+    if (!pending.current && (settled || Date.now() - lastSpendable.current >= POLL_MS)) void loadSpendable();
+  }), [loadSpendable]);
+  useEffect(() => { if (view?.phase === 'COMPLETE') revalidatePortfolio(); }, [view?.phase, record?.id]);
   // The server's record is the only status: while it still needs observation, ask the server to observe it (the worker does the same unattended).
   useEffect(() => {
     if (!record || !view?.observing) return;

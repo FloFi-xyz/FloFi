@@ -928,11 +928,7 @@
   :global([data-appv2][data-typing]) .editor .foot :is(:global(.summary-count), :global(.summary-primary-action)) { display: none; }
 }
 
-/* BUILD-FLOFI-UX-POLISH-001 (P08): verifying the wallet before an automation, in the Canvas footer: only "Verify wallet" is shown. The reason and
-   the existing explanation (what the verification signs, that it never moves funds) stay for assistive technology; the proof itself, its
-   one signature and its errors are unchanged. */
-.editor .foot :global([data-automation-action="verify"]) > p[role="status"],
-.editor .foot :global([data-automation-action="verify"] .ux-notice) > p:first-child {
+/* Keep the reason accessible alongside the live ownership request status. */
+.editor .foot :global([data-automation-action="verify"]) > p[role="status"] {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
 }
-.editor .foot :global([data-automation-action="verify"] .ux-notice) { margin: 0; padding: 0; border: 0; background: transparent; }

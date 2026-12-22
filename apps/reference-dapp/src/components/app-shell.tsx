@@ -89,6 +89,7 @@ import type { CanvasAction } from '../domain/canvas-lifecycle';
 import { ownerBoundSwapReview, swapProfile } from '../domain/public-testnet-swap';
 import { projectCanvasAction } from '../domain/canvas-lifecycle';
 import { editorRunReadiness } from '../domain/editor-run';
+import { revalidatePortfolio } from '../appv2/portfolio-store';
 import { useExecutionLifecycle } from '../state/execution-lifecycle';
 import { useExecutionStart } from '../state/execution-start';
 import { restoredLocalExecutionKind } from '../domain/execution-recovery';
@@ -154,7 +155,7 @@ import { AutomationInbox, usePendingSignatures } from './automations-workspace';
 import { useSavedWorkflows } from '../state/saved-workflows';
 import { useExecutionEnvironment } from '../state/capability-store';
 import { useBuild009Wallet } from '../state/build009-wallet-store';
-import { defaultProofChain, useWalletProof } from './wallet-proof';
+import { defaultProofChain, useWalletProof, WalletProof } from './wallet-proof';
 import { WorkflowVerification } from './saved-workflows';
 import { CanvasAutomationAction } from './canvas-automation-card';
 import { CanvasAutomationContext, openRuleInCanvas, useCanvasAutomationController } from '../state/canvas-automation';
@@ -324,7 +325,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // Server HTML is visible before handlers and initial canvas preferences are ready.
   const [interactive, setInteractive] = useState(false);
   useEffect(() => { setInteractive(true); }, []);
-  const { state, context, reviewError, authoringIncomplete, restoreWorkflow, restorationEpoch, browserCanvasId, propose, createNewWorkflow, adoptDraftIdentity, newWorkflow, runtimeWorkflow, sequence, sequenceRestore, completeSequenceStep,
+  const { state, context, dispatch: dispatchCardEdit, reviewError, authoringIncomplete, restoreWorkflow, restorationEpoch, browserCanvasId, propose, createNewWorkflow, adoptDraftIdentity, newWorkflow, runtimeWorkflow, sequence, sequenceRestore, completeSequenceStep,
     recordExecutedAction, executedActions, amountInputs, actionSetup, queuedSetups = [], commitCanvasAmount, cancelCanvasAmount, removeActionSetup, pending: proposal, canvasRestoring,
     review: workflowReview, cryptoSelections = {}, bridgeNetworkInputs = {}, recipientInputs = {}, stagedPosition = null, clearStagedPosition, stageLiquidityPosition, stageLendingPosition,
     batchSetup = null, batchDrafts = {}, applyBatchDraft, discardBatchDraft, draftReady = false, draftIssue = null, applyReadyDraft } = useWorkflow();
@@ -621,6 +622,13 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // reconciled (its step evidence: the runtime read the outcome from the chain; a confirmed receipt alone is not enough), and — when a later step spends its output — once that record proves the delivered amount. Nothing is
   // submitted here; the next step still needs its own fresh simulation, Review, confirmations and wallet signature.
   const liveStep = currentExecution(executionProgress);
+  // Individual actions (including sequence steps) can settle outside the whole-workflow
+  // runner. Observe durable progress only, including each side of a bridge and refunds.
+  const confirmations = liveStep?.steps.flatMap(step => step.operations
+    .filter(op => ['confirmed', 'partial', 'refunded'].includes(op.state)).map(op => [op.id, op.hash, op.state]));
+  const finalState = liveStep?.state === 'complete' || liveStep?.state === 'refunded' ? liveStep.state : null;
+  const settledStep = confirmations?.length || finalState ? JSON.stringify([liveStep?.runKey, finalState, confirmations]) : null;
+  useEffect(() => { if (settledStep) revalidatePortfolio(); }, [settledStep]);
   const stepRecord: unknown = simulationSource.kind === 'public' ? publicTestnet.run : simulationSource.kind === 'universal' ? universal.record
     : simulationSource.kind === 'router' ? routerState.record : simulationSource.kind === 'solana-swap' ? jupiter.record
     : simulationSource.kind === 'supply' ? supply.record : simulationSource.kind === 'solana-lending' ? solanaLending.record : null;
@@ -1246,7 +1254,9 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     || runUnloaded || liveExecution && !isFinalExecutionResult(liveExecution));
   // BUILD-FLOFI-AUTOMATION-CANVAS-001: the Canvas's Automation card acts for the wallet the Automations page acts for (`pageOwner`), through the
   // same server operations; it reads nothing until a card is on the Canvas.
-  const canvasAutomation = useCanvasAutomationController({ workflow: state.workflow, owner: pageOwner, enabled: automationsReady && surface === 'workspace', paused: editingPaused,
+  const canvasAutomation = useCanvasAutomationController({ session: JSON.stringify([pageProof.accountKey, pageProof.proven, pageProof.proofRevision]), workflow: state.workflow, dispatch: dispatchCardEdit,
+    editing: id => amountInputs[id] !== undefined || Boolean(cryptoSelections[id] || proposal?.authoringId === id || (proposal && 'nodeId' in proposal.command && proposal.command.nodeId === id)),
+    owner: pageOwner, enabled: automationsReady && surface === 'workspace', paused: editingPaused,
     visible: tab === 'Build' && !secondaryRoute && !dashboardRoute });
   // BUILD-FLOFI-EXECUTION-UX-RELIABILITY-001 (EXEC-02): while editing is paused, the Canvas header states the execution's own status (from the same
   // authoritative lifecycle Execute and the Assistant read), never the authoring state that invites a new simulation.
@@ -1583,7 +1593,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // BUILD-FLOFI-AUTOMATION-CANVAS-001: with the Automation card on the Canvas, Create's primary action is the automation's own lifecycle
   // operation (create, save, review a proposal). It never simulates, authorizes or executes; Simulate and Execute keep their own actions.
   const automationAction = canvasAutomation.card ? <CanvasAutomationAction automation={canvasAutomation}
-    verification={pageOwner ? <WorkflowVerification namespace={pageOwner.namespace} account={pageOwner.address} proof={pageProof} onRefresh={canvasAutomation.refresh}/> : undefined}/> : null;
+    verification={pageOwner ? <WalletProof namespace={pageOwner.namespace} proof={pageProof} automationOwner={pageOwner.address}/> : <span role="status">{tr('Connect a wallet in the wallet selector to use automations.')}</span>}/> : null;
   const actionsInFooter = Boolean(present) && chatFirst;
   const simulateFooterAction = actionsInFooter && (simulatePanelAction || continueToAuthorization) ? <>{simulatePanelAction}{continueToAuthorization}</> : undefined;
   const footerAction = tab === 'Execute' ? chatFirst ? executeFooterAction : reviewBlock ? reviewFooterAction : undefined

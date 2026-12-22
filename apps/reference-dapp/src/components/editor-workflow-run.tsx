@@ -341,14 +341,17 @@ export function useEditorWorkflowRun(input: { readonly conversationId?: string |
   const [updated, setUpdated] = useState<EditorWorkflowRunState['updated']>([]);
   // A HALTED run no longer asks the updated minimums (Resume or End takes over): their notice goes with the question.
   useEffect(() => { if (run?.state === 'HALTED' && phase !== 'confirm-update' && updated.length) setUpdated([]); }, [run?.state, phase, updated.length]);
-  // P02/P03 (BUILD-FLOFI-PRODUCT-FIX-004): a run that settles after this page followed it (it may have moved funds) has the shared balance answer read
-  // again once, so the sidebar, Portfolio, the token selector and the amount shortcuts stop showing the balances from before it.
+  // Read once per step advance or settlement, including a terminal run restored directly.
   const seenState = useRef<string | null>(null);
   useEffect(() => {
-    const previous = seenState.current, now = run?.state ?? null;
-    seenState.current = now;
-    if (previous && previous !== now && (now === 'COMPLETED' || now === 'HALTED' || now === 'FAILED' || now === 'ATTENTION')) revalidatePortfolio();
-  }, [run?.state]);
+    if (!run) return;
+    const terminal = ['COMPLETED', 'HALTED', 'FAILED', 'ATTENTION'].includes(run.state);
+    const progress = JSON.stringify([run.workflowRunId, run.currentStep, terminal ? run.state : null]);
+    if (seenState.current === progress) return;
+    const previous = seenState.current;
+    seenState.current = progress;
+    if (previous || terminal) revalidatePortfolio();
+  }, [run]);
   const pendingSend = useRef<{ approvalId: string; index: number } | null>(null);
   /** `refusedGroup`, also as a ref: a status update retires the refusal once that group was answered or stopped (`refusalSettled`). */
   const [refusedGroup, setRefusedGroup] = useState<number | null>(null);

@@ -27,6 +27,7 @@
  *   transfer-messages-migrate                                           applies certified 0043 on exact schema 42 (private transfer messages)
  *   account-notifications-migrate                                       applies certified 0044 on exact schema 43 (account-level notification links)
  *   privacy-journal-migrate                                             applies certified 0045 on exact schema 44 (an account's sealed Cloak journal)
+ *   telegram-portfolio-migrate                                         applies certified 0047 on schema 46
  *   flight-followups-migrate                                             applies certified 0045 on exact schema 44 (operator campaign messages)
  *   origin-backfill [--approvals-complete-since ISO] [--assert-approvals-never-purged] [--apply --approval-ref REF]
  *                                                                         dry run by default; --apply records only missing origins (audited)
@@ -100,7 +101,7 @@ async function main(): Promise<void> {
     || command === 'studio-migrate' || command === 'studio-certification-migrate' || command === 'revenue-origins-migrate'
     || command === 'revenue-collection-migrate' || command === 'lending-purge-migrate' || command === 'bitcoin-recipients-migrate'
     || command === 'bitcoin-wallet-links-migrate' || command === 'conversation-history-migrate' || command === 'transfer-messages-migrate'
-    || command === 'account-notifications-migrate' || command === 'privacy-journal-migrate' || command === 'flight-followups-migrate';
+    || command === 'account-notifications-migrate' || command === 'privacy-journal-migrate' || command === 'flight-followups-migrate' || command === 'telegram-portfolio-migrate';
   const connection = migration ? 'DATABASE_MIGRATION_URL' : 'DATABASE_ADMIN_OPERATIONS_URL';
   const tenantId = tenantOf(values), databaseUrl = process.env[connection] ?? '';
   if (!/^postgres(ql)?:\/\//.test(databaseUrl)) throw new Error(`${connection}_REQUIRED`);

@@ -6,7 +6,7 @@ import { routeStrategy, type AssetRouteAction, type RouteAction } from '../autom
 import { nodeSemantics } from '../automations/binding';
 import { validateAutomationInput } from '../automations/definition';
 import type { CapabilityView, OccurrenceView, RuleView } from '../automations/views';
-import { CARD_ISSUE, CARD_TIME_ZONES, cardZone, automationCardInput, automationLinkIssue, canvasUnsupported, cardOfRule, cardSchedulePatch, checkAutomationCard, newAutomationCard, projectAutomationCardAction,
+import { purchaseSwapEdit, CARD_ISSUE, CARD_TIME_ZONES, cardZone, automationCardInput, automationLinkIssue, canvasUnsupported, cardOfRule, cardSchedulePatch, checkAutomationCard, newAutomationCard, projectAutomationCardAction,
   routeIsRuleAction, validAutomationCard, type AutomationCard, type CardRoutes } from './canvas-automation';
 import { composeWorkflowBound } from '../engine/strategy-engine';
 import { routeOfToken, TOKEN_SALE_UNAVAILABLE, type AutomationToken } from './automation-token';
@@ -233,5 +233,32 @@ describe('BUILD-FLOFI-UX-POLISH-001 (P07): the card\'s time zones', () => {
     expect(cardZone('Atlantic/Azores')).toBe('Europe/Lisbon');
     expect(cardZone('America/New_York')).toBe('America/Sao_Paulo');
     expect(cardZone('UTC')).toBe('America/Sao_Paulo');
+  });
+});
+
+describe('Automation card token selection', () => {
+  it('pins the exact choice until a matching swap is linked, never a sale or a twin symbol', () => {
+    const picked = card({ purchase: BONK });
+    expect(validAutomationCard(JSON.parse(JSON.stringify(picked)))).toEqual(picked);
+    expect(validAutomationCard({ ...picked, purchase: { ...BONK, network: 'base' } })).toBeNull();
+    const step: RouteAction = { asset: 'TOKEN', token: BONK, network: 'solana', side: 'BUY', amount: '1', slippageBps: 50 };
+    const issue = (item: RouteAction) => automationLinkIssue(picked, flow([node('swap')]), 'swap', new Map([['swap', item]]));
+    expect(issue(step)).toBeNull();
+    expect(issue({ ...step, side: 'SELL' })).toBe(CARD_ISSUE.PURCHASE_MISMATCH);
+    expect(issue({ ...step, token: { ...BONK, decimals: 8 } })).toBe(CARD_ISSUE.PURCHASE_MISMATCH);
+    expect(issue({ ...step, network: 'base', token: { ...CBBTC, symbol: 'Bonk' } })).toBe(CARD_ISSUE.PURCHASE_MISMATCH);
+  });
+  it('uses the ordinary editor to change only the acquired asset of an independent linked mainnet swap', () => {
+    const strategy = routeStrategy(route);
+    const composed = strategy.ok && composeWorkflowBound(strategy.strategy, undefined);
+    if (!composed || !composed.ok) throw new Error('test swap unavailable');
+    const workflow = composed.steps[0]!.workflow as Workflow;
+    const id = workflow.nodes.find(item => item.actionType === 'asset.swap.exact-input')!.nodeId;
+    const weth = { network: 'base' as const, mint: '0x4200000000000000000000000000000000000006', decimals: 18, symbol: 'IGNORED' };
+    expect(purchaseSwapEdit(workflow, id, route, weth)).toMatchObject({ type: 'SET_CRYPTO_ACTION', nodeId: id, baseRevision: workflow.revision,
+      input: { selection: { action: 'swap', from: 'USDC', to: 'WETH', network: 'Base' }, amount: '10', slippage: '100' } });
+    expect(purchaseSwapEdit(workflow, id, route, { ...weth, decimals: 12 })).toBeNull();
+    expect(purchaseSwapEdit(workflow, id, route, { ...weth, network: 'ethereum' })).toBeNull();
+    expect(purchaseSwapEdit(workflow, id, { ...route, side: 'SELL' }, weth)).toBeNull();
   });
 });

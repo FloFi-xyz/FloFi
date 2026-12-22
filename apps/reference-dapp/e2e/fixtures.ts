@@ -203,6 +203,15 @@ export async function proveConnectedEvmWallet(page: Page, region: Locator, accou
   await expect(page.locator('dialog.wallet-selector[open]')).toHaveCount(0);
 }
 
+/** Opening a private automation workspace requests at most an ownership message from its connected owner. */
+export async function expectAutomationSession(page: Page, region: Locator, account: string): Promise<void> {
+  await expect(walletInfo(page)).toHaveAttribute('title', new RegExp(account, 'i'));
+  await region.getByRole('button', { name: 'Show automations', exact: true }).click();
+  await expect(region).toContainText('Wallet session verified');
+  await expect(region.getByRole('button', { name: /^(Connect wallet and prove ownership|Verify wallet)$/ })).toHaveCount(0);
+  await expect(page.locator('dialog.wallet-selector[open]')).toHaveCount(0);
+}
+
 /**
  * The fresh simulation FloFi prepared itself for a loaded proposal, read on the Canvas ("View in FloFi" from the signing surface) with the
  * opted-in engineering diagnostics. Read-only: it never simulates, accepts or signs anything itself.

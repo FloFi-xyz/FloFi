@@ -133,8 +133,14 @@ describe('BUILD-CHANNELS-001 channel boundaries', () => {
     // model boundary as `copilot-service.ts`, with the same read-only tools. It never simulates, signs or sends either.
     const servers = [...channelFiles].flatMap(file => importsOf(join(app, file)).map(([, s]) => s.startsWith('.') ? target(join(app, file), s) : s)).filter(t => t.startsWith('src/server/'));
     expect([...new Set(servers)].sort()).toEqual(['src/server/authoring-catalogs.ts', 'src/server/channel-copilot-toolkit.ts', 'src/server/copilot-agent.ts', 'src/server/copilot-metrics-store.ts', 'src/server/copilot-providers.ts', 'src/server/copilot-runtime.ts', 'src/server/copilot-service.ts',
-      'src/server/deployment.ts', 'src/server/market-intelligence-reads.ts', 'src/server/platform-state-host.ts', 'src/server/public-request-limit.ts',
+      'src/server/deployment.ts', 'src/server/market-intelligence-reads.ts', 'src/server/platform-state-host.ts', 'src/server/portfolio-reads.ts', 'src/server/public-request-limit.ts',
       'src/server/solana-lending-reads.ts', 'src/server/workflow-visual-image.ts']);
+    // Only the consent-aware subscription wiring may construct the shared portfolio reader.
+    expect([...channelFiles].filter(file => importsOf(join(app, file)).some(([, s]) => s.startsWith('.') && target(join(app, file), s) === 'src/server/portfolio-reads.ts')))
+      .toEqual(['src/channels/subscriptions.ts']);
+    const portfolio = code(join(app, 'src/server/portfolio-reads.ts'));
+    expect([...portfolio.matchAll(/import\('([^']+)'\)/g)].map(m => m[1])).toEqual(['./wallet-portfolio.ts', './defi-positions.ts']);
+    expect(portfolio).not.toMatch(/signTransaction|signMessage|sendTransaction|privateKey|createWalletClient|callFlow\(|\.(?:simulate|review|begin|submit|observe)\(/);
     // Telegram can use the web's public market reads, without any account, wallet, portfolio, workflow or execution endpoint.
     for (const entry of ['src/server/market-intelligence-reads.ts', 'src/server/public-request-limit.ts', 'src/state/copilot-market-reads.ts']) {
       expect([...channelFiles].filter(file => importsOf(join(app, file)).some(([, s]) => s.startsWith('.') && target(join(app, file), s) === entry)))

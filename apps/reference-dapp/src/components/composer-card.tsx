@@ -94,7 +94,7 @@ function ValuePair({ relationship, className = '', onInvert, children }: { relat
 }
 
 /** `network` adds the network badge; `markNetwork` only binds the token's identity to its network (picker options carry no badge). */
-function TokenChip({ symbol, network, markNetwork, address }: { symbol: string; network?: string; markNetwork?: string; address?: string | undefined }) {
+export function TokenChip({ symbol, network, markNetwork, address }: { symbol: string; network?: string; markNetwork?: string; address?: string | undefined }) {
   const { t: tr } = useLocale();
   return <span className="composer-token-chip">
     <span className="composer-token-avatar" data-token={symbol}>
@@ -303,6 +303,12 @@ export type AssetNetworkPickerProps = {
 export type AssetPickerSearch = { readonly source: 'catalog'; readonly chain: string; readonly accept?: ((asset: CanonicalAsset) => boolean) | undefined; readonly assetClass?: AssetClass | undefined }
   | { readonly source: 'solana'; readonly accept?: ((asset: SolanaCatalogAsset) => boolean) | undefined };
 export type AssetPickerView = {
+  /** Automation cards can additionally find exact contracts and mints outside a network's catalog. */
+  readonly discovery?: {
+    readonly network: import('../domain/automation-token').TokenNetwork;
+    accept(token: import('../domain/automation-token').AutomationToken): boolean;
+    choose(token: import('../domain/automation-token').AutomationToken): void;
+  } | undefined;
   /** A fixed wallet-local list. Never refresh the public portfolio or start a market preview for these rows. */
   readonly localRows?: ReadonlyMap<string, string>;
   readonly id: string; readonly kind: 'token' | 'bridge' | 'stocks'; readonly side?: 'source' | 'destination' | undefined;
@@ -348,7 +354,7 @@ function AssetNetworkPicker({ closing = false, ...props }: AssetNetworkPickerPro
  * APPV2: a side panel that closes stays, marked `closing`, for its presentation's closing animation, then goes. Without a presentation
  * (`exitMs` undefined) the panel is returned as given, so it goes at once, as before.
  */
-function useClosingPanel<T>(panel: T, exitMs: number | undefined): T | ReactElement {
+export function useClosingPanel<T>(panel: T, exitMs: number | undefined): T | ReactElement {
   const last = useRef<ReactElement | null>(null);
   const [, setGone] = useState(0);
   const open = isValidElement(panel);

@@ -244,6 +244,8 @@ export type MemoryAction = { readonly op: 'SAVE'; readonly entry: LexiconEntry }
 export type LearningSignal = 'CORRECTION' | 'CLARIFICATION_ANSWERED' | 'REPEATED_FAILURE' | 'SUGGESTION_CONFIRMED' | 'SUGGESTION_REJECTED';
 type MemoryOffer = { readonly action: MemoryAction; readonly declined: string };
 export type CopilotEnvironment = {
+  /** Enables grounding of relative amounts only, never a signer or recipient. */
+  readonly telegramPortfolio?: boolean;
   readonly timezone?: string; readonly workflow: Workflow; readonly context: ReviewContext; readonly wallet: string | null; readonly walletChainId: string | null;
   readonly pending: { readonly command: Command; readonly diff: readonly string[] } | null; readonly facts: CopilotFacts;
   /** Read-only Solana Devnet facts FloFi read itself (never the model's or the user's words); absent when not loaded. */
@@ -1328,13 +1330,17 @@ export function awaitingAmount(state: CopilotConversation): AwaitingAmount | nul
 }
 /** Complete only the engine's grounded wallet amount slot. Never add a fictitious user turn, or give balance data
  * to the model for clarification. The resulting exact-input proposal takes the normal simulation and review path. */
-export function resolveWalletShare(state: CopilotConversation, env: CopilotEnvironment, portfolio: import('./wallet-portfolio').WalletPortfolio): Result | null {
+export function resolveWalletShare(state: CopilotConversation, env: CopilotEnvironment, portfolio: import('./wallet-portfolio').WalletPortfolio,
+  telegramSource?: import('./defi-positions').PositionWallet): Result | null {
   const request = awaitingAmount(state), draft = state.draft;
-  if (!draft || !request?.relative || (env.surface ?? 'WEB') !== 'WEB' || activeNetworkScope() !== 'PUBLIC_MAINNET'
+  const telegram = env.surface === 'TELEGRAM' && env.telegramPortfolio && telegramSource;
+  if (!draft || !request?.relative || (!telegram && (env.surface ?? 'WEB') !== 'WEB') || activeNetworkScope() !== 'PUBLIC_MAINNET'
     || contextChange(draft.snapshot, snapshotOf(env))) return null;
   const source = amountSource(request);
   if (!source || workflowTouches(env.workflow, source)) return null;
-  const evm = source.ecosystem === 'evm', signer = evm ? env.wallet : env.verified?.solanaOwner;
+  const evm = source.ecosystem === 'evm', signer = telegram
+    ? telegram.namespace === (evm ? 'eip155' : 'solana') ? telegram.address : null
+    : evm ? env.wallet : env.verified?.solanaOwner;
   const accounts = portfolio.accounts.filter(account => account.ecosystem === source.ecosystem);
   if (!signer || accounts.length !== 1 || (evm ? accounts[0]!.address.toLowerCase() !== signer.toLowerCase() : accounts[0]!.address !== signer)) return null;
   const read = amountBalance(portfolio, source);
@@ -1997,13 +2003,13 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
     // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: an open position choice says which change ended it (another wallet's positions are read again on request).
     if (changed) return { kind: 'LOCAL', ...failedWith(closeSegment(state), m, draft.intent.kind === 'POSITION' ? m.lifecycle.stale(changed) : m.draftStale, 'COPILOT_CONTEXT_CHANGED') };
     const waiting = awaitingAmount(state);
-    if (waiting && draft.question && (env.surface ?? 'WEB') === 'WEB') {
+    if (waiting && draft.question && ((env.surface ?? 'WEB') === 'WEB' || env.surface === 'TELEGRAM' && env.telegramPortfolio)) {
       const relative = relativeAnswerIn(text, waiting.asset);
       if (relative) return { kind: 'LOCAL', reply: reply('CLARIFICATION', draft.question, { options: [] }),
         next: { ...withUser(state, text), draft: { ...draft, relative } } };
       // An explicit choice changes only the funding side. Keep the requested output on the original chain and
       // let the existing universal bridge planner ask for a fresh source amount and validate the route.
-      const funding = /^(?:use (\w+) from|usar (\w+) (?:da|de)) (.+)$/i.exec(text);
+      const funding = env.surface === 'TELEGRAM' ? null : /^(?:use (\w+) from|usar (\w+) (?:da|de)) (.+)$/i.exec(text);
       if (waiting.canBridge && funding && draft.intent.kind === 'ACTION' && draft.intent.action.type === 'SWAP') {
         const swap = draft.intent.action, source = amountSource(waiting);
         const chain = NETWORKS.find(item => item.name.toLowerCase() === funding[3]!.toLowerCase())?.chain;
@@ -2622,7 +2628,7 @@ function resolveIntentCore(intent: CopilotIntentV2, state: CopilotConversation, 
       // A balance must belong to a user-grounded network, even when the agent supplied a plausible
       // default. Only infer the unique native home of the person's own asset, never a preferred EVM chain.
       if (intent.kind === 'ACTION' && !intent.reuse && !extras.target && !extras.planned && !extras.market
-        && (env.surface ?? 'WEB') === 'WEB' && activeNetworkScope() === 'PUBLIC_MAINNET') {
+        && ((env.surface ?? 'WEB') === 'WEB' || env.surface === 'TELEGRAM' && env.telegramPortfolio) && activeNetworkScope() === 'PUBLIC_MAINNET') {
         const action = intent.action, asset = inputAssetOf(action);
         if ((action.type === 'SWAP' || action.type === 'TRANSFER' || action.type === 'SUPPLY' || action.type === 'BRIDGE')
           && asset && asset !== 'OTHER' && !carried.has('amount') && newestRelative(state, asset)) {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deferred, HookHarness } from '../test-utils/hook-harness';
-import { PROOF_CHECK_TIMEOUT_MS, sameWallet, useWalletProof, walletProofMessage } from './wallet-proof';
+import { AutomationOwnership, PROOF_CHECK_TIMEOUT_MS, sameWallet, useWalletProof, walletProofMessage } from './wallet-proof';
 import type { SolanaSession } from '../wallet/solana-wallet';
 
 const f = vi.hoisted(() => ({ session: null as SolanaSession | null, connectWith: vi.fn(), choose: vi.fn(), signMessage: vi.fn(),
@@ -15,6 +15,7 @@ vi.mock('react', async original => ({ ...await original<typeof import('react')>(
 // `shell: false` is a page outside the product shell (`/connections`): no operational wallet sessions are provided there.
 vi.mock('../state/jupiter-store', () => ({ useOptionalJupiter: () => f.shell ? { session: f.session, connectWith: f.connectWith, switchClusterTo: f.switchClusterTo } : null }));
 vi.mock('../state/build009-wallet-store', () => ({ useOptionalBuild009Wallet: () => f.shell ? { account: f.evmAccount, connectWith: f.evmConnect } : null }));
+vi.mock('../i18n/locale', () => ({ useLocale: () => ({ t: (key: string) => key }) }));
 vi.mock('./wallet-selector', () => ({ useWalletSelector: () => ({ choose: f.choose }) }));
 vi.mock('../wallet/solana-wallet', () => ({ signSolanaMessage: f.signMessage, connectSolanaWallet: f.directConnect }));
 vi.mock('../wallet/wallet-registry', () => ({ updateWalletPreference: f.preference }));
@@ -161,6 +162,30 @@ describe('reusing the server-verified session of the connected wallet', () => {
     expect(f.choose).not.toHaveBeenCalled(); expect(f.evmConnect).not.toHaveBeenCalled(); expect(f.connectWith).not.toHaveBeenCalled();
   };
 
+  it('starts one ownership request after a private automation refusal and never repeats a rejection', async () => {
+    f.evmAccount = A;
+    f.walletRequest.mockResolvedValueOnce('0x1').mockRejectedValueOnce({ code: 4001 });
+    f.evmChallenge.mockResolvedValue({ ok: true, value: { message: 'Sign in' } });
+    const mount = () => host.render(() => AutomationOwnership({ address: A, proof: useWalletProof('eip155') }));
+    mount(); await flush(); nothingAsked();
+    mount(); await flush(); mount(); await flush(); mount();
+    expect(f.walletRequest.mock.calls.map(([r]) => r.method)).toEqual(['eth_chainId', 'personal_sign']);
+    expect(f.evmSignIn).not.toHaveBeenCalled();
+  });
+  it('reuses a newly established session after an automation refusal and ignores a disconnected wallet', async () => {
+    f.evmAccount = A; shell(); await flush();
+    f.evmStatus.mockResolvedValue({ account: A, expiresAt: later() });
+    expect(await shell().ensureAutomationOwner(A, () => true)).toBe(true);
+    expect(shell().proven).toBe(A);
+    f.evmAccount = null; expect(await shell().ensureAutomationOwner(A, () => true)).toBe(false); nothingAsked();
+  });
+  it('stops before signing if the selected Solana account changes during a challenge', async () => {
+    f.session = session('solana:mainnet'); read(); await flush();
+    const waiting = deferred<{ ok: true; value: { message: string } }>(); f.challenge.mockReturnValueOnce(waiting.promise);
+    const attempt = read().ensureAutomationOwner(owner, () => true); await flush();
+    f.session = null; read(); waiting.resolve({ ok: true, value: { message: 'Ownership' } });
+    expect(await attempt).toBe(false); expect(f.signMessage).not.toHaveBeenCalled();
+  });
   it('is checking (and exposes no proof) until the server answers, then exposes the valid session without a click or signature', async () => {
     const read = deferred<{ account: string; expiresAt: string } | null>(); f.evmAccount = A; f.evmStatus.mockReturnValueOnce(read.promise);
     expect(shell()).toMatchObject({ checking: true, proven: null, connected: A });

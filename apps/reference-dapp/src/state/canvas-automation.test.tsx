@@ -70,6 +70,19 @@ describe('Canvas Automation card: a native card of the existing engine', () => {
     await settled();
     expect(f.overview).not.toHaveBeenCalled(); expect(f.steps).not.toHaveBeenCalled();
   });
+  it('follows the linked swap and refuses to create against the old swap while another edit is waiting', async () => {
+    const c = await draft();
+    c.link(null);
+    c.choosePurchase({ network: 'ethereum', native: 'ETH' });
+    expect((await settled()).link('swap')).toBe(CARD_ISSUE.PURCHASE_MISMATCH);
+    (await settled()).choosePurchase({ network: 'base', native: 'ETH' });
+    expect((await settled()).link('swap')).toBeNull();
+    expect((await settled()).card?.purchase).toBeUndefined();
+    const editing = await settled({ editing: id => id === 'swap' });
+    expect(editing.action.disabled).toBe(true);
+    editing.act(); await flush();
+    expect(f.create).not.toHaveBeenCalled();
+  });
   it('holds one card per Canvas, kept in this browser beside the workflow and restored on reopen', async () => {
     const c = await draft();
     c.add({ x: 500, y: 500 });
@@ -186,6 +199,43 @@ describe('Canvas Automation card: one canonical automation, never a duplicate', 
     expect(readAutomationCard('w1')).toMatchObject({ ruleId: 'rule-1', owner: ownerKey });
     expect(c.action.kind).toBe('status');
     c.act(); await flush();
+    expect(f.create).not.toHaveBeenCalled();
+  });
+  it('keeps the active rule visible when proof changes while creation is pending', async () => {
+    const c = await draft(), pending = deferred<{ ok: true; value: { ruleId: string } }>();
+    f.create.mockReturnValueOnce(pending.promise);
+    c.act();
+    const renewed = { session: 'renewed' };
+    await settled(renewed);
+    f.overview.mockResolvedValue({ ok: true, value: overview([rule()]) });
+    pending.resolve({ ok: true, value: { ruleId: 'rule-1' } }); await flush();
+    expect((await settled(renewed)).rule?.state).toBe('ACTIVE');
+    expect(f.create).toHaveBeenCalledTimes(1);
+  });
+  it('keeps daily watch search available during proof renewal without carrying over the private overview', async () => {
+    const supported: OverviewView = { ...overview([rule()]), capabilities: { ...capabilities,
+      tokenPrices: { source: 'coingecko', maxAgeSeconds: 300, minCheckEveryMinutes: 5 } } };
+    f.overview.mockResolvedValueOnce({ ok: true, value: supported });
+    const empty = await settled();
+    expect(empty.watchTokenSearch).toBe(false);
+    empty.add({ x: 10, y: 20 });
+    (await settled()).edit({ kind: 'DAILY_WATCH', name: 'Canvas tokens', watch: ['ETH', 'BTC'] });
+    expect((await settled()).watchTokenSearch).toBe(true);
+
+    const renewed = { session: 'renewed' };
+    const loading = controller(renewed);
+    expect(loading).toMatchObject({ watchTokenSearch: true, overview: null, loading: true, action: { disabled: true } });
+    loading.act();
+    expect(f.create).not.toHaveBeenCalled();
+    // The next successful response is authoritative if discovery has been disabled.
+    expect((await settled(renewed)).watchTokenSearch).toBe(false);
+  });
+  it('reloads both refused reads when the same wallet renews its proof without replaying creation', async () => {
+    await draft();
+    f.overview.mockResolvedValueOnce({ ok: false, code: 'WALLET_SESSION_REQUIRED' });
+    f.steps.mockResolvedValueOnce({ ok: false, code: 'WALLET_SESSION_REQUIRED' });
+    expect((await settled({ session: 'expired' })).action.kind).toBe('verify');
+    expect((await settled({ session: 'renewed' })).action).toMatchObject({ kind: 'create', disabled: false });
     expect(f.create).not.toHaveBeenCalled();
   });
   it('does not create while the wallet is unverified, the engine has not answered, or editing is paused', async () => {

@@ -4,8 +4,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { partialValuation } from '../domain/wallet-portfolio';
 import type { PortfolioHolding, PortfolioNetwork, WalletPortfolio } from '../domain/wallet-portfolio';
-import { ecosystemValue, formatUsd, samePortfolioWallet } from './portfolio-store';
+import { HookHarness, deferred } from '../test-utils/hook-harness';
+import { useSharedPortfolio, useKeptPortfolio, shortcutPortfolio, revalidatePortfolio, ecosystemValue, formatUsd, samePortfolioWallet } from './portfolio-store';
 
+vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks,
+  useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot() }));
 vi.mock('../app/portfolio-action', () => ({ walletPortfolio: vi.fn() }));
 
 const network = (id: PortfolioNetwork['id'], ecosystem: PortfolioNetwork['ecosystem']) => ({ id, name: id, chain: id, chainId: null, ecosystem, status: 'READ', provenance: 'PUBLIC_MAINNET',
@@ -56,4 +59,54 @@ describe('revalidatePortfolio', () => {
     expect(fetch).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
+});
+
+it('shares foreground reads, replaces disappearing holdings and queues settlement behind an older read', async () => {
+  const page = new HookHarness(), view = new EventTarget(), doc = Object.assign(new EventTarget(), { hidden: false });
+  const result = (address: string, value: string | null) => ({ ok: true, json: async () => ({ ok: true,
+    portfolio: { ...portfolio(value ? [holding('base', value)] : []), accounts: [{ ecosystem: 'evm', address }] } }) });
+  const old = deferred<ReturnType<typeof result>>();
+  const fetch = vi.fn().mockResolvedValueOnce(result('0xAb', '1')).mockResolvedValueOnce(result('0xAb', '3'))
+    .mockReturnValueOnce(old.promise).mockResolvedValueOnce(result('0xAb', null)).mockResolvedValueOnce(result('0xAb', '99'));
+  vi.useFakeTimers();
+  vi.stubGlobal('document', doc); vi.stubGlobal('window', view); vi.stubGlobal('fetch', fetch);
+  const read = (address: string | null = '0xAb') => page.render(() => {
+    const sidebar = useSharedPortfolio(address, null);
+    const dashboard = useSharedPortfolio(address, null, 60_000);
+    const card = useKeptPortfolio();
+    return { sidebar, dashboard, card };
+  });
+  try {
+    read();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read().card.portfolio?.holdings[0]?.valueUsd).toBe('1');
+    doc.hidden = true;
+    await vi.advanceTimersByTimeAsync(70_000);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    doc.hidden = false;
+    doc.dispatchEvent(new Event('visibilitychange'));
+    view.dispatchEvent(new Event('focus'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    const incoming = read();
+    expect(incoming.card.portfolio?.holdings[0]?.valueUsd).toBe('3');
+    expect(incoming.dashboard.portfolio).toBe(incoming.sidebar.portfolio);
+    expect(await shortcutPortfolio('0xab', null, 'evm', 30_000)).toBe(incoming.card.portfolio);
+    await vi.advanceTimersByTimeAsync(35_000);
+    revalidatePortfolio();
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(read().card.portfolio).toBeNull();
+    old.resolve(result('0xAb', '2'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(fetch.mock.calls[3]![1].headers['x-flofi-refresh']).toBe('settled');
+    expect(read().card.portfolio?.holdings).toEqual([]);
+    read('0xcd');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read('0xcd').card.portfolio).toBeNull();
+    read(null);
+    revalidatePortfolio();
+    await vi.advanceTimersByTimeAsync(70_000);
+    expect(fetch).toHaveBeenCalledTimes(5);
+  } finally { page.unmount(); vi.useRealTimers(); vi.unstubAllGlobals(); }
 });

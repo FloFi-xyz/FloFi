@@ -8,6 +8,7 @@
  * UniSat → the server verifies and broadcasts it once → the deposit's depth, the verified delivery or refund are read from the durable record,
  * which the worker keeps reconciling with this page closed. Nothing here holds a key, builds a transaction or decides a status.
  */
+import { revalidatePortfolio } from '../../appv2/portfolio-store';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { BITCOIN_ORIGIN_RELAY_OUTPUTS, UNIVERSAL_NETWORKS, UNIVERSAL_SOURCE_NETWORK_KEYS, type UniversalSourceNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { bitcoinBridgeBegin, bitcoinBridgeInfo, bitcoinBridgeList, bitcoinBridgeObserve, bitcoinBridgeReview, bitcoinBridgeSimulate, bitcoinBridgeStatus,
@@ -83,7 +84,7 @@ export function BitcoinBridge({ owner, currentPrivyToken, defaultRecipients = {}
   useEffect(() => { if (trackLatest) setRecord(current => current ?? history[0] ?? null); }, [trackLatest, history]);
   const settled = useRef<string | null>(null);
   useEffect(() => {
-    if (record && record.verdict !== 'PENDING' && settled.current !== record.id) { settled.current = record.id; onDone?.(record); }
+    if (record && record.verdict !== 'PENDING' && settled.current !== record.id) { settled.current = record.id; revalidatePortfolio(); onDone?.(record); }
   }, [record, onDone]);
   useEffect(() => {
     if (!record || !bitcoinBridgeObserving(record)) return;

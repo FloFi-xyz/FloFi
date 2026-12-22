@@ -11,7 +11,7 @@ import { loadSavedRecipients, useSavedRecipients } from '../state/saved-recipien
 import { useSearchParams } from 'next/navigation';
 import { COINGECKO_API_URL } from '../domain/market-overview';
 import { cloneElement, isValidElement, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { automationHistory, automationOverview, changeAutomationState, createAutomation, createTelegramLinkCode, dismissAutomationOccurrence,
+import { automationHistory, automationOverview, changeAutomationState, createAutomation, createTelegramLinkCode, setTelegramPortfolio, dismissAutomationOccurrence,
   openAutomationOccurrence, prepareWatchProposal, rebindAutomation, unlinkTelegram } from '../app/automation-action';
 import { AUTOMATIONS_OFF, automationSnapshot } from '../app/automation-reads';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
@@ -350,7 +350,7 @@ export function CreateForm({ capabilities, owner, busy, run, initial, onCreated,
     }, () => { if (live) setOther({ key: routeOwnerKey, capabilities: null, required: false, code: 'AUTOMATION_UNAVAILABLE' }); });
     return () => { live = false; };
     // The owner object is rebuilt on every render: the read keys on its identity, and runs again once its proof changes.
-  }, [needsOther, routeOwnerKey, otherProven]);
+  }, [needsOther, routeOwnerKey, otherProven, otherWallet?.proof?.proofRevision, otherWallet?.proof?.accountKey]);
   const otherState = needsOther && other?.key === routeOwnerKey ? other : null;
   const routeCapabilities = needsOther ? otherState?.capabilities ?? null : capabilities;
   const effectiveRoute: FormRoute | undefined = needsOther && d.asset === 'TOKEN' ? tokenFormRoute(routeCapabilities, d.token) : needsOther ? routeCapabilities?.routes.find(r => r.asset === d.asset && r.network === d.network && r.quote === route?.quote && r.side === route?.side) : route;
@@ -447,7 +447,7 @@ export function CreateForm({ capabilities, owner, busy, run, initial, onCreated,
     {actionIssue && needsOther && otherWallet && <div className="automation-route-wallet">
       <p role="status">{t(otherWallet.kind === 'solana' ? 'This network uses your Solana wallet. Connect or verify it to continue; your draft is kept.'
         : 'This network uses your EVM wallet. Connect or verify it to continue; your draft is kept.')}</p>
-      {!otherWallet.owner || otherState?.required ? <WalletProof namespace={otherWallet.kind} proof={{ ...otherWallet.proof, proven: null }}/>
+      {!otherWallet.owner || otherState?.required ? <WalletProof namespace={otherWallet.kind} proof={otherWallet.owner ? otherWallet.proof : { ...otherWallet.proof, proven: null }} automationOwner={otherWallet.owner?.address}/>
         : otherState ? <p>{text.error(effectiveRoute ? effectiveRoute.reason ?? 'OWNER_EXECUTION_NOT_IMPLEMENTED' : otherState.code ?? 'AUTOMATION_UNAVAILABLE')}</p>
         : <p className="muted">{t('Checking this wallet…')}</p>}
     </div>}
@@ -600,7 +600,16 @@ function useTelegramLink({ overview, owner, run, reload }: { overview: OverviewV
       return result;
     }).finally(() => tab?.close());
   };
-  return { linked, code, expired, copied, copy, connect, disconnect };
+  const consent = overview?.telegram.account?.portfolio;
+  const portfolio = consent && owner ? (busy: boolean) => <p>
+    {t('The linked private Telegram chat can read balances, tokens and DeFi positions for all current and future wallets on this account until disconnected or revoked. Each transaction still needs your approval.')}
+    {' '}<button type="button" className="workspace-action" disabled={busy}
+      onClick={() => void run(() => setTelegramPortfolio(owner, consent.revision, !consent.enabled))
+        .then(done => { if (done) window.dispatchEvent(new CustomEvent(LINK_CHANGED_EVENT, { detail: self.current })); })}>
+      {t(consent.enabled ? 'Revoke portfolio access' : 'Allow read-only portfolio access')}
+    </button>
+  </p> : null;
+  return { linked, code, expired, copied, copy, connect, disconnect, portfolio };
 }
 /** The open code's fallback (Telegram app, Telegram Web, the manual command), shown only while a code is open. A plain function: no hooks of its own. */
 function telegramCode(link: ReturnType<typeof useTelegramLink>, heldByAccount: boolean, t: ReturnType<typeof useLocale>['t']): ReactNode {
@@ -631,6 +640,7 @@ function Notifications({ overview, owner, busy, run, wallet, reload }: { reload?
           : overview.telegram.account?.linked && !overview.telegram.account.holdsWallet ? <p><strong>{t('Telegram')}:</strong> {t('your FloFi account has a linked chat, but this wallet is not linked to your account, so its automations do not notify there. Link this wallet to your FloFi account to include it.')}</p>
           : <><p><strong>{t('Telegram')}</strong>{' '}<button type="button" className="workspace-action" disabled={busy} onClick={link.connect}>{t('Connect Telegram')}</button></p>
             {telegramCode(link, Boolean(overview.telegram.heldByAccount), t)}</>}
+      {link.portfolio?.(busy)}
     </div>
   </section>;
 }
@@ -703,10 +713,11 @@ export function AccountTelegram({ owner: ownerProp, proof, restoring = false, re
     : current.code === 'WALLET_SESSION_REQUIRED' ? 'verify' : !overview ? 'loading' : !overview.telegram.available ? 'unavailable'
     : overview.telegram.linked ? 'linked' : overview.telegram.account?.linked && !overview.telegram.account.holdsWallet ? 'elsewhere' : 'unlinked';
   const failure = error ?? (state === 'loading' && current?.code && current.code !== 'WALLET_SESSION_REQUIRED' ? current.code : null);
-  const shown = state === 'verify' && owner && proof || state === 'elsewhere' || state === 'unlinked' && link.code || failure || notice;
+  const shown = link.portfolio || state === 'verify' && owner && proof || state === 'elsewhere' || state === 'unlinked' && link.code || failure || notice;
   const detail = !shown ? null : <>
     {state === 'verify' && owner && proof && <WalletProof namespace={owner.namespace} proof={{ ...proof, proven: null }}/>}
     {state === 'elsewhere' && <p>{t('your FloFi account has a linked chat, but this wallet is not linked to your account, so its automations do not notify there. Link this wallet to your FloFi account to include it.')}</p>}
+    {link.portfolio?.(busy)}
     {state === 'unlinked' && telegramCode(link, Boolean(overview?.telegram.heldByAccount), t)}
     {failure && <p role="alert">{text.error(failure)}</p>}
     {notice && <p role="status">{notice}</p>}
@@ -1073,7 +1084,7 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
   const otherNotice = !other || !otherRead || otherRead.status === 'ok' ? null
     : otherRead.status === 'loading' ? <p className="ux-panel-text" role="status">{t('Loading the automations of your {0} wallet {1}…', ...otherKind_!)}</p>
       : otherRead.status === 'required' ? <div className="ux-list-empty"><p>{t('Verify your {0} wallet {1} to see its automations.', ...otherKind_!)}</p>
-        {otherWallet?.proof && <WalletProof namespace={other.namespace} proof={{ ...otherWallet.proof, proven: null }}/>}</div>
+        {otherWallet?.proof && <WalletProof namespace={other.namespace} proof={otherWallet.owner ? otherWallet.proof : { ...otherWallet.proof, proven: null }} automationOwner={other.address} onDemand/>}</div>
         : <p className="ux-panel-text" role="alert">{t('The automations of your {0} wallet {1} could not be loaded. This is not a change to your automations.', ...otherKind_!)}{' '}
           <button type="button" className="ux-button ux-button-small" onClick={reloadOther}>{t('Retry')}</button></p>;
   const [privateOpen,setPrivateOpen] = useState(false);
@@ -1084,7 +1095,7 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
     const available = routineAvailable(capabilities, kind, otherWallet);
     return <button key={kind} type="button" className="automation-choice" disabled={!available} onClick={() => choose(kind, !capabilities)}><span className="automation-choice-icon" aria-hidden="true">{kind === 'SCHEDULED_DCA' ? '↻' : kind === 'PRICE_TRIGGER' ? '↗' : '◎'}</span><strong>{t(KIND_LABEL[kind])}</strong><span>{t(available ? kind === 'SCHEDULED_DCA' ? 'Prepares a buy of a fixed amount every week or every day.' : kind === 'PRICE_TRIGGER' ? 'Prepares a buy or a sell when the price reaches the value you chose.' : 'Tells you regularly how the assets you choose are doing.' : kind === 'SCHEDULED_DCA' ? 'Trade proposals are unavailable under this deployment’s policy.' : 'A verified price source is required on this deployment.')}</span></button>;
   })}</div>{openChat && <div className="automation-chat-entry"><span className="muted">{t('Prefer to describe?')}</span><button type="button" className="ux-link" onClick={openChat}>{t('Create with chat')}</button></div>}</>;
-  const verify = proof && owner ? <WalletProof namespace={owner.namespace} proof={{ ...proof, proven: null }}/> : null;
+  const verify = proof && owner ? <WalletProof namespace={owner.namespace} proof={proof} automationOwner={owner.address} onDemand={!creating && !canvas}/> : null;
   return <section className="ux-page automations" aria-label={t('Automations')}>
     <header className="ux-page-head"><div><h1>{t('Automations')}</h1>
       <p>{t('Routines that prepare proposals. You review and sign each one.')}</p></div>

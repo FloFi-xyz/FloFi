@@ -44,7 +44,7 @@ import type { AutomationLogger } from './log.ts';
 import type { PriceSource } from './price-source.ts';
 import { nextSlotAfter, type Schedule } from './schedule.ts';
 import { MAX_RULES_PER_OWNER, OPEN_OCCURRENCE, type AutomationStore, type EvaluationRecord, type OccurrenceRecord, type Owner, type RuleRecord } from './store.ts';
-import { ACCOUNT_ID, accountBucket, accountLinksAvailable, accountOfWallet, accountTargetOf, createAccountLinkCode, createLinkCode, ownerBucket, targetsOf, unlinkAccount, unlinkHolderAccount,
+import { setTelegramConsent, telegramConsent, ACCOUNT_ID, accountBucket, accountLinksAvailable, accountOfWallet, accountTargetOf, createAccountLinkCode, createLinkCode, ownerBucket, targetsOf, unlinkAccount, unlinkHolderAccount,
   unlinkOwner } from './subscriptions.ts';
 import { conditionScale, conditionThreshold, OBSERVED_ASSETS, type MarketToken, type ObservedAsset } from './trigger.ts';
 import { onceEachRun, recordedRunFacts } from './run-facts.ts';
@@ -192,10 +192,11 @@ export function createAutomationService(deps: ServiceDeps) {
   /** The wallet namespace that must claim a strategy's approval (Solana networks need a Solana wallet). */
   const namespaceOf = (strategy: StrategySpec): Owner['namespace'] => (strategy.action === 'swap' ? strategy.network.startsWith('solana') : bitcoinRoute(strategy)?.network === 'solana') ? 'solana' : 'eip155';
   /** P06: the signed-in account's notification link and whether it holds this wallet (null without an account session or before 0044). */
-  async function accountNotifications(owner: Owner, account: string | null, now: Date): Promise<{ readonly linked: boolean; readonly holdsWallet: boolean } | null> {
+  async function accountNotifications(owner: Owner, account: string | null, now: Date): Promise<OverviewView['telegram']['account'] & (object | null)> {
     if (account === null || !ACCOUNT_ID.test(account) || !await accountLinksAvailable(deps.db)) return null;
     const [target, holder] = await Promise.all([accountTargetOf(deps.db, config.tenantId, account, 'TELEGRAM', now), accountOfWallet(deps.db, config.tenantId, owner)]);
-    return { linked: target !== null, holdsWallet: holder === account };
+    const portfolio = target && holder === account ? await telegramConsent(deps.db, config.tenantId, config.keys, account, now) : undefined;
+    return { linked: target !== null, holdsWallet: holder === account, ...portfolio ? { portfolio } : {} };
   }
   async function linkedBitcoin(owner: Owner, account: string | null) {
     if (!account || !await accountLinksAvailable(deps.db) || await accountOfWallet(deps.db, config.tenantId, owner) !== account) return null;
@@ -528,6 +529,12 @@ export function createAutomationService(deps: ServiceDeps) {
      * P06: a signed-in FloFi account (verified server-side by the caller, never an argument the browser chose) links ONE chat for every wallet
      * it verifiably holds; without an account session, or before 0044 is applied, the code links this wallet only, as before.
      */
+    async telegramPortfolio(owner: Owner, account: string | null, revision: string, enabled: boolean) {
+      if (!deps.telegramAvailable || !account || !ACCOUNT_ID.test(account)
+        || !await accountLinksAvailable(deps.db) || await accountOfWallet(deps.db, config.tenantId, owner) !== account)
+        return refuse('ACCOUNT_SESSION_REQUIRED');
+      return setTelegramConsent(deps.db, config.tenantId, config.keys, account, deps.now(), revision, enabled);
+    },
     async telegramLinkCode(owner: Owner, account: string | null = null): Promise<LinkCodeView> {
       if (!deps.telegramAvailable) refuse('AUTOMATION_CHAT_NOTIFICATIONS_UNAVAILABLE');
       const now = deps.now(), forAccount = account !== null && ACCOUNT_ID.test(account) && await accountLinksAvailable(deps.db);
