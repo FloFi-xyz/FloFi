@@ -45,6 +45,14 @@ describe('P03: Simulate with a typed draft', () => {
     const held = button({ simulate: vi.fn(), simulationDisabled: true, workflow: nodes('asset.swap.exact-input') });
     expect(held.disabled).toBe(true); expect(held.onMouseDown).toBeUndefined();
   });
+  it('a press waiting for the network check shows as simulating, once, and gives way to whatever the workflow does next', () => {
+    const waiting = button({ simulate: vi.fn(), starting: true, simulationDisabled: true, simulationReason: 'Checking', workflow: nodes('asset.swap.exact-input') });
+    expect(waiting).toMatchObject({ disabled: true, 'data-lifecycle-action': 'processing' });
+    expect(JSON.stringify(waiting.children)).toContain('Simulating workflow…');
+    projected.action = { kind: 'approve', label: 'Authorize in wallet', disabled: false };
+    expect(button({ starting: true, workflow: nodes('asset.swap.exact-input') })).toMatchObject({ children: 'Authorize in wallet', 'data-lifecycle-action': 'approve' });
+    projected.action = { kind: 'simulate', label: 'Simulate again', disabled: true };
+  });
   it('a Review made before the draft is never authorized: Simulate takes its place; an open Review and a run to follow keep their own control', () => {
     const draft = vi.fn(), show = (action: typeof projected.action) => { projected.action = action; return button({ draft, workflow: nodes('asset.swap.exact-input') }); };
     const closed = show({ kind: 'approve', label: 'Authorize in wallet', disabled: true });

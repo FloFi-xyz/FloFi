@@ -34,6 +34,9 @@ Cause: an amount applied on Enter, on leaving the card or after a click, and eac
   typed, and a typing run is one undo.
 - Covered: Swap, Stocks, Bridge, Send, Batch Payment, Supply, Borrow, Repay, Withdraw, Kamino/Jupiter Lend, Uniswap/Orca/catalog pools (both maxima, range, fee
   tier, slippage), price difference limits, the cards of a plan drafted by the chat, and every settings form.
+- One press of Simulate is never lost. Right after the page opens, two answers of the deployment choose which engine serves Base's reference swap (USDC and WETH).
+  A press before they arrived simulated on the stand-in engine and was dropped, with nothing said, when the choice changed. It now shows "Simulating workflow…" and
+  runs once the engine is known. Found by the certification run of this branch.
 - Exchanging a swap's direction, a connection's proposal or a destination alone never applies on a timer. Simulate applies it.
 - Each typed amount stays with the token it was typed for when a pool's pair or an Aave asset is changed.
 - A decimal comma is accepted in every amount field of the cards. `1,234` pasted whole stays refused as ambiguous; typed key by key, the comma

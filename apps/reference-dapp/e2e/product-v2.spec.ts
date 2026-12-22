@@ -176,15 +176,48 @@ for (const touchPhone of [false, true]) test.describe(`P03 on ${touchPhone ? 'a 
     await expect(app.locator('[data-lifecycle-action="processing"]')).toHaveText('Simulating workflow…');
     release();
     await expect(app.locator('[data-lifecycle-action="processing"]')).toHaveCount(0);
-    // The saved step: typing alone changes it, and Simulate stays available.
+    // The saved step: typing alone changes it, and Simulate stays available. How the first simulation ended words the action (a result that expired on a
+    // slow run says "Simulate again"), so the one Simulate action is asserted by either name: present, closed while empty, open once typed.
     await app.locator('.editor-stepper button').first().click();
+    const simulateSaved = app.getByRole('button', { name: /^Simulate (?:workflow|again)$/ });
     await amount.fill('');
-    await expect(simulate.and(page.locator(':enabled'))).toHaveCount(0);
+    await expect(simulateSaved).toHaveCount(1);
+    await expect(simulateSaved).toBeDisabled();
     await amount.pressSequentially('2.25');
     await expect.poll(() => quantity(page)).toEqual([['2250000']]);
     await expect(amount).toBeFocused();
     await expect(amount).toHaveValue('2.25');
-    await expect(simulate).toBeEnabled();
+    await expect(simulateSaved).toBeEnabled();
+    expect((await walletRequests(page)).filter(method => /send|sign/i.test(method))).toEqual([]);
+    networkGuard.assertClean();
+  });
+  test('Simulate pressed while the page still checks the network says so, and simulates as soon as it knows', async ({ page, networkGuard }) => {
+    await installJourneyWallet(page, [createTestWallet()], { chain: '0x2105' });
+    // The page's first question to its server (what this deployment can do) waits here, as on a slow connection.
+    let known!: () => void, release!: () => void;
+    const checked = new Promise<void>(resolve => { known = resolve; }), held = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/app', async route => {
+      const body = route.request().method() === 'POST' ? route.request().postData() ?? '' : '';
+      if (body === '[]') await checked; else if (body.includes('1500000')) await held;
+      await route.fallback();
+    });
+    await openV2Canvas(page);
+    await addStep(page, 'Swap');
+    const app = page.locator('[data-appv2]'), amount = page.locator('.react-flow__node-workflow').first().getByRole('textbox', { name: /^Source amount/ });
+    const processing = app.locator('[data-lifecycle-action="processing"]');
+    await amount.fill('');
+    await amount.pressSequentially('1.50');
+    await app.getByRole('button', { name: 'Simulate workflow', exact: true }).click();
+    await expect(processing).toHaveText('Simulating workflow…');
+    // Longer than any other wait of that press: it is still this simulation's turn.
+    await page.waitForTimeout(6_000);
+    await expect(processing).toHaveText('Simulating workflow…');
+    const simulated = page.waitForRequest(request => request.method() === 'POST' && Boolean(request.postData()?.includes('1500000')) && new URL(request.url()).pathname === '/app');
+    known();
+    await simulated;
+    await expect(processing).toHaveText('Simulating workflow…');
+    release();
+    await expect(processing).toHaveCount(0);
     expect((await walletRequests(page)).filter(method => /send|sign/i.test(method))).toEqual([]);
     networkGuard.assertClean();
   });

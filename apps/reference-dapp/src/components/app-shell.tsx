@@ -1077,7 +1077,12 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const groupedRunOpen = Boolean(workflowRunHere.started);
   // A completed run stays this workflow's result until the owner drafts something new on it: then the draft is what Simulate is for.
   const groupedRunFollowed = groupedRunOpen && !(draftToSimulate && workflowRunHere.run?.state === 'COMPLETED');
-  const checkingSimulation = workflowRunHere.availability?.known === false || 'availabilityKnown' in simulationSource.state && simulationSource.state.availabilityKnown === false;
+  // Base's reference swap (USDC and WETH) is served by the owner-wallet runtime or, where one runs, by the local engine: two answers of this deployment
+  // choose. Until both are here another runtime stands in, and a simulation started on it is left behind, unsaid, when the choice arrives: the press waits.
+  const referenceUnanswered = !publicTestnet.availabilityKnown || publicTestnet.catalogAvailable(BASE_MAINNET.chain) && info === null && modeA.infoError === null;
+  const runtimeUndecided = referenceUnanswered
+    && selectOwnerRuntime(runtimeWorkflow, { ...runtimeSignals, baseReferenceServed: !runtimeSignals.baseReferenceServed }).kind !== runtime.kind;
+  const checkingSimulation = runtimeUndecided || workflowRunHere.availability?.known === false || 'availabilityKnown' in simulationSource.state && simulationSource.state.availabilityKnown === false;
   const startSimulation = authoringIncomplete || checkingSimulation ? null
     : groupedPrimary ? workflowRunHere.canReview && !groupedRunOpen && !batchRunBlocked ? () => workflowRunHere.startReview() : null
     : sequenceRestore || walletIssue || networkAction || simulationDisabled || !actionable || sequenceDone || lifecycleState.invalidWorkflow || simulationSource.state.busy
@@ -1095,9 +1100,11 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   useEffect(() => {
     if (!simulateAfterDraft) return;
     if (tab !== 'Simulate' || asksFirst) { setSimulateAfterDraft(false); return; }
+    // While the page still asks whether this network can simulate, the click waits for that answer, however slow it is: it is never dropped unsaid.
+    if (checkingSimulation) return;
     const timer = setTimeout(() => setSimulateAfterDraft(false), 5_000);
     return () => clearTimeout(timer);
-  }, [simulateAfterDraft, tab, asksFirst]);
+  }, [simulateAfterDraft, tab, asksFirst, checkingSimulation]);
   const simulateDraft = () => { setTab('Simulate'); setSimulateAfterDraft(true); };
   const stepSwap = simulationSource.kind === 'public' ? swapProfile(stepChain) : null;
   const stepNeedsWallet = !engineering && sequence && !signer && networkTarget && actionable && !simulationDisabled && !sequenceDone && !currentExecution(executionProgress)
@@ -1114,14 +1121,14 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     {groupedRunFollowed && !singleCardRun && <p className="canvas-sequence-note" role="note">{tr('This workflow runs as one workflow run: follow it in Execute.')}</p>}
     <button type="button" className="primary" data-lifecycle-action="workflow-run"
       onMouseDown={draftToSimulate ? keepField : undefined}
-      disabled={(!groupedRunFollowed && Boolean(simulateHeld || batchRunBlocked)) || ['reviewing', 'authorizing', 'proving', 'wallet', 'confirming'].includes(workflowRunHere.phase)}
+      disabled={(!groupedRunFollowed && Boolean(simulateHeld || batchRunBlocked || simulateAfterDraft)) || ['reviewing', 'authorizing', 'proving', 'wallet', 'confirming'].includes(workflowRunHere.phase)}
       onClick={() => {
         if (groupedRunFollowed) { setTab('Execute'); return; }
         if (authoringIncomplete) { simulateDraft(); return; }
         setTab('Simulate');
         if (workflowRunHere.canReview && (!workflowRunHere.review || groupedReviewExpired)) void workflowRunHere.startReview();
       }}>
-      {tr(groupedRunFollowed ? 'Open workflow progress' : workflowRunHere.phase === 'reviewing' ? 'Simulating workflow…' : 'Simulate workflow')}</button>
+      {tr(groupedRunFollowed ? 'Open workflow progress' : workflowRunHere.phase === 'reviewing' || simulateAfterDraft ? 'Simulating workflow…' : 'Simulate workflow')}</button>
     {!groupedRunFollowed && simulateHeld && <p role="status">{tr(heldReason)}</p>}
     {!groupedRunFollowed && !simulateHeld && batchRunBlocked && <p role="status">{tr(batchRunBlocked)}</p>}
   </div>;
@@ -1138,8 +1145,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     : options.inExecute && executeWalletAction ? executeWalletAction : <>
       <CanvasLifecycleAction {...lifecycleState} controls={lifecycleControls} workflowName={workflowName}
         simulationDisabled={simulationDisabled || !actionable || sequenceDone} simulationReason={sequenceDoneReason ?? simulationReason} sequenceNote={note}
-        simulate={() => { if (!options.stay) setTab('Simulate'); return simulateAgain(); }} onExecute={() => setTab('Execute')} labelFor={options.labelFor}
-        draft={draftToSimulate ? simulateDraft : undefined}/>
+        simulate={() => { if (runtimeUndecided && !options.stay) { simulateDraft(); return; } if (!options.stay) setTab('Simulate'); return simulateAgain(); }} onExecute={() => setTab('Execute')} labelFor={options.labelFor}
+        draft={draftToSimulate ? simulateDraft : undefined} starting={simulateAfterDraft}/>
       {!options.inExecute && stepWalletAction(false)}
     </>;
   const simulateAction = simulateActionFor(sequenceNote);

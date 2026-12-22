@@ -36,6 +36,8 @@ export function CanvasLifecycleAction(props: ExecutionControlsState & {
    * Review made before the draft (that Review is not of what is on screen) and the result of a completed run. A run in progress keeps its own action.
    */
   draft?: (() => void) | undefined;
+  /** P03: Simulate was pressed on a typed draft and its simulation starts as soon as it can (the network is still being checked): the press shows. */
+  starting?: boolean | undefined;
 }) {
   const { t, language } = useLocale();
   const c = props.controls, action = projectCanvasAction(c.current, c);
@@ -44,7 +46,8 @@ export function CanvasLifecycleAction(props: ExecutionControlsState & {
   const draft = action.kind === 'simulate' || (action.kind === 'approve' || action.kind === 'execute') && action.disabled || completed ? props.draft : undefined, kind = draft ? 'simulate' : action.kind;
   // The first card of an empty Canvas has never been simulated, whatever this visit simulated before it.
   const first = draft && (action.kind !== 'simulate' || props.workflow.nodes.every(node => node.actionType.startsWith('mock-')));
-  const label = first ? 'Simulate workflow' : props.labelFor ? props.labelFor(action) : action.label;
+  const processing = action.processing || Boolean(props.starting) && action.kind === 'simulate';
+  const label = props.starting && action.kind === 'simulate' ? 'Simulating workflow…' : first ? 'Simulate workflow' : props.labelFor ? props.labelFor(action) : action.label;
   const disabled = draft ? false : action.disabled || action.kind === 'simulate' && (!props.simulate || props.simulationDisabled) || action.kind === 'execute' && !c.view.canExecute;
   // Why the last Authorize stopped before any wallet request because the person's FloFi wallet (Privy) was not ready in this page.
   const [floFiIssue, setFloFiIssue] = useState<string | null>(null), privy = useFloFiPrivy();
@@ -71,14 +74,14 @@ export function CanvasLifecycleAction(props: ExecutionControlsState & {
   return <div className="canvas-lifecycle-control">
     {props.sequenceNote && <p className="canvas-sequence-note" role="note">{props.sequenceNote}</p>}
     {/* UX-003: simulating / waiting for the wallet keep the CTA position as a locked, active button; a duplicate request cannot start. */}
-    {action.processing ? <button data-lifecycle-action="processing" type="button" className="primary canvas-cta-processing" disabled aria-busy="true"><span className="canvas-cta-spinner" aria-hidden="true"/>{t(label)}</button>
+    {processing ? <button data-lifecycle-action="processing" type="button" className="primary canvas-cta-processing" disabled aria-busy="true"><span className="canvas-cta-spinner" aria-hidden="true"/>{t(label)}</button>
       : kind === 'status' ? <span role="status" data-lifecycle-action="status">{t(label)}</span> : <button data-lifecycle-action={kind} type="button" className="primary" disabled={disabled}
         title={kind === 'simulate' && disabled && props.simulationReason && !props.reasonShown ? t(props.simulationReason) : undefined}
         aria-description={kind === 'simulate' ? t(disabled && props.simulationReason ? props.simulationReason : 'Check amounts, fees and conditions before continuing.') : undefined} onMouseDown={draft ? keepField : undefined} onClick={act}>{t(label)}</button>}
     {c.live?.steps.some(step => step.operations.some(operation => operation.state === 'wallet')) && <WalletPendingNotice/>}
     {(action.kind === 'approve' || action.kind === 'execute' || action.kind === 'continue') && <FloFiWalletLockHint account={props.wallet.account} issue={floFiIssue}/>}
     {action.kind === 'recover' && c.lastCheckedAt && <p className="muted"><time dateTime={c.lastCheckedAt}>{t('Last checked at {0}',new Date(c.lastCheckedAt).toLocaleTimeString(language === 'PT' ? 'pt-BR' : 'en-US'))}</time></p>}
-    {action.kind === 'simulate' && disabled && props.simulationReason && !props.reasonShown && props.workflow.nodes.some(node => !node.actionType.startsWith('mock-')) &&
+    {action.kind === 'simulate' && !processing && disabled && props.simulationReason && !props.reasonShown && props.workflow.nodes.some(node => !node.actionType.startsWith('mock-')) &&
       <p role="status">{t(props.simulationReason)}</p>}
   </div>;
 }
