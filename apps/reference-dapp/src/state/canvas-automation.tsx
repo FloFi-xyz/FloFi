@@ -121,6 +121,7 @@ export function useCanvasAutomationController({ session, dispatch, editing, work
   const lock = useRef(false), epoch = useRef(0);
   const shown = Boolean(card) && enabled && visible;
 
+  const [mutation, setMutation] = useState(0);
   const pendingRead = useRef<AbortController | null>(null);
   const load = useCallback(() => {
     if (!owner || !ownerKey) return;
@@ -145,7 +146,7 @@ export function useCanvasAutomationController({ session, dispatch, editing, work
     const timer = setInterval(focused, REFRESH_MS);
     window.addEventListener('focus', focused);
     return () => { clearInterval(timer); window.removeEventListener('focus', focused); epoch.current++; pendingRead.current?.abort(); };
-  }, [shown, ownerKey, load, card?.ruleId, card?.key]);
+  }, [shown, ownerKey, load, card?.ruleId, card?.key, mutation]);
   const current = read && read.owner === readKey ? read : null;
   const overview = current?.overview ?? null;
   const sessionRequired = shown && (!owner || current?.code === 'WALLET_SESSION_REQUIRED');
@@ -208,7 +209,12 @@ export function useCanvasAutomationController({ session, dispatch, editing, work
     try {
       const result = await work();
       if (result.ok) { if (done) setMessage({ tone: 'status', text: done }); } else fail(result.code);
-    } catch { fail(undefined); } finally { lock.current = false; setBusy(false); load(); }
+    } catch { fail(undefined); } finally {
+      lock.current = false; setBusy(false);
+      // Refresh from the current session's effect. A late mutation must never abort
+      // the new session's overview and replace it with a read keyed to the old proof.
+      setMutation(value => value + 1);
+    }
   }
   const edit = (patch: Partial<AutomationCard>) => { const live = readAutomationCard(workflowId); if (live && !paused) { setMessage(null); writeAutomationCard(workflowId, { ...live, ...patch }); } };
 

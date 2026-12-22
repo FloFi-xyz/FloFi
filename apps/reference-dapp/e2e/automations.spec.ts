@@ -14,6 +14,7 @@
  * And a price trigger ("If ETH falls below $3,000, ask me to buy 100 USDC") fires once on the crossing, never again while the price stays
  * below; a BTC purchase shows FloFi's honest capability blocker.
  */
+import { replayProviderLogos } from './asset-logo-replay';
 import { hashArtifactBytes } from '@defi-workflow-engine/workflow-contracts';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet.ts';
 import { assertAutomationHarness, dispatch, occurrencesOf, query, ruleOf, setPrices } from './automation-fixtures';
@@ -244,6 +245,7 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
   // BUILD-FLOFI-AUTOMATION-CANVAS-001: the Canvas's Automation card is one more interface of the same engine. One rule row backs the card, the
   // Automations page and every later change; creating, saving, pausing and cancelling ask the wallet for nothing.
   test('Canvas Automation card: creates one canonical automation, shows the page’s changes, and manages it; nothing signed', async ({ page, networkGuard }) => {
+    await replayProviderLogos(page);
     test.setTimeout(120_000);
     const owner = createTestWallet(), errors: string[] = [];
     page.on('pageerror', e => errors.push(e.message));

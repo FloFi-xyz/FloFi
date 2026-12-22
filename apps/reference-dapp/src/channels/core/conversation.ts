@@ -29,7 +29,7 @@ import { MAX_WORKFLOW_STEPS } from '../../engine/strategy-spec';
 import { buildCopilotFacts } from '../../domain/copilot-answers';
 import { COPILOT_AUTHORING_COMMANDS, copilotRejection } from '../../domain/copilot-authoring';
 import { turnMetrics, type TurnMetrics } from '../../domain/intelligence/turn-metrics';
-import { portfolioAnswer, portfolioRequest, shareBalance, type PortfolioRequest, type TelegramPortfolio } from '../telegram/portfolio.ts';
+import { portfolioAnswer, portfolioRequest, shareBalance, type PortfolioRequest, type TelegramPortfolio } from './portfolio.ts';
 import { awaitingAmount, resolveWalletShare, PRIVACY_PT, privacyUnavailable, requestsPrivacy, closeSegment, emptyConversation, failureText, finishAgentTurn, finishTurn, phraseAgentOutcome, recordProposal, startTurn, type AgentTurnResult, type CopilotConversation, type CopilotEnvironment,
   type CopilotLearning, type CopilotReply, type CopilotRequestV2, type CopilotResultV2, type MemoryAction } from '../../domain/copilot-conversation';
 import { parseLexicon, type LexiconEntry } from '../../domain/copilot-lexicon';
@@ -359,7 +359,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
       ? `${m.help(input.support, input.privacy)}\n${channelLearningCopy(state.language).help}` : m.help(input.support, input.privacy))]), greeted);
     if (kind === 'OPT_OUT') return decision('OPT_OUT', 'OPTED_OUT', [text(m.optedOut)], freshState(state.language));
     // NEW/CANCEL also forgets the open question; the service revokes the live approval link.
-    if (kind === 'CANCEL') return decision('CANCEL', 'CANCELLED', greet([]), { ...freshState(state.language), greeted: true, lastApprovalId: state.lastApprovalId, steps: [] });
+    if (kind === 'CANCEL') return decision('CANCEL', 'CANCELLED', greet([]), { ...freshState(state.language), greeted: true, privateContext: false, lastApprovalId: state.lastApprovalId, steps: [] });
     if (kind === 'SUBSCRIBE') return decision('SUBSCRIBE', 'SUBSCRIBE', greet([]), greeted, { subscribeCode: local[1].exec(normalized)![1]!.toUpperCase() });
     // BUILD-FLOFI-UNIVERSAL-CHANNELS-001: STATUS is read-only, so FloFi's open question keeps its choices (a later tap still answers it).
     // BTC-NATIVE-001: except a Buy Bitcoin question's choices — that question lives one turn, so its buttons go with it.

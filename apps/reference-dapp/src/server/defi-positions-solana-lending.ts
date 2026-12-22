@@ -19,7 +19,7 @@ import { lendingPositionKey, type LendingPositionAmount, type LendingPositionIde
   type LendingPositionView } from '../domain/solana-lending-positions';
 import { forgetWalletPositions } from './defi-positions-cache';
 import { isHostedDeployment } from './deployment';
-import { SOLANA_LENDING_DEPLOYMENT } from './solana-lending-service';
+import { SOLANA_LENDING_DEPLOYMENT } from './solana-lending-deployment';
 import { forgetSolanaLendingReadsAfter, solanaLendingMarketsRead, solanaLendingPositionsRead, type SolanaLendingPositionsDiscovery } from './solana-lending-reads';
 
 type Env = Readonly<Record<string, string | undefined>>;

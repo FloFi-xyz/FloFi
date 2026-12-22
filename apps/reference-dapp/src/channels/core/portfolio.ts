@@ -4,8 +4,7 @@
 import { amountSource, type AwaitingAmount } from '../../domain/amount-shortcuts.ts';
 import { inertText } from '../../domain/market-intelligence-chat.ts';
 import { formatTokenAmount, formatUsdValue, shortAddress, type PortfolioLanguage, type WalletPortfolio } from '../../domain/wallet-portfolio.ts';
-import type { PositionWallet } from '../../domain/defi-positions.ts';
-import type { PortfolioReadPort } from '../../mcp/account.ts';
+import type { PortfolioReadPort, PositionWallet } from '../../domain/defi-positions.ts';
 
 export type TelegramPortfolio = {
   readonly tag: string;

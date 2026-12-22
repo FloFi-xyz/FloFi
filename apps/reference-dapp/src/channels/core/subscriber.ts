@@ -17,7 +17,7 @@ import type { ChannelAdapter, ChannelId, ChannelReply } from './types.ts';
 /** `account` (P06): the chat was linked to a FloFi account (every wallet it verifiably holds); `label` is then empty. */
 export type SubscriptionLink = { readonly ok: true; readonly label: string; readonly days: number; readonly account?: boolean } | { readonly ok: false; readonly code: string };
 export type ChannelSubscriptions = {
-  readonly portfolio?: (conversation: string, now: Date) => Promise<import('../telegram/portfolio.ts').TelegramPortfolio | null>;
+  readonly portfolio?: (conversation: string, now: Date) => Promise<import('./portfolio.ts').TelegramPortfolio | null>;
   readonly link: (input: { readonly channel: ChannelId; readonly conversationId: string; readonly code: string; readonly now: Date }) => Promise<SubscriptionLink>;
   readonly unlink: (conversationId: string) => Promise<boolean>;
 };

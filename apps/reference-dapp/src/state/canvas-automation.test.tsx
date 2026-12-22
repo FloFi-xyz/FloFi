@@ -201,6 +201,17 @@ describe('Canvas Automation card: one canonical automation, never a duplicate', 
     c.act(); await flush();
     expect(f.create).not.toHaveBeenCalled();
   });
+  it('keeps the active rule visible when proof changes while creation is pending', async () => {
+    const c = await draft(), pending = deferred<{ ok: true; value: { ruleId: string } }>();
+    f.create.mockReturnValueOnce(pending.promise);
+    c.act();
+    const renewed = { session: 'renewed' };
+    await settled(renewed);
+    f.overview.mockResolvedValue({ ok: true, value: overview([rule()]) });
+    pending.resolve({ ok: true, value: { ruleId: 'rule-1' } }); await flush();
+    expect((await settled(renewed)).rule?.state).toBe('ACTIVE');
+    expect(f.create).toHaveBeenCalledTimes(1);
+  });
   it('reloads both refused reads when the same wallet renews its proof without replaying creation', async () => {
     await draft();
     f.overview.mockResolvedValueOnce({ ok: false, code: 'WALLET_SESSION_REQUIRED' });

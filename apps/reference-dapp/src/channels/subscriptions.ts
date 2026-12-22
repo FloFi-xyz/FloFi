@@ -5,7 +5,7 @@
  * currency exchange (BUILD-CHANNELS-001 D1) applies to automation notifications as well. The hook links a chat; it holds no authority.
  */
 import { readAutomationConfig } from '../automations/config.ts';
-import { deploymentPortfolioPort } from '../mcp/account.ts';
+import { deploymentPortfolioPort } from '../server/portfolio-reads.ts';
 import { telegramPortfolioAccess, consumeLinkCode, LINK_TTL_MS, unlinkConversation } from '../automations/subscriptions.ts';
 import type { ChannelSubscriptions } from './core/subscriber.ts';
 import type { ChannelHost } from './runtime.ts';
