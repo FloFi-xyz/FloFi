@@ -18,7 +18,7 @@ export function priceAssetOf(symbol: string | null | undefined): PriceAsset | nu
 }
 
 /** USD equivalents of one swap estimate (2-decimal strings), with the price's provenance. */
-export type UsdEstimate = { readonly input: string | null; readonly output: string | null; readonly source: 'CHAINLINK' | 'FIXTURE';
+export type UsdEstimate = { readonly input: string | null; readonly output: string | null; readonly source: 'CHAINLINK' | 'COINGECKO' | 'FIXTURE';
   readonly evidence: 'PUBLIC_READ_ONLY' | 'MOCKED'; readonly observedAt: string };
 export type DisplayPrices = Partial<Record<DisplayPriceAsset, { readonly priceUsd: string; readonly observedAt: string;
   readonly validUntil: number; readonly evidence: UsdEstimate['evidence'] }>>;

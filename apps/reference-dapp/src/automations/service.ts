@@ -45,7 +45,7 @@ import type { PriceSource } from './price-source.ts';
 import { nextSlotAfter, type Schedule } from './schedule.ts';
 import { MAX_RULES_PER_OWNER, OPEN_OCCURRENCE, type AutomationStore, type EvaluationRecord, type OccurrenceRecord, type Owner, type RuleRecord } from './store.ts';
 import { setTelegramConsent, telegramConsent, ACCOUNT_ID, accountBucket, accountLinksAvailable, accountOfWallet, accountTargetOf, createAccountLinkCode, createLinkCode, ownerBucket, targetsOf, unlinkAccount, unlinkHolderAccount,
-  unlinkOwner } from './subscriptions.ts';
+  priceCheckBucket, unlinkOwner } from './subscriptions.ts';
 import { conditionScale, conditionThreshold, OBSERVED_ASSETS, type MarketToken, type ObservedAsset } from './trigger.ts';
 import { onceEachRun, recordedRunFacts } from './run-facts.ts';
 import type { ActionView, CapabilityView, HistoryEntryView, LinkCodeView, ObservationView, OccurrenceView, OpenedView, OverviewView, ReplacedView, RuleHistoryView, RuleView,
@@ -56,6 +56,7 @@ export type ServiceDeps = {
   readonly runtime: EngineRuntime; readonly price: PriceSource; readonly log: AutomationLogger; readonly now: () => Date; readonly newId: (prefix: 'aut' | 'occ') => string;
   /** CG-008: CoinGecko observations of Solana tokens by exact mint (null or absent: token conditions and watches cannot be created here). */
   readonly tokens?: TokenPriceSource | null;
+  /** Where a token's price is asked for at creation (`runtime.ts`); absent: `tokens`. */ readonly tokenCheck?: TokenPriceSource | null;
   /** Whether a channel that can carry automation notifications (Telegram) is enabled on this deployment. */
   readonly telegramAvailable: boolean;
   /**
@@ -68,6 +69,8 @@ const refuse = (code: string): never => { throw new Error(code); };
 
 // ── Views ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** The exact token a rule's action trades by network and address: the one its condition observes, or the one it buys on a schedule. */
+/** More than an owner's rules (`MAX_RULES_PER_OWNER`) can need. */
+const PRICE_CHECKS_PER_HOUR = 30;
 const actionToken = (definition: Definition | undefined): MarketToken | null => definition?.condition?.asset === 'TOKEN' ? definition.condition.token : definition?.token ?? null;
 function actionView(strategy: StrategySpec | null, token: MarketToken | null = null): ActionView {
   if (strategy?.action === 'bridge') {
@@ -176,6 +179,22 @@ export function createAutomationService(deps: ServiceDeps) {
     const bound = bindStrategy(derived.ok ? derived.strategy : null, { workflowId: saved.workflowId, workflowHash: savedWorkflowHash(saved.workflow), version: saved.version });
     return bound.ok ? bound.binding : refuse(bound.code);
   }
+  /**
+   * BUILD-FLOFI-PRODUCT-FIX-008 (P05): a token CoinGecko answered without a usable price can never be observed, so no rule is created for it on any surface.
+   * A read that failed (a timeout, a pause) proves nothing about the token: the rule is created and its checks try again.
+   */
+  async function priced(owner: Owner, tokens: readonly MarketToken[], now: Date) {
+    if (!tokens.length || !deps.tokens) return;
+    // The read uses the deployment's shared CoinGecko key: never for an owner who cannot create the rule, and bounded for the others.
+    if ((await store.listRules(owner)).filter(rule => rule.state !== 'ARCHIVED').length >= MAX_RULES_PER_OWNER) refuse('AUTOMATION_RULE_LIMIT');
+    if (!await deps.allow(priceCheckBucket(config.keys, owner), PRICE_CHECKS_PER_HOUR, 3_600, now)) refuse('AUTOMATION_PRICE_CHECK_LIMITED');
+    const read = await (deps.tokenCheck ?? deps.tokens).observe(tokens, now).catch(() => null);
+    for (const result of read?.values() ?? []) {
+      if (result.ok) continue;
+      if (result.code === 'PRICE_ASSET_UNSUPPORTED') refuse('PRICE_ASSET_NOT_OBSERVABLE');
+      if (result.code === 'PRICE_NOT_STATED' || result.code === 'PRICE_BELOW_PRECISION') refuse('PRICE_NOT_STATED');
+    }
+  }
   async function bindingAllowed(rule: Pick<RuleRecord, 'definition'>, binding: Binding) {
     const strategy = singleStrategy(binding.strategy) ?? refuse('AUTOMATION_ACTION_UNSUPPORTED');
     // P04 review: a proposal records what it spends. One that could not be recorded would fail at every occurrence, unseen: it is never accepted.
@@ -245,6 +264,7 @@ export function createAutomationService(deps: ServiceDeps) {
     return { accountHeld, priceSource: deps.price.id, priceEvidence: deps.price.id === 'chainlink' ? 'PUBLIC_READ_ONLY' : deps.price.id === 'fixture' ? 'MOCKED' : null,
       // A stablecoin feed configured for the Dashboard portfolio is never an automation trigger asset.
       observable: deps.price.assets.filter((asset): asset is ObservedAsset => (OBSERVED_ASSETS as readonly string[]).includes(asset)), routes, unavailable,
+      ...deps.price.reference?.length ? { referencePrices: deps.price.reference as readonly ObservedAsset[] } : {},
       tokenPrices: deps.tokens ? { source: deps.tokens.id, maxAgeSeconds: Math.round(deps.tokens.maxAgeMs / 1000), minCheckEveryMinutes: 5 } : null,
       tokenRoute: solana ? { network: 'solana', networkLabel: solana.networkLabel, executable: solana.executable, reason: solana.reason, fundsClass: solana.fundsClass } : null };
   }
@@ -347,6 +367,7 @@ export function createAutomationService(deps: ServiceDeps) {
         if (!deps.price.assets.includes(asset)) refuse('PRICE_ASSET_NOT_OBSERVABLE');
       // CG-008: a token is observable only where this deployment reads CoinGecko.
       if ((condition?.asset === 'TOKEN' || v.definition.watch?.tokens?.length) && !deps.tokens) refuse('PRICE_ASSET_NOT_OBSERVABLE');
+      await priced(owner, condition?.asset === 'TOKEN' ? [condition.token] : v.definition.watch?.tokens ?? [], now);
       const schedule = v.definition.schedule;
       // Slots before creation never count as missed; a price rule observes at once (arming on its first fresh observation).
       const nextEvaluationAt = schedule ? new Date(nextSlotAfter(schedule, now.getTime()).at) : now;

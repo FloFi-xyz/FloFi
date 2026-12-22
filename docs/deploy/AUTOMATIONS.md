@@ -55,7 +55,7 @@ closed).
      **Base mainnet** USD proxy addresses copied from [data.chain.link](https://data.chain.link) (FloFi verifies chain 8453, the
      feed's `description()` and `decimals()` before trusting any answer, so a wrong address fails closed with `PRICE_FEED_MISMATCH`),
      and a keyed `FLOFI_AUTOMATION_CHAINLINK_RPC_URL` (or `GRYLOO_BASE_RPC_URL`). The API only reads which assets are observable (it
-     never queries a price); without a price source, price triggers and daily watches cannot be created (`PRICE_ASSET_NOT_OBSERVABLE`)
+     reads a price only when a token rule is created: a token CoinGecko has no price for is refused, `PRICE_NOT_STATED`; 30 checks an hour per owner); without a price source, price triggers and daily watches cannot be created (`PRICE_ASSET_NOT_OBSERVABLE`)
      and scheduled DCAs still work.
    - `FLOFI_AUTOMATION_HANDOFF_MAINNET_NETWORKS` lists the mainnet networks whose proposals FloFi may hand to their owner; it is empty by
      default (`MAINNET_HANDOFF_DISABLED_BY_POLICY`), and listing a network is an owner decision (§7). The swap flows an automation proposes
@@ -108,7 +108,9 @@ also needs a route: on EVM the network's official swap catalog lists that exact 
 proposal is quoted again. Recurring rules only buy. The API and the worker read a network's catalog when a rule needs it; while it cannot be
 read, a due rule is retried every 5 minutes within its 6-hour grace and proposes nothing.
 
-**Assets, honestly.** Observation: ETH, BTC, SOL (when the price source serves them) and the tokens above. Execution: FloFi is a Mainnet-only product
+**Assets, honestly.** Observation: ETH, BTC, SOL and the tokens above. With `chainlink`, a coin without a feed in
+`FLOFI_AUTOMATION_CHAINLINK_FEEDS` is read from CoinGecko's own coin price (`COINGECKO_API_KEY`), dated by CoinGecko; a configured feed that fails is
+reported, never replaced. `off` reads nothing. Execution: FloFi is a Mainnet-only product
 (BUILD-FLOFI-MAINNET-PRODUCT-001), so the workspace offers mainnet routes only — USDC ⇄ ETH and USDC ⇄ WETH on Base, Ethereum and
 Arbitrum One, USDG ⇄ ETH and USDG ⇄ WETH on Robinhood Chain (BUILD-FLOFI-AUTOMATION-MULTICHAIN-001; each through its network's existing
 catalog swap flow), USDC ⇄ SOL on Solana (a Solana route needs a Solana wallet session). A route trades exactly the asset the owner named:

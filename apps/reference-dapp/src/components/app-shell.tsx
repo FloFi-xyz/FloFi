@@ -93,7 +93,7 @@ import { revalidatePortfolio } from '../appv2/portfolio-store';
 import { useExecutionLifecycle } from '../state/execution-lifecycle';
 import { useExecutionStart } from '../state/execution-start';
 import { restoredLocalExecutionKind } from '../domain/execution-recovery';
-import { currentExecution, isFinalExecutionResult, unfinishedRunHolds } from '../domain/execution-result';
+import { currentExecution, isFinalExecutionResult, unfinishedRunHolds, workflowStanding } from '../domain/execution-result';
 import { executionProcessing } from '../domain/execution-lifecycle';
 import { executionContinuation } from '../domain/conversation-lifecycle';
 import { runReconciled, workflowProgressView } from '../domain/workflow-progress';
@@ -830,7 +830,9 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // A finished run of another workflow holds back only a step-by-step sequence, never a single card; anything not final still does (`localExecutionHolds`),
   // except a run of an unrelated workflow (detached after "Create new workflow") with no owner-wallet request left in flight: its bridge delivery is
   // only being observed and reconciled, which conflicts with nothing this wallet signs (`unfinishedRunHolds`).
-  const localSequenceStarted = localExecutionHolds({ current: Boolean(currentExecution(executionProgress)), started: executionProgress.started,
+  // P06 (BUILD-FLOFI-PRODUCT-FIX-008): the previous workflow of this conversation never decides how its next one runs: a detached run holds a sequence back
+  // exactly as it holds a single card back, only while it is unfinished (`unfinishedRunHolds`).
+  const localSequenceStarted = localExecutionHolds({ current: Boolean(currentExecution(executionProgress)), started: executionProgress.started && !executionProgress.detached,
     unfinished: unfinishedRunHolds(executionProgress),
     recorded: executionStart.started, sequence: sequence ?? null });
   // BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: ONE EVM financial card whose action FloFi's user-funded execution groups build (a catalog swap, a
@@ -1200,7 +1202,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   };
   // Any sign that part of this workflow ran or may have run: a live or started execution, a sequence step done or restored, a whole-workflow run,
   // or actions already executed. The footer and the chat's blocker explanation then never say "Nothing was sent".
-  const workflowStarted = Boolean(currentExecution(executionProgress)) || executionProgress.started || executionStart.started || localSequenceStarted
+  const workflowStarted = Boolean(currentExecution(executionProgress)) || executionProgress.started && !executionProgress.detached || executionStart.started || localSequenceStarted
     || Boolean(sequenceRestore) || Boolean(sequence && (sequence.completed.length > 0 || sequence.finished)) || Boolean(workflowRunHere.run || workflowRunHere.started)
     || executedActions.executed > 0;
   // APPV2 (re-review flofi-workflow 1): what Repeat reads — only this workflow's own evidence. A runtime store keeps the finished run of ANOTHER
@@ -1252,6 +1254,28 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const runUnloaded = workflowRunHere.started && workflowRunHere.unloaded;
   const editingPaused = Boolean(['authorizing', 'proving', 'wallet', 'confirming', 'confirm-update'].includes(workflowRunHere.phase) || runOpen
     || runUnloaded || liveExecution && !isFinalExecutionResult(liveExecution));
+  // BUILD-FLOFI-PRODUCT-FIX-008 (P06): one conversation, several independent workflows. The chat asks where this one stands before a new operation, and
+  // leaves it in place: the plan is kept in Saved plans, where it is opened again (a run alone does not keep its plan), and only what this shell
+  // holds about it is cleared. Its runs, their observation and their recovery stay under its own identity; the conversation is the same one.
+  const standing = workflowStanding({ live: liveExecution, asking: workflowRunHere.unrecorded || ['authorizing', 'proving', 'wallet', 'confirming', 'confirm-update'].includes(workflowRunHere.phase), open: runOpen || Boolean(runUnloaded),
+    paused: editingPaused, runState: workflowRunHere.run?.state ?? null, runSigned: Boolean(workflowRunHere.run?.steps.some(step => step.state === 'RECONCILED') || workflowRunHere.run?.groups.some(group => group.signed || ['AUTHORIZED', 'SUBMITTED', 'UNCERTAIN', 'RECONCILED'].includes(group.state))
+      || [workflowRunHere.run, ...workflowRunHere.run?.steps ?? [], ...workflowRunHere.run?.groups ?? []].some(item => item?.code === 'WALLET_BATCH_OUTCOME_UNKNOWN')),
+    stepsLeft: sequence ? !sequence.finished && sequence.cursor < sequence.steps.length - 1 : state.workflow.nodes.length > 1 && !workflowRunHere.run,
+    finished: Boolean(sequence?.finished) || actionDone || groupedSingleDone, continuing: Boolean(sequence && sequence.completed.length > 0) });
+  /** The only wallet this workflow was shown with on this page (null once there were two): who ran it, where no record of its execution names the wallet. */
+  const shownWith = useRef<{ readonly id: string; readonly owners: ReadonlySet<string> }>({ id: '', owners: new Set() });
+  if (shownWith.current.id !== state.workflow.workflowId) shownWith.current = { id: state.workflow.workflowId, owners: new Set(owner ? [owner.address] : []) };
+  else if (owner && !shownWith.current.owners.has(owner.address)) shownWith.current = { id: shownWith.current.id, owners: new Set([...shownWith.current.owners, owner.address]) };
+  /** Kept only in the library of a wallet that ran it, never of another one connected meanwhile. Whether it was kept. */
+  const keepWorkflow = async () => {
+    const recorded = [...sequence?.completed.map(step => step.owner) ?? [], workflowRunHere.run ? executedRunOwner(workflowRunHere.run.groups[0]?.feePayer)
+      : simulationSource.kind === 'universal' ? executedRunOwner((stepRecord as { owner?: string | null } | null)?.owner) : ownerByRecord(simulationSource.kind, stepRecord)].filter(Boolean);
+    return Boolean(owner && (recorded.length ? recorded.includes(owner.address) : shownWith.current.owners.size === 1) && await library.keep(state.workflow as SemanticWorkflow, workflowName, standing === 'OPEN' || standing === 'WALLET'));
+  };
+  function leaveWorkflow() {
+    planRead.current++;
+    setWorkflowName('Your Workflow'); selectAction(null); setSaveNotice(null); setShowVerification(false); setAutomateCanvas(false); setTab('Build');
+  }
   // BUILD-FLOFI-AUTOMATION-CANVAS-001: the Canvas's Automation card acts for the wallet the Automations page acts for (`pageOwner`), through the
   // same server operations; it reads nothing until a card is on the Canvas.
   const canvasAutomation = useCanvasAutomationController({ session: JSON.stringify([pageProof.accountKey, pageProof.proven, pageProof.proofRevision]), workflow: state.workflow, dispatch: dispatchCardEdit,
@@ -1300,7 +1324,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
         : 'This workflow runs as one workflow run: choose Simulate workflow, then Continue to authorization and Execute workflow.')
         : simulationDisabled || !actionable || lifecycleState.invalidWorkflow ? destinationIssueIn(shown, 'approve-embedded')
           ?? simulationReasonIn(shown) ?? translate(shown, 'Simulation is not available for this workflow.') : null),
-      connectWallet: () => void walletConnection.connect(), startNewWorkflow, perps: solanaPerps, executedActions, continuable: Boolean(sequence?.finished) || actionDone || groupedSingleDone, blocker: blockerView, editingPaused,
+      connectWallet: () => void walletConnection.connect(), startNewWorkflow, standing, ...conversationBinding ? { keepWorkflow, leaveWorkflow } : {}, perps: solanaPerps, executedActions, continuable: Boolean(sequence?.finished) || actionDone || groupedSingleDone, blocker: blockerView, editingPaused,
       workflowProgress,
       // BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: this workflow's own whole-workflow run, so the chat confirms its outcome once from the run's record.
       workflowRun: { run: ownWorkflowRun, phase: workflowRunHere.phase, error: workflowRunHere.error, owner: workflowRunHere.review?.owner ?? ownWorkflowRun?.groups[0]?.feePayer ?? null } } });
@@ -1474,7 +1498,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // Execute) — or any record that something ran, may have run or must be recovered: that evidence always keeps Execute reachable (fail open).
   // Navigation only: every lifecycle action still opens its own stage, and each stage keeps its own simulation, Review, wallet and execution gates.
   const stageSignals = {
-    started: workflowStarted, reviewed: Boolean(authorization.key), beyond: ['approve', 'execute', 'continue', 'recover'].includes(canvasAction.kind),
+    // As before, the Execute stage also stays open while the runtime still holds another workflow's record (it shows nothing of it).
+    started: workflowStarted || executionProgress.started, reviewed: Boolean(authorization.key), beyond: ['approve', 'execute', 'continue', 'recover'].includes(canvasAction.kind),
     run: Boolean(workflowRunHere.review || workflowRunHere.run || workflowRunHere.unloaded || workflowRunHere.started),
     sequence: sequenceContinuing || sequenceFinishedIdle || Boolean(sequenceRestore), recovery: recoveryPath, cow: localCowIntent,
     // A recovery projection always exists (a local runtime even names its network as a context issue); only a recovery action — set for a started

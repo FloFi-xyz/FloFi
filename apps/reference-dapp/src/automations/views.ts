@@ -59,6 +59,8 @@ export type CapabilityView = {
   readonly accountHeld?: boolean;
   readonly priceSource: 'off' | 'chainlink' | 'fixture'; readonly priceEvidence: 'PUBLIC_READ_ONLY' | 'MOCKED' | null; readonly observable: readonly ObservedAssetView[];
   readonly routes: readonly RouteCapability[]; readonly unavailable: readonly { readonly asset: TradedAssetView; readonly code: string }[];
+  /** The `observable` assets without a Chainlink feed here, read from CoinGecko. */
+  readonly referencePrices?: readonly ObservedAssetView[];
   /** CG-008: whether Solana tokens by exact mint can be observed here (CoinGecko), how stale a price may be, and how often a rule may check. */
   readonly tokenPrices?: { readonly source: 'coingecko' | 'fixture'; readonly maxAgeSeconds: number; readonly minCheckEveryMinutes: number } | null;
   /** CG-008: the route a token swap uses (the Solana mainnet Jupiter swap) and whether this deployment hands it to its owner. */

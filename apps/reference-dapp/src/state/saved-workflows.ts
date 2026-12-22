@@ -64,6 +64,24 @@ export function useSavedWorkflows(owner: WorkflowOwner | null) {
     } catch { if (latestOwner.current === ownerKey) setError({ owner: ownerKey, code: 'WORKFLOW_UNAVAILABLE' }); return false; }
     finally { busyRef.current = false; setBusy(false); }
   }
+  /**
+   * P06: keeps the plan of a workflow that already ran when the chat moves on to another one, so it can be opened again from Saved plans and, where the
+   * run names its workflow, from Execution history (a run's record alone does not hold its plan). Quiet: no notice and no wallet proof is asked; answers whether the server kept it.
+   */
+  async function keep(workflow: SemanticWorkflow, name: string, replace: boolean): Promise<boolean> {
+    if (!owner || !ownerKey) return false;
+    const held = await openWorkflow(owner, workflow.workflowId).catch(() => null);
+    if (!held || !held.ok && held.code !== 'WORKFLOW_NOT_FOUND') return false;
+    // A run's own record can answer without a saved plan (`version` null): it holds only what that run executed, never the whole plan.
+    const stored = held.ok && held.value.version !== null ? held.value : null;
+    // Already there: exactly this plan, or the person's own saved version of it, which only an unfinished workflow they chose to leave updates. Saving an
+    // unchanged plan again would count as a change to the automations bound to it.
+    if (stored && (!replace || savedWorkflowHash(stored.workflow) === savedWorkflowHash(workflow))) return true;
+    const result = await saveWorkflow(owner, workflow, stored?.name ?? name, stored?.version ?? 0).catch(() => null);
+    if (!result?.ok) return false;
+    if (latestOwner.current === ownerKey) { setVersion({ owner: ownerKey, workflowId: workflow.workflowId, value: result.value.version }); refresh(); }
+    return true;
+  }
   async function open(id: string): Promise<WorkflowDocument | null> {
     if (!owner || !ownerKey || busyRef.current) return null;
     busyRef.current = true; setBusy(true); setError(null);
@@ -89,5 +107,5 @@ export function useSavedWorkflows(owner: WorkflowOwner | null) {
       return result;
     } finally { busyRef.current = false; setBusy(false); }
   }
-  return { list: loaded?.owner === ownerKey ? loaded.list : null, error: error?.owner === ownerKey ? error.code : null, loading: Boolean(ownerKey && (pendingList?.owner === ownerKey || loaded?.owner !== ownerKey && error?.owner !== ownerKey)), busy, save, open, refresh, changeHistory };
+  return { list: loaded?.owner === ownerKey ? loaded.list : null, error: error?.owner === ownerKey ? error.code : null, loading: Boolean(ownerKey && (pendingList?.owner === ownerKey || loaded?.owner !== ownerKey && error?.owner !== ownerKey)), busy, save, keep, open, refresh, changeHistory };
 }

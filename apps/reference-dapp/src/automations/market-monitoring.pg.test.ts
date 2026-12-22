@@ -134,6 +134,23 @@ describe('CG-008 a prepared Solana swap, only through the existing binding, gate
       .rejects.toThrow('AUTOMATION_ACTION_ASSET_MISMATCH');
     await expect(harness({ tokens: false }).h.service().create(OWNER_A, tokenAlert())).rejects.toThrow('PRICE_ASSET_NOT_OBSERVABLE');
   });
+  it('BUILD-FLOFI-PRODUCT-FIX-008 (P05): never creates a monitoring for a token CoinGecko has no price for, on any surface; a read that failed proves nothing', async () => {
+    const { h, tokens } = harness(), rules = async () => (await t.db.query('SELECT count(*)::int AS n FROM automation_rules')).rows[0]!.n as number, before = await rules();
+    const watch = { version: 1, kind: 'DAILY_WATCH', name: 'Round', schedule: { frequency: 'DAILY', weekday: null, time: '09:00', timezone: 'UTC' }, watch: { assets: ['SOL'], tokens: [BONK, WIF] }, expiresAt: null };
+    tokens.set(WIF, '1', h.now()); tokens.fail(BONK, 'PRICE_NOT_STATED');
+    await expect(h.service().create(OWNER_A, tokenAlert())).rejects.toThrow('PRICE_NOT_STATED');
+    await expect(h.service().create(OWNER_A, watch)).rejects.toThrow('PRICE_NOT_STATED');
+    tokens.fail(BONK, 'PRICE_ASSET_UNSUPPORTED');
+    await expect(h.service().create(OWNER_A, watch)).rejects.toThrow('PRICE_ASSET_NOT_OBSERVABLE');
+    expect(await rules()).toBe(before);
+    tokens.fail(BONK, 'PRICE_SOURCE_RATE_LIMITED');
+    expect(await h.service().create(OWNER_A, watch)).toMatchObject({ state: 'ACTIVE' });
+    // The deployment's CoinGecko key is shared: one owner's checks are bounded, and none is made past the limit.
+    tokens.fail(BONK, 'PRICE_NOT_STATED');
+    for (let n = 0; n < 40; n++) await h.service().create(OWNER_B, watch).catch(() => null);
+    const read = tokens.calls.length;
+    await expect(h.service().create(OWNER_B, watch)).rejects.toThrow('AUTOMATION_PRICE_CHECK_LIMITED'); expect(tokens.calls.length).toBe(read);
+  });
 });
 
 describe('CG-008 token watches, capabilities and isolation', () => {
@@ -144,6 +161,8 @@ describe('CG-008 token watches, capabilities and isolation', () => {
     expect(rule.watch).toEqual({ assets: ['SOL'], tokens: [BONK, WIF] });
     h.set('2026-10-09T09:00:30Z');
     h.prices.set('SOL', '150', h.now()); tokens.set(BONK, '0.0000123456789', h.now()); tokens.fail(WIF, 'PRICE_SOURCE_RATE_LIMITED');
+    // The rule's creation checked that its tokens have a price; the round below reads them again, once.
+    tokens.calls.length = 0;
     await dispatch(h);
     const [watched] = await occurrences(rule.ruleId);
     expect(watched).toMatchObject({ kind: 'WATCH', state: 'PENDING_OWNER' });

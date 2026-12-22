@@ -13,7 +13,7 @@
  * with exact decimal integers (the model never computes a number): USD → coin is rounded UP to the coin's smallest shown unit (what the user needs
  * to hold at least), coin → USD is rounded DOWN to the cent. When every source is unavailable the tool says which and why; it never fills in a price.
  */
-import { divCeil, formatScaled, parseScaled, PRICE_SCALE } from '../automations/decimal.ts';
+import { divCeil, formatScaled, parseScaled, priceFromNumber, PRICE_SCALE } from '../automations/decimal.ts';
 import { feedMaxAgeMs, observationFresh, type PriceSource } from '../automations/price-source.ts';
 import type { MarketOverview } from '../domain/market-overview.ts';
 import type { CopilotExtraTools, CopilotToolResult } from '../platform/copilot-tools.ts';
@@ -69,21 +69,13 @@ export async function readCopilotPrice(deps: CopilotPriceDeps, asset: CopilotPri
     else {
       const price = overview.prices?.find(item => item.symbol === asset);
       const at = price?.updatedAt ? Date.parse(price.updatedAt) : NaN;
-      const priceUsd = price && Number.isFinite(price.usd) && price.usd > 0 ? scaledFromNumber(price.usd) : null;
+      const priceUsd = price && Number.isFinite(price.usd) && price.usd > 0 ? priceFromNumber(price.usd) : null;
       if (!price || !priceUsd) failures.push({ source: 'COINGECKO', code: 'COINGECKO_PRICE_UNAVAILABLE' });
       else if (Number.isFinite(at) && now.getTime() - at > COINGECKO_PRICE_MAX_AGE_MS) failures.push({ source: 'COINGECKO', code: 'PRICE_STALE' });
       else return { ok: true, reading: { asset, priceUsd, observedAt: Number.isFinite(at) ? new Date(at).toISOString() : null, source: 'COINGECKO', evidence: 'PUBLIC_READ_ONLY' } };
     }
   } catch { failures.push({ source: 'COINGECKO', code: 'COINGECKO_UNAVAILABLE' }); }
   return { ok: false, failures };
-}
-/** CoinGecko's JSON number as an exact decimal at PRICE_SCALE (its shortest round-trip text, cut to 8 decimals; never rounded up). */
-function scaledFromNumber(value: number): string | null {
-  const text = value.toFixed(PRICE_SCALE + 2);
-  const match = /^(\d+)\.(\d+)$/.exec(text);
-  if (!match) return null;
-  const units = BigInt(match[1]! + match[2]!.slice(0, PRICE_SCALE));
-  return units > 0n ? formatScaled(units, PRICE_SCALE) : null;
 }
 /** Exact conversion at the reading's price: USD → coin rounded up to the coin's shown decimals; coin → USD rounded down to the cent. */
 export function convertAtPrice(reading: Pick<CopilotPriceReading, 'asset' | 'priceUsd'>, input: { usdAmount: string | null; assetAmount: string | null }) {

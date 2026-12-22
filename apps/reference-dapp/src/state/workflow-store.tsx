@@ -25,6 +25,7 @@ import { browserFailureMessage, initialObservationState, observationReducer, rec
 import { actionReviewValue, amountEditNeedsReview, DIRECT_EDIT_ACTIONS } from '../domain/canvas-action-setup';
 import { singleAmountProposalTarget } from '../domain/composer-presentation';
 import { createCryptoActionNode, type CryptoActionInput, type CryptoSelection, type CryptoSelections } from '../domain/crypto-action-picker';
+import { isPristineDraft } from '../domain/initial-workflow';
 import { compositionWorkflow, fundingAllocations, sameStepKeys, sameStepNode, sequenceCursor, sequenceOrder, stepNodeKey, stepRuntimeWorkflow, validCompletions, workflowSequence, type CompletedStep, type SequenceStep, type WorkflowSequence } from '../domain/workflow-sequence';
 import { proveCompletions, SEQUENCE_RUN_STORAGE_KEY, storedCompletions, type StoredCompletion } from '../domain/sequence-restore';
 import { editorStorage, persistEditor, readPersistedEditor } from '../domain/editor-persistence';
@@ -133,6 +134,11 @@ type Store = { restorationEpoch: number;
    * cards are not steps, and nothing can be simulated, reviewed or signed while one is left (`authoringIncomplete`).
    */
   draftChatSteps(command: Command | null, setups: readonly CanvasSetupDraft[]): ChatCommit;
+  /**
+   * BUILD-FLOFI-PRODUCT-FIX-008 (P06): the chat's next independent workflow: `base` (empty, its own new identity) takes the Canvas with this first change,
+   * all or nothing. The workflow it replaces is not edited: its runs, records and stored progress stay under its own identity.
+   */
+  startChatWorkflow(base: Workflow, command: Command | null, setups?: readonly CanvasSetupDraft[]): ChatCommit;
   /** P04: the drafted cards waiting after the card being set up (`actionSetup`), in order. */
   queuedSetups: readonly CanvasActionSetup[];
   /** Undoes a chat commit only while it is still the latest history entry (the workflow is exactly `expected`); otherwise nothing changes. */
@@ -756,6 +762,21 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     setStagedPosition(() => null);
     return { ok: true, before: current.workflow, expected };
   }, [context, setStagedPosition]);
+  const startChatWorkflow = useCallback((base: Workflow, command: Command | null, setups: readonly CanvasSetupDraft[] = []): ChatCommit => {
+    if (!isPristineDraft(base) || !command && !setups.length || setups.length > CANVAS_SETUP_DRAFT_LIMIT) return { ok: false, error: 'NO_CHANGE' };
+    if (command && command.source !== 'CHAT') return { ok: false, error: 'CHAT_COMMAND_REQUIRED' };
+    // A command read against the previous workflow is authored on the empty one: it names none of its steps (`addsOperation`).
+    const first = command ? { ...command, baseRevision: base.revision } as Command : null;
+    const preview = first ? editorReducer({ workflow: base, error: null }, first, context) : null;
+    if (preview?.error) return { ok: false, error: preview.error };
+    if (preview && preview.workflow === base) return { ok: false, error: 'NO_CHANGE' };
+    const introduced = preview ? testNetworksIntroduced(base, preview.workflow) : [];
+    if (introduced.length) return { ok: false, error: testNetworkMessage(introduced) };
+    setRestorationEpoch(n => n + 1); setNewWorkflow(true); setPending(null); clearBatchDrafts();
+    dispatchHistory({ type: 'NEW_WORKFLOW', workflowId: base.workflowId, first: { base, ...first ? { command: first } : {}, setups, context } });
+    setStagedPosition(staged => first && preview ? stagedPositionOf(first, preview.workflow, (staged?.serial ?? 0) + 1) : null);
+    return { ok: true, before: base, expected: preview?.workflow ?? base };
+  }, [context, setStagedPosition]);
   const stageLiquidityPosition = useCallback((choice: LiquidityPositionChoice, pool: LiquidityPositionPoolInput): ChatCommit => {
     if (!liquidityPositionChoiceValid(choice)) return { ok: false, error: 'LIQUIDITY_POSITION_CHOICE_INVALID' };
     return commitCommand({ type: 'MANAGE_LIQUIDITY_POSITION', choice, pool, source: 'CANVAS', baseRevision: editorRef.current.workflow.revision });
@@ -991,7 +1012,7 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     batchSetup, batchDrafts, startBatchSetup, editBatchDraft, discardBatchDraft, applyBatchDraft,
     recipientInputs: history.recipientInputs, editCanvasRecipient,
     canRedo: history.future.length > 0, undo, redo, moveCanvasNodes, addCanvasCommand, duplicateCanvasNodes, readCanvasViewport, rememberCanvasViewport, forgetCanvasViewport,
-    pending, propose, applyProposal, dismissProposal: () => setPending(null), commitChatCommand, draftChatSteps, queuedSetups: history.queuedSetups ?? NO_QUEUED_SETUPS, undoChatCommit, stagedPosition, clearStagedPosition, stageLiquidityPosition, stageLendingPosition, ...reviewState, runtimeWorkflow, selectBridgeRuntime, sequence: sequenceView, sequenceRestore, completeSequenceStep, recordExecutedAction, executedActions, executedNodeIds,
+    pending, propose, applyProposal, dismissProposal: () => setPending(null), commitChatCommand, draftChatSteps, startChatWorkflow, queuedSetups: history.queuedSetups ?? NO_QUEUED_SETUPS, undoChatCommit, stagedPosition, clearStagedPosition, stageLiquidityPosition, stageLendingPosition, ...reviewState, runtimeWorkflow, selectBridgeRuntime, sequence: sequenceView, sequenceRestore, completeSequenceStep, recordExecutedAction, executedActions, executedNodeIds,
     chain, eligibility, generateArtifacts, refreshArtifacts, accessCheck }}>
     <LiveFieldsContext.Provider value={liveFields}><BaseObservationProvider>{children}</BaseObservationProvider></LiveFieldsContext.Provider>
   </Context.Provider>;

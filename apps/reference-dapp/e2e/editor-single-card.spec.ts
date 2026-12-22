@@ -22,8 +22,8 @@ import { createTestWallet, type TestWallet } from '../../../packages/reference-r
 import { BASE_MAINNET_SWAP } from '../src/domain/public-testnet-swap';
 import { BASE, chainControl as control, disposeChainControl, installBatchWallet, signedIn, walletSignedIn, type BatchWalletOptions, type SentBatch,
   type WalletRecorder } from './batch-wallet-fixtures';
-import { openBuilder, openEditorSection } from './build-entry-navigation';
-import { continueToAuthorization, expect, simulateStageAction, test } from './fixtures';
+import { openBuilder, openEditorSection, openExecutionHistory } from './build-entry-navigation';
+import { continueToAuthorization, expect, readWorkflowIr, simulateStageAction, test } from './fixtures';
 import { installJourneyWallet } from './journey-fixtures';
 
 /**
@@ -228,6 +228,42 @@ test('insufficient allowance: one Authorize asks the wallet for ONE wallet_sendC
   expect(log.asking(reloaded)).toEqual([]);
   expect(await control<number>('MOCK_batches')).toBe(1);
   expect(manual).toEqual([]);
+  expect(errors).toEqual([]);
+  networkGuard.assertClean();
+});
+
+test('BUILD-FLOFI-PRODUCT-FIX-008 (P06): after a completed run the next operation of the conversation has its own run, and Saved plans reopens the first beside its record', async ({ page, networkGuard }) => {
+  const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
+  const { owner, log } = await begin(page), chat = page.getByRole('log', { name: 'Conversation' });
+  const shown = async () => JSON.parse(await readWorkflowIr(page)) as { workflowId: string; revision: number; nodes: unknown[] };
+  await simulateAndReview(page, log);
+  await footerAction(page).getByRole('button', { name: 'Execute workflow', exact: true }).click();
+  await expect(panel(page)).toHaveAttribute('data-run-state', 'COMPLETED', { timeout: 90_000 });
+  const first = await shown(), asked = log.asking().length;
+
+  await page.locator('#mock-prompt').fill('swap 0.0007 WETH to USDC on Base slippage 50 bps');
+  await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await expect(chat).toContainText('This is a new workflow. The previous one stays in Execution history, and its plan in Saved plans if this wallet is verified.');
+  const second = await shown();
+  expect(second.workflowId).not.toBe(first.workflowId); expect(second).toMatchObject({ revision: 1 }); expect(second.nodes).toHaveLength(1);
+  await expect(page.locator('.composer-card')).toHaveCount(1);
+  await expect(page.locator('.composer-card').first()).not.toContainText('Completed');
+  // Nothing of the first run is shown as the new workflow's, and nothing was asked for it.
+  await openEditorSection(page, 'Simulate');
+  await expect(simulateStageAction(page).getByRole('button', { name: 'Simulate workflow', exact: true })).toBeEnabled({ timeout: 30_000 });
+  await expect(panel(page).locator('[role=status]', { hasText: 'Workflow completed' })).toHaveCount(0);
+  expect(log.asking()).toHaveLength(asked); expect((await stored(owner)).runs).toHaveLength(1);
+
+  // The first run stays in Execution history and its plan is kept once, under its own identity: Saved plans opens it again in the same conversation.
+  await expect.poll(() => query('SELECT workflow_id FROM saved_workflows WHERE owner_account = $1', [owner])).toEqual([{ workflow_id: first.workflowId }]);
+  await expect((await openExecutionHistory(page)).locator('.ux-record')).toHaveCount(1); await page.keyboard.press('Escape');
+  await page.getByRole('link', { name: 'Saved plans', exact: true }).click();
+  await page.getByRole('main', { name: 'Saved plans', exact: true }).getByRole('button', { name: /^Edit plan: / }).click();
+  await expect.poll(async () => (await shown()).workflowId).toBe(first.workflowId);
+  await expect(chat).toContainText('This is a new workflow.');
+  await openEditorSection(page, 'Execute');
+  await expect(panel(page)).toHaveAttribute('data-run-state', 'COMPLETED', { timeout: 60_000 });
+  expect(log.count('wallet_sendCalls')).toBe(1); expect((await stored(owner)).runs).toHaveLength(1);
   expect(errors).toEqual([]);
   networkGuard.assertClean();
 });

@@ -18,7 +18,7 @@ import { actionReviewValue } from './canvas-action-setup';
 import { defaultCanvasPosition, shownCanvasPositions, type CanvasLayout } from './canvas-layout';
 import { editorReducer, initialEditor, templateEditor, type EditorState } from './editor';
 import type { DependencyBases } from './dependency-consistency';
-import { freeze, type Workflow } from './initial-workflow';
+import { freeze, isPristineDraft, type Workflow } from './initial-workflow';
 import { workflowMixesPositionManagement } from './liquidity-positions';
 import { canEditCanvasAmount, canvasAmountCommand, amountCommandTarget, bridgeSetupNetworks, CANVAS_BRIDGE_NETWORK_OPTIONS, CANVAS_SETUP_DRAFT_LIMIT, FIXED_SWAP_NETWORK, type CanvasActionSetup, type CanvasSetupDraft, type CanvasAmountInputs, type CanvasBridgeNetworks, type CanvasBridgeNetworkInputs, type CanvasRecipientInputs } from './canvas-action-setup';
 import { transferDetails } from './robinhood-transfer-authoring';
@@ -63,7 +63,9 @@ export type HistoryAction =
   | { readonly type: 'RESTORE_PERSISTED_CANVAS'; readonly workflowId: string; readonly workflow: SemanticWorkflow | null; readonly layout: CanvasLayout;
     /** The dependency record this browser kept for exactly this workflow identity and revision (absent: none). */ readonly dependencyBases?: DependencyBases }
   /** UX-004: "Create new workflow": the empty initial draft under a fresh draft identity (no actions, drafts, layout or history). */
-  | { readonly type: 'NEW_WORKFLOW'; readonly workflowId: string }
+  | { readonly type: 'NEW_WORKFLOW'; readonly workflowId: string;
+    /** BUILD-FLOFI-PRODUCT-FIX-008 (P06): the chat's first change of the new workflow (`base`: that empty workflow), in the same action: never half applied. */
+    readonly first?: { readonly base: Workflow; readonly command?: Command; readonly setups?: readonly CanvasSetupDraft[]; readonly context: ReviewContext } }
   | { readonly type: 'RESTORE_LENDING_CANVAS'; readonly workflow: SemanticWorkflow }
   /** P0: a recovered Solana Swap → liquidity run that still needs the owner (its position is owed) shows its authorized workflow again. */
   | { readonly type: 'RESTORE_SOLANA_COMPOSITION_CANVAS'; readonly workflow: SemanticWorkflow }
@@ -243,6 +245,14 @@ function standsFor(step: Command, card: CanvasActionSetup, typedRecipient = ''):
  * stands for the drafted card of the same action at the front, so that step is never added twice. Everything else is `reduceHistory`, unchanged.
  */
 export function editorHistoryReducer(state: EditorHistory, action: HistoryAction): EditorHistory {
+  if (action.type === 'NEW_WORKFLOW' && action.first) {
+    const { base, command, setups, context } = action.first, clean = reduceHistory(state, { type: 'NEW_WORKFLOW', workflowId: action.workflowId });
+    if (clean === state || base.workflowId !== action.workflowId || !isPristineDraft(base)) return state;
+    const fresh: EditorHistory = { ...clean, editor: { ...clean.editor, workflow: base } };
+    const next = setups?.length ? chatDraft(fresh, { type: 'CHAT_DRAFT', ...command ? { command } : {}, setups, context }) : command ? reduceHistory(fresh, { type: 'COMMAND', command, context }) : state;
+    // A refused first change leaves the workflow shown exactly as it was.
+    return next === fresh || next.editor.error ? state : next;
+  }
   if (action.type === 'CHAT_DRAFT') return chatDraft(state, action);
   const all = state.actionSetup ? [state.actionSetup, ...state.queuedSetups ?? []] : [];
   // A drafted card that is still waiting may be discarded on its own; the card being set up and the other cards stay as they are.

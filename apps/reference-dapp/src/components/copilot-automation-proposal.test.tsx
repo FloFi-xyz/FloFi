@@ -100,7 +100,7 @@ describe('Chat automation uses the real owner-scoped management boundary', () =>
     f.overview.mockResolvedValue({ ok: true, value: { capabilities: { ...capabilities, priceSource: 'off', observable: [] } } });
     const render = () => host.render(() => CopilotAutomationProposal({ input: watch, owner: wallet, dismiss: vi.fn() }));
     render(); await flush(); const tree = render(); expect(button(tree).props.disabled).toBe(true);
-    expect(textOf(tree)).toContain('FloFi cannot observe this asset’s price on this deployment.'); expect(f.create).not.toHaveBeenCalled();
+    expect(textOf(tree)).toContain('FloFi has no price source for Ethereum right now. Choose another asset.'); expect(f.create).not.toHaveBeenCalled();
   });
 });
 

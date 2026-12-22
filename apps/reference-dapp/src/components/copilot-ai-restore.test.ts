@@ -17,7 +17,7 @@ import { parseLocalCommand } from '../domain/commands';
 import { validateSavedWorkflow } from '../domain/saved-workflow';
 // Build 005 (intentional): the chat's destination question names the network whose address it needs.
 const ARBITRUM_DESTINATION_QUESTION = 'Which Arbitrum One wallet should I send it to? Paste its full address.';
-import type { Workflow } from '../domain/initial-workflow';
+import { emptyWorkflow, type Workflow } from '../domain/initial-workflow';
 import type { SavedRecipient } from '../domain/saved-recipients';
 
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
@@ -334,5 +334,16 @@ describe('wallet-relative Copilot in Chat and Canvas', () => {
     const reply = await copilot.respond(`Send half my USDC on Arbitrum to ${MIXED}`);
     expect(f.readBalance).toHaveBeenCalledTimes(1);
     expect(reply?.command).toBeUndefined();
+  });
+});
+
+describe('BUILD-FLOFI-PRODUCT-FIX-008 (P06): a question about an operation beside a finished workflow', () => {
+  it('is answered against the empty workflow it was asked on, with its balance shortcuts, and never against the finished one', async () => {
+    page(new CopilotSession(['swap 1 USDC to WETH on Arbitrum One'])); let copilot = await opened(); const next = emptyWorkflow('workflow-next');
+    expect(await copilot.respond('swap USDC to WETH on Arbitrum One', 'EN', next)).toMatchObject({ kind: 'CLARIFICATION' });
+    copilot = render(); expect(copilot.awaitingAmount()).toMatchObject({ workflow: next });
+    const answer = await copilot.respond('2', 'EN', next);
+    expect(answer?.command).toMatchObject({ baseRevision: 0 }); expect(JSON.stringify(answer!.command)).toContain('"2"');
+    expect(f.interpret).not.toHaveBeenCalled();
   });
 });

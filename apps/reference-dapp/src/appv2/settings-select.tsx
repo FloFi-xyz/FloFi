@@ -7,7 +7,7 @@
  * options, value and disabled state are read from it, and a choice sets its value and fires its own `change`, so the form's existing handler
  * applies it exactly as a pick in the native menu would. No option is added, renamed or removed here; the values are never changed.
  */
-import { useEffect, useId, useReducer, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon, paths } from './icons';
 import styles from './settings-select.module.css';
@@ -113,22 +113,23 @@ function choose(select: HTMLSelectElement, value: string) {
   select.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
-export function SettingSelect({ select }: { select: HTMLSelectElement }) {
-  const [, refresh] = useReducer((count: number) => count + 1, 0);
+export type DropdownOption = { readonly value: string; readonly label: string; readonly title?: string | undefined; readonly disabled?: boolean;
+  /** A compact drawing of the option, shown in place of its label: the label is then its accessible name and its tooltip (its text on a touch screen). */
+  readonly mark?: ReactNode };
+/**
+ * FloFi's dropdown: the settings choices below and, controlled, the Automation card's (BUILD-FLOFI-PRODUCT-FIX-008). `fill` takes its field's whole width.
+ * The keyboard works as in the native menu it replaces: arrows, Home, End, Enter, Space, Escape, Tab, and typing the start of an option.
+ */
+export function Dropdown({ options, value, name, disabled = false, fill = false, onChange }: { options: readonly DropdownOption[]; value: string; name?: string | undefined;
+  disabled?: boolean; fill?: boolean; onChange(value: string): void }) {
   const [open, setOpen] = useState(false), [active, setActive] = useState(0);
   const root = useRef<HTMLSpanElement>(null), button = useRef<HTMLButtonElement>(null), list = useRef<HTMLUListElement>(null);
+  const typed = useRef({ text: '', at: 0 });
+  // The trigger's tooltip is let go once used (a choice, Escape), until focus or the pointer comes back.
+  const [quiet, setQuiet] = useState(false);
   const listId = useId();
-  // The form re-renders around its select when a value is applied (and the select's options or state can change): follow it.
-  useEffect(() => {
-    const scope = select.closest('form, label, .inspector-body') ?? select.parentElement ?? select;
-    const observer = new MutationObserver(() => refresh());
-    observer.observe(scope, { childList: true, subtree: true, attributes: true, characterData: true });
-    select.addEventListener('change', refresh);
-    return () => { observer.disconnect(); select.removeEventListener('change', refresh); };
-  }, [select]);
-  const options = [...select.options].map(option => ({ value: option.value, label: option.textContent?.trim() ?? '', title: option.title || undefined, disabled: option.disabled }));
-  const selected = Math.max(0, options.findIndex(option => option.value === select.value));
-  const close = (focus: boolean) => { setOpen(false); if (focus) button.current?.focus({ preventScroll: true }); };
+  const selected = Math.max(0, options.findIndex(option => option.value === value));
+  const close = (focus: boolean) => { setOpen(false); setQuiet(true); if (focus) button.current?.focus({ preventScroll: true }); };
   useEffect(() => {
     if (!open) return;
     list.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: 'nearest' });
@@ -139,16 +140,35 @@ export function SettingSelect({ select }: { select: HTMLSelectElement }) {
     window.addEventListener('keydown', escape, true);
     return () => { document.removeEventListener('pointerdown', outside, true); window.removeEventListener('keydown', escape, true); };
   }, [open, active]);
-  function show() { if (select.disabled) return; setActive(selected); setOpen(true); }
-  function pick(index: number) { const option = options[index]; if (!option || option.disabled) return; choose(select, option.value); close(true); }
+  // Inside the Canvas, which clips what leaves it, the list opens where there is room for it: above its field near the bottom edge, its descriptions on the other side near the right one.
+  useLayoutEffect(() => {
+    const shown = list.current, field = button.current;
+    if (!open || !shown || !field) return;
+    const area = shown.closest('.react-flow')?.getBoundingClientRect() ?? new DOMRect(0, 0, window.innerWidth, window.innerHeight), at = field.getBoundingClientRect();
+    if (shown.getBoundingClientRect().bottom > area.bottom && at.top - area.top > area.bottom - at.bottom) shown.dataset.up = '';
+    if ([...shown.querySelectorAll('[data-tip]')].some(tip => tip.getBoundingClientRect().right > area.right)) shown.dataset.before = '';
+  }, [open]);
+  function show() { if (disabled) return; setActive(selected); setOpen(true); }
+  function pick(index: number) { const option = options[index]; typed.current = { text: '', at: 0 }; if (!option || option.disabled) return; if (option.value !== value) onChange(option.value); close(true); }
   function move(step: number, from = active) {
     for (let next = from + step, n = 0; n < options.length; next += step, n++) {
       const index = (next + options.length) % options.length;
       if (!options[index]!.disabled) { setActive(index); return; }
     }
   }
+  /** Typing goes to the option that starts with what was typed within the last second. */
+  function type(key: string) {
+    const now = Date.now(), text = (now - typed.current.at < 1000 ? typed.current.text : '') + key.toLocaleLowerCase();
+    typed.current = { text, at: now };
+    const index = options.findIndex(option => !option.disabled && option.label.toLocaleLowerCase().startsWith(text));
+    if (index >= 0) { setActive(index); setOpen(true); }
+  }
   function onKey(event: KeyboardEvent<HTMLElement>) {
     event.stopPropagation();
+    // A space continues what is being typed ("Price r…"); on its own it opens the list or chooses, as in the native menu.
+    const typing = typed.current.text !== '' && Date.now() - typed.current.at < 1000;
+    if (event.key === 'Escape') setQuiet(true);
+    if (event.key.length === 1 && (event.key !== ' ' || typing) && !event.ctrlKey && !event.metaKey && !event.altKey && !disabled) { event.preventDefault(); type(event.key); return; }
     if (!open) { if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(event.key)) { event.preventDefault(); show(); } return; }
     if (event.key === 'ArrowDown') { event.preventDefault(); move(1); }
     else if (event.key === 'ArrowUp') { event.preventDefault(); move(-1); }
@@ -158,22 +178,38 @@ export function SettingSelect({ select }: { select: HTMLSelectElement }) {
     else if (event.key === 'Tab') close(false);
   }
   const current = options[selected];
-  const name = select.getAttribute('aria-label') ?? select.closest('label')?.firstChild?.textContent?.trim() ?? undefined;
-  return <span ref={root} className={styles.root}>
+  return <span ref={root} className={styles.root} data-fill={fill || undefined} onBlur={() => setQuiet(false)} onPointerLeave={() => setQuiet(false)}>
     <button ref={button} type="button" role="combobox" className={styles.trigger} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? listId : undefined}
-      aria-activedescendant={open ? `${listId}-${active}` : undefined}
-      aria-label={name ? `${name}: ${current?.label ?? ''}` : undefined} title={current?.title} disabled={select.disabled}
+      aria-activedescendant={open ? `${listId}-${active}` : undefined} data-value={current?.value}
+      aria-label={name ? `${name}: ${current?.label ?? ''}` : undefined} title={current?.title} disabled={disabled}
       onClick={() => (open ? close(false) : show())} onKeyDown={onKey}>
-      <span className={styles.value}>{current?.label ?? ''}</span>
+      <span className={styles.value}>{current?.mark ?? current?.label ?? ''}</span>
       <span className={styles.chevron} data-open={open || undefined} aria-hidden="true"><Icon size={14} stroke={2}>{paths.down}</Icon></span>
     </button>
-    {open && <ul ref={list} id={listId} role="listbox" aria-label={name} className={styles.list}>
+    {current?.mark && !open && !quiet && <span className={styles.tip} aria-hidden="true">{current.label}</span>}
+    {open && <ul ref={list} id={listId} role="listbox" aria-label={name} className={`${styles.list} nowheel`} data-marks={current?.mark ? '' : undefined}>
       {options.map((option, index) => <li key={option.value} id={`${listId}-${index}`} role="option" data-index={index} aria-selected={index === selected}
-        aria-disabled={option.disabled || undefined} data-active={index === active || undefined} className={styles.option} title={option.title}
+        aria-label={option.mark ? option.label : undefined} aria-disabled={option.disabled || undefined} data-active={index === active || undefined} className={styles.option} title={option.title}
         onPointerEnter={() => { if (!option.disabled) setActive(index); }} onPointerDown={event => event.preventDefault()} onClick={() => pick(index)}>
-        <span className={styles.optionLabel}>{option.label}</span>
+        <span className={styles.optionLabel}>{option.mark ?? option.label}</span>
+        {option.mark && <span className={styles.tip} data-tip="" aria-hidden="true">{option.label}</span>}
         {index === selected && <span className={styles.check} aria-hidden="true"><Icon size={14} stroke={2}>{paths.check}</Icon></span>}
       </li>)}
     </ul>}
   </span>;
+}
+
+export function SettingSelect({ select }: { select: HTMLSelectElement }) {
+  const [, refresh] = useReducer((count: number) => count + 1, 0);
+  // The form re-renders around its select when a value is applied (and the select's options or state can change): follow it.
+  useEffect(() => {
+    const scope = select.closest('form, label, .inspector-body') ?? select.parentElement ?? select;
+    const observer = new MutationObserver(() => refresh());
+    observer.observe(scope, { childList: true, subtree: true, attributes: true, characterData: true });
+    select.addEventListener('change', refresh);
+    return () => { observer.disconnect(); select.removeEventListener('change', refresh); };
+  }, [select]);
+  const options = [...select.options].map(option => ({ value: option.value, label: option.textContent?.trim() ?? '', title: option.title || undefined, disabled: option.disabled }));
+  const name = select.getAttribute('aria-label') ?? select.closest('label')?.firstChild?.textContent?.trim() ?? undefined;
+  return <Dropdown options={options} value={select.value} name={name} disabled={select.disabled} onChange={value => choose(select, value)}/>;
 }

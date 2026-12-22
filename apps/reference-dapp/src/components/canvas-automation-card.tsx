@@ -19,17 +19,25 @@ import { observedOf, tokenStrategyAsset, quoteOfNetwork } from '../automations/a
 import { NETWORKS } from '../engine/strategy-engine';
 import { useLocale } from '../i18n/locale';
 import { ActionIcon } from './action-icon';
-import { TokenIdentity, TokenRouteNote, WatchTokens } from './automation-token-picker';
+import { TokenIdentity, TokenRouteNote } from './automation-token-picker';
 import { useCanvasAutomation, type CanvasAutomationController } from '../state/canvas-automation';
-import { SOLANA_MAINNET_TOKENS, type CanonicalAsset } from '@defi-workflow-engine/action-registry';
+import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
+import { MARKET_ASSETS } from '../domain/market-overview';
 import { networkIdentity } from '../domain/network-registry';
 import { solanaDisplayAsset } from '../domain/solana-asset-catalog';
 import { AssetPicker, PICKER_EXIT_MS } from '../appv2/asset-picker';
+import { Icon, paths } from '../appv2/icons';
+import { Dropdown } from '../appv2/settings-select';
 import { TokenChip, useClosingPanel } from './composer-card';
 import { unsupportedSwapMint } from '../state/automation-tokens';
-import { WATCH_MAX, TOKEN_NETWORKS, automationToken, tokenNetwork, tokenSwapAsset, routeOfToken, type AutomationToken } from '../domain/automation-token';
+import { WATCH_MAX, TOKEN_NETWORKS, automationToken, sameToken, tokenNetwork, tokenSwapAsset, routeOfToken, type AutomationToken } from '../domain/automation-token';
 
 const CONDITIONS = Object.keys(CARD_CONDITION_LABEL) as CardCondition[];
+/** BUILD-FLOFI-PRODUCT-FIX-008 (P03): a condition as its direction and its unit; the words are the option's name and tooltip. */
+const ConditionMark = ({ condition }: { condition: CardCondition }) => <span className="automation-condition-mark" data-direction={condition === 'PRICE_ABOVE' || condition === 'PERCENT_RISE' ? 'up' : 'down'}>
+  <Icon size={14} stroke={2.2}>{paths.send}</Icon><b>{condition.startsWith('PERCENT') ? '%' : '$'}</b></span>;
+const HOURS = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, '0')), MINUTES = Array.from({ length: 60 }, (_, minute) => String(minute).padStart(2, '0'));
+const plainOptions = (values: readonly string[]) => values.map(value => ({ value, label: value }));
 /** What a route step trades, as the Automations page words an action: amount, pair and network. */
 function routeLabel(route: RouteAction, tr: (value: string) => string): string {
   if (route.asset === 'TOKEN') {
@@ -66,17 +74,61 @@ function ZoneChoice({ value, disabled, edit }: { value: string; disabled: boolea
   return <Choice legend={tr('Time zone')} value={value} disabled={disabled} onChange={timezone => edit({ timezone })}
     options={options.some(option => option.value === value) ? options : [...options, { value, label: value || tr('Not set') }]}/>;
 }
+/** A field whose value is one of FloFi's dropdown options (the same component as the cards' settings). */
+function Choices({ label, value, options, disabled, onChange }: { label: string; value: string; options: Parameters<typeof Dropdown>[0]['options']; disabled: boolean; onChange(value: string): void }) {
+  return <div className="composer-recipient"><span className="automation-card-label" aria-hidden="true">{label}</span><Dropdown fill name={label} value={value} options={options} disabled={disabled} onChange={onChange}/></div>;
+}
 /** Frequency, day, time and time zone: the engine's schedule. A created automation keeps its time zone (a schedule change never moves it). */
 function ScheduleInputs({ card, edit, disabled, zoneLocked }: { card: AutomationCard; edit: CanvasAutomationController['edit']; disabled: boolean; zoneLocked: boolean }) {
   const { t: tr } = useLocale();
+  const [hour = '09', minute = '00'] = card.time.split(':');
   return <><div className="batch-payment-selects automation-card-grid">
-    <Field label={tr('Frequency')}>{id => <select id={id} className="composer-recipient-input" value={card.frequency} disabled={disabled} onChange={event => edit({ frequency: event.target.value as 'DAILY' | 'WEEKLY' })}>
-      <option value="WEEKLY">{tr('Weekly')}</option><option value="DAILY">{tr('Daily')}</option></select>}</Field>
-    {card.frequency === 'WEEKLY' && <Field label={tr('Day')}>{id => <select id={id} className="composer-recipient-input" value={card.weekday} disabled={disabled} onChange={event => edit({ weekday: event.target.value })}>
-      {WEEKDAYS.map((day, index) => <option key={day} value={String(index + 1)}>{tr(day)}</option>)}</select>}</Field>}
-    <Field label={tr('Time')}>{id => <input id={id} type="time" className="composer-recipient-input" value={card.time} disabled={disabled} required onChange={event => { if (event.target.value) edit({ time: event.target.value }); }}/>}</Field>
+    <Choices label={tr('Frequency')} value={card.frequency} disabled={disabled} onChange={value => edit({ frequency: value as 'DAILY' | 'WEEKLY' })}
+      options={[{ value: 'WEEKLY', label: tr('Weekly') }, { value: 'DAILY', label: tr('Daily') }]}/>
+    {card.frequency === 'WEEKLY' && <Choices label={tr('Day')} value={card.weekday} disabled={disabled} onChange={weekday => edit({ weekday })}
+      options={WEEKDAYS.map((day, index) => ({ value: String(index + 1), label: tr(day).replace(/-feira$/, '') }))}/>}
+    <div className="composer-recipient" role="group" aria-label={tr('Time')}><span className="automation-card-label" aria-hidden="true">{tr('Time')}</span>
+      <span className="automation-card-time"><Dropdown fill name={tr('Hour')} value={hour} disabled={disabled} options={plainOptions(HOURS)} onChange={next => edit({ time: `${next}:${minute}` })}/>
+        <span aria-hidden="true">:</span><Dropdown fill name={tr('Minute')} value={minute} disabled={disabled} options={plainOptions(MINUTES)} onChange={next => edit({ time: `${hour}:${next}` })}/></span></div>
   </div>
   <ZoneChoice value={card.timezone} disabled={disabled || zoneLocked} edit={edit}/></>;
+}
+
+type PanelRules = { readonly id: string; readonly networkKey: string; readonly networks: readonly string[]; readonly symbol: string; readonly selected: string;
+  /** Whether exact tokens can be named here at all (a price needs CoinGecko); without it only the network's own coin is offered. */ readonly exact: boolean;
+  readonly native: string; readonly nativeAllowed: boolean; chooseNative(): void; accept(token: AutomationToken): boolean; choose(token: AutomationToken): void;
+  /** The verified Solana list's own filter: its rows know their token program. */
+  readonly solana?: (asset: { readonly native: boolean; readonly mint: string; readonly decimals: number; readonly symbol: string; readonly program?: string | undefined }) => boolean;
+  readonly coins?: Parameters<typeof AssetPicker>[0]['coins'];
+  /** Absent where the network is the linked operation's. */ browse?: ((key: string | null) => void) | undefined; collapse(): void };
+/** The network an automation asset's native coin is browsed on, and the coin of a network. */
+const nativeOf = (key: string | null | undefined) => key === 'bitcoin' ? 'BTC' : key === 'solana' ? 'SOL' : 'ETH';
+/** The Canvas's own token selector beside the card, for any asset field of it: the networks' catalogs, a search by address, and the network's native coin. */
+function assetPanel({ id, networkKey, networks, symbol, selected, exact, native, nativeAllowed, chooseNative, accept, choose, solana, coins, browse, collapse }: PanelRules) {
+  const network = tokenNetwork(networkKey), pick = (token: AutomationToken | null) => { if (token && accept(token)) choose(token); };
+  return <AssetPicker id={id} kind="token" symbol={symbol} selectedReference={selected} coins={coins}
+    network={network?.label ?? 'Bitcoin'} networks={networks} unavailable={[]} closing={false}
+    chooseNetwork={browse ? label => browse(networkIdentity(label)?.key ?? null) : undefined} collapse={collapse}
+    tokens={nativeAllowed ? [native] : []} chooseShortcut={chooseNative}
+    discovery={network && exact ? { network: network.key, accept, choose: pick } : undefined}
+    search={!network || !exact ? undefined : network.key === 'solana' ? { source: 'solana', accept: asset => asset.native ? nativeAllowed : solana ? solana(asset)
+      : accept({ network: 'solana', mint: asset.mint, decimals: asset.decimals, symbol: asset.symbol }) } : { source: 'catalog', chain: network.chain, accept: asset => {
+      if (asset.kind === 'NATIVE') return nativeAllowed && asset.symbol === native;
+      return Boolean(asset.address) && accept({ network: network.key, mint: asset.address!, decimals: asset.decimals, symbol: asset.symbol });
+    } }}
+    chooseAsset={asset => asset.kind === 'NATIVE' ? chooseNative() : pick(network && asset.address ? automationToken(network.key, { ...asset, address: asset.address }) : null)}
+    chooseReference={reference => {
+      if (reference === 'SOL') return chooseNative();
+      const [mint, decimals] = reference.split('@');
+      if (mint) pick(automationToken('solana', { address: mint, decimals: Number(decimals), symbol: solanaDisplayAsset(mint)?.symbol ?? null }));
+    }}/>;
+}
+const Chevron = () => <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="m3 4 3 3 3-3"/></svg>;
+const PILL = 'composer-token-chip composer-equity-pill composer-token-pill nodrag nopan';
+/** Whether a price rule may name exact tokens, and the networks its assets are browsed on (Bitcoin only while its price can be read). */
+function priceAssets(automation: CanvasAutomationController) {
+  const capabilities = automation.overview?.capabilities, observable = capabilities?.observable ?? ['ETH', 'SOL', 'BTC'];
+  return { observable, exact: !capabilities || automation.watchTokenSearch, networks: [...TOKEN_NETWORKS.map(network => network.label), ...observable.includes('BTC') ? ['Bitcoin'] : []] };
 }
 
 /** The swap panel beside a draft. Browsing another chain never mutates the card. Only picking an exact row edits it. */
@@ -93,22 +145,14 @@ function useAutomationPicker(automation: CanvasAutomationController, card: Autom
   const destination = route ? route.asset === 'BTC' ? 'bitcoin' : route.network : current;
   const disabled = automation.paused || automation.busy || Boolean(card.target && (!route || !price && (route.side !== 'BUY' || route.asset === 'BTC')));
   const field = <Field label={t(price ? 'Asset' : 'Token')}>{fieldId => <button ref={trigger} id={fieldId} type="button" disabled={disabled}
-    className="composer-token-chip composer-equity-pill composer-token-pill nodrag nopan" aria-expanded={Boolean(browse)} aria-controls={id}
-    onClick={() => setBrowse(browse ? null : destination)}>
-    {symbol ? <TokenChip symbol={symbol} network={networkIdentity(current)?.name ?? current} address={token?.mint}/> : t('Select a token')}
-    <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="m3 4 3 3 3-3"/></svg>
+    className={PILL} aria-expanded={Boolean(browse)} aria-controls={id} onClick={() => setBrowse(browse ? null : destination)}>
+    {symbol ? <TokenChip symbol={symbol} network={networkIdentity(current)?.name ?? current} address={token?.mint}/>
+      : <span className="composer-token-chip" data-empty=""><span className="composer-amount-token">{t('Select')}</span></span>}
+    <Chevron/>
   </button>}</Field>;
-  const collapse = () => { setBrowse(null); trigger.current?.focus({ preventScroll: true }); };
-  const capabilities = automation.overview?.capabilities, watches = capabilities?.observable ?? ['ETH', 'SOL', 'BTC'];
-  const exact = !price || !capabilities || Boolean(capabilities.tokenPrices);
-  const networks = [...TOKEN_NETWORKS.map(network => network.label), ...watches.includes('BTC') && price ? ['Bitcoin'] : []];
-  const network = tokenNetwork(browse), native = !network ? 'BTC' : network.key === 'solana' ? 'SOL' : 'ETH';
-  const nativeAllowed = !price || watches.includes(native) && (!route || route.asset !== 'TOKEN' && observedOf(route.asset) === native);
-  const chooseNative = () => {
-    if (!nativeAllowed) return;
-    if (price) automation.edit({ asset: native, token: undefined });
-    else if (network && native !== 'BTC') automation.choosePurchase({ network: network.key, native });
-  };
+  const watches = priceAssets(automation), exact = !price || watches.exact;
+  const network = tokenNetwork(browse), native = nativeOf(browse);
+  const nativeAllowed = !price || watches.observable.includes(native) && (!route || route.asset !== 'TOKEN' && observedOf(route.asset) === native);
   const accept = (item: AutomationToken) => {
     if (item.network !== network?.key || !exact) return false;
     if (price) return !route || Boolean(routeOfToken(route, item));
@@ -116,46 +160,78 @@ function useAutomationPicker(automation: CanvasAutomationController, card: Autom
     const asset = tokenSwapAsset(item);
     return Boolean(asset && asset !== quoteOfNetwork(item.network));
   };
-  const choose = (item: AutomationToken | null) => {
-    if (!item || !accept(item)) return;
-    if (price) automation.edit({ token: item });
-    else automation.choosePurchase(item);
-  };
-  const evm = (asset: CanonicalAsset) => network && asset.address ? automationToken(network.key, { ...asset, address: asset.address }) : null;
-  const solana = (mint: string, decimals: number, name: string | null) => automationToken('solana', { address: mint, decimals, symbol: name });
-  const selectedReference = current !== browse ? '' : token ? tokenStrategyAsset(token) : symbol;
-  const picker = browse && (!route || browse === destination) && !disabled && <AssetPicker id={id} kind="token" symbol={current === browse ? symbol : ''} selectedReference={selectedReference}
-    network={network?.label ?? 'Bitcoin'} networks={route ? [network?.label ?? 'Bitcoin'] : networks} unavailable={[]} closing={false}
-    chooseNetwork={route ? undefined : label => setBrowse(networkIdentity(label)?.key ?? null)} collapse={collapse}
-    tokens={nativeAllowed ? [native] : []} chooseShortcut={chooseNative}
-    discovery={network && exact ? { network: network.key, accept, choose } : undefined}
-    search={!network || !exact ? undefined : network.key === 'solana' ? { source: 'solana', accept: asset => {
-      if (asset.native) return nativeAllowed;
-      if (!price) return asset.program !== 'TOKEN_2022' && asset.mint !== SOLANA_MAINNET_TOKENS.USDC.mint && !unsupportedSwapMint(asset.mint);
-      if (!route) return true;
-      return Boolean(routeOfToken(route, { network: 'solana', mint: asset.mint, decimals: asset.decimals, symbol: asset.symbol }));
-    } } : { source: 'catalog', chain: network.chain, accept: asset => {
-      if (asset.kind === 'NATIVE') return nativeAllowed && asset.symbol === native;
-      if (!asset.address) return false;
-      if (price && !route) return true;
-      return accept({ network: network.key, mint: asset.address, decimals: asset.decimals, symbol: asset.symbol });
-    } }}
-    chooseAsset={asset => asset.kind === 'NATIVE' ? chooseNative() : choose(evm(asset))}
-    chooseReference={reference => {
-      if (reference === 'SOL') return chooseNative();
-      const [mint, decimals] = reference.split('@');
-      if (mint) choose(solana(mint, Number(decimals), solanaDisplayAsset(mint)?.symbol ?? null));
-    }}/>;
+  const picker = browse && (!route || browse === destination) && !disabled && assetPanel({ id, networkKey: browse, symbol: current === browse ? symbol : '',
+    selected: current !== browse ? '' : token ? tokenStrategyAsset(token) : symbol, exact, native, nativeAllowed, accept,
+    networks: route ? [network?.label ?? 'Bitcoin'] : price ? watches.networks : TOKEN_NETWORKS.map(item => item.label), browse: route ? undefined : setBrowse,
+    collapse: () => { setBrowse(null); trigger.current?.focus({ preventScroll: true }); },
+    chooseNative: () => {
+      if (!nativeAllowed) return;
+      if (price) automation.edit({ asset: native, token: undefined });
+      else if (network && native !== 'BTC') automation.choosePurchase({ network: network.key, native });
+    },
+    choose: item => { if (price) automation.edit({ token: item }); else automation.choosePurchase(item); },
+    ...price ? {} : { solana: asset => asset.program !== 'TOKEN_2022' && asset.mint !== SOLANA_MAINNET_TOKENS.USDC.mint && !unsupportedSwapMint(asset.mint) } });
   return { field, token, panel: useClosingPanel(picker, PICKER_EXIT_MS) };
 }
 
-function DraftFields({ automation, card, picker }: { picker: ReturnType<typeof useAutomationPicker>; automation: CanvasAutomationController; card: AutomationCard }) {
+type Watched = { readonly asset: CardAsset } | { readonly token: AutomationToken };
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-008 (P02): the assets of a daily watch, each shown as the Canvas shows a token, chosen in the same selector as every other card's
+ * token: three at most, each replaced by pressing it or removed. All of them are shown, so an asset the deployment cannot price is never watched unseen.
+ */
+function useWatchPicker(automation: CanvasAutomationController, card: AutomationCard) {
+  const { t } = useLocale(), id = useId(), field = useRef<HTMLFieldSetElement>(null);
+  const items: readonly Watched[] = [...card.watch.map(asset => ({ asset })), ...(card.tokens ?? []).map(token => ({ token }))];
+  /** `slot`: the asset being replaced, or the next one. */
+  const [open, setOpen] = useState<{ readonly slot: number; readonly network: string } | null>(null);
+  const disabled = automation.paused || automation.busy, { observable, exact } = priceAssets(automation);
+  const write = (next: readonly Watched[]) => {
+    const tokens = next.flatMap(item => 'token' in item ? [item.token] : []);
+    automation.edit({ watch: next.flatMap(item => 'asset' in item ? [item.asset] : []), tokens: tokens.length ? tokens : undefined });
+  };
+  const keyOf = (item: Watched) => 'token' in item ? `${item.token.network}:${item.token.mint}` : item.asset;
+  /** The asset the keyboard returns to: the one being replaced, then the one that took its place. Null: the next control of the field. */
+  const target = useRef<string | null>(null);
+  // The pressed control can leave with the change: without a target the keyboard goes on from "Add asset", or the last asset when three are held.
+  const refocus = () => requestAnimationFrame(() => { const held = [...field.current?.querySelectorAll<HTMLElement>('[data-watch-key]') ?? []];
+    (held.find(control => control.dataset.watchKey === target.current) ?? field.current?.querySelector<HTMLElement>('[data-watch-add]') ?? held.at(-1))?.focus({ preventScroll: true }); });
+  const put = (item: Watched) => { if (!open) return; target.current = open.slot < items.length ? keyOf(item) : null; write(open.slot < items.length ? items.map((held, index) => index === open.slot ? item : held) : [...items, item]); };
+  const others = items.filter((_, index) => index !== open?.slot), chosen = open ? items[open.slot] : undefined;
+  // A coin is watched by its own price, whatever network the person browses: every coin with a price source is listed first, then the network's tokens.
+  const homeOf = (asset: CardAsset) => asset === 'BTC' ? 'bitcoin' : asset === 'SOL' ? 'solana' : 'ethereum';
+  const start = (slot: number) => { const held = items[slot] ?? items.at(-1); target.current = items[slot] ? keyOf(items[slot]!) : null; setOpen(open?.slot === slot ? null : { slot, network: held && 'token' in held ? held.token.network : 'ethereum' }); };
+  const network = open?.network ?? '';
+  const panel = open && !disabled && assetPanel({ id, networkKey: network, networks: TOKEN_NETWORKS.map(item => item.label), exact, native: '', nativeAllowed: false, chooseNative: () => undefined, symbol: '',
+    selected: chosen && 'token' in chosen && chosen.token.network === network ? tokenStrategyAsset(chosen.token) : '',
+    coins: MARKET_ASSETS.filter(coin => observable.includes(coin.symbol) && !others.some(item => 'asset' in item && item.asset === coin.symbol)).map(coin => ({ symbol: coin.symbol, name: coin.name,
+      network: networkIdentity(homeOf(coin.symbol))?.name ?? coin.name, selected: Boolean(chosen && 'asset' in chosen && chosen.asset === coin.symbol), choose: () => put({ asset: coin.symbol }) })),
+    accept: token => token.network === network && !others.some(item => 'token' in item && sameToken(item.token, token)),
+    browse: key => { if (key) setOpen({ slot: open.slot, network: key }); }, collapse: () => { setOpen(null); refocus(); }, choose: token => put({ token }) });
+  const lacksPrice = (item: Watched) => 'token' in item ? !exact : !observable.includes(item.asset);
+  const node = <fieldset ref={field} className="automation-card-watch"><legend>{t('Assets')}</legend>
+    {items.map((item, index) => { const token = 'token' in item ? item.token : null, symbol = token ? token.symbol ?? t('Token') : (item as { asset: CardAsset }).asset;
+      const missing = lacksPrice(item);
+      return <span key={keyOf(item)} className="automation-watch-asset" data-watch-asset-state={missing ? 'unpriced' : undefined}>
+        <button type="button" className={PILL} data-watch-asset={token?.mint ?? symbol} data-watch-key={keyOf(item)} disabled={disabled} title={token?.mint} aria-expanded={open?.slot === index} aria-controls={id}
+          aria-label={t('Replace {0}', token ? `${symbol}, ${t(tokenNetwork(token.network)!.label)}` : symbol)} onClick={() => start(index)}>
+          <TokenChip symbol={symbol} {...token ? { network: networkIdentity(token.network)?.name ?? token.network, address: token.mint } : { markNetwork: homeOf((item as { asset: CardAsset }).asset) }}/></button>
+        <button type="button" className="automation-watch-remove" disabled={disabled} aria-label={t('Remove {0}', symbol)} onClick={() => { setOpen(null); target.current = null; write(items.filter((_, other) => other !== index)); refocus(); }}>
+          <Icon size={12} stroke={2.2}>{paths.close}</Icon></button></span>; })}
+    {items.length < WATCH_MAX && <button type="button" className={PILL} data-watch-add="" disabled={disabled} aria-expanded={open?.slot === items.length} aria-controls={id} onClick={() => start(items.length)}>
+      <span className="composer-token-chip" data-empty=""><Icon size={14} stroke={2}>{paths.plus}</Icon><span className="composer-amount-token">{t('Add asset')}</span></span></button>}
+    <span className="automation-watch-count" aria-live="polite">{t('{0} of {1}', items.length, WATCH_MAX)}</span>
+    {items.filter(lacksPrice).map(item => <span key={keyOf(item)} className="automation-watch-missing">{t('{0}: no price source', 'token' in item ? item.token.symbol ?? t('Token') : item.asset)}</span>)}
+  </fieldset>;
+  return { node, panel: useClosingPanel(panel, PICKER_EXIT_MS) };
+}
+
+function DraftFields({ automation, card, picker, watch }: { picker: ReturnType<typeof useAutomationPicker>; watch: ReactNode; automation: CanvasAutomationController; card: AutomationCard }) {
   const { t: tr } = useLocale();
-  const { edit, paused } = automation, observable = automation.overview?.capabilities.observable ?? ['ETH', 'BTC', 'SOL'];
+  const { edit, paused } = automation;
   const percent = card.condition === 'PERCENT_DROP' || card.condition === 'PERCENT_RISE';
   const route = card.target ? automation.routes?.get(card.target) ?? null : null;
-  // A token by address is observed only where this deployment reads CoinGecko; a card that already names one keeps it.
-  const watchesTokens = Boolean(automation.overview?.capabilities.tokenPrices), tokens = card.tokens ?? [];
+  // A token by address is observed only where this deployment reads CoinGecko.
+  const watchesTokens = Boolean(automation.overview?.capabilities.tokenPrices);
   return <>
     <Choice legend={tr('Type')} value={card.kind} disabled={paused} options={AUTOMATION_CARD_KINDS.map(kind => ({ value: kind, label: tr(KIND_LABEL[kind]) }))}
       onChange={(kind: AutomationKind) => edit({ kind, ...kind === 'DAILY_WATCH' ? { target: null }
@@ -168,12 +244,12 @@ function DraftFields({ automation, card, picker }: { picker: ReturnType<typeof u
     {card.kind !== 'DAILY_WATCH' && picker.token && <TokenIdentity token={picker.token}/>}
     {card.kind === 'PRICE_TRIGGER' ? <><div className="batch-payment-selects automation-card-grid">
       {picker.field}
-      <Field label={tr('Condition')}>{id => <select id={id} className="composer-recipient-input" value={card.condition} disabled={paused} onChange={event => edit({ condition: event.target.value as CardCondition })}>
-        {CONDITIONS.map(condition => <option key={condition} value={condition}>{tr(CARD_CONDITION_LABEL[condition])}</option>)}</select>}</Field>
+      <Choices label={tr('Condition')} value={card.condition} disabled={paused} onChange={condition => edit({ condition: condition as CardCondition })}
+        options={CONDITIONS.map(condition => ({ value: condition, label: tr(CARD_CONDITION_LABEL[condition]), mark: <ConditionMark condition={condition}/> }))}/>
       {percent ? <>
         <Field label={tr('Reference price (USD)')}>{id => <input id={id} className="composer-recipient-input numeric" inputMode="decimal" autoComplete="off" maxLength={24} value={card.reference} disabled={paused}
           onChange={event => edit({ reference: event.target.value.trim() })}/>}</Field>
-        <Field label={tr('Percent')}>{id => <input id={id} className="composer-recipient-input numeric" inputMode="decimal" autoComplete="off" maxLength={8} value={card.percent} disabled={paused}
+        <Field label={tr('Target change (%)')}>{id => <input id={id} className="composer-recipient-input numeric" inputMode="decimal" autoComplete="off" maxLength={8} value={card.percent} disabled={paused}
           onChange={event => edit({ percent: event.target.value.trim() })}/>}</Field>
       </> : <Field label={tr('Target price (USD)')}>{id => <input id={id} className="composer-recipient-input numeric" inputMode="decimal" autoComplete="off" maxLength={24} value={card.threshold} disabled={paused}
         onChange={event => edit({ threshold: event.target.value.trim() })}/>}</Field>}
@@ -181,11 +257,7 @@ function DraftFields({ automation, card, picker }: { picker: ReturnType<typeof u
         onChange={event => edit({ every: event.target.value.replace(/\D/g, '') })}/>}</Field>
     </div>
     <ZoneChoice value={card.timezone} disabled={paused} edit={edit}/></> : <ScheduleInputs card={card} edit={edit} disabled={paused} zoneLocked={false}/>}
-    {card.kind === 'DAILY_WATCH' ? <fieldset className="automation-card-watch"><legend>{tr('Assets')}</legend>
-      {observable.map(asset => <label key={asset}><input type="checkbox" checked={card.watch.includes(asset as CardAsset)} disabled={paused || !card.watch.includes(asset as CardAsset) && card.watch.length + tokens.length >= WATCH_MAX}
-        onChange={event => edit({ watch: event.target.checked ? [...card.watch, asset as CardAsset] : card.watch.filter(item => item !== asset) })}/> {asset}</label>)}
-      {(automation.watchTokenSearch || tokens.length > 0) && <WatchTokens tokens={tokens} listed={card.watch.length} disabled={paused} onChange={next => edit({ tokens: next.length ? next : undefined })}/>}
-    </fieldset> : <><p className="composer-quote-note automation-card-operation" data-linked={route ? 'true' : 'false'}>
+    {card.kind === 'DAILY_WATCH' ? watch : <><p className="composer-quote-note automation-card-operation" data-linked={route ? 'true' : 'false'}>
       <span>{tr('Operation')}</span>{' '}
       {route ? <>{routeLabel(route, tr)} <button type="button" className="composer-amount-cancel" disabled={paused} onClick={() => automation.link(null)}>{tr('Disconnect')}</button></>
         : tr(card.kind === 'PRICE_TRIGGER' ? 'Notify me only' : 'Not connected')}
@@ -234,7 +306,7 @@ export function AutomationCardNode({ data }: NodeProps) {
 }
 
 function Card({ automation, card, connecting }: { automation: CanvasAutomationController; card: AutomationCard; connecting: boolean }) {
-  const { t: tr } = useLocale(), picker = useAutomationPicker(automation, card);
+  const { t: tr } = useLocale(), picker = useAutomationPicker(automation, card), watch = useWatchPicker(automation, card);
   const { rule, action, message } = automation;
   const bound = Boolean(card.ruleId), kind = rule?.kind ?? card.kind;
   const telegram = automation.overview?.telegram;
@@ -250,7 +322,7 @@ function Card({ automation, card, connecting }: { automation: CanvasAutomationCo
     </div>
     <form className="composer-amount-form automation-card-fields nodrag nopan" aria-label={tr('Automation settings')} onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}
       onSubmit={event => { event.preventDefault(); if (!action.disabled && action.kind !== 'status' && action.kind !== 'verify') automation.act(); }}>
-      {bound ? <RuleFields automation={automation} card={card}/> : <DraftFields automation={automation} card={card} picker={picker}/>}
+      {bound ? <RuleFields automation={automation} card={card}/> : <DraftFields automation={automation} card={card} picker={picker} watch={watch.node}/>}
       {telegram?.available && <p className="composer-quote-note">{tr(telegram.linked || telegram.account?.linked && telegram.account.holdsWallet ? 'Notifications: FloFi and Telegram' : 'Notifications: FloFi')}</p>}
       {action.note && <span className="composer-amount-error" role="status">{tr(action.note)}</span>}
       {message && <span className={message.tone === 'error' ? 'composer-amount-error' : 'composer-quote-note'} role={message.tone === 'error' ? 'alert' : 'status'}>{tr(message.text, message.code ?? '')}</span>}
@@ -258,7 +330,7 @@ function Card({ automation, card, connecting }: { automation: CanvasAutomationCo
     <div className="automation-card-foot">{status && <span className="composer-status" data-card-status={status.kind}><span className="composer-status-dot" aria-hidden="true"/>{tr(status.label)}</span>}</div>
     {/* The card's one link: to the operation it prepares. A watch reports only, and a created automation's operation is the server's. */}
     <Handle id="output" type="source" position={Position.Right} isConnectable={!bound && card.kind !== 'DAILY_WATCH' && !automation.paused}/>
-  </div>{picker.panel}</div>;
+  </div>{card.kind === 'DAILY_WATCH' ? watch.panel : picker.panel}</div>;
 }
 
 /**

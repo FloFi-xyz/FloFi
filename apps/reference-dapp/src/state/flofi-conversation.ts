@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 import { chatTransferMessage } from '../domain/transfer-message';
-import { setPendingChatMessage } from './transfer-message-draft';
+import { pendingChatMessage, setPendingChatMessage } from './transfer-message-draft';
 import { loadSavedRecipients } from './saved-recipients-store';
 import { displayAmountText } from '../domain/token-amount-display';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -77,6 +77,7 @@ import { savedOption, BUY_BITCOIN_QUESTION_TTL_MS, buyBitcoinCopilotNetwork, buy
 import { bitcoinSendChatTurn } from '../domain/bitcoin-send-chat';
 import { bitcoinBridgeChatTurn, type BitcoinBridgeOpen } from '../domain/bitcoin-bridge-chat';
 import type { AwaitingAmount } from '../domain/amount-shortcuts';
+import type { CanvasSetupDraft } from '../domain/canvas-action-setup';
 import { usesFloFiWallet } from '../wallet/flofi-wallet-channel';
 import { floFiWalletMessage } from '../wallet/flofi-signing';
 import { floFiPrivyWalletIssue, useFloFiPrivy } from '../accounts/privy-context';
@@ -97,6 +98,8 @@ import { translate } from '../i18n/locale';
 import type { ExecutionControls } from './execution-controls';
 import { conversationStorage, forgetConversations, historical, pruneConversations, readConversation, writeConversation } from '../domain/conversation-persistence';
 import { conversationCopy } from '../domain/conversation-copy';
+import { emptyWorkflow } from '../domain/initial-workflow';
+import { aboutCurrentWorkflow, addsOperation, asksForOperation, extendsCurrentWorkflow } from '../domain/workflow-renewal';
 import { randomBase32, clarificationShape, perpsContextShape, type PerpsPositionReference, type SavedClarification, type SavedPerpsContext } from '../domain/conversation-history';
 import { AUTOMATION_DISMISSED, openAutomationCard, type ChatContent, type ChatMessage, type Rendering } from '../domain/chat-message';
 import { languageRequest, replyLanguage, restoredConversationLanguage, type ConversationLanguageState } from '../domain/conversation-language';
@@ -155,6 +158,16 @@ export type ConversationBridge = LifecycleView & {
   readonly controls: ExecutionControls;
   readonly networkAction?: { readonly label: string; readonly labelIn?: (language: ConversationLanguage) => string; readonly network?: string; readonly disabled: boolean; request(): void } | undefined;
   readonly connectWallet: () => void; readonly startNewWorkflow?: (() => void) | undefined;
+  /**
+   * BUILD-FLOFI-PRODUCT-FIX-008 (P06): where the workflow shown stands for the conversation's NEXT independent operation. ENDED: its execution has a final
+   * result and nothing of it is in flight. SETTLING: every request of it was sent and FloFi only observes the delivery. WALLET: its wallet is being asked, or
+   * a request of it is on its way. OPEN: it waits for its owner (an approval landed, a step or a recovery is left). Null: nothing of it ran.
+   */
+  readonly standing?: 'ENDED' | 'SETTLING' | 'WALLET' | 'OPEN' | null | undefined;
+  /** Keeps the plan shown in Saved plans, where it can be opened again; whether it was kept (never under another wallet than the one that ran it). */
+  readonly keepWorkflow?: (() => Promise<boolean>) | undefined;
+  /** Leaves the workflow shown for another one of this same conversation: clears what the shell holds about it. Cancels nothing. */
+  readonly leaveWorkflow?: (() => void) | undefined;
   /** BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: the Jupiter Perps store (positions read, availability, the current run); absent where it is not mounted. */
   readonly perps?: Pick<JupiterPerpsStore, 'owner' | 'availabilityKnown' | 'available' | 'signing' | 'busy' | 'recovered' | 'record' | 'retired' | 'positions'> | null | undefined;
   /**
@@ -195,10 +208,13 @@ export type ConversationBridge = LifecycleView & {
   readonly workflowRun?: { readonly run: RunView | null; readonly phase: string; readonly error: string | null; readonly owner: string | null } | null | undefined;
 };
 export type PendingEdit = { readonly nodeId: string; readonly step: number; readonly action: string; readonly value: string; readonly draft?: string | undefined };
+/** P06: the standing of the workflow a new independent one replaced (said once, with where to find it). */
+type Apart = 'ENDED' | 'SETTLING' | 'OPEN';
 type Question = { readonly open: PendingQuestion; readonly language: ConversationLanguage };
 type Workflow = LifecycleView['workflow'];
 type Commit = { readonly before: Workflow; readonly expected: Workflow; readonly role: 'flofi' | 'ai'; readonly language: ConversationLanguage; readonly notes: readonly string[]; readonly reviewed: boolean;
   /** What a position operation does (it may leave the IR as it is): said instead of the step diff. */ readonly summary?: string | undefined;
+  /** P06: the change started its own workflow beside one with this standing. */ readonly apart?: Apart | undefined;
   /** The Batch Payment the commit adds (its lines are written in each language the message is shown in). */ readonly batch?: CommitBatch | undefined;
   /** BUILD-FLOFI-JUPITER-PERPS-HACKATHON-001: a perps step's own confirmation (a perps workflow takes no other action, so none is offered). */
   readonly confirmation?: Readonly<Record<ConversationLanguage, string>> | undefined };
@@ -250,6 +266,12 @@ function requotedOf(state: unknown): { readonly code: string; readonly runId?: s
   const value = state && typeof state === 'object' ? (state as { readonly requoted?: unknown }).requoted : null;
   return value && typeof value === 'object' && typeof (value as { code?: unknown }).code === 'string' ? value as { readonly code: string; readonly runId?: string } : null;
 }
+
+type CommitMeta = { exact: boolean; role: 'flofi' | 'ai'; language: ConversationLanguage; notes: readonly string[]; summary?: string;
+  readonly batch?: CommitBatch; readonly confirmation?: Readonly<Record<ConversationLanguage, string>> };
+type DraftedRequest = { readonly command: Command | null; readonly drafts: readonly CanvasSetupDraft[]; readonly text: string; readonly notes: readonly string[]; readonly language: ConversationLanguage };
+/** P06: a request kept beside an unfinished workflow, exactly as FloFi read it. */
+type HeldRequest = { readonly command: Command; readonly meta: CommitMeta } | DraftedRequest;
 
 export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLanguage, persist = false, accountScope = null, conversation = null, selectedWallet }: {
   owner: WorkflowOwner | null; epoch: number; bridge: ConversationBridge; direct: boolean; interfaceLanguage: ConversationLanguage;
@@ -340,6 +362,13 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   const pendingCommit = useRef<Commit | null>(null), lastCommit = useRef<{ readonly before: Workflow; readonly expected: Workflow } | null>(null);
   /** BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001: the workflow FloFi last reported a final completed result for, and whether it continues as steps. */
   const finished = useRef<{ readonly workflowId: string; readonly continuable: boolean } | null>(null);
+  /** P06: the workflow the person asked to extend after it ended ("Add another action"); the request held while an unfinished one is shown; this turn's own words. */
+  const extending = useRef<string | null>(null), held = useRef<(HeldRequest & { readonly text: string; readonly workflowId: string; readonly message: string | null }) | null>(null);
+  /** P06: the empty workflow the next independent operation is read against and authored on, the same one while its questions are answered. */
+  const next = useRef<{ readonly after: string; readonly workflow: Workflow; asking: boolean } | null>(null);
+  // "Add another action" continues the workflow until that one ends again: what is asked for after it ended is a new operation.
+  useEffect(() => { if (bridge.standing === 'ENDED') extending.current = null; }, [bridge.standing]);
+  const turnRef = useRef<{ readonly text: string; readonly separate: boolean; readonly base: Workflow } | null>(null);
   const reviewLock = useRef<{ scope: number; key: string | null; sawBusy: boolean; settled: boolean; language: ConversationLanguage; continuation?: boolean } | null>(null);
   /**
    * The execution the chat follows. `start` (BUILD-FLOFI-CHAT-E2E-FIX-002) exists only while the chat's own wallet request is starting: the runtime
@@ -621,7 +650,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   useEffect(() => {
     const bound = perpsQuestionBinding.current;
     if (!conversation || !perpsQuestion.current || !bound?.owner || thread.key !== conversationKey) return;
-    if (selectedWallet !== 'evm' && bound.owner === bridge.perps?.owner && bound.workflowId === workflowId && bound.revision === perpsRevision(state.workflow)) return;
+    // P06: a question about the next workflow is bound to that one, not to the finished workflow still shown.
+    const about = bound.workflowId === workflowId ? state.workflow : next.current?.after === workflowId && bound.workflowId === next.current.workflow.workflowId ? next.current.workflow : null;
+    if (selectedWallet !== 'evm' && bound.owner === bridge.perps?.owner && about && bound.revision === perpsRevision(about)) return;
     perpsQuestion.current = null;
     perpsQuestionBinding.current = null;
     const id = slotQuestion.current;
@@ -708,7 +739,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   function confirm(scope: number, commit: Commit, stored: Workflow) {
     const context = latest.current.context;
     // BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001: after an execution, say whether what already executed stays completed or would be reviewed again.
-    const executed = latest.current.bridge.executedActions, whole = finished.current?.workflowId === stored.workflowId && !finished.current.continuable;
+    const executed = commit.apart ? undefined : latest.current.bridge.executedActions, whole = finished.current?.workflowId === stored.workflowId && !finished.current.continuable;
+    const apart = (c: Copy) => commit.apart ? [c.apart[commit.apart]] : [];
     // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (R09–R12): a created or edited Batch Payment is said as what changed on its card (each recipient by
     // saved name: display only, read from this page's own list), with the count, exact total, token and network, then every payment.
     const batch = commit.summary ? null : batchChatChange(commit.before, stored), names = copilot.savedRecipients?.() ?? [];
@@ -717,14 +749,14 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (commit.confirmation) {
       // A perps step is its workflow's only action: its confirmation says exactly what was asked, and offers Review or Undo (never another action).
       const confirmation = commit.confirmation;
-      say(scope, commit.language, (language, c) => [confirmation[language], { notes: commitNotes(commit, language), options: [c.review, c.undo] }], commit.role, changed[0] ? { focus: changed[0] } : {});
+      say(scope, commit.language, (language, c) => [confirmation[language], { notes: [...apart(c), ...commitNotes(commit, language)], options: [c.review, c.undo] }], commit.role, changed[0] ? { focus: changed[0] } : {});
       if (changed.length) highlightCanvasSteps(changed);
       setQuestion({ open: { kind: 'NEXT_STEP', workflowId: stored.workflowId, revision: stored.revision }, language: commit.language });
       return;
     }
     say(scope, commit.language, (language, c) => {
       const history = executed?.executed ? executed.executed > executed.carried ? [c.executedAgain] : [c.executedKept(executed.carried)] : whole ? [c.executedAgain] : [];
-      const after = [...chatChangeDependents(commit.before, stored, context, language, funding), ...commit.reviewed ? [c.changed] : [], ...history];
+      const after = [...apart(c), ...chatChangeDependents(commit.before, stored, context, language, funding), ...commit.reviewed ? [c.changed] : [], ...history];
       if (batch) {
         const view = batchChangeView(batch.before, batch.after, names, language);
         return [view.text, { notes: [view.summary, ...view.lines, view.atomic, ...commit.notes.slice(commit.batch?.at ?? 0), ...after], question: view.question,
@@ -751,16 +783,53 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     finished.current = { workflowId: workflow.workflowId, continuable };
     setQuestion({ open: { kind: 'NEXT_STEP', workflowId: workflow.workflowId, revision: workflow.revision, executed: true }, language });
     say(scope, language, (language, c) => { const [text, notes, explorer] = result(language, c); return [text, { ...notes.length ? { notes } : {}, ...explorer?.length ? { explorer } : {},
-      question: continuable ? c.afterExecution : c.afterExecutionWhole,
-      options: [c.addAnother, c.modify, ...view.startNewWorkflow ? [c.startNew] : []] }]; });
+      question: afterExecution(c, continuable, view),
+      options: nextOptions(c, continuable, view) }]; });
   }
 
-  function commit(scope: number, command: Command, meta: { exact: boolean; role: 'flofi' | 'ai'; language: ConversationLanguage; notes: readonly string[]; summary?: string;
-    readonly batch?: CommitBatch; readonly confirmation?: Readonly<Record<ConversationLanguage, string>> }) {
-    const now = latest.current, before = now.state.workflow;
-    if (now.bridge.editingPaused) { say(scope, meta.language, language => [translate(language, EDITING_PAUSED), { notes: commitNotes(meta, language) }], meta.role); return; }
+  const afterExecution = (c: Copy, continuable: boolean, view: ConversationBridge) => view.leaveWorkflow ? continuable ? c.afterEnded : c.afterEndedWhole : continuable ? c.afterExecution : c.afterExecutionWhole;
+  /** After an execution: a workflow that runs as a whole takes no further action (its next review would send what already executed again). */
+  const nextOptions = (c: Copy, continuable: boolean, view: ConversationBridge) =>
+    [...continuable || !view.leaveWorkflow ? [c.addAnother] : [], c.modify, ...view.startNewWorkflow || view.leaveWorkflow ? [c.startNew] : []];
+  /**
+   * P06: what a new operation asked for now does beside the workflow shown. Its own workflow at once when that one ended or only settles; held, and said,
+   * when that one still needs its owner or its wallet (never cancelled, never overwritten); null when it belongs to the workflow shown, as before.
+   */
+  function besides(operation: boolean): Apart | 'HELD' | null {
+    const view = latest.current.bridge, workflowId = latest.current.state.workflow.workflowId, stands = view.standing, turn = turnRef.current;
+    if (!direct || !operation || !view.leaveWorkflow || !stands) return null;
+    const extend = !turn?.separate && (extending.current === workflowId || Boolean(turn && extendsCurrentWorkflow(turn.text)));
+    if (stands === 'ENDED') return extend && view.continuable ? null : stands;
+    if (stands === 'SETTLING') return stands;
+    if (stands === 'OPEN' && turn?.separate) return stands;
+    return stands === 'OPEN' && extend && !view.editingPaused ? null : 'HELD';
+  }
+  /** The unfinished workflow stays; the request is kept for the person's own choice (none while the wallet is being asked). */
+  function hold(scope: number, language: ConversationLanguage, role: 'flofi' | 'ai', request: HeldRequest) {
+    const view = latest.current.bridge, waiting = view.standing === 'WALLET';
+    // Its own open confirmation ends here: a "yes" after this offer must never answer it. "Review workflow" or "continue" asks it again, fresh.
+    setQuestion(null);
+    // A private message written with the request waits with it: left pending, it would join the next Send, whoever it is for.
+    held.current = waiting || !turnRef.current ? null : { ...request, text: turnRef.current.text, workflowId: latest.current.state.workflow.workflowId, message: pendingChatMessage() };
+    setPendingChatMessage(null);
+    say(scope, language, (_, c) => waiting ? c.walletFirst : [c.unfinishedFirst, { options: [c.startSeparate, ...view.editingPaused ? [] : [c.addToThis]] }], role);
+  }
+  /** Everything the chat follows about the workflow it leaves; the thread, its messages and the Copilot's memory of the conversation stay. */
+  function leave() {
+    // An unfinished one was kept before it is left (`handle`); the plan of one that ran to its end is kept beside its record when it can be.
+    if (latest.current.bridge.standing !== 'OPEN') void latest.current.bridge.keepWorkflow?.();
+    latest.current.bridge.leaveWorkflow?.();
+    setQuestion(null); extending.current = null; held.current = null; next.current = null; lastCommit.current = null; reviewLock.current = null; watch.current = null; restored.current = null;
+    resume.current = null; handover.current = null; lastReview.current = null; requote.current = null; declined.current = new Set(); finished.current = null;
+  }
+  const nextBase = () => turnRef.current?.base ?? emptyWorkflow(`workflow-${crypto.randomUUID()}`);
+
+  function commit(scope: number, command: Command, meta: CommitMeta) {
+    const now = latest.current, before = now.state.workflow, apart = besides(addsOperation(command, before));
+    if (apart === 'HELD') { hold(scope, meta.language, meta.role, { command, meta }); return; }
+    if (now.bridge.editingPaused && !apart) { say(scope, meta.language, language => [translate(language, EDITING_PAUSED), { notes: commitNotes(meta, language) }], meta.role); return; }
     const preview = editorReducer(now.state, command, now.context);
-    const lost = preview.error ? [] : lostSteps(before, preview.workflow, command, now.context, meta.language);
+    const lost = apart || preview.error ? [] : lostSteps(before, preview.workflow, command, now.context, meta.language);
     if (lost.length) {
       propose(command);
       // CTO decision (2026-11-25, no mandatory Canvas navigation): the proposal is resolved here or on the Canvas, bound to this exact command.
@@ -768,7 +837,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       say(scope, meta.language, (language, c) => [c.destructive(lostSteps(before, preview.workflow, command, now.context, language).join(', ')),
         { notes: commitNotes(meta, language), options: [c.applyEdit, c.discardEdit] }], meta.role); return;
     }
-    const result = commitChatCommand(command);
+    const result = apart ? workflow.startChatWorkflow(nextBase(), command) : commitChatCommand(command);
     if (!result.ok) {
       // A refusal sentence (a test network in the public product) is shown as is (the interface translates it); an editor code gets the
       // Copilot's existing explanation.
@@ -777,12 +846,29 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         : copilotRejection(error.split(':')[0]!.trim(), language).message, { notes: commitNotes(meta, language) }], meta.role); return;
     }
     copilot.committed(command, result.expected, meta.exact);
-    setQuestion(null);
-    const pending: Commit = { before: result.before, expected: result.expected, role: meta.role, language: meta.language, notes: meta.notes, reviewed: Boolean(now.bridge.authorization.key),
+    if (apart) leave(); else setQuestion(null);
+    const pending: Commit = { ...apart ? { apart } : {}, before: result.before, expected: result.expected, role: meta.role, language: meta.language, notes: meta.notes, reviewed: !apart && Boolean(now.bridge.authorization.key),
       summary: meta.summary, batch: meta.batch, confirmation: meta.confirmation };
     // A position operation on the step the workflow already holds leaves the IR as it is: it only prepares the operation for Simulate.
     if (result.expected === result.before) { lastCommit.current = null; confirm(scope, pending, result.before); return; }
     pendingCommit.current = pending;
+  }
+
+  /** The complete steps of a request, with a Canvas draft card for each step that still needs an amount. */
+  function placeDrafts(scope: number, given: DraftedRequest) {
+    const { command, drafts, language } = given, apart = besides(!command || addsOperation(command, latest.current.state.workflow));
+    if (apart === 'HELD') { hold(scope, language, 'ai', given); return; }
+    if (latest.current.bridge.editingPaused && !apart) { say(scope, language, shown => translate(shown, EDITING_PAUSED), 'ai'); return; }
+    const drafted = apart ? workflow.startChatWorkflow(nextBase(), command, drafts) : workflow.draftChatSteps(command, drafts);
+    if (!drafted.ok) {
+      const error = drafted.error;
+      say(scope, language, (shown, c) => error === 'NO_CHANGE' ? c.noChange : error.startsWith('LOCKED_PARAMETER') ? c.locked : / /.test(error) && !/^[A-Z_]+:/.test(error) ? error
+        : copilotRejection(error.split(':')[0]!.trim(), shown).message, 'ai');
+      return;
+    }
+    if (command) copilot.committed(command, drafted.expected, false);
+    if (apart) leave(); else setQuestion(null);
+    append(scope, { role: 'ai', text: given.text, notes: [...apart ? [conversationCopy(language).apart[apart]] : [], ...given.notes] });
   }
 
   // ── Review ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1096,7 +1182,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (request === 'REVIEW') { startReview(scope, language); return; }
     if (request === 'REFRESH') { startReview(scope, language, true); return; }
     if (request === 'ROUTE') { say(scope, language, (_, c) => c.anotherRoute); startReview(scope, language, true); return; }
-    if (request === 'ADD') { setQuestion(null); say(scope, language, (_, c) => c.addPrompt); return; }
+    if (request === 'ADD') { setQuestion(null); extending.current = latest.current.state.workflow.workflowId; say(scope, language, (_, c) => c.addPrompt); return; }
     if (request === 'ADD_RECIPIENT') { setQuestion(null); say(scope, language, (_, c) => c.addRecipientPrompt); return; }
     if (request === 'MODIFY') {
       setQuestion(null);
@@ -1556,6 +1642,22 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     }
   }
   async function handle(scope: number, text: string) {
+    // P06: the choice offered beside an unfinished workflow answers for the request that was held with it.
+    const waiting = held.current?.workflowId === latest.current.state.workflow.workflowId ? held.current : null, offered = (key: 'startSeparate' | 'addToThis') => text === conversationCopy('EN')[key] || text === conversationCopy('PT')[key];
+    const separate = Boolean(waiting && offered('startSeparate'));
+    if (waiting && offered('addToThis')) extending.current = waiting.workflowId;
+    const resumed = waiting && (separate || offered('addToThis')) ? waiting : null;
+    if (resumed) { text = resumed.text; setPendingChatMessage(resumed.message); }
+    held.current = null;
+    const shown = latest.current.state.workflow.workflowId;
+    if (next.current?.after !== shown) next.current = { after: shown, workflow: emptyWorkflow(`workflow-${crypto.randomUUID()}`), asking: false };
+    turnRef.current = { text, separate, base: next.current.workflow };
+    // "0.01" after "how much?": the answer belongs where the question was asked, whatever its words.
+    const answers = next.current.asking && (copilot.drafting() || copilot.holdsRequest?.() || Boolean(perpsQuestion.current));
+    // A new operation beside a workflow that ended, settles or waits is read on its own: against an empty workflow, never as a change of that one.
+    const beside = direct && Boolean(latest.current.bridge.leaveWorkflow && latest.current.bridge.standing)
+      && (separate || extending.current !== shown && (answers ? !extendsCurrentWorkflow(text) : asksForOperation(text) && !aboutCurrentWorkflow(text)));
+    next.current.asking = beside;
     // A09: the person's conversational language (their words, or an explicit choice), whatever the interface shows; the interface's only as a fallback.
     // An exact command (the deterministic grammar, English by design) is no evidence of the person's language: the conversation keeps its own.
     const exactCommand = (() => {
@@ -1565,6 +1667,19 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const turn = replyLanguage(text, interfaceLanguage, spoken.current, exactCommand), chose = !exactCommand && languageRequest(text) !== null;
     spoken.current = turn.state;
     const language = turn.language;
+    // An unfinished workflow is left only once it can be opened again.
+    if (separate && (latest.current.bridge.standing === 'OPEN' || latest.current.bridge.standing === 'WALLET')) {
+      const kept = await latest.current.bridge.keepWorkflow?.();
+      if (scope !== session.current) return;
+      if (!kept && latest.current.bridge.standing === 'OPEN') { held.current = waiting; say(scope, language, (_, c) => [c.notKept, { options: [c.startSeparate] }]); return; }
+    }
+    // The operation as FloFi already read it, with every answer given on the way: its last sentence ("2x") would not say it again.
+    if (resumed) {
+      setQuestion(null);
+      const current = (command: Command) => ({ ...command, baseRevision: latest.current.state.workflow.revision }) as Command;
+      if ('drafts' in resumed) placeDrafts(scope, { ...resumed, command: resumed.command && current(resumed.command) }); else commit(scope, current(resumed.command), resumed.meta);
+      return;
+    }
     const replace = questionRef.current?.open.kind === 'RESOLVE_PROPOSAL' && purchaseSlots(text);
     if (replace) { dismissProposal(); setQuestion(null); }
     const open = questionRef.current;
@@ -1636,17 +1751,18 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       // fresh quote or another route instead closes the question (nothing was confirmed) and re-simulates.
       const recovery = open && open.open.kind !== 'NEXT_STEP' ? lifecycleRequest(text) : null;
       if (open && (recovery === 'REFRESH' || recovery === 'ROUTE')) { setQuestion(null); lifecycle(scope, recovery, language); return; }
-      if (open && open.open.kind !== 'NEXT_STEP') { answer(scope, open, text); return; }
+      // P06: that question is about the workflow shown; a new operation is no answer to it (it confirms nothing), so it is never swallowed by it.
+      if (open && open.open.kind !== 'NEXT_STEP' && !beside) { answer(scope, open, text); return; }
       // P0 hotfix (execution continuity): "continue" while this workflow executes asks where it stands (never a bare yes to "add or review").
       if (open?.open.kind === 'NEXT_STEP' && lifecycleRequest(text) === 'REVIEW' && workflowExecuting(bridge)) { setQuestion(null); lifecycle(scope, 'REVIEW', language); return; }
       // A bare yes/no does not choose between "add another action" and "review": FloFi asks again, or closes its question.
       const bare = open ? classifyAnswer(text, 'CONFIRM_CONTINUE') : 'UNCLEAR';
       if (open && bare !== 'UNCLEAR') {
         setQuestion(bare === 'NO' ? null : open);
-        const executed = open.open.kind === 'NEXT_STEP' && Boolean(open.open.executed), continuable = Boolean(finished.current?.continuable), startNew = Boolean(bridge.startNewWorkflow);
+        const executed = open.open.kind === 'NEXT_STEP' && Boolean(open.open.executed), continuable = Boolean(finished.current?.continuable);
         if (bare !== 'NO' && executed) {
-          say(scope, open.language, (_, asked) => [continuable ? asked.afterExecution : asked.afterExecutionWhole,
-            { options: [asked.addAnother, asked.modify, ...startNew ? [asked.startNew] : []] }]);
+          say(scope, open.language, (_, asked) => [afterExecution(asked, continuable, bridge),
+            { options: nextOptions(asked, continuable, bridge) }]);
           return;
         }
         say(scope, open.language, (_, asked) => [bare === 'NO' ? executed ? asked.closedAfterExecution : asked.declined : asked.nextQuestion,
@@ -1667,7 +1783,12 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       if (text === translate('PT', 'Connect wallet') || text === 'Connect wallet') { bridge.connectWallet(); return; }
       if (text === conversationCopy('EN').checkStatus || text === conversationCopy('PT').checkStatus) { lifecycle(scope, 'STATUS', language); return; }
       // The option is matched in either language: its label carries no word that tells the reply language.
-      if ((text === conversationCopy('EN').startNew || text === conversationCopy('PT').startNew) && bridge.startNewWorkflow) { bridge.startNewWorkflow(); return; }
+      if (text === conversationCopy('EN').startNew || text === conversationCopy('PT').startNew) {
+        // P06: the next workflow of this same conversation; where the shell cannot leave a workflow in place, its own clean start.
+        if (bridge.leaveWorkflow && bridge.standing === 'ENDED') { leave(); workflow.createNewWorkflow(); say(scope, language, (_, c) => c.newWorkflowReady); return; }
+        if (bridge.startNewWorkflow) { bridge.startNewWorkflow(); return; }
+      }
+      // Closed also beside an unfinished workflow: a later "yes" to anything else must never confirm or authorize that one. "Review workflow" asks again.
       setQuestion(null);
     }
     // BUILD-RH-002 / BUILD-BASE-001: catalog-network symbols resolve only in validated catalogs; load those the sentence names first.
@@ -1678,7 +1799,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     await Promise.all(catalogNetworksNamed(text).map(network => ensureNetworkCatalog(false, network.chain)));
     if (scope !== session.current) return;
     setAutomation(null); setManage(null);
-    const now = latest.current;
+    const written = latest.current.state.workflow;
+    const now = beside ? { ...latest.current, state: { ...latest.current.state, workflow: turnRef.current!.base, error: null } } : latest.current;
     if (text.toLowerCase() === 'explain') {
       dismissProposal();
       // Display the same authored actions as the canvas; the canonical scaffold stays untouched.
@@ -1761,7 +1883,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: an exact Kamino Lend / Jupiter Lend proposal carries the same real-funds notice as the Copilot's.
       if (direct && command.type === 'ADD_UNIVERSAL_BRIDGE' && command.input.routing === 'BEST' && copilot.routeExact) {
         const routed = await copilot.routeExact(command, language);
-        if (!routed?.command || scope !== session.current || now.state.workflow !== latest.current.state.workflow) return;
+        if (!routed?.command || scope !== session.current || written !== latest.current.state.workflow) return;
         commit(scope, routed.command, { exact: true, role: 'flofi', language, notes: routed.notes });
         return;
       }
@@ -1790,7 +1912,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       }
       // BUILD-COPILOT-002: the Copilot keeps the pending proposal visible while it interprets ("make it 2", questions about it).
       if (copilot.mayInterpret) {
-        const reply = await copilot.respond(text, language);
+        const reply = await copilot.respond(text, language, beside ? turnRef.current!.base : undefined);
         // The conversation (or the wallet's Copilot state) this message was written in ended while it was interpreted: nothing is said or done.
         if (scope !== session.current || reply?.code === 'COPILOT_CONVERSATION_ENDED') return;
         const proposal = reply?.automation ? { proposalId: randomBase32(), input: reply.automation } : null;
@@ -1800,18 +1922,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         // BUILD-FLOFI-PRODUCT-FIX-004 (P04): the plan's complete steps are committed and the steps without an amount become the Canvas's draft cards,
         // in one undoable entry. Authoring only: nothing is simulated, reviewed or signed, and Simulate stays held while a card is left.
         if (direct && reply.drafts?.length) {
-          const spoken: ConversationLanguage = copilot.language() === 'PT' ? 'PT' : 'EN';
-          if (latest.current.bridge.editingPaused) { say(scope, spoken, language => translate(language, EDITING_PAUSED), 'ai'); return; }
-          const drafted = workflow.draftChatSteps(reply.command ?? null, reply.drafts);
-          if (!drafted.ok) {
-            const error = drafted.error;
-            say(scope, spoken, (language, c) => error === 'NO_CHANGE' ? c.noChange : error.startsWith('LOCKED_PARAMETER') ? c.locked : / /.test(error) && !/^[A-Z_]+:/.test(error) ? error
-              : copilotRejection(error.split(':')[0]!.trim(), language).message, 'ai');
-            return;
-          }
-          if (reply.command) copilot.committed(reply.command, drafted.expected, false);
-          setQuestion(null);
-          append(scope, { role: 'ai', text: reply.text, notes: reply.notes });
+          placeDrafts(scope, { command: reply.command ?? null, drafts: reply.drafts, text: reply.text, notes: reply.notes ?? [], language: copilot.language() === 'PT' ? 'PT' : 'EN' });
           return;
         }
         if (direct && reply.command) {
@@ -1862,7 +1973,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
    * wallet signature); positions are a read-only protocol read for the connected wallet. Nothing here signs, submits or picks a value for the owner.
    */
   async function perpsTurn(scope: number, text: string, language: ConversationLanguage, now: typeof latest.current): Promise<boolean | string> {
-    const store = now.bridge.perps;
+    const store = now.bridge.perps, live = latest.current.state.workflow;
     if (!store) return false;
     restoredPerpsQuestion.current = null;
     // Build 006: the workflow's prepared Jupiter Perps open, which an edit ("Alterar para 1 USDC") changes in place.
@@ -1914,7 +2025,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (turn.kind === 'POSITIONS' || turn.kind === 'CLOSE' || turn.kind === 'INFO' || turn.kind === 'CLOSE_SELECTED') {
       if (!store.owner) { refuse(PERPS_CHAT_COPY.connect, (_, shown) => [translate(shown, 'Connect wallet')]); return true; }
       const owner = store.owner;
-      const current = () => scope === session.current && latest.current.state.workflow === workflow && latest.current.selectedWallet === now.selectedWallet
+      const current = () => scope === session.current && latest.current.state.workflow === live && latest.current.selectedWallet === now.selectedWallet
         && latest.current.bridge.perps?.owner === owner;
       let read;
       // Every answer and every close is read from the protocol now: a position is never assumed still open (or closed) from an earlier read.

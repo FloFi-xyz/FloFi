@@ -219,13 +219,17 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     return { ...list.recipients.length ? { recipients: list.recipients } : {}, ...list.status === 'READY' ? { recipientWrites: true } : {} };
   }, []);
   const savedRecipientsNow = useCallback(() => savedRecipientsSnapshot().recipients, []);
+  const turnBase = useRef<Workflow | null>(null);
+  /** The empty workflow the last such operation was read against: a question left open about it waits for its answer there. */
+  const aside = useRef<Workflow | null>(null);
   /** The workflow, proposal, wallet and facts a message is written against (everything but the saved recipients). */
   const contextNow = useCallback((): CopilotEnvironment => {
-    const now = latest.current, store = now.workflow, current = store.state.workflow;
+    // P06: a new operation beside a finished workflow is interpreted against its own empty workflow, for that turn only.
+    const now = latest.current, store = now.workflow, current = turnBase.current ?? store.state.workflow;
     const steps = workflowSteps(current, store.context), flow = simulationFlowOf(steps);
     const owner = flow === 'MOCKED_CHAIN' ? null : now.flows[flow];
     const record = owner ? owner.record ?? owner.run ?? null : null;
-    const chain = chainStatus(store.chain), lifecycleView = lifecycleRef.current;
+    const chain = chainStatus(store.chain), lifecycleView = turnBase.current ? undefined : lifecycleRef.current;
     // A05: the chat's own view of the selected runtime (every runtime the shell can select, the universal bridge included) when it is known; the
     // per-flow records otherwise. A retired or expired simulation is STALE and carries no figure.
     const details = lifecycleView ? assistantSimulation(lifecycleView, { workflow: current, context: store.context }) : null;
@@ -409,12 +413,13 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
    */
   const awaitingAmountNow = useCallback((): { readonly request: AwaitingAmount; readonly evm: string | null; readonly solana: string | null; readonly workflow: Workflow } | null => {
     const now = latest.current, store = now.workflow;
-    const snapshot = { workflow: store.state.workflow, pending: store.pending, wallet: now.wallet.account, walletChainId: now.wallet.chainId,
+    const drafted = conversation.current.draft?.snapshot.workflow, workflow = aside.current && drafted === aside.current ? aside.current : store.state.workflow;
+    const snapshot = { workflow, pending: store.pending, wallet: now.wallet.account, walletChainId: now.wallet.chainId,
       solanaOwner: activeNetworkScope() === 'ENGINEERING' ? now.orca.owner : positionOwners(now).solana };
     rebind(snapshot);
     const state = conversation.current, request = engineAwaitingAmount(state);
     if (!request || !state.draft) return null;
-    return contextChange(state.draft.snapshot, snapshot) ? null : { request, evm: now.wallet.account, solana: snapshot.solanaOwner, workflow: store.state.workflow };
+    return contextChange(state.draft.snapshot, snapshot) ? null : { request, evm: now.wallet.account, solana: snapshot.solanaOwner, workflow };
   }, []);
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: FloFi just explained a DeFi concept, so "não entendi" refers to it (not to an execution blocker). */
   const explaining = useCallback(() => Boolean(conversation.current.concept), []);
@@ -629,7 +634,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     } finally { if (!ended()) { setBusy(false); setStreamed(null); setStoppable(false); stopper.current = null; } }
   }, [contextNow, recipientsNow, environmentNow, show, settle, loadVerified, loadPositions, route]);
   /** The Copilot's reply, or null when it is not enabled on this server (the caller shows its exact-grammar guidance). */
-  const respond = useCallback(async (said: string, language?: 'EN' | 'PT'): Promise<CopilotReply | null> => {
+  const respond = useCallback(async (said: string, language?: 'EN' | 'PT', base?: Workflow): Promise<CopilotReply | null> => {
     // BUILD-FLOFI-PRODUCT-FIX-003 (P05): after the assistant did not answer in time (or could not be reached), "Send again" resends the person's own
     // message unchanged: nothing to retype. Only that one message, only right after that failure; the engine's state was already kept (rollback).
     const again = unanswered.current && SEND_AGAIN.has(said.trim()) ? unanswered.current : null;
@@ -643,7 +648,8 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     replyLanguageRef.current = language ?? null;
     const resolved = await (status.current ?? Promise.resolve<CopilotMode>('off'));
     if (resolved === 'live' || resolved === 'replay') {
-      const answer = await interpret(text);
+      turnBase.current = base ?? null; aside.current = turnBase.current;
+      const answer = await interpret(text).finally(() => { turnBase.current = null; });
       if (answer?.kind === 'FAILED' && answer.code && TRANSIENT_FAILURES.has(answer.code)) {
         unanswered.current = written;
         return { ...answer, options: [...answer.options, translate(language ?? conversation.current.language, 'Send again')] };

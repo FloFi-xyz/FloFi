@@ -47,6 +47,7 @@ export const observationView = (o: PriceObservation | TokenObservation) => o.ass
   ? { asset: o.asset, token: { ...o.token }, priceUsd: o.priceUsd, observedAt: o.observedAt, source: o.source, evidence: o.evidence, provider: o.provenance.provider,
     lastTradeAt: o.provenance.lastTradeAt }
   : { asset: o.asset, priceUsd: o.priceUsd, observedAt: o.observedAt, source: o.source, evidence: o.evidence,
+    ...o.provenance.provider ? { provider: o.provenance.provider } : {},
     ...o.provenance.feed ? { feed: o.provenance.feed, roundId: o.provenance.roundId ?? null, chainId: o.provenance.chainId ?? null } : {} };
 
 /** Binding and source checks; null when the rule may propose. */

@@ -93,6 +93,8 @@ export async function createAccountLinkCode(db: Database, tenantId: string, keys
   return { code, expiresAt };
 }
 /** An opaque, per-account abuse-limit bucket (never an account id). */
+/** BUILD-FLOFI-PRODUCT-FIX-008: an owner's price checks at rule creation, counted apart from their link codes. */
+export const priceCheckBucket = (keys: AutomationKeys, owner: Owner) => ownerBucket(keys, owner).replace('automation:link:', 'automation:price:');
 export const accountBucket = (keys: AutomationKeys, accountId: string) => `automation:link:${createHmac('sha256', keys.linkCode).update(`account:${accountId}`).digest('hex').slice(0, 32)}`;
 
 export type LinkResult = { readonly ok: true; readonly owner: Owner | null; readonly account: boolean; readonly expiresAt: Date } | { readonly ok: false; readonly code: 'AUTOMATION_LINK_CODE_INVALID' };
