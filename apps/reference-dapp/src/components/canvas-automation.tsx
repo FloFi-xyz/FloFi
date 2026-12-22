@@ -70,7 +70,7 @@ export function CanvasAutomation({ canvas, owner, delegationReady, delegationBlo
         <label><input type="radio" name="canvas-automation-mode" checked={mode === 'CONFIRM'} onChange={() => setMode('CONFIRM')}/> {t('Ask every time')}</label>
         <label><input type="radio" name="canvas-automation-mode" checked={mode === 'DELEGATED'} disabled={!delegationReady || Boolean(delegationBlocked)} onChange={() => setMode('DELEGATED')}/> {t('Automatic within limits')}</label>
         {/* BUILD-FLOFI-UNIVERSAL-WORKFLOW-002: retired on every deployment, whatever this one configures (S1). */}
-        <p className="muted">{t(DELEGATION_ERROR_TEXT.EXECUTOR_FUNDED_GAS_RETIRED!)}</p>
+        <p className="muted">{t('Your wallet confirms and pays network fees.')}</p>
       </div>
       {mode === 'CONFIRM' ? steps.steps.length === 1 ? confirm(steps.steps[0]!.route)
         // BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 (S1): automatic execution is retired, so a multi-step workflow runs from the Canvas instead.

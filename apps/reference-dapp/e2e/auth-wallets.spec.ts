@@ -242,14 +242,15 @@ test('Google sign-in, then one click per ecosystem creates a real Privy wallet, 
   const pages: Page[] = [];
   context.on('page', opened => pages.push(opened));
   await googleSignIn(page);
-  await expect(page).toHaveURL('/onboarding/wallets');
+  await expect(page).toHaveURL('/app');
+  await page.goto('/onboarding/wallets?create=1');
   expect(await accountCookie(context)).toMatchObject({ httpOnly: true, sameSite: 'Lax' });
   await expect(page.getByRole('heading', { name: 'Add your wallets' })).toBeVisible();
   // The informational FloFi Wallet card is gone; each ecosystem card has Create wallet and Import key; nothing exists yet.
   await expect(page.getByText('Your wallets open in FloFi Wallet')).toHaveCount(0);
   for (const ecosystem of ['evm', 'solana'] as const) {
     await expect(card(page, ecosystem).getByRole('button', { name: /Create wallet/ })).toBeEnabled();
-    await expect(card(page, ecosystem).getByRole('link', { name: /Import key/ })).toHaveAttribute('href', `/onboarding/wallets/import/${ecosystem}`);
+    await expect(card(page, ecosystem).getByRole('link', { name: /Import key/ })).toHaveCount(0);
   }
   await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeDisabled();
   await shot(page, '04-add-wallets-empty');
@@ -270,7 +271,7 @@ test('Google sign-in, then one click per ecosystem creates a real Privy wallet, 
   expect(await privyStats()).toMatchObject({ creations: before.creations + 2, logins: before.logins });
   // No second Google sign-in, no unlock screen, no extra window: still one page, still on Add your wallets.
   expect(pages).toEqual([]);
-  await expect(page).toHaveURL('/onboarding/wallets');
+  await expect(page).toHaveURL('/onboarding/wallets?create=1');
   await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeEnabled();
   await shot(page, '05-add-wallets-created');
 
@@ -293,7 +294,8 @@ test('Google sign-in, then one click per ecosystem creates a real Privy wallet, 
 test('embedded export hands focus to the provider and recovers after cancel, close and failure', async ({ page, context }) => {
   await setup(page, { google: 'e2e-export' });
   await googleSignIn(page);
-  await expect(page).toHaveURL('/onboarding/wallets');
+  await expect(page).toHaveURL('/app');
+  await page.goto('/onboarding/wallets?create=1');
   await card(page, 'evm').getByRole('button', { name: /Create wallet/ }).click();
   await card(page, 'solana').getByRole('button', { name: /Create wallet/ }).click();
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
@@ -380,9 +382,10 @@ test('Import key: a dedicated FloFi screen per ecosystem; the key goes only to P
   await setup(page, { google: 'e2e-ana' });
   const sent = recordAppRequests(context);
   await googleSignIn(page);
-  await expect(page).toHaveURL(/\/(app|onboarding\/wallets)$/);
-  await page.goto('/onboarding/wallets');
-  await card(page, 'evm').getByRole('link', { name: /Import key/ }).click();
+  await expect(page).toHaveURL(/\/app$/);
+  await page.goto('/app/credentials');
+  await page.getByRole('button', { name: 'Import wallet', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Import EVM wallet' }).click();
   await expect(page).toHaveURL('/onboarding/wallets/import/evm');
   await expect(page.getByRole('heading', { name: 'Import your EVM wallet' })).toBeVisible();
   const form = page.getByRole('form', { name: 'Import EVM wallet' });
@@ -403,20 +406,21 @@ test('Import key: a dedicated FloFi screen per ecosystem; the key goes only to P
   await form.getByLabel('Wallet name').fill('My Rabby key');
   await form.getByLabel('Private key').fill(evmKey);
   await form.getByRole('button', { name: 'Import wallet' }).click();
-  await expect(page).toHaveURL('/onboarding/wallets');
-  // BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001 (P1-01): the imported wallet is its card's tile (name, short address, copy), not a row above it.
-  const imported = card(page, 'evm').locator('[data-wallet-address]', { hasText: 'My Rabby key' });
-  await expect(imported).toContainText('Imported');
+  await expect(page).toHaveURL('/app/credentials');
+  const imported = page.getByRole('article', { name: /My Rabby key/ });
+  await expect(imported).toHaveAttribute('data-origin', 'imported');
 
   // Solana: a 64-byte base58 secret key, as Phantom exports it.
   const pair = generateKeyPairSync('ed25519'), der = pair.privateKey.export({ type: 'pkcs8', format: 'der' }), spki = pair.publicKey.export({ type: 'spki', format: 'der' });
   const solanaKey = base58Encode(Buffer.concat([der.subarray(der.length - 32), spki.subarray(spki.length - 32)]));
-  await card(page, 'solana').getByRole('link', { name: /Import key/ }).click();
+  await page.getByRole('button', { name: 'Import wallet', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Import Solana wallet' }).click();
   await expect(page).toHaveURL('/onboarding/wallets/import/solana');
   await page.getByLabel('Private key').fill(solanaKey);
   await page.getByRole('button', { name: 'Import wallet' }).click();
-  await expect(page).toHaveURL('/onboarding/wallets');
-  await expect(card(page, 'solana').locator(`[data-wallet-address="${base58Encode(spki.subarray(spki.length - 32))}"]`)).toContainText('Imported');
+  await expect(page).toHaveURL('/app/credentials');
+  await expect(page.getByRole('article', { name: /Imported Solana wallet/ })).toHaveAttribute('data-origin', 'imported');
+  expect(await query("SELECT origin FROM flofi_account_wallets WHERE address=$1", [base58Encode(spki.subarray(spki.length - 32))])).toEqual([{ origin: 'IMPORTED' }]);
 
   // Neither key ever reached FloFi: no request to FloFi's origin, no browser storage, no database row carries it.
   for (const key of [evmKey, evmKey.slice(2), solanaKey]) {
@@ -430,7 +434,8 @@ test('Import key: a dedicated FloFi screen per ecosystem; the key goes only to P
 test('a wallet whose save never finished is recovered on the next visit, and Create never makes a second one', async ({ page }) => {
   await setup(page, { google: 'e2e-bruno' });
   await googleSignIn(page);
-  await expect(page).toHaveURL('/onboarding/wallets');
+  await expect(page).toHaveURL('/app');
+  await page.goto('/onboarding/wallets?create=1');
   // Privy holds a wallet for this person that FloFi never saved (the tab closed during Create).
   const user = await privyUser({ google: 'e2e-bruno' });
   const { address } = await (await fetch(`${PRIVY}/__e2e/wallet`, { method: 'POST', body: JSON.stringify({ user: user!.id, ecosystem: 'evm' }) })).json() as { address: string };
@@ -456,15 +461,12 @@ async function expectPhantom(panel: Locator) {
   else await expect(panel.locator('.header-wallet-provider')).toHaveAttribute('title', 'Phantom');
 }
 
-if (process.env.FLOFI_E2E_NETWORK_SCOPE === 'PUBLIC_MAINNET') test('BUILD-FLOFI-BETA-UX-INTELLIGENCE-001: a Google user who skips Add wallets gets both wallets in /app automatically, connected and copyable, without Credentials', async ({ page, context }) => {
+if (process.env.FLOFI_E2E_NETWORK_SCOPE === 'PUBLIC_MAINNET') test('BUILD-FLOFI-BETA-UX-INTELLIGENCE-001: a Google user who signs in gets both wallets in /app automatically, connected and copyable, without Credentials', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: E2E_APP_ORIGIN });
   await setup(page, { google: 'e2e-beta-ux' });
   const before = await privyStats();
   await googleSignIn(page);
-  await expect(page).toHaveURL('/onboarding/wallets');
-  // The page is hydrated and its provider ready (as the other journeys wait) before the person skips.
-  await expect(card(page, 'evm').getByRole('button', { name: /Create wallet/ })).toBeEnabled();
-  await page.getByRole('button', { name: 'Skip for now', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Add your wallets' })).toHaveCount(0);
   await expect(page).toHaveURL(/\/app$/);
   const header = walletPanel(page);
   // Never "Wallet not connected" while FloFi sets the account's wallets up; then the account's own EVM wallet is connected.
@@ -744,13 +746,13 @@ async function expectNoTour(page: Page) {
 async function newAccountAtApp(page: Page, google: string, options: Parameters<typeof setup>[2], { consent = 'answered' }: { consent?: 'answered' | 'unanswered' } = {}) {
   expect(ROLLBACK_SHELL, 'the tour profile must serve V2').toBe(false);
   await setup(page, { google }, { ...options, tour: true });
-  await googleSignIn(page);
-  await expect(page).toHaveURL(/\/(app|onboarding\/wallets)$/);
+  await page.goto('/login');
   // The suite visits as a returning visitor who answered the Privacy & Memory notice; the consent-first journey starts without that answer.
   if (consent === 'unanswered') await page.context().clearCookies({ name: PRIVACY_NOTICE_COOKIE });
   // The language cookie is authoritative (the suite starts in English): set it the way the language menu does.
   if (options?.language) await chooseLanguage(page.context(), options.language);
-  await page.goto('/app');
+  await (await signInMethod(page, 'Google')).click();
+  await expect(page).toHaveURL('/app');
 }
 if (process.env.FLOFI_E2E_NETWORK_SCOPE === 'PUBLIC_MAINNET') test('ONBOARDING-RESPONSIVE: a new account’s first access opens the tour over real V2 elements, once, after consent (desktop)', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -906,7 +908,7 @@ if (process.env.FLOFI_E2E_NETWORK_SCOPE === 'PUBLIC_MAINNET') test('ONBOARDING-R
 test('BUILD-FLOFI-UX-FIX-003: the wallet menu and My account open at their final size, signed in or not, and never reflow', async ({ page, context }) => {
   await setup(page, { google: 'e2e-menu' });
   await googleSignIn(page);
-  await expect(page).toHaveURL(/\/(app|onboarding\/wallets)$/);
+  await expect(page).toHaveURL(/\/app$/);
   await page.goto('/app');
   const menu = page.getByRole('menu', { name: 'Wallet menu', exact: true }), dialog = page.locator('dialog[open]').filter({ has: page.getByRole('tab', { name: 'Account and sign-in' }) });
   const settled = async (surface: Locator) => {
@@ -937,7 +939,7 @@ test('BUILD-FLOFI-UX-FIX-003: the wallet menu and My account open at their final
 test('BUILD-FLOFI-UX-FIX-003: Settings opens with its final rows and size — My account when signed in, Sign in otherwise — and never reflows', { tag: '@rollback' }, async ({ page, context }) => {
   await setup(page, { google: 'e2e-menu' });
   await googleSignIn(page);
-  await expect(page).toHaveURL(/\/(app|onboarding\/wallets)$/);
+  await expect(page).toHaveURL(/\/app$/);
   await page.goto('/app');
   const settings = page.getByRole('button', { name: 'Settings', exact: true }), menu = page.getByRole('group', { name: 'Settings options', exact: true });
   const openAndMeasure = async () => {
@@ -967,7 +969,7 @@ test('BUILD-FLOFI-UX-FIX-003: Settings opens with its final rows and size — My
 test('Disconnect revokes the session, logs out of Privy and lands on /login; Back and a reload never sign anyone in again', async ({ page, context }) => {
   await setup(page, { google: 'e2e-ana' });
   await googleSignIn(page);
-  await expect(page).toHaveURL(/\/(app|onboarding\/wallets)$/);
+  await expect(page).toHaveURL(/\/app$/);
   const session = (await accountCookie(context))!, token = await privyToken(page);
   expect(await privyAccepts(token)).toBe(true);
   const ANA = "account_id IN (SELECT account_id FROM flofi_account_identities WHERE kind='GOOGLE' AND subject='e2e-ana')";
@@ -1025,7 +1027,7 @@ test('signer pages render Privy from the server render on (no remount, no false 
 test('a Privy session left in the browser is never reused by /login on its own', async ({ page, context }) => {
   await setup(page, { google: 'e2e-ana' });
   await googleSignIn(page);
-  await expect(page).toHaveURL(/\/(app|onboarding\/wallets)$/);
+  await expect(page).toHaveURL(/\/app$/);
   const token = await privyToken(page);
   expect(await privyAccepts(token)).toBe(true);
   // The FloFi session ends (cookie gone) while the Privy session stays in this browser.
@@ -1036,7 +1038,7 @@ test('a Privy session left in the browser is never reused by /login on its own',
   expect(await accountCookie(context)).toBeUndefined();
   // Not even through a URL that looks like Privy's OAuth return: a session that already existed is ended, never signed in.
   await googleSignIn(page);
-  await expect(page).toHaveURL(/\/(app|onboarding\/wallets)$/);
+  await expect(page).toHaveURL(/\/app$/);
   const second = await privyToken(page);
   expect(await privyAccepts(second)).toBe(true);
   await context.clearCookies({ name: 'flofi_account_session' });
@@ -1109,8 +1111,8 @@ async function requestThroughFloFi(page: Page, request: Record<string, unknown>)
 async function signedInWithWallets(page: Page, google: string) {
   await setup(page, { google });
   await googleSignIn(page);
-  await expect(page).toHaveURL(/\/(app|onboarding\/wallets)$/);
-  await page.goto('/onboarding/wallets');
+  await expect(page).toHaveURL(/\/app$/);
+  await page.goto('/onboarding/wallets?create=1');
   for (const ecosystem of ['evm', 'solana'] as const) {
     const create = card(page, ecosystem).getByRole('button', { name: /Create wallet/ }), done = card(page, ecosystem).getByRole('group', { name: /Wallet created/ });
     // Wait until Privy is ready here (Create enabled) or the wallet already exists, then create it once.
@@ -1288,7 +1290,7 @@ test('a legacy FloFi Wallet (Turnkey) wallet stays listed with its address, expo
   await expect(exportDialog.getByRole('alert')).toContainText('Allow pop-ups for FloFi');
   await expect(exportKey).toBeEnabled();
   await exportDialog.getByRole('button', { name: 'Close', exact: true }).click();
-  await page.goto('/onboarding/wallets');
+  await page.goto('/onboarding/wallets?create=1');
   await expect(card(page, 'evm').locator(`[data-wallet-address="${address}"]`)).toContainText('Legacy FloFi Wallet');
   expect(await query('SELECT provider, origin, export, provider_resource FROM flofi_account_wallets WHERE address=$1', [address]))
     .toEqual([{ provider: 'turnkey', origin: 'GENERATED', export: 'RECOVERY_PHRASE', provider_resource: 'wallet-e2e-legacy01' }]);

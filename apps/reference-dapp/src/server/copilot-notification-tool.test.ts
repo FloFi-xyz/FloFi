@@ -34,7 +34,7 @@ describe('P04-A: the agent knows FloFi\'s Telegram integration and the person\'s
   it('not linked: NOT_CONNECTED with the existing way to link it; no wallet session: sign in first (the integration still exists)', async () => {
     const not = await run({});
     expect(not).toMatchObject({ ok: true, telegram: 'NOT_CONNECTED' });
-    expect(String(not.howToConnect)).toMatch(/Notification settings.*automations <code>.*@FloFiAppBot/);
+    expect(String(not.howToConnect)).toMatch(/Notifications.*automations <code>.*@FloFiAppBot/);
     expect(await run({ principals: async () => [] })).toMatchObject({ ok: true, telegram: 'SIGN_IN_REQUIRED' });
     expect(await run({ overview: async () => view({ available: false }) })).toMatchObject({ ok: true, telegram: 'NOT_AVAILABLE_ON_THIS_DEPLOYMENT' });
   });

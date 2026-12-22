@@ -48,6 +48,12 @@ export async function automationOverview(owner: WorkflowOwner): Promise<Result<O
 export async function createAutomation(owner: WorkflowOwner, input: unknown, proposalId?: string): Promise<Result<RuleView>> {
   return automationOperation('create', proposalId === undefined ? [input] : [input, proposalId], owner);
 }
+export async function editAutomationSchedule(owner: WorkflowOwner, ruleId: string, version: number, schedule: SchedulePatchView): Promise<Result<RuleView>> {
+  return automationOperation('editSchedule', [ruleId, version, { schedule }], owner);
+}
+export async function editAutomation(owner: WorkflowOwner, ruleId: string, version: number, input: unknown, telegram: boolean): Promise<Result<RuleView>> {
+  return automationOperation('edit', [ruleId, version, input, telegram], owner);
+}
 export async function changeAutomationState(owner: WorkflowOwner, ruleId: string, version: number, action: 'PAUSE' | 'RESUME' | 'ARCHIVE'): Promise<Result<RuleView>> {
   if (!['PAUSE', 'RESUME', 'ARCHIVE'].includes(action) || typeof ruleId !== 'string' || !Number.isSafeInteger(version)) return { ok: false, code: 'AUTOMATION_INPUT_INVALID' };
   return automationOperation('setState', [ruleId, version, action], owner);

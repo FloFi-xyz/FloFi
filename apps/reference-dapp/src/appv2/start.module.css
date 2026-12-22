@@ -117,3 +117,6 @@
 }
 /* BUILD-FLOFI-PRODUCT-FIX-009 (P06): on a phone the title starts under the ghost at the top right, never behind it. */
 @media (max-width: 900px) { .root:has(> [data-private-access]) .column { padding-top: 56px; } }
+
+.chipDashed[data-tour="canvas"], .chipDashed[data-tour="canvas"]:disabled { border: 1px solid var(--v2-blue); background: var(--v2-blue); color: var(--v2-on-blue); }
+.chipDashed[data-tour="canvas"]:hover:not(:disabled) { background: var(--v2-blue-ink); border-color: var(--v2-blue-ink); color: var(--v2-on-blue); }

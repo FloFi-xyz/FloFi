@@ -599,8 +599,12 @@ function CredentialsWorkspace() {
         {/* Board 13: one "Add wallet" that opens both existing paths (connect a wallet you have; create or import a FloFi wallet). */}
         {createImport ? <MoreMenu label={tr("Add wallet")} trigger={<><WorkspaceIcon name="plus" size={18}/>{tr("Add wallet")}</>} items={[
           { key: 'connect', label: tr('Connect a wallet you already have'), disabled: busy, onSelect: () => void addWallet() },
-          { key: 'flofi', label: tr('Create or import a FloFi wallet'), href: '/onboarding/wallets' }]}/>
+          { key: 'flofi', label: tr('Create wallet'), href: '/onboarding/wallets?create=1' }]}/>
           : <button type="button" className="ux-button" disabled={busy} onClick={() => void addWallet()}><WorkspaceIcon name="plus" size={18}/>{tr("Add wallet")}</button>}</div>
+      {createImport && <div id="import-wallet"><MoreMenu label={tr('Import wallet')} trigger={tr('Import wallet')} items={[
+        { key: 'evm', label: tr('Import {0} wallet', 'EVM'), href: '/onboarding/wallets/import/evm' },
+        { key: 'solana', label: tr('Import {0} wallet', 'Solana'), href: '/onboarding/wallets/import/solana' }
+      ]}/></div>}
       {account?.availability.accounts && !account.account && <p className="ux-panel-text">{tr('Sign in to create or import FloFi wallets that stay with your account. Wallets added here are saved on this device only.')}{' '}
         <a href="/login?returnTo=%2Fapp%2Fcredentials">{tr('Sign in')}</a></p>}
       {entries.length ? <ul className="ux-list">{entries.map(entry => <li key={entry.key}><WalletCredentialCard

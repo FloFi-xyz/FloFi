@@ -3,12 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { HookHarness, deferred } from '../test-utils/hook-harness';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
-import { usePendingSignatures, AutomationInbox, AutomationsWorkspace, CreateForm, bpsToPercent, percentToBps, type RouteWallet } from './automations-workspace';
+import { usePendingSignatures, AutomationInbox, AutomationsWorkspace, CreateForm, draftOfRule, bpsToPercent, percentToBps, type RouteWallet } from './automations-workspace';
 import { createTelegramLinkCode, unlinkTelegram } from '../app/automation-action';
 import { AutomationTokenPicker, TokenIdentity, TokenRouteNote, WatchTokens } from './automation-token-picker';
 import { WalletProof } from './wallet-proof';
 import type { CapabilityView, OverviewView } from '../automations/views';
-const f = vi.hoisted(() => ({ overview: vi.fn(), create: vi.fn(), history: vi.fn(), enabled: true, availability: null as null | { enabled: boolean; code: string | null } | Error,
+const f = vi.hoisted(() => ({ overview: vi.fn(), edit: vi.fn(), create: vi.fn(), history: vi.fn(), enabled: true, availability: null as null | { enabled: boolean; code: string | null } | Error,
   reads: [] as string[], signals: [] as (AbortSignal | undefined)[],
   asked: [] as unknown[], live: { status: 'checking' } as { status: string; text?: string; temporary?: boolean; expected?: string; symbol?: string } }));
 // The live quote of a token's swap (`state/automation-tokens.ts`, tested there): here only its answer matters.
@@ -26,7 +26,7 @@ vi.mock('../app/automation-reads', () => ({ AUTOMATIONS_OFF: new Set(['AUTOMATIO
     const availability = scope !== 'overview' ? f.availability ?? { enabled: f.enabled, code: f.enabled ? null : 'AUTOMATIONS_NOT_ENABLED' } : null;
     return { availability, overview: o && scope !== 'availability' ? await f.overview(o) : null };
   } }));
-vi.mock('../app/automation-action', () => ({ createAutomation: f.create, automationHistory: f.history, automationOverview: (o: unknown) => f.overview(o),
+vi.mock('../app/automation-action', () => ({ editAutomation: f.edit, createAutomation: f.create, automationHistory: f.history, automationOverview: (o: unknown) => f.overview(o),
   changeAutomationState: vi.fn(), createTelegramLinkCode: vi.fn(), dismissAutomationOccurrence: vi.fn(), openAutomationOccurrence: vi.fn(), prepareWatchProposal: vi.fn(), rebindAutomation: vi.fn(), unlinkTelegram: vi.fn() }));
 vi.mock('../app/workflow-action', () => ({ listWorkflows: async () => ({ ok: true, value: { items: [] } }) }));
 vi.mock('./wallet-proof', () => ({ WalletProof: () => null }));
@@ -77,6 +77,24 @@ describe('Guided automation creation', () => {
     change(tree, 'Time zone', 'Europe/Lisbon'); await submit(form()); tree = form();
     expect(textOf(tree)).toContain('Review and authorize'); expect(textOf(tree)).toContain('Every Monday at 09:00 (Europe/Lisbon)'); expect(textOf(tree)).toContain('Max per execution10'); expect(textOf(tree)).toContain('Max price difference1%'); expect(textOf(tree)).not.toContain('bps'); expect(textOf(tree)).toContain('Ask me before every execution');
     await submit(tree); expect(f.create).toHaveBeenCalledExactlyOnceWith(owner, expect.objectContaining({ kind: 'SCHEDULED_DCA', action: { kind: 'ROUTE', asset: 'ETH', side: 'BUY', network: 'base', amount: '10', slippageBps: 100 }, limits: expect.objectContaining({ maxAmountPerExecution: '10', cooldownMinutes: 0 }), schedule: { frequency: 'WEEKLY', weekday: 1, time: '09:00', timezone: 'Europe/Lisbon' } }));
+  });
+  it('reviews a paused rule with saved fields and sends an edit with its original version', async () => {
+    const editing: OverviewView['rules'][number] = {
+      name: 'Weekly ETH', ruleId: 'original', kind: 'SCHEDULED_DCA', state: 'PAUSED', executionMode: 'CONFIRM_EACH_TIME',
+      version: 7, timezone: 'Europe/Lisbon', telegramEnabled: false, schedule: { frequency: 'WEEKLY', time: '10:15', weekday: 3 },
+      editRoute: { asset: 'ETH', network: 'base', kind: 'ROUTE', side: 'BUY', amount: '12', slippageBps: 75 },
+      limits: { maxAmountPerExecution: '15', maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 45, maxSlippageBps: null },
+      action: null, authorizationId: null, condition: null, watch: null, source: null, nextEvaluationAt: null, lastEvaluationAt: null,
+      lastOutcome: null, lastObservation: null, armed: null, attention: null, expiresAt: null, createdAt: '', pending: 0 };
+    f.edit.mockResolvedValue({ ok: true, value: editing });
+    const editor = () => host.render(() => CreateForm({ owner, capabilities, editing, initial: draftOfRule(editing), busy: false, run: async task => (await task()).ok }));
+    change(editor(), 'Name', 'My ETH');
+    await submit(editor()); await submit(editor());
+    expect(textOf(editor())).toContain('Save changes');
+    await submit(editor());
+    expect(f.edit).toHaveBeenCalledExactlyOnceWith(owner, 'original', 7, expect.objectContaining({ name: 'My ETH', action: editing.editRoute,
+      schedule: { ...editing.schedule, timezone: editing.timezone }, limits: editing.limits }), false);
+    expect(f.create).not.toHaveBeenCalled();
   });
   it('rejects invalid amounts using the domain validator, preserving entered data', async () => { await submit(form({ name: 'Bad amount', amount: '-1' })); await submit(form()); expect(textOf(form())).toContain('Check the fields and try again.'); expect(f.create).not.toHaveBeenCalled(); });
   it('creates a notify-only price trigger without claiming execution', async () => {

@@ -1717,3 +1717,13 @@ remains unavailable without the exact ledger entry and grants.
 Deleting the account notification link cascades to its grant. To disable
 reads, revoke the new table privileges. Keep the ledger intact and roll
 back only to builds accepting 47.
+
+### In-place automation edits (0048)
+
+Both histories accept optional 0048 after 0047. Upgrade all readers,
+including web, API and workers, to builds accepting 48 first. Back up
+and run `automation-edits-migrate` with the migration role on schema 47.
+Existing rules keep Telegram delivery enabled subject to the existing
+link and delivery checks. The edit action requires the new column and
+versioned transition guard. No new grants are required. Keep the ledger
+intact and roll back only to builds accepting 48.

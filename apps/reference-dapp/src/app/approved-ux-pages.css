@@ -228,3 +228,5 @@
 .ux-page .wallet-activity-coverage{margin:0;padding-left:18px;color:var(--muted);font-size:12px;display:grid;gap:4px}
 @media(max-width:560px){.ux-page .wallet-activity-row{grid-template-columns:28px minmax(0,1fr)}.ux-page .wallet-activity-icon{width:28px;height:28px}
   .ux-page .wallet-activity-amount{grid-column:2;white-space:normal;overflow-wrap:anywhere}}
+
+.ux-page #import-wallet .ux-menu-list { left: 0; right: auto; }

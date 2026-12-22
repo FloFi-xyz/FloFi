@@ -1493,6 +1493,8 @@ function withDraftReminder(value: CopilotReply, state: CopilotConversation, lang
   const question = state.draft?.question;
   if (!question) return value;
   const a = ASSIST_COPY[language];
+  const justAsked = state.transcript.findLast(entry => entry.role === 'assistant')?.text === COPILOT_TRANSCRIPT.asked + question;
+  if (!justAsked) return value;
   return { ...value, notes: [...value.notes, a.stillOpen(question)], options: [...value.options.filter(option => option !== a.resumeOption).slice(0, 3), a.resumeOption] };
 }
 /** FloFi's explanation of a concept (or of the concept in the user's workflow), from its own copy only. */
@@ -1780,10 +1782,6 @@ function marketExecutionTurn(state: CopilotConversation, text: string, env: Copi
 }
 function assistTurn(state: CopilotConversation, text: string, env: CopilotEnvironment, language: CopilotLanguage, monitoring = false): TurnStart | null {
   const a = ASSIST_COPY[language], draft = state.draft;
-  // "Ok, vamos continuar": FloFi's own open question again, with its buttons. It answers nothing and is not counted as a new question.
-  if (draft?.question && resumeRequest(text) && !contextChange(draft.snapshot, snapshotOf(env)))
-    return { kind: 'LOCAL', reply: reply('CLARIFICATION', a.resumed(draft.question), { options: draft.shown ?? draft.options.map(option => option.label) }),
-      next: aside(state, text, COPILOT_TRANSCRIPT.asked + draft.question, { concept: null }) };
   // An answer to FloFi's open question always wins over an explanation (a slot value is never read as a concept): a value it reads, one of its own
   // buttons ("Across", a saved name, "Arbitrum One"), or a bare amount for an amount question.
   if (draft && (answerDraftField(draft.intent, draft.expected ?? [], text) || [...draft.shown ?? [], ...draft.options.map(option => option.label)].some(label => normalize(label) === normalize(text))
@@ -1893,6 +1891,19 @@ class TrustedFields extends Set<CarriedField> {
 
 // ── Turns ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** Starts a user turn: a local answer (input refused, secret, or a reply to Flofi's own question) or a request for the model. */
+export const DRAFT_DISMISSED = { PT: 'Descartei o pedido pendente.', EN: 'I dismissed the pending request.' } as const;
+
+function dismissesDraft(text: string, state: CopilotConversation): boolean {
+  const words = foldText(text).replace(/[.]+$/, '').trim();
+  const match = /^(?:(?:please|por favor) )?(?:cancel|discard|dismiss|drop|forget|stop|never mind|nevermind|i (?:don t|dont|do not|no longer) want|cancela(?:r)?|cancele|descarta(?:r)?|esquece|desisti|deixa (?:pra|para) la|nao quero mais)(?: (?:the |my |this |that |a |o |meu |essa |esse )?(request|draft|it|that|pedido|rascunho|isso|pool|liquidity|liquidez|swap|troca))?(?: anymore)?(?: please| por favor)?$/.exec(words);
+  if (!match) return false;
+  const target = match[1] ?? '';
+  const subject = foldText([...state.segment, state.draft?.question ?? ''].join(' '));
+  if (/^(pool|liquidity|liquidez)$/.test(target)) return /\b(pool|liquidity|liquidez|lp)\b/.test(subject);
+  if (/^(swap|troca)$/.test(target)) return /\b(swap|troca|trocar)\b/.test(subject);
+  return true;
+}
+
 export function startTurn(current: CopilotConversation, raw: string, env: CopilotEnvironment): TurnStart {
   let state = current;
   // Drop wallet-derived follow-ups before extracting any references for this turn.
@@ -1919,6 +1930,16 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
     ? copilotCopy('PT').secret : m.secret), next: state };
   // Like the secret refusal above, this reply creates nothing and discards nothing: open questions and drafts stay as they were.
   if (requestsPrivacy(text)) return { kind: 'LOCAL', reply: reply('UNSUPPORTED', privacyUnavailable(messageLanguage(text) ?? language)), next: state };
+  if ((state.draft || state.batchQuestion) && dismissesDraft(text, state)) {
+    const said = DRAFT_DISMISSED[messageLanguage(text) ?? language];
+    // Keep the visible log. End the clarification and its model context before any remote interpretation.
+    return { kind: 'LOCAL', reply: reply('ANSWER', said), next: { ...closeSegment(state), marketOrder: null, transcript: [] } };
+  }
+  if (state.draft?.question && resumeRequest(text) && !contextChange(state.draft.snapshot, snapshotOf(env))) {
+    const draft = state.draft;
+    return { kind: 'LOCAL', reply: reply('CLARIFICATION', ASSIST_COPY[language].resumed(state.draft.question), { options: draft.shown ?? draft.options.map(option => option.label) }),
+      next: aside(state, text, COPILOT_TRANSCRIPT.asked + draft.question, { concept: null }) };
+  }
   const catalogQuestion = swapCatalogQuestion(text);
   if (catalogQuestion) return { kind: 'LOCAL', reply: reply('ANSWER',
     swapCatalogAnswer(activeNetworkScope(), catalogQuestion, preferredLanguage(state, env) ?? messageLanguage(text) ?? language)), next: current };

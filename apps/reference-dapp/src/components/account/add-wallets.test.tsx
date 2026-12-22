@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * BUILD-FLOFI-PRIVY-UX-001: "Add your wallets" — EVM and Solana cards with Create wallet and Import key, addresses shown inside their card,
+ * BUILD-FLOFI-PRIVY-UX-001: "Add your wallets" — EVM and Solana cards with Create wallet and no import shortcut, addresses shown inside their card,
  * Continue only once a wallet exists, no informational FloFi Wallet card, and an honest state whenever creating is not possible.
  */
 import { describe, expect, it, vi } from 'vitest';
@@ -22,12 +22,12 @@ const render = (state: AccountState, privy: FloFiPrivy | null = ready) => render
 const EVM = '0x' + '1'.repeat(40), SOL = '7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV';
 
 describe('Add your wallets', () => {
-  it('shows EVM and Solana cards with Create wallet and Import key, and no informational FloFi Wallet card', () => {
+  it('shows EVM and Solana cards with Create wallet and no import shortcut, and no informational FloFi Wallet card', () => {
     const html = render({ availability, account: account([]), privy: null });
     for (const ecosystem of ['evm', 'solana']) {
       const card = html.slice(html.indexOf(`data-ecosystem="${ecosystem}"`), html.indexOf('</section>', html.indexOf(`data-ecosystem="${ecosystem}"`)));
       expect(card).toContain('Create wallet');
-      expect(card).toContain(`href="/onboarding/wallets/import/${ecosystem}"`);
+      expect(card).not.toContain(`href="/onboarding/wallets/import/${ecosystem}"`);
     }
     expect(html).not.toContain('Your wallets open in FloFi Wallet');
     expect(html).not.toContain('data-managed-wallet');

@@ -91,7 +91,8 @@ async function emailSignIn(page: Page, email: string) {
 }
 /** A new account's wallet onboarding: create its Solana wallet, then continue (back to /board after "Board now"). */
 async function createSolanaWalletAndContinue(page: Page) {
-  await expect(page).toHaveURL(/\/onboarding\/wallets$/);
+  await expect(page).toHaveURL(/\/board/);
+  await page.goto('/onboarding/wallets?create=1');
   const card = page.locator('section[data-ecosystem="solana"]'), create = card.getByRole('button', { name: /Create wallet/ });
   await expect.poll(async () => await card.getByRole('group', { name: /Wallet created/ }).count() > 0 || await create.isEnabled()).toBe(true);
   if (await card.getByRole('group', { name: /Wallet created/ }).count() === 0) await create.click();
@@ -336,8 +337,8 @@ test('Now boarding: an example route fills the request; "Board now" signs a list
   await page.getByRole('button', { name: 'Board now' }).click();
   await expect(page).toHaveURL(/\/login\?returnTo=%2Fboard%3Fboard%3D1$/);
   await emailSignIn(page, ANA);
-  // A new account adds its wallet first, then comes back to /board, which checks the list and opens /app.
-  await createSolanaWalletAndContinue(page);
+  // A new account goes directly back to the requested board without wallet setup.
+  await expect(page.getByRole('heading', { name: 'Add your wallets' })).toHaveCount(0);
   await expect(page).toHaveURL(/\/app$/);
   await expect(page.locator('[data-appv2][data-area="chat"] textarea')).toHaveValue(ETH_SOL);
   expect(await events('board_click')).toBe(1);

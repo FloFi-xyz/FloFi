@@ -31,7 +31,8 @@ function ruleOf(row: Row): RuleRecord {
   const binding: Binding | null = row.action_strategy ? { strategy: row.action_strategy as StrategyInput, workflowHash: String(row.action_workflow_hash),
     engineVersion: String(row.engine_version), source: row.source_workflow_id ? { workflowId: String(row.source_workflow_id), workflowHash: String(row.source_workflow_hash),
       version: Number(row.source_workflow_version) } : null } : null;
-  return { ruleId: String(row.rule_id), owner: { namespace: row.owner_namespace as Owner['namespace'], address: String(row.owner_account) }, name: String(row.display_name),
+  return { ...typeof row.telegram_enabled === 'boolean' ? { telegramEnabled: row.telegram_enabled } : {},
+    ruleId: String(row.rule_id), owner: { namespace: row.owner_namespace as Owner['namespace'], address: String(row.owner_account) }, name: String(row.display_name),
     kind: row.kind as RuleRecord['kind'], state: row.state as RuleRecord['state'], executionMode: row.execution_mode === 'DELEGATED_WITH_LIMITS' ? 'DELEGATED_WITH_LIMITS' : 'CONFIRM_EACH_TIME',
     authorizationId: row.authorization_id ? String(row.authorization_id) : null, definition, ...proposal ? { proposal } : {}, binding,
     timezone: String(row.timezone), nextEvaluationAt: maybeDate(row.next_evaluation_at), scheduleCursor: maybeDate(row.schedule_cursor),
@@ -132,6 +133,32 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
     async schemaInstalled() {
       return (await db.query<{ ok: boolean }>(`SELECT to_regclass('automation_rules') IS NOT NULL AND to_regclass('automation_occurrences') IS NOT NULL AS ok`)).rows[0]?.ok === true;
     },
+    editRule: (next, expectedVersion, telegramEnabled, changed, now) => db.transaction(async tx => {
+      const { ruleId, owner, binding: b } = next;
+      // Same lock order as evaluation and approval. Never invalidate a handoff while its owner may be signing.
+      const current = await ownerRule(tx, owner, ruleId, true) ?? refuse('AUTOMATION_NOT_FOUND');
+      if (current.version !== expectedVersion) refuse('AUTOMATION_VERSION_CONFLICT');
+      if (current.telegramEnabled === undefined || current.executionMode !== 'CONFIRM_EACH_TIME' || next.kind !== current.kind ||
+          current.attention || !['ACTIVE', 'PAUSED'].includes(current.state) || current.expiresAt && current.expiresAt <= now) refuse('AUTOMATION_REPLACE_UNSUPPORTED');
+      if (changed && (await tx.query(`SELECT 1 FROM automation_occurrences WHERE tenant_id=$1 AND rule_id=$2
+        AND state='APPROVAL_CREATED' AND expires_at > $3 FOR UPDATE`, [tenantId, ruleId, now])).rowCount) refuse('AUTOMATION_VERSION_CONFLICT');
+      await tx.query("SELECT set_config('flofi.edit_rule', $1, true)", [ruleId]);
+      const row = (await tx.query(`UPDATE automation_rules SET version=version+1, display_name=$3, telegram_enabled=$4,
+        definition=$5::jsonb, timezone=$6, action_strategy=$7::jsonb, action_workflow_hash=$8, engine_version=$9,
+        next_evaluation_at=CASE WHEN NOT $10 THEN next_evaluation_at WHEN state='ACTIVE' THEN $11 ELSE NULL END,
+        schedule_cursor=CASE WHEN $10 THEN $12 ELSE schedule_cursor END,
+        trigger_state=CASE WHEN $13 THEN jsonb_set(trigger_state,'{armed}','null') ELSE trigger_state END,
+        last_observation=CASE WHEN $13 THEN NULL ELSE last_observation END
+        WHERE tenant_id=$1 AND rule_id=$2 RETURNING *`, [tenantId, ruleId, next.name, telegramEnabled,
+        JSON.stringify({ ...next.definition, proposal: current.proposal }), next.timezone, json(b?.strategy), b?.workflowHash ?? null,
+        b?.engineVersion ?? null, changed, next.nextEvaluationAt, next.scheduleCursor, changed && current.kind === 'PRICE_TRIGGER'])).rows[0]!;
+      // A handoff can still reconcile after expiry. Only withdraw proposals that have never been opened.
+      if (changed) await tx.query(`UPDATE automation_occurrences SET state='EXPIRED', decided_at=$3, outcome='AUTOMATION_EDITED'
+        WHERE tenant_id=$1 AND rule_id=$2 AND state='PENDING_OWNER'`, [tenantId, ruleId, now]);
+      await tx.query(`INSERT INTO automation_evaluations (tenant_id,rule_id,at,outcome,detail) VALUES ($1,$2,$3,'AUTOMATION_EDITED',$4::jsonb)`,
+        [tenantId, ruleId, now, JSON.stringify({ version: expectedVersion + 1 })]);
+      return ruleOf(row);
+    }),
     createRule: (rule, now, maxRules, within) => db.transaction(async tx => {
       // One owner's creations serialize, so the cap is exact.
       await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`flofi.automation/${tenantId}/${rule.owner.namespace}/${rule.owner.address}`]);
@@ -307,9 +334,10 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
         ON CONFLICT (tenant_id, kind, dedupe_key) WHERE state IN ('READY', 'LEASED') DO NOTHING`, [tenantId, now, limit, EVALUATE_KIND]);
       return rowCount;
     },
-    evaluate: (ruleId, now, decide) => db.transaction(async tx => {
+    evaluate: (ruleId, now, decide, observedVersion) => db.transaction(async tx => {
       const row = (await tx.query('SELECT * FROM automation_rules WHERE tenant_id = $1 AND rule_id = $2 FOR UPDATE', [tenantId, ruleId])).rows[0];
       if (!row) return { kind: 'SKIPPED', reason: 'NOT_FOUND' } as const;
+      if (observedVersion !== undefined && observedVersion !== Number(row.version)) return { kind: 'SKIPPED', reason: 'EDITED' } as const;
       const rule = await expireRuleIfLapsed(tx, ruleOf(row), now);
       if (rule.state !== 'ACTIVE') return { kind: 'SKIPPED', reason: 'NOT_ACTIVE' } as const;
       if (!rule.nextEvaluationAt || rule.nextEvaluationAt > now) return { kind: 'SKIPPED', reason: 'NOT_DUE' } as const;
@@ -339,7 +367,7 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
           // deliver is never left in the queue. BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): with 0044, the chat linked by the FloFi account
           // that verifiably holds the owner's wallet now counts too (`subscriptions.ts`), saved or signed in with (P06, `HELD_WALLETS`).
           const accounts = await accountLinksAvailable(tx);
-          await tx.query(`INSERT INTO work_items (tenant_id, kind, dedupe_key, run_id, payload, state, available_at)
+          if (rule.telegramEnabled !== false) await tx.query(`INSERT INTO work_items (tenant_id, kind, dedupe_key, run_id, payload, state, available_at)
             SELECT $1, $2, $3, NULL, $4::jsonb, 'READY', now() WHERE EXISTS (SELECT 1 FROM automation_notification_targets t
               JOIN channel_conversations c ON c.tenant_id = t.tenant_id AND c.conversation_id = t.conversation_id
               WHERE t.tenant_id = $1 AND t.owner_namespace = $5 AND t.owner_account = $6 AND t.expires_at > $7 AND c.status = 'ACTIVE')${accounts ? `

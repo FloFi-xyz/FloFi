@@ -397,6 +397,30 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     networkGuard.assertClean();
   });
 
+  test('chat home and Create in Canvas open a single automation without a chat turn', async ({ page, networkGuard }) => {
+    const owner = createTestWallet();
+    await installJourneyWallet(page, [owner], { chain: '0x14a34' });
+    await page.goto('/app');
+    const card = page.locator('.react-flow__node-automation');
+    const home = page.locator('[data-home-automation]');
+    await expect(home).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(home).toBeInViewport();
+    await home.click();
+    await expect(card).toBeVisible();
+    await expect(card).toHaveCount(1);
+    await page.setViewportSize({ width: 1280, height: 850 });
+    const workspace = await proveOwner(page, owner.address);
+    await expect(workspace.getByText('Availability and prices')).toHaveCount(0);
+    await expect(workspace.getByText('Notification settings')).toHaveCount(0);
+    await expect(workspace.getByRole('heading', { name: 'Notifications', exact: true })).toBeVisible();
+    await workspace.getByRole('button', { name: 'Create in Canvas' }).click();
+    await expect(card).toBeVisible();
+    await expect(card).toHaveCount(1);
+    expect((await walletRequests(page)).filter(m => SIGNING.includes(m))).toEqual([]);
+    networkGuard.assertClean();
+  });
+
   /** BUILD-FLOFI-PRODUCT-FIX-009 (P04): the clock on the Canvas is a second way to the one card "Add step" adds, never a second card. */
   test('Canvas Automation card: the clock shortcut opens the one card and brings it into view, on a desktop and on a phone', async ({ page, networkGuard }) => {
     const owner = createTestWallet();

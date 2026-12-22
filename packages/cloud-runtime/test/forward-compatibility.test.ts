@@ -156,12 +156,13 @@ describe('BUILD-DB-COMPAT-001 schema decision rule', () => {
       // BUILD-PRIVACY-008 (P03/P07): an account's Cloak operation journal, sealed in the browser (certificate-0045.pg.test.ts).
       { version: 45, name: 'privacy_journal', sha256: 'af881d90a1b57c34c9087eddb9fe220916323b1d8fc9e5f0b79899e871f7821a' },
       { version: 46, name: 'flight_followups', sha256: 'f3546f1736f729e26caa173ff51d76b94945103bc15dc3d1d358e582d288d539' },
-      { version: 47, name: 'telegram_portfolio_grants', sha256: '401854c14573dd546aac69e62774e3b6da31aa50f2945f973d39478563640ef9' }]);
+      { version: 47, name: 'telegram_portfolio_grants', sha256: '401854c14573dd546aac69e62774e3b6da31aa50f2945f973d39478563640ef9' },
+      { version: 48, name: 'automation_edits', sha256: '623424b2ffd49a3b04010c9ed9fda64f771b2d10309dab73fcd93a5c318dd877' }]);
   });
   it('classifies each FinOps-era certificate prefix and keeps the legacy refusal messages', async () => {
     const shipped = SHIPPED_MIGRATIONS.slice(0, 28);
     const certificate = CERTIFIED_FORWARD_MIGRATIONS.find(c => c.base.version === 28)!;
-    expect(certificate.migrations.map(m => m.version)).toEqual([29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47]);
+    expect(certificate.migrations.map(m => m.version)).toEqual([29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48]);
     expect(schemaCompatibilityState(shipped, shipped)).toBe('exact');
     for (const [index, migration] of certificate.migrations.entries()) {
       const ahead = [...shipped, ...certificate.migrations.slice(0, index + 1)];

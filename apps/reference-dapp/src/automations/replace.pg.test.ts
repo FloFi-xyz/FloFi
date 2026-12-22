@@ -6,6 +6,7 @@
  * 25-rule cap, refused for delegated rules and for rules waiting for a rebind (re-checked under the lock), and the old rule's open proposals
  * withdrawn. The limits stay the same in effect too: the new rule's period counts and cooldown include the replaced rules' occurrences.
  */
+import { readFile } from 'node:fs/promises';
 import { createLogger, createPostgresWorkQueue } from '@defi-workflow-engine/cloud-runtime';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
@@ -275,4 +276,47 @@ describe('replace keeps the same limits: period counts and the cooldown carry ov
     // Each rule's own history is unchanged by the reads.
     expect([await evaluated(a.ruleId), await evaluated(b.ruleId)]).toEqual([['TRIGGERED'], ['TRIGGERED']]);
   }, 15_000);
+});
+
+it('edits in place under the worker lock, preserves history and rejects stale or foreign edits', async () => {
+  const h = automationHarness(t.db), service = h.service();
+  const old = await service.create(OWNER_A, weeklyDca(), 'proposal-1');
+  const input = weeklyDca({ name: 'Updated', schedule: { frequency: 'DAILY', weekday: null, time: '10:00', timezone: 'UTC' } });
+  await expect(service.edit(OWNER_A, old.ruleId, 1, input, true)).rejects.toThrow('AUTOMATION_REPLACE_UNSUPPORTED');
+  await t.db.query(await readFile(new URL('../../../../packages/cloud-runtime/optional-migrations/0048_automation_edits.sql', import.meta.url), 'utf8'));
+  const paused = await service.setState(OWNER_A, old.ruleId, 1, 'PAUSE');
+  await expect(service.edit(OWNER_B, old.ruleId, paused.version, input, true)).rejects.toThrow('AUTOMATION_NOT_FOUND');
+  const save = () => runAutomationOperation(service, OWNER_A, 'edit', [old.ruleId, paused.version, input, false]);
+  const concurrent = await Promise.allSettled([save(), save()]);
+  expect(concurrent.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+  expect(concurrent.find(r => r.status === 'rejected')?.reason.message).toBe('AUTOMATION_VERSION_CONFLICT');
+  const saved = (await service.overview(OWNER_A)).rules[0]!;
+  expect(saved).toMatchObject({ ruleId: old.ruleId, name: 'Updated', state: 'PAUSED', version: 3, timezone: 'UTC', telegramEnabled: false,
+    nextEvaluationAt: null, proposalId: 'proposal-1', schedule: { frequency: 'DAILY' } });
+  await expect(service.edit(OWNER_A, old.ruleId, 3, { ...input, name: '' }, true)).rejects.toThrow();
+  expect(await live()).toBe(1);
+  expect((await history(old.ruleId)).map(e => e.outcome)).toContain('AUTOMATION_EDITED');
+  expect(await service.setState(OWNER_A, old.ruleId, 3, 'RESUME')).toMatchObject({ state: 'ACTIVE', name: 'Updated' });
+  expect(await runAutomationOperation(service, OWNER_A, 'editSchedule', [old.ruleId, 4, FRIDAY])).toMatchObject({
+    ruleId: old.ruleId, version: 5, state: 'ACTIVE', telegramEnabled: false, schedule: FRIDAY.schedule });
+  expect(await h.store.evaluate(old.ruleId, h.now(), async () => { throw new Error('stale observation applied'); }, 4))
+    .toEqual({ kind: 'SKIPPED', reason: 'EDITED' });
+  const price = await service.create(OWNER_A, ethDip());
+  const revised = ethDip({ condition: { ...ethDip().condition, threshold: '2000' }, action: { ...ethDip().action, amount: '25' } });
+  expect(await service.edit(OWNER_A, price.ruleId, 1, revised, true)).toMatchObject({ ruleId: price.ruleId, version: 2,
+    action: { amount: '25' }, condition: { threshold: '2000' }, armed: null });
+  const watch = { version: 1, kind: 'DAILY_WATCH', name: 'Daily', schedule: input.schedule, watch: { assets: ['ETH'] }, expiresAt: null };
+  const morning = await service.create(OWNER_A, watch);
+  expect(await service.edit(OWNER_A, morning.ruleId, 1, { ...watch, watch: { assets: ['BTC', 'ETH'] } }, false))
+    .toMatchObject({ ruleId: morning.ruleId, state: 'ACTIVE', watch: { assets: ['BTC', 'ETH'] }, telegramEnabled: false });
+  const active = await service.create(OWNER_B, weeklyDca());
+  h.set('2026-10-12T08:00:30Z');
+  await dispatch(h);
+  const [pending] = (await service.overview(OWNER_B)).pending;
+  await service.open(OWNER_B, pending!.occurrenceId);
+  await expect(service.edit(OWNER_B, active.ruleId, active.version, input, true)).rejects.toThrow('AUTOMATION_VERSION_CONFLICT');
+  expect(await service.edit(OWNER_B, active.ruleId, active.version, weeklyDca({ name: 'Renamed' }), false))
+    .toMatchObject({ name: 'Renamed', ruleId: active.ruleId });
+  expect((await t.db.query('SELECT state FROM automation_occurrences WHERE occurrence_id=$1', [pending!.occurrenceId])).rows[0])
+    .toEqual({ state: 'APPROVAL_CREATED' });
 });

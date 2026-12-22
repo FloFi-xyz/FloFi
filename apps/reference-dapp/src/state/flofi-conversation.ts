@@ -1956,7 +1956,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
           ...awaiting ? { awaitingAmount: awaiting } : {} });
         // P08: the agent's own free-text question about a payment it holds (a network, which recipients) is FloFi's open question too, so it is kept
         // with the conversation and reopened with it.
-        if (reply.kind === 'CLARIFICATION' || copilot.holdsRequest?.()) markAsked(before);
+        if (reply.kind === 'CLARIFICATION' || copilot.drafting() || copilot.holdsRequest?.()) markAsked(before);
         if (reply.offer) append(scope, { role: 'ai', text: reply.offer.text, options: reply.offer.options });
         return;
       }

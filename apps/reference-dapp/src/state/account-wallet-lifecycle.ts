@@ -152,7 +152,7 @@ export async function initializeAccountWallets(deps: LifecycleDeps): Promise<Pic
     }
   }
   if (!live()) return STALE;
-  await bounded(deps.refresh(), LIFECYCLE_STEP_TIMEOUT_MS, 'WALLET_OPERATION_TIMEOUT').catch(() => undefined);
+  await bounded(deps.refresh(), LIFECYCLE_STEP_TIMEOUT_MS, 'WALLET_OPERATION_TIMEOUT').catch(() => { failure ??= 'ACCOUNT_WALLET_SAVE_FAILED'; });
   const known = primary ? { primary } : {};
   return failure ? { status: 'failed', code: failure, provisioned, ...known } : { status: 'ready', code: null, provisioned, ...known };
 }

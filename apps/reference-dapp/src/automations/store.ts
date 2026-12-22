@@ -30,6 +30,7 @@ export type Attention = 'WORKFLOW_CHANGED' | 'STRATEGY_STALE';
  */
 export type ExecutionMode = 'CONFIRM_EACH_TIME' | 'DELEGATED_WITH_LIMITS';
 export type RuleRecord = {
+  readonly telegramEnabled?: boolean;
   /** Immutable Chat proposal identity and input digest. A schedule replacement is a different creation. */
   readonly proposal?: { readonly id: string; readonly digest: string };
   readonly ruleId: string; readonly owner: Owner; readonly name: string; readonly kind: AutomationKind; readonly state: RuleState;
@@ -78,12 +79,13 @@ export type EvaluationCommit = {
   readonly occurrence?: NewOccurrence | null; readonly evaluations: readonly NewEvaluation[];
 };
 export type EvaluationResult =
-  | { readonly kind: 'SKIPPED'; readonly reason: 'NOT_FOUND' | 'NOT_ACTIVE' | 'NOT_DUE' }
+  | { readonly kind: 'SKIPPED'; readonly reason: 'NOT_FOUND' | 'NOT_ACTIVE' | 'NOT_DUE' | 'EDITED' }
   | { readonly kind: 'COMMITTED'; readonly rule: RuleRecord; readonly occurrence: OccurrenceRecord | null; readonly duplicate: boolean };
 
 export interface AutomationStore {
   // ── Owner operations ─────────────────────────────────────────────────────────────────────────────────────────────────────
   /** A new ACTIVE rule; `AUTOMATION_RULE_LIMIT` past `maxRules` non-archived rules for the owner. */
+  readonly editRule: (rule: NewRule, expectedVersion: number, telegramEnabled: boolean, changed: boolean, now: Date) => Promise<RuleRecord>;
   readonly createRule: (rule: NewRule, now: Date, maxRules: number, within?: (tx: Queryable, rule: RuleRecord) => Promise<void>) => Promise<RuleRecord>;
   readonly listRules: (owner: Owner) => Promise<readonly RuleRecord[]>;
   readonly getRule: (owner: Owner, ruleId: string) => Promise<RuleRecord | null>;
@@ -124,7 +126,7 @@ export interface AutomationStore {
   /** Inserts one `automation.evaluate` work item per ACTIVE rule due at `now` (deduplicated by rule and due time); returns the count. */
   readonly enqueueDue: (now: Date, limit: number) => Promise<number>;
   /** One evaluation under the rule's row lock (see the module comment). `decide` must only use `reads` for database access. */
-  readonly evaluate: (ruleId: string, now: Date, decide: (rule: RuleRecord, reads: EvaluationReads) => Promise<EvaluationCommit>) => Promise<EvaluationResult>;
+  readonly evaluate: (ruleId: string, now: Date, decide: (rule: RuleRecord, reads: EvaluationReads) => Promise<EvaluationCommit>, observedVersion?: number) => Promise<EvaluationResult>;
   /** Open occurrences past their expiry become EXPIRED; rules past their `expires_at` become EXPIRED. Returns the counts. */
   readonly expireLapsed: (now: Date, limit: number) => Promise<{ readonly occurrences: number; readonly rules: number }>;
   /** APPROVAL_CREATED occurrences (oldest update first) whose handoff state the scheduler should look at. */

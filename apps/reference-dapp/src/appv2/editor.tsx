@@ -456,7 +456,7 @@ export function EditorArea({ view, title }: { view: ShellView; title: string }) 
         <div className={styles.headActions} inert={open}>
           {/* The Canvas's own Save, where its result is shown (the Create stage). */}
           {!privateMode && view.tab === 'Build' && <button type="button" className={styles.pill} onClick={save}>{tr('Save plan')}</button>}
-          {!(privateMode && privateLanding) && <button ref={opener} type="button" className={styles.pill} aria-expanded={open} data-layout-toggle="" disabled={privateMode && privateRunning} onClick={show}><Icon size={16}>{paths.canvas}</Icon>{tr('Open canvas')}</button>}
+          {!(privateMode && privateLanding) && <button ref={opener} type="button" data-open-canvas="" className={styles.pill} aria-expanded={open} data-layout-toggle="" disabled={privateMode && privateRunning} onClick={show}><Icon size={16}>{paths.canvas}</Icon>{tr('Open canvas')}</button>}
           {privateMode && PrivateEntry && <Suspense fallback={null}><PrivateEntry header/></Suspense>}
         </div>
         {/* Beside the Canvas: collapses the conversation (presentation only; it stays mounted, and the Canvas takes the room). */}

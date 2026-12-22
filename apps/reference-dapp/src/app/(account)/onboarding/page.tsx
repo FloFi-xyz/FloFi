@@ -3,4 +3,4 @@
 import { redirect } from 'next/navigation';
 
 export const dynamic = 'force-dynamic';
-export default function OnboardingPage() { redirect('/onboarding/wallets'); }
+export default function OnboardingPage() { redirect('/app'); }

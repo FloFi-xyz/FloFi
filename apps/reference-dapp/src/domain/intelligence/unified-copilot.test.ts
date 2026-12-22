@@ -11,7 +11,7 @@ import { setActiveNetworkScope } from '../network-scope';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from './intelligence.test-harness';
 import { SAVED_RECIPIENT_MARKER, savedRecipientLabel, type SavedRecipient } from '../saved-recipients';
 import { FIXTURE } from '../copilot-test-fixtures';
-import { automationCreated } from '../copilot-conversation';
+import { automationCreated, restorableCopilot, restoredCopilot, startTurn } from '../copilot-conversation';
 
 beforeAll(registerFixtureCatalogs);
 afterAll(() => { resetNetworkCatalogs(); setActiveNetworkScope(null); });
@@ -66,6 +66,25 @@ describe('Journey A — conversational swap with typos', () => {
 });
 
 describe('Journey B — DeFi education during authoring', () => {
+  it.each(['não quero mais a pool', 'cancel the pool', 'discard my request', 'deixa pra lá'])('closes the pending request locally on %s', words => {
+    const s = mainnet('PT');
+    s.say('quero trocar ETH por USDC para a pool', intent.action(act.swap({ network: 'ARBITRUM', inputAsset: 'ETH', outputAsset: 'USDC' }), 'PT'));
+    expect(s.state.draft).toBeTruthy();
+    expect(s.say(words)!.options).toEqual([]);
+    expect(s.state).toMatchObject({ draft: null, segment: [], transcript: [] });
+    expect(s.say('O que é slippage?')!.options).not.toContain('Continuar meu pedido');
+  });
+  it('reopens an aside with one draft and drops its restore payload on agent cancellation', () => {
+    const s = mainnet('EN');
+    s.say('swap ETH to USDC on Arbitrum One', intent.action(act.swap({ network: 'ARBITRUM', inputAsset: 'ETH', outputAsset: 'USDC' })));
+    s.say('What is slippage?');
+    const saved = restoredCopilot(restorableCopilot(s.state));
+    expect(saved).not.toBeNull();
+    const cancelled = startTurn(saved!.state, 'I don’t want the swap anymore', { ...s.env(), agent: true });
+    if (cancelled.kind !== 'LOCAL') throw new Error('cancellation left the client');
+    expect(restorableCopilot(cancelled.next)).toBeNull();
+    expect(cancelled.next.marketOrder).toBeNull();
+  });
   it('explains slippage, then more simply, keeps the open swap, and "agora continua o swap" resumes it with every value kept', () => {
     const s = mainnet('PT');
     const asked = s.say('quero trocar ETH por USDC na Arbitrum One', intent.action(act.swap({ network: 'ARBITRUM', inputAsset: 'ETH', outputAsset: 'USDC' }), 'PT'))!;
@@ -77,6 +96,8 @@ describe('Journey B — DeFi education during authoring', () => {
     expect(explained.notes).toContain(`Seu pedido continua aberto — ${question}`);
     expect(explained.options).toContain('Continuar meu pedido');
     const simpler = s.say('Não entendi.')!;
+    expect(simpler.options).not.toContain('Continuar meu pedido');
+    expect(simpler.notes).not.toContain(`Seu pedido continua aberto — ${question}`);
     expect(simpler.text).toMatch(/^Slippage é o quanto o preço pode mudar/);
     expect(s.say('Me dá um exemplo')!.text).toMatch(/^Exemplo ilustrativo/);
     // No model was called for any of these, and the draft is exactly the one FloFi asked about.
