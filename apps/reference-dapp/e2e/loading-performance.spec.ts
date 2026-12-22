@@ -14,7 +14,7 @@ import { writeFileSync, mkdirSync } from 'node:fs';
 import type { Request } from '@playwright/test';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet.ts';
 import { assertAutomationHarness } from './automation-fixtures';
-import { test, expect, proveConnectedEvmWallet } from './fixtures';
+import { test, expect, expectAutomationSession } from './fixtures';
 import { installJourneyWallet } from './journey-fixtures';
 
 const SAMPLES = 5;
@@ -34,7 +34,7 @@ test.describe('loading performance (measurement)', () => {
     await installJourneyWallet(page, [owner], { chain: '0x14a34' });
     await page.goto('/app/automations');
     const workspace = page.getByRole('region', { name: 'Automations', exact: true });
-    await proveConnectedEvmWallet(page, workspace, owner.address);
+    await expectAutomationSession(page, workspace, owner.address);
     const useful = workspace.getByRole('heading', { name: 'Create an automation', exact: true });
     await expect(useful).toBeVisible({ timeout: 30_000 });
     const automations: { ms: number; structureMs: number; automationGets: number; ownerReads: number; reads: string[]; serverActions: number }[] = [];

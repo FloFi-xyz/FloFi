@@ -1704,3 +1704,16 @@ missing command. Repeating an installed command verifies history and does
 nothing. Never modify a ledger entry. Neither old binary accepts 46. Upgrade all
 readers first. Use the [011 runbook](../builds/BUILD-PRIVACY-011.md) for grants,
 backups and recovery. The combined privilege policy requires 46.
+
+### Telegram portfolio grants (0047)
+
+Both histories above accept the same optional 0047 after convergence.
+Upgrade all database readers to a build accepting 47 first. Back up,
+then run `telegram-portfolio-migrate` with the existing migration role
+on schema 46. Run the updated privilege policy to grant the runtime
+SELECT, INSERT and DELETE on `telegram_portfolio_grants`. The table
+starts empty. No existing table or authorization changes. The feature
+remains unavailable without the exact ledger entry and grants.
+Deleting the account notification link cascades to its grant. To disable
+reads, revoke the new table privileges. Keep the ledger intact and roll
+back only to builds accepting 47.

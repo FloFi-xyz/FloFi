@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
 import { decideTurn, freshState } from '../src/channels/core/conversation';
-import { test, expect, proveConnectedEvmWallet, readWorkflowIr } from './fixtures';
+import { test, expect, expectAutomationSession, readWorkflowIr } from './fixtures';
 import { installJourneyWallet, switchAccount, walletRequests } from './journey-fixtures';
 import { addStep, openV2Canvas, revealCanvas } from './app-origin';
 import { assertAutomationHarness, query } from './automation-fixtures';
@@ -287,7 +287,7 @@ test('Base recurring purchase links a Swap, creates once and stays with its wall
   await installJourneyWallet(page, [owner, other], { chain: '0x2105' });
   await page.goto('/app/automations');
   const workspace = page.getByRole('region', { name: 'Automations', exact: true });
-  await proveConnectedEvmWallet(page, workspace, owner.address);
+  await expectAutomationSession(page, workspace, owner.address);
   await expect(workspace).toContainText('Wallet session verified');
   await page.route('**/api/build-estimate', route => route.fulfill({ json: { ok: false, code: 'ESTIMATE_UNAVAILABLE' } }));
   const signatures = async () => (await walletRequests(page)).filter(m => /send|sign/i.test(m));
@@ -341,9 +341,9 @@ test('Base recurring purchase links a Swap, creates once and stays with its wall
   await switchAccount(page, other.address);
   await expect(page.locator('[data-menu-trigger]')).toContainText(new RegExp(other.address, 'i'));
   await expect(page.getByRole('button', { name: 'Cancel automation' })).toHaveCount(0);
-  await page.getByRole('link', { name: 'Automations', exact: true }).click();
   expect(await signatures()).toEqual([]);
-  await proveConnectedEvmWallet(page, workspace, other.address);
+  await page.getByRole('link', { name: 'Automations', exact: true }).click();
+  await expectAutomationSession(page, workspace, other.address);
   await expect(workspace).toContainText('Wallet session verified');
   // Its own list has loaded (and is empty) before the owner's rule is looked for.
   await expect(workspace).toContainText('No automations yet. Choose a routine above.');

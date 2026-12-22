@@ -35,7 +35,7 @@ type Env = Readonly<Record<string, string | undefined>>;
 type Seams = { readonly principals?: () => Promise<readonly WalletPrincipal[]>; readonly transport?: typeof fetch; readonly env?: Env;
   /** P06: the verified FloFi account session's id (tests inject it). */ readonly account?: () => Promise<string | null> };
 /** BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): the operations that read or change the account-level Telegram link. */
-const ACCOUNT_OPERATIONS: ReadonlySet<string> = new Set(['overview', 'create', 'open', 'prepareWatch', 'telegramLinkCode', 'telegramUnlink']);
+const ACCOUNT_OPERATIONS: ReadonlySet<string> = new Set(['overview', 'create', 'open', 'prepareWatch', 'telegramLinkCode', 'telegramUnlink', 'telegramPortfolio']);
 /**
  * The FloFi account of this request's verified session (sealed HttpOnly cookie + unrevoked server record), or null: never an argument, never a
  * wallet, and never inside the embedded approval route, whose wallet authority stays isolated from the account.

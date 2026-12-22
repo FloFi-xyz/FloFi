@@ -157,7 +157,7 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: certificate for 0033 wor
     // BTC-NATIVE-001 (intentional): the same certificate was extended with 0040 (anchor §32, certificate-0040.pg.test.ts).
     expect(CERTIFICATE.migrations.map(m => [m.version, m.name])).toEqual([[29, 'finops_ledger'], [30, 'finops_sync'], [31, 'position_history_purge'],
       [32, 'single_step_runs'], [33, 'workflow_run_purge'], [34, 'developer_project_ownership'], [35, 'studio_integrations'], [36, 'studio_certification'], [37, 'execution_origins_platform_fees'],
-      [38, 'platform_fee_authorizations'], [39, 'lending_history_purge'], [40, 'bitcoin_recipients'], [41, 'bitcoin_wallet_links'], [42, 'conversation_history'], [43, 'transfer_messages'], [44, 'account_notification_links'], [45, 'privacy_journal'], [46, 'flight_followups']]);
+      [38, 'platform_fee_authorizations'], [39, 'lending_history_purge'], [40, 'bitcoin_recipients'], [41, 'bitcoin_wallet_links'], [42, 'conversation_history'], [43, 'transfer_messages'], [44, 'account_notification_links'], [45, 'privacy_journal'], [46, 'flight_followups'], [47, 'telegram_portfolio_grants']]);
     expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#39-certificate-0046-convergence');
     const m33 = await fixture(33);
     expect(m33.sha256).toBe(SHA_0033);

@@ -24,7 +24,7 @@ import type { SchedulePatchView } from './views.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 export const AUTOMATION_OPERATIONS = Object.freeze(['overview', 'create', 'setState', 'rebind', 'history', 'open', 'dismiss', 'prepareWatch', 'telegramLinkCode',
-  'telegramUnlink', 'replace'] as const);
+  'telegramUnlink', 'telegramPortfolio', 'replace'] as const);
 export type AutomationOperation = (typeof AUTOMATION_OPERATIONS)[number];
 export const isAutomationOperation = (value: unknown): value is AutomationOperation => typeof value === 'string' && (AUTOMATION_OPERATIONS as readonly string[]).includes(value);
 /**
@@ -98,6 +98,9 @@ export async function runAutomationOperation(service: AutomationService, owner: 
         ...r!.quote ? { quote: r!.quote } : {}, ...r!.recipient ? { recipient: r!.recipient } : {} }, account);
       return { command: prepared.command, summary: prepared.summary };
     }
+    case 'telegramPortfolio':
+      arity(2);
+      return service.telegramPortfolio(owner, account, id(args[0]), typeof args[1] === 'boolean' ? args[1] : invalid());
     case 'telegramLinkCode': arity(0); return service.telegramLinkCode(owner, account);
     case 'telegramUnlink': arity(0); return service.telegramUnlink(owner, account);
   }

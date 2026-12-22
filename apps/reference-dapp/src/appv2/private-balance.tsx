@@ -26,7 +26,7 @@ import { Icon, paths } from './icons';
 import { TokenBrandIcon } from '../components/brand-icon';
 import picker from './asset-picker.module.css';
 import entryStyles from './private-entry.module.css';
-import { useKeptPortfolio } from './portfolio-store';
+import { revalidatePortfolio, useKeptPortfolio } from './portfolio-store';
 import { holdingsOn } from './picker-balances';
 import { usePrivateOperationRunning } from '../privacy/activity';
 import { useDepositWallet } from './private-deposit-wallet';
@@ -906,6 +906,7 @@ export function OperationReview({ plan, language, onDone, beforeSign, onCancel, 
       const settled = await executeCloak(plan, measure);
       measure();
       if (settled.state === 'FAILED') await release?.().catch(() => undefined);
+      if (settled.state === 'FINALIZED') revalidatePortfolio();
       setRecord(settled); setStage('done'); onDone(settled);
     } catch (cause) {
       const code = cause instanceof Error ? cause.message : 'CLOAK_UNAVAILABLE';
@@ -1139,6 +1140,7 @@ export function BatchComposer({ language, initialLines = '', initialAsset = 'USD
       const results = await executeCloakBatch(batch, (index, record) => { setRunning(record ? null : index); setOutcomes(current => { const next = [...current]; next[index] = record; return next; }); });
       setOutcomes(results);
       // Even if the first leg fails, History owns the recovery. Never reopen the scheduled batch.
+      if (results.some(record => record?.state === 'FINALIZED')) revalidatePortfolio();
       setPaid(results.filter(record => record?.state === 'FINALIZED').length);
       if (results.length === batch.plans.length && results.every(r => r?.state === 'FINALIZED')) onFinalized?.();
     }

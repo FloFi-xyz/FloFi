@@ -79,6 +79,8 @@ export type WalletPortfolioSeams = {
   readonly budgetMs?: number;
   /** Result cache (default: the process cache for the process environment; none for any other environment). */
   readonly cache?: PortfolioCache | null;
+  /** Only after public read admission, invalidate pre-settlement balances. */
+  readonly settled?: boolean;
 };
 
 // ── Input ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -461,7 +463,9 @@ async function readSnapshot(accounts: readonly PortfolioAccount[], env: Env, sea
     mocked: networks.some(network => network.status === 'READ' && network.provenance === 'MOCKED') || holdings.some(holding => holding.price?.source === 'FIXTURE') };
 }
 
-const processCache: PortfolioCache = new Map();
+// The dashboard route and chat server actions can live in separate bundles of one process.
+const shared = globalThis as unknown as Record<symbol, PortfolioCache | undefined>;
+const processCache: PortfolioCache = shared[Symbol.for('flofi.wallet-portfolio.cache')] ??= new Map();
 const processClients = new Map<string, unknown>();
 /** The process environment's clients are shared (their pacing then bounds every concurrent read); any other environment gets its own. */
 function sharedClient<T>(env: Env, key: string, create: () => T): T {
@@ -486,6 +490,14 @@ export async function readWalletPortfolio(input: { readonly evm: string | null; 
   const cache = seams.cache !== undefined ? seams.cache : env === process.env ? processCache : null;
   if (!cache) return readSnapshot(accounts, env, seams);
   const key = accounts.map(account => `${account.ecosystem}:${account.address}`).join('|'), at = Date.now();
+  if (seams.settled) {
+    // The same account can be queried by itself (Chat), or as part of a wallet set.
+    // Replace every overlapping entry. Earlier in-flight reads cannot repopulate it.
+    const affected = new Set(key.split('|'));
+    for (const cached of cache.keys()) {
+      if (cached.split('|').some(account => affected.has(account))) cache.delete(cached);
+    }
+  }
   const hit = cache.get(key);
   if (hit && at - hit.at < hit.ttlMs) return hit.value;
   const value = readSnapshot(accounts, env, seams);

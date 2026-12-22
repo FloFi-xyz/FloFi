@@ -258,6 +258,10 @@
       "path": "apps/reference-dapp/src/channels/route-discovery.test.ts",
       "stage": "unit"
     },
+    "app.channels.telegram.portfolio": {
+      "path": "apps/reference-dapp/src/channels/telegram/portfolio.test.ts",
+      "stage": "unit"
+    },
     "app.channels.telegram.learning.pg": {
       "path": "apps/reference-dapp/src/channels/telegram/learning.pg.test.ts",
       "stage": "postgres"
@@ -5676,6 +5680,7 @@
         "apps/reference-dapp/src/channels/telegram/admin.ts",
         "apps/reference-dapp/src/channels/telegram/config.ts",
         "apps/reference-dapp/src/channels/telegram/handler.ts",
+        "apps/reference-dapp/src/channels/telegram/portfolio.ts",
         "apps/reference-dapp/src/channels/telegram/render.ts",
         "apps/reference-dapp/src/channels/telegram/transport.ts",
         "apps/reference-dapp/src/channels/telegram/webhook.ts",
@@ -5696,6 +5701,7 @@
         "app.channels.core.delivery",
         "app.channels.core.workflow",
         "app.channels.route-discovery",
+        "app.channels.telegram.portfolio",
         "app.channels.telegram.learning.pg",
         "app.channels.telegram.workflow.pg",
         "app.channels.whatsapp.journey.pg",
@@ -5809,7 +5815,8 @@
         "packages/cloud-runtime/optional-migrations/0043_transfer_messages.sql",
         "packages/cloud-runtime/optional-migrations/0044_account_notification_links.sql",
         "packages/cloud-runtime/optional-migrations/0045_privacy_journal.sql",
-        "packages/cloud-runtime/optional-migrations/0045_flight_followups.sql"
+        "packages/cloud-runtime/optional-migrations/0045_flight_followups.sql",
+        "packages/cloud-runtime/optional-migrations/0047_telegram_portfolio_grants.sql"
       ],
       "suites": [
         "app.learning.automatic",

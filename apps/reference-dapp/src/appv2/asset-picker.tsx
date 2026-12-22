@@ -27,6 +27,8 @@ import { marketAssetIdentity, type MarketAssetIdentity } from '../domain/market-
 import { Icon, paths } from './icons';
 import { PreviewProvider, useMarketPreview, usePreviewBind } from './market-preview';
 import styles from './asset-picker.module.css';
+import { useTokenSearch } from '../state/automation-tokens';
+import { unavailableText } from '../domain/market-intelligence-chat';
 import { useKeptPortfolio } from './portfolio-store';
 import { balanceText, holdingRef, holdingsOn, orderByBalance, type PickerHoldings } from './picker-balances';
 
@@ -106,6 +108,25 @@ function Rows({ rows, label, network }: { rows: readonly Row[]; label: string; n
 }
 function Status({ children }: { children: ReactNode }) { return <p className={styles.status} role="status">{children}</p>; }
 
+function DiscoveryRows({ view, query, balances, shown, tr }: { view: AssetPickerView; query: string; balances: Balances; shown: readonly (string | null)[]; tr: Translate }) {
+  const discovery = view.discovery!;
+  const search = useTokenSearch(discovery.network, query);
+  if (search.status === 'loading') return <Status>{tr('Searching tokens…')}</Status>;
+  if (search.status === 'unavailable') return <Status>{unavailableText(search.code, balances.language)}{' '}
+    <button type="button" className={styles.retry} onClick={search.retry}>{tr('Try again')}</button></Status>;
+  const known = new Set(shown.map(address => discovery.network === 'solana' ? address : address?.toLowerCase()));
+  const matches = search.matches.filter(({ token }) => !known.has(token.mint) && discovery.accept(token));
+  if (!matches.length) return shown.length ? null : <Status>{tr('No token matches this search.')}</Status>;
+  const held = ({ token }: (typeof matches)[number]) => heldOf(balances, token.mint, false);
+  return <Rows network={view.network} label={tr('Tokens found')} rows={orderByBalance(matches, held).map(match => {
+    const { token, name } = match, symbol = token.symbol ?? tr('Token');
+    return { key: token.mint, name, symbol, address: token.mint, selected: view.selectedReference === `${token.mint}@${token.decimals}`,
+      identity: previewIdentity(view.network, token.mint, token.decimals, false), balance: rowBalance(held(match), balances),
+      mark: <TokenBrandIcon symbol={symbol} network={view.network} address={token.mint}/>,
+      choose: () => { discovery.choose(token); view.collapse(); } };
+  })}/>;
+}
+
 /** A network's validated catalog, through the existing search (`useAssetSearch`): its results, states and total. */
 function CatalogList({ view, chain, query, choose, tr, balances }: { view: AssetPickerView; chain: string; query: string; choose(asset: CanonicalAsset): void; tr: Translate;
   balances: Balances }) {
@@ -120,6 +141,8 @@ function CatalogList({ view, chain, query, choose, tr, balances }: { view: Asset
   const results = orderByBalance([...extra, ...found], held);
   const plain = plainNetwork(view.network), stocks = view.kind === 'stocks';
   const selected = view.selectedReference ?? view.symbol;
+  const discovery = view.discovery && query.trim().length >= 2 ? <DiscoveryRows view={view} query={query} balances={balances} shown={results.map(a => a.address)} tr={tr}/> : null;
+  if (!results.length && discovery) return discovery;
   if (status === 'loading' || status === 'idle') return <Status>{stocks ? tr('Loading Robinhood Stock Tokens…') : tr('Loading {0} tokens…', plain)}</Status>;
   if (status === 'unavailable') return <Status>{stocks ? tr('Robinhood Stock Tokens are unavailable right now.') : tr('{0} tokens are unavailable right now.', plain)}{' '}
     <button type="button" className={styles.retry} onClick={event => { retrySearchField(null, event.currentTarget)?.focus(); retry(); }}>{tr('Try again')}</button></Status>;
@@ -129,6 +152,7 @@ function CatalogList({ view, chain, query, choose, tr, balances }: { view: Asset
       name: assetDisplayName(asset), address: asset.address, selected: assetSelected(asset, selected), choose: () => choose(asset),
       identity: previewIdentity(view.network, asset.address, asset.decimals, asset.kind === 'NATIVE'), balance: rowBalance(held(asset), balances),
       mark: <TokenBrandIcon symbol={asset.symbol} network={chain} address={asset.address ?? undefined}/> }))}/>
+    {discovery}
     {!query.trim() && total > results.length && <p className={styles.note}>{stocks ? tr('{0} Stock Tokens · type to search', total) : tr('{0} tokens · type to search', total)}</p>}
   </>;
 }
@@ -141,6 +165,8 @@ function SolanaList({ view, query, choose, tr, balances }: { view: AssetPickerVi
     .filter(token => (!accept || accept(token)) && held(token) && !found.some(result => result.native === token.native && result.mint === token.mint)) : [];
   const results = orderByBalance([...extra, ...found], held);
   const selected = view.selectedReference ?? view.symbol;
+  const discovery = view.discovery && query.trim().length >= 2 ? <DiscoveryRows view={view} query={query} balances={balances} shown={results.map(a => a.native ? null : a.mint)} tr={tr}/> : null;
+  if (!results.length && discovery) return discovery;
   if (status === 'loading') return <Status>{tr('Loading {0} tokens…', view.network)}</Status>;
   // Re-review (protocol-integrations 1): "Try again" leaves the page as the catalog is read again; focus goes to the selector's search field.
   if (status === 'unavailable') return <Status>{tr('{0} tokens are unavailable right now.', view.network)} <button type="button" className={styles.retry}
@@ -153,6 +179,7 @@ function SolanaList({ view, query, choose, tr, balances }: { view: AssetPickerVi
       mark: token.logoUrl && !hasRegisteredMark(SOLANA_MAINNET_CHAIN, token.native ? null : token.mint) ? <ProviderLogo mark={{ kind: 'logo', src: token.logoUrl, fallback: { kind: 'monogram', text: token.symbol.slice(0, 2), hue: 160 } }}/>
         : <TokenBrandIcon symbol={token.symbol} network={SOLANA_MAINNET_CHAIN} address={token.native ? undefined : token.mint}/> }))}/>
       : <Status>{tr('No token matches this search.')}</Status>}
+    {discovery}
     {catalog && catalog.excludedRecords > 0 && <p className={styles.note}>{tr('{0} entries excluded because display metadata is incomplete.', catalog.excludedRecords)}</p>}
     {catalog && !query.trim() && <p className={styles.note}>{tr('{0} tokens · type to search', catalog.assets.length)}</p>}
   </>;

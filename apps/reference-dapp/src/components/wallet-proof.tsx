@@ -74,6 +74,7 @@ export function useWalletProof(namespace: Namespace | null, chain: SolanaWalletC
   const [wallet, setWalletState] = useState<{ readonly key: string; readonly name: string } | null>(null);
   const walletRef = useRef<{ readonly key: string; readonly name: string } | null>(null);
   const setWallet = (value: { readonly key: string; readonly name: string }) => { walletRef.current = value; setWalletState(value); };
+  const [proofRevision, setProofRevision] = useState(0);
   const requestLock = useRef(false), namespaceRef = useRef(namespace); namespaceRef.current = namespace;
   const origin = useRef<object>({});
   const embedded = typeof window !== 'undefined' && window.location?.pathname === '/mcp/approve';
@@ -99,6 +100,9 @@ export function useWalletProof(namespace: Namespace | null, chain: SolanaWalletC
   const [checked, setChecked] = useState<string | null>(null), checkedRef = useRef<string | null>(null);
   const checking = namespace !== null && checked !== scope;
   const matches = (account: string, selected: string | null) => !selected || sameWallet(namespace, account, selected);
+  // A connected automation owner can change during the challenge or while a wallet prompt is open.
+  const authority = namespace === 'eip155' ? evm?.revision : solana?.session;
+  const authorityRef = useRef(authority); authorityRef.current = authority;
   const refresh = useCallback(async () => {
     const current = ++epoch.current;
     const bound = setTimeout(() => { if (scopeRef.current === scope) { checkedRef.current = scope; setChecked(scope); } }, PROOF_CHECK_TIMEOUT_MS);
@@ -153,7 +157,7 @@ export function useWalletProof(namespace: Namespace | null, chain: SolanaWalletC
       // BUILD-CHAT-LEARNING-002: a newly proven wallet changes whose Copilot memory applies; the Copilot reloads its learning context.
       if (accepted) {
         ++epoch.current;
-        setProven(accepted); setProvenNamespace(requestedNamespace); checkedRef.current = scopeRef.current; setChecked(scopeRef.current);
+        setProofRevision(value => value + 1); setProven(accepted); setProvenNamespace(requestedNamespace); checkedRef.current = scopeRef.current; setChecked(scopeRef.current);
         window.dispatchEvent(new Event(LEARNING_CHANGED));
         // BUILD-CLOAK-AUTHORIZATION-HOTFIX-001 (P01): the proven public address, so a listener can tell a wallet proving itself again from another one.
         window.dispatchEvent(new CustomEvent(WALLET_PROOF_CHANGED, { detail: { namespace: requestedNamespace, origin: origin.current, account: accepted } }));
@@ -171,7 +175,7 @@ export function useWalletProof(namespace: Namespace | null, chain: SolanaWalletC
     }
   }
   /** `another`: the owner asked to prove a different wallet, so the selector opens even when one is connected. */
-  const proveEvm = (another = false) => run(async () => {
+  const proveEvm = (another = false, guard?: () => void) => run(async () => {
     let account = another ? null : evm?.account ?? null, provider: EvmProvider | null = null;
     if (!account) {
       const choice = await selector.choose({ ecosystems: ['evm'], title: 'Choose a wallet to prove ownership' });
@@ -184,20 +188,26 @@ export function useWalletProof(namespace: Namespace | null, chain: SolanaWalletC
         account = Array.isArray(accounts) && typeof accounts[0] === 'string' ? accounts[0].toLowerCase() : null;
       }
     }
-    else if (evm?.provider) setWallet({ key: evm.provider.key, name: evm.provider.name });
+    else if (evm?.provider) {
+      setWallet({ key: evm.provider.key, name: evm.provider.name });
+      if (guard) provider = evm.providerRef;
+    }
     provider ??= injected();
     if (!account || !provider) throw new Error('EVM_WALLET_NOT_FOUND');
     const chainId = await provider.request({ method: 'eth_chainId' });
     if (typeof chainId !== 'string') throw new Error('EVM_WALLET_NOT_FOUND');
     const { message } = unwrap(await walletSignInChallenge(account, Number.parseInt(chainId, 16), ...proofContext));
+    guard?.();
     const signature = await provider.request({ method: 'personal_sign', params: [utf8Hex(message), account] });
     if (typeof signature !== 'string') throw new Error('WALLET_SIGNATURE_INVALID');
+    guard?.();
     const verified = unwrap(await walletSignIn(account, Number.parseInt(chainId, 16), signature, ...proofContext));
+    guard?.();
     if (verified.expiresAt && namespaceRef.current === namespace && matches(verified.account, connectedRef.current)) setExpiresAt(Date.parse(verified.expiresAt));
     if (embedded && (await walletSessionStatus())?.account !== verified.account) throw new Error('EMBEDDED_WALLET_SESSION_UNAVAILABLE');
     return verified.account;
   });
-  const proveSolana = (another = false) => run(async () => {
+  const proveSolana = (another = false, guard?: () => void) => run(async () => {
     let session: SolanaSession | null = !another && solana?.session?.chain === chain ? solana.session : null;
     // Wallet E: the operational wallet on the other cluster is asked for this one (same wallet, same account, no wallet chooser) before anything else.
     if (!session && !another && solana?.session) {
@@ -213,8 +223,11 @@ export function useWalletProof(namespace: Namespace | null, chain: SolanaWalletC
       if (!session) throw new Error('SOLANA_WALLET_REQUIRED');
     } else setWallet({ key: session.wallet.name, name: session.wallet.name });
     const { message } = unwrap(await solanaSignInChallenge(session.account.address, ...proofContext));
+    guard?.();
     const signature = await signSolanaMessage(session, message, 'WALLET');
+    guard?.();
     const verified = unwrap(await solanaSignIn(session.account.address, signature, ...proofContext));
+    guard?.();
     if (verified.expiresAt && namespaceRef.current === namespace && matches(verified.account, connectedRef.current)) setExpiresAt(Date.parse(verified.expiresAt));
     if (embedded && (await solanaSessionStatus())?.account !== verified.account) throw new Error('EMBEDDED_WALLET_SESSION_UNAVAILABLE');
     return verified.account;
@@ -230,12 +243,31 @@ export function useWalletProof(namespace: Namespace | null, chain: SolanaWalletC
    * its late answer is ignored (nothing is accepted or announced from it), and a new proof may be asked. The server still decides every action.
    */
   const abandon = () => { ++attempt.current; ++epoch.current; requestLock.current = false; setBusy(false); };
-  return { proven: valid, checking, busy, error, connected, wallet, proveEvm, proveSolana, refresh, accountKey, abandon };
+  // Called only for a refused private automation read. A stale refusal may race a sign-in
+  // elsewhere. Read the HttpOnly session before requesting a fresh ownership message.
+  async function ensureAutomationOwner(address: string, active: () => boolean) {
+    const current = () => active() && scopeRef.current === scope && authorityRef.current === authority
+      && sameWallet(namespace, connectedRef.current, address);
+    if (!namespace || !current() || requestLock.current) return false;
+    const session = namespace === 'solana' ? await solanaSessionStatus() : await walletSessionStatus();
+    if (!current()) return false;
+    if (sameWallet(namespace, session?.account, address) && (!session?.expiresAt || Date.parse(session.expiresAt) > Date.now())) {
+      await refresh();
+      if (!current()) return false;
+      if (valid) setProofRevision(value => value + 1);
+      return true;
+    }
+    const guard = () => { if (!current()) throw new Error('WALLET_AUTHORITY_CHANGED'); };
+    const result = await (namespace === 'solana' ? proveSolana(false, guard) : proveEvm(false, guard));
+    return current() && sameWallet(namespace, result.account, address);
+  }
+  return { ensureAutomationOwner, proofRevision, proven: valid, checking, busy, error, connected, wallet, proveEvm, proveSolana, refresh, accountKey, abandon };
 }
 
 /** The proof buttons for one namespace, or the proven account. */
-export function WalletProof({ namespace, proof }: { namespace: Namespace; proof: ReturnType<typeof useWalletProof> }) {
+export function WalletProof({ namespace, proof, automationOwner, onDemand = false }: { namespace: Namespace; proof: ReturnType<typeof useWalletProof>; automationOwner?: string | undefined; onDemand?: boolean }) {
   const { t: tr } = useLocale();
+  if (automationOwner) return <AutomationOwnership key={JSON.stringify([namespace, automationOwner, proof.accountKey])} address={automationOwner} proof={proof} onDemand={onDemand}/>;
   if (proof.proven && (!proof.connected || (namespace === 'solana' ? proof.connected === proof.proven : proof.connected.toLowerCase() === proof.proven.toLowerCase())))
     return <p>{tr("Signed in as ")}<code>{proof.proven}</code> ({namespace === 'solana' ? 'Solana' : 'Ethereum'}).</p>;
   // V2-QA-013: an already connected wallet is only asked to sign the verification message (the proof reuses that connection), so the button says
@@ -244,4 +276,25 @@ export function WalletProof({ namespace, proof }: { namespace: Namespace; proof:
     onClick={() => void proof.proveEvm()}>{tr(proof.connected ? 'Verify wallet' : "Connect wallet and prove ownership")}</button></div>;
   return <div className="approval-actions"><button type="button" className="primary" disabled={proof.busy}
     onClick={() => void proof.proveSolana()}>{tr(proof.connected ? 'Verify wallet' : "Connect Solana wallet and prove ownership")}</button></div>;
+}
+
+/** One attempt per refused read. Refusal or cancellation leaves an explicit retry, never a prompt loop. */
+export function AutomationOwnership({ address, proof, onDemand = false }: { onDemand?: boolean; address: string; proof: ReturnType<typeof useWalletProof> }) {
+  const { t } = useLocale();
+  const [failed, setFailed] = useState(false), [requested, setRequested] = useState(!onDemand);
+  const started = useRef(false), mounted = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const start = () => {
+    if (proof.busy || proof.checking || started.current) return;
+    started.current = true;
+    setFailed(false);
+    const retry = () => { if (mounted.current) setFailed(true); };
+    void proof.ensureAutomationOwner(address, () => mounted.current).then(ok => { if (!ok) retry(); }, retry);
+  };
+  useEffect(() => { if (requested) start(); }, [requested, proof.checking, proof.busy]);
+  if (!requested) return <button type="button" className="ux-button ux-button-small" onClick={() => setRequested(true)}>{t('Show automations')}</button>;
+  return failed ? <div role="alert">{t('Wallet verification was not completed. Try again.')}
+    <button type="button" className="ux-button ux-button-small" disabled={proof.busy || proof.checking}
+      onClick={() => { started.current = false; start(); }}>{t('Try again')}</button></div>
+    : <span role="status">{t(proof.busy ? 'Waiting for wallet…' : 'Checking wallet ownership…')}</span>;
 }

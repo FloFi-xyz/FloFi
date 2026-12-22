@@ -70,6 +70,19 @@ describe('Canvas Automation card: a native card of the existing engine', () => {
     await settled();
     expect(f.overview).not.toHaveBeenCalled(); expect(f.steps).not.toHaveBeenCalled();
   });
+  it('follows the linked swap and refuses to create against the old swap while another edit is waiting', async () => {
+    const c = await draft();
+    c.link(null);
+    c.choosePurchase({ network: 'ethereum', native: 'ETH' });
+    expect((await settled()).link('swap')).toBe(CARD_ISSUE.PURCHASE_MISMATCH);
+    (await settled()).choosePurchase({ network: 'base', native: 'ETH' });
+    expect((await settled()).link('swap')).toBeNull();
+    expect((await settled()).card?.purchase).toBeUndefined();
+    const editing = await settled({ editing: id => id === 'swap' });
+    expect(editing.action.disabled).toBe(true);
+    editing.act(); await flush();
+    expect(f.create).not.toHaveBeenCalled();
+  });
   it('holds one card per Canvas, kept in this browser beside the workflow and restored on reopen', async () => {
     const c = await draft();
     c.add({ x: 500, y: 500 });
@@ -186,6 +199,14 @@ describe('Canvas Automation card: one canonical automation, never a duplicate', 
     expect(readAutomationCard('w1')).toMatchObject({ ruleId: 'rule-1', owner: ownerKey });
     expect(c.action.kind).toBe('status');
     c.act(); await flush();
+    expect(f.create).not.toHaveBeenCalled();
+  });
+  it('reloads both refused reads when the same wallet renews its proof without replaying creation', async () => {
+    await draft();
+    f.overview.mockResolvedValueOnce({ ok: false, code: 'WALLET_SESSION_REQUIRED' });
+    f.steps.mockResolvedValueOnce({ ok: false, code: 'WALLET_SESSION_REQUIRED' });
+    expect((await settled({ session: 'expired' })).action.kind).toBe('verify');
+    expect((await settled({ session: 'renewed' })).action).toMatchObject({ kind: 'create', disabled: false });
     expect(f.create).not.toHaveBeenCalled();
   });
   it('does not create while the wallet is unverified, the engine has not answered, or editing is paused', async () => {

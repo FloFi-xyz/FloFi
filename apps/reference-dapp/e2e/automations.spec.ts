@@ -17,7 +17,7 @@
 import { hashArtifactBytes } from '@defi-workflow-engine/workflow-contracts';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet.ts';
 import { assertAutomationHarness, dispatch, occurrencesOf, query, ruleOf, setPrices } from './automation-fixtures';
-import { test, expect, proveConnectedEvmWallet, readWorkflowIr } from './fixtures';
+import { test, expect, expectAutomationSession, readWorkflowIr } from './fixtures';
 import { installJourneyWallet, walletRequests } from './journey-fixtures';
 import type { Page } from '@playwright/test';
 import { openV2Canvas, revealCanvas, addStep } from './app-origin';
@@ -28,7 +28,7 @@ async function proveOwner(page: Page, account: string) {
   await page.goto('/app/automations');
   await expect(page.locator('[data-appv2]')).toBeVisible();
   const workspace = page.getByRole('region', { name: 'Automations', exact: true });
-  await proveConnectedEvmWallet(page, workspace, account);
+  await expectAutomationSession(page, workspace, account);
   // V2-QA-020: the workspace (and its "Create an automation" heading) now opens before the proof, so the proof is done only once the server
   // accepts the session, which the workspace states.
   await expect(workspace).toContainText('Wallet session verified');
@@ -274,6 +274,21 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     await expect(card.getByRole('group', { name: 'Type', exact: true }).locator('label')).toHaveText(['Recurring buy', 'Price trigger', 'Daily watch']);
     await card.getByLabel('Name', { exact: true }).fill('Canvas watch');
     await expect(card).toContainText('Connect the Automation card to the operation it should prepare.');
+    // The same side panel as a swap. Browsing alone changes nothing, a row applies immediately without submitting this form.
+    const picker = page.getByRole('dialog', { name: 'Select a token', exact: true });
+    await card.getByLabel('Token', { exact: true }).click();
+    await expect(picker.getByRole('searchbox')).toBeVisible();
+    await picker.getByRole('button', { name: 'Hide token picker' }).click();
+    await expect(picker).toHaveCount(0);
+    await card.getByRole('radio', { name: 'Price trigger', exact: true }).check();
+    const asset = card.getByLabel('Asset', { exact: true });
+    await asset.click();
+    await picker.getByRole('button', { name: /^Choose network: / }).click();
+    await picker.getByRole('menuitemradio', { name: 'Bitcoin', exact: true }).click();
+    await picker.locator('[data-picker-row]').filter({ hasText: 'BTC' }).click();
+    await expect(picker).toHaveCount(0);
+    await expect(asset).toContainText('BTC');
+    expect(await rules()).toHaveLength(0);
     await card.getByRole('radio', { name: 'Daily watch', exact: true }).check();
     await card.getByLabel('Frequency', { exact: true }).selectOption('DAILY');
     await card.getByLabel('Time', { exact: true }).fill('08:30');

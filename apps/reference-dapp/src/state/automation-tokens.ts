@@ -37,6 +37,7 @@ type Cached<T> = { readonly at: number; readonly value: Promise<T> };
 const searches = new Map<string, Cached<readonly TokenMatch[]>>(), facts = new Map<string, Cached<Research>>();
 /** The token program of each Solana mint the server read on chain, as search and research reported it. */
 const programs = new Map<string, MintProgram>();
+export const unsupportedSwapMint = (mint: string) => programs.get(mint) === 'TOKEN_2022' || solanaDisplayAsset(mint)?.program === 'TOKEN_2022';
 /** Test seam: forget everything read in this page. */
 export function resetAutomationTokens(): void { searches.clear(); facts.clear(); programs.clear(); }
 /** One read per key while it is fresh; a failed read is forgotten so the next one asks again. */

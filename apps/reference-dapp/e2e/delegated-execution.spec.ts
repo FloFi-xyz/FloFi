@@ -57,12 +57,16 @@ test.describe('BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 retired executor-funded automa
     page.on('pageerror', e => errors.push(e.message));
     const { owner, signing, sends } = await provenOwner(page);
 
-    // Credentials: the retirement reason replaces the enrollment form.
+    // The verified owner can still reach existing grants on Passkeys.
+    await expect(page.locator('#grant-revocation')).toBeVisible();
+    await expect(page.locator('.delegation-credentials')).toContainText('Existing Credentials can still be revoked.');
     await page.goto('/app/credentials');
     const execution = page.getByRole('region', { name: 'Automatic execution', exact: true });
-    await expect(execution).toContainText('Enrollment is retired: FloFi no longer executes from its own account and never pays your network fees. Existing Credentials can still be revoked.');
-    await expect(execution.getByRole('form', { name: 'Enroll a wallet for automatic execution', exact: true })).toHaveCount(0);
-    await expect(execution.getByRole('button', { name: 'Enroll with my wallet', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Credentials', exact: true })).toBeVisible();
+    await expect(execution).toHaveCount(0);
+    await expect(page.locator('.delegation-credentials, #credentials-execution')).toHaveCount(0);
+    await expect(page.getByRole('form', { name: 'Enroll a wallet for automatic execution', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Enroll with my wallet', exact: true })).toHaveCount(0);
     expect(await signing()).toEqual([]);
 
     // Automations: "Automatic within limits" is visible, disabled, and says why; "Ask every time" is the choice.

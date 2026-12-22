@@ -61,7 +61,10 @@ export type ChannelVisual = { readonly model: WorkflowVisualModel; readonly lang
  * What Channel Core asks an adapter to send: FloFi-written text, up to a few choices, at most one link (the approval link) and, for a
  * workflow proposal, an optional visual.
  */
-export type ChannelReply = { readonly text: string; readonly choices: readonly ReplyChoice[]; readonly link: { readonly label: string; readonly url: string } | null;
+export type ChannelReply = {
+  /** Internal sealed outbox binding, removed before a provider sees the message. */
+  readonly portfolioTag?: string;
+  readonly text: string; readonly choices: readonly ReplyChoice[]; readonly link: { readonly label: string; readonly url: string } | null;
   readonly visual?: ChannelVisual | null;
   /**
    * BUILD-FLOFI-PRODUCT-FIX-002 (P07): the shorter text sent as the caption when the workflow picture is shown: it leaves out what the picture

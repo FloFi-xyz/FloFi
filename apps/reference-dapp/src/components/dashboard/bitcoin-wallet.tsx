@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 
+import { watchPortfolio } from '../../appv2/portfolio-store';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useFloFiPrivy, type FloFiPrivy } from '../../accounts/privy-context';
 import { beginBitcoinWalletConnection, bitcoinReceivingAddress, bitcoinReceivingQr, bitcoinWalletList, bitcoinWalletSnapshot,
@@ -210,10 +211,12 @@ function BitcoinWalletAddress({ address, currentPrivyToken, exportWallet, checkC
   const [unavailable, setUnavailable] = useState(false);
   const [price, setPrice] = useState<number | null>(null);
   const pending = useRef(false);
+  const revision = useRef(0);
   const request = useRef(currentPrivyToken);
   useEffect(() => { void bitcoinUsdPrice().then(result => { if (result.ok) setPrice(result.value.usd); }).catch(() => undefined); }, []);
   useEffect(() => { request.current = currentPrivyToken; }, [currentPrivyToken]);
   useEffect(() => {
+    if (unavailable) return;
     let active = true;
     const recheck = () => {
       void request.current().then(token => bitcoinReceivingAddress(token, address)).then(result => {
@@ -226,11 +229,29 @@ function BitcoinWalletAddress({ address, currentPrivyToken, exportWallet, checkC
       }).catch(() => undefined);
     };
     window.addEventListener('focus', recheck);
-    void request.current().then(token => bitcoinWalletSnapshot(token, address)).then(valueOf).then(
-      result => { if (active) setSnapshot(result); },
-      () => { if (active) setNotice('Bitcoin balances and history are temporarily unavailable.'); });
-    return () => { active = false; window.removeEventListener('focus', recheck); };
-  }, [address]);
+    let last = 0;
+    const refresh = (settled: boolean) => {
+      if (pending.current || (!settled && Date.now() - last < 30_000)) return;
+      last = Date.now();
+      const id = ++revision.current;
+      void request.current().then(token => bitcoinWalletSnapshot(token, address)).then(valueOf).then(result => {
+        if (!active || id !== revision.current) return;
+        // Keep older history pages when the head has not moved.
+        setSnapshot(previous => previous && previous.nextCursor !== result.nextCursor && result.transactions.length &&
+          result.transactions.every((tx, i) => previous.transactions[i]?.txid === tx.txid)
+          ? { ...result, transactions: [...result.transactions, ...previous.transactions.slice(result.transactions.length)], nextCursor: previous.nextCursor }
+          : result);
+      }, error => {
+        if (!active || id !== revision.current) return;
+        if (error instanceof Error && ownershipLost(error.message)) {
+          setUnavailable(true); setQr(null); setSnapshot(null); setNotice(walletError(error));
+        } else setNotice('Bitcoin balances and history are temporarily unavailable.');
+      });
+    };
+    refresh(true);
+    const stop = watchPortfolio(refresh);
+    return () => { active = false; stop(); window.removeEventListener('focus', recheck); };
+  }, [address, unavailable]);
 
   async function action(work: () => Promise<void>) {
     if (pending.current) return;
@@ -249,6 +270,7 @@ function BitcoinWalletAddress({ address, currentPrivyToken, exportWallet, checkC
   }
 
   async function read(cursor?: string) {
+    revision.current++;
     const page = valueOf(await bitcoinWalletSnapshot(await currentPrivyToken(), address, cursor));
     setSnapshot(previous => !cursor || !previous ? page : { ...page, transactions: [...previous.transactions,
       ...page.transactions.filter(item => !previous.transactions.some(existing => existing.txid === item.txid))] });

@@ -7,14 +7,13 @@
  * belong to the Credential lifecycle — never to a workflow or an execution.
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { credentialComplete, credentialPrepare, credentialReverify, credentialRevocationComplete, credentialRevoke, delegationEnabled, delegationOverview, passkeyOptions,
+import { credentialReverify, credentialRevocationComplete, credentialRevoke, delegationEnabled, delegationOverview, passkeyOptions,
   passkeyRegister, passkeyRevoke } from '../app/delegation-action';
 import type { DelegationOverviewView, GrantView, PasskeyView } from '../delegation/views';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { useLocale } from '../i18n/locale';
-import { createPasskey, passkeysSupported, sendRevocation, signDelegation, signSolanaWith } from './delegation-browser';
+import { createPasskey, passkeysSupported, sendRevocation, signSolanaWith } from './delegation-browser';
 import { DELEGATION_ERROR_TEXT } from './delegated-automations';
-import { useWalletAuthorityEpoch } from './wallet-authority-epoch';
 import { useBuild009Wallet } from '../state/build009-wallet-store';
 import { useJupiter } from '../state/jupiter-store';
 import { WalletProof, sameWallet, useWalletProof } from './wallet-proof';
@@ -32,15 +31,8 @@ const ERROR_TEXT: Readonly<Record<string, string>> = { ...DELEGATION_ERROR_TEXT,
   SOLANA_WALLET_SESSION_REQUIRED: 'Connect the Solana wallet of this Credential (the one you proved), then try again.', CREDENTIAL_EXPIRY_INVALID: 'Choose an expiry in the future, at most one year away.' };
 const STATE: Readonly<Record<string, string>> = { PENDING_SIGNATURE: 'Waiting for your wallet', ACTIVE: 'Active', REVOCATION_REQUESTED: 'Revocation requested', REVOKED: 'Revoked',
   EXPIRED: 'Expired', UNCERTAIN: 'Unverified', FAILED: 'Failed' };
-const plusMonths = (n: number) => { const d = new Date(); d.setMonth(d.getMonth() + n); return d.toISOString().slice(0, 10); };
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 const codeOf = (cause: unknown) => cause instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(cause.message) ? cause.message : 'WALLET_REQUEST_FAILED';
-/**
- * BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 (S1): Credential enrollment is retired on every deployment (the executor paid every step's gas); existing
- * Credentials stay listed so the owner can still revoke them.
- */
-const ENROLLMENT_RETIRED: boolean = true;
-
 /** Whether this deployment serves delegated execution (null while unknown). */
 function useEnabled(): boolean | null {
   const [enabled, setEnabled] = useState<boolean | null>(null);
@@ -149,6 +141,12 @@ function PasskeysManager({ access, placeholder }: { access: DelegationAccess; pl
       <strong>{p.label}</strong> · {t(p.revoked ? 'Revoked' : 'Active')} · {t('added {0}', new Date(p.createdAt).toLocaleDateString())}
       {!p.revoked && <button type="button" className="workspace-action" disabled={busy} onClick={() => void run(() => passkeyRevoke(owner, p.passkeyId), 'Passkey revoked.')}>{t('Revoke')}</button>}
     </li>)}</ul> : <div className="ux-panel ux-list-empty"><p>{t('No passkeys yet. Add one to get started.')}</p></div>}
+    {overview && <section className="ux-panel delegation-credentials" aria-labelledby="grant-revocation">
+      <div className="ux-panel-head"><h2 id="grant-revocation">{t('Credentials')}</h2>
+        <span className="ux-count">{overview.credentials.reduce((n, c) => n + c.grants.filter(g => g.state === 'ACTIVE').length, 0)}</span></div>
+      <p className="muted">{t('Enrollment is retired: FloFi no longer executes from its own account and never pays your network fees. Existing Credentials can still be revoked.')}</p>
+      <ul className="automation-list">{overview.credentials.flatMap(c => c.grants).map(g => <GrantCard key={g.grantId} g={g} owner={owner} busy={busy} run={run}/>)}</ul>
+    </section>}
   </section>;
 }
 
@@ -187,86 +185,4 @@ function GrantCard({ g, owner, busy, run }: { g: GrantView; owner: WorkflowOwner
       {g.state === 'REVOCATION_REQUESTED' && <button type="button" className="workspace-action primary-action" disabled={busy} onClick={() => void finishRevocation()}>{t('Revoke on-chain with your wallet')}</button>}
     </div>
   </li>;
-}
-
-/** Credentials → "Automatic execution": the owner's execution Credentials and their enrollment. Nothing renders (and no wallet hook runs) without the
- * shell's wallet access, so the Credentials workspace of a deployment without delegated execution stays exactly as before. */
-export function ExecutionCredentials({ access }: { access: DelegationAccess | undefined }) {
-  return access ? <ExecutionCredentialsPanel access={access}/> : null;
-}
-function ExecutionCredentialsPanel({ access }: { access: DelegationAccess }) {
-  const { t } = useLocale(), owner = access.owner, proven = provenOwner(access);
-  const { overview, code, loading, refresh, retry } = useOverview(owner, proven, access.proof.refresh), { busy, run, messages } = useRunner(refresh);
-  // Only the (retired) enrollment form proves a Solana wallet here: while it is retired no Solana session read joins the Server Action queue.
-  const solanaProof = useWalletProof(owner && !ENROLLMENT_RETIRED ? 'solana' : null);
-  const [network, setNetwork] = useState<'base-sepolia' | 'ethereum-sepolia' | 'solana-devnet' | 'arbitrum-one'>('base-sepolia'), [cap, setCap] = useState('100'), [calls, setCalls] = useState('40');
-  const [amount, setAmount] = useState('20'), [expires, setExpires] = useState(plusMonths(3));
-  // PR #76: a wallet signature obtained under one wallet authority epoch is submitted only under that same epoch.
-  const epoch = useWalletAuthorityEpoch(), shared = useJupiter().session;
-  const [pending, setPending] = useState<{ grantId: string; signature: string; epoch: string } | null>(null);
-  const pendingValid = pending !== null && pending.epoch === epoch.epoch;
-  const enabled = useEnabled();
-  if (!enabled || !owner || code === 'DELEGATION_NOT_ENABLED') return null;
-  const passkey = overview?.passkeys.find(p => !p.revoked);
-  async function enroll(event: FormEvent) {
-    event.preventDefault();
-    if (!passkey) return;
-    const solana = network === 'solana-devnet';
-    const walletAddress = solana ? solanaProof.proven : owner!.namespace === 'eip155' ? owner!.address : null;
-    await run(async () => {
-      if (!walletAddress) return { ok: false, code: 'WALLET_SESSION_REQUIRED' };
-      const started = epoch.read();
-      const input = solana ? { mechanism: 'SOLANA_SPL_DELEGATE_V1', walletAddress, network, tokens: [{ symbol: 'devUSDC', amount }], expiresAt: `${expires}T23:59:00Z`,
-        passkeyId: passkey.passkeyId, label: 'Solana wallet' }
-        : { mechanism: 'EVM_ERC7710_METAMASK_V1_3', walletAddress, network, pairs: [{ input: 'USDC', output: 'WETH', perCallCap: cap }], maxCalls: Number(calls),
-          expiresAt: `${expires}T23:59:00Z`, passkeyId: passkey.passkeyId, label: 'EVM wallet' };
-      const prepared = await credentialPrepare(owner!, input);
-      if (!prepared.ok) return prepared;
-      const enrollment = prepared.value.enrollment as Record<string, unknown>;
-      if (solana) {
-        const signedTransaction = await signSolanaWith(walletAddress, String(enrollment.transaction), shared);
-        if (epoch.read() !== started) return { ok: false, code: 'WALLET_AUTHORITY_CHANGED' };
-        return credentialComplete(owner!, prepared.value.grantId, { signedTransaction });
-      }
-      const signature = await signDelegation(walletAddress, enrollment.typedData);
-      if (epoch.read() !== started) return { ok: false, code: 'WALLET_AUTHORITY_CHANGED' };
-      const done = await credentialComplete(owner!, prepared.value.grantId, { signature });
-      if (!done.ok && done.code === 'EVM_ACCOUNT_NOT_UPGRADED') setPending({ grantId: prepared.value.grantId, signature, epoch: started });
-      return done;
-    }, 'Credential enrolled: this wallet can now serve automatic workflows within its limits.');
-  }
-  const retired = ENROLLMENT_RETIRED;
-  return <section className="ux-panel delegation-credentials" aria-labelledby="credentials-execution">
-    <div className="ux-panel-head"><div><h2 id="credentials-execution">{t('Automatic execution')}</h2>
-      {/* No count before the Credentials are known: a failed or pending read is never "0". */}
-      {overview && <span className="ux-count">{overview.credentials.reduce((n, c) => n + c.grants.filter(g => g.state === 'ACTIVE').length, 0)}</span>}</div></div>
-    {!retired && <p className="muted">{t('Enroll a wallet once to let FloFi execute workflows you authorize, inside the limits it signs here. Each enrollment is one wallet signature per network; workflows never ask the wallet again.')}</p>}
-    {messages}
-    {/* The same session reuse as Passkeys: a valid server-verified session of this wallet opens the section without a click or signature. */}
-    {!proven && access.proof.checking ? <p className="muted" role="status">{t('Checking wallet ownership…')}</p>
-      : !proven ? <div className="workspace-empty"><p>{t('Verify wallet ownership to manage automatic execution.')}</p><WalletProof namespace={owner.namespace} proof={{ ...access.proof, proven: null }}/></div> : <>
-      <p className="muted">{t('Enrollment is retired: FloFi no longer executes from its own account and never pays your network fees. Existing Credentials can still be revoked.')}</p>
-      {!passkey && !retired && <p className="error-banner" role="note">{t('Register a passkey first (Passkeys). Every Credential is bound to the passkey that will authorize your workflows.')}</p>}
-      {loading ? <p className="muted" role="status">{t('Checking your Credentials…')}</p> : code ? overviewProblem(t, code, retry, <WalletProof namespace={owner.namespace} proof={{ ...access.proof, proven: null }}/>)
-        : <ul className="automation-list">{(overview?.credentials ?? []).flatMap(c => c.grants).map(g => <GrantCard key={g.grantId} g={g} owner={owner} busy={busy} run={run}/>)}</ul>}
-      {pending && pendingValid && <div className="approval-actions"><button type="button" className="workspace-action" disabled={busy}
-        onClick={() => void run(async () => { const r = await credentialComplete(owner, pending.grantId, { signature: pending.signature }); if (r.ok) setPending(null); return r; }, 'Credential enrolled.')}>{t('Verify again')}</button></div>}
-      {!retired && <form className="automation-form" aria-label={t('Enroll a wallet for automatic execution')} onSubmit={event => void enroll(event)}>
-        <label className="automation-field"><span>{t('Network')}</span><select aria-label={t('Credential network')} value={network} onChange={e => setNetwork(e.currentTarget.value as typeof network)}>
-          <option value="base-sepolia">Base Sepolia</option><option value="ethereum-sepolia">Ethereum Sepolia</option><option value="solana-devnet">Solana Devnet</option>
-          {overview?.availability.mainnetChains?.includes('eip155:42161') && <option value="arbitrum-one">Arbitrum One</option>}</select></label>
-        {network === 'solana-devnet' ? <>
-          {!solanaProof.proven && <WalletProof namespace="solana" proof={solanaProof}/>}
-          <label className="automation-field"><span>{t('Delegated devUSDC (total)')}</span><input inputMode="decimal" aria-label={t('Delegated devUSDC')} value={amount} onChange={e => setAmount(e.currentTarget.value.trim())}/></label>
-        </> : <>
-          <label className="automation-field"><span>{t('USDC per call (max)')}</span><input inputMode="decimal" aria-label={t('USDC per call')} value={cap} onChange={e => setCap(e.currentTarget.value.trim())}/></label>
-          <label className="automation-field"><span>{t('Number of calls')}</span><input inputMode="numeric" aria-label={t('Number of calls')} value={calls} onChange={e => setCalls(e.currentTarget.value.trim())}/></label>
-          {network === 'arbitrum-one' && <p className="muted">{t('Real funds on Arbitrum One. Your wallet must be a MetaMask smart account. Aave Supply and Borrow are never part of a Credential: a workflow run authorizes them once, with exact amounts.')}</p>}
-        </>}
-        <label className="automation-field"><span>{t('Expires on')}</span><input type="date" aria-label={t('Credential expires on')} value={expires} onChange={e => setExpires(e.currentTarget.value)}/></label>
-        {/* A Solana Credential needs that wallet proven first: the button waits for the proof, so a click can never race it. */}
-        <button type="submit" className="workspace-action primary-action" disabled={busy || !passkey || (network === 'solana-devnet' && (!solanaProof.proven || solanaProof.busy))}>{t('Enroll with my wallet')}</button>
-      </form>}
-    </>}
-  </section>;
 }

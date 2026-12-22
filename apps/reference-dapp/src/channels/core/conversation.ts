@@ -29,7 +29,8 @@ import { MAX_WORKFLOW_STEPS } from '../../engine/strategy-spec';
 import { buildCopilotFacts } from '../../domain/copilot-answers';
 import { COPILOT_AUTHORING_COMMANDS, copilotRejection } from '../../domain/copilot-authoring';
 import { turnMetrics, type TurnMetrics } from '../../domain/intelligence/turn-metrics';
-import { PRIVACY_PT, privacyUnavailable, requestsPrivacy, closeSegment, emptyConversation, failureText, finishAgentTurn, finishTurn, phraseAgentOutcome, recordProposal, startTurn, type AgentTurnResult, type CopilotConversation, type CopilotEnvironment,
+import { portfolioAnswer, portfolioRequest, shareBalance, type PortfolioRequest, type TelegramPortfolio } from '../telegram/portfolio.ts';
+import { awaitingAmount, resolveWalletShare, PRIVACY_PT, privacyUnavailable, requestsPrivacy, closeSegment, emptyConversation, failureText, finishAgentTurn, finishTurn, phraseAgentOutcome, recordProposal, startTurn, type AgentTurnResult, type CopilotConversation, type CopilotEnvironment,
   type CopilotLearning, type CopilotReply, type CopilotRequestV2, type CopilotResultV2, type MemoryAction } from '../../domain/copilot-conversation';
 import { parseLexicon, type LexiconEntry } from '../../domain/copilot-lexicon';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult } from '../../domain/copilot-agent';
@@ -77,6 +78,9 @@ const CHANNEL_AGENT_FEEDBACK_MIN_MS = 20_000;
 export type TurnInterpreter = ChannelInterpreter;
 /** Bounded, encrypted at rest, erased after 30 minutes of inactivity. */
 export type ChannelState = {
+  readonly portfolioTag?: string;
+  readonly shareWallet?: import('../../platform/handoff-store.ts').WalletRef;
+  readonly choosingWallet?: boolean;
   readonly v: 1; readonly language: ChannelLanguage;
   /** The Copilot conversation (bounded transcript, open request, FloFi's open question, referents), snapshots encoded by marker. */
   readonly copilot: unknown;
@@ -122,6 +126,7 @@ export type TurnInput = { readonly content: TurnContent; readonly state: Channel
    * BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the agent turn for this conversation (admitted and budgeted by the service, one allowance per model call).
    * With it, a message the engine does not answer itself goes to the agent instead of the interpreter. Absent: exactly as before.
    */
+  readonly portfolio?: TelegramPortfolio | null;
   readonly agent?: ChannelAgent | null;
   /** The model time this turn may take in all; default `CHANNEL_AGENT_TURN_MS`. */ readonly agentTurnMs?: number;
   /** BTC-NATIVE-001: the clock an open Buy Bitcoin question lapses by (tests); default the system clock. */ readonly now?: () => number;
@@ -354,7 +359,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
       ? `${m.help(input.support, input.privacy)}\n${channelLearningCopy(state.language).help}` : m.help(input.support, input.privacy))]), greeted);
     if (kind === 'OPT_OUT') return decision('OPT_OUT', 'OPTED_OUT', [text(m.optedOut)], freshState(state.language));
     // NEW/CANCEL also forgets the open question; the service revokes the live approval link.
-    if (kind === 'CANCEL') return decision('CANCEL', 'CANCELLED', greet([]), { ...greeted, privateContext: false, pending: null, approvalId: null, copilot: null, steps: [] });
+    if (kind === 'CANCEL') return decision('CANCEL', 'CANCELLED', greet([]), { ...freshState(state.language), greeted: true, lastApprovalId: state.lastApprovalId, steps: [] });
     if (kind === 'SUBSCRIBE') return decision('SUBSCRIBE', 'SUBSCRIBE', greet([]), greeted, { subscribeCode: local[1].exec(normalized)![1]!.toUpperCase() });
     // BUILD-FLOFI-UNIVERSAL-CHANNELS-001: STATUS is read-only, so FloFi's open question keeps its choices (a later tap still answers it).
     // BTC-NATIVE-001: except a Buy Bitcoin question's choices — that question lives one turn, so its buttons go with it.
@@ -382,13 +387,24 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   let lending: TurnLending | null = input.lending ? {} : null;
   const pending = state.pending;
   const agentic = Boolean(input.agent && input.interpret);
+  const portfolio = surface === 'TELEGRAM' ? input.portfolio : null;
   const market = surface === 'TELEGRAM' ? input.market : null;
-  const turnEnvironment = (): CopilotEnvironment => ({ ...environment(pending, learning, surface, lending, agentic), ...market ? { marketReads: true } : {} });
+  const turnEnvironment = (): CopilotEnvironment => ({ ...environment(pending, learning, surface, lending, agentic), ...market ? { marketReads: true } : {}, ...portfolio ? { telegramPortfolio: true } : {} });
   let env = turnEnvironment();
   const conversation = decodeCopilot(state.copilot, env);
   // "Is this the one? Answer yes": the one token FloFi listed for an alert or a recurring purchase. The yes only names it; it authorizes nothing.
   const openQuestion = conversation.draft !== null || state.choices.length > 0 || (/^(?:yes|sim)$/.test(normalized) && conversation.marketMonitor?.choice?.candidates.length === 1);
   if (!openQuestion && AUTHORIZATION.test(normalized)) return decision('REPLY', 'AUTHORIZATION_REFUSED', greet([text(m.authority)]), greeted);
+  const language = detectLanguage(raw) ?? state.language;
+  const readPortfolio = async (request: PortfolioRequest) => {
+    if (!portfolio) return decision('REPLY', 'PORTFOLIO_CONSENT_REQUIRED', greet([text(language === 'PT'
+      ? 'Em Minha conta → Notificações, conecte o Telegram e permita a consulta ao portfólio da sua conta FloFi.'
+      : 'In My account → Notifications, connect Telegram and allow read-only access to your FloFi account portfolio.')]), greeted);
+    const report = await portfolioAnswer(portfolio, request, language);
+    return decision('REPLY', 'PORTFOLIO_READ', greet(marketMessages(report, [], null)), { ...greeted, language, choices: keptChoices });
+  };
+  const request = surface === 'TELEGRAM' && input.portfolio !== undefined ? portfolioRequest(raw) : null;
+  if (request) return readPortfolio(request);
   // Catalog-network symbols resolve only in validated catalogs, registered for the networks this request names (where the deployment enables them).
   // A follow-up may omit the network, and another instance may receive it. Load only registry names, never provider labels.
   const previous = market && conversation.market;
@@ -488,7 +504,10 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     env = turnEnvironment();
     return true;
   };
-  let start = startTurn(before, raw, env);
+  const choice = portfolio && state.choosingWallet && awaitingAmount(conversation)?.relative
+    ? /^(?:wallet|carteira)\s+([1-9]\d*)$/i.exec(raw.trim()) : null;
+  let start: ReturnType<typeof startTurn> = choice ? { kind: 'LOCAL', next: conversation,
+    reply: { kind: 'CLARIFICATION', text: awaitingAmount(conversation)!.question, options: [], notes: [] } } : startTurn(before, raw, env);
   while (start.kind === 'LOCAL' && await readLending(start.reply.lendingRead)) start = startTurn(before, raw, env);
   // The same bounded reads as the web chat (a token named by its symbol is searched, then its exact token is read). Even a failed read is final.
   let marketFacts: CopilotMarketFacts | undefined;
@@ -510,6 +529,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     const ask = async (sent: CopilotAgentRequest): Promise<CopilotAgentResult> => {
       try { return await agent(sent, { ...hints, deadlineMs: Math.max(0, leftMs()), language: before.language === 'PT' ? 'PT' : 'EN' }); } catch { return { ok: false, code: 'COPILOT_UNAVAILABLE' }; } };
     let answer = await ask(request);
+    if (surface === 'TELEGRAM' && answer.ok && answer.telegramRead) return readPortfolio(answer.telegramRead);
     const resolve = async (): Promise<AgentTurnResult> => {
       if (answer.ok && answer.intent !== null) await input.catalogs?.([...conversation.segment, raw].join('\n'), answer.intent);
       let out = finishAgentTurn(turn, answer, env);
@@ -517,7 +537,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
       return out;
     };
     let out = await resolve();
-    for (let round = 1; out.feedback && round <= COPILOT_AGENT_LIMITS.maxFeedbackRounds && leftMs() >= CHANNEL_AGENT_FEEDBACK_MIN_MS; round++) {
+    for (let round = 1; out.feedback && !(portfolio && awaitingAmount(out.next)?.relative) && round <= COPILOT_AGENT_LIMITS.maxFeedbackRounds && leftMs() >= CHANNEL_AGENT_FEEDBACK_MIN_MS; round++) {
       const again = await ask({ ...request, engine: { ...out.feedback, final: round === COPILOT_AGENT_LIMITS.maxFeedbackRounds } });
       if (!again.ok || again.intent === null) { out = phraseAgentOutcome(out, again); break; }
       answer = again;
@@ -535,10 +555,24 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     while (await readLending(reply.lendingRead)) ({ reply, next } = finishTurn(start.turn, result, env));
     interpreted = result.ok ? String((result.intent as { kind?: unknown } | null)?.kind ?? '') || null : null;
   }
+  let shareWallet: ChannelState['shareWallet'];
+  const amount = awaitingAmount(next);
+  if (portfolio && amount?.relative && reply.kind === 'CLARIFICATION' && !state.steps?.length) {
+    const read = await shareBalance(portfolio, amount, next.language, choice ? Number(choice[1]) : undefined);
+    if (read?.question) return decision('REPLY', 'CHOOSE_BALANCE', greet([text(read.question)]),
+      { ...withCopilot(greeted, next, env), choosingWallet: true, portfolioTag: portfolio.tag });
+    const filled = read?.portfolio && resolveWalletShare(next, env, read.portfolio, read.wallet);
+    if (filled && read?.wallet) {
+      next = filled.next;
+      shareWallet = read.wallet;
+      reply = { ...filled.reply, notes: [read.label, ...filled.reply.notes] };
+    } else reply = { ...reply, text: (next.language === 'PT' ? 'Não consegui confirmar o saldo disponível. ' : 'I could not confirm the available balance. ') + amount.question };
+  }
   const metrics = turnMetrics(conversation, reply, next, interpreted, 'CHANNEL');
   const lm = channelCopy(next.language), learned = reply.learning ? { learning: reply.learning } : {}, requests = (state.requests ?? 0) + 1;
   if (reply.command && AUTHORING.has(reply.command.type)) {
-    const proposed = withCopilot({ ...greeted, language: next.language, requests }, next, environment(reply.command, learning), { pending: reply.command });
+    const proposed = withCopilot({ ...greeted, language: next.language, requests,
+      ...shareWallet && portfolio ? { shareWallet, portfolioTag: portfolio.tag, choosingWallet: false } : {} }, next, environment(reply.command, learning), { pending: reply.command });
     return decision('PROPOSE', 'PROPOSED_INTERPRETED', [], proposed, { command: reply.command, aiInterpreted: true, notes: reply.notes, ...learned, metrics });
   }
   // BUILD-CHAT-LEARNING-001: FloFi's memory offer is answered like its questions (buttons, or the number of the choice). BUILD-FLOFI-UNIFIED-COPILOT-001:
@@ -550,7 +584,8 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   const page = reply.kind === 'AUTOMATION_PROPOSAL' || reply.kind === 'AUTOMATION_MANAGE' ? { label: handoff.automations, url: '/app/automations' }
     : reply.link && CHANNEL_PAGES.has(reply.link.path) ? { label: reply.link.label, url: reply.link.path } : null;
   const body = [shown, ...reply.notes].filter(Boolean).join('\n') || failureText('COPILOT_UNAVAILABLE', next.language);
-  const after = withCopilot({ ...greeted, language: next.language, choices, requests }, next, env);
+  const after = withCopilot({ ...greeted, language: next.language, choices, requests,
+    ...shareWallet && portfolio ? { shareWallet, portfolioTag: portfolio.tag, choosingWallet: false } : {} }, next, env);
   const replies = market && reply.markdown && reply.topic === 'MARKET_DATA' ? marketMessages(body, choices, page) : [{ text: body, choices, link: page }];
   return decision('REPLY', `COPILOT_${reply.kind}`, state.greeted ? replies : [text(lm.firstContact(input.support, input.privacy)), ...replies], after,
     { ...reply.memory ? { memory: reply.memory } : {}, ...learned, metrics });

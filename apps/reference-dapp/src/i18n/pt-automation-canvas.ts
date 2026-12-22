@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** BUILD-FLOFI-AUTOMATION-CANVAS-001: the Canvas's Automation card and its lifecycle action, pt-BR. New keys only. */
 export const portugueseAutomationCanvas: Readonly<Record<string, string>> = {
+  'Choose a swap that buys this token on the same network.': 'Escolha uma troca que compre esse token na mesma rede.',
+  'Show automations': 'Mostrar automações',
   'Automation': 'Automação',
   'Percent': 'Porcentagem',
   'Add automation': 'Adicionar automação',

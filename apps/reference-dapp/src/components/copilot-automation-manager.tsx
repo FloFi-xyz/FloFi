@@ -56,7 +56,7 @@ export function CopilotAutomationManager({ operation, request, owner, proof, dis
       else setError('Automations are unavailable on this deployment right now.');
     }).catch(() => { if (current === generation.current) setError('Automations are unavailable on this deployment right now.'); });
     return () => { generation.current++; };
-  }, [ownerKey, operation, request, proof?.proven]);
+  }, [ownerKey, operation, request, proof?.accountKey, proof?.proofRevision, proof?.proven]);
   // STATUS / EXPLAIN / WHY_NOT_RUN read the chosen automation's own recorded history (owner-scoped on the server).
   useEffect(() => {
     if (!owner || !target || WRITES.has(operation) || operation === 'LIST') { setExplained(null); return; }
@@ -78,11 +78,13 @@ export function CopilotAutomationManager({ operation, request, owner, proof, dis
         const result = await replaceAutomationSchedule(owner, target.ruleId, target.version, change);
         if (current !== generation.current) return;
         if (result.ok) setDone(t('Schedule changed. The new automation: {0}', ruleSummary(result.value.created, language)));
+        else if (result.code === 'WALLET_SESSION_REQUIRED') { setLoad(null); setVerification(ownerKey); }
         else setError(t('FloFi could not complete this ({0}).', result.code));
       } else if (operation === 'PAUSE' || operation === 'RESUME' || operation === 'ARCHIVE') {
         const result = await changeAutomationState(owner, target.ruleId, target.version, operation);
         if (current !== generation.current) return;
         if (result.ok) setDone(ruleSummary(result.value, language));
+        else if (result.code === 'WALLET_SESSION_REQUIRED') { setLoad(null); setVerification(ownerKey); }
         else setError(t('FloFi could not complete this ({0}).', result.code));
       }
     } catch { if (current === generation.current) setError('Automations are unavailable on this deployment right now.'); }
@@ -93,7 +95,7 @@ export function CopilotAutomationManager({ operation, request, owner, proof, dis
   return <section className="automation-card copilot-automation-manager" aria-label={t('Your automations')}>
     <h3>{t('Your automations')}</h3>
     {!owner ? <p>{t('Connect a wallet in the wallet selector to use automations.')}</p> : verification === ownerKey && proof
-      ? <WalletProof namespace={owner.namespace} proof={{ ...proof, proven: null }}/>
+      ? <WalletProof namespace={owner.namespace} proof={proof} automationOwner={owner.address}/>
       : !rules && !error ? <p role="status">{t('Loading automations…')}</p> : null}
     {rules && !candidates.length && <p>{t(WRITES.has(operation) ? 'None of your saved automations can take this change.' : 'You have no saved automations here yet.')}</p>}
     {rules && candidates.length > 0 && (operation === 'LIST' || candidates.length > 1) && <ul className="automation-rule-list">
