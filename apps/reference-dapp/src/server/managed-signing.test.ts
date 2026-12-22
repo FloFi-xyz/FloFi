@@ -53,7 +53,8 @@ const solanaTransferRecord = (review: Record<string, unknown> = {}, id = SOLTX_I
   attempt: { state: 'PREPARED', messageHash: '0xh', signature: null, transaction: null } });
 
 describe('the signing binding refuses what it cannot bind', () => {
-  it.each(['robinhood-transfer', 'base-sepolia-swap', 'aave-supply', 'crosschain-router', 'crosschain-universal', 'orca-liquidity-mainnet', 'nonsense'])(
+  it.each(['robinhood-transfer', 'base-sepolia-swap', 'aave-supply', 'crosschain-router-testnet', 'crosschain-universal', 'orca-liquidity', 'uniswap-liquidity', 'base-sepolia-liquidity',
+    'robinhood-aave', 'solana-devnet-swap', 'solana-devnet-transfer', 'jupiter-perps', 'solana-perps', 'nonsense'])(
     'refuses %s by name before reading anything', async flow => {
       let read = false;
       const result = await resolveManagedSigning({ flow, runId: TRANSFER_ID }, evm(signedTransfer), deps(null, { load: async () => { read = true; return null; } }));

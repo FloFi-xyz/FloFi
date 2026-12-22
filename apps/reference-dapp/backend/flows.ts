@@ -1372,6 +1372,7 @@ const managedWalletEvm: FlowDefinition = {
   methods: {
     pendingNonce: { mutates: false, validate: shape(chainIdArg, account) },
     fees: { mutates: false, validate: shape(chainIdArg) },
+    broadcastReady: { mutates: false, validate: shape(chainIdArg) },
     broadcast: { mutates: true, validate: shape(chainIdArg, value => typeof value === 'string' && RAW_TX.test(value), expectedTx) },
   },
   transport: () => ({ rpc: networkNotEnabled('FLOFI_WALLET_NETWORK_UNSUPPORTED') }),
@@ -1381,6 +1382,7 @@ const managedWalletEvm: FlowDefinition = {
     const table: Record<string, (args: Args) => Promise<unknown>> = {
       pendingNonce: ([chain, address]) => s.pendingNonce(chain, address),
       fees: ([chain]) => s.fees(chain),
+      broadcastReady: ([chain]) => s.broadcastReady(chain),
       broadcast: ([chain, raw, expected]) => s.broadcast(chain, raw, expected as ManagedEvmExpected),
     };
     const none = async () => { throw new Error('MANAGED_WALLET_EVM_HAS_NO_RUNS'); };

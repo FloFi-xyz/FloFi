@@ -181,7 +181,7 @@ with `WALLET_BATCH_REFUSAL_RECORDED` stay held (fail-closed) on the old code unt
 | --- | --- | --- |
 | Incident 8 "failed swap" | Not established | Needs the run record and Jupiter's response; verifier bounds were not loosened blind (§1.4) |
 | Incident 10 "Base" message | Candidate fixed | Needs the exact message to confirm |
-| FloFi Wallet signing for bridges | Not added | New signing surface (server re-derivation of Router/Relay transactions): CTO decision. Bridges now say early that another wallet is needed |
+| FloFi Wallet signing for bridges | Not added | New signing surface (server re-derivation of Router/Relay transactions): CTO decision. Bridges now say early that another wallet is needed. Decided and added by BUILD-FLOFI-PRODUCT-FIX (P05, 2026-12-21) |
 | Relative amount ("todo o USDC") | Kept as one in-chat button with the exact figure | Auto-sending was reverted after chat, security and frontend-ux review (duplicate send with two panels, no provenance). One click, no extra dialog; Simulate and Review still follow. CTO may ask for auto-apply |
 | Auto slippage for Uniswap direct swaps, the Router's LI.FI/Across routes, Mayan | Not offered | No trusted per-route signal; Manual 1–5% |
 | Relay `/quote/v2` → `/quote/v3` | Not migrated | Deprecated 2026-11-25, retires 2027-02-23 |

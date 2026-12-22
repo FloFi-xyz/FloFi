@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { normalizeAmountEntry } from './token-amount-input';
+import { normalizeAmountEntry, sameDecimal } from './token-amount-input';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { PriceDifferenceInput, priceDifferenceBps, INVALID_PRICE_DIFFERENCE } from './price-difference-input';
@@ -24,6 +24,11 @@ describe('token amount entry formatting without financial parsing', () => {
     ['1.234,5', '1234.5'], ['1,234.5', '1234.5'], ['1,234,567', '1234567']])('reads the decimal separator of %j as %j', (entered, expected) => {
     expect(normalizeAmountEntry(entered)).toBe(expected);
   });
+});
+
+describe('BUILD-FLOFI-PRODUCT-FIX-006 (P03): the typed text stays while its amount is applied', () => {
+  it.each([['1.50', '1.5', true], ['1.', '1', false], ['0.10', '0.1', true], ['1', '1', true], ['1.5', '1.51', false], ['10', '1', false], ['', '0', false], ['abc', '1', false]])(
+    '%j and %j are the same amount: %s', (typed, applied, same) => { expect(sameDecimal(typed, applied)).toBe(same); });
 });
 
 describe('P0 approved UX (boards 04, 16): the card settings\' "Max price difference" input', () => {

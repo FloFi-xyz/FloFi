@@ -44,7 +44,17 @@ export type EditorHistory = { readonly editor: EditorState; readonly layout: Can
    * are applied in their order. Absent or empty: none. Never an executable node, and one exists only while `actionSetup` does.
    */
   readonly queuedSetups?: readonly CanvasActionSetup[];
+  /**
+   * BUILD-FLOFI-PRODUCT-FIX-006 (P03): a saved step's field that is being typed applies itself on every typing pause. Those commits are ONE edit for
+   * the owner, so while this run holds (the same field within `TYPING_RUN_MS`, exactly the workflow its last pause produced, nothing else recorded
+   * since) they stay one undo entry. Enter, leaving the field and any other edit end it.
+   */
+  readonly typingRun?: { readonly id: string; readonly workflow: Workflow; readonly depth: number; readonly at: number };
   readonly past: readonly Snapshot[]; readonly future: readonly Snapshot[] };
+/** Which field a commit was typed in, whether a typing pause applied it (false: Enter, leaving the field or Simulate, which end the run), and when. */
+export type TypedCommit = { readonly id: string; readonly pause: boolean; readonly at: number };
+/** Pauses of one field further apart than this are separate edits. */
+export const TYPING_RUN_MS = 10_000;
 export type HistoryAction =
   | { readonly type: 'EDIT_CRYPTO_SELECTION'; readonly id: string; readonly selection: CryptoSelection; readonly context: ReviewContext; readonly beneficiary?: string; readonly automatic?: boolean }
   | { readonly type: 'RESTORE_WORKFLOW'; readonly workflow: SemanticWorkflow }
@@ -59,7 +69,9 @@ export type HistoryAction =
   | { readonly type: 'RESTORE_SOLANA_COMPOSITION_CANVAS'; readonly workflow: SemanticWorkflow }
   /** BUILD-FLOFI-LIQUIDITY-EXECUTION-UX-FIX-001 (EXEC-01): a recovered, still-pending Uniswap v3 liquidity run's own workflow. */
   | { readonly type: 'RESTORE_LIQUIDITY_CANVAS'; readonly workflow: SemanticWorkflow }
-  | { readonly type: 'COMMAND'; readonly command: Command; readonly context: ReviewContext; readonly position?: { x: number; y: number }; readonly authoringId?: string; readonly authoringAmount?: string }
+  | { readonly type: 'COMMAND'; readonly command: Command; readonly context: ReviewContext; readonly position?: { x: number; y: number }; readonly authoringId?: string; readonly authoringAmount?: string;
+    /** P03: the commit of a saved step's typed field (see `typingRun`). Absent: every commit is its own undo entry, as before. */
+    readonly typed?: TypedCommit }
   | { readonly type: 'START_ACTION_SETUP'; readonly action: CanvasActionSetup['action']; readonly position: { x: number; y: number }; readonly beneficiary?: string; readonly environment?: WalletEnvironment;
     /** BUILD-FLOFI-BETA-UX-INTELLIGENCE-001 (WS04): the terminal step's live estimate of what it delivers (decimal), used only when the new card
      *  spends exactly that output; at execution the step spends min(this cap, the amount actually delivered). */
@@ -73,7 +85,8 @@ export type HistoryAction =
     readonly selection?: CryptoSelection }
   /** BUILD-RH-002: the Stocks card — a Robinhood Chain catalog swap from USDG into the first featured Stock Token. */
   | { readonly type: 'START_STOCKS_SETUP'; readonly position: { x: number; y: number } }
-  | { readonly type: 'EDIT_POOL_SETUP'; readonly id: string; readonly input: UniswapLiquidityInput }
+  /** `fee` (P03): the chosen fee tier of a catalog-network pool; absent keeps the one already chosen. */
+  | { readonly type: 'EDIT_POOL_SETUP'; readonly id: string; readonly input: UniswapLiquidityInput; readonly fee?: number }
   | { readonly type: 'EDIT_SWAP_SETUP_DIRECTION'; readonly id: string; readonly direction: Direction }
   | { readonly type: 'EDIT_BRIDGE_NETWORKS'; readonly id: string; readonly patch: Partial<CanvasBridgeNetworks>; readonly context: ReviewContext }
   | { readonly type: 'EDIT_CANVAS_AMOUNT'; readonly id: string; readonly amount: string; readonly context: ReviewContext }
@@ -99,6 +112,28 @@ export const initialEditorHistory = (): EditorHistory => ({ editor: initialEdito
 export const templateEditorHistory = (): EditorHistory => ({ editor: templateEditor(), layout: {}, actionSetup: null, amountInputs: {}, bridgeNetworkInputs: {}, cryptoSelections: {}, recipientInputs: {}, setupSerial: 0, past: [], future: [] });
 const snapshot = (state: EditorHistory): Snapshot => ({ ...state.queuedSetups?.length ? { queuedSetups: state.queuedSetups } : {}, workflow: state.editor.workflow, layout: state.layout, actionSetup: state.actionSetup, amountInputs: state.amountInputs, bridgeNetworkInputs: state.bridgeNetworkInputs, cryptoSelections: state.cryptoSelections, recipientInputs: state.recipientInputs,
   ...state.editor.dependencyBases ? { dependencyBases: state.editor.dependencyBases } : {} });
+const DRAFT_FIELDS = ['amountInputs', 'bridgeNetworkInputs', 'cryptoSelections', 'recipientInputs'] as const;
+/** The same point without one card's own drafts (what the card showed before the owner typed in it). */
+function withoutDraftsOf(entry: Snapshot, id: string | undefined): Snapshot {
+  if (id === undefined || !DRAFT_FIELDS.some(field => entry[field][id] !== undefined)) return entry;
+  const drop = <T>(fields: Readonly<Record<string, T>>) => { const next = { ...fields }; delete next[id]; return next; };
+  return { ...entry, amountInputs: drop(entry.amountInputs), bridgeNetworkInputs: drop(entry.bridgeNetworkInputs), cryptoSelections: drop(entry.cryptoSelections), recipientInputs: drop(entry.recipientInputs) };
+}
+const samePoint = (a: Snapshot, b: Snapshot) => a.workflow === b.workflow && a.layout === b.layout && a.actionSetup === b.actionSetup && a.queuedSetups === b.queuedSetups &&
+  DRAFT_FIELDS.every(field => JSON.stringify(a[field]) === JSON.stringify(b[field]));
+/**
+ * P03: the undo entries after a saved step's typed field was applied. An undo goes back to the step as it was before the owner typed, never to the
+ * draft: a restored draft would be applied again by the next typing pause, so the undo would undo itself. Commits of one typing run (`typingRun`)
+ * share one entry, and a commit that changes nothing ("1.50" over 1.5) adds none.
+ */
+function typedHistory(state: EditorHistory, typed: TypedCommit, authoringId: string | undefined, workflow: Workflow): Pick<EditorHistory, 'past'> & { readonly run?: NonNullable<EditorHistory['typingRun']> } {
+  const before = withoutDraftsOf(snapshot(state), authoringId), kept = [...state.past];
+  while (kept.length && samePoint(withoutDraftsOf(kept.at(-1)!, authoringId), before)) kept.pop();
+  const running = state.typingRun?.id === typed.id && state.typingRun.workflow === state.editor.workflow && state.typingRun.depth === kept.length && kept.length > 0
+    && typed.at - state.typingRun.at <= TYPING_RUN_MS;
+  const past = workflow === state.editor.workflow || running ? kept : [...kept, before];
+  return typed.pause && (running || workflow !== state.editor.workflow) ? { past, run: { id: typed.id, workflow, depth: past.length, at: typed.at } } : { past };
+}
 
 export function planCanvasDuplicate(workflow: Workflow, layout: CanvasLayout, nodeIds: readonly string[], context: ReviewContext) {
   const selected = new Set(nodeIds);
@@ -162,6 +197,9 @@ function lendingAssetChanged(previous: CryptoSelection, next: CryptoSelection): 
   const before = asset(previous), after = asset(next);
   return Boolean(before && after && (before.mint !== after.mint || before.decimals !== after.decimals));
 }
+/** P03: a pool has no direction, so the saved pool's own pair picked the other way round is that same pool, with each amount still its token's. */
+const samePoolPair = (saved: CryptoSelection, next: CryptoSelection): boolean =>
+  saved.action === 'pool' && next.action === 'pool' && saved.network === next.network && saved.from === next.to && saved.to === next.from;
 const setupActionType = (setup: CanvasActionSetup) => setup.action === 'swap' ? 'asset.swap.exact-input' : setup.action === 'bridge' ? 'asset.bridge' : setup.action;
 /**
  * Whether a step the chat adds is the drafted card's own step with its amount now given: the same action on the same network(s) with the same
@@ -336,17 +374,19 @@ function reduceHistory(state: EditorHistory, action: Exclude<HistoryAction, { ty
     const previous = current ?? saved?.selection;
     const stocks = setup?.action === 'swap' && setup.stocks || node && catalogSwapDetails(node)?.stockSide;
     const stocksSourceChanged = stocks && previous?.from !== action.selection.from;
-    if (saved && JSON.stringify(saved.selection) === JSON.stringify(action.selection)) {
+    if (saved && (JSON.stringify(saved.selection) === JSON.stringify(action.selection) || samePoolPair(saved.selection, action.selection))) {
       const selections = Object.fromEntries(Object.entries(state.cryptoSelections).filter(([id]) => id !== action.id));
       const { [action.id]: typed, ...inputs } = state.amountInputs;
-      const keep = !stocksSourceChanged && typed !== undefined && typed !== '' && typed !== saved.amount;
+      // A pool card keeps its own typed amounts, by token (`canvas-card-inputs.tsx`): nothing of a pair no longer picked stays drafted here.
+      const keep = action.selection.action !== 'pool' && !stocksSourceChanged && typed !== undefined && typed !== '' && typed !== saved.amount;
       return { ...state, cryptoSelections: selections, amountInputs: keep ? { ...inputs, [action.id]: typed } : inputs, past: [...state.past, snapshot(state)], future: [] };
     }
     const changedNetwork = current?.network !== action.selection.network;
+    // The new network's full range is its default fee tier's, so a tier chosen for the network before it goes with the old range.
     const poolInput = setup?.action === 'pool' && changedNetwork ? { ...setup.input, ...defaultPoolRange(action.selection.network) } : null;
     // Stocks and lending cards ask for a new amount when the spending asset changes denomination.
     const newAsset = stocksSourceChanged || Boolean(previous && lendingAction(action.selection.action) && lendingAssetChanged(previous, action.selection));
-    return { ...state, ...(setup ? { actionSetup: { ...setup, cryptoSelection: action.selection, ...(resolvedFollowOn ? { followOnIssue: undefined } : {}), ...(newAsset ? { amount: '0' } : {}), ...(action.beneficiary ? { cryptoBeneficiary: action.beneficiary } : {}), ...(poolInput ? { input: poolInput } : {}) } as CanvasActionSetup } : {
+    return { ...state, ...(setup ? { actionSetup: { ...setup, cryptoSelection: action.selection, ...(resolvedFollowOn ? { followOnIssue: undefined } : {}), ...(newAsset ? { amount: '0' } : {}), ...(action.beneficiary ? { cryptoBeneficiary: action.beneficiary } : {}), ...(poolInput ? { input: poolInput, fee: undefined } : {}) } as CanvasActionSetup } : {
       cryptoSelections: { ...state.cryptoSelections, [action.id]: action.selection },
       amountInputs: { ...state.amountInputs, [action.id]: newAsset ? '' : state.amountInputs[action.id] ?? saved!.amount },
     }), past: [...state.past, snapshot(state)], future: [] };
@@ -375,7 +415,7 @@ function reduceHistory(state: EditorHistory, action: Exclude<HistoryAction, { ty
   }
   if (action.type === 'EDIT_POOL_SETUP') {
     if (state.actionSetup?.id !== action.id || state.actionSetup.action !== 'pool') return state;
-    return { ...state, actionSetup: { ...state.actionSetup, input: action.input }, future: [] };
+    return { ...state, actionSetup: { ...state.actionSetup, input: action.input, ...(action.fee === undefined ? {} : { fee: action.fee }) }, future: [] };
   }
   if (action.type === 'EDIT_CANVAS_AMOUNT') {
     if (state.actionSetup?.id === action.id) return { ...state, actionSetup: { ...state.actionSetup, amount: action.amount }, future: [] };
@@ -603,6 +643,7 @@ function reduceHistory(state: EditorHistory, action: Exclude<HistoryAction, { ty
   }
   const actionSetup = state.actionSetup?.id === action.authoringId ? null : state.actionSetup;
   if (editor.workflow === state.editor.workflow && actionSetup === state.actionSetup && Object.keys(amountInputs).length === Object.keys(state.amountInputs).length) return { ...state, editor };
+  const typed = action.typed && actionSetup === state.actionSetup ? typedHistory(state, action.typed, action.authoringId, editor.workflow) : null;
   // BUILD-FLOFI-BUILDER-UX-002: every card stays where the Canvas drew it, before and after this commit (`pinnedLayout`).
   let layout = pinnedLayout(state.editor.workflow, state.layout, state.actionSetup?.id);
   const position = action.position ?? (state.actionSetup && state.actionSetup.id === action.authoringId ? state.layout[state.actionSetup.id] : undefined);
@@ -613,5 +654,7 @@ function reduceHistory(state: EditorHistory, action: Exclude<HistoryAction, { ty
   if (state.actionSetup && !actionSetup) { const nextLayout = { ...layout }; delete nextLayout[state.actionSetup.id]; layout = nextLayout; }
   // A step the chat or a proposal added (no position given) is pinned where it is first drawn: beside the step it consumes, or the next free slot.
   layout = pinnedLayout(editor.workflow, layout, actionSetup?.id);
-  return { ...state, editor, layout, actionSetup, amountInputs, bridgeNetworkInputs, cryptoSelections, recipientInputs, past: [...state.past, snapshot(state)], future: [] };
+  const { typingRun: _run, ...rest } = state; void _run;
+  return { ...rest, ...typed?.run ? { typingRun: typed.run } : {}, editor, layout, actionSetup, amountInputs, bridgeNetworkInputs, cryptoSelections, recipientInputs,
+    past: typed?.past ?? [...state.past, snapshot(state)], future: [] };
 }

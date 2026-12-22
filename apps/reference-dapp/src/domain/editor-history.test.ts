@@ -4,7 +4,9 @@ import { baseAssetRegistry, referenceRegistry } from '@defi-workflow-engine/acti
 import { createReviewContext } from '@defi-workflow-engine/reference-linter';
 import { amountOf, type Command } from './commands';
 import { deletableCanvasNodes } from './canvas-keyboard';
-import { editorHistoryReducer, initialEditorHistory, templateEditorHistory, planCanvasDuplicate, type EditorHistory } from './editor-history';
+import { editorHistoryReducer, initialEditorHistory, templateEditorHistory, planCanvasDuplicate, TYPING_RUN_MS, type EditorHistory, type TypedCommit } from './editor-history';
+import { canvasAddCommand } from './canvas-authoring';
+import { canvasAmountCommand } from './canvas-action-setup';
 import { composerActions } from './composer-presentation';
 import { CANVAS_COLUMN, defaultCanvasPosition, shownCanvasPositions } from './canvas-layout';
 import { createAuthoredLending } from './lending-authoring';
@@ -177,5 +179,36 @@ describe('BUILD AAVE-V3-EXPANSION-001 duplicate of auto-linked steps', () => {
     expect(plan).not.toBeNull();
     const copy = plan!.workflow.nodes.at(-1)!;
     expect(copy.dependencies).toEqual([]);
+  });
+});
+
+describe('BUILD-FLOFI-PRODUCT-FIX-006 (P03): a typing run of one field is one undo', () => {
+  const owner = '0x1111111111111111111111111111111111111111';
+  const supplied = () => editorHistoryReducer(initialEditorHistory(), { type: 'COMMAND', command: canvasAddCommand('supply', 0, owner, '1'), context });
+  const supply = (state: EditorHistory, amount: string, typed?: TypedCommit) => {
+    const id = state.editor.workflow.nodes.find(node => node.actionType === 'supply')!.nodeId;
+    const next = editorHistoryReducer(state, { type: 'COMMAND', context, ...(typed ? { typed } : {}), command: canvasAmountCommand(state.editor, null, { [id]: amount }, id, context) });
+    expect(next.editor.error).toBeNull();
+    return next;
+  };
+  const amount = (state: EditorHistory) => JSON.stringify(state.editor.workflow.nodes);
+  it('pauses of the same field share one entry; Enter, another field, a long break and an ordinary edit start another', () => {
+    const start = supplied(), depth = start.past.length;
+    let state = supply(start, '2', { id: 'a', pause: true, at: 1_000 });
+    state = supply(state, '25', { id: 'a', pause: true, at: 2_000 });
+    expect(state.past).toHaveLength(depth + 1);
+    expect(amount(editorHistoryReducer(state, { type: 'UNDO' }))).toBe(amount(start));
+    // Enter applies the last keystrokes of the same run and ends it.
+    const entered = supply(state, '26', { id: 'a', pause: false, at: 3_000 });
+    expect(entered.past).toHaveLength(depth + 1);
+    expect(supply(entered, '27', { id: 'a', pause: true, at: 3_500 }).past).toHaveLength(depth + 2);
+    expect(supply(state, '3', { id: 'b', pause: true, at: 2_500 }).past).toHaveLength(depth + 2);
+    expect(supply(state, '3', { id: 'a', pause: true, at: 2_000 + TYPING_RUN_MS + 1 }).past).toHaveLength(depth + 2);
+    expect(supply(state, '3').past).toHaveLength(depth + 2);
+  });
+  it('a commit that changes nothing adds no undo entry', () => {
+    const start = supply(supplied(), '2'), same = supply(start, '2', { id: 'a', pause: true, at: 1_000 });
+    expect(same.editor.workflow).toBe(start.editor.workflow);
+    expect(same.past).toHaveLength(start.past.length);
   });
 });

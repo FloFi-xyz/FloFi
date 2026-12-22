@@ -47,7 +47,8 @@ import { quoteExactInputSingle } from '../delegation/workflow-grants.ts';
 import { acrossDepositCalldata, bridgeRouteKey, bridgeStepRefusal, buildAcrossDeposit, type AcrossDepositUserCall, type AcrossRoutes } from './bridge-calls.ts';
 import { consumption } from '../engine/workflow-bindings';
 
-const NATIVE = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+/** The address a workflow names a network's own coin by. */
+export const NATIVE = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
 const EVM_ADDRESS = /^0x[0-9a-f]{40}$/;
 /**
  * Whether a failed quote is the chain's own answer that this pool offers nothing: the quoter reverted (geth/Anvil/Erigon "execution

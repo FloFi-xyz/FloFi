@@ -39,6 +39,7 @@ import { POOL_READ_TIMEOUT_MS, poolReader } from '../state/copilot-pool-reads';
 import { LENDING_READS_PER_TURN, lendingReader } from '../state/copilot-lending-reads';
 import { compareSolanaLendingAction, readSolanaLendingPositionsAction } from '../app/solana-lending-action';
 import type { CopilotLendingFacts } from '../domain/solana-lending-copilot';
+import { monitorNetworkNames } from '../domain/market-monitoring-chat';
 import { MARKET_READS_PER_TURN, marketReader } from '../state/copilot-market-reads';
 import { discoverMarketAction, researchTokenAction } from '../app/market-intelligence-action';
 import { analyzePortfolioAction } from '../app/portfolio-intelligence-action';
@@ -462,7 +463,9 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     const dropped: CopilotReply = { kind: 'FAILED', code: 'COPILOT_CONVERSATION_ENDED', text: '', notes: [], options: [] };
     try {
       // Local clarification answers use the same validated catalogs as model turns. Retry a previous load failure on a new user turn.
-      await ensureCopilotCatalogs([...conversation.current.segment, text].join('\n'), conversation.current.draft?.intent);
+      // The networks of the tokens listed or studied last count as named, as on the channels ("buy 25 USDC of the second token when ...").
+      const { market: listed, segment, draft } = conversation.current;
+      await ensureCopilotCatalogs([...segment, text, monitorNetworkNames([...listed?.list ?? [], ...listed?.focus ?? []])].join('\n'), draft?.intent);
       // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: a short answer about a position (FloFi's open position question, or a change right after it prepared one) is
       // resolved locally from the verified facts: facts older than POSITION_FACT_LIMITS.freshMs are read again first, never for longer than a moment
       // (a slow read leaves the facts already known; Simulate and Review read the position again in any case).
@@ -518,7 +521,10 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       // and answer the same message again with it. A market answer is FloFi's own (never interpreted), so only the local answer reads.
       let market: CopilotMarketFacts | undefined;
       for (let marketReads = 0; start.kind === 'LOCAL' && start.reply.marketRead && marketReads < MARKET_READS_PER_TURN; marketReads++) {
-        market = await readMarket(start.reply.marketRead, market);
+        const read = start.reply.marketRead;
+        market = await readMarket(read, market);
+        // An automation of a token found by name: its network's official catalog says whether FloFi can swap that exact contract.
+        if (read.kind === 'DISCOVER' && read.catalogs) await ensureCopilotCatalogs(monitorNetworkNames((market.discoveries ?? []).flatMap(item => item.view?.rows.map(row => row.token) ?? [])));
         if (ended()) return dropped;
         start = startTurn(before, text, { ...withLendingReads(withPoolReads({ ...contextNow(), ...recipientsNow() }, reads), lending), marketFacts: market });
       }

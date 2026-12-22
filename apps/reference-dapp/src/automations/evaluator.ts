@@ -16,10 +16,12 @@
  *
  * CG-008: a condition or a watch on a token by network and address observes CoinGecko through `deps.tokens` (one batch per network),
  * fresh within that source's own maximum age; the trigger step, its crossing, cooldown and deduplication are the same as for every price rule.
+ * A due recurring buy (or a crossing) whose swap needs its network's official catalog waits when that catalog cannot be read: it is retried, never
+ * marked stale and never proposed from an incomplete registration.
  */
 import { routeStrategyLabel } from './labels.ts';
 import { spendOf } from './assets.ts';
-import { prepareTokenCatalog, singleStrategy, sourceDrift, verifyBinding } from './binding.ts';
+import { prepareBoundCatalog, prepareTokenCatalog, singleStrategy, sourceDrift, verifyBinding } from './binding.ts';
 import { limitPeriods, occurrenceViolation } from './limits.ts';
 import type { AutomationLogger } from './log.ts';
 import { observationFresh, type PriceObservation, type PriceResult, type PriceSource } from './price-source.ts';
@@ -35,6 +37,8 @@ export type EvaluatorDeps = { readonly store: AutomationStore; readonly price: P
 type Observed = PriceResult | TokenPriceResult;
 /** CG-008: the key of a watched token in a watch's observations (an asset of the price source keeps its symbol). */
 const tokenKey = (mint: string) => `token:${mint}`;
+/** How soon a due recurring buy is evaluated again after its official swap catalog could not be read (a temporary failure). */
+export const CATALOG_RETRY_MINUTES = 5;
 /** How long an occurrence waits for its owner. */
 export const OCCURRENCE_TTL = Object.freeze({ scheduleMaxMs: 24 * 3_600_000, priceMs: 6 * 3_600_000 });
 
@@ -70,10 +74,13 @@ function occurrenceOf(deps: EvaluatorDeps, rule: RuleRecord, kind: NewOccurrence
 }
 
 /** Scheduled DCA and daily watch: the missed-run policy, then (when due) one proposal or report for the latest slot. */
-async function scheduled(deps: EvaluatorDeps, rule: RuleRecord, reads: EvaluationReads, now: Date, watch: ReadonlyMap<string, Observed>): Promise<EvaluationCommit> {
+async function scheduled(deps: EvaluatorDeps, rule: RuleRecord, reads: EvaluationReads, now: Date, watch: ReadonlyMap<string, Observed>, catalog = true): Promise<EvaluationCommit> {
   const schedule = rule.definition.schedule as Schedule, since = (rule.scheduleCursor ?? rule.createdAt).getTime();
   const decision = dueAt(schedule, since, now.getTime());
   if (decision.kind === 'NOT_DUE') return { nextEvaluationAt: new Date(decision.next.at), lastOutcome: 'NOT_DUE', evaluations: [] };
+  // The slot stays due (the cursor does not move) until the catalog is read or the slot leaves the grace window (MISSED).
+  if (decision.kind === 'DUE' && !catalog) return { nextEvaluationAt: new Date(nextPriceCheck(now.getTime(), CATALOG_RETRY_MINUTES)), lastOutcome: 'ASSET_CATALOG_UNAVAILABLE',
+    evaluations: rule.lastOutcome === 'ASSET_CATALOG_UNAVAILABLE' ? [] : [{ at: now, outcome: 'ASSET_CATALOG_UNAVAILABLE', triggerKey: null, occurrenceId: null, observation: null, detail: null }] };
   const evaluations: NewEvaluation[] = [], missed = decision.missed;
   if (missed > 0) evaluations.push({ at: now, outcome: 'MISSED', triggerKey: null, occurrenceId: null, observation: null, detail: { count: missed, policy: 'LATEST_WITHIN_GRACE' } });
   if (decision.kind === 'MISSED') {
@@ -166,7 +173,8 @@ export async function evaluateRule(deps: EvaluatorDeps, ruleId: string): Promise
   if (rule.kind === 'PRICE_TRIGGER' && condition) price = condition.asset === 'TOKEN'
     ? deps.tokens ? (await deps.tokens.observe([condition.token], now)).get(marketTokenKey(condition.token)) ?? null : null
     : deps.price.id === 'off' ? null : await deps.price.observe(condition.asset, now);
-  if (rule.kind === 'DAILY_WATCH' && rule.definition.schedule && dueAt(rule.definition.schedule, (rule.scheduleCursor ?? rule.createdAt).getTime(), now.getTime()).kind === 'DUE') {
+  const due = rule.definition.schedule !== null && dueAt(rule.definition.schedule, (rule.scheduleCursor ?? rule.createdAt).getTime(), now.getTime()).kind === 'DUE';
+  if (rule.kind === 'DAILY_WATCH' && due) {
     for (const asset of rule.definition.watch?.assets ?? []) watch.set(asset, await deps.price.observe(asset, now));
     // A watch's tokens are read in one batched CoinGecko request per network.
     const tokens = rule.definition.watch?.tokens ?? [], read = tokens.length && deps.tokens ? await deps.tokens.observe(tokens, now) : null;
@@ -175,9 +183,10 @@ export async function evaluateRule(deps: EvaluatorDeps, ruleId: string): Promise
   // A temporary catalog failure cannot consume a crossing or prepare an action from a stale registration.
   if (price?.ok && rule.binding && condition?.asset === 'TOKEN' && !await prepareTokenCatalog(condition.token))
     price = { ok: false, code: 'ASSET_CATALOG_UNAVAILABLE' };
+  const catalog = rule.kind !== 'SCHEDULED_DCA' || !due || await prepareBoundCatalog(rule.binding?.strategy ?? null);
   // Phase 2: the locked decision and its atomic commit.
   const result = await deps.store.evaluate(ruleId, now, async (locked, reads) => locked.kind === 'PRICE_TRIGGER' ? priced(deps, locked, reads, now, price)
-    : scheduled(deps, locked, reads, now, watch));
+    : scheduled(deps, locked, reads, now, watch, catalog));
   const duration_ms = Math.round(performance.now() - started);
   if (result.kind === 'SKIPPED') { deps.log.info('automation.evaluated', { rule: ruleId, outcome: `SKIPPED_${result.reason}`, duration_ms }); return result; }
   deps.log.info('automation.evaluated', { rule: ruleId, kind: rule.kind, outcome: result.rule.lastOutcome, duration_ms, duplicate: result.duplicate,

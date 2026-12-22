@@ -17,7 +17,7 @@ vi.mock('../wallet/evm-discovery', () => {
   } };
   return { chosenEvmProvider: () => provider, injected: () => provider, evmWalletIdentity: () => null, isFloFiWalletKey: () => false };
 });
-const { batchOutcome, batchSponsorshipOf, reportedPaymasterService, revokeUserOperation, sendWalletBatch, walletBatchHashes } = await import('./user-funded-browser');
+const { batchOutcome, batchSponsorshipOf, reportedPaymasterService, revokeUserOperation, sendWalletBatch, walletBatchHashes, walletProfile } = await import('./user-funded-browser');
 const { walletBatchRefusalCode } = await import('../workflow-runs/state-machine');
 
 const HASH = '0x' + 'ab'.repeat(32);
@@ -274,5 +274,27 @@ describe('revokeUserOperation', () => {
     wallet.answers.eth_chainId = rpcError(-32603);
     await expect(revokeUserOperation(OWNER, 42161, RUN, 1)).rejects.toThrow('WALLET_WRONG_NETWORK');
     expect(sent()).toBe(0);
+  });
+});
+
+describe('P01: what a wallet reports for a network (EIP-5792 wallet_getCapabilities)', () => {
+  const BASE = 'eip155:8453', OWNER = '0x' + 'ab'.repeat(20);
+  const atomicOn = async (answer: unknown) => {
+    wallet.answers.wallet_getCapabilities = () => answer;
+    return (await walletProfile(OWNER, [BASE], false)).eip155!.atomic[BASE] ?? null;
+  };
+  it('a capability listed once for every network (0x0) counts even when the network has an entry of its own, which wins where both name it', async () => {
+    const supported = { atomic: { status: 'supported' } }, ready = { atomic: { status: 'ready' } }, other = { paymasterService: { supported: true } };
+    expect(await atomicOn({ '0x0': supported })).toBe('supported');
+    expect(await atomicOn({ '0x0': supported, '0x2105': other })).toBe('supported');
+    expect(await atomicOn({ '0x0': supported, '0x2105': ready })).toBe('ready');
+    expect(await atomicOn({ '0x0': supported, '0x2105': { atomic: { status: 'unsupported' } } })).toBe('unsupported');
+    expect(reportedPaymasterService({ '0x0': other, '0x2105': supported }, 8453n)).toBe(true);
+    expect(reportedPaymasterService({ '0x0': other, '0x2105': { paymasterService: { supported: false } } }, 8453n)).toBe(false);
+  });
+  it('answered without atomic batching is "unsupported"; nothing said about the network stays unknown', async () => {
+    expect(await atomicOn({ '0x2105': { paymasterService: { supported: true } } })).toBe('unsupported');
+    expect(await atomicOn({ '0x1': { atomic: { status: 'supported' } } })).toBeNull();
+    expect(await atomicOn(null)).toBeNull();
   });
 });

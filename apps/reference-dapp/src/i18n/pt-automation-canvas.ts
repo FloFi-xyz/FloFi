@@ -42,7 +42,7 @@ export const portugueseAutomationCanvas: Readonly<Record<string, string>> = {
   'Check the automation’s settings.': 'Confira as configurações da automação.',
   'Loading automations…': 'Carregando automações…',
   'Automatic within limits is managed in Automations.': 'Automático dentro de limites é gerenciado em Automações.',
-  'This automation watches a token by address. The Canvas shows it as it is.': 'Esta automação monitora um token pelo endereço. O Canvas a mostra como ela é.',
+  'Choose the token to watch.': 'Escolha o token para monitorar.',
   'This automation runs a saved workflow. The Canvas shows it as it is.': 'Esta automação executa um workflow salvo. O Canvas a mostra como ela é.',
   'The Canvas cannot show this automation’s operation.': 'O Canvas não consegue mostrar a operação desta automação.',
   'Create automation': 'Criar automação',

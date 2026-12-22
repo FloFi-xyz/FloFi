@@ -34,6 +34,7 @@ import { SolanaVerifiedAssetSearch } from './solana-verified-asset-search';
 import { PendingExecutionNote } from './execution-concurrency-notes';
 import type { DiscoveryCandidate } from '../server/universal-router/discovery';
 import { walletNonceMessage } from '../domain/wallet-nonce';
+import { floFiWalletMessage } from '../wallet/flofi-signing';
 
 /**
  * BUILD-CROSSCHAIN-UNIVERSAL-001: the universal bridge on the Canvas — any of the five mainnets to any other, any provider-supported asset on
@@ -448,7 +449,7 @@ export function UniversalBridgePanel({ view, prepare }: { view: 'simulate' | 'ex
   const canExecute = Boolean(authorized && !router.retired && !pending && fresh > 0 && router.executionEnabled);
   const canRefresh = Boolean(record && record.verdict === 'PENDING' && !pending && ['PREPARED', 'AUTHORIZED'].includes(record.phase) &&
     !record.attempts.some(a => a.step === 'DEPOSIT' && !['CANCELLED', 'NOT_FOUND'].includes(a.state)) && (record.requote || fresh === 0));
-  const message = (code: string | null | undefined) => code ? destinationWalletMessage(code) ?? walletNonceMessage(code) ?? refundObservationMessage(code) ?? MESSAGES[code]
+  const message = (code: string | null | undefined) => code ? destinationWalletMessage(code) ?? walletNonceMessage(code) ?? refundObservationMessage(code) ?? MESSAGES[code] ?? floFiWalletMessage(code)
     ?? slippageRangeMessage(code, UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS) ?? bridgeFailureMessage(code) : null;
   const info = router.error ?? record?.error;
   const inp = route ? (u: string | null | undefined) => amountOf(u, route.inputToken.decimals, route.inputToken.symbol) : () => '--';

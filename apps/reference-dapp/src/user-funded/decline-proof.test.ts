@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
  * BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001 (History deletion): the server's chain proof that a wallet batch the owner's wallet rejected was
- * never sent. It is proven only past the batch's on-chain deadline, for an unsponsored, native-value-free batch prepared once, when the owner's
- * nonce never moved and no Transfer / Approval / UserOperationEvent names the owner since the preparation block; any doubt is "not proven".
+ * never sent. It is proven only past the batch's on-chain deadline, for an unsponsored batch prepared once, when the owner's nonce never moved and no
+ * Transfer / Approval / UserOperationEvent names the owner since the preparation block (a batch that sends native value also needs its recorded balance
+ * and account code to hold, and no delegation redeemed); any doubt is "not proven".
  */
 import { describe, expect, it } from 'vitest';
 import { erc4337, erc7710 } from '@defi-workflow-engine/reference-compiler';
@@ -22,7 +23,7 @@ type Filter = { fromBlock: string; toBlock: string; topics: (string | null)[] };
  * `headTime`: the head's own block timestamp (default well past the deadline). `reorged`: the scanned head is replaced by another block afterwards.
  */
 function chain(o: { latest?: bigint; pending?: bigint; head?: bigint; headTime?: bigint; reorged?: boolean; anchorHash?: string; logs?: (f: Filter) => unknown[]; fail?: string;
-  nonceAfterScan?: bigint } = {}) {
+  nonceAfterScan?: bigint; balance?: bigint; code?: string } = {}) {
   const calls: { method: string; params: unknown[] }[] = [];
   let scans = 0;
   const t = { rpc: async (method: string, params: unknown[]) => {
@@ -37,6 +38,8 @@ function chain(o: { latest?: bigint; pending?: bigint; head?: bigint; headTime?:
       const n = scans > 0 && o.nonceAfterScan !== undefined ? o.nonceAfterScan : params[1] === 'pending' ? o.pending ?? o.latest ?? 7n : o.latest ?? 7n;
       return '0x' + n.toString(16);
     }
+    if (method === 'eth_getBalance' && o.balance !== undefined) return '0x' + o.balance.toString(16);
+    if (method === 'eth_getCode' && o.code !== undefined) return o.code;
     if (method === 'eth_getLogs') { scans++; return o.logs?.(params[0] as Filter) ?? []; }
     throw new Error('MOCK_METHOD_DENIED');
   } };
@@ -130,6 +133,42 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: proof that a rejected wa
       expect(await proveDeclinedBatchUnsent(t, prepared(over), SETTLED, AFTER)).toEqual({ proven: false, reason });
       expect(calls).toEqual([]);
     }
+  });
+
+  describe('P01: a batch that sends native ETH (a transfer, or a native fee leg)', () => {
+    const DELEGATED = '0xef0100' + erc4337.DELEGATOR_IMPLEMENTATION.slice(2).toLowerCase(), BALANCE = 2n * 10n ** 18n;
+    const native = (over: Record<string, unknown> = {}) => prepared({ ownerNative: { balance: BALANCE.toString(), code: '0x' },
+      group: { calls: [{ kind: 'DEADLINE_GUARD', deadline: DEADLINE.toString() }, { kind: 'NATIVE_TRANSFER' }, { kind: 'NATIVE_TRANSFER' }, { kind: 'PLATFORM_FEE' }] },
+      request: { id: '0x' + '12'.repeat(32), atomicRequired: true, calls: [{ to: '0x' + '56'.repeat(20), value: '0x0', data: '0x5ae401dc' }, { to: '0x' + '68'.repeat(20), value: '0x1' },
+        { to: '0x' + '69'.repeat(20), value: '0x2' }, { to: '0x' + '70'.repeat(20), value: '0x1' }] }, ...over });
+
+    it('proven when the account is as its preparation recorded it: a plain EOA, or MetaMask\'s own EIP-7702 delegator', async () => {
+      for (const code of ['0x', DELEGATED]) {
+        const { t, calls } = chain({ balance: BALANCE, code });
+        expect(await proveDeclinedBatchUnsent(t, native({ ownerNative: { balance: BALANCE.toString(), code } }), SETTLED, AFTER)).toMatchObject({ proven: true, ownerNonce: '7' });
+        // A redeemed delegation is the one way that delegator sends value with neither the owner's nonce nor a user operation.
+        expect(calls.filter(c => c.method === 'eth_getLogs').map(c => (c.params[0] as Filter).topics)).toContainEqual([erc7710.REDEEMED_DELEGATION_TOPIC, OWNER_TOPIC]);
+      }
+      // ETH received meanwhile proves nothing either way.
+      expect((await proveDeclinedBatchUnsent(chain({ balance: BALANCE + 1n, code: '0x' }).t, native(), SETTLED, AFTER)).proven).toBe(true);
+    });
+
+    it('not proven when anything could have moved the ETH: a lower balance, other account code, a redeemed delegation, a nonce, a user operation', async () => {
+      const activity = { proven: false, reason: 'DECLINE_PROOF_OWNER_ACTIVITY' };
+      expect(await proveDeclinedBatchUnsent(chain({ balance: BALANCE - 1n, code: '0x' }).t, native(), SETTLED, AFTER)).toEqual(activity);
+      expect(await proveDeclinedBatchUnsent(chain({ balance: BALANCE, code: DELEGATED }).t, native(), SETTLED, AFTER)).toEqual(activity);
+      for (const topic of [[erc7710.REDEEMED_DELEGATION_TOPIC, OWNER_TOPIC], [erc4337.USER_OPERATION_EVENT_TOPIC, null, OWNER_TOPIC]])
+        expect(await proveDeclinedBatchUnsent(chain({ balance: BALANCE, code: '0x', logs: f => JSON.stringify(f.topics) === JSON.stringify(topic) ? [{}] : [] }).t, native(), SETTLED, AFTER)).toEqual(activity);
+      expect(await proveDeclinedBatchUnsent(chain({ balance: BALANCE, code: '0x', latest: 8n }).t, native(), SETTLED, AFTER)).toEqual({ proven: false, reason: 'DECLINE_PROOF_OWNER_TRANSACTED' });
+      for (const fail of ['eth_getBalance', 'eth_getCode'])
+        expect(await proveDeclinedBatchUnsent(chain({ balance: BALANCE, code: '0x', fail }).t, native(), SETTLED, AFTER)).toEqual({ proven: false, reason: 'DECLINE_PROOF_RPC_UNAVAILABLE' });
+    });
+
+    it('never proven without the recorded facts, or for an account whose code can send ETH some other way', () => {
+      for (const ownerNative of [undefined, null, { balance: BALANCE.toString() }, { code: '0x' }, { balance: '-1', code: '0x' }, { balance: BALANCE.toString(), code: '0x6080' },
+        { balance: BALANCE.toString(), code: '0xef0100' + '11'.repeat(20) }])
+        expect(declineProofFacts(native({ ownerNative }))).toEqual({ reason: 'DECLINE_PROOF_NATIVE_VALUE' });
+    });
   });
 
   it('fails closed on any unreadable answer or a missing transport', async () => {

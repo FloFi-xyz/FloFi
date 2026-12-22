@@ -12,12 +12,15 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { automationHistory, canvasAutomationSteps, changeAutomationState, createAutomation, openAutomationOccurrence, replaceAutomationSchedule } from '../app/automation-action';
 import { automationSnapshot } from '../app/automation-reads';
+import { observedOf } from '../automations/assets';
 import { ERROR_TEXT } from '../automations/explain';
 import type { OccurrenceView, OverviewView, RuleView } from '../automations/views';
-import { AUTOMATION_CARD_ID, CARD_ISSUE, automationLinkIssue, cardOfRule, cardSchedulePatch, checkAutomationCard, newAutomationCard, projectAutomationCardAction, routeIsRuleAction, validAutomationCard,
+import { routeOfToken } from '../domain/automation-token';
+import { AUTOMATION_CARD_ID, CARD_ISSUE, automationLinkIssue, cardOfRule, cardSchedulePatch, checkAutomationCard, newAutomationCard, operationOfCard, projectAutomationCardAction, routeIsRuleAction, validAutomationCard,
   type AutomationCard, type AutomationCardAction, type CardCheck, type CardRoutes, cardZone } from '../domain/canvas-automation';
 import type { Workflow } from '../domain/initial-workflow';
 import type { WorkflowOwner } from '../domain/saved-workflow';
+import { useTokenRoute, type TokenRouteState } from './automation-tokens';
 
 // ── The card, kept in this browser beside the Canvas layout ──────────────────────────────────────────────────────────────────────
 export const automationCardKey = (workflowId: string) => `flofi:canvas-automation:${workflowId}`;
@@ -68,6 +71,8 @@ export type CanvasAutomationController = {
   /** The canonical rule of a bound card, as the server last answered. */
   readonly rule: RuleView | null; readonly pending: readonly OccurrenceView[];
   readonly routes: CardRoutes | null; readonly check: CardCheck | null; readonly action: AutomationCardAction;
+  /** The live route of a draft's connected token swap (`idle` for any other operation): a purchase or sale is created only while it is ready. */
+  readonly tokenRoute: TokenRouteState & { retry(): void };
   /** Whether the card's link to its operation card is drawn: a draft's link, or a rule whose action is still exactly that card. */
   readonly linked: boolean;
   readonly busy: boolean; readonly message: { readonly tone: 'error' | 'status'; readonly text: string; readonly code?: string } | null;
@@ -176,7 +181,12 @@ export function useCanvasAutomationController({ workflow, owner, enabled, paused
     if (card?.target && !workflow.nodes.some(node => node.nodeId === card.target)) writeAutomationCard(workflowId, { ...card, target: null });
   }, [card, workflow.nodes, workflowId]);
 
-  const check = useMemo(() => card && !card.ruleId ? checkAutomationCard(card, workflow, routes, overview?.capabilities ?? null, now, refusal) : null, [card, workflow, routes, overview, now, refusal]);
+  const step = card && !card.ruleId && card.kind !== 'DAILY_WATCH' && card.target ? routes?.get(card.target) ?? null : null, connected = card && step ? operationOfCard(card, step) : null;
+  const tokenRoute = useTokenRoute(connected?.asset === 'TOKEN' ? connected : null);
+  // A token's swap is offered only with a live route for exactly that operation; everything else about the card is checked first.
+  const withRoute = (result: CardCheck): CardCheck => !result.ok || result.route?.asset !== 'TOKEN' || tokenRoute.status === 'ready' ? result
+    : { ok: false, issue: tokenRoute.status === 'unavailable' ? tokenRoute.text : CARD_ISSUE.ROUTE_CHECKING };
+  const check = useMemo(() => card && !card.ruleId ? withRoute(checkAutomationCard(card, workflow, routes, overview?.capabilities ?? null, now, refusal)) : null, [card, workflow, routes, overview, now, refusal, tokenRoute]);
   const action = card ? projectAutomationCardAction(card, { sessionRequired, wrongWallet, busy, loading: !current, rule, missing, pending, check, paused })
     : { kind: 'status' as const, label: '', disabled: true, note: null };
   const linked = Boolean(card?.target && workflow.nodes.some(node => node.nodeId === card.target) && (!card.ruleId || routeIsRuleAction(routes?.get(card.target), rule?.action ?? null)));
@@ -197,7 +207,7 @@ export function useCanvasAutomationController({ workflow, owner, enabled, paused
     const live = readAutomationCard(workflowId);
     if (!live || !owner || !ownerKey || paused) return;
     // Re-projected at the click: what is submitted is what the card says now.
-    const checked = live.ruleId ? null : checkAutomationCard(live, workflow, routes, overview?.capabilities ?? null, Date.now(), refusal);
+    const checked = live.ruleId ? null : withRoute(checkAutomationCard(live, workflow, routes, overview?.capabilities ?? null, Date.now(), refusal));
     if (!live.ruleId) {
       if (!checked?.ok) return;
       void run(async () => {
@@ -239,12 +249,13 @@ export function useCanvasAutomationController({ workflow, owner, enabled, paused
     const issue = automationLinkIssue(live, workflow, nodeId, routes, refusal);
     if (issue) return issue;
     const route = routes!.get(nodeId)!;
-    // A price trigger watches the price its operation's asset follows (WETH: ETH's), as the engine requires.
-    const follows = route.asset === 'WETH' ? 'ETH' : route.asset;
-    edit({ target: nodeId, ...live.kind === 'PRICE_TRIGGER' ? { asset: follows } : {} });
+    // A price trigger watches the price its operation's asset follows (WETH: ETH's), as the engine requires. The exact token the owner already chose
+    // stays the one watched when this operation trades it.
+    const follows = live.token && routeOfToken(route, live.token) ? {} : route.asset === 'TOKEN' ? { token: route.token } : { asset: observedOf(route.asset), token: undefined };
+    edit({ target: nodeId, ...live.kind === 'PRICE_TRIGGER' ? follows : {} });
     return null;
   }
-  return { available: enabled, card: enabled ? card : null, paused, owner, overview, loading: Boolean(card) && enabled && !current, rule, pending, routes, check, action, linked, busy, message,
+  return { available: enabled, card: enabled ? card : null, paused, owner, overview, loading: Boolean(card) && enabled && !current, rule, pending, routes, check, action, tokenRoute, linked, busy, message,
     add: position => { if (!readAutomationCard(workflowId) && !paused) { setMessage(null); writeAutomationCard(workflowId, { ...newAutomationCard(newKey(), cardZone(browserZone()), overview?.capabilities.observable), position }); } },
     edit, remove: () => { setMessage(null); writeAutomationCard(workflowId, null); }, move: position => { const live = readAutomationCard(workflowId); if (live) writeAutomationCard(workflowId, { ...live, position }); },
     link, act, setState, refresh: load };

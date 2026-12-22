@@ -133,6 +133,14 @@ describe('nonces and receipts', () => {
 });
 
 describe('EIP-5792 batches', () => {
+  it('a call without calldata carries no `data` (MetaMask refuses the whole batch for `0x`); every field sent matches the wallets\' strict hex', () => {
+    const to = '0x' + '56'.repeat(20);
+    const request = b.sendCallsRequest(CHAIN, owner.address, [calls[0]!, { target: to, value: 10n ** 15n, data: '0x' }]);
+    expect(request.calls[0]!.data).toBe(calls[0]!.data);
+    expect(request.calls[1]).toEqual({ to, value: '0x38d7ea4c68000' });
+    // MetaMask's `wallet_sendCalls` validation: `0x` followed by at least one hex digit for every hex field that is present.
+    for (const call of request.calls) for (const field of [call.value, call.data]) if (field !== undefined) expect(field).toMatch(/^0x[0-9a-f]+$/);
+  });
   it('builds an atomic-required request without capabilities and reads capabilities and statuses', () => {
     const request = b.sendCallsRequest(CHAIN, owner.address, calls);
     expect(request).toMatchObject({ version: '2.0.0', chainId: '0x2105', from: owner.address, atomicRequired: true });

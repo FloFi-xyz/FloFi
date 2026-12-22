@@ -5,14 +5,26 @@
  * runtime stub has no execution path: an occurrence is a proposal its owner would still quote, simulate, review and sign.
  */
 import { createLogger, createPostgresWorkQueue, type Database } from '@defi-workflow-engine/cloud-runtime';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
+import { resetNetworkCatalogs } from '../domain/asset-catalogs.ts';
+import { baseCatalog } from '../server/base-mainnet.test-harness.ts';
 import { automationHarness, OWNER_A, OWNER_B, scriptedTokens, type Harness } from './automation.test-harness.ts';
 import { dispatchAutomations } from './dispatch.ts';
 import { evaluateRule } from './evaluator.ts';
 import { newAutomationId } from './runtime.ts';
 import type { Owner } from './store.ts';
 import type { MarketToken } from './trigger.ts';
+
+// The official Base token list as this deployment would read it: available, or temporarily unreadable (never the network).
+const official = vi.hoisted(() => ({ available: true }));
+vi.mock('../server/catalog-networks.ts', async original => {
+  const actual = await original<typeof import('../server/catalog-networks.ts')>();
+  return { ...actual, CATALOG_NETWORKS: { ...actual.CATALOG_NETWORKS, base: { ...actual.CATALOG_NETWORKS.base, mode: () => 'live' as const, catalogFor: () => async () => {
+    if (!official.available) throw new Error('BASE_TOKEN_LIST_UNAVAILABLE');
+    return baseCatalog();
+  } } } };
+});
 
 let t: TestDatabase;
 beforeAll(async () => { t = await createTestDatabase(); });
@@ -169,6 +181,19 @@ describe('multichain token rules', () => {
     expect(await occurrences(rule.ruleId)).toMatchObject([{ state: 'PENDING_OWNER', observation: { token: base, priceUsd: '2100' } }]);
     expect((await h.service().overview(OWNER_B)).pending).toEqual([]);
   });
+  it('refuses at creation a sale no proposal could record (nothing stored); a token with a plain symbol is sold as before', async () => {
+    const tokens = scriptedTokens(), h = automationHarness(t.db, { mainnetNetworks: ['base', 'solana'], tokens: tokens.source });
+    // A Solana token is spent by its mint, which the store's own rule refuses: the evaluation failed and retried unseen at every crossing.
+    const bonkSale = tokenAlert({ action: { ...buyBonk, side: 'SELL', amount: '1000' }, limits: { ...NO_LIMITS, maxAmountPerExecution: '1000' } });
+    await expect(h.service().create(SOLANA_OWNER, bonkSale)).rejects.toThrow('AUTOMATION_TOKEN_SALE_UNAVAILABLE');
+    expect((await h.service().overview(SOLANA_OWNER)).rules).toEqual([]);
+    const rule = await h.service().create(OWNER_A, tokenAlert({ condition: { type: 'PRICE_ABOVE', asset: 'TOKEN', token: base, threshold: '2000', checkEveryMinutes: 15 },
+      action: { ...buyBonk, network: 'base', token: base, side: 'SELL', amount: '0.1' }, limits: { ...NO_LIMITS, maxAmountPerExecution: '0.1' } }));
+    tokens.set(base, '1900', h.now()); await dispatch(h);
+    h.advance(15 * 60_000); tokens.set(base, '2100', h.now()); await dispatch(h);
+    expect(await occurrences(rule.ruleId)).toMatchObject([{ state: 'PENDING_OWNER', observation: { token: base, priceUsd: '2100' } }]);
+    expect((await h.service().overview(OWNER_A)).pending).toMatchObject([{ action: { side: 'SELL', inputAsset: 'WETH', outputAsset: 'USDC', amount: '0.1' } }]);
+  });
   it('keeps scheduled watch baselines separate for the same address on two networks', async () => {
     const { h, tokens } = harness();
     const rule = await h.service().create(OWNER_A, { version: 1, kind: 'DAILY_WATCH', name: 'Two networks',
@@ -178,5 +203,77 @@ describe('multichain token rules', () => {
       tokens.set(base, '1', h.now()); tokens.set(other, '2', h.now()); await dispatch(h);
     }
     expect((await occurrences(rule.ruleId))[1]?.observation).toMatchObject({ assets: [{ token: base, previousPriceUsd: '1' }, { token: other, previousPriceUsd: '2' }] });
+  });
+});
+
+describe('a recurring buy of any token with a supported swap, through the same lifecycle', () => {
+  const CBBTC: MarketToken = { network: 'base', mint: '0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf', decimals: 8, symbol: 'cbBTC' };
+  const dca = (token: MarketToken, patch: Record<string, unknown> = {}) => ({ version: 1, kind: 'SCHEDULED_DCA', name: `Buy ${token.symbol}`,
+    schedule: { frequency: 'DAILY', weekday: null, time: '09:00', timezone: 'UTC' }, action: { ...buyBonk, network: token.network, token, ...patch },
+    limits: { ...NO_LIMITS, maxAmountPerExecution: '10' }, expiresAt: null });
+  beforeEach(() => { official.available = true; resetNetworkCatalogs(); });
+
+  it('Solana, by exact mint: created, due, proposed once, opened by its owner only; a schedule change keeps the exact token', async () => {
+    const h = automationHarness(t.db, { mainnetNetworks: ['solana'] });     // a purchase observes no price: no CoinGecko source is needed
+    const rule = await h.service().create(SOLANA_OWNER, dca(BONK));
+    expect(rule).toMatchObject({ kind: 'SCHEDULED_DCA', executionMode: 'CONFIRM_EACH_TIME', action: { network: 'solana', inputAsset: 'USDC', outputAsset: `${BONK.mint}@5`, side: 'BUY', token: BONK } });
+    const moved = await h.service().replace(SOLANA_OWNER, rule.ruleId, rule.version, { schedule: { frequency: 'DAILY', weekday: null, time: '10:00' } });
+    expect(moved.created).toMatchObject({ schedule: { time: '10:00' }, action: { outputAsset: `${BONK.mint}@5`, token: BONK } });
+    h.set('2026-10-09T10:00:30Z');
+    await dispatch(h); await dispatch(h);
+    const id = moved.created.ruleId;
+    expect((await occurrences(id)).map(o => [o.trigger_key, o.kind, o.state, o.spend_amount])).toEqual([['slot:2026-10-09T10:00', 'SCHEDULE', 'PENDING_OWNER', '10.000000000000000000']]);
+    expect(await occurrences(rule.ruleId)).toEqual([]);
+    const [pending] = (await h.service().overview(SOLANA_OWNER)).pending;
+    expect(pending).toMatchObject({ ruleId: id, action: { outputAsset: `${BONK.mint}@5`, token: BONK } });
+    await expect(h.service().open(OWNER_A, pending!.occurrenceId)).rejects.toThrow('AUTOMATION_OCCURRENCE_NOT_FOUND');
+    expect((await t.db.query('SELECT count(*)::int AS n FROM mcp_handoffs')).rows[0]!.n).toBe(0);
+    expect((await h.service().open(SOLANA_OWNER, pending!.occurrenceId)).approvalUrl).toContain('/approve');
+    expect((await t.db.query('SELECT count(*)::int AS n FROM mcp_handoffs')).rows[0]!.n).toBe(1);
+  });
+  it('Base, by exact contract, on instances that start with only the pinned catalog: an unreadable catalog waits, then proposes the same slot', async () => {
+    const h = automationHarness(t.db, { mainnetNetworks: ['base'] });
+    const rule = await h.service().create(OWNER_A, dca(CBBTC));
+    expect(rule.action).toMatchObject({ network: 'base', inputAsset: 'USDC', outputAsset: 'cbBTC', side: 'BUY', token: CBBTC });
+    resetNetworkCatalogs(); official.available = false;
+    h.set('2026-10-09T09:00:30Z'); await dispatch(h);
+    expect(await occurrences(rule.ruleId)).toEqual([]);
+    expect(await h.store.ruleById(rule.ruleId)).toMatchObject({ state: 'ACTIVE', attention: null, lastOutcome: 'ASSET_CATALOG_UNAVAILABLE', nextEvaluationAt: new Date('2026-10-09T09:05:00Z') });
+    h.set('2026-10-09T09:05:30Z'); await dispatch(h);
+    official.available = true;
+    h.set('2026-10-09T09:10:30Z'); await dispatch(h);
+    expect((await occurrences(rule.ruleId)).map(o => [o.trigger_key, o.state])).toEqual([['slot:2026-10-09T09:00', 'PENDING_OWNER']]);
+    expect(await outcomes(rule.ruleId)).toEqual(['AUTOMATION_CREATED', 'ASSET_CATALOG_UNAVAILABLE', 'TRIGGERED']);
+    const [pending] = (await h.service().overview(OWNER_A)).pending;
+    // Opening, rebinding and changing the schedule on another cold instance: a temporary failure is said as one, never as a stale rule.
+    resetNetworkCatalogs(); official.available = false;
+    const current = (await h.service().overview(OWNER_A)).rules[0]!;
+    await expect(h.service().open(OWNER_A, pending!.occurrenceId)).rejects.toThrow('AUTOMATION_TOKEN_ROUTE_UNAVAILABLE');
+    await expect(h.service().rebind(OWNER_A, rule.ruleId, current.version)).rejects.toThrow('AUTOMATION_TOKEN_ROUTE_UNAVAILABLE');
+    await expect(h.service().replace(OWNER_A, rule.ruleId, current.version, { schedule: { frequency: 'DAILY', weekday: null, time: '11:00' } })).rejects.toThrow('AUTOMATION_TOKEN_ROUTE_UNAVAILABLE');
+    official.available = true;
+    expect((await h.service().open(OWNER_A, pending!.occurrenceId)).approvalUrl).toContain('/approve');
+    resetNetworkCatalogs();
+    const rebound = await h.service().rebind(OWNER_A, rule.ruleId, current.version);
+    expect(rebound.action).toMatchObject({ outputAsset: 'cbBTC', token: CBBTC });
+    resetNetworkCatalogs();
+    expect((await h.service().replace(OWNER_A, rule.ruleId, rebound.version, { schedule: { frequency: 'DAILY', weekday: null, time: '11:00' } })).created.action)
+      .toMatchObject({ outputAsset: 'cbBTC', token: CBBTC });
+  });
+  it('refuses an uncatalogued contract, a sale, another wallet kind and a closed policy', async () => {
+    const h = automationHarness(t.db, { mainnetNetworks: ['base', 'solana'] });
+    await expect(h.service().create(OWNER_A, dca({ ...CBBTC, mint: '0x' + 'ab'.repeat(20) }))).rejects.toThrow('AUTOMATION_TOKEN_ROUTE_UNAVAILABLE');
+    await expect(h.service().create(SOLANA_OWNER, dca(BONK, { side: 'SELL' }))).rejects.toThrow('AUTOMATION_ACTION_UNSUPPORTED');
+    await expect(h.service().create(OWNER_A, dca(BONK))).rejects.toThrow('AUTOMATION_WALLET_NAMESPACE_MISMATCH');
+    await expect(h.service().create(SOLANA_OWNER, dca(CBBTC))).rejects.toThrow('AUTOMATION_WALLET_NAMESPACE_MISMATCH');
+    await expect(automationHarness(t.db).service().create(SOLANA_OWNER, dca(BONK))).rejects.toThrow('MAINNET_HANDOFF_DISABLED_BY_POLICY');
+    expect((await h.service().overview(OWNER_A)).rules).toEqual([]);
+  });
+  it('monitoring alone never needs a wallet of the monitored network: either wallet kind watches either network', async () => {
+    const { h } = harness();
+    const base = { type: 'PRICE_ABOVE', asset: 'TOKEN', token: CBBTC, threshold: '100000', checkEveryMinutes: 15 };
+    expect(await h.service().create(SOLANA_OWNER, tokenAlert({ condition: base }))).toMatchObject({ action: null, condition: { token: CBBTC } });
+    expect(await h.service().create(OWNER_A, { version: 1, kind: 'DAILY_WATCH', name: 'Watch', schedule: { frequency: 'DAILY', weekday: null, time: '09:00', timezone: 'UTC' },
+      watch: { assets: [], tokens: [BONK, CBBTC] }, expiresAt: null })).toMatchObject({ watch: { tokens: [BONK, CBBTC] } });
   });
 });

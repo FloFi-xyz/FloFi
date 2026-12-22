@@ -3,12 +3,15 @@
 import { useLocale } from '../i18n/locale';
 import { formatDisplayTokenAmount, type DisplayLanguage, type DisplayRounding } from '../domain/token-amount-display';
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
 import { DIRECT_SWAP_MAXIMUM_SLIPPAGE_BPS, hashArtifactBytes, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { jupiterSuggestSlippage } from '../app/jupiter-action';
 import { createSolanaSwapNode, isSolanaTokenReference, solanaSwapDetails, solanaSwapLabels, solanaTokenLabel, solanaTokensFor, type SolanaNetwork, type SolanaSwapInput,
   type SolanaSwapSymbol } from '../domain/jupiter-authoring';
 import { useWorkflow } from '../state/workflow-store';
+import { LiveField, SettingsCardContext } from '../state/live-field';
+import { directEdit } from '../domain/direct-edit';
+import { normalizeAmountEntry, sameDecimal } from './token-amount-input';
 import { useJupiter } from '../state/jupiter-store';
 import { PendingExecutionNote, SolanaWalletGuardNote } from './execution-concurrency-notes';
 import { DEFAULT_SLIPPAGE, slippageRangeMessage } from '../domain/slippage-policy';
@@ -63,6 +66,14 @@ export function SolanaSwapForm({ nodeId, onDone, direct = false, network: initia
   const tokens = [...new Set<string>([...solanaTokensFor(input.network), ...[input.from, input.to].filter(isSolanaTokenReference)])], label = devnet ? 'Solana Devnet' : 'Solana';
   // An existing swap's Auto recommendation is for the APPLIED swap it is applied to (never an unapplied draft of its tokens or amount).
   const { autoError, ...auto } = useJupiterSlippageChoices(nodeId && existing ? existing : input, `${nodeId ?? 'new'}:${state.workflow.revision}`);
+  // BUILD-FLOFI-PRODUCT-FIX-006 (P03): a saved swap's amount applies as it is typed. Other tokens keep this form's own Review, or Simulate applies them
+  // with their amount first: it never runs an older swap than the one on screen. The step's applied limit stays as it is.
+  const settings = useContext(SettingsCardContext), sameTokens = Boolean(existing && input.network === existing.network && input.from === existing.from && input.to === existing.to);
+  const typed = Boolean(nodeId && existing && !(sameTokens && sameDecimal(input.amount, existing.amount)));
+  const typedCommand = () => ({ type: 'SET_SOLANA_SWAP' as const, nodeId: nodeId!, input: { ...input, slippage: existing!.slippage }, source: 'CANVAS' as const, baseRevision: state.workflow.revision });
+  const edit = typed ? directEdit(state, context, () => { const command = typedCommand(); createSolanaSwapNode(nodeId!, command.input); return command; }) : { valid: false };
+  // The amount follows the applied step (an undo, a chat edit); text that already is that amount stays as typed.
+  useEffect(() => { if (existing) setInput(current => sameDecimal(current.amount, existing.amount) ? current : { ...current, amount: existing.amount }); }, [existing?.amount]);
   function submit(event: FormEvent) {
     event.preventDefault();
     try {
@@ -92,9 +103,11 @@ export function SolanaSwapForm({ nodeId, onDone, direct = false, network: initia
     return null;
   }
   return <form className="inspector-fields" aria-label={tr(nodeId ? `Edit ${label} swap` : `Create ${label} swap`)} onSubmit={submit}>
+    <LiveField card={nodeId} draft={typed ? JSON.stringify(input) : null} {...edit} auto={sameTokens && (settings?.auto ?? true)} discards={settings?.auto} open={settings?.open}
+      commit={() => { dispatch(typedCommand()); setError(''); return true; }} discard={() => { if (existing) setInput(existing); setError(''); }}/>
     <label>{tr(label)}{tr(" from token")}<select aria-label={tr("From token")} value={input.from} onChange={e => set({ from: e.target.value as SolanaSwapSymbol })}>{tokens.map(t => <option key={t} value={t}>{tr(solanaTokenLabel(input.network, t))}</option>)}</select></label>
     <label>{tr(label)}{tr(" to token")}<select aria-label={tr("To token")} value={input.to} onChange={e => set({ to: e.target.value as SolanaSwapSymbol })}>{tokens.map(t => <option key={t} value={t}>{tr(solanaTokenLabel(input.network, t))}</option>)}</select></label>
-    <label>{tr(label)}{tr(" amount")}<input aria-label={tr("Amount")} inputMode="decimal" autoComplete="off" maxLength={40} value={input.amount} onChange={e => set({ amount: e.target.value })}/></label>
+    <label>{tr(label)}{tr(" amount")}<input aria-label={tr("Amount")} inputMode="decimal" autoComplete="off" maxLength={40} value={input.amount} onChange={e => set({ amount: normalizeAmountEntry(e.target.value) })}/></label>
     {nodeId && existing ? <AppliedSlippageControls {...auto} label={tr('Max price difference (%)')} maxLength={6} bps={existing.slippage}
       maximumBps={DIRECT_SWAP_MAXIMUM_SLIPPAGE_BPS} onCommit={commitSlippage}/> : <>
       <label>{tr('Max price difference (%)')}<PriceDifferenceInput bps={input.slippage} maxLength={6} onBpsChange={slippage => set({ slippage })}/></label>

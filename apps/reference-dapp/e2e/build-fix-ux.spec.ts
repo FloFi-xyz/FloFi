@@ -228,8 +228,8 @@ for (const width of [1440, 390]) test(`an amount applies on Enter at ${width}px,
   await addSwap(page, '5');
   const card = page.locator('.build-flow-surface .composer-card'), field = card.getByRole('textbox', { name: 'Source amount (USDC)', exact: true });
   const revision = (await ir(page)).revision;
-  await field.fill('10'); await expect(card.locator('.composer-amount-hint')).toBeVisible();
-  expect((await ir(page)).revision).toBe(revision);
+  // BUILD-FLOFI-PRODUCT-FIX-006 (P03): the amount applies by itself, so nothing asks for Enter; Enter still applies it at once, and only once.
+  await field.fill('10'); await expect(card.locator('.composer-amount-hint')).toHaveCount(0);
   await field.press('Enter'); await field.press('Enter');
   await expect.poll(async () => (await ir(page)).revision).toBe(revision + 1);
   await expect(card.getByRole('button', { name: /^(Review|Apply) amount$/ })).toHaveCount(0);

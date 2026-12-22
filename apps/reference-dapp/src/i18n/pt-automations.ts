@@ -132,7 +132,7 @@ export const portugueseAutomations: Readonly<Record<string, string>> = {
   'FloFi could not complete this ({0}).': 'O FloFi não conseguiu concluir isto ({0}).', 'Automations are unavailable on this deployment right now.': 'As automações estão indisponíveis neste ambiente de momento.',
   'This automation changed in another session. Refresh and try again.': 'Esta automação mudou em outra sessão. Atualize e tente novamente.',
   'You have reached the maximum number of automations.': 'Atingiu o número máximo de automações.',
-  'Token swap catalog unavailable — ignored': 'Catálogo de trocas do token indisponível — ignorado',
+  'Token swap catalog unavailable — FloFi will try again': 'Catálogo de trocas do token indisponível — o FloFi vai tentar de novo',
   'FloFi cannot prepare a swap of this token on its network right now: its official swap catalog does not list it or cannot be read. Alerts still work.':
     'O FloFi não consegue preparar agora uma troca deste token na rede dele: o catálogo oficial de trocas não o lista ou não pode ser lido. Os alertas continuam funcionando.',
   'A token is swapped only on its own network. Choose that network for the action.': 'Um token só é trocado na própria rede. Escolha essa rede para a ação.',
@@ -191,6 +191,25 @@ export const portugueseAutomations: Readonly<Record<string, string>> = {
   "Automations could not be loaded. Try again.": "Não foi possível carregar as automações. Tente novamente.",
   'Should this automation repeat daily or on which weekday?': 'Esta automação deve se repetir diariamente ou em qual dia da semana?',
   'At what time should FloFi check this routine?': 'A que horas o FloFi deve verificar esta rotina?',
+  // Recurring purchases of any token.
+  'FloFi cannot automate this action. A recurring purchase only buys a token.': 'O FloFi não consegue automatizar esta ação. Uma compra recorrente só compra um token.',
+  'Check the token address and its network.': 'Confira o endereço do token e a rede dele.',
   // CG-008
   'CoinGecko reference price, read at each check (not real-time)': 'Preço de referência da CoinGecko, lido a cada verificação (não é tempo real)',
+  // Any token by its network and address (Automations page and Canvas card)
+  'Another token': 'Outro token', 'Token network': 'Rede do token', 'Search by name, symbol or address': 'Buscar por nome, símbolo ou endereço', 'Tokens found': 'Tokens encontrados',
+  'Searching tokens…': 'Buscando tokens…', 'No token with market data was found on {0}.': 'Nenhum token com dados de mercado foi encontrado na {0}.',
+  'Choose the network of this address.': 'Escolha a rede deste endereço.', 'Change': 'Trocar', 'Added': 'Adicionado', 'may be out of date': 'pode estar desatualizado',
+  'Names and symbols can repeat. Check the address before you choose.': 'Nomes e símbolos podem se repetir. Confira o endereço antes de escolher.',
+  'Add another token': 'Adicionar outro token', 'A watch reports up to 3 assets. Remove one to add another.': 'Um monitoramento informa até 3 ativos. Remova um para adicionar outro.',
+  'Checking a live route…': 'Verificando uma rota agora…', 'Route available now: about {0} {1}. Each proposal is quoted again.': 'Rota disponível agora: cerca de {0} {1}. Cada proposta é cotada de novo.',
+  'The route was not checked.': 'A rota não foi verificada.', 'A price alert still works.': 'Um alerta de preço continua funcionando.', 'Create a price alert instead': 'Criar um alerta de preço',
+  'FloFi could not read this network\'s swap catalog. Try again.': 'O FloFi não conseguiu ler o catálogo de trocas desta rede. Tente novamente.',
+  'FloFi could not verify this token on Solana. Try again.': 'O FloFi não conseguiu verificar este token na Solana. Tente novamente.',
+  'FloFi cannot swap Token-2022 tokens on Solana yet.': 'O FloFi ainda não consegue trocar tokens Token-2022 na Solana.',
+  'FloFi cannot swap this token: its network\'s official swap catalog does not list it.': 'O FloFi não consegue trocar este token: o catálogo oficial de trocas da rede dele não o inclui.',
+  'One token found. Check its address before you choose.': 'Um token encontrado. Confira o endereço antes de escolher.',
+  'This is a Solana address. Choose Solana to find its token.': 'Este é um endereço da Solana. Escolha Solana para encontrar o token.',
+  'FloFi cannot prepare a sale of this token from an automation yet.': 'O FloFi ainda não consegue preparar a venda deste token por uma automação.',
+  'Other tokens: CoinGecko reference price on Solana, Base, Ethereum, Arbitrum One and Robinhood Chain.': 'Outros tokens: preço de referência da CoinGecko na Solana, Base, Ethereum, Arbitrum One e Robinhood Chain.',
 };

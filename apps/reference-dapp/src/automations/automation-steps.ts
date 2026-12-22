@@ -6,7 +6,8 @@
  *   - each action node must be a swap whose canonical route step (asset, side, network, amount, slippage), composed by FloFi's own
  *     engine, yields a node semantically IDENTICAL to the Canvas node (the comparison AUTOMATION-001 already uses for saved workflows:
  *     action, chain, inputs, constraints, protocols, failure policy, authorization class);
- *   - only the canonical routes are tried, and the match is verified, never guessed; any other node, or any difference, is refused;
+ *   - only the canonical routes are tried, then a swap of the node's own exact token against its network's stablecoin (`asset: 'TOKEN'`), and the match
+ *     is verified, never guessed; any other node, or any difference, is refused;
  *   - steps keep the Canvas order, and a node may depend only on earlier ones.
  *
  * The result is the same route step the Automations form and the chat draft produce, so every surface compiles through one path to
@@ -14,9 +15,14 @@
  */
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { universalBridgeDetails } from '../domain/universal-bridge-authoring.ts';
+import { exactCatalogSymbol } from '../domain/asset-catalogs.ts';
+import { networkIdentity } from '../domain/network-registry.ts';
+import { onchainTokenIdentity } from '../domain/onchain-market.ts';
+import { solanaDisplayAsset } from '../domain/solana-asset-catalog.ts';
 import { composeWorkflowBound } from '../engine/strategy-engine.ts';
-import { EXECUTION_ROUTES, routeStrategy, type AssetRouteAction as RouteAction, type Side } from './assets.ts';
+import { EXECUTION_ROUTES, routeStrategy, type AssetRouteAction, type RouteAction, type Side } from './assets.ts';
 import { nodeSemantics } from './binding.ts';
+import { MARKET_NETWORKS, type MarketToken } from './trigger.ts';
 
 type Node = SemanticWorkflow['nodes'][number];
 export const MAX_AUTOMATION_STEPS = 4;
@@ -44,6 +50,38 @@ function decimal(units: string, decimals: number): string {
   return fraction ? `${whole}.${fraction}` : whole;
 }
 
+/** One leg of a swap node as the exact token it names, on a network whose tokens an automation can trade; null for a native asset or another network. */
+function tokenIn(node: Node, asset: unknown): MarketToken | null {
+  const network = MARKET_NETWORKS.find(key => key === networkIdentity(node.chainId)?.key);
+  if (!network || !record(asset) || asset.chainId !== node.chainId || typeof asset.decimals !== 'number') return null;
+  const mint = onchainTokenIdentity(node.chainId, asset.address)?.address;
+  if (!mint) return null;
+  const symbol = network === 'solana' ? solanaDisplayAsset(mint)?.symbol ?? null : exactCatalogSymbol(node.chainId, mint, asset.decimals);
+  return { network, mint, decimals: asset.decimals, symbol: symbol && symbol.length <= 20 ? symbol : null };
+}
+/** The swap node as a purchase or a sale of its exact token, tried only after every listed route, and only when the engine reproduces the node. */
+function tokenRouteOfNode(node: Node, amount: string, slippageBps: number, target: string): RouteAction | null {
+  const inputs = node.inputs as readonly unknown[];
+  const value = (name: string) => (inputs.find(i => record(i) && i.name === name) as { value?: unknown } | undefined)?.value;
+  const spent = value('amount-in');
+  for (const [side, asset] of [['BUY', value('asset-out')], ['SELL', record(spent) ? spent.asset : null]] as const) {
+    const token = tokenIn(node, asset);
+    if (!token) continue;
+    const action: RouteAction = { asset: 'TOKEN', token, side, network: token.network, amount, slippageBps };
+    if (reproduces(action, target)) return action;
+  }
+  return null;
+}
+/** Whether the engine's own composition of this swap yields exactly one action node, semantically identical to `target`. */
+function reproduces(action: RouteAction, target: string): boolean {
+  const strategy = routeStrategy(action);
+  if (!strategy.ok) return false;
+  const composed = composeWorkflowBound(strategy.strategy, undefined);
+  if (!composed.ok || composed.steps.length !== 1) return false;
+  const nodes = composed.steps[0]!.workflow.nodes.filter(n => !n.actionType.startsWith('mock-'));
+  return nodes.length === 1 && nodeSemantics(nodes[0]!) === target;
+}
+
 /** The canonical route step whose engine composition reproduces this Canvas node exactly, or null. */
 export function routeOfNode(node: Node): RouteAction | null {
   if (node.actionType !== 'asset.swap.exact-input') {
@@ -64,18 +102,13 @@ export function routeOfNode(node: Node): RouteAction | null {
   const quantity = quantityIn(node), slippageBps = slippageOf(node);
   if (!quantity || slippageBps === null) return null;
   const amount = decimal(quantity.amount, quantity.decimals), target = nodeSemantics(node);
-  for (const [asset, routes] of Object.entries(EXECUTION_ROUTES) as [RouteAction['asset'], typeof EXECUTION_ROUTES[keyof typeof EXECUTION_ROUTES]][]) {
+  for (const [asset, routes] of Object.entries(EXECUTION_ROUTES) as [AssetRouteAction['asset'], typeof EXECUTION_ROUTES[keyof typeof EXECUTION_ROUTES]][]) {
     for (const route of routes) for (const side of SIDES) {
       const action: RouteAction = { asset, side, network: route.network, amount, slippageBps };
-      const strategy = routeStrategy(action);
-      if (!strategy.ok) continue;
-      const composed = composeWorkflowBound(strategy.strategy, undefined);
-      if (!composed.ok || composed.steps.length !== 1) continue;
-      const reproduced = composed.steps[0]!.workflow.nodes.filter(n => !n.actionType.startsWith('mock-'));
-      if (reproduced.length === 1 && nodeSemantics(reproduced[0]!) === target) return action;
+      if (reproduces(action, target)) return action;
     }
   }
-  return null;
+  return tokenRouteOfNode(node, amount, slippageBps, target);
 }
 
 /** The exact Canvas workflow → its automation steps, or a closed refusal that still lists every action node. */

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { blockerExplanation, countdown, feeShortfallView, isExplainRequest, nativeAmount, nativeBalance, networkQuestionPending, simulateFooterStatus, walletRequestView, recordNeedsAttention, withoutChainId } from './approved-ux';
+import { circleSignatureView, blockerExplanation, countdown, feeShortfallView, isExplainRequest, nativeAmount, nativeBalance, networkQuestionPending, simulateFooterStatus, walletRequestView, recordNeedsAttention, withoutChainId } from './approved-ux';
 import { priceDifferenceLabel } from './slippage-policy';
 import type { NativeFeeShortfall } from '../user-funded/groups';
 import { translate } from '../i18n/locale';
@@ -176,5 +176,17 @@ describe('Board 16: no chain id or basis points outside Technical details', () =
   });
   it('shows a basis-point slippage limit as the card\'s percent "Max price difference"', () => {
     expect([100, 75, 80, 301, 1, '50'].map(priceDifferenceLabel)).toEqual(['1%', '0.75%', '0.8%', '3.01%', '0.01%', '0.5%']);
+  });
+});
+
+describe('P05: which signature of a Circle-paid request the wallet shows', () => {
+  it('two for any wallet, exactly as before; three when a FloFi Wallet address is upgraded inside the operation', () => {
+    expect([circleSignatureView(1, '0.21 USDC'), circleSignatureView(2, '0.21 USDC')].map(v => v.eyebrow.parameters)).toEqual([['1', '2'], ['2', '2']]);
+    const three = ([1, 2, 3] as const).map(stage => circleSignatureView(stage, '0.21 USDC', 3));
+    expect(three.map(v => v.eyebrow.parameters)).toEqual([['1', '3'], ['2', '3'], ['3', '3']]);
+    expect(three[0]!.detail.text).toMatch(/smart-account upgrade you agreed to/);
+    expect(three[1]!.detail).toMatchObject({ text: expect.stringMatching(/USDC permit, at most \{0\}/), parameters: ['0.21 USDC'] });
+    expect(three[2]!.detail.text).toMatch(/the operation/);
+    for (const view of three) expect(view.status).toMatch(/It sends no transaction/);
   });
 });

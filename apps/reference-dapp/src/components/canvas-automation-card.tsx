@@ -11,18 +11,25 @@
  */
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { useId, type ReactNode } from 'react';
-import { EXECUTION_ROUTES, type AssetRouteAction } from '../automations/assets';
+import { EXECUTION_ROUTES, type RouteAction } from '../automations/assets';
 import type { AutomationKind } from '../automations/definition';
-import { actionText, conditionText, formatWhen, KIND_LABEL, scheduleText, STATE_LABEL, WEEKDAYS } from '../automations/explain';
+import { actionText, conditionText, formatWhen, KIND_LABEL, scheduleText, STATE_LABEL, tokenLabel, WEEKDAYS } from '../automations/explain';
 import { CARD_CONDITION_LABEL, CARD_TIME_ZONES, canvasUnsupported, cardSchedulePatch, AUTOMATION_CARD_KINDS, type AutomationCard, type CardAsset, type CardCondition } from '../domain/canvas-automation';
+import { quoteOfNetwork } from '../automations/assets';
 import { NETWORKS } from '../engine/strategy-engine';
 import { useLocale } from '../i18n/locale';
 import { ActionIcon } from './action-icon';
+import { AutomationTokenPicker, TokenRouteNote, WatchTokens } from './automation-token-picker';
 import { useCanvasAutomation, type CanvasAutomationController } from '../state/canvas-automation';
+import { WATCH_MAX } from '../domain/automation-token';
 
 const CONDITIONS = Object.keys(CARD_CONDITION_LABEL) as CardCondition[];
 /** What a route step trades, as the Automations page words an action: amount, pair and network. */
-function routeLabel(route: AssetRouteAction, tr: (value: string) => string): string {
+function routeLabel(route: RouteAction, tr: (value: string) => string): string {
+  if (route.asset === 'TOKEN') {
+    const token = tokenLabel({ mint: route.token.mint, symbol: route.token.symbol }), quote = quoteOfNetwork(route.network) ?? '';
+    return `${route.amount} ${route.side === 'BUY' ? `${quote} → ${token}` : `${token} → ${quote}`} · ${tr(NETWORKS[route.network]?.label ?? route.network)}`;
+  }
   const pair = EXECUTION_ROUTES[route.asset].find(item => item.network === route.network && (route.asset !== 'BTC' || item.quote === route.quote));
   const network = tr(NETWORKS[route.network]?.label ?? route.network);
   if (!pair) return `${route.amount} · ${network}`;
@@ -71,6 +78,8 @@ function DraftFields({ automation, card }: { automation: CanvasAutomationControl
   const { edit, paused } = automation, observable = automation.overview?.capabilities.observable ?? ['ETH', 'BTC', 'SOL'];
   const percent = card.condition === 'PERCENT_DROP' || card.condition === 'PERCENT_RISE';
   const route = card.target ? automation.routes?.get(card.target) ?? null : null;
+  // A token by address is observed only where this deployment reads CoinGecko; a card that already names one keeps it.
+  const watchesTokens = Boolean(automation.overview?.capabilities.tokenPrices), tokens = card.tokens ?? [];
   return <>
     <Choice legend={tr('Type')} value={card.kind} disabled={paused} options={AUTOMATION_CARD_KINDS.map(kind => ({ value: kind, label: tr(KIND_LABEL[kind]) }))}
       onChange={(kind: AutomationKind) => edit({ kind, ...kind === 'DAILY_WATCH' ? { target: null } : {} })}/>
@@ -78,8 +87,10 @@ function DraftFields({ automation, card }: { automation: CanvasAutomationControl
       <Field label={tr('Name')}>{id => <input id={id} className="composer-recipient-input" value={card.name} maxLength={80} autoComplete="off" disabled={paused} onChange={event => edit({ name: event.target.value })}/>}</Field>
     </div>
     {card.kind === 'PRICE_TRIGGER' ? <><div className="batch-payment-selects automation-card-grid">
-      <Field label={tr('Asset')}>{id => <select id={id} className="composer-recipient-input" value={card.asset} disabled={paused} onChange={event => edit({ asset: event.target.value as CardAsset })}>
-        {[...new Set([card.asset, ...observable])].map(asset => <option key={asset} value={asset}>{asset}</option>)}</select>}</Field>
+      <Field label={tr('Asset')}>{id => <select id={id} className="composer-recipient-input" value={card.token === undefined ? card.asset : 'TOKEN'} disabled={paused}
+        onChange={event => edit(event.target.value === 'TOKEN' ? { token: null } : { asset: event.target.value as CardAsset, token: undefined })}>
+        {[...new Set([card.asset, ...observable])].map(asset => <option key={asset} value={asset}>{asset}</option>)}
+        {(watchesTokens || card.token !== undefined) && <option value="TOKEN">{tr('Another token')}</option>}</select>}</Field>
       <Field label={tr('Condition')}>{id => <select id={id} className="composer-recipient-input" value={card.condition} disabled={paused} onChange={event => edit({ condition: event.target.value as CardCondition })}>
         {CONDITIONS.map(condition => <option key={condition} value={condition}>{tr(CARD_CONDITION_LABEL[condition])}</option>)}</select>}</Field>
       {percent ? <>
@@ -91,15 +102,19 @@ function DraftFields({ automation, card }: { automation: CanvasAutomationControl
         onChange={event => edit({ threshold: event.target.value.trim() })}/>}</Field>}
       <Field label={tr('Check every (minutes)')}>{id => <input id={id} className="composer-recipient-input numeric" inputMode="numeric" autoComplete="off" maxLength={4} value={card.every} disabled={paused}
         onChange={event => edit({ every: event.target.value.replace(/\D/g, '') })}/>}</Field>
-    </div><ZoneChoice value={card.timezone} disabled={paused} edit={edit}/></> : <ScheduleInputs card={card} edit={edit} disabled={paused} zoneLocked={false}/>}
+    </div>
+    {card.token !== undefined && <AutomationTokenPicker value={card.token} disabled={paused} onChange={token => edit({ token })}/>}
+    <ZoneChoice value={card.timezone} disabled={paused} edit={edit}/></> : <ScheduleInputs card={card} edit={edit} disabled={paused} zoneLocked={false}/>}
     {card.kind === 'DAILY_WATCH' ? <fieldset className="automation-card-watch"><legend>{tr('Assets')}</legend>
-      {observable.map(asset => <label key={asset}><input type="checkbox" checked={card.watch.includes(asset as CardAsset)} disabled={paused}
+      {observable.map(asset => <label key={asset}><input type="checkbox" checked={card.watch.includes(asset as CardAsset)} disabled={paused || !card.watch.includes(asset as CardAsset) && card.watch.length + tokens.length >= WATCH_MAX}
         onChange={event => edit({ watch: event.target.checked ? [...card.watch, asset as CardAsset] : card.watch.filter(item => item !== asset) })}/> {asset}</label>)}
-    </fieldset> : <p className="composer-quote-note automation-card-operation" data-linked={route ? 'true' : 'false'}>
+      {(watchesTokens || tokens.length > 0) && <WatchTokens tokens={tokens} listed={card.watch.length} disabled={paused} onChange={next => edit({ tokens: next.length ? next : undefined })}/>}
+    </fieldset> : <><p className="composer-quote-note automation-card-operation" data-linked={route ? 'true' : 'false'}>
       <span>{tr('Operation')}</span>{' '}
       {route ? <>{routeLabel(route, tr)} <button type="button" className="composer-amount-cancel" disabled={paused} onClick={() => automation.link(null)}>{tr('Disconnect')}</button></>
         : tr(card.kind === 'PRICE_TRIGGER' ? 'Notify me only' : 'Not connected')}
-    </p>}
+    </p>
+    {route?.asset === 'TOKEN' && <TokenRouteNote route={automation.tokenRoute} onAlert={watchesTokens && !paused ? () => edit({ kind: 'PRICE_TRIGGER', target: null, token: route.token }) : undefined}/>}</>}
   </>;
 }
 
@@ -109,7 +124,7 @@ function RuleFields({ automation, card }: { automation: CanvasAutomationControll
   if (!rule) return null;
   const unsupported = canvasUnsupported(rule), editable = !unsupported && Boolean(rule.schedule) && (rule.state === 'ACTIVE' || rule.state === 'PAUSED') && !rule.attention;
   const dirty = cardSchedulePatch(card, rule) !== null;
-  const watched = rule.watch ? [...rule.watch.assets, ...(rule.watch.tokens ?? []).map(token => token.symbol ?? token.mint)].join(' / ') : null;
+  const watched = rule.watch ? [...rule.watch.assets, ...(rule.watch.tokens ?? []).map(tokenLabel)].join(' / ') : null;
   const locked = busy || paused;
   return <>
     <dl className="automation-card-facts">

@@ -30,6 +30,7 @@ import { readNotAnswered } from './public-testnet-rpc.ts';
 import { recordLiquidityOutcome, type LiquidityOutcome } from './liquidity-lifecycle-telemetry.ts';
 import type { UniswapAttemptState, UniswapReceipt, UniswapTokenView, UniswapTx, UniswapWalletDiagnostic } from './uniswap-liquidity-service.ts';
 import { overrunNote } from './uniswap-network-fee.ts';
+import { refusalNote } from '../domain/wallet-nonce.ts';
 
 export type { UniswapPositionOperation };
 /** What the owner asked for. `partBps` is a share of the selected position's liquidity (DECREASE only); `close` burns the emptied NFT (EXIT only). */
@@ -797,9 +798,9 @@ export function createUniswapPositionRuntime(deps: UniswapPositionDeps) {
       if ((diagnostic.invoked || send) && !refused || !attempt || attempt.transactionHash ||
           !['PREPARED', 'SUBMITTING', 'SUBMISSION_RESULT_UNKNOWN'].includes(attempt.state)) fail('UNISWAP_DIAGNOSTIC_NOT_PRE_SUBMISSION');
       if (!diagnostic.invoked && attempt.state === 'SUBMISSION_RESULT_UNKNOWN') fail('UNISWAP_DIAGNOSTIC_NOT_PRE_SUBMISSION');
-      const note = refused ? 'UNISWAP_REJECTED' : diagnostic.code;
+      const note = refused ? refusalNote('UNISWAP', error!.code as number) : diagnostic.code;
       // Telemetry carries a closed FloFi code, never the browser-reported diagnostic text (flofi-data-privacy #2).
-      outcome('WALLET_HANDOFF_FAILED', record.review.network, record.request, refused ? 'UNISWAP_REJECTED' : 'UNISWAP_WALLET_NOT_SUBMITTED');
+      outcome('WALLET_HANDOFF_FAILED', record.review.network, record.request, refused ? note : 'UNISWAP_WALLET_NOT_SUBMITTED');
       return save(replaceAttempt({ ...record, authorization: null, error: note }, { ...attempt, state: 'CANCELLED', note }));
     }); },
     /** Read-only observation and reconciliation (API and worker). There is no send path here. */

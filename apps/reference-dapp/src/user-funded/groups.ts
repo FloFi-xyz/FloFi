@@ -56,6 +56,7 @@ import { buildEvmGroupCalls, deductPlatformFee, DEPENDENT_CALL_GAS, evmCallsOf, 
   type AssetAmountFact, type EvmGroupCalls, type PlatformFeeLeg } from './evm-calls.ts';
 import { reconcileUserOperation, reconcileWalletBatch, type CircleReconciliation, type PlatformFeeProof, type ReconciledReceipt, type SponsoredOperations,
   type StepFacts } from './evm-reconcile.ts';
+import type { OwnerNative } from './decline-proof.ts';
 import type { SponsorshipPort } from '../gas-sponsorship/runtime.ts';
 import type { AcrossRoutes } from './bridge-calls.ts';
 import { assertUserFundedSubmission, type GasPaidFact } from './gas-payer.ts';
@@ -115,7 +116,8 @@ export type UserFundedDeps = {
 /**
  * `preview`: a review's preparation (nothing is handed to a wallet): no sponsorship grant is created. `tokenGas` false: a token-paid fee is not
  * considered for this preparation (a group whose earlier wallet batch may still be in the owner's wallet keeps its batch). `wallet`: the owner's
- * EVM wallet as the browser reported it (FloFi Wallet signs no typed data: no Circle).
+ * EVM wallet as the browser reported it (FloFi Wallet pays through Circle only from
+ * its own upgraded address, after the owner's consent).
  */
 /**
  * BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: whether a group's batch carries the FloFi platform fee. COLLECT only for a group that IS the whole
@@ -198,7 +200,8 @@ const nativeSpend = (group: EvmGroupCalls) => group.calls.reduce((sum, c) => c.k
  * it (`circle-gas.ts` decides eligibility for exactly these calls; `selectGasMechanism` decides). `circleOnly` (a due user operation asking
  * whether Circle applies): the same, but a batch the owner COULD pay natively answers CIRCLE_NOT_NEEDED and the caller keeps its own shortfall.
  */
-type BatchOptions = { readonly circleOnly?: boolean; readonly plannedStrategy?: GroupStrategy; readonly fee?: GroupFeeDecision | null };
+type BatchOptions = { readonly circleOnly?: boolean; readonly plannedStrategy?: GroupStrategy; readonly fee?: GroupFeeDecision | null;
+  /** P05: a FloFi Wallet Batch Payment (`prepareFloFiWalletPayment`): the Circle-paid operation whatever the owner's ETH, or its own refusal. */ readonly atomicOnly?: boolean };
 const withUnavailable = (short: Result<never>, unavailable: readonly MechanismUnavailable[]): Result<never> =>
   short.ok || !short.evidence || !unavailable.length ? short : { ...short, evidence: { ...short.evidence, unavailable } };
 async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowRequirement, g: GroupInput, guaranteed: ReadonlyMap<number, AssetAmountFact>,
@@ -287,6 +290,16 @@ async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowReq
   // Financial isolation: the owner's own native balance must cover the fee ceiling plus any native value sent; nobody else's ever does. With a
   // sponsorship offer it must still cover the native value: the offer is then REQUIRED (sent only sponsored, never owner-paid without the gas).
   const ownerCovers = fees.balance >= maxCost + nativeSpend(group);
+  const viaCircle = () => circleAttempt(deps, { runId: g.runId, groupIndex: g.groupIndex, chain: g.chain, strategy: options.plannedStrategy ?? g.strategy,
+    ...g.wallet ? { wallet: g.wallet } : {}, group, calls, simulation, simulatedGas: gas, fees, l1FeeUpperBound, nativeRequired: maxCost + nativeSpend(group),
+    nativeSpend: nativeSpend(group), now: deps.now(), deadline, ...options.atomicOnly ? { atomicOnly: true } : {} });
+  // P05: nothing else carries this payment atomically for FloFi Wallet, so why the operation is not available is the answer (never "add ETH").
+  if (options.atomicOnly) {
+    const circle = await viaCircle();
+    if (!circle.considered) return no('BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE');
+    if (!circle.candidate.eligible || !circle.prepared) return no(circle.candidate.eligible ? 'USER_FUNDED_GROUP_NOT_PREPARABLE' : circle.candidate.code);
+    return ok({ ...circle.prepared, ...feeRecord(fee) } as Prepared);
+  }
   if (!ownerCovers && !(offer && fees.balance >= nativeSpend(group))) {
     const short = nativeShortfall(group, fees.balance, maxCost, nativeSpend(group));
     // ADR-0010 §5: a short-native Robinhood Chain batch of swaps 0x Gasless could carry runs step by step instead (the Review says so in
@@ -301,9 +314,7 @@ async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowReq
     // Only where Circle could be considered at all (elsewhere the shortfall above, with the leg counted, is the answer).
     if (collect && deps.circle?.chains.includes(g.chain))
       return prepareWalletBatch(deps, requirement, g, guaranteed, { ...options, fee: { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_GAS_MODE_UNSUPPORTED' } });
-    const circle = await circleAttempt(deps, { runId: g.runId, groupIndex: g.groupIndex, chain: g.chain, strategy: options.plannedStrategy ?? g.strategy,
-      ...g.wallet ? { wallet: g.wallet } : {}, group, calls, simulation, simulatedGas: gas, fees, l1FeeUpperBound, nativeRequired: maxCost + nativeSpend(group),
-      nativeSpend: nativeSpend(group), now: deps.now(), deadline });
+    const circle = await viaCircle();
     if (!circle.considered) return short;
     const selection = selectGasMechanism({ chain: g.chain, nativeCovers: false, candidate: circle.candidate });
     if (selection.mechanism === 'CIRCLE_USDC_PAYMASTER' && circle.prepared) return ok({ ...circle.prepared, ...feeRecord(fee) } as Prepared);
@@ -319,14 +330,18 @@ async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowReq
   // BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001 (History deletion): the owner's pending transaction count read BEFORE the request leaves FloFi.
   // Any transaction the owner's account sends afterwards (this batch included) carries this nonce or a later one; it is what lets the server prove
   // a batch the wallet rejected was never sent (`user-funded/decline-proof.ts`). Not readable: the group is prepared as before, never deletable.
-  const [ownerNonce, fromBlockHash] = await Promise.all([
+  // A batch that sends native value leaves no token log: the owner's native balance and account code at that same block are recorded with it, so the
+  // same proof can also tell that value never left the account. Not readable: prepared as before, its refusal then stays unprovable.
+  const [ownerNonce, ownerNative, fromBlockHash] = await Promise.all([
     t.rpc('eth_getTransactionCount', [group.owner, 'pending'], { primaryOnly: true }).then(v => big(v).toString(), () => null),
+    nativeSpend(group) === 0n ? null : Promise.all([t.rpc('eth_getBalance', [group.owner, hex(BigInt(fromBlock))]), t.rpc('eth_getCode', [group.owner, hex(BigInt(fromBlock))])])
+      .then(([balance, code]): OwnerNative | null => typeof code === 'string' && /^0x[0-9a-fA-F]*$/.test(code) ? { balance: big(balance).toString(), code: code.toLowerCase() } : null, () => null),
     t.rpc('eth_getBlockByNumber', [hex(BigInt(fromBlock)), false]).then(value => {
       const block = value as { number?: unknown; hash?: unknown } | null;
       return block?.number === hex(BigInt(fromBlock)) && typeof block.hash === 'string' && /^0x[0-9a-fA-F]{64}$/.test(block.hash) ? block.hash.toLowerCase() : null;
     }, () => null),
   ]);
-  return ok({ kind: 'EVM_WALLET_BATCH', chainId: group.chainId, owner: group.owner, group, request, fromBlock, ...ownerNonce !== null ? { ownerNonce } : {},
+  return ok({ kind: 'EVM_WALLET_BATCH', chainId: group.chainId, owner: group.owner, group, request, fromBlock, ...ownerNonce !== null ? { ownerNonce } : {}, ...ownerNative ? { ownerNative } : {},
     ...fromBlockHash ? { fromBlockHash } : {}, simulation, ...feeRecord(fee),
     ...sponsorship ? { sponsorship } : {},
     fee: { payer: group.owner, unit: 'wei', estimatedGas: gas.toString(), maxFeePerGas: maxFeePerGas.toString(), maxCost: maxCost.toString(),
@@ -410,6 +425,18 @@ async function prepareUserOperation(deps: UserFundedDeps, requirement: WorkflowR
 async function prepareFloFiWalletCircle(deps: UserFundedDeps, requirement: WorkflowRequirement, g: GroupInput, guaranteed: ReadonlyMap<number, AssetAmountFact>): Promise<Result<Prepared>> {
   if (g.wallet !== 'FLOFI_WALLET' || g.tokenGas !== true || !g.chain.startsWith('eip155:') || !deps.circle?.chains.includes(g.chain)) return no('WORKFLOW_RUN_GROUP_OWNER_STEP');
   return prepareWalletBatch(deps, requirement, { ...g, strategy: 'EVM_WALLET_BATCH', preview: true }, guaranteed, { circleOnly: true, plannedStrategy: 'EVM_OWNER_STEP' });
+}
+/**
+ * P05: a group holding a Batch Payment, signed by FloFi Wallet. Privy offers no EIP-5792 atomic batch and a Batch Payment is never confirmed payment
+ * by payment, so the wallet's one atomic path is the owner's own EIP-7702 operation (every call or none): its network fee is paid from the owner's
+ * USDC through Circle, whatever ETH the address holds, after the owner agrees in FloFi. Built exactly as a due wallet batch (deadline-bounded calls,
+ * simulated whole); without Circle on the chain, or an eligible account and USDC, it is refused with that reason and nothing is prepared.
+ */
+async function prepareFloFiWalletPayment(deps: UserFundedDeps, requirement: WorkflowRequirement, g: GroupInput, guaranteed: ReadonlyMap<number, AssetAmountFact>,
+  fee: GroupFeeDecision | null): Promise<Result<Prepared>> {
+  if (!g.chain.startsWith('eip155:') || !deps.circle?.chains.includes(g.chain)) return no('BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE');
+  return prepareWalletBatch(deps, requirement, { ...g, strategy: 'EVM_WALLET_BATCH', preview: true }, guaranteed, { circleOnly: true, atomicOnly: true, plannedStrategy: 'EVM_USER_OPERATION',
+    ...fee ? { fee: fee.kind === 'COLLECT' ? { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_GAS_MODE_UNSUPPORTED' } : fee } : {} });
 }
 /** `paymasterAndData`: ADR-0010 only — a Circle-paid operation's (verified against its facts by `circle-gas.ts` before any use); absent: none. */
 export type SerialOp = { readonly sender: string; readonly nonce: string; readonly callData: string; readonly accountGasLimits: string; readonly preVerificationGas: string;
@@ -729,6 +756,8 @@ export async function prepareGroup(deps: UserFundedDeps, composition: WorkflowCo
     const fee = deps.platformFee && (g.strategy === 'EVM_WALLET_BATCH' || g.strategy === 'EVM_USER_OPERATION')
       ? await deps.platformFee({ composition, requirement, group: g }) : null;
     if (g.strategy === 'EVM_WALLET_BATCH') r = await prepareWalletBatch(deps, requirement, g, guaranteed, { fee });
+    else if (g.strategy === 'EVM_USER_OPERATION' && g.wallet === 'FLOFI_WALLET' && options.delayed !== true && hasBatchPayment(requirement, g))
+      r = await prepareFloFiWalletPayment(deps, requirement, g, guaranteed, fee);
     else if (g.strategy === 'EVM_USER_OPERATION') r = await prepareUserOperation(deps, requirement, g, guaranteed, options.delayed === true, fee);
     else if (g.strategy === 'SOLANA_SIGN_ALL') r = await prepareSolanaSignAll(deps, composition, requirement, g);
     else if (g.strategy === 'EVM_OWNER_STEP') r = await prepareFloFiWalletCircle(deps, requirement, g, guaranteed);

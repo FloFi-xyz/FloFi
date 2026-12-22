@@ -5,6 +5,7 @@ import { ELEVATED_SLIPPAGE_WARNING_BPS } from '@defi-workflow-engine/workflow-co
 import { bpsToPercent, percentToBps, priceDifferenceLabel, slippageRangeMessage } from '../domain/slippage-policy';
 import { useLocale } from '../i18n/locale';
 import { CompactOptionsContext } from './compact-options';
+import { LiveField, SettingsCardContext, type SettingsCard } from '../state/live-field';
 
 /** What a percent that has no whole basis-point value becomes: every slippage validator refuses it (nothing is rounded). */
 export const INVALID_PRICE_DIFFERENCE = 'invalid';
@@ -58,14 +59,26 @@ export function SlippageChoices({ bps, maximumBps, onBpsChange, autoBps, onReque
   </>;
 }
 
+/** Whether a typed percent is the applied limit ("2,5" and "2.50" are the applied 2.5%, never a second edit). An empty field is no limit. */
+const isApplied = (text: string, applied: string | null) => text.trim() === '' ? !applied : priceDifferenceBps(text) === applied;
+const usable = (text: string, live: SettingsCard) => { const bps = priceDifferenceBps(text); return bps !== INVALID_PRICE_DIFFERENCE && live.accepts(bps); };
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-006 (P03): a typed max price difference applies by itself after a pause, and Simulate never runs with the limit before it.
+ * An unfinished or refused value ("", "0.") applies nothing, says nothing until Enter or leaving the field, and keeps Simulate held.
+ */
+export function LivePriceDifference({ live, text, applied, commit, discard }: { live: SettingsCard | null | undefined; text: string; applied: string | null; commit(): void; discard(): void }) {
+  if (!live) return null;
+  return <LiveField card={live.card} draft={isApplied(text, applied) ? null : text} valid={usable(text, live)} auto={live.auto} open={live.open} commit={() => { commit(); return true; }} discard={discard}/>;
+}
+
 /** Why an applied max price difference was refused, in the wording the swap card's settings already use (never a raw code). */
 export const appliedSlippageMessage = (code: string, maximumBps: number): string => slippageRangeMessage(code, maximumBps)
   ?? (/LOCK/.test(code) ? 'This step is protected. Unlock it before changing its max price difference.' : 'This max price difference cannot be applied to this step.');
 
 /**
  * PR #254 follow-up: the max price difference of an existing card's own settings (Router bridge, universal bridge, Jupiter swap) applies like the
- * swap card's, without a separate "Review … change": a preset (or Auto) applies its value in one click; a typed value applies on Enter or when
- * focus leaves the max-price-difference controls (moving to a preset does not, the preset applies its own value); Escape discards a typed value
+ * swap card's, without a separate "Review … change": a preset (or Auto) applies its value in one click; a typed value applies after a typing pause
+ * (`LivePriceDifference`), on Enter or when focus leaves the max-price-difference controls (moving to a preset does not, the preset applies its own value); Escape discards a typed value
  * that was not applied. `canApplyAuto` may refuse an Auto value whose quote expired (it then asks again). `bps` is the APPLIED limit (the presets show it as pressed). `onCommit` receives exact basis points (or
  * INVALID_PRICE_DIFFERENCE) only when they differ from the applied limit, and applies them as one ordinary edit or returns why it cannot.
  * Nothing here simulates, authorizes, signs or executes.
@@ -76,19 +89,22 @@ type AppliedSlippageProps = {
 };
 export function AppliedSlippageControls(props: AppliedSlippageProps) {
   // APPV2: in V2's compact settings the same commits drive one "Automatic | %" control (`CompactSlippage`); without V2, exactly as before.
-  if (!useContext(CompactOptionsContext)) return <ExistingAppliedSlippageControls {...props}/>;
+  const live = useContext(SettingsCardContext);
+  if (!useContext(CompactOptionsContext)) return <ExistingAppliedSlippageControls {...props} live={live}/>;
   const { bps, onCommit, maximumBps, inputLabel, maxLength, autoBps, onRequestAuto, canApplyAuto, autoPending } = props;
   return <CompactSlippage applied={bps} maximumBps={maximumBps} inputLabel={inputLabel} maxLength={maxLength} autoBps={autoBps} onRequestAuto={onRequestAuto}
-    canApplyAuto={canApplyAuto} autoPending={autoPending} commit={text => { const next = priceDifferenceBps(text); return next === bps ? null : onCommit(next); }}/>;
+    canApplyAuto={canApplyAuto} autoPending={autoPending} live={live} commit={text => { const next = priceDifferenceBps(text); return next === bps ? null : onCommit(next); }}/>;
 }
-function ExistingAppliedSlippageControls({ bps, maximumBps, onCommit, label, inputLabel, maxLength, autoBps, onRequestAuto, canApplyAuto, autoPending }: AppliedSlippageProps) {
+function ExistingAppliedSlippageControls({ bps, maximumBps, onCommit, label, inputLabel, maxLength, autoBps, onRequestAuto, canApplyAuto, autoPending, live }: AppliedSlippageProps & { live: SettingsCard | null }) {
   const { t } = useLocale();
   const [text, setText] = useState(() => bpsToPercent(bps));
   const [error, setError] = useState<string | null>(null);
   // The latest draft (a blur can follow a keystroke before the next render) and the applied limit it is compared with.
   const draft = useRef(text), applied = useRef(bps), field = useRef<HTMLInputElement>(null), errorId = useId();
   draft.current = text;
-  useEffect(() => { if (bps !== applied.current) { applied.current = bps; draft.current = bpsToPercent(bps); setText(draft.current); setError(null); } }, [bps]);
+  // A limit applied while it is typed leaves the text as typed ("2.50") until the owner leaves the field.
+  useEffect(() => { if (bps !== applied.current) { applied.current = bps; setError(null); if (!isApplied(draft.current, bps)) { draft.current = bpsToPercent(bps); setText(draft.current); } } }, [bps]);
+  const discard = () => { draft.current = bpsToPercent(applied.current); setText(draft.current); setError(null); };
   // Escape in the field discards the draft. The settings popover closes on Escape from a document capture listener that stops the event, so this
   // window capture listener (which runs first) resets the draft before the field loses focus: closing never applies what was typed.
   useEffect(() => {
@@ -96,7 +112,7 @@ function ExistingAppliedSlippageControls({ bps, maximumBps, onCommit, label, inp
     if (!view) return;
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.target !== field.current) return;
-      draft.current = bpsToPercent(applied.current); setText(draft.current); setError(null);
+      discard();
     };
     view.addEventListener('keydown', escape, true);
     return () => view.removeEventListener('keydown', escape, true);
@@ -107,11 +123,13 @@ function ExistingAppliedSlippageControls({ bps, maximumBps, onCommit, label, inp
     if (nextBps === applied.current) { setError(null); return; }
     setError(onCommit(nextBps));
   };
+  const leave = () => { if (isApplied(draft.current, applied.current)) discard(); else commit(draft.current); };
   const choose = (value: string) => { draft.current = bpsToPercent(value); setText(draft.current); commit(draft.current); };
   // A press on a preset never takes focus (Safari and Firefox do not focus a clicked button, so the field's blur would otherwise apply the typed
   // draft first and make two edits): the preset applies only its own value.
   return <div className="applied-slippage" onMouseDown={event => { if (event.target instanceof Element && event.target.closest('button')) event.preventDefault(); }}
-    onBlur={event => { if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) commit(draft.current); }}>
+    onBlur={event => { if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) leave(); }}>
+    <LivePriceDifference live={live} text={text} applied={bps} commit={() => commit(draft.current)} discard={discard}/>
     <label>{label}<input ref={field} {...inputLabel ? { 'aria-label': inputLabel } : {}} type="text" inputMode="decimal" autoComplete="off" spellCheck={false}
       maxLength={maxLength} value={text} aria-invalid={Boolean(error) || undefined} {...error ? { 'aria-describedby': errorId } : {}}
       onChange={event => { setError(null); draft.current = event.target.value; setText(event.target.value); }}
@@ -124,18 +142,19 @@ function ExistingAppliedSlippageControls({ bps, maximumBps, onCommit, label, inp
 
 /**
  * APPV2 (owner request of 2026-12-06): the max price difference as one compact horizontal control, "Automatic | 0,5 %", in V2's settings
- * (`CompactOptionsContext`). It drives the existing commits only: a typed value applies on Enter or when focus leaves the control (Escape
- * discards it), through `commit` (the card's own validated edit, which returns why a value cannot be applied). Automatic is offered only where
+ * (`CompactOptionsContext`). It drives the existing commits only: a typed value applies after a typing pause (`LivePriceDifference`), on Enter or when
+ * focus leaves the control (Escape discards it), through `commit` (the card's own validated edit, which returns why a value cannot be applied). Automatic is offered only where
  * the card already has an automatic recommendation (Jupiter RTSE for a Solana swap, a Relay executable quote for a universal bridge): pressing it
  * asks that recommendation (`onRequestAuto`) and applies the value it returns, exactly as "Use Auto" did; nothing is estimated here. The
  * workflow keeps one numeric limit, always shown in the field; Automatic reads as selected while that limit is the one it applied. The warning
  * above 3% and every refusal stay. Nothing here simulates, authorizes, signs or executes.
  */
-export function CompactSlippage({ applied, maximumBps, commit, inputLabel, maxLength, autoBps, onRequestAuto, canApplyAuto, autoPending = false, error: outsideError, notice, onDraft }: {
+export function CompactSlippage({ applied, maximumBps, commit, inputLabel, maxLength, autoBps, onRequestAuto, canApplyAuto, autoPending = false, error: outsideError, notice, onDraft, live }: {
   applied: string | null; maximumBps: number; commit(text: string): string | null; inputLabel?: string | undefined; maxLength: number;
   autoBps?: number | null | undefined; onRequestAuto?: (() => void) | undefined; canApplyAuto?: (() => boolean) | undefined; autoPending?: boolean | undefined;
   /** A refusal the caller reports itself (its commit applies through its own state); `notice` is the recommendation's own status, if any. */
   error?: string | null | undefined; notice?: string | null | undefined; onDraft?: ((text: string) => void) | undefined;
+  /** P03: the card these settings belong to; absent where nothing applies while typing. */ live?: SettingsCard | null | undefined;
 }) {
   const { t, language } = useLocale();
   // The applied limit as people write it in their language ("0,8" in Portuguese); either separator is read back exactly (`priceDifferenceBps`).
@@ -147,16 +166,17 @@ export function CompactSlippage({ applied, maximumBps, commit, inputLabel, maxLe
   const [autoApplied, setAutoApplied] = useState<string | null>(null);
   const draft = useRef(text), synced = useRef(applied), field = useRef<HTMLInputElement>(null), id = useId();
   const drafted = useRef(onDraft); drafted.current = onDraft;
-  useEffect(() => { if (applied !== synced.current) { synced.current = applied; draft.current = percent(applied); setText(draft.current); setError(null); } }, [applied]);
+  // A limit applied while it is typed leaves the text as typed ("2.50", or "0.8" in Portuguese) until the owner leaves the field.
+  useEffect(() => { if (applied !== synced.current) { synced.current = applied; setError(null); if (!isApplied(draft.current, applied)) { draft.current = percent(applied); setText(draft.current); } } }, [applied]);
+  const discard = () => { draft.current = percent(synced.current); setText(draft.current); setError(null); drafted.current?.(draft.current); };
   // Escape in the field discards the draft before the settings panel (which closes on Escape) takes focus away: closing never applies it.
   useEffect(() => {
     const view = globalThis.window;
     if (!view) return;
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.target !== field.current) return;
-      draft.current = percent(synced.current); setText(draft.current); setError(null);
       // Final review (SWAP-2): the owner's draft goes back too, so a refusal it shows (the swap's) leaves with the discarded text, as without V2.
-      drafted.current?.(draft.current);
+      discard();
     };
     view.addEventListener('keydown', escape, true);
     return () => view.removeEventListener('keydown', escape, true);
@@ -189,9 +209,11 @@ export function CompactSlippage({ applied, maximumBps, commit, inputLabel, maxLe
   }, [armed, autoPending, recommendation, notice]);
   const automatic = armed || autoApplied !== null && autoApplied === applied && text === percent(applied);
   const shown = error ?? outsideError ?? null;
+  const leave = () => { if (isApplied(draft.current, synced.current)) { if (draft.current !== percent(synced.current)) discard(); } else apply(draft.current); };
   const elevated = applied !== null && Number(applied) > ELEVATED_SLIPPAGE_WARNING_BPS && Number(applied) <= maximumBps;
   return <div className="compact-slippage" data-automatic={automatic || undefined}
-    onBlur={event => { if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) && draft.current !== percent(synced.current)) apply(draft.current); }}>
+    onBlur={event => { if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) leave(); }}>
+    <LivePriceDifference live={live} text={text} applied={applied} commit={() => { apply(draft.current); }} discard={discard}/>
     <label htmlFor={`${id}-value`}>{t('Max price difference')}</label>
     <span className="compact-slippage-control" role="group" aria-label={t('Max price difference options')}>
       {offersAuto && <button type="button" className="compact-slippage-auto" aria-pressed={automatic} aria-busy={autoPending || undefined}

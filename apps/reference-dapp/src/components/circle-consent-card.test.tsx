@@ -63,3 +63,29 @@ describe('owner requirement: FloFi\'s consent card before FloFi Wallet\'s first 
     expect(text(render(false, 'PT'))).toContain('Pagar em USDC e continuar');
   });
 });
+
+describe('P05: the card of a FloFi Wallet Batch Payment', () => {
+  const payment = (upgrade: boolean, language: Language = 'EN') => text(renderToStaticMarkup(<LocaleProvider initialLanguage={language}>
+    <CircleConsentCard offer={{ chainId: 8453, upgrade, maxFee: '420000', payment: true }} network="Base" onAnswer={vi.fn()}/></LocaleProvider>));
+  it('says every payment runs in one operation, and that Not now sends nothing; never that ETH is short or that a step continues', () => {
+    expect(payment(true)).toEqual([
+      'Upgrade this FloFi Wallet address to send this Batch Payment',
+      'The upgrade is an EIP-7702 delegation of this FloFi Wallet address on Base to the open-source Simple7702Account contract, so every payment runs in one operation (all of them or none) with its network fee paid in USDC.',
+      'Your address, balances and control do not change.', 'The upgrade stays until you replace it.',
+      'Three signatures follow this first time: the upgrade, a USDC permit, then the operation.', 'Network fee, at most 0.42 USDC — paid from your USDC through Circle',
+      'Upgrade and continue', 'Not now', 'Choosing Not now signs nothing and sends no payment. FloFi never splits a Batch Payment into separate transfers.']);
+    expect(payment(false)).toEqual([
+      'Pay this network fee in USDC through Circle',
+      'FloFi Wallet sends this Batch Payment on Base as one operation: all of the payments or none. Its network fee is paid from your USDC through Circle.',
+      'Two signatures follow: a USDC permit, then the operation.', 'Network fee, at most 0.42 USDC — paid from your USDC through Circle',
+      'Pay in USDC and continue', 'Not now', 'Choosing Not now signs nothing and sends no payment. FloFi never splits a Batch Payment into separate transfers.']);
+    for (const line of [...payment(true), ...payment(false)]) expect(line).not.toMatch(/does not cover|in ETH/);
+  });
+  it('reads entirely in Portuguese on a Portuguese screen', () => {
+    for (const upgrade of [true, false]) {
+      const en = payment(upgrade), pt = payment(upgrade, 'PT');
+      expect(pt).toHaveLength(en.length);
+      pt.forEach((line, i) => expect(line).not.toBe(en[i]));
+    }
+  });
+});

@@ -8,8 +8,8 @@ export const portugueseSolanaLendingCards: Readonly<Record<string, string>> = Ob
   'Earn': 'Earn',
   'Earn (not collateral)': 'Earn (não é garantia)',
   'Borrow vault {0}/{1}': 'Cofre de empréstimo {0}/{1}',
-  'Funded by step {0}: still spends the {1} it delivers, now on {2}. Press Enter to apply the change.':
-    'Financiada pela etapa {0}: continua gastando o {1} que ela entrega, agora na {2}. Pressione Enter para aplicar a mudança.',
+  'Funded by step {0}: still spends the {1} it delivers, now on {2}.':
+    'Financiada pela etapa {0}: continua gastando o {1} que ela entrega, agora na {2}.',
   // Card: FULL repay / withdraw (the longer patterns first: the shorter ones would also match them).
   'Repay all · spends at most {0} · {1}': 'Pagar tudo · gasta no máximo {0} · {1}',
   'Withdraw all · expected {0} · {1}': 'Retirar tudo · esperado {0} · {1}',
@@ -60,7 +60,6 @@ export const portugueseSolanaLendingCards: Readonly<Record<string, string>> = Ob
   'Lending amount': 'Valor da operação',
   'Maximum to repay ({0})': 'Máximo a pagar ({0})',
   'Expected amount ({0})': 'Valor esperado ({0})',
-  'Press Enter to apply the change.': 'Pressione Enter para aplicar a mudança.',
   'Repay the whole debt (the amount above is the most this step may spend)': 'Pagar toda a dívida (o valor acima é o máximo que este passo pode gastar)',
   'Withdraw everything (only when the position has no debt; the amount above is what you expect to receive)':
     'Retirar tudo (somente quando a posição não tem dívida; o valor acima é o que você espera receber)',

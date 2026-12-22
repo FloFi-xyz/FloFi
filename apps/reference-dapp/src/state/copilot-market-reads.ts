@@ -15,8 +15,7 @@ type Result = { readonly ok: true; readonly value: unknown } | { readonly ok: fa
 export type MarketReadActions = { readonly discover: (ask: MarketDiscoveryAsk) => Promise<Result>; readonly research: (address: string, chain?: string, days?: number) => Promise<Result>;
   /** CG-006: Portfolio Intelligence of the connected wallet (absent: the surface reads no portfolio). */
   readonly portfolio?: (request: { readonly scope?: import('../domain/portfolio-intelligence').PortfolioScope; readonly owner: string; readonly days: number }) => Promise<Result> };
-/** One read answers a market message (FloFi never asks again once a read was made for it). */
-export const MARKET_READS_PER_TURN = 1;
+export { MARKET_READS_PER_TURN } from '../domain/market-intelligence-chat';
 export const MARKET_READ_TIMEOUT_MS = 20_000;
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 async function bounded(work: Promise<Result>, timeoutMs: number): Promise<Result> {

@@ -27,7 +27,10 @@ import { CanvasAutomation, type CanvasAutomationDraft } from './canvas-automatio
 import { bindingViolation } from '../automations/limits';
 import { validateAutomationInput, type AutomationInput, type ActionRequest } from '../automations/definition';
 import { automationCapabilityIssue } from '../domain/copilot-automation';
-import { observedOf } from '../automations/assets';
+import { observedOf, type RouteAction } from '../automations/assets';
+import { TOKEN_SALE_UNAVAILABLE, tokenRouteOf, tokenSaleIssue, tokenSellable, tokenSwapAsset, WATCH_MAX, type AutomationToken } from '../domain/automation-token';
+import { useTokenRoute } from '../state/automation-tokens';
+import { AutomationTokenPicker, TokenIdentity, TokenRouteNote, WatchTokens } from './automation-token-picker';
 import { DEFAULT_SLIPPAGE, DEFAULT_SLIPPAGE_BPS, bpsToPercent, percentToBps } from '../domain/slippage-policy';
 export { bpsToPercent, percentToBps } from '../domain/slippage-policy';
 import { StatusTag } from './dashboard/dashboard-status';
@@ -107,7 +110,7 @@ function useAutomationText() {
 }
 
 // ── Pending decisions ────────────────────────────────────────────────────────────────────────────────────────────────────────
-const routeValue = (r: RouteCapability) => r.asset === 'BTC' ? `${r.network}|${r.quote}` : `${r.asset}|${r.network}`;
+const routeValue = (r: Pick<RouteCapability, 'network' | 'quote'> & { readonly asset: string }) => r.asset === 'BTC' ? `${r.network}|${r.quote}` : `${r.asset}|${r.network}`;
 function BitcoinRecipient({ route, value, change }: { route: RouteCapability; value: string; change: (value: string) => void }) {
   const { t } = useLocale(), saved = useSavedRecipients(), buy = route.side === 'BUY';
   useEffect(() => { if (buy) void loadSavedRecipients({ ifStale: true }); }, [buy]);
@@ -156,7 +159,8 @@ function PendingCard({ alternate, o, rule, highlighted, capabilities, busy, run,
     {o.kind === 'SCHEDULE' && <p>{t('Scheduled for')} <When iso={o.dueAt} zone={zone}/></p>}
     {o.observations.length > 0 && o.kind === 'PRICE' && rule?.condition && <p>{text.condition(rule.condition)} — {t('met')}: <Observation o={o.observations[0]!}/></p>}
     {o.kind === 'WATCH' ? <ul className="automation-watch">{o.observations.map(obs => <li key={obs.asset === 'TOKEN' && obs.token ? `${obs.token.network}:${obs.token.mint}` : obs.asset}><Observation o={obs}/>
-      {'priceUsd' in obs && <span className="automation-row-actions">{(['BUY', 'SELL'] as const).map(side => {
+      {/* A token by address is reported only: its own trade is composed in the Editor, never guessed from a listed asset's routes. */}
+      {'priceUsd' in obs && obs.asset !== 'TOKEN' && <span className="automation-row-actions">{(['BUY', 'SELL'] as const).map(side => {
         const first = routes(obs.asset, side)[0];
         if (!first) {
           const reason = available.find(r => observedOf(r.asset) === obs.asset && (!r.side || r.side === side))?.reason;
@@ -251,11 +255,12 @@ export function HistoryPanel({ history, onClose }: { history: RuleHistoryView; o
 }
 
 // ── Create ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-type Draft = { quote?: string; recipient?: string; kind: Kind; name: string; source: 'ROUTE' | 'NONE'; side: 'BUY' | 'SELL'; asset: Traded; network: string; amount: string;
+type Draft = { quote?: string; recipient?: string; kind: Kind; name: string; source: 'ROUTE' | 'NONE'; side: 'BUY' | 'SELL'; /** 'TOKEN': the exact `token`, by network and address. */ asset: Traded | 'TOKEN';
+  token: AutomationToken | null; tokens: readonly AutomationToken[]; network: string; amount: string;
   slippageBps: string; frequency: 'DAILY' | 'WEEKLY'; weekday: string; time: string; timezone: string; condition: 'PRICE_BELOW' | 'PRICE_ABOVE' | 'PERCENT_DROP' | 'PERCENT_RISE';
   threshold: string; reference: string; percent: string; every: string; maxPerExecution: string; periodAmount: string; periodAmountPeriod: string; periodCount: string;
   periodCountPeriod: string; cooldown: string; maxSlippage: string; expires: string; watch: Asset[] };
-const initialDraft = (): Draft => ({ kind: 'SCHEDULED_DCA', name: '', source: 'ROUTE', side: 'BUY', asset: 'ETH', network: '', amount: '', slippageBps: DEFAULT_SLIPPAGE,
+const initialDraft = (): Draft => ({ kind: 'SCHEDULED_DCA', name: '', source: 'ROUTE', side: 'BUY', asset: 'ETH', token: null, tokens: [], network: '', amount: '', slippageBps: DEFAULT_SLIPPAGE,
   frequency: 'WEEKLY', weekday: '1', time: '09:00', timezone: browserZone(), condition: 'PRICE_BELOW', threshold: '', reference: '', percent: '', every: '15', maxPerExecution: '',
   periodAmount: '', periodAmountPeriod: 'WEEK', periodCount: '', periodCountPeriod: 'DAY', cooldown: '0', maxSlippage: '', expires: '', watch: ['BTC', 'ETH', 'SOL'] });
 function inputOf(d: Draft): AutomationInput {
@@ -263,21 +268,33 @@ function inputOf(d: Draft): AutomationInput {
     maxAmountPerPeriod: d.source === 'ROUTE' && d.periodAmount ? { amount: d.periodAmount, period: d.periodAmountPeriod as 'DAY' | 'WEEK' | 'MONTH' } : null,
     maxOccurrencesPerPeriod: d.periodCount ? { count: Number(d.periodCount), period: d.periodCountPeriod as 'DAY' | 'WEEK' | 'MONTH' } : null, cooldownMinutes: Number(d.cooldown || '0'),
     maxSlippageBps: d.source === 'ROUTE' && d.maxSlippage ? Number(d.maxSlippage) : null };
+  const token = d.asset === 'TOKEN' ? d.token : null;
+  if (d.asset === 'TOKEN' && !token && d.kind !== 'DAILY_WATCH') throw new Error('AUTOMATION_TOKEN_INVALID');
   const action: ActionRequest | null = d.source === 'NONE' ? null
-    : { kind: 'ROUTE', asset: d.asset, side: d.side,  ...d.asset === 'BTC' ? { quote: d.quote ?? '', recipient: d.recipient ?? '' } : {}, network: d.network as Extract<ActionRequest, { kind: 'ROUTE' }>['network'], amount: d.amount, slippageBps: Number(d.slippageBps) };
+    : d.asset === 'TOKEN' ? { kind: 'ROUTE', asset: 'TOKEN', token: token!, side: d.side, network: token?.network ?? 'solana', amount: d.amount, slippageBps: Number(d.slippageBps) } : { kind: 'ROUTE', asset: d.asset, side: d.side,  ...d.asset === 'BTC' ? { quote: d.quote ?? '', recipient: d.recipient ?? '' } : {}, network: d.network as Extract<ActionRequest, { kind: 'ROUTE' }>['network'], amount: d.amount, slippageBps: Number(d.slippageBps) };
   const schedule = { frequency: d.frequency, weekday: d.frequency === 'WEEKLY' ? Number(d.weekday) : null, time: d.time, timezone: d.timezone };
   const expiresAt = d.expires ? new Date(`${d.expires}T00:00:00Z`).toISOString().replace('.000Z', 'Z') : null;
-  if (d.kind === 'DAILY_WATCH') return { version: 1, kind: d.kind, name: d.name, schedule, watch: { assets: d.watch }, expiresAt };
+  if (d.kind === 'DAILY_WATCH') return { version: 1, kind: d.kind, name: d.name, schedule, watch: d.tokens.length ? { assets: d.watch, tokens: [...d.tokens] } : { assets: d.watch }, expiresAt };
   if (d.kind === 'SCHEDULED_DCA') {
     if (!action) throw new Error('AUTOMATION_INPUT_INVALID');
     return { version: 1, kind: d.kind, name: d.name, schedule, action, limits, expiresAt };
   }
   // The condition watches the price the traded asset follows (WETH: ETH's); the action trades exactly the asset chosen.
-  const watched = observedOf(d.asset);
-  const condition: Extract<AutomationInput, { kind: 'PRICE_TRIGGER' }>['condition'] = d.condition === 'PRICE_BELOW' || d.condition === 'PRICE_ABOVE' ? { type: d.condition, asset: watched, threshold: d.threshold, checkEveryMinutes: Number(d.every) }
-    : { type: d.condition, asset: watched, reference: d.reference, percent: d.percent, checkEveryMinutes: Number(d.every) };
+  const watched = d.asset === 'TOKEN' ? { asset: 'TOKEN' as const, token: token! } : { asset: observedOf(d.asset) };
+  const condition: Extract<AutomationInput, { kind: 'PRICE_TRIGGER' }>['condition'] = d.condition === 'PRICE_BELOW' || d.condition === 'PRICE_ABOVE' ? { type: d.condition, ...watched, threshold: d.threshold, checkEveryMinutes: Number(d.every) }
+    : { type: d.condition, ...watched, reference: d.reference, percent: d.percent, checkEveryMinutes: Number(d.every) };
   return { version: 1, kind: d.kind, name: d.name, timezone: d.timezone, condition, action, limits, expiresAt };
 }
+
+/** The route of the draft's token on its own network, in the shape of a listed route (its pair is the exact token and that network's stablecoin). */
+type FormRoute = Omit<RouteCapability, 'asset'> & { readonly asset: RouteCapability['asset'] | 'TOKEN' };
+function tokenFormRoute(capabilities: CapabilityView | null, token: AutomationToken | null): FormRoute | undefined {
+  const found = capabilities && token ? tokenRouteOf(capabilities, token.network) : null;
+  return found && token ? { ...found, asset: 'TOKEN', base: token.symbol ?? tokenSwapAsset(token) ?? '' } : undefined;
+}
+/** A Canvas step as the form's first draft: the same operation. A token is only ever bought on a schedule, so its sale starts as a price trigger. */
+export const draftOfRoute = (route: RouteAction): Partial<Draft> => ({ source: 'ROUTE', asset: route.asset, side: route.side, network: route.network, amount: route.amount, slippageBps: String(route.slippageBps),
+  ...route.asset === 'TOKEN' ? { token: route.token, ...route.side === 'SELL' ? { kind: 'PRICE_TRIGGER' as const } : {} } : route.quote ? { quote: route.quote, recipient: route.recipient ?? '' } : {} });
 
 export function CreateForm({ capabilities, owner, busy, run, initial, onCreated, initialStep = 1, onDraftChange, onStepChange, otherWallet = null }: { capabilities: CapabilityView; owner: WorkflowOwner; busy: boolean;
   run: (work: () => Promise<{ ok: boolean; code?: string }>, done?: Done) => Promise<boolean>; initial?: Partial<Draft>; onCreated?: () => void; initialStep?: number; onDraftChange?: (draft: Draft) => void; onStepChange?: (step: number) => void;
@@ -286,25 +303,30 @@ export function CreateForm({ capabilities, owner, busy, run, initial, onCreated,
   const [d, setD] = useState<Draft>(() => {
     const base = { ...initialDraft(), ...initial };
     return { ...base, watch: base.watch.filter(a => capabilities.observable.includes(a)),
-      asset: initial?.asset ?? (base.kind === 'SCHEDULED_DCA' ? capabilities.routes.find(r => r.executable)?.asset : capabilities.observable[0]) ?? base.asset };
+      asset: initial?.asset ?? (base.kind === 'SCHEDULED_DCA' ? capabilities.routes.find(r => r.executable)?.asset : capabilities.observable[0] ?? (capabilities.tokenPrices ? 'TOKEN' : undefined)) ?? base.asset };
   });
   const [step, setStep] = useState(initialStep), [issue, setIssue] = useState<string | null>(null);
   // What the owner typed in percent; the draft keeps the exact basis points (or an invalid marker validation refuses).
   const [percent, setPercent] = useState(() => ({ slippageBps: bpsToPercent(d.slippageBps), maxSlippage: d.maxSlippage ? bpsToPercent(d.maxSlippage) : '' }));
   const heading = useRef<HTMLHeadingElement | null>(null);
   const move = (next: number) => { setStep(next); onStepChange?.(next); setIssue(null); requestAnimationFrame(() => heading.current?.focus()); };
-  const set = <K extends keyof Draft>(key: K, value: Draft[K]) => { const next = { ...d, [key]: value, ...(key === 'asset' || key === 'side') && (value === 'BTC' || d.asset === 'BTC') ? { network: '', recipient: '', quote: '' } : {} }; setD(next); onDraftChange?.(next); setIssue(null); };
+  const update = (patch: Partial<Draft>) => { const next = { ...d, ...patch }; setD(next); onDraftChange?.(next); setIssue(null); };
+  const set = <K extends keyof Draft>(key: K, value: Draft[K]) => update({ [key]: value, ...(key === 'asset' || key === 'side') && (value === 'BTC' || d.asset === 'BTC') ? { network: '', recipient: '', quote: '' } : {},
+    ...key === 'asset' && value === 'TOKEN' ? { side: 'BUY', network: '' } : {} });
   const setPercentField = (key: 'slippageBps' | 'maxSlippage', text: string) => {
     setPercent(prior => ({ ...prior, [key]: text }));
     set(key, key === 'maxSlippage' && !text ? '' : percentToBps(text) ?? INVALID_PERCENT);
   };
 
-  const routes = useMemo(() => capabilities.routes.filter(r => r.asset === d.asset && (!r.side || r.side === d.side)), [capabilities, d.asset, d.side]);
-  const route: RouteCapability | undefined = routes.find(r => r.network === d.network && (d.asset !== 'BTC' || r.quote === d.quote));
+  const trades = d.kind !== 'DAILY_WATCH' && d.source === 'ROUTE', tokenTrade = trades && d.asset === 'TOKEN';
+  const routes: readonly RouteCapability[] = useMemo(() => capabilities.routes.filter(r => r.asset === d.asset && (!r.side || r.side === d.side)), [capabilities, d.asset, d.side]);
+  const route: FormRoute | undefined = d.asset === 'TOKEN' ? tokenFormRoute(capabilities, d.token) : routes.find(r => r.network === d.network && (d.asset !== 'BTC' || r.quote === d.quote));
+  // A token's swap is offered only while a live route answers for exactly this token, side and amount.
+  const live = useTokenRoute(tokenTrade && d.token ? { asset: 'TOKEN', token: d.token, side: d.side, network: d.token.network, amount: d.amount, slippageBps: Number(d.slippageBps) } : null);
   // The network follows the asset: it is kept while the chosen asset has a usable route there, otherwise the first usable route is chosen
   // (BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: native ETH has no test-network route, so ETH → WETH must not stay on a mainnet the deployment gates off).
   useEffect(() => {
-    if (d.asset === 'BTC') return;
+    if (d.asset === 'BTC' || d.asset === 'TOKEN') return;
     const usable = (r: RouteCapability) => r.executable || mayOwn(r, otherWallet);
     const current = routes.find(r => r.network === d.network && (d.asset !== 'BTC' || r.quote === d.quote));
     if (current && usable(current)) return;
@@ -314,8 +336,8 @@ export function CreateForm({ capabilities, owner, busy, run, initial, onCreated,
   // BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: a route of the other wallet kind is owned by the person's wallet of that kind (`RouteWallet`). Its own
   // capabilities are read for that wallet (the server decides, as for the shown wallet); until it is connected and its session proven (or held by the
   // signed-in account) the form asks for exactly that, in place, and keeps the draft.
-  const otherRoute = (r: RouteCapability) => mayOwn(r, otherWallet);
-  const needsOther = d.kind !== 'DAILY_WATCH' && d.source === 'ROUTE' && Boolean(route && otherRoute(route));
+  const otherRoute = (r: FormRoute) => mayOwn(r, otherWallet);
+  const needsOther = trades && Boolean(route && otherRoute(route));
   const routeOwner = needsOther ? otherWallet?.owner ?? null : owner;
   const routeOwnerKey = routeOwner ? `${routeOwner.namespace}:${routeOwner.address}` : null;
   const otherProven = Boolean(needsOther && otherWallet?.owner && otherWallet.proof?.proven === otherWallet.owner.address);
@@ -331,22 +353,30 @@ export function CreateForm({ capabilities, owner, busy, run, initial, onCreated,
   }, [needsOther, routeOwnerKey, otherProven]);
   const otherState = needsOther && other?.key === routeOwnerKey ? other : null;
   const routeCapabilities = needsOther ? otherState?.capabilities ?? null : capabilities;
-  const effectiveRoute = needsOther ? routeCapabilities?.routes.find(r => r.asset === d.asset && r.network === d.network && r.quote === route?.quote && r.side === route?.side) : route;
+  const effectiveRoute: FormRoute | undefined = needsOther && d.asset === 'TOKEN' ? tokenFormRoute(routeCapabilities, d.token) : needsOther ? routeCapabilities?.routes.find(r => r.asset === d.asset && r.network === d.network && r.quote === route?.quote && r.side === route?.side) : route;
   const notifyOnly = d.kind === 'DAILY_WATCH' || d.source === 'NONE';
-  const actionIssue = d.kind !== 'DAILY_WATCH' && d.source === 'ROUTE' && (!effectiveRoute || !effectiveRoute.executable);
+  const actionIssue = trades && (!effectiveRoute || !effectiveRoute.executable);
+  const subjectMissing = d.kind === 'DAILY_WATCH' ? !d.watch.length && !d.tokens.length : d.asset === 'TOKEN' && !d.token;
+  const saleRefused = tokenTrade && d.side === 'SELL' && Boolean(d.token) && (d.kind === 'SCHEDULED_DCA' || tokenSaleIssue(d.token!) === TOKEN_SALE_UNAVAILABLE);
+  const routeRefused = tokenTrade && (saleRefused || live.status === 'checking' || live.status === 'unavailable');
+  // Watching needs no route and no wallet of the token's network, so an alert is always offered in place of a trade that cannot be prepared.
+  const toAlert = tokenTrade && d.token && capabilities.tokenPrices ? () => update({ kind: 'PRICE_TRIGGER', source: 'NONE' }) : undefined;
+  const subject = d.asset === 'TOKEN' ? d.token ? tokenLabel(d.token) : '' : observedOf(d.asset);
   const summary = d.kind === 'PRICE_TRIGGER'
-    ? `${observedOf(d.asset)} · ${t(d.condition === 'PRICE_BELOW' ? 'Price falls below' : d.condition === 'PRICE_ABOVE' ? 'Price rises above' : d.condition === 'PERCENT_DROP' ? 'Price falls by a percentage' : 'Price rises by a percentage')} ${d.condition.startsWith('PERCENT') ? `${d.percent}% · $${d.reference}` : `$${d.threshold}`} · ${t('checked every {0} min', d.every)} (${d.timezone})`
+    ? `${subject} · ${t(d.condition === 'PRICE_BELOW' ? 'Price falls below' : d.condition === 'PRICE_ABOVE' ? 'Price rises above' : d.condition === 'PERCENT_DROP' ? 'Price falls by a percentage' : 'Price rises by a percentage')} ${d.condition.startsWith('PERCENT') ? `${d.percent}% · $${d.reference}` : `$${d.threshold}`} · ${t('checked every {0} min', d.every)} (${d.timezone})`
     : d.frequency === 'DAILY' ? t('Every day at {0} ({1})', d.time, d.timezone) : t('Every {0} at {1} ({2})', t(WEEKDAYS[Number(d.weekday) - 1]!), d.time, d.timezone);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (step === 1) { if (!actionIssue && (d.kind !== 'DAILY_WATCH' || d.watch.length)) move(2); return; }
+    if (subjectMissing || routeRefused) return;
+    if (tokenTrade && live.status !== 'ready' && step !== 2) { setIssue('AUTOMATION_AMOUNT_INVALID'); return; }
+    if (step === 1) { if (!actionIssue) move(2); return; }
     let input: AutomationInput;
     try { input = inputOf(d); } catch { setIssue('AUTOMATION_EXPIRY_INVALID'); return; }
     const valid = validateAutomationInput(input, Date.now());
     if (!valid.ok) { setIssue(valid.code); return; }
     const boundAction = valid.value.action;
     if (boundAction?.kind === 'ROUTE') {
-      const limitIssue = bindingViolation(valid.value.definition.limits, { asset: d.side === 'BUY' ? route?.quote ?? '' : route?.base ?? '', amount: boundAction.amount }, boundAction.slippageBps);
+      const limitIssue = bindingViolation(valid.value.definition.limits, { asset: d.side === 'BUY' ? route?.quote ?? '' : boundAction.asset === 'TOKEN' ? tokenSwapAsset(boundAction.token) ?? '' : route?.base ?? '', amount: boundAction.amount }, boundAction.slippageBps);
       if (limitIssue) { setIssue(limitIssue); return; }
     }
     const blocked = automationCapabilityIssue(input, routeCapabilities ?? capabilities);
@@ -381,13 +411,18 @@ export function CreateForm({ capabilities, owner, busy, run, initial, onCreated,
       <p className="muted">{t(KIND_LABEL[d.kind])}</p>
       <div className="automation-grid">
         {field(t('Name'), <input value={d.name} maxLength={80} onChange={e => set('name', e.currentTarget.value)} required/>, true)}
-        {d.kind === 'DAILY_WATCH' ? <fieldset className="automation-assets automation-field-wide"><legend>{t('Assets to check')}</legend>{(['BTC', 'ETH', 'SOL'] as const).map(a => <label key={a}><input type="checkbox" checked={d.watch.includes(a)} disabled={!capabilities.observable.includes(a)} onChange={e => set('watch', e.currentTarget.checked ? [...d.watch, a] : d.watch.filter(x => x !== a))}/>{a}</label>)}</fieldset> : <>
-          {field(t(d.kind === 'PRICE_TRIGGER' ? 'Watched asset' : 'Asset'), <select value={d.asset} onChange={e => set('asset', e.currentTarget.value as Traded)}>{TRADED_CHOICES.map(a => <option key={a} value={a} disabled={d.kind === 'PRICE_TRIGGER' && !capabilities.observable.includes(observedOf(a))}>{a}</option>)}</select>)}
+        {d.kind === 'DAILY_WATCH' ? <fieldset className="automation-assets automation-field-wide"><legend>{t('Assets to check')}</legend>{(['BTC', 'ETH', 'SOL'] as const).map(a => <label key={a}><input type="checkbox" checked={d.watch.includes(a)} disabled={!capabilities.observable.includes(a) || !d.watch.includes(a) && d.watch.length + d.tokens.length >= WATCH_MAX} onChange={e => set('watch', e.currentTarget.checked ? [...d.watch, a] : d.watch.filter(x => x !== a))}/>{a}</label>)}
+          {(capabilities.tokenPrices || d.tokens.length > 0) && <WatchTokens tokens={d.tokens} listed={d.watch.length} disabled={busy} onChange={tokens => set('tokens', tokens)}/>}</fieldset> : <>
+          {field(t(d.kind === 'PRICE_TRIGGER' ? 'Watched asset' : 'Asset'), <select value={d.asset} onChange={e => set('asset', e.currentTarget.value as Draft['asset'])}>{TRADED_CHOICES.map(a => <option key={a} value={a} disabled={d.kind === 'PRICE_TRIGGER' && !capabilities.observable.includes(observedOf(a))}>{a}</option>)}
+            {(capabilities.tokenPrices || d.asset === 'TOKEN') && <option value="TOKEN">{t('Another token')}</option>}</select>)}
+          {d.asset === 'TOKEN' && <div className="automation-field automation-field-wide">
+            <AutomationTokenPicker value={d.token} disabled={busy} onChange={token => update({ token, network: token?.network ?? '', ...d.side === 'SELL' ? { side: 'BUY' } : {} })}/></div>}
           {field(t('Prepare'), <select value={d.source} onChange={e => set('source', e.currentTarget.value as Draft['source'])}><option value="ROUTE">{t('A buy or a sell')}</option>{d.kind === 'PRICE_TRIGGER' && <option value="NONE">{t('Nothing — notify me only')}</option>}</select>)}
 
           {d.source === 'ROUTE' && <>
-            {field(t('Side'), <select value={d.side} onChange={e => set('side', e.currentTarget.value as Draft['side'])}><option value="BUY">{t('Buy')}</option><option value="SELL">{t('Sell')}</option></select>)}
-            {d.asset === 'BTC' ? <>
+            {field(t('Side'), <select value={d.side} onChange={e => set('side', e.currentTarget.value as Draft['side'])}><option value="BUY">{t('Buy')}</option>
+              {(d.asset !== 'TOKEN' || d.side === 'SELL' || d.kind === 'PRICE_TRIGGER' && d.token && tokenSellable(d.token)) && <option value="SELL">{t('Sell')}</option>}</select>)}
+            {d.asset === 'TOKEN' ? null : d.asset === 'BTC' ? <>
               {field(t('Network'), <select required value={route ? routeValue(route) : ''} onChange={e => {
                 const selected = routes.find(r => routeValue(r) === e.currentTarget.value);
                 if (selected) {
@@ -395,7 +430,7 @@ export function CreateForm({ capabilities, owner, busy, run, initial, onCreated,
                   setD(next); onDraftChange?.(next); setIssue(null);
                 }
               }}><option disabled value="">{t('Choose network and stablecoin')}</option>{routes.map(r => <option key={routeValue(r)} value={routeValue(r)} disabled={!r.executable && !otherRoute(r)}>{t(r.networkLabel)} · {r.quote}</option>)}</select>)}
-              {effectiveRoute && <BitcoinRecipient route={effectiveRoute} value={d.recipient ?? ''} change={recipient => set('recipient', recipient)}/>}
+              {effectiveRoute && <BitcoinRecipient route={{ ...effectiveRoute, asset: 'BTC' }} value={d.recipient ?? ''} change={recipient => set('recipient', recipient)}/>}
             </> : field(t('Network'), <select value={d.network} onChange={e => set('network', e.currentTarget.value)} disabled={!routes.length}>{routes.map(r => <option key={r.network} value={r.network} disabled={!r.executable && !otherRoute(r)}>{t(r.networkLabel)}{r.executable || otherRoute(r) ? '' : ` — ${t('not available here')}`}</option>)}</select>)}
             {field(route ? t('Amount ({0})', d.side === 'BUY' ? route.quote : route.base) : t('Amount'), <input inputMode="decimal" value={d.amount} onChange={e => set('amount', e.currentTarget.value.trim())} required/>)}
           </>}
@@ -403,8 +438,11 @@ export function CreateForm({ capabilities, owner, busy, run, initial, onCreated,
       </div>
       {actionIssue && d.asset === 'BTC' && d.side === 'SELL' && !routes.some(r => r.executable) && routes.some(r => r.reason === 'BITCOIN_WALLET_PROOF_REQUIRED') &&
         <p role="status">{text.error('BITCOIN_WALLET_PROOF_REQUIRED')}</p>}
-      {actionIssue && !needsOther && (d.asset !== 'BTC' || !routes.length || route) && <p role="status">{text.error(d.asset === 'BTC' ? 'BTC_EXECUTION_ROUTE_UNAVAILABLE' : route?.reason ?? 'OWNER_EXECUTION_NOT_IMPLEMENTED')}</p>}
+      {saleRefused ? <p role="status">{t(TOKEN_SALE_UNAVAILABLE)}</p> : tokenTrade && !actionIssue && <TokenRouteNote route={live} onAlert={toAlert}/>}
+      {actionIssue && !needsOther && !subjectMissing && (d.asset !== 'BTC' || !routes.length || route) && <p role="status">{text.error(d.asset === 'BTC' ? 'BTC_EXECUTION_ROUTE_UNAVAILABLE' : route?.reason ?? 'OWNER_EXECUTION_NOT_IMPLEMENTED')}</p>}
+      {actionIssue && toAlert && <p><button type="button" className="workspace-action" onClick={toAlert}>{t('Create a price alert instead')}</button></p>}
     </>}
+    {step > 1 && tokenTrade && !actionIssue && !saleRefused && live.status !== 'ready' && <TokenRouteNote route={live} onAlert={toAlert}/>}
     {/* BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: the wallet a route of the other kind needs, at any step (its session can lapse before Create). */}
     {actionIssue && needsOther && otherWallet && <div className="automation-route-wallet">
       <p role="status">{t(otherWallet.kind === 'solana' ? 'This network uses your Solana wallet. Connect or verify it to continue; your draft is kept.'
@@ -438,7 +476,9 @@ export function CreateForm({ capabilities, owner, busy, run, initial, onCreated,
     </div></details></>}
     {step >= 2 && <div className="automation-review-summary"><strong>{d.name}</strong><p>{summary}</p>
       {d.asset === 'BTC' && d.source === 'ROUTE' && d.kind !== 'DAILY_WATCH' && <p>{d.side === 'BUY' ? 'Bitcoin' : `UniSat ${effectiveRoute?.bitcoinSource} → ${d.quote}`} · {d.recipient}</p>}
-      <p>{d.kind === 'DAILY_WATCH' ? `${t('Assets')}: ${d.watch.join(', ')} · ${t('Notify me only')}` : d.source === 'NONE' ? t('Notify me only') : t('Prepare {0} {1} → {2} on {3}', d.amount, d.side === 'BUY' ? route?.quote ?? '' : route?.base ?? '', d.side === 'BUY' ? route?.base ?? '' : route?.quote ?? '', t(route?.networkLabel ?? d.network))}</p>
+      <p>{d.kind === 'DAILY_WATCH' ? `${t('Assets')}: ${[...d.watch, ...d.tokens.map(tokenLabel)].join(', ')} · ${t('Notify me only')}` : d.source === 'NONE' ? t('Notify me only') : t('Prepare {0} {1} → {2} on {3}', d.amount, d.side === 'BUY' ? route?.quote ?? '' : route?.base ?? '', d.side === 'BUY' ? route?.base ?? '' : route?.quote ?? '', t(route?.networkLabel ?? d.network))}</p>
+      {/* P04: the last look before Create names each exact token: a symbol alone cannot tell two tokens apart. */}
+      {(d.kind === 'DAILY_WATCH' ? d.tokens : d.asset === 'TOKEN' && d.token ? [d.token] : []).map(token => <TokenIdentity key={`${token.network}:${token.mint}`} token={token}/>)}
     </div>}
     {step === 3 && <>
       {!notifyOnly && <><p className="automation-execution"><strong>{t('Execution')}:</strong> {t('Ask me before every execution')}</p>
@@ -457,7 +497,7 @@ export function CreateForm({ capabilities, owner, busy, run, initial, onCreated,
       {!notifyOnly && <p className="muted">{t('Creation saves the automation. Proposals still require a fresh simulation, manifest review and your wallet authorization.')}</p>}
     </>}
     {issue && <p role="alert">{ERROR_TEXT[issue] ? text.error(issue) : t(issue)}</p>}
-    <div className="automation-row-actions">{step > 1 && <button type="button" className="workspace-action" disabled={busy} onClick={() => move(step - 1)}>{t('Back')}</button>}<button type="submit" className="workspace-action primary-action" disabled={busy || Boolean(actionIssue) || (d.kind === 'DAILY_WATCH' && !d.watch.length)}>{t(busy ? 'Creating automation…' : step === 3 ? 'Create automation' : 'Continue')}</button></div>
+    <div className="automation-row-actions">{step > 1 && <button type="button" className="workspace-action" disabled={busy} onClick={() => move(step - 1)}>{t('Back')}</button>}<button type="submit" className="workspace-action primary-action" disabled={busy || Boolean(actionIssue) || subjectMissing || routeRefused}>{t(busy ? 'Creating automation…' : step === 3 ? 'Create automation' : 'Continue')}</button></div>
   </form>;
 }
 
@@ -677,9 +717,9 @@ export function AccountTelegram({ owner: ownerProp, proof, restoring = false, re
 // ── Workspace ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** Whether this deployment offers a routine; unknown (no overview yet) offers it, and the overview decides. */
 const routineAvailable = (capabilities: CapabilityView | null, kind: Kind, otherWallet: RouteWallet | null = null) => !capabilities
-  || (kind === 'SCHEDULED_DCA' ? capabilities.routes.some(r => r.executable || mayOwn(r, otherWallet)) : capabilities.observable.length > 0);
+  || (kind === 'SCHEDULED_DCA' ? capabilities.routes.some(r => r.executable || mayOwn(r, otherWallet)) || Boolean(capabilities.tokenRoute?.executable) : capabilities.observable.length > 0 || Boolean(capabilities.tokenPrices));
 /** BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: a route of the other wallet kind, which the form resolves to that wallet (its own read then decides). */
-const mayOwn = (r: RouteCapability, otherWallet: RouteWallet | null) => r.reason === NAMESPACE_MISMATCH && otherWallet?.kind === routeKindOf(r.network);
+const mayOwn = (r: Pick<RouteCapability, 'reason' | 'network'>, otherWallet: RouteWallet | null) => r.reason === NAMESPACE_MISMATCH && otherWallet?.kind === routeKindOf(r.network);
 /**
  * BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P04, production feedback): an automation belongs to the wallet that created it — a Solana routine made
  * while an EVM wallet is shown belongs to the Solana wallet (the form's other-wallet route). The page listed only the wallet shown in the header,
@@ -1093,7 +1133,7 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
               <section className="ux-panel automation-create-section" aria-labelledby="automation-create">
                 <div className="ux-panel-head"><div><h2 id="automation-create">{t('Create an automation')}</h2></div>{creating && !canvas && <button type="button" className="ux-button ux-button-small" onClick={() => setCreating(null)}>{t('Close')}</button>}</div>
                 {canvas ? <CanvasAutomation canvas={canvas} owner={owner} delegationReady={delegationReady} delegationBlocked={delegationBlocked ?? null}
-                  onAuthorized={() => { void refresh(); void refreshDelegation(); }} confirm={route => <CreateForm key={JSON.stringify(route)} capabilities={overview.capabilities} owner={owner} busy={busy} run={run} onCreated={() => setCreating(null)} otherWallet={otherWallet} initial={{ name: canvas.name.slice(0, 80), source: 'ROUTE', asset: route.asset, side: route.side, network: route.network, ...route.quote ? { quote: route.quote, recipient: route.recipient ?? '' } : {}, amount: route.amount, slippageBps: String(route.slippageBps) }}/>}/>
+                  onAuthorized={() => { void refresh(); void refreshDelegation(); }} confirm={route => <CreateForm key={JSON.stringify(route)} capabilities={overview.capabilities} owner={owner} busy={busy} run={run} onCreated={() => setCreating(null)} otherWallet={otherWallet} initial={{ name: canvas.name.slice(0, 80), ...draftOfRoute(route) }}/>}/>
                   : <>
                     {!creating ? routines(overview.capabilities)
                       : <><div className="delegation-mode" role="radiogroup" aria-label={t('Execution')}>
@@ -1104,6 +1144,7 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
                           : <CreateForm key={`${ownerKey}:${creating}`} capabilities={overview.capabilities} owner={owner} busy={busy} run={run} onCreated={() => setCreating(null)} initialStep={creationStep} onStepChange={setCreationStep} onDraftChange={setCreationDraft} otherWallet={otherWallet} initial={{ kind: creating, ...(creating === 'PRICE_TRIGGER' && !overview.capabilities.routes.some(r => r.executable || mayOwn(r, otherWallet)) ? { source: 'NONE' as const } : {}), ...creationDraft }}/>}</>}
                   </>}
                 <details className="ux-details automation-availability"><summary>{t('Availability and prices')}</summary><p>{t('Prices: {0}.', overview.capabilities.priceSource === 'chainlink' ? t('Chainlink feeds on Base (read-only)') : overview.capabilities.priceSource === 'fixture' ? t('test fixture (MOCKED)') : t('no price source on this deployment'))}</p>
+                  {overview.capabilities.tokenPrices && <p>{t('Other tokens: CoinGecko reference price on Solana, Base, Ethereum, Arbitrum One and Robinhood Chain.')}</p>}
                   {Array.from(new Set(overview.capabilities.routes.filter(r => !r.executable).map(r => r.reason).filter((reason): reason is string => Boolean(reason)))).map(reason => <p key={reason}>{text.error(reason)}</p>)}
                 </details>
               </section>

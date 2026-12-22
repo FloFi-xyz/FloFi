@@ -10,6 +10,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useLocale } from '../i18n/locale';
 import type { BatchPaymentDraftCheck } from '../domain/batch-payment-authoring';
+import { TYPING_PAUSE_MS } from '../state/live-field';
+import { normalizeAmountEntry, sameDecimal } from './token-amount-input';
 
 export type BatchPaymentCardRow = { readonly recipient: string; readonly amount: string };
 export type BatchPaymentCardData = {
@@ -36,8 +38,8 @@ export type BatchPaymentCardData = {
   onAdd(): void; onRemove(index: number): void;
   /** Gives every recipient the first recipient's amount (only when the person asks; amounts are otherwise individual). */
   onSameAmount(): void;
-  /** Applies the draft through the Editor's authoring command; a plain-words problem when it was refused. */
-  onApply(): string | null;
+  /** Applies the draft through the Editor's authoring command; a plain-words problem when it was refused. `pause` (P03): the typing pause applied it. */
+  onApply(pause?: boolean): string | null;
   onCancel?: (() => void) | undefined;
 };
 
@@ -47,6 +49,17 @@ export function BatchPaymentFields({ batch }: { batch: BatchPaymentCardData }) {
   const form = useRef<HTMLFormElement>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
+  // P03: an amount typed on a saved step applies by itself after a pause, once the whole draft is valid. A new card stays a draft while it is typed
+  // (applying it makes a new step, which would move the focus); Simulate adds it. The typed text ("1.50") stays while the person is in the field.
+  const [typed, setTyped] = useState<{ readonly row: number; readonly text: string; readonly focused: boolean } | null>(null);
+  const draft = batch.saved && batch.changed && typed && batch.check.valid ? JSON.stringify([batch.network, batch.asset, batch.rows]) : null;
+  const latest = useRef(batch); latest.current = batch;
+  useEffect(() => {
+    if (draft === null) return;
+    const timer = setTimeout(() => setRefusal(latest.current.onApply(true)), TYPING_PAUSE_MS);
+    return () => clearTimeout(timer);
+  }, [draft]);
+  const amountText = (row: number, amount: string) => typed?.focused && typed.row === row && sameDecimal(typed.text, amount) ? typed.text : amount;
   const announce = touched || !batch.fresh;
   const problem = refusal ?? (batch.changed && announce ? batch.check.problem : null);
   const problemId = `${id}-problem`;
@@ -71,7 +84,7 @@ export function BatchPaymentFields({ batch }: { batch: BatchPaymentCardData }) {
       // (nothing edited or applied yet, so nothing typed is lost). An edited new card is never thrown away by a key press (its recipients could not be
       // brought back): its explicit Cancel does.
       if (event.key === 'Escape' && batch.changed && batch.onCancel && (batch.saved || batch.fresh === true && !touched)) {
-        event.preventDefault(); setRefusal(null); batch.onCancel();
+        event.preventDefault(); setRefusal(null); setTyped(null); batch.onCancel();
       }
     }}
     onSubmit={event => { event.preventDefault(); if (batch.check.valid) apply(); else setTouched(true); }}>
@@ -97,9 +110,10 @@ export function BatchPaymentFields({ batch }: { batch: BatchPaymentCardData }) {
           aria-invalid={invalid(index, 'recipient') || undefined} aria-describedby={describedBy(index, 'recipient')}
           onChange={event => edited(() => batch.onRow(index, 'recipient', event.target.value))}/>
         <input className="composer-recipient-input numeric batch-payment-amount" type="text" inputMode="decimal" autoComplete="off" maxLength={40}
-          aria-label={batch.asset ? tr('Recipient {0} amount ({1})', index + 1, batch.asset) : tr('Recipient {0} amount', index + 1)} placeholder="0.00" value={row.amount}
+          aria-label={batch.asset ? tr('Recipient {0} amount ({1})', index + 1, batch.asset) : tr('Recipient {0} amount', index + 1)} placeholder="0.00" value={amountText(index, row.amount)}
           aria-invalid={invalid(index, 'amount') || undefined} aria-describedby={describedBy(index, 'amount')}
-          onChange={event => edited(() => batch.onRow(index, 'amount', event.target.value))}/>
+          onBlur={() => setTyped(current => current && { ...current, focused: false })}
+          onChange={event => { const text = normalizeAmountEntry(event.target.value); edited(() => { setTyped({ row: index, text, focused: true }); batch.onRow(index, 'amount', text); }); }}/>
         <button type="button" className="composer-amount-cancel batch-payment-remove" aria-label={tr('Remove recipient {0}', index + 1)}
           disabled={batch.rows.length <= batch.minRecipients} onClick={() => edited(() => { batch.onRemove(index); setFocusRow(index); })}>×</button>
       </li>)}
@@ -117,7 +131,7 @@ export function BatchPaymentFields({ batch }: { batch: BatchPaymentCardData }) {
     {problem && <span id={problemId} className="composer-amount-error" role="alert">{tr(problem)}</span>}
     {batch.changed && <div className="composer-amount-actions">
       <button type="submit" className="composer-amount-apply" disabled={!batch.check.valid}>{tr(batch.applyLabel)}</button>
-      {batch.onCancel && <button type="button" className="composer-amount-cancel" onClick={() => { setRefusal(null); batch.onCancel!(); }}>{tr('Cancel')}</button>}
+      {batch.onCancel && <button type="button" className="composer-amount-cancel" onClick={() => { setRefusal(null); setTyped(null); batch.onCancel!(); }}>{tr('Cancel')}</button>}
     </div>}
   </form>;
 }

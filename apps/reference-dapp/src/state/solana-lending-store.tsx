@@ -12,7 +12,7 @@ import { readSolanaLendingPositionsAction, solanaLendingCall, type SolanaLending
 import { lendingProtocolOf, isSolanaLendingProtocol, solanaLendingDetails, solanaLendingNodes, type SolanaLendingDetails,
   type SolanaLendingProtocolId } from '../domain/solana-lending-authoring';
 import type { SolanaLendingBegin, SolanaLendingRecord, SolanaLendingWalletDiagnostic } from '../server/solana-lending-service';
-import { bindFloFiSigning, isFloFiSigningTarget } from '../wallet/flofi-wallet-channel';
+import { bindFloFiSigning } from '../wallet/flofi-wallet-channel';
 import { floFiWalletMessage, signingContextOf } from '../wallet/flofi-signing';
 import { OBSERVATION_TIMEOUT_MS, observeUntilSettled } from '../domain/observation-schedule';
 import { forgetSolanaLendingMarkets } from './solana-lending-reads';
@@ -197,9 +197,6 @@ export function SolanaLendingProvider({ children }: { children: ReactNode }) {
     if (!current || current.chain !== walletChain) throw new Error(`${X}_WRONG_CLUSTER`);
     // A different connected account is never substituted for the reviewed owner: its own fresh simulation and Review are required.
     if (current.account.address !== record.review.owner) throw new Error(`${X}_WRONG_OWNER`);
-    // FloFi Wallet signs only the flows it can bind (`SIGNING_FLOWS`); Solana lending is not one, so it is refused by name before any attempt exists
-    // (its own sentence: use Phantom or Solflare), never after a durable PREPARED attempt and a wallet prompt it would refuse.
-    if (isFloFiSigningTarget(current.wallet)) throw new Error('FLOFI_WALLET_FLOW_NOT_SUPPORTED');
     const snapshot = latest.current;
     const begin = unwrap<SolanaLendingBegin>(await solanaLendingCall(own, 'begin', [record.id, current.account.address, snapshot]));
     accept(begin.record);

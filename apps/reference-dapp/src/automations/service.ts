@@ -30,13 +30,13 @@ import { createSavedWorkflowStore } from '../server/saved-workflow-store.ts';
 import { networkScope } from '../server/network-scope.ts';
 import { automationApprovalScheme, automationRequester, AUTOMATION_HANDOFF_RULES, ruleScope, sameOwner, handoffTracksSettlement } from './approval.ts';
 import { createAccountStore } from '../accounts/account-store.ts';
-import { bitcoinRoute, spendOf, EXECUTION_ROUTES, isTradedAsset, marketSwapAsset, observedAssetOf, quoteOfNetwork, observedOf, routeStrategy, sideOf, tradedAssetOf, tradedMintOf, TRADED_ASSETS, type Side, type SwapNetwork,
+import { bitcoinRoute, recordableSpend, spendOf, EXECUTION_ROUTES, isTradedAsset, marketSwapAsset, observedAssetOf, quoteOfNetwork, observedOf, routeStrategy, sideOf, tradedAssetOf, tradedMintOf, TRADED_ASSETS, type Side, type SwapNetwork,
   type TradedAsset } from './assets.ts';
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import type { TokenPriceSource } from './market-source.ts';
-import { bindStrategy, prepareTokenCatalog, singleStrategy, sourceDrift, strategyOfSavedWorkflow, verifyBinding, type Binding } from './binding.ts';
+import { bindStrategy, prepareBoundCatalog, prepareTokenCatalog, singleStrategy, sourceDrift, strategyOfSavedWorkflow, verifyBinding, type Binding } from './binding.ts';
 import type { AutomationConfig } from './config.ts';
-import { validateAutomationInput, type ActionRequest } from './definition.ts';
+import { validateAutomationInput, type ActionRequest, type Definition } from './definition.ts';
 import { formatScaled } from './decimal.ts';
 import { limitViolation } from './evaluator.ts';
 import { bindingViolation } from './limits.ts';
@@ -67,7 +67,9 @@ export type ServiceDeps = {
 const refuse = (code: string): never => { throw new Error(code); };
 
 // ── Views ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-function actionView(strategy: StrategySpec | null): ActionView {
+/** The exact token a rule's action trades by network and address: the one its condition observes, or the one it buys on a schedule. */
+const actionToken = (definition: Definition | undefined): MarketToken | null => definition?.condition?.asset === 'TOKEN' ? definition.condition.token : definition?.token ?? null;
+function actionView(strategy: StrategySpec | null, token: MarketToken | null = null): ActionView {
   if (strategy?.action === 'bridge') {
     const route = bitcoinRoute(strategy);
     if (!route) return null;
@@ -78,7 +80,9 @@ function actionView(strategy: StrategySpec | null): ActionView {
   }
   if (!strategy || strategy.action !== 'swap') return null;
   return { network: strategy.network, networkLabel: NETWORKS[strategy.network].label, inputAsset: strategy.inputAsset, outputAsset: strategy.outputAsset,
-    amount: strategy.amount, slippageBps: strategy.slippageBps ?? null, side: sideOf(strategy), fundsClass: NETWORKS[strategy.network].class === 'MAINNET' ? 'REAL_FUNDS' : 'TEST_FUNDS' };
+    amount: strategy.amount, slippageBps: strategy.slippageBps ?? null, side: sideOf(strategy), fundsClass: NETWORKS[strategy.network].class === 'MAINNET' ? 'REAL_FUNDS' : 'TEST_FUNDS',
+    // The binding was checked against this exact token when it was made (`bindingAllowed`); the view only names it.
+    ...token && token.network === strategy.network ? { token: { ...token } } : {} };
 }
 function observations(raw: Readonly<Record<string, unknown>> | null): ObservationView[] {
   if (!raw) return [];
@@ -94,7 +98,7 @@ export function ruleView(rule: RuleRecord, pending = 0): RuleView {
       percent: 'percent' in c ? c.percent : null, effectiveThreshold: formatScaled(conditionThreshold(c), conditionScale(c)), checkEveryMinutes: c.checkEveryMinutes,
       ...c.asset === 'TOKEN' ? { token: { ...c.token } } : {} } : null,
     watch: d.watch ? { assets: [...d.watch.assets], ...d.watch.tokens ? { tokens: d.watch.tokens.map(token => ({ ...token })) } : {} } : null, limits: d.limits,
-    action: actionView(singleStrategy(rule.binding?.strategy ?? null)),
+    action: actionView(singleStrategy(rule.binding?.strategy ?? null), actionToken(d)),
     source: rule.binding?.source ? { workflowId: rule.binding.source.workflowId, version: rule.binding.source.version } : null,
     nextEvaluationAt: rule.state === 'ACTIVE' ? rule.nextEvaluationAt?.toISOString() ?? null : null, lastEvaluationAt: rule.lastEvaluationAt?.toISOString() ?? null,
     lastOutcome: rule.lastOutcome, lastObservation: rule.kind === 'PRICE_TRIGGER' ? observations(rule.lastObservation)[0] ?? null : null,
@@ -123,12 +127,15 @@ function tradesToken(strategy: StrategySpec, token: MarketToken): boolean {
  * The bound action of a rule as the owner's input names it: its saved workflow, or the route its single swap is — by the exact asset it trades
  * (BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: a rule bound to WETH stays WETH, one bound to native ETH stays ETH).
  */
-function actionRequestOf(binding: Binding): ActionRequest {
+function actionRequestOf(binding: Binding, token: MarketToken | null): ActionRequest {
   if (binding.source) return { kind: 'SAVED_WORKFLOW', workflowId: binding.source.workflowId };
   const strategy = singleStrategy(binding.strategy), asset = strategy && tradedAssetOf(strategy), side = strategy && sideOf(strategy);
   if (strategy?.action === 'bridge' && bitcoinRoute(strategy) && typeof strategy.slippageBps === 'number')
     return { kind: 'ROUTE', asset: 'BTC', ...bitcoinRoute(strategy)!, amount: strategy.amount, slippageBps: strategy.slippageBps };
-  if (!strategy || strategy.action !== 'swap' || !asset || !side || typeof strategy.slippageBps !== 'number') return refuse('AUTOMATION_ACTION_UNSUPPORTED');
+  // A recurring buy of an exact token names that token again, never the symbol or listed asset its swap resolves to.
+  if (token && strategy?.action === 'swap' && side && typeof strategy.slippageBps === 'number' && tradesToken(strategy, token))
+    return { kind: 'ROUTE', asset: 'TOKEN', token: { ...token }, side, network: token.network, amount: strategy.amount, slippageBps: strategy.slippageBps };
+  if (token || !strategy || strategy.action !== 'swap' || !asset || !side || typeof strategy.slippageBps !== 'number') return refuse('AUTOMATION_ACTION_UNSUPPORTED');
   return { kind: 'ROUTE', asset, side, network: strategy.network as SwapNetwork as Extract<ActionRequest, { kind: 'ROUTE' }>['network'], amount: strategy.amount,
     slippageBps: strategy.slippageBps };
 }
@@ -140,7 +147,7 @@ function replacementInput(rule: RuleRecord, schedule: Schedule): unknown {
     ...rule.definition.watch?.tokens ? { tokens: rule.definition.watch.tokens.map(token => ({ ...token })) } : {} } };
   if (rule.kind !== 'SCHEDULED_DCA' || !rule.binding) return refuse('AUTOMATION_REPLACE_UNSUPPORTED');
   const l = rule.definition.limits;
-  return { ...base, kind: 'SCHEDULED_DCA', action: actionRequestOf(rule.binding), limits: { maxAmountPerExecution: l.maxAmountPerExecution,
+  return { ...base, kind: 'SCHEDULED_DCA', action: actionRequestOf(rule.binding, rule.definition.token ?? null), limits: { maxAmountPerExecution: l.maxAmountPerExecution,
     maxAmountPerPeriod: l.maxAmountPerPeriod, maxOccurrencesPerPeriod: l.maxOccurrencesPerPeriod, cooldownMinutes: l.cooldownMinutes, maxSlippageBps: l.maxSlippageBps } };
 }
 
@@ -171,8 +178,10 @@ export function createAutomationService(deps: ServiceDeps) {
   }
   async function bindingAllowed(rule: Pick<RuleRecord, 'definition'>, binding: Binding) {
     const strategy = singleStrategy(binding.strategy) ?? refuse('AUTOMATION_ACTION_UNSUPPORTED');
-    const condition = rule.definition.condition;
-    if (condition?.asset === 'TOKEN' && !tradesToken(strategy, condition.token)) refuse('AUTOMATION_ACTION_ASSET_MISMATCH');
+    // P04 review: a proposal records what it spends. One that could not be recorded would fail at every occurrence, unseen: it is never accepted.
+    if (!recordableSpend(spendOf(strategy)?.asset ?? '')) refuse('AUTOMATION_TOKEN_SALE_UNAVAILABLE');
+    const token = actionToken(rule.definition);
+    if (token && !tradesToken(strategy, token)) refuse('AUTOMATION_ACTION_ASSET_MISMATCH');
     const limit = bindingViolation(rule.definition.limits, spendOf(strategy),
       strategy.action === 'swap' || strategy.action === 'bridge' ? strategy.slippageBps ?? null : null);
     if (limit) refuse(limit);
@@ -240,7 +249,7 @@ export function createAutomationService(deps: ServiceDeps) {
   }
 
   /** The owner's view of one occurrence: its approval state and, once applied, the runs of the owner's own wallet that reviewed exactly it. */
-  async function occurrenceView(o: OccurrenceRecord, names: ReadonlyMap<string, string>, withProgress: boolean, notified: ReadonlyMap<string, OccurrenceView['notifications']>, reads = onceEachRun(deps.runtime)): Promise<OccurrenceView> {
+  async function occurrenceView(o: OccurrenceRecord, rules: ReadonlyMap<string, RuleRecord>, withProgress: boolean, notified: ReadonlyMap<string, OccurrenceView['notifications']>, reads = onceEachRun(deps.runtime)): Promise<OccurrenceView> {
     let approval: OccurrenceView['approval'] = null, settles = false;
     if (o.handoffId && withProgress) {
       const h = await deps.handoffs.forRequester(o.handoffId, ruleScope(o.ruleId), deps.now());
@@ -263,8 +272,8 @@ export function createAutomationService(deps: ServiceDeps) {
       }
     }
     const state = !settles && approval?.status === 'APPLIED' && o.state === 'APPROVAL_CREATED' ? 'COMPLETED' : o.state;
-    return { occurrenceId: o.occurrenceId, ruleId: o.ruleId, ruleName: names.get(o.ruleId) ?? '', kind: o.kind, state, dueAt: o.dueAt.toISOString(), expiresAt: o.expiresAt.toISOString(),
-      action: actionView(singleStrategy(o.strategy)), observations: observations(o.observation), outcome: o.outcome, decidedAt: o.decidedAt?.toISOString() ?? null, approval,
+    return { occurrenceId: o.occurrenceId, ruleId: o.ruleId, ruleName: rules.get(o.ruleId)?.name ?? '', kind: o.kind, state, dueAt: o.dueAt.toISOString(), expiresAt: o.expiresAt.toISOString(),
+      action: actionView(singleStrategy(o.strategy), actionToken(rules.get(o.ruleId)?.definition)), observations: observations(o.observation), outcome: o.outcome, decidedAt: o.decidedAt?.toISOString() ?? null, approval,
       notifications: notified.get(o.occurrenceId) ?? [] };
   }
   /**
@@ -289,7 +298,7 @@ export function createAutomationService(deps: ServiceDeps) {
 
   return {
     async overview(owner: Owner, account: string | null = null): Promise<OverviewView> {
-      const now = deps.now(), rules = await store.listRules(owner), names = new Map(rules.map(r => [r.ruleId, r.name]));
+      const now = deps.now(), rules = await store.listRules(owner), owned = new Map(rules.map(r => [r.ruleId, r]));
       // Applied proposals leave the open list before a wallet request exists. Read the still-live
       // handoffs independently of the short history window and share each run lookup across proposals.
       const [occurrences, applied] = await Promise.all([store.listOccurrences(owner, { limit: 60 }, now),
@@ -297,12 +306,12 @@ export function createAutomationService(deps: ServiceDeps) {
       const reads = onceEachRun(deps.runtime);
       const open = occurrences.filter(o => o.state === 'PENDING_OWNER' || o.state === 'APPROVAL_CREATED');
       const notified = await notificationsOf(owner, occurrences.slice(0, 30));
-      const pending = await Promise.all(open.map(o => occurrenceView(o, names, true, notified, reads)));
+      const pending = await Promise.all(open.map(o => occurrenceView(o, owned, true, notified, reads)));
       const history = occurrences.filter(o => !open.includes(o)).slice(0, 20);
       const live = new Set(applied.map(o => o.occurrenceId));
       const shown = new Set([...history, ...open].map(o => o.occurrenceId));
       const candidates = [...history, ...applied.filter(o => !shown.has(o.occurrenceId))];
-      const progress = await Promise.all(candidates.map((o, i) => occurrenceView(o, names, o.handoffId !== null && (i < 5 || live.has(o.occurrenceId)), notified, reads)));
+      const progress = await Promise.all(candidates.map((o, i) => occurrenceView(o, owned, o.handoffId !== null && (i < 5 || live.has(o.occurrenceId)), notified, reads)));
       const recent = progress.filter((o, i) => i < history.length || o.approval?.runs.some(run => run.reviewExpiresAt));
       const counts = new Map<string, number>();
       const waiting = pending.filter(o => o.approval?.status !== 'APPLIED' && (o.state === 'PENDING_OWNER' || o.state === 'APPROVAL_CREATED'));
@@ -321,7 +330,8 @@ export function createAutomationService(deps: ServiceDeps) {
       const now = deps.now(), validated = validateAutomationInput(input, now.getTime());
       if (!validated.ok) refuse(validated.code);
       const v = validated.ok ? validated.value : refuse('AUTOMATION_INPUT_INVALID');
-      if (v.action && v.definition.condition?.asset === 'TOKEN' && !await prepareTokenCatalog(v.definition.condition.token)) refuse('AUTOMATION_TOKEN_ROUTE_UNAVAILABLE');
+      const traded = actionToken(v.definition);
+      if (v.action && traded && !await prepareTokenCatalog(traded)) refuse('AUTOMATION_TOKEN_ROUTE_UNAVAILABLE');
       const binding = v.action ? await bind(owner, v.action) : null;
       // Only the owner's own wallet can claim a proposal: its namespace must be the action's.
       const single = binding ? singleStrategy(binding.strategy) ?? refuse('AUTOMATION_ACTION_UNSUPPORTED') : null;
@@ -365,7 +375,7 @@ export function createAutomationService(deps: ServiceDeps) {
       // A delegated rule's action changes only through a new authorization revision the owner signs (Automations → Re-authorize).
       if (rule.executionMode === 'DELEGATED_WITH_LIMITS') refuse('DELEGATED_REAUTHORIZATION_REQUIRED');
       if (!rule.binding) refuse('AUTOMATION_ACTION_UNSUPPORTED');
-      if (rule.definition.condition?.asset === 'TOKEN' && !await prepareTokenCatalog(rule.definition.condition.token)) refuse('AUTOMATION_TOKEN_ROUTE_UNAVAILABLE');
+      if (!await prepareBoundCatalog(rule.binding!.strategy)) refuse('AUTOMATION_TOKEN_ROUTE_UNAVAILABLE');
       const binding = rule.binding!.source ? await bind(owner, { kind: 'SAVED_WORKFLOW', workflowId: rule.binding!.source.workflowId })
         : (() => { const b = bindStrategy(rule.binding!.strategy); return b.ok ? b.binding : refuse(b.code); })();
       await bindingAllowed(rule, binding);
@@ -390,6 +400,7 @@ export function createAutomationService(deps: ServiceDeps) {
       const old = current.definition.schedule ?? refuse('AUTOMATION_REPLACE_UNSUPPORTED');
       const schedule: Schedule = { frequency: patch.schedule.frequency, weekday: patch.schedule.weekday, time: patch.schedule.time, timezone: old.timezone };
       if (schedule.frequency === old.frequency && schedule.weekday === old.weekday && schedule.time === old.time) refuse('AUTOMATION_SCHEDULE_UNCHANGED');
+      if (!await prepareBoundCatalog(current.binding?.strategy ?? null)) refuse('AUTOMATION_TOKEN_ROUTE_UNAVAILABLE');
       const validated = validateAutomationInput(replacementInput(current, schedule), now.getTime());
       if (!validated.ok) refuse(validated.code);
       const v = validated.ok ? validated.value : refuse('AUTOMATION_INPUT_INVALID');
@@ -432,8 +443,8 @@ export function createAutomationService(deps: ServiceDeps) {
     async history(owner: Owner, ruleId: string): Promise<RuleHistoryView> {
       const now = deps.now(), rule = await store.getRule(owner, ruleId) ?? refuse('AUTOMATION_NOT_FOUND');
       const [entries, list] = await Promise.all([store.history(owner, ruleId, 100), store.listOccurrences(owner, { ruleId, limit: 50 }, now)]);
-      const names = new Map([[rule.ruleId, rule.name]]), notified = await notificationsOf(owner, list);
-      return { rule: ruleView(rule), entries: entries.map(historyView), occurrences: await Promise.all(list.map((o, i) => occurrenceView(o, names, i < 10, notified))) };
+      const owned = new Map([[rule.ruleId, rule]]), notified = await notificationsOf(owner, list);
+      return { rule: ruleView(rule), entries: entries.map(historyView), occurrences: await Promise.all(list.map((o, i) => occurrenceView(o, owned, i < 10, notified))) };
     },
 
     /** The owner opens an occurrence for review: a fresh handoff on the shared approval model (see the module comment). */
@@ -444,7 +455,7 @@ export function createAutomationService(deps: ServiceDeps) {
       const rule = await store.getRule(owner, o.ruleId) ?? refuse('AUTOMATION_NOT_FOUND');
       if (rule.state !== 'ACTIVE') refuse(rule.state === 'PAUSED' ? 'AUTOMATION_PAUSED' : `AUTOMATION_${rule.state}`);
       if (rule.attention) refuse(`AUTOMATION_${rule.attention}`);
-      if (rule.definition.condition?.asset === 'TOKEN' && !await prepareTokenCatalog(rule.definition.condition.token)) refuse('AUTOMATION_TOKEN_ROUTE_UNAVAILABLE');
+      if (!await prepareBoundCatalog(o.strategy)) refuse('AUTOMATION_TOKEN_ROUTE_UNAVAILABLE');
       // The proposal is exactly the rule's current binding, which still reproduces, from an unchanged source workflow.
       if (!rule.binding || rule.binding.workflowHash !== o.workflowHash || !verifyBinding({ strategy: o.strategy!, workflowHash: o.workflowHash! }).ok) refuse('STRATEGY_STALE');
       if (rule.binding!.source) {

@@ -236,7 +236,8 @@ reconciliation), of which this document is the engineering contract.
   exist only there in FloFi); test-network wording or another named network is refused, and every proposal and Review states Solana and real funds.
 - **In-chat wallet signing.** `kamino-lending` / `jupiter-lend` are native-signing flows (the Solana transfer pattern): a single-step lending
   handoff can be approved directly in Phantom / Solflare with the same exact-bytes, claim, single-send and observation guarantees.
-- **FloFi Wallet** is refused for lending before any attempt is prepared (`FLOFI_WALLET_FLOW_NOT_SUPPORTED`); enabling it is a separate decision.
+- **FloFi Wallet** is refused for lending before any attempt is prepared (`FLOFI_WALLET_FLOW_NOT_SUPPORTED`); enabling it is a separate decision. BUILD-FLOFI-PRODUCT-FIX
+  (P05, 2026-12-21) enabled it: each request is re-derived from the reviewed run before FloFi Wallet signs.
 - **Known limitations.** Kamino farm incentives are not read ("not included"); MCP `plan_strategy` supply goals stay Aave V3 (single lending steps
   and the Copilot goal planner support both protocols); a Telegram proposal previews only after a Solana wallet is connected (the Review happens in
   the native signing session or in FloFi); the Jupiter vault oracle price in market reads is simulated with the official SDK's public payer

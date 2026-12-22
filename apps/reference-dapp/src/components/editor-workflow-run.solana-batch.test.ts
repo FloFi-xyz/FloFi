@@ -124,16 +124,16 @@ describe('KAN-20: the Editor reviews a lone Solana Batch Payment with the owner\
     expect(server.review).not.toHaveBeenCalled();
     expect(after).toMatchObject({ canReview: true, stepByStep: false });
     expect(batchPaymentRunBlocked(after)).toBeNull();
-    expect(workflowRunErrorText('SOLANA_WALLET_REQUIRED')).toBe('Connect your Solana wallet (Phantom or Solflare) on Solana mainnet to review this workflow.');
+    expect(workflowRunErrorText('SOLANA_WALLET_REQUIRED')).toBe('Connect your Solana wallet (FloFi Wallet, Phantom or Solflare) on Solana mainnet to review this workflow.');
   });
 });
 
 describe('KAN-20: Authorize hands ONE transaction of exactly the reviewed legs to the Solana wallet', () => {
-  it('signs once with signSolanaGroup(feePayer, [tx]) and authorizes SOLANA_SIGN_ALL; the stored run keeps the owner in its exact case', async () => {
+  it('signs once with signSolanaGroup(feePayer, [tx], the run) and authorizes SOLANA_SIGN_ALL; the stored run keeps the owner in its exact case', async () => {
     const state = await authorizeOnce();
     expect(server.authorize).toHaveBeenCalledExactlyOnceWith(workflow, PHANTOM, { owner: OWNER, workflowHash: HASH,
       groups: [{ strategy: 'SOLANA_SIGN_ALL', steps: [0, 2] }], firstGroupGas: 'NATIVE_WALLET_GAS' });
-    expect(browser.signSolana).toHaveBeenCalledExactlyOnceWith(OWNER, [UNSIGNED]);
+    expect(browser.signSolana).toHaveBeenCalledExactlyOnceWith(OWNER, [UNSIGNED], 'wfr_' + 'c'.repeat(26));
     expect(server.authorizeGroup).toHaveBeenCalledExactlyOnceWith(APPROVAL, 0, { kind: 'SOLANA_SIGN_ALL', transactions: [SIGNED] });
     expect(state).toMatchObject({ phase: 'running', error: null, started: true });
     expect(stored()).toMatchObject({ approvalId: APPROVAL, owner: OWNER, workflowHash: HASH });
@@ -193,7 +193,7 @@ describe('KAN-20: Authorize hands ONE transaction of exactly the reviewed legs t
     expect(asking.updated).toEqual(RECIPIENTS.map((recipient, index) => ({ index, kind: 'recipient', reviewed: null, now: recipient })));
     expect(browser.signSolana).not.toHaveBeenCalled();
     await asking.confirmUpdate();
-    expect(browser.signSolana).toHaveBeenCalledExactlyOnceWith(OWNER, [UNSIGNED]);
+    expect(browser.signSolana).toHaveBeenCalledExactlyOnceWith(OWNER, [UNSIGNED], 'wfr_' + 'c'.repeat(26));
     expect(server.authorizeGroup).toHaveBeenCalledExactlyOnceWith(APPROVAL, 0, { kind: 'SOLANA_SIGN_ALL', transactions: [SIGNED] });
   });
 });

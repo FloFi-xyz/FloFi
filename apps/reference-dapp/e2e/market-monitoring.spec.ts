@@ -5,16 +5,21 @@
  * proposal card; the scheduler observes CoinGecko's reference price (MOCKED here), arms, and creates ONE occurrence on the crossing; the owner sees
  * it in the existing Automations workspace and uses the existing lifecycle controls. No price provider, chat channel or chain is contacted; the
  * wallet signs only the sign-in message, and no funds move because a condition is met.
+ *
+ * And any token, not only ETH, BTC and SOL, is found by its name, symbol or mint on the Automations page, in the chat and in the Canvas card. Swap
+ * estimates are answered by the test (`noRoute`), so no route check reaches a swap provider.
  */
 import type { Page } from '@playwright/test';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet.ts';
 import { assertAutomationHarness, dispatch, occurrencesOf, query, ruleOf } from './automation-fixtures';
 import { test, expect, proveConnectedEvmWallet } from './fixtures';
 import { installJourneyWallet, walletRequests } from './journey-fixtures';
-import { openV2Canvas as openBuilder } from './app-origin';
+import { addStep, openV2Canvas as openBuilder } from './app-origin';
 
 if (process.env.FLOFI_MARKET_E2E !== 'MOCKED_LOOPBACK_ONLY') throw new Error('market-monitoring.spec.ts requires FLOFI_MARKET_E2E=MOCKED_LOOPBACK_ONLY');
-const BONK = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
+const BONK = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', WIF = 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm';
+// The harness's two tokens with the same symbol (e2e/coingecko-harness.mjs).
+const WOJAK = '8J69rbLTzWWgUJziFY8jeu5tDwEPBwUz4pKBMr5rpump', WOJAK_TWO = 'Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE';
 const SIGNING = ['eth_sendTransaction', 'eth_sendRawTransaction', 'eth_signTypedData_v4', 'eth_signTransaction'];
 const replies = (page: Page) => page.getByRole('log', { name: 'Conversation' }).locator('.message.ai');
 async function ask(page: Page, text: string): Promise<string> {
@@ -28,6 +33,12 @@ async function ask(page: Page, text: string): Promise<string> {
 const marketControl = async (body: Record<string, unknown>): Promise<unknown> =>
   (await (await fetch('http://127.0.0.1:8572/control', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json() as { result: unknown }).result;
 const outcomesOf = async (ruleId: string) => (await query<{ outcome: string }>('SELECT outcome FROM automation_evaluations WHERE rule_id = $1 ORDER BY evaluation_id', [ruleId])).map(row => row.outcome);
+/** Every swap estimate answers "no route"; returns how many were asked. */
+async function noRoute(page: Page): Promise<() => number> {
+  let asked = 0;
+  await page.route('**/api/build-estimate', route => { asked++; return route.fulfill({ json: { ok: false, code: 'JUPITER_NO_ROUTE' } }); });
+  return () => asked;
+}
 /** One scheduler pass with the rule due now. CoinGecko observations are dated by real time, so the rule's next check is moved instead of the clock. */
 async function evaluate(ruleId: string) {
   await query('UPDATE automation_rules SET next_evaluation_at = now() - interval \'1 second\' WHERE rule_id = $1', [ruleId]);
@@ -40,6 +51,7 @@ test.describe('CG-009 Market Monitoring (MOCKED CoinGecko prices, loopback; no t
   test('a discovered token is monitored by its exact mint: proposal card → rule → armed → one occurrence on the crossing → pause and resume; nothing signed', async ({ page, networkGuard }) => {
     test.setTimeout(300_000);
     await marketControl({ action: 'reset' });
+    await noRoute(page);
     const owner = createTestWallet();
     await installJourneyWallet(page, [owner], { chain: '0x14a34' });
     await page.goto('/app/automations');
@@ -115,6 +127,83 @@ test.describe('CG-009 Market Monitoring (MOCKED CoinGecko prices, loopback; no t
     await expect.poll(async () => (await ruleOf(owner.address, 'Bonk price alert')).state).toBe('PAUSED');
     await automation.getByRole('button', { name: 'Resume', exact: true }).click();
     await expect.poll(async () => (await ruleOf(owner.address, 'Bonk price alert')).state).toBe('ACTIVE');
+    expect((await walletRequests(page)).filter(method => SIGNING.includes(method))).toEqual([]);
+    networkGuard.assertClean();
+  });
+
+  test('any token by name, symbol or mint: the page, the chat and the Canvas card watch the exact mint without a Solana wallet; nothing signed', async ({ page, networkGuard }) => {
+    test.setTimeout(300_000);
+    await marketControl({ action: 'reset' });
+    const estimates = await noRoute(page), owner = createTestWallet();
+    await installJourneyWallet(page, [owner], { chain: '0x14a34' });
+    await page.goto('/app/automations');
+    await proveConnectedEvmWallet(page, page.locator('body'), owner.address);
+    const workspace = page.getByRole('region', { name: 'Automations', exact: true });
+    await expect(workspace).toContainText('Wallet session verified');
+    const rules = () => query<{ kind: string; namespace: string; definition: { condition?: Record<string, unknown>; watch?: Record<string, unknown> }; binding: unknown }>(
+      "SELECT kind, owner_namespace AS namespace, definition, action_strategy AS binding FROM automation_rules WHERE owner_account = $1 ORDER BY created_at", [owner.address.toLowerCase()]);
+
+    // 1. The Automations page, on a phone: two tokens share the symbol WOJAK, so each is listed with its own mint and only the one pressed is chosen.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await workspace.getByRole('button', { name: /Price trigger/ }).click();
+    const form = page.getByRole('form', { name: 'Create an automation', exact: true });
+    await form.getByRole('textbox', { name: 'Name', exact: true }).fill('Second WOJAK');
+    await form.getByLabel('Watched asset', { exact: true }).selectOption('TOKEN');
+    await form.getByRole('searchbox', { name: 'Search by name, symbol or address', exact: true }).fill('wojak');
+    const found = form.getByRole('list', { name: 'Tokens found', exact: true });
+    await expect(found.getByRole('button')).toHaveCount(2);
+    await expect(form).toContainText('Names and symbols can repeat. Check the address before you choose.');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    await found.locator(`[data-token="${WOJAK_TWO}"]`).click();
+    await expect(form).toContainText(WOJAK_TWO);
+    await expect(form).not.toContainText(WOJAK);
+    await form.getByLabel('Prepare', { exact: true }).selectOption('NONE');
+    await form.getByRole('button', { name: 'Continue', exact: true }).click();
+    await form.getByLabel('Condition', { exact: true }).selectOption('PRICE_ABOVE');
+    await form.getByRole('textbox', { name: 'Threshold (USD)', exact: true }).fill('0.75');
+    await form.getByRole('button', { name: 'Continue', exact: true }).click();
+    await form.getByRole('button', { name: 'Create automation', exact: true }).click();
+    await expect(workspace.getByRole('article', { name: 'Automation Second WOJAK', exact: true })).toBeVisible();
+    expect(await rules()).toMatchObject([{ kind: 'PRICE_TRIGGER', namespace: 'eip155', binding: null,
+      definition: { condition: { type: 'PRICE_ABOVE', asset: 'TOKEN', threshold: '0.75', token: { network: 'solana', mint: WOJAK_TWO, decimals: 6 } } } }]);
+    // An alert needs no swap, so no route was asked for it.
+    expect(estimates()).toBe(0);
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // 2. The chat, with no list in the conversation: a name finds its token, a shared symbol is asked about and never guessed.
+    await openBuilder(page);
+    const cards = page.locator('.copilot-automation-proposal');
+    expect(await ask(page, 'Notify me when dogwifhat drops below $1.50')).toContain(WIF);
+    await expect(cards).toHaveCount(1);
+    const question = await ask(page, 'Notify me when WOJAK rises above $1');
+    expect(question).toContain(WOJAK);
+    expect(question).toContain(WOJAK_TWO);
+    // The question withdraws the proposal the owner had not created, and proposes neither token until they choose.
+    await expect(cards).toHaveCount(0);
+    expect(await ask(page, WOJAK)).toContain(WOJAK);
+    await expect(cards.last()).toContainText(WOJAK);
+    // A recurring purchase is a Solana swap: this owner has no Solana wallet, so it is proposed with its exact mint and cannot be created.
+    expect(await ask(page, 'Buy 10 USDC of dogwifhat every Monday at 9:00')).toContain(WIF);
+    await expect(cards.last()).toContainText('Scheduled DCA');
+    await expect(cards.last().getByRole('button', { name: 'Create automation', exact: true })).toBeDisabled();
+    expect(await rules()).toHaveLength(1);
+
+    // 3. The Canvas card: a pasted mint names its token and its network.
+    await openBuilder(page);
+    await addStep(page, 'Automation');
+    const card = page.getByRole('group', { name: 'Automation', exact: true });
+    await card.getByLabel('Name', { exact: true }).fill('Canvas tokens');
+    await card.getByRole('radio', { name: 'Daily watch', exact: true }).check();
+    // A new watch already reports its three assets, the most a watch can: one leaves before a token joins.
+    await expect(card).toContainText('A watch reports up to 3 assets. Remove one to add another.');
+    await card.getByRole('checkbox', { name: 'SOL', exact: true }).uncheck();
+    await card.getByRole('button', { name: 'Add another token', exact: true }).click();
+    await card.getByRole('searchbox', { name: 'Search by name, symbol or address', exact: true }).fill(BONK);
+    await card.locator(`button[data-token="${BONK}"]`).click();
+    await expect(card).toContainText('Bonk');
+    await page.getByRole('button', { name: 'Create automation', exact: true }).click();
+    await expect(card).toHaveAttribute('data-automation-state', 'ACTIVE');
+    expect((await rules())[1]).toMatchObject({ kind: 'DAILY_WATCH', namespace: 'eip155', binding: null, definition: { watch: { tokens: [{ network: 'solana', mint: BONK, decimals: 5 }] } } });
     expect((await walletRequests(page)).filter(method => SIGNING.includes(method))).toEqual([]);
     networkGuard.assertClean();
   });

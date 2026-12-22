@@ -16,6 +16,7 @@ import type { Command } from '../domain/commands';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { automationAvailability, automationOperation } from '../server/automation-operation';
 import { automationSteps, type AutomationSteps } from '../automations/automation-steps';
+import { prepareWorkflowCatalogs } from '../automations/binding';
 import { TEST_NETWORK_NOT_AVAILABLE, workflowTestNetworks } from '../domain/network-scope';
 import { networkScope } from '../server/network-scope';
 import { currentWalletPrincipals } from '../server/session-principal';
@@ -28,12 +29,14 @@ export async function automationsAvailability(): Promise<{ readonly enabled: boo
 }
 /**
  * BUILD-AUTOMATION-002 "Automate this workflow": the exact Canvas workflow → the steps FloFi's engine reproduces node for node (or the precise
- * refusal). Pure and read-only (no state, no authority); it still requires a wallet this browser proved, so it is not an anonymous endpoint.
+ * refusal). Read-only (no state, no authority); it still requires a wallet this browser proved, so it is not an anonymous endpoint. A swap of a token
+ * is read against its network's official catalog, loaded first; when that cannot be read, FloFi says so instead of calling the swap unsupported.
  */
 export async function canvasAutomationSteps(workflow: unknown): Promise<Result<AutomationSteps>> {
   try {
     if (!(await currentWalletPrincipals()).length) return { ok: false, code: 'WALLET_SESSION_REQUIRED' };
-    const steps = automationSteps(workflow);
+    const prepared = await prepareWorkflowCatalogs(workflow), steps = automationSteps(workflow);
+    if (!prepared && steps.steps.some(s => !s.route && s.actionType === 'asset.swap.exact-input')) return { ok: false, code: 'ASSET_CATALOG_UNAVAILABLE' };
     // BUILD-FLOFI-MAINNET-PRODUCT-001: a legacy test-network Canvas workflow is refused, never prefilled onto a mainnet route.
     if (networkScope() !== 'ENGINEERING' && workflowTestNetworks({ nodes: steps.steps }).length) return { ok: false, code: TEST_NETWORK_NOT_AVAILABLE };
     return { ok: true, value: steps };

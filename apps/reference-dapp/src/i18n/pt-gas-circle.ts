@@ -64,8 +64,8 @@ export const portugueseGasCircle: Readonly<Record<string, string>> = {
     'O que a sua carteira assinaria não correspondia à taxa de rede que a FloFi mostrou, então a carteira não foi acionada. Nada foi enviado.',
   'FloFi Wallet pays network fees in USDC only in a workflow authorized in groups through a FloFi approval link (/approve), after its one-time smart-account upgrade. Here, add ETH on this network to this wallet to pay the network fee. Nothing was sent.':
     'A FloFi Wallet paga taxas de rede em USDC apenas em um fluxo autorizado em grupos por um link de aprovação da FloFi (/approve), depois da atualização única da conta inteligente. Aqui, adicione ETH nesta rede a esta carteira para pagar a taxa de rede. Nada foi enviado.',
-  'Circle declined to take this network fee in USDC just now. Nothing was sent; try again later, or add ETH on this network.':
-    'A Circle recusou cobrar esta taxa de rede em USDC agora. Nada foi enviado; tente de novo mais tarde ou adicione ETH nesta rede.',
+  'Circle declined to take this network fee in USDC just now. Nothing was sent; try again later. ETH on this network can pay it instead, except for a Batch Payment with FloFi Wallet.':
+    'A Circle recusou cobrar esta taxa de rede em USDC agora. Nada foi enviado; tente de novo mais tarde. ETH nesta rede pode pagá-la, exceto em um pagamento em lote com a FloFi Wallet.',
   'This wallet does not hold enough USDC for the steps and the network fee. Nothing was sent.':
     'Esta carteira não tem USDC suficiente para as etapas e a taxa de rede. Nada foi enviado.',
   'The network fee of this request could not be bounded, so nothing was sent. Try again.':
@@ -93,6 +93,8 @@ export const portugueseGasCircle: Readonly<Record<string, string>> = {
   '{0} calls in the operation ({1} token approvals)': '{0} chamadas na operação ({1} aprovações de token)',
   'All {0} steps run as ONE operation on {1} from your own account: two signatures in your wallet (a USDC permit for the network fee, then the operation), then FloFi relays it and Circle\'s paymaster takes the network fee from your USDC.':
     'As {0} etapas rodam como UMA operação em {1} da sua própria conta: duas assinaturas na sua carteira (uma permissão de USDC para a taxa de rede e, depois, a operação); então a FloFi a encaminha e o paymaster da Circle cobra a taxa de rede do seu USDC.',
+  'All {0} steps run as ONE operation on {1} from your own account: three signatures in FloFi Wallet (the smart-account upgrade, a USDC permit for the network fee, then the operation), then FloFi relays it and Circle\'s paymaster takes the network fee from your USDC.':
+    'As {0} etapas rodam como UMA operação em {1} da sua própria conta: três assinaturas na FloFi Wallet (a atualização da conta inteligente, uma permissão de USDC para a taxa de rede e, depois, a operação); então a FloFi a encaminha e o paymaster da Circle cobra a taxa de rede do seu USDC.',
   'All {0} steps run in {2} wallet requests: a group whose network fee is paid from your USDC through Circle asks for two signatures (a USDC permit, then the operation); a later group is asked when it becomes due.':
     'As {0} etapas rodam com {2} pedidos à carteira: um grupo cuja taxa de rede é paga com seu USDC pela Circle pede duas assinaturas (uma permissão de USDC e, depois, a operação); um grupo posterior é pedido quando chegar a vez dele.',
   'FloFi did not send this request after its time window ended (it would only have failed and still cost you the network fee in USDC). It did not execute, and no network fee was taken.':
@@ -119,11 +121,46 @@ export const portugueseGasCircle: Readonly<Record<string, string>> = {
     'Se escolher Agora não, nada é assinado: a etapa segue pela própria revisão, que paga a taxa de rede em ETH.',
   'FloFi withdrew the request to pay this network fee in USDC: nothing of it is sent or used. Step {0} continues through its own review, which pays its network fee in ETH.':
     'A FloFi retirou o pedido de pagar esta taxa de rede em USDC: nada dele é enviado nem usado. A etapa {0} segue pela própria revisão, que paga a taxa de rede em ETH.',
+  // P05: a Batch Payment signed with FloFi Wallet (one operation, its network fee in USDC through Circle).
+  'Upgrade this FloFi Wallet address to send this Batch Payment': 'Atualizar este endereço da FloFi Wallet para enviar este pagamento em lote',
+  'The upgrade is an EIP-7702 delegation of this FloFi Wallet address on {0} to the open-source Simple7702Account contract, so every payment runs in one operation (all of them or none) with its network fee paid in USDC.':
+    'A atualização é uma delegação EIP-7702 deste endereço da FloFi Wallet em {0} para o contrato de código aberto Simple7702Account, para que todos os pagamentos rodem em uma única operação (todos ou nenhum), com a taxa de rede paga em USDC.',
+  'FloFi Wallet sends this Batch Payment on {0} as one operation: all of the payments or none. Its network fee is paid from your USDC through Circle.':
+    'A FloFi Wallet envia este pagamento em lote em {0} como uma única operação: todos os pagamentos ou nenhum. A taxa de rede é paga do seu USDC pela Circle.',
+  'Choosing Not now signs nothing and sends no payment. FloFi never splits a Batch Payment into separate transfers.':
+    'Se escolher Agora não, nada é assinado e nenhum pagamento é enviado. A FloFi nunca divide um pagamento em lote em transferências separadas.',
+  'FloFi withdrew the request: nothing of it is sent or used, and no payment is made one by one. Authorize it again when you are ready, or end the workflow.':
+    'A FloFi retirou o pedido: nada dele é enviado ou usado, e nenhum pagamento é feito um a um. Autorize de novo quando quiser ou encerre o fluxo.',
+  'One operation signed in FloFi Wallet (all payments or none); its network fee is paid from your USDC through Circle':
+    'Uma operação assinada na FloFi Wallet (todos os pagamentos ou nenhum); a taxa de rede é paga do seu USDC pela Circle',
+  'This address already uses another smart-account contract on this network, which FloFi Wallet cannot use for a Batch Payment. Nothing was signed or sent.':
+    'Este endereço já usa outro contrato de conta inteligente nesta rede, que a FloFi Wallet não pode usar em um pagamento em lote. Nada foi assinado nem enviado.',
+  'Circle does not support this smart account on this network, so FloFi Wallet cannot send this Batch Payment here. Nothing was signed or sent.':
+    'A Circle não oferece suporte a esta conta inteligente nesta rede, então a FloFi Wallet não pode enviar este pagamento em lote aqui. Nada foi assinado nem enviado.',
+  'This wallet has a transaction still pending on this network. Wait until it is confirmed, then try again. Nothing was signed or sent.':
+    'Esta carteira tem uma transação ainda pendente nesta rede. Espere a confirmação e tente de novo. Nada foi assinado nem enviado.',
+  'The service that relays this request does not support this smart-account version on this network. Nothing was signed or sent.':
+    'O serviço que encaminha este pedido não oferece suporte a esta versão de conta inteligente nesta rede. Nada foi assinado nem enviado.',
+  'No verified ETH price is available right now, so the network fee in USDC could not be fixed. Nothing was signed or sent. Try again in a moment.':
+    'Não há um preço de ETH verificado agora, então não foi possível fixar a taxa de rede em USDC. Nada foi assinado nem enviado. Tente de novo em instantes.',
+  'Circle\'s contract could not be verified on this network, so nothing was signed or sent. Try again in a moment.':
+    'Não foi possível verificar o contrato da Circle nesta rede, então nada foi assinado nem enviado. Tente de novo em instantes.',
+  'This wallet does not hold enough ETH for these payments. Nothing was signed or sent.':
+    'Esta carteira não tem ETH suficiente para estes pagamentos. Nada foi assinado nem enviado.',
+  'Signature 1 of 3: the smart-account upgrade you agreed to. It is used only inside this operation.':
+    'Assinatura 1 de 3: a atualização da conta inteligente com que você concordou. Ela é usada só dentro desta operação.',
+  'Signature 2 of 3: USDC permit, at most {0}. It lets Circle\'s paymaster take the network fee from your USDC.':
+    'Assinatura 2 de 3: permissão de USDC, no máximo {0}. Ela permite que o paymaster da Circle cobre a taxa de rede do seu USDC.',
+  'Signature 3 of 3: the operation. FloFi relays it, and Circle\'s paymaster takes the network fee from your USDC.':
+    'Assinatura 3 de 3: a operação. A FloFi a encaminha, e o paymaster da Circle cobra a taxa de rede do seu USDC.',
+  'Sign the smart-account upgrade in FloFi Wallet. It sends no transaction.': 'Assine a atualização da conta inteligente na FloFi Wallet. Ela não envia nenhuma transação.',
   'Three signatures: the smart-account upgrade, a USDC permit for the fee, then the operation':
     'Três assinaturas: a atualização da conta inteligente, uma permissão de USDC para a taxa e, depois, a operação',
   // The Editor's step-by-step Review with FloFi Wallet: where the USDC fee is available, and that each step run here pays ETH.
   'Paying the network fee in USDC through Circle with FloFi Wallet is available when a workflow is approved through a FloFi approval link (/approve) and authorized in groups. Here each step runs on its own and pays its network fee in ETH.':
     'Pagar a taxa de rede em USDC pela Circle com a FloFi Wallet está disponível quando um fluxo é aprovado por um link de aprovação da FloFi (/approve) e autorizado em grupos. Aqui, cada etapa roda sozinha e paga a taxa de rede em ETH.',
+  'This request was prepared again after you read it, so your answer was not used and nothing was sent. Read the new request, then answer again.':
+    'Este pedido foi preparado de novo depois que você o leu, então sua resposta não foi usada e nada foi enviado. Leia o novo pedido e responda outra vez.',
   'You already signed part of this request, so FloFi keeps it as it is. Nothing more was signed or sent.':
     'Você já assinou parte deste pedido, então a FloFi o mantém como está. Nada mais foi assinado nem enviado.',
   'This request has no network fee in USDC to decline. Nothing was signed or sent.':

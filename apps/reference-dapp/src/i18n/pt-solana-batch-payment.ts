@@ -20,8 +20,8 @@ export const portugueseSolanaBatchPayment: Readonly<Record<string, string>> = {
   'Every transaction on {0} pays a network fee in {1}. Your wallet {2} has {3} {1}; this Batch Payment sends {6} {1}, its fee can reach {4} {1} and Solana keeps {7} {1} in your wallet as its minimum balance, so at least {5} {1} is missing. Send a little {1} on the {0} network to {2}, then choose Simulate again. Nothing was sent.':
     'Toda transação na {0} paga uma taxa de rede em {1}. Sua carteira {2} tem {3} {1}; este pagamento em lote envia {6} {1}, a taxa pode chegar a {4} {1} e a Solana mantém {7} {1} na sua carteira como saldo mínimo, então faltam pelo menos {5} {1}. Envie um pouco de {1} na rede {0} para {2} e depois escolha Simular novamente. Nada foi enviado.',
   // The Solana wallet the Editor's in-place run needs, and its scope.
-  'Connect your Solana wallet (Phantom or Solflare) on Solana mainnet to review this workflow.':
-    'Conecte sua carteira Solana (Phantom ou Solflare) na mainnet da Solana para revisar este fluxo.',
+  'Connect your Solana wallet (FloFi Wallet, Phantom or Solflare) on Solana mainnet to review this workflow.':
+    'Conecte sua carteira Solana (FloFi Wallet, Phantom ou Solflare) na mainnet da Solana para revisar este fluxo.',
   'Sign in with your Solana wallet to follow this workflow. The sign-in authorizes no transaction.':
     'Entre com sua carteira Solana para acompanhar este fluxo. O login não autoriza nenhuma transação.',
   'Connect the Solana wallet that started this workflow, then try again. Nothing was signed.':
@@ -30,10 +30,6 @@ export const portugueseSolanaBatchPayment: Readonly<Record<string, string>> = {
     'Sua carteira Solana mudou antes de assinar. Nada foi assinado nem enviado. Conecte a carteira deste fluxo e tente de novo.',
   'Only a Solana workflow with a Batch Payment runs here with your Solana wallet. Nothing was signed or sent.':
     'Aqui, só um fluxo Solana com pagamento em lote é executado com a sua carteira Solana. Nada foi assinado nem enviado.',
-  'FloFi Wallet cannot sign a Solana Batch Payment yet. Connect Phantom or Solflare to sign it. Nothing was signed or sent.':
-    'A FloFi Wallet ainda não assina um pagamento em lote na Solana. Conecte a Phantom ou a Solflare para assinar. Nada foi assinado nem enviado.',
-  'FloFi Wallet cannot sign a Solana Batch Payment yet; Phantom or Solflare signs it as one transaction.':
-    'A FloFi Wallet ainda não assina um pagamento em lote na Solana; a Phantom ou a Solflare o assina como uma única transação.',
   // The core's refusal families (Editor EXECUTION_REFUSAL and /approve CLAIM_TEXT).
   'FloFi could not prepare this Solana Batch Payment ({0}). Nothing was signed or sent.':
     'A FloFi não conseguiu preparar este pagamento em lote na Solana ({0}). Nada foi assinado nem enviado.',

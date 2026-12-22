@@ -144,6 +144,10 @@ describe('Copilot Automation interpretation and grounding', () => {
     expect(groundAutomationDraft(draft({ network: 'ARBITRUM_SEPOLIA' }), 'Buy 10 USDC of ETH every day at 9:00 on Arbitrum Sepolia.', 'UTC').kind).toBe('UNSUPPORTED');
     expect(groundAutomationDraft(draft({ network: 'OTHER' }), 'Buy 10 USDC of ETH every day at 9:00 on Optimism.', 'UTC').kind).toBe('UNSUPPORTED');
   });
+  it('asks for the exact token of any other asset, and never puts a listed one in its place', () => {
+    for (const text of ['Buy 10 USDC of BONK every day at 9:00.', 'Buy 10 USDC of BONK instead of ETH every day at 9:00.'])
+      expect(groundAutomationDraft(draft({ asset: 'OTHER' }), text, 'UTC')).toMatchObject({ kind: 'CLARIFICATION', message: expect.stringContaining('Which exact token?') });
+  });
   it('does not turn a SOL price condition into an ETH condition using a second asset mention', () => {
     expect(groundAutomationDraft(draft({ kind: 'PRICE_TRIGGER', condition: 'PRICE_BELOW', threshold: '3000', amount: '50', time: null }),
       'If SOL falls below $3000, prepare a buy of 50 USDC of ETH on Base Sepolia.', 'UTC').kind).toBe('CLARIFICATION');

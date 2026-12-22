@@ -172,11 +172,23 @@ export function createSupplyService(input:{rpc:SupplyRpc;rpcs?:Readonly<Partial<
         const fresh:SupplyRecord={...createSupplyRun(newId(),review,input.provenance),observations:[],evidence:null,error:null,priorApproval:{runId:id,hash:record.approvalProof.hash}};
         await save(fresh);return fresh;
       }
+      // P05: a Supply request the wallet provably refused or the owner declined (after a confirmed approval, or with an allowance already in place) is
+      // prepared again at its own nonce, exactly as a refused Borrow, Repay or Withdraw is. Without this the reserved nonce ended every later Aave
+      // request of that wallet on the network. An uncertain Supply stays observation-only, whatever its absence.
+      const last=record.attempts.at(-1);
+      if(last?.step==='SUPPLY'){
+        if(!record.notSubmitted||record.verdict!=='PENDING'||last.reconciled||last.transactionHash||record.attempts.slice(0,-1).some(a=>a.step!=='APPROVAL'||!a.reconciled))throw new Error('SUPPLY_RECOVERY_NOT_AVAILABLE');
+        const review=await simulate(record.review.workflow,record.review.account,rpcOf(record.review));
+        if(await readLatestNonce(review,review.account)!==last.nonce||review.state.nonce!==last.nonce||review.approvalRequired||
+            JSON.stringify(review.transactions)!==JSON.stringify([record.review.transactions.at(-1)]))throw new Error('SUPPLY_RECOVERY_STATE_CHANGED_OBSERVE_EXISTING');
+        const fresh:SupplyRecord={...createSupplyRun(newId(),review,input.provenance),observations:[],evidence:null,error:null,recoveryOf:id};
+        await save(fresh);return fresh;
+      }
       if(!(record.notSubmitted||!record.walletManagedNonce&&record.absence&&record.error==='SUPPLY_TRANSACTION_NOT_FOUND')||record.verdict!=='PENDING'||record.attempts.length!==1||
           attempt?.step!=='APPROVAL'||attempt.reconciled||attempt.transactionHash)throw new Error('SUPPLY_RECOVERY_NOT_AVAILABLE');
       const review=await simulate(record.review.workflow,record.review.account,rpcOf(record.review));
       const latestNonce=await readLatestNonce(review,review.account);
-      if(latestNonce!==attempt.nonce||review.state.nonce!==attempt.nonce||review.allowance!=='0'||
+      if(latestNonce!==attempt.nonce||review.state.nonce!==attempt.nonce||review.allowance!==record.review.allowance||
           JSON.stringify(review.transactions)!==JSON.stringify(record.review.transactions))throw new Error('SUPPLY_RECOVERY_STATE_CHANGED_OBSERVE_EXISTING');
       const recovered:SupplyRecord={...createSupplyRun(newId(),review,input.provenance),observations:[],evidence:null,error:null,recoveryOf:id};
       await save(recovered);return recovered;
@@ -261,11 +273,14 @@ export function createSupplyService(input:{rpc:SupplyRpc;rpcs?:Readonly<Partial<
             return;
           }
           if(!record.recoveryOf)throw new Error('SUPPLY_NONCE_ALREADY_RESERVED');
-          const source=await load(record.recoveryOf),original=review.repay?source.attempts.at(-1):source.attempts[0];
-          if(last.id!==source.id||!['APPROVAL',...(review.borrow?['BORROW']:[]),...(review.withdraw?['WITHDRAW']:[]),...(review.repay?['REPAY']:[])].includes(last.step)||!(source.notSubmitted||!source.walletManagedNonce&&source.absence&&source.error==='SUPPLY_TRANSACTION_NOT_FOUND')||
-              source.verdict!=='PENDING'||!review.repay&&source.attempts.length!==1||original?.reconciled||original?.transactionHash||
+          const source=await load(record.recoveryOf),supply=!review.borrow&&!review.repay&&!review.withdraw&&last.step==='SUPPLY';
+          // A declined Supply (`recoverReview`): only its last request is taken over, and only when its wallet provably never sent it.
+          if(supply&&!source.notSubmitted)throw new Error('SUPPLY_NONCE_ALREADY_RESERVED');
+          const fromLast=Boolean(review.repay)||supply,original=fromLast?source.attempts.at(-1):source.attempts[0];
+          if(last.id!==source.id||supply&&original?.step!=='SUPPLY'||!['APPROVAL',...(supply?['SUPPLY']:[]),...(review.borrow?['BORROW']:[]),...(review.withdraw?['WITHDRAW']:[]),...(review.repay?['REPAY']:[])].includes(last.step)||!(source.notSubmitted||!source.walletManagedNonce&&source.absence&&source.error==='SUPPLY_TRANSACTION_NOT_FOUND')||
+              source.verdict!=='PENDING'||!fromLast&&source.attempts.length!==1||original?.reconciled||original?.transactionHash||
               original?.nonce!==attempt.nonce||JSON.stringify(last.transaction)!==JSON.stringify(attempt.transaction)||
-              JSON.stringify(source.review.workflow)!==JSON.stringify(review.workflow)||JSON.stringify(review.repay?source.review.transactions.at(-1):source.review.transactions)!==JSON.stringify(review.repay?review.transactions.at(-1):review.transactions))throw new Error('SUPPLY_NONCE_ALREADY_RESERVED');
+              JSON.stringify(source.review.workflow)!==JSON.stringify(review.workflow)||JSON.stringify(fromLast?source.review.transactions.at(-1):source.review.transactions)!==JSON.stringify(fromLast?review.transactions.at(-1):review.transactions))throw new Error('SUPPLY_NONCE_ALREADY_RESERVED');
           await reserveBorrowIntent();await reserveRepayIntent();
           // Append ownership of the SAME nonce; never delete its durable economic identity.
           await log.extend(lease,new TextEncoder().encode(prior+(prior.endsWith('\n')?'':'\n')+JSON.stringify(entry)+'\n'),bytes=>{
@@ -273,7 +288,9 @@ export function createSupplyService(input:{rpc:SupplyRpc;rpcs?:Readonly<Partial<
             if(history.some(item=>!SUPPLY_RUN_ID.test(item.id)||(!review.borrow&&!review.repay&&!review.withdraw&&(item.step!==entry.step||JSON.stringify(item.transaction)!==JSON.stringify(entry.transaction))))||new Set(history.map(item=>item.id)).size!==history.length)throw new Error('SUPPLY_STORE_CORRUPT');
           });
         }else{
-          if(record.recoveryOf&&!(review.repay&&record.priorApproval))throw new Error('SUPPLY_NONCE_ALREADY_RESERVED');
+          // A continued run takes over its source's nonce with its FIRST request only. Once its own approval confirmed, its next request has the wallet's
+          // next nonce, which nobody reserved: without this, declining an approval once ended the Supply (or Repay) that a later approval paid for.
+          if(record.recoveryOf&&!approvalConfirmed&&!(review.repay&&record.priorApproval))throw new Error('SUPPLY_NONCE_ALREADY_RESERVED');
           await reserveBorrowIntent();await reserveRepayIntent();
           if(!await log.create(lease,new TextEncoder().encode(JSON.stringify(entry)+'\n')))throw new Error('SUPPLY_NONCE_ALREADY_RESERVED');
         }

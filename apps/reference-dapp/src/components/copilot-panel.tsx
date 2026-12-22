@@ -144,7 +144,7 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
         {copilot.streamed?.text ? <RichReply text={copilot.streamed.text} busy/> : null}
         {!copilot.streamed?.text || streamProgressLabel(copilot.streamed) ? <p>{tr(copilot.streamed ? streamProgressLabel(copilot.streamed) ?? "Interpreting your message…" : "Interpreting your message…")}</p> : null}</div>),
       conversation.automation && <CopilotAutomationProposal key="automation-proposal" input={conversation.automation} owner={automation ? automation.owner : owner}
-        {...(automation ? { proof: automation.proof, walletKind: automation.kind } : proof ? { proof } : {})} dismiss={conversation.dismissAutomation}
+        {...(automation ? { proof: automation.proof, walletKind: automation.kind } : proof ? { proof } : {})} dismiss={conversation.dismissAutomation} ask={send}
         proposalId={conversation.automationCard?.proposalId} createdRuleId={conversation.automationCard?.ruleId}
         onCreated={ruleId => { conversation.createdAutomation(ruleId); automation?.onCreated?.(); }}/>,
       conversation.manage && <CopilotAutomationManager key="automation-manage" operation={conversation.manage.operation} request={conversation.manage.request}

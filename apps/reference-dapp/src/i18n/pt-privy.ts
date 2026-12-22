@@ -80,5 +80,6 @@ export const portuguesePrivy: Readonly<Record<string, string>> = {
   'Sign in to FloFi again in this browser to use your FloFi wallet. Nothing was signed.': 'Entre no FloFi de novo neste navegador para usar sua carteira FloFi. Nada foi assinado.',
   'That sign-in was already used or is too old. Sign in again.': 'Esse acesso já foi usado ou é antigo demais. Entre de novo.',
   'This Review expires in a few seconds, too soon to confirm it in your wallet. Simulate again, then Authorize. Nothing was signed.': 'Esta Revisão expira em poucos segundos, cedo demais para confirmá-la na sua carteira. Simule de novo e depois Autorize. Nada foi assinado.',
+  'FloFi does not send real transactions on this network right now, so FloFi Wallet signed nothing.': 'O FloFi não envia transações reais nesta rede agora, então a FloFi Wallet não assinou nada.',
   'Your FloFi wallet is still loading in this page. Wait a moment, then choose Authorize again. Nothing was signed.': 'Sua carteira FloFi ainda está carregando nesta página. Aguarde um momento e escolha Autorizar de novo. Nada foi assinado.',
 };

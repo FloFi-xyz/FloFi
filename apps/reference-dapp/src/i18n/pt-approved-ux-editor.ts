@@ -27,7 +27,12 @@ export const portugueseApprovedUxEditor: Readonly<Record<string, string>> = {
   'You send': 'Você envia', 'You receive': 'Você recebe', 'You receive, approximately': 'Você recebe, aproximadamente',
   'calculated after the network': 'calculado depois da rede', 'Choose the network in the chat': 'Escolha a rede no chat',
   'Max price difference: {0}': 'Diferença máxima de preço: {0}', 'Adjust': 'Ajustar', 'Adjust max price difference': 'Ajustar a diferença máxima de preço',
-  'Settings': 'Configurações', 'Press Enter to apply': 'Pressione Enter para aplicar', 'Review amount': 'Revisar valor', 'Apply amount': 'Aplicar valor',
+  'Settings': 'Configurações', 'Simulate applies this change': 'Simular aplica esta alteração',
+  // BUILD-FLOFI-PRODUCT-FIX-006 (P03): why Simulate waits, when it is not for an amount.
+  'Finish the card you are editing first': 'Termine primeiro o cartão que está editando',
+  'The pool price is not available yet. Wait for it, or choose Tick to keep the range in ticks.': 'O preço do pool ainda não está disponível. Aguarde ou escolha Tick para manter a faixa em ticks.',
+  'There is no live price for this pool here. Set its range in the card settings.': 'Não há preço ao vivo deste pool aqui. Defina a faixa nas configurações do cartão.',
+  'Review amount': 'Revisar valor', 'Apply amount': 'Aplicar valor',
   'Amount locked': 'Valor bloqueado', 'Show token amount first': 'Mostrar primeiro o valor em tokens', 'Fee tier': 'Faixa de taxa',
   'Custom range percentage': 'Porcentagem do intervalo personalizado', 'Liquidity range view': 'Visualização do intervalo de liquidez',
   'Provider': 'Provedor', 'Liquidity provider': 'Provedor de liquidez', 'Generate mocked artifacts to see outputs': 'Gere artefatos simulados para ver os resultados',

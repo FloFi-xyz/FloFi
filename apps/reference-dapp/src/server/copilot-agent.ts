@@ -225,7 +225,9 @@ const WORKFLOW_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
     'positions from the connected wallets itself and answers or prepares the operation for review.',
   propose_automation: 'Ask FloFi to prepare a recurring or conditional automation (for example a weekly purchase) from what the user described. FloFi validates the schedule and ' +
     'shows a proposal; nothing is scheduled until the user confirms it. Fill each field from the whole conversation (what the user said in earlier messages counts, and ' +
-    'their latest change wins), so they never repeat themselves; FloFi checks every value against their own words.',
+    'their latest change wins), so they never repeat themselves; FloFi checks every value against their own words. Any token with market data on Solana, Base, Ethereum, Arbitrum ' +
+    'One or Robinhood Chain can be watched, and bought on a schedule where FloFi has a swap route: FloFi finds its exact address itself from one complete message (symbol or address, ' +
+    'network, amount, day and time), so ask for that message and never say such a token is unsupported or put ETH, SOL or BTC in its place.',
   manage_automation: 'The user\'s SAVED automations: list them, show status, explain one, say why one did not run, or prepare a pause, resume, archive or reschedule (each needs the ' +
     'user\'s confirmation).',
 });

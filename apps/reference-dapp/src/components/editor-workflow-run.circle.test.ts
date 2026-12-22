@@ -25,11 +25,13 @@ vi.mock('react', async importOriginal => {
     useRef: (v: unknown) => slot(() => ({ current: v })), useCallback: (f: unknown) => { hooks.at++; return f; },
     useEffect: (f: () => unknown) => { hooks.effects[hooks.at++] = f; } };
 });
-const server = vi.hoisted(() => ({ review: vi.fn(), authorize: vi.fn(), status: vi.fn(), prepare: vi.fn(), permit: vi.fn(), authorizeGroup: vi.fn(), cancel: vi.fn() }));
+const server = vi.hoisted(() => ({ review: vi.fn(), authorize: vi.fn(), status: vi.fn(), prepare: vi.fn(), permit: vi.fn(), authorizeGroup: vi.fn(), cancel: vi.fn(),
+  consent: vi.fn(), upgrade: vi.fn(), decline: vi.fn() }));
 vi.mock('../app/editor-workflow-execution-action', () => ({ editorWorkflowExecutionAvailability: async () => ({ enabled: true, code: null }),
   reviewEditorWorkflow: server.review, authorizeEditorWorkflow: server.authorize }));
 vi.mock('../app/approve-action', () => ({ workflowRunStatusHandoff: server.status, prepareUserFundedGroup: server.prepare, permitUserFundedGroup: server.permit,
-  authorizeUserFundedGroup: server.authorizeGroup, reportUserFundedBatch: vi.fn(), cancelWorkflowRunHandoff: server.cancel, resumeWorkflowRunHandoff: vi.fn() }));
+  authorizeUserFundedGroup: server.authorizeGroup, reportUserFundedBatch: vi.fn(), cancelWorkflowRunHandoff: server.cancel, resumeWorkflowRunHandoff: vi.fn(),
+  consentUserFundedGroupUpgrade: server.consent, upgradeUserFundedGroup: server.upgrade, declineUserFundedGroupCircle: server.decline }));
 const browser = vi.hoisted(() => ({ send: vi.fn(), circle: vi.fn(), seen: [] as unknown[] }));
 vi.mock('./user-funded-browser', async () => {
   const { circleFactsOf } = await import('../user-funded/circle-facts');
@@ -202,5 +204,90 @@ describe('review UX4: the page says which Circle signature the wallet shows, adv
     expect(browser.seen).toEqual([{ stage: 1, cap: '210000' }]);
     expect(failed.error).toBe('CIRCLE_PERMIT_INVALID');
     expect(failed.signing).toBeNull();
+  });
+});
+
+describe('P05: a Batch Payment authorized in the Editor with FloFi Wallet', () => {
+  const RUN = 'wfr_' + 'd'.repeat(26);
+  type Stage = 'AUTHORIZATION' | 'PERMIT' | 'OPERATION';
+  /** The payment's preparation (one operation planned as such), upgrading the address inside it unless `upgraded`. */
+  const payment = (stage: Stage, upgraded = false) => ({ feePayer: OWNER, prepared: { kind: 'EVM_USER_OPERATION', chainId: 8453, owner: OWNER, circle: { ...facts('210000', stage === 'OPERATION' ? 'OPERATION' : 'PERMIT'),
+    stage, accountKind: 'SIMPLE_7702_V0_8', entryPoint: erc4337.ENTRY_POINT_V0_8, plannedStrategy: 'EVM_USER_OPERATION', atomicOnly: true, preparationId: 'c'.repeat(32),
+    ...upgraded ? {} : { upgrade: { delegate: erc4337.SIMPLE_7702_ACCOUNT_V0_8, chainId: 8453, nonce: '4', ...stage === 'AUTHORIZATION' ? {} : { signature: SIGNATURE } } } } } });
+  const planned = { ...runOf('EVM_USER_OPERATION', { state: 'PLANNED', validUntil: null, planned: null, signing: 'WHEN_DUE' }) };
+  const paymentReview = { ...reviewOf('210000'), groups: [{ ...reviewOf('210000').groups[0]!, strategy: 'EVM_USER_OPERATION', signing: 'WHEN_DUE' }] };
+  beforeEach(() => {
+    server.review.mockResolvedValue({ ok: true, value: paymentReview });
+    server.consent.mockResolvedValue({ ok: true, value: payment('AUTHORIZATION') });
+    server.upgrade.mockResolvedValue({ ok: true, value: payment('PERMIT') });
+    server.permit.mockResolvedValue({ ok: true, value: payment('OPERATION') });
+    server.decline.mockResolvedValue({ ok: true, value: proposalOf(planned) });
+    authorizeAnswers(payment('AUTHORIZATION'));
+    type First = { runId: string; consent: () => Promise<boolean>; recordConsent: () => Promise<{ ok: boolean }>; upgrade: (signature: string, preparationId: string | null) => Promise<{ ok: boolean }> };
+    // The wallet double follows the page's real order: consent recorded, the upgrade, the permit, the operation.
+    browser.circle.mockImplementation(async (_owner: string, _prepared: unknown, permit: (signature: string, preparationId: string | null) => Promise<{ ok: boolean }>, first: First) => {
+      expect(await first.consent()).toBe(true);
+      await first.recordConsent();
+      browser.seen.push(render().signing); await first.upgrade(SIGNATURE, 'c'.repeat(32));
+      browser.seen.push(render().signing); await permit(SIGNATURE, 'c'.repeat(32));
+      browser.seen.push(render().signing);
+      return SIGNATURE;
+    });
+  });
+  /** Authorize up to FloFi's own card (the action waits for the owner's answer there). */
+  async function toCard() {
+    await render().startReview();
+    const authorizing = render().authorize();
+    await vi.waitFor(() => expect(render().consent).not.toBeNull());
+    return { authorizing, card: render().consent! };
+  }
+  it('FloFi\'s card first; agreed: the upgrade, the permit and the operation are asked for this run, counted 1, 2, 3 of 3, then authorized once', async () => {
+    const { authorizing, card } = await toCard();
+    expect(card.offer).toEqual({ chainId: 8453, upgrade: true, maxFee: '210000', payment: true, preparationId: 'c'.repeat(32) });
+    expect(browser.circle).not.toHaveBeenCalled();
+    expect(server.consent).not.toHaveBeenCalled();
+    card.answer(true);
+    await authorizing;
+    expect(browser.circle).toHaveBeenCalledTimes(1);
+    expect(browser.circle.mock.calls[0]!.at(-1)).toEqual({ runId: RUN });
+    expect(browser.seen).toEqual([{ stage: 1, cap: '210000', of: 3 }, { stage: 2, cap: '210000', of: 3 }, { stage: 3, cap: '210000', of: 3 }]);
+    expect(server.consent).toHaveBeenCalledExactlyOnceWith(APPROVAL, 0, 'c'.repeat(32));
+    expect(server.upgrade).toHaveBeenCalledExactlyOnceWith(APPROVAL, 0, SIGNATURE, 'c'.repeat(32));
+    expect(server.permit).toHaveBeenCalledExactlyOnceWith(APPROVAL, 0, SIGNATURE, 'c'.repeat(32));
+    expect(server.authorizeGroup).toHaveBeenCalledExactlyOnceWith(APPROVAL, 0, { kind: 'EVM_USER_OPERATION', signature: SIGNATURE });
+    expect(server.decline).not.toHaveBeenCalled();
+    expect(render()).toMatchObject({ error: null, consent: null, declined: false, signing: null });
+  });
+  it('"Not now": the unsigned preparation is withdrawn, the wallet never asked, nothing authorized; the owner is told and may authorize again', async () => {
+    const { authorizing, card } = await toCard();
+    card.answer(false);
+    await authorizing;
+    expect(server.decline).toHaveBeenCalledExactlyOnceWith(APPROVAL, 0, 'c'.repeat(32));
+    expect(browser.circle).not.toHaveBeenCalled();
+    expect(server.authorizeGroup).not.toHaveBeenCalled();
+    expect(render()).toMatchObject({ phase: 'running', error: null, consent: null, declined: true });
+    server.prepare.mockResolvedValue({ ok: true, value: payment('AUTHORIZATION') });
+    const again = render().authorizeDue();
+    await vi.waitFor(() => expect(render().consent).not.toBeNull());
+    render().consent!.answer(true);
+    await again;
+    expect(server.authorizeGroup).toHaveBeenCalledTimes(1);
+    expect(render().declined).toBe(false);
+  });
+  it('"Not now" after the unsigned preparation expired: already withdrawn, said as such and never as an error', async () => {
+    server.decline.mockResolvedValue({ ok: false, code: 'WORKFLOW_RUN_GROUP_PLANNED' });
+    const { authorizing, card } = await toCard();
+    card.answer(false);
+    await authorizing;
+    expect(render()).toMatchObject({ phase: 'running', error: null, declined: true });
+    expect(browser.circle).not.toHaveBeenCalled();
+  });
+  it('a withdrawal the server refuses is said, never shown as withdrawn', async () => {
+    server.decline.mockResolvedValue({ ok: false, code: 'CIRCLE_DECLINE_ALREADY_SIGNED' });
+    const { authorizing, card } = await toCard();
+    card.answer(false);
+    await authorizing;
+    expect(render()).toMatchObject({ error: 'CIRCLE_DECLINE_ALREADY_SIGNED', declined: false });
+    expect(browser.circle).not.toHaveBeenCalled();
   });
 });

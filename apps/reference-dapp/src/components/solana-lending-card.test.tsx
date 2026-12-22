@@ -177,7 +177,8 @@ describe('the Solana lending step settings', () => {
     expect(drafted).toMatch(/<input type="checkbox"[^>]*disabled=""/);
     expect(drafted.match(/<input type="radio"[^>]*disabled=""/g)).toHaveLength(2);
     expect(drafted).toContain('Apply or cancel the card’s change before changing the amount mode or the position.');
-    expect(drafted).toContain('Press Enter to apply the change.');
+    // BUILD-FLOFI-PRODUCT-FIX-006 (P03): the change applies by itself, so nothing asks for Enter any more.
+    expect(drafted).not.toContain('Press Enter');
   });
 
   it('the market facts show a negative APR read on chain signed (never "Unavailable") and why a Borrow card does not offer a market', async () => {

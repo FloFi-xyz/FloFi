@@ -16,23 +16,34 @@
  * The summary is built from the server's Review only (amounts, minimum received, recipients, fees, expiry), never from request fields.
  * Nothing here signs, broadcasts or writes; claims (one signature and one broadcast per attempt) are the caller's.
  */
-import { JUPITER_SOLANA_MAINNET, SOLANA_MAINNET_TRANSFER } from '@defi-workflow-engine/action-registry';
+import { aaveReserveProfile, JUPITER_SOLANA_MAINNET, routerProfileFor, SOLANA_MAINNET_TRANSFER } from '@defi-workflow-engine/action-registry';
 import { circlePaymaster, eip712, erc4337, erc7710, parseRlpInteger, rlpBytes, rlpDecode, rlpList } from '@defi-workflow-engine/reference-compiler';
 import { circleFactsOf, circleGasPayment, circleOperationOf, circleOperationTypedData, circlePermitOf, circleUpgradeAuthorization, circleUserOpHash,
   type CircleFacts } from '../user-funded/circle-facts.ts';
 import { mayanAuctionLines } from '../domain/financial-observation.ts';
-import { isSigningFlow, SIGNING_FLOWS, type SigningContext, type SigningFlow, type SigningSummary } from '../wallet/flofi-signing.ts';
+import { workflowRequirement } from '../delegation/steps.ts';
+import { evmCallsOf, NATIVE, type EvmGroupCalls } from '../user-funded/evm-calls.ts';
+import { plannedSteps } from '../user-funded/planned.ts';
+import { assertSolanaBatchArtifact, isSolanaBatchPrepared, type SolanaGroupTx } from '../user-funded/groups.ts';
+import type { ManagedEvmTransaction } from './managed-evm-transaction.ts';
+import { isSigningFlow, OPERATION_REVOKE_GAS, SIGNING_FLOWS, type SigningContext, type SigningFlow, type SigningSummary } from '../wallet/flofi-signing.ts';
 import type { WalletEcosystem } from '../wallet/wallet-registry.ts';
 import type { JupiterRecord } from './jupiter-service.ts';
 import type { SolanaTransferRecord } from './solana-transfer-service.ts';
 import type { TransferRecord } from './robinhood-transfer-service.ts';
 import type { PublicAttempt, PublicRun } from './public-testnet-service.ts';
-import type { UniversalRecord, SolanaReviewSource } from './universal-router/types.ts';
+import type { EvmReviewSource, UniversalRecord, SolanaReviewSource } from './universal-router/types.ts';
+import type { RouterRecord } from './router-service.ts';
+import type { SupplyRecord } from './supply-service.ts';
+import type { UniswapLiquidityRecord } from './uniswap-liquidity-service.ts';
+import type { UniswapPositionRecord } from './uniswap-position-service.ts';
+import type { SolanaLendingRecord } from './solana-lending-service.ts';
+import type { OrcaLiquidityRecord } from './orca-liquidity-service.ts';
+import { lendingEip1559Transaction } from '../wallet/flofi-lending-transaction.ts';
 import { universalNetworkOfChain, SOLANA_MAINNET } from '@defi-workflow-engine/workflow-contracts';
 
-/** A fully populated EIP-1559 transaction as FloFi Wallet would sign it. */
-export type ManagedEvmTransaction = { readonly from: string; readonly to: string; readonly value: bigint; readonly data: string; readonly chainId: bigint;
-  readonly nonce: bigint; readonly gas: bigint; readonly maxFeePerGas: bigint; readonly maxPriorityFeePerGas: bigint };
+export { decodeSignedEip1559, type ManagedEvmTransaction } from './managed-evm-transaction.ts';
+
 export type ManagedSigningRequest = { readonly ecosystem: 'evm'; readonly tx: ManagedEvmTransaction }
   /**
    * `wire`: the exact wire transaction the wallet was asked to sign (absent on requests built without it). `presigned`: a signature slot other
@@ -52,6 +63,8 @@ export type ManagedSigningDeps = {
   /** EVM reads for provider-filled fields (non-strict catalog swaps); absent ⇒ such requests fail closed. */
   readonly pendingNonce?: (chainId: number, address: string) => Promise<bigint>;
   readonly fees?: (chainId: number) => Promise<{ readonly maxFeePerGas: bigint; readonly maxPriorityFeePerGas: bigint }>;
+  /** Why FloFi could not send a transaction on this network for its owner (its gates are off), or null. Read before a signature is claimed. */
+  readonly broadcastRefusal?: (chainId: number) => Promise<string | null>;
   readonly now?: () => number;
   /**
    * Broadcast of signed bytes only: the nonce and fees FloFi Wallet filled were bounded against the network when the relay granted this
@@ -135,15 +148,6 @@ export function decodeUnsignedEip1559(hex: string): Omit<ManagedEvmTransaction, 
     const canonical = erc7710.unsignedEip1559({ chainId: tx.chainId, nonce: tx.nonce, maxPriorityFeePerGas: tx.maxPriorityFeePerGas, maxFeePerGas: tx.maxFeePerGas,
       gasLimit: tx.gas, to: tx.to, value: tx.value, data: tx.data });
     return `0x${Buffer.from(canonical).toString('hex')}` === value ? tx : null;
-  } catch { return null; }
-}
-/** A signed EIP-1559 transaction's fields and recovered sender (canonical encoding and signature checked by the codec). */
-export function decodeSignedEip1559(raw: string): { readonly tx: ManagedEvmTransaction; readonly hash: string } | null {
-  if (typeof raw !== 'string' || !/^0x02(?:[0-9a-fA-F]{2}){1,131072}$/.test(raw)) return null;
-  try {
-    const decoded = erc7710.decodeSignedEip1559(raw.toLowerCase()), t = decoded.tx;
-    return { hash: decoded.hash.toLowerCase(), tx: { from: decoded.from.toLowerCase(), to: t.to.toLowerCase(), value: t.value, data: t.data.toLowerCase(), chainId: t.chainId,
-      nonce: t.nonce, gas: t.gasLimit, maxFeePerGas: t.maxFeePerGas, maxPriorityFeePerGas: t.maxPriorityFeePerGas } };
   } catch { return null; }
 }
 
@@ -328,6 +332,206 @@ async function evmSwap(flow: SigningFlow, runId: string, run: PublicRun, request
       action: attempt.step === 'approval' ? 'Token approval' : 'Swap', owner, lines: summaryLines, expiresAt: new Date(expires).toISOString() } } };
 }
 
+// --- P05: bridges from EVM networks, lending and liquidity -------------------------------------------------------------------------------------------
+type ReviewedCall = { readonly to: string; readonly data: string; readonly value: string; readonly gasLimit: string };
+type StoredEvmTx = { readonly from: string; readonly to: string; readonly data: string; readonly value: string; readonly chainId: string; readonly gas: string;
+  readonly nonce?: string; readonly maxFeePerGas: string; readonly maxPriorityFeePerGas: string };
+/** An attempt handed to the wallet and not answered yet: SUBMITTING with no hash of any kind. Only this state is ever signed or broadcast below. */
+const awaitingWallet = (attempt: { readonly state: string; readonly transactionHash: string | null; readonly replacementHash?: string | null; readonly conflictingTransactionHash?: string;
+  readonly receipt: unknown; readonly reconciled: boolean } | undefined) => attempt?.state === 'SUBMITTING' && !attempt.transactionHash && !attempt.replacementHash
+  && !attempt.conflictingTransactionHash && !attempt.receipt && !attempt.reconciled;
+/** The one reviewed call a step may send; none or several never match. */
+const onlyCall = <T,>(calls: readonly T[] | undefined, matches: (call: T) => boolean): T | null => {
+  const found = (calls ?? []).filter(matches);
+  return found.length === 1 ? found[0]! : null;
+};
+/** What an exact ERC-20 `approve(spender, amount)` allows, read from its own bytes; null for any other call. */
+function approvalOf(data: string): { readonly spender: string; readonly amount: bigint } | null {
+  const match = /^0x095ea7b30{24}([0-9a-f]{40})([0-9a-f]{64})$/.exec(data.toLowerCase());
+  return match ? { spender: `0x${match[1]}`, amount: BigInt(`0x${match[2]}`) } : null;
+}
+const approvalLines = (data: string, token: { readonly decimals: number; readonly symbol: string }, purpose: string) => {
+  const approval = approvalOf(data);
+  return approval ? [['Approve', units(approval.amount, token.decimals, token.symbol)], ['Spender', approval.spender], ['For', purpose]] as const : [['Approve', null]] as const;
+};
+const networkOfId = (chainId: number) => Object.values(EVM_NETWORKS).find(network => network.chainId === chainId) ?? null;
+/**
+ * One owner request of a reviewed run, whole: the stored attempt must carry exactly the reviewed call, gas and fees for its owner and network, and the
+ * request must equal the stored attempt in every field, nonce and both fees included. Nothing is filled by the wallet, and nothing is taken from the
+ * request but the equality.
+ */
+async function evmReviewedRequest(flow: SigningFlow, runId: string, reviewed: { readonly chainId: number; readonly owner: string; readonly tx: StoredEvmTx; readonly nonce: string;
+  readonly call: ReviewedCall; readonly fees: { readonly maxFeePerGas: string; readonly maxPriorityFeePerGas: string }; readonly expires: number; readonly attempt: string;
+  readonly action: string; readonly details: readonly (readonly [string, string | null | undefined])[] }, request: ManagedSigningRequest, deps: ManagedSigningDeps, now: number): Promise<ManagedSigningResult> {
+  const { owner, tx, call, fees } = reviewed, network = networkOfId(reviewed.chainId), nonce = big(reviewed.nonce);
+  if (!network || !ADDRESS.test(owner) || tx.from.toLowerCase() !== owner || big(tx.chainId) !== BigInt(network.chainId) || nonce === null || tx.nonce !== undefined && big(tx.nonce) !== nonce
+    || tx.to.toLowerCase() !== call.to.toLowerCase() || tx.data.toLowerCase() !== call.data.toLowerCase() || big(tx.value) === null || big(tx.value) !== big(call.value)
+    || big(tx.gas) === null || big(tx.gas) !== big(call.gasLimit) || big(tx.maxFeePerGas) === null || big(tx.maxFeePerGas) !== big(fees.maxFeePerGas)
+    || big(tx.maxPriorityFeePerGas) === null || big(tx.maxPriorityFeePerGas) !== big(fees.maxPriorityFeePerGas)) return refuse(NO_MATCH);
+  const fields = await evmFields(request, { from: tx.from, to: tx.to, value: tx.value, data: tx.data, chainId: network.chainId, gas: tx.gas, nonce: reviewed.nonce,
+    maxFeePerGas: tx.maxFeePerGas, maxPriorityFeePerGas: tx.maxPriorityFeePerGas }, deps);
+  if (!fields.ok) return refuse(fields.code);
+  if (!await deps.managed('evm', owner)) return refuse(NO_MATCH);
+  if (!Number.isFinite(reviewed.expires) || reviewed.expires <= now) return refuse('FLOFI_WALLET_REVIEW_EXPIRED');
+  // On Base (OP Stack) the L1 data fee is charged on top of gas × maxFeePerGas: the line says so instead of calling it a maximum.
+  const summaryLines = lines(...reviewed.details, [`Max network fee${network.chainId === 8453 ? ' before the L1 data fee' : ''}`, units(fields.tx.gas * fields.tx.maxFeePerGas, 18, 'ETH')],
+    ['Nonce', nonce.toString()]);
+  if (!summaryLines) return refuse(NO_MATCH);
+  return { ok: true, value: { attempt: reviewed.attempt, owner, expiresAtMs: reviewed.expires, evm: { chainId: network.chainId, tx: fields.tx },
+    summary: { flow, runId, network: network.network, chain: `eip155:${network.chainId}`, realFunds: true, action: reviewed.action, owner, lines: summaryLines,
+      expiresAt: new Date(reviewed.expires).toISOString() } } };
+}
+const BRIDGE_PROVIDERS: Readonly<Record<string, string>> = Object.freeze({ relay: 'Relay', lifi: 'LI.FI', mayan: 'Mayan', across: 'Across', layerzero: 'LayerZero' });
+/** The phase a bridge run is in while its step waits in the wallet: the deposit's hand-off moves it on, an approval or unwrap leaves it AUTHORIZED. */
+const bridgePhase = (step: string) => step === 'DEPOSIT' ? 'SOURCE_SUBMITTED' : 'AUTHORIZED';
+/** P05: an EVM-source universal bridge's approval, WETH unwrap or deposit. No owner transaction exists on the destination network. */
+async function universalEvmBridge(flow: 'universal-evm-bridge', runId: string, run: UniversalRecord, request: ManagedSigningRequest, deps: ManagedSigningDeps,
+  now: number): Promise<ManagedSigningResult> {
+  const review = run.review, src = review?.source as EvmReviewSource | undefined, attempt = run.attempts?.at(-1);
+  if (run.id !== runId || run.format !== 'flofi.universal-bridge-run.v1' || review?.format !== 'flofi.universal-bridge-review.v1' || src?.ecosystem !== 'EVM'
+    || review.intent.sourceChain !== `eip155:${src.chainId}` || review.route.sourceChain !== review.intent.sourceChain || review.route.destinationChain !== review.intent.destinationChain
+    || review.owner !== run.owner || review.route.depositor !== run.owner || review.route.recipient !== review.recipient) return refuse(NO_MATCH);
+  if (run.verdict !== 'PENDING' || run.authorization !== review.commitment || attempt?.ecosystem !== 'EVM' || !awaitingWallet(attempt) || attempt.reviewCommitment !== review.commitment
+    || run.phase !== bridgePhase(attempt.step)) return refuse(NO_MATCH);
+  const purpose = attempt.step === 'DEPOSIT' ? 'BRIDGE_DEPOSIT' : attempt.step, call = onlyCall(src.calls, item => item.purpose === purpose);
+  const { input, output } = review.tokens, route = review.route, destination = universalNetworkOfChain(review.intent.destinationChain)?.name ?? null;
+  if (!call || purpose === 'APPROVAL' && call.to.toLowerCase() !== route.inputToken.address?.toLowerCase()) return refuse(NO_MATCH);
+  const bridge = `Bridge ${input.symbol} to ${destination ?? ''}`, provider = BRIDGE_PROVIDERS[route.provider] ?? null, value = big(call.value);
+  // A route paid as native ETH deposits the WETH amount the owner unwrapped. Read from the route: a Review refreshed after the unwrap confirmed no
+  // longer lists that call, and the owner still sends ETH only.
+  const unwrapped = route.source.ecosystem === 'EVM' && route.source.unwrap !== undefined && value === big(route.inputAmount);
+  return evmReviewedRequest(flow, runId, { chainId: src.chainId, owner: run.owner, tx: attempt.tx, nonce: attempt.nonce, call, fees: src.fees,
+    expires: Math.min(Date.parse(review.expiresAt), Date.parse(review.deadlines.quoteExpiresAt)), attempt: `${flow}:${runId}:${attempt.attemptId}`,
+    action: purpose === 'APPROVAL' ? 'Token approval' : purpose === 'UNWRAP' ? 'Unwrap WETH' : 'Cross-chain bridge',
+    details: purpose === 'APPROVAL' ? [...approvalLines(call.data, input, bridge), ['Provider', provider]]
+      : purpose === 'UNWRAP' ? [['Unwrap', units(route.inputAmount, 18, 'WETH')], ['For', bridge], ['Provider', provider]]
+      : [['You send', units(route.inputAmount, input.decimals, unwrapped ? 'ETH' : input.symbol)], ['Destination network', destination], ['Recipient', review.recipient],
+        ['Expected to receive', units(route.expectedOutput, output.decimals, output.symbol)], ['Minimum received', units(route.minimumOutput, output.decimals, output.symbol)],
+        ['Max slippage', percent(review.intent.slippageBps)],
+        // A token deposit that also carries ETH pays the bridge protocol's message with it.
+        ['ETH sent with the deposit', value !== null && value > 0n && input.kind === 'TOKEN' && !unwrapped ? units(value, 18, 'ETH') : undefined],
+        ...mayanAuctionLines(route).map(line => [line.label, line.value] as const), ['Provider', provider]] }, request, deps, now);
+}
+/** P05: the certified Router's approval or deposit on exactly its flow's mainnet route. The testnet route has no signing flow. */
+async function routerBridge(flow: SigningFlow, runId: string, run: RouterRecord, request: ManagedSigningRequest, deps: ManagedSigningDeps, now: number): Promise<ManagedSigningResult> {
+  const [from, to] = flow === 'crosschain-router' ? ['base', 'arbitrum'] : flow.slice('crosschain-router-'.length).split('-to-');
+  const source = EVM_NETWORKS[from ?? ''], destination = EVM_NETWORKS[to ?? ''], review = run.review, attempt = run.attempts?.at(-1);
+  if (!source || !destination || run.id !== runId || run.format !== 'flofi.router-run.v1' || run.provenance === 'PUBLIC_TESTNET' || review?.format !== 'flofi.router-review.v1'
+    || review.intent.sourceChain !== `eip155:${source.chainId}` || review.intent.destinationChain !== `eip155:${destination.chainId}` || review.owner !== run.owner) return refuse(NO_MATCH);
+  if (run.verdict !== 'PENDING' || run.authorization !== review.commitment || !attempt || !awaitingWallet(attempt) || attempt.reviewCommitment !== review.commitment
+    || run.phase !== bridgePhase(attempt.step)) return refuse(NO_MATCH);
+  const profile = routerProfileFor(review.intent.sourceChain, review.intent.destinationChain);
+  const call = onlyCall(review.calls, item => item.purpose === (attempt.step === 'DEPOSIT' ? 'BRIDGE_DEPOSIT' : attempt.step));
+  if (!profile || !call || profile.source.token !== review.intent.inputToken.toLowerCase() || profile.destination.token !== review.intent.outputToken.toLowerCase()
+    || call.purpose === 'APPROVAL' && call.to.toLowerCase() !== profile.source.token) return refuse(NO_MATCH);
+  const input = profile.source, output = profile.destination, provider = BRIDGE_PROVIDERS[review.selection.selected] ?? null;
+  return evmReviewedRequest(flow, runId, { chainId: source.chainId, owner: run.owner, tx: attempt.tx, nonce: attempt.nonce, call: { ...call, value: '0x0' }, fees: review.fees,
+    expires: Math.min(Date.parse(review.expiresAt), Date.parse(review.deadlines.quoteExpiresAt)), attempt: `${flow}:${runId}:${attempt.attemptId}`,
+    action: call.purpose === 'APPROVAL' ? 'Token approval' : 'Cross-chain bridge',
+    details: call.purpose === 'APPROVAL' ? [...approvalLines(call.data, input, `Bridge ${input.symbol} to ${destination.network}`), ['Provider', provider]]
+      : [['You send', units(review.intent.amount, input.decimals, input.symbol)], ['Destination network', destination.network], ['Recipient', review.recipient],
+        ['Expected to receive', units(review.quote.expectedOutput, output.decimals, output.symbol)], ['Minimum received', units(review.quote.minimumOutput, output.decimals, output.symbol)],
+        ['Max slippage', percent(review.intent.slippageBps)], ['Provider', provider]] }, request, deps, now);
+}
+const AAVE_LINES = Object.freeze({ SUPPLY: ['Supply', 'You supply'], BORROW: ['Borrow', 'You borrow'], REPAY: ['Repay', 'You repay at most'], WITHDRAW: ['Withdraw', 'You withdraw'] } as const);
+/**
+ * P05: an Aave V3 supply, borrow, repay or withdraw, or its exact approval. The Review holds a legacy gas price; the request is its one EIP-1559 form
+ * (`lendingEip1559Transaction`), derived here again from the stored attempt, never read from the page.
+ */
+async function aaveLending(flow: SigningFlow, runId: string, run: SupplyRecord, request: ManagedSigningRequest, deps: ManagedSigningDeps, now: number): Promise<ManagedSigningResult> {
+  const network = evmNetworkOf(flow), review = run.review, attempt = run.attempts?.at(-1);
+  if (!network || run.id !== runId || run.format !== 'gryloo.supply-run.v1' || run.provenance === 'PUBLIC_TESTNET' || review?.format !== 'gryloo.supply-review.v1'
+    || review.chain !== `eip155:${network.chainId}`) return refuse(NO_MATCH);
+  const operation = review.withdraw ? 'WITHDRAW' : review.repay ? 'REPAY' : review.borrow ? 'BORROW' : 'SUPPLY';
+  if (run.verdict !== 'PENDING' || run.notSubmitted || run.authorization !== review.commitment || !attempt || !awaitingWallet(attempt)
+    || attempt.step !== operation && !(attempt.step === 'APPROVAL' && review.approvalRequired)) return refuse(NO_MATCH);
+  const approval = attempt.step === 'APPROVAL', index = approval ? 0 : review.transactions.length - 1, call = review.transactions[index], gas = review.gasLimits[index];
+  const owner = review.account.toLowerCase(), t = attempt.transaction, profile = aaveReserveProfile(review.chain, review.asset);
+  if (!call || !gas || approval && (review.transactions.length < 2 || call.to.toLowerCase() !== review.asset.toLowerCase()) || !approval && call.to.toLowerCase() !== review.pool.toLowerCase()
+    || t.from !== call.from || t.to !== call.to || t.data !== call.data || t.value !== call.value || t.chainId !== call.chainId || review.pool.toLowerCase() !== profile.pool.toLowerCase()) return refuse(NO_MATCH);
+  const tx = lendingEip1559Transaction({ ...t, nonce: attempt.nonce, gas, gasPrice: review.gasPrice });
+  const [action, label] = AAVE_LINES[operation];
+  return evmReviewedRequest(flow, runId, { chainId: network.chainId, owner, tx, nonce: attempt.nonce, call: { ...call, gasLimit: gas },
+    fees: { maxFeePerGas: tx.maxFeePerGas, maxPriorityFeePerGas: tx.maxPriorityFeePerGas }, expires: Date.parse(review.expiresAt),
+    attempt: `${flow}:${runId}:${attempt.step}:${run.attempts.length}:${attempt.nonce}`, action: approval ? 'Token approval' : action,
+    details: approval ? [...approvalLines(call.data, profile, `Aave V3 · ${action} ${profile.symbol}`)]
+      : [[label, units(review.amount, profile.decimals, profile.symbol)], ['Protocol', 'Aave V3'], ['For', review.beneficiary]] }, request, deps, now);
+}
+const both = (first: string | null, second: string | null) => first === null || second === null ? null : `${first} + ${second}`;
+const amountsOf = (review: { readonly token0: { readonly decimals: number; readonly symbol: string }; readonly token1: { readonly decimals: number; readonly symbol: string } },
+  amount0: string, amount1: string) => both(units(amount0, review.token0.decimals, review.token0.symbol), units(amount1, review.token1.decimals, review.token1.symbol));
+/** P05: opening a Uniswap v3 position: an exact token approval or the mint, on the flow's own mainnet. */
+async function uniswapOpen(flow: SigningFlow, runId: string, run: UniswapLiquidityRecord, request: ManagedSigningRequest, deps: ManagedSigningDeps, now: number): Promise<ManagedSigningResult> {
+  const network = evmNetworkOf(flow), review = run.review, attempt = run.attempts?.at(-1);
+  if (!network || run.id !== runId || run.format !== 'flofi.uniswap-liquidity-run.v1' || run.provenance === 'PUBLIC_TESTNET' || review?.format !== 'flofi.uniswap-liquidity-review.v1'
+    || review.chainId !== network.chainId || review.owner !== run.owner || run.verdict !== 'PENDING' || run.authorization !== review.commitment || !attempt || !awaitingWallet(attempt)
+    || attempt.reviewCommitment !== review.commitment) return refuse(NO_MATCH);
+  const call = onlyCall(review.calls, item => item.step === attempt.step), token = attempt.step === 'APPROVE_TOKEN0' ? review.token0 : attempt.step === 'APPROVE_TOKEN1' ? review.token1 : null;
+  if (!call || call.to.toLowerCase() !== (token ? token.address : review.contracts.positionManager).toLowerCase()) return refuse(NO_MATCH);
+  const pair = `${review.token0.symbol} / ${review.token1.symbol}`;
+  return evmReviewedRequest(flow, runId, { chainId: network.chainId, owner: run.owner, tx: attempt.tx, nonce: attempt.nonce, call: { ...call, value: '0x0' }, fees: review.fees,
+    expires: Date.parse(review.expiresAt), attempt: `${flow}:${runId}:${attempt.attemptId}`, action: token ? 'Token approval' : 'Open liquidity position',
+    details: token ? [...approvalLines(call.data, token, `Uniswap v3 position ${pair}`)]
+      : [['Pool', `Uniswap v3 ${pair}`], ['You deposit at most', amountsOf(review, review.intent.amount0Max, review.intent.amount1Max)],
+        ['Minimum deposited', amountsOf(review, review.minimums.amount0Min, review.minimums.amount1Min)], ['Max slippage', percent(review.intent.slippageBps)],
+        ['Recipient', review.recipient]] }, request, deps, now);
+}
+/** P05: managing an open Uniswap v3 position: its one reviewed Position Manager call (collect, partial withdrawal, exit or close). */
+async function uniswapManage(flow: SigningFlow, runId: string, run: UniswapPositionRecord, request: ManagedSigningRequest, deps: ManagedSigningDeps, now: number): Promise<ManagedSigningResult> {
+  const network = evmNetworkOf(flow), review = run.review, attempt = run.attempts?.at(-1);
+  if (!network || run.id !== runId || run.format !== 'flofi.uniswap-position-run.v1' || review?.format !== 'flofi.uniswap-position-review.v1' || review.chainId !== network.chainId
+    || review.owner !== run.owner || review.position.owner !== run.owner || run.request.operation !== review.operation || run.request.tokenId !== review.position.tokenId
+    || run.verdict !== 'PENDING' || run.authorization !== review.commitment || !attempt || !awaitingWallet(attempt) || attempt.reviewCommitment !== review.commitment) return refuse(NO_MATCH);
+  const call = review.calls.length === 1 ? review.calls[0] : null;
+  if (!call || call.step !== review.operation || attempt.step !== review.operation || call.to.toLowerCase() !== review.contracts.positionManager.toLowerCase()) return refuse(NO_MATCH);
+  const collect = review.operation === 'COLLECT';
+  return evmReviewedRequest(flow, runId, { chainId: network.chainId, owner: run.owner, tx: attempt.tx, nonce: attempt.nonce, call: { ...call, value: '0x0' }, fees: review.fees,
+    expires: Date.parse(review.expiresAt), attempt: `${flow}:${runId}:${attempt.attemptId}`,
+    action: collect ? 'Collect fees' : review.close ? 'Close liquidity position' : review.operation === 'EXIT' ? 'Withdraw all liquidity' : 'Withdraw liquidity',
+    details: [['Position', `Uniswap v3 ${review.token0.symbol} / ${review.token1.symbol} #${review.position.tokenId}`],
+      ['Liquidity withdrawn', review.operation === 'DECREASE' ? percent(review.partBps) : undefined],
+      ['Expected to receive', amountsOf(review, review.expected.collect0, review.expected.collect1)],
+      ['Minimum withdrawn', collect ? undefined : amountsOf(review, review.minimums.amount0Min, review.minimums.amount1Min)],
+      ['Recipient', review.recipient]] }, request, deps, now);
+}
+const SOLANA_LENDING_ACTIONS: Readonly<Record<string, readonly [string, string]>> = Object.freeze({ supply: ['Supply', 'You supply at most'], repay: ['Repay', 'You repay at most'],
+  borrow: ['Borrow', 'You receive at least'], withdraw: ['Withdraw', 'You receive at least'] });
+/** P05: one Kamino Lend or Jupiter Lend transaction on Solana mainnet: the reviewed v0 message of the PREPARED attempt. */
+async function solanaLending(flow: 'kamino-lending' | 'jupiter-lend', runId: string, run: SolanaLendingRecord, request: ManagedSigningRequest, deps: ManagedSigningDeps, now: number): Promise<ManagedSigningResult> {
+  const review = run.review, attempt = run.attempt, protocol = flow === 'kamino-lending' ? 'kamino-lend' : 'jupiter-lend', operation = SOLANA_LENDING_ACTIONS[review?.operation];
+  if (run.id !== runId || run.format !== 'gryloo.solana-lending-run.v1' || review?.format !== 'gryloo.solana-lending-review.v1' || run.protocol !== protocol || review.protocol !== protocol
+    || run.operation !== review.operation || !operation || review.chain !== JUPITER_SOLANA_MAINNET.chain || review.cluster !== 'mainnet-beta') return refuse(NO_MATCH);
+  if (run.verdict !== 'PENDING' || run.notSubmitted || run.authorization !== review.commitment || attempt?.state !== 'PREPARED' || attempt.signature || attempt.transaction
+    || attempt.reconciled || attempt.messageHash !== review.messageHash) return refuse(NO_MATCH);
+  const spends = review.operation === 'supply' || review.operation === 'repay';
+  return solanaMatch(flow, runId, review.owner, review.message, review.expiresAt, `${flow}:${runId}:${review.messageHash}`, request, deps, now, () => lines(
+    [operation[1], units(spends ? review.maximumSpend : review.minimumReceive, review.asset.decimals, review.asset.symbol)],
+    ['Protocol', review.providerLabel], ['Market', review.marketLabel],
+    ['New account deposits', big(review.accountCreationLamports) === 0n ? undefined : units(review.accountCreationLamports, 9, 'SOL')],
+    ['Max network cost', units(review.maximumNetworkCostLamports, 9, 'SOL')]), operation[0]);
+}
+const ORCA_ACTIONS: Readonly<Record<string, string>> = Object.freeze({ OPEN: 'Open liquidity position', DECREASE_PARTIAL: 'Withdraw liquidity', EXIT: 'Close liquidity position', COLLECT: 'Collect fees' });
+/**
+ * P05: one Orca Whirlpools liquidity transaction on Solana mainnet. A Devnet run shares the `orcalp-` namespace and never matches. Opening also needs
+ * the position's one-use mint key, which signs after the owner: the request therefore carries every slot empty.
+ */
+async function orcaLiquidity(flow: 'orca-liquidity-mainnet', runId: string, run: OrcaLiquidityRecord, request: ManagedSigningRequest, deps: ManagedSigningDeps, now: number): Promise<ManagedSigningResult> {
+  const review = run.review, attempt = run.attempt, action = ORCA_ACTIONS[review?.operation];
+  if (run.id !== runId || run.format !== 'gryloo.orca-liquidity-run.v1' || review?.format !== 'gryloo.orca-liquidity-review.v1' || run.provenance === 'PUBLIC_DEVNET'
+    || run.operation !== review.operation || !action || review.chain !== JUPITER_SOLANA_MAINNET.chain || review.cluster !== 'mainnet-beta') return refuse(NO_MATCH);
+  if (run.verdict !== 'PENDING' || run.notSubmitted || run.authorization !== review.commitment || attempt?.state !== 'PREPARED' || attempt.signature || attempt.transaction
+    || attempt.messageHash !== review.messageHash) return refuse(NO_MATCH);
+  const pool = `Orca ${review.token0.symbol} / ${review.token1.symbol}`;
+  return solanaMatch(flow, runId, review.owner, review.message, review.expiresAt, `${flow}:${runId}:${review.messageHash}`, request, deps, now, () => lines(
+    ['Pool', pool], ['Position', run.positionMint],
+    ...review.operation === 'OPEN' ? [['You deposit at most', amountsOf(review, review.operationPlan.tokenA, review.operationPlan.tokenB)],
+      ['Account deposits', units(review.estimatedRentLamports, 9, 'SOL')]] as const
+      : [['Liquidity withdrawn', review.operation === 'DECREASE_PARTIAL' ? percent(review.partBps) : undefined],
+        ['Minimum withdrawn', review.operation === 'COLLECT' ? undefined : amountsOf(review, review.operationPlan.tokenA, review.operationPlan.tokenB)]] as const,
+    ['Max slippage', review.operation === 'COLLECT' ? undefined : percent(review.intent.slippageBps)],
+    ['Network fee (estimate)', units(review.estimatedFeeLamports, 9, 'SOL')]), action);
+}
+
 /** Canonical JSON (sorted keys) of typed data without its `EIP712Domain` declaration (derived from the domain, checked by the hasher). */
 function typedContent(data: eip712.TypedData): string {
   const sorted = (value: unknown): unknown => Array.isArray(value) ? value.map(sorted) : value && typeof value === 'object'
@@ -378,13 +582,50 @@ async function gaslessTypedData(flow: SigningFlow, runId: string, run: PublicRun
 }
 
 // ── Owner requirement (FloFi Wallet + Circle): a user-funded workflow run's due Circle-paid group ──────────────────────────────────
-/** What the gate reads of a workflow run (`loadSigningRun` for the `*-circle-gas` flows): the run and its groups as the run store returns them. */
-export type CircleSigningRun = { readonly run: { readonly runId: string; readonly mode: string | null; readonly state: string; readonly currentStep: number };
+/** What the gate reads of a workflow run (`loadSigningRun` for its group flows): the run and its groups as the run store returns them. */
+export type CircleSigningRun = { readonly run: { readonly runId: string; readonly mode: string | null; readonly state: string; readonly currentStep: number;
+    /** The run's own workflow (read only to name the assets a Batch Payment's operation moves). */ readonly strategy?: unknown; readonly workflowHash?: string };
   readonly groups: readonly { readonly groupIndex: number; readonly chain: string; readonly feePayer: string; readonly strategy: string; readonly state: string;
-    readonly stepFrom: number; readonly stepTo: number; readonly validUntil: Date | string | null; readonly prepared: unknown }[] };
+    readonly stepFrom: number; readonly stepTo: number; readonly validUntil: Date | string | null; readonly prepared: unknown;
+    /** The owner's recorded answer for the group and what became of it (read only to cancel a signed operation). */ readonly authorization?: unknown;
+    readonly outcome?: unknown }[] };
 const CIRCLE_NETWORKS: Readonly<Record<string, { readonly chainId: number; readonly network: string }>> = Object.freeze({
   'base-circle-gas': { chainId: 8453, network: 'Base' }, 'arbitrum-circle-gas': { chainId: 42161, network: 'Arbitrum' }, 'ethereum-circle-gas': { chainId: 1, network: 'Ethereum' } });
 const isCircleFlow = (flow: SigningFlow) => Object.hasOwn(CIRCLE_NETWORKS, flow);
+/**
+ * P05: what a Batch Payment's operation pays, read from the calls it executes: they must encode to exactly the operation's call data, and every payment
+ * must be the one call its step authored (recipient and amount). Asset names and decimals come from the run's own workflow, bound to its hash. The
+ * totals come first, then each payment; null (nothing is signed) when any of it does not agree.
+ */
+function operationPaymentLines(run: CircleSigningRun['run'], prepared: Readonly<Record<string, unknown>>, c: CircleFacts, chainId: number, owner: string): readonly (readonly [string, string | null])[] | null {
+  try {
+    const group = prepared.group as EvmGroupCalls, workflow = workflowRequirement(run.strategy, run.workflowHash);
+    if (!workflow.ok || group.owner.toLowerCase() !== owner || group.chainId !== chainId || erc4337.ownerAccountCallData(c.accountKind, evmCallsOf(group)) !== c.callData) return null;
+    const steps = workflow.value.steps, planned = plannedSteps(workflow.value, group), totals = new Map<string, { amount: bigint; decimals: number; symbol: string }>();
+    const payments: [string, string | null][] = [], others: [string, string | null][] = [];
+    // Nothing the operation does stays unsaid: every call is one step's own, FloFi's fee, or the deadline check that moves nothing.
+    const owned = group.steps.flatMap(step => step.calls), shown = new Set(owned);
+    if (shown.size !== owned.length || group.calls.some((call, i) => shown.has(i) === (call.kind === 'PLATFORM_FEE' || call.kind === 'DEADLINE_GUARD'))) return null;
+    for (const step of group.steps) {
+      const { spend, recipient } = planned.get(step.stepIndex)!, action = steps[step.stepIndex]!.action;
+      if (action !== 'transfer') { others.push([`Step ${step.stepIndex + 1}`, spend ? `${action} ${units(spend.units, spend.decimals, spend.symbol)}` : action]); continue; }
+      const move = step.calls.length === 1 ? group.calls[step.calls[0]!] : undefined;
+      if (!spend || !recipient || move?.kind !== 'ERC20_TRANSFER' && move?.kind !== 'NATIVE_TRANSFER' || move.to.toLowerCase() !== recipient.toLowerCase() || move.amount !== spend.units
+        // The token the call moves is the one its step names: a symbol and its decimals are never said of another token.
+        || (move.kind === 'ERC20_TRANSFER' ? move.token : NATIVE).toLowerCase() !== steps[step.stepIndex]!.inputs[0]?.address.toLowerCase()) return null;
+      const total = totals.get(spend.asset) ?? { amount: 0n, decimals: spend.decimals, symbol: spend.symbol };
+      totals.set(spend.asset, { ...total, amount: total.amount + BigInt(spend.units) });
+      payments.push([`Payment ${payments.length + 1}`, `${units(spend.units, spend.decimals, spend.symbol)} to ${short(recipient)}`]);
+    }
+    if (!payments.length) return null;
+    const fees = group.calls.flatMap((call): [string, string | null][] => {
+      if (call.kind !== 'PLATFORM_FEE') return [];
+      const token = call.token?.toLowerCase(), ref = token ? steps.flatMap(s => [...s.inputs, ...s.outputs]).find(r => r.address.toLowerCase() === token) : { decimals: 18, symbol: 'ETH' };
+      return [['FloFi fee', ref ? units(call.amount, ref.decimals, ref.symbol) : null]];
+    });
+    return [['You send', [...totals.values()].map(t => units(t.amount.toString(), t.decimals, t.symbol)).join(' and ')], ...fees, ...others, ...payments];
+  } catch { return null; }
+}
 /**
  * A FloFi Wallet signature for the run's DUE Circle-paid group on this flow's network (PREPARED, still valid, its fee payer = the request's
  * address = a managed wallet of this account), re-derived from the prepared group alone — never from the page:
@@ -439,6 +680,8 @@ async function circleGroupSigning(flow: SigningFlow, runId: string, loaded: Circ
   }
   if (!await deps.managed('evm', address)) return refuse(NO_MATCH);
   const payment = circleGasPayment(c), fee = units(payment.maxFee.amount, payment.maxFee.decimals, 'USDC');
+  const paid = kind === 'operation' && c.atomicOnly ? operationPaymentLines(run, prepared, c, network.chainId, address) : [];
+  if (!paid) return refuse(NO_MATCH);
   const summaryLines = kind === 'authorization' ? lines(
     ['Upgrade', `This FloFi Wallet address on ${network.network} to a smart account (EIP-7702)`],
     ['Why', 'So its network fee can be paid in USDC'],
@@ -447,8 +690,9 @@ async function circleGroupSigning(flow: SigningFlow, runId: string, loaded: Circ
     ['Network fee', fee === null ? null : `At most ${fee}, paid from your USDC through Circle`])
     : kind === 'permit' ? lines(['Approve', `${fee ?? '—'} for the network fee`], ['Spender', `Circle paymaster ${c.paymaster}`],
       ['Network fee', fee === null ? null : `At most ${fee}, paid from your USDC through Circle`])
-    : lines(['Operation', `FloFi workflow steps on ${network.network}`], ['Network fee', fee === null ? null : `At most ${fee}, paid from your USDC through Circle`],
-      ['Account', c.upgrade ? 'Upgraded to a smart account in this operation' : 'Your smart account']);
+    : lines(c.atomicOnly ? ['Payments', `${g.stepTo - g.stepFrom + 1} on ${network.network} in one operation: all of them or none`]
+      : ['Operation', `FloFi workflow steps on ${network.network}`], ['Network fee', fee === null ? null : `At most ${fee}, paid from your USDC through Circle`],
+      ['Account', c.upgrade ? 'Upgraded to a smart account in this operation' : 'Your smart account'], ...paid);
   if (!summaryLines) return refuse(NO_MATCH);
   const preparation = c.preparationId ?? `v${expires}`;
   return { ok: true, value: { attempt: `${flow}:${runId}:g${g.groupIndex}:${preparation}:${kind}:${bound}`, owner: address, expiresAtMs: expires,
@@ -456,6 +700,70 @@ async function circleGroupSigning(flow: SigningFlow, runId: string, loaded: Circ
     summary: { flow: flow as SigningSummary['flow'], runId, network: network.network, chain, realFunds: true,
       action: kind === 'authorization' ? 'Smart account upgrade (signature)' : kind === 'permit' ? 'USDC permit for the network fee (signature)' : 'Workflow operation (signature)',
       owner: address, lines: summaryLines, expiresAt: new Date(expires).toISOString() } } };
+}
+
+// ── P05: a user-funded workflow run's Solana Batch Payment, and the cancellation of a signed operation FloFi never relayed ─────────
+/**
+ * The run's DUE Solana Batch Payment (PREPARED, unsigned, still valid, its fee payer = a managed wallet of this account): exactly the ONE v0
+ * transaction the run prepared. The stored artifact is first re-derived from its own message (`assertSolanaBatchArtifact`: every recipient, amount,
+ * token account and the manifest hash), so the summary states what the bytes do. One signature per prepared message: a preparation after it expired
+ * has another blockhash, hence another message, and only follows the chain's proof that the earlier one never landed (workflow-runs/service.ts).
+ */
+async function solanaBatchSigning(flow: 'solana-batch-payment', runId: string, loaded: CircleSigningRun, request: ManagedSigningRequest, deps: ManagedSigningDeps,
+  now: number): Promise<ManagedSigningResult> {
+  const run = loaded.run;
+  if (run.runId !== runId || run.mode !== 'USER_FUNDED' || !['RUNNING', 'ATTENTION'].includes(run.state)) return refuse(NO_MATCH);
+  const due = loaded.groups.filter(g => g.chain === SOLANA_MAINNET && g.state === 'PREPARED' && g.strategy === 'SOLANA_SIGN_ALL' && g.stepFrom === run.currentStep);
+  const g = due.length === 1 ? due[0]! : null, prepared = record(g?.prepared);
+  if (!g || !prepared || g.authorization || !isSolanaBatchPrepared(prepared) || prepared.owner !== g.feePayer) return refuse(NO_MATCH);
+  const tx = (prepared.transactions as readonly SolanaGroupTx[])[0]!, batch = tx.batch!, legs = tx.legs!;
+  assertSolanaBatchArtifact(tx, g.feePayer);
+  if (tx.stepIndex !== g.stepFrom || legs.length !== g.stepTo - g.stepFrom + 1) return refuse(NO_MATCH);
+  const amount = (value: string) => units(value, batch.asset.decimals, batch.asset.symbol);
+  return solanaMatch(flow, runId, g.feePayer, tx.message, g.validUntil ? new Date(g.validUntil).toISOString() : '', `${flow}:${runId}:g${g.groupIndex}:${tx.messageHash}`,
+    request, deps, now, () => lines(
+      ['You send', amount(batch.total)],
+      ['Payments', `${legs.length} in one transaction: all of them or none`],
+      ['Max network cost', units(batch.maximumNetworkCostLamports, 9, 'SOL')],
+      ['Token mint', batch.asset.mint ?? undefined],
+      ...legs.map((leg, i): readonly [string, string | null] => { const paid = amount(leg.amount); return [`Payment ${i + 1}`, paid && `${paid} to ${short(leg.recipient)}`]; })), 'Batch payment');
+}
+const REVOKE_NETWORKS: Readonly<Record<string, { readonly chainId: number; readonly network: string }>> = Object.freeze({ 'base-operation-revoke': { chainId: 8453, network: 'Base' },
+  'arbitrum-operation-revoke': { chainId: 42161, network: 'Arbitrum' }, 'ethereum-operation-revoke': { chainId: 1, network: 'Ethereum' } });
+const isRevokeFlow = (flow: SigningFlow) => Object.hasOwn(REVOKE_NETWORKS, flow);
+/** How long a cancellation's signature may take from its request to its broadcast (it has no Review of its own that could expire). */
+const REVOKE_WINDOW_MS = 10 * 60_000;
+/**
+ * The owner cancels one operation they signed for a run that can no longer relay it (the run ended, or it halted AT that group), exactly where the
+ * workflow page offers it: `EntryPoint.incrementNonce(key)` of that group's own nonce key, on the EntryPoint its account uses, with no value.
+ * It moves no funds; repeated, it only spends the same key again. An operation FloFi may still submit, or one that reached the chain (it spent that
+ * nonce already, so there is nothing to cancel), never matches.
+ * One signature per nonce, fee and window: it has no preparation to make anew, so a cancel in Privy may be asked again in the next window (the
+ * account's nonce still admits it once).
+ */
+async function operationRevoke(flow: SigningFlow, runId: string, loaded: CircleSigningRun, request: ManagedSigningRequest, deps: ManagedSigningDeps, now: number): Promise<ManagedSigningResult> {
+  const network = REVOKE_NETWORKS[flow]!, run = loaded.run, gas = OPERATION_REVOKE_GAS[network.chainId];
+  if (request.ecosystem !== 'evm' || !gas || run.runId !== runId || run.mode !== 'USER_FUNDED' || ['PENDING', 'RUNNING', 'ATTENTION'].includes(run.state)) return refuse(NO_MATCH);
+  const owner = request.tx.from, chain = `eip155:${network.chainId}`;
+  const matches = loaded.groups.flatMap(g => {
+    const onChain = record(g.outcome)?.transactions;
+    if (g.chain !== chain || g.strategy !== 'EVM_USER_OPERATION' || !g.authorization || ['SUBMITTED', 'UNCERTAIN', 'RECONCILED'].includes(g.state) || Array.isArray(onChain) && onChain.length > 0
+      || g.feePayer.toLowerCase() !== owner || run.state === 'HALTED' && !(g.stepFrom <= run.currentStep && run.currentStep <= g.stepTo)) return [];
+    const data = erc4337.incrementNonceCall(erc4337.nonceKeyOf(`${runId}:g${g.groupIndex}`));
+    return data === request.tx.data ? [{ g, data, entryPoint: circleFactsOf(record(g.prepared))?.entryPoint ?? erc4337.ENTRY_POINT_V0_7 }] : [];
+  });
+  const match = matches.length === 1 ? matches[0]! : null;
+  if (!match) return refuse(NO_MATCH);
+  const fields = await evmFields(request, { from: owner, to: match.entryPoint, value: '0', data: match.data, chainId: network.chainId, gas: gas.toString() }, deps);
+  if (!fields.ok) return refuse(fields.code);
+  if (!await deps.managed('evm', owner)) return refuse(NO_MATCH);
+  const tx = fields.tx, { g } = match, expires = now + REVOKE_WINDOW_MS;
+  const summaryLines = lines(['Cancels', `The operation you signed for ${g.stepFrom === g.stepTo ? `step ${g.stepFrom + 1}` : `steps ${g.stepFrom + 1} to ${g.stepTo + 1}`}`],
+    ['Funds moved', 'None'], ['Contract', `EntryPoint ${match.entryPoint}`], ['Max network cost', units(tx.gas * tx.maxFeePerGas, 18, 'ETH')]);
+  if (!summaryLines) return refuse(NO_MATCH);
+  return { ok: true, value: { attempt: `${flow}:${runId}:g${g.groupIndex}:${tx.nonce}:${tx.maxFeePerGas}:${tx.maxPriorityFeePerGas}:w${Math.floor(now / REVOKE_WINDOW_MS)}`, owner, expiresAtMs: expires, evm: { chainId: network.chainId, tx },
+    summary: { flow: flow as SigningSummary['flow'], runId, network: network.network, chain, realFunds: true, action: 'Cancel a signed operation', owner, lines: summaryLines,
+      expiresAt: new Date(expires).toISOString() } } };
 }
 
 /**
@@ -473,10 +781,20 @@ export async function resolveManagedSigning(context: SigningContext, request: Ma
   if (!run) return refuse(NO_MATCH);
   try {
     if (isCircleFlow(flow)) return await circleGroupSigning(flow, runId, run as unknown as CircleSigningRun, request, deps, now);
+    if (flow === 'solana-batch-payment') return await solanaBatchSigning(flow, runId, run as unknown as CircleSigningRun, request, deps, now);
+    if (isRevokeFlow(flow)) return await operationRevoke(flow, runId, run as unknown as CircleSigningRun, request, deps, now);
     if (request.ecosystem === 'evm-authorization') return refuse(NO_MATCH);
     if (flow === 'jupiter-swap') return await solanaSwap(flow, runId, run as unknown as JupiterRecord, request, deps, now);
     if (flow === 'solana-transfer') return await solanaTransfer(flow, runId, run as unknown as SolanaTransferRecord, request, deps, now);
     if (flow === 'universal-solana-bridge') return await universalSolanaBridge(flow, runId, run as unknown as UniversalRecord, request, deps, now);
+    // P05: named before the older name-shape rules below, so none of these flows can fall through to another flow's matcher.
+    if (flow === 'universal-evm-bridge') return await universalEvmBridge(flow, runId, run as unknown as UniversalRecord, request, deps, now);
+    if (flow.startsWith('crosschain-router')) return await routerBridge(flow, runId, run as unknown as RouterRecord, request, deps, now);
+    if (flow.endsWith('-aave')) return await aaveLending(flow, runId, run as unknown as SupplyRecord, request, deps, now);
+    if (flow === 'kamino-lending' || flow === 'jupiter-lend') return await solanaLending(flow, runId, run as unknown as SolanaLendingRecord, request, deps, now);
+    if (flow === 'orca-liquidity-mainnet') return await orcaLiquidity(flow, runId, run as unknown as OrcaLiquidityRecord, request, deps, now);
+    if (flow.endsWith('-liquidity-position')) return await uniswapManage(flow, runId, run as unknown as UniswapPositionRecord, request, deps, now);
+    if (flow.endsWith('-liquidity')) return await uniswapOpen(flow, runId, run as unknown as UniswapLiquidityRecord, request, deps, now);
     if (flow.endsWith('-mainnet-transfer')) return await evmTransfer(flow, runId, run as unknown as TransferRecord, request, deps, now);
     if (request.ecosystem === 'evm-typed-data') return await gaslessTypedData(flow, runId, run as unknown as PublicRun, request, deps, now);
     return await evmSwap(flow, runId, run as unknown as PublicRun, request, deps, now);

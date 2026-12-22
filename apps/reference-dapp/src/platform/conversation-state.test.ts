@@ -217,7 +217,6 @@ describe('BUILD-FLOFI-UNIVERSAL-CHANNELS-001 conversational lifecycle', () => {
       SOLANA_BATCH_PAYMENT_AMOUNT_BELOW_RENT_EXEMPT: [/at least the minimum balance Solana requires for a new account/, /saldo mínimo que a Solana exige para uma conta nova/],
       SOLANA_BATCH_PAYMENT_TRANSACTION_CHANGED: [/not exactly the one FloFi reviewed, so nothing was sent\. Review again\./, /não é exatamente a que o FloFi revisou/],
       SOLANA_BATCH_PAYMENT_ANSWER_MISMATCH: [/not exactly the one FloFi reviewed/, /não é exatamente a que o FloFi revisou/],
-      FLOFI_WALLET_SOLANA_BATCH_PAYMENT_UNSUPPORTED: [/^FloFi Wallet cannot sign a Solana Batch Payment yet\. Connect Phantom or Solflare to sign it\./, /^A FloFi Wallet ainda não assina um pagamento em lote na Solana/],
       SOLANA_BATCH_PAYMENT_DECLARATION_INVALID: [/^FloFi could not prepare this Solana Batch Payment\. Nothing was signed or sent\.$/, /^O FloFi não conseguiu preparar este Pagamento em lote na Solana\./],
       // WS02 C.4: the earlier preparation of a Solana batch is settled from the chain before the wallet is asked again.
       SOLANA_BATCH_PAYMENT_EARLIER_REQUEST_LIVE: [/^Nothing was sent\. The request FloFi prepared earlier for this Batch Payment can still land on Solana for a short time; FloFi asks your wallet again only once it can no longer land\. Try again in a minute\.$/,
