@@ -1,38 +1,41 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /*
- * BUILD-FLOFI-UX-POLISH-001 (P05): the private workflow's (Cloak) compact icon control — on the Canvas (the existing panel's toggle) and on the
- * start of a conversation (the way to that same panel). FloFi Design System: no shadow, a `line` border, a 44px target on touch, a solid 3px
- * `link` focus ring; open is shown by the selected tone (`blue-soft` / `blue-ink`), never by colour alone (the panel opens beside it).
+ * The Canvas's round shortcuts, and the ghost wherever else it stands (the start of a conversation, private Chat's header). BUILD-FLOFI-UX-POLISH-001
+ * (P05) and BUILD-FLOFI-PRODUCT-FIX-009 (P04, P06): one size (40px, 44px on touch), no shadow, a solid 3px `link` focus ring, and in V2 one filled
+ * tone each, so they are told apart at a glance and never by colour alone (each has its own icon and name): the clock in the primary blue, the ghost
+ * in the brand navy, both with the on-blue icon. Active, the ghost takes the selected tone (`blue-soft` / `link`). The previous shell, which has none
+ * of these tokens, keeps its plain outlined ghost.
  */
 .icon {
   box-sizing: border-box; display: inline-grid; place-items: center; flex: none;
-  width: 40px; height: 40px; padding: 0; list-style: none;
-  border: 1px solid var(--v2-line, GrayText); border-radius: var(--v2-radius-pill, 999px);
-  background: var(--v2-paper, Canvas); color: var(--v2-muted, CanvasText); cursor: pointer;
+  width: 40px; height: 40px; padding: 0;
+  border: 1px solid var(--v2-line, GrayText); border-radius: var(--v2-radius-pill, 999px); background: var(--v2-paper, Canvas); color: var(--v2-muted, CanvasText); cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
-.icon::-webkit-details-marker { display: none; }
-.icon::marker { content: ""; }
 .icon:hover { border-color: var(--v2-blue-light, Highlight); color: var(--v2-blue-ink, LinkText); }
+:global([data-appv2]) .icon { border-color: transparent; color: var(--v2-on-blue); }
+:global([data-appv2]) .clock { background: var(--v2-blue); }
+:global([data-appv2]) .clock:hover:not(:disabled) { background: var(--v2-blue-ink); }
+.clock:disabled { cursor: default; opacity: .5; }
+:global([data-appv2]) .ghost { background: var(--v2-navy); }
+:global([data-appv2]) .ghost:hover:not([aria-disabled="true"]) { background: color-mix(in srgb, var(--v2-navy) 86%, var(--v2-on-blue)); }
+:global([data-appv2]) .ghost:active:not([aria-disabled="true"]) { background: color-mix(in srgb, var(--v2-navy) 70%, var(--v2-on-blue)); }
+:global([data-appv2]) .ghost[aria-expanded="true"] { box-shadow: 0 0 0 3px var(--v2-blue-light); }
+/* On a dark page the navy sits close to the ground, and the lighter blue keeps the white icon readable on hover. */
+:global(:root[data-theme="dark"]) .ghost, :global([data-appv2][data-private-mode]) .ghost { border-color: color-mix(in srgb, var(--v2-link) 45%, var(--v2-navy)); }
+:global(:root[data-theme="dark"] [data-appv2]) .clock:hover:not(:disabled) { background: #3553E6; }
+:global(:root[data-theme="dark"] [data-appv2]) .ghost[aria-expanded="true"] { box-shadow: 0 0 0 3px var(--v2-blue-soft); }
+/* Pressed, in either theme, clearly deeper than hovered. */
+:global(:root [data-appv2]) .clock:active:active:not(:disabled) { background: color-mix(in srgb, var(--v2-blue) 50%, var(--v2-navy)); }
 .icon:focus-visible { outline: 3px solid var(--v2-link, Highlight); outline-offset: 2px; }
-.icon[aria-pressed="true"], details[open] > .icon { background: var(--v2-blue-soft, Highlight); border-color: var(--v2-link, Highlight); color: var(--v2-blue-ink, HighlightText); }
 @media (pointer: coarse) { .icon { width: 44px; height: 44px; } }
 .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-
-/* The Canvas panel: closed, only its icon (top right of the Canvas); open, the existing private workflow under it. */
-.tools { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: min(28rem, calc(100cqw - 24px), 80vw); }
-.tools[open] > .body {
-  box-sizing: border-box; width: 100%; max-height: 65vh; overflow: auto; padding: 16px 20px;
-  background: var(--v2-paper, Canvas); color: var(--v2-ink, CanvasText);
-  border: 1px solid var(--v2-line, GrayText); border-radius: var(--v2-radius-lg, 12px);
-}
-.title { margin: 0 0 8px; font: 600 16px/1.3 var(--v2-font-sans, system-ui); color: var(--v2-ink, CanvasText); }
 
 /* The start of a conversation: the same icon, at the top right of the workspace. */
 .home { position: absolute; top: 16px; right: 16px; z-index: 2; }
 @media (max-width: 900px) { .home { top: 12px; right: 12px; } }
 @media (prefers-reduced-motion: reduce) { .icon { transition: none; } }
-@media (forced-colors: active) { .icon { border-color: ButtonText; } details[open] > .icon { outline: 2px solid Highlight; } }
+@media (forced-colors: active) { :global([data-appv2]) .icon { border-color: ButtonText; } }
 
 /* Authoring controls stay above the graph, clear of the cards and the navigator. */
 .controls {
@@ -76,6 +79,7 @@
 }
 
 .access, .header { position: relative; }
+:global(.canvas-shortcuts) { display: flex; align-items: center; gap: 8px; }
 .header { display: flex; flex: none; }
 /* P02: the ghost's hover and keyboard focus name it, briefly (no explanation panel). */
 .tip {
@@ -84,21 +88,43 @@
   opacity: 0; visibility: hidden; transition: opacity 120ms ease, visibility 0s linear 120ms;
 }
 .icon:focus-visible + .tip, .tip[data-shown] { opacity: 1; visibility: visible; transition: opacity 120ms ease 300ms, visibility 0s; }
-@media (hover: hover) { .icon:hover + .tip { opacity: 1; visibility: visible; transition: opacity 120ms ease 300ms, visibility 0s; } }
-/* P03: active, the ghost is filled in the selected tone; waiting for the wallet, it breathes once a second (nothing else is drawn). */
-.icon[data-active] { background: var(--v2-blue-soft); border-color: var(--v2-link); color: var(--v2-link); }
-.icon[aria-busy="true"] { cursor: progress; opacity: 1; animation: waiting 1.1s ease-in-out infinite; }
-@keyframes waiting { 50% { border-color: var(--v2-link); color: var(--v2-link); box-shadow: 0 0 0 4px var(--v2-blue-soft); } }
-.icon[aria-disabled="true"]:not([aria-busy="true"]) { cursor: default; opacity: .6; }
-@media (prefers-reduced-motion: reduce) { .icon[aria-busy="true"] { animation: none; border-color: var(--v2-link); color: var(--v2-link); } .tip { transition: none; } }
-.notice {
-  position: absolute; right: 0; top: calc(100% + 6px); z-index: 3; width: min(320px, 76vw); max-height: min(45vh, 300px); overflow: auto;
-  display: flex; gap: 10px; align-items: flex-start; justify-content: space-between;
-  border-radius: var(--v2-radius-md); padding: 12px; background: var(--v2-paper); color: var(--v2-ink);
-  border: 1px solid var(--v2-line); font: var(--v2-text-body);
+@media (hover: hover) {
+  .icon:hover + .tip { opacity: 1; visibility: visible; transition: opacity 120ms ease 300ms, visibility 0s; }
+  /* One name at a time: the shortcut under the pointer, over the one that has the keyboard. */
+  :global(.canvas-shortcuts):has(.icon:hover) .icon:not(:hover) + .tip { opacity: 0; visibility: hidden; }
 }
-.notice p { margin: 0; }
-.notice > button { flex: none; border: 0; padding: 6px; background: transparent; color: var(--v2-link); cursor: pointer; }
+/* P03: active, the ghost is filled in the selected tone; waiting for the wallet, it breathes once a second (nothing else is drawn). */
+.ghost.icon[data-active], :global([data-appv2]) .ghost.icon[data-active] { background: var(--v2-blue-soft); border-color: var(--v2-link); color: var(--v2-link); }
+.icon[aria-busy="true"] { cursor: progress; opacity: 1; animation: waiting 1.1s ease-in-out infinite; }
+@keyframes waiting { 50% { box-shadow: 0 0 0 4px var(--v2-blue-light); } }
+.icon[aria-disabled="true"]:not([aria-busy="true"]) { cursor: default; opacity: .6; }
+@media (prefers-reduced-motion: reduce) { .icon[aria-busy="true"] { animation: none; box-shadow: 0 0 0 4px var(--v2-blue-light); } .tip { transition: none; } }
+/* P06: what private mode needs, in the design system's popover (paper, a `line` border, the large radius), hung from the ghost's own right edge. */
+.notice {
+  position: absolute; right: 0; top: calc(100% + 8px); z-index: 3; box-sizing: border-box; width: min(320px, calc(100vw - 32px)); max-height: min(60dvh, 420px);
+  display: flex; flex-direction: column; gap: 8px; padding: 12px 16px 16px;
+  border: 1px solid var(--v2-line); border-radius: var(--v2-radius-lg); background: var(--v2-paper); color: var(--v2-ink); font: var(--v2-text-body);
+}
+.notice[hidden] { display: none; }
+.noticeHead { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
+.noticeTitle { margin: 0; font: var(--v2-text-panel); color: var(--v2-ink); }
+.noticeClose {
+  flex: none; display: grid; place-items: center; width: 32px; height: 32px; margin-right: -8px; padding: 0;
+  border: 0; border-radius: var(--v2-radius-pill); background: transparent; color: var(--v2-muted); cursor: pointer; transition: background-color 120ms ease, color 120ms ease;
+}
+.noticeClose:hover { background: var(--v2-blue-soft); color: var(--v2-blue-ink); }
+/* The body scrolls when it is taller than the room; its inset leaves the controls' focus ring whole. */
+.noticeBody { min-height: 0; margin: -5px; padding: 5px; overflow: hidden auto; overflow-wrap: anywhere; }
+.noticeBody > *, .noticeBody > * > fieldset { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.noticeBody p { margin: 0; }
+/* It takes the keyboard back when the pressed control goes with its step; the step's own controls keep their ring. */
+.noticeBody > [tabindex="-1"]:focus { outline: none; }
+.noticeBody > p { display: block; }
+/* One step at a time, as wide as its text: a long label wraps inside the panel. */
+.noticeBody :is(a, button) { box-sizing: border-box; width: 100%; max-width: 100%; white-space: normal; text-align: center; }
+/* An empty live region stays in the page (its words are announced when they arrive) and takes no gap. */
+.noticeBody [role="status"]:empty { position: absolute; }
+@media (pointer: coarse) { .noticeClose { width: 44px; height: 44px; margin: -6px -14px -6px 0; } .noticeBody :is(a, button) { min-height: 44px; } }
 /* P05: the start of a private conversation is the public start screen (its own classes), scrolling within the conversation column. */
 .landing { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
 .chatCard {

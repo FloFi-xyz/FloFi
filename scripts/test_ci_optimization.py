@@ -620,14 +620,15 @@ class BrowserPlan(unittest.TestCase):
     def test_customer_journeys_run_on_v2_and_rollback_keeps_only_the_previous_shell(self):
         plan = self.plan
         self.assertEqual(plan['rollback'], ['rollback-default-product', 'rollback-pages', 'rollback-canvas-cta', 'rollback-canvas-tools',
-                                            'rollback-owner-history', 'rollback-auth-wallets', 'execution-continuity-new-visit'])
+                                            'rollback-owner-history', 'rollback-auth-wallets'])
         self.assertTrue((set(MAIN_PROFILES) - set(SPLIT_PROFILES)).isdisjoint(plan['rollback']))
         self.assertTrue({part for parts in SPLIT_PROFILES.values() for part in parts}.isdisjoint(plan['rollback']))
-        # The one rollback journey: a new visit gets the Canvas back only on the previous shell (V2 keeps the run in the wallet's history).
+        # BUILD-FLOFI-PRODUCT-FIX-009 (P01): the last functional profile of the previous shell runs on V2, which restores a new visit's Canvas itself.
         visit = plan['profiles']['execution-continuity-new-visit']
         self.assertEqual(visit['settings'], plan['profiles']['execution-continuity-3']['settings'])
-        self.assertEqual(visit['specs'], ['execution-continuity.spec.ts', '--grep',
-                                          'production regression: same MetaMask|lost second wallet response'])
+        self.assertEqual(visit['specs'], ['execution-continuity.spec.ts', 'visit-recovery.spec.ts', '--grep',
+                                          'production regression: same MetaMask|lost second wallet response|new visit'])
+        self.assertNotIn('ROLLBACK_SHELL', (ROOT / 'apps/reference-dapp/e2e/execution-continuity.spec.ts').read_text())
 
     def test_every_rollback_test_runs_once_and_never_on_v2(self):
         e2e, profiles = ROOT / 'apps/reference-dapp/e2e', self.plan['profiles']
@@ -646,7 +647,7 @@ class BrowserPlan(unittest.TestCase):
                     for file in held:
                         owners.setdefault(file, []).append(name)
                     continue
-                self.assertTrue(name not in self.plan['rollback'] or name == 'execution-continuity-new-visit')
+                self.assertNotIn(name, self.plan['rollback'])
                 held = [title for file in files for title in tagged.get(file, [])]
                 if held and specs[-2:] != V2_ONLY:
                     # Only a profile that names its tests may leave the tag out, and none of its names selects a tagged test.

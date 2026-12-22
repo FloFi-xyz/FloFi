@@ -42,14 +42,15 @@ export function cloakAccountFor(address: string) { return account && account.add
 
 /** Entry checks the connected session before unlocking. Financial cards only read the unlocked account's eligibility. */
 export async function depositWalletStatus(entry?: { scope: string; session: SolanaSession }): Promise<{
-  readonly address: string; readonly scope: string; readonly status: import('../app/cloak-execution-action').CloakDepositWallet;
+  readonly address: string; readonly scope: string; readonly status: import('../app/cloak-execution-action').CloakDepositWallet | 'UNREACHABLE';
   readonly managed: boolean; readonly walletName: string } | null> {
   const current = account;
   const session = entry?.session ?? current?.session, scope = entry?.scope ?? current?.accountId;
   if (!session || !scope || !entry && current?.expired.aborted) return null;
   const address = session.account.address;
   const { cloakDepositWalletStatus } = await import('../app/cloak-execution-action');
-  const status = await cloakDepositWalletStatus(scope, address).catch(() => 'UNAVAILABLE' as const);
+  // The answer never arrived (offline, a deployment being replaced): not the same as private mode being unavailable.
+  const status = await cloakDepositWalletStatus(scope, address).catch(() => 'UNREACHABLE' as const);
   const managed = (session.wallet as { isFloFiWallet?: unknown }).isFloFiWallet === true;
   return entry || current && current === account && !current.expired.aborted
     ? { address, scope, status, managed, walletName: session.wallet.name } : null;

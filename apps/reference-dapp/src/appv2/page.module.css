@@ -41,6 +41,7 @@
 .outline { padding: 0 14px; border: 2px solid var(--v2-line); background: var(--v2-paper); color: var(--v2-ink); font-weight: 400; }
 .outline:hover:not(:disabled) { border-color: var(--v2-blue-light); color: var(--v2-blue-ink); }
 .primary:disabled, .outline:disabled { opacity: .5; cursor: default; }
+.outline[aria-disabled="true"] { opacity: .5; cursor: progress; }
 .large { min-height: 44px; padding: 0 18px; }
 .round { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 1px solid var(--v2-line); border-radius: 50%; background: var(--v2-paper); color: var(--v2-muted); cursor: pointer; }
 .round:hover:not(:disabled) { border-color: var(--v2-blue-light); color: var(--v2-blue-ink); }

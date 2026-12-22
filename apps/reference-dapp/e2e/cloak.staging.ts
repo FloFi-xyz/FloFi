@@ -188,12 +188,14 @@ async function open(page: Page, path: '/app' | '/app/dashboard' | '/app/automati
  * P01: an email account has no Solana wallet in the header, so the person connects one where private mode asks for it (the privacy icon's
  * access step), as in production. Connection only: nothing is signed, proven or linked by it.
  */
-async function connectForPrivateMode(page: Page, walletName: string, origin = ORIGIN) {
+/** The last press goes straight to the wallet when it is not linked yet (BUILD-FLOFI-PRODUCT-FIX-009, P05); `before` runs right before it. */
+async function connectForPrivateMode(page: Page, walletName: string, origin = ORIGIN, before?: () => Promise<unknown>) {
   await page.goto(origin + '/app');
   await page.locator('[data-private-entry]').click();
   await page.locator('[data-private-access]').getByRole('button', { name: 'Connect Solana wallet', exact: true }).click();
   await chooseWallet(page, walletName, 'Solana');
   await expect(page.locator('[data-cloak-access]')).toHaveCount(0);
+  await before?.();
   await page.locator('[data-private-entry]').click();
 }
 /** The disposable loopback database the sign-in harness uses (P01 reads what an ownership verification persisted, and seeds accounts). */
@@ -1248,8 +1250,11 @@ for (const walletName of ['MetaMask', 'Phantom'] as const) test(`P01 ${walletNam
   await connectForPrivateMode(page, walletName);
   // Connected in the browser (and next unlocking the Cloak account) is not linked to the FloFi account.
   expect(await heldBy(wallet.owner)).toEqual(NOTHING_HELD);
+  // The ghost's press asks the wallet itself, with nothing to read or press before it. Declined, it links nothing and says so.
   const step = page.locator('[data-private-access] [data-deposit-wallet="verify"]');
-  await expect(step).toBeVisible({ timeout: 15_000 });
+  await expect(step.getByText('Verification declined. Wallet not linked.')).toBeVisible({ timeout: 15_000 });
+  expect(proofs).toBe(1);
+  expect(await heldBy(wallet.owner)).toEqual(NOTHING_HELD);
   await expect(page.locator('[data-private-mode], [data-canvas="open"]')).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Review|Authorize in wallet/ })).toHaveCount(0);
   expect(stats()).toEqual({ prompts: 0, transactions: 0 });
@@ -1261,11 +1266,6 @@ for (const walletName of ['MetaMask', 'Phantom'] as const) test(`P01 ${walletNam
   }
   await page.setViewportSize({ width: 1440, height: 960 });
   const verify = step.getByRole('button', { name: 'Verify and link' });
-  // A declined ownership signature links nothing and says so.
-  await verify.click();
-  await expect(step.getByText('Verification declined. Wallet not linked.')).toBeVisible({ timeout: 15_000 });
-  expect(proofs).toBe(1);
-  expect(await heldBy(wallet.owner)).toEqual(NOTHING_HELD);
   // A double click asks the wallet once.
   await verify.dblclick();
   await expect(page.locator('[data-private-mode] [data-private-chat]')).toBeVisible({ timeout: 15_000 });
@@ -1309,6 +1309,98 @@ for (const walletName of ['MetaMask', 'Phantom'] as const) test(`P01 ${walletNam
   expect(stats().transactions).toBe(0);
 });
 
+/** P06: the ghost's panel hangs from the ghost inside the window, its title and Close share one line, and nothing in it is cut or runs past its edge. */
+async function expectPanelFits(page: Page) {
+  const problems = await page.locator('[data-private-panel]').evaluate(panel => {
+    const box = panel.getBoundingClientRect(), ghost = panel.parentElement!.querySelector('[data-private-entry]')!.getBoundingClientRect(), found: string[] = [];
+    const [title, close] = [...panel.firstElementChild!.children].map(child => child.getBoundingClientRect());
+    if (Math.abs(box.right - ghost.right) > 1 || box.top < ghost.bottom || box.top > ghost.bottom + 12) found.push('not hung from the ghost');
+    if (box.left < 0 || box.right > innerWidth || box.bottom > innerHeight) found.push('outside the window');
+    if (Math.abs((title!.top + title!.bottom) / 2 - (close!.top + close!.bottom) / 2) > 1) found.push('title and Close on different lines');
+    for (const control of panel.lastElementChild!.querySelectorAll('button, a')) { const own = control.getBoundingClientRect(); if (own.left < box.left + 12 || own.right > box.right - 12 || own.bottom > box.bottom - 8) found.push(`${control.textContent} leaves the panel`); }
+    for (const part of [panel, panel.lastElementChild!]) if (part.scrollWidth > part.clientWidth + 1) found.push('scrolls sideways');
+    return found;
+  });
+  expect(problems).toEqual([]);
+}
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-009 (P05): reported with MetaMask on Solana: the ghost opened a panel with only "Check again". Production's ledger had reached
+ * 0047 and the gate accepted only 0046. This suite's database now stands where production's does. Beside it: every answer that is not about the wallet
+ * says what happened, and the retry asks the server again, one question at a time, for the FloFi session, private mode and the wallet's link.
+ */
+test('P05 MetaMask on Solana: private mode opens on production’s schema; an answer that never came, is unavailable or needs a sign-in says so and its retry asks again', async ({ page }) => {
+  const wallet = createMockedSolanaWallet(), email = `ghost-${crypto.randomUUID().slice(0, 8)}@flofi-e2e.test`;
+  await existingEmailAccount(email);
+  // Each time the answer is that this wallet is not linked yet, the wallet is asked at once: declined here, it links nothing.
+  const stats = await login(page, wallet, 0, { email, walletName: 'MetaMask', proof: { decline: [1, 2] } });
+  await fixtures(page, wallet);
+  // Only the ghost's own question to the server: the account's scope and this wallet, nothing else.
+  let asked = 0, answer: 'fail' | 'wait' | 'pass' = 'fail', release = () => {};
+  const question = new RegExp(`^\\["[A-Za-z0-9_-]{32}","${wallet.owner}"\\]$`);
+  await page.context().route(ORIGIN + '/app', async route => {
+    const request = route.request();
+    if (request.method() !== 'POST' || !request.headers()['next-action'] || !question.test(request.postData() ?? '')) return route.fallback();
+    asked++;
+    if (answer === 'fail') return route.abort('failed');
+    if (answer === 'wait') await new Promise<void>(resolve => { release = resolve; });
+    return route.fallback();
+  });
+  await connectForPrivateMode(page, 'MetaMask');
+  const access = page.locator('[data-private-access]'), panel = access.getByRole('group', { name: 'Private mode', exact: true }), ghost = page.locator('[data-private-entry]');
+  const retry = panel.getByRole('button', { name: 'Check again', exact: true });
+  await expect(panel.locator('[data-deposit-wallet="unreachable"]')).toHaveText(/^FloFi did not answer\.Check again$/);
+  await expect(ghost).toHaveAttribute('aria-expanded', 'true');
+  for (const [layout, width, height] of [['desktop', 1440, 900], ['mobile', 390, 844]] as const) for (const theme of ['light', 'dark'] as const) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    await expectPanelFits(page);
+    await page.screenshot({ path: test.info().outputPath(`ghost-unreachable-${layout}-${theme}.png`), animations: 'disabled' });
+  }
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // Four quick presses are one question, said while it runs; the answer then opens the real step for this wallet.
+  answer = 'wait';
+  const before = asked;
+  await retry.evaluate(button => { for (let i = 0; i < 4; i++) (button as HTMLButtonElement).click(); });
+  await expect(panel.getByText('Checking wallet…', { exact: true })).toBeVisible();
+  await expect(retry).toHaveAttribute('aria-busy', 'true');
+  expect(asked).toBe(before + 1);
+  answer = 'pass'; release();
+  await expect(panel.locator('[data-deposit-wallet="verify"]').getByRole('button', { name: 'Verify and link' })).toBeEnabled({ timeout: 15_000 });
+  await expect(retry).toHaveCount(0);
+  await expectPanelFits(page);
+  // Private mode itself not served (production's gate reads the database; a Preview's does not): said as such, again when it still is, and it recovers.
+  if (process.env.VERCEL_ENV === 'production') {
+    const table = (from: string, to: string) => withAccounts((_, query) => query(`ALTER TABLE ${from} RENAME TO ${to}`));
+    await panel.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(panel).toHaveCount(0);
+    await table('flofi_account_privacy_records', 'flofi_account_privacy_records_away');
+    try {
+      await ghost.click();
+      await expect(panel.locator('[data-deposit-wallet="unavailable"]')).toHaveText(/^Private mode is unavailable right now\.Check again$/);
+      await retry.click();
+      await expect(panel).toContainText('Still unavailable.');
+    } finally { await table('flofi_account_privacy_records_away', 'flofi_account_privacy_records'); }
+    await retry.click();
+    await expect(panel.locator('[data-deposit-wallet="verify"]')).toBeVisible({ timeout: 15_000 });
+  }
+  // The FloFi session ended after this page loaded: signing in is the step, and it returns here. A retry could not change it, so none is offered.
+  await panel.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.context().clearCookies();
+  await ghost.click();
+  await expect(panel.locator('[data-deposit-wallet="signed_out"]')).toHaveText(/^Your FloFi session ended\.Sign in to FloFi$/);
+  await expect(panel.getByRole('link', { name: 'Sign in to FloFi', exact: true })).toHaveAttribute('href', '/login?returnTo=%2Fapp');
+  await expect(retry).toHaveCount(0);
+  await expectPanelFits(page);
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(ghost).toBeFocused();
+  // The wallet was asked only when its link was the question, once each time, and never for a transaction. Nothing was linked.
+  expect(proofs).toBe(process.env.VERCEL_ENV === 'production' ? 2 : 1);
+  expect(await heldBy(wallet.owner)).toEqual(NOTHING_HELD);
+  expect(stats()).toEqual({ prompts: 0, transactions: 0 });
+});
+
 test('P01: a wallet another FloFi account holds is never linked here, and a recent proof is reused instead of asking again', async ({ page }) => {
   const wallet = createMockedSolanaWallet();
   const other = await existingEmailAccount(`cloak-holder-${crypto.randomUUID().slice(0, 8)}@flofi-e2e.test`);
@@ -1321,12 +1413,10 @@ test('P01: a wallet another FloFi account holds is never linked here, and a rece
   await connectForPrivateMode(page, 'MetaMask');
   const chat = page.locator('[data-private-mode]');
   await expect(chat).toHaveCount(0);
-  // Nothing says another account holds the wallet before that wallet's own proof.
+  // Said only after that wallet's own proof, which the ghost's press asked for.
   const step = page.locator('[data-private-access]').locator('[data-deposit-wallet="verify"]');
-  await expect(step).toBeVisible({ timeout: 15_000 });
   const verify = step.getByRole('button', { name: 'Verify and link' });
   const elsewhere = step.getByText(/This wallet belongs to another FloFi account\. FloFi never moves a wallet between accounts\./);
-  await verify.click();
   await expect(elsewhere).toBeVisible({ timeout: 15_000 });
   expect(proofs).toBe(1);
   expect(await heldBy(wallet.owner)).toEqual({ identities: [{ account_id: other, kind: 'SOLANA' }], wallets: [] });
@@ -1337,6 +1427,11 @@ test('P01: a wallet another FloFi account holds is never linked here, and a rece
   await expect(verify).toBeEnabled({ timeout: 15_000 });
   await expect(elsewhere).toBeVisible();
   expect(proofs).toBe(1);
+  // The ghost itself always asks the wallet: a recent proof never links with nothing to confirm.
+  await page.locator('[data-private-access]').getByRole('button', { name: 'Close', exact: true }).click();
+  await page.locator('[data-private-entry]').click();
+  await expect.poll(() => proofs, { timeout: 15_000 }).toBe(2);
+  await expect(elsewhere).toBeVisible({ timeout: 15_000 });
   expect(await heldBy(wallet.owner)).toEqual({ identities: [{ account_id: other, kind: 'SOLANA' }], wallets: [] });
   expect(relayPrompts).toBe(0);
   expect(stats()).toEqual({ prompts: 0, transactions: 0 });
@@ -1354,19 +1449,21 @@ test('P01: a wallet that never answers the ownership request is said so, without
   await connectForPrivateMode(page, 'MetaMask');
   const chat = page.locator('[data-private-mode]');
   await expect(chat).toHaveCount(0);
-  const step = page.locator('[data-private-access]').locator('[data-deposit-wallet="verify"]');
-  await expect(step).toBeVisible({ timeout: 15_000 });
-  await step.getByRole('button', { name: 'Verify and link' }).click();
-  // Feedback at once, and the action stays busy: a second click cannot send another request.
-  await expect(step.getByRole('button', { name: 'Confirm in your wallet…' })).toBeDisabled();
-  // After 30 seconds without an answer (real time: the page's own clock is left alone), the step says what to do.
-  await expect(step.getByText(/^Your wallet has not answered yet\. Open it to approve or decline the verification/)).toBeVisible({ timeout: 40_000 });
-  await expect(step.getByRole('button', { name: 'Confirm in your wallet…' })).toBeDisabled();
+  const access = page.locator('[data-private-access]'), step = access.locator('[data-deposit-wallet="verify"]'), ghost = page.locator('[data-private-entry]');
+  // Feedback at once, in the ghost's own line, and it stays busy: another press cannot send another request.
+  await expect(access.getByRole('status').first()).toHaveText('Confirm to link MetaMask', { timeout: 15_000 });
+  await expect(ghost).toHaveAttribute('aria-busy', 'true');
+  await expect.poll(() => proofs).toBe(1);
+  await ghost.evaluate(button => (button as HTMLButtonElement).click());
+  await expect(step).toBeHidden();
+  await page.screenshot({ path: test.info().outputPath('deposit-wallet-asked.png'), animations: 'disabled' });
+  // After 30 seconds without an answer (real time: the page's own clock is left alone), the panel opens and says so.
+  await expect(step.getByText('Your wallet has not answered yet.', { exact: true })).toBeVisible({ timeout: 40_000 });
   await page.screenshot({ path: test.info().outputPath('deposit-wallet-no-answer.png'), animations: 'disabled' });
   expect(proofs).toBe(1);
   // Stop waiting: no dead end and no reload. The late answer would be ignored; Verify is offered again.
   await step.getByRole('button', { name: 'Stop waiting' }).click();
-  await expect(step.getByText('Verification did not finish. Nothing was linked or signed. Verify again.')).toBeVisible();
+  await expect(step.getByText('Verification did not finish.', { exact: true })).toBeVisible();
   await expect(step.getByRole('button', { name: 'Verify and link' })).toBeEnabled();
   expect(await heldBy(wallet.owner)).toEqual(NOTHING_HELD);
   await expect(chat.getByRole('button', { name: 'Authorize in wallet' })).toHaveCount(0);
@@ -1381,13 +1478,9 @@ test('P01: a wallet switched during verification is never linked in its place', 
   const stats = await login(page, wallet, 0, { email, walletName: 'MetaMask' });
   const state = await fixtures(page, wallet);
   state.fund();
-  await connectForPrivateMode(page, 'MetaMask');
+  await connectForPrivateMode(page, 'MetaMask', ORIGIN, () => page.evaluate(address => { Object.assign(window, { __switchOnProof: address }); }, next.owner));
   const chat = page.locator('[data-private-mode]');
   await expect(chat).toHaveCount(0);
-  const step = page.locator('[data-private-access]').locator('[data-deposit-wallet="verify"]');
-  await expect(step).toBeVisible({ timeout: 15_000 });
-  await page.evaluate(address => { Object.assign(window, { __switchOnProof: address }); }, next.owner);
-  await step.getByRole('button', { name: 'Verify and link' }).click();
   await expect.poll(() => proofs).toBe(1);
   await expect(page.locator('[data-private-access]').getByText(/Account or wallet changed|Your wallet switched accounts/))
     .toBeVisible({ timeout: 15_000 });
@@ -1414,7 +1507,7 @@ async function installEmailSession(page: Page, email: string, ageSeconds: number
 for (const changed of [false, true]) test('P01: stale email session, declined code and ' + (changed ? 'changed account' : 'same-account return'), async ({ page }) => {
   const wallet = createMockedSolanaWallet(), email = `access-${crypto.randomUUID().slice(0, 8)}@flofi-e2e.test`;
   const accountId = await existingEmailAccount(email);
-  const stats = await login(page, wallet, 0, { email, managedOrigin: true, walletName: 'MetaMask' });
+  const stats = await login(page, wallet, 0, { email, managedOrigin: true, walletName: 'MetaMask', proof: { decline: [1] } });
   await installEmailSession(page, email, ACCOUNT_REAUTH_SECONDS + 30);
   await connectForPrivateMode(page, 'MetaMask', MANAGED_ORIGIN);
   const draft = page.getByPlaceholder('e.g. swap 50 USDC for ETH on Base');
@@ -1437,12 +1530,14 @@ for (const changed of [false, true]) test('P01: stale email session, declined co
     expect(await heldBy(wallet.owner)).toEqual(NOTHING_HELD);
     expect(proofs).toBe(0);
   } else {
+    // The account confirmed, the wallet is asked at once (declined here, to see that nothing else on the page changed).
     const verify = access.getByRole('button', { name: 'Verify and link' });
     await expect(verify).toBeEnabled();
+    expect(proofs).toBe(1);
     await expect(draft).toHaveValue('preserve the current draft');
     await verify.click();
     await expect.poll(() => heldBy(wallet.owner)).toEqual({ identities: [], wallets: [{ account_id: accountId, origin: 'EXTERNAL' }] });
-    expect(proofs).toBe(1);
+    expect(proofs).toBe(2);
   }
   expect(page.context().pages()).toHaveLength(1);
   await expect(page).toHaveURL(MANAGED_ORIGIN + '/app');

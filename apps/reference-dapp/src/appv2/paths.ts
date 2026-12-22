@@ -32,6 +32,8 @@ export function routePath(path: string): string {
 export const isV2Path = (path: string) => inApp(path.split(/[?#]/)[0]!);
 /** The sign-in page, returning to the workspace: the existing `/login` (its own policy and Privy completer). */
 export const SIGN_IN = `/login?returnTo=${encodeURIComponent(APPV2_ROOT)}`;
+/** Sign-in that returns to the page it is offered on, within the application only. */
+export const signInHere = () => typeof location !== 'undefined' && isV2Path(location.pathname) ? `/login?returnTo=${encodeURIComponent(location.pathname)}` : SIGN_IN;
 /**
  * A link to the sign-in page that returns to a page of the application (no return named: the conversation), as the address to load; null for
  * any other link. The pages inside the frame carry such links; the frame loads them as a full document and carries the visit through sign-in.

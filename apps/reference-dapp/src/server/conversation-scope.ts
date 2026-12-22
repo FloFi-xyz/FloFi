@@ -41,7 +41,8 @@ export async function currentAccountBootstrap(env: Env = process.env, includeStu
     if (!env.DATABASE_URL) return { conversationScope: null, accountPresence: { accounts: false, signedIn: false } };
     const [{ accountHost, currentAccountSession }, { platformStateHost }] = await Promise.all([import('../accounts/account-host.ts'), import('./platform-state-host.ts')]);
     const host = await accountHost(env);
-    const session = host ? await currentAccountSession(host, env) : null;
+    // BUILD-FLOFI-PRODUCT-FIX-009: a session that could not be read now leaves the presence unknown (below), never "signed out".
+    const session = host ? await currentAccountSession(host, env, 'throw') : null;
     // Only Credentials needs the public account view. Use this request's verified session, in parallel with the studio read.
     const credentials = includeCredentials && host && session ? host.service.view(session).catch(() => null) : null;
     const state = session || includeStudio ? await platformStateHost(env).catch(() => null) : null;

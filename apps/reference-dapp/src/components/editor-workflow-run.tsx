@@ -39,6 +39,7 @@ import type { RunView } from '../workflow-runs/service';
 import { circleSignatureView, SOLANA_BATCH_FALLBACK, SOLANA_BATCH_REFUSAL, walletRequestView, withoutChainId } from '../domain/approved-ux';
 import { reviewBlockView, reviewStepItems, type ReviewBlockText, type ReviewStepItem } from '../domain/review-block';
 import { BlockerPanel, ExpiredReviewAlert, MaximumFeeRow, RefreshBadge } from './review-summary-panel';
+import { ReviewWalletAsks } from './review-wallet-asks';
 import { StepSummaryCard } from './operation-summary';
 import { TokenUnitsText } from './token-amount-text';
 import { CopyValue } from './copy-value';
@@ -1695,6 +1696,16 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
       {expired ? <p className="review-panel-status" role="status">{tr('Simulate again to refresh network fees and token permissions before review.')}</p>
         : !block ? <p className="review-panel-status" role="status">{tr(phase === 'reviewing' ? 'Reviewing the whole workflow…'
         : 'FloFi checks every step together — amounts, minimums, fees and Aave risk — and asks your wallet only once where it can batch. Nothing is signed or sent by a review.')}</p> : <>
+        {/* P02: what the wallet will be asked for is read first, whatever the number of steps. */}
+        <ReviewWalletAsks>
+          {/* UX-03: each token approval as "Access to <token>": its limit and who may spend it, before anything is signed (same approvals as before). */}
+          {(block.access ?? []).map(line => <div key={`${line.step}:${line.symbol}`} className="review-access-row" data-review-access={line.symbol}><dt>{tr('Access to {0}', line.symbol)}</dt>
+            <dd><span className="numeric" title={line.full ?? undefined}>{tr('Up to {0}', line.limit)}</span><small className="review-block-qualifier">{tr('{0} can use it', line.spender)}</small></dd></div>)}
+          {(block.otherPermissions ?? block.permissions).length > 0 && <div><dt>{tr(block.access?.length ? 'Other permissions' : 'Token access')}</dt>
+            <dd>{(block.otherPermissions ?? block.permissions).map((line, index) => <span key={index} className="review-block-permission" title={line.full ?? undefined}>{rich(tr, line)}</span>)}</dd></div>}
+          <div><dt>{tr('Expected wallet confirmations')}</dt><dd><span>{rich(tr, block.walletRequests)}</span>{block.setup && <small className="review-block-qualifier">{rich(tr, block.setup)}</small>}
+            {block.signatures && <small className="review-block-qualifier">{rich(tr, block.signatures)}</small>}</dd></div>
+        </ReviewWalletAsks>
         {/* UX-03: the steps in one card with numbered circles, icons, assets and a shortened recipient (full address one click away). */}
         <ReviewStepsCard review={review!} variant="numbered"/>
         <dl className="review-panel-rows review-block-rows review-decision-rows">
@@ -1703,13 +1714,6 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
           {block.fee && <MaximumFeeRow value={feeValue(block)} walletPays={walletPays} priced={priced} valueTitle={block.fee.full ?? undefined}/>}
           {/* V2 UX cleanup 001: the FloFi fee each batch carries and the Aave health factor after it, when they apply. */}
           {review!.groups.map(g => platformFeeRow(g, undefined))}{healthRows}
-          {/* UX-03: each token approval as "Access to <token>": its limit and who may spend it, before anything is signed (same approvals as before). */}
-          {(block.access ?? []).map(line => <div key={`${line.step}:${line.symbol}`} className="review-access-row" data-review-access={line.symbol}><dt>{tr('Access to {0}', line.symbol)}</dt>
-            <dd><span className="numeric" title={line.full ?? undefined}>{tr('Up to {0}', line.limit)}</span><small className="review-block-qualifier">{tr('{0} can use it', line.spender)}</small></dd></div>)}
-          {(block.otherPermissions ?? block.permissions).length > 0 && <div><dt>{tr(block.access?.length ? 'Other permissions' : 'Token access')}</dt>
-            <dd>{(block.otherPermissions ?? block.permissions).map((line, index) => <span key={index} className="review-block-permission" title={line.full ?? undefined}>{rich(tr, line)}</span>)}</dd></div>}
-          <div><dt>{tr('Expected wallet confirmations')}</dt><dd><span>{rich(tr, block.walletRequests)}</span>{block.setup && <small className="review-block-qualifier">{rich(tr, block.setup)}</small>}
-            {block.signatures && <small className="review-block-qualifier">{rich(tr, block.signatures)}</small>}</dd></div>
         </dl>
         {nativeLater}
         {/* UX-03: "your wallet pays" is said beside the fee; only a fee FloFi sponsors or Circle takes in USDC keeps its own sentence here. */}

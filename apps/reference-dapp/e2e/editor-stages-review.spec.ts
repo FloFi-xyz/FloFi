@@ -223,13 +223,31 @@ test('Create → Simulate → Execute: simulated in Simulate, authorized only fr
   await expect(runPanel(page).locator('details.review-panel-technical')).toHaveCount(0);
   await expect(runPanel(page)).not.toContainText(PT ? 'Detalhes técnicos' : 'Technical details');
   // Before signing, the owner can read the material rows (flofi-security / flofi-frontend-ux review): UX-03's fee ceiling, every token access
-  // (limit and spender) and the expected wallet confirmations. V2's review card scrolls, and at 1440 × 900 a three-step Review leaves the last
-  // rows below its fold with Execute enabled: a product finding. Here each row must be reachable in the card, with the action still on screen.
-  for (const row of PT ? ['Taxa de rede máxima', 'Confirmações previstas na carteira'] : ['Max network fee', 'Expected wallet confirmations'])
-    await reachable(runPanel(page).locator('.review-block-rows > div').filter({ has: page.getByText(row, { exact: true }) }));
-  const access = runPanel(page).locator('.review-block-rows > .review-access-row');
+  // (limit and spender) and the expected wallet confirmations.
+  // BUILD-FLOFI-PRODUCT-FIX-009 (P02): what the wallet will ask is whole on screen as Execute opens, at 1440 × 900 with three steps and on a phone, with
+  // nothing scrolled and Execute enabled beside it. The costs may follow below the card's fold: each stays reachable in the card.
+  const asks = runPanel(page).getByRole('group', { name: PT ? 'O que sua carteira vai pedir' : 'What your wallet will ask', exact: true });
+  const access = asks.locator('.review-access-row'), confirmations = asks.locator('dl > div').filter({ has: page.getByText(PT ? 'Confirmações previstas na carteira' : 'Expected wallet confirmations', { exact: true }) });
   expect(await access.count()).toBeGreaterThan(0);
-  for (const row of await access.all()) await reachable(row);
+  const card = page.locator('.canvas-review-dock');
+  expect(await card.evaluate(element => element.scrollTop)).toBe(0);
+  for (const row of [...await access.all(), confirmations]) {
+    await expect(row).toBeInViewport({ ratio: 0.99 });
+    // Inside the card's own fold too (a scrolled-away row still counts as in the viewport of the page), its label and value side by side or stacked, never over each other.
+    expect(await row.evaluate(element => {
+      const fold = element.closest('.canvas-review-dock')!.getBoundingClientRect(), box = element.getBoundingClientRect(), [label, value] = [...element.children].map(child => child.getBoundingClientRect());
+      return box.top >= fold.top && box.bottom <= fold.bottom && (label!.right <= value!.left + 0.5 || label!.bottom <= value!.top + 0.5);
+    })).toBe(true);
+  }
+  await reachable(runPanel(page).locator('.review-block-rows > div').filter({ has: page.getByText(PT ? 'Taxa de rede máxima' : 'Max network fee', { exact: true }) }));
+  // On a phone the Review comes before the graph, in the column that scrolls: what the wallet will ask is on screen beside the same action, unscrolled.
+  await card.evaluate(element => { element.scrollTop = 0; element.parentElement!.scrollTop = 0; });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => card.evaluate(element => element.parentElement!.scrollTop)).toBe(0);
+  for (const row of [...await access.all(), confirmations]) await expect(row).toBeInViewport({ ratio: 0.99 });
+  await expect(footer(page).getByRole('button', { name: W.authorize, exact: true })).toBeInViewport();
+  await evidence(page, 'execute-valid-mobile');
+  await page.setViewportSize({ width: 1440, height: 900 });
   // The one primary action stays on screen, and it is the only one.
   await expect(footer(page).getByRole('button', { name: W.authorize, exact: true })).toBeInViewport();
   await expect(page.locator('main, .summary-bar').getByRole('button', { name: W.authorize, exact: true })).toHaveCount(1);

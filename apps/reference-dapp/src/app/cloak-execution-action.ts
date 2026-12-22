@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use server';
+import { currentAccountBootstrap } from '../server/conversation-scope';
 import { cloakExecutionRefusal } from '../server/execution-guard';
 import { currentPrivacyScope, currentPrivacyWallet } from '../privacy/session';
 
@@ -28,12 +29,17 @@ export async function cloakExecutionGate(accountId: string, depositor?: string):
  * wallet (the same predicate as the gate). `VERIFY`: it does not, and this session may link a wallet once the wallet proves ownership.
  * `CONFIRM_ACCOUNT`: it does not, and linking first needs a recent sign-in (the account's existing step-up rule). Whether another account
  * holds the wallet is never said here, only after that wallet's own proof. Read only: this records, links and authorizes nothing.
+ * BUILD-FLOFI-PRODUCT-FIX-009 (P05): `SIGNED_OUT` (the FloFi session ended after the page loaded: signing in again is the step) is told apart from
+ * `UNAVAILABLE` (private mode itself is not served now), so the person is never asked to retry something a retry cannot change.
  */
-export type CloakDepositWallet = 'LINKED' | 'VERIFY' | 'CONFIRM_ACCOUNT' | 'SESSION_CHANGED' | 'UNAVAILABLE';
+export type CloakDepositWallet = 'LINKED' | 'VERIFY' | 'CONFIRM_ACCOUNT' | 'SESSION_CHANGED' | 'SIGNED_OUT' | 'UNAVAILABLE';
 export async function cloakDepositWalletStatus(accountId: string, depositor: string): Promise<CloakDepositWallet> {
   try {
     const scope = await currentPrivacyScope();
-    if (!scope) return 'UNAVAILABLE';
+    if (!scope) {
+      const { accountPresence } = await currentAccountBootstrap();
+      return accountPresence?.accounts && !accountPresence.signedIn ? 'SIGNED_OUT' : 'UNAVAILABLE';
+    }
     if (scope !== accountId) return 'SESSION_CHANGED';
     if (await currentPrivacyWallet(depositor)) return 'LINKED';
     if (typeof depositor !== 'string' || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(depositor)) return 'UNAVAILABLE';

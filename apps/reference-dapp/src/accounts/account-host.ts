@@ -75,13 +75,16 @@ export async function currentMoveIntent(env: Env = process.env): Promise<SealedM
   const origin = await requestOrigin();
   return readMoveIntent(env, (await cookies()).get(sessionCookieName(ACCOUNT_MOVE_COOKIE, origin.secure))?.value, new Date(), origin.domain);
 }
-/** The verified account session of this request, or null (no cookie, tampered, expired, revoked, another host or no database). */
-export async function currentAccountSession(host: AccountHost | null, env: Env = process.env): Promise<AccountSessionToken | null> {
+/**
+ * The verified account session of this request, or null (no cookie, tampered, expired, revoked, another host or no database). `unread: 'throw'`: a session
+ * whose record could not be read is told apart (it throws), for a caller that says "signed out" to the person or keys something to it.
+ */
+export async function currentAccountSession(host: AccountHost | null, env: Env = process.env, unread: 'null' | 'throw' = 'null'): Promise<AccountSessionToken | null> {
   if (!host) return null;
   const origin = await requestOrigin(), token = readAccountSession(env,
     (await cookies()).get(sessionCookieName(ACCOUNT_SESSION_COOKIE, origin.secure))?.value, new Date(), origin.domain);
   if (!token) return null;
-  try { return await host.store.verifySession(token) ? token : null; } catch { return null; }
+  try { return await host.store.verifySession(token) ? token : null; } catch (cause) { if (unread === 'throw') throw cause; return null; }
 }
 
 /** Where a successful sign-in continues: an account that has not finished onboarding adds its wallets first; everyone else returns. */
